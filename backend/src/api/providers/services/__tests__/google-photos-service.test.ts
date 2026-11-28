@@ -98,8 +98,13 @@ describe('GooglePhotosService — receipt listing', () => {
       10
     );
     const imported = new Set(ids.slice(0, 25));
-    const listed = await svc.listReceiptPhotos(5, async (id) => imported.has(id));
+    let lookups = 0;
+    const listed = await svc.listReceiptPhotos(5, async (pageIds) => {
+      lookups++;
+      return new Set(pageIds.filter((id) => imported.has(id)));
+    });
     expect(listed.map((p) => p.id)).toEqual(ids.slice(25));
+    expect(lookups).toBe(3);
   });
 
   test('paging stops after a bounded number of pages', async () => {
@@ -108,9 +113,9 @@ describe('GooglePhotosService — receipt listing', () => {
       1
     );
     let looked = 0;
-    const listed = await svc.listReceiptPhotos(100, async () => {
+    const listed = await svc.listReceiptPhotos(100, async (pageIds) => {
       looked++;
-      return true;
+      return new Set(pageIds);
     });
     expect(listed).toEqual([]);
     expect(looked).toBe(MAX_RECEIPT_SEARCH_PAGES);

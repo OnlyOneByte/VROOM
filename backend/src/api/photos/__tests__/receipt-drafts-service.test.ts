@@ -17,7 +17,7 @@ function makeDeps(overrides: Partial<StageDeps> = {}): StageDeps {
     downloadPhoto: async (id) => Buffer.from(`bytes-${id}`),
     freshUrl: async (id) => `https://photos.fake/${id}`,
     parseImage: async () => ({ amount: 10 }) as ReceiptDraft,
-    isAlreadyImported: async () => false,
+    importedOf: async () => new Set<string>(),
     cachedDraft: () => undefined,
     rememberDraft: () => {},
     ...overrides,
@@ -54,13 +54,14 @@ describe('stageReceiptDrafts', () => {
 
   test('an already-imported photo is filtered out while listing', async () => {
     const deps = makeDeps({
-      listReceiptPhotos: async (_max, skip) => {
+      listReceiptPhotos: async (_max, importedOf) => {
         const all = [photo('m-1'), photo('m-2'), photo('m-3')];
         const kept: PhotosMediaItem[] = [];
-        for (const item of all) if (!(await skip(item.id))) kept.push(item);
+        const imported = await importedOf(all.map((p) => p.id));
+        for (const item of all) if (!imported.has(item.id)) kept.push(item);
         return kept;
       },
-      isAlreadyImported: async (id) => id === 'm-2',
+      importedOf: async (ids) => new Set(ids.filter((id) => id === 'm-2')),
     });
     const drafts = await stageReceiptDrafts(deps);
     expect(drafts.map((d) => d.photoId)).toEqual(['m-1', 'm-3']);
@@ -117,13 +118,14 @@ describe('stageReceiptDrafts', () => {
     let calledWith = -1;
     const all = Array.from({ length: 40 }, (_, i) => photo(`m-${i}`));
     const deps = makeDeps({
-      listReceiptPhotos: async (max, skip) => {
+      listReceiptPhotos: async (max, importedOf) => {
         calledWith = max;
         const kept: PhotosMediaItem[] = [];
-        for (const item of all) if (kept.length < max && !(await skip(item.id))) kept.push(item);
+        const imported = await importedOf(all.map((p) => p.id));
+        for (const item of all) if (kept.length < max && !imported.has(item.id)) kept.push(item);
         return kept;
       },
-      isAlreadyImported: async (id) => Number(id.slice(2)) < 30,
+      importedOf: async (ids) => new Set(ids.filter((id) => Number(id.slice(2)) < 30)),
     });
     const drafts = await stageReceiptDrafts(deps);
     expect(calledWith).toBe(MAX_RECEIPT_PHOTOS_PER_RUN);
@@ -192,11 +194,33 @@ describe('stageReceiptDrafts', () => {
       'cachedDraft',
       'downloadPhoto',
       'freshUrl',
-      'isAlreadyImported',
+      'importedOf',
       'listReceiptPhotos',
       'parseImage',
       'rememberDraft',
     ]);
+  });
+
+  test('a Photos quota error on a thumbnail link stops the run, even for a cached draft', async () => {
+    const deps = makeDeps({
+      listReceiptPhotos: async () => [photo('seen')],
+      cachedDraft: () => ({ amount: 7 }),
+      freshUrl: async () => {
+        throw new SyncError(SyncErrorCode.QUOTA_EXCEEDED, 'quota');
+      },
+    });
+    await expect(stageReceiptDrafts(deps)).rejects.toMatchObject({ reason: 'photos_quota' });
+  });
+
+  test('any other thumbnail failure leaves the row without a thumbnail', async () => {
+    const deps = makeDeps({
+      listReceiptPhotos: async () => [photo('seen')],
+      freshUrl: async () => {
+        throw new SyncError(SyncErrorCode.NETWORK_ERROR, 'timeout');
+      },
+    });
+    const drafts = await stageReceiptDrafts(deps);
+    expect(drafts[0]?.thumbnailUrl).toBeNull();
   });
 
   test('a photo with a cached draft is not downloaded or scanned again', async () => {
