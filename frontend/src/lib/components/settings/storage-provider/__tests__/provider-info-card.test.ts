@@ -290,6 +290,39 @@ describe('ProviderInfoCard header', () => {
 	});
 });
 
+describe('ProviderInfoCard backup cleanup warning', () => {
+	const warning =
+		"Old backups couldn't be removed. VROOM needs permission to list and delete files in this storage.";
+
+	test('a stored warning shows a badge next to the last backup and the reason under ZIP backup', async () => {
+		await mount({
+			lastBackupAt: '2026-05-10T00:00:00.000Z',
+			backupEnabled: true,
+			backupWarning: warning
+		});
+		const badge = screen.getByText("Couldn't remove old backups");
+		expect(badge.parentElement).toBe(screen.getByText('Last backup 12 hours ago').parentElement);
+		expect(screen.getByTestId('backup-warning')).toHaveTextContent(warning);
+		expect(screen.getByRole('switch', { name: 'ZIP backup' })).toHaveAccessibleDescription(warning);
+	});
+
+	test('with ZIP backup off, a stored warning is not shown', async () => {
+		await mount({
+			lastBackupAt: '2026-05-10T00:00:00.000Z',
+			backupEnabled: false,
+			backupWarning: warning
+		});
+		expect(screen.queryByText("Couldn't remove old backups")).not.toBeInTheDocument();
+		expect(screen.queryByTestId('backup-warning')).not.toBeInTheDocument();
+	});
+
+	test('no warning, no badge and no message', async () => {
+		await mount({ lastBackupAt: '2026-05-10T00:00:00.000Z' });
+		expect(screen.queryByText("Couldn't remove old backups")).not.toBeInTheDocument();
+		expect(screen.queryByTestId('backup-warning')).not.toBeInTheDocument();
+	});
+});
+
 describe('ProviderInfoCard toggles', () => {
 	test('google drive offers ZIP backup and sheets sync toggles', async () => {
 		await mount();
