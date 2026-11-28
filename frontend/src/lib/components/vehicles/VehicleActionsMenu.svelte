@@ -10,10 +10,6 @@
 
 	let { open = $bindable(false), trigger, children }: Props = $props();
 
-	function keepTriggerToggle(event: PointerEvent) {
-		if (event.target instanceof Node && trigger?.contains(event.target)) event.preventDefault();
-	}
-
 	function focusTrigger(event: Event) {
 		if (!trigger?.isConnected) return;
 		event.preventDefault();
@@ -27,7 +23,6 @@
 		class="flex w-48 flex-col p-1"
 		aria-label="Vehicle actions"
 		customAnchor={trigger}
-		onInteractOutside={keepTriggerToggle}
 		onCloseAutoFocus={focusTrigger}
 	>
 		{@render children()}

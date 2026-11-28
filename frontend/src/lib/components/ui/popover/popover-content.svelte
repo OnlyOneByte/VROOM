@@ -10,7 +10,6 @@
 		children?: Snippet;
 		onOpenAutoFocus?: (_event: Event) => void;
 		onCloseAutoFocus?: (_event: Event) => void;
-		onInteractOutside?: (_event: PointerEvent) => void;
 		customAnchor?: HTMLElement | null;
 		'aria-label'?: string;
 	}
