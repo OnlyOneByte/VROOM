@@ -1,15 +1,9 @@
-import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { drizzle } from 'drizzle-orm/bun-sqlite';
-import { applyMigration, loadMigrations } from '../../../db/__tests__/migration-helpers';
-import { openAsyncDatabase } from '../../../db/async-sqlite';
-import type { AppDatabase } from '../../../db/connection';
 import type { Photo } from '../../../db/schema';
-import * as schema from '../../../db/schema';
+import { openTestDatabase, type TestDatabase } from '../../../test-helpers/test-db';
 import { PhotoRepository } from '../photo-repository';
 
-let sqliteDb: Database;
-let db: AppDatabase;
+let testDb: TestDatabase;
 let repo: PhotoRepository;
 
 const USER_A = 'user-a';
@@ -20,11 +14,11 @@ const VEH_B1 = 'veh-b1';
 
 let counter = 0;
 
-function seed(): void {
-  sqliteDb.run(
+async function seed(): Promise<void> {
+  await testDb.sql.run(
     `INSERT INTO users (id, email, display_name) VALUES ('${USER_A}', 'a@test.com', 'A'), ('${USER_B}', 'b@test.com', 'B')`
   );
-  sqliteDb.run(
+  await testDb.sql.run(
     `INSERT INTO vehicles (id, user_id, make, model, year) VALUES
       ('${VEH_A1}', '${USER_A}', 'Toyota', 'Camry', 2022),
       ('${VEH_A2}', '${USER_A}', 'Mazda', 'CX5', 2023),
@@ -32,18 +26,15 @@ function seed(): void {
   );
 }
 
-beforeEach(() => {
-  sqliteDb = new Database(':memory:');
-  sqliteDb.run('PRAGMA foreign_keys = ON');
-  for (const m of loadMigrations()) applyMigration(sqliteDb, m);
-  db = drizzle(sqliteDb, { schema });
-  repo = new PhotoRepository(openAsyncDatabase(db.$client).db);
-  seed();
+beforeEach(async () => {
+  testDb = await openTestDatabase();
+  repo = new PhotoRepository(testDb.asyncDb);
+  await seed();
   counter = 0;
 });
 
 afterEach(() => {
-  sqliteDb.close();
+  testDb.close();
 });
 
 function addPhoto(userId: string, entityType: string, entityId: string) {

@@ -1,15 +1,9 @@
-import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { drizzle } from 'drizzle-orm/bun-sqlite';
 import fc from 'fast-check';
-import { applyMigration, loadMigrations } from '../../../db/__tests__/migration-helpers';
-import { openAsyncDatabase } from '../../../db/async-sqlite';
-import type { AppDatabase } from '../../../db/connection';
-import * as schema from '../../../db/schema';
+import { openTestDatabase, type TestDatabase } from '../../../test-helpers/test-db';
 import { OdometerRepository } from '../repository';
 
-let sqliteDb: Database;
-let db: AppDatabase;
+let testDb: TestDatabase;
 let repo: OdometerRepository;
 
 const USER_ID = 'test-user-odo';
@@ -18,54 +12,48 @@ const VEHICLE_ID = 'v-odo-1';
 let expenseCounter = 0;
 let odometerCounter = 0;
 
-function seedTestData(): void {
-  sqliteDb.run(
+async function seedTestData(): Promise<void> {
+  await testDb.sql.run(
     `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'odo@test.com', 'Odo User')`
   );
-  sqliteDb.run(
+  await testDb.sql.run(
     `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('${VEHICLE_ID}', '${USER_ID}', 'Honda', 'Civic', 2023)`
   );
 }
 
-beforeEach(() => {
-  sqliteDb = new Database(':memory:');
-  sqliteDb.run('PRAGMA foreign_keys = ON');
-  const migrations = loadMigrations();
-  for (const m of migrations) {
-    applyMigration(sqliteDb, m);
-  }
-  db = drizzle(sqliteDb, { schema });
-  repo = new OdometerRepository(openAsyncDatabase(db.$client).db);
-  seedTestData();
+beforeEach(async () => {
+  testDb = await openTestDatabase();
+  repo = new OdometerRepository(testDb.asyncDb);
+  await seedTestData();
   expenseCounter = 0;
   odometerCounter = 0;
 });
 
 afterEach(() => {
-  sqliteDb.close();
+  testDb.close();
 });
 
-function insertExpenseWithMileage(mileage: number, dateUnix: number): string {
+async function insertExpenseWithMileage(mileage: number, dateUnix: number): Promise<string> {
   const id = `exp-odo-${++expenseCounter}`;
-  sqliteDb.run(
+  await testDb.sql.run(
     `INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount, mileage)
      VALUES ('${id}', '${VEHICLE_ID}', '${USER_ID}', 'fuel', ${dateUnix}, 50.00, ${mileage})`
   );
   return id;
 }
 
-function insertExpenseWithoutMileage(dateUnix: number): string {
+async function insertExpenseWithoutMileage(dateUnix: number): Promise<string> {
   const id = `exp-nomile-${++expenseCounter}`;
-  sqliteDb.run(
+  await testDb.sql.run(
     `INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount)
      VALUES ('${id}', '${VEHICLE_ID}', '${USER_ID}', 'maintenance', ${dateUnix}, 100.00)`
   );
   return id;
 }
 
-function insertOdometerEntry(odometer: number, dateUnix: number): string {
+async function insertOdometerEntry(odometer: number, dateUnix: number): Promise<string> {
   const id = `odo-${++odometerCounter}`;
-  sqliteDb.run(
+  await testDb.sql.run(
     `INSERT INTO odometer_entries (id, vehicle_id, user_id, odometer, recorded_at)
      VALUES ('${id}', '${VEHICLE_ID}', '${USER_ID}', ${odometer}, ${dateUnix})`
   );
@@ -88,15 +76,15 @@ describe('Odometer UNION query completeness and source labeling', () => {
           const manualIds: string[] = [];
 
           for (const [mileage, date] of expenseMileages) {
-            expenseIds.push(insertExpenseWithMileage(mileage, date));
+            expenseIds.push(await insertExpenseWithMileage(mileage, date));
           }
 
           for (let i = 0; i < noMileageCount; i++) {
-            insertExpenseWithoutMileage(1700000000 + i);
+            await insertExpenseWithoutMileage(1700000000 + i);
           }
 
           for (const [odometer, date] of manualEntries) {
-            manualIds.push(insertOdometerEntry(odometer, date));
+            manualIds.push(await insertOdometerEntry(odometer, date));
           }
 
           const expectedTotal = expenseMileages.length + manualEntries.length;
@@ -125,8 +113,8 @@ describe('Odometer UNION query completeness and source labeling', () => {
             );
           }
 
-          sqliteDb.run(`DELETE FROM expenses WHERE vehicle_id = '${VEHICLE_ID}'`);
-          sqliteDb.run(`DELETE FROM odometer_entries WHERE vehicle_id = '${VEHICLE_ID}'`);
+          await testDb.sql.run(`DELETE FROM expenses WHERE vehicle_id = '${VEHICLE_ID}'`);
+          await testDb.sql.run(`DELETE FROM odometer_entries WHERE vehicle_id = '${VEHICLE_ID}'`);
         }
       ),
       { numRuns: 30 }
@@ -135,7 +123,7 @@ describe('Odometer UNION query completeness and source labeling', () => {
 
   test('pagination returns correct subset', async () => {
     for (let i = 0; i < 5; i++) {
-      insertOdometerEntry(10000 + i * 1000, 1700000000 + i * 86400);
+      await insertOdometerEntry(10000 + i * 1000, 1700000000 + i * 86400);
     }
 
     const page1 = await repo.getHistory(VEHICLE_ID, USER_ID, { limit: 2, offset: 0 });
