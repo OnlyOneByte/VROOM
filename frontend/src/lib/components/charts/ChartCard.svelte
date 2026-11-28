@@ -80,6 +80,12 @@
 	let view = $state<'chart' | 'table'>('chart');
 	let canToggle = $derived(!isLoading && !error && !isEmpty && !!table);
 
+	async function handOffFocus() {
+		gate.reveal();
+		await tick();
+		gate.el?.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
+	}
+
 	let isRetrying = $state(false);
 	let titleEl = $state<HTMLElement | null>(null);
 
@@ -110,7 +116,7 @@
 	</Button>
 {/snippet}
 
-<Card.Root class={className}>
+<Card.Root class={className} onfocusin={() => gate.reveal()}>
 	<Card.Header>
 		<div class="flex items-center justify-between">
 			<div>
@@ -229,6 +235,8 @@
 						style="height: {placeholderHeight}px"
 						role={placeholderLabel ? 'img' : undefined}
 						aria-label={placeholderLabel}
+						tabindex={placeholderLabel ? 0 : undefined}
+						onfocus={handOffFocus}
 					/>
 				{/if}
 			</div>
