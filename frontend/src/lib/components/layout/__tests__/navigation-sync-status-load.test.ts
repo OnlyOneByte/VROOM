@@ -38,6 +38,7 @@ vi.mock('../../sync/SyncStatusInline.svelte', async importOriginal => {
 });
 
 const Navigation = (await import('../Navigation.svelte')).default;
+await import('../nav-overlays.ts');
 
 const alice: User = {
 	id: 'alice',
