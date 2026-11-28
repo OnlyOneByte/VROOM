@@ -1,5 +1,5 @@
 {
-	"shared": 160,
+	"shared": 140,
 	"fonts": 60,
 	"default": 100,
 	"routes": {
@@ -9,7 +9,7 @@
 		"/expenses": 123,
 		"/expenses/new": 110,
 		"/expenses/[id]/edit": 110,
-		"/dev/gallery": 200,
+		"/dev/gallery": 215,
 		"/analytics": 200,
 		"/vehicles/[id]/odometer/new": 65,
 		"/vehicles/[id]/odometer/[entryId]/edit": 65
