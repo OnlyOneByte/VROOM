@@ -33,7 +33,32 @@ const CORE_PAGES: Target[] = [
 	{ name: 'settings', path: () => '/settings' }
 ];
 
+async function drawChartsOnLoad(page: Page) {
+	await page.addInitScript(() => {
+		class OnScreen {
+			constructor(
+				private readonly callback: ConstructorParameters<typeof IntersectionObserver>[0]
+			) {}
+			observe(target: Element) {
+				const entry = {
+					isIntersecting: true,
+					intersectionRatio: 1,
+					target
+				} as IntersectionObserverEntry;
+				queueMicrotask(() => this.callback([entry], this as unknown as IntersectionObserver));
+			}
+			unobserve() {}
+			disconnect() {}
+			takeRecords() {
+				return [];
+			}
+		}
+		window.IntersectionObserver = OnScreen as unknown as typeof IntersectionObserver;
+	});
+}
+
 async function openDemoGarage(page: Page): Promise<Garage> {
+	await drawChartsOnLoad(page);
 	await page.goto('/');
 	await page.getByRole('button', { name: 'See a demo garage' }).click();
 	await page.waitForURL(url => url.pathname === '/dashboard', { timeout: 60_000 });
@@ -50,12 +75,42 @@ async function openDemoGarage(page: Page): Promise<Garage> {
 	return { vehicleId, expenseId: other.id, fillUpId: fillUp.id };
 }
 
-async function blockingViolations(page: Page, testInfo: TestInfo, label: string) {
-	await page.waitForLoadState('networkidle');
+const UNDRAWN_CHART = 'main [data-slot="skeleton"][role="img"]';
+
+async function drawEveryChart(page: Page) {
 	await page.evaluate(() => {
 		for (const details of document.querySelectorAll<HTMLDetailsElement>('main details'))
 			details.open = true;
 	});
+	const undrawn = page.locator(UNDRAWN_CHART).filter({ visible: true });
+	for (let pass = 0; pass < 30 && (await undrawn.count()) > 0; pass++) {
+		await undrawn
+			.first()
+			.focus()
+			.catch(() => undefined);
+		await page.waitForTimeout(100);
+	}
+	await expect(undrawn, 'every chart is drawn before the scan').toHaveCount(0);
+	await page.waitForLoadState('networkidle');
+}
+
+async function settled(page: Page) {
+	const panel = page.locator('main [role="tabpanel"][data-state="active"]');
+	if ((await panel.count()) > 0) await expect(panel).not.toBeEmpty();
+	await page.waitForLoadState('networkidle');
+	await expect(
+		page.locator('main [data-slot="skeleton"]:not([role])').filter({ visible: true }),
+		'the page has finished loading'
+	).toHaveCount(0);
+}
+
+async function blockingViolations(page: Page, testInfo: TestInfo, label: string) {
+	await settled(page);
+	await expect(
+		page.locator('main').getByText(/Couldn.t load/),
+		`${label} shows its data, not a load error`
+	).toHaveCount(0);
+	await drawEveryChart(page);
 	await page.addStyleTag({ content: FREEZE_MOTION });
 	const { violations } = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
 	await testInfo.attach(`axe-${label}.json`, {
@@ -89,6 +144,7 @@ for (const layout of LAYOUTS) {
 					for (let i = 0; i < (await tabs.count()); i++) {
 						const tab = (await tabs.nth(i).textContent())?.trim() ?? String(i);
 						await tabs.nth(i).click();
+						await expect(tabs.nth(i)).toHaveAttribute('aria-selected', 'true');
 						found.push(...(await blockingViolations(page, testInfo, `${target.name} [${tab}]`)));
 					}
 					expect(found).toEqual([]);

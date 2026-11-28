@@ -660,6 +660,7 @@ jobs:
 
   accessibility:
     name: Accessibility (axe)
+    timeout-minutes: 20
     # The core pages against the real backend's demo garage, at 375 and 1280 in light and
     # dark. It fails on any serious or critical WCAG 2.x A/AA violation; every scan's full
     # violation list is attached to the report.
@@ -703,7 +704,7 @@ jobs:
         run: |
           (cd backend && nohup bun src/index.ts > "$RUNNER_TEMP/backend.log" 2>&1 &)
           (cd frontend && PORT=4173 PUBLIC_API_URL=http://127.0.0.1:3001 nohup node build > "$RUNNER_TEMP/frontend.log" 2>&1 &)
-          curl --retry 30 --retry-delay 1 --retry-all-errors -fsS -o /dev/null http://127.0.0.1:3001/api/v1/auth/demo
+          curl --retry 30 --retry-delay 1 --retry-all-errors -fsS http://127.0.0.1:3001/api/v1/auth/demo | jq -e '.data.available == true'
           curl --retry 30 --retry-delay 1 --retry-all-errors -fsS -o /dev/null http://127.0.0.1:4173/
 
       - name: Install Playwright browsers

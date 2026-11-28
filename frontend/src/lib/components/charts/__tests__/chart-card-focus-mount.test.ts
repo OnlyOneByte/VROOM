@@ -104,6 +104,7 @@ describe('ChartCard hands focus to the right place', () => {
 		await settle();
 		document.querySelector<HTMLElement>('[data-slot="skeleton"][role="img"]')?.focus();
 		await settle();
+		expect(screen.getByRole('group', { name: /^Services/ })).toHaveAttribute('tabindex', '0');
 		expect(document.activeElement).toBe(plot());
 		expect(document.activeElement?.getAttribute('role')).toBe('img');
 	});
