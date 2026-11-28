@@ -24,10 +24,15 @@ describe('the runtime-import scan', () => {
 		const source = [
 			"import { curveMonotoneX } from 'd3-shape';",
 			"export { curveLinear } from 'd3-shape';",
-			"export * from 'd3-array';",
+			"export * from 'layerchart';",
 			"import 'd3-scale';"
 		].join('\n');
-		expect(packagesReferencedIn(source)).toEqual(['d3-shape', 'd3-shape', 'd3-array', 'd3-scale']);
+		expect(packagesReferencedIn(source)).toEqual([
+			'd3-shape',
+			'd3-shape',
+			'layerchart',
+			'd3-scale'
+		]);
 	});
 
 	test('ignores type-only and relative imports', () => {
