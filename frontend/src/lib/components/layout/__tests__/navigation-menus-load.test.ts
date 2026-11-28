@@ -37,6 +37,8 @@ vi.mock('../nav-overlays.ts', async importOriginal => {
 });
 
 const Navigation = (await import('../Navigation.svelte')).default;
+await import('../NavPopover.svelte');
+await import('../NavSheet.svelte');
 
 const errors = () => appStore.notifications.filter(n => n.type === 'error').map(n => n.message);
 
