@@ -8,6 +8,7 @@ import {
 } from '../../../test-helpers/fake-google-clients';
 import { GoogleDriveProvider } from '../domains/storage/google-drive-provider';
 import type { StorageRef } from '../domains/storage/storage-provider';
+import { healthCodeOf } from '../provider-status';
 import { GoogleDriveService } from '../services/google-drive-service';
 
 let store: FakeGoogleStore;
@@ -188,6 +189,34 @@ describe('GoogleDriveProvider', () => {
       );
       expect(store.streamedChunks).toBeGreaterThan(0);
       expect(store.streamedChunks).toBeLessThan(16);
+      expect(store.streamSignal?.aborted).toBe(true);
+    });
+
+    test('a rate-limit 403 on a limited download still reads as busy, not as refused access', async () => {
+      const up = await provider.upload({
+        fileName: 'a.jpg',
+        buffer: Buffer.alloc(8),
+        mimeType: 'image/jpeg',
+        entityType: 'vehicle',
+        entityId: 'v-1',
+        pathHint: '',
+      });
+      const ref: StorageRef = { providerType: 'google-drive', externalId: up.externalId };
+      type Get = (params: unknown, opts?: { responseType?: string }) => Promise<unknown>;
+      const files = (driveService as unknown as { drive: { files: { get: Get } } }).drive.files;
+      const realGet = files.get.bind(files);
+      const throttled = JSON.stringify({
+        error: { code: 403, message: 'Rate Limit', errors: [{ reason: 'userRateLimitExceeded' }] },
+      });
+      spyOn(files, 'get').mockImplementation((params, opts) =>
+        opts?.responseType === 'stream'
+          ? Promise.reject(
+              Object.assign(new Error('Rate Limit'), { response: { status: 403, data: throttled } })
+            )
+          : realGet(params, opts)
+      );
+      const failure = await provider.download(ref, { maxBytes: 1024 }).catch((error) => error);
+      expect(healthCodeOf(failure)).toBe('busy');
     });
   });
 

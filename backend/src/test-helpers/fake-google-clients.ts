@@ -60,6 +60,7 @@ const FAKE_STREAM_CHUNK = 64 * 1024;
 export class FakeGoogleStore {
   files = new Map<string, FakeFile>();
   streamedChunks = 0;
+  streamSignal: AbortSignal | undefined;
   permissions = new Map<string, FakePermission[]>();
   spreadsheets = new Map<string, FakeSpreadsheet>();
   private idCounter = 0;
@@ -236,12 +237,16 @@ export function makeFakeDrive(store: FakeGoogleStore): drive_v3.Drive {
       return Promise.resolve({ data: {} });
     },
 
-    get(params: drive_v3.Params$Resource$Files$Get = {}, opts?: { responseType?: string }) {
+    get(
+      params: drive_v3.Params$Resource$Files$Get = {},
+      opts?: { responseType?: string; signal?: AbortSignal }
+    ) {
       store.maybeFail('files.get');
       const file = params.fileId ? store.files.get(params.fileId) : undefined;
       if (!file) return Promise.reject(googleApiError(404, `File not found: ${params.fileId}`));
       if (params.alt === 'media' && opts?.responseType === 'stream') {
         store.streamedChunks = 0;
+        store.streamSignal = opts.signal;
         const chunks = (function* () {
           for (let at = 0; at < file.content.length; at += FAKE_STREAM_CHUNK) {
             store.streamedChunks++;

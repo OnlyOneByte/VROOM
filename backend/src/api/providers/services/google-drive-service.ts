@@ -183,12 +183,17 @@ export class GoogleDriveService {
       );
       return Buffer.from(response.data as ArrayBuffer);
     }
-    const response = await this.drive.files.get(
-      { fileId, alt: 'media' },
-      { responseType: 'stream' }
-    );
+    const download = new AbortController();
+    const response = await this.drive.files
+      .get({ fileId, alt: 'media' }, { responseType: 'stream', signal: download.signal })
+      .catch((error: unknown) => {
+        throw withParsedErrorBody(error);
+      });
     const body = response.data as unknown as Readable;
-    return readWithinSize(body, undefined, options, () => body.destroy());
+    return readWithinSize(body, undefined, options, () => {
+      download.abort();
+      body.destroy();
+    });
   }
 
   async folderExists(folderId: string): Promise<boolean> {
@@ -202,4 +207,15 @@ export class GoogleDriveService {
       return false;
     }
   }
+}
+
+export function withParsedErrorBody(error: unknown): unknown {
+  const response = (error as { response?: { data?: unknown } } | null)?.response;
+  if (!response || typeof response.data !== 'string') return error;
+  try {
+    response.data = JSON.parse(response.data);
+  } catch {
+    return error;
+  }
+  return error;
 }
