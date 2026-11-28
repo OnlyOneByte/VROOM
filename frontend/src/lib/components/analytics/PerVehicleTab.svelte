@@ -460,13 +460,18 @@
 					</div>
 
 					<div class="grid gap-5 md:grid-cols-3">
-						{#each healthParts as part (part.label)}
+						{#each healthParts as part, i (part.label)}
 							<div class="space-y-2">
 								<div class="flex items-center justify-between">
-									<span class="text-sm font-medium">{part.label}</span>
+									<span class="text-sm font-medium" id="health-part-{i}">{part.label}</span>
 									<span class="text-sm font-bold">{part.score}/100</span>
 								</div>
-								<Progress value={part.score} max={100} class="h-2" />
+								<Progress
+									value={part.score}
+									max={100}
+									class="h-2"
+									aria-labelledby="health-part-{i}"
+								/>
 							</div>
 						{/each}
 					</div>
