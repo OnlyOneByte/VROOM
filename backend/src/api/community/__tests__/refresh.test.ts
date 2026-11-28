@@ -161,7 +161,7 @@ describe('community stats refresh against the database', () => {
   });
 
   test('rows stored under an older schema version are released again on the next run', async () => {
-    for (let i = 0; i < 30; i++) seedOwner(db.sqlite, `in-${i}`, true);
+    for (let i = 0; i < 30; i++) await seedOwner(db.sqlite, `in-${i}`, true);
     await refreshCommunityStats(repository, NOW, NO_NOISE);
     db.sqlite.run('UPDATE community_stats SET schema_version = ?', [COMMUNITY_SCHEMA_VERSION - 1]);
 
@@ -172,7 +172,7 @@ describe('community stats refresh against the database', () => {
   });
 
   test('opting out and back in between releases keeps the withdrawn groups hidden until the next release', async () => {
-    for (let i = 0; i < 30; i++) seedOwner(db.sqlite, `in-${i}`, true);
+    for (let i = 0; i < 30; i++) await seedOwner(db.sqlite, `in-${i}`, true);
     await refreshCommunityStats(repository, NOW, NO_NOISE);
     expect(efficiencyRows()).toEqual([{ n_published: 30 }]);
 
