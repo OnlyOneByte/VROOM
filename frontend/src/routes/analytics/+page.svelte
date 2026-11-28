@@ -55,7 +55,6 @@
 	let vehicles = $state<Vehicle[]>([]);
 	let vehiclesLoaded = $state(false);
 	let vehiclesError = $state<string | null>(null);
-	// All-time count of the user's own expenses; null until known or if it can't load.
 	let ownExpenseCount = $state<number | null>(null);
 	let summaryRequest = 0;
 
@@ -228,8 +227,6 @@
 
 	let quickStats = $derived(summary?.quickStats ?? null);
 	let noVehicles = $derived(!isLoading && !error && quickStats?.vehicleCount === 0 && !vehicleIds);
-	// Own cars only and no expenses on them yet: every Explore measure would be empty. Only the
-	// Explore tab steps aside; other tabs can show loans, insurance or trips without any expense.
 	let nothingLogged = $derived(
 		!noVehicles &&
 			vehiclesLoaded &&

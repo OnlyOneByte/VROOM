@@ -41,8 +41,7 @@ beforeEach(() => {
 	getExpenseSummary.mockResolvedValue({ expenseCount: 0 });
 });
 
-/** Wait until both loads the decision rests on have settled, so a "no" is a real no. */
-async function settled() {
+async function bothLoadsSettled() {
 	await waitFor(() => expect(getExpenseSummary).toHaveBeenCalled());
 	await waitFor(() => expect(getVehicles).toHaveBeenCalled());
 	await Promise.allSettled([
@@ -79,7 +78,7 @@ describe('analytics with a car but nothing logged', () => {
 	test('once anything is logged, Explore shows as usual', async () => {
 		getExpenseSummary.mockResolvedValue({ expenseCount: 1 });
 		render(Page);
-		await settled();
+		await bothLoadsSettled();
 
 		expect(screen.getByRole('tablist')).toBeTruthy();
 		expect(screen.queryByRole('heading', { name: 'Nothing to explore yet' })).toBeNull();
@@ -88,7 +87,7 @@ describe('analytics with a car but nothing logged', () => {
 	test('a car shared with me may have data of its own, so Explore shows as usual', async () => {
 		getVehicles.mockResolvedValue([OWN, SHARED]);
 		render(Page);
-		await settled();
+		await bothLoadsSettled();
 
 		expect(screen.queryByRole('heading', { name: 'Nothing to explore yet' })).toBeNull();
 	});
@@ -96,7 +95,7 @@ describe('analytics with a car but nothing logged', () => {
 	test('if the count cannot load, the page makes no claim and Explore shows as usual', async () => {
 		getExpenseSummary.mockRejectedValue(new Error('offline'));
 		render(Page);
-		await settled();
+		await bothLoadsSettled();
 
 		expect(screen.queryByRole('heading', { name: 'Nothing to explore yet' })).toBeNull();
 	});
