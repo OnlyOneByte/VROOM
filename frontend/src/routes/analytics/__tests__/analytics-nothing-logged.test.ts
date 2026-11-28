@@ -66,6 +66,24 @@ describe('analytics with a car but nothing logged', () => {
 		expect(getExpenseSummary).toHaveBeenCalledWith({ period: 'all' });
 	});
 
+	test('Explore waits for the expense count, so it never flashes before the empty state', async () => {
+		let answer: (value: { expenseCount: number }) => void = () => {};
+		getExpenseSummary.mockReturnValue(new Promise(resolve => (answer = resolve)));
+		const { container } = render(Page);
+		await waitFor(() => expect(getVehicles).toHaveBeenCalled());
+		await Promise.allSettled(getVehicles.mock.results.map(r => r.value));
+		await tick();
+
+		expect(container.querySelector('[aria-busy="true"]')).not.toBeNull();
+		expect(container.querySelector('[aria-label="Analytics filters"]')).toBeNull();
+		expect(screen.queryByRole('heading', { name: 'Nothing to explore yet' })).toBeNull();
+
+		answer({ expenseCount: 0 });
+		expect(
+			await screen.findByRole('heading', { name: 'Nothing to explore yet' })
+		).toBeInTheDocument();
+	});
+
 	test('the other tabs stay, since loans, insurance and trips need no expense', async () => {
 		render(Page);
 		await screen.findByRole('heading', { name: 'Nothing to explore yet' });
