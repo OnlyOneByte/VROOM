@@ -437,3 +437,83 @@ describe('Explore: drill into a bar', () => {
 		expect(view.changes.at(-1)).toMatchObject({ sel: '2025-01', seg: 'fuel' });
 	});
 });
+
+describe('Explore: comparisons, legend and per-car averages', () => {
+	test('comparing with the period before draws this period against it', async () => {
+		mocks.query.mockImplementation((request: Request) =>
+			Promise.resolve({
+				...response(request),
+				compare: {
+					range: RANGE,
+					buckets: ['2024-12', '2025-01'],
+					series: [{ key: 'total', label: 'Total', values: [80, 40] }],
+					totals: { value: 120, perBucket: 60, perDistance: 0.4, distance: 300 }
+				}
+			})
+		);
+		mount();
+		await settle();
+		await pick(/^Compare/, 'The period before');
+
+		expect(lastRequest()).toMatchObject({ compare: 'prevPeriod', groupBy: 'none' });
+		const chart = mocks.lines.at(-1)!;
+		expect(chart['y']).toEqual(['current', 'previous']);
+		expect(chart['band']).toEqual({ from: 'previous', to: 'current' });
+		expect((chart['data'] as Array<Record<string, unknown>>)[0]).toMatchObject({
+			current: 100,
+			previous: 80
+		});
+	});
+
+	test('with nothing to compare against it says so and draws only this period', async () => {
+		mount();
+		await settle();
+		await pick(/^Compare/, 'The year before');
+
+		expect(screen.getByText(/There is no data for the year before/)).toBeInTheDocument();
+		expect(mocks.lines.at(-1)?.['y']).toEqual(['current']);
+	});
+
+	test('hiding a series from the legend puts it in the query and clears the selection', async () => {
+		const { changes } = mount({ ...DEFAULT_EXPLORE, sel: '2025-01' });
+		await settle();
+		const chart = mocks.bars.at(-1)!;
+		const fuel = chart.series!.find(s => s.sourceKey === 'fuel')!;
+		(chart['onToggleSeries'] as (key: string) => void)(fuel.key);
+		await settle();
+
+		expect(changes.at(-1)).toMatchObject({ hide: ['fuel'], sel: undefined, seg: undefined });
+		expect(mocks.bars.at(-1)?.['hiddenKeys']).toEqual([fuel.key]);
+	});
+
+	test('selecting a row of the ranking drills into that series over the whole range', async () => {
+		const { changes } = mount({ ...DEFAULT_EXPLORE, per: 'none' });
+		await settle();
+		const ranking = mocks.bars.at(-1)!;
+		(ranking.onSelect as (row: Record<string, unknown>) => void)({ label: 'Maintenance' });
+		await settle();
+
+		expect(changes.at(-1)).toMatchObject({ sel: 'total', seg: 'maintenance' });
+		expect(await screen.findByRole('dialog')).toBeInTheDocument();
+	});
+
+	test('each car on its own asks for every car’s average, and a failed one can be retried', async () => {
+		mocks.query.mockImplementation((request: Request & { compare?: string }) =>
+			request.interval === 'none' && mocks.query.mock.calls.length < 3
+				? Promise.reject(new Error('offline'))
+				: Promise.resolve(response(request))
+		);
+		mount({ ...DEFAULT_EXPLORE, metric: 'costPerDistance', split: 'vehicle', compare: 'cars' });
+		await settle();
+
+		const asked = mocks.query.mock.calls.map(c => (c[0] as Request).interval);
+		expect(asked).toEqual(expect.arrayContaining(['month', 'none']));
+		expect(screen.getByText("Couldn't work out each car's average")).toBeInTheDocument();
+		expect(mocks.lines.map(p => p['description'])).toContain('Average not available');
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		await settle();
+		expect(screen.queryByText("Couldn't work out each car's average")).toBeNull();
+		expect(mocks.lines.at(-1)?.['description']).toMatch(/^Average /);
+	});
+});
