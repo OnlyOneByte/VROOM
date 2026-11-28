@@ -22,10 +22,11 @@ import type {
   UploadParams,
 } from './storage-provider';
 import {
-  assertWithinSize,
   credentialFailureOf,
   type DownloadOptions,
+  isProviderBusy,
   ProviderConfigError,
+  readWithinSize,
 } from './storage-provider';
 
 interface S3Credentials {
@@ -201,21 +202,7 @@ export class S3CompatProvider implements StorageProvider {
       return Buffer.from(await response.Body.transformToByteArray());
     }
     const body = response.Body as unknown as AsyncIterable<Uint8Array> & { destroy?: () => void };
-    const chunks: Buffer[] = [];
-    let total = response.ContentLength ?? 0;
-    try {
-      assertWithinSize(total, options);
-      total = 0;
-      for await (const chunk of body) {
-        total += chunk.length;
-        assertWithinSize(total, options);
-        chunks.push(Buffer.from(chunk));
-      }
-    } catch (error) {
-      body.destroy?.();
-      throw error;
-    }
-    return Buffer.concat(chunks);
+    return readWithinSize(body, response.ContentLength, options, () => body.destroy?.());
   }
 
   async delete(ref: StorageRef): Promise<void> {
@@ -255,6 +242,7 @@ export class S3CompatProvider implements StorageProvider {
       if (error instanceof ValidationError) throw error;
       const credentialFailure = credentialFailureOf(error);
       if (credentialFailure) throw credentialFailure;
+      if (isProviderBusy(error)) throw error;
       const configProblem = this.bucketProblemOf(error);
       if (configProblem) throw new ProviderConfigError(configProblem);
       logger.warn('S3 health check failed', {

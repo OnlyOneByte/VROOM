@@ -43,6 +43,28 @@ export function assertWithinSize(bytes: number, options: DownloadOptions | undef
   throw new PayloadTooLargeError(`The file is larger than the ${limitMb} MB limit`);
 }
 
+export async function readWithinSize(
+  body: AsyncIterable<Uint8Array>,
+  declaredBytes: number | undefined,
+  options: DownloadOptions,
+  stop: () => void
+): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    assertWithinSize(declaredBytes ?? 0, options);
+    for await (const chunk of body) {
+      total += chunk.length;
+      assertWithinSize(total, options);
+      chunks.push(Buffer.from(chunk));
+    }
+  } catch (error) {
+    stop();
+    throw error;
+  }
+  return Buffer.concat(chunks);
+}
+
 export interface StorageProvider {
   readonly type: string;
   readonly capabilities?: StorageCapabilities;
@@ -136,6 +158,21 @@ export function credentialFailureOf(error: unknown): SyncError | null {
     return new SyncError(SyncErrorCode.PERMISSION_DENIED, 'The provider refused access');
   }
   return null;
+}
+
+const BUSY_STATUSES = new Set([429, 500, 503]);
+const BUSY_ERROR_NAMES = new Set(['SlowDown', 'ThrottlingException', 'TooManyRequestsException']);
+
+export function isProviderBusy(error: unknown): boolean {
+  if (isSyncError(error)) return error.code === SyncErrorCode.QUOTA_EXCEEDED;
+  if (typeof error !== 'object' || error === null) return false;
+  const record = error as Record<string, unknown>;
+  const status = statusOf(record);
+  const text = `${String(record.name ?? '')} ${String(record.message ?? '')}`;
+  if (status !== undefined) {
+    return BUSY_STATUSES.has(status) || (status === 403 && isThrottled(record, text));
+  }
+  return BUSY_ERROR_NAMES.has(String(record.name)) || /HTTP (429|500|503)\b/.test(text);
 }
 
 export function credentialCodeOf(error: unknown): 'auth' | 'permission' | null {

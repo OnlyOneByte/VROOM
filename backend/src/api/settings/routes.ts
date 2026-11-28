@@ -137,6 +137,7 @@ function mergeStorageConfig(
 
 const SERVER_OWNED_BACKUP_FIELDS = new Set([
   'lastBackupAt',
+  'backupWarning',
   'sheetsSpreadsheetId',
   'sheetsAutoPausedAt',
 ]);
@@ -154,6 +155,7 @@ function clientBackupConfigPatch(
     for (const [key, value] of Object.entries(settings)) {
       if (!SERVER_OWNED_BACKUP_FIELDS.has(key)) entry[key] = value;
     }
+    if (settings.enabled === false) entry.backupWarning = null;
     providers[providerId] = entry;
   }
   return providers;
