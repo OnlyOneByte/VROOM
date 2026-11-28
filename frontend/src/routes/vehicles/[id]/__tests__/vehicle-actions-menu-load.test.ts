@@ -1,0 +1,182 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import type { Vehicle } from '#lib/types/index.ts';
+
+vi.mock('$app/navigation', () => ({ goto: vi.fn(() => Promise.resolve()) }));
+vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
+
+const notify = vi.hoisted(() => vi.fn());
+vi.mock('#lib/utils/error-handling.ts', async importOriginal => ({
+	...(await importOriginal<typeof import('#lib/utils/error-handling.ts')>()),
+	handleErrorWithNotification: (...args: unknown[]) => notify(...args)
+}));
+
+const menu = vi.hoisted(() => ({
+	requests: 0,
+	fail: true,
+	hold: null as Promise<void> | null
+}));
+vi.mock('#lib/components/vehicles/VehicleActionsMenu.svelte', async importOriginal => {
+	menu.requests += 1;
+	if (menu.hold) await menu.hold;
+	if (menu.fail) throw new Error('chunk failed to load');
+	return importOriginal();
+});
+
+const requested = vi.hoisted(() => new Set<string>());
+vi.mock('#lib/components/vehicles/FinanceTab.svelte', () => {
+	requested.add('finance');
+	return { default: () => {} };
+});
+vi.mock('#lib/components/vehicles/OdometerTab.svelte', () => ({ default: () => {} }));
+vi.mock('#lib/components/vehicles/ShareVehicleDialog.svelte', () => ({ default: () => {} }));
+vi.mock('#lib/components/common/MediaCaptureDialog.svelte', () => ({ default: () => {} }));
+vi.mock('#lib/components/expenses/ExpensesTable.svelte', () => ({ default: () => {} }));
+vi.mock('#lib/components/charts/index.ts', () => ({ AppBarChart: () => {} }));
+vi.mock('#lib/components/charts/ExpenseTrendChart.svelte', () => ({ default: () => {} }));
+vi.mock('#lib/components/charts/FuelEfficiencyTrendChart.svelte', () => ({ default: () => {} }));
+vi.mock('#lib/components/vehicles/VehiclePhotoCarousel.svelte', () => ({ default: () => {} }));
+vi.mock('#lib/components/vehicles/FuelEfficiencyStatsCard.svelte', () => ({ default: () => {} }));
+vi.mock('#lib/components/insurance/InsuranceTab.svelte', () => ({ default: () => {} }));
+
+vi.mock('#lib/services/reminder-api.ts', () => ({
+	reminderApi: { list: () => Promise.resolve([]) }
+}));
+vi.mock('#lib/services/insurance-api.ts', () => ({
+	insuranceApi: { getPoliciesForVehicle: () => Promise.resolve([]) }
+}));
+vi.mock('#lib/services/expense-api.ts', () => ({
+	expenseApi: {
+		getExpensesByVehicle: () => Promise.resolve({ data: [], pagination: { totalCount: 0 } }),
+		getExpenseSummary: () =>
+			Promise.resolve({
+				totalAmount: 0,
+				expenseCount: 0,
+				recentAmount: 0,
+				monthlyAverage: 0,
+				categoryBreakdown: [],
+				monthlyTrend: []
+			})
+	}
+}));
+
+const VEHICLE = {
+	id: 'v1',
+	userId: 'u1',
+	make: 'Toyota',
+	model: 'Camry',
+	year: 2020,
+	vehicleType: 'gas',
+	nickname: 'Daily Driver',
+	createdAt: '2024-01-01T00:00:00.000Z',
+	updatedAt: '2024-01-01T00:00:00.000Z'
+} as unknown as Vehicle;
+
+vi.mock('#lib/services/vehicle-api.ts', () => ({
+	vehicleApi: {
+		getVehicle: () => Promise.resolve(VEHICLE),
+		getVehicleStats: () => Promise.resolve(null),
+		getPhotos: () => Promise.resolve({ data: [] }),
+		getPhotoThumbnailUrl: () => ''
+	}
+}));
+vi.mock('#lib/services/analytics-api.ts', () => ({
+	analyticsApi: { getFuelEfficiency: () => Promise.resolve({ fuelEfficiencyTrend: [] }) }
+}));
+
+import Page from '../+page.svelte';
+await import('#lib/components/ui/popover/index.ts');
+
+const pause = () => new Promise(resolve => setTimeout(resolve, 200));
+
+function screenWidth(wide: boolean) {
+	vi.mocked(window.matchMedia).mockImplementation(
+		query =>
+			({
+				matches: wide && query === '(min-width: 64rem)',
+				addEventListener: vi.fn(),
+				removeEventListener: vi.fn()
+			}) as unknown as MediaQueryList
+	);
+}
+
+async function mount() {
+	render(Page, { props: { data: { vehicleId: 'v1' } } });
+	return screen.findByRole('button', { name: 'More actions' });
+}
+
+let narrowDefault: ((query: string) => MediaQueryList) | undefined;
+
+beforeEach(() => {
+	narrowDefault = vi.mocked(window.matchMedia).getMockImplementation();
+	menu.requests = 0;
+	menu.fail = true;
+	menu.hold = null;
+	requested.clear();
+	notify.mockClear();
+});
+
+afterEach(() => {
+	cleanup();
+	if (narrowDefault) vi.mocked(window.matchMedia).mockImplementation(narrowDefault);
+});
+
+describe('the More actions menu is prefetched only where it can show', () => {
+	test('on a wide screen, where the menu is hidden, the idle prefetch skips it', async () => {
+		screenWidth(true);
+		await mount();
+		await waitFor(() => expect(requested.has('finance')).toBe(true), { timeout: 3000 });
+		await pause();
+		expect(menu.requests).toBe(0);
+	});
+
+	test('on a phone the idle prefetch loads it, and a failed prefetch says nothing', async () => {
+		screenWidth(false);
+		await mount();
+		await waitFor(() => expect(menu.requests).toBeGreaterThan(0), { timeout: 3000 });
+		await pause();
+		expect(notify).not.toHaveBeenCalled();
+	});
+});
+
+describe('a failed menu load', () => {
+	beforeEach(() => screenWidth(true));
+
+	test('pressing More again while the load is still failing shows one error, not two', async () => {
+		let release: () => void = () => {};
+		menu.hold = new Promise(resolve => (release = resolve));
+		const more = await mount();
+
+		await fireEvent.click(more);
+		await fireEvent.click(more);
+		await fireEvent.click(more);
+		expect(more).toHaveAttribute('aria-expanded', 'true');
+
+		release();
+		await waitFor(() => expect(notify).toHaveBeenCalled());
+		await pause();
+		expect(notify).toHaveBeenCalledTimes(1);
+		expect(more).toHaveAttribute('aria-expanded', 'false');
+	});
+
+	test('leaves the menu closed, says so once, and the next press opens it', async () => {
+		const more = await mount();
+
+		await fireEvent.click(more);
+		await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
+		expect(notify.mock.calls[0]?.[1]).toBe("Couldn't open the actions menu");
+		expect(more).toHaveAttribute('aria-expanded', 'false');
+		expect(more).not.toHaveAttribute('aria-controls');
+		expect(screen.queryByRole('dialog', { name: 'Vehicle actions' })).toBeNull();
+
+		menu.fail = false;
+		await fireEvent.click(more);
+		const dialog = await screen.findByRole(
+			'dialog',
+			{ name: 'Vehicle actions' },
+			{ timeout: 4000 }
+		);
+		expect(more).toHaveAttribute('aria-controls', dialog.id);
+		expect(notify).toHaveBeenCalledTimes(1);
+	});
+});

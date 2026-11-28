@@ -4,6 +4,7 @@
 	import type { Snippet } from 'svelte';
 
 	interface Props {
+		id?: string;
 		class?: string;
 		align?: 'start' | 'center' | 'end';
 		sideOffset?: number;
