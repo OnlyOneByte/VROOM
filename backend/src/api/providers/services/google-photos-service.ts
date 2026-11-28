@@ -3,10 +3,16 @@ import { google } from 'googleapis';
 import { CONFIG } from '../../../config';
 import { SyncError, SyncErrorCode } from '../../../errors';
 import { OPERATION_TIMEOUTS } from '../../../utils/timeout';
-import { credentialFailureOf } from '../domains/storage/storage-provider';
+import {
+  credentialFailureOf,
+  type DownloadOptions,
+  isProviderBusy,
+  readWithinSize,
+} from '../domains/storage/storage-provider';
 
 const PHOTOS_API = 'https://photoslibrary.googleapis.com';
 export const VROOM_ALBUM_TITLE = 'VROOM';
+export const MAX_RECEIPT_SEARCH_PAGES = 20;
 
 export interface PhotosMediaItem {
   id: string;
@@ -29,7 +35,7 @@ export interface PhotosClient {
   uploadBytes(buffer: Buffer, mimeType: string, fileName: string): Promise<string>;
   batchCreate(albumId: string, uploadToken: string, fileName: string): Promise<PhotosMediaItem>;
   getMediaItem(mediaItemId: string): Promise<PhotosMediaItem>;
-  downloadMediaItem(mediaItemId: string): Promise<Buffer>;
+  downloadMediaItem(mediaItemId: string, options?: DownloadOptions): Promise<Buffer>;
   listAlbums(): Promise<PhotosAlbum[]>;
   createAlbum(title: string): Promise<PhotosAlbum>;
   searchMediaItems?(albumId: string, pageToken?: string): Promise<PhotosSearchPage>;
@@ -71,11 +77,14 @@ export class GooglePhotosService {
     return item.baseUrl ?? null;
   }
 
-  async download(mediaItemId: string): Promise<Buffer> {
-    return this.client.downloadMediaItem(mediaItemId);
+  async download(mediaItemId: string, options?: DownloadOptions): Promise<Buffer> {
+    return this.client.downloadMediaItem(mediaItemId, options);
   }
 
-  async listReceiptPhotos(maxItems: number): Promise<PhotosMediaItem[]> {
+  async listReceiptPhotos(
+    maxItems: number,
+    skip: (photoId: string) => Promise<boolean> = async () => false
+  ): Promise<PhotosMediaItem[]> {
     if (!this.client.searchMediaItems) {
       throw new SyncError(
         SyncErrorCode.AUTH_INVALID,
@@ -85,14 +94,16 @@ export class GooglePhotosService {
     const albumId = await this.resolveAlbumId();
     const items: PhotosMediaItem[] = [];
     let pageToken: string | undefined;
-    do {
+    for (let pages = 0; pages < MAX_RECEIPT_SEARCH_PAGES; pages++) {
       const page = await this.client.searchMediaItems(albumId, pageToken);
       for (const item of page.items) {
+        if (await skip(item.id)) continue;
         items.push(item);
         if (items.length >= maxItems) return items;
       }
       pageToken = page.nextPageToken;
-    } while (pageToken);
+      if (!pageToken) break;
+    }
     return items;
   }
 
@@ -103,6 +114,7 @@ export class GooglePhotosService {
     } catch (error) {
       const credentialFailure = credentialFailureOf(error);
       if (credentialFailure) throw credentialFailure;
+      if (isProviderBusy(error)) throw error;
       return false;
     }
   }
@@ -139,7 +151,7 @@ export function classifyPhotosApiError(status: number, body: string): SyncError 
     return new SyncError(SyncErrorCode.QUOTA_EXCEEDED, message);
   }
   if (status === 403) return new SyncError(SyncErrorCode.PERMISSION_DENIED, message);
-  return new SyncError(SyncErrorCode.NETWORK_ERROR, message);
+  return new SyncError(SyncErrorCode.NETWORK_ERROR, message, { status });
 }
 
 // Library API upload is a raw bytes POST, so this uses fetch rather than the googleapis SDK.
@@ -223,7 +235,7 @@ function createRealPhotosClient(refreshToken: string): PhotosClient {
       return (await res.json()) as PhotosMediaItem;
     },
 
-    async downloadMediaItem(mediaItemId) {
+    async downloadMediaItem(mediaItemId, options) {
       const res = await authedFetch(`${PHOTOS_API}/v1/mediaItems/${mediaItemId}`, {
         method: 'GET',
       });
@@ -237,11 +249,17 @@ function createRealPhotosClient(refreshToken: string): PhotosClient {
       });
       if (!bytes.ok) {
         throw new SyncError(
-          SyncErrorCode.NETWORK_ERROR,
-          `Google Photos download failed: ${bytes.status}`
+          bytes.status === 429 ? SyncErrorCode.QUOTA_EXCEEDED : SyncErrorCode.NETWORK_ERROR,
+          `Google Photos download failed: ${bytes.status}`,
+          { status: bytes.status }
         );
       }
-      return Buffer.from(await bytes.arrayBuffer());
+      if (options?.maxBytes === undefined || !bytes.body) {
+        return Buffer.from(await bytes.arrayBuffer());
+      }
+      const declared = Number(bytes.headers.get('content-length') ?? 0);
+      const body = bytes.body;
+      return readWithinSize(body, declared, options, () => void body.cancel().catch(() => {}));
     },
 
     listAlbums() {

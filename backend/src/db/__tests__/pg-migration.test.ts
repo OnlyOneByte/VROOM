@@ -17,6 +17,9 @@ const BACKEND = join(import.meta.dir, '../../..');
 const PG_MIGRATIONS = join(BACKEND, 'drizzle-pg');
 const SQLITE_MIGRATIONS = join(BACKEND, 'drizzle');
 
+const HAND_WRITTEN = ['0002_deferred_driver_vehicle_fk.sql'];
+const DEFERRED_FOREIGN_KEYS = ['vehicle_drivers vehicle_drivers_vehicle_id_vehicles_id_fk'];
+
 const pgExports = pg as unknown as Record<string, unknown>;
 const pgTables = Object.values(pgExports).filter((value): value is PgTable => is(value, PgTable));
 
@@ -189,12 +192,28 @@ describe('the Postgres baseline migration', () => {
     try {
       await pgMigrate(pgDrizzle(migrated), { migrationsFolder: PG_MIGRATIONS });
       for (const statement of await ddlFor(pgExports)) await fromSchema.exec(statement);
+      for (const file of HAND_WRITTEN) {
+        await fromSchema.exec(readFileSync(join(PG_MIGRATIONS, file), 'utf-8'));
+      }
       const want = await catalog(fromSchema);
       expect(want.length).toBeGreaterThan(500);
       expect(await catalog(migrated)).toEqual(want);
     } finally {
       await migrated.close();
       await fromSchema.close();
+    }
+  });
+
+  test('defers exactly the listed foreign-key checks to commit', async () => {
+    const client = new PGlite();
+    try {
+      await pgMigrate(pgDrizzle(client), { migrationsFolder: PG_MIGRATIONS });
+      const deferred = await client.query<{ x: string }>(
+        "SELECT conrelid::regclass::text || ' ' || conname AS x FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND condeferrable AND condeferred ORDER BY 1"
+      );
+      expect(deferred.rows.map((r) => r.x)).toEqual(DEFERRED_FOREIGN_KEYS);
+    } finally {
+      await client.close();
     }
   });
 });
