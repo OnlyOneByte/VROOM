@@ -3,6 +3,9 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 
 const vehicleCount = vi.hoisted(() => ({ value: 0 }));
 
+vi.mock('#lib/services/expense-api.ts', () => ({
+	expenseApi: { getExpenseSummary: () => Promise.resolve({ expenseCount: 1 }) }
+}));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('#lib/components/analytics/fuel/FuelStatsTab.svelte', () => ({ default: () => {} }));
 vi.mock('#lib/components/analytics/explore/ExploreTab.svelte', async () => ({

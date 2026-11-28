@@ -1,5 +1,5 @@
 import type { Reminder } from '#lib/types/reminder.ts';
-import { capitalize } from './formatters';
+import { capitalize, toDateInputValue } from './formatters';
 
 const dayFormats = new Map<string, Intl.DateTimeFormat>();
 
@@ -28,7 +28,11 @@ export function reminderTimeZone(): string | undefined {
 }
 
 export function reminderToday(now: number = Date.now()): string {
-	return calendarDay(now, reminderTimeZone());
+	try {
+		return calendarDay(now, reminderTimeZone());
+	} catch {
+		return toDateInputValue(new Date(now));
+	}
 }
 
 export function isReminderTimeDue(

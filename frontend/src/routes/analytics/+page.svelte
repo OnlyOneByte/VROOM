@@ -234,7 +234,9 @@
 		!noVehicles && vehiclesLoaded && vehicles.length > 0 && onlyOwnCars && ownExpenseCount === 0
 	);
 	let checkingForExpenses = $derived(
-		!noVehicles && onlyOwnCars && (!vehiclesLoaded || ownExpenseCount === undefined)
+		!noVehicles &&
+			onlyOwnCars &&
+			(ownExpenseCount === undefined || (ownExpenseCount === 0 && !vehiclesLoaded))
 	);
 	let showTabs = $derived(quickStats ? quickStats.vehicleCount > 0 || !!vehicleIds : !!error);
 	let fuelStats = $derived(summary?.fuelStats ?? null);
