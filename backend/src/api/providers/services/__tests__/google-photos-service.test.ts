@@ -9,6 +9,7 @@ import {
   classifyPhotosApiError,
   GooglePhotosService,
   listAllAlbums,
+  MAX_RECEIPT_SEARCH_PAGES,
   VROOM_ALBUM_TITLE,
 } from '../google-photos-service';
 
@@ -81,10 +82,53 @@ describe('GooglePhotosService — read', () => {
 
   test('healthCheck is true when albums list, false when it errors', async () => {
     expect(await svc.healthCheck()).toBe(true);
-    store.injectFault('listAlbums', photosApiError(500, 'Backend Error'));
+    store.injectFault('listAlbums', photosApiError(502, 'Bad Gateway'));
     expect(await svc.healthCheck()).toBe(false);
     store.injectFault('listAlbums', photosApiError(401, 'Invalid Credentials'));
     await expect(svc.healthCheck()).rejects.toMatchObject({ code: SyncErrorCode.AUTH_INVALID });
+  });
+
+  test.each([429, 500, 503])(
+    'healthCheck passes on a busy %i from the real client, so Test says busy',
+    async (status) => {
+      const busy = classifyPhotosApiError(status, 'busy');
+      store.injectFault('listAlbums', busy);
+      await expect(svc.healthCheck()).rejects.toBe(busy);
+    }
+  );
+
+  test.each([502, 504])(
+    'healthCheck is false for a gateway %i from the real client',
+    async (status) => {
+      store.injectFault('listAlbums', classifyPhotosApiError(status, 'gateway'));
+      expect(await svc.healthCheck()).toBe(false);
+    }
+  );
+});
+
+describe('GooglePhotosService — receipt listing', () => {
+  test('skipped photos do not use up the limit, so later pages are read', async () => {
+    const ids = store.seedSearchablePhotos(
+      Array.from({ length: 30 }, () => ({})),
+      10
+    );
+    const imported = new Set(ids.slice(0, 25));
+    const listed = await svc.listReceiptPhotos(5, async (id) => imported.has(id));
+    expect(listed.map((p) => p.id)).toEqual(ids.slice(25));
+  });
+
+  test('paging stops after a bounded number of pages', async () => {
+    store.seedSearchablePhotos(
+      Array.from({ length: MAX_RECEIPT_SEARCH_PAGES + 5 }, () => ({})),
+      1
+    );
+    let looked = 0;
+    const listed = await svc.listReceiptPhotos(100, async () => {
+      looked++;
+      return true;
+    });
+    expect(listed).toEqual([]);
+    expect(looked).toBe(MAX_RECEIPT_SEARCH_PAGES);
   });
 });
 

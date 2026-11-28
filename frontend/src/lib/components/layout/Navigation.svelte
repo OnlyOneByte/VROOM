@@ -3,7 +3,6 @@
 	import { onMount } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { resolve } from '$app/paths';
-	import { Dialog as DialogPrimitive } from 'bits-ui';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { routes, isFormRoute } from '#lib/routes.ts';
 	import {
@@ -36,13 +35,41 @@
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import Wordmark from '#lib/components/common/Wordmark.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
-	import { Sheet, SheetContent, SheetHeader, SheetTitle } from '#lib/components/ui/sheet/index.ts';
 	import { cn } from '#lib/utils.ts';
 	import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
 
 	const wide = new MediaQuery('min-width: 64rem');
 	let moreOpen = $state(false);
 	let syncOpen = $state(false);
+	let syncTrigger = $state<HTMLElement>();
+	let moreTrigger = $state<HTMLElement>();
+
+	let overlays = $state<Promise<typeof import('./nav-overlays.ts')>>();
+
+	function loadOverlays() {
+		overlays ??= import('./nav-overlays.ts').catch(error => {
+			overlays = undefined;
+			if (moreOpen || syncOpen) handleErrorWithNotification(error, "Couldn't open this menu");
+			moreOpen = false;
+			syncOpen = false;
+			throw error;
+		});
+		return overlays;
+	}
+
+	function prefetchOverlays() {
+		loadOverlays().catch(() => {});
+	}
+
+	function toggleSync() {
+		syncOpen = !syncOpen;
+		prefetchOverlays();
+	}
+
+	function toggleMore() {
+		moreOpen = !moreOpen;
+		prefetchOverlays();
+	}
 
 	let syncStatusModule: Promise<typeof import('../sync/SyncStatusInline.svelte')> | undefined;
 
@@ -55,6 +82,7 @@
 	}
 
 	function prefetchSyncStatus() {
+		prefetchOverlays();
 		loadSyncStatus().catch(() => {});
 	}
 
@@ -157,43 +185,56 @@
 		<span class="sr-only" aria-live="polite" data-testid="sync-status-announcement">
 			{announcedStatus}
 		</span>
-		<DialogPrimitive.Root bind:open={syncOpen}>
-			<DialogPrimitive.Trigger
-				class="inline-flex min-h-10 items-center gap-1.5 rounded-full px-2 text-[13px] font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-				aria-label="Sync status: {syncStatusInfo.text}"
-				onpointerenter={prefetchSyncStatus}
-				onfocusin={prefetchSyncStatus}
-			>
-				<span class="relative {syncStatusInfo.color}">
-					<StatusIcon class="h-5 w-5 {syncState.current === 'syncing' ? 'animate-spin' : ''}" />
-					{#if pendingCount > 0}
-						<Badge
-							variant="secondary"
-							class="absolute -top-2 -right-2 text-xs font-bold h-4 min-w-4 px-0.5 py-0 flex items-center justify-center"
-							aria-label="{pendingCount} pending items"
-						>
-							{pendingCount > 9 ? '9+' : pendingCount}
-						</Badge>
-					{/if}
-				</span>
-				<span class="hidden lg:inline" aria-hidden="true">{syncStatusInfo.text}</span>
-			</DialogPrimitive.Trigger>
-			<DialogPrimitive.Content class={panelClass} trapFocus preventScroll={false}>
-				<DialogPrimitive.Title class="sr-only">Sync status</DialogPrimitive.Title>
-				{#await loadSyncStatus()}
-					<p class="px-3 py-2 text-sm text-muted-foreground" role="status">Loading sync status…</p>
-				{:then { default: SyncStatusInline }}
-					<SyncStatusInline />
-				{:catch}
-					<LoadErrorCard
-						compact
-						title="Couldn't load sync status"
-						message="Check your connection, then reload the page."
-						onRetry={() => location.reload()}
-					/>
-				{/await}
-			</DialogPrimitive.Content>
-		</DialogPrimitive.Root>
+		<button
+			bind:this={syncTrigger}
+			type="button"
+			class="inline-flex min-h-10 items-center gap-1.5 rounded-full px-2 text-[13px] font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			aria-label="Sync status: {syncStatusInfo.text}"
+			aria-haspopup="dialog"
+			aria-expanded={syncOpen}
+			onpointerenter={prefetchSyncStatus}
+			onfocusin={prefetchSyncStatus}
+			onclick={toggleSync}
+		>
+			<span class="relative {syncStatusInfo.color}">
+				<StatusIcon class="h-5 w-5 {syncState.current === 'syncing' ? 'animate-spin' : ''}" />
+				{#if pendingCount > 0}
+					<Badge
+						variant="secondary"
+						class="absolute -top-2 -right-2 text-xs font-bold h-4 min-w-4 px-0.5 py-0 flex items-center justify-center"
+						aria-label="{pendingCount} pending items"
+					>
+						{pendingCount > 9 ? '9+' : pendingCount}
+					</Badge>
+				{/if}
+			</span>
+			<span class="hidden lg:inline" aria-hidden="true">{syncStatusInfo.text}</span>
+		</button>
+		{#if overlays}
+			{#await overlays then { NavPopover }}
+				<NavPopover
+					bind:open={syncOpen}
+					trigger={syncTrigger}
+					title="Sync status"
+					class={panelClass}
+				>
+					{#await loadSyncStatus()}
+						<p class="px-3 py-2 text-sm text-muted-foreground" role="status">
+							Loading sync status…
+						</p>
+					{:then { default: SyncStatusInline }}
+						<SyncStatusInline />
+					{:catch}
+						<LoadErrorCard
+							compact
+							title="Couldn't load sync status"
+							message="Check your connection, then reload the page."
+							onRetry={() => location.reload()}
+						/>
+					{/await}
+				</NavPopover>
+			{/await}
+		{/if}
 	</div>
 {/snippet}
 
@@ -243,50 +284,58 @@
 				</a>
 			{/each}
 			<div class="relative">
-				<DialogPrimitive.Root bind:open={moreOpen}>
-					<DialogPrimitive.Trigger
-						class={cn(
-							'inline-flex items-center gap-1 whitespace-nowrap rounded-full px-3.5 py-[7px] text-sm font-medium transition-colors',
-							'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-							moreActive
-								? 'bg-background text-foreground shadow-sm ring-1 ring-border'
-								: 'text-muted-foreground hover:text-foreground'
-						)}
-					>
-						More
-						<ChevronDown class="h-4 w-4" aria-hidden="true" />
-					</DialogPrimitive.Trigger>
-					<DialogPrimitive.Content class={panelClass} trapFocus preventScroll={false}>
-						<DialogPrimitive.Title class="sr-only">More</DialogPrimitive.Title>
-						<ul class="space-y-0.5">
-							{#each more as item (item.href)}
-								{@const IconComponent = item.icon}
-								<li>
-									<a
-										href={resolve(item.href)}
-										class={cn(
-											'flex items-center gap-3 rounded-[var(--r-md)] px-3 py-2 text-sm font-medium',
-											'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-											isActive(item.href)
-												? 'bg-sunk text-foreground'
-												: 'text-muted-foreground hover:bg-sunk hover:text-foreground'
-										)}
-										aria-current={isActive(item.href) ? 'page' : undefined}
-										onclick={() => (moreOpen = false)}
-									>
-										<IconComponent class="h-5 w-5" aria-hidden="true" />
-										{item.name}
-									</a>
-								</li>
-							{/each}
-						</ul>
-						<div class="mt-1 border-t border-border pt-1">
-							{@render signOut(
-								'flex w-full items-center gap-3 rounded-[var(--r-md)] px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-sunk hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-							)}
-						</div>
-					</DialogPrimitive.Content>
-				</DialogPrimitive.Root>
+				<button
+					bind:this={moreTrigger}
+					type="button"
+					class={cn(
+						'inline-flex items-center gap-1 whitespace-nowrap rounded-full px-3.5 py-[7px] text-sm font-medium transition-colors',
+						'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+						moreActive
+							? 'bg-background text-foreground shadow-sm ring-1 ring-border'
+							: 'text-muted-foreground hover:text-foreground'
+					)}
+					aria-haspopup="dialog"
+					aria-expanded={moreOpen}
+					onpointerenter={prefetchOverlays}
+					onfocusin={prefetchOverlays}
+					onclick={toggleMore}
+				>
+					More
+					<ChevronDown class="h-4 w-4" aria-hidden="true" />
+				</button>
+				{#if overlays}
+					{#await overlays then { NavPopover }}
+						<NavPopover bind:open={moreOpen} trigger={moreTrigger} title="More" class={panelClass}>
+							<ul class="space-y-0.5">
+								{#each more as item (item.href)}
+									{@const IconComponent = item.icon}
+									<li>
+										<a
+											href={resolve(item.href)}
+											class={cn(
+												'flex items-center gap-3 rounded-[var(--r-md)] px-3 py-2 text-sm font-medium',
+												'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+												isActive(item.href)
+													? 'bg-sunk text-foreground'
+													: 'text-muted-foreground hover:bg-sunk hover:text-foreground'
+											)}
+											aria-current={isActive(item.href) ? 'page' : undefined}
+											onclick={() => (moreOpen = false)}
+										>
+											<IconComponent class="h-5 w-5" aria-hidden="true" />
+											{item.name}
+										</a>
+									</li>
+								{/each}
+							</ul>
+							<div class="mt-1 border-t border-border pt-1">
+								{@render signOut(
+									'flex w-full items-center gap-3 rounded-[var(--r-md)] px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-sunk hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+								)}
+							</div>
+						</NavPopover>
+					{/await}
+				{/if}
 			</div>
 		</nav>
 
@@ -351,7 +400,7 @@
 				aria-label="Add expense"
 			>
 				<span
-					class="-mt-[26px] grid size-[58px] place-items-center short:mt-0 short:size-11 rounded-full bg-accent-fill text-accent-fill-foreground shadow-[0_0_0_4px_var(--bar),var(--shadow-pop)] group-focus-visible:ring-2 group-focus-visible:ring-bar-on group-focus-visible:ring-offset-4 group-focus-visible:ring-offset-bar"
+					class="-mt-[26px] grid size-[58px] place-items-center short:mt-0 short:size-11 rounded-full bg-accent-fill text-accent-fill-foreground shadow-[0_0_0_4px_var(--bar),var(--shadow-pop)] group-focus-visible:ring-2 group-focus-visible:ring-bar-on group-focus-visible:ring-offset-4 group-focus-visible:ring-offset-bar group-focus-visible:outline-2 group-focus-visible:outline-offset-[6px] group-focus-visible:outline-foreground"
 					aria-hidden="true"
 				>
 					<Plus class="h-[26px] w-[26px]" />
@@ -368,7 +417,9 @@
 				)}
 				aria-haspopup="dialog"
 				aria-expanded={moreOpen}
-				onclick={() => (moreOpen = true)}
+				onpointerenter={prefetchOverlays}
+				onfocusin={prefetchOverlays}
+				onclick={toggleMore}
 			>
 				<Ellipsis class="h-[22px] w-[22px]" aria-hidden="true" />
 				More
@@ -376,40 +427,32 @@
 		</nav>
 	{/if}
 
-	<Sheet bind:open={moreOpen}>
-		<SheetContent
-			side="bottom"
-			class="max-h-[86vh] rounded-t-[var(--r-xl)] bg-surface px-4 pt-6 pb-[max(1rem,env(safe-area-inset-bottom))]"
-		>
-			<SheetHeader class="p-0">
-				<SheetTitle
-					class="font-(family-name:--font-fig) text-[30px] leading-none font-bold uppercase tracking-[0.02em]"
-				>
-					More
-				</SheetTitle>
-			</SheetHeader>
-			<ul class="overflow-y-auto">
-				{#each sheetItems as item (item.href)}
-					{@const IconComponent = item.icon}
-					<li class="border-b border-border">
-						<a
-							href={resolve(item.href)}
-							class="flex min-h-12 items-center gap-3 rounded-md px-1 text-base font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-							aria-current={isActive(item.href) ? 'page' : undefined}
-							onclick={() => (moreOpen = false)}
-						>
-							<IconComponent class="h-5 w-5 text-muted-foreground" aria-hidden="true" />
-							<span class="flex-1">{item.name}</span>
-							<ChevronRight class="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-						</a>
+	{#if overlays}
+		{#await overlays then { NavSheet }}
+			<NavSheet bind:open={moreOpen}>
+				<ul class="overflow-y-auto">
+					{#each sheetItems as item (item.href)}
+						{@const IconComponent = item.icon}
+						<li class="border-b border-border">
+							<a
+								href={resolve(item.href)}
+								class="flex min-h-12 items-center gap-3 rounded-md px-1 text-base font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+								aria-current={isActive(item.href) ? 'page' : undefined}
+								onclick={() => (moreOpen = false)}
+							>
+								<IconComponent class="h-5 w-5 text-muted-foreground" aria-hidden="true" />
+								<span class="flex-1">{item.name}</span>
+								<ChevronRight class="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+							</a>
+						</li>
+					{/each}
+					<li>
+						{@render signOut(
+							'flex min-h-12 w-full items-center gap-3 rounded-md px-1 text-base font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+						)}
 					</li>
-				{/each}
-				<li>
-					{@render signOut(
-						'flex min-h-12 w-full items-center gap-3 rounded-md px-1 text-base font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-					)}
-				</li>
-			</ul>
-		</SheetContent>
-	</Sheet>
+				</ul>
+			</NavSheet>
+		{/await}
+	{/if}
 {/if}

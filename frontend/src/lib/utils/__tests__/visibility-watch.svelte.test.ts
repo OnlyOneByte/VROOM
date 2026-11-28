@@ -113,6 +113,23 @@ describe('createVisibilityWatch', () => {
 		expect(watch.visible).toBe(true);
 	});
 
+	test('reveal() shows a rendered element before it scrolls into view, but not a hidden one', () => {
+		const shown = document.createElement('div');
+		document.body.append(shown);
+		setRendered(shown, true);
+		const watch = mountWatch(shown);
+		watch.reveal();
+		expect(watch.visible).toBe(true);
+		destroyRoot?.();
+
+		const hidden = document.createElement('div');
+		document.body.append(hidden);
+		setRendered(hidden, false);
+		const other = mountWatch(hidden);
+		other.reveal();
+		expect(other.visible).toBe(false);
+	});
+
 	test('waits until a quarter of the element is on screen', () => {
 		const node = document.createElement('div');
 		document.body.append(node);

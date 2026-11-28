@@ -31,6 +31,7 @@ vi.mock('#lib/utils/sync/sync-manager.ts', () => {
 });
 
 const Navigation = (await import('../Navigation.svelte')).default;
+await import('../nav-overlays.ts');
 
 function row(overrides: Partial<OfflineExpense> & { id: string }): OfflineExpense {
 	return {
@@ -123,6 +124,10 @@ describe('one navigation landmark, every item labelled in text', () => {
 		const add = within(bar).getByRole('link', { name: 'Add expense' });
 		expect(add).toHaveAttribute('href', '/expenses/new');
 		expect(bar).toHaveClass('bg-bar', 'text-bar-fg');
+		expect(add.querySelector('span')).toHaveClass(
+			'group-focus-visible:ring-bar-on',
+			'group-focus-visible:outline-foreground'
+		);
 	});
 
 	it('on a phone, the bottom bar has a top hairline in dark mode', () => {
