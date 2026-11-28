@@ -193,6 +193,14 @@ describe('PerVehicleTab', () => {
 		expect(document.body.textContent ?? '').not.toMatch(/all time|\$0(?![.\d])|Not enough data/);
 	});
 
+	test('each health score bar is named by its label', async () => {
+		render(PerVehicleTab, { preferredVehicleId: 'euro' });
+		await screen.findByRole('heading', { level: 2, name: 'Vehicle health score' });
+		for (const name of ['Maintenance regularity', 'Mileage adherence', 'Insurance coverage']) {
+			expect(screen.getByRole('progressbar', { name })).toBeInTheDocument();
+		}
+	});
+
 	test("a shared car's totals are in its owner's currency", async () => {
 		render(PerVehicleTab, { preferredVehicleId: 'euro' });
 		await screen.findByText(/2017 VW Golf is shared with you and kept in EUR/);
