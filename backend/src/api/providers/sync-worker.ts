@@ -1,7 +1,7 @@
 import { type AppContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import type { PhotoRef } from '../../db/schema';
-import { isSyncError, SyncErrorCode } from '../../errors';
+import { isSyncError, PayloadTooLargeError, SyncErrorCode } from '../../errors';
 import { extractErrorMessage } from '../../utils/error-handling';
 import { logger } from '../../utils/logger';
 import { OPERATION_TIMEOUTS, withTimeout } from '../../utils/timeout';
@@ -229,7 +229,9 @@ async function withHealth<T>(providerId: string, work: Promise<T>, synced = fals
     await noteHealth(providerId, { ok: true, message: 'Connected' }, synced);
     return result;
   } catch (error) {
-    await noteHealth(providerId, healthFailure(healthCodeOf(error)));
+    if (!(error instanceof PayloadTooLargeError)) {
+      await noteHealth(providerId, healthFailure(healthCodeOf(error)));
+    }
     throw error;
   }
 }
@@ -353,7 +355,8 @@ async function recordSyncFailure(
   const isTerminalAuth =
     isSyncError(error) &&
     (error.code === SyncErrorCode.AUTH_INVALID || error.code === SyncErrorCode.PERMISSION_DENIED);
-  const retryCount = isTerminalAuth ? MAX_RETRY_COUNT : priorRetries(ref) + 1;
+  const isTooLarge = error instanceof PayloadTooLargeError;
+  const retryCount = isTerminalAuth || isTooLarge ? MAX_RETRY_COUNT : priorRetries(ref) + 1;
 
   await deps.photoRefRepository.updateStatus(ref.id, {
     status: 'failed',
@@ -363,8 +366,8 @@ async function recordSyncFailure(
   });
 
   logger.warn(
-    isTerminalAuth
-      ? 'Sync worker: ref sync failed with a terminal auth error, will NOT retry'
+    isTerminalAuth || isTooLarge
+      ? 'Sync worker: ref sync failed with an error that cannot change, will NOT retry'
       : 'Sync worker: ref sync failed, will retry',
     {
       refId: ref.id,
@@ -373,6 +376,7 @@ async function recordSyncFailure(
       error: errorMessage,
     }
   );
+  if (isTooLarge) return undefined;
   const code = healthCodeOf(error);
   return code === 'unreachable' || code === 'busy' ? 'unreachable' : undefined;
 }
