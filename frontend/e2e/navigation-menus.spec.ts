@@ -12,7 +12,9 @@ test.describe('Navigation menus on a wide screen', () => {
 	});
 
 	test('More opens on the first press and closes on the next', async ({ page }) => {
-		const more = page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'More' });
+		const more = page
+			.getByRole('navigation', { name: 'Main' })
+			.getByRole('button', { name: 'More' });
 
 		await more.click();
 		await expect(page.getByRole('dialog', { name: 'More' })).toBeVisible();
@@ -56,7 +58,10 @@ test.describe('Navigation menus on a phone', () => {
 		await mockApi(page);
 		await page.goto('/dashboard');
 
-		await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'More' }).click();
+		await page
+			.getByRole('navigation', { name: 'Main' })
+			.getByRole('button', { name: 'More' })
+			.click();
 		const sheet = page.getByRole('dialog', { name: 'More' });
 		await expect(sheet).toBeVisible();
 		await expect(sheet.getByRole('link', { name: 'Settings' })).toBeVisible();
