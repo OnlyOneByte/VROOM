@@ -31,9 +31,6 @@
 			? `every ${form.values.intervalUnit}`
 			: `every ${count} ${form.values.intervalUnit}s`;
 	});
-	// A new reminder's start date is its first due date (the backend sets nextDueDate to it), so a
-	// date of today or earlier is due as soon as it's saved. A recurring expense isn't added on save:
-	// due reminders run on the next app open or "Run due reminders", one expense per missed period.
 	let startHint = $derived.by(() => {
 		if (!form.isNew || !form.values.startDate) return null;
 		const isExpense = form.values.kind === 'expense';

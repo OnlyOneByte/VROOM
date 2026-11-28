@@ -457,13 +457,12 @@
 		}
 	});
 
-	// A vehicle field's error clears as soon as its value is valid; new errors still wait for Save.
 	$effect(() => {
-		const shown = Object.keys(errors).filter(key => key in vehicleForm);
-		if (shown.length === 0) return;
-		const current = validateVehicleFields(vehicleForm);
-		for (const key of shown) {
-			if (!(key in current)) delete errors[key as keyof typeof errors];
+		const shownFieldErrors = Object.keys(errors).filter(key => key in vehicleForm);
+		if (shownFieldErrors.length === 0) return;
+		const stillInvalid = validateVehicleFields(vehicleForm);
+		for (const key of shownFieldErrors) {
+			if (!(key in stillInvalid)) delete errors[key as keyof typeof errors];
 		}
 	});
 

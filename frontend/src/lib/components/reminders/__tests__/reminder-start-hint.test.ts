@@ -20,7 +20,6 @@ function hint(): string | null {
 	return document.getElementById('reminder-start-hint')?.textContent ?? null;
 }
 
-// The form defaults its start date to the real today, so these tests run on the real clock.
 afterEach(() => cleanup());
 
 describe('the reminder start date says when it is first due', () => {
