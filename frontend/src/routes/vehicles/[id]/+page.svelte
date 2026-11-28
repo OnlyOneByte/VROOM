@@ -9,6 +9,7 @@
 		parseMonthToDate
 	} from '#lib/utils/chart-formatters.ts';
 	import { onMount, tick, untrack } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import {
 		Plus,
 		FileText,
@@ -163,15 +164,23 @@
 	let moreMenuOpen = $state(false);
 	let hasOpenedMoreMenu = $state(false);
 	let moreMenuTrigger = $state<HTMLElement | null>(null);
+	let actionsMenuLoading: Promise<void> | null = null;
+	const MORE_MENU_ID = 'vehicle-actions-menu';
+	const moreMenuHidden = new MediaQuery('min-width: 64rem');
 
 	function toggleMoreMenu() {
 		moreMenuOpen = !moreMenuOpen;
-		if (!moreMenuOpen || hasOpenedMoreMenu) return;
-		loadActionsMenu()
-			.then(() => (hasOpenedMoreMenu = true))
+		if (!moreMenuOpen || hasOpenedMoreMenu || actionsMenuLoading) return;
+		actionsMenuLoading = loadActionsMenu()
+			.then(() => {
+				hasOpenedMoreMenu = true;
+			})
 			.catch(error => {
 				moreMenuOpen = false;
 				handleErrorWithNotification(error, "Couldn't open the actions menu");
+			})
+			.finally(() => {
+				actionsMenuLoading = null;
 			});
 	}
 	let detailsOpen = $state(false);
@@ -495,7 +504,8 @@
 			loadOdometerTab,
 			loadFinanceTab,
 			loadInsuranceTab,
-			...(isOwner ? [loadUploadDialog, loadShareDialog, loadActionsMenu] : [])
+			...(isOwner ? [loadUploadDialog, loadShareDialog] : []),
+			...(isOwner && !moreMenuHidden.current ? [loadActionsMenu] : [])
 		]);
 	});
 
@@ -986,6 +996,7 @@
 							aria-label="More actions"
 							aria-haspopup="dialog"
 							aria-expanded={moreMenuOpen}
+							aria-controls={moreMenuOpen && hasOpenedMoreMenu ? MORE_MENU_ID : undefined}
 							onpointerenter={() => void loadActionsMenu().catch(() => {})}
 							onclick={toggleMoreMenu}
 						>
@@ -993,7 +1004,11 @@
 						</Button>
 						{#if hasOpenedMoreMenu}
 							{#await loadActionsMenu() then { default: VehicleActionsMenu }}
-								<VehicleActionsMenu bind:open={moreMenuOpen} trigger={moreMenuTrigger}>
+								<VehicleActionsMenu
+									bind:open={moreMenuOpen}
+									trigger={moreMenuTrigger}
+									id={MORE_MENU_ID}
+								>
 									<Button
 										variant="ghost"
 										class="h-10 w-full justify-start"

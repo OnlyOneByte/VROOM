@@ -5,10 +5,11 @@
 	interface Props {
 		open: boolean;
 		trigger: HTMLElement | null;
+		id: string;
 		children: Snippet;
 	}
 
-	let { open = $bindable(false), trigger, children }: Props = $props();
+	let { open = $bindable(false), trigger, id, children }: Props = $props();
 
 	function focusTrigger(event: Event) {
 		if (!trigger?.isConnected) return;
@@ -19,6 +20,7 @@
 
 <Popover.Root bind:open>
 	<Popover.Content
+		{id}
 		align="end"
 		class="flex w-48 flex-col p-1"
 		aria-label="Vehicle actions"
