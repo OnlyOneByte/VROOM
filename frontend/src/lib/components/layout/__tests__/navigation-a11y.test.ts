@@ -31,6 +31,7 @@ vi.mock('#lib/utils/sync/sync-manager.ts', () => {
 });
 
 const Navigation = (await import('../Navigation.svelte')).default;
+await import('../nav-overlays.ts');
 
 function row(overrides: Partial<OfflineExpense> & { id: string }): OfflineExpense {
 	return {
