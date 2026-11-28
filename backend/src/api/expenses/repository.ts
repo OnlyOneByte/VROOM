@@ -658,7 +658,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
         .select()
         .from(expenses)
         .where(and(eq(expenses.userId, filters.userId ?? ''), ...conditions))
-        .orderBy(desc(expenses.date));
+        .orderBy(desc(expenses.date), desc(expenses.id));
 
       return result;
     } catch (error) {

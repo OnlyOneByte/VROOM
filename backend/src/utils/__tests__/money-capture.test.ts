@@ -53,7 +53,12 @@ async function get(ctx: TestApp, path: string): Promise<unknown> {
   expect(res.status, `${path}: ${text.slice(0, 200)}`).toBe(200);
   return res.headers.get('content-type')?.includes('json')
     ? stable(JSON.parse(text))
-    : text.replace(/\b[a-z0-9]{24,}\b/g, '<id>');
+    : rowsInOrder(text.replace(/\b[a-z0-9]{24,}\b/g, '<id>'));
+}
+
+function rowsInOrder(csv: string): string {
+  const [header = '', ...rows] = csv.split('\n');
+  return [header, ...rows.sort()].join('\n');
 }
 
 async function idsOf(ctx: TestApp, sql: string): Promise<string[]> {
