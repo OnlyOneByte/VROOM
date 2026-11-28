@@ -30,6 +30,7 @@ import { resolveModelSettings } from '../domains/model/model-registry';
 import { postModelJson } from '../domains/model/model-transport';
 import { s3RequestHandlerFor, s3RequestTimeoutMs } from '../domains/storage/s3-compat-provider';
 import { healthCodeOf } from '../provider-status';
+import { classifyPhotosApiError } from '../services/google-photos-service';
 
 let ctx: TestApp;
 const stubLookup = outboundResolver.lookup;
@@ -208,6 +209,22 @@ describe('provider endpoints with private endpoints blocked', () => {
     expect(healthCodeOf({ $metadata: { httpStatusCode: 502 } })).toBe('unreachable');
     expect(healthCodeOf(new Error('provider returned HTTP 504'))).toBe('unreachable');
   });
+
+  test.each([
+    [429, 'busy'],
+    [500, 'busy'],
+    [503, 'busy'],
+    [502, 'unreachable'],
+    [504, 'unreachable'],
+  ] as const)(
+    'a %i means the same thing from Google Photos, Drive, S3 and AI providers',
+    (status, code) => {
+      expect(healthCodeOf(classifyPhotosApiError(status, 'x'))).toBe(code);
+      expect(healthCodeOf({ response: { status } })).toBe(code);
+      expect(healthCodeOf({ $metadata: { httpStatusCode: status } })).toBe(code);
+      expect(healthCodeOf(new Error(`vlm provider returned HTTP ${status}`))).toBe(code);
+    }
+  );
 
   test.each([
     ['plain http to a host name', 'http://nas.home.example:9000', ['93.184.215.14']],

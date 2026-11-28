@@ -88,7 +88,8 @@ describe('POST /api/v1/assistant/chat', () => {
   test.each([
     [401, 502, "didn't accept its key"],
     [429, 503, 'limiting requests'],
-    [503, 502, 'could not be reached'],
+    [503, 503, 'busy right now'],
+    [502, 502, 'could not be reached'],
   ])(
     'a provider HTTP %i answers %i saying what went wrong, never a faked reply',
     async (upstream, status, text) => {
