@@ -18,7 +18,7 @@ test.describe('Navigation menus on a wide screen', () => {
 		await expect(page.getByRole('dialog', { name: 'More' })).toBeVisible();
 		await expect(more).toHaveAttribute('aria-expanded', 'true');
 
-		await more.click();
+		await more.click({ delay: 100 });
 		await expect(page.getByRole('dialog', { name: 'More' })).toBeHidden();
 		await expect(more).toHaveAttribute('aria-expanded', 'false');
 	});
@@ -27,7 +27,7 @@ test.describe('Navigation menus on a wide screen', () => {
 		await page.getByRole('button', { name: 'More' }).click();
 		await expect(page.getByRole('dialog', { name: 'More' })).toBeVisible();
 
-		await page.getByRole('heading', { name: 'Dashboard' }).click();
+		await page.mouse.click(20, 600);
 		await expect(page.getByRole('dialog', { name: 'More' })).toBeHidden();
 	});
 
@@ -39,7 +39,7 @@ test.describe('Navigation menus on a wide screen', () => {
 		await status.click();
 		await expect(page.getByRole('dialog', { name: 'Sync status' })).toBeVisible();
 
-		await status.click();
+		await status.click({ delay: 100 });
 		await expect(page.getByRole('dialog', { name: 'Sync status' })).toBeHidden();
 		await expect(status).toBeFocused();
 	});
