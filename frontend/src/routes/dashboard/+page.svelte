@@ -108,7 +108,6 @@
 	]);
 	let currentStep = $derived(onboardingSteps.findIndex(step => !step.done));
 
-	// Only when the per-distance query worked, and only for own cars (a shared car can be left out).
 	let explainNoPerDistance = $derived.by(() => {
 		if (!periodData.perDistance) return false;
 		const owned = new Set(ownedVehicles.map(v => v.id));
@@ -472,7 +471,6 @@
 						{:else if i === currentStep}
 							<span class="text-sm font-medium text-foreground">{step.label}</span>
 						{:else}
-							<!-- A later step stays plain text: it can't be done until the one before it is. -->
 							<span class="text-sm text-muted-foreground">{step.label}</span>
 						{/if}
 					</li>

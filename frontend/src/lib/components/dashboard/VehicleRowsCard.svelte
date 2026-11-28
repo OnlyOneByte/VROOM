@@ -10,7 +10,6 @@
 		rows: VehicleRow[];
 		periodLabel: string;
 		distanceLabel: string;
-		/** Explain the "—" under the list: an owned row has no cost per distance and the query worked. */
 		explainNoPerDistance?: boolean;
 	}
 
