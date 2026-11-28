@@ -1,6 +1,7 @@
 <script lang="ts">
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
-	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { COMMON_MESSAGES } from '#lib/constants/messages.ts';
 	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -55,7 +56,7 @@
 	let vehicles = $state<Vehicle[]>([]);
 	let vehiclesLoaded = $state(false);
 	let vehiclesError = $state<string | null>(null);
-	let ownExpenseCount = $state<number | null>(null);
+	let ownExpenseCount = $state<number | null | undefined>(undefined);
 	let summaryRequest = 0;
 
 	let filters = $derived(parseAnalyticsFilters(page.url.searchParams));
@@ -153,7 +154,8 @@
 		try {
 			const { expenseApi } = await import('#lib/services/expense-api.ts');
 			ownExpenseCount = (await expenseApi.getExpenseSummary({ period: 'all' })).expenseCount;
-		} catch {
+		} catch (e) {
+			logLoadFailure(e, "Couldn't load the expense count");
 			ownExpenseCount = null;
 		}
 	}
@@ -227,13 +229,14 @@
 
 	let quickStats = $derived(summary?.quickStats ?? null);
 	let noVehicles = $derived(!isLoading && !error && quickStats?.vehicleCount === 0 && !vehicleIds);
+	let onlyOwnCars = $derived(!vehiclesError && vehicles.every(v => !v.sharedAccess));
 	let nothingLogged = $derived(
+		!noVehicles && vehiclesLoaded && vehicles.length > 0 && onlyOwnCars && ownExpenseCount === 0
+	);
+	let checkingForExpenses = $derived(
 		!noVehicles &&
-			vehiclesLoaded &&
-			!vehiclesError &&
-			vehicles.length > 0 &&
-			vehicles.every(v => !v.sharedAccess) &&
-			ownExpenseCount === 0
+			onlyOwnCars &&
+			(ownExpenseCount === undefined || (ownExpenseCount === 0 && !vehiclesLoaded))
 	);
 	let showTabs = $derived(quickStats ? quickStats.vehicleCount > 0 || !!vehicleIds : !!error);
 	let fuelStats = $derived(summary?.fuelStats ?? null);
@@ -270,6 +273,12 @@
 
 {#snippet exploreFilterChips()}
 	{@render filterChips(true)}
+{/snippet}
+
+{#snippet explorePlaceholder()}
+	<div class="flex min-h-[480px] justify-center p-8" aria-busy="true">
+		<LoaderCircle class="h-8 w-8 animate-spin text-muted-foreground" />
+	</div>
 {/snippet}
 
 {#snippet tabLoadError(name: string)}
@@ -346,15 +355,15 @@
 							{#snippet action()}
 								<Button size="lg" href={resolve(routes.expenseNew)}>
 									<Plus class="mr-2 h-4 w-4" aria-hidden="true" />
-									Add first expense
+									{COMMON_MESSAGES.ADD_FIRST_EXPENSE}
 								</Button>
 							{/snippet}
 						</EmptyState>
+					{:else if checkingForExpenses}
+						{@render explorePlaceholder()}
 					{:else}
 						{#await import('#lib/components/analytics/explore/ExploreTab.svelte')}
-							<div class="flex min-h-[480px] justify-center p-8" aria-busy="true">
-								<LoaderCircle class="h-8 w-8 animate-spin text-muted-foreground" />
-							</div>
+							{@render explorePlaceholder()}
 						{:then { default: ExploreTab }}
 							<ExploreTab
 								query={explore}

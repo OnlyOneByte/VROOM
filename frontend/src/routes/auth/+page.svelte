@@ -65,7 +65,12 @@
 	let optionsCard = $state<HTMLElement | null>(null);
 	let signupInfo = $state<PublicSignupInfo | null>(null);
 
-	const isFirstVisit = $derived(page.url.searchParams.has('start'));
+	const authError = $derived(page.url.searchParams.get('auth_error'));
+	const refusedNewAccount = $derived(authError?.startsWith('signup_') ?? false);
+	const takesNewAccounts = $derived(signupInfo?.mode !== 'closed' && authError !== 'signup_closed');
+	const isFirstVisit = $derived(
+		(page.url.searchParams.has('start') || refusedNewAccount) && takesNewAccounts
+	);
 
 	const newHereLine = $derived.by(() => {
 		if (!signupInfo) return null;
@@ -83,11 +88,10 @@
 		}
 	});
 
-	const authError = $derived(page.url.searchParams.get('auth_error'));
 	const authErrorMessage = $derived(authError ? (authErrorMessages[authError] ?? null) : null);
 	const showNewHereLine = $derived(
 		newHereLine !== null &&
-			!(authError?.startsWith('signup_') && authErrorMessage) &&
+			!(refusedNewAccount && authErrorMessage) &&
 			!isLoadingProviders &&
 			!fetchError &&
 			providers.length > 0

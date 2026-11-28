@@ -152,6 +152,35 @@ describe('sign-in page', () => {
 		);
 	});
 
+	test('arriving from Get started on a server taking no new accounts, the page reads as sign-in', async () => {
+		page.url = new URL('https://app.example/auth?start');
+		authApi.getProviders.mockResolvedValue([{ id: 'google', displayName: 'Google' }]);
+		authApi.getSignupInfo.mockResolvedValue({ mode: 'closed', domainRestricted: false });
+		render(AuthPage);
+		expect(await screen.findByTestId('signup-mode-line')).toHaveTextContent(
+			'This server isn’t taking new accounts.'
+		);
+		expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Welcome back');
+		expect(screen.queryByText(/Let’s go|no separate sign-up/)).not.toBeInTheDocument();
+	});
+
+	test('a newcomer refused on the way back from the provider is not welcomed back', async () => {
+		page.url = new URL('https://app.example/auth?auth_error=signup_invite_required');
+		authApi.getProviders.mockResolvedValue([{ id: 'google', displayName: 'Google' }]);
+		render(AuthPage);
+		await signupInfoSettled();
+		expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Let’s go');
+		expect(screen.queryByText(/Welcome back|signed up with/)).not.toBeInTheDocument();
+	});
+
+	test('a closed-server refusal reads as sign-in, not as a fresh start', async () => {
+		page.url = new URL('https://app.example/auth?auth_error=signup_closed');
+		authApi.getProviders.mockResolvedValue([{ id: 'google', displayName: 'Google' }]);
+		render(AuthPage);
+		await signupInfoSettled();
+		expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Welcome back');
+	});
+
 	test('when the sign-up mode cannot load, the page makes no promise about new accounts', async () => {
 		authApi.getProviders.mockResolvedValue([{ id: 'google', displayName: 'Google' }]);
 		authApi.getSignupInfo.mockRejectedValue(new ApiError('Network error', 0));

@@ -1,6 +1,7 @@
 import { EXPENSE_CATEGORIES } from '#lib/constants/expense-categories.ts';
 import { toDateInputValue } from '#lib/utils/formatters.ts';
 import { getDistanceUnitLabel } from '#lib/utils/units.ts';
+import { reminderToday } from '#lib/utils/reminder-helpers.ts';
 import type { SplitAllocationDraft } from '#lib/utils/expense-helpers.ts';
 import type { ExpenseCategory, ReminderWithVehicles, Vehicle } from '#lib/types/index.ts';
 import type { TriggerMode } from '#lib/types/reminder.ts';
@@ -8,6 +9,7 @@ import type { TriggerMode } from '#lib/types/reminder.ts';
 export const FREQUENCIES = ['weekly', 'monthly', 'yearly', 'custom'] as const;
 export const INTERVAL_UNITS = ['day', 'week', 'month', 'year'] as const;
 export { EXPENSE_CATEGORIES };
+export const MAX_CATCH_UP_EXPENSES = 12;
 
 export type Frequency = (typeof FREQUENCIES)[number];
 export type IntervalUnit = (typeof INTERVAL_UNITS)[number];
@@ -45,7 +47,7 @@ export function emptyReminderDraft(vehicles: Vehicle[], today: Date): ReminderDr
 		frequency: 'monthly',
 		intervalValue: '',
 		intervalUnit: 'month',
-		startDate: toDateInputValue(today),
+		startDate: reminderToday(today.getTime()),
 		endDate: '',
 		selectedVehicleIds: vehicles.length === 1 && vehicles[0] ? [vehicles[0].id] : [],
 		expenseCategory: 'financial',

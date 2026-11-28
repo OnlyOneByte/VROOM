@@ -4,7 +4,8 @@
 	import { paramRoutes, routes } from '#lib/routes.ts';
 	import { buildVehicleColorMap } from '#lib/utils/chart-colors.ts';
 	import { formatCurrency } from '#lib/utils/formatters.ts';
-	import { noPerDistanceReason, type VehicleRow } from './dashboard-data';
+	import type { VehicleRow } from './dashboard-data';
+	import NoPerDistanceNote from './NoPerDistanceNote.svelte';
 
 	interface Props {
 		rows: VehicleRow[];
@@ -66,11 +67,7 @@
 			{/each}
 		</ul>
 		{#if explainNoPerDistance}
-			<p class="mt-2 text-sm text-muted-foreground" data-testid="no-per-distance-note">
-				No cost per {distanceLabel} <span aria-hidden="true">(—)</span>: {noPerDistanceReason(
-					periodLabel
-				)}
-			</p>
+			<NoPerDistanceNote class="mt-2" {distanceLabel} periodChip={periodLabel} />
 		{/if}
 	</Card.Content>
 </Card.Root>

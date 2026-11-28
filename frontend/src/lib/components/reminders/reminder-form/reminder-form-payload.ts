@@ -1,5 +1,5 @@
 import { buildSplitConfig } from '#lib/utils/expense-helpers.ts';
-import { toDateInputValue } from '#lib/utils/formatters.ts';
+import { reminderTimeZone, reminderToday } from '#lib/utils/reminder-helpers.ts';
 import type { Reminder } from '#lib/types/reminder.ts';
 import {
 	hasMileageTrigger,
@@ -10,19 +10,10 @@ import {
 
 export type ReminderPayload = Partial<Reminder> & { vehicleIds: string[]; timeZone?: string };
 
-function browserTimeZone(): string | undefined {
-	try {
-		const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-		return typeof zone === 'string' && zone !== '' ? zone : undefined;
-	} catch {
-		return undefined;
-	}
-}
-
 export function buildReminderPayload(draft: ReminderDraft): ReminderPayload {
 	const isExpense = draft.kind === 'expense';
 	const mileage = hasMileageTrigger(draft.triggerMode);
-	const timeZone = browserTimeZone();
+	const timeZone = reminderTimeZone();
 	const timeAxis = hasTimeTrigger(draft.triggerMode);
 	const customInterval = timeAxis && draft.frequency === 'custom';
 	return {
@@ -37,7 +28,7 @@ export function buildReminderPayload(draft: ReminderDraft): ReminderPayload {
 		frequency: draft.frequency,
 		intervalValue: customInterval ? parseInt(draft.intervalValue, 10) : null,
 		intervalUnit: customInterval ? draft.intervalUnit : null,
-		startDate: draft.startDate || toDateInputValue(new Date()),
+		startDate: draft.startDate || reminderToday(),
 		endDate: timeAxis ? draft.endDate || null : null,
 		...(timeZone ? { timeZone } : {}),
 		vehicleIds: draft.selectedVehicleIds,

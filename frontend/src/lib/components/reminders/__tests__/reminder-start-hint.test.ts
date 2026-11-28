@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/svelte';
 import { ReminderFormState } from '../reminder-form/reminder-form-state.svelte';
 import {
@@ -20,7 +20,20 @@ function hint(): string | null {
 	return document.getElementById('reminder-start-hint')?.textContent ?? null;
 }
 
-afterEach(() => cleanup());
+function inZone(timeZone: string): string {
+	const real = Intl.DateTimeFormat.prototype.resolvedOptions;
+	vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockImplementation(function (
+		this: Intl.DateTimeFormat
+	) {
+		return { ...real.call(this), timeZone };
+	});
+	return new Intl.DateTimeFormat('en-CA', { timeZone }).format(Date.now());
+}
+
+afterEach(() => {
+	cleanup();
+	vi.restoreAllMocks();
+});
 
 describe('the reminder start date says when it is first due', () => {
 	test('a new reminder starting today warns it is due as soon as it is saved', () => {
@@ -67,12 +80,22 @@ describe('the reminder start date says when it is first due', () => {
 		);
 	});
 
-	test('a recurring expense with a past start date warns that missed periods are added', () => {
+	test('a recurring expense with a past start date says missed periods are added, up to the cap', () => {
 		renderNew({ kind: 'expense', startDate: '2001-01-15' });
 		expect(hint()).toBe(
-			'This date has passed, so expenses are added for the periods since then. Pick today or a later date if you only want new ones.'
+			'This date has passed, so one expense is added for each missed period since then, up to 12. Pick today or a later date if you only want new ones.'
 		);
 	});
+
+	test.each(['Pacific/Kiritimati', 'Pacific/Pago_Pago'])(
+		'today is the calendar day in the time zone sent with the reminder (%s)',
+		timeZone => {
+			const todayThere = inZone(timeZone);
+			const form = renderNew();
+			expect(form.values.startDate).toBe(todayThere);
+			expect(hint()).toContain('It’s first due today');
+		}
+	);
 
 	test('editing an existing reminder shows no first-due hint', () => {
 		const form = new ReminderFormState();

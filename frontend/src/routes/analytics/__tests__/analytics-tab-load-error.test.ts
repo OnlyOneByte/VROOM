@@ -5,6 +5,9 @@ const failedChunk = vi.hoisted(() => () => {
 	throw new Error('Failed to fetch dynamically imported module');
 });
 
+vi.mock('#lib/services/expense-api.ts', () => ({
+	expenseApi: { getExpenseSummary: () => Promise.resolve({ expenseCount: 1 }) }
+}));
 vi.mock('#lib/components/analytics/explore/ExploreTab.svelte', failedChunk);
 vi.mock('#lib/components/analytics/fuel/FuelStatsTab.svelte', failedChunk);
 vi.mock('#lib/components/analytics/CrossVehicleTab.svelte', failedChunk);

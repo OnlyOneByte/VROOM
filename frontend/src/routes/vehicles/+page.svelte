@@ -9,11 +9,8 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import NoVehiclesEmptyState from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import SharedWithMeCard from '#lib/components/dashboard/SharedWithMeCard.svelte';
-	import {
-		combinePeriodSpend,
-		noPerDistanceReason,
-		PERIOD_PHRASES
-	} from '#lib/components/dashboard/dashboard-data.ts';
+	import NoPerDistanceNote from '#lib/components/dashboard/NoPerDistanceNote.svelte';
+	import { combinePeriodSpend, PERIOD_PHRASES } from '#lib/components/dashboard/dashboard-data.ts';
 	import { loadPeriodSpend, type PeriodData } from '#lib/components/dashboard/period-spend.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { shareApi } from '#lib/services/share-api.ts';
@@ -213,11 +210,7 @@
 				{/each}
 			</ul>
 			{#if periodData.perDistance && owned.some(v => running(v) === null)}
-				<p class="text-sm text-muted-foreground" data-testid="no-per-distance-note">
-					No cost per {distanceLabel} <span aria-hidden="true">(—)</span>: {noPerDistanceReason(
-						PERIOD_PHRASES['30d'].chip
-					)}
-				</p>
+				<NoPerDistanceNote {distanceLabel} periodChip={PERIOD_PHRASES['30d'].chip} />
 			{/if}
 		{/if}
 
