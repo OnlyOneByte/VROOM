@@ -164,7 +164,13 @@ const BUSY_STATUSES = new Set([429, 500, 503]);
 const BUSY_ERROR_NAMES = new Set(['SlowDown', 'ThrottlingException', 'TooManyRequestsException']);
 
 export function isProviderBusy(error: unknown): boolean {
-  if (isSyncError(error)) return error.code === SyncErrorCode.QUOTA_EXCEEDED;
+  if (isSyncError(error)) {
+    const status = (error.details as { status?: unknown } | undefined)?.status;
+    return (
+      error.code === SyncErrorCode.QUOTA_EXCEEDED ||
+      (typeof status === 'number' && BUSY_STATUSES.has(status))
+    );
+  }
   if (typeof error !== 'object' || error === null) return false;
   const record = error as Record<string, unknown>;
   const status = statusOf(record);

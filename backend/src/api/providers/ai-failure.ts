@@ -19,6 +19,8 @@ export function aiFailure(error: unknown, unreachableMessage: string): AppError 
         "The AI provider didn't accept its key. Check it in Settings, then try again.",
         502
       );
+    case 'busy':
+      return new AppError('The AI provider is busy right now. Try again in a few minutes.', 503);
     case 'config':
       return new AppError(
         "The AI provider didn't accept the request. Check the key and model name in Settings.",

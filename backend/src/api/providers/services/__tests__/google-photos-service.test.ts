@@ -86,9 +86,24 @@ describe('GooglePhotosService — read', () => {
     expect(await svc.healthCheck()).toBe(false);
     store.injectFault('listAlbums', photosApiError(401, 'Invalid Credentials'));
     await expect(svc.healthCheck()).rejects.toMatchObject({ code: SyncErrorCode.AUTH_INVALID });
-    store.injectFault('listAlbums', photosApiError(429, 'Too Many Requests'));
-    await expect(svc.healthCheck()).rejects.toMatchObject({ status: 429 });
   });
+
+  test.each([429, 500, 503])(
+    'healthCheck passes on a busy %i from the real client, so Test says busy',
+    async (status) => {
+      const busy = classifyPhotosApiError(status, 'busy');
+      store.injectFault('listAlbums', busy);
+      await expect(svc.healthCheck()).rejects.toBe(busy);
+    }
+  );
+
+  test.each([502, 504])(
+    'healthCheck is false for a gateway %i from the real client',
+    async (status) => {
+      store.injectFault('listAlbums', classifyPhotosApiError(status, 'gateway'));
+      expect(await svc.healthCheck()).toBe(false);
+    }
+  );
 });
 
 describe('GooglePhotosService — receipt listing', () => {
