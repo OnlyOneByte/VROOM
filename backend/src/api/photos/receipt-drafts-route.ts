@@ -106,13 +106,16 @@ routes.get(
     const vlmVersion = vlmRow.updatedAt?.getTime() ?? 0;
     const draftKey = (photoId: string) => `${user.id}:${vlmRow.id}:${vlmVersion}:${photoId}`;
     const deps: StageDeps = {
-      listReceiptPhotos: (max, skip) => photosService.listReceiptPhotos(max, skip),
+      listReceiptPhotos: (max, importedOf) => photosService.listReceiptPhotos(max, importedOf),
       downloadPhoto: (id) => photosService.download(id, { maxBytes: MAX_SCAN_BYTES }),
       freshUrl: (id) => photosService.getFreshUrl(id),
       parseImage: async (bytes, mimeType) =>
         parseExtraction(await vlmProvider.extractReceipt({ data: bytes, mimeType })),
-      isAlreadyImported: async (photoId) =>
-        (await repos().expenses.findByClientId(`photos:${photoId}`, user.id)) !== null,
+      importedOf: async (photoIds) => {
+        const clientIds = photoIds.map((id) => `photos:${id}`);
+        const found = await repos().expenses.findClientIds(clientIds, user.id);
+        return new Set(photoIds.filter((id) => found.has(`photos:${id}`)));
+      },
       cachedDraft: (photoId) => cachedReceiptDraft(draftKey(photoId)),
       rememberDraft: (photoId, draft) => rememberReceiptDraft(draftKey(photoId), draft),
     };

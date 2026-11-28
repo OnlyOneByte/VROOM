@@ -181,6 +181,27 @@ describe('GET /api/v1/photos/receipt-drafts', () => {
     expect(drafts.map((d) => d.photoId)).toEqual([ids[1]]);
   });
 
+  test("another account's import of the same photo id does not hide it", async () => {
+    await seedPhotosProvider();
+    await seedVlmProvider();
+    const ids = store.seedSearchablePhotos([{ filename: 'a.jpg' }]);
+    stubVlm('{"amount": 10}');
+    await ctx.sql.run(
+      "INSERT INTO users (id, email, display_name) VALUES ('other-user', 'o@test.com', 'Other')"
+    );
+    await ctx.sql.run(
+      "INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('veh-o', 'other-user', 'Kia', 'Rio', 2019)"
+    );
+    await ctx.sql.run(
+      `INSERT INTO expenses (id, user_id, vehicle_id, category, expense_amount, date, client_id)
+       VALUES ('exp-other', 'other-user', 'veh-o', 'misc', 1000, 1777593600, ?)`,
+      [`photos:${ids[0]}`]
+    );
+
+    const { drafts } = await getDrafts();
+    expect(drafts.map((d) => d.photoId)).toEqual([ids[0]]);
+  });
+
   test('a Photos transport failure → 502 (honest, never a faked empty result)', async () => {
     await seedPhotosProvider();
     await seedVlmProvider();

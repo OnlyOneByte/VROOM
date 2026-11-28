@@ -83,7 +83,7 @@ export class GooglePhotosService {
 
   async listReceiptPhotos(
     maxItems: number,
-    skip: (photoId: string) => Promise<boolean> = async () => false
+    importedOf: (photoIds: string[]) => Promise<Set<string>> = async () => new Set()
   ): Promise<PhotosMediaItem[]> {
     if (!this.client.searchMediaItems) {
       throw new SyncError(
@@ -96,8 +96,9 @@ export class GooglePhotosService {
     let pageToken: string | undefined;
     for (let pages = 0; pages < MAX_RECEIPT_SEARCH_PAGES; pages++) {
       const page = await this.client.searchMediaItems(albumId, pageToken);
+      const imported = await importedOf(page.items.map((item) => item.id));
       for (const item of page.items) {
-        if (await skip(item.id)) continue;
+        if (imported.has(item.id)) continue;
         items.push(item);
         if (items.length >= maxItems) return items;
       }

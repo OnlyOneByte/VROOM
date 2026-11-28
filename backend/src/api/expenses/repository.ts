@@ -482,6 +482,15 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     return result[0] ?? null;
   }
 
+  async findClientIds(clientIds: string[], userId: string): Promise<Set<string>> {
+    if (clientIds.length === 0) return new Set();
+    const rows = await this.db
+      .select({ clientId: expenses.clientId })
+      .from(expenses)
+      .where(and(inArray(expenses.clientId, clientIds), eq(expenses.userId, userId)));
+    return new Set(rows.map((row) => row.clientId).filter((id): id is string => id !== null));
+  }
+
   async findReplay(clientId: string, userId: string, vehicleId: string): Promise<Expense | null> {
     const existing = await this.findByClientId(clientId, userId);
     return existing && replayFor(existing, vehicleId);
