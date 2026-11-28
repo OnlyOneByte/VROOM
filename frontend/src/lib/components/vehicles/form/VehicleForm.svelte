@@ -458,15 +458,11 @@
 	});
 
 	$effect(() => {
-		if (errors['vin'] && vehicleForm.vin) {
-			const vinRegex = /^[A-Z0-9]+$/i;
-			if (
-				vinRegex.test(vehicleForm.vin) &&
-				vehicleForm.vin.length >= 11 &&
-				vehicleForm.vin.length <= 17
-			) {
-				delete errors['vin'];
-			}
+		const shownFieldErrors = Object.keys(errors).filter(key => key in vehicleForm);
+		if (shownFieldErrors.length === 0) return;
+		const stillInvalid = validateVehicleFields(vehicleForm);
+		for (const key of shownFieldErrors) {
+			if (!(key in stillInvalid)) delete errors[key as keyof typeof errors];
 		}
 	});
 
