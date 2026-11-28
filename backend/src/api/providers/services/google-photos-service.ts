@@ -151,7 +151,7 @@ export function classifyPhotosApiError(status: number, body: string): SyncError 
     return new SyncError(SyncErrorCode.QUOTA_EXCEEDED, message);
   }
   if (status === 403) return new SyncError(SyncErrorCode.PERMISSION_DENIED, message);
-  return new SyncError(SyncErrorCode.NETWORK_ERROR, message);
+  return new SyncError(SyncErrorCode.NETWORK_ERROR, message, { status });
 }
 
 // Library API upload is a raw bytes POST, so this uses fetch rather than the googleapis SDK.
@@ -250,7 +250,8 @@ function createRealPhotosClient(refreshToken: string): PhotosClient {
       if (!bytes.ok) {
         throw new SyncError(
           bytes.status === 429 ? SyncErrorCode.QUOTA_EXCEEDED : SyncErrorCode.NETWORK_ERROR,
-          `Google Photos download failed: ${bytes.status}`
+          `Google Photos download failed: ${bytes.status}`,
+          { status: bytes.status }
         );
       }
       if (options?.maxBytes === undefined || !bytes.body) {

@@ -60,11 +60,25 @@ function chunkGraph(source) {
 	return files;
 }
 
+const keyOfFile = new Map(Object.entries(viteManifest).map(([key, entry]) => [entry.file, key]));
+
+function withStaticImports(files) {
+	const closure = new Set();
+	const visit = file => {
+		if (closure.has(file)) return;
+		closure.add(file);
+		for (const dependency of viteManifest[keyOfFile.get(file)]?.imports ?? []) {
+			visit(viteManifest[dependency].file);
+		}
+	};
+	for (const file of files) visit(file);
+	return closure;
+}
+
 const total = files => [...files].reduce((sum, file) => sum + gzipSize(file), 0);
 const kb = bytes => bytes / 1024;
 
-const shared = new Set(manifest.client.imports);
-for (const file of nodeImports(0)) shared.add(file);
+const shared = withStaticImports([...manifest.client.imports, ...nodeImports(0)]);
 
 const fontsDir = join(root, 'static/fonts');
 const fontBytes = existsSync(fontsDir)
@@ -77,14 +91,14 @@ const rows = [
 	{ route: 'shared entry + root layout', size: kb(total(shared)), budget: budgets.shared },
 	{ route: 'fonts (woff2, as served)', size: kb(fontBytes), budget: budgets.fonts }
 ];
-function routeFiles(route, firstView) {
-	const files = new Set();
+function firstLoadFiles(route, firstView) {
+	const files = new Set(shared);
 	for (const index of [...route.page.layouts, route.page.leaf]) {
 		if (index === undefined) continue;
-		for (const file of nodeImports(index)) if (!shared.has(file)) files.add(file);
+		for (const file of withStaticImports(nodeImports(index))) files.add(file);
 	}
 	for (const source of firstView) {
-		for (const file of chunkGraph(source)) if (!shared.has(file)) files.add(file);
+		for (const file of chunkGraph(source)) files.add(file);
 	}
 	return files;
 }
@@ -93,7 +107,7 @@ for (const route of manifest.routes) {
 	if (!route.page) continue;
 	rows.push({
 		route: route.id,
-		size: kb(total(routeFiles(route, budgets.firstView?.[route.id] ?? []))),
+		size: kb(total(firstLoadFiles(route, budgets.firstView?.[route.id] ?? []))),
 		budget: budgets.routes[route.id] ?? budgets.default
 	});
 }
@@ -106,8 +120,8 @@ for (const [name, view] of Object.entries(budgets.views ?? {})) {
 	}
 	rows.push({
 		route: name,
-		size: kb(total(routeFiles(route, view.firstView))),
-		budget: budgets.routes[route.id] ?? budgets.default
+		size: kb(total(firstLoadFiles(route, view.firstView))),
+		budget: budgets.routes[name] ?? budgets.routes[route.id] ?? budgets.default
 	});
 }
 
@@ -115,6 +129,9 @@ const unknown = Object.keys(budgets.routes).filter(id => !rows.some(row => row.r
 const over = rows.filter(row => row.size > row.budget);
 
 const width = Math.max(...rows.map(row => row.route.length));
+console.log(
+	'Each route row is the JS loaded before the page hydrates: shared entry, root layout and route, gzip.'
+);
 console.log(`${'Route'.padEnd(width)}  gzip KB  budget  status`);
 for (const row of rows) {
 	const status = row.size > row.budget ? 'OVER' : 'ok';
