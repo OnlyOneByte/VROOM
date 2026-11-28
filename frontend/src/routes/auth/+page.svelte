@@ -65,7 +65,6 @@
 	let optionsCard = $state<HTMLElement | null>(null);
 	let signupInfo = $state<PublicSignupInfo | null>(null);
 
-	// "Get started" on the landing page links here with ?start, for someone who has no account yet.
 	const isFirstVisit = $derived(page.url.searchParams.has('start'));
 
 	const newHereLine = $derived.by(() => {
