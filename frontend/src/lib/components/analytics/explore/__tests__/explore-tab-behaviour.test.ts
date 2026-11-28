@@ -1,0 +1,439 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import type { AnalyticsBucketItems, AnalyticsQueryResponse } from '#lib/types/index.ts';
+import { DEFAULT_EXPLORE, queryCache, type ExploreQuery } from '../query-state';
+
+type ChartProps = Record<string, unknown> & {
+	title?: string;
+	series?: Array<{ key: string; sourceKey: string; label: string }>;
+	onSelect?: (row: Record<string, unknown>, seriesKey: string | null) => void;
+};
+
+const mocks = vi.hoisted(() => ({
+	bars: [] as ChartProps[],
+	lines: [] as ChartProps[],
+	query: vi.fn(),
+	queryItems: vi.fn()
+}));
+
+vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+vi.mock('$app/state', () => ({ page: { url: new URL('https://vroom.test/analytics') } }));
+vi.mock('../explore-bar-chart.ts', () => ({
+	AppBarChart: (_anchor: unknown, props: ChartProps) => {
+		mocks.bars.push(props);
+	}
+}));
+vi.mock('../explore-line-chart.ts', () => ({
+	AppLineChart: (_anchor: unknown, props: ChartProps) => {
+		mocks.lines.push(props);
+	}
+}));
+vi.mock('#lib/services/analytics-api.ts', () => ({
+	analyticsApi: {
+		query: (...args: unknown[]) => mocks.query(...args),
+		queryItems: (...args: unknown[]) => mocks.queryItems(...args),
+		insights: () => new Promise(() => {})
+	},
+	getDefaultDateRange: () => ({ startDate: 1, endDate: 2, ytdStart: 1 })
+}));
+
+const ExploreTab = (await import('../ExploreTab.svelte')).default;
+
+interface Request {
+	metric: string;
+	energy?: string;
+	interval: string;
+	groupBy: string;
+	include: string;
+	start: number;
+	end: number;
+	vehicleIds?: string[];
+}
+
+const RANGE = { start: 1735689600, end: 1741000000 };
+const SERIES: Record<string, Array<{ key: string; label: string }>> = {
+	none: [{ key: 'total', label: 'Total' }],
+	category: [
+		{ key: 'fuel', label: 'Fuel' },
+		{ key: 'maintenance', label: 'Maintenance' }
+	],
+	vehicle: [
+		{ key: 'civic', label: 'Civic' },
+		{ key: 'rav4', label: 'RAV4' }
+	],
+	fuelType: [{ key: 'gas', label: 'Gas' }],
+	tag: [{ key: 'trip', label: 'trip' }]
+};
+
+function response(request: Request, values = [100, 50]): AnalyticsQueryResponse {
+	const whole = request.interval === 'none';
+	return {
+		metric: request.metric,
+		unit: 'USD',
+		interval: request.interval,
+		groupBy: request.groupBy,
+		range: { start: request.start, end: request.end },
+		buckets: whole ? ['total'] : ['2025-01', '2025-02'],
+		series: (SERIES[request.groupBy] ?? SERIES['none']!).map((s, i) => ({
+			...s,
+			values: whole ? [values[0]! + i] : values.map(v => v + i)
+		})),
+		totals: { value: 150, perBucket: 75, perDistance: 0.5, distance: 300 },
+		compare: null
+	} as unknown as AnalyticsQueryResponse;
+}
+
+const EMPTY_ITEMS: AnalyticsBucketItems = {
+	count: 0,
+	total: 0,
+	categories: [],
+	items: [],
+	fuel: null,
+	others: null
+} as unknown as AnalyticsBucketItems;
+
+const ITEMS = {
+	count: 2,
+	total: 175,
+	categories: ['fuel'],
+	items: [
+		{
+			id: 'e1',
+			description: 'Costco fill-up',
+			category: 'fuel',
+			vehicleName: 'Civic',
+			date: 1736000000,
+			amount: 100
+		},
+		{
+			id: 'e2',
+			description: '',
+			category: 'fuel',
+			vehicleName: 'Civic',
+			date: 1736100000,
+			amount: 75
+		}
+	],
+	fuel: null,
+	others: null
+} as unknown as AnalyticsBucketItems;
+
+const DATES = { startDate: RANGE.start, endDate: RANGE.end, ytdStart: RANGE.start };
+
+const settle = async () => {
+	for (let i = 0; i < 15; i++) await new Promise(r => setTimeout(r, 0));
+};
+
+const lastRequest = (): Request => mocks.query.mock.calls.at(-1)?.[0] as Request;
+
+function mount(initial: ExploreQuery = DEFAULT_EXPLORE, extra: Record<string, unknown> = {}) {
+	const changes: ExploreQuery[] = [];
+	let props: Record<string, unknown> = {
+		query: initial,
+		dateRange: DATES,
+		rangeText: 'Last 12 months',
+		...extra
+	};
+	const view = render(ExploreTab, {
+		props: {
+			...props,
+			onQueryChange: (q: ExploreQuery) => {
+				changes.push(q);
+				props = { ...props, query: q };
+				void view.rerender(props);
+			}
+		} as never
+	});
+	return {
+		changes,
+		set: async (next: Record<string, unknown>) => {
+			props = { ...props, ...next };
+			await view.rerender(props);
+			await settle();
+		}
+	};
+}
+
+async function pick(chip: RegExp, option: string) {
+	const button = screen.getByRole('button', { name: chip });
+	button.focus();
+	if (button.getAttribute('aria-expanded') !== 'true') await fireEvent.click(button);
+	await settle();
+	const menu = document.getElementById(button.getAttribute('aria-controls') ?? '');
+	expect(menu, `the ${chip} menu opens`).not.toBeNull();
+	await fireEvent.click(within(menu!).getByRole('button', { name: option }));
+	await settle();
+}
+
+beforeEach(() => {
+	queryCache.clear();
+	mocks.bars.length = 0;
+	mocks.lines.length = 0;
+	mocks.query.mockReset();
+	mocks.query.mockImplementation((request: Request) => Promise.resolve(response(request)));
+	mocks.queryItems.mockReset();
+	mocks.queryItems.mockResolvedValue(ITEMS);
+});
+afterEach(() => cleanup());
+
+describe('Explore: metric and split', () => {
+	test.each([
+		{
+			pickMetric: 'Total cost',
+			pickSplit: 'Category',
+			request: { metric: 'cost', groupBy: 'category' },
+			chart: 'bar',
+			layout: 'stack'
+		},
+		{
+			pickMetric: 'Number of expenses',
+			pickSplit: 'Nothing',
+			request: { metric: 'count', groupBy: 'none' },
+			chart: 'bar',
+			layout: undefined
+		},
+		{
+			pickMetric: 'Fuel bought',
+			pickSplit: 'Fuel type',
+			request: { metric: 'volume', energy: 'fuel', groupBy: 'fuelType' },
+			chart: 'bar',
+			layout: 'stack'
+		},
+		{
+			pickMetric: 'Cost per mile',
+			pickSplit: 'Category',
+			request: { metric: 'costPerDistance', groupBy: 'category' },
+			chart: 'line',
+			layout: undefined
+		},
+		{
+			pickMetric: 'Fuel efficiency',
+			pickSplit: 'Nothing',
+			request: { metric: 'efficiency', energy: 'fuel', groupBy: 'none' },
+			chart: 'line',
+			layout: undefined
+		}
+	])(
+		'$pickMetric split by $pickSplit asks for it and draws a $chart chart',
+		async ({ pickMetric, pickSplit, request, chart, layout }) => {
+			mount();
+			await settle();
+			await pick(/^Metric/, pickMetric);
+			await pick(/^Split by/, pickSplit);
+
+			expect(lastRequest()).toMatchObject({ ...request, interval: 'month' });
+			const drawn = chart === 'bar' ? mocks.bars.at(-1) : mocks.lines.at(-1);
+			expect(drawn).toBeDefined();
+			if (chart === 'bar') expect(drawn?.['seriesLayout']).toBe(layout);
+			expect(drawn?.series?.map(s => s.sourceKey)).toEqual(
+				SERIES[request.groupBy]!.map(s => s.key)
+			);
+		}
+	);
+
+	test('a split the new metric cannot take falls back to one it can', async () => {
+		const { changes } = mount({ ...DEFAULT_EXPLORE, split: 'category' });
+		await settle();
+		await pick(/^Metric/, 'Distance driven');
+
+		expect(changes.at(-1)).toMatchObject({ metric: 'distance', split: 'none' });
+		expect(lastRequest()).toMatchObject({ metric: 'distance', groupBy: 'none' });
+	});
+
+	test('splitting by car draws one chart per car on one shared scale', async () => {
+		mount();
+		await settle();
+		await pick(/^Split by/, 'Car');
+
+		expect(lastRequest()).toMatchObject({ groupBy: 'vehicle' });
+		const panels = mocks.bars.filter(p => p.series?.length === 1);
+		expect(panels.map(p => p.title)).toEqual(['Civic', 'RAV4']);
+		expect(new Set(panels.map(p => JSON.stringify(p['yDomain'])))).toHaveProperty('size', 1);
+	});
+
+	test('Whole range ranks the series in a horizontal bar chart', async () => {
+		mount();
+		await settle();
+		await pick(/^By/, 'Whole range');
+
+		expect(lastRequest()).toMatchObject({ interval: 'none' });
+		const ranking = mocks.bars.at(-1);
+		expect(ranking?.['orientation']).toBe('horizontal');
+		expect((ranking?.['data'] as Array<{ label: string }>).map(r => r.label)).toEqual([
+			'Maintenance',
+			'Fuel & charging'
+		]);
+	});
+});
+
+describe('Explore: date range', () => {
+	test('a new date range asks again for that range and the hero names it', async () => {
+		const view = mount();
+		await settle();
+		expect(lastRequest()).toMatchObject({ start: RANGE.start, end: RANGE.end });
+
+		await view.set({
+			dateRange: { startDate: 1700000000, endDate: 1710000000, ytdStart: 1700000000 },
+			rangeText: 'Last 3 months'
+		});
+
+		expect(lastRequest()).toMatchObject({ start: 1700000000, end: 1710000000 });
+		await waitFor(() =>
+			expect(document.querySelector('[aria-live="polite"]')?.textContent).toMatch(/last 3 months/i)
+		);
+	});
+
+	test('going back to an earlier range answers from the cache, with no new request', async () => {
+		const view = mount();
+		await settle();
+		await view.set({ dateRange: { startDate: 1700000000, endDate: 1710000000, ytdStart: 1 } });
+		const asked = mocks.query.mock.calls.length;
+
+		await view.set({ dateRange: DATES });
+
+		expect(mocks.query.mock.calls.length).toBe(asked);
+	});
+
+	test('an answer for an old range never replaces the newer one', async () => {
+		let releaseOld: (r: AnalyticsQueryResponse) => void = () => {};
+		mocks.query.mockImplementationOnce(
+			(request: Request) =>
+				new Promise<AnalyticsQueryResponse>(resolve => {
+					releaseOld = () => resolve(response(request, [999, 999]));
+				})
+		);
+		const view = mount();
+		await settle();
+		await view.set({
+			dateRange: { startDate: 1700000000, endDate: 1710000000, ytdStart: 1 },
+			rangeText: 'Last 3 months'
+		});
+		releaseOld(response(lastRequest()));
+		await settle();
+
+		const shown = mocks.bars.at(-1)?.['data'] as Array<Record<string, unknown>>;
+		expect(shown.some(row => Object.values(row).includes(999))).toBe(false);
+	});
+});
+
+describe('Explore: empty and error states', () => {
+	test('a range with no data says so and Reset chart goes back to the default view', async () => {
+		mocks.query.mockImplementation((request: Request) =>
+			Promise.resolve(response(request, [0, 0]))
+		);
+		const { changes } = mount({ ...DEFAULT_EXPLORE, metric: 'count', split: 'none' });
+		await settle();
+
+		expect(screen.getByText('Not enough data yet')).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole('button', { name: /Reset chart/ }));
+		expect(changes.at(-1)).toEqual(DEFAULT_EXPLORE);
+	});
+
+	test('a failed first load offers Retry, which draws the chart', async () => {
+		mocks.query.mockRejectedValueOnce(new Error('offline'));
+		mount();
+		await settle();
+
+		expect(screen.getByText("Couldn't load this chart")).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		await settle();
+		expect(screen.queryByText("Couldn't load this chart")).toBeNull();
+		expect(mocks.bars.at(-1)?.title).toBeDefined();
+	});
+
+	test('a failed update keeps the last chart and says what it still shows', async () => {
+		const view = mount();
+		await settle();
+		mocks.query.mockRejectedValueOnce(new Error('offline'));
+		await view.set({ dateRange: { startDate: 1700000000, endDate: 1710000000, ytdStart: 1 } });
+
+		expect(screen.getByText("Couldn't update the chart")).toBeInTheDocument();
+		expect(screen.getByText(/It still shows/)).toBeInTheDocument();
+		expect(mocks.bars.at(-1)?.title).toBeDefined();
+	});
+});
+
+describe('Explore: drill into a bar', () => {
+	async function openFuelJanuary() {
+		const view = mount();
+		await settle();
+		const chart = mocks.bars.at(-1)!;
+		const fuel = chart.series!.find(s => s.sourceKey === 'fuel')!;
+		const label = (chart['data'] as Array<{ label: string }>)[0]!.label;
+		chart.onSelect!({ label }, fuel.key);
+		await settle();
+		return { ...view, label };
+	}
+
+	test('selecting a bar puts the bucket and segment in the query and opens the drill panel', async () => {
+		const { changes, label } = await openFuelJanuary();
+
+		expect(changes.at(-1)).toMatchObject({ sel: '2025-01', seg: 'fuel' });
+		const panel = await screen.findByRole('dialog');
+		expect(within(panel).getByText(`${label} · Fuel & charging`)).toBeInTheDocument();
+		expect(mocks.queryItems).toHaveBeenCalledWith(
+			expect.objectContaining({ groupBy: 'category', keys: ['fuel'], metric: 'cost' })
+		);
+		expect(within(panel).getByText('Costco fill-up')).toBeInTheDocument();
+		expect(within(panel).getByText(/from 2 expenses/)).toBeInTheDocument();
+		const link = within(panel).getByRole('link', { name: /Open in Expenses/ });
+		expect(link.getAttribute('href')).toContain('/expenses?');
+		expect(link.getAttribute('href')).toContain('fuel');
+	});
+
+	test('closing the drill panel clears the selection from the query', async () => {
+		const { changes } = await openFuelJanuary();
+		await screen.findByRole('dialog');
+
+		await fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+		await settle();
+
+		expect(changes.at(-1)).toMatchObject({ sel: undefined, seg: undefined });
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+	});
+
+	test('a bucket with no expenses says so and offers no Expenses link', async () => {
+		mocks.queryItems.mockResolvedValue(EMPTY_ITEMS);
+		await openFuelJanuary();
+		const panel = await screen.findByRole('dialog');
+
+		expect(within(panel).getByText('No expenses in this period.')).toBeInTheDocument();
+		expect(within(panel).queryByRole('link', { name: /Open in Expenses/ })).toBeNull();
+	});
+
+	test('opening the drill panel asks for its expenses once', async () => {
+		await openFuelJanuary();
+		await screen.findByRole('dialog');
+		expect(mocks.queryItems).toHaveBeenCalledTimes(1);
+	});
+
+	test('a failed expense list offers Retry, which loads it', async () => {
+		mocks.queryItems.mockRejectedValueOnce(new Error('offline'));
+		await openFuelJanuary();
+		const panel = await screen.findByRole('dialog');
+
+		expect(within(panel).getByText("Couldn't load these expenses")).toBeInTheDocument();
+		await fireEvent.click(within(panel).getByRole('button', { name: 'Retry' }));
+		await settle();
+		expect(within(panel).getByText('Costco fill-up')).toBeInTheDocument();
+	});
+
+	test('a whole-bucket selection lists each part, and Details narrows to one', async () => {
+		const view = mount();
+		await settle();
+		const chart = mocks.bars.at(-1)!;
+		chart.onSelect!({ label: (chart['data'] as Array<{ label: string }>)[0]!.label }, null);
+		await settle();
+		const panel = await screen.findByRole('dialog');
+		const parts = within(panel).getByRole('list', { name: 'Split of this period' });
+		expect(
+			within(parts)
+				.getAllByRole('listitem')
+				.map(li => li.textContent)
+		).toEqual([expect.stringContaining('Maintenance'), expect.stringContaining('Fuel & charging')]);
+
+		await fireEvent.click(within(parts).getAllByRole('button', { name: 'Details' })[1]!);
+		expect(view.changes.at(-1)).toMatchObject({ sel: '2025-01', seg: 'fuel' });
+	});
+});
