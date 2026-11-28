@@ -1,59 +1,64 @@
-import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
-import { drizzle } from 'drizzle-orm/bun-sqlite';
 import fc from 'fast-check';
-import { applyMigration, loadMigrations } from '../../../db/__tests__/migration-helpers';
-import { openAsyncDatabase } from '../../../db/async-sqlite';
-import type { AppDatabase } from '../../../db/connection';
-import * as schema from '../../../db/schema';
 import { insuranceTerms, insuranceTermVehicles } from '../../../db/schema';
 import { DatabaseError, NotFoundError } from '../../../errors';
+import { openTestDatabase, type TestDatabase } from '../../../test-helpers/test-db';
 import { InsurancePolicyRepository } from '../repository';
 import { companyNameArb, inSequence, validTermInputArb } from './insurance-test-generators';
 
-let sqliteDb: Database;
-let db: AppDatabase;
+let testDb: TestDatabase;
 let repo: InsurancePolicyRepository;
+
+const MONEY_FIELDS = [
+  'deductibleAmount',
+  'coverageLimit',
+  'totalCost',
+  'monthlyCost',
+  'paymentAmount',
+] as const;
+
+const storedTermArb = validTermInputArb.map((term) => {
+  const stored = { ...term };
+  for (const field of MONEY_FIELDS) {
+    const dollars = stored[field];
+    if (dollars !== undefined) stored[field] = Math.round(dollars * 100);
+  }
+  return stored;
+});
 
 const USER_ID = 'test-user-1';
 const OTHER_USER_ID = 'test-user-2';
 const VEHICLE_IDS = ['v-1', 'v-2', 'v-3'];
 const OTHER_VEHICLE_IDS = ['v-other-1', 'v-other-2'];
 
-function seedTestData(): void {
-  sqliteDb.run(
+async function seedTestData(): Promise<void> {
+  await testDb.sql.run(
     `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'user1@test.com', 'User One')`
   );
-  sqliteDb.run(
+  await testDb.sql.run(
     `INSERT INTO users (id, email, display_name) VALUES ('${OTHER_USER_ID}', 'user2@test.com', 'User Two')`
   );
   for (const vid of VEHICLE_IDS) {
-    sqliteDb.run(
+    await testDb.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('${vid}', '${USER_ID}', 'Toyota', 'Camry', 2022)`
     );
   }
   for (const vid of OTHER_VEHICLE_IDS) {
-    sqliteDb.run(
+    await testDb.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('${vid}', '${OTHER_USER_ID}', 'Honda', 'Civic', 2023)`
     );
   }
 }
 
-beforeEach(() => {
-  sqliteDb = new Database(':memory:');
-  sqliteDb.run('PRAGMA foreign_keys = ON');
-  const migrations = loadMigrations();
-  for (const m of migrations) {
-    applyMigration(sqliteDb, m);
-  }
-  db = drizzle(sqliteDb, { schema });
-  repo = new InsurancePolicyRepository(openAsyncDatabase(db.$client).db);
-  seedTestData();
+beforeEach(async () => {
+  testDb = await openTestDatabase();
+  repo = new InsurancePolicyRepository(testDb.asyncDb);
+  await seedTestData();
 });
 
 afterEach(() => {
-  sqliteDb.close();
+  testDb.close();
 });
 
 const userVehicleIdsArb = fc
@@ -80,7 +85,7 @@ describe('insurance write failures', () => {
     expect(error).toBeInstanceOf(DatabaseError);
     expect((error as DatabaseError).message).toBe('Failed to create insurance policy');
     expect((error as DatabaseError).details).toBeUndefined();
-    expect(counts()).toEqual({ policies: 0, terms: 0, coverage: 0 });
+    expect(await counts()).toEqual({ policies: 0, terms: 0, coverage: 0 });
   });
 
   test('a failed addTerm or updateTerm leaves no partial coverage behind', async () => {
@@ -91,32 +96,33 @@ describe('insurance write failures', () => {
     };
     const policy = await repo.create({ company: 'Co', terms: [term] }, USER_ID);
     const termId = policy.terms[0]?.id ?? '';
-    const before = counts();
+    const before = await counts();
 
     const twice = { vehicleIds: ['v-2', 'v-2'] };
     await expect(
       repo.addTerm(policy.id, { ...term, vehicleCoverage: twice }, USER_ID)
     ).rejects.toThrow(DatabaseError);
-    expect(counts()).toEqual(before);
+    expect(await counts()).toEqual(before);
 
     await expect(
       repo.updateTerm(policy.id, termId, { policyNumber: 'X-1', vehicleCoverage: twice }, USER_ID)
     ).rejects.toThrow(DatabaseError);
-    expect(counts()).toEqual(before);
-    const stored = sqliteDb
-      .query('SELECT policy_number AS n FROM insurance_terms WHERE id = ?')
-      .get(termId) as { n: string | null };
+    expect(await counts()).toEqual(before);
+    const stored = (await testDb.sql.get(
+      'SELECT policy_number AS n FROM insurance_terms WHERE id = ?',
+      [termId]
+    )) as { n: string | null };
     expect(stored.n).toBeNull();
   });
 });
 
-function counts() {
-  const n = (table: string) =>
-    (sqliteDb.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+async function counts() {
+  const n = async (table: string) =>
+    ((await testDb.sql.get(`SELECT COUNT(*) AS n FROM ${table}`)) as { n: number }).n;
   return {
-    policies: n('insurance_policies'),
-    terms: n('insurance_terms'),
-    coverage: n('insurance_term_vehicles'),
+    policies: await n('insurance_policies'),
+    terms: await n('insurance_terms'),
+    coverage: await n('insurance_term_vehicles'),
   };
 }
 
@@ -126,8 +132,8 @@ describe('insurance term CRUD round-trip', () => {
       fc.asyncProperty(
         companyNameArb,
         userVehicleIdsArb,
-        validTermInputArb,
-        validTermInputArb,
+        storedTermArb,
+        storedTermArb,
         async (company, vehicleIds, firstTerm, secondTerm) => {
           const [baseTerm, newTerm] = inSequence([firstTerm, secondTerm]);
           const created = await repo.create(
@@ -163,7 +169,7 @@ describe('insurance term CRUD round-trip', () => {
       fc.asyncProperty(
         companyNameArb,
         userVehicleIdsArb,
-        validTermInputArb,
+        storedTermArb,
         async (company, vehicleIds, term) => {
           const created = await repo.create(
             {
@@ -199,8 +205,8 @@ describe('insurance term CRUD round-trip', () => {
       fc.asyncProperty(
         companyNameArb,
         userVehicleIdsArb,
-        validTermInputArb,
-        validTermInputArb,
+        storedTermArb,
+        storedTermArb,
         async (company, vehicleIds, firstTerm, secondTerm) => {
           const [term1, term2] = inSequence([firstTerm, secondTerm]);
           const created = await repo.create(
@@ -222,7 +228,7 @@ describe('insurance term CRUD round-trip', () => {
           expect(updated.terms.length).toBe(1);
           expect(updated.terms[0].id).not.toBe(termToDelete);
 
-          const junctionRows = await db
+          const junctionRows = await testDb.asyncDb
             .select()
             .from(insuranceTermVehicles)
             .where(eq(insuranceTermVehicles.termId, termToDelete));
@@ -240,7 +246,7 @@ describe('insurance term-vehicle junction FK cascade', () => {
       fc.asyncProperty(
         companyNameArb,
         userVehicleIdsArb,
-        validTermInputArb,
+        storedTermArb,
         async (company, vehicleIds, term) => {
           const created = await repo.create(
             {
@@ -253,15 +259,15 @@ describe('insurance term-vehicle junction FK cascade', () => {
 
           const termId = created.terms[0].id;
 
-          const beforeJunction = await db
+          const beforeJunction = await testDb.asyncDb
             .select()
             .from(insuranceTermVehicles)
             .where(eq(insuranceTermVehicles.termId, termId));
           expect(beforeJunction.length).toBe(vehicleIds.length);
 
-          sqliteDb.run(`DELETE FROM insurance_terms WHERE id = '${termId}'`);
+          await testDb.sql.run(`DELETE FROM insurance_terms WHERE id = '${termId}'`);
 
-          const afterJunction = await db
+          const afterJunction = await testDb.asyncDb
             .select()
             .from(insuranceTermVehicles)
             .where(eq(insuranceTermVehicles.termId, termId));
@@ -274,11 +280,11 @@ describe('insurance term-vehicle junction FK cascade', () => {
 
   test('deleting a vehicle cascades to junction rows', async () => {
     const testVehicleId = 'v-cascade-test';
-    sqliteDb.run(
+    await testDb.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('${testVehicleId}', '${USER_ID}', 'Ford', 'Focus', 2021)`
     );
 
-    const term = fc.sample(validTermInputArb, 1)[0];
+    const term = fc.sample(storedTermArb, 1)[0];
     const created = await repo.create(
       {
         company: 'CascadeCo',
@@ -290,16 +296,16 @@ describe('insurance term-vehicle junction FK cascade', () => {
 
     const termId = created.terms[0].id;
 
-    const beforeJunction = await db
+    const beforeJunction = await testDb.asyncDb
       .select()
       .from(insuranceTermVehicles)
       .where(eq(insuranceTermVehicles.termId, termId));
     expect(beforeJunction.length).toBe(1);
     expect(beforeJunction[0].vehicleId).toBe(testVehicleId);
 
-    sqliteDb.run(`DELETE FROM vehicles WHERE id = '${testVehicleId}'`);
+    await testDb.sql.run(`DELETE FROM vehicles WHERE id = '${testVehicleId}'`);
 
-    const afterJunction = await db
+    const afterJunction = await testDb.asyncDb
       .select()
       .from(insuranceTermVehicles)
       .where(eq(insuranceTermVehicles.termId, termId));
@@ -311,7 +317,7 @@ describe('insurance term-vehicle junction FK cascade', () => {
       fc.asyncProperty(
         companyNameArb,
         userVehicleIdsArb,
-        fc.array(validTermInputArb, { minLength: 1, maxLength: 3 }),
+        fc.array(storedTermArb, { minLength: 1, maxLength: 3 }),
         async (company, vehicleIds, terms) => {
           const created = await repo.create(
             {
@@ -325,7 +331,7 @@ describe('insurance term-vehicle junction FK cascade', () => {
           const termIds = created.terms.map((t) => t.id);
 
           for (const tid of termIds) {
-            const termRows = await db
+            const termRows = await testDb.asyncDb
               .select()
               .from(insuranceTerms)
               .where(eq(insuranceTerms.id, tid));
@@ -335,13 +341,13 @@ describe('insurance term-vehicle junction FK cascade', () => {
           await repo.delete(created.id, USER_ID);
 
           for (const tid of termIds) {
-            const termRows = await db
+            const termRows = await testDb.asyncDb
               .select()
               .from(insuranceTerms)
               .where(eq(insuranceTerms.id, tid));
             expect(termRows.length).toBe(0);
 
-            const junctionRows = await db
+            const junctionRows = await testDb.asyncDb
               .select()
               .from(insuranceTermVehicles)
               .where(eq(insuranceTermVehicles.termId, tid));
@@ -451,7 +457,7 @@ describe('policy lists load terms and coverage in batches', () => {
 
   test('findByUserId runs the same number of queries for 1 or 6 policies, with the same data as findById', async () => {
     await createPolicies(1);
-    const { session } = openAsyncDatabase(sqliteDb).db as unknown as {
+    const { session } = testDb.asyncDb as unknown as {
       session: { client: (...args: unknown[]) => unknown };
     };
     const executed = spyOn(session, 'client');

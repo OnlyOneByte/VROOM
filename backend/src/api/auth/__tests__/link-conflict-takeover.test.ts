@@ -1,31 +1,27 @@
-import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { applyMigration, loadMigrations } from '../../../db/__tests__/migration-helpers';
-import { openAsyncDatabase } from '../../../db/async-sqlite';
+import { openTestDatabase, type TestDatabase } from '../../../test-helpers/test-db';
 import { AuthProviderRepository } from '../auth-provider-repository';
 import { checkLinkConflicts } from '../routes';
 
-let sqliteDb: Database;
+let testDb: TestDatabase;
 let repo: AuthProviderRepository;
 
 const USER_A = 'user-a';
 const USER_B = 'user-b';
 
-beforeEach(() => {
-  sqliteDb = new Database(':memory:');
-  sqliteDb.run('PRAGMA foreign_keys = ON');
-  for (const m of loadMigrations()) applyMigration(sqliteDb, m);
-  repo = new AuthProviderRepository(openAsyncDatabase(sqliteDb).db);
-  sqliteDb.run(
+beforeEach(async () => {
+  testDb = await openTestDatabase();
+  repo = new AuthProviderRepository(testDb.asyncDb);
+  await testDb.sql.run(
     `INSERT INTO users (id, email, display_name) VALUES ('${USER_A}', 'a@test.com', 'A')`
   );
-  sqliteDb.run(
+  await testDb.sql.run(
     `INSERT INTO users (id, email, display_name) VALUES ('${USER_B}', 'b@test.com', 'B')`
   );
 });
 
 afterEach(() => {
-  sqliteDb.close();
+  testDb.close();
 });
 
 describe('checkLinkConflicts — account-takeover boundary', () => {

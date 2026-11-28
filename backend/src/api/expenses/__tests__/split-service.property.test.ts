@@ -307,44 +307,38 @@ describe('percentage split penny-residue + over-100% clamp', () => {
   });
 });
 
-import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach } from 'bun:test';
 import { createId } from '@paralleldrive/cuid2';
 import { eq } from 'drizzle-orm';
-import { applyMigration, loadMigrations } from '../../../db/__tests__/migration-helpers';
-import { type AsyncAppDatabase, openAsyncDatabase } from '../../../db/async-sqlite';
+import type { AsyncAppDatabase } from '../../../db/async-sqlite';
 import { expenses } from '../../../db/schema';
+import { openTestDatabase, type TestDatabase } from '../../../test-helpers/test-db';
 
-let sqliteDb: Database;
+let testDb: TestDatabase;
 let db: AsyncAppDatabase;
 
 const USER_ID = 'test-user-1';
 const VEHICLE_IDS = ['v-1', 'v-2', 'v-3', 'v-4', 'v-5'];
 
-function seedDbTestData(): void {
-  sqliteDb.run(
+async function seedDbTestData(): Promise<void> {
+  await testDb.sql.run(
     `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'user1@test.com', 'User One')`
   );
   for (const vid of VEHICLE_IDS) {
-    sqliteDb.run(
+    await testDb.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('${vid}', '${USER_ID}', 'Toyota', 'Camry', 2022)`
     );
   }
 }
 
-beforeEach(() => {
-  sqliteDb = new Database(':memory:');
-  sqliteDb.run('PRAGMA foreign_keys = ON');
-  const migrations = loadMigrations();
-  for (const m of migrations) {
-    applyMigration(sqliteDb, m);
-  }
-  db = openAsyncDatabase(sqliteDb).db;
-  seedDbTestData();
+beforeEach(async () => {
+  testDb = await openTestDatabase();
+  db = testDb.asyncDb;
+  await seedDbTestData();
 });
 
 afterEach(() => {
-  sqliteDb.close();
+  testDb.close();
 });
 
 const dbVehicleIdsArb = fc

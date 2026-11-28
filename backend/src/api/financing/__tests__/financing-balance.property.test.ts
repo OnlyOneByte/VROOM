@@ -1,8 +1,6 @@
-import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import fc from 'fast-check';
-import { applyMigration, loadMigrations } from '../../../db/__tests__/migration-helpers';
-import { openAsyncDatabase } from '../../../db/async-sqlite';
+import { openTestDatabase, type TestDatabase } from '../../../test-helpers/test-db';
 import {
   amortizedBalance,
   type DatedPayment,
@@ -12,39 +10,32 @@ import {
   PAYOFF_BALANCE_THRESHOLD,
 } from '../repository';
 
-let sqliteDb: Database;
+let testDb: TestDatabase;
 let repo: FinancingRepository;
 
 const USER_ID = 'test-user-fin';
 const VEHICLE_ID = 'v-fin-1';
 
-function seedTestData(): void {
-  sqliteDb.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
+async function seedTestData(): Promise<void> {
+  await testDb.sql.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
     USER_ID,
     'fin@test.com',
     'Fin User',
   ]);
-  sqliteDb.run('INSERT INTO vehicles (id, user_id, make, model, year) VALUES (?, ?, ?, ?, ?)', [
-    VEHICLE_ID,
-    USER_ID,
-    'Toyota',
-    'Camry',
-    2022,
-  ]);
+  await testDb.sql.run(
+    'INSERT INTO vehicles (id, user_id, make, model, year) VALUES (?, ?, ?, ?, ?)',
+    [VEHICLE_ID, USER_ID, 'Toyota', 'Camry', 2022]
+  );
 }
 
-beforeEach(() => {
-  sqliteDb = new Database(':memory:');
-  sqliteDb.run('PRAGMA foreign_keys = ON');
-  for (const m of loadMigrations()) {
-    applyMigration(sqliteDb, m);
-  }
-  repo = new FinancingRepository(openAsyncDatabase(sqliteDb).db);
-  seedTestData();
+beforeEach(async () => {
+  testDb = await openTestDatabase();
+  repo = new FinancingRepository(testDb.asyncDb);
+  await seedTestData();
 });
 
 afterEach(() => {
-  sqliteDb.close();
+  testDb.close();
 });
 
 const originalAmountCentsArb = fc.integer({ min: 1_000, max: 100_000_000 });
@@ -56,35 +47,35 @@ const nowSeconds = (): number => Math.floor(Date.now() / 1000);
 let financingCounter = 0;
 let expenseCounter = 0;
 
-function createFinancing(originalAmountCents: number): string {
+async function createFinancing(originalAmountCents: number): Promise<string> {
   const id = `fin-${++financingCounter}`;
-  sqliteDb.run(
+  await testDb.sql.run(
     `INSERT INTO vehicle_financing (id, vehicle_id, financing_type, provider, original_amount, term_months, start_date, payment_amount, is_active)
-     VALUES (?, ?, 'loan', 'TestBank', ?, 60, ?, 50000, 1)`,
+     VALUES (?, ?, 'loan', 'TestBank', ?, 60, ?, 50000, TRUE)`,
     [id, VEHICLE_ID, originalAmountCents, nowSeconds()]
   );
   return id;
 }
 
-function createFinancingPayment(amountCents: number, financingId: string): void {
-  sqliteDb.run(
+async function createFinancingPayment(amountCents: number, financingId: string): Promise<void> {
+  await testDb.sql.run(
     `INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount, source_type, source_id)
      VALUES (?, ?, ?, 'financial', ?, ?, 'financing', ?)`,
     [`exp-fp-${++expenseCounter}`, VEHICLE_ID, USER_ID, nowSeconds(), amountCents, financingId]
   );
 }
 
-function createNonFinancingExpense(amountCents: number): void {
-  sqliteDb.run(
+async function createNonFinancingExpense(amountCents: number): Promise<void> {
+  await testDb.sql.run(
     `INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount)
      VALUES (?, ?, ?, 'fuel', ?, ?)`,
     [`exp-nf-${++expenseCounter}`, VEHICLE_ID, USER_ID, nowSeconds(), amountCents]
   );
 }
 
-function clearFinancing(financingId: string): void {
-  sqliteDb.run('DELETE FROM expenses WHERE vehicle_id = ?', [VEHICLE_ID]);
-  sqliteDb.run('DELETE FROM vehicle_financing WHERE id = ?', [financingId]);
+async function clearFinancing(financingId: string): Promise<void> {
+  await testDb.sql.run('DELETE FROM expenses WHERE vehicle_id = ?', [VEHICLE_ID]);
+  await testDb.sql.run('DELETE FROM vehicle_financing WHERE id = ?', [financingId]);
 }
 
 const sumCents = (amounts: number[]): number => amounts.reduce((sum, a) => sum + a, 0);
@@ -96,15 +87,15 @@ describe('financing balance computation', () => {
         originalAmountCentsArb,
         fc.array(paymentCentsArb, { minLength: 0, maxLength: 8 }),
         async (originalAmount, payments) => {
-          const financingId = createFinancing(originalAmount);
+          const financingId = await createFinancing(originalAmount);
           for (const payment of payments) {
-            createFinancingPayment(payment, financingId);
+            await createFinancingPayment(payment, financingId);
           }
 
           const computedBalance = await repo.computeBalance(financingId);
 
           expect(computedBalance).toBe(Math.max(0, originalAmount - sumCents(payments)));
-          clearFinancing(financingId);
+          await clearFinancing(financingId);
         }
       ),
       { numRuns: 50 }
@@ -118,14 +109,14 @@ describe('financing balance computation', () => {
         paymentCentsArb,
         paymentCentsArb,
         async (originalAmount, financingPayment, regularExpense) => {
-          const financingId = createFinancing(originalAmount);
-          createFinancingPayment(financingPayment, financingId);
-          createNonFinancingExpense(regularExpense);
+          const financingId = await createFinancing(originalAmount);
+          await createFinancingPayment(financingPayment, financingId);
+          await createNonFinancingExpense(regularExpense);
 
           const computedBalance = await repo.computeBalance(financingId);
 
           expect(computedBalance).toBe(Math.max(0, originalAmount - financingPayment));
-          clearFinancing(financingId);
+          await clearFinancing(financingId);
         }
       ),
       { numRuns: 50 }
@@ -133,15 +124,15 @@ describe('financing balance computation', () => {
   });
 
   test('balance is clamped to 0 when payments exceed original amount', async () => {
-    const financingId = createFinancing(100_000);
-    createFinancingPayment(60_000, financingId);
-    createFinancingPayment(60_000, financingId);
+    const financingId = await createFinancing(100_000);
+    await createFinancingPayment(60_000, financingId);
+    await createFinancingPayment(60_000, financingId);
 
     expect(await repo.computeBalance(financingId)).toBe(0);
   });
 
   test('balance equals originalAmount when no payments exist', async () => {
-    const financingId = createFinancing(2_500_000);
+    const financingId = await createFinancing(2_500_000);
     expect(await repo.computeBalance(financingId)).toBe(2_500_000);
   });
 
@@ -157,9 +148,9 @@ describe('financing payoff eligibility flag', () => {
         originalAmountCentsArb,
         fc.array(paymentCentsArb, { minLength: 0, maxLength: 8 }),
         async (originalAmount, payments) => {
-          const financingId = createFinancing(originalAmount);
+          const financingId = await createFinancing(originalAmount);
           for (const payment of payments) {
-            createFinancingPayment(payment, financingId);
+            await createFinancingPayment(payment, financingId);
           }
 
           const computedBalance = await repo.computeBalance(financingId);
@@ -168,7 +159,7 @@ describe('financing payoff eligibility flag', () => {
           expect(isEligibleForPayoff(computedBalance)).toBe(
             expectedBalance <= PAYOFF_BALANCE_THRESHOLD
           );
-          clearFinancing(financingId);
+          await clearFinancing(financingId);
         }
       ),
       { numRuns: 50 }
@@ -176,8 +167,8 @@ describe('financing payoff eligibility flag', () => {
   });
 
   test('fully paid off financing is eligible for payoff', async () => {
-    const financingId = createFinancing(100_000);
-    createFinancingPayment(100_000, financingId);
+    const financingId = await createFinancing(100_000);
+    await createFinancingPayment(100_000, financingId);
 
     const balance = await repo.computeBalance(financingId);
     expect(balance).toBe(0);
@@ -185,8 +176,8 @@ describe('financing payoff eligibility flag', () => {
   });
 
   test('financing with remaining balance is not eligible', async () => {
-    const financingId = createFinancing(1_000_000);
-    createFinancingPayment(10_000, financingId);
+    const financingId = await createFinancing(1_000_000);
+    await createFinancingPayment(10_000, financingId);
 
     const balance = await repo.computeBalance(financingId);
     expect(balance).toBe(990_000);
@@ -211,44 +202,41 @@ describe('computeBalances (batch) equivalence', () => {
   test('batch result matches per-record computeBalance for many records', async () => {
     // vehicle_financing is unique per vehicle, so each financing record needs its own vehicle.
     let vehicleCounter = 0;
-    const newVehicle = (): string => {
+    const newVehicle = async (): Promise<string> => {
       const vid = `v-batch-${++vehicleCounter}`;
-      sqliteDb.run('INSERT INTO vehicles (id, user_id, make, model, year) VALUES (?, ?, ?, ?, ?)', [
-        vid,
-        USER_ID,
-        'Honda',
-        'Civic',
-        2021,
-      ]);
+      await testDb.sql.run(
+        'INSERT INTO vehicles (id, user_id, make, model, year) VALUES (?, ?, ?, ?, ?)',
+        [vid, USER_ID, 'Honda', 'Civic', 2021]
+      );
       return vid;
     };
-    const finOn = (originalAmount: number, vehicleId: string): string => {
+    const finOn = async (originalAmount: number, vehicleId: string): Promise<string> => {
       const id = `fin-batch-${++financingCounter}`;
-      sqliteDb.run(
+      await testDb.sql.run(
         `INSERT INTO vehicle_financing (id, vehicle_id, financing_type, provider, original_amount, term_months, start_date, payment_amount, is_active)
-         VALUES (?, ?, 'loan', 'TestBank', ?, 60, ?, 50000, 1)`,
+         VALUES (?, ?, 'loan', 'TestBank', ?, 60, ?, 50000, TRUE)`,
         [id, vehicleId, originalAmount, nowSeconds()]
       );
       return id;
     };
-    const payOn = (amount: number, financingId: string, vehicleId: string): void => {
-      sqliteDb.run(
+    const payOn = async (amount: number, financingId: string, vehicleId: string): Promise<void> => {
+      await testDb.sql.run(
         `INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount, source_type, source_id)
          VALUES (?, ?, ?, 'financial', ?, ?, 'financing', ?)`,
         [`exp-fpb-${++expenseCounter}`, vehicleId, USER_ID, nowSeconds(), amount, financingId]
       );
     };
 
-    const vA = newVehicle();
-    const finA = finOn(1_000_000, vA);
-    payOn(250_000, finA, vA);
-    payOn(250_000, finA, vA);
-    const vB = newVehicle();
-    const finB = finOn(500_000, vB);
-    payOn(500_000, finB, vB);
-    const vC = newVehicle();
-    const finC = finOn(800_000, vC);
-    createNonFinancingExpense(99_900);
+    const vA = await newVehicle();
+    const finA = await finOn(1_000_000, vA);
+    await payOn(250_000, finA, vA);
+    await payOn(250_000, finA, vA);
+    const vB = await newVehicle();
+    const finB = await finOn(500_000, vB);
+    await payOn(500_000, finB, vB);
+    const vC = await newVehicle();
+    const finC = await finOn(800_000, vC);
+    await createNonFinancingExpense(99_900);
 
     const expectedA = await repo.computeBalance(finA);
     const expectedB = await repo.computeBalance(finB);
@@ -381,13 +369,13 @@ describe('amortized loan balance', () => {
 
   test('computeBalance amortizes stored payments by date', async () => {
     const id = 'fin-amortized';
-    sqliteDb.run(
+    await testDb.sql.run(
       `INSERT INTO vehicle_financing (id, vehicle_id, financing_type, provider, original_amount, apr, term_months, start_date, payment_amount, is_active)
-       VALUES (?, ?, 'loan', 'TestBank', 3000000, 6, 60, ?, 57998, 1)`,
+       VALUES (?, ?, 'loan', 'TestBank', 3000000, 6, 60, ?, 57998, TRUE)`,
       [id, VEHICLE_ID, Math.floor(LOAN_START.getTime() / 1000)]
     );
     for (const payment of monthlyPayments(30, 57_998)) {
-      sqliteDb.run(
+      await testDb.sql.run(
         `INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount, source_type, source_id)
          VALUES (?, ?, ?, 'financial', ?, ?, 'financing', ?)`,
         [

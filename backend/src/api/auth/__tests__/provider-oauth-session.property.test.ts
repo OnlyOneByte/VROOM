@@ -1,36 +1,30 @@
-import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import fc from 'fast-check';
-import { applyMigration, loadMigrations } from '../../../db/__tests__/migration-helpers';
+import { openTestDatabase, type TestDatabase } from '../../../test-helpers/test-db';
 
-let sqliteDb: Database;
+let testDb: TestDatabase;
 
 const USER_A_ID = 'google_user-a-sub';
 const USER_A_EMAIL = 'alice@gmail.com';
 const USER_A_SUB = 'user-a-sub';
 
-beforeEach(() => {
-  sqliteDb = new Database(':memory:');
-  sqliteDb.run('PRAGMA foreign_keys = ON');
-  const migrations = loadMigrations();
-  for (const m of migrations) {
-    applyMigration(sqliteDb, m);
-  }
+beforeEach(async () => {
+  testDb = await openTestDatabase();
 
-  sqliteDb.run(
+  await testDb.sql.run(
     `INSERT INTO users (id, email, display_name)
      VALUES ('${USER_A_ID}', '${USER_A_EMAIL}', 'Alice')`
   );
 
   const expiresAt = Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60;
-  sqliteDb.run(
+  await testDb.sql.run(
     `INSERT INTO sessions (id, user_id, expires_at)
      VALUES ('session-a-original', '${USER_A_ID}', ${expiresAt})`
   );
 });
 
 afterEach(() => {
-  sqliteDb.close();
+  testDb.close();
 });
 
 const googleSubArb = fc.stringMatching(/^[0-9]{10,21}$/).filter((s) => s !== USER_A_SUB);
