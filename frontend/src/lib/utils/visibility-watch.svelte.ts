@@ -19,6 +19,7 @@ export interface VisibilityWatchResult {
 	get el(): HTMLDivElement | undefined;
 	set el(v: HTMLDivElement | undefined);
 	get visible(): boolean;
+	reveal(): void;
 }
 
 export function createVisibilityWatch(share = DRAW_SHARE): VisibilityWatchResult {
@@ -82,6 +83,11 @@ export function createVisibilityWatch(share = DRAW_SHARE): VisibilityWatchResult
 		},
 		get visible() {
 			return visible;
+		},
+		reveal() {
+			if (!el || isElementHidden(el)) return;
+			visible = true;
+			hasBeenVisible = true;
 		}
 	};
 }
