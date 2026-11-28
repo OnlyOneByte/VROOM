@@ -9,6 +9,8 @@
 		sideOffset?: number;
 		children?: Snippet;
 		onOpenAutoFocus?: (_event: Event) => void;
+		onCloseAutoFocus?: (_event: Event) => void;
+		customAnchor?: HTMLElement | null;
 		'aria-label'?: string;
 	}
 
