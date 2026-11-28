@@ -15,6 +15,13 @@
       "when": 1795879271400,
       "tag": "0001_community_release_members",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795899975501,
+      "tag": "0002_deferred_driver_vehicle_fk",
+      "breakpoints": true
     }
   ]
 }

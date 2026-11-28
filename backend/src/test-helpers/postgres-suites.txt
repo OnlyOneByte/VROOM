@@ -37,6 +37,7 @@ src/api/analytics/__tests__/vehicle-tco-zero-state.test.ts
 src/api/analytics/__tests__/year-end.property.test.ts
 src/api/assistant/__tests__/assistant-tool-roundtrip.test.ts
 src/api/auth/__tests__/capabilities-http.test.ts
+src/api/auth/__tests__/demo-garage-http.test.ts
 src/api/auth/__tests__/google-photos-connect.test.ts
 src/api/auth/__tests__/google-verified-email.test.ts
 src/api/auth/__tests__/link-account-http.test.ts
@@ -53,6 +54,7 @@ src/api/auth/__tests__/unlink-account-http.test.ts
 src/api/auth/__tests__/unlink-last-account-race.test.ts
 src/api/community/__tests__/community-config.test.ts
 src/api/drivers/__tests__/backfill.test.ts
+src/api/drivers/__tests__/delete-user-drivers.test.ts
 src/api/drivers/__tests__/driver-stats.test.ts
 src/api/drivers/__tests__/drivers-authorize.test.ts
 src/api/drivers/__tests__/drivers-edits.test.ts
