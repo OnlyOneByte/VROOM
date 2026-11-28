@@ -4,7 +4,9 @@
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { FormFieldError } from '#lib/components/ui/form-field/index.ts';
 	import DatePicker from '#lib/components/common/date-picker.svelte';
-	import { capitalize, toDateInputValue } from '#lib/utils/formatters.ts';
+	import { capitalize } from '#lib/utils/formatters.ts';
+	import { reminderToday } from '#lib/utils/reminder-helpers.ts';
+	import { MAX_CATCH_UP_EXPENSES } from './reminder-form-model';
 	import type { ReminderFormState } from './reminder-form-state.svelte';
 	import { FREQUENCIES, INTERVAL_UNITS } from './reminder-form-model';
 
@@ -35,7 +37,7 @@
 		if (!form.isNew || !form.values.startDate) return null;
 		const isExpense = form.values.kind === 'expense';
 		const then = every ? `, then ${every}` : '';
-		const today = toDateInputValue(new Date());
+		const today = reminderToday();
 		const start = form.values.startDate;
 		if (start > today) {
 			return `${isExpense ? 'The first expense is due' : 'It’s first due'} on this date${then}.`;
@@ -46,7 +48,7 @@
 				: `It’s first due today${then}, so it’s due as soon as you save. Pick a later date if it isn’t due yet.`;
 		}
 		return isExpense
-			? 'This date has passed, so expenses are added for the periods since then. Pick today or a later date if you only want new ones.'
+			? `This date has passed, so one expense is added for each missed period since then, up to ${MAX_CATCH_UP_EXPENSES}. Pick today or a later date if you only want new ones.`
 			: 'This date has passed, so it’s due as soon as you save. Pick a later date if it isn’t due yet.';
 	});
 </script>

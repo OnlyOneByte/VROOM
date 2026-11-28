@@ -18,6 +18,19 @@ function calendarDay(ms: number, timeZone: string | undefined): string {
 	return format.format(ms);
 }
 
+export function reminderTimeZone(): string | undefined {
+	try {
+		const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+		return typeof zone === 'string' && zone !== '' ? zone : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+export function reminderToday(now: number = Date.now()): string {
+	return calendarDay(now, reminderTimeZone());
+}
+
 export function isReminderTimeDue(
 	reminder: Reminder,
 	now: number = Date.now(),

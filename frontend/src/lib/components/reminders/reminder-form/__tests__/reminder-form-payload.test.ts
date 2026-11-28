@@ -166,22 +166,25 @@ describe('buildReminderPayload time zone', () => {
 	}
 
 	test('omits timeZone when the browser does not resolve one', () => {
+		const draft = validDraft();
 		for (const zone of [undefined, '']) {
 			browserReports(zone);
-			expect(buildReminderPayload(validDraft())).not.toHaveProperty('timeZone');
+			expect(buildReminderPayload(draft)).not.toHaveProperty('timeZone');
 		}
 	});
 
 	test('omits timeZone when Intl throws', () => {
+		const draft = validDraft();
 		vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(() => {
 			throw new RangeError('no Intl data');
 		});
-		expect(buildReminderPayload(validDraft())).not.toHaveProperty('timeZone');
+		expect(buildReminderPayload(draft)).not.toHaveProperty('timeZone');
 	});
 
 	test('sends the zone the browser resolves', () => {
+		const draft = validDraft();
 		browserReports('Pacific/Auckland');
-		expect(buildReminderPayload(validDraft()).timeZone).toBe('Pacific/Auckland');
+		expect(buildReminderPayload(draft).timeZone).toBe('Pacific/Auckland');
 	});
 });
 
