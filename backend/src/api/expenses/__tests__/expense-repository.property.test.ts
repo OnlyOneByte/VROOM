@@ -1,55 +1,42 @@
-import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createId } from '@paralleldrive/cuid2';
 import { eq } from 'drizzle-orm';
-import { drizzle } from 'drizzle-orm/bun-sqlite';
 import fc from 'fast-check';
-import { applyMigration, loadMigrations } from '../../../db/__tests__/migration-helpers';
-import { openAsyncDatabase } from '../../../db/async-sqlite';
-import type { AppDatabase } from '../../../db/connection';
-import * as schema from '../../../db/schema';
+import type { AsyncAppDatabase } from '../../../db/async-sqlite';
+import { firstRow } from '../../../db/first-row';
 import { expenses, photos } from '../../../db/schema';
+import { openTestDatabase, type TestDatabase } from '../../../test-helpers/test-db';
 import { ExpenseRepository } from '../repository';
 import type { SplitConfig } from '../validation';
 
-let sqliteDb: Database;
-let db: AppDatabase;
+let testDb: TestDatabase;
 let repo: ExpenseRepository;
 
 const USER_ID = 'test-user-1';
 const VEHICLE_IDS = ['v-1', 'v-2', 'v-3', 'v-4', 'v-5'];
 
-function seedTestData(): void {
-  sqliteDb.run(
+async function seedTestData(): Promise<void> {
+  await testDb.sql.run(
     `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'user1@test.com', 'User One')`
   );
   for (const vid of VEHICLE_IDS) {
-    sqliteDb.run(
+    await testDb.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('${vid}', '${USER_ID}', 'Toyota', 'Camry', 2022)`
     );
   }
 }
 
-beforeEach(() => {
-  sqliteDb = new Database(':memory:');
-  sqliteDb.run('PRAGMA foreign_keys = ON');
-  const migrations = loadMigrations();
-  for (const m of migrations) {
-    applyMigration(sqliteDb, m);
-  }
-  db = drizzle(sqliteDb, { schema });
-  repo = new ExpenseRepository(openAsyncDatabase(db.$client).db);
-  seedTestData();
+beforeEach(async () => {
+  testDb = await openTestDatabase();
+  repo = new ExpenseRepository(testDb.asyncDb);
+  await seedTestData();
 });
 
 afterEach(() => {
-  sqliteDb.close();
+  testDb.close();
 });
 
-const positiveAmountArb = fc
-  .double({ min: 0.01, max: 10_000, noNaN: true })
-  .map((v) => Math.round(v * 100) / 100)
-  .filter((v) => v >= 0.01);
+const positiveAmountArb = fc.integer({ min: 1, max: 1_000_000 });
 
 const dbVehicleIdsArb = fc
   .subarray(VEHICLE_IDS, { minLength: 2, maxLength: VEHICLE_IDS.length })
@@ -83,7 +70,7 @@ const dbPercentageConfigArb: fc.Arbitrary<SplitConfig> = dbVehicleIdsArb.chain((
 const dbAbsoluteConfigArb = (totalAmount: number): fc.Arbitrary<SplitConfig> =>
   dbVehicleIdsArb.chain((vehicleIds) => {
     const n = vehicleIds.length;
-    const totalCents = Math.round(totalAmount * 100);
+    const totalCents = totalAmount;
     return fc
       .array(fc.integer({ min: 1, max: 10000 }), { minLength: n, maxLength: n })
       .map((weights) => {
@@ -96,7 +83,7 @@ const dbAbsoluteConfigArb = (totalAmount: number): fc.Arbitrary<SplitConfig> =>
         }
         const allocations = vehicleIds.map((vehicleId, i) => ({
           vehicleId,
-          amount: cents[i] / 100,
+          amount: cents[i],
         }));
         return { method: 'absolute' as const, allocations };
       });
@@ -123,7 +110,7 @@ const categoryArb = fc.constantFrom(
 );
 
 async function insertPhotos(
-  drizzleDb: AppDatabase,
+  drizzleDb: AsyncAppDatabase,
   expenseIds: string[],
   count: number
 ): Promise<string[]> {
@@ -176,7 +163,7 @@ describe('Split expense update preserves groupId and migrates photos', () => {
             expect(sibling.groupId).toBe(originalGroupId);
           }
 
-          const dbSiblings = await db
+          const dbSiblings = await testDb.asyncDb
             .select()
             .from(expenses)
             .where(eq(expenses.groupId, originalGroupId as string));
@@ -224,7 +211,10 @@ describe('Split expense update preserves groupId and migrates photos', () => {
       expect(s.sourceId).toBe(reminderId);
     }
 
-    const dbRows = await db.select().from(expenses).where(eq(expenses.groupId, groupId));
+    const dbRows = await testDb.asyncDb
+      .select()
+      .from(expenses)
+      .where(eq(expenses.groupId, groupId));
     expect(dbRows.length).toBe(3);
     for (const row of dbRows) {
       expect(row.sourceType).toBe('reminder');
@@ -254,8 +244,8 @@ describe('Split expense update preserves groupId and migrates photos', () => {
           expect(originalGroupId).toBeTruthy();
           const oldSiblingIds = oldSiblings.map((s) => s.id);
 
-          const insertedPhotoIds = await insertPhotos(db, oldSiblingIds, photoCount);
-          const photosBefore = await db.select().from(photos);
+          const insertedPhotoIds = await insertPhotos(testDb.asyncDb, oldSiblingIds, photoCount);
+          const photosBefore = await testDb.asyncDb.select().from(photos);
 
           const newSiblings = await repo.updateSplitExpense(
             originalGroupId as string,
@@ -264,7 +254,7 @@ describe('Split expense update preserves groupId and migrates photos', () => {
           );
 
           const newSiblingIds = new Set(newSiblings.map((s) => s.id));
-          const photosAfter = (await db.select().from(photos)).filter((p) =>
+          const photosAfter = (await testDb.asyncDb.select().from(photos)).filter((p) =>
             insertedPhotoIds.includes(p.id)
           );
           expect(photosAfter.length).toBe(insertedPhotoIds.length);
@@ -287,14 +277,14 @@ describe('Split expense update preserves groupId and migrates photos', () => {
 describe('split delete/update is userId-scoped at the destructive write (cross-tenant safety)', () => {
   const USER_2 = 'test-user-2';
 
-  function injectForeignSibling(groupId: string, id: string): void {
-    sqliteDb.run(
+  async function injectForeignSibling(groupId: string, id: string): Promise<void> {
+    await testDb.sql.run(
       `INSERT INTO users (id, email, display_name) VALUES ('${USER_2}', 'user2@test.com', 'User Two')`
     );
-    sqliteDb.run(
+    await testDb.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('v-other', '${USER_2}', 'Honda', 'Civic', 2021)`
     );
-    sqliteDb.run(
+    await testDb.sql.run(
       `INSERT INTO expenses (id, user_id, vehicle_id, category, expense_amount, date, group_id)
        VALUES ('${id}', '${USER_2}', 'v-other', 'financial', 99, 1718000000, '${groupId}')`
     );
@@ -311,13 +301,16 @@ describe('split delete/update is userId-scoped at the destructive write (cross-t
       { ownerId: USER_ID, createdBy: null }
     );
     const groupId = siblings[0]?.groupId as string;
-    injectForeignSibling(groupId, 'foreign-del');
+    await injectForeignSibling(groupId, 'foreign-del');
 
     await repo.deleteSplitExpense(groupId, USER_ID);
 
-    const mine = await db.select().from(expenses).where(eq(expenses.userId, USER_ID));
+    const mine = await testDb.asyncDb.select().from(expenses).where(eq(expenses.userId, USER_ID));
     expect(mine.length).toBe(0);
-    const foreign = await db.select().from(expenses).where(eq(expenses.id, 'foreign-del'));
+    const foreign = await testDb.asyncDb
+      .select()
+      .from(expenses)
+      .where(eq(expenses.id, 'foreign-del'));
     expect(foreign.length).toBe(1);
   });
 
@@ -332,7 +325,7 @@ describe('split delete/update is userId-scoped at the destructive write (cross-t
       { ownerId: USER_ID, createdBy: null }
     );
     const groupId = siblings[0]?.groupId as string;
-    injectForeignSibling(groupId, 'foreign-upd');
+    await injectForeignSibling(groupId, 'foreign-upd');
 
     await repo.updateSplitExpense(
       groupId,
@@ -340,7 +333,10 @@ describe('split delete/update is userId-scoped at the destructive write (cross-t
       USER_ID
     );
 
-    const foreign = await db.select().from(expenses).where(eq(expenses.id, 'foreign-upd'));
+    const foreign = await testDb.asyncDb
+      .select()
+      .from(expenses)
+      .where(eq(expenses.id, 'foreign-upd'));
     expect(foreign.length).toBe(1);
     expect(foreign[0]?.userId).toBe(USER_2);
   });
@@ -389,7 +385,10 @@ describe('absolute split edit recomputes groupTotal from allocations (no stale h
       expect(s.groupTotal).toBe(80);
     }
 
-    const dbRows = await db.select().from(expenses).where(eq(expenses.groupId, groupId));
+    const dbRows = await testDb.asyncDb
+      .select()
+      .from(expenses)
+      .where(eq(expenses.groupId, groupId));
     expect(dbRows.length).toBe(2);
     const dbLegsSum = dbRows.reduce((s, r) => s + r.expenseAmount, 0);
     expect(dbLegsSum).toBe(80);
@@ -455,8 +454,8 @@ describe('split edit updates legs in place (per-leg data survives)', () => {
   const CREATED_AT = new Date(2024, 0, 2);
   const EDITOR_ID = 'editor-1';
 
-  beforeEach(() => {
-    sqliteDb.run(
+  beforeEach(async () => {
+    await testDb.sql.run(
       `INSERT INTO users (id, email, display_name) VALUES ('${EDITOR_ID}', 'editor@test.com', 'Editor')`
     );
   });
@@ -476,7 +475,7 @@ describe('split edit updates legs in place (per-leg data survives)', () => {
       { ownerId: USER_ID, createdBy: null }
     );
     for (const [i, leg] of siblings.entries()) {
-      await db
+      await testDb.asyncDb
         .update(expenses)
         .set({
           mileage: 1000 + i,
@@ -495,12 +494,15 @@ describe('split edit updates legs in place (per-leg data survives)', () => {
   }
 
   function legRow(id: string) {
-    return db.select().from(expenses).where(eq(expenses.id, id)).get();
+    return testDb.asyncDb.select().from(expenses).where(eq(expenses.id, id)).then(firstRow);
   }
 
   test('an edit that changes nothing keeps every leg id and per-leg field', async () => {
     const { groupId, legIdByVehicle } = await createDetailedSplit(['v-1', 'v-2']);
-    const before = await db.select().from(expenses).where(eq(expenses.groupId, groupId));
+    const before = await testDb.asyncDb
+      .select()
+      .from(expenses)
+      .where(eq(expenses.groupId, groupId));
 
     const result = await repo.updateSplitExpense(
       groupId,
@@ -513,7 +515,7 @@ describe('split edit updates legs in place (per-leg data survives)', () => {
       legIdByVehicle.get('v-2') as string,
     ]);
     for (const old of before) {
-      const after = legRow(old.id);
+      const after = await legRow(old.id);
       expect(after).toEqual({ ...old, updatedAt: after?.updatedAt ?? null });
     }
   });
@@ -521,10 +523,9 @@ describe('split edit updates legs in place (per-leg data survives)', () => {
   test('reordering vehicles keeps each leg bound to its vehicle and its data', async () => {
     const { groupId, legIdByVehicle } = await createDetailedSplit(['v-1', 'v-2', 'v-3']);
     const before = new Map(
-      (await db.select().from(expenses).where(eq(expenses.groupId, groupId))).map((r) => [
-        r.vehicleId,
-        r,
-      ])
+      (await testDb.asyncDb.select().from(expenses).where(eq(expenses.groupId, groupId))).map(
+        (r) => [r.vehicleId, r]
+      )
     );
 
     const result = await repo.updateSplitExpense(
@@ -560,9 +561,9 @@ describe('split edit updates legs in place (per-leg data survives)', () => {
     const { groupId, legIdByVehicle } = await createDetailedSplit(['v-1', 'v-2']);
     const keptId = legIdByVehicle.get('v-1') as string;
     const removedId = legIdByVehicle.get('v-2') as string;
-    const [keptPhoto] = await insertPhotos(db, [keptId], 1);
-    const [removedPhoto] = await insertPhotos(db, [removedId], 1);
-    const keptBefore = legRow(keptId);
+    const [keptPhoto] = await insertPhotos(testDb.asyncDb, [keptId], 1);
+    const [removedPhoto] = await insertPhotos(testDb.asyncDb, [removedId], 1);
+    const keptBefore = await legRow(keptId);
 
     const result = await repo.updateSplitExpense(
       groupId,
@@ -581,16 +582,19 @@ describe('split edit updates legs in place (per-leg data survives)', () => {
     expect(added?.createdBy, "a new leg keeps the split's author").toBe(USER_ID);
     expect(added?.category).toBe('maintenance');
     expect(added?.groupId).toBe(groupId);
-    expect(legRow(removedId)).toBeUndefined();
+    expect(await legRow(removedId)).toBeUndefined();
 
-    const photoRows = await db.select().from(photos);
+    const photoRows = await testDb.asyncDb.select().from(photos);
     expect(photoRows.find((p) => p.id === keptPhoto)?.entityId).toBe(keptId);
     expect(photoRows.find((p) => p.id === removedPhoto)?.entityId).toBe(keptId);
   });
 
   test('a failure mid-edit rolls back every leg change', async () => {
     const { groupId } = await createDetailedSplit(['v-1', 'v-2']);
-    const before = await db.select().from(expenses).where(eq(expenses.groupId, groupId));
+    const before = await testDb.asyncDb
+      .select()
+      .from(expenses)
+      .where(eq(expenses.groupId, groupId));
 
     await expect(
       repo.updateSplitExpense(
@@ -600,7 +604,7 @@ describe('split edit updates legs in place (per-leg data survives)', () => {
       )
     ).rejects.toThrow();
 
-    const after = await db.select().from(expenses).where(eq(expenses.groupId, groupId));
+    const after = await testDb.asyncDb.select().from(expenses).where(eq(expenses.groupId, groupId));
     expect(after).toEqual(before);
   });
 });

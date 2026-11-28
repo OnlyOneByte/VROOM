@@ -1,47 +1,37 @@
-import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
-import { drizzle } from 'drizzle-orm/bun-sqlite';
 import fc from 'fast-check';
-import { applyMigration, loadMigrations } from '../../../db/__tests__/migration-helpers';
-import { openAsyncDatabase } from '../../../db/async-sqlite';
-import type { AppDatabase } from '../../../db/connection';
 import * as schema from '../../../db/schema';
+import { ON_POSTGRES } from '../../../test-helpers/http-client';
+import { openTestDatabase, type TestDatabase } from '../../../test-helpers/test-db';
 import { PreferencesRepository, SyncStateRepository } from '../repository';
 
-let sqliteDb: Database;
-let db: AppDatabase;
+let testDb: TestDatabase;
 let prefsRepo: PreferencesRepository;
 let syncRepo: SyncStateRepository;
 
 const USER_ID = 'test-user-1';
 const USER_ID_2 = 'test-user-2';
 
-function seedUsers(): void {
-  sqliteDb.run(
+async function seedUsers(): Promise<void> {
+  await testDb.sql.run(
     `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'user1@test.com', 'User One')`
   );
-  sqliteDb.run(
+  await testDb.sql.run(
     `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID_2}', 'user2@test.com', 'User Two')`
   );
 }
 
-beforeEach(() => {
-  sqliteDb = new Database(':memory:');
-  sqliteDb.run('PRAGMA foreign_keys = ON');
-  const migrations = loadMigrations();
-  for (const m of migrations) {
-    applyMigration(sqliteDb, m);
-  }
-  db = drizzle(sqliteDb, { schema });
-  const asyncDb = openAsyncDatabase(sqliteDb).db;
+beforeEach(async () => {
+  testDb = await openTestDatabase();
+  const asyncDb = testDb.asyncDb;
   prefsRepo = new PreferencesRepository(asyncDb);
   syncRepo = new SyncStateRepository(asyncDb);
-  seedUsers();
+  await seedUsers();
 });
 
 afterEach(() => {
-  sqliteDb.close();
+  testDb.close();
 });
 
 const currencyArb = fc.constantFrom('USD', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY');
@@ -198,9 +188,9 @@ describe('Independence: preferences and sync state', () => {
         await prefsRepo.getOrCreate(USER_ID);
         await prefsRepo.update(USER_ID, { currencyUnit: currency });
 
-        const rawRow = sqliteDb
-          .query(`SELECT * FROM sync_state WHERE user_id = '${USER_ID}'`)
-          .get() as Record<string, unknown> | null;
+        const rawRow = (await testDb.sql.get(
+          `SELECT * FROM sync_state WHERE user_id = '${USER_ID}'`
+        )) as Record<string, unknown> | null;
         expect(rawRow).toBeNull();
       }),
       { numRuns: 10 }
@@ -214,8 +204,12 @@ describe('Independence: preferences and sync state', () => {
     expect(prefs).toBeNull();
   });
 
-  test('sync_state has no createdAt/updatedAt columns', () => {
-    const columns = sqliteDb.query("PRAGMA table_info('sync_state')").all() as { name: string }[];
+  test('sync_state has no createdAt/updatedAt columns', async () => {
+    const columns = await testDb.sql.all<{ name: string }>(
+      ON_POSTGRES
+        ? "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'sync_state'"
+        : "PRAGMA table_info('sync_state')"
+    );
     const colNames = columns.map((c) => c.name);
 
     expect(colNames).not.toContain('created_at');
@@ -234,7 +228,7 @@ describe('SyncStateRepository.updateSyncDate snapshot-time semantics', () => {
     const tEnd = new Date('2026-01-01T10:05:00.000Z');
 
     await syncRepo.getOrCreate(USER_ID);
-    await db
+    await testDb.asyncDb
       .update(schema.syncState)
       .set({ lastDataChangeDate: tEdit })
       .where(eq(schema.syncState.userId, USER_ID));

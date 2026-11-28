@@ -1,17 +1,11 @@
-import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { drizzle } from 'drizzle-orm/bun-sqlite';
-import { applyMigration, loadMigrations } from '../../../db/__tests__/migration-helpers';
-import { openAsyncDatabase } from '../../../db/async-sqlite';
-import type { AppDatabase } from '../../../db/connection';
 import type { NewExpense } from '../../../db/schema';
-import * as schema from '../../../db/schema';
 import { expenses } from '../../../db/schema';
 import { ConflictError } from '../../../errors';
+import { openTestDatabase, type TestDatabase } from '../../../test-helpers/test-db';
 import { ExpenseRepository } from '../repository';
 
-let sqliteDb: Database;
-let db: AppDatabase;
+let testDb: TestDatabase;
 let repo: ExpenseRepository;
 
 const USER_A = 'user-a';
@@ -19,26 +13,23 @@ const USER_B = 'user-b';
 const VEHICLE_A = 'veh-a';
 const VEHICLE_B = 'veh-b';
 
-function seed(): void {
-  sqliteDb.run(
+async function seed(): Promise<void> {
+  await testDb.sql.run(
     `INSERT INTO users (id, email, display_name) VALUES ('${USER_A}', 'a@test.com', 'A'), ('${USER_B}', 'b@test.com', 'B')`
   );
-  sqliteDb.run(
+  await testDb.sql.run(
     `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('${VEHICLE_A}', '${USER_A}', 'Toyota', 'Camry', 2022), ('${VEHICLE_B}', '${USER_B}', 'Honda', 'Civic', 2021)`
   );
 }
 
-beforeEach(() => {
-  sqliteDb = new Database(':memory:');
-  sqliteDb.run('PRAGMA foreign_keys = ON');
-  for (const m of loadMigrations()) applyMigration(sqliteDb, m);
-  db = drizzle(sqliteDb, { schema });
-  repo = new ExpenseRepository(openAsyncDatabase(db.$client).db);
-  seed();
+beforeEach(async () => {
+  testDb = await openTestDatabase();
+  repo = new ExpenseRepository(testDb.asyncDb);
+  await seed();
 });
 
 afterEach(() => {
-  sqliteDb.close();
+  testDb.close();
 });
 
 function expenseInput(overrides: Partial<NewExpense>): NewExpense {
@@ -47,13 +38,13 @@ function expenseInput(overrides: Partial<NewExpense>): NewExpense {
     userId: USER_A,
     category: 'fuel',
     date: new Date('2026-01-15'),
-    expenseAmount: 42.5,
+    expenseAmount: 4250,
     ...overrides,
   } as NewExpense;
 }
 
-function countRows(): number {
-  return db.select().from(expenses).all().length;
+async function countRows(): Promise<number> {
+  return (await testDb.asyncDb.select().from(expenses)).length;
 }
 
 describe('createIdempotent', () => {
@@ -64,7 +55,7 @@ describe('createIdempotent', () => {
     const second = await repo.createIdempotent(input);
 
     expect(second.id).toBe(first.id);
-    expect(countRows()).toBe(1);
+    expect(await countRows()).toBe(1);
   });
 
   test('second call returns the original row, not a mutated copy', async () => {
@@ -77,7 +68,7 @@ describe('createIdempotent', () => {
 
     expect(second.id).toBe(first.id);
     expect(second.expenseAmount).toBe(10);
-    expect(countRows()).toBe(1);
+    expect(await countRows()).toBe(1);
   });
 
   test('same clientId across different users yields two distinct rows', async () => {
@@ -89,14 +80,14 @@ describe('createIdempotent', () => {
     );
 
     expect(b.id).not.toBe(a.id);
-    expect(countRows()).toBe(2);
+    expect(await countRows()).toBe(2);
   });
 
   test('no clientId falls back to plain create (no dedup)', async () => {
     await repo.createIdempotent(expenseInput({}));
     await repo.createIdempotent(expenseInput({}));
 
-    expect(countRows()).toBe(2);
+    expect(await countRows()).toBe(2);
   });
 
   test('findByClientId is user-scoped', async () => {
@@ -111,7 +102,7 @@ describe('createIdempotent', () => {
 
 describe('createIdempotent replay scoping', () => {
   test('a clientId already saved on another of the same user vehicles is a conflict, not that row', async () => {
-    sqliteDb.run(
+    await testDb.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('veh-a2', '${USER_A}', 'Mazda', 'CX-5', 2023)`
     );
     await repo.createIdempotent(expenseInput({ clientId: 'scope-1' }));
@@ -121,7 +112,7 @@ describe('createIdempotent replay scoping', () => {
     ).rejects.toThrow(ConflictError);
     expect(await repo.findReplay('scope-1', USER_A, VEHICLE_A)).not.toBeNull();
     await expect(repo.findReplay('scope-1', USER_A, 'veh-a2')).rejects.toThrow(ConflictError);
-    expect(countRows()).toBe(1);
+    expect(await countRows()).toBe(1);
   });
 });
 
@@ -140,6 +131,6 @@ describe('concurrent writes check the odometer against each other', () => {
       repo.createIdempotent(expenseInput({ date: later, mileage: 4000 }), check(4000, later)),
     ]);
     expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
-    expect(countRows()).toBe(1);
+    expect(await countRows()).toBe(1);
   });
 });
