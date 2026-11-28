@@ -86,9 +86,24 @@ describe('GooglePhotosService — read', () => {
     expect(await svc.healthCheck()).toBe(false);
     store.injectFault('listAlbums', photosApiError(401, 'Invalid Credentials'));
     await expect(svc.healthCheck()).rejects.toMatchObject({ code: SyncErrorCode.AUTH_INVALID });
-    store.injectFault('listAlbums', photosApiError(429, 'Too Many Requests'));
-    await expect(svc.healthCheck()).rejects.toMatchObject({ status: 429 });
   });
+
+  test.each([429, 500, 503])(
+    'healthCheck passes on a busy %i from the real client, so Test says busy',
+    async (status) => {
+      const busy = classifyPhotosApiError(status, 'busy');
+      store.injectFault('listAlbums', busy);
+      await expect(svc.healthCheck()).rejects.toBe(busy);
+    }
+  );
+
+  test.each([502, 504])(
+    'healthCheck is false for a gateway %i from the real client',
+    async (status) => {
+      store.injectFault('listAlbums', classifyPhotosApiError(status, 'gateway'));
+      expect(await svc.healthCheck()).toBe(false);
+    }
+  );
 });
 
 describe('GooglePhotosService — receipt listing', () => {
@@ -98,8 +113,13 @@ describe('GooglePhotosService — receipt listing', () => {
       10
     );
     const imported = new Set(ids.slice(0, 25));
-    const listed = await svc.listReceiptPhotos(5, async (id) => imported.has(id));
+    let lookups = 0;
+    const listed = await svc.listReceiptPhotos(5, async (pageIds) => {
+      lookups++;
+      return new Set(pageIds.filter((id) => imported.has(id)));
+    });
     expect(listed.map((p) => p.id)).toEqual(ids.slice(25));
+    expect(lookups).toBe(3);
   });
 
   test('paging stops after a bounded number of pages', async () => {
@@ -108,9 +128,9 @@ describe('GooglePhotosService — receipt listing', () => {
       1
     );
     let looked = 0;
-    const listed = await svc.listReceiptPhotos(100, async () => {
+    const listed = await svc.listReceiptPhotos(100, async (pageIds) => {
       looked++;
-      return true;
+      return new Set(pageIds);
     });
     expect(listed).toEqual([]);
     expect(looked).toBe(MAX_RECEIPT_SEARCH_PAGES);

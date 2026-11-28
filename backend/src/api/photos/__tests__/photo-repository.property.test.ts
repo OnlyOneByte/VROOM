@@ -1,33 +1,24 @@
-import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { drizzle } from 'drizzle-orm/bun-sqlite';
 import fc from 'fast-check';
-import { applyMigration, loadMigrations } from '../../../db/__tests__/migration-helpers';
-import { openAsyncDatabase } from '../../../db/async-sqlite';
-import type { AppDatabase } from '../../../db/connection';
-import * as schema from '../../../db/schema';
+import { openTestDatabase, type TestDatabase } from '../../../test-helpers/test-db';
 import { PhotoRepository } from '../photo-repository';
 
 const USER = 'user-prop';
 
-let sqliteDb: Database;
-let db: AppDatabase;
+let testDb: TestDatabase;
 let repo: PhotoRepository;
 
-beforeEach(() => {
-  sqliteDb = new Database(':memory:');
-  sqliteDb.run('PRAGMA foreign_keys = ON');
-  for (const m of loadMigrations()) applyMigration(sqliteDb, m);
-  db = drizzle(sqliteDb, { schema });
-  repo = new PhotoRepository(openAsyncDatabase(db.$client).db);
-  sqliteDb.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
+beforeEach(async () => {
+  testDb = await openTestDatabase();
+  repo = new PhotoRepository(testDb.asyncDb);
+  await testDb.sql.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
     USER,
     'prop@test.com',
     'Prop',
   ]);
 });
 
-afterEach(() => sqliteDb.close());
+afterEach(() => testDb.close());
 
 interface EntityKey {
   entityType: string;
@@ -103,7 +94,7 @@ describe('PhotoRepository cover and isolation invariants', () => {
   test('after any operation, every entity has at most one cover', async () => {
     await fc.assert(
       fc.asyncProperty(fc.array(opArb, { minLength: 1, maxLength: 25 }), async (ops) => {
-        sqliteDb.run('DELETE FROM photos');
+        await testDb.sql.run('DELETE FROM photos');
         for (const op of ops) {
           await applyOp(op);
           for (const key of ENTITY_KEYS) {
@@ -123,7 +114,7 @@ describe('PhotoRepository cover and isolation invariants', () => {
         fc.integer({ min: 2, max: 6 }),
         fc.nat({ max: 5 }),
         async (key, photoCount, pick) => {
-          sqliteDb.run('DELETE FROM photos');
+          await testDb.sql.run('DELETE FROM photos');
           for (let i = 0; i < photoCount; i++) {
             await applyOp({ type: 'create', key });
           }
@@ -145,7 +136,7 @@ describe('PhotoRepository cover and isolation invariants', () => {
   test('an operation on one entity never changes another entity photos or cover', async () => {
     await fc.assert(
       fc.asyncProperty(fc.array(opArb, { minLength: 1, maxLength: 25 }), async (ops) => {
-        sqliteDb.run('DELETE FROM photos');
+        await testDb.sql.run('DELETE FROM photos');
         for (const op of ops) {
           const before = await snapshotAll();
           await applyOp(op);
@@ -164,7 +155,7 @@ describe('PhotoRepository cover and isolation invariants', () => {
   test('findByEntity returns only the requested (entityType, entityId) pair', async () => {
     await fc.assert(
       fc.asyncProperty(fc.array(opArb, { minLength: 1, maxLength: 25 }), async (ops) => {
-        sqliteDb.run('DELETE FROM photos');
+        await testDb.sql.run('DELETE FROM photos');
         for (const op of ops) {
           await applyOp(op);
         }

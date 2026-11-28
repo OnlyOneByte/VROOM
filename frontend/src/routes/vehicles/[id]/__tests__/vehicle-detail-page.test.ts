@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { Expense, ExpenseSummary, Vehicle } from '#lib/types/index.ts';
 import {
 	ApiError,
@@ -112,6 +112,7 @@ vi.mock('#lib/services/analytics-api.ts', () => ({
 }));
 
 import Page from '../+page.svelte';
+await import('#lib/components/vehicles/VehicleActionsMenu.svelte');
 import { forgetRecentlySynced, rememberSynced } from '#lib/utils/sync/recently-synced.svelte.ts';
 import { offlineExpenseQueue } from '#lib/stores/offline.svelte.ts';
 import { resetPendingEdits, scheduleEdit, undoEdit } from '#lib/utils/pending-edits.svelte.ts';
@@ -334,11 +335,11 @@ describe('vehicle detail page overview', () => {
 		expect(screen.getAllByRole('button', { name: 'Share' })).toHaveLength(1);
 
 		await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
-		const menuShare = (await screen.findAllByRole('button', { name: 'Share' }))[1];
-		expect(menuShare).toBeDefined();
-		expect(screen.getByRole('dialog', { name: 'Vehicle actions' })).toBeInTheDocument();
+		const menu = await screen.findByRole('dialog', { name: 'Vehicle actions' });
+		const menuShare = within(menu).getByRole('button', { name: 'Share' });
+		expect(screen.getAllByRole('button', { name: 'Share' })).toHaveLength(2);
 
-		await fireEvent.click(menuShare as HTMLElement);
+		await fireEvent.click(menuShare);
 
 		await vi.waitFor(() => expect(captured['share']?.['open']).toBe(true));
 		expect(screen.getAllByRole('button', { name: 'Share' })).toHaveLength(1);

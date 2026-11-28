@@ -1,38 +1,31 @@
-import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import fc from 'fast-check';
-import { applyMigration, loadMigrations } from '../../../db/__tests__/migration-helpers';
-import { openAsyncDatabase } from '../../../db/async-sqlite';
+import { openTestDatabase, type TestDatabase } from '../../../test-helpers/test-db';
 import { AuthProviderRepository, buildAuthProviderConfig } from '../auth-provider-repository';
 
-let sqliteDb: Database;
+let testDb: TestDatabase;
 let repo: AuthProviderRepository;
 
 const USER_ID = 'test-user-1';
 const USER_ID_2 = 'test-user-2';
 
-function seedTestData(): void {
-  sqliteDb.run(
+async function seedTestData(): Promise<void> {
+  await testDb.sql.run(
     `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'user1@test.com', 'User One')`
   );
-  sqliteDb.run(
+  await testDb.sql.run(
     `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID_2}', 'user2@test.com', 'User Two')`
   );
 }
 
-beforeEach(() => {
-  sqliteDb = new Database(':memory:');
-  sqliteDb.run('PRAGMA foreign_keys = ON');
-  const migrations = loadMigrations();
-  for (const m of migrations) {
-    applyMigration(sqliteDb, m);
-  }
-  repo = new AuthProviderRepository(openAsyncDatabase(sqliteDb).db);
-  seedTestData();
+beforeEach(async () => {
+  testDb = await openTestDatabase();
+  repo = new AuthProviderRepository(testDb.asyncDb);
+  await seedTestData();
 });
 
 afterEach(() => {
-  sqliteDb.close();
+  testDb.close();
 });
 
 const providerTypeArb = fc.constantFrom('google', 'github');
@@ -104,6 +97,9 @@ describe('findByUserId', () => {
       email: 'b@test.com',
       displayName: 'B',
     });
+    await testDb.sql.run('UPDATE user_providers SET created_at = created_at - 60 WHERE id = ?', [
+      row1.id,
+    ]);
 
     const rows = await repo.findByUserId(USER_ID);
     expect(rows.length).toBe(2);
@@ -230,7 +226,7 @@ describe('countByUserId', () => {
   });
 
   test('does not count storage rows', async () => {
-    sqliteDb.run(
+    await testDb.sql.run(
       `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status)
        VALUES ('storage-1', '${USER_ID}', 'storage', 'google-drive', 'My Drive', 'enc-creds', 'active')`
     );
@@ -285,7 +281,7 @@ describe('updateProfile', () => {
 
 describe('Domain isolation', () => {
   test('auth operations do not affect storage rows', async () => {
-    sqliteDb.run(
+    await testDb.sql.run(
       `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status)
        VALUES ('storage-iso', '${USER_ID}', 'storage', 'google-drive', 'My Drive', 'enc-creds', 'active')`
     );
@@ -304,15 +300,15 @@ describe('Domain isolation', () => {
 
     await repo.delete(authRow.id, USER_ID);
 
-    const storageRow = sqliteDb
-      .query("SELECT * FROM user_providers WHERE id = 'storage-iso'")
-      .get() as Record<string, unknown> | null;
+    const storageRow = (await testDb.sql.get(
+      "SELECT * FROM user_providers WHERE id = 'storage-iso'"
+    )) as Record<string, unknown> | null;
     expect(storageRow).not.toBeNull();
     expect(storageRow?.domain).toBe('storage');
   });
 
   test('findByProviderIdentity only searches auth domain', async () => {
-    sqliteDb.run(
+    await testDb.sql.run(
       `INSERT INTO user_providers (id, user_id, domain, provider_type, provider_account_id, display_name, credentials, status)
        VALUES ('storage-with-paid', '${USER_ID}', 'storage', 'google', 'some-id', 'Storage Google', 'enc', 'active')`
     );

@@ -480,6 +480,42 @@ describe('processBatch', () => {
     });
   });
 
+  test('a source photo over the size limit is parked for good and does not count against the provider', async () => {
+    const { PayloadTooLargeError } = await import('../../../errors');
+    const status = await import('../provider-status');
+    const health = spyOn(status, 'recordProviderHealth').mockResolvedValue(undefined);
+    const big = makePhotoRef({ id: 'ref-1', photoId: 'photo-1', status: 'pending', retryCount: 0 });
+    const next = makePhotoRef({ id: 'ref-2', photoId: 'photo-2', status: 'pending' });
+    mockFindPendingOrFailed.mockResolvedValue([big, next]);
+    mockFindActiveByPhoto
+      .mockResolvedValueOnce(makeActiveRef({ photoId: 'photo-1' }))
+      .mockResolvedValueOnce(makeActiveRef({ photoId: 'photo-2' }));
+    mockFindById
+      .mockResolvedValueOnce(makePhoto({ id: 'photo-1' }))
+      .mockResolvedValueOnce(makePhoto({ id: 'photo-2' }));
+    mockDownload
+      .mockRejectedValueOnce(new PayloadTooLargeError('The file is larger than the 10 MB limit'))
+      .mockResolvedValue(Buffer.from('photo-data'));
+    mockUpload.mockResolvedValue({ providerType: 's3', externalId: 'x', externalUrl: 'u' });
+    mockGetProvider.mockResolvedValue(makeMockProvider('google-drive'));
+
+    try {
+      await processBatch(makeDeps());
+
+      expect(mockUpdateStatus).toHaveBeenCalledWith('ref-1', {
+        status: 'failed',
+        errorMessage: 'The file is larger than the 10 MB limit',
+        retryCount: MAX_RETRY_COUNT,
+        syncedAt: expect.any(Date),
+      });
+      expect(mockDownload).toHaveBeenCalledTimes(2);
+      const failures = health.mock.calls.filter(([, result]) => !result.ok);
+      expect(failures).toEqual([]);
+    } finally {
+      health.mockRestore();
+    }
+  });
+
   test('parks a ref terminally (no retry) on a TERMINAL auth error', async () => {
     const { SyncError, SyncErrorCode } = await import('../../../errors');
     const pendingRef = makePhotoRef({ status: 'pending', retryCount: 0 });

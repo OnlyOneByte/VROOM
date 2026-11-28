@@ -1,36 +1,17 @@
-import type { AsyncAppDatabase } from '../../../db/async-sqlite';
-import { openAsyncDatabase } from '../../../db/async-sqlite';
-import { ON_POSTGRES, openPostgresTestDatabase } from '../../../test-helpers/http-client';
-import { pgliteTestSql, sqliteTestSql, type TestSql } from '../../../test-helpers/test-sql';
-import {
-  createTestDb,
-  type TestExpense,
-  type TestInsurancePolicy,
-  type TestInsuranceTermVehicle,
-  type TestUser,
-  type TestVehicle,
-  type TestVehicleFinancing,
+import { openTestDatabase, type TestDatabase } from '../../../test-helpers/test-db';
+import type { TestSql } from '../../../test-helpers/test-sql';
+import type {
+  TestExpense,
+  TestInsurancePolicy,
+  TestInsuranceTermVehicle,
+  TestUser,
+  TestVehicle,
+  TestVehicleFinancing,
 } from './analytics-test-generators';
 
-export interface AnalyticsTestDb {
-  sql: TestSql;
-  asyncDb: AsyncAppDatabase;
-  close: () => void;
-}
+export type AnalyticsTestDb = TestDatabase;
 
-export async function openAnalyticsTestDb(): Promise<AnalyticsTestDb> {
-  if (ON_POSTGRES) {
-    const client = await openPostgresTestDatabase();
-    const { appContext } = await import('../../../app-context');
-    return { sql: pgliteTestSql(client), asyncDb: appContext().asyncDb, close: () => {} };
-  }
-  const { sqlite } = createTestDb();
-  return {
-    sql: sqliteTestSql(sqlite),
-    asyncDb: openAsyncDatabase(sqlite).db,
-    close: () => sqlite.close(),
-  };
-}
+export const openAnalyticsTestDb = openTestDatabase;
 
 const epochSeconds = (date: Date, id: string): number => {
   const seconds = Math.floor(date.getTime() / 1000);

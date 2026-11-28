@@ -83,7 +83,7 @@ export class GooglePhotosService {
 
   async listReceiptPhotos(
     maxItems: number,
-    skip: (photoId: string) => Promise<boolean> = async () => false
+    importedOf: (photoIds: string[]) => Promise<Set<string>> = async () => new Set()
   ): Promise<PhotosMediaItem[]> {
     if (!this.client.searchMediaItems) {
       throw new SyncError(
@@ -96,8 +96,9 @@ export class GooglePhotosService {
     let pageToken: string | undefined;
     for (let pages = 0; pages < MAX_RECEIPT_SEARCH_PAGES; pages++) {
       const page = await this.client.searchMediaItems(albumId, pageToken);
+      const imported = await importedOf(page.items.map((item) => item.id));
       for (const item of page.items) {
-        if (await skip(item.id)) continue;
+        if (imported.has(item.id)) continue;
         items.push(item);
         if (items.length >= maxItems) return items;
       }
@@ -151,7 +152,7 @@ export function classifyPhotosApiError(status: number, body: string): SyncError 
     return new SyncError(SyncErrorCode.QUOTA_EXCEEDED, message);
   }
   if (status === 403) return new SyncError(SyncErrorCode.PERMISSION_DENIED, message);
-  return new SyncError(SyncErrorCode.NETWORK_ERROR, message);
+  return new SyncError(SyncErrorCode.NETWORK_ERROR, message, { status });
 }
 
 // Library API upload is a raw bytes POST, so this uses fetch rather than the googleapis SDK.
@@ -250,7 +251,8 @@ function createRealPhotosClient(refreshToken: string): PhotosClient {
       if (!bytes.ok) {
         throw new SyncError(
           bytes.status === 429 ? SyncErrorCode.QUOTA_EXCEEDED : SyncErrorCode.NETWORK_ERROR,
-          `Google Photos download failed: ${bytes.status}`
+          `Google Photos download failed: ${bytes.status}`,
+          { status: bytes.status }
         );
       }
       if (options?.maxBytes === undefined || !bytes.body) {

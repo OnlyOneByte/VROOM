@@ -1,44 +1,40 @@
-import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { CONFIG } from '../../../config';
-import { applyMigration, loadMigrations } from '../../../db/__tests__/migration-helpers';
-import { openAsyncDatabase } from '../../../db/async-sqlite';
 import { NotFoundError } from '../../../errors';
+import { openTestDatabase, type TestDatabase } from '../../../test-helpers/test-db';
 import { StorageProviderRegistry } from '../domains/storage/registry';
 
 const OWNER = 'u-owner';
 const OTHER = 'u-other';
 const PROVIDER = 'p-owner';
 
-let sqlite: Database;
+let testDb: TestDatabase;
 let registry: StorageProviderRegistry;
 
-beforeEach(() => {
-  sqlite = new Database(':memory:');
-  sqlite.run('PRAGMA foreign_keys = ON');
-  for (const m of loadMigrations()) applyMigration(sqlite, m);
+beforeEach(async () => {
+  testDb = await openTestDatabase();
   for (const id of [OWNER, OTHER]) {
-    sqlite.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
+    await testDb.sql.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
       id,
       `${id}@test.com`,
       id,
     ]);
   }
-  sqlite.run(
+  await testDb.sql.run(
     `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, config, status)
      VALUES (?, ?, 'storage', 'fake', 'Fake', '', ?, 'active')`,
     [PROVIDER, OWNER, JSON.stringify({ providerRootPath: 'VROOM' })]
   );
-  sqlite.run('INSERT INTO user_preferences (user_id, storage_config) VALUES (?, ?)', [
+  await testDb.sql.run('INSERT INTO user_preferences (user_id, storage_config) VALUES (?, ?)', [
     OWNER,
     JSON.stringify({
       defaults: {},
       providerCategories: { [PROVIDER]: { vehicle_photos: { enabled: true, folderPath: 'Cars' } } },
     }),
   ]);
-  registry = new StorageProviderRegistry(openAsyncDatabase(sqlite).db);
+  registry = new StorageProviderRegistry(testDb.asyncDb);
 });
-afterEach(() => sqlite.close());
+afterEach(() => testDb.close());
 
 describe('provider lookups are scoped to the owning user', () => {
   test("another user's id finds no provider", async () => {

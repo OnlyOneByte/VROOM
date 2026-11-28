@@ -1,15 +1,9 @@
-import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { drizzle } from 'drizzle-orm/bun-sqlite';
 import fc from 'fast-check';
-import { applyMigration, loadMigrations } from '../../../db/__tests__/migration-helpers';
-import { openAsyncDatabase } from '../../../db/async-sqlite';
-import type { AppDatabase } from '../../../db/connection';
-import * as schema from '../../../db/schema';
+import { openTestDatabase, type TestDatabase } from '../../../test-helpers/test-db';
 import { PhotoRepository } from '../photo-repository';
 
-let sqliteDb: Database;
-let db: AppDatabase;
+let testDb: TestDatabase;
 let repo: PhotoRepository;
 
 const USER_A = 'user-photo-a';
@@ -19,36 +13,30 @@ const VEHICLE_B = 'v-photo-b';
 
 let photoCounter = 0;
 
-function seedTestData(): void {
-  sqliteDb.run(
+async function seedTestData(): Promise<void> {
+  await testDb.sql.run(
     `INSERT INTO users (id, email, display_name) VALUES ('${USER_A}', 'a@test.com', 'User A')`
   );
-  sqliteDb.run(
+  await testDb.sql.run(
     `INSERT INTO users (id, email, display_name) VALUES ('${USER_B}', 'b@test.com', 'User B')`
   );
-  sqliteDb.run(
+  await testDb.sql.run(
     `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('${VEHICLE_A}', '${USER_A}', 'Toyota', 'Camry', 2022)`
   );
-  sqliteDb.run(
+  await testDb.sql.run(
     `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('${VEHICLE_B}', '${USER_B}', 'Honda', 'Civic', 2023)`
   );
 }
 
-beforeEach(() => {
-  sqliteDb = new Database(':memory:');
-  sqliteDb.run('PRAGMA foreign_keys = ON');
-  const migrations = loadMigrations();
-  for (const m of migrations) {
-    applyMigration(sqliteDb, m);
-  }
-  db = drizzle(sqliteDb, { schema });
-  repo = new PhotoRepository(openAsyncDatabase(db.$client).db);
-  seedTestData();
+beforeEach(async () => {
+  testDb = await openTestDatabase();
+  repo = new PhotoRepository(testDb.asyncDb);
+  await seedTestData();
   photoCounter = 0;
 });
 
 afterEach(() => {
-  sqliteDb.close();
+  testDb.close();
 });
 
 const entityTypeArb = fc.constantFrom('vehicle', 'expense', 'insurance_policy', 'odometer_entry');
@@ -107,7 +95,7 @@ describe('photo create stores userId and user-scoped queries work', () => {
             expect(p.userId).toBe(USER_B);
           }
 
-          sqliteDb.run(`DELETE FROM photos`);
+          await testDb.sql.run(`DELETE FROM photos`);
         }
       ),
       { numRuns: 20 }

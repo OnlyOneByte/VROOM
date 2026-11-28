@@ -37,6 +37,7 @@ const mockFetch = vi.fn();
 global.fetch = mockFetch;
 
 const Navigation = (await import('../Navigation.svelte')).default;
+await import('../nav-overlays.ts');
 
 const LAYOUT_SRC = readFileSync(`${process.cwd()}/src/routes/+layout.svelte`, 'utf8');
 

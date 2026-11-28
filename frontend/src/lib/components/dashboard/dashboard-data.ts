@@ -47,6 +47,11 @@ export interface VehicleRow {
 	runningPerDistance: number | null;
 }
 
+export function noPerDistanceReason(periodChip: string): string {
+	const within = periodChip === PERIOD_PHRASES.all.chip ? '' : ` in the last ${periodChip}`;
+	return `not enough distance logged${within}. It needs odometer readings on two expenses${within ? ' in that time' : ''}, such as two fill-ups.`;
+}
+
 export interface PeriodSpend {
 	total: number;
 	previousTotal: number | null;

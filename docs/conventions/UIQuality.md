@@ -447,9 +447,9 @@ failed step; nits can be follow-up issues.
 `.github/PULL_REQUEST_TEMPLATE.md` carries this list. A UI change is done when ALL are true:
 
 - [ ] Evidence: before/after at 1280px and 375px, light and dark (a GIF for motion or multi-step).
-- [ ] The screen's question is answered in the first 300px at 375, and a new route fits a bundle
-      budget in `frontend/bundle-budgets.json` (its own entry, or the default; the PR that raises
-      one says why).
+- [ ] The screen's question is answered in the first 300px at 375, and a new route fits its
+      first-load JS budget in `frontend/bundle-budgets.json` (its own entry, or the default; the PR
+      that raises one says why).
 - [ ] Web Vitals: every route you touched stays about 20% under its budget in
       `frontend/web-vitals-budgets.json` (LCP, TBT and CLS at 375px with 4× CPU), measured locally
       as in `docs/development.md`. The required Web Vitals check takes the median of 7 cold loads,

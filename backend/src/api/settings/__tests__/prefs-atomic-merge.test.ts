@@ -1,31 +1,28 @@
-import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { applyMigration, loadMigrations } from '../../../db/__tests__/migration-helpers';
-import { openAsyncDatabase } from '../../../db/async-sqlite';
+import { openTestDatabase, type TestDatabase } from '../../../test-helpers/test-db';
 import { PreferencesRepository } from '../repository';
 
-let sqlite: Database;
+let testDb: TestDatabase;
 let repo: PreferencesRepository;
 const USER = 'u-100';
 
 beforeEach(async () => {
-  sqlite = new Database(':memory:');
-  sqlite.run('PRAGMA foreign_keys = ON');
-  for (const m of loadMigrations()) applyMigration(sqlite, m);
-  sqlite.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
+  testDb = await openTestDatabase();
+  await testDb.sql.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
     USER,
     'u100@example.com',
     'U 100',
   ]);
-  repo = new PreferencesRepository(openAsyncDatabase(sqlite).db);
+  repo = new PreferencesRepository(testDb.asyncDb);
   await repo.getOrCreate(USER);
 });
-afterEach(() => sqlite.close());
+afterEach(() => testDb.close());
 
-function backupConfig(): Record<string, unknown> {
-  const row = sqlite
-    .query('SELECT backup_config AS c FROM user_preferences WHERE user_id = ?')
-    .get(USER) as { c: string | null };
+async function backupConfig(): Promise<Record<string, unknown>> {
+  const row = (await testDb.sql.get(
+    'SELECT backup_config AS c FROM user_preferences WHERE user_id = ?',
+    [USER]
+  )) as { c: string | null };
   return row.c ? JSON.parse(row.c) : {};
 }
 
@@ -37,7 +34,7 @@ describe('mergeJsonField — atomic deep-merge', () => {
     await repo.mergeJsonField(USER, 'backupConfig', {
       providers: { p2: { enabled: false, folderPath: '/B' } },
     });
-    const cfg = backupConfig() as { providers: Record<string, unknown> };
+    const cfg = (await backupConfig()) as { providers: Record<string, unknown> };
     expect(cfg.providers.p1).toEqual({ enabled: true, folderPath: '/A' });
     expect(cfg.providers.p2).toEqual({ enabled: false, folderPath: '/B' });
   });
@@ -47,7 +44,7 @@ describe('mergeJsonField — atomic deep-merge', () => {
       providers: { p1: { enabled: true }, p2: { enabled: true } },
     });
     await repo.mergeJsonField(USER, 'backupConfig', { providers: { p1: null } });
-    const cfg = backupConfig() as { providers: Record<string, unknown> };
+    const cfg = (await backupConfig()) as { providers: Record<string, unknown> };
     expect(cfg.providers.p1).toBeUndefined();
     expect(cfg.providers.p2).toEqual({ enabled: true });
   });
@@ -60,7 +57,7 @@ describe('mergeJsonField — atomic deep-merge', () => {
       repo.mergeJsonField(USER, 'backupConfig', { providers: { reqB: { enabled: false } } }),
     ]);
 
-    const cfg = backupConfig() as { providers: Record<string, unknown> };
+    const cfg = (await backupConfig()) as { providers: Record<string, unknown> };
     expect(Object.keys(cfg.providers).sort()).toEqual(['base', 'reqA', 'reqB']);
 
     const stale = { providers: { base: { enabled: true } } };
@@ -91,7 +88,7 @@ describe('mergeJsonField — defaults only for missing entries', () => {
       addMissing(['saved', 'fresh'])
     );
 
-    const cfg = backupConfig() as { providers: Record<string, unknown> };
+    const cfg = (await backupConfig()) as { providers: Record<string, unknown> };
     expect(cfg.providers.saved).toEqual({
       enabled: true,
       folderPath: 'Mine',
@@ -110,7 +107,7 @@ describe('mergeJsonField — defaults only for missing entries', () => {
       addMissing([odd])
     );
 
-    const cfg = backupConfig() as { providers: Record<string, unknown> };
+    const cfg = (await backupConfig()) as { providers: Record<string, unknown> };
     expect(cfg.providers).toEqual({ [odd]: { ...defaults, lastBackupAt: 't1' } });
   });
 
@@ -126,14 +123,14 @@ describe('mergeJsonField — defaults only for missing entries', () => {
     const save = () => repo.mergeJsonField(USER, 'backupConfig', { providers: { p: mine } });
 
     await Promise.all([save(), backup()]);
-    expect((backupConfig() as { providers: Record<string, unknown> }).providers.p).toEqual({
+    expect(((await backupConfig()) as { providers: Record<string, unknown> }).providers.p).toEqual({
       ...mine,
       lastBackupAt: 't1',
     });
 
     await repo.mergeJsonField(USER, 'backupConfig', { providers: { p: null } });
     await Promise.all([backup(), save()]);
-    expect((backupConfig() as { providers: Record<string, unknown> }).providers.p).toEqual({
+    expect(((await backupConfig()) as { providers: Record<string, unknown> }).providers.p).toEqual({
       ...mine,
       lastBackupAt: 't1',
     });

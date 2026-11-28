@@ -50,9 +50,7 @@ export class GoogleDriveProvider implements StorageProvider {
     if (options?.maxBytes !== undefined) {
       assertWithinSize(await this.driveService.getFileSize(ref.externalId), options);
     }
-    const buffer = await this.driveService.downloadFile(ref.externalId);
-    assertWithinSize(buffer.length, options);
-    return buffer;
+    return this.driveService.downloadFile(ref.externalId, options);
   }
 
   async delete(ref: StorageRef): Promise<void> {

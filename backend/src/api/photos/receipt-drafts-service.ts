@@ -12,12 +12,12 @@ export interface ReceiptDraftItem {
 export interface StageDeps {
   listReceiptPhotos: (
     maxItems: number,
-    skip: (photoId: string) => Promise<boolean>
+    importedOf: (photoIds: string[]) => Promise<Set<string>>
   ) => Promise<PhotosMediaItem[]>;
   downloadPhoto: (photoId: string) => Promise<Buffer>;
   freshUrl: (photoId: string) => Promise<string | null>;
   parseImage: (bytes: Buffer, mimeType: string) => Promise<ReceiptDraft>;
-  isAlreadyImported: (photoId: string) => Promise<boolean>;
+  importedOf: (photoIds: string[]) => Promise<Set<string>>;
   cachedDraft: (photoId: string) => ReceiptDraft | undefined;
   rememberDraft: (photoId: string, draft: ReceiptDraft) => void;
 }
@@ -68,7 +68,7 @@ export async function stageReceiptDrafts(
 
 async function listNotImported(deps: StageDeps, maxItems: number): Promise<PhotosMediaItem[]> {
   try {
-    return await deps.listReceiptPhotos(maxItems, deps.isAlreadyImported);
+    return await deps.listReceiptPhotos(maxItems, deps.importedOf);
   } catch (error) {
     const stop = photosStopOf(error);
     if (stop) throw new ReceiptScanStopped(stop);
@@ -101,7 +101,9 @@ async function stageOne(deps: StageDeps, photo: PhotosMediaItem): Promise<Receip
 async function safeFreshUrl(deps: StageDeps, photo: PhotosMediaItem): Promise<string | null> {
   try {
     return await deps.freshUrl(photo.id);
-  } catch {
+  } catch (error) {
+    const stop = photosStopOf(error);
+    if (stop) throw new ReceiptScanStopped(stop);
     return null;
   }
 }

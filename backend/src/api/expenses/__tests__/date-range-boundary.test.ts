@@ -1,40 +1,31 @@
-import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { drizzle } from 'drizzle-orm/bun-sqlite';
-import { applyMigration, loadMigrations } from '../../../db/__tests__/migration-helpers';
-import { openAsyncDatabase } from '../../../db/async-sqlite';
-import type { AppDatabase } from '../../../db/connection';
 import type { NewExpense } from '../../../db/schema';
-import * as schema from '../../../db/schema';
+import { openTestDatabase, type TestDatabase } from '../../../test-helpers/test-db';
 import { ExpenseRepository } from '../repository';
 
-let sqliteDb: Database;
-let db: AppDatabase;
+let testDb: TestDatabase;
 let repo: ExpenseRepository;
 
 const USER_A = 'user-a';
 const VEHICLE_A = 'veh-a';
 
-function seed(): void {
-  sqliteDb.run(
+async function seed(): Promise<void> {
+  await testDb.sql.run(
     `INSERT INTO users (id, email, display_name) VALUES ('${USER_A}', 'a@test.com', 'A')`
   );
-  sqliteDb.run(
+  await testDb.sql.run(
     `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('${VEHICLE_A}', '${USER_A}', 'Toyota', 'Camry', 2022)`
   );
 }
 
-beforeEach(() => {
-  sqliteDb = new Database(':memory:');
-  sqliteDb.run('PRAGMA foreign_keys = ON');
-  for (const m of loadMigrations()) applyMigration(sqliteDb, m);
-  db = drizzle(sqliteDb, { schema });
-  repo = new ExpenseRepository(openAsyncDatabase(db.$client).db);
-  seed();
+beforeEach(async () => {
+  testDb = await openTestDatabase();
+  repo = new ExpenseRepository(testDb.asyncDb);
+  await seed();
 });
 
 afterEach(() => {
-  sqliteDb.close();
+  testDb.close();
 });
 
 function input(overrides: Partial<NewExpense>): NewExpense {
@@ -43,7 +34,7 @@ function input(overrides: Partial<NewExpense>): NewExpense {
     userId: USER_A,
     category: 'fuel',
     date: new Date(2026, 0, 15),
-    expenseAmount: 42.5,
+    expenseAmount: 4250,
     ...overrides,
   } as NewExpense;
 }
