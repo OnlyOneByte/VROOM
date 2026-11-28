@@ -83,7 +83,8 @@
 	async function handOffFocus() {
 		gate.reveal();
 		await tick();
-		gate.el?.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
+		const plot = gate.el?.querySelector<HTMLElement>('[role="img"][tabindex="0"]');
+		(plot ?? titleEl)?.focus();
 	}
 
 	let isRetrying = $state(false);
