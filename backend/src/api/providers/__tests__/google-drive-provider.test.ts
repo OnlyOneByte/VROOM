@@ -171,6 +171,24 @@ describe('GoogleDriveProvider', () => {
       expect((await provider.download(ref, { maxBytes: 64 })).length).toBe(64);
       expect(content).toHaveBeenCalledTimes(1);
     });
+
+    test('stops reading once the body passes maxBytes, even if the size field was smaller', async () => {
+      const up = await provider.upload({
+        fileName: 'grown.zip',
+        buffer: Buffer.alloc(1024 * 1024),
+        mimeType: 'application/zip',
+        entityType: 'backup',
+        entityId: 'u-1',
+        pathHint: '',
+      });
+      const ref: StorageRef = { providerType: 'google-drive', externalId: up.externalId };
+      spyOn(driveService, 'getFileSize').mockResolvedValue(10);
+      await expect(provider.download(ref, { maxBytes: 100 * 1024 })).rejects.toBeInstanceOf(
+        PayloadTooLargeError
+      );
+      expect(store.streamedChunks).toBeGreaterThan(0);
+      expect(store.streamedChunks).toBeLessThan(16);
+    });
   });
 
   describe('delete', () => {

@@ -1,7 +1,9 @@
+import type { Readable } from 'node:stream';
 import { type drive_v3, google } from 'googleapis';
 import { CONFIG } from '../../../config';
 import { SyncError, SyncErrorCode } from '../../../errors';
 import { OPERATION_TIMEOUTS } from '../../../utils/timeout';
+import { type DownloadOptions, readWithinSize } from '../domains/storage/storage-provider';
 
 interface DriveFolder {
   id: string;
@@ -173,12 +175,20 @@ export class GoogleDriveService {
     return Number(response.data.size ?? 0);
   }
 
-  async downloadFile(fileId: string): Promise<Buffer> {
+  async downloadFile(fileId: string, options?: DownloadOptions): Promise<Buffer> {
+    if (options?.maxBytes === undefined) {
+      const response = await this.drive.files.get(
+        { fileId, alt: 'media' },
+        { responseType: 'arraybuffer' }
+      );
+      return Buffer.from(response.data as ArrayBuffer);
+    }
     const response = await this.drive.files.get(
       { fileId, alt: 'media' },
-      { responseType: 'arraybuffer' }
+      { responseType: 'stream' }
     );
-    return Buffer.from(response.data as ArrayBuffer);
+    const body = response.data as unknown as Readable;
+    return readWithinSize(body, undefined, options, () => body.destroy());
   }
 
   async folderExists(folderId: string): Promise<boolean> {

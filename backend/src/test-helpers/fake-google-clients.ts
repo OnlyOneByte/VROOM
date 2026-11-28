@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import type { drive_v3, sheets_v4 } from 'googleapis';
 import { GoogleDriveService } from '../api/providers/services/google-drive-service';
 import type { GoogleSheetsClients } from '../api/providers/services/google-sheets-service';
@@ -54,8 +55,11 @@ export function googleApiError(
   return err;
 }
 
+const FAKE_STREAM_CHUNK = 64 * 1024;
+
 export class FakeGoogleStore {
   files = new Map<string, FakeFile>();
+  streamedChunks = 0;
   permissions = new Map<string, FakePermission[]>();
   spreadsheets = new Map<string, FakeSpreadsheet>();
   private idCounter = 0;
@@ -232,10 +236,20 @@ export function makeFakeDrive(store: FakeGoogleStore): drive_v3.Drive {
       return Promise.resolve({ data: {} });
     },
 
-    get(params: drive_v3.Params$Resource$Files$Get = {}, _opts?: unknown) {
+    get(params: drive_v3.Params$Resource$Files$Get = {}, opts?: { responseType?: string }) {
       store.maybeFail('files.get');
       const file = params.fileId ? store.files.get(params.fileId) : undefined;
       if (!file) return Promise.reject(googleApiError(404, `File not found: ${params.fileId}`));
+      if (params.alt === 'media' && opts?.responseType === 'stream') {
+        store.streamedChunks = 0;
+        const chunks = (function* () {
+          for (let at = 0; at < file.content.length; at += FAKE_STREAM_CHUNK) {
+            store.streamedChunks++;
+            yield file.content.subarray(at, at + FAKE_STREAM_CHUNK);
+          }
+        })();
+        return Promise.resolve({ data: Readable.from(chunks) });
+      }
       if (params.alt === 'media') {
         const ab = file.content.buffer.slice(
           file.content.byteOffset,
