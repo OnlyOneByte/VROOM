@@ -1,34 +1,30 @@
-import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { applyMigration, loadMigrations } from '../../../db/__tests__/migration-helpers';
-import { openAsyncDatabase } from '../../../db/async-sqlite';
+import { openTestDatabase, type TestDatabase } from '../../../test-helpers/test-db';
 import { PushSubscriptionRepository } from '../repository';
 
-let sqliteDb: Database;
+let testDb: TestDatabase;
 let repo: PushSubscriptionRepository;
 
 const USER_A = 'user-a';
 const USER_B = 'user-b';
 
-function seed(): void {
-  sqliteDb.run(
+async function seed(): Promise<void> {
+  await testDb.sql.run(
     `INSERT INTO users (id, email, display_name) VALUES ('${USER_A}', 'a@test.com', 'A')`
   );
-  sqliteDb.run(
+  await testDb.sql.run(
     `INSERT INTO users (id, email, display_name) VALUES ('${USER_B}', 'b@test.com', 'B')`
   );
 }
 
-beforeEach(() => {
-  sqliteDb = new Database(':memory:');
-  sqliteDb.run('PRAGMA foreign_keys = ON');
-  for (const m of loadMigrations()) applyMigration(sqliteDb, m);
-  repo = new PushSubscriptionRepository(openAsyncDatabase(sqliteDb).db);
-  seed();
+beforeEach(async () => {
+  testDb = await openTestDatabase();
+  repo = new PushSubscriptionRepository(testDb.asyncDb);
+  await seed();
 });
 
 afterEach(() => {
-  sqliteDb.close();
+  testDb.close();
 });
 
 const SUB_A = {
@@ -123,7 +119,7 @@ describe('PushSubscriptionRepository', () => {
 
   test('a deleted user cascades away their subscriptions (FK onDelete cascade)', async () => {
     await repo.upsertByEndpoint(USER_A, SUB_A);
-    sqliteDb.run(`DELETE FROM users WHERE id = '${USER_A}'`);
+    await testDb.sql.run(`DELETE FROM users WHERE id = '${USER_A}'`);
     expect(await repo.findByUser(USER_A)).toHaveLength(0);
   });
 
@@ -153,7 +149,7 @@ describe('PushSubscriptionRepository', () => {
   test('device rotation: a NEW device past the cap evicts the OLDEST, keeps the new one', async () => {
     const cap = 20;
     for (let i = 0; i < cap; i++) {
-      sqliteDb.run(
+      await testDb.sql.run(
         `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, failure_count, created_at)
          VALUES ('old-${i}', '${USER_A}', 'https://fcm.googleapis.com/fcm/send/old-${i}', 'k', 'a', 0, 1000)`
       );

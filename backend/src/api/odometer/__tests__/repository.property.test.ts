@@ -1,43 +1,34 @@
-import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { drizzle } from 'drizzle-orm/bun-sqlite';
 import fc from 'fast-check';
-import { applyMigrationsUpTo, loadMigrations } from '../../../db/__tests__/migration-helpers';
-import { openAsyncDatabase } from '../../../db/async-sqlite';
-import type { AppDatabase } from '../../../db/connection';
-import * as schema from '../../../db/schema';
+import { ON_POSTGRES } from '../../../test-helpers/http-client';
+import { openTestDatabase, type TestDatabase } from '../../../test-helpers/test-db';
 import { OdometerRepository } from '../repository';
 
 describe('Odometer repository: manual entry CRUD', () => {
-  let db: Database;
-  let drizzleDb: AppDatabase;
+  let testDb: TestDatabase;
   let repo: OdometerRepository;
-  const migrations = loadMigrations();
 
-  beforeEach(() => {
-    db = new Database(':memory:');
-    db.run('PRAGMA foreign_keys = ON');
-    applyMigrationsUpTo(db, migrations, migrations.length - 1);
+  beforeEach(async () => {
+    testDb = await openTestDatabase();
 
-    db.run(
+    await testDb.sql.run(
       "INSERT INTO users (id, email, display_name) VALUES ('u1', 'test@example.com', 'Test User')"
     );
-    db.run(
+    await testDb.sql.run(
       "INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('v1', 'u1', 'Toyota', 'Camry', 2022)"
     );
 
-    drizzleDb = drizzle(db, { schema });
-    repo = new OdometerRepository(openAsyncDatabase(drizzleDb.$client).db);
+    repo = new OdometerRepository(testDb.asyncDb);
   });
 
   afterEach(() => {
-    db.close();
+    testDb.close();
   });
 
   test('create and findById round-trip preserves odometer value', async () => {
     await fc.assert(
       fc.asyncProperty(fc.integer({ min: 0, max: 999999 }), async (odometerValue) => {
-        db.run('DELETE FROM odometer_entries');
+        await testDb.sql.run('DELETE FROM odometer_entries');
 
         const entry = await repo.create({
           vehicleId: 'v1',
@@ -59,8 +50,12 @@ describe('Odometer repository: manual entry CRUD', () => {
     );
   });
 
-  test('v2 odometer_entries table has no linked_entity columns', () => {
-    const cols = db.query("PRAGMA table_info('odometer_entries')").all() as { name: string }[];
+  test('v2 odometer_entries table has no linked_entity columns', async () => {
+    const cols = await testDb.sql.all<{ name: string }>(
+      ON_POSTGRES
+        ? "SELECT column_name AS name FROM information_schema.columns WHERE table_name = 'odometer_entries'"
+        : "PRAGMA table_info('odometer_entries')"
+    );
     const colNames = cols.map((c) => c.name);
     expect(colNames).not.toContain('linked_entity_type');
     expect(colNames).not.toContain('linked_entity_id');

@@ -1,14 +1,8 @@
-import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { drizzle } from 'drizzle-orm/bun-sqlite';
-import { applyMigration, loadMigrations } from '../../../db/__tests__/migration-helpers';
-import { openAsyncDatabase } from '../../../db/async-sqlite';
-import type { AppDatabase } from '../../../db/connection';
-import * as schema from '../../../db/schema';
+import { openTestDatabase, type TestDatabase } from '../../../test-helpers/test-db';
 import { PhotoRepository } from '../photo-repository';
 
-let sqliteDb: Database;
-let db: AppDatabase;
+let testDb: TestDatabase;
 let repo: PhotoRepository;
 
 const USER_A = 'user-a';
@@ -16,23 +10,20 @@ const VEH_A1 = 'veh-a1';
 
 let counter = 0;
 
-beforeEach(() => {
-  sqliteDb = new Database(':memory:');
-  sqliteDb.run('PRAGMA foreign_keys = ON');
-  for (const m of loadMigrations()) applyMigration(sqliteDb, m);
-  db = drizzle(sqliteDb, { schema });
-  repo = new PhotoRepository(openAsyncDatabase(db.$client).db);
-  sqliteDb.run(
+beforeEach(async () => {
+  testDb = await openTestDatabase();
+  repo = new PhotoRepository(testDb.asyncDb);
+  await testDb.sql.run(
     `INSERT INTO users (id, email, display_name) VALUES ('${USER_A}', 'a@test.com', 'A')`
   );
-  sqliteDb.run(
+  await testDb.sql.run(
     `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('${VEH_A1}', '${USER_A}', 'Toyota', 'Camry', 2022)`
   );
   counter = 0;
 });
 
 afterEach(() => {
-  sqliteDb.close();
+  testDb.close();
 });
 
 function addPhoto(userId: string, entityType: string, entityId: string) {

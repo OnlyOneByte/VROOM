@@ -1,8 +1,6 @@
-import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { applyMigrationsUpTo, loadMigrations } from '../../../db/__tests__/migration-helpers';
-import { openAsyncDatabase } from '../../../db/async-sqlite';
 import type { NewTrip } from '../../../db/schema';
+import { openTestDatabase, type TestDatabase } from '../../../test-helpers/test-db';
 import { TripRepository, tripDistance } from '../repository';
 
 const USER_ID = 'u-trip';
@@ -10,7 +8,7 @@ const OTHER_USER = 'u-trip-other';
 const VEHICLE_ID = 'v-trip';
 const OTHER_VEHICLE = 'v-trip-2';
 
-let sqliteDb: Database;
+let testDb: TestDatabase;
 let repo: TripRepository;
 let counter = 0;
 
@@ -28,29 +26,25 @@ function tripData(overrides: Partial<NewTrip> = {}): NewTrip {
 }
 
 describe('TripRepository', () => {
-  const migrations = loadMigrations();
-
-  beforeEach(() => {
-    sqliteDb = new Database(':memory:');
-    sqliteDb.run('PRAGMA foreign_keys = ON');
-    applyMigrationsUpTo(sqliteDb, migrations, migrations.length - 1);
-    sqliteDb.run(
+  beforeEach(async () => {
+    testDb = await openTestDatabase();
+    await testDb.sql.run(
       `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 't@x.com', 'Trip User')`
     );
-    sqliteDb.run(
+    await testDb.sql.run(
       `INSERT INTO users (id, email, display_name) VALUES ('${OTHER_USER}', 'o@x.com', 'Other User')`
     );
-    sqliteDb.run(
+    await testDb.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('${VEHICLE_ID}', '${USER_ID}', 'Toyota', 'Camry', 2022)`
     );
-    sqliteDb.run(
+    await testDb.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('${OTHER_VEHICLE}', '${USER_ID}', 'Honda', 'Civic', 2021)`
     );
-    repo = new TripRepository(openAsyncDatabase(sqliteDb).db);
+    repo = new TripRepository(testDb.asyncDb);
     counter = 0;
   });
 
-  afterEach(() => sqliteDb.close());
+  afterEach(() => testDb.close());
 
   test('create persists a trip and returns it with a generated id', async () => {
     const trip = await repo.create(tripData({ note: 'Client visit' }));
