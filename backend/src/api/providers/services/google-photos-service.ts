@@ -6,6 +6,7 @@ import { OPERATION_TIMEOUTS } from '../../../utils/timeout';
 import {
   credentialFailureOf,
   type DownloadOptions,
+  isProviderBusy,
   readWithinSize,
 } from '../domains/storage/storage-provider';
 
@@ -113,6 +114,7 @@ export class GooglePhotosService {
     } catch (error) {
       const credentialFailure = credentialFailureOf(error);
       if (credentialFailure) throw credentialFailure;
+      if (isProviderBusy(error)) throw error;
       return false;
     }
   }
