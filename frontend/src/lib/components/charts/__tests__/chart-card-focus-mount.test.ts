@@ -1,4 +1,4 @@
-import type { ComponentProps } from 'svelte';
+import { createRawSnippet, type ComponentProps } from 'svelte';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/svelte';
 
@@ -11,7 +11,9 @@ vi.mock('layerchart', () => ({
 	getChartContext: () => ({})
 }));
 
+await import('../AnnotationLane.svelte');
 const { default: AppBarChart } = await import('../AppBarChart.svelte');
+const { default: ChartCard } = await import('../ChartCard.svelte');
 
 class OffscreenIntersectionObserver {
 	observe() {}
@@ -79,5 +81,45 @@ describe('ChartCard mounts its chart for keyboard users before it scrolls into v
 		const chart = plot();
 		expect(chart).toBeDefined();
 		expect(document.activeElement).toBe(chart);
+	});
+});
+
+describe('ChartCard hands focus to the right place', () => {
+	test('with an annotation lane before the plot, focus on the skeleton still lands on the plot', async () => {
+		const at = new Date(Date.UTC(2026, 0, 1));
+		render(AppBarChart, {
+			props: {
+				title: 'Spending',
+				data: [{ month: at, fuel: 120 }],
+				x: 'month',
+				series: [{ key: 'fuel', label: 'Fuel', color: 'var(--chart-1)' }],
+				config: { fuel: { label: 'Fuel', color: 'var(--chart-1)' } },
+				annotations: {
+					label: 'Services',
+					formatAt: () => 'Jan 2026',
+					markers: [{ at, label: 'Oil change' }]
+				}
+			} as unknown as ComponentProps<typeof AppBarChart>
+		});
+		await settle();
+		document.querySelector<HTMLElement>('[data-slot="skeleton"][role="img"]')?.focus();
+		await settle();
+		expect(document.activeElement).toBe(plot());
+		expect(document.activeElement?.getAttribute('role')).toBe('img');
+	});
+
+	test('a chart with nothing to focus sends focus to the card title, never to the page', async () => {
+		render(ChartCard, {
+			props: {
+				title: 'Plain chart',
+				textAlternative: 'Plain chart: nothing to step through',
+				children: createRawSnippet(() => ({ render: () => '<div>drawn</div>' }))
+			}
+		});
+		await settle();
+		document.querySelector<HTMLElement>('[data-slot="skeleton"][role="img"]')?.focus();
+		await settle();
+		expect(screen.getByText('drawn')).toBeInTheDocument();
+		expect(document.activeElement).toBe(screen.getByText('Plain chart'));
 	});
 });
