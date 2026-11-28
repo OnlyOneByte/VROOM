@@ -29,7 +29,6 @@
 	import VehicleHeader from '#lib/components/vehicles/VehicleHeader.svelte';
 	import VehicleInfoCard from '#lib/components/vehicles/VehicleInfoCard.svelte';
 	import CostPerMileHero from '#lib/components/vehicles/CostPerMileHero.svelte';
-	import * as Popover from '#lib/components/ui/popover/index.ts';
 	import { distanceDriven } from '#lib/utils/cost-per-distance.ts';
 	import { lastTwelveMonths } from '#lib/utils/fuel-economy.ts';
 	import {
@@ -162,6 +161,19 @@
 		shareOpen = true;
 	}
 	let moreMenuOpen = $state(false);
+	let hasOpenedMoreMenu = $state(false);
+	let moreMenuTrigger = $state<HTMLElement | null>(null);
+
+	function toggleMoreMenu() {
+		moreMenuOpen = !moreMenuOpen;
+		if (!moreMenuOpen || hasOpenedMoreMenu) return;
+		loadActionsMenu()
+			.then(() => (hasOpenedMoreMenu = true))
+			.catch(error => {
+				moreMenuOpen = false;
+				handleErrorWithNotification(error, "Couldn't open the actions menu");
+			});
+	}
 	let detailsOpen = $state(false);
 	let hasOpenedDetails = $state(false);
 	let hasOpenedUpload = $state(false);
@@ -191,6 +203,7 @@
 	const loadPhotoCarousel = () => import('#lib/components/vehicles/VehiclePhotoCarousel.svelte');
 	const loadUploadDialog = () => import('#lib/components/common/MediaCaptureDialog.svelte');
 	const loadShareDialog = () => import('#lib/components/vehicles/ShareVehicleDialog.svelte');
+	const loadActionsMenu = () => import('#lib/components/vehicles/VehicleActionsMenu.svelte');
 	const loadOverviewModules = () =>
 		Promise.all([
 			import('#lib/components/dashboard/NeedsAttentionCard.svelte'),
@@ -482,7 +495,7 @@
 			loadOdometerTab,
 			loadFinanceTab,
 			loadInsuranceTab,
-			...(isOwner ? [loadUploadDialog, loadShareDialog] : [])
+			...(isOwner ? [loadUploadDialog, loadShareDialog, loadActionsMenu] : [])
 		]);
 	});
 
@@ -966,20 +979,21 @@
 						Share
 					</Button>
 					<div class="lg:hidden">
-						<Popover.Root bind:open={moreMenuOpen}>
-							<Popover.Trigger>
-								{#snippet child({ props })}
-									<Button {...props} variant="outline" size="icon-lg" aria-label="More actions">
-										<Ellipsis class="h-4 w-4" />
-									</Button>
-								{/snippet}
-							</Popover.Trigger>
-							{#if moreMenuOpen}
-								<Popover.Content
-									align="end"
-									class="flex w-48 flex-col p-1"
-									aria-label="Vehicle actions"
-								>
+						<Button
+							bind:ref={moreMenuTrigger}
+							variant="outline"
+							size="icon-lg"
+							aria-label="More actions"
+							aria-haspopup="dialog"
+							aria-expanded={moreMenuOpen}
+							onpointerenter={() => void loadActionsMenu().catch(() => {})}
+							onclick={toggleMoreMenu}
+						>
+							<Ellipsis class="h-4 w-4" />
+						</Button>
+						{#if hasOpenedMoreMenu}
+							{#await loadActionsMenu() then { default: VehicleActionsMenu }}
+								<VehicleActionsMenu bind:open={moreMenuOpen} trigger={moreMenuTrigger}>
 									<Button
 										variant="ghost"
 										class="h-10 w-full justify-start"
@@ -999,9 +1013,9 @@
 										<Users class="mr-2 h-4 w-4" aria-hidden="true" />
 										Share
 									</Button>
-								</Popover.Content>
-							{/if}
-						</Popover.Root>
+								</VehicleActionsMenu>
+							{/await}
+						{/if}
 					</div>
 				{/if}
 				{#if showAddExpenseAction}
