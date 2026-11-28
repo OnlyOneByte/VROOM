@@ -93,12 +93,15 @@ mean a type error. The wrapper cannot prove the following:
   limit is reported as a failure, not as a clean pass.
 
 After the build, `npm run bundle-budget` prints each route's first-load JavaScript: the gzip size of
-the shared entry, the root layout and the route's own chunks together, which is what a cold visit
-downloads before first paint. It fails when a route is over its budget in
-`frontend/bundle-budgets.json` (routes not listed there get `default`). Counting the whole first load
-means moving code between the shared bundle and a route can't hide growth. A separate `shared`
-budget caps what every page pays. CI runs it in Frontend Tests. Each route's budget is its size
-when last set plus about 3%. When a change has to go over, raise that route's budget in the same PR
+the shared entry, the root layout and the route's own chunks, with everything they import
+statically (read from Vite's manifest), which is what a cold visit loads before the page hydrates.
+Dynamic `import()`s are not counted, except the chunk a route's `firstView` entry names: code a
+route always loads on first view, such as the default chart on `/analytics`. A `views` entry
+measures another first view of a route (`/analytics (line view)`) and can have its own budget. The
+script fails when a route or view is over its budget in `frontend/bundle-budgets.json` (routes not
+listed there get `default`). Counting the whole first load means moving code between the shared
+bundle and a route can't hide growth; a separate `shared` budget caps what every page pays. CI runs
+it in Frontend Tests. Each route's budget is its size when last set plus 3%, rounded up. When a change has to go over, raise that route's budget in the same PR
 and say in the PR description why the extra weight is worth it; when a route shrinks for good, lower
 its budget.
 

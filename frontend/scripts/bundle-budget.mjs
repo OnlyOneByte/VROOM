@@ -60,11 +60,25 @@ function chunkGraph(source) {
 	return files;
 }
 
+const keyOfFile = new Map(Object.entries(viteManifest).map(([key, entry]) => [entry.file, key]));
+
+function withStaticImports(files) {
+	const closure = new Set();
+	const visit = file => {
+		if (closure.has(file)) return;
+		closure.add(file);
+		for (const dependency of viteManifest[keyOfFile.get(file)]?.imports ?? []) {
+			visit(viteManifest[dependency].file);
+		}
+	};
+	for (const file of files) visit(file);
+	return closure;
+}
+
 const total = files => [...files].reduce((sum, file) => sum + gzipSize(file), 0);
 const kb = bytes => bytes / 1024;
 
-const shared = new Set(manifest.client.imports);
-for (const file of nodeImports(0)) shared.add(file);
+const shared = withStaticImports([...manifest.client.imports, ...nodeImports(0)]);
 
 const fontsDir = join(root, 'static/fonts');
 const fontBytes = existsSync(fontsDir)
@@ -81,7 +95,7 @@ function firstLoadFiles(route, firstView) {
 	const files = new Set(shared);
 	for (const index of [...route.page.layouts, route.page.leaf]) {
 		if (index === undefined) continue;
-		for (const file of nodeImports(index)) files.add(file);
+		for (const file of withStaticImports(nodeImports(index))) files.add(file);
 	}
 	for (const source of firstView) {
 		for (const file of chunkGraph(source)) files.add(file);
@@ -115,7 +129,9 @@ const unknown = Object.keys(budgets.routes).filter(id => !rows.some(row => row.r
 const over = rows.filter(row => row.size > row.budget);
 
 const width = Math.max(...rows.map(row => row.route.length));
-console.log('Each route row is its first-load JS: the shared entry, root layout and route, gzip.');
+console.log(
+	'Each route row is the JS loaded before the page hydrates: shared entry, root layout and route, gzip.'
+);
 console.log(`${'Route'.padEnd(width)}  gzip KB  budget  status`);
 for (const row of rows) {
 	const status = row.size > row.budget ? 'OVER' : 'ok';
