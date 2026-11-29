@@ -44,6 +44,7 @@ describe('Migration 0037: custom roles keep assistant questions', () => {
 
   test('grants it once to custom roles and allow overrides that reach expenses, nothing else', () => {
     applyMigration(db, migrations[37]);
+    applyMigration(db, migrations[37]);
 
     expect(
       db
@@ -57,5 +58,25 @@ describe('Migration 0037: custom roles keep assistant questions', () => {
         )
         .all()
     ).toEqual([{ user_id: 'm1', scope_id: 'v1', effect: 'allow' }]);
+  });
+
+  test("keeps an owner's existing assistant deny for someone who can see expenses", () => {
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('m2', 'm2@example.com', 'M2')");
+    db.run(
+      `INSERT INTO permission_overrides (id, user_id, scope, scope_id, permission, effect) VALUES
+         ('po-m2-allow', 'm2', 'vehicle', 'v1', 'vehicle.expense.read', 'allow'),
+         ('po-m2-deny', 'm2', 'vehicle', 'v1', 'vehicle.assistant.use', 'deny')`
+    );
+
+    applyMigration(db, migrations[37]);
+    applyMigration(db, migrations[37]);
+
+    expect(
+      db
+        .query(
+          "SELECT id, effect FROM permission_overrides WHERE user_id = 'm2' AND permission = 'vehicle.assistant.use'"
+        )
+        .all()
+    ).toEqual([{ id: 'po-m2-deny', effect: 'deny' }]);
   });
 });

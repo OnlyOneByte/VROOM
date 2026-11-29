@@ -9,7 +9,8 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
-	import { Users, Trash2 } from '@lucide/svelte';
+	import { Users, Trash2, SlidersHorizontal } from '@lucide/svelte';
+	import MemberPermissionsSheet from './MemberPermissionsSheet.svelte';
 	import { toast } from 'svelte-sonner';
 	import { shareApi } from '#lib/services/share-api.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
@@ -45,6 +46,13 @@
 	const SHARE_STATUSES_WITH_ACCESS: VehicleShare['status'][] = ['pending', 'accepted'];
 	let revokeConfirmOpen = $state(false);
 	let revokingShare = $state<GrantedShare | null>(null);
+	let permissionsOpen = $state(false);
+	let permissionsFor = $state<{ userId: string; name: string } | null>(null);
+	function openPermissions(share: GrantedShare) {
+		if (!share.sharedWithId) return;
+		permissionsFor = { userId: share.sharedWithId, name: personLabel(share) };
+		permissionsOpen = true;
+	}
 	const personName = (share: GrantedShare) =>
 		share.sharedWithName?.trim() || share.sharedWithEmail || null;
 	const personLabel = (share: GrantedShare) =>
@@ -282,6 +290,16 @@
 										</Select.Content>
 									</Select.Root>
 								{/if}
+								{#if share.status === 'accepted' && share.sharedWithId}
+									<Button
+										variant="ghost"
+										size="icon-lg"
+										onclick={() => openPermissions(share)}
+										aria-label="Permissions for {personLabel(share)}"
+									>
+										<SlidersHorizontal class="h-4 w-4" />
+									</Button>
+								{/if}
 								<Button
 									variant="ghost"
 									size="icon-lg"
@@ -310,6 +328,16 @@
 		</div>
 	</Dialog.Content>
 </Dialog.Root>
+
+{#if permissionsFor && vehicleId}
+	<MemberPermissionsSheet
+		bind:open={permissionsOpen}
+		{vehicleId}
+		{vehicleName}
+		userId={permissionsFor.userId}
+		name={permissionsFor.name}
+	/>
+{/if}
 
 <ConfirmDialog
 	bind:open={revokeConfirmOpen}

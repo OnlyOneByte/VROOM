@@ -1,15 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { ForbiddenError } from '../../../../../errors';
 import {
   createTestApp,
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../../../test-helpers/http-client';
-import {
-  type Members,
-  overrideOn,
-  seedCar,
-  seedMembers,
-} from '../../../../../test-helpers/members';
+import { type Members, seedCar, seedMembers } from '../../../../../test-helpers/members';
 import { ASSISTANT_TOOLS } from '../tools';
 
 const CAR = 'assist-car';
@@ -46,10 +42,17 @@ describe('assistant questions about a shared car', () => {
   });
 
   test("a per-person deny stops one member's questions, in every vehicle tool", async () => {
-    await overrideOn(ctx, CAR, m.editor, 'vehicle.assistant.use', 'deny');
+    const denied = await ctx.authed('PUT', '/api/v1/overrides', {
+      userId: m.editor.id,
+      scope: 'vehicle',
+      scopeId: CAR,
+      permission: 'vehicle.assistant.use',
+      effect: 'deny',
+    });
+    expect(denied.status).toBe(200);
 
     for (const tool of VEHICLE_TOOLS) {
-      await expect(ask(tool, m.editor.id, CAR)).rejects.toThrow();
+      await expect(ask(tool, m.editor.id, CAR)).rejects.toBeInstanceOf(ForbiddenError);
       await expect(ask(tool, m.viewer.id, CAR)).resolves.toBeDefined();
       await expect(ask(tool, ctx.user.id, CAR)).resolves.toBeDefined();
     }
