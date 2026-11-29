@@ -27,6 +27,7 @@ export const users = sqliteTable(
     displayName: text('display_name').notNull(),
     disabledAt: integer('disabled_at', { mode: 'timestamp' }),
     pendingApprovalAt: integer('pending_approval_at', { mode: 'timestamp' }),
+    timeZone: text('time_zone'),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },

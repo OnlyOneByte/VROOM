@@ -120,10 +120,17 @@ export function assertSecretsReentered(
   descriptor: AnyProviderDescriptor,
   stored: Record<string, unknown>,
   changes: Record<string, unknown>,
-  credentials: Record<string, unknown> | undefined
+  credentials: Record<string, unknown> | undefined,
+  storedSecrets: string[] | null
 ): void {
   for (const secret of descriptor.secrets) {
     if (credentials?.[secret.key]) continue;
+    if (
+      !secret.required &&
+      (credentials !== undefined || (storedSecrets !== null && !storedSecrets.includes(secret.key)))
+    ) {
+      continue;
+    }
     const changed = (secret.reenterWhenChanged ?? []).find(
       (key) => Object.hasOwn(changes, key) && !Object.is(changes[key], stored[key])
     );

@@ -291,6 +291,7 @@ routes.post(
   async (c) => {
     const user = c.get('user');
     const { timeZone } = c.req.valid('query');
+    if (timeZone) await repos().reminders.rememberTimeZone(user.id, timeZone);
     const result = await reminderTriggerService.processOverdueReminders(user.id, timeZone);
     const scaleOf = await repos().preferences.moneyScales(
       result.createdExpenses.map((e) => e.userId)

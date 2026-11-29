@@ -484,8 +484,11 @@ async function rearmMileageAfterDate(reminder: Reminder, vehicleIds: string[]): 
 }
 
 class ReminderTriggerService {
-  async processOverdueReminders(userId: string, timeZone?: string): Promise<TriggerResult> {
-    const now = new Date();
+  async processOverdueReminders(
+    userId: string,
+    timeZone?: string,
+    now: Date = new Date()
+  ): Promise<TriggerResult> {
     const result: TriggerResult = { createdExpenses: [], notifications: [], skipped: [] };
 
     const overdueReminders = await repos().reminders.findOverdue(userId, endOfDayIn(now, timeZone));

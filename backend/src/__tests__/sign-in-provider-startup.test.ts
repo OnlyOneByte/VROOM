@@ -157,8 +157,9 @@ describe('oauthApp reads a provider’s settings from its environment prefix', (
   });
 
   test('keeps a different provider id under the same prefix apart', () => {
-    expect(oauthApp('GITHUB', 'github-enterprise').redirectUri).toContain(
-      '/callback/github-enterprise'
-    );
+    const first = oauthApp('VROOM_TEST_SHARED_PREFIX', 'first-app');
+    const second = oauthApp('VROOM_TEST_SHARED_PREFIX', 'second-app');
+    expect(first.redirectUri).toContain('/callback/first-app');
+    expect(second.redirectUri).toContain('/callback/second-app');
   });
 });

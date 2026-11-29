@@ -56,6 +56,28 @@ export const oidcProviderIdsSchema = z
       })
   );
 
+function wholeNumberSetting(
+  name: string,
+  raw: string | undefined,
+  fallback: number,
+  [min, max]: [number, number]
+): number {
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`${name} must be a whole number from ${min} to ${max}`);
+  }
+  return value;
+}
+
+export function parseSchedulerInterval(raw: string | undefined): number {
+  return wholeNumberSetting('REMINDER_SCHEDULER_INTERVAL_MINUTES', raw, 60, [0, 60]);
+}
+
+export function parseSchedulerStartHour(raw: string | undefined): number {
+  return wholeNumberSetting('REMINDER_SCHEDULER_START_HOUR', raw, 8, [0, 23]);
+}
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z
@@ -136,6 +158,8 @@ const envSchema = z.object({
   VAPID_PUBLIC_KEY: z.string().optional(),
   VAPID_PRIVATE_KEY: z.string().optional(),
   VAPID_SUBJECT: z.string().optional(),
+  REMINDER_SCHEDULER_INTERVAL_MINUTES: z.string().optional().transform(parseSchedulerInterval),
+  REMINDER_SCHEDULER_START_HOUR: z.string().optional().transform(parseSchedulerStartHour),
   COMMUNITY_STATS: z.enum(['off', 'local']).default('local'),
   LOCAL_OCR: z.enum(['on', 'off']).default('on'),
   COMMUNITY_STATS_MIN_GROUP: z
@@ -335,6 +359,12 @@ export const CONFIG = {
     releasePeriodMs: 30 * 24 * 60 * 60 * 1000,
     maxJitterMs: 60 * 60 * 1000,
     slowRunWarnMs: 30_000,
+  },
+  reminderScheduler: {
+    enabled: env.REMINDER_SCHEDULER_INTERVAL_MINUTES > 0 && env.NODE_ENV !== 'test',
+    intervalMs: env.REMINDER_SCHEDULER_INTERVAL_MINUTES * 60_000,
+    startHour: env.REMINDER_SCHEDULER_START_HOUR,
+    firstRunDelayMs: 60_000,
   },
   syncWorker: {
     enabled: env.NODE_ENV !== 'test',

@@ -48,7 +48,7 @@ Screenshots show the demo data from `bun run db:seed`.
 - 📷 Photos for receipts, vehicles, odometer readings and insurance, stored in Google Drive, Google Photos, S3-compatible storage or WebDAV
 - 📅 A private calendar link with your reminders, insurance renewals and loan payments, for Google, Apple or Outlook Calendar
 - 🧾 Receipt scanning that fills in the expense form, with a built-in text reader on your server or an AI vision model you configure
-- 💬 An assistant that answers questions about your vehicles and costs, using Anthropic, Gemini or any OpenAI-compatible model
+- 💬 An assistant that answers questions about your vehicles and costs, using Anthropic, Gemini or any OpenAI-compatible model (Ollama, LM Studio, vLLM, OpenRouter)
 - 💾 ZIP backups to Google Drive, S3-compatible storage or WebDAV, Google Sheets sync, and restore from a backup file
 - 🔐 Sign-in with Google or GitHub (OAuth)
 - 🐳 Docker images for self-hosting

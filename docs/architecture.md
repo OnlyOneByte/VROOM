@@ -182,12 +182,22 @@ there (a notification, activity tracking, a sync trigger) joins the transaction 
 open, and is refused with `TransactionEndedError` once it has closed. Start such work after
 the transaction returns, or hand it to `outsideTransaction`. Tests report every refused late
 query through `reportLateQueries` and fail the test even when the code swallows the error.
-Today the app's detached calls (the activity tracker in `changeTracker`, the sync worker and
-community refresh timers, and the backup lock release) all start outside any transaction.
+Today the app's detached calls (the activity tracker in `changeTracker`, the sync worker,
+reminder scheduler and community refresh timers, queued push deliveries, and the backup lock
+release) all start outside any transaction.
 The guard has two limits. It cannot see detached work that runs while its transaction is still
 open: that work joins the transaction, and if the transaction rolls back the work is lost
 without a report. And its listener is process-wide, so a late query from a timer that fires
 after its own test has finished fails whichever test is running then.
+
+**Reminder scheduler.** `src/api/reminders/scheduler.ts` starts from `src/index.ts` next to the
+sync worker. Every `REMINDER_SCHEDULER_INTERVAL_MINUTES` (default 60, at most 60, `0` turns it
+off) it finds the active accounts with a date reminder due within a day and runs the same
+`processOverdueReminders` the `POST /reminders/trigger` visit runs, in each account's stored
+`users.time_zone` (saved from the zone that request sends). An account is skipped until
+`REMINDER_SCHEDULER_START_HOUR` (default 8) in its zone. Runs never overlap. A run and a visit, or
+two server instances, can't book the same period twice: `claimPeriod` moves `next_due_date` with
+a compare-and-swap, and notifications are unique per reminder and due date.
 
 The role-manager count skips accounts still waiting for approval, so a role given to one can't
 stand in for the last real role manager.
@@ -281,8 +291,10 @@ Everything the user brings their own account for sits under `src/api/providers/d
 one registry per capability:
 
 - **storage** — Google Drive, Google Photos, S3-compatible, WebDAV (Nextcloud, ownCloud, NAS), plus an in-memory fake for tests and local development
-- **vlm** — receipt parsing (Anthropic, Gemini, OpenAI-compatible), plus the built-in `local-ocr` text reader (tesseract.js on the server), used when no AI provider is set up or when it is picked as the default
-- **llm** — the assistant (same three, plus tool-calling)
+- **vlm** — receipt parsing (Anthropic, Gemini, OpenAI-compatible, and presets for Ollama, LM Studio, vLLM and OpenRouter), plus the built-in `local-ocr` text reader (tesseract.js on the server), used when no AI provider is set up or when it is picked as the default
+- **llm** — the assistant (the same providers, plus tool-calling)
+
+Adding an OpenAI-compatible AI provider takes one entry in each of the two model registries; [Adding an AI provider](conventions/AddingAnAIProvider.md) walks through it.
 
 Each domain defines a provider interface and a registry; adding a vendor means adding one
 file, not touching call sites. Backups go through the `BackupStrategy` interface and registry
