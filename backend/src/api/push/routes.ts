@@ -6,18 +6,17 @@ import { ValidationError } from '../../errors';
 import { requireAuth } from '../../middleware';
 import { authorize, ownAccount } from '../../permissions/authorize';
 import { zValidator } from '../../utils/validation';
-import { isAllowedPushEndpoint } from './push-endpoint';
+import { isAllowedPushEndpoint, MAX_PUSH_ENDPOINT_CHARS } from './push-endpoint';
 
 const routes = new Hono();
 
 routes.use('*', requireAuth);
 
-const MAX_ENDPOINT_CHARS = 2000;
 const MAX_KEY_CHARS = 512;
 const MAX_USER_AGENT_CHARS = 512;
 
 const subscribeSchema = z.object({
-  endpoint: z.string().min(1, 'endpoint is required').max(MAX_ENDPOINT_CHARS),
+  endpoint: z.string().min(1, 'endpoint is required').max(MAX_PUSH_ENDPOINT_CHARS),
   keys: z.object({
     p256dh: z.string().min(1, 'keys.p256dh is required').max(MAX_KEY_CHARS),
     auth: z.string().min(1, 'keys.auth is required').max(MAX_KEY_CHARS),
@@ -26,7 +25,7 @@ const subscribeSchema = z.object({
 });
 
 const unsubscribeSchema = z.object({
-  endpoint: z.string().min(1, 'endpoint is required').max(MAX_ENDPOINT_CHARS),
+  endpoint: z.string().min(1, 'endpoint is required').max(MAX_PUSH_ENDPOINT_CHARS),
 });
 
 routes.get('/vapid-public-key', authorize(ownAccount), (c) => {

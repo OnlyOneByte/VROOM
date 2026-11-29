@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { repos } from '../../../app-context';
+import { CONFIG } from '../../../config';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import {
   notifyUser,
@@ -37,7 +38,11 @@ beforeEach(async () => {
     .values({ id: userB, email: `svcb-${bCounter}@t.com`, displayName: 'B' });
 }, SETUP_TIMEOUT_MS);
 
+const pushLimits = CONFIG.validation.push as { sendTimeoutMs: number; maxConcurrentSends: number };
+const limitsWere = { ...pushLimits };
+
 afterEach(() => {
+  Object.assign(pushLimits, limitsWere);
   setPushSenderForTest(null);
   ctx.close();
 });
@@ -103,6 +108,52 @@ describe('notifyUser lifecycle', () => {
     const summary = await notifyUser(userA, PAYLOAD);
     expect(sender.calls.sort()).toEqual(['ep-flaky', 'ep-gone', 'ep-ok']);
     expect(summary).toEqual({ sent: 1, pruned: 1, failed: 1 });
+  });
+
+  test('sends to every device at once, so one slow device does not hold up the rest', async () => {
+    await sub(userA, 'ep-1');
+    await sub(userA, 'ep-2');
+    pushLimits.sendTimeoutMs = 500;
+    const waiting: Array<() => void> = [];
+    setPushSenderForTest({
+      send() {
+        return new Promise<PushResult>((resolve) => {
+          waiting.push(() => resolve({ kind: 'ok' }));
+          if (waiting.length === 2) for (const answer of waiting) answer();
+        });
+      },
+    });
+
+    expect(await notifyUser(userA, PAYLOAD)).toEqual({ sent: 2, pruned: 0, failed: 0 });
+  });
+
+  test('a device that never answers gives up at the deadline and counts as a transient failure', async () => {
+    await sub(userA, 'ep-hung');
+    pushLimits.sendTimeoutMs = 50;
+    setPushSenderForTest({ send: () => new Promise<PushResult>(() => {}) });
+
+    expect(await notifyUser(userA, PAYLOAD)).toEqual({ sent: 0, pruned: 0, failed: 1 });
+    const rows = await repos().pushSubscriptions.findByUser(userA);
+    expect(rows[0]?.failureCount).toBe(1);
+  });
+
+  test('no more sends run at once than the cap', async () => {
+    pushLimits.maxConcurrentSends = 2;
+    for (let i = 0; i < 6; i++) await sub(userA, `ep-cap-${i}`);
+    let running = 0;
+    let peak = 0;
+    setPushSenderForTest({
+      async send() {
+        running += 1;
+        peak = Math.max(peak, running);
+        await Bun.sleep(5);
+        running -= 1;
+        return { kind: 'ok' };
+      },
+    });
+
+    expect((await notifyUser(userA, PAYLOAD)).sent).toBe(6);
+    expect(peak).toBe(2);
   });
 
   test('best-effort: a sender that THROWS is swallowed + does not abort the fan-out', async () => {

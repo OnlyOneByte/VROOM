@@ -12,7 +12,7 @@ import { formatNumberForMessage } from '../../utils/money';
 import { zonedDayWindow, zonedParts, zoneOffsetMs } from '../../utils/time-zone';
 import { DISTANCE_UNIT_SHORT_LABELS } from '../../utils/unit-conversions';
 import { expenseSplitService } from '../expenses/split-service';
-import { notifyUser, type PushPayload } from '../push/push-service';
+import { type PushPayload, queuePush } from '../push/push-service';
 import type { ReminderWithVehicles } from './repository';
 
 export interface TriggerResult {
@@ -61,13 +61,12 @@ function payloadFromReminder(
   return { title: `${reminder.name} due`, body, tag: reminder.id, url: '/reminders' };
 }
 
-// notifyUser must never throw: the notification row is already committed when it runs.
-async function firePushForNotification(
+function firePushForNotification(
   reminder: Reminder,
   notification: ReminderNotification,
   distanceUnit: DistanceUnit = DEFAULT_UNIT_PREFERENCES.distanceUnit
-): Promise<void> {
-  await notifyUser(reminder.userId, payloadFromReminder(reminder, notification, distanceUnit));
+): void {
+  queuePush(reminder.userId, payloadFromReminder(reminder, notification, distanceUnit));
 }
 
 async function vehicleDistanceUnit(vehicleId: string): Promise<DistanceUnit> {
@@ -420,7 +419,7 @@ async function processPeriod(
   const period = await processNotificationPeriod(reminder, vehicleIds, nextDue, now, timeZone);
   if (!period) return null;
   result.notifications.push(period.created);
-  await firePushForNotification(reminder, period.created);
+  firePushForNotification(reminder, period.created);
   return period.advancedDue;
 }
 
@@ -590,7 +589,7 @@ class ReminderTriggerService {
     result.createdExpenses.push(...booked);
     if (created) {
       result.notifications.push(created);
-      await firePushForNotification(reminder, created, distanceUnit);
+      firePushForNotification(reminder, created, distanceUnit);
     }
   }
 

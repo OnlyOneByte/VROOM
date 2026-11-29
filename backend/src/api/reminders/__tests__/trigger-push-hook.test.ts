@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { repos } from '../../../app-context';
+import { CONFIG } from '../../../config';
 import {
   createTestApp,
   type DataEnvelope,
@@ -13,16 +14,21 @@ import {
   type PushResult,
   type PushSender,
   setPushSenderForTest,
+  settlePushDeliveries,
 } from '../../push/push-service';
 import { addOdometerReading, seedMileageReminder } from './_helpers';
 
 let ctx: TestApp;
+const pushLimits = CONFIG.validation.push as { sendTimeoutMs: number };
+const timeoutWas = pushLimits.sendTimeoutMs;
 
 beforeEach(async () => {
   ctx = await createTestApp();
 }, SETUP_TIMEOUT_MS);
 
-afterEach(() => {
+afterEach(async () => {
+  await settlePushDeliveries();
+  pushLimits.sendTimeoutMs = timeoutWas;
   setPushSenderForTest(null);
   ctx.close();
 });
@@ -83,6 +89,7 @@ describe('trigger push hook', () => {
     setPushSenderForTest(sender);
 
     await trigger();
+    await settlePushDeliveries();
 
     expect(sender.payloads.length).toBeGreaterThanOrEqual(1);
     const p = sender.payloads[0];
@@ -101,6 +108,7 @@ describe('trigger push hook', () => {
     setPushSenderForTest(sender);
 
     await trigger();
+    await settlePushDeliveries();
 
     expect(sender.payloads).toHaveLength(1);
     const p = sender.payloads[0];
@@ -126,6 +134,7 @@ describe('trigger push hook', () => {
     setPushSenderForTest(sender);
 
     await trigger();
+    await settlePushDeliveries();
 
     expect(sender.payloads).toHaveLength(1);
     expect(sender.payloads[0]?.body).toBe('Due at 150,000 km');
@@ -139,12 +148,35 @@ describe('trigger push hook', () => {
     setPushSenderForTest(recordingSender({ throwOnSend: true }));
 
     const body = await trigger();
+    await settlePushDeliveries();
     expect(body.data.notifications.length).toBeGreaterThanOrEqual(1);
 
     const rows = (await ctx.sql.all('SELECT id FROM reminder_notifications WHERE reminder_id = ?', [
       'rp-boom',
     ])) as Array<{ id: string }>;
     expect(rows.length).toBe(1);
+  });
+
+  test('a push service that never answers does not hold the trigger or a reading save', async () => {
+    const vehicleId = await seedVehicle(ctx, { make: 'Subaru', model: 'Outback', year: 2020 });
+    await subscribe();
+    await seedTimeReminder('rp-stall', vehicleId, 'Registration renewal');
+    await seedMileageReminder(ctx, 'rp-stall-mi', vehicleId, 60000);
+    const stalled: PushPayload[] = [];
+    pushLimits.sendTimeoutMs = 50;
+    setPushSenderForTest({
+      send: (_sub, payload) => {
+        stalled.push(payload);
+        return new Promise<PushResult>(() => {});
+      },
+    });
+
+    const body = await trigger();
+    expect(body.data.notifications.length).toBeGreaterThan(0);
+    await addOdometerReading(ctx, vehicleId, 60200);
+    await settlePushDeliveries();
+
+    expect(new Set(stalled.map((p) => p.tag))).toEqual(new Set(['rp-stall', 'rp-stall-mi']));
   });
 
   test('nothing due means no push is sent', async () => {
@@ -156,6 +188,7 @@ describe('trigger push hook', () => {
     setPushSenderForTest(sender);
 
     await trigger();
+    await settlePushDeliveries();
 
     expect(sender.payloads).toHaveLength(0);
   });

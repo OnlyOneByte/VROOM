@@ -48,7 +48,7 @@
 	}
 
 	let settingsLoaded = $state(false);
-	let recurringTriggered = $state(false);
+	let recurringTriggeredFor = $state<string | null>(null);
 
 	async function loadUserSettings() {
 		if (settingsLoaded) return;
@@ -61,12 +61,14 @@
 	}
 
 	async function maybeTriggerRecurring() {
-		if (recurringTriggered) return;
-		recurringTriggered = true;
+		const userId = authState.user?.id;
+		if (!userId || recurringTriggeredFor === userId) return;
+		recurringTriggeredFor = userId;
 		await maybeTriggerRecurringExpenses({
 			isAuthed: authState.isAuthenticated,
 			isOnline: onlineStatus.current,
 			isBrowser: true,
+			userId,
 			trigger: () => reminderApi.trigger()
 		});
 	}

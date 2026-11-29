@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { setPushSenderForTest } from '../../api/push/push-service';
+import { setPushSenderForTest, settlePushDeliveries } from '../../api/push/push-service';
 import {
   createTestApp,
   requestAs,
@@ -152,7 +152,8 @@ describe('responses to members of a shared car', () => {
     await seedMemberRecords(ctx, members);
     setPushSenderForTest(quietPush);
   }, SETUP_TIMEOUT_MS);
-  afterEach(() => {
+  afterEach(async () => {
+    await settlePushDeliveries();
     setPushSenderForTest(null);
     sweepConfig(false);
     ctx.close();
