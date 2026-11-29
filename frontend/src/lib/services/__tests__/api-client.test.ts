@@ -250,6 +250,23 @@ describe('network failures', () => {
 		expect(mockFetch).toHaveBeenCalledTimes(2);
 	});
 
+	test('a raw download whose connection drops is not sent again, so no second export starts', async () => {
+		mockFetch.mockRejectedValueOnce(new TypeError('net::ERR_NETWORK_CHANGED'));
+		const err = await captureError(apiClient.raw('/sync/backups/download'));
+		expect(err).toBeInstanceOf(NetworkError);
+		expect(mockFetch).toHaveBeenCalledTimes(1);
+	});
+
+	test('the pause before a retry lets go of the caller’s signal once it is over', async () => {
+		const controller = new AbortController();
+		const remove = vi.spyOn(controller.signal, 'removeEventListener');
+		mockFetch
+			.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+			.mockResolvedValueOnce(jsonResponse({ success: true, data: [] }));
+		await apiClient.get('/vehicles', { signal: controller.signal });
+		expect(remove).toHaveBeenCalledWith('abort', expect.any(Function));
+	});
+
 	test('a write whose connection drops is not sent again', async () => {
 		mockFetch.mockRejectedValueOnce(new TypeError('net::ERR_NETWORK_CHANGED'));
 		const err = await captureError(apiClient.post('/expenses', { amount: 1 }));

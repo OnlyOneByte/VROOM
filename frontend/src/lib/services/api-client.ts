@@ -87,19 +87,19 @@ function canRetry(method: string | undefined): boolean {
 
 function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
 	return new Promise((resolve, reject) => {
-		const timer = setTimeout(resolve, ms);
-		signal?.addEventListener(
-			'abort',
-			() => {
-				clearTimeout(timer);
-				reject(signal.reason);
-			},
-			{ once: true }
-		);
+		const onAbort = () => {
+			clearTimeout(timer);
+			reject(signal?.reason);
+		};
+		const timer = setTimeout(() => {
+			signal?.removeEventListener('abort', onAbort);
+			resolve();
+		}, ms);
+		signal?.addEventListener('abort', onAbort, { once: true });
 	});
 }
 
-async function fetchOrThrow(url: string, options: ApiOptions): Promise<Response> {
+async function fetchOrThrow(url: string, options: ApiOptions, retry = true): Promise<Response> {
 	const { body, headers: customHeaders, method, signal } = options;
 	const fullUrl = url.startsWith('http') ? url : `${getApiBaseUrl()}${url}`;
 	const headers: Record<string, string> = { ...(customHeaders || {}) };
@@ -115,7 +115,7 @@ async function fetchOrThrow(url: string, options: ApiOptions): Promise<Response>
 		response = await send();
 	} catch (error) {
 		if (signal?.aborted) throw signal.reason ?? error;
-		if (!canRetry(method)) throw new NetworkError(error);
+		if (!retry || !canRetry(method)) throw new NetworkError(error);
 		await pause(NETWORK_RETRY_DELAY_MS, signal);
 		try {
 			response = await send();
@@ -186,7 +186,7 @@ export const apiClient = {
 	delete: <T>(url: string, options?: ApiOptions) =>
 		request<T>(url, { ...options, method: 'DELETE' }),
 
-	raw: (url: string, options: Omit<ApiOptions, 'body'> = {}) => fetchOrThrow(url, options),
+	raw: (url: string, options: Omit<ApiOptions, 'body'> = {}) => fetchOrThrow(url, options, false),
 
 	getPaginated: <T>(url: string, options?: ApiOptions) =>
 		requestFull<{
