@@ -153,7 +153,7 @@
 	async function loadOwnExpenseCount() {
 		try {
 			const { expenseApi } = await import('#lib/services/expense-api.ts');
-			ownExpenseCount = (await expenseApi.getExpenseSummary({ period: 'all' })).expenseCount;
+			ownExpenseCount = await expenseApi.getExpenseCount();
 		} catch (e) {
 			logLoadFailure(e, "Couldn't load the expense count");
 			ownExpenseCount = null;

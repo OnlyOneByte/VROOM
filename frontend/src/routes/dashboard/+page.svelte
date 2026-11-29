@@ -56,7 +56,6 @@
 		AnalyticsQueryResponse,
 		DistanceUnit,
 		Expense,
-		ExpenseSummary,
 		InsurancePolicy,
 		ReceivedShare,
 		RecurringCostSummary,
@@ -79,7 +78,7 @@
 	let shownPeriod: TimePeriod = '30d';
 
 	let vehicles = $state<Vehicle[]>([]);
-	let allTimeSummary = $state<ExpenseSummary | null>(null);
+	let ownExpenseCount = $state(0);
 	let periodData = $state<PeriodData>({ summaries: [], perDistance: null });
 	let recentExpensesList = $state<Expense[]>([]);
 	let remindersList = $state<ReminderWithVehicles[]>([]);
@@ -99,7 +98,7 @@
 	let canLogFillup = $derived(showActions && ownedVehicles.length > 0);
 	let noVehicles = $derived(hasLoaded && !loadError && vehicles.length === 0);
 	let needsFirstExpense = $derived(
-		hasLoaded && !loadError && ownedVehicles.length > 0 && (allTimeSummary?.expenseCount ?? 0) === 0
+		hasLoaded && !loadError && ownedVehicles.length > 0 && ownExpenseCount === 0
 	);
 	let onboardingSteps = $derived([
 		{ label: 'Add a vehicle', done: ownedVehicles.length > 0 },
@@ -244,7 +243,7 @@
 		try {
 			const [
 				loadedVehicles,
-				allTimeData,
+				loadedExpenseCount,
 				recentResponse,
 				loadedReminders,
 				loadedRecurringCost,
@@ -254,7 +253,7 @@
 				loadedRunningByMonth
 			] = await Promise.all([
 				vehicleApi.getVehicles({ includeShared: true }),
-				expenseApi.getExpenseSummary({ period: 'all' }),
+				expenseApi.getExpenseCount(),
 				expenseApi.getAllExpenses({ limit: RECENT_COUNT }),
 				reminderApi.list().catch(() => [] as ReminderWithVehicles[]),
 				reminderApi.getRecurringCost().catch(() => ({ count: 0, monthlyTotal: 0 })),
@@ -275,7 +274,7 @@
 			const shared = loadedVehicles.filter(v => v.sharedAccess);
 			const sharedRows = shared.length > 0 ? await sharedSummaries(selected, shared) : [];
 			vehicles = loadedVehicles;
-			allTimeSummary = allTimeData;
+			ownExpenseCount = loadedExpenseCount;
 			if (isCurrentPeriod()) {
 				periodData = {
 					summaries: [...ownedPeriod.summaries, ...sharedRows],

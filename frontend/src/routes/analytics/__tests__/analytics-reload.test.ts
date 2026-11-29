@@ -6,7 +6,7 @@ import { page } from './page-state.svelte.ts';
 const getSummary = vi.hoisted(() => vi.fn());
 
 vi.mock('#lib/services/expense-api.ts', () => ({
-	expenseApi: { getExpenseSummary: () => Promise.resolve({ expenseCount: 1 }) }
+	expenseApi: { getExpenseCount: () => Promise.resolve(1) }
 }));
 vi.mock('$app/state', () => ({ page }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));

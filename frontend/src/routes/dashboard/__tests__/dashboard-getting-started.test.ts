@@ -24,6 +24,7 @@ vi.mock('#lib/services/vehicle-api.ts', () => ({
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: {
 		getVehicleStats: () => Promise.resolve([]),
+		getExpenseCount: () => Promise.resolve(summary.expenseCount),
 		getExpenseSummary: () =>
 			Promise.resolve({
 				totalAmount: summary.expenseCount * 10,

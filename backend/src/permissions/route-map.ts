@@ -91,6 +91,7 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'GET /api/v1/expenses': 'vehicle.expense.read',
   'POST /api/v1/expenses': 'vehicle.expense.write',
   'GET /api/v1/expenses/summary': 'vehicle.expense.read',
+  'GET /api/v1/expenses/count': 'vehicle.expense.read',
   'GET /api/v1/expenses/monthly-totals': 'vehicle.expense.read',
   'GET /api/v1/expenses/export': 'vehicle.expense.read',
   'POST /api/v1/expenses/import': 'account.import.run',

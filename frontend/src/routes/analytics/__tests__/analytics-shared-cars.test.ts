@@ -5,7 +5,7 @@ type TabProps = { hiddenFinancials?: Set<string> };
 const seen = vi.hoisted(() => ({ perVehicle: [] as TabProps[], crossVehicle: [] as TabProps[] }));
 
 vi.mock('#lib/services/expense-api.ts', () => ({
-	expenseApi: { getExpenseSummary: () => Promise.resolve({ expenseCount: 1 }) }
+	expenseApi: { getExpenseCount: () => Promise.resolve(1) }
 }));
 vi.mock('#lib/components/analytics/PerVehicleTab.svelte', () => ({
 	default: (_: unknown, props: TabProps) => {
