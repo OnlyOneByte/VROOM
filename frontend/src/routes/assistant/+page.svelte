@@ -347,10 +347,11 @@
 		<AlertDialog.Header>
 			<AlertDialog.Title>Chat with the AI assistant</AlertDialog.Title>
 			<AlertDialog.Description>
-				Your question — plus the car data needed to answer it (your own vehicles, expenses, and
-				summaries) — is sent to the AI provider you configured. The assistant is read-only and can
-				never change your data, and VROOM stores nothing from the conversation. For maximum privacy,
-				configure a self-hosted (Ollama) provider so nothing leaves your machine.
+				Your question — plus the car data needed to answer it (your vehicles, expenses, and
+				summaries, and those of a car shared with you when its owner allows questions about it) — is
+				sent to the AI provider you configured, never to the car owner's. The assistant is read-only
+				and can never change your data, and VROOM stores nothing from the conversation. For maximum
+				privacy, configure a self-hosted (Ollama) provider so nothing leaves your machine.
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<AlertDialog.Footer>

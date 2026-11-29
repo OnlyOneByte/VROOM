@@ -64,6 +64,13 @@
       "when": 1795966785314,
       "tag": "0008_session_details",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795968810771,
+      "tag": "0009_assistant_access_for_custom_roles",
+      "breakpoints": true
     }
   ]
 }
