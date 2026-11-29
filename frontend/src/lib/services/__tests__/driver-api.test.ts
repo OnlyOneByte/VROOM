@@ -50,6 +50,13 @@ describe.each(reads)('%s', (_name, call, path) => {
 		}
 	);
 
+	it.each([401, 422])('a %s is passed on, not taken for "nothing to show"', async status => {
+		const failure = new ApiError('refused', status);
+		get.mockRejectedValue(failure);
+
+		await expect(call()).rejects.toBe(failure);
+	});
+
 	it('any other failure is passed on, so the caller can show it', async () => {
 		const failure = new ApiError('database is locked', 500);
 		get.mockRejectedValue(failure);
@@ -67,12 +74,14 @@ describe.each(reads)('%s', (_name, call, path) => {
 
 describe('changes to a car’s drivers and splitting', () => {
 	it('rules reads and setRules replaces the split rules of this car', async () => {
+		const saved = { running: { kind: 'distance' }, ownership: { kind: 'payer' } } as const;
 		const next = { running: { kind: 'equal' }, ownership: { kind: 'payer' } } as const;
-		get.mockResolvedValue(next);
-		put.mockResolvedValue(next);
+		const stored = { running: { kind: 'equal' }, ownership: { kind: 'fixed', shares: { a: 100 } } };
+		get.mockResolvedValue(saved);
+		put.mockResolvedValue(stored);
 
-		await expect(driverApi.rules('car-1')).resolves.toEqual(next);
-		await expect(driverApi.setRules('car-1', next)).resolves.toEqual(next);
+		await expect(driverApi.rules('car-1')).resolves.toEqual(saved);
+		await expect(driverApi.setRules('car-1', next)).resolves.toEqual(stored);
 
 		expect(get).toHaveBeenCalledWith('/vehicles/car-1/drivers/rules');
 		expect(put).toHaveBeenCalledWith('/vehicles/car-1/drivers/rules', next);
@@ -84,13 +93,16 @@ describe('changes to a car’s drivers and splitting', () => {
 		await expect(driverApi.rules('car-1')).rejects.toThrow('not available');
 	});
 
-	it('setCarShare turns car sharing on or off for this car', async () => {
-		put.mockResolvedValue({ drivers: [] });
+	it.each([true, false])(
+		'setCarShare(%s) turns car sharing on or off for this car',
+		async enabled => {
+			put.mockResolvedValue({ drivers: [] });
 
-		await driverApi.setCarShare('car-1', false);
+			await driverApi.setCarShare('car-1', enabled);
 
-		expect(put).toHaveBeenCalledExactlyOnceWith('/vehicles/car-1/car-share', { enabled: false });
-	});
+			expect(put).toHaveBeenCalledExactlyOnceWith('/vehicles/car-1/car-share', { enabled });
+		}
+	);
 
 	it('addGuest creates a named guest driver on this car', async () => {
 		post.mockResolvedValue({ id: 'g1', name: 'Sam' });
@@ -99,15 +111,16 @@ describe('changes to a car’s drivers and splitting', () => {
 		expect(post).toHaveBeenCalledExactlyOnceWith('/vehicles/car-1/drivers', { name: 'Sam' });
 	});
 
-	it('update sends only the given changes for that driver', async () => {
-		patch.mockResolvedValue({ id: 'g1', archived: true });
+	it.each([[{ archived: true }], [{ name: 'Sammy' }]])(
+		'update sends only the given changes for that driver: %o',
+		async changes => {
+			patch.mockResolvedValue({ id: 'g1', ...changes });
 
-		await driverApi.update('car-1', 'g1', { archived: true });
+			await driverApi.update('car-1', 'g1', changes);
 
-		expect(patch).toHaveBeenCalledExactlyOnceWith('/vehicles/car-1/drivers/g1', {
-			archived: true
-		});
-	});
+			expect(patch).toHaveBeenCalledExactlyOnceWith('/vehicles/car-1/drivers/g1', changes);
+		}
+	);
 });
 
 describe('backfilling who paid for past expenses', () => {

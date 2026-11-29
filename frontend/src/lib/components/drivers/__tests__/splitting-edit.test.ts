@@ -115,6 +115,52 @@ describe('fixed percentages', () => {
 		expect(setRules).not.toHaveBeenCalled();
 	});
 
+	test('with six drivers each gets 16% and the first takes the 4% left over', async () => {
+		const six = ['a', 'b', 'c', 'd', 'e', 'f'].map(id => driver(id, `Driver ${id}`));
+		await mount(six);
+
+		await choose('running', 'Fixed percentages');
+
+		expect(six.map(d => share(d.name).value)).toEqual(['20', '16', '16', '16', '16', '16']);
+		expect(screen.getByText('Adds up to 100%')).toBeInTheDocument();
+	});
+
+	test('accepting the suggested split without typing saves the shares as numbers', async () => {
+		await mount();
+		await choose('running', 'Fixed percentages');
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		await waitFor(() => expect(setRules).toHaveBeenCalledOnce());
+		expect(setRules).toHaveBeenCalledWith('car-1', {
+			running: { kind: 'fixed', shares: { a: 50, s: 50 } },
+			ownership: { kind: 'payer' }
+		});
+	});
+
+	test('shares over 100 cannot be saved either', async () => {
+		await mount();
+		await choose('running', 'Fixed percentages');
+
+		await fireEvent.input(share('Alex'), { target: { value: '70' } });
+		await fireEvent.input(share('Sam'), { target: { value: '40' } });
+
+		expect(screen.getByText('Adds up to 110%. It needs to be 100%.')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+	});
+
+	test('picking a plain rule while editing percentages closes the editor and saves that rule', async () => {
+		await mount();
+		await choose('running', 'Fixed percentages');
+		expect(share('Alex')).toBeInTheDocument();
+
+		await choose('running', 'Equally');
+
+		await waitFor(() => expect(setRules).toHaveBeenCalledOnce());
+		expect(setRules.mock.calls[0]?.[1].running).toEqual({ kind: 'equal' });
+		expect(screen.queryByRole('spinbutton')).toBeNull();
+	});
+
 	test('shares that do not add up to 100 cannot be saved, and say what they add up to', async () => {
 		await mount();
 		await choose('running', 'Fixed percentages');
@@ -126,7 +172,11 @@ describe('fixed percentages', () => {
 		expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
 	});
 
-	test('saving sends the shares as numbers, leaves out a 0% driver, and shows the result', async () => {
+	test('saving sends the shares as numbers, leaves out a 0% driver, and shows what the server stored', async () => {
+		setRules.mockImplementation(async (_id, next) => ({
+			...next,
+			ownership: { kind: 'fixed', shares: { a: 65, s: 35 } }
+		}));
 		await mount([ALEX, SAM, JO]);
 		await choose('ownership', 'Fixed percentages');
 
@@ -140,7 +190,8 @@ describe('fixed percentages', () => {
 			running: { kind: 'distance' },
 			ownership: { kind: 'fixed', shares: { a: 60, s: 40 } }
 		});
-		expect(await screen.findByText('Alex 60% · Sam 40%')).toBeInTheDocument();
+		expect(await screen.findByText('Alex 65% · Sam 35%')).toBeInTheDocument();
+		expect(screen.queryByText('Alex 60% · Sam 40%')).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
 	});
 
