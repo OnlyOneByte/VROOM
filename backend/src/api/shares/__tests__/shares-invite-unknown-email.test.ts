@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { failWrites } from '../../../test-helpers/fail-writes';
 import {
   createTestApp,
   json,
@@ -216,14 +217,17 @@ describe('an invite only reaches the account with exactly its email', () => {
   test('a signup still succeeds when its invites cannot be attached', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
     const { body } = await invite(vehicleId, 'blocked@example.com');
-    await ctx.sql.run(
-      "CREATE TRIGGER refuse_attach BEFORE UPDATE OF shared_with_id ON vehicle_shares BEGIN SELECT RAISE(ABORT, 'refused'); END"
-    );
+    const restore = await failWrites(ctx.sql, {
+      name: 'refuse_attach',
+      table: 'vehicle_shares',
+      event: 'UPDATE OF shared_with_id',
+      message: 'refused',
+    });
     let userId: string;
     try {
       userId = await signUp('blocked@example.com', 'g-blocked');
     } finally {
-      await ctx.sql.run('DROP TRIGGER refuse_attach');
+      await restore();
     }
 
     expect(await ctx.sql.get('SELECT id FROM users WHERE id = ?', [userId])).toEqual({
