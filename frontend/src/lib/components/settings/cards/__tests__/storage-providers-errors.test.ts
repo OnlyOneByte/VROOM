@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { UserProviderInfo } from '#lib/types/index.ts';
 import { ApiError } from '#lib/utils/error-handling.ts';
 
@@ -7,6 +7,7 @@ const getSettings = vi.fn();
 const updateSettings = vi.fn();
 const showError = vi.fn();
 const providers = vi.fn(() => Promise.resolve<UserProviderInfo[]>([]));
+const orphanCount = vi.fn(() => Promise.resolve(0));
 const deleteProvider = vi.fn((_id: string) => Promise.resolve());
 const DRIVE: UserProviderInfo = {
 	id: 'prov-1',
@@ -19,7 +20,7 @@ const DRIVE: UserProviderInfo = {
 };
 
 vi.mock('#lib/services/photo-api.ts', () => ({
-	orphanedPhotosApi: { count: () => Promise.resolve(0), remove: vi.fn() }
+	orphanedPhotosApi: { count: () => orphanCount(), remove: vi.fn() }
 }));
 vi.mock('#lib/services/provider-api.ts', async importOriginal => {
 	const actual = await importOriginal<typeof import('#lib/services/provider-api.ts')>();
@@ -48,6 +49,7 @@ vi.mock('#lib/stores/app.svelte.ts', () => ({
 
 const StorageProvidersCard = (await import('../StorageProvidersCard.svelte')).default;
 const { settingsStore } = await import('#lib/stores/settings.svelte.ts');
+const { authStore } = await import('#lib/stores/auth.svelte.ts');
 const SETTINGS = { storageConfig: null, backupConfig: { providers: {} } };
 
 beforeEach(() => {
@@ -58,6 +60,42 @@ beforeEach(() => {
 	providers.mockReset();
 	providers.mockResolvedValue([]);
 	deleteProvider.mockReset();
+	orphanCount.mockClear();
+});
+
+describe('Storage Providers card in the demo garage', () => {
+	afterEach(() => authStore.clearUser());
+	const user = {
+		id: 'demo-garage',
+		email: 'demo-garage@vroom.invalid',
+		displayName: 'Demo',
+		createdAt: '2026-01-01T00:00:00Z',
+		updatedAt: '2026-01-01T00:00:00Z'
+	};
+
+	test('explains that storage is not part of the demo, with no error, no Retry and no request', async () => {
+		authStore.setUser({ ...user, demo: true });
+		providers.mockRejectedValue(new ApiError('This is a demo garage', 403));
+		render(StorageProvidersCard, { props: {} });
+
+		expect(
+			await screen.findByRole('heading', { name: "Storage isn't part of the demo garage" })
+		).toBeInTheDocument();
+		expect(screen.queryByText("Couldn't load your storage")).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+		expect(providers).not.toHaveBeenCalled();
+		expect(orphanCount).not.toHaveBeenCalled();
+	});
+
+	test('a real user still loads their storage', async () => {
+		authStore.setUser(user);
+		getSettings.mockResolvedValue(SETTINGS);
+		render(StorageProvidersCard, { props: {} });
+
+		expect(await screen.findByText(/No storage connected yet/)).toBeInTheDocument();
+		expect(providers).toHaveBeenCalledTimes(1);
+		expect(orphanCount).toHaveBeenCalledTimes(1);
+	});
 });
 
 describe('Storage Providers card errors read as plain sentences', () => {

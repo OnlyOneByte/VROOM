@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { hasPendingSave } from '#lib/utils/pending-saves.ts';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { User, UserProviderInfo, UserSettings } from '#lib/types/index.ts';
 import { fakeSettingsState, settingsStoreFake } from './settings-store-fake.svelte.ts';
 import { ApiError, SERVER_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
@@ -203,10 +203,25 @@ describe('Settings page loading', () => {
 		expect(screen.getByTestId('settings-ai-summary')).toBeInTheDocument();
 	});
 
-	test('a storage-provider load failure still renders the page', async () => {
+	test('a storage-provider load failure still renders the page, and the storage row says it could not check', async () => {
 		getProviders.mockRejectedValue(new Error('offline'));
 		await mount();
 		expect(screen.getByTestId('settings-ai-summary')).toBeInTheDocument();
+		await waitFor(() =>
+			expect(screen.getByTestId('settings-storage-summary')).toHaveTextContent(
+				"Couldn't check your storage right now"
+			)
+		);
+	});
+
+	test('in the demo garage the storage row says storage is not part of the demo, without asking the server', async () => {
+		authStore.setUser({ ...USER, demo: true });
+		getProviders.mockRejectedValue(new Error('demo'));
+		await mount();
+		expect(screen.getByTestId('settings-storage-summary')).toHaveTextContent(
+			'Not part of the demo garage'
+		);
+		expect(getProviders).not.toHaveBeenCalled();
 	});
 
 	test('the Account section shows the name and email and links to the profile', async () => {
