@@ -93,3 +93,35 @@ describe.each([
 		expect(appStore.notifications.filter(n => n.type === 'error')).toHaveLength(0);
 	});
 });
+
+describe.each([
+	['in the More menu at lg and up', true],
+	['in the More sheet on a phone', false]
+])('in the demo garage, %s', (_where, isWide) => {
+	if (isWide) onWideScreen();
+
+	it('the way out is called Leave the demo, like the banner, and it goes back to the start page', async () => {
+		authStore.setUser({ ...user, id: 'demo-garage', demo: true }, 'token');
+		global.fetch = vi.fn().mockResolvedValue({
+			ok: true,
+			status: 200,
+			headers: new Headers({ 'content-type': 'application/json' }),
+			json: () => Promise.resolve({ success: true, data: null })
+		});
+		const assign = vi.fn();
+		vi.stubGlobal('location', { ...window.location, assign });
+		try {
+			render(Navigation);
+			await fireEvent.click(screen.getByRole('button', { name: 'More' }));
+			const leave = await screen.findByRole('button', { name: 'Leave the demo' });
+			expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
+
+			await fireEvent.click(leave);
+
+			await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/'));
+			expect(authStore.isAuthenticated).toBe(false);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+});

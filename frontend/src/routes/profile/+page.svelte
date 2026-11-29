@@ -61,6 +61,7 @@
 	};
 
 	let user = $derived(authStore.user);
+	let demo = $derived(user?.demo === true);
 
 	let accounts = $state<LinkedAuthProvider[]>([]);
 	let providers = $state<{ id: string; displayName: string }[]>([]);
@@ -214,7 +215,9 @@
 			</div>
 			<div class="min-w-0">
 				<p class="truncate text-lg font-semibold">{user?.displayName ?? 'Unknown'}</p>
-				<p class="truncate text-sm text-muted-foreground">{user?.email ?? ''}</p>
+				{#if !demo}
+					<p class="truncate text-sm text-muted-foreground">{user?.email ?? ''}</p>
+				{/if}
 			</div>
 		</div>
 
@@ -282,10 +285,12 @@
 							{/if}
 						</dd>
 					</div>
-					<div class="flex min-h-14 items-center justify-between gap-3 py-2">
-						<dt class="text-sm font-medium">Email</dt>
-						<dd class="truncate text-sm text-muted-foreground">{user?.email ?? '—'}</dd>
-					</div>
+					{#if !demo}
+						<div class="flex min-h-14 items-center justify-between gap-3 py-2">
+							<dt class="text-sm font-medium">Email</dt>
+							<dd class="truncate text-sm text-muted-foreground">{user?.email ?? '—'}</dd>
+						</div>
+					{/if}
 					<div class="flex min-h-14 items-center justify-between gap-3 py-2">
 						<dt class="text-sm font-medium">Member since</dt>
 						<dd class="text-sm text-muted-foreground">{memberSince || '—'}</dd>

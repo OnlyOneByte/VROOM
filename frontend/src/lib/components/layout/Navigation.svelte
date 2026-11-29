@@ -128,12 +128,19 @@
 	let sheetActive = $derived(sheetItems.some(item => isActive(item.href)));
 	let showBottomBar = $derived(!isFormRoute(currentPath));
 
+	const demo = $derived(authStore.user?.demo === true);
+
 	async function handleLogout() {
 		moreOpen = false;
+		const leavingDemo = demo;
 		try {
 			await authStore.logout();
+			if (leavingDemo) location.assign(resolve(routes.home));
 		} catch (error) {
-			handleErrorWithNotification(error, "Couldn't sign out");
+			handleErrorWithNotification(
+				error,
+				leavingDemo ? 'Couldn’t leave the demo' : "Couldn't sign out"
+			);
 		}
 	}
 
@@ -256,7 +263,7 @@
 {#snippet signOut(className: string)}
 	<button type="button" class={className} onclick={handleLogout}>
 		<LogOut class="h-5 w-5 text-muted-foreground" aria-hidden="true" />
-		Sign out
+		{demo ? 'Leave the demo' : 'Sign out'}
 	</button>
 {/snippet}
 
