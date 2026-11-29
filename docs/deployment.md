@@ -804,6 +804,7 @@ A backup made with **Include photos** carries the photo files, up to `BACKUP_MAX
 - **Memory:** a restore holds the upload in memory, about twice its size while it is read. With two restores allowed at once, plan for roughly four times the largest photo backup you expect to restore, or lower `BACKUP_MAX_PHOTO_MB`.
 - **Disk:** the export is written to the temp directory before it is sent, and a restore stages its photo files there until they are uploaded, so keep free space for the largest photo backup. A reverse proxy may also buffer the upload to disk.
 - **Proxy limits:** the nginx example allows 1074 MB on the restore path, which is 50 MB plus the default budget. Raise `client_max_body_size` with `BACKUP_MAX_PHOTO_MB`.
+- **Automatic backups:** a storage provider set to **Include photos** gets photos in each automatic backup, up to 200 MB (or `BACKUP_MAX_PHOTO_MB` if that is lower). The backup is built in memory before it is uploaded, so a run holds about twice that while it builds.
 
 Limits that apply before sign-in (sign-in itself, calendar feeds, and the global limit for requests without a session) key on the client's address. An IPv6 client is keyed on its /64 network, because one client usually holds a whole /64; an IPv4-mapped IPv6 address counts as its IPv4 address.
 
