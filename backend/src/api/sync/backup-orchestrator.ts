@@ -21,8 +21,7 @@ import {
   isSyncEnabled,
 } from './backup-strategy';
 import { backupStrategyRegistry } from './backup-strategy-registry';
-
-export const EXPORT_FOLDER_PREFIX = 'vroom-backup-';
+import { EXPORT_FOLDER_PREFIX } from './restore-photos';
 
 const MUTEX_TTL_MS = 2 * OPERATION_TIMEOUTS.BACKUP;
 const MUTEX_MAX_SIZE = 500;

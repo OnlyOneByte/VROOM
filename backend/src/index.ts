@@ -81,7 +81,7 @@ try {
 try {
   await removeStaleBackupTemp();
 } catch (error) {
-  logger.error('Failed to remove leftover photo restore files', {
+  logger.error('Failed to remove leftover backup and restore temp folders', {
     message: extractErrorMessage(error),
   });
 }

@@ -38,7 +38,7 @@ import {
 } from './backup-strategy';
 import './init';
 import { type RestoreResponse, restoreService } from './restore';
-import { latestPhotoRestore } from './restore-photos';
+import { EXPORT_FOLDER_PREFIX, latestPhotoRestore } from './restore-photos';
 
 const routes = new Hono();
 
@@ -264,7 +264,7 @@ routes.get(
 
     if (c.req.method !== 'GET') return c.body(null, 405, { Allow: 'GET' });
 
-    const dir = await mkdtemp(join(tmpdir(), 'vroom-backup-'));
+    const dir = await mkdtemp(join(tmpdir(), EXPORT_FOLDER_PREFIX));
     const path = join(dir, 'backup.zip');
     let exporting: Promise<void> = Promise.resolve();
     try {

@@ -13,6 +13,7 @@ import { ALLOWED_MIME_TYPES, MAX_FILE_SIZE, storeRestoredPhoto } from '../photos
 import { photoFileName } from './backup-photos';
 
 const STAGING_PREFIX = 'vroom-restore-';
+export const EXPORT_FOLDER_PREFIX = 'vroom-backup-';
 const FINISHED_JOB_TTL_MS = 60 * 60 * 1000;
 
 const photoFilesSchema = z.array(
@@ -145,12 +146,12 @@ export function latestPhotoRestore(userId: string): PhotoRestoreStatus | null {
   return job ? { ...job } : null;
 }
 
-const STALE_TEMP_PREFIXES = [STAGING_PREFIX, 'vroom-backup-'];
+const STALE_TEMP_FOLDER = new RegExp(`^(${STAGING_PREFIX}|${EXPORT_FOLDER_PREFIX})[A-Za-z0-9]{6}$`);
 
 export async function removeStaleBackupTemp(): Promise<void> {
-  for (const name of await readdir(tmpdir())) {
-    if (STALE_TEMP_PREFIXES.some((prefix) => name.startsWith(prefix))) {
-      await rm(join(tmpdir(), name), { recursive: true, force: true });
+  for (const entry of await readdir(tmpdir(), { withFileTypes: true })) {
+    if (entry.isDirectory() && STALE_TEMP_FOLDER.test(entry.name)) {
+      await rm(join(tmpdir(), entry.name), { recursive: true, force: true });
     }
   }
 }
