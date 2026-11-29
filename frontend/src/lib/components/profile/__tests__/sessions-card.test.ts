@@ -34,6 +34,7 @@ function session(overrides: Partial<SignInSession> = {}): SignInSession {
 		device: 'Chrome on macOS',
 		network: '198.51.100.0/24',
 		signInMethod: 'google',
+		installedApp: false,
 		...overrides
 	};
 }
@@ -90,6 +91,32 @@ describe('Sessions card', () => {
 		expect(items[1]).toHaveTextContent('Last active 3h ago');
 		expect(items[1]).toHaveTextContent('with GitHub');
 		expect(items[1]).not.toHaveTextContent('This device');
+	});
+
+	test('a session from the installed app says so', async () => {
+		authApi.getSessions.mockResolvedValue([session(), { ...phone, installedApp: true }]);
+		await mount();
+		const [here, app] = screen.getAllByRole('listitem');
+		expect(here).not.toHaveTextContent('Installed app');
+		expect(app).toHaveTextContent('Installed app');
+	});
+
+	test('ending sessions tells the page something changed, and a failure does not', async () => {
+		const onChange = vi.fn();
+		render(SessionsCard, { providers: [], onChange });
+		await settle();
+		await fireEvent.click(screen.getByRole('button', { name: /^End session on Safari on iOS/ }));
+		await answerDialog('End session');
+		expect(onChange).toHaveBeenCalledOnce();
+
+		authApi.endOtherSessions.mockRejectedValueOnce(new ApiError('Internal server error', 500));
+		authApi.getSessions.mockResolvedValue([session(), phone]);
+		cleanup();
+		render(SessionsCard, { providers: [], onChange });
+		await settle();
+		await fireEvent.click(screen.getByRole('button', { name: 'Sign out everywhere else' }));
+		await answerDialog('Sign out others');
+		expect(onChange).toHaveBeenCalledOnce();
 	});
 
 	test('this device has no End button, the others do', async () => {

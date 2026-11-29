@@ -24,9 +24,10 @@
 
 	interface Props {
 		providers: { id: string; displayName: string }[];
+		onChange?: () => void;
 	}
 
-	let { providers }: Props = $props();
+	let { providers, onChange }: Props = $props();
 
 	let sessions = $state<SignInSession[]>([]);
 	let isLoading = $state(true);
@@ -99,6 +100,7 @@
 		}
 		sessions = sessions.filter(s => s.id !== session.id);
 		appStore.showSuccess('Session ended');
+		onChange?.();
 	}
 
 	async function endOthers() {
@@ -106,6 +108,7 @@
 			const ended = await authApi.endOtherSessions();
 			sessions = sessions.filter(s => s.current);
 			appStore.showSuccess(`Signed out ${sessionCount(ended)}`);
+			onChange?.();
 		} catch (err) {
 			appStore.showError(`Couldn't sign out your other sessions. ${userFacingErrorMessage(err)}`);
 			throw err;
@@ -159,6 +162,9 @@
 									<span class="truncate">{deviceOf(session)}</span>
 									{#if session.current}
 										<Badge variant="outline">This device</Badge>
+									{/if}
+									{#if session.installedApp}
+										<Badge variant="outline">Installed app</Badge>
 									{/if}
 								</p>
 								<p class="text-sm text-muted-foreground">{activity(session)}</p>
