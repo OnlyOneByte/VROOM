@@ -269,6 +269,7 @@ src/api/sync/__tests__/backup-orchestrator-config-merge.test.ts
 src/api/sync/__tests__/backup-orchestrator-execute.test.ts
 src/api/sync/__tests__/backup-orchestrator-lock.test.ts
 src/api/sync/__tests__/backup-orchestrator-sheets-id.test.ts
+src/api/sync/__tests__/backup-photos-export.test.ts
 src/api/sync/__tests__/backup-provider-read-errors.test.ts
 src/api/sync/__tests__/backup-service.property.test.ts
 src/api/sync/__tests__/backup-settings-live-providers.test.ts
@@ -286,6 +287,7 @@ src/api/sync/__tests__/reminder-split-config-roundtrip.test.ts
 src/api/sync/__tests__/reminder-time-zone-roundtrip.test.ts
 src/api/sync/__tests__/restore-atomicity.test.ts
 src/api/sync/__tests__/restore-conflict-tenant-scope.test.ts
+src/api/sync/__tests__/restore-damaged-archive-fuzz.test.ts
 src/api/sync/__tests__/restore-drivers.test.ts
 src/api/sync/__tests__/restore-empty-replace-guard.test.ts
 src/api/sync/__tests__/restore-entry-authors.test.ts

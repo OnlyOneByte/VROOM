@@ -49,7 +49,9 @@ function centralDirectory(zip: Buffer): { offset: number; count: number } {
   const locator = end - 20;
   if (locator >= 0 && zip.readUInt32LE(locator) === ZIP64_END_LOCATOR) {
     const zip64End = Number(zip.readBigUInt64LE(locator + 8));
-    if (zip.readUInt32LE(zip64End) !== ZIP64_END) invalid('bad zip64 end record');
+    if (zip64End + 56 > locator || zip.readUInt32LE(zip64End) !== ZIP64_END) {
+      invalid('bad zip64 end record');
+    }
     count = Number(zip.readBigUInt64LE(zip64End + 32));
     offset = Number(zip.readBigUInt64LE(zip64End + 48));
   }
@@ -66,8 +68,10 @@ function zip64Values(
     const id = zip.readUInt16LE(at);
     const length = zip.readUInt16LE(at + 2);
     if (id === ZIP64_EXTRA) {
+      const fieldEnd = Math.min(at + 4 + length, extraEnd);
       let field = at + 4;
       const next = () => {
+        if (field + 8 > fieldEnd) invalid('zip64 extra field is too short');
         const value = Number(zip.readBigUInt64LE(field));
         field += 8;
         return value;
@@ -80,6 +84,7 @@ function zip64Values(
     }
     at += 4 + length;
   }
+  if (needed.size || needed.compressed || needed.offset) invalid('zip64 extra field is missing');
   return {};
 }
 
@@ -99,6 +104,7 @@ function readCentralEntries(archive: Uint8Array): CentralEntry[] {
     let size = zip.readUInt32LE(at + 24);
     let localOffset = zip.readUInt32LE(at + 42);
     const extraStart = at + 46 + nameLength;
+    if (extraStart + extraLength + commentLength > zip.length) invalid('central header overruns');
     const wide = zip64Values(zip, extraStart, extraStart + extraLength, {
       size: size === MAX_U32,
       compressed: compressedSize === MAX_U32,
@@ -168,6 +174,7 @@ export async function writeZip(
   sink: (chunk: Uint8Array) => void | Promise<void>
 ): Promise<void> {
   const pending: Uint8Array[] = [];
+  let written = 0;
   let failure: Error | null = null;
   let finished = false;
   const zip = new Zip((err, chunk, final) => {
@@ -177,7 +184,12 @@ export async function writeZip(
   });
   const flush = async () => {
     if (failure) throw failure;
-    for (let chunk = pending.shift(); chunk; chunk = pending.shift()) await sink(chunk);
+    for (let chunk = pending.shift(); chunk; chunk = pending.shift()) {
+      written += chunk.length;
+      if (written > MAX_U32)
+        throw new Error('ZIP archive would pass 4 GiB, which this writer cannot record');
+      await sink(chunk);
+    }
   };
 
   for await (const entry of entries) {
@@ -191,7 +203,9 @@ export async function writeZip(
   if (!finished) throw new Error('ZIP writer did not finish');
 }
 
-export async function zipToBuffer(entries: Iterable<ZipInput>): Promise<Buffer> {
+export async function zipToBuffer(
+  entries: AsyncIterable<ZipInput> | Iterable<ZipInput>
+): Promise<Buffer> {
   const chunks: Uint8Array[] = [];
   await writeZip(entries, (chunk) => {
     chunks.push(chunk);

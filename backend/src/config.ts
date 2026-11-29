@@ -104,6 +104,10 @@ export function parseSchedulerInterval(raw: string | undefined): number {
   return wholeNumberSetting('REMINDER_SCHEDULER_INTERVAL_MINUTES', raw, 60, [0, 60]);
 }
 
+export function parseBackupPhotoBudgetMb(raw: string | undefined): number {
+  return wholeNumberSetting('BACKUP_MAX_PHOTO_MB', raw, 1024, [0, 3072]);
+}
+
 export function parseSchedulerStartHour(raw: string | undefined): number {
   return wholeNumberSetting('REMINDER_SCHEDULER_START_HOUR', raw, 8, [0, 23]);
 }
@@ -193,6 +197,7 @@ const envSchema = z.object({
   VAPID_PRIVATE_KEY: z.string().optional(),
   VAPID_SUBJECT: z.string().optional(),
   REMINDER_SCHEDULER_INTERVAL_MINUTES: z.string().optional().transform(parseSchedulerInterval),
+  BACKUP_MAX_PHOTO_MB: z.string().optional().transform(parseBackupPhotoBudgetMb),
   REMINDER_SCHEDULER_START_HOUR: z.string().optional().transform(parseSchedulerStartHour),
   SHAREE_PHOTO_CAP_MB: z.string().optional().transform(parseShareePhotoCap),
   COMMUNITY_STATS: z.enum(['off', 'local']).default('local'),
@@ -440,7 +445,8 @@ export const CONFIG = {
     maxUncompressedSize: 200 * 1024 * 1024,
     // Measured from the real compressed size: the ZIP directory's declared size is attacker-controlled.
     maxCompressionRatio: 1000,
-    currentVersion: '3.1.0',
+    currentVersion: '3.2.0',
+    maxPhotoBytes: env.BACKUP_MAX_PHOTO_MB * 1024 * 1024,
     supportedModes: ['preview', 'replace', 'merge'] as const,
     defaultRetentionCount: 10,
     maxRetentionCount: 50,

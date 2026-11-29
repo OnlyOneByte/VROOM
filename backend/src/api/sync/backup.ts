@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { open } from 'node:fs/promises';
 import { parse } from 'csv-parse/sync';
 import { stringify } from 'csv-stringify/sync';
 import type { Column, Table } from 'drizzle-orm';
@@ -57,13 +58,14 @@ import { minorUnitScale } from '../../utils/money';
 import { joinStoragePath, storagePathSchema } from '../../utils/paths';
 import { unitPreferencesSchema } from '../../utils/unit-preferences-schema';
 import { ownedVehiclesScope } from '../../utils/vehicle-access';
-import { inspectZip, readZipEntries, type ZipInput, zipToBuffer } from '../../utils/zip';
+import { inspectZip, readZipEntries, writeZip, type ZipInput, zipToBuffer } from '../../utils/zip';
 import { storageProviderDescriptor } from '../providers/domains/storage/registry';
 import {
   credentialCodeOf,
   isMissingBucket,
   isMissingObject,
 } from '../providers/domains/storage/storage-provider';
+import { type PhotoExportReport, photoEntries } from './backup-photos';
 import { hasZipBackup } from './backup-strategy';
 
 interface ValidationResult {
@@ -770,14 +772,22 @@ class BackupService {
   }
 
   async exportAsZip(userId: string): Promise<Buffer> {
-    const backup = await this.createBackup(userId);
-    const entries: ZipInput[] = [
-      {
-        name: 'metadata.json',
-        data: Buffer.from(JSON.stringify(backup.metadata, null, 2), 'utf-8'),
-      },
-    ];
+    return zipToBuffer(this.backupEntries(await this.createBackup(userId), false));
+  }
 
+  async exportZipToFile(userId: string, path: string, options: { photos: boolean }): Promise<void> {
+    const backup = await this.createBackup(userId);
+    const file = await open(path, 'wx');
+    try {
+      await writeZip(this.backupEntries(backup, options.photos), async (chunk) => {
+        await file.write(chunk);
+      });
+    } finally {
+      await file.close();
+    }
+  }
+
+  private async *backupEntries(backup: BackupData, withPhotos: boolean): AsyncGenerator<ZipInput> {
     for (const key of Object.keys(backup)) {
       if (key === 'metadata') continue;
       const table = TABLE_SCHEMA_MAP[key];
@@ -785,11 +795,17 @@ class BackupService {
       if (table && filename) {
         const data = backup[key as keyof BackupData] as Record<string, unknown>[];
         const csv = this.convertToCSV(data, Object.keys(getTableColumns(table)));
-        entries.push({ name: filename, data: Buffer.from(csv, 'utf-8') });
+        yield { name: filename, data: Buffer.from(csv, 'utf-8') };
       }
     }
 
-    return zipToBuffer(entries);
+    let metadata: BackupMetadata = backup.metadata;
+    if (withPhotos) {
+      const report: PhotoExportReport = { files: [], leftOut: { overBudget: 0, unreadable: 0 } };
+      yield* photoEntries(backup.photos, CONFIG.backup.maxPhotoBytes, report);
+      metadata = { ...metadata, photoFiles: report.files, photosLeftOut: report.leftOut };
+    }
+    yield { name: 'metadata.json', data: Buffer.from(JSON.stringify(metadata, null, 2), 'utf-8') };
   }
 
   private convertToCSV(data: Record<string, unknown>[], columns: string[]): string {
@@ -817,9 +833,11 @@ class BackupService {
   }
 
   async parseZipBackup(file: Buffer, accountCurrency?: string): Promise<ParsedBackupData> {
+    const readable = new Set(['metadata.json', ...Object.values(TABLE_FILENAME_MAP)]);
     const zipEntries = inspectZip(file);
+    const readEntries = zipEntries.filter((e) => readable.has(e.name));
 
-    for (const e of zipEntries) {
+    for (const e of readEntries) {
       // Entry sizes are attacker-declared: check the compression ratio before inflating.
       const compressed = e.compressedSize;
       const uncompressed = e.size;
@@ -831,7 +849,7 @@ class BackupService {
       }
     }
 
-    const totalUncompressed = zipEntries.reduce((sum, e) => sum + e.size, 0);
+    const totalUncompressed = readEntries.reduce((sum, e) => sum + e.size, 0);
     if (totalUncompressed > CONFIG.backup.maxUncompressedSize) {
       throw new ValidationError(
         `Backup archive is too large when decompressed (${totalUncompressed} bytes exceeds the ${CONFIG.backup.maxUncompressedSize}-byte limit)`
@@ -845,10 +863,7 @@ class BackupService {
       throw new ValidationError(`Missing required files: ${missingFiles.join(', ')}`);
     }
 
-    const contents = readZipEntries(
-      file,
-      new Set(['metadata.json', ...Object.values(TABLE_FILENAME_MAP)])
-    );
+    const contents = readZipEntries(file, readable);
     const metadataEntry = contents.get('metadata.json');
     if (!metadataEntry) {
       throw new ValidationError('metadata.json not found in backup archive');

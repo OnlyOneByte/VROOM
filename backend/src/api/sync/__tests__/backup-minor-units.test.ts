@@ -39,7 +39,7 @@ const loanPayment = () =>
   stored('SELECT expense_amount FROM expenses WHERE id = ?', LOAN_PAYMENT_ID);
 
 describe('backup 3.1.0 stores minor units of the backup currency', () => {
-  test('a 2.0.0 backup restores, exports as 3.1.0 and restores again unchanged', async () => {
+  test('a 2.0.0 backup restores, exports as the current format and restores again unchanged', async () => {
     const first = await restoreService.restoreFromBackup(
       app().user.id,
       fixtureZip('USD'),
@@ -50,7 +50,7 @@ describe('backup 3.1.0 stores minor units of the backup currency', () => {
 
     const exported = await backupService.exportAsZip(app().user.id);
     const metadata = JSON.parse(new ZipArchive(exported).readAsText('metadata.json'));
-    expect(metadata.version).toBe('3.1.0');
+    expect(metadata.version).toBe('3.2.0');
 
     const second = await restoreService.restoreFromBackup(app().user.id, exported, 'replace');
     expect(second.success, JSON.stringify(second)).toBe(true);
