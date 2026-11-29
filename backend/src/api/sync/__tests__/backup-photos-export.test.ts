@@ -4,6 +4,7 @@ import { readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import type { BackupPhotoFile } from '../../../types';
+import { OPERATION_TIMEOUTS } from '../../../utils/timeout';
 import { inspectZip, readZipEntries } from '../../../utils/zip';
 import {
   FAKE_PROVIDER_ID,
@@ -135,6 +136,35 @@ describe('backup download with photos', () => {
 
     expect(head.status).toBe(405);
     expect(exportDirs()).toEqual(before);
+  });
+
+  test('an export that runs out of time stops reading photos and removes its file', async () => {
+    const before = exportDirs();
+    const timeouts = OPERATION_TIMEOUTS as { BACKUP: number };
+    const limit = timeouts.BACKUP;
+    let reads = 0;
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const original = storage.provider.download.bind(storage.provider);
+    storage.provider.download = async (ref, options) => {
+      reads++;
+      await held;
+      return original(ref, options);
+    };
+    timeouts.BACKUP = 50;
+    try {
+      const res = await ctx.app.request('/api/v1/sync/backups/download?photos=1', {
+        headers: { Cookie: ctx.cookie },
+      });
+      expect(res.status).toBe(503);
+    } finally {
+      timeouts.BACKUP = limit;
+      release();
+    }
+
+    for (let i = 0; i < 100 && exportDirs().length > before.length; i++) await Bun.sleep(20);
+    expect(exportDirs()).toEqual(before);
+    expect(reads).toBe(1);
   });
 
   test('an unknown photos value is refused', async () => {

@@ -18,6 +18,7 @@ import {
 } from '../../middleware';
 import { authorize, ownAccount } from '../../permissions/authorize';
 import type { BackupConfig, ProviderBackupSettings } from '../../types';
+import { logger } from '../../utils/logger';
 import { readJsonBody } from '../../utils/request-body';
 import {
   OPERATION_TIMEOUTS,
@@ -265,14 +266,26 @@ routes.get(
 
     const dir = await mkdtemp(join(tmpdir(), 'vroom-backup-'));
     const path = join(dir, 'backup.zip');
+    let exporting: Promise<void> = Promise.resolve();
     try {
       await withoutIdleTimeout(c, () =>
-        withTimeout(
-          backupService.exportZipToFile(user.id, path, { photos: true }),
+        withDeadline(
+          (signal) => {
+            exporting = backupService.exportZipToFile(user.id, path, { photos: true, signal });
+            return exporting;
+          },
           OPERATION_TIMEOUTS.BACKUP,
           'Backup export'
         )
       );
+    } catch (error) {
+      void exporting
+        .catch(() => undefined)
+        .then(() => rm(dir, { recursive: true, force: true }))
+        .catch((cause: unknown) => logger.warn('Backup export files not removed', { cause }));
+      throw error;
+    }
+    try {
       const file = await open(path, 'r');
       const { size } = await file.stat();
       return new Response(Readable.toWeb(file.createReadStream()) as ReadableStream, {

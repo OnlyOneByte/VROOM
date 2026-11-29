@@ -775,11 +775,18 @@ class BackupService {
     return zipToBuffer(this.backupEntries(await this.createBackup(userId), false));
   }
 
-  async exportZipToFile(userId: string, path: string, options: { photos: boolean }): Promise<void> {
+  async exportZipToFile(
+    userId: string,
+    path: string,
+    options: { photos: boolean; signal?: AbortSignal }
+  ): Promise<void> {
+    const { signal } = options;
     const backup = await this.createBackup(userId);
+    signal?.throwIfAborted();
     const file = await open(path, 'wx');
     try {
-      await writeZip(this.backupEntries(backup, options.photos), async (chunk) => {
+      await writeZip(this.backupEntries(backup, options.photos, signal), async (chunk) => {
+        signal?.throwIfAborted();
         await file.write(chunk);
       });
     } finally {
@@ -787,7 +794,11 @@ class BackupService {
     }
   }
 
-  private async *backupEntries(backup: BackupData, withPhotos: boolean): AsyncGenerator<ZipInput> {
+  private async *backupEntries(
+    backup: BackupData,
+    withPhotos: boolean,
+    signal?: AbortSignal
+  ): AsyncGenerator<ZipInput> {
     for (const key of Object.keys(backup)) {
       if (key === 'metadata') continue;
       const table = TABLE_SCHEMA_MAP[key];
@@ -802,7 +813,7 @@ class BackupService {
     let metadata: BackupMetadata = backup.metadata;
     if (withPhotos) {
       const report: PhotoExportReport = { files: [], leftOut: { overBudget: 0, unreadable: 0 } };
-      yield* photoEntries(backup.photos, CONFIG.backup.maxPhotoBytes, report);
+      yield* photoEntries(backup.photos, CONFIG.backup.maxPhotoBytes, report, undefined, signal);
       metadata = { ...metadata, photoFiles: report.files, photosLeftOut: report.leftOut };
     }
     yield { name: 'metadata.json', data: Buffer.from(JSON.stringify(metadata, null, 2), 'utf-8') };
