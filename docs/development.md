@@ -77,8 +77,9 @@ formatting too.
 
 On a Linux arm64 host where Biome's default binary won't start, the backend's `all:fix`,
 `check` and `validate` fail too. Use `bun run check:musl:fix` and `bun run validate:local`
-instead, which run the musl build of Biome. Both call
-`node_modules/@biomejs/cli-linux-arm64-musl/biome` directly, so they work only on Linux arm64.
+instead, which run the musl build of Biome at
+`node_modules/@biomejs/cli-linux-arm64-musl/biome` (`validate:local` through `check:musl`), so
+they work only on Linux arm64.
 
 The frontend type check runs through `frontend/scripts/type-check.mjs`, a guarded wrapper around
 svelte-check. Exit code 2 means the guard failed, so the result cannot be trusted. It does not
