@@ -24,7 +24,9 @@ function samPerson(denied: boolean) {
 
 async function mockSharing(page: Page) {
 	let denied = false;
+	let gate: Promise<void> = Promise.resolve();
 	const overrideWrites: unknown[] = [];
+	const roleWrites: unknown[] = [];
 	await page.route('**/api/v1/shares/granted', route =>
 		fulfillData(route, [
 			{
@@ -52,34 +54,53 @@ async function mockSharing(page: Page) {
 	);
 	await page.route('**/api/v1/roles?scope=vehicle', route =>
 		fulfillData(route, [
-			{ id: 'builtin_editor', key: 'editor', name: 'Editor', builtIn: true, permissions: [] }
+			{ id: 'builtin_editor', key: 'editor', name: 'Editor', builtIn: true, permissions: [] },
+			{ id: 'custom-helper', key: null, name: 'Helper', builtIn: false, permissions: [] }
 		])
 	);
 	await page.route(`**/api/v1/vehicles/${VEHICLE_CAMRY.id}/people`, route =>
 		fulfillData(route, [samPerson(denied)])
 	);
-	await page.route('**/api/v1/overrides', route => {
-		overrideWrites.push(route.request().postDataJSON());
-		denied = true;
+	await page.route('**/api/v1/overrides**', async route => {
+		await gate;
+		const request = route.request();
+		const deleting = request.method() === 'DELETE';
+		overrideWrites.push(deleting ? { method: 'DELETE' } : request.postDataJSON());
+		denied = !deleting;
 		return fulfillData(route, { id: 'po-1' });
 	});
-	return overrideWrites;
+	await page.route('**/api/v1/role-assignments', route => {
+		roleWrites.push(route.request().postDataJSON());
+		return fulfillData(route, { id: 'ra-1' });
+	});
+	return {
+		overrideWrites,
+		roleWrites,
+		hold() {
+			let release = () => {};
+			gate = new Promise<void>(resolve => (release = resolve));
+			return release;
+		}
+	};
+}
+
+async function openSamTrips(page: Page) {
+	await page.goto(`/vehicles/${VEHICLE_CAMRY.id}`);
+	await page.getByRole('button', { name: 'Share', exact: true }).click();
+	await page.getByRole('button', { name: 'Permissions for Sam Rivera' }).click();
+	await page
+		.getByRole('dialog', { name: 'Sam Rivera' })
+		.getByText('Trips', { exact: true })
+		.click();
+	return page.getByRole('radiogroup', { name: 'Log trips for Sam Rivera' });
 }
 
 test.describe("a car owner's per-person settings", () => {
 	test('deny a sharee one permission from the Share dialog', async ({ page, context }) => {
 		await addSessionCookie(context);
 		await mockApi(page);
-		const writes = await mockSharing(page);
-		await page.goto(`/vehicles/${VEHICLE_CAMRY.id}`);
-
-		await page.getByRole('button', { name: 'Share', exact: true }).click();
-		await page.getByRole('button', { name: 'Permissions for Sam Rivera' }).click();
-		await page
-			.getByRole('dialog', { name: 'Sam Rivera' })
-			.getByText('Trips', { exact: true })
-			.click();
-		const trips = page.getByRole('radiogroup', { name: 'Log trips for Sam Rivera' });
+		const { overrideWrites: writes } = await mockSharing(page);
+		const trips = await openSamTrips(page);
 		await expect(trips.getByRole('radio', { name: 'Default' })).toBeChecked();
 
 		await trips.getByRole('radio', { name: 'Deny' }).focus();
@@ -97,6 +118,38 @@ test.describe("a car owner's per-person settings", () => {
 				effect: 'deny'
 			}
 		]);
+
+		await page.keyboard.press('ArrowRight');
+
+		await expect(page.getByText('On from Editor')).toBeVisible();
+		await expect(trips.getByRole('radio', { name: 'Default' })).toBeChecked();
+		await expect(trips.getByRole('radio', { name: 'Default' })).toBeFocused();
+		expect(writes.at(-1)).toEqual({ method: 'DELETE' });
+	});
+
+	test('a role picked while a change saves is refused out loud and can be picked again', async ({
+		page,
+		context
+	}) => {
+		await addSessionCookie(context);
+		await mockApi(page);
+		const sharing = await mockSharing(page);
+		const trips = await openSamTrips(page);
+		const release = sharing.hold();
+
+		await trips.getByRole('radio', { name: 'Deny' }).click();
+		await page.getByRole('combobox', { name: 'Add a role for Sam Rivera' }).click();
+		await page.getByRole('option', { name: 'Helper' }).click();
+		await expect(page.getByText('Wait for the last change to save')).toBeVisible();
+		expect(sharing.roleWrites).toEqual([]);
+
+		release();
+		await expect(page.getByText('Denied just for Sam Rivera')).toBeVisible();
+		await page.getByRole('combobox', { name: 'Add a role for Sam Rivera' }).click();
+		await page.getByRole('option', { name: 'Helper' }).click();
+		await expect
+			.poll(() => sharing.roleWrites)
+			.toEqual([{ userId: SAM, roleId: 'custom-helper', scopeId: VEHICLE_CAMRY.id }]);
 	});
 
 	test('the sharee no longer sees trip logging once it is denied', async ({ page, context }) => {

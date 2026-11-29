@@ -141,16 +141,20 @@ describe('per-person permissions on a shared car', () => {
 		expect(within(trips).getByText('Off')).toBeInTheDocument();
 	});
 
-	test('choosing Default removes the override', async () => {
-		api.people.mockResolvedValue([
+	test('choosing Default removes the override and the area stays open around it', async () => {
+		api.people.mockResolvedValueOnce([
 			sam({ overrides: [{ permission: 'vehicle.trip.write', effect: 'deny' }], permissions: [] })
 		]);
 		open();
 
 		const group = await screen.findByRole('radiogroup', { name: 'Log trips for Sam' });
+		const trips = group.closest('details') as HTMLDetailsElement;
+		expect(trips.open).toBe(true);
 		await fireEvent.click(within(group).getByRole('radio', { name: 'Default' }));
 
 		expect(api.clearOverride).toHaveBeenCalledWith('v1', 'u-sam', 'vehicle.trip.write');
+		await vi.waitFor(() => expect(trips).toHaveTextContent('On from Editor'));
+		expect(trips.open).toBe(true);
 	});
 
 	test('the share role chip has no remove button; a custom role does', async () => {

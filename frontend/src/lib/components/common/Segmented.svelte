@@ -7,7 +7,7 @@
 		options: readonly { value: T; label: string }[];
 		label: string;
 		onValueChange?: (_value: T) => void;
-		disabled?: boolean;
+		readonly?: boolean;
 		class?: string;
 	}
 
@@ -16,7 +16,7 @@
 		options,
 		label,
 		onValueChange,
-		disabled = false,
+		readonly = false,
 		class: className
 	}: Props = $props();
 </script>
@@ -25,10 +25,10 @@
 	bind:value={
 		() => value,
 		v => {
-			if (v && v !== value && !disabled) onValueChange?.(v as T);
+			if (v && v !== value && !readonly) onValueChange?.(v as T);
 		}
 	}
-	readonly={disabled}
+	{readonly}
 	orientation="horizontal"
 	aria-label={label}
 	class={cn(

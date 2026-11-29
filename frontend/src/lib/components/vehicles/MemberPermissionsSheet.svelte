@@ -52,6 +52,8 @@
 	let loading = $state(false);
 	let loadError = $state<string | null>(null);
 	let saving = $state(false);
+	let openAtLoad = $state<string[]>([]);
+	let roleChoice = $state('');
 	let person = $state<VehiclePerson | null>(null);
 	let descriptors = $state<PermissionDescriptor[]>([]);
 	let roles = $state<VehicleRole[]>([]);
@@ -88,6 +90,7 @@
 			person = found;
 			descriptors = all;
 			roles = vehicleRoles;
+			openAtLoad = groups.filter(g => g.sensitive || changedIn(g.rows) > 0).map(g => g.area);
 			if (!person) loadError = `${name} no longer has access to this car.`;
 		} catch (error) {
 			loadError = userFacingErrorMessage(error);
@@ -121,6 +124,19 @@
 		} finally {
 			saving = false;
 		}
+	}
+
+	function pickRole(roleId: string) {
+		roleChoice = '';
+		if (!roleId) return;
+		if (saving) {
+			appStore.addNotification({
+				type: 'info',
+				message: `Wait for the last change to save, then add the role again.`
+			});
+			return;
+		}
+		void save(() => permissionApi.addRole(vehicleId, userId, roleId));
 	}
 
 	function choose(permission: string, choice: Choice) {
@@ -160,7 +176,7 @@
 								{#if !(role.key && SHARE_ROLE_KEYS.has(role.key))}
 									<button
 										type="button"
-										class="inline-flex size-10 items-center justify-center rounded-full"
+										class="inline-flex size-10 items-center justify-center rounded-full aria-disabled:cursor-wait"
 										aria-label="Remove the {role.name} role"
 										aria-disabled={saving || undefined}
 										onclick={() => save(() => permissionApi.removeRole(vehicleId, userId, role.id))}
@@ -171,11 +187,7 @@
 							</Badge>
 						{/each}
 						{#if addable.length > 0}
-							<Select.Root
-								type="single"
-								value=""
-								onValueChange={id => save(() => permissionApi.addRole(vehicleId, userId, id))}
-							>
+							<Select.Root type="single" bind:value={roleChoice} onValueChange={pickRole}>
 								<Select.Trigger class="w-[140px]" aria-label="Add a role for {name}">
 									Add role
 								</Select.Trigger>
@@ -197,7 +209,7 @@
 					<div class="divide-y rounded-md border">
 						{#each groups as group (group.area)}
 							{@const changed = changedIn(group.rows)}
-							<details class="group" open={group.sensitive || changed > 0}>
+							<details class="group" open={openAtLoad.includes(group.area)}>
 								<summary
 									class="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 text-sm font-medium"
 								>
@@ -222,7 +234,7 @@
 													value={choiceOf(row.id)}
 													options={CHOICES}
 													label="{row.label} for {name}"
-													disabled={saving}
+													readonly={saving}
 													onValueChange={choice => choose(row.id, choice)}
 												/>
 												<Badge variant={state.on ? 'ok' : 'outline'} class="w-12 justify-center">
