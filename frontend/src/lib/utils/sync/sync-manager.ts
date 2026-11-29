@@ -470,13 +470,18 @@ class SyncManager {
 			if (delivered.success) {
 				markExpenseAsSynced(local.id);
 			} else {
-				markExpenseNeedsAttention(local.id, delivered.error, serverId);
+				this.recordFailure(local.id, delivered.error ?? 'Entry needs attention', {
+					park: true,
+					serverId
+				});
 			}
 			return true;
 		} catch (error) {
 			if (import.meta.env.DEV) console.error('Failed to resolve conflict:', error);
 			if (!(error instanceof ApiError && error.statusCode === 400)) return false;
-			markExpenseNeedsAttention(local.id, extractErrorMessage(error, 'Entry needs attention'));
+			this.recordFailure(local.id, extractErrorMessage(error, 'Entry needs attention'), {
+				park: true
+			});
 			return true;
 		}
 	}

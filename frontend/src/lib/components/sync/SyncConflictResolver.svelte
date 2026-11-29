@@ -17,6 +17,7 @@
 	let showModal = $state(false);
 	let currentConflict = $state<SyncConflict | null>(null);
 	let resolving = $state(false);
+	let failed = $state(false);
 
 	let dismissedBatch = $state<SyncConflict[] | null>(null);
 
@@ -32,10 +33,12 @@
 		if (!currentConflict) return;
 
 		resolving = true;
+		failed = false;
 
 		try {
 			const success = await syncManager.resolveConflict(currentConflict, resolution);
 
+			if (!success) failed = true;
 			if (success) {
 				const remaining = syncConflicts.current.filter(c => c.id !== currentConflict!.id);
 				syncConflicts.current = remaining;
@@ -47,6 +50,7 @@
 				}
 			}
 		} catch (error) {
+			failed = true;
 			if (import.meta.env.DEV) console.error('Failed to resolve conflict:', error);
 		} finally {
 			resolving = false;
@@ -54,6 +58,7 @@
 	}
 
 	function closeModal() {
+		failed = false;
 		dismissedBatch = syncConflicts.current;
 		showModal = false;
 		currentConflict = null;
@@ -197,6 +202,16 @@
 					</div>
 				</div>
 			</ScrollArea>
+
+			{#if failed}
+				<Alert variant="destructive" role="alert">
+					<TriangleAlert class="h-4 w-4" />
+					<AlertTitle>Couldn't save your choice</AlertTitle>
+					<AlertDescription>
+						Nothing was changed. Check your connection, then choose again.
+					</AlertDescription>
+				</Alert>
+			{/if}
 
 			<div class="flex flex-col sm:flex-row gap-3 pt-4 border-t border-border">
 				<Button onclick={() => resolveConflict('keep_local')} disabled={resolving} class="flex-1">

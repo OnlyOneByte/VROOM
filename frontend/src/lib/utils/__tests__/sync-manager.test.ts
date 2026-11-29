@@ -411,13 +411,15 @@ describe('Sync Manager', () => {
 			mockFetch.mockResolvedValueOnce(
 				apiError(400, 'Mileage must be greater than 60,000 (from earlier entry)')
 			);
+			vi.mocked(loadOfflineExpenses).mockReturnValue([]);
 
 			const result = await syncManager.resolveConflict(modifiedConflict(), 'keep_local');
 
 			expect(result).toBe(true);
 			expect(vi.mocked(markExpenseNeedsAttention)).toHaveBeenCalledWith(
 				'c-1',
-				expect.stringContaining('Mileage must be greater than 60,000')
+				expect.stringContaining('Mileage must be greater than 60,000'),
+				undefined
 			);
 			expect(vi.mocked(markExpenseAsSynced)).not.toHaveBeenCalled();
 		});
