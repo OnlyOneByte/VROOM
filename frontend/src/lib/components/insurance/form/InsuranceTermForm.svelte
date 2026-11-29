@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { cn } from '#lib/utils.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
@@ -318,14 +319,14 @@
 						<CardTitle level={2}>Coverage period</CardTitle>
 						<CardDescription>Start and end dates for this term</CardDescription>
 					</CardHeader>
-					<CardContent>
+					<CardContent class="space-y-4">
 						<div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
 							<div class="space-y-2">
 								<Label for="start-date">Start date *</Label>
 								<DatePicker
 									id="start-date"
 									bind:value={startDate}
-									class={errors.startDate ? 'border-destructive' : ''}
+									class={cn('text-base md:text-sm', errors.startDate && 'border-destructive')}
 									aria-invalid={!!errors.startDate}
 									aria-describedby={errors.startDate ? 'start-date-error' : undefined}
 									placeholder="Pick start date"
@@ -339,7 +340,7 @@
 								<DatePicker
 									id="end-date"
 									bind:value={endDate}
-									class={errors.endDate ? 'border-destructive' : ''}
+									class={cn('text-base md:text-sm', errors.endDate && 'border-destructive')}
 									aria-invalid={!!errors.endDate}
 									aria-describedby={errors.endDate ? 'end-date-error' : undefined}
 									placeholder="Pick end date"

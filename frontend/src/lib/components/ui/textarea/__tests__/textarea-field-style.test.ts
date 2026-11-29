@@ -10,6 +10,10 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const COMPONENTS = join(HERE, '..', '..', '..');
 const TRIGGER = readFileSync(join(COMPONENTS, 'ui', 'select', 'select-trigger.svelte'), 'utf8');
 const PICKER = readFileSync(join(COMPONENTS, 'common', 'date-picker.svelte'), 'utf8');
+const COMPOSER = readFileSync(
+	join(COMPONENTS, '..', '..', 'routes', 'assistant', '+page.svelte'),
+	'utf8'
+);
 
 const FIELD = ['bg-surface', 'border-border-strong', 'border-[1.5px]', 'rounded-[var(--r-md)]'];
 
@@ -28,8 +32,12 @@ describe('form fields share one look', () => {
 		expect(textarea.className).not.toMatch(/dark:bg-input/);
 	});
 
-	test('the date picker uses the inputs’ 16px text on a phone', () => {
-		expect(PICKER).toMatch(/ text-base .*md:text-sm/);
+	test('the shared date picker keeps its size, so quick-entry chips like Add expense’s stay matched', () => {
+		expect(PICKER).not.toMatch(/text-base/);
+	});
+
+	test('the assistant’s one-line composer sets its own padding, so it stays level with its 40px send button', () => {
+		expect(COMPOSER).toMatch(/class="min-h-10 resize-none py-1\.5"/);
 	});
 
 	test('the shared select trigger keeps 14px, so compact selects that pass text-xs stay small', () => {

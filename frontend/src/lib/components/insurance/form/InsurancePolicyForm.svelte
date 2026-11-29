@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { cn } from '#lib/utils.js';
 	import { focusFirstProblem } from '#lib/utils/focus.ts';
 	import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import FormActionBar from '#lib/components/common/form-action-bar.svelte';
@@ -390,7 +391,7 @@
 									<DatePicker
 										id="start-date"
 										bind:value={startDate}
-										class={errors.startDate ? 'border-destructive' : ''}
+										class={cn('text-base md:text-sm', errors.startDate && 'border-destructive')}
 										aria-invalid={!!errors.startDate}
 										aria-describedby={errors.startDate ? 'start-date-error' : undefined}
 										placeholder="Pick start date"
@@ -404,7 +405,7 @@
 									<DatePicker
 										id="end-date"
 										bind:value={endDate}
-										class={errors.endDate ? 'border-destructive' : ''}
+										class={cn('text-base md:text-sm', errors.endDate && 'border-destructive')}
 										aria-invalid={!!errors.endDate}
 										aria-describedby={errors.endDate ? 'end-date-error' : undefined}
 										placeholder="Pick end date"

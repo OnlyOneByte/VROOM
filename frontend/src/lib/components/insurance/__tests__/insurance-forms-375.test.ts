@@ -64,7 +64,12 @@ describe('Insurance forms at 375px', () => {
 				expect(grid).toBe('class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4"');
 			}
 			expect(form).not.toMatch(/class="[^"]*\bmt-[1-9]/);
-			expect(form).not.toMatch(/CardContent class="space-y-[^4]/);
+			const bodies = form.match(/<CardContent[^>]*>/g) ?? [];
+			expect(bodies.length).toBeGreaterThan(1);
+			for (const body of bodies) {
+				if (body.includes('p-4')) continue;
+				expect(body).toBe('<CardContent class="space-y-4">');
+			}
 		}
 	);
 
@@ -145,6 +150,15 @@ describe('Insurance forms at 375px', () => {
 	test('the claims list draws rules between claims and above them, but none under the last one', () => {
 		expect(CLAIMS).toContain('divide-y divide-border border-t border-border');
 		expect(CLAIMS).not.toMatch(/divide-y divide-border border-y/);
+	});
+
+	test('the date pickers in both forms use the inputs’ 16px text on a phone', () => {
+		for (const form of [POLICY_FORM, TERM_FORM]) {
+			const pickers = form.match(
+				/class=\{cn\('text-base md:text-sm', errors\.(start|end)Date && 'border-destructive'\)\}/g
+			);
+			expect(pickers).toHaveLength(2);
+		}
 	});
 
 	test('the premium frequency dropdowns use the inputs’ 16px text on a phone', () => {
