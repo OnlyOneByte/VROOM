@@ -79,6 +79,26 @@ export const STORAGE_CHECKS: StorageCheck[] = [
     },
   },
   {
+    name: 'a file name cannot place the file outside its folder',
+    run: async (make) => {
+      const provider = make();
+      for (const fileName of ['../../escape.zip', '..', 'a/../../b.zip', '..\\..\\c.zip']) {
+        const ref = await upload(provider, { rawPath: 'contract/names', fileName });
+        const segments = ref.externalId.split(/[\\/]/);
+        check(
+          !segments.some((segment) => segment === '.' || segment === '..'),
+          `"${fileName}" was stored as ${ref.externalId}`
+        );
+        const bytes = await provider.download(ref);
+        check(bytes.toString() === 'contract bytes', `"${fileName}" did not round-trip`);
+      }
+      if (capabilitiesOf(provider).list) {
+        const listed = await provider.list('contract/names');
+        check(listed.length === 4, `the folder lists ${listed.length} of 4 files`);
+      }
+    },
+  },
+  {
     name: 'healthCheck answers with a boolean',
     run: async (make) => {
       const healthy = await make().healthCheck();

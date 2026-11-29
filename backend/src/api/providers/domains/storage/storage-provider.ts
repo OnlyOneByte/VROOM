@@ -65,6 +65,11 @@ export async function readWithinSize(
   return Buffer.concat(chunks);
 }
 
+export function storedFileName(name: string): string {
+  const flat = name.replace(/[\\/]/g, '_').replace(/\.{2,}/g, '_');
+  return flat === '.' || flat === '' ? '_' : flat;
+}
+
 export interface StorageProvider {
   readonly type: string;
   readonly capabilities?: StorageCapabilities;

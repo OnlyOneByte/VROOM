@@ -6,6 +6,7 @@ import {
   type StorageFileInfo,
   type StorageProvider,
   type StorageRef,
+  storedFileName,
   type UploadParams,
 } from './storage-provider';
 
@@ -41,13 +42,14 @@ export class FakeStorageProvider implements StorageProvider {
   upload(params: UploadParams): Promise<StorageRef> {
     assertSafeStoragePath(params.pathHint);
     assertSafeStoragePath(params.rawPath);
+    const fileName = storedFileName(params.fileName);
     const key = params.rawPath
-      ? `${params.rawPath}/${params.fileName}`
-      : `${params.pathHint}/${params.entityType}/${params.entityId}/${randomUUID()}-${params.fileName}`;
+      ? `${params.rawPath}/${fileName}`
+      : `${params.pathHint}/${params.entityType}/${params.entityId}/${randomUUID()}-${fileName}`;
     const now = new Date(0).toISOString();
     this.files.set(key, {
       key,
-      name: params.fileName,
+      name: fileName,
       buffer: params.buffer,
       mimeType: params.mimeType,
       createdTime: now,
