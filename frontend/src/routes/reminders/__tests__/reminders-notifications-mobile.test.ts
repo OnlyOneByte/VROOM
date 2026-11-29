@@ -2,7 +2,6 @@ import { describe, expect, test, vi } from 'vitest';
 import { render, screen } from '@testing-library/svelte';
 import type { ReminderNotification } from '#lib/types/index.ts';
 
-vi.mock('#lib/components/reminders/ReminderForm.svelte', () => ({ default: () => {} }));
 vi.mock('#lib/components/reminders/MaterializedExpensesDialog.svelte', () => ({
 	default: () => {}
 }));

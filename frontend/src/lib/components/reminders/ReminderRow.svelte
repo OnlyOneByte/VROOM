@@ -135,10 +135,8 @@
 			<p class="overflow-hidden text-sm text-muted-foreground" data-testid="reminder-meta">
 				<span class="-ml-4 flex flex-wrap">
 					{#each meta as part, i (i)}
-						<span
-							class="min-w-0 wrap-anywhere before:inline-block before:w-4 before:text-center before:content-['·']"
-						>
-							{part}
+						<span class="min-w-0 wrap-anywhere" data-meta-part>
+							<span aria-hidden="true" class="inline-block w-4 text-center">·</span>{part}
 						</span>
 					{/each}
 				</span>

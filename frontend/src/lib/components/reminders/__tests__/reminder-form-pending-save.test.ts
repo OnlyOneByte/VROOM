@@ -81,4 +81,34 @@ describe('ReminderForm save registration', () => {
 		await new Promise(r => setTimeout(r, 0));
 		expect(gotoDynamic).not.toHaveBeenCalled();
 	});
+
+	test('in the demo garage the save button explains itself and sends nothing', async () => {
+		const { authStore } = await import('#lib/stores/auth.svelte.ts');
+		authStore.setUser({
+			id: 'demo-garage',
+			email: 'demo-garage@vroom.invalid',
+			displayName: 'Demo',
+			createdAt: '2026-01-01T00:00:00Z',
+			updatedAt: '2026-01-01T00:00:00Z',
+			demo: true
+		});
+		try {
+			render(ReminderForm, {
+				props: {
+					reminder: makeReminderWithVehicles(),
+					vehicles: [makeVehicle('v1')],
+					returnTo: '/reminders'
+				}
+			});
+			const save = await screen.findByRole('button', { name: 'Save changes' });
+			expect(save).toHaveAttribute('aria-disabled', 'true');
+			expect(save).toHaveAccessibleDescription('Saving is off in the demo garage.');
+			await fireEvent.click(save);
+			await new Promise(r => setTimeout(r, 0));
+			expect(update).not.toHaveBeenCalled();
+			expect(gotoDynamic).not.toHaveBeenCalled();
+		} finally {
+			authStore.clearUser();
+		}
+	});
 });

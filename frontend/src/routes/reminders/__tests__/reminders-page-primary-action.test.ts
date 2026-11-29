@@ -3,7 +3,6 @@ import { render, screen, waitFor } from '@testing-library/svelte';
 import type { ReminderWithVehicles } from '#lib/types/index.ts';
 import { ApiError, SERVER_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
 
-vi.mock('#lib/components/reminders/ReminderForm.svelte', () => ({ default: () => {} }));
 vi.mock('#lib/components/reminders/MaterializedExpensesDialog.svelte', () => ({
 	default: () => {}
 }));

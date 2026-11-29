@@ -199,14 +199,19 @@ describe('ReminderRow status', () => {
 		]);
 	});
 
-	test('each meta part brings its own separator, so a wrapped line never ends or starts on a bare dot', () => {
+	test('each meta part brings its own separator, hidden from screen readers, so a wrapped line never ends or starts on a bare dot', () => {
 		renderRow(item({ type: 'expense', expenseAmount: 312 }), 'upcoming');
 		const meta = screen.getByTestId('reminder-meta');
 		expect(meta).toHaveClass('overflow-hidden');
-		const parts = Array.from(meta.firstElementChild?.children ?? []);
 		expect(meta.firstElementChild).toHaveClass('-ml-4', 'flex-wrap');
-		for (const part of parts) expect(part.className).toContain("before:content-['·']");
-		expect(meta.textContent).not.toContain('·');
+		const parts = Array.from(meta.querySelectorAll('[data-meta-part]'));
+		expect(parts).toHaveLength(4);
+		for (const part of parts) {
+			const dot = part.firstElementChild;
+			expect(dot?.textContent).toBe('·');
+			expect(dot).toHaveAttribute('aria-hidden', 'true');
+			expect(dot).toHaveClass('w-4');
+		}
 	});
 
 	test('a long name wraps to two lines instead of being cut to one', () => {
@@ -224,7 +229,13 @@ describe('ReminderRow status', () => {
 
 function metaParts(): string[] {
 	const meta = screen.getByTestId('reminder-meta');
-	return Array.from(meta.firstElementChild?.children ?? []).map(el => el.textContent ?? '');
+	return Array.from(meta.querySelectorAll('[data-meta-part]')).map(el =>
+		Array.from(el.childNodes)
+			.filter(n => !(n instanceof HTMLElement && n.getAttribute('aria-hidden') === 'true'))
+			.map(n => n.textContent ?? '')
+			.join('')
+			.trim()
+	);
 }
 
 describe('ReminderRow meta line on a narrow screen', () => {

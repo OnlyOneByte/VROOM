@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen } from '@testing-library/svelte';
 import type { ReminderNotification, ReminderWithVehicles } from '#lib/types/index.ts';
 
 vi.mock('#lib/components/reminders/MaterializedExpensesDialog.svelte', () => ({
@@ -10,7 +10,8 @@ const notifications = vi.fn();
 vi.mock('#lib/services/reminder-api.ts', () => ({
 	reminderApi: {
 		list: () => Promise.resolve([UPCOMING]),
-		getNotifications: () => notifications()
+		getNotifications: () => notifications(),
+		markNotificationRead: () => Promise.resolve({})
 	}
 }));
 vi.mock('#lib/services/vehicle-api.ts', () => ({
@@ -72,5 +73,23 @@ describe('/reminders section order', () => {
 			order.findIndex(h => h.startsWith('Notifications'))
 		);
 		expect(order.at(-1)).toBe('How reminders work');
+	});
+
+	test('marking everything read leaves Notifications where it was, above the lists', async () => {
+		notifications.mockResolvedValue([note(false)]);
+		render(Page);
+		await screen.findByTestId('reminder-card-r1');
+		const before = headings();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
+		await screen.findByRole('heading', { level: 2, name: 'Notifications' });
+
+		const after = headings();
+		expect(after.findIndex(h => h.startsWith('Notifications'))).toBe(
+			before.findIndex(h => h.startsWith('Notifications'))
+		);
+		expect(after.findIndex(h => h.startsWith('Notifications'))).toBeLessThan(
+			after.indexOf('Coming up')
+		);
 	});
 });
