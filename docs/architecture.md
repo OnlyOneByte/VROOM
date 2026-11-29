@@ -215,7 +215,14 @@ off) it finds the active accounts with a date reminder due within a day and runs
 `users.time_zone` (saved from the zone that request sends). An account is skipped until
 `REMINDER_SCHEDULER_START_HOUR` (default 8) in its zone. Runs never overlap. A run and a visit, or
 two server instances, can't book the same period twice: `claimPeriod` moves `next_due_date` with
-a compare-and-swap, and notifications are unique per reminder and due date.
+a compare-and-swap, and notifications are unique per reminder, recipient and due point.
+
+When a reminder fires, the owner and every member of the reminder's cars who may see it get
+their own notification row and push (`src/api/reminders/recipients.ts`): an accepted share, an
+account that isn't disabled, `vehicle.reminder.read` on at least one of the cars and, for a
+financial reminder, financial read on all of them. Each person reads and marks only their own
+row, and a backup keeps only the account's own rows for its own reminders. A member who leaves a
+car keeps the notifications they already received.
 
 The role-manager count skips accounts still waiting for approval, so a role given to one can't
 stand in for the last real role manager.

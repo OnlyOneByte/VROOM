@@ -29,6 +29,13 @@
       "when": 1795928694268,
       "tag": "0003_user_time_zone",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795944510614,
+      "tag": "0004_notification_per_recipient",
+      "breakpoints": true
     }
   ]
 }

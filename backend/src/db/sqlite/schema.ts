@@ -600,9 +600,13 @@ export const reminderNotifications = sqliteTable(
   (table) => ({
     userUnreadIdx: index('rn_user_unread_idx').on(table.userId, table.isRead),
     // SQLite treats NULLs as distinct in a UNIQUE index, so mileage rows (null dueDate) are not constrained here.
-    reminderDueIdx: uniqueIndex('rn_reminder_due_idx').on(table.reminderId, table.dueDate),
-    reminderOdoIdx: uniqueIndex('rn_reminder_odo_idx')
-      .on(table.reminderId, table.dueOdometer)
+    reminderDueIdx: uniqueIndex('rn_reminder_user_due_idx').on(
+      table.reminderId,
+      table.userId,
+      table.dueDate
+    ),
+    reminderOdoIdx: uniqueIndex('rn_reminder_user_odo_idx')
+      .on(table.reminderId, table.userId, table.dueOdometer)
       .where(sql`${table.dueOdometer} IS NOT NULL`),
   })
 );
