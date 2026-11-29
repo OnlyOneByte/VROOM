@@ -72,7 +72,7 @@ describe('api client error responses', () => {
 	});
 
 	it('reports a non-Error fetch failure as a generic network error', async () => {
-		mockFetch.mockRejectedValueOnce('offline');
+		mockFetch.mockRejectedValueOnce('offline').mockRejectedValueOnce('offline');
 
 		const error = await rejection(apiClient.get('/vehicles'));
 
