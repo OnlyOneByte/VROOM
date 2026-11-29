@@ -328,6 +328,27 @@ describe('vehicle roles: the owner’s own library', () => {
     expect(await count('role_assignments', viewer.id)).toBe(1);
   });
 
+  test('the vehicle role list counts holders on the caller’s own cars only', async () => {
+    const holders = async (request: RequestFn) => {
+      const res = await request('GET', '/api/v1/roles?scope=vehicle');
+      const list = (await json<DataEnvelope<{ id: string; holders: number }[]>>(res)).data;
+      return Object.fromEntries(list.map((role) => [role.id, role.holders]));
+    };
+    const role = (await json<DataEnvelope<{ id: string }>>(await create(asOwner, {}))).data;
+    await asOwner('POST', '/api/v1/role-assignments', {
+      userId: viewer.id,
+      roleId: role.id,
+      scopeId: vehicleId,
+    });
+
+    const mine = await holders(asOwner);
+    expect(mine[role.id]).toBe(1);
+    expect(mine[builtInRoleId('editor')]).toBeGreaterThanOrEqual(1);
+    const theirs = await holders(stranger.request);
+    expect(theirs[role.id]).toBeUndefined();
+    expect(theirs[builtInRoleId('editor')]).toBe(0);
+  });
+
   test('built-in roles can be duplicated but not changed or deleted', async () => {
     const copy = await create(asOwner, { copyFrom: builtInRoleId('editor') });
     expect(copy.status).toBe(201);

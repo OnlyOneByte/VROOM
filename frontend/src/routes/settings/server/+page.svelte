@@ -78,6 +78,12 @@
 					<Skeleton class="h-48 w-full rounded-xl" />
 				{:then { default: ServerRolesCard }}
 					<ServerRolesCard {rules} />
+				{:catch}
+					<LoadErrorCard
+						title="Couldn't load the role editor"
+						message="Check your connection, then reload the page."
+						onRetry={() => location.reload()}
+					/>
 				{/await}
 			{/if}
 		</div>

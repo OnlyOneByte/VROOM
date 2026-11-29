@@ -89,11 +89,20 @@ async function roleView(db: AsyncHandle, role: Role) {
   return { id, scope, key, name, color, builtIn, ownerUserId, permissions };
 }
 
-async function serverHolders(db: AsyncHandle): Promise<Map<string, number>> {
+async function holdersOf(
+  db: AsyncHandle,
+  scope: RoleScope,
+  userId: string
+): Promise<Map<string, number>> {
+  const ownCars = db.select({ id: vehicles.id }).from(vehicles).where(eq(vehicles.userId, userId));
   const rows = await db
     .select({ roleId: roleAssignments.roleId, holders: count() })
     .from(roleAssignments)
-    .where(isNull(roleAssignments.scopeId))
+    .where(
+      scope === 'server'
+        ? isNull(roleAssignments.scopeId)
+        : inArray(roleAssignments.scopeId, ownCars)
+    )
     .groupBy(roleAssignments.roleId);
   return new Map(rows.map((row) => [row.roleId, Number(row.holders)]));
 }
@@ -231,11 +240,10 @@ roleRoutes.get('/', zValidator('query', z.object({ scope: z.enum(SCOPES) })), as
   const { scope } = c.req.valid('query');
   const db = appContext().asyncDb;
   const rows = await db.select().from(roles).where(visibleRoles(c, scope)).orderBy(roles.createdAt);
-  const holders = scope === 'server' ? await serverHolders(db) : null;
+  const holders = await holdersOf(db, scope, c.get('user').id);
   const data = [];
   for (const row of rows) {
-    const view = await roleView(db, row);
-    data.push(holders ? { ...view, holders: holders.get(row.id) ?? 0 } : view);
+    data.push({ ...(await roleView(db, row)), holders: holders.get(row.id) ?? 0 });
   }
   return c.json({ success: true, data });
 });

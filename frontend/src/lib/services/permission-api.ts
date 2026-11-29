@@ -18,7 +18,7 @@ export interface VehicleRole {
 	permissions: string[];
 }
 
-export interface ServerRole extends VehicleRole {
+export interface CountedRole extends VehicleRole {
 	holders: number;
 }
 
@@ -49,8 +49,8 @@ export const permissionApi = {
 		return apiClient.get<VehicleRole[]>(`/roles${buildQueryString({ scope: 'vehicle' })}`);
 	},
 
-	async serverRoles(): Promise<ServerRole[]> {
-		return apiClient.get<ServerRole[]>(`/roles${buildQueryString({ scope: 'server' })}`);
+	async roles(scope: 'server' | 'vehicle'): Promise<CountedRole[]> {
+		return apiClient.get<CountedRole[]>(`/roles${buildQueryString({ scope })}`);
 	},
 
 	async createRole(scope: 'server' | 'vehicle', name: string, copyFrom?: string) {
