@@ -94,11 +94,9 @@ describe('Loans', () => {
 		expect(rows.map(text)).toEqual([
 			'Daily Driver Loan · 4.5% APR · 36 payments to go $372.86/mo $12,503 left'
 		]);
-		expect(
-			within(rows[0] as HTMLElement)
-				.getByRole('link')
-				.getAttribute('href')
-		).toBe('/vehicles/camry');
+		expect(within(rows[0] as HTMLElement).getByRole('link').getAttribute('href')).toBe(
+			'/vehicles/camry'
+		);
 		expect(text(section)).not.toMatch(/Owned outright - No financing/);
 	});
 

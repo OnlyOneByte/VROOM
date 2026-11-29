@@ -39,7 +39,8 @@
 			Insurance is <strong class="text-foreground">
 				{formatCurrency(insurance.summary.totalMonthlyPremiums)} a month
 			</strong>
-			across {carsText}, {whole(insurance.summary.totalAnnualPremiums)} a year.
+			across {carsText}, {whole(insurance.summary.totalAnnualPremiums)} a
+			year.
 		{:else}
 			No car here has an active insurance policy.
 		{/if}
