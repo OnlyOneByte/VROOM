@@ -3,11 +3,13 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import type {
 	Expense,
 	PaginatedResponse,
+	PaymentScheduleEntry,
 	Vehicle,
 	VehicleFinancing,
 	VehicleStats
 } from '#lib/types/index.ts';
 import {
+	interestFreeSchedule,
 	localNoon,
 	makeExpense,
 	makeLease,
@@ -26,6 +28,7 @@ const getExpensesByVehicle =
 			params: { limit: number; category: string }
 		) => Promise<PaginatedResponse<Expense>>
 	>();
+const getPaymentSchedule = vi.fn<(financingId: string) => Promise<PaymentScheduleEntry[]>>();
 const updatePaymentAmount =
 	vi.fn<(financingId: string, paymentAmount: number) => Promise<VehicleFinancing>>();
 
@@ -38,6 +41,7 @@ vi.mock('#lib/services/expense-api.ts', () => ({
 
 vi.mock('#lib/services/vehicle-api.ts', () => ({
 	vehicleApi: {
+		getPaymentSchedule: (financingId: string) => getPaymentSchedule(financingId),
 		updatePaymentAmount: (financingId: string, paymentAmount: number) =>
 			updatePaymentAmount(financingId, paymentAmount)
 	}
@@ -97,6 +101,23 @@ const LOAN_PAYMENTS = [
 	})
 ];
 
+const LOAN_SCHEDULE: PaymentScheduleEntry[] = [
+	{
+		expenseId: 'p1',
+		paymentNumber: 1,
+		principalAmount: 300,
+		interestAmount: 100,
+		remainingBalance: 19_700
+	},
+	{
+		expenseId: 'p2',
+		paymentNumber: 2,
+		principalAmount: 301.5,
+		interestAmount: 98.5,
+		remainingBalance: 19_398.5
+	}
+];
+
 function mount(
 	vehicle: Vehicle,
 	props: { vehicleStatsData?: VehicleStats | null; isOwner?: boolean } = {}
@@ -127,6 +148,8 @@ beforeEach(() => {
 	getExpensesByVehicle.mockReset();
 	updatePaymentAmount.mockReset();
 	getExpensesByVehicle.mockResolvedValue(page(LOAN_PAYMENTS));
+	getPaymentSchedule.mockReset();
+	getPaymentSchedule.mockResolvedValue(LOAN_SCHEDULE);
 	updatePaymentAmount.mockImplementation((_id, paymentAmount) =>
 		Promise.resolve(makeLoan({ paymentAmount }))
 	);
@@ -178,9 +201,10 @@ describe('FinanceTab payment history', () => {
 		const timeline = screen.getByRole('list', { name: 'Payment history' });
 		expect(within(timeline).getAllByRole('listitem')).toHaveLength(2);
 		expect(screen.queryByText('$55.00')).toBeNull();
+		expect(getPaymentSchedule).toHaveBeenCalledWith('fin-1');
 	});
 
-	test('derives the amortized balance and interest of each recorded payment', async () => {
+	test('shows the balance and interest the API gives for each recorded payment', async () => {
 		mount(makeVehicle(makeLoan()));
 		await screen.findByText(/2 payments recorded/);
 		const timeline = screen.getByRole('list', { name: 'Payment history' });
@@ -230,9 +254,9 @@ describe('FinanceTab payment history', () => {
 
 describe('FinanceTab loan summary', () => {
 	test('after this month is paid the next payment is due next month', async () => {
-		getExpensesByVehicle.mockResolvedValue(
-			page([makeExpense({ id: 'jun', date: localNoon(2025, 5, 10), amount: 400 })])
-		);
+		const june = [makeExpense({ id: 'jun', date: localNoon(2025, 5, 10), amount: 400 })];
+		getExpensesByVehicle.mockResolvedValue(page(june));
+		getPaymentSchedule.mockResolvedValue(interestFreeSchedule(june, makeLoan()));
 		mount(makeVehicle(makeLoan()));
 		await screen.findByText(/1 payment recorded/);
 		expect(screen.getByRole('region', { name: 'Next payment' })).toBeTruthy();

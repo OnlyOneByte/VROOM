@@ -11,9 +11,8 @@ import {
 	calculateNextPaymentDate,
 	calculatePayoffDate,
 	calculatePayoffDateFromStart,
-	derivePaymentEntries,
-	elapsedMonths,
 	formatPaymentFrequency,
+	paymentEntriesFromSchedule,
 	leaseTotalMileageAllowance,
 	resolveCurrentOdometer
 } from '#lib/utils/financing-calculations.ts';
@@ -659,171 +658,57 @@ describe('annuityPayment', () => {
 	});
 });
 
-describe('elapsedMonths', () => {
-	test('returns zero when the date is on or before the start', () => {
-		expect(elapsedMonths(new Date(2025, 2, 10, 12), new Date(2025, 2, 10, 12))).toBe(0);
-		expect(elapsedMonths(new Date(2025, 2, 10, 12), new Date(2025, 0, 10, 12))).toBe(0);
-	});
+describe('paymentEntriesFromSchedule', () => {
+	const schedule = [
+		{
+			expenseId: 'p1',
+			paymentNumber: 1,
+			principalAmount: 350,
+			interestAmount: 100,
+			remainingBalance: 9_650
+		},
+		{
+			expenseId: 'p2',
+			paymentNumber: 2,
+			principalAmount: 1_903.5,
+			interestAmount: 96.5,
+			remainingBalance: 7_746.5
+		}
+	];
 
-	test('counts whole calendar months exactly', () => {
-		expect(elapsedMonths(new Date(2025, 0, 10, 12), new Date(2025, 3, 10, 12))).toBe(3);
-	});
-
-	test('adds the fraction of the current month that has elapsed', () => {
-		expect(elapsedMonths(new Date(2025, 0, 10, 12), new Date(2025, 1, 24, 12))).toBeCloseTo(
-			1 + 14 / 28,
-			10
+	test('takes the numbers from the API schedule and the payment from the expense', () => {
+		const p1 = makeExpense('p1', '2025-02-10T12:00:00', 450);
+		const p2 = makeExpense('p2', '2025-03-10T12:00:00', 2_000);
+		const entries = paymentEntriesFromSchedule(
+			schedule,
+			[p2, p1],
+			makeLoan({ paymentAmount: 450 })
 		);
+
+		expect(entries).toEqual([
+			{
+				expense: p1,
+				paymentNumber: 1,
+				principalAmount: 350,
+				interestAmount: 100,
+				remainingBalance: 9_650,
+				paymentType: 'standard'
+			},
+			{
+				expense: p2,
+				paymentNumber: 2,
+				principalAmount: 1_903.5,
+				interestAmount: 96.5,
+				remainingBalance: 7_746.5,
+				paymentType: 'extra'
+			}
+		]);
 	});
 
-	test('a month-end start anchors to the clamped end of shorter months', () => {
-		expect(elapsedMonths(new Date(2025, 0, 31, 12), new Date(2025, 1, 28, 12))).toBe(1);
-		expect(elapsedMonths(new Date(2025, 0, 31, 12), new Date(2025, 2, 15, 12))).toBeCloseTo(
-			1 + 15 / 31,
-			10
-		);
-	});
-});
-
-const DATE_ONLY_START = '2025-01-10';
-
-describe('derivePaymentEntries', () => {
-	test('returns no entries when there are no payments', () => {
-		expect(derivePaymentEntries([], makeLoan({ startDate: DATE_ONLY_START }))).toEqual([]);
-	});
-
-	test('sorts by date and tracks a running remaining balance', () => {
-		const entries = derivePaymentEntries(
-			[
-				makeExpense('b', '2025-03-10', 300),
-				makeExpense('a', '2025-02-10', 300),
-				makeExpense('c', '2025-04-10', 500)
-			],
-			makeLoan({ startDate: DATE_ONLY_START, apr: 0, originalAmount: 1_000, paymentAmount: 300 })
-		);
-		expect(entries.map(e => e.expense.id)).toEqual(['a', 'b', 'c']);
-		expect(entries.map(e => e.paymentNumber)).toEqual([1, 2, 3]);
-		expect(entries.map(e => e.remainingBalance)).toEqual([700, 400, 0]);
-	});
-
-	test('without apr the whole payment is principal and over-payments are extra', () => {
-		const entries = derivePaymentEntries(
-			[makeExpense('a', '2025-02-10', 300), makeExpense('b', '2025-03-10', 450)],
-			makeLoan({ startDate: DATE_ONLY_START, apr: 0, originalAmount: 2_000, paymentAmount: 300 })
-		);
-		expect(entries[0]).toMatchObject({
-			principalAmount: 300,
-			interestAmount: 0,
-			paymentType: 'standard'
-		});
-		expect(entries[1]).toMatchObject({ principalAmount: 450, paymentType: 'extra' });
-	});
-
-	test('a lease never splits out interest even with an apr on file', () => {
-		const entries = derivePaymentEntries(
-			[makeExpense('a', '2025-02-10', 400)],
-			makeLoan({
-				startDate: DATE_ONLY_START,
-				financingType: 'lease',
-				apr: 5,
-				originalAmount: 12_000,
-				paymentAmount: 400
-			})
-		);
-		expect(entries[0]).toMatchObject({
-			interestAmount: 0,
-			principalAmount: 400,
-			remainingBalance: 11_600
-		});
-	});
-
-	test('an unparseable start date disables interest rather than producing NaN', () => {
-		const entries = derivePaymentEntries(
-			[makeExpense('a', '2025-02-10', 400)],
-			makeLoan({ startDate: 'garbage', originalAmount: 5_000, paymentAmount: 400 })
-		);
-		expect(entries[0]).toMatchObject({ interestAmount: 0, remainingBalance: 4_600 });
-	});
-
-	test('with apr the first payment carries one month of interest on the original amount', () => {
-		const entries = derivePaymentEntries(
-			[makeExpense('a', '2025-02-10', 450)],
-			makeLoan({ startDate: DATE_ONLY_START, apr: 12, originalAmount: 10_000, paymentAmount: 450 })
-		);
-		expect(entries[0]?.interestAmount).toBe(100);
-		expect(entries[0]?.principalAmount).toBe(350);
-		expect(entries[0]?.remainingBalance).toBe(9_650);
-	});
-
-	test('a late first payment still only accrues one month of interest before it', () => {
-		const entries = derivePaymentEntries(
-			[makeExpense('a', '2025-05-10', 450)],
-			makeLoan({ startDate: DATE_ONLY_START, apr: 12, originalAmount: 10_000, paymentAmount: 450 })
-		);
-		expect(entries[0]?.interestAmount).toBe(100);
-		expect(entries[0]?.remainingBalance).toBe(9_650);
-	});
-
-	test('interest accrues on the reduced balance for each following month', () => {
-		const entries = derivePaymentEntries(
-			[makeExpense('a', '2025-02-10', 450), makeExpense('b', '2025-03-10', 450)],
-			makeLoan({ startDate: DATE_ONLY_START, apr: 12, originalAmount: 10_000, paymentAmount: 450 })
-		);
-		expect(entries[1]?.interestAmount).toBe(96.5);
-		expect(entries[1]?.principalAmount).toBe(353.5);
-		expect(entries[1]?.remainingBalance).toBe(9_296.5);
-	});
-
-	test('a skipped month accrues two months of interest on the next payment', () => {
-		const entries = derivePaymentEntries(
-			[makeExpense('a', '2025-02-10', 450), makeExpense('b', '2025-04-10', 450)],
-			makeLoan({ startDate: DATE_ONLY_START, apr: 12, originalAmount: 10_000, paymentAmount: 450 })
-		);
-		expect(entries[1]?.interestAmount).toBe(193);
-		expect(entries[1]?.remainingBalance).toBe(9_393);
-	});
-
-	test('an extra payment is flagged and reduces the balance by more than a standard one', () => {
-		const entries = derivePaymentEntries(
-			[makeExpense('a', '2025-02-10', 450), makeExpense('b', '2025-03-10', 2_000)],
-			makeLoan({ startDate: DATE_ONLY_START, apr: 12, originalAmount: 10_000, paymentAmount: 450 })
-		);
-		expect(entries[1]?.paymentType).toBe('extra');
-		expect(entries[1]?.principalAmount).toBe(1_903.5);
-		expect(entries[1]?.remainingBalance).toBe(7_746.5);
-	});
-
-	test('a payment smaller than the interest pays no principal and the balance grows', () => {
-		const entries = derivePaymentEntries(
-			[makeExpense('a', '2025-02-10', 50)],
-			makeLoan({ startDate: DATE_ONLY_START, apr: 12, originalAmount: 10_000, paymentAmount: 450 })
-		);
-		expect(entries[0]).toMatchObject({ interestAmount: 50, principalAmount: 0 });
-		expect(entries[0]?.remainingBalance).toBe(10_050);
-	});
-
-	test('the final payoff payment clears the balance and later payments accrue nothing', () => {
-		const entries = derivePaymentEntries(
-			[
-				makeExpense('a', '2025-02-10', 600),
-				makeExpense('b', '2025-03-10', 600),
-				makeExpense('c', '2025-04-10', 600)
-			],
-			makeLoan({
-				startDate: DATE_ONLY_START,
-				apr: 6,
-				originalAmount: 1_000,
-				paymentAmount: 600,
-				termMonths: 12
-			})
-		);
-		expect(entries[0]).toMatchObject({ interestAmount: 5, remainingBalance: 405 });
-		expect(entries[1]).toMatchObject({ interestAmount: 2.03, remainingBalance: 0 });
-		expect(entries[2]).toMatchObject({
-			interestAmount: 0,
-			principalAmount: 600,
-			remainingBalance: 0
-		});
+	test('skips schedule rows whose expense is not loaded', () => {
+		const p2 = makeExpense('p2', '2025-03-10T12:00:00', 2_000);
+		const entries = paymentEntriesFromSchedule(schedule, [p2], makeLoan({ paymentAmount: 450 }));
+		expect(entries.map(entry => entry.expense.id)).toEqual(['p2']);
 	});
 });
 

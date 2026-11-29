@@ -67,6 +67,14 @@ export interface ExpenseFormErrors {
 	[key: string]: string | undefined;
 }
 
+export interface PaymentScheduleEntry {
+	expenseId: string;
+	paymentNumber: number;
+	principalAmount: number;
+	interestAmount: number;
+	remainingBalance: number;
+}
+
 export interface DerivedPaymentEntry {
 	expense: Expense;
 	paymentNumber: number;

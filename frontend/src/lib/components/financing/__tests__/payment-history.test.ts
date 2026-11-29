@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import type { DerivedPaymentEntry, VehicleFinancing } from '#lib/types/index.ts';
-import { derivePaymentEntries } from '#lib/utils/financing-calculations.ts';
+import { paymentEntriesFromSchedule } from '#lib/utils/financing-calculations.ts';
 import { localNoon, makeEntry, makeExpense, makeLease, makeLoan } from './financing-fixtures';
 
 const store = vi.hoisted(() => ({ currencyUnit: 'USD' }));
@@ -96,9 +96,25 @@ describe('Payment history', () => {
 		expect(screen.queryByText(/\$/)).toBeNull();
 	});
 
-	test('renders the interest split and balances derived from real payments', () => {
+	test('renders the interest split and balances from the API schedule', () => {
 		const financing = makeLoan({ apr: 12, originalAmount: 10_000, paymentAmount: 450 });
-		const entries = derivePaymentEntries(
+		const entries = paymentEntriesFromSchedule(
+			[
+				{
+					expenseId: 'p1',
+					paymentNumber: 1,
+					principalAmount: 350,
+					interestAmount: 100,
+					remainingBalance: 9_650
+				},
+				{
+					expenseId: 'p2',
+					paymentNumber: 2,
+					principalAmount: 1_903.5,
+					interestAmount: 96.5,
+					remainingBalance: 7_746.5
+				}
+			],
 			[
 				makeExpense({ id: 'p1', date: localNoon(2025, 1, 10), amount: 450 }),
 				makeExpense({ id: 'p2', date: localNoon(2025, 2, 10), amount: 2_000 })

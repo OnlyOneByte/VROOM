@@ -87,6 +87,7 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
 
   'GET /api/v1/financing/vehicles/:vehicleId/financing': 'vehicle.financing.read',
   'POST /api/v1/financing/vehicles/:vehicleId/financing': 'vehicle.financing.write',
+  'GET /api/v1/financing/:financingId/payments': 'vehicle.financing.read',
   'PATCH /api/v1/financing/:financingId/payment-amount': 'vehicle.financing.write',
   'PUT /api/v1/financing/:financingId/payoff': 'vehicle.financing.write',
   'DELETE /api/v1/financing/:financingId': 'vehicle.financing.write',
