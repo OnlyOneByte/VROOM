@@ -561,3 +561,120 @@ describe('Explore: comparisons, legend and per-car averages', () => {
 		expect(live('line').at(-1)?.['description']).toMatch(/^Average /);
 	});
 });
+
+describe('Explore: drilling from lines and car panels, and the car shortcuts', () => {
+	const JAN = new Date(2025, 0, 1);
+
+	test('selecting a point on a line chart drills into that month and series', async () => {
+		const { changes } = mount({ ...DEFAULT_EXPLORE, metric: 'costPerDistance', split: 'category' });
+		const chart = await drawn('line');
+		const fuel = chart.series!.find(s => s.sourceKey === 'fuel')!;
+		chart.onSelect!({ date: JAN }, fuel.key);
+		await settle();
+
+		expect(changes.at(-1)).toMatchObject({ sel: '2025-01', seg: 'fuel' });
+		expect(await screen.findByRole('dialog')).toBeInTheDocument();
+	});
+
+	test('selecting a bar in one car’s panel drills into that car', async () => {
+		const { changes } = mount({ ...DEFAULT_EXPLORE, split: 'vehicle' });
+		await waitFor(() => expect(live('bar').filter(p => p.series?.length === 1)).toHaveLength(2));
+		const rav4 = live('bar').find(p => p.title === 'RAV4')!;
+		rav4.onSelect!({ label: (rav4['data'] as Array<{ label: string }>)[0]!.label }, null);
+		await settle();
+
+		expect(changes.at(-1)).toMatchObject({ sel: '2025-01', seg: 'rav4' });
+	});
+
+	test('selecting a point in one car’s line panel drills into that car', async () => {
+		const { changes } = mount({
+			...DEFAULT_EXPLORE,
+			metric: 'costPerDistance',
+			split: 'vehicle',
+			compare: 'cars'
+		});
+		await waitFor(() => expect(live('line').filter(p => p.title === 'Civic')).toHaveLength(1));
+		const civic = live('line').find(p => p.title === 'Civic')!;
+		civic.onSelect!({ date: JAN }, null);
+		await settle();
+
+		expect(changes.at(-1)).toMatchObject({ sel: '2025-01', seg: 'civic' });
+	});
+
+	test('a drilled-into car offers Show only that car, which filters to it', async () => {
+		const onOnlyCar = vi.fn();
+		mount({ ...DEFAULT_EXPLORE, split: 'vehicle', sel: '2025-01', seg: 'rav4' }, { onOnlyCar });
+		const panel = await screen.findByRole('dialog');
+
+		await fireEvent.click(within(panel).getByRole('button', { name: 'Show only RAV4' }));
+		expect(onOnlyCar).toHaveBeenCalledWith('rav4');
+	});
+
+	test('with only that car already selected, Show only is not offered again', async () => {
+		mount(
+			{ ...DEFAULT_EXPLORE, split: 'vehicle', sel: '2025-01', seg: 'rav4' },
+			{ onOnlyCar: vi.fn(), vehicleIds: ['rav4'] }
+		);
+		const panel = await screen.findByRole('dialog');
+		expect(within(panel).queryByRole('button', { name: /^Show only/ })).toBeNull();
+	});
+
+	test('All cars in the month widens a car panel’s drill back to every car and focuses the split', async () => {
+		const view = mount({ ...DEFAULT_EXPLORE, split: 'vehicle', sel: '2025-01', seg: 'rav4' });
+		const panel = await screen.findByRole('dialog');
+		await waitFor(() => expect(live('bar').find(p => p.title === 'RAV4')).toBeDefined());
+		const rav4 = live('bar').find(p => p.title === 'RAV4')!;
+		const label = (rav4['data'] as Array<{ label: string }>)[0]!.label;
+
+		const allCars = within(panel).getByRole('button', { name: `All cars in ${label}` });
+		allCars.focus();
+		await fireEvent.click(allCars);
+		await settle();
+
+		expect(view.changes.at(-1)).toMatchObject({ sel: '2025-01', seg: undefined });
+		const parts = within(await screen.findByRole('dialog')).getByRole('list', {
+			name: 'Split of this period'
+		});
+		await waitFor(() =>
+			expect(document.activeElement).toBe(within(parts).getAllByRole('button')[0])
+		);
+	});
+
+	test('in a split by car, each part of the month offers Show only that car', async () => {
+		const onOnlyCar = vi.fn();
+		mount({ ...DEFAULT_EXPLORE, split: 'vehicle', sel: '2025-01' }, { onOnlyCar });
+		const panel = await screen.findByRole('dialog');
+		const parts = within(panel).getByRole('list', { name: 'Split of this period' });
+
+		const buttons = within(parts).getAllByRole('button', { name: 'Show only' });
+		expect(buttons).toHaveLength(2);
+		await fireEvent.click(buttons[0]!);
+		expect(onOnlyCar).toHaveBeenCalledWith('rav4');
+	});
+
+	test('an empty filtered view names the filter and offers Clear filters', async () => {
+		mocks.query.mockImplementation((request: Request) =>
+			Promise.resolve(response(request, [0, 0]))
+		);
+		const onClearFilters = vi.fn();
+		mount(
+			{ ...DEFAULT_EXPLORE, metric: 'count', split: 'none' },
+			{ filterLabel: 'last 3 months, RAV4', onClearFilters }
+		);
+		await screen.findByText('Not enough data yet');
+
+		expect(screen.getByText(/, last 3 months, RAV4\./)).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+		expect(onClearFilters).toHaveBeenCalledTimes(1);
+	});
+
+	test('an unfiltered empty view offers only Reset chart', async () => {
+		mocks.query.mockImplementation((request: Request) =>
+			Promise.resolve(response(request, [0, 0]))
+		);
+		mount({ ...DEFAULT_EXPLORE, metric: 'count', split: 'none' });
+		await screen.findByText('Not enough data yet');
+		expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+		expect(screen.getByRole('button', { name: /Reset chart/ })).toBeInTheDocument();
+	});
+});
