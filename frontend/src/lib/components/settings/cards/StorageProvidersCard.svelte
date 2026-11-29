@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { formatDateWith } from '#lib/utils/formatters.ts';
 	import { focusFirstButton } from '#lib/utils/focus.ts';
-	import { onMount, tick } from 'svelte';
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { CircleAlert, Plus, LoaderCircle, Upload, RefreshCw } from '@lucide/svelte';
+	import { CircleAlert, HardDrive, Plus, LoaderCircle, Upload, RefreshCw } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import * as Select from '#lib/components/ui/select/index.ts';
 	import {
@@ -23,6 +23,9 @@
 	import { orphanedPhotosApi } from '#lib/services/photo-api.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
+	import EmptyState from '#lib/components/common/empty-state.svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
+	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { fetchLastSyncTime } from '#lib/utils/sync/sync-manager.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
@@ -74,6 +77,7 @@
 	let backupConfig = $derived<BackupConfig>(
 		settingsStore.settings?.backupConfig ?? { providers: {} }
 	);
+	const demo = $derived(authStore.user?.demo === true);
 	let isLoading = $state(true);
 	let error = $state<string | null>(null);
 	let content = $state<HTMLElement | null>(null);
@@ -131,11 +135,13 @@
 		isLoading = true;
 		error = null;
 		await loadData();
-		await tick();
-		focusFirstButton(content);
 	}
 
 	onMount(() => {
+		if (demo) {
+			isLoading = false;
+			return;
+		}
 		loadData();
 		loadOrphanCount();
 	});
@@ -286,15 +292,27 @@
 			<LoaderCircle class="h-8 w-8 animate-spin text-muted-foreground" aria-hidden="true" />
 			<span class="sr-only">Loading your storage</span>
 		</div>
+	{:else if demo}
+		<EmptyState level={2}>
+			{#snippet icon()}
+				<div class="mb-4 rounded-full bg-muted p-4">
+					<HardDrive class="h-8 w-8 text-muted-foreground" aria-hidden="true" />
+				</div>
+			{/snippet}
+			{#snippet title()}Storage isn't part of the demo garage{/snippet}
+			{#snippet description()}
+				In your own garage you can connect Google Drive, S3 or other storage to keep photos and
+				backups in an account you own.
+			{/snippet}
+		</EmptyState>
 	{:else if error}
-		<div class="rounded-(--r-lg) border bg-card p-4">
-			<div class="mb-2 flex items-center gap-2 text-destructive">
-				<CircleAlert class="h-5 w-5 shrink-0" aria-hidden="true" />
-				<p class="font-medium">Couldn't load your storage</p>
-			</div>
-			<p class="mb-3 text-sm text-muted-foreground">{error}</p>
-			<Button onclick={retryLoad}>Retry</Button>
-		</div>
+		<LoadErrorCard
+			compact
+			title="Couldn't load your storage"
+			message={error}
+			onRetry={retryLoad}
+			onRecovered={() => focusFirstButton(content)}
+		/>
 	{:else}
 		<div class="grid grid-cols-1 gap-x-12 gap-y-6 lg:grid-cols-2 lg:items-start">
 			<div class="space-y-6">
