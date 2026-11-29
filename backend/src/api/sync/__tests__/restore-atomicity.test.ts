@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import AdmZip from 'adm-zip';
 import { ConflictError } from '../../../errors';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { ZipArchive } from '../../../test-helpers/zip-archive';
 
 let ctx: TestApp;
 
@@ -16,7 +16,7 @@ async function vehicleRows(): Promise<{ id: string; make: string }[]> {
 }
 
 function duplicateVehicleRow(zipBuffer: Buffer): Buffer {
-  const zip = new AdmZip(zipBuffer);
+  const zip = new ZipArchive(zipBuffer);
   const csv = zip.getEntry('vehicles.csv')?.getData().toString('utf-8');
   if (!csv) throw new Error('vehicles.csv not found in exported backup');
   const lines = csv.split('\n').filter((l) => l.trim().length > 0);

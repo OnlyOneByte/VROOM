@@ -141,8 +141,8 @@ describe('backup → restore round-trip preserves trips', () => {
     const { backupService } = await import('../backup');
 
     const zip = await backupService.exportAsZip(ctx.user.id);
-    const AdmZip = (await import('adm-zip')).default;
-    const archive = new AdmZip(zip);
+    const ZipArchive = (await import('../../../test-helpers/zip-archive')).ZipArchive;
+    const archive = new ZipArchive(zip);
     const tripsCsv = archive.getEntry('trips.csv');
     expect(tripsCsv, 'the backup contains trips.csv').toBeTruthy();
     const csv = tripsCsv?.getData().toString('utf8') ?? '';

@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import AdmZip from 'adm-zip';
 import { CONFIG } from '../../../config';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
+import { ZipArchive } from '../../../test-helpers/zip-archive';
 import { restoreService } from '../restore';
 
 const FIXTURE_DIR = join(import.meta.dir, 'fixtures', 'backup-2.0.0');
@@ -32,7 +32,7 @@ function fixtureFiles(): string[] {
 }
 
 function fixtureZip(version?: string): Buffer {
-  const zip = new AdmZip();
+  const zip = new ZipArchive();
   for (const name of fixtureFiles()) {
     let content = readFileSync(join(FIXTURE_DIR, name), 'utf-8');
     if (name === 'metadata.json' && version) {

@@ -12,9 +12,9 @@ describe('parseZipBackup zip-bomb guard', () => {
   test('rejects an archive whose uncompressed size exceeds the cap, before inflating', async () => {
     const { backupService } = await import('../backup');
     const { CONFIG } = await import('../../../config');
-    const AdmZip = (await import('adm-zip')).default;
+    const ZipArchive = (await import('../../../test-helpers/zip-archive')).ZipArchive;
 
-    const bomb = new AdmZip();
+    const bomb = new ZipArchive();
     bomb.addFile('metadata.json', Buffer.alloc(CONFIG.backup.maxUncompressedSize + 1));
     const bombBuffer = bomb.toBuffer();
 
@@ -46,15 +46,15 @@ describe('parseZipBackup compression-ratio guard', () => {
   test('rejects an entry whose compression ratio exceeds the cap, even when the total size is under the cap', async () => {
     const { backupService } = await import('../backup');
     const { CONFIG } = await import('../../../config');
-    const AdmZip = (await import('adm-zip')).default;
+    const ZipArchive = (await import('../../../test-helpers/zip-archive')).ZipArchive;
 
     const uncompressed = Math.floor(CONFIG.backup.maxUncompressedSize / 4);
-    const bomb = new AdmZip();
+    const bomb = new ZipArchive();
     bomb.addFile('metadata.json', Buffer.alloc(uncompressed));
     const buf = bomb.toBuffer();
 
     expect(uncompressed).toBeLessThan(CONFIG.backup.maxUncompressedSize);
-    const entry = new AdmZip(buf).getEntries()[0];
+    const entry = new ZipArchive(buf).getEntries()[0];
     expect(entry, 'the bomb has an entry').toBeDefined();
     expect((entry?.header.size ?? 0) / (entry?.header.compressedSize ?? 1)).toBeGreaterThan(
       CONFIG.backup.maxCompressionRatio
@@ -67,10 +67,10 @@ describe('parseZipBackup compression-ratio guard', () => {
     await ctx.authed('POST', '/api/v1/vehicles', { make: 'Toyota', model: 'Camry', year: 2022 });
     const { backupService } = await import('../backup');
     const { CONFIG } = await import('../../../config');
-    const AdmZip = (await import('adm-zip')).default;
+    const ZipArchive = (await import('../../../test-helpers/zip-archive')).ZipArchive;
 
     const zip = await backupService.exportAsZip(ctx.user.id);
-    for (const e of new AdmZip(zip).getEntries()) {
+    for (const e of new ZipArchive(zip).getEntries()) {
       if (e.header.compressedSize > 0) {
         expect(e.header.size / e.header.compressedSize).toBeLessThan(
           CONFIG.backup.maxCompressionRatio

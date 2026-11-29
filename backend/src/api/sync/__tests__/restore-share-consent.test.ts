@@ -53,8 +53,8 @@ async function appendCsvRow(
   fileName: string,
   values: Record<string, string>
 ): Promise<Buffer> {
-  const AdmZip = (await import('adm-zip')).default;
-  const zip = new AdmZip(zipBuffer);
+  const ZipArchive = (await import('../../../test-helpers/zip-archive')).ZipArchive;
+  const zip = new ZipArchive(zipBuffer);
   const csv = zip.getEntry(fileName)?.getData().toString('utf-8');
   if (!csv) throw new Error(`${fileName} missing from the backup ZIP`);
   const [header] = csv.split('\n');

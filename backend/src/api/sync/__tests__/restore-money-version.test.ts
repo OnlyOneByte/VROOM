@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import AdmZip from 'adm-zip';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
+import { ZipArchive } from '../../../test-helpers/zip-archive';
 
 let ctx: TestApp;
 
@@ -20,7 +20,7 @@ function buildBackupZip(version: string, expenseAmountCell: string): Buffer {
   const userId = ctx.user.id;
   const vehicleId = 'v_t2';
   const expenseId = 'e_t2';
-  const zip = new AdmZip();
+  const zip = new ZipArchive();
   zip.addFile(
     'metadata.json',
     Buffer.from(JSON.stringify({ version, timestamp: new Date(0).toISOString(), userId }), 'utf-8')
