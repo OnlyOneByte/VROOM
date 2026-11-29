@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { getTableColumns } from 'drizzle-orm';
+import { expenses } from '../../../db/sqlite/schema';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { SQLITE_MAX_BIND_PARAMS } from '../../../utils/chunk';
 
 let ctx: TestApp;
 
@@ -100,7 +103,10 @@ describe('restore of a backup larger than one statement can bind', () => {
   });
 
   test('merge keeps every row already here and adds back the missing ones, across batch boundaries', async () => {
-    const collidingRows = 2001;
+    const collidingRows = 3001;
+    expect(collidingRows * Object.keys(getTableColumns(expenses)).length).toBeGreaterThan(
+      SQLITE_MAX_BIND_PARAMS
+    );
     const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Fit', year: 2016 });
     await insertRows(
       'expenses',
