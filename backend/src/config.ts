@@ -370,6 +370,8 @@ export const CONFIG = {
     push: {
       maxConsecutiveFailures: 5,
       maxSubscriptionsPerUser: 20,
+      sendTimeoutMs: 5000,
+      maxConcurrentSends: 10,
     },
   },
 } as const;

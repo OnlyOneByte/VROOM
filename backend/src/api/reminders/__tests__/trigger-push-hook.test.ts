@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { repos } from '../../../app-context';
+import { CONFIG } from '../../../config';
 import {
   createTestApp,
   type DataEnvelope,
@@ -18,12 +19,16 @@ import {
 import { addOdometerReading, seedMileageReminder } from './_helpers';
 
 let ctx: TestApp;
+const pushLimits = CONFIG.validation.push as { sendTimeoutMs: number };
+const timeoutWas = pushLimits.sendTimeoutMs;
 
 beforeEach(async () => {
   ctx = await createTestApp();
 }, SETUP_TIMEOUT_MS);
 
-afterEach(() => {
+afterEach(async () => {
+  await settlePushDeliveries();
+  pushLimits.sendTimeoutMs = timeoutWas;
   setPushSenderForTest(null);
   ctx.close();
 });
@@ -158,24 +163,20 @@ describe('trigger push hook', () => {
     await seedTimeReminder('rp-stall', vehicleId, 'Registration renewal');
     await seedMileageReminder(ctx, 'rp-stall-mi', vehicleId, 60000);
     const stalled: PushPayload[] = [];
-    const answers: Array<() => void> = [];
+    pushLimits.sendTimeoutMs = 50;
     setPushSenderForTest({
       send: (_sub, payload) => {
         stalled.push(payload);
-        return new Promise<PushResult>((resolve) => answers.push(() => resolve({ kind: 'ok' })));
+        return new Promise<PushResult>(() => {});
       },
     });
 
-    try {
-      const body = await trigger();
-      expect(body.data.notifications.length).toBeGreaterThan(0);
-      await addOdometerReading(ctx, vehicleId, 60200);
+    const body = await trigger();
+    expect(body.data.notifications.length).toBeGreaterThan(0);
+    await addOdometerReading(ctx, vehicleId, 60200);
+    await settlePushDeliveries();
 
-      expect(new Set(stalled.map((p) => p.tag))).toEqual(new Set(['rp-stall', 'rp-stall-mi']));
-    } finally {
-      for (const answer of answers) answer();
-      await settlePushDeliveries();
-    }
+    expect(new Set(stalled.map((p) => p.tag))).toEqual(new Set(['rp-stall', 'rp-stall-mi']));
   });
 
   test('nothing due means no push is sent', async () => {

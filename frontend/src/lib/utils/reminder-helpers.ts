@@ -72,7 +72,7 @@ export function shouldTriggerRecurringExpenses(opts: {
 	return !sameLocalDay;
 }
 
-export const RECURRING_TRIGGER_TS_KEY = 'vroom_recurring_last_trigger';
+const RECURRING_TRIGGER_TS_KEY = 'vroom_recurring_last_trigger';
 
 export function recurringTriggerKey(userId: string): string {
 	return `${RECURRING_TRIGGER_TS_KEY}:${userId}`;

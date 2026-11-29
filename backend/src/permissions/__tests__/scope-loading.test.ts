@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Hono } from 'hono';
-import { setPushSenderForTest } from '../../api/push/push-service';
+import { setPushSenderForTest, settlePushDeliveries } from '../../api/push/push-service';
 import { ScopeNotLoadedError } from '../../errors';
 import { errorHandler } from '../../middleware';
 import {
@@ -116,7 +116,8 @@ describe('the sweep sends each route with a body one it accepts', () => {
     members = await seedSweepCar(ctx);
     setPushSenderForTest(quietPush);
   }, SETUP_TIMEOUT_MS);
-  afterEach(() => {
+  afterEach(async () => {
+    await settlePushDeliveries();
     setPushSenderForTest(null);
     sweepConfig(false);
     ctx.close();
@@ -185,7 +186,8 @@ describe('every mapped route loads the scopes it checks', () => {
     members = await seedSweepCar(ctx);
     setPushSenderForTest(quietPush);
   }, SETUP_TIMEOUT_MS);
-  afterEach(() => {
+  afterEach(async () => {
+    await settlePushDeliveries();
     setPushSenderForTest(null);
     sweepConfig(false);
     ctx.close();
