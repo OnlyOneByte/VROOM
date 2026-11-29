@@ -7,7 +7,7 @@ import { HTTPException } from 'hono/http-exception';
 import { type AppContext, appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import type { AsyncHandle } from '../../db/async-sqlite';
-import { userProviders, users } from '../../db/schema';
+import { sessions, userProviders, users } from '../../db/schema';
 import { createErrorResponse, isUniqueConstraintError, NotFoundError } from '../../errors';
 import { rateLimiter, requireAuth, sessionFor } from '../../middleware';
 import { authorize, ownAccount } from '../../permissions/authorize';
@@ -48,7 +48,7 @@ import {
 import { IDP_TIMEOUT_MS, NoVerifiedEmailError, type OAuthFlow } from './providers/types';
 import { sessionDetailsOf } from './session-details';
 import { storedSessionId } from './session-id';
-import { endSessionsStartedBy, sessionRoutes } from './session-routes';
+import { endSessionsStartedBy, holdSignInMethods, sessionRoutes } from './session-routes';
 import {
   clearSessionCookie,
   consumeOAuthState,
@@ -561,9 +561,32 @@ routes.get('/callback/link/:authProvider', authRateLimiter, async (c) => {
   return c.redirect(profileRedirect('success=linked'));
 });
 
-async function createAuthSession(c: Context, userId: string, signInMethod: string) {
+async function createAuthSession(
+  c: Context,
+  userId: string,
+  signInMethod: string,
+  providerAccountId: string
+): Promise<boolean> {
   const session = await appContext().lucia.createSession(userId, sessionDetailsOf(c, signInMethod));
-  setSessionCookie(c, appContext().lucia.sessionCookieName, session);
+  const stillLinked = await appContext().asyncDb.transaction(async (tx) => {
+    await holdSignInMethods(tx, userId);
+    const [link] = await tx
+      .select({ id: userProviders.id })
+      .from(userProviders)
+      .where(
+        and(
+          eq(userProviders.userId, userId),
+          eq(userProviders.domain, 'auth'),
+          eq(userProviders.providerType, signInMethod),
+          eq(userProviders.providerAccountId, providerAccountId)
+        )
+      )
+      .limit(1);
+    if (!link) await tx.delete(sessions).where(eq(sessions.id, storedSessionId(session.id)));
+    return link !== undefined;
+  });
+  if (stillLinked) setSessionCookie(c, appContext().lucia.sessionCookieName, session);
+  return stillLinked;
 }
 
 async function exchangeAuthTokensOrRedirect(
@@ -639,7 +662,9 @@ routes.get('/callback/:authProvider', authRateLimiter, async (c) => {
     userId = resolution.userId;
   }
 
-  await createAuthSession(c, userId, authProviderId);
+  if (!(await createAuthSession(c, userId, authProviderId, userInfo.providerAccountId))) {
+    return c.redirect(authRedirect('auth_error=invalid_state'));
+  }
   return c.redirect(`${CONFIG.frontend.url}/dashboard`);
 });
 
@@ -810,6 +835,7 @@ routes.delete('/accounts/:id', requireAuth, authorize(ownAccount), async (c) => 
   const user = c.get('user');
   const accountId = c.req.param('id');
   const result = await appContext().asyncDb.transaction(async (tx) => {
+    await holdSignInMethods(tx, user.id);
     const authRows = await tx
       .select({ id: userProviders.id, providerType: userProviders.providerType })
       .from(userProviders)
@@ -824,13 +850,6 @@ routes.delete('/accounts/:id', requireAuth, authorize(ownAccount), async (c) => 
       return { error: 'last_account' as const };
     }
 
-    await endSessionsStartedBy(
-      tx,
-      user.id,
-      unlinked.providerType,
-      storedSessionId(c.get('session').id)
-    );
-
     await tx
       .delete(userProviders)
       .where(
@@ -840,6 +859,13 @@ routes.delete('/accounts/:id', requireAuth, authorize(ownAccount), async (c) => 
           eq(userProviders.domain, 'auth')
         )
       );
+
+    await endSessionsStartedBy(
+      tx,
+      user.id,
+      unlinked.providerType,
+      storedSessionId(c.get('session').id)
+    );
 
     return { success: true as const };
   });
