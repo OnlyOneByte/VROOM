@@ -1,5 +1,5 @@
 {
-  "id": "464688ab-bec8-4304-ac5e-391c2faf2845",
+  "id": "0e5283aa-cbb6-4787-93be-09af502f08f5",
   "prevId": "dabf16b3-e86a-4ce1-b49d-22d245dbce3b",
   "version": "7",
   "dialect": "postgresql",
@@ -3156,36 +3156,6 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_seen_at": {
-          "name": "last_seen_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "device": {
-          "name": "device",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "network": {
-          "name": "network",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "sign_in_method": {
-          "name": "sign_in_method",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {

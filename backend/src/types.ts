@@ -117,11 +117,21 @@ export const DEFAULT_STORAGE_CONFIG: StorageConfig = {
   providerCategories: {},
 };
 
+export interface BackupPhotoFile {
+  photoId: string;
+  file: string;
+  size: number;
+  sha256: string;
+  mimeType: string;
+}
+
 export interface BackupMetadata {
   version: string;
   timestamp: string;
   userId: string;
   storageProviders?: Record<string, string>;
+  photoFiles?: BackupPhotoFile[];
+  photosLeftOut?: { overBudget: number; unreadable: number };
 }
 
 export interface BackupData {

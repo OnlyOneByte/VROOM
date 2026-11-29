@@ -69,4 +69,30 @@ describe("a reminder's schedule follows the zone it was created in", () => {
     expect((await put({ startDate: '2027-03-15' })).status).toBe(200);
     expect((await storedRow(id)).zone).toBe('America/Los_Angeles');
   });
+
+  test('a start date sent without a zone is scheduled in UTC, where it is stored', async () => {
+    const { id } = await createMonthEnd();
+
+    const res = await ctx.authed('PUT', `/api/v1/reminders/${id}`, { startDate: '2027-03-31' });
+
+    expect(res.status).toBe(200);
+    expect(await storedRow(id)).toEqual({ zone: 'UTC', due: '2027-03-31T12:00:00.000Z' });
+  });
+
+  test('a reminder created without a zone is scheduled in UTC', async () => {
+    const res = await ctx.authed('POST', '/api/v1/reminders', {
+      name: 'Parking permit',
+      type: 'notification',
+      frequency: 'monthly',
+      startDate: '2027-01-31',
+      vehicleIds: [vehicleId],
+    });
+    const body = await json<DataEnvelope<{ reminder: { id: string } }>>(res);
+    expect(res.status, JSON.stringify(body)).toBe(201);
+
+    expect(await storedRow(body.data.reminder.id)).toEqual({
+      zone: 'UTC',
+      due: '2027-01-31T12:00:00.000Z',
+    });
+  });
 });

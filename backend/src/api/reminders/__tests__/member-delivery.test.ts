@@ -260,6 +260,37 @@ describe('reminder notifications for members of a shared car', () => {
     );
   });
 
+  test("a member's notification names the reminder only while they can still see it", async () => {
+    await seedDateReminder('md-named');
+    await seedDateReminder('md-named-fin', 'financial');
+    await trigger();
+
+    type Row = { reminderId: string; reminderName: string | null };
+    const namesFor = async (who: Members['viewer'] | null) => {
+      const res = who
+        ? await who.request('GET', '/api/v1/reminders/notifications')
+        : await ctx.authed('GET', '/api/v1/reminders/notifications');
+      const rows = (await json<DataEnvelope<Row[]>>(res)).data;
+      return Object.fromEntries(rows.map((r) => [r.reminderId, r.reminderName]));
+    };
+
+    expect(await namesFor(null)).toEqual({
+      'md-named': 'Registration renewal',
+      'md-named-fin': 'Registration renewal',
+    });
+    expect(await namesFor(m.viewer)).toEqual({ 'md-named': 'Registration renewal' });
+    expect(await namesFor(m.coOwner)).toEqual({
+      'md-named': 'Registration renewal',
+      'md-named-fin': 'Registration renewal',
+    });
+
+    await overrideOn(ctx, CAR, m.editor, 'vehicle.reminder.read', 'deny');
+    await ctx.sql.run('DELETE FROM vehicle_shares WHERE shared_with_id = ?', [m.viewer.id]);
+
+    expect(await namesFor(m.viewer)).toEqual({ 'md-named': null });
+    expect(await namesFor(m.editor)).toEqual({ 'md-named': null });
+  });
+
   test("backups keep only the account's own notifications for its own reminders", async () => {
     await seedDateReminder('md-backup');
     await trigger();

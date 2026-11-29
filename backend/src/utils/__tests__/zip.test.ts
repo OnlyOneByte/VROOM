@@ -65,18 +65,43 @@ describe('zip', () => {
   });
 
   test('an archive with data descriptors and a directory entry reads, skipping the directory', () => {
-    const archive = readFileSync(join(import.meta.dir, 'fixtures', 'zip64-data-descriptor.zip'));
+    const archive = readFileSync(
+      join(import.meta.dir, 'fixtures', 'data-descriptor-with-directory.zip')
+    );
 
     const entries = readZipEntries(archive);
     expect([...entries.keys()]).toEqual(['metadata.json', 'vehicles.csv']);
     expect(text(entries.get('vehicles.csv'))).toBe('"id"\n"v1"\n');
   });
 
+  test('an Info-ZIP archive with ZIP64 records and size fields reads', () => {
+    const archive = readFileSync(join(import.meta.dir, 'fixtures', 'zip64-info-zip.zip'));
+
+    expect(inspectZip(archive).map((e) => [e.name, e.size])).toEqual([
+      ['metadata.json', 19],
+      ['vehicles.csv', 10],
+    ]);
+    expect(text(readZipEntries(archive).get('vehicles.csv'))).toBe('"id"\n"v1"\n');
+  });
+
+  test('a ZIP64 size field shorter than the sizes it must carry is refused as invalid', () => {
+    const archive = Buffer.from(
+      readFileSync(join(import.meta.dir, 'fixtures', 'zip64-info-zip.zip'))
+    );
+    for (let i = 0; i + 4 <= archive.length; i++) {
+      if (archive.readUInt32LE(i) !== 0x02014b50) continue;
+      archive.writeUInt32LE(0xffffffff, i + 20);
+      archive.writeUInt32LE(0xffffffff, i + 24);
+    }
+
+    expect(() => inspectZip(archive)).toThrow(/invalid zip data/);
+  });
+
   test('an entry that inflates past its declared size is refused', async () => {
     const archive = await zipToBuffer([{ name: 'big.csv', data: new Uint8Array(20_000_000) }]);
     const lying = withCentralField(archive, 24, 1_000);
 
-    expect(() => readZipEntries(lying)).toThrow(/declared size/);
+    expect(() => readZipEntries(lying)).toThrow(/does not inflate to its declared size/);
   });
 
   test('an entry whose bytes no longer match its checksum is refused', async () => {

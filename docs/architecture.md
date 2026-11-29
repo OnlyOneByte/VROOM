@@ -219,14 +219,17 @@ a compare-and-swap, and notifications are unique per reminder, recipient and due
 
 A date reminder's schedule (its day of the month and time of day) is worked out in
 `reminders.time_zone`, the zone it was created in or its start date was last changed from, so a
-visit from a far zone can't move it to another day. Reminders without one fall back to the zone
+visit from a far zone can't move it to another day. A request that sends no zone stores `UTC`,
+the zone its plain dates are stored in. Older reminders without one fall back to the zone
 of the request or scheduler run. Whether a period is due today still uses that request's zone.
 
 When a reminder fires, the owner and every member of the reminder's cars who may see it get
 their own notification row and push (`src/api/reminders/recipients.ts`): an accepted share, an
 active account (not disabled, not waiting for approval), `vehicle.reminder.read` on at least one
 of the cars and, for a financial reminder, financial read on all of them. A push goes only to
-people whose row was just inserted. Each person reads and marks only their own row, and a backup
+people whose row was just inserted. Each person reads and marks only their own row. The list
+names the reminder only while its reader can still see it under those same rules; otherwise the
+name is `null` and the page shows a generic label. A backup
 keeps only the account's own rows for its own reminders. A member who leaves a car keeps the
 notifications they already received. An owner's full (replace) restore deletes and recreates
 their reminders, which also removes the members' notification rows for them, just as deleting a
