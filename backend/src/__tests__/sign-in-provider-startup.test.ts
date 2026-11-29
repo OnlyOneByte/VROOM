@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { githubApp } from '../api/auth/providers/github';
 import {
   AUTH_PROVIDERS,
@@ -106,6 +109,18 @@ describe('production startup needs a sign-in provider', () => {
   });
 });
 
+describe('the server entrypoint', () => {
+  test('checks for a sign-in provider before it touches the database', () => {
+    const source = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), '..', 'index.ts'),
+      'utf8'
+    );
+    const check = source.indexOf('\nrequireSignInProvider();');
+    expect(check).toBeGreaterThan(-1);
+    expect(check).toBeLessThan(source.indexOf('await runMigrations()'));
+  });
+});
+
 describe('oauthApp reads a provider’s settings from its environment prefix', () => {
   const NAMES = ['CLIENT_ID', 'CLIENT_SECRET', 'REDIRECT_URI', 'LINK_REDIRECT_URI'];
   afterEach(() => {
@@ -139,5 +154,11 @@ describe('oauthApp reads a provider’s settings from its environment prefix', (
 
   test('returns the same settings object for the same provider', () => {
     expect(oauthApp('GITHUB', 'github')).toBe(githubApp);
+  });
+
+  test('keeps a different provider id under the same prefix apart', () => {
+    expect(oauthApp('GITHUB', 'github-enterprise').redirectUri).toContain(
+      '/callback/github-enterprise'
+    );
   });
 });
