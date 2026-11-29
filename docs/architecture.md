@@ -281,8 +281,10 @@ Everything the user brings their own account for sits under `src/api/providers/d
 one registry per capability:
 
 - **storage** — Google Drive, Google Photos, S3-compatible, WebDAV (Nextcloud, ownCloud, NAS), plus an in-memory fake for tests and local development
-- **vlm** — receipt parsing (Anthropic, Gemini, OpenAI-compatible), plus the built-in `local-ocr` text reader (tesseract.js on the server), used when no AI provider is set up or when it is picked as the default
-- **llm** — the assistant (same three, plus tool-calling)
+- **vlm** — receipt parsing (Anthropic, Gemini, OpenAI-compatible, and presets for Ollama, LM Studio, vLLM and OpenRouter), plus the built-in `local-ocr` text reader (tesseract.js on the server), used when no AI provider is set up or when it is picked as the default
+- **llm** — the assistant (the same providers, plus tool-calling)
+
+Adding an OpenAI-compatible AI provider takes one entry in each of the two model registries; [Adding an AI provider](conventions/AddingAnAIProvider.md) walks through it.
 
 Each domain defines a provider interface and a registry; adding a vendor means adding one
 file, not touching call sites. Backups go through the `BackupStrategy` interface and registry

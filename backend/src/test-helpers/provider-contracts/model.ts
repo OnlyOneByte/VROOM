@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import type { ModelProviderSettings } from '../../api/providers/domains/model/model-registry';
+import { ValidationError } from '../../errors';
 import { ALLOW_PRIVATE, outboundResolver, urlForAddress } from '../../utils/outbound-url';
 
 export interface ModelContractSubject<P> {
@@ -8,6 +9,7 @@ export interface ModelContractSubject<P> {
   okResponse: unknown;
   path: string;
   credential: { header: string; value: (key: string) => string } | { query: string };
+  keyRequired: boolean;
 }
 
 interface SeenRequest {
@@ -91,6 +93,30 @@ export function describeModelContract<P>(name: string, subject: ModelContractSub
         expect(seen[0]?.headers.get(credential.header)).toBe(credential.value(API_KEY));
       } else {
         expect(seen[0]?.query.get(credential.query)).toBe(API_KEY);
+      }
+    });
+
+    test('without a key, it either refuses to build or sends no credential', async () => {
+      let keyless: P;
+      try {
+        keyless = subject.create({
+          outbound: ALLOW_PRIVATE,
+          model: MODEL,
+          baseUrl: `http://model.test:${server.port}`,
+        });
+      } catch (error) {
+        expect(error).toBeInstanceOf(ValidationError);
+        expect(subject.keyRequired).toBe(true);
+        return;
+      }
+      expect(subject.keyRequired).toBe(false);
+      await subject.invoke(keyless);
+      expect(seen).toHaveLength(1);
+      const { credential } = subject;
+      if ('header' in credential) {
+        expect(seen[0]?.headers.has(credential.header)).toBe(false);
+      } else {
+        expect(seen[0]?.query.has(credential.query)).toBe(false);
       }
     });
 

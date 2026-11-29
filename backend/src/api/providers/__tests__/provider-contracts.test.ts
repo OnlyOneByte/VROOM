@@ -26,6 +26,7 @@ import { ALLOW_PRIVATE } from '../../../utils/outbound-url';
 import type { AnyProviderDescriptor } from '../descriptor';
 import type { LlmProvider } from '../domains/llm/llm-provider';
 import { getLlmProvider, LLM_PROVIDERS } from '../domains/llm/registry';
+import type { ModelCapability, ModelProviderDescriptor } from '../domains/model/model-registry';
 import { FakeStorageProvider } from '../domains/storage/fake-provider';
 import { GoogleDriveProvider } from '../domains/storage/google-drive-provider';
 import { GooglePhotosProvider } from '../domains/storage/google-photos-provider';
@@ -205,53 +206,43 @@ const GEMINI = {
   okResponse: { candidates: [{ content: { parts: [{ text: '{}' }] } }] },
   path: '/v1beta/models/{model}:generateContent',
 };
-const WIRE = { 'openai-compatible': OPENAI, ollama: OPENAI, anthropic: ANTHROPIC, gemini: GEMINI };
-
-const LLM_SUBJECTS: Record<keyof typeof LLM_PROVIDERS, ModelContractSubject<LlmProvider>> = {
-  'openai-compatible': {
-    ...WIRE['openai-compatible'],
-    create: LLM_PROVIDERS['openai-compatible'].create,
-    invoke: (p) => p.chat(LLM_REQUEST),
-  },
-  anthropic: {
-    ...WIRE.anthropic,
-    create: LLM_PROVIDERS.anthropic.create,
-    invoke: (p) => p.chat(LLM_REQUEST),
-  },
-  gemini: {
-    ...WIRE.gemini,
-    create: LLM_PROVIDERS.gemini.create,
-    invoke: (p) => p.chat(LLM_REQUEST),
-  },
-  ollama: {
-    ...WIRE.ollama,
-    create: LLM_PROVIDERS.ollama.create,
-    invoke: (p) => p.chat(LLM_REQUEST),
-  },
+const WIRE = {
+  'openai-compatible': OPENAI,
+  ollama: OPENAI,
+  'lm-studio': OPENAI,
+  vllm: OPENAI,
+  openrouter: OPENAI,
+  anthropic: ANTHROPIC,
+  gemini: GEMINI,
 };
 
-const VISION_SUBJECTS: Record<keyof typeof VISION_PROVIDERS, ModelContractSubject<VlmProvider>> = {
-  'openai-compatible': {
-    ...WIRE['openai-compatible'],
-    create: VISION_PROVIDERS['openai-compatible'].create,
-    invoke: (p) => p.extractReceipt(RECEIPT),
-  },
-  anthropic: {
-    ...WIRE.anthropic,
-    create: VISION_PROVIDERS.anthropic.create,
-    invoke: (p) => p.extractReceipt(RECEIPT),
-  },
-  gemini: {
-    ...WIRE.gemini,
-    create: VISION_PROVIDERS.gemini.create,
-    invoke: (p) => p.extractReceipt(RECEIPT),
-  },
-  ollama: {
-    ...WIRE.ollama,
-    create: VISION_PROVIDERS.ollama.create,
-    invoke: (p) => p.extractReceipt(RECEIPT),
-  },
-};
+function modelSubjects<P>(
+  table: Record<keyof typeof WIRE, ModelProviderDescriptor<ModelCapability, P>>,
+  invoke: (instance: P) => Promise<unknown>
+): Record<keyof typeof WIRE, ModelContractSubject<P>> {
+  const ids = Object.keys(WIRE) as (keyof typeof WIRE)[];
+  return Object.fromEntries(
+    ids.map((id) => [
+      id,
+      {
+        ...WIRE[id],
+        create: table[id].create,
+        invoke,
+        keyRequired: table[id].secrets.some((secret) => secret.required),
+      },
+    ])
+  ) as Record<keyof typeof WIRE, ModelContractSubject<P>>;
+}
+
+const LLM_SUBJECTS: Record<
+  keyof typeof LLM_PROVIDERS,
+  ModelContractSubject<LlmProvider>
+> = modelSubjects<LlmProvider>(LLM_PROVIDERS, (p) => p.chat(LLM_REQUEST));
+
+const VISION_SUBJECTS: Record<
+  keyof typeof VISION_PROVIDERS,
+  ModelContractSubject<VlmProvider>
+> = modelSubjects<VlmProvider>(VISION_PROVIDERS, (p) => p.extractReceipt(RECEIPT));
 
 for (const [id, subject] of Object.entries(LLM_SUBJECTS)) {
   describeModelContract(`ai.llm/${id}`, subject);

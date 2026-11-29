@@ -151,3 +151,60 @@ describe('changing where a secret is sent asks for the secret again', () => {
     expect(res.status).toBe(400);
   });
 });
+
+describe('an optional API key', () => {
+  const createKeyless = () =>
+    create({
+      domain: 'llm',
+      providerType: 'openai-compatible',
+      displayName: 'Keyless',
+      credentials: {},
+      config: LLM_CONFIG,
+    });
+
+  test('a provider without a key is saved with no secret set', async () => {
+    expect((await createKeyless()).secretsSet).toEqual([]);
+  });
+
+  test('a base URL change needs no key when none is saved', async () => {
+    const created = await createKeyless();
+    const res = await ctx.authed('PUT', `/api/v1/providers/${created.id}`, {
+      config: { ...LLM_CONFIG, baseUrl: 'https://other.example.com/v1' },
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+  });
+
+  test('a base URL change that sends credentials without the key drops the saved key', async () => {
+    const created = await createLlm();
+    const res = await ctx.authed('PUT', `/api/v1/providers/${created.id}`, {
+      config: { ...LLM_CONFIG, baseUrl: 'https://other.example.com/v1' },
+      credentials: {},
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect((await json<DataEnvelope<ProviderResponse>>(res)).data.secretsSet).toEqual([]);
+  });
+
+  test('a base URL change asks for the key when the saved credentials cannot be read', async () => {
+    const created = await createLlm();
+    await ctx.sql.run("UPDATE user_providers SET credentials = 'garbage' WHERE id = ?", [
+      created.id,
+    ]);
+    const res = await ctx.authed('PUT', `/api/v1/providers/${created.id}`, {
+      config: { ...LLM_CONFIG, baseUrl: 'https://other.example.com/v1' },
+    });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('Enter the API key again: the Base URL changed');
+  });
+
+  test('a hosted provider still requires its key', async () => {
+    const res = await ctx.authed('POST', '/api/v1/providers', {
+      domain: 'llm',
+      providerType: 'openrouter',
+      displayName: 'OpenRouter',
+      credentials: {},
+      config: { model: 'openai/gpt-4o-mini', baseUrl: 'https://openrouter.ai/api/v1' },
+    });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('requires an API key');
+  });
+});

@@ -48,7 +48,7 @@ export interface ModelVendorSpec {
   transport: ModelTransport;
   model: string;
   baseUrl?: string;
-  apiKey: boolean;
+  apiKey: boolean | 'optional';
 }
 
 function modelConfigSchema(domain: ModelDomainLabel, needsBaseUrl: boolean) {
@@ -98,7 +98,14 @@ export function modelDescriptor<Cap extends ModelCapability, P>(
     availability: alwaysAvailable,
     config: { schema: modelConfigSchema(domain, !!spec.baseUrl), fields },
     secrets: spec.apiKey
-      ? [{ key: 'apiKey', label: 'API key', required: true, reenterWhenChanged: ['baseUrl'] }]
+      ? [
+          {
+            key: 'apiKey',
+            label: 'API key',
+            required: spec.apiKey === true,
+            reenterWhenChanged: ['baseUrl'],
+          },
+        ]
       : [],
     connect: 'form',
     features: {},
@@ -106,7 +113,7 @@ export function modelDescriptor<Cap extends ModelCapability, P>(
       if (spec.baseUrl && !settings.baseUrl) {
         throw new ValidationError(`${spec.vendor} ${domain} requires a base URL`);
       }
-      if (spec.apiKey && !settings.apiKey) {
+      if (spec.apiKey === true && !settings.apiKey) {
         throw new ValidationError(`${spec.vendor} ${domain} requires an API key`);
       }
       return new adapters[spec.transport](settings);
