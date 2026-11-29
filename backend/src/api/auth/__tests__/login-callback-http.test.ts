@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
 import type { OAuthProviderConfig, OAuthUserInfo } from '../providers/types';
+import { storedSessionId } from '../session-id';
 
 type MutableConfig = {
   disableRateLimit: boolean;
@@ -76,7 +77,9 @@ async function sessionUserIdFrom(res: Response): Promise<string | undefined> {
   const setCookie = res.headers.get('set-cookie') ?? '';
   const sessionId = setCookie.match(/auth_session=([^;]+)/)?.[1];
   if (!sessionId) return undefined;
-  const row = (await ctx.sql.get('SELECT user_id FROM sessions WHERE id = ?', [sessionId])) as {
+  const row = (await ctx.sql.get('SELECT user_id FROM sessions WHERE id = ?', [
+    storedSessionId(sessionId),
+  ])) as {
     user_id: string;
   } | null;
   return row?.user_id;

@@ -16,6 +16,7 @@ import {
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
 import { DEMO_USER_ID, prepareDemoGarage } from '../demo';
+import { storedSessionId } from '../session-id';
 import { setSessionCookie } from '../utils';
 
 const demoConfig = CONFIG.demo as { enabled: boolean };
@@ -297,7 +298,10 @@ describe('demo garage, on', () => {
     );
     expect(res.status).toBe(401);
     expect(
-      await appContext().asyncDb.select().from(sessions).where(eq(sessions.id, stale))
+      await appContext()
+        .asyncDb.select()
+        .from(sessions)
+        .where(eq(sessions.id, storedSessionId(stale)))
     ).toEqual([]);
 
     const cookie = await demoCookie();
@@ -314,15 +318,24 @@ describe('demo garage, on', () => {
     await appContext().lucia.createSession(DEMO_USER_ID, {}, { sessionId: stale });
     expect((await appContext().lucia.validateSession(stale)).session).toBeNull();
     expect(
-      await appContext().asyncDb.select().from(sessions).where(eq(sessions.id, stale))
+      await appContext()
+        .asyncDb.select()
+        .from(sessions)
+        .where(eq(sessions.id, storedSessionId(stale)))
     ).toEqual([]);
 
     const live = (await demoCookie()).split('=')[1];
     expect((await appContext().lucia.validateSession(live)).user?.id).toBe(DEMO_USER_ID);
-    const [row] = await appContext().asyncDb.select().from(sessions).where(eq(sessions.id, live));
+    const [row] = await appContext()
+      .asyncDb.select()
+      .from(sessions)
+      .where(eq(sessions.id, storedSessionId(live)));
     expect(row.expiresAt * 1000).toBeLessThanOrEqual(Date.now() + CONFIG.demo.sessionDuration);
     await appContext().lucia.validateSession(live);
-    const [after] = await appContext().asyncDb.select().from(sessions).where(eq(sessions.id, live));
+    const [after] = await appContext()
+      .asyncDb.select()
+      .from(sessions)
+      .where(eq(sessions.id, storedSessionId(live)));
     expect(after.expiresAt).toBe(row.expiresAt);
   });
 

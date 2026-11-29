@@ -131,6 +131,16 @@ describe('Profile identity', () => {
 		expect(authApi.getProviders).not.toHaveBeenCalled();
 	});
 
+	test('the subtitle names how you sign in only when that section is there', async () => {
+		await mount();
+		expect(screen.getByText('Your name, how you sign in, and your data.')).toBeInTheDocument();
+		cleanup();
+		authStore.setUser({ ...USER, id: 'demo-garage', demo: true });
+		await mount();
+		expect(screen.getByText('Your name and your data.')).toBeInTheDocument();
+		expect(screen.queryByText(/how you sign in/)).toBeNull();
+	});
+
 	test('falls back to placeholders when no user is signed in', async () => {
 		authStore.clearUser();
 		await mount();
