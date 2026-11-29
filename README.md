@@ -91,10 +91,12 @@ docker compose up -d
 # Backend:  http://localhost:3001
 ```
 
-If your host user is not uid 1000, `chown` the `DATA_PATH` directory as above, or add
-`user: "${UID:-1000}:${GID:-1000}"` to the `backend` service in your `docker-compose.yml`
-(the same override the restore drill in the Deployment Guide uses). Without one of these,
-the first boot fails with `unable to open database file`.
+If your host user is not uid 1000, `chown` the `DATA_PATH` directory as above. Do not rely on
+a `user: "${UID:-1000}:${GID:-1000}"` override in `docker-compose.yml`: Compose reads `UID` and
+`GID` from exported environment variables or `.env`, and a normal shell does not export them,
+so the value silently falls back to `1000:1000` and the first boot still fails with
+`unable to open database file`. The backup/restore commands in the Deployment Guide also need
+`sudo` once the directory belongs to uid 1000.
 
 Without a Cloudflare tunnel, delete the `cloudflared` service from `docker-compose.yml`
 first: with an empty token it restarts forever. See the [Deployment Guide](docs/deployment.md)
