@@ -451,6 +451,13 @@ function isBackupFile(name: string): boolean {
   return name.startsWith('vroom-backup-') && name.endsWith('.zip');
 }
 
+const PHOTO_ENTRY_ALLOWANCE = 16 * 1024 * 1024;
+
+export function providerBackupDownloadLimit(): number {
+  const photos = CONFIG.backup.maxProviderPhotoBytes;
+  return CONFIG.backup.maxFileSize + (photos > 0 ? photos + PHOTO_ENTRY_ALLOWANCE : 0);
+}
+
 async function providerReadError(error: unknown, missing: string): Promise<unknown> {
   if (isMissingObject(error)) return new NotFoundError(missing);
   const failure = isMissingBucket(error) ? 'config' : credentialCodeOf(error);
@@ -597,7 +604,7 @@ class BackupService {
     return provider
       .download(
         { providerType: provider.type, externalId: fileRef },
-        { maxBytes: CONFIG.backup.maxFileSize + CONFIG.backup.maxProviderPhotoBytes }
+        { maxBytes: providerBackupDownloadLimit() }
       )
       .catch(async (error: unknown) => {
         throw await providerReadError(error, 'Backup file');

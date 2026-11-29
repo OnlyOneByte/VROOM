@@ -256,7 +256,7 @@
 				{#if backupEnabled}
 					<p class="text-xs text-muted-foreground" data-testid="backup-photos-note">
 						{includePhotos
-							? 'Backups include your photos, newest first, up to 200 MB.'
+							? 'Backups include your photos, newest first, up to 200 MB or your server’s lower limit.'
 							: 'Backups include your data only. To add photos, edit this storage and turn on Include photos.'}
 					</p>
 				{/if}
