@@ -38,9 +38,10 @@ LM Studio, vLLM and OpenRouter were added this way. The LM Studio assistant entr
 - **`model`** and **`baseUrl`** are the form's defaults. The user can change both. A
   `baseUrl` adds a required Base URL field to the form.
 - **`apiKey`** says whether the service needs a key:
-  - `true` for a hosted service (OpenRouter, OpenAI). The provider can't be saved without one.
-  - `'optional'` for a server that may or may not have one (LM Studio, vLLM). Without a key,
-    no `Authorization` header is sent.
+  - `true` for a hosted service (OpenRouter, Anthropic, Gemini). The provider can't be saved
+    without one.
+  - `'optional'` for a server that may or may not have one (OpenAI-compatible, LM Studio,
+    vLLM). Without a key, no `Authorization` header is sent.
   - `false` for a server that never takes one (Ollama). The form shows no key field.
 
 A service that only offers one capability gets an entry in just that registry.
@@ -49,13 +50,15 @@ A service that only offers one capability gets an entry in just that registry.
 
 - **The key is a secret.** It is stored encrypted, never returned to the browser, and never
   put in an error message, a logged URL or logged headers.
-- **Changing the base URL asks for the key again** when one is saved, so a saved key is never
-  sent to a new server. An update that sends credentials without the key clears the saved one.
+- **Changing the base URL asks for the key again** when one is saved, or when the saved
+  credentials can't be read, so a saved key is never sent to a new server. An update that
+  sends credentials without the key clears the saved one.
 - **The base URL goes through the outbound guard.** It is checked when the provider is saved
   and again when it is used, with the owner's private-network policy (see
   `PRIVATE_PROVIDER_ENDPOINTS` and `ADMIN_EMAILS` in [deployment.md](../deployment.md)).
   Requests go out through `fetchOutbound`, which pins DNS and doesn't follow redirects.
-- **Every request has a timeout:** 60 s for the assistant, 30 s for a receipt.
+- **Every request has a timeout.** The OpenAI-compatible adapters use 60 s for the assistant
+  and 30 s for a receipt.
 
 ## A new wire format
 

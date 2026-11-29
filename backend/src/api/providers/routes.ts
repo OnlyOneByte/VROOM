@@ -67,7 +67,7 @@ async function findOwnedProviderOrThrow(
   return existing[0];
 }
 
-function secretsSet(row: UserProvider): string[] {
+function readableSecrets(row: UserProvider): string[] | null {
   const descriptor = providerDescriptor(row.domain, row.providerType);
   if (!descriptor || descriptor.secrets.length === 0) return [];
   try {
@@ -77,8 +77,12 @@ function secretsSet(row: UserProvider): string[] {
     >;
     return descriptor.secrets.map((secret) => secret.key).filter((key) => Boolean(stored[key]));
   } catch {
-    return [];
+    return null;
   }
+}
+
+function secretsSet(row: UserProvider): string[] {
+  return readableSecrets(row) ?? [];
 }
 
 function formatProviderResponse(row: UserProvider) {
@@ -391,7 +395,7 @@ routes.put(
           stored,
           clientConfig,
           body.credentials,
-          secretsSet(existing)
+          readableSecrets(existing)
         );
       }
       await assertOwnerMayReach(existing.userId, existing.domain, merged);

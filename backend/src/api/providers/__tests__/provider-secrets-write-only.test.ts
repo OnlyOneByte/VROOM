@@ -184,6 +184,18 @@ describe('an optional API key', () => {
     expect((await json<DataEnvelope<ProviderResponse>>(res)).data.secretsSet).toEqual([]);
   });
 
+  test('a base URL change asks for the key when the saved credentials cannot be read', async () => {
+    const created = await createLlm();
+    await ctx.sql.run("UPDATE user_providers SET credentials = 'garbage' WHERE id = ?", [
+      created.id,
+    ]);
+    const res = await ctx.authed('PUT', `/api/v1/providers/${created.id}`, {
+      config: { ...LLM_CONFIG, baseUrl: 'https://other.example.com/v1' },
+    });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('Enter the API key again: the Base URL changed');
+  });
+
   test('a hosted provider still requires its key', async () => {
     const res = await ctx.authed('POST', '/api/v1/providers', {
       domain: 'llm',
