@@ -6,7 +6,16 @@ import type { PackedRules } from '#lib/utils/permissions.ts';
 
 const api = vi.hoisted(() => ({
 	serverRoles: vi.fn<() => Promise<ServerRole[]>>(),
-	createRole: vi.fn(() => Promise.resolve({ id: 'r-copy' })),
+	createRole: vi.fn<() => Promise<ServerRole>>(() =>
+		Promise.resolve({
+			id: 'r-copy',
+			key: null,
+			name: 'Copy',
+			builtIn: false,
+			permissions: [],
+			holders: 0
+		})
+	),
 	renameRole: vi.fn(() => Promise.resolve()),
 	deleteRole: vi.fn(() => Promise.resolve()),
 	setRolePermissions: vi.fn(() => Promise.resolve())
@@ -117,10 +126,53 @@ describe('server roles', () => {
 
 		const implied = switchFor(dialog, 'See accounts');
 		expect(implied).toBeChecked();
-		expect(implied).toBeDisabled();
-		expect(dialog).toHaveTextContent('Comes with "Disable accounts"');
-		expect(switchFor(dialog, 'See the audit log')).toBeDisabled();
-		expect(dialog).toHaveTextContent("You can't grant what you don't hold");
+		expect(implied).toHaveAttribute('aria-disabled', 'true');
+		expect(implied).toHaveAccessibleDescription('Comes with "Disable accounts"');
+		const unheld = switchFor(dialog, 'See the audit log');
+		expect(unheld).toHaveAttribute('aria-disabled', 'true');
+		expect(unheld).toHaveAccessibleDescription("You can't grant what you don't hold");
+		await fireEvent.click(unheld);
+		expect(api.setRolePermissions).not.toHaveBeenCalled();
+	});
+
+	test('a stored permission that another one brings stays on, locked, and keeps focus', async () => {
+		api.serverRoles.mockResolvedValue([
+			role({ permissions: ['server.users.manage', 'server.users.read', 'server.audit.read'] })
+		]);
+		const dialog = await openRole('Support');
+
+		const implied = switchFor(dialog, 'See accounts');
+		implied.focus();
+		await fireEvent.click(implied);
+		expect(api.setRolePermissions).not.toHaveBeenCalled();
+		expect(implied).toBeChecked();
+		expect(document.activeElement).toBe(implied);
+		expect(dialog).toHaveTextContent('3 of 3 on');
+
+		const unheld = switchFor(dialog, 'See the audit log');
+		unheld.focus();
+		await fireEvent.click(unheld);
+		expect(api.setRolePermissions).toHaveBeenCalledWith('r-support', [
+			'server.users.manage',
+			'server.users.read'
+		]);
+		await vi.waitFor(() => expect(unheld).toHaveAttribute('aria-disabled', 'true'));
+		expect(unheld).not.toBeDisabled();
+		expect(document.activeElement).toBe(unheld);
+	});
+
+	test('New role shows that it is working until the role exists', async () => {
+		let finish = (_: ServerRole) => {};
+		api.createRole.mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
+		render(ServerRolesCard, { props: { rules: HELD } });
+
+		const button = await screen.findByRole('button', { name: 'New role' });
+		await fireEvent.click(button);
+		await fireEvent.click(button);
+		expect(button).toHaveAttribute('aria-busy', 'true');
+		expect(api.createRole).toHaveBeenCalledTimes(1);
+		finish(role({}));
+		await vi.waitFor(() => expect(button).toHaveAttribute('aria-busy', 'false'));
 	});
 
 	test('a custom role can be renamed and deleted', async () => {

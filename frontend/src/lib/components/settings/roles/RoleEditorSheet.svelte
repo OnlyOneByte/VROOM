@@ -5,7 +5,7 @@
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { Switch } from '#lib/components/ui/switch/index.ts';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
-	import { ChevronDown, Copy, Lock } from '@lucide/svelte';
+	import { ChevronDown, Copy, LoaderCircle, Lock } from '@lucide/svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
@@ -23,7 +23,7 @@
 		areas: readonly string[];
 		holds: (_permission: string) => boolean;
 		onChanged: () => void | Promise<void>;
-		onDuplicate?: (_role: VehicleRole) => void;
+		onDuplicate?: (_role: VehicleRole) => Promise<void>;
 	}
 
 	let {
@@ -39,19 +39,25 @@
 
 	const wide = new MediaQuery('min-width: 40rem');
 	let saving = $state(false);
+	let pending = $state<'rename' | 'duplicate' | null>(null);
 	let name = $state('');
 	let granted = $state<string[]>([]);
 	let confirmDelete = $state(false);
+	let shownId = '';
 
 	$effect(() => {
-		if (open && role) {
+		if (!open) shownId = '';
+		if (!open || !role) return;
+		granted = [...role.permissions];
+		if (role.id !== shownId) {
+			shownId = role.id;
 			name = role.name;
-			granted = [...role.permissions];
 		}
 	});
 
 	const bringsIt = (id: string) =>
-		descriptors.find(d => granted.includes(d.id) && d.implies?.includes(id));
+		descriptors.find(d => d.id !== id && granted.includes(d.id) && d.implies?.includes(id));
+	const isOn = (id: string) => granted.includes(id) || !!bringsIt(id);
 
 	let groups = $derived(
 		areas
@@ -63,9 +69,7 @@
 		const via = bringsIt(d.id);
 		if (role?.builtIn) return { locked: true, detail: '' };
 		if (!d.grantable) return { locked: true, detail: 'No role can hold this' };
-		if (via && !granted.includes(d.id)) {
-			return { locked: true, detail: `Comes with "${via.label}"` };
-		}
+		if (via) return { locked: true, detail: `Comes with "${via.label}"` };
 		if (!holds(d.id) && !granted.includes(d.id)) {
 			return { locked: true, detail: "You can't grant what you don't hold" };
 		}
@@ -83,11 +87,13 @@
 			if (role) granted = [...role.permissions];
 		} finally {
 			saving = false;
+			pending = null;
 		}
 	}
 
-	function toggle(id: string, on: boolean) {
-		if (!role || saving || on === granted.includes(id)) return;
+	function toggle(row: PermissionDescriptor, on: boolean) {
+		const id = row.id;
+		if (!role || saving || rowState(row).locked || on === granted.includes(id)) return;
 		const next = on ? [...granted, id] : granted.filter(p => p !== id);
 		granted = next;
 		const roleId = role.id;
@@ -97,9 +103,22 @@
 	function rename(event: SubmitEvent) {
 		event.preventDefault();
 		const trimmed = name.trim();
-		if (!role || !trimmed || trimmed === role.name) return;
+		if (!role || saving || !trimmed || trimmed === role.name) return;
 		const roleId = role.id;
+		pending = 'rename';
 		void run(() => permissionApi.renameRole(roleId, trimmed), "Couldn't rename the role.");
+	}
+
+	async function duplicate() {
+		if (!role || !onDuplicate || saving) return;
+		saving = true;
+		pending = 'duplicate';
+		try {
+			await onDuplicate(role);
+		} finally {
+			saving = false;
+			pending = null;
+		}
 	}
 
 	async function remove() {
@@ -134,8 +153,18 @@
 
 			<div class="space-y-6 px-4 pb-6" aria-busy={saving}>
 				{#if role.builtIn && onDuplicate}
-					<Button variant="outline" class="h-10" onclick={() => role && onDuplicate(role)}>
-						<Copy class="h-4 w-4" />
+					<Button
+						variant="outline"
+						class="h-10"
+						aria-busy={pending === 'duplicate'}
+						aria-disabled={saving || undefined}
+						onclick={duplicate}
+					>
+						{#if pending === 'duplicate'}
+							<LoaderCircle class="h-4 w-4 animate-spin" />
+						{:else}
+							<Copy class="h-4 w-4" />
+						{/if}
 						Duplicate {role.name}
 					</Button>
 				{:else if role.builtIn}
@@ -152,8 +181,10 @@
 							type="submit"
 							variant="outline"
 							class="h-10"
+							aria-busy={pending === 'rename'}
 							aria-disabled={saving || undefined}
 						>
+							{#if pending === 'rename'}<LoaderCircle class="h-4 w-4 animate-spin" />{/if}
 							Rename
 						</Button>
 					</form>
@@ -163,7 +194,7 @@
 					<h3 id="role-permissions" class="mb-2 text-sm font-medium">Permissions</h3>
 					<div class="divide-y rounded-md border">
 						{#each groups as group, index (group.area)}
-							{@const on = group.rows.filter(r => granted.includes(r.id)).length}
+							{@const on = group.rows.filter(r => isOn(r.id)).length}
 							<details class="group" open={index === 0}>
 								<summary
 									class="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 text-sm font-medium"
@@ -177,22 +208,27 @@
 								<ul class="divide-y px-3">
 									{#each group.rows as row (row.id)}
 										{@const state = rowState(row)}
-										{@const checked = granted.includes(row.id) || !!bringsIt(row.id)}
 										<li class="flex min-h-12 items-center justify-between gap-3 py-2">
 											<div class="min-w-0 flex-1">
 												<p class="text-sm font-medium" id="perm-{row.id}">{row.label}</p>
 												{#if state.detail}
-													<p class="flex items-center gap-1 text-xs text-muted-foreground">
+													<p
+														class="flex items-center gap-1 text-xs text-muted-foreground"
+														id="perm-{row.id}-why"
+													>
 														<Lock class="h-3 w-3 shrink-0" aria-hidden="true" />{state.detail}
 													</p>
 												{/if}
 											</div>
 											<Switch
 												aria-labelledby="perm-{row.id}"
-												disabled={state.locked}
-												aria-disabled={saving || undefined}
-												class="aria-disabled:cursor-wait"
-												bind:checked={() => checked, v => toggle(row.id, v)}
+												aria-describedby={state.detail ? `perm-${row.id}-why` : undefined}
+												disabled={role.builtIn}
+												aria-disabled={state.locked || saving || undefined}
+												class={state.locked
+													? 'aria-disabled:cursor-not-allowed aria-disabled:opacity-50'
+													: 'aria-disabled:cursor-wait'}
+												bind:checked={() => isOn(row.id), v => toggle(row, v)}
 											/>
 										</li>
 									{/each}

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { ChevronRight, Plus } from '@lucide/svelte';
+	import { ChevronRight, LoaderCircle, Plus } from '@lucide/svelte';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
@@ -80,6 +80,7 @@
 		try {
 			const role = await permissionApi.createRole('server', name, copyFrom);
 			await reload();
+			if (!roles.some(r => r.id === role.id)) roles = [...roles, { ...role, holders: 0 }];
 			edit(role);
 		} catch (e) {
 			appStore.showError(`Couldn't create the role. ${userFacingErrorMessage(e)}`);
@@ -138,7 +139,11 @@
 				aria-disabled={creating || undefined}
 				onclick={() => create('New role')}
 			>
-				<Plus class="h-4 w-4" />
+				{#if creating}
+					<LoaderCircle class="h-4 w-4 animate-spin" />
+				{:else}
+					<Plus class="h-4 w-4" />
+				{/if}
 				New role
 			</Button>
 		{/if}
