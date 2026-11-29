@@ -29,7 +29,7 @@ async function statusesFor(
 
 async function anotherUser(): Promise<ReturnType<typeof requestAs>> {
   const id = `limits-other-${crypto.randomUUID()}`;
-  ctx.sqlite.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
+  await ctx.sql.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
     id,
     `${id}@example.com`,
     'Other',

@@ -27,7 +27,7 @@ beforeEach(async () => {
 }, SETUP_TIMEOUT_MS);
 
 async function seedVehicle(make = 'Toyota', model = 'Camry', year = 2020): Promise<void> {
-  const db = (await import('../../../../db/connection')).getDb();
+  const db = (await import('../../../../app-context')).appContext().asyncDb;
   const schema = await import('../../../../db/schema');
   await db.insert(schema.vehicles).values({ userId: ctx.user.id, make, model, year });
 }
@@ -106,7 +106,7 @@ describe('GoogleSheetsService.createOrUpdateVroomSpreadsheet', () => {
   });
 
   test('only the owner’s data is written (user-scoping)', async () => {
-    const db = (await import('../../../../db/connection')).getDb();
+    const db = (await import('../../../../app-context')).appContext().asyncDb;
     const schema = await import('../../../../db/schema');
     await db
       .insert(schema.users)
@@ -125,7 +125,7 @@ describe('GoogleSheetsService.createOrUpdateVroomSpreadsheet', () => {
   });
 
   test('a vehicle shared with the user stays out of their export', async () => {
-    const db = (await import('../../../../db/connection')).getDb();
+    const db = (await import('../../../../app-context')).appContext().asyncDb;
     const schema = await import('../../../../db/schema');
     await db
       .insert(schema.users)
@@ -176,7 +176,7 @@ describe('GoogleSheetsService.readSpreadsheetData', () => {
   });
 
   test('a vehicle kind survives the Sheets export→read round-trip', async () => {
-    const db = (await import('../../../../db/connection')).getDb();
+    const db = (await import('../../../../app-context')).appContext().asyncDb;
     const schema = await import('../../../../db/schema');
     await db.insert(schema.vehicles).values({
       userId: ctx.user.id,
@@ -200,7 +200,7 @@ describe('GoogleSheetsService.readSpreadsheetData', () => {
 
   test('a non-default themePreference survives the Sheets export→read round-trip', async () => {
     await seedVehicle('Honda', 'Civic', 2019);
-    const db = (await import('../../../../db/connection')).getDb();
+    const db = (await import('../../../../app-context')).appContext().asyncDb;
     const schema = await import('../../../../db/schema');
     await db.insert(schema.userPreferences).values({
       userId: ctx.user.id,
@@ -228,7 +228,7 @@ describe('GoogleSheetsService.readSpreadsheetData', () => {
   });
 
   test('a trip (with a non-midnight tripDate) survives the Sheets export→read round-trip', async () => {
-    const db = (await import('../../../../db/connection')).getDb();
+    const db = (await import('../../../../app-context')).appContext().asyncDb;
     const schema = await import('../../../../db/schema');
     const [veh] = await db
       .insert(schema.vehicles)
@@ -341,7 +341,7 @@ describe('GoogleSheetsService — atomic backup swap', () => {
     expect(before.vehicles).toHaveLength(1);
     expect(before.vehicles[0].make).toBe('Toyota');
 
-    const db = (await import('../../../../db/connection')).getDb();
+    const db = (await import('../../../../app-context')).appContext().asyncDb;
     const schema = await import('../../../../db/schema');
     await db.insert(schema.vehicles).values({
       userId: ctx.user.id,
@@ -373,7 +373,7 @@ describe('GoogleSheetsService — atomic backup swap', () => {
     );
     const firstTitles = (await svc.getSpreadsheetInfo(info.id)).sheets.map((s) => s.title);
 
-    const db = (await import('../../../../db/connection')).getDb();
+    const db = (await import('../../../../app-context')).appContext().asyncDb;
     const schema = await import('../../../../db/schema');
     await db.insert(schema.vehicles).values({
       userId: ctx.user.id,
@@ -395,7 +395,7 @@ describe('GoogleSheetsService — atomic backup swap', () => {
 
 describe('GoogleSheetsService.readSpreadsheetData — restore integrity', () => {
   async function seedPolicyWithText(values: Record<string, string>): Promise<void> {
-    const db = (await import('../../../../db/connection')).getDb();
+    const db = (await import('../../../../app-context')).appContext().asyncDb;
     const schema = await import('../../../../db/schema');
     const [vehicle] = await db
       .insert(schema.vehicles)
@@ -426,12 +426,12 @@ describe('GoogleSheetsService.readSpreadsheetData — restore integrity', () => 
     spreadsheetId: string,
     mode: 'replace' | 'preview'
   ): Promise<unknown> {
-    ctx.sqlite.run(
-      `INSERT OR IGNORE INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status)
-       VALUES ('prov-sheets', ?, 'storage', 'google-drive', 'Drive', 'x', 'active')`,
+    await ctx.sql.run(
+      `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status)
+       VALUES ('prov-sheets', ?, 'storage', 'google-drive', 'Drive', 'x', 'active') ON CONFLICT DO NOTHING`,
       [ctx.user.id]
     );
-    ctx.sqlite.run(
+    await ctx.sql.run(
       'INSERT INTO user_preferences (user_id, backup_config) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET backup_config = excluded.backup_config',
       [
         ctx.user.id,
@@ -452,7 +452,7 @@ describe('GoogleSheetsService.readSpreadsheetData — restore integrity', () => 
     await seedPolicyWithText({ policyNumber: 'P-1' });
     const svc = makeSvc();
     const info = await svc.createOrUpdateVroomSpreadsheet(ctx.user.id, 'VROOM', 'Demo User');
-    const tripsBefore = ctx.sqlite.query('SELECT COUNT(*) AS n FROM trips').get() as { n: number };
+    const tripsBefore = (await ctx.sql.get('SELECT COUNT(*) AS n FROM trips')) as { n: number };
     expect(tripsBefore.n).toBe(1);
 
     const realRead = svc.readSheetData.bind(svc);
@@ -465,7 +465,7 @@ describe('GoogleSheetsService.readSpreadsheetData — restore integrity', () => 
     await expect(svc.readSpreadsheetData(info.id)).rejects.toThrow('Rate limit');
     await expect(restoreFromSheetsWith(svc, info.id, 'replace')).rejects.toThrow('Rate limit');
 
-    const tripsAfter = ctx.sqlite.query('SELECT COUNT(*) AS n FROM trips').get() as { n: number };
+    const tripsAfter = (await ctx.sql.get('SELECT COUNT(*) AS n FROM trips')) as { n: number };
     expect(tripsAfter.n, 'trips survive a failed Sheets restore').toBe(1);
   });
 
@@ -500,11 +500,9 @@ describe('GoogleSheetsService.readSpreadsheetData — restore integrity', () => 
     const result = (await restoreFromSheetsWith(svc, info.id, 'replace')) as { success: boolean };
     expect(result.success, JSON.stringify(result)).toBe(true);
 
-    const row = ctx.sqlite
-      .query(
-        'SELECT policy_number, agent_phone, agent_name, coverage_description, agent_email FROM insurance_terms'
-      )
-      .get();
+    const row = await ctx.sql.get(
+      'SELECT policy_number, agent_phone, agent_name, coverage_description, agent_email FROM insurance_terms'
+    );
     expect(row).toEqual({
       policy_number: '000123',
       agent_phone: '0412345678',
@@ -512,9 +510,9 @@ describe('GoogleSheetsService.readSpreadsheetData — restore integrity', () => 
       coverage_description: '1e3',
       agent_email: '12345678901234567890',
     });
-    const trip = ctx.sqlite
-      .query('SELECT trip_date, start_odometer, end_odometer FROM trips')
-      .get() as { trip_date: number; start_odometer: number; end_odometer: number };
+    const trip = (await ctx.sql.get(
+      'SELECT trip_date, start_odometer, end_odometer FROM trips'
+    )) as { trip_date: number; start_odometer: number; end_odometer: number };
     expect(trip.start_odometer).toBe(100);
     expect(trip.end_odometer).toBe(150);
   });
@@ -578,8 +576,8 @@ describe('GoogleSheetsService — Sheets mirror version (Metadata tab)', () => {
     spreadsheetId: string;
   }> {
     await seedVehicle('Opel', 'Astra', 2011);
-    const vehicle = ctx.sqlite.query('SELECT id FROM vehicles').get() as { id: string };
-    ctx.sqlite.run(
+    const vehicle = (await ctx.sql.get('SELECT id FROM vehicles')) as { id: string };
+    await ctx.sql.run(
       `INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount)
        VALUES ('exp-sheet', ?, ?, 'fuel', 1700000000, 4550),
               ('exp-sheet-2', ?, ?, 'fuel', 1700000001, 9900)`,
@@ -621,12 +619,12 @@ describe('GoogleSheetsService — Sheets mirror version (Metadata tab)', () => {
     spreadsheetId: string,
     expenseId = 'exp-sheet'
   ): Promise<number> {
-    ctx.sqlite.run(
-      `INSERT OR IGNORE INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status)
-       VALUES ('prov-meta', ?, 'storage', 'google-drive', 'Drive', 'x', 'active')`,
+    await ctx.sql.run(
+      `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status)
+       VALUES ('prov-meta', ?, 'storage', 'google-drive', 'Drive', 'x', 'active') ON CONFLICT DO NOTHING`,
       [ctx.user.id]
     );
-    ctx.sqlite.run(
+    await ctx.sql.run(
       'INSERT INTO user_preferences (user_id, backup_config) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET backup_config = excluded.backup_config',
       [
         ctx.user.id,
@@ -643,7 +641,7 @@ describe('GoogleSheetsService — Sheets mirror version (Metadata tab)', () => {
       spy.mockRestore();
     }
     return (
-      ctx.sqlite.query('SELECT expense_amount FROM expenses WHERE id = ?').get(expenseId) as {
+      (await ctx.sql.get('SELECT expense_amount FROM expenses WHERE id = ?', [expenseId])) as {
         expense_amount: number;
       }
     ).expense_amount;

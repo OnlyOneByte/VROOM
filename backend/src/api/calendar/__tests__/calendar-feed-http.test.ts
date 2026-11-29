@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { appContext } from '../../../app-context';
 import { CONFIG } from '../../../config';
-import { getDb } from '../../../db/connection';
 import { calendarFeeds, reminders, reminderVehicles, users, vehicles } from '../../../db/schema';
 import { seedGarage } from '../../../db/seed';
 import { assignServerRole } from '../../../permissions/grants';
@@ -16,7 +15,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 
-const db = getDb();
+const db = () => appContext().asyncDb;
 
 let ctx: TestApp;
 let visitor = 0;
@@ -29,7 +28,7 @@ interface FeedResponse {
 async function seedReminder(userId: string, name: string, vehicleId: string): Promise<void> {
   const due = new Date();
   due.setUTCDate(due.getUTCDate() + 10);
-  const [row] = await db
+  const [row] = await db()
     .insert(reminders)
     .values({
       userId,
@@ -42,12 +41,12 @@ async function seedReminder(userId: string, name: string, vehicleId: string): Pr
       expenseCategory: 'maintenance',
     })
     .returning();
-  await db.insert(reminderVehicles).values({ reminderId: row.id, vehicleId });
+  await db().insert(reminderVehicles).values({ reminderId: row.id, vehicleId });
 }
 
 async function ownGarage(userId: string): Promise<void> {
   await seedGarage(userId);
-  const cars = await db.select().from(vehicles).where(eq(vehicles.userId, userId));
+  const cars = await db().select().from(vehicles).where(eq(vehicles.userId, userId));
   const car = cars.find((v) => v.nickname === 'Daily Driver') ?? cars[0];
   await seedReminder(userId, 'Oil change', car.id);
 }
@@ -86,7 +85,7 @@ describe('the calendar feed link', () => {
       amounts: false,
     });
     expect(JSON.stringify(status)).not.toContain(token);
-    const rows = ctx.sqlite.query('SELECT * FROM calendar_feeds').all();
+    const rows = await ctx.sql.all('SELECT * FROM calendar_feeds');
     expect(JSON.stringify(rows)).not.toContain(token);
   });
 
@@ -146,14 +145,17 @@ describe('the calendar feed link', () => {
 
   test('one user’s link never shows another user’s data, shared cars included', async () => {
     const otherId = 'calendar-other-user';
-    await db
+    await db()
       .insert(users)
       .values({ id: otherId, email: 'other@example.com', displayName: 'Other' });
     await assignServerRole(appContext().asyncDb, otherId, 'member');
     await ownGarage(otherId);
-    await db.update(reminders).set({ name: 'Secret service' }).where(eq(reminders.userId, otherId));
-    const [theirCar] = await db.select().from(vehicles).where(eq(vehicles.userId, otherId));
-    ctx.sqlite.run(
+    await db()
+      .update(reminders)
+      .set({ name: 'Secret service' })
+      .where(eq(reminders.userId, otherId));
+    const [theirCar] = await db().select().from(vehicles).where(eq(vehicles.userId, otherId));
+    await ctx.sql.run(
       `INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status)
        VALUES ('share-1', ?, ?, ?, 'viewer', 'accepted')`,
       [theirCar.id, otherId, ctx.user.id]
@@ -174,7 +176,7 @@ describe('the calendar feed link', () => {
     expect(theirFeed).toContain('Secret service');
     await theirs.request('DELETE', '/api/v1/calendar/feed');
     expect(
-      await db.select().from(calendarFeeds).where(eq(calendarFeeds.userId, ctx.user.id))
+      await db().select().from(calendarFeeds).where(eq(calendarFeeds.userId, ctx.user.id))
     ).toHaveLength(1);
   });
 
@@ -214,16 +216,16 @@ describe('the calendar feed link', () => {
       ctx.authed('POST', '/api/v1/calendar/feed', {}),
     ]);
     expect([a.status, b.status]).toEqual([201, 201]);
-    expect(ctx.sqlite.query('SELECT COUNT(*) AS n FROM calendar_feeds').get()).toEqual({ n: 1 });
+    expect(await ctx.sql.get('SELECT COUNT(*) AS n FROM calendar_feeds')).toEqual({ n: 1 });
   });
 
   test('events fall on the user’s own calendar day, given their time zone', async () => {
-    const [car] = await db
+    const [car] = await db()
       .insert(vehicles)
       .values({ userId: ctx.user.id, make: 'Kia', model: 'Niro', year: 2022 })
       .returning();
     const due = new Date('2027-01-10T12:00:00+13:00');
-    const [row] = await db
+    const [row] = await db()
       .insert(reminders)
       .values({
         userId: ctx.user.id,
@@ -234,7 +236,7 @@ describe('the calendar feed link', () => {
         nextDueDate: due,
       })
       .returning();
-    await db.insert(reminderVehicles).values({ reminderId: row.id, vehicleId: car.id });
+    await db().insert(reminderVehicles).values({ reminderId: row.id, vehicleId: car.id });
     const local = await (
       await fetchFeed(await createFeed({ timeZone: 'Pacific/Auckland' }))
     ).text();
@@ -248,7 +250,7 @@ describe('the calendar feed link', () => {
   test('an insurance term renewing today stays in the feed at UTC+14', async () => {
     await ownGarage(ctx.user.id);
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Pacific/Kiritimati' });
-    ctx.sqlite.run(
+    await ctx.sql.run(
       `UPDATE insurance_terms SET end_date = ? WHERE policy_id IN (SELECT id FROM insurance_policies WHERE user_id = ? AND company = 'State Farm')`,
       [Math.floor(new Date(`${today}T12:00:00+14:00`).getTime() / 1000), ctx.user.id]
     );

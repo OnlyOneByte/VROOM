@@ -38,11 +38,12 @@ let disabled: Invitee;
 const CO_OWNER = builtInRoleId('co_owner');
 const asOwner: RequestFn = (method, path, body) => ctx.authed(method, path, body);
 
-function count(table: string, userId: string): number {
+async function count(table: string, userId: string): Promise<number> {
   return (
-    ctx.sqlite
-      .query(`SELECT COUNT(*) AS n FROM ${table} WHERE user_id = ? AND scope_id = ?`)
-      .get(userId, vehicleId) as { n: number }
+    (await ctx.sql.get(`SELECT COUNT(*) AS n FROM ${table} WHERE user_id = ? AND scope_id = ?`, [
+      userId,
+      vehicleId,
+    ])) as { n: number }
   ).n;
 }
 
@@ -60,16 +61,16 @@ const override = (userId: string, permission: string, effect: 'allow' | 'deny') 
   effect,
 });
 
-function shareIdOf(userId: string): string {
+async function shareIdOf(userId: string): Promise<string> {
   return (
-    ctx.sqlite.query('SELECT id FROM vehicle_shares WHERE shared_with_id = ?').get(userId) as {
+    (await ctx.sql.get('SELECT id FROM vehicle_shares WHERE shared_with_id = ?', [userId])) as {
       id: string;
     }
   ).id;
 }
 
 async function seedMember(member: Invitee, level: 'viewer' | 'editor'): Promise<void> {
-  ctx.sqlite.run(
+  await ctx.sql.run(
     "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, invited_email) VALUES (?, ?, ?, ?, ?, 'accepted', ?)",
     [`share-${member.id}`, vehicleId, ctx.user.id, member.id, level, member.email]
   );
@@ -84,7 +85,7 @@ async function seedMember(member: Invitee, level: 'viewer' | 'editor'): Promise<
 beforeEach(async () => {
   ctx = await createTestApp();
   vehicleId = `roles-car-${crypto.randomUUID()}`;
-  ctx.sqlite.run(
+  await ctx.sql.run(
     "INSERT INTO vehicles (id, user_id, make, model, year) VALUES (?, ?, 'Toyota', 'Camry', 2022)",
     [vehicleId, ctx.user.id]
   );
@@ -97,8 +98,8 @@ beforeEach(async () => {
   await seedMember(editor, 'editor');
   await seedMember(viewer, 'viewer');
   await seedMember(disabled, 'editor');
-  ctx.sqlite.run('UPDATE users SET disabled_at = 1 WHERE id = ?', [disabled.id]);
-  ctx.sqlite.run(
+  await ctx.sql.run('UPDATE users SET disabled_at = 1 WHERE id = ?', [disabled.id]);
+  await ctx.sql.run(
     'INSERT INTO role_assignments (id, user_id, role_id, scope_id, granted_by) VALUES (?, ?, ?, ?, ?)',
     [`ra-${coOwner.id}`, coOwner.id, CO_OWNER, vehicleId, ctx.user.id]
   );
@@ -182,9 +183,9 @@ describe('role assignments', () => {
       email: viewer.email,
       level: 'viewer',
     });
-    const invite = ctx.sqlite
-      .query('SELECT id FROM vehicle_shares WHERE vehicle_id = ?')
-      .get(otherCar) as { id: string };
+    const invite = (await ctx.sql.get('SELECT id FROM vehicle_shares WHERE vehicle_id = ?', [
+      otherCar,
+    ])) as { id: string };
     await viewer.request('POST', `/api/v1/shares/${invite.id}/accept`);
     expect((await assign(stranger.request, viewer.id, roleId, otherCar)).status).toBe(404);
   });
@@ -241,7 +242,7 @@ describe('overrides', () => {
   test('a co-owner cannot remove a role the owner granted', async () => {
     const query = `userId=${editor.id}&roleId=${builtInRoleId('editor')}&scopeId=${vehicleId}`;
     expect((await coOwner.request('DELETE', `/api/v1/role-assignments?${query}`)).status).toBe(403);
-    expect(count('role_assignments', editor.id)).toBe(1);
+    expect(await count('role_assignments', editor.id)).toBe(1);
   });
 
   test('non-grantable permissions, other scopes and the owner are refused', async () => {
@@ -256,12 +257,14 @@ describe('overrides', () => {
     await asOwner('PUT', '/api/v1/overrides', override(editor.id, 'vehicle.trip.read', 'deny'));
     await asOwner('PUT', '/api/v1/overrides', override(viewer.id, 'vehicle.trip.read', 'deny'));
     expect(
-      (await editor.request('POST', `/api/v1/shares/${shareIdOf(editor.id)}/decline`)).status
+      (await editor.request('POST', `/api/v1/shares/${await shareIdOf(editor.id)}/decline`)).status
     ).toBe(200);
-    expect((await asOwner('DELETE', `/api/v1/shares/${shareIdOf(viewer.id)}`)).status).toBe(200);
+    expect((await asOwner('DELETE', `/api/v1/shares/${await shareIdOf(viewer.id)}`)).status).toBe(
+      200
+    );
     for (const member of [editor, viewer]) {
-      expect(count('role_assignments', member.id)).toBe(0);
-      expect(count('permission_overrides', member.id)).toBe(0);
+      expect(await count('role_assignments', member.id)).toBe(0);
+      expect(await count('permission_overrides', member.id)).toBe(0);
     }
   });
 
@@ -272,7 +275,7 @@ describe('overrides', () => {
     const zip = await backupService.exportAsZip(ctx.user.id);
     const result = await restoreService.restoreFromBackup(ctx.user.id, zip, 'replace');
     expect(result.grants?.dropped).toEqual([]);
-    expect(count('permission_overrides', editor.id)).toBe(1);
+    expect(await count('permission_overrides', editor.id)).toBe(1);
   });
 });
 
@@ -297,7 +300,7 @@ describe('vehicle roles: the owner’s own library', () => {
       404
     );
     expect((await asOwner('DELETE', `/api/v1/roles/${role.id}`)).status).toBe(200);
-    expect(count('role_assignments', viewer.id)).toBe(1);
+    expect(await count('role_assignments', viewer.id)).toBe(1);
   });
 
   test('built-in roles can be duplicated but not changed or deleted', async () => {
@@ -328,13 +331,13 @@ describe('vehicle roles: the owner’s own library', () => {
 
   test('the boot sync survives a custom role holding a built-in key', async () => {
     const role = (await json<DataEnvelope<{ id: string }>>(await create(asOwner, {}))).data;
-    ctx.sqlite.run('DELETE FROM roles WHERE id = ?', [CO_OWNER]);
-    ctx.sqlite.run("UPDATE roles SET key = 'co_owner' WHERE id = ?", [role.id]);
+    await ctx.sql.run('DELETE FROM roles WHERE id = ?', [CO_OWNER]);
+    await ctx.sql.run("UPDATE roles SET key = 'co_owner' WHERE id = ?", [role.id]);
     await syncBuiltInRoles(appContext().asyncDb);
-    expect(ctx.sqlite.query('SELECT key FROM roles WHERE id = ?').get(CO_OWNER)).toEqual({
+    expect(await ctx.sql.get('SELECT key FROM roles WHERE id = ?', [CO_OWNER])).toEqual({
       key: 'co_owner',
     });
-    expect(ctx.sqlite.query('SELECT key FROM roles WHERE id = ?').get(role.id)).toEqual({
+    expect(await ctx.sql.get('SELECT key FROM roles WHERE id = ?', [role.id])).toEqual({
       key: null,
     });
   });
@@ -377,7 +380,7 @@ describe('server roles', () => {
   });
 
   test('an account waiting for approval never counts as the last role manager', async () => {
-    ctx.sqlite.run(
+    await ctx.sql.run(
       "INSERT INTO users (id, email, display_name, pending_approval_at) VALUES ('waiting-1', 'w@x.test', 'W', 1)"
     );
     const grant = { userId: 'waiting-1', roleId: builtInRoleId('admin') };

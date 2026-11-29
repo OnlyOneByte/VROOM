@@ -31,7 +31,7 @@ function backup() {
 }
 
 async function seedVehicle(make: string): Promise<void> {
-  const db = (await import('../../../../db/connection')).getDb();
+  const db = (await import('../../../../app-context')).appContext().asyncDb;
   const schema = await import('../../../../db/schema');
   await db
     .insert(schema.vehicles)

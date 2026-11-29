@@ -158,13 +158,14 @@ describe('cross-tenant authorization: user A cannot touch user B resources', () 
       const aOwn = await idOf(
         await ctx.authed('POST', '/api/v1/vehicles', { make: 'A', model: 'Car', year: 2022 })
       );
-      const countExpenses = (): number =>
+      const countExpenses = async (): Promise<number> =>
         (
-          ctx.sqlite
-            .query('SELECT COUNT(*) AS n FROM expenses WHERE vehicle_id IN (?, ?)')
-            .get(aOwn, vid) as { n: number }
+          (await ctx.sql.get('SELECT COUNT(*) AS n FROM expenses WHERE vehicle_id IN (?, ?)', [
+            aOwn,
+            vid,
+          ])) as { n: number }
         ).n;
-      const before = countExpenses();
+      const before = await countExpenses();
       const crossRes = await ctx.authed('POST', '/api/v1/expenses/split', {
         splitConfig: { method: 'even', vehicleIds: [aOwn, vid] },
         category: 'misc',
@@ -172,7 +173,7 @@ describe('cross-tenant authorization: user A cannot touch user B resources', () 
         date: '2024-06-04T00:00:00.000Z',
       });
       expectDenied(crossRes, 'cross-owner / unauthorized split');
-      expect(countExpenses(), "no row from A's attempt lands on either vehicle").toBe(before);
+      expect(await countExpenses(), "no row from A's attempt lands on either vehicle").toBe(before);
     });
 
     test('expense write: a third party, a viewer, and an editor on another vehicle are all denied', async () => {
@@ -584,18 +585,19 @@ describe('cross-tenant authorization: user A cannot touch user B resources', () 
       );
       expectDenied(await ctx.authed('DELETE', `/api/v1/reminders/${rid}`), 'DELETE reminder');
 
-      ctx.sqlite.run(
+      await ctx.sql.run(
         `INSERT INTO reminder_notifications (id, reminder_id, user_id, due_date, due_odometer, is_read, created_at)
-         VALUES ('n-idor-b', ?, ?, 1700000000, NULL, 0, 1000)`,
+         VALUES ('n-idor-b', ?, ?, 1700000000, NULL, FALSE, 1000)`,
         [rid, bId]
       );
       expectDenied(
         await ctx.authed('PUT', '/api/v1/reminders/notifications/n-idor-b/read'),
         'PUT notification read'
       );
-      const stillUnread = ctx.sqlite
-        .query('SELECT is_read FROM reminder_notifications WHERE id = ?')
-        .get('n-idor-b') as { is_read: number };
+      const stillUnread = (await ctx.sql.get(
+        'SELECT is_read FROM reminder_notifications WHERE id = ?',
+        ['n-idor-b']
+      )) as { is_read: number };
       expect(stillUnread.is_read).toBe(0);
     });
 
@@ -687,9 +689,9 @@ describe('cross-tenant authorization: user A cannot touch user B resources', () 
       expect(editorCreate.status, 'editor create now allowed').toBe(201);
       const editorRid = (await json<DataEnvelope<{ reminder: { id: string } }>>(editorCreate)).data
         .reminder.id;
-      const stamped = ctx.sqlite
-        .query('SELECT user_id FROM reminders WHERE id = ?')
-        .get(editorRid) as { user_id: string };
+      const stamped = (await ctx.sql.get('SELECT user_id FROM reminders WHERE id = ?', [
+        editorRid,
+      ])) as { user_id: string };
       expect(
         stamped.user_id,
         'editor-created reminder is owner-stamped (B), not the actor (A)'
@@ -860,7 +862,7 @@ describe('cross-tenant authorization: user A cannot touch user B resources', () 
       const listed = await ctx.authed('GET', `/api/v1/trips?vehicleId=${vid}`);
       expect(listed.status, 'filtering the list by a foreign vehicle is 404').toBe(404);
 
-      expect(ctx.sqlite.query('SELECT purpose FROM trips WHERE id = ?').get(tid)).toEqual({
+      expect(await ctx.sql.get('SELECT purpose FROM trips WHERE id = ?', [tid])).toEqual({
         purpose: 'business',
       });
       expect((await asB('GET', `/api/v1/trips/summary?vehicleId=${vid}`)).status).toBe(200);
@@ -870,7 +872,7 @@ describe('cross-tenant authorization: user A cannot touch user B resources', () 
   describe('providers and sync', () => {
     test("providers: A cannot update/delete/test/backfill/inspect B's provider", async () => {
       const providerId = `idor-prov-${bId}`;
-      ctx.sqlite.run(
+      await ctx.sql.run(
         `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, config, status)
          VALUES (?, ?, 'storage', 's3', 'B Bucket', '', ?, 'active')`,
         [
@@ -920,8 +922,8 @@ describe('cross-tenant authorization: user A cannot touch user B resources', () 
     });
 
     test("sync: A cannot restore from B's storage provider", async () => {
-      const seedProvider = (id: string, userId: string): void => {
-        ctx.sqlite.run(
+      const seedProvider = async (id: string, userId: string): Promise<void> => {
+        await ctx.sql.run(
           `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, config, status)
            VALUES (?, ?, 'storage', 's3', 'Bucket', '', ?, 'active')`,
           [
@@ -949,8 +951,8 @@ describe('cross-tenant authorization: user A cannot touch user B resources', () 
 
       const bProvider = `idor-restore-b-${bId}`;
       const aProvider = `idor-restore-a-${bId}`;
-      seedProvider(bProvider, bId);
-      seedProvider(aProvider, ctx.user.id);
+      await seedProvider(bProvider, bId);
+      await seedProvider(aProvider, ctx.user.id);
 
       const denied = await restoreAsA(bProvider, `idor-restore-b-${bId}`);
       expectDenied(denied, "restore from B's provider");

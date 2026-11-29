@@ -37,10 +37,10 @@ interface Row {
   credentials: string;
 }
 
-function rows(): Row[] {
-  return ctx.sqlite
-    .query('SELECT id, user_id, domain, credentials FROM user_providers ORDER BY id')
-    .all() as Row[];
+async function rows(): Promise<Row[]> {
+  return (await ctx.sql.all(
+    'SELECT id, user_id, domain, credentials FROM user_providers ORDER BY id'
+  )) as Row[];
 }
 
 beforeEach(async () => {
@@ -54,14 +54,14 @@ afterEach(async () => {
   ctx.close();
 });
 
-function insert(
+async function insert(
   id: string,
   domain: string,
   providerType: string,
   credentials: string,
   config: object
 ) {
-  ctx.sqlite.run(
+  await ctx.sql.run(
     `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, config, status)
      VALUES (?, ?, ?, ?, ?, ?, ?, 'active')`,
     [id, ctx.user.id, domain, providerType, id, credentials, JSON.stringify(config)]
@@ -72,7 +72,7 @@ describe('bun run providers:rotate-key', () => {
   test('re-encrypts every provider under the new key, and each one still works with the old key gone', async () => {
     const { encrypt } = await import('../../utils/encryption');
     const context = (id: string, domain: string) => ({ rowId: id, userId: ctx.user.id, domain });
-    insert(
+    await insert(
       'a-s3',
       'storage',
       's3',
@@ -82,14 +82,14 @@ describe('bun run providers:rotate-key', () => {
       ),
       { endpoint: 'https://s3.example.com', bucket: 'b', region: 'us-east-1' }
     );
-    insert(
+    await insert(
       'b-drive',
       'storage',
       'google-drive',
       encryptV1(JSON.stringify({ refreshToken: 'rt' }), OLD_KEY),
       {}
     );
-    insert(
+    await insert(
       'c-llm',
       'llm',
       'openai-compatible',
@@ -99,11 +99,10 @@ describe('bun run providers:rotate-key', () => {
         baseUrl: 'https://api.openai.com/v1',
       }
     );
-    insert('d-login', 'auth', 'google', '', {});
+    await insert('d-login', 'auth', 'google', '', {});
 
     await useKeys(OLD_KEY, `next=${NEW_KEY}`);
     const { rotateProviderKeys } = await import('../rotate-provider-keys');
-    const { getDb } = await import('../../db/connection');
     const asyncDb = (await import('../../app-context')).appContext().asyncDb;
     expect(await rotateProviderKeys(asyncDb, 2)).toEqual({
       rotated: 3,
@@ -111,7 +110,7 @@ describe('bun run providers:rotate-key', () => {
       empty: 1,
       failed: [],
     });
-    for (const row of rows().filter((r) => r.credentials !== '')) {
+    for (const row of (await rows()).filter((r) => r.credentials !== '')) {
       expect(row.credentials.startsWith('v2:next:')).toBe(true);
     }
     expect((await rotateProviderKeys(asyncDb)).unchanged).toBe(3);
@@ -124,7 +123,7 @@ describe('bun run providers:rotate-key', () => {
       '../../api/providers/domains/model/model-registry'
     );
     const { userProviders } = await import('../../db/schema');
-    const all = await getDb().select().from(userProviders);
+    const all = await asyncDb.select().from(userProviders);
     const byId = new Map(all.map((row) => [row.id, row]));
 
     expect(
@@ -135,14 +134,14 @@ describe('bun run providers:rotate-key', () => {
   });
 
   test('a row no configured key can read is reported and left as it was', async () => {
-    insert('x-lost', 'llm', 'openai-compatible', encryptV1('{"apiKey":"k"}', NEW_KEY), {
+    await insert('x-lost', 'llm', 'openai-compatible', encryptV1('{"apiKey":"k"}', NEW_KEY), {
       model: 'm',
     });
-    const before = rows()[0]?.credentials;
+    const before = (await rows())[0]?.credentials;
     const { rotateProviderKeys } = await import('../rotate-provider-keys');
     const asyncDb = (await import('../../app-context')).appContext().asyncDb;
     expect((await rotateProviderKeys(asyncDb)).failed).toEqual(['x-lost']);
-    expect(rows()[0]?.credentials).toBe(before);
+    expect((await rows())[0]?.credentials).toBe(before);
   });
 
   test('the image bundles the command the docs tell Docker users to run', () => {
