@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { cn } from '#lib/utils.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
@@ -12,7 +13,7 @@
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
 	import { dateOnlyToISO, toDateInputValue } from '#lib/utils/formatters.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
-	import { ArrowLeft, LoaderCircle, FileText } from '@lucide/svelte';
+	import { ArrowLeft, LoaderCircle } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Input } from '#lib/components/ui/input/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
@@ -315,17 +316,17 @@
 			<form onsubmit={handleSubmit} class="space-y-8">
 				<Card variant="section">
 					<CardHeader>
-						<CardTitle>Coverage period</CardTitle>
+						<CardTitle level={2}>Coverage period</CardTitle>
 						<CardDescription>Start and end dates for this term</CardDescription>
 					</CardHeader>
-					<CardContent>
-						<div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+					<CardContent class="space-y-4">
+						<div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
 							<div class="space-y-2">
 								<Label for="start-date">Start date *</Label>
 								<DatePicker
 									id="start-date"
 									bind:value={startDate}
-									class={errors.startDate ? 'border-destructive' : ''}
+									class={cn('text-base md:text-sm', errors.startDate && 'border-destructive')}
 									aria-invalid={!!errors.startDate}
 									aria-describedby={errors.startDate ? 'start-date-error' : undefined}
 									placeholder="Pick start date"
@@ -339,7 +340,7 @@
 								<DatePicker
 									id="end-date"
 									bind:value={endDate}
-									class={errors.endDate ? 'border-destructive' : ''}
+									class={cn('text-base md:text-sm', errors.endDate && 'border-destructive')}
 									aria-invalid={!!errors.endDate}
 									aria-describedby={errors.endDate ? 'end-date-error' : undefined}
 									placeholder="Pick end date"
@@ -354,13 +355,13 @@
 
 				<Card variant="section">
 					<CardHeader>
-						<CardTitle>Finance details</CardTitle>
+						<CardTitle level={2}>Finance details</CardTitle>
 						<CardDescription>Cost and payment information for this term</CardDescription>
 					</CardHeader>
-					<CardContent>
-						<div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+					<CardContent class="space-y-4">
+						<div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
 							<div class="space-y-2">
-								<Label for="total-cost">Total cost ({currencySymbol})</Label>
+								<Label for="total-cost">Total cost ({currencySymbol}, optional)</Label>
 								<Input
 									id="total-cost"
 									type="number"
@@ -374,7 +375,7 @@
 								{/if}
 							</div>
 							<div class="space-y-2">
-								<Label for="monthly-cost">Monthly cost ({currencySymbol})</Label>
+								<Label for="monthly-cost">Monthly cost ({currencySymbol}, optional)</Label>
 								<Input
 									id="monthly-cost"
 									type="number"
@@ -389,9 +390,9 @@
 							</div>
 						</div>
 
-						<div class="grid grid-cols-1 md:grid-cols-2 gap-6 mt-4">
+						<div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
 							<div class="space-y-2">
-								<Label for="payment-amount">Payment amount ({currencySymbol})</Label>
+								<Label for="payment-amount">Payment amount ({currencySymbol}, optional)</Label>
 								<Input
 									id="payment-amount"
 									type="number"
@@ -405,7 +406,7 @@
 								{/if}
 							</div>
 							<div class="space-y-2">
-								<Label for="premium-frequency">Premium frequency</Label>
+								<Label for="premium-frequency">Premium frequency (optional)</Label>
 								<Select.Root
 									type="single"
 									value={premiumFrequency}
@@ -413,7 +414,7 @@
 										premiumFrequency = v ?? '';
 									}}
 								>
-									<Select.Trigger id="premium-frequency" class="w-full">
+									<Select.Trigger id="premium-frequency" class="w-full text-base md:text-sm">
 										{premiumFrequency || 'Not specified'}
 									</Select.Trigger>
 									<Select.Content>
@@ -432,12 +433,12 @@
 
 				<Card variant="section">
 					<CardHeader>
-						<CardTitle>Covered vehicles</CardTitle>
+						<CardTitle level={2}>Covered vehicles</CardTitle>
 						<CardDescription>Select which vehicles this term covers</CardDescription>
 					</CardHeader>
-					<CardContent>
+					<CardContent class="space-y-4">
 						{#if vehicles.length > 0}
-							<div class="rounded-md border border-input p-3 space-y-2">
+							<div class="rounded-md border border-border-strong p-3 space-y-2">
 								{#each vehicles as v (v.id)}
 									<label class="flex min-h-10 items-center gap-2 cursor-pointer">
 										<Checkbox
@@ -458,7 +459,7 @@
 						{/if}
 
 						{#if showSplitEditor}
-							<div class="mt-4 space-y-2">
+							<div class="space-y-2">
 								<p class="text-xs text-muted-foreground">
 									{premiumFromMonthlyCost
 										? 'The premium is the monthly cost for each billed month of the term, split evenly between the covered vehicles.'
@@ -477,20 +478,17 @@
 
 				<Card variant="section">
 					<CardHeader>
-						<div class="flex items-center gap-2">
-							<FileText class="h-5 w-5 text-primary" />
-							<CardTitle>Policy details</CardTitle>
-						</div>
+						<CardTitle level={2}>Policy details</CardTitle>
 						<CardDescription>Policy number, coverage, and agent information</CardDescription>
 					</CardHeader>
 					<CardContent class="space-y-4">
-						<div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+						<div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
 							<div class="space-y-2">
-								<Label for="policy-number">Policy number</Label>
+								<Label for="policy-number">Policy number (optional)</Label>
 								<Input id="policy-number" placeholder="e.g. SF-12345" bind:value={policyNumber} />
 							</div>
 							<div class="space-y-2">
-								<Label for="deductible">Deductible ({currencySymbol})</Label>
+								<Label for="deductible">Deductible ({currencySymbol}, optional)</Label>
 								<Input
 									id="deductible"
 									type="number"
@@ -506,7 +504,7 @@
 						</div>
 
 						<div class="space-y-2">
-							<Label for="coverage-desc">Coverage description</Label>
+							<Label for="coverage-desc">Coverage description (optional)</Label>
 							<Textarea
 								id="coverage-desc"
 								placeholder="Describe coverage details"
@@ -515,9 +513,9 @@
 							/>
 						</div>
 
-						<div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+						<div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
 							<div class="space-y-2">
-								<Label for="coverage-limit">Coverage limit ({currencySymbol})</Label>
+								<Label for="coverage-limit">Coverage limit ({currencySymbol}, optional)</Label>
 								<Input
 									id="coverage-limit"
 									type="number"
@@ -531,18 +529,18 @@
 								{/if}
 							</div>
 							<div class="space-y-2">
-								<Label for="agent-name">Agent name</Label>
+								<Label for="agent-name">Agent name (optional)</Label>
 								<Input id="agent-name" bind:value={agentName} />
 							</div>
 						</div>
 
-						<div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+						<div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
 							<div class="space-y-2">
-								<Label for="agent-phone">Agent phone</Label>
+								<Label for="agent-phone">Agent phone (optional)</Label>
 								<Input id="agent-phone" type="tel" bind:value={agentPhone} />
 							</div>
 							<div class="space-y-2">
-								<Label for="agent-email">Agent email</Label>
+								<Label for="agent-email">Agent email (optional)</Label>
 								<Input id="agent-email" type="email" bind:value={agentEmail} />
 							</div>
 						</div>

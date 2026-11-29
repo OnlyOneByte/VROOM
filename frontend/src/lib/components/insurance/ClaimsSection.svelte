@@ -270,7 +270,7 @@
 					<p class="text-xs text-muted-foreground">No claims filed.</p>
 				</div>
 			{:else if claims.length > 0}
-				<ul class="divide-y divide-border border-y border-border">
+				<ul class="divide-y divide-border border-t border-border">
 					{#each claims as claim (claim.id)}
 						<li class="py-3">
 							<div class="flex items-start justify-between gap-3">

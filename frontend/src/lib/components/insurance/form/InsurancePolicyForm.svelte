@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { cn } from '#lib/utils.js';
 	import { focusFirstProblem } from '#lib/utils/focus.ts';
 	import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import FormActionBar from '#lib/components/common/form-action-bar.svelte';
@@ -17,7 +18,6 @@
 	import { Input } from '#lib/components/ui/input/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { Textarea } from '#lib/components/ui/textarea/index.ts';
-	import { Switch } from '#lib/components/ui/switch/index.ts';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
 	import * as Select from '#lib/components/ui/select/index.ts';
 	import { FormFieldError } from '#lib/components/ui/form-field/index.ts';
@@ -243,6 +243,7 @@
 	}
 
 	function confirmDelete() {
+		if (demo) return;
 		showDeleteConfirm = true;
 	}
 
@@ -336,8 +337,8 @@
 						<CardTitle level={2}>Policy information</CardTitle>
 						<CardDescription>Basic details about the insurance policy</CardDescription>
 					</CardHeader>
-					<CardContent class="space-y-6">
-						<div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+					<CardContent class="space-y-4">
+						<div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
 							<div class="space-y-2">
 								<Label for="company">Insurance company *</Label>
 								<Input
@@ -353,18 +354,18 @@
 								{/if}
 							</div>
 
-							<div class="flex items-center justify-between md:justify-start md:gap-4 md:pt-6">
-								<Label for="policy-active">Active policy</Label>
-								<Switch
+							<div class="flex min-h-10 items-center gap-2 md:pt-6">
+								<Checkbox
 									id="policy-active"
 									checked={isActive}
-									onCheckedChange={v => (isActive = v)}
+									onCheckedChange={v => (isActive = v === true)}
 								/>
+								<Label for="policy-active">Active policy</Label>
 							</div>
 						</div>
 
 						<div class="space-y-2">
-							<Label for="notes">Notes</Label>
+							<Label for="notes">Notes (optional)</Label>
 							<Textarea
 								id="notes"
 								placeholder="Optional notes about this policy"
@@ -383,14 +384,14 @@
 								Coverage period, vehicles, policy details, and costs for the first term
 							</CardDescription>
 						</CardHeader>
-						<CardContent class="space-y-6">
-							<div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+						<CardContent class="space-y-4">
+							<div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
 								<div class="space-y-2">
 									<Label for="start-date">Start date *</Label>
 									<DatePicker
 										id="start-date"
 										bind:value={startDate}
-										class={errors.startDate ? 'border-destructive' : ''}
+										class={cn('text-base md:text-sm', errors.startDate && 'border-destructive')}
 										aria-invalid={!!errors.startDate}
 										aria-describedby={errors.startDate ? 'start-date-error' : undefined}
 										placeholder="Pick start date"
@@ -404,7 +405,7 @@
 									<DatePicker
 										id="end-date"
 										bind:value={endDate}
-										class={errors.endDate ? 'border-destructive' : ''}
+										class={cn('text-base md:text-sm', errors.endDate && 'border-destructive')}
 										aria-invalid={!!errors.endDate}
 										aria-describedby={errors.endDate ? 'end-date-error' : undefined}
 										placeholder="Pick end date"
@@ -417,7 +418,7 @@
 
 							<div class="space-y-2">
 								<Label>Covered vehicles *</Label>
-								<div class="rounded-md border border-input p-3 space-y-2">
+								<div class="rounded-md border border-border-strong p-3 space-y-2">
 									{#each vehicles as v (v.id)}
 										<label class="flex min-h-10 items-center gap-2 cursor-pointer">
 											<Checkbox
@@ -435,11 +436,11 @@
 								{/if}
 							</div>
 
-							<div class="border-t border-border pt-6">
-								<h3 class="text-sm font-medium text-foreground mb-4">Policy details</h3>
-								<div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+							<div class="space-y-4 border-t border-border pt-6">
+								<h3 class="text-base font-semibold">Policy details</h3>
+								<div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
 									<div class="space-y-2">
-										<Label for="policy-number">Policy number</Label>
+										<Label for="policy-number">Policy number (optional)</Label>
 										<Input
 											id="policy-number"
 											placeholder="e.g. SF-12345"
@@ -447,7 +448,7 @@
 										/>
 									</div>
 									<div class="space-y-2">
-										<Label for="deductible">Deductible ({currencySymbol})</Label>
+										<Label for="deductible">Deductible ({currencySymbol}, optional)</Label>
 										<Input
 											id="deductible"
 											type="number"
@@ -465,8 +466,8 @@
 									</div>
 								</div>
 
-								<div class="space-y-2 mt-4">
-									<Label for="coverage-desc">Coverage description</Label>
+								<div class="space-y-2">
+									<Label for="coverage-desc">Coverage description (optional)</Label>
 									<Textarea
 										id="coverage-desc"
 										placeholder="Describe coverage details"
@@ -475,9 +476,9 @@
 									/>
 								</div>
 
-								<div class="grid grid-cols-1 md:grid-cols-2 gap-6 mt-4">
+								<div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
 									<div class="space-y-2">
-										<Label for="coverage-limit">Coverage limit ({currencySymbol})</Label>
+										<Label for="coverage-limit">Coverage limit ({currencySymbol}, optional)</Label>
 										<Input
 											id="coverage-limit"
 											type="number"
@@ -494,28 +495,28 @@
 										{/if}
 									</div>
 									<div class="space-y-2">
-										<Label for="agent-name">Agent name</Label>
+										<Label for="agent-name">Agent name (optional)</Label>
 										<Input id="agent-name" bind:value={agentName} />
 									</div>
 								</div>
 
-								<div class="grid grid-cols-1 md:grid-cols-2 gap-6 mt-4">
+								<div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
 									<div class="space-y-2">
-										<Label for="agent-phone">Agent phone</Label>
+										<Label for="agent-phone">Agent phone (optional)</Label>
 										<Input id="agent-phone" type="tel" bind:value={agentPhone} />
 									</div>
 									<div class="space-y-2">
-										<Label for="agent-email">Agent email</Label>
+										<Label for="agent-email">Agent email (optional)</Label>
 										<Input id="agent-email" type="email" bind:value={agentEmail} />
 									</div>
 								</div>
 							</div>
 
-							<div class="border-t border-border pt-6">
-								<h3 class="text-sm font-medium text-foreground mb-4">Finance details</h3>
-								<div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+							<div class="space-y-4 border-t border-border pt-6">
+								<h3 class="text-base font-semibold">Finance details</h3>
+								<div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
 									<div class="space-y-2">
-										<Label for="total-cost">Total cost ({currencySymbol})</Label>
+										<Label for="total-cost">Total cost ({currencySymbol}, optional)</Label>
 										<Input
 											id="total-cost"
 											type="number"
@@ -530,7 +531,7 @@
 										{/if}
 									</div>
 									<div class="space-y-2">
-										<Label for="monthly-cost">Monthly cost ({currencySymbol})</Label>
+										<Label for="monthly-cost">Monthly cost ({currencySymbol}, optional)</Label>
 										<Input
 											id="monthly-cost"
 											type="number"
@@ -541,9 +542,9 @@
 									</div>
 								</div>
 
-								<div class="grid grid-cols-1 md:grid-cols-2 gap-6 mt-4">
+								<div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
 									<div class="space-y-2">
-										<Label for="payment-amount">Payment amount ({currencySymbol})</Label>
+										<Label for="payment-amount">Payment amount ({currencySymbol}, optional)</Label>
 										<Input
 											id="payment-amount"
 											type="number"
@@ -553,7 +554,7 @@
 										/>
 									</div>
 									<div class="space-y-2">
-										<Label for="premium-frequency">Premium frequency</Label>
+										<Label for="premium-frequency">Premium frequency (optional)</Label>
 										<Select.Root
 											type="single"
 											value={premiumFrequency}
@@ -561,7 +562,7 @@
 												premiumFrequency = v ?? '';
 											}}
 										>
-											<Select.Trigger id="premium-frequency" class="w-full">
+											<Select.Trigger id="premium-frequency" class="w-full text-base md:text-sm">
 												{premiumFrequency || 'Not specified'}
 											</Select.Trigger>
 											<Select.Content>
@@ -593,7 +594,9 @@
 						variant="outline"
 						size="lg"
 						onclick={confirmDelete}
-						disabled={demo || isDeleting || isSubmitting}
+						disabled={isDeleting || isSubmitting}
+						aria-disabled={demo || undefined}
+						aria-describedby={demo ? DEMO_SAVE_NOTE_ID : undefined}
 						class="rounded-full text-destructive"
 					>
 						<Trash2 class="size-4" aria-hidden="true" />

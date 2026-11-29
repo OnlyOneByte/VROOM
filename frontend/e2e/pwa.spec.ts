@@ -169,6 +169,7 @@ const A11Y_ROUTES: Record<string, A11yRoute> = {
 	},
 	'/analytics': { debt: [], ready: pageHeading('Explore') },
 	'/insurance': { debt: [], ready: expiredPolicy },
+	'/insurance/new': { debt: [], ready: page => page.getByLabel('Insurance company *') },
 	'/reminders': { debt: [], ready: pageHeading('Reminders') },
 	'/reminders/new': { debt: [], ready: pageHeading('New reminder') },
 	'/trips': { debt: [], ready: pageHeading('Trips') },
