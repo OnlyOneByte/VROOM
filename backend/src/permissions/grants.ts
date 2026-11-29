@@ -109,8 +109,10 @@ export async function assignServerRole(
     .onConflictDoNothing();
 }
 
+export const SHARE_LEVELS = ['viewer', 'editor', 'co_owner'] as const;
+
 export function shareRoleId(level: string): string {
-  return builtInRoleId(level === 'editor' ? 'editor' : 'viewer');
+  return builtInRoleId((SHARE_LEVELS as readonly string[]).includes(level) ? level : 'viewer');
 }
 
 interface ShareGrant {
@@ -133,7 +135,7 @@ function shareRolesWhere(share: ShareGrant): SQL | undefined {
   return and(
     eq(roleAssignments.userId, share.sharedWithId),
     eq(roleAssignments.scopeId, share.vehicleId),
-    inArray(roleAssignments.roleId, [shareRoleId('editor'), shareRoleId('viewer')])
+    inArray(roleAssignments.roleId, SHARE_LEVELS.map(shareRoleId))
   );
 }
 

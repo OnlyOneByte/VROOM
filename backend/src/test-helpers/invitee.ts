@@ -6,7 +6,7 @@ export interface Invitee {
   email: string;
   cookie: string;
   request: RequestFn;
-  acceptShare(vehicleId: string, level: 'viewer' | 'editor'): Promise<void>;
+  acceptShare(vehicleId: string, level: 'viewer' | 'editor' | 'co_owner'): Promise<void>;
 }
 
 let inviteeCounter = 0;
@@ -27,7 +27,10 @@ export async function createInvitee(
   await assignServerRole(db, id, 'member');
   const { cookie, request } = await requestAs(ctx, id);
 
-  const acceptShare = async (vehicleId: string, level: 'viewer' | 'editor'): Promise<void> => {
+  const acceptShare = async (
+    vehicleId: string,
+    level: 'viewer' | 'editor' | 'co_owner'
+  ): Promise<void> => {
     const invite = await ctx.authed('POST', '/api/v1/shares', { vehicleId, email, level });
     const inviteBody = await json<DataEnvelope<{ id: string }>>(invite);
     expect(invite.status, JSON.stringify(inviteBody)).toBe(201);

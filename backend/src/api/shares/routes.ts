@@ -33,6 +33,7 @@ import {
   loadResolver,
   refuseUnheld,
   requestResolver,
+  SHARE_LEVELS,
   shareRoleId,
 } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
@@ -55,7 +56,7 @@ const routes = new Hono();
 routes.use('*', requireAuth);
 routes.use('*', changeTracker);
 
-const LEVELS = ['viewer', 'editor'] as const;
+const LEVELS = SHARE_LEVELS;
 
 const inviteLimiter = rateLimiter({
   windowMs: 60 * 60 * 1000,
@@ -157,6 +158,16 @@ function holdsOn(c: Context, vehicleId: string): (permission: string) => boolean
   return (permission) => resolver.can(permission, vehicle).allow;
 }
 
+function refuseCoOwnerUnlessOwner(
+  c: Context,
+  ownerId: string | null,
+  levels: readonly string[]
+): void {
+  if (levels.includes('co_owner') && c.get('user').id !== ownerId) {
+    throw new ForbiddenError('Only the owner can add, change or remove a co-owner');
+  }
+}
+
 function refuseUnheldLevel(c: Context, vehicleId: string, level: string): void {
   const granted = ROLE_TEMPLATES.find((template) => template.key === level)?.permissions ?? [];
   refuseUnheld(granted, holdsOn(c, vehicleId));
@@ -240,6 +251,7 @@ routes.post(
       throw new ValidationError('The owner already has access to this vehicle');
     }
     refuseUnheldLevel(c, vehicleId, level);
+    refuseCoOwnerUnlessOwner(c, vehicle.userId, [level]);
 
     const inviteeId = await findInviteeId(appContext().asyncDb, email);
 
@@ -328,6 +340,7 @@ routes.put(
             throw new ForbiddenError("You can't change your own access");
           }
           ownerId = await vehicleOwnerId(tx, before.vehicleId);
+          refuseCoOwnerUnlessOwner(c, ownerId, [level, before.level]);
           await refuseOverSharee(c, tx, before, ownerId, false);
         },
         afterwards: async (tx, _, row) => {
@@ -365,7 +378,9 @@ routes.delete(
           if (before.sharedWithId === c.get('user').id) {
             throw new ForbiddenError('To leave this vehicle, decline the share');
           }
-          await refuseOverSharee(c, tx, before, await vehicleOwnerId(tx, before.vehicleId), true);
+          const ownerId = await vehicleOwnerId(tx, before.vehicleId);
+          refuseCoOwnerUnlessOwner(c, ownerId, [before.level]);
+          await refuseOverSharee(c, tx, before, ownerId, true);
         },
         afterwards: async (tx, before) => {
           if (before.status === 'accepted' && before.sharedWithId) {

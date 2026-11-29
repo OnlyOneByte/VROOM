@@ -2,13 +2,14 @@ import { and, eq, isNull, notInArray, or, type SQL, sql } from 'drizzle-orm';
 import { appContext } from '../app-context';
 import type { AsyncHandle } from '../db/async-sqlite';
 import { sqlFalse } from '../db/dialect';
+import { firstRow } from '../db/first-row';
 import { expenses, vehicleShares, vehicles } from '../db/schema';
 import { NotFoundError } from '../errors';
 import { resolverFor, vehicleResources } from '../permissions/grants';
 import type { Resource } from '../permissions/resolve';
 
-export type VehicleRole = 'owner' | 'editor' | 'viewer';
-export type VehicleAccessMode = 'read' | 'write' | 'owner';
+export type VehicleRole = 'owner' | 'member';
+export type VehicleAccessMode = 'read' | 'owner';
 
 export interface VehicleAccess {
   role: VehicleRole;
@@ -29,18 +30,8 @@ export function financialAccessOf(
   return { read: holdsAll(FINANCIAL_READS), write: holdsAll(FINANCIAL_WRITES) };
 }
 
-async function memberFinancials(
-  db: AsyncHandle,
-  vehicleId: string,
-  userId: string
-): Promise<VehicleAccess['financials']> {
-  const resolver = await resolverFor(userId, [{ kind: 'vehicle', vehicleId }], db);
-  return financialAccessOf(resolver, vehicleId);
-}
-
 const ROLES_FOR_MODE: Record<VehicleAccessMode, readonly VehicleRole[]> = {
-  read: ['owner', 'editor', 'viewer'],
-  write: ['owner', 'editor'],
+  read: ['owner', 'member'],
   owner: ['owner'],
 };
 
@@ -50,29 +41,22 @@ export async function resolveVehicleAccess(
   userId: string,
   db: AsyncHandle = appContext().asyncDb
 ): Promise<VehicleAccess | null> {
-  const rows = await db
-    .select({ ownerId: vehicles.userId, level: vehicleShares.level })
+  const row = await db
+    .select({ ownerId: vehicles.userId })
     .from(vehicles)
-    .leftJoin(
-      vehicleShares,
-      and(
-        eq(vehicleShares.vehicleId, vehicles.id),
-        eq(vehicleShares.sharedWithId, userId),
-        eq(vehicleShares.status, 'accepted')
-      )
-    )
     .where(eq(vehicles.id, vehicleId))
-    .limit(1);
-  const row = rows[0];
+    .then(firstRow);
   if (!row) return null;
+  const vehicle = { kind: 'vehicle' as const, vehicleId };
+  const resolver = await resolverFor(userId, [vehicle], db);
+  if (!resolver.can('vehicle.read', vehicle).allow) return null;
   if (row.ownerId === userId) {
     return { role: 'owner', ownerId: row.ownerId, financials: { read: true, write: true } };
   }
-  if (row.level === null) return null;
   return {
-    role: row.level === 'editor' ? 'editor' : 'viewer',
+    role: 'member',
     ownerId: row.ownerId,
-    financials: await memberFinancials(db, vehicleId, userId),
+    financials: financialAccessOf(resolver, vehicleId),
   };
 }
 

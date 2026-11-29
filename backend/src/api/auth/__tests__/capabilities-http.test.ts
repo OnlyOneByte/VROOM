@@ -46,7 +46,7 @@ describe('GET /api/v1/auth/capabilities', () => {
       label: 'See loan and lease details',
       scope: 'vehicle',
       grantable: true,
-      implies: [],
+      implies: ['vehicle.read'],
       sensitive: true,
     });
     expect(body.data.permissions.find((p) => p.id === 'vehicle.delete')?.grantable).toBe(false);

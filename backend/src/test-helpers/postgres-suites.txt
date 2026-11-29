@@ -262,6 +262,7 @@ src/api/shares/__tests__/shared-financials-privacy.test.ts
 src/api/shares/__tests__/shared-reminder-visibility.test.ts
 src/api/shares/__tests__/shares-active-status-pairing.test.ts
 src/api/shares/__tests__/shares-authorize.test.ts
+src/api/shares/__tests__/shares-co-owner.test.ts
 src/api/shares/__tests__/shares-granted-invitee.test.ts
 src/api/shares/__tests__/shares-invite-expiry.test.ts
 src/api/shares/__tests__/shares-invite-limits.test.ts

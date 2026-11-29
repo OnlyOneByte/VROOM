@@ -19,6 +19,7 @@ import { TRIP_PERMISSIONS } from '../api/trips/capabilities';
 import { VEHICLE_PERMISSIONS } from '../api/vehicles/capabilities';
 import { buildPermissionRegistry } from './build-registry';
 import { SERVER_PERMISSIONS } from './server-capabilities';
+import type { PermissionDescriptor } from './vocabulary';
 
 const DECLARED_PERMISSIONS = [
   ...VEHICLE_PERMISSIONS,
@@ -45,4 +46,14 @@ const DECLARED_PERMISSIONS = [
 
 export type PermissionId = (typeof DECLARED_PERMISSIONS)[number]['id'];
 
-export const PERMISSION_REGISTRY = buildPermissionRegistry(DECLARED_PERMISSIONS);
+const SEE_THE_VEHICLE = 'vehicle.read';
+
+function reachesTheVehicle<D extends PermissionDescriptor>(descriptor: D): D {
+  if (descriptor.scope !== 'vehicle' || descriptor.id === SEE_THE_VEHICLE) return descriptor;
+  if (descriptor.implies.length > 0) return descriptor;
+  return { ...descriptor, implies: [SEE_THE_VEHICLE] };
+}
+
+export const PERMISSION_REGISTRY = buildPermissionRegistry(
+  DECLARED_PERMISSIONS.map(reachesTheVehicle)
+);
