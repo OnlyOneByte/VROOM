@@ -90,11 +90,12 @@ first) or because their file could not be read. A backup without photos has neit
 `3.2.0` backup with no `photos/` entries needs no upgrade step, so `BACKUP_UPGRADE_STEPS` gains none.
 
 Automatic backups carry photos for a provider whose backup settings have `includePhotos: true`
-(off by default). The orchestrator reads the data once and builds at most two ZIPs, one with photos
-and one without, so each provider gets the one it asked for. Provider uploads still take a buffer,
-so the photos in them stop at `maxProviderPhotoBytes`: `BACKUP_MAX_PHOTO_MB` or 200 MB, whichever
-is smaller. A restore from a provider downloads up to the data limit plus that amount, with 16 MB more for
-the photo list and the ZIP entry headers.
+(off by default, and ignored when `BACKUP_MAX_PHOTO_MB` is 0). The orchestrator reads the data
+once: the data-only ZIP is built in memory as before, and the ZIP with photos is written to a temp
+folder with the full `BACKUP_MAX_PHOTO_MB` budget. The ZIP strategy sends it with the provider's
+`uploadFile` (8 MiB parts for S3 and Drive, one streamed `PUT` for WebDAV), and the folder is removed once every upload of the run
+has settled. A restore from a provider downloads up to the data limit plus the photo budget, with
+16 MB more for the photo list and the ZIP entry headers.
 
 On restore, once the data commits, `restore-photos.ts` stages the photo files of the user's
 restored photos that have no `photo_refs` row and uploads them in the background to the user's

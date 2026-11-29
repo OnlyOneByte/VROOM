@@ -90,7 +90,6 @@ const EDITOR_PERMISSIONS: readonly PermissionId[] = [
   'vehicle.community.read',
   'vehicle.driver.record',
   'vehicle.driver_stats.read_own',
-  'vehicle.assistant.use',
 ];
 
 const VIEWER_HIDDEN: readonly PermissionId[] = [
@@ -139,7 +138,6 @@ function buildRoleTemplates(
       permissions: [
         ...select((d) => d.scope === 'vehicle' && isRead(d) && !VIEWER_HIDDEN.includes(d.id)),
         'vehicle.driver_stats.read_own',
-        'vehicle.assistant.use',
       ],
     },
   ];

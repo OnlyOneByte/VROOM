@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { and, eq } from 'drizzle-orm';
 import { appContext } from '../../../app-context';
-import { sessions, userProviders } from '../../../db/schema';
+import { sessions, userProviders, users } from '../../../db/schema';
 import {
   createTestApp,
   ON_POSTGRES,
@@ -49,11 +49,15 @@ afterEach(() => {
   ctx.close();
 });
 
-async function link(providerType: string, accountId: string): Promise<string> {
+async function link(
+  providerType: string,
+  accountId: string,
+  userId = ctx.user.id
+): Promise<string> {
   const [row] = await appContext()
     .asyncDb.insert(userProviders)
     .values({
-      userId: ctx.user.id,
+      userId,
       domain: 'auth',
       providerType,
       providerAccountId: accountId,
@@ -136,6 +140,36 @@ describe('sign-in method changes', () => {
     expect(await githubSessions()).toBe(0);
   });
 
+  test.each([
+    [
+      'its identity now belongs to someone else',
+      async () => {
+        await appContext()
+          .asyncDb.insert(users)
+          .values({ id: 'someone-else', email: 'else@example.com', displayName: 'Else' });
+        await link('github', 'gh-1', 'someone-else');
+      },
+    ],
+    ['another account of the same method is still linked', () => link('github', 'gh-2')],
+    ['the same account id is linked under another method', () => link('google', 'gh-1')],
+  ])(
+    'a sign-in whose own link was removed gets no session, even when %s',
+    async (_label, replace) => {
+      const github = await link('github', 'gh-1');
+      await link('google', 'g-1');
+      whenSessionIsCreated('before', async () => {
+        expect((await unlink(github)).status).toBe(204);
+        await replace();
+      });
+
+      const res = await signIn();
+
+      expect(res.headers.get('location')).toContain('auth_error=invalid_state');
+      expect(sessionCookieOf(res)).toBe('');
+      expect(await githubSessions()).toBe(0);
+    }
+  );
+
   test('removing two methods at once always leaves one to sign in with', async () => {
     const github = await link('github', 'gh-1');
     const google = await link('google', 'g-1');
@@ -167,7 +201,7 @@ describe('sign-in method changes', () => {
         } as typeof original)
       );
       const hold = (from: number) =>
-        seen.slice(from).findIndex((q) => /FOR UPDATE/i.test(q) && /from users/i.test(q));
+        seen.slice(from).findIndex((q) => /FOR NO KEY UPDATE/i.test(q) && /from users/i.test(q));
       const firstMethodRead = (from: number) =>
         seen.slice(from).findIndex((q) => /from "user_providers"/i.test(q));
 

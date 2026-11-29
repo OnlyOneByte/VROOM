@@ -3,66 +3,90 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
   applyMigration,
   applyMigrationsUpTo,
-  getColumnNames,
   loadMigrations,
   seedCoreData,
 } from './migration-helpers';
 
-describe('Migration 0038: account events', () => {
+describe('Migration 0038: assistant questions wait for the owner', () => {
   let db: Database;
   const migrations = loadMigrations();
 
   beforeEach(() => {
     db = new Database(':memory:');
     db.run('PRAGMA foreign_keys = ON');
-    applyMigrationsUpTo(db, migrations, 37);
+    applyMigrationsUpTo(db, migrations, 36);
+    seedCoreData(db);
+    db.run(
+      `INSERT INTO users (id, email, display_name) VALUES
+         ('m1', 'm1@example.com', 'M1'),
+         ('m2', 'm2@example.com', 'M2'),
+         ('m3', 'm3@example.com', 'M3'),
+         ('m4', 'm4@example.com', 'M4')`
+    );
+    db.run(
+      `INSERT INTO roles (id, scope, name, built_in) VALUES
+         ('custom-reader', 'vehicle', 'Bookkeeper', 0),
+         ('builtin_like', 'vehicle', 'Template', 1)`
+    );
+    db.run(
+      `INSERT INTO role_permissions (role_id, permission) VALUES
+         ('custom-reader', 'vehicle.expense.read'),
+         ('builtin_like', 'vehicle.assistant.use')`
+    );
+    db.run(
+      `INSERT INTO permission_overrides (id, user_id, scope, scope_id, permission, effect) VALUES
+         ('po-allow', 'm1', 'vehicle', 'v1', 'vehicle.expense.read', 'allow')`
+    );
+    applyMigration(db, migrations[37]);
+    db.run(
+      `INSERT INTO permission_overrides (id, user_id, scope, scope_id, permission, effect) VALUES
+         ('po-m2-deny', 'm2', 'vehicle', 'v1', 'vehicle.assistant.use', 'deny'),
+         ('po-m3-allow', 'm3', 'vehicle', 'v1', 'vehicle.assistant.use', 'allow'),
+         ('assistx', 'm4', 'vehicle', 'v1', 'vehicle.assistant.use', 'allow')`
+    );
   });
 
   afterEach(() => {
     db.close();
   });
 
-  test('adds the events table and marks existing sessions as not from the installed app', () => {
-    seedCoreData(db);
-    const userId = (db.query('SELECT id FROM users LIMIT 1').get() as { id: string }).id;
-    db.run('INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)', [
-      'h1:existing',
-      userId,
-      4_102_444_800,
-    ]);
+  const assistantRoles = () =>
+    db
+      .query(
+        "SELECT role_id FROM role_permissions WHERE permission = 'vehicle.assistant.use' ORDER BY role_id"
+      )
+      .all();
+  const assistantOverrides = () =>
+    db
+      .query(
+        "SELECT id, user_id, effect FROM permission_overrides WHERE permission = 'vehicle.assistant.use' ORDER BY id"
+      )
+      .all();
 
-    applyMigration(db, migrations[38]);
-
-    expect(db.query('SELECT id, installed_app FROM sessions').all()).toEqual([
-      { id: 'h1:existing', installed_app: 0 },
-    ]);
-    expect(getColumnNames(db, 'account_events')).toEqual(
-      expect.arrayContaining([
-        'id',
-        'user_id',
-        'kind',
-        'occurred_at',
-        'device',
-        'network',
-        'sign_in_method',
-        'count',
-      ])
-    );
+  test('starts from what 0037 granted', () => {
+    expect(assistantRoles()).toEqual([{ role_id: 'builtin_like' }, { role_id: 'custom-reader' }]);
+    expect(assistantOverrides()).toContainEqual({
+      id: 'assist_po-allow',
+      user_id: 'm1',
+      effect: 'allow',
+    });
   });
 
-  test('an account’s events go when the account does', () => {
-    seedCoreData(db);
+  test("removes it from custom roles and 0037's allows, and keeps every owner-set row", () => {
     applyMigration(db, migrations[38]);
-    const userId = (db.query('SELECT id FROM users LIMIT 1').get() as { id: string }).id;
-    db.run('INSERT INTO account_events (id, user_id, kind, occurred_at) VALUES (?, ?, ?, ?)', [
-      'e1',
-      userId,
-      'method_linked',
-      1,
+    applyMigration(db, migrations[38]);
+
+    expect(assistantRoles()).toEqual([{ role_id: 'builtin_like' }]);
+    expect(assistantOverrides()).toEqual([
+      { id: 'assistx', user_id: 'm4', effect: 'allow' },
+      { id: 'po-m2-deny', user_id: 'm2', effect: 'deny' },
+      { id: 'po-m3-allow', user_id: 'm3', effect: 'allow' },
     ]);
-
-    db.run('DELETE FROM users WHERE id = ?', [userId]);
-
-    expect(db.query('SELECT count(*) AS n FROM account_events').get()).toEqual({ n: 0 });
+    expect(
+      db.query("SELECT permission FROM role_permissions WHERE role_id = 'custom-reader'").all()
+    ).toEqual([{ permission: 'vehicle.expense.read' }]);
+    expect(db.query("SELECT id FROM permission_overrides WHERE id = 'po-allow'").all()).toEqual([
+      { id: 'po-allow' },
+    ]);
   });
 });

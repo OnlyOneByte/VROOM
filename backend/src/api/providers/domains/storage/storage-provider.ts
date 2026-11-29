@@ -1,5 +1,7 @@
+import { open } from 'node:fs/promises';
 import { isSyncError, PayloadTooLargeError, SyncError, SyncErrorCode } from '../../../../errors';
 import { PHOTO_CATEGORIES, type PhotoCategory } from '../../../../types';
+import { OPERATION_TIMEOUTS } from '../../../../utils/timeout';
 
 export type { PhotoCategory };
 
@@ -17,6 +19,48 @@ export interface UploadParams {
   entityId: string;
   pathHint: string;
   rawPath?: string;
+}
+
+export interface FileUploadParams extends Omit<UploadParams, 'buffer'> {
+  filePath: string;
+  size: number;
+}
+
+export const UPLOAD_PART_BYTES = 8 * 1024 * 1024;
+
+const SLOWEST_UPLOAD_BYTES_PER_MS = 100;
+
+export function transferTimeoutMs(bodyBytes: number): number {
+  return Math.max(OPERATION_TIMEOUTS.DOWNLOAD, 60_000 + bodyBytes / SLOWEST_UPLOAD_BYTES_PER_MS);
+}
+
+export async function* fileParts(
+  filePath: string,
+  size: number,
+  partBytes = UPLOAD_PART_BYTES
+): AsyncGenerator<{ offset: number; data: Buffer }> {
+  const file = await open(filePath, 'r');
+  try {
+    for (let offset = 0; offset < size; offset += partBytes) {
+      const length = Math.min(partBytes, size - offset);
+      const data = Buffer.alloc(length);
+      const { bytesRead } = await file.read(data, 0, length, offset);
+      if (bytesRead !== length) throw new Error('The file changed while it was being uploaded');
+      yield { offset, data };
+    }
+  } finally {
+    await file.close();
+  }
+}
+
+export class UploadHttpError extends Error {
+  readonly response: { status: number; data?: unknown };
+
+  constructor(step: string, status: number, data?: unknown) {
+    super(`${step} failed with HTTP ${status}`);
+    this.name = 'UploadHttpError';
+    this.response = { status, data };
+  }
 }
 
 export interface StorageFileInfo {
@@ -75,6 +119,7 @@ export interface StorageProvider {
   readonly capabilities?: StorageCapabilities;
 
   upload(params: UploadParams): Promise<StorageRef>;
+  uploadFile?(params: FileUploadParams): Promise<StorageRef>;
   download(ref: StorageRef, options?: DownloadOptions): Promise<Buffer>;
   delete(ref: StorageRef): Promise<void>;
   getExternalUrl(ref: StorageRef): Promise<string | null>;

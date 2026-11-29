@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { VehiclePerson } from '#lib/services/permission-api.ts';
+import { appStore } from '#lib/stores/app.svelte.ts';
 
 const api = vi.hoisted(() => ({
 	people: vi.fn<(vehicleId: string) => Promise<VehiclePerson[]>>(),
@@ -62,6 +63,11 @@ function open() {
 	});
 }
 
+async function pickRole(name: string) {
+	await fireEvent.click(screen.getByRole('combobox', { name: 'Add a role for Sam' }));
+	await fireEvent.pointerUp(await screen.findByRole('option', { name }));
+}
+
 const rowFor = async (label: string) =>
 	(await screen.findByText(label)).closest('li') as HTMLElement;
 
@@ -69,6 +75,7 @@ beforeEach(() => {
 	api.people.mockReset().mockResolvedValue([sam()]);
 	api.setOverride.mockClear();
 	api.clearOverride.mockClear();
+	api.addRole.mockClear();
 });
 afterEach(cleanup);
 
@@ -170,5 +177,40 @@ describe('per-person permissions on a shared car', () => {
 
 		await screen.findByRole('button', { name: 'Remove the Weekend driver role' });
 		expect(screen.queryByRole('button', { name: 'Remove the Editor role' })).toBeNull();
+	});
+
+	test('a role picked while a change saves is refused out loud, then can be picked again', async () => {
+		const notify = vi.spyOn(appStore, 'addNotification');
+		let finish = () => {};
+		api.setOverride.mockImplementationOnce(() => new Promise<void>(resolve => (finish = resolve)));
+		open();
+
+		const group = await screen.findByRole('radiogroup', { name: 'Log trips for Sam' });
+		await fireEvent.click(within(group).getByRole('radio', { name: 'Deny' }));
+		await pickRole('Weekend driver');
+
+		expect(api.addRole).not.toHaveBeenCalled();
+		expect(notify).toHaveBeenCalledWith(
+			expect.objectContaining({ type: 'info', message: expect.stringContaining('Wait for') })
+		);
+		finish();
+		await vi.waitFor(() => expect(group).not.toHaveAttribute('aria-readonly'));
+		await pickRole('Weekend driver');
+		expect(api.addRole).toHaveBeenCalledWith('v1', 'u-sam', 'custom-weekend');
+	});
+
+	test('adding the last role left moves focus to the Roles heading, not the page', async () => {
+		open();
+		const weekend = { id: 'custom-weekend', key: null, name: 'Weekend driver', builtIn: false };
+		await screen.findByRole('radiogroup', { name: 'Log trips for Sam' });
+		api.people.mockResolvedValue([sam({ roles: [...sam().roles, weekend] })]);
+
+		await pickRole('Weekend driver');
+
+		await screen.findByRole('button', { name: 'Remove the Weekend driver role' });
+		expect(screen.queryByRole('combobox', { name: 'Add a role for Sam' })).toBeNull();
+		await vi.waitFor(() =>
+			expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Roles' }))
+		);
 	});
 });

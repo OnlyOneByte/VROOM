@@ -454,7 +454,7 @@ function isBackupFile(name: string): boolean {
 const PHOTO_ENTRY_ALLOWANCE = 16 * 1024 * 1024;
 
 export function providerBackupDownloadLimit(): number {
-  const photos = CONFIG.backup.maxProviderPhotoBytes;
+  const photos = CONFIG.backup.maxPhotoBytes;
   return CONFIG.backup.maxFileSize + (photos > 0 ? photos + PHOTO_ENTRY_ALLOWANCE : 0);
 }
 
@@ -782,16 +782,24 @@ class BackupService {
     return zipToBuffer(this.backupEntries(await this.createBackup(userId), false));
   }
 
-  async exportZipBuffers(
+  async exportForProviders(
     userId: string,
-    wanted: { data: boolean; photos: boolean }
-  ): Promise<{ data?: Buffer; withPhotos?: Buffer }> {
+    wanted: { data: boolean; photosPath?: string }
+  ): Promise<{ data?: Buffer; withPhotos?: { path: string; size: number } }> {
     const backup = await this.createBackup(userId);
     const data = wanted.data ? await zipToBuffer(this.backupEntries(backup, false)) : undefined;
-    const withPhotos = wanted.photos
-      ? await zipToBuffer(this.backupEntries(backup, CONFIG.backup.maxProviderPhotoBytes))
-      : undefined;
-    return { data, withPhotos };
+    if (!wanted.photosPath) return { data };
+    try {
+      const path = wanted.photosPath;
+      const size = await this.writeBackupFile(backup, path, CONFIG.backup.maxPhotoBytes);
+      return { data, withPhotos: { path, size } };
+    } catch (error) {
+      logger.warn('Backup with photos could not be built; data-only backups still go out', {
+        userId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return { data };
+    }
   }
 
   async exportZipToFile(
@@ -802,16 +810,27 @@ class BackupService {
     const { signal } = options;
     const backup = await this.createBackup(userId);
     signal?.throwIfAborted();
+    await this.writeBackupFile(backup, path, options.photos && CONFIG.backup.maxPhotoBytes, signal);
+  }
+
+  private async writeBackupFile(
+    backup: BackupData,
+    path: string,
+    photoBudget: number | false,
+    signal?: AbortSignal
+  ): Promise<number> {
     const file = await open(path, 'wx');
+    let size = 0;
     try {
-      const photos = options.photos && CONFIG.backup.maxPhotoBytes;
-      await writeZip(this.backupEntries(backup, photos, signal), async (chunk) => {
+      await writeZip(this.backupEntries(backup, photoBudget, signal), async (chunk) => {
         signal?.throwIfAborted();
         await file.write(chunk);
+        size += chunk.length;
       });
     } finally {
       await file.close();
     }
+    return size;
   }
 
   private async *backupEntries(

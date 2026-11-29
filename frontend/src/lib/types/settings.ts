@@ -140,6 +140,7 @@ export interface UserSettings {
 	communityRegion?: string | null;
 	communityStatsMode?: CommunityStatsMode;
 	communityStatsMinGroup?: number;
+	backupPhotosAvailable?: boolean;
 	createdAt: string;
 	updatedAt: string;
 }

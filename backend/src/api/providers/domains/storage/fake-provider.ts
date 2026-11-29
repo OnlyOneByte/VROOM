@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { assertSafeStoragePath } from '../../../../utils/paths';
 import {
   assertWithinSize,
   type DownloadOptions,
+  type FileUploadParams,
   type StorageFileInfo,
   type StorageProvider,
   type StorageRef,
@@ -60,6 +62,10 @@ export class FakeStorageProvider implements StorageProvider {
       externalId: key,
       externalUrl: `fake://${key}`,
     });
+  }
+
+  async uploadFile(params: FileUploadParams): Promise<StorageRef> {
+    return this.upload({ ...params, buffer: await readFile(params.filePath) });
   }
 
   async download(ref: StorageRef, options?: DownloadOptions): Promise<Buffer> {

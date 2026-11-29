@@ -80,6 +80,8 @@ describe('the assistant resolves through can()', () => {
     const summary = ASSISTANT_TOOLS.getExpenseSummary;
     if (!fuelStats || !summary) throw new Error('assistant tools missing');
     const args = { range: 'all', vehicleId: CAR };
+    await overrideOn(ctx, CAR, m.editor, 'vehicle.assistant.use', 'allow');
+    await overrideOn(ctx, CAR, m.viewer, 'vehicle.assistant.use', 'allow');
     for (const member of [m.coOwner, m.editor]) {
       expect(await fuelStats.run(args, member.id, Date.now())).toBeTruthy();
       expect(await summary.run(args, member.id, Date.now())).toBeTruthy();

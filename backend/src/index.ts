@@ -7,7 +7,7 @@ import { app } from './app';
 import './api/sync/init';
 import { prepareDemoGarage } from './api/auth/demo';
 import { discoverSignInProviders, requireSignInProvider } from './api/auth/providers/registry';
-import { removeStalePhotoStaging } from './api/sync/restore-photos';
+import { removeStaleBackupTemp } from './api/sync/temp-folders';
 import { CONFIG } from './config';
 import { runMigrations, startWalCheckpoints } from './db/connection';
 import { validateTrustedProxies } from './utils/client-ip';
@@ -79,9 +79,9 @@ try {
 }
 
 try {
-  await removeStalePhotoStaging();
+  await removeStaleBackupTemp();
 } catch (error) {
-  logger.error('Failed to remove leftover photo restore files', {
+  logger.error('Failed to remove leftover backup and restore temp folders', {
     message: extractErrorMessage(error),
   });
 }

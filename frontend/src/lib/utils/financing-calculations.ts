@@ -1,4 +1,9 @@
-import type { DerivedPaymentEntry, Expense, VehicleFinancing } from '#lib/types/index.ts';
+import type {
+	DerivedPaymentEntry,
+	Expense,
+	PaymentScheduleEntry,
+	VehicleFinancing
+} from '#lib/types/index.ts';
 import { dateOnlyToISO, fromMinor, toMinor } from './formatters';
 import { memoizeMulti } from './memoize';
 
@@ -555,75 +560,25 @@ export function annuityPayment(principal: number, apr: number, termMonths: numbe
 
 const MS_PER_DAY = 86_400_000;
 
-function localCalendarDayStart(date: Date): number {
-	return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
-}
-
-function addUtcMonthsClamped(dayStart: number, months: number): number {
-	const start = new Date(dayStart);
-	const year = start.getUTCFullYear();
-	const month = start.getUTCMonth() + months;
-	const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-	return Date.UTC(year, month, Math.min(start.getUTCDate(), lastDay));
-}
-
-export function elapsedMonths(startDate: Date, date: Date): number {
-	const start = localCalendarDayStart(startDate);
-	const end = localCalendarDayStart(date);
-	if (!(end > start)) return 0;
-	const from = new Date(start);
-	const to = new Date(end);
-	let whole =
-		(to.getUTCFullYear() - from.getUTCFullYear()) * 12 + to.getUTCMonth() - from.getUTCMonth();
-	let anchor = addUtcMonthsClamped(start, whole);
-	if (anchor > end) {
-		whole--;
-		anchor = addUtcMonthsClamped(start, whole);
-	}
-	const next = addUtcMonthsClamped(start, whole + 1);
-	return whole + Math.round((end - anchor) / MS_PER_DAY) / Math.round((next - anchor) / MS_PER_DAY);
-}
-
-export function derivePaymentEntries(
+export function paymentEntriesFromSchedule(
+	schedule: PaymentScheduleEntry[],
 	expenses: Expense[],
 	financing: VehicleFinancing
 ): DerivedPaymentEntry[] {
-	const sorted = [...expenses].sort(
-		(a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
-	);
-
-	const startDate = new Date(financing.startDate);
-	const monthlyRate =
-		financing.financingType === 'loan' &&
-		financing.apr != null &&
-		financing.apr > 0 &&
-		!isNaN(startDate.getTime())
-			? financing.apr / 100 / 12
-			: 0;
-
-	let balanceMinor = toMinor(financing.originalAmount);
-	const first = sorted[0];
-	let accruedMonths = first ? Math.max(0, elapsedMonths(startDate, new Date(first.date)) - 1) : 0;
-
-	return sorted.map((expense, index) => {
-		const paymentMinor = toMinor(expense.amount);
-		const months = Math.max(accruedMonths, elapsedMonths(startDate, new Date(expense.date)));
-		const interestMinor = Math.round(balanceMinor * monthlyRate * (months - accruedMonths));
-		accruedMonths = months;
-		const interestPaidMinor = Math.min(paymentMinor, interestMinor);
-		balanceMinor = Math.max(0, balanceMinor + interestMinor - paymentMinor);
-
-		const paymentType: 'extra' | 'standard' =
-			expense.amount > financing.paymentAmount ? 'extra' : 'standard';
-
-		return {
-			expense,
-			paymentNumber: index + 1,
-			remainingBalance: fromMinor(balanceMinor),
-			principalAmount: fromMinor(paymentMinor - interestPaidMinor),
-			interestAmount: fromMinor(interestPaidMinor),
-			paymentType
-		};
+	const byId = new Map(expenses.map(expense => [expense.id, expense]));
+	return schedule.flatMap(entry => {
+		const expense = byId.get(entry.expenseId);
+		if (!expense) return [];
+		return [
+			{
+				expense,
+				paymentNumber: entry.paymentNumber,
+				remainingBalance: entry.remainingBalance,
+				principalAmount: entry.principalAmount,
+				interestAmount: entry.interestAmount,
+				paymentType: expense.amount > financing.paymentAmount ? 'extra' : 'standard'
+			}
+		];
 	});
 }
 

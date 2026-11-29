@@ -4,9 +4,10 @@ import { z } from 'zod';
 import { type AppContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import { vehicleFinancing } from '../../db/schema';
-import { NotFoundError } from '../../errors';
+import { ForbiddenError, NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, type ResourceOf, vehicleParam } from '../../permissions/authorize';
+import { requestResolver } from '../../permissions/grants';
 import {
   boundedDollarsToCents,
   financingFromApi,
@@ -240,6 +241,35 @@ routes.patch(
       success: true,
       data: await financingRowToApi(updated),
       message: 'Payment amount updated successfully',
+    });
+  }
+);
+
+routes.get(
+  '/:financingId/payments',
+  zValidator('param', financingParamsSchema),
+  zValidator('query', timeZoneQuerySchema),
+  authorize(fromFinancing),
+  async (c) => {
+    const { financingId } = c.req.valid('param');
+    const { timeZone } = c.req.valid('query');
+    const financing = await repos().financing.findById(financingId);
+    const vehicle = financing ? await repos().vehicles.findById(financing.vehicleId) : null;
+    if (!financing || !vehicle) throw new NotFoundError('Financing');
+    const car = { kind: 'vehicle' as const, vehicleId: vehicle.id };
+    if (!requestResolver(c).can('vehicle.expense.read', car).allow) throw new ForbiddenError();
+
+    const scale = await repos().preferences.moneyScale(vehicle.userId);
+    const schedule = await repos().financing.computeSchedule(financingId, timeZone);
+    return c.json({
+      success: true,
+      data: schedule.map((entry) => ({
+        expenseId: entry.payment.id,
+        paymentNumber: entry.paymentNumber,
+        principalAmount: entry.principalAmount / scale,
+        interestAmount: entry.interestAmount / scale,
+        remainingBalance: entry.remainingBalance / scale,
+      })),
     });
   }
 );

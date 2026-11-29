@@ -10,6 +10,7 @@ export interface BackupStrategyContext {
   decryptedCredentials: Record<string, unknown>;
   providerConfig: ProviderBackupSettings;
   zipBuffer: Buffer | null;
+  zipFile?: { path: string; size: number } | null;
 }
 
 export interface BackupCapabilityResult {
