@@ -149,7 +149,8 @@ async function clippedNicknames(page: Page) {
 				const box = el.getBoundingClientRect();
 				if (box.width <= 1) break;
 				const cut = rects.some(r => r.left < box.left - 1 || r.right > box.right + 1);
-				if (cut) clipped.push(`<${el.tagName.toLowerCase()} class="${el.getAttribute('class') ?? ''}">`);
+				if (cut)
+					clipped.push(`<${el.tagName.toLowerCase()} class="${el.getAttribute('class') ?? ''}">`);
 				break;
 			}
 		}

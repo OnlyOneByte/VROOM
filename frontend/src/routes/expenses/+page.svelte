@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
-	import { MediaQuery } from 'svelte/reactivity';
+	import { MediaQuery, SvelteMap } from 'svelte/reactivity';
 	import { resolve } from '$app/paths';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -53,7 +53,7 @@
 	} from '#lib/utils/sync/pending-rows.ts';
 	import { usePendingRows } from '#lib/utils/sync/pending-rows.svelte.ts';
 	import { forgetRecentlySynced, recentlySynced } from '#lib/utils/sync/recently-synced.svelte.ts';
-	import { isDeleteHidden } from '#lib/utils/pending-deletes.svelte.ts';
+	import { hiddenSplitGroups, isDeleteHidden } from '#lib/utils/pending-deletes.svelte.ts';
 	import { movedBackRows, stillInView, summaryEdits } from '#lib/utils/pending-edits.svelte.ts';
 	import FilterPills from '#lib/components/expenses/FilterPills.svelte';
 	import { appStore } from '#lib/stores/app.svelte.ts';
@@ -139,6 +139,25 @@
 		)
 	]);
 	let deletingRows = $derived(expenses.filter(isDeleteHidden));
+	const splitSiblings = new SvelteMap<string, Expense[]>();
+	$effect(() => {
+		for (const { groupId } of hiddenSplitGroups()) {
+			if (splitSiblings.has(groupId)) continue;
+			splitSiblings.set(groupId, []);
+			expenseApi.getSplitExpense(groupId).then(
+				group => splitSiblings.set(groupId, group.siblings),
+				() => undefined
+			);
+		}
+	});
+	const deletingElsewhere = (since: number | undefined) =>
+		hiddenSplitGroups().flatMap(({ groupId, deletedAt }) =>
+			deletedAt !== undefined && since !== undefined && since >= deletedAt
+				? []
+				: (splitSiblings.get(groupId) ?? []).filter(
+						row => !listedExpenseIds.has(row.id) && matchesFilters(row, pendingFilters)
+					)
+		);
 	let viewFilters = $derived({ ...pendingFilters, search: undefined });
 	const inView = (row: Expense) => matchesFilters(row, viewFilters);
 	const backInView = (row: Expense) => !isDeleteHidden(row) && inView(row);
@@ -198,7 +217,8 @@
 		const count =
 			totalCount +
 			pendingMatching.filter(row => pending.states.get(row.id)?.status === 'saving').length -
-			deletingRows.length;
+			deletingRows.length -
+			deletingElsewhere(listRequestedAt).length;
 		const expenses = `${formatNumber(count, 0)} ${count === 1 ? 'expense' : 'expenses'}`;
 		if (totalCountFiltered) {
 			return `${expenses} ${count === 1 ? 'matches' : 'match'} your filters`;
@@ -561,7 +581,11 @@
 			monthTotals,
 			pending.saving.filter(row => matchesFilters(row, pendingFilters))
 		);
-		const withoutRemoved = withPendingByMonth(withQueued, [...deletingRows, ...edited.before], -1);
+		const withoutRemoved = withPendingByMonth(
+			withQueued,
+			[...deletingRows, ...deletingElsewhere(monthTotalsRequestedAt), ...edited.before],
+			-1
+		);
 		return withPendingByMonth(withoutRemoved, edited.after);
 	});
 	let displayExpenses = $derived<ExpenseWithVehicle[]>(
