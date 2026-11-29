@@ -93,6 +93,7 @@ function readCentralEntries(archive: Uint8Array): CentralEntry[] {
   if (zip.length < 22) invalid('too short');
   const { offset, count } = centralDirectory(zip);
   const entries: CentralEntry[] = [];
+  const names = new Set<string>();
   let at = offset;
   for (let i = 0; i < count; i++) {
     if (at + 46 > zip.length || zip.readUInt32LE(at) !== CENTRAL_HEADER)
@@ -113,8 +114,11 @@ function readCentralEntries(archive: Uint8Array): CentralEntry[] {
     size = wide.size ?? size;
     compressedSize = wide.compressed ?? compressedSize;
     localOffset = wide.offset ?? localOffset;
+    const name = zip.toString('utf-8', at + 46, at + 46 + nameLength);
+    if (names.has(name)) invalid(`${name} appears more than once`);
+    names.add(name);
     entries.push({
-      name: zip.toString('utf-8', at + 46, at + 46 + nameLength),
+      name,
       method: zip.readUInt16LE(at + 10),
       crc: zip.readUInt32LE(at + 16),
       compressedSize,

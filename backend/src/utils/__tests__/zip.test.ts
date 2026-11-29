@@ -114,6 +114,18 @@ describe('zip', () => {
     expect(() => readZipEntries(archive)).toThrow(/checksum/);
   });
 
+  test('an archive that names one entry twice is refused, so a size check cannot read the wrong copy', async () => {
+    const archive = await zipToBuffer([
+      { name: 'photos/p1.jpg', data: new Uint8Array(5_000) },
+      { name: 'photos/p1.jpg', data: Buffer.from([1, 2, 3]), store: true },
+    ]);
+
+    expect(() => inspectZip(archive)).toThrow(/appears more than once/);
+    expect(() => readZipEntries(archive, new Set(['photos/p1.jpg']))).toThrow(
+      /appears more than once/
+    );
+  });
+
   test('bytes that are not a ZIP archive are refused', () => {
     expect(() => inspectZip(Buffer.from('not a zip at all'))).toThrow();
   });

@@ -63,6 +63,7 @@ import {
   upgradeBackupTables,
 } from './backup';
 import { type RegrantReport, reapplyVehicleGrants } from './restore-grants';
+import { type PhotoRestoreStatus, stagePhotoRestore } from './restore-photos';
 
 export interface ImportSummary {
   vehicles: number;
@@ -98,6 +99,7 @@ export interface RestoreResponse {
   kept?: ImportSummary;
   skipped?: { photos: number };
   grants?: RegrantReport;
+  photos?: PhotoRestoreStatus;
 }
 
 type SummaryKey = keyof ImportSummary;
@@ -230,7 +232,21 @@ class RestoreService {
       throw new ValidationError('Backup validation failed', validation.errors);
     }
 
-    return this.applyRestore(userId, parsedBackup, mode, skippedPhotos, currency, signal);
+    const result = await this.applyRestore(
+      userId,
+      parsedBackup,
+      mode,
+      skippedPhotos,
+      currency,
+      signal
+    );
+    const files = parsedBackup.metadata.photoFiles;
+    if (mode === 'preview' || !files?.length) return result;
+    const photos = await stagePhotoRestore(userId, file, files).catch((error: unknown) => {
+      logger.warn('The restored photos could not be staged for upload', { error });
+      return undefined;
+    });
+    return photos ? { ...result, photos } : result;
   }
 
   private withoutOrphanPhotos(data: ParsedBackupData): {
