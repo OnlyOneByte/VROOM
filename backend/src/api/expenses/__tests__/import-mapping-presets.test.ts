@@ -109,7 +109,7 @@ const SIMPLY_AUTO_HEADER =
 const SIMPLY_AUTO_ROWS = [
   '50088,Ford EcoSport,1000.0,50.0,0,1,4022.5,0.0,0.0,0.0,,MAULI PUMP,,20,1,2020,,0.0,0.0,0,Fuel Record',
   '50089,Ford EcoSport,1100.0,0.0,0,0,3000.0,0.0,0.0,0.0,null,TALERA FORD,,21,1,2020,,18.66294,73.774527,1,Oil change, Tyre Rotation',
-  '50090,Ford EcoSport,1501.0,0.0,0,0,11457.0,0.0,0.0,0.0,null,TATA AIG,Renewal,29,1,2020,,0.0,0.0,2,Insurance',
+  '50090,Ford EcoSport,1501.0,0.0,0,0,11457.0,0.0,0.0,0.0,null,TATA AIG,,29,1,2020,,0.0,0.0,2,Insurance',
 ];
 
 describe('the Simply Auto preset', () => {
@@ -140,17 +140,24 @@ describe('the Simply Auto preset', () => {
     expect(expenses.map((e) => e?.expenseAmount)).toEqual([402250, 300000, 1145700]);
     expect(expenses[0]?.volume).toBe(50);
     expect(expenses[0]?.missedFillup).toBe(true);
-    expect(expenses[2]?.description).toBe('Renewal');
+    expect(expenses.map((e) => e?.description)).toEqual([
+      null,
+      'Oil change, Tyre Rotation',
+      'Insurance',
+    ]);
   });
 
   test('a row with a missing date part has no date instead of a wrong one', () => {
     const preset = detectSource(SIMPLY_AUTO_HEADER.split(','));
     if (!preset) throw new Error('expected the Simply Auto preset');
-    const row = SIMPLY_AUTO_ROWS[0]?.replace(',20,1,2020,', ',,1,2020,') ?? '';
-    const native = applyMapping([SIMPLY_AUTO_HEADER, row].join('\n'), presetToMapping(preset));
-    const [header, cells] = native.csv.split('\n');
-    const date = cells?.split(',')[header?.split(',').indexOf('date') ?? -1];
-    expect(date).toBe('');
+    const complete = SIMPLY_AUTO_ROWS[0] ?? '';
+    const missing = complete.replace(',20,1,2020,', ',,1,2020,');
+    const csv = [SIMPLY_AUTO_HEADER, complete, missing].join('\n');
+    const [header, ...lines] = applyMapping(csv, presetToMapping(preset)).csv.split('\n');
+    const dateAt = header?.split(',').indexOf('date') ?? -1;
+    const dates = lines.map((line) => line.split(',')[dateAt] ?? '');
+    expect(dates[0]?.slice(0, 10)).toBe('2020-01-20');
+    expect(dates[1]).toBe('');
   });
 });
 

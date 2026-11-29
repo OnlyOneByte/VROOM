@@ -44,6 +44,8 @@ interface MappingPreset {
   columns: Partial<Record<NativeField, string>>;
   dateFormat: ImportDateFormat;
   dateParts?: DateParts;
+  joinTrailingCells?: boolean;
+  nonFuelDescription?: string;
   distanceUnit?: DistanceUnit;
   volumeUnit?: VolumeUnit;
   categoryMap?: Record<string, ExpenseCategory>;
@@ -111,6 +113,8 @@ export const MAPPING_PRESETS: MappingPreset[] = [
     },
     dateFormat: 'iso',
     dateParts: { day: 'Day', month: 'Month', year: 'Year' },
+    joinTrailingCells: true,
+    nonFuelDescription: 'Record Desc',
     categoryMap: { '0': 'fuel', '1': 'maintenance', '2': 'misc' },
     defaultCategory: 'fuel',
   },
@@ -132,6 +136,8 @@ export function presetToMapping(preset: MappingPreset, targetVehicle?: string): 
     targetVehicle,
     dateFormat: preset.dateFormat,
     ...(preset.dateParts && { dateParts: preset.dateParts }),
+    ...(preset.joinTrailingCells && { joinTrailingCells: true }),
+    ...(preset.nonFuelDescription && { nonFuelDescription: preset.nonFuelDescription }),
     distanceUnit: preset.distanceUnit,
     volumeUnit: preset.volumeUnit,
     categoryMap: preset.categoryMap,

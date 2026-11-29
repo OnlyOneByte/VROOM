@@ -28,6 +28,8 @@ export interface ColumnMapping {
   targetVehicle?: string;
   dateFormat: ImportDateFormat;
   dateParts?: DateParts;
+  joinTrailingCells?: boolean;
+  nonFuelDescription?: string;
   distanceUnit?: DistanceUnit;
   volumeUnit?: VolumeUnit;
   categoryMap?: Record<string, ExpenseCategory>;
@@ -320,13 +322,19 @@ export function applyMapping(
 ): ApplyMappingResult {
   let records: Record<string, string>[];
   try {
-    records = parse(foreignCsv, {
+    const [header = [], ...body] = parse(foreignCsv, {
       bom: true,
       delimiter: csvDelimiter(foreignCsv),
-      columns: true,
       skip_empty_lines: true,
       trim: true,
       relax_column_count: true,
+    }) as string[][];
+    records = body.map((row) => {
+      const cells =
+        mapping.joinTrailingCells && row.length > header.length
+          ? [...row.slice(0, header.length - 1), row.slice(header.length - 1).join(', ')]
+          : row;
+      return Object.fromEntries(header.map((name, i) => [name, cells[i] ?? '']));
     });
   } catch (err) {
     throw new CsvMappingError(
@@ -386,7 +394,11 @@ export function applyMapping(
         )
       ),
       fuelType: read(rec, 'fuelType'),
-      description: read(rec, 'description'),
+      description:
+        read(rec, 'description') ||
+        (category.value !== 'fuel' && mapping.nonFuelDescription
+          ? (rec[mapping.nonFuelDescription] ?? '')
+          : ''),
       tags: read(rec, 'tags'),
       missedFillup: read(rec, 'missedFillup'),
     } satisfies Record<NativeField, string>;
