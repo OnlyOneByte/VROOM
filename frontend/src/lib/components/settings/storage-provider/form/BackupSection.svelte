@@ -117,7 +117,7 @@
 						<div class="space-y-0.5">
 							<Label for="backup-photos" class="text-sm cursor-pointer">Include photos</Label>
 							<p id="backup-photos-help" class="text-xs text-muted-foreground">
-								Adds your photos to each backup, newest first, up to the server's photo limit.
+								Adds your photos to each backup, newest first, up to the server’s photo limit.
 								Backups get bigger and take longer.
 							</p>
 						</div>

@@ -93,7 +93,7 @@ Automatic backups carry photos for a provider whose backup settings have `includ
 (off by default, and ignored when `BACKUP_MAX_PHOTO_MB` is 0). The orchestrator reads the data
 once: the data-only ZIP is built in memory as before, and the ZIP with photos is written to a temp
 folder with the full `BACKUP_MAX_PHOTO_MB` budget. The ZIP strategy sends it with the provider's
-`uploadFile`, which reads it in 8 MiB parts, and the folder is removed once every upload of the run
+`uploadFile` (8 MiB parts for S3 and Drive, one streamed `PUT` for WebDAV), and the folder is removed once every upload of the run
 has settled. A restore from a provider downloads up to the data limit plus the photo budget, with
 16 MB more for the photo list and the ZIP entry headers.
 
