@@ -172,6 +172,32 @@ describe('ProviderFields', () => {
 		expect(screen.getAllByText('*')).toHaveLength(2);
 	});
 
+	test('a saved optional key that must be entered again loses "(optional)" and gets the asterisk', async () => {
+		const stored = { baseUrl: 'http://localhost:1234/v1' };
+		render(ProviderFields, {
+			props: {
+				idPrefix: 'local-llm',
+				spec: {
+					fields: [{ key: 'baseUrl', label: 'Base URL', kind: 'url', required: true }],
+					secrets: [
+						{ key: 'apiKey', label: 'API key', required: false, reenterWhenChanged: ['baseUrl'] }
+					]
+				},
+				stored,
+				savedSecrets: ['apiKey'],
+				values: { ...stored },
+				secretValues: {}
+			}
+		});
+		expect(screen.getByLabelText('API key (optional)')).not.toBeRequired();
+		await fireEvent.input(screen.getByLabelText('Base URL'), {
+			target: { value: 'http://localhost:8000/v1' }
+		});
+		expect(screen.queryByLabelText('API key (optional)')).toBeNull();
+		expect(screen.getByLabelText('API key')).toBeRequired();
+		expect(screen.getAllByText('*')).toHaveLength(2);
+	});
+
 	test('spaces around an address are not a change that asks for the secret again', () => {
 		const stored = { host: 'https://dav.local', mode: 'fast' };
 		const spaced = { host: ' https://dav.local  ', port: '', mode: 'fast' };
@@ -179,6 +205,9 @@ describe('ProviderFields', () => {
 		expect(
 			fieldsReady(DUMMY, { ...spaced, host: 'https://dav2.local' }, {}, stored, ['token'])
 		).toBe(false);
+		const storedWithSpaces = { host: '  https://dav.local ', mode: 'fast' };
+		const typed = { host: 'https://dav.local', port: '', mode: 'fast' };
+		expect(fieldsReady(DUMMY, typed, {}, storedWithSpaces, ['token'])).toBe(true);
 	});
 
 	test('only a secret the server says is stored offers to keep its saved value', () => {

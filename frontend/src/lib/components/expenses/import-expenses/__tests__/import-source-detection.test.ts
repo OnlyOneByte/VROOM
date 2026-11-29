@@ -43,6 +43,22 @@ function renderDetection(
 }
 
 describe('ImportSourceDetection', () => {
+	test("a format that names each row's car explains how rows find their car", () => {
+		renderDetection({
+			preset: { id: 'simply-auto', label: 'Simply Auto', vehicleColumn: 'Vehicle ID' }
+		});
+		expect(screen.getByTestId('per-car-import-note')).toHaveTextContent(
+			'each row goes to the car whose nickname matches its Vehicle ID'
+		);
+		expect(screen.queryByText(/This file has no vehicle column/)).toBeNull();
+	});
+
+	test('a format without a car column still asks for the one car', () => {
+		renderDetection({ preset: FUELIO });
+		expect(screen.getByText(/This file has no vehicle column/)).toBeInTheDocument();
+		expect(screen.queryByTestId('per-car-import-note')).toBeNull();
+	});
+
 	test('shows a detecting indicator while the source is being identified', () => {
 		renderDetection({ isDetecting: true, preset: FUELIO });
 

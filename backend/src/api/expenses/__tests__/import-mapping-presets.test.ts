@@ -147,6 +147,67 @@ describe('the Simply Auto preset', () => {
     ]);
   });
 
+  test('a file with several cars sends each row to the VROOM car named in its Vehicle ID', () => {
+    const preset = detectSource(SIMPLY_AUTO_HEADER.split(','));
+    if (!preset) throw new Error('expected the Simply Auto preset');
+    const second = (SIMPLY_AUTO_ROWS[0] ?? '').replace('Ford EcoSport', 'Honda City');
+    const unknown = (SIMPLY_AUTO_ROWS[0] ?? '').replace('Ford EcoSport', 'Old Van');
+    const csv = [SIMPLY_AUTO_HEADER, SIMPLY_AUTO_ROWS[0], second, unknown].join('\n');
+    const native = applyMapping(csv, presetToMapping(preset, 'Daily Driver'));
+    const plan = buildImportPlan(native.csv, [
+      { id: 'veh-1', make: 'Ford', model: 'EcoSport', year: 2016, nickname: 'Ford EcoSport' },
+      { id: 'veh-2', make: 'Honda', model: 'City', year: 2019, nickname: 'Honda City' },
+      { id: 'veh-3', make: 'Toyota', model: 'Camry', year: 2020, nickname: 'Daily Driver' },
+    ]);
+    expect(plan.rows.map((row) => row.expense?.vehicleId ?? row.message)).toEqual([
+      'veh-1',
+      'veh-2',
+      'No vehicle named "Old Van" in your garage',
+    ]);
+  });
+
+  test('a file with one car goes to the car picked in the dialog, whatever its Vehicle ID says', () => {
+    const preset = detectSource(SIMPLY_AUTO_HEADER.split(','));
+    if (!preset) throw new Error('expected the Simply Auto preset');
+    const csv = [SIMPLY_AUTO_HEADER, ...SIMPLY_AUTO_ROWS].join('\n');
+    const plan = buildImportPlan(applyMapping(csv, presetToMapping(preset, 'Daily Driver')).csv, [
+      { id: 'veh-3', make: 'Toyota', model: 'Camry', year: 2020, nickname: 'Daily Driver' },
+    ]);
+    expect(plan.rows.map((row) => row.expense?.vehicleId)).toEqual(['veh-3', 'veh-3', 'veh-3']);
+  });
+
+  test('a service row keeps both its task names and its notes', () => {
+    const preset = detectSource(SIMPLY_AUTO_HEADER.split(','));
+    if (!preset) throw new Error('expected the Simply Auto preset');
+    const service = (SIMPLY_AUTO_ROWS[1] ?? '').replace(
+      'TALERA FORD,,',
+      'TALERA FORD,Checked brakes,'
+    );
+    const fuel = (SIMPLY_AUTO_ROWS[0] ?? '').replace('MAULI PUMP,,', 'MAULI PUMP,Full tank,');
+    const csv = [SIMPLY_AUTO_HEADER, fuel, service].join('\n');
+    const plan = buildImportPlan(applyMapping(csv, presetToMapping(preset, 'Daily Driver')).csv, [
+      { id: 'veh-1', make: 'Ford', model: 'EcoSport', year: 2016, nickname: 'Daily Driver' },
+    ]);
+    expect(plan.rows.map((row) => row.expense?.description)).toEqual([
+      'Full tank',
+      'Oil change, Tyre Rotation: Checked brakes',
+    ]);
+  });
+
+  test('a row that ends before a repeated column keeps the first column of that name', () => {
+    const csv = ['Date,Price,Note,Note', '2026-03-01,12.50,first'].join('\n');
+    const native = applyMapping(csv, {
+      columns: { date: 'Date', amount: 'Price', description: 'Note' },
+      targetVehicle: 'Daily Driver',
+      dateFormat: 'iso',
+      defaultCategory: 'misc',
+    });
+    const plan = buildImportPlan(native.csv, [
+      { id: 'veh-1', make: 'Ford', model: 'EcoSport', year: 2016, nickname: 'Daily Driver' },
+    ]);
+    expect(plan.rows[0]?.expense?.description ?? plan.rows[0]?.message).toBe('first');
+  });
+
   test('a row with a missing date part has no date instead of a wrong one', () => {
     const preset = detectSource(SIMPLY_AUTO_HEADER.split(','));
     if (!preset) throw new Error('expected the Simply Auto preset');

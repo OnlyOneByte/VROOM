@@ -884,7 +884,16 @@ routes.post(
   (c) => {
     const { sample } = c.req.valid('json');
     const format = detectImportFormat(sample);
-    return c.json({ success: true, data: format ? { id: format.id, label: format.label } : null });
+    return c.json({
+      success: true,
+      data: format
+        ? {
+            id: format.id,
+            label: format.label,
+            ...(format.vehicleColumn && { vehicleColumn: format.vehicleColumn }),
+          }
+        : null,
+    });
   }
 );
 

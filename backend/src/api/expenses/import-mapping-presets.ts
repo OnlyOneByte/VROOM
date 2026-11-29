@@ -33,6 +33,7 @@ export interface ImportFormat {
   id: string;
   label: string;
   accept: string[];
+  vehicleColumn?: string;
   detect(sample: string): boolean;
   toNativeCsv(text: string, opts: ImportFormatOptions): NativeCsvResult;
 }
@@ -46,6 +47,7 @@ interface MappingPreset {
   dateParts?: DateParts;
   joinTrailingCells?: boolean;
   nonFuelDescription?: string;
+  sourceVehicleColumn?: string;
   distanceUnit?: DistanceUnit;
   volumeUnit?: VolumeUnit;
   categoryMap?: Record<string, ExpenseCategory>;
@@ -115,6 +117,7 @@ export const MAPPING_PRESETS: MappingPreset[] = [
     dateParts: { day: 'Day', month: 'Month', year: 'Year' },
     joinTrailingCells: true,
     nonFuelDescription: 'Record Desc',
+    sourceVehicleColumn: 'Vehicle ID',
     categoryMap: { '0': 'fuel', '1': 'maintenance', '2': 'misc' },
     defaultCategory: 'fuel',
   },
@@ -138,6 +141,7 @@ export function presetToMapping(preset: MappingPreset, targetVehicle?: string): 
     ...(preset.dateParts && { dateParts: preset.dateParts }),
     ...(preset.joinTrailingCells && { joinTrailingCells: true }),
     ...(preset.nonFuelDescription && { nonFuelDescription: preset.nonFuelDescription }),
+    ...(preset.sourceVehicleColumn && { sourceVehicleColumn: preset.sourceVehicleColumn }),
     distanceUnit: preset.distanceUnit,
     volumeUnit: preset.volumeUnit,
     categoryMap: preset.categoryMap,
@@ -166,6 +170,7 @@ function presetFormat(preset: MappingPreset): ImportFormat {
     id: preset.id,
     label: preset.label,
     accept: CSV_ACCEPT,
+    ...(preset.sourceVehicleColumn && { vehicleColumn: preset.sourceVehicleColumn }),
     detect: (sample) => detectSource(sampleHeaders(sample))?.id === preset.id,
     toNativeCsv: (text, { mapping, targetUnitsFor, timeZone }) =>
       applyMapping(
