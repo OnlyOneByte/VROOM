@@ -1,6 +1,7 @@
 <script lang="ts">
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
-	import { onMount, tick } from 'svelte';
+	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { Bell, BellRing, RefreshCw, Car, Plus, Check } from '@lucide/svelte';
 	import { reminderApi } from '#lib/services/reminder-api.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
@@ -8,7 +9,6 @@
 	import { formatDate, formatNumber } from '#lib/utils/formatters.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import { isReminderTimeDue } from '#lib/utils/reminder-helpers.ts';
-	import { focusLeftOn } from '#lib/utils/focus.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
@@ -24,9 +24,8 @@
 	} from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.ts';
 	import { resolve } from '$app/paths';
-	import { routes } from '#lib/routes.ts';
+	import { paramRoutes, routes } from '#lib/routes.ts';
 	import PageHeader from '#lib/components/common/page-header.svelte';
-	import ReminderForm from '#lib/components/reminders/ReminderForm.svelte';
 	import MaterializedExpensesDialog from '#lib/components/reminders/MaterializedExpensesDialog.svelte';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 
@@ -39,18 +38,10 @@
 
 	let reminderNames = $derived(new Map(reminders.map(r => [r.reminder.id, r.reminder.name])));
 	let unreadNotifications = $derived(notifications.filter(n => !n.isRead));
-
-	let formOpen = $state(false);
-	let editingReminder = $state<ReminderWithVehicles | null>(null);
-
-	function openCreate() {
-		editingReminder = null;
-		formOpen = true;
-	}
+	let notificationsFirst = $state(false);
 
 	function openEdit(item: ReminderWithVehicles) {
-		editingReminder = item;
-		formOpen = true;
+		void goto(resolve(paramRoutes.reminderEdit, { id: item.reminder.id }));
 	}
 
 	let materializedOpen = $state(false);
@@ -88,6 +79,7 @@
 		reminders = reminderList;
 		vehicles = vehicleList;
 		notifications = notificationList;
+		notificationsFirst = notificationList.some(n => !n.isRead);
 	}
 
 	async function load() {
@@ -101,21 +93,6 @@
 		} finally {
 			isLoading = false;
 		}
-	}
-
-	let newReminderButton = $state<HTMLElement | null>(null);
-
-	async function afterSave() {
-		const created = editingReminder === null;
-		try {
-			await fetchAll();
-		} catch {
-			await load();
-			return;
-		}
-		if (!created) return;
-		await tick();
-		if (focusLeftOn(newReminderButton)) newReminderButton?.focus();
 	}
 
 	async function runDueReminders() {
@@ -248,7 +225,7 @@
 				</Button>
 			{/if}
 			{#if !isLoading && !loadError && reminders.length > 0 && vehicles.length > 0}
-				<Button size="lg" bind:ref={newReminderButton} onclick={openCreate}>
+				<Button size="lg" href={resolve(routes.reminderNew)}>
 					<Plus class="mr-2 h-4 w-4" />
 					New reminder
 				</Button>
@@ -258,111 +235,7 @@
 		{/snippet}
 	</PageHeader>
 
-	{#if isLoading}
-		<div class="grid gap-6 lg:grid-cols-2" aria-hidden="true">
-			{#each Array(2) as _, i (i)}
-				<div class="space-y-3">
-					<Skeleton class="h-5 w-24" />
-					<Skeleton class="h-14 w-full" />
-					<Skeleton class="h-14 w-full" />
-				</div>
-			{/each}
-		</div>
-	{:else if loadError}
-		<LoadErrorCard title="Couldn't load reminders" message={loadError} onRetry={load} />
-	{:else if reminders.length === 0 && vehicles.length === 0}
-		<NoVehiclesEmptyState
-			description="Every reminder belongs to a vehicle. Add one, then set reminders for its recurring costs and maintenance."
-		/>
-	{:else if reminders.length === 0}
-		<EmptyState>
-			{#snippet icon()}
-				<Bell class="mb-4 h-12 w-12 text-muted-foreground" />
-			{/snippet}
-			{#snippet title()}
-				No reminders yet
-			{/snippet}
-			{#snippet description()}
-				Create reminders for recurring expenses (insurance premiums, loan payments) or maintenance
-				schedules, and VROOM will track when they're due.
-			{/snippet}
-			{#snippet action()}
-				<Button size="lg" onclick={openCreate}>
-					<Plus class="mr-2 h-4 w-4" />
-					New reminder
-				</Button>
-			{/snippet}
-		</EmptyState>
-	{:else}
-		{#snippet reminderSection(
-			title: string,
-			items: ReminderWithVehicles[],
-			group: ReminderRowGroup
-		)}
-			<Card.Root variant="section" data-testid="reminders-{group}">
-				<Card.Header>
-					<Card.Title level={2} class="text-base">{title}</Card.Title>
-				</Card.Header>
-				<Card.Content>
-					<ul class="divide-y divide-border" role="list">
-						{#each items as item (item.reminder.id)}
-							<ReminderRow
-								{item}
-								{group}
-								{vehicleNames}
-								servicing={servicingId === item.reminder.id}
-								distanceLabel={distanceLabel(item)}
-								onEdit={openEdit}
-								onDelete={requestDeleteReminder}
-								onToggleActive={toggleActive}
-								onMarkServiced={markServiced}
-								onViewExpenses={openMaterialized}
-							/>
-						{/each}
-					</ul>
-				</Card.Content>
-			</Card.Root>
-		{/snippet}
-
-		{#if vehicles.length === 0}
-			<Alert role="status" data-testid="reminders-no-vehicles">
-				<Car class="h-4 w-4" />
-				<AlertTitle>{NO_VEHICLES_TITLE}</AlertTitle>
-				<AlertDescription>
-					<p>
-						{reminders.length === 1
-							? 'This reminder lost its vehicle and is paused. Add a vehicle, then edit the reminder to choose it.'
-							: 'These reminders lost their vehicle and are paused. Add a vehicle, then edit each reminder to choose it.'}
-					</p>
-					<Button size="lg" class="mt-2" href={resolve(routes.vehicleNew)}>
-						<Plus class="mr-2 h-4 w-4" />
-						Add vehicle
-					</Button>
-				</AlertDescription>
-			</Alert>
-		{/if}
-
-		<div class="grid grid-cols-1 gap-x-10 gap-y-6 lg:grid-cols-2">
-			{#if dueReminders.length > 0}
-				{@render reminderSection('Due now', dueReminders, 'due')}
-			{/if}
-			{#if upcomingReminders.length > 0}
-				{@render reminderSection('Coming up', upcomingReminders, 'upcoming')}
-			{/if}
-			{#if inactiveReminders.length > 0}
-				{@render reminderSection('Paused', inactiveReminders, 'paused')}
-			{/if}
-			<section class="border-t border-border pt-4" aria-labelledby="reminders-how">
-				<h2 id="reminders-how" class="text-base font-semibold">How reminders work</h2>
-				<p class="mt-2 text-sm text-muted-foreground">
-					A reminder can fire on a date, on distance driven, or both. An expense reminder adds the
-					expense for you, like a monthly loan payment; a notification only tells you.
-				</p>
-			</section>
-		</div>
-	{/if}
-
-	{#if !isLoading && !loadError && notifications.length > 0}
+	{#snippet notificationsCard()}
 		<Card.Root variant="section">
 			<Card.Header class="flex flex-row flex-wrap items-center justify-between gap-2">
 				<Card.Title level={2} class="flex items-center gap-2 text-base">
@@ -427,8 +300,122 @@
 				</ul>
 			</Card.Content>
 		</Card.Root>
+	{/snippet}
+
+	{#if !isLoading && !loadError && notifications.length > 0 && notificationsFirst}
+		{@render notificationsCard()}
 	{/if}
-	<ReminderForm bind:open={formOpen} reminder={editingReminder} {vehicles} onSaved={afterSave} />
+
+	{#if isLoading}
+		<div class="grid gap-6 lg:grid-cols-2" aria-hidden="true">
+			{#each Array(2) as _, i (i)}
+				<div class="space-y-3">
+					<Skeleton class="h-5 w-24" />
+					<Skeleton class="h-14 w-full" />
+					<Skeleton class="h-14 w-full" />
+				</div>
+			{/each}
+		</div>
+	{:else if loadError}
+		<LoadErrorCard title="Couldn't load reminders" message={loadError} onRetry={load} />
+	{:else if reminders.length === 0 && vehicles.length === 0}
+		<NoVehiclesEmptyState
+			description="Every reminder belongs to a vehicle. Add one, then set reminders for its recurring costs and maintenance."
+		/>
+	{:else if reminders.length === 0}
+		<EmptyState>
+			{#snippet icon()}
+				<Bell class="mb-4 h-12 w-12 text-muted-foreground" />
+			{/snippet}
+			{#snippet title()}
+				No reminders yet
+			{/snippet}
+			{#snippet description()}
+				Create reminders for recurring expenses (insurance premiums, loan payments) or maintenance
+				schedules, and VROOM will track when they're due.
+			{/snippet}
+			{#snippet action()}
+				<Button size="lg" href={resolve(routes.reminderNew)}>
+					<Plus class="mr-2 h-4 w-4" />
+					New reminder
+				</Button>
+			{/snippet}
+		</EmptyState>
+	{:else}
+		{#snippet reminderSection(
+			title: string,
+			items: ReminderWithVehicles[],
+			group: ReminderRowGroup
+		)}
+			<Card.Root variant="section" data-testid="reminders-{group}">
+				<Card.Header>
+					<Card.Title level={2} class="text-base">{title}</Card.Title>
+				</Card.Header>
+				<Card.Content>
+					<ul class="divide-y divide-border" role="list">
+						{#each items as item (item.reminder.id)}
+							<ReminderRow
+								{item}
+								{group}
+								{vehicleNames}
+								servicing={servicingId === item.reminder.id}
+								distanceLabel={distanceLabel(item)}
+								onEdit={openEdit}
+								onDelete={requestDeleteReminder}
+								onToggleActive={toggleActive}
+								onMarkServiced={markServiced}
+								onViewExpenses={openMaterialized}
+							/>
+						{/each}
+					</ul>
+				</Card.Content>
+			</Card.Root>
+		{/snippet}
+
+		{#if vehicles.length === 0}
+			<Alert role="status" data-testid="reminders-no-vehicles">
+				<Car class="h-4 w-4" />
+				<AlertTitle>{NO_VEHICLES_TITLE}</AlertTitle>
+				<AlertDescription>
+					<p>
+						{reminders.length === 1
+							? 'This reminder lost its vehicle and is paused. Add a vehicle, then edit the reminder to choose it.'
+							: 'These reminders lost their vehicle and are paused. Add a vehicle, then edit each reminder to choose it.'}
+					</p>
+					<Button size="lg" class="mt-2" href={resolve(routes.vehicleNew)}>
+						<Plus class="mr-2 h-4 w-4" />
+						Add vehicle
+					</Button>
+				</AlertDescription>
+			</Alert>
+		{/if}
+
+		<div class="grid grid-cols-1 gap-x-10 gap-y-6 lg:grid-cols-2">
+			{#if dueReminders.length > 0}
+				{@render reminderSection('Due now', dueReminders, 'due')}
+			{/if}
+			{#if upcomingReminders.length > 0}
+				{@render reminderSection('Coming up', upcomingReminders, 'upcoming')}
+			{/if}
+			{#if inactiveReminders.length > 0}
+				{@render reminderSection('Paused', inactiveReminders, 'paused')}
+			{/if}
+		</div>
+	{/if}
+
+	{#if !isLoading && !loadError && notifications.length > 0 && !notificationsFirst}
+		{@render notificationsCard()}
+	{/if}
+
+	{#if !isLoading && !loadError && reminders.length > 0}
+		<section class="border-t border-border pt-4" aria-labelledby="reminders-how">
+			<h2 id="reminders-how" class="text-base font-semibold">How reminders work</h2>
+			<p class="mt-2 text-sm text-muted-foreground">
+				A reminder can fire on a date, on distance driven, or both. An expense reminder adds the
+				expense for you, like a monthly loan payment; a notification only tells you.
+			</p>
+		</section>
+	{/if}
 
 	<MaterializedExpensesDialog
 		bind:open={materializedOpen}

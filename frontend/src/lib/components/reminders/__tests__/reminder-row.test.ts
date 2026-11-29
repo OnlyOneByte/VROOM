@@ -189,13 +189,54 @@ describe('ReminderRow status', () => {
 		expect(screen.getByText('No vehicle. Edit to choose one, then resume.')).toBeInTheDocument();
 	});
 
-	test('the meta line joins the vehicle, the date, the amount and the frequency', () => {
+	test('the meta line lists the vehicle, the date, the amount and the frequency as separate parts', () => {
 		renderRow(item({ type: 'expense', expenseAmount: 312 }), 'upcoming');
-		expect(rowText()).toContain('Daily Driver · ');
-		expect(rowText()).toContain('~$312.00 · monthly');
-		expect(screen.getByTestId('reminder-card-r1').textContent).toContain('Dec\u00a03,\u00a02026');
+		expect(metaParts()).toEqual([
+			'Daily\u00a0Driver',
+			'Dec\u00a03,\u00a02026',
+			'~$312.00',
+			'monthly'
+		]);
+	});
+
+	test('each meta part brings its own separator, hidden from screen readers, so a wrapped line never ends or starts on a bare dot', () => {
+		renderRow(item({ type: 'expense', expenseAmount: 312 }), 'upcoming');
+		const meta = screen.getByTestId('reminder-meta');
+		expect(meta).toHaveClass('overflow-hidden');
+		expect(meta.firstElementChild).toHaveClass('-ml-4', 'flex-wrap');
+		const parts = Array.from(meta.querySelectorAll('[data-meta-part]'));
+		expect(parts).toHaveLength(4);
+		for (const part of parts) {
+			const dot = part.firstElementChild;
+			expect(dot?.textContent).toBe('·');
+			expect(dot).toHaveAttribute('aria-hidden', 'true');
+			expect(dot).toHaveClass('w-4');
+		}
+	});
+
+	test('a long name wraps to two lines instead of being cut to one', () => {
+		renderRow(
+			item({ name: 'Rotate tires and check the brake pads before the long winter road trip' }),
+			'upcoming'
+		);
+		const name = screen.getByText(
+			'Rotate tires and check the brake pads before the long winter road trip'
+		);
+		expect(name).toHaveClass('line-clamp-2');
+		expect(name).not.toHaveClass('truncate');
 	});
 });
+
+function metaParts(): string[] {
+	const meta = screen.getByTestId('reminder-meta');
+	return Array.from(meta.querySelectorAll('[data-meta-part]')).map(el =>
+		Array.from(el.childNodes)
+			.filter(n => !(n instanceof HTMLElement && n.getAttribute('aria-hidden') === 'true'))
+			.map(n => n.textContent ?? '')
+			.join('')
+			.trim()
+	);
+}
 
 describe('ReminderRow meta line on a narrow screen', () => {
 	test('it can wrap between cars, and each car name stays whole', () => {
@@ -217,8 +258,7 @@ describe('ReminderRow meta line on a narrow screen', () => {
 			}
 		});
 
-		const text = screen.getByTestId('reminder-card-r1').textContent ?? '';
-		expect(text).toContain('Daily\u00a0Driver, Weekend\u00a0Car · ');
+		expect(metaParts()[0]).toBe('Daily\u00a0Driver, Weekend\u00a0Car');
 	});
 });
 

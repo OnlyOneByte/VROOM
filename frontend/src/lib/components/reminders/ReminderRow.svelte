@@ -99,7 +99,7 @@
 		}
 		const every = frequencyLabel(reminder);
 		if (every) parts.push(keep(every.toLowerCase()));
-		return parts.join(' · ');
+		return parts;
 	});
 
 	let canResume = $derived(group === 'paused' && vehicleIds.length > 0);
@@ -130,9 +130,17 @@
 	</span>
 
 	<div class="min-w-0 flex-1">
-		<p class="truncate font-semibold">{reminder.name}</p>
+		<p class="line-clamp-2 font-semibold wrap-anywhere">{reminder.name}</p>
 		{#if meta.length > 0}
-			<p class="text-sm wrap-anywhere text-muted-foreground">{meta}</p>
+			<p class="overflow-hidden text-sm text-muted-foreground" data-testid="reminder-meta">
+				<span class="-ml-4 flex flex-wrap">
+					{#each meta as part, i (i)}
+						<span class="min-w-0 wrap-anywhere" data-meta-part>
+							<span aria-hidden="true" class="inline-block w-4 text-center">·</span>{part}
+						</span>
+					{/each}
+				</span>
+			</p>
 		{/if}
 		{#if vehicleIds.length === 0 && group === 'paused'}
 			<p class="text-sm text-muted-foreground">No vehicle. Edit to choose one, then resume.</p>

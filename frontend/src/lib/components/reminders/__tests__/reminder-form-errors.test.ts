@@ -18,7 +18,7 @@ async function settle() {
 describe('ReminderForm errors', () => {
 	test('a missing name is tied to the field and gets the focus', async () => {
 		render(ReminderForm, {
-			props: { open: true, reminder: null, vehicles: [makeVehicle('v1')], onSaved: vi.fn() }
+			props: { reminder: null, vehicles: [makeVehicle('v1')], returnTo: '/reminders' }
 		});
 		const submit = await screen.findByRole('button', { name: 'Create reminder' });
 		submit.focus();
