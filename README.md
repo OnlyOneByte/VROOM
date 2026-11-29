@@ -7,20 +7,20 @@
 
 VROOM (Vehicle Record & Organization Of Maintenance) is a self-hostable app for tracking what your cars really cost: fuel, maintenance, insurance, financing and trips, with mobile-first design, analytics and backups to your own Google Drive or S3-compatible storage.
 
-![VROOM dashboard: total and monthly spending, active financing, and a card per vehicle](docs/screenshots/dashboard.png)
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dashboard-dark.png"><img src="docs/screenshots/dashboard.png" alt="The VROOM dashboard: spending for the last 30 days split into ownership, fuel and upkeep, the two cars in the garage, and running cost by month"></picture>
 
-| Vehicle loan | Fuel analytics | On a phone |
+| Vehicle loan | Explore | On a phone |
 |---|---|---|
-| ![A vehicle's Finance tab: next payment, payment progress and loan totals](docs/screenshots/vehicle-finance.png) | ![Analytics: fill-ups, gallons and fuel economy for the year](docs/screenshots/analytics.png) | ![The dashboard on a 375px-wide phone screen](docs/screenshots/dashboard-mobile.png) |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/vehicle-finance-dark.png"><img src="docs/screenshots/vehicle-finance.png" alt="A car’s Finance tab: loan left to pay, payments made, the next payment and the payment schedule"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/analytics-dark.png"><img src="docs/screenshots/analytics.png" alt="Explore: running costs for the last 12 months, total cost per month split by category, with metric, grouping and range controls"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dashboard-mobile-dark.png"><img src="docs/screenshots/dashboard-mobile.png" alt="The dashboard on a 375px-wide phone, with the bottom bar"></picture> |
 
 <details>
 <summary>Adding an expense (GIF)</summary>
 
-![Adding a maintenance expense: pick the category, enter amount and mileage, save, and it appears at the top of the list](docs/screenshots/add-expense.gif)
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/add-expense-dark.gif"><img src="docs/screenshots/add-expense.gif" alt="Filling in a new maintenance expense: the amount, the category, then the odometer and a description under More details"></picture>
 
 </details>
 
-Screenshots show the demo data from `bun run db:seed`.
+Screenshots show the demo garage (`DEMO_MODE`) in light and dark mode; GitHub shows the one that matches your theme. [docs/screenshots/README.md](docs/screenshots/README.md) explains how to retake them.
 
 > ⚠️ **Under active development.** Features, APIs, and database schemas may change between releases. Back up your data regularly to Google Drive or S3-compatible storage. Pin to a specific image tag rather than `latest` for stability.
 
