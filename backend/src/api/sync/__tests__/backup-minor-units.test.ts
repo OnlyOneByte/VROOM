@@ -25,14 +25,9 @@ function fixtureZip(currency: string, version?: string): Buffer {
   return zip.toBuffer();
 }
 
-function stored(sql: string, ...params: string[]): number {
-  return (
-    Object.values(
-      app()
-        .sqlite.query(sql)
-        .get(...params) as Record<string, number>
-    )[0] ?? NaN
-  );
+async function stored(sql: string, ...params: string[]): Promise<number> {
+  const row = await app().sql.get<Record<string, number | string>>(sql, params);
+  return Number(Object.values(row ?? {})[0] ?? NaN);
 }
 
 const loanPayment = () =>
@@ -46,7 +41,7 @@ describe('backup 3.1.0 stores minor units of the backup currency', () => {
       'replace'
     );
     expect(first.success, JSON.stringify(first)).toBe(true);
-    expect(loanPayment()).toBe(37286);
+    expect(await loanPayment()).toBe(37286);
 
     const exported = await backupService.exportAsZip(app().user.id);
     const metadata = JSON.parse(new ZipArchive(exported).readAsText('metadata.json'));
@@ -54,7 +49,7 @@ describe('backup 3.1.0 stores minor units of the backup currency', () => {
 
     const second = await restoreService.restoreFromBackup(app().user.id, exported, 'replace');
     expect(second.success, JSON.stringify(second)).toBe(true);
-    expect(loanPayment()).toBe(37286);
+    expect(await loanPayment()).toBe(37286);
   });
 
   test('a 2.0.0 backup in a no-decimal currency is rescaled once, never twice', async () => {
@@ -64,12 +59,12 @@ describe('backup 3.1.0 stores minor units of the backup currency', () => {
       'replace'
     );
     expect(first.success, JSON.stringify(first)).toBe(true);
-    expect(loanPayment()).toBe(373);
+    expect(await loanPayment()).toBe(373);
 
     const exported = await backupService.exportAsZip(app().user.id);
     const second = await restoreService.restoreFromBackup(app().user.id, exported, 'replace');
     expect(second.success, JSON.stringify(second)).toBe(true);
-    expect(loanPayment()).toBe(373);
+    expect(await loanPayment()).toBe(373);
   });
 
   test('a 3.0.0 yen backup still holds cents and is rescaled on restore', async () => {
@@ -79,7 +74,7 @@ describe('backup 3.1.0 stores minor units of the backup currency', () => {
       'replace'
     );
     expect(result.success, JSON.stringify(result)).toBe(true);
-    expect(loanPayment()).toBe(373);
+    expect(await loanPayment()).toBe(373);
   });
 
   test('equal remainders go to the earlier part, compared exactly', () => {
@@ -126,7 +121,7 @@ describe('backup 3.1.0 stores minor units of the backup currency', () => {
     );
     const result = await restoreService.restoreFromBackup(app().user.id, zip.toBuffer(), 'replace');
     expect(result.success, JSON.stringify(result)).toBe(true);
-    expect(loanPayment()).toBe(373);
+    expect(await loanPayment()).toBe(373);
   });
 
   test('rounding never pushes a leg below zero, and the legs keep their total', () => {
@@ -171,7 +166,7 @@ describe('backup 3.1.0 stores minor units of the backup currency', () => {
     zip.deleteFile('user_preferences.csv');
     const result = await restoreService.restoreFromBackup(app().user.id, zip.toBuffer(), 'replace');
     expect(result.success, JSON.stringify(result)).toBe(true);
-    expect(loanPayment()).toBe(373);
+    expect(await loanPayment()).toBe(373);
   });
 
   test('a backup without preferences is rescaled with the account currency', () => {
