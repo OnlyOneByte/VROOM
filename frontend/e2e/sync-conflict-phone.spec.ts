@@ -74,4 +74,10 @@ test('on a short phone the conflict choices stay on screen and easy to tap', asy
 	}
 	const title = await dialog.getByRole('heading', { name: 'Sync conflict detected' }).boundingBox();
 	expect(title!.y, 'the title is on screen').toBeGreaterThanOrEqual(0);
+
+	const versions = await dialog.getByRole('region', { name: 'Both versions' }).boundingBox();
+	const amount = await dialog.getByText('$42.00').boundingBox();
+	expect(amount!.y + amount!.height, 'your amount shows without scrolling').toBeLessThanOrEqual(
+		versions!.y + versions!.height
+	);
 });
