@@ -152,10 +152,12 @@ describe('backup download with photos', () => {
       return original(ref, options);
     };
     timeouts.BACKUP = 50;
+    let readsAtTimeout = -1;
     try {
       const res = await ctx.app.request('/api/v1/sync/backups/download?photos=1', {
         headers: { Cookie: ctx.cookie },
       });
+      readsAtTimeout = reads;
       expect(res.status).toBe(503);
     } finally {
       timeouts.BACKUP = limit;
@@ -165,7 +167,8 @@ describe('backup download with photos', () => {
     for (let i = 0; i < 100 && exportDirs().length > before.length; i++) await Bun.sleep(20);
     await Bun.sleep(200);
     expect(exportDirs()).toEqual(before);
-    expect(reads).toBe(1);
+    expect(readsAtTimeout).toBeLessThanOrEqual(1);
+    expect(reads).toBe(readsAtTimeout);
   });
 
   test('an unknown photos value is refused', async () => {
