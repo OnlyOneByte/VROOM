@@ -68,7 +68,12 @@ export function toCatalogEntries<Cap extends Capability, Features>(
       scope: d.scope,
       connect: d.connect,
       fields: d.config.fields,
-      secrets: d.secrets.map(({ key, label, required }) => ({ key, label, required })),
+      secrets: d.secrets.map(({ key, label, required, reenterWhenChanged }) => ({
+        key,
+        label,
+        required,
+        ...(reenterWhenChanged && { reenterWhenChanged }),
+      })),
       features: d.features,
     }));
 }

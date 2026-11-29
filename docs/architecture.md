@@ -1,13 +1,13 @@
 # Architecture
 
-VROOM is a monorepo: a Bun/Hono REST API over SQLite, and a SvelteKit PWA that consumes it.
+VROOM is a monorepo: a Bun/Hono REST API over SQLite (the default) or Postgres, and a SvelteKit PWA that consumes it.
 
 ```
 Browser (SvelteKit PWA)
     ↓ REST /api/v1/* (JSON, cookie auth)
 Hono backend (Bun)
     ↓ Drizzle ORM
-SQLite (WAL mode)
+SQLite (WAL mode), or Postgres when DATABASE_URL is a postgres:// URL
     ↓ optional, user-configured
 Storage providers — Google Drive / Sheets / Photos, S3-compatible, WebDAV
 ```
@@ -19,16 +19,19 @@ names and file names are the index, and they change more often than prose does.
 
 ### Layering
 
-`middleware → routes → repository → Drizzle → SQLite`, one folder per domain under
+`middleware → routes → repository → Drizzle → SQLite or Postgres`, one folder per domain under
 `src/api/<domain>/` holding `routes.ts` (HTTP + Zod validation) and, for whatever data access
 the domain has, one or more `*repository.ts` — usually `repository.ts`, sometimes split
 (`insurance/claims-repository.ts`, `photos/photo-ref-repository.ts`) and sometimes owning no
 table at all (`analytics/repository.ts` only aggregates). Domains mount at
 `/api/v1/<domain>` in `src/app.ts`.
 
-Every repository takes a Drizzle handle in its constructor and is exported as a singleton.
-There is no DI container — that constructor handle is what lets tests pass an in-memory
-database. Many extend `BaseRepository` (`src/utils/repository.ts`) for
+Every repository takes the async Drizzle session in its constructor, and none is exported as an
+instance. `contextOn` (`src/app-context.ts`), which `createAppContext` and `createPostgresAppContext`
+both call, builds one of each per context, and app code
+reaches them through `repos()`. There is no DI container — that constructor handle is what lets
+tests build a context on an in-memory database. `src/__tests__/db-access-ratchet.test.ts` fails on
+any module-level repository instance. Many extend `BaseRepository` (`src/utils/repository.ts`) for
 findById/create/update/delete; the rest only ever need their own queries.
 
 `src/app.ts` builds the app with **no side effects** — no migrations, no timers, no server
@@ -37,40 +40,54 @@ backend drivable in-process from tests via `app.request()`.
 
 ### Middleware order
 
-Composed in `src/app.ts`, in this order: error handler → body limit (10MB; 50MB for the
-backup restore upload) → secure headers (CSP, HSTS, `X-Frame-Options`) → optional auth
-(`/api/*` only) → rate limiter → CORS → CSRF → request logging → activity tracking.
+Composed in `src/app.ts`, in this order, after the error handler (`app.onError`): compression
+(`/api/*`) → body limit (10MB; 50MB for the backup restore upload) → a default
+`Cache-Control: private, no-store` on `/api/*` responses that set none (and
+`Referrer-Policy: no-referrer` on the calendar feed) → secure headers (CSP, HSTS,
+`X-Frame-Options`) → optional auth (`/api/*`) → route guard (`/api/*`) → rate limiter → CORS →
+CSRF → request logging → activity tracking.
 
 Optional auth runs _before_ the rate limiter on purpose: it populates the user context, so
-authenticated callers are rate-limited per user instead of sharing an IP bucket.
+authenticated callers are rate-limited per user instead of sharing an IP bucket. The route
+guard (`src/permissions/route-guard.ts`) refuses a matched route that has no entry in the
+permission route map, and refuses demo-account writes the demo role does not allow.
 
 ### Authentication
 
-Lucia sessions over HTTP-only cookies, established by OAuth (Google, GitHub). `requireAuth`
-rejects anonymous requests; `optionalAuth` only populates context. Every repository read and
-write is scoped by `userId` — cross-tenant isolation is enforced in the data layer, not just
-at the route.
+Lucia sessions over HTTP-only cookies, established by OAuth: Google, GitHub, or any number of
+OpenID Connect providers. `requireAuth` rejects anonymous requests; `optionalAuth` only
+populates context. Every repository read and write is scoped by `userId` — cross-tenant
+isolation is enforced in the data layer, not just at the route.
+
+Sign-in providers live in `src/api/auth/providers/registry.ts`. An OpenID Connect provider
+takes settings only, and an OAuth provider takes two production files;
+[Adding a sign-in provider](conventions/AddingASignInProvider.md) walks through both.
 
 ### Errors
 
-`AppError` is the base (500) with `ValidationError` (400), `AuthenticationError` (401),
-`NotFoundError` (404), `ConflictError` (409), `UnprocessableEntityError` (422), and
-`DatabaseError` (500). Sync and provider failures use a separate `SyncError` carrying a
+`AppError` is the base (500) with `ValidationError` (400), `NoProviderError` (400),
+`AuthenticationError` (401), `ForbiddenError` (403), `DemoReadOnlyError` (403),
+`AccountPendingError` (403), `NotFoundError` (404), `ConflictError` (409),
+`ExpenseChangedError` (409), `PayloadTooLargeError` (413), `UnprocessableEntityError` (422),
+`DatabaseError` (500), and `ScopeNotLoadedError` (500). Sync and provider failures use a separate `SyncError` carrying a
 `SyncErrorCode` (`AUTH_INVALID`, `NETWORK_ERROR`, `QUOTA_EXCEEDED`, `PERMISSION_DENIED`,
 `CONFLICT_DETECTED`, `SYNC_IN_PROGRESS`), so callers can tell a revoked token from a
 transient network blip and avoid retrying what will never succeed.
 
 ### Database
 
-SQLite via `bun:sqlite` + Drizzle. Tables are defined once, in `src/db/sqlite/schema.ts`; `src/db/pg/schema.ts` builds their Postgres twins from it, and `src/db/schema.ts` exports the active dialect's tables under the same names (#1682). Migrations live in
-`backend/drizzle/` and run on startup via `drizzle-orm/bun-sqlite/migrator`; `bun run db:init`
+SQLite via `bun:sqlite` + Drizzle by default. When `DATABASE_URL` is a `postgres://` or
+`postgresql://` URL, the server runs on Postgres instead, through Bun.sql
+(`src/db/connection.ts`, `src/db/async-postgres.ts`). Tables are defined once, in `src/db/sqlite/schema.ts`; `src/db/pg/schema.ts` builds their Postgres twins from it, and `src/db/schema.ts` exports the active dialect's tables under the same names (#1682). Migrations live in
+`backend/drizzle/` (SQLite) and `backend/drizzle-pg/` (Postgres) and run on startup via
+`drizzle-orm/bun-sqlite/migrator` or `drizzle-orm/bun-sql/migrator`; `bun run db:init`
 applies them locally. Do not use `drizzle-kit push` against a real database — it diffs the
 schema directly and will offer to drop columns.
 
 Migrations start from a single `0000_baseline`. A database created before that baseline cannot
 migrate in place; the deployment guide covers how to move one forward.
 
-PRAGMAs set in `src/db/connection.ts`: WAL journaling for concurrent reads, `synchronous =
+On SQLite, PRAGMAs set in `src/db/connection.ts`: WAL journaling for concurrent reads, `synchronous =
 NORMAL`, `foreign_keys = ON`, a large page cache, and `wal_autocheckpoint`. A timer
 checkpoints the WAL periodically, plus forced checkpoints on startup and shutdown. A copy of
 `vroom.db` taken while the backend runs must include its `-wal` and `-shm` files, or it can miss
@@ -78,8 +95,8 @@ recent writes.
 
 **Async transactions (#1378): one connection, one transaction at a time.** The `bun:sqlite`
 driver needs a synchronous transaction callback: an awaited statement inside it commits on its
-own. Postgres and MySQL drivers are async only. The chosen path, prototyped in
-`src/db/async-sqlite.ts`, keeps the single `bun:sqlite` connection and drives it through
+own. Postgres and MySQL drivers are async only. The chosen path, shipped in
+`src/db/async-sqlite.ts` as the session every SQLite query runs on, keeps the single `bun:sqlite` connection and drives it through
 Drizzle's async `sqlite-proxy` session:
 
 - A transaction runs `BEGIN IMMEDIATE`, awaits its callback, then commits, or rolls back if the
@@ -134,8 +151,9 @@ Two alternatives were rejected:
   same single-writer result. Reconsider it only if serialising transactions becomes a
   bottleneck.
 
-On Postgres (#1635) the same `transaction(async (tx) => …)` signature maps onto the driver's
-own pooled transaction, so call sites won't change again.
+On Postgres (#1635) the same `transaction(async (tx) => …)` signature runs through
+`src/db/async-postgres.ts` on one reserved Bun.sql connection, so call sites are the same on
+both databases.
 
 **One database handle (#1378).** All app code queries through the async session,
 `appContext().asyncDb`, directly or through a repository, and every transaction runs on it.
@@ -311,7 +329,7 @@ backup settings left on them.
 Every provider is a `ProviderDescriptor` (`src/api/providers/descriptor.ts`): label, config
 schema and field specs, secret names, connect kind, availability and features.
 `GET /api/v1/providers/catalog` serves the available descriptors as JSON (storage, the two
-model capabilities, and the built-in import formats, which `GET /expenses/import/formats`
+model capabilities, the sign-in providers, and the built-in import formats, which `GET /expenses/import/formats`
 still lists for the import dialog), and the frontend
 reads labels, fields and features from it (`lib/stores/provider-catalog.svelte.ts`). The
 frontend keeps only what can't travel as JSON in `PROVIDER_UI`: a custom icon or a custom
@@ -405,10 +423,10 @@ original row instead of creating a duplicate.
 
 | Decision                               | Rationale                                                                                           |
 | -------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| SQLite over Postgres                   | Single file, no server to run or secure, trivially backed up — right for self-hosting one household |
+| SQLite by default, Postgres optional   | Single file, no server to run or secure, trivially backed up — right for self-hosting one household |
 | WAL mode                               | Readers don't block the writer, which matters because analytics queries are wide                    |
 | Hono on Bun                            | Small, fast, first-class TypeScript, no transpile step                                              |
-| Repository singletons, no DI framework | Less indirection to trace; constructor-injected DB handle is all testing needs                      |
+| Repositories per app context, no DI    | Less indirection to trace; constructor-injected DB handle is all testing needs                      |
 | Side-effect-free `app.ts`              | Lets the real app run in-process against an in-memory DB, so route tests exercise real middleware   |
 | Polymorphic `source_type`/`source_id`  | New expense-generating features add no columns and no query paths                                   |
 | Provider registries per capability     | A new storage or model vendor is one file; call sites stay untouched                                |

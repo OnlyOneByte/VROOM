@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import type { OidcProviderSettings } from '../../../config';
 import { type FakeOidcIssuer, startFakeOidcIssuer } from '../../../test-helpers/fake-oidc-issuer';
 import {
@@ -174,6 +174,83 @@ describe('several OIDC identity providers at once', () => {
   });
 });
 
+describe('linking and shared issuers', () => {
+  async function startLink(id: string) {
+    const start = await ctx.authed('GET', `/api/v1/auth/link/${id}`);
+    expect(start.status).toBe(302);
+    const authorize = new URL(start.headers.get('location') ?? '');
+    expect(authorize.origin).toBe(issuers[id]?.issuer);
+    const back = new URL(authorize.searchParams.get('redirect_uri') ?? '');
+    expect(back.pathname).toBe(`/api/v1/auth/callback/link/${id}`);
+    return authorize.searchParams.get('state') ?? '';
+  }
+
+  async function finishLink(path: string, state: string) {
+    const done = await ctx.app.request(`${path}?code=idp-code&state=${state}`, {
+      headers: { Cookie: ctx.cookie, 'Sec-Fetch-Site': 'cross-site' },
+    });
+    return done.headers.get('location') ?? '';
+  }
+
+  test('a named provider links to the signed-in account through its own callback', async () => {
+    const state = await startLink('keycloak');
+    expect(await finishLink('/api/v1/auth/callback/link/keycloak', state)).not.toContain(
+      'link_error'
+    );
+    const row = (await ctx.sql.get(
+      "SELECT provider_account_id FROM user_providers WHERE domain = 'auth' AND provider_type = 'keycloak'"
+    )) as { provider_account_id: string } | null;
+    expect(row?.provider_account_id).toBe(`${issuers.keycloak?.issuer}|same-sub`);
+  });
+
+  test('a link started with one provider is refused at another provider’s link callback', async () => {
+    const state = await startLink('authentik');
+    expect(await finishLink('/api/v1/auth/callback/link/keycloak', state)).toContain(
+      'link_error=invalid_state'
+    );
+    expect(issuers.keycloak?.tokenRequests).toHaveLength(0);
+  });
+
+  test('two ids with the same issuer never sign in as each other', async () => {
+    const registry = await import('../providers/registry');
+    const copy = registry.namedOidcProviders([
+      settingsFor('authentik-copy', issuers.authentik?.issuer ?? ''),
+    ])['authentik-copy'] as NamedOidc;
+    table['authentik-copy'] = copy.descriptor;
+    await copy.oidc.discover();
+    try {
+      expect(await signIn('authentik')).toBe(`${config.frontend.url}/dashboard`);
+      expect(await signIn('authentik-copy')).toBe(
+        `${config.frontend.url}/auth?auth_error=email_exists`
+      );
+      const rows = (await ctx.sql.all(
+        "SELECT provider_type FROM user_providers WHERE domain = 'auth' AND provider_account_id LIKE '%|same-sub'"
+      )) as { provider_type: string }[];
+      expect(rows.map((row) => row.provider_type)).toEqual(['authentik']);
+    } finally {
+      delete table['authentik-copy'];
+    }
+  });
+});
+
+describe('discovery', () => {
+  test('a sign-in request waits only on its own provider', async () => {
+    const prepare = mock(async () => {});
+    table['slow-issuer'] = { ...(table.keycloak as object), prepare };
+    try {
+      await ctx.app.request('/api/v1/auth/login/keycloak');
+      await ctx.app.request('/api/v1/auth/callback/keycloak?code=x&state=y');
+      expect(prepare).not.toHaveBeenCalled();
+      await ctx.app.request('/api/v1/auth/login/slow-issuer');
+      expect(prepare).toHaveBeenCalledTimes(1);
+      await ctx.anon('GET', '/api/v1/auth/providers');
+      expect(prepare).toHaveBeenCalledTimes(2);
+    } finally {
+      delete table['slow-issuer'];
+    }
+  });
+});
+
 describe('OIDC_PROVIDERS', () => {
   test('parses a comma-separated list of ids', async () => {
     const { oidcProviderIdsSchema } = await import('../../../config');
@@ -184,7 +261,38 @@ describe('OIDC_PROVIDERS', () => {
     expect(oidcProviderIdsSchema.parse(undefined)).toEqual([]);
   });
 
+  test('reads each provider’s settings from its OIDC_<ID>_ prefix', async () => {
+    const { oidcProviderSettings } = await import('../../../config');
+    const names = ['ISSUER', 'CLIENT_ID', 'CLIENT_SECRET'].map((n) => `OIDC_ZITADEL_EU_${n}`);
+    const before = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+    Object.assign(process.env, {
+      OIDC_ZITADEL_EU_ISSUER: 'https://eu.zitadel.example.com',
+      OIDC_ZITADEL_EU_CLIENT_ID: 'zid',
+      OIDC_ZITADEL_EU_CLIENT_SECRET: 'zsecret',
+    });
+    try {
+      expect(oidcProviderSettings(['zitadel-eu'])).toEqual([
+        {
+          id: 'zitadel-eu',
+          prefix: 'OIDC_ZITADEL_EU',
+          issuer: 'https://eu.zitadel.example.com',
+          clientId: 'zid',
+          clientSecret: 'zsecret',
+          redirectUri: 'http://localhost:3001/api/v1/auth/callback/zitadel-eu',
+          linkRedirectUri: 'http://localhost:3001/api/v1/auth/callback/link/zitadel-eu',
+          displayName: 'zitadel-eu',
+        },
+      ]);
+    } finally {
+      for (const name of names) {
+        if (before[name] === undefined) delete process.env[name];
+        else process.env[name] = before[name];
+      }
+    }
+  });
+
   test.each([
+    ['two ids whose settings would share a name', 'acme,acme-link'],
     ['an id that is not lowercase letters, digits and dashes', 'Key_Cloak'],
     ['a built-in provider id', 'github'],
     ['a callback path segment', 'link'],

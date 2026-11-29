@@ -5,26 +5,26 @@
 ![Backend Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/OnlyOneByte/VROOM/coverage-badges/backend-coverage.json)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20VROOM-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/onemorebyte)
 
-VROOM (Vehicle Record & Organization Of Maintenance) is a self-hostable app for tracking what your cars really cost: fuel, maintenance, insurance, financing and trips, with mobile-first design, analytics and backups to your own Google Drive or S3-compatible storage.
+VROOM (Vehicle Record & Organization Of Maintenance) is a self-hostable app for tracking what your cars really cost: fuel, maintenance, insurance, financing and trips, with mobile-first design, analytics and backups to your own Google Drive, S3-compatible storage or WebDAV folder.
 
-![VROOM dashboard: total and monthly spending, active financing, and a card per vehicle](docs/screenshots/dashboard.png)
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dashboard-dark.png"><img src="docs/screenshots/dashboard.png" alt="The VROOM dashboard: spending for the last 30 days split into ownership, fuel and upkeep, the two cars in the garage, and running cost by month"></picture>
 
-| Vehicle loan | Fuel analytics | On a phone |
+| Vehicle loan | Explore | On a phone |
 |---|---|---|
-| ![A vehicle's Finance tab: next payment, payment progress and loan totals](docs/screenshots/vehicle-finance.png) | ![Analytics: fill-ups, gallons and fuel economy for the year](docs/screenshots/analytics.png) | ![The dashboard on a 375px-wide phone screen](docs/screenshots/dashboard-mobile.png) |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/vehicle-finance-dark.png"><img src="docs/screenshots/vehicle-finance.png" alt="A car’s Finance tab: loan left to pay, payments made, the next payment and the payment schedule"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/analytics-dark.png"><img src="docs/screenshots/analytics.png" alt="Explore: running costs for the last 12 months, total cost per month split by category, with metric, grouping and range controls"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dashboard-mobile-dark.png"><img src="docs/screenshots/dashboard-mobile.png" alt="The dashboard on a 375px-wide phone, with the bottom bar"></picture> |
 
 <details>
 <summary>Adding an expense (GIF)</summary>
 
-![Adding a maintenance expense: pick the category, enter amount and mileage, save, and it appears at the top of the list](docs/screenshots/add-expense.gif)
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/add-expense-dark.gif"><img src="docs/screenshots/add-expense.gif" alt="Filling in a new maintenance expense: the amount, the category, then the odometer and a description under More details"></picture>
 
 </details>
 
-Screenshots show the demo data from `bun run db:seed`.
+Screenshots show the demo garage (`DEMO_MODE`) in light and dark mode; GitHub shows the one that matches your theme. [docs/screenshots/README.md](docs/screenshots/README.md) explains how to retake them.
 
-> ⚠️ **Under active development.** Features, APIs, and database schemas may change between releases. Back up your data regularly to Google Drive or S3-compatible storage. Pin to a specific image tag rather than `latest` for stability.
+> ⚠️ **Under active development.** Features, APIs, and database schemas may change between releases. Back up your data regularly to Google Drive, S3-compatible storage or WebDAV. Pin to a specific image tag rather than `latest` for stability.
 
-> 🤖 **AI-native development.** Much of the code is written with AI assistance. Architecture decisions and feature direction come from a human developer, and every change is reviewed by someone other than its author, a human or an independent review agent, before it merges.
+> 🤖 **AI-native development.** Much of the code is written with AI assistance. Architecture decisions and feature direction come from a human developer, and project policy is that every change is reviewed by someone other than its author, a human or an independent review agent, before it merges.
 
 ## Why VROOM?
 
@@ -44,13 +44,13 @@ Screenshots show the demo data from `bun run db:seed`.
 - 🗺️ Trip logging
 - ⏰ Reminders by date, mileage or both, for maintenance and recurring expenses, with optional web push notifications
 - 👥 Vehicle sharing with other VROOM users
-- 📥 CSV import from Fuelio, Fuelly and Drivvo, or any CSV with manual column mapping, and CSV export of expenses
+- 📥 CSV import from Fuelio, Fuelly, Drivvo and Simply Auto, or any CSV with manual column mapping, and CSV export of expenses
 - 📷 Photos for receipts, vehicles, odometer readings and insurance, stored in Google Drive, Google Photos, S3-compatible storage or WebDAV
 - 📅 A private calendar link with your reminders, insurance renewals and loan payments, for Google, Apple or Outlook Calendar
 - 🧾 Receipt scanning that fills in the expense form, with a built-in text reader on your server or an AI vision model you configure
 - 💬 An assistant that answers questions about your vehicles and costs, using Anthropic, Gemini or any OpenAI-compatible model (Ollama, LM Studio, vLLM, OpenRouter)
 - 💾 ZIP backups to Google Drive, S3-compatible storage or WebDAV, Google Sheets sync, and restore from a backup file
-- 🔐 Sign-in with Google or GitHub (OAuth)
+- 🔐 Sign-in with Google, GitHub, or your own OpenID Connect providers (Authentik, Keycloak, Zitadel and the like)
 - 🐳 Docker images for self-hosting
 
 ## Tech Stack
@@ -65,10 +65,11 @@ Screenshots show the demo data from `bun run db:seed`.
 
 ### Before you start: OAuth
 
-There is no demo account. Sign-in is OAuth only, so you need your own OAuth app before
-anyone can sign in: Google (required for production) or GitHub (enough for local
-development). The [Development Guide](docs/development.md#signing-in) has the callback URLs,
-and the [Deployment Guide](docs/deployment.md#google-oauth-setup) covers production.
+`DEMO_MODE=true` adds a read-only [demo garage](docs/deployment.md#environment-variables) anyone
+can look around without signing in. To use your own data you need your own OAuth app before
+anyone can sign in: Google, GitHub or an OpenID Connect provider. Any one of them is enough,
+in production too. The [Development Guide](docs/development.md#signing-in) has the callback
+URLs, and the [Deployment Guide](docs/deployment.md#required-in-production) covers production.
 
 ### Local Development
 
@@ -98,7 +99,8 @@ for full instructions.
 ```
 vroom/
 ├── backend/        # Bun + Hono API. One folder per domain under src/api/: routes.ts
-│                   # plus any *repository.ts it needs. Migrations in drizzle/.
+│                   # plus any *repository.ts it needs. Migrations in drizzle/
+│                   # (SQLite) and drizzle-pg/ (Postgres).
 ├── frontend/       # SvelteKit PWA. Components, services, stores, and utils
 │                   # under src/lib/; file-based routing under src/routes/.
 ├── docs/           # Architecture, development, and deployment guides

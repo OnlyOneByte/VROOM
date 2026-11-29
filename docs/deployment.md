@@ -107,7 +107,7 @@ These have defaults, but the defaults only suit localhost.
 | `FRONTEND_PORT` | `3000` | Host port in the example stacks |
 | `ORIGIN` | unset (derived from the request) | Frontend container only. The public origin the server reports, e.g. `https://yourdomain.com`, instead of deriving it from the request headers. Read at startup, so a change needs a container restart, not a rebuild. Leave it unset unless header-derived origins are wrong behind your proxy; an empty value stops the frontend from starting |
 | `HOST` | `127.0.0.1` | Address the backend binds. The default is loopback only, so a direct install is not exposed until you say so; containers need `0.0.0.0` (both Dockerfiles and example stacks set it). The backend exits naming `HOST` if this machine has no such address |
-| `DATABASE_URL` | `./data/vroom.db` | SQLite file path (or `sqlite:<path>`; surrounding spaces are ignored). Both Dockerfiles and example stacks set `/app/data/vroom.db`. Opt-in Postgres (#1635, in progress): `postgres://user:password@host:5432/database` runs the Postgres migrations at startup and stops with a clear message if the server can't be reached. Any other scheme refuses to start |
+| `DATABASE_URL` | `./data/vroom.db` | SQLite file path (or `sqlite:<path>`; surrounding spaces are ignored). Both Dockerfiles and example stacks set `/app/data/vroom.db`. Opt-in Postgres (see [Postgres (opt-in)](#postgres-opt-in)): `postgres://user:password@host:5432/database` runs the Postgres migrations at startup and stops with a clear message if the server can't be reached. Any other scheme refuses to start |
 | `DATA_PATH` | `./data` | Host directory bind-mounted at `/app/data` by `docker-compose.yml`. Must exist |
 | `WAL_CHECKPOINTS` | `on` | `off` stops the backend's own WAL checkpoints (every 15 minutes, at start and at shutdown), so a replication tool such as Litestream can own them. Leave it `on` without one. SQLite only; ignored on Postgres |
 | `LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug` |
@@ -123,7 +123,7 @@ These have defaults, but the defaults only suit localhost.
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | — | Set all three to sign in with your own OpenID Connect provider (Authentik, Keycloak, Pocket ID and the like). The backend reads `OIDC_ISSUER/.well-known/openid-configuration` at startup (5 s timeout); if that fails, or names a different issuer, it logs the error, hides the OIDC button and tries again on a later sign-in request, at most every 30 s. Accounts are keyed by issuer and subject, so changing `OIDC_ISSUER` does not carry sign-ins over: a user whose email already has an account is refused until they sign in another way and link the new identity from Profile. Sign-in uses PKCE, asks for `openid profile email` only, and refuses an account whose `email_verified` is not `true` (the string `"true"` also counts). A refusal logs whether the claim was missing or false. An issuer whose user info leaves the claim out, as Microsoft Entra ID usually does, can't be used for sign-in yet |
 | `OIDC_REDIRECT_URI` | `http://localhost:3001/api/v1/auth/callback/oidc` | OIDC login callback. Register it, and the link callback below, with your provider |
 | `OIDC_LINK_REDIRECT_URI` | derived from `OIDC_REDIRECT_URI` | Callback for linking OIDC to an account on Profile, `.../callback/link/oidc` |
-| `OIDC_PROVIDERS` | empty | More OpenID Connect providers, as a comma-separated list of ids, e.g. `authentik,keycloak`. Each id gets its own button and is set up with `OIDC_<ID>_ISSUER`, `OIDC_<ID>_CLIENT_ID`, `OIDC_<ID>_CLIENT_SECRET` and an optional `OIDC_<ID>_DISPLAY_NAME`, `OIDC_<ID>_REDIRECT_URI` (default `.../callback/<id>`) and `OIDC_<ID>_LINK_REDIRECT_URI` (default `.../callback/link/<id>`); a dash in the id is an underscore in the names (`zitadel-eu` uses `OIDC_ZITADEL_EU_*`). They work like `OIDC_*` above, and each one is discovered and turned off on its own. Accounts are keyed by provider, issuer and subject, so the same person at two providers is two separate sign-ins. Ids are lowercase letters, digits and dashes and can't be `google`, `github`, `oidc`, `demo`, `link` or `provider`; an invalid list stops the backend at startup |
+| `OIDC_PROVIDERS` | empty | More OpenID Connect providers, as a comma-separated list of ids, e.g. `authentik,keycloak`. Each id gets its own button and is set up with `OIDC_<ID>_ISSUER`, `OIDC_<ID>_CLIENT_ID`, `OIDC_<ID>_CLIENT_SECRET` and an optional `OIDC_<ID>_DISPLAY_NAME`, `OIDC_<ID>_REDIRECT_URI` (default `.../callback/<id>`) and `OIDC_<ID>_LINK_REDIRECT_URI` (default `.../callback/link/<id>`); a dash in the id is an underscore in the names (`zitadel-eu` uses `OIDC_ZITADEL_EU_*`). They work like `OIDC_*` above, and each one is turned off on its own when a setting is missing. Accounts are keyed by provider, issuer and subject, so the same person at two providers is two separate sign-ins. Ids are lowercase letters, digits and dashes, start with a letter, are at most 31 characters, and can't be `google`, `github`, `oidc`, `demo`, `link` or `provider`. Two ids whose settings would share a name, such as `acme` and `acme-link`, are refused. An invalid list stops the backend at startup. Each provider is discovered on its own, and a sign-in request waits only for the provider it uses |
 | `OIDC_DISPLAY_NAME` | `Single sign-on` | Button label: "Continue with <name>" |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | — | Web push. All three or the feature stays off. Generate with `bun run vapid:gen` |
 | `REMINDER_SCHEDULER_INTERVAL_MINUTES` | `60` | Minutes (1–60) between server runs of due reminders (notifications, pushes and recurring expenses), so they fire without anyone opening the app. At most 60, so every time zone gets a run once its start hour arrives. `0` turns the scheduler off; reminders then run only when a user opens VROOM |
@@ -432,7 +432,7 @@ One SQLite file at `DATABASE_URL`, in WAL mode — so the data directory holds `
 plus `vroom.db-wal` and `vroom.db-shm`. The migrations in `backend/drizzle/` are applied
 automatically at startup; there is no manual migration step.
 
-With opt-in Postgres (#1635, in progress) there is no database file: the migrations in
+With opt-in Postgres there is no database file: the migrations in
 `backend/drizzle-pg/` run at startup instead. The file backup, Litestream and WAL checkpoint notes
 below apply to SQLite only, and `bun src/db/checkpoint.ts` says so and does nothing. On Postgres,
 the server backup is your Postgres host's own (`pg_dump`, or a managed provider's snapshots and
@@ -479,8 +479,9 @@ docker compose start backend
 
 To copy without stopping, take all three files (`vroom.db`, `-wal`, `-shm`) together.
 
-VROOM also backs itself up to Google Drive (a ZIP of CSVs) and mirrors to Google Sheets —
-configure both in Settings after login.
+VROOM also backs up each account's data to a connected storage provider (a ZIP of CSVs on
+Google Drive, an S3-compatible bucket or a WebDAV folder), and can mirror it to Google Sheets
+from a Drive provider. Configure them in Settings → Backups and storage after login.
 
 ### Restore
 
@@ -493,7 +494,7 @@ docker compose start backend
 
 Deleting the stale `-wal`/`-shm` matters: left behind, they belong to the replaced database.
 
-In-app restore from a Drive ZIP or Google Sheets lives in Settings → Backups and storage → Restore….
+In-app restore from a provider's backup ZIP, an uploaded ZIP or Google Sheets lives in Settings → Backups and storage → Restore….
 
 ### Continuous backups with Litestream
 
@@ -709,7 +710,7 @@ removing `default` turns it off.
 
 ## Who can join
 
-An admin chooses who can create an account. The setting lives under `/api/v1/admin/signup`, and the admin screen comes later. `SIGNUP_MODE` and `SIGNUP_ALLOWED_DOMAINS` override it and lock it.
+An admin chooses who can create an account. The setting lives in Settings → Server, shown to admins only (API: `/api/v1/admin/signup`). `SIGNUP_MODE` and `SIGNUP_ALLOWED_DOMAINS` override it and lock it.
 
 | Mode | A new sign-in creates an account when |
 |---|---|
@@ -782,9 +783,9 @@ or a home server you share:
 
 - **Reach:** Cloudflare Tunnel with no published ports, or a VPS where only 443 is open, and only
   to Cloudflare's published ranges. Never forward 3000 or 3001 directly.
-- **Who can sign in:** there is no sign-up control yet, so anyone with a Google, GitHub or OIDC
-  account can create an account. Until it lands, keep the Google OAuth app in *Testing* mode with
-  your people listed as test users, or sign in only through an OIDC provider you run.
+- **Who can sign in:** set sign-up to invite only, approval or closed in Settings → Server, or
+  with `SIGNUP_MODE` (see [Who can join](#who-can-join)). A new server starts in invite only, but
+  one upgraded from an earlier version keeps open sign-up.
 - **Environment:**
   - `TRUSTED_PROXY_IPS` (and `TRUSTED_CLIENT_IP_HEADER` behind Cloudflare), from the table in
     [Reverse Proxy + SSL](#reverse-proxy--ssl);

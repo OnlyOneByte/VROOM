@@ -29,6 +29,32 @@ const COMMUNITY_STATS_MIN_GROUP_DEFAULT = 30;
 
 const RESERVED_SIGN_IN_IDS = ['google', 'github', 'oidc', 'demo', 'link', 'provider'];
 
+const OIDC_SETTINGS = [
+  'ISSUER',
+  'CLIENT_ID',
+  'CLIENT_SECRET',
+  'DISPLAY_NAME',
+  'REDIRECT_URI',
+  'LINK_REDIRECT_URI',
+];
+
+export function oidcEnvPrefix(id: string): string {
+  return `OIDC_${id.toUpperCase().replace(/-/g, '_')}`;
+}
+
+function sharedOidcSetting(ids: string[]): string | null {
+  const owners = new Map<string, string>();
+  for (const id of ids) {
+    for (const name of OIDC_SETTINGS) {
+      const setting = `${oidcEnvPrefix(id)}_${name}`;
+      const owner = owners.get(setting);
+      if (owner && owner !== id) return `${owner} and ${id} would both read ${setting}`;
+      owners.set(setting, id);
+    }
+  }
+  return null;
+}
+
 export const oidcProviderIdsSchema = z
   .string()
   .optional()
@@ -53,6 +79,10 @@ export const oidcProviderIdsSchema = z
       )
       .refine((ids) => new Set(ids).size === ids.length, {
         message: 'OIDC_PROVIDERS lists an id twice',
+      })
+      .superRefine((ids, ctx) => {
+        const shared = sharedOidcSetting(ids);
+        if (shared) ctx.addIssue({ code: 'custom', message: `OIDC_PROVIDERS ids ${shared}` });
       })
   );
 
@@ -231,9 +261,11 @@ export interface OidcProviderSettings {
   displayName: string;
 }
 
-export function oidcProviderSettings(): OidcProviderSettings[] {
-  return env.OIDC_PROVIDERS.map((id) => {
-    const prefix = `OIDC_${id.toUpperCase().replace(/-/g, '_')}`;
+export function oidcProviderSettings(
+  ids: readonly string[] = env.OIDC_PROVIDERS
+): OidcProviderSettings[] {
+  return ids.map((id) => {
+    const prefix = oidcEnvPrefix(id);
     const read = (name: string) => process.env[`${prefix}_${name}`] || '';
     const redirectUri = read('REDIRECT_URI') || `http://localhost:3001/api/v1/auth/callback/${id}`;
     return {
