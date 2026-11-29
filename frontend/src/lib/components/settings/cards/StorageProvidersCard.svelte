@@ -318,20 +318,30 @@
 			<div class="space-y-6">
 				<Card variant="section" role="region" aria-labelledby="storage-connected">
 					<CardHeader>
-						<CardTitle level={2} id="storage-connected" class="text-base">Connected</CardTitle>
-						<CardAction>
-							<Button variant="outline" onclick={() => goto(resolve(routes.settingsProviderNew))}>
-								<Plus aria-hidden="true" />
-								Add storage
-							</Button>
-						</CardAction>
+						<CardTitle level={2} id="storage-connected" class="text-base">Your storage</CardTitle>
+						{#if providers.length > 0}<CardAction>
+								<Button variant="outline" onclick={() => goto(resolve(routes.settingsProviderNew))}>
+									<Plus aria-hidden="true" />
+									Add storage
+								</Button>
+							</CardAction>{/if}
 					</CardHeader>
 					<CardContent class="space-y-3">
 						{#if providers.length === 0}
-							<p class="text-sm text-muted-foreground">
-								No storage connected yet. Add Google Drive, S3 or other storage to keep photos and
-								backups in an account you own.
-							</p>
+							<EmptyState level={3}>
+								{#snippet title()}No storage yet{/snippet}
+								{#snippet description()}Add Google Drive, S3 or other storage to keep photos and
+									backups in an account you own.{/snippet}
+								{#snippet action()}
+									<Button
+										variant="outline"
+										onclick={() => goto(resolve(routes.settingsProviderNew))}
+									>
+										<Plus aria-hidden="true" />
+										Add storage
+									</Button>
+								{/snippet}
+							</EmptyState>
 						{:else}
 							{#each providers as provider (provider.id)}
 								<ProviderCard
@@ -401,7 +411,7 @@
 								}).format(unhealthyBackupProviders.map(p => p.displayName))} until you fix {unhealthyBackupProviders.length ===
 								1
 									? 'it'
-									: 'them'} under Connected.
+									: 'them'} under Your storage.
 							</AlertDescription>
 						</Alert>
 					{/if}
@@ -409,24 +419,26 @@
 					<div class="flex items-center justify-between gap-4 py-3 first:pt-0">
 						<div class="min-w-0">
 							<p class="font-medium">Back up now</p>
-							<p class="text-sm text-muted-foreground">
+							<p id="backup-now-hint" class="text-sm text-muted-foreground">
 								{#if backupProviderCount > 0}
 									Sends a copy to all storage with backups on. Last backup: {lastBackupText}
 								{:else if canBackUpNow}
 									Backups are off for all storage. You can still send one backup now.
 								{:else if providers.length > 0}
-									Turn on backups for your storage under Connected first.
+									Turn on backups for one of your storage providers first.
 								{:else}
 									Add storage first, then turn on its backups.
 								{/if}
 							</p>
 						</div>
-						{#if backupProviderCount > 0 || canBackUpNow}
-							<Button onclick={() => onBackupNow?.()}>
-								<RefreshCw aria-hidden="true" />
-								Back up now
-							</Button>
-						{/if}
+						<Button
+							onclick={() => onBackupNow?.()}
+							disabled={!(backupProviderCount > 0 || canBackUpNow)}
+							aria-describedby="backup-now-hint"
+						>
+							<RefreshCw aria-hidden="true" />
+							Back up now
+						</Button>
 					</div>
 
 					{#if backupProviderCount > 0}

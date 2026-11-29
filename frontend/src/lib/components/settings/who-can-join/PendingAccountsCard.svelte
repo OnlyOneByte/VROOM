@@ -3,7 +3,7 @@
 	import { LoaderCircle } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
-	import * as Empty from '#lib/components/ui/empty/index.ts';
+	import EmptyState from '#lib/components/common/empty-state.svelte';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import {
@@ -118,14 +118,12 @@
 					onRetry={load}
 				/>
 			{:else if accounts.length === 0}
-				<Empty.Root class="p-4 md:p-6" data-testid="pending-empty">
-					<Empty.Header>
-						<Empty.Title>Nobody is waiting</Empty.Title>
-						<Empty.Description>
-							New sign-ups show up here while sign-up needs approval.
-						</Empty.Description>
-					</Empty.Header>
-				</Empty.Root>
+				<div data-testid="pending-empty">
+					<EmptyState level={3}>
+						{#snippet title()}Nobody is waiting{/snippet}
+						{#snippet description()}New sign-ups show up here while sign-up needs approval.{/snippet}
+					</EmptyState>
+				</div>
 			{:else}
 				<ul class="divide-y" data-testid="pending-list">
 					{#each accounts as account (account.id)}

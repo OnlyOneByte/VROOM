@@ -7,7 +7,7 @@
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { FormFieldError } from '#lib/components/ui/form-field/index.ts';
-	import * as Empty from '#lib/components/ui/empty/index.ts';
+	import EmptyState from '#lib/components/common/empty-state.svelte';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import {
@@ -190,12 +190,12 @@
 		{:else if loadError}
 			<LoadErrorCard compact title="Couldn't load invites" message={loadError} onRetry={load} />
 		{:else if invites.length === 0}
-			<Empty.Root class="p-4 md:p-6" data-testid="invites-empty">
-				<Empty.Header>
-					<Empty.Title>No invites yet</Empty.Title>
-					<Empty.Description>Invite someone above to let them sign up.</Empty.Description>
-				</Empty.Header>
-			</Empty.Root>
+			<div data-testid="invites-empty">
+				<EmptyState level={3}>
+					{#snippet title()}No invites yet{/snippet}
+					{#snippet description()}Invite someone above to let them sign up.{/snippet}
+				</EmptyState>
+			</div>
 		{:else}
 			<ul class="divide-y" data-testid="invite-list">
 				{#each invites as invite (invite.id)}

@@ -136,7 +136,7 @@ describe('ModelProvidersCard', () => {
 
 		test('without the hash, nothing scrolls', async () => {
 			render(ModelProvidersCard, { props: { domain: 'llm' } });
-			await screen.findByText('No assistant provider connected');
+			await screen.findByText('No assistant provider yet');
 			await settle();
 
 			expect(scrollIntoView).not.toHaveBeenCalled();
@@ -145,7 +145,7 @@ describe('ModelProvidersCard', () => {
 
 	test.each([
 		['vlm', 'Receipt scanning', 'Built-in text reader'],
-		['llm', 'Assistant', 'No assistant provider connected']
+		['llm', 'Assistant', 'No assistant provider yet']
 	] as const)(
 		'%s domain loads its own providers and shows its copy',
 		async (domain, title, empty) => {
@@ -178,10 +178,10 @@ describe('ModelProvidersCard', () => {
 		getProviders.mockResolvedValue([]);
 		render(ModelProvidersCard, { props: { domain: 'llm' } });
 
-		await screen.findByText('No assistant provider connected');
+		await screen.findByText('No assistant provider yet');
 		const addButtons = screen.getAllByRole('button', { name: /^Add / });
 		expect(addButtons).toHaveLength(1);
-		expect(addButtons[0]).toHaveAccessibleName('Add AI assistant');
+		expect(addButtons[0]).toHaveAccessibleName('Add AI provider');
 		expect(addButtons[0]?.className).toMatch(/(^|\s)h-10(\s|$)/);
 	});
 
@@ -193,12 +193,12 @@ describe('ModelProvidersCard', () => {
 		const addButtons = screen.getAllByRole('button', { name: /^Add / });
 		expect(addButtons).toHaveLength(1);
 		expect(addButtons[0]).toHaveAccessibleName('Add AI provider');
-		expect(screen.queryByText('No receipt-scanning provider connected')).toBeNull();
+		expect(screen.queryByText('No receipt-scanning provider yet')).toBeNull();
 	});
 
 	test.each([
 		['vlm', 'Add AI provider'],
-		['llm', 'Add AI assistant']
+		['llm', 'Add AI provider']
 	] as const)('%s: %s is an outline button, not a second primary', async (domain, name) => {
 		render(ModelProvidersCard, { props: { domain } });
 		const add = await screen.findByRole('button', { name });
@@ -590,7 +590,7 @@ describe('ModelProvidersCard edit and delete', () => {
 		await settle();
 		expect(deleteProvider).toHaveBeenCalledWith('llm-1');
 		expect(showSuccess).toHaveBeenCalledWith('Work Claude removed');
-		expect(await screen.findByText('No assistant provider connected')).toBeInTheDocument();
+		expect(await screen.findByText('No assistant provider yet')).toBeInTheDocument();
 	});
 
 	test('a delete failure reports an error and keeps the provider', async () => {

@@ -99,7 +99,9 @@ describe('storage provider edit page states', () => {
 		let resolveProviders: (list: UserProviderInfo[]) => void = () => {};
 		getProviders.mockReturnValue(new Promise(r => (resolveProviders = r)));
 		render(EditPage);
-		const headerText = () => screen.getByRole('heading', { level: 1 }).parentElement?.textContent;
+		const headerText = () =>
+			screen.getByRole('heading', { level: 1 }).parentElement?.parentElement?.parentElement
+				?.textContent;
 		const loadingHeader = headerText();
 
 		resolveProviders([S3]);

@@ -161,7 +161,11 @@ describe('Server settings page', () => {
 		api.approve.mockResolvedValue();
 		render(ServerPage);
 		await fireEvent.click(await screen.findByRole('button', { name: 'Approve kim@example.com' }));
-		expect(await screen.findByTestId('pending-empty')).toBeInTheDocument();
+		const empty = await screen.findByTestId('pending-empty');
+		expect(
+			within(empty).getByRole('heading', { level: 3, name: 'Nobody is waiting' })
+		).toBeInTheDocument();
+		expect(empty.querySelector('[data-slot="card"]')).not.toBeNull();
 		expect(api.approve).toHaveBeenCalledWith('p1');
 	});
 });

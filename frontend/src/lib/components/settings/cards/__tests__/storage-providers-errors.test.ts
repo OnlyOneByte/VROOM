@@ -92,7 +92,7 @@ describe('Storage Providers card in the demo garage', () => {
 		getSettings.mockResolvedValue(SETTINGS);
 		render(StorageProvidersCard, { props: {} });
 
-		expect(await screen.findByText(/No storage connected yet/)).toBeInTheDocument();
+		expect(await screen.findByText(/No storage yet/)).toBeInTheDocument();
 		expect(providers).toHaveBeenCalledTimes(1);
 		expect(orphanCount).toHaveBeenCalledTimes(1);
 	});
@@ -110,7 +110,7 @@ describe('Storage Providers card errors read as plain sentences', () => {
 		expect(screen.queryByText(/boom/)).toBeNull();
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-		expect(await screen.findByText(/No storage connected yet/)).toBeInTheDocument();
+		expect(await screen.findByText(/No storage yet/)).toBeInTheDocument();
 		expect(screen.queryByText("Couldn't load your storage")).toBeNull();
 		await waitFor(() => expect(screen.getAllByRole('button')[0]).toHaveFocus());
 	});
@@ -150,7 +150,7 @@ describe('Storage Providers card errors read as plain sentences', () => {
 		await fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
 
 		await waitFor(() => expect(providers).toHaveBeenCalledTimes(2));
-		expect(screen.getByRole('heading', { name: 'Connected' })).toBeInTheDocument();
+		expect(screen.getByRole('heading', { name: 'Your storage' })).toBeInTheDocument();
 		expect(screen.queryByRole('status', { name: /Loading your storage/ })).toBeNull();
 		expect(screen.getByText('Family Drive')).toBeInTheDocument();
 	});
@@ -167,7 +167,9 @@ describe('Storage Providers card reads and writes settings through the store', (
 		await settingsStore.load();
 		render(StorageProvidersCard, { props: {} });
 
-		await fireEvent.click(await screen.findByRole('switch', { name: 'ZIP backup for Family Drive' }));
+		await fireEvent.click(
+			await screen.findByRole('switch', { name: 'ZIP backup for Family Drive' })
+		);
 
 		await waitFor(() => expect(settingsStore.settings?.backupConfig).toEqual(enabled));
 		expect(updateSettings).toHaveBeenCalledWith({ backupConfig: enabled });
