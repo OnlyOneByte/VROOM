@@ -262,6 +262,12 @@ describe('expenseApi query and photo wiring', () => {
 		]);
 	});
 
+	test('getExpenseCount reads the count-only endpoint', async () => {
+		get.mockResolvedValue({ expenseCount: 4 });
+		expect(await expenseApi.getExpenseCount()).toBe(4);
+		expect(get).toHaveBeenLastCalledWith('/expenses/count');
+	});
+
 	test('photo helpers target the expense entity photo collection', async () => {
 		getPaginated.mockResolvedValueOnce({ data: [] });
 		del.mockResolvedValueOnce(undefined);

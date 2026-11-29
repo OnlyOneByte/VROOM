@@ -314,6 +314,8 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 		}
 
 		if (path === '/expenses/summary') return fulfillData(route, EXPENSE_SUMMARY);
+		if (path === '/expenses/count')
+			return fulfillData(route, { expenseCount: EXPENSE_SUMMARY.expenseCount });
 		if (path === '/expenses/monthly-totals') {
 			const months = new Map<string, { amount: number; count: number }>();
 			for (const e of expenses as Array<{ date: string; expenseAmount: number }>) {
