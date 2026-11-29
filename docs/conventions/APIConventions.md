@@ -77,7 +77,8 @@ holding one, `export default new …Repository(...)`, or one inside a top-level 
 
 `BaseRepository` supplies `findById`/`create`/`update`/`delete` (the last two throw
 `NotFoundError` on a missing row). Take `AsyncAppDatabase`, never a driver type — the alias
-is the seam for a future non-SQLite dialect.
+is the seam that lets the same repository run on SQLite and on Postgres
+(`createPostgresAppContext` hands it the Postgres session).
 
 Extending it is the default, not a requirement: 8 repositories do. Its signature is
 `table: Table & { id: Column }`, so a table without a single `id` column cannot extend it.
@@ -100,9 +101,11 @@ need; don't reshape a repository to qualify.
   row sees `null` for unset columns, which `.optional()` rejects.
 
 ### Error Handling
-- Throw typed errors from `errors.ts`: `ValidationError` (400), `AuthenticationError` (401),
-  `NotFoundError` (404), `ConflictError` (409), `UnprocessableEntityError` (422),
-  `DatabaseError` (500). `app.onError(errorHandler)`
+- Throw typed errors from `errors.ts`: `ValidationError` (400), `NoProviderError` (400),
+  `AuthenticationError` (401), `ForbiddenError` (403), `DemoReadOnlyError` (403),
+  `AccountPendingError` (403), `NotFoundError` (404), `ConflictError` (409),
+  `ExpenseChangedError` (409), `PayloadTooLargeError` (413), `UnprocessableEntityError` (422),
+  `DatabaseError` (500) and `ScopeNotLoadedError` (500). `app.onError(errorHandler)`
   formats them all — don't try/catch in a route just to reshape an error.
 - Provider/sync failures throw `SyncError` with a `SyncErrorCode`; the global handler maps the
   code to its status (400/401/403/409/429/503). No local catch needed.
