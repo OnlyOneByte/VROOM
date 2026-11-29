@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { oklchToHex } from '#lib/theme/oklch-to-hex.ts';
 import { THEME_REGISTRY } from '#lib/theme/theme-registry.ts';
 import { formatCurrency } from '#lib/utils/formatters.ts';
 import {
@@ -49,7 +50,7 @@ describe('share card contents', () => {
 		expect(model.summary).toEqual([
 			'96 expenses and 31 fill-ups and charges.',
 			`Biggest month: March (${formatCurrency(900, 'EUR', 0)}).`,
-			'12% less than 2024.'
+			'Spent 12% less than in 2024.'
 		]);
 		expect(model.bars.map(b => b.label)).toEqual(['Fuel', 'Maintenance', 'Insurance', 'Parking']);
 		expect(model.bars[0]).toEqual({
@@ -70,6 +71,7 @@ describe('share card contents', () => {
 
 		expect(model.hero).toEqual({ label: 'Logged', value: '96 expenses' });
 		expect(model.bars[0]?.value).toBe('50%');
+		expect(model.summary[0]).toBe('Including 31 fill-ups and charges.');
 		expect(model.summary[1]).toBe('Biggest month: March.');
 		expect(model.stats.at(-1)).toEqual({ label: 'Cheapest to run', value: 'Daily Golf' });
 		expect(text).not.toContain('€');
@@ -87,7 +89,7 @@ describe('share card contents', () => {
 		const model = buildShareCard(input({ soFar: true, change: 8 }), DEFAULT_SHARE_OPTIONS);
 
 		expect(model.heading).toBe('2025 so far');
-		expect(model.summary.at(-1)).toBe('8% more than the same point in 2024.');
+		expect(model.summary.at(-1)).toBe('Spent 8% more than at the same point in 2024.');
 	});
 
 	it('leaves out what a quiet year does not have', () => {
@@ -155,6 +157,12 @@ describe('share card colours', () => {
 		expect(contrast(colors.text, colors.background)).toBeGreaterThanOrEqual(4.5);
 		expect(contrast(colors.muted, colors.background)).toBeGreaterThanOrEqual(4.5);
 		expect(contrast(colors.bar, colors.background)).toBeGreaterThanOrEqual(3);
+		expect(contrast(colors.bar, colors.track)).toBeGreaterThanOrEqual(3);
+	});
+
+	it.each(variants)('$name: the bars take the accent colour', ({ tokens }) => {
+		expect(shareCardColors(tokens).bar).toBe(oklchToHex(tokens['accent-ink']));
+		expect(shareCardColors(tokens).bar).not.toBe(shareCardColors(tokens).text);
 	});
 
 	it('covers every accent in both modes', () => {
@@ -217,11 +225,62 @@ describe('drawing the card', () => {
 		expect(label?.text.endsWith('…')).toBe(true);
 		expect(label?.text.length).toBeLessThan(long.length);
 	});
+
+	it('when the summary runs long, drops bars that would reach the stats, and says which it drew', () => {
+		const month = 'a month with a very long name that wraps the line over and over again';
+		const model = buildShareCard(
+			input({ biggestMonth: { name: month, value: 900 }, soFar: true }),
+			{ showAmounts: true, showCarNames: true }
+		);
+		const { ctx, calls } = fakeContext();
+
+		const drawn = drawShareCard(ctx as unknown as CanvasRenderingContext2D, model, colors);
+
+		const statsTop = Math.min(...calls.filter(c => c.text === 'Distance').map(c => c.y));
+		const barRects = ctx.fillRect.mock.calls.slice(1).map(c => Number(c[1]) + Number(c[3]));
+		expect(drawn.bars.length).toBeLessThan(model.bars.length);
+		expect(Math.max(...barRects)).toBeLessThan(statsTop);
+		const dropped = model.bars.at(-1)!;
+		expect(calls.some(c => c.text === dropped.label)).toBe(false);
+		expect(shareCardText(drawn)).not.toContain(dropped.label);
+	});
+
+	it('cuts text between characters, never through an emoji', () => {
+		const model = buildShareCard(
+			input({ categories: [{ label: `${'🚗'.repeat(40)}`, value: 100 }] }),
+			DEFAULT_SHARE_OPTIONS
+		);
+		const { ctx, calls } = fakeContext();
+
+		drawShareCard(ctx as unknown as CanvasRenderingContext2D, model, colors);
+
+		const label = calls.find(c => c.text.startsWith('🚗'))!.text;
+		expect(label.endsWith('…')).toBe(true);
+		expect(Array.from(label.slice(0, -1)).every(ch => ch === '🚗')).toBe(true);
+	});
 });
+
+function fakeFonts(
+	over: {
+		load?: () => Promise<unknown>;
+		check?: () => boolean;
+		families?: string[];
+	} = {}
+) {
+	const faces = (over.families ?? ['Hanken Grotesk', 'Barlow Condensed']).map(family => ({
+		family: `"${family}"`,
+		status: 'loaded'
+	}));
+	return {
+		load: vi.fn(over.load ?? (async () => [])),
+		check: vi.fn(over.check ?? (() => true)),
+		[Symbol.iterator]: () => faces[Symbol.iterator]()
+	};
+}
 
 describe('loading the card fonts', () => {
 	it('loads every font the card uses before it is drawn', async () => {
-		const fonts = { load: vi.fn(async () => []), check: vi.fn(() => true) };
+		const fonts = fakeFonts();
 
 		await loadShareCardFonts(fonts as unknown as FontFaceSet);
 
@@ -229,7 +288,23 @@ describe('loading the card fonts', () => {
 	});
 
 	it('refuses to draw when a font did not load, rather than use a fallback', async () => {
-		const fonts = { load: vi.fn(async () => []), check: vi.fn(() => false) };
+		const fonts = fakeFonts({ check: () => false });
+
+		await expect(loadShareCardFonts(fonts as unknown as FontFaceSet)).rejects.toBeInstanceOf(
+			ShareCardFontError
+		);
+	});
+
+	it('refuses when a font fails to load', async () => {
+		const fonts = fakeFonts({ load: async () => Promise.reject(new Error('network')) });
+
+		await expect(loadShareCardFonts(fonts as unknown as FontFaceSet)).rejects.toBeInstanceOf(
+			ShareCardFontError
+		);
+	});
+
+	it('refuses when a card font is not declared at all, even though check() then says yes', async () => {
+		const fonts = fakeFonts({ families: ['Hanken Grotesk'] });
 
 		await expect(loadShareCardFonts(fonts as unknown as FontFaceSet)).rejects.toBeInstanceOf(
 			ShareCardFontError

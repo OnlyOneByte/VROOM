@@ -48,9 +48,9 @@ function carsLine(input: YearShareInput, options: ShareOptions): string {
 
 function changeLine(input: YearShareInput): string | null {
 	if (input.change == null || Math.round(input.change) === 0) return null;
-	const than = input.soFar ? `the same point in ${input.year - 1}` : String(input.year - 1);
+	const than = input.soFar ? `at the same point in ${input.year - 1}` : `in ${input.year - 1}`;
 	const direction = input.change > 0 ? 'more' : 'less';
-	return `${formatNumber(Math.abs(input.change), 0)}% ${direction} than ${than}.`;
+	return `Spent ${formatNumber(Math.abs(input.change), 0)}% ${direction} than ${than}.`;
 }
 
 export function buildShareCard(input: YearShareInput, options: ShareOptions): ShareCardModel {
@@ -67,8 +67,11 @@ export function buildShareCard(input: YearShareInput, options: ShareOptions): Sh
 		fraction: largest > 0 ? c.value / largest : 0
 	}));
 
+	const fills = plural(input.fills, 'fill-up or charge', 'fill-ups and charges');
 	const summary = [
-		`${plural(input.expenses, 'expense', 'expenses')} and ${plural(input.fills, 'fill-up or charge', 'fill-ups and charges')}.`
+		options.showAmounts
+			? `${plural(input.expenses, 'expense', 'expenses')} and ${fills}.`
+			: `Including ${fills}.`
 	];
 	if (input.biggestMonth) {
 		summary.push(
@@ -139,7 +142,7 @@ export function shareCardColors(tokens: ThemeTokens): ShareCardColors {
 		background: hex(tokens.background, '#ffffff'),
 		text: hex(tokens.foreground, '#000000'),
 		muted: hex(tokens['muted-foreground'], '#555555'),
-		bar: hex(tokens.primary, '#000000'),
+		bar: hex(tokens['accent-ink'], '#000000'),
 		track: hex(tokens.muted, '#eeeeee')
 	};
 }
@@ -147,6 +150,7 @@ export function shareCardColors(tokens: ThemeTokens): ShareCardColors {
 export const CARD_WIDTH = 1080;
 export const CARD_HEIGHT = 1350;
 const PAD = 88;
+const BAR_ROW = 92;
 const UI_FONT = '"Hanken Grotesk"';
 const FIGURE_FONT = '"Barlow Condensed"';
 
@@ -164,9 +168,21 @@ export class ShareCardFontError extends Error {
 	}
 }
 
+const SHARE_CARD_FAMILIES = ['Hanken Grotesk', 'Barlow Condensed'];
+
 export async function loadShareCardFonts(fonts: FontFaceSet): Promise<void> {
-	await Promise.all(SHARE_CARD_FONTS.map(font => fonts.load(font)));
-	if (!SHARE_CARD_FONTS.every(font => fonts.check(font))) throw new ShareCardFontError();
+	try {
+		await Promise.all(SHARE_CARD_FONTS.map(font => fonts.load(font)));
+	} catch {
+		throw new ShareCardFontError();
+	}
+	const loaded = new Set(
+		[...fonts].filter(face => face.status === 'loaded').map(face => face.family.replace(/"/g, ''))
+	);
+	const ready =
+		SHARE_CARD_FAMILIES.every(family => loaded.has(family)) &&
+		SHARE_CARD_FONTS.every(font => fonts.check(font));
+	if (!ready) throw new ShareCardFontError();
 }
 
 type CardContext = Pick<
@@ -176,9 +192,9 @@ type CardContext = Pick<
 
 function fit(ctx: CardContext, text: string, width: number): string {
 	if (ctx.measureText(text).width <= width) return text;
-	let cut = text;
-	while (cut.length > 1 && ctx.measureText(`${cut}…`).width > width) cut = cut.slice(0, -1);
-	return `${cut.trimEnd()}…`;
+	const chars = Array.from(text);
+	while (chars.length > 1 && ctx.measureText(`${chars.join('')}…`).width > width) chars.pop();
+	return `${chars.join('').trimEnd()}…`;
 }
 
 function wrap(ctx: CardContext, text: string, width: number): string[] {
@@ -197,7 +213,11 @@ function wrap(ctx: CardContext, text: string, width: number): string[] {
 	return lines;
 }
 
-export function drawShareCard(ctx: CardContext, model: ShareCardModel, colors: ShareCardColors) {
+export function drawShareCard(
+	ctx: CardContext,
+	model: ShareCardModel,
+	colors: ShareCardColors
+): ShareCardModel {
 	const inner = CARD_WIDTH - PAD * 2;
 	const text = (value: string, font: string, color: string, x: number, y: number, max = inner) => {
 		ctx.font = font;
@@ -226,11 +246,15 @@ export function drawShareCard(ctx: CardContext, model: ShareCardModel, colors: S
 		}
 	}
 
-	if (model.bars.length > 0) {
+	const statY = CARD_HEIGHT - PAD - 120;
+	const barsTop = y + 100;
+	const room = Math.floor((statY - 24 - barsTop) / BAR_ROW);
+	const bars = model.bars.slice(0, Math.max(0, room));
+	if (bars.length > 0) {
 		y += 40;
 		text(model.barsTitle, `600 36px ${UI_FONT}`, colors.muted, PAD, y);
 		y += 60;
-		for (const bar of model.bars) {
+		for (const bar of bars) {
 			ctx.font = `600 36px ${UI_FONT}`;
 			const valueWidth = ctx.measureText(bar.value).width;
 			text(bar.label, `400 34px ${UI_FONT}`, colors.text, PAD, y, inner - valueWidth - 32);
@@ -244,7 +268,6 @@ export function drawShareCard(ctx: CardContext, model: ShareCardModel, colors: S
 		}
 	}
 
-	const statY = CARD_HEIGHT - PAD - 120;
 	const column = model.stats.length > 0 ? inner / model.stats.length : inner;
 	model.stats.forEach((stat, i) => {
 		const x = PAD + column * i;
@@ -252,24 +275,26 @@ export function drawShareCard(ctx: CardContext, model: ShareCardModel, colors: S
 		text(stat.value, `600 36px ${UI_FONT}`, colors.text, x, statY + 48, column - 24);
 	});
 	text('VROOM', `600 36px ${UI_FONT}`, colors.muted, PAD, CARD_HEIGHT - PAD - 8);
+	return { ...model, bars };
 }
 
 export async function renderShareCard(
 	model: ShareCardModel,
 	colors: ShareCardColors,
 	doc: Document = document
-): Promise<Blob> {
+): Promise<{ blob: Blob; drawn: ShareCardModel }> {
 	await loadShareCardFonts(doc.fonts);
 	const canvas = doc.createElement('canvas');
 	canvas.width = CARD_WIDTH;
 	canvas.height = CARD_HEIGHT;
 	const ctx = canvas.getContext('2d');
 	if (!ctx) throw new Error("This browser can't draw the card");
-	drawShareCard(ctx, model, colors);
-	return new Promise((resolve, reject) =>
+	const drawn = drawShareCard(ctx, model, colors);
+	const blob = await new Promise<Blob>((resolve, reject) =>
 		canvas.toBlob(
-			blob => (blob ? resolve(blob) : reject(new Error("The card couldn't be saved"))),
+			result => (result ? resolve(result) : reject(new Error("The card couldn't be saved"))),
 			'image/png'
 		)
 	);
+	return { blob, drawn };
 }
