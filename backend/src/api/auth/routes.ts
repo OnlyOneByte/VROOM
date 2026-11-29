@@ -47,6 +47,8 @@ import {
 } from './providers/registry';
 import { IDP_TIMEOUT_MS, NoVerifiedEmailError, type OAuthFlow } from './providers/types';
 import { sessionDetailsOf } from './session-details';
+import { storedSessionId } from './session-id';
+import { endSessionsStartedBy, sessionRoutes } from './session-routes';
 import {
   clearSessionCookie,
   consumeOAuthState,
@@ -809,11 +811,12 @@ routes.delete('/accounts/:id', requireAuth, authorize(ownAccount), async (c) => 
   const accountId = c.req.param('id');
   const result = await appContext().asyncDb.transaction(async (tx) => {
     const authRows = await tx
-      .select({ id: userProviders.id })
+      .select({ id: userProviders.id, providerType: userProviders.providerType })
       .from(userProviders)
       .where(and(eq(userProviders.userId, user.id), eq(userProviders.domain, 'auth')));
 
-    if (!authRows.some((row) => row.id === accountId)) {
+    const unlinked = authRows.find((row) => row.id === accountId);
+    if (!unlinked) {
       return { error: 'not_found' as const };
     }
 
@@ -830,6 +833,18 @@ routes.delete('/accounts/:id', requireAuth, authorize(ownAccount), async (c) => 
           eq(userProviders.domain, 'auth')
         )
       );
+
+    const methodStillLinked = authRows.some(
+      (row) => row.id !== accountId && row.providerType === unlinked.providerType
+    );
+    if (!methodStillLinked) {
+      await endSessionsStartedBy(
+        tx,
+        user.id,
+        unlinked.providerType,
+        storedSessionId(c.get('session').id)
+      );
+    }
 
     return { success: true as const };
   });
@@ -1117,5 +1132,7 @@ routes.get('/callback/provider/google', authRateLimiter, async (c) => {
     )
   );
 });
+
+routes.route('/sessions', sessionRoutes);
 
 export { routes };
