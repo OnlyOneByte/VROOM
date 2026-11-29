@@ -78,6 +78,27 @@ function toFetchBody(body: unknown): globalThis.BodyInit | undefined {
 	return undefined;
 }
 
+export const NETWORK_RETRY_DELAY_MS = 300;
+
+function canRetry(method: string | undefined): boolean {
+	const online = typeof navigator === 'undefined' || navigator.onLine !== false;
+	return online && (method ?? 'GET').toUpperCase() === 'GET';
+}
+
+function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
+	return new Promise((resolve, reject) => {
+		const timer = setTimeout(resolve, ms);
+		signal?.addEventListener(
+			'abort',
+			() => {
+				clearTimeout(timer);
+				reject(signal.reason);
+			},
+			{ once: true }
+		);
+	});
+}
+
 async function fetchOrThrow(url: string, options: ApiOptions): Promise<Response> {
 	const { body, headers: customHeaders, method, signal } = options;
 	const fullUrl = url.startsWith('http') ? url : `${getApiBaseUrl()}${url}`;
@@ -87,18 +108,21 @@ async function fetchOrThrow(url: string, options: ApiOptions): Promise<Response>
 		headers['Content-Type'] = 'application/json';
 	}
 
+	const send = () =>
+		fetch(fullUrl, { method, credentials: 'include', headers, signal, body: toFetchBody(body) });
 	let response: Response;
 	try {
-		response = await fetch(fullUrl, {
-			method,
-			credentials: 'include',
-			headers,
-			signal,
-			body: toFetchBody(body)
-		});
+		response = await send();
 	} catch (error) {
 		if (signal?.aborted) throw signal.reason ?? error;
-		throw new NetworkError(error);
+		if (!canRetry(method)) throw new NetworkError(error);
+		await pause(NETWORK_RETRY_DELAY_MS, signal);
+		try {
+			response = await send();
+		} catch (retryError) {
+			if (signal?.aborted) throw signal.reason ?? retryError;
+			throw new NetworkError(retryError);
+		}
 	}
 
 	if (!response.ok) {

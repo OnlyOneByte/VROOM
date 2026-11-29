@@ -94,7 +94,9 @@ describe('authApi.getProviders', () => {
 	});
 
 	it('wraps a transport failure in a NetworkError', async () => {
-		mockFetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+		mockFetch
+			.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+			.mockRejectedValueOnce(new TypeError('Failed to fetch'));
 
 		const error = await rejectionOf(authApi.getProviders());
 
