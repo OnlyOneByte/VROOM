@@ -3,6 +3,9 @@ import { authStore } from '../auth.svelte';
 import { recentlySynced, rememberSynced } from '#lib/utils/sync/recently-synced.svelte.ts';
 import type { User } from '../../types/index.js';
 
+const releasePushForSignOut = vi.hoisted(() => vi.fn(() => Promise.resolve<string | null>(null)));
+vi.mock('#lib/utils/push.ts', () => ({ releasePushForSignOut }));
+
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
 
@@ -200,6 +203,21 @@ describe('Auth Store', () => {
 			expect(authStore.isLoading).toBe(false);
 			expect(authStore.error).toBe(null);
 			expect(authStore.token).toBe(null);
+		});
+
+		it("turns this device's push off first and names its endpoint in the logout request", async () => {
+			authStore.setUser(mockUser, 'test-token');
+			releasePushForSignOut.mockResolvedValueOnce('https://push.example/device');
+			mockFetch.mockResolvedValueOnce(mockApiResponse(null));
+
+			await authStore.logout();
+
+			expect(releasePushForSignOut).toHaveBeenCalledTimes(1);
+			const [url, init] = mockFetch.mock.calls[0] as [string, { body?: unknown }];
+			expect(url).toContain('/auth/logout');
+			expect(JSON.parse(String(init.body))).toEqual({
+				pushEndpoint: 'https://push.example/device'
+			});
 		});
 
 		it('forgets rows that were just synced, so the next person on the device never sees them', async () => {

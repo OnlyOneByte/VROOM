@@ -21,6 +21,7 @@ const {
 	getNotificationPermission,
 	isPushSupported,
 	pushStatusLabel,
+	releasePushForSignOut,
 	urlBase64ToUint8Array
 } = await import('../push');
 type PushStatus = import('../push').PushStatus;
@@ -308,5 +309,29 @@ describe('push browser integration', () => {
 		pushApiMock.unsubscribe.mockResolvedValue({ removed: true });
 		await expect(disablePush()).rejects.toThrow('browser refused');
 		expect(pushApiMock.unsubscribe).toHaveBeenCalledWith('https://push.example/stuck');
+	});
+
+	test('releasePushForSignOut turns push off and hands back the endpoint', async () => {
+		const existing = fakeSubscription('https://push.example/leaving');
+		installPushEnvironment({ existing });
+		pushApiMock.unsubscribe.mockResolvedValue({ removed: true });
+		expect(await releasePushForSignOut()).toBe('https://push.example/leaving');
+		expect(existing.unsubscribe).toHaveBeenCalledTimes(1);
+		expect(pushApiMock.unsubscribe).toHaveBeenCalledWith('https://push.example/leaving');
+	});
+
+	test('releasePushForSignOut still hands back the endpoint when offline', async () => {
+		const existing = fakeSubscription('https://push.example/offline');
+		installPushEnvironment({ existing });
+		pushApiMock.unsubscribe.mockRejectedValue(new TypeError('Failed to fetch'));
+		expect(await releasePushForSignOut()).toBe('https://push.example/offline');
+		expect(existing.unsubscribe).toHaveBeenCalledTimes(1);
+	});
+
+	test('releasePushForSignOut is null without a subscription or push support', async () => {
+		expect(await releasePushForSignOut()).toBeNull();
+		installPushEnvironment({ existing: null });
+		expect(await releasePushForSignOut()).toBeNull();
+		expect(pushApiMock.unsubscribe).not.toHaveBeenCalled();
 	});
 });

@@ -115,6 +115,15 @@ export async function enablePush(): Promise<PushEnableOutcome> {
 	}
 }
 
+export async function releasePushForSignOut(): Promise<string | null> {
+	const endpoint = await getExistingSubscription().then(
+		sub => sub?.endpoint ?? null,
+		() => null
+	);
+	if (endpoint) await disablePush().catch(() => undefined);
+	return endpoint;
+}
+
 export async function disablePush(): Promise<void> {
 	const sub = await getExistingSubscription();
 	if (!sub) return;

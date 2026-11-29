@@ -105,7 +105,7 @@ describe('GET /expenses/count', () => {
 
     const query = `?vehicleId=${vehicleId}`;
     expect(await countOf(asB, query)).toBe(await summaryCountOf(asB, query));
-    expect(await countOf(asB, query)).toBeGreaterThan(0);
+    expect(await countOf(asB, query)).toBe(1);
   });
 
   test('a vehicle the caller cannot read is 404', async () => {
