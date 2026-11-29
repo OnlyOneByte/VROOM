@@ -27,6 +27,28 @@ import type { Environment } from './types';
 const COMMUNITY_STATS_MIN_GROUP_FLOOR = 20;
 const COMMUNITY_STATS_MIN_GROUP_DEFAULT = 30;
 
+function wholeNumberSetting(
+  name: string,
+  raw: string | undefined,
+  fallback: number,
+  [min, max]: [number, number]
+): number {
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`${name} must be a whole number from ${min} to ${max}`);
+  }
+  return value;
+}
+
+export function parseSchedulerInterval(raw: string | undefined): number {
+  return wholeNumberSetting('REMINDER_SCHEDULER_INTERVAL_MINUTES', raw, 60, [0, 60]);
+}
+
+export function parseSchedulerStartHour(raw: string | undefined): number {
+  return wholeNumberSetting('REMINDER_SCHEDULER_START_HOUR', raw, 8, [0, 23]);
+}
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z
@@ -110,26 +132,8 @@ const envSchema = z.object({
   VAPID_PUBLIC_KEY: z.string().optional(),
   VAPID_PRIVATE_KEY: z.string().optional(),
   VAPID_SUBJECT: z.string().optional(),
-  REMINDER_SCHEDULER_INTERVAL_MINUTES: z
-    .string()
-    .default('60')
-    .transform((val) => {
-      const minutes = Number(val);
-      if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440)
-        throw new Error(
-          'REMINDER_SCHEDULER_INTERVAL_MINUTES must be a whole number from 0 to 1440'
-        );
-      return minutes;
-    }),
-  REMINDER_SCHEDULER_START_HOUR: z
-    .string()
-    .default('8')
-    .transform((val) => {
-      const hour = Number(val);
-      if (!Number.isInteger(hour) || hour < 0 || hour > 23)
-        throw new Error('REMINDER_SCHEDULER_START_HOUR must be a whole number from 0 to 23');
-      return hour;
-    }),
+  REMINDER_SCHEDULER_INTERVAL_MINUTES: z.string().optional().transform(parseSchedulerInterval),
+  REMINDER_SCHEDULER_START_HOUR: z.string().optional().transform(parseSchedulerStartHour),
   COMMUNITY_STATS: z.enum(['off', 'local']).default('local'),
   LOCAL_OCR: z.enum(['on', 'off']).default('on'),
   COMMUNITY_STATS_MIN_GROUP: z

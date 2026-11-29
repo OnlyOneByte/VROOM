@@ -26,7 +26,7 @@ export async function runReminderSchedule(now: Date = new Date()): Promise<Sched
       continue;
     }
     try {
-      await reminderTriggerService.processOverdueReminders(owner.userId, timeZone);
+      await reminderTriggerService.processOverdueReminders(owner.userId, timeZone, now);
       run.processed += 1;
     } catch (error) {
       run.failed += 1;
