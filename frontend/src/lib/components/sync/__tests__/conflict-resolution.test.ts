@@ -14,6 +14,8 @@ vi.mock('#lib/utils/sync/sync-manager.ts', async () => {
 });
 
 const { syncConflicts } = await import('#lib/utils/sync/sync-state.svelte.ts');
+const { formatCurrency, formatDate } = await import('#lib/utils/formatters.ts');
+const { getCategoryLabel } = await import('#lib/utils/chart-colors.ts');
 const SyncConflictResolver = (await import('../SyncConflictResolver.svelte')).default;
 
 function conflict(id: string, overrides: Partial<SyncConflict['localExpense']> = {}): SyncConflict {
@@ -23,9 +25,11 @@ function conflict(id: string, overrides: Partial<SyncConflict['localExpense']> =
 			id: `server-${id}`,
 			tags: ['service'],
 			amount: 40,
-			date: '2026-01-05',
+			date: '2026-01-09',
 			description: 'Edited on the laptop',
-			category: 'maintenance'
+			category: 'fuel',
+			volume: 28,
+			charge: 9
 		},
 		localExpense: {
 			id,
@@ -59,22 +63,31 @@ beforeEach(() => {
 });
 
 describe('choosing a version', () => {
-	it('shows both versions side by side so the user can tell them apart', async () => {
+	it('shows each version in its own column, field by field', async () => {
 		const dialog = await open(conflict('a', { volume: 31.5, charge: 12 }));
 		const [mine, theirs] = within(dialog)
 			.getAllByRole('heading', { level: 4 })
 			.map(heading => heading.parentElement?.parentElement as HTMLElement);
+		const field = (column: HTMLElement | undefined, label: string) =>
+			within(column as HTMLElement)
+				.getByText(label)
+				.nextElementSibling?.textContent?.trim();
 
-		expect(within(mine as HTMLElement).getByText('oil, filter')).toBeInTheDocument();
-		expect(
-			within(mine as HTMLElement).getByText('Saved offline at the garage')
-		).toBeInTheDocument();
-		expect(within(mine as HTMLElement).getByText('31.5')).toBeInTheDocument();
-		expect(within(mine as HTMLElement).getByText('12')).toBeInTheDocument();
-		expect(within(mine as HTMLElement).getByText(/42/)).toBeInTheDocument();
-		expect(within(theirs as HTMLElement).getByText('Edited on the laptop')).toBeInTheDocument();
-		expect(within(theirs as HTMLElement).getByText('service')).toBeInTheDocument();
-		expect(within(theirs as HTMLElement).getByText(/40/)).toBeInTheDocument();
+		expect(field(mine, 'Category:')).toBe(getCategoryLabel('maintenance'));
+		expect(field(mine, 'Tags:')).toBe('oil, filter');
+		expect(field(mine, 'Amount:')).toBe(formatCurrency(42));
+		expect(field(mine, 'Date:')).toBe(formatDate('2026-01-05'));
+		expect(field(mine, 'Description:')).toBe('Saved offline at the garage');
+		expect(field(mine, 'Volume:')).toBe('31.5');
+		expect(field(mine, 'Charge:')).toBe('12');
+
+		expect(field(theirs, 'Category:')).toBe(getCategoryLabel('fuel'));
+		expect(field(theirs, 'Tags:')).toBe('service');
+		expect(field(theirs, 'Amount:')).toBe(formatCurrency(40));
+		expect(field(theirs, 'Date:')).toBe(formatDate('2026-01-09'));
+		expect(field(theirs, 'Description:')).toBe('Edited on the laptop');
+		expect(field(theirs, 'Volume:')).toBe('28');
+		expect(field(theirs, 'Charge:')).toBe('9');
 	});
 
 	it('"Keep my version" resolves this conflict with the local copy', async () => {
@@ -99,16 +112,17 @@ describe('choosing a version', () => {
 describe('after a choice', () => {
 	it('a resolved conflict leaves the queue and the next one is shown', async () => {
 		const second = conflict('b', { description: 'Second offline entry' });
-		await open(conflict('a'), second);
-		expect(screen.getByText('2 conflicts need resolution')).toBeInTheDocument();
+		await open(conflict('a'), second, conflict('c', { description: 'Third offline entry' }));
+		expect(screen.getByText('3 conflicts need resolution')).toBeInTheDocument();
 
 		await fireEvent.click(keepMine());
 
 		await waitFor(() =>
-			expect(screen.getByText('1 conflict needs resolution')).toBeInTheDocument()
+			expect(screen.getByText('2 conflicts need resolution')).toBeInTheDocument()
 		);
-		expect(syncConflicts.current.map(c => c.id)).toEqual(['b']);
+		expect(syncConflicts.current.map(c => c.id)).toEqual(['b', 'c']);
 		expect(screen.getByText('Second offline entry')).toBeInTheDocument();
+		expect(screen.queryByText('Third offline entry')).toBeNull();
 
 		await fireEvent.click(keepServer());
 		expect(resolveConflict).toHaveBeenLastCalledWith(second, 'keep_server');

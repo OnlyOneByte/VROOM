@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OfflineExpense } from '../../offline-storage';
 import type { SyncConflict } from '../sync-state.svelte';
+import { ApiError, userFacingErrorMessage } from '../../error-handling';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn(() => Promise.resolve()) }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
@@ -245,6 +246,68 @@ describe('retrying one entry after a transient failure', () => {
 		expect(writes()).toEqual([]);
 	});
 
+	it('an entry discarded or synced before the retry fires is not sent again', async () => {
+		await failOnceThen(() => ({ status: 201, data: serverRow() }));
+		storage.saveOfflineExpenses([]);
+
+		await vi.advanceTimersByTimeAsync(RETRY_DELAY_MS);
+		expect(writes()).toEqual([]);
+
+		await failOnceThen(() => ({ status: 201, data: serverRow() }));
+		storage.markExpenseAsSynced('offline-1', 'server-9');
+
+		await vi.advanceTimersByTimeAsync(RETRY_DELAY_MS);
+		expect(writes()).toEqual([]);
+	});
+
+	it('a conflict already waiting for the user is not queued twice', async () => {
+		await failOnceThen(call =>
+			call.method === 'POST' ? { status: 201, data: serverRow({ expenseAmount: 40 }) } : undefined
+		);
+		sync.syncConflicts.current = [conflictFor(local())];
+
+		await vi.advanceTimersByTimeAsync(RETRY_DELAY_MS);
+
+		expect(writes().map(call => call.method)).toEqual(['POST']);
+		expect(sync.syncConflicts.current).toHaveLength(1);
+	});
+
+	it('a new temporary failure on retry is recorded on the entry', async () => {
+		const first = userFacingErrorMessage(new ApiError('Server Error', 500));
+		const again = userFacingErrorMessage(new ApiError('Slow down', 429));
+		expect(again).not.toBe(first);
+		await failOnceThen(call =>
+			call.method === 'POST' ? { status: 429, message: 'Slow down' } : undefined
+		);
+		expect(stored()?.lastError).toBe(first);
+
+		await vi.advanceTimersByTimeAsync(RETRY_DELAY_MS);
+
+		expect(stored()?.lastError).toBe(again);
+		expect(stored()?.needsAttention).toBeFalsy();
+		expect(stored()?.synced).toBe(false);
+	});
+
+	it('the queue shows a delivered entry as synced even when saving to this device fails', async () => {
+		await failOnceThen(call =>
+			call.method === 'POST'
+				? { status: 201, data: serverRow({ createdAt: 'x', updatedAt: 'x' }) }
+				: undefined
+		);
+		const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+			throw new DOMException('Quota exceeded', 'QuotaExceededError');
+		});
+
+		try {
+			await vi.advanceTimersByTimeAsync(RETRY_DELAY_MS);
+		} finally {
+			setItem.mockRestore();
+		}
+
+		expect(writes().map(call => call.method)).toEqual(['POST']);
+		expect(offline.offlineExpenseQueue.current.find(e => e.id === 'offline-1')?.synced).toBe(true);
+	});
+
 	it('going offline before the retry fires sends nothing', async () => {
 		await failOnceThen(() => ({ status: 201, data: serverRow() }));
 		offline.onlineStatus.current = false;
@@ -276,6 +339,31 @@ describe('Retry on a parked entry', () => {
 		);
 		expect(writes().map(call => call.method)).toEqual(['POST']);
 		expect(writes()[0]?.body).toMatchObject({ clientId: 'cid-1', expenseAmount: 42 });
+	});
+});
+
+describe('the retry budget', () => {
+	it('stops scheduling retries once spent, and Retry on the entry gives it a fresh one', async () => {
+		vi.useFakeTimers();
+		sync.syncConfig.current = { ...sync.syncConfig.current, maxRetries: 1 };
+		storage.saveOfflineExpenses([local()]);
+		replies = [
+			call => (call.method === 'POST' ? { status: 500, message: 'Server Error' } : undefined)
+		];
+		const posts = () => calls.filter(call => call.method === 'POST').length;
+
+		await sync.syncManager.syncAll();
+		await vi.advanceTimersByTimeAsync(RETRY_DELAY_MS);
+		expect(posts()).toBe(2);
+
+		await sync.syncManager.syncAll();
+		await vi.advanceTimersByTimeAsync(RETRY_DELAY_MS * 8);
+		expect(posts()).toBe(3);
+
+		sync.syncManager.retryEntry('offline-1');
+		await vi.waitFor(() => expect(posts()).toBe(4));
+		await vi.advanceTimersByTimeAsync(RETRY_DELAY_MS);
+		expect(posts()).toBe(5);
 	});
 });
 
