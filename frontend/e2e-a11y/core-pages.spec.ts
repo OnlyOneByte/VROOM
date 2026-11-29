@@ -75,7 +75,7 @@ async function openDemoGarage(page: Page): Promise<Garage> {
 	return { vehicleId, expenseId: other.id, fillUpId: fillUp.id };
 }
 
-const UNDRAWN_CHART = 'main [data-slot="skeleton"][role="img"]';
+const UNDRAWN_CHART = 'main [data-slot="skeleton"]';
 
 async function drawEveryChart(page: Page) {
 	await page.evaluate(() => {
@@ -106,10 +106,18 @@ async function settled(page: Page) {
 
 async function blockingViolations(page: Page, testInfo: TestInfo, label: string) {
 	await settled(page);
-	await expect(
-		page.locator('main').getByText(/Couldn.t load/),
-		`${label} shows its data, not a load error`
-	).toHaveCount(0);
+	await expect
+		.poll(
+			() =>
+				page
+					.locator('main')
+					.getByText(/Couldn.t load/)
+					.evaluateAll(els =>
+						els.map(el => el.parentElement?.parentElement?.textContent?.replace(/\s+/g, ' ').trim())
+					),
+			{ message: `${label} shows its data, not a load error` }
+		)
+		.toEqual([]);
 	await drawEveryChart(page);
 	await page.addStyleTag({ content: FREEZE_MOTION });
 	const { violations } = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();

@@ -81,8 +81,16 @@
 		}
 	}
 
+	let loadedKey = '';
 	$effect(() => {
-		if (open && params) void load(params);
+		if (!open || !params) {
+			loadedKey = '';
+			return;
+		}
+		const key = JSON.stringify(params);
+		if (key === loadedKey) return;
+		loadedKey = key;
+		void load(params);
 	});
 
 	let expensesHref = $derived(

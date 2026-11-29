@@ -63,12 +63,9 @@ jobs:
         run: bun run build
 
   backend-postgres:
-    # Optional: never a required check. It runs the raw SQL captured on SQLite against Postgres
-    # (PGlite, in process) so each bring-your-own-SQL step proves itself; see #1634.
-    name: Backend Tests (Postgres, optional)
+    name: Backend Tests (Postgres)
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    continue-on-error: true
     defaults:
       run:
         working-directory: ./backend

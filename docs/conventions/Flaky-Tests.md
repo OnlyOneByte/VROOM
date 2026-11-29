@@ -26,6 +26,7 @@ When a test fails and the failure has no cause in the change being tested, **the
 |---|---|---|
 | Playwright (`frontend/e2e/`) | Add `@quarantine` to the test's title, and the `flaky` issue number to its body | The **Quarantined E2E** job, which isn't a required check. The required E2E shards run with `--grep-invert @quarantine` |
 | Vitest (`frontend/src`) and `bun test` (`backend/`) | `test.skip`, with the `flaky` issue number in the test name | Nowhere until it's fixed, so fix these first |
+| A backend file that flakes only in **Backend Tests (Postgres)** | Remove the file from `backend/src/test-helpers/postgres-suites.txt`, and put the file and the `flaky` issue number in the PR | The required SQLite **Backend Tests**. Add it back to the list in the PR that fixes it |
 
 Remove the tag or the `skip` in the PR that fixes the test, and close the issue there.
 

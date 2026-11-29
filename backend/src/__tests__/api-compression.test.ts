@@ -18,7 +18,7 @@ let ctx: TestApp;
 beforeEach(async () => {
   ctx = await createTestApp();
   for (let i = 0; i < 30; i++) {
-    ctx.sqlite.run(
+    await ctx.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES (?, ?, 'Toyota', 'Camry', 2022)`,
       [`veh-${i}`, ctx.user.id]
     );

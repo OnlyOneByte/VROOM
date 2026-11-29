@@ -118,7 +118,7 @@ describe('POST /api/v1/assistant/chat', () => {
   test('analytics tools group by the timeZone the client sends', async () => {
     await seedLlmProvider(ctx);
     const vehicleId = await seedVehicle(ctx);
-    ctx.sqlite.run(
+    await ctx.sql.run(
       'INSERT INTO expenses (id, vehicle_id, user_id, category, expense_amount, date) VALUES (?, ?, ?, ?, ?, ?)',
       [
         'jan-1-auckland',
@@ -168,10 +168,10 @@ describe('POST /api/v1/assistant/chat', () => {
   test('tools only return the session user’s data', async () => {
     await seedLlmProvider(ctx);
     const mine = await seedVehicle(ctx, { make: 'Mine', model: 'Car', year: 2022 });
-    ctx.sqlite.run(
+    await ctx.sql.run(
       `INSERT INTO users (id, email, display_name) VALUES ('other-llm-route', 'o@test.com', 'Other')`
     );
-    ctx.sqlite.run(
+    await ctx.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('veh-foreign', 'other-llm-route', 'Foreign', 'Car', 2022)`
     );
     stubScript([callTurn('listVehicles', '{}'), answerTurn('You have 1 vehicle.')]);

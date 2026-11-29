@@ -34,17 +34,18 @@ function signUp(email: string) {
   });
 }
 
-function setMode(mode: string, domains = ''): void {
-  ctx.sqlite.run(
+async function setMode(mode: string, domains = ''): Promise<void> {
+  await ctx.sql.run(
     'UPDATE server_settings SET signup_mode = ?, allowed_email_domains = ? WHERE id = 1',
     [mode, domains]
   );
 }
 
-function userByEmail(email: string) {
-  return ctx.sqlite
-    .query('SELECT id, pending_approval_at AS pending FROM users WHERE email = ?')
-    .get(email) as { id: string; pending: number | null } | null;
+async function userByEmail(email: string) {
+  return (await ctx.sql.get(
+    'SELECT id, pending_approval_at AS pending FROM users WHERE email = ?',
+    [email]
+  )) as { id: string; pending: number | null } | null;
 }
 
 const WAITING_MAY_USE = new Set([
@@ -56,23 +57,22 @@ const WAITING_MAY_USE = new Set([
   'GET /api/v1/auth/callback/provider/google',
 ]);
 
-function shareHolder(shareId: string): string | null {
+async function shareHolder(shareId: string): Promise<string | null> {
   return (
-    ctx.sqlite
-      .query('SELECT shared_with_id AS id FROM vehicle_shares WHERE id = ?')
-      .get(shareId) as {
+    (await ctx.sql.get('SELECT shared_with_id AS id FROM vehicle_shares WHERE id = ?', [
+      shareId,
+    ])) as {
       id: string | null;
     }
   ).id;
 }
 
-function serverRoles(userId: string): string[] {
+async function serverRoles(userId: string): Promise<string[]> {
   return (
-    ctx.sqlite
-      .query(
-        'SELECT role_id AS r FROM role_assignments WHERE user_id = ? AND scope_id IS NULL ORDER BY r'
-      )
-      .all(userId) as { r: string }[]
+    (await ctx.sql.all(
+      'SELECT role_id AS r FROM role_assignments WHERE user_id = ? AND scope_id IS NULL ORDER BY r',
+      [userId]
+    )) as { r: string }[]
   ).map((row) => row.r);
 }
 
@@ -97,43 +97,43 @@ afterEach(() => {
 
 describe('sign-up modes', () => {
   test('open admits a new member', async () => {
-    setMode('open');
+    await setMode('open');
     expect(await signUp('open@example.com')).toHaveProperty('userId');
-    const user = userByEmail('open@example.com');
+    const user = await userByEmail('open@example.com');
     expect(user?.pending).toBeNull();
-    expect(serverRoles(user?.id ?? '')).toEqual(['builtin_member']);
+    expect(await serverRoles(user?.id ?? '')).toEqual(['builtin_member']);
   });
 
   test.each([
     ['invite', 'signup_invite_required'],
     ['closed', 'signup_closed'],
   ])('%s refuses a stranger with a clear reason and no user row', async (mode, code) => {
-    setMode(mode);
+    await setMode(mode);
     expect(await signUp('stranger@example.com')).toEqual({
       redirect: `${frontend}/auth?auth_error=${code}`,
     });
-    expect(userByEmail('stranger@example.com')).toBeNull();
+    expect(await userByEmail('stranger@example.com')).toBeNull();
   });
 
   test('allowed domains admit listed domains only', async () => {
-    setMode('open', 'example.com');
+    await setMode('open', 'example.com');
     expect(await signUp('ok@example.com')).toHaveProperty('userId');
     expect(await signUp('no@elsewhere.org')).toEqual({
       redirect: `${frontend}/auth?auth_error=signup_domain_not_allowed`,
     });
-    expect(userByEmail('no@elsewhere.org')).toBeNull();
+    expect(await userByEmail('no@elsewhere.org')).toBeNull();
   });
 
   test('a pending vehicle-share invite from an active owner admits its email in invite only', async () => {
-    setMode('invite');
+    await setMode('invite');
     const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Fit', year: 2018 });
-    ctx.sqlite.run(
+    await ctx.sql.run(
       "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, level, status, invited_email) VALUES ('s1', ?, ?, 'viewer', 'pending', 'friend@example.com')",
       [vehicleId, ctx.user.id]
     );
     expect(await signUp('friend@example.com')).toHaveProperty('userId');
-    ctx.sqlite.run('UPDATE users SET disabled_at = 1 WHERE id = ?', [ctx.user.id]);
-    ctx.sqlite.run(
+    await ctx.sql.run('UPDATE users SET disabled_at = 1 WHERE id = ?', [ctx.user.id]);
+    await ctx.sql.run(
       "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, level, status, invited_email) VALUES ('s2', ?, ?, 'viewer', 'pending', 'late@example.com')",
       [vehicleId, ctx.user.id]
     );
@@ -141,21 +141,21 @@ describe('sign-up modes', () => {
   });
 
   test('a signed-out visitor can read the mode and whether domains are limited, not the domains', async () => {
-    setMode('approval', 'example.com,corp.example');
+    await setMode('approval', 'example.com,corp.example');
     const res = await ctx.anon('GET', '/api/v1/auth/signup');
     expect(res.status).toBe(200);
     const body = await res.text();
     expect(JSON.parse(body).data).toEqual({ mode: 'approval', domainRestricted: true });
     expect(body).not.toContain('example.com');
 
-    setMode('invite');
+    await setMode('invite');
     signupConfig.mode = 'closed';
     const locked = await json<DataEnvelope<unknown>>(await ctx.anon('GET', '/api/v1/auth/signup'));
     expect(locked.data).toEqual({ mode: 'closed', domainRestricted: false });
   });
 
   test('SIGNUP_MODE wins over the stored mode and locks it', async () => {
-    setMode('open');
+    await setMode('open');
     signupConfig.mode = 'closed';
     expect(await signUp('blocked@example.com')).toHaveProperty('redirect');
     const settings = await json<DataEnvelope<{ mode: string; modeLocked: boolean }>>(
@@ -166,18 +166,18 @@ describe('sign-up modes', () => {
   });
 
   test('the first account on an empty server is admin, bypasses the mode, and starts invite only', async () => {
-    ctx.sqlite.run('DELETE FROM users');
-    ctx.sqlite.run('DELETE FROM server_settings');
+    await ctx.sql.run('DELETE FROM users');
+    await ctx.sql.run('DELETE FROM server_settings');
     signupConfig.mode = 'closed';
     const first = await signUp('owner@example.com');
     expect(first).toHaveProperty('userId');
-    expect(serverRoles((first as { userId: string }).userId)).toEqual([
+    expect(await serverRoles((first as { userId: string }).userId)).toEqual([
       'builtin_admin',
       'builtin_member',
     ]);
     signupConfig.mode = undefined;
     expect(
-      (ctx.sqlite.query('SELECT signup_mode AS m FROM server_settings').get() as { m: string }).m
+      ((await ctx.sql.get('SELECT signup_mode AS m FROM server_settings')) as { m: string }).m
     ).toBe('invite');
     expect(await signUp('second@example.com')).toEqual({
       redirect: `${frontend}/auth?auth_error=signup_invite_required`,
@@ -185,15 +185,15 @@ describe('sign-up modes', () => {
   });
 
   test('with ADMIN_EMAILS set, only a listed email becomes the first admin', async () => {
-    ctx.sqlite.run('DELETE FROM users');
-    ctx.sqlite.run('DELETE FROM server_settings');
+    await ctx.sql.run('DELETE FROM users');
+    await ctx.sql.run('DELETE FROM server_settings');
     adminConfig.adminEmails = ['boss@example.com'];
     expect(await signUp('stranger@example.com')).toEqual({
       redirect: `${frontend}/auth?auth_error=signup_invite_required`,
     });
-    expect(userByEmail('stranger@example.com')).toBeNull();
+    expect(await userByEmail('stranger@example.com')).toBeNull();
     const boss = (await signUp('Boss@Example.com')) as { userId: string };
-    expect(serverRoles(boss.userId)).toEqual(['builtin_admin', 'builtin_member']);
+    expect(await serverRoles(boss.userId)).toEqual(['builtin_admin', 'builtin_member']);
   });
 });
 
@@ -202,7 +202,7 @@ describe('a server with no admin', () => {
 
   beforeEach(async () => {
     ({ ensureServerAdmin } = await import('../store'));
-    ctx.sqlite.run('DELETE FROM users');
+    await ctx.sql.run('DELETE FROM users');
     for (const [id, created, disabled, pending] of [
       ['disabled', 1, 1, null],
       ['undated', null, null, null],
@@ -210,7 +210,7 @@ describe('a server with no admin', () => {
       ['oldest', 3, null, null],
       ['newer', 4, null, null],
     ] as const) {
-      ctx.sqlite.run(
+      await ctx.sql.run(
         'INSERT INTO users (id, email, display_name, created_at, disabled_at, pending_approval_at) VALUES (?, ?, ?, ?, ?, ?)',
         [id, `${id}@example.com`, id, created, disabled, pending]
       );
@@ -220,21 +220,21 @@ describe('a server with no admin', () => {
   test('gets its oldest active, dated account as admin at startup, once', async () => {
     expect(await (await asyncDb()).transaction((tx) => ensureServerAdmin(tx))).toBe('oldest');
     expect(await (await asyncDb()).transaction((tx) => ensureServerAdmin(tx))).toBeNull();
-    expect(serverRoles('oldest')).toEqual(['builtin_admin']);
+    expect(await serverRoles('oldest')).toEqual(['builtin_admin']);
   });
 
   test('does not pick a new admin after the admin is later removed', async () => {
     expect(await (await asyncDb()).transaction((tx) => ensureServerAdmin(tx))).toBe('oldest');
-    ctx.sqlite.run('DELETE FROM role_assignments');
+    await ctx.sql.run('DELETE FROM role_assignments');
     expect(await (await asyncDb()).transaction((tx) => ensureServerAdmin(tx))).toBeNull();
-    expect(serverRoles('newer')).toEqual([]);
+    expect(await serverRoles('newer')).toEqual([]);
   });
 
   test('with ADMIN_EMAILS set, gets only a listed account as admin', async () => {
     adminConfig.adminEmails = ['newer@example.com', 'disabled@example.com'];
     expect(await (await asyncDb()).transaction((tx) => ensureServerAdmin(tx))).toBe('newer');
-    ctx.sqlite.run('DELETE FROM role_assignments');
-    ctx.sqlite.run('UPDATE server_settings SET admin_assigned_at = NULL');
+    await ctx.sql.run('DELETE FROM role_assignments');
+    await ctx.sql.run('UPDATE server_settings SET admin_assigned_at = NULL');
     adminConfig.adminEmails = ['nobody@example.com'];
     expect(await (await asyncDb()).transaction((tx) => ensureServerAdmin(tx))).toBeNull();
   });
@@ -242,9 +242,9 @@ describe('a server with no admin', () => {
 
 describe('approval', () => {
   test('a waiting account reaches no data route until an admin approves it', async () => {
-    setMode('approval');
+    await setMode('approval');
     const { userId } = (await signUp('waiting@example.com')) as { userId: string };
-    expect(serverRoles(userId)).toEqual([]);
+    expect(await serverRoles(userId)).toEqual([]);
     const waiting = (await requestAs(ctx, userId)).request;
 
     const reachable: string[] = [];
@@ -275,30 +275,30 @@ describe('approval', () => {
     expect((await admin('POST', `/api/v1/admin/pending-accounts/${userId}/approve`)).status).toBe(
       200
     );
-    expect(serverRoles(userId)).toEqual(['builtin_member']);
+    expect(await serverRoles(userId)).toEqual(['builtin_member']);
     expect((await waiting('GET', '/api/v1/vehicles')).status).toBe(200);
   });
 
   test('a vehicle-share invite reaches a waiting account only once it is approved', async () => {
-    setMode('approval');
+    await setMode('approval');
     const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Fit', year: 2018 });
-    ctx.sqlite.run(
+    await ctx.sql.run(
       "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, level, status, invited_email) VALUES ('s1', ?, ?, 'viewer', 'pending', 'later@example.com')",
       [vehicleId, ctx.user.id]
     );
     const { userId } = (await signUp('later@example.com')) as { userId: string };
-    expect(shareHolder('s1')).toBeNull();
+    expect(await shareHolder('s1')).toBeNull();
     const { attachPendingInvitesOnSignIn } = await import('../../auth/routes');
     await attachPendingInvitesOnSignIn(userId);
-    expect(shareHolder('s1')).toBeNull();
+    expect(await shareHolder('s1')).toBeNull();
     await admin('POST', `/api/v1/admin/pending-accounts/${userId}/approve`);
-    expect(shareHolder('s1')).toBe(userId);
+    expect(await shareHolder('s1')).toBe(userId);
   });
 
   test('rejecting a waiting account deletes it and keeps the invites sent to its email', async () => {
-    setMode('approval');
+    await setMode('approval');
     const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Fit', year: 2018 });
-    ctx.sqlite.run(
+    await ctx.sql.run(
       "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, level, status, invited_email) VALUES ('s1', ?, ?, 'viewer', 'pending', 'nope@example.com')",
       [vehicleId, ctx.user.id]
     );
@@ -307,8 +307,8 @@ describe('approval', () => {
       404
     );
     expect((await admin('DELETE', `/api/v1/admin/pending-accounts/${userId}`)).status).toBe(200);
-    expect(userByEmail('nope@example.com')).toBeNull();
-    expect(ctx.sqlite.query("SELECT status FROM vehicle_shares WHERE id = 's1'").get()).toEqual({
+    expect(await userByEmail('nope@example.com')).toBeNull();
+    expect(await ctx.sql.get("SELECT status FROM vehicle_shares WHERE id = 's1'")).toEqual({
       status: 'pending',
     });
   });
@@ -320,7 +320,7 @@ describe('server invites', () => {
   }
 
   test('an invite admits its email once, in invite only, past the domain list', async () => {
-    setMode('invite', 'example.com');
+    await setMode('invite', 'example.com');
     expect((await invite('Guest@Other.org')).status).toBe(201);
     expect((await invite('guest@other.org')).status).toBe(409);
     expect(await signUp('guest@other.org')).toHaveProperty('userId');
@@ -332,21 +332,23 @@ describe('server invites', () => {
       expect.objectContaining({ email: 'guest@other.org', status: 'used' }),
     ]);
 
-    ctx.sqlite.run("DELETE FROM users WHERE email = 'guest@other.org'");
+    await ctx.sql.run("DELETE FROM users WHERE email = 'guest@other.org'");
     expect(await signUp('guest@other.org')).toHaveProperty('redirect');
   });
 
   test('a revoked or expired invite admits nobody', async () => {
-    setMode('invite');
+    await setMode('invite');
     const created = await json<DataEnvelope<{ id: string }>>(await invite('revoked@example.com'));
     expect((await admin('DELETE', `/api/v1/admin/invites/${created.data.id}`)).status).toBe(200);
     expect((await admin('DELETE', `/api/v1/admin/invites/${created.data.id}`)).status).toBe(409);
     expect(await signUp('revoked@example.com')).toHaveProperty('redirect');
 
     await invite('expired@example.com', 1);
-    ctx.sqlite.run("UPDATE server_invites SET expires_at = 1 WHERE email = 'expired@example.com'");
+    await ctx.sql.run(
+      "UPDATE server_invites SET expires_at = 1 WHERE email = 'expired@example.com'"
+    );
     expect(await signUp('expired@example.com')).toHaveProperty('redirect');
-    expect(userByEmail('expired@example.com')).toBeNull();
+    expect(await userByEmail('expired@example.com')).toBeNull();
   });
 
   test('invite input is validated', async () => {
@@ -359,7 +361,7 @@ describe('server invites', () => {
 describe('admin routes', () => {
   test('a member without server.signup.manage is refused every one', async () => {
     const { assignServerRole } = await import('../../../permissions/grants');
-    ctx.sqlite.run(
+    await ctx.sql.run(
       "INSERT INTO users (id, email, display_name) VALUES ('m1', 'm1@example.com', 'M')"
     );
     await assignServerRole(await asyncDb(), 'm1', 'member');
@@ -404,14 +406,14 @@ describe('private provider targets', () => {
   test('no sign-up mode allows them once a second account exists', async () => {
     const { privateEndpointPolicy } = await import('../../../utils/outbound-url');
     for (const mode of SIGNUP_MODES) {
-      setMode(mode);
+      await setMode(mode);
       expect((await privateEndpointPolicy()).allowAll, mode).toBe(true);
     }
-    ctx.sqlite.run(
+    await ctx.sql.run(
       "INSERT INTO users (id, email, display_name) VALUES ('u2', 'u2@example.com', 'U2')"
     );
     for (const mode of SIGNUP_MODES) {
-      setMode(mode);
+      await setMode(mode);
       expect((await privateEndpointPolicy()).allowAll, mode).toBe(false);
     }
   });
