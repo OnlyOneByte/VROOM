@@ -3,6 +3,7 @@ import { toBackendExpense } from '#lib/services/api-transformer.ts';
 import { browser } from '$app/env';
 import { fromMinor, toMinor } from '#lib/utils/formatters.ts';
 import type { ChargerType, Expense, ExpenseCategory, Vehicle } from '#lib/types/index.ts';
+import { hasOutboxDb, updateOutbox } from '#lib/utils/offline-outbox-db.ts';
 
 const OFFLINE_STORAGE_KEY = 'vroom_offline_expenses';
 const VEHICLE_CACHE_KEY = 'vroom_offline_vehicles';
@@ -82,6 +83,9 @@ export const INCOMPLETE_FUEL_REASON =
 	'Fuel expenses require volume/charge and mileage data. Please edit the expense and add the missing information.';
 
 let queueOwner: string | null = null;
+let outboxOwner: string | null = null;
+let queueReady: Promise<void> = Promise.resolve();
+const loadListeners = new Set<() => void>();
 
 function queueStorageKey(owner: string | null = queueOwner): string {
 	return owner ? `${OFFLINE_STORAGE_KEY}:${owner}` : OFFLINE_STORAGE_KEY;
@@ -90,8 +94,80 @@ function queueStorageKey(owner: string | null = queueOwner): string {
 export function setOfflineQueueOwner(userId: string | null): void {
 	if (userId === queueOwner) return;
 	queueOwner = userId;
+	outboxOwner = null;
+	if (userId && browser && hasOutboxDb()) {
+		offlineExpenseQueue.current = [];
+		queueReady = loadOutbox(userId);
+		return;
+	}
+	queueReady = Promise.resolve();
 	if (userId) adoptUnscopedQueue();
 	offlineExpenseQueue.current = loadOfflineExpenses();
+	notifyQueueLoaded();
+}
+
+export function offlineQueueReady(): Promise<void> {
+	return queueReady;
+}
+
+export function onOfflineQueueLoaded(listener: () => void): () => void {
+	loadListeners.add(listener);
+	return () => loadListeners.delete(listener);
+}
+
+function notifyQueueLoaded(): void {
+	for (const listener of loadListeners) listener();
+}
+
+async function loadOutbox(owner: string): Promise<void> {
+	let loaded: OfflineExpense[] | null = null;
+	try {
+		loaded = await moveLocalQueueToOutbox(owner);
+	} catch (error) {
+		if (import.meta.env.DEV) console.error('Failed to open the offline outbox:', error);
+	}
+	if (queueOwner !== owner) return;
+	if (loaded) {
+		outboxOwner = owner;
+		offlineExpenseQueue.current = loaded;
+	} else {
+		adoptUnscopedQueue();
+		offlineExpenseQueue.current = loadOfflineExpenses();
+	}
+	notifyQueueLoaded();
+}
+
+function parseQueue(stored: string): OfflineExpense[] | null {
+	try {
+		const parsed: unknown = JSON.parse(stored);
+		return Array.isArray(parsed) ? (parsed as OfflineExpense[]) : null;
+	} catch {
+		return null;
+	}
+}
+
+function readLocalQueue(key: string): OfflineExpense[] | null {
+	const stored = localStorage.getItem(key);
+	if (!stored) return null;
+	const rows = parseQueue(stored);
+	if (!rows) stashCorruptedBlob(key);
+	return rows;
+}
+
+async function moveLocalQueueToOutbox(owner: string): Promise<OfflineExpense[]> {
+	const sources = [queueStorageKey(owner), OFFLINE_STORAGE_KEY].map(key => ({
+		key,
+		rows: readLocalQueue(key)
+	}));
+	const legacy = sources.flatMap(source => source.rows ?? []);
+	const stored = await updateOutbox(owner, rows => {
+		if (legacy.length === 0) return null;
+		const ids = new Set(rows.map(row => row.id));
+		const added = legacy.filter(row => !ids.has(row.id) && ids.add(row.id));
+		return [...rows, ...added].map(normalizeQueued);
+	});
+	for (const source of sources) if (source.rows) localStorage.removeItem(source.key);
+	return stored.map(normalizeQueued);
 }
 
 function adoptUnscopedQueue(): void {
@@ -198,8 +274,22 @@ export function clearOfflineCaches(owner: string | null = queueOwner): void {
 	}
 }
 
+function normalizeQueued(expense: OfflineExpense): OfflineExpense {
+	const amount = roundToMinorUnit(expense.amount, expense.currency);
+	if (!expense.version || expense.version !== OFFLINE_STORAGE_VERSION) {
+		return {
+			...expense,
+			amount,
+			clientId: expense.clientId ?? expense.id,
+			version: OFFLINE_STORAGE_VERSION
+		};
+	}
+	return amount === expense.amount ? expense : { ...expense, amount };
+}
+
 export function loadOfflineExpenses(owner: string | null = queueOwner): OfflineExpense[] {
 	if (!browser) return [];
+	if (owner !== null && owner === outboxOwner) return offlineExpenseQueue.current;
 
 	try {
 		const stored = localStorage.getItem(queueStorageKey(owner));
@@ -207,40 +297,24 @@ export function loadOfflineExpenses(owner: string | null = queueOwner): OfflineE
 
 		const expenses: OfflineExpense[] = JSON.parse(stored);
 
-		return expenses.map(expense => {
-			const amount = roundToMinorUnit(expense.amount, expense.currency);
-			if (!expense.version || expense.version !== OFFLINE_STORAGE_VERSION) {
-				return {
-					...expense,
-					amount,
-					clientId: expense.clientId ?? expense.id,
-					version: OFFLINE_STORAGE_VERSION
-				};
-			}
-			return amount === expense.amount ? expense : { ...expense, amount };
-		});
+		return expenses.map(normalizeQueued);
 	} catch (error) {
 		if (import.meta.env.DEV) console.error('Failed to load offline expenses:', error);
-		stashCorruptedBlob(owner);
+		stashCorruptedBlob(queueStorageKey(owner));
 		return [];
 	}
 }
 
-function stashCorruptedBlob(owner: string | null): void {
+function stashCorruptedBlob(key: string): void {
 	try {
-		const raw = localStorage.getItem(queueStorageKey(owner));
-		if (raw) localStorage.setItem(`${queueStorageKey(owner)}.corrupt`, raw);
+		const raw = localStorage.getItem(key);
+		if (raw) localStorage.setItem(`${key}.corrupt`, raw);
 	} catch {
 		// Best-effort: a failed stash must not block startup.
 	}
 }
 
-export function saveOfflineExpenses(
-	expenses: OfflineExpense[],
-	owner: string | null = queueOwner
-): boolean {
-	if (!browser) return false;
-
+function saveLocalQueue(expenses: OfflineExpense[], owner: string | null): boolean {
 	try {
 		localStorage.setItem(queueStorageKey(owner), JSON.stringify(expenses));
 	} catch (error) {
@@ -250,6 +324,50 @@ export function saveOfflineExpenses(
 
 	if (owner === queueOwner) offlineExpenseQueue.current = expenses;
 	return true;
+}
+
+function changeLocalQueue(
+	change: (expenses: OfflineExpense[]) => OfflineExpense[] | null,
+	owner: string | null
+): boolean {
+	const next = change(loadOfflineExpenses(owner));
+	return next === null || saveLocalQueue(next, owner);
+}
+
+async function changeOutbox(
+	change: (expenses: OfflineExpense[]) => OfflineExpense[] | null,
+	owner: string
+): Promise<boolean> {
+	if (owner === queueOwner) await queueReady;
+	if (owner === queueOwner && outboxOwner !== owner) return changeLocalQueue(change, owner);
+	try {
+		const stored = await updateOutbox(owner, rows => change(rows.map(normalizeQueued)));
+		if (owner === outboxOwner) offlineExpenseQueue.current = stored.map(normalizeQueued);
+		return true;
+	} catch (error) {
+		if (import.meta.env.DEV) console.error('Failed to save offline expenses:', error);
+		return false;
+	}
+}
+
+let outboxWrites: Promise<unknown> = Promise.resolve();
+
+function changeQueue(
+	change: (expenses: OfflineExpense[]) => OfflineExpense[] | null,
+	owner: string | null = queueOwner
+): Promise<boolean> {
+	if (!browser) return Promise.resolve(false);
+	if (owner === null || !hasOutboxDb()) return Promise.resolve(changeLocalQueue(change, owner));
+	const write = outboxWrites.then(() => changeOutbox(change, owner));
+	outboxWrites = write.catch(() => undefined);
+	return write;
+}
+
+export function saveOfflineExpenses(
+	expenses: OfflineExpense[],
+	owner: string | null = queueOwner
+): Promise<boolean> {
+	return changeQueue(() => expenses, owner);
 }
 
 export async function addOfflineExpense(
@@ -270,8 +388,7 @@ export async function addOfflineExpense(
 
 	if (!(await savePendingPhotos(clientId, photos))) return false;
 
-	const currentExpenses = loadOfflineExpenses(owner);
-	const queued = saveOfflineExpenses([...currentExpenses, offlineExpense], owner);
+	const queued = await changeQueue(expenses => [...expenses, offlineExpense], owner);
 	if (!queued && photos.length > 0) await deletePendingPhotos(clientId).catch(() => undefined);
 	return queued;
 }
@@ -318,24 +435,26 @@ export async function replaceParkedExpense(
 		}
 	};
 
-	const currentExpenses = loadOfflineExpenses();
-	const existing = currentExpenses.find(entry => entry.id === id);
-	if (!existing || !isEditableParked(existing)) {
+	let stillParked = false;
+	const saved = await changeQueue(expenses => {
+		const existing = expenses.find(entry => entry.id === id);
+		stillParked = !!existing && isEditableParked(existing);
+		if (!existing || !stillParked) return null;
+		const replaced: OfflineExpense = {
+			...expense,
+			amount: roundToMinorUnit(expense.amount, expense.currency),
+			id: existing.id,
+			...(clientId !== undefined && { clientId }),
+			timestamp: existing.timestamp,
+			synced: false,
+			version: OFFLINE_STORAGE_VERSION
+		};
+		return expenses.map(entry => (entry.id === id ? replaced : entry));
+	});
+	if (saved && !stillParked) {
 		await undoPhotos();
 		return 'not-parked';
 	}
-	const replaced: OfflineExpense = {
-		...expense,
-		amount: roundToMinorUnit(expense.amount, expense.currency),
-		id: existing.id,
-		...(clientId !== undefined && { clientId }),
-		timestamp: existing.timestamp,
-		synced: false,
-		version: OFFLINE_STORAGE_VERSION
-	};
-	const saved = saveOfflineExpenses(
-		currentExpenses.map(entry => (entry.id === id ? replaced : entry))
-	);
 	if (!saved) {
 		await undoPhotos();
 		return 'failed';
@@ -346,12 +465,15 @@ export async function replaceParkedExpense(
 	return 'saved';
 }
 
-export function removeOfflineExpense(id: string): void {
-	const currentExpenses = loadOfflineExpenses();
-	const removed = currentExpenses.find(expense => expense.id === id);
-	const updatedExpenses = currentExpenses.filter(expense => expense.id !== id);
-	if (saveOfflineExpenses(updatedExpenses) && removed?.clientId) {
-		deletePendingPhotos(removed.clientId).catch(() => undefined);
+export async function removeOfflineExpense(id: string): Promise<void> {
+	let removed: OfflineExpense | undefined;
+	const saved = await changeQueue(expenses => {
+		removed = expenses.find(expense => expense.id === id);
+		return expenses.filter(expense => expense.id !== id);
+	});
+	const clientId = (removed as OfflineExpense | undefined)?.clientId;
+	if (saved && clientId) {
+		deletePendingPhotos(clientId).catch(() => undefined);
 	}
 }
 
@@ -420,61 +542,50 @@ export function getNeedsAttentionExpenses(): OfflineExpense[] {
 	return loadOfflineExpenses().filter(expense => !expense.synced && expense.needsAttention);
 }
 
-export function markExpenseNeedsAttention(id: string, reason?: string, serverId?: string): void {
-	const currentExpenses = loadOfflineExpenses();
-
-	const updatedExpenses = currentExpenses.map(expense =>
-		expense.id === id
-			? {
-					...expense,
-					needsAttention: true,
-					lastError: undefined,
-					...(reason !== undefined && { attentionReason: reason }),
-					...(serverId !== undefined && { serverId })
-				}
-			: expense
-	);
-	saveOfflineExpenses(updatedExpenses);
-}
-
-export function clearNeedsAttention(id: string): void {
-	const currentExpenses = loadOfflineExpenses();
-
-	const updatedExpenses = currentExpenses.map(expense =>
-		expense.id === id
-			? {
-					...expense,
-					needsAttention: false,
-					attentionReason: undefined,
-					lastError: undefined
-				}
-			: expense
-	);
-
-	saveOfflineExpenses(updatedExpenses);
-}
-
-export function noteSyncError(id: string, message: string): void {
-	saveOfflineExpenses(
-		loadOfflineExpenses().map(expense =>
-			expense.id === id ? { ...expense, lastError: message } : expense
-		)
+function updateEntry(
+	id: string,
+	update: (expense: OfflineExpense) => OfflineExpense
+): Promise<boolean> {
+	return changeQueue(expenses =>
+		expenses.map(expense => (expense.id === id ? update(expense) : expense))
 	);
 }
 
-export function markExpenseAsSynced(id: string, serverId?: string): void {
-	const currentExpenses = loadOfflineExpenses();
-	const updatedExpenses = currentExpenses.map(expense =>
-		expense.id === id
-			? { ...expense, synced: true, ...(serverId !== undefined && { serverId }) }
-			: expense
-	);
-
-	saveOfflineExpenses(updatedExpenses);
+export function markExpenseNeedsAttention(
+	id: string,
+	reason?: string,
+	serverId?: string
+): Promise<boolean> {
+	return updateEntry(id, expense => ({
+		...expense,
+		needsAttention: true,
+		lastError: undefined,
+		...(reason !== undefined && { attentionReason: reason }),
+		...(serverId !== undefined && { serverId })
+	}));
 }
 
-export function clearSyncedExpenses(): void {
-	const currentExpenses = loadOfflineExpenses();
-	const pendingExpenses = currentExpenses.filter(expense => !expense.synced);
-	saveOfflineExpenses(pendingExpenses);
+export function clearNeedsAttention(id: string): Promise<boolean> {
+	return updateEntry(id, expense => ({
+		...expense,
+		needsAttention: false,
+		attentionReason: undefined,
+		lastError: undefined
+	}));
+}
+
+export function noteSyncError(id: string, message: string): Promise<boolean> {
+	return updateEntry(id, expense => ({ ...expense, lastError: message }));
+}
+
+export function markExpenseAsSynced(id: string, serverId?: string): Promise<boolean> {
+	return updateEntry(id, expense => ({
+		...expense,
+		synced: true,
+		...(serverId !== undefined && { serverId })
+	}));
+}
+
+export function clearSyncedExpenses(): Promise<boolean> {
+	return changeQueue(expenses => expenses.filter(expense => !expense.synced));
 }
