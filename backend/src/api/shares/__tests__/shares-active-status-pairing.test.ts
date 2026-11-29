@@ -115,3 +115,18 @@ describe('active-share status pairing', () => {
     expect(received.map((s) => s.status).sort()).toEqual(['accepted', 'pending']);
   });
 });
+
+describe('share lists with the same created time', () => {
+  test('come back in id order, for the owner and for the invitee', async () => {
+    await seedInvitee('invitee-tie');
+    for (const id of ['share-c', 'share-b', 'share-a']) {
+      await seedVehicle(`veh-${id}`);
+      await seedShare(id, 'pending', `veh-${id}`, 'invitee-tie');
+    }
+
+    const owned = await repos().vehicleShares.findByOwner(ctx.user.id);
+    expect(owned.map((s) => s.id)).toEqual(['share-a', 'share-b', 'share-c']);
+    const received = await repos().vehicleShares.findReceivedByUser('invitee-tie');
+    expect(received.map((s) => s.id)).toEqual(['share-a', 'share-b', 'share-c']);
+  });
+});
