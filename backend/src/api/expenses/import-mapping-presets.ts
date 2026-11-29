@@ -33,6 +33,7 @@ export interface ImportFormat {
   id: string;
   label: string;
   accept: string[];
+  vehicleColumn?: string;
   detect(sample: string): boolean;
   toNativeCsv(text: string, opts: ImportFormatOptions): NativeCsvResult;
 }
@@ -169,6 +170,7 @@ function presetFormat(preset: MappingPreset): ImportFormat {
     id: preset.id,
     label: preset.label,
     accept: CSV_ACCEPT,
+    ...(preset.sourceVehicleColumn && { vehicleColumn: preset.sourceVehicleColumn }),
     detect: (sample) => detectSource(sampleHeaders(sample))?.id === preset.id,
     toNativeCsv: (text, { mapping, targetUnitsFor, timeZone }) =>
       applyMapping(
