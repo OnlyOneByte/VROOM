@@ -74,6 +74,22 @@ describe('ProviderFields', () => {
 		expect(fieldsReady(twoKeys, {}, {}, {}, ['id'])).toBe(false);
 	});
 
+	test('an optional key is needed again only when one is saved and its field changes', () => {
+		const optional: ProviderFieldsSpec = {
+			fields: [{ key: 'baseUrl', label: 'Base URL', kind: 'url', required: true }],
+			secrets: [
+				{ key: 'apiKey', label: 'API key', required: false, reenterWhenChanged: ['baseUrl'] }
+			]
+		};
+		const stored = { baseUrl: 'http://localhost:1234/v1' };
+		const moved = { baseUrl: 'http://localhost:8000/v1' };
+		expect(fieldsReady(optional, moved, {}, undefined)).toBe(true);
+		expect(fieldsReady(optional, moved, {}, stored, [])).toBe(true);
+		expect(fieldsReady(optional, stored, {}, stored, ['apiKey'])).toBe(true);
+		expect(fieldsReady(optional, moved, {}, stored, ['apiKey'])).toBe(false);
+		expect(fieldsReady(optional, moved, { apiKey: 'sk-new' }, stored, ['apiKey'])).toBe(true);
+	});
+
 	test('only a secret the server says is stored offers to keep its saved value', () => {
 		render(ProviderFields, {
 			props: {

@@ -23,7 +23,7 @@ export const LLM_PROVIDERS = {
     transport: 'openai-compatible',
     model: 'gpt-4o-mini',
     baseUrl: 'https://api.openai.com/v1',
-    apiKey: true,
+    apiKey: 'optional',
   }),
   anthropic: modelDescriptor('ai.llm', ADAPTERS, {
     label: 'Anthropic (Claude)',
@@ -49,6 +49,33 @@ export const LLM_PROVIDERS = {
     model: 'llama3.1',
     baseUrl: 'http://localhost:11434/v1',
     apiKey: false,
+  }),
+  'lm-studio': modelDescriptor('ai.llm', ADAPTERS, {
+    label: 'LM Studio (self-hosted)',
+    vendor: 'LM Studio',
+    description: 'A model you run yourself with LM Studio',
+    transport: 'openai-compatible',
+    model: 'qwen2.5-7b-instruct',
+    baseUrl: 'http://localhost:1234/v1',
+    apiKey: 'optional',
+  }),
+  vllm: modelDescriptor('ai.llm', ADAPTERS, {
+    label: 'vLLM (self-hosted)',
+    vendor: 'vLLM',
+    description: 'A model you serve yourself with vLLM',
+    transport: 'openai-compatible',
+    model: 'Qwen/Qwen2.5-7B-Instruct',
+    baseUrl: 'http://localhost:8000/v1',
+    apiKey: 'optional',
+  }),
+  openrouter: modelDescriptor('ai.llm', ADAPTERS, {
+    label: 'OpenRouter',
+    vendor: 'OpenRouter',
+    description: 'Models from many vendors through OpenRouter',
+    transport: 'openai-compatible',
+    model: 'openai/gpt-4o-mini',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    apiKey: true,
   }),
 } satisfies Record<string, ModelProviderDescriptor<'ai.llm', LlmProvider>>;
 

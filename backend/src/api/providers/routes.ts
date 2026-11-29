@@ -386,7 +386,13 @@ routes.put(
         );
         validateProviderConfig(descriptor, clientConfig, unchanged);
         validateProviderConfig(descriptor, merged, unchanged);
-        assertSecretsReentered(descriptor, stored, clientConfig, body.credentials);
+        assertSecretsReentered(
+          descriptor,
+          stored,
+          clientConfig,
+          body.credentials,
+          secretsSet(existing)
+        );
       }
       await assertOwnerMayReach(existing.userId, existing.domain, merged);
       updates.config = merged;

@@ -28,7 +28,7 @@ export const VISION_PROVIDERS = {
     transport: 'openai-compatible',
     model: 'gpt-4o-mini',
     baseUrl: 'https://api.openai.com/v1',
-    apiKey: true,
+    apiKey: 'optional',
   }),
   anthropic: modelDescriptor('ai.vision', ADAPTERS, {
     label: 'Anthropic (Claude)',
@@ -54,6 +54,33 @@ export const VISION_PROVIDERS = {
     model: 'llava',
     baseUrl: 'http://localhost:11434/v1',
     apiKey: false,
+  }),
+  'lm-studio': modelDescriptor('ai.vision', ADAPTERS, {
+    label: 'LM Studio (self-hosted)',
+    vendor: 'LM Studio',
+    description: 'A vision model you run yourself with LM Studio',
+    transport: 'openai-compatible',
+    model: 'qwen2-vl-7b-instruct',
+    baseUrl: 'http://localhost:1234/v1',
+    apiKey: 'optional',
+  }),
+  vllm: modelDescriptor('ai.vision', ADAPTERS, {
+    label: 'vLLM (self-hosted)',
+    vendor: 'vLLM',
+    description: 'A vision model you serve yourself with vLLM',
+    transport: 'openai-compatible',
+    model: 'Qwen/Qwen2-VL-7B-Instruct',
+    baseUrl: 'http://localhost:8000/v1',
+    apiKey: 'optional',
+  }),
+  openrouter: modelDescriptor('ai.vision', ADAPTERS, {
+    label: 'OpenRouter',
+    vendor: 'OpenRouter',
+    description: 'Vision models from many vendors through OpenRouter',
+    transport: 'openai-compatible',
+    model: 'openai/gpt-4o-mini',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    apiKey: true,
   }),
 } satisfies Record<string, ModelProviderDescriptor<'ai.vision', VlmProvider>>;
 

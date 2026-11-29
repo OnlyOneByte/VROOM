@@ -31,7 +31,7 @@
 	): string[] {
 		return spec.secrets
 			.filter(secret => {
-				if (!secret.required) return false;
+				if (!secret.required && !(stored && savedSecrets?.includes(secret.key))) return false;
 				if (!stored) return true;
 				if (savedSecrets && !savedSecrets.includes(secret.key)) return true;
 				return (secret.reenterWhenChanged ?? []).some(
