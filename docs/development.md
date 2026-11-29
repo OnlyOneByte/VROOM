@@ -36,8 +36,9 @@ fails on TypeScript optional parameters in `.svelte` files.
 
 ### Signing in
 
-There is no demo login. Sign-in is OAuth only, so set up at least one provider in
-`backend/.env` before you open the app:
+With `DEMO_MODE=true` the landing page offers a read-only demo garage that needs no sign-in.
+To use your own data, set up at least one sign-in provider in `backend/.env` before you open
+the app:
 
 - **GitHub:** create an OAuth app at https://github.com/settings/developers with the callback
   URL `http://localhost:3001/api/v1/auth/callback`, then fill in `GITHUB_CLIENT_ID` and
