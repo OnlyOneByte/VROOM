@@ -452,7 +452,7 @@
 	bind:open={unlinkConfirmOpen}
 	title="Unlink sign-in method?"
 	description={pendingUnlink
-		? `You will no longer be able to sign in with ${pendingUnlink.displayName} (${pendingUnlink.email}). Your vehicles and expenses stay. You can link it again later. Other browsers signed in with it will be signed out.`
+		? `You will no longer be able to sign in with ${pendingUnlink.displayName} (${pendingUnlink.email}). Your vehicles and expenses stay. You can link it again later. Other browsers that may have signed in with it will be signed out.`
 		: ''}
 	confirmLabel="Unlink"
 	onConfirm={() => (pendingUnlink ? handleUnlink(pendingUnlink.id) : undefined)}

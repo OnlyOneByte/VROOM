@@ -95,7 +95,7 @@ describe('Sessions card', () => {
 	test('this device has no End button, the others do', async () => {
 		await mount();
 		expect(screen.getAllByRole('button', { name: /^End session on/ })).toHaveLength(1);
-		expect(screen.getByRole('button', { name: 'End session on Safari on iOS' })).toBeEnabled();
+		expect(screen.getByRole('button', { name: /^End session on Safari on iOS/ })).toBeEnabled();
 	});
 
 	test('a session with no recorded details still reads clearly', async () => {
@@ -126,7 +126,7 @@ describe('Sessions card', () => {
 
 	test('ending a session asks first, then removes it', async () => {
 		await mount();
-		await fireEvent.click(screen.getByRole('button', { name: 'End session on Safari on iOS' }));
+		await fireEvent.click(screen.getByRole('button', { name: /^End session on Safari on iOS/ }));
 		expect(screen.getByRole('alertdialog')).toHaveTextContent(
 			'Safari on iOS will be signed out the next time it opens VROOM. You stay signed in here.'
 		);
@@ -138,7 +138,7 @@ describe('Sessions card', () => {
 
 	test('cancelling keeps the session', async () => {
 		await mount();
-		await fireEvent.click(screen.getByRole('button', { name: 'End session on Safari on iOS' }));
+		await fireEvent.click(screen.getByRole('button', { name: /^End session on Safari on iOS/ }));
 		await answerDialog('Cancel');
 		expect(authApi.endSession).not.toHaveBeenCalled();
 		expect(screen.getByText('Safari on iOS')).toBeInTheDocument();
@@ -147,10 +147,11 @@ describe('Sessions card', () => {
 	test('a failed end keeps the session and says why', async () => {
 		authApi.endSession.mockRejectedValue(new ApiError('Internal server error', 500));
 		await mount();
-		await fireEvent.click(screen.getByRole('button', { name: 'End session on Safari on iOS' }));
+		await fireEvent.click(screen.getByRole('button', { name: /^End session on Safari on iOS/ }));
 		await answerDialog('End session');
 		expect(showError).toHaveBeenCalledWith(`Couldn't end that session. ${SERVER_FAILURE_MESSAGE}`);
-		expect(screen.getByText('Safari on iOS')).toBeInTheDocument();
+		expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+		expect(screen.getAllByText('Safari on iOS').length).toBeGreaterThan(0);
 	});
 
 	test('sign out everywhere else asks first, then leaves only this device', async () => {
@@ -185,13 +186,70 @@ describe('Sessions card', () => {
 	test('a failed load says so and can try again', async () => {
 		authApi.getSessions.mockRejectedValueOnce(new ApiError('Internal server error', 500));
 		await mount();
-		expect(screen.getByRole('alert')).toHaveTextContent(
-			`Couldn't load your sessions. ${SERVER_FAILURE_MESSAGE}`
-		);
-		await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+		expect(screen.getByRole('alert')).toHaveTextContent("Couldn't load your sessions");
+		expect(screen.getByRole('alert')).toHaveTextContent(SERVER_FAILURE_MESSAGE);
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 		await settle();
 		expect(screen.queryByRole('alert')).toBeNull();
 		expect(screen.getAllByRole('listitem')).toHaveLength(2);
+	});
+
+	test('while a retry is in flight it never claims you are signed in only here', async () => {
+		authApi.getSessions.mockRejectedValueOnce(new ApiError('Internal server error', 500));
+		await mount();
+		authApi.getSessions.mockReturnValue(new Promise(() => {}));
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		await settle();
+		expect(screen.queryByText('You are signed in only here.')).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Sign out everywhere else' })).toBeNull();
+		expect(screen.getByRole('alert')).toBeInTheDocument();
+	});
+
+	test('shows placeholders while loading', async () => {
+		authApi.getSessions.mockReturnValue(new Promise(() => {}));
+		const { container } = render(SessionsCard, { providers: [] });
+		await settle();
+		expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
+		expect(screen.queryByRole('list')).toBeNull();
+	});
+
+	test('a session seen a moment ago reads naturally, and its End button says when', async () => {
+		authApi.getSessions.mockResolvedValue([session(), { ...phone, lastSeenAt: now }]);
+		await mount();
+		expect(screen.getAllByRole('listitem')[1]).toHaveTextContent('Last active just now');
+		expect(
+			screen.getByRole('button', { name: 'End session on Safari on iOS, last active just now' })
+		).toBeInTheDocument();
+	});
+
+	test('after ending a session, focus moves to the next End button, or to the list', async () => {
+		const tablet = { ...phone, id: 'tablet', device: 'Firefox on Android' };
+		authApi.getSessions.mockResolvedValue([session(), phone, tablet]);
+		await mount();
+		await fireEvent.click(screen.getByRole('button', { name: /^End session on Safari on iOS/ }));
+		await answerDialog('End session');
+		await settle();
+		expect(document.activeElement).toBe(
+			screen.getByRole('button', { name: /^End session on Firefox on Android/ })
+		);
+
+		await fireEvent.click(
+			screen.getByRole('button', { name: /^End session on Firefox on Android/ })
+		);
+		await answerDialog('End session');
+		await settle();
+		expect(document.activeElement).toBe(screen.getByRole('list', { name: 'Sessions' }));
+	});
+
+	test('after signing out everywhere else, focus moves to the list', async () => {
+		await mount();
+		await fireEvent.click(screen.getByRole('button', { name: 'Sign out everywhere else' }));
+		expect(screen.getByRole('alertdialog')).toHaveTextContent(
+			'This signs out 1 other session. You stay signed in here.'
+		);
+		await answerDialog('Sign out others');
+		await settle();
+		expect(document.activeElement).toBe(screen.getByRole('list', { name: 'Sessions' }));
 	});
 
 	test('announces loading in a status that stays', async () => {

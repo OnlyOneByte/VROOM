@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { LoaderCircle, Monitor, Smartphone, TriangleAlert } from '@lucide/svelte';
+	import { Monitor, Smartphone } from '@lucide/svelte';
 	import {
 		Card,
 		CardContent,
@@ -12,6 +12,7 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { authApi, type SignInSession } from '#lib/services/auth-api.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import {
@@ -30,7 +31,7 @@
 	let sessions = $state<SignInSession[]>([]);
 	let isLoading = $state(true);
 	let loadError = $state<string | null>(null);
-	let busy = $state(false);
+	let list = $state<HTMLUListElement | null>(null);
 	let pendingEnd = $state<SignInSession | null>(null);
 	let endConfirmOpen = $state(false);
 	let othersConfirmOpen = $state(false);
@@ -38,11 +39,11 @@
 	const others = $derived(sessions.filter(s => !s.current));
 
 	export async function load() {
-		loadError = null;
 		try {
 			sessions = await authApi.getSessions();
+			loadError = null;
 		} catch (err) {
-			loadError = `Couldn't load your sessions. ${userFacingErrorMessage(err)}`;
+			loadError = userFacingErrorMessage(err);
 		} finally {
 			isLoading = false;
 		}
@@ -62,7 +63,9 @@
 	function activity(session: SignInSession) {
 		if (session.current) return 'Active now';
 		const seen = at(session.lastSeenAt);
-		return seen ? `Last active ${formatCompactRelativeTime(seen)}` : 'Last active not recorded';
+		return seen
+			? `Last active ${formatCompactRelativeTime(seen).toLowerCase()}`
+			: 'Last active not recorded';
 	}
 
 	function origin(session: SignInSession) {
@@ -85,32 +88,40 @@
 		endConfirmOpen = true;
 	}
 
+	const sessionCount = (n: number) => (n === 1 ? '1 other session' : `${n} other sessions`);
+
 	async function endSession(session: SignInSession) {
-		busy = true;
 		try {
 			await authApi.endSession(session.id);
-			sessions = sessions.filter(s => s.id !== session.id);
-			appStore.showSuccess('Session ended');
 		} catch (err) {
 			appStore.showError(`Couldn't end that session. ${userFacingErrorMessage(err)}`);
-		} finally {
-			busy = false;
+			throw err;
 		}
+		sessions = sessions.filter(s => s.id !== session.id);
+		appStore.showSuccess('Session ended');
 	}
 
 	async function endOthers() {
-		busy = true;
 		try {
 			const ended = await authApi.endOtherSessions();
 			sessions = sessions.filter(s => s.current);
-			appStore.showSuccess(
-				ended === 1 ? 'Signed out 1 other session' : `Signed out ${ended} other sessions`
-			);
+			appStore.showSuccess(`Signed out ${sessionCount(ended)}`);
 		} catch (err) {
 			appStore.showError(`Couldn't sign out your other sessions. ${userFacingErrorMessage(err)}`);
-		} finally {
-			busy = false;
+			throw err;
 		}
+	}
+
+	function focusAfterEnding(event: Event) {
+		if (sessions.some(s => s.id === pendingEnd?.id)) return;
+		event.preventDefault();
+		(list?.querySelector<HTMLElement>('[data-end-session]') ?? list)?.focus();
+	}
+
+	function focusAfterSigningOut(event: Event) {
+		if (others.length > 0) return;
+		event.preventDefault();
+		list?.focus();
 	}
 </script>
 
@@ -122,18 +133,20 @@
 	<CardContent class="space-y-3">
 		<span class="sr-only" role="status">{isLoading ? 'Loading sessions' : ''}</span>
 		{#if loadError}
-			<div class="flex items-start gap-3 rounded-(--r-md) bg-due-tint p-3" role="alert">
-				<TriangleAlert class="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
-				<p class="flex-1 text-sm">{loadError}</p>
-				<Button variant="outline" onclick={load}>Try again</Button>
-			</div>
+			<LoadErrorCard
+				compact
+				title="Couldn't load your sessions"
+				message={loadError}
+				onRetry={load}
+				onRecovered={() => list?.focus()}
+			/>
 		{:else if isLoading}
 			<div class="space-y-2" aria-hidden="true">
 				<Skeleton class="h-16 w-full" />
 				<Skeleton class="h-16 w-full" />
 			</div>
 		{:else}
-			<ul class="divide-y" aria-label="Sessions">
+			<ul bind:this={list} class="divide-y outline-none" aria-label="Sessions" tabindex="-1">
 				{#each sessions as session (session.id)}
 					{@const DeviceIcon = iconOf(session)}
 					<li class="flex min-h-16 items-center justify-between gap-3 py-2">
@@ -157,8 +170,8 @@
 						{#if !session.current}
 							<Button
 								variant="outline"
-								aria-label="End session on {deviceOf(session)}"
-								disabled={busy}
+								data-end-session
+								aria-label="End session on {deviceOf(session)}, {activity(session).toLowerCase()}"
 								onclick={() => confirmEnd(session)}
 							>
 								End
@@ -175,12 +188,9 @@
 				</p>
 				<Button
 					variant="outline"
-					disabled={busy || others.length === 0}
+					disabled={others.length === 0}
 					onclick={() => (othersConfirmOpen = true)}
 				>
-					{#if busy}
-						<LoaderCircle class="size-4 animate-spin" />
-					{/if}
 					Sign out everywhere else
 				</Button>
 			</div>
@@ -196,12 +206,14 @@
 		: ''}
 	confirmLabel="End session"
 	onConfirm={() => (pendingEnd ? endSession(pendingEnd) : undefined)}
+	onCloseAutoFocus={focusAfterEnding}
 />
 
 <ConfirmDialog
 	bind:open={othersConfirmOpen}
 	title="Sign out everywhere else?"
-	description={`Every other browser and device will be signed out (${others.length}). You stay signed in here.`}
+	description={`This signs out ${sessionCount(others.length)}. You stay signed in here.`}
 	confirmLabel="Sign out others"
 	onConfirm={endOthers}
+	onCloseAutoFocus={focusAfterSigningOut}
 />
