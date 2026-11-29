@@ -692,6 +692,14 @@ holding your `docker-compose.yml` and `.env`:
 
 The Portainer stack bundles Tugtainer, which does the same hourly for labelled containers.
 
+#### Upgrade notes
+
+- **Assistant questions about a shared car are off by default.** After this upgrade, a member
+  a car is shared with (Editor, Viewer, or any custom vehicle role) can no longer ask the
+  assistant about that car until its owner allows it for them: Share → Permissions for that
+  person → Assistant → Allow. Co-owners keep it, and an owner's existing per-person Allow or
+  Deny for the assistant stays as it was. Members still ask about their own cars as before.
+
 ### Rotating the encryption key
 
 `PROVIDER_ENCRYPTION_KEYS` holds a comma-separated list of `id=hex` keys. The first one

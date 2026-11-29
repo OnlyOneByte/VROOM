@@ -86,6 +86,12 @@ const INTENDED_DIFFERENCES = [
       today: true,
       why: 'Insurance stays hidden unless the owner allows it',
     },
+    {
+      role,
+      permission: 'vehicle.assistant.use',
+      today: true,
+      why: 'Assistant questions about a shared car wait for the owner to allow them',
+    },
   ]),
 ];
 
