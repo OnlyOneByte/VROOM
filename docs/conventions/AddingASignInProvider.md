@@ -27,9 +27,10 @@ OIDC_REDIRECT_URI=https://cars.example.com/api/v1/auth/callback/oidc
 ```
 
 The issuer is the URL whose `/.well-known/openid-configuration` your identity provider serves:
-- **Keycloak:** `https://<host>/realms/<realm>`
+- **Keycloak:** `https://<host>/realms/<realm>` (`/auth/realms/<realm>` before Keycloak 17)
 - **Authentik:** `https://<host>/application/o/<slug>/`
-- **Zitadel:** `https://<instance>.zitadel.cloud`
+- **Zitadel:** your instance's domain, such as `https://<instance>-<id>.zitadel.cloud` or your
+  own host
 
 VROOM reads the discovery document at startup and again on a later sign-in if that fails. It
 only signs in accounts whose `email_verified` is true. The full list of settings is in
@@ -46,20 +47,29 @@ OIDC_AUTHENTIK_ISSUER=https://auth.example.com/application/o/vroom/
 OIDC_AUTHENTIK_CLIENT_ID=vroom
 OIDC_AUTHENTIK_CLIENT_SECRET=...
 OIDC_AUTHENTIK_DISPLAY_NAME=Authentik
+OIDC_AUTHENTIK_REDIRECT_URI=https://cars.example.com/api/v1/auth/callback/authentik
 OIDC_KEYCLOAK_ISSUER=https://sso.example.com/realms/family
 OIDC_KEYCLOAK_CLIENT_ID=vroom
 OIDC_KEYCLOAK_CLIENT_SECRET=...
 OIDC_KEYCLOAK_DISPLAY_NAME=Family login
+OIDC_KEYCLOAK_REDIRECT_URI=https://cars.example.com/api/v1/auth/callback/keycloak
 ```
 
 - **Callbacks:** each id gets its own, `.../callback/<id>` and `.../callback/link/<id>`. Register
-  them with that provider.
+  both with that provider. In production set `OIDC_<ID>_REDIRECT_URI` to your public address:
+  the default is `http://localhost:3001/...`, which only works for local development. The link
+  callback is derived from it.
 - **Turned on and off separately:** each provider is discovered on its own, and one with a
   missing setting is turned off without affecting the others.
 - **Accounts stay separate:** they are keyed by provider, issuer and subject, so the same
-  person at two providers is two sign-ins. They can link both to one account on Profile.
-- **Allowed ids:** lowercase letters, digits and dashes. `google`, `github`, `oidc`, `demo`,
-  `link` and `provider` are taken. An invalid list stops the backend at startup.
+  person at two providers is two sign-ins.
+  - **Signing in with a second provider:** it is refused while that email already has an
+    account. The person signs in with the first provider and links the second on Profile.
+  - **Who can link:** linking needs the `account.signin.manage` permission, which members and
+    admins have.
+- **Allowed ids:** lowercase letters, digits and dashes, starting with a letter, at most 31
+  characters. `google`, `github`, `oidc`, `demo`, `link` and `provider` are taken. An invalid
+  list stops the backend at startup.
 
 ## An OAuth provider without OIDC discovery: two production files
 
@@ -70,9 +80,10 @@ OIDC_KEYCLOAK_DISPLAY_NAME=Family login
 | *Tests* | An entry in `SUBJECTS` in `auth/__tests__/auth-provider-contracts.test.ts` |
 
 `oauthApp('GITLAB', 'gitlab')` reads `GITLAB_CLIENT_ID`, `GITLAB_CLIENT_SECRET`, and an
-optional `GITLAB_REDIRECT_URI` and `GITLAB_LINK_REDIRECT_URI`. The callbacks default to
-`/api/v1/auth/callback/gitlab` and `/api/v1/auth/callback/link/gitlab`. GitHub
-(`providers/github.ts`) is the worked example.
+optional `GITLAB_REDIRECT_URI` and `GITLAB_LINK_REDIRECT_URI`. The login callback defaults
+to `http://localhost:3001/api/v1/auth/callback/gitlab`, for local development, so production
+sets `GITLAB_REDIRECT_URI` to its public address. The link callback is derived from it,
+`.../callback/link/gitlab`. GitHub (`providers/github.ts`) is the worked example.
 
 The registry entry gives you the rest:
 - the sign-in button and the `/login/<id>` and `/callback/<id>` routes;
