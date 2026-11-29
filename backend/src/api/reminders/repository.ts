@@ -1,8 +1,8 @@
-import { and, desc, eq, inArray, isNotNull, isNull, lte, ne, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, lte, ne, or, type SQL } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import type { NewReminder, Reminder, ReminderNotification } from '../../db/schema';
-import { reminderNotifications, reminders, reminderVehicles } from '../../db/schema';
+import { reminderNotifications, reminders, reminderVehicles, users } from '../../db/schema';
 import { DatabaseError, NotFoundError } from '../../errors';
 import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
@@ -153,6 +153,28 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
       });
       throw new DatabaseError('Failed to find overdue reminders', error);
     }
+  }
+
+  async findDueOwners(dueBy: Date): Promise<Array<{ userId: string; timeZone: string | null }>> {
+    return this.db
+      .selectDistinct({ userId: reminders.userId, timeZone: users.timeZone })
+      .from(reminders)
+      .innerJoin(users, eq(users.id, reminders.userId))
+      .where(
+        and(
+          eq(reminders.isActive, true),
+          lte(reminders.nextDueDate, dueBy),
+          isNull(users.disabledAt)
+        )
+      )
+      .orderBy(reminders.userId);
+  }
+
+  async rememberTimeZone(userId: string, timeZone: string): Promise<void> {
+    await this.db
+      .update(users)
+      .set({ timeZone })
+      .where(and(eq(users.id, userId), or(isNull(users.timeZone), ne(users.timeZone, timeZone))));
   }
 
   async findMileageTracking(userId: string): Promise<ReminderWithVehicles[]> {

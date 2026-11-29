@@ -131,4 +131,4 @@ interface DatabaseUserAttributes {
   updatedAt: Date | null;
 }
 
-export type AuthUser = Omit<User, 'disabledAt'>;
+export type AuthUser = Omit<User, 'disabledAt' | 'timeZone'>;

@@ -217,6 +217,7 @@ src/api/reminders/__tests__/reminder-mileage-schedule-switch.test.ts
 src/api/reminders/__tests__/reminder-plain-dates.test.ts
 src/api/reminders/__tests__/reminder-type-switch-clear.test.ts
 src/api/reminders/__tests__/reminders-http.test.ts
+src/api/reminders/__tests__/scheduler.test.ts
 src/api/reminders/__tests__/service-on-due-day.test.ts
 src/api/reminders/__tests__/shared-reminder-detail.test.ts
 src/api/reminders/__tests__/shared-reminder-read.test.ts

@@ -1,6 +1,7 @@
 import { startCommunityStatsJob, stopCommunityStatsJob } from './api/community/aggregator';
 import { recalculateOvercountedMonthlyPremiums } from './api/insurance/hooks';
 import { startSyncWorker, stopSyncWorker } from './api/providers/sync-worker';
+import { startReminderScheduler, stopReminderScheduler } from './api/reminders/scheduler';
 import { app } from './app';
 import './api/sync/init';
 import { prepareDemoGarage } from './api/auth/demo';
@@ -83,6 +84,7 @@ const stopWalCheckpoints = startWalCheckpoints(
 );
 
 startSyncWorker();
+startReminderScheduler();
 
 startCommunityStatsJob().catch((error) => {
   logger.error('Failed to start the community stats job', {
@@ -94,6 +96,7 @@ const shutdown = (signal: string) => {
   logger.shutdown(`Received ${signal}, shutting down gracefully...`);
 
   stopSyncWorker();
+  stopReminderScheduler();
   stopCommunityStatsJob();
 
   stopWalCheckpoints?.();
