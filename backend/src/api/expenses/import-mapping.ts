@@ -30,6 +30,7 @@ export interface ColumnMapping {
   dateParts?: DateParts;
   joinTrailingCells?: boolean;
   nonFuelDescription?: string;
+  sourceVehicleColumn?: string;
   distanceUnit?: DistanceUnit;
   volumeUnit?: VolumeUnit;
   categoryMap?: Record<string, ExpenseCategory>;
@@ -334,7 +335,9 @@ export function applyMapping(
         mapping.joinTrailingCells && row.length > header.length
           ? [...row.slice(0, header.length - 1), row.slice(header.length - 1).join(', ')]
           : row;
-      return Object.fromEntries(header.map((name, i) => [name, cells[i] ?? '']));
+      return Object.fromEntries(
+        header.flatMap((name, i) => (i < cells.length ? [[name, cells[i] ?? '']] : []))
+      );
     });
   } catch (err) {
     throw new CsvMappingError(
@@ -357,6 +360,11 @@ export function applyMapping(
     return day && month && year ? `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}` : '';
   };
 
+  const idColumn = cols.vehicle ? undefined : mapping.sourceVehicleColumn;
+  const fileVehicle = (rec: Record<string, string>) =>
+    idColumn ? (rec[idColumn] ?? '').trim() : '';
+  const perRowVehicle = new Set(records.map(fileVehicle).filter(Boolean)).size > 1;
+
   const decimals = columnDecimals(records, read);
   const unmapped = new Set<string>();
   const rowErrors = new Map<number, string>();
@@ -371,7 +379,16 @@ export function applyMapping(
       isUnresolved(read(rec, field), decimals[field])
     ).map(({ field, label }) => ambiguityMessage(label, read(rec, field)));
     if (ambiguities.length > 0) rowErrors.set(i, ambiguities.join(' '));
-    const vehicle = cols.vehicle ? read(rec, 'vehicle') : (mapping.targetVehicle ?? '');
+    const vehicle = cols.vehicle
+      ? read(rec, 'vehicle')
+      : perRowVehicle
+        ? fileVehicle(rec)
+        : (mapping.targetVehicle ?? '');
+    const notes = read(rec, 'description');
+    const task =
+      category.value !== 'fuel' && mapping.nonFuelDescription
+        ? (rec[mapping.nonFuelDescription] ?? '').trim()
+        : '';
     const target = targetUnitsFor(vehicle);
     return {
       date: normalizeForeignDate(readDate(rec), parts ? 'iso' : mapping.dateFormat, timeZone),
@@ -394,11 +411,7 @@ export function applyMapping(
         )
       ),
       fuelType: read(rec, 'fuelType'),
-      description:
-        read(rec, 'description') ||
-        (category.value !== 'fuel' && mapping.nonFuelDescription
-          ? (rec[mapping.nonFuelDescription] ?? '')
-          : ''),
+      description: task && notes ? `${task}: ${notes}` : notes || task,
       tags: read(rec, 'tags'),
       missedFillup: read(rec, 'missedFillup'),
     } satisfies Record<NativeField, string>;
