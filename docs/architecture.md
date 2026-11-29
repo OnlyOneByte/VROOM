@@ -304,6 +304,7 @@ still lists for the import dialog), and the frontend
 reads labels, fields and features from it (`lib/stores/provider-catalog.svelte.ts`). The
 frontend keeps only what can't travel as JSON, an icon and an optional custom form per id, in
 `PROVIDER_UI`; a test checks every backend storage id has an entry.
+Adding a storage provider takes two production files; [Adding a storage provider](conventions/AddingAStorageProvider.md) walks through the WebDAV example.
 Every provider also passes the contract kit for its capability
 (`backend/src/test-helpers/provider-contracts/`: storage, model, auth and descriptor), run by
 `provider-contracts.test.ts` and `auth-provider-contracts.test.ts`; both fail when a registry

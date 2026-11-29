@@ -1,14 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import {
-		ChevronDown,
-		ChevronUp,
-		Pencil,
-		Trash2,
-		Cloud,
-		RefreshCw,
-		LoaderCircle
-	} from '@lucide/svelte';
+	import { ChevronDown, ChevronUp, Pencil, Trash2, RefreshCw, LoaderCircle } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import { Progress } from '#lib/components/ui/progress/index.ts';
@@ -27,7 +19,7 @@
 	import {
 		providerDetails,
 		providerLabel,
-		providerUi,
+		providerIcon,
 		supportsSheetsBackup,
 		supportsZipBackup as providerSupportsZipBackup
 	} from '#lib/constants/providers.ts';
@@ -71,7 +63,7 @@
 	let isLoadingSyncStatus = $state(false);
 
 	function getProviderIcon(providerType: string) {
-		return providerUi(providerType)?.icon ?? Cloud;
+		return providerIcon(providerType);
 	}
 
 	function formatLastSync(lastSyncAt?: string): string {

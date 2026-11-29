@@ -44,9 +44,16 @@ export const PROVIDER_UI: Record<string, ProviderUi> = {
 		fallbackLabel: 'Google Photos'
 	},
 	s3: { icon: Database },
-	webdav: { icon: HardDrive },
 	fake: { icon: FlaskConical }
 };
+
+export const DEFAULT_PROVIDER_ICON: Component<Record<string, unknown>> = HardDrive;
+
+export function providerIcon(
+	providerType: string | null | undefined
+): Component<Record<string, unknown>> {
+	return providerUi(providerType)?.icon ?? DEFAULT_PROVIDER_ICON;
+}
 
 export function providerUi(providerType: string | null | undefined): ProviderUi | null {
 	return providerType && Object.hasOwn(PROVIDER_UI, providerType)
