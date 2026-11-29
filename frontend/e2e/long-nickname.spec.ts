@@ -132,6 +132,31 @@ async function horizontalOverflow(page: Page) {
 	});
 }
 
+async function clippedNicknames(page: Page) {
+	return page.evaluate(name => {
+		const clipped: string[] = [];
+		const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+		for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+			if (!node.textContent?.includes(name)) continue;
+			const range = document.createRange();
+			range.selectNodeContents(node);
+			const rects = Array.from(range.getClientRects()).filter(r => r.width > 0);
+			for (let el = node.parentElement; el && el !== document.body; el = el.parentElement) {
+				const style = getComputedStyle(el);
+				if (style.textOverflow === 'ellipsis') break;
+				if (style.overflowX === 'auto' || style.overflowX === 'scroll') break;
+				if (style.overflowX !== 'hidden' && style.overflowX !== 'clip') continue;
+				const box = el.getBoundingClientRect();
+				if (box.width <= 1) break;
+				const cut = rects.some(r => r.left < box.left - 1 || r.right > box.right + 1);
+				if (cut) clipped.push(`<${el.tagName.toLowerCase()} class="${el.getAttribute('class') ?? ''}">`);
+				break;
+			}
+		}
+		return clipped;
+	}, LONG_NICKNAME);
+}
+
 test.describe('A long one-word vehicle nickname', () => {
 	test.beforeEach(async ({ context, page }) => {
 		await addSessionCookie(context);
@@ -139,16 +164,21 @@ test.describe('A long one-word vehicle nickname', () => {
 	});
 
 	for (const path of ROUTES) {
-		test(`never makes ${path.split('?')[0]} scroll sideways`, async ({ page }) => {
+		test(`never makes ${path.split('?')[0]} scroll sideways or cut the name off`, async ({
+			page
+		}) => {
 			const overflows: string[] = [];
+			const cut: string[] = [];
 			for (const width of WIDTHS) {
 				await page.setViewportSize({ width, height: 812 });
 				await page.goto(path);
 				await expect(page.getByText(LONG_NICKNAME).first()).toBeVisible();
 				const { overflow, widest } = await horizontalOverflow(page);
 				if (overflow > 1) overflows.push(`${width}px: ${overflow}px from ${widest.join(', ')}`);
+				for (const where of await clippedNicknames(page)) cut.push(`${width}px: ${where}`);
 			}
 			expect(overflows, `horizontal overflow on ${path}`).toEqual([]);
+			expect(cut, `the nickname is cut off on ${path}`).toEqual([]);
 		});
 	}
 });
