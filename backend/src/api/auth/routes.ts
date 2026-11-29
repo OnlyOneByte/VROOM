@@ -165,9 +165,14 @@ const authRateLimiter = rateLimiter({
   keyGenerator: (c) => `auth:${getClientRateKey(c)}`,
 });
 
-for (const path of ['/providers', '/login/*', '/link/*', '/callback/*']) {
-  routes.use(path, async (_c, next) => {
-    await ensureSignInProvidersDiscovered();
+routes.use('/providers', async (_c, next) => {
+  await ensureSignInProvidersDiscovered();
+  await next();
+});
+
+for (const path of ['/login/*', '/link/*', '/callback/*']) {
+  routes.use(path, async (c, next) => {
+    await ensureSignInProvidersDiscovered(c.req.path.split('/').pop() ?? '');
     await next();
   });
 }
