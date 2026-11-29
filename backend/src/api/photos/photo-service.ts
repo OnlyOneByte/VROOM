@@ -261,6 +261,10 @@ async function addPendingBackupRefs(
 }
 
 export async function storeRestoredPhoto(photo: Photo, buffer: Buffer): Promise<void> {
+  if (!ALLOWED_MIME_TYPES.includes(photo.mimeType)) {
+    throw new UnprocessableEntityError(`Photo type ${photo.mimeType} is not allowed`);
+  }
+  if (buffer.length > MAX_FILE_SIZE) throw new PayloadTooLargeError('Photo must be under 10MB');
   const category = ENTITY_TO_CATEGORY[photo.entityType];
   if (!category) {
     throw new ValidationError(`No photo category mapping for entity type: ${photo.entityType}`);

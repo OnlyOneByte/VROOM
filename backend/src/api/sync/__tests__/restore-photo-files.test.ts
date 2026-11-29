@@ -132,7 +132,7 @@ describe('restoring the photo files in a backup', () => {
     const zip = (await backupFromAnotherServer()).toBuffer();
     await ctx.sql.run('DELETE FROM user_providers WHERE id = ?', [FAKE_PROVIDER_ID]);
 
-    const result = await restore(zip);
+    expect((await restore(zip)).success).toBe(true);
 
     const status = await finished();
     expect(status).toMatchObject({ total: 1, restored: 0, needStorage: 1 });
@@ -142,12 +142,77 @@ describe('restoring the photo files in a backup', () => {
     const archive = await backupFromAnotherServer();
     archive.updateFile('photos/photo-1.jpg', Buffer.from([0xff, 0xd8, 0xff, 0xe0, 9, 9, 9, 9]));
 
-    const result = await restore(archive.toBuffer());
+    expect((await restore(archive.toBuffer())).success).toBe(true);
 
     const status = await finished();
     expect(status).toMatchObject({ total: 1, restored: 0, failed: 1 });
     const refs = await ctx.sql.all('SELECT id FROM photo_refs');
     expect(refs).toHaveLength(0);
+  });
+
+  test('a photo entry that is damaged fails on its own, and the committed data restore still succeeds', async () => {
+    const archive = await backupFromAnotherServer();
+    const zip = archive.toBuffer();
+    const header = zip.indexOf(Buffer.from('photos/photo-1.jpg')) - 30;
+    const at = header + 30 + zip.readUInt16LE(header + 26) + zip.readUInt16LE(header + 28);
+    zip[at] = (zip[at] ?? 0) ^ 0xff;
+
+    const result = await restore(zip);
+
+    expect(result.success).toBe(true);
+    expect(await finished()).toMatchObject({ total: 1, restored: 0, failed: 1 });
+  });
+
+  test('a malformed photo list starts no photo job and leaves the data restore standing', async () => {
+    const archive = await backupFromAnotherServer();
+    const metadata = JSON.parse(archive.readAsText('metadata.json'));
+    archive.updateFile(
+      'metadata.json',
+      Buffer.from(JSON.stringify({ ...metadata, photoFiles: [{ photoId: 'photo-1' }] }))
+    );
+
+    const result = await restore(archive.toBuffer());
+
+    expect(result.success).toBe(true);
+    expect(result.photos).toBeUndefined();
+  });
+
+  test('a photo whose recorded type is not an allowed image or PDF is never stored', async () => {
+    const zip = (await backupFromAnotherServer()).toBuffer();
+    const restored = await restore(zip);
+    await finished();
+    expect(restored.photos?.total).toBe(1);
+    await ctx.sql.run('DELETE FROM photo_refs');
+    await ctx.sql.run(`UPDATE photos SET mime_type = 'text/html' WHERE id = 'photo-1'`);
+    const { stagePhotoRestore } = await import('../restore-photos');
+    const metadata = JSON.parse(new ZipArchive(zip).readAsText('metadata.json'));
+
+    await stagePhotoRestore(ctx.user.id, zip, metadata.photoFiles);
+
+    expect(await finished()).toMatchObject({ total: 1, restored: 0, failed: 1 });
+    expect(await ctx.sql.all('SELECT id FROM photo_refs')).toHaveLength(0);
+  });
+
+  test('a second restore while photos are still uploading does not start another job', async () => {
+    const zip = (await backupFromAnotherServer()).toBuffer();
+    const gated = storage.provider;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const upload = gated.upload.bind(gated);
+    gated.upload = async (params) => {
+      await gate;
+      return upload(params);
+    };
+
+    const first = await restore(zip);
+    const second = await restore(zip);
+    release();
+
+    expect(first.photos?.finished).toBe(false);
+    expect(second.photos).toEqual(first.photos);
+    expect(await finished()).toMatchObject({ total: 1, restored: 1, failed: 0 });
   });
 
   test('a preview stages nothing', async () => {

@@ -242,7 +242,10 @@ class RestoreService {
     );
     const files = parsedBackup.metadata.photoFiles;
     if (mode === 'preview' || !files?.length) return result;
-    const photos = await stagePhotoRestore(userId, file, files);
+    const photos = await stagePhotoRestore(userId, file, files).catch((error: unknown) => {
+      logger.warn('The restored photos could not be staged for upload', { error });
+      return undefined;
+    });
     return photos ? { ...result, photos } : result;
   }
 
