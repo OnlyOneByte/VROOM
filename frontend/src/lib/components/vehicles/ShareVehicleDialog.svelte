@@ -15,7 +15,7 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { shareLevelLabel } from '#lib/utils/share-helpers.ts';
-	import { formatDate } from '#lib/utils/formatters.ts';
+	import { formatBytes, formatDate } from '#lib/utils/formatters.ts';
 	import type { GrantedShare, ShareLevel, VehicleShare } from '#lib/types/index.ts';
 
 	interface Props {
@@ -121,8 +121,10 @@
 		revokeConfirmOpen = true;
 	}
 
-	const wholeMegabytes = (bytes: number) =>
-		bytes > 0 && bytes < 1_048_576 ? '<1' : String(Math.round(bytes / 1_048_576));
+	const showsPhotoUsage = (share: GrantedShare) =>
+		share.status === 'accepted' &&
+		share.photoCapBytes !== undefined &&
+		(share.level === 'editor' || (share.photoBytes ?? 0) > 0);
 
 	const shareStatusLine = (share: GrantedShare) => {
 		if (share.status === 'accepted') {
@@ -241,13 +243,12 @@
 								>
 									{shareStatusLine(share)}
 								</p>
-								{#if share.status === 'accepted' && share.photoCapBytes !== undefined}
+								{#if showsPhotoUsage(share)}
 									<p class="text-xs text-muted-foreground">
 										Photos added: <span class="whitespace-nowrap">
-											{wholeMegabytes(share.photoBytes ?? 0)} of {wholeMegabytes(
-												share.photoCapBytes
-											)} MB
+											{formatBytes(share.photoBytes ?? 0)} of
 										</span>
+										<span class="whitespace-nowrap">{formatBytes(share.photoCapBytes ?? 0)}</span>
 									</p>
 								{/if}
 							</div>

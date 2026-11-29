@@ -1,8 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { CONFIG } from '../../config';
 import { NotFoundError } from '../../errors';
-import { changeTracker, rateLimiter, requireAuth } from '../../middleware';
+import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, ownAccount } from '../../permissions/authorize';
 import { buildPaginatedResponse } from '../../utils/pagination';
 import { commonSchemas, zValidator } from '../../utils/validation';
@@ -11,6 +10,7 @@ import {
   fromPhotoEntity,
   parseUploadedPhoto,
   photoThumbnailResponse,
+  photoUploadLimiter,
   withPhotoAuthor,
 } from './helpers';
 import {
@@ -70,11 +70,6 @@ routes.get(
     return c.json(buildPaginatedResponse(rows, result.totalCount, limit, offset));
   }
 );
-
-const photoUploadLimiter = rateLimiter({
-  ...CONFIG.rateLimit.photoUpload,
-  keyGenerator: (c) => `photoUpload:${c.get('user').id}`,
-});
 
 routes.post('/:entityType/:entityId', photoUploadLimiter, authorize(fromPhotoEntity), async (c) => {
   const entityType = c.req.param('entityType');

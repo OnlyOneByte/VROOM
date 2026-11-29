@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { CONFIG } from '../../../config';
+import { CONFIG, parseShareePhotoCap } from '../../../config';
 import { PayloadTooLargeError } from '../../../errors';
 import {
   createTestApp,
@@ -44,6 +44,17 @@ afterEach(() => {
   ctx.close();
 });
 
+describe('SHAREE_PHOTO_CAP_MB', () => {
+  test('defaults to 500 MB, takes whole numbers from 0, and refuses anything else', () => {
+    for (const raw of [undefined, '', ' ']) expect(parseShareePhotoCap(raw)).toBe(500);
+    expect(parseShareePhotoCap('0')).toBe(0);
+    expect(parseShareePhotoCap('2048')).toBe(2048);
+    for (const raw of ['-1', '1.5', 'lots', '1000001']) {
+      expect(() => parseShareePhotoCap(raw)).toThrow('SHAREE_PHOTO_CAP_MB');
+    }
+  });
+});
+
 describe("a shared member's photos are capped in the owner's storage", () => {
   test('uploads up to the cap are kept; the next one is refused with a clear message', async () => {
     await uploadPhotoForEntity('vehicle', CAR, m.editor.id, image(60));
@@ -52,26 +63,54 @@ describe("a shared member's photos are capped in the owner's storage", () => {
     const refused = uploadPhotoForEntity('vehicle', CAR, m.editor.id, image(1));
     await expect(refused).rejects.toBeInstanceOf(PayloadTooLargeError);
     await expect(refused).rejects.toThrow(
-      "You've used 0 MB of the 0 MB you can add to this owner's photo storage."
+      "You've used 100 B of the 100 B you can add to this owner's photo storage."
     );
     expect(
       await ctx.sql.all('SELECT id FROM photos WHERE created_by = ?', [m.editor.id])
     ).toHaveLength(2);
   });
 
-  test('the upload route answers 413 with the same message', async () => {
+  test('uploads sent at the same time are counted one after another', async () => {
+    const results = await Promise.allSettled(
+      [1, 2, 3, 4].map(() => uploadPhotoForEntity('vehicle', CAR, m.editor.id, image(40)))
+    );
+
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(2);
+    const stored = (await ctx.sql.get(
+      'SELECT SUM(file_size) AS bytes FROM photos WHERE created_by = ?',
+      [m.editor.id]
+    )) as { bytes: number };
+    expect(stored.bytes).toBe(80);
+  });
+
+  test('both upload routes answer 413 with the message', async () => {
+    settings.shareePhotoCapBytes = 50;
+    await uploadPhotoForEntity('vehicle', CAR, m.editor.id, image(50));
+    await ctx.sql.run(
+      "INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount) VALUES ('cap-exp', ?, ?, 'fuel', 1700000000, 100)",
+      [CAR, ctx.user.id]
+    );
+
+    for (const path of [`/api/v1/vehicles/${CAR}/photos`, '/api/v1/photos/expense/cap-exp']) {
+      const form = new FormData();
+      form.append('photo', image(10));
+      const res = await ctx.app.request(path, {
+        method: 'POST',
+        body: form,
+        headers: { Cookie: m.editor.cookie, 'Sec-Fetch-Site': 'same-origin' },
+      });
+
+      expect(res.status).toBe(413);
+      expect(await res.text()).toContain('of the 50 B you can add to this owner');
+    }
+  });
+
+  test('a cap of 0 says shared members cannot add photos at all', async () => {
     settings.shareePhotoCapBytes = 0;
-    const form = new FormData();
-    form.append('photo', image(10));
 
-    const res = await ctx.app.request(`/api/v1/vehicles/${CAR}/photos`, {
-      method: 'POST',
-      body: form,
-      headers: { Cookie: m.editor.cookie, 'Sec-Fetch-Site': 'same-origin' },
-    });
-
-    expect(res.status).toBe(413);
-    expect(await res.text()).toContain('you can add to this owner');
+    await expect(uploadPhotoForEntity('vehicle', CAR, m.editor.id, image(1))).rejects.toThrow(
+      "People a car is shared with can't add photos to its owner's storage on this server."
+    );
   });
 
   test("the cap counts the member's photos across all of that owner's cars", async () => {

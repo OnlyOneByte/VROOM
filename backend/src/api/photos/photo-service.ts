@@ -106,18 +106,37 @@ async function ownerDefaultProvider(
   }
 }
 
-function megabytes(bytes: number): string {
-  const mb = bytes / 1_048_576;
-  return `${mb < 10 ? Number(mb.toFixed(1)) : Math.round(mb)} MB`;
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1_048_576) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1_048_576).toFixed(1)} MB`;
 }
 
 async function assertUnderShareeCap(ownerId: string, uploaderId: string, size: number) {
   const cap = CONFIG.shareePhotoCapBytes;
+  if (cap === 0) {
+    throw new PayloadTooLargeError(
+      "People a car is shared with can't add photos to its owner's storage on this server."
+    );
+  }
   const used = (await repos().photos.bytesAddedBy(ownerId, [uploaderId])).get(uploaderId) ?? 0;
   if (used + size > cap) {
     throw new PayloadTooLargeError(
-      `You've used ${megabytes(used)} of the ${megabytes(cap)} you can add to this owner's photo storage. Remove some of your photos or ask the owner for help.`
+      `You've used ${formatBytes(used)} of the ${formatBytes(cap)} you can add to this owner's photo storage. Remove some of your photos or ask the owner for help.`
     );
+  }
+}
+
+const memberUploads = new Map<string, Promise<unknown>>();
+
+async function oneAtATime<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const run = (memberUploads.get(key) ?? Promise.resolve()).then(work, work);
+  const settled = run.catch(() => undefined);
+  memberUploads.set(key, settled);
+  try {
+    return await run;
+  } finally {
+    if (memberUploads.get(key) === settled) memberUploads.delete(key);
   }
 }
 
@@ -136,8 +155,20 @@ export async function uploadPhotoForEntity(
     throw new PayloadTooLargeError('Photo must be under 10MB');
   }
 
-  if (ownerId !== userId) await assertUnderShareeCap(ownerId, userId, file.size);
+  if (ownerId === userId) return storePhoto(entityType, entityId, userId, ownerId, file);
+  return oneAtATime(`${ownerId}:${userId}`, async () => {
+    await assertUnderShareeCap(ownerId, userId, file.size);
+    return storePhoto(entityType, entityId, userId, ownerId, file);
+  });
+}
 
+async function storePhoto(
+  entityType: string,
+  entityId: string,
+  userId: string,
+  ownerId: string,
+  file: File
+): Promise<Photo> {
   const category = ENTITY_TO_CATEGORY[entityType];
   if (!category) {
     throw new ValidationError(`No photo category mapping for entity type: ${entityType}`);
