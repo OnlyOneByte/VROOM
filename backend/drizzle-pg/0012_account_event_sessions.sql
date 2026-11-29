@@ -1,0 +1,2 @@
+ALTER TABLE "account_events" ADD COLUMN "session_id" text;--> statement-breakpoint
+ALTER TABLE "account_events" ADD CONSTRAINT "account_events_session_id_sessions_id_fk" FOREIGN KEY ("session_id") REFERENCES "public"."sessions"("id") ON DELETE set null ON UPDATE no action;

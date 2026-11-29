@@ -427,6 +427,7 @@ export const accountEvents = sqliteTable(
     network: text('network'),
     signInMethod: text('sign_in_method'),
     count: integer('count'),
+    sessionId: text('session_id').references(() => sessions.id, { onDelete: 'set null' }),
   },
   (table) => ({
     userTimeIdx: index('account_events_user_time_idx').on(table.userId, table.occurredAt),

@@ -8,6 +8,7 @@ import { requireAuth } from '../../middleware';
 import { authorize, ownAccount } from '../../permissions/authorize';
 import { logger } from '../../utils/logger';
 import { DEMO_USER_ID } from './demo';
+import { sessionHandleOf, storedSessionId } from './session-id';
 
 export type AccountEventKind =
   | 'signed_in_new_browser'
@@ -21,6 +22,7 @@ export interface AccountEventDetails {
   network?: string | null;
   signInMethod?: string | null;
   count?: number | null;
+  sessionId?: string | null;
 }
 
 export const ACCOUNT_EVENT_KEEP_DAYS = 90;
@@ -44,6 +46,7 @@ export async function recordAccountEvent(
       network: details.network ?? null,
       signInMethod: details.signInMethod ?? null,
       count: details.count ?? null,
+      sessionId: details.sessionId ?? null,
     });
   } catch {
     logger.warn('Could not record an account security event');
@@ -98,6 +101,7 @@ export function accountEventsOf(userId: string) {
       network: accountEvents.network,
       signInMethod: accountEvents.signInMethod,
       count: accountEvents.count,
+      sessionId: accountEvents.sessionId,
     })
     .from(accountEvents)
     .where(eq(accountEvents.userId, userId))
@@ -115,5 +119,12 @@ export const accountEventRoutes = new Hono();
 accountEventRoutes.get('/', requireAuth, authorize(ownAccount), async (c) => {
   const user = c.get('user');
   if (user.id === DEMO_USER_ID) throw new DemoReadOnlyError();
-  return c.json({ success: true, data: await accountEventsOf(user.id) });
+  const currentStored = storedSessionId(c.get('session').id);
+  const data = (await accountEventsOf(user.id)).map(({ sessionId, ...event }) => ({
+    ...event,
+    session: sessionId
+      ? { id: sessionHandleOf(sessionId), current: sessionId === currentStored }
+      : null,
+  }));
+  return c.json({ success: true, data });
 });

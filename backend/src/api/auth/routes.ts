@@ -558,7 +558,10 @@ routes.get('/callback/link/:authProvider', authRateLimiter, async (c) => {
     displayName: userInfo.displayName,
     avatarUrl: userInfo.avatarUrl,
   });
-  await recordAccountEvent(authResult.user.id, 'method_linked', { signInMethod: authProviderId });
+  await recordAccountEvent(authResult.user.id, 'method_linked', {
+    signInMethod: authProviderId,
+    sessionId: sessionId ? storedSessionId(sessionId) : null,
+  });
 
   return c.redirect(profileRedirect('success=linked'));
 });
@@ -591,7 +594,10 @@ async function createAuthSession(
   if (!stillLinked) return false;
   setSessionCookie(c, appContext().lucia.sessionCookieName, session);
   if (!(await hasSignedInFrom(userId, details.device, storedSessionId(session.id)))) {
-    await recordAccountEvent(userId, 'signed_in_new_browser', details);
+    await recordAccountEvent(userId, 'signed_in_new_browser', {
+      ...details,
+      sessionId: storedSessionId(session.id),
+    });
   }
   return true;
 }
@@ -888,7 +894,10 @@ routes.delete('/accounts/:id', requireAuth, authorize(ownAccount), async (c) => 
     );
   }
 
-  await recordAccountEvent(user.id, 'method_unlinked', { signInMethod: result.providerType });
+  await recordAccountEvent(user.id, 'method_unlinked', {
+    signInMethod: result.providerType,
+    sessionId: storedSessionId(c.get('session').id),
+  });
   return c.body(null, 204);
 });
 
