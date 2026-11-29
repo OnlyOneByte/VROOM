@@ -31,6 +31,7 @@
 		categorySettings,
 		backupEnabled = false,
 		includePhotos = false,
+		photosAvailable = true,
 		sheetsSyncEnabled = false,
 		lastBackupAt,
 		backupWarning,
@@ -45,6 +46,7 @@
 		categorySettings: Record<PhotoCategory, CategorySetting>;
 		backupEnabled?: boolean;
 		includePhotos?: boolean;
+		photosAvailable?: boolean;
 		sheetsSyncEnabled?: boolean;
 		lastBackupAt?: string;
 		backupWarning?: string;
@@ -56,6 +58,12 @@
 		onReconnect?: (_provider: UserProviderInfo) => void;
 	} = $props();
 
+	let photosNote = $derived.by(() => {
+		if (!photosAvailable) return 'Backups include your data only.';
+		return includePhotos
+			? 'Backups include your photos, newest first, up to the server’s photo limit.'
+			: 'Backups include your data only. To add photos, edit this storage and turn on Include photos.';
+	});
 	let cleanupWarning = $derived(backupEnabled ? backupWarning : undefined);
 	let expanded = $state(false);
 	let syncStatus = $state<Record<string, { total: number; synced: number; failed: number }> | null>(
@@ -255,9 +263,7 @@
 				</div>
 				{#if backupEnabled}
 					<p class="text-xs text-muted-foreground" data-testid="backup-photos-note">
-						{includePhotos
-							? 'Backups include your photos, newest first, up to 200 MB or your server’s lower limit.'
-							: 'Backups include your data only. To add photos, edit this storage and turn on Include photos.'}
+						{photosNote}
 					</p>
 				{/if}
 			{:else}

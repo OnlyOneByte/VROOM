@@ -352,6 +352,7 @@
 									categorySettings={getCategorySettings(provider.id)}
 									backupEnabled={backupConfig.providers[provider.id]?.enabled ?? false}
 									includePhotos={backupConfig.providers[provider.id]?.includePhotos ?? false}
+									photosAvailable={settingsStore.settings?.backupPhotosAvailable !== false}
 									sheetsSyncEnabled={backupConfig.providers[provider.id]?.sheetsSyncEnabled ??
 										false}
 									lastBackupAt={backupConfig.providers[provider.id]?.lastBackupAt}

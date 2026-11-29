@@ -255,7 +255,7 @@ describe('BackupOrchestrator.execute() outcome', () => {
     const upload = spyOn(getStorageProviderRegistry(), 'createProviderInstance').mockResolvedValue({
       upload: async () => ({ externalId: 'ref-1' }),
     } as never);
-    const zip = spyOn(backupService, 'exportZipBuffers').mockResolvedValue({
+    const zip = spyOn(backupService, 'exportForProviders').mockResolvedValue({
       data: Buffer.from('zip'),
     });
     const cleanup = spyOn(backupService, 'enforceRetention').mockRejectedValue(
@@ -464,7 +464,7 @@ describe('BackupOrchestrator.execute() outcome', () => {
       },
     });
     const { backupService } = await import('../backup');
-    const zipSpy = spyOn(backupService, 'exportZipBuffers');
+    const zipSpy = spyOn(backupService, 'exportForProviders');
     try {
       await seedEnabledProvider(ctx, 'psheets', 'fake-sheets-only');
       await ctx.sql.run(
@@ -513,7 +513,7 @@ describe('BackupOrchestrator.execute() outcome', () => {
       },
     });
     const { backupService } = await import('../backup');
-    const zipSpy = spyOn(backupService, 'exportZipBuffers').mockRejectedValue(
+    const zipSpy = spyOn(backupService, 'exportForProviders').mockRejectedValue(
       new Error('zip exploded')
     );
     try {

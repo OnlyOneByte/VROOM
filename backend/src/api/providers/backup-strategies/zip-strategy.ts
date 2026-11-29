@@ -12,18 +12,37 @@ import type {
   BackupStrategyResult,
 } from '../../sync/backup-strategy';
 import { storageProviderRegistry } from '../domains/storage/registry';
-import { credentialCodeOf, type StorageProvider } from '../domains/storage/storage-provider';
+import {
+  credentialCodeOf,
+  type StorageProvider,
+  type StorageRef,
+  type UploadParams,
+} from '../domains/storage/storage-provider';
 import { healthFailure } from '../provider-status';
 
 export const RETENTION_WARNING =
   "Old backups couldn't be removed. VROOM needs permission to list and delete files there.";
+
+async function sendZip(
+  provider: StorageProvider,
+  context: BackupStrategyContext,
+  target: Omit<UploadParams, 'buffer'>
+): Promise<StorageRef | null> {
+  if (context.zipBuffer) return provider.upload({ ...target, buffer: context.zipBuffer });
+  if (!context.zipFile || !provider.uploadFile) return null;
+  return provider.uploadFile({
+    ...target,
+    filePath: context.zipFile.path,
+    size: context.zipFile.size,
+  });
+}
 
 export async function uploadZipBackup(
   context: BackupStrategyContext,
   createProvider: () => StorageProvider | Promise<StorageProvider>
 ): Promise<BackupCapabilityResult> {
   try {
-    if (!context.zipBuffer) {
+    if (!context.zipBuffer && !context.zipFile) {
       return { success: false, message: 'ZIP generation failed or skipped' };
     }
 
@@ -32,15 +51,17 @@ export async function uploadZipBackup(
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
     const fileName = `${backupFilePrefix(context.userId)}${timestamp}.zip`;
 
-    const ref = await provider.upload({
+    const ref = await sendZip(provider, context, {
       fileName,
-      buffer: context.zipBuffer,
       mimeType: 'application/zip',
       entityType: 'backup',
       entityId: context.userId,
       pathHint: '',
       rawPath: folderPath,
     });
+    if (!ref) {
+      return { success: false, message: "This storage can't take backups that include photos" };
+    }
 
     let deletedOldBackups = 0;
     let warning: string | undefined;
