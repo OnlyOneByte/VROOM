@@ -25,7 +25,7 @@ Branches key on Drizzle's runtime `columnType`, each set listing both SQLite and
 ## Backup Versions
 
 `metadata.version` records the format a backup was written in (`CONFIG.backup.currentVersion`,
-`3.1.0` today), and restore keeps it as written. `backupVersionError` in `backup.ts` accepts any
+`3.2.0` today), and restore keeps it as written. `backupVersionError` in `backup.ts` accepts any
 older version, and the current major with a minor at or below the current one. It refuses a newer
 major or minor with a message telling the user to update VROOM, and a version that isn't a number.
 
@@ -80,10 +80,20 @@ every amount.
    `backup-format-fixture.test.ts` pins the 2.0.0 fixture's hash and checks it still restores,
    and a new fixture gets the same two tests.
 
+## Photos in a Backup
+
+`3.2.0` adds the photo files, which a backup carries only when asked for
+(`GET /sync/backups/download?photos=1`). Each file is a `photos/<photoId>.<ext>` entry, stored
+uncompressed, and `metadata.json` lists them in `photoFiles` (`photoId`, `file`, `size`, `sha256`,
+`mimeType`). `photosLeftOut` counts the photos left out for the `BACKUP_MAX_PHOTO_MB` budget (newest
+first) or because their file could not be read. A backup without photos has neither field. A
+`3.2.0` backup with no `photos/` entries needs no upgrade step, so `BACKUP_UPGRADE_STEPS` gains none.
+
 ## Validation Pipeline
 
-1. `parseZipBackup` — compression-ratio and uncompressed-size guards, required-file check, CSV parse,
-   `upgradeBackupTables`, then `coerceRow` per row.
+1. `parseZipBackup` — compression-ratio and uncompressed-size guards over the entries it inflates
+   (`metadata.json` and the table CSVs; `photos/` entries are never inflated here), required-file
+   check, CSV parse, `upgradeBackupTables`, then `coerceRow` per row.
 2. `validateBackupData` — metadata and `backupVersionError`, then `createInsertSchema(table)` per row, then
    `validateReferentialIntegrity` (which also runs `validateUniqueConstraints`).
 3. `restoreFromBackup` — wipe (replace mode only) and insert in ONE transaction on the async

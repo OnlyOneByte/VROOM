@@ -1,3 +1,7 @@
+import { mkdtemp, open, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { and, eq, ne } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -235,20 +239,49 @@ routes.get('/backups/providers', authorize(ownAccount), async (c) => {
   return c.json(createSuccessResponse(allBackups));
 });
 
-routes.get('/backups/download', backupRateLimiter, authorize(ownAccount), async (c) => {
-  const user = c.get('user');
-  const zipBuffer = await withoutIdleTimeout(c, () =>
-    withTimeout(backupService.exportAsZip(user.id), OPERATION_TIMEOUTS.BACKUP, 'Backup export')
-  );
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  return new Response(zipBuffer, {
-    headers: {
+routes.get(
+  '/backups/download',
+  backupRateLimiter,
+  authorize(ownAccount),
+  zValidator('query', z.object({ photos: z.enum(['0', '1']).optional() })),
+  async (c) => {
+    const user = c.get('user');
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const headers = {
       'Content-Type': 'application/zip',
       'Content-Disposition': `attachment; filename="vroom-backup-${timestamp}.zip"`,
-      'Content-Length': zipBuffer.length.toString(),
-    },
-  });
-});
+    };
+    if (c.req.valid('query').photos !== '1') {
+      const zipBuffer = await withoutIdleTimeout(c, () =>
+        withTimeout(backupService.exportAsZip(user.id), OPERATION_TIMEOUTS.BACKUP, 'Backup export')
+      );
+      return new Response(zipBuffer, {
+        headers: { ...headers, 'Content-Length': zipBuffer.length.toString() },
+      });
+    }
+
+    if (c.req.method !== 'GET') return c.body(null, 405, { Allow: 'GET' });
+
+    const dir = await mkdtemp(join(tmpdir(), 'vroom-backup-'));
+    const path = join(dir, 'backup.zip');
+    try {
+      await withoutIdleTimeout(c, () =>
+        withTimeout(
+          backupService.exportZipToFile(user.id, path, { photos: true }),
+          OPERATION_TIMEOUTS.BACKUP,
+          'Backup export'
+        )
+      );
+      const file = await open(path, 'r');
+      const { size } = await file.stat();
+      return new Response(Readable.toWeb(file.createReadStream()) as ReadableStream, {
+        headers: { ...headers, 'Content-Length': size.toString() },
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+);
 
 routes.post(
   '/restore/from-provider',
