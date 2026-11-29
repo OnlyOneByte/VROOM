@@ -302,8 +302,11 @@ schema and field specs, secret names, connect kind, availability and features.
 model capabilities, and the built-in import formats, which `GET /expenses/import/formats`
 still lists for the import dialog), and the frontend
 reads labels, fields and features from it (`lib/stores/provider-catalog.svelte.ts`). The
-frontend keeps only what can't travel as JSON, an icon and an optional custom form per id, in
-`PROVIDER_UI`; a test checks every backend storage id has an entry.
+frontend keeps only what can't travel as JSON in `PROVIDER_UI`: a custom icon or a custom
+form. A provider without an entry uses `DEFAULT_PROVIDER_ICON` and the form built from its
+descriptor. A test checks that every OAuth provider has a custom form entry and that every
+entry is a backend storage id.
+Adding a storage provider takes two production files; [Adding a storage provider](conventions/AddingAStorageProvider.md) walks through the WebDAV example.
 Every provider also passes the contract kit for its capability
 (`backend/src/test-helpers/provider-contracts/`: storage, model, auth and descriptor), run by
 `provider-contracts.test.ts` and `auth-provider-contracts.test.ts`; both fail when a registry

@@ -2,7 +2,7 @@
 	import { goto } from '$app/navigation';
 	import PageHeader from '#lib/components/common/page-header.svelte';
 	import { resolve } from '$app/paths';
-	import { ArrowLeft, Cloud, LoaderCircle, Trash2 } from '@lucide/svelte';
+	import { ArrowLeft, LoaderCircle, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import {
 		Card,
@@ -26,6 +26,7 @@
 	import { routes } from '#lib/routes.ts';
 	import {
 		defaultFolderSettings,
+		providerIcon,
 		providerUi,
 		supportsSheetsBackup,
 		supportsZipBackup,
@@ -55,7 +56,7 @@
 	let providerTypes = $derived(
 		providerCatalog.storage.map(entry => ({
 			id: entry.id,
-			icon: providerUi(entry.id)?.icon ?? Cloud,
+			icon: providerIcon(entry.id),
 			label: entry.shortLabel,
 			description: entry.description
 		}))
@@ -487,7 +488,7 @@
 								existingConfig={existingProvider?.config}
 								{isEditMode}
 								providerLabel={selectedEntry?.label ?? 'Google'}
-								providerIcon={providerUi(selectedType)?.icon ?? Cloud}
+								providerIcon={providerIcon(selectedType)}
 								supportsBackups={supportsZipBackup(selectedType)}
 								{oauth}
 								bind:connection

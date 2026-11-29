@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { Cloud, Database, FileArchive, FileSpreadsheet } from '@lucide/svelte';
+	import { Database, FileArchive, FileSpreadsheet } from '@lucide/svelte';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
-	import { providerLabel, providerUi } from '#lib/constants/providers.ts';
+	import { providerIcon, providerLabel } from '#lib/constants/providers.ts';
 	import { providerCatalog } from '#lib/stores/provider-catalog.svelte.ts';
 	import type { RestoreProviderInfo } from '#lib/types/index.ts';
 
@@ -17,7 +17,7 @@
 	onMount(() => providerCatalog.load());
 
 	function getProviderIcon(providerType: string) {
-		return providerUi(providerType)?.icon ?? Cloud;
+		return providerIcon(providerType);
 	}
 </script>
 

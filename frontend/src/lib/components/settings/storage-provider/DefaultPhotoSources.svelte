@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { providerUi } from '#lib/constants/providers.ts';
+	import { providerIcon } from '#lib/constants/providers.ts';
 	import {
 		Camera,
 		Image,
@@ -7,8 +7,7 @@
 		ShieldCheck,
 		Gauge,
 		ChevronDown,
-		LoaderCircle,
-		HardDrive
+		LoaderCircle
 	} from '@lucide/svelte';
 	import * as Select from '#lib/components/ui/select/index.ts';
 	import * as Collapsible from '#lib/components/ui/collapsible/index.ts';
@@ -73,7 +72,7 @@
 	});
 
 	function getProviderIcon(providerType: string) {
-		return providerUi(providerType)?.icon ?? HardDrive;
+		return providerIcon(providerType);
 	}
 
 	function getEnabledProviders(category: PhotoCategory): UserProviderInfo[] {
