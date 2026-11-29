@@ -246,18 +246,23 @@ describe('retrying one entry after a transient failure', () => {
 		expect(writes()).toEqual([]);
 	});
 
-	it('an entry discarded or synced before the retry fires is not sent again', async () => {
+	it('an entry discarded before the retry fires is not sent again', async () => {
 		await failOnceThen(() => ({ status: 201, data: serverRow() }));
 		storage.saveOfflineExpenses([]);
 
 		await vi.advanceTimersByTimeAsync(RETRY_DELAY_MS);
-		expect(writes()).toEqual([]);
 
+		expect(writes()).toEqual([]);
+	});
+
+	it('an entry synced by a full sync before the retry fires is not sent again', async () => {
 		await failOnceThen(() => ({ status: 201, data: serverRow() }));
 		storage.markExpenseAsSynced('offline-1', 'server-9');
 
 		await vi.advanceTimersByTimeAsync(RETRY_DELAY_MS);
+
 		expect(writes()).toEqual([]);
+		expect(stored()?.serverId).toBe('server-9');
 	});
 
 	it('a conflict already waiting for the user is not queued twice', async () => {
