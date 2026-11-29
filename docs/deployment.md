@@ -19,6 +19,7 @@ cp docs/examples/.env.example .env
 # fill in .env — at minimum the two Google OAuth values and PROVIDER_ENCRYPTION_KEY,
 # whose placeholder is deliberately invalid so an unedited copy fails loudly
 mkdir -p data          # the bind-mounted DATA_PATH must exist before first start
+sudo chown 1000:1000 data   # the backend runs as uid 1000 and must be able to write vroom.db
 docker compose up -d
 ```
 
@@ -108,7 +109,7 @@ These have defaults, but the defaults only suit localhost.
 | `ORIGIN` | unset (derived from the request) | Frontend container only. The public origin the server reports, e.g. `https://yourdomain.com`, instead of deriving it from the request headers. Read at startup, so a change needs a container restart, not a rebuild. Leave it unset unless header-derived origins are wrong behind your proxy; an empty value stops the frontend from starting |
 | `HOST` | `127.0.0.1` | Address the backend binds. The default is loopback only, so a direct install is not exposed until you say so; containers need `0.0.0.0` (both Dockerfiles and example stacks set it). The backend exits naming `HOST` if this machine has no such address |
 | `DATABASE_URL` | `./data/vroom.db` | SQLite file path (or `sqlite:<path>`; surrounding spaces are ignored). Both Dockerfiles and example stacks set `/app/data/vroom.db`. Opt-in Postgres (see [Postgres (opt-in)](#postgres-opt-in)): `postgres://user:password@host:5432/database` runs the Postgres migrations at startup and stops with a clear message if the server can't be reached. Any other scheme refuses to start |
-| `DATA_PATH` | `./data` | Host directory bind-mounted at `/app/data` by `docker-compose.yml`. Must exist |
+| `DATA_PATH` | `./data` | Host directory bind-mounted at `/app/data` by `docker-compose.yml`. Must exist and be writable by uid 1000 (the backend user); for a custom path, run `sudo chown 1000:1000 "$DATA_PATH"` after creating it |
 | `WAL_CHECKPOINTS` | `on` | `off` stops the backend's own WAL checkpoints (every 15 minutes, at start and at shutdown), so a replication tool such as Litestream can own them. Leave it `on` without one. SQLite only; ignored on Postgres |
 | `LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug` |
 | `TRUSTED_PROXY_IPS` | empty | Comma-separated proxy IPs or CIDR ranges whose `X-Forwarded-For` is honored. It is read from the right: the nearest address that is not a trusted proxy is the client, so an entry a client added itself is ignored. Left unset behind a reverse proxy, every anonymous request shares one rate-limit bucket keyed on the proxy's IP. An invalid entry stops the backend at startup |

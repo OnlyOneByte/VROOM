@@ -85,10 +85,18 @@ You need Docker 20.10+ with Compose v2.
 cp docs/examples/.env.example .env             # fill in the Google OAuth values and PROVIDER_ENCRYPTION_KEY
 cp docs/examples/docker-compose.yml .
 mkdir -p data                                  # the DATA_PATH bind mount; Docker won't create it
+sudo chown 1000:1000 data                      # the backend runs as uid 1000 and writes vroom.db here
 docker compose up -d
 # Frontend: http://localhost:3000
 # Backend:  http://localhost:3001
 ```
+
+If your host user is not uid 1000, `chown` the `DATA_PATH` directory as above. Do not rely on
+a `user: "${UID:-1000}:${GID:-1000}"` override in `docker-compose.yml`: Compose reads `UID` and
+`GID` from exported environment variables or `.env`, and a normal shell does not export them,
+so the value silently falls back to `1000:1000` and the first boot still fails with
+`unable to open database file`. The backup/restore commands in the Deployment Guide also need
+`sudo` once the directory belongs to uid 1000.
 
 Without a Cloudflare tunnel, delete the `cloudflared` service from `docker-compose.yml`
 first: with an empty token it restarts forever. See the [Deployment Guide](docs/deployment.md)
