@@ -29,9 +29,9 @@
 		{#if preset.vehicleColumn}
 			<p class="text-xs text-muted-foreground" data-testid="per-car-import-note">
 				Columns, units, and date format are mapped automatically. If the file has more than one car,
-				each row goes to the car whose nickname matches its {preset.vehicleColumn}, and rows with no
-				match are listed in the preview. For a file with one car, choose which vehicle its entries
-				belong to.
+				each row goes to the car whose nickname, or year, make and model, matches its
+				{preset.vehicleColumn}, and rows with no match are listed in the preview. For a file with
+				one car, choose which vehicle its entries belong to.
 			</p>
 		{:else}
 			<p class="text-xs text-muted-foreground">

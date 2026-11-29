@@ -12,6 +12,7 @@
 		needsTargetVehicle: boolean;
 		needsManualMapping: boolean;
 		hasCsv: boolean;
+		vehicleColumn?: string;
 	}
 
 	let {
@@ -21,7 +22,8 @@
 		status,
 		needsTargetVehicle,
 		needsManualMapping,
-		hasCsv
+		hasCsv,
+		vehicleColumn
 	}: Props = $props();
 </script>
 
@@ -75,8 +77,10 @@
 	</div>
 {:else if needsTargetVehicle}
 	<p class="flex items-center gap-2 text-sm text-muted-foreground">
-		<FileText class="h-4 w-4" />
-		Choose a vehicle above to preview the import.
+		<FileText class="h-4 w-4 shrink-0" />
+		{vehicleColumn
+			? 'Choose a vehicle above to preview the import. It is used only if the file has one car.'
+			: 'Choose a vehicle above to preview the import.'}
 	</p>
 {:else if needsManualMapping}
 	<p class="flex items-center gap-2 text-sm text-muted-foreground">

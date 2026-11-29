@@ -48,7 +48,7 @@ describe('ImportSourceDetection', () => {
 			preset: { id: 'simply-auto', label: 'Simply Auto', vehicleColumn: 'Vehicle ID' }
 		});
 		expect(screen.getByTestId('per-car-import-note')).toHaveTextContent(
-			'each row goes to the car whose nickname matches its Vehicle ID'
+			'each row goes to the car whose nickname, or year, make and model, matches its Vehicle ID'
 		);
 		expect(screen.queryByText(/This file has no vehicle column/)).toBeNull();
 	});
