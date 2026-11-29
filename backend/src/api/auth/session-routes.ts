@@ -1,4 +1,4 @@
-import { and, desc, eq, ne } from 'drizzle-orm';
+import { and, desc, eq, isNull, ne, or } from 'drizzle-orm';
 import type { Context } from 'hono';
 import { Hono } from 'hono';
 import { appContext } from '../../app-context';
@@ -47,12 +47,17 @@ export async function endSessionsStartedBy(
   tx: AsyncHandle,
   userId: string,
   signInMethod: string,
-  keepStored: string | null
+  keepStored: string
 ): Promise<void> {
-  const sameMethod = and(eq(sessions.userId, userId), eq(sessions.signInMethod, signInMethod));
   await tx
     .delete(sessions)
-    .where(keepStored ? and(sameMethod, ne(sessions.id, keepStored)) : sameMethod);
+    .where(
+      and(
+        eq(sessions.userId, userId),
+        ne(sessions.id, keepStored),
+        or(eq(sessions.signInMethod, signInMethod), isNull(sessions.signInMethod))
+      )
+    );
 }
 
 const sessionRoutes = new Hono();

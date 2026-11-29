@@ -824,6 +824,13 @@ routes.delete('/accounts/:id', requireAuth, authorize(ownAccount), async (c) => 
       return { error: 'last_account' as const };
     }
 
+    await endSessionsStartedBy(
+      tx,
+      user.id,
+      unlinked.providerType,
+      storedSessionId(c.get('session').id)
+    );
+
     await tx
       .delete(userProviders)
       .where(
@@ -833,18 +840,6 @@ routes.delete('/accounts/:id', requireAuth, authorize(ownAccount), async (c) => 
           eq(userProviders.domain, 'auth')
         )
       );
-
-    const methodStillLinked = authRows.some(
-      (row) => row.id !== accountId && row.providerType === unlinked.providerType
-    );
-    if (!methodStillLinked) {
-      await endSessionsStartedBy(
-        tx,
-        user.id,
-        unlinked.providerType,
-        storedSessionId(c.get('session').id)
-      );
-    }
 
     return { success: true as const };
   });

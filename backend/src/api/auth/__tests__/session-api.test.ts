@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { appContext } from '../../../app-context';
 import { sessions, userProviders, users } from '../../../db/schema';
 import { assignServerRole } from '../../../permissions/grants';
+import { failWrites } from '../../../test-helpers/fail-writes';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { DEMO_USER_ID } from '../demo';
 import { STORED_SESSION_PREFIX, storedSessionId } from '../session-id';
@@ -104,6 +105,15 @@ describe('GET /auth/sessions', () => {
     }
     expect(text).not.toContain(STORED_SESSION_PREFIX);
     for (const s of data) expect(s.id).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    const stored = (await appContext().asyncDb.select({ id: sessions.id }).from(sessions)).map(
+      (row) => row.id
+    );
+    for (const s of data) {
+      for (const id of stored) {
+        expect(id).not.toContain(s.id);
+        expect(id.slice(STORED_SESSION_PREFIX.length)).not.toContain(s.id.slice(0, 8));
+      }
+    }
     expect(Object.keys(data[0] ?? {}).sort()).toEqual(
       ['createdAt', 'current', 'device', 'id', 'lastSeenAt', 'network', 'signInMethod'].sort()
     );
@@ -201,12 +211,57 @@ describe('unlinking a sign-in method', () => {
     expect(await works(elsewhere)).toBe(401);
   });
 
-  test('keeps that method’s sessions while another account of the same method is still linked', async () => {
+  test('ends that method’s sessions even while another account of the same method stays linked', async () => {
     const first = await linkSignIn(ctx.user.id, 'github', 'gh-1');
     await linkSignIn(ctx.user.id, 'github', 'gh-2');
     const viaGithub = await signInAgain(ctx.user.id, 'github');
 
     expect((await send(ctx.cookie, 'DELETE', `/api/v1/auth/accounts/${first}`)).status).toBe(204);
+    expect(await works(viaGithub)).toBe(401);
+    expect(await works(currentId())).toBe(200);
+  });
+
+  test('ends sessions with no recorded method too, since they could have come from it', async () => {
+    const githubLink = await linkSignIn(ctx.user.id, 'github', 'gh-1');
+    await linkSignIn(ctx.user.id, 'google', 'g-1');
+    const unknown = await signInAgain(ctx.user.id, 'github', { signInMethod: null });
+
+    expect((await send(ctx.cookie, 'DELETE', `/api/v1/auth/accounts/${githubLink}`)).status).toBe(
+      204
+    );
+    expect(await works(unknown)).toBe(401);
+  });
+
+  test('never touches another person’s sessions', async () => {
+    const githubLink = await linkSignIn(ctx.user.id, 'github', 'gh-1');
+    await linkSignIn(ctx.user.id, 'google', 'g-1');
+    await addUser('someone-else');
+    const theirGithub = await signInAgain('someone-else', 'github');
+    const theirUnknown = await signInAgain('someone-else', 'github', { signInMethod: null });
+
+    expect((await send(ctx.cookie, 'DELETE', `/api/v1/auth/accounts/${githubLink}`)).status).toBe(
+      204
+    );
+    expect(await works(theirGithub)).toBe(200);
+    expect(await works(theirUnknown)).toBe(200);
+  });
+
+  test('a failed unlink ends no sessions, because both happen together', async () => {
+    const githubLink = await linkSignIn(ctx.user.id, 'github', 'gh-1');
+    await linkSignIn(ctx.user.id, 'google', 'g-1');
+    const viaGithub = await signInAgain(ctx.user.id, 'github');
+    const restore = await failWrites(ctx.sql, {
+      name: 'block_unlink',
+      table: 'user_providers',
+      event: 'DELETE',
+      message: 'blocked for the test',
+    });
+    try {
+      const res = await send(ctx.cookie, 'DELETE', `/api/v1/auth/accounts/${githubLink}`);
+      expect(res.status).toBeGreaterThanOrEqual(500);
+    } finally {
+      await restore();
+    }
     expect(await works(viaGithub)).toBe(200);
   });
 });
