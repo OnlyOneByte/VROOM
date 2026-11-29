@@ -203,7 +203,16 @@
 					again.
 				</p>
 			{:else if form.csvText.trim() && form.needsTargetVehicle}
-				<p class="text-sm text-muted-foreground">Choose a vehicle above to preview.</p>
+				{#if form.detectedPreset?.vehicleColumn}
+					<p class="text-xs text-muted-foreground" data-testid="migrate-per-car-note">
+						Columns, units, and date format are mapped automatically. If the file has more than one
+						car, each row goes to the car whose nickname matches its {form.detectedPreset.vehicleColumn},
+						and rows with no match are listed in the preview. For a file with one car, choose which
+						vehicle its entries belong to.
+					</p>
+				{:else}
+					<p class="text-sm text-muted-foreground">Choose a vehicle above to preview.</p>
+				{/if}
 			{/if}
 
 			<p class="sr-only" role="status">{form.previewStatus}</p>

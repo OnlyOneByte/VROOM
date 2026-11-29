@@ -393,6 +393,26 @@ describe('MigrateFromTrackerCard dialog flow', () => {
 		expect(screen.getByTestId('migrate-vehicle')).toHaveTextContent('Weekend Car');
 	});
 
+	test('a per-car format explains row mapping while a target vehicle is required', async () => {
+		detectImportSource.mockResolvedValue({
+			id: 'simply-auto',
+			label: 'Simply Auto',
+			vehicleColumn: 'Vehicle ID'
+		});
+		getVehicles.mockResolvedValue([
+			vehicle(),
+			vehicle({ id: 'v2', nickname: 'Weekend Car', make: 'Mazda', model: 'MX-5' })
+		]);
+		await mount();
+		await openDialog();
+		await chooseFile(CSV, 'simply-auto.csv');
+
+		expect(screen.getByTestId('migrate-per-car-note')).toHaveTextContent(
+			'each row goes to the car whose nickname matches its Vehicle ID'
+		);
+		expect(screen.queryByText('Choose a vehicle above to preview.')).toBeNull();
+	});
+
 	test('reopening keeps the vehicle picked last time, and an unrecognised file keeps it too', async () => {
 		getVehicles.mockResolvedValue([
 			vehicle(),
