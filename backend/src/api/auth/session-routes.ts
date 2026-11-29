@@ -1,0 +1,97 @@
+import { and, desc, eq, isNull, ne, or } from 'drizzle-orm';
+import type { Context } from 'hono';
+import { Hono } from 'hono';
+import { appContext } from '../../app-context';
+import type { AsyncHandle } from '../../db/async-sqlite';
+import { sessions } from '../../db/schema';
+import { DemoReadOnlyError, NotFoundError } from '../../errors';
+import { requireAuth } from '../../middleware';
+import { authorize, ownAccount } from '../../permissions/authorize';
+import { DEMO_USER_ID } from './demo';
+import { sessionHandleOf, storedSessionId } from './session-id';
+import { clearSessionCookie } from './utils';
+
+export interface SessionView {
+  id: string;
+  current: boolean;
+  createdAt: number | null;
+  lastSeenAt: number | null;
+  device: string | null;
+  network: string | null;
+  signInMethod: string | null;
+}
+
+function signedIn(c: Context): { userId: string; currentStored: string } {
+  const user = c.get('user');
+  const session = c.get('session');
+  if (user.id === DEMO_USER_ID) throw new DemoReadOnlyError();
+  return { userId: user.id, currentStored: storedSessionId(session.id) };
+}
+
+async function ownSessions(userId: string) {
+  return appContext()
+    .asyncDb.select({
+      id: sessions.id,
+      createdAt: sessions.createdAt,
+      lastSeenAt: sessions.lastSeenAt,
+      device: sessions.device,
+      network: sessions.network,
+      signInMethod: sessions.signInMethod,
+    })
+    .from(sessions)
+    .where(eq(sessions.userId, userId))
+    .orderBy(desc(sessions.lastSeenAt), desc(sessions.createdAt));
+}
+
+export async function endSessionsStartedBy(
+  tx: AsyncHandle,
+  userId: string,
+  signInMethod: string,
+  keepStored: string
+): Promise<void> {
+  await tx
+    .delete(sessions)
+    .where(
+      and(
+        eq(sessions.userId, userId),
+        ne(sessions.id, keepStored),
+        or(eq(sessions.signInMethod, signInMethod), isNull(sessions.signInMethod))
+      )
+    );
+}
+
+const sessionRoutes = new Hono();
+
+sessionRoutes.get('/', requireAuth, authorize(ownAccount), async (c) => {
+  const { userId, currentStored } = signedIn(c);
+  const rows = await ownSessions(userId);
+  const data: SessionView[] = rows.map(({ id, ...details }) => ({
+    id: sessionHandleOf(id),
+    current: id === currentStored,
+    ...details,
+  }));
+  return c.json({ success: true, data });
+});
+
+sessionRoutes.delete('/', requireAuth, authorize(ownAccount), async (c) => {
+  const { userId, currentStored } = signedIn(c);
+  const ended = await appContext()
+    .asyncDb.delete(sessions)
+    .where(and(eq(sessions.userId, userId), ne(sessions.id, currentStored)))
+    .returning({ id: sessions.id });
+  return c.json({ success: true, data: { ended: ended.length } });
+});
+
+sessionRoutes.delete('/:id', requireAuth, authorize(ownAccount), async (c) => {
+  const { userId, currentStored } = signedIn(c);
+  const handle = c.req.param('id');
+  const target = (await ownSessions(userId)).find((row) => sessionHandleOf(row.id) === handle);
+  if (!target) throw new NotFoundError('Session');
+  await appContext()
+    .asyncDb.delete(sessions)
+    .where(and(eq(sessions.id, target.id), eq(sessions.userId, userId)));
+  if (target.id === currentStored) clearSessionCookie(c, appContext().lucia.sessionCookieName);
+  return c.body(null, 204);
+});
+
+export { sessionRoutes };

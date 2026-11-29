@@ -1,4 +1,6 @@
 import type { Hono } from 'hono';
+import { sessionHandleOf, storedSessionId } from '../api/auth/session-id';
+import { sweepSessionOf } from './sweep-records';
 
 export interface SweepCall {
   path?: string;
@@ -153,6 +155,9 @@ export function writeRouteCalls(vehicleId: string, memberId: string): Record<str
       path: `/api/v1/role-assignments?userId=${memberId}&roleId=builtin_viewer&scopeId=${vehicleId}`,
     },
     'DELETE /api/v1/auth/accounts/:id': { path: `/api/v1/auth/accounts/${vehicleId}-auth` },
+    'DELETE /api/v1/auth/sessions/:id': {
+      path: `/api/v1/auth/sessions/${sessionHandleOf(storedSessionId(sweepSessionOf(vehicleId)))}`,
+    },
     'GET /api/v1/photos/:entityType/:entityId': { path: `/api/v1/photos/vehicle/${vehicleId}` },
     'GET /api/v1/photos/:entityType/:entityId/:photoId/thumbnail': {
       path: `/api/v1/photos/vehicle/${vehicleId}/${vehicleId}-2/thumbnail`,

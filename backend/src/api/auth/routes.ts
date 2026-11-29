@@ -47,6 +47,8 @@ import {
 } from './providers/registry';
 import { IDP_TIMEOUT_MS, NoVerifiedEmailError, type OAuthFlow } from './providers/types';
 import { sessionDetailsOf } from './session-details';
+import { storedSessionId } from './session-id';
+import { endSessionsStartedBy, sessionRoutes } from './session-routes';
 import {
   clearSessionCookie,
   consumeOAuthState,
@@ -809,17 +811,25 @@ routes.delete('/accounts/:id', requireAuth, authorize(ownAccount), async (c) => 
   const accountId = c.req.param('id');
   const result = await appContext().asyncDb.transaction(async (tx) => {
     const authRows = await tx
-      .select({ id: userProviders.id })
+      .select({ id: userProviders.id, providerType: userProviders.providerType })
       .from(userProviders)
       .where(and(eq(userProviders.userId, user.id), eq(userProviders.domain, 'auth')));
 
-    if (!authRows.some((row) => row.id === accountId)) {
+    const unlinked = authRows.find((row) => row.id === accountId);
+    if (!unlinked) {
       return { error: 'not_found' as const };
     }
 
     if (authRows.length <= 1) {
       return { error: 'last_account' as const };
     }
+
+    await endSessionsStartedBy(
+      tx,
+      user.id,
+      unlinked.providerType,
+      storedSessionId(c.get('session').id)
+    );
 
     await tx
       .delete(userProviders)
@@ -1117,5 +1127,7 @@ routes.get('/callback/provider/google', authRateLimiter, async (c) => {
     )
   );
 });
+
+routes.route('/sessions', sessionRoutes);
 
 export { routes };

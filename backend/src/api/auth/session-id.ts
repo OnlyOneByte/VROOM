@@ -9,6 +9,10 @@ export function storedSessionId(sessionId: string): string {
   return `${STORED_SESSION_PREFIX}${createHash('sha256').update(sessionId).digest('hex')}`;
 }
 
+export function sessionHandleOf(storedId: string): string {
+  return createHash('sha256').update(`session-handle:${storedId}`).digest('base64url').slice(0, 22);
+}
+
 export async function hashStoredSessionIds(asyncDb: AsyncAppDatabase): Promise<number> {
   return asyncDb.transaction(async (tx) => {
     const plain = await tx

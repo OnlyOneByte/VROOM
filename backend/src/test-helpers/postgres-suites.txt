@@ -55,6 +55,7 @@ src/api/auth/__tests__/oidc-login-http.test.ts
 src/api/auth/__tests__/provider-oauth-session.property.test.ts
 src/api/auth/__tests__/provider-return-path.test.ts
 src/api/auth/__tests__/resolve-new-user-collision.test.ts
+src/api/auth/__tests__/session-api.test.ts
 src/api/auth/__tests__/session-cookie-reissue.test.ts
 src/api/auth/__tests__/session-cookie-security-attributes.test.ts
 src/api/auth/__tests__/session-details.test.ts
