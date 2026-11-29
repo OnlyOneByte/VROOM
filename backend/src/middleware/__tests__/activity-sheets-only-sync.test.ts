@@ -13,8 +13,8 @@ beforeEach(async () => {
 }, SETUP_TIMEOUT_MS);
 afterEach(() => ctx.close());
 
-function seedProvider(id: string, displayName: string): void {
-  ctx.sqlite.run(
+async function seedProvider(id: string, displayName: string): Promise<void> {
+  await ctx.sql.run(
     `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status)
      VALUES (?, ?, 'storage', 'google-drive', ?, '', 'active')`,
     [id, ctx.user.id, displayName]
@@ -23,7 +23,7 @@ function seedProvider(id: string, displayName: string): void {
 
 describe('activityTracker arms the inactivity timer for a Sheets-only-sync provider', () => {
   test('a Sheets-only provider (enabled:false, sheetsSyncEnabled:true) + syncOnInactivity → recordActivity fires', async () => {
-    seedProvider('drive-sheets', 'Drive (Sheets only)');
+    await seedProvider('drive-sheets', 'Drive (Sheets only)');
 
     const put = await ctx.authed('PUT', '/api/v1/settings', {
       syncOnInactivity: true,

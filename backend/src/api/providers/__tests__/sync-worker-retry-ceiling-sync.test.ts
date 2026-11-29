@@ -10,7 +10,7 @@ beforeEach(async () => {
 
 describe('sync-worker retry ceiling matches the repository query', () => {
   test('the repository hands the worker refs below MAX_RETRY_COUNT and withholds refs at it', async () => {
-    const db = (await import('../../../db/connection')).getDb();
+    const db = (await import('../../../app-context')).appContext().asyncDb;
     const schema = await import('../../../db/schema');
     const { MAX_RETRY_COUNT } = await import('../sync-worker');
 

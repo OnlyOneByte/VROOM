@@ -29,7 +29,7 @@ function scriptedSender(
 beforeEach(async () => {
   ctx = await createTestApp();
   userA = ctx.user.id;
-  const db = (await import('../../../db/connection')).getDb();
+  const db = (await import('../../../app-context')).appContext().asyncDb;
   const schema = await import('../../../db/schema');
   userB = `push-svc-b-${++bCounter}`;
   await db

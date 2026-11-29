@@ -17,17 +17,17 @@ beforeEach(async () => {
 }, SETUP_TIMEOUT_MS);
 afterEach(() => ctx.close());
 
-function car(id: string, userId: string) {
-  ctx.sqlite.run(
+async function car(id: string, userId: string) {
+  await ctx.sql.run(
     "INSERT INTO vehicles (id, user_id, make, model, year) VALUES (?, ?, 'Kia', 'Rio', 2020)",
     [id, userId]
   );
 }
 
-function leg(id: string, vehicleId: string, userId: string) {
-  ctx.sqlite.run(
+async function leg(id: string, vehicleId: string, userId: string) {
+  await ctx.sql.run(
     `INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount, missed_fillup, group_id, group_total, split_method)
-     VALUES (?, ?, ?, 'maintenance', 1600000000, 5000, 0, 'shared-group', 10000, 'even')`,
+     VALUES (?, ?, ?, 'maintenance', 1600000000, 5000, FALSE, 'shared-group', 10000, 'even')`,
     [id, vehicleId, userId]
   );
 }
@@ -35,13 +35,13 @@ function leg(id: string, vehicleId: string, userId: string) {
 type Split = { siblings: Array<{ id: string }> };
 
 describe('split expense views read one owner’s records', () => {
-  beforeEach(() => {
-    car('mine-a', ctx.user.id);
-    car('mine-b', ctx.user.id);
-    car('theirs', other.id);
-    leg('mine-1', 'mine-a', ctx.user.id);
-    leg('mine-2', 'mine-b', ctx.user.id);
-    leg('theirs-1', 'theirs', other.id);
+  beforeEach(async () => {
+    await car('mine-a', ctx.user.id);
+    await car('mine-b', ctx.user.id);
+    await car('theirs', other.id);
+    await leg('mine-1', 'mine-a', ctx.user.id);
+    await leg('mine-2', 'mine-b', ctx.user.id);
+    await leg('theirs-1', 'theirs', other.id);
   });
 
   test('each owner sees only their own legs', async () => {
@@ -62,30 +62,30 @@ describe('split expense views read one owner’s records', () => {
       totalAmount: 80,
     });
     expect(res.status, await res.clone().text()).toBe(200);
-    const theirs = ctx.sqlite
-      .query("SELECT expense_amount, group_id FROM expenses WHERE id = 'theirs-1'")
-      .get() as { expense_amount: number; group_id: string };
+    const theirs = (await ctx.sql.get(
+      "SELECT expense_amount, group_id FROM expenses WHERE id = 'theirs-1'"
+    )) as { expense_amount: number; group_id: string };
     expect(theirs).toEqual({ expense_amount: 5000, group_id: 'shared-group' });
-    const mine = ctx.sqlite
-      .query("SELECT expense_amount FROM expenses WHERE id IN ('mine-1', 'mine-2')")
-      .all();
+    const mine = await ctx.sql.all(
+      "SELECT expense_amount FROM expenses WHERE id IN ('mine-1', 'mine-2')"
+    );
     expect(mine).toEqual([{ expense_amount: 4000 }, { expense_amount: 4000 }]);
   });
 
   test('a delete removes only the deleter’s own legs', async () => {
     const res = await other.request('DELETE', '/api/v1/expenses/split/shared-group');
     expect(res.status, await res.clone().text()).toBe(200);
-    const left = ctx.sqlite
-      .query("SELECT id FROM expenses WHERE group_id = 'shared-group' ORDER BY id")
-      .all();
+    const left = await ctx.sql.all(
+      "SELECT id FROM expenses WHERE group_id = 'shared-group' ORDER BY id"
+    );
     expect(left).toEqual([{ id: 'mine-1' }, { id: 'mine-2' }]);
   });
 
   test('updating one leg does not take its version from another owner’s leg', async () => {
-    ctx.sqlite.run("UPDATE expenses SET updated_at = 4102444800 WHERE id = 'theirs-1'");
+    await ctx.sql.run("UPDATE expenses SET updated_at = 4102444800 WHERE id = 'theirs-1'");
     const res = await ctx.authed('PUT', '/api/v1/expenses/mine-1', { description: 'Oil' });
     expect(res.status, await res.clone().text()).toBe(200);
-    const mine = ctx.sqlite.query("SELECT updated_at FROM expenses WHERE id = 'mine-1'").get() as {
+    const mine = (await ctx.sql.get("SELECT updated_at FROM expenses WHERE id = 'mine-1'")) as {
       updated_at: number;
     };
     expect(mine.updated_at).toBeLessThan(4102444800);
