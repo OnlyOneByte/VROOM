@@ -188,4 +188,17 @@ describe('when a slow save finishes after the dialog reopened', () => {
 		expect(screen.getByText('1 conflict needs resolution')).toBeInTheDocument();
 		expect(resolveConflict).toHaveBeenCalledTimes(1);
 	});
+
+	it('stays on the conflict on screen when the list changed meanwhile', async () => {
+		const settle = await saveThenReopen();
+		syncConflicts.current = [conflict('c'), conflict('b'), conflict('a')];
+		expect(await screen.findByText('3 conflicts need resolution')).toBeInTheDocument();
+		expect(screen.getByText('Expense b')).toBeInTheDocument();
+
+		settle.resolve(true);
+
+		await waitFor(() => expect(syncConflicts.current.map(c => c.id)).toEqual(['c', 'b']));
+		expect(screen.getByText('Expense b')).toBeInTheDocument();
+		expect(screen.queryByText('Expense c')).toBeNull();
+	});
 });

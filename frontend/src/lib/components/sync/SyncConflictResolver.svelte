@@ -47,6 +47,7 @@
 				const remaining = syncConflicts.current.filter(c => c.id !== conflict.id);
 				syncConflicts.current = remaining;
 
+				if (currentConflict?.id !== conflict.id) return;
 				if (remaining.length > 0) {
 					currentConflict = remaining[0] ?? null;
 				} else {
