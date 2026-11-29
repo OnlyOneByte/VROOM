@@ -74,8 +74,9 @@ describe('CommunityStatsCard', () => {
 			)
 		).toBeInTheDocument();
 		expect(
-			screen.getByText("Off by default. Changing it doesn't affect your own data.")
+			screen.getByText("Off by default. Turning it on or off doesn't change your own data.")
 		).not.toHaveClass('italic');
+		expect(screen.getByText(/left out of the next daily refresh/).closest('details')).not.toBeNull();
 		expect(toggle()).toHaveAttribute('aria-checked', 'false');
 		expect(trigger('community-region-country')).toHaveTextContent('Not set');
 		expect(document.getElementById('community-region-subdivision')).toBeNull();

@@ -303,6 +303,26 @@ describe('Settings page loading', () => {
 		expect(within(data).getByRole('button', { name: 'Export' })).toBeInTheDocument();
 	});
 
+	test('the app, notifications and calendar have a section of their own, apart from Your data', async () => {
+		await mount();
+		const sections = screen
+			.getAllByRole('region')
+			.map(region => region.getAttribute('aria-labelledby'));
+		expect(sections).toEqual(expect.arrayContaining(['settings-data', 'settings-app']));
+		expect(
+			screen.getByRole('region', { name: 'App, notifications and calendar' })
+		).toBeInTheDocument();
+	});
+
+	test('in the demo garage the Account section offers no second way out and no placeholder email', async () => {
+		authStore.setUser({ ...USER, demo: true, email: 'demo-garage@vroom.invalid' });
+		await mount();
+		const account = within(screen.getByRole('region', { name: 'Account' }));
+		expect(account.queryByRole('button', { name: 'Sign out' })).toBeNull();
+		expect(account.queryByText(/@vroom\.invalid/)).toBeNull();
+		expect(account.getByText('Leave the demo from the banner above')).toBeInTheDocument();
+	});
+
 	test('AI helpers links to its page, and the provider cards no longer sit on Settings', async () => {
 		await mount();
 		const ai = within(screen.getByRole('region', { name: 'AI helpers' }));
@@ -369,9 +389,10 @@ describe('Settings page loading', () => {
 		await mount();
 		for (const name of ['Profile']) {
 			expect(screen.getByRole('link', { name })).toHaveClass(
-				'inline-flex',
+				'flex',
 				'min-h-10',
-				'items-center'
+				'items-center',
+				'-my-3'
 			);
 		}
 	});
