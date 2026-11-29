@@ -391,6 +391,23 @@ describe('server roles', () => {
     expect(demoCopy.status).toBe(400);
   });
 
+  test('the server role list counts who holds each role on the server', async () => {
+    const holders = async () => {
+      const res = await admin('GET', '/api/v1/roles?scope=server');
+      const list = (await json<DataEnvelope<{ id: string; holders: number }[]>>(res)).data;
+      return Object.fromEntries(list.map((role) => [role.id, role.holders]));
+    };
+    const before = await holders();
+    expect(before[builtInRoleId('admin')]).toBeGreaterThanOrEqual(1);
+    await admin('POST', '/api/v1/role-assignments', {
+      userId: viewer.id,
+      roleId: builtInRoleId('admin'),
+    });
+    const after = await holders();
+    expect(after[builtInRoleId('admin')]).toBe((before[builtInRoleId('admin')] ?? 0) + 1);
+    expect(after[builtInRoleId('demo')]).toBe(0);
+  });
+
   test('the last holder of server.roles.manage cannot lose it', async () => {
     const query = `userId=${editor.id}&roleId=${builtInRoleId('admin')}`;
     expect((await admin('DELETE', `/api/v1/role-assignments?${query}`)).status).toBe(409);
