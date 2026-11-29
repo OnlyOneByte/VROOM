@@ -204,7 +204,10 @@ describe('the share dialog', () => {
 			addEventListener: (_: string, fn: () => void) => (changed = fn),
 			removeEventListener: vi.fn()
 		};
-		vi.stubGlobal('matchMedia', vi.fn(() => scheme));
+		vi.stubGlobal(
+			'matchMedia',
+			vi.fn(() => scheme)
+		);
 		try {
 			render(ShareYearDialog, { open: true, input });
 			await preview();
@@ -219,7 +222,10 @@ describe('the share dialog', () => {
 	});
 
 	it('clears a sharing error when the dialog opens again', async () => {
-		Object.assign(navigator, { canShare: () => true, share: vi.fn().mockRejectedValue(new Error('no')) });
+		Object.assign(navigator, {
+			canShare: () => true,
+			share: vi.fn().mockRejectedValue(new Error('no'))
+		});
 		const { rerender } = render(ShareYearDialog, { open: true, input });
 		await preview();
 		await fireEvent.click(screen.getByRole('button', { name: 'Share…' }));
@@ -230,5 +236,31 @@ describe('the share dialog', () => {
 		await preview();
 
 		expect(screen.queryByText(/Couldn't open sharing/)).toBeNull();
+	});
+
+	it('stops listening for system theme changes once the dialog closes', async () => {
+		const removeEventListener = vi.fn();
+		vi.stubGlobal(
+			'matchMedia',
+			vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener }))
+		);
+		try {
+			const { rerender } = render(ShareYearDialog, { open: true, input });
+			await preview();
+
+			await rerender({ open: false, input });
+
+			expect(removeEventListener).toHaveBeenCalledWith('change', expect.any(Function));
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it('offers no Show car names when there are no names it could show', async () => {
+		render(ShareYearDialog, { open: true, input: { ...input, cars: { count: 2, names: [] } } });
+		await preview();
+
+		expect(screen.queryByRole('switch', { name: 'Show car names' })).toBeNull();
+		expect(screen.getByRole('switch', { name: 'Show amounts' })).toBeInTheDocument();
 	});
 });

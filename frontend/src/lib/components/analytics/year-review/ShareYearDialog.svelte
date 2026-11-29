@@ -114,9 +114,7 @@
 		}
 	}
 
-	let status = $derived(
-		failed ? '' : card && !drawing ? 'Image ready.' : 'Making the image.'
-	);
+	let status = $derived(failed ? '' : card && !drawing ? 'Image ready.' : 'Making the image.');
 </script>
 
 <Dialog.Root bind:open>
@@ -166,20 +164,22 @@
 					onCheckedChange={checked => (options = { ...options, showAmounts: checked })}
 				/>
 			</div>
-			<div class="flex items-center justify-between gap-4 py-3">
-				<div class="min-w-0">
-					<Label for="share-car-names" class="font-medium">Show car names</Label>
-					<p id="share-car-names-help" class="text-sm text-muted-foreground">
-						When off, the image says how many cars, not their names.
-					</p>
+			{#if input.cars.names.length > 0}
+				<div class="flex items-center justify-between gap-4 py-3">
+					<div class="min-w-0">
+						<Label for="share-car-names" class="font-medium">Show car names</Label>
+						<p id="share-car-names-help" class="text-sm text-muted-foreground">
+							When off, the image says how many cars, not their names.
+						</p>
+					</div>
+					<Switch
+						id="share-car-names"
+						aria-describedby="share-car-names-help"
+						checked={options.showCarNames}
+						onCheckedChange={checked => (options = { ...options, showCarNames: checked })}
+					/>
 				</div>
-				<Switch
-					id="share-car-names"
-					aria-describedby="share-car-names-help"
-					checked={options.showCarNames}
-					onCheckedChange={checked => (options = { ...options, showCarNames: checked })}
-				/>
-			</div>
+			{/if}
 		</div>
 
 		{#if shareFailed}
