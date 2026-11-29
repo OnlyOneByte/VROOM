@@ -28,8 +28,13 @@ function backendStorageIds(): string[] {
 describe('storage provider UI entries', () => {
 	it('gives every backend provider an icon, its own or the default', () => {
 		const ids = backendStorageIds();
-		expect(ids).toEqual(expect.arrayContaining(['google-drive', 'google-photos', 's3', 'fake']));
-		for (const id of ids) expect(providerIcon(id), id).toBeDefined();
+		expect(ids).toEqual(
+			expect.arrayContaining(['google-drive', 'google-photos', 's3', 'webdav', 'fake'])
+		);
+		for (const id of ids) {
+			if (PROVIDER_UI[id]) expect(providerIcon(id), id).toBe(PROVIDER_UI[id].icon);
+		}
+		expect(providerIcon('webdav')).toBe(DEFAULT_PROVIDER_ICON);
 		expect(providerIcon('a-new-form-provider')).toBe(DEFAULT_PROVIDER_ICON);
 	});
 

@@ -42,7 +42,10 @@ webdav: {
   connect: 'form',
   create: ({ credentials, config, outbound }) => buildWebDavProvider(credentials, config, outbound),
   features: { photoOnly: false, backupSheets: false, defaultPhotoRootPath: 'photos', defaultFolders: GENERIC_FOLDERS },
-  identity: (config) => `webdav:${config.username}@${config.url}`,
+  identity: (config) =>
+    config.url && config.username
+      ? `webdav:${String(config.username)}@${String(config.url)}`
+      : null,
 },
 ```
 
@@ -81,6 +84,7 @@ webdav: {
   - upload and download round-trip, with unique keys;
   - delete is idempotent;
   - list stays in its folder;
+  - healthCheck answers with a boolean;
   - parent-directory paths are refused;
   - a file name cannot place the file outside its folder.
 
