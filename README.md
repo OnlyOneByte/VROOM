@@ -50,7 +50,7 @@ Screenshots show the demo data from `bun run db:seed`.
 - 🧾 Receipt scanning that fills in the expense form, with a built-in text reader on your server or an AI vision model you configure
 - 💬 An assistant that answers questions about your vehicles and costs, using Anthropic, Gemini or any OpenAI-compatible model (Ollama, LM Studio, vLLM, OpenRouter)
 - 💾 ZIP backups to Google Drive, S3-compatible storage or WebDAV, Google Sheets sync, and restore from a backup file
-- 🔐 Sign-in with Google, GitHub or your own OpenID Connect providers (Authentik, Keycloak and the like)
+- 🔐 Sign-in with Google, GitHub, or your own OpenID Connect providers (Authentik, Keycloak, Zitadel and the like)
 - 🐳 Docker images for self-hosting
 
 ## Tech Stack

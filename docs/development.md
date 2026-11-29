@@ -152,8 +152,9 @@ The CI runner is faster than a mid-range phone, so local runs on a slower machin
 quality, Svelte 5 runes patterns, API and repository patterns, migrations, testing (including
 external APIs, and [what to do about a flaky test](conventions/Flaky-Tests.md)), the design system, UI quality, PWA behavior, backup/restore,
 [how a feature declares its permissions](conventions/Permissions.md),
-[adding a storage provider](conventions/AddingAStorageProvider.md), and
-[adding an AI provider](conventions/AddingAnAIProvider.md). Read the ones
+[adding a storage provider](conventions/AddingAStorageProvider.md),
+[adding an AI provider](conventions/AddingAnAIProvider.md), and
+[adding a sign-in provider](conventions/AddingASignInProvider.md). Read the ones
 relevant to what you're touching before writing code; they are the authority on style, and they
 are more specific than this guide.
 
