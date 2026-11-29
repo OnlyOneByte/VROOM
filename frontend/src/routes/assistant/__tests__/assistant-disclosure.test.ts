@@ -24,9 +24,11 @@ describe('assistant disclosure', () => {
 
 		const dialog = await screen.findByRole('alertdialog');
 		expect(dialog).toHaveTextContent(
-			'a car shared with you when its owner allows questions about it',
+			'For a car shared with you, that only happens when its owner allows questions about it',
 			{ normalizeWhitespace: true }
 		);
-		expect(dialog).toHaveTextContent("never to the car owner's", { normalizeWhitespace: true });
+		expect(dialog).toHaveTextContent("goes to your provider, never the owner's", {
+			normalizeWhitespace: true
+		});
 	});
 });
