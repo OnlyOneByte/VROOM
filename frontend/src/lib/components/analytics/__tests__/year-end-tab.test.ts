@@ -414,4 +414,13 @@ describe('YearEndTab', () => {
 		expect(model.subheading).toBe('Sparky and 2 more');
 		expect(model.stats.find(s => s.label === 'Cheapest to run')?.value).toContain('Sparky');
 	});
+
+	test('without a list of your own cars, the share has no car names to offer', async () => {
+		render(YearEndTab);
+		await screen.findByText('2026 so far · 3 vehicles');
+		await fireEvent.click(screen.getByRole('button', { name: 'Share year' }));
+		await waitFor(() => expect(renderShareCard).toHaveBeenCalled());
+
+		expect(screen.queryByRole('switch', { name: 'Show car names' })).toBeNull();
+	});
 });
