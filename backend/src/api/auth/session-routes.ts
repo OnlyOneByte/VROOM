@@ -101,14 +101,17 @@ sessionRoutes.delete('/:id', requireAuth, authorize(ownAccount), async (c) => {
   const handle = c.req.param('id');
   const target = (await ownSessions(userId)).find((row) => sessionHandleOf(row.id) === handle);
   if (!target) throw new NotFoundError('Session');
-  await appContext()
+  const ended = await appContext()
     .asyncDb.delete(sessions)
-    .where(and(eq(sessions.id, target.id), eq(sessions.userId, userId)));
-  await recordAccountEvent(userId, 'session_ended', {
-    device: target.device,
-    network: target.network,
-    signInMethod: target.signInMethod,
-  });
+    .where(and(eq(sessions.id, target.id), eq(sessions.userId, userId)))
+    .returning({ id: sessions.id });
+  if (ended.length > 0) {
+    await recordAccountEvent(userId, 'session_ended', {
+      device: target.device,
+      network: target.network,
+      signInMethod: target.signInMethod,
+    });
+  }
   if (target.id === currentStored) clearSessionCookie(c, appContext().lucia.sessionCookieName);
   return c.body(null, 204);
 });
