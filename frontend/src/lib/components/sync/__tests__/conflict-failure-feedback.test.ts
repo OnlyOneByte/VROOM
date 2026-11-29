@@ -150,16 +150,19 @@ describe('when a choice could not be saved', () => {
 	it.each([
 		['refused', (settle: Settle) => settle.resolve(false)],
 		['thrown', (settle: Settle) => settle.reject(new Error('network down'))]
-	])('a save %s after the dialog reopened does not show on the new conflict', async (_case, end) => {
-		const settle = await saveThenReopen();
+	])(
+		'a save %s after the dialog reopened does not show on the new conflict',
+		async (_case, end) => {
+			const settle = await saveThenReopen();
 
-		end(settle);
+			end(settle);
 
-		await waitFor(() => expect(keepMine()).toBeEnabled());
-		expect(failure()).toBeNull();
-		expect(screen.getByText('Expense b')).toBeInTheDocument();
-		expect(syncConflicts.current.map(c => c.id)).toEqual(['b', 'a']);
-	});
+			await waitFor(() => expect(keepMine()).toBeEnabled());
+			expect(failure()).toBeNull();
+			expect(screen.getByText('Expense b')).toBeInTheDocument();
+			expect(syncConflicts.current.map(c => c.id)).toEqual(['b', 'a']);
+		}
+	);
 
 	it('a choice that was saved shows no message', async () => {
 		await open(conflict('a'), conflict('b'));
