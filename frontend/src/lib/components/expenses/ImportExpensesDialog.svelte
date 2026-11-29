@@ -90,6 +90,7 @@
 				needsTargetVehicle={form.needsTargetVehicle}
 				needsManualMapping={form.needsManualMapping}
 				hasCsv={!!form.csvText.trim()}
+				vehicleColumn={form.detectedPreset?.vehicleColumn}
 			/>
 
 			<CategoryRemapPanel
