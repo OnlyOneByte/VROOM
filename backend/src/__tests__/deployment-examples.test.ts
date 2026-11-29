@@ -27,6 +27,7 @@ const PROCESS_ENV_READ = /process\.env\.([A-Z][A-Z0-9_]*)/g;
 const OAUTH_APP_READ = /oauthApp\('([A-Z][A-Z0-9_]*)'/g;
 const OAUTH_APP_SETTINGS = ['CLIENT_ID', 'CLIENT_SECRET', 'REDIRECT_URI', 'LINK_REDIRECT_URI'];
 const VROOM_IMAGE_TAG = /image: ghcr\.io\/onlyonebyte\/vroom\/(?:backend|frontend):(\S+)/g;
+const MOVING_TAG_RULE = /type=(?:raw,value=latest|semver,pattern=\{\{major\}\}\.\{\{minor\}\}),/;
 const CALLBACK_URL = /https?:\/\/[^\s`'"<>)|]*\/auth\/callback\/[^\s`'"<>),|]*/g;
 
 function repoFile(relative: string): string {
@@ -177,6 +178,16 @@ describe('documented deployment examples match the backend', () => {
       tags[0],
       `${COMPOSE} is the Quick Start: pin a published X.Y.Z tag, never latest, dev or main`
     ).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+
+  test('a pre-release never moves the latest or X.Y image tags', () => {
+    const job = repoFile('.github/workflows/ci-cd.yml').split('publish-images:')[1] ?? '';
+    const moving = job.split('\n').filter((line) => MOVING_TAG_RULE.test(line));
+    expect(moving.length).toBe(2);
+    for (const line of moving) expect(line).toContain('!github.event.release.prerelease');
+    expect(job, 'the action would otherwise add latest on its own').toMatch(
+      /flavor: \|\s+latest=false/
+    );
   });
 
   describe('documented OAuth callback URLs', () => {
