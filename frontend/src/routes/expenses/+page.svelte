@@ -22,7 +22,7 @@
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { expenseApi } from '#lib/services/expense-api.ts';
-	import type { Expense, Vehicle, ExpenseSummary, PaginatedResponse } from '#lib/types/index.ts';
+	import type { Expense, Vehicle, PaginatedResponse } from '#lib/types/index.ts';
 	import { latest } from '#lib/utils/latest-request.ts';
 
 	type ExpenseWithVehicle = Expense & { vehicle?: Vehicle };
@@ -49,7 +49,6 @@
 		fitsFirstPage,
 		matchesFilters,
 		withPendingByMonth,
-		withPendingInSummary,
 		type ListedPage
 	} from '#lib/utils/sync/pending-rows.ts';
 	import { usePendingRows } from '#lib/utils/sync/pending-rows.svelte.ts';
@@ -78,8 +77,7 @@
 	let loadError = $state<string | null>(null);
 	let expenses = $state<Expense[]>([]);
 	let vehicles = $state<Vehicle[]>([]);
-	let summary = $state<ExpenseSummary | null>(null);
-	let summaryRequestedAt = $state<number | undefined>();
+	let expenseCount = $state(0);
 	let listRequestedAt = $state<number | undefined>();
 	let listOrder = $state<Pick<ListedPage, 'sortBy' | 'sortDir'>>({
 		sortBy: 'date',
@@ -119,9 +117,9 @@
 
 	const pending = usePendingRows({
 		match: expense => !selectedVehicleId || expense.vehicleId === selectedVehicleId,
-		refresh: () => fetchPageAndSummary(currentOffset, { keepMonthTotals: true }),
+		refresh: () => fetchPageAndTotals(currentOffset, { keepMonthTotals: true }),
 		listedIds: () => listedExpenseIds,
-		summaryRequestedAt: () => summaryRequestedAt
+		summaryRequestedAt: () => monthTotalsRequestedAt
 	});
 	let listedExpenseIds = $derived(new Set(expenses.map(expense => expense.id)));
 	let pendingFilters = $derived({
@@ -177,20 +175,6 @@
 		if (backInView(was)) return !listedExpenseIds.has(was.id) && !matchesSearch(was);
 		return backInView(now) && !matchesSearch(now);
 	};
-	const onSummaryCar = (row: Expense) =>
-		!isDeleteHidden(row) && (!selectedVehicleId || row.vehicleId === selectedVehicleId);
-	let shownSummary = $derived.by(() => {
-		const now = Date.now();
-		const edited = editsFor(summaryRequestedAt, onSummaryCar);
-		const withQueued = withPendingInSummary(summary, pending.saving, now);
-		const withoutRemoved = withPendingInSummary(
-			withQueued,
-			[...deletingRows, ...edited.before],
-			now,
-			-1
-		);
-		return withPendingInSummary(withoutRemoved, edited.after, now);
-	});
 	const expenseListReload = useExpenseListReload({
 		ready: () => !isLoading,
 		search: () => searchTerm,
@@ -308,7 +292,8 @@
 			const [, loadedVehicles] = await Promise.all([
 				settingsStore.load(),
 				vehiclesRequest,
-				fetchPageAndSummary(0, { throwOnFailure: true })
+				fetchPageAndTotals(0, { throwOnFailure: true }),
+				expenseApi.getExpenseCount().then(count => (expenseCount = count))
 			]);
 			vehicles = loadedVehicles;
 			loadError = null;
@@ -341,14 +326,7 @@
 		};
 	}
 
-	function buildSummaryParams() {
-		return {
-			...(selectedVehicleId && { vehicleId: selectedVehicleId })
-		};
-	}
-
 	const nextListRequest = latest();
-	const nextSummaryRequest = latest();
 	const nextMonthTotalsRequest = latest();
 	let monthTotals = $state<ReadonlyMap<string, number>>(new Map());
 	let monthTotalsRequestedAt = $state<number | undefined>();
@@ -402,51 +380,15 @@
 		logLoadFailure(error, "Couldn't load expenses");
 	}
 
-	async function fetchPageAndSummary(
+	function fetchPageAndTotals(
 		offset = 0,
 		{ throwOnFailure = false, keepMonthTotals = false } = {}
 	) {
-		const isCurrentList = nextListRequest();
-		const isCurrentSummary = nextSummaryRequest();
-		const filtered = filtersActive;
-		const requestedAt = Date.now();
-		const params = buildListParams(offset);
-		isLoadingPage = true;
 		void loadMonthTotals(keepMonthTotals);
-		try {
-			const [pageResult, summaryResult] = await Promise.allSettled([
-				expenseApi.getAllExpenses(params),
-				expenseApi.getExpenseSummary(buildSummaryParams())
-			]);
-			if (throwOnFailure) {
-				if (pageResult.status === 'rejected') throw pageResult.reason;
-				if (summaryResult.status === 'rejected') throw summaryResult.reason;
-			}
-
-			const listReported = isCurrentList();
-			if (listReported) {
-				if (pageResult.status === 'fulfilled') {
-					applyPage(pageResult.value, params, requestedAt, filtered);
-				} else failPage(pageResult.reason, offset);
-			}
-			if (isCurrentSummary()) {
-				if (summaryResult.status === 'fulfilled') {
-					summary = summaryResult.value;
-					summaryRequestedAt = requestedAt;
-				} else if (!listReported || pageResult.status === 'fulfilled') {
-					failSummary(summaryResult.reason);
-				}
-			}
-		} finally {
-			if (isCurrentList()) isLoadingPage = false;
-		}
+		return fetchPage(offset, throwOnFailure);
 	}
 
-	function failSummary(error: unknown) {
-		logLoadFailure(error, "Couldn't load the expense summary");
-	}
-
-	async function fetchPage(offset: number) {
+	async function fetchPage(offset: number, throwOnFailure = false) {
 		const isCurrent = nextListRequest();
 		const filtered = filtersActive;
 		const requestedAt = Date.now();
@@ -456,6 +398,7 @@
 			const pageResult = await expenseApi.getAllExpenses(params);
 			if (isCurrent()) applyPage(pageResult, params, requestedAt, filtered);
 		} catch (error) {
+			if (throwOnFailure) throw error;
 			if (isCurrent()) failPage(error, offset);
 		} finally {
 			if (isCurrent()) isLoadingPage = false;
@@ -464,7 +407,7 @@
 
 	function handleFilterChange() {
 		currentOffset = 0;
-		fetchPageAndSummary(0);
+		fetchPageAndTotals(0);
 	}
 
 	function handleVehicleChange(v: string) {
@@ -599,7 +542,7 @@
 	}
 	function handleImported() {
 		currentOffset = 0;
-		fetchPageAndSummary(0);
+		fetchPageAndTotals(0);
 	}
 
 	function handleTagsChange(tags: string[]) {
@@ -608,7 +551,7 @@
 	}
 
 	async function handleDeleteExpense(_deletedExpense: ExpenseWithVehicle) {
-		await fetchPageAndSummary(currentOffset);
+		await fetchPageAndTotals(currentOffset);
 	}
 
 	let vehicleById = $derived(new Map(vehicles.map(v => [v.id, v])));
@@ -738,7 +681,7 @@
 			onRemoveNeedsAttention={removeOfflineExpense}
 		/>
 	</div>
-{:else if vehicles.length === 0 && (shownSummary?.expenseCount ?? 0) === 0}
+{:else if vehicles.length === 0 && expenseCount === 0}
 	<div class="space-y-6">
 		<PageHeader
 			variant="display"
@@ -838,7 +781,7 @@
 					data-testid="expenses-page-error"
 					title="Couldn't load expenses"
 					message={pageError.message}
-					onRetry={() => fetchPageAndSummary(pageError?.offset ?? currentOffset)}
+					onRetry={() => fetchPageAndTotals(pageError?.offset ?? currentOffset)}
 					onRecovered={() => expensesList?.focus()}
 				/>
 			{:else}

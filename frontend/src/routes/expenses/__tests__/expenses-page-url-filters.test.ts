@@ -42,7 +42,7 @@ vi.mock('#lib/components/expenses/ExpensesTable.svelte', () => ({
 vi.mock('#lib/components/expenses/ImportFromPhotosDialog.svelte', () => ({ default: () => {} }));
 
 const getAllExpenses = vi.fn();
-const getExpenseSummary = vi.fn();
+const getExpenseCount = vi.fn();
 const getVehicles = vi.fn();
 const getMonthlyTotals = vi.fn();
 const updateExpense = vi.fn();
@@ -50,7 +50,7 @@ const updateExpense = vi.fn();
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: {
 		getAllExpenses: (...args: unknown[]) => getAllExpenses(...args),
-		getExpenseSummary: (...args: unknown[]) => getExpenseSummary(...args),
+		getExpenseCount: () => getExpenseCount(),
 		getMonthlyTotals: (...args: unknown[]) => getMonthlyTotals(...args),
 		updateExpense: (...args: unknown[]) => updateExpense(...args),
 		downloadExpensesCsv: () => Promise.resolve()
@@ -114,14 +114,7 @@ beforeEach(() => {
 		data: [],
 		pagination: { totalCount: 0, limit: 20, offset: 0, hasMore: false }
 	});
-	getExpenseSummary.mockResolvedValue({
-		totalAmount: 0,
-		expenseCount: 0,
-		recentAmount: 0,
-		monthlyAverage: 0,
-		categoryBreakdown: [],
-		monthlyTrend: []
-	});
+	getExpenseCount.mockResolvedValue(0);
 });
 
 describe('/expenses filters in the URL', () => {
@@ -136,7 +129,6 @@ describe('/expenses filters in the URL', () => {
 			endDate: '2026-01-31',
 			offset: 0
 		});
-		expect(getExpenseSummary).toHaveBeenCalledWith({ vehicleId: 'v1' });
 		expect(tableProps['activeCategory']).toBe('maintenance');
 		expect(tableProps['hasActiveFilters']).toBe(true);
 		const summary = await screen.findByTestId('active-filter-summary');
@@ -164,7 +156,6 @@ describe('/expenses filters in the URL', () => {
 		await waitFor(() => expect(getAllExpenses).toHaveBeenCalledTimes(1));
 		expect(lastListParams()).not.toHaveProperty('vehicleId');
 		expect(lastListParams()).not.toHaveProperty('category');
-		expect(getExpenseSummary).toHaveBeenCalledWith({});
 		await waitFor(() => expect(nav.replaceState).toHaveBeenCalledWith('/expenses', {}));
 		expect(screen.queryByText("Couldn't load expenses")).toBeNull();
 		expect(screen.queryByTestId('active-filter-summary')).toBeNull();
