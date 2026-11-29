@@ -7,7 +7,7 @@ import { app } from './app';
 import './api/sync/init';
 import { prepareDemoGarage } from './api/auth/demo';
 import { discoverSignInProviders, requireSignInProvider } from './api/auth/providers/registry';
-import { removeStaleBackupTemp } from './api/sync/restore-photos';
+import { removeStaleBackupTemp } from './api/sync/temp-folders';
 import { CONFIG } from './config';
 import { runMigrations, startWalCheckpoints } from './db/connection';
 import { validateTrustedProxies } from './utils/client-ip';

@@ -21,7 +21,7 @@ import {
   isSyncEnabled,
 } from './backup-strategy';
 import { backupStrategyRegistry } from './backup-strategy-registry';
-import { EXPORT_FOLDER_PREFIX } from './restore-photos';
+import { EXPORT_FOLDER_PREFIX } from './temp-folders';
 
 const MUTEX_TTL_MS = 2 * OPERATION_TIMEOUTS.BACKUP;
 const MUTEX_MAX_SIZE = 500;

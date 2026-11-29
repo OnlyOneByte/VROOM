@@ -38,7 +38,8 @@ import {
 } from './backup-strategy';
 import './init';
 import { type RestoreResponse, restoreService } from './restore';
-import { EXPORT_FOLDER_PREFIX, latestPhotoRestore } from './restore-photos';
+import { latestPhotoRestore } from './restore-photos';
+import { EXPORT_FOLDER_PREFIX } from './temp-folders';
 
 const routes = new Hono();
 
