@@ -200,8 +200,8 @@ Alpine package fixes.
 
 | Tag | Published on |
 |---|---|
-| `X.Y.Z` (e.g. `0.1.0`), `X.Y` | a GitHub release (`vX.Y.Z`) |
-| `latest` | moves to the most recently published GitHub release |
+| `X.Y.Z` (e.g. `0.1.0`) | a GitHub release (`vX.Y.Z`), pre-releases included |
+| `X.Y`, `latest` | move to the most recently published GitHub release that is not a pre-release |
 | `dev`, `main`, `main-<sha>` | every push to `main` |
 
 Version tags carry no `v`: release `v0.1.0` publishes `0.1.0`. `latest` never points at an
