@@ -42,7 +42,10 @@ const plural = (n: number, one: string, many: string) =>
 
 function carsLine(input: YearShareInput, options: ShareOptions): string {
 	const { count, names } = input.cars;
-	if (options.showCarNames && names.length > 0) return names.join(', ');
+	if (options.showCarNames && names.length > 0) {
+		const others = count - names.length;
+		return others > 0 ? `${names.join(', ')} and ${formatNumber(others, 0)} more` : names.join(', ');
+	}
 	return count === 1 ? '1 vehicle' : `${formatNumber(count, 0)} vehicles`;
 }
 

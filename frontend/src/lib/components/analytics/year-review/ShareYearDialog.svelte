@@ -30,6 +30,7 @@
 	let failed = $state(false);
 	let shareFailed = $state(false);
 	let attempt = 0;
+	let systemScheme = $state(0);
 
 	let fileName = $derived(`vroom-${input.year}-in-review.png`);
 	let canShareFiles = $derived(
@@ -75,6 +76,7 @@
 		const current = { ...options };
 		void themeStore.themeId;
 		void themeStore.current;
+		void systemScheme;
 		if (!open) {
 			untrack(() => {
 				attempt++;
@@ -83,6 +85,18 @@
 			return;
 		}
 		untrack(() => draw(current));
+	});
+
+	$effect(() => {
+		if (!open || typeof window.matchMedia !== 'function') return;
+		const scheme = window.matchMedia('(prefers-color-scheme: dark)');
+		const changed = () => (systemScheme += 1);
+		scheme.addEventListener('change', changed);
+		return () => scheme.removeEventListener('change', changed);
+	});
+
+	$effect(() => {
+		if (open) untrack(() => (shareFailed = false));
 	});
 
 	onDestroy(() => {
@@ -101,7 +115,7 @@
 	}
 
 	let status = $derived(
-		failed ? "Couldn't make the image." : card && !drawing ? 'Image ready.' : 'Making the image.'
+		failed ? '' : card && !drawing ? 'Image ready.' : 'Making the image.'
 	);
 </script>
 

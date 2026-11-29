@@ -176,9 +176,13 @@
 			s => own.has(s.key)
 		);
 		const carNames = [...new Set(ownSeries.map(s => s.label))];
-		const cheapestIsOwn =
-			!!cheapest &&
-			(results?.running.series ?? []).some(s => s.label === cheapest.label && own.has(s.key));
+		const cheapestKey = (results?.running.series ?? [])
+			.filter(s => (s.values[0] ?? 0) > 0)
+			.reduce<{ key: string; value: number } | null>((best, s) => {
+				const value = s.values[0] ?? 0;
+				return !best || value < best.value ? { key: s.key, value } : best;
+			}, null)?.key;
+		const cheapestIsOwn = !!cheapest && !!cheapestKey && own.has(cheapestKey);
 		const distance = monthly?.totals.distance ?? 0;
 		const avgEff = results?.efficiency.totals.value ?? null;
 		return {

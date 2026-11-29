@@ -196,4 +196,39 @@ describe('the share dialog', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Share…' }));
 		expect(await screen.findByText(/Couldn't open sharing/)).toBeInTheDocument();
 	});
+
+	it('redraws when the system switches between light and dark', async () => {
+		let changed: () => void = () => {};
+		const scheme = {
+			matches: false,
+			addEventListener: (_: string, fn: () => void) => (changed = fn),
+			removeEventListener: vi.fn()
+		};
+		vi.stubGlobal('matchMedia', vi.fn(() => scheme));
+		try {
+			render(ShareYearDialog, { open: true, input });
+			await preview();
+			const before = renderShareCard.mock.calls.length;
+
+			changed();
+
+			await waitFor(() => expect(renderShareCard.mock.calls.length).toBe(before + 1));
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it('clears a sharing error when the dialog opens again', async () => {
+		Object.assign(navigator, { canShare: () => true, share: vi.fn().mockRejectedValue(new Error('no')) });
+		const { rerender } = render(ShareYearDialog, { open: true, input });
+		await preview();
+		await fireEvent.click(screen.getByRole('button', { name: 'Share…' }));
+		await screen.findByText(/Couldn't open sharing/);
+
+		await rerender({ open: false, input });
+		await rerender({ open: true, input });
+		await preview();
+
+		expect(screen.queryByText(/Couldn't open sharing/)).toBeNull();
+	});
 });

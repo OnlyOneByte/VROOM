@@ -55,9 +55,17 @@ function respond(p: AnalyticsQueryParams) {
 	if (p.metric === 'count' && p.groupBy === 'category') {
 		return { series: [one('fuel', 90), one('maintenance', 20), one('misc', 13)], totals: {} };
 	}
-	if (p.metric === 'count') return { series: [one('Daily Driver', 36)], totals: {} };
+	if (p.metric === 'count') {
+		return { series: [{ key: 'v-daily', label: 'Daily Driver', values: [36] }], totals: {} };
+	}
 	if (p.metric === 'costPerDistance') {
-		return { series: [one('Sparky', 0.09), one('Daily Driver', 0.14)], totals: {} };
+		return {
+			series: [
+				{ key: 'v-sparky', label: 'Sparky', values: [0.09] },
+				{ key: 'v-daily', label: 'Daily Driver', values: [0.14] }
+			],
+			totals: {}
+		};
 	}
 	return {
 		buckets: ['2026-01', '2026-02', '2026-03'],
@@ -360,7 +368,7 @@ describe('YearEndTab', () => {
 	});
 
 	test('with car names on, the card names only cars the user owns, never shared ones', async () => {
-		render(YearEndTab, { ownVehicleIds: ['Daily Driver'] });
+		render(YearEndTab, { ownVehicleIds: ['v-daily'] });
 		await screen.findByText('2026 so far · 3 vehicles');
 		await fireEvent.click(screen.getByRole('button', { name: 'Share year' }));
 		await waitFor(() => expect(renderShareCard).toHaveBeenCalled());
@@ -371,7 +379,7 @@ describe('YearEndTab', () => {
 		const [model] = renderShareCard.mock.calls.at(-1) as [
 			import('../year-review/share-card').ShareCardModel
 		];
-		expect(model.subheading).toBe('Daily Driver');
+		expect(model.subheading).toBe('Daily Driver and 2 more');
 		expect(JSON.stringify(model)).not.toContain('Sparky');
 		expect(model.stats.some(s => s.label === 'Cheapest to run')).toBe(false);
 	});
@@ -390,5 +398,20 @@ describe('YearEndTab', () => {
 			import('../year-review/share-card').ShareCardModel
 		];
 		expect(model.hero.value).toContain('€');
+	});
+
+	test('names an owned car as cheapest to run, matched by its id, not its name', async () => {
+		render(YearEndTab, { ownVehicleIds: ['v-sparky'] });
+		await screen.findByText('2026 so far · 3 vehicles');
+		await fireEvent.click(screen.getByRole('button', { name: 'Share year' }));
+		await waitFor(() => expect(renderShareCard).toHaveBeenCalled());
+		await fireEvent.click(await screen.findByRole('switch', { name: 'Show car names' }));
+		await waitFor(() => expect(renderShareCard).toHaveBeenCalledTimes(2));
+
+		const [model] = renderShareCard.mock.calls.at(-1) as [
+			import('../year-review/share-card').ShareCardModel
+		];
+		expect(model.subheading).toBe('Sparky and 2 more');
+		expect(model.stats.find(s => s.label === 'Cheapest to run')?.value).toContain('Sparky');
 	});
 });

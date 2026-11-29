@@ -91,6 +91,12 @@ describe('share card contents', () => {
 		const model = buildShareCard(input(), { showAmounts: true, showCarNames: true });
 
 		expect(model.subheading).toBe("Daily Golf, Sam's Civic");
+		expect(
+			buildShareCard(input({ cars: { count: 3, names: ['Daily Golf'] } }), {
+				showAmounts: true,
+				showCarNames: true
+			}).subheading
+		).toBe('Daily Golf and 2 more');
 		expect(model.stats.at(-1)?.value).toBe(`Daily Golf · ${formatCurrency(0.142, 'EUR', 2)}/km`);
 	});
 
