@@ -15,7 +15,7 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { shareLevelLabel } from '#lib/utils/share-helpers.ts';
-	import { formatDate } from '#lib/utils/formatters.ts';
+	import { formatBytes, formatDate } from '#lib/utils/formatters.ts';
 	import type { GrantedShare, ShareLevel, VehicleShare } from '#lib/types/index.ts';
 
 	interface Props {
@@ -120,6 +120,11 @@
 		revokingShare = share;
 		revokeConfirmOpen = true;
 	}
+
+	const showsPhotoUsage = (share: GrantedShare) =>
+		share.status === 'accepted' &&
+		share.photoCapBytes !== undefined &&
+		(share.level === 'editor' || (share.photoBytes ?? 0) > 0);
 
 	const shareStatusLine = (share: GrantedShare) => {
 		if (share.status === 'accepted') {
@@ -238,6 +243,14 @@
 								>
 									{shareStatusLine(share)}
 								</p>
+								{#if showsPhotoUsage(share)}
+									<p class="text-xs text-muted-foreground">
+										Photos added: <span class="whitespace-nowrap">
+											{formatBytes(share.photoBytes ?? 0)} of
+										</span>
+										<span class="whitespace-nowrap">{formatBytes(share.photoCapBytes ?? 0)}</span>
+									</p>
+								{/if}
 							</div>
 							<div class="flex items-center gap-2">
 								{#if share.expired}

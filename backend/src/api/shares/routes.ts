@@ -2,6 +2,7 @@ import { and, eq, notInArray } from 'drizzle-orm';
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
+import { CONFIG } from '../../config';
 import type { AsyncHandle, AsyncTransaction } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
 import {
@@ -258,9 +259,15 @@ function withoutShareOwner<T extends { ownerId: string }>(c: Context, share: T):
 routes.get('/granted', authorize(ownAccount), async (c) => {
   const user = c.get('user');
   const shares = await repos().vehicleShares.findByOwner(user.id);
+  const members = shares.flatMap((s) => (s.sharedWithId ? [s.sharedWithId] : []));
+  const used = await repos().photos.bytesAddedBy(user.id, [...new Set(members)]);
   const response: ApiResponse<GrantedShare[]> = {
     success: true,
-    data: shares,
+    data: shares.map((s) => ({
+      ...s,
+      photoBytes: s.sharedWithId ? (used.get(s.sharedWithId) ?? 0) : 0,
+      photoCapBytes: CONFIG.shareePhotoCapBytes,
+    })),
     message: `Found ${shares.length} share${shares.length !== 1 ? 's' : ''}`,
   };
   return c.json(response);

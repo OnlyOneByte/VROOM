@@ -19,6 +19,8 @@ export interface GrantedShare extends VehicleShare {
   sharedWithEmail: string | null;
   sharedWithName: string | null;
   expired: boolean;
+  photoBytes?: number;
+  photoCapBytes?: number;
 }
 
 export interface ReceivedShare extends VehicleShare {
