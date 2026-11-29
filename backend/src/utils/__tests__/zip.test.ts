@@ -99,7 +99,7 @@ describe('zip', () => {
     const archive = await zipToBuffer([{ name: 'big.csv', data: new Uint8Array(20_000_000) }]);
     const lying = withCentralField(archive, 24, 1_000);
 
-    expect(() => readZipEntries(lying)).toThrow(/declared size/);
+    expect(() => readZipEntries(lying)).toThrow(/does not inflate to its declared size/);
   });
 
   test('an entry whose bytes no longer match its checksum is refused', async () => {
