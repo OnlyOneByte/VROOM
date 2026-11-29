@@ -53,3 +53,6 @@ Thumbs.db
 
 # Drizzle (backend migrations are committed; ignore a stray frontend one)
 frontend/drizzle/
+
+# Frames for the README GIF (docs/screenshots/README.md)
+docs/screenshots/frames/
