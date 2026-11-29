@@ -9,7 +9,7 @@ Hono backend (Bun)
     ↓ Drizzle ORM
 SQLite (WAL mode)
     ↓ optional, user-configured
-Storage providers — Google Drive / Sheets / Photos, S3-compatible
+Storage providers — Google Drive / Sheets / Photos, S3-compatible, WebDAV
 ```
 
 This document covers the shape and the reasoning. For layout, read the tree: directory
@@ -280,14 +280,14 @@ analytics until that start date.
 Everything the user brings their own account for sits under `src/api/providers/domains/`,
 one registry per capability:
 
-- **storage** — Google Drive, Google Photos, S3-compatible, plus an in-memory fake for tests and local development
+- **storage** — Google Drive, Google Photos, S3-compatible, WebDAV (Nextcloud, ownCloud, NAS), plus an in-memory fake for tests and local development
 - **vlm** — receipt parsing (Anthropic, Gemini, OpenAI-compatible), plus the built-in `local-ocr` text reader (tesseract.js on the server), used when no AI provider is set up or when it is picked as the default
 - **llm** — the assistant (same three, plus tool-calling)
 
 Each domain defines a provider interface and a registry; adding a vendor means adding one
 file, not touching call sites. Backups go through the `BackupStrategy` interface and registry
 in `src/api/sync/`, implemented under `src/api/providers/backup-strategies/`: a generic ZIP
-strategy for any storage provider (S3-compatible, fake), and a Google Drive strategy that adds
+strategy for any storage provider (S3-compatible, WebDAV, fake), and a Google Drive strategy that adds
 the Sheets mirror. `src/api/sync/init.ts` registers each storage type's strategy from its
 descriptor's features (the Drive strategy when `backupSheets` is set, ZIP otherwise), and
 `src/api/sync/backup-orchestrator.ts` fans out to every enabled provider. An enabled provider

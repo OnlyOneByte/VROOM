@@ -188,6 +188,7 @@ src/api/providers/__tests__/vlm-receipt-roundtrip.test.ts
 src/api/providers/domains/llm/__tests__/llm-tools-money-parity.test.ts
 src/api/providers/domains/llm/__tests__/llm-tools.test.ts
 src/api/providers/domains/llm/__tests__/orchestrator.test.ts
+src/api/providers/domains/storage/__tests__/webdav-provider.test.ts
 src/api/providers/services/__tests__/google-sheets-service.test.ts
 src/api/providers/services/__tests__/sheets-atomic-backup.test.ts
 src/api/providers/services/__tests__/sheets-header-coverage.test.ts

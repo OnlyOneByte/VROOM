@@ -43,10 +43,10 @@ function hasFunction(value: unknown): boolean {
 }
 
 describe('GET /api/v1/providers/catalog', () => {
-  test('lists Google Drive, Google Photos and S3 as storage providers', async () => {
+  test('lists Google Drive, Google Photos, S3 and WebDAV as storage providers', async () => {
     config.allowFakeStorageProvider = false;
     const entries = await catalog();
-    expect(entries.map((e) => e.id)).toEqual(['google-drive', 'google-photos', 's3']);
+    expect(entries.map((e) => e.id)).toEqual(['google-drive', 'google-photos', 's3', 'webdav']);
   });
 
   test('lists the assistant and receipt-reading model providers with their defaults', async () => {
@@ -91,6 +91,7 @@ describe('GET /api/v1/providers/catalog', () => {
       'google-drive',
       'google-photos',
       's3',
+      'webdav',
       'fake',
     ]);
   });
