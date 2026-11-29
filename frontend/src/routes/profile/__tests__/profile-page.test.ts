@@ -3,6 +3,7 @@ import { ApiError, SERVER_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
 import { hasPendingSave } from '#lib/utils/pending-saves.ts';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { LinkedAuthProvider, User } from '#lib/types/index.ts';
+import type { SignInSession } from '#lib/services/auth-api.ts';
 
 const { page, showError, showSuccess, authApi } = vi.hoisted(() => ({
 	page: { url: new URL('https://app.example/profile') },
@@ -12,7 +13,8 @@ const { page, showError, showSuccess, authApi } = vi.hoisted(() => ({
 		getLinkedAccounts: vi.fn<() => Promise<LinkedAuthProvider[]>>(),
 		getProviders: vi.fn<() => Promise<{ id: string; displayName: string }[]>>(),
 		unlinkAccount: vi.fn<(id: string) => Promise<void>>(),
-		updateProfile: vi.fn<(data: { displayName: string }) => Promise<{ user: User }>>()
+		updateProfile: vi.fn<(data: { displayName: string }) => Promise<{ user: User }>>(),
+		getSessions: vi.fn<() => Promise<SignInSession[]>>()
 	}
 }));
 
@@ -77,6 +79,7 @@ beforeEach(() => {
 		{ id: 'github', displayName: 'GitHub' }
 	]);
 	authApi.unlinkAccount.mockResolvedValue();
+	authApi.getSessions.mockResolvedValue([]);
 	authApi.updateProfile.mockImplementation(async ({ displayName }) => ({
 		user: { ...USER, displayName }
 	}));
@@ -129,6 +132,13 @@ describe('Profile identity', () => {
 		expect(screen.queryByText('Link another account')).toBeNull();
 		expect(authApi.getLinkedAccounts).not.toHaveBeenCalled();
 		expect(authApi.getProviders).not.toHaveBeenCalled();
+	});
+
+	test('the demo garage has no Sessions section and does not ask for sessions', async () => {
+		authStore.setUser({ ...USER, id: 'demo-garage', demo: true });
+		await mount();
+		expect(screen.queryByRole('heading', { name: 'Sessions' })).toBeNull();
+		expect(authApi.getSessions).not.toHaveBeenCalled();
 	});
 
 	test('the subtitle names how you sign in only when that section is there', async () => {
@@ -309,6 +319,7 @@ describe('Profile connected accounts', () => {
 		expect(authApi.unlinkAccount).toHaveBeenCalledWith('a2');
 		expect(screen.queryByText('ada@gh.test')).toBeNull();
 		expect(screen.getByRole('button', { name: /Link GitHub/ })).toBeInTheDocument();
+		expect(authApi.getSessions).toHaveBeenCalledTimes(2);
 	});
 
 	test.each([
@@ -356,7 +367,7 @@ describe('Profile connected accounts', () => {
 		let finish: (list: LinkedAuthProvider[]) => void = () => {};
 		authApi.getLinkedAccounts.mockReturnValue(new Promise(r => (finish = r)));
 		await mount();
-		const status = screen.getByRole('status');
+		const status = screen.getByText('Loading sign-in methods');
 		expect(screen.queryByText('Link another account')).toBeNull();
 		expect(status).toHaveTextContent('Loading sign-in methods');
 
@@ -367,12 +378,12 @@ describe('Profile connected accounts', () => {
 		expect(status).toHaveTextContent('');
 	});
 
-	test('the coming-soon sections are headings, and Notifications is gone', async () => {
+	test('Sessions is live, Sharing is still coming soon, and Notifications is gone', async () => {
 		await mount();
 		const titles = screen.getAllByRole('heading', { level: 2 }).map(h => h.textContent?.trim());
 		expect(titles).toEqual(expect.arrayContaining(['Sessions', 'Sharing']));
 		expect(titles).not.toContain('Notifications');
-		expect(screen.getAllByText('Coming soon')).toHaveLength(3);
+		expect(screen.getAllByText('Coming soon')).toHaveLength(2);
 		expect(screen.queryByText('Coming Soon')).toBeNull();
 	});
 });

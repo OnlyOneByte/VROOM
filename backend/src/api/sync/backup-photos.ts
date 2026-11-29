@@ -25,7 +25,8 @@ export async function* photoEntries(
   photos: Photo[],
   budgetBytes: number,
   report: PhotoExportReport,
-  read: (photo: Photo) => Promise<Buffer> = readPhotoBytes
+  read: (photo: Photo) => Promise<Buffer> = readPhotoBytes,
+  signal?: AbortSignal
 ): AsyncGenerator<ZipInput> {
   const newestFirst = [...photos].sort(
     (a, b) =>
@@ -37,6 +38,7 @@ export async function* photoEntries(
       report.leftOut.overBudget += newestFirst.length - index;
       return;
     }
+    signal?.throwIfAborted();
     let data: Buffer;
     try {
       data = await read(photo);

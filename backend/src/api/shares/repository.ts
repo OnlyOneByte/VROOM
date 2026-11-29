@@ -1,6 +1,6 @@
 // vehicle_shares.ownerId is a denormalized copy for listing only; never use it as the access gate.
 
-import { and, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, count, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import type { NewVehicleShare, VehicleShare } from '../../db/schema';
@@ -128,6 +128,20 @@ export class VehicleShareRepository extends BaseRepository<VehicleShare, NewVehi
       )
       .orderBy(vehicleShares.createdAt, vehicleShares.id);
     return rows.find((row) => !isExpiredInvite(row)) ?? rows[0] ?? null;
+  }
+
+  async countOpenInvites(vehicleId: string): Promise<number> {
+    const [row] = await this.db
+      .select({ open: count() })
+      .from(vehicleShares)
+      .where(
+        and(
+          eq(vehicleShares.vehicleId, vehicleId),
+          eq(vehicleShares.status, 'pending'),
+          notExpired()
+        )
+      );
+    return Number(row?.open ?? 0);
   }
 
   async findByOwner(ownerId: string): Promise<GrantedShare[]> {

@@ -20,9 +20,11 @@ import {
   ForbiddenError,
   isUniqueConstraintError,
   NotFoundError,
+  OpenInvitesFullError,
   ValidationError,
 } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
+import { rateLimiter } from '../../middleware/rate-limit';
 import { authorize, ownAccount, type ResourceOf } from '../../permissions/authorize';
 import {
   changeShareRole,
@@ -54,6 +56,22 @@ routes.use('*', requireAuth);
 routes.use('*', changeTracker);
 
 const LEVELS = ['viewer', 'editor'] as const;
+
+const inviteLimiter = rateLimiter({
+  windowMs: 60 * 60 * 1000,
+  limit: CONFIG.sharing.invitesPerHour,
+  message: 'You have sent a lot of invitations in the last hour. Try again later.',
+  keyGenerator: (c) => `share-invites:${c.get('user').id}`,
+});
+
+async function refuseOverOpenInvites(vehicleId: string): Promise<void> {
+  const open = await repos().vehicleShares.countOpenInvites(vehicleId);
+  if (open >= CONFIG.sharing.openInvitesPerVehicle) {
+    throw new OpenInvitesFullError(
+      `This vehicle already has ${open} open invitations. Cancel one, or wait until one is answered or expires.`
+    );
+  }
+}
 
 const ANY_STATUS = ['pending', 'accepted', 'declined', 'revoked'] as const;
 
@@ -197,58 +215,65 @@ async function refuseOverSharee(
   }
 }
 
-routes.post('/', zValidator('json', inviteSchema), authorize(fromInviteVehicle), async (c) => {
-  const user = c.get('user');
-  const { vehicleId, level } = c.req.valid('json');
-  const email = c.req.valid('json').email.trim().toLowerCase();
+routes.post(
+  '/',
+  inviteLimiter,
+  zValidator('json', inviteSchema),
+  authorize(fromInviteVehicle),
+  async (c) => {
+    const user = c.get('user');
+    const { vehicleId, level } = c.req.valid('json');
+    const email = c.req.valid('json').email.trim().toLowerCase();
 
-  const vehicle = await repos().vehicles.findById(vehicleId);
-  if (!vehicle) throw new NotFoundError('Vehicle');
-  const owner = await appContext()
-    .asyncDb.select({ email: users.email })
-    .from(users)
-    .where(eq(users.id, vehicle.userId))
-    .then(firstRow);
+    const vehicle = await repos().vehicles.findById(vehicleId);
+    if (!vehicle) throw new NotFoundError('Vehicle');
+    const owner = await appContext()
+      .asyncDb.select({ email: users.email })
+      .from(users)
+      .where(eq(users.id, vehicle.userId))
+      .then(firstRow);
 
-  if (email === user.email.toLowerCase()) {
-    throw new ValidationError('You cannot share a vehicle with yourself');
+    if (email === user.email.toLowerCase()) {
+      throw new ValidationError('You cannot share a vehicle with yourself');
+    }
+    if (email === owner?.email.toLowerCase()) {
+      throw new ValidationError('The owner already has access to this vehicle');
+    }
+    refuseUnheldLevel(c, vehicleId, level);
+
+    const inviteeId = await findInviteeId(appContext().asyncDb, email);
+
+    const alreadyShared = new ConflictError('This vehicle is already shared with that email');
+    const existing = await repos().vehicleShares.findActiveInvite(vehicleId, email, inviteeId);
+    if (existing && !isExpiredInvite(existing)) throw alreadyShared;
+    await refuseOverOpenInvites(vehicleId);
+
+    const created = await (existing
+      ? renewInvite(existing.id, { level }, async (_, before) => {
+          if (!isExpiredInvite(before)) throw alreadyShared;
+        })
+      : repos().vehicleShares.create({
+          vehicleId,
+          ownerId: vehicle.userId,
+          sharedWithId: inviteeId,
+          level,
+          status: 'pending',
+          invitedEmail: email,
+          expiresAt: inviteExpiry(),
+        })
+    ).catch((error: unknown) => {
+      if (isUniqueConstraintError(error)) throw alreadyShared;
+      throw error;
+    });
+
+    const response: ApiResponse<GrantedShare> = {
+      success: true,
+      data: withoutShareOwner(c, toOwnerView(created)),
+      message: 'Invitation sent. They will see it when they sign in to VROOM with that email.',
+    };
+    return c.json(response, 201);
   }
-  if (email === owner?.email.toLowerCase()) {
-    throw new ValidationError('The owner already has access to this vehicle');
-  }
-  refuseUnheldLevel(c, vehicleId, level);
-
-  const inviteeId = await findInviteeId(appContext().asyncDb, email);
-
-  const alreadyShared = new ConflictError('This vehicle is already shared with that email');
-  const existing = await repos().vehicleShares.findActiveInvite(vehicleId, email, inviteeId);
-  if (existing && !isExpiredInvite(existing)) throw alreadyShared;
-
-  const created = await (existing
-    ? renewInvite(existing.id, { level }, async (_, before) => {
-        if (!isExpiredInvite(before)) throw alreadyShared;
-      })
-    : repos().vehicleShares.create({
-        vehicleId,
-        ownerId: vehicle.userId,
-        sharedWithId: inviteeId,
-        level,
-        status: 'pending',
-        invitedEmail: email,
-        expiresAt: inviteExpiry(),
-      })
-  ).catch((error: unknown) => {
-    if (isUniqueConstraintError(error)) throw alreadyShared;
-    throw error;
-  });
-
-  const response: ApiResponse<GrantedShare> = {
-    success: true,
-    data: withoutShareOwner(c, toOwnerView(created)),
-    message: 'Invitation sent. They will see it when they sign in to VROOM with that email.',
-  };
-  return c.json(response, 201);
-});
+);
 
 function withoutShareOwner<T extends { ownerId: string }>(c: Context, share: T): T {
   if (share.ownerId === c.get('user').id) return share;
@@ -355,6 +380,7 @@ routes.delete(
 
 routes.post(
   '/:id/resend',
+  inviteLimiter,
   zValidator('param', commonSchemas.idParam),
   authorize(fromShare),
   async (c) => {
@@ -368,6 +394,7 @@ routes.post(
       throw new ConflictError('Only a pending invitation can be sent again');
     }
     refuseUnheldLevel(c, share.vehicleId, share.level);
+    if (isExpiredInvite(share)) await refuseOverOpenInvites(share.vehicleId);
     const renewed = await renewInvite(id, {});
     return c.json({
       success: true,

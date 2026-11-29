@@ -128,7 +128,8 @@ default provider for each category (`GET /sync/restore/photos` reports progress)
    invite to its email, matched to an account by the account's stored email, the same way a new
    invite is, and gets a fresh invite period. A share row without a valid email, or with the owner's
    own, is not restored, and rows that come out as the same person on the same car are restored
-   once, the accepted one first. An accepted share keeps its email only when it is the sharee's
+   once, the accepted one first. Pending invites past the per-vehicle cap (`SHARE_OPEN_INVITES_PER_VEHICLE`,
+   counting the ones already open) are not restored. An accepted share keeps its email only when it is the sharee's
    own. The export fills in the invitee's email for accepted shares made before invites recorded one.
 
 All validation runs before the replace-mode wipe; it is the only thing between a corrupt download and

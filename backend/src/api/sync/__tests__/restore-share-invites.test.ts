@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { CONFIG } from '../../../config';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
 
@@ -9,7 +10,12 @@ let ctx: TestApp;
 beforeEach(async () => {
   ctx = await createTestApp();
 }, SETUP_TIMEOUT_MS);
-afterEach(() => ctx.close());
+const sharing = CONFIG.sharing as { openInvitesPerVehicle: number };
+const openCapWas = sharing.openInvitesPerVehicle;
+afterEach(() => {
+  sharing.openInvitesPerVehicle = openCapWas;
+  ctx.close();
+});
 
 interface ShareRowDb {
   id: string;
@@ -171,5 +177,46 @@ describe('restored share invites', () => {
       status: 'accepted',
       invited_email: null,
     });
+  });
+
+  test('a restore brings back no more open invitations per vehicle than the cap', async () => {
+    sharing.openInvitesPerVehicle = 2;
+    const vehicleId = await seedVehicle(ctx, { make: 'Kia', model: 'Niro', year: 2022 });
+    const other = await seedVehicle(ctx, { make: 'Mazda', model: '3', year: 2021 });
+    const sharee = await seedUser('capped-1');
+    await seedShare('share-accepted', vehicleId, sharee, 'accepted');
+    const zip = await withShareRows(await backup(), [
+      shareRow('invite-1', vehicleId, { invitedEmail: 'one@test.com' }),
+      shareRow('invite-2', vehicleId, { invitedEmail: 'two@test.com' }),
+      shareRow('invite-3', vehicleId, { invitedEmail: 'three@test.com' }),
+      shareRow('other-1', other, { invitedEmail: 'three@test.com' }),
+    ]);
+
+    await restore(zip);
+
+    expect((await shareRows()).map((row) => row.id)).toEqual([
+      'invite-1',
+      'invite-2',
+      'other-1',
+      'share-accepted',
+    ]);
+  });
+
+  test('a merge restore counts the open invitations already on the vehicle', async () => {
+    sharing.openInvitesPerVehicle = 2;
+    const vehicleId = await seedVehicle(ctx, { make: 'Kia', model: 'Niro', year: 2022 });
+    await ctx.sql.run(
+      `INSERT INTO vehicle_shares (id, vehicle_id, owner_id, level, status, invited_email, expires_at)
+       VALUES ('live-invite', ?, ?, 'viewer', 'pending', 'live@test.com', ?)`,
+      [vehicleId, ctx.user.id, Math.floor(Date.now() / 1000) + WEEK_SECONDS]
+    );
+    const zip = await withShareRows(await backup(), [
+      shareRow('invite-1', vehicleId, { invitedEmail: 'one@test.com' }),
+      shareRow('invite-2', vehicleId, { invitedEmail: 'two@test.com' }),
+    ]);
+
+    await restore(zip, 'merge');
+
+    expect((await shareRows()).map((row) => row.id)).toEqual(['invite-1', 'live-invite']);
   });
 });

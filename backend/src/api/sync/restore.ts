@@ -1,8 +1,8 @@
-import { and, eq, getTableColumns, inArray, max, ne, type Table } from 'drizzle-orm';
+import { and, count, eq, getTableColumns, inArray, max, ne, type Table } from 'drizzle-orm';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
-import { TABLE_SCHEMA_MAP } from '../../config';
+import { CONFIG, TABLE_SCHEMA_MAP } from '../../config';
 import type { AsyncHandle } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
 import {
@@ -54,7 +54,7 @@ import { LOCAL_OCR_PROVIDER_ID } from '../providers/domains/vlm/registry';
 import { CAPABILITY_DOMAIN } from '../providers/resolve';
 import { DEFAULT_CURRENCY } from '../settings/repository';
 import { isKnownRegion } from '../settings/validation';
-import { inviteExpiry } from '../shares/repository';
+import { inviteExpiry, notExpired } from '../shares/repository';
 import {
   backupService,
   coerceRow,
@@ -122,6 +122,19 @@ const inviteEmailOf = (share: Record<string, unknown>): string => {
 
 const shareSlotKey = (share: Record<string, unknown>): string =>
   `${share.vehicleId}\u0000${share.sharedWithId ? `id:${share.sharedWithId}` : `email:${share.invitedEmail}`}`;
+
+const withinOpenInviteCap = (
+  shares: Record<string, unknown>[],
+  openByVehicle: Map<string, number>
+): Record<string, unknown>[] =>
+  shares.filter((share) => {
+    if (share.status !== 'pending') return true;
+    const vehicleId = String(share.vehicleId);
+    const open = openByVehicle.get(vehicleId) ?? 0;
+    if (open >= CONFIG.sharing.openInvitesPerVehicle) return false;
+    openByVehicle.set(vehicleId, open + 1);
+    return true;
+  });
 
 const oneSharePerPerson = (shares: Record<string, unknown>[]): Record<string, unknown>[] => {
   const kept = new Map<string, Record<string, unknown>>();
@@ -800,13 +813,18 @@ class RestoreService {
     );
     const shareRows = gate(data.vehicleShares ?? [], onCar);
     const inviteeByEmail = await this.accountsByEmail(tx, shareRows.map(inviteEmailOf));
+    const restorableShares = oneSharePerPerson(
+      shareRows.flatMap((share) =>
+        this.restoredShare(share, userId, consentedShares, inviteeByEmail)
+      )
+    );
+    const openByVehicle = await this.openInvitesByVehicle(
+      tx,
+      restorableShares.map((share) => String(share.vehicleId))
+    );
     const addedShares = await insert(
       vehicleShares,
-      oneSharePerPerson(
-        shareRows.flatMap((share) =>
-          this.restoredShare(share, userId, consentedShares, inviteeByEmail)
-        )
-      )
+      withinOpenInviteCap(restorableShares, openByVehicle)
     );
     if (!merge) await this.grantAcceptedShareRoles(tx, userId);
     const ownedProviders = await this.ownedProviderIds(tx, userId);
@@ -1061,6 +1079,28 @@ class RestoreService {
         expiresAt: inviteExpiry(),
       },
     ];
+  }
+
+  private async openInvitesByVehicle(
+    tx: AsyncHandle,
+    vehicleIds: string[]
+  ): Promise<Map<string, number>> {
+    const open = new Map<string, number>();
+    for (const batch of chunk([...new Set(vehicleIds)])) {
+      const rows = await tx
+        .select({ vehicleId: vehicleShares.vehicleId, open: count() })
+        .from(vehicleShares)
+        .where(
+          and(
+            inArray(vehicleShares.vehicleId, batch),
+            eq(vehicleShares.status, 'pending'),
+            notExpired()
+          )
+        )
+        .groupBy(vehicleShares.vehicleId);
+      for (const row of rows) open.set(row.vehicleId, Number(row.open));
+    }
+    return open;
   }
 
   private async accountsByEmail(tx: AsyncHandle, emails: string[]): Promise<Map<string, string>> {
