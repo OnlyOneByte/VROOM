@@ -100,6 +100,16 @@ export class PayloadTooLargeError extends AppError {
   }
 }
 
+export class TooManyRequestsError extends AppError {
+  constructor(message: string) {
+    super(message, 429, true);
+  }
+
+  override get code(): string {
+    return 'RATE_LIMIT_EXCEEDED';
+  }
+}
+
 export class NoProviderError extends AppError {
   constructor(capability: string, message: string) {
     super(message, 400, true, { capability });
