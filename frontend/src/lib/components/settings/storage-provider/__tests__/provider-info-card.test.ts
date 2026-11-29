@@ -303,7 +303,9 @@ describe('ProviderInfoCard backup cleanup warning', () => {
 		const badge = screen.getByText("Couldn't remove old backups");
 		expect(badge.parentElement).toBe(screen.getByText('Last backup 12 hours ago').parentElement);
 		expect(screen.getByTestId('backup-warning')).toHaveTextContent(warning);
-		expect(screen.getByRole('switch', { name: 'ZIP backup for My Drive' })).toHaveAccessibleDescription(warning);
+		expect(
+			screen.getByRole('switch', { name: 'ZIP backup for My Drive' })
+		).toHaveAccessibleDescription(warning);
 	});
 
 	test('with ZIP backup off, a stored warning is not shown', async () => {

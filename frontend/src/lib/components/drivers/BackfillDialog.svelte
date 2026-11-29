@@ -148,7 +148,7 @@
 
 		<RadioGroup.Root bind:value={mode} aria-label="How to fill them in" class="space-y-2">
 			<Label for="backfill-logged" class="flex min-h-10 items-start gap-3 font-normal">
-				<RadioGroup.Item value="logged" id="backfill-logged" class="mt-0.5" />
+				<RadioGroup.Item value="logged" id="backfill-logged" />
 				<span>
 					<span class="block font-medium">Use who logged it</span>
 					<span class="text-sm text-muted-foreground">
@@ -157,7 +157,7 @@
 				</span>
 			</Label>
 			<Label for="backfill-range" class="flex min-h-10 items-start gap-3 font-normal">
-				<RadioGroup.Item value="range" id="backfill-range" class="mt-0.5" />
+				<RadioGroup.Item value="range" id="backfill-range" />
 				<span>
 					<span class="block font-medium">Assign a date range</span>
 					<span class="text-sm text-muted-foreground">

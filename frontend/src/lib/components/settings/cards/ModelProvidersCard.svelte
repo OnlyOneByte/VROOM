@@ -3,6 +3,7 @@
 	import { focusFirstButton, focusFirstProblem, landOn } from '#lib/utils/focus.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { Bot, Sparkles, Plus, LoaderCircle, Pencil, Trash2 } from '@lucide/svelte';
+	import EmptyState from '#lib/components/common/empty-state.svelte';
 	import HowItWorks from '#lib/components/common/how-it-works.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -66,7 +67,7 @@
 			description:
 				'Connect a chat-AI provider to ask questions about your vehicles and costs. Bring your own key — your questions are sent only to the provider you choose. The assistant is read-only and can never change your data. For maximum privacy, self-host with Ollama.',
 			noun: 'assistant provider',
-			addLabel: 'Add AI assistant',
+			addLabel: 'Add AI provider',
 			summary: 'Ask an AI about your vehicles and costs with your own key.',
 			dialogNote:
 				'The API key is stored encrypted and never shown again. Your questions are sent only to this provider when you chat.',
@@ -321,16 +322,16 @@
 	class="outline-none"
 	bind:ref={content}
 >
-	<CardHeader>
+	<CardHeader class="max-sm:flex max-sm:flex-col max-sm:items-stretch">
 		<CardTitle level={2} id="{copy.anchor}-title" class="text-base">{copy.title}</CardTitle>
-		<CardAction>
+		<CardAction class="max-sm:order-2 max-sm:mt-1 max-sm:self-start">
 			<Button variant="outline" onclick={openCreate} data-testid="{domain}-add-provider">
 				<Plus aria-hidden="true" />
 				{copy.addLabel}
 			</Button>
 		</CardAction>
 		<CardDescription>{copy.summary}</CardDescription>
-		<HowItWorks>
+		<HowItWorks class="max-sm:order-3">
 			<p class="text-sm text-muted-foreground">{copy.description}</p>
 		</HowItWorks>
 	</CardHeader>
@@ -346,7 +347,13 @@
 				<Button variant="outline" onclick={retryLoad}>Retry</Button>
 			</div>
 		{:else if providers.length === 0 && builtins.length === 0}
-			<p class="text-sm text-muted-foreground">No {copy.noun} connected</p>
+			<EmptyState level={3}>
+				{#snippet icon()}<div class="mb-4 rounded-full bg-muted p-4">
+						<Icon class="h-8 w-8 text-muted-foreground" aria-hidden="true" />
+					</div>{/snippet}
+				{#snippet title()}No {copy.noun} yet{/snippet}
+				{#snippet description()}Add one with your own key to use {copy.useFor}.{/snippet}
+			</EmptyState>
 		{:else}
 			<div class="divide-y">
 				{#each builtins as entry (entry.id)}

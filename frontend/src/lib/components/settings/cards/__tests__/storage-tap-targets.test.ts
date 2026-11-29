@@ -44,12 +44,12 @@ function expectTouchHeight(button: HTMLElement): void {
 }
 
 describe('Storage Providers controls are 40px tap targets on phones', () => {
-	test('with no providers: one Add storage button under Connected and no photo-source settings yet', async () => {
+	test('with no providers: one Add storage button under Your storage and no photo-source settings yet', async () => {
 		providers.mockResolvedValue([]);
 		render(StorageProvidersCard, { props: {} });
 
-		await screen.findByText(/No storage connected yet/);
-		expect(screen.getByRole('heading', { level: 2, name: 'Connected' })).toBeInTheDocument();
+		await screen.findByText(/No storage yet/);
+		expect(screen.getByRole('heading', { level: 2, name: 'Your storage' })).toBeInTheDocument();
 		expect(
 			screen.getByRole('heading', { level: 2, name: 'Back up now and restore' })
 		).toBeInTheDocument();
@@ -59,6 +59,10 @@ describe('Storage Providers controls are 40px tap targets on phones', () => {
 		expectTouchHeight(addButtons[0] as HTMLElement);
 		expect(screen.queryByRole('button', { name: /Customize per photo type/ })).toBeNull();
 		expect(screen.queryByText(/Enable backup on a provider/)).toBeNull();
+		expect(screen.getByRole('heading', { level: 3, name: 'No storage yet' })).toBeInTheDocument();
+		const backUp = screen.getByRole('button', { name: 'Back up now' });
+		expect(backUp).toBeDisabled();
+		expect(backUp).toHaveAccessibleDescription('Add storage first, then turn on its backups.');
 	});
 
 	test('a provider’s edit, delete and expand icons and Sync all, spaced 8px apart', async () => {
@@ -78,7 +82,7 @@ describe('Storage Providers controls are 40px tap targets on phones', () => {
 		expectTouchHeight(await screen.findByRole('button', { name: /Sync all/ }));
 	});
 
-	test('with a provider: one Add storage button under Connected, no empty state', async () => {
+	test('with a provider: one Add storage button under Your storage, no empty state', async () => {
 		providers.mockResolvedValue([DRIVE]);
 		render(StorageProvidersCard, { props: {} });
 
@@ -87,7 +91,7 @@ describe('Storage Providers controls are 40px tap targets on phones', () => {
 		expect(addButtons).toHaveLength(1);
 		expect(addButtons[0]).toHaveAccessibleName('Add storage');
 		expectTouchHeight(addButtons[0] as HTMLElement);
-		expect(screen.queryByText(/No storage connected yet/)).toBeNull();
+		expect(screen.queryByText(/No storage yet/)).toBeNull();
 		expectTouchHeight(screen.getByRole('button', { name: /Customize per photo type/ }));
 	});
 
@@ -110,7 +114,7 @@ describe('Storage Providers controls are 40px tap targets on phones', () => {
 
 		const email = await screen.findByText(/demo@example\.com/);
 		expect(email.className).toMatch(/(^|\s)truncate(\s|$)/);
-		const grid = screen.getByRole('region', { name: 'Connected' }).parentElement?.parentElement;
+		const grid = screen.getByRole('region', { name: 'Your storage' }).parentElement?.parentElement;
 		expect(grid?.className).toMatch(/(^|\s)grid(\s|$)/);
 		expect(grid?.className).toMatch(/(^|\s)grid-cols-1(\s|$)/);
 	});

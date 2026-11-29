@@ -27,7 +27,7 @@
 
 {#if quick}
 	<div
-		class="text-center [&_h1]:text-sm [&_h1]:font-medium [&_h1]:tracking-normal [&_h1]:text-muted-foreground [&>div>div]:justify-center [&_p]:text-sm"
+		class="text-center [&_h1]:text-sm [&_h1]:font-medium [&_h1]:tracking-normal [&_h1]:text-muted-foreground [&_[data-slot=page-header-title-row]]:justify-items-center [&_p]:text-sm"
 		data-testid="quick-add-header"
 	>
 		<PageHeader {title} description={subtitle} />
