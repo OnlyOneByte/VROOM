@@ -12,6 +12,7 @@ const { addNotification, gotoDynamic, requestAutoSync, syncAll, online, storage 
 		online: { current: true },
 		storage: {
 			findParkedExpense: vi.fn(),
+			offlineQueueReady: vi.fn(() => Promise.resolve()),
 			replaceParkedExpense: vi.fn(() => Promise.resolve('saved')),
 			loadPendingPhotos: vi.fn(() => Promise.resolve([] as File[]))
 		}

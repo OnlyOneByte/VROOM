@@ -38,13 +38,13 @@ describe('browser-only helpers during server rendering', () => {
 		vi.restoreAllMocks();
 	});
 
-	it('reads no offline queue and refuses to save one', () => {
+	it('reads no offline queue and refuses to save one', async () => {
 		localStorage.setItem('vroom_offline_expenses', JSON.stringify([queued]));
 		vi.mocked(localStorage.getItem).mockClear();
 		vi.mocked(localStorage.setItem).mockClear();
 
 		expect(loadOfflineExpenses()).toEqual([]);
-		expect(saveOfflineExpenses([queued])).toBe(false);
+		expect(await saveOfflineExpenses([queued])).toBe(false);
 		expect(localStorage.getItem).not.toHaveBeenCalled();
 		expect(localStorage.setItem).not.toHaveBeenCalled();
 	});

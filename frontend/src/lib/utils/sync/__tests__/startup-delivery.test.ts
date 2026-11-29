@@ -71,7 +71,7 @@ describe('setupAutoSync — delivery at app open', () => {
 	it('delivers a queued expense on mount, with no online transition', async () => {
 		const { storage, onlineStatus, syncManager } = graph;
 		onlineStatus.current = true;
-		expect(storage.saveOfflineExpenses([pending('queued')])).toBe(true);
+		expect(await storage.saveOfflineExpenses([pending('queued')])).toBe(true);
 
 		syncManager.setupAutoSync();
 		await vi.advanceTimersByTimeAsync(2500);
