@@ -149,8 +149,13 @@ describe('GET /api/v1/vehicles/:id/people', () => {
         member.id,
       ]);
     }
-    const tied = [coOwner.id, editor.id].sort((a, b) => (`share-${a}` < `share-${b}` ? -1 : 1));
-    const expected = [ctx.user.id, viewer.id, disabled.id, ...tied];
+    await ctx.sql.run("UPDATE vehicle_shares SET id = 'share-0' WHERE shared_with_id = ?", [
+      editor.id,
+    ]);
+    await ctx.sql.run("UPDATE vehicle_shares SET id = 'share-z' WHERE shared_with_id = ?", [
+      coOwner.id,
+    ]);
+    const expected = [ctx.user.id, viewer.id, disabled.id, editor.id, coOwner.id];
     expect((await people(asOwner)).map((p) => p.userId)).toEqual(expected);
     const coOwnerRow = (await people(asOwner)).find((p) => p.userId === coOwner.id);
     expect(coOwnerRow?.roles.map((r) => r.key)).toEqual(['co_owner', 'viewer']);
