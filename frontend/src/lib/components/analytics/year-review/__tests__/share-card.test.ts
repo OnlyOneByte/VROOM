@@ -190,7 +190,7 @@ function fakeContext() {
 }
 
 describe('drawing the card', () => {
-	const colors = shareCardColors(THEME_REGISTRY.default!.light);
+	const colors = shareCardColors(THEME_REGISTRY['default']!.light);
 
 	it('draws every line of the card inside it, in the loaded fonts only', () => {
 		const model = buildShareCard(input(), { showAmounts: true, showCarNames: true });
@@ -262,7 +262,7 @@ describe('drawing the card', () => {
 
 function fakeFonts(
 	over: {
-		load?: () => Promise<unknown>;
+		load?: (font: string) => Promise<unknown>;
 		check?: () => boolean;
 		families?: string[];
 	} = {}
@@ -272,7 +272,7 @@ function fakeFonts(
 		status: 'loaded'
 	}));
 	return {
-		load: vi.fn(over.load ?? (async () => [])),
+		load: vi.fn(over.load ?? (async (_font: string) => [])),
 		check: vi.fn(over.check ?? (() => true)),
 		[Symbol.iterator]: () => faces[Symbol.iterator]()
 	};
