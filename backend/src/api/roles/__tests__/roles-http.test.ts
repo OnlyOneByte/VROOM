@@ -136,6 +136,26 @@ describe('GET /api/v1/vehicles/:id/people', () => {
     expect(detailed.find((p) => p.userId === editor.id)?.permissions.length).toBeGreaterThan(0);
   });
 
+  test('lists the owner first, then members in share order with ties broken by share id', async () => {
+    const sharedAt = [
+      [viewer, 100],
+      [disabled, 200],
+      [coOwner, 300],
+      [editor, 300],
+    ] as const;
+    for (const [member, at] of sharedAt) {
+      await ctx.sql.run('UPDATE vehicle_shares SET created_at = ? WHERE shared_with_id = ?', [
+        at,
+        member.id,
+      ]);
+    }
+    const tied = [coOwner.id, editor.id].sort((a, b) => (`share-${a}` < `share-${b}` ? -1 : 1));
+    const expected = [ctx.user.id, viewer.id, disabled.id, ...tied];
+    expect((await people(asOwner)).map((p) => p.userId)).toEqual(expected);
+    const coOwnerRow = (await people(asOwner)).find((p) => p.userId === coOwner.id);
+    expect(coOwnerRow?.roles.map((r) => r.key)).toEqual(['co_owner', 'viewer']);
+  });
+
   test('a stranger gets 404 and a disabled member 403', async () => {
     const path = `/api/v1/vehicles/${vehicleId}/people`;
     expect((await stranger.request('GET', path)).status).toBe(404);

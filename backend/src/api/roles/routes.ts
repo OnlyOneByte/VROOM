@@ -514,19 +514,24 @@ async function peopleOn(
   const members = await db
     .select({ id: vehicleShares.sharedWithId })
     .from(vehicleShares)
-    .where(and(eq(vehicleShares.vehicleId, vehicleId), eq(vehicleShares.status, 'accepted')));
+    .where(and(eq(vehicleShares.vehicleId, vehicleId), eq(vehicleShares.status, 'accepted')))
+    .orderBy(vehicleShares.createdAt, vehicleShares.id);
   const memberIds = members.flatMap((row) => (row.id ? [row.id] : []));
-  const persons = await db
-    .select({ id: users.id, displayName: users.displayName })
-    .from(users)
-    .where(inArray(users.id, [owner?.id ?? '', ...memberIds]));
+  const listed = [owner?.id ?? '', ...memberIds];
+  const persons = (
+    await db
+      .select({ id: users.id, displayName: users.displayName })
+      .from(users)
+      .where(inArray(users.id, listed))
+  ).sort((a, b) => listed.indexOf(a.id) - listed.indexOf(b.id));
   const people = [];
   for (const person of persons) {
     const heldRoles = await db
       .select({ id: roles.id, key: roles.key, name: roles.name, builtIn: roles.builtIn })
       .from(roleAssignments)
       .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
-      .where(and(eq(roleAssignments.userId, person.id), eq(roleAssignments.scopeId, vehicleId)));
+      .where(and(eq(roleAssignments.userId, person.id), eq(roleAssignments.scopeId, vehicleId)))
+      .orderBy(roles.name, roles.id);
     const owned = person.id === owner?.id;
     if (!detailed) {
       people.push({
@@ -540,7 +545,8 @@ async function peopleOn(
     const overrides = await db
       .select({ permission: permissionOverrides.permission, effect: permissionOverrides.effect })
       .from(permissionOverrides)
-      .where(overrideWhere('vehicle', person.id, vehicleId));
+      .where(overrideWhere('vehicle', person.id, vehicleId))
+      .orderBy(permissionOverrides.permission, permissionOverrides.effect);
     people.push({
       userId: person.id,
       displayName: person.displayName,
