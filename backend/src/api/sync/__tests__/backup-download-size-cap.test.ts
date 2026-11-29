@@ -15,8 +15,7 @@ describe('restoring a backup from a storage provider', () => {
       expect(download).toHaveBeenCalledWith(
         { providerType: fake.type, externalId: 'Backups/vroom-backup-1.zip' },
         {
-          maxBytes:
-            CONFIG.backup.maxFileSize + CONFIG.backup.maxProviderPhotoBytes + 16 * 1024 * 1024,
+          maxBytes: CONFIG.backup.maxFileSize + CONFIG.backup.maxPhotoBytes + 16 * 1024 * 1024,
         }
       );
     } finally {
@@ -35,17 +34,17 @@ describe('restoring a backup from a storage provider', () => {
       pathHint: '',
     });
     const lookup = spyOn(getStorageProviderRegistry(), 'getProvider').mockResolvedValue(fake);
-    const backupLimits = CONFIG.backup as { maxFileSize: number; maxProviderPhotoBytes: number };
-    const { maxFileSize, maxProviderPhotoBytes } = backupLimits;
+    const backupLimits = CONFIG.backup as { maxFileSize: number; maxPhotoBytes: number };
+    const { maxFileSize, maxPhotoBytes } = backupLimits;
     backupLimits.maxFileSize = 32;
-    backupLimits.maxProviderPhotoBytes = 0;
+    backupLimits.maxPhotoBytes = 0;
     try {
       const read = backupService.downloadBackup('u-1', 'p-1', ref.externalId);
       await expect(read).rejects.toBeInstanceOf(PayloadTooLargeError);
       await expect(read).rejects.toMatchObject({ statusCode: 413 });
     } finally {
       backupLimits.maxFileSize = maxFileSize;
-      backupLimits.maxProviderPhotoBytes = maxProviderPhotoBytes;
+      backupLimits.maxPhotoBytes = maxPhotoBytes;
       lookup.mockRestore();
     }
   });

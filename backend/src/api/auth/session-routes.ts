@@ -50,7 +50,7 @@ async function ownSessions(userId: string) {
 
 export async function holdSignInMethods(tx: AsyncHandle, userId: string): Promise<void> {
   if (ACTIVE_DIALECT === 'pg') {
-    await rawAll(tx, sql`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`);
+    await rawAll(tx, sql`SELECT id FROM users WHERE id = ${userId} FOR NO KEY UPDATE`);
   }
 }
 

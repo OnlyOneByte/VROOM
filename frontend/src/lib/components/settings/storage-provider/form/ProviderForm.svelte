@@ -566,6 +566,7 @@
 							bind:backupEnabled
 							bind:backupRetentionCount
 							bind:includePhotos
+							photosAvailable={settingsStore.settings?.backupPhotosAvailable !== false}
 							bind:sheetsSyncEnabled
 							bind:sheetsSpreadsheetId
 						/>

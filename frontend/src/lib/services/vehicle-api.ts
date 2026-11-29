@@ -1,5 +1,6 @@
 import type {
 	PaginatedResponse,
+	PaymentScheduleEntry,
 	Photo,
 	UpdateVehicleRequest,
 	Vehicle,
@@ -69,6 +70,12 @@ export const vehicleApi = {
 	async getFinancing(vehicleId: string): Promise<VehicleFinancing | null> {
 		return apiClient.get<VehicleFinancing | null>(
 			`/financing/vehicles/${vehicleId}/financing${buildQueryString({ timeZone: userTimeZone() })}`
+		);
+	},
+
+	async getPaymentSchedule(financingId: string): Promise<PaymentScheduleEntry[]> {
+		return apiClient.get<PaymentScheduleEntry[]>(
+			`/financing/${financingId}/payments${buildQueryString({ timeZone: userTimeZone() })}`
 		);
 	},
 

@@ -9,6 +9,7 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { explainer } from '#lib/utils/permission-explain.ts';
+	import { tick } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import {
 		permissionApi,
@@ -57,6 +58,7 @@
 	let person = $state<VehiclePerson | null>(null);
 	let descriptors = $state<PermissionDescriptor[]>([]);
 	let roles = $state<VehicleRole[]>([]);
+	let rolesHeading = $state<HTMLElement | null>(null);
 	const wide = new MediaQuery('min-width: 40rem');
 
 	let explain = $derived(explainer(descriptors));
@@ -126,7 +128,7 @@
 		}
 	}
 
-	function pickRole(roleId: string) {
+	async function pickRole(roleId: string) {
 		roleChoice = '';
 		if (!roleId) return;
 		if (saving) {
@@ -136,7 +138,10 @@
 			});
 			return;
 		}
-		void save(() => permissionApi.addRole(vehicleId, userId, roleId));
+		await save(() => permissionApi.addRole(vehicleId, userId, roleId));
+		if (addable.length > 0) return;
+		await tick();
+		rolesHeading?.focus();
 	}
 
 	function choose(permission: string, choice: Choice) {
@@ -168,7 +173,14 @@
 				<LoadErrorCard title="Couldn't load {name}'s access" message={loadError} onRetry={load} />
 			{:else if person}
 				<section aria-labelledby="member-roles">
-					<h3 id="member-roles" class="mb-2 text-sm font-medium">Roles</h3>
+					<h3
+						id="member-roles"
+						class="mb-2 text-sm font-medium outline-none"
+						tabindex="-1"
+						bind:this={rolesHeading}
+					>
+						Roles
+					</h3>
 					<div class="flex flex-wrap items-center gap-2">
 						{#each person.roles as role (role.id)}
 							<Badge variant="outline" class="h-10 gap-1 px-3 text-sm">

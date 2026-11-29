@@ -174,6 +174,7 @@ function withServerSettings<T extends object>(prefs: T) {
     ...prefs,
     communityStatsMode: CONFIG.communityStats.mode,
     communityStatsMinGroup: CONFIG.communityStats.minGroup,
+    backupPhotosAvailable: CONFIG.backup.maxPhotoBytes > 0,
   };
 }
 

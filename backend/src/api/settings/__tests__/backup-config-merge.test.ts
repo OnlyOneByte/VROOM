@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { repos } from '../../../app-context';
+import { CONFIG } from '../../../config';
 import {
   createTestApp,
   json,
@@ -207,5 +208,24 @@ describe('PUT /settings never overwrites server-owned backup fields', () => {
     expect(
       JSON.parse(stored?.backup_config ?? '{}').providers['drive-x'].backupWarning
     ).toBeUndefined();
+  });
+});
+
+describe('GET /settings says whether backups can include photos', () => {
+  test('true with a photo limit, false when the server sets it to 0', async () => {
+    const read = async () =>
+      (await json<{ data: { backupPhotosAvailable: boolean } }>(
+        await ctx.authed('GET', '/api/v1/settings')
+      )) as { data: { backupPhotosAvailable: boolean } };
+    expect((await read()).data.backupPhotosAvailable).toBe(true);
+
+    const limits = CONFIG.backup as { maxPhotoBytes: number };
+    const limit = limits.maxPhotoBytes;
+    limits.maxPhotoBytes = 0;
+    try {
+      expect((await read()).data.backupPhotosAvailable).toBe(false);
+    } finally {
+      limits.maxPhotoBytes = limit;
+    }
   });
 });
