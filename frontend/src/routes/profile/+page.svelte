@@ -11,11 +11,8 @@
 	import { getApiBaseUrl } from '#lib/services/api-client.ts';
 	import type { LinkedAuthProvider } from '#lib/types/index.ts';
 	import {
-		Monitor,
 		Users,
-		LogOut,
 		UserPlus,
-		Clock,
 		LoaderCircle,
 		TriangleAlert,
 		CircleCheck,
@@ -38,6 +35,7 @@
 	import FormLayout from '#lib/components/common/form-layout.svelte';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import ComingSoonCard from '#lib/components/common/coming-soon-card.svelte';
+	import SessionsCard from '#lib/components/profile/sessions-card.svelte';
 	import { authProviderHasLogo, authProviderIcon } from '#lib/constants/auth-providers.ts';
 
 	const linkErrorMessages: Record<string, string> = {
@@ -71,6 +69,7 @@
 	let unlinkConfirmOpen = $state(false);
 	let pendingUnlink = $state<LinkedAuthProvider | null>(null);
 	let linkingProvider = $state<string | null>(null);
+	let sessionsCard = $state<ReturnType<typeof SessionsCard>>();
 
 	let isEditingName = $state(false);
 	let nameDraft = $state('');
@@ -166,6 +165,7 @@
 		try {
 			await authApi.unlinkAccount(id);
 			accounts = accounts.filter(a => a.id !== id);
+			sessionsCard?.load();
 		} catch (err) {
 			const code = err instanceof Error && 'code' in err ? (err as { code: string }).code : '';
 			if (code === 'LAST_ACCOUNT') {
@@ -396,6 +396,14 @@
 					{/if}
 				</CardContent>
 			</Card>
+
+			<SessionsCard
+				bind:this={sessionsCard}
+				providers={[
+					...providers,
+					...accounts.map(a => ({ id: a.providerType, displayName: a.displayName }))
+				]}
+			/>
 		{/if}
 
 		<Card variant="section">
@@ -429,17 +437,6 @@
 		</Card>
 
 		<ComingSoonCard
-			icon={Monitor}
-			title="Sessions"
-			description="View and manage your active sessions"
-			items={[
-				{ icon: Monitor, label: 'Active sessions' },
-				{ icon: Clock, label: 'Last login' },
-				{ icon: LogOut, label: 'Sign out other devices' }
-			]}
-		/>
-
-		<ComingSoonCard
 			icon={Users}
 			title="Sharing"
 			description="Household access and shared vehicles"
@@ -455,7 +452,7 @@
 	bind:open={unlinkConfirmOpen}
 	title="Unlink sign-in method?"
 	description={pendingUnlink
-		? `You will no longer be able to sign in with ${pendingUnlink.displayName} (${pendingUnlink.email}). Your vehicles and expenses stay. You can link it again later.`
+		? `You will no longer be able to sign in with ${pendingUnlink.displayName} (${pendingUnlink.email}). Your vehicles and expenses stay. You can link it again later. Other browsers that may have signed in with it will be signed out.`
 		: ''}
 	confirmLabel="Unlink"
 	onConfirm={() => (pendingUnlink ? handleUnlink(pendingUnlink.id) : undefined)}
