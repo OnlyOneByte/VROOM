@@ -127,9 +127,7 @@ describe('ShareVehicleDialog "People with access"', () => {
 
 		expect(await screen.findByText('soon@example.com')).toBeInTheDocument();
 		expect(screen.getByText(rowDetail('Pending · expires Jan 22, 2026'))).toBeInTheDocument();
-		expect(
-			screen.queryByRole('button', { name: 'Send the invitation to soon@example.com again' })
-		).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Send again to soon@example.com' })).toBeNull();
 	});
 
 	test('an expired invitation is marked expired and can be sent again', async () => {
@@ -138,10 +136,8 @@ describe('ShareVehicleDialog "People with access"', () => {
 		});
 
 		expect(await screen.findByText('late@example.com')).toBeInTheDocument();
-		expect(screen.getByText(rowDetail('Expired · sent Jan 2, 2026'))).toBeInTheDocument();
-		await fireEvent.click(
-			screen.getByRole('button', { name: 'Send the invitation to late@example.com again' })
-		);
+		expect(screen.getByText(rowDetail('Expired Jan 9, 2026'))).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole('button', { name: 'Send again to late@example.com' }));
 		expect(resend).toHaveBeenCalledWith('s10');
 		expect(
 			screen.getByRole('button', { name: 'Revoke access for late@example.com' })

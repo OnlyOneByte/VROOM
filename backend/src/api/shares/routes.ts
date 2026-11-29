@@ -360,6 +360,7 @@ routes.post(
     if (share.status !== 'pending') {
       throw new ConflictError('Only a pending invitation can be sent again');
     }
+    refuseUnheldLevel(c, share.vehicleId, share.level);
     const renewed = await renewInvite(id, {});
     return c.json({
       success: true,

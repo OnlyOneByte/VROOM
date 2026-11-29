@@ -123,7 +123,8 @@ export class VehicleShareRepository extends BaseRepository<VehicleShare, NewVehi
           inArray(vehicleShares.status, [...ACTIVE_SHARE_STATUSES]),
           inviteeId ? or(eq(vehicleShares.sharedWithId, inviteeId), sameInvitee) : sameInvitee
         )
-      );
+      )
+      .orderBy(vehicleShares.createdAt, vehicleShares.id);
     return rows.find((row) => !isExpiredInvite(row)) ?? rows[0] ?? null;
   }
 

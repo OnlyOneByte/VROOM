@@ -255,6 +255,7 @@ src/api/shares/__tests__/shared-reminder-visibility.test.ts
 src/api/shares/__tests__/shares-active-status-pairing.test.ts
 src/api/shares/__tests__/shares-authorize.test.ts
 src/api/shares/__tests__/shares-granted-invitee.test.ts
+src/api/shares/__tests__/shares-invite-expiry.test.ts
 src/api/shares/__tests__/shares-invite-unknown-email.test.ts
 src/api/shares/__tests__/shares-routes.test.ts
 src/api/signup/__tests__/signup-http.test.ts
@@ -300,6 +301,7 @@ src/api/sync/__tests__/restore-replace-counts.test.ts
 src/api/sync/__tests__/restore-replace-delete-ordering.test.ts
 src/api/sync/__tests__/restore-role-assignments.test.ts
 src/api/sync/__tests__/restore-share-consent.test.ts
+src/api/sync/__tests__/restore-share-invites.test.ts
 src/api/sync/__tests__/restore-unknown-created-by.test.ts
 src/api/sync/__tests__/restore-unreadable-upload.test.ts
 src/api/sync/__tests__/restore-upload-body-limit.test.ts

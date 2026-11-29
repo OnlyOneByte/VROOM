@@ -125,7 +125,7 @@
 		if (share.status === 'accepted') {
 			return share.sharedWithEmail ? `Accepted · ${share.sharedWithEmail}` : 'Accepted';
 		}
-		if (share.expired) return `Expired · sent ${formatDate(share.createdAt)}`;
+		if (share.expired) return `Expired ${formatDate(share.expiresAt ?? share.createdAt)}`;
 		return share.expiresAt
 			? `Pending · expires ${formatDate(share.expiresAt)}`
 			: `Pending · sent ${formatDate(share.createdAt)}`;
@@ -245,7 +245,9 @@
 										variant="outline"
 										onclick={() => resend(share)}
 										aria-disabled={resendingId === share.id || undefined}
-										aria-label="Send the invitation to {personLabel(share)} again"
+										aria-label="{resendingId === share.id
+											? 'Sending'
+											: 'Send again'} to {personLabel(share)}"
 									>
 										{resendingId === share.id ? 'Sending…' : 'Send again'}
 									</Button>
