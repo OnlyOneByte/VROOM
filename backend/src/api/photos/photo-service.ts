@@ -270,8 +270,14 @@ export async function getPhotoThumbnailForEntity(
   userId: string
 ): Promise<{ buffer: Buffer; mimeType: string }> {
   const photo = await requireEntityPhoto(entityType, entityId, photoId, userId);
+  return { buffer: await readPhotoBytes(photo), mimeType: photo.mimeType };
+}
 
-  const category = ENTITY_TO_CATEGORY[entityType];
+export async function readPhotoBytes(
+  photo: Pick<Photo, 'id' | 'userId' | 'entityType'>
+): Promise<Buffer> {
+  const photoId = photo.id;
+  const category = ENTITY_TO_CATEGORY[photo.entityType];
 
   let ref = null;
   if (category) {
@@ -299,12 +305,10 @@ export async function getPhotoThumbnailForEntity(
   }
 
   const provider = await storageProviderRegistry.getProvider(ref.providerId, photo.userId);
-  const buffer = await provider.download(
+  return provider.download(
     { providerType: provider.type, externalId: ref.storageRef },
     { maxBytes: MAX_FILE_SIZE }
   );
-
-  return { buffer, mimeType: photo.mimeType };
 }
 
 export async function setCoverPhotoForEntity(
