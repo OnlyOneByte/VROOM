@@ -125,11 +125,75 @@ describe('the share dialog', () => {
 		renderShareCard.mockRejectedValueOnce(new Error('fonts'));
 		render(ShareYearDialog, { open: true, input });
 
-		await screen.findByText(/Couldn't make the image/);
+		expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't make the image");
 		expect(screen.getByRole('button', { name: 'Download' })).toBeDisabled();
 		await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
 
 		await preview();
 		expect(renderShareCard).toHaveBeenCalledTimes(2);
+	});
+
+	it('a redraw that fails takes the old image away, so it cannot be saved with the old settings', async () => {
+		render(ShareYearDialog, { open: true, input });
+		await preview();
+		renderShareCard.mockRejectedValueOnce(new Error('fonts'));
+
+		await fireEvent.click(screen.getByRole('switch', { name: 'Show amounts' }));
+
+		expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't make the image");
+		expect(screen.queryByTestId('share-card-preview')).toBeNull();
+		expect(screen.queryByRole('link', { name: 'Download' })).toBeNull();
+		expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:card-1');
+	});
+
+	it('an older draw that finishes late does not replace the newer one', async () => {
+		let finishFirst: (value: unknown) => void = () => {};
+		renderShareCard.mockImplementationOnce(
+			(model: ShareCardModel) =>
+				new Promise(resolve => {
+					finishFirst = () =>
+						resolve({
+							blob: new Blob(['old']),
+							drawn: { ...model, hero: { label: 'old', value: 'old' } }
+						});
+				})
+		);
+		render(ShareYearDialog, { open: true, input });
+		await fireEvent.click(screen.getByRole('switch', { name: 'Show car names' }));
+		await preview();
+		finishFirst(undefined);
+		await new Promise(r => setTimeout(r, 0));
+
+		expect((await preview()).getAttribute('alt')).not.toContain('old');
+		expect(screen.getByRole('link', { name: 'Download' })).toHaveAttribute('href', 'blob:card-1');
+	});
+
+	it('frees the image when the dialog closes and when it goes away', async () => {
+		const { rerender, unmount } = render(ShareYearDialog, { open: true, input });
+		await preview();
+		await rerender({ open: false, input });
+		expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:card-1');
+
+		await rerender({ open: true, input });
+		await preview();
+		unmount();
+		expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:card-2');
+	});
+
+	it('says when sharing fails, but not when the user just cancels', async () => {
+		const share = vi
+			.fn()
+			.mockRejectedValueOnce(Object.assign(new Error('cancelled'), { name: 'AbortError' }))
+			.mockRejectedValueOnce(new Error('not allowed'));
+		Object.assign(navigator, { canShare: () => true, share });
+		render(ShareYearDialog, { open: true, input });
+		await preview();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Share…' }));
+		await new Promise(r => setTimeout(r, 0));
+		expect(screen.queryByText(/Couldn't open sharing/)).toBeNull();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Share…' }));
+		expect(await screen.findByText(/Couldn't open sharing/)).toBeInTheDocument();
 	});
 });

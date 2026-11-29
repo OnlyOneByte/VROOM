@@ -47,9 +47,10 @@
 
 	interface Props {
 		vehicleIds?: string[];
+		ownVehicleIds?: string[];
 	}
 
-	let { vehicleIds }: Props = $props();
+	let { vehicleIds, ownVehicleIds = [] }: Props = $props();
 
 	const currentYear = new Date().getFullYear();
 	const years = Array.from({ length: 5 }, (_, i) => currentYear - i);
@@ -170,11 +171,14 @@
 	let carsText = $derived(`${carCount} ${carCount === 1 ? 'vehicle' : 'vehicles'}`);
 	let shareOpen = $state(false);
 	let shareInput = $derived.by((): YearShareInput => {
-		const carNames = [
-			...new Set(
-				[...(results?.running.series ?? []), ...(results?.fills.series ?? [])].map(s => s.label)
-			)
-		];
+		const own = new Set(ownVehicleIds);
+		const ownSeries = [...(results?.running.series ?? []), ...(results?.fills.series ?? [])].filter(
+			s => own.has(s.key)
+		);
+		const carNames = [...new Set(ownSeries.map(s => s.label))];
+		const cheapestIsOwn =
+			!!cheapest &&
+			(results?.running.series ?? []).some(s => s.label === cheapest.label && own.has(s.key));
 		const distance = monthly?.totals.distance ?? 0;
 		const avgEff = results?.efficiency.totals.value ?? null;
 		return {
@@ -190,9 +194,10 @@
 			distance: distance > 0 ? { value: distance, unitLabel: distLong } : null,
 			efficiency: avgEff != null ? { value: avgEff, label: efficiencyLabel } : null,
 			cars: { count: carCount, names: carNames },
-			cheapest: cheapest
-				? { name: cheapest.label, value: cheapest.value, unitShort: distShort }
-				: null
+			cheapest:
+				cheapest && cheapestIsOwn
+					? { name: cheapest.label, value: cheapest.value, unitShort: distShort }
+					: null
 		};
 	});
 	let detailTiles = $derived.by(() => {

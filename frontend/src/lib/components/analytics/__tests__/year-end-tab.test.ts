@@ -358,4 +358,37 @@ describe('YearEndTab', () => {
 
 		expect(screen.queryByRole('button', { name: 'Share year' })).toBeNull();
 	});
+
+	test('with car names on, the card names only cars the user owns, never shared ones', async () => {
+		render(YearEndTab, { ownVehicleIds: ['Daily Driver'] });
+		await screen.findByText('2026 so far · 3 vehicles');
+		await fireEvent.click(screen.getByRole('button', { name: 'Share year' }));
+		await waitFor(() => expect(renderShareCard).toHaveBeenCalled());
+
+		await fireEvent.click(await screen.findByRole('switch', { name: 'Show car names' }));
+
+		await waitFor(() => expect(renderShareCard).toHaveBeenCalledTimes(2));
+		const [model] = renderShareCard.mock.calls.at(-1) as [
+			import('../year-review/share-card').ShareCardModel
+		];
+		expect(model.subheading).toBe('Daily Driver');
+		expect(JSON.stringify(model)).not.toContain('Sparky');
+		expect(model.stats.some(s => s.label === 'Cheapest to run')).toBe(false);
+	});
+
+	test('the card uses the currency the year was reported in', async () => {
+		api.query.mockImplementation((p: AnalyticsQueryParams) => {
+			const body = respond(p) as { unit?: string };
+			return Promise.resolve('unit' in body ? { ...body, unit: 'EUR' } : body);
+		});
+		render(YearEndTab);
+		await screen.findByText(/2026 so far/);
+		await fireEvent.click(screen.getByRole('button', { name: 'Share year' }));
+
+		await waitFor(() => expect(renderShareCard).toHaveBeenCalled());
+		const [model] = renderShareCard.mock.calls.at(-1) as [
+			import('../year-review/share-card').ShareCardModel
+		];
+		expect(model.hero.value).toContain('€');
+	});
 });

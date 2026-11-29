@@ -108,7 +108,7 @@ export function buildShareCard(input: YearShareInput, options: ShareOptions): Sh
 		heading: `${input.year}${input.soFar ? ' so far' : ' in review'}`,
 		subheading: carsLine(input, options),
 		hero: options.showAmounts
-			? { label: 'Spent on my cars', value: money(input.total) }
+			? { label: 'Spent on cars', value: money(input.total) }
 			: { label: 'Logged', value: plural(input.expenses, 'expense', 'expenses') },
 		summary,
 		barsTitle: options.showAmounts ? 'Where it went' : 'Where it went, share of spend',

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { Download, LoaderCircle, Share2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
@@ -28,6 +28,7 @@
 	let card = $state<{ url: string; file: File; alt: string } | null>(null);
 	let drawing = $state(false);
 	let failed = $state(false);
+	let shareFailed = $state(false);
 	let attempt = 0;
 
 	let fileName = $derived(`vroom-${input.year}-in-review.png`);
@@ -62,7 +63,9 @@
 				alt: shareCardText(drawn)
 			};
 		} catch {
-			if (run === attempt) failed = true;
+			if (run !== attempt) return;
+			release();
+			failed = true;
 		} finally {
 			if (run === attempt) drawing = false;
 		}
@@ -70,21 +73,36 @@
 
 	$effect(() => {
 		const current = { ...options };
+		void themeStore.themeId;
+		void themeStore.current;
 		if (!open) {
-			untrack(release);
+			untrack(() => {
+				attempt++;
+				release();
+			});
 			return;
 		}
 		untrack(() => draw(current));
 	});
 
+	onDestroy(() => {
+		attempt++;
+		release();
+	});
+
 	async function share() {
 		if (!card) return;
+		shareFailed = false;
 		try {
 			await navigator.share({ files: [card.file], title: `${input.year} in review` });
-		} catch {
-			return;
+		} catch (error) {
+			if ((error as Error | undefined)?.name !== 'AbortError') shareFailed = true;
 		}
 	}
+
+	let status = $derived(
+		failed ? "Couldn't make the image." : card && !drawing ? 'Image ready.' : 'Making the image.'
+	);
 </script>
 
 <Dialog.Root bind:open>
@@ -97,8 +115,14 @@
 			</Dialog.Description>
 		</Dialog.Header>
 
-		<div class="grid place-items-center rounded-(--r-md) bg-sunk p-3" aria-live="polite">
-			{#if card}
+		<p class="sr-only" aria-live="polite">{status}</p>
+		<div class="grid place-items-center rounded-(--r-md) bg-sunk p-3">
+			{#if failed}
+				<div class="space-y-3 py-10 text-center" role="alert">
+					<p class="text-sm">Couldn't make the image. Try again in a moment.</p>
+					<Button variant="outline" onclick={() => draw({ ...options })}>Try again</Button>
+				</div>
+			{:else if card}
 				<img
 					src={card.url}
 					alt={card.alt}
@@ -106,15 +130,9 @@
 					class:opacity-60={drawing}
 					data-testid="share-card-preview"
 				/>
-			{:else if failed}
-				<div class="space-y-3 py-10 text-center" role="alert">
-					<p class="text-sm">Couldn't make the image. Check your connection and try again.</p>
-					<Button variant="outline" onclick={() => draw({ ...options })}>Try again</Button>
-				</div>
 			{:else}
 				<div class="grid aspect-[4/5] w-full max-w-72 place-items-center">
 					<LoaderCircle class="size-6 animate-spin text-muted-foreground" aria-hidden="true" />
-					<span class="sr-only">Making the image</span>
 				</div>
 			{/if}
 		</div>
@@ -123,10 +141,13 @@
 			<div class="flex items-center justify-between gap-4 py-3">
 				<div class="min-w-0">
 					<Label for="share-amounts" class="font-medium">Show amounts</Label>
-					<p class="text-sm text-muted-foreground">Off shows shares of spend instead.</p>
+					<p id="share-amounts-help" class="text-sm text-muted-foreground">
+						When off, categories show a percentage instead of money.
+					</p>
 				</div>
 				<Switch
 					id="share-amounts"
+					aria-describedby="share-amounts-help"
 					checked={options.showAmounts}
 					onCheckedChange={checked => (options = { ...options, showAmounts: checked })}
 				/>
@@ -134,15 +155,24 @@
 			<div class="flex items-center justify-between gap-4 py-3">
 				<div class="min-w-0">
 					<Label for="share-car-names" class="font-medium">Show car names</Label>
-					<p class="text-sm text-muted-foreground">Off says how many cars instead.</p>
+					<p id="share-car-names-help" class="text-sm text-muted-foreground">
+						When off, the image says how many cars, not their names.
+					</p>
 				</div>
 				<Switch
 					id="share-car-names"
+					aria-describedby="share-car-names-help"
 					checked={options.showCarNames}
 					onCheckedChange={checked => (options = { ...options, showCarNames: checked })}
 				/>
 			</div>
 		</div>
+
+		{#if shareFailed}
+			<p class="text-sm text-destructive" role="alert">
+				Couldn't open sharing. Download the image and share it from your files.
+			</p>
+		{/if}
 
 		<Dialog.Footer class="flex gap-2">
 			{#if canShareFiles}

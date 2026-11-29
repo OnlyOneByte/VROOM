@@ -458,7 +458,10 @@
 							<LoaderCircle class="h-8 w-8 animate-spin text-muted-foreground" />
 						</div>
 					{:then { default: YearEndTab }}
-						<YearEndTab {vehicleIds} />
+						<YearEndTab
+							{vehicleIds}
+							ownVehicleIds={vehicles.filter(v => !v.sharedAccess).map(v => v.id)}
+						/>
 					{:catch}
 						{@render tabLoadError('Year in review')}
 					{/await}
