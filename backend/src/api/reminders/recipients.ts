@@ -19,7 +19,8 @@ export async function memberRecipients(
         inArray(vehicleShares.vehicleId, [...vehicleIds]),
         eq(vehicleShares.status, 'accepted'),
         ne(vehicleShares.sharedWithId, reminder.userId),
-        isNull(users.disabledAt)
+        isNull(users.disabledAt),
+        isNull(users.pendingApprovalAt)
       )
     );
   const financial = isFinancialCategory(reminder.expenseCategory);

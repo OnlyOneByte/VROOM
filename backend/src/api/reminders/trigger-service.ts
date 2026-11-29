@@ -401,11 +401,16 @@ async function processNotificationPeriod(
       .values(row(reminder.userId))
       .returning();
     if (!created) throw new Error('Notification insert returned no row');
-    const members = await memberRecipients(tx, reminder, vehicleIds);
-    if (members.length > 0) {
-      await tx.insert(reminderNotifications).values(members.map(row)).onConflictDoNothing();
-    }
-    return { created, members, advancedDue };
+    const recipients = await memberRecipients(tx, reminder, vehicleIds);
+    const inserted =
+      recipients.length > 0
+        ? await tx
+            .insert(reminderNotifications)
+            .values(recipients.map(row))
+            .onConflictDoNothing()
+            .returning({ userId: reminderNotifications.userId })
+        : [];
+    return { created, members: inserted.map((r) => r.userId), advancedDue };
   });
 }
 
@@ -596,11 +601,13 @@ class ReminderTriggerService {
         reminder.type === 'expense'
           ? await createExpenseFromReminder(tx, { reminder, vehicleIds }, new Date())
           : [];
-      const recipients = await memberRecipients(tx, reminder, vehicleIds);
-      for (const userId of recipients) {
-        await repos().reminders.createMileageNotification(reminder.id, userId, dueOdometer);
+      const members: string[] = [];
+      for (const userId of await memberRecipients(tx, reminder, vehicleIds)) {
+        if (await repos().reminders.createMileageNotification(reminder.id, userId, dueOdometer)) {
+          members.push(userId);
+        }
       }
-      return { created: claimed, booked: expenses, members: recipients };
+      return { created: claimed, booked: expenses, members };
     });
     result.createdExpenses.push(...booked);
     if (created) {
