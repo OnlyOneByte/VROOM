@@ -160,7 +160,12 @@ function splitConfigToApi(split: SplitConfig, scale: number): SplitConfig {
 }
 
 export function reminderToApi<T extends Record<string, unknown>>(row: T, scale: number): T {
-  const r = mapMoney(row, REMINDER_MONEY_FIELDS as readonly (keyof T)[], scale);
+  const { timeZone: _timeZone, ...rest } = mapMoney(
+    row,
+    REMINDER_MONEY_FIELDS as readonly (keyof T)[],
+    scale
+  );
+  const r = rest as T;
   const split = r.expenseSplitConfig as SplitConfig | null | undefined;
   return split ? { ...r, expenseSplitConfig: splitConfigToApi(split, scale) } : r;
 }

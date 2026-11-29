@@ -219,6 +219,7 @@ src/api/reminders/__tests__/reminder-fuel-split.test.ts
 src/api/reminders/__tests__/reminder-materialized-expenses-route.test.ts
 src/api/reminders/__tests__/reminder-mileage-schedule-switch.test.ts
 src/api/reminders/__tests__/reminder-plain-dates.test.ts
+src/api/reminders/__tests__/reminder-schedule-zone.test.ts
 src/api/reminders/__tests__/reminder-type-switch-clear.test.ts
 src/api/reminders/__tests__/reminders-http.test.ts
 src/api/reminders/__tests__/scheduler.test.ts
