@@ -741,6 +741,8 @@ An admin chooses who can create an account. The setting lives in Settings → Se
 
 Each user can create a private calendar link in Settings → Calendar, which Google, Apple and Outlook Calendar subscribe to. The link carries a long random secret in its path (`/api/v1/calendar/feed/<secret>.ics`); anyone holding it can read that user's feed until they replace or turn it off. VROOM stores only a hash of the secret and prints the path with the secret replaced by `[redacted]` in its own request log.
 
+The feed covers the next 365 days: every occurrence of each date reminder (at most 60 per reminder, ending at its end date; an overdue one also keeps its due date), every insurance renewal and every loan or lease payment.
+
 **Your reverse proxy logs the full URL**, secret included, unless you filter it. Calendar apps fetch the link from their own servers every few hours, so the access log fills with working links. Filter it out before it is written. These filters replace any run of 40 or more letters, digits, `-`, `_` or `%` in the request URI, so they also catch a link written with percent-escapes (VROOM answers those with 404, but the secret would still be in the log):
 
 - **Caddy:**
