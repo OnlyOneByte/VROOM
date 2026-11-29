@@ -283,6 +283,7 @@ src/api/sync/__tests__/maintenance-fields-roundtrip.test.ts
 src/api/sync/__tests__/photo-entity-type-allowlist-sync.test.ts
 src/api/sync/__tests__/photo-only-zip-settings.test.ts
 src/api/sync/__tests__/reminder-split-config-roundtrip.test.ts
+src/api/sync/__tests__/reminder-time-zone-roundtrip.test.ts
 src/api/sync/__tests__/restore-atomicity.test.ts
 src/api/sync/__tests__/restore-conflict-tenant-scope.test.ts
 src/api/sync/__tests__/restore-drivers.test.ts

@@ -69,4 +69,13 @@ describe("a reminder's schedule follows the zone it was created in", () => {
     expect((await put({ startDate: '2027-03-15' })).status).toBe(200);
     expect((await storedRow(id)).zone).toBe('America/Los_Angeles');
   });
+
+  test('a start date sent without a zone is scheduled in UTC, where it is stored', async () => {
+    const { id } = await createMonthEnd();
+
+    const res = await ctx.authed('PUT', `/api/v1/reminders/${id}`, { startDate: '2027-03-31' });
+
+    expect(res.status).toBe(200);
+    expect(await storedRow(id)).toEqual({ zone: 'UTC', due: '2027-03-31T12:00:00.000Z' });
+  });
 });

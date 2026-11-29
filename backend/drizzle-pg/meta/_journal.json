@@ -50,6 +50,13 @@
       "when": 1795960518283,
       "tag": "0006_reminder_time_zone",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795961742444,
+      "tag": "0007_reminder_creator_time_zone",
+      "breakpoints": true
     }
   ]
 }
