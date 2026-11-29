@@ -23,7 +23,7 @@ beforeEach(async () => {
   bookkeeper = await createInvitee(ctx, 'assist-bookkeeper');
   await shareCar(ctx, CAR, bookkeeper, 'viewer');
   await ctx.sql.run(
-    "INSERT INTO roles (id, scope, name, built_in) VALUES ('custom-books', 'vehicle', 'Bookkeeper', 0)"
+    "INSERT INTO roles (id, scope, name) VALUES ('custom-books', 'vehicle', 'Bookkeeper')"
   );
   await ctx.sql.run(
     "INSERT INTO role_permissions (role_id, permission) VALUES ('custom-books', 'vehicle.expense.read'), ('custom-books', 'vehicle.expense.write')"

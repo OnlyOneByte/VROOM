@@ -209,8 +209,8 @@ describe('per-person permissions on a shared car', () => {
 
 		await screen.findByRole('button', { name: 'Remove the Weekend driver role' });
 		expect(screen.queryByRole('combobox', { name: 'Add a role for Sam' })).toBeNull();
-		await vi.waitFor(() =>
-			expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Roles' }))
-		);
+		const heading = screen.getByRole('heading', { name: 'Roles' });
+		await vi.waitFor(() => expect(document.activeElement).toBe(heading));
+		expect(heading).toHaveClass('focus-visible:ring-[3px]');
 	});
 });

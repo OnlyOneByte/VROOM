@@ -175,7 +175,7 @@
 				<section aria-labelledby="member-roles">
 					<h3
 						id="member-roles"
-						class="mb-2 text-sm font-medium outline-none"
+						class="mb-2 w-fit rounded-sm text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 						tabindex="-1"
 						bind:this={rolesHeading}
 					>
