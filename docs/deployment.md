@@ -19,6 +19,7 @@ cp docs/examples/.env.example .env
 # fill in .env — at minimum the two Google OAuth values and PROVIDER_ENCRYPTION_KEY,
 # whose placeholder is deliberately invalid so an unedited copy fails loudly
 mkdir -p data          # the bind-mounted DATA_PATH must exist before first start
+sudo chown 1000:1000 data   # the backend runs as uid 1000 and must be able to write vroom.db
 docker compose up -d
 ```
 

@@ -85,10 +85,16 @@ You need Docker 20.10+ with Compose v2.
 cp docs/examples/.env.example .env             # fill in the Google OAuth values and PROVIDER_ENCRYPTION_KEY
 cp docs/examples/docker-compose.yml .
 mkdir -p data                                  # the DATA_PATH bind mount; Docker won't create it
+sudo chown 1000:1000 data                      # the backend runs as uid 1000 and writes vroom.db here
 docker compose up -d
 # Frontend: http://localhost:3000
 # Backend:  http://localhost:3001
 ```
+
+If your host user is not uid 1000, `chown` the `DATA_PATH` directory as above, or add
+`user: "${UID:-1000}:${GID:-1000}"` to the `backend` service in your `docker-compose.yml`
+(the same override the restore drill in the Deployment Guide uses). Without one of these,
+the first boot fails with `unable to open database file`.
 
 Without a Cloudflare tunnel, delete the `cloudflared` service from `docker-compose.yml`
 first: with an empty token it restarts forever. See the [Deployment Guide](docs/deployment.md)
