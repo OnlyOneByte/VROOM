@@ -115,7 +115,16 @@ describe('GET /auth/sessions', () => {
       }
     }
     expect(Object.keys(data[0] ?? {}).sort()).toEqual(
-      ['createdAt', 'current', 'device', 'id', 'lastSeenAt', 'network', 'signInMethod'].sort()
+      [
+        'createdAt',
+        'current',
+        'device',
+        'id',
+        'installedApp',
+        'lastSeenAt',
+        'network',
+        'signInMethod',
+      ].sort()
     );
   });
 

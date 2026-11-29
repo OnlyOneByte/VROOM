@@ -71,6 +71,13 @@
       "when": 1795968810771,
       "tag": "0009_assistant_access_for_custom_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795981115541,
+      "tag": "0010_account_events",
+      "breakpoints": true
     }
   ]
 }

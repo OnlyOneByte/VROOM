@@ -165,6 +165,7 @@ export const userProviders = pgTwin(sqlite.userProviders);
 export const userPreferences = pgTwin(sqlite.userPreferences);
 export const syncState = pgTwin(sqlite.syncState);
 export const sessions = pgTwin(sqlite.sessions);
+export const accountEvents = pgTwin(sqlite.accountEvents);
 export const odometerEntries = pgTwin(sqlite.odometerEntries);
 export const trips = pgTwin(sqlite.trips);
 export const photos = pgTwin(sqlite.photos);

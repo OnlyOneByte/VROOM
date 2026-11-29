@@ -9,6 +9,7 @@ import { routes as analyticsRoutes } from './api/analytics/routes';
 import { routes as assistantRoutes } from './api/assistant/routes';
 import { DEMO_USER_ID } from './api/auth/demo';
 import { routes as authRoutes } from './api/auth/routes';
+import { INSTALLED_APP_HEADER } from './api/auth/session-details';
 import { routes as calendarRoutes, redactFeedTokens } from './api/calendar/routes';
 import { routes as communityRoutes } from './api/community/routes';
 import { routes as expenseRoutes } from './api/expenses/routes';
@@ -118,7 +119,7 @@ app.use(
     origin: CONFIG.cors.origins,
     credentials: true,
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
+    allowHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', INSTALLED_APP_HEADER],
   })
 );
 

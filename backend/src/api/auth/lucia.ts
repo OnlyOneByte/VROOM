@@ -1,5 +1,5 @@
 import { DrizzlePostgreSQLAdapter, DrizzleSQLiteAdapter } from '@lucia-auth/adapter-drizzle';
-import { bigint, pgTable, text } from 'drizzle-orm/pg-core';
+import { bigint, boolean, pgTable, text } from 'drizzle-orm/pg-core';
 import { type Adapter, type DatabaseSession, type DatabaseUser, Lucia, TimeSpan } from 'lucia';
 import { CONFIG } from '../../config';
 import type { AsyncPgDatabase } from '../../db/async-postgres';
@@ -78,6 +78,7 @@ const pgSessions = pgTable('sessions', {
   device: text('device'),
   network: text('network'),
   signInMethod: text('sign_in_method'),
+  installedApp: boolean('installed_app').notNull().default(false),
 });
 
 function driverAdapter(database: SessionDatabase): Adapter {

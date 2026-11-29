@@ -56,6 +56,7 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'GET /api/v1/auth/sessions': 'account.session.manage',
   'DELETE /api/v1/auth/sessions/:id': 'account.session.manage',
   'DELETE /api/v1/auth/sessions': 'account.session.manage',
+  'GET /api/v1/auth/events': 'account.session.manage',
   'GET /api/v1/auth/accounts': 'account.signin.manage',
   'DELETE /api/v1/auth/accounts/:id': 'account.signin.manage',
   'GET /api/v1/auth/providers/connect/google': 'account.provider.manage',

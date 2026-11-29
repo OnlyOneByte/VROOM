@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { Context } from 'hono';
 import { appContext } from '../../app-context';
 import { sessions } from '../../db/schema';
@@ -8,6 +8,7 @@ import { logger } from '../../utils/logger';
 import { storedSessionId } from './session-id';
 
 export const LAST_SEEN_STEP_SECONDS = 5 * 60;
+export const INSTALLED_APP_HEADER = 'X-Vroom-App';
 
 export interface SessionDetails {
   createdAt: number;
@@ -38,5 +39,17 @@ export async function markSessionSeen(sessionId: string): Promise<void> {
       .where(eq(sessions.id, storedSessionId(sessionId)));
   } catch {
     logger.warn('Could not record when a sign-in session was last used');
+  }
+}
+
+export async function markInstalledApp(c: Context, sessionId: string): Promise<void> {
+  if (c.req.header(INSTALLED_APP_HEADER) !== 'installed') return;
+  try {
+    await appContext()
+      .asyncDb.update(sessions)
+      .set({ installedApp: true })
+      .where(and(eq(sessions.id, storedSessionId(sessionId)), eq(sessions.installedApp, false)));
+  } catch {
+    logger.warn('Could not record that a sign-in session is the installed app');
   }
 }
