@@ -1,8 +1,10 @@
-import { and, desc, eq, isNull, ne, or } from 'drizzle-orm';
+import { and, desc, eq, isNull, ne, or, sql } from 'drizzle-orm';
 import type { Context } from 'hono';
 import { Hono } from 'hono';
 import { appContext } from '../../app-context';
 import type { AsyncHandle } from '../../db/async-sqlite';
+import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { rawAll } from '../../db/dialect/index';
 import { sessions } from '../../db/schema';
 import { DemoReadOnlyError, NotFoundError } from '../../errors';
 import { requireAuth } from '../../middleware';
@@ -41,6 +43,12 @@ async function ownSessions(userId: string) {
     .from(sessions)
     .where(eq(sessions.userId, userId))
     .orderBy(desc(sessions.lastSeenAt), desc(sessions.createdAt));
+}
+
+export async function holdSignInMethods(tx: AsyncHandle, userId: string): Promise<void> {
+  if (ACTIVE_DIALECT === 'pg') {
+    await rawAll(tx, sql`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`);
+  }
 }
 
 export async function endSessionsStartedBy(

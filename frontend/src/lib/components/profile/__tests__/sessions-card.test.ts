@@ -152,6 +152,7 @@ describe('Sessions card', () => {
 		expect(showError).toHaveBeenCalledWith(`Couldn't end that session. ${SERVER_FAILURE_MESSAGE}`);
 		expect(screen.getByRole('alertdialog')).toBeInTheDocument();
 		expect(screen.getAllByText('Safari on iOS').length).toBeGreaterThan(0);
+		expect(showSuccess).not.toHaveBeenCalled();
 	});
 
 	test('sign out everywhere else asks first, then leaves only this device', async () => {
@@ -166,7 +167,7 @@ describe('Sessions card', () => {
 		expect(screen.getByText('You are signed in only here.')).toBeInTheDocument();
 	});
 
-	test('a failed sign out everywhere else keeps the list', async () => {
+	test('a failed sign out everywhere else keeps the list and its confirm step', async () => {
 		authApi.endOtherSessions.mockRejectedValue(new ApiError('Internal server error', 500));
 		await mount();
 		await fireEvent.click(screen.getByRole('button', { name: 'Sign out everywhere else' }));
@@ -174,7 +175,11 @@ describe('Sessions card', () => {
 		expect(showError).toHaveBeenCalledWith(
 			`Couldn't sign out your other sessions. ${SERVER_FAILURE_MESSAGE}`
 		);
-		expect(screen.getAllByRole('listitem')).toHaveLength(2);
+		expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+		expect(
+			within(screen.getByRole('list', { name: 'Sessions' })).getAllByRole('listitem')
+		).toHaveLength(2);
+		expect(showSuccess).not.toHaveBeenCalled();
 	});
 
 	test('with only this device, sign out everywhere else is off', async () => {
@@ -188,10 +193,13 @@ describe('Sessions card', () => {
 		await mount();
 		expect(screen.getByRole('alert')).toHaveTextContent("Couldn't load your sessions");
 		expect(screen.getByRole('alert')).toHaveTextContent(SERVER_FAILURE_MESSAGE);
-		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		const retry = screen.getByRole('button', { name: 'Retry' });
+		retry.focus();
+		await fireEvent.click(retry);
 		await settle();
 		expect(screen.queryByRole('alert')).toBeNull();
 		expect(screen.getAllByRole('listitem')).toHaveLength(2);
+		expect(document.activeElement).toBe(screen.getByRole('list', { name: 'Sessions' }));
 	});
 
 	test('while a retry is in flight it never claims you are signed in only here', async () => {
