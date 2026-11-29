@@ -731,7 +731,7 @@ An admin chooses who can create an account. The setting lives in Settings → Se
 |---|---|
 | Open | always |
 | Approval | always, but the account waits: it can sign in and sign out, and every other request answers 403 `ACCOUNT_PENDING` until an admin approves it. Rejecting deletes it |
-| Invite only | the email has an open server invite, or a pending vehicle-share invite from an active account |
+| Invite only | the email has an open server invite, or a pending vehicle-share invite from an active account that hasn't expired |
 | Closed | never |
 
 - **The first account** on an empty server always becomes admin, in any mode, and the server starts in **invite only**. With `ADMIN_EMAILS` set, only a listed email becomes that first admin; anyone else is held to the mode.
