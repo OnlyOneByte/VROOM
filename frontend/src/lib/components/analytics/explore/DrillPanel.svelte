@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { ArrowRight, Car, Fuel } from '@lucide/svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
@@ -60,11 +59,19 @@
 	const isMobile = new IsMobile();
 	let splitList = $state<HTMLElement | null>(null);
 
-	async function showAllCars() {
+	let focusSplitWhenShown = $state(false);
+
+	function showAllCars() {
+		focusSplitWhenShown = true;
 		allCars?.run();
-		await tick();
-		splitList?.querySelector<HTMLElement>('button')?.focus();
 	}
+
+	$effect(() => {
+		if (!open) focusSplitWhenShown = false;
+		if (!focusSplitWhenShown || !splitList || parts.length < 2) return;
+		focusSplitWhenShown = false;
+		splitList.querySelector<HTMLElement>('button')?.focus();
+	});
 	let items = $state<AnalyticsBucketItems | null>(null);
 	let error = $state<string | null>(null);
 	let request = 0;
