@@ -408,8 +408,11 @@ describe('MigrateFromTrackerCard dialog flow', () => {
 		await chooseFile(CSV, 'simply-auto.csv');
 
 		expect(screen.getByTestId('migrate-per-car-note')).toHaveTextContent(
-			'each row goes to the car whose nickname matches its Vehicle ID'
+			'each row goes to the car whose nickname, or year, make and model, matches its Vehicle ID'
 		);
+		expect(
+			screen.getByText('Choose a vehicle above to preview. It is used only if the file has one car.')
+		).toBeTruthy();
 		expect(screen.queryByText('Choose a vehicle above to preview.')).toBeNull();
 	});
 

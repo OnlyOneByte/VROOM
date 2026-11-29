@@ -206,9 +206,12 @@
 				{#if form.detectedPreset?.vehicleColumn}
 					<p class="text-xs text-muted-foreground" data-testid="migrate-per-car-note">
 						Columns, units, and date format are mapped automatically. If the file has more than one
-						car, each row goes to the car whose nickname matches its {form.detectedPreset.vehicleColumn},
-						and rows with no match are listed in the preview. For a file with one car, choose which
-						vehicle its entries belong to.
+						car, each row goes to the car whose nickname, or year, make and model, matches its
+						{form.detectedPreset.vehicleColumn}, and rows with no match are listed in the preview. For
+						a file with one car, choose which vehicle its entries belong to.
+					</p>
+					<p class="text-sm text-muted-foreground">
+						Choose a vehicle above to preview. It is used only if the file has one car.
 					</p>
 				{:else}
 					<p class="text-sm text-muted-foreground">Choose a vehicle above to preview.</p>
