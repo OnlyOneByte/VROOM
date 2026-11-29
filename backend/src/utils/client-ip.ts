@@ -127,9 +127,13 @@ export function coarseNetworkOf(ip: string): string | null {
     return `${a}.${b}.${c}.0/24`;
   }
   const groups = ipv6Groups(address);
-  const [, , , , , mapped = 0, high = 0, low = 0] = groups;
+  const [first = 0, sixToFourHigh = 0, sixToFourLow = 0, , , mapped = 0, high = 0, low = 0] =
+    groups;
   if (groups.slice(0, 5).every((group) => group === 0) && mapped === 0xffff) {
     return `${high >> 8}.${high & 255}.${low >> 8}.0/24`;
+  }
+  if (first === 0x2002) {
+    return `${sixToFourHigh >> 8}.${sixToFourHigh & 255}.${sixToFourLow >> 8}.0/24`;
   }
   return `${groups
     .slice(0, 3)

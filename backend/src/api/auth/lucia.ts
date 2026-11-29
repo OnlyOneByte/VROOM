@@ -36,11 +36,15 @@ class SessionAdapter implements Adapter {
   }
 
   async setSession(session: DatabaseSession): Promise<void> {
-    await this.inner.setSession({
-      ...session,
-      id: storedSessionId(session.id),
-      expiresAt: cappedExpiry(session.id, session.expiresAt),
-    });
+    try {
+      await this.inner.setSession({
+        ...session,
+        id: storedSessionId(session.id),
+        expiresAt: cappedExpiry(session.id, session.expiresAt),
+      });
+    } catch {
+      throw new Error('Could not save the sign-in session');
+    }
   }
 
   async updateSessionExpiration(sessionId: string, expiresAt: Date): Promise<void> {

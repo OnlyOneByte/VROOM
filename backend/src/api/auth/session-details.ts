@@ -1,9 +1,10 @@
-import { and, eq, isNull, lt, or } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import type { Context } from 'hono';
 import { appContext } from '../../app-context';
 import { sessions } from '../../db/schema';
 import { coarseNetworkOf, getClientIp } from '../../utils/client-ip';
 import { deviceLabelOf } from '../../utils/device-label';
+import { logger } from '../../utils/logger';
 import { storedSessionId } from './session-id';
 
 export const LAST_SEEN_STEP_SECONDS = 5 * 60;
@@ -30,14 +31,12 @@ export function sessionDetailsOf(c: Context | null, signInMethod: string): Sessi
 }
 
 export async function markSessionSeen(sessionId: string): Promise<void> {
-  const now = nowSeconds();
-  await appContext()
-    .asyncDb.update(sessions)
-    .set({ lastSeenAt: now })
-    .where(
-      and(
-        eq(sessions.id, storedSessionId(sessionId)),
-        or(isNull(sessions.lastSeenAt), lt(sessions.lastSeenAt, now - LAST_SEEN_STEP_SECONDS))
-      )
-    );
+  try {
+    await appContext()
+      .asyncDb.update(sessions)
+      .set({ lastSeenAt: nowSeconds() })
+      .where(eq(sessions.id, storedSessionId(sessionId)));
+  } catch {
+    logger.warn('Could not record when a sign-in session was last used');
+  }
 }
