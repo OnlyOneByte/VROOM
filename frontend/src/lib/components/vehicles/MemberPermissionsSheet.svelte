@@ -162,7 +162,7 @@
 										type="button"
 										class="inline-flex size-10 items-center justify-center rounded-full"
 										aria-label="Remove the {role.name} role"
-										disabled={saving}
+										aria-disabled={saving || undefined}
 										onclick={() => save(() => permissionApi.removeRole(vehicleId, userId, role.id))}
 									>
 										<X class="h-4 w-4" />
@@ -174,7 +174,6 @@
 							<Select.Root
 								type="single"
 								value=""
-								disabled={saving}
 								onValueChange={id => save(() => permissionApi.addRole(vehicleId, userId, id))}
 							>
 								<Select.Trigger class="w-[140px]" aria-label="Add a role for {name}">

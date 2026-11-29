@@ -28,16 +28,19 @@
 			if (v && v !== value && !disabled) onValueChange?.(v as T);
 		}
 	}
-	{disabled}
+	readonly={disabled}
 	orientation="horizontal"
 	aria-label={label}
-	class={cn('inline-flex shrink-0 gap-0.5 rounded-full bg-sunk p-0.5', className)}
+	class={cn(
+		'inline-flex shrink-0 gap-0.5 rounded-full bg-sunk p-0.5 data-[readonly]:cursor-wait',
+		className
+	)}
 	data-slot="segmented"
 >
 	{#each options as option (option.value)}
 		<RadioGroup.Item
 			value={option.value}
-			class="h-10 rounded-full px-3.5 text-sm font-semibold text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 data-[state=checked]:bg-surface data-[state=checked]:text-foreground data-[state=checked]:shadow-[0_0_0_1px_var(--border-strong)] data-[disabled]:cursor-wait"
+			class="h-10 rounded-full px-3.5 text-sm font-semibold text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 data-[state=checked]:bg-surface data-[state=checked]:text-foreground data-[state=checked]:shadow-[0_0_0_1px_var(--border-strong)]"
 		>
 			{option.label}
 		</RadioGroup.Item>

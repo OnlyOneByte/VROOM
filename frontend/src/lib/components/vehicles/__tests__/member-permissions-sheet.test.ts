@@ -94,15 +94,24 @@ describe('per-person permissions on a shared car', () => {
 		open();
 
 		const group = await screen.findByRole('radiogroup', { name: 'Log trips for Sam' });
-		await fireEvent.click(within(group).getByRole('radio', { name: 'Deny' }));
+		const deny = within(group).getByRole('radio', { name: 'Deny' });
+		await fireEvent.click(deny);
+		deny.focus();
 		await fireEvent.click(within(group).getByRole('radio', { name: 'Allow' }));
+		await fireEvent.click(
+			within(screen.getByRole('radiogroup', { name: 'See loan and insurance for Sam' })).getByRole(
+				'radio',
+				{ name: 'Deny' }
+			)
+		);
 
 		expect(api.setOverride).toHaveBeenCalledTimes(1);
-		expect(
-			screen.getByRole('radiogroup', { name: 'See loan and insurance for Sam' })
-		).toHaveAttribute('data-disabled');
+		expect(group).toHaveAttribute('aria-readonly', 'true');
+		expect(within(group).getByRole('radio', { name: 'Deny' })).not.toBeDisabled();
+		expect(document.activeElement).toBe(deny);
 		finish();
-		await vi.waitFor(() => expect(group).not.toHaveAttribute('data-disabled'));
+		await vi.waitFor(() => expect(group).not.toHaveAttribute('aria-readonly'));
+		expect(document.activeElement).toBe(within(group).getByRole('radio', { name: 'Deny' }));
 	});
 
 	test('each row is a labelled three-way radio group a keyboard can reach', async () => {

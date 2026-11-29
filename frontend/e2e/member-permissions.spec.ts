@@ -87,6 +87,7 @@ test.describe("a car owner's per-person settings", () => {
 
 		await expect(page.getByText('Denied just for Sam Rivera')).toBeVisible();
 		await expect(trips.getByRole('radio', { name: 'Deny' })).toBeChecked();
+		await expect(trips.getByRole('radio', { name: 'Deny' })).toBeFocused();
 		expect(writes).toEqual([
 			{
 				userId: SAM,
