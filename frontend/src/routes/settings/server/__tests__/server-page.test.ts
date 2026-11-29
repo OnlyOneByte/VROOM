@@ -16,6 +16,9 @@ const api = vi.hoisted(() => ({
 	reject: vi.fn<(id: string) => Promise<void>>()
 }));
 vi.mock('#lib/services/signup-api.ts', () => ({ signupApi: api }));
+vi.mock('#lib/services/permission-api.ts', () => ({
+	permissionApi: { serverRoles: () => Promise.resolve([]), descriptors: () => Promise.resolve([]) }
+}));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 const showSuccess = vi.fn();
@@ -68,6 +71,22 @@ describe('Server settings page', () => {
 			const heading = within(region).getByRole('heading', { level: 2, name });
 			expect(heading.parentElement?.querySelector('svg')).toBeNull();
 		}
+	});
+
+	test('the Roles section shows only to someone who manages roles', async () => {
+		render(ServerPage);
+		await screen.findByTestId('signup-mode-approval');
+		expect(screen.queryByRole('region', { name: 'Roles' })).toBeNull();
+		cleanup();
+
+		api.serverRules.mockResolvedValue(
+			packRules(
+				['server.signup.manage', 'server.roles.manage'].map(action => ({ action, subject: 'all' }))
+			) as PackedRules
+		);
+		render(ServerPage);
+		const roles = await screen.findByRole('region', { name: 'Roles' });
+		expect(roles).toHaveAttribute('data-variant', 'section');
 	});
 
 	test('Save mode shows only once a new mode is chosen, and saves nothing until pressed', async () => {

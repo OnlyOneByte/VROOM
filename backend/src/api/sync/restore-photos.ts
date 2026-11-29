@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -11,8 +11,8 @@ import { logger } from '../../utils/logger';
 import { inspectZip, readZipEntries } from '../../utils/zip';
 import { ALLOWED_MIME_TYPES, MAX_FILE_SIZE, storeRestoredPhoto } from '../photos/photo-service';
 import { photoFileName } from './backup-photos';
+import { STAGING_PREFIX } from './temp-folders';
 
-const STAGING_PREFIX = 'vroom-restore-';
 const FINISHED_JOB_TTL_MS = 60 * 60 * 1000;
 
 const photoFilesSchema = z.array(
@@ -143,14 +143,4 @@ async function uploadStagedPhotos(
 export function latestPhotoRestore(userId: string): PhotoRestoreStatus | null {
   const job = jobs.get(userId);
   return job ? { ...job } : null;
-}
-
-const STALE_TEMP_PREFIXES = [STAGING_PREFIX, 'vroom-backup-'];
-
-export async function removeStaleBackupTemp(): Promise<void> {
-  for (const name of await readdir(tmpdir())) {
-    if (STALE_TEMP_PREFIXES.some((prefix) => name.startsWith(prefix))) {
-      await rm(join(tmpdir(), name), { recursive: true, force: true });
-    }
-  }
 }

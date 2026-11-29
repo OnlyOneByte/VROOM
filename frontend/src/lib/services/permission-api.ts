@@ -18,6 +18,10 @@ export interface VehicleRole {
 	permissions: string[];
 }
 
+export interface ServerRole extends VehicleRole {
+	holders: number;
+}
+
 export type OverrideEffect = 'allow' | 'deny';
 
 export interface VehiclePerson {
@@ -43,6 +47,30 @@ export const permissionApi = {
 
 	async vehicleRoles(): Promise<VehicleRole[]> {
 		return apiClient.get<VehicleRole[]>(`/roles${buildQueryString({ scope: 'vehicle' })}`);
+	},
+
+	async serverRoles(): Promise<ServerRole[]> {
+		return apiClient.get<ServerRole[]>(`/roles${buildQueryString({ scope: 'server' })}`);
+	},
+
+	async createRole(scope: 'server' | 'vehicle', name: string, copyFrom?: string) {
+		return apiClient.post<VehicleRole>('/roles', {
+			scope,
+			name,
+			...(copyFrom ? { copyFrom } : {})
+		});
+	},
+
+	async renameRole(roleId: string, name: string) {
+		await apiClient.patch(`/roles/${roleId}`, { name });
+	},
+
+	async deleteRole(roleId: string) {
+		await apiClient.delete(`/roles/${roleId}`);
+	},
+
+	async setRolePermissions(roleId: string, permissions: string[]) {
+		await apiClient.put(`/roles/${roleId}/permissions`, { permissions });
 	},
 
 	async people(vehicleId: string): Promise<VehiclePerson[]> {
