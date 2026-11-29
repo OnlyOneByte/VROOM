@@ -3,7 +3,7 @@ import { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import * as sqliteSchema from '../db/sqlite/schema';
 
 const byName = new Map<string, SQLiteTable>(
-  Object.values(sqliteSchema)
+  (Object.values(sqliteSchema) as unknown[])
     .filter((value): value is SQLiteTable => is(value, SQLiteTable))
     .map((table) => [getTableName(table), table])
 );
