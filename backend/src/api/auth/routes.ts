@@ -717,10 +717,32 @@ routes.get('/capabilities', requireAuth, async (c) => {
   });
 });
 
+const MAX_PUSH_ENDPOINT_CHARS = 2000;
+
+async function logoutPushEndpoint(c: Context): Promise<string | null> {
+  const body = await readJsonBody<{ pushEndpoint?: unknown } | null>(c).catch(() => null);
+  const endpoint = body?.pushEndpoint;
+  if (typeof endpoint !== 'string') return null;
+  return endpoint.length > 0 && endpoint.length <= MAX_PUSH_ENDPOINT_CHARS ? endpoint : null;
+}
+
+async function forgetPushEndpoint(c: Context, sessionId: string, endpoint: string): Promise<void> {
+  try {
+    const found = await sessionFor(c, sessionId);
+    if (found) await repos().pushSubscriptions.deleteByEndpoint(found.user.id, endpoint);
+  } catch (error) {
+    logger.warn('Logout could not remove the push subscription', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 routes.post('/logout', async (c) => {
   const sessionId = getCookie(c, appContext().lucia.sessionCookieName);
 
   if (sessionId) {
+    const endpoint = await logoutPushEndpoint(c);
+    if (endpoint) await forgetPushEndpoint(c, sessionId, endpoint);
     await appContext().lucia.invalidateSession(sessionId);
   }
 

@@ -64,7 +64,8 @@
 	let storageProviders = $state<UserProviderInfo[] | null>(null);
 
 	let storageSummary = $derived.by(() => {
-		if (storageProviders === null) return 'Photos and backups in storage you own';
+		if (user?.demo) return 'Not part of the demo garage';
+		if (storageProviders === null) return "Couldn't check your storage right now";
 		if (storageProviders.length === 0) return 'Not set up yet';
 		return storageProviders.map(p => p.displayName).join(' · ');
 	});
@@ -97,6 +98,7 @@
 	}
 
 	async function loadProviders() {
+		if (user?.demo) return;
 		storageProviders = await providerApi
 			.getProviders('storage')
 			.catch((): UserProviderInfo[] | null => null);

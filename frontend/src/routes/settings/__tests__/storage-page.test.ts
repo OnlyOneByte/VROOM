@@ -138,6 +138,25 @@ describe('Backups and storage page', () => {
 		expect(inactivity()).toBeInTheDocument();
 	});
 
+	test('in the demo garage the page does not ask for storage providers', async () => {
+		const { authStore } = await import('#lib/stores/auth.svelte.ts');
+		authStore.setUser({
+			id: 'demo-garage',
+			email: 'demo-garage@vroom.invalid',
+			displayName: 'Demo',
+			createdAt: '2026-01-01T00:00:00Z',
+			updatedAt: '2026-01-01T00:00:00Z',
+			demo: true
+		});
+		try {
+			await mount();
+			expect(settingsStoreFake.load).toHaveBeenCalledTimes(1);
+			expect(getProviders).not.toHaveBeenCalled();
+		} finally {
+			authStore.clearUser();
+		}
+	});
+
 	test('a storage-provider load failure still renders the page', async () => {
 		getProviders.mockRejectedValue(new Error('offline'));
 		await mount();

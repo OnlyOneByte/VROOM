@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Input } from '#lib/components/ui/input/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
@@ -92,17 +93,22 @@
 		}
 	}
 
+	function editShares(group: Group) {
+		if (!rules) return;
+		const current = rules[group];
+		draft[group] =
+			current.kind === 'fixed'
+				? Object.fromEntries(
+						drivers.map(d => [d.id, current.shares[d.id] ? String(current.shares[d.id]) : ''])
+					)
+				: evenShares();
+		editing[group] = true;
+	}
+
 	function pick(group: Group, kind: string) {
 		if (!rules) return;
 		if (kind === 'fixed') {
-			const current = rules[group];
-			draft[group] =
-				current.kind === 'fixed'
-					? Object.fromEntries(
-							drivers.map(d => [d.id, current.shares[d.id] ? String(current.shares[d.id]) : ''])
-						)
-					: evenShares();
-			editing[group] = true;
+			editShares(group);
 			return;
 		}
 		editing[group] = false;
@@ -117,8 +123,22 @@
 				.filter(([, v]) => v > 0)
 		);
 		if (await save({ ...rules, [group]: { kind: 'fixed', shares } } as SplitRules)) {
-			editing[group] = false;
+			await closeEditor(group);
 		}
+	}
+
+	async function openEditor(group: Group) {
+		editShares(group);
+		await tick();
+		document.getElementById(`share-${group}-${drivers[0]?.id}`)?.focus();
+	}
+
+	async function closeEditor(group: Group) {
+		editing[group] = false;
+		await tick();
+		(
+			document.getElementById(`edit-shares-${group}`) ?? document.getElementById(`split-${group}`)
+		)?.focus();
 	}
 </script>
 
@@ -192,7 +212,7 @@
 								<Button
 									size="lg"
 									variant="ghost"
-									onclick={() => (editing[group.key] = false)}
+									onclick={() => closeEditor(group.key)}
 									disabled={busy}
 								>
 									Cancel
@@ -208,12 +228,24 @@
 						</div>
 					</div>
 				{:else if rule.kind === 'fixed'}
-					<p class="text-xs text-muted-foreground">
-						{drivers
-							.filter(d => rule.shares[d.id])
-							.map(d => `${d.name} ${rule.shares[d.id]}%`)
-							.join(' · ')}
-					</p>
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<p class="text-xs text-muted-foreground">
+							{drivers
+								.filter(d => rule.shares[d.id])
+								.map(d => `${d.name} ${rule.shares[d.id]}%`)
+								.join(' · ')}
+						</p>
+						<Button
+							size="lg"
+							variant="ghost"
+							aria-label="Edit {group.label.toLowerCase()} percentages"
+							disabled={busy}
+							id="edit-shares-{group.key}"
+							onclick={() => openEditor(group.key)}
+						>
+							Edit
+						</Button>
+					</div>
 				{/if}
 			</div>
 		{/each}
