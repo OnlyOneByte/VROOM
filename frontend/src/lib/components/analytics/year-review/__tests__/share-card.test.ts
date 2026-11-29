@@ -78,6 +78,15 @@ describe('share card contents', () => {
 		expect(text).not.toMatch(/2,100|4,200|900\b/);
 	});
 
+	it('says nothing about fill-ups in a year without any', () => {
+		const shown = buildShareCard(input({ fills: 0 }), DEFAULT_SHARE_OPTIONS);
+		const hidden = buildShareCard(input({ fills: 0 }), { showAmounts: false, showCarNames: false });
+
+		expect(shown.summary[0]).toBe('96 expenses.');
+		expect(hidden.summary[0]).toBe('Biggest month: March.');
+		expect(JSON.stringify([shown, hidden])).not.toMatch(/fill-up/);
+	});
+
 	it('names the cars only when asked', () => {
 		const model = buildShareCard(input(), { showAmounts: true, showCarNames: true });
 
@@ -265,10 +274,11 @@ function fakeFonts(
 		load?: () => Promise<unknown>;
 		check?: () => boolean;
 		families?: string[];
+		quoted?: boolean;
 	} = {}
 ) {
 	const faces = (over.families ?? ['Hanken Grotesk', 'Barlow Condensed']).map(family => ({
-		family: `"${family}"`,
+		family: over.quoted === false ? family : `"${family}"`,
 		status: 'loaded'
 	}));
 	return {
@@ -285,6 +295,12 @@ describe('loading the card fonts', () => {
 		await loadShareCardFonts(fonts as unknown as FontFaceSet);
 
 		expect(fonts.load.mock.calls.map(c => c[0])).toEqual([...SHARE_CARD_FONTS]);
+	});
+
+	it('accepts family names whether the browser reports them quoted or not', async () => {
+		await expect(
+			loadShareCardFonts(fakeFonts({ quoted: false }) as unknown as FontFaceSet)
+		).resolves.toBeUndefined();
 	});
 
 	it('refuses to draw when a font did not load, rather than use a fallback', async () => {

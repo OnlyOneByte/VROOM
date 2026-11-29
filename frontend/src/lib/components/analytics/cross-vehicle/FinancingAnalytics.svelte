@@ -52,7 +52,8 @@
 				You pay <strong class="text-foreground">
 					{formatCurrency(financing.summary.totalMonthlyPayments)} a month
 				</strong>
-				on {kind}, with <strong class="text-foreground">
+				on {kind}, with
+				<strong class="text-foreground">
 					{whole(financing.summary.remainingBalance)}
 				</strong> left.
 			{/if}

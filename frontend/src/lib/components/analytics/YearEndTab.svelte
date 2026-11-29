@@ -4,7 +4,10 @@
 	import HeroFigure from '#lib/components/common/hero-figure.svelte';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { untrack } from 'svelte';
-	import { CalendarX, Fuel, LoaderCircle, Receipt, Star } from '@lucide/svelte';
+	import { CalendarX, Fuel, LoaderCircle, Receipt, Share2, Star } from '@lucide/svelte';
+	import { Button } from '#lib/components/ui/button/index.ts';
+	import ShareYearDialog from './year-review/ShareYearDialog.svelte';
+	import type { YearShareInput } from './year-review/share-card';
 	import * as Select from '#lib/components/ui/select/index.ts';
 	import type * as Chart from '#lib/components/ui/chart/index.ts';
 	import { AppBarChart, AppLineChart } from '#lib/components/charts/index.ts';
@@ -165,6 +168,33 @@
 	let effTrendConfig = $derived(buildChartConfig(effTrendSeries));
 
 	let carsText = $derived(`${carCount} ${carCount === 1 ? 'vehicle' : 'vehicles'}`);
+	let shareOpen = $state(false);
+	let shareInput = $derived.by((): YearShareInput => {
+		const carNames = [
+			...new Set(
+				[...(results?.running.series ?? []), ...(results?.fills.series ?? [])].map(s => s.label)
+			)
+		];
+		const distance = monthly?.totals.distance ?? 0;
+		const avgEff = results?.efficiency.totals.value ?? null;
+		return {
+			year: selectedYear,
+			soFar,
+			currency,
+			total,
+			change,
+			expenses: tally.expenses,
+			fills: tally.fills,
+			biggestMonth: peak ? { name: monthName(peak.bucket, 'long'), value: peak.value } : null,
+			categories: categories.map(c => ({ label: c.label, value: c.value })),
+			distance: distance > 0 ? { value: distance, unitLabel: distLong } : null,
+			efficiency: avgEff != null ? { value: avgEff, label: efficiencyLabel } : null,
+			cars: { count: carCount, names: carNames },
+			cheapest: cheapest
+				? { name: cheapest.label, value: cheapest.value, unitShort: distShort }
+				: null
+		};
+	});
 	let detailTiles = $derived.by(() => {
 		const avgEff = results?.efficiency.totals.value ?? null;
 		const perDistance = monthly?.totals.perDistance ?? null;
@@ -189,7 +219,13 @@
 </script>
 
 <div class="space-y-6 md:space-y-8">
-	<div class="flex justify-end">
+	<div class="flex flex-wrap items-center justify-end gap-2">
+		{#if results && total > 0 && !isLoading && !error}
+			<Button variant="outline" onclick={() => (shareOpen = true)}>
+				<Share2 aria-hidden="true" />
+				Share year
+			</Button>
+		{/if}
 		<Select.Root type="single" value={String(selectedYear)} onValueChange={handleYearChange}>
 			<Select.Trigger aria-label="{selectedYear}, report year" class="w-fit gap-2 font-medium">
 				{selectedYear}
@@ -374,3 +410,7 @@
 {#snippet sharedNote()}
 	<SharedCurrencyNote coverage={monthly?.coverage} currency={currency ?? undefined} />
 {/snippet}
+
+{#if results && total > 0}
+	<ShareYearDialog bind:open={shareOpen} input={shareInput} />
+{/if}

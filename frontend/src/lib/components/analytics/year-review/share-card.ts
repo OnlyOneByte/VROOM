@@ -68,11 +68,13 @@ export function buildShareCard(input: YearShareInput, options: ShareOptions): Sh
 	}));
 
 	const fills = plural(input.fills, 'fill-up or charge', 'fill-ups and charges');
-	const summary = [
-		options.showAmounts
-			? `${plural(input.expenses, 'expense', 'expenses')} and ${fills}.`
-			: `Including ${fills}.`
-	];
+	const expenses = plural(input.expenses, 'expense', 'expenses');
+	const summary: string[] = [];
+	if (options.showAmounts) {
+		summary.push(input.fills > 0 ? `${expenses} and ${fills}.` : `${expenses}.`);
+	} else if (input.fills > 0) {
+		summary.push(`Including ${fills}.`);
+	}
 	if (input.biggestMonth) {
 		summary.push(
 			options.showAmounts
