@@ -222,4 +222,19 @@ describe('automatic backups with photos', () => {
     expect(filesSent).toEqual([]);
     expect(metadataOf(sent.get('with-photos')).photoFiles).toBeUndefined();
   });
+
+  test('with no temp folder for the backup with photos, data-only providers still get theirs', async () => {
+    await addBackupProvider('with-photos', true);
+    await addBackupProvider('data-only');
+    const fsPromises = await import('node:fs/promises');
+    const folder = spyOn(fsPromises, 'mkdtemp').mockRejectedValue(new Error('no space'));
+    try {
+      await backupOrchestrator.execute(ctx.user.id, 'U', true);
+    } finally {
+      folder.mockRestore();
+    }
+
+    expect(metadataOf(sent.get('data-only')).photoFiles).toBeUndefined();
+    expect(sent.get('with-photos')).toBeNull();
+  });
 });

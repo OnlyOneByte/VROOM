@@ -22,6 +22,8 @@ import {
 } from './backup-strategy';
 import { backupStrategyRegistry } from './backup-strategy-registry';
 
+export const EXPORT_FOLDER_PREFIX = 'vroom-backup-';
+
 const MUTEX_TTL_MS = 2 * OPERATION_TIMEOUTS.BACKUP;
 const MUTEX_MAX_SIZE = 500;
 const backupMutex = new Map<string, { token: symbol; acquiredAt: number }>();
@@ -97,6 +99,18 @@ function zipFor(
   return wantsPhotos(settings)
     ? { zipBuffer: null, zipFile: zips.withPhotos ?? null }
     : { zipBuffer: zips.data ?? null, zipFile: null };
+}
+
+async function makeExportFolder(userId: string): Promise<string | undefined> {
+  try {
+    return await mkdtemp(join(tmpdir(), EXPORT_FOLDER_PREFIX));
+  } catch (error) {
+    logger.warn('No temp folder for the backup with photos; data-only backups still go out', {
+      userId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return undefined;
+  }
 }
 
 async function removeExportFolder(dir: string | undefined): Promise<void> {
@@ -220,7 +234,7 @@ export class BackupOrchestrator {
       if (needsZipGeneration(enabledProviders, providerTypes)) {
         try {
           const wanted = zipsWanted(enabledProviders, providerTypes);
-          if (wanted.photos) exportDir = await mkdtemp(join(tmpdir(), 'vroom-backup-'));
+          if (wanted.photos) exportDir = await makeExportFolder(userId);
           const { backupService } = await import('./backup');
           zips = await backupService.exportForProviders(userId, {
             data: wanted.data,
