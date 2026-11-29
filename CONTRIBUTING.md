@@ -33,6 +33,8 @@ Thanks for helping. This page is the short version; the details live in the docs
   on its first line so the merge closes the issue.
 - UI changes need before/after screenshots at desktop and mobile width, or a GIF for motion,
   checked against [`docs/conventions/UIQuality.md`](docs/conventions/UIQuality.md).
-- CI must pass (Backend Tests and Frontend Tests) and the PR needs a review before it merges.
+- CI must pass. `main` requires Backend Tests, Backend Tests (Postgres), Frontend Tests and
+  Web Vitals. Project policy is that someone other than the author reviews the PR before it
+  merges; GitHub doesn't enforce that part.
 
 Security problems go through [SECURITY.md](SECURITY.md), not public issues.

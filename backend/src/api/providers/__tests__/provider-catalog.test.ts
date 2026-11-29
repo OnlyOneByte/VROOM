@@ -13,7 +13,7 @@ interface CatalogEntry {
   capability: string;
   label: string;
   fields: { key: string; required: boolean }[];
-  secrets: { key: string; required: boolean }[];
+  secrets: { key: string; required: boolean; reenterWhenChanged?: string[] }[];
   features: Record<string, unknown>;
 }
 
@@ -77,6 +77,9 @@ describe('GET /api/v1/providers/catalog', () => {
       expect(keyRequired('lm-studio')).toEqual([['apiKey', false]]);
       expect(keyRequired('vllm')).toEqual([['apiKey', false]]);
       expect(keyRequired('openrouter')).toEqual([['apiKey', true]]);
+      expect(entries.find((e) => e.id === 'openrouter')?.secrets[0]?.reenterWhenChanged).toEqual([
+        'baseUrl',
+      ]);
     }
   });
 
@@ -126,7 +129,10 @@ describe('GET /api/v1/providers/catalog', () => {
       ['bucket', true],
       ['region', true],
     ]);
-    expect(s3?.secrets.map((s) => s.key)).toEqual(['accessKeyId', 'secretAccessKey']);
+    expect(s3?.secrets.map((s) => [s.key, s.reenterWhenChanged])).toEqual([
+      ['accessKeyId', ['endpoint']],
+      ['secretAccessKey', ['endpoint']],
+    ]);
     expect(s3?.features).toMatchObject({ photoOnly: false, backupSheets: false });
     expect(entries.find((e) => e.id === 'google-drive')?.features).toMatchObject({
       backupSheets: true,

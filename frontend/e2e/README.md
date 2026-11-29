@@ -31,14 +31,34 @@ A failing test uses its full 90s timeout, so a red run takes much longer than a 
 
 ## What runs in CI
 
-The `frontend-test` job runs `npm run test:e2e:chromium` after `npm run build`. It then runs
-the preview-only tests on the preview target: `E2E_TARGET=preview npx playwright test
---project=chromium --grep "PWA surface|Opening the app offline|Security headers"`. That covers the service
-worker, the manifest, the precache, reloading the app offline, and the security headers. It uploads
-`playwright-report/` as an artifact (the axe violation JSON is attached there). Only Chromium
-runs in CI. The five-project matrix at `workers: 1` costs roughly five times as much, for
-regressions that are rarely engine-specific, so the other engines and the mobile viewports
-are a local, pre-release check.
+The jobs are in `.github/workflows/ci-cd.yml`:
+
+- **`frontend-e2e`** (`Frontend E2E (1/2)` and `(2/2)`) runs the suite on the dev target in two
+  shards, with no build step: `npm run test:e2e:chromium -- --shard=N/2 --grep-invert @quarantine`.
+  It is skipped on a backend-only change.
+- **`frontend-checks`** builds the app, then runs the preview-only tests on the preview target.
+  That covers the service worker, the manifest, the precache, reloading the app offline, and the
+  security headers:
+
+  ```bash
+  E2E_TARGET=preview npx playwright test --project=chromium \
+    --grep "PWA surface|Opening the app offline|Security headers" --grep-invert @quarantine
+  ```
+
+- **`frontend-e2e-quarantine`** (`Quarantined E2E`) runs only the tests tagged `@quarantine`, when
+  there are any. It is not required; see `docs/conventions/Flaky-Tests.md`.
+- **`frontend-test`** (`Frontend Tests`, the required check) runs no E2E tests. It passes when
+  `frontend-checks`, the unit-test shards and `frontend-e2e` passed (E2E may be skipped on a
+  backend-only change), and it merges the unit-test coverage shards.
+
+Each E2E job lists the tests that passed only on retry, and uploads `playwright-report/` as an
+artifact (`playwright-report-1`, `-2`, `-preview` or `-quarantine`) with the axe violation JSON
+attached. Only Chromium runs in CI. The five-project matrix at `workers: 1` costs roughly five
+times as much, for regressions that are rarely engine-specific, so the other engines and the
+mobile viewports are a local, pre-release check.
+
+The `Accessibility (axe)` job runs a separate suite against the real backend; see
+[The core-pages axe suite](#the-core-pages-axe-suite-e2e-a11y).
 
 The harness is also its own type-check program. SvelteKit generates the app's `include`
 list, which covers `src/` only, so `frontend/tsconfig.e2e.json` extends the app's
@@ -115,22 +135,36 @@ So **do not run the typecheck or unit suites alongside `npm run test:e2e`.** If 
 
 ## Specs
 
-| File                         | Covers                                                                                                                                                                                      |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `auth.spec.ts`               | landing sign-in affordance, provider list, provider-fetch failure, OAuth handoff, route protection, signed-in bounce, profile, sign-out                                                     |
-| `vehicle-management.spec.ts` | empty fleet, fleet cards + per-vehicle links, financed badge, create form + validation + POST                                                                                               |
-| `expense-entry.spec.ts`      | form fields, category set, validation, fuel-only fields, odometer monotonicity, create POST, offline queue + drain, list, search, category filter, delete, per-layout fields, mobile layout |
-| `analytics.spec.ts`          | summary load, quick stats, fuel tab, tab switching, zero-data state, error + retry                                                                                                          |
-| `pwa.spec.ts`                | install meta tags, offline badge, responsive overflow, mobile nav, the route and theme axe ratchets, and three preview-only tests (manifest, service worker, precache)                      |
-| `expenses-a11y.spec.ts`      | the expense list's axe-clean states: split group collapsed and expanded, row actions revealed by tap, insurance-blocked delete, keyboard reach into a split row's actions                   |
-| `offline.spec.ts`            | an expense saved offline shows on the list and the form reopens with the cached vehicles; preview-only: a visited page reloads offline, and an unvisited one shows the offline page         |
+| File                             | Covers                                                                                                                                                                                      |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth.spec.ts`                   | landing sign-in affordance, provider list, provider-fetch failure, OAuth handoff, route protection, signed-in bounce, profile, sign-out                                                     |
+| `vehicle-management.spec.ts`     | empty fleet, fleet cards + per-vehicle links, financed badge, create form + validation + POST                                                                                               |
+| `expense-entry.spec.ts`          | form fields, category set, validation, fuel-only fields, odometer monotonicity, create POST, offline queue + drain, list, search, category filter, delete, per-layout fields, mobile layout |
+| `analytics.spec.ts`              | summary load, quick stats, fuel tab, tab switching, zero-data state, error + retry                                                                                                          |
+| `pwa.spec.ts`                    | install meta tags, offline badge, responsive overflow, mobile nav, the route and theme axe ratchets, and three preview-only tests (manifest, service worker, precache)                      |
+| `expenses-a11y.spec.ts`          | the expense list's axe-clean states: split group collapsed and expanded, row actions revealed by tap, insurance-blocked delete, keyboard reach into a split row's actions                   |
+| `offline.spec.ts`                | an expense saved offline shows on the list and the form reopens with the cached vehicles; preview-only: a visited page reloads offline, and an unvisited one shows the offline page         |
+| `backup-now-choose.spec.ts`      | Back up now: provider switches start from the saved settings, photo-only storage left out, only the chosen ids sent; keeping the saved choice sends no list                                 |
+| `business-mileage-rate.spec.ts`  | Trips links to the business mileage rate, setting it shows the business mileage value, and the demo garage does not save it                                                                 |
+| `dashboard.spec.ts`              | the 375px layout (hero in the first 300px, no layout shift, no sideways scroll), the Needs attention card, the 12-month chart's highest month                                               |
+| `instant-row.spec.ts`            | a new expense shows on the list while the list fetch is held, and the time after Save is logged                                                                                             |
+| `long-nickname.spec.ts`          | a long one-word vehicle nickname never makes a page scroll sideways, at 320, 375, 640 and 1280                                                                                              |
+| `navigation-menus.spec.ts`       | the More menu and the sync status panel open and close on a wide screen; the phone bottom bar's More sheet and Escape                                                                       |
+| `optimistic-create.spec.ts`      | a new expense is on the list, marked Unsynced, before a slow save returns; a refused save keeps its row and reason across a reload                                                          |
+| `optimistic-edit.spec.ts`        | an edit shows before the PUT answers; a failed or timed-out PUT restores the saved amount with Retry and Edit; a refusal for lack of access offers neither                                  |
+| `restore-dialog.spec.ts`         | the restore dialog closes on an outside press before a restore starts, and stays open until a running restore finishes                                                                      |
+| `security-headers.spec.ts`       | the Content-Security-Policy and the other security headers, and no CSP violation signed out or signed in (preview-only)                                                                     |
+| `skip-link.spec.ts`              | the first Tab shows "Skip to content", and Enter moves the next Tab past the nav                                                                                                            |
+| `vehicle-actions-menu.spec.ts`   | the vehicle page's actions menu: opening, closing, Escape returning focus, and Share opening the share dialog                                                                               |
+| `vehicle-instant-row.spec.ts`    | a new expense shows in the vehicle's Recent card and Expenses tab while their fetches are held, and replaces "no expenses yet"                                                              |
+| `vehicle-photo-carousel.spec.ts` | the vehicle page's photo carousel: a placeholder while its code loads, and a message when the chunk fails to load                                                                           |
 
 ### Known gaps
 
 - Filtering vehicles by selection: the fleet spec asserts the link's `href`. The navigation
   itself is not driven.
-- The vehicle detail page (`/vehicles/[id]`) and its finance tab have no spec. Reaching them
-  needs fixtures for `/vehicles/:id/stats`, `/vehicles/:id/photos` and `/analytics/fuel-efficiency`.
+- The vehicle detail page's (`/vehicles/[id]`) Finance tab has no spec. The page's actions
+  menu, photo carousel, Recent card and Expenses tab are covered by the `vehicle-*` specs above.
 - The non-fuel analytics tabs. Each lazy-loads its own bundle and endpoint. `analytics.spec.ts`
   covers only the tab selection and the panel swap.
 - Expense **split** delete (`/expenses/split/:groupId`). The single-row delete is covered, and
@@ -169,6 +203,27 @@ enough to match the app shell, or the sign-in page the auth gate redirects to, w
 page and pass. So every route states the content that proves it rendered, and the test re-checks
 `page.url()` **after** the scan. Route protection runs in an effect once `/auth/me` resolves, so
 right after `goto` the URL is still the requested one whether or not the app is about to redirect.
+
+## The core-pages axe suite (`e2e-a11y/`)
+
+`frontend/e2e-a11y/core-pages.spec.ts` is a second axe suite with its own config
+(`e2e-a11y/playwright.config.ts`). Unlike the specs above, it runs against the **real backend**:
+it opens the demo garage ("See a demo garage") and scans the dashboard, the garage, a vehicle
+(every tab), add and edit for an expense and a fill-up, reminders, analytics (every tab),
+insurance and settings. Each page is scanned at 375 and 1280 wide, in light and dark, with
+`wcag2a`/`wcag2aa`/`wcag21a`/`wcag21aa`/`wcag22aa`. It fails on any serious or critical
+violation, with no debt list, and attaches every scan's full violation list to the report.
+
+```bash
+npm run test:a11y   # playwright test -c e2e-a11y/playwright.config.ts
+```
+
+It needs a built frontend served on `http://127.0.0.1:4173` and a backend on
+`http://127.0.0.1:3001` started with `DEMO_MODE=true` (CI also sets `DISABLE_RATE_LIMIT=true`).
+`A11Y_BASE_URL` and `A11Y_API_URL` point it elsewhere, and `A11Y_CHROMIUM` sets the browser
+binary. The `Accessibility (axe)` CI job starts both servers the same way, runs
+`npm run test:a11y` and uploads the report as `accessibility`. It is not one of the jobs
+`Frontend Tests` waits on, so it is not a required check.
 
 ## Conventions
 

@@ -109,9 +109,10 @@ for the coercion and validation pipeline in detail.
 
 ## SQLite-only SQL
 
-SQLite stays the default database, but a second dialect (Postgres, #964) has to be able to replace
-every SQLite-only construct in one place: `backend/src/db/dialect/`. Write these there, as a
-helper, never inline in a repository or route:
+SQLite is the default database, and the server also runs on Postgres (#964) when `DATABASE_URL`
+is a `postgres://` or `postgresql://` URL. Every SQLite-only construct belongs in one place, `backend/src/db/dialect/`,
+so the Postgres dialect can replace it there. Write these there, as a helper, never inline in a
+repository or route:
 
 - functions: `json_each`, `json_patch`, `strftime`, `unixepoch`, `julianday`, `randomblob`;
 - `rowid`, `INSERT OR …`, `PRAGMA`, `sqlite_master`, and `SQLITE_*` error codes;
@@ -134,8 +135,8 @@ or a listed one that now passes, fails the run.
 ## Production
 
 - Prod runs `runMigrations()` on startup, so migrations deploy with the next container build.
-  `backend/Dockerfile` copies `backend/drizzle/` into the image — uncommitted migration files do
-  not ship.
+  `backend/Dockerfile` copies `backend/drizzle/` and `backend/drizzle-pg/` into the image —
+  uncommitted migration files do not ship.
 - Recovering a DB bootstrapped with `db:push` (no migration history): insert the already-applied
   migrations' rows before deploying new ones. The prod image ships no `sqlite3` binary, so run this
   against the mounted volume from the host.

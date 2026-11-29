@@ -9,6 +9,7 @@ import {
   applyMapping,
   type ColumnMapping,
   CSV_ACCEPT,
+  type DateParts,
   type ImportDateFormat,
   type NativeField,
   type TargetUnitsResolver,
@@ -42,6 +43,9 @@ interface MappingPreset {
   signature: string[];
   columns: Partial<Record<NativeField, string>>;
   dateFormat: ImportDateFormat;
+  dateParts?: DateParts;
+  joinTrailingCells?: boolean;
+  nonFuelDescription?: string;
   distanceUnit?: DistanceUnit;
   volumeUnit?: VolumeUnit;
   categoryMap?: Record<string, ExpenseCategory>;
@@ -95,6 +99,25 @@ export const MAPPING_PRESETS: MappingPreset[] = [
     },
     defaultCategory: 'fuel',
   },
+  {
+    id: 'simply-auto',
+    label: 'Simply Auto',
+    signature: ['recordtype', 'missedfillup', 'totalcost'],
+    columns: {
+      mileage: 'Odometer',
+      volume: 'Qty',
+      amount: 'Total Cost',
+      category: 'Record Type',
+      description: 'Notes',
+      missedFillup: 'Missed Fill Up',
+    },
+    dateFormat: 'iso',
+    dateParts: { day: 'Day', month: 'Month', year: 'Year' },
+    joinTrailingCells: true,
+    nonFuelDescription: 'Record Desc',
+    categoryMap: { '0': 'fuel', '1': 'maintenance', '2': 'misc' },
+    defaultCategory: 'fuel',
+  },
 ];
 
 export function detectSource(headers: string[]): MappingPreset | null {
@@ -112,6 +135,9 @@ export function presetToMapping(preset: MappingPreset, targetVehicle?: string): 
     columns: preset.columns,
     targetVehicle,
     dateFormat: preset.dateFormat,
+    ...(preset.dateParts && { dateParts: preset.dateParts }),
+    ...(preset.joinTrailingCells && { joinTrailingCells: true }),
+    ...(preset.nonFuelDescription && { nonFuelDescription: preset.nonFuelDescription }),
     distanceUnit: preset.distanceUnit,
     volumeUnit: preset.volumeUnit,
     categoryMap: preset.categoryMap,
