@@ -1,0 +1,36 @@
+{
+  "evenSplits": [
+    { "currency": "JPY", "total": 100, "vehicles": 3, "expected": [34, 33, 33] },
+    { "currency": "JPY", "total": 1, "vehicles": 2, "expected": [1, 0] },
+    { "currency": "JPY", "total": 99999, "vehicles": 4, "expected": [25000, 25000, 25000, 24999] },
+    { "currency": "USD", "total": 10.01, "vehicles": 3, "expected": [3.34, 3.34, 3.33] },
+    { "currency": "USD", "total": 0.05, "vehicles": 3, "expected": [0.02, 0.02, 0.01] },
+    { "currency": "EUR", "total": 1234.56, "vehicles": 5, "expected": [246.92, 246.91, 246.91, 246.91, 246.91] }
+  ],
+  "loanBalances": [
+    {
+      "currency": "JPY",
+      "originalAmount": 1234567,
+      "apr": 5.9,
+      "startDate": "2026-01-16T12:00:00.000Z",
+      "payments": [
+        { "date": "2026-02-16T12:00:00.000Z", "amount": 30000 },
+        { "date": "2026-03-16T12:00:00.000Z", "amount": 30001 },
+        { "date": "2026-05-16T12:00:00.000Z", "amount": 45555 }
+      ],
+      "expectedBalance": 1152701
+    },
+    {
+      "currency": "USD",
+      "originalAmount": 24999.99,
+      "apr": 6.49,
+      "startDate": "2026-01-16T12:00:00.000Z",
+      "payments": [
+        { "date": "2026-02-16T12:00:00.000Z", "amount": 489.17 },
+        { "date": "2026-03-16T12:00:00.000Z", "amount": 489.17 },
+        { "date": "2026-05-16T12:00:00.000Z", "amount": 1000.01 }
+      ],
+      "expectedBalance": 23552.88
+    }
+  ]
+}
