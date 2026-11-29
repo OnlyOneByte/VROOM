@@ -15,18 +15,20 @@ import {
 } from '../../db/schema';
 import { currencyFormatOptions, minorUnitScale } from '../../utils/money';
 import { calendarDayIn, isValidTimeZone } from '../../utils/time-zone';
-import { advanceReminderDueDate } from '../reminders/trigger-service';
+import { advanceReminderDueDate, computeNextDueDate } from '../reminders/trigger-service';
 import type { CalendarEvent } from './ics';
 
 const HORIZON_DAYS = 365;
 const DAY_MS = 86_400_000;
 const MAX_OCCURRENCES_PER_REMINDER = 60;
-const MAX_SKIPPED_PAST_OCCURRENCES = 5000;
+const MAX_SKIPPED_PAST_OCCURRENCES = 600;
+const MAX_SCHEDULE_STEPS_PER_FEED = 10_000;
 
 interface FeedContext {
   userId: string;
   options: CalendarFeedOptions;
-  timeZone: string | undefined;
+  timeZone: string;
+  stepsLeft: { count: number };
   vehicleNames: Map<string, string>;
   money: (cents: number) => string;
   day: (date: Date) => string;
@@ -98,26 +100,52 @@ async function reminderEvents(ctx: FeedContext): Promise<CalendarEvent[]> {
   });
 }
 
-function nextOccurrence(reminder: Reminder, due: Date, timeZone: string | undefined): Date | null {
+function nextOccurrence(reminder: Reminder, due: Date, ctx: FeedContext): Date | null {
+  if (ctx.stepsLeft.count <= 0) return null;
+  ctx.stepsLeft.count -= 1;
   try {
-    return advanceReminderDueDate(reminder, due, timeZone);
+    const next = advanceReminderDueDate(reminder, due, ctx.timeZone);
+    return next > due ? next : null;
   } catch {
     return null;
   }
 }
 
+function stepInDays(reminder: Reminder): number | null {
+  if (reminder.frequency === 'weekly') return 7;
+  if (reminder.frequency !== 'custom' || !reminder.intervalValue) return null;
+  if (reminder.intervalUnit === 'day') return reminder.intervalValue;
+  if (reminder.intervalUnit === 'week') return reminder.intervalValue * 7;
+  return null;
+}
+
+function nearToday(reminder: Reminder, due: Date, ctx: FeedContext): Date {
+  const step = stepInDays(reminder);
+  const behind = step ? Math.floor((ctx.today.getTime() - due.getTime()) / DAY_MS / step) - 1 : 0;
+  if (!step || behind <= 0) return due;
+  try {
+    return computeNextDueDate(due, 'custom', behind * step, 'day', undefined, ctx.timeZone);
+  } catch {
+    return due;
+  }
+}
+
 function reminderOccurrences(reminder: Reminder, ctx: FeedContext): string[] {
-  const days: string[] = [];
-  let due: Date | null = reminder.nextDueDate as Date;
+  const today = isoDay(ctx.today);
+  const lastDay = isoDay(ctx.horizon);
+  const ended = (due: Date) => reminder.endDate != null && due > reminder.endDate;
+  const nextDue = reminder.nextDueDate as Date;
+  if (ctx.day(nextDue) > lastDay || ended(nextDue)) return [];
+  const days = [ctx.day(nextDue)];
+  let due = nextOccurrence(reminder, nextDue, ctx);
+  if (due && ctx.day(due) < today) due = nearToday(reminder, due, ctx);
   let skipped = 0;
-  while (due && due <= ctx.horizon && days.length < MAX_OCCURRENCES_PER_REMINDER) {
-    if (reminder.endDate && due > reminder.endDate) break;
+  while (due && days.length < MAX_OCCURRENCES_PER_REMINDER) {
     const day = ctx.day(due);
-    const past = days.length > 0 && due < ctx.today;
-    if (!past && days.at(-1) !== day) days.push(day);
-    if (past && ++skipped > MAX_SKIPPED_PAST_OCCURRENCES) break;
-    const next = nextOccurrence(reminder, due, ctx.timeZone);
-    due = next && next > due ? next : null;
+    if (day > lastDay || ended(due)) break;
+    if (day >= today && days.at(-1) !== day) days.push(day);
+    if (day < today && ++skipped > MAX_SKIPPED_PAST_OCCURRENCES) break;
+    due = nextOccurrence(reminder, due, ctx);
   }
   return days;
 }
@@ -261,7 +289,8 @@ export async function buildFeedEvents(
   const ctx: FeedContext = {
     userId,
     options,
-    timeZone: timeZone ?? undefined,
+    timeZone: timeZone ?? 'UTC',
+    stepsLeft: { count: MAX_SCHEDULE_STEPS_PER_FEED },
     vehicleNames: new Map(owned.map((v) => [v.id, v.nickname || `${v.make} ${v.model}`])),
     money: (minor) => formatter.format(minor / minorUnitScale(currency)),
     day,

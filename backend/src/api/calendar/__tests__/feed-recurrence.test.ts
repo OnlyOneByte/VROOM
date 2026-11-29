@@ -95,12 +95,42 @@ describe('recurring reminders in the calendar feed', () => {
   test('keeps the same local day across a daylight-saving change', async () => {
     await seed('Wash the car', {
       frequency: 'weekly',
-      startDate: new Date('2027-03-01T17:00:00.000Z'),
+      startDate: new Date('2027-03-02T04:30:00.000Z'),
     });
 
     const dates = await datesOf('Wash the car', 'America/New_York');
 
     expect(dates.slice(0, 3)).toEqual(['2027-03-01', '2027-03-08', '2027-03-15']);
+  });
+
+  test("an occurrence due today stays in a feed ahead of UTC, like New Zealand's", async () => {
+    await seed('Weekly check', {
+      frequency: 'weekly',
+      startDate: new Date('2026-12-04T00:00:00.000Z'),
+    });
+
+    const dates = await datesOf('Weekly check', 'Pacific/Auckland');
+
+    expect(dates.slice(0, 3)).toEqual(['2026-12-04', '2027-01-01', '2027-01-08']);
+  });
+
+  test('years of overdue daily reminders still build the feed quickly', async () => {
+    for (let i = 0; i < 100; i++) {
+      await seed(`Daily ${i}`, {
+        frequency: 'custom',
+        intervalValue: 1,
+        intervalUnit: 'day',
+        startDate: new Date('2013-01-01T12:00:00.000Z'),
+      });
+    }
+
+    const started = performance.now();
+    const dates = await datesOf('Daily 7', 'Europe/Berlin');
+    const elapsed = performance.now() - started;
+
+    expect(dates[0]).toBe('2013-01-01');
+    expect(dates[1]).toBe('2027-01-01');
+    expect(elapsed).toBeLessThan(1_500);
   });
 
   test('an overdue reminder keeps its due date, then continues from today', async () => {
