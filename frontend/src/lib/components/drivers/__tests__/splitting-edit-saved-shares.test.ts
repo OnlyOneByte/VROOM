@@ -76,6 +76,47 @@ describe('editing saved fixed percentages', () => {
 		expect(setRules).not.toHaveBeenCalled();
 	});
 
+	test('Edit moves focus to the first share, and Cancel or Save brings it back to Edit', async () => {
+		await fireEvent.click(editOwnership());
+		await waitFor(() => expect(document.activeElement).toBe(share('Alex')));
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		await waitFor(() => expect(document.activeElement).toBe(editOwnership()));
+
+		await fireEvent.click(editOwnership());
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(screen.queryByRole('spinbutton')).toBeNull());
+		await waitFor(() => expect(document.activeElement).toBe(editOwnership()));
+	});
+
+	test('a driver with no saved share starts blank, not at 0', async () => {
+		cleanup();
+		rules.mockResolvedValue({
+			running: { kind: 'distance' },
+			ownership: { kind: 'fixed', shares: { a: 100 } }
+		});
+		render(SplittingSection, { props: { vehicleId: 'car-1', drivers: DRIVERS } });
+		await screen.findByText('Alex 100%');
+
+		await fireEvent.click(editOwnership());
+
+		expect(share('Alex').value).toBe('100');
+		expect(share('Sam').value).toBe('');
+	});
+
+	test('Edit cannot be pressed while a save is in flight', async () => {
+		setRules.mockImplementation(() => new Promise(() => {}));
+		const trigger = document.getElementById('split-running') as HTMLElement;
+		await fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
+		await fireEvent.pointerUp(trigger, { button: 0, pointerType: 'mouse' });
+		const equally = await screen.findByRole('option', { name: 'Equally' });
+		await fireEvent.pointerUp(equally, { button: 0, pointerType: 'mouse' });
+		await fireEvent.click(equally);
+
+		await waitFor(() => expect(setRules).toHaveBeenCalledOnce());
+		expect(editOwnership()).toBeDisabled();
+	});
+
 	test('a group without fixed percentages has no Edit button', () => {
 		expect(screen.queryByRole('button', { name: 'Edit running costs percentages' })).toBeNull();
 	});

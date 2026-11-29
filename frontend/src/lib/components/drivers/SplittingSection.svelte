@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Input } from '#lib/components/ui/input/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
@@ -122,8 +123,22 @@
 				.filter(([, v]) => v > 0)
 		);
 		if (await save({ ...rules, [group]: { kind: 'fixed', shares } } as SplitRules)) {
-			editing[group] = false;
+			await closeEditor(group);
 		}
+	}
+
+	async function openEditor(group: Group) {
+		editShares(group);
+		await tick();
+		document.getElementById(`share-${group}-${drivers[0]?.id}`)?.focus();
+	}
+
+	async function closeEditor(group: Group) {
+		editing[group] = false;
+		await tick();
+		(
+			document.getElementById(`edit-shares-${group}`) ?? document.getElementById(`split-${group}`)
+		)?.focus();
 	}
 </script>
 
@@ -197,7 +212,7 @@
 								<Button
 									size="lg"
 									variant="ghost"
-									onclick={() => (editing[group.key] = false)}
+									onclick={() => closeEditor(group.key)}
 									disabled={busy}
 								>
 									Cancel
@@ -225,7 +240,8 @@
 							variant="ghost"
 							aria-label="Edit {group.label.toLowerCase()} percentages"
 							disabled={busy}
-							onclick={() => editShares(group.key)}
+							id="edit-shares-{group.key}"
+							onclick={() => openEditor(group.key)}
 						>
 							Edit
 						</Button>
