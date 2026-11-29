@@ -108,6 +108,10 @@ export function parseSchedulerStartHour(raw: string | undefined): number {
   return wholeNumberSetting('REMINDER_SCHEDULER_START_HOUR', raw, 8, [0, 23]);
 }
 
+export function parseShareePhotoCap(raw: string | undefined): number {
+  return wholeNumberSetting('SHAREE_PHOTO_CAP_MB', raw, 500, [0, 1_000_000]);
+}
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z
@@ -190,6 +194,7 @@ const envSchema = z.object({
   VAPID_SUBJECT: z.string().optional(),
   REMINDER_SCHEDULER_INTERVAL_MINUTES: z.string().optional().transform(parseSchedulerInterval),
   REMINDER_SCHEDULER_START_HOUR: z.string().optional().transform(parseSchedulerStartHour),
+  SHAREE_PHOTO_CAP_MB: z.string().optional().transform(parseShareePhotoCap),
   COMMUNITY_STATS: z.enum(['off', 'local']).default('local'),
   LOCAL_OCR: z.enum(['on', 'off']).default('on'),
   COMMUNITY_STATS_MIN_GROUP: z
@@ -392,6 +397,7 @@ export const CONFIG = {
     maxJitterMs: 60 * 60 * 1000,
     slowRunWarnMs: 30_000,
   },
+  shareePhotoCapBytes: env.SHAREE_PHOTO_CAP_MB * 1_048_576,
   reminderScheduler: {
     enabled: env.REMINDER_SCHEDULER_INTERVAL_MINUTES > 0 && env.NODE_ENV !== 'test',
     intervalMs: env.REMINDER_SCHEDULER_INTERVAL_MINUTES * 60_000,

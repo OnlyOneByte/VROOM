@@ -1,4 +1,5 @@
 import { appContext, repos } from '../../app-context';
+import { CONFIG } from '../../config';
 import type { Photo, PhotoRef } from '../../db/schema';
 import {
   NotFoundError,
@@ -105,6 +106,21 @@ async function ownerDefaultProvider(
   }
 }
 
+function megabytes(bytes: number): string {
+  const mb = bytes / 1_048_576;
+  return `${mb < 10 ? Number(mb.toFixed(1)) : Math.round(mb)} MB`;
+}
+
+async function assertUnderShareeCap(ownerId: string, uploaderId: string, size: number) {
+  const cap = CONFIG.shareePhotoCapBytes;
+  const used = (await repos().photos.bytesAddedBy(ownerId, [uploaderId])).get(uploaderId) ?? 0;
+  if (used + size > cap) {
+    throw new PayloadTooLargeError(
+      `You've used ${megabytes(used)} of the ${megabytes(cap)} you can add to this owner's photo storage. Remove some of your photos or ask the owner for help.`
+    );
+  }
+}
+
 export async function uploadPhotoForEntity(
   entityType: string,
   entityId: string,
@@ -119,6 +135,8 @@ export async function uploadPhotoForEntity(
   if (file.size > MAX_FILE_SIZE) {
     throw new PayloadTooLargeError('Photo must be under 10MB');
   }
+
+  if (ownerId !== userId) await assertUnderShareeCap(ownerId, userId, file.size);
 
   const category = ENTITY_TO_CATEGORY[entityType];
   if (!category) {

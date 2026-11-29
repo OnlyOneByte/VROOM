@@ -121,6 +121,9 @@
 		revokeConfirmOpen = true;
 	}
 
+	const wholeMegabytes = (bytes: number) =>
+		bytes > 0 && bytes < 1_048_576 ? '<1' : String(Math.round(bytes / 1_048_576));
+
 	const shareStatusLine = (share: GrantedShare) => {
 		if (share.status === 'accepted') {
 			return share.sharedWithEmail ? `Accepted · ${share.sharedWithEmail}` : 'Accepted';
@@ -238,6 +241,15 @@
 								>
 									{shareStatusLine(share)}
 								</p>
+								{#if share.status === 'accepted' && share.photoCapBytes !== undefined}
+									<p class="text-xs text-muted-foreground">
+										Photos added: <span class="whitespace-nowrap">
+											{wholeMegabytes(share.photoBytes ?? 0)} of {wholeMegabytes(
+												share.photoCapBytes
+											)} MB
+										</span>
+									</p>
+								{/if}
 							</div>
 							<div class="flex items-center gap-2">
 								{#if share.expired}

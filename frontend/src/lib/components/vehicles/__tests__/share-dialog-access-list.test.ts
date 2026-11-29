@@ -30,7 +30,12 @@ vi.mock('#lib/services/share-api.ts', () => ({
 				share('s3', 'revoked@example.com', 'revoked'),
 				share('s4', 'declined@example.com', 'declined'),
 				{ ...share('s5', 'other-vehicle@example.com', 'accepted'), vehicleId: 'v2' },
-				{ ...share('s6', 'sam@example.com', 'accepted'), sharedWithName: 'Sam Rivera' },
+				{
+					...share('s6', 'sam@example.com', 'accepted'),
+					sharedWithName: 'Sam Rivera',
+					photoBytes: 1_572_864,
+					photoCapBytes: 524_288_000
+				},
 				{ ...share('s7', 'blank-name@example.com', 'accepted'), sharedWithName: '   ' },
 				{
 					...share('s9', 'soon@example.com', 'pending'),
@@ -86,6 +91,15 @@ describe('ShareVehicleDialog "People with access"', () => {
 			screen.getByRole('button', { name: 'Revoke access for Sam Rivera' })
 		).toBeInTheDocument();
 		expect(screen.queryByText('u-s6')).toBeNull();
+	});
+
+	test("an accepted member's row shows the photo storage they've added against their cap", async () => {
+		render(ShareVehicleDialog, {
+			props: { open: true, vehicleId: 'v1', vehicleName: 'Daily Driver' }
+		});
+
+		expect(await screen.findByText(rowDetail('Photos added: 2 of 500 MB'))).toBeInTheDocument();
+		expect(screen.getAllByText(/^Photos added:/)).toHaveLength(1);
 	});
 
 	test('a blank display name falls back to the email', async () => {
