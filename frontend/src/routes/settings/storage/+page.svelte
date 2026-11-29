@@ -276,7 +276,7 @@
 		</PageHeader>
 	</div>
 
-	{#if !authStore.user?.demo}
+	{#if authStore.user && !authStore.user.demo}
 		<PhotoRestoreProgress started={photoRestore} />
 	{/if}
 

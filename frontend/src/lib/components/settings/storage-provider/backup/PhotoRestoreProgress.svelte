@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onDestroy } from 'svelte';
 	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.ts';
 	import { settingsApi } from '#lib/services/settings-api.ts';
 	import type { PhotoRestoreStatus } from '#lib/types/settings.ts';
@@ -10,49 +10,69 @@
 
 	let status = $state<PhotoRestoreStatus | null>(null);
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	let destroyed = false;
 
 	const photos = (n: number) => (n === 1 ? '1 photo' : `${n} photos`);
 
-	async function refresh() {
+	function schedule() {
 		clearTimeout(timer);
+		if (!destroyed) timer = setTimeout(refresh, POLL_MS);
+	}
+
+	async function refresh() {
 		try {
-			status = await settingsApi.getPhotoRestore();
+			const next = await settingsApi.getPhotoRestore();
+			if (destroyed) return;
+			status = next;
 		} catch {
+			if (status && !status.finished) schedule();
 			return;
 		}
-		if (status && !status.finished) timer = setTimeout(refresh, POLL_MS);
+		if (status && !status.finished) schedule();
 	}
 
 	$effect(() => {
-		if (!started) return;
-		status = started;
-		if (!started.finished) timer = setTimeout(refresh, POLL_MS);
+		if (started) {
+			status = started;
+			if (!started.finished) schedule();
+		} else {
+			void refresh();
+		}
+		return () => clearTimeout(timer);
 	});
 
-	onMount(() => {
-		if (!started) void refresh();
-		return () => clearTimeout(timer);
+	onDestroy(() => {
+		destroyed = true;
+		clearTimeout(timer);
 	});
 </script>
 
 {#if status && status.total > 0}
-	<Alert role="status" class="mb-6" data-testid="photo-restore-progress">
-		{#if status.finished}
-			<AlertTitle>{photos(status.restored)} restored from the backup</AlertTitle>
+	{#if status.finished}
+		<Alert role="status" class="mb-6" data-testid="photo-restore-progress">
+			<AlertTitle>
+				{status.restored > 0
+					? `${photos(status.restored)} put back from the backup`
+					: 'No photos were put back from the backup'}
+			</AlertTitle>
 			{#if status.failed > 0 || status.needStorage > 0}
 				<AlertDescription>
 					{#if status.failed > 0}
-						<p>{photos(status.failed)} couldn't be read from the backup file.</p>
+						<p>
+							{photos(status.failed)} couldn't be put back. Restore the backup again to retry them.
+						</p>
 					{/if}
 					{#if status.needStorage > 0}
 						<p>
-							{photos(status.needStorage)} need somewhere to go: connect storage, then restore the backup
-							again.
+							{photos(status.needStorage)} had no storage that takes them. Check that your storage is
+							set up for every kind of photo, then restore the backup again.
 						</p>
 					{/if}
 				</AlertDescription>
 			{/if}
-		{:else}
+		</Alert>
+	{:else}
+		<Alert role="note" class="mb-6" data-testid="photo-restore-progress">
 			<AlertTitle>
 				Putting your photos back: {status.restored + status.failed + status.needStorage} of {status.total}
 			</AlertTitle>
@@ -60,6 +80,6 @@
 				Your data is already restored. If you restore another backup before this finishes, restore
 				it again afterwards to bring back its photos too.
 			</AlertDescription>
-		{/if}
-	</Alert>
+		</Alert>
+	{/if}
 {/if}

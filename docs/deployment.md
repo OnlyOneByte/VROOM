@@ -5,7 +5,8 @@ Self-hosting VROOM with Docker.
 ## Requirements
 
 - Docker 20.10+ with Compose v2
-- 1 CPU core, 512MB RAM, 2GB disk plus database growth
+- 1 CPU core, 512MB RAM, 2GB disk plus database growth. Restoring a backup that includes photos
+  needs more: see [Backups with photos](#backups-with-photos)
 - HTTPS. The session cookie is set `Secure` when `NODE_ENV=production`, so login does not
   work over plain HTTP in a production container.
 
@@ -337,7 +338,7 @@ server {
     gzip_types application/json text/csv text/css application/javascript image/svg+xml;
 
     # Restoring a backup uploads a whole ZIP, which the app allows up to 50MB plus
-    # BACKUP_MAX_PHOTO_MB (1074MB by default) so a backup with photos fits. nginx rejects
+    # BACKUP_MAX_PHOTO_MB (1074MB by default; raise it with that setting) so a backup with photos fits. nginx rejects
     # on Content-Length before the request ever reaches the backend, so this one path needs
     # its own larger cap — raising the server-wide value instead would widen the DoS surface
     # of every other route. The regex covers the unversioned alias, which 308-redirects here.
@@ -793,7 +794,15 @@ Every signed-in user has these limits on the routes that cost the server the mos
 | Provider test (`POST /providers/:id/test`) | 30 per 15 minutes |
 | Restore | 10 per 10 minutes |
 
-A CSV import (not a preview) and a restore are heavy jobs: each user runs one at a time (429 for a second), and the whole server runs at most 2 at once (503 with `Retry-After` over that), so a few large uploads can't exhaust the server's memory. The limits are in memory, per backend process.
+A CSV import (not a preview) and a restore are heavy jobs: each user runs one at a time (429 for a second), and the whole server runs at most 2 at once (503 with `Retry-After` over that), so a few large uploads can't exhaust the server's memory. The limits are in memory, per backend process. A restore reads its whole upload into memory, so a backup with photos raises that cost; see [Backups with photos](#backups-with-photos).
+
+### Backups with photos
+
+A backup made with **Include photos** carries the photo files, up to `BACKUP_MAX_PHOTO_MB` (1024 MB by default), and its restore upload may be that much larger than a data-only one.
+
+- **Memory:** a restore holds the upload in memory, about twice its size while it is read. With two restores allowed at once, plan for roughly four times the largest photo backup you expect to restore, or lower `BACKUP_MAX_PHOTO_MB`.
+- **Disk:** the export is written to the temp directory before it is sent, and a restore stages its photo files there until they are uploaded, so keep free space for the largest photo backup. A reverse proxy may also buffer the upload to disk.
+- **Proxy limits:** the nginx example allows 1074 MB on the restore path, which is 50 MB plus the default budget. Raise `client_max_body_size` with `BACKUP_MAX_PHOTO_MB`.
 
 Limits that apply before sign-in (sign-in itself, calendar feeds, and the global limit for requests without a session) key on the client's address. An IPv6 client is keyed on its /64 network, because one client usually holds a whole /64; an IPv4-mapped IPv6 address counts as its IPv4 address.
 

@@ -45,20 +45,52 @@ describe('photo restore progress', () => {
 		expect(screen.getByText('Putting your photos back: 1 of 3')).toBeInTheDocument();
 
 		await vi.advanceTimersByTimeAsync(2000);
-		expect(screen.getByText('2 photos restored from the backup')).toBeInTheDocument();
-		expect(screen.getByText("1 photo couldn't be read from the backup file.")).toBeInTheDocument();
+		expect(screen.getByText('2 photos put back from the backup')).toBeInTheDocument();
+		expect(screen.getByText(/1 photo couldn't be put back/)).toBeInTheDocument();
+		expect(screen.getByRole('status')).toBeInTheDocument();
 
 		await vi.advanceTimersByTimeAsync(10_000);
 		expect(getPhotoRestore).toHaveBeenCalledTimes(2);
 	});
 
-	it('tells the user to connect storage when photos had nowhere to go', async () => {
+	it('says when no photo could be put back, and why', async () => {
 		getPhotoRestore.mockResolvedValue(job({ total: 2, needStorage: 2, finished: true }));
 		render(PhotoRestoreProgress);
 		await vi.runOnlyPendingTimersAsync();
 
-		expect(screen.getByRole('status')).toHaveTextContent(
-			'2 photos need somewhere to go: connect storage, then restore the backup again.'
-		);
+		const status = screen.getByRole('status');
+		expect(status).toHaveTextContent('No photos were put back from the backup');
+		expect(status).toHaveTextContent('2 photos had no storage that takes them.');
+	});
+
+	it('is not a live region while it counts, so it is not read out on every update', () => {
+		render(PhotoRestoreProgress, { started: job() });
+
+		expect(screen.queryByRole('status')).toBeNull();
+		expect(screen.getByTestId('photo-restore-progress')).toHaveAttribute('role', 'note');
+	});
+
+	it('keeps following a running restore after a failed check', async () => {
+		getPhotoRestore
+			.mockRejectedValueOnce(new Error('offline'))
+			.mockResolvedValueOnce(job({ restored: 3, finished: true }));
+		render(PhotoRestoreProgress, { started: job() });
+
+		await vi.advanceTimersByTimeAsync(2000);
+		await vi.advanceTimersByTimeAsync(2000);
+
+		expect(screen.getByText('3 photos put back from the backup')).toBeInTheDocument();
+	});
+
+	it('stops checking once the page is left, even mid-check', async () => {
+		let answer: (value: PhotoRestoreStatus) => void = () => {};
+		getPhotoRestore.mockImplementationOnce(() => new Promise(resolve => (answer = resolve)));
+		const { unmount } = render(PhotoRestoreProgress, { started: job() });
+		await vi.advanceTimersByTimeAsync(2000);
+		unmount();
+		answer(job({ restored: 1 }));
+
+		await vi.advanceTimersByTimeAsync(20_000);
+		expect(getPhotoRestore).toHaveBeenCalledOnce();
 	});
 });

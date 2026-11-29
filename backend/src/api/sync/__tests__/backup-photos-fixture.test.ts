@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { zipToBuffer } from '../../../utils/zip';
 import {
@@ -12,7 +12,7 @@ import { restoreService } from '../restore';
 import { latestPhotoRestore, type PhotoRestoreStatus } from '../restore-photos';
 
 const FIXTURE_DIR = join(import.meta.dir, 'fixtures', 'backup-3.2.0-photos');
-const FIXTURE_SHA256 = 'd9e9cdb31a7ec4b464803d249260d3594156b97e4c67d4aab02060bcd841319d';
+const FIXTURE_SHA256 = '09712e7b08d79bb87180317a14d76c62f3f7fe06bdaaf0915a1b2db15eb89969';
 
 let ctx: TestApp;
 let storage: FakePhotoStorage;
@@ -30,7 +30,7 @@ afterEach(() => {
 function fixtureFiles(): string[] {
   return readdirSync(FIXTURE_DIR, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
-    .map((entry) => join(entry.parentPath, entry.name).slice(FIXTURE_DIR.length + 1))
+    .map((entry) => relative(FIXTURE_DIR, join(entry.parentPath, entry.name)).split(sep).join('/'))
     .sort();
 }
 
@@ -57,8 +57,9 @@ describe('the frozen 3.2.0 backup fixture with a photo', () => {
   test('is unchanged: add a new fixture for a new format instead of editing this one', () => {
     const hash = createHash('sha256');
     for (const name of fixtureFiles()) {
-      hash.update(name);
+      hash.update(`${name}\0`);
       hash.update(readFileSync(join(FIXTURE_DIR, name)));
+      hash.update('\0');
     }
     expect(hash.digest('hex')).toBe(FIXTURE_SHA256);
   });
