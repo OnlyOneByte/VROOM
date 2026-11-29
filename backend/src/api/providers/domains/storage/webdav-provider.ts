@@ -14,6 +14,7 @@ import {
   type StorageFileInfo,
   type StorageProvider,
   type StorageRef,
+  storedFileName,
   type UploadParams,
 } from './storage-provider';
 
@@ -37,11 +38,6 @@ const PROPFIND_BODY =
 
 function segmentsOf(path: string): string[] {
   return path.split('/').filter(Boolean);
-}
-
-function singleSegment(name: string): string {
-  const flat = name.replace(/[\\/]/g, '_').replace(/\.{2,}/g, '_');
-  return flat === '.' || flat === '..' || flat === '' ? '_' : flat;
 }
 
 function tagText(xml: string, name: string): string | undefined {
@@ -99,7 +95,7 @@ export class WebDavProvider implements StorageProvider {
     const folder = params.rawPath
       ? segmentsOf(params.rawPath)
       : [...segmentsOf(params.pathHint), params.entityType, params.entityId];
-    const fileName = singleSegment(params.fileName);
+    const fileName = storedFileName(params.fileName);
     const name = params.rawPath ? fileName : `${randomUUID()}-${fileName}`;
     await this.ensureFolder(folder);
     const key = [...folder, name].join('/');
