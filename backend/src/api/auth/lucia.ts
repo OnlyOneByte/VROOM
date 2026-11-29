@@ -1,5 +1,5 @@
 import { DrizzlePostgreSQLAdapter, DrizzleSQLiteAdapter } from '@lucia-auth/adapter-drizzle';
-import { pgTable, text } from 'drizzle-orm/pg-core';
+import { bigint, pgTable, text } from 'drizzle-orm/pg-core';
 import { type Adapter, type DatabaseSession, type DatabaseUser, Lucia, TimeSpan } from 'lucia';
 import { CONFIG } from '../../config';
 import type { AsyncPgDatabase } from '../../db/async-postgres';
@@ -69,6 +69,11 @@ const pgSessions = pgTable('sessions', {
   id: text('id').primaryKey(),
   userId: text('user_id').notNull(),
   expiresAt: pg.epochSeconds('expires_at').notNull(),
+  createdAt: bigint('created_at', { mode: 'number' }),
+  lastSeenAt: bigint('last_seen_at', { mode: 'number' }),
+  device: text('device'),
+  network: text('network'),
+  signInMethod: text('sign_in_method'),
 });
 
 function driverAdapter(database: SessionDatabase): Adapter {
@@ -97,6 +102,7 @@ function luciaFor(target: SessionDatabase) {
       },
     },
     sessionExpiresIn: new TimeSpan(30, 'd'),
+    getSessionAttributes: (attributes) => ({ lastSeenAt: attributes.lastSeenAt ?? null }),
     getUserAttributes: (attributes) => {
       return {
         id: attributes.id,
@@ -114,6 +120,11 @@ declare module 'lucia' {
   interface Register {
     Lucia: ReturnType<typeof luciaFor>;
     DatabaseUserAttributes: DatabaseUserAttributes;
+    DatabaseSessionAttributes: DatabaseSessionAttributes;
+  }
+
+  interface Session {
+    lastSeenAt: number | null;
   }
 
   interface User {
@@ -124,6 +135,14 @@ declare module 'lucia' {
     createdAt: Date | null;
     updatedAt: Date | null;
   }
+}
+
+interface DatabaseSessionAttributes {
+  createdAt?: number | null;
+  lastSeenAt?: number | null;
+  device?: string | null;
+  network?: string | null;
+  signInMethod?: string | null;
 }
 
 interface DatabaseUserAttributes {

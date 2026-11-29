@@ -118,6 +118,25 @@ export function rateLimitKeyOf(ip: string): string {
     .join(':')}::/64`;
 }
 
+export function coarseNetworkOf(ip: string): string | null {
+  const address = ip.split('%')[0] ?? ip;
+  const family = isIP(address);
+  if (family === 0) return null;
+  if (family === 4) {
+    const [a, b, c] = address.split('.');
+    return `${a}.${b}.${c}.0/24`;
+  }
+  const groups = ipv6Groups(address);
+  const [, , , , , mapped = 0, high = 0, low = 0] = groups;
+  if (groups.slice(0, 5).every((group) => group === 0) && mapped === 0xffff) {
+    return `${high >> 8}.${high & 255}.${low >> 8}.0/24`;
+  }
+  return `${groups
+    .slice(0, 3)
+    .map((group) => group.toString(16))
+    .join(':')}::/48`;
+}
+
 export function getClientRateKey(c: Context): string {
   return rateLimitKeyOf(getClientIp(c));
 }

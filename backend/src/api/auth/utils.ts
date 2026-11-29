@@ -4,6 +4,7 @@ import type { CookieOptions } from 'hono/utils/cookie';
 import type { Lucia, Session, User } from 'lucia';
 import { CONFIG } from '../../config';
 import { logger } from '../../utils/logger';
+import { LAST_SEEN_STEP_SECONDS, markSessionSeen } from './session-details';
 
 interface SessionRefreshResult {
   session: Session;
@@ -92,6 +93,10 @@ export async function validateAndRefreshSession(
 
   if (!session || !user) {
     return null;
+  }
+
+  if ((session.lastSeenAt ?? 0) < Math.floor(Date.now() / 1000) - LAST_SEEN_STEP_SECONDS) {
+    await markSessionSeen(sessionId);
   }
 
   if (demoExpiresAt) {
