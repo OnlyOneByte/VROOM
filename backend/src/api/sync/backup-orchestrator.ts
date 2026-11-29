@@ -1,5 +1,9 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { and, eq } from 'drizzle-orm';
 import { appContext, repos } from '../../app-context';
+import { CONFIG } from '../../config';
 import { userProviders } from '../../db/schema';
 import type { BackupConfig, ProviderBackupSettings } from '../../types';
 import { decrypt, secretContextOf } from '../../utils/encryption';
@@ -10,12 +14,15 @@ import {
   type BackupOrchestratorResult,
   type BackupOutcome,
   type BackupStrategy,
+  type BackupStrategyContext,
   type BackupStrategyResult,
   hasZipBackup,
   isPhotoOnlyProviderType,
   isSyncEnabled,
 } from './backup-strategy';
 import { backupStrategyRegistry } from './backup-strategy-registry';
+
+export const EXPORT_FOLDER_PREFIX = 'vroom-backup-';
 
 const MUTEX_TTL_MS = 2 * OPERATION_TIMEOUTS.BACKUP;
 const MUTEX_MAX_SIZE = 500;
@@ -68,22 +75,49 @@ export function needsZipGeneration(
   return enabledProviders.some(([id, s]) => hasZipBackup(s, providerTypes.get(id)));
 }
 
+function wantsPhotos(settings: ProviderBackupSettings): boolean {
+  return settings.includePhotos === true && CONFIG.backup.maxPhotoBytes > 0;
+}
+
 export function zipsWanted(
   enabledProviders: [string, ProviderBackupSettings][],
   providerTypes: ProviderTypes
 ): { data: boolean; photos: boolean } {
   const zipProviders = enabledProviders.filter(([id, s]) => hasZipBackup(s, providerTypes.get(id)));
   return {
-    data: zipProviders.some(([, s]) => s.includePhotos !== true),
-    photos: zipProviders.some(([, s]) => s.includePhotos === true),
+    data: zipProviders.some(([, s]) => !wantsPhotos(s)),
+    photos: zipProviders.some(([, s]) => wantsPhotos(s)),
   };
 }
 
+type ProviderZips = { data?: Buffer; withPhotos?: { path: string; size: number } };
+
 function zipFor(
   settings: ProviderBackupSettings,
-  zips: { data?: Buffer; withPhotos?: Buffer }
-): Buffer | null {
-  return (settings.includePhotos === true ? zips.withPhotos : zips.data) ?? null;
+  zips: ProviderZips
+): Pick<BackupStrategyContext, 'zipBuffer' | 'zipFile'> {
+  return wantsPhotos(settings)
+    ? { zipBuffer: null, zipFile: zips.withPhotos ?? null }
+    : { zipBuffer: zips.data ?? null, zipFile: null };
+}
+
+async function makeExportFolder(userId: string): Promise<string | undefined> {
+  try {
+    return await mkdtemp(join(tmpdir(), EXPORT_FOLDER_PREFIX));
+  } catch (error) {
+    logger.warn('No temp folder for the backup with photos; data-only backups still go out', {
+      userId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return undefined;
+  }
+}
+
+async function removeExportFolder(dir: string | undefined): Promise<void> {
+  if (!dir) return;
+  await rm(dir, { recursive: true, force: true }).catch((error: unknown) =>
+    logger.warn('Backup export files not removed', { error })
+  );
 }
 
 export function withPausedSheetsOff(config: BackupConfig): BackupConfig {
@@ -163,6 +197,7 @@ export class BackupOrchestrator {
     }
 
     const pendingWork = new Set<Promise<unknown>>();
+    let exportDir: string | undefined;
     try {
       if (!force) {
         const { activityTracker } = await import('./activity-tracker');
@@ -195,14 +230,16 @@ export class BackupOrchestrator {
         return { timestamp, outcome: 'noop', failedProviders: [], results: {} };
       }
 
-      let zips: { data?: Buffer; withPhotos?: Buffer } = {};
+      let zips: ProviderZips = {};
       if (needsZipGeneration(enabledProviders, providerTypes)) {
         try {
+          const wanted = zipsWanted(enabledProviders, providerTypes);
+          if (wanted.photos) exportDir = await makeExportFolder(userId);
           const { backupService } = await import('./backup');
-          zips = await backupService.exportZipBuffers(
-            userId,
-            zipsWanted(enabledProviders, providerTypes)
-          );
+          zips = await backupService.exportForProviders(userId, {
+            data: wanted.data,
+            photosPath: exportDir && join(exportDir, 'backup.zip'),
+          });
         } catch (error) {
           logger.warn('ZIP generation failed, continuing with Sheets-only', {
             userId,
@@ -248,7 +285,7 @@ export class BackupOrchestrator {
             providerRow,
             decryptedCredentials,
             providerConfig,
-            zipBuffer: zipFor(providerConfig, zips),
+            ...zipFor(providerConfig, zips),
           });
           pendingWork.add(work);
           const settle = (): void => {
@@ -359,9 +396,12 @@ export class BackupOrchestrator {
       return { timestamp, outcome: runOutcome, failedProviders, results };
     } finally {
       if (pendingWork.size === 0) {
+        await removeExportFolder(exportDir);
         releaseMutex(userId, lockToken);
       } else {
-        void Promise.allSettled([...pendingWork]).then(() => releaseMutex(userId, lockToken));
+        void Promise.allSettled([...pendingWork])
+          .then(() => removeExportFolder(exportDir))
+          .then(() => releaseMutex(userId, lockToken));
       }
     }
   }

@@ -145,9 +145,11 @@ export function latestPhotoRestore(userId: string): PhotoRestoreStatus | null {
   return job ? { ...job } : null;
 }
 
-export async function removeStalePhotoStaging(): Promise<void> {
+const STALE_TEMP_PREFIXES = [STAGING_PREFIX, 'vroom-backup-'];
+
+export async function removeStaleBackupTemp(): Promise<void> {
   for (const name of await readdir(tmpdir())) {
-    if (name.startsWith(STAGING_PREFIX)) {
+    if (STALE_TEMP_PREFIXES.some((prefix) => name.startsWith(prefix))) {
       await rm(join(tmpdir(), name), { recursive: true, force: true });
     }
   }

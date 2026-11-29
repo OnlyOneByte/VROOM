@@ -626,6 +626,17 @@ describe('Settings page export', () => {
 		expect(settingsStoreFake.downloadBackup).toHaveBeenLastCalledWith({ photos: true });
 	});
 
+	test('offers no Include photos when the server keeps photos out of backups', async () => {
+		settingsStoreFake.downloadBackup.mockResolvedValue();
+		loadsWith(makeSettings({ backupPhotosAvailable: false }));
+		await mount();
+
+		expect(screen.queryByRole('checkbox', { name: 'Include photos' })).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+		await settle();
+		expect(settingsStoreFake.downloadBackup).toHaveBeenLastCalledWith({ photos: false });
+	});
+
 	test('a failed download explains why', async () => {
 		settingsStoreFake.downloadBackup.mockRejectedValue(new ApiError('zip stream broke', 500));
 		await mount();

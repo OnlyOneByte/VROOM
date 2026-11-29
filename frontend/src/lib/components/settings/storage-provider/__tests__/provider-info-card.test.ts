@@ -364,7 +364,14 @@ describe('ProviderInfoCard toggles', () => {
 	test('a backup set to include photos says so', async () => {
 		await mount({ backupEnabled: true, includePhotos: true });
 		expect(screen.getByTestId('backup-photos-note')).toHaveTextContent(
-			'Backups include your photos, newest first, up to 200 MB or your server’s lower limit.'
+			'Backups include your photos, newest first, up to the server’s photo limit.'
+		);
+	});
+
+	test('with photos off on the server, the note says data only and offers nothing to turn on', async () => {
+		await mount({ backupEnabled: true, includePhotos: true, photosAvailable: false });
+		expect(screen.getByTestId('backup-photos-note')).toHaveTextContent(
+			/^Backups include your data only\.$/
 		);
 	});
 

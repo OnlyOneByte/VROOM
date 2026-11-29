@@ -490,4 +490,14 @@ describe('ProviderForm — a settings save that fails is reported, not announced
 			)
 		);
 	});
+
+	test('Include photos is not offered when the server keeps photos out of backups', async () => {
+		getSettings.mockResolvedValue({ ...SETTINGS_RESPONSE, backupPhotosAvailable: false });
+		renderEdit();
+		await awaitLoaded();
+		await fireEvent.click(screen.getByLabelText(/zip backup/i));
+
+		expect(screen.getByLabelText(/backups to keep/i)).toBeInTheDocument();
+		expect(screen.queryByRole('checkbox', { name: 'Include photos' })).toBeNull();
+	});
 });

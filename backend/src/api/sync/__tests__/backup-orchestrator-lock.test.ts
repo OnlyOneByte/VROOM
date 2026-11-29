@@ -1,14 +1,18 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { existsSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import type { BackupStrategyResult } from '../backup-strategy';
 
 let ctx: TestApp;
 let finishWork: Array<() => void>;
+let filesSeen: string[];
 let restoreTimeout: () => void;
 
 beforeEach(async () => {
   ctx = await createTestApp();
   finishWork = [];
+  filesSeen = [];
   const { encrypt } = await import('../../../utils/encryption');
   await ctx.sql.run(
     `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, config, status)
@@ -33,8 +37,9 @@ beforeEach(async () => {
   );
   const { backupStrategyRegistry } = await import('../backup-strategy-registry');
   backupStrategyRegistry.register('fake-hang', {
-    execute: () =>
+    execute: (context) =>
       new Promise<BackupStrategyResult>((resolve) => {
+        if (context.zipFile) filesSeen.push(context.zipFile.path);
         finishWork.push(() => resolve({ success: true, capabilities: {} }));
       }),
   });
@@ -70,6 +75,25 @@ describe('backup lock', () => {
     await settle();
     const next = await run();
     expect(next.status).toBeUndefined();
+  });
+
+  test('a timed-out upload of a backup with photos keeps its file until it stops, then it is removed', async () => {
+    await ctx.sql.run('UPDATE user_preferences SET backup_config = ? WHERE user_id = ?', [
+      JSON.stringify({
+        providers: {
+          'p-hang': { enabled: true, folderPath: 'B', retentionCount: 5, includePhotos: true },
+        },
+      }),
+      ctx.user.id,
+    ]);
+
+    expect((await run()).outcome).toBe('failed');
+    const [file] = filesSeen;
+    expect(file && existsSync(file), 'the upload still in flight keeps its file').toBe(true);
+
+    finishWork[0]();
+    for (let i = 0; i < 50 && file && existsSync(dirname(file)); i++) await settle();
+    expect(file && existsSync(dirname(file))).toBe(false);
   });
 
   test('a stale run finishing late does not release a newer run’s lock', async () => {
