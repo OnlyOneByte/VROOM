@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, count, eq, inArray, isNull, or } from 'drizzle-orm';
 import type { MiddlewareHandler } from 'hono';
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
@@ -87,6 +87,15 @@ async function roleView(db: AsyncHandle, role: Role) {
   const { id, scope, key, name, color, builtIn, ownerUserId } = role;
   const permissions = await permissionsOf(db, id);
   return { id, scope, key, name, color, builtIn, ownerUserId, permissions };
+}
+
+async function serverHolders(db: AsyncHandle): Promise<Map<string, number>> {
+  const rows = await db
+    .select({ roleId: roleAssignments.roleId, holders: count() })
+    .from(roleAssignments)
+    .where(isNull(roleAssignments.scopeId))
+    .groupBy(roleAssignments.roleId);
+  return new Map(rows.map((row) => [row.roleId, Number(row.holders)]));
 }
 
 async function findRole(db: AsyncHandle, id: string): Promise<Role> {
@@ -222,8 +231,12 @@ roleRoutes.get('/', zValidator('query', z.object({ scope: z.enum(SCOPES) })), as
   const { scope } = c.req.valid('query');
   const db = appContext().asyncDb;
   const rows = await db.select().from(roles).where(visibleRoles(c, scope)).orderBy(roles.createdAt);
+  const holders = scope === 'server' ? await serverHolders(db) : null;
   const data = [];
-  for (const row of rows) data.push(await roleView(db, row));
+  for (const row of rows) {
+    const view = await roleView(db, row);
+    data.push(holders ? { ...view, holders: holders.get(row.id) ?? 0 } : view);
+  }
   return c.json({ success: true, data });
 });
 

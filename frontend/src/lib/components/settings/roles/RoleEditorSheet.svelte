@@ -1,0 +1,226 @@
+<script lang="ts">
+	import * as Sheet from '#lib/components/ui/sheet/index.ts';
+	import { Button } from '#lib/components/ui/button/index.ts';
+	import { Input } from '#lib/components/ui/input/index.ts';
+	import { Label } from '#lib/components/ui/label/index.ts';
+	import { Switch } from '#lib/components/ui/switch/index.ts';
+	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
+	import { ChevronDown, Copy, Lock } from '@lucide/svelte';
+	import { MediaQuery } from 'svelte/reactivity';
+	import { appStore } from '#lib/stores/app.svelte.ts';
+	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import {
+		permissionApi,
+		type PermissionDescriptor,
+		type VehicleRole
+	} from '#lib/services/permission-api.ts';
+
+	interface Props {
+		open: boolean;
+		role: VehicleRole | null;
+		descriptors: PermissionDescriptor[];
+		areaOf: (_descriptor: PermissionDescriptor) => string;
+		areas: readonly string[];
+		holds: (_permission: string) => boolean;
+		onChanged: () => void | Promise<void>;
+		onDuplicate?: (_role: VehicleRole) => void;
+	}
+
+	let {
+		open = $bindable(),
+		role,
+		descriptors,
+		areaOf,
+		areas,
+		holds,
+		onChanged,
+		onDuplicate
+	}: Props = $props();
+
+	const wide = new MediaQuery('min-width: 40rem');
+	let saving = $state(false);
+	let name = $state('');
+	let granted = $state<string[]>([]);
+	let confirmDelete = $state(false);
+
+	$effect(() => {
+		if (open && role) {
+			name = role.name;
+			granted = [...role.permissions];
+		}
+	});
+
+	const bringsIt = (id: string) =>
+		descriptors.find(d => granted.includes(d.id) && d.implies?.includes(id));
+
+	let groups = $derived(
+		areas
+			.map(area => ({ area, rows: descriptors.filter(d => areaOf(d) === area) }))
+			.filter(group => group.rows.length > 0)
+	);
+
+	function rowState(d: PermissionDescriptor) {
+		const via = bringsIt(d.id);
+		if (role?.builtIn) return { locked: true, detail: '' };
+		if (!d.grantable) return { locked: true, detail: 'No role can hold this' };
+		if (via && !granted.includes(d.id)) {
+			return { locked: true, detail: `Comes with "${via.label}"` };
+		}
+		if (!holds(d.id) && !granted.includes(d.id)) {
+			return { locked: true, detail: "You can't grant what you don't hold" };
+		}
+		return { locked: false, detail: '' };
+	}
+
+	async function run(work: () => Promise<void>, failure: string) {
+		if (saving) return;
+		saving = true;
+		try {
+			await work();
+			await onChanged();
+		} catch (error) {
+			appStore.showError(`${failure} ${userFacingErrorMessage(error)}`);
+			if (role) granted = [...role.permissions];
+		} finally {
+			saving = false;
+		}
+	}
+
+	function toggle(id: string, on: boolean) {
+		if (!role || saving || on === granted.includes(id)) return;
+		const next = on ? [...granted, id] : granted.filter(p => p !== id);
+		granted = next;
+		const roleId = role.id;
+		void run(() => permissionApi.setRolePermissions(roleId, next), "Couldn't save that change.");
+	}
+
+	function rename(event: SubmitEvent) {
+		event.preventDefault();
+		const trimmed = name.trim();
+		if (!role || !trimmed || trimmed === role.name) return;
+		const roleId = role.id;
+		void run(() => permissionApi.renameRole(roleId, trimmed), "Couldn't rename the role.");
+	}
+
+	async function remove() {
+		if (!role) return;
+		const roleId = role.id;
+		try {
+			await permissionApi.deleteRole(roleId);
+		} catch (error) {
+			appStore.showError(`Couldn't delete the role. ${userFacingErrorMessage(error)}`);
+			throw error;
+		}
+		open = false;
+		appStore.showSuccess(`Deleted ${role.name}`);
+		await onChanged();
+	}
+</script>
+
+<Sheet.Root bind:open>
+	<Sheet.Content
+		side={wide.current ? 'right' : 'bottom'}
+		class={wide.current ? 'overflow-y-auto sm:max-w-md' : 'max-h-[90vh] overflow-y-auto'}
+	>
+		{#if role}
+			<Sheet.Header>
+				<Sheet.Title>{role.name}</Sheet.Title>
+				<Sheet.Description>
+					{role.builtIn
+						? 'A built-in role: a template you can read but not change.'
+						: 'Changes apply at once to everyone who holds this role.'}
+				</Sheet.Description>
+			</Sheet.Header>
+
+			<div class="space-y-6 px-4 pb-6" aria-busy={saving}>
+				{#if role.builtIn && onDuplicate}
+					<Button variant="outline" class="h-10" onclick={() => role && onDuplicate(role)}>
+						<Copy class="h-4 w-4" />
+						Duplicate {role.name}
+					</Button>
+				{:else if role.builtIn}
+					<p class="text-sm text-muted-foreground">
+						This role belongs to the demo garage and can't be copied.
+					</p>
+				{:else}
+					<form class="flex items-end gap-2" onsubmit={rename}>
+						<div class="min-w-0 flex-1 space-y-1.5">
+							<Label for="role-name">Name</Label>
+							<Input id="role-name" bind:value={name} maxlength={50} required />
+						</div>
+						<Button
+							type="submit"
+							variant="outline"
+							class="h-10"
+							aria-disabled={saving || undefined}
+						>
+							Rename
+						</Button>
+					</form>
+				{/if}
+
+				<section aria-labelledby="role-permissions">
+					<h3 id="role-permissions" class="mb-2 text-sm font-medium">Permissions</h3>
+					<div class="divide-y rounded-md border">
+						{#each groups as group, index (group.area)}
+							{@const on = group.rows.filter(r => granted.includes(r.id)).length}
+							<details class="group" open={index === 0}>
+								<summary
+									class="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 text-sm font-medium"
+								>
+									<span>{group.area}</span>
+									<span class="flex items-center gap-2 text-xs text-muted-foreground">
+										{on} of {group.rows.length} on
+										<ChevronDown class="h-4 w-4 transition-transform group-open:rotate-180" />
+									</span>
+								</summary>
+								<ul class="divide-y px-3">
+									{#each group.rows as row (row.id)}
+										{@const state = rowState(row)}
+										{@const checked = granted.includes(row.id) || !!bringsIt(row.id)}
+										<li class="flex min-h-12 items-center justify-between gap-3 py-2">
+											<div class="min-w-0 flex-1">
+												<p class="text-sm font-medium" id="perm-{row.id}">{row.label}</p>
+												{#if state.detail}
+													<p class="flex items-center gap-1 text-xs text-muted-foreground">
+														<Lock class="h-3 w-3 shrink-0" aria-hidden="true" />{state.detail}
+													</p>
+												{/if}
+											</div>
+											<Switch
+												aria-labelledby="perm-{row.id}"
+												disabled={state.locked}
+												aria-disabled={saving || undefined}
+												class="aria-disabled:cursor-wait"
+												bind:checked={() => checked, v => toggle(row.id, v)}
+											/>
+										</li>
+									{/each}
+								</ul>
+							</details>
+						{/each}
+					</div>
+				</section>
+
+				{#if !role.builtIn}
+					<Button
+						variant="ghost"
+						class="h-10 text-destructive"
+						onclick={() => (confirmDelete = true)}
+					>
+						Delete {role.name}
+					</Button>
+				{/if}
+			</div>
+		{/if}
+	</Sheet.Content>
+</Sheet.Root>
+
+<ConfirmDialog
+	bind:open={confirmDelete}
+	title="Delete {role?.name ?? 'this role'}?"
+	description="Everyone who holds it loses what it gives them. This can't be undone."
+	confirmLabel="Delete"
+	destructive
+	onConfirm={remove}
+/>
