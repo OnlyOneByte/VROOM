@@ -7,6 +7,7 @@ import { s3RequestTimeoutMs } from './s3-compat-provider';
 import {
   credentialFailureOf,
   type DownloadOptions,
+  type FileUploadParams,
   isMissingObject,
   isProviderBusy,
   ProviderConfigError,
@@ -89,7 +90,19 @@ export class WebDavProvider implements StorageProvider {
     this.authorization = `Basic ${Buffer.from(`${config.username}:${password}`).toString('base64')}`;
   }
 
-  async upload(params: UploadParams): Promise<StorageRef> {
+  upload(params: UploadParams): Promise<StorageRef> {
+    return this.put(params, params.buffer, params.buffer.length);
+  }
+
+  uploadFile(params: FileUploadParams): Promise<StorageRef> {
+    return this.put(params, Bun.file(params.filePath), params.size);
+  }
+
+  private async put(
+    params: Omit<UploadParams, 'buffer'>,
+    body: Buffer | Blob,
+    size: number
+  ): Promise<StorageRef> {
     assertSafeStoragePath(params.pathHint);
     assertSafeStoragePath(params.rawPath);
     const folder = params.rawPath
@@ -100,9 +113,9 @@ export class WebDavProvider implements StorageProvider {
     await this.ensureFolder(folder);
     const key = [...folder, name].join('/');
     const res = await this.send('PUT', key, {
-      body: params.buffer,
-      headers: { 'content-type': params.mimeType },
-      timeoutMs: s3RequestTimeoutMs(params.buffer.length),
+      body,
+      headers: { 'content-type': params.mimeType, 'content-length': String(size) },
+      timeoutMs: s3RequestTimeoutMs(size),
     });
     await res.body?.cancel();
     return { providerType: this.type, externalId: key };
@@ -219,7 +232,11 @@ export class WebDavProvider implements StorageProvider {
   private async send(
     method: string,
     key: string,
-    options: { body?: Buffer | string; headers?: Record<string, string>; timeoutMs?: number } = {}
+    options: {
+      body?: Buffer | Blob | string;
+      headers?: Record<string, string>;
+      timeoutMs?: number;
+    } = {}
   ): Promise<Response> {
     const res = await this.raw(method, key, options);
     if (res.status >= 200 && res.status < 300) return res;
@@ -230,7 +247,11 @@ export class WebDavProvider implements StorageProvider {
   private raw(
     method: string,
     key: string,
-    options: { body?: Buffer | string; headers?: Record<string, string>; timeoutMs?: number } = {}
+    options: {
+      body?: Buffer | Blob | string;
+      headers?: Record<string, string>;
+      timeoutMs?: number;
+    } = {}
   ): Promise<Response> {
     return fetchOutbound(
       this.urlOf(key),
