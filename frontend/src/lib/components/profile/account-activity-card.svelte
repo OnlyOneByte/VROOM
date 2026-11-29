@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { Link, LogIn, LogOut, Unlink } from '@lucide/svelte';
+	import { Link, LogIn, LogOut, Shield, Unlink } from '@lucide/svelte';
 	import {
 		Card,
 		CardContent,
@@ -11,8 +11,8 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { authApi, type AccountEvent } from '#lib/services/auth-api.ts';
-	import { capitalize, formatCompactRelativeTime } from '#lib/utils/formatters.ts';
-	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { capitalize, formatCompactRelativeTime, formatDateWith } from '#lib/utils/formatters.ts';
+	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 
 	interface Props {
 		providers: { id: string; displayName: string }[];
@@ -30,6 +30,7 @@
 			events = await authApi.getAccountEvents();
 			loadError = null;
 		} catch (err) {
+			logLoadFailure(err, 'load recent activity');
 			loadError = userFacingErrorMessage(err);
 		} finally {
 			isLoading = false;
@@ -60,7 +61,7 @@
 			case 'method_unlinked':
 				return `Unlinked ${methodName(event.signInMethod)}`;
 			case 'session_ended':
-				return 'Ended a session';
+				return 'Signed out a device';
 			case 'other_sessions_ended':
 				return 'Signed out everywhere else';
 			default:
@@ -69,23 +70,27 @@
 	}
 
 	function detailOf(event: AccountEvent) {
-		if (event.kind === 'other_sessions_ended') {
-			return event.count === 1 ? '1 other session' : `${event.count ?? 0} other sessions`;
+		switch (event.kind) {
+			case 'other_sessions_ended':
+				if (event.count === null) return '';
+				return event.count === 1 ? '1 other device' : `${event.count} other devices`;
+			case 'signed_in_new_browser':
+			case 'session_ended':
+				return [
+					event.device ?? 'Unrecognised browser',
+					event.kind === 'signed_in_new_browser' && event.signInMethod
+						? `with ${methodName(event.signInMethod)}`
+						: '',
+					event.network ? `Network\u00a0${event.network}` : ''
+				]
+					.filter(Boolean)
+					.join(' · ');
+			default:
+				return '';
 		}
-		if (event.kind === 'method_linked' || event.kind === 'method_unlinked') return '';
-		return [
-			event.device ?? 'Unknown browser',
-			event.kind === 'signed_in_new_browser' && event.signInMethod
-				? `with ${methodName(event.signInMethod)}`
-				: '',
-			event.network ? `Network ${event.network}` : ''
-		]
-			.filter(Boolean)
-			.join(' · ');
 	}
 
-	const whenOf = (event: AccountEvent) =>
-		formatCompactRelativeTime(new Date(event.occurredAt * 1000));
+	const dateOf = (event: AccountEvent) => new Date(event.occurredAt * 1000);
 </script>
 
 <Card variant="section">
@@ -110,13 +115,13 @@
 			</div>
 		{:else if events.length === 0}
 			<p bind:this={list} tabindex="-1" class="text-sm text-muted-foreground outline-none">
-				Nothing yet. New-browser sign-ins, linked or unlinked sign-in methods, and ended sessions
-				show up here.
+				Nothing yet. Sign-ins from new browsers, linked or unlinked sign-in methods and signed-out
+				devices show up here.
 			</p>
 		{:else}
 			<ul bind:this={list} class="divide-y outline-none" aria-label="Recent activity" tabindex="-1">
 				{#each events as event (event.id)}
-					{@const Icon = ICONS[event.kind] ?? LogIn}
+					{@const Icon = ICONS[event.kind] ?? Shield}
 					<li class="flex min-h-14 items-center gap-3 py-2">
 						<div class="grid size-9 shrink-0 place-items-center rounded-full bg-sunk">
 							<Icon class="size-5 text-muted-foreground" aria-hidden="true" />
@@ -124,7 +129,13 @@
 						<div class="min-w-0 flex-1">
 							<p class="flex flex-wrap items-baseline justify-between gap-x-3 text-sm font-medium">
 								<span>{titleOf(event)}</span>
-								<span class="text-sm font-normal text-muted-foreground">{whenOf(event)}</span>
+								<time
+									class="text-sm font-normal text-muted-foreground"
+									datetime={dateOf(event).toISOString()}
+									title={formatDateWith(dateOf(event), { dateStyle: 'medium', timeStyle: 'short' })}
+								>
+									{formatCompactRelativeTime(dateOf(event))}
+								</time>
 							</p>
 							{#if detailOf(event)}
 								<p class="text-sm text-muted-foreground">{detailOf(event)}</p>

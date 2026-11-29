@@ -15,7 +15,8 @@ const { page, showError, showSuccess, authApi } = vi.hoisted(() => ({
 		unlinkAccount: vi.fn<(id: string) => Promise<void>>(),
 		updateProfile: vi.fn<(data: { displayName: string }) => Promise<{ user: User }>>(),
 		getSessions: vi.fn<() => Promise<SignInSession[]>>(),
-		getAccountEvents: vi.fn<() => Promise<AccountEvent[]>>()
+		getAccountEvents: vi.fn<() => Promise<AccountEvent[]>>(),
+		endOtherSessions: vi.fn<() => Promise<number>>()
 	}
 }));
 
@@ -324,6 +325,43 @@ describe('Profile connected accounts', () => {
 		expect(screen.queryByText('ada@gh.test')).toBeNull();
 		expect(screen.getByRole('button', { name: /Link GitHub/ })).toBeInTheDocument();
 		expect(authApi.getSessions).toHaveBeenCalledTimes(2);
+		expect(authApi.getAccountEvents).toHaveBeenCalledTimes(2);
+	});
+
+	test('signing out other devices from Sessions reloads Recent activity', async () => {
+		const now = Math.floor(Date.now() / 1000);
+		authApi.getSessions.mockResolvedValue([
+			{
+				id: 'here',
+				current: true,
+				createdAt: now,
+				lastSeenAt: now,
+				device: 'Chrome on macOS',
+				network: null,
+				signInMethod: 'google',
+				installedApp: false
+			},
+			{
+				id: 'phone',
+				current: false,
+				createdAt: now,
+				lastSeenAt: now,
+				device: 'Safari on iOS',
+				network: null,
+				signInMethod: 'google',
+				installedApp: false
+			}
+		]);
+		authApi.endOtherSessions.mockResolvedValue(1);
+		await mount();
+		expect(authApi.getAccountEvents).toHaveBeenCalledTimes(1);
+		await fireEvent.click(screen.getByRole('button', { name: 'Sign out everywhere else' }));
+		await fireEvent.click(
+			within(await screen.findByRole('alertdialog')).getByRole('button', {
+				name: 'Sign out others'
+			})
+		);
+		await settle();
 		expect(authApi.getAccountEvents).toHaveBeenCalledTimes(2);
 	});
 

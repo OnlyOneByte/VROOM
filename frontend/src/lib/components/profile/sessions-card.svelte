@@ -20,7 +20,7 @@
 		formatCompactRelativeTime,
 		formatRelativeTime
 	} from '#lib/utils/formatters.ts';
-	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 
 	interface Props {
 		providers: { id: string; displayName: string }[];
@@ -44,6 +44,7 @@
 			sessions = await authApi.getSessions();
 			loadError = null;
 		} catch (err) {
+			logLoadFailure(err, 'load sessions');
 			loadError = userFacingErrorMessage(err);
 		} finally {
 			isLoading = false;
@@ -55,7 +56,7 @@
 	const at = (seconds: number | null) => (seconds === null ? null : new Date(seconds * 1000));
 
 	function deviceOf(session: SignInSession) {
-		return session.device ?? 'Unknown browser';
+		return session.device ?? 'Unrecognised browser';
 	}
 
 	const iconOf = (session: SignInSession) =>
@@ -81,7 +82,9 @@
 		]
 			.filter(Boolean)
 			.join(' ');
-		return [signedIn, session.network && `Network ${session.network}`].filter(Boolean).join(' · ');
+		return [signedIn, session.network && `Network\u00a0${session.network}`]
+			.filter(Boolean)
+			.join(' · ');
 	}
 
 	function confirmEnd(session: SignInSession) {
@@ -89,17 +92,17 @@
 		endConfirmOpen = true;
 	}
 
-	const sessionCount = (n: number) => (n === 1 ? '1 other session' : `${n} other sessions`);
+	const deviceCount = (n: number) => (n === 1 ? '1 other device' : `${n} other devices`);
 
 	async function endSession(session: SignInSession) {
 		try {
 			await authApi.endSession(session.id);
 		} catch (err) {
-			appStore.showError(`Couldn't end that session. ${userFacingErrorMessage(err)}`);
+			appStore.showError(`Couldn't sign out that device. ${userFacingErrorMessage(err)}`);
 			throw err;
 		}
 		sessions = sessions.filter(s => s.id !== session.id);
-		appStore.showSuccess('Session ended');
+		appStore.showSuccess('Device signed out');
 		onChange?.();
 	}
 
@@ -107,10 +110,10 @@
 		try {
 			const ended = await authApi.endOtherSessions();
 			sessions = sessions.filter(s => s.current);
-			appStore.showSuccess(`Signed out ${sessionCount(ended)}`);
+			appStore.showSuccess(`Signed out ${deviceCount(ended)}`);
 			onChange?.();
 		} catch (err) {
-			appStore.showError(`Couldn't sign out your other sessions. ${userFacingErrorMessage(err)}`);
+			appStore.showError(`Couldn't sign out your other devices. ${userFacingErrorMessage(err)}`);
 			throw err;
 		}
 	}
@@ -164,7 +167,7 @@
 										<Badge variant="outline">This device</Badge>
 									{/if}
 									{#if session.installedApp}
-										<Badge variant="outline">Installed app</Badge>
+										<Badge variant="outline">VROOM app</Badge>
 									{/if}
 								</p>
 								<p class="text-sm text-muted-foreground">{activity(session)}</p>
@@ -177,10 +180,10 @@
 							<Button
 								variant="outline"
 								data-end-session
-								aria-label="End session on {deviceOf(session)}, {activity(session).toLowerCase()}"
+								aria-label="Sign out {deviceOf(session)}, {activity(session).toLowerCase()}"
 								onclick={() => confirmEnd(session)}
 							>
-								End
+								Sign out
 							</Button>
 						{/if}
 					</li>
@@ -190,7 +193,7 @@
 				<p class="text-sm text-muted-foreground">
 					{others.length === 0
 						? 'You are signed in only here.'
-						: 'Lost a device, or signed in somewhere you shouldn’t have?'}
+						: 'Don’t recognise one? Sign it out. This device stays signed in.'}
 				</p>
 				<Button
 					variant="outline"
@@ -206,11 +209,11 @@
 
 <ConfirmDialog
 	bind:open={endConfirmOpen}
-	title="End this session?"
+	title="Sign out this device?"
 	description={pendingEnd
 		? `${deviceOf(pendingEnd)} will be signed out the next time it opens VROOM. You stay signed in here.`
 		: ''}
-	confirmLabel="End session"
+	confirmLabel="Sign out"
 	onConfirm={() => (pendingEnd ? endSession(pendingEnd) : undefined)}
 	onCloseAutoFocus={focusAfterEnding}
 />
@@ -218,7 +221,7 @@
 <ConfirmDialog
 	bind:open={othersConfirmOpen}
 	title="Sign out everywhere else?"
-	description={`This signs out ${sessionCount(others.length)}. You stay signed in here.`}
+	description={`This signs out ${deviceCount(others.length)}. You stay signed in here.`}
 	confirmLabel="Sign out others"
 	onConfirm={endOthers}
 	onCloseAutoFocus={focusAfterSigningOut}

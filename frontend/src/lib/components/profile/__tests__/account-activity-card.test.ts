@@ -73,25 +73,51 @@ describe('Recent activity card', () => {
 		expect(signIn).toHaveTextContent('3h ago');
 		expect(linked).toHaveTextContent('Linked Google');
 		expect(unlinked).toHaveTextContent('Unlinked Okta');
-		expect(ended).toHaveTextContent('Ended a session');
+		expect(ended).toHaveTextContent('Signed out a device');
 		expect(ended).toHaveTextContent('Safari on iOS');
 		expect(others).toHaveTextContent('Signed out everywhere else');
-		expect(others).toHaveTextContent('3 other sessions');
-		expect(one).toHaveTextContent('1 other session');
+		expect(others).toHaveTextContent('3 other devices');
+		expect(one).toHaveTextContent('1 other device');
 	});
 
 	test('an event with no recorded browser still reads clearly', async () => {
 		authApi.getAccountEvents.mockResolvedValue([event({ kind: 'session_ended' })]);
 		await mount();
-		expect(rows()[0]).toHaveTextContent('Unknown browser');
+		expect(rows()[0]).toHaveTextContent('Unrecognised browser');
 	});
 
-	test('a kind this screen does not know yet still shows a row', async () => {
+	test('a kind this screen does not know yet still shows a plain row', async () => {
 		authApi.getAccountEvents.mockResolvedValue([
-			event({ kind: 'something_new' as AccountEvent['kind'] })
+			event({ kind: 'something_new' as AccountEvent['kind'], device: 'Firefox on macOS' })
 		]);
 		await mount();
 		expect(rows()[0]).toHaveTextContent('Account change');
+		expect(rows()[0]).not.toHaveTextContent('Firefox');
+		expect(rows()[0]).not.toHaveTextContent('browser');
+	});
+
+	test('linking rows and a sign-out with no count carry no extra detail', async () => {
+		authApi.getAccountEvents.mockResolvedValue([
+			event({ id: 'a', kind: 'method_linked', signInMethod: 'google', device: 'Firefox on macOS' }),
+			event({
+				id: 'b',
+				kind: 'method_unlinked',
+				signInMethod: 'google',
+				device: 'Firefox on macOS'
+			}),
+			event({ id: 'c', kind: 'other_sessions_ended', count: null })
+		]);
+		await mount();
+		for (const row of rows()) expect(row.querySelectorAll('p')).toHaveLength(1);
+		expect(rows()[2]).not.toHaveTextContent('0 other');
+	});
+
+	test('each time is a machine-readable date with the full date on hand', async () => {
+		authApi.getAccountEvents.mockResolvedValue([event({ occurredAt: 1_700_000_000 })]);
+		await mount();
+		const time = rows()[0]?.querySelector('time');
+		expect(time?.getAttribute('datetime')).toBe(new Date(1_700_000_000_000).toISOString());
+		expect(time?.getAttribute('title')).toMatch(/2023/);
 	});
 
 	test('with nothing recorded yet it says what will show up', async () => {

@@ -272,6 +272,22 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 			return fulfillData(route, { mode: 'invite', domainRestricted: false });
 		}
 		if (path === '/auth/accounts') return fulfillData(route, []);
+		if (path === '/auth/sessions') {
+			const now = Math.floor(Date.now() / 1000);
+			return fulfillData(route, [
+				{
+					id: 'this-browser-handle-0000',
+					current: true,
+					createdAt: now,
+					lastSeenAt: now,
+					device: 'Chrome on Linux',
+					network: '198.51.100.0/24',
+					signInMethod: 'google',
+					installedApp: false
+				}
+			]);
+		}
+		if (path === '/auth/events') return fulfillData(route, []);
 		if (path === '/auth/capabilities') {
 			return fulfillData(route, { rules: [['server.signup.manage', 'all']] });
 		}
