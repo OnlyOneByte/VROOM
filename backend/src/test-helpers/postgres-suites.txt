@@ -118,6 +118,7 @@ src/api/expenses/__tests__/update-unlink-financing.test.ts
 src/api/financing/__tests__/financing-balance.property.test.ts
 src/api/financing/__tests__/financing-deactivate-hook.test.ts
 src/api/financing/__tests__/financing-get-contract.test.ts
+src/api/financing/__tests__/financing-payment-schedule.test.ts
 src/api/financing/__tests__/financing-vehicle-ownership-404.test.ts
 src/api/financing/__tests__/payoff-atomicity.test.ts
 src/api/financing/__tests__/refinance-balance-reset.test.ts

@@ -1,4 +1,9 @@
-import type { DerivedPaymentEntry, Expense, VehicleFinancing } from '#lib/types/index.ts';
+import type {
+	DerivedPaymentEntry,
+	Expense,
+	PaymentScheduleEntry,
+	VehicleFinancing
+} from '#lib/types/index.ts';
 
 export function localNoon(year: number, monthIndex: number, day: number): string {
 	return new Date(year, monthIndex, day, 12).toISOString();
@@ -70,4 +75,24 @@ export function makeEntry(
 		...rest,
 		expense: makeExpense(expense)
 	};
+}
+
+export function interestFreeSchedule(
+	expenses: Expense[],
+	financing: Pick<VehicleFinancing, 'id' | 'originalAmount'>
+): PaymentScheduleEntry[] {
+	let balance = financing.originalAmount;
+	return expenses
+		.filter(e => e.sourceType === 'financing' && e.sourceId === financing.id)
+		.sort((a, b) => a.date.localeCompare(b.date))
+		.map((e, index) => {
+			balance = Math.max(0, balance - e.amount);
+			return {
+				expenseId: e.id,
+				paymentNumber: index + 1,
+				principalAmount: e.amount,
+				interestAmount: 0,
+				remainingBalance: balance
+			};
+		});
 }

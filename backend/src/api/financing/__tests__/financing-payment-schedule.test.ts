@@ -1,0 +1,159 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import {
+  createTestApp,
+  type DataEnvelope,
+  json,
+  SETUP_TIMEOUT_MS,
+  type TestApp,
+} from '../../../test-helpers/http-client';
+import { type Members, overrideOn, seedCar, seedMembers } from '../../../test-helpers/members';
+import { amortizedBalance, amortizedSchedule, type DatedPayment } from '../repository';
+
+const LOAN = {
+  originalAmount: 3_000_000,
+  apr: 6,
+  startDate: new Date('2024-01-15T12:00:00Z'),
+  financingType: 'loan',
+};
+
+const monthly = (count: number, amount: number): DatedPayment[] =>
+  Array.from({ length: count }, (_, i) => ({
+    date: new Date(Date.UTC(2024, 1 + i, 15, 12)),
+    amount,
+  }));
+
+describe('amortizedSchedule', () => {
+  test('numbers payments by date and splits each into principal and interest', () => {
+    const payments = monthly(12, 57_998).reverse();
+    const schedule = amortizedSchedule(LOAN, payments);
+
+    expect(schedule.map((entry) => entry.paymentNumber)).toEqual(
+      Array.from({ length: 12 }, (_, i) => i + 1)
+    );
+    const dates = schedule.map((entry) => entry.payment.date.getTime());
+    expect(dates).toEqual([...dates].sort((a, b) => a - b));
+    for (const entry of schedule) {
+      expect(entry.principalAmount + entry.interestAmount).toBe(entry.payment.amount);
+      expect(entry.interestAmount).toBeGreaterThan(0);
+    }
+    expect(schedule[0]?.interestAmount).toBe(15_000);
+    expect(schedule.at(-1)?.remainingBalance).toBe(amortizedBalance(LOAN, payments));
+  });
+
+  test('a lease or a loan with no APR has no interest', () => {
+    for (const terms of [
+      { ...LOAN, financingType: 'lease' },
+      { ...LOAN, apr: 0 },
+      { ...LOAN, apr: null },
+    ]) {
+      const schedule = amortizedSchedule(terms, monthly(3, 100_000));
+      expect(schedule.map((entry) => entry.interestAmount)).toEqual([0, 0, 0]);
+      expect(schedule.map((entry) => entry.remainingBalance)).toEqual([
+        2_900_000, 2_800_000, 2_700_000,
+      ]);
+    }
+  });
+
+  test('a payment smaller than the interest is all interest and the balance grows', () => {
+    const [entry] = amortizedSchedule(LOAN, monthly(1, 10_000));
+    expect(entry?.principalAmount).toBe(0);
+    expect(entry?.interestAmount).toBe(10_000);
+    expect(entry?.remainingBalance).toBe(3_005_000);
+  });
+
+  test('no payments means an empty schedule and the original balance', () => {
+    expect(amortizedSchedule(LOAN, [])).toEqual([]);
+    expect(amortizedBalance(LOAN, [])).toBe(LOAN.originalAmount);
+  });
+});
+
+describe('GET /api/v1/financing/:financingId/payments', () => {
+  const CAR = 'schedule-car';
+  let ctx: TestApp;
+  let m: Members;
+
+  beforeEach(async () => {
+    ctx = await createTestApp();
+    await seedCar(ctx, CAR);
+    m = await seedMembers(ctx, CAR, 'sched');
+  }, SETUP_TIMEOUT_MS);
+  afterEach(() => ctx.close());
+
+  interface Entry {
+    expenseId: string;
+    paymentNumber: number;
+    principalAmount: number;
+    interestAmount: number;
+    remainingBalance: number;
+  }
+
+  async function seedLoan(): Promise<string> {
+    const res = await ctx.authed('POST', `/api/v1/financing/vehicles/${CAR}/financing`, {
+      financingType: 'loan',
+      provider: 'Test Credit Union',
+      originalAmount: 30000,
+      apr: 6,
+      termMonths: 60,
+      startDate: '2024-01-15',
+      paymentAmount: 579.98,
+      paymentFrequency: 'monthly',
+    });
+    const body = await json<DataEnvelope<{ id: string }>>(res);
+    expect(res.status, JSON.stringify(body)).toBeLessThan(300);
+    return body.data.id;
+  }
+
+  async function seedPayment(id: string, financingId: string, month: number, cents: number) {
+    await ctx.sql.run(
+      `INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount, source_type, source_id)
+       VALUES (?, ?, ?, 'financial', ?, ?, 'financing', ?)`,
+      [id, CAR, ctx.user.id, Date.UTC(2024, month, 15, 12) / 1000, cents, financingId]
+    );
+  }
+
+  const schedulePath = (id: string) => `/api/v1/financing/${id}/payments?timeZone=UTC`;
+
+  test('returns each payment in date order, in currency units, ending at the API balance', async () => {
+    const financingId = await seedLoan();
+    await seedPayment('pay-b', financingId, 2, 57_998);
+    await seedPayment('pay-a', financingId, 1, 57_998);
+
+    const res = await ctx.authed('GET', schedulePath(financingId));
+    const body = await json<DataEnvelope<Entry[]>>(res);
+
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body.data).toEqual([
+      {
+        expenseId: 'pay-a',
+        paymentNumber: 1,
+        principalAmount: 429.98,
+        interestAmount: 150,
+        remainingBalance: 29570.02,
+      },
+      {
+        expenseId: 'pay-b',
+        paymentNumber: 2,
+        principalAmount: 432.13,
+        interestAmount: 147.85,
+        remainingBalance: 29137.89,
+      },
+    ]);
+    const financing = await json<DataEnvelope<{ computedBalance: number }>>(
+      await ctx.authed('GET', `/api/v1/financing/vehicles/${CAR}/financing?timeZone=UTC`)
+    );
+    expect(financing.data.computedBalance).toBe(29137.89);
+  });
+
+  test('only people who can see the car’s financing and expenses get the schedule', async () => {
+    const financingId = await seedLoan();
+    await seedPayment('pay-a', financingId, 1, 57_998);
+
+    expect((await m.coOwner.request('GET', schedulePath(financingId))).status).toBe(200);
+    expect((await m.stranger.request('GET', schedulePath(financingId))).status).toBe(404);
+    expect((await m.viewer.request('GET', schedulePath(financingId))).status).toBe(403);
+
+    await overrideOn(ctx, CAR, m.coOwner, 'vehicle.expense.read', 'deny');
+    expect((await m.coOwner.request('GET', schedulePath(financingId))).status).toBe(403);
+    expect((await ctx.authed('GET', schedulePath('no-such-financing'))).status).toBe(404);
+  });
+});
