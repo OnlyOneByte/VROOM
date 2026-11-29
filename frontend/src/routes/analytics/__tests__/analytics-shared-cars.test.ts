@@ -1,8 +1,12 @@
 import { describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 
-type TabProps = { hiddenFinancials?: Set<string> };
-const seen = vi.hoisted(() => ({ perVehicle: [] as TabProps[], crossVehicle: [] as TabProps[] }));
+type TabProps = { hiddenFinancials?: Set<string>; ownVehicleIds?: string[] };
+const seen = vi.hoisted(() => ({
+	perVehicle: [] as TabProps[],
+	crossVehicle: [] as TabProps[],
+	yearEnd: [] as TabProps[]
+}));
 
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: { getExpenseCount: () => Promise.resolve(1) }
@@ -15,6 +19,11 @@ vi.mock('#lib/components/analytics/PerVehicleTab.svelte', () => ({
 vi.mock('#lib/components/analytics/CrossVehicleTab.svelte', () => ({
 	default: (_: unknown, props: TabProps) => {
 		seen.crossVehicle.push(props);
+	}
+}));
+vi.mock('#lib/components/analytics/YearEndTab.svelte', () => ({
+	default: (_: unknown, props: TabProps) => {
+		seen.yearEnd.push(props);
 	}
 }));
 vi.mock('#lib/components/analytics/explore/ExploreTab.svelte', () => ({ default: () => {} }));
@@ -64,5 +73,14 @@ describe('the analytics page with cars shared with you', () => {
 			const hidden = props.at(-1)?.hiddenFinancials;
 			expect([...(hidden ?? [])], tab).toEqual(['shared']);
 		}
+	});
+
+	test('tells Year in review which cars are your own, so a shared year image never names the others', async () => {
+		render(Page);
+		await waitFor(() => expect(getVehicles).toHaveBeenCalledWith({ includeShared: true }));
+
+		await fireEvent.click(await screen.findByRole('tab', { name: 'Year in review' }));
+
+		await waitFor(() => expect(seen.yearEnd.at(-1)?.ownVehicleIds).toEqual(['own']));
 	});
 });
