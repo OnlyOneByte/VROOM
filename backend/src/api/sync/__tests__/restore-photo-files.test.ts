@@ -152,11 +152,13 @@ describe('restoring the photo files in a backup', () => {
 
   test('a preview stages nothing', async () => {
     const zip = (await backupFromAnotherServer()).toBuffer();
+    await ctx.sql.run('DELETE FROM photo_refs');
     const { restoreService } = await import('../restore');
 
     const result = await restoreService.restoreFromBackup(ctx.user.id, zip, 'preview');
 
     expect(result.photos).toBeUndefined();
+    expect(latestPhotoRestore(ctx.user.id)).toBeNull();
   });
 
   test('the progress route shows the latest photo restore of the user who asked, and only theirs', async () => {
