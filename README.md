@@ -65,7 +65,8 @@ Screenshots show the demo data from `bun run db:seed`.
 
 ### Before you start: OAuth
 
-There is no demo account. Sign-in is OAuth only, so you need your own OAuth app before
+`DEMO_MODE=true` adds a read-only [demo garage](docs/deployment.md#environment-variables) anyone
+can look around without signing in. To use your own data you need your own OAuth app before
 anyone can sign in: Google, GitHub or an OpenID Connect provider. Any one of them is enough,
 in production too. The [Development Guide](docs/development.md#signing-in) has the callback
 URLs, and the [Deployment Guide](docs/deployment.md#required-in-production) covers production.
