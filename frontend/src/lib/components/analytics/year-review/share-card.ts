@@ -42,7 +42,10 @@ const plural = (n: number, one: string, many: string) =>
 
 function carsLine(input: YearShareInput, options: ShareOptions): string {
 	const { count, names } = input.cars;
-	if (options.showCarNames && names.length > 0) return names.join(', ');
+	if (options.showCarNames && names.length > 0) {
+		const others = count - names.length;
+		return others > 0 ? `${names.join(', ')} and ${formatNumber(others, 0)} more` : names.join(', ');
+	}
 	return count === 1 ? '1 vehicle' : `${formatNumber(count, 0)} vehicles`;
 }
 
@@ -68,11 +71,13 @@ export function buildShareCard(input: YearShareInput, options: ShareOptions): Sh
 	}));
 
 	const fills = plural(input.fills, 'fill-up or charge', 'fill-ups and charges');
-	const summary = [
-		options.showAmounts
-			? `${plural(input.expenses, 'expense', 'expenses')} and ${fills}.`
-			: `Including ${fills}.`
-	];
+	const expenses = plural(input.expenses, 'expense', 'expenses');
+	const summary: string[] = [];
+	if (options.showAmounts) {
+		summary.push(input.fills > 0 ? `${expenses} and ${fills}.` : `${expenses}.`);
+	} else if (input.fills > 0) {
+		summary.push(`Including ${fills}.`);
+	}
 	if (input.biggestMonth) {
 		summary.push(
 			options.showAmounts
@@ -106,7 +111,7 @@ export function buildShareCard(input: YearShareInput, options: ShareOptions): Sh
 		heading: `${input.year}${input.soFar ? ' so far' : ' in review'}`,
 		subheading: carsLine(input, options),
 		hero: options.showAmounts
-			? { label: 'Spent on my cars', value: money(input.total) }
+			? { label: 'Spent on cars', value: money(input.total) }
 			: { label: 'Logged', value: plural(input.expenses, 'expense', 'expenses') },
 		summary,
 		barsTitle: options.showAmounts ? 'Where it went' : 'Where it went, share of spend',

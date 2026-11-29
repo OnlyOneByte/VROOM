@@ -4,7 +4,10 @@
 	import HeroFigure from '#lib/components/common/hero-figure.svelte';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { untrack } from 'svelte';
-	import { CalendarX, Fuel, LoaderCircle, Receipt, Star } from '@lucide/svelte';
+	import { CalendarX, Fuel, LoaderCircle, Receipt, Share2, Star } from '@lucide/svelte';
+	import { Button } from '#lib/components/ui/button/index.ts';
+	import ShareYearDialog from './year-review/ShareYearDialog.svelte';
+	import type { YearShareInput } from './year-review/share-card';
 	import * as Select from '#lib/components/ui/select/index.ts';
 	import type * as Chart from '#lib/components/ui/chart/index.ts';
 	import { AppBarChart, AppLineChart } from '#lib/components/charts/index.ts';
@@ -44,9 +47,10 @@
 
 	interface Props {
 		vehicleIds?: string[];
+		ownVehicleIds?: string[];
 	}
 
-	let { vehicleIds }: Props = $props();
+	let { vehicleIds, ownVehicleIds = [] }: Props = $props();
 
 	const currentYear = new Date().getFullYear();
 	const years = Array.from({ length: 5 }, (_, i) => currentYear - i);
@@ -165,6 +169,41 @@
 	let effTrendConfig = $derived(buildChartConfig(effTrendSeries));
 
 	let carsText = $derived(`${carCount} ${carCount === 1 ? 'vehicle' : 'vehicles'}`);
+	let shareOpen = $state(false);
+	let shareInput = $derived.by((): YearShareInput => {
+		const own = new Set(ownVehicleIds);
+		const ownSeries = [...(results?.running.series ?? []), ...(results?.fills.series ?? [])].filter(
+			s => own.has(s.key)
+		);
+		const carNames = [...new Set(ownSeries.map(s => s.label))];
+		const cheapestKey = (results?.running.series ?? [])
+			.filter(s => (s.values[0] ?? 0) > 0)
+			.reduce<{ key: string; value: number } | null>((best, s) => {
+				const value = s.values[0] ?? 0;
+				return !best || value < best.value ? { key: s.key, value } : best;
+			}, null)?.key;
+		const cheapestIsOwn = !!cheapest && !!cheapestKey && own.has(cheapestKey);
+		const distance = monthly?.totals.distance ?? 0;
+		const avgEff = results?.efficiency.totals.value ?? null;
+		return {
+			year: selectedYear,
+			soFar,
+			currency,
+			total,
+			change,
+			expenses: tally.expenses,
+			fills: tally.fills,
+			biggestMonth: peak ? { name: monthName(peak.bucket, 'long'), value: peak.value } : null,
+			categories: categories.map(c => ({ label: c.label, value: c.value })),
+			distance: distance > 0 ? { value: distance, unitLabel: distLong } : null,
+			efficiency: avgEff != null ? { value: avgEff, label: efficiencyLabel } : null,
+			cars: { count: carCount, names: carNames },
+			cheapest:
+				cheapest && cheapestIsOwn
+					? { name: cheapest.label, value: cheapest.value, unitShort: distShort }
+					: null
+		};
+	});
 	let detailTiles = $derived.by(() => {
 		const avgEff = results?.efficiency.totals.value ?? null;
 		const perDistance = monthly?.totals.perDistance ?? null;
@@ -189,7 +228,13 @@
 </script>
 
 <div class="space-y-6 md:space-y-8">
-	<div class="flex justify-end">
+	<div class="flex flex-wrap items-center justify-end gap-2">
+		{#if results && total > 0 && !isLoading && !error}
+			<Button variant="outline" onclick={() => (shareOpen = true)}>
+				<Share2 aria-hidden="true" />
+				Share year
+			</Button>
+		{/if}
 		<Select.Root type="single" value={String(selectedYear)} onValueChange={handleYearChange}>
 			<Select.Trigger aria-label="{selectedYear}, report year" class="w-fit gap-2 font-medium">
 				{selectedYear}
@@ -374,3 +419,7 @@
 {#snippet sharedNote()}
 	<SharedCurrencyNote coverage={monthly?.coverage} currency={currency ?? undefined} />
 {/snippet}
+
+{#if results && total > 0}
+	<ShareYearDialog bind:open={shareOpen} input={shareInput} />
+{/if}
