@@ -272,6 +272,7 @@ src/api/sync/__tests__/async-tx-atomicity.test.ts
 src/api/sync/__tests__/backup-chosen-providers.test.ts
 src/api/sync/__tests__/backup-createbackup-keys.test.ts
 src/api/sync/__tests__/backup-format-fixture.test.ts
+src/api/sync/__tests__/backup-minor-units.test.ts
 src/api/sync/__tests__/backup-orchestrator-config-merge.test.ts
 src/api/sync/__tests__/backup-orchestrator-execute.test.ts
 src/api/sync/__tests__/backup-orchestrator-lock.test.ts
@@ -280,8 +281,12 @@ src/api/sync/__tests__/backup-photos-export.test.ts
 src/api/sync/__tests__/backup-photos-fixture.test.ts
 src/api/sync/__tests__/backup-photos-providers.test.ts
 src/api/sync/__tests__/backup-provider-read-errors.test.ts
+src/api/sync/__tests__/backup-ref-validation-coverage.test.ts
 src/api/sync/__tests__/backup-service.property.test.ts
 src/api/sync/__tests__/backup-settings-live-providers.test.ts
+src/api/sync/__tests__/backup-snapshot.test.ts
+src/api/sync/__tests__/backup-unique-constraint-coverage.test.ts
+src/api/sync/__tests__/backup.test.ts
 src/api/sync/__tests__/business-mileage-rate-roundtrip.test.ts
 src/api/sync/__tests__/catalog-model-id-roundtrip.test.ts
 src/api/sync/__tests__/charger-type-roundtrip.test.ts
@@ -290,11 +295,13 @@ src/api/sync/__tests__/community-consent-roundtrip.test.ts
 src/api/sync/__tests__/created-by-roundtrip.test.ts
 src/api/sync/__tests__/csv-special-chars-roundtrip.test.ts
 src/api/sync/__tests__/maintenance-fields-roundtrip.test.ts
+src/api/sync/__tests__/money-cents-fields-guard.test.ts
 src/api/sync/__tests__/photo-entity-type-allowlist-sync.test.ts
 src/api/sync/__tests__/photo-only-zip-settings.test.ts
 src/api/sync/__tests__/reminder-split-config-roundtrip.test.ts
 src/api/sync/__tests__/reminder-time-zone-roundtrip.test.ts
 src/api/sync/__tests__/restore-atomicity.test.ts
+src/api/sync/__tests__/restore-bind-parameter-cap.test.ts
 src/api/sync/__tests__/restore-conflict-tenant-scope.test.ts
 src/api/sync/__tests__/restore-damaged-archive-fuzz.test.ts
 src/api/sync/__tests__/restore-drivers.test.ts

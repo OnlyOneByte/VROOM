@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { getTableColumns } from 'drizzle-orm';
+import { getTableColumns, type Table } from 'drizzle-orm';
 import { createInsertSchema } from 'drizzle-zod';
 import fc from 'fast-check';
 import { CONFIG, TABLE_SCHEMA_MAP } from '../../../config';
@@ -16,6 +16,7 @@ import {
   vehicleFinancing,
   vehicles,
 } from '../../../db/schema';
+import { sqliteSource } from '../../../test-helpers/sqlite-source';
 import { DEFAULT_UNIT_PREFERENCES, type ParsedBackupData } from '../../../types';
 import { BACKUP_CHECK_REASONS, backupService, coerceRow } from '../backup';
 
@@ -34,10 +35,10 @@ const COLUMN_NAME_DEFAULTS: Record<string, string> = {
 };
 
 function buildMinimalStringRow(
-  table: Parameters<typeof getTableColumns>[0],
+  table: Table,
   overrides: Record<string, string> = {}
 ): Record<string, string> {
-  const columns = getTableColumns(table);
+  const columns = getTableColumns(sqliteSource(table));
   const row: Record<string, string> = {};
 
   for (const [name, col] of Object.entries(columns)) {
