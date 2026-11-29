@@ -13,8 +13,8 @@ stubbed VROOM module means the test exercises a hand-written *re-implementation*
 instead of the shipping code.
 
 **Rule: never `mock.module` a VROOM module.** Mocking a *third-party* package you
-never test directly is tolerable — `@aws-sdk/client-s3` /
-`@aws-sdk/s3-request-presigner` and `hono/bun` are the only ones in the tree.
+never test directly is tolerable, but the tree has no `mock.module` calls left; the
+S3 ones were removed in #1701. Prefer the patterns below.
 
 ## Pattern 1 — constructor-inject the client (SDK-object APIs)
 
@@ -39,8 +39,10 @@ Seams exist at three layers — pick the lowest one that covers your test:
 | Service | `GoogleDriveProvider`, `GooglePhotosProvider` | the matching service | the `StorageProvider` contract (upload/download/list/delete) |
 | Collaborator factory | `GoogleDriveStrategy`, `processBatch` | `GoogleDriveStrategyDeps` / `SyncWorkerDeps` | backup orchestration (zip/sheets/both/partial-failure/retention), photo-sync batches |
 
-`S3CompatProvider` is the exception with no seam — it builds its `S3Client` in the
-constructor, which is why its tests `mock.module` the AWS SDK.
+`S3CompatProvider` is the exception with no constructor seam — it builds its `S3Client`
+in the constructor. `s3-compat-provider.test.ts` replaces that client's `send` on the
+built instance, and `s3-real-client.test.ts` runs the real client against a fake S3
+server through `outboundResolver`. Neither uses `mock.module`.
 
 ## Pattern 2 — stub `globalThis.fetch` (raw-HTTP APIs)
 

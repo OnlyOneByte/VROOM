@@ -5,6 +5,7 @@
 		".svelte-kit/non-ambient.d.ts",
 		"e2e/**/*.ts",
 		"e2e-a11y/**/*.ts",
+		"screenshots/**/*.ts",
 		"playwright.config.ts"
 	]
 }

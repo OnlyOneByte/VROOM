@@ -64,8 +64,18 @@ export const STORAGE_CATALOG: StorageCatalogEntry[] = [
 			{ key: 'region', label: 'Region', kind: 'text', required: true }
 		],
 		secrets: [
-			{ key: 'accessKeyId', label: 'Access Key ID', required: true },
-			{ key: 'secretAccessKey', label: 'Secret Access Key', required: true }
+			{
+				key: 'accessKeyId',
+				label: 'Access Key ID',
+				required: true,
+				reenterWhenChanged: ['endpoint']
+			},
+			{
+				key: 'secretAccessKey',
+				label: 'Secret Access Key',
+				required: true,
+				reenterWhenChanged: ['endpoint']
+			}
 		],
 		features: {
 			photoOnly: false,
@@ -115,7 +125,8 @@ function modelEntry(
 					{
 						key: 'apiKey',
 						label: 'API key',
-						required: options.apiKey === true
+						required: options.apiKey === true,
+						reenterWhenChanged: ['baseUrl']
 					}
 				]
 			: [],
