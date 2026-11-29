@@ -19,6 +19,7 @@ export const routes = {
 	vehicles: '/vehicles',
 	vehicleNew: '/vehicles/new',
 	reminders: '/reminders',
+	reminderNew: '/reminders/new',
 	assistant: '/assistant'
 } as const;
 
@@ -27,6 +28,7 @@ export const paramRoutes = {
 	insurancePolicyEdit: '/insurance/[id]/edit',
 	insuranceTermEdit: '/insurance/[id]/terms/[termId]/edit',
 	insuranceTermNew: '/insurance/[id]/terms/new',
+	reminderEdit: '/reminders/[id]/edit',
 	vehicle: '/vehicles/[id]',
 	vehicleEdit: '/vehicles/[id]/edit',
 	vehicleOdometerNew: '/vehicles/[id]/odometer/new',

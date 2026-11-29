@@ -1,16 +1,19 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import * as Dialog from '#lib/components/ui/dialog/index.ts';
+	import { ArrowLeft, LoaderCircle } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { Textarea } from '#lib/components/ui/textarea/index.ts';
-	import { LoaderCircle } from '@lucide/svelte';
+	import FormActionBar from '#lib/components/common/form-action-bar.svelte';
+	import FormLayout from '#lib/components/common/form-layout.svelte';
+	import PageHeader from '#lib/components/common/page-header.svelte';
 	import { reminderApi } from '#lib/services/reminder-api.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import DemoSaveNote, { DEMO_SAVE_NOTE_ID } from '#lib/components/common/demo-save-note.svelte';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { focusFirstProblem } from '#lib/utils/focus.ts';
+	import { gotoDynamic } from '#lib/utils/navigation.ts';
 	import type { ReminderWithVehicles, Vehicle } from '#lib/types/index.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { ReminderFormState } from './reminder-form/reminder-form-state.svelte';
@@ -25,13 +28,12 @@
 	import ReminderVehicleFields from './reminder-form/ReminderVehicleFields.svelte';
 
 	interface Props {
-		open: boolean;
 		reminder?: ReminderWithVehicles | null;
 		vehicles: Vehicle[];
-		onSaved: () => void;
+		returnTo: string;
 	}
 
-	let { open = $bindable(), reminder = null, vehicles, onSaved }: Props = $props();
+	let { reminder = null, vehicles, returnTo }: Props = $props();
 
 	const form = new ReminderFormState();
 	let formEl = $state<HTMLFormElement | null>(null);
@@ -40,14 +42,17 @@
 
 	onMount(() => trackPendingSave(() => form.isSubmitting));
 
-	let lastKey = $state('');
+	let lastKey = $state<string | null>(null);
 	$effect(() => {
-		const key = `${open}:${reminder?.reminder.id ?? 'new'}`;
+		const key = reminder?.reminder.id ?? 'new';
 		if (key === lastKey) return;
 		lastKey = key;
-		if (!open) return;
 		form.load(reminder, vehicles);
 	});
+
+	function leave() {
+		void gotoDynamic(returnTo);
+	}
 
 	async function handleSubmit() {
 		if (demo) return;
@@ -56,6 +61,7 @@
 			return;
 		}
 		form.isSubmitting = true;
+		let saved = false;
 		try {
 			const payload = form.toPayload();
 			if (reminder) {
@@ -65,8 +71,7 @@
 				await reminderApi.create(payload);
 				appStore.addNotification({ type: 'success', message: 'Reminder created' });
 			}
-			open = false;
-			onSaved();
+			saved = true;
 		} catch (error) {
 			if (import.meta.env.DEV) console.error('Failed to save reminder:', error);
 			const fieldErrors = serverFieldErrors(error);
@@ -84,68 +89,86 @@
 		} finally {
 			form.isSubmitting = false;
 		}
+		if (saved) await gotoDynamic(returnTo);
 	}
 </script>
 
-<Dialog.Root bind:open>
-	<Dialog.Content class="sm:max-w-lg max-h-[90vh] overflow-y-auto">
-		<Dialog.Header>
-			<Dialog.Title>{isEdit ? 'Edit reminder' : 'New reminder'}</Dialog.Title>
-			<Dialog.Description>
-				{isEdit
-					? 'Change what this reminder does and when it’s due.'
-					: 'Remind yourself about maintenance and renewals, or have a recurring cost added for you.'}
-			</Dialog.Description>
-		</Dialog.Header>
-
-		<form
-			bind:this={formEl}
-			onsubmit={e => {
-				e.preventDefault();
-				handleSubmit();
-			}}
-			class="space-y-4"
+<FormLayout>
+	<div class="mb-6">
+		<PageHeader
+			variant="display"
+			title={isEdit ? 'Edit reminder' : 'New reminder'}
+			description={isEdit
+				? 'Change what this reminder does and when it’s due.'
+				: 'Remind yourself about maintenance and renewals, or have a recurring cost added for you.'}
 		>
-			<ReminderBasicsFields {form} />
+			{#snippet back()}
+				<Button
+					variant="outline"
+					size="icon-lg"
+					class="shrink-0 rounded-full"
+					aria-label="Back to Reminders"
+					onclick={leave}
+				>
+					<ArrowLeft class="size-5" />
+				</Button>
+			{/snippet}
+		</PageHeader>
+	</div>
 
-			{#if form.values.kind === 'expense'}
-				<ReminderExpenseFields {form} />
-			{/if}
+	<form
+		bind:this={formEl}
+		onsubmit={e => {
+			e.preventDefault();
+			handleSubmit();
+		}}
+		class="space-y-4"
+	>
+		<ReminderBasicsFields {form} />
 
-			{#if form.hasMileageAxis}
-				<ReminderMileageFields {form} {vehicles} />
-			{/if}
+		{#if form.values.kind === 'expense'}
+			<ReminderExpenseFields {form} />
+		{/if}
 
-			{#if form.hasTimeAxis}
-				<ReminderScheduleFields {form} />
-			{/if}
+		{#if form.hasMileageAxis}
+			<ReminderMileageFields {form} {vehicles} />
+		{/if}
 
-			<ReminderVehicleFields {form} {vehicles} />
+		{#if form.hasTimeAxis}
+			<ReminderScheduleFields {form} />
+		{/if}
 
-			<div class="space-y-2">
-				<Label for="reminder-description">Notes (optional)</Label>
-				<Textarea
-					id="reminder-description"
-					bind:value={form.values.description}
-					rows={2}
-					placeholder="Any extra details…"
-				/>
-			</div>
+		<ReminderVehicleFields {form} {vehicles} />
 
+		<div class="space-y-2">
+			<Label for="reminder-description">Notes (optional)</Label>
+			<Textarea
+				id="reminder-description"
+				bind:value={form.values.description}
+				rows={2}
+				placeholder="Any extra details…"
+			/>
+		</div>
+
+		<FormActionBar>
 			{#if demo}
-				<DemoSaveNote class="text-right" />
+				<DemoSaveNote />
 			{/if}
-			<Dialog.Footer>
+			<div class="ml-auto flex items-center gap-3">
 				<Button
 					type="button"
 					variant="outline"
-					onclick={() => (open = false)}
+					size="lg"
+					class="rounded-full"
+					onclick={leave}
 					disabled={form.isSubmitting}
 				>
 					Cancel
 				</Button>
 				<Button
 					type="submit"
+					size="lg"
+					class="rounded-full"
 					disabled={form.isSubmitting || vehicles.length === 0}
 					aria-disabled={demo || undefined}
 					aria-describedby={demo ? DEMO_SAVE_NOTE_ID : undefined}
@@ -157,7 +180,7 @@
 						{isEdit ? 'Save changes' : 'Create reminder'}
 					{/if}
 				</Button>
-			</Dialog.Footer>
-		</form>
-	</Dialog.Content>
-</Dialog.Root>
+			</div>
+		</FormActionBar>
+	</form>
+</FormLayout>

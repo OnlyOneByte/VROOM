@@ -1,6 +1,7 @@
 <script lang="ts">
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
-	import { onMount, tick } from 'svelte';
+	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { Bell, BellRing, RefreshCw, Car, Plus, Check } from '@lucide/svelte';
 	import { reminderApi } from '#lib/services/reminder-api.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
@@ -8,7 +9,6 @@
 	import { formatDate, formatNumber } from '#lib/utils/formatters.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import { isReminderTimeDue } from '#lib/utils/reminder-helpers.ts';
-	import { focusLeftOn } from '#lib/utils/focus.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
@@ -24,9 +24,8 @@
 	} from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.ts';
 	import { resolve } from '$app/paths';
-	import { routes } from '#lib/routes.ts';
+	import { paramRoutes, routes } from '#lib/routes.ts';
 	import PageHeader from '#lib/components/common/page-header.svelte';
-	import ReminderForm from '#lib/components/reminders/ReminderForm.svelte';
 	import MaterializedExpensesDialog from '#lib/components/reminders/MaterializedExpensesDialog.svelte';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 
@@ -40,17 +39,8 @@
 	let reminderNames = $derived(new Map(reminders.map(r => [r.reminder.id, r.reminder.name])));
 	let unreadNotifications = $derived(notifications.filter(n => !n.isRead));
 
-	let formOpen = $state(false);
-	let editingReminder = $state<ReminderWithVehicles | null>(null);
-
-	function openCreate() {
-		editingReminder = null;
-		formOpen = true;
-	}
-
 	function openEdit(item: ReminderWithVehicles) {
-		editingReminder = item;
-		formOpen = true;
+		void goto(resolve(paramRoutes.reminderEdit, { id: item.reminder.id }));
 	}
 
 	let materializedOpen = $state(false);
@@ -101,21 +91,6 @@
 		} finally {
 			isLoading = false;
 		}
-	}
-
-	let newReminderButton = $state<HTMLElement | null>(null);
-
-	async function afterSave() {
-		const created = editingReminder === null;
-		try {
-			await fetchAll();
-		} catch {
-			await load();
-			return;
-		}
-		if (!created) return;
-		await tick();
-		if (focusLeftOn(newReminderButton)) newReminderButton?.focus();
 	}
 
 	async function runDueReminders() {
@@ -248,7 +223,7 @@
 				</Button>
 			{/if}
 			{#if !isLoading && !loadError && reminders.length > 0 && vehicles.length > 0}
-				<Button size="lg" bind:ref={newReminderButton} onclick={openCreate}>
+				<Button size="lg" href={resolve(routes.reminderNew)}>
 					<Plus class="mr-2 h-4 w-4" />
 					New reminder
 				</Button>
@@ -287,7 +262,7 @@
 				schedules, and VROOM will track when they're due.
 			{/snippet}
 			{#snippet action()}
-				<Button size="lg" onclick={openCreate}>
+				<Button size="lg" href={resolve(routes.reminderNew)}>
 					<Plus class="mr-2 h-4 w-4" />
 					New reminder
 				</Button>
@@ -428,7 +403,6 @@
 			</Card.Content>
 		</Card.Root>
 	{/if}
-	<ReminderForm bind:open={formOpen} reminder={editingReminder} {vehicles} onSaved={afterSave} />
 
 	<MaterializedExpensesDialog
 		bind:open={materializedOpen}
