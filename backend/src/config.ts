@@ -110,6 +110,26 @@ const envSchema = z.object({
   VAPID_PUBLIC_KEY: z.string().optional(),
   VAPID_PRIVATE_KEY: z.string().optional(),
   VAPID_SUBJECT: z.string().optional(),
+  REMINDER_SCHEDULER_INTERVAL_MINUTES: z
+    .string()
+    .default('60')
+    .transform((val) => {
+      const minutes = Number(val);
+      if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440)
+        throw new Error(
+          'REMINDER_SCHEDULER_INTERVAL_MINUTES must be a whole number from 0 to 1440'
+        );
+      return minutes;
+    }),
+  REMINDER_SCHEDULER_START_HOUR: z
+    .string()
+    .default('8')
+    .transform((val) => {
+      const hour = Number(val);
+      if (!Number.isInteger(hour) || hour < 0 || hour > 23)
+        throw new Error('REMINDER_SCHEDULER_START_HOUR must be a whole number from 0 to 23');
+      return hour;
+    }),
   COMMUNITY_STATS: z.enum(['off', 'local']).default('local'),
   LOCAL_OCR: z.enum(['on', 'off']).default('on'),
   COMMUNITY_STATS_MIN_GROUP: z
@@ -261,6 +281,12 @@ export const CONFIG = {
     releasePeriodMs: 30 * 24 * 60 * 60 * 1000,
     maxJitterMs: 60 * 60 * 1000,
     slowRunWarnMs: 30_000,
+  },
+  reminderScheduler: {
+    enabled: env.REMINDER_SCHEDULER_INTERVAL_MINUTES > 0 && env.NODE_ENV !== 'test',
+    intervalMs: env.REMINDER_SCHEDULER_INTERVAL_MINUTES * 60_000,
+    startHour: env.REMINDER_SCHEDULER_START_HOUR,
+    firstRunDelayMs: 60_000,
   },
   syncWorker: {
     enabled: env.NODE_ENV !== 'test',
