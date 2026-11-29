@@ -98,6 +98,19 @@ describe('ShareVehicleDialog "People with access"', () => {
 		expect(screen.queryByText('u-s6')).toBeNull();
 	});
 
+	test('only accepted members get a Permissions button', async () => {
+		render(ShareVehicleDialog, {
+			props: { open: true, vehicleId: 'v1', vehicleName: 'Daily Driver' }
+		});
+
+		expect(
+			await screen.findByRole('button', { name: 'Permissions for Sam Rivera' })
+		).toBeInTheDocument();
+		expect(
+			screen.queryByRole('button', { name: 'Permissions for pending@example.com' })
+		).toBeNull();
+	});
+
 	test("a member who has added photos shows their usage against the cap; one who can't add any doesn't", async () => {
 		render(ShareVehicleDialog, {
 			props: { open: true, vehicleId: 'v1', vehicleName: 'Daily Driver' }

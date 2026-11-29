@@ -1,0 +1,174 @@
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { VehiclePerson } from '#lib/services/permission-api.ts';
+
+const api = vi.hoisted(() => ({
+	people: vi.fn<(vehicleId: string) => Promise<VehiclePerson[]>>(),
+	setOverride: vi.fn(() => Promise.resolve()),
+	clearOverride: vi.fn(() => Promise.resolve()),
+	addRole: vi.fn(() => Promise.resolve()),
+	removeRole: vi.fn(() => Promise.resolve())
+}));
+
+vi.mock('#lib/services/permission-api.ts', () => ({
+	permissionApi: {
+		people: (id: string) => api.people(id),
+		descriptors: () =>
+			Promise.resolve([
+				{ id: 'vehicle.trip.write', label: 'Log trips', scope: 'vehicle', grantable: true },
+				{
+					id: 'vehicle.financing.read',
+					label: 'See loan and insurance',
+					scope: 'vehicle',
+					grantable: true,
+					sensitive: true
+				},
+				{ id: 'vehicle.delete', label: 'Delete the car', scope: 'vehicle', grantable: false },
+				{ id: 'server.users.read', label: 'See users', scope: 'server', grantable: true }
+			]),
+		vehicleRoles: () =>
+			Promise.resolve([
+				{ id: 'builtin_editor', key: 'editor', name: 'Editor', builtIn: true, permissions: [] },
+				{ id: 'custom-weekend', key: null, name: 'Weekend driver', builtIn: false, permissions: [] }
+			]),
+		setOverride: api.setOverride,
+		clearOverride: api.clearOverride,
+		addRole: api.addRole,
+		removeRole: api.removeRole
+	}
+}));
+
+const MemberPermissionsSheet = (await import('../MemberPermissionsSheet.svelte')).default;
+
+const sam = (over: Partial<VehiclePerson> = {}): VehiclePerson => ({
+	userId: 'u-sam',
+	displayName: 'Sam',
+	owner: false,
+	roles: [{ id: 'builtin_editor', key: 'editor', name: 'Editor', builtIn: true }],
+	overrides: [],
+	permissions: [{ permission: 'vehicle.trip.write', via: 'role', roleIds: ['builtin_editor'] }],
+	...over
+});
+
+function open() {
+	render(MemberPermissionsSheet, {
+		props: {
+			open: true,
+			vehicleId: 'v1',
+			vehicleName: 'Daily Driver',
+			userId: 'u-sam',
+			name: 'Sam'
+		}
+	});
+}
+
+const rowFor = async (label: string) =>
+	(await screen.findByText(label)).closest('li') as HTMLElement;
+
+beforeEach(() => {
+	api.people.mockReset().mockResolvedValue([sam()]);
+	api.setOverride.mockClear();
+	api.clearOverride.mockClear();
+});
+afterEach(cleanup);
+
+describe('per-person permissions on a shared car', () => {
+	test('groups grantable car permissions by area, sensitive areas first and open', async () => {
+		open();
+
+		await screen.findByText('Log trips');
+		const areas = [...document.querySelectorAll('details')];
+		expect(areas.map(a => a.querySelector('summary span')?.textContent)).toEqual(['Loan', 'Trips']);
+		expect(areas.map(a => a.open)).toEqual([true, false]);
+		expect(screen.queryByText('Delete the car')).toBeNull();
+		expect(screen.queryByText('See users')).toBeNull();
+		const trips = await rowFor('Log trips');
+		expect(trips).toHaveTextContent('On from Editor');
+		expect(within(trips).getByText('On')).toBeInTheDocument();
+		expect(await rowFor('See loan and insurance')).toHaveTextContent('Off: no role gives it');
+	});
+
+	test('while a change is saving, every control waits, so a second click sends nothing', async () => {
+		let finish = () => {};
+		api.setOverride.mockImplementationOnce(() => new Promise<void>(resolve => (finish = resolve)));
+		open();
+
+		const group = await screen.findByRole('radiogroup', { name: 'Log trips for Sam' });
+		const deny = within(group).getByRole('radio', { name: 'Deny' });
+		await fireEvent.click(deny);
+		deny.focus();
+		await fireEvent.click(within(group).getByRole('radio', { name: 'Allow' }));
+		await fireEvent.click(
+			within(screen.getByRole('radiogroup', { name: 'See loan and insurance for Sam' })).getByRole(
+				'radio',
+				{ name: 'Deny' }
+			)
+		);
+
+		expect(api.setOverride).toHaveBeenCalledTimes(1);
+		expect(group).toHaveAttribute('aria-readonly', 'true');
+		expect(within(group).getByRole('radio', { name: 'Deny' })).not.toBeDisabled();
+		expect(document.activeElement).toBe(deny);
+		finish();
+		await vi.waitFor(() => expect(group).not.toHaveAttribute('aria-readonly'));
+		expect(document.activeElement).toBe(within(group).getByRole('radio', { name: 'Deny' }));
+	});
+
+	test('each row is a labelled three-way radio group a keyboard can reach', async () => {
+		open();
+
+		const group = await screen.findByRole('radiogroup', { name: 'Log trips for Sam' });
+		const options = within(group).getAllByRole('radio');
+		expect(options.map(o => o.textContent?.trim())).toEqual(['Deny', 'Default', 'Allow']);
+		expect(within(group).getByRole('radio', { name: 'Default' })).toHaveAttribute(
+			'aria-checked',
+			'true'
+		);
+	});
+
+	test('choosing Deny saves an override and the row then reads denied and off', async () => {
+		open();
+		api.people.mockResolvedValue([
+			sam({ overrides: [{ permission: 'vehicle.trip.write', effect: 'deny' }], permissions: [] })
+		]);
+
+		const group = await screen.findByRole('radiogroup', { name: 'Log trips for Sam' });
+		await fireEvent.click(within(group).getByRole('radio', { name: 'Deny' }));
+
+		expect(api.setOverride).toHaveBeenCalledWith('v1', 'u-sam', 'vehicle.trip.write', 'deny');
+		const trips = await rowFor('Log trips');
+		await vi.waitFor(() => expect(trips).toHaveTextContent('Denied just for Sam'));
+		expect(within(trips).getByText('Off')).toBeInTheDocument();
+	});
+
+	test('choosing Default removes the override and the area stays open around it', async () => {
+		api.people.mockResolvedValueOnce([
+			sam({ overrides: [{ permission: 'vehicle.trip.write', effect: 'deny' }], permissions: [] })
+		]);
+		open();
+
+		const group = await screen.findByRole('radiogroup', { name: 'Log trips for Sam' });
+		const trips = group.closest('details') as HTMLDetailsElement;
+		expect(trips.open).toBe(true);
+		await fireEvent.click(within(group).getByRole('radio', { name: 'Default' }));
+
+		expect(api.clearOverride).toHaveBeenCalledWith('v1', 'u-sam', 'vehicle.trip.write');
+		await vi.waitFor(() => expect(trips).toHaveTextContent('On from Editor'));
+		expect(trips.open).toBe(true);
+	});
+
+	test('the share role chip has no remove button; a custom role does', async () => {
+		api.people.mockResolvedValue([
+			sam({
+				roles: [
+					{ id: 'builtin_editor', key: 'editor', name: 'Editor', builtIn: true },
+					{ id: 'custom-weekend', key: null, name: 'Weekend driver', builtIn: false }
+				]
+			})
+		]);
+		open();
+
+		await screen.findByRole('button', { name: 'Remove the Weekend driver role' });
+		expect(screen.queryByRole('button', { name: 'Remove the Editor role' })).toBeNull();
+	});
+});

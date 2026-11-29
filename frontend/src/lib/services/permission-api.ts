@@ -1,0 +1,71 @@
+import { apiClient } from './api-client';
+import { buildQueryString } from './api-utils';
+
+export interface PermissionDescriptor {
+	id: string;
+	label: string;
+	scope: 'server' | 'account' | 'vehicle';
+	grantable: boolean;
+	implies?: string[];
+	sensitive?: boolean;
+}
+
+export interface VehicleRole {
+	id: string;
+	key: string | null;
+	name: string;
+	builtIn: boolean;
+	permissions: string[];
+}
+
+export type OverrideEffect = 'allow' | 'deny';
+
+export interface VehiclePerson {
+	userId: string;
+	displayName: string | null;
+	owner: boolean;
+	roles: { id: string; key: string | null; name: string; builtIn: boolean }[];
+	overrides: { permission: string; effect: OverrideEffect }[];
+	permissions: { permission: string; via: 'owner' | 'override' | 'role'; roleIds: string[] }[];
+}
+
+const target = (vehicleId: string, userId: string) => ({
+	userId,
+	scope: 'vehicle' as const,
+	scopeId: vehicleId
+});
+
+export const permissionApi = {
+	async descriptors(): Promise<PermissionDescriptor[]> {
+		return (await apiClient.get<{ permissions: PermissionDescriptor[] }>('/auth/capabilities'))
+			.permissions;
+	},
+
+	async vehicleRoles(): Promise<VehicleRole[]> {
+		return apiClient.get<VehicleRole[]>(`/roles${buildQueryString({ scope: 'vehicle' })}`);
+	},
+
+	async people(vehicleId: string): Promise<VehiclePerson[]> {
+		return apiClient.get<VehiclePerson[]>(`/vehicles/${vehicleId}/people`);
+	},
+
+	async setOverride(vehicleId: string, userId: string, permission: string, effect: OverrideEffect) {
+		await apiClient.put('/overrides', { ...target(vehicleId, userId), permission, effect });
+	},
+
+	async clearOverride(vehicleId: string, userId: string, permission: string) {
+		await apiClient.delete(
+			`/overrides${buildQueryString({ ...target(vehicleId, userId), permission })}`
+		);
+	},
+
+	async addRole(vehicleId: string, userId: string, roleId: string) {
+		await apiClient.post('/role-assignments', { userId, roleId, scopeId: vehicleId });
+	},
+
+	async removeRole(vehicleId: string, userId: string, roleId: string) {
+		await apiClient.delete(
+			`/role-assignments${buildQueryString({ userId, roleId, scopeId: vehicleId })}`
+		);
+	}
+};
