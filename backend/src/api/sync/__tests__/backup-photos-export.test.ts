@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
+import type { BackupPhotoFile } from '../../../types';
 import { inspectZip, readZipEntries } from '../../../utils/zip';
 import {
   FAKE_PROVIDER_ID,
@@ -86,9 +87,7 @@ describe('backup download with photos', () => {
     const metadata = JSON.parse(Buffer.from(files.get('metadata.json') ?? []).toString('utf-8'));
     expect(metadata.version).toBe('3.2.0');
     expect(metadata.photosLeftOut).toEqual({ overBudget: 0, unreadable: 0 });
-    const manifest = new Map(
-      (metadata.photoFiles as { photoId: string }[]).map((f) => [f.photoId, f])
-    );
+    const manifest = new Map((metadata.photoFiles as BackupPhotoFile[]).map((f) => [f.photoId, f]));
     expect(manifest.get('photo-receipt')).toEqual({
       photoId: 'photo-receipt',
       file: 'photos/photo-receipt.jpg',
