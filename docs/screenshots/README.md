@@ -1,13 +1,13 @@
 # README screenshots
 
-The images in the top-level README come from the demo garage, the read-only sample data a server offers when `DEMO_MODE` is on. Each image has a light version (`<name>.png`) and a dark version (`<name>-dark.png`). The README picks between them with `<picture>`, so GitHub shows the one that matches the reader's theme.
+The images in the top-level README come from the demo garage, the read-only sample data a server offers when `DEMO_MODE` is on. Each image has a light version (`<name>.png`, or `.gif`) and a dark version (`<name>-dark.png` or `-dark.gif`). The README picks between them with `<picture>`, so GitHub shows the one that matches the reader's theme.
 
 | File | What it shows | Size |
 |---|---|---|
 | `dashboard.png` | Home dashboard | 1280×900 |
 | `dashboard-mobile.png` | Home dashboard on a phone | 375×812 |
 | `vehicle-finance.png` | The Finance tab for the Daily Driver, which has the loan | 1280×900 |
-| `analytics.png` | Explore, the first tab of Analytics | 1280×900 |
+| `analytics.png` | Explore, the first tab of Analytics | 1280×1050 |
 | `add-expense.gif` | Filling in a new expense. Saving is off in the demo, so the GIF stops before saving | 1280×760 |
 
 ## Retake them

@@ -5,6 +5,7 @@ const API = process.env['SHOTS_API_URL'] ?? 'http://127.0.0.1:3001';
 const HIDE_DEMO_BANNER = '[data-testid="demo-banner"]{display:none!important}';
 
 const DESKTOP = { width: 1280, height: 900 };
+const EXPLORE = { width: 1280, height: 1050 };
 const PHONE = { width: 375, height: 812 };
 const GIF = { width: 1280, height: 760 };
 
@@ -84,7 +85,7 @@ for (const scheme of ['light', 'dark'] as const) {
 		});
 
 		test('analytics', async ({ page }) => {
-			await page.setViewportSize(DESKTOP);
+			await page.setViewportSize(EXPLORE);
 			await openDemoGarage(page);
 			await page.goto('/analytics');
 			await shoot(page, 'analytics', scheme);
