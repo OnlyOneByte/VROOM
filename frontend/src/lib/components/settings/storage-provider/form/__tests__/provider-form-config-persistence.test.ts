@@ -471,7 +471,12 @@ describe('ProviderForm — a settings save that fails is reported, not announced
 			...SETTINGS_RESPONSE,
 			backupConfig: {
 				providers: {
-					'drive-1': { enabled: true, folderPath: 'Backups', retentionCount: 10, includePhotos: true }
+					'drive-1': {
+						enabled: true,
+						folderPath: 'Backups',
+						retentionCount: 10,
+						includePhotos: true
+					}
 				}
 			}
 		});

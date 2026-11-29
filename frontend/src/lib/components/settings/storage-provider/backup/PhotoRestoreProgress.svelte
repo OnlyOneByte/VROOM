@@ -89,8 +89,8 @@
 		{#if !status.finished}
 			<AlertDescription>
 				<p>
-					Your data is already restored. If you restore another backup before this finishes,
-					restore it again afterwards to bring back its photos too.
+					Your data is already restored. If you restore another backup before this finishes, restore
+					it again afterwards to bring back its photos too.
 				</p>
 				{#if failures >= FAILURES_BEFORE_NOTICE}
 					<p data-testid="photo-restore-check-failed">
