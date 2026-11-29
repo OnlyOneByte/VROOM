@@ -30,7 +30,7 @@ Screenshots show the demo data from `bun run db:seed`.
 
 - **Open Source** — fork, customize, and host it yourself with full control over your data
 - **Open Format** — backups are ZIP files of plain CSV, so there's zero lock-in
-- **Your Own Storage** — backups go straight to your Google Drive (with an optional Google Sheets copy) or to any S3-compatible bucket, including a self-hosted MinIO
+- **Your Own Storage** — backups go straight to your Google Drive (with an optional Google Sheets copy) to any S3-compatible bucket, including a self-hosted MinIO, or to a WebDAV folder such as Nextcloud or a NAS
 - **Privacy First** — your data lives on your server and in the storage you connect. AI features are opt-in and use your own API key
 
 ## Features
@@ -45,11 +45,11 @@ Screenshots show the demo data from `bun run db:seed`.
 - ⏰ Reminders by date, mileage or both, for maintenance and recurring expenses, with optional web push notifications
 - 👥 Vehicle sharing with other VROOM users
 - 📥 CSV import from Fuelio, Fuelly and Drivvo, or any CSV with manual column mapping, and CSV export of expenses
-- 📷 Photos for receipts, vehicles, odometer readings and insurance, stored in Google Drive, Google Photos or S3-compatible storage
+- 📷 Photos for receipts, vehicles, odometer readings and insurance, stored in Google Drive, Google Photos, S3-compatible storage or WebDAV
 - 📅 A private calendar link with your reminders, insurance renewals and loan payments, for Google, Apple or Outlook Calendar
 - 🧾 Receipt scanning that fills in the expense form, with a built-in text reader on your server or an AI vision model you configure
 - 💬 An assistant that answers questions about your vehicles and costs, using Anthropic, Gemini or any OpenAI-compatible model
-- 💾 ZIP backups to Google Drive or S3-compatible storage, Google Sheets sync, and restore from a backup file
+- 💾 ZIP backups to Google Drive, S3-compatible storage or WebDAV, Google Sheets sync, and restore from a backup file
 - 🔐 Sign-in with Google or GitHub (OAuth)
 - 🐳 Docker images for self-hosting
 

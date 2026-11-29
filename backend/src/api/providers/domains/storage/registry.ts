@@ -27,6 +27,7 @@ import { GoogleDriveProvider } from './google-drive-provider';
 import { GooglePhotosProvider } from './google-photos-provider';
 import { S3CompatProvider } from './s3-compat-provider';
 import type { StorageProvider } from './storage-provider';
+import { WebDavProvider } from './webdav-provider';
 
 const fakeProviders = new Map<string, FakeStorageProvider>();
 
@@ -117,6 +118,39 @@ const s3ConfigSchema = z
       ctx.addIssue({ code: 'custom', message: (error as Error).message, path: ['endpoint'] });
     }
   });
+
+const WEBDAV_CONFIG_MESSAGE = 'WebDAV config must include url and username';
+const requiredWebDavText = z
+  .string({ message: WEBDAV_CONFIG_MESSAGE })
+  .min(1, WEBDAV_CONFIG_MESSAGE);
+
+const webDavConfigSchema = z
+  .strictObject({ ...storageRoots, url: requiredWebDavText, username: requiredWebDavText })
+  .superRefine((config, ctx) => {
+    try {
+      assertSafeOutboundUrl(config.url, 'WebDAV URL', ALLOW_PRIVATE);
+    } catch (error) {
+      ctx.addIssue({ code: 'custom', message: (error as Error).message, path: ['url'] });
+    }
+  });
+
+function buildWebDavProvider(
+  credentials: Record<string, unknown>,
+  config: Record<string, unknown> | null,
+  outbound: PrivateEndpointPolicy
+): StorageProvider {
+  const password = credentials.password;
+  if (typeof password !== 'string' || password === '') {
+    throw new ValidationError('Invalid WebDAV credentials: missing password');
+  }
+  const url = config?.url;
+  const username = config?.username;
+  if (typeof url !== 'string' || typeof username !== 'string' || !url || !username) {
+    throw new ValidationError(WEBDAV_CONFIG_MESSAGE);
+  }
+  assertSafeOutboundUrl(url, 'WebDAV URL', outbound);
+  return new WebDavProvider({ url, username }, password, outbound);
+}
 
 function getFakeProvider(providerId: string): StorageProvider {
   // Fakes are double-gated: only outside production and only when explicitly opted in.
@@ -268,6 +302,55 @@ export const STORAGE_PROVIDERS = {
     identity: (config) =>
       config.endpoint && config.bucket
         ? `s3:${String(config.endpoint)}/${String(config.bucket)}`
+        : null,
+  },
+  webdav: {
+    capability: 'storage',
+    label: 'WebDAV',
+    shortLabel: 'WebDAV / Nextcloud',
+    description: 'A WebDAV folder: Nextcloud, ownCloud, or a NAS',
+    scope: 'user',
+    availability: alwaysAvailable,
+    config: {
+      schema: webDavConfigSchema,
+      fields: [
+        {
+          key: 'url',
+          label: 'Folder URL',
+          kind: 'url',
+          required: true,
+          placeholder: 'https://cloud.example.com/remote.php/dav/files/me/vroom',
+          help: 'The WebDAV address of the folder VROOM should use',
+        },
+        {
+          key: 'username',
+          label: 'Username',
+          kind: 'text',
+          required: true,
+          placeholder: 'me',
+        },
+      ],
+    },
+    secrets: [
+      {
+        key: 'password',
+        label: 'Password or app password',
+        required: true,
+        reenterWhenChanged: ['url', 'username'],
+      },
+    ],
+    connect: 'form',
+    create: ({ credentials, config, outbound }) =>
+      buildWebDavProvider(credentials, config, outbound),
+    features: {
+      photoOnly: false,
+      backupSheets: false,
+      defaultPhotoRootPath: 'photos',
+      defaultFolders: GENERIC_FOLDERS,
+    },
+    identity: (config) =>
+      config.url && config.username
+        ? `webdav:${String(config.username)}@${String(config.url)}`
         : null,
   },
   fake: {
