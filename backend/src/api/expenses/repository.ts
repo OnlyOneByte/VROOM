@@ -317,12 +317,9 @@ function searchCondition(search: string, scale: number): SQL {
 
 export type { PaginatedResult } from '../../utils/pagination';
 
-interface ExpenseSummaryFilters {
+interface ExpenseSummaryFilters extends Omit<ExpenseFilters, 'userId'> {
   userId: string;
-  vehicleId?: string;
   period?: '7d' | '30d' | '90d' | '1y' | 'all';
-  timeZone?: string;
-  hideFinancials?: boolean;
 }
 
 export interface ExpenseSummary {
@@ -353,10 +350,8 @@ export interface CostBuckets extends CostBucketTotals {
 }
 
 function summaryVisibility(filters: ExpenseSummaryFilters): SQL[] {
-  return buildExpenseConditions({
-    vehicleId: filters.vehicleId,
-    hideFinancials: filters.hideFinancials,
-  });
+  const { userId: _userId, period: _period, ...listFilters } = filters;
+  return buildExpenseConditions(listFilters);
 }
 
 function sumBuckets(rows: CostBucketTotals[]): CostBucketTotals {

@@ -177,12 +177,11 @@
 		if (backInView(was)) return !listedExpenseIds.has(was.id) && !matchesSearch(was);
 		return backInView(now) && !matchesSearch(now);
 	};
-	const onSummaryCar = (row: Expense) =>
-		!isDeleteHidden(row) && (!selectedVehicleId || row.vehicleId === selectedVehicleId);
+	let savingInView = $derived(pending.saving.filter(row => matchesFilters(row, pendingFilters)));
 	let shownSummary = $derived.by(() => {
 		const now = Date.now();
-		const edited = editsFor(summaryRequestedAt, onSummaryCar);
-		const withQueued = withPendingInSummary(summary, pending.saving, now);
+		const edited = editsFor(summaryRequestedAt, backInView, searchUnknown);
+		const withQueued = withPendingInSummary(summary, savingInView, now);
 		const withoutRemoved = withPendingInSummary(
 			withQueued,
 			[...deletingRows, ...edited.before],
@@ -341,10 +340,10 @@
 		};
 	}
 
-	function buildSummaryParams() {
-		return {
-			...(selectedVehicleId && { vehicleId: selectedVehicleId })
-		};
+	function buildFilterParams() {
+		const { limit: _limit, offset: _offset, sortBy: _by, sortDir: _dir, ...filters } =
+			buildListParams(0);
+		return filters;
 	}
 
 	const nextListRequest = latest();
@@ -357,15 +356,8 @@
 		const isCurrent = nextMonthTotalsRequest();
 		const requestedAt = Date.now();
 		if (!keepShown) monthTotals = new Map();
-		const {
-			limit: _limit,
-			offset: _offset,
-			sortBy: _by,
-			sortDir: _dir,
-			...filters
-		} = buildListParams(0);
 		try {
-			const months = await expenseApi.getMonthlyTotals(filters);
+			const months = await expenseApi.getMonthlyTotals(buildFilterParams());
 			if (isCurrent()) {
 				monthTotals = new Map(months.map(m => [m.month, m.amount]));
 				monthTotalsRequestedAt = requestedAt;
@@ -416,7 +408,7 @@
 		try {
 			const [pageResult, summaryResult] = await Promise.allSettled([
 				expenseApi.getAllExpenses(params),
-				expenseApi.getExpenseSummary(buildSummaryParams())
+				expenseApi.getExpenseSummary(buildFilterParams())
 			]);
 			if (throwOnFailure) {
 				if (pageResult.status === 'rejected') throw pageResult.reason;
@@ -485,9 +477,7 @@
 
 	function handleCategoryChange(category: string) {
 		categoryFilter = category;
-		currentOffset = 0;
-		fetchPage(0);
-		void loadMonthTotals();
+		handleFilterChange();
 	}
 
 	function clearFilters() {
@@ -614,10 +604,7 @@
 	let vehicleById = $derived(new Map(vehicles.map(v => [v.id, v])));
 	let shownMonthTotals = $derived.by(() => {
 		const edited = editsFor(monthTotalsRequestedAt, backInView, searchUnknown);
-		const withQueued = withPendingByMonth(
-			monthTotals,
-			pending.saving.filter(row => matchesFilters(row, pendingFilters))
-		);
+		const withQueued = withPendingByMonth(monthTotals, savingInView);
 		const withoutRemoved = withPendingByMonth(withQueued, [...deletingRows, ...edited.before], -1);
 		return withPendingByMonth(withoutRemoved, edited.after);
 	});

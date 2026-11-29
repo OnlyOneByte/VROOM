@@ -255,10 +255,18 @@ describe('expenseApi query and photo wiring', () => {
 		await expenseApi.getExpenseSummary();
 		await expenseApi.getExpenseSummary({ vehicleId: '', period: '' });
 		await expenseApi.getExpenseSummary({ vehicleId: 'v1', period: '30d' });
+		await expenseApi.getExpenseSummary({
+			category: 'fuel',
+			startDate: '2026-01-01',
+			endDate: '2026-06-30',
+			search: ' shell ',
+			tags: ['a', 'b']
+		});
 		expect(get.mock.calls.map(c => c[0])).toEqual([
 			`/expenses/summary?timeZone=${zone}`,
 			`/expenses/summary?timeZone=${zone}`,
-			`/expenses/summary?vehicleId=v1&period=30d&timeZone=${zone}`
+			`/expenses/summary?vehicleId=v1&period=30d&timeZone=${zone}`,
+			`/expenses/summary?category=fuel&startDate=2026-01-01&endDate=2026-06-30&timeZone=${zone}&search=shell&tags=a%2Cb`
 		]);
 	});
 

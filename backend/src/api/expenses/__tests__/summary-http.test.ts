@@ -10,6 +10,7 @@ import { seedVehicle } from '../../../test-helpers/seed';
 
 interface SummaryBody {
   totalAmount: number;
+  expenseCount: number;
   monthlyAverage: number;
   categoryBreakdown: { category: string; amount: number; count: number }[];
   monthlyTrend: { period: string; amount: number; count: number }[];
@@ -26,14 +27,16 @@ async function createExpense(
   vehicleId: string,
   amount: number,
   isoDate: string,
-  category = 'misc'
+  category = 'misc',
+  extra: { tags?: string[]; description?: string } = {}
 ) {
   const res = await ctx.authed('POST', '/api/v1/expenses', {
     vehicleId,
     category,
     expenseAmount: amount,
     date: isoDate,
-    description: `seed ${isoDate}`,
+    description: extra.description ?? `seed ${isoDate}`,
+    ...(extra.tags && { tags: extra.tags }),
   });
   const body = await json<DataEnvelope<{ id: string }>>(res);
   expect(res.status, JSON.stringify(body)).toBe(201);
@@ -77,6 +80,56 @@ describe('GET /expenses/summary — monthly bucketing', () => {
     const byCat = Object.fromEntries(s.categoryBreakdown.map((c) => [c.category, c.amount]));
     expect(byCat.maintenance).toBe(100);
     expect(byCat.misc).toBe(25);
+  });
+});
+
+describe('GET /expenses/summary — list filters', () => {
+  async function seedMixed() {
+    const vehicleId = await seedVehicle(ctx, { make: 'Toyota', model: 'Camry', year: 2021 });
+    await createExpense(vehicleId, 40, '2026-02-10T12:00:00.000Z', 'maintenance', {
+      tags: ['tires'],
+      description: 'Front tires',
+    });
+    await createExpense(vehicleId, 60, '2026-03-10T12:00:00.000Z', 'maintenance', {
+      tags: ['tires'],
+      description: 'Rear tires',
+    });
+    await createExpense(vehicleId, 25, '2026-03-11T12:00:00.000Z', 'misc', { tags: ['tires'] });
+    await createExpense(vehicleId, 80, '2026-07-01T12:00:00.000Z', 'maintenance', {
+      description: 'Oil change',
+    });
+    return vehicleId;
+  }
+
+  async function summaryAndList(query: string) {
+    const summaryRes = await ctx.authed('GET', `/api/v1/expenses/summary?period=all&${query}`);
+    expect(summaryRes.status).toBe(200);
+    const summary = (await json<DataEnvelope<SummaryBody>>(summaryRes)).data;
+    const listRes = await ctx.authed('GET', `/api/v1/expenses?limit=100&${query}`);
+    const list = await json<{ data: { expenseAmount: number }[]; pagination: { totalCount: number } }>(
+      listRes
+    );
+    const listTotal = list.data.reduce((sum, row) => sum + row.expenseAmount, 0);
+    return { summary, listCount: list.pagination.totalCount, listTotal };
+  }
+
+  test.each([
+    ['category', 'category=maintenance', 3, 180],
+    ['date range', 'startDate=2026-03-01&endDate=2026-06-30', 2, 85],
+    ['tags', 'tags=tires', 3, 125],
+    ['search', 'search=rear', 1, 60],
+    ['combined', 'category=maintenance&startDate=2026-01-01&endDate=2026-06-30&tags=tires', 2, 100],
+  ])('%s: totals and count equal the filtered list', async (_name, filter, count, total) => {
+    const vehicleId = await seedMixed();
+    const { summary, listCount, listTotal } = await summaryAndList(
+      `vehicleId=${vehicleId}&${filter}`
+    );
+    expect(summary.expenseCount).toBe(count);
+    expect(summary.totalAmount).toBe(total);
+    expect(listCount).toBe(count);
+    expect(listTotal).toBe(total);
+    const breakdownTotal = summary.categoryBreakdown.reduce((sum, row) => sum + row.amount, 0);
+    expect(breakdownTotal).toBe(total);
   });
 });
 

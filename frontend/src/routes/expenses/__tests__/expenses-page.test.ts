@@ -440,6 +440,7 @@ describe('/expenses filters', () => {
 			SEARCH_DEBOUNCE_WAIT
 		);
 		expect(lastListParams()).toMatchObject({ search: 'shell', offset: 0 });
+		expect(getExpenseSummary).toHaveBeenLastCalledWith({ search: 'shell' });
 	});
 
 	test('a whitespace-only search sends no search term', async () => {
@@ -478,6 +479,10 @@ describe('/expenses filters', () => {
 					offset: 0
 				})
 			);
+			expect(getExpenseSummary).toHaveBeenLastCalledWith({
+				startDate: '2026-06-01',
+				endDate: '2026-06-10'
+			});
 			expect(captured.table['hasActiveFilters']).toBe(true);
 		} finally {
 			vi.useRealTimers();
@@ -490,19 +495,19 @@ describe('/expenses filters', () => {
 		await addTagFilter('roadtrip');
 
 		await waitFor(() => expect(lastListParams()).toMatchObject({ tags: ['roadtrip'] }));
+		expect(getExpenseSummary).toHaveBeenLastCalledWith({ tags: ['roadtrip'] });
 		expect(screen.getByRole('button', { name: 'Remove tag roadtrip' })).toBeTruthy();
 	});
 
-	test('the table category filter reloads only the list, from the first page', async () => {
+	test('the table category filter reloads the list from the first page and the summary', async () => {
 		await mountLoaded();
-		const summaryCalls = getExpenseSummary.mock.calls.length;
 
 		callTable('onCategoryChange', 'maintenance');
 
 		await waitFor(() =>
 			expect(lastListParams()).toMatchObject({ category: 'maintenance', offset: 0 })
 		);
-		expect(getExpenseSummary).toHaveBeenCalledTimes(summaryCalls);
+		expect(getExpenseSummary).toHaveBeenLastCalledWith({ category: 'maintenance' });
 		await waitFor(() => expect(captured.table['activeCategory']).toBe('maintenance'));
 		expect(captured.table['hasActiveFilters']).toBe(true);
 	});

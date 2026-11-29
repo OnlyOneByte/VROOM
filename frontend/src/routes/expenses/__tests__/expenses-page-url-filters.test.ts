@@ -136,7 +136,12 @@ describe('/expenses filters in the URL', () => {
 			endDate: '2026-01-31',
 			offset: 0
 		});
-		expect(getExpenseSummary).toHaveBeenCalledWith({ vehicleId: 'v1' });
+		expect(getExpenseSummary).toHaveBeenCalledWith({
+			vehicleId: 'v1',
+			category: 'maintenance',
+			startDate: '2026-01-01',
+			endDate: '2026-01-31'
+		});
 		expect(tableProps['activeCategory']).toBe('maintenance');
 		expect(tableProps['hasActiveFilters']).toBe(true);
 		const summary = await screen.findByTestId('active-filter-summary');

@@ -595,11 +595,17 @@ routes.delete(
   }
 );
 
-const summaryQuerySchema = z.object({
-  vehicleId: z.string().optional(),
-  period: z.enum(['7d', '30d', '90d', '1y', 'all']).optional().default('all'),
-  timeZone: timeZoneSchema,
-});
+const summaryQuerySchema = expenseQuerySchema
+  .pick({
+    vehicleId: true,
+    tags: true,
+    category: true,
+    startDate: true,
+    endDate: true,
+    timeZone: true,
+    search: true,
+  })
+  .extend({ period: z.enum(['7d', '30d', '90d', '1y', 'all']).optional().default('all') });
 
 routes.get(
   '/summary',
@@ -607,19 +613,27 @@ routes.get(
   authorize(fromQueryVehicle),
   async (c) => {
     const user = c.get('user');
-    const { vehicleId, period, timeZone } = c.req.valid('query');
+    const query = c.req.valid('query');
 
-    const scope = await resolveExpenseReadScope(vehicleId, user.id);
+    const scope = await resolveExpenseReadScope(query.vehicleId, user.id);
+    const scale = await repos().preferences.moneyScale(scope.userId);
     const summary = await repos().expenses.getSummary({
       ...scope,
-      vehicleId,
-      period,
-      timeZone,
+      vehicleId: query.vehicleId,
+      period: query.period,
+      category: query.category,
+      startDate: query.startDate,
+      endDate: query.endDate,
+      timeZone: query.timeZone,
+      ...plainDayFilters(c.req.query('startDate'), c.req.query('endDate')),
+      tags: query.tags,
+      search: query.search,
+      moneyScale: scale,
     });
 
     return c.json({
       success: true,
-      data: expenseSummaryToApi(summary, await repos().preferences.moneyScale(scope.userId)),
+      data: expenseSummaryToApi(summary, scale),
     });
   }
 );

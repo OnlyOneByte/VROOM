@@ -63,10 +63,7 @@ interface ExpenseListParams {
 	sortDir?: ExpenseSortDir;
 }
 
-interface ExpenseSummaryParams {
-	vehicleId?: string;
-	period?: string;
-}
+type ExpenseSummaryParams = ExpenseExportParams & { period?: string };
 
 type ExpenseExportParams = Pick<
 	ExpenseListParams,
@@ -179,7 +176,12 @@ export const expenseApi = {
 		const qs = buildQueryString({
 			vehicleId: params?.vehicleId || undefined,
 			period: params?.period || undefined,
-			timeZone: userTimeZone()
+			category: params?.category || undefined,
+			startDate: params?.startDate || undefined,
+			endDate: params?.endDate || undefined,
+			timeZone: userTimeZone(),
+			search: params?.search?.trim() || undefined,
+			tags: params?.tags?.length ? params.tags.join(',') : undefined
 		});
 		return apiClient.get<ExpenseSummary>(`/expenses/summary${qs}`);
 	},
