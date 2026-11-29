@@ -75,6 +75,20 @@ describe('settingsApi — backup listing', () => {
 		await settingsApi.downloadBackup();
 		expect(raw).toHaveBeenCalledWith('/sync/backups/download');
 	});
+
+	test('downloadBackup asks for photos only when told to', async () => {
+		raw.mockResolvedValue(new Response('zip-bytes'));
+		await settingsApi.downloadBackup({ photos: true });
+		expect(raw).toHaveBeenLastCalledWith('/sync/backups/download?photos=1');
+		await settingsApi.downloadBackup({ photos: false });
+		expect(raw).toHaveBeenLastCalledWith('/sync/backups/download');
+	});
+
+	test('getPhotoRestore reads the latest photo restore', async () => {
+		get.mockResolvedValueOnce(null);
+		await settingsApi.getPhotoRestore();
+		expect(get).toHaveBeenCalledWith('/sync/restore/photos');
+	});
 });
 
 describe('settingsApi.restoreFromProvider — body branching + idempotency', () => {

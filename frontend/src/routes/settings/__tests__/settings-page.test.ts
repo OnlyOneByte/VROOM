@@ -610,6 +610,22 @@ describe('Settings page preferences', () => {
 });
 
 describe('Settings page export', () => {
+	test('exports data only unless Include photos is ticked', async () => {
+		settingsStoreFake.downloadBackup.mockResolvedValue();
+		await mount();
+		const photos = screen.getByRole('checkbox', { name: 'Include photos' });
+		expect(photos).not.toBeChecked();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+		await settle();
+		expect(settingsStoreFake.downloadBackup).toHaveBeenLastCalledWith({ photos: false });
+
+		await fireEvent.click(photos);
+		await fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+		await settle();
+		expect(settingsStoreFake.downloadBackup).toHaveBeenLastCalledWith({ photos: true });
+	});
+
 	test('a failed download explains why', async () => {
 		settingsStoreFake.downloadBackup.mockRejectedValue(new ApiError('zip stream broke', 500));
 		await mount();
