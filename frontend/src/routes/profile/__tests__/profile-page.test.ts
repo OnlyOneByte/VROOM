@@ -122,6 +122,15 @@ describe('Profile identity', () => {
 		expect(screen.queryByText('Email')).toBeNull();
 	});
 
+	test('the demo garage has no Sign-in methods section and does not ask for linked accounts', async () => {
+		authStore.setUser({ ...USER, id: 'demo-garage', demo: true });
+		await mount();
+		expect(screen.queryByRole('heading', { name: 'Sign-in methods' })).toBeNull();
+		expect(screen.queryByText('Link another account')).toBeNull();
+		expect(authApi.getLinkedAccounts).not.toHaveBeenCalled();
+		expect(authApi.getProviders).not.toHaveBeenCalled();
+	});
+
 	test('falls back to placeholders when no user is signed in', async () => {
 		authStore.clearUser();
 		await mount();

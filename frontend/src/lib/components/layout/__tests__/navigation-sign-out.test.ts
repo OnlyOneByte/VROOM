@@ -85,12 +85,19 @@ describe.each([
 			headers: new Headers({ 'content-type': 'application/json' }),
 			json: () => Promise.resolve({ success: true, data: null })
 		});
-		render(Navigation);
+		const assign = vi.fn();
+		vi.stubGlobal('location', { ...window.location, assign });
+		try {
+			render(Navigation);
 
-		await fireEvent.click(await signOutButton());
+			await fireEvent.click(await signOutButton());
 
-		await vi.waitFor(() => expect(authStore.isAuthenticated).toBe(false));
-		expect(appStore.notifications.filter(n => n.type === 'error')).toHaveLength(0);
+			await vi.waitFor(() => expect(authStore.isAuthenticated).toBe(false));
+			expect(appStore.notifications.filter(n => n.type === 'error')).toHaveLength(0);
+			expect(assign).not.toHaveBeenCalled();
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 });
 
@@ -120,6 +127,28 @@ describe.each([
 
 			await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/'));
 			expect(authStore.isAuthenticated).toBe(false);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it('offline, says it could not leave the demo and stays in the demo', async () => {
+		authStore.setUser({ ...user, id: 'demo-garage', demo: true }, 'token');
+		global.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+		const assign = vi.fn();
+		vi.stubGlobal('location', { ...window.location, assign });
+		try {
+			render(Navigation);
+			await fireEvent.click(screen.getByRole('button', { name: 'More' }));
+			await fireEvent.click(await screen.findByRole('button', { name: 'Leave the demo' }));
+
+			await vi.waitFor(() =>
+				expect(messages()).toContain(
+					'Couldn’t leave the demo. Check your connection and try again.'
+				)
+			);
+			expect(authStore.isAuthenticated).toBe(true);
+			expect(assign).not.toHaveBeenCalled();
 		} finally {
 			vi.unstubAllGlobals();
 		}

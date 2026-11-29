@@ -36,6 +36,7 @@ function createAuthStore() {
 	let isAuthenticated = $state(false);
 	let isLoading = $state(true);
 	let error = $state<string | null>(null);
+	let pendingLogout: Promise<void> | null = null;
 	let token = $state<string | null>(null);
 	let sessionUnverified = $state(false);
 	let recheckingSession = $state(false);
@@ -179,26 +180,33 @@ function createAuthStore() {
 			}
 		},
 
-		async logout() {
-			try {
-				const pushEndpoint = await import('#lib/utils/push.ts').then(
-					m => m.releasePushForSignOut(),
-					() => null
-				);
-				await apiClient.post('/auth/logout', pushEndpoint ? { pushEndpoint } : undefined);
-				const signedOutUserId = user?.id ?? null;
-				signOut();
-				clearOfflineCaches(signedOutUserId);
-
-				// Import appStore dynamically to avoid circular dependency
-				const { appStore } = await import('./app.svelte');
-				appStore.reset();
-			} catch (err) {
-				error = extractErrorMessage(err, 'Logout failed');
-				throw err;
-			}
+		logout(): Promise<void> {
+			pendingLogout ??= runLogout().finally(() => {
+				pendingLogout = null;
+			});
+			return pendingLogout;
 		}
 	};
+
+	async function runLogout(): Promise<void> {
+		try {
+			const pushEndpoint = await import('#lib/utils/push.ts').then(
+				m => m.releasePushForSignOut(),
+				() => null
+			);
+			await apiClient.post('/auth/logout', pushEndpoint ? { pushEndpoint } : undefined);
+			const signedOutUserId = user?.id ?? null;
+			signOut();
+			clearOfflineCaches(signedOutUserId);
+
+			// Import appStore dynamically to avoid circular dependency
+			const { appStore } = await import('./app.svelte');
+			appStore.reset();
+		} catch (err) {
+			error = extractErrorMessage(err, 'Logout failed');
+			throw err;
+		}
+	}
 }
 
 export const authStore = createAuthStore();
