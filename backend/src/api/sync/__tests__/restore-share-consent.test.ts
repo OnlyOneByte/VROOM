@@ -12,7 +12,8 @@ afterEach(() => ctx.close());
 interface ShareRowDb {
   id: string;
   vehicle_id: string;
-  shared_with_id: string;
+  shared_with_id: string | null;
+  invited_email: string | null;
   level: string;
   status: string;
 }
@@ -80,6 +81,7 @@ describe('restore re-derives vehicle_share consent instead of trusting the backu
       vehicleId,
       ownerId: ctx.user.id,
       sharedWithId: stranger,
+      invitedEmail: `${stranger}@test.com`,
       level: 'editor',
       status: 'accepted',
       createdAt: new Date(0).toISOString(),
@@ -134,6 +136,7 @@ describe('restore re-derives vehicle_share consent instead of trusting the backu
         vehicleId,
         ownerId: ctx.user.id,
         sharedWithId: forgedInvitee,
+        invitedEmail: `${forgedInvitee}@test.com`,
         level: 'editor',
         status: 'accepted',
         createdAt: new Date(0).toISOString(),
@@ -151,6 +154,71 @@ describe('restore re-derives vehicle_share consent instead of trusting the backu
     expect((await shareById('share-forged'))?.status, 'the forged grant lands pending').toBe(
       'pending'
     );
+  });
+
+  test('a restored share is matched to an account by its email only', async () => {
+    const vehicleId = await seedVehicle(ctx, { make: 'Kia', model: 'Niro', year: 2022 });
+    const named = await seedUser('named-1');
+    const emailed = await seedUser('emailed-1');
+    const { backupService } = await import('../backup');
+    const { restoreService } = await import('../restore');
+    const row = (id: string, values: Record<string, string>) => ({
+      id,
+      vehicleId,
+      ownerId: ctx.user.id,
+      level: 'viewer',
+      status: 'pending',
+      createdAt: new Date(0).toISOString(),
+      updatedAt: new Date(0).toISOString(),
+      ...values,
+    });
+    let zip = await backupService.exportAsZip(ctx.user.id);
+    zip = await appendCsvRow(
+      zip,
+      'vehicle_shares.csv',
+      row('by-email', { sharedWithId: named, invitedEmail: `${emailed}@test.com` })
+    );
+    zip = await appendCsvRow(
+      zip,
+      'vehicle_shares.csv',
+      row('no-email', { sharedWithId: 'ghost-2' })
+    );
+    zip = await appendCsvRow(
+      zip,
+      'vehicle_shares.csv',
+      row('new-person', { sharedWithId: 'ghost-3', invitedEmail: 'Someone.New@Test.com ' })
+    );
+
+    const result = await restoreService.restoreFromBackup(ctx.user.id, zip, 'replace');
+    expect(result.success, JSON.stringify(result)).toBe(true);
+
+    expect(await shareById('by-email')).toMatchObject({
+      shared_with_id: emailed,
+      invited_email: `${emailed}@test.com`,
+      status: 'pending',
+    });
+    expect(await shareById('no-email')).toBeUndefined();
+    expect(await shareById('new-person')).toMatchObject({
+      shared_with_id: null,
+      invited_email: 'someone.new@test.com',
+      status: 'pending',
+    });
+  });
+
+  test('an older accepted share without an email still round-trips', async () => {
+    const vehicleId = await seedVehicle(ctx, { make: 'Ford', model: 'Focus', year: 2019 });
+    const sharee = await seedUser('older-1');
+    await seedShare('share-older', vehicleId, sharee, 'accepted');
+    const { backupService } = await import('../backup');
+    const { restoreService } = await import('../restore');
+    const zip = await backupService.exportAsZip(ctx.user.id);
+
+    const result = await restoreService.restoreFromBackup(ctx.user.id, zip, 'replace');
+    expect(result.success, JSON.stringify(result)).toBe(true);
+    expect(await shareById('share-older')).toMatchObject({
+      shared_with_id: sharee,
+      status: 'accepted',
+    });
   });
 
   test('a level outside the route enum is narrowed to viewer rather than stored verbatim', async () => {
