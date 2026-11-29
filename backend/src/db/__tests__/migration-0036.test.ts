@@ -8,14 +8,14 @@ import {
   seedCoreData,
 } from './migration-helpers';
 
-describe('Migration 0035: session details', () => {
+describe('Migration 0036: session details', () => {
   let db: Database;
   const migrations = loadMigrations();
 
   beforeEach(() => {
     db = new Database(':memory:');
     db.run('PRAGMA foreign_keys = ON');
-    applyMigrationsUpTo(db, migrations, 34);
+    applyMigrationsUpTo(db, migrations, 35);
   });
 
   afterEach(() => {
@@ -31,7 +31,7 @@ describe('Migration 0035: session details', () => {
       4_102_444_800,
     ]);
 
-    applyMigration(db, migrations[35]);
+    applyMigration(db, migrations[36]);
 
     expect(getColumnNames(db, 'sessions')).toEqual(
       expect.arrayContaining(['created_at', 'last_seen_at', 'device', 'network', 'sign_in_method'])

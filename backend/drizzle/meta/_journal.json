@@ -253,6 +253,13 @@
       "when": 1795961741436,
       "tag": "0035_reminder_creator_time_zone",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1795966784575,
+      "tag": "0036_session_details",
+      "breakpoints": true
     }
   ]
 }
