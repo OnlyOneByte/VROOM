@@ -201,7 +201,7 @@ Alpine package fixes.
 | Tag | Published on |
 |---|---|
 | `X.Y.Z` (e.g. `0.1.0`), `X.Y` | a GitHub release (`vX.Y.Z`) |
-| `latest` | moves to the newest GitHub release |
+| `latest` | moves to the most recently published GitHub release |
 | `dev`, `main`, `main-<sha>` | every push to `main` |
 
 Version tags carry no `v`: release `v0.1.0` publishes `0.1.0`. `latest` never points at an
@@ -532,7 +532,7 @@ credentials, and losing it means everyone reconnects their providers.
 Do this once when you set Litestream up, and then monthly. It never touches the running instance.
 
 ```bash
-TAG=latest   # the backend tag your stack runs
+TAG=0.1.0    # the backend tag your stack runs
 mkdir -p drill
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/litestream.yml:/etc/litestream.yml:ro" \
   -v "$PWD/drill:/out" --env-file .env litestream/litestream:0.3.13 \
