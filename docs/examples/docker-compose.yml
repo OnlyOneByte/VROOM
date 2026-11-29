@@ -13,10 +13,10 @@ services:
       # Persistent database storage
       - vroom-data:/app/data
     # The container sees only what this block passes through, so a value in `.env` that is
-    # missing here never reaches the backend. The three it refuses to start without in
-    # production are GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and PROVIDER_ENCRYPTION_KEY.
-    # Optional features (GitHub login, web push, TRUSTED_PROXY_IPS) need their own lines here;
-    # see docs/deployment.md.
+    # missing here never reaches the backend. In production it refuses to start without
+    # PROVIDER_ENCRYPTION_KEY and at least one sign-in provider; this file passes Google
+    # (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET). GitHub or OIDC login instead of or next to it,
+    # web push and TRUSTED_PROXY_IPS need their own lines here; see docs/deployment.md.
     environment:
       - NODE_ENV=production
       - PORT=3001
