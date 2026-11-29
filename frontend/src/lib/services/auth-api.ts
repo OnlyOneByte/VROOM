@@ -7,6 +7,16 @@ export interface PublicSignupInfo {
 	domainRestricted: boolean;
 }
 
+export interface SignInSession {
+	id: string;
+	current: boolean;
+	createdAt: number | null;
+	lastSeenAt: number | null;
+	device: string | null;
+	network: string | null;
+	signInMethod: string | null;
+}
+
 export const authApi = {
 	getProviders(): Promise<{ id: string; displayName: string }[]> {
 		return apiClient.get<{ id: string; displayName: string }[]>('/auth/providers');
@@ -34,5 +44,17 @@ export const authApi = {
 
 	unlinkAccount(id: string): Promise<void> {
 		return apiClient.delete<void>(`/auth/accounts/${id}`);
+	},
+
+	getSessions(): Promise<SignInSession[]> {
+		return apiClient.get<SignInSession[]>('/auth/sessions');
+	},
+
+	endSession(id: string): Promise<void> {
+		return apiClient.delete<void>(`/auth/sessions/${encodeURIComponent(id)}`);
+	},
+
+	async endOtherSessions(): Promise<number> {
+		return (await apiClient.delete<{ ended: number }>('/auth/sessions')).ended;
 	}
 };
