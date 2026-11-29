@@ -302,7 +302,7 @@ describe('ModelProvidersCard', () => {
 });
 
 describe('ModelProvidersCard add provider', () => {
-	test('opens with OpenAI-compatible defaults and requires name and key', async () => {
+	test('opens with OpenAI-compatible defaults and requires a name, not a key', async () => {
 		await openCreate('llm');
 		expect(screen.getByRole('heading', { name: 'Add assistant provider' })).toBeInTheDocument();
 		expect(screen.getByTestId('llm-type-trigger')).toHaveTextContent('OpenAI-compatible');
@@ -311,9 +311,8 @@ describe('ModelProvidersCard add provider', () => {
 		expect(input('llm-apiKey')).toHaveAttribute('placeholder', 'Enter API key');
 		expect(saveButton('llm')).toBeDisabled();
 
+		expect(input('llm-apiKey')).not.toBeRequired();
 		await type('llm-name', 'My GPT');
-		expect(saveButton('llm')).toBeDisabled();
-		await type('llm-apiKey', 'sk-123');
 		expect(saveButton('llm')).not.toBeDisabled();
 	});
 
@@ -476,6 +475,54 @@ describe('ModelProvidersCard edit and delete', () => {
 			config: { model: 'claude-3-5-sonnet-latest' },
 			credentials: { apiKey: 'sk-new' }
 		});
+	});
+
+	test('a saved optional key can be removed, and saving sends credentials without it', async () => {
+		getProviders.mockResolvedValue([
+			provider('llm', 'Home LM', {
+				providerType: 'openai-compatible',
+				config: { model: 'qwen', baseUrl: 'http://nas:1234/v1' },
+				secretsSet: ['apiKey']
+			})
+		]);
+		render(ModelProvidersCard, { props: { domain: 'llm' } });
+		await settle();
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Home LM' }));
+		await settle();
+		const remove = screen.getByRole('checkbox', { name: 'Remove the saved API key' });
+		await fireEvent.click(remove);
+		await settle();
+		expect(input('llm-apiKey')).toBeDisabled();
+		expect(input('llm-apiKey')).toHaveAttribute('placeholder', 'Removed when you save');
+		await type('llm-baseUrl', 'http://nas:8000/v1');
+		await fireEvent.click(saveButton('llm'));
+		await settle();
+		expect(updateProvider).toHaveBeenCalledWith('llm-1', {
+			displayName: 'Home LM',
+			config: { model: 'qwen', baseUrl: 'http://nas:8000/v1' },
+			credentials: {}
+		});
+	});
+
+	test('a required key or an unsaved optional key offers no remove control', async () => {
+		getProviders.mockResolvedValue([
+			provider('llm', 'Work Claude', { secretsSet: ['apiKey'] }),
+			provider('llm', 'Keyless LM', {
+				id: 'llm-2',
+				providerType: 'openai-compatible',
+				config: { model: 'qwen', baseUrl: 'http://nas:1234/v1' },
+				secretsSet: []
+			})
+		]);
+		render(ModelProvidersCard, { props: { domain: 'llm' } });
+		await settle();
+		for (const name of ['Edit Work Claude', 'Edit Keyless LM']) {
+			await fireEvent.click(screen.getByRole('button', { name }));
+			await settle();
+			expect(screen.queryByRole('checkbox', { name: /Remove the saved/ })).toBeNull();
+			await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+			await settle();
+		}
 	});
 
 	test('editing a keyless self-hosted provider shows base URL but no key field', async () => {

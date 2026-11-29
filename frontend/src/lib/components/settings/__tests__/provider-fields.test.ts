@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import ProviderFields, {
+	canClearSecret,
+	credentialsUpdate,
 	fieldConfig,
 	fieldErrorsFrom,
 	fieldsReady,
@@ -88,6 +90,27 @@ describe('ProviderFields', () => {
 		expect(fieldsReady(optional, stored, {}, stored, ['apiKey'])).toBe(true);
 		expect(fieldsReady(optional, moved, {}, stored, ['apiKey'])).toBe(false);
 		expect(fieldsReady(optional, moved, { apiKey: 'sk-new' }, stored, ['apiKey'])).toBe(true);
+	});
+
+	test('a removed optional key is never needed, and saving it sends empty credentials', () => {
+		const optional: ProviderFieldsSpec = {
+			fields: [{ key: 'baseUrl', label: 'Base URL', kind: 'url', required: true }],
+			secrets: [
+				{ key: 'apiKey', label: 'API key', required: false, reenterWhenChanged: ['baseUrl'] }
+			]
+		};
+		const stored = { baseUrl: 'http://localhost:1234/v1' };
+		const moved = { baseUrl: 'http://localhost:8000/v1' };
+		expect(fieldsReady(optional, moved, {}, stored, ['apiKey'])).toBe(false);
+		expect(fieldsReady(optional, moved, {}, stored, ['apiKey'], ['apiKey'])).toBe(true);
+		expect(credentialsUpdate(optional, {}, ['apiKey'])).toEqual({});
+		expect(credentialsUpdate(optional, {}, [])).toBeUndefined();
+		expect(credentialsUpdate(optional, { apiKey: ' sk ' }, [])).toEqual({ apiKey: 'sk' });
+		const secret = optional.secrets[0] as (typeof optional.secrets)[number];
+		expect(canClearSecret(optional, secret, stored, ['apiKey'])).toBe(true);
+		expect(canClearSecret(optional, secret, stored, [])).toBe(false);
+		expect(canClearSecret(optional, secret, undefined, ['apiKey'])).toBe(false);
+		expect(canClearSecret(DUMMY, DUMMY.secrets[0] as typeof secret, stored, ['token'])).toBe(false);
 	});
 
 	test('only a secret the server says is stored offers to keep its saved value', () => {
