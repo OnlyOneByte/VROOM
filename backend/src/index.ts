@@ -5,8 +5,7 @@ import { startReminderScheduler, stopReminderScheduler } from './api/reminders/s
 import { app } from './app';
 import './api/sync/init';
 import { prepareDemoGarage } from './api/auth/demo';
-import { discoverOidc } from './api/auth/providers/oidc';
-import { requireSignInProvider } from './api/auth/providers/registry';
+import { discoverSignInProviders, requireSignInProvider } from './api/auth/providers/registry';
 import { CONFIG } from './config';
 import { runMigrations, startWalCheckpoints } from './db/connection';
 import { validateTrustedProxies } from './utils/client-ip';
@@ -61,7 +60,7 @@ try {
 
 for (const warning of await adminEmailWarnings(CONFIG.adminEmails)) logger.warn(warning);
 
-await discoverOidc();
+await discoverSignInProviders();
 
 try {
   await prepareDemoGarage();

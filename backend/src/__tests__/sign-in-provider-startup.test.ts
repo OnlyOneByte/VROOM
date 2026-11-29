@@ -4,9 +4,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { githubApp } from '../api/auth/providers/github';
 import {
-  AUTH_PROVIDERS,
   type AuthProviderDescriptor,
   requireSignInProvider,
+  SIGN_IN_PROVIDERS,
 } from '../api/auth/providers/registry';
 import { CONFIG, oauthApp } from '../config';
 
@@ -14,7 +14,7 @@ const config = CONFIG as unknown as {
   env: string;
   auth: Record<string, unknown> & { oidc: Record<string, string> };
 };
-const table = AUTH_PROVIDERS as unknown as Record<string, AuthProviderDescriptor>;
+const table = SIGN_IN_PROVIDERS;
 let saved: {
   env: string;
   google: Record<string, unknown>;
@@ -96,7 +96,7 @@ describe('production startup needs a sign-in provider', () => {
 
   test('a provider added to the registry counts without touching the startup check', () => {
     table['example-new-type'] = {
-      ...table.github,
+      ...(table.github as AuthProviderDescriptor),
       configured: () => true,
       settings: 'EXAMPLE_CLIENT_ID/SECRET',
     } as AuthProviderDescriptor;
@@ -157,8 +157,9 @@ describe('oauthApp reads a provider’s settings from its environment prefix', (
   });
 
   test('keeps a different provider id under the same prefix apart', () => {
-    expect(oauthApp('GITHUB', 'github-enterprise').redirectUri).toContain(
-      '/callback/github-enterprise'
-    );
+    const first = oauthApp('VROOM_TEST_SHARED_PREFIX', 'first-app');
+    const second = oauthApp('VROOM_TEST_SHARED_PREFIX', 'second-app');
+    expect(first.redirectUri).toContain('/callback/first-app');
+    expect(second.redirectUri).toContain('/callback/second-app');
   });
 });

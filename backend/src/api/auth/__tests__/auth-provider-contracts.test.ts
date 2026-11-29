@@ -7,7 +7,7 @@ import {
 } from '../../../test-helpers/provider-contracts/auth';
 import { githubApp } from '../providers/github';
 import { discoverOidc } from '../providers/oidc';
-import { AUTH_PROVIDERS } from '../providers/registry';
+import { AUTH_PROVIDERS, type NamedOidc, namedOidcProviders } from '../providers/registry';
 
 const oidcConfig = CONFIG.auth.oidc as { -readonly [K in keyof typeof CONFIG.auth.oidc]: string };
 const previousOidc = { ...oidcConfig };
@@ -24,6 +24,19 @@ Object.assign(oidcConfig, {
   linkRedirectUri: 'http://localhost:3001/api/v1/auth/callback/link/oidc',
 });
 await discoverOidc();
+const named = namedOidcProviders([
+  {
+    id: 'keycloak',
+    prefix: 'OIDC_KEYCLOAK',
+    issuer: issuer.issuer,
+    clientId: 'vroom-keycloak',
+    clientSecret: 'keycloak-secret',
+    redirectUri: 'http://localhost:3001/api/v1/auth/callback/keycloak',
+    linkRedirectUri: 'http://localhost:3001/api/v1/auth/callback/link/keycloak',
+    displayName: 'Keycloak',
+  },
+]);
+await named.keycloak?.oidc.discover();
 afterAll(async () => {
   Object.assign(oidcConfig, previousOidc);
   issuer.stop();
@@ -64,6 +77,17 @@ for (const [id, descriptor] of Object.entries(AUTH_PROVIDERS)) {
   const subject = SUBJECTS[id as keyof typeof AUTH_PROVIDERS];
   describeAuthContract(id, { provider: descriptor.create(), ...subject });
 }
+
+describeAuthContract('keycloak (a named OIDC provider)', {
+  provider: (named.keycloak as NamedOidc).descriptor.create(),
+  redirects: {
+    login: 'http://localhost:3001/api/v1/auth/callback/keycloak',
+    link: 'http://localhost:3001/api/v1/auth/callback/link/keycloak',
+  },
+  unverifiedResponses: () => [
+    json({ sub: 'oidc-1', email: 'someone@example.com', email_verified: false }),
+  ],
+});
 
 describe('auth contract coverage', () => {
   test('every auth provider runs the auth contract', () => {
