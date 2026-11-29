@@ -1,12 +1,12 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { packRules } from '@casl/ability/extra';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import type { ServerRole } from '#lib/services/permission-api.ts';
+import type { CountedRole } from '#lib/services/permission-api.ts';
 import type { PackedRules } from '#lib/utils/permissions.ts';
 
 const api = vi.hoisted(() => ({
-	serverRoles: vi.fn<() => Promise<ServerRole[]>>(),
-	createRole: vi.fn<() => Promise<ServerRole>>(() =>
+	roles: vi.fn<() => Promise<CountedRole[]>>(),
+	createRole: vi.fn<() => Promise<CountedRole>>(() =>
 		Promise.resolve({
 			id: 'r-copy',
 			key: null,
@@ -48,7 +48,7 @@ vi.mock('#lib/services/permission-api.ts', () => ({
 
 const ServerRolesCard = (await import('../ServerRolesCard.svelte')).default;
 
-const role = (over: Partial<ServerRole>): ServerRole => ({
+const role = (over: Partial<CountedRole>): CountedRole => ({
 	id: 'r-support',
 	key: null,
 	name: 'Support',
@@ -76,7 +76,7 @@ const switchFor = (dialog: HTMLElement, label: string) =>
 
 beforeEach(() => {
 	Object.values(api).forEach(fn => fn.mockClear());
-	api.serverRoles.mockResolvedValue([
+	api.roles.mockResolvedValue([
 		role({ id: 'builtin_admin', key: 'admin', name: 'Admin', builtIn: true, holders: 2 }),
 		role({ holders: 1, permissions: ['server.users.manage'] })
 	]);
@@ -136,7 +136,7 @@ describe('server roles', () => {
 	});
 
 	test('a stored permission that another one brings stays on, locked, and keeps focus', async () => {
-		api.serverRoles.mockResolvedValue([
+		api.roles.mockResolvedValue([
 			role({ permissions: ['server.users.manage', 'server.users.read', 'server.audit.read'] })
 		]);
 		const dialog = await openRole('Support');
@@ -162,7 +162,7 @@ describe('server roles', () => {
 	});
 
 	test('New role shows that it is working until the role exists', async () => {
-		let finish = (_: ServerRole) => {};
+		let finish = (_: CountedRole) => {};
 		api.createRole.mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
 		render(ServerRolesCard, { props: { rules: HELD } });
 
@@ -187,5 +187,22 @@ describe('server roles', () => {
 		const confirm = await screen.findByRole('alertdialog');
 		await fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
 		await vi.waitFor(() => expect(api.deleteRole).toHaveBeenCalledWith('r-support'));
+	});
+
+	test('deleting says who loses the role, then puts focus on New role', async () => {
+		const dialog = await openRole('Support');
+		api.roles.mockResolvedValue([
+			role({ id: 'builtin_admin', key: 'admin', name: 'Admin', builtIn: true, holders: 2 })
+		]);
+
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete Support' }));
+		const confirm = await screen.findByRole('alertdialog');
+		expect(confirm).toHaveTextContent('1 person holds it and loses what it gives them.');
+		await fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
+
+		await vi.waitFor(() => expect(screen.queryByRole('button', { name: /^Support/ })).toBeNull());
+		await vi.waitFor(() =>
+			expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New role' }))
+		);
 	});
 });

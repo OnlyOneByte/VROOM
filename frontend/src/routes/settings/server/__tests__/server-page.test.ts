@@ -17,7 +17,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('#lib/services/signup-api.ts', () => ({ signupApi: api }));
 vi.mock('#lib/services/permission-api.ts', () => ({
-	permissionApi: { serverRoles: () => Promise.resolve([]), descriptors: () => Promise.resolve([]) }
+	permissionApi: { roles: () => Promise.resolve([]), descriptors: () => Promise.resolve([]) }
 }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));

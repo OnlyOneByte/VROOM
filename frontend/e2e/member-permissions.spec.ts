@@ -152,6 +152,82 @@ test.describe("a car owner's per-person settings", () => {
 			.toEqual([{ userId: SAM, roleId: 'custom-helper', scopeId: VEHICLE_CAMRY.id }]);
 	});
 
+	test('the owner makes a role from the sheet and can give it to the sharee', async ({
+		page,
+		context
+	}) => {
+		await addSessionCookie(context);
+		await mockApi(page);
+		await mockSharing(page);
+		type Role = {
+			id: string;
+			key: string | null;
+			name: string;
+			builtIn: boolean;
+			permissions: string[];
+			holders: number;
+		};
+		const library: Role[] = [
+			{
+				id: 'builtin_editor',
+				key: 'editor',
+				name: 'Editor',
+				builtIn: true,
+				permissions: [],
+				holders: 1
+			}
+		];
+		const writes: unknown[] = [];
+		await page.route('**/api/v1/roles?scope=vehicle', route => fulfillData(route, library));
+		await page.route('**/api/v1/roles', route => {
+			writes.push(route.request().postDataJSON());
+			const made: Role = {
+				id: 'custom-new',
+				key: null,
+				name: 'New role',
+				builtIn: false,
+				permissions: [],
+				holders: 0
+			};
+			library.push(made);
+			return fulfillData(route, made, 201);
+		});
+		await page.route('**/api/v1/roles/custom-new/permissions', route => {
+			writes.push(route.request().postDataJSON());
+			const made = library[1];
+			if (made) library[1] = { ...made, permissions: ['vehicle.trip.write'] };
+			return fulfillData(route, { permissions: ['vehicle.trip.write'] });
+		});
+		await page.route(`**/api/v1/vehicles/${VEHICLE_CAMRY.id}/people`, route =>
+			fulfillData(route, [
+				{ ...samPerson(false), userId: E2E_USER.id, displayName: 'Me', owner: true, roles: [] },
+				samPerson(false)
+			])
+		);
+
+		await page.goto(`/vehicles/${VEHICLE_CAMRY.id}`);
+		await page.getByRole('button', { name: 'Share', exact: true }).click();
+		await page.getByRole('button', { name: 'Permissions for Sam Rivera' }).click();
+		await page.getByRole('button', { name: 'Make or change your roles' }).click();
+		await page.getByRole('button', { name: 'New role' }).click();
+
+		const editor = page.getByRole('dialog', { name: 'New role' });
+		const trips = editor.getByRole('switch', { name: 'Log trips' });
+		await trips.focus();
+		await page.keyboard.press('Space');
+		await expect(trips).toBeChecked();
+		await page.keyboard.press('Escape');
+
+		await page.getByRole('button', { name: 'Back to Sam Rivera' }).click();
+		await expect(page.getByRole('button', { name: 'Make or change your roles' })).toBeFocused();
+		await page.getByRole('combobox', { name: 'Add a role for Sam Rivera' }).click();
+		await expect(page.getByRole('option', { name: 'New role' })).toBeVisible();
+		expect(writes).toEqual([
+			{ scope: 'vehicle', name: 'New role' },
+			{ permissions: ['vehicle.trip.write'] }
+		]);
+	});
+
 	test('the sharee no longer sees trip logging once it is denied', async ({ page, context }) => {
 		await addSessionCookie(context);
 		const shared = (writesTrips: boolean) => ({

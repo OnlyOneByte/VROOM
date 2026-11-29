@@ -11,17 +11,19 @@
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import {
 		permissionApi,
+		type CountedRole,
 		type PermissionDescriptor,
 		type VehicleRole
 	} from '#lib/services/permission-api.ts';
 
 	interface Props {
 		open: boolean;
-		role: VehicleRole | null;
+		role: CountedRole | null;
 		descriptors: PermissionDescriptor[];
 		areaOf: (_descriptor: PermissionDescriptor) => string;
 		areas: readonly string[];
 		holds: (_permission: string) => boolean;
+		afterDelete: HTMLElement | null;
 		onChanged: () => void | Promise<void>;
 		onDuplicate?: (_role: VehicleRole) => Promise<void>;
 	}
@@ -33,9 +35,24 @@
 		areaOf,
 		areas,
 		holds,
+		afterDelete,
 		onChanged,
 		onDuplicate
 	}: Props = $props();
+
+	let deleted = false;
+	function returnFocus(event: Event) {
+		if (!deleted) return;
+		event.preventDefault();
+		afterDelete?.focus();
+	}
+	let lossLine = $derived(
+		!role?.holders
+			? 'Nobody holds it yet.'
+			: role.holders === 1
+				? '1 person holds it and loses what it gives them.'
+				: `${role.holders} people hold it and lose what it gives them.`
+	);
 
 	const wide = new MediaQuery('min-width: 40rem');
 	let saving = $state(false);
@@ -48,6 +65,7 @@
 	$effect(() => {
 		if (!open) shownId = '';
 		if (!open || !role) return;
+		deleted = false;
 		granted = [...role.permissions];
 		if (role.id !== shownId) {
 			shownId = role.id;
@@ -130,6 +148,7 @@
 			appStore.showError(`Couldn't delete the role. ${userFacingErrorMessage(error)}`);
 			throw error;
 		}
+		deleted = true;
 		open = false;
 		appStore.showSuccess(`Deleted ${role.name}`);
 		await onChanged();
@@ -140,6 +159,7 @@
 	<Sheet.Content
 		side={wide.current ? 'right' : 'bottom'}
 		class={wide.current ? 'overflow-y-auto sm:max-w-md' : 'max-h-[90vh] overflow-y-auto'}
+		onCloseAutoFocus={returnFocus}
 	>
 		{#if role}
 			<Sheet.Header>
@@ -255,8 +275,9 @@
 <ConfirmDialog
 	bind:open={confirmDelete}
 	title="Delete {role?.name ?? 'this role'}?"
-	description="Everyone who holds it loses what it gives them. This can't be undone."
+	description="{lossLine} This can't be undone."
 	confirmLabel="Delete"
 	destructive
 	onConfirm={remove}
+	onCloseAutoFocus={returnFocus}
 />

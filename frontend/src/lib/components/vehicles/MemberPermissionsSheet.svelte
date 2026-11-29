@@ -5,8 +5,10 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import Segmented from '#lib/components/common/Segmented.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
-	import { ChevronDown, X } from '@lucide/svelte';
+	import { ArrowLeft, ChevronDown, X } from '@lucide/svelte';
 	import { appStore } from '#lib/stores/app.svelte.ts';
+	import { authStore } from '#lib/stores/auth.svelte.ts';
+	import { Button } from '#lib/components/ui/button/index.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { explainer } from '#lib/utils/permission-explain.ts';
 	import { tick } from 'svelte';
@@ -59,14 +61,18 @@
 	let descriptors = $state<PermissionDescriptor[]>([]);
 	let roles = $state<VehicleRole[]>([]);
 	let rolesHeading = $state<HTMLElement | null>(null);
+	let view = $state<'person' | 'library'>('person');
+	let ownsCar = $state(false);
+	let libraryHeading = $state<HTMLElement | null>(null);
+	let libraryButton = $state<HTMLElement | null>(null);
+	const AREA_ORDER = [...new Set([...Object.values(AREAS), 'Car'])];
 	const wide = new MediaQuery('min-width: 40rem');
 
 	let explain = $derived(explainer(descriptors));
 	const areaOf = (d: PermissionDescriptor) => AREAS[d.id.split('.')[1] ?? ''] ?? 'Car';
 	let groups = $derived.by(() => {
 		const rows = descriptors.filter(d => d.scope === 'vehicle' && d.grantable);
-		return [...new Set([...Object.values(AREAS), 'Car'])]
-			.map(area => ({ area, rows: rows.filter(d => areaOf(d) === area) }))
+		return AREA_ORDER.map(area => ({ area, rows: rows.filter(d => areaOf(d) === area) }))
 			.filter(group => group.rows.length > 0)
 			.map(group => ({ ...group, sensitive: group.rows.some(r => r.sensitive) }));
 	});
@@ -83,13 +89,15 @@
 		loading = true;
 		loadError = null;
 		person = null;
+		view = 'person';
 		try {
-			const [found, all, vehicleRoles] = await Promise.all([
-				findPerson(),
+			const [everyone, all, vehicleRoles] = await Promise.all([
+				permissionApi.people(vehicleId),
 				permissionApi.descriptors(),
 				permissionApi.vehicleRoles()
 			]);
-			person = found;
+			person = everyone.find(p => p.userId === userId) ?? null;
+			ownsCar = everyone.some(p => p.owner && p.userId === authStore.user?.id);
 			descriptors = all;
 			roles = vehicleRoles;
 			openAtLoad = groups.filter(g => g.sensitive || changedIn(g.rows) > 0).map(g => g.area);
@@ -144,6 +152,20 @@
 		rolesHeading?.focus();
 	}
 
+	async function showLibrary(next: 'person' | 'library') {
+		view = next;
+		if (next === 'person') {
+			try {
+				roles = await permissionApi.vehicleRoles();
+				person = (await findPerson()) ?? person;
+			} catch (error) {
+				appStore.showError(`Couldn't reload the roles. ${userFacingErrorMessage(error)}`);
+			}
+		}
+		await tick();
+		(next === 'library' ? libraryHeading : libraryButton)?.focus();
+	}
+
 	function choose(permission: string, choice: Choice) {
 		void save(() =>
 			choice === 'default'
@@ -171,6 +193,43 @@
 				<Skeleton class="h-40 w-full" />
 			{:else if loadError}
 				<LoadErrorCard title="Couldn't load {name}'s access" message={loadError} onRetry={load} />
+			{:else if person && view === 'library'}
+				<section aria-labelledby="vehicle-role-library" class="space-y-3">
+					<Button variant="ghost" class="h-10 -ml-2" onclick={() => showLibrary('person')}>
+						<ArrowLeft class="h-4 w-4" />
+						Back to {name}
+					</Button>
+					<h3
+						id="vehicle-role-library"
+						class="w-fit rounded-sm text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+						tabindex="-1"
+						bind:this={libraryHeading}
+					>
+						Your roles
+					</h3>
+					<p class="text-sm text-muted-foreground">
+						Roles you make here can be given to anyone on any of your cars. Built-in roles are
+						templates: duplicate one to change it.
+					</p>
+					{#await import('#lib/components/settings/roles/RoleLibrary.svelte')}
+						<Skeleton class="h-24 w-full" />
+					{:then { default: RoleLibrary }}
+						<RoleLibrary
+							scope="vehicle"
+							areas={AREA_ORDER}
+							{areaOf}
+							offers={d => d.scope === 'vehicle' && d.grantable}
+							holds={() => true}
+						/>
+					{:catch}
+						<LoadErrorCard
+							compact
+							title="Couldn't load your roles"
+							message="Check your connection, then reload the page."
+							onRetry={() => location.reload()}
+						/>
+					{/await}
+				</section>
 			{:else if person}
 				<section aria-labelledby="member-roles">
 					<h3
@@ -214,6 +273,16 @@
 					<p class="mt-2 text-xs text-muted-foreground">
 						Change Viewer or Editor from the access level in the Share dialog.
 					</p>
+					{#if ownsCar}
+						<Button
+							variant="outline"
+							class="mt-3 h-10"
+							bind:ref={libraryButton}
+							onclick={() => showLibrary('library')}
+						>
+							Make or change your roles
+						</Button>
+					{/if}
 				</section>
 
 				<section aria-labelledby="member-permissions">

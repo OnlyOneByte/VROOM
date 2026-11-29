@@ -328,6 +328,40 @@ describe('vehicle roles: the owner’s own library', () => {
     expect(await count('role_assignments', viewer.id)).toBe(1);
   });
 
+  test('the vehicle role list counts holders on the caller’s own cars only', async () => {
+    const holders = async (request: RequestFn) => {
+      const res = await request('GET', '/api/v1/roles?scope=vehicle');
+      const list = (await json<DataEnvelope<{ id: string; holders: number }[]>>(res)).data;
+      return Object.fromEntries(list.map((role) => [role.id, role.holders]));
+    };
+    const role = (await json<DataEnvelope<{ id: string }>>(await create(asOwner, {}))).data;
+    const secondCar = await seedVehicle(ctx, { nickname: 'Second' });
+    await asOwner('POST', '/api/v1/shares', {
+      vehicleId: secondCar,
+      email: viewer.email,
+      level: 'viewer',
+    });
+    const invite = (await ctx.sql.get('SELECT id FROM vehicle_shares WHERE vehicle_id = ?', [
+      secondCar,
+    ])) as { id: string };
+    await viewer.request('POST', `/api/v1/shares/${invite.id}/accept`);
+    for (const scopeId of [vehicleId, secondCar]) {
+      const given = await asOwner('POST', '/api/v1/role-assignments', {
+        userId: viewer.id,
+        roleId: role.id,
+        scopeId,
+      });
+      expect(given.status).toBe(201);
+    }
+
+    const mine = await holders(asOwner);
+    expect(mine[role.id]).toBe(1);
+    expect(mine[builtInRoleId('editor')]).toBeGreaterThanOrEqual(1);
+    const theirs = await holders(stranger.request);
+    expect(theirs[role.id]).toBeUndefined();
+    expect(theirs[builtInRoleId('editor')]).toBe(0);
+  });
+
   test('built-in roles can be duplicated but not changed or deleted', async () => {
     const copy = await create(asOwner, { copyFrom: builtInRoleId('editor') });
     expect(copy.status).toBe(201);

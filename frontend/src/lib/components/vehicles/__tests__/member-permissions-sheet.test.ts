@@ -8,8 +8,28 @@ const api = vi.hoisted(() => ({
 	setOverride: vi.fn(() => Promise.resolve()),
 	clearOverride: vi.fn(() => Promise.resolve()),
 	addRole: vi.fn(() => Promise.resolve()),
-	removeRole: vi.fn(() => Promise.resolve())
+	removeRole: vi.fn(() => Promise.resolve()),
+	vehicleRoles: vi.fn(() =>
+		Promise.resolve([
+			{ id: 'builtin_editor', key: 'editor', name: 'Editor', builtIn: true, permissions: [] },
+			{ id: 'custom-weekend', key: null, name: 'Weekend driver', builtIn: false, permissions: [] }
+		])
+	),
+	roles: vi.fn(() =>
+		Promise.resolve([
+			{
+				id: 'custom-weekend',
+				key: null,
+				name: 'Weekend driver',
+				builtIn: false,
+				permissions: ['vehicle.trip.write'],
+				holders: 2
+			}
+		])
+	)
 }));
+
+vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: { user: { id: 'u-me' } } }));
 
 vi.mock('#lib/services/permission-api.ts', () => ({
 	permissionApi: {
@@ -27,11 +47,8 @@ vi.mock('#lib/services/permission-api.ts', () => ({
 				{ id: 'vehicle.delete', label: 'Delete the car', scope: 'vehicle', grantable: false },
 				{ id: 'server.users.read', label: 'See users', scope: 'server', grantable: true }
 			]),
-		vehicleRoles: () =>
-			Promise.resolve([
-				{ id: 'builtin_editor', key: 'editor', name: 'Editor', builtIn: true, permissions: [] },
-				{ id: 'custom-weekend', key: null, name: 'Weekend driver', builtIn: false, permissions: [] }
-			]),
+		vehicleRoles: api.vehicleRoles,
+		roles: api.roles,
 		setOverride: api.setOverride,
 		clearOverride: api.clearOverride,
 		addRole: api.addRole,
@@ -212,5 +229,43 @@ describe('per-person permissions on a shared car', () => {
 		const heading = screen.getByRole('heading', { name: 'Roles' });
 		await vi.waitFor(() => expect(document.activeElement).toBe(heading));
 		expect(heading).toHaveClass('focus-visible:ring-[3px]');
+	});
+
+	test('only the car owner gets a way into their own roles, not a co-owner', async () => {
+		api.people.mockResolvedValue([
+			{ ...sam(), userId: 'u-owner', displayName: 'Alex', owner: true, roles: [] },
+			{ ...sam(), userId: 'u-me', displayName: 'Me', roles: [] },
+			sam()
+		]);
+		open();
+		await screen.findByRole('radiogroup', { name: 'Log trips for Sam' });
+		expect(screen.queryByRole('button', { name: 'Make or change your roles' })).toBeNull();
+	});
+
+	test('the owner opens their roles from the sheet and comes back to the same person', async () => {
+		api.people.mockResolvedValue([
+			sam(),
+			{ ...sam(), userId: 'u-me', displayName: 'Me', owner: true, roles: [] }
+		]);
+		open();
+
+		const entry = await screen.findByRole('button', { name: 'Make or change your roles' });
+		await fireEvent.click(entry);
+
+		const heading = await screen.findByRole('heading', { name: 'Your roles' });
+		await vi.waitFor(() => expect(document.activeElement).toBe(heading));
+		const role = await screen.findByRole('button', { name: /^Weekend driver/ });
+		expect(role).toHaveTextContent('2 people');
+		expect(screen.queryByRole('radiogroup', { name: 'Log trips for Sam' })).toBeNull();
+
+		api.vehicleRoles.mockClear();
+		await fireEvent.click(screen.getByRole('button', { name: 'Back to Sam' }));
+		await screen.findByRole('radiogroup', { name: 'Log trips for Sam' });
+		expect(api.vehicleRoles).toHaveBeenCalledTimes(1);
+		await vi.waitFor(() =>
+			expect(document.activeElement).toBe(
+				screen.getByRole('button', { name: 'Make or change your roles' })
+			)
+		);
 	});
 });
