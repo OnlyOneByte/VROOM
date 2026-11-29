@@ -1,6 +1,7 @@
 import { open } from 'node:fs/promises';
 import { isSyncError, PayloadTooLargeError, SyncError, SyncErrorCode } from '../../../../errors';
 import { PHOTO_CATEGORIES, type PhotoCategory } from '../../../../types';
+import { OPERATION_TIMEOUTS } from '../../../../utils/timeout';
 
 export type { PhotoCategory };
 
@@ -27,6 +28,12 @@ export interface FileUploadParams extends Omit<UploadParams, 'buffer'> {
 
 export const UPLOAD_PART_BYTES = 8 * 1024 * 1024;
 
+const SLOWEST_UPLOAD_BYTES_PER_MS = 100;
+
+export function transferTimeoutMs(bodyBytes: number): number {
+  return Math.max(OPERATION_TIMEOUTS.DOWNLOAD, 60_000 + bodyBytes / SLOWEST_UPLOAD_BYTES_PER_MS);
+}
+
 export async function* fileParts(
   filePath: string,
   size: number,
@@ -47,12 +54,12 @@ export async function* fileParts(
 }
 
 export class UploadHttpError extends Error {
-  readonly response: { status: number };
+  readonly response: { status: number; data?: unknown };
 
-  constructor(step: string, status: number) {
+  constructor(step: string, status: number, data?: unknown) {
     super(`${step} failed with HTTP ${status}`);
     this.name = 'UploadHttpError';
-    this.response = { status };
+    this.response = { status, data };
   }
 }
 
