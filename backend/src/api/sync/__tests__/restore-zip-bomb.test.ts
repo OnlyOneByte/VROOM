@@ -79,4 +79,24 @@ describe('parseZipBackup compression-ratio guard', () => {
     }
     await expect(backupService.parseZipBackup(zip)).resolves.toBeDefined();
   });
+
+  test('rejects an archive whose declared total is over the cap even at a normal ratio', async () => {
+    const { backupService } = await import('../backup');
+    const { CONFIG } = await import('../../../config');
+    const { zipToBuffer } = await import('../../../utils/zip');
+
+    const archive = Buffer.from(
+      await zipToBuffer([{ name: 'metadata.json', data: Buffer.from('{}'), store: true }])
+    );
+    const declared = CONFIG.backup.maxUncompressedSize + 1;
+    for (let i = 0; i + 4 <= archive.length; i++) {
+      if (archive.readUInt32LE(i) !== 0x02014b50) continue;
+      archive.writeUInt32LE(declared, i + 20);
+      archive.writeUInt32LE(declared, i + 24);
+    }
+
+    await expect(backupService.parseZipBackup(archive)).rejects.toThrow(
+      /too large when decompressed/
+    );
+  });
 });

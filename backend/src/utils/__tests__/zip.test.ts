@@ -64,7 +64,40 @@ describe('zip', () => {
     expect(text(entries.get('big.txt'))).toBe('x'.repeat(5000));
   });
 
+  test('an archive with data descriptors and a directory entry reads, skipping the directory', () => {
+    const archive = readFileSync(join(import.meta.dir, 'fixtures', 'zip64-data-descriptor.zip'));
+
+    const entries = readZipEntries(archive);
+    expect([...entries.keys()]).toEqual(['metadata.json', 'vehicles.csv']);
+    expect(text(entries.get('vehicles.csv'))).toBe('"id"\n"v1"\n');
+  });
+
+  test('an entry that inflates past its declared size is refused', async () => {
+    const archive = await zipToBuffer([{ name: 'big.csv', data: new Uint8Array(20_000_000) }]);
+    const lying = withCentralField(archive, 24, 1_000);
+
+    expect(() => readZipEntries(lying)).toThrow(/declared size/);
+  });
+
+  test('an entry whose bytes no longer match its checksum is refused', async () => {
+    const archive = Buffer.from(
+      await zipToBuffer([{ name: 'a.csv', data: Buffer.from('id,amount\n1,100\n'), store: true }])
+    );
+    const dataStart = 30 + archive.readUInt16LE(26) + archive.readUInt16LE(28);
+    archive[dataStart + 12] = (archive[dataStart + 12] ?? 0) ^ 0x01;
+
+    expect(() => readZipEntries(archive)).toThrow(/checksum/);
+  });
+
   test('bytes that are not a ZIP archive are refused', () => {
     expect(() => inspectZip(Buffer.from('not a zip at all'))).toThrow();
   });
 });
+
+function withCentralField(archive: Uint8Array, field: number, value: number): Buffer {
+  const patched = Buffer.from(archive);
+  for (let i = 0; i + 4 <= patched.length; i++) {
+    if (patched.readUInt32LE(i) === 0x02014b50) patched.writeUInt32LE(value, i + field);
+  }
+  return patched;
+}
