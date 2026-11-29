@@ -166,3 +166,14 @@ describe('findPaginated category filter', () => {
     expect(a.data.every((e) => e.userId === USER_A)).toBe(true);
   });
 });
+
+describe('findAll order', () => {
+  test('expenses on the same date come back in a fixed order on every database', async () => {
+    for (const id of ['exp-b', 'exp-c', 'exp-a']) await repo.create(input({ id }));
+    await repo.create(input({ id: 'exp-later', date: new Date('2026-02-01') }));
+
+    const rows = await repo.findAll({ userId: USER_A });
+
+    expect(rows.map((e) => e.id)).toEqual(['exp-later', 'exp-c', 'exp-b', 'exp-a']);
+  });
+});
