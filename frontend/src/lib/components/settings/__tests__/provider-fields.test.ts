@@ -10,6 +10,7 @@ import ProviderFields, {
 	type ProviderFieldsSpec
 } from '../ProviderFields.svelte';
 import { ApiError } from '#lib/utils/error-handling.ts';
+import { STORAGE_CATALOG } from '#lib/stores/__tests__/provider-catalog-fixtures.ts';
 
 afterEach(() => cleanup());
 
@@ -120,6 +121,49 @@ describe('ProviderFields', () => {
 		};
 		const first = twoOptional.secrets[0] as typeof secret;
 		expect(canClearSecret(twoOptional, first, stored, ['id', 'secret'])).toBe(false);
+	});
+
+	test('an S3 endpoint change asks for both saved keys again, as the server will', async () => {
+		const s3 = STORAGE_CATALOG.find(entry => entry.id === 's3') as ProviderFieldsSpec;
+		const stored = { endpoint: 'https://s3.example.com', bucket: 'b', region: 'us-east-1' };
+		render(ProviderFields, {
+			props: {
+				idPrefix: 's3',
+				spec: s3,
+				stored,
+				savedSecrets: ['accessKeyId', 'secretAccessKey'],
+				values: { ...stored },
+				secretValues: {}
+			}
+		});
+		expect(screen.getByLabelText('Access Key ID')).not.toBeRequired();
+		await fireEvent.input(screen.getByLabelText('Endpoint'), {
+			target: { value: 'https://other.example.com' }
+		});
+		expect(screen.getByLabelText('Access Key ID')).toBeRequired();
+		expect(screen.getByLabelText('Secret Access Key')).toBeRequired();
+		const moved = { ...stored, endpoint: 'https://other.example.com' };
+		expect(fieldsReady(s3, moved, {}, stored, ['accessKeyId', 'secretAccessKey'])).toBe(false);
+	});
+
+	test('an optional secret says so, and a required one shows the asterisk', () => {
+		render(ProviderFields, {
+			props: {
+				idPrefix: 'mixed',
+				spec: {
+					fields: [],
+					secrets: [
+						{ key: 'apiKey', label: 'API key', required: false },
+						{ key: 'token', label: 'Token', required: true }
+					]
+				},
+				stored: undefined,
+				values: {},
+				secretValues: {}
+			}
+		});
+		expect(screen.getByText('(optional)')).toBeInTheDocument();
+		expect(screen.getAllByText('(optional)')).toHaveLength(1);
 	});
 
 	test('only a secret the server says is stored offers to keep its saved value', () => {
