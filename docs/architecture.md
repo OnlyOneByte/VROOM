@@ -332,10 +332,10 @@ one registry per capability:
 
 The assistant always answers with the asker's own AI provider. A tool that reads one car
 (`src/api/providers/domains/llm/tools.ts`) needs `vehicle.expense.read` and
-`vehicle.assistant.use` on it, so a car owner can turn questions about a shared car off for one
-person with a deny override. Every built-in sharing role (co-owner, editor, viewer) holds the
-permission for now; it becomes an off-by-default switch once owners have the per-person
-permissions screen (#1583). Without a car, tools read only the asker's own cars.
+`vehicle.assistant.use` on it. Co-owners hold that permission; Editor, Viewer and custom vehicle
+roles don't, so a car owner turns questions on for one person with an allow override (Share →
+Permissions), and can turn a co-owner's off with a deny. Without a car, tools read only the
+asker's own cars.
 
 Adding an OpenAI-compatible AI provider takes one entry in each of the two model registries; [Adding an AI provider](conventions/AddingAnAIProvider.md) walks through it.
 

@@ -315,6 +315,14 @@ describe('assistant tools scope a shared vehicle to the OWNER books, like the ro
     const body = await json<DataEnvelope<{ id: string }>>(invite);
     expect(invite.status, JSON.stringify(body)).toBeLessThan(300);
     expect((await asB('POST', `/api/v1/shares/${body.data.id}/accept`)).status).toBe(200);
+    const allowed = await ctx.authed('PUT', '/api/v1/overrides', {
+      userId: bUserId,
+      scope: 'vehicle',
+      scopeId: vehicleId,
+      permission: 'vehicle.assistant.use',
+      effect: 'allow',
+    });
+    expect(allowed.status).toBe(200);
   }
 
   async function routeDataAsB<T>(path: string): Promise<T> {
