@@ -14,6 +14,8 @@ const BACKEND_ENV_EXAMPLE = 'backend/.env.example';
 const SCHEMA_KEY = /^ {2}([A-Z][A-Z0-9_]*):/gm;
 const ENV_FILE_KEY = /^([A-Z][A-Z0-9_]*)=(.*)$/gm;
 const PROCESS_ENV_READ = /process\.env\.([A-Z][A-Z0-9_]*)/g;
+const OAUTH_APP_READ = /oauthApp\('([A-Z][A-Z0-9_]*)'/g;
+const OAUTH_APP_SETTINGS = ['CLIENT_ID', 'CLIENT_SECRET', 'REDIRECT_URI', 'LINK_REDIRECT_URI'];
 const CALLBACK_URL = /https?:\/\/[^\s`'"<>)|]*\/auth\/callback\/[^\s`'"<>),|]*/g;
 
 function exampleEnv(): string {
@@ -36,6 +38,9 @@ function backendReadsEnvVars(): Set<string> {
   for (const file of sources) {
     const source = readFileSync(join(SRC_ROOT, file), 'utf8');
     for (const match of source.matchAll(PROCESS_ENV_READ)) read.add(match[1]);
+    for (const match of source.matchAll(OAUTH_APP_READ)) {
+      for (const name of OAUTH_APP_SETTINGS) read.add(`${match[1]}_${name}`);
+    }
   }
   return read;
 }
@@ -46,6 +51,7 @@ describe('backend/.env.example matches the backend', () => {
     expect(names.length).toBeGreaterThan(5);
     expect(names).toContain('HOST');
     expect(backendReadsEnvVars().has('DATABASE_URL')).toBe(true);
+    expect(backendReadsEnvVars().has('GITHUB_CLIENT_ID')).toBe(true);
     expect([...exampleEnv().matchAll(CALLBACK_URL)].length).toBeGreaterThan(2);
   });
 

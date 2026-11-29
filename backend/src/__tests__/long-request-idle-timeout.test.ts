@@ -355,16 +355,15 @@ describe('long requests outlive the idle timeout', () => {
     'a sign-in whose provider answers slowly still finishes',
     async () => {
       const { CONFIG } = await import('../config');
-      const auth = CONFIG.auth as unknown as Record<string, unknown>;
+      const { githubApp, githubAuthProvider } = await import('../api/auth/providers/github');
       const saved = {
-        id: auth.githubClientId,
-        secret: auth.githubClientSecret,
+        id: githubApp.clientId,
+        secret: githubApp.clientSecret,
         noLimit: CONFIG.disableRateLimit,
       };
-      auth.githubClientId = 'id';
-      auth.githubClientSecret = 'secret';
+      githubApp.clientId = 'id';
+      githubApp.clientSecret = 'secret';
       (CONFIG as unknown as { disableRateLimit: boolean }).disableRateLimit = true;
-      const { githubAuthProvider } = await import('../api/auth/providers/github');
       const spies = [
         spyOn(githubAuthProvider, 'validateAuthorizationCode').mockImplementation(async () => {
           await Bun.sleep(SLOW_MS / 2);
@@ -388,8 +387,8 @@ describe('long requests outlive the idle timeout', () => {
         expect(timeoutCalls).toEqual([0, SERVER_IDLE_TIMEOUT_SECONDS]);
       } finally {
         for (const spy of spies) spy.mockRestore();
-        auth.githubClientId = saved.id;
-        auth.githubClientSecret = saved.secret;
+        githubApp.clientId = saved.id;
+        githubApp.clientSecret = saved.secret;
         (CONFIG as unknown as { disableRateLimit: boolean }).disableRateLimit = saved.noLimit;
       }
     },

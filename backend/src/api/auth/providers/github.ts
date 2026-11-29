@@ -1,5 +1,5 @@
 import { GitHub } from 'arctic';
-import { CONFIG } from '../../../config';
+import { oauthApp } from '../../../config';
 import {
   IDP_TIMEOUT_MS,
   NoVerifiedEmailError,
@@ -7,17 +7,11 @@ import {
   type OAuthProviderConfig,
 } from './types';
 
-function createGitHubClient(redirectUri: string): GitHub {
-  return new GitHub(
-    CONFIG.auth.githubClientId || '',
-    CONFIG.auth.githubClientSecret || '',
-    redirectUri
-  );
-}
+export const githubApp = oauthApp('GITHUB', 'github');
 
 const githubClients: Record<OAuthFlow, GitHub> = {
-  login: createGitHubClient(CONFIG.auth.githubRedirectUri),
-  link: createGitHubClient(CONFIG.auth.githubLinkRedirectUri),
+  login: new GitHub(githubApp.clientId, githubApp.clientSecret, githubApp.redirectUri),
+  link: new GitHub(githubApp.clientId, githubApp.clientSecret, githubApp.linkRedirectUri),
 };
 
 const SCOPES = ['user:email'];

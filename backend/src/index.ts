@@ -5,6 +5,7 @@ import { app } from './app';
 import './api/sync/init';
 import { prepareDemoGarage } from './api/auth/demo';
 import { discoverOidc } from './api/auth/providers/oidc';
+import { requireSignInProvider } from './api/auth/providers/registry';
 import { CONFIG } from './config';
 import { runMigrations, startWalCheckpoints } from './db/connection';
 import { validateTrustedProxies } from './utils/client-ip';
@@ -32,6 +33,8 @@ try {
   );
   process.exit(1);
 }
+
+requireSignInProvider();
 
 try {
   validateTrustedProxies();
