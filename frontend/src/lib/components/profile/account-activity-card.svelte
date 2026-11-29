@@ -10,15 +10,31 @@
 	} from '#lib/components/ui/card/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
+	import {
+		AlertDialog,
+		AlertDialogCancel,
+		AlertDialogContent,
+		AlertDialogDescription,
+		AlertDialogFooter,
+		AlertDialogHeader,
+		AlertDialogTitle
+	} from '#lib/components/ui/alert-dialog/index.ts';
+	import { Button } from '#lib/components/ui/button/index.ts';
+	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { authApi, type AccountEvent } from '#lib/services/auth-api.ts';
 	import { capitalize, formatCompactRelativeTime, formatDateWith } from '#lib/utils/formatters.ts';
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 
 	interface Props {
 		providers: { id: string; displayName: string }[];
+		onChange?: () => void;
 	}
 
-	let { providers }: Props = $props();
+	let { providers, onChange }: Props = $props();
+
+	let disowned = $state<AccountEvent | null>(null);
+	let disownOpen = $state(false);
+	let working = $state(false);
 
 	let events = $state<AccountEvent[]>([]);
 	let isLoading = $state(true);
@@ -77,7 +93,7 @@
 			case 'signed_in_new_browser':
 			case 'session_ended':
 				return [
-					event.device ?? 'Unrecognised browser',
+					event.device ?? 'Unrecognized browser',
 					event.kind === 'signed_in_new_browser' && event.signInMethod
 						? `with ${methodName(event.signInMethod)}`
 						: '',
@@ -91,6 +107,42 @@
 	}
 
 	const dateOf = (event: AccountEvent) => new Date(event.occurredAt * 1000);
+	const fullDateOf = (event: AccountEvent) =>
+		formatDateWith(dateOf(event), { dateStyle: 'medium', timeStyle: 'short' });
+
+	function askWasntYou(event: AccountEvent) {
+		disowned = event;
+		disownOpen = true;
+	}
+
+	async function act(run: () => Promise<unknown>, done: string, failed: string) {
+		working = true;
+		try {
+			await run();
+			appStore.showSuccess(done);
+			disownOpen = false;
+			onChange?.();
+			await load();
+		} catch (err) {
+			appStore.showError(`${failed} ${userFacingErrorMessage(err)}`);
+		} finally {
+			working = false;
+		}
+	}
+
+	const signOutThatBrowser = (event: AccountEvent) =>
+		act(
+			() => authApi.endSession(event.session?.id ?? ''),
+			'That browser is signed out',
+			"Couldn't sign out that browser."
+		);
+
+	const signOutEverywhereElse = () =>
+		act(
+			() => authApi.endOtherSessions(),
+			'Signed out everywhere else',
+			"Couldn't sign out your other devices."
+		);
 </script>
 
 <Card variant="section">
@@ -122,28 +174,65 @@
 			<ul bind:this={list} class="divide-y outline-none" aria-label="Recent activity" tabindex="-1">
 				{#each events as event (event.id)}
 					{@const Icon = ICONS[event.kind] ?? Shield}
+					{@const fromHere = event.session?.current === true}
 					<li class="flex min-h-14 items-center gap-3 py-2">
 						<div class="grid size-9 shrink-0 place-items-center rounded-full bg-sunk">
 							<Icon class="size-5 text-muted-foreground" aria-hidden="true" />
 						</div>
 						<div class="min-w-0 flex-1">
-							<p class="flex flex-wrap items-baseline justify-between gap-x-3 text-sm font-medium">
-								<span>{titleOf(event)}</span>
-								<time
-									class="text-sm font-normal text-muted-foreground"
-									datetime={dateOf(event).toISOString()}
-									title={formatDateWith(dateOf(event), { dateStyle: 'medium', timeStyle: 'short' })}
-								>
-									{formatCompactRelativeTime(dateOf(event))}
+							<p class="text-sm font-medium">{titleOf(event)}</p>
+							<p class="text-sm text-muted-foreground">
+								<time datetime={dateOf(event).toISOString()}>
+									{formatCompactRelativeTime(dateOf(event))} · {fullDateOf(event)}
 								</time>
 							</p>
 							{#if detailOf(event)}
 								<p class="text-sm text-muted-foreground">{detailOf(event)}</p>
 							{/if}
 						</div>
+						{#if !fromHere}
+							<Button
+								variant="outline"
+								aria-label="Wasn't you? {titleOf(event)}, {formatCompactRelativeTime(
+									dateOf(event)
+								).toLowerCase()}"
+								onclick={() => askWasntYou(event)}
+							>
+								Wasn't you?
+							</Button>
+						{/if}
 					</li>
 				{/each}
 			</ul>
 		{/if}
 	</CardContent>
 </Card>
+
+<AlertDialog bind:open={disownOpen}>
+	<AlertDialogContent>
+		<AlertDialogHeader>
+			<AlertDialogTitle>Wasn't you?</AlertDialogTitle>
+			<AlertDialogDescription>
+				{#if disowned?.session}
+					Sign out the browser that did this, so it has to sign in again. If you don't recognize
+					other devices either, sign out everywhere else. This device stays signed in.
+				{:else}
+					The browser that did this is already signed out. If you don't recognize other devices,
+					sign out everywhere else. This device stays signed in.
+				{/if}
+			</AlertDialogDescription>
+		</AlertDialogHeader>
+		<AlertDialogFooter>
+			<AlertDialogCancel disabled={working}>Cancel</AlertDialogCancel>
+			<Button variant="outline" disabled={working} onclick={signOutEverywhereElse}>
+				Sign out everywhere else
+			</Button>
+			{#if disowned?.session}
+				{@const target = disowned}
+				<Button variant="destructive" disabled={working} onclick={() => signOutThatBrowser(target)}>
+					Sign out that browser
+				</Button>
+			{/if}
+		</AlertDialogFooter>
+	</AlertDialogContent>
+</AlertDialog>

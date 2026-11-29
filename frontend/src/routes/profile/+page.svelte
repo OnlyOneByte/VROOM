@@ -410,7 +410,11 @@
 				onChange={() => activityCard?.load()}
 			/>
 
-			<AccountActivityCard bind:this={activityCard} providers={methodNames} />
+			<AccountActivityCard
+				bind:this={activityCard}
+				providers={methodNames}
+				onChange={() => sessionsCard?.load()}
+			/>
 		{/if}
 
 		<Card variant="section">
