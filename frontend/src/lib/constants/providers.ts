@@ -1,5 +1,5 @@
 import type { Component } from 'svelte';
-import { Cloud, Database, FlaskConical, Image } from '@lucide/svelte';
+import { Cloud, Database, FlaskConical, HardDrive, Image } from '@lucide/svelte';
 import type { PhotoCategory, CategorySetting } from '#lib/types/index.ts';
 import type { GoogleOAuthReturn } from '#lib/components/settings/storage-provider/use-google-oauth.svelte.ts';
 import GoogleDriveForm from '#lib/components/settings/storage-provider/form/GoogleDriveForm.svelte';
@@ -44,6 +44,7 @@ export const PROVIDER_UI: Record<string, ProviderUi> = {
 		fallbackLabel: 'Google Photos'
 	},
 	s3: { icon: Database },
+	webdav: { icon: HardDrive },
 	fake: { icon: FlaskConical }
 };
 
