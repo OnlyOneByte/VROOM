@@ -24,6 +24,10 @@ export const shareApi = {
 		await apiClient.delete(`/shares/${id}`);
 	},
 
+	async resend(id: string): Promise<GrantedShare> {
+		return apiClient.post<GrantedShare>(`/shares/${id}/resend`);
+	},
+
 	async listReceived(): Promise<ReceivedShare[]> {
 		return apiClient.get<ReceivedShare[]>('/shares/received');
 	},

@@ -121,6 +121,32 @@
 		revokeConfirmOpen = true;
 	}
 
+	const shareStatusLine = (share: GrantedShare) => {
+		if (share.status === 'accepted') {
+			return share.sharedWithEmail ? `Accepted · ${share.sharedWithEmail}` : 'Accepted';
+		}
+		if (share.expired) return `Expired · sent ${formatDate(share.createdAt)}`;
+		return share.expiresAt
+			? `Pending · expires ${formatDate(share.expiresAt)}`
+			: `Pending · sent ${formatDate(share.createdAt)}`;
+	};
+
+	let resendingId = $state<string | null>(null);
+
+	async function resend(share: GrantedShare) {
+		if (resendingId) return;
+		resendingId = share.id;
+		try {
+			await shareApi.resend(share.id);
+			toast.success('Invitation sent again');
+			await load();
+		} catch (error) {
+			appStore.showError(`Couldn't send the invitation again. ${userFacingErrorMessage(error)}`);
+		} finally {
+			resendingId = null;
+		}
+	}
+
 	async function revoke() {
 		if (!revokingShare) return;
 		try {
@@ -205,30 +231,42 @@
 								<p class="truncate text-sm font-medium">
 									{personName(share) ?? 'Invited'}
 								</p>
-								<p class="truncate text-xs text-muted-foreground">
-									<span class="capitalize">{share.status}</span>{share.status === 'accepted' &&
-									share.sharedWithEmail
-										? ` · ${share.sharedWithEmail}`
-										: ` · sent ${formatDate(share.createdAt)}`}
+								<p
+									class="truncate text-xs {share.expired
+										? 'text-destructive'
+										: 'text-muted-foreground'}"
+								>
+									{shareStatusLine(share)}
 								</p>
 							</div>
 							<div class="flex items-center gap-2">
-								<Select.Root
-									type="single"
-									value={share.level}
-									onValueChange={v => changeLevel(share, v as ShareLevel)}
-								>
-									<Select.Trigger
-										class="w-[110px]"
-										aria-label="Change access level for {personLabel(share)}"
+								{#if share.expired}
+									<Button
+										variant="outline"
+										onclick={() => resend(share)}
+										aria-disabled={resendingId === share.id || undefined}
+										aria-label="Send the invitation to {personLabel(share)} again"
 									>
-										{shareLevelLabel(share.level)}
-									</Select.Trigger>
-									<Select.Content>
-										<Select.Item value="viewer" label="Viewer">Viewer</Select.Item>
-										<Select.Item value="editor" label="Editor">Editor</Select.Item>
-									</Select.Content>
-								</Select.Root>
+										{resendingId === share.id ? 'Sending…' : 'Send again'}
+									</Button>
+								{:else}
+									<Select.Root
+										type="single"
+										value={share.level}
+										onValueChange={v => changeLevel(share, v as ShareLevel)}
+									>
+										<Select.Trigger
+											class="w-[110px]"
+											aria-label="Change access level for {personLabel(share)}"
+										>
+											{shareLevelLabel(share.level)}
+										</Select.Trigger>
+										<Select.Content>
+											<Select.Item value="viewer" label="Viewer">Viewer</Select.Item>
+											<Select.Item value="editor" label="Editor">Editor</Select.Item>
+										</Select.Content>
+									</Select.Root>
+								{/if}
 								<Button
 									variant="ghost"
 									size="icon-lg"

@@ -138,7 +138,7 @@ describe('ShareVehicleDialog loading the share list', () => {
 		await settle();
 
 		expect(screen.getByText('friend@example.com')).toBeInTheDocument();
-		expect(screen.getByText('accepted')).toBeInTheDocument();
+		expect(screen.getByText('Accepted · friend@example.com')).toBeInTheDocument();
 		expect(screen.queryByText('stranger@example.com')).toBeNull();
 	});
 
