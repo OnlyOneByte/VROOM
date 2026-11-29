@@ -7,6 +7,7 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import StorageProvidersCard from '#lib/components/settings/cards/StorageProvidersCard.svelte';
+	import PhotoRestoreProgress from '#lib/components/settings/storage-provider/backup/PhotoRestoreProgress.svelte';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
@@ -17,6 +18,7 @@
 	import { supportsZipBackup } from '#lib/constants/providers.ts';
 	import { providerCatalog } from '#lib/stores/provider-catalog.svelte.ts';
 	import type {
+		PhotoRestoreStatus,
 		BackupConfig,
 		BackupOrchestratorResult,
 		RestoreResult,
@@ -230,7 +232,10 @@
 		showRestoreDialog = true;
 	}
 
+	let photoRestore = $state<PhotoRestoreStatus | null>(null);
+
 	function handleRestoreComplete(result: RestoreResult) {
+		if (result.photos) photoRestore = result.photos;
 		const sum = (counts: Record<string, number>) =>
 			Object.values(counts).reduce((total, count) => total + count, 0);
 		if (result.imported && result.kept) {
@@ -270,6 +275,10 @@
 			{/snippet}
 		</PageHeader>
 	</div>
+
+	{#if authStore.user && !authStore.user.demo}
+		<PhotoRestoreProgress started={photoRestore} />
+	{/if}
 
 	{#if loadError}
 		<LoadErrorCard

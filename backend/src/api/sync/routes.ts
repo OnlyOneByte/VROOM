@@ -354,7 +354,7 @@ routes.post(
   restoreRateLimiter,
   heavyJobLimiter,
   authorize(ownAccount),
-  bodyLimit({ maxSize: CONFIG.backup.maxFileSize }),
+  bodyLimit({ maxSize: CONFIG.backup.maxUploadSize }),
   idempotency({ required: true }),
   async (c) => {
     const user = c.get('user');

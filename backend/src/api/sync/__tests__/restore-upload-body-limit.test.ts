@@ -69,8 +69,24 @@ describe('restore upload body limit', () => {
     expect(body.error?.code).toBeTruthy();
   });
 
+  test('a backup with photos, larger than a data-only backup, gets past the size limits', async () => {
+    const res = await ctx.app.request(RESTORE_PATH, {
+      method: 'POST',
+      headers: {
+        'content-type': 'multipart/form-data; boundary=x',
+        'content-length': String(60 * 1024 * 1024),
+        origin: TEST_ORIGIN,
+        cookie: ctx.cookie,
+        'idempotency-key': 'restore-with-photos',
+      },
+    });
+
+    expect(res.status).not.toBe(413);
+  });
+
   test("a backup larger than the ROUTE's own cap is still rejected with 413", async () => {
-    const declared = 51 * 1024 * 1024;
+    const { CONFIG } = await import('../../../config');
+    const declared = CONFIG.backup.maxUploadSize + 1;
     const res = await ctx.app.request(RESTORE_PATH, {
       method: 'POST',
       headers: {

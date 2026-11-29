@@ -1,6 +1,7 @@
 import type {
 	BackupFileInfo,
 	BackupOrchestratorResult,
+	PhotoRestoreStatus,
 	ProviderBackupList,
 	RestoreProviderInfo,
 	RestoreResult,
@@ -85,8 +86,12 @@ export const settingsApi = {
 		return apiClient.get<RestoreProviderInfo[]>('/sync/restore/providers');
 	},
 
-	async downloadBackup(): Promise<Response> {
-		return apiClient.raw('/sync/backups/download');
+	async downloadBackup(options: { photos?: boolean } = {}): Promise<Response> {
+		return apiClient.raw(`/sync/backups/download${options.photos ? '?photos=1' : ''}`);
+	},
+
+	async getPhotoRestore(): Promise<PhotoRestoreStatus | null> {
+		return apiClient.get<PhotoRestoreStatus | null>('/sync/restore/photos');
 	},
 
 	async uploadBackup(
