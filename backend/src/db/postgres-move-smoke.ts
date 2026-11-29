@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { parse } from 'csv-parse/sync';
 import { resolveNewUser } from '../api/auth/routes';
+import { storedSessionId } from '../api/auth/session-id';
 import { appContext } from '../app-context';
 import { readZipEntries } from '../utils/zip';
 import { runMigrations } from './connection';
@@ -21,7 +22,7 @@ export function sqliteSession(path: string): string {
   if (!user) throw new Error(`No account in ${path}; run bun run db:seed first`);
   const session = newId();
   db.query('INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)').run(
-    session,
+    storedSessionId(session),
     user.id,
     Math.floor(Date.now() / 1000) + DAY_SECONDS
   );

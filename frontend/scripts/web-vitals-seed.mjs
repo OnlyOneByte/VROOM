@@ -180,7 +180,7 @@ db.transaction(() => {
 
 const session = crypto.randomUUID().replaceAll('-', '');
 db.query('insert into sessions (id, user_id, expires_at) values (?, ?, ?)').run(
-	session,
+	`h1:${new Bun.CryptoHasher('sha256').update(session).digest('hex')}`,
 	user.id,
 	now + 86400
 );
