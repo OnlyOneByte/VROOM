@@ -207,6 +207,10 @@ Alpine package fixes.
 Version tags carry no `v`: release `v0.1.0` publishes `0.1.0`. `latest` never points at an
 unreleased `main` build; use `dev` for that.
 
+Images are built when a release is first published, not when it is edited. Turning a
+pre-release into a full release later leaves `X.Y` and `latest` where they were; to move
+them, publish the next version as a full release.
+
 `docker-compose.yml` pins `0.1.0`, so it changes only when you edit the tag (see
 [Updates](#updates)). `portainer-stack.yml` uses `latest`, because its bundled auto-updater
 pulls a new image only when the tag it runs moves, so it follows each release by itself.
