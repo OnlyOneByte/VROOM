@@ -261,7 +261,7 @@ Do not route `/auth` to the backend: it is the frontend sign-in page. OAuth prov
 `/api/v1/auth/callback/*`, which the `/api/*` rule already sends to the backend.
 
 Set `CORS_ORIGINS` and `FRONTEND_URL` to the public origin, leave `PUBLIC_API_URL` empty, and
-set `TRUSTED_PROXY_IPS` to the proxy's address so rate limiting keys on the real client IP:
+set `TRUSTED_PROXY_IPS` to the proxy's address so rate limiting keys on the real client IP.
 
 Left unset, the backend sees every request as coming from the proxy. All visitors then share one
 set of the limits that apply before sign-in, so one busy or hostile client can make sign-in answer
@@ -795,7 +795,7 @@ Every signed-in user has these limits on the routes that cost the server the mos
 | Photo upload | 120 per 15 minutes |
 | Provider test (`POST /providers/:id/test`) | 30 per 15 minutes |
 | Restore | 10 per 10 minutes |
-| Vehicle-share invitations (`POST /shares`, `POST /shares/:id/resend`) | 20 per hour (`SHARE_INVITES_PER_HOUR`), and at most 10 open invitations per vehicle (`SHARE_OPEN_INVITES_PER_VEHICLE`) |
+| Vehicle-share invitations (`POST /shares`, `POST /shares/:id/resend`) | 20 per hour (`SHARE_INVITES_PER_HOUR`), and at most 10 open invitations per vehicle (`SHARE_OPEN_INVITES_PER_VEHICLE`), restores included. The per-vehicle cap answers 429 without `Retry-After`: it clears when an invitation is answered, cancelled or expires |
 
 A CSV import (not a preview) and a restore are heavy jobs: each user runs one at a time (429 for a second), and the whole server runs at most 2 at once (503 with `Retry-After` over that), so a few large uploads can't exhaust the server's memory. The limits are in memory, per backend process.
 

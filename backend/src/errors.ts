@@ -100,13 +100,13 @@ export class PayloadTooLargeError extends AppError {
   }
 }
 
-export class TooManyRequestsError extends AppError {
+export class OpenInvitesFullError extends AppError {
   constructor(message: string) {
     super(message, 429, true);
   }
 
   override get code(): string {
-    return 'RATE_LIMIT_EXCEEDED';
+    return 'TOO_MANY_OPEN_INVITES';
   }
 }
 

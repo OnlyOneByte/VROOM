@@ -72,6 +72,7 @@ describe('open invitations per vehicle', () => {
 
     const over = await invite(vehicleId, 'c@example.com');
     expect(over.status).toBe(429);
+    expect(over.headers.get('Retry-After')).toBeNull();
     expect(await errorOf(over)).toBe(
       'This vehicle already has 2 open invitations. Cancel one, or wait until one is answered or expires.'
     );

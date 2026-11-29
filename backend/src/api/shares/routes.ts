@@ -20,7 +20,7 @@ import {
   ForbiddenError,
   isUniqueConstraintError,
   NotFoundError,
-  TooManyRequestsError,
+  OpenInvitesFullError,
   ValidationError,
 } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
@@ -67,7 +67,7 @@ const inviteLimiter = rateLimiter({
 async function refuseOverOpenInvites(vehicleId: string): Promise<void> {
   const open = await repos().vehicleShares.countOpenInvites(vehicleId);
   if (open >= CONFIG.sharing.openInvitesPerVehicle) {
-    throw new TooManyRequestsError(
+    throw new OpenInvitesFullError(
       `This vehicle already has ${open} open invitations. Cancel one, or wait until one is answered or expires.`
     );
   }
