@@ -607,7 +607,9 @@
 			>
 				{heroValue}
 			</p>
-			<p class="max-w-md text-base text-muted-foreground md:text-lg">{heroText}</p>
+			<p class="max-w-md min-w-0 text-base text-muted-foreground wrap-anywhere md:text-lg">
+				{heroText}
+			</p>
 		</div>
 	{:else if !response && !error}
 		<Skeleton class="h-48 w-full max-w-xl md:h-28" />
