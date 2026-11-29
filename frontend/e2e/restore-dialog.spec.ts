@@ -3,7 +3,30 @@ import { addSessionCookie, fulfillData, mockApi } from './support/mock-api';
 
 const PREVIEW = { success: true, preview: { vehicles: 2, expenses: 14, insurance: 1 } };
 
+async function mockStorage(page: Page) {
+	await page.route(
+		url => url.pathname === '/api/v1/providers/catalog',
+		route => fulfillData(route, [])
+	);
+	await page.route(
+		url => url.pathname === '/api/v1/providers',
+		route =>
+			fulfillData(route, [
+				{
+					id: 'drive',
+					domain: 'storage',
+					providerType: 'google-drive',
+					displayName: 'Family Drive',
+					status: 'active',
+					config: {},
+					createdAt: '2026-01-01T00:00:00.000Z'
+				}
+			])
+	);
+}
+
 async function mockRestore(page: Page) {
+	await mockStorage(page);
 	const requests: string[] = [];
 	let release: () => void = () => {};
 	const held = new Promise<void>(resolve => (release = resolve));
@@ -61,7 +84,9 @@ test.describe('The restore dialog', () => {
 
 		await page.mouse.click(8, 8);
 		await page.keyboard.press('Escape');
+		await page.waitForTimeout(1000);
 		await expect(dialog).toBeVisible();
+		await expect(dialog.getByRole('button', { name: /Restoring/ })).toBeVisible();
 		await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
 
 		release();
