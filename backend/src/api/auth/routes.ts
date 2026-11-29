@@ -590,7 +590,7 @@ async function createAuthSession(
   });
   if (!stillLinked) return false;
   setSessionCookie(c, appContext().lucia.sessionCookieName, session);
-  if (!(await hasSignedInFrom(userId, details.device))) {
+  if (!(await hasSignedInFrom(userId, details.device, storedSessionId(session.id)))) {
     await recordAccountEvent(userId, 'signed_in_new_browser', details);
   }
   return true;
@@ -689,7 +689,7 @@ routes.get('/me', async (c) => {
     throw new HTTPException(401, { message: 'Invalid session' });
   }
   const { session, user } = found;
-  await markInstalledApp(c, sessionId);
+  if (user.id !== DEMO_USER_ID) await markInstalledApp(c, sessionId);
 
   return c.json({
     success: true,

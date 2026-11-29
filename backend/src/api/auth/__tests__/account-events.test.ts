@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { appContext } from '../../../app-context';
 import { accountEvents, sessions, userProviders, users } from '../../../db/schema';
 import { assignServerRole } from '../../../permissions/grants';
+import { ROUTE_PERMISSIONS } from '../../../permissions/route-map';
 import { failWrites } from '../../../test-helpers/fail-writes';
 import {
   createTestApp,
@@ -10,7 +11,7 @@ import {
   socketFrom,
   type TestApp,
 } from '../../../test-helpers/http-client';
-import { ACCOUNT_EVENT_KEEP_DAYS, ACCOUNT_EVENT_LIST_LIMIT } from '../account-events';
+import { ACCOUNT_EVENT_LIST_LIMIT } from '../account-events';
 import { DEMO_USER_ID } from '../demo';
 import type { OAuthProviderConfig } from '../providers/types';
 import { storedSessionId } from '../session-id';
@@ -127,6 +128,20 @@ async function signIn(userAgent = FIREFOX_MAC): Promise<Response> {
   );
 }
 
+async function linkWithGithub(): Promise<Response> {
+  const start = await send(ctx.cookie, 'GET', '/api/v1/auth/link/github');
+  const authorize = new URL(start.headers.get('location') ?? '');
+  const back = new URL(authorize.searchParams.get('redirect_uri') ?? '');
+  back.searchParams.set('code', 'auth-code');
+  back.searchParams.set('state', authorize.searchParams.get('state') ?? '');
+  return ctx.app.request(`${back.pathname}${back.search}`, {
+    headers: { Cookie: ctx.cookie, 'Sec-Fetch-Site': 'cross-site' },
+  });
+}
+
+const sessionCookieOf = (res: Response) =>
+  res.headers.get('set-cookie')?.match(/auth_session=([^;]+)/)?.[1] ?? '';
+
 async function handleOf(device: string): Promise<string> {
   const res = await send(ctx.cookie, 'GET', '/api/v1/auth/sessions');
   const list = ((await res.json()) as { data: { id: string; device: string | null }[] }).data;
@@ -188,14 +203,7 @@ describe('account security events', () => {
   });
 
   test('linking a method is recorded', async () => {
-    const start = await send(ctx.cookie, 'GET', '/api/v1/auth/link/github');
-    const authorize = new URL(start.headers.get('location') ?? '');
-    const back = new URL(authorize.searchParams.get('redirect_uri') ?? '');
-    back.searchParams.set('code', 'auth-code');
-    back.searchParams.set('state', authorize.searchParams.get('state') ?? '');
-    await ctx.app.request(`${back.pathname}${back.search}`, {
-      headers: { Cookie: ctx.cookie, 'Sec-Fetch-Site': 'cross-site' },
-    });
+    await linkWithGithub();
 
     expect(await events()).toEqual([
       expect.objectContaining({ kind: 'method_linked', signInMethod: 'github' }),
@@ -248,12 +256,12 @@ describe('account security events', () => {
         {
           userId: ctx.user.id,
           kind: 'method_linked',
-          occurredAt: now - (ACCOUNT_EVENT_KEEP_DAYS + 1) * day,
+          occurredAt: now - 91 * day,
         },
         {
           userId: ctx.user.id,
           kind: 'method_unlinked',
-          occurredAt: now - (ACCOUNT_EVENT_KEEP_DAYS - 1) * day,
+          occurredAt: now - 89 * day,
         },
       ]);
 
@@ -262,8 +270,45 @@ describe('account security events', () => {
     expect((await events()).map((e) => e.kind)).toEqual(['method_unlinked']);
   });
 
-  test('if an event cannot be saved, the action still goes through', async () => {
-    await otherSession();
+  test.each([
+    [
+      'ending a session',
+      async () => {
+        await otherSession();
+        return send(
+          ctx.cookie,
+          'DELETE',
+          `/api/v1/auth/sessions/${await handleOf('Safari on iOS')}`
+        );
+      },
+      204,
+    ],
+    [
+      'signing out everywhere else',
+      async () => {
+        await otherSession();
+        return send(ctx.cookie, 'DELETE', '/api/v1/auth/sessions');
+      },
+      200,
+    ],
+    [
+      'unlinking',
+      async () => {
+        const github = await link('github', 'gh-1');
+        await link('google', 'g-1');
+        return send(ctx.cookie, 'DELETE', `/api/v1/auth/accounts/${github}`);
+      },
+      204,
+    ],
+    [
+      'signing in',
+      async () => {
+        await link('github', 'gh-1');
+        return signIn();
+      },
+      302,
+    ],
+  ])('if an event cannot be saved, %s still goes through', async (_label, act, status) => {
     const restore = await failWrites(ctx.sql, {
       name: 'block_events',
       table: 'account_events',
@@ -271,15 +316,97 @@ describe('account security events', () => {
       message: 'blocked for the test',
     });
     try {
-      const res = await send(
-        ctx.cookie,
-        'DELETE',
-        `/api/v1/auth/sessions/${await handleOf('Safari on iOS')}`
-      );
-      expect(res.status).toBe(204);
+      expect((await act()).status).toBe(status);
     } finally {
       await restore();
     }
+  });
+
+  test('if checking for a new browser fails, the sign-in still goes through', async () => {
+    await link('github', 'gh-1');
+    const db = appContext().asyncDb;
+    const select = db.select.bind(db);
+    spies.push(
+      spyOn(db, 'select').mockImplementation(((...args: unknown[]) => {
+        const query = (select as (...a: unknown[]) => { from: (t: unknown) => unknown })(...args);
+        const from = query.from.bind(query);
+        query.from = (table: unknown) => {
+          if (table === accountEvents) throw new Error('lookup failed');
+          return from(table);
+        };
+        return query;
+      }) as typeof db.select)
+    );
+
+    const res = await signIn();
+
+    expect(res.headers.get('location')).toContain('/dashboard');
+    expect(sessionCookieOf(res)).not.toBe('');
+  });
+
+  test('a browser this account is already signed in with is not new, whatever else was recorded', async () => {
+    await link('github', 'gh-1');
+    await otherSession('Firefox on macOS');
+    await appContext().asyncDb.insert(accountEvents).values({
+      userId: ctx.user.id,
+      kind: 'session_ended',
+      occurredAt: 1,
+      device: 'Safari on iOS',
+    });
+
+    await signIn();
+    await signIn(SAFARI_IOS);
+
+    expect((await events()).filter((e) => e.kind === 'signed_in_new_browser')).toEqual([
+      expect.objectContaining({ device: 'Safari on iOS' }),
+    ]);
+  });
+
+  test('a sign-in from a browser that cannot be named is not reported as new', async () => {
+    await link('github', 'gh-1');
+    await signIn('curl/8.0');
+    expect(await events()).toEqual([]);
+  });
+
+  test('a link that fails to save records nothing', async () => {
+    const restore = await failWrites(ctx.sql, {
+      name: 'block_links',
+      table: 'user_providers',
+      event: 'INSERT',
+      message: 'blocked for the test',
+    });
+    try {
+      await linkWithGithub();
+    } finally {
+      await restore();
+    }
+    expect(await events()).toEqual([]);
+  });
+
+  test('a session another request ended first is not recorded twice', async () => {
+    await otherSession();
+    const handle = await handleOf('Safari on iOS');
+    const db = appContext().asyncDb;
+    const remove = db.delete.bind(db);
+    spies.push(
+      spyOn(db, 'delete').mockImplementation(((table: unknown) => {
+        const query = (remove as (t: unknown) => { where: (c: unknown) => unknown })(table);
+        if (table !== sessions) return query;
+        const where = query.where.bind(query);
+        query.where = (condition: unknown) =>
+          where(and(condition as never, eq(sessions.id, 'already-gone')));
+        return query;
+      }) as typeof db.delete)
+    );
+
+    const res = await send(ctx.cookie, 'DELETE', `/api/v1/auth/sessions/${handle}`);
+
+    expect(res.status).toBe(204);
+    expect(await events()).toEqual([]);
+  });
+
+  test('the events list needs the same permission as managing sessions', () => {
+    expect(ROUTE_PERMISSIONS['GET /api/v1/auth/events']).toBe('account.session.manage');
   });
 
   test('a signed-out request is refused', async () => {
@@ -326,6 +453,30 @@ describe('installed app sessions', () => {
     const res = await send(ctx.cookie, 'GET', '/api/v1/auth/sessions');
     const list = ((await res.json()) as { data: { device: string; installedApp: boolean }[] }).data;
     expect(list.find((s) => s.device === 'Safari on iOS')?.installedApp).toBe(true);
+  });
+
+  test('the demo garage is never marked', async () => {
+    await appContext()
+      .asyncDb.insert(users)
+      .values({ id: DEMO_USER_ID, email: 'demo@example.com', displayName: 'Demo' })
+      .onConflictDoNothing();
+    await assignServerRole(appContext().asyncDb, DEMO_USER_ID, 'demo');
+    const visitor = (await appContext().lucia.createSession(DEMO_USER_ID, {})).id;
+    await send(cookieFor(visitor), 'GET', '/api/v1/auth/me', { 'X-Vroom-App': 'installed' });
+    expect(await installedApp(visitor)).toBe(false);
+  });
+
+  test('an expired session is not marked', async () => {
+    const app = await otherSession();
+    await appContext()
+      .asyncDb.update(sessions)
+      .set({ expiresAt: Math.floor(Date.now() / 1000) - 60 } as never)
+      .where(eq(sessions.id, storedSessionId(app)));
+    const res = await send(cookieFor(app), 'GET', '/api/v1/auth/me', {
+      'X-Vroom-App': 'installed',
+    });
+    expect(res.status).toBe(401);
+    expect(await installedApp(app)).not.toBe(true);
   });
 
   test('any other value of the header is ignored', async () => {

@@ -1,8 +1,8 @@
-import { and, desc, eq, lt } from 'drizzle-orm';
+import { and, desc, eq, lt, ne } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { appContext } from '../../app-context';
 import type { AsyncHandle } from '../../db/async-sqlite';
-import { accountEvents } from '../../db/schema';
+import { accountEvents, sessions } from '../../db/schema';
 import { DemoReadOnlyError } from '../../errors';
 import { requireAuth } from '../../middleware';
 import { authorize, ownAccount } from '../../permissions/authorize';
@@ -50,20 +50,42 @@ export async function recordAccountEvent(
   }
 }
 
-export async function hasSignedInFrom(userId: string, device: string | null): Promise<boolean> {
-  if (device === null) return false;
-  const [seen] = await appContext()
-    .asyncDb.select({ id: accountEvents.id })
-    .from(accountEvents)
-    .where(
-      and(
-        eq(accountEvents.userId, userId),
-        eq(accountEvents.kind, 'signed_in_new_browser'),
-        eq(accountEvents.device, device)
+export async function hasSignedInFrom(
+  userId: string,
+  device: string | null,
+  exceptSession: string
+): Promise<boolean> {
+  if (device === null) return true;
+  try {
+    const db = appContext().asyncDb;
+    const [event] = await db
+      .select({ id: accountEvents.id })
+      .from(accountEvents)
+      .where(
+        and(
+          eq(accountEvents.userId, userId),
+          eq(accountEvents.kind, 'signed_in_new_browser'),
+          eq(accountEvents.device, device)
+        )
       )
-    )
-    .limit(1);
-  return seen !== undefined;
+      .limit(1);
+    if (event) return true;
+    const [session] = await db
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(
+        and(
+          eq(sessions.userId, userId),
+          eq(sessions.device, device),
+          ne(sessions.id, exceptSession)
+        )
+      )
+      .limit(1);
+    return session !== undefined;
+  } catch {
+    logger.warn('Could not check whether a sign-in came from a new browser');
+    return true;
+  }
 }
 
 export function accountEventsOf(userId: string) {
