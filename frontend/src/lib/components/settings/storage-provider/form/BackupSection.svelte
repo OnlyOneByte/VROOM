@@ -11,6 +11,7 @@
 		backupFolderPath = $bindable('Backups'),
 		backupEnabled = $bindable(false),
 		backupRetentionCount = $bindable(10),
+		includePhotos = $bindable(false),
 		sheetsSyncEnabled = $bindable(false),
 		sheetsSpreadsheetId = $bindable('')
 	}: {
@@ -19,6 +20,7 @@
 		backupFolderPath: string;
 		backupEnabled: boolean;
 		backupRetentionCount: number;
+		includePhotos?: boolean;
 		sheetsSyncEnabled: boolean;
 		sheetsSpreadsheetId: string;
 	} = $props();
@@ -101,9 +103,22 @@
 					</Select.Content>
 				</Select.Root>
 				<p class="text-xs text-muted-foreground">Older backups are automatically deleted</p>
-				<p class="text-xs text-muted-foreground">
-					Note: backups include your data only — images and photos are not included.
-				</p>
+				<div class="flex items-start gap-3 pt-2">
+					<Checkbox
+						id="backup-photos"
+						checked={includePhotos}
+						onCheckedChange={checked => (includePhotos = checked === true)}
+						aria-describedby="backup-photos-help"
+						class="mt-0.5"
+					/>
+					<div class="space-y-0.5">
+						<Label for="backup-photos" class="text-sm cursor-pointer">Include photos</Label>
+						<p id="backup-photos-help" class="text-xs text-muted-foreground">
+							Adds your photos to each backup, newest first, up to 200 MB, or less if your server
+							sets a lower limit. Backups get bigger and take longer.
+						</p>
+					</div>
+				</div>
 			</div>
 		{/if}
 	</div>

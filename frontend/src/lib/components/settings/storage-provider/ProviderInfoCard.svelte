@@ -30,6 +30,7 @@
 		provider,
 		categorySettings,
 		backupEnabled = false,
+		includePhotos = false,
 		sheetsSyncEnabled = false,
 		lastBackupAt,
 		backupWarning,
@@ -43,6 +44,7 @@
 		provider: UserProviderInfo;
 		categorySettings: Record<PhotoCategory, CategorySetting>;
 		backupEnabled?: boolean;
+		includePhotos?: boolean;
 		sheetsSyncEnabled?: boolean;
 		lastBackupAt?: string;
 		backupWarning?: string;
@@ -252,8 +254,10 @@
 					/>
 				</div>
 				{#if backupEnabled}
-					<p class="text-xs text-muted-foreground">
-						Backups include your data only — images and photos are not included.
+					<p class="text-xs text-muted-foreground" data-testid="backup-photos-note">
+						{includePhotos
+							? 'Backups include your photos, newest first, up to 200 MB or your server’s lower limit.'
+							: 'Backups include your data only. To add photos, edit this storage and turn on Include photos.'}
 					</p>
 				{/if}
 			{:else}

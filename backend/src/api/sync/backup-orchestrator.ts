@@ -68,6 +68,24 @@ export function needsZipGeneration(
   return enabledProviders.some(([id, s]) => hasZipBackup(s, providerTypes.get(id)));
 }
 
+export function zipsWanted(
+  enabledProviders: [string, ProviderBackupSettings][],
+  providerTypes: ProviderTypes
+): { data: boolean; photos: boolean } {
+  const zipProviders = enabledProviders.filter(([id, s]) => hasZipBackup(s, providerTypes.get(id)));
+  return {
+    data: zipProviders.some(([, s]) => s.includePhotos !== true),
+    photos: zipProviders.some(([, s]) => s.includePhotos === true),
+  };
+}
+
+function zipFor(
+  settings: ProviderBackupSettings,
+  zips: { data?: Buffer; withPhotos?: Buffer }
+): Buffer | null {
+  return (settings.includePhotos === true ? zips.withPhotos : zips.data) ?? null;
+}
+
 export function withPausedSheetsOff(config: BackupConfig): BackupConfig {
   return {
     providers: Object.fromEntries(
@@ -177,12 +195,14 @@ export class BackupOrchestrator {
         return { timestamp, outcome: 'noop', failedProviders: [], results: {} };
       }
 
-      const needsZip = needsZipGeneration(enabledProviders, providerTypes);
-      let zipBuffer: Buffer | null = null;
-      if (needsZip) {
+      let zips: { data?: Buffer; withPhotos?: Buffer } = {};
+      if (needsZipGeneration(enabledProviders, providerTypes)) {
         try {
           const { backupService } = await import('./backup');
-          zipBuffer = await backupService.exportAsZip(userId);
+          zips = await backupService.exportZipBuffers(
+            userId,
+            zipsWanted(enabledProviders, providerTypes)
+          );
         } catch (error) {
           logger.warn('ZIP generation failed, continuing with Sheets-only', {
             userId,
@@ -228,7 +248,7 @@ export class BackupOrchestrator {
             providerRow,
             decryptedCredentials,
             providerConfig,
-            zipBuffer,
+            zipBuffer: zipFor(providerConfig, zips),
           });
           pendingWork.add(work);
           const settle = (): void => {

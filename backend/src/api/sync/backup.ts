@@ -451,6 +451,13 @@ function isBackupFile(name: string): boolean {
   return name.startsWith('vroom-backup-') && name.endsWith('.zip');
 }
 
+const PHOTO_ENTRY_ALLOWANCE = 16 * 1024 * 1024;
+
+export function providerBackupDownloadLimit(): number {
+  const photos = CONFIG.backup.maxProviderPhotoBytes;
+  return CONFIG.backup.maxFileSize + (photos > 0 ? photos + PHOTO_ENTRY_ALLOWANCE : 0);
+}
+
 async function providerReadError(error: unknown, missing: string): Promise<unknown> {
   if (isMissingObject(error)) return new NotFoundError(missing);
   const failure = isMissingBucket(error) ? 'config' : credentialCodeOf(error);
@@ -597,7 +604,7 @@ class BackupService {
     return provider
       .download(
         { providerType: provider.type, externalId: fileRef },
-        { maxBytes: CONFIG.backup.maxFileSize }
+        { maxBytes: providerBackupDownloadLimit() }
       )
       .catch(async (error: unknown) => {
         throw await providerReadError(error, 'Backup file');
@@ -775,6 +782,18 @@ class BackupService {
     return zipToBuffer(this.backupEntries(await this.createBackup(userId), false));
   }
 
+  async exportZipBuffers(
+    userId: string,
+    wanted: { data: boolean; photos: boolean }
+  ): Promise<{ data?: Buffer; withPhotos?: Buffer }> {
+    const backup = await this.createBackup(userId);
+    const data = wanted.data ? await zipToBuffer(this.backupEntries(backup, false)) : undefined;
+    const withPhotos = wanted.photos
+      ? await zipToBuffer(this.backupEntries(backup, CONFIG.backup.maxProviderPhotoBytes))
+      : undefined;
+    return { data, withPhotos };
+  }
+
   async exportZipToFile(
     userId: string,
     path: string,
@@ -785,7 +804,8 @@ class BackupService {
     signal?.throwIfAborted();
     const file = await open(path, 'wx');
     try {
-      await writeZip(this.backupEntries(backup, options.photos, signal), async (chunk) => {
+      const photos = options.photos && CONFIG.backup.maxPhotoBytes;
+      await writeZip(this.backupEntries(backup, photos, signal), async (chunk) => {
         signal?.throwIfAborted();
         await file.write(chunk);
       });
@@ -796,7 +816,7 @@ class BackupService {
 
   private async *backupEntries(
     backup: BackupData,
-    withPhotos: boolean,
+    photoBudget: number | false,
     signal?: AbortSignal
   ): AsyncGenerator<ZipInput> {
     for (const key of Object.keys(backup)) {
@@ -811,9 +831,9 @@ class BackupService {
     }
 
     let metadata: BackupMetadata = backup.metadata;
-    if (withPhotos) {
+    if (photoBudget !== false) {
       const report: PhotoExportReport = { files: [], leftOut: { overBudget: 0, unreadable: 0 } };
-      yield* photoEntries(backup.photos, CONFIG.backup.maxPhotoBytes, report, undefined, signal);
+      yield* photoEntries(backup.photos, photoBudget, report, undefined, signal);
       metadata = { ...metadata, photoFiles: report.files, photosLeftOut: report.leftOut };
     }
     yield { name: 'metadata.json', data: Buffer.from(JSON.stringify(metadata, null, 2), 'utf-8') };
