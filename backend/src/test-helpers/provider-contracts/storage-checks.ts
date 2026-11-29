@@ -82,8 +82,11 @@ export const STORAGE_CHECKS: StorageCheck[] = [
     name: 'a file name cannot place the file outside its folder',
     run: async (make) => {
       const provider = make();
-      for (const fileName of ['../../escape.zip', '..', 'a/../../b.zip', '..\\..\\c.zip']) {
+      const names = ['../../escape.zip', '..', '.', '', 'a/../../b.zip', '..\\..\\c.zip'];
+      const stored: string[] = [];
+      for (const fileName of names) {
         const ref = await upload(provider, { rawPath: 'contract/names', fileName });
+        stored.push(ref.externalId);
         const segments = ref.externalId.split(/[\\/]/);
         check(
           !segments.some((segment) => segment === '.' || segment === '..'),
@@ -93,8 +96,15 @@ export const STORAGE_CHECKS: StorageCheck[] = [
         check(bytes.toString() === 'contract bytes', `"${fileName}" did not round-trip`);
       }
       if (capabilitiesOf(provider).list) {
-        const listed = await provider.list('contract/names');
-        check(listed.length === 4, `the folder lists ${listed.length} of 4 files`);
+        const keys = (await provider.list('contract/names')).map((file) => file.key);
+        const distinct = new Set(stored).size;
+        check(keys.length === distinct, `the folder lists ${keys.length} of ${distinct}`);
+        const missing = stored.filter((id) => !keys.includes(id));
+        check(missing.length === 0, `not listed in its folder: ${missing.join(', ')}`);
+        const outside = keys.filter(
+          (key) => key.includes('/') && !key.startsWith('contract/names/')
+        );
+        check(outside.length === 0, `listed outside its folder: ${outside.join(', ')}`);
       }
     },
   },
