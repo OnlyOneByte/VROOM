@@ -158,18 +158,7 @@ export async function uploadPhotoForEntity(
     fileSize: file.size,
   });
 
-  const backups = await storageProviderRegistry.getBackupProviders(ownerId, category);
-  for (const backup of backups) {
-    if (!capabilitiesOf(backup.provider).arbitraryFiles && !isImageMimeType(file.type)) {
-      continue;
-    }
-    await repos().photoRefs.create({
-      photoId: photo.id,
-      providerId: backup.providerId,
-      storageRef: '',
-      status: 'pending',
-    });
-  }
+  await addPendingBackupRefs(photo.id, ownerId, category, file.type);
 
   const existingPhotos = await repos().photos.findByEntity(entityType, entityId);
   if (existingPhotos.length === 1) {
@@ -251,6 +240,60 @@ export function ifNoneMatchSatisfies(header: string | undefined | null, etag: st
 interface PhotoServeMetadata {
   etag: string;
   mimeType: string;
+}
+
+async function addPendingBackupRefs(
+  photoId: string,
+  ownerId: string,
+  category: PhotoCategory,
+  mimeType: string
+): Promise<void> {
+  const backups = await storageProviderRegistry.getBackupProviders(ownerId, category);
+  for (const backup of backups) {
+    if (!capabilitiesOf(backup.provider).arbitraryFiles && !isImageMimeType(mimeType)) continue;
+    await repos().photoRefs.create({
+      photoId,
+      providerId: backup.providerId,
+      storageRef: '',
+      status: 'pending',
+    });
+  }
+}
+
+export async function storeRestoredPhoto(photo: Photo, buffer: Buffer): Promise<void> {
+  const category = ENTITY_TO_CATEGORY[photo.entityType];
+  if (!category) {
+    throw new ValidationError(`No photo category mapping for entity type: ${photo.entityType}`);
+  }
+  const { provider, providerId, folderPath } = await storageProviderRegistry.getDefaultProvider(
+    photo.userId,
+    category
+  );
+  if (!capabilitiesOf(provider).arbitraryFiles && !isImageMimeType(photo.mimeType)) {
+    throw new ValidationError(`${provider.type} stores images only`);
+  }
+  const storageRef = await provider.upload({
+    fileName: photo.fileName,
+    buffer,
+    mimeType: photo.mimeType,
+    entityType: photo.entityType,
+    entityId: photo.entityId,
+    pathHint: folderPath,
+  });
+  try {
+    await repos().photoRefs.create({
+      photoId: photo.id,
+      providerId,
+      storageRef: storageRef.externalId,
+      externalUrl: storageRef.externalUrl ?? null,
+      status: 'active',
+      syncedAt: new Date(),
+    });
+  } catch (error) {
+    await removeFailedUpload(provider, providerId, storageRef, undefined);
+    throw error;
+  }
+  await addPendingBackupRefs(photo.id, photo.userId, category, photo.mimeType);
 }
 
 export async function getPhotoServeMetadataForEntity(

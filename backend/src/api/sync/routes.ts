@@ -37,6 +37,7 @@ import {
 } from './backup-strategy';
 import './init';
 import { type RestoreResponse, restoreService } from './restore';
+import { latestPhotoRestore } from './restore-photos';
 
 const routes = new Hono();
 
@@ -391,6 +392,10 @@ export interface RestoreProviderInfo {
   accountEmail: string;
   sourceTypes: ('zip' | 'sheets')[];
 }
+
+routes.get('/restore/photos', syncRateLimiter, authorize(ownAccount), (c) =>
+  c.json(createSuccessResponse(latestPhotoRestore(c.get('user').id)))
+);
 
 routes.get('/restore/providers', syncRateLimiter, authorize(ownAccount), async (c) => {
   const user = c.get('user');
