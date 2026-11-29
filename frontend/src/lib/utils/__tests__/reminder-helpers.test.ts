@@ -5,7 +5,7 @@ import {
 	isMileageTracking,
 	isReminderTimeDue,
 	maybeTriggerRecurringExpenses,
-	RECURRING_TRIGGER_TS_KEY,
+	recurringTriggerKey,
 	shouldTriggerRecurringExpenses
 } from '../reminder-helpers';
 import type { Reminder } from '#lib/types/reminder.ts';
@@ -131,6 +131,8 @@ describe('shouldTriggerRecurringExpenses gate', () => {
 	});
 });
 
+const KEY_U1 = recurringTriggerKey('u1');
+
 describe('maybeTriggerRecurringExpenses orchestration', () => {
 	const NOW = new Date(2024, 5, 15, 12, 0, 0).getTime();
 
@@ -144,28 +146,48 @@ describe('maybeTriggerRecurringExpenses orchestration', () => {
 			isAuthed: true,
 			isOnline: true,
 			isBrowser: true,
+			userId: 'u1',
 			trigger,
 			now: NOW
 		});
 		expect(fired).toBe(true);
 		expect(trigger).toHaveBeenCalledTimes(1);
-		expect(localStorage.getItem(RECURRING_TRIGGER_TS_KEY)).toBe(String(NOW));
+		expect(localStorage.getItem(KEY_U1)).toBe(String(NOW));
 	});
 
 	it('does NOT trigger (or stamp) when the gate declines — already ran today', async () => {
 		const earlierToday = new Date(2024, 5, 15, 6, 0, 0).getTime();
-		localStorage.setItem(RECURRING_TRIGGER_TS_KEY, String(earlierToday));
+		localStorage.setItem(KEY_U1, String(earlierToday));
 		const trigger = vi.fn().mockResolvedValue({});
 		const fired = await maybeTriggerRecurringExpenses({
 			isAuthed: true,
 			isOnline: true,
 			isBrowser: true,
+			userId: 'u1',
 			trigger,
 			now: NOW
 		});
 		expect(fired).toBe(false);
 		expect(trigger).not.toHaveBeenCalled();
-		expect(localStorage.getItem(RECURRING_TRIGGER_TS_KEY)).toBe(String(earlierToday));
+		expect(localStorage.getItem(KEY_U1)).toBe(String(earlierToday));
+	});
+
+	it('a second account on the same browser still triggers the same day', async () => {
+		const trigger = vi.fn().mockResolvedValue({});
+		const run = (userId: string) =>
+			maybeTriggerRecurringExpenses({
+				isAuthed: true,
+				isOnline: true,
+				isBrowser: true,
+				userId,
+				trigger,
+				now: NOW
+			});
+		expect(await run('u1')).toBe(true);
+		expect(await run('u2')).toBe(true);
+		expect(await run('u1')).toBe(false);
+		expect(trigger).toHaveBeenCalledTimes(2);
+		expect(localStorage.getItem(recurringTriggerKey('u2'))).toBe(String(NOW));
 	});
 
 	it('does NOT trigger when offline / unauthed', async () => {
@@ -175,6 +197,7 @@ describe('maybeTriggerRecurringExpenses orchestration', () => {
 				isAuthed: false,
 				isOnline: true,
 				isBrowser: true,
+				userId: 'u1',
 				trigger,
 				now: NOW
 			})
@@ -184,6 +207,7 @@ describe('maybeTriggerRecurringExpenses orchestration', () => {
 				isAuthed: true,
 				isOnline: false,
 				isBrowser: true,
+				userId: 'u1',
 				trigger,
 				now: NOW
 			})
@@ -197,12 +221,13 @@ describe('maybeTriggerRecurringExpenses orchestration', () => {
 			isAuthed: true,
 			isOnline: true,
 			isBrowser: true,
+			userId: 'u1',
 			trigger,
 			now: NOW
 		});
 		expect(fired).toBe(false);
 		expect(trigger).toHaveBeenCalledTimes(1);
-		expect(localStorage.getItem(RECURRING_TRIGGER_TS_KEY)).toBeNull();
+		expect(localStorage.getItem(KEY_U1)).toBeNull();
 	});
 
 	it('is a no-op off the browser (no localStorage / SSR)', async () => {
@@ -211,6 +236,7 @@ describe('maybeTriggerRecurringExpenses orchestration', () => {
 			isAuthed: true,
 			isOnline: true,
 			isBrowser: false,
+			userId: 'u1',
 			trigger,
 			now: NOW
 		});
@@ -219,12 +245,13 @@ describe('maybeTriggerRecurringExpenses orchestration', () => {
 	});
 
 	it('treats a corrupt stored timestamp as never-run (triggers, does not pass NaN to the gate)', async () => {
-		localStorage.setItem(RECURRING_TRIGGER_TS_KEY, 'not-a-number');
+		localStorage.setItem(KEY_U1, 'not-a-number');
 		const trigger = vi.fn().mockResolvedValue({});
 		const fired = await maybeTriggerRecurringExpenses({
 			isAuthed: true,
 			isOnline: true,
 			isBrowser: true,
+			userId: 'u1',
 			trigger,
 			now: NOW
 		});

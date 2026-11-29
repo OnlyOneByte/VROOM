@@ -181,8 +181,10 @@ function createAuthStore() {
 
 		async logout() {
 			try {
-				const { releasePushForSignOut } = await import('#lib/utils/push.ts');
-				const pushEndpoint = await releasePushForSignOut();
+				const pushEndpoint = await import('#lib/utils/push.ts').then(
+					m => m.releasePushForSignOut(),
+					() => null
+				);
 				await apiClient.post('/auth/logout', pushEndpoint ? { pushEndpoint } : undefined);
 				const signedOutUserId = user?.id ?? null;
 				signOut();

@@ -20,6 +20,7 @@ import { logger } from '../../utils/logger';
 import { storePending } from '../../utils/pending-credentials';
 import { readJsonBody } from '../../utils/request-body';
 import { withoutIdleTimeout, withTimeout } from '../../utils/timeout';
+import { MAX_PUSH_ENDPOINT_CHARS } from '../push/push-endpoint';
 import { attachPendingInvites } from '../shares/repository';
 import { decideSignup } from '../signup/policy';
 import {
@@ -716,8 +717,6 @@ routes.get('/capabilities', requireAuth, async (c) => {
     },
   });
 });
-
-const MAX_PUSH_ENDPOINT_CHARS = 2000;
 
 async function logoutPushEndpoint(c: Context): Promise<string | null> {
   const body = await readJsonBody<{ pushEndpoint?: unknown } | null>(c).catch(() => null);

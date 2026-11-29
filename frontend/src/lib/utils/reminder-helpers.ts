@@ -74,16 +74,22 @@ export function shouldTriggerRecurringExpenses(opts: {
 
 export const RECURRING_TRIGGER_TS_KEY = 'vroom_recurring_last_trigger';
 
+export function recurringTriggerKey(userId: string): string {
+	return `${RECURRING_TRIGGER_TS_KEY}:${userId}`;
+}
+
 export async function maybeTriggerRecurringExpenses(opts: {
 	isAuthed: boolean;
 	isOnline: boolean;
 	isBrowser: boolean;
+	userId: string;
 	trigger: () => Promise<unknown>;
 	now?: number;
 }): Promise<boolean> {
 	if (!opts.isBrowser) return false;
 	const now = opts.now ?? Date.now();
-	const stored = localStorage.getItem(RECURRING_TRIGGER_TS_KEY);
+	const key = recurringTriggerKey(opts.userId);
+	const stored = localStorage.getItem(key);
 	const lastRunMs = stored ? Number(stored) : null;
 	const gate = shouldTriggerRecurringExpenses({
 		isAuthed: opts.isAuthed,
@@ -94,7 +100,7 @@ export async function maybeTriggerRecurringExpenses(opts: {
 	if (!gate) return false;
 	try {
 		await opts.trigger();
-		localStorage.setItem(RECURRING_TRIGGER_TS_KEY, String(now));
+		localStorage.setItem(key, String(now));
 		return true;
 	} catch {
 		return false;

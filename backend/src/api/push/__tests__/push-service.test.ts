@@ -105,6 +105,28 @@ describe('notifyUser lifecycle', () => {
     expect(summary).toEqual({ sent: 1, pruned: 1, failed: 1 });
   });
 
+  test('sends to every device at once, so one slow device does not hold up the rest', async () => {
+    await sub(userA, 'ep-slow');
+    await sub(userA, 'ep-fast');
+    const started: string[] = [];
+    let answerSlow: () => void = () => {};
+    setPushSenderForTest({
+      send(s) {
+        started.push(s.endpoint);
+        if (s.endpoint !== 'ep-slow') return Promise.resolve({ kind: 'ok' });
+        return new Promise<PushResult>((resolve) => {
+          answerSlow = () => resolve({ kind: 'ok' });
+        });
+      },
+    });
+
+    const delivery = notifyUser(userA, PAYLOAD);
+    await Bun.sleep(20);
+    expect(started.sort()).toEqual(['ep-fast', 'ep-slow']);
+    answerSlow();
+    expect(await delivery).toEqual({ sent: 2, pruned: 0, failed: 0 });
+  });
+
   test('best-effort: a sender that THROWS is swallowed + does not abort the fan-out', async () => {
     await sub(userA, 'ep-1');
     await sub(userA, 'ep-2');

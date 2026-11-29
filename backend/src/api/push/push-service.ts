@@ -23,6 +23,8 @@ export interface PushSender {
   send(subscription: PushSubscription, payload: PushPayload): Promise<PushResult>;
 }
 
+export const PUSH_SEND_TIMEOUT_MS = 5000;
+
 let vapidConfigured = false;
 
 function ensureVapidConfigured(): void {
@@ -49,7 +51,7 @@ const webPushSender: PushSender = {
       keys: { p256dh: subscription.p256dh, auth: subscription.auth },
     };
     try {
-      await sendNotification(target, JSON.stringify(payload));
+      await sendNotification(target, JSON.stringify(payload), { timeout: PUSH_SEND_TIMEOUT_MS });
       return { kind: 'ok' };
     } catch (err) {
       if (err instanceof WebPushError && (err.statusCode === 404 || err.statusCode === 410)) {
@@ -98,17 +100,17 @@ export async function notifyUser(userId: string, payload: PushPayload): Promise<
     if (activeSender === webPushSender && !CONFIG.push.enabled) return summary;
 
     const subscriptions = await repos().pushSubscriptions.findByUser(userId);
-    for (const sub of subscriptions) {
-      try {
-        await sendToSubscription(sub, payload, summary);
-      } catch (err) {
-        summary.failed += 1;
-        logger.warn('Push notify: a single subscription failed', {
-          userId,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    }
+    await Promise.all(
+      subscriptions.map((sub) =>
+        sendToSubscription(sub, payload, summary).catch((err) => {
+          summary.failed += 1;
+          logger.warn('Push notify: a single subscription failed', {
+            userId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        })
+      )
+    );
   } catch (err) {
     // Log the error message only: payloads and keys must never reach logs.
     logger.warn('Push notifyUser failed (best-effort, swallowed)', {
@@ -117,4 +119,16 @@ export async function notifyUser(userId: string, payload: PushPayload): Promise<
     });
   }
   return summary;
+}
+
+const inFlight = new Set<Promise<NotifySummary>>();
+
+export function queuePush(userId: string, payload: PushPayload): void {
+  const delivery = notifyUser(userId, payload);
+  inFlight.add(delivery);
+  void delivery.finally(() => inFlight.delete(delivery));
+}
+
+export async function settlePushDeliveries(): Promise<void> {
+  await Promise.all([...inFlight]);
 }

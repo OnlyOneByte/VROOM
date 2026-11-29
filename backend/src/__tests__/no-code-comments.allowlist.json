@@ -110,7 +110,6 @@
   "backend/src/api/reminders/routes.ts: Shared-vehicle odometer rows are owner-stamped, so reads must use ownerId, not the actor.",
   "backend/src/api/reminders/routes.ts: Static segments must be registered before /:id.",
   "backend/src/api/reminders/routes.ts: clearSource must run before the delete: a dangling sourceId fails backup validation on restore.",
-  "backend/src/api/reminders/trigger-service.ts: notifyUser must never throw: the notification row is already committed when it runs.",
   "backend/src/api/reminders/validation.ts: Not defaulted: a default survives .partial() and flips existing mileage reminders to 'time'.",
   "backend/src/api/reminders/validation.ts: Transform-free: merged data already holds cents, so re-running the dollar transform would double-convert.",
   "backend/src/api/reminders/validation.ts: Use .nullish() for nullable DB columns: the PUT merge re-validates DB rows, whose unset columns are null.",
