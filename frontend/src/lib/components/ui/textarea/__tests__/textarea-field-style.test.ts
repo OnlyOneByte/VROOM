@@ -1,0 +1,35 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, test } from 'vitest';
+import { render, screen } from '@testing-library/svelte';
+import { Input } from '#lib/components/ui/input/index.ts';
+import { Textarea } from '#lib/components/ui/textarea/index.ts';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const COMPONENTS = join(HERE, '..', '..', '..');
+const TRIGGER = readFileSync(join(COMPONENTS, 'ui', 'select', 'select-trigger.svelte'), 'utf8');
+const PICKER = readFileSync(join(COMPONENTS, 'common', 'date-picker.svelte'), 'utf8');
+
+const FIELD = ['bg-surface', 'border-border-strong', 'border-[1.5px]', 'rounded-[var(--r-md)]'];
+
+describe('form fields share one look', () => {
+	test('a text box uses the same fill, border and radius as a text input', () => {
+		render(Input, { props: { 'aria-label': 'input' } });
+		render(Textarea, { props: { 'aria-label': 'textarea' } });
+		const input = screen.getByRole('textbox', { name: 'input' });
+		const textarea = screen.getByRole('textbox', { name: 'textarea' });
+		for (const cls of FIELD) {
+			expect(input).toHaveClass(cls);
+			expect(textarea).toHaveClass(cls);
+		}
+		expect(textarea).not.toHaveClass('bg-transparent');
+		expect(textarea).not.toHaveClass('border-input');
+		expect(textarea.className).not.toMatch(/dark:bg-input/);
+	});
+
+	test('select triggers and the date picker use the inputs’ 16px text on a phone', () => {
+		expect(TRIGGER).toMatch(/ text-base md:text-sm /);
+		expect(PICKER).toMatch(/ text-base .*md:text-sm/);
+	});
+});

@@ -254,7 +254,7 @@ describe('InsurancePolicyForm create mode', () => {
 		await type('total-cost', '1200.50');
 		await type('monthly-cost', '100.04');
 		await type('payment-amount', '600.25');
-		await fireEvent.click(screen.getByRole('switch'));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Active policy' }));
 		await clickCreate();
 
 		const request = createPolicy.mock.calls[0]?.[0];
@@ -381,7 +381,10 @@ describe('InsurancePolicyForm edit mode', () => {
 		expect(screen.getByRole('heading', { name: 'Edit policy' })).toBeInTheDocument();
 		expect(field('company')).toHaveValue('Acme Mutual');
 		expect(field('notes')).toHaveValue('Old note');
-		expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
+		expect(screen.getByRole('checkbox', { name: 'Active policy' })).toHaveAttribute(
+			'aria-checked',
+			'false'
+		);
 		expect(screen.queryByText('Initial term')).toBeNull();
 		expect(document.getElementById('start-date')).toBeNull();
 	});
@@ -407,7 +410,7 @@ describe('InsurancePolicyForm edit mode', () => {
 		await mount({ policyId: 'p9', returnTo: '/insurance/p9' });
 		await type('company', '  Acme Renamed ');
 		await type('notes', 'New note');
-		await fireEvent.click(screen.getByRole('switch'));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Active policy' }));
 		await fireEvent.click(screen.getByRole('button', { name: /Update policy/ }));
 		await settle();
 		expect(updatePolicy).toHaveBeenCalledWith('p9', {

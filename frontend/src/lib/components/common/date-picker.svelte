@@ -122,7 +122,7 @@
 			<Button
 				variant="outline"
 				class={cn(
-					'h-11.5 w-full min-w-0 justify-start rounded-[var(--r-md)] border-[1.5px] bg-surface px-3 text-left font-normal has-[>svg]:px-3',
+					'h-11.5 w-full min-w-0 justify-start rounded-[var(--r-md)] border-[1.5px] bg-surface px-3 text-left text-base font-normal has-[>svg]:px-3 md:text-sm',
 					shortValue && '@container',
 					!value && 'text-muted-foreground',
 					className
