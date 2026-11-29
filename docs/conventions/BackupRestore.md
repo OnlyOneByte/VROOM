@@ -105,8 +105,10 @@ every amount.
 5. Vehicle shares come back from the invitee's email only. A share the database already holds as
    accepted for that car and person stays accepted. Every other share comes back as a pending
    invite to its email, matched to an account by the account's stored email, the same way a new
-   invite is. A share row without an email is not restored. The export fills in the invitee's email
-   for accepted shares made before invites recorded one.
+   invite is, and gets a fresh invite period. A share row without a valid email, or with the owner's
+   own, is not restored, and rows that come out as the same person on the same car are restored
+   once, the accepted one first. An accepted share keeps its email only when it is the sharee's
+   own. The export fills in the invitee's email for accepted shares made before invites recorded one.
 
 All validation runs before the replace-mode wipe; it is the only thing between a corrupt download and
 an emptied account. Download, unzip, decryption and parsing all happen before the transaction opens;

@@ -36,6 +36,13 @@
       "when": 1795944510614,
       "tag": "0004_notification_per_recipient",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795954475575,
+      "tag": "0005_share_invite_expiry",
+      "breakpoints": true
     }
   ]
 }

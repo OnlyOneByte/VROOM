@@ -98,6 +98,26 @@ describe('share management cannot be used to escalate', () => {
     expect((await invite(m.viewer.request, 'h@example.com')).status).toBe(201);
   });
 
+  test('a manager sends again only invitations at a level they hold', async () => {
+    await overrideOn(ctx, CAR, m.viewer, 'vehicle.share.manage', 'allow');
+    const sent = async (email: string, level: 'viewer' | 'editor') => {
+      const res = await ctx.authed('POST', '/api/v1/shares', { vehicleId: CAR, email, level });
+      const { id } = (await json<DataEnvelope<{ id: string }>>(res)).data;
+      await ctx.sql.run('UPDATE vehicle_shares SET expires_at = 1 WHERE id = ?', [id]);
+      return `/api/v1/shares/${id}/resend`;
+    };
+    const editorInvite = await sent('j@example.com', 'editor');
+    const viewerInvite = await sent('k@example.com', 'viewer');
+
+    expect((await m.viewer.request('POST', editorInvite)).status).toBe(403);
+    expect(
+      await ctx.sql.get('SELECT expires_at FROM vehicle_shares WHERE invited_email = ?', [
+        'j@example.com',
+      ])
+    ).toEqual({ expires_at: 1 });
+    expect((await m.viewer.request('POST', viewerInvite)).status).toBe(200);
+  });
+
   test('a manager cannot change their own share even to a level they hold', async () => {
     const res = await m.coOwner.request('PUT', shareOf(m.coOwner), { level: 'viewer' });
     expect(res.status).toBe(403);

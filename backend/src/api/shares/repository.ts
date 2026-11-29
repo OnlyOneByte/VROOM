@@ -1,6 +1,7 @@
 // vehicle_shares.ownerId is a denormalized copy for listing only; never use it as the access gate.
 
-import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
+import { CONFIG } from '../../config';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import type { NewVehicleShare, VehicleShare } from '../../db/schema';
 import { users, vehicleShares, vehicles } from '../../db/schema';
@@ -17,6 +18,7 @@ interface AcceptedShareAccess {
 export interface GrantedShare extends VehicleShare {
   sharedWithEmail: string | null;
   sharedWithName: string | null;
+  expired: boolean;
 }
 
 export interface ReceivedShare extends VehicleShare {
@@ -33,6 +35,21 @@ export function isActiveShareStatus(status: string): status is ActiveShareStatus
   return ACTIVE_SHARE_STATUSES.includes(status as ActiveShareStatus);
 }
 
+export function inviteExpiry(now = new Date()): Date {
+  return new Date(now.getTime() + CONFIG.signup.inviteTtlDays * 24 * 60 * 60 * 1000);
+}
+
+export function isExpiredInvite(
+  share: Pick<VehicleShare, 'status' | 'expiresAt'>,
+  now = new Date()
+): boolean {
+  return share.status === 'pending' && share.expiresAt !== null && share.expiresAt <= now;
+}
+
+export function notExpired(now = new Date()) {
+  return or(isNull(vehicleShares.expiresAt), gt(vehicleShares.expiresAt, now));
+}
+
 // Only a share the invitee accepted identifies them to the owner; every other status stays anonymous.
 export function toOwnerView(
   share: VehicleShare,
@@ -47,6 +64,7 @@ export function toOwnerView(
     sharedWithId: identified ? share.sharedWithId : null,
     sharedWithEmail: identified ? invitee.sharedWithEmail : share.invitedEmail,
     sharedWithName: identified ? invitee.sharedWithName : null,
+    expired: isExpiredInvite(share),
   };
 }
 
@@ -75,6 +93,7 @@ export async function attachPendingInvites(
         isNull(vehicleShares.sharedWithId),
         eq(vehicleShares.status, 'pending'),
         eq(vehicleShares.invitedEmail, email),
+        notExpired(),
         sql`${vehicleShares.vehicleId} not in (select v.id from vehicles v where v.user_id = ${userId})`,
         sql`${vehicleShares.vehicleId} not in (select s.vehicle_id from vehicle_shares s where s.shared_with_id = ${userId} and s.status in (${sql.join(
           ACTIVE_SHARE_STATUSES.map((status) => sql`${status}`),
@@ -95,7 +114,7 @@ export class VehicleShareRepository extends BaseRepository<VehicleShare, NewVehi
     inviteeId: string | null
   ): Promise<VehicleShare | null> {
     const sameInvitee = sql`lower(${vehicleShares.invitedEmail}) = ${email}`;
-    const [row] = await this.db
+    const rows = await this.db
       .select()
       .from(vehicleShares)
       .where(
@@ -105,8 +124,8 @@ export class VehicleShareRepository extends BaseRepository<VehicleShare, NewVehi
           inviteeId ? or(eq(vehicleShares.sharedWithId, inviteeId), sameInvitee) : sameInvitee
         )
       )
-      .limit(1);
-    return row ?? null;
+      .orderBy(vehicleShares.createdAt, vehicleShares.id);
+    return rows.find((row) => !isExpiredInvite(row)) ?? rows[0] ?? null;
   }
 
   async findByOwner(ownerId: string): Promise<GrantedShare[]> {
@@ -139,7 +158,7 @@ export class VehicleShareRepository extends BaseRepository<VehicleShare, NewVehi
       .where(eq(vehicleShares.sharedWithId, sharedWithId))
       .orderBy(vehicleShares.createdAt, vehicleShares.id);
     return rows
-      .filter((r) => isActiveShareStatus(r.share.status))
+      .filter((r) => isActiveShareStatus(r.share.status) && !isExpiredInvite(r.share))
       .map((r) => ({
         ...r.share,
         vehicleName: r.nickname ?? `${r.year} ${r.make} ${r.model}`,

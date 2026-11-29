@@ -12,6 +12,7 @@ import {
 import { ConflictError, NotFoundError } from '../../errors';
 import { assignServerRole, builtInRoleId } from '../../permissions/grants';
 import { DEMO_USER_ID } from '../auth/demo-account';
+import { notExpired } from '../shares/repository';
 import { isSignupMode, parseDomains, type SignupMode } from './policy';
 
 const SETTINGS_ROW = 1;
@@ -231,6 +232,7 @@ export async function hasShareInvite(db: AsyncHandle, email: string): Promise<bo
         eq(vehicleShares.invitedEmail, email.toLowerCase()),
         eq(vehicleShares.status, 'pending'),
         isNull(vehicleShares.sharedWithId),
+        notExpired(),
         isNull(users.disabledAt),
         isNull(users.pendingApprovalAt),
         ne(users.id, DEMO_USER_ID)

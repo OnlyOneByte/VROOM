@@ -1,5 +1,6 @@
 import { and, eq, getTableColumns, inArray, max, ne, type Table } from 'drizzle-orm';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
+import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { TABLE_SCHEMA_MAP } from '../../config';
 import type { AsyncHandle } from '../../db/async-sqlite';
@@ -53,6 +54,7 @@ import { LOCAL_OCR_PROVIDER_ID } from '../providers/domains/vlm/registry';
 import { CAPABILITY_DOMAIN } from '../providers/resolve';
 import { DEFAULT_CURRENCY } from '../settings/repository';
 import { isKnownRegion } from '../settings/validation';
+import { inviteExpiry } from '../shares/repository';
 import {
   backupService,
   coerceRow,
@@ -108,8 +110,28 @@ class MergePreviewRollback extends Error {
 
 const EXPENSE_SOURCES = new Set(['reminder', 'financing', 'insurance_term']);
 
-const inviteEmailOf = (share: Record<string, unknown>): string =>
-  typeof share.invitedEmail === 'string' ? share.invitedEmail.trim().toLowerCase() : '';
+const inviteEmail = z.string().email();
+
+const inviteEmailOf = (share: Record<string, unknown>): string => {
+  const email =
+    typeof share.invitedEmail === 'string' ? share.invitedEmail.trim().toLowerCase() : '';
+  return inviteEmail.safeParse(email).success ? email : '';
+};
+
+const shareSlotKey = (share: Record<string, unknown>): string =>
+  `${share.vehicleId}\u0000${share.sharedWithId ? `id:${share.sharedWithId}` : `email:${share.invitedEmail}`}`;
+
+const oneSharePerPerson = (shares: Record<string, unknown>[]): Record<string, unknown>[] => {
+  const kept = new Map<string, Record<string, unknown>>();
+  const acceptedFirst = [...shares].sort(
+    (a, b) => Number(b.status === 'accepted') - Number(a.status === 'accepted')
+  );
+  for (const share of acceptedFirst) {
+    const key = shareSlotKey(share);
+    if (!kept.has(key)) kept.set(key, share);
+  }
+  return [...kept.values()];
+};
 
 const shareConsentKey = (vehicleId: string, sharedWithId: string): string =>
   `${vehicleId}\u0000${sharedWithId}`;
@@ -764,8 +786,10 @@ class RestoreService {
     const inviteeByEmail = await this.accountsByEmail(tx, shareRows.map(inviteEmailOf));
     const addedShares = await insert(
       vehicleShares,
-      shareRows.flatMap((share) =>
-        this.restoredShare(share, userId, consentedShares, inviteeByEmail)
+      oneSharePerPerson(
+        shareRows.flatMap((share) =>
+          this.restoredShare(share, userId, consentedShares, inviteeByEmail)
+        )
       )
     );
     if (!merge) await this.grantAcceptedShareRoles(tx, userId);
@@ -1003,14 +1027,24 @@ class RestoreService {
     inviteeByEmail: Map<string, string>
   ): Record<string, unknown>[] {
     const base = { ...share, ownerId, level: clampShareLevel(share.level) };
-    if (consented.has(shareConsentKey(String(share.vehicleId), String(share.sharedWithId)))) {
-      return [{ ...base, status: 'accepted' }];
-    }
     const email = inviteEmailOf(share);
-    if (!email) return [];
-    const inviteeId = inviteeByEmail.get(email) ?? null;
-    if (inviteeId === ownerId) return [];
-    return [{ ...base, invitedEmail: email, sharedWithId: inviteeId, status: 'pending' }];
+    const inviteeId = email ? (inviteeByEmail.get(email) ?? null) : null;
+    if (consented.has(shareConsentKey(String(share.vehicleId), String(share.sharedWithId)))) {
+      const ownEmail = inviteeId !== null && inviteeId === share.sharedWithId;
+      return [
+        { ...base, invitedEmail: ownEmail ? email : null, expiresAt: null, status: 'accepted' },
+      ];
+    }
+    if (!email || inviteeId === ownerId) return [];
+    return [
+      {
+        ...base,
+        invitedEmail: email,
+        sharedWithId: inviteeId,
+        status: 'pending',
+        expiresAt: inviteExpiry(),
+      },
+    ];
   }
 
   private async accountsByEmail(tx: AsyncHandle, emails: string[]): Promise<Map<string, string>> {

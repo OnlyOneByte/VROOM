@@ -8,6 +8,7 @@ export interface VehicleShare {
 	sharedWithId: string | null;
 	level: ShareLevel;
 	status: ShareStatus;
+	expiresAt?: string | null;
 	createdAt: string;
 	updatedAt: string;
 }
@@ -15,6 +16,7 @@ export interface VehicleShare {
 export interface GrantedShare extends VehicleShare {
 	sharedWithEmail: string | null;
 	sharedWithName: string | null;
+	expired?: boolean;
 }
 
 export interface CreateShareRequest {

@@ -50,6 +50,7 @@ function withoutRowFields(body: InviteBody) {
     invitedEmail: _email,
     sharedWithEmail: _shown,
     createdAt: _created,
+    expiresAt: _expires,
     updatedAt: _updated,
     ...rest
   } = body.data;
