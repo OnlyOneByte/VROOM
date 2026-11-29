@@ -7,6 +7,7 @@ const getSettings = vi.fn();
 const updateSettings = vi.fn();
 const showError = vi.fn();
 const providers = vi.fn(() => Promise.resolve<UserProviderInfo[]>([]));
+const orphanCount = vi.fn(() => Promise.resolve(0));
 const deleteProvider = vi.fn((_id: string) => Promise.resolve());
 const DRIVE: UserProviderInfo = {
 	id: 'prov-1',
@@ -19,7 +20,7 @@ const DRIVE: UserProviderInfo = {
 };
 
 vi.mock('#lib/services/photo-api.ts', () => ({
-	orphanedPhotosApi: { count: () => Promise.resolve(0), remove: vi.fn() }
+	orphanedPhotosApi: { count: () => orphanCount(), remove: vi.fn() }
 }));
 vi.mock('#lib/services/provider-api.ts', async importOriginal => {
 	const actual = await importOriginal<typeof import('#lib/services/provider-api.ts')>();
@@ -59,6 +60,7 @@ beforeEach(() => {
 	providers.mockReset();
 	providers.mockResolvedValue([]);
 	deleteProvider.mockReset();
+	orphanCount.mockClear();
 });
 
 describe('Storage Providers card in the demo garage', () => {
@@ -82,6 +84,7 @@ describe('Storage Providers card in the demo garage', () => {
 		expect(screen.queryByText("Couldn't load your storage")).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
 		expect(providers).not.toHaveBeenCalled();
+		expect(orphanCount).not.toHaveBeenCalled();
 	});
 
 	test('a real user still loads their storage', async () => {
@@ -91,6 +94,7 @@ describe('Storage Providers card in the demo garage', () => {
 
 		expect(await screen.findByText(/No storage connected yet/)).toBeInTheDocument();
 		expect(providers).toHaveBeenCalledTimes(1);
+		expect(orphanCount).toHaveBeenCalledTimes(1);
 	});
 });
 

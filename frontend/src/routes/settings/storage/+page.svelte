@@ -9,6 +9,7 @@
 	import StorageProvidersCard from '#lib/components/settings/cards/StorageProvidersCard.svelte';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
+	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { providerApi } from '#lib/services/provider-api.ts';
 	import { fetchLastSyncTime } from '#lib/utils/sync/sync-manager.ts';
 	import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
@@ -80,6 +81,7 @@
 	}
 
 	async function loadProviders() {
+		if (authStore.user?.demo === true) return;
 		storageProviders = await providerApi
 			.getProviders('storage')
 			.catch((): UserProviderInfo[] => []);
