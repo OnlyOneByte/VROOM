@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { ValidationError } from '../../../../errors';
 import { fetchOutbound, type PrivateEndpointPolicy } from '../../../../utils/outbound-url';
 import { assertSafeStoragePath } from '../../../../utils/paths';
 import { OPERATION_TIMEOUTS } from '../../../../utils/timeout';
+import { s3RequestTimeoutMs } from './s3-compat-provider';
 import {
   credentialFailureOf,
   type DownloadOptions,
@@ -35,6 +37,11 @@ const PROPFIND_BODY =
 
 function segmentsOf(path: string): string[] {
   return path.split('/').filter(Boolean);
+}
+
+function singleSegment(name: string): string {
+  const flat = name.replace(/[\\/]/g, '_').replace(/\.{2,}/g, '_');
+  return flat === '.' || flat === '..' || flat === '' ? '_' : flat;
 }
 
 function tagText(xml: string, name: string): string | undefined {
@@ -92,19 +99,23 @@ export class WebDavProvider implements StorageProvider {
     const folder = params.rawPath
       ? segmentsOf(params.rawPath)
       : [...segmentsOf(params.pathHint), params.entityType, params.entityId];
-    const name = params.rawPath ? params.fileName : `${randomUUID()}-${params.fileName}`;
+    const fileName = singleSegment(params.fileName);
+    const name = params.rawPath ? fileName : `${randomUUID()}-${fileName}`;
     await this.ensureFolder(folder);
     const key = [...folder, name].join('/');
-    await this.send('PUT', key, {
+    const res = await this.send('PUT', key, {
       body: params.buffer,
       headers: { 'content-type': params.mimeType },
-      timeoutMs: OPERATION_TIMEOUTS.DOWNLOAD,
+      timeoutMs: s3RequestTimeoutMs(params.buffer.length),
     });
+    await res.body?.cancel();
     return { providerType: this.type, externalId: key };
   }
 
   async download(ref: StorageRef, options?: DownloadOptions): Promise<Buffer> {
-    const res = await this.send('GET', ref.externalId, { timeoutMs: OPERATION_TIMEOUTS.DOWNLOAD });
+    const res = await this.send('GET', ref.externalId, {
+      timeoutMs: s3RequestTimeoutMs(options?.maxBytes ?? 0),
+    });
     if (!res.body) return Buffer.alloc(0);
     if (options?.maxBytes === undefined) return Buffer.from(await res.arrayBuffer());
     const declared = Number(res.headers.get('content-length') ?? '') || undefined;
@@ -114,7 +125,8 @@ export class WebDavProvider implements StorageProvider {
 
   async delete(ref: StorageRef): Promise<void> {
     try {
-      await this.send('DELETE', ref.externalId);
+      const res = await this.send('DELETE', ref.externalId);
+      await res.body?.cancel();
     } catch (error) {
       if (!isMissingObject(error)) throw error;
     }
@@ -126,10 +138,11 @@ export class WebDavProvider implements StorageProvider {
 
   async healthCheck(): Promise<boolean> {
     try {
-      await this.send('PROPFIND', '', {
+      const res = await this.send('PROPFIND', '', {
         body: PROPFIND_BODY,
         headers: { depth: '0', 'content-type': 'application/xml' },
       });
+      await res.body?.cancel();
       return true;
     } catch (error) {
       const credentialFailure = credentialFailureOf(error);
@@ -189,7 +202,11 @@ export class WebDavProvider implements StorageProvider {
   }
 
   private urlOf(key: string): string {
-    const encoded = segmentsOf(key).map(encodeURIComponent).join('/');
+    const segments = segmentsOf(key);
+    if (segments.some((segment) => segment === '.' || segment === '..')) {
+      throw new ValidationError('Path traversal not allowed');
+    }
+    const encoded = segments.map(encodeURIComponent).join('/');
     const trailing = key.endsWith('/') && encoded ? '/' : '';
     return new URL(`${encoded}${trailing}`, this.base).toString();
   }

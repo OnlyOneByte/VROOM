@@ -117,6 +117,70 @@ describe('WebDavProvider against a local WebDAV server', () => {
   });
 });
 
+describe('WebDavProvider stays inside its folder', () => {
+  test('an upload file name cannot leave the folder', async () => {
+    dav.requests.length = 0;
+    const ref = await provider().upload({
+      fileName: '/../../../../Documents/x.jpg',
+      buffer: Buffer.from('x'),
+      mimeType: 'image/jpeg',
+      entityType: 'expense',
+      entityId: 'e-2',
+      pathHint: 'receipts',
+    });
+    expect(ref.externalId).not.toContain('..');
+    expect(dav.requests.every((r) => r.path.startsWith('/dav/files/me/vroom/'))).toBe(true);
+    const raw = await provider().upload({
+      fileName: '..',
+      buffer: Buffer.from('y'),
+      mimeType: 'application/zip',
+      entityType: 'backup',
+      entityId: 'b',
+      pathHint: '',
+      rawPath: 'backups',
+    });
+    expect(raw.externalId).toBe('backups/_');
+  });
+
+  test('a stored key with a parent segment is refused before any request', async () => {
+    dav.requests.length = 0;
+    const ref = { providerType: 'webdav', externalId: 'receipts/../../../other/secret.txt' };
+    await expect(provider().download(ref)).rejects.toThrow('Path traversal');
+    await expect(provider().delete(ref)).rejects.toThrow('Path traversal');
+    expect(dav.requests).toEqual([]);
+  });
+
+  test('list keeps only direct children even when the server ignores Depth: 1', async () => {
+    const body = `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">${[
+      ['/dav/f/', true],
+      ['/dav/f/a.zip', false],
+      ['/dav/f/sub/', true],
+      ['/dav/f/sub/deep.zip', false],
+      ['/elsewhere/x.zip', false],
+    ]
+      .map(
+        ([href, folder]) =>
+          `<d:response><d:href>${href}</d:href><d:propstat><d:prop>${folder ? '<d:resourcetype><d:collection/></d:resourcetype>' : '<d:resourcetype/><d:getcontentlength>1</d:getcontentlength>'}</d:prop></d:propstat></d:response>`
+      )
+      .join('')}</d:multistatus>`;
+    const stub = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: () => new Response(body, { status: 207 }),
+    });
+    try {
+      const p = new WebDavProvider(
+        { url: `http://127.0.0.1:${stub.port}/dav/`, username: 'u' },
+        'p',
+        ALLOW_PRIVATE
+      );
+      expect((await p.list('f')).map((file) => file.key)).toEqual(['f/a.zip']);
+    } finally {
+      stub.stop(true);
+    }
+  });
+});
+
 describe('parseMultistatus', () => {
   test('reads hrefs, sizes and dates whatever namespace prefix the server uses', () => {
     const xml = `<?xml version="1.0"?><D:multistatus xmlns:D="DAV:" xmlns:lp1="DAV:">

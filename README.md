@@ -30,7 +30,7 @@ Screenshots show the demo data from `bun run db:seed`.
 
 - **Open Source** — fork, customize, and host it yourself with full control over your data
 - **Open Format** — backups are ZIP files of plain CSV, so there's zero lock-in
-- **Your Own Storage** — backups go straight to your Google Drive (with an optional Google Sheets copy) to any S3-compatible bucket, including a self-hosted MinIO, or to a WebDAV folder such as Nextcloud or a NAS
+- **Your Own Storage** — backups go straight to your Google Drive (with an optional Google Sheets copy), to any S3-compatible bucket (including a self-hosted MinIO), or to a WebDAV folder such as Nextcloud or a NAS
 - **Privacy First** — your data lives on your server and in the storage you connect. AI features are opt-in and use your own API key
 
 ## Features
