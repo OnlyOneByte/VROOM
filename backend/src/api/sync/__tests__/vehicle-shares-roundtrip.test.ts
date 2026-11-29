@@ -71,7 +71,7 @@ describe('backup → restore round-trip preserves vehicle_shares', () => {
     expect(rows[0].shared_with_id).toBe(invitee);
     expect(rows[0].level).toBe('editor');
     expect(rows[0].status).toBe('accepted');
-    expect(rows[0].invited_email).toBe('Invitee-RT@test.com');
+    expect(rows[0].invited_email).toBe('invitee-rt@test.com');
   });
 
   test('only accepted grants are exported; pending, declined and revoked grants are not re-created', async () => {

@@ -174,7 +174,9 @@ describe('responses to members of a shared car', () => {
       const { cookie } = await requestAs(ctx, members[role].id);
       const res = await sendSweepCall(ctx.app, cookie, method, path, call ?? {});
       if (res.ok) answered++;
-      if (res.ok && key.startsWith('POST /api/v1/shares/:id/')) invitesAnswered.add(key);
+      if (res.ok && /^POST \/api\/v1\/shares\/:id\/(accept|decline)$/.test(key)) {
+        invitesAnswered.add(key);
+      }
       const found = new Set<string>();
       fieldsHolding(parsed(await res.text()), ids, '$', found);
       sortFields(found, key, role, unexpected, gapsSeen);

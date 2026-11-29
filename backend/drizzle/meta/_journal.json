@@ -232,6 +232,13 @@
       "when": 1795944503850,
       "tag": "0032_notification_per_recipient",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1795954470497,
+      "tag": "0033_share_invite_expiry",
+      "breakpoints": true
     }
   ]
 }

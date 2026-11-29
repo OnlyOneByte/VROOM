@@ -40,7 +40,9 @@ import {
   ACTIVE_SHARE_STATUSES,
   findInviteeId,
   type GrantedShare,
+  inviteExpiry,
   isActiveShareStatus,
+  isExpiredInvite,
   type ReceivedShare,
   toOwnerView,
 } from './repository';
@@ -62,7 +64,7 @@ interface Transition {
 function transitionShare(
   id: string,
   from: readonly string[],
-  change: { status?: string; level?: string },
+  change: { status?: string; level?: string; expiresAt?: Date | null },
   { check, afterwards }: Transition
 ): Promise<VehicleShare> {
   return appContext().asyncDb.transaction(async (tx) => {
@@ -84,6 +86,19 @@ function transitionShare(
     await afterwards(tx, before, after);
     return after;
   });
+}
+
+function renewInvite(
+  id: string,
+  change: { level?: string },
+  check?: Transition['check']
+): Promise<VehicleShare> {
+  return transitionShare(
+    id,
+    ['pending'],
+    { ...change, expiresAt: inviteExpiry() },
+    { check, afterwards: async () => {} }
+  );
 }
 
 const inviteSchema = z.object({
@@ -205,23 +220,26 @@ routes.post('/', zValidator('json', inviteSchema), authorize(fromInviteVehicle),
   const inviteeId = await findInviteeId(appContext().asyncDb, email);
 
   const alreadyShared = new ConflictError('This vehicle is already shared with that email');
-  if (await repos().vehicleShares.findActiveInvite(vehicleId, email, inviteeId)) {
-    throw alreadyShared;
-  }
+  const existing = await repos().vehicleShares.findActiveInvite(vehicleId, email, inviteeId);
+  if (existing && !isExpiredInvite(existing)) throw alreadyShared;
 
-  const created = await repos()
-    .vehicleShares.create({
-      vehicleId,
-      ownerId: vehicle.userId,
-      sharedWithId: inviteeId,
-      level,
-      status: 'pending',
-      invitedEmail: email,
-    })
-    .catch((error: unknown) => {
-      if (isUniqueConstraintError(error)) throw alreadyShared;
-      throw error;
-    });
+  const created = await (existing
+    ? renewInvite(existing.id, { level }, async (_, before) => {
+        if (!isExpiredInvite(before)) throw alreadyShared;
+      })
+    : repos().vehicleShares.create({
+        vehicleId,
+        ownerId: vehicle.userId,
+        sharedWithId: inviteeId,
+        level,
+        status: 'pending',
+        invitedEmail: email,
+        expiresAt: inviteExpiry(),
+      })
+  ).catch((error: unknown) => {
+    if (isUniqueConstraintError(error)) throw alreadyShared;
+    throw error;
+  });
 
   const response: ApiResponse<GrantedShare> = {
     success: true,
@@ -328,6 +346,29 @@ routes.delete(
   }
 );
 
+routes.post(
+  '/:id/resend',
+  zValidator('param', commonSchemas.idParam),
+  authorize(fromShare),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const share = await repos().vehicleShares.findById(id);
+    if (!share) throw new NotFoundError('Share');
+    if (share.sharedWithId === c.get('user').id) {
+      throw new ForbiddenError('Only the people who manage sharing can send this again');
+    }
+    if (share.status !== 'pending') {
+      throw new ConflictError('Only a pending invitation can be sent again');
+    }
+    const renewed = await renewInvite(id, {});
+    return c.json({
+      success: true,
+      data: withoutShareOwner(c, toOwnerView(renewed)),
+      message: 'Invitation sent again',
+    });
+  }
+);
+
 routes.get('/received', authorize(ownAccount), async (c) => {
   const user = c.get('user');
   const shares = await repos().vehicleShares.findReceivedByUser(user.id);
@@ -354,12 +395,19 @@ routes.post(
     if (share.status !== 'pending') {
       throw new ConflictError('This invitation is no longer pending');
     }
+    const expired = new ConflictError(
+      'This invitation has expired. Ask the owner to send it again.'
+    );
+    if (isExpiredInvite(share)) throw expired;
 
     const updated = await transitionShare(
       id,
       ['pending'],
-      { status: 'accepted' },
+      { status: 'accepted', expiresAt: null },
       {
+        check: async (_, before) => {
+          if (isExpiredInvite(before)) throw expired;
+        },
         afterwards: async (tx, _, row) => {
           await endVehicleMembership(tx, row.vehicleId, user.id);
           await grantShareRole(tx, {
