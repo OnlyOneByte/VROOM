@@ -131,6 +131,8 @@ These have defaults, but the defaults only suit localhost.
 | `REMINDER_SCHEDULER_INTERVAL_MINUTES` | `60` | Minutes (1–60) between server runs of due reminders (notifications, pushes and recurring expenses), so they fire without anyone opening the app. At most 60, so every time zone gets a run once its start hour arrives. `0` turns the scheduler off; reminders then run only when a user opens VROOM |
 | `REMINDER_SCHEDULER_START_HOUR` | `8` | Earliest hour (0–23), in each user's own time zone, at which a scheduled run fires their reminders. The zone is the one their browser last sent; without one, the server's time is used |
 | `SHAREE_PHOTO_CAP_MB` | `500` | Most photo and document storage, in MB, that each person a car is shared with can add to that car owner's storage, counted across all of the owner's cars. Owners are never limited. `0` stops shared members adding any. Owners see each member's usage in the car's Share dialog |
+| `SHARE_INVITES_PER_HOUR` | `20` | Most vehicle-share invitations each person can send in an hour, counting new ones and ones sent again. Over it, the API answers 429 with `Retry-After` |
+| `SHARE_OPEN_INVITES_PER_VEHICLE` | `10` | Most open invitations (pending and not yet expired) one vehicle can have at once. Accepted, declined, cancelled and expired invitations don't count. Over it, the API answers 429 until one is answered, cancelled or expires |
 | `BACKUP_MAX_PHOTO_MB` | `1024` | Most photo bytes, in MB, that a backup made with "Include photos" carries. From `0` to `3072` (a ZIP can't pass 4 GiB). Past it, the oldest photos are left out and the backup records how many. `0` leaves every photo out |
 | `COMMUNITY_STATS` | `local` | `off` or `local`. With `local`, users can opt in from Settings › Community comparisons to compare their vehicles with other opted-in owners on this server. Everyone starts opted out. `off` stops the daily job and hides both the settings card and the vehicle comparison. See [Community stats](#community-stats) |
 | `LOCAL_OCR` | `on` | `on` or `off`. The built-in text reader scans receipts on this server's CPU, with no AI model or key, and is every user's receipt scanner until they add a vision provider. `off` removes it: Settings no longer offers it, a default saved as the built-in reader is ignored, and users without a vision provider are asked to add one. See [Rate limits](#rate-limits) |
@@ -260,7 +262,11 @@ Do not route `/auth` to the backend: it is the frontend sign-in page. OAuth prov
 `/api/v1/auth/callback/*`, which the `/api/*` rule already sends to the backend.
 
 Set `CORS_ORIGINS` and `FRONTEND_URL` to the public origin, leave `PUBLIC_API_URL` empty, and
-set `TRUSTED_PROXY_IPS` to the proxy's address so rate limiting keys on the real client IP:
+set `TRUSTED_PROXY_IPS` to the proxy's address so rate limiting keys on the real client IP.
+
+Left unset, the backend sees every request as coming from the proxy. All visitors then share one
+set of the limits that apply before sign-in, so one busy or hostile client can make sign-in answer
+429 for everyone. Set too wide, a client can claim any address and get a fresh limit each time.
 
 Trust only an address that nothing but your proxy can connect from:
 
@@ -794,6 +800,7 @@ Every signed-in user has these limits on the routes that cost the server the mos
 | Photo upload | 120 per 15 minutes |
 | Provider test (`POST /providers/:id/test`) | 30 per 15 minutes |
 | Restore | 10 per 10 minutes |
+| Vehicle-share invitations (`POST /shares`, `POST /shares/:id/resend`) | 20 per hour (`SHARE_INVITES_PER_HOUR`), and at most 10 open invitations per vehicle (`SHARE_OPEN_INVITES_PER_VEHICLE`), restores included. The per-vehicle cap answers 429 without `Retry-After`: it clears when an invitation is answered, cancelled or expires |
 
 A CSV import (not a preview) and a restore are heavy jobs: each user runs one at a time (429 for a second), and the whole server runs at most 2 at once (503 with `Retry-After` over that), which bounds how many large uploads are held at once. The limits are in memory, per backend process. A restore reads its whole upload into memory, so a backup with photos raises that cost; see [Backups with photos](#backups-with-photos).
 
