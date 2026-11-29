@@ -267,7 +267,7 @@
 							<CardAction>
 								<a
 									href={resolve(routes.profile)}
-									class="-mt-2.5 inline-flex min-h-10 items-center text-sm font-semibold text-accent-ink underline-offset-4 hover:underline"
+									class="-my-3 flex min-h-10 items-center text-sm font-semibold text-accent-ink underline-offset-4 hover:underline"
 								>
 									Profile
 								</a>
@@ -277,18 +277,24 @@
 							<div class="flex items-center justify-between gap-4 pb-3">
 								<div class="min-w-0">
 									<p class="truncate font-medium">{user?.displayName ?? 'User'}</p>
-									{#if user?.email}
+									{#if user?.demo}
+										<p class="text-sm text-muted-foreground">
+											Leave the demo from the banner above
+										</p>
+									{:else if user?.email}
 										<p class="truncate text-sm text-muted-foreground">{user.email}</p>
 									{/if}
 								</div>
-								<Button variant="outline" onclick={handleSignOut} disabled={signingOut}>
-									{#if signingOut}
-										<LoaderCircle class="animate-spin" aria-hidden="true" />
-										Signing out…
-									{:else}
-										Sign out
-									{/if}
-								</Button>
+								{#if !user?.demo}
+									<Button variant="outline" onclick={handleSignOut} disabled={signingOut}>
+										{#if signingOut}
+											<LoaderCircle class="animate-spin" aria-hidden="true" />
+											Signing out…
+										{:else}
+											Sign out
+										{/if}
+									</Button>
+								{/if}
 							</div>
 							{#if managesServer}
 								<a
@@ -360,7 +366,7 @@
 						<CardHeader>
 							<CardTitle level={2} id="settings-data" class="text-base">Your data</CardTitle>
 						</CardHeader>
-						<CardContent class="divide-y">
+						<CardContent class="divide-y [&>*:first-child]:pt-0">
 							{#await migrateCard then { default: MigrateFromTrackerCard }}
 								<MigrateFromTrackerCard />
 							{:catch}
@@ -388,6 +394,16 @@
 									{/if}
 								</Button>
 							</div>
+						</CardContent>
+					</Card>
+
+					<Card variant="section" role="region" aria-labelledby="settings-app">
+						<CardHeader>
+							<CardTitle level={2} id="settings-app" class="text-base">
+								App, notifications and calendar
+							</CardTitle>
+						</CardHeader>
+						<CardContent class="divide-y [&>*:first-child]:pt-0">
 							<PWAInstallCard />
 							<PushNotificationsCard />
 							<CalendarFeedCard />
