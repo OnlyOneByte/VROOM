@@ -27,7 +27,8 @@ table at all (`analytics/repository.ts` only aggregates). Domains mount at
 `/api/v1/<domain>` in `src/app.ts`.
 
 Every repository takes the async Drizzle session in its constructor, and none is exported as an
-instance. `createAppContext` (`src/app-context.ts`) builds one of each per context, and app code
+instance. `contextOn` (`src/app-context.ts`), which `createAppContext` and `createPostgresAppContext`
+both call, builds one of each per context, and app code
 reaches them through `repos()`. There is no DI container — that constructor handle is what lets
 tests build a context on an in-memory database. `src/__tests__/db-access-ratchet.test.ts` fails on
 any module-level repository instance. Many extend `BaseRepository` (`src/utils/repository.ts`) for

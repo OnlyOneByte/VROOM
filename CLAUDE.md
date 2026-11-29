@@ -4,7 +4,7 @@ VROOM is a self-hostable PWA for tracking the true cost of car ownership. Two ap
 repo:
 
 - `backend/` — Hono on Bun, Drizzle ORM + SQLite (WAL; the default) or Postgres (when
-  `DATABASE_URL` is a `postgres://` URL), Lucia auth, Biome. Dev port 3001.
+  `DATABASE_URL` is a `postgres://` or `postgresql://` URL), Lucia auth, Biome. Dev port 3001.
 - `frontend/` — SvelteKit + Svelte 5 runes, Tailwind v4, shadcn-svelte, layerchart. Dev port 5173.
 
 Coding conventions live in `docs/conventions/*.md`. Read `Overview.md`, `SveltePatterns.md`,
@@ -41,7 +41,8 @@ Backend request path: `middleware → routes → repository → Drizzle → SQLi
 folder per domain under `src/api/<domain>/` (`routes.ts`, plus a `*repository.ts` for whatever
 data access it has), mounted at `/api/v1/<domain>` in `src/app.ts`. Every repository takes the
 async Drizzle session in its constructor and is never exported as an instance: register it in
-`createAppContext` (`src/app-context.ts`) and call it through `repos()` — no DI;
+`contextOn` (`src/app-context.ts`, shared by `createAppContext` and `createPostgresAppContext`)
+and call it through `repos()` — no DI;
 `db-access-ratchet.test.ts` fails on a module-level instance. Many also extend `BaseRepository`
 for the common CRUD.
 
