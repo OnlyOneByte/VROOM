@@ -69,6 +69,7 @@ export const userProviders = active(sqlite.userProviders, pg.userProviders);
 export const userPreferences = active(sqlite.userPreferences, pg.userPreferences);
 export const syncState = active(sqlite.syncState, pg.syncState);
 export const sessions = active(sqlite.sessions, pg.sessions);
+export const accountEvents = active(sqlite.accountEvents, pg.accountEvents);
 export const odometerEntries = active(sqlite.odometerEntries, pg.odometerEntries);
 export const trips = active(sqlite.trips, pg.trips);
 export const photos = active(sqlite.photos, pg.photos);

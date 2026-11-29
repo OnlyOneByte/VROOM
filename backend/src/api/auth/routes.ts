@@ -31,6 +31,7 @@ import {
   markAdminAssigned,
   signupSettings,
 } from '../signup/store';
+import { accountEventRoutes, hasSignedInFrom, recordAccountEvent } from './account-events';
 import { buildAuthProviderConfig } from './auth-provider-repository';
 import { DEMO_USER_ID, isDemoAvailable, startDemoSession } from './demo';
 import {
@@ -46,7 +47,7 @@ import {
   getProvider,
 } from './providers/registry';
 import { IDP_TIMEOUT_MS, NoVerifiedEmailError, type OAuthFlow } from './providers/types';
-import { sessionDetailsOf } from './session-details';
+import { markInstalledApp, sessionDetailsOf } from './session-details';
 import { storedSessionId } from './session-id';
 import { endSessionsStartedBy, holdSignInMethods, sessionRoutes } from './session-routes';
 import {
@@ -557,6 +558,7 @@ routes.get('/callback/link/:authProvider', authRateLimiter, async (c) => {
     displayName: userInfo.displayName,
     avatarUrl: userInfo.avatarUrl,
   });
+  await recordAccountEvent(authResult.user.id, 'method_linked', { signInMethod: authProviderId });
 
   return c.redirect(profileRedirect('success=linked'));
 });
@@ -567,7 +569,8 @@ async function createAuthSession(
   signInMethod: string,
   providerAccountId: string
 ): Promise<boolean> {
-  const session = await appContext().lucia.createSession(userId, sessionDetailsOf(c, signInMethod));
+  const details = sessionDetailsOf(c, signInMethod);
+  const session = await appContext().lucia.createSession(userId, details);
   const stillLinked = await appContext().asyncDb.transaction(async (tx) => {
     await holdSignInMethods(tx, userId);
     const [link] = await tx
@@ -585,8 +588,12 @@ async function createAuthSession(
     if (!link) await tx.delete(sessions).where(eq(sessions.id, storedSessionId(session.id)));
     return link !== undefined;
   });
-  if (stillLinked) setSessionCookie(c, appContext().lucia.sessionCookieName, session);
-  return stillLinked;
+  if (!stillLinked) return false;
+  setSessionCookie(c, appContext().lucia.sessionCookieName, session);
+  if (!(await hasSignedInFrom(userId, details.device, storedSessionId(session.id)))) {
+    await recordAccountEvent(userId, 'signed_in_new_browser', details);
+  }
+  return true;
 }
 
 async function exchangeAuthTokensOrRedirect(
@@ -682,6 +689,7 @@ routes.get('/me', async (c) => {
     throw new HTTPException(401, { message: 'Invalid session' });
   }
   const { session, user } = found;
+  if (user.id !== DEMO_USER_ID) await markInstalledApp(c, sessionId);
 
   return c.json({
     success: true,
@@ -867,7 +875,7 @@ routes.delete('/accounts/:id', requireAuth, authorize(ownAccount), async (c) => 
       storedSessionId(c.get('session').id)
     );
 
-    return { success: true as const };
+    return { providerType: unlinked.providerType };
   });
 
   if ('error' in result) {
@@ -880,6 +888,7 @@ routes.delete('/accounts/:id', requireAuth, authorize(ownAccount), async (c) => 
     );
   }
 
+  await recordAccountEvent(user.id, 'method_unlinked', { signInMethod: result.providerType });
   return c.body(null, 204);
 });
 
@@ -1155,5 +1164,6 @@ routes.get('/callback/provider/google', authRateLimiter, async (c) => {
 });
 
 routes.route('/sessions', sessionRoutes);
+routes.route('/events', accountEventRoutes);
 
 export { routes };

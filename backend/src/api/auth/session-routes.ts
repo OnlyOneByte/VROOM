@@ -9,6 +9,7 @@ import { sessions } from '../../db/schema';
 import { DemoReadOnlyError, NotFoundError } from '../../errors';
 import { requireAuth } from '../../middleware';
 import { authorize, ownAccount } from '../../permissions/authorize';
+import { recordAccountEvent } from './account-events';
 import { DEMO_USER_ID } from './demo';
 import { sessionHandleOf, storedSessionId } from './session-id';
 import { clearSessionCookie } from './utils';
@@ -21,6 +22,7 @@ export interface SessionView {
   device: string | null;
   network: string | null;
   signInMethod: string | null;
+  installedApp: boolean;
 }
 
 function signedIn(c: Context): { userId: string; currentStored: string } {
@@ -39,6 +41,7 @@ async function ownSessions(userId: string) {
       device: sessions.device,
       network: sessions.network,
       signInMethod: sessions.signInMethod,
+      installedApp: sessions.installedApp,
     })
     .from(sessions)
     .where(eq(sessions.userId, userId))
@@ -87,6 +90,9 @@ sessionRoutes.delete('/', requireAuth, authorize(ownAccount), async (c) => {
     .asyncDb.delete(sessions)
     .where(and(eq(sessions.userId, userId), ne(sessions.id, currentStored)))
     .returning({ id: sessions.id });
+  if (ended.length > 0) {
+    await recordAccountEvent(userId, 'other_sessions_ended', { count: ended.length });
+  }
   return c.json({ success: true, data: { ended: ended.length } });
 });
 
@@ -95,9 +101,17 @@ sessionRoutes.delete('/:id', requireAuth, authorize(ownAccount), async (c) => {
   const handle = c.req.param('id');
   const target = (await ownSessions(userId)).find((row) => sessionHandleOf(row.id) === handle);
   if (!target) throw new NotFoundError('Session');
-  await appContext()
+  const ended = await appContext()
     .asyncDb.delete(sessions)
-    .where(and(eq(sessions.id, target.id), eq(sessions.userId, userId)));
+    .where(and(eq(sessions.id, target.id), eq(sessions.userId, userId)))
+    .returning({ id: sessions.id });
+  if (ended.length > 0) {
+    await recordAccountEvent(userId, 'session_ended', {
+      device: target.device,
+      network: target.network,
+      signInMethod: target.signInMethod,
+    });
+  }
   if (target.id === currentStored) clearSessionCookie(c, appContext().lucia.sessionCookieName);
   return c.body(null, 204);
 });

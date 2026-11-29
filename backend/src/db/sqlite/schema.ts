@@ -405,9 +405,31 @@ export const sessions = sqliteTable(
     device: text('device'),
     network: text('network'),
     signInMethod: text('sign_in_method'),
+    installedApp: integer('installed_app', { mode: 'boolean' }).notNull().default(false),
   },
   (table) => ({
     userIdx: index('sessions_user_idx').on(table.userId),
+  })
+);
+
+export const accountEvents = sqliteTable(
+  'account_events',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    occurredAt: integer('occurred_at').notNull(),
+    device: text('device'),
+    network: text('network'),
+    signInMethod: text('sign_in_method'),
+    count: integer('count'),
+  },
+  (table) => ({
+    userTimeIdx: index('account_events_user_time_idx').on(table.userId, table.occurredAt),
   })
 );
 

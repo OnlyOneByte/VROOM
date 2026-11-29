@@ -1,5 +1,6 @@
 import { appContext } from '../../app-context';
 import { logger } from '../../utils/logger';
+import { purgeOldAccountEvents } from './account-events';
 
 const PURGE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const FIRST_PURGE_DELAY_MS = 60 * 1000;
@@ -12,6 +13,13 @@ export async function purgeExpiredSessions(): Promise<void> {
     await appContext().lucia.deleteExpiredSessions();
   } catch (error) {
     logger.error('Expired session cleanup failed', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  try {
+    await purgeOldAccountEvents();
+  } catch (error) {
+    logger.error('Old account event cleanup failed', {
       error: error instanceof Error ? error.message : String(error),
     });
   }

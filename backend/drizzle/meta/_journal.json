@@ -274,6 +274,13 @@
       "when": 1795978541507,
       "tag": "0038_assistant_off_for_shared_members",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "6",
+      "when": 1795985535207,
+      "tag": "0039_account_events",
+      "breakpoints": true
     }
   ]
 }
