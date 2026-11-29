@@ -696,10 +696,18 @@ class BackupService {
             .where(inArray(reminderVehicles.reminderId, reminderIds))
         : [];
 
-    const userReminderNotifications = await db
-      .select()
-      .from(reminderNotifications)
-      .where(eq(reminderNotifications.userId, userId));
+    const userReminderNotifications =
+      reminderIds.length > 0
+        ? await db
+            .select()
+            .from(reminderNotifications)
+            .where(
+              and(
+                eq(reminderNotifications.userId, userId),
+                inArray(reminderNotifications.reminderId, reminderIds)
+              )
+            )
+        : [];
 
     const userVehicleShares = await db
       .select()

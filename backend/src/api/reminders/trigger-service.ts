@@ -13,6 +13,7 @@ import { zonedDayWindow, zonedParts, zoneOffsetMs } from '../../utils/time-zone'
 import { DISTANCE_UNIT_SHORT_LABELS } from '../../utils/unit-conversions';
 import { expenseSplitService } from '../expenses/split-service';
 import { type PushPayload, queuePush } from '../push/push-service';
+import { memberRecipients } from './recipients';
 import type { ReminderWithVehicles } from './repository';
 
 export interface TriggerResult {
@@ -62,11 +63,13 @@ function payloadFromReminder(
 }
 
 function firePushForNotification(
+  recipients: readonly string[],
   reminder: Reminder,
   notification: ReminderNotification,
   distanceUnit: DistanceUnit = DEFAULT_UNIT_PREFERENCES.distanceUnit
 ): void {
-  queuePush(reminder.userId, payloadFromReminder(reminder, notification, distanceUnit));
+  const payload = payloadFromReminder(reminder, notification, distanceUnit);
+  for (const userId of recipients) queuePush(userId, payload);
 }
 
 async function vehicleDistanceUnit(vehicleId: string): Promise<DistanceUnit> {
@@ -379,25 +382,30 @@ async function processNotificationPeriod(
   nextDue: Date,
   now: Date,
   timeZone: string | undefined
-): Promise<{ created: ReminderNotification; advancedDue: Date } | null> {
+): Promise<{ created: ReminderNotification; members: string[]; advancedDue: Date } | null> {
   const advancedDue = advanceReminderDueDate(reminder, nextDue, timeZone);
   return appContext().asyncDb.transaction(async (tx) => {
     if (!(await repos().reminders.claimPeriod(tx, reminder.id, nextDue, advancedDue, now))) {
       return null;
     }
     await rearmMileageAfterDate(reminder, vehicleIds);
+    const row = (userId: string) => ({
+      id: createId(),
+      reminderId: reminder.id,
+      userId,
+      dueDate: nextDue,
+      isRead: false,
+    });
     const [created] = await tx
       .insert(reminderNotifications)
-      .values({
-        id: createId(),
-        reminderId: reminder.id,
-        userId: reminder.userId,
-        dueDate: nextDue,
-        isRead: false,
-      })
+      .values(row(reminder.userId))
       .returning();
     if (!created) throw new Error('Notification insert returned no row');
-    return { created, advancedDue };
+    const members = await memberRecipients(tx, reminder, vehicleIds);
+    if (members.length > 0) {
+      await tx.insert(reminderNotifications).values(members.map(row)).onConflictDoNothing();
+    }
+    return { created, members, advancedDue };
   });
 }
 
@@ -419,7 +427,7 @@ async function processPeriod(
   const period = await processNotificationPeriod(reminder, vehicleIds, nextDue, now, timeZone);
   if (!period) return null;
   result.notifications.push(period.created);
-  firePushForNotification(reminder, period.created);
+  firePushForNotification([reminder.userId, ...period.members], reminder, period.created);
   return period.advancedDue;
 }
 
@@ -572,27 +580,32 @@ class ReminderTriggerService {
 
     const distanceUnit = await vehicleDistanceUnit(vehicleId);
     const dueOdometer = reminder.nextDueOdometer;
-    const { created, booked } = await appContext().asyncDb.transaction(async (tx) => {
+    const none = { created: null, booked: [], members: [] as string[] };
+    const { created, booked, members } = await appContext().asyncDb.transaction(async (tx) => {
       if (!(await repos().reminders.stillDueAt(reminder.id, reminder.userId, dueOdometer))) {
-        return { created: null, booked: [] };
+        return none;
       }
       const claimed = await repos().reminders.createMileageNotification(
         reminder.id,
         reminder.userId,
         dueOdometer
       );
-      if (!claimed) return { created: null, booked: [] };
+      if (!claimed) return none;
       if (reminder.triggerMode === 'both') await rearmAfterMileage(reminder, odometer, timeZone);
       const expenses =
         reminder.type === 'expense'
           ? await createExpenseFromReminder(tx, { reminder, vehicleIds }, new Date())
           : [];
-      return { created: claimed, booked: expenses };
+      const recipients = await memberRecipients(tx, reminder, vehicleIds);
+      for (const userId of recipients) {
+        await repos().reminders.createMileageNotification(reminder.id, userId, dueOdometer);
+      }
+      return { created: claimed, booked: expenses, members: recipients };
     });
     result.createdExpenses.push(...booked);
     if (created) {
       result.notifications.push(created);
-      firePushForNotification(reminder, created, distanceUnit);
+      firePushForNotification([reminder.userId, ...members], reminder, created, distanceUnit);
     }
   }
 

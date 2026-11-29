@@ -83,8 +83,8 @@ describe('backup unique-constraint coverage', () => {
     expect(all).toContain('expenses:expenses_user_client_idx');
     expect(all).toContain('vehicles:vehicles_user_license_plate_idx');
     expect(all).toContain('photo_refs:pr_photo_provider_idx');
-    expect(all).toContain('reminder_notifications:rn_reminder_due_idx');
-    expect(all).toContain('reminder_notifications:rn_reminder_odo_idx');
+    expect(all).toContain('reminder_notifications:rn_reminder_user_due_idx');
+    expect(all).toContain('reminder_notifications:rn_reminder_user_odo_idx');
     expect(all.length).toBeGreaterThanOrEqual(5);
   });
 });
