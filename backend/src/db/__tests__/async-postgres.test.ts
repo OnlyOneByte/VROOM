@@ -6,6 +6,7 @@ import { drizzle as pgliteDrizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import { DEMO_USER_ID } from '../../api/auth/demo-account';
 import { createLucia } from '../../api/auth/lucia';
+import { storedSessionId } from '../../api/auth/session-id';
 import { DEMO_SESSION_PREFIX } from '../../api/auth/utils';
 import { CONFIG } from '../../config';
 import { LATE_QUERY, takeTransactionViolations } from '../../test-helpers/transaction-guard';
@@ -379,13 +380,21 @@ describe('Lucia sessions on Postgres', () => {
       {},
       { sessionId: `${DEMO_SESSION_PREFIX}${issued}_a` }
     );
-    const [stored] = await db.select().from(sessions).where(eq(sessions.id, demo.id));
+    const [stored] = await db
+      .select()
+      .from(sessions)
+      .where(eq(sessions.id, storedSessionId(demo.id)));
     expect(Number(stored?.expiresAt)).toBe(
       Math.floor((issued + CONFIG.demo.sessionDuration) / 1000)
     );
     const stale = `${DEMO_SESSION_PREFIX}${issued - CONFIG.demo.sessionDuration - 1000}_b`;
     await lucia.createSession(DEMO_USER_ID, {}, { sessionId: stale });
     expect((await lucia.validateSession(stale)).session).toBeNull();
-    expect(await db.select().from(sessions).where(eq(sessions.id, stale))).toEqual([]);
+    expect(
+      await db
+        .select()
+        .from(sessions)
+        .where(eq(sessions.id, storedSessionId(stale)))
+    ).toEqual([]);
   });
 });

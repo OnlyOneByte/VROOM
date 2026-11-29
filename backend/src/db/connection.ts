@@ -6,6 +6,7 @@ import { drizzle as bunSqlDrizzle } from 'drizzle-orm/bun-sql';
 import { migrate as migratePostgres } from 'drizzle-orm/bun-sql/migrator';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
+import { hashStoredSessionIds } from '../api/auth/session-id';
 import { ensureServerAdmin } from '../api/signup/store';
 import { CONFIG } from '../config';
 import { syncBuiltInRoles } from '../permissions/grants';
@@ -137,6 +138,8 @@ export function bunSqlStart(url: string): PostgresStart {
 }
 
 async function finishSetup(asyncDb: AsyncAppDatabase): Promise<void> {
+  const rehashed = await hashStoredSessionIds(asyncDb);
+  if (rehashed > 0) logger.info(`Secured ${rehashed} stored sign-in session(s)`);
   await syncBuiltInRoles(asyncDb);
   const admin = await asyncDb.transaction((tx) => ensureServerAdmin(tx));
   if (admin) logger.info('Made the oldest eligible account the server admin', { userId: admin });

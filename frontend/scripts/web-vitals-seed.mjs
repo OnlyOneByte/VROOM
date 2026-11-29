@@ -1,4 +1,5 @@
 import { Database } from 'bun:sqlite';
+import { createHash } from 'node:crypto';
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
@@ -180,7 +181,7 @@ db.transaction(() => {
 
 const session = crypto.randomUUID().replaceAll('-', '');
 db.query('insert into sessions (id, user_id, expires_at) values (?, ?, ?)').run(
-	session,
+	`h1:${createHash('sha256').update(session).digest('hex')}`,
 	user.id,
 	now + 86400
 );

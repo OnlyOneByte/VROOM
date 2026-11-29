@@ -208,7 +208,10 @@
 
 <FormLayout>
 	<div class="space-y-8">
-		<PageHeader title="Profile" description="Your name, how you sign in, and your data." />
+		<PageHeader
+			title="Profile"
+			description={demo ? 'Your name and your data.' : 'Your name, how you sign in, and your data.'}
+		/>
 
 		<div class="flex items-center gap-4">
 			<div

@@ -7,6 +7,7 @@ import type { SqliteAppDatabase } from '../../db/async-sqlite';
 import * as pg from '../../db/pg/schema';
 import type { User } from '../../db/schema';
 import * as sqlite from '../../db/sqlite/schema';
+import { storedSessionId } from './session-id';
 import { demoSessionExpiresAt } from './utils';
 
 function cappedExpiry(sessionId: string, expiresAt: Date): Date {
@@ -20,12 +21,14 @@ class SessionAdapter implements Adapter {
   async getSessionAndUser(
     sessionId: string
   ): Promise<[session: DatabaseSession | null, user: DatabaseUser | null]> {
+    const stored = storedSessionId(sessionId);
     const demoExpiresAt = demoSessionExpiresAt(sessionId);
     if (demoExpiresAt && demoExpiresAt <= new Date()) {
-      await this.inner.deleteSession(sessionId);
+      await this.inner.deleteSession(stored);
       return [null, null];
     }
-    return this.inner.getSessionAndUser(sessionId);
+    const [session, user] = await this.inner.getSessionAndUser(stored);
+    return [session ? { ...session, id: sessionId } : null, user];
   }
 
   getUserSessions(userId: string): Promise<DatabaseSession[]> {
@@ -35,17 +38,18 @@ class SessionAdapter implements Adapter {
   async setSession(session: DatabaseSession): Promise<void> {
     await this.inner.setSession({
       ...session,
+      id: storedSessionId(session.id),
       expiresAt: cappedExpiry(session.id, session.expiresAt),
     });
   }
 
   async updateSessionExpiration(sessionId: string, expiresAt: Date): Promise<void> {
     if (demoSessionExpiresAt(sessionId)) return;
-    await this.inner.updateSessionExpiration(sessionId, expiresAt);
+    await this.inner.updateSessionExpiration(storedSessionId(sessionId), expiresAt);
   }
 
   deleteSession(sessionId: string): Promise<void> {
-    return this.inner.deleteSession(sessionId);
+    return this.inner.deleteSession(storedSessionId(sessionId));
   }
 
   deleteUserSessions(userId: string): Promise<void> {

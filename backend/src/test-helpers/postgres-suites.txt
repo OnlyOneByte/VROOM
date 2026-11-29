@@ -57,6 +57,7 @@ src/api/auth/__tests__/provider-return-path.test.ts
 src/api/auth/__tests__/resolve-new-user-collision.test.ts
 src/api/auth/__tests__/session-cookie-reissue.test.ts
 src/api/auth/__tests__/session-cookie-security-attributes.test.ts
+src/api/auth/__tests__/session-ids-at-rest.test.ts
 src/api/auth/__tests__/unlink-account-http.test.ts
 src/api/auth/__tests__/unlink-last-account-race.test.ts
 src/api/calendar/__tests__/calendar-feed-http.test.ts

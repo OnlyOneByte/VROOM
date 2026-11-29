@@ -3,6 +3,8 @@ import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
+import { storedSessionId } from '../../api/auth/session-id';
+import { appContext } from '../../app-context';
 import { createTestApp } from '../../test-helpers/http-client';
 import { foldUserEmailCase, runMigrations } from '../connection';
 import * as schema from '../schema';
@@ -131,6 +133,32 @@ describe('startup email case fold', () => {
       await expect(runMigrations()).rejects.toThrow(/differ only by letter case.*fold-a, fold-b/);
     } finally {
       ctx.sqlite.run("DELETE FROM users WHERE id IN ('fold-a', 'fold-b')");
+      ctx.close();
+    }
+  });
+
+  test('runMigrations upgrades a session stored the old way, and that sign-in keeps working', async () => {
+    const ctx = await createTestApp();
+    const before = 'pre-upgrade-boot-session-00000000000001';
+    try {
+      ctx.sqlite.run('INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)', [
+        before,
+        ctx.user.id,
+        Math.floor(Date.now() / 1000) + 86_400,
+      ]);
+      await runMigrations();
+      const ids = (
+        ctx.sqlite.query('SELECT id FROM sessions WHERE user_id = ?').all(ctx.user.id) as {
+          id: string;
+        }[]
+      ).map((row) => row.id);
+      expect(ids).toContain(storedSessionId(before));
+      expect(ids).not.toContain(before);
+      const res = await ctx.app.request('/api/v1/vehicles', {
+        headers: { Cookie: `${appContext().lucia.sessionCookieName}=${before}` },
+      });
+      expect(res.status).toBe(200);
+    } finally {
       ctx.close();
     }
   });

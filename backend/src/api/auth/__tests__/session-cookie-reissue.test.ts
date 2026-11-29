@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
+import { storedSessionId } from '../session-id';
 
 let ctx: TestApp;
 
@@ -16,7 +17,9 @@ function sessionId(): string {
 
 // Lucia's sqlite adapter stores expiry in seconds.
 async function storedExpiry(id: string): Promise<number> {
-  const row = (await ctx.sql.get('SELECT expires_at FROM sessions WHERE id = ?', [id])) as {
+  const row = (await ctx.sql.get('SELECT expires_at FROM sessions WHERE id = ?', [
+    storedSessionId(id),
+  ])) as {
     expires_at: number;
   } | null;
   expect(row, 'session row should exist').not.toBeNull();
@@ -26,7 +29,7 @@ async function storedExpiry(id: string): Promise<number> {
 async function setStoredExpiry(id: string, atMs: number): Promise<void> {
   await ctx.sql.run('UPDATE sessions SET expires_at = ? WHERE id = ?', [
     Math.floor(atMs / 1000),
-    id,
+    storedSessionId(id),
   ]);
 }
 

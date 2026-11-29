@@ -1,3 +1,4 @@
+import { startSessionPurge, stopSessionPurge } from './api/auth/session-purge';
 import { startCommunityStatsJob, stopCommunityStatsJob } from './api/community/aggregator';
 import { recalculateOvercountedMonthlyPremiums } from './api/insurance/hooks';
 import { startSyncWorker, stopSyncWorker } from './api/providers/sync-worker';
@@ -84,6 +85,7 @@ const stopWalCheckpoints = startWalCheckpoints(
 
 startSyncWorker();
 startReminderScheduler();
+startSessionPurge();
 
 startCommunityStatsJob().catch((error) => {
   logger.error('Failed to start the community stats job', {
@@ -96,6 +98,7 @@ const shutdown = (signal: string) => {
 
   stopSyncWorker();
   stopReminderScheduler();
+  stopSessionPurge();
   stopCommunityStatsJob();
 
   stopWalCheckpoints?.();

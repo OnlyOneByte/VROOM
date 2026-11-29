@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
+import { storedSessionId } from '../../api/auth/session-id';
 import { type AppContext, appContext, installAppContext } from '../../app-context';
 import { pgliteConnection } from '../async-postgres';
 import {
@@ -159,5 +160,36 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('startup on Postgres', () => {
     const { rows } = await pglite.query<{ n: number }>('SELECT count(*)::int AS n FROM roles');
     expect(rows[0]?.n).toBeGreaterThan(0);
     expect(await checkDatabaseHealth()).toBe(true);
+  });
+
+  test('upgrades a session stored the old way during startup', async () => {
+    try {
+      before = appContext();
+    } catch {
+      before = null;
+    }
+    const pglite = new PGlite();
+    client = pglite;
+    const old = 'pre-upgrade-boot-session-00000000000002';
+    await runMigrations(() => ({
+      migrate: async () => {
+        await migrate(drizzle(pglite), {
+          migrationsFolder: join(import.meta.dir, '../../../drizzle-pg'),
+        });
+        await pglite.query(
+          "INSERT INTO users (id, email, display_name) VALUES ('boot-user', 'boot@example.com', 'Boot')"
+        );
+        await pglite.query(
+          "INSERT INTO sessions (id, user_id, expires_at) VALUES ($1, 'boot-user', $2)",
+          [old, Math.floor(Date.now() / 1000) + 86_400]
+        );
+      },
+      connect: async () => pgliteConnection(pglite),
+    }));
+    const { rows } = await pglite.query<{ id: string }>(
+      "SELECT id FROM sessions WHERE user_id = 'boot-user'"
+    );
+    expect(rows.map((row) => row.id)).toEqual([storedSessionId(old)]);
+    expect((await appContext().lucia.validateSession(old)).user?.id).toBe('boot-user');
   });
 });
