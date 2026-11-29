@@ -263,6 +263,8 @@ describe('OIDC_PROVIDERS', () => {
 
   test('reads each provider’s settings from its OIDC_<ID>_ prefix', async () => {
     const { oidcProviderSettings } = await import('../../../config');
+    const names = ['ISSUER', 'CLIENT_ID', 'CLIENT_SECRET'].map((n) => `OIDC_ZITADEL_EU_${n}`);
+    const before = Object.fromEntries(names.map((name) => [name, process.env[name]]));
     Object.assign(process.env, {
       OIDC_ZITADEL_EU_ISSUER: 'https://eu.zitadel.example.com',
       OIDC_ZITADEL_EU_CLIENT_ID: 'zid',
@@ -282,8 +284,9 @@ describe('OIDC_PROVIDERS', () => {
         },
       ]);
     } finally {
-      for (const name of ['ISSUER', 'CLIENT_ID', 'CLIENT_SECRET']) {
-        delete process.env[`OIDC_ZITADEL_EU_${name}`];
+      for (const name of names) {
+        if (before[name] === undefined) delete process.env[name];
+        else process.env[name] = before[name];
       }
     }
   });

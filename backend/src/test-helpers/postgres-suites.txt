@@ -49,8 +49,8 @@ src/api/auth/__tests__/link-conflict-takeover.test.ts
 src/api/auth/__tests__/login-callback-http.test.ts
 src/api/auth/__tests__/login-email-preservation.test.ts
 src/api/auth/__tests__/me-http.test.ts
-src/api/auth/__tests__/oauth-redirect-uri-paths.test.ts
 src/api/auth/__tests__/multi-oidc-login-http.test.ts
+src/api/auth/__tests__/oauth-redirect-uri-paths.test.ts
 src/api/auth/__tests__/oidc-login-http.test.ts
 src/api/auth/__tests__/provider-oauth-session.property.test.ts
 src/api/auth/__tests__/provider-return-path.test.ts
