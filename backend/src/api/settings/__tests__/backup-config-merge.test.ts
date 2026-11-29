@@ -102,7 +102,9 @@ describe('PUT /settings backupConfig is merged per provider, not replaced wholes
     await seedProvider('drive-p', 'Drive P');
 
     const on = await ctx.authed('PUT', '/api/v1/settings', {
-      backupConfig: { providers: { 'drive-p': providerSettings('drive-p', { includePhotos: true }) } },
+      backupConfig: {
+        providers: { 'drive-p': providerSettings('drive-p', { includePhotos: true }) },
+      },
     });
     const onBody = (await json<SettingsBody>(on)) as SettingsBody;
     expect(on.status, JSON.stringify(onBody)).toBe(200);

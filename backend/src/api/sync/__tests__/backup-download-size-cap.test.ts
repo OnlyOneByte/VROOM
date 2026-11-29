@@ -14,7 +14,10 @@ describe('restoring a backup from a storage provider', () => {
       await backupService.downloadBackup('u-1', 'p-1', 'Backups/vroom-backup-1.zip');
       expect(download).toHaveBeenCalledWith(
         { providerType: fake.type, externalId: 'Backups/vroom-backup-1.zip' },
-        { maxBytes: CONFIG.backup.maxFileSize + CONFIG.backup.maxProviderPhotoBytes + 16 * 1024 * 1024 }
+        {
+          maxBytes:
+            CONFIG.backup.maxFileSize + CONFIG.backup.maxProviderPhotoBytes + 16 * 1024 * 1024,
+        }
       );
     } finally {
       lookup.mockRestore();
