@@ -400,6 +400,11 @@ export const sessions = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     expiresAt: integer('expires_at').notNull(),
+    createdAt: integer('created_at'),
+    lastSeenAt: integer('last_seen_at'),
+    device: text('device'),
+    network: text('network'),
+    signInMethod: text('sign_in_method'),
   },
   (table) => ({
     userIdx: index('sessions_user_idx').on(table.userId),

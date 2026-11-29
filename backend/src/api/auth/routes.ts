@@ -46,6 +46,7 @@ import {
   getProvider,
 } from './providers/registry';
 import { IDP_TIMEOUT_MS, NoVerifiedEmailError, type OAuthFlow } from './providers/types';
+import { sessionDetailsOf } from './session-details';
 import {
   clearSessionCookie,
   consumeOAuthState,
@@ -558,8 +559,8 @@ routes.get('/callback/link/:authProvider', authRateLimiter, async (c) => {
   return c.redirect(profileRedirect('success=linked'));
 });
 
-async function createAuthSession(c: Context, userId: string) {
-  const session = await appContext().lucia.createSession(userId, {});
+async function createAuthSession(c: Context, userId: string, signInMethod: string) {
+  const session = await appContext().lucia.createSession(userId, sessionDetailsOf(c, signInMethod));
   setSessionCookie(c, appContext().lucia.sessionCookieName, session);
 }
 
@@ -636,7 +637,7 @@ routes.get('/callback/:authProvider', authRateLimiter, async (c) => {
     userId = resolution.userId;
   }
 
-  await createAuthSession(c, userId);
+  await createAuthSession(c, userId, authProviderId);
   return c.redirect(`${CONFIG.frontend.url}/dashboard`);
 });
 
