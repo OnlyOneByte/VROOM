@@ -15,6 +15,24 @@ export interface SignInSession {
 	device: string | null;
 	network: string | null;
 	signInMethod: string | null;
+	installedApp: boolean;
+}
+
+export type AccountEventKind =
+	| 'signed_in_new_browser'
+	| 'method_linked'
+	| 'method_unlinked'
+	| 'session_ended'
+	| 'other_sessions_ended';
+
+export interface AccountEvent {
+	id: string;
+	kind: AccountEventKind;
+	occurredAt: number;
+	device: string | null;
+	network: string | null;
+	signInMethod: string | null;
+	count: number | null;
 }
 
 export const authApi = {
@@ -52,6 +70,10 @@ export const authApi = {
 
 	endSession(id: string): Promise<void> {
 		return apiClient.delete<void>(`/auth/sessions/${encodeURIComponent(id)}`);
+	},
+
+	getAccountEvents(): Promise<AccountEvent[]> {
+		return apiClient.get<AccountEvent[]>('/auth/events');
 	},
 
 	async endOtherSessions(): Promise<number> {

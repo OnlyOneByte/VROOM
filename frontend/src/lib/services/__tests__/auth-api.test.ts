@@ -215,6 +215,23 @@ describe('authApi.unlinkAccount', () => {
 });
 
 describe('authApi sessions', () => {
+	it('GETs /auth/events and returns the list', async () => {
+		const row = {
+			id: 'e',
+			kind: 'method_linked',
+			occurredAt: 1,
+			device: null,
+			network: null,
+			signInMethod: 'google',
+			count: null
+		};
+		mockFetch.mockResolvedValueOnce(jsonResponse({ success: true, data: [row] }));
+
+		expect(await authApi.getAccountEvents()).toEqual([row]);
+		const { url } = lastCall();
+		expect(url).toBe('/api/v1/auth/events');
+	});
+
 	it('GETs /auth/sessions and returns the list', async () => {
 		const row = {
 			id: 'h',

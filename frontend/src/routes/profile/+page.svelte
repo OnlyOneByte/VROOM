@@ -36,6 +36,7 @@
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import ComingSoonCard from '#lib/components/common/coming-soon-card.svelte';
 	import SessionsCard from '#lib/components/profile/sessions-card.svelte';
+	import AccountActivityCard from '#lib/components/profile/account-activity-card.svelte';
 	import { authProviderHasLogo, authProviderIcon } from '#lib/constants/auth-providers.ts';
 
 	const linkErrorMessages: Record<string, string> = {
@@ -70,6 +71,11 @@
 	let pendingUnlink = $state<LinkedAuthProvider | null>(null);
 	let linkingProvider = $state<string | null>(null);
 	let sessionsCard = $state<ReturnType<typeof SessionsCard>>();
+	let activityCard = $state<ReturnType<typeof AccountActivityCard>>();
+	const methodNames = $derived([
+		...providers,
+		...accounts.map(a => ({ id: a.providerType, displayName: a.displayName }))
+	]);
 
 	let isEditingName = $state(false);
 	let nameDraft = $state('');
@@ -166,6 +172,7 @@
 			await authApi.unlinkAccount(id);
 			accounts = accounts.filter(a => a.id !== id);
 			sessionsCard?.load();
+			activityCard?.load();
 		} catch (err) {
 			const code = err instanceof Error && 'code' in err ? (err as { code: string }).code : '';
 			if (code === 'LAST_ACCOUNT') {
@@ -399,11 +406,11 @@
 
 			<SessionsCard
 				bind:this={sessionsCard}
-				providers={[
-					...providers,
-					...accounts.map(a => ({ id: a.providerType, displayName: a.displayName }))
-				]}
+				providers={methodNames}
+				onChange={() => activityCard?.load()}
 			/>
+
+			<AccountActivityCard bind:this={activityCard} providers={methodNames} />
 		{/if}
 
 		<Card variant="section">

@@ -362,6 +362,25 @@ describe('account security events', () => {
     ]);
   });
 
+  test('another person signed in with the same browser does not hide a new browser here', async () => {
+    await link('github', 'gh-1');
+    await addUser('someone-else');
+    const now = Math.floor(Date.now() / 1000);
+    await appContext().lucia.createSession('someone-else', {
+      createdAt: now,
+      lastSeenAt: now,
+      device: 'Firefox on macOS',
+      network: null,
+      signInMethod: 'google',
+    });
+
+    await signIn();
+
+    expect(await events()).toEqual([
+      expect.objectContaining({ kind: 'signed_in_new_browser', device: 'Firefox on macOS' }),
+    ]);
+  });
+
   test('a sign-in from a browser that cannot be named is not reported as new', async () => {
     await link('github', 'gh-1');
     await signIn('curl/8.0');

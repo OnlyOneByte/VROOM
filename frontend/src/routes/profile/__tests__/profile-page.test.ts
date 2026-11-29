@@ -3,7 +3,7 @@ import { ApiError, SERVER_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
 import { hasPendingSave } from '#lib/utils/pending-saves.ts';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { LinkedAuthProvider, User } from '#lib/types/index.ts';
-import type { SignInSession } from '#lib/services/auth-api.ts';
+import type { AccountEvent, SignInSession } from '#lib/services/auth-api.ts';
 
 const { page, showError, showSuccess, authApi } = vi.hoisted(() => ({
 	page: { url: new URL('https://app.example/profile') },
@@ -14,7 +14,9 @@ const { page, showError, showSuccess, authApi } = vi.hoisted(() => ({
 		getProviders: vi.fn<() => Promise<{ id: string; displayName: string }[]>>(),
 		unlinkAccount: vi.fn<(id: string) => Promise<void>>(),
 		updateProfile: vi.fn<(data: { displayName: string }) => Promise<{ user: User }>>(),
-		getSessions: vi.fn<() => Promise<SignInSession[]>>()
+		getSessions: vi.fn<() => Promise<SignInSession[]>>(),
+		getAccountEvents: vi.fn<() => Promise<AccountEvent[]>>(),
+		endOtherSessions: vi.fn<() => Promise<number>>()
 	}
 }));
 
@@ -80,6 +82,7 @@ beforeEach(() => {
 	]);
 	authApi.unlinkAccount.mockResolvedValue();
 	authApi.getSessions.mockResolvedValue([]);
+	authApi.getAccountEvents.mockResolvedValue([]);
 	authApi.updateProfile.mockImplementation(async ({ displayName }) => ({
 		user: { ...USER, displayName }
 	}));
@@ -138,7 +141,9 @@ describe('Profile identity', () => {
 		authStore.setUser({ ...USER, id: 'demo-garage', demo: true });
 		await mount();
 		expect(screen.queryByRole('heading', { name: 'Sessions' })).toBeNull();
+		expect(screen.queryByRole('heading', { name: 'Recent activity' })).toBeNull();
 		expect(authApi.getSessions).not.toHaveBeenCalled();
+		expect(authApi.getAccountEvents).not.toHaveBeenCalled();
 	});
 
 	test('the subtitle names how you sign in only when that section is there', async () => {
@@ -320,6 +325,44 @@ describe('Profile connected accounts', () => {
 		expect(screen.queryByText('ada@gh.test')).toBeNull();
 		expect(screen.getByRole('button', { name: /Link GitHub/ })).toBeInTheDocument();
 		expect(authApi.getSessions).toHaveBeenCalledTimes(2);
+		expect(authApi.getAccountEvents).toHaveBeenCalledTimes(2);
+	});
+
+	test('signing out other devices from Sessions reloads Recent activity', async () => {
+		const now = Math.floor(Date.now() / 1000);
+		authApi.getSessions.mockResolvedValue([
+			{
+				id: 'here',
+				current: true,
+				createdAt: now,
+				lastSeenAt: now,
+				device: 'Chrome on macOS',
+				network: null,
+				signInMethod: 'google',
+				installedApp: false
+			},
+			{
+				id: 'phone',
+				current: false,
+				createdAt: now,
+				lastSeenAt: now,
+				device: 'Safari on iOS',
+				network: null,
+				signInMethod: 'google',
+				installedApp: false
+			}
+		]);
+		authApi.endOtherSessions.mockResolvedValue(1);
+		await mount();
+		expect(authApi.getAccountEvents).toHaveBeenCalledTimes(1);
+		await fireEvent.click(screen.getByRole('button', { name: 'Sign out everywhere else' }));
+		await fireEvent.click(
+			within(await screen.findByRole('alertdialog')).getByRole('button', {
+				name: 'Sign out others'
+			})
+		);
+		await settle();
+		expect(authApi.getAccountEvents).toHaveBeenCalledTimes(2);
 	});
 
 	test.each([
