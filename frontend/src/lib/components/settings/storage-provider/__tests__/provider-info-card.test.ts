@@ -350,15 +350,22 @@ describe('ProviderInfoCard toggles', () => {
 		expect(onSheetsSyncToggle).toHaveBeenCalledWith('prov-1', false);
 	});
 
-	test('an enabled backup notes that photos are excluded', async () => {
+	test('an enabled backup says whether it carries photos, and how to add them', async () => {
 		await mount({ backupEnabled: true });
 		expect(screen.getByRole('switch', { name: 'ZIP backup for My Drive' })).toHaveAttribute(
 			'aria-checked',
 			'true'
 		);
-		expect(
-			screen.getByText('Backups include your data only — images and photos are not included.')
-		).toBeInTheDocument();
+		expect(screen.getByTestId('backup-photos-note')).toHaveTextContent(
+			'Backups include your data only. To add photos, edit this storage and turn on Include photos.'
+		);
+	});
+
+	test('a backup set to include photos says so', async () => {
+		await mount({ backupEnabled: true, includePhotos: true });
+		expect(screen.getByTestId('backup-photos-note')).toHaveTextContent(
+			'Backups include your photos, newest first, up to 200 MB.'
+		);
 	});
 
 	test('google photos explains it cannot hold ZIP backups and has no toggles', async () => {

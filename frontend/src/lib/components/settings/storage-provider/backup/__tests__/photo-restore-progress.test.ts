@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/svelte';
+import { render, screen, within } from '@testing-library/svelte';
 import type { PhotoRestoreStatus } from '#lib/types/settings.ts';
 
 const getPhotoRestore = vi.fn<() => Promise<PhotoRestoreStatus | null>>();
 vi.mock('#lib/services/settings-api.ts', () => ({ settingsApi: { getPhotoRestore } }));
 
 const PhotoRestoreProgress = (await import('../PhotoRestoreProgress.svelte')).default;
+
+const card = () => within(screen.getByTestId('photo-restore-progress'));
 
 const job = (over: Partial<PhotoRestoreStatus> = {}): PhotoRestoreStatus => ({
 	total: 3,
@@ -45,9 +47,11 @@ describe('photo restore progress', () => {
 		expect(screen.getByText('Putting your photos back: 1 of 3')).toBeInTheDocument();
 
 		await vi.advanceTimersByTimeAsync(2000);
-		expect(screen.getByText('2 photos put back from the backup')).toBeInTheDocument();
-		expect(screen.getByText(/1 photo couldn't be put back/)).toBeInTheDocument();
-		expect(screen.getByRole('status')).toBeInTheDocument();
+		expect(card().getByText('2 photos put back from the backup')).toBeInTheDocument();
+		expect(card().getByText(/1 photo couldn't be put back/)).toBeInTheDocument();
+		expect(screen.getByRole('status')).toHaveTextContent(
+			"2 photos put back from the backup 1 photo couldn't be put back."
+		);
 
 		await vi.advanceTimersByTimeAsync(10_000);
 		expect(getPhotoRestore).toHaveBeenCalledTimes(2);
@@ -63,11 +67,22 @@ describe('photo restore progress', () => {
 		expect(status).toHaveTextContent('2 photos had no storage that takes them.');
 	});
 
-	it('is not a live region while it counts, so it is not read out on every update', () => {
+	it('keeps the status region empty while it counts, so it is not read out on every update', () => {
 		render(PhotoRestoreProgress, { started: job() });
 
-		expect(screen.queryByRole('status')).toBeNull();
+		expect(screen.getByRole('status').textContent).toBe('');
 		expect(screen.getByTestId('photo-restore-progress')).toHaveAttribute('role', 'note');
+	});
+
+	it('has its status region in place before the summary arrives, so the summary is announced', async () => {
+		getPhotoRestore.mockResolvedValueOnce(job({ restored: 3, finished: true }));
+		render(PhotoRestoreProgress, { started: job() });
+		const region = screen.getByRole('status');
+
+		await vi.advanceTimersByTimeAsync(2000);
+
+		expect(screen.getByRole('status')).toBe(region);
+		expect(region).toHaveTextContent('3 photos put back from the backup');
 	});
 
 	it('keeps following a running restore after a failed check', async () => {
@@ -77,9 +92,32 @@ describe('photo restore progress', () => {
 		render(PhotoRestoreProgress, { started: job() });
 
 		await vi.advanceTimersByTimeAsync(2000);
-		await vi.advanceTimersByTimeAsync(2000);
+		await vi.advanceTimersByTimeAsync(4000);
 
-		expect(screen.getByText('3 photos put back from the backup')).toBeInTheDocument();
+		expect(card().getByText('3 photos put back from the backup')).toBeInTheDocument();
+	});
+
+	it('waits longer after each failed check, and says when progress keeps failing to load', async () => {
+		getPhotoRestore.mockRejectedValue(new Error('offline'));
+		render(PhotoRestoreProgress, { started: job() });
+
+		await vi.advanceTimersByTimeAsync(2000);
+		await vi.advanceTimersByTimeAsync(4000);
+		expect(getPhotoRestore).toHaveBeenCalledTimes(2);
+		expect(screen.queryByTestId('photo-restore-check-failed')).toBeNull();
+
+		await vi.advanceTimersByTimeAsync(7999);
+		expect(getPhotoRestore).toHaveBeenCalledTimes(2);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(getPhotoRestore).toHaveBeenCalledTimes(3);
+		expect(screen.getByTestId('photo-restore-check-failed')).toHaveTextContent(
+			"Can't check progress right now. Still trying."
+		);
+
+		getPhotoRestore.mockResolvedValue(job({ restored: 1 }));
+		await vi.advanceTimersByTimeAsync(16_000);
+		expect(screen.queryByTestId('photo-restore-check-failed')).toBeNull();
+		expect(screen.getByText('Putting your photos back: 1 of 3')).toBeInTheDocument();
 	});
 
 	it('stops checking once the page is left, even mid-check', async () => {

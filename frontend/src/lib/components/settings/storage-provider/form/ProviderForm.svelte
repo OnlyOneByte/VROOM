@@ -128,6 +128,7 @@
 	let backupEnabled = $state(false);
 	let backupFolderPath = $state('Backups');
 	let backupRetentionCount = $state(10);
+	let includePhotos = $state(false);
 	let sheetsSyncEnabled = $state(false);
 	let sheetsSpreadsheetId = $state('');
 	let backupConfig = $state<BackupConfig>({ providers: {} });
@@ -179,6 +180,7 @@
 					backupEnabled = providerSettings.enabled;
 					backupFolderPath = providerSettings.folderPath || 'Backups';
 					backupRetentionCount = providerSettings.retentionCount || 10;
+					includePhotos = providerSettings.includePhotos ?? false;
 					sheetsSyncEnabled = providerSettings.sheetsSyncEnabled ?? false;
 					sheetsSpreadsheetId = providerSettings.sheetsSpreadsheetId ?? '';
 				}
@@ -332,6 +334,7 @@
 						enabled: backupEnabled && supportsZipBackup(selectedType),
 						folderPath: backupFolderPath.trim() || 'Backups',
 						retentionCount: backupRetentionCount,
+						includePhotos,
 						...(supportsSheetsBackup(selectedType) && {
 							sheetsSyncEnabled,
 							sheetsSpreadsheetId: sheetsSpreadsheetId || undefined
@@ -562,6 +565,7 @@
 							bind:backupFolderPath
 							bind:backupEnabled
 							bind:backupRetentionCount
+							bind:includePhotos
 							bind:sheetsSyncEnabled
 							bind:sheetsSpreadsheetId
 						/>
