@@ -447,6 +447,7 @@ export const CONFIG = {
     maxCompressionRatio: 1000,
     currentVersion: '3.2.0',
     maxPhotoBytes: env.BACKUP_MAX_PHOTO_MB * 1024 * 1024,
+    maxUploadSize: 50 * 1024 * 1024 + env.BACKUP_MAX_PHOTO_MB * 1024 * 1024,
     supportedModes: ['preview', 'replace', 'merge'] as const,
     defaultRetentionCount: 10,
     maxRetentionCount: 50,

@@ -234,7 +234,7 @@ describe('documented deployment examples match the backend', () => {
           'applies and a backup over that size is 413d at the proxy'
       ).toBeTruthy();
       const allowed = (capMb(restore?.body ?? '') ?? 0) * MEGABYTE;
-      expect(allowed).toBeGreaterThanOrEqual(CONFIG.backup.maxFileSize);
+      expect(allowed).toBeGreaterThanOrEqual(CONFIG.backup.maxUploadSize);
     });
 
     test('does not raise the cap for every other route', () => {

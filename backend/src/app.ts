@@ -45,8 +45,8 @@ export const GLOBAL_MAX_BODY_SIZE = 10 * 1024 * 1024;
 
 // A route-level bodyLimit can only tighten the global cap, which runs first, so exemptions live here.
 const LARGER_BODY_LIMITS: Record<string, number> = {
-  '/api/v1/sync/restore/from-backup': CONFIG.backup.maxFileSize,
-  '/api/sync/restore/from-backup': CONFIG.backup.maxFileSize,
+  '/api/v1/sync/restore/from-backup': CONFIG.backup.maxUploadSize,
+  '/api/sync/restore/from-backup': CONFIG.backup.maxUploadSize,
 };
 
 const globalBodyLimit = bodyLimit({

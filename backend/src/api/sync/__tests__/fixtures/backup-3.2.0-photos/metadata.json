@@ -1,0 +1,19 @@
+{
+  "version": "3.2.0",
+  "timestamp": "2026-11-29T16:56:21.828Z",
+  "userId": "test-user-1",
+  "storageProviders": {},
+  "photoFiles": [
+    {
+      "photoId": "photo-1",
+      "file": "photos/photo-1.jpg",
+      "size": 16,
+      "sha256": "f2e8a9a7678a4f57c6cb3c258bd28fa80577dbd59588aa404e87c3b8274f7fa5",
+      "mimeType": "image/jpeg"
+    }
+  ],
+  "photosLeftOut": {
+    "overBudget": 0,
+    "unreadable": 0
+  }
+}

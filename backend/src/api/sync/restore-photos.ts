@@ -119,8 +119,10 @@ async function uploadStagedPhotos(
       try {
         if (await stillWithoutAFile(photo)) {
           await storeRestoredPhoto(photo, await readFile(join(dir, photo.id)));
+          job.restored++;
+        } else {
+          job.total--;
         }
-        job.restored++;
       } catch (error) {
         if (error instanceof ValidationError || error instanceof NotFoundError) job.needStorage++;
         else job.failed++;

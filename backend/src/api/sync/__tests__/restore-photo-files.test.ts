@@ -215,6 +215,73 @@ describe('restoring the photo files in a backup', () => {
     expect(await finished()).toMatchObject({ total: 1, restored: 1, failed: 0 });
   });
 
+  test('a photo that gets a stored copy while the job runs is skipped, not counted as restored', async () => {
+    await ctx.sql.run(
+      `INSERT INTO photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size)
+       VALUES ('photo-2', ?, 'expense', 'exp-1', 'second.jpg', 'image/jpeg', ?)`,
+      [ctx.user.id, RECEIPT.length]
+    );
+    const second = await storage.provider.upload({
+      fileName: 'second.jpg',
+      buffer: RECEIPT,
+      mimeType: 'image/jpeg',
+      entityType: 'expense',
+      entityId: 'exp-1',
+      pathHint: '',
+      rawPath: 'photos',
+    });
+    await ctx.sql.run(
+      `INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status)
+       VALUES ('ref-2', 'photo-2', ?, ?, 'active')`,
+      [FAKE_PROVIDER_ID, second.externalId]
+    );
+    const zip = (await backupFromAnotherServer()).toBuffer();
+    const gated = storage.provider;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let uploading = (_fileName: string) => {};
+    const firstUpload = new Promise<string>((resolve) => {
+      uploading = resolve;
+    });
+    const upload = gated.upload.bind(gated);
+    gated.upload = async (params) => {
+      uploading(params.fileName);
+      await gate;
+      return upload(params);
+    };
+
+    expect((await restore(zip)).photos?.total).toBe(2);
+    const other = (await firstUpload) === 'receipt.jpg' ? 'photo-2' : 'photo-1';
+    await ctx.sql.run(
+      `INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status)
+       VALUES ('ref-late', ?, ?, 'already-there', 'active')`,
+      [other, FAKE_PROVIDER_ID]
+    );
+    release();
+
+    expect(await finished()).toMatchObject({ total: 1, restored: 1, failed: 0, needStorage: 0 });
+  });
+
+  test('the restored-photo store refuses a type that a normal upload would refuse', async () => {
+    const { storeRestoredPhoto } = await import('../../photos/photo-service');
+    const before = await storage.provider.list('');
+    const photo = {
+      id: 'photo-1',
+      userId: ctx.user.id,
+      entityType: 'expense',
+      entityId: 'exp-1',
+      fileName: 'page.html',
+      mimeType: 'text/html',
+    } as Parameters<typeof storeRestoredPhoto>[0];
+
+    await expect(storeRestoredPhoto(photo, Buffer.from('<p>hi</p>'))).rejects.toThrow(
+      /not allowed/
+    );
+    expect(await storage.provider.list('')).toEqual(before);
+  });
+
   test('a preview stages nothing', async () => {
     const zip = (await backupFromAnotherServer()).toBuffer();
     await ctx.sql.run('DELETE FROM photo_refs');

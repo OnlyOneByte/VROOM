@@ -336,12 +336,13 @@ server {
     gzip on;
     gzip_types application/json text/csv text/css application/javascript image/svg+xml;
 
-    # Restoring a backup uploads a whole ZIP, which the app allows up to 50MB. nginx rejects
+    # Restoring a backup uploads a whole ZIP, which the app allows up to 50MB plus
+    # BACKUP_MAX_PHOTO_MB (1074MB by default) so a backup with photos fits. nginx rejects
     # on Content-Length before the request ever reaches the backend, so this one path needs
     # its own larger cap — raising the server-wide value instead would widen the DoS surface
     # of every other route. The regex covers the unversioned alias, which 308-redirects here.
     location ~ ^/api/(v1/)?sync/restore/from-backup$ {
-        client_max_body_size 50m;
+        client_max_body_size 1074m;
         proxy_read_timeout 11m;
         proxy_pass http://127.0.0.1:3001;
         proxy_set_header Host $host;
@@ -435,8 +436,10 @@ Cloudflare's free plan. You need a domain on Cloudflare and a free
 
 5. `docker compose up -d`. The connection is outbound-only; Cloudflare terminates TLS.
 
-No body-size tuning is needed: a restore upload tops out at 50MB, inside the 100MB
-per-request limit of Cloudflare's free plan.
+A backup without photos tops out at 50MB, inside the 100MB per-request limit of Cloudflare's
+free plan. A backup with photos can be larger: restoring one over 100MB through the tunnel fails
+at Cloudflare, so restore it over your local network instead, or keep `BACKUP_MAX_PHOTO_MB`
+under 50.
 
 ## Database
 

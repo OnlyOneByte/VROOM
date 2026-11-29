@@ -1354,10 +1354,10 @@ class BackupService {
   }
 
   validateFileSize(size: number): ValidationResult {
-    return size > CONFIG.backup.maxFileSize
+    return size > CONFIG.backup.maxUploadSize
       ? {
           valid: false,
-          errors: [`File size exceeds maximum of ${CONFIG.backup.maxFileSize} bytes`],
+          errors: [`File size exceeds maximum of ${CONFIG.backup.maxUploadSize} bytes`],
         }
       : { valid: true, errors: [] };
   }
