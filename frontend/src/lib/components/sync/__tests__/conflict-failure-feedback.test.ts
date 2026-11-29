@@ -60,7 +60,7 @@ describe('when a choice could not be saved', () => {
 
 		const title = await within(dialog).findByText("Couldn't save your choice");
 		const message = title.closest('[role="alert"]');
-		expect(message).toHaveTextContent('Nothing was changed');
+		expect(message).toHaveTextContent('It may not have reached the server');
 		expect(keepMine()).toBeEnabled();
 		expect(syncConflicts.current.map(c => c.id)).toEqual(['a']);
 	});
@@ -91,6 +91,38 @@ describe('when a choice could not be saved', () => {
 
 		expect(failure()).toBeNull();
 		expect(screen.getByText('Resolving conflict...')).toBeInTheDocument();
+	});
+
+	it.each([
+		['the close button', () => fireEvent.click(screen.getByRole('button', { name: 'Close' }))],
+		['Escape', () => fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })]
+	])('a message closed with %s does not come back with the next conflicts', async (_how, close) => {
+		resolveConflict.mockResolvedValueOnce(false);
+		await open(conflict('a'));
+		await fireEvent.click(keepMine());
+		expect(await screen.findByText("Couldn't save your choice")).toBeInTheDocument();
+
+		await close();
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		syncConflicts.current = [conflict('a'), conflict('b')];
+
+		expect(await screen.findByRole('dialog')).toBeInTheDocument();
+		expect(failure()).toBeNull();
+	});
+
+	it('a save that fails after the dialog was closed does not show on the next opening', async () => {
+		let fail: (value: boolean) => void = () => {};
+		resolveConflict.mockImplementationOnce(() => new Promise(resolve => (fail = resolve)));
+		await open(conflict('a'));
+		await fireEvent.click(keepMine());
+
+		await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		fail(false);
+		syncConflicts.current = [conflict('a'), conflict('b')];
+
+		expect(await screen.findByRole('dialog')).toBeInTheDocument();
+		expect(failure()).toBeNull();
 	});
 
 	it('a choice that was saved shows no message', async () => {

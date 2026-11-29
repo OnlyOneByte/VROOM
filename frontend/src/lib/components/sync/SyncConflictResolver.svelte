@@ -18,6 +18,7 @@
 	let currentConflict = $state<SyncConflict | null>(null);
 	let resolving = $state(false);
 	let failed = $state(false);
+	let opening = 0;
 
 	let dismissedBatch = $state<SyncConflict[] | null>(null);
 
@@ -25,6 +26,8 @@
 		const conflicts = syncConflicts.current;
 		if (conflicts.length > 0 && !showModal && conflicts !== dismissedBatch) {
 			currentConflict = conflicts[0] ?? null;
+			opening++;
+			failed = false;
 			showModal = true;
 		}
 	});
@@ -34,11 +37,11 @@
 
 		resolving = true;
 		failed = false;
+		const attempt = opening;
 
 		try {
 			const success = await syncManager.resolveConflict(currentConflict, resolution);
 
-			if (!success) failed = true;
 			if (success) {
 				const remaining = syncConflicts.current.filter(c => c.id !== currentConflict!.id);
 				syncConflicts.current = remaining;
@@ -48,9 +51,11 @@
 				} else {
 					closeModal();
 				}
+			} else if (attempt === opening) {
+				failed = true;
 			}
 		} catch (error) {
-			failed = true;
+			if (attempt === opening) failed = true;
 			if (import.meta.env.DEV) console.error('Failed to resolve conflict:', error);
 		} finally {
 			resolving = false;
@@ -208,7 +213,7 @@
 					<TriangleAlert class="h-4 w-4" />
 					<AlertTitle>Couldn't save your choice</AlertTitle>
 					<AlertDescription>
-						Nothing was changed. Check your connection, then choose again.
+						It may not have reached the server. Check your connection, then choose again.
 					</AlertDescription>
 				</Alert>
 			{/if}
