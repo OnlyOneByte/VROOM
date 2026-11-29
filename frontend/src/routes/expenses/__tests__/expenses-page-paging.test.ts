@@ -22,15 +22,7 @@ const getAllExpenses = vi.fn();
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: {
 		getAllExpenses: (...args: unknown[]) => getAllExpenses(...args),
-		getExpenseSummary: () =>
-			Promise.resolve({
-				totalAmount: 0,
-				expenseCount: 0,
-				recentAmount: 0,
-				monthlyAverage: 0,
-				categoryBreakdown: [],
-				monthlyTrend: []
-			}),
+		getExpenseCount: () => Promise.resolve(0),
 		downloadExpensesCsv: () => Promise.resolve()
 	}
 }));

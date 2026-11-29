@@ -42,17 +42,21 @@ vi.mock('#lib/components/expenses/ExpensesTable.svelte', () => ({
 vi.mock('#lib/components/expenses/ImportFromPhotosDialog.svelte', () => ({ default: () => {} }));
 
 const getAllExpenses = vi.fn();
-const getExpenseSummary = vi.fn();
+const getExpenseCount = vi.fn();
 const getVehicles = vi.fn();
 const getMonthlyTotals = vi.fn();
 const updateExpense = vi.fn();
+const getSplitExpense = vi.fn();
+const deleteSplitExpense = vi.fn();
 
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: {
 		getAllExpenses: (...args: unknown[]) => getAllExpenses(...args),
-		getExpenseSummary: (...args: unknown[]) => getExpenseSummary(...args),
+		getExpenseCount: () => getExpenseCount(),
 		getMonthlyTotals: (...args: unknown[]) => getMonthlyTotals(...args),
 		updateExpense: (...args: unknown[]) => updateExpense(...args),
+		getSplitExpense: (...args: unknown[]) => getSplitExpense(...args),
+		deleteSplitExpense: (...args: unknown[]) => deleteSplitExpense(...args),
 		downloadExpensesCsv: () => Promise.resolve()
 	}
 }));
@@ -74,6 +78,7 @@ import Page from '../+page.svelte';
 import { settingsStore } from '#lib/stores/settings.svelte.ts';
 import { offlineExpenseQueue, onlineStatus } from '#lib/stores/offline.svelte.ts';
 import { resetPendingEdits, scheduleEdit, undoEdit } from '#lib/utils/pending-edits.svelte.ts';
+import { resetPendingDeletes, scheduleDelete } from '#lib/utils/pending-deletes.svelte.ts';
 
 const VEHICLE = {
 	id: 'v1',
@@ -114,14 +119,7 @@ beforeEach(() => {
 		data: [],
 		pagination: { totalCount: 0, limit: 20, offset: 0, hasMore: false }
 	});
-	getExpenseSummary.mockResolvedValue({
-		totalAmount: 0,
-		expenseCount: 0,
-		recentAmount: 0,
-		monthlyAverage: 0,
-		categoryBreakdown: [],
-		monthlyTrend: []
-	});
+	getExpenseCount.mockResolvedValue(0);
 });
 
 describe('/expenses filters in the URL', () => {
@@ -136,7 +134,6 @@ describe('/expenses filters in the URL', () => {
 			endDate: '2026-01-31',
 			offset: 0
 		});
-		expect(getExpenseSummary).toHaveBeenCalledWith({ vehicleId: 'v1' });
 		expect(tableProps['activeCategory']).toBe('maintenance');
 		expect(tableProps['hasActiveFilters']).toBe(true);
 		const summary = await screen.findByTestId('active-filter-summary');
@@ -164,7 +161,6 @@ describe('/expenses filters in the URL', () => {
 		await waitFor(() => expect(getAllExpenses).toHaveBeenCalledTimes(1));
 		expect(lastListParams()).not.toHaveProperty('vehicleId');
 		expect(lastListParams()).not.toHaveProperty('category');
-		expect(getExpenseSummary).toHaveBeenCalledWith({});
 		await waitFor(() => expect(nav.replaceState).toHaveBeenCalledWith('/expenses', {}));
 		expect(screen.queryByText("Couldn't load expenses")).toBeNull();
 		expect(screen.queryByTestId('active-filter-summary')).toBeNull();
@@ -463,5 +459,92 @@ describe('/expenses month totals after an Undo brings an expense back into a sea
 
 	test('an expense that matches the search is added back to the month totals', async () => {
 		expect(await undoWhileSearching('arco')).toBe(40);
+	});
+});
+
+describe('/expenses totals while a split expense waits to be deleted', () => {
+	const portion = (id: string, vehicleId: string, amount: number) =>
+		({
+			id,
+			vehicleId,
+			userId: 'u1',
+			category: 'fuel',
+			amount,
+			date: '2026-01-15T12:00:00.000Z',
+			tags: [],
+			groupId: 'g1',
+			groupTotal: 25,
+			createdAt: '2026-01-01T00:00:00.000Z',
+			updatedAt: '2026-01-01T00:00:00.000Z'
+		}) as unknown as Expense;
+	const listed = portion('e1', 'v1', 10);
+	const elsewhere = portion('e2', 'v2', 15);
+	const january = () => (tableProps['monthTotals'] as ReadonlyMap<string, number>).get('2026-01');
+
+	async function deleteWhileOpenAt(query: string, beforeDelete = () => {}) {
+		getAllExpenses.mockResolvedValue({
+			data: [listed],
+			pagination: { totalCount: 21, limit: 20, offset: 0, hasMore: true }
+		});
+		getMonthlyTotals.mockResolvedValue([{ month: '2026-01', amount: 30, count: 3 }]);
+		getSplitExpense.mockResolvedValue({
+			groupId: 'g1',
+			groupTotal: 25,
+			splitMethod: 'amount',
+			siblings: [listed, elsewhere]
+		});
+		openAt(query);
+		await waitFor(() => expect(january()).toBe(30));
+		beforeDelete();
+		scheduleDelete(listed);
+		await waitFor(() => expect(getSplitExpense).toHaveBeenCalledWith('g1'));
+	}
+
+	test('a portion on another page leaves the month totals and the count at once', async () => {
+		try {
+			await deleteWhileOpenAt('');
+			await waitFor(() => expect(january()).toBe(5));
+			expect(screen.getByText('19 expenses across 1 vehicle')).toBeInTheDocument();
+		} finally {
+			resetPendingDeletes();
+		}
+	});
+
+	test('a portion outside the vehicle filter is not taken off again', async () => {
+		try {
+			await deleteWhileOpenAt('?vehicleId=v1');
+			await waitFor(() => expect(january()).toBe(20));
+			expect(screen.getByText('20 expenses match your filters')).toBeInTheDocument();
+		} finally {
+			resetPendingDeletes();
+		}
+	});
+
+	test('once the delete has gone through, totals loaded afterwards are not reduced again', async () => {
+		deleteSplitExpense.mockResolvedValue(undefined);
+		try {
+			await deleteWhileOpenAt('', () =>
+				vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+			);
+			vi.runOnlyPendingTimers();
+			vi.useRealTimers();
+			await waitFor(() => expect(deleteSplitExpense).toHaveBeenCalledWith('g1'));
+			await waitFor(() => expect(january()).toBe(5));
+
+			getAllExpenses.mockResolvedValue({
+				data: [],
+				pagination: { totalCount: 19, limit: 20, offset: 0, hasMore: false }
+			});
+			getMonthlyTotals.mockResolvedValue([{ month: '2026-01', amount: 5, count: 1 }]);
+			(tableProps['onCategoryChange'] as (category: string) => void)('');
+			await waitFor(() => expect(getMonthlyTotals).toHaveBeenCalledTimes(2));
+			await new Promise(resolve => setTimeout(resolve, 0));
+
+			expect(january()).toBe(5);
+			expect(screen.getByText('19 expenses across 1 vehicle')).toBeInTheDocument();
+		} finally {
+			vi.useRealTimers();
+			resetPendingDeletes();
+		}
 	});
 });

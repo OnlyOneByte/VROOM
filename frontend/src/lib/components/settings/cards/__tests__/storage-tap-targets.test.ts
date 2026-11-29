@@ -67,7 +67,7 @@ describe('Storage Providers controls are 40px tap targets on phones', () => {
 
 		const edit = await screen.findByRole('button', { name: 'Edit Family Drive' });
 		const del = screen.getByRole('button', { name: 'Delete Family Drive' });
-		const expand = screen.getByRole('button', { name: 'Expand storage details' });
+		const expand = screen.getByRole('button', { name: 'Show details for Family Drive' });
 		for (const button of [edit, del, expand]) expect(button.className).toContain('size-10');
 		expect(edit.parentElement?.className).toMatch(/(^|\s)gap-2(\s|$)/);
 		expect(edit.parentElement?.className).not.toMatch(/self-end/);

@@ -46,12 +46,12 @@ describe('ProviderInfoCard when the provider catalog fails to load', () => {
 
 		const alert = await screen.findByRole('alert');
 		expect(alert.textContent).toContain("Couldn't load the backup options");
-		expect(screen.queryByLabelText('ZIP backup')).toBeNull();
+		expect(screen.queryByLabelText('ZIP backup for My Bucket')).toBeNull();
 
 		getCatalog.mockResolvedValueOnce(STORAGE_CATALOG);
 		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
-		expect(await screen.findByLabelText('ZIP backup')).toBeInTheDocument();
+		expect(await screen.findByLabelText('ZIP backup for My Bucket')).toBeInTheDocument();
 		expect(screen.queryByRole('alert')).toBeNull();
 		expect(screen.getByText('S3 Compatible')).toBeInTheDocument();
 	});

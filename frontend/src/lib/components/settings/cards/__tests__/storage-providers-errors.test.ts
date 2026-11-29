@@ -167,11 +167,11 @@ describe('Storage Providers card reads and writes settings through the store', (
 		await settingsStore.load();
 		render(StorageProvidersCard, { props: {} });
 
-		await fireEvent.click(await screen.findByRole('switch', { name: 'ZIP backup' }));
+		await fireEvent.click(await screen.findByRole('switch', { name: 'ZIP backup for Family Drive' }));
 
 		await waitFor(() => expect(settingsStore.settings?.backupConfig).toEqual(enabled));
 		expect(updateSettings).toHaveBeenCalledWith({ backupConfig: enabled });
-		expect(screen.getByRole('switch', { name: 'ZIP backup' })).toHaveAttribute(
+		expect(screen.getByRole('switch', { name: 'ZIP backup for Family Drive' })).toHaveAttribute(
 			'aria-checked',
 			'true'
 		);

@@ -303,7 +303,7 @@ describe('ProviderInfoCard backup cleanup warning', () => {
 		const badge = screen.getByText("Couldn't remove old backups");
 		expect(badge.parentElement).toBe(screen.getByText('Last backup 12 hours ago').parentElement);
 		expect(screen.getByTestId('backup-warning')).toHaveTextContent(warning);
-		expect(screen.getByRole('switch', { name: 'ZIP backup' })).toHaveAccessibleDescription(warning);
+		expect(screen.getByRole('switch', { name: 'ZIP backup for My Drive' })).toHaveAccessibleDescription(warning);
 	});
 
 	test('with ZIP backup off, a stored warning is not shown', async () => {
@@ -326,11 +326,11 @@ describe('ProviderInfoCard backup cleanup warning', () => {
 describe('ProviderInfoCard toggles', () => {
 	test('google drive offers ZIP backup and sheets sync toggles', async () => {
 		await mount();
-		expect(screen.getByRole('switch', { name: 'ZIP backup' })).toHaveAttribute(
+		expect(screen.getByRole('switch', { name: 'ZIP backup for My Drive' })).toHaveAttribute(
 			'aria-checked',
 			'false'
 		);
-		expect(screen.getByRole('switch', { name: 'Sheets sync' })).toHaveAttribute(
+		expect(screen.getByRole('switch', { name: 'Sheets sync for My Drive' })).toHaveAttribute(
 			'aria-checked',
 			'false'
 		);
@@ -338,19 +338,19 @@ describe('ProviderInfoCard toggles', () => {
 
 	test('switching ZIP backup on reports the provider and new state', async () => {
 		await mount();
-		await fireEvent.click(screen.getByRole('switch', { name: 'ZIP backup' }));
+		await fireEvent.click(screen.getByRole('switch', { name: 'ZIP backup for My Drive' }));
 		expect(onBackupToggle).toHaveBeenCalledWith('prov-1', true);
 	});
 
 	test('switching sheets sync off reports the provider and new state', async () => {
 		await mount({ sheetsSyncEnabled: true });
-		await fireEvent.click(screen.getByRole('switch', { name: 'Sheets sync' }));
+		await fireEvent.click(screen.getByRole('switch', { name: 'Sheets sync for My Drive' }));
 		expect(onSheetsSyncToggle).toHaveBeenCalledWith('prov-1', false);
 	});
 
 	test('an enabled backup notes that photos are excluded', async () => {
 		await mount({ backupEnabled: true });
-		expect(screen.getByRole('switch', { name: 'ZIP backup' })).toHaveAttribute(
+		expect(screen.getByRole('switch', { name: 'ZIP backup for My Drive' })).toHaveAttribute(
 			'aria-checked',
 			'true'
 		);
@@ -367,14 +367,14 @@ describe('ProviderInfoCard toggles', () => {
 
 	test('s3 offers ZIP backup but not sheets sync', async () => {
 		await mount({ provider: provider({ providerType: 's3' }) });
-		expect(screen.getByRole('switch', { name: 'ZIP backup' })).toBeInTheDocument();
-		expect(screen.queryByRole('switch', { name: 'Sheets sync' })).toBeNull();
+		expect(screen.getByRole('switch', { name: 'ZIP backup for My Drive' })).toBeInTheDocument();
+		expect(screen.queryByRole('switch', { name: 'Sheets sync for My Drive' })).toBeNull();
 	});
 
 	test('toggling without callbacks does not throw', async () => {
 		await mount({ onBackupToggle: undefined, onSheetsSyncToggle: undefined });
-		await fireEvent.click(screen.getByRole('switch', { name: 'ZIP backup' }));
-		await fireEvent.click(screen.getByRole('switch', { name: 'Sheets sync' }));
+		await fireEvent.click(screen.getByRole('switch', { name: 'ZIP backup for My Drive' }));
+		await fireEvent.click(screen.getByRole('switch', { name: 'Sheets sync for My Drive' }));
 		expect(onBackupToggle).not.toHaveBeenCalled();
 	});
 });
@@ -414,7 +414,7 @@ describe('ProviderInfoCard details', () => {
 				config: { endpoint: 'https://s3.example', bucket: 'vroom', region: 'us-west-2' }
 			})
 		});
-		const toggle = screen.getByRole('button', { name: 'Expand storage details' });
+		const toggle = screen.getByRole('button', { name: 'Show details for My Drive' });
 		expect(toggle).toHaveAttribute('aria-expanded', 'false');
 		await fireEvent.click(toggle);
 
@@ -422,7 +422,7 @@ describe('ProviderInfoCard details', () => {
 		expect(screen.getByText('vroom')).toBeInTheDocument();
 		expect(screen.getByText('us-west-2')).toBeInTheDocument();
 
-		const collapse = screen.getByRole('button', { name: 'Collapse storage details' });
+		const collapse = screen.getByRole('button', { name: 'Show details for My Drive' });
 		expect(collapse).toHaveAttribute('aria-expanded', 'true');
 		await fireEvent.click(collapse);
 		expect(screen.queryByText('https://s3.example')).toBeNull();
@@ -430,13 +430,13 @@ describe('ProviderInfoCard details', () => {
 
 	test('missing s3 settings show a dash placeholder', async () => {
 		await mount({ provider: provider({ providerType: 's3', config: {} }) });
-		await fireEvent.click(screen.getByRole('button', { name: 'Expand storage details' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Show details for My Drive' }));
 		expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(3);
 	});
 
 	test('non-s3 providers show no endpoint settings when expanded', async () => {
 		await mount();
-		await fireEvent.click(screen.getByRole('button', { name: 'Expand storage details' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Show details for My Drive' }));
 		expect(screen.getByText('Storage settings')).toBeInTheDocument();
 		expect(screen.queryByText('Endpoint:')).toBeNull();
 	});
