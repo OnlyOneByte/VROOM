@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
+import { readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import type { BackupPhotoFile } from '../../../types';
 import { inspectZip, readZipEntries } from '../../../utils/zip';
@@ -40,6 +42,10 @@ async function storePhoto(
      VALUES (?, ?, ?, ?, 'active')`,
     [`ref-${id}`, id, FAKE_PROVIDER_ID, ref.externalId]
   );
+}
+
+function exportDirs(): string[] {
+  return readdirSync(tmpdir()).filter((name) => name.startsWith('vroom-backup-'));
 }
 
 async function download(query: string): Promise<Buffer> {
@@ -116,6 +122,19 @@ describe('backup download with photos', () => {
     const metadata = JSON.parse(Buffer.from(files.get('metadata.json') ?? []).toString('utf-8'));
     expect(metadata.photoFiles).toBeUndefined();
     expect(metadata.version).toBe('3.2.0');
+  });
+
+  test('no export file is left on disk, whether the body is read or the request never wants one', async () => {
+    const before = exportDirs();
+
+    await download('?photos=1');
+    const head = await ctx.app.request('/api/v1/sync/backups/download?photos=1', {
+      method: 'HEAD',
+      headers: { Cookie: ctx.cookie },
+    });
+
+    expect(head.status).toBe(405);
+    expect(exportDirs()).toEqual(before);
   });
 
   test('an unknown photos value is refused', async () => {

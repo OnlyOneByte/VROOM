@@ -174,6 +174,7 @@ export async function writeZip(
   sink: (chunk: Uint8Array) => void | Promise<void>
 ): Promise<void> {
   const pending: Uint8Array[] = [];
+  let written = 0;
   let failure: Error | null = null;
   let finished = false;
   const zip = new Zip((err, chunk, final) => {
@@ -183,7 +184,12 @@ export async function writeZip(
   });
   const flush = async () => {
     if (failure) throw failure;
-    for (let chunk = pending.shift(); chunk; chunk = pending.shift()) await sink(chunk);
+    for (let chunk = pending.shift(); chunk; chunk = pending.shift()) {
+      written += chunk.length;
+      if (written > MAX_U32)
+        throw new Error('ZIP archive would pass 4 GiB, which this writer cannot record');
+      await sink(chunk);
+    }
   };
 
   for await (const entry of entries) {

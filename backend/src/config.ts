@@ -105,7 +105,7 @@ export function parseSchedulerInterval(raw: string | undefined): number {
 }
 
 export function parseBackupPhotoBudgetMb(raw: string | undefined): number {
-  return wholeNumberSetting('BACKUP_MAX_PHOTO_MB', raw, 1024, [0, 102_400]);
+  return wholeNumberSetting('BACKUP_MAX_PHOTO_MB', raw, 1024, [0, 3072]);
 }
 
 export function parseSchedulerStartHour(raw: string | undefined): number {

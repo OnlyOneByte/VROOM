@@ -11,8 +11,6 @@
 	import { routes } from '#lib/routes.ts';
 	import { LoaderCircle, ChevronRight, CircleAlert } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
-	import { Label } from '#lib/components/ui/label/index.ts';
 	import {
 		Card,
 		CardAction,
@@ -56,7 +54,6 @@
 
 	onMount(() => trackPendingSave(() => savesInFlight > 0));
 	let isBackingUp = $state(false);
-	let exportPhotos = $state(false);
 
 	let distanceUnit = $state<'miles' | 'kilometers'>('miles');
 	let volumeUnit = $state<'gallons_us' | 'gallons_uk' | 'liters'>('gallons_us');
@@ -205,7 +202,7 @@
 	async function handleBackup() {
 		isBackingUp = true;
 		try {
-			await settingsStore.downloadBackup({ photos: exportPhotos });
+			await settingsStore.downloadBackup();
 			appStore.showSuccess('Backup downloaded successfully');
 		} catch (error) {
 			appStore.showError(`Couldn't download the backup. ${userFacingErrorMessage(error)}`);
@@ -385,15 +382,8 @@
 								<div class="min-w-0">
 									<p class="font-medium">Export everything</p>
 									<p class="text-sm text-muted-foreground">
-										A ZIP of your data you can restore later
+										A ZIP of CSV files you can restore later
 									</p>
-									<Label
-										for="export-include-photos"
-										class="-ml-1 mt-1 flex min-h-10 cursor-pointer items-center gap-3 rounded-md px-1 font-normal"
-									>
-										<Checkbox id="export-include-photos" bind:checked={exportPhotos} />
-										Include photos
-									</Label>
 								</div>
 								<Button variant="outline" onclick={handleBackup} disabled={isBackingUp}>
 									{#if isBackingUp}

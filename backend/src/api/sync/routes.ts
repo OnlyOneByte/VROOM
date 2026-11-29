@@ -1,5 +1,4 @@
-import { createReadStream } from 'node:fs';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdtemp, open, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -261,9 +260,10 @@ routes.get(
       });
     }
 
+    if (c.req.method !== 'GET') return c.body(null, 405, { Allow: 'GET' });
+
     const dir = await mkdtemp(join(tmpdir(), 'vroom-backup-'));
     const path = join(dir, 'backup.zip');
-    const cleanUp = () => rm(dir, { recursive: true, force: true });
     try {
       await withoutIdleTimeout(c, () =>
         withTimeout(
@@ -272,15 +272,13 @@ routes.get(
           'Backup export'
         )
       );
-      const { size } = await stat(path);
-      const stream = createReadStream(path);
-      stream.once('close', () => void cleanUp());
-      return new Response(Readable.toWeb(stream) as ReadableStream, {
+      const file = await open(path, 'r');
+      const { size } = await file.stat();
+      return new Response(Readable.toWeb(file.createReadStream()) as ReadableStream, {
         headers: { ...headers, 'Content-Length': size.toString() },
       });
-    } catch (error) {
-      await cleanUp();
-      throw error;
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   }
 );

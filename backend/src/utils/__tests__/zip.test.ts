@@ -65,7 +65,9 @@ describe('zip', () => {
   });
 
   test('an archive with data descriptors and a directory entry reads, skipping the directory', () => {
-    const archive = readFileSync(join(import.meta.dir, 'fixtures', 'data-descriptor-with-directory.zip'));
+    const archive = readFileSync(
+      join(import.meta.dir, 'fixtures', 'data-descriptor-with-directory.zip')
+    );
 
     const entries = readZipEntries(archive);
     expect([...entries.keys()]).toEqual(['metadata.json', 'vehicles.csv']);

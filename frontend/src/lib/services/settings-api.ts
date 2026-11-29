@@ -85,8 +85,8 @@ export const settingsApi = {
 		return apiClient.get<RestoreProviderInfo[]>('/sync/restore/providers');
 	},
 
-	async downloadBackup(options: { photos?: boolean } = {}): Promise<Response> {
-		return apiClient.raw(`/sync/backups/download${options.photos ? '?photos=1' : ''}`);
+	async downloadBackup(): Promise<Response> {
+		return apiClient.raw('/sync/backups/download');
 	},
 
 	async uploadBackup(
