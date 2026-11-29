@@ -109,6 +109,19 @@ describe('Profile identity', () => {
 		expect(screen.getByText('March 2024')).toBeInTheDocument();
 	});
 
+	test('the demo garage shows no placeholder email anywhere', async () => {
+		authStore.setUser({
+			...USER,
+			id: 'demo-garage',
+			email: 'demo-garage@vroom.invalid',
+			demo: true
+		});
+		await mount();
+		expect(screen.getAllByText('Ada Lovelace').length).toBeGreaterThan(0);
+		expect(screen.queryByText('demo-garage@vroom.invalid')).toBeNull();
+		expect(screen.queryByText('Email')).toBeNull();
+	});
+
 	test('falls back to placeholders when no user is signed in', async () => {
 		authStore.clearUser();
 		await mount();
