@@ -39,13 +39,12 @@ parentPort.on('message', (packet) => worker.dispatchHandlers(packet, send));
 worker.setAdapter({ getCore, gunzip, fetch: globalThis.fetch, ...cache });
 `;
 
-let guardedWorkerPath: string | undefined;
+const GUARDED_WORKER_URL = new URL(
+  `data:text/javascript,${encodeURIComponent(GUARDED_WORKER_SOURCE)}`
+);
 
 function guardedWorkerScript(): string {
-  guardedWorkerPath ??= URL.createObjectURL(
-    new Blob([GUARDED_WORKER_SOURCE], { type: 'application/javascript' })
-  );
-  return guardedWorkerPath;
+  return GUARDED_WORKER_URL as unknown as string;
 }
 
 export const LOCAL_OCR_LANG_PATH = join(
