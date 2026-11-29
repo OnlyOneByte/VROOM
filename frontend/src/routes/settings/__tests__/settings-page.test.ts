@@ -53,9 +53,15 @@ const { stub } = vi.hoisted(() => ({
 vi.mock('#lib/components/settings/cards/UnitPreferencesCard.svelte', stub);
 vi.mock('#lib/components/settings/cards/ThemeCard.svelte', stub);
 vi.mock('#lib/components/settings/cards/ThemePickerCard.svelte', stub);
-vi.mock('#lib/components/settings/cards/PwaInstallCard.svelte', stub);
-vi.mock('#lib/components/settings/cards/PushNotificationsCard.svelte', stub);
-vi.mock('#lib/components/settings/cards/CalendarFeedCard.svelte', stub);
+vi.mock('#lib/components/settings/cards/PwaInstallCard.svelte', async () => ({
+	default: (await import('./MovedCardStub.svelte')).default
+}));
+vi.mock('#lib/components/settings/cards/PushNotificationsCard.svelte', async () => ({
+	default: (await import('./MovedCardStub.svelte')).default
+}));
+vi.mock('#lib/components/settings/cards/CalendarFeedCard.svelte', async () => ({
+	default: (await import('./MovedCardStub.svelte')).default
+}));
 vi.mock('#lib/components/settings/cards/StorageProvidersCard.svelte', stub);
 vi.mock('#lib/components/settings/cards/ModelProvidersCard.svelte', stub);
 vi.mock('#lib/components/settings/cards/MigrateFromTrackerCard.svelte', async () => ({
@@ -305,13 +311,10 @@ describe('Settings page loading', () => {
 
 	test('the app, notifications and calendar have a section of their own, apart from Your data', async () => {
 		await mount();
-		const sections = screen
-			.getAllByRole('region')
-			.map(region => region.getAttribute('aria-labelledby'));
-		expect(sections).toEqual(expect.arrayContaining(['settings-data', 'settings-app']));
-		expect(
-			screen.getByRole('region', { name: 'App, notifications and calendar' })
-		).toBeInTheDocument();
+		const app = screen.getByRole('region', { name: 'App, notifications and calendar' });
+		expect(within(app).getAllByTestId('moved-card')).toHaveLength(3);
+		const data = screen.getByRole('region', { name: 'Your data' });
+		expect(within(data).queryAllByTestId('moved-card')).toHaveLength(0);
 	});
 
 	test('in the demo garage the Account section offers no second way out and no placeholder email', async () => {
