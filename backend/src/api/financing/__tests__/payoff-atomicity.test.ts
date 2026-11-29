@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { failWrites } from '../../../test-helpers/fail-writes';
 import {
   createTestApp,
   type DataEnvelope,
@@ -13,16 +14,21 @@ let ctx: TestApp;
 beforeEach(async () => {
   ctx = await createTestApp();
 }, SETUP_TIMEOUT_MS);
+let restoreUpdates: (() => Promise<void>) | null = null;
+
 afterEach(async () => {
-  await ctx.sql.run('DROP TRIGGER IF EXISTS test_block_expense_update');
+  await restoreUpdates?.();
+  restoreUpdates = null;
   ctx.close();
 });
 
 async function blockExpenseUpdates(): Promise<void> {
-  await ctx.sql.run(
-    `CREATE TRIGGER test_block_expense_update BEFORE UPDATE ON expenses
-     BEGIN SELECT RAISE(ABORT, 'expense update blocked by test'); END`
-  );
+  restoreUpdates = await failWrites(ctx.sql, {
+    name: 'test_block_expense_update',
+    table: 'expenses',
+    event: 'UPDATE',
+    message: 'expense update blocked by test',
+  });
 }
 
 async function seedLoanWithPayment(): Promise<{ financingId: string; expenseId: string }> {

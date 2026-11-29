@@ -72,6 +72,7 @@ src/api/drivers/__tests__/member-row-view.test.ts
 src/api/drivers/__tests__/split.test.ts
 src/api/expenses/__tests__/charger-type.test.ts
 src/api/expenses/__tests__/date-range-boundary.test.ts
+src/api/expenses/__tests__/delete-photo-atomicity.test.ts
 src/api/expenses/__tests__/delete-split-child.test.ts
 src/api/expenses/__tests__/expense-authorize.test.ts
 src/api/expenses/__tests__/expense-location-csv.test.ts
@@ -111,6 +112,7 @@ src/api/financing/__tests__/financing-balance.property.test.ts
 src/api/financing/__tests__/financing-deactivate-hook.test.ts
 src/api/financing/__tests__/financing-get-contract.test.ts
 src/api/financing/__tests__/financing-vehicle-ownership-404.test.ts
+src/api/financing/__tests__/payoff-atomicity.test.ts
 src/api/financing/__tests__/refinance-balance-reset.test.ts
 src/api/financing/__tests__/refinance-coalesce-completeness.test.ts
 src/api/financing/__tests__/refinance-cross-type-field-reset.test.ts
@@ -143,6 +145,7 @@ src/api/photos/__tests__/batch-by-entity-type.test.ts
 src/api/photos/__tests__/delete-files-after-rows.test.ts
 src/api/photos/__tests__/editor-upload-ownership.test.ts
 src/api/photos/__tests__/entity-ownership-gate.test.ts
+src/api/photos/__tests__/orphan-photos.test.ts
 src/api/photos/__tests__/photo-authorize.test.ts
 src/api/photos/__tests__/photo-change-tracker.test.ts
 src/api/photos/__tests__/photo-repository-finders.test.ts
@@ -242,8 +245,10 @@ src/api/shares/__tests__/share-role-assignments.test.ts
 src/api/shares/__tests__/shared-expense-visibility.test.ts
 src/api/shares/__tests__/shared-financials-privacy.test.ts
 src/api/shares/__tests__/shared-reminder-visibility.test.ts
+src/api/shares/__tests__/shares-active-status-pairing.test.ts
 src/api/shares/__tests__/shares-authorize.test.ts
 src/api/shares/__tests__/shares-granted-invitee.test.ts
+src/api/shares/__tests__/shares-invite-unknown-email.test.ts
 src/api/shares/__tests__/shares-routes.test.ts
 src/api/signup/__tests__/signup-http.test.ts
 src/api/sync/__tests__/async-tx-atomicity.test.ts
@@ -268,6 +273,7 @@ src/api/sync/__tests__/maintenance-fields-roundtrip.test.ts
 src/api/sync/__tests__/photo-entity-type-allowlist-sync.test.ts
 src/api/sync/__tests__/photo-only-zip-settings.test.ts
 src/api/sync/__tests__/reminder-split-config-roundtrip.test.ts
+src/api/sync/__tests__/restore-atomicity.test.ts
 src/api/sync/__tests__/restore-conflict-tenant-scope.test.ts
 src/api/sync/__tests__/restore-drivers.test.ts
 src/api/sync/__tests__/restore-empty-replace-guard.test.ts

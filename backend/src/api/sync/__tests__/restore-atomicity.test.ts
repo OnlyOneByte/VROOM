@@ -102,7 +102,7 @@ const OWNED_TABLES = [
 async function snapshot(): Promise<Record<string, unknown[]>> {
   const tables: Record<string, unknown[]> = {};
   for (const table of OWNED_TABLES) {
-    tables[table] = await ctx.sql.all(`SELECT * FROM ${table} ORDER BY rowid`);
+    tables[table] = await ctx.sql.all(`SELECT * FROM ${table} ORDER BY 1, 2`);
   }
   return tables;
 }

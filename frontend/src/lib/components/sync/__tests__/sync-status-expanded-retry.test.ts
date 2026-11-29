@@ -52,7 +52,9 @@ describe('SyncStatusInline expanded — Retry connection', () => {
 
 	it('re-checks the session from the expanded panel, with a 40px target below lg', async () => {
 		localStorage.setItem('vroom_last_user', JSON.stringify(alice));
-		mockFetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+		mockFetch
+			.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+			.mockRejectedValueOnce(new TypeError('Failed to fetch'));
 		await authStore.initialize();
 		render(SyncStatusInline, { props: { isExpanded: true } });
 
@@ -75,7 +77,9 @@ describe('SyncStatusInline expanded — Retry connection', () => {
 
 	it('keeps focus on Retry connection while it checks, and ignores a second press', async () => {
 		localStorage.setItem('vroom_last_user', JSON.stringify(alice));
-		mockFetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+		mockFetch
+			.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+			.mockRejectedValueOnce(new TypeError('Failed to fetch'));
 		await authStore.initialize();
 		render(SyncStatusInline, { props: { isExpanded: true } });
 
@@ -117,7 +121,9 @@ describe('SyncStatusInline expanded — Retry connection', () => {
 
 	async function startUnreachable(): Promise<void> {
 		localStorage.setItem('vroom_last_user', JSON.stringify(alice));
-		mockFetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+		mockFetch
+			.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+			.mockRejectedValueOnce(new TypeError('Failed to fetch'));
 		await authStore.initialize();
 	}
 
