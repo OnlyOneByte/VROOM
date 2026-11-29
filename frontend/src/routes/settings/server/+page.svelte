@@ -12,7 +12,6 @@
 	import PendingAccountsCard from '#lib/components/settings/who-can-join/PendingAccountsCard.svelte';
 	import { signupApi, type SignupSettings } from '#lib/services/signup-api.ts';
 	import { routes } from '#lib/routes.ts';
-	import ServerRolesCard from '#lib/components/settings/roles/ServerRolesCard.svelte';
 	import { can, type PackedRules } from '#lib/utils/permissions.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 
@@ -75,7 +74,11 @@
 			<PendingAccountsCard />
 			<ServerInvitesCard closed={settings.mode === 'closed'} />
 			{#if rules && can(rules, 'server.roles.manage')}
-				<ServerRolesCard {rules} />
+				{#await import('#lib/components/settings/roles/ServerRolesCard.svelte')}
+					<Skeleton class="h-48 w-full rounded-xl" />
+				{:then { default: ServerRolesCard }}
+					<ServerRolesCard {rules} />
+				{/await}
 			{/if}
 		</div>
 	{/if}

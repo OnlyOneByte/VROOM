@@ -18,16 +18,23 @@ test('an admin duplicates a built-in server role and turns one permission on', a
 	await addSessionCookie(context);
 	await mockApi(page);
 	const writes: unknown[] = [];
-	const roles = [
-		{
-			id: 'builtin_member',
-			key: 'member',
-			name: 'Member',
-			builtIn: true,
-			permissions: [],
-			holders: 3
-		}
-	];
+	type Role = {
+		id: string;
+		key: string | null;
+		name: string;
+		builtIn: boolean;
+		permissions: string[];
+		holders: number;
+	};
+	const member: Role = {
+		id: 'builtin_member',
+		key: 'member',
+		name: 'Member',
+		builtIn: true,
+		permissions: [],
+		holders: 3
+	};
+	const roles: Role[] = [member];
 	await page.route('**/api/v1/auth/capabilities', route =>
 		fulfillData(route, {
 			permissions: PERMISSIONS,
@@ -43,13 +50,14 @@ test('an admin duplicates a built-in server role and turns one permission on', a
 	await page.route('**/api/v1/roles?scope=server', route => fulfillData(route, roles));
 	await page.route('**/api/v1/roles', route => {
 		writes.push(route.request().postDataJSON());
-		const copy = { ...roles[0], id: 'r-copy', key: null, name: 'Member copy', builtIn: false };
+		const copy: Role = { ...member, id: 'r-copy', key: null, name: 'Member copy', builtIn: false };
 		roles.push({ ...copy, holders: 0 });
 		return fulfillData(route, copy, 201);
 	});
 	await page.route('**/api/v1/roles/r-copy/permissions', route => {
 		writes.push(route.request().postDataJSON());
-		roles[1] = { ...roles[1], permissions: ['server.audit.read'] };
+		const copy = roles[1];
+		if (copy) roles[1] = { ...copy, permissions: ['server.audit.read'] };
 		return fulfillData(route, { permissions: ['server.audit.read'] });
 	});
 
