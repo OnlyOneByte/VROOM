@@ -72,6 +72,28 @@
 		</CardDescription>
 	</CardHeader>
 	<CardContent class="space-y-5">
+		<HowItWorks>
+			<ul class="mt-1 list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+				<li>
+					Only averages and rounded group sizes for groups of about {minGroup} or more people are ever
+					shown, both with random noise added — never your own numbers.
+				</li>
+				<li>
+					What's used: make, model and model year, powertrain, vehicle kind, vehicle age, your
+					currency, and from the last 12 months your fuel, maintenance and insurance costs, your
+					fuel or charge amounts and the distance driven, worked out from your odometer readings.
+					Your region is used only if you set one below.
+				</li>
+				<li>
+					Dates and odometer readings are used to work these out, for example the 12 months, how
+					long you've had the vehicle, and the distance driven. They're never shown or stored in the
+					stats.
+				</li>
+				<li>Never used: VIN, plate, nickname, notes, photos or locations.</li>
+				<li>You can turn this off at any time. You'll be left out of the next daily refresh.</li>
+			</ul>
+		</HowItWorks>
+
 		<div class="flex items-center justify-between gap-4">
 			<div class="min-w-0">
 				<Label for="community-stats-opt-in" class="text-sm font-medium">
@@ -155,27 +177,5 @@
 				</Select.Root>
 			</div>
 		{/if}
-
-		<HowItWorks>
-			<ul class="mt-1 list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-				<li>
-					Only averages and rounded group sizes for groups of about {minGroup} or more people are ever
-					shown, both with random noise added — never your own numbers.
-				</li>
-				<li>
-					What's used: make, model and model year, powertrain, vehicle kind, vehicle age, your
-					currency, and from the last 12 months your fuel, maintenance and insurance costs, your
-					fuel or charge amounts and the distance driven, worked out from your odometer readings.
-					Your region is used only if you set one above.
-				</li>
-				<li>
-					Dates and odometer readings are used to work these out, for example the 12 months, how
-					long you've had the vehicle, and the distance driven. They're never shown or stored in the
-					stats.
-				</li>
-				<li>Never used: VIN, plate, nickname, notes, photos or locations.</li>
-				<li>You can turn this off at any time. You'll be left out of the next daily refresh.</li>
-			</ul>
-		</HowItWorks>
 	</CardContent>
 </Card>

@@ -76,7 +76,12 @@ describe('CommunityStatsCard', () => {
 		expect(
 			screen.getByText("Off by default. Turning it on or off doesn't change your own data.")
 		).not.toHaveClass('italic');
-		expect(screen.getByText(/left out of the next daily refresh/).closest('details')).not.toBeNull();
+		const details = screen.getByText(/left out of the next daily refresh/).closest('details');
+		expect(details).not.toBeNull();
+		expect(
+			details!.compareDocumentPosition(toggle()) & Node.DOCUMENT_POSITION_FOLLOWING,
+			'the details come before the switch, so people can read them before opting in'
+		).toBeTruthy();
 		expect(toggle()).toHaveAttribute('aria-checked', 'false');
 		expect(trigger('community-region-country')).toHaveTextContent('Not set');
 		expect(document.getElementById('community-region-subdivision')).toBeNull();
