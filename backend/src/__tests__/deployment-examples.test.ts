@@ -165,6 +165,19 @@ describe('documented deployment examples match the backend', () => {
     ).toEqual(referenced);
   });
 
+  test('the compose file pins one released VROOM image tag for both services', () => {
+    const tags = matches(repoFile(COMPOSE), /image: ghcr\.io\/onlyonebyte\/vroom\/(?:backend|frontend):(\S+)/g);
+    expect(tags.length).toBe(2);
+    expect(
+      new Set(tags).size,
+      `${COMPOSE} must run the backend and frontend from the same release`
+    ).toBe(1);
+    expect(
+      tags[0],
+      `${COMPOSE} is the Quick Start: pin a published X.Y.Z tag, never latest, dev or main`
+    ).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+
   describe('documented OAuth callback URLs', () => {
     let ctx: TestApp;
 
