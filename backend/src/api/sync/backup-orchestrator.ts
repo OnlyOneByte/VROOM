@@ -23,8 +23,6 @@ import {
 import { backupStrategyRegistry } from './backup-strategy-registry';
 import { EXPORT_FOLDER_PREFIX } from './restore-photos';
 
-export const EXPORT_FOLDER_PREFIX = 'vroom-backup-';
-
 const MUTEX_TTL_MS = 2 * OPERATION_TIMEOUTS.BACKUP;
 const MUTEX_MAX_SIZE = 500;
 const backupMutex = new Map<string, { token: symbol; acquiredAt: number }>();
