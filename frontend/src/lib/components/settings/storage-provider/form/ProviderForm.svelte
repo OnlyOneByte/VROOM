@@ -34,6 +34,7 @@
 	} from '#lib/constants/providers.ts';
 	import { providerCatalog } from '#lib/stores/provider-catalog.svelte.ts';
 	import ProviderFields, {
+		credentialsUpdate,
 		fieldConfig,
 		fieldErrorsFrom,
 		fieldSecrets,
@@ -84,6 +85,7 @@
 	let storedSecrets = $derived(isEditMode ? existingProvider?.secretsSet : undefined);
 	let fieldValues = $state<Record<string, string>>({});
 	let secretValues = $state<Record<string, string>>({});
+	let clearedSecrets = $state<string[]>([]);
 	let fieldErrors = $state<Record<string, string>>({});
 	let connectionCard = $state<HTMLElement | null>(null);
 
@@ -91,6 +93,7 @@
 		const entry = providerCatalog.storageEntry(providerType);
 		fieldValues = entry ? initialFieldValues(entry, stored) : {};
 		secretValues = {};
+		clearedSecrets = [];
 		fieldErrors = {};
 	}
 	let displayName = $state('');
@@ -230,7 +233,14 @@
 		if (hasBackupErrors && anyBackupEnabled) return false;
 		if (selectedForm) return connection.ready;
 		if (usesFields && selectedEntry) {
-			return fieldsReady(selectedEntry, fieldValues, secretValues, storedConfig, storedSecrets);
+			return fieldsReady(
+				selectedEntry,
+				fieldValues,
+				secretValues,
+				storedConfig,
+				storedSecrets,
+				clearedSecrets
+			);
 		}
 		return true;
 	});
@@ -278,8 +288,14 @@
 					displayName: displayName.trim(),
 					config
 				};
+				const changed =
+					usesFields && selectedEntry
+						? credentialsUpdate(selectedEntry, secretValues, clearedSecrets)
+						: undefined;
 				if (Object.keys(credentials).length > 0) {
 					updateData.credentials = credentials;
+				} else if (changed) {
+					updateData.credentials = changed;
 				}
 				await providerApi.updateProvider(providerId, updateData);
 				resultId = providerId;
@@ -502,6 +518,7 @@
 							savedSecrets={storedSecrets}
 							bind:values={fieldValues}
 							bind:secretValues
+							bind:clearedSecrets
 							errors={fieldErrors}
 						/>
 					{/if}

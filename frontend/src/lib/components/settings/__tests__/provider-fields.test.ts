@@ -111,6 +111,15 @@ describe('ProviderFields', () => {
 		expect(canClearSecret(optional, secret, stored, [])).toBe(false);
 		expect(canClearSecret(optional, secret, undefined, ['apiKey'])).toBe(false);
 		expect(canClearSecret(DUMMY, DUMMY.secrets[0] as typeof secret, stored, ['token'])).toBe(false);
+		const twoOptional: ProviderFieldsSpec = {
+			fields: [],
+			secrets: [
+				{ key: 'id', label: 'Key ID', required: false },
+				{ key: 'secret', label: 'Secret', required: false }
+			]
+		};
+		const first = twoOptional.secrets[0] as typeof secret;
+		expect(canClearSecret(twoOptional, first, stored, ['id', 'secret'])).toBe(false);
 	});
 
 	test('only a secret the server says is stored offers to keep its saved value', () => {
