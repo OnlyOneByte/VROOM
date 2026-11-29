@@ -27,6 +27,7 @@
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { oldestFirst } from '#lib/utils/provider-order.ts';
 	import ProviderFields, {
+		credentialsUpdate,
 		fieldConfig,
 		fieldErrorsFrom,
 		fieldSecrets,
@@ -105,6 +106,7 @@
 	let formDisplayName = $state('');
 	let fieldValues = $state<Record<string, string>>({});
 	let secretValues = $state<Record<string, string>>({});
+	let clearedSecrets = $state<string[]>([]);
 	let fieldErrors = $state<Record<string, string>>({});
 	let dialogFields = $state<HTMLElement | null>(null);
 	let isSaving = $state(false);
@@ -208,6 +210,7 @@
 	function resetFields() {
 		fieldValues = selectedEntry ? initialFieldValues(selectedEntry, editingConfig) : {};
 		secretValues = {};
+		clearedSecrets = [];
 		fieldErrors = {};
 	}
 
@@ -220,7 +223,14 @@
 	let canSave = $derived(
 		formDisplayName.trim().length > 0 &&
 			!!selectedEntry &&
-			fieldsReady(selectedEntry, fieldValues, secretValues, editingConfig, editingSecrets)
+			fieldsReady(
+				selectedEntry,
+				fieldValues,
+				secretValues,
+				editingConfig,
+				editingSecrets,
+				clearedSecrets
+			)
 	);
 
 	async function handleSave() {
@@ -230,6 +240,7 @@
 		try {
 			const config = fieldConfig(entry, fieldValues);
 			const credentials = fieldSecrets(entry, secretValues);
+			const changedCredentials = credentialsUpdate(entry, secretValues, clearedSecrets);
 
 			if (editingId === null) {
 				await providerApi.createProvider({
@@ -244,7 +255,7 @@
 				await providerApi.updateProvider(editingId, {
 					displayName: formDisplayName.trim(),
 					config,
-					...(Object.keys(credentials).length > 0 && { credentials })
+					...(changedCredentials && { credentials: changedCredentials })
 				});
 				appStore.showSuccess(`${formDisplayName.trim()} updated`);
 			}
@@ -472,6 +483,7 @@
 					savedSecrets={editingSecrets}
 					bind:values={fieldValues}
 					bind:secretValues
+					bind:clearedSecrets
 					errors={fieldErrors}
 				/>
 			{/if}

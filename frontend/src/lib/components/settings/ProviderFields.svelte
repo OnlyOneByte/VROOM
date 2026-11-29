@@ -27,10 +27,12 @@
 		spec: ProviderFieldsSpec,
 		values: Record<string, string>,
 		stored: Record<string, unknown> | undefined,
-		savedSecrets?: string[]
+		savedSecrets?: string[],
+		cleared: string[] = []
 	): string[] {
 		return spec.secrets
 			.filter(secret => {
+				if (cleared.includes(secret.key)) return false;
 				if (!secret.required && !(stored && savedSecrets?.includes(secret.key))) return false;
 				if (!stored) return true;
 				if (savedSecrets && !savedSecrets.includes(secret.key)) return true;
@@ -48,12 +50,27 @@
 		values: Record<string, string>,
 		secretValues: Record<string, string>,
 		stored: Record<string, unknown> | undefined,
-		savedSecrets?: string[]
+		savedSecrets?: string[],
+		cleared: string[] = []
 	): string[] {
 		const anyEntered = spec.secrets.some(secret => filled(secretValues[secret.key]));
 		return anyEntered
 			? spec.secrets.filter(secret => secret.required).map(secret => secret.key)
-			: secretsNeeded(spec, values, stored, savedSecrets);
+			: secretsNeeded(spec, values, stored, savedSecrets, cleared);
+	}
+
+	export function canClearSecret(
+		spec: ProviderFieldsSpec,
+		secret: ProviderSecretSpec,
+		stored: Record<string, unknown> | undefined,
+		savedSecrets?: string[]
+	): boolean {
+		return (
+			!secret.required &&
+			spec.secrets.length === 1 &&
+			!!stored &&
+			!!savedSecrets?.includes(secret.key)
+		);
 	}
 
 	export function fieldsReady(
@@ -61,11 +78,12 @@
 		values: Record<string, string>,
 		secretValues: Record<string, string>,
 		stored: Record<string, unknown> | undefined,
-		savedSecrets?: string[]
+		savedSecrets?: string[],
+		cleared: string[] = []
 	): boolean {
 		return (
 			spec.fields.every(field => !field.required || filled(values[field.key])) &&
-			requiredSecrets(spec, values, secretValues, stored, savedSecrets).every(key =>
+			requiredSecrets(spec, values, secretValues, stored, savedSecrets, cleared).every(key =>
 				filled(secretValues[key])
 			)
 		);
@@ -96,6 +114,16 @@
 		);
 	}
 
+	export function credentialsUpdate(
+		spec: ProviderFieldsSpec,
+		secretValues: Record<string, string>,
+		cleared: string[]
+	): Record<string, string> | undefined {
+		const entered = fieldSecrets(spec, secretValues);
+		if (Object.keys(entered).length > 0) return entered;
+		return cleared.length > 0 ? {} : undefined;
+	}
+
 	export function fieldErrorsFrom(
 		error: unknown,
 		spec: ProviderFieldsSpec
@@ -119,6 +147,7 @@
 
 <script lang="ts">
 	import { Input } from '#lib/components/ui/input/index.ts';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import * as Select from '#lib/components/ui/select/index.ts';
 	import { FormFieldDescription, FormFieldError } from '#lib/components/ui/form-field/index.ts';
@@ -130,6 +159,7 @@
 		savedSecrets,
 		values = $bindable(),
 		secretValues = $bindable(),
+		clearedSecrets = $bindable([]),
 		errors = {}
 	}: {
 		idPrefix: string;
@@ -138,10 +168,20 @@
 		savedSecrets?: string[] | undefined;
 		values: Record<string, string>;
 		secretValues: Record<string, string>;
+		clearedSecrets?: string[];
 		errors?: Record<string, string>;
 	} = $props();
 
-	let needed = $derived(new Set(requiredSecrets(spec, values, secretValues, stored, savedSecrets)));
+	let needed = $derived(
+		new Set(requiredSecrets(spec, values, secretValues, stored, savedSecrets, clearedSecrets))
+	);
+
+	function setCleared(key: string, clear: boolean) {
+		clearedSecrets = clear
+			? [...clearedSecrets.filter(k => k !== key), key]
+			: clearedSecrets.filter(k => k !== key);
+		if (clear) secretValues = { ...secretValues, [key]: '' };
+	}
 
 	function inputType(kind: ProviderFieldSpec['kind']): string {
 		if (kind === 'url') return 'url';
@@ -213,8 +253,12 @@
 
 	{#each spec.secrets as secret (secret.key)}
 		{@const id = `${idPrefix}-${secret.key}`}
+		{@const cleared = clearedSecrets.includes(secret.key)}
 		{@const keepStored =
-			!!stored && !needed.has(secret.key) && (savedSecrets?.includes(secret.key) ?? true)}
+			!cleared &&
+			!!stored &&
+			!needed.has(secret.key) &&
+			(savedSecrets?.includes(secret.key) ?? true)}
 		<div class="space-y-2">
 			<div class="flex items-baseline gap-1">
 				<Label for={id}>{secret.label}</Label>
@@ -232,11 +276,28 @@
 						...secretValues,
 						[secret.key]: (e.currentTarget as HTMLInputElement).value
 					})}
-				placeholder={keepStored ? 'Saved, leave blank to keep' : `Enter ${secret.label}`}
+				placeholder={cleared
+					? 'Removed when you save'
+					: keepStored
+						? 'Saved, leave blank to keep'
+						: `Enter ${secret.label}`}
+				disabled={cleared}
 				required={needed.has(secret.key)}
 				aria-invalid={!!errors[secret.key]}
 				aria-describedby={errors[secret.key] ? `${id}-error` : undefined}
 			/>
+			{#if canClearSecret(spec, secret, stored, savedSecrets)}
+				<div class="flex items-center gap-2">
+					<Checkbox
+						id="{id}-remove"
+						checked={cleared}
+						onCheckedChange={checked => setCleared(secret.key, checked === true)}
+					/>
+					<Label for="{id}-remove" class="text-sm font-normal cursor-pointer">
+						Remove the saved {secret.label}
+					</Label>
+				</div>
+			{/if}
 			{#if errors[secret.key]}
 				<FormFieldError id="{id}-error">{errors[secret.key]}</FormFieldError>
 			{/if}

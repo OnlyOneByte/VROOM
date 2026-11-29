@@ -86,7 +86,7 @@ function modelEntry(
 	id: string,
 	label: string,
 	model: string,
-	options: { baseUrl?: string; apiKey: boolean }
+	options: { baseUrl?: string; apiKey: boolean | 'optional' }
 ): ModelCatalogEntry {
 	return {
 		id,
@@ -110,7 +110,15 @@ function modelEntry(
 					]
 				: [])
 		],
-		secrets: options.apiKey ? [{ key: 'apiKey', label: 'API key', required: true }] : [],
+		secrets: options.apiKey
+			? [
+					{
+						key: 'apiKey',
+						label: 'API key',
+						required: options.apiKey === true
+					}
+				]
+			: [],
 		features: {}
 	};
 }
@@ -119,7 +127,7 @@ function modelEntries(capability: ModelCapability, ollamaModel: string): ModelCa
 	return [
 		modelEntry(capability, 'openai-compatible', 'OpenAI-compatible', 'gpt-4o-mini', {
 			baseUrl: 'https://api.openai.com/v1',
-			apiKey: true
+			apiKey: 'optional'
 		}),
 		modelEntry(capability, 'anthropic', 'Anthropic (Claude)', 'claude-opus-5-5', { apiKey: true }),
 		modelEntry(capability, 'gemini', 'Google Gemini', 'gemini-1.5-flash', { apiKey: true }),
