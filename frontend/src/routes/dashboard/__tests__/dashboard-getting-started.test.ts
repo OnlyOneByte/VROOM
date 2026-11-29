@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { render, screen } from '@testing-library/svelte';
+import { render, screen, waitFor } from '@testing-library/svelte';
 import type { Vehicle } from '#lib/types/index.ts';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn(() => Promise.resolve()) }));
@@ -48,6 +48,15 @@ vi.mock('#lib/services/reminder-api.ts', () => ({
 vi.mock('#lib/services/insurance-api.ts', () => ({
 	insuranceApi: { getAllPolicies: () => Promise.resolve([]) }
 }));
+const storage = vi.hoisted(() => ({ providers: [] as unknown[], fails: false, checked: 0 }));
+vi.mock('#lib/services/provider-api.ts', () => ({
+	providerApi: {
+		getProviders: () => {
+			storage.checked++;
+			return storage.fails ? Promise.reject(new Error('down')) : Promise.resolve(storage.providers);
+		}
+	}
+}));
 const analyticsQuery = vi.hoisted(() => vi.fn());
 vi.mock('#lib/services/analytics-api.ts', () => ({
 	analyticsApi: { query: (...args: unknown[]) => analyticsQuery(...args) }
@@ -75,6 +84,9 @@ beforeEach(() => {
 	summary.expenseCount = 0;
 	reminders.list = [];
 	reminders.recurring = { count: 0, monthlyTotal: 0 };
+	storage.providers = [];
+	storage.fails = false;
+	storage.checked = 0;
 });
 
 describe('dashboard getting started', () => {
@@ -96,6 +108,36 @@ describe('dashboard getting started', () => {
 		expect(controls('Add vehicle')).toHaveLength(1);
 		expect(screen.queryByText('Total Vehicles')).toBeNull();
 		expect(screen.queryByRole('heading', { name: 'Spending' })).toBeNull();
+	});
+
+	test('with no photo storage, the checklist says photos need it and links to set it up', async () => {
+		getVehicles.mockResolvedValue([OWNED]);
+		render(Page);
+
+		const hint = await screen.findByTestId('photo-storage-hint');
+		expect(hint).toHaveTextContent('Photos of receipts and your car need somewhere to live.');
+		expect(screen.getByRole('link', { name: 'Set up storage' })).toHaveAttribute(
+			'href',
+			'/settings/storage'
+		);
+	});
+
+	test('with photo storage set up, or when it cannot be checked, the checklist has no storage hint', async () => {
+		getVehicles.mockResolvedValue([]);
+		storage.providers = [{ id: 'p1' }];
+		const { unmount } = render(Page);
+		await screen.findByRole('heading', { name: 'Add your first vehicle' });
+		await waitFor(() => expect(storage.checked).toBe(1));
+		await new Promise(resolve => setTimeout(resolve, 0));
+		expect(screen.queryByTestId('photo-storage-hint')).toBeNull();
+		unmount();
+
+		storage.fails = true;
+		render(Page);
+		await screen.findByRole('heading', { name: 'Add your first vehicle' });
+		await waitFor(() => expect(storage.checked).toBe(2));
+		await new Promise(resolve => setTimeout(resolve, 0));
+		expect(screen.queryByTestId('photo-storage-hint')).toBeNull();
 	});
 
 	test('steps still to come have a strong circle edge', async () => {
