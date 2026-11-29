@@ -7,8 +7,8 @@ for how the system fits together, see [`docs/architecture.md`](../architecture.m
 ## Tech Stack
 
 - Monorepo: `frontend/` and `backend/` directories
-- Frontend: SvelteKit + Svelte 5 (runes mode), Tailwind CSS v4, shadcn-svelte components on bits-ui, layerchart for charts, sveltekit-superforms + Zod for forms, Vitest + Playwright for tests, ESLint + Prettier
-- Backend: Hono on Bun, Drizzle ORM with SQLite, Lucia for auth, Biome for linting/formatting
+- Frontend: SvelteKit + Svelte 5 (runes mode), Tailwind CSS v4, shadcn-svelte components on bits-ui, layerchart for charts, Vitest + Playwright for tests, ESLint + Prettier
+- Backend: Hono on Bun, Drizzle ORM with SQLite (default) or Postgres, Lucia for auth, Biome for linting/formatting
 
 ## Validation
 
@@ -101,7 +101,7 @@ Routes live in `frontend/src/routes/` under SvelteKit file-based routing; `#lib/
 
 | Directory | Purpose |
 |---|---|
-| `api/` | Route handlers by domain: auth, vehicles, expenses, financing, insurance, odometer, photos, providers, reminders, settings, shares, sync, trips, analytics, assistant, push |
+| `api/` | Route handlers by domain: auth, signup, vehicles, drivers, expenses, financing, insurance, odometer, photos, providers, reminders, calendar, settings, shares, roles, sync, trips, analytics, assistant, community, push |
 | `db/` | Database connection, schema, migrations, seeding |
 | `middleware/` | Hono middleware: auth, rate-limit, error-handler, idempotency, body-limit, activity tracking |
 | `utils/` | Shared utilities: calculations, money, logger, validation, unit-conversions, vehicle-stats |
