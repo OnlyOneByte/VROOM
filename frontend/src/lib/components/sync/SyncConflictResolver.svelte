@@ -33,17 +33,18 @@
 	});
 
 	async function resolveConflict(resolution: 'keep_local' | 'keep_server') {
-		if (!currentConflict) return;
+		const conflict = currentConflict;
+		if (!conflict) return;
 
 		resolving = true;
 		failed = false;
 		const attempt = opening;
 
 		try {
-			const success = await syncManager.resolveConflict(currentConflict, resolution);
+			const success = await syncManager.resolveConflict(conflict, resolution);
 
 			if (success) {
-				const remaining = syncConflicts.current.filter(c => c.id !== currentConflict!.id);
+				const remaining = syncConflicts.current.filter(c => c.id !== conflict.id);
 				syncConflicts.current = remaining;
 
 				if (remaining.length > 0) {
