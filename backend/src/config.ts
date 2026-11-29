@@ -27,6 +27,35 @@ import type { Environment } from './types';
 const COMMUNITY_STATS_MIN_GROUP_FLOOR = 20;
 const COMMUNITY_STATS_MIN_GROUP_DEFAULT = 30;
 
+const RESERVED_SIGN_IN_IDS = ['google', 'github', 'oidc', 'demo', 'link', 'provider'];
+
+export const oidcProviderIdsSchema = z
+  .string()
+  .optional()
+  .transform((value) =>
+    (value ?? '')
+      .split(',')
+      .map((id) => id.trim())
+      .filter(Boolean)
+  )
+  .pipe(
+    z
+      .array(
+        z
+          .string()
+          .regex(
+            /^[a-z][a-z0-9-]{0,30}$/,
+            'OIDC_PROVIDERS ids are lowercase letters, digits and dashes, starting with a letter'
+          )
+          .refine((id) => !RESERVED_SIGN_IN_IDS.includes(id), {
+            message: `OIDC_PROVIDERS can't use ${RESERVED_SIGN_IN_IDS.join(', ')}`,
+          })
+      )
+      .refine((ids) => new Set(ids).size === ids.length, {
+        message: 'OIDC_PROVIDERS lists an id twice',
+      })
+  );
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z
@@ -55,6 +84,7 @@ const envSchema = z.object({
   OIDC_REDIRECT_URI: z.string().default('http://localhost:3001/api/v1/auth/callback/oidc'),
   OIDC_LINK_REDIRECT_URI: z.string().optional(),
   OIDC_DISPLAY_NAME: z.string().default('Single sign-on'),
+  OIDC_PROVIDERS: oidcProviderIdsSchema,
   FRONTEND_URL: z.string().optional(),
   CORS_ORIGINS: z
     .string()
@@ -165,6 +195,35 @@ export interface OAuthApp {
 }
 
 const oauthApps: Record<string, OAuthApp> = {};
+
+export interface OidcProviderSettings {
+  id: string;
+  prefix: string;
+  issuer: string;
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+  linkRedirectUri: string;
+  displayName: string;
+}
+
+export function oidcProviderSettings(): OidcProviderSettings[] {
+  return env.OIDC_PROVIDERS.map((id) => {
+    const prefix = `OIDC_${id.toUpperCase().replace(/-/g, '_')}`;
+    const read = (name: string) => process.env[`${prefix}_${name}`] || '';
+    const redirectUri = read('REDIRECT_URI') || `http://localhost:3001/api/v1/auth/callback/${id}`;
+    return {
+      id,
+      prefix,
+      issuer: read('ISSUER'),
+      clientId: read('CLIENT_ID'),
+      clientSecret: read('CLIENT_SECRET'),
+      redirectUri,
+      linkRedirectUri: read('LINK_REDIRECT_URI') || linkRedirectFrom(redirectUri, id),
+      displayName: read('DISPLAY_NAME') || id,
+    };
+  });
+}
 
 export function oauthApp(prefix: string, providerId: string): OAuthApp {
   const read = (name: string) => process.env[`${prefix}_${name}`] || '';

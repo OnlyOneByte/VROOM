@@ -39,8 +39,12 @@ import {
   PHOTOS_UPLOAD_SCOPE,
   STORAGE_SCOPES,
 } from './providers/google';
-import { ensureOidcDiscovered } from './providers/oidc';
-import { getEnabledProvider, getEnabledProviders, getProvider } from './providers/registry';
+import {
+  ensureSignInProvidersDiscovered,
+  getEnabledProvider,
+  getEnabledProviders,
+  getProvider,
+} from './providers/registry';
 import { IDP_TIMEOUT_MS, NoVerifiedEmailError, type OAuthFlow } from './providers/types';
 import {
   clearSessionCookie,
@@ -163,7 +167,7 @@ const authRateLimiter = rateLimiter({
 
 for (const path of ['/providers', '/login/*', '/link/*', '/callback/*']) {
   routes.use(path, async (_c, next) => {
-    await ensureOidcDiscovered();
+    await ensureSignInProvidersDiscovered();
     await next();
   });
 }

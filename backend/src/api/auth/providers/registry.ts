@@ -1,9 +1,22 @@
 import { z } from 'zod';
-import { CONFIG, type OAuthApp } from '../../../config';
+import {
+  CONFIG,
+  type OAuthApp,
+  type OidcProviderSettings,
+  oidcProviderSettings,
+} from '../../../config';
 import type { Availability, ProviderDescriptor } from '../../providers/descriptor';
 import { githubApp, githubAuthProvider } from './github';
 import { googleAuthProvider } from './google';
-import { oidcAuthProvider, oidcConfigured, oidcDiscovered } from './oidc';
+import {
+  createOidcProvider,
+  discoverOidc,
+  ensureOidcDiscovered,
+  type OidcProvider,
+  oidcAuthProvider,
+  oidcConfigured,
+  oidcDiscovered,
+} from './oidc';
 import type { OAuthProviderConfig } from './types';
 
 export type { OAuthProviderConfig, OAuthTokens, OAuthUserInfo } from './types';
@@ -53,6 +66,8 @@ function authDescriptor(
   };
 }
 
+const OIDC_DESCRIPTION_DEFAULT = 'Sign in with your own OpenID Connect identity provider';
+
 export const AUTH_PROVIDERS = {
   google: authDescriptor(googleAuthProvider, 'Sign in with a Google account', {
     configured: () => !!(CONFIG.auth.googleClientId && CONFIG.auth.googleClientSecret),
@@ -66,8 +81,48 @@ export const AUTH_PROVIDERS = {
   }),
 } satisfies Record<string, AuthProviderDescriptor>;
 
+export interface NamedOidc {
+  oidc: OidcProvider;
+  descriptor: AuthProviderDescriptor;
+}
+
+export function namedOidcProviders(list: OidcProviderSettings[]): Record<string, NamedOidc> {
+  return Object.fromEntries(
+    list.map((settings) => {
+      const oidc = createOidcProvider(settings.id, settings, settings.prefix);
+      const descriptor = authDescriptor(oidc.provider, OIDC_DESCRIPTION_DEFAULT, {
+        configured: oidc.configured,
+        settings: `${settings.prefix}_ISSUER/CLIENT_ID/CLIENT_SECRET`,
+        ready: oidc.discovered,
+      });
+      return [settings.id, { oidc, descriptor }];
+    })
+  );
+}
+
+const NAMED_OIDC = namedOidcProviders(oidcProviderSettings());
+
+export const SIGN_IN_PROVIDERS: Record<string, AuthProviderDescriptor> = {
+  ...AUTH_PROVIDERS,
+  ...Object.fromEntries(Object.entries(NAMED_OIDC).map(([id, named]) => [id, named.descriptor])),
+};
+
+export async function discoverSignInProviders(): Promise<void> {
+  await Promise.all([
+    discoverOidc(),
+    ...Object.values(NAMED_OIDC).map(({ oidc }) => oidc.discover()),
+  ]);
+}
+
+export async function ensureSignInProvidersDiscovered(): Promise<void> {
+  await Promise.all([
+    ensureOidcDiscovered(),
+    ...Object.values(NAMED_OIDC).map(({ oidc }) => oidc.ensureDiscovered()),
+  ]);
+}
+
 function descriptorFor(id: string): AuthProviderDescriptor | undefined {
-  const table: Record<string, AuthProviderDescriptor> = AUTH_PROVIDERS;
+  const table = SIGN_IN_PROVIDERS;
   return Object.hasOwn(table, id) ? table[id] : undefined;
 }
 
@@ -81,20 +136,20 @@ export function getEnabledProvider(id: string): OAuthProviderConfig | undefined 
 }
 
 export function getEnabledProviders(): OAuthProviderConfig[] {
-  const table: Record<string, AuthProviderDescriptor> = AUTH_PROVIDERS;
+  const table = SIGN_IN_PROVIDERS;
   return Object.values(table)
     .filter((descriptor) => descriptor.availability() === 'available')
     .map((descriptor) => descriptor.create());
 }
 
 export function hasSignInProvider(): boolean {
-  const table: Record<string, AuthProviderDescriptor> = AUTH_PROVIDERS;
+  const table = SIGN_IN_PROVIDERS;
   return Object.values(table).some((descriptor) => descriptor.configured());
 }
 
 export function requireSignInProvider(): void {
   if (CONFIG.env !== 'production' || hasSignInProvider()) return;
-  const table: Record<string, AuthProviderDescriptor> = AUTH_PROVIDERS;
+  const table = SIGN_IN_PROVIDERS;
   const settings = Object.values(table).map((descriptor) => descriptor.settings);
   console.error('❌ Missing required production configuration:');
   console.error(`  - a sign-in provider (one of ${settings.join(', ')})`);

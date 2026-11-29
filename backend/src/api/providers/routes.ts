@@ -17,7 +17,7 @@ import { logger } from '../../utils/logger';
 import { assertSafeOutboundUrl, privateEndpointPolicyFor } from '../../utils/outbound-url';
 import { consumePending, getPendingEmail } from '../../utils/pending-credentials';
 import { commonSchemas, zValidator } from '../../utils/validation';
-import { AUTH_PROVIDERS } from '../auth/providers/registry';
+import { SIGN_IN_PROVIDERS } from '../auth/providers/registry';
 import { IMPORT_PROVIDERS } from '../expenses/import-mapping-presets';
 import {
   type AnyProviderDescriptor,
@@ -173,7 +173,7 @@ routes.get('/catalog', authorize(ownAccount), (c) =>
       ...toCatalogEntries(LLM_PROVIDERS),
       ...toCatalogEntries(VISION_PROVIDERS),
       ...toCatalogEntries(BUILTIN_VISION_PROVIDERS),
-      ...toCatalogEntries(AUTH_PROVIDERS),
+      ...toCatalogEntries(SIGN_IN_PROVIDERS),
       ...toCatalogEntries(IMPORT_PROVIDERS),
     ],
   })
