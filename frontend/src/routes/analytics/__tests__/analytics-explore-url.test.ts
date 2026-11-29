@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
 import { page } from './page-state.svelte.ts';
@@ -92,6 +92,10 @@ function open(path: string) {
 	page.url = new URL(path, 'https://vroom.test');
 	render(Page);
 }
+
+beforeAll(async () => {
+	await import('#lib/components/analytics/explore/ExploreTab.svelte');
+}, 60_000);
 
 beforeEach(() => {
 	queryCache.clear();
