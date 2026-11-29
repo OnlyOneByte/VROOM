@@ -2,7 +2,12 @@
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { repos } from '../../../app-context';
-import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
+import {
+  createTestApp,
+  ON_POSTGRES,
+  SETUP_TIMEOUT_MS,
+  type TestApp,
+} from '../../../test-helpers/http-client';
 
 let ctx: TestApp;
 
@@ -12,17 +17,26 @@ beforeEach(async () => {
 afterEach(() => ctx.close());
 
 async function indexActiveStatuses(): Promise<string[]> {
-  const row = (await ctx.sql.get(
-    `SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?`,
+  const row = await ctx.sql.get<{ sql: string }>(
+    ON_POSTGRES
+      ? 'SELECT indexdef AS sql FROM pg_indexes WHERE indexname = ?'
+      : "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?",
     ['vehicle_shares_active_idx']
-  )) as { sql: string } | null;
+  );
   expect(row?.sql).toBeString();
 
-  const where = /where\s+status\s+in\s*\(([^)]*)\)/i.exec(row?.sql ?? '');
+  const where = (
+    ON_POSTGRES ? /status = ANY \(ARRAY\[([^\]]*)\]/i : /where\s+status\s+in\s*\(([^)]*)\)/i
+  ).exec(row?.sql ?? '');
   expect(where).not.toBeNull();
   return (where?.[1] ?? '')
     .split(',')
-    .map((literal) => literal.trim().replace(/^'|'$/g, ''))
+    .map((literal) =>
+      literal
+        .trim()
+        .replace(/::text$/, '')
+        .replace(/^'|'$/g, '')
+    )
     .sort();
 }
 
@@ -34,7 +48,7 @@ async function seedShare(
 ): Promise<void> {
   await ctx.sql.run(
     `INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, created_at)
-     VALUES (?, ?, ?, ?, 'viewer', ?, unixepoch())`,
+     VALUES (?, ?, ?, ?, 'viewer', ?, 1700000000)`,
     [id, vehicleId, ctx.user.id, sharedWithId, status]
   );
 }
@@ -42,7 +56,7 @@ async function seedShare(
 async function seedVehicle(id: string): Promise<void> {
   await ctx.sql.run(
     `INSERT INTO vehicles (id, user_id, make, model, year, created_at, updated_at)
-     VALUES (?, ?, 'Honda', 'Civic', 2020, unixepoch(), unixepoch())`,
+     VALUES (?, ?, 'Honda', 'Civic', 2020, 1700000000, 1700000000)`,
     [id, ctx.user.id]
   );
 }
