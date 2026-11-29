@@ -232,7 +232,7 @@
 									{personName(share) ?? 'Invited'}
 								</p>
 								<p
-									class="truncate text-xs {share.expired
+									class="text-xs {share.status === 'accepted' ? 'truncate' : ''} {share.expired
 										? 'text-destructive'
 										: 'text-muted-foreground'}"
 								>
