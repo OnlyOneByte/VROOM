@@ -272,6 +272,23 @@ describe('fetchOutbound', () => {
     expect(urls).toEqual(['https://93.184.215.14/b', 'https://93.184.215.15/b']);
   });
 
+  test.each(['ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL'])(
+    'Bun 1.4 connection error %s also falls back to the next address',
+    async (code) => {
+      outboundResolver.lookup = async () => ['93.184.215.14', '93.184.215.15'];
+      outboundResolver.connectUrl = urlForAddress;
+      const urls = failingFetch([code, null]);
+      const res = await fetchOutbound(
+        'https://s3.example.com/b',
+        { method: 'GET' },
+        'S3',
+        await privateEndpointPolicy()
+      );
+      expect(await res.text()).toBe('ok');
+      expect(urls).toHaveLength(2);
+    }
+  );
+
   test('a failure after connecting is not retried on another address', async () => {
     outboundResolver.lookup = async () => ['93.184.215.14', '93.184.215.15'];
     outboundResolver.connectUrl = urlForAddress;
