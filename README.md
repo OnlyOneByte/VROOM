@@ -5,7 +5,7 @@
 ![Backend Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/OnlyOneByte/VROOM/coverage-badges/backend-coverage.json)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20VROOM-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/onemorebyte)
 
-VROOM (Vehicle Record & Organization Of Maintenance) is a self-hostable app for tracking what your cars really cost: fuel, maintenance, insurance, financing and trips, with mobile-first design, analytics and backups to your own Google Drive or S3-compatible storage.
+VROOM (Vehicle Record & Organization Of Maintenance) is a self-hostable app for tracking what your cars really cost: fuel, maintenance, insurance, financing and trips, with mobile-first design, analytics and backups to your own Google Drive, S3-compatible storage or WebDAV folder.
 
 ![VROOM dashboard: total and monthly spending, active financing, and a card per vehicle](docs/screenshots/dashboard.png)
 
@@ -22,9 +22,9 @@ VROOM (Vehicle Record & Organization Of Maintenance) is a self-hostable app for 
 
 Screenshots show the demo data from `bun run db:seed`.
 
-> ⚠️ **Under active development.** Features, APIs, and database schemas may change between releases. Back up your data regularly to Google Drive or S3-compatible storage. Pin to a specific image tag rather than `latest` for stability.
+> ⚠️ **Under active development.** Features, APIs, and database schemas may change between releases. Back up your data regularly to Google Drive, S3-compatible storage or WebDAV. Pin to a specific image tag rather than `latest` for stability.
 
-> 🤖 **AI-native development.** Much of the code is written with AI assistance. Architecture decisions and feature direction come from a human developer, and every change is reviewed by someone other than its author, a human or an independent review agent, before it merges.
+> 🤖 **AI-native development.** Much of the code is written with AI assistance. Architecture decisions and feature direction come from a human developer, and project policy is that every change is reviewed by someone other than its author, a human or an independent review agent, before it merges.
 
 ## Why VROOM?
 
@@ -65,10 +65,11 @@ Screenshots show the demo data from `bun run db:seed`.
 
 ### Before you start: OAuth
 
-There is no demo account. Sign-in is OAuth only, so you need your own OAuth app before
-anyone can sign in: Google (required for production) or GitHub (enough for local
-development). The [Development Guide](docs/development.md#signing-in) has the callback URLs,
-and the [Deployment Guide](docs/deployment.md#google-oauth-setup) covers production.
+`DEMO_MODE=true` adds a read-only [demo garage](docs/deployment.md#environment-variables) anyone
+can look around without signing in. To use your own data you need your own OAuth app before
+anyone can sign in: Google, GitHub or an OpenID Connect provider. Any one of them is enough,
+in production too. The [Development Guide](docs/development.md#signing-in) has the callback
+URLs, and the [Deployment Guide](docs/deployment.md#required-in-production) covers production.
 
 ### Local Development
 
@@ -98,7 +99,8 @@ for full instructions.
 ```
 vroom/
 ├── backend/        # Bun + Hono API. One folder per domain under src/api/: routes.ts
-│                   # plus any *repository.ts it needs. Migrations in drizzle/.
+│                   # plus any *repository.ts it needs. Migrations in drizzle/
+│                   # (SQLite) and drizzle-pg/ (Postgres).
 ├── frontend/       # SvelteKit PWA. Components, services, stores, and utils
 │                   # under src/lib/; file-based routing under src/routes/.
 ├── docs/           # Architecture, development, and deployment guides
