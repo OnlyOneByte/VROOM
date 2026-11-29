@@ -6,7 +6,7 @@ import { getStorageProviderRegistry } from '../../providers/domains/storage/regi
 import { backupService } from '../backup';
 
 describe('restoring a backup from a storage provider', () => {
-  test('downloads with the same size cap as an uploaded backup', async () => {
+  test('downloads up to the largest backup a provider is sent, photos included', async () => {
     const fake = new FakeStorageProvider();
     const download = spyOn(fake, 'download').mockResolvedValue(Buffer.from('zip'));
     const lookup = spyOn(getStorageProviderRegistry(), 'getProvider').mockResolvedValue(fake);
@@ -14,7 +14,7 @@ describe('restoring a backup from a storage provider', () => {
       await backupService.downloadBackup('u-1', 'p-1', 'Backups/vroom-backup-1.zip');
       expect(download).toHaveBeenCalledWith(
         { providerType: fake.type, externalId: 'Backups/vroom-backup-1.zip' },
-        { maxBytes: CONFIG.backup.maxFileSize }
+        { maxBytes: CONFIG.backup.maxFileSize + CONFIG.backup.maxProviderPhotoBytes }
       );
     } finally {
       lookup.mockRestore();
@@ -32,15 +32,17 @@ describe('restoring a backup from a storage provider', () => {
       pathHint: '',
     });
     const lookup = spyOn(getStorageProviderRegistry(), 'getProvider').mockResolvedValue(fake);
-    const backupLimits = CONFIG.backup as { maxFileSize: number };
-    const realCap = backupLimits.maxFileSize;
+    const backupLimits = CONFIG.backup as { maxFileSize: number; maxProviderPhotoBytes: number };
+    const { maxFileSize, maxProviderPhotoBytes } = backupLimits;
     backupLimits.maxFileSize = 32;
+    backupLimits.maxProviderPhotoBytes = 0;
     try {
       const read = backupService.downloadBackup('u-1', 'p-1', ref.externalId);
       await expect(read).rejects.toBeInstanceOf(PayloadTooLargeError);
       await expect(read).rejects.toMatchObject({ statusCode: 413 });
     } finally {
-      backupLimits.maxFileSize = realCap;
+      backupLimits.maxFileSize = maxFileSize;
+      backupLimits.maxProviderPhotoBytes = maxProviderPhotoBytes;
       lookup.mockRestore();
     }
   });

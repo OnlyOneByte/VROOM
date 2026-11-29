@@ -597,7 +597,7 @@ class BackupService {
     return provider
       .download(
         { providerType: provider.type, externalId: fileRef },
-        { maxBytes: CONFIG.backup.maxFileSize }
+        { maxBytes: CONFIG.backup.maxFileSize + CONFIG.backup.maxProviderPhotoBytes }
       )
       .catch(async (error: unknown) => {
         throw await providerReadError(error, 'Backup file');
@@ -775,11 +775,24 @@ class BackupService {
     return zipToBuffer(this.backupEntries(await this.createBackup(userId), false));
   }
 
+  async exportZipBuffers(
+    userId: string,
+    wanted: { data: boolean; photos: boolean }
+  ): Promise<{ data?: Buffer; withPhotos?: Buffer }> {
+    const backup = await this.createBackup(userId);
+    const data = wanted.data ? await zipToBuffer(this.backupEntries(backup, false)) : undefined;
+    const withPhotos = wanted.photos
+      ? await zipToBuffer(this.backupEntries(backup, CONFIG.backup.maxProviderPhotoBytes))
+      : undefined;
+    return { data, withPhotos };
+  }
+
   async exportZipToFile(userId: string, path: string, options: { photos: boolean }): Promise<void> {
     const backup = await this.createBackup(userId);
     const file = await open(path, 'wx');
     try {
-      await writeZip(this.backupEntries(backup, options.photos), async (chunk) => {
+      const photos = options.photos && CONFIG.backup.maxPhotoBytes;
+      await writeZip(this.backupEntries(backup, photos), async (chunk) => {
         await file.write(chunk);
       });
     } finally {
@@ -787,7 +800,10 @@ class BackupService {
     }
   }
 
-  private async *backupEntries(backup: BackupData, withPhotos: boolean): AsyncGenerator<ZipInput> {
+  private async *backupEntries(
+    backup: BackupData,
+    photoBudget: number | false
+  ): AsyncGenerator<ZipInput> {
     for (const key of Object.keys(backup)) {
       if (key === 'metadata') continue;
       const table = TABLE_SCHEMA_MAP[key];
@@ -800,9 +816,9 @@ class BackupService {
     }
 
     let metadata: BackupMetadata = backup.metadata;
-    if (withPhotos) {
+    if (photoBudget !== false) {
       const report: PhotoExportReport = { files: [], leftOut: { overBudget: 0, unreadable: 0 } };
-      yield* photoEntries(backup.photos, CONFIG.backup.maxPhotoBytes, report);
+      yield* photoEntries(backup.photos, photoBudget, report);
       metadata = { ...metadata, photoFiles: report.files, photosLeftOut: report.leftOut };
     }
     yield { name: 'metadata.json', data: Buffer.from(JSON.stringify(metadata, null, 2), 'utf-8') };

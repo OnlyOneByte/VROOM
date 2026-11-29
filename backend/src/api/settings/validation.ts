@@ -34,6 +34,7 @@ const providerBackupSettingsSchema = z.object({
   folderPath: storagePathSchema.min(1),
   retentionCount: z.number().int().min(1).max(100),
   lastBackupAt: z.string().datetime().optional(),
+  includePhotos: z.boolean().optional(),
   sheetsSyncEnabled: z.boolean().optional(),
   sheetsSpreadsheetId: z.string().optional(),
 });

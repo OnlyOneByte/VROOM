@@ -184,6 +184,7 @@ export interface ProviderBackupSettings {
   retentionCount: number;
   lastBackupAt?: string;
   backupWarning?: string;
+  includePhotos?: boolean;
   sheetsSyncEnabled?: boolean;
   sheetsSpreadsheetId?: string;
   sheetsAutoPausedAt?: string;
