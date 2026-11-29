@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, mock, test } from 'bun:test';
 import type { Photo } from '../../../db/schema';
 import { type PhotoExportReport, photoEntries } from '../backup-photos';
 
@@ -68,5 +68,25 @@ describe('photos in a backup', () => {
 
     expect(names).toEqual([]);
     expect(report.leftOut.overBudget).toBe(1);
+  });
+
+  test('once the export is stopped, no further photo is read', async () => {
+    const stop = new AbortController();
+    const report: PhotoExportReport = { files: [], leftOut: { overBudget: 0, unreadable: 0 } };
+    const read = mock(async (p: Photo) => {
+      stop.abort(new Error('stopped'));
+      return Buffer.alloc(p.fileSize, 1);
+    });
+    const names: string[] = [];
+    const photos = [photo('new', 2, 1), photo('old', 1, 1)];
+
+    const drain = async () => {
+      for await (const entry of photoEntries(photos, 100, report, read, stop.signal))
+        names.push(entry.name);
+    };
+
+    await expect(drain()).rejects.toThrow('stopped');
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(names).toEqual(['photos/new.jpg']);
   });
 });
