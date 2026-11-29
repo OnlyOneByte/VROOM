@@ -648,6 +648,33 @@ describe('Explore: drilling from lines and car panels, and the car shortcuts', (
 		);
 	});
 
+	test('after All cars has moved focus to the split, a later update of the split leaves focus where the user put it', async () => {
+		const view = mount(
+			{ ...DEFAULT_EXPLORE, split: 'vehicle', sel: '2025-01', seg: 'rav4' },
+			{},
+			{ deferred: true }
+		);
+		const panel = await screen.findByRole('dialog');
+		await waitFor(() => expect(live('bar').find(p => p.title === 'RAV4')).toBeDefined());
+		const rav4 = live('bar').find(p => p.title === 'RAV4')!;
+		const label = (rav4['data'] as Array<{ label: string }>)[0]!.label;
+		await fireEvent.click(within(panel).getByRole('button', { name: `All cars in ${label}` }));
+		await settle();
+		const parts = within(await screen.findByRole('dialog')).getByRole('list', {
+			name: 'Split of this period'
+		});
+		await waitFor(() =>
+			expect(document.activeElement).toBe(within(parts).getAllByRole('button')[0])
+		);
+
+		const close = within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' });
+		close.focus();
+		await view.set({ query: { ...view.changes.at(-1)!, hide: ['civic'] } });
+		await view.set({ query: view.changes.at(-1)! });
+
+		expect(document.activeElement).toBe(close);
+	});
+
 	test('in a split by car, each part of the month offers Show only that car', async () => {
 		const onOnlyCar = vi.fn();
 		mount({ ...DEFAULT_EXPLORE, split: 'vehicle', sel: '2025-01' }, { onOnlyCar });
@@ -670,15 +697,28 @@ describe('Explore: drilling from lines and car panels, and the car shortcuts', (
 		expect(onAllCars).toHaveBeenCalledTimes(1);
 	});
 
-	test('the range crumb in the drill path closes the selection', async () => {
-		const { changes } = mount({ ...DEFAULT_EXPLORE, sel: '2025-01', seg: 'fuel' });
+	test('while the drill panel is open, the drill path behind it offers no buttons, and Close returns to the range', async () => {
+		const { changes } = mount(
+			{ ...DEFAULT_EXPLORE, sel: '2025-01', seg: 'fuel' },
+			{ carsText: 'RAV4', onAllCars: vi.fn() }
+		);
+		const panel = await screen.findByRole('dialog');
 		await drawn('bar');
 		const path = screen.getByRole('navigation', { name: 'Drill path', hidden: true });
 
-		await fireEvent.click(
-			within(path).getByRole('button', { name: 'Last 12 months', hidden: true })
-		);
+		expect(within(path).queryAllByRole('button', { hidden: true })).toHaveLength(0);
+		expect(within(path).getByText('Last 12 months')).toBeTruthy();
+		expect(within(path).getByText('All cars')).toBeTruthy();
+
+		await fireEvent.click(within(panel).getByRole('button', { name: 'Close' }));
 		expect(changes.at(-1)).toMatchObject({ sel: undefined, seg: undefined });
+		await waitFor(() =>
+			expect(
+				within(screen.getByRole('navigation', { name: 'Drill path' })).getByRole('button', {
+					name: 'All cars'
+				})
+			).toBeTruthy()
+		);
 	});
 
 	test('an empty filtered view names the filter and offers Clear filters', async () => {
