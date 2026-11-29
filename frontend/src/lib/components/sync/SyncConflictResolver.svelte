@@ -94,6 +94,7 @@
 				</div>
 			</DialogHeader>
 
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 			<div
 				class="min-h-0 overflow-y-auto rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 				role="region"
