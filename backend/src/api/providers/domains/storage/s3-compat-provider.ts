@@ -27,6 +27,7 @@ import {
   isProviderBusy,
   ProviderConfigError,
   readWithinSize,
+  storedFileName,
 } from './storage-provider';
 
 interface S3Credentials {
@@ -303,7 +304,7 @@ export class S3CompatProvider implements StorageProvider {
     entityId: string,
     fileName: string
   ): string {
-    const segments = [pathHint, entityType, entityId, `${randomUUID()}-${fileName}`]
+    const segments = [pathHint, entityType, entityId, `${randomUUID()}-${storedFileName(fileName)}`]
       .join('/')
       .split('/')
       .filter(Boolean);
@@ -313,6 +314,7 @@ export class S3CompatProvider implements StorageProvider {
 
   private buildRawKey(rawPath: string, fileName: string): string {
     const cleanPath = rawPath.replace(/^\/+/, '').replace(/\/+$/, '');
-    return cleanPath ? `${cleanPath}/${fileName}` : fileName;
+    const name = storedFileName(fileName);
+    return cleanPath ? `${cleanPath}/${name}` : name;
   }
 }
