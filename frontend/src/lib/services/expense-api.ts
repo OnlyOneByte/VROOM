@@ -184,6 +184,10 @@ export const expenseApi = {
 		return apiClient.get<ExpenseSummary>(`/expenses/summary${qs}`);
 	},
 
+	async getExpenseCount(): Promise<number> {
+		return (await apiClient.get<{ expenseCount: number }>('/expenses/count')).expenseCount;
+	},
+
 	async createExpense(
 		expense: Partial<Expense> & { vehicleId: string; category: ExpenseCategory; amount: number },
 		clientId?: string

@@ -713,6 +713,18 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
       .map(([period, bucket]) => ({ period, ...bucket }));
   }
 
+  async countAll(filters: Pick<ExpenseSummaryFilters, 'userId' | 'vehicleId' | 'hideFinancials'>) {
+    try {
+      const [row] = await this.db
+        .select({ expenseCount: countNum() })
+        .from(expenses)
+        .where(and(eq(expenses.userId, filters.userId), ...summaryVisibility(filters)));
+      return Number(row?.expenseCount) || 0;
+    } catch (error) {
+      throw new DatabaseError('Failed to count expenses', error);
+    }
+  }
+
   async getSummary(filters: ExpenseSummaryFilters): Promise<ExpenseSummary> {
     try {
       const periodConditions: SQL[] = [eq(expenses.userId, filters.userId)];

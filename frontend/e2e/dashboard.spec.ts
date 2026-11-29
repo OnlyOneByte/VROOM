@@ -71,10 +71,8 @@ function monthly(groupBy: 'none' | 'vehicle') {
 }
 
 async function mockDashboard(page: Page, overdue = true) {
-	await page.route('**/api/v1/expenses/summary**', route => {
-		const period = new URL(route.request().url()).searchParams.get('period');
-		return json(route, period === 'all' ? { ...SUMMARY_30D, expenseCount: 40 } : SUMMARY_30D);
-	});
+	await page.route('**/api/v1/expenses/summary**', route => json(route, SUMMARY_30D));
+	await page.route('**/api/v1/expenses/count', route => json(route, { expenseCount: 40 }));
 	await page.route('**/api/v1/analytics/query**', route => {
 		const params = new URL(route.request().url()).searchParams;
 		if (params.get('metric') === 'costPerDistance') return json(route, PER_DISTANCE);

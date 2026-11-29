@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('#lib/services/expense-api.ts', () => ({
-	expenseApi: { getExpenseSummary: () => Promise.resolve({ expenseCount: 1 }) }
+	expenseApi: { getExpenseCount: () => Promise.resolve(1) }
 }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
