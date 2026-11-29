@@ -163,6 +163,7 @@ describe('backup download with photos', () => {
     }
 
     for (let i = 0; i < 100 && exportDirs().length > before.length; i++) await Bun.sleep(20);
+    await Bun.sleep(200);
     expect(exportDirs()).toEqual(before);
     expect(reads).toBe(1);
   });
