@@ -17,6 +17,8 @@
 	let showModal = $state(false);
 	let currentConflict = $state<SyncConflict | null>(null);
 	let resolving = $state(false);
+	let failed = $state(false);
+	let opening = 0;
 
 	let dismissedBatch = $state<SyncConflict[] | null>(null);
 
@@ -24,6 +26,8 @@
 		const conflicts = syncConflicts.current;
 		if (conflicts.length > 0 && !showModal && conflicts !== dismissedBatch) {
 			currentConflict = conflicts[0] ?? null;
+			opening++;
+			failed = false;
 			showModal = true;
 		}
 	});
@@ -32,6 +36,8 @@
 		if (!currentConflict) return;
 
 		resolving = true;
+		failed = false;
+		const attempt = opening;
 
 		try {
 			const success = await syncManager.resolveConflict(currentConflict, resolution);
@@ -45,8 +51,11 @@
 				} else {
 					closeModal();
 				}
+			} else if (attempt === opening) {
+				failed = true;
 			}
 		} catch (error) {
+			if (attempt === opening) failed = true;
 			if (import.meta.env.DEV) console.error('Failed to resolve conflict:', error);
 		} finally {
 			resolving = false;
@@ -54,6 +63,7 @@
 	}
 
 	function closeModal() {
+		failed = false;
 		dismissedBatch = syncConflicts.current;
 		showModal = false;
 		currentConflict = null;
@@ -197,6 +207,16 @@
 					</div>
 				</div>
 			</ScrollArea>
+
+			{#if failed}
+				<Alert variant="destructive" role="alert">
+					<TriangleAlert class="h-4 w-4" />
+					<AlertTitle>Couldn't save your choice</AlertTitle>
+					<AlertDescription>
+						It may not have reached the server. Check your connection, then choose again.
+					</AlertDescription>
+				</Alert>
+			{/if}
 
 			<div class="flex flex-col sm:flex-row gap-3 pt-4 border-t border-border">
 				<Button onclick={() => resolveConflict('keep_local')} disabled={resolving} class="flex-1">
