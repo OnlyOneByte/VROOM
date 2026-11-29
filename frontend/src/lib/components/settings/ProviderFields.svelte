@@ -264,6 +264,8 @@
 				<Label for={id}>{secret.label}</Label>
 				{#if needed.has(secret.key)}<span class="text-sm text-muted-foreground" aria-hidden="true">
 						*
+					</span>{:else if !secret.required}<span class="text-sm text-muted-foreground">
+						(optional)
 					</span>{/if}
 			</div>
 			<Input
