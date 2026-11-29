@@ -28,7 +28,8 @@ import {
 } from '../../../utils/outbound-url';
 import { resolveModelSettings } from '../domains/model/model-registry';
 import { postModelJson } from '../domains/model/model-transport';
-import { s3RequestHandlerFor, s3RequestTimeoutMs } from '../domains/storage/s3-compat-provider';
+import { s3RequestHandlerFor } from '../domains/storage/s3-compat-provider';
+import { transferTimeoutMs as s3RequestTimeoutMs } from '../domains/storage/storage-provider';
 import { healthCodeOf } from '../provider-status';
 import { classifyPhotosApiError } from '../services/google-photos-service';
 

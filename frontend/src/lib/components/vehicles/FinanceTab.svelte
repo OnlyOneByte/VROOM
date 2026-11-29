@@ -21,7 +21,7 @@
 	import {
 		calculateAmortizationSchedule,
 		calculatePayoffDate,
-		derivePaymentEntries,
+		paymentEntriesFromSchedule,
 		resolveCurrentOdometer,
 		showsPaymentSchedule
 	} from '#lib/utils/financing-calculations.ts';
@@ -104,6 +104,20 @@
 		}
 	});
 
+	async function loadFinancialExpenses(): Promise<Expense[]> {
+		const financialExpenses: Expense[] = [];
+		for (let offset = 0; ; offset += EXPENSE_PAGE_SIZE) {
+			const page = await expenseApi.getExpensesByVehicle(vehicleId, {
+				limit: EXPENSE_PAGE_SIZE,
+				offset,
+				category: 'financial'
+			});
+			financialExpenses.push(...page.data);
+			if (!page.pagination.hasMore || page.data.length === 0) break;
+		}
+		return financialExpenses;
+	}
+
 	async function loadPaymentHistory() {
 		if (!vehicle?.financing?.isActive) return;
 
@@ -112,21 +126,12 @@
 		hasAttemptedPaymentLoad = true;
 
 		try {
-			const financingId = vehicle.financing.id;
-			const financialExpenses: Expense[] = [];
-			for (let offset = 0; ; offset += EXPENSE_PAGE_SIZE) {
-				const page = await expenseApi.getExpensesByVehicle(vehicleId, {
-					limit: EXPENSE_PAGE_SIZE,
-					offset,
-					category: 'financial'
-				});
-				financialExpenses.push(...page.data);
-				if (!page.pagination.hasMore || page.data.length === 0) break;
-			}
-			const financingExpenses = financialExpenses.filter(
-				e => e.sourceType === 'financing' && e.sourceId === financingId
-			);
-			payments = derivePaymentEntries(financingExpenses, vehicle.financing);
+			const financing = vehicle.financing;
+			const [financialExpenses, schedule] = await Promise.all([
+				loadFinancialExpenses(),
+				vehicleApi.getPaymentSchedule(financing.id)
+			]);
+			payments = paymentEntriesFromSchedule(schedule, financialExpenses, financing);
 			paymentsLoaded = true;
 		} catch (error) {
 			if (import.meta.env.DEV) console.error('Error loading payment history:', error);

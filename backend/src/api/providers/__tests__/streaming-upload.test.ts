@@ -10,6 +10,8 @@ import { S3CompatProvider } from '../domains/storage/s3-compat-provider';
 import {
   credentialFailureOf,
   type FileUploadParams,
+  fileParts,
+  isProviderBusy,
   UPLOAD_PART_BYTES,
 } from '../domains/storage/storage-provider';
 import { WebDavProvider } from '../domains/storage/webdav-provider';
@@ -165,7 +167,9 @@ describe('S3 uploads a backup file in parts', () => {
   });
 });
 
-function fakeDrive(options: { startStatus?: number; wrongRange?: boolean } = {}) {
+function fakeDrive(
+  options: { startStatus?: number; startBody?: unknown; wrongRange?: boolean } = {}
+) {
   const received: Buffer[] = [];
   const requests: { method: string; range: string | null; auth: string | null; length: number }[] =
     [];
@@ -183,12 +187,17 @@ function fakeDrive(options: { startStatus?: number; wrongRange?: boolean } = {})
         length: body.length,
       });
       if (req.method === 'POST') {
-        if (options.startStatus) return new Response(null, { status: options.startStatus });
+        if (options.startStatus) {
+          return Response.json(options.startBody ?? {}, { status: options.startStatus });
+        }
         expect(url.searchParams.get('uploadType')).toBe('resumable');
         metadata = JSON.parse(body.toString());
         return new Response(null, { headers: { location: `${url.origin}/session/1` } });
       }
       received.push(body);
+      if (req.headers.get('content-range') === 'bytes */0') {
+        return Response.json({ id: 'empty-1' });
+      }
       const total = Number(req.headers.get('content-range')?.split('/')[1]);
       const have = received.reduce((n, b) => n + b.length, 0);
       if (have === total) return Response.json({ id: 'file-1', webViewLink: 'https://drive/f1' });
@@ -196,9 +205,10 @@ function fakeDrive(options: { startStatus?: number; wrongRange?: boolean } = {})
       return new Response(null, { status: 308, headers: { range: `bytes=0-${end}` } });
     },
   });
+  let tokens = 0;
   const service = new GoogleDriveService('refresh', {} as drive_v3.Drive, {
     url: `http://127.0.0.1:${server.port}/upload`,
-    accessToken: async () => 'token-1',
+    accessToken: async () => `token-${++tokens}`,
   });
   return { server, service, received, requests, metadata: () => metadata };
 }
@@ -223,7 +233,12 @@ describe('Google Drive uploads a backup file in resumable chunks', () => {
         `bytes ${2 * UPLOAD_PART_BYTES}-${large.bytes.length - 1}/${large.bytes.length}`,
       ]);
       expect(Math.max(...chunks.map((r) => r.length))).toBeLessThanOrEqual(UPLOAD_PART_BYTES);
-      expect(drive.requests.every((r) => r.auth === 'Bearer token-1')).toBe(true);
+      expect(drive.requests.map((r) => r.auth)).toEqual([
+        'Bearer token-1',
+        'Bearer token-2',
+        'Bearer token-3',
+        'Bearer token-4',
+      ]);
       expect(Buffer.concat(drive.received).equals(large.bytes)).toBe(true);
     } finally {
       drive.server.stop(true);
@@ -264,6 +279,70 @@ describe('Google Drive uploads a backup file in resumable chunks', () => {
   });
 });
 
+describe('Google Drive upload edge cases', () => {
+  test('a refusal for rate limiting is a busy provider, not a credential failure', async () => {
+    const drive = fakeDrive({
+      startStatus: 403,
+      startBody: { error: { errors: [{ reason: 'userRateLimitExceeded' }] } },
+    });
+    try {
+      const failure = await drive.service
+        .uploadFileFromPath(
+          'b.zip',
+          { path: small.path, size: small.bytes.length },
+          'application/zip'
+        )
+        .catch((error: unknown) => error);
+
+      expect(credentialFailureOf(failure)).toBeNull();
+      expect(isProviderBusy(failure)).toBe(true);
+    } finally {
+      drive.server.stop(true);
+    }
+  });
+
+  test('an empty file is finished with a single empty request', async () => {
+    const drive = fakeDrive();
+    const empty = join(dir, 'empty.zip');
+    await writeFile(empty, Buffer.alloc(0));
+    try {
+      const file = await drive.service.uploadFileFromPath(
+        'e.zip',
+        { path: empty, size: 0 },
+        'application/zip'
+      );
+
+      expect(file.id).toBe('empty-1');
+      expect(drive.requests.map((r) => r.range)).toEqual([null, 'bytes */0']);
+    } finally {
+      drive.server.stop(true);
+    }
+  });
+});
+
+describe('reading a file in parts', () => {
+  test('a file shorter than its stated size is refused rather than padded', async () => {
+    const read = async () => {
+      for await (const _part of fileParts(small.path, small.bytes.length + 10)) {
+      }
+    };
+
+    await expect(read()).rejects.toThrow('The file changed while it was being uploaded');
+  });
+
+  test('S3 refuses a file over the multipart limit before sending anything', async () => {
+    const s3 = fakeS3();
+    try {
+      const huge = { ...params(small), size: 10_001 * UPLOAD_PART_BYTES };
+
+      await expect(s3.provider.uploadFile(huge)).rejects.toThrow('too large');
+      expect(s3.seen).toEqual([]);
+    } finally {
+      s3.server.stop(true);
+    }
+  });
+});
+
 describe('WebDAV uploads a backup file from disk', () => {
   const dav = startFakeWebDav();
   afterAll(() => dav.stop());
@@ -278,7 +357,23 @@ describe('WebDAV uploads a backup file from disk', () => {
     const ref = await provider.uploadFile(params(large));
 
     expect(ref.externalId).toBe('Backups/vroom-backup-1.zip');
+    const put = dav.requests.find((r) => r.method === 'PUT');
+    expect(put?.contentLength).toBe(String(large.bytes.length));
     const stored = dav.files.get(`${new URL(dav.url).pathname}Backups/vroom-backup-1.zip`);
     expect(stored && Buffer.from(stored).equals(large.bytes)).toBe(true);
+  });
+
+  test('a file whose size is not the stated size is refused before anything is sent', async () => {
+    const provider = new WebDavProvider(
+      { url: dav.url, username: dav.username },
+      dav.password,
+      ALLOW_PRIVATE
+    );
+    const before = dav.requests.length;
+
+    await expect(
+      provider.uploadFile({ ...params(large), fileName: 'cut.zip', size: 100 })
+    ).rejects.toThrow('The file changed while it was being uploaded');
+    expect(dav.requests.length).toBe(before);
   });
 });

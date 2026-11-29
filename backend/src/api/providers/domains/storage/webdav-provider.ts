@@ -3,7 +3,6 @@ import { ValidationError } from '../../../../errors';
 import { fetchOutbound, type PrivateEndpointPolicy } from '../../../../utils/outbound-url';
 import { assertSafeStoragePath } from '../../../../utils/paths';
 import { OPERATION_TIMEOUTS } from '../../../../utils/timeout';
-import { s3RequestTimeoutMs } from './s3-compat-provider';
 import {
   credentialFailureOf,
   type DownloadOptions,
@@ -16,6 +15,7 @@ import {
   type StorageProvider,
   type StorageRef,
   storedFileName,
+  transferTimeoutMs,
   type UploadParams,
 } from './storage-provider';
 
@@ -94,8 +94,12 @@ export class WebDavProvider implements StorageProvider {
     return this.put(params, params.buffer, params.buffer.length);
   }
 
-  uploadFile(params: FileUploadParams): Promise<StorageRef> {
-    return this.put(params, Bun.file(params.filePath), params.size);
+  async uploadFile(params: FileUploadParams): Promise<StorageRef> {
+    const file = Bun.file(params.filePath);
+    if (file.size !== params.size) {
+      throw new Error('The file changed while it was being uploaded');
+    }
+    return this.put(params, file, params.size);
   }
 
   private async put(
@@ -114,8 +118,8 @@ export class WebDavProvider implements StorageProvider {
     const key = [...folder, name].join('/');
     const res = await this.send('PUT', key, {
       body,
-      headers: { 'content-type': params.mimeType, 'content-length': String(size) },
-      timeoutMs: s3RequestTimeoutMs(size),
+      headers: { 'content-type': params.mimeType },
+      timeoutMs: transferTimeoutMs(size),
     });
     await res.body?.cancel();
     return { providerType: this.type, externalId: key };
@@ -123,7 +127,7 @@ export class WebDavProvider implements StorageProvider {
 
   async download(ref: StorageRef, options?: DownloadOptions): Promise<Buffer> {
     const res = await this.send('GET', ref.externalId, {
-      timeoutMs: s3RequestTimeoutMs(options?.maxBytes ?? 0),
+      timeoutMs: transferTimeoutMs(options?.maxBytes ?? 0),
     });
     if (!res.body) return Buffer.alloc(0);
     if (options?.maxBytes === undefined) return Buffer.from(await res.arrayBuffer());

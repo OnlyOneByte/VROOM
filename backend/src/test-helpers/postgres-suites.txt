@@ -60,6 +60,7 @@ src/api/auth/__tests__/session-cookie-reissue.test.ts
 src/api/auth/__tests__/session-cookie-security-attributes.test.ts
 src/api/auth/__tests__/session-details.test.ts
 src/api/auth/__tests__/session-ids-at-rest.test.ts
+src/api/auth/__tests__/sign-in-method-changes.test.ts
 src/api/auth/__tests__/unlink-account-http.test.ts
 src/api/auth/__tests__/unlink-last-account-race.test.ts
 src/api/calendar/__tests__/calendar-feed-http.test.ts
@@ -117,6 +118,7 @@ src/api/expenses/__tests__/update-unlink-financing.test.ts
 src/api/financing/__tests__/financing-balance.property.test.ts
 src/api/financing/__tests__/financing-deactivate-hook.test.ts
 src/api/financing/__tests__/financing-get-contract.test.ts
+src/api/financing/__tests__/financing-payment-schedule.test.ts
 src/api/financing/__tests__/financing-vehicle-ownership-404.test.ts
 src/api/financing/__tests__/payoff-atomicity.test.ts
 src/api/financing/__tests__/refinance-balance-reset.test.ts
