@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import AdmZip from 'adm-zip';
 import { CONFIG } from '../../config';
 import { seedGarage } from '../../db/seed';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../test-helpers/http-client';
+import { ZipArchive } from '../../test-helpers/zip-archive';
 import {
   compareBackups,
   exportBackup,
@@ -66,7 +66,7 @@ describe('the SQLite to Postgres move script', () => {
     const before = join(dir, `move-full-${process.pid}.zip`);
     const after = join(dir, `move-empty-${process.pid}.zip`);
     await exportBackup(base, session, before);
-    const zip = new AdmZip(before);
+    const zip = new ZipArchive(before);
     const entry = zip.getEntry('expenses.csv');
     const header = entry?.getData().toString('utf-8').split('\n')[0] ?? '';
     zip.updateFile('expenses.csv', Buffer.from(`${header}\n`, 'utf-8'));

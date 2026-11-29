@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import AdmZip from 'adm-zip';
 import { parse } from 'csv-parse/sync';
 import { stringify } from 'csv-stringify/sync';
 import type { Column, Table } from 'drizzle-orm';
@@ -57,6 +56,7 @@ import { minorUnitScale } from '../../utils/money';
 import { joinStoragePath, storagePathSchema } from '../../utils/paths';
 import { unitPreferencesSchema } from '../../utils/unit-preferences-schema';
 import { ownedVehiclesScope } from '../../utils/vehicle-access';
+import { inspectZip, readZipEntries, type ZipInput, zipToBuffer } from '../../utils/zip';
 import { storageProviderDescriptor } from '../providers/domains/storage/registry';
 import {
   credentialCodeOf,
@@ -764,9 +764,12 @@ class BackupService {
 
   async exportAsZip(userId: string): Promise<Buffer> {
     const backup = await this.createBackup(userId);
-    const zip = new AdmZip();
-
-    zip.addFile('metadata.json', Buffer.from(JSON.stringify(backup.metadata, null, 2), 'utf-8'));
+    const entries: ZipInput[] = [
+      {
+        name: 'metadata.json',
+        data: Buffer.from(JSON.stringify(backup.metadata, null, 2), 'utf-8'),
+      },
+    ];
 
     for (const key of Object.keys(backup)) {
       if (key === 'metadata') continue;
@@ -775,11 +778,11 @@ class BackupService {
       if (table && filename) {
         const data = backup[key as keyof BackupData] as Record<string, unknown>[];
         const csv = this.convertToCSV(data, Object.keys(getTableColumns(table)));
-        zip.addFile(filename, Buffer.from(csv, 'utf-8'));
+        entries.push({ name: filename, data: Buffer.from(csv, 'utf-8') });
       }
     }
 
-    return zip.toBuffer();
+    return zipToBuffer(entries);
   }
 
   private convertToCSV(data: Record<string, unknown>[], columns: string[]): string {
@@ -807,46 +810,49 @@ class BackupService {
   }
 
   async parseZipBackup(file: Buffer, accountCurrency?: string): Promise<ParsedBackupData> {
-    const zip = new AdmZip(file);
-    const zipEntries = zip.getEntries();
+    const zipEntries = inspectZip(file);
 
     for (const e of zipEntries) {
       // Entry sizes are attacker-declared: check the compression ratio before inflating.
-      const compressed = e.header?.compressedSize ?? 0;
-      const uncompressed = e.header?.size ?? 0;
+      const compressed = e.compressedSize;
+      const uncompressed = e.size;
       if (compressed > 0 && uncompressed / compressed > CONFIG.backup.maxCompressionRatio) {
         throw new ValidationError(
-          `Backup archive entry "${e.entryName}" has a suspicious compression ratio ` +
+          `Backup archive entry "${e.name}" has a suspicious compression ratio ` +
             `(${Math.round(uncompressed / compressed)}x exceeds the ${CONFIG.backup.maxCompressionRatio}x limit) — possible zip bomb`
         );
       }
     }
 
-    const totalUncompressed = zipEntries.reduce((sum, e) => sum + (e.header?.size ?? 0), 0);
+    const totalUncompressed = zipEntries.reduce((sum, e) => sum + e.size, 0);
     if (totalUncompressed > CONFIG.backup.maxUncompressedSize) {
       throw new ValidationError(
         `Backup archive is too large when decompressed (${totalUncompressed} bytes exceeds the ${CONFIG.backup.maxUncompressedSize}-byte limit)`
       );
     }
 
-    const fileNames = zipEntries.map((entry) => entry.entryName);
+    const fileNames = zipEntries.map((entry) => entry.name);
     const missingFiles = getRequiredBackupFiles().filter((file) => !fileNames.includes(file));
 
     if (missingFiles.length > 0) {
       throw new ValidationError(`Missing required files: ${missingFiles.join(', ')}`);
     }
 
-    const metadataEntry = zip.getEntry('metadata.json');
+    const contents = readZipEntries(
+      file,
+      new Set(['metadata.json', ...Object.values(TABLE_FILENAME_MAP)])
+    );
+    const metadataEntry = contents.get('metadata.json');
     if (!metadataEntry) {
       throw new ValidationError('metadata.json not found in backup archive');
     }
 
-    const metadata = JSON.parse(metadataEntry.getData().toString('utf-8')) as BackupMetadata;
+    const metadata = JSON.parse(Buffer.from(metadataEntry).toString('utf-8')) as BackupMetadata;
 
     const getCSVData = (fileName: string): Record<string, unknown>[] => {
-      const entry = zip.getEntry(fileName);
+      const entry = contents.get(fileName);
       if (!entry) return [];
-      return this.parseCSV(entry.getData().toString('utf-8'));
+      return this.parseCSV(Buffer.from(entry).toString('utf-8'));
     };
 
     const rawTables = upgradeBackupTables(

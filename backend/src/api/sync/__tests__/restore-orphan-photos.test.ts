@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import AdmZip from 'adm-zip';
 import {
   createTestApp,
   type DataEnvelope,
@@ -7,6 +6,7 @@ import {
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
+import { ZipArchive } from '../../../test-helpers/zip-archive';
 
 let ctx: TestApp;
 
@@ -72,7 +72,7 @@ describe('an orphaned photo row does not make backups unrestorable', () => {
 
   test('an old-format 1.0.0 ZIP carrying an orphan photo and its ref restores without them', async () => {
     const userId = ctx.user.id;
-    const zip = new AdmZip();
+    const zip = new ZipArchive();
     zip.addFile(
       'metadata.json',
       Buffer.from(

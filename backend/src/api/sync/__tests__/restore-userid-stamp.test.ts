@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import AdmZip from 'adm-zip';
 import { ConflictError } from '../../../errors';
 import {
   createTestApp,
@@ -8,6 +7,7 @@ import {
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
+import { ZipArchive } from '../../../test-helpers/zip-archive';
 
 let ctx: TestApp;
 
@@ -61,7 +61,7 @@ describe('restore stamps the importer userId (cross-tenant write guard)', () => 
 
     const { backupService } = await import('../backup');
     const { restoreService } = await import('../restore');
-    const AdmZip = (await import('adm-zip')).default;
+    const ZipArchive = (await import('../../../test-helpers/zip-archive')).ZipArchive;
 
     const zip = await backupService.exportAsZip(ctx.user.id);
 
@@ -72,7 +72,7 @@ describe('restore stamps the importer userId (cross-tenant write guard)', () => 
       .insert(schema.users)
       .values({ id: foreignId, email: 'victim@test.com', displayName: 'Victim' });
 
-    const archive = new AdmZip(zip);
+    const archive = new ZipArchive(zip);
     const vehiclesCsv = archive.getEntry('vehicles.csv')?.getData().toString('utf-8');
     expect(vehiclesCsv, 'export contains vehicles.csv').toBeTruthy();
     const tampered = (vehiclesCsv as string).split(ctx.user.id).join(foreignId);
@@ -119,7 +119,7 @@ describe('restore stamps the importer userId (cross-tenant write guard)', () => 
 
     const { backupService } = await import('../backup');
     const { restoreService } = await import('../restore');
-    const AdmZip = (await import('adm-zip')).default;
+    const ZipArchive = (await import('../../../test-helpers/zip-archive')).ZipArchive;
     const zip = await backupService.exportAsZip(ctx.user.id);
 
     const db = (await import('../../../app-context')).appContext().asyncDb;
@@ -129,7 +129,7 @@ describe('restore stamps the importer userId (cross-tenant write guard)', () => 
       .insert(schema.users)
       .values({ id: foreignId, email: 'victim2@test.com', displayName: 'Victim2' });
 
-    const archive = new AdmZip(zip);
+    const archive = new ZipArchive(zip);
     const policiesCsv = archive.getEntry('insurance_policies.csv')?.getData().toString('utf-8');
     expect(policiesCsv, 'export contains insurance_policies.csv').toBeTruthy();
     const tampered = (policiesCsv as string).split(ctx.user.id).join(foreignId);
@@ -167,7 +167,7 @@ describe('restore stamps the importer userId (cross-tenant write guard)', () => 
 
     const { backupService } = await import('../backup');
     const { restoreService } = await import('../restore');
-    const AdmZip = (await import('adm-zip')).default;
+    const ZipArchive = (await import('../../../test-helpers/zip-archive')).ZipArchive;
     const zip = await backupService.exportAsZip(ctx.user.id);
 
     const db = (await import('../../../app-context')).appContext().asyncDb;
@@ -177,7 +177,7 @@ describe('restore stamps the importer userId (cross-tenant write guard)', () => 
       .insert(schema.users)
       .values({ id: foreignId, email: 'victim3@test.com', displayName: 'Victim3' });
 
-    const archive = new AdmZip(zip);
+    const archive = new ZipArchive(zip);
     const photosCsv = archive.getEntry('photos.csv')?.getData().toString('utf-8');
     expect(photosCsv, 'export contains photos.csv').toBeTruthy();
     const tampered = (photosCsv as string).split(ctx.user.id).join(foreignId);
@@ -277,7 +277,7 @@ describe('restore after the account record is recreated (same person, new user i
 
   test('a pre-cents 1.0.0 ZIP from an old account record restores into the new one', async () => {
     const oldId = ctx.user.id;
-    const zip = new AdmZip();
+    const zip = new ZipArchive();
     zip.addFile(
       'metadata.json',
       Buffer.from(
@@ -388,7 +388,7 @@ describe('restore after the account record is recreated (same person, new user i
       'INSERT INTO user_preferences (user_id, currency_unit, backup_config) VALUES (?, ?, ?)',
       [newId, 'EUR', JSON.stringify(backupConfig)]
     );
-    const zip = new AdmZip();
+    const zip = new ZipArchive();
     zip.addFile(
       'metadata.json',
       Buffer.from(
@@ -515,7 +515,7 @@ describe('restore after the account record is recreated (same person, new user i
        VALUES ('ref-old-s3', 'photo-old-s3', 's3-old', 'vehicle/v/old.jpg', 'active')`
     );
     const { backupService } = await import('../backup');
-    const archive = new AdmZip(await backupService.exportAsZip(ctx.user.id));
+    const archive = new ZipArchive(await backupService.exportAsZip(ctx.user.id));
     const metadata = JSON.parse(archive.getEntry('metadata.json')?.getData().toString() ?? '{}');
     metadata.storageProviders = { 's3-old': 's3:https://S3.Example.com//vroom-photos' };
     archive.updateFile('metadata.json', Buffer.from(JSON.stringify(metadata), 'utf-8'));
@@ -554,7 +554,7 @@ describe('restore after the account record is recreated (same person, new user i
 
   test('refs from two old providers for the same account collapse to one link', async () => {
     const zip = await backupWithDrivePhoto();
-    const archive = new AdmZip(zip);
+    const archive = new ZipArchive(zip);
     const metadata = JSON.parse(archive.getEntry('metadata.json')?.getData().toString() ?? '{}');
     metadata.storageProviders['prov-older'] = 'google-drive:owner@drive.test';
     archive.updateFile('metadata.json', Buffer.from(JSON.stringify(metadata), 'utf-8'));
@@ -598,7 +598,7 @@ describe('restore after the account record is recreated (same person, new user i
   });
 
   test('a backup without provider identities restores photos without links, as before', async () => {
-    const original = new AdmZip(await backupWithDrivePhoto());
+    const original = new ZipArchive(await backupWithDrivePhoto());
     const metadata = JSON.parse(original.getEntry('metadata.json')?.getData().toString() ?? '{}');
     expect(metadata.storageProviders).toEqual({ 'prov-before': 'google-drive:owner@drive.test' });
     delete metadata.storageProviders;

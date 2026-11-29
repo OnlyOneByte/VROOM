@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import AdmZip from 'adm-zip';
 import { appContext } from '../../../app-context';
 import {
   assignServerRole,
@@ -9,6 +8,7 @@ import {
 } from '../../../permissions/grants';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { ZipArchive } from '../../../test-helpers/zip-archive';
 
 let ctx: TestApp;
 let vehicleId: string;
@@ -93,7 +93,7 @@ describe('restore re-creates role assignments from restored accepted shares only
 
   test('a crafted backup claiming an accepted share for someone who never accepted grants no role', async () => {
     await seedMember('never-accepted-1', 'editor', 'declined');
-    const zip = new AdmZip(await exportZip());
+    const zip = new ZipArchive(await exportZip());
     const shares = zip.getEntry('vehicle_shares.csv')?.getData().toString('utf-8') ?? '';
     const [header = ''] = shares.split('\n');
     const row: Record<string, string> = {
@@ -121,7 +121,7 @@ describe('restore re-creates role assignments from restored accepted shares only
 
   test('role, assignment and override rows in a crafted backup are ignored', async () => {
     await seedMember('stranger-1', 'viewer', 'declined');
-    const zip = new AdmZip(await exportZip());
+    const zip = new ZipArchive(await exportZip());
     zip.addFile(
       'roles.csv',
       csv([{ id: 'forged-role', scope: 'server', key: 'admin', name: 'Admin', builtIn: 'true' }])

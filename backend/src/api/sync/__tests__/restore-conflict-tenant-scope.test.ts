@@ -39,7 +39,7 @@ describe('restore merge stays inside the importing account', () => {
     const myExpenseId = await createExpense(myVehicleId);
     const { backupService } = await import('../backup');
     const { restoreService } = await import('../restore');
-    const AdmZip = (await import('adm-zip')).default;
+    const ZipArchive = (await import('../../../test-helpers/zip-archive')).ZipArchive;
     const zip = await backupService.exportAsZip(ctx.user.id);
 
     const db = (await import('../../../app-context')).appContext().asyncDb;
@@ -57,7 +57,7 @@ describe('restore merge stays inside the importing account', () => {
       year: 2023,
     });
 
-    const archive = new AdmZip(zip);
+    const archive = new ZipArchive(zip);
     for (const entry of archive.getEntries()) {
       if (!entry.entryName.endsWith('.csv')) continue;
       const csv = entry.getData().toString('utf-8');

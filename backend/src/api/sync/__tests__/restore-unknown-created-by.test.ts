@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import AdmZip from 'adm-zip';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { ZipArchive } from '../../../test-helpers/zip-archive';
 
 let ctx: TestApp;
 
@@ -48,7 +48,7 @@ describe('restore of a backup whose created_by names a user absent from this ins
       [vehicleId, ctx.user.id]
     );
 
-    const zip = new AdmZip(await backupService.exportAsZip(ctx.user.id));
+    const zip = new ZipArchive(await backupService.exportAsZip(ctx.user.id));
     const entry = zip.getEntry('expenses.csv');
     if (!entry) throw new Error('expenses.csv missing from the exported backup');
     const csv = entry.getData().toString('utf-8');

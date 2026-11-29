@@ -47,9 +47,9 @@ describe('an unreadable restore upload is a 400, not a 500', () => {
 
   test('a genuine backup ZIP with one malformed CSV is refused with the same validation error', async () => {
     const { backupService } = await import('../backup');
-    const AdmZip = (await import('adm-zip')).default;
+    const ZipArchive = (await import('../../../test-helpers/zip-archive')).ZipArchive;
 
-    const zip = new AdmZip(await backupService.exportAsZip(ctx.user.id));
+    const zip = new ZipArchive(await backupService.exportAsZip(ctx.user.id));
     const expensesCsv = zip.getEntry('expenses.csv')?.getData().toString('utf-8') ?? '';
     const columnCount = expensesCsv.split('\n')[0].split(',').length;
     zip.updateFile(
@@ -66,8 +66,8 @@ describe('an unreadable restore upload is a 400, not a 500', () => {
   });
 
   test("the parser's own refusals keep their specific message rather than being re-labelled", async () => {
-    const AdmZip = (await import('adm-zip')).default;
-    const emptyZip = new AdmZip();
+    const ZipArchive = (await import('../../../test-helpers/zip-archive')).ZipArchive;
+    const emptyZip = new ZipArchive();
     emptyZip.addFile('readme.txt', Buffer.from('nothing to see', 'utf-8'));
 
     const res = await upload(emptyZip.toBuffer());

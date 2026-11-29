@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import AdmZip from 'adm-zip';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { createInvitee } from '../../../test-helpers/invitee';
 import { seedCar, shareCar } from '../../../test-helpers/members';
+import { ZipArchive } from '../../../test-helpers/zip-archive';
 
 let ctx: TestApp;
 const CAR = 'authors-car';
@@ -15,7 +15,7 @@ async function authorOf(table: string, id: string): Promise<string | null> {
   ).created_by;
 }
 
-function forgeAuthor(zip: AdmZip, file: string, rowId: string, author: string): void {
+function forgeAuthor(zip: ZipArchive, file: string, rowId: string, author: string): void {
   const csv = zip.getEntry(file)?.getData().toString('utf-8') ?? '';
   const [header = '', ...lines] = csv.trimEnd().split('\n');
   const authorColumn = header.split(',').findIndex((h) => h.replace(/"/g, '') === 'createdBy');
@@ -34,9 +34,9 @@ async function restore(zip: Buffer): Promise<void> {
   expect(result.success, JSON.stringify(result)).toBe(true);
 }
 
-async function exportZip(): Promise<AdmZip> {
+async function exportZip(): Promise<ZipArchive> {
   const { backupService } = await import('../backup');
-  return new AdmZip(await backupService.exportAsZip(ctx.user.id));
+  return new ZipArchive(await backupService.exportAsZip(ctx.user.id));
 }
 
 beforeEach(async () => {

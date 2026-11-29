@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import AdmZip from 'adm-zip';
 import { parse } from 'csv-parse/sync';
 import { stringify } from 'csv-stringify/sync';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { ZipArchive } from '../../../test-helpers/zip-archive';
 
 let ctx: TestApp;
 
@@ -13,7 +13,7 @@ beforeEach(async () => {
 afterEach(() => ctx.close());
 
 function patchColumn(zipBuffer: Buffer, filename: string, column: string, rawCell: string): Buffer {
-  const zip = new AdmZip(zipBuffer);
+  const zip = new ZipArchive(zipBuffer);
   const entry = zip.getEntry(filename);
   if (!entry) throw new Error(`${filename} missing from the exported backup`);
   const csv = entry.getData().toString('utf-8');

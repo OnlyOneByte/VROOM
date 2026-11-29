@@ -1,9 +1,9 @@
 import { Database } from 'bun:sqlite';
 import { readFileSync, writeFileSync } from 'node:fs';
-import AdmZip from 'adm-zip';
 import { parse } from 'csv-parse/sync';
 import { resolveNewUser } from '../api/auth/routes';
 import { appContext } from '../app-context';
+import { readZipEntries } from '../utils/zip';
 import { runMigrations } from './connection';
 
 export const MOVE_ORIGIN = 'http://127.0.0.1:4173';
@@ -66,13 +66,13 @@ export async function restoreBackup(base: string, session: string, zip: string):
 
 export function rowCounts(zipPath: string): Record<string, number> {
   const counts: Record<string, number> = {};
-  for (const entry of new AdmZip(zipPath).getEntries()) {
-    if (!entry.entryName.endsWith('.csv')) continue;
-    const rows = parse(entry.getData().toString('utf-8'), {
+  for (const [name, data] of readZipEntries(readFileSync(zipPath))) {
+    if (!name.endsWith('.csv')) continue;
+    const rows = parse(Buffer.from(data).toString('utf-8'), {
       columns: true,
       skip_empty_lines: true,
     });
-    counts[entry.entryName] = rows.length;
+    counts[name] = rows.length;
   }
   return counts;
 }

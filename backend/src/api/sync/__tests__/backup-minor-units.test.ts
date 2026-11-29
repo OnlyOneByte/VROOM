@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import AdmZip from 'adm-zip';
 import { useTestApp } from '../../../test-helpers/http-client';
+import { ZipArchive } from '../../../test-helpers/zip-archive';
 import { backupService, centsToMinorUnits, rescaleParts } from '../backup';
 import { restoreService } from '../restore';
 
@@ -13,7 +13,7 @@ const LOAN_PAYMENT_ID = 'xdfo83wsg1gk954b2slxyb2s';
 const app = useTestApp();
 
 function fixtureZip(currency: string, version?: string): Buffer {
-  const zip = new AdmZip();
+  const zip = new ZipArchive();
   for (const name of readdirSync(FIXTURE_DIR).sort()) {
     let content = readFileSync(join(FIXTURE_DIR, name), 'utf-8');
     if (name === 'user_preferences.csv') content = content.replace('"USD"', `"${currency}"`);
@@ -49,7 +49,7 @@ describe('backup 3.1.0 stores minor units of the backup currency', () => {
     expect(loanPayment()).toBe(37286);
 
     const exported = await backupService.exportAsZip(app().user.id);
-    const metadata = JSON.parse(new AdmZip(exported).readAsText('metadata.json'));
+    const metadata = JSON.parse(new ZipArchive(exported).readAsText('metadata.json'));
     expect(metadata.version).toBe('3.1.0');
 
     const second = await restoreService.restoreFromBackup(app().user.id, exported, 'replace');
@@ -115,7 +115,7 @@ describe('backup 3.1.0 stores minor units of the backup currency', () => {
   test('the frozen 3.1.0 yen fixture is unchanged and restores without rescaling', async () => {
     const dir = join(import.meta.dir, 'fixtures', 'backup-3.1.0-jpy');
     const hash = createHash('sha256');
-    const zip = new AdmZip();
+    const zip = new ZipArchive();
     for (const name of readdirSync(dir).sort()) {
       hash.update(name);
       hash.update(readFileSync(join(dir, name)));
@@ -167,7 +167,7 @@ describe('backup 3.1.0 stores minor units of the backup currency', () => {
       'INSERT INTO user_preferences (user_id, currency_unit) VALUES (?, ?) ON CONFLICT (user_id) DO UPDATE SET currency_unit = excluded.currency_unit',
       [app().user.id, 'JPY']
     );
-    const zip = new AdmZip(fixtureZip('USD'));
+    const zip = new ZipArchive(fixtureZip('USD'));
     zip.deleteFile('user_preferences.csv');
     const result = await restoreService.restoreFromBackup(app().user.id, zip.toBuffer(), 'replace');
     expect(result.success, JSON.stringify(result)).toBe(true);
