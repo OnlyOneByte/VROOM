@@ -677,25 +677,23 @@
 		>
 			<nav aria-label="Drill path" class="flex flex-wrap items-center gap-x-1 text-sm">
 				{#if onAllCars && carsText !== 'All cars'}
-					<button
-						type="button"
-						class="inline-flex min-h-10 items-center px-1 underline underline-offset-2"
-						onclick={onAllCars}
-					>
-						All cars
-					</button>
+					{#if selectedIndex >= 0}
+						<span class="inline-flex min-h-10 items-center px-1">All cars</span>
+					{:else}
+						<button
+							type="button"
+							class="inline-flex min-h-10 items-center px-1 underline underline-offset-2"
+							onclick={onAllCars}
+						>
+							All cars
+						</button>
+					{/if}
 					<span aria-hidden="true" class="text-muted-foreground">›</span>
 				{/if}
 				<span class="px-1">{carsText}</span>
 				<span aria-hidden="true" class="text-muted-foreground">›</span>
 				{#if selectedIndex >= 0}
-					<button
-						type="button"
-						class="inline-flex min-h-10 items-center px-1 underline underline-offset-2"
-						onclick={closeSelection}
-					>
-						{rangeText}
-					</button>
+					<span class="inline-flex min-h-10 items-center px-1">{rangeText}</span>
 					<span aria-hidden="true" class="text-muted-foreground">›</span>
 					<span aria-current="page" class="px-1 font-medium">{selectionTitle}</span>
 				{:else}
