@@ -8,7 +8,6 @@
 		DialogHeader,
 		DialogTitle
 	} from '#lib/components/ui/dialog/index.ts';
-	import { ScrollArea } from '#lib/components/ui/scroll-area/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.ts';
 	import { formatCurrency, formatDate } from '#lib/utils/formatters.ts';
@@ -80,7 +79,7 @@
 		if (!open) dismissedBatch = syncConflicts.current;
 	}}
 >
-	<DialogContent class="max-w-2xl">
+	<DialogContent class="flex max-h-[calc(100dvh-2rem)] max-w-2xl flex-col">
 		{#if currentConflict}
 			<DialogHeader>
 				<div class="flex items-center gap-3">
@@ -95,9 +94,15 @@
 				</div>
 			</DialogHeader>
 
-			<ScrollArea class="max-h-[60vh]">
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div
+				class="min-h-0 overflow-y-auto rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				role="region"
+				aria-label="Both versions"
+				tabindex="0"
+			>
 				<div class="space-y-6 pr-4">
-					<Alert>
+					<Alert role="note">
 						<TriangleAlert class="h-4 w-4" />
 						<AlertTitle>Changed on the server</AlertTitle>
 						<AlertDescription>
@@ -206,7 +211,7 @@
 						</div>
 					</div>
 				</div>
-			</ScrollArea>
+			</div>
 
 			{#if failed}
 				<Alert variant="destructive" role="alert">
@@ -218,8 +223,12 @@
 				</Alert>
 			{/if}
 
-			<div class="flex flex-col sm:flex-row gap-3 pt-4 border-t border-border">
-				<Button onclick={() => resolveConflict('keep_local')} disabled={resolving} class="flex-1">
+			<div class="flex shrink-0 flex-col sm:flex-row gap-3 pt-4 border-t border-border">
+				<Button
+					onclick={() => resolveConflict('keep_local')}
+					disabled={resolving}
+					class="sm:flex-1"
+				>
 					<Check class="h-4 w-4 mr-2" />
 					Keep my version
 				</Button>
@@ -228,7 +237,7 @@
 					variant="secondary"
 					onclick={() => resolveConflict('keep_server')}
 					disabled={resolving}
-					class="flex-1"
+					class="sm:flex-1"
 				>
 					<Check class="h-4 w-4 mr-2" />
 					Keep server version

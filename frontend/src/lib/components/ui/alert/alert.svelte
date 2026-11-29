@@ -35,7 +35,7 @@
 		...restProps
 	}: WithElementRef<HTMLAttributes<HTMLDivElement>> & {
 		variant?: AlertVariant;
-		role?: 'alert' | 'status';
+		role?: 'alert' | 'status' | 'note';
 	} = $props();
 </script>
 
