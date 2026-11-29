@@ -31,12 +31,13 @@ export type AuthProviderDescriptor = ProviderDescriptor<
   void,
   OAuthProviderConfig,
   AuthFeatures
-> & { configured: () => boolean; settings: string };
+> & { configured: () => boolean; settings: string; prepare?: () => Promise<void> };
 
 interface SignInSetup {
   configured: () => boolean;
   settings: string;
   ready?: () => boolean;
+  prepare?: () => Promise<void>;
 }
 
 function appSetup(app: OAuthApp): SignInSetup {
@@ -46,11 +47,12 @@ function appSetup(app: OAuthApp): SignInSetup {
 function authDescriptor(
   provider: OAuthProviderConfig,
   description: string,
-  { configured, settings, ready = () => true }: SignInSetup
+  { configured, settings, ready = () => true, prepare }: SignInSetup
 ): AuthProviderDescriptor {
   return {
     configured,
     settings,
+    ...(prepare && { prepare }),
     capability: 'auth',
     get label() {
       return provider.displayName;
@@ -78,6 +80,7 @@ export const AUTH_PROVIDERS = {
     configured: oidcConfigured,
     settings: 'OIDC_ISSUER/CLIENT_ID/CLIENT_SECRET',
     ready: oidcDiscovered,
+    prepare: ensureOidcDiscovered,
   }),
 } satisfies Record<string, AuthProviderDescriptor>;
 
@@ -94,6 +97,7 @@ export function namedOidcProviders(list: OidcProviderSettings[]): Record<string,
         configured: oidc.configured,
         settings: `${settings.prefix}_ISSUER/CLIENT_ID/CLIENT_SECRET`,
         ready: oidc.discovered,
+        prepare: oidc.ensureDiscovered,
       });
       return [settings.id, { oidc, descriptor }];
     })
@@ -114,11 +118,13 @@ export async function discoverSignInProviders(): Promise<void> {
   ]);
 }
 
-export async function ensureSignInProvidersDiscovered(): Promise<void> {
-  await Promise.all([
-    ensureOidcDiscovered(),
-    ...Object.values(NAMED_OIDC).map(({ oidc }) => oidc.ensureDiscovered()),
-  ]);
+export async function ensureSignInProvidersDiscovered(only?: string): Promise<void> {
+  const table = SIGN_IN_PROVIDERS;
+  if (only !== undefined) {
+    await (Object.hasOwn(table, only) ? table[only]?.prepare?.() : undefined);
+    return;
+  }
+  await Promise.all(Object.values(table).map((descriptor) => descriptor.prepare?.()));
 }
 
 function descriptorFor(id: string): AuthProviderDescriptor | undefined {
