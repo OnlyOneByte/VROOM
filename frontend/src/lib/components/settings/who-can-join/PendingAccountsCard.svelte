@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { LoaderCircle } from '@lucide/svelte';
+	import { LoaderCircle, UserCheck } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
@@ -120,6 +120,9 @@
 			{:else if accounts.length === 0}
 				<div data-testid="pending-empty">
 					<EmptyState level={3}>
+						{#snippet icon()}<div class="mb-4 rounded-full bg-muted p-4">
+								<UserCheck class="h-8 w-8 text-muted-foreground" aria-hidden="true" />
+							</div>{/snippet}
 						{#snippet title()}Nobody is waiting{/snippet}
 						{#snippet description()}New sign-ups show up here while sign-up needs approval.{/snippet}
 					</EmptyState>

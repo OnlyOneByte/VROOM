@@ -348,6 +348,9 @@
 			</div>
 		{:else if providers.length === 0 && builtins.length === 0}
 			<EmptyState level={3}>
+				{#snippet icon()}<div class="mb-4 rounded-full bg-muted p-4">
+						<Icon class="h-8 w-8 text-muted-foreground" aria-hidden="true" />
+					</div>{/snippet}
 				{#snippet title()}No {copy.noun} yet{/snippet}
 				{#snippet description()}Add one with your own key to use {copy.useFor}.{/snippet}
 			</EmptyState>

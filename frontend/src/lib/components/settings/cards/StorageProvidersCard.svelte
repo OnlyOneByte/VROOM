@@ -329,6 +329,9 @@
 					<CardContent class="space-y-3">
 						{#if providers.length === 0}
 							<EmptyState level={3}>
+								{#snippet icon()}<div class="mb-4 rounded-full bg-muted p-4">
+										<HardDrive class="h-8 w-8 text-muted-foreground" aria-hidden="true" />
+									</div>{/snippet}
 								{#snippet title()}No storage yet{/snippet}
 								{#snippet description()}Add Google Drive, S3 or other storage to keep photos and
 									backups in an account you own.{/snippet}

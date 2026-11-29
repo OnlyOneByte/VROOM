@@ -100,7 +100,7 @@ describe('storage provider edit page states', () => {
 		getProviders.mockReturnValue(new Promise(r => (resolveProviders = r)));
 		render(EditPage);
 		const headerText = () =>
-			screen.getByRole('heading', { level: 1 }).parentElement?.parentElement?.parentElement
+			screen.getByRole('heading', { level: 1 }).closest('[data-slot="page-header-title-row"]')
 				?.textContent;
 		const loadingHeader = headerText();
 

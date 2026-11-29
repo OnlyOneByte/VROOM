@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { LoaderCircle } from '@lucide/svelte';
+	import { LoaderCircle, Mail } from '@lucide/svelte';
 	import { Badge, type BadgeVariant } from '#lib/components/ui/badge/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Input } from '#lib/components/ui/input/index.ts';
@@ -192,6 +192,9 @@
 		{:else if invites.length === 0}
 			<div data-testid="invites-empty">
 				<EmptyState level={3}>
+					{#snippet icon()}<div class="mb-4 rounded-full bg-muted p-4">
+							<Mail class="h-8 w-8 text-muted-foreground" aria-hidden="true" />
+						</div>{/snippet}
 					{#snippet title()}No invites yet{/snippet}
 					{#snippet description()}Invite someone above to let them sign up.{/snippet}
 				</EmptyState>

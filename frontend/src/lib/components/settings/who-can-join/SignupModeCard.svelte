@@ -101,7 +101,6 @@
 						<RadioGroup.Item
 							value={option.value}
 							id="signup-mode-{option.value}"
-							class="mt-0.5"
 							disabled={settings.modeLocked}
 							data-testid="signup-mode-{option.value}"
 						/>
