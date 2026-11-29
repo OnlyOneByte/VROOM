@@ -36,8 +36,12 @@ export interface TestApp {
   cookie: string;
   authed: (method: string, path: string, body?: unknown) => Promise<Response>;
   anon: (method: string, path: string, body?: unknown) => Promise<Response>;
+  outsideTransaction: OutsideTransaction;
   close: () => void;
 }
+
+type OutsideTransaction = <T>(fn: () => T | PromiseLike<T>) => Promise<T>;
+let postgresOutsideTransaction: OutsideTransaction | undefined;
 
 export function useTestApp(seedUser: Partial<TestUser> = {}): () => TestApp {
   let current: TestApp | undefined;
@@ -79,7 +83,9 @@ async function migratedPostgres(): Promise<import('@electric-sql/pglite').PGlite
   await migrate(drizzle(client), {
     migrationsFolder: `${import.meta.dir}/../../drizzle-pg`,
   });
-  installAppContext(createPostgresAppContext(openAsyncPostgres(pgliteConnection(client)).db));
+  const opened = openAsyncPostgres(pgliteConnection(client));
+  postgresOutsideTransaction = opened.outsideTransaction;
+  installAppContext(createPostgresAppContext(opened.db));
   return client;
 }
 
@@ -153,6 +159,7 @@ async function createPostgresTestApp(seedUser: Partial<TestUser>): Promise<TestA
     cookie,
     authed: (method, path, body) => sendRequest(app, method, path, body, cookie),
     anon: (method, path, body) => sendRequest(app, method, path, body),
+    outsideTransaction: postgresOutsideTransaction as OutsideTransaction,
     close: () => {},
   };
 }
@@ -161,6 +168,7 @@ export async function createTestApp(seedUser: Partial<TestUser> = {}): Promise<T
   (await import('../middleware/rate-limit')).clearRateLimits();
   if (ON_POSTGRES) return createPostgresTestApp(seedUser);
   const { getDb, runMigrations } = await import('../db/connection');
+  const { openAsyncDatabase } = await import('../db/async-sqlite');
   const db = getDb();
   const schema = await import('../db/schema');
   const { appContext } = await import('../app-context');
@@ -199,6 +207,7 @@ export async function createTestApp(seedUser: Partial<TestUser> = {}): Promise<T
     cookie,
     authed: (method, path, body) => sendRequest(app, method, path, body, cookie),
     anon: (method, path, body) => sendRequest(app, method, path, body),
+    outsideTransaction: openAsyncDatabase(sqlite).outsideTransaction,
     close: () => {},
   };
 }

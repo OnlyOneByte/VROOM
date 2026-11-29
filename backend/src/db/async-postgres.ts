@@ -285,7 +285,7 @@ export function openAsyncPostgres(connection: PgConnection) {
       let result: T;
       try {
         result = await insideAny.run(true, () =>
-          scopes.run(scope, () => sealWhenSettled(scope, () => callback(db)))
+          outside.exit(() => scopes.run(scope, () => sealWhenSettled(scope, () => callback(db))))
         );
       } catch (error) {
         await serial(() => control('ROLLBACK')).catch(() => undefined);

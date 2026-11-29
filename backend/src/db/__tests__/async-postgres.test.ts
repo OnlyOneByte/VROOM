@@ -136,6 +136,22 @@ describe('the async Postgres session', () => {
     expect(await ids()).toEqual(['kept']);
   });
 
+  test('a transaction started from outsideTransaction work runs its own queries, as on SQLite', async () => {
+    let detached: Promise<string[]> = Promise.resolve([]);
+    await session.transaction(async (tx) => {
+      await tx.insert(users).values(user('first'));
+      detached = session.outsideTransaction(() =>
+        session.transaction(async (inner) => {
+          await inner.insert(users).values(user('second'));
+          return (await inner.select({ id: users.id }).from(users)).map((r) => String(r.id));
+        })
+      );
+    });
+    const settled = await Promise.race([detached, Bun.sleep(5_000).then(() => 'stuck' as const)]);
+    expect(settled).toEqual(['first', 'second']);
+    expect(await ids()).toEqual(['first', 'second']);
+  });
+
   test('a query left running after its transaction ended is refused and reported', async () => {
     let late: Promise<unknown> = Promise.resolve();
     await session.transaction(async (tx) => {

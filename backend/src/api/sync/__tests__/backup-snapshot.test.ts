@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { openAsyncDatabase } from '../../../db/async-sqlite';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
 import { backupService } from '../backup';
@@ -21,10 +20,9 @@ describe('a backup reads one consistent snapshot', () => {
   test('a write sent while the backup is reading lands after it, not inside it', async () => {
     const reader = backupService as unknown as Reader;
     const read = reader.storageProviderIdentities.bind(backupService);
-    const { outsideTransaction } = openAsyncDatabase(ctx.sqlite);
     let pending: Promise<Response> | undefined;
     const spy = spyOn(reader, 'storageProviderIdentities').mockImplementation(async (...args) => {
-      pending = outsideTransaction(() =>
+      pending = ctx.outsideTransaction(() =>
         ctx.authed('POST', '/api/v1/reminders', {
           name: 'Written mid-backup',
           type: 'notification',
