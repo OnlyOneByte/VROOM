@@ -235,11 +235,68 @@ describe('apiClient.raw', () => {
 describe('network failures', () => {
 	test('a fetch that never gets a response rejects with NetworkError, keeping the cause', async () => {
 		const cause = new TypeError('Load failed');
-		mockFetch.mockRejectedValueOnce(cause);
+		mockFetch.mockRejectedValueOnce(cause).mockRejectedValueOnce(cause);
 		const err = await captureError(apiClient.get('/vehicles'));
 		expect(err).toBeInstanceOf(NetworkError);
 		expect(err).toBeInstanceOf(TypeError);
 		expect((err as Error).cause).toBe(cause);
+	});
+
+	test('a read whose connection drops once is sent again and succeeds', async () => {
+		mockFetch
+			.mockRejectedValueOnce(new TypeError('net::ERR_NETWORK_CHANGED'))
+			.mockResolvedValueOnce(jsonResponse({ success: true, data: [{ id: 'v1' }] }));
+		expect(await apiClient.get('/vehicles')).toEqual([{ id: 'v1' }]);
+		expect(mockFetch).toHaveBeenCalledTimes(2);
+	});
+
+	test('a raw download whose connection drops is not sent again, so no second export starts', async () => {
+		mockFetch.mockRejectedValueOnce(new TypeError('net::ERR_NETWORK_CHANGED'));
+		const err = await captureError(apiClient.raw('/sync/backups/download'));
+		expect(err).toBeInstanceOf(NetworkError);
+		expect(mockFetch).toHaveBeenCalledTimes(1);
+	});
+
+	test('the pause before a retry lets go of the caller’s signal once it is over', async () => {
+		const controller = new AbortController();
+		const remove = vi.spyOn(controller.signal, 'removeEventListener');
+		mockFetch
+			.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+			.mockResolvedValueOnce(jsonResponse({ success: true, data: [] }));
+		await apiClient.get('/vehicles', { signal: controller.signal });
+		expect(remove).toHaveBeenCalledWith('abort', expect.any(Function));
+	});
+
+	test('a write whose connection drops is not sent again', async () => {
+		mockFetch.mockRejectedValueOnce(new TypeError('net::ERR_NETWORK_CHANGED'));
+		const err = await captureError(apiClient.post('/expenses', { amount: 1 }));
+		expect(err).toBeInstanceOf(NetworkError);
+		expect(mockFetch).toHaveBeenCalledTimes(1);
+	});
+
+	test('a read is not sent again while the browser says it is offline', async () => {
+		const writable = navigator as { onLine: boolean };
+		const was = writable.onLine;
+		writable.onLine = false;
+		try {
+			mockFetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+			const err = await captureError(apiClient.get('/vehicles'));
+			expect(err).toBeInstanceOf(NetworkError);
+			expect(mockFetch).toHaveBeenCalledTimes(1);
+		} finally {
+			writable.onLine = was;
+		}
+	});
+
+	test('a read the caller aborts during the pause before the retry is not sent again', async () => {
+		const controller = new AbortController();
+		mockFetch.mockImplementationOnce(() => {
+			setTimeout(() => controller.abort(new Error('left the page')), 0);
+			return Promise.reject(new TypeError('Failed to fetch'));
+		});
+		const err = await captureError(apiClient.get('/vehicles', { signal: controller.signal }));
+		expect((err as Error).message).toBe('left the page');
+		expect(mockFetch).toHaveBeenCalledTimes(1);
 	});
 
 	test('a caller-aborted request rejects with the abort error, not NetworkError', async () => {

@@ -3,6 +3,7 @@ import {
   createTestApp,
   type DataEnvelope,
   json,
+  ON_POSTGRES,
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
@@ -99,9 +100,13 @@ describe('GET /api/v1/photos/orphans', () => {
   test('a photo becomes an orphan once its vehicle row is gone', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Fit', year: 2018 });
     await seedPhoto('cover', ctx.user.id, 'vehicle', vehicleId);
-    await ctx.sql.run('PRAGMA foreign_keys = OFF');
+    await ctx.sql.run(
+      ON_POSTGRES ? 'SET session_replication_role = replica' : 'PRAGMA foreign_keys = OFF'
+    );
     await ctx.sql.run('DELETE FROM vehicles WHERE id = ?', [vehicleId]);
-    await ctx.sql.run('PRAGMA foreign_keys = ON');
+    await ctx.sql.run(
+      ON_POSTGRES ? 'SET session_replication_role = DEFAULT' : 'PRAGMA foreign_keys = ON'
+    );
 
     expect(await orphanCount()).toBe(1);
   });

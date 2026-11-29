@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { AppContext } from '../../../app-context';
 import { repos } from '../../../app-context';
+import { failWrites } from '../../../test-helpers/fail-writes';
 import {
   createTestApp,
   type DataEnvelope,
@@ -17,14 +18,19 @@ beforeEach(async () => {
 }, SETUP_TIMEOUT_MS);
 afterEach(() => ctx.close());
 
+let restoreDeletes: (() => Promise<void>) | null = null;
+
 async function blockExpenseDeletes(): Promise<void> {
-  await ctx.sql.run(
-    `CREATE TRIGGER test_block_expense_delete BEFORE DELETE ON expenses
-     BEGIN SELECT RAISE(ABORT, 'expense delete blocked by test'); END`
-  );
+  restoreDeletes = await failWrites(ctx.sql, {
+    name: 'test_block_expense_delete',
+    table: 'expenses',
+    event: 'DELETE',
+    message: 'expense delete blocked by test',
+  });
 }
 async function unblockExpenseDeletes(): Promise<void> {
-  await ctx.sql.run('DROP TRIGGER IF EXISTS test_block_expense_delete');
+  await restoreDeletes?.();
+  restoreDeletes = null;
 }
 
 async function photoCount(): Promise<number> {

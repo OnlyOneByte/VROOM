@@ -39,7 +39,9 @@ function serverStaysDown(): void {
 
 async function startWithUnreachableServer(): Promise<void> {
 	localStorage.setItem('vroom_last_user', JSON.stringify(alice));
-	mockFetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+	mockFetch
+		.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+		.mockRejectedValueOnce(new TypeError('Failed to fetch'));
 	await authStore.initialize();
 }
 
@@ -110,7 +112,7 @@ describe('OfflineIndicator — unverified session', () => {
 		expect(authStore.isAuthenticated).toBe(true);
 	});
 
-	it('checks the session once per reconnect, not in a loop while the server stays down', async () => {
+	it('checks the session once per reconnect (one read, retried once), not in a loop while the server stays down', async () => {
 		onlineStatus.current = false;
 		await startWithUnreachableServer();
 		const { unmount } = render(OfflineIndicator);
@@ -118,10 +120,11 @@ describe('OfflineIndicator — unverified session', () => {
 		serverStaysDown();
 
 		onlineStatus.current = true;
-		await new Promise(resolve => setTimeout(resolve, 300));
+		await vi.waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2));
+		await new Promise(resolve => setTimeout(resolve, 600));
 		unmount();
 
-		expect(mockFetch).toHaveBeenCalledTimes(1);
+		expect(mockFetch).toHaveBeenCalledTimes(2);
 	});
 
 	it('a successful Retry moves focus to the main heading and announces the connection', async () => {
