@@ -231,7 +231,12 @@ describe('per-person permissions on a shared car', () => {
 		expect(heading).toHaveClass('focus-visible:ring-[3px]');
 	});
 
-	test('only the car owner gets a way into their own roles', async () => {
+	test('only the car owner gets a way into their own roles, not a co-owner', async () => {
+		api.people.mockResolvedValue([
+			{ ...sam(), userId: 'u-owner', displayName: 'Alex', owner: true, roles: [] },
+			{ ...sam(), userId: 'u-me', displayName: 'Me', roles: [] },
+			sam()
+		]);
 		open();
 		await screen.findByRole('radiogroup', { name: 'Log trips for Sam' });
 		expect(screen.queryByRole('button', { name: 'Make or change your roles' })).toBeNull();

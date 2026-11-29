@@ -21,10 +21,9 @@
 		areaOf: (_descriptor: PermissionDescriptor) => string;
 		offers: (_descriptor: PermissionDescriptor) => boolean;
 		holds: (_permission: string) => boolean;
-		onChanged?: () => void;
 	}
 
-	let { scope, areas, areaOf, offers, holds, onChanged }: Props = $props();
+	let { scope, areas, areaOf, offers, holds }: Props = $props();
 
 	const DEMO_KEY = 'demo';
 
@@ -60,7 +59,6 @@
 	async function reload() {
 		try {
 			roles = await permissionApi.roles(scope);
-			onChanged?.();
 		} catch (e) {
 			appStore.showError(`Couldn't reload the roles. ${userFacingErrorMessage(e)}`);
 		}
@@ -93,7 +91,12 @@
 	<Skeleton class="h-12 w-full" />
 	<Skeleton class="h-12 w-full" />
 {:else if loadError}
-	<LoadErrorCard compact title="Couldn't load roles" message={loadError} onRetry={load} />
+	<LoadErrorCard
+		compact
+		title={scope === 'server' ? "Couldn't load server roles" : "Couldn't load your roles"}
+		message={loadError}
+		onRetry={load}
+	/>
 {:else}
 	<ul class="divide-y rounded-md border">
 		{#each roles as role (role.id)}

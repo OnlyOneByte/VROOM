@@ -335,11 +335,24 @@ describe('vehicle roles: the owner’s own library', () => {
       return Object.fromEntries(list.map((role) => [role.id, role.holders]));
     };
     const role = (await json<DataEnvelope<{ id: string }>>(await create(asOwner, {}))).data;
-    await asOwner('POST', '/api/v1/role-assignments', {
-      userId: viewer.id,
-      roleId: role.id,
-      scopeId: vehicleId,
+    const secondCar = await seedVehicle(ctx, { nickname: 'Second' });
+    await asOwner('POST', '/api/v1/shares', {
+      vehicleId: secondCar,
+      email: viewer.email,
+      level: 'viewer',
     });
+    const invite = (await ctx.sql.get('SELECT id FROM vehicle_shares WHERE vehicle_id = ?', [
+      secondCar,
+    ])) as { id: string };
+    await viewer.request('POST', `/api/v1/shares/${invite.id}/accept`);
+    for (const scopeId of [vehicleId, secondCar]) {
+      const given = await asOwner('POST', '/api/v1/role-assignments', {
+        userId: viewer.id,
+        roleId: role.id,
+        scopeId,
+      });
+      expect(given.status).toBe(201);
+    }
 
     const mine = await holders(asOwner);
     expect(mine[role.id]).toBe(1);

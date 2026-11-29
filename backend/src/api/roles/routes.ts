@@ -1,4 +1,4 @@
-import { and, count, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, countDistinct, eq, inArray, isNull, or } from 'drizzle-orm';
 import type { MiddlewareHandler } from 'hono';
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
@@ -96,7 +96,7 @@ async function holdersOf(
 ): Promise<Map<string, number>> {
   const ownCars = db.select({ id: vehicles.id }).from(vehicles).where(eq(vehicles.userId, userId));
   const rows = await db
-    .select({ roleId: roleAssignments.roleId, holders: count() })
+    .select({ roleId: roleAssignments.roleId, holders: countDistinct(roleAssignments.userId) })
     .from(roleAssignments)
     .where(
       scope === 'server'
