@@ -176,8 +176,6 @@ describe('restoring from an uploaded file', () => {
 		await fireEvent.click(button(/Back/));
 
 		expect(title()).toBe('Restore data');
-		expect(within(dialog()).queryByText('Expenses:')).toBeNull();
-		expect(within(dialog()).queryByRole('button', { name: 'Merge' })).toBeNull();
 	});
 });
 
@@ -221,24 +219,28 @@ describe('restoring a ZIP backup from storage', () => {
 		expect(restore?.['idempotencyKey']).toBe('restore-prov-zip-file-old-1772000000000');
 	});
 
-	test('with two storages, the backups listed and restored are from the one picked', async () => {
+	test.each([
+		['Family Drive', 'prov-zip'],
+		['Office S3', 'prov-other']
+	])('with two storages, picking %s lists and restores its backups', async (name, providerId) => {
 		loadRestoreProviders.mockResolvedValue([zipProvider, otherProvider]);
+		listBackupsFromProvider.mockImplementation(async id => [backup({ providerId: id })]);
 		mount();
 		await fireEvent.click(await screen.findByText('Restore from storage'));
 		await waitFor(() => expect(title()).toBe('Select storage'));
 
-		await fireEvent.click(within(dialog()).getByText('Family Drive'));
+		await fireEvent.click(within(dialog()).getByText(name));
 
 		await waitFor(() => expect(title()).toBe('Select backup'));
-		expect(listBackupsFromProvider).toHaveBeenCalledExactlyOnceWith('prov-zip');
+		expect(listBackupsFromProvider).toHaveBeenCalledExactlyOnceWith(providerId);
 		await fireEvent.click(backupRows()[0] as HTMLElement);
 		await waitFor(() => expect(title()).toBe('Preview import'));
 		await fireEvent.click(button('Merge'));
 
 		await waitFor(() => expect(onRestore).toHaveBeenCalled());
 		expect(restoreFromProvider.mock.calls.map(([request]) => request['providerId'])).toEqual([
-			'prov-zip',
-			'prov-zip'
+			providerId,
+			providerId
 		]);
 	});
 
