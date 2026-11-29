@@ -264,15 +264,12 @@ test.describe('Analytics', () => {
 	}) => {
 		await mockAnalytics(page);
 		await page.route(
-			url => url.pathname === '/api/v1/expenses/summary',
+			url => url.pathname === '/api/v1/expenses/count',
 			route =>
 				route.fulfill({
 					status: 200,
 					contentType: 'application/json',
-					body: JSON.stringify({
-						success: true,
-						data: { totalAmount: 0, expenseCount: 0, categoryBreakdown: [], monthlyTrend: [] }
-					})
+					body: JSON.stringify({ success: true, data: { expenseCount: 0 } })
 				})
 		);
 

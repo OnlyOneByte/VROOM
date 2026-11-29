@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONFIG } from '../../../config';
@@ -8,6 +8,7 @@ import {
   FakePhotosStore,
   makeFakePhotosClient,
 } from '../../../test-helpers/fake-google-photos-client';
+import { startFakeWebDav } from '../../../test-helpers/fake-webdav-server';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { describeDescriptorContract } from '../../../test-helpers/provider-contracts/descriptor';
 import {
@@ -21,6 +22,7 @@ import { AUTH_PROVIDERS } from '../../auth/providers/registry';
 import { IMPORT_FORMATS, IMPORT_PROVIDERS } from '../../expenses/import-mapping-presets';
 import { backupStrategyRegistry } from '../../sync/backup-strategy-registry';
 import '../../sync/init';
+import { ALLOW_PRIVATE } from '../../../utils/outbound-url';
 import type { AnyProviderDescriptor } from '../descriptor';
 import type { LlmProvider } from '../domains/llm/llm-provider';
 import { getLlmProvider, LLM_PROVIDERS } from '../domains/llm/registry';
@@ -33,6 +35,7 @@ import {
   type StorageProviderType,
 } from '../domains/storage/registry';
 import type { StorageProvider } from '../domains/storage/storage-provider';
+import { WebDavProvider } from '../domains/storage/webdav-provider';
 import { stopLocalOcr } from '../domains/vlm/local-ocr';
 import { BUILTIN_VISION_PROVIDERS, VISION_PROVIDERS } from '../domains/vlm/registry';
 import type { VlmProvider } from '../domains/vlm/vlm-provider';
@@ -48,6 +51,9 @@ const S3_RUNNER = join(
   's3-contract-run.ts'
 );
 
+const webDav = startFakeWebDav();
+afterAll(() => webDav.stop());
+
 const IN_PROCESS_STORAGE: Record<Exclude<StorageProviderType, 's3'>, () => StorageProvider> = {
   fake: () => new FakeStorageProvider(),
   'google-drive': () =>
@@ -59,6 +65,12 @@ const IN_PROCESS_STORAGE: Record<Exclude<StorageProviderType, 's3'>, () => Stora
     new GooglePhotosProvider(
       'refresh',
       new GooglePhotosService('refresh', makeFakePhotosClient(new FakePhotosStore()))
+    ),
+  webdav: () =>
+    new WebDavProvider(
+      { url: webDav.url, username: webDav.username },
+      webDav.password,
+      ALLOW_PRIVATE
     ),
 };
 

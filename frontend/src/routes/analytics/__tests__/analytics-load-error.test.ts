@@ -5,7 +5,7 @@ import { ApiError, SERVER_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
 const summaryCall = vi.hoisted(() => vi.fn());
 
 vi.mock('#lib/services/expense-api.ts', () => ({
-	expenseApi: { getExpenseSummary: () => Promise.resolve({ expenseCount: 1 }) }
+	expenseApi: { getExpenseCount: () => Promise.resolve(1) }
 }));
 vi.mock('#lib/components/analytics/fuel/FuelStatsTab.svelte', () => ({ default: () => {} }));
 vi.mock('#lib/components/analytics/explore/ExploreTab.svelte', async () => ({

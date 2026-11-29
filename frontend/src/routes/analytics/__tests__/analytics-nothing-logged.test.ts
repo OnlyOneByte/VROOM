@@ -29,23 +29,26 @@ vi.mock('#lib/services/analytics-api.ts', () => ({
 const OWN = { id: 'own', year: 2021, make: 'Toyota', model: 'Corolla' };
 const SHARED = { id: 'shared', year: 2020, make: 'Ford', model: 'F-150', sharedAccess: {} };
 const getVehicles = vi.hoisted(() => vi.fn());
+const getExpenseCount = vi.hoisted(() => vi.fn());
 const getExpenseSummary = vi.hoisted(() => vi.fn());
 vi.mock('#lib/services/vehicle-api.ts', () => ({ vehicleApi: { getVehicles } }));
-vi.mock('#lib/services/expense-api.ts', () => ({ expenseApi: { getExpenseSummary } }));
+vi.mock('#lib/services/expense-api.ts', () => ({
+	expenseApi: { getExpenseCount, getExpenseSummary }
+}));
 
 const { default: Page } = await import('../+page.svelte');
 
 beforeEach(() => {
 	vi.clearAllMocks();
 	getVehicles.mockResolvedValue([OWN]);
-	getExpenseSummary.mockResolvedValue({ expenseCount: 0 });
+	getExpenseCount.mockResolvedValue(0);
 });
 
 async function bothLoadsSettled() {
-	await waitFor(() => expect(getExpenseSummary).toHaveBeenCalled());
+	await waitFor(() => expect(getExpenseCount).toHaveBeenCalled());
 	await waitFor(() => expect(getVehicles).toHaveBeenCalled());
 	await Promise.allSettled([
-		...getExpenseSummary.mock.results.map(r => r.value),
+		...getExpenseCount.mock.results.map(r => r.value),
 		...getVehicles.mock.results.map(r => r.value)
 	]);
 	await tick();
@@ -63,12 +66,13 @@ describe('analytics with a car but nothing logged', () => {
 			'/expenses/new'
 		);
 		expect(screen.getByRole('heading', { level: 1, name: 'Explore' })).toBeInTheDocument();
-		expect(getExpenseSummary).toHaveBeenCalledWith({ period: 'all' });
+		expect(getExpenseCount).toHaveBeenCalledTimes(1);
+		expect(getExpenseSummary).not.toHaveBeenCalled();
 	});
 
 	test('Explore waits for the expense count, so it never flashes before the empty state', async () => {
-		let answer: (value: { expenseCount: number }) => void = () => {};
-		getExpenseSummary.mockReturnValue(new Promise(resolve => (answer = resolve)));
+		let answer: (value: number) => void = () => {};
+		getExpenseCount.mockReturnValue(new Promise(resolve => (answer = resolve)));
 		const { container } = render(Page);
 		await waitFor(() => expect(getVehicles).toHaveBeenCalled());
 		await Promise.allSettled(getVehicles.mock.results.map(r => r.value));
@@ -78,7 +82,7 @@ describe('analytics with a car but nothing logged', () => {
 		expect(container.querySelector('[aria-label="Analytics filters"]')).toBeNull();
 		expect(screen.queryByRole('heading', { name: 'Nothing to explore yet' })).toBeNull();
 
-		answer({ expenseCount: 0 });
+		answer(0);
 		expect(
 			await screen.findByRole('heading', { name: 'Nothing to explore yet' })
 		).toBeInTheDocument();
@@ -94,7 +98,7 @@ describe('analytics with a car but nothing logged', () => {
 	});
 
 	test('once anything is logged, Explore shows as usual', async () => {
-		getExpenseSummary.mockResolvedValue({ expenseCount: 1 });
+		getExpenseCount.mockResolvedValue(1);
 		render(Page);
 		await bothLoadsSettled();
 
@@ -111,7 +115,7 @@ describe('analytics with a car but nothing logged', () => {
 	});
 
 	test('if the count cannot load, the page makes no claim and Explore shows as usual', async () => {
-		getExpenseSummary.mockRejectedValue(new Error('offline'));
+		getExpenseCount.mockRejectedValue(new Error('offline'));
 		render(Page);
 		await bothLoadsSettled();
 

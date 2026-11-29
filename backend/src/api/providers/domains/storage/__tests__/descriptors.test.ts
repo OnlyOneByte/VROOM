@@ -24,15 +24,24 @@ describe('storage provider descriptors', () => {
   test('a new type registered only in STORAGE_PROVIDERS is built by the registry', async () => {
     const instance = new FakeStorageProvider();
     const providers = STORAGE_PROVIDERS as unknown as Record<string, StorageProviderDescriptor>;
-    providers.webdav = { ...STORAGE_PROVIDERS.fake, label: 'WebDAV', create: () => instance };
+    providers['example-new-type'] = {
+      ...STORAGE_PROVIDERS.fake,
+      label: 'Example',
+      create: () => instance,
+    };
     try {
-      const row = { id: 'p-webdav', providerType: 'webdav', credentials: '', config: null };
+      const row = {
+        id: 'p-example',
+        providerType: 'example-new-type',
+        credentials: '',
+        config: null,
+      };
       const built = await getStorageProviderRegistry().createProviderInstance(
         row as unknown as UserProvider
       );
       expect(built).toBe(instance);
     } finally {
-      delete providers.webdav;
+      delete providers['example-new-type'];
     }
   });
 

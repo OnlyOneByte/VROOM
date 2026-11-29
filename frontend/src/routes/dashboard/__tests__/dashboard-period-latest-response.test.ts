@@ -36,6 +36,7 @@ vi.mock('#lib/services/vehicle-api.ts', () => ({
 }));
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: {
+		getExpenseCount: () => Promise.resolve(0),
 		getExpenseSummary: (...args: unknown[]) => getExpenseSummary(...args),
 		getAllExpenses: () =>
 			Promise.resolve({ data: [], pagination: { totalCount: 0, limit: 4, offset: 0 } })

@@ -624,6 +624,20 @@ routes.get(
   }
 );
 
+const countQuerySchema = z.object({ vehicleId: z.string().optional() });
+
+routes.get(
+  '/count',
+  zValidator('query', countQuerySchema),
+  authorize(fromQueryVehicle),
+  async (c) => {
+    const { vehicleId } = c.req.valid('query');
+    const scope = await resolveExpenseReadScope(vehicleId, c.get('user').id);
+    const expenseCount = await repos().expenses.countAll({ ...scope, vehicleId });
+    return c.json({ success: true, data: { expenseCount } });
+  }
+);
+
 const exportQuerySchema = z.object({
   vehicleId: z.string().optional(),
   category: expenseCategoryListSchema.optional(),
