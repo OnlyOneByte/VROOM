@@ -9,7 +9,7 @@ import { ValidationError } from '../../errors';
 import { DEFAULT_UNIT_PREFERENCES, type DistanceUnit, parseUnitPreferences } from '../../types';
 import { logger } from '../../utils/logger';
 import { formatNumberForMessage } from '../../utils/money';
-import { zonedDayWindow, zonedParts, zoneOffsetMs } from '../../utils/time-zone';
+import { isValidTimeZone, zonedDayWindow, zonedParts, zoneOffsetMs } from '../../utils/time-zone';
 import { DISTANCE_UNIT_SHORT_LABELS } from '../../utils/unit-conversions';
 import { expenseSplitService } from '../expenses/split-service';
 import { type PushPayload, queuePush } from '../push/push-service';
@@ -191,20 +191,28 @@ export function computeNextDueDate(
 export type ReminderSchedule = Pick<
   Reminder,
   'id' | 'frequency' | 'intervalValue' | 'intervalUnit' | 'startDate'
->;
+> & { timeZone?: string | null };
+
+export function scheduleZoneOf(
+  reminder: Pick<ReminderSchedule, 'timeZone'>,
+  fallback: string | undefined
+): string | undefined {
+  return reminder.timeZone && isValidTimeZone(reminder.timeZone) ? reminder.timeZone : fallback;
+}
 
 export function advanceReminderDueDate(
   reminder: ReminderSchedule,
   from: Date,
   timeZone?: string
 ): Date {
+  const zone = scheduleZoneOf(reminder, timeZone);
   return computeNextDueDate(
     from,
     reminder.frequency,
     reminder.intervalValue,
     reminder.intervalUnit,
-    getAnchorDay(reminder, timeZone),
-    timeZone
+    getAnchorDay(reminder, zone),
+    zone
   );
 }
 

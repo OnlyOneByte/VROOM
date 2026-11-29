@@ -198,6 +198,7 @@ export const SHEET_HEADERS = {
     'isActive',
     'lastTriggeredAt',
     'createdBy',
+    'timeZone',
     'createdAt',
     'updatedAt',
   ],

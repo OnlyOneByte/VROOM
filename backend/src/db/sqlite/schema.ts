@@ -541,6 +541,7 @@ export const reminders = sqliteTable(
     nextDueOdometer: integer('next_due_odometer'),
     startDate: integer('start_date', { mode: 'timestamp' }).notNull(),
     endDate: integer('end_date', { mode: 'timestamp' }),
+    timeZone: text('time_zone'),
     // PRAGMA foreign_keys is a no-op inside the migrator's transaction, so table rebuilds must go child-first.
     nextDueDate: integer('next_due_date', { mode: 'timestamp' }),
     expenseCategory: text('expense_category'),

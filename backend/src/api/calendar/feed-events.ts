@@ -15,7 +15,11 @@ import {
 } from '../../db/schema';
 import { currencyFormatOptions, minorUnitScale } from '../../utils/money';
 import { calendarDayIn, isValidTimeZone } from '../../utils/time-zone';
-import { advanceReminderDueDate, computeNextDueDate } from '../reminders/trigger-service';
+import {
+  advanceReminderDueDate,
+  computeNextDueDate,
+  scheduleZoneOf,
+} from '../reminders/trigger-service';
 import type { CalendarEvent } from './ics';
 
 const HORIZON_DAYS = 365;
@@ -81,9 +85,11 @@ async function reminderEvents(ctx: FeedContext): Promise<CalendarEvent[]> {
         eq(reminders.isActive, true),
         isNotNull(reminders.nextDueDate)
       )
-    );
+    )
+    .orderBy(reminders.id);
+  const lastDay = isoDay(ctx.horizon);
   const due = rows.filter(
-    (r) => r.triggerMode !== 'mileage' && r.nextDueDate && r.nextDueDate <= ctx.horizon
+    (r) => r.triggerMode !== 'mileage' && r.nextDueDate && ctx.day(r.nextDueDate) < lastDay
   );
   const linked = await vehiclesByReminder(due.map((r) => r.id));
   return due.flatMap((r) => {
@@ -124,7 +130,8 @@ function nearToday(reminder: Reminder, due: Date, ctx: FeedContext): Date {
   const behind = step ? Math.floor((ctx.today.getTime() - due.getTime()) / DAY_MS / step) - 1 : 0;
   if (!step || behind <= 0) return due;
   try {
-    return computeNextDueDate(due, 'custom', behind * step, 'day', undefined, ctx.timeZone);
+    const zone = scheduleZoneOf(reminder, ctx.timeZone);
+    return computeNextDueDate(due, 'custom', behind * step, 'day', undefined, zone);
   } catch {
     return due;
   }
@@ -135,14 +142,14 @@ function reminderOccurrences(reminder: Reminder, ctx: FeedContext): string[] {
   const lastDay = isoDay(ctx.horizon);
   const ended = (due: Date) => reminder.endDate != null && due > reminder.endDate;
   const nextDue = reminder.nextDueDate as Date;
-  if (ctx.day(nextDue) > lastDay || ended(nextDue)) return [];
+  if (ctx.day(nextDue) >= lastDay || ended(nextDue)) return [];
   const days = [ctx.day(nextDue)];
   let due = nextOccurrence(reminder, nextDue, ctx);
   if (due && ctx.day(due) < today) due = nearToday(reminder, due, ctx);
   let skipped = 0;
   while (due && days.length < MAX_OCCURRENCES_PER_REMINDER) {
     const day = ctx.day(due);
-    if (day > lastDay || ended(due)) break;
+    if (day >= lastDay || ended(due)) break;
     if (day >= today && days.at(-1) !== day) days.push(day);
     if (day < today && ++skipped > MAX_SKIPPED_PAST_OCCURRENCES) break;
     due = nextOccurrence(reminder, due, ctx);
@@ -173,7 +180,7 @@ async function insuranceEvents(ctx: FeedContext): Promise<CalendarEvent[]> {
     for (const l of links) covered.set(l.termId, [...(covered.get(l.termId) ?? []), l.vehicleId]);
   }
   return rows
-    .filter((r) => r.term.endDate <= ctx.horizon)
+    .filter((r) => ctx.day(r.term.endDate) < isoDay(ctx.horizon))
     .map(({ term, company }) => {
       const date = ctx.day(term.endDate);
       return {

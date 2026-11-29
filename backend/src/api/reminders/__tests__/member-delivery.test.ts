@@ -198,6 +198,36 @@ describe('reminder notifications for members of a shared car', () => {
     expect([...pushedTo].sort()).toEqual(expected);
   });
 
+  test('a disabled member gets no row and no push', async () => {
+    await repos().pushSubscriptions.upsertByEndpoint(m.disabled.id, {
+      endpoint: 'ep-disabled',
+      p256dh: 'k',
+      auth: 'a',
+    });
+    await seedDateReminder('md-disabled');
+
+    await trigger();
+
+    const expected = [ctx.user.id, m.coOwner.id, m.editor.id, m.viewer.id].sort();
+    expect(await recipientsOf('md-disabled')).toEqual(expected);
+    expect([...pushedTo].sort()).toEqual(expected);
+  });
+
+  test('a mileage push skips a member who already holds that reading', async () => {
+    await seedMileageReminder(ctx, 'md-mi-held', CAR, 60000);
+    await ctx.sql.run(
+      `INSERT INTO reminder_notifications (id, reminder_id, user_id, due_odometer, is_read)
+       VALUES ('rn-md-mi-held', 'md-mi-held', ?, 60000, FALSE)`,
+      [m.viewer.id]
+    );
+    await addOdometerReading(ctx, CAR, 60200);
+    await settlePushDeliveries();
+    await trigger();
+
+    expect(pushedTo).not.toContain(m.viewer.id);
+    expect([...pushedTo].sort()).toEqual([ctx.user.id, m.coOwner.id, m.editor.id].sort());
+  });
+
   test('a second trigger books nothing twice', async () => {
     await seedDateReminder('md-twice');
 

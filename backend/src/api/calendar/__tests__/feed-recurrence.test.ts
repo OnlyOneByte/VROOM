@@ -106,12 +106,22 @@ describe('recurring reminders in the calendar feed', () => {
   test("an occurrence due today stays in a feed ahead of UTC, like New Zealand's", async () => {
     await seed('Weekly check', {
       frequency: 'weekly',
-      startDate: new Date('2026-12-04T00:00:00.000Z'),
+      startDate: new Date('2026-12-03T23:00:00.000Z'),
     });
 
     const dates = await datesOf('Weekly check', 'Pacific/Auckland');
 
     expect(dates.slice(0, 3)).toEqual(['2026-12-04', '2027-01-01', '2027-01-08']);
+  });
+
+  test('reaches 365 days ahead, the same span as loans and insurance', async () => {
+    await seed('Yearly service', {
+      frequency: 'yearly',
+      startDate: new Date('2027-01-01T12:00:00.000Z'),
+    });
+
+    expect(await datesOf('Yearly service')).toEqual(['2027-01-01']);
+    expect(await datesOf('Yearly service', 'Pacific/Auckland')).toEqual(['2027-01-02']);
   });
 
   test('years of overdue daily reminders still build the feed quickly', async () => {

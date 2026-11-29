@@ -217,12 +217,20 @@ off) it finds the active accounts with a date reminder due within a day and runs
 two server instances, can't book the same period twice: `claimPeriod` moves `next_due_date` with
 a compare-and-swap, and notifications are unique per reminder, recipient and due point.
 
+A date reminder's schedule (its day of the month and time of day) is worked out in
+`reminders.time_zone`, the zone it was created in or its start date was last changed from, so a
+visit from a far zone can't move it to another day. Reminders without one fall back to the zone
+of the request or scheduler run. Whether a period is due today still uses that request's zone.
+
 When a reminder fires, the owner and every member of the reminder's cars who may see it get
 their own notification row and push (`src/api/reminders/recipients.ts`): an accepted share, an
-account that isn't disabled, `vehicle.reminder.read` on at least one of the cars and, for a
-financial reminder, financial read on all of them. Each person reads and marks only their own
-row, and a backup keeps only the account's own rows for its own reminders. A member who leaves a
-car keeps the notifications they already received.
+active account (not disabled, not waiting for approval), `vehicle.reminder.read` on at least one
+of the cars and, for a financial reminder, financial read on all of them. A push goes only to
+people whose row was just inserted. Each person reads and marks only their own row, and a backup
+keeps only the account's own rows for its own reminders. A member who leaves a car keeps the
+notifications they already received. An owner's full (replace) restore deletes and recreates
+their reminders, which also removes the members' notification rows for them, just as deleting a
+reminder does.
 
 The role-manager count skips accounts still waiting for approval, so a role given to one can't
 stand in for the last real role manager.

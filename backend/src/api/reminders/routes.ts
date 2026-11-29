@@ -236,6 +236,14 @@ function keepStoredDatesOnSameDay<
   } as T;
 }
 
+function scheduleZoneAfter(
+  existing: Reminder,
+  update: { startDate?: Date; timeZone?: string }
+): { stored: string | null; merged: string | undefined } {
+  const stored = update.startDate !== undefined ? (update.timeZone ?? null) : existing.timeZone;
+  return { stored, merged: stored ?? undefined };
+}
+
 type MergedSchedule = ReminderSchedule & { triggerMode: string; endDate?: Date | null };
 
 function scheduleChanged(existing: Reminder, merged: MergedSchedule): boolean {
@@ -409,7 +417,7 @@ routes.post(
     const user = c.get('user');
     const data = c.req.valid('json');
 
-    const { vehicleIds, timeZone: _createTimeZone, ...reminderData } = data;
+    const { vehicleIds, timeZone, ...reminderData } = data;
     const { ownerId } = await requireReminderVehiclesWrite(vehicleIds, user.id);
     await assertMayWriteReminder(c, {
       reminder: { userId: ownerId, expenseCategory: reminderData.expenseCategory },
@@ -423,6 +431,7 @@ routes.post(
           ...reminderFromApi(reminderData, scale),
           userId: ownerId,
           createdBy: ownerId === user.id ? null : user.id,
+          timeZone: timeZone ?? null,
           nextDueDate: reminderData.triggerMode === 'mileage' ? null : reminderData.startDate,
           ...mileage,
         },
@@ -553,9 +562,11 @@ routes.put(
       }
     }
 
+    const scheduleZone = scheduleZoneAfter(existing.reminder, partialUpdate);
     const merged = {
       ...existing.reminder,
       ...partialUpdate,
+      timeZone: scheduleZone.merged,
       vehicleIds: partialUpdate.vehicleIds ?? existing.vehicleIds,
     };
     await assertMayWriteReminder(c, { reminder: merged, vehicleIds: merged.vehicleIds });
@@ -563,7 +574,10 @@ routes.put(
     assertMergedReminderValid(merged, partialUpdate);
 
     const { vehicleIds: mergedVehicleIds, timeZone, ...reminderFields } = partialUpdate;
-    const updateFields: Partial<NewReminder> = { ...reminderFields };
+    const updateFields: Partial<NewReminder> = {
+      ...reminderFields,
+      timeZone: scheduleZone.stored,
+    };
 
     const touchesMileage =
       reminderFields.triggerMode !== undefined ||

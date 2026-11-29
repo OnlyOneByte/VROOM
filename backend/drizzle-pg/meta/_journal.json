@@ -43,6 +43,13 @@
       "when": 1795954475575,
       "tag": "0005_share_invite_expiry",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795960518283,
+      "tag": "0006_reminder_time_zone",
+      "breakpoints": true
     }
   ]
 }
