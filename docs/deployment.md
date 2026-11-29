@@ -200,11 +200,16 @@ Alpine package fixes.
 
 | Tag | Published on |
 |---|---|
-| `latest`, `X.Y.Z`, `X.Y` | a GitHub release |
+| `X.Y.Z` (e.g. `0.1.0`), `X.Y` | a GitHub release (`vX.Y.Z`) |
+| `latest` | moves to the most recently published GitHub release |
 | `dev`, `main`, `main-<sha>` | every push to `main` |
 
-Both example stacks pin `:latest`, i.e. the newest release. Switch them to `:dev` to track
-`main`.
+Version tags carry no `v`: release `v0.1.0` publishes `0.1.0`. `latest` never points at an
+unreleased `main` build; use `dev` for that.
+
+`docker-compose.yml` pins `0.1.0`, so it changes only when you edit the tag (see
+[Updates](#updates)). `portainer-stack.yml` uses `latest`, because its bundled auto-updater
+pulls a new image only when the tag it runs moves, so it follows each release by itself.
 
 ### Build from source
 
@@ -213,8 +218,8 @@ Build both images from the repo root under the names the compose file uses, then
 stack. Compose pulls only images that are missing locally, so it runs the ones you built:
 
 ```bash
-docker build -t ghcr.io/onlyonebyte/vroom/backend:latest backend
-docker build -t ghcr.io/onlyonebyte/vroom/frontend:latest frontend
+docker build -t ghcr.io/onlyonebyte/vroom/backend:0.1.0 backend
+docker build -t ghcr.io/onlyonebyte/vroom/frontend:0.1.0 frontend
 docker compose up -d
 ```
 
@@ -528,7 +533,7 @@ credentials, and losing it means everyone reconnects their providers.
 Do this once when you set Litestream up, and then monthly. It never touches the running instance.
 
 ```bash
-TAG=latest   # the backend tag your stack runs
+TAG=0.1.0    # the backend tag your stack runs
 mkdir -p drill
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/litestream.yml:/etc/litestream.yml:ro" \
   -v "$PWD/drill:/out" --env-file .env litestream/litestream:0.3.13 \
@@ -648,14 +653,20 @@ see a broken database as down.
 
 ### Updates
 
+The example compose file pins a release, so first change both `image:` tags in
+`docker-compose.yml` to the new version from the
+[releases page](https://github.com/OnlyOneByte/VROOM/releases), read its notes, and take a
+backup. Then:
+
 ```bash
 docker compose pull
 docker compose up -d
 docker image prune -af --filter "until=168h"
 ```
 
-Only containers whose image actually changed are recreated. To automate, run that from cron
-in the directory holding your `docker-compose.yml` and `.env`:
+Only containers whose image actually changed are recreated. To take every release
+automatically instead, switch both tags to `latest` and run that from cron in the directory
+holding your `docker-compose.yml` and `.env`:
 
 ```bash
 0 * * * * cd /path/to/vroom && docker compose pull -q && docker compose up -d --remove-orphans && docker image prune -af --filter "until=168h"
@@ -806,7 +817,7 @@ or a home server you share:
 - **Uptime:** point an external monitor (UptimeRobot, Better Stack, or Cloudflare's health checks)
   at `https://yourdomain/` and at `/health` through a tunnel route only you can reach. `/health`
   turns `503` when the database is unusable.
-- **Upgrades:** pin an exact image tag (`X.Y.Z`) instead of `latest` with an hourly cron.
+- **Upgrades:** pin an exact image tag (`X.Y.Z`, such as `0.1.0`) instead of `latest` with an hourly cron.
   Migrations run at start and can't be undone, so take a backup (or check Litestream is current)
   before each upgrade, then `docker compose pull && docker compose up -d`.
 - **Backups:** [Litestream](#continuous-backups-with-litestream) for the database, a monthly

@@ -22,7 +22,7 @@ VROOM (Vehicle Record & Organization Of Maintenance) is a self-hostable app for 
 
 Screenshots show the demo garage (`DEMO_MODE`) in light and dark mode; GitHub shows the one that matches your theme. [docs/screenshots/README.md](docs/screenshots/README.md) explains how to retake them.
 
-> ⚠️ **Under active development.** Features, APIs, and database schemas may change between releases. Back up your data regularly to Google Drive, S3-compatible storage or WebDAV. Pin to a specific image tag rather than `latest` for stability.
+> ⚠️ **Under active development.** Features, APIs, and database schemas may change between releases. Back up your data regularly to Google Drive, S3-compatible storage or WebDAV. The example compose file pins a release tag (`0.1.0`) rather than `latest`; see [image tags](docs/deployment.md#pre-built-images-recommended).
 
 > 🤖 **AI-native development.** Much of the code is written with AI assistance. Architecture decisions and feature direction come from a human developer, and project policy is that every change is reviewed by someone other than its author, a human or an independent review agent, before it merges.
 

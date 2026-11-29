@@ -26,6 +26,7 @@ const REQUIRED_FIELD = /field: '([A-Z_]+)'/g;
 const PROCESS_ENV_READ = /process\.env\.([A-Z][A-Z0-9_]*)/g;
 const OAUTH_APP_READ = /oauthApp\('([A-Z][A-Z0-9_]*)'/g;
 const OAUTH_APP_SETTINGS = ['CLIENT_ID', 'CLIENT_SECRET', 'REDIRECT_URI', 'LINK_REDIRECT_URI'];
+const VROOM_IMAGE_TAG = /image: ghcr\.io\/onlyonebyte\/vroom\/(?:backend|frontend):(\S+)/g;
 const CALLBACK_URL = /https?:\/\/[^\s`'"<>)|]*\/auth\/callback\/[^\s`'"<>),|]*/g;
 
 function repoFile(relative: string): string {
@@ -163,6 +164,19 @@ describe('documented deployment examples match the backend', () => {
       `${ENV_EXAMPLE} and ${COMPOSE} are copied as a pair: a variable in only one of them is ` +
         'either a setting that never reaches a container or a documented setting nothing uses'
     ).toEqual(referenced);
+  });
+
+  test('the compose file pins one released VROOM image tag for both services', () => {
+    const tags = matches(repoFile(COMPOSE), VROOM_IMAGE_TAG);
+    expect(tags.length).toBe(2);
+    expect(
+      new Set(tags).size,
+      `${COMPOSE} must run the backend and frontend from the same release`
+    ).toBe(1);
+    expect(
+      tags[0],
+      `${COMPOSE} is the Quick Start: pin a published X.Y.Z tag, never latest, dev or main`
+    ).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
   describe('documented OAuth callback URLs', () => {
