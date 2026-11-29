@@ -24,6 +24,8 @@ const COMPOSE_VAR_REF = /\$\{([A-Z][A-Z0-9_]*)/g;
 const YAML_ENV_KEY = /^\s*-?\s*([A-Z][A-Z0-9_]*)\s*[:=]/gm;
 const REQUIRED_FIELD = /field: '([A-Z_]+)'/g;
 const PROCESS_ENV_READ = /process\.env\.([A-Z][A-Z0-9_]*)/g;
+const OAUTH_APP_READ = /oauthApp\('([A-Z][A-Z0-9_]*)'/g;
+const OAUTH_APP_SETTINGS = ['CLIENT_ID', 'CLIENT_SECRET', 'REDIRECT_URI', 'LINK_REDIRECT_URI'];
 const CALLBACK_URL = /https?:\/\/[^\s`'"<>)|]*\/auth\/callback\/[^\s`'"<>),|]*/g;
 
 function repoFile(relative: string): string {
@@ -58,8 +60,10 @@ function backendReadsEnvVars(): Set<string> {
     .map((file) => file.split(sep).join('/'))
     .filter((file) => file.endsWith('.ts') && !/__tests__|test-helpers/.test(file));
   for (const file of sources) {
-    for (const name of matches(readFileSync(join(SRC_ROOT, file), 'utf8'), PROCESS_ENV_READ)) {
-      read.add(name);
+    const source = readFileSync(join(SRC_ROOT, file), 'utf8');
+    for (const name of matches(source, PROCESS_ENV_READ)) read.add(name);
+    for (const prefix of matches(source, OAUTH_APP_READ)) {
+      for (const name of OAUTH_APP_SETTINGS) read.add(`${prefix}_${name}`);
     }
   }
   return read;

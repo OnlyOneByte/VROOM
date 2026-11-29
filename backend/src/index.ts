@@ -33,6 +33,8 @@ try {
   process.exit(1);
 }
 
+requireSignInProvider();
+
 try {
   validateTrustedProxies();
   parsePrivateEndpointPolicy(
@@ -56,8 +58,6 @@ try {
 }
 
 for (const warning of await adminEmailWarnings(CONFIG.adminEmails)) logger.warn(warning);
-
-requireSignInProvider();
 
 await discoverSignInProviders();
 

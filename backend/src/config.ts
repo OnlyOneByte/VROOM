@@ -229,14 +229,14 @@ export function oauthApp(prefix: string, providerId: string): OAuthApp {
   const read = (name: string) => process.env[`${prefix}_${name}`] || '';
   const redirectUri =
     read('REDIRECT_URI') || `http://localhost:3001/api/v1/auth/callback/${providerId}`;
-  oauthApps[prefix] ??= {
+  oauthApps[`${prefix}|${providerId}`] ??= {
     clientId: read('CLIENT_ID'),
     clientSecret: read('CLIENT_SECRET'),
     redirectUri,
     linkRedirectUri: read('LINK_REDIRECT_URI') || linkRedirectFrom(redirectUri, providerId),
     settings: `${prefix}_CLIENT_ID/SECRET`,
   };
-  return oauthApps[prefix];
+  return oauthApps[`${prefix}|${providerId}`] as OAuthApp;
 }
 
 const getDefaultFrontendUrl = (environment: Environment): string => {
