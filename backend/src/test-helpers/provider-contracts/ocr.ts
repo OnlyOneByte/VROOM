@@ -9,10 +9,9 @@ import { spyOnGuarded } from '../transaction-guard';
 
 const FIXTURES = join(import.meta.dir, 'fixtures');
 
-const RECEIPTS: { file: string; expected: ReceiptDraft; quarantined?: string }[] = [
+const RECEIPTS: { file: string; expected: ReceiptDraft }[] = [
   {
     file: 'receipt-fuel-us.png',
-    quarantined: '#1695',
     expected: {
       amount: 52.81,
       vendor: 'SHELL',
@@ -24,7 +23,6 @@ const RECEIPTS: { file: string; expected: ReceiptDraft; quarantined?: string }[]
   },
   {
     file: 'receipt-fuel-eu.png',
-    quarantined: '#1695',
     expected: {
       amount: 75.44,
       date: '2026-11-03',
@@ -46,32 +44,26 @@ export function describeOcrContract(
     beforeEach(() => setLocalOcrForTest());
     afterAll(stop);
 
-    for (const { file, expected, quarantined } of RECEIPTS) {
-      const run = quarantined ? test.skip : test;
-      const flaky = quarantined ? ` [quarantined: flaky ${quarantined}]` : '';
-      run(
-        `reads ${file} into a draft without any outbound request${flaky}`,
-        async () => {
-          const fetchSpy = spyOnGuarded(globalThis, 'fetch');
-          const lookupSpy = spyOnGuarded(outboundResolver, 'lookup');
-          try {
-            const raw = await create().extractReceipt({
-              data: readFileSync(join(FIXTURES, file)),
-              mimeType: 'image/png',
-            });
-            expect(parseExtraction(raw)).toEqual(expected);
-            expect(fetchSpy).not.toHaveBeenCalled();
-            expect(lookupSpy).not.toHaveBeenCalled();
-          } finally {
-            fetchSpy.mockRestore();
-            lookupSpy.mockRestore();
-          }
-        },
-        60_000
-      );
+    for (const { file, expected } of RECEIPTS) {
+      test(`reads ${file} into a draft without any outbound request`, async () => {
+        const fetchSpy = spyOnGuarded(globalThis, 'fetch');
+        const lookupSpy = spyOnGuarded(outboundResolver, 'lookup');
+        try {
+          const raw = await create().extractReceipt({
+            data: readFileSync(join(FIXTURES, file)),
+            mimeType: 'image/png',
+          });
+          expect(parseExtraction(raw)).toEqual(expected);
+          expect(fetchSpy).not.toHaveBeenCalled();
+          expect(lookupSpy).not.toHaveBeenCalled();
+        } finally {
+          fetchSpy.mockRestore();
+          lookupSpy.mockRestore();
+        }
+      }, 60_000);
     }
 
-    test.skip('an image that is not a picture is an error, not a draft [quarantined: flaky #1695]', async () => {
+    test('an image that is not a picture is an error, not a draft', async () => {
       await expect(
         create().extractReceipt({ data: Buffer.from('not an image'), mimeType: 'image/png' })
       ).rejects.toThrow();

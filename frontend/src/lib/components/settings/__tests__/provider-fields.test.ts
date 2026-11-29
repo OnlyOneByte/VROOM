@@ -45,7 +45,7 @@ describe('ProviderFields', () => {
 			}
 		});
 		expect(screen.getByLabelText('Host')).toHaveAttribute('type', 'url');
-		expect(screen.getByLabelText('Port')).toHaveValue(8080);
+		expect(screen.getByLabelText('Port (optional)')).toHaveValue(8080);
 		expect(screen.getByLabelText('Mode')).toHaveTextContent('Choose…');
 		expect(screen.getByLabelText('Mode')).toHaveAttribute('aria-required', 'true');
 		expect(screen.getByText('How files are written')).toBeInTheDocument();
@@ -146,12 +146,15 @@ describe('ProviderFields', () => {
 		expect(fieldsReady(s3, moved, {}, stored, ['accessKeyId', 'secretAccessKey'])).toBe(false);
 	});
 
-	test('an optional secret says so, and a required one shows the asterisk', () => {
+	test('optional fields and secrets say so in their label, and required ones show the asterisk', () => {
 		render(ProviderFields, {
 			props: {
 				idPrefix: 'mixed',
 				spec: {
-					fields: [],
+					fields: [
+						{ key: 'host', label: 'Host', kind: 'url', required: true },
+						{ key: 'port', label: 'Port', kind: 'number', required: false }
+					],
 					secrets: [
 						{ key: 'apiKey', label: 'API key', required: false },
 						{ key: 'token', label: 'Token', required: true }
@@ -162,8 +165,20 @@ describe('ProviderFields', () => {
 				secretValues: {}
 			}
 		});
-		expect(screen.getByText('(optional)')).toBeInTheDocument();
-		expect(screen.getAllByText('(optional)')).toHaveLength(1);
+		expect(screen.getByLabelText('Port (optional)')).not.toBeRequired();
+		expect(screen.getByLabelText('API key (optional)')).not.toBeRequired();
+		expect(screen.getByLabelText('Host')).toBeRequired();
+		expect(screen.getByLabelText('Token')).toBeRequired();
+		expect(screen.getAllByText('*')).toHaveLength(2);
+	});
+
+	test('spaces around an address are not a change that asks for the secret again', () => {
+		const stored = { host: 'https://dav.local', mode: 'fast' };
+		const spaced = { host: ' https://dav.local  ', port: '', mode: 'fast' };
+		expect(fieldsReady(DUMMY, spaced, {}, stored, ['token'])).toBe(true);
+		expect(
+			fieldsReady(DUMMY, { ...spaced, host: 'https://dav2.local' }, {}, stored, ['token'])
+		).toBe(false);
 	});
 
 	test('only a secret the server says is stored offers to keep its saved value', () => {

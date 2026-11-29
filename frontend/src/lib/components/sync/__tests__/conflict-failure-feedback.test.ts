@@ -26,6 +26,7 @@ function conflict(id: string): SyncConflict {
 			tags: [],
 			category: 'maintenance',
 			amount: 42,
+			description: `Expense ${id}`,
 			date: '2026-01-05',
 			timestamp: 1_767_600_000_000,
 			synced: false,
@@ -42,6 +43,27 @@ async function open(...conflicts: SyncConflict[]) {
 
 const keepMine = () => screen.getByRole('button', { name: /Keep my version/ });
 const failure = () => screen.queryByText("Couldn't save your choice");
+
+type Settle = { resolve: (saved: boolean) => void; reject: (error: Error) => void };
+
+async function saveThenReopen(): Promise<Settle> {
+	const settle: Settle = { resolve: () => {}, reject: () => {} };
+	resolveConflict.mockImplementationOnce(
+		() =>
+			new Promise((resolve, reject) => {
+				settle.resolve = resolve;
+				settle.reject = reject;
+			})
+	);
+	await open(conflict('a'));
+	await fireEvent.click(keepMine());
+	await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+	await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+	syncConflicts.current = [conflict('b'), conflict('a')];
+	expect(await screen.findByRole('dialog')).toBeInTheDocument();
+	expect(resolveConflict).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }), 'keep_local');
+	return settle;
+}
 
 beforeEach(() => {
 	resolveConflict.mockReset().mockResolvedValue(true);
@@ -125,6 +147,23 @@ describe('when a choice could not be saved', () => {
 		expect(failure()).toBeNull();
 	});
 
+	it.each([
+		['refused', (settle: Settle) => settle.resolve(false)],
+		['thrown', (settle: Settle) => settle.reject(new Error('network down'))]
+	])(
+		'a save %s after the dialog reopened does not show on the new conflict',
+		async (_case, end) => {
+			const settle = await saveThenReopen();
+
+			end(settle);
+
+			await waitFor(() => expect(keepMine()).toBeEnabled());
+			expect(failure()).toBeNull();
+			expect(screen.getByText('Expense b')).toBeInTheDocument();
+			expect(syncConflicts.current.map(c => c.id)).toEqual(['b', 'a']);
+		}
+	);
+
 	it('a choice that was saved shows no message', async () => {
 		await open(conflict('a'), conflict('b'));
 
@@ -134,5 +173,32 @@ describe('when a choice could not be saved', () => {
 			expect(screen.getByText('1 conflict needs resolution')).toBeInTheDocument()
 		);
 		expect(failure()).toBeNull();
+	});
+});
+
+describe('when a slow save finishes after the dialog reopened', () => {
+	it('removes the conflict it saved and keeps the new one on screen', async () => {
+		const settle = await saveThenReopen();
+		expect(screen.getByText('Expense b')).toBeInTheDocument();
+
+		settle.resolve(true);
+
+		await waitFor(() => expect(syncConflicts.current.map(c => c.id)).toEqual(['b']));
+		expect(screen.getByText('Expense b')).toBeInTheDocument();
+		expect(screen.getByText('1 conflict needs resolution')).toBeInTheDocument();
+		expect(resolveConflict).toHaveBeenCalledTimes(1);
+	});
+
+	it('stays on the conflict on screen when the list changed meanwhile', async () => {
+		const settle = await saveThenReopen();
+		syncConflicts.current = [conflict('c'), conflict('b'), conflict('a')];
+		expect(await screen.findByText('3 conflicts need resolution')).toBeInTheDocument();
+		expect(screen.getByText('Expense b')).toBeInTheDocument();
+
+		settle.resolve(true);
+
+		await waitFor(() => expect(syncConflicts.current.map(c => c.id)).toEqual(['c', 'b']));
+		expect(screen.getByText('Expense b')).toBeInTheDocument();
+		expect(screen.queryByText('Expense c')).toBeNull();
 	});
 });

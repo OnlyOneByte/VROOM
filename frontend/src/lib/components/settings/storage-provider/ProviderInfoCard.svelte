@@ -185,7 +185,7 @@
 					variant="ghost"
 					size="icon"
 					class="size-10"
-					aria-label={expanded ? 'Collapse storage details' : 'Expand storage details'}
+					aria-label="Show details for {provider.displayName}"
 					aria-expanded={expanded}
 					onclick={() => (expanded = !expanded)}
 				>
@@ -245,6 +245,7 @@
 					</div>
 					<Switch
 						id="backup-{provider.id}"
+						aria-label="ZIP backup for {provider.displayName}"
 						aria-describedby={cleanupWarning ? `backup-warning-${provider.id}` : undefined}
 						checked={backupEnabled}
 						onCheckedChange={checked => onBackupToggle?.(provider.id, checked === true)}
@@ -269,6 +270,7 @@
 					</div>
 					<Switch
 						id="sheets-{provider.id}"
+						aria-label="Sheets sync for {provider.displayName}"
 						checked={sheetsSyncEnabled}
 						onCheckedChange={checked => onSheetsSyncToggle?.(provider.id, checked === true)}
 					/>

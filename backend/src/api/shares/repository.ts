@@ -119,7 +119,7 @@ export class VehicleShareRepository extends BaseRepository<VehicleShare, NewVehi
       .from(vehicleShares)
       .leftJoin(users, eq(users.id, vehicleShares.sharedWithId))
       .where(eq(vehicleShares.ownerId, ownerId))
-      .orderBy(vehicleShares.createdAt);
+      .orderBy(vehicleShares.createdAt, vehicleShares.id);
     return rows.map((r) => toOwnerView(r.share, r));
   }
 
@@ -137,7 +137,7 @@ export class VehicleShareRepository extends BaseRepository<VehicleShare, NewVehi
       .innerJoin(vehicles, eq(vehicles.id, vehicleShares.vehicleId))
       .innerJoin(users, eq(users.id, vehicleShares.ownerId))
       .where(eq(vehicleShares.sharedWithId, sharedWithId))
-      .orderBy(vehicleShares.createdAt);
+      .orderBy(vehicleShares.createdAt, vehicleShares.id);
     return rows
       .filter((r) => isActiveShareStatus(r.share.status))
       .map((r) => ({

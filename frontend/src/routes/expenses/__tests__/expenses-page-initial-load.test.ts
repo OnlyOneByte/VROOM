@@ -18,14 +18,14 @@ vi.mock('#lib/components/expenses/ExpensesTable.svelte', () => ({
 vi.mock('#lib/components/expenses/ImportFromPhotosDialog.svelte', () => ({ default: () => {} }));
 
 const getAllExpenses = vi.fn();
-const getExpenseSummary = vi.fn();
+const getExpenseCount = vi.fn();
 const getVehicles = vi.fn();
 const getSettings = vi.fn();
 
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: {
 		getAllExpenses: (...args: unknown[]) => getAllExpenses(...args),
-		getExpenseSummary: (...args: unknown[]) => getExpenseSummary(...args),
+		getExpenseCount: () => getExpenseCount(),
 		downloadExpensesCsv: () => Promise.resolve()
 	}
 }));
@@ -105,16 +105,7 @@ beforeEach(() => {
 			pagination: { totalCount: 1, limit: 20, offset: 0, hasMore: false }
 		})
 	);
-	getExpenseSummary.mockImplementation(() =>
-		Promise.resolve({
-			totalAmount: 45.5,
-			expenseCount: 1,
-			recentAmount: 45.5,
-			monthlyAverage: 45.5,
-			categoryBreakdown: [],
-			monthlyTrend: []
-		})
-	);
+	getExpenseCount.mockImplementation(() => Promise.resolve(1));
 });
 
 function rowsGivenToTable(): Array<Expense & { vehicle?: Vehicle }> {
@@ -141,7 +132,7 @@ describe('/expenses initial load', () => {
 
 		await waitFor(() => {
 			expect(getAllExpenses).toHaveBeenCalled();
-			expect(getExpenseSummary).toHaveBeenCalled();
+			expect(getExpenseCount).toHaveBeenCalled();
 		});
 		expect(getSettings).toHaveBeenCalled();
 		expect(getVehicles).toHaveBeenCalled();
@@ -194,7 +185,7 @@ describe('/expenses initial load', () => {
 		const offline = new TypeError('Failed to fetch');
 		getVehicles.mockRejectedValue(offline);
 		getAllExpenses.mockRejectedValue(offline);
-		getExpenseSummary.mockRejectedValue(offline);
+		getExpenseCount.mockRejectedValue(offline);
 
 		render(Page);
 

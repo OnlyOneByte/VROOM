@@ -2,9 +2,11 @@
 
 ## Prerequisites
 
-- [Bun](https://bun.sh/) — backend runtime
+- [Bun](https://bun.sh/) 1.3.14 — backend runtime, the version CI and `backend/Dockerfile` use.
+  Bun 1.3.5 can crash the built-in receipt text reader (#1695)
 - Node.js — frontend. Use the version in `.nvmrc` (`nvm use` reads it); `npm ci` fails with
-  `EBADENGINE` on Node older than 22.22.2
+  `EBADENGINE` on any Node outside `^22.23.3 || ^24.15.0 || >=26.0.0`, the `engines` range in
+  `frontend/package.json`
 
 ## Setup
 
@@ -35,8 +37,9 @@ fails on TypeScript optional parameters in `.svelte` files.
 
 ### Signing in
 
-There is no demo login. Sign-in is OAuth only, so set up at least one provider in
-`backend/.env` before you open the app:
+With `DEMO_MODE=true` the landing page offers a read-only demo garage that needs no sign-in.
+To use your own data, set up at least one sign-in provider in `backend/.env` before you open
+the app:
 
 - **GitHub:** create an OAuth app at https://github.com/settings/developers with the callback
   URL `http://localhost:3001/api/v1/auth/callback`, then fill in `GITHUB_CLIENT_ID` and
@@ -44,13 +47,15 @@ There is no demo login. Sign-in is OAuth only, so set up at least one provider i
   (`.../callback/github`) and linking a second account on Profile (`.../callback/link/github`).
 - **Google:** create an OAuth client in the Google Cloud Console with the redirect URI
   `http://localhost:3001/api/v1/auth/callback/google`, then fill in `GOOGLE_CLIENT_ID` and
-  `GOOGLE_CLIENT_SECRET`. Production requires Google. To use Google Drive storage too, add
+  `GOOGLE_CLIENT_SECRET`. To use Google Drive storage too, add
   `http://localhost:3001/api/v1/auth/callback/provider/google` as a second redirect URI, and
   add `http://localhost:3001/api/v1/auth/callback/link/google` to link a second Google account
   on Profile.
 
 A provider shows on the sign-in page once both its client ID and secret are set, so blank the
 Google placeholder values if you use GitHub only. The first sign-in creates your account.
+Production needs at least one provider too, and any one of Google, GitHub or OpenID Connect
+will do; see [Required in production](deployment.md#required-in-production).
 
 `--seed` (or `bun run db:seed`) adds a sample user, `demo@example.com`, with vehicles and
 expenses. Its Google ID is made up, so nobody can sign in as it. To look at its data, run
@@ -74,7 +79,9 @@ formatting too.
 
 On a Linux arm64 host where Biome's default binary won't start, the backend's `all:fix`,
 `check` and `validate` fail too. Use `bun run check:musl:fix` and `bun run validate:local`
-instead, which run the musl build of Biome.
+instead, which run the musl build of Biome at
+`node_modules/@biomejs/cli-linux-arm64-musl/biome` (`validate:local` through `check:musl`), so
+they work only on Linux arm64.
 
 The frontend type check runs through `frontend/scripts/type-check.mjs`, a guarded wrapper around
 svelte-check. Exit code 2 means the guard failed, so the result cannot be trusted. It does not

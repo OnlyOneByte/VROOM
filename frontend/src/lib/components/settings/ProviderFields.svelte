@@ -37,7 +37,7 @@
 				if (!stored) return true;
 				if (savedSecrets && !savedSecrets.includes(secret.key)) return true;
 				return (secret.reenterWhenChanged ?? []).some(
-					key => (values[key] ?? '') !== String(stored[key] ?? '')
+					key => (values[key] ?? '').trim() !== String(stored[key] ?? '').trim()
 				);
 			})
 			.map(secret => secret.key);
@@ -200,7 +200,7 @@
 		{@const id = `${idPrefix}-${field.key}`}
 		<div class="space-y-2">
 			<div class="flex items-baseline gap-1">
-				<Label for={id}>{field.label}</Label>
+				<Label for={id}>{field.label}{field.required ? '' : ' (optional)'}</Label>
 				{#if field.required}<span class="text-sm text-muted-foreground" aria-hidden="true">
 						*
 					</span>{/if}
@@ -261,11 +261,11 @@
 			(savedSecrets?.includes(secret.key) ?? true)}
 		<div class="space-y-2">
 			<div class="flex items-baseline gap-1">
-				<Label for={id}>{secret.label}</Label>
+				<Label for={id}>
+					{secret.label}{!needed.has(secret.key) && !secret.required ? ' (optional)' : ''}
+				</Label>
 				{#if needed.has(secret.key)}<span class="text-sm text-muted-foreground" aria-hidden="true">
 						*
-					</span>{:else if !secret.required}<span class="text-sm text-muted-foreground">
-						(optional)
 					</span>{/if}
 			</div>
 			<Input

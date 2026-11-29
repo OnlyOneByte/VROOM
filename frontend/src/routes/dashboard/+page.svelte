@@ -106,6 +106,16 @@
 		{ label: 'See what it costs', done: false }
 	]);
 	let currentStep = $derived(onboardingSteps.findIndex(step => !step.done));
+	let hasPhotoStorage = $state<boolean | null>(null);
+	$effect(() => {
+		if (!noVehicles && !needsFirstExpense) return;
+		import('#lib/services/provider-api.ts')
+			.then(({ providerApi }) => providerApi.getProviders('storage'))
+			.then(
+				providers => (hasPhotoStorage = providers.length > 0),
+				() => (hasPhotoStorage = null)
+			);
+	});
 
 	let explainNoPerDistance = $derived.by(() => {
 		if (!periodData.perDistance) return false;
@@ -480,6 +490,18 @@
 					<Plus class="mr-2 h-4 w-4" />
 					Add vehicle
 				</Button>
+			{/if}
+			{#if hasPhotoStorage === false}
+				<p class="mt-6 max-w-sm text-sm text-muted-foreground" data-testid="photo-storage-hint">
+					Photos of receipts and your car need somewhere to live.
+					<a
+						href={resolve(routes.settingsStorage)}
+						class="font-medium text-accent-ink underline underline-offset-4 hover:decoration-2"
+					>
+						Set up storage
+					</a>
+					to add them.
+				</p>
 			{/if}
 		{/snippet}
 	</EmptyState>
