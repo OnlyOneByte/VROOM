@@ -1,0 +1,2 @@
+"id","userId","entityType","entityId","fileName","mimeType","fileSize","isCover","sortOrder","createdBy","createdAt"
+"photo-1","test-user-1","expense","exp-1","receipt.jpg","image/jpeg","16",,"0",,"2023-11-14T22:13:20.000Z"

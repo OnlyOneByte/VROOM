@@ -89,6 +89,11 @@ uncompressed, and `metadata.json` lists them in `photoFiles` (`photoId`, `file`,
 first) or because their file could not be read. A backup without photos has neither field. A
 `3.2.0` backup with no `photos/` entries needs no upgrade step, so `BACKUP_UPGRADE_STEPS` gains none.
 
+On restore, once the data commits, `restore-photos.ts` stages the photo files of the user's
+restored photos that have no `photo_refs` row and uploads them in the background to the user's
+default provider for each category (`GET /sync/restore/photos` reports progress). The frozen
+`fixtures/backup-3.2.0-photos/` fixture pins this format and its photo restore.
+
 ## Validation Pipeline
 
 1. `parseZipBackup` — compression-ratio and uncompressed-size guards over the entries it inflates

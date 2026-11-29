@@ -100,13 +100,15 @@ export interface RestoreResult {
 			reason: RestoreDroppedReason;
 		}>;
 	};
-	photos?: {
-		total: number;
-		restored: number;
-		failed: number;
-		needStorage: number;
-		finished: boolean;
-	};
+	photos?: PhotoRestoreStatus;
+}
+
+export interface PhotoRestoreStatus {
+	total: number;
+	restored: number;
+	failed: number;
+	needStorage: number;
+	finished: boolean;
 }
 
 export type RestoreDroppedReason =

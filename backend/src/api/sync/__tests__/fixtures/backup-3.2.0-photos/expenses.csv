@@ -1,0 +1,2 @@
+"id","vehicleId","category","tags","date","mileage","description","location","createdAt","updatedAt","expenseAmount","volume","fuelType","chargerType","missedFillup","userId","createdBy","paidByDriverId","groupId","groupTotal","splitMethod","sourceType","sourceId","clientId"
+"exp-1","veh-1","maintenance",,"2023-11-14T22:13:20.000Z",,,,,,"4250",,,,,"test-user-1",,,,,,,,
