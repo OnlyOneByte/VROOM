@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { repos } from '../../../app-context';
+import { shareRoleId } from '../../../permissions/grants';
 import {
   createTestApp,
   type DataEnvelope,
@@ -7,12 +8,19 @@ import {
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
-import { type Members, overrideOn, seedCar, seedMembers } from '../../../test-helpers/members';
+import {
+  type Members,
+  overrideOn,
+  seedCar,
+  seedMembers,
+  shareCar,
+} from '../../../test-helpers/members';
 import { setPushSenderForTest, settlePushDeliveries } from '../../push/push-service';
 import { backupService } from '../../sync/backup';
 import { addOdometerReading, seedMileageReminder } from './_helpers';
 
 const CAR = 'md-car';
+const CAR_TWO = 'md-car-two';
 const PAST = Math.floor(new Date('2024-01-01T12:00:00.000Z').getTime() / 1000);
 
 let ctx: TestApp;
@@ -47,7 +55,7 @@ afterEach(async () => {
   ctx.close();
 });
 
-async function seedDateReminder(id: string, category: string | null = null) {
+async function seedDateReminder(id: string, category: string | null = null, car = CAR) {
   await ctx.sql.run(
     `INSERT INTO reminders (id, user_id, name, type, action_mode, frequency, trigger_mode,
        start_date, next_due_date, is_active, expense_category)
@@ -56,7 +64,7 @@ async function seedDateReminder(id: string, category: string | null = null) {
   );
   await ctx.sql.run('INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES (?, ?)', [
     id,
-    CAR,
+    car,
   ]);
 }
 
@@ -110,6 +118,73 @@ describe('reminder notifications for members of a shared car', () => {
     await trigger();
 
     expect(await recipientsOf('md-left')).not.toContain(m.viewer.id);
+  });
+
+  test('a member whose invite is still pending gets nothing', async () => {
+    await ctx.sql.run("UPDATE vehicle_shares SET status = 'pending' WHERE shared_with_id = ?", [
+      m.viewer.id,
+    ]);
+    await seedDateReminder('md-pending-share');
+
+    await trigger();
+
+    expect(await recipientsOf('md-pending-share')).not.toContain(m.viewer.id);
+    expect(pushedTo).not.toContain(m.viewer.id);
+  });
+
+  test('a member whose account is waiting for approval gets nothing', async () => {
+    await ctx.sql.run('UPDATE users SET pending_approval_at = 1 WHERE id = ?', [m.viewer.id]);
+    await seedDateReminder('md-pending-user');
+
+    await trigger();
+
+    expect(await recipientsOf('md-pending-user')).not.toContain(m.viewer.id);
+    expect(pushedTo).not.toContain(m.viewer.id);
+  });
+
+  test('a role left behind without an active share reaches nobody', async () => {
+    await ctx.sql.run('DELETE FROM vehicle_shares WHERE shared_with_id = ?', [m.editor.id]);
+    await ctx.sql.run(
+      'INSERT INTO role_assignments (id, user_id, role_id, scope_id, granted_by) VALUES (?, ?, ?, ?, ?)',
+      ['ra-md-leftover', m.stranger.id, shareRoleId('editor'), CAR, ctx.user.id]
+    );
+    await seedDateReminder('md-leftover');
+
+    await trigger();
+
+    const recipients = await recipientsOf('md-leftover');
+    expect(recipients).not.toContain(m.editor.id);
+    expect(recipients).not.toContain(m.stranger.id);
+    expect(pushedTo).not.toContain(m.editor.id);
+    expect(pushedTo).not.toContain(m.stranger.id);
+  });
+
+  test('with two cars, each reminder reaches only the members of its own car', async () => {
+    await seedCar(ctx, CAR_TWO);
+    await shareCar(ctx, CAR_TWO, m.stranger, 'viewer');
+    await seedDateReminder('md-car-one');
+    await seedDateReminder('md-car-two', null, CAR_TWO);
+
+    await trigger();
+
+    expect(await recipientsOf('md-car-one')).not.toContain(m.stranger.id);
+    expect(await recipientsOf('md-car-two')).toEqual([ctx.user.id, m.stranger.id].sort());
+    expect(pushedTo.filter((id) => id === m.stranger.id)).toHaveLength(1);
+    expect(pushedTo.filter((id) => id === m.viewer.id)).toHaveLength(1);
+  });
+
+  test('a member who already holds this period gets no second push', async () => {
+    await seedDateReminder('md-held');
+    await ctx.sql.run(
+      `INSERT INTO reminder_notifications (id, reminder_id, user_id, due_date, is_read)
+       SELECT 'rn-md-held', id, ?, next_due_date, FALSE FROM reminders WHERE id = 'md-held'`,
+      [m.viewer.id]
+    );
+
+    await trigger();
+
+    expect(pushedTo).not.toContain(m.viewer.id);
+    expect(pushedTo).toContain(m.editor.id);
   });
 
   test('a mileage notification reaches the same members, once each', async () => {
