@@ -3,29 +3,25 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { flushSync } from 'svelte';
 import { page } from './page-state.svelte.ts';
 
-type ChartProps = Record<string, unknown> & {
-	series?: Array<{ key: string; sourceKey: string }>;
-	onSelect?: (row: Record<string, unknown>, seriesKey: string | null) => void;
-};
-
 const mocks = vi.hoisted(() => ({
 	goto: vi.fn(),
 	query: vi.fn(),
 	queryItems: vi.fn(),
-	getSummary: vi.fn(),
-	bars: [] as ChartProps[]
+	getSummary: vi.fn()
 }));
 
 vi.mock('$app/state', () => ({ page }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('$app/navigation', () => ({ goto: mocks.goto }));
-vi.mock('#lib/components/analytics/explore/explore-bar-chart.ts', () => ({
-	AppBarChart: (_anchor: unknown, props: ChartProps) => {
-		mocks.bars.push(props);
-	}
+vi.mock('#lib/components/analytics/explore/explore-bar-chart.ts', async () => ({
+	AppBarChart: (
+		await import('#lib/components/analytics/explore/__tests__/stubs/BarChartStub.svelte')
+	).default
 }));
-vi.mock('#lib/components/analytics/explore/explore-line-chart.ts', () => ({
-	AppLineChart: () => {}
+vi.mock('#lib/components/analytics/explore/explore-line-chart.ts', async () => ({
+	AppLineChart: (
+		await import('#lib/components/analytics/explore/__tests__/stubs/LineChartStub.svelte')
+	).default
 }));
 vi.mock('#lib/services/vehicle-api.ts', () => ({
 	vehicleApi: {
@@ -47,6 +43,8 @@ vi.mock('#lib/services/analytics-api.ts', () => ({
 
 const { default: Page } = await import('../+page.svelte');
 const { queryCache } = await import('#lib/components/analytics/explore/query-state.ts');
+const { live } =
+	await import('#lib/components/analytics/explore/__tests__/stubs/chart-registry.ts');
 
 interface Request {
 	metric: string;
@@ -97,7 +95,6 @@ function open(path: string) {
 
 beforeEach(() => {
 	queryCache.clear();
-	mocks.bars.length = 0;
 	mocks.goto.mockReset();
 	mocks.goto.mockImplementation((href: string) => {
 		page.url = new URL(href, 'https://vroom.test');
@@ -131,6 +128,7 @@ beforeEach(() => {
 describe('Explore state lives in the URL', () => {
 	test('a shared link opens on its metric, interval and split', async () => {
 		open('/analytics?metric=distance&per=quarter&split=vehicle');
+		await waitFor(() => expect(mocks.query).toHaveBeenCalled());
 		await settle();
 
 		expect(lastRequest()).toMatchObject({
@@ -148,7 +146,7 @@ describe('Explore state lives in the URL', () => {
 
 	test('changing the metric writes it to the URL, keeps the date range, and asks for it', async () => {
 		open('/analytics?range=3m');
-		await settle();
+		await waitFor(() => expect(mocks.query).toHaveBeenCalled());
 		const start = lastRequest().start;
 
 		const chip = await screen.findByRole('button', { name: /^Metric/ });
@@ -166,15 +164,19 @@ describe('Explore state lives in the URL', () => {
 
 	test('a new date range in the URL asks Explore for that range', async () => {
 		open('/analytics');
-		await settle();
+		await waitFor(() => expect(live('bar').length).toBeGreaterThan(0));
 		const before = lastRequest();
 
 		page.url = new URL('https://vroom.test/analytics?range=3m');
 		flushSync();
-		await settle();
 
-		expect(lastRequest().start).toBeGreaterThan(before.start);
+		await waitFor(() => expect(lastRequest().start).toBeGreaterThan(before.start));
 		expect(lastRequest()).toMatchObject({ metric: before.metric, groupBy: before.groupBy });
+		await waitFor(() =>
+			expect(screen.getByRole('navigation', { name: 'Drill path' }).textContent).toMatch(
+				/3 months/i
+			)
+		);
 	});
 
 	test('a drilled-in link opens its drill panel, and closing it takes sel and seg out of the URL', async () => {
@@ -196,8 +198,8 @@ describe('Explore state lives in the URL', () => {
 
 	test('selecting a bar writes the bucket and segment into the URL', async () => {
 		open('/analytics');
-		await settle();
-		const chart = mocks.bars.at(-1)!;
+		await waitFor(() => expect(live('bar').length).toBeGreaterThan(0));
+		const chart = live('bar').at(-1)!;
 		const fuel = chart.series!.find(s => s.sourceKey === 'fuel')!;
 		chart.onSelect!({ label: (chart['data'] as Array<{ label: string }>)[0]!.label }, fuel.key);
 		await settle();

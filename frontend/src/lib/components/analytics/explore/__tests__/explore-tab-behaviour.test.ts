@@ -3,15 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import type { AnalyticsBucketItems, AnalyticsQueryResponse } from '#lib/types/index.ts';
 import { DEFAULT_EXPLORE, queryCache, type ExploreQuery } from '../query-state';
 
-type ChartProps = Record<string, unknown> & {
-	title?: string;
-	series?: Array<{ key: string; sourceKey: string; label: string }>;
-	onSelect?: (row: Record<string, unknown>, seriesKey: string | null) => void;
-};
-
 const mocks = vi.hoisted(() => ({
-	bars: [] as ChartProps[],
-	lines: [] as ChartProps[],
 	query: vi.fn(),
 	queryItems: vi.fn()
 }));
@@ -19,15 +11,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/state', () => ({ page: { url: new URL('https://vroom.test/analytics') } }));
-vi.mock('../explore-bar-chart.ts', () => ({
-	AppBarChart: (_anchor: unknown, props: ChartProps) => {
-		mocks.bars.push(props);
-	}
+vi.mock('../explore-bar-chart.ts', async () => ({
+	AppBarChart: (await import('./stubs/BarChartStub.svelte')).default
 }));
-vi.mock('../explore-line-chart.ts', () => ({
-	AppLineChart: (_anchor: unknown, props: ChartProps) => {
-		mocks.lines.push(props);
-	}
+vi.mock('../explore-line-chart.ts', async () => ({
+	AppLineChart: (await import('./stubs/LineChartStub.svelte')).default
 }));
 vi.mock('#lib/services/analytics-api.ts', () => ({
 	analyticsApi: {
@@ -39,6 +27,7 @@ vi.mock('#lib/services/analytics-api.ts', () => ({
 }));
 
 const ExploreTab = (await import('../ExploreTab.svelte')).default;
+const { live } = await import('./stubs/chart-registry');
 
 interface Request {
 	metric: string;
@@ -51,7 +40,7 @@ interface Request {
 	vehicleIds?: string[];
 }
 
-const RANGE = { start: 1735689600, end: 1741000000 };
+const RANGE = { start: 1733011200, end: 1741000000 };
 const SERIES: Record<string, Array<{ key: string; label: string }>> = {
 	none: [{ key: 'total', label: 'Total' }],
 	category: [
@@ -125,6 +114,11 @@ const settle = async () => {
 	for (let i = 0; i < 15; i++) await new Promise(r => setTimeout(r, 0));
 };
 
+async function drawn(kind: 'bar' | 'line') {
+	await waitFor(() => expect(live(kind).length).toBeGreaterThan(0));
+	return live(kind).at(-1)!;
+}
+
 const lastRequest = (): Request => mocks.query.mock.calls.at(-1)?.[0] as Request;
 
 function mount(initial: ExploreQuery = DEFAULT_EXPLORE, extra: Record<string, unknown> = {}) {
@@ -168,8 +162,6 @@ async function pick(chip: RegExp, option: string) {
 
 beforeEach(() => {
 	queryCache.clear();
-	mocks.bars.length = 0;
-	mocks.lines.length = 0;
 	mocks.query.mockReset();
 	mocks.query.mockImplementation((request: Request) => Promise.resolve(response(request)));
 	mocks.queryItems.mockReset();
@@ -180,11 +172,11 @@ afterEach(() => cleanup());
 describe('Explore: metric and split', () => {
 	test.each([
 		{
-			pickMetric: 'Total cost',
-			pickSplit: 'Category',
-			request: { metric: 'cost', groupBy: 'category' },
+			pickMetric: 'Number of expenses',
+			pickSplit: 'Tag',
+			request: { metric: 'count', groupBy: 'tag' },
 			chart: 'bar',
-			layout: 'stack'
+			layout: 'group'
 		},
 		{
 			pickMetric: 'Number of expenses',
@@ -223,12 +215,12 @@ describe('Explore: metric and split', () => {
 			await pick(/^Split by/, pickSplit);
 
 			expect(lastRequest()).toMatchObject({ ...request, interval: 'month' });
-			const drawn = chart === 'bar' ? mocks.bars.at(-1) : mocks.lines.at(-1);
-			expect(drawn).toBeDefined();
-			if (chart === 'bar') expect(drawn?.['seriesLayout']).toBe(layout);
-			expect(drawn?.series?.map(s => s.sourceKey)).toEqual(
-				SERIES[request.groupBy]!.map(s => s.key)
-			);
+			const other = chart === 'bar' ? 'line' : 'bar';
+			const shown = await drawn(chart as 'bar' | 'line');
+			expect(live(chart as 'bar' | 'line')).toHaveLength(1);
+			expect(live(other)).toHaveLength(0);
+			if (chart === 'bar') expect(shown['seriesLayout']).toBe(layout);
+			expect(shown.series?.map(s => s.sourceKey)).toEqual(SERIES[request.groupBy]!.map(s => s.key));
 		}
 	);
 
@@ -247,7 +239,7 @@ describe('Explore: metric and split', () => {
 		await pick(/^Split by/, 'Car');
 
 		expect(lastRequest()).toMatchObject({ groupBy: 'vehicle' });
-		const panels = mocks.bars.filter(p => p.series?.length === 1);
+		const panels = live('bar').filter(p => p.series?.length === 1);
 		expect(panels.map(p => p.title)).toEqual(['Civic', 'RAV4']);
 		expect(new Set(panels.map(p => JSON.stringify(p['yDomain'])))).toHaveProperty('size', 1);
 	});
@@ -258,7 +250,7 @@ describe('Explore: metric and split', () => {
 		await pick(/^By/, 'Whole range');
 
 		expect(lastRequest()).toMatchObject({ interval: 'none' });
-		const ranking = mocks.bars.at(-1);
+		const ranking = live('bar').at(-1);
 		expect(ranking?.['orientation']).toBe('horizontal');
 		expect((ranking?.['data'] as Array<{ label: string }>).map(r => r.label)).toEqual([
 			'Maintenance',
@@ -312,7 +304,7 @@ describe('Explore: date range', () => {
 		releaseOld(response(lastRequest()));
 		await settle();
 
-		const shown = mocks.bars.at(-1)?.['data'] as Array<Record<string, unknown>>;
+		const shown = live('bar').at(-1)?.['data'] as Array<Record<string, unknown>>;
 		expect(shown.some(row => Object.values(row).includes(999))).toBe(false);
 	});
 });
@@ -339,7 +331,7 @@ describe('Explore: empty and error states', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 		await settle();
 		expect(screen.queryByText("Couldn't load this chart")).toBeNull();
-		expect(mocks.bars.at(-1)?.title).toBeDefined();
+		expect(live('bar').at(-1)?.title).toBeDefined();
 	});
 
 	test('a failed update keeps the last chart and says what it still shows', async () => {
@@ -350,7 +342,7 @@ describe('Explore: empty and error states', () => {
 
 		expect(screen.getByText("Couldn't update the chart")).toBeInTheDocument();
 		expect(screen.getByText(/It still shows/)).toBeInTheDocument();
-		expect(mocks.bars.at(-1)?.title).toBeDefined();
+		expect(live('bar').at(-1)?.title).toBeDefined();
 	});
 });
 
@@ -358,7 +350,7 @@ describe('Explore: drill into a bar', () => {
 	async function openFuelJanuary() {
 		const view = mount();
 		await settle();
-		const chart = mocks.bars.at(-1)!;
+		const chart = await drawn('bar');
 		const fuel = chart.series!.find(s => s.sourceKey === 'fuel')!;
 		const label = (chart['data'] as Array<{ label: string }>)[0]!.label;
 		chart.onSelect!({ label }, fuel.key);
@@ -378,8 +370,13 @@ describe('Explore: drill into a bar', () => {
 		expect(within(panel).getByText('Costco fill-up')).toBeInTheDocument();
 		expect(within(panel).getByText(/from 2 expenses/)).toBeInTheDocument();
 		const link = within(panel).getByRole('link', { name: /Open in Expenses/ });
-		expect(link.getAttribute('href')).toContain('/expenses?');
-		expect(link.getAttribute('href')).toContain('fuel');
+		const href = new URL(link.getAttribute('href') ?? '', 'https://vroom.test');
+		expect(href.pathname).toBe('/expenses');
+		expect(Object.fromEntries(href.searchParams)).toMatchObject({
+			category: 'fuel',
+			startDate: '2025-01-01',
+			endDate: '2025-01-31'
+		});
 	});
 
 	test('closing the drill panel clears the selection from the query', async () => {
@@ -391,6 +388,40 @@ describe('Explore: drill into a bar', () => {
 
 		expect(changes.at(-1)).toMatchObject({ sel: undefined, seg: undefined });
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+	});
+
+	test('choosing another part while the panel is open loads that part’s expenses', async () => {
+		const view = mount();
+		const chart = await drawn('bar');
+		chart.onSelect!({ label: (chart['data'] as Array<{ label: string }>)[0]!.label }, null);
+		const panel = await screen.findByRole('dialog');
+		await settle();
+		expect(mocks.queryItems).toHaveBeenCalledTimes(1);
+		expect(mocks.queryItems.mock.calls[0]?.[0]).toMatchObject({ keys: undefined });
+
+		const parts = within(panel).getByRole('list', { name: 'Split of this period' });
+		await fireEvent.click(within(parts).getAllByRole('button', { name: 'Details' })[1]!);
+		await settle();
+
+		expect(view.changes.at(-1)).toMatchObject({ seg: 'fuel' });
+		expect(mocks.queryItems).toHaveBeenCalledTimes(2);
+		expect(mocks.queryItems.mock.calls[1]?.[0]).toMatchObject({ keys: ['fuel'] });
+	});
+
+	test('closing and opening the same bar again loads its expenses again', async () => {
+		const view = await openFuelJanuary();
+		await screen.findByRole('dialog');
+		await fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+		await settle();
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+		const chart = await drawn('bar');
+		const fuel = chart.series!.find(s => s.sourceKey === 'fuel')!;
+		chart.onSelect!({ label: view.label }, fuel.key);
+		await screen.findByRole('dialog');
+		await settle();
+
+		expect(mocks.queryItems).toHaveBeenCalledTimes(2);
 	});
 
 	test('a bucket with no expenses says so and offers no Expenses link', async () => {
@@ -422,7 +453,7 @@ describe('Explore: drill into a bar', () => {
 	test('a whole-bucket selection lists each part, and Details narrows to one', async () => {
 		const view = mount();
 		await settle();
-		const chart = mocks.bars.at(-1)!;
+		const chart = await drawn('bar');
 		chart.onSelect!({ label: (chart['data'] as Array<{ label: string }>)[0]!.label }, null);
 		await settle();
 		const panel = await screen.findByRole('dialog');
@@ -456,7 +487,7 @@ describe('Explore: comparisons, legend and per-car averages', () => {
 		await pick(/^Compare/, 'The period before');
 
 		expect(lastRequest()).toMatchObject({ compare: 'prevPeriod', groupBy: 'none' });
-		const chart = mocks.lines.at(-1)!;
+		const chart = await drawn('line');
 		expect(chart['y']).toEqual(['current', 'previous']);
 		expect(chart['band']).toEqual({ from: 'previous', to: 'current' });
 		expect((chart['data'] as Array<Record<string, unknown>>)[0]).toMatchObject({
@@ -471,25 +502,38 @@ describe('Explore: comparisons, legend and per-car averages', () => {
 		await pick(/^Compare/, 'The year before');
 
 		expect(screen.getByText(/There is no data for the year before/)).toBeInTheDocument();
-		expect(mocks.lines.at(-1)?.['y']).toEqual(['current']);
+		expect(live('line').at(-1)?.['y']).toEqual(['current']);
 	});
 
 	test('hiding a series from the legend puts it in the query and clears the selection', async () => {
 		const { changes } = mount({ ...DEFAULT_EXPLORE, sel: '2025-01' });
 		await settle();
-		const chart = mocks.bars.at(-1)!;
+		const chart = await drawn('bar');
 		const fuel = chart.series!.find(s => s.sourceKey === 'fuel')!;
 		(chart['onToggleSeries'] as (key: string) => void)(fuel.key);
 		await settle();
 
 		expect(changes.at(-1)).toMatchObject({ hide: ['fuel'], sel: undefined, seg: undefined });
-		expect(mocks.bars.at(-1)?.['hiddenKeys']).toEqual([fuel.key]);
+		expect(live('bar').at(-1)?.['hiddenKeys']).toEqual([fuel.key]);
+	});
+
+	test('a hidden series can be shown again from the legend', async () => {
+		const { changes } = mount({ ...DEFAULT_EXPLORE, hide: ['fuel'] });
+		const chart = await drawn('bar');
+		const fuel = chart.series!.find(s => s.sourceKey === 'fuel')!;
+		expect(chart['hiddenKeys']).toEqual([fuel.key]);
+
+		(chart['onToggleSeries'] as (key: string) => void)(fuel.key);
+		await settle();
+
+		expect(changes.at(-1)).toMatchObject({ hide: [] });
+		expect((await drawn('bar'))['hiddenKeys']).toEqual([]);
 	});
 
 	test('selecting a row of the ranking drills into that series over the whole range', async () => {
 		const { changes } = mount({ ...DEFAULT_EXPLORE, per: 'none' });
 		await settle();
-		const ranking = mocks.bars.at(-1)!;
+		const ranking = await drawn('bar');
 		(ranking.onSelect as (row: Record<string, unknown>) => void)({ label: 'Maintenance' });
 		await settle();
 
@@ -509,11 +553,11 @@ describe('Explore: comparisons, legend and per-car averages', () => {
 		const asked = mocks.query.mock.calls.map(c => (c[0] as Request).interval);
 		expect(asked).toEqual(expect.arrayContaining(['month', 'none']));
 		expect(screen.getByText("Couldn't work out each car's average")).toBeInTheDocument();
-		expect(mocks.lines.map(p => p['description'])).toContain('Average not available');
+		expect(live('line').map(p => p['description'])).toContain('Average not available');
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 		await settle();
 		expect(screen.queryByText("Couldn't work out each car's average")).toBeNull();
-		expect(mocks.lines.at(-1)?.['description']).toMatch(/^Average /);
+		expect(live('line').at(-1)?.['description']).toMatch(/^Average /);
 	});
 });
