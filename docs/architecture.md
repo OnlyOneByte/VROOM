@@ -330,6 +330,13 @@ one registry per capability:
 - **vlm** — receipt parsing (Anthropic, Gemini, OpenAI-compatible, and presets for Ollama, LM Studio, vLLM and OpenRouter), plus the built-in `local-ocr` text reader (tesseract.js on the server), used when no AI provider is set up or when it is picked as the default
 - **llm** — the assistant (the same providers, plus tool-calling)
 
+The assistant always answers with the asker's own AI provider. A tool that reads one car
+(`src/api/providers/domains/llm/tools.ts`) needs `vehicle.expense.read` and
+`vehicle.assistant.use` on it, so a car owner can turn questions about a shared car off for one
+person with a deny override. Every built-in sharing role (co-owner, editor, viewer) holds the
+permission for now; it becomes an off-by-default switch once owners have the per-person
+permissions screen (#1583). Without a car, tools read only the asker's own cars.
+
 Adding an OpenAI-compatible AI provider takes one entry in each of the two model registries; [Adding an AI provider](conventions/AddingAnAIProvider.md) walks through it.
 
 Each domain defines a provider interface and a registry; adding a vendor means adding one

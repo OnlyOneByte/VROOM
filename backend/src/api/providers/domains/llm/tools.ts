@@ -106,17 +106,18 @@ function defineTool<A, R>(spec: AssistantToolSpec<A, R>): AssistantTool<A> {
   };
 }
 
-async function requireExpenseRead(vehicleId: string | undefined, userId: string): Promise<void> {
+async function requireAssistantAccess(vehicleId: string | undefined, userId: string) {
   if (!vehicleId) return;
   const vehicle = { kind: 'vehicle' as const, vehicleId };
   const resolver = await resolverFor(userId, [vehicle]);
   enforce(resolver.can('vehicle.expense.read', vehicle), 'Vehicle');
+  enforce(resolver.can('vehicle.assistant.use', vehicle), 'Vehicle');
 }
 
 // Without a vehicleId, scope to the user's own vehicles: shared ones would leak another user's name to the LLM provider.
 async function resolveScope(vehicleId: string | undefined, userId: string): Promise<string> {
   if (!vehicleId) return userId;
-  await requireExpenseRead(vehicleId, userId);
+  await requireAssistantAccess(vehicleId, userId);
   return (await requireVehicleAccess(vehicleId, userId, 'read')).ownerId;
 }
 
@@ -136,7 +137,7 @@ const TOOL_LIST: AssistantTool[] = [
       'Optionally scoped to one vehicle.',
     schema: rangeVehicleArgs,
     read: async (args, userId) => {
-      await requireExpenseRead(args.vehicleId, userId);
+      await requireAssistantAccess(args.vehicleId, userId);
       return repos().expenses.getSummary({
         ...(await resolveExpenseReadScope(args.vehicleId, userId)),
         period: toExpensePeriod(args.range),
