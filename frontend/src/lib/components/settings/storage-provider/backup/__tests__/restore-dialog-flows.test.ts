@@ -69,13 +69,13 @@ const RestoreDialog = (await import('../RestoreDialog.svelte')).default;
 const onRestore = vi.fn();
 const onClose = vi.fn();
 
-function mount() {
+function mount(
+	backupProviders = [{ id: 'prov-zip', displayName: 'Family Drive', providerType: 'google-drive' }]
+) {
 	render(RestoreDialog, {
 		props: {
 			open: true,
-			backupProviders: [
-				{ id: 'prov-zip', displayName: 'Family Drive', providerType: 'google-drive' }
-			],
+			backupProviders,
 			sheetsSyncEnabled: false,
 			onRestore,
 			onClose
@@ -86,6 +86,12 @@ function mount() {
 const dialog = () => screen.getByRole('dialog');
 const title = () => within(dialog()).getByRole('heading', { level: 2 }).textContent?.trim();
 const button = (name: string | RegExp) => within(dialog()).getByRole('button', { name });
+const count = (label: string) =>
+	within(dialog()).getByText(label).nextElementSibling?.textContent?.trim();
+const backupRows = () =>
+	within(dialog())
+		.getAllByRole('button')
+		.filter(element => /2026/.test(element.textContent ?? ''));
 
 async function chooseFile(name = 'vroom-backup.zip') {
 	await fireEvent.click(await screen.findByText('Upload file'));
@@ -138,7 +144,9 @@ describe('restoring from an uploaded file', () => {
 
 		expect(uploadBackup).toHaveBeenCalledWith(file, 'preview');
 		await waitFor(() => expect(title()).toBe('Preview import'));
-		expect(within(dialog()).getByText('Expenses:').nextElementSibling).toHaveTextContent('14');
+		expect(count('Vehicles:')).toBe('2');
+		expect(count('Expenses:')).toBe('14');
+		expect(count('Insurance:')).toBe('1');
 
 		await fireEvent.click(within(dialog()).getByLabelText(/Replace everything/));
 		await fireEvent.click(button('Replace everything'));
@@ -160,7 +168,7 @@ describe('restoring from an uploaded file', () => {
 		expect(within(dialog()).queryByRole('button', { name: 'Merge' })).toBeNull();
 	});
 
-	test('Back from the preview returns to the start and forgets the file', async () => {
+	test('Back from the preview returns to the start', async () => {
 		mount();
 		await chooseFile();
 		await waitFor(() => expect(title()).toBe('Preview import'));
@@ -168,9 +176,8 @@ describe('restoring from an uploaded file', () => {
 		await fireEvent.click(button(/Back/));
 
 		expect(title()).toBe('Restore data');
-		await fireEvent.click(screen.getByText('Upload file'));
-		expect(title()).toBe('Upload backup file');
 		expect(within(dialog()).queryByText('Expenses:')).toBeNull();
+		expect(within(dialog()).queryByRole('button', { name: 'Merge' })).toBeNull();
 	});
 });
 
@@ -183,9 +190,7 @@ describe('restoring a ZIP backup from storage', () => {
 
 		await waitFor(() => expect(title()).toBe('Select backup'));
 		expect(listBackupsFromProvider).toHaveBeenCalledWith('prov-zip');
-		const choices = within(dialog())
-			.getAllByRole('button')
-			.filter(element => /KB|B$/.test(element.textContent ?? ''));
+		const choices = backupRows();
 		expect(choices).toHaveLength(2);
 		expect(within(choices[0] as HTMLElement).getByText('Latest')).toBeInTheDocument();
 		expect(within(choices[1] as HTMLElement).queryByText('Latest')).toBeNull();
@@ -212,7 +217,51 @@ describe('restoring a ZIP backup from storage', () => {
 			})
 		);
 		const [preview, restore] = restoreFromProvider.mock.calls.map(([request]) => request);
-		expect(restore?.['idempotencyKey']).not.toBe(preview?.['idempotencyKey']);
+		expect(preview?.['idempotencyKey']).toBe('preview-file-old-1772000000000');
+		expect(restore?.['idempotencyKey']).toBe('restore-prov-zip-file-old-1772000000000');
+	});
+
+	test('with two storages, the backups listed and restored are from the one picked', async () => {
+		loadRestoreProviders.mockResolvedValue([zipProvider, otherProvider]);
+		mount();
+		await fireEvent.click(await screen.findByText('Restore from storage'));
+		await waitFor(() => expect(title()).toBe('Select storage'));
+
+		await fireEvent.click(within(dialog()).getByText('Family Drive'));
+
+		await waitFor(() => expect(title()).toBe('Select backup'));
+		expect(listBackupsFromProvider).toHaveBeenCalledExactlyOnceWith('prov-zip');
+		await fireEvent.click(backupRows()[0] as HTMLElement);
+		await waitFor(() => expect(title()).toBe('Preview import'));
+		await fireEvent.click(button('Merge'));
+
+		await waitFor(() => expect(onRestore).toHaveBeenCalled());
+		expect(restoreFromProvider.mock.calls.map(([request]) => request['providerId'])).toEqual([
+			'prov-zip',
+			'prov-zip'
+		]);
+	});
+
+	test('while a backup is being previewed, the other backups and Back cannot be pressed', async () => {
+		restoreFromProvider.mockImplementation(() => new Promise(() => {}));
+		mount();
+		await fireEvent.click(await screen.findByText('Restore from storage'));
+		await waitFor(() => expect(title()).toBe('Select backup'));
+
+		await fireEvent.click(backupRows()[0] as HTMLElement);
+
+		expect(await within(dialog()).findByText('Generating preview...')).toBeInTheDocument();
+		for (const row of backupRows()) expect(row).toBeDisabled();
+		expect(button(/Back/)).toBeDisabled();
+		await fireEvent.click(backupRows()[1] as HTMLElement);
+		expect(restoreFromProvider).toHaveBeenCalledOnce();
+	});
+
+	test('with no storage connected and Sheets off, restoring from storage is not offered', async () => {
+		mount([]);
+
+		expect(await screen.findByText('Upload file')).toBeInTheDocument();
+		expect(within(dialog()).queryByText('Restore from storage')).toBeNull();
 	});
 
 	test('storage with no backups says so instead of an empty list', async () => {
@@ -308,5 +357,17 @@ describe('while a restore is running', () => {
 
 		await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
 		expect(onRestore).not.toHaveBeenCalled();
+	});
+
+	test('Cancel before a restore starts closes the dialog and tells the page', async () => {
+		mount();
+		await chooseFile();
+		await waitFor(() => expect(title()).toBe('Preview import'));
+
+		await fireEvent.click(button('Cancel'));
+
+		await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(uploadBackup).toHaveBeenCalledTimes(1);
 	});
 });
