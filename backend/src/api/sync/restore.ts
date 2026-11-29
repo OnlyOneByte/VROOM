@@ -108,6 +108,9 @@ class MergePreviewRollback extends Error {
 
 const EXPENSE_SOURCES = new Set(['reminder', 'financing', 'insurance_term']);
 
+const inviteEmailOf = (share: Record<string, unknown>): string =>
+  typeof share.invitedEmail === 'string' ? share.invitedEmail.trim().toLowerCase() : '';
+
 const shareConsentKey = (vehicleId: string, sharedWithId: string): string =>
   `${vehicleId}\u0000${sharedWithId}`;
 
@@ -575,7 +578,6 @@ class RestoreService {
     currentPrefs: ProviderScopedPrefs | undefined,
     merge: boolean
   ): Promise<ImportSummary> {
-    const knownUserIds = new Set((await tx.select({ id: users.id }).from(users)).map((u) => u.id));
     type Row = Record<string, unknown>;
     const gate = <T extends Row>(rows: T[], keep: (row: T) => boolean): T[] =>
       merge ? rows.filter(keep) : rows;
@@ -758,16 +760,13 @@ class RestoreService {
         (row) => [String(row.vehicleId)]
       )
     );
+    const shareRows = gate(data.vehicleShares ?? [], onCar);
+    const inviteeByEmail = await this.accountsByEmail(tx, shareRows.map(inviteEmailOf));
     const addedShares = await insert(
       vehicleShares,
-      gate(data.vehicleShares ?? [], onCar)
-        .filter((share) => knownUserIds.has(String(share.sharedWithId)))
-        .map((share) => ({
-          ...share,
-          ownerId: userId,
-          level: clampShareLevel(share.level),
-          status: this.resolveShareStatus(share, consentedShares),
-        }))
+      shareRows.flatMap((share) =>
+        this.restoredShare(share, userId, consentedShares, inviteeByEmail)
+      )
     );
     if (!merge) await this.grantAcceptedShareRoles(tx, userId);
     const ownedProviders = await this.ownedProviderIds(tx, userId);
@@ -997,9 +996,34 @@ class RestoreService {
     );
   }
 
-  private resolveShareStatus(share: Record<string, unknown>, consented: Set<string>): string {
-    const key = shareConsentKey(String(share.vehicleId), String(share.sharedWithId));
-    return consented.has(key) ? 'accepted' : 'pending';
+  private restoredShare(
+    share: Record<string, unknown>,
+    ownerId: string,
+    consented: Set<string>,
+    inviteeByEmail: Map<string, string>
+  ): Record<string, unknown>[] {
+    const base = { ...share, ownerId, level: clampShareLevel(share.level) };
+    if (consented.has(shareConsentKey(String(share.vehicleId), String(share.sharedWithId)))) {
+      return [{ ...base, status: 'accepted' }];
+    }
+    const email = inviteEmailOf(share);
+    if (!email) return [];
+    const inviteeId = inviteeByEmail.get(email) ?? null;
+    if (inviteeId === ownerId) return [];
+    return [{ ...base, invitedEmail: email, sharedWithId: inviteeId, status: 'pending' }];
+  }
+
+  private async accountsByEmail(tx: AsyncHandle, emails: string[]): Promise<Map<string, string>> {
+    const wanted = [...new Set(emails.filter(Boolean))];
+    const found = new Map<string, string>();
+    for (const batch of chunk(wanted)) {
+      const rows = await tx
+        .select({ id: users.id, email: users.email })
+        .from(users)
+        .where(inArray(users.email, batch));
+      for (const row of rows) found.set(row.email.toLowerCase(), row.id);
+    }
+    return found;
   }
 
   private async relinkPhotoRefs(

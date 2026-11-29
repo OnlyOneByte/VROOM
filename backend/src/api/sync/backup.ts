@@ -33,6 +33,7 @@ import {
   trips,
   userPreferences,
   userProviders,
+  users,
   vehicleDrivers,
   vehicleFinancing,
   vehicleShares,
@@ -709,11 +710,17 @@ class BackupService {
             )
         : [];
 
-    const userVehicleShares = await db
-      .select()
-      .from(vehicleShares)
-      // Scoped by ownerId so invitees' grants stay out of this user's backup.
-      .where(and(eq(vehicleShares.ownerId, userId), eq(vehicleShares.status, 'accepted')));
+    const userVehicleShares = (
+      await db
+        .select({ share: vehicleShares, inviteeEmail: users.email })
+        .from(vehicleShares)
+        .leftJoin(users, eq(users.id, vehicleShares.sharedWithId))
+        // Scoped by ownerId so invitees' grants stay out of this user's backup.
+        .where(and(eq(vehicleShares.ownerId, userId), eq(vehicleShares.status, 'accepted')))
+    ).map(({ share, inviteeEmail }) => ({
+      ...share,
+      invitedEmail: share.invitedEmail ?? inviteeEmail ?? null,
+    }));
 
     return {
       metadata: {

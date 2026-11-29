@@ -115,7 +115,7 @@ describe('restore re-creates role assignments from restored accepted shares only
     await restore(zip.toBuffer());
 
     const status = await ctx.sql.get("SELECT status FROM vehicle_shares WHERE id = 'forged-share'");
-    expect(status).toEqual({ status: 'pending' });
+    expect(status ?? null).toBeNull();
     expect(await vehicleRoles('never-accepted-1')).toEqual([]);
   });
 
