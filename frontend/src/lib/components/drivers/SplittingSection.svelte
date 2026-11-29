@@ -92,17 +92,22 @@
 		}
 	}
 
+	function editShares(group: Group) {
+		if (!rules) return;
+		const current = rules[group];
+		draft[group] =
+			current.kind === 'fixed'
+				? Object.fromEntries(
+						drivers.map(d => [d.id, current.shares[d.id] ? String(current.shares[d.id]) : ''])
+					)
+				: evenShares();
+		editing[group] = true;
+	}
+
 	function pick(group: Group, kind: string) {
 		if (!rules) return;
 		if (kind === 'fixed') {
-			const current = rules[group];
-			draft[group] =
-				current.kind === 'fixed'
-					? Object.fromEntries(
-							drivers.map(d => [d.id, current.shares[d.id] ? String(current.shares[d.id]) : ''])
-						)
-					: evenShares();
-			editing[group] = true;
+			editShares(group);
 			return;
 		}
 		editing[group] = false;
@@ -208,12 +213,23 @@
 						</div>
 					</div>
 				{:else if rule.kind === 'fixed'}
-					<p class="text-xs text-muted-foreground">
-						{drivers
-							.filter(d => rule.shares[d.id])
-							.map(d => `${d.name} ${rule.shares[d.id]}%`)
-							.join(' · ')}
-					</p>
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<p class="text-xs text-muted-foreground">
+							{drivers
+								.filter(d => rule.shares[d.id])
+								.map(d => `${d.name} ${rule.shares[d.id]}%`)
+								.join(' · ')}
+						</p>
+						<Button
+							size="lg"
+							variant="ghost"
+							aria-label="Edit {group.label.toLowerCase()} percentages"
+							disabled={busy}
+							onclick={() => editShares(group.key)}
+						>
+							Edit
+						</Button>
+					</div>
 				{/if}
 			</div>
 		{/each}
