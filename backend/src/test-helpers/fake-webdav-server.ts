@@ -4,7 +4,12 @@ export interface FakeWebDav {
   password: string;
   files: Map<string, Uint8Array>;
   folders: Set<string>;
-  requests: { method: string; path: string; authorization: string | null }[];
+  requests: {
+    method: string;
+    path: string;
+    authorization: string | null;
+    contentLength: string | null;
+  }[];
   stop: () => void;
 }
 
@@ -90,7 +95,12 @@ export function startFakeWebDav(): FakeWebDav {
     async fetch(req) {
       const path = decodeURIComponent(new URL(req.url).pathname);
       const authorization = req.headers.get('authorization');
-      requests.push({ method: req.method, path, authorization });
+      requests.push({
+        method: req.method,
+        path,
+        authorization,
+        contentLength: req.headers.get('content-length'),
+      });
       if (authorization !== expected) return new Response('unauthorized', { status: 401 });
       if (!path.startsWith(ROOT)) return status(403);
       const handle = byMethod[req.method];

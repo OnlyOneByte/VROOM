@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import {
+  AbortMultipartUploadCommand,
+  CompleteMultipartUploadCommand,
+  CreateMultipartUploadCommand,
   DeleteObjectCommand,
   GetObjectCommand,
   HeadBucketCommand,
@@ -8,14 +11,15 @@ import {
   PutObjectCommand,
   S3Client,
   type S3ClientConfig,
+  UploadPartCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { ValidationError } from '../../../../errors';
 import { logger } from '../../../../utils/logger';
 import { fetchOutbound, type PrivateEndpointPolicy } from '../../../../utils/outbound-url';
 import { assertSafeStoragePath } from '../../../../utils/paths';
-import { OPERATION_TIMEOUTS } from '../../../../utils/timeout';
 import type {
+  FileUploadParams,
   StorageFileInfo,
   StorageProvider,
   StorageRef,
@@ -24,10 +28,13 @@ import type {
 import {
   credentialFailureOf,
   type DownloadOptions,
+  fileParts,
   isProviderBusy,
   ProviderConfigError,
   readWithinSize,
   storedFileName,
+  transferTimeoutMs,
+  UPLOAD_PART_BYTES,
 } from './storage-provider';
 
 interface S3Credentials {
@@ -42,6 +49,7 @@ interface S3Config {
 }
 
 const PRESIGNED_URL_EXPIRY_SECONDS = 3600;
+const MAX_PARTS = 10_000;
 const REGION_PATTERN = /^[a-z0-9-]{1,32}$/;
 
 function toFileInfo(key: string, size?: number, lastModified?: Date): StorageFileInfo {
@@ -96,12 +104,6 @@ async function requestBody(body: unknown): Promise<RequestInit['body'] | undefin
   return body as RequestInit['body'];
 }
 
-const SLOWEST_UPLOAD_BYTES_PER_MS = 100;
-
-export function s3RequestTimeoutMs(bodyBytes: number): number {
-  return Math.max(OPERATION_TIMEOUTS.DOWNLOAD, 60_000 + bodyBytes / SLOWEST_UPLOAD_BYTES_PER_MS);
-}
-
 function bodyLength(body: RequestInit['body'] | undefined): number {
   if (body instanceof Uint8Array) return body.byteLength;
   return typeof body === 'string' ? Buffer.byteLength(body) : 0;
@@ -125,7 +127,7 @@ export function s3RequestHandlerFor(policy: PrivateEndpointPolicy) {
           headers: request.headers,
           signal: withRequestTimeout(
             options?.abortSignal as AbortSignal | undefined,
-            s3RequestTimeoutMs(bodyLength(body))
+            transferTimeoutMs(bodyLength(body))
           ),
           body,
         },
@@ -161,17 +163,13 @@ export class S3CompatProvider implements StorageProvider {
         secretAccessKey: credentials.secretAccessKey,
       },
       forcePathStyle: true,
+      requestChecksumCalculation: 'WHEN_REQUIRED',
       requestHandler: s3RequestHandlerFor(outbound),
     });
   }
 
   async upload(params: UploadParams): Promise<StorageRef> {
-    assertSafeStoragePath(params.pathHint);
-    assertSafeStoragePath(params.rawPath);
-    const key = params.rawPath
-      ? this.buildRawKey(params.rawPath, params.fileName)
-      : this.buildKey(params.pathHint, params.entityType, params.entityId, params.fileName);
-
+    const key = this.keyFor(params);
     await this.client.send(
       new PutObjectCommand({
         Bucket: this.bucket,
@@ -185,6 +183,68 @@ export class S3CompatProvider implements StorageProvider {
       providerType: this.type,
       externalId: key,
     };
+  }
+
+  async uploadFile(params: FileUploadParams): Promise<StorageRef> {
+    if (params.size <= UPLOAD_PART_BYTES) {
+      for await (const { data } of fileParts(params.filePath, params.size)) {
+        return this.upload({ ...params, buffer: data });
+      }
+      return this.upload({ ...params, buffer: Buffer.alloc(0) });
+    }
+    if (params.size > MAX_PARTS * UPLOAD_PART_BYTES) {
+      throw new ValidationError('The backup is too large to upload to S3 in one piece');
+    }
+    const key = this.keyFor(params);
+    const started = await this.client.send(
+      new CreateMultipartUploadCommand({
+        Bucket: this.bucket,
+        Key: key,
+        ContentType: params.mimeType,
+      })
+    );
+    const uploadId = started.UploadId;
+    if (!uploadId) throw new Error('The S3 endpoint did not start a multipart upload');
+    try {
+      const parts: { ETag?: string; PartNumber: number }[] = [];
+      for await (const { data } of fileParts(params.filePath, params.size)) {
+        const PartNumber = parts.length + 1;
+        const { ETag } = await this.client.send(
+          new UploadPartCommand({
+            Bucket: this.bucket,
+            Key: key,
+            UploadId: uploadId,
+            PartNumber,
+            Body: data,
+          })
+        );
+        parts.push({ ETag, PartNumber });
+      }
+      await this.client.send(
+        new CompleteMultipartUploadCommand({
+          Bucket: this.bucket,
+          Key: key,
+          UploadId: uploadId,
+          MultipartUpload: { Parts: parts },
+        })
+      );
+    } catch (error) {
+      await this.client
+        .send(
+          new AbortMultipartUploadCommand({ Bucket: this.bucket, Key: key, UploadId: uploadId })
+        )
+        .catch(() => undefined);
+      throw error;
+    }
+    return { providerType: this.type, externalId: key };
+  }
+
+  private keyFor(params: Omit<UploadParams, 'buffer'>): string {
+    assertSafeStoragePath(params.pathHint);
+    assertSafeStoragePath(params.rawPath);
+    return params.rawPath
+      ? this.buildRawKey(params.rawPath, params.fileName)
+      : this.buildKey(params.pathHint, params.entityType, params.entityId, params.fileName);
   }
 
   async download(ref: StorageRef, options?: DownloadOptions): Promise<Buffer> {

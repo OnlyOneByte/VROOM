@@ -4,6 +4,7 @@ import { assertSafeStoragePath } from '../../../../utils/paths';
 import { GoogleDriveService } from '../../services/google-drive-service';
 import { coalesceGoogleDriveFile } from './drive-file-utils';
 import type {
+  FileUploadParams,
   StorageFileInfo,
   StorageProvider,
   StorageRef,
@@ -38,6 +39,23 @@ export class GoogleDriveProvider implements StorageProvider {
       params.buffer,
       params.mimeType,
       folderId
+    );
+    return {
+      providerType: this.type,
+      externalId: driveFile.id,
+      externalUrl: driveFile.webViewLink,
+    };
+  }
+
+  async uploadFile(params: FileUploadParams): Promise<StorageRef> {
+    assertSafeStoragePath(params.pathHint);
+    assertSafeStoragePath(params.rawPath);
+    const folderId = await this.resolveFolderPath(params.rawPath ?? params.pathHint);
+    const driveFile = await this.driveService.uploadFileFromPath(
+      params.fileName,
+      { path: params.filePath, size: params.size },
+      params.mimeType,
+      folderId || undefined
     );
     return {
       providerType: this.type,

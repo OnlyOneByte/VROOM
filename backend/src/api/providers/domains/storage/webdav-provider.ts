@@ -3,10 +3,10 @@ import { ValidationError } from '../../../../errors';
 import { fetchOutbound, type PrivateEndpointPolicy } from '../../../../utils/outbound-url';
 import { assertSafeStoragePath } from '../../../../utils/paths';
 import { OPERATION_TIMEOUTS } from '../../../../utils/timeout';
-import { s3RequestTimeoutMs } from './s3-compat-provider';
 import {
   credentialFailureOf,
   type DownloadOptions,
+  type FileUploadParams,
   isMissingObject,
   isProviderBusy,
   ProviderConfigError,
@@ -15,6 +15,7 @@ import {
   type StorageProvider,
   type StorageRef,
   storedFileName,
+  transferTimeoutMs,
   type UploadParams,
 } from './storage-provider';
 
@@ -89,7 +90,23 @@ export class WebDavProvider implements StorageProvider {
     this.authorization = `Basic ${Buffer.from(`${config.username}:${password}`).toString('base64')}`;
   }
 
-  async upload(params: UploadParams): Promise<StorageRef> {
+  upload(params: UploadParams): Promise<StorageRef> {
+    return this.put(params, params.buffer, params.buffer.length);
+  }
+
+  async uploadFile(params: FileUploadParams): Promise<StorageRef> {
+    const file = Bun.file(params.filePath);
+    if (file.size !== params.size) {
+      throw new Error('The file changed while it was being uploaded');
+    }
+    return this.put(params, file, params.size);
+  }
+
+  private async put(
+    params: Omit<UploadParams, 'buffer'>,
+    body: Buffer | Blob,
+    size: number
+  ): Promise<StorageRef> {
     assertSafeStoragePath(params.pathHint);
     assertSafeStoragePath(params.rawPath);
     const folder = params.rawPath
@@ -100,9 +117,9 @@ export class WebDavProvider implements StorageProvider {
     await this.ensureFolder(folder);
     const key = [...folder, name].join('/');
     const res = await this.send('PUT', key, {
-      body: params.buffer,
+      body,
       headers: { 'content-type': params.mimeType },
-      timeoutMs: s3RequestTimeoutMs(params.buffer.length),
+      timeoutMs: transferTimeoutMs(size),
     });
     await res.body?.cancel();
     return { providerType: this.type, externalId: key };
@@ -110,7 +127,7 @@ export class WebDavProvider implements StorageProvider {
 
   async download(ref: StorageRef, options?: DownloadOptions): Promise<Buffer> {
     const res = await this.send('GET', ref.externalId, {
-      timeoutMs: s3RequestTimeoutMs(options?.maxBytes ?? 0),
+      timeoutMs: transferTimeoutMs(options?.maxBytes ?? 0),
     });
     if (!res.body) return Buffer.alloc(0);
     if (options?.maxBytes === undefined) return Buffer.from(await res.arrayBuffer());
@@ -219,7 +236,11 @@ export class WebDavProvider implements StorageProvider {
   private async send(
     method: string,
     key: string,
-    options: { body?: Buffer | string; headers?: Record<string, string>; timeoutMs?: number } = {}
+    options: {
+      body?: Buffer | Blob | string;
+      headers?: Record<string, string>;
+      timeoutMs?: number;
+    } = {}
   ): Promise<Response> {
     const res = await this.raw(method, key, options);
     if (res.status >= 200 && res.status < 300) return res;
@@ -230,7 +251,11 @@ export class WebDavProvider implements StorageProvider {
   private raw(
     method: string,
     key: string,
-    options: { body?: Buffer | string; headers?: Record<string, string>; timeoutMs?: number } = {}
+    options: {
+      body?: Buffer | Blob | string;
+      headers?: Record<string, string>;
+      timeoutMs?: number;
+    } = {}
   ): Promise<Response> {
     return fetchOutbound(
       this.urlOf(key),
