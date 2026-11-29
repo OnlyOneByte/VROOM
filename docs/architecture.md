@@ -53,10 +53,14 @@ permission route map, and refuses demo-account writes the demo role does not all
 
 ### Authentication
 
-Lucia sessions over HTTP-only cookies, established by OAuth (Google, GitHub) or OpenID Connect (one or more OIDC providers). `requireAuth`
-rejects anonymous requests; `optionalAuth` only populates context. Every repository read and
-write is scoped by `userId` — cross-tenant isolation is enforced in the data layer, not just
-at the route.
+Lucia sessions over HTTP-only cookies, established by OAuth: Google, GitHub, or any number of
+OpenID Connect providers. `requireAuth` rejects anonymous requests; `optionalAuth` only
+populates context. Every repository read and write is scoped by `userId` — cross-tenant
+isolation is enforced in the data layer, not just at the route.
+
+Sign-in providers live in `src/api/auth/providers/registry.ts`. An OpenID Connect provider
+takes settings only, and an OAuth provider takes two production files;
+[Adding a sign-in provider](conventions/AddingASignInProvider.md) walks through both.
 
 ### Errors
 
