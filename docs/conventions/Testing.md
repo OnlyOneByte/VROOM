@@ -8,6 +8,7 @@
 | Frontend unit/component | Vitest + `@testing-library/svelte` | `npm run test` (`vitest --run`, then the date-sensitive suites again under `TZ=Pacific/Auckland`) | `frontend/src/**/__tests__/` |
 | Frontend coverage floor | Vitest v8 coverage | `npm run test:coverage` (CI runs the same tests in two shards and checks the merged coverage in the `Frontend Tests` job; fails below `coverage.thresholds` in `vite.config.ts`) | all `frontend/src/**/*.{ts,svelte}` except `ui/` |
 | Frontend e2e | Playwright | `npm run test:e2e` | `frontend/e2e/` (config `frontend/playwright.config.ts`) |
+| Frontend a11y (real backend) | Playwright + `@axe-core/playwright` | `npm run test:a11y` (needs the built frontend and a demo-mode backend; see `frontend/e2e/README.md`) | `frontend/e2e-a11y/` |
 
 Backend runs on `bun test` — never Vitest. Frontend runs on Vitest — never bun.
 Property tests (`fast-check`) exist on both sides, in the same `__tests__/` dirs.
@@ -29,7 +30,10 @@ never runs.
 `createTestApp()` (`src/test-helpers/http-client.ts`) drives the REAL Hono app via
 `app.request()` over an in-memory SQLite DB with a seeded user and a real Lucia session —
 no network, no port. It exercises the whole stack (middleware → auth → zValidator →
-handler → repository → DB), which repository-level unit tests bypass.
+handler → repository → DB), which repository-level unit tests bypass. Under `TEST_DB=postgres`
+the same harness runs on an in-process Postgres (PGlite) migrated from `drizzle-pg/`;
+`bun run test:postgres-suites` runs the suites listed in `src/test-helpers/postgres-suites.txt`
+that way (see `DatabaseMigrations.md`).
 
 ```typescript
 import { createTestApp, json, type PaginatedEnvelope, type TestApp } from '../../../test-helpers/http-client';
@@ -52,7 +56,7 @@ Single-resource routes return `DataEnvelope<T>` (`{ data: T }`); list routes ret
 `PaginatedEnvelope<T>` (adds `pagination`). Always pass the body as the assertion message.
 
 The bunfig preload (`src/test-helpers/preload.ts`) sets `NODE_ENV=test` and
-`DATABASE_URL=:memory:` before any test file loads, so a test never opens the `.env` database
+`DATABASE_URL=:memory:` (a placeholder Postgres URL under `TEST_DB=postgres`) before any test file loads, so a test never opens the `.env` database
 and static imports of DB-bound modules are safe. `CONFIG` and the DB singleton still snapshot
 `process.env` once per process, so env-gated branches can't be flipped per-file in a full-suite
 run — pick a path that doesn't need the gate.
