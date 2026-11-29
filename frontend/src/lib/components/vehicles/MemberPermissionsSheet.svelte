@@ -5,9 +5,10 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import Segmented from '#lib/components/common/Segmented.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
-	import { X } from '@lucide/svelte';
+	import { ChevronDown, X } from '@lucide/svelte';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { explainer } from '#lib/utils/permission-explain.ts';
 	import { MediaQuery } from 'svelte/reactivity';
 	import {
 		permissionApi,
@@ -33,37 +34,58 @@
 		{ value: 'allow', label: 'Allow' }
 	] as const;
 	const SHARE_ROLE_KEYS = new Set(['editor', 'viewer']);
+	const AREAS: Record<string, string> = {
+		financing: 'Loan',
+		insurance: 'Insurance',
+		expense: 'Expenses',
+		odometer: 'Odometer',
+		trip: 'Trips',
+		reminder: 'Reminders',
+		photo: 'Photos',
+		driver: 'Drivers',
+		driver_stats: 'Drivers',
+		share: 'People',
+		community: 'Community',
+		assistant: 'Assistant'
+	};
 
 	let loading = $state(false);
 	let loadError = $state<string | null>(null);
-	let saving = $state<string | null>(null);
+	let saving = $state(false);
 	let person = $state<VehiclePerson | null>(null);
 	let descriptors = $state<PermissionDescriptor[]>([]);
 	let roles = $state<VehicleRole[]>([]);
 	const wide = new MediaQuery('min-width: 40rem');
 
-	let rows = $derived(
-		descriptors
-			.filter(d => d.scope === 'vehicle' && d.grantable)
-			.sort((a, b) => Number(Boolean(b.sensitive)) - Number(Boolean(a.sensitive)))
-	);
-	let roleName = $derived(new Map(roles.map(r => [r.id, r.name])));
+	let explain = $derived(explainer(descriptors));
+	const areaOf = (d: PermissionDescriptor) => AREAS[d.id.split('.')[1] ?? ''] ?? 'Car';
+	let groups = $derived.by(() => {
+		const rows = descriptors.filter(d => d.scope === 'vehicle' && d.grantable);
+		return [...new Set([...Object.values(AREAS), 'Car'])]
+			.map(area => ({ area, rows: rows.filter(d => areaOf(d) === area) }))
+			.filter(group => group.rows.length > 0)
+			.map(group => ({ ...group, sensitive: group.rows.some(r => r.sensitive) }));
+	});
 	let addable = $derived(
 		roles.filter(
 			r => !(r.key && SHARE_ROLE_KEYS.has(r.key)) && !person?.roles.some(h => h.id === r.id)
 		)
 	);
 
+	const findPerson = async () =>
+		(await permissionApi.people(vehicleId)).find(p => p.userId === userId) ?? null;
+
 	async function load() {
 		loading = true;
 		loadError = null;
+		person = null;
 		try {
-			const [people, all, vehicleRoles] = await Promise.all([
-				permissionApi.people(vehicleId),
+			const [found, all, vehicleRoles] = await Promise.all([
+				findPerson(),
 				permissionApi.descriptors(),
 				permissionApi.vehicleRoles()
 			]);
-			person = people.find(p => p.userId === userId) ?? null;
+			person = found;
 			descriptors = all;
 			roles = vehicleRoles;
 			if (!person) loadError = `${name} no longer has access to this car.`;
@@ -80,31 +102,29 @@
 
 	const choiceOf = (permission: string): Choice =>
 		person?.overrides.find(o => o.permission === permission)?.effect ?? 'default';
+	const changedIn = (rows: PermissionDescriptor[]) =>
+		rows.filter(r => choiceOf(r.id) !== 'default').length;
 
-	function stateOf(permission: string): { on: boolean; detail: string } {
-		const granted = person?.permissions.find(p => p.permission === permission);
-		const choice = choiceOf(permission);
-		if (choice === 'deny') return { on: false, detail: `Denied just for ${name}` };
-		if (!granted) return { on: false, detail: 'Off: no role gives it' };
-		if (granted.via === 'override') return { on: true, detail: `Allowed just for ${name}` };
-		const from = granted.roleIds.map(id => roleName.get(id) ?? 'a role');
-		return { on: true, detail: `On from ${from.join(' and ')}` };
-	}
-
-	async function save(action: string, run: () => Promise<void>) {
-		saving = action;
+	async function save(run: () => Promise<void>) {
+		if (saving) return;
+		saving = true;
 		try {
 			await run();
-			person = (await permissionApi.people(vehicleId)).find(p => p.userId === userId) ?? null;
 		} catch (error) {
 			appStore.showError(`Couldn't save that change. ${userFacingErrorMessage(error)}`);
+		}
+		try {
+			person = await findPerson();
+			if (!person) loadError = `${name} no longer has access to this car.`;
+		} catch (error) {
+			loadError = `Couldn't reload ${name}'s access. ${userFacingErrorMessage(error)}`;
 		} finally {
-			saving = null;
+			saving = false;
 		}
 	}
 
 	function choose(permission: string, choice: Choice) {
-		void save(permission, () =>
+		void save(() =>
 			choice === 'default'
 				? permissionApi.clearOverride(vehicleId, userId, permission)
 				: permissionApi.setOverride(vehicleId, userId, permission, choice)
@@ -115,7 +135,7 @@
 <Sheet.Root bind:open>
 	<Sheet.Content
 		side={wide.current ? 'right' : 'bottom'}
-		class="max-h-[90vh] overflow-y-auto sm:max-w-md"
+		class={wide.current ? 'overflow-y-auto sm:max-w-md' : 'max-h-[90vh] overflow-y-auto'}
 	>
 		<Sheet.Header>
 			<Sheet.Title>{name}</Sheet.Title>
@@ -124,7 +144,7 @@
 			</Sheet.Description>
 		</Sheet.Header>
 
-		<div class="space-y-6 px-4 pb-6">
+		<div class="space-y-6 px-4 pb-6" aria-busy={saving}>
 			{#if loading && !person}
 				<Skeleton class="h-10 w-full" />
 				<Skeleton class="h-40 w-full" />
@@ -142,11 +162,8 @@
 										type="button"
 										class="inline-flex size-10 items-center justify-center rounded-full"
 										aria-label="Remove the {role.name} role"
-										disabled={saving !== null}
-										onclick={() =>
-											save(`role:${role.id}`, () =>
-												permissionApi.removeRole(vehicleId, userId, role.id)
-											)}
+										disabled={saving}
+										onclick={() => save(() => permissionApi.removeRole(vehicleId, userId, role.id))}
 									>
 										<X class="h-4 w-4" />
 									</button>
@@ -157,8 +174,8 @@
 							<Select.Root
 								type="single"
 								value=""
-								onValueChange={id =>
-									save(`role:${id}`, () => permissionApi.addRole(vehicleId, userId, id))}
+								disabled={saving}
+								onValueChange={id => save(() => permissionApi.addRole(vehicleId, userId, id))}
 							>
 								<Select.Trigger class="w-[140px]" aria-label="Add a role for {name}">
 									Add role
@@ -177,29 +194,48 @@
 				</section>
 
 				<section aria-labelledby="member-permissions">
-					<h3 id="member-permissions" class="mb-1 text-sm font-medium">Just for {name}</h3>
-					<ul class="divide-y">
-						{#each rows as row (row.id)}
-							{@const state = stateOf(row.id)}
-							<li class="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
-								<div class="min-w-0 flex-1">
-									<p class="text-sm font-medium">{row.label}</p>
-									<p class="text-xs text-muted-foreground">{state.detail}</p>
-								</div>
-								<div class="flex items-center justify-between gap-2">
-									<Segmented
-										value={choiceOf(row.id)}
-										options={CHOICES}
-										label="{row.label} for {name}"
-										onValueChange={choice => choose(row.id, choice)}
-									/>
-									<Badge variant={state.on ? 'ok' : 'outline'} class="w-12 justify-center">
-										{state.on ? 'On' : 'Off'}
-									</Badge>
-								</div>
-							</li>
+					<h3 id="member-permissions" class="mb-2 text-sm font-medium">Just for {name}</h3>
+					<div class="divide-y rounded-md border">
+						{#each groups as group (group.area)}
+							{@const changed = changedIn(group.rows)}
+							<details class="group" open={group.sensitive || changed > 0}>
+								<summary
+									class="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 text-sm font-medium"
+								>
+									<span>{group.area}</span>
+									<span class="flex items-center gap-2 text-xs text-muted-foreground">
+										{#if changed > 0}{changed} set just for {name}{/if}
+										<ChevronDown class="h-4 w-4 transition-transform group-open:rotate-180" />
+									</span>
+								</summary>
+								<ul class="divide-y px-3">
+									{#each group.rows as row (row.id)}
+										{@const state = explain(person, row.id, name)}
+										<li
+											class="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between"
+										>
+											<div class="min-w-0 flex-1">
+												<p class="text-sm font-medium">{row.label}</p>
+												<p class="text-xs text-muted-foreground">{state.detail}</p>
+											</div>
+											<div class="flex items-center justify-between gap-2">
+												<Segmented
+													value={choiceOf(row.id)}
+													options={CHOICES}
+													label="{row.label} for {name}"
+													disabled={saving}
+													onValueChange={choice => choose(row.id, choice)}
+												/>
+												<Badge variant={state.on ? 'ok' : 'outline'} class="w-12 justify-center">
+													{state.on ? 'On' : 'Off'}
+												</Badge>
+											</div>
+										</li>
+									{/each}
+								</ul>
+							</details>
 						{/each}
-					</ul>
+					</div>
 					<p class="mt-3 text-xs text-muted-foreground">
 						Order: Deny always wins, then Allow, then whatever {name}'s roles give. Only you can
 						transfer or delete the car.

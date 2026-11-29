@@ -75,6 +75,10 @@ test.describe("a car owner's per-person settings", () => {
 
 		await page.getByRole('button', { name: 'Share', exact: true }).click();
 		await page.getByRole('button', { name: 'Permissions for Sam Rivera' }).click();
+		await page
+			.getByRole('dialog', { name: 'Sam Rivera' })
+			.getByText('Trips', { exact: true })
+			.click();
 		const trips = page.getByRole('radiogroup', { name: 'Log trips for Sam Rivera' });
 		await expect(trips.getByRole('radio', { name: 'Default' })).toBeChecked();
 

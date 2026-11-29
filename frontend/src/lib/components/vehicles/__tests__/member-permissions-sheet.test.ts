@@ -73,17 +73,36 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('per-person permissions on a shared car', () => {
-	test('lists grantable car permissions, sensitive ones first, with state and source', async () => {
+	test('groups grantable car permissions by area, sensitive areas first and open', async () => {
 		open();
 
-		const labels = (await screen.findAllByRole('listitem')).map(
-			li => li.querySelector('p')?.textContent
-		);
-		expect(labels).toEqual(['See loan and insurance', 'Log trips']);
+		await screen.findByText('Log trips');
+		const areas = [...document.querySelectorAll('details')];
+		expect(areas.map(a => a.querySelector('summary span')?.textContent)).toEqual(['Loan', 'Trips']);
+		expect(areas.map(a => a.open)).toEqual([true, false]);
+		expect(screen.queryByText('Delete the car')).toBeNull();
+		expect(screen.queryByText('See users')).toBeNull();
 		const trips = await rowFor('Log trips');
 		expect(trips).toHaveTextContent('On from Editor');
 		expect(within(trips).getByText('On')).toBeInTheDocument();
 		expect(await rowFor('See loan and insurance')).toHaveTextContent('Off: no role gives it');
+	});
+
+	test('while a change is saving, every control waits, so a second click sends nothing', async () => {
+		let finish = () => {};
+		api.setOverride.mockImplementationOnce(() => new Promise<void>(resolve => (finish = resolve)));
+		open();
+
+		const group = await screen.findByRole('radiogroup', { name: 'Log trips for Sam' });
+		await fireEvent.click(within(group).getByRole('radio', { name: 'Deny' }));
+		await fireEvent.click(within(group).getByRole('radio', { name: 'Allow' }));
+
+		expect(api.setOverride).toHaveBeenCalledTimes(1);
+		expect(
+			screen.getByRole('radiogroup', { name: 'See loan and insurance for Sam' })
+		).toHaveAttribute('data-disabled');
+		finish();
+		await vi.waitFor(() => expect(group).not.toHaveAttribute('data-disabled'));
 	});
 
 	test('each row is a labelled three-way radio group a keyboard can reach', async () => {
