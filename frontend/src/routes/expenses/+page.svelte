@@ -141,8 +141,8 @@
 	let deletingRows = $derived(expenses.filter(isDeleteHidden));
 	const splitSiblings = new SvelteMap<string, Expense[]>();
 	$effect(() => {
-		for (const { groupId } of hiddenSplitGroups()) {
-			if (splitSiblings.has(groupId)) continue;
+		for (const { groupId, deletedAt } of hiddenSplitGroups()) {
+			if (deletedAt !== undefined || splitSiblings.has(groupId)) continue;
 			splitSiblings.set(groupId, []);
 			expenseApi.getSplitExpense(groupId).then(
 				group => splitSiblings.set(groupId, group.siblings),
@@ -572,6 +572,7 @@
 
 	async function handleDeleteExpense(_deletedExpense: ExpenseWithVehicle) {
 		await fetchPageAndTotals(currentOffset);
+		if (vehicles.length === 0) expenseCount = await expenseApi.getExpenseCount();
 	}
 
 	let vehicleById = $derived(new Map(vehicles.map(v => [v.id, v])));

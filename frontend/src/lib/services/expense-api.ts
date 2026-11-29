@@ -95,6 +95,15 @@ export function buildExpenseQuery(
 	});
 }
 
+type BackendSplitGroup = Omit<SplitExpenseGroup, 'siblings'> & {
+	siblings: BackendExpenseResponse[];
+};
+
+async function splitGroup(request: Promise<BackendSplitGroup>): Promise<SplitExpenseGroup> {
+	const group = await request;
+	return { ...group, siblings: group.siblings.map(fromBackendExpense) };
+}
+
 async function fetchPaginatedExpenses(url: string): Promise<PaginatedExpenseResponse> {
 	const result = await apiClient.getPaginated<BackendExpenseResponse>(url);
 
@@ -261,18 +270,18 @@ export const expenseApi = {
 		sourceType?: string;
 		sourceId?: string;
 	}): Promise<SplitExpenseGroup> {
-		return apiClient.post<SplitExpenseGroup>('/expenses/split', data);
+		return splitGroup(apiClient.post<BackendSplitGroup>('/expenses/split', data));
 	},
 
 	async updateSplitExpense(
 		groupId: string,
 		data: { splitConfig: SplitConfig; totalAmount?: number }
 	): Promise<SplitExpenseGroup> {
-		return apiClient.put<SplitExpenseGroup>(`/expenses/split/${groupId}`, data);
+		return splitGroup(apiClient.put<BackendSplitGroup>(`/expenses/split/${groupId}`, data));
 	},
 
 	async getSplitExpense(groupId: string): Promise<SplitExpenseGroup> {
-		return apiClient.get<SplitExpenseGroup>(`/expenses/split/${groupId}`);
+		return splitGroup(apiClient.get<BackendSplitGroup>(`/expenses/split/${groupId}`));
 	},
 
 	async deleteSplitExpense(groupId: string): Promise<void> {
