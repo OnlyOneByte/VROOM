@@ -38,6 +38,7 @@
 
 	let reminderNames = $derived(new Map(reminders.map(r => [r.reminder.id, r.reminder.name])));
 	let unreadNotifications = $derived(notifications.filter(n => !n.isRead));
+	let notificationsFirst = $state(false);
 
 	function openEdit(item: ReminderWithVehicles) {
 		void goto(resolve(paramRoutes.reminderEdit, { id: item.reminder.id }));
@@ -78,6 +79,7 @@
 		reminders = reminderList;
 		vehicles = vehicleList;
 		notifications = notificationList;
+		notificationsFirst = notificationList.some(n => !n.isRead);
 	}
 
 	async function load() {
@@ -233,6 +235,77 @@
 		{/snippet}
 	</PageHeader>
 
+	{#snippet notificationsCard()}
+		<Card.Root variant="section">
+			<Card.Header class="flex flex-row flex-wrap items-center justify-between gap-2">
+				<Card.Title level={2} class="flex items-center gap-2 text-base">
+					Notifications
+					{#if unreadNotifications.length > 0}
+						<Badge variant="due">{unreadNotifications.length} new</Badge>
+					{/if}
+				</Card.Title>
+				{#if unreadNotifications.length > 0}
+					<Button variant="ghost" size="sm" class="ml-auto h-10" onclick={markAllNotificationsRead}>
+						<Check class="mr-2 h-4 w-4" />
+						Mark all read
+					</Button>
+				{/if}
+			</Card.Header>
+			<Card.Content>
+				<ul class="divide-y divide-border" role="list">
+					{#each notifications as n (n.id)}
+						<li
+							class="flex items-center justify-between gap-3 py-3"
+							data-testid="notification-{n.id}"
+						>
+							<div class="flex min-w-0 items-start gap-3">
+								<span
+									class="mt-0.5 {n.isRead ? 'text-muted-foreground' : 'text-warning'}"
+									aria-hidden="true"
+								>
+									{#if n.isRead}
+										<Bell class="h-4 w-4" />
+									{:else}
+										<BellRing class="h-4 w-4" />
+									{/if}
+								</span>
+								<div class="min-w-0">
+									<p
+										class="truncate text-sm {n.isRead ? 'text-muted-foreground' : 'font-semibold'}"
+									>
+										{reminderNames.get(n.reminderId) ?? 'Reminder'}
+										{#if !n.isRead}<span class="sr-only"> (unread)</span>{/if}
+									</p>
+									<p class="text-xs text-muted-foreground">
+										{#if n.dueDate !== null}
+											Due {formatDate(n.dueDate)}
+										{:else if n.dueOdometer !== null}
+											Due at {formatNumber(n.dueOdometer, 0)} (odometer)
+										{/if}
+									</p>
+								</div>
+							</div>
+							{#if !n.isRead}
+								<Button
+									variant="ghost"
+									size="icon-lg"
+									onclick={() => markNotificationRead(n.id)}
+									aria-label="Mark as read"
+								>
+									<Check class="h-4 w-4" />
+								</Button>
+							{/if}
+						</li>
+					{/each}
+				</ul>
+			</Card.Content>
+		</Card.Root>
+	{/snippet}
+
+	{#if !isLoading && !loadError && notifications.length > 0 && notificationsFirst}
+		{@render notificationsCard()}
+	{/if}
+
 	{#if isLoading}
 		<div class="grid gap-6 lg:grid-cols-2" aria-hidden="true">
 			{#each Array(2) as _, i (i)}
@@ -327,81 +400,21 @@
 			{#if inactiveReminders.length > 0}
 				{@render reminderSection('Paused', inactiveReminders, 'paused')}
 			{/if}
-			<section class="border-t border-border pt-4" aria-labelledby="reminders-how">
-				<h2 id="reminders-how" class="text-base font-semibold">How reminders work</h2>
-				<p class="mt-2 text-sm text-muted-foreground">
-					A reminder can fire on a date, on distance driven, or both. An expense reminder adds the
-					expense for you, like a monthly loan payment; a notification only tells you.
-				</p>
-			</section>
 		</div>
 	{/if}
 
-	{#if !isLoading && !loadError && notifications.length > 0}
-		<Card.Root variant="section">
-			<Card.Header class="flex flex-row flex-wrap items-center justify-between gap-2">
-				<Card.Title level={2} class="flex items-center gap-2 text-base">
-					Notifications
-					{#if unreadNotifications.length > 0}
-						<Badge variant="due">{unreadNotifications.length} new</Badge>
-					{/if}
-				</Card.Title>
-				{#if unreadNotifications.length > 0}
-					<Button variant="ghost" size="sm" class="ml-auto h-10" onclick={markAllNotificationsRead}>
-						<Check class="mr-2 h-4 w-4" />
-						Mark all read
-					</Button>
-				{/if}
-			</Card.Header>
-			<Card.Content>
-				<ul class="divide-y divide-border" role="list">
-					{#each notifications as n (n.id)}
-						<li
-							class="flex items-center justify-between gap-3 py-3"
-							data-testid="notification-{n.id}"
-						>
-							<div class="flex min-w-0 items-start gap-3">
-								<span
-									class="mt-0.5 {n.isRead ? 'text-muted-foreground' : 'text-warning'}"
-									aria-hidden="true"
-								>
-									{#if n.isRead}
-										<Bell class="h-4 w-4" />
-									{:else}
-										<BellRing class="h-4 w-4" />
-									{/if}
-								</span>
-								<div class="min-w-0">
-									<p
-										class="truncate text-sm {n.isRead ? 'text-muted-foreground' : 'font-semibold'}"
-									>
-										{reminderNames.get(n.reminderId) ?? 'Reminder'}
-										{#if !n.isRead}<span class="sr-only"> (unread)</span>{/if}
-									</p>
-									<p class="text-xs text-muted-foreground">
-										{#if n.dueDate !== null}
-											Due {formatDate(n.dueDate)}
-										{:else if n.dueOdometer !== null}
-											Due at {formatNumber(n.dueOdometer, 0)} (odometer)
-										{/if}
-									</p>
-								</div>
-							</div>
-							{#if !n.isRead}
-								<Button
-									variant="ghost"
-									size="icon-lg"
-									onclick={() => markNotificationRead(n.id)}
-									aria-label="Mark as read"
-								>
-									<Check class="h-4 w-4" />
-								</Button>
-							{/if}
-						</li>
-					{/each}
-				</ul>
-			</Card.Content>
-		</Card.Root>
+	{#if !isLoading && !loadError && notifications.length > 0 && !notificationsFirst}
+		{@render notificationsCard()}
+	{/if}
+
+	{#if !isLoading && !loadError && reminders.length > 0}
+		<section class="border-t border-border pt-4" aria-labelledby="reminders-how">
+			<h2 id="reminders-how" class="text-base font-semibold">How reminders work</h2>
+			<p class="mt-2 text-sm text-muted-foreground">
+				A reminder can fire on a date, on distance driven, or both. An expense reminder adds the
+				expense for you, like a monthly loan payment; a notification only tells you.
+			</p>
+		</section>
 	{/if}
 
 	<MaterializedExpensesDialog

@@ -11,9 +11,9 @@ const ROW = readFileSync(
 );
 
 describe('reminder row mobile layout (occlusion guard)', () => {
-	test('the text column shrinks and truncates instead of being pushed under the actions', () => {
+	test('the text column shrinks, and a long name wraps to two lines instead of pushing under the actions', () => {
 		expect(ROW).toMatch(/class="min-w-0 flex-1"/);
-		expect(ROW).toMatch(/class="truncate font-semibold"/);
+		expect(ROW).toMatch(/class="line-clamp-2 font-semibold wrap-anywhere"/);
 	});
 
 	test('the sections column can shrink below a long row', () => {
