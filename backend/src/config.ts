@@ -49,10 +49,6 @@ const envSchema = z.object({
   GOOGLE_LINK_REDIRECT_URI: z.string().optional(),
   PROVIDER_ENCRYPTION_KEY: z.string().optional(),
   PROVIDER_ENCRYPTION_KEYS: z.string().optional(),
-  GITHUB_CLIENT_ID: z.string().optional(),
-  GITHUB_CLIENT_SECRET: z.string().optional(),
-  GITHUB_REDIRECT_URI: z.string().default('http://localhost:3001/api/v1/auth/callback/github'),
-  GITHUB_LINK_REDIRECT_URI: z.string().optional(),
   OIDC_ISSUER: z.string().optional(),
   OIDC_CLIENT_ID: z.string().optional(),
   OIDC_CLIENT_SECRET: z.string().optional(),
@@ -160,6 +156,30 @@ export function linkRedirectFrom(loginRedirectUri: string, provider: string): st
 
 const env = parseEnv();
 
+export interface OAuthApp {
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+  linkRedirectUri: string;
+  settings: string;
+}
+
+const oauthApps: Record<string, OAuthApp> = {};
+
+export function oauthApp(prefix: string, providerId: string): OAuthApp {
+  const read = (name: string) => process.env[`${prefix}_${name}`] || '';
+  const redirectUri =
+    read('REDIRECT_URI') || `http://localhost:3001/api/v1/auth/callback/${providerId}`;
+  oauthApps[prefix] ??= {
+    clientId: read('CLIENT_ID'),
+    clientSecret: read('CLIENT_SECRET'),
+    redirectUri,
+    linkRedirectUri: read('LINK_REDIRECT_URI') || linkRedirectFrom(redirectUri, providerId),
+    settings: `${prefix}_CLIENT_ID/SECRET`,
+  };
+  return oauthApps[prefix];
+}
+
 const getDefaultFrontendUrl = (environment: Environment): string => {
   if (environment === 'production') return 'https://your-domain.com';
   if (environment === 'test') return 'http://localhost:3000';
@@ -212,11 +232,6 @@ export const CONFIG = {
       env.GOOGLE_REDIRECT_URI.replace('/callback/google', '/callback/provider/google'),
     googleLinkRedirectUri:
       env.GOOGLE_LINK_REDIRECT_URI || linkRedirectFrom(env.GOOGLE_REDIRECT_URI, 'google'),
-    githubClientId: env.GITHUB_CLIENT_ID,
-    githubClientSecret: env.GITHUB_CLIENT_SECRET,
-    githubRedirectUri: env.GITHUB_REDIRECT_URI,
-    githubLinkRedirectUri:
-      env.GITHUB_LINK_REDIRECT_URI || linkRedirectFrom(env.GITHUB_REDIRECT_URI, 'github'),
     oidc: {
       issuer: env.OIDC_ISSUER ?? '',
       clientId: env.OIDC_CLIENT_ID ?? '',
@@ -517,25 +532,9 @@ export const validateProductionConfig = () => {
   }
 };
 
-export function hasSignInProvider(): boolean {
-  const { auth } = CONFIG;
-  return (
-    !!(auth.googleClientId && auth.googleClientSecret) ||
-    !!(auth.githubClientId && auth.githubClientSecret) ||
-    !!(auth.oidc.issuer && auth.oidc.clientId && auth.oidc.clientSecret)
-  );
-}
-
 function requireProductionConfig(): void {
   const { providerKey, providerKeys } = CONFIG.encryption;
-  const requiredFields = [
-    {
-      field:
-        'a sign-in provider (GOOGLE_CLIENT_ID/SECRET, GITHUB_CLIENT_ID/SECRET or OIDC_ISSUER/CLIENT_ID/CLIENT_SECRET)',
-      value: hasSignInProvider(),
-    },
-    { field: 'PROVIDER_ENCRYPTION_KEY', value: providerKey || providerKeys },
-  ];
+  const requiredFields = [{ field: 'PROVIDER_ENCRYPTION_KEY', value: providerKey || providerKeys }];
 
   const missing = requiredFields.filter(({ value }) => !value);
 

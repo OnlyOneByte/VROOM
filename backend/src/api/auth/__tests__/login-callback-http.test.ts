@@ -6,30 +6,30 @@ import type { OAuthProviderConfig, OAuthUserInfo } from '../providers/types';
 type MutableConfig = {
   disableRateLimit: boolean;
   frontend: { url: string };
-  auth: { githubClientId?: string; githubClientSecret?: string };
 };
 
 let ctx: TestApp;
 let mutableConfig: MutableConfig;
 let githubAuthProvider: OAuthProviderConfig;
+let githubApp: { clientId: string; clientSecret: string };
 let NoVerifiedEmailError: typeof import('../providers/types').NoVerifiedEmailError;
-let original: { disableRateLimit: boolean; githubClientId?: string; githubClientSecret?: string };
+let original: { disableRateLimit: boolean; githubClientId: string; githubClientSecret: string };
 const spies: { mockRestore: () => void }[] = [];
 
 beforeEach(async () => {
   ctx = await createTestApp();
   // App modules must be imported after createTestApp, or they bind the wrong database.
   mutableConfig = (await import('../../../config')).CONFIG as unknown as MutableConfig;
-  ({ githubAuthProvider } = await import('../providers/github'));
+  ({ githubAuthProvider, githubApp } = await import('../providers/github'));
   ({ NoVerifiedEmailError } = await import('../providers/types'));
   original = {
     disableRateLimit: mutableConfig.disableRateLimit,
-    githubClientId: mutableConfig.auth.githubClientId,
-    githubClientSecret: mutableConfig.auth.githubClientSecret,
+    githubClientId: githubApp.clientId,
+    githubClientSecret: githubApp.clientSecret,
   };
   mutableConfig.disableRateLimit = true;
-  mutableConfig.auth.githubClientId = 'test-client-id';
-  mutableConfig.auth.githubClientSecret = 'test-client-secret';
+  githubApp.clientId = 'test-client-id';
+  githubApp.clientSecret = 'test-client-secret';
   spies.push(
     spyOn(githubAuthProvider, 'validateAuthorizationCode').mockResolvedValue({
       accessToken: 'provider-access-token',
@@ -40,8 +40,8 @@ beforeEach(async () => {
 afterEach(() => {
   for (const spy of spies.splice(0)) spy.mockRestore();
   mutableConfig.disableRateLimit = original.disableRateLimit;
-  mutableConfig.auth.githubClientId = original.githubClientId;
-  mutableConfig.auth.githubClientSecret = original.githubClientSecret;
+  githubApp.clientId = original.githubClientId;
+  githubApp.clientSecret = original.githubClientSecret;
   ctx.close();
 });
 

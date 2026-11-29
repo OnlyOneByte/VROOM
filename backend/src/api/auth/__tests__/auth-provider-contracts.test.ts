@@ -5,6 +5,7 @@ import {
   type AuthContractSubject,
   describeAuthContract,
 } from '../../../test-helpers/provider-contracts/auth';
+import { githubApp } from '../providers/github';
 import { discoverOidc } from '../providers/oidc';
 import { AUTH_PROVIDERS } from '../providers/registry';
 
@@ -51,7 +52,7 @@ const SUBJECTS: Record<keyof typeof AUTH_PROVIDERS, Omit<AuthContractSubject, 'p
     ],
   },
   github: {
-    redirects: { login: CONFIG.auth.githubRedirectUri, link: CONFIG.auth.githubLinkRedirectUri },
+    redirects: { login: githubApp.redirectUri, link: githubApp.linkRedirectUri },
     unverifiedResponses: () => [
       json({ id: 1, login: 'someone', name: null, email: null, avatar_url: '' }),
       json([{ email: 'someone@example.com', primary: true, verified: false, visibility: null }]),
