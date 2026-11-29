@@ -6,6 +6,7 @@ import {
   insurancePolicies,
   insuranceTerms,
   insuranceTermVehicles,
+  type Reminder,
   reminders,
   reminderVehicles,
   userPreferences,
@@ -14,14 +15,18 @@ import {
 } from '../../db/schema';
 import { currencyFormatOptions, minorUnitScale } from '../../utils/money';
 import { calendarDayIn, isValidTimeZone } from '../../utils/time-zone';
+import { advanceReminderDueDate } from '../reminders/trigger-service';
 import type { CalendarEvent } from './ics';
 
 const HORIZON_DAYS = 365;
 const DAY_MS = 86_400_000;
+const MAX_OCCURRENCES_PER_REMINDER = 60;
+const MAX_SKIPPED_PAST_OCCURRENCES = 5000;
 
 interface FeedContext {
   userId: string;
   options: CalendarFeedOptions;
+  timeZone: string | undefined;
   vehicleNames: Map<string, string>;
   money: (cents: number) => string;
   day: (date: Date) => string;
@@ -79,18 +84,42 @@ async function reminderEvents(ctx: FeedContext): Promise<CalendarEvent[]> {
     (r) => r.triggerMode !== 'mileage' && r.nextDueDate && r.nextDueDate <= ctx.horizon
   );
   const linked = await vehiclesByReminder(due.map((r) => r.id));
-  return due.map((r) => {
-    const date = ctx.day(r.nextDueDate as Date);
+  return due.flatMap((r) => {
     const owned = (linked.get(r.id) ?? []).filter((id) => ctx.vehicleNames.has(id));
-    return {
+    const summary = withDetail(`Reminder: ${r.name}`, [
+      namesFor(ctx, owned),
+      r.type === 'expense' ? amountFor(ctx, r.expenseAmount) : null,
+    ]);
+    return reminderOccurrences(r, ctx).map((date) => ({
       uid: `reminder-${r.id}-${date.replace(/-/g, '')}@vroom`,
       date,
-      summary: withDetail(`Reminder: ${r.name}`, [
-        namesFor(ctx, owned),
-        r.type === 'expense' ? amountFor(ctx, r.expenseAmount) : null,
-      ]),
-    };
+      summary,
+    }));
   });
+}
+
+function nextOccurrence(reminder: Reminder, due: Date, timeZone: string | undefined): Date | null {
+  try {
+    return advanceReminderDueDate(reminder, due, timeZone);
+  } catch {
+    return null;
+  }
+}
+
+function reminderOccurrences(reminder: Reminder, ctx: FeedContext): string[] {
+  const days: string[] = [];
+  let due: Date | null = reminder.nextDueDate as Date;
+  let skipped = 0;
+  while (due && due <= ctx.horizon && days.length < MAX_OCCURRENCES_PER_REMINDER) {
+    if (reminder.endDate && due > reminder.endDate) break;
+    const day = ctx.day(due);
+    const past = days.length > 0 && due < ctx.today;
+    if (!past && days.at(-1) !== day) days.push(day);
+    if (past && ++skipped > MAX_SKIPPED_PAST_OCCURRENCES) break;
+    const next = nextOccurrence(reminder, due, ctx.timeZone);
+    due = next && next > due ? next : null;
+  }
+  return days;
 }
 
 async function insuranceEvents(ctx: FeedContext): Promise<CalendarEvent[]> {
@@ -232,6 +261,7 @@ export async function buildFeedEvents(
   const ctx: FeedContext = {
     userId,
     options,
+    timeZone: timeZone ?? undefined,
     vehicleNames: new Map(owned.map((v) => [v.id, v.nickname || `${v.make} ${v.model}`])),
     money: (minor) => formatter.format(minor / minorUnitScale(currency)),
     day,
