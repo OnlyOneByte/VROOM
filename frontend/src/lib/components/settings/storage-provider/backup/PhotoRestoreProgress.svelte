@@ -59,7 +59,8 @@
 				<AlertDescription>
 					{#if status.failed > 0}
 						<p>
-							{photos(status.failed)} couldn't be put back. Restore the backup again to retry them.
+							{photos(status.failed)} couldn't be put back. Restoring the backup again retries any that
+							failed to upload.
 						</p>
 					{/if}
 					{#if status.needStorage > 0}

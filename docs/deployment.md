@@ -338,8 +338,9 @@ server {
     gzip_types application/json text/csv text/css application/javascript image/svg+xml;
 
     # Restoring a backup uploads a whole ZIP, which the app allows up to 50MB plus
-    # BACKUP_MAX_PHOTO_MB (1074MB by default; raise it with that setting) so a backup with photos fits. nginx rejects
-    # on Content-Length before the request ever reaches the backend, so this one path needs
+    # BACKUP_MAX_PHOTO_MB (1074MB by default; raise this with that setting), so a
+    # backup with photos fits. nginx rejects on Content-Length before the request ever
+    # reaches the backend, so this one path needs
     # its own larger cap — raising the server-wide value instead would widen the DoS surface
     # of every other route. The regex covers the unversioned alias, which 308-redirects here.
     location ~ ^/api/(v1/)?sync/restore/from-backup$ {
@@ -794,7 +795,7 @@ Every signed-in user has these limits on the routes that cost the server the mos
 | Provider test (`POST /providers/:id/test`) | 30 per 15 minutes |
 | Restore | 10 per 10 minutes |
 
-A CSV import (not a preview) and a restore are heavy jobs: each user runs one at a time (429 for a second), and the whole server runs at most 2 at once (503 with `Retry-After` over that), so a few large uploads can't exhaust the server's memory. The limits are in memory, per backend process. A restore reads its whole upload into memory, so a backup with photos raises that cost; see [Backups with photos](#backups-with-photos).
+A CSV import (not a preview) and a restore are heavy jobs: each user runs one at a time (429 for a second), and the whole server runs at most 2 at once (503 with `Retry-After` over that), which bounds how many large uploads are held at once. The limits are in memory, per backend process. A restore reads its whole upload into memory, so a backup with photos raises that cost; see [Backups with photos](#backups-with-photos).
 
 ### Backups with photos
 
