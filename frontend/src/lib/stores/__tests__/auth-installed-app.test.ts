@@ -38,7 +38,7 @@ function runningAsInstalledApp(installed: boolean) {
 async function headersOfMe(): Promise<Record<string, string>> {
 	mockFetch.mockResolvedValueOnce(meOk());
 	await authStore.initialize();
-	const [, init] = mockFetch.mock.calls.at(-1) as [string, RequestInit];
+	const [, init] = mockFetch.mock.calls.at(-1) as [string, globalThis.RequestInit];
 	return (init.headers ?? {}) as Record<string, string>;
 }
 
