@@ -318,7 +318,7 @@
 					aria-label="Your question"
 					rows={1}
 					maxlength={MAX_MESSAGE_CHARS}
-					class="min-h-10 resize-none rounded-(--r-md) bg-surface dark:bg-surface"
+					class="min-h-10 resize-none py-1.5"
 					disabled={isSending}
 					onkeydown={onKeydown}
 					data-testid="assistant-input"

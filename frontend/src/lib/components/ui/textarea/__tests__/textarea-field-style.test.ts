@@ -28,8 +28,25 @@ describe('form fields share one look', () => {
 		expect(textarea.className).not.toMatch(/dark:bg-input/);
 	});
 
-	test('select triggers and the date picker use the inputs’ 16px text on a phone', () => {
-		expect(TRIGGER).toMatch(/ text-base md:text-sm /);
+	test('the date picker uses the inputs’ 16px text on a phone', () => {
 		expect(PICKER).toMatch(/ text-base .*md:text-sm/);
+	});
+
+	test('the shared select trigger keeps 14px, so compact selects that pass text-xs stay small', () => {
+		expect(TRIGGER).toMatch(/ text-sm /);
+		expect(TRIGGER).not.toMatch(/md:text-sm/);
+	});
+
+	test('a text box focuses like a text input: a strong edge and the 3px ring', () => {
+		render(Textarea, { props: { 'aria-label': 'focus' } });
+		const textarea = screen.getByRole('textbox', { name: 'focus' });
+		for (const cls of [
+			'focus-visible:border-foreground',
+			'focus-visible:ring-ring/50',
+			'focus-visible:ring-[3px]',
+			'aria-invalid:border-destructive'
+		]) {
+			expect(textarea).toHaveClass(cls);
+		}
 	});
 });

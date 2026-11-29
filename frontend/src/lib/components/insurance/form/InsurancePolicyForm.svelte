@@ -336,7 +336,7 @@
 						<CardTitle level={2}>Policy information</CardTitle>
 						<CardDescription>Basic details about the insurance policy</CardDescription>
 					</CardHeader>
-					<CardContent class="space-y-6">
+					<CardContent class="space-y-4">
 						<div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
 							<div class="space-y-2">
 								<Label for="company">Insurance company *</Label>
@@ -383,7 +383,7 @@
 								Coverage period, vehicles, policy details, and costs for the first term
 							</CardDescription>
 						</CardHeader>
-						<CardContent class="space-y-6">
+						<CardContent class="space-y-4">
 							<div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
 								<div class="space-y-2">
 									<Label for="start-date">Start date *</Label>
@@ -561,7 +561,7 @@
 												premiumFrequency = v ?? '';
 											}}
 										>
-											<Select.Trigger id="premium-frequency" class="w-full">
+											<Select.Trigger id="premium-frequency" class="w-full text-base md:text-sm">
 												{premiumFrequency || 'Not specified'}
 											</Select.Trigger>
 											<Select.Content>

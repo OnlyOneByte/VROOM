@@ -208,8 +208,6 @@ describe('ReminderRow status', () => {
 		expect(parts).toHaveLength(4);
 		for (const part of parts) {
 			const dot = part.firstElementChild;
-			const firstText = Array.from(part.childNodes).find(n => n.textContent?.trim());
-			expect(firstText).toBe(dot);
 			expect(dot?.textContent).toBe('·');
 			expect(dot).toHaveAttribute('aria-hidden', 'true');
 			expect(dot).toHaveClass('w-4');

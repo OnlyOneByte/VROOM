@@ -58,9 +58,13 @@ describe('Insurance forms at 375px', () => {
 	])(
 		'the %s form spaces stacked fields evenly: a 16px row gap and no extra top margins',
 		(_name, form) => {
-			expect(form).not.toMatch(/md:grid-cols-2 gap-6/);
-			expect(form).not.toMatch(/gap-y-4 mt-4|space-y-2 mt-4/);
-			expect(form).toMatch(/grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4/);
+			const grids = form.match(/class="grid grid-cols-1 md:grid-cols-2[^"]*"/g) ?? [];
+			expect(grids.length).toBeGreaterThan(1);
+			for (const grid of grids) {
+				expect(grid).toBe('class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4"');
+			}
+			expect(form).not.toMatch(/class="[^"]*\bmt-[1-9]/);
+			expect(form).not.toMatch(/CardContent class="space-y-[^4]/);
 		}
 	);
 
@@ -141,5 +145,13 @@ describe('Insurance forms at 375px', () => {
 	test('the claims list draws rules between claims and above them, but none under the last one', () => {
 		expect(CLAIMS).toContain('divide-y divide-border border-t border-border');
 		expect(CLAIMS).not.toMatch(/divide-y divide-border border-y/);
+	});
+
+	test('the premium frequency dropdowns use the inputs’ 16px text on a phone', () => {
+		for (const form of [POLICY_FORM, TERM_FORM]) {
+			expect(form).toContain(
+				'<Select.Trigger id="premium-frequency" class="w-full text-base md:text-sm">'
+			);
+		}
 	});
 });

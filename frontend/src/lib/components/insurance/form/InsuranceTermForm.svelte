@@ -413,7 +413,7 @@
 										premiumFrequency = v ?? '';
 									}}
 								>
-									<Select.Trigger id="premium-frequency" class="w-full">
+									<Select.Trigger id="premium-frequency" class="w-full text-base md:text-sm">
 										{premiumFrequency || 'Not specified'}
 									</Select.Trigger>
 									<Select.Content>
@@ -435,7 +435,7 @@
 						<CardTitle level={2}>Covered vehicles</CardTitle>
 						<CardDescription>Select which vehicles this term covers</CardDescription>
 					</CardHeader>
-					<CardContent>
+					<CardContent class="space-y-4">
 						{#if vehicles.length > 0}
 							<div class="rounded-md border border-border-strong p-3 space-y-2">
 								{#each vehicles as v (v.id)}
@@ -458,7 +458,7 @@
 						{/if}
 
 						{#if showSplitEditor}
-							<div class="mt-4 space-y-2">
+							<div class="space-y-2">
 								<p class="text-xs text-muted-foreground">
 									{premiumFromMonthlyCost
 										? 'The premium is the monthly cost for each billed month of the term, split evenly between the covered vehicles.'
