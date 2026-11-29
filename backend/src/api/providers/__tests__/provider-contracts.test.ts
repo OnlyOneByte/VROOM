@@ -234,11 +234,15 @@ function modelSubjects<P>(
   ) as Record<keyof typeof WIRE, ModelContractSubject<P>>;
 }
 
-const LLM_SUBJECTS: Record<keyof typeof LLM_PROVIDERS, ModelContractSubject<LlmProvider>> =
-  modelSubjects<LlmProvider>(LLM_PROVIDERS, (p) => p.chat(LLM_REQUEST));
+const LLM_SUBJECTS: Record<
+  keyof typeof LLM_PROVIDERS,
+  ModelContractSubject<LlmProvider>
+> = modelSubjects<LlmProvider>(LLM_PROVIDERS, (p) => p.chat(LLM_REQUEST));
 
-const VISION_SUBJECTS: Record<keyof typeof VISION_PROVIDERS, ModelContractSubject<VlmProvider>> =
-  modelSubjects<VlmProvider>(VISION_PROVIDERS, (p) => p.extractReceipt(RECEIPT));
+const VISION_SUBJECTS: Record<
+  keyof typeof VISION_PROVIDERS,
+  ModelContractSubject<VlmProvider>
+> = modelSubjects<VlmProvider>(VISION_PROVIDERS, (p) => p.extractReceipt(RECEIPT));
 
 for (const [id, subject] of Object.entries(LLM_SUBJECTS)) {
   describeModelContract(`ai.llm/${id}`, subject);

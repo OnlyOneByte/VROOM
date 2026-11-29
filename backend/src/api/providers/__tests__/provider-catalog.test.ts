@@ -13,7 +13,7 @@ interface CatalogEntry {
   capability: string;
   label: string;
   fields: { key: string; required: boolean }[];
-  secrets: { key: string }[];
+  secrets: { key: string; required: boolean }[];
   features: Record<string, unknown>;
 }
 
@@ -57,6 +57,9 @@ describe('GET /api/v1/providers/catalog', () => {
         'anthropic',
         'gemini',
         'ollama',
+        'lm-studio',
+        'vllm',
+        'openrouter',
         ...(capability === 'ai.vision' ? ['local-ocr'] : []),
       ]);
       const ollama = entries.find((e) => e.id === 'ollama');
@@ -68,6 +71,12 @@ describe('GET /api/v1/providers/catalog', () => {
       expect(entries.find((e) => e.id === 'anthropic')?.secrets.map((s) => s.key)).toEqual([
         'apiKey',
       ]);
+      const keyRequired = (id: string) =>
+        entries.find((e) => e.id === id)?.secrets.map((s) => [s.key, s.required]);
+      expect(keyRequired('openai-compatible')).toEqual([['apiKey', false]]);
+      expect(keyRequired('lm-studio')).toEqual([['apiKey', false]]);
+      expect(keyRequired('vllm')).toEqual([['apiKey', false]]);
+      expect(keyRequired('openrouter')).toEqual([['apiKey', true]]);
     }
   });
 

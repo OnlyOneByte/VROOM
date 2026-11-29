@@ -71,8 +71,12 @@ describe('POST /api/v1/providers — LLM domain', () => {
     expect((await json<DataEnvelope<ProviderResponse[]>>(list)).data).toHaveLength(0);
   });
 
-  test('rejects a non-ollama llm create with NO api key (400)', async () => {
-    const res = await ctx.authed('POST', '/api/v1/providers', llmBody({ credentials: {} }));
+  test('rejects a hosted llm create with NO api key (400)', async () => {
+    const res = await ctx.authed(
+      'POST',
+      '/api/v1/providers',
+      llmBody({ providerType: 'openrouter', credentials: {} })
+    );
     expect(res.status).toBe(400);
   });
 
@@ -96,7 +100,11 @@ describe('POST /api/v1/providers — LLM domain', () => {
       '/api/v1/providers',
       llmBody({ config: { model: 'gpt-4o' } })
     );
-    const noKey = await ctx.authed('POST', '/api/v1/providers', llmBody({ credentials: {} }));
+    const noKey = await ctx.authed(
+      'POST',
+      '/api/v1/providers',
+      llmBody({ providerType: 'openrouter', credentials: {} })
+    );
     const bodies = [await noModel.text(), await noBaseUrl.text(), await noKey.text()];
     expect(bodies[0]).toContain('LLM config must include a model name');
     expect(bodies[1]).toContain('Self-hosted or OpenAI-compatible LLM requires a base URL');
@@ -163,8 +171,8 @@ describe('POST /api/v1/providers — LLM domain', () => {
 });
 
 describe('PUT /api/v1/providers/:id — LLM domain', () => {
-  async function createLlm(): Promise<string> {
-    const res = await ctx.authed('POST', '/api/v1/providers', llmBody());
+  async function createLlm(over: Record<string, unknown> = {}): Promise<string> {
+    const res = await ctx.authed('POST', '/api/v1/providers', llmBody(over));
     expect(res.status).toBe(201);
     return (await json<DataEnvelope<ProviderResponse>>(res)).data.id;
   }
@@ -196,8 +204,8 @@ describe('PUT /api/v1/providers/:id — LLM domain', () => {
     expect(await res.text()).toContain('LLM config must include a model name');
   });
 
-  test('a credentials update that drops the key on a non-ollama type is rejected (400)', async () => {
-    const id = await createLlm();
+  test('a credentials update that drops the key on a hosted type is rejected (400)', async () => {
+    const id = await createLlm({ providerType: 'openrouter' });
     const res = await ctx.authed('PUT', `/api/v1/providers/${id}`, { credentials: {} });
     expect(res.status).toBe(400);
   });
