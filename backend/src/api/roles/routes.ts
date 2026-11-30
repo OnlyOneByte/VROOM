@@ -349,11 +349,10 @@ roleRoutes.put(
     await inTransaction(async (tx) => {
       const role = await roleFor(c, tx, c.req.valid('param').id, true);
       const current = new Set(await permissionsOf(tx, role.id));
+      const added = permissions.filter((p) => !current.has(p));
+      const removed = [...current].filter((p) => !permissions.includes(p));
       refuseUngrantable(role.scope, permissions);
-      refuseUnheld(
-        permissions.filter((p) => !current.has(p)),
-        holdsForRole(c, role.scope)
-      );
+      refuseUnheld(added, holdsForRole(c, role.scope));
       await writeAt(tx, role.scope, async (write) => {
         await write.delete(rolePermissions).where(eq(rolePermissions.roleId, role.id));
         if (permissions.length > 0) {
@@ -362,15 +361,13 @@ roleRoutes.put(
             .values(permissions.map((permission) => ({ roleId: role.id, permission })));
         }
       });
+      if (added.length === 0 && removed.length === 0) return;
       await auditServerScope(tx, role.scope, {
         action: 'role.permissions_changed',
         actorUserId: c.get('user').id,
         targetType: 'role',
         targetId: role.id,
-        details: {
-          added: permissions.filter((p) => !current.has(p)).join(','),
-          removed: [...current].filter((p) => !permissions.includes(p)).join(','),
-        },
+        details: { added: added.join(','), removed: removed.join(',') },
       });
     });
     return c.json({ success: true, data: { permissions } });

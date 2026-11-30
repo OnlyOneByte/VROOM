@@ -136,27 +136,30 @@ describe('every admin action writes one audit row', () => {
     const created = await admin('POST', '/api/v1/roles', {
       scope: 'server',
       name: 'Support',
-      permissions: ['server.users.read'],
+      permissions: ['server.users.read', 'server.audit.read'],
     });
     expect(created.status).toBe(201);
     const role = ((await created.json()) as { data: { id: string } }).data;
+    const save = (permissions: string[]) =>
+      admin('PUT', `/api/v1/roles/${role.id}/permissions`, { permissions });
     expect(
-      (
-        await admin('PUT', `/api/v1/roles/${role.id}/permissions`, {
-          permissions: ['server.audit.read'],
-        })
-      ).status
+      (await save(['server.audit.read', 'server.health.read', 'server.settings.read'])).status
+    ).toBe(200);
+    expect(
+      (await save(['server.settings.read', 'server.audit.read', 'server.health.read'])).status
     ).toBe(200);
     expect((await admin('DELETE', `/api/v1/roles/${role.id}`)).status).toBe(200);
 
     expect(await only('role.created')).toMatchObject({
       targetType: 'role',
       targetId: role.id,
-      details: { permissionCount: 1 },
+      details: { permissionCount: 2 },
     });
-    expect(await only('role.permissions_changed')).toMatchObject({
-      targetId: role.id,
-      details: { added: 'server.audit.read', removed: 'server.users.read' },
+    const changed = await only('role.permissions_changed');
+    expect(changed.targetId).toBe(role.id);
+    expect(changed.details).toEqual({
+      added: 'server.health.read,server.settings.read',
+      removed: 'server.users.read',
     });
     expect(await only('role.deleted')).toMatchObject({ targetType: 'role', targetId: role.id });
   });
@@ -291,6 +294,15 @@ describe('the audit log', () => {
     const listed = await rows();
     expect(listed).toHaveLength(2);
     expect(listed.filter((r) => r.actorUserId === null)).toHaveLength(1);
+  });
+
+  test('a row recorded with no actor cannot be given one', async () => {
+    await recordAudit(appContext().asyncDb, { action: 'invite.revoked', actorUserId: null });
+    await expect(
+      ctx.sql.run('UPDATE audit_events SET actor_user_id = ?', [ctx.user.id])
+    ).rejects.toThrow();
+    const [row] = await rows();
+    expect(row).toMatchObject({ actorUserId: null, actorKind: 'system' });
   });
 
   test('a row cannot be moved to another actor, emptied of its actor, or replaced', async () => {
