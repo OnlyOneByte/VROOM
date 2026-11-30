@@ -108,9 +108,11 @@ Drizzle's async `sqlite-proxy` session:
   through `AsyncLocalStorage` and never waits.
 - Transactions from different requests queue: SQLite has a single writer anyway. A
   `transaction()` (or `db.transaction()`, or `tx.transaction()` on the handle a callback
-  receives) started inside an open one joins it through a savepoint. Nested transactions that run at once take turns, and the parent's own queries wait
-  while one is open, so a failed savepoint only undoes its own writes. `db.batch` runs as a
-  transaction, or as a savepoint inside one, so a failed batch leaves none of its rows.
+  receives) started inside an open one joins it through a savepoint. Nested transactions that
+  run at once take turns, and the parent's own queries wait while one is open, so a failed
+  savepoint only undoes its own writes. If undoing them fails, the whole transaction fails, on
+  SQLite and Postgres alike. `db.batch` runs as a transaction, or as a savepoint inside one, so a
+  failed batch leaves none of its rows.
 - A query that still carries a transaction's context after it ended throws
   `TransactionEndedError` instead of committing on its own. Examples are an un-awaited write, or
   a `Promise.all` branch that outlives a failed sibling, or a nested transaction still queued
