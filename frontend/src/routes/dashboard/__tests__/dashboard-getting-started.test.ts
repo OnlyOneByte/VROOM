@@ -178,6 +178,19 @@ describe('dashboard getting started', () => {
 		expect(screen.queryByRole('heading', { name: 'Spending' })).toBeNull();
 	});
 
+	test('with several cars, step 2 lets the expense form pick the car', async () => {
+		const { goto } = await import('$app/navigation');
+		getVehicles.mockResolvedValue([OWNED, { ...OWNED, id: 'v2', model: 'Corolla' }]);
+		render(Page);
+
+		await fireEvent.click(await screen.findByRole('button', { name: 'Log an expense or fill-up' }));
+
+		const target = new URL(String(vi.mocked(goto).mock.lastCall?.[0]), 'http://x');
+		expect(target.pathname).toBe('/expenses/new');
+		expect(target.searchParams.get('vehicleId')).toBeNull();
+		expect(target.searchParams.get('returnTo')).toBe('/dashboard');
+	});
+
 	test('steps still to come are muted text, not links to pages that need the step before', async () => {
 		getVehicles.mockResolvedValue([]);
 		render(Page);

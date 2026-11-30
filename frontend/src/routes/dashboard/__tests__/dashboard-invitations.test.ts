@@ -201,6 +201,48 @@ describe('dashboard invitations', () => {
 			fleet.empty = false;
 		}
 	});
+
+	test('for a new user, an invitation list that failed to load says so before the checklist', async () => {
+		fleet.empty = true;
+		listReceived.mockRejectedValue(new ApiError('SQLITE_BUSY', 500));
+		try {
+			render(Page);
+
+			const error = await screen.findByText("Couldn't load your invitations");
+			const checklist = await screen.findByRole('list', { name: 'Getting started' });
+			expect(
+				error.compareDocumentPosition(checklist) & Node.DOCUMENT_POSITION_FOLLOWING
+			).toBeTruthy();
+		} finally {
+			fleet.empty = false;
+		}
+	});
+
+	test('for a new user, an update marked read stays gone after declining the invitation', async () => {
+		fleet.empty = true;
+		listReceived.mockResolvedValue([INVITE]);
+		listNotifications.mockResolvedValue([
+			UPDATE('n-other', { vehicleId: 'v8', body: 'Ana now has access to Road Trip' })
+		]);
+		try {
+			render(Page);
+
+			await fireEvent.click(
+				await screen.findByRole('button', {
+					name: 'Mark as read: Ana now has access to Road Trip'
+				})
+			);
+			await waitFor(() => expect(screen.queryByText('Ana now has access to Road Trip')).toBeNull());
+			await fireEvent.click(
+				screen.getByRole('button', { name: 'Decline the invitation to Camp Wagon' })
+			);
+
+			await waitFor(() => expect(screen.queryByTestId('shared-with-you')).toBeNull());
+			expect(screen.queryByText('Ana now has access to Road Trip')).toBeNull();
+		} finally {
+			fleet.empty = false;
+		}
+	});
 });
 
 describe('dashboard sharing updates', () => {

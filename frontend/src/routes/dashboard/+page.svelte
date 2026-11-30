@@ -95,7 +95,6 @@
 			n => !(n.kind === 'invited' && waitingInvitations.some(i => i.vehicleId === n.vehicleId))
 		)
 	);
-	let invitationFirst = $derived(!!invitationsError || waitingInvitations.length > 0);
 	let recurringCost = $state<RecurringCostSummary>({ count: 0, monthlyTotal: 0 });
 	let runningByMonth = $state<AnalyticsQueryResponse | null>(null);
 	let trendFailed = $state(false);
@@ -353,7 +352,7 @@
 	}
 </script>
 
-{#snippet invitationsCard()}
+{#snippet sharedWithMe()}
 	<SharedWithMeCard
 		{invitations}
 		loadError={invitationsError}
@@ -361,6 +360,10 @@
 		onAccepted={loadDashboardData}
 		onDeclined={dropInvitation}
 	/>
+{/snippet}
+
+{#snippet invitationsCard()}
+	{@render sharedWithMe()}
 	<SharingUpdatesCard notifications={shownUpdates} />
 {/snippet}
 
@@ -451,7 +454,7 @@
 	{#if attention.length > 0}
 		<NeedsAttentionCard items={attention} showAll />
 	{/if}
-	{#if invitationFirst || shownUpdates.some(n => !n.isRead)}
+	{#if invitationsError || waitingInvitations.length > 0 || shownUpdates.some(n => !n.isRead)}
 		{@render invitationsCard()}
 	{/if}
 {/snippet}
@@ -495,9 +498,13 @@
 							<span class="text-sm text-muted-foreground line-through">{step.label}</span>
 							<span class="sr-only">(done)</span>
 						{:else if i === currentStep && i === 0}
-							<Button size="lg" href={resolve(routes.vehicleNew)}>{step.label}</Button>
+							<Button size="lg" aria-current="step" href={resolve(routes.vehicleNew)}>
+								{step.label}
+							</Button>
 						{:else if i === currentStep && i === 1}
-							<Button size="lg" onclick={() => logExpense()}>{step.label}</Button>
+							<Button size="lg" aria-current="step" onclick={() => logExpense()}>
+								{step.label}
+							</Button>
 						{:else if i === currentStep}
 							<span class="text-sm font-medium text-foreground">{step.label}</span>
 						{:else}
@@ -537,13 +544,13 @@
 			onRetry={loadDashboardData}
 		/>
 	{:else if noVehicles}
-		{#if invitationFirst}{@render invitationsCard()}{/if}
+		{@render sharedWithMe()}
 		{@render checklist()}
-		{#if !invitationFirst}{@render invitationsCard()}{/if}
+		<SharingUpdatesCard notifications={shownUpdates} />
 	{:else if needsFirstExpense}
-		{#if invitationFirst}{@render invitationsCard()}{/if}
+		{@render sharedWithMe()}
 		{@render checklist()}
-		{#if !invitationFirst}{@render invitationsCard()}{/if}
+		<SharingUpdatesCard notifications={shownUpdates} />
 		<NeedsAttentionCard items={attention} showAll />
 		<VehicleRowsCard
 			rows={vehicleRows}
