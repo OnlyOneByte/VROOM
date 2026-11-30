@@ -1,5 +1,11 @@
 import { expect, test } from '@playwright/test';
-import { addSessionCookie, fulfillData, mockApi, VEHICLE_CAMRY } from './support/mock-api';
+import {
+	addSessionCookie,
+	fulfillData,
+	mockApi,
+	VEHICLE_CAMRY,
+	vehicleRules
+} from './support/mock-api';
 
 const CAPABILITIES = {
 	permissions: [
@@ -73,7 +79,7 @@ test('a member sees who has access and can leave the car', async ({ page, contex
 	await addSessionCookie(context);
 	const shared = {
 		...VEHICLE_CAMRY,
-		managesSharing: false,
+		rules: vehicleRules('vehicle.expense.read'),
 		sharedAccess: { level: 'viewer', sharedBy: 'Alex Owner', shareId: 's-me' }
 	};
 	await mockApi(page, { vehicles: [shared] });

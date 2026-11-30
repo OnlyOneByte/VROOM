@@ -26,6 +26,7 @@
 		showsPaymentSchedule
 	} from '#lib/utils/financing-calculations.ts';
 	import type { Expense, Vehicle, VehicleStats, DerivedPaymentEntry } from '#lib/types/index.ts';
+	import { canOnVehicle } from '#lib/utils/permissions.ts';
 
 	const EXPENSE_PAGE_SIZE = 100;
 
@@ -38,7 +39,7 @@
 
 	let { vehicle, vehicleId, vehicleStatsData, isOwner = true }: Props = $props();
 
-	let loanHidden = $derived(!!vehicle.sharedAccess && vehicle.sharedAccess.seesFinancials !== true);
+	let loanHidden = $derived(!canOnVehicle(vehicle, 'vehicle.financing.read'));
 
 	let payments = $state<DerivedPaymentEntry[]>([]);
 	let paymentsLoaded = $state(false);

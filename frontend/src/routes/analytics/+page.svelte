@@ -1,5 +1,6 @@
 <script lang="ts">
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
+	import { seesFinancials } from '#lib/utils/permissions.ts';
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { COMMON_MESSAGES } from '#lib/constants/messages.ts';
 	import { onMount, tick } from 'svelte';
@@ -68,9 +69,7 @@
 		return known.length > 0 ? known : undefined;
 	});
 	let sharedCars = $derived(vehicles.filter(v => v.carShare?.enabled));
-	let hiddenFinancials = $derived(
-		new Set(vehicles.filter(v => v.sharedAccess && !v.sharedAccess.seesFinancials).map(v => v.id))
-	);
+	let hiddenFinancials = $derived(new Set(vehicles.filter(v => !seesFinancials(v)).map(v => v.id)));
 	let filtered = $derived(!isDefaultFilters(filters));
 	let nonDefaultRange = $derived(filters.range !== DEFAULT_RANGE);
 	let vehicleOptions = $derived(

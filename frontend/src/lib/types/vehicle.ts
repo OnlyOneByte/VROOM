@@ -1,3 +1,4 @@
+import type { PackedRules } from '#lib/utils/permissions.ts';
 import type { SharedAccess } from './share.js';
 import type { UnitPreferences } from './settings.js';
 
@@ -30,7 +31,7 @@ export interface Vehicle {
 	ownerCurrency?: string;
 	carShareEnabled?: boolean;
 	carShare?: { enabled: boolean; manage: boolean; record: boolean };
-	managesSharing?: boolean;
+	rules?: PackedRules;
 	createdAt: string;
 	updatedAt: string;
 }
