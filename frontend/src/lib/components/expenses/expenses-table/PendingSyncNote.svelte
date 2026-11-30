@@ -57,7 +57,7 @@
 					variant="ghost"
 					size="sm"
 					class="h-7"
-					aria-label="Keep {label} and drop the offline delete"
+					aria-label="Keep expense {label} and drop the offline delete"
 					onclick={event => {
 						event.stopPropagation();
 						confirmKeep = true;

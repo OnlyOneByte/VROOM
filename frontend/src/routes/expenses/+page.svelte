@@ -619,8 +619,8 @@
 				...deletingRows,
 				...deletingElsewhere(monthTotalsRequestedAt),
 				...edited.before,
-				...queuedDeletes,
-				...queuedEdits.map(({ was }) => was)
+				...queuedDeletes.filter(backInView),
+				...queuedEdits.map(({ was }) => was).filter(backInView)
 			],
 			-1
 		);
