@@ -396,21 +396,31 @@ describe('ExpensesTable deleting', () => {
 		expect(screen.getByRole('button', { name: /^Retry deleting/ })).toBeInTheDocument();
 	});
 
-	test('an edit and a delete are each announced once, by their toast, and never by a row', async () => {
-		updateExpense.mockReturnValue(new Promise(() => {}));
+	test('a failed edit and a delete each own one toast, and the failed row stays quiet', async () => {
+		updateExpense.mockRejectedValueOnce('offline');
 		scheduleEdit(OLD_SMALL, { ...OLD_SMALL, amount: 20 }, {} as never);
 		const { container } = mountTable();
-		expect(notificationMessages()).toEqual(['Expense updated successfully']);
+		await waitFor(() =>
+			expect(
+				screen.getByText(`Changes not saved: ${UNEXPECTED_FAILURE_MESSAGE}`)
+			).toBeInTheDocument()
+		);
+		const [updated, refused] = appStore.notifications;
+		expect([updated?.message, refused?.message]).toEqual([
+			'Expense updated successfully',
+			"Your changes to the expense weren't saved"
+		]);
+		expect(refused?.toastId).toBeDefined();
+		expect(refused?.toastId).toBe(updated?.toastId);
 		expect(liveRegions(container)).toHaveLength(0);
 
 		await fireEvent.click(screen.getAllByRole('button', { name: 'Delete expense' })[0]!);
 		await confirmDeleteIn();
 
-		await waitFor(() => expect(desktopAmounts(container)).toEqual(['$300.00', '$20.00']));
-		expect(notificationMessages()).toEqual([
-			'Expense updated successfully',
-			expect.stringMatching(/^Deleted “.+”$/)
-		]);
+		await waitFor(() => expect(desktopAmounts(container)).toEqual(['$300.00', '$15.00']));
+		expect(appStore.notifications).toHaveLength(3);
+		expect(appStore.notifications[2]?.message).toMatch(/^Deleted “.+”$/);
+		expect(appStore.notifications[2]?.toastId).not.toBe(updated?.toastId);
 		expect(liveRegions(container)).toHaveLength(0);
 	});
 

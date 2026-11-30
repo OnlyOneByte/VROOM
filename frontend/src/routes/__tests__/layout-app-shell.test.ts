@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/svelte';
 import { createRawSnippet } from 'svelte';
+import { toast } from 'svelte-sonner';
 import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
 import type { User } from '#lib/types/index.ts';
 
@@ -40,6 +41,7 @@ const ls = (global as unknown as { localStorageMock: { clear: () => void } }).lo
 
 const { authStore } = await import('#lib/stores/auth.svelte.ts');
 const { offlineExpenseQueue } = await import('#lib/stores/offline.svelte.ts');
+const { appStore } = await import('#lib/stores/app.svelte.ts');
 const Layout = (await import('../+layout.svelte')).default;
 
 const alice: User = {
@@ -327,5 +329,27 @@ describe('the root layout paints the app shell without waiting on /auth/me', () 
 
 		expect(screen.getByText('Loading VROOM...')).toBeInTheDocument();
 		expect(screen.queryByText('Page content')).toBeNull();
+	});
+});
+
+describe('the root layout hands toasts to the toaster', () => {
+	it('a toast posted right after its old one is dismissed is shown, not dismissed with it', async () => {
+		deferredMe();
+		const shown = vi.spyOn(toast, 'success');
+		const dismissed = vi.spyOn(toast, 'dismiss');
+		render(Layout, { children: pageContent });
+
+		appStore.dismissToast('expense-delete-e1');
+		appStore.addNotification({
+			type: 'success',
+			message: 'Deleted “Fuel”',
+			toastId: 'expense-delete-e1'
+		});
+
+		await waitFor(() => expect(shown).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(dismissed).toHaveBeenCalledWith('expense-delete-e1'));
+		expect(dismissed.mock.invocationCallOrder[0]!).toBeLessThan(shown.mock.invocationCallOrder[0]!);
+		shown.mockRestore();
+		dismissed.mockRestore();
 	});
 });
