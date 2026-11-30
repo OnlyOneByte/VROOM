@@ -63,6 +63,25 @@ describe('a statement that fails inside a transaction, on either database', () =
     expect(await stored()).toEqual(['cf-a', 'cf-c']);
   });
 
+  test('tx.transaction nests the same way as the app database transaction', async () => {
+    const db = appContext().asyncDb;
+    await db.transaction(async (tx) => {
+      await tx.insert(users).values(user('cf-a'));
+      await tx.transaction(async (inner) => {
+        await inner.insert(users).values(user('cf-b'));
+      });
+      const failure = await tx
+        .transaction(async (inner) => {
+          await inner.insert(users).values(user('cf-c'));
+          await inner.insert(users).values(user('cf-a'));
+        })
+        .catch((e: unknown) => e);
+      expect(failure).toBeInstanceOf(Error);
+      expect(failure).not.toBeInstanceOf(TransactionRolledBackError);
+    });
+    expect(await stored()).toEqual(['cf-a', 'cf-b']);
+  });
+
   test('swallowed inside a nested transaction, the nested one rejects and the outer one goes on', async () => {
     const db = appContext().asyncDb;
     await db.transaction(async (tx) => {

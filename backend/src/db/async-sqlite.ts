@@ -154,7 +154,7 @@ function createAsyncDatabase(sqlite: Database) {
     begun: boolean;
     depth: number;
     failedDepth: number | null;
-    tx: Transaction;
+    nest: Transaction['transaction'];
     root: Scope;
     queue: Promise<unknown>;
     nested: Promise<unknown> | null;
@@ -343,6 +343,14 @@ function createAsyncDatabase(sqlite: Database) {
     }
   }
 
+  function adopt(tx: Transaction): Transaction['transaction'] {
+    refuseRawControl(tx, dialect, currentSession);
+    bindBuildersToScope(tx);
+    const nest = tx.transaction.bind(tx);
+    Object.assign(tx, { transaction });
+    return nest;
+  }
+
   function joinOpen<T>(parent: Scope, callback: (tx: Transaction) => Promise<T>): Promise<T> {
     const run = parent.queue.then(() => {
       if (hasEnded(parent)) throw lateQuery();
@@ -359,10 +367,8 @@ function createAsyncDatabase(sqlite: Database) {
       } as Scope;
       const savepoint = scopes
         .run(child, () =>
-          parent.tx.transaction((tx) => {
-            refuseRawControl(tx, dialect, currentSession);
-            bindBuildersToScope(tx);
-            child.tx = tx;
+          parent.nest((tx) => {
+            child.nest = adopt(tx);
             return sealWhenSettled(child, () => refuseIfFailed(child, () => callback(tx)));
           })
         )
@@ -408,9 +414,7 @@ function createAsyncDatabase(sqlite: Database) {
         scopes.run(scope, () =>
           begin(
             (tx) => {
-              refuseRawControl(tx, dialect, currentSession);
-              bindBuildersToScope(tx);
-              scope.tx = tx;
+              scope.nest = adopt(tx);
               return sealWhenSettled(scope, () => refuseIfFailed(scope, () => callback(tx)));
             },
             { behavior: config.behavior ?? 'immediate' }
