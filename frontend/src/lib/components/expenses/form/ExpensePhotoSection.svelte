@@ -8,6 +8,7 @@
 	import { focusFirstButton } from '#lib/utils/focus.ts';
 	import type { Photo } from '#lib/types/index.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
+	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 
 	interface Props {
 		entityType: PhotoSectionEntityType;
@@ -50,7 +51,7 @@
 			const photosResult = await expenseApi.getPhotos(entityType, entityId);
 			photos = photosResult.data;
 		} catch (err) {
-			handleErrorWithNotification(err, "Couldn't load the photos");
+			if (onlineStatus.current) handleErrorWithNotification(err, "Couldn't load the photos");
 		} finally {
 			isLoading = false;
 		}
