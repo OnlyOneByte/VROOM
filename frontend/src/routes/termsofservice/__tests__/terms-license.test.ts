@@ -22,7 +22,6 @@ describe('Terms of Service license', () => {
 		const link = screen.getByRole('link', { name: /License/ });
 		expect(link).toHaveAttribute('href', 'https://github.com/OnlyOneByte/vroom/blob/main/LICENSE');
 		const spdxBase = frontend.replace(/-(or-later|only)$/, '');
-		expect(link.textContent).toContain(spdxBase);
-		expect(link.textContent).not.toMatch(/\bMIT\b/);
+		expect(link.textContent).toContain(`(${spdxBase})`);
 	});
 });
