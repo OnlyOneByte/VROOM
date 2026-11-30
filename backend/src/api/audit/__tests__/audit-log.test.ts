@@ -143,10 +143,10 @@ describe('every admin action writes one audit row', () => {
     const save = (permissions: string[]) =>
       admin('PUT', `/api/v1/roles/${role.id}/permissions`, { permissions });
     expect(
-      (await save(['server.audit.read', 'server.health.read', 'server.settings.read'])).status
+      (await save(['server.audit.read', 'server.signup.manage', 'server.roles.manage'])).status
     ).toBe(200);
     expect(
-      (await save(['server.settings.read', 'server.audit.read', 'server.health.read'])).status
+      (await save(['server.roles.manage', 'server.audit.read', 'server.signup.manage'])).status
     ).toBe(200);
     expect((await admin('DELETE', `/api/v1/roles/${role.id}`)).status).toBe(200);
 
@@ -158,7 +158,7 @@ describe('every admin action writes one audit row', () => {
     const changed = await only('role.permissions_changed');
     expect(changed.targetId).toBe(role.id);
     expect(changed.details).toEqual({
-      added: 'server.health.read,server.settings.read',
+      added: 'server.signup.manage,server.roles.manage',
       removed: 'server.users.read',
     });
     expect(await only('role.deleted')).toMatchObject({ targetType: 'role', targetId: role.id });
