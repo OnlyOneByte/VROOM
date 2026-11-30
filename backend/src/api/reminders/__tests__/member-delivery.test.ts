@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { repos } from '../../../app-context';
 import { shareRoleId } from '../../../permissions/grants';
+import { failWrites } from '../../../test-helpers/fail-writes';
 import {
   createTestApp,
   type DataEnvelope,
@@ -218,6 +219,56 @@ describe('reminder notifications for members of a shared car', () => {
     expect(new Set(pushedBodies)).toEqual(
       new Set([`This reminder is now due. It came due ${periods} times since it last fired.`])
     );
+  });
+
+  test('a catch-up that fails on a later period books nothing, and the retry books every period exactly once', async () => {
+    const now = new Date();
+    const start = Math.floor(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 3, 15, 12) / 1000);
+    await ctx.sql.run(
+      `INSERT INTO reminders (id, user_id, name, type, action_mode, frequency, trigger_mode,
+         start_date, next_due_date, is_active)
+       VALUES ('md-retry', ?, 'Tire rotation', 'notification', 'automatic', 'monthly', 'time', ?, ?, TRUE)`,
+      [ctx.user.id, start, start]
+    );
+    await ctx.sql.run('INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES (?, ?)', [
+      'md-retry',
+      CAR,
+    ]);
+    const restore = await failWrites(ctx.sql, {
+      name: 'md_retry_fail',
+      table: 'reminder_notifications',
+      event: 'INSERT',
+      message: 'a later period refused',
+      when: `NEW.user_id = '${m.viewer.id}' AND NEW.due_date > ${start}`,
+    });
+
+    const failed = await ctx.authed('POST', '/api/v1/reminders/trigger');
+    const body =
+      await json<DataEnvelope<{ skipped: Array<{ reminderId: string; reason: string }> }>>(failed);
+    await settlePushDeliveries();
+    expect(body.data.skipped).toContainEqual(
+      expect.objectContaining({ reminderId: 'md-retry', reason: 'error' })
+    );
+    expect(await recipientsOf('md-retry')).toEqual([]);
+    expect(pushedTo).toEqual([]);
+    const due = (await ctx.sql.get(
+      "SELECT next_due_date AS due FROM reminders WHERE id = 'md-retry'"
+    )) as { due: number | string };
+    expect(Number(due.due)).toBe(start);
+
+    await restore();
+    await trigger();
+
+    const rows = (await ctx.sql.all(
+      `SELECT user_id, due_date FROM reminder_notifications WHERE reminder_id = 'md-retry'`
+    )) as Array<{ user_id: string; due_date: number | string }>;
+    const periods = rows.filter((r) => r.user_id === ctx.user.id).length;
+    expect(periods).toBeGreaterThanOrEqual(3);
+    const pairs = rows.map((r) => `${r.user_id}@${r.due_date}`);
+    expect(new Set(pairs).size).toBe(pairs.length);
+    for (const id of [ctx.user.id, m.coOwner.id, m.editor.id, m.viewer.id]) {
+      expect(rows.filter((r) => r.user_id === id)).toHaveLength(periods);
+    }
   });
 
   test('a mileage notification reaches the same members, once each', async () => {
