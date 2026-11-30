@@ -12,7 +12,7 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { providerApi } from '#lib/services/provider-api.ts';
-	import { fetchLastSyncTime } from '#lib/utils/sync/sync-manager.ts';
+	import { fetchLastSyncTime } from '#lib/utils/sync/sync-loader.ts';
 	import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { routes } from '#lib/routes.ts';
 	import { supportsZipBackup } from '#lib/constants/providers.ts';

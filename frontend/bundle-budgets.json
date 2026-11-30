@@ -1,5 +1,5 @@
 {
-	"shared": 125,
+	"shared": 121,
 	"fonts": 60,
 	"default": 200,
 	"routes": {
@@ -20,7 +20,7 @@
 		"/privacypolicy": 127,
 		"/profile": 154,
 		"/reminders": 205,
-		"/settings": 200,
+		"/settings": 191,
 		"/settings/ai": 188,
 		"/settings/providers/new": 190,
 		"/settings/providers/[id]/edit": 192,

@@ -27,7 +27,7 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
-	import { fetchLastSyncTime } from '#lib/utils/sync/sync-manager.ts';
+	import { fetchLastSyncTime } from '#lib/utils/sync/sync-loader.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { routes, paramRoutes } from '#lib/routes.ts';
 	import { supportsZipBackup } from '#lib/constants/providers.ts';

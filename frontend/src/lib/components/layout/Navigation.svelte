@@ -24,12 +24,8 @@
 	} from '@lucide/svelte';
 	import OfflineIndicator from '../sync/OfflineIndicator.svelte';
 	import { syncState, onlineStatus, offlineExpenseQueue } from '#lib/stores/offline.svelte.ts';
-	import {
-		syncConflicts,
-		syncManager,
-		fetchLastSyncTime,
-		providerNeedsAttention
-	} from '#lib/utils/sync/sync-manager.ts';
+	import { providerNeedsAttention, syncConflicts } from '#lib/utils/sync/sync-state.svelte.ts';
+	import { fetchLastSyncTime, loadSyncManager } from '#lib/utils/sync/sync-loader.ts';
 	import { getSyncStatusInfo } from '#lib/utils/sync/sync-status.ts';
 	import { countPendingSync } from '#lib/utils/sync/pending-expenses.ts';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
@@ -87,15 +83,27 @@
 	}
 
 	onMount(() => {
-		syncManager.setupAutoSync();
-
+		let stopped = false;
+		const startSync = () => {
+			loadSyncManager().then(
+				manager => {
+					if (!stopped) manager.setupAutoSync();
+				},
+				() => {
+					if (!stopped) window.addEventListener('online', startSync, { once: true });
+				}
+			);
+		};
+		startSync();
 		const interval = setInterval(() => {
-			if (onlineStatus.current) {
-				fetchLastSyncTime();
-			}
+			if (onlineStatus.current) fetchLastSyncTime();
 		}, 30000);
 
-		return () => clearInterval(interval);
+		return () => {
+			stopped = true;
+			window.removeEventListener('online', startSync);
+			clearInterval(interval);
+		};
 	});
 
 	let currentPath = $derived(page.url.pathname);
