@@ -176,7 +176,11 @@ describe('PHEV gas fill-ups pair with gas, and kWh stays out of fuel volume', ()
     expect(charging.averageCost.perEnergyUnit).toBeCloseTo(21 / 45, 9);
     expect(charging.sessionDetails).toEqual({ avgEnergy: 15, minEnergy: 15, maxEnergy: 15 });
     expect(charging.priceHistory).toHaveLength(1);
-    expect(charging.priceHistory[0]).toMatchObject({ count: 3, minPrice: 6 / 15, maxPrice: 9 / 15 });
+    expect(charging.priceHistory[0]).toMatchObject({
+      count: 3,
+      minPrice: 6 / 15,
+      maxPrice: 9 / 15,
+    });
     expect(charging.priceHistory[0]?.meanPrice).toBeCloseTo((9 / 15 + 12 / 15) / 3, 9);
     expect(charging.priceHistory[0]?.weightedPrice).toBeCloseTo(21 / 45, 9);
     expect(stats.gasPriceHistory.map((g) => [g.count, g.meanPrice])).toEqual([[2, 4]]);
