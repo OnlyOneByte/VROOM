@@ -147,10 +147,14 @@ either a synced expense (`serverId`, `vehicleId`, `updatedAt`) or a queued creat
 `syncAll` sends creates, then updates, then deletes, each with `expectedUpdatedAt`. A create
 edited or deleted while its POST was in flight is not lost: `markExpenseAsSynced()` turns it
 into an update with the fields that changed since it was sent, or gives the local delete the
-new server id. A 409 `EXPENSE_CHANGED` fetches the server copy and goes to the conflict
-resolver (`SyncConflict.change`): keeping the server copy drops the entry, keeping the local
-change re-sends it against the newer `updatedAt`. A 403 or 404 drops the entry with a message
-and is never retried; other failures retry like creates, and a 4xx refusal parks the entry.
+new server id. The same holds for an edit or delete queued while its own update was in flight:
+`settleSentChange()` removes the entry only if nothing changed since it was sent, and otherwise
+keeps the later fields on the version the server just returned. A 409 `EXPENSE_CHANGED`
+fetches the server copy and goes to the conflict resolver (`SyncConflict.change`): keeping the
+server copy drops what was sent, keeping the local change re-sends it against the newer
+`updatedAt`. A 404, or a 403 `ForbiddenError` (no access to the expense), drops the entry with
+a message and is never retried. Any other 4xx, such as an account waiting for approval, parks
+the entry; network and server errors retry like creates.
 
 ## Install prompt
 

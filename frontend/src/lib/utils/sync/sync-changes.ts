@@ -11,6 +11,7 @@ import {
 	noteSyncError,
 	rebaseQueuedChange,
 	removeOfflineExpense,
+	settleSentChange,
 	type ExpenseChanges,
 	type OfflineExpense,
 	type OfflineExpenseChange
@@ -67,31 +68,38 @@ function isChangedElsewhere(error: unknown): boolean {
 }
 
 function isGone(error: unknown): boolean {
-	return error instanceof ApiError && (error.statusCode === 403 || error.statusCode === 404);
+	if (!(error instanceof ApiError)) return false;
+	if (error.statusCode === 404) return true;
+	return error.statusCode === 403 && error.code === 'ForbiddenError';
 }
 
 function changesToBackend(changes: ExpenseChanges): Record<string, unknown> {
 	const { amount, charge, volume, currency: _currency, ...rest } = changes;
+	const measured = 'charge' in changes || 'volume' in changes;
 	return {
 		...rest,
 		...(amount !== undefined && { expenseAmount: amount }),
-		...(volume !== undefined && { volume }),
-		...(charge !== undefined && { volume: charge })
+		...(measured && { volume: charge ?? volume ?? null })
 	};
 }
 
-function sendChange(change: OfflineExpenseChange, serverId: string): Promise<unknown> {
+async function sendChange(
+	change: OfflineExpenseChange,
+	serverId: string
+): Promise<string | undefined> {
 	if (change.kind === 'delete') {
 		const query = change.baseUpdatedAt
 			? `?expectedUpdatedAt=${encodeURIComponent(change.baseUpdatedAt)}`
 			: '';
-		return apiClient.delete(`/expenses/${serverId}${query}`);
+		await apiClient.delete(`/expenses/${serverId}${query}`);
+		return undefined;
 	}
-	return apiClient.put(`/expenses/${serverId}`, {
+	const saved = await apiClient.put<{ updatedAt?: string } | undefined>(`/expenses/${serverId}`, {
 		...changesToBackend(change.changes ?? {}),
 		timeZone: userTimeZone(),
 		...(change.baseUpdatedAt && { expectedUpdatedAt: change.baseUpdatedAt })
 	});
+	return saved?.updatedAt;
 }
 
 function changeConflict(change: OfflineExpenseChange, server: Expense): SyncConflict {
@@ -157,8 +165,8 @@ async function deliverChange(
 	const serverId = change.serverId;
 	if (!serverId) return { status: 'dropped' };
 	try {
-		await sendChange(change, serverId);
-		await removeOfflineExpense(change.id);
+		const updatedAt = await sendChange(change, serverId);
+		await settleSentChange(change, updatedAt);
 		clearSaveFailure(change.id);
 		return { status: 'sent' };
 	} catch (error) {
@@ -213,9 +221,6 @@ export async function resolveChangeConflict(
 	change: OfflineExpenseChange,
 	resolution: 'keep_local' | 'keep_server'
 ): Promise<boolean> {
-	if (resolution === 'keep_server') {
-		await removeOfflineExpense(change.id);
-		return true;
-	}
+	if (resolution === 'keep_server') return settleSentChange(change, undefined);
 	return rebaseQueuedChange(change.id, conflict.serverExpense.updatedAt);
 }

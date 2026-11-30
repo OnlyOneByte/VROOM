@@ -123,19 +123,32 @@ function editedFields(sent: OfflineExpense, now: OfflineExpense): ExpenseChanges
 	const changes: Record<string, unknown> = {};
 	for (const field of CHANGE_FIELDS) {
 		if (JSON.stringify(sent[field]) !== JSON.stringify(now[field])) {
-			changes[field] = now[field] ?? null;
+			storeField(changes, field, now[field]);
 		}
 	}
 	return Object.keys(changes).length > 0 ? (changes as ExpenseChanges) : null;
 }
 
+const CLEARABLE_FIELDS: ReadonlySet<string> = new Set([
+	'mileage',
+	'volume',
+	'charge',
+	'fuelType',
+	'chargerType',
+	'description',
+	'location'
+]);
+
+function storeField(stored: Record<string, unknown>, field: string, value: unknown): void {
+	const blank = value === undefined || value === null || value === '';
+	if (!blank) stored[field] = value;
+	else if (CLEARABLE_FIELDS.has(field)) stored[field] = null;
+}
+
 function storableChanges(changes: ExpenseChanges): ExpenseChanges {
 	const stored: Record<string, unknown> = {};
 	for (const field of CHANGE_FIELDS) {
-		if (field in changes) stored[field] = changes[field] ?? null;
-	}
-	for (const field of ['description', 'location'] as const) {
-		if (stored[field] === '') stored[field] = null;
+		if (field in changes) storeField(stored, field, changes[field]);
 	}
 	if (typeof stored['amount'] === 'number') {
 		stored['amount'] = roundToMinorUnit(stored['amount'], changes.currency);
@@ -739,6 +752,33 @@ export async function queueExpenseDelete(
 	}, owner);
 	if (saved && photosOf) deletePendingPhotos(photosOf).catch(() => undefined);
 	return saved && queued;
+}
+
+function changesSince(sent: OfflineExpenseChange, now: OfflineExpenseChange): ExpenseChanges {
+	const later: Record<string, unknown> = {};
+	const before: Record<string, unknown> = { ...sent.changes };
+	for (const [field, value] of Object.entries(now.changes ?? {})) {
+		if (JSON.stringify(before[field]) !== JSON.stringify(value)) later[field] = value;
+	}
+	return later as ExpenseChanges;
+}
+
+export function settleSentChange(
+	sent: OfflineExpenseChange,
+	updatedAt: string | undefined
+): Promise<boolean> {
+	return changeQueue(entries => {
+		const now = entries.find(entry => entry.id === sent.id);
+		if (!now || !isQueuedChange(now)) return null;
+		const later = now.kind === 'update' ? changesSince(sent, now) : null;
+		const untouched = now.kind === sent.kind && (!later || Object.keys(later).length === 0);
+		if (untouched) return entries.filter(entry => entry.id !== sent.id);
+		return replaceEntry(entries, sent.id, {
+			...now,
+			...(later && { changes: later }),
+			...(updatedAt && { baseUpdatedAt: updatedAt })
+		});
+	});
 }
 
 export function rebaseQueuedChange(id: string, updatedAt: string | undefined): Promise<boolean> {

@@ -1,5 +1,6 @@
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ExpenseChanges } from '../../offline-storage';
 
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
@@ -259,8 +260,9 @@ describe('syncing offline edits and deletes', () => {
 			const notify = vi.spyOn(appStore, 'addNotification');
 			if (kind === 'update') await storage.queueExpenseEdit(synced, { amount: 20 });
 			else await storage.queueExpenseDelete(synced);
+			const code = status === 403 ? 'ForbiddenError' : 'NotFoundError';
 			reply = (_url, { method }) =>
-				method === 'PUT' || method === 'DELETE' ? refused(status, 'GONE') : undefined;
+				method === 'PUT' || method === 'DELETE' ? refused(status, code) : undefined;
 
 			await syncManager.syncAll();
 			await syncManager.syncAll();
@@ -271,6 +273,103 @@ describe('syncing offline edits and deletes', () => {
 			expect(
 				String(notify.mock.calls[0]![0].description ?? notify.mock.calls[0]![0].message)
 			).toMatch(/deleted|access|gone/);
+		},
+		MODULE_LOAD_TIMEOUT_MS
+	);
+
+	it(
+		'parks, and keeps, a queued change refused for a reason that is not about the expense',
+		async () => {
+			const { storage, syncManager } = await openTab();
+			await storage.queueExpenseEdit(synced, { amount: 20 });
+			reply = (_url, { method }) =>
+				method === 'PUT' ? refused(403, 'ACCOUNT_PENDING') : undefined;
+
+			await syncManager.syncAll();
+			await syncManager.syncAll();
+
+			expect(writes()).toHaveLength(1);
+			expect(storage.loadOfflineChanges()).toHaveLength(1);
+			expect(storage.getParkedChanges()).toHaveLength(1);
+		},
+		MODULE_LOAD_TIMEOUT_MS
+	);
+
+	it(
+		'keeps an edit made while its update was being sent, and sends just that edit on the new version',
+		async () => {
+			const { storage, syncManager } = await openTab();
+			await storage.queueExpenseEdit(synced, { amount: 20 });
+			reply = (_url, { method }) => {
+				if (method === 'PUT') void storage.queueExpenseEdit(synced, { description: 'later' });
+				return undefined;
+			};
+			await syncManager.syncAll();
+			reply = () => undefined;
+
+			const [left] = storage.loadOfflineChanges();
+			expect(left).toMatchObject({ kind: 'update', baseUpdatedAt: NEWER });
+			expect(left!.changes).toEqual({ description: 'later' });
+			await syncManager.syncAll();
+
+			const puts = writes().filter(call => call.method === 'PUT');
+			expect(puts).toHaveLength(2);
+			expect(puts[1]!.body).toEqual({
+				description: 'later',
+				timeZone: expect.any(String),
+				expectedUpdatedAt: NEWER
+			});
+			expect(storage.loadOfflineChanges()).toEqual([]);
+		},
+		MODULE_LOAD_TIMEOUT_MS
+	);
+
+	it(
+		'keeps a delete made while its update was being sent',
+		async () => {
+			const { storage, syncManager } = await openTab();
+			await storage.queueExpenseEdit(synced, { amount: 20 });
+			reply = (_url, { method }) => {
+				if (method === 'PUT') void storage.queueExpenseDelete(synced);
+				return undefined;
+			};
+
+			await syncManager.syncAll();
+			await syncManager.syncAll();
+
+			const del = writes().find(call => call.method === 'DELETE');
+			expect(del?.url).toContain(`expectedUpdatedAt=${encodeURIComponent(NEWER)}`);
+			expect(storage.loadOfflineChanges()).toEqual([]);
+		},
+		MODULE_LOAD_TIMEOUT_MS
+	);
+
+	it(
+		'sends the volume when a charge is cleared in the same edit',
+		async () => {
+			const { storage, syncManager } = await openTab();
+			await storage.queueExpenseEdit(synced, { volume: 30, charge: null, fuelType: 'regular' });
+
+			await syncManager.syncAll();
+
+			expect(writes()[0]!.body).toMatchObject({ volume: 30, fuelType: 'regular' });
+			expect(writes()[0]!.body).not.toHaveProperty('charge');
+		},
+		MODULE_LOAD_TIMEOUT_MS
+	);
+
+	it(
+		'never sends null for a field the server requires',
+		async () => {
+			const { storage } = await openTab();
+			const cleared: Record<string, unknown> = {
+				amount: 20,
+				missedFillup: undefined,
+				tags: undefined
+			};
+			await storage.queueExpenseEdit(synced, cleared as ExpenseChanges);
+
+			expect(storage.loadOfflineChanges()[0]!.changes).toEqual({ amount: 20 });
 		},
 		MODULE_LOAD_TIMEOUT_MS
 	);
