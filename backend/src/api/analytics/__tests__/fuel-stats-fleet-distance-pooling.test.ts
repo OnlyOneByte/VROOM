@@ -587,9 +587,10 @@ describe('a mixed mpg + km/L fleet pools efficiency, cost and price in the user 
     const bChart = stats.costPerDistance.find((r) => r.vehicleId === VEH_B.id);
     expect(bChart?.costPerDistance).toBeCloseTo(4000 / bMiles, 6);
 
-    const prices = stats.gasPriceHistory.map((g) => g.pricePerVolume).sort((x, y) => x - y);
-    expect(prices[0]).toBeCloseTo(400, 6);
-    expect(prices[prices.length - 1]).toBeCloseTo(4000 / (25 / LITERS_PER_GALLON), 6);
+    const low = Math.min(...stats.gasPriceHistory.map((g) => g.minPrice));
+    const high = Math.max(...stats.gasPriceHistory.map((g) => g.maxPrice));
+    expect(low).toBeCloseTo(400, 6);
+    expect(high).toBeCloseTo(4000 / (25 / LITERS_PER_GALLON), 6);
   });
 
   test('sanity bands run in mpg and miles: a 4 km/L fill-up 1200 km later is kept', async () => {

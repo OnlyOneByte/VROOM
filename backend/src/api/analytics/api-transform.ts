@@ -1,4 +1,5 @@
 import { EXPENSE_CATEGORIES } from '../../db/types';
+import type { MonthlyPrice } from '../../utils/analytics-charts';
 import { toMajor } from '../../utils/money';
 import type { AnalyticsQueryResult, BucketItems, QueryPeriod } from './query-repository';
 import type {
@@ -17,6 +18,16 @@ import type {
 export function quickStatsToApi(d: QuickStatsData, scale: number): QuickStatsData {
   const { major: c, majorOrNull: cn } = toMajor(scale);
   return { ...d, ytdSpending: c(d.ytdSpending), costPerDistance: cn(d.costPerDistance) };
+}
+
+function monthlyPricesToApi(rows: MonthlyPrice[], c: (minor: number) => number): MonthlyPrice[] {
+  return rows.map((g) => ({
+    ...g,
+    minPrice: c(g.minPrice),
+    maxPrice: c(g.maxPrice),
+    meanPrice: c(g.meanPrice),
+    weightedPrice: c(g.weightedPrice),
+  }));
 }
 
 export function fuelStatsToApi(d: FuelStatsData, scale: number): FuelStatsData {
@@ -44,7 +55,7 @@ export function fuelStatsToApi(d: FuelStatsData, scale: number): FuelStatsData {
         charging: cn(d.previous.monthlySpend.charging),
       },
     },
-    gasPriceHistory: d.gasPriceHistory.map((g) => ({ ...g, pricePerVolume: c(g.pricePerVolume) })),
+    gasPriceHistory: monthlyPricesToApi(d.gasPriceHistory, c),
     fillupsByVehicle: d.fillupsByVehicle.map((v) => ({ ...v, cost: c(v.cost) })),
     chargingByVehicle: d.chargingByVehicle.map((v) => ({ ...v, cost: c(v.cost) })),
     fillupCostByVehicle: d.fillupCostByVehicle.map((f) => ({ ...f, avgCost: c(f.avgCost) })),
@@ -58,10 +69,7 @@ export function fuelStatsToApi(d: FuelStatsData, scale: number): FuelStatsData {
         perSession: cn(d.charging.averageCost.perSession),
         perEnergyUnit: cn(d.charging.averageCost.perEnergyUnit),
       },
-      priceHistory: d.charging.priceHistory.map((g) => ({
-        ...g,
-        pricePerVolume: c(g.pricePerVolume),
-      })),
+      priceHistory: monthlyPricesToApi(d.charging.priceHistory, c),
       byChargerType: d.charging.byChargerType.map((t) => ({
         ...t,
         pricePerEnergyUnit: cn(t.pricePerEnergyUnit),
