@@ -372,6 +372,7 @@ src/api/vehicles/__tests__/vehicles-authorize.test.ts
 src/api/vehicles/__tests__/vehicles-http.test.ts
 src/api/vehicles/__tests__/vehicles-list-financing-contract.test.ts
 src/db/__tests__/database-startup.test.ts
+src/db/__tests__/migration-0044.test.ts
 src/db/__tests__/postgres-move-smoke.test.ts
 src/middleware/__tests__/activity-sheets-only-sync.test.ts
 src/middleware/__tests__/auth-session-reuse.test.ts

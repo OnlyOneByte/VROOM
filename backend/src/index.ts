@@ -1,6 +1,5 @@
 import { startSessionPurge, stopSessionPurge } from './api/auth/session-purge';
 import { startCommunityStatsJob, stopCommunityStatsJob } from './api/community/aggregator';
-import { recalculateOvercountedMonthlyPremiums } from './api/insurance/hooks';
 import { startSyncWorker, stopSyncWorker } from './api/providers/sync-worker';
 import { startReminderScheduler, stopReminderScheduler } from './api/reminders/scheduler';
 import { app } from './app';
@@ -68,14 +67,6 @@ try {
   await prepareDemoGarage();
 } catch (error) {
   logger.error('Failed to prepare the demo garage', { message: extractErrorMessage(error) });
-}
-
-try {
-  await recalculateOvercountedMonthlyPremiums();
-} catch (error) {
-  logger.error('Failed to recalculate monthly insurance premiums', {
-    message: extractErrorMessage(error),
-  });
 }
 
 try {
