@@ -778,6 +778,15 @@ Anyone whose role holds `server.users.manage` (admins, by default) can turn an a
 - **Limits:** you can't turn off your own account or the demo account. Only someone who can manage roles can turn off an account that can manage roles, and the server always keeps at least one.
 - **Turning it back on** lets it sign in again. The account sees both changes in its recent activity, and both are in the audit log.
 
+## Recovering admin access
+
+If no one can manage the server any more (every admin is turned off, or there is no admin), run the recovery command on the host. It needs direct access to the database and has no web route.
+
+- in the container: `docker compose exec backend bun dist/scripts/recover-admin.js --email you@example.com`
+- from a checkout, in `backend/`: `bun run admin:recover --email you@example.com`
+
+It finds the account that uses that email (case doesn't matter), turns it back on, approves it if it was waiting, and makes it an admin. It prints what it changed and records the recovery in the audit log. It refuses an email no account uses and the demo account, and exits with an error then. The account signs in as usual afterwards.
+
 ## Audit log
 
 Admin actions are recorded in an audit log. Anyone whose role holds `server.audit.read` (admins, by default) can read it (API: `GET /api/v1/admin/audit`, newest first, 50 per page). The log records:
@@ -788,7 +797,8 @@ Admin actions are recorded in an audit log. Anyone whose role holds `server.audi
 - accounts turned off and back on;
 - server roles created, deleted or given different permissions;
 - server roles and server permission overrides assigned, set and removed;
-- the first admin being chosen.
+- the first admin being chosen;
+- an admin recovered from the host (shown as "recovery").
 
 Each row has the time, who acted (or "system"), what they did and to whom. It never holds email addresses, network addresses or tokens.
 
