@@ -15,11 +15,11 @@ const SHARE = {
 	updatedAt: '2026-01-01T00:00:00.000Z'
 } as unknown as GrantedShare;
 
-const listGranted = vi.fn(() => Promise.resolve([SHARE]));
+const listForVehicle = vi.fn(() => Promise.resolve([SHARE]));
 const revoke = vi.fn((_id: string) => Promise.resolve());
 vi.mock('#lib/services/share-api.ts', () => ({
 	shareApi: {
-		listGranted: () => listGranted(),
+		listForVehicle: () => listForVehicle(),
 		invite: vi.fn(),
 		changeLevel: vi.fn(),
 		revoke: (id: string) => revoke(id)
@@ -29,7 +29,7 @@ vi.mock('#lib/services/share-api.ts', () => ({
 const ShareVehicleDialog = (await import('../ShareVehicleDialog.svelte')).default;
 
 beforeEach(() => {
-	listGranted.mockClear();
+	listForVehicle.mockClear();
 	revoke.mockClear();
 });
 
@@ -53,7 +53,7 @@ describe('ShareVehicleDialog revoke', () => {
 	});
 
 	test('revoking a pending invitation says it will be cancelled, not that they lose access', async () => {
-		listGranted.mockResolvedValueOnce([{ ...SHARE, status: 'pending' }]);
+		listForVehicle.mockResolvedValueOnce([{ ...SHARE, status: 'pending' }]);
 		render(ShareVehicleDialog, {
 			props: { open: true, vehicleId: 'v1', vehicleName: 'Daily Driver' }
 		});

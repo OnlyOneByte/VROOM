@@ -1,0 +1,229 @@
+<script lang="ts">
+	import { untrack } from 'svelte';
+	import * as Card from '#lib/components/ui/card/index.ts';
+	import * as Collapsible from '#lib/components/ui/collapsible/index.ts';
+	import { Button } from '#lib/components/ui/button/index.ts';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
+	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
+	import { Check, ChevronDown, LogOut, UserPlus } from '@lucide/svelte';
+	import ShareList from './ShareList.svelte';
+	import { toast } from 'svelte-sonner';
+	import { permissionApi } from '#lib/services/permission-api.ts';
+	import { shareApi } from '#lib/services/share-api.ts';
+	import { appStore } from '#lib/stores/app.svelte.ts';
+	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import type { SharedAccess } from '#lib/types/index.ts';
+
+	interface Props {
+		vehicleId: string;
+		vehicleName: string;
+		sharedAccess?: SharedAccess;
+		onShare: () => void;
+		onLeft: () => void;
+		shareOpen?: boolean;
+		managesSharing?: boolean;
+	}
+
+	let {
+		vehicleId,
+		vehicleName,
+		sharedAccess,
+		onShare,
+		onLeft,
+		shareOpen = false,
+		managesSharing = false
+	}: Props = $props();
+
+	let list = $state<ShareList | null>(null);
+	let shareWasOpen = false;
+	$effect(() => {
+		if (shareOpen) shareWasOpen = true;
+		else if (shareWasOpen) {
+			shareWasOpen = false;
+			untrack(() => void list?.load());
+		}
+	});
+
+	let isOwner = $derived(!sharedAccess);
+	let manages = $derived(managesSharing);
+
+	type Person = { displayName: string | null; owner: boolean; roles: { name: string }[] };
+	type Capabilities = Awaited<ReturnType<typeof permissionApi.capabilities>>;
+	let people = $state<Person[]>([]);
+	let capabilities = $state<Capabilities | null>(null);
+	let loadError = $state<string | null>(null);
+	let loading = $state(true);
+
+	async function load() {
+		loading = true;
+		try {
+			[people, capabilities] = await Promise.all([
+				permissionApi.people(vehicleId),
+				permissionApi.capabilities()
+			]);
+			loadError = null;
+		} catch (error) {
+			loadError = userFacingErrorMessage(error);
+		} finally {
+			loading = false;
+		}
+	}
+
+	let loadedFor = '';
+	$effect(() => {
+		if (!vehicleId || vehicleId === loadedFor) return;
+		loadedFor = vehicleId;
+		untrack(() => void load());
+	});
+
+	const SHARE_ROLES = ['viewer', 'editor', 'co_owner'];
+	let roleColumns = $derived(
+		SHARE_ROLES.flatMap(
+			key => capabilities?.roles.find(r => r.key === key && r.scope === 'vehicle') ?? []
+		)
+	);
+	let roleRows = $derived(
+		(capabilities?.permissions ?? []).filter(p => p.scope === 'vehicle' && p.grantable)
+	);
+	let owner = $derived(people.find(p => p.owner));
+	const nameOf = (person: Person) => person.displayName?.trim() || 'Someone';
+
+	let tableOpen = $state(false);
+	let leaveOpen = $state(false);
+	async function leave() {
+		if (!sharedAccess?.shareId) return;
+		try {
+			await shareApi.decline(sharedAccess.shareId);
+		} catch (error) {
+			appStore.showError(`Couldn't leave “${vehicleName}”. ${userFacingErrorMessage(error)}`);
+			throw error;
+		}
+		toast.success(`You left “${vehicleName}”`);
+		onLeft();
+	}
+</script>
+
+<Card.Root>
+	<Card.Header class="flex flex-row flex-wrap items-center justify-between gap-3">
+		<div class="space-y-1">
+			<Card.Title level={2}>People with access</Card.Title>
+			<Card.Description>
+				{manages
+					? 'Everyone who can see this car, and invitations not yet answered.'
+					: 'Everyone who can see this car.'}
+			</Card.Description>
+		</div>
+		{#if manages}
+			<Button onclick={onShare}>
+				<UserPlus class="h-4 w-4" aria-hidden="true" />
+				Share
+			</Button>
+		{/if}
+	</Card.Header>
+	<Card.Content class="space-y-3">
+		{#if loading && !loadError && people.length === 0}
+			<Skeleton class="h-12 w-full" />
+		{:else if loadError}
+			<LoadErrorCard
+				compact
+				title="Couldn't load who has access"
+				message={loadError}
+				onRetry={load}
+			/>
+		{:else}
+			{#if owner}
+				<div class="flex items-center justify-between gap-3 rounded-md border px-3 py-2.5">
+					<p class="truncate text-sm font-medium">{nameOf(owner)}{isOwner ? ' (you)' : ''}</p>
+					<span class="text-sm text-muted-foreground">Owner</span>
+				</div>
+			{/if}
+			{#if manages}
+				<ShareList
+					bind:this={list}
+					{vehicleId}
+					{vehicleName}
+					canShareFinancials={isOwner || !!sharedAccess?.seesFinancials}
+					canAddCoOwner={isOwner}
+					emptyHint="Share this car to give someone else access."
+				/>
+			{:else}
+				<ul class="divide-y rounded-md border">
+					{#each people.filter(p => !p.owner) as person, i (i)}
+						<li class="flex items-center justify-between gap-3 px-3 py-2.5">
+							<p class="truncate text-sm font-medium">{nameOf(person)}</p>
+							<span class="text-sm text-muted-foreground">
+								{person.roles.map(r => r.name).join(', ') || 'Member'}
+							</span>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+		{/if}
+		{#if sharedAccess?.shareId}
+			<Button variant="outline" onclick={() => (leaveOpen = true)}>
+				<LogOut class="h-4 w-4" aria-hidden="true" />
+				Leave this car
+			</Button>
+		{/if}
+	</Card.Content>
+</Card.Root>
+
+{#if roleRows.length > 0 && roleColumns.length > 0}
+	<Card.Root>
+		<Card.Content>
+			<Collapsible.Root bind:open={tableOpen}>
+				<Collapsible.Trigger
+					class="flex min-h-10 w-full items-center justify-between gap-2 text-left font-medium"
+				>
+					What each role can do
+					<ChevronDown
+						class="h-4 w-4 transition-transform duration-200 {tableOpen ? 'rotate-180' : ''}"
+						aria-hidden="true"
+					/>
+				</Collapsible.Trigger>
+				<Collapsible.Content class="pt-3">
+					<div class="overflow-x-auto">
+						<table class="w-full table-fixed text-sm">
+							<thead>
+								<tr class="border-b text-left">
+									<th scope="col" class="py-2 pr-2 font-medium">Can</th>
+									{#each roleColumns as role (role.key)}
+										<th scope="col" class="w-14 px-1 py-2 text-center font-medium sm:w-24">
+											{role.name}
+										</th>
+									{/each}
+								</tr>
+							</thead>
+							<tbody>
+								{#each roleRows as row (row.id)}
+									<tr class="border-b last:border-0">
+										<th scope="row" class="py-2 pr-2 text-left font-normal">{row.label}</th>
+										{#each roleColumns as role (role.key)}
+											<td class="px-1 py-2 text-center">
+												{#if role.permissions.includes(row.id)}
+													<Check class="mx-auto h-4 w-4 text-primary" aria-hidden="true" />
+													<span class="sr-only">Yes</span>
+												{:else}
+													<span class="sr-only">No</span>
+												{/if}
+											</td>
+										{/each}
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+				</Collapsible.Content>
+			</Collapsible.Root>
+		</Card.Content>
+	</Card.Root>
+{/if}
+
+<ConfirmDialog
+	bind:open={leaveOpen}
+	title="Leave “{vehicleName}”?"
+	description="It will leave your fleet, and you'll need a new invitation to see it again."
+	confirmLabel="Leave"
+	onConfirm={leave}
+/>

@@ -21,6 +21,7 @@ export interface GrantedShare extends VehicleShare {
 	photoCapBytes?: number;
 	showsFinancials?: boolean;
 	financialsViaRole?: boolean;
+	managesAccess?: boolean;
 }
 
 export interface CreateShareRequest {
@@ -40,4 +41,5 @@ export interface SharedAccess {
 	sharedBy: string;
 	seesFinancials?: boolean;
 	writesTrips?: boolean;
+	shareId?: string;
 }

@@ -131,17 +131,20 @@ const VEHICLE = {
 	vehicleType: 'gas',
 	nickname: 'Daily Driver',
 	unitPreferences: { distanceUnit: 'kilometers', volumeUnit: 'liters', chargeUnit: 'kwh' },
+	managesSharing: true,
 	createdAt: '2024-01-01T00:00:00.000Z',
 	updatedAt: '2024-01-01T00:00:00.000Z'
 } as unknown as Vehicle;
 
 const VIEWER_VEHICLE = {
 	...VEHICLE,
+	managesSharing: false,
 	sharedAccess: { level: 'viewer', sharedBy: 'owner@example.com' }
 } as unknown as Vehicle;
 
 const EDITOR_VEHICLE = {
 	...VEHICLE,
+	managesSharing: false,
 	sharedAccess: { level: 'editor', sharedBy: 'owner@example.com' }
 } as unknown as Vehicle;
 

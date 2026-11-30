@@ -25,7 +25,7 @@ import {
 } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { rateLimiter } from '../../middleware/rate-limit';
-import { authorize, ownAccount, type ResourceOf } from '../../permissions/authorize';
+import { authorize, ownAccount, type ResourceOf, vehicleParam } from '../../permissions/authorize';
 import {
   changeShareRole,
   endVehicleMembership,
@@ -345,26 +345,53 @@ async function withFinancials(share: GrantedShare): Promise<GrantedShare> {
       { userId: share.sharedWithId, vehicleId: share.vehicleId },
       FINANCIAL_READS
     ));
-  return { ...share, showsFinancials, financialsViaRole };
+  const managesAccess = member.can('vehicle.share.manage', vehicle).allow;
+  return { ...share, showsFinancials, financialsViaRole, managesAccess };
+}
+
+async function withUsage(ownerId: string, shares: GrantedShare[]): Promise<GrantedShare[]> {
+  const members = shares.flatMap((s) => (s.sharedWithId ? [s.sharedWithId] : []));
+  const used = await repos().photos.bytesAddedBy(ownerId, [...new Set(members)]);
+  const withAccess = await Promise.all(shares.map(withFinancials));
+  return withAccess.map((s) => ({
+    ...s,
+    photoBytes: s.sharedWithId ? (used.get(s.sharedWithId) ?? 0) : 0,
+    photoCapBytes: CONFIG.shareePhotoCapBytes,
+  }));
 }
 
 routes.get('/granted', authorize(ownAccount), async (c) => {
   const user = c.get('user');
   const shares = await repos().vehicleShares.findByOwner(user.id);
-  const members = shares.flatMap((s) => (s.sharedWithId ? [s.sharedWithId] : []));
-  const used = await repos().photos.bytesAddedBy(user.id, [...new Set(members)]);
-  const withAccess = await Promise.all(shares.map(withFinancials));
   const response: ApiResponse<GrantedShare[]> = {
     success: true,
-    data: withAccess.map((s) => ({
-      ...s,
-      photoBytes: s.sharedWithId ? (used.get(s.sharedWithId) ?? 0) : 0,
-      photoCapBytes: CONFIG.shareePhotoCapBytes,
-    })),
+    data: await withUsage(user.id, shares),
     message: `Found ${shares.length} share${shares.length !== 1 ? 's' : ''}`,
   };
   return c.json(response);
 });
+
+routes.get(
+  '/vehicle/:id',
+  zValidator('param', commonSchemas.idParam),
+  authorize(vehicleParam('id')),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const ownerId = await vehicleOwnerId(appContext().asyncDb, id);
+    if (!ownerId) throw new NotFoundError('Vehicle');
+    const shares = (await repos().vehicleShares.findByVehicle(id)).filter((s) =>
+      isActiveShareStatus(s.status)
+    );
+    if (c.get('user').id === ownerId) {
+      return c.json({ success: true, data: await withUsage(ownerId, shares) });
+    }
+    const listed = await Promise.all(shares.map(withFinancials));
+    return c.json({
+      success: true,
+      data: listed.map(({ invitedEmail: _invited, ...s }) => withoutShareOwner(c, s)),
+    });
+  }
+);
 
 routes.put(
   '/:id',

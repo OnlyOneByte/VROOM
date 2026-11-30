@@ -1,6 +1,6 @@
 // vehicle_shares.ownerId is a denormalized copy for listing only; never use it as the access gate.
 
-import { and, count, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, count, eq, gt, inArray, isNull, or, type SQL, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import type { NewVehicleShare, VehicleShare } from '../../db/schema';
@@ -20,6 +20,7 @@ type PublicShare = Omit<VehicleShare, 'financialsShownBy'>;
 export interface GrantedShare extends PublicShare {
   showsFinancials: boolean;
   financialsViaRole: boolean;
+  managesAccess?: boolean;
   sharedWithEmail: string | null;
   sharedWithName: string | null;
   expired: boolean;
@@ -151,7 +152,15 @@ export class VehicleShareRepository extends BaseRepository<VehicleShare, NewVehi
     return Number(row?.open ?? 0);
   }
 
-  async findByOwner(ownerId: string): Promise<GrantedShare[]> {
+  findByOwner(ownerId: string): Promise<GrantedShare[]> {
+    return this.findGranted(eq(vehicleShares.ownerId, ownerId));
+  }
+
+  findByVehicle(vehicleId: string): Promise<GrantedShare[]> {
+    return this.findGranted(eq(vehicleShares.vehicleId, vehicleId));
+  }
+
+  private async findGranted(where: SQL): Promise<GrantedShare[]> {
     const rows = await this.db
       .select({
         share: vehicleShares,
@@ -160,7 +169,7 @@ export class VehicleShareRepository extends BaseRepository<VehicleShare, NewVehi
       })
       .from(vehicleShares)
       .leftJoin(users, eq(users.id, vehicleShares.sharedWithId))
-      .where(eq(vehicleShares.ownerId, ownerId))
+      .where(where)
       .orderBy(vehicleShares.createdAt, vehicleShares.id);
     return rows.map((r) => toOwnerView(r.share, r));
   }

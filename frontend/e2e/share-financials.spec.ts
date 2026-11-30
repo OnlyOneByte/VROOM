@@ -15,7 +15,7 @@ test('the owner shows loan and insurance details to one person from the Share di
 	await mockApi(page);
 	const writes: { url: string; body: unknown }[] = [];
 	let shown = false;
-	await page.route('**/api/v1/shares/granted', route =>
+	await page.route('**/api/v1/shares/vehicle/*', route =>
 		fulfillData(route, [
 			{
 				id: 's1',
@@ -83,7 +83,7 @@ test('the owner invites a co-owner by keyboard, and access from a role reads as 
 	await addSessionCookie(context);
 	await mockApi(page);
 	const invites: unknown[] = [];
-	await page.route('**/api/v1/shares/granted', route =>
+	await page.route('**/api/v1/shares/vehicle/*', route =>
 		fulfillData(route, [
 			{
 				id: 's1',

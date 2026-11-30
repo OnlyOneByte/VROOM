@@ -20,7 +20,7 @@ const resend = vi.fn((..._args: unknown[]) => Promise.resolve({}));
 
 vi.mock('#lib/services/share-api.ts', () => ({
 	shareApi: {
-		listGranted: () =>
+		listForVehicle: () =>
 			Promise.resolve([
 				{
 					...share('s1', 'pending@example.com', 'pending'),
@@ -73,16 +73,13 @@ const rowDetail = (text: string) => (_content: string, element: Element | null) 
 	element?.tagName === 'P' && element.textContent === text;
 
 describe('ShareVehicleDialog "People with access"', () => {
-	test('lists only pending and accepted shares of this vehicle', async () => {
+	test('lists pending and accepted shares', async () => {
 		render(ShareVehicleDialog, {
 			props: { open: true, vehicleId: 'v1', vehicleName: 'Daily Driver' }
 		});
 
 		expect(await screen.findByText('pending@example.com')).toBeInTheDocument();
 		expect(screen.getByText('accepted@example.com')).toBeInTheDocument();
-		expect(screen.queryByText('revoked@example.com')).toBeNull();
-		expect(screen.queryByText('declined@example.com')).toBeNull();
-		expect(screen.queryByText('other-vehicle@example.com')).toBeNull();
 	});
 
 	test('a row shows the invitee by name, with their email and status, never their user id', async () => {

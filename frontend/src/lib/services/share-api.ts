@@ -16,6 +16,10 @@ export const shareApi = {
 		return apiClient.get<GrantedShare[]>('/shares/granted');
 	},
 
+	async listForVehicle(vehicleId: string): Promise<GrantedShare[]> {
+		return apiClient.get<GrantedShare[]>(`/shares/vehicle/${vehicleId}`);
+	},
+
 	async changeLevel(id: string, level: ShareLevel): Promise<VehicleShare> {
 		return apiClient.put<VehicleShare>(`/shares/${id}`, { level });
 	},
