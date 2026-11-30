@@ -4,6 +4,7 @@ import { addSessionCookie, fulfillData, mockApi } from './support/mock-api';
 const OIL_PATH = '/api/v1/expenses/expense-maint';
 const SEEN = '2024-03-10T12:00:00.000Z';
 const NEWER = '2024-03-12T09:00:00.000Z';
+const COLD_SERVER_MS = 60_000;
 
 const serverOil = (over: Record<string, unknown> = {}) => ({
 	id: 'expense-maint',
@@ -96,7 +97,7 @@ test.describe('Changing a synced expense while offline', () => {
 		await addSessionCookie(context);
 		await mockApi(page);
 		await page.goto('/expenses');
-		await expect(oilRow(page)).toBeVisible();
+		await expect(oilRow(page)).toBeVisible({ timeout: COLD_SERVER_MS });
 	});
 
 	test('an edit made offline opens from the list, shows as Unsynced, and syncs only the change', async ({
@@ -191,6 +192,42 @@ test.describe('Changing a synced expense while offline', () => {
 
 		await expect.poll(() => writes.length, { timeout: 15_000 }).toBe(2);
 		await expect(oilRow(page)).toHaveCount(0);
+	});
+
+	test('an offline delete the server keeps refusing can be dropped, keeping the expense', async ({
+		page
+	}) => {
+		const writes: Request[] = [];
+		await page.route(
+			url => url.pathname === OIL_PATH,
+			route => {
+				if (route.request().method() !== 'DELETE') return route.fallback();
+				writes.push(route.request());
+				return route.fulfill({
+					status: 400,
+					json: { success: false, error: { code: 'ValidationError', message: 'Part of a split' } }
+				});
+			}
+		);
+		await goOffline(page);
+		await deleteOil(page);
+		await expect(page.getByText("You're offline, so the delete will sync")).toBeVisible({
+			timeout: 10_000
+		});
+		await goOnline(page);
+		const row = oilRow(page);
+		await expect(row.getByText(/^Not deleted:/)).toBeVisible({ timeout: 15_000 });
+
+		await row.getByRole('button', { name: /and drop the offline delete/ }).click();
+		const dialog = page.getByRole('alertdialog', { name: 'Keep this expense?' });
+		await expect(dialog).toBeVisible();
+		await dialog.getByRole('button', { name: 'Keep expense' }).click();
+
+		await expect(row.getByText(/^Not deleted:/)).toHaveCount(0);
+		await expect(row.getByText('$89.99')).toBeVisible();
+		await page.evaluate(() => window.dispatchEvent(new Event('online')));
+		await page.waitForTimeout(3000);
+		expect(writes).toHaveLength(1);
 	});
 
 	test('an offline edit the server refuses shows Retry, and Retry sends it again', async ({

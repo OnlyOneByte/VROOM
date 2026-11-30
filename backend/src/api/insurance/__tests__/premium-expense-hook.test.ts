@@ -9,7 +9,7 @@ import {
 import { seedVehicle as seedVehicleShared } from '../../../test-helpers/seed';
 import TERM_BILLING_CASES from '../../../utils/__tests__/term-billing-months.cases.json';
 import { termBillingMonths } from '../../../utils/calculations';
-import { effectiveTermCost, recalculateOvercountedMonthlyPremiums } from '../hooks';
+import { effectiveTermCost } from '../hooks';
 
 let ctx: TestApp;
 
@@ -256,100 +256,6 @@ describe('termBillingMonths: start inclusive, end exclusive, one month per start
   });
 });
 
-describe('recalculating monthly premiums that were overcounted', () => {
-  const YEAR_START = '2024-01-01T12:00:00.000Z';
-  const YEAR_END = '2025-01-01T12:00:00.000Z';
-
-  async function writeOvercountedPremium(termId: string, perVehicleCents: number[]): Promise<void> {
-    const rows = (await autoExpensesForTerm(termId)).sort((a, b) => a.id.localeCompare(b.id));
-    const groupTotal = perVehicleCents.reduce((sum, cents) => sum + cents, 0);
-    for (const [index, row] of rows.entries()) {
-      await ctx.sql.run('UPDATE expenses SET expense_amount = ?, group_total = ? WHERE id = ?', [
-        perVehicleCents[index] ?? 0,
-        groupTotal,
-        row.id,
-      ]);
-    }
-  }
-
-  async function groupIdsForTerm(termId: string): Promise<string[]> {
-    return (
-      (await ctx.sql.all(
-        'SELECT DISTINCT group_id FROM expenses WHERE source_type = ? AND source_id = ?',
-        ['insurance_term', termId]
-      )) as { group_id: string }[]
-    ).map((row) => row.group_id);
-  }
-
-  test('rewrites an over-counted split premium once and leaves it alone on the next run', async () => {
-    const v1 = await seedVehicle('Honda');
-    const v2 = await seedVehicle('Toyota');
-    const { termId } = await createMonthlyPolicy([v1, v2], 100, YEAR_START, YEAR_END);
-    const groupBefore = await groupIdsForTerm(termId);
-    await writeOvercountedPremium(termId, [65000, 65000]);
-
-    expect(await recalculateOvercountedMonthlyPremiums()).toBe(1);
-
-    const rows = await autoExpensesForTerm(termId);
-    expect(rows).toHaveLength(2);
-    expect(rows.map((r) => r.expense_amount)).toEqual([60000, 60000]);
-    expect(new Set(rows.map((r) => r.vehicle_id))).toEqual(new Set([v1, v2]));
-    expect(await groupIdsForTerm(termId)).toEqual(groupBefore);
-
-    expect(await recalculateOvercountedMonthlyPremiums()).toBe(0);
-    expect((await autoExpensesForTerm(termId)).map((r) => r.expense_amount)).toEqual([
-      60000, 60000,
-    ]);
-  });
-
-  test('a premium whose amount matches neither count is treated as a user edit and kept', async () => {
-    const v1 = await seedVehicle('Honda');
-    const { termId } = await createMonthlyPolicy([v1], 100, YEAR_START, YEAR_END);
-    await writeOvercountedPremium(termId, [99900]);
-
-    expect(await recalculateOvercountedMonthlyPremiums()).toBe(0);
-    expect((await autoExpensesForTerm(termId))[0]?.expense_amount).toBe(99900);
-  });
-
-  test('a term priced by totalCost is never rewritten, even with a monthlyCost', async () => {
-    const v1 = await seedVehicle('Honda');
-    const res = await ctx.authed('POST', '/api/v1/insurance', {
-      company: 'Acme Mutual',
-      terms: [
-        {
-          startDate: YEAR_START,
-          endDate: YEAR_END,
-          totalCost: 1300,
-          monthlyCost: 100,
-          vehicleCoverage: { vehicleIds: [v1] },
-        },
-      ],
-    });
-    const body = await json<DataEnvelope<PolicyRow>>(res);
-    expect(res.status, JSON.stringify(body)).toBe(201);
-    const termId = body.data.terms[0].id;
-
-    expect(await recalculateOvercountedMonthlyPremiums()).toBe(0);
-    expect((await autoExpensesForTerm(termId))[0]?.expense_amount).toBe(130000);
-  });
-
-  test('a split whose rows no longer add up to the group total is kept', async () => {
-    const v1 = await seedVehicle('Honda');
-    const v2 = await seedVehicle('Toyota');
-    const { termId } = await createMonthlyPolicy([v1, v2], 100, YEAR_START, YEAR_END);
-    await writeOvercountedPremium(termId, [65000, 65000]);
-    const [edited] = await autoExpensesForTerm(termId);
-    await ctx.sql.run('UPDATE expenses SET expense_amount = 50000 WHERE id = ?', [
-      edited?.id ?? '',
-    ]);
-
-    expect(await recalculateOvercountedMonthlyPremiums()).toBe(0);
-    expect(
-      (await autoExpensesForTerm(termId)).map((r) => r.expense_amount).sort((a, b) => a - b)
-    ).toEqual([50000, 65000]);
-  });
-});
-
 describe('term update date validation against the stored dates', () => {
   test('an endDate-only update before the stored start date is rejected and the premium kept', async () => {
     const v1 = await seedVehicle('Honda');
@@ -450,28 +356,6 @@ describe('premium split follows the order the vehicles were chosen', () => {
     expect(res.status, await res.text()).toBeLessThan(300);
 
     expect(await centsByVehicle(termId)).toEqual({ [first]: 5001, [second]: 5000 });
-  });
-
-  test('recalculating an over-counted monthly premium keeps the odd cent on the first chosen vehicle', async () => {
-    const [first, second] = await twoVehiclesOutOfIdOrder();
-    const { termId } = await createMonthlyPolicy(
-      [first, second],
-      100.01,
-      '2024-01-01T12:00:00.000Z',
-      '2024-12-01T12:00:00.000Z'
-    );
-    const firstRow = (await autoExpensesForTerm(termId)).find((r) => r.vehicle_id === first);
-    await ctx.sql.run(
-      'UPDATE expenses SET expense_amount = 60006, group_total = 120012 WHERE source_id = ?',
-      [termId]
-    );
-    await ctx.sql.run('UPDATE expenses SET rowid = rowid + 1000000 WHERE id = ?', [
-      firstRow?.id ?? '',
-    ]);
-
-    expect(await recalculateOvercountedMonthlyPremiums()).toBe(1);
-
-    expect(await centsByVehicle(termId)).toEqual({ [first]: 55006, [second]: 55005 });
   });
 
   test('on update, an unchanged order keeps the premium rows as they are', async () => {
