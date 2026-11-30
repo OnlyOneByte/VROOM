@@ -2,6 +2,7 @@ import { render, waitFor } from '@testing-library/svelte';
 import { toast } from 'svelte-sonner';
 import { afterEach, describe, expect, test } from 'vitest';
 import { Toaster } from '../index';
+import { TOAST_CLEARANCE } from '#lib/utils/toast-clearance.ts';
 
 afterEach(() => toast.dismiss());
 
@@ -19,7 +20,7 @@ describe('Toaster clears the floating Save bar and the bottom bar', () => {
 	test('toasts sit above the bottom action area on desktop and mobile', async () => {
 		render(Toaster, { props: { position: 'bottom-right' } });
 		const style = await mountedToasterStyle();
-		expect(style).toContain('--offset-bottom: 6.5rem');
-		expect(style).toContain('--mobile-offset-bottom: 6.5rem');
+		expect(style).toContain(`--offset-bottom: ${TOAST_CLEARANCE}`);
+		expect(style).toContain(`--mobile-offset-bottom: ${TOAST_CLEARANCE}`);
 	});
 });

@@ -8,8 +8,7 @@ import { getCategoryLabel } from '#lib/utils/chart-colors.ts';
 import type { OfflineExpense } from '../offline-storage';
 
 export const PHOTO_UPLOAD_FAILED = "A photo couldn't be uploaded";
-export const SAVED_BUT_PHOTO_FAILED =
-	"Saved the expense, but the receipt didn't upload. Try again.";
+export const SAVED_BUT_PHOTO_FAILED = "Saved the expense, but the receipt didn't upload.";
 
 const NO_PHOTO_SOURCE = /no storage provider configured/i;
 const NO_PHOTO_SOURCE_CAUSE = 'Receipts have no photo source yet. Choose one, then retry.';
@@ -39,7 +38,7 @@ export function announceSaveFailure(
 		appStore.addNotification({
 			type: 'error',
 			urgent: true,
-			message: SAVED_BUT_PHOTO_FAILED,
+			message: noSource ? SAVED_BUT_PHOTO_FAILED : `${SAVED_BUT_PHOTO_FAILED} Try again.`,
 			description: cause,
 			toastId: saveFailureToastId(entry.id),
 			duration: Number.POSITIVE_INFINITY,
