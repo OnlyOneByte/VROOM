@@ -157,7 +157,7 @@ const PENDING_ACCOUNTS = [
 	}
 ];
 
-const SETTINGS = {
+export const SETTINGS = {
 	id: 'settings-1',
 	userId: E2E_USER.id,
 	unitPreferences: UNITS,

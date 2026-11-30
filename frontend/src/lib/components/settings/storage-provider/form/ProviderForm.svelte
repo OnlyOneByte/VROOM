@@ -26,6 +26,7 @@
 	import { routes } from '#lib/routes.ts';
 	import {
 		defaultFolderSettings,
+		newProviderDefaults,
 		providerIcon,
 		providerUi,
 		supportsSheetsBackup,
@@ -133,6 +134,7 @@
 	let sheetsSpreadsheetId = $state('');
 	let backupConfig = $state<BackupConfig>({ providers: {} });
 	let storageDefaults = $state<Partial<StorageConfig['defaults']>>({});
+	let defaultsKnown = $state(false);
 
 	let providerRootPrefix = $derived(
 		providerRootPath ? `${providerRootPath.replace(/\/+$/, '')}/` : ''
@@ -171,9 +173,11 @@
 
 	async function loadSettings() {
 		try {
+			if (!providerId) await settingsStore.load();
 			const settings = await settingsStore.ensureLoaded();
 			backupConfig = settings.backupConfig ?? { providers: {} };
 			storageDefaults = settings.storageConfig?.defaults ?? {};
+			defaultsKnown = true;
 			if (providerId) {
 				const providerSettings = backupConfig.providers[providerId];
 				if (providerSettings) {
@@ -318,7 +322,11 @@
 			try {
 				await settingsStore.update({
 					storageConfig: {
-						defaults: storageDefaults as StorageConfig['defaults'],
+						defaults: (isEditMode
+							? storageDefaults
+							: defaultsKnown
+								? newProviderDefaults(storageDefaults, folderSettings)
+								: {}) as StorageConfig['defaults'],
 						providerCategories: {
 							[resultId]: folderSettings
 						}

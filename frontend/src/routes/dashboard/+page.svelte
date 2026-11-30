@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { usePendingRows } from '#lib/utils/sync/pending-rows.svelte.ts';
+	import { pendingSyncNote } from '#lib/utils/sync/pending-rows.ts';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
@@ -201,7 +202,7 @@
 				description: e.description,
 				location: e.location,
 				vehicleName: names.get(e.vehicleId) || 'Unknown vehicle',
-				...(sync && { syncNote: sync.status === 'failed' ? 'Not saved' : 'Unsynced' })
+				...(sync && { syncNote: pendingSyncNote(sync) })
 			};
 		});
 	});

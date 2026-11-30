@@ -6,7 +6,7 @@
 	import { expenseApi, type PhotoSectionEntityType } from '#lib/services/expense-api.ts';
 	import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
 	import { focusFirstButton } from '#lib/utils/focus.ts';
-	import type { Photo } from '#lib/types/index.ts';
+	import type { Photo, PhotoCategory } from '#lib/types/index.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 
 	interface Props {
@@ -17,6 +17,11 @@
 	const ENTITY_NOUN: Record<PhotoSectionEntityType, string> = {
 		expense: 'expense',
 		odometer_entry: 'reading'
+	};
+
+	const ENTITY_CATEGORY: Record<PhotoSectionEntityType, PhotoCategory> = {
+		expense: 'expense_receipts',
+		odometer_entry: 'odometer_readings'
 	};
 
 	let { entityType, entityId }: Props = $props();
@@ -169,6 +174,7 @@
 			title="Upload photos & receipts"
 			description="Add photos or receipt images for this {ENTITY_NOUN[entityType]}"
 			acceptedTypes={['image/jpeg', 'image/png', 'image/webp', 'application/pdf']}
+			category={ENTITY_CATEGORY[entityType]}
 			onUpload={file => expenseApi.uploadPhoto(entityType, entityId, file)}
 			onUploadComplete={handleUploadComplete}
 			onClose={() => (showUploadDialog = false)}
