@@ -105,8 +105,8 @@ Drizzle's async `sqlite-proxy` session:
   nothing can join it or read its uncommitted rows. Code inside the transaction is recognised
   through `AsyncLocalStorage` and never waits.
 - Transactions from different requests queue: SQLite has a single writer anyway. A
-  `transaction()` (or `db.transaction()`) started inside an open one joins it through a
-  savepoint. Nested transactions that run at once take turns, and the parent's own queries wait
+  `transaction()` (or `db.transaction()`, or `tx.transaction()` on the handle a callback
+  receives) started inside an open one joins it through a savepoint. Nested transactions that run at once take turns, and the parent's own queries wait
   while one is open, so a failed savepoint only undoes its own writes. `db.batch` runs as a
   transaction, or as a savepoint inside one, so a failed batch leaves none of its rows.
 - A query that still carries a transaction's context after it ended throws
@@ -120,6 +120,13 @@ Drizzle's async `sqlite-proxy` session:
 - SQLite rolls a transaction back by itself on some errors, such as disk full, I/O errors and
   `OR ROLLBACK`. The caller then gets that original error. If the callback catches it and carries
   on, every later statement throws `TransactionRolledBackError` instead of committing on its own.
+- A statement that fails inside a transaction fails the whole transaction, on SQLite and
+  Postgres alike. If the callback catches the error and carries on, the next statement and the
+  commit throw `TransactionRolledBackError`. To catch a statement's failure and keep going, run
+  it in a nested transaction: its savepoint undoes only that work, and the outer transaction goes
+  on. A nested transaction whose callback swallows its own failed statement rolls back and
+  rejects with `TransactionRolledBackError`. Postgres sends no per-statement savepoints, so a
+  transaction of N statements makes N + 2 round trips.
 - Keep awaits inside a transaction to database work. A slow `fetch` there makes every other
   query wait. Two waits deadlock:
   - awaiting a promise that another request started (such as a shared in-flight cache), when
