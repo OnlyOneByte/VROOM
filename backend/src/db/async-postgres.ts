@@ -61,6 +61,7 @@ interface Scope {
   ended: boolean;
   sealed: boolean;
   aborted: boolean;
+  failedDepth: number | null;
   queue: Promise<unknown>;
   nested: Promise<unknown> | null;
 }
@@ -110,27 +111,20 @@ export function openAsyncPostgres(connection: PgConnection) {
     return open === scope.root && !scope.nested;
   }
 
+  const failed = (scope: Scope) => scope.root.aborted || scope.root.failedDepth !== null;
+
   async function statement(scope: Scope, text: string, params: unknown[], rowMode: RowMode) {
-    await control('SAVEPOINT vroom_statement').catch((error: unknown) => {
-      scope.root.aborted = true;
-      throw error;
-    });
-    let rows: unknown[];
     try {
-      rows = await connection.query(text, params, rowMode);
+      return await connection.query(text, params, rowMode);
     } catch (error) {
-      await control('ROLLBACK TO SAVEPOINT vroom_statement')
-        .then(() => control('RELEASE SAVEPOINT vroom_statement'))
-        .catch(() => {
-          scope.root.aborted = true;
-        });
+      scope.root.failedDepth = Math.min(scope.root.failedDepth ?? scope.depth, scope.depth);
       throw error;
     }
-    await control('RELEASE SAVEPOINT vroom_statement').catch((error: unknown) => {
-      scope.root.aborted = true;
-      throw error;
-    });
-    return rows;
+  }
+
+  function recovered(child: Scope): void {
+    const { root } = child;
+    if (root.failedDepth !== null && root.failedDepth >= child.depth) root.failedDepth = null;
   }
 
   async function gated(
@@ -162,7 +156,7 @@ export function openAsyncPostgres(connection: PgConnection) {
     rowMode: RowMode
   ): Promise<unknown[] | typeof RETRY> {
     if (scope && ended(scope)) throw lateQuery();
-    if (scope?.root.aborted) throw new TransactionRolledBackError();
+    if (scope && failed(scope)) throw new TransactionRolledBackError();
     if (!onConnection(scope)) return RETRY;
     noteStatement();
     if (!scope) return connection.query(text, params, rowMode);
@@ -216,26 +210,40 @@ export function openAsyncPostgres(connection: PgConnection) {
   function joinOpen<T>(parent: Scope, callback: (tx: Db) => Promise<T>): Promise<T> {
     const run = parent.queue.then(async () => {
       if (ended(parent)) throw lateQuery();
+      if (failed(parent)) throw new TransactionRolledBackError();
       const child: Scope = {
         root: parent.root,
         depth: parent.depth + 1,
         ended: false,
         sealed: false,
         aborted: false,
+        failedDepth: null,
         queue: Promise.resolve(),
         nested: null,
       };
       const name = `vroom_tx_${child.depth}`;
+      const rollBack = () =>
+        controlIn(child, `ROLLBACK TO SAVEPOINT ${name}`).then(
+          () => recovered(child),
+          () => {
+            child.root.aborted = true;
+          }
+        );
       const body = (async () => {
-        await controlIn(child, `SAVEPOINT ${name}`);
+        await controlIn(child, `SAVEPOINT ${name}`).catch((error: unknown) => {
+          child.root.aborted = true;
+          throw error;
+        });
         let result: T;
         try {
           result = await scopes.run(child, () => sealWhenSettled(child, () => callback(db)));
         } catch (error) {
-          await controlIn(child, `ROLLBACK TO SAVEPOINT ${name}`).catch(() => {
-            child.root.aborted = true;
-          });
+          await rollBack();
           throw error;
+        }
+        if (child.root.failedDepth !== null) {
+          await rollBack();
+          throw new TransactionRolledBackError();
         }
         await controlIn(child, `RELEASE SAVEPOINT ${name}`).catch((error: unknown) => {
           child.root.aborted = true;
@@ -272,6 +280,7 @@ export function openAsyncPostgres(connection: PgConnection) {
       ended: false,
       sealed: false,
       aborted: false,
+      failedDepth: null,
       queue: Promise.resolve(),
       nested: null,
     } as Omit<Scope, 'root'> as Scope;
@@ -291,7 +300,7 @@ export function openAsyncPostgres(connection: PgConnection) {
         await serial(() => control('ROLLBACK')).catch(() => undefined);
         throw error;
       }
-      if (scope.aborted) {
+      if (failed(scope)) {
         await serial(() => control('ROLLBACK')).catch(() => undefined);
         throw new TransactionRolledBackError();
       }
