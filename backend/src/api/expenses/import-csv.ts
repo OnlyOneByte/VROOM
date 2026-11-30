@@ -89,7 +89,7 @@ function parseAmount(raw: string, decimalComma = false): { value: number } | { e
   if (amount > EXP.maxAmount) return { error: `Amount exceeds the ${EXP.maxAmount} maximum` };
   if (!hasAtMostTwoDecimals(amount)) {
     return {
-      error: `Amount "${raw}" can have at most 2 decimal places. VROOM stores amounts to the cent`,
+      error: `Amount "${raw}" can have at most 2 decimal places. VROOM stores amounts to the currency's smallest unit`,
     };
   }
   return { value: dollarsToCents(amount) };

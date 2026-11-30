@@ -4,7 +4,7 @@ import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
 import { drizzle, type SqliteRemoteResult } from 'drizzle-orm/sqlite-proxy';
 import { UPKEEP_QUERIES } from './dialect';
 import * as schema from './sqlite/schema';
-import { noteStatement } from './statement-count';
+import { noteSent, noteStatement } from './statement-count';
 
 const STATEMENT_CACHE_SIZE = 500;
 export const TRANSACTION_CONTROL = /^(commit|end|rollback|release)\b/i;
@@ -253,6 +253,7 @@ function createAsyncDatabase(sqlite: Database) {
       throw new TransactionRolledBackError();
     }
     countUnlessControl(head);
+    noteSent(head);
     return statementIn(scope, head, query, params, method);
   }
 

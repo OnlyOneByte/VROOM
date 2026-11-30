@@ -13,7 +13,7 @@ import {
   TransactionRolledBackError,
 } from './async-sqlite';
 import * as schema from './pg/schema';
-import { noteStatement } from './statement-count';
+import { noteSent, noteStatement } from './statement-count';
 
 type RowMode = 'array' | 'object';
 
@@ -89,7 +89,10 @@ export function openAsyncPostgres(connection: PgConnection) {
     return next;
   }
 
-  const control = (text: string) => connection.query(text, [], 'object');
+  const control = (text: string) => {
+    noteSent(text);
+    return connection.query(text, [], 'object');
+  };
 
   const ended = (scope: Scope) => scope.ended || scope.sealed || scope.root.ended;
 
@@ -159,6 +162,7 @@ export function openAsyncPostgres(connection: PgConnection) {
     if (scope && failed(scope)) throw new TransactionRolledBackError();
     if (!onConnection(scope)) return RETRY;
     noteStatement();
+    noteSent(text);
     if (!scope) return connection.query(text, params, rowMode);
     return statement(scope, text, params, rowMode);
   }
