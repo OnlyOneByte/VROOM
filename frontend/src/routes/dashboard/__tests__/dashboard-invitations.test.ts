@@ -27,13 +27,19 @@ vi.mock('#lib/services/share-api.ts', () => ({
 		markAllNotificationsRead: () => markAllRead()
 	}
 }));
+const fleet = vi.hoisted(() => ({ empty: false }));
 vi.mock('#lib/services/vehicle-api.ts', () => ({
 	vehicleApi: {
 		getVehicles: () =>
-			Promise.resolve([
-				{ id: 'v1', year: 2020, make: 'Toyota', model: 'Camry', vehicleType: 'gas' }
-			])
+			Promise.resolve(
+				fleet.empty
+					? []
+					: [{ id: 'v1', year: 2020, make: 'Toyota', model: 'Camry', vehicleType: 'gas' }]
+			)
 	}
+}));
+vi.mock('#lib/services/provider-api.ts', () => ({
+	providerApi: { getProviders: () => Promise.resolve([]) }
 }));
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: {
@@ -151,6 +157,49 @@ describe('dashboard invitations', () => {
 
 		expect(await screen.findByText('Camp Wagon')).toBeInTheDocument();
 		expect(screen.queryByText("Couldn't load your invitations")).toBeNull();
+	});
+
+	test('for a new user, a pending invitation comes before the checklist and is not repeated as an update', async () => {
+		fleet.empty = true;
+		listReceived.mockResolvedValue([INVITE]);
+		listNotifications.mockResolvedValue([
+			UPDATE('n-invite', {
+				kind: 'invited',
+				title: 'New invitation',
+				body: 'Sam invited you to share Camp Wagon'
+			}),
+			UPDATE('n-other', { vehicleId: 'v8', body: 'Ana now has access to Road Trip' })
+		]);
+		try {
+			render(Page);
+
+			const shared = await screen.findByTestId('shared-with-you');
+			const checklist = await screen.findByRole('list', { name: 'Getting started' });
+			expect(
+				shared.compareDocumentPosition(checklist) & Node.DOCUMENT_POSITION_FOLLOWING
+			).toBeTruthy();
+			expect(await screen.findByText('Ana now has access to Road Trip')).toBeInTheDocument();
+			expect(screen.queryByText('Sam invited you to share Camp Wagon')).toBeNull();
+		} finally {
+			fleet.empty = false;
+		}
+	});
+
+	test('for a new user with no invitation, the checklist comes first', async () => {
+		fleet.empty = true;
+		listReceived.mockResolvedValue([]);
+		listNotifications.mockResolvedValue([UPDATE('n-other')]);
+		try {
+			render(Page);
+
+			const checklist = await screen.findByRole('list', { name: 'Getting started' });
+			const updates = await screen.findByTestId('sharing-updates');
+			expect(
+				checklist.compareDocumentPosition(updates) & Node.DOCUMENT_POSITION_FOLLOWING
+			).toBeTruthy();
+		} finally {
+			fleet.empty = false;
+		}
 	});
 });
 

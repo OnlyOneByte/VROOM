@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import type { Vehicle } from '#lib/types/index.ts';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn(() => Promise.resolve()) }));
@@ -104,8 +104,9 @@ describe('dashboard getting started', () => {
 			screen.getByRole('list', { name: 'Getting started' }).querySelector('[aria-current="step"]')
 				?.textContent
 		).toContain('Add a vehicle');
-		expect(screen.queryByRole('link', { name: 'Add a vehicle' })).toBeNull();
-		expect(controls('Add vehicle')).toHaveLength(1);
+		expect(controls('Add a vehicle')).toHaveLength(1);
+		expect(controls('Add a vehicle')[0]).toHaveAttribute('href', '/vehicles/new');
+		expect(controls('Add vehicle')).toHaveLength(0);
 		expect(screen.queryByText('Total Vehicles')).toBeNull();
 		expect(screen.queryByRole('heading', { name: 'Spending' })).toBeNull();
 	});
@@ -154,7 +155,8 @@ describe('dashboard getting started', () => {
 		for (const circle of circles.slice(1)) expect(circle).toHaveClass('border-border-strong');
 	});
 
-	test('with a vehicle but no expenses, step 1 is ticked and Log fill-up stays the only action', async () => {
+	test('with a vehicle but no expenses, step 2 is the one action and opens New expense for that car', async () => {
+		const { goto } = await import('$app/navigation');
 		getVehicles.mockResolvedValue([OWNED]);
 		render(Page);
 
@@ -162,7 +164,16 @@ describe('dashboard getting started', () => {
 		expect(steps()[0]).toBe('Add a vehicle (done)');
 		expect(screen.queryByRole('link', { name: 'See what it costs' })).toBeNull();
 		expect(controls('Add expense')).toHaveLength(0);
-		expect(controls('Log fill-up').length).toBeGreaterThan(0);
+		expect(controls('Log fill-up')).toHaveLength(0);
+		const step = screen.getByRole('button', { name: 'Log an expense or fill-up' });
+		expect(step.closest('li')).toHaveAttribute('aria-current', 'step');
+
+		await fireEvent.click(step);
+
+		const target = new URL(String(vi.mocked(goto).mock.lastCall?.[0]), 'http://x');
+		expect(target.pathname).toBe('/expenses/new');
+		expect(target.searchParams.get('vehicleId')).toBe('v1');
+		expect(target.searchParams.get('category')).toBeNull();
 		expect(screen.queryByText('Total expenses')).toBeNull();
 		expect(screen.queryByRole('heading', { name: 'Spending' })).toBeNull();
 	});

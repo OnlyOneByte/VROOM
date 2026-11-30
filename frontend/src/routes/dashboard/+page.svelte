@@ -90,6 +90,12 @@
 	let invitationsError = $state<string | null>(null);
 	let waitingInvitations = $derived(pendingInvitations(invitations));
 	let sharingUpdates = $state<ShareNotification[]>([]);
+	let shownUpdates = $derived(
+		sharingUpdates.filter(
+			n => !(n.kind === 'invited' && waitingInvitations.some(i => i.vehicleId === n.vehicleId))
+		)
+	);
+	let invitationFirst = $derived(!!invitationsError || waitingInvitations.length > 0);
 	let recurringCost = $state<RecurringCostSummary>({ count: 0, monthlyTotal: 0 });
 	let runningByMonth = $state<AnalyticsQueryResponse | null>(null);
 	let trendFailed = $state(false);
@@ -316,13 +322,16 @@
 		}
 	}
 
-	function handleLogFillup() {
-		const query: Record<string, string> = { category: 'fuel', returnTo: routes.dashboard };
+	function logExpense(category?: string) {
+		const query: Record<string, string> = { returnTo: routes.dashboard };
+		if (category) query['category'] = category;
 		if (ownedVehicles.length === 1) {
 			query['vehicleId'] = ownedVehicles[0]!.id;
 		}
 		gotoWithQuery(resolve(routes.expenseNew), query);
 	}
+
+	const handleLogFillup = () => logExpense('fuel');
 
 	async function handlePeriodChange(next: TimePeriod) {
 		period = next;
@@ -352,7 +361,7 @@
 		onAccepted={loadDashboardData}
 		onDeclined={dropInvitation}
 	/>
-	<SharingUpdatesCard notifications={sharingUpdates} />
+	<SharingUpdatesCard notifications={shownUpdates} />
 {/snippet}
 
 {#snippet heroSection()}
@@ -442,7 +451,7 @@
 	{#if attention.length > 0}
 		<NeedsAttentionCard items={attention} showAll />
 	{/if}
-	{#if invitationsError || waitingInvitations.length > 0 || sharingUpdates.some(n => !n.isRead)}
+	{#if invitationFirst || shownUpdates.some(n => !n.isRead)}
 		{@render invitationsCard()}
 	{/if}
 {/snippet}
@@ -485,6 +494,10 @@
 						{#if step.done}
 							<span class="text-sm text-muted-foreground line-through">{step.label}</span>
 							<span class="sr-only">(done)</span>
+						{:else if i === currentStep && i === 0}
+							<Button size="lg" href={resolve(routes.vehicleNew)}>{step.label}</Button>
+						{:else if i === currentStep && i === 1}
+							<Button size="lg" onclick={() => logExpense()}>{step.label}</Button>
 						{:else if i === currentStep}
 							<span class="text-sm font-medium text-foreground">{step.label}</span>
 						{:else}
@@ -493,12 +506,6 @@
 					</li>
 				{/each}
 			</ol>
-			{#if ownedVehicles.length === 0}
-				<Button size="lg" class="mt-6" href={resolve(routes.vehicleNew)}>
-					<Plus class="mr-2 h-4 w-4" />
-					Add vehicle
-				</Button>
-			{/if}
 			{#if hasPhotoStorage === false}
 				<p class="mt-6 max-w-sm text-sm text-muted-foreground" data-testid="photo-storage-hint">
 					Photos of receipts and your car need somewhere to live.
@@ -530,14 +537,13 @@
 			onRetry={loadDashboardData}
 		/>
 	{:else if noVehicles}
+		{#if invitationFirst}{@render invitationsCard()}{/if}
 		{@render checklist()}
-
-		{@render invitationsCard()}
+		{#if !invitationFirst}{@render invitationsCard()}{/if}
 	{:else if needsFirstExpense}
-		<div class="flex justify-end">{@render primaryAction()}</div>
+		{#if invitationFirst}{@render invitationsCard()}{/if}
 		{@render checklist()}
-
-		{@render invitationsCard()}
+		{#if !invitationFirst}{@render invitationsCard()}{/if}
 		<NeedsAttentionCard items={attention} showAll />
 		<VehicleRowsCard
 			rows={vehicleRows}
