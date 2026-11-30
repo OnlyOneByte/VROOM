@@ -70,7 +70,7 @@ export default defineConfig({
 							sizes: '1080x1920',
 							type: 'image/png',
 							form_factor: 'narrow',
-							label: 'What you spent in the last 30 days, split by car'
+							label: 'What you spent in the last 30 days, by category and by car'
 						},
 						{
 							src: '/screenshots/dashboard-wide.png',
