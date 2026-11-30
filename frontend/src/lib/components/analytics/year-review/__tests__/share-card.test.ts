@@ -233,7 +233,7 @@ describe('drawing the card', () => {
 
 		drawShareCard(ctx as unknown as CanvasRenderingContext2D, model, colors);
 
-		const mark = calls.slice(-5);
+		const mark = calls.slice(0, 5);
 		expect(mark.map(c => c.text).join('')).toBe('VROOM');
 		expect(new Set(mark.map(c => c.font))).toEqual(new Set(['700 48px "Barlow Condensed"']));
 		expect(mark.map(c => c.color)).toEqual([
@@ -243,11 +243,34 @@ describe('drawing the card', () => {
 			colors.text,
 			colors.text
 		]);
+		ctx.font = mark[0]!.font;
 		const gaps = mark
 			.slice(1)
 			.map((c, i) => c.x - mark[i]!.x - ctx.measureText(mark[i]!.text).width);
 		for (const gap of gaps) expect(gap).toBeCloseTo(14.4);
 		expect(calls.some(c => c.text === 'VROOM')).toBe(false);
+	});
+
+	it('signs the top-right corner, clear of the heading and away from the stats', () => {
+		const model = buildShareCard(input({ year: 2025 }), {
+			...DEFAULT_SHARE_OPTIONS,
+			showCarNames: true
+		});
+		const { ctx, calls } = fakeContext();
+
+		drawShareCard(ctx as unknown as CanvasRenderingContext2D, model, colors);
+
+		const mark = calls.slice(0, 5);
+		const last = mark.at(-1)!;
+		ctx.font = last.font;
+		expect(last.x + ctx.measureText(last.text).width).toBeCloseTo(CARD_WIDTH - 88);
+		const heading = calls[5]!;
+		expect(heading.text).toContain('2025');
+		ctx.font = heading.font;
+		expect(heading.x + ctx.measureText(heading.text).width).toBeLessThanOrEqual(mark[0]!.x - 32);
+		const stats = calls.slice(5).filter(c => c.y > CARD_HEIGHT - 300);
+		expect(stats.length).toBeGreaterThan(0);
+		expect(mark.every(c => c.y < 200)).toBe(true);
 	});
 
 	it('shortens a label too long for its row rather than running off the card', () => {
