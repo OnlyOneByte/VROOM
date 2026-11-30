@@ -25,6 +25,7 @@ import { splitStateFromGroup } from './split-config';
 import { readQuickAddMemory } from './quick-add-memory';
 import type { ExpenseFormState } from './expense-form-state.svelte';
 import { shownExpense } from '#lib/utils/pending-edits.svelte.ts';
+import { isQueuedForDelete, seenExpense, withQueuedEdit } from '#lib/utils/sync/queued-changes.ts';
 
 interface PreselectedValues {
 	vehicleId: string | null;
@@ -116,12 +117,18 @@ function leaveGoneRecord(state: ExpenseFormState, label: string): void {
 	gotoDynamic(state.ctx.returnTo);
 }
 
+export const OFFLINE_EXPENSE_MESSAGE =
+	"This expense isn't saved on this device. Connect to the internet, then try again.";
+
 function reportExpenseLoadFailure(state: ExpenseFormState, error: unknown, label: string): void {
 	if (error instanceof ApiError && error.statusCode === 404) {
 		leaveGoneRecord(state, label);
 		return;
 	}
-	state.expenseError = userFacingErrorMessage(error);
+	state.expenseNeedsConnection = !onlineStatus.current;
+	state.expenseError = state.expenseNeedsConnection
+		? OFFLINE_EXPENSE_MESSAGE
+		: userFacingErrorMessage(error);
 	logLoadFailure(error, `Couldn't load this ${label}`);
 }
 
@@ -130,8 +137,12 @@ export async function loadExpense(state: ExpenseFormState): Promise<void> {
 	state.isLoading = true;
 	state.expenseError = null;
 	try {
-		const loaded = await expenseApi.getExpense(expenseId!);
-		const expense = loaded && shownExpense(loaded);
+		const loaded = await expenseApi.getExpense(expenseId!).catch((error: unknown) => {
+			const seen = onlineStatus.current ? undefined : seenExpense(expenseId!);
+			if (!seen) throw error;
+			return seen;
+		});
+		const expense = loaded && !isQueuedForDelete(loaded) && withQueuedEdit(shownExpense(loaded));
 		if (!expense) {
 			leaveGoneRecord(state, 'expense');
 			return;

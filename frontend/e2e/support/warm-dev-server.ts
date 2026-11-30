@@ -7,6 +7,7 @@ const ROUTES = [
 	'/dashboard',
 	'/expenses',
 	'/expenses/new',
+	'/expenses/expense-maint/edit',
 	'/analytics',
 	'/profile',
 	'/settings',

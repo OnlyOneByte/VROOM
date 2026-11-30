@@ -35,12 +35,14 @@ describe('GET /api/v1/auth/capabilities', () => {
     expect(res.status).toBe(401);
   });
 
-  test('serves every descriptor and the role templates', async () => {
+  test('serves every descriptor in use and the role templates', async () => {
     const res = await ctx.authed('GET', '/api/v1/auth/capabilities');
     const body = await json<DataEnvelope<CapabilitiesBody>>(res);
     expect(res.status, JSON.stringify(body)).toBe(200);
 
-    expect(body.data.permissions).toHaveLength(PERMISSION_REGISTRY.list.length);
+    const inUse = PERMISSION_REGISTRY.list.filter((d) => !d.planned);
+    expect(body.data.permissions.map((p) => p.id)).toEqual(inUse.map((d) => d.id));
+    expect(body.data.permissions.find((p) => p.id === 'server.users.delete')).toBeUndefined();
     expect(body.data.permissions.find((p) => p.id === 'vehicle.financing.read')).toEqual({
       id: 'vehicle.financing.read',
       label: 'See loan and lease details',

@@ -17,6 +17,7 @@ export const VEHICLE_PERMISSIONS = definePermissions({
     label: 'Transfer ownership',
     scope: 'vehicle',
     grantable: false,
+    planned: true,
     implies: ['vehicle.read'],
   },
   'account.vehicle.write': { label: 'Add vehicles', scope: 'account' },

@@ -2,6 +2,7 @@ import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/svelte';
 import {
 	defaultFolderSettings,
+	newProviderDefaults,
 	providerLabel,
 	providerUi,
 	supportsSheetsBackup,
@@ -50,6 +51,17 @@ describe('storage provider helpers read the catalog', () => {
 			enabled: true,
 			folderPath: 'vehicles'
 		});
+	});
+
+	test('a new storage clears only the defaults it would take for categories turned off', () => {
+		const off = { enabled: false, folderPath: 'x' };
+		const on = { enabled: true, folderPath: 'x' };
+		expect(
+			newProviderDefaults(
+				{ vehicle_photos: null, expense_receipts: 'other', insurance_docs: null },
+				{ vehicle_photos: off, expense_receipts: off, insurance_docs: on }
+			)
+		).toEqual({ vehicle_photos: null });
 	});
 
 	test('a type only the catalog knows shows its label in the restore picker', () => {

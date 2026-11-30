@@ -306,7 +306,7 @@ export interface YearEndResponse {
 	totalDistance: number;
 	avgEfficiency: number | null;
 	costPerDistance: number | null;
-	units?: UnitsMetadata;
+	units: UnitsMetadata;
 }
 
 export type AnalyticsQueryMetric =

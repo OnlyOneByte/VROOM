@@ -106,8 +106,9 @@ const GUARD_CASES: {
       ['vehicle', 'vehicle.transfer', ValidationError],
       ['vehicle', 'vehicle.secret.read', ValidationError],
       ['server', 'vehicle.read', ValidationError],
-      ['vehicle', 'account.delete', ValidationError],
-      ['server', 'account.delete', undefined],
+      ['vehicle', 'account.export.run', ValidationError],
+      ['server', 'account.export.run', undefined],
+      ['server', 'server.users.delete', ValidationError],
       ['server', 'server.roles.manage', undefined],
       ['vehicle', 'vehicle.expense.delete_own', undefined],
     ] as const
