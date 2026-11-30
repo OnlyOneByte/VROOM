@@ -11,6 +11,7 @@
 	import Wordmark from '#lib/components/common/Wordmark.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { signupApi, type SignupMode, type SignupSettings } from '#lib/services/signup-api.ts';
+	import { apiClient } from '#lib/services/api-client.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { routes } from '#lib/routes.ts';
@@ -69,7 +70,7 @@
 		if (saving) return;
 		saving = true;
 		try {
-			await signupApi.completeSetup(mode);
+			await apiClient.post<SignupSettings>('/admin/setup', { mode });
 			markDone();
 		} catch (e) {
 			if (e instanceof ApiError && e.statusCode === 409) {

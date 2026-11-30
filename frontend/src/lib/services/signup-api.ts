@@ -38,10 +38,6 @@ export const signupApi = {
 		return apiClient.get<SignupSettings>('/admin/signup');
 	},
 
-	completeSetup(mode: SignupMode): Promise<SignupSettings> {
-		return apiClient.post<SignupSettings>('/admin/setup', { mode });
-	},
-
 	updateSettings(
 		change: Partial<Pick<SignupSettings, 'mode' | 'allowedDomains'>>
 	): Promise<SignupSettings> {

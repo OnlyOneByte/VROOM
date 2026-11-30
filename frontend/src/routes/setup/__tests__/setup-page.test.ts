@@ -8,6 +8,11 @@ const api = vi.hoisted(() => ({
 	completeSetup: vi.fn<(mode: SignupMode) => Promise<SignupSettings>>()
 }));
 vi.mock('#lib/services/signup-api.ts', () => ({ signupApi: api }));
+vi.mock('#lib/services/api-client.ts', () => ({
+	apiClient: {
+		post: (_path: string, body: { mode: SignupMode }) => api.completeSetup(body.mode)
+	}
+}));
 const goto = vi.hoisted(() => vi.fn());
 vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
