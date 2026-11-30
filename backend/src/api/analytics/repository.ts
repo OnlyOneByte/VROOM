@@ -120,9 +120,16 @@ const TCO_BUCKET_BY_FINANCIAL_SOURCE: Partial<Record<string, TcoBucket>> = {
 };
 
 export function tcoBucket(category: string, sourceType: string | null): TcoBucket {
-  const bySource =
-    category === 'financial' && sourceType ? TCO_BUCKET_BY_FINANCIAL_SOURCE[sourceType] : undefined;
-  return bySource ?? TCO_BUCKET_BY_CATEGORY[category as ExpenseCategory] ?? 'otherCosts';
+  if (
+    category === 'financial' &&
+    sourceType &&
+    Object.hasOwn(TCO_BUCKET_BY_FINANCIAL_SOURCE, sourceType)
+  ) {
+    return TCO_BUCKET_BY_FINANCIAL_SOURCE[sourceType] ?? 'otherCosts';
+  }
+  return Object.hasOwn(TCO_BUCKET_BY_CATEGORY, category)
+    ? TCO_BUCKET_BY_CATEGORY[category as ExpenseCategory]
+    : 'otherCosts';
 }
 
 function termVehicleIds(

@@ -24,4 +24,11 @@ describe('tcoBucket', () => {
   test('a category the database holds but the code does not know still counts, as other', () => {
     expect(tcoBucket('tolls', null)).toBe('otherCosts');
   });
+
+  test('names that objects inherit are unknown categories and sources too', () => {
+    for (const name of ['constructor', '__proto__', 'toString', 'valueOf', 'hasOwnProperty']) {
+      expect(tcoBucket(name, null)).toBe('otherCosts');
+      expect(tcoBucket('financial', name)).toBe('otherCosts');
+    }
+  });
 });
