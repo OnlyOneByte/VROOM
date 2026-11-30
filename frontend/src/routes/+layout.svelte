@@ -151,6 +151,13 @@
 	});
 
 	$effect(() => {
+		const dismissals = appStore.toastDismissals;
+		if (dismissals.length === 0) return;
+		for (const id of dismissals) toast.dismiss(id);
+		appStore.clearToastDismissals();
+	});
+
+	$effect(() => {
 		appState.notifications.forEach(notification => {
 			if (shownNotifications.has(notification.id)) {
 				return;
@@ -187,13 +194,6 @@
 			toastFn(notification.message, options);
 			appStore.removeNotification(notification.id);
 		});
-	});
-
-	$effect(() => {
-		const dismissals = appStore.toastDismissals;
-		if (dismissals.length === 0) return;
-		for (const id of dismissals) toast.dismiss(id);
-		appStore.clearToastDismissals();
 	});
 
 	$effect(() => {

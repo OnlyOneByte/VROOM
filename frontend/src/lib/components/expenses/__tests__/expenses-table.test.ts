@@ -115,6 +115,12 @@ async function confirmDeleteIn() {
 	await fireEvent.click(within(dialog).getByRole('button', { name: /^Delete$/ }));
 }
 
+function liveRegions(container: HTMLElement): Element[] {
+	return [
+		...container.querySelectorAll('[aria-live], [role="status"], [role="alert"], [role="log"]')
+	];
+}
+
 function notificationMessages(): string[] {
 	return appStore.notifications.map(n => n.message);
 }
@@ -124,6 +130,7 @@ beforeEach(() => {
 	resetPendingDeletes();
 	resetPendingEdits();
 	appStore.clearNotifications();
+	appStore.clearToastDismissals();
 	deleteExpense.mockResolvedValue();
 	deleteSplitExpense.mockResolvedValue();
 	useLayout('wide');
@@ -387,6 +394,53 @@ describe('ExpensesTable deleting', () => {
 		expect(desktopAmounts(container)).toHaveLength(3);
 		expect(screen.getByText(`Not deleted: ${UNEXPECTED_FAILURE_MESSAGE}`)).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: /^Retry deleting/ })).toBeInTheDocument();
+	});
+
+	test('a failed edit and a delete each own one toast, and the failed row stays quiet', async () => {
+		updateExpense.mockRejectedValueOnce('offline');
+		scheduleEdit(OLD_SMALL, { ...OLD_SMALL, amount: 20 }, {} as never);
+		const { container } = mountTable();
+		await waitFor(() =>
+			expect(
+				screen.getByText(`Changes not saved: ${UNEXPECTED_FAILURE_MESSAGE}`)
+			).toBeInTheDocument()
+		);
+		const [updated, refused] = appStore.notifications;
+		expect([updated?.message, refused?.message]).toEqual([
+			'Expense updated successfully',
+			"Your changes to the expense weren't saved"
+		]);
+		expect(refused?.toastId).toBeDefined();
+		expect(refused?.toastId).toBe(updated?.toastId);
+		expect(liveRegions(container)).toHaveLength(0);
+
+		await fireEvent.click(screen.getAllByRole('button', { name: 'Delete expense' })[0]!);
+		await confirmDeleteIn();
+
+		await waitFor(() => expect(desktopAmounts(container)).toEqual(['$300.00', '$15.00']));
+		expect(appStore.notifications).toHaveLength(3);
+		expect(appStore.notifications[2]?.message).toMatch(/^Deleted “.+”$/);
+		expect(appStore.notifications[2]?.toastId).not.toBe(updated?.toastId);
+		expect(liveRegions(container)).toHaveLength(0);
+	});
+
+	test('a failed delete replaces its Undo toast instead of adding one, and its row error stays quiet', async () => {
+		deleteExpense.mockRejectedValue('offline');
+		vi.useFakeTimers();
+		scheduleDelete(NEW_MEDIUM);
+		await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
+		vi.useRealTimers();
+
+		const { container } = mountTable();
+
+		const [undo, failure] = appStore.notifications;
+		expect(appStore.notifications).toHaveLength(2);
+		expect(failure?.message).toMatch(/^Couldn’t delete/);
+		expect(failure?.toastId).toBeDefined();
+		expect(failure?.toastId).toBe(undo?.toastId);
+		expect(appStore.toastDismissals).toContain(undo?.toastId);
+		expect(screen.getByText(`Not deleted: ${UNEXPECTED_FAILURE_MESSAGE}`)).toBeInTheDocument();
+		expect(liveRegions(container)).toHaveLength(0);
 	});
 
 	test('read-only viewers get no delete controls even when a handler is passed', () => {
