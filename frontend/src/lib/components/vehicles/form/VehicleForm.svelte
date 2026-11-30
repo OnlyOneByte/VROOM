@@ -78,7 +78,7 @@ function unitLabel(unit: string): string {
 }
 
 // Wrap the existing submit logic (replace the original submitForm if present)
-	function submitForm(confirmUnitChange = false) {
+	async function submitForm(confirmUnitChange = false) {
 		// Assume existing variables: vehicleId, formData
 		const data = { ...formData };
 		if (confirmUnitChange && unitChangeDialog.pendingData) {
@@ -153,7 +153,7 @@ async function confirmUnitChange() {
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import PageHeader from '#lib/components/common/page-header.svelte';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
-	import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 
 	interface Props {
 		vehicleId?: string;
