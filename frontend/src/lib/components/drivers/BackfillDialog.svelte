@@ -10,6 +10,7 @@
 <script lang="ts">
 	import { LoaderCircle } from '@lucide/svelte';
 	import DatePicker from '#lib/components/common/date-picker.svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
@@ -42,6 +43,7 @@
 	let batches = $state<BackfillBatch[]>([]);
 	let busy = $state(false);
 	let previewFailed = $state(false);
+	let previewError = $state('');
 	let attempt = $state(0);
 	let latest = 0;
 
@@ -76,8 +78,10 @@
 			.then(result => {
 				if (mine === latest) preview = result;
 			})
-			.catch(() => {
-				if (mine === latest) previewFailed = true;
+			.catch(error => {
+				if (mine !== latest) return;
+				previewError = userFacingErrorMessage(error);
+				previewFailed = true;
 			});
 	});
 
@@ -122,7 +126,6 @@
 	}
 
 	let summaryText = $derived.by(() => {
-		if (previewFailed) return "Couldn't work out what would change.";
 		if (!preview) return request ? 'Checking what would change…' : '';
 		if (preview.total === 0)
 			return 'Nothing to fill in: every matching entry already has a driver.';
@@ -193,12 +196,16 @@
 			</div>
 		{/if}
 
-		<div class="flex min-h-10 items-center justify-between gap-3">
-			<p class="text-sm" role="status">{summaryText}</p>
-			{#if previewFailed}
-				<Button size="lg" variant="outline" onclick={() => attempt++}>Retry</Button>
-			{/if}
-		</div>
+		{#if previewFailed}
+			<LoadErrorCard
+				compact
+				title="Couldn't work out what would change"
+				message={previewError}
+				onRetry={() => attempt++}
+			/>
+		{:else}
+			<p class="flex min-h-10 items-center text-sm" role="status">{summaryText}</p>
+		{/if}
 
 		{#if batches.length > 0}
 			<div class="space-y-1 border-t pt-3">

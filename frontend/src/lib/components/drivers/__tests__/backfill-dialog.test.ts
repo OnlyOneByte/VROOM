@@ -74,7 +74,8 @@ describe('BackfillDialog', () => {
 		backfills.mockResolvedValue([]);
 		mount();
 		await settle();
-		expect(screen.getByRole('status').textContent).toContain("Couldn't work out");
+		expect(screen.getByRole('alert').textContent).toContain("Couldn't work out what would change");
+		expect(screen.getByRole('alert').textContent).toContain('Offline.');
 		expect((screen.getByRole('button', { name: 'Fill in' }) as HTMLButtonElement).disabled).toBe(
 			true
 		);
