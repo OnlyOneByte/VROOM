@@ -6,6 +6,7 @@ import { logger } from '../../utils/logger';
 import { formatNumberForMessage } from '../../utils/money';
 import { deleteStoredPhotoObjects, storedPhotoObjects } from '../photos/photo-service';
 import type { MonthlyPricedTerm, TermCoverageRow } from './repository';
+import { type TermSplit, termSplitKey } from './term-split';
 
 export function vehicleIdsForTerm(
   termVehicleCoverage: readonly TermCoverageRow[],
@@ -23,6 +24,7 @@ interface TermExpenseParams {
   endDate?: Date | null;
   carrier?: string;
   userId: string;
+  splitConfig?: TermSplit;
 }
 
 function calendarMonthsTouched(startDate: Date, endDate: Date): number {
@@ -116,7 +118,7 @@ function createPremiumExpenses(params: TermExpenseParams, totalCost: number) {
   const description = carrier ? `Insurance premium, ${carrier}` : 'Insurance premium';
   return repos().expenses.createSplitExpense(
     {
-      splitConfig: { method: 'even', vehicleIds },
+      splitConfig: params.splitConfig ?? { method: 'even', vehicleIds },
       category: 'financial',
       tags: ['insurance'],
       date: startDate,
@@ -198,7 +200,8 @@ function termExpenseInputsChanged(previous: TermExpenseParams, next: TermExpense
     (previous.monthlyCost ?? null) !== (next.monthlyCost ?? null) ||
     !sameTime(previous.startDate, next.startDate) ||
     !sameTime(previous.endDate, next.endDate) ||
-    previous.vehicleIds.join(',') !== next.vehicleIds.join(',')
+    previous.vehicleIds.join(',') !== next.vehicleIds.join(',') ||
+    termSplitKey(previous.splitConfig) !== termSplitKey(next.splitConfig)
   );
 }
 

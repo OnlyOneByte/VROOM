@@ -151,7 +151,7 @@ export const insuranceClaimToApi = <T extends Record<string, unknown>>(row: T, s
   mapMoney(row, INSURANCE_CLAIM_MONEY_FIELDS as readonly (keyof T)[], scale);
 const vehicleToApi = <T extends Record<string, unknown>>(row: T, scale: number) =>
   mapMoney(row, VEHICLE_MONEY_FIELDS as readonly (keyof T)[], scale);
-function splitConfigToApi(split: SplitConfig, scale: number): SplitConfig {
+export function splitConfigToApi(split: SplitConfig, scale: number): SplitConfig {
   if (split.method !== 'absolute') return split;
   return {
     ...split,

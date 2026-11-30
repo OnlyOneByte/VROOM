@@ -474,6 +474,11 @@ routes.put(
 
     const groupInfo = await repos().expenses.getSplitGroupAccessInfo(id, user.id);
     if (!groupInfo) throw new NotFoundError('Split expense');
+    if (groupInfo.sourceType === 'insurance_term') {
+      throw new ValidationError(
+        'This split is managed by an insurance term. Edit the term to change how its premium is split.'
+      );
+    }
     const existingConfig: SplitConfig = { method: 'even', vehicleIds: groupInfo.vehicleIds };
     await requireSplitWriteAccess(existingConfig, user.id);
     const { ownerId: newOwnerId, writesFinancials: mayTouch } = await requireSplitWriteAccess(
