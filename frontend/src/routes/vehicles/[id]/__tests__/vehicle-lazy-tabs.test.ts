@@ -111,6 +111,7 @@ vi.mock('#lib/services/analytics-api.ts', () => ({
 }));
 
 import Page from '../+page.svelte';
+await import('#lib/components/expenses/ExpenseSearchFilters.svelte');
 
 describe('vehicle page — tab, chart and dialog code loads on demand', () => {
 	test.each(LAZY_MODULES)('%s is not imported statically', module => {

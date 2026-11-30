@@ -85,6 +85,7 @@ vi.mock('#lib/services/analytics-api.ts', () => ({
 }));
 
 import Page from '../+page.svelte';
+await import('#lib/components/expenses/ExpenseSearchFilters.svelte');
 await import('#lib/components/ui/popover/index.ts');
 
 const pause = () => new Promise(resolve => setTimeout(resolve, 200));
