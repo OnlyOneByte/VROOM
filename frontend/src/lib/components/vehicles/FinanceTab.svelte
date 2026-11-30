@@ -26,7 +26,7 @@
 		showsPaymentSchedule
 	} from '#lib/utils/financing-calculations.ts';
 	import type { Expense, Vehicle, VehicleStats, DerivedPaymentEntry } from '#lib/types/index.ts';
-	import { canOnVehicle } from '#lib/utils/permissions.ts';
+	import { canOnVehicle } from '#lib/utils/vehicle-rules.ts';
 
 	const EXPENSE_PAGE_SIZE = 100;
 
