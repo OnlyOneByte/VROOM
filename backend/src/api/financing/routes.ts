@@ -8,13 +8,13 @@ import { ForbiddenError, NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, type ResourceOf, vehicleParam } from '../../permissions/authorize';
 import { requestResolver } from '../../permissions/grants';
+import { schemaMessage } from '../../utils/coded-messages';
 import {
   boundedDollarsToCents,
   financingFromApi,
   financingWithBalanceToApi,
   parsedToMinor,
 } from '../../utils/money';
-import { schemaMessage } from '../../utils/coded-messages';
 import { isValidTimeZone } from '../../utils/time-zone';
 import {
   commonSchemas,

@@ -57,7 +57,13 @@ interface ImportResponse {
     readyCount: number;
     errorCount: number;
     totalRows: number;
-    rows: Array<{ row: number; status: string; message?: string }>;
+    rows: Array<{
+      row: number;
+      status: string;
+      message?: string;
+      messageCode?: string;
+      values?: Record<string, unknown>;
+    }>;
     currencyWarning?: string;
   };
 }
@@ -341,8 +347,12 @@ describe('POST /api/v1/expenses/import (CSV)', () => {
     );
     expect(preview.data.readyCount).toBe(1);
     const [bad] = preview.data.rows.filter((r) => r.status === 'error');
-    expect(bad?.row).toBe(3);
-    expect(bad?.message).toMatch(/must be whole numbers/);
+    expect(bad).toMatchObject({
+      row: 3,
+      message: 'Amount "12.50" must be a whole number in this currency',
+      messageCode: 'AMOUNT_TOO_PRECISE',
+      values: { amount: '12.50', decimals: 0 },
+    });
 
     const res = await ctx.authed('POST', '/api/v1/expenses/import', { csv });
     expect(res.status).toBe(200);
@@ -448,13 +458,15 @@ describe('POST /api/v1/expenses/import (CSV)', () => {
     const res = await ctx.authed('POST', '/api/v1/expenses/import', { csv });
     const body = await json<ImportResponse>(res);
     expect(res.status).toBe(200);
-    expect(body.data.rows.map((r) => [r.status, r.message])).toEqual([
+    expect(body.data.rows.map((r) => [r.status, r.message, r.messageCode, r.values])).toEqual([
       [
         'error',
-        'Amount "12.345" can have at most 2 decimal places. VROOM stores amounts to the currency\'s smallest unit',
+        'Amount "12.345" can have at most 2 decimal places',
+        'AMOUNT_TOO_PRECISE',
+        { amount: '12.345', decimals: 2 },
       ],
-      ['ready', undefined],
-      ['error', 'Odometer must be 10000000 or less'],
+      ['ready', undefined, undefined, undefined],
+      ['error', 'Odometer must be 10000000 or less', 'ODOMETER_TOO_HIGH', { max: 10_000_000 }],
     ]);
     expect((await listExpenses()).map((r) => r.expenseAmount)).toEqual([12.34]);
   });

@@ -17,6 +17,7 @@ import { entityPhotos } from './photo-api';
 import { userTimeZone } from './analytics-api';
 import { toDateInputValue } from '#lib/utils/formatters.ts';
 import { triggerBlobDownload } from '#lib/utils/download.ts';
+import { serverMessage } from '#lib/utils/server-messages.ts';
 
 type PaginatedExpenseResponse = PaginatedResponse<Expense>;
 
@@ -24,6 +25,8 @@ interface ExpenseImportRow {
 	row: number;
 	status: 'ready' | 'error';
 	message?: string;
+	messageCode?: string;
+	values?: Record<string, unknown>;
 	raw?: { vehicle: string; category: string; amount: string; date: string };
 }
 
@@ -166,12 +169,17 @@ export const expenseApi = {
 		dryRun = false,
 		mapping?: ImportColumnMapping
 	): Promise<ExpenseImportResult> {
-		return apiClient.post<ExpenseImportResult>('/expenses/import', {
+		const result = await apiClient.post<ExpenseImportResult>('/expenses/import', {
 			csv,
 			dryRun,
 			timeZone: userTimeZone(),
 			...(mapping ? { mapping } : {})
 		});
+		if (!Array.isArray(result?.rows)) return result;
+		return {
+			...result,
+			rows: result.rows.map(row => ({ ...row, message: serverMessage(row) ?? row.message }))
+		};
 	},
 
 	async getImportFormats(): Promise<ImportFormatList> {

@@ -93,7 +93,9 @@ describe('POST /api/v1/trips (create)', () => {
     );
     expect(tooHigh.status).toBe(400);
     const tooHighBody = await json<{
-      error: { details: { issues: Array<{ message: string; messageCode?: string; values?: unknown }> } };
+      error: {
+        details: { issues: Array<{ message: string; messageCode?: string; values?: unknown }> };
+      };
     }>(tooHigh);
     expect(tooHighBody.error.details.issues).toContainEqual(
       expect.objectContaining({

@@ -21,6 +21,10 @@ const money = (values: Values, key: string) => formatCurrency(num(values, key), 
 
 const SERVER_MESSAGES = {
 	AMOUNT_TOO_HIGH: v => `${text(v, 'field')} must be ${money(v, 'max')} or less`,
+	AMOUNT_TOO_PRECISE: v =>
+		num(v, 'decimals') > 0
+			? `Amount "${text(v, 'amount')}" can have at most ${num(v, 'decimals')} decimal places`
+			: `Amount "${text(v, 'amount')}" must be a whole number in this currency`,
 	ODOMETER_TOO_HIGH: v => `Odometer must be ${distance(v, 'max')} or less`,
 	VOLUME_TOO_HIGH: v => `Volume must be ${formatNumberUpTo(num(v, 'max'), 3)} or less`,
 	MILEAGE_LIMIT_TOO_HIGH: v => `Mileage limit must be ${distance(v, 'max')} or less`,

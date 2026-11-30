@@ -13,7 +13,8 @@ describe('coded messages', () => {
   test('a schema issue gets the code of the message it carries', () => {
     const message = schemaMessage('AMOUNT_TOO_HIGH', { field: 'Deductible', max: 50_000 });
     expect(message).toBe('Deductible must be 50000 or less');
-    expect(withMessageCodes([{ message, path: ['deductible'] }])).toEqual([
+    const issues: unknown[] = withMessageCodes([{ message, path: ['deductible'] }]);
+    expect(issues).toEqual([
       {
         message,
         path: ['deductible'],

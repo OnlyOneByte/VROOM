@@ -93,4 +93,39 @@ describe('expenseApi.importExpensesCsv', () => {
 		});
 		expect(result.unmappedCategories).toEqual(['carwash']);
 	});
+
+	test('a coded row error is shown in the user’s locale; other rows keep the server text', async () => {
+		vi.spyOn(navigator, 'language', 'get').mockReturnValue('de-DE');
+		post.mockResolvedValueOnce({
+			...NATIVE_RESULT,
+			rows: [
+				{
+					row: 2,
+					status: 'error',
+					message: 'Odometer must be 10000000 or less',
+					messageCode: 'ODOMETER_TOO_HIGH',
+					values: { max: 10_000_000 }
+				},
+				{
+					row: 3,
+					status: 'error',
+					message: 'Amount "12.50" must be a whole number in this currency',
+					messageCode: 'AMOUNT_TOO_PRECISE',
+					values: { amount: '12.50', decimals: 0 }
+				},
+				{ row: 4, status: 'error', message: 'Unknown category "tolls"' },
+				{ row: 5, status: 'ready' }
+			]
+		});
+
+		const result = await expenseApi.importExpensesCsv('csv-text', true);
+
+		expect(result.rows.map(r => r.message)).toEqual([
+			'Odometer must be 10.000.000 or less',
+			'Amount "12.50" must be a whole number in this currency',
+			'Unknown category "tolls"',
+			undefined
+		]);
+		vi.restoreAllMocks();
+	});
 });
