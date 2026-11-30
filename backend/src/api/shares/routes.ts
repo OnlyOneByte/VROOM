@@ -343,14 +343,18 @@ routes.put(
           refuseCoOwnerUnlessOwner(c, ownerId, [level, before.level]);
           await refuseOverSharee(c, tx, before, ownerId, false);
         },
-        afterwards: async (tx, _, row) => {
+        afterwards: async (tx, before, row) => {
           if (row.status === 'accepted' && row.sharedWithId) {
-            await changeShareRole(tx, {
-              vehicleId: row.vehicleId,
-              sharedWithId: row.sharedWithId,
-              level,
-              grantedBy: ownerId ?? user.id,
-            });
+            await changeShareRole(
+              tx,
+              {
+                vehicleId: row.vehicleId,
+                sharedWithId: row.sharedWithId,
+                level,
+                grantedBy: ownerId ?? user.id,
+              },
+              before.level
+            );
           }
         },
       }
@@ -409,6 +413,9 @@ routes.post(
       throw new ConflictError('Only a pending invitation can be sent again');
     }
     refuseUnheldLevel(c, share.vehicleId, share.level);
+    refuseCoOwnerUnlessOwner(c, await vehicleOwnerId(appContext().asyncDb, share.vehicleId), [
+      share.level,
+    ]);
     if (isExpiredInvite(share)) await refuseOverOpenInvites(share.vehicleId);
     const renewed = await renewInvite(id, {});
     return c.json({

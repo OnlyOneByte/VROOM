@@ -103,4 +103,85 @@ describe('the co-owner share level', () => {
     });
     expect(own.status).toBe(403);
   });
+
+  test('only the owner sends a co-owner invitation again', async () => {
+    const invite = await ctx.authed('POST', '/api/v1/shares', {
+      vehicleId,
+      email: 'later@test.com',
+      level: 'co_owner',
+    });
+    const { id } = (await json<DataEnvelope<{ id: string }>>(invite)).data;
+
+    expect((await coOwner.request('POST', `/api/v1/shares/${id}/resend`)).status).toBe(403);
+    expect((await ctx.authed('POST', `/api/v1/shares/${id}/resend`)).status).toBe(200);
+  });
+
+  test('changing a share level keeps a Co-owner role the owner gave separately', async () => {
+    const given = await ctx.authed('POST', '/api/v1/role-assignments', {
+      userId: viewer.id,
+      roleId: builtInRoleId('co_owner'),
+      scopeId: vehicleId,
+    });
+    expect(given.status).toBe(201);
+
+    await ctx.authed('PUT', `/api/v1/shares/${await shareIdOf(viewer.id)}`, { level: 'editor' });
+
+    const roles = (await rolesOf(viewer.id)) as { role_id: string }[];
+    expect(roles.map((r) => r.role_id).sort()).toEqual(
+      [builtInRoleId('co_owner'), builtInRoleId('editor')].sort()
+    );
+  });
+});
+
+describe("a co-owner's per-person settings", () => {
+  const override = (userId: string, permission: string, effect: 'allow' | 'deny') => ({
+    userId,
+    scope: 'vehicle',
+    scopeId: vehicleId,
+    permission,
+    effect,
+  });
+
+  test('cannot give the Co-owner role or the right to manage access', async () => {
+    const role = await coOwner.request('POST', '/api/v1/role-assignments', {
+      userId: viewer.id,
+      roleId: builtInRoleId('co_owner'),
+      scopeId: vehicleId,
+    });
+    expect(role.status).toBe(403);
+    const manage = await coOwner.request(
+      'PUT',
+      '/api/v1/overrides',
+      override(viewer.id, 'vehicle.share.manage', 'allow')
+    );
+    expect(manage.status).toBe(403);
+    const loan = await coOwner.request(
+      'PUT',
+      '/api/v1/overrides',
+      override(viewer.id, 'vehicle.financing.read', 'allow')
+    );
+    expect(loan.status).toBe(200);
+  });
+
+  test("cannot change another co-owner's access", async () => {
+    const deny = await coOwner.request(
+      'PUT',
+      '/api/v1/overrides',
+      override(otherCoOwner.id, 'vehicle.read', 'deny')
+    );
+    expect(deny.status).toBe(403);
+    const query = `userId=${otherCoOwner.id}&scope=vehicle&scopeId=${vehicleId}&permission=vehicle.read`;
+    expect((await coOwner.request('DELETE', `/api/v1/overrides?${query}`)).status).toBe(403);
+    expect((await otherCoOwner.request('GET', `/api/v1/vehicles/${vehicleId}`)).status).toBe(200);
+  });
+
+  test('the owner still sets and clears them', async () => {
+    const deny = await ctx.authed(
+      'PUT',
+      '/api/v1/overrides',
+      override(otherCoOwner.id, 'vehicle.read', 'deny')
+    );
+    expect(deny.status).toBe(200);
+    expect((await otherCoOwner.request('GET', `/api/v1/vehicles/${vehicleId}`)).status).toBe(403);
+  });
 });
