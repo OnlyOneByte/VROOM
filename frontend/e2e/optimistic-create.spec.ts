@@ -91,7 +91,14 @@ test.describe('Adding an expense does not wait for the server', () => {
 		await expect(page).toHaveURL(/\/expenses\/new/);
 		await page.getByRole('radio', { name: 'Misc' }).click();
 		await page.getByLabel('Amount *').fill('9.99');
-		await page.getByRole('button', { name: 'Save expense' }).click({ timeout: 2000 });
+
+		const toast = page.locator('[data-sonner-toast]').filter({ hasText: 'Saved $12.34' });
+		const save = page.getByRole('button', { name: 'Save expense' });
+		await expect(toast.getByRole('button', { name: 'Undo' })).toBeVisible();
+		const toastBox = await toast.boundingBox();
+		const saveBox = await save.boundingBox();
+		expect(toastBox!.y + toastBox!.height).toBeLessThanOrEqual(saveBox!.y);
+		await save.click({ position: { x: 20, y: 4 }, timeout: 2000 });
 
 		await expect(page).toHaveURL(/\/expenses$/);
 		await expect.poll(() => posts.length).toBe(2);
