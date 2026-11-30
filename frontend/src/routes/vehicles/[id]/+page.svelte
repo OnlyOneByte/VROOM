@@ -108,7 +108,7 @@
 	let isLoadingStats = $derived(isLoadingSummary || isLoadingVehicleStats);
 	let vehicle = $state<Vehicle | null>(null);
 	let showingCachedVehicle = $state(false);
-	const TABS = ['overview', 'expenses', 'loan', 'odometer', 'insurance', 'trips'];
+	const TABS = ['overview', 'expenses', 'loan', 'odometer', 'insurance', 'trips', 'people'];
 	let activeTab = $state(
 		untrack(() => (data.tab && TABS.includes(data.tab) ? data.tab : 'overview'))
 	);
@@ -208,6 +208,7 @@
 	const loadFinanceTab = () => import('#lib/components/vehicles/FinanceTab.svelte');
 	const loadInsuranceTab = () => import('#lib/components/insurance/InsuranceTab.svelte');
 	const loadTripsTab = () => import('#lib/components/vehicles/VehicleTripsTab.svelte');
+	const loadPeopleTab = () => import('#lib/components/vehicles/PeopleTab.svelte');
 	const loadCompareCard = () => import('#lib/components/vehicles/CommunityCompareCard.svelte');
 	const loadPhotoCarousel = () => import('#lib/components/vehicles/VehiclePhotoCarousel.svelte');
 	const loadUploadDialog = () => import('#lib/components/common/MediaCaptureDialog.svelte');
@@ -325,6 +326,7 @@
 	});
 
 	let isOwner = $derived(!vehicle?.sharedAccess);
+	let managesSharing = $derived(isOwner || !!vehicle?.sharedAccess?.managesSharing);
 	let canWrite = $derived(!vehicle?.sharedAccess || vehicle.sharedAccess.level !== 'viewer');
 	let showAddExpenseAction = $derived(canWrite && activeTab !== 'odometer');
 	let addExpenseHref = $derived(
@@ -1046,13 +1048,13 @@
 				{/if}
 			</div>
 		</div>
-		{#if isOwner && !showingCachedVehicle && hasOpenedShare}
+		{#if managesSharing && !showingCachedVehicle && hasOpenedShare}
 			{#await loadShareDialog() then { default: ShareVehicleDialog }}
 				<ShareVehicleDialog
 					bind:open={shareOpen}
 					{vehicleId}
 					vehicleName={vehicleDisplayName}
-					canShareFinancials={isOwner}
+					canShareFinancials={isOwner || !!vehicle?.sharedAccess?.seesFinancials}
 					canAddCoOwner={isOwner}
 				/>
 			{/await}
@@ -1079,6 +1081,7 @@
 					<TabsTrigger value="odometer" class="shrink-0">Odometer</TabsTrigger>
 					<TabsTrigger value="insurance" class="shrink-0">Insurance</TabsTrigger>
 					<TabsTrigger value="trips" class="shrink-0">Trips</TabsTrigger>
+					<TabsTrigger value="people" class="shrink-0">People</TabsTrigger>
 				</TabsList>
 
 				<TabsContent value="overview" class="space-y-6">
@@ -1446,6 +1449,24 @@
 							{@render tabLoading()}
 						{:then { default: VehicleTripsTab }}
 							<VehicleTripsTab {vehicleId} {distanceUnit} />
+						{:catch}
+							{@render tabLoadError()}
+						{/await}
+					{/if}
+				</TabsContent>
+
+				<TabsContent value="people" class="space-y-6">
+					{#if visitedTabs['people']}
+						{#await loadPeopleTab()}
+							{@render tabLoading()}
+						{:then { default: PeopleTab }}
+							<PeopleTab
+								{vehicleId}
+								vehicleName={vehicleDisplayName}
+								sharedAccess={vehicle.sharedAccess}
+								onShare={openShare}
+								onLeft={() => goto(resolve(routes.vehicles))}
+							/>
 						{:catch}
 							{@render tabLoadError()}
 						{/await}

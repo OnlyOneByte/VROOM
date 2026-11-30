@@ -45,6 +45,13 @@ export const permissionApi = {
 			.permissions;
 	},
 
+	async capabilities(): Promise<{
+		permissions: PermissionDescriptor[];
+		roles: { key: string; name: string; scope: string; permissions: string[] }[];
+	}> {
+		return apiClient.get('/auth/capabilities');
+	},
+
 	async vehicleRoles(): Promise<VehicleRole[]> {
 		return apiClient.get<VehicleRole[]>(`/roles${buildQueryString({ scope: 'vehicle' })}`);
 	},

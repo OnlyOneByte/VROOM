@@ -203,6 +203,7 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
 
   'POST /api/v1/shares': 'vehicle.share.manage',
   'GET /api/v1/shares/granted': 'vehicle.share.read',
+  'GET /api/v1/shares/vehicle/:id': 'vehicle.share.manage',
   'PUT /api/v1/shares/:id': 'vehicle.share.manage',
   'DELETE /api/v1/shares/:id': 'vehicle.share.manage',
   'POST /api/v1/shares/:id/resend': 'vehicle.share.manage',

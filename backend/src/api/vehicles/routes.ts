@@ -69,6 +69,8 @@ interface SharedAccess {
   sharedBy: string;
   seesFinancials: boolean;
   writesTrips: boolean;
+  managesSharing?: boolean;
+  shareId?: string;
 }
 
 const VIN_PATTERN = new RegExp(
@@ -420,6 +422,11 @@ routes.get(
           kind: 'vehicle',
           vehicleId: id,
         }).allow,
+        managesSharing: requestResolver(c).can('vehicle.share.manage', {
+          kind: 'vehicle',
+          vehicleId: id,
+        }).allow,
+        shareId: grant?.shareId,
       };
     }
 

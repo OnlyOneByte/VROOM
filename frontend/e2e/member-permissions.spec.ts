@@ -27,7 +27,7 @@ async function mockSharing(page: Page) {
 	let gate: Promise<void> = Promise.resolve();
 	const overrideWrites: unknown[] = [];
 	const roleWrites: unknown[] = [];
-	await page.route('**/api/v1/shares/granted', route =>
+	await page.route('**/api/v1/shares/vehicle/*', route =>
 		fulfillData(route, [
 			{
 				id: 's1',

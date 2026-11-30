@@ -441,7 +441,11 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 		}
 		if (path === '/reminders') return fulfillData(route, []);
 
-		if (path === '/shares/received' || path === '/shares/granted') {
+		if (
+			path === '/shares/received' ||
+			path === '/shares/granted' ||
+			path.startsWith('/shares/vehicle/')
+		) {
 			return fulfillData(route, []);
 		}
 
