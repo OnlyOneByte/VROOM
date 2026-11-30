@@ -74,6 +74,7 @@
 			title="Keep this expense?"
 			description="{label} stays as it is. The delete you made offline is dropped from this device and won't be sent again."
 			confirmLabel="Keep expense"
+			destructive={false}
 			onConfirm={() => {
 				const changeId = pending.changeId;
 				if (!changeId) return;
