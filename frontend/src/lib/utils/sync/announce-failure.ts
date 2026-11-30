@@ -7,6 +7,10 @@ import { formatCurrency, formatDate } from '#lib/utils/formatters.ts';
 import { getCategoryLabel } from '#lib/utils/chart-colors.ts';
 import type { OfflineExpense } from '../offline-storage';
 
+export const PHOTO_UPLOAD_FAILED = "A photo couldn't be uploaded";
+export const SAVED_BUT_PHOTO_FAILED =
+	"Saved the expense, but the receipt didn't upload. Try again.";
+
 export const saveFailureToastId = (entryId: string) => `save-failed-${entryId}`;
 
 export function queuedEditHref(entryId: string, returnTo: string): string {
@@ -19,8 +23,22 @@ export function announceSaveFailure(
 	retry: () => void
 ): void {
 	if (!browser) return;
+	if (entry.serverId) {
+		appStore.addNotification({
+			type: 'error',
+			urgent: true,
+			message: SAVED_BUT_PHOTO_FAILED,
+			description: reason.startsWith(PHOTO_UPLOAD_FAILED)
+				? reason.slice(PHOTO_UPLOAD_FAILED.length).replace(/^:\s*/, '')
+				: reason,
+			toastId: saveFailureToastId(entry.id),
+			duration: Number.POSITIVE_INFINITY,
+			action: { label: 'Try again', onClick: retry }
+		});
+		return;
+	}
 	const returnTo = `${location.pathname}${location.search}`;
-	const editable = !!entry.needsAttention && !entry.serverId;
+	const editable = !!entry.needsAttention;
 	appStore.addNotification({
 		type: 'error',
 		urgent: true,

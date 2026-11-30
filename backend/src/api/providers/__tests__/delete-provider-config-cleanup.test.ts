@@ -108,8 +108,57 @@ describe('DELETE /providers/:id scrubs the provider from storage + backup config
 
     const after = await getSettings();
     expect(after.storageConfig.defaults.vehicle_photos).toBe(keep);
-    expect(after.storageConfig.defaults.expense_receipts).toBeNull();
+    expect(after.storageConfig.defaults.expense_receipts, 'falls back to Keep').toBe(keep);
     expect(after.storageConfig.providerCategories[keep]).toBeDefined();
     expect(after.storageConfig.providerCategories[drop]).toBeUndefined();
+  });
+
+  test('a deleted default falls back to null when no other storage has that category on', async () => {
+    const keep = await createS3Provider('Keep');
+    const drop = await createS3Provider('Drop');
+    const receiptsOff = { ...categoryMap(), expense_receipts: { enabled: false, folderPath: 'r' } };
+
+    await ctx.authed('PUT', '/api/v1/settings', {
+      storageConfig: {
+        defaults: defaults({ vehicle_photos: drop, expense_receipts: drop }),
+        providerCategories: { [keep]: receiptsOff, [drop]: categoryMap() },
+      },
+    });
+
+    const del = await ctx.authed('DELETE', `/api/v1/providers/${drop}`);
+    expect(del.status).toBe(204);
+
+    const after = await getSettings();
+    expect(after.storageConfig.defaults.vehicle_photos).toBe(keep);
+    expect(after.storageConfig.defaults.expense_receipts).toBeNull();
+  });
+});
+
+describe('POST /providers makes the first storage the default photo source', () => {
+  test('the first storage becomes the default for every photo category', async () => {
+    const first = await createS3Provider('First');
+
+    const { storageConfig } = await getSettings();
+    expect(storageConfig.defaults).toEqual(
+      defaults({
+        vehicle_photos: first,
+        expense_receipts: first,
+        insurance_docs: first,
+        odometer_readings: first,
+      })
+    );
+  });
+
+  test('a later storage fills only categories that have no default', async () => {
+    const first = await createS3Provider('First');
+    await ctx.authed('PUT', '/api/v1/settings', {
+      storageConfig: { defaults: { insurance_docs: null }, providerCategories: {} },
+    });
+
+    const second = await createS3Provider('Second');
+
+    const { storageConfig } = await getSettings();
+    expect(storageConfig.defaults.expense_receipts).toBe(first);
+    expect(storageConfig.defaults.insurance_docs).toBe(second);
   });
 });

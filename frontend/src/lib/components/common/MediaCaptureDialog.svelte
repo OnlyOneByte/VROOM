@@ -8,6 +8,9 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { routes } from '#lib/routes.ts';
 	import { providerApi } from '#lib/services/provider-api.ts';
+	import { settingsStore } from '#lib/stores/settings.svelte.ts';
+	import { PHOTO_CATEGORY_LABELS } from '#lib/constants/ui.ts';
+	import type { PhotoCategory } from '#lib/types/index.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import UploadTab from './media/UploadTab.svelte';
 	import CameraTab from './media/CameraTab.svelte';
@@ -22,6 +25,7 @@
 		acceptedTypes?: string[];
 		maxFileSize?: number;
 		multiple?: boolean;
+		category?: PhotoCategory;
 		onUpload: (_file: File) => Promise<unknown>;
 		onUploadComplete?: (_result: unknown) => void;
 		onClose: () => void;
@@ -34,6 +38,7 @@
 		acceptedTypes = DEFAULT_IMAGE_TYPES,
 		maxFileSize = DEFAULT_MAX_SIZE,
 		multiple = true,
+		category,
 		onUpload,
 		onUploadComplete,
 		onClose
@@ -50,12 +55,22 @@
 	let hasCameraSupport = $derived(browser && !!navigator.mediaDevices?.getUserMedia);
 
 	let hasStorageProvider = $state<boolean | null>(null);
+	let missingPhotoSource = $state(false);
 
 	async function checkStorageProvider() {
 		hasStorageProvider = null;
+		missingPhotoSource = false;
 		try {
-			const providers = await providerApi.getProviders('storage');
+			const [providers] = await Promise.all([
+				providerApi.getProviders('storage'),
+				category && settingsStore.load()
+			]);
 			hasStorageProvider = providers.length > 0;
+			missingPhotoSource =
+				!!category &&
+				hasStorageProvider &&
+				!!settingsStore.settings &&
+				!settingsStore.settings.storageConfig?.defaults?.[category];
 		} catch {
 			hasStorageProvider = true;
 		}
@@ -171,6 +186,29 @@
 					<Button variant="outline" onclick={handleClose}>Cancel</Button>
 					<Button href={resolve(routes.settingsStorage)} onclick={handleClose}>
 						Set up storage
+					</Button>
+				</Dialog.Footer>
+			</div>
+		{:else if missingPhotoSource && category}
+			<div class="space-y-4 py-2">
+				<div class="flex items-start gap-3 rounded-lg border border-border bg-muted/50 p-4">
+					<HardDrive class="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
+					<div class="min-w-0">
+						<p class="text-sm font-medium text-foreground">
+							{PHOTO_CATEGORY_LABELS[category]} have no storage yet
+						</p>
+						<p class="mt-1 text-sm text-muted-foreground">
+							Pick which storage holds them under Default photo source, then add files here.
+						</p>
+					</div>
+				</div>
+				<Dialog.Footer>
+					<Button variant="outline" onclick={handleClose}>Cancel</Button>
+					<Button
+						href="{resolve(routes.settingsStorage)}#default-photo-source"
+						onclick={handleClose}
+					>
+						Choose a photo source
 					</Button>
 				</Dialog.Footer>
 			</div>

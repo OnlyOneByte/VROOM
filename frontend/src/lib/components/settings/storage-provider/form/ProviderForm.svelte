@@ -26,6 +26,7 @@
 	import { routes } from '#lib/routes.ts';
 	import {
 		defaultFolderSettings,
+		newProviderDefaults,
 		providerIcon,
 		providerUi,
 		supportsSheetsBackup,
@@ -318,7 +319,9 @@
 			try {
 				await settingsStore.update({
 					storageConfig: {
-						defaults: storageDefaults as StorageConfig['defaults'],
+						defaults: (isEditMode
+							? storageDefaults
+							: newProviderDefaults(storageDefaults, folderSettings)) as StorageConfig['defaults'],
 						providerCategories: {
 							[resultId]: folderSettings
 						}

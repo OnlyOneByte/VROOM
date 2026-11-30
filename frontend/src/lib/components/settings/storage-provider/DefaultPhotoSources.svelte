@@ -185,7 +185,7 @@
 	}
 </script>
 
-<div class="space-y-4">
+<div id="default-photo-source" class="scroll-mt-20 space-y-4">
 	<div class="flex items-center gap-2">
 		<Camera class="h-4 w-4 text-muted-foreground" />
 		<p class="text-sm font-medium">Default photo source</p>

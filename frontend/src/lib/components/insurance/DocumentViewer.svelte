@@ -203,6 +203,7 @@
 	title="Upload documents"
 	description="Upload or capture insurance documents (JPEG, PNG, WebP, PDF up to 10MB)"
 	acceptedTypes={ALLOWED_TYPES}
+	category="insurance_docs"
 	onUpload={file => insuranceApi.uploadEntityDocument(entityType, entityId, file)}
 	onUploadComplete={handleUploadComplete}
 	onClose={() => (uploadOpen = false)}

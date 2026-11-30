@@ -46,7 +46,7 @@ import { userTimeZone } from '#lib/services/analytics-api.ts';
 import { fromBackendExpense } from '#lib/services/api-transformer.ts';
 import type { BackendExpenseResponse } from '#lib/types/index.ts';
 import { browser } from '$app/env';
-import { announceSaveFailure, clearSaveFailure } from './announce-failure';
+import { announceSaveFailure, clearSaveFailure, PHOTO_UPLOAD_FAILED } from './announce-failure';
 import { rememberSynced } from './recently-synced.svelte';
 
 export type { SyncConflict, SyncConfig };
@@ -421,7 +421,7 @@ class SyncManager {
 			return {
 				success: false,
 				failureKind: 'terminal',
-				error: `A photo couldn't be uploaded: ${extractErrorMessage(error, 'Unknown error')}`,
+				error: `${PHOTO_UPLOAD_FAILED}: ${extractErrorMessage(error, 'Unknown error')}`,
 				serverId
 			};
 		}

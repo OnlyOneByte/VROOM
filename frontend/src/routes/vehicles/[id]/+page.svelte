@@ -1499,6 +1499,7 @@
 					bind:open={showUploadDialog}
 					title="Upload vehicle photos"
 					description="Upload or capture photos of your vehicle (JPEG, PNG, WebP up to 10MB)"
+					category="vehicle_photos"
 					onUpload={file => vehicleApi.uploadPhoto(vehicleId, file)}
 					onUploadComplete={result => handlePhotoUploadComplete(result as Photo)}
 					onClose={() => (showUploadDialog = false)}
