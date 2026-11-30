@@ -1,6 +1,6 @@
 import { lookup } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
-import { and, count, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, count, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { DEMO_USER_ID } from '../api/auth/demo-account';
 import { appContext } from '../app-context';
 import { CONFIG } from '../config';
@@ -229,12 +229,6 @@ export async function privateEndpointPolicy(): Promise<PrivateEndpointPolicy> {
 export const PRIVATE_NETWORK_PERMISSION = 'server.private_network.use';
 
 export async function isNetworkAdmin(userId: string): Promise<boolean> {
-  const row = await appContext()
-    .asyncDb.select({ email: users.email })
-    .from(users)
-    .where(eq(users.id, userId))
-    .then(firstRow);
-  if (row?.email && CONFIG.adminEmails.includes(row.email.toLowerCase())) return true;
   const server = { kind: 'server' } as const;
   const resolver = await resolverFor(userId, [server]);
   return resolver.can(PRIVATE_NETWORK_PERMISSION, server).allow;

@@ -597,6 +597,7 @@ describe('with ADMIN_EMAILS set, only admins reach private targets', () => {
   beforeEach(async () => {
     previousAdmins = admin.adminEmails;
     admin.adminEmails = [ctx.user.email.toLowerCase()];
+    await assignServerRole(appContext().asyncDb, ctx.user.id, 'admin');
     memberId = `member-${crypto.randomUUID()}`;
     await ctx.sql.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
       memberId,
@@ -613,6 +614,35 @@ describe('with ADMIN_EMAILS set, only admins reach private targets', () => {
   test('the admin can save a LAN endpoint even though a second account exists', async () => {
     const res = await ctx.authed('POST', '/api/v1/providers', s3Body('http://192.168.1.20:9000'));
     expect(res.status).toBe(201);
+  });
+
+  test('a listed email alone does not reach private targets without the admin role', async () => {
+    admin.adminEmails = [ctx.user.email.toLowerCase(), `${memberId}@example.com`];
+    expect(
+      (await member.request('POST', '/api/v1/providers', s3Body('http://192.168.1.20:9000'))).status
+    ).toBe(400);
+  });
+
+  test('a disabled admin does not reach private targets', async () => {
+    await ctx.sql.run(
+      'INSERT INTO role_assignments (id, user_id, role_id, scope_id, granted_by) VALUES (?, ?, ?, NULL, ?)',
+      [`ra-${memberId}`, memberId, builtInRoleId('admin'), ctx.user.id]
+    );
+    await ctx.sql.run('UPDATE users SET disabled_at = ? WHERE id = ?', [Date.now(), memberId]);
+    const policy = await privateEndpointPolicyFor(memberId);
+    const handler = s3RequestHandlerFor(policy) as unknown as {
+      handle: (request: unknown) => Promise<unknown>;
+    };
+    await expect(
+      handler.handle({
+        protocol: 'http:',
+        hostname: '192.168.1.20',
+        port: 9000,
+        path: '/',
+        method: 'GET',
+        headers: {},
+      })
+    ).rejects.toThrow(ValidationError);
   });
 
   test('a user who holds the built-in admin role, but is not listed in ADMIN_EMAILS, is an admin too', async () => {
