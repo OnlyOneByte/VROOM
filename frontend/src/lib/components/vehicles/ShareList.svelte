@@ -227,9 +227,9 @@
 									variant="outline"
 									onclick={() => resend(share)}
 									aria-disabled={resendingId === share.id || undefined}
-									aria-label="{resendingId === share.id
-										? 'Sending'
-										: 'Send again'} to {personLabel(share)}"
+									aria-label="{resendingId === share.id ? 'Sending' : 'Send again'} to {personLabel(
+										share
+									)}"
 								>
 									{resendingId === share.id ? 'Sending…' : 'Send again'}
 								</Button>

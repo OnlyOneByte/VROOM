@@ -181,7 +181,13 @@
 		<div class="mt-2 min-w-0">
 			<h3 class="mb-2 text-sm font-medium text-muted-foreground">People with access</h3>
 			{#if vehicleId}
-				<ShareList bind:this={list} {vehicleId} {vehicleName} {canShareFinancials} {canAddCoOwner} />
+				<ShareList
+					bind:this={list}
+					{vehicleId}
+					{vehicleName}
+					{canShareFinancials}
+					{canAddCoOwner}
+				/>
 			{/if}
 		</div>
 	</Dialog.Content>

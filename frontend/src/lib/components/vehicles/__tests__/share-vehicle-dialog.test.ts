@@ -692,6 +692,8 @@ describe('ShareVehicleDialog loan and insurance details', () => {
 		answerReload([sam]);
 		await settle();
 
-		expect(screen.getByRole('switch', { name: 'Loan and insurance details for Sam' })).toBeChecked();
+		expect(
+			screen.getByRole('switch', { name: 'Loan and insurance details for Sam' })
+		).toBeChecked();
 	});
 });

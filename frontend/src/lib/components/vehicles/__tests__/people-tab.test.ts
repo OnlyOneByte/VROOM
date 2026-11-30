@@ -22,9 +22,19 @@ const capabilities = {
 		{ id: 'vehicle.delete', label: 'Delete the vehicle', scope: 'vehicle', grantable: false }
 	],
 	roles: [
-		{ key: 'co_owner', name: 'Co-owner', scope: 'vehicle', permissions: ['vehicle.read', 'vehicle.expense.write'] },
+		{
+			key: 'co_owner',
+			name: 'Co-owner',
+			scope: 'vehicle',
+			permissions: ['vehicle.read', 'vehicle.expense.write']
+		},
 		{ key: 'viewer', name: 'Viewer', scope: 'vehicle', permissions: ['vehicle.read'] },
-		{ key: 'editor', name: 'Editor', scope: 'vehicle', permissions: ['vehicle.read', 'vehicle.expense.write'] }
+		{
+			key: 'editor',
+			name: 'Editor',
+			scope: 'vehicle',
+			permissions: ['vehicle.read', 'vehicle.expense.write']
+		}
 	]
 };
 vi.mock('#lib/services/permission-api.ts', () => ({
@@ -113,11 +123,11 @@ describe('People tab', () => {
 			.map(h => h.textContent?.trim());
 		expect(headers).toEqual(['Can', 'Viewer', 'Editor', 'Co-owner']);
 		const expenses = within(table).getByRole('row', { name: /Add expenses/ });
-		expect(within(expenses).getAllByRole('cell').map(c => c.textContent?.trim())).toEqual([
-			'No',
-			'Yes',
-			'Yes'
-		]);
+		expect(
+			within(expenses)
+				.getAllByRole('cell')
+				.map(c => c.textContent?.trim())
+		).toEqual(['No', 'Yes', 'Yes']);
 		expect(within(table).queryByText('Delete the vehicle')).toBeNull();
 	});
 });

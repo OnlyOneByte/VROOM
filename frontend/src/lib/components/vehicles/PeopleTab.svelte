@@ -55,7 +55,9 @@
 
 	const SHARE_ROLES = ['viewer', 'editor', 'co_owner'];
 	let roleColumns = $derived(
-		SHARE_ROLES.flatMap(key => capabilities?.roles.find(r => r.key === key && r.scope === 'vehicle') ?? [])
+		SHARE_ROLES.flatMap(
+			key => capabilities?.roles.find(r => r.key === key && r.scope === 'vehicle') ?? []
+		)
 	);
 	let roleRows = $derived(
 		(capabilities?.permissions ?? []).filter(p => p.scope === 'vehicle' && p.grantable)
@@ -99,7 +101,12 @@
 		{#if loading && people.length === 0}
 			<Skeleton class="h-12 w-full" />
 		{:else if loadError}
-			<LoadErrorCard compact title="Couldn't load who has access" message={loadError} onRetry={load} />
+			<LoadErrorCard
+				compact
+				title="Couldn't load who has access"
+				message={loadError}
+				onRetry={load}
+			/>
 		{:else}
 			{#if owner}
 				<div class="flex items-center justify-between gap-3 rounded-md border px-3 py-2.5">

@@ -29,6 +29,18 @@ const ALLOWED: Record<string, Exception> = {
     roles: ['coOwner'],
     why: 'A co-owner manages members; role and override changes name the member by this id.',
   },
+  'GET /api/v1/shares/vehicle/:id $.data[].id': {
+    roles: ['coOwner'],
+    why: 'A co-owner changes or removes each share by this id.',
+  },
+  'GET /api/v1/shares/vehicle/:id $.data[].sharedWithId': {
+    roles: ['coOwner'],
+    why: "A co-owner opens a member's permissions by this id, as from the people list.",
+  },
+  'GET /api/v1/shares/vehicle/:id $.data[].sharedWithEmail': {
+    roles: ['coOwner'],
+    why: 'A co-owner manages invitations, which are known only by the email they went to.',
+  },
   'POST /api/v1/role-assignments $.data.userId': {
     roles: ['coOwner'],
     why: 'Echoes the member the co-owner just assigned a role to.',

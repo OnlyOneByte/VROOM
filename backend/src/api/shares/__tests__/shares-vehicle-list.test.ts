@@ -34,8 +34,7 @@ const shareOf = async (userId: string) =>
     }
   ).id;
 
-const list = (request: TestApp['authed']) =>
-  request('GET', `/api/v1/shares/vehicle/${vehicleId}`);
+const list = (request: TestApp['authed']) => request('GET', `/api/v1/shares/vehicle/${vehicleId}`);
 
 describe("a vehicle's list of people with access", () => {
   test('shows members and open invitations to the owner and to anyone who manages access', async () => {

@@ -269,6 +269,7 @@ src/api/shares/__tests__/shares-invite-expiry.test.ts
 src/api/shares/__tests__/shares-invite-limits.test.ts
 src/api/shares/__tests__/shares-invite-unknown-email.test.ts
 src/api/shares/__tests__/shares-routes.test.ts
+src/api/shares/__tests__/shares-vehicle-list.test.ts
 src/api/signup/__tests__/first-admin-sign-in.test.ts
 src/api/signup/__tests__/signup-http.test.ts
 src/api/sync/__tests__/async-tx-atomicity.test.ts

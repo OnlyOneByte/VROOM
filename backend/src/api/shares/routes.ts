@@ -25,12 +25,7 @@ import {
 } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { rateLimiter } from '../../middleware/rate-limit';
-import {
-  authorize,
-  ownAccount,
-  type ResourceOf,
-  vehicleParam,
-} from '../../permissions/authorize';
+import { authorize, ownAccount, type ResourceOf, vehicleParam } from '../../permissions/authorize';
 import {
   changeShareRole,
   endVehicleMembership,
@@ -387,7 +382,10 @@ routes.get(
       isActiveShareStatus(s.status)
     );
     const listed = await withUsage(ownerId, shares);
-    return c.json({ success: true, data: listed.map((s) => withoutShareOwner(c, s)) });
+    return c.json({
+      success: true,
+      data: listed.map(({ invitedEmail: _invited, ...s }) => withoutShareOwner(c, s)),
+    });
   }
 );
 
