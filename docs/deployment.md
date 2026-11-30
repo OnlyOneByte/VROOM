@@ -785,7 +785,9 @@ If no one can manage the server any more (every admin is turned off, or there is
 - in the container: `docker compose exec backend bun dist/scripts/recover-admin.js --email you@example.com`
 - from a checkout, in `backend/`: `bun run admin:recover --email you@example.com`
 
-It finds the account that uses that email (case doesn't matter), turns it back on, approves it if it was waiting, and makes it an admin. It prints what it changed and records the recovery in the audit log. It refuses an email no account uses and the demo account, and exits with an error then. The account signs in as usual afterwards.
+It finds the account that uses that email (case doesn't matter), turns it back on, approves it if it was waiting, makes it an admin and removes any server permission denials set on it. It changes no other account. It prints what it changed and records the recovery in the audit log. It refuses an email no account uses and the demo account, and exits with an error then. The account signs in as usual afterwards.
+
+The command applies any pending database migrations first, as the server does at startup, so run it from the same version as the server: the container image, or a checkout of the same release.
 
 ## Audit log
 

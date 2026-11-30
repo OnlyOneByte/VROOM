@@ -17,7 +17,7 @@ const AUDIT_DETAIL_KEYS = {
   'override.set': ['permission', 'effect'],
   'override.cleared': ['permission'],
   'admin.first_assigned': ['via'],
-  'admin.recovered': ['enabled', 'approved', 'promoted'],
+  'admin.recovered': ['enabled', 'approved', 'promoted', 'clearedDenials'],
 } as const;
 
 export type AuditAction = keyof typeof AUDIT_DETAIL_KEYS;

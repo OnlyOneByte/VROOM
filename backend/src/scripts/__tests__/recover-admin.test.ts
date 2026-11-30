@@ -6,7 +6,13 @@ import { join } from 'node:path';
 import { and, eq, isNull } from 'drizzle-orm';
 import { DEMO_USER_ID } from '../../api/auth/demo-account';
 import { appContext } from '../../app-context';
-import { auditEvents, roleAssignments, serverSettings, users } from '../../db/schema';
+import {
+  auditEvents,
+  permissionOverrides,
+  roleAssignments,
+  serverSettings,
+  users,
+} from '../../db/schema';
 import { assignServerRole, builtInRoleId } from '../../permissions/grants';
 import {
   createTestApp,
@@ -67,6 +73,7 @@ describe('recovering an admin', () => {
       enabled: false,
       approved: false,
       promoted: true,
+      clearedDenials: 0,
     });
     const [settings] = await db().select().from(serverSettings);
     expect(settings?.adminAssignedAt).not.toBeNull();
@@ -96,6 +103,34 @@ describe('recovering an admin', () => {
 
     expect(report).toMatchObject({ approved: true, promoted: true });
     expect(await canReadAudit(ctx.user.id)).toBe(true);
+  });
+
+  test('removes server permission denials that would block the recovered admin', async () => {
+    await removeEveryAdmin();
+    for (const permission of ['server.roles.manage', 'server.audit.read']) {
+      await db()
+        .insert(permissionOverrides)
+        .values({ userId: ctx.user.id, scope: 'server', permission, effect: 'deny' });
+    }
+
+    const report = await recoverAdmin(db(), ctx.user.email);
+
+    expect(report.clearedDenials).toBe(2);
+    expect(await canReadAudit(ctx.user.id)).toBe(true);
+    expect(describeRecovery(report)).toBe(
+      `Recovered ${ctx.user.email}: made it an admin, removed 2 server permission denials.`
+    );
+    const [row] = await recoveryRows();
+    expect(JSON.parse(row?.details ?? '{}')).toMatchObject({ clearedDenials: 2 });
+  });
+
+  test('matches an email stored with capitals', async () => {
+    await ctx.sql.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
+      'mixed-case',
+      'Mixed.Case@Example.com',
+      'Mixed',
+    ]);
+    expect((await recoverAdmin(db(), 'mixed.case@example.com')).userId).toBe('mixed-case');
   });
 
   test('says when there was nothing to change', async () => {
@@ -156,6 +191,11 @@ describe.skipIf(ON_POSTGRES)('the recovery command', () => {
   test('recovers an account by email and says what changed', () => {
     expect(run(['--email', 'nobody@example.com']).code).toBe(1);
     const file = new Database(join(dir, 'vroom.db'));
+    file.run('INSERT OR IGNORE INTO server_settings (id) VALUES (1)');
+    file.run('UPDATE server_settings SET admin_assigned_at = NULL');
+    file.run(
+      "INSERT INTO users (id, email, display_name, created_at) VALUES ('older', 'older@example.com', 'Older', 1)"
+    );
     file.run(
       "INSERT INTO users (id, email, display_name) VALUES ('host-1', 'owner@example.com', 'Owner')"
     );
@@ -163,5 +203,11 @@ describe.skipIf(ON_POSTGRES)('the recovery command', () => {
     const recovered = run(['--email=Owner@Example.com']);
     expect(recovered.code, recovered.output).toBe(0);
     expect(recovered.output).toContain('Recovered owner@example.com: made it an admin.');
+    const after = new Database(join(dir, 'vroom.db'));
+    const admins = after
+      .query("SELECT user_id FROM role_assignments WHERE role_id = 'builtin_admin'")
+      .all();
+    after.close();
+    expect(admins).toEqual([{ user_id: 'host-1' }]);
   }, 70_000);
 });
