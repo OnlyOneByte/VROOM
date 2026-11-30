@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { ValidationError } from '../../../../errors';
-import { fetchOutbound, type PrivateEndpointPolicy } from '../../../../utils/outbound-url';
+import {
+  EndpointNotAllowedError,
+  fetchOutbound,
+  type PrivateEndpointPolicy,
+} from '../../../../utils/outbound-url';
 import { assertSafeStoragePath } from '../../../../utils/paths';
 import { OPERATION_TIMEOUTS } from '../../../../utils/timeout';
 import {
@@ -161,6 +165,7 @@ export class WebDavProvider implements StorageProvider {
       const credentialFailure = credentialFailureOf(error);
       if (credentialFailure) throw credentialFailure;
       if (isProviderBusy(error)) throw error;
+      if (error instanceof EndpointNotAllowedError) throw error;
       if (isMissingObject(error)) {
         throw new ProviderConfigError(
           "The WebDAV folder doesn't exist. Check the URL, then test again."

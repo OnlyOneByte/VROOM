@@ -567,6 +567,35 @@ routes.get('/callback/link/:authProvider', authRateLimiter, async (c) => {
   return c.redirect(profileRedirect('success=linked'));
 });
 
+async function signInExistingUser(
+  authRow: { id: string; userId: string },
+  userInfo: Parameters<typeof updateExistingUserProfile>[2] & { email: string }
+): Promise<{ userId: string } | { redirect: string }> {
+  const { userId } = authRow;
+  if (await isDisabledAccount(userId)) {
+    return { redirect: `${CONFIG.frontend.url}/auth?auth_error=account_disabled` };
+  }
+  await updateExistingUserProfile(userId, authRow.id, userInfo);
+  if (
+    await appContext().asyncDb.transaction((tx) =>
+      confirmListedAdminOnSignIn(tx, userId, userInfo.email)
+    )
+  ) {
+    logger.info('Listed admin account confirmed at sign-in', { userId });
+  }
+  await attachPendingInvitesOnSignIn(userId);
+  return { userId };
+}
+
+async function isDisabledAccount(userId: string): Promise<boolean> {
+  const [row] = await appContext()
+    .asyncDb.select({ disabledAt: users.disabledAt })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  return row?.disabledAt != null;
+}
+
 async function createAuthSession(
   c: Context,
   userId: string,
@@ -577,6 +606,11 @@ async function createAuthSession(
   const session = await appContext().lucia.createSession(userId, details);
   const stillLinked = await appContext().asyncDb.transaction(async (tx) => {
     await holdSignInMethods(tx, userId);
+    const [owner] = await tx
+      .select({ disabledAt: users.disabledAt })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
     const [link] = await tx
       .select({ id: userProviders.id })
       .from(userProviders)
@@ -589,8 +623,9 @@ async function createAuthSession(
         )
       )
       .limit(1);
-    if (!link) await tx.delete(sessions).where(eq(sessions.id, storedSessionId(session.id)));
-    return link !== undefined;
+    const allowed = link !== undefined && owner !== undefined && owner.disabledAt === null;
+    if (!allowed) await tx.delete(sessions).where(eq(sessions.id, storedSessionId(session.id)));
+    return allowed;
   });
   if (!stillLinked) return false;
   setSessionCookie(c, appContext().lucia.sessionCookieName, session);
@@ -665,24 +700,11 @@ routes.get('/callback/:authProvider', authRateLimiter, async (c) => {
     userInfo.providerAccountId
   );
 
-  let userId: string;
-  if (existingAuthRow) {
-    userId = existingAuthRow.userId;
-    await updateExistingUserProfile(userId, existingAuthRow.id, userInfo);
-    const signedIn = existingAuthRow.userId;
-    if (
-      await appContext().asyncDb.transaction((tx) =>
-        confirmListedAdminOnSignIn(tx, signedIn, userInfo.email)
-      )
-    ) {
-      logger.info('Listed admin account confirmed at sign-in', { userId });
-    }
-    await attachPendingInvitesOnSignIn(userId);
-  } else {
-    const resolution = await resolveNewUser(authProviderId, userInfo);
-    if ('redirect' in resolution) return c.redirect(resolution.redirect);
-    userId = resolution.userId;
-  }
+  const signIn = existingAuthRow
+    ? await signInExistingUser(existingAuthRow, userInfo)
+    : await resolveNewUser(authProviderId, userInfo);
+  if ('redirect' in signIn) return c.redirect(signIn.redirect);
+  const { userId } = signIn;
 
   if (!(await createAuthSession(c, userId, authProviderId, userInfo.providerAccountId))) {
     return c.redirect(authRedirect('auth_error=invalid_state'));

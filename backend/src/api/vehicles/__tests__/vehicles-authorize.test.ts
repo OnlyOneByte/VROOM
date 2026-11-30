@@ -44,7 +44,7 @@ describe('vehicles resolve through can() for every role', () => {
     expect(await status(m.coOwner.request, 'PUT', car, { nickname: 'Ours' })).toBe(200);
     expect(await status(m.editor.request, 'PUT', car, { nickname: 'Mine' })).toBe(403);
     expect(await status(m.viewer.request, 'PUT', car, { nickname: 'Mine' })).toBe(403);
-    expect(await status(m.disabled.request, 'PUT', car, { nickname: 'Mine' })).toBe(403);
+    expect(await status(m.disabled.request, 'PUT', car, { nickname: 'Mine' })).toBe(401);
     expect(await status(m.stranger.request, 'PUT', car, { nickname: 'Mine' })).toBe(404);
     await overrideOn(ctx, CAR, m.coOwner, 'vehicle.write', 'deny');
     expect(await status(m.coOwner.request, 'PUT', car, { nickname: 'Ours' })).toBe(403);
@@ -102,8 +102,8 @@ describe('vehicles resolve through can() for every role', () => {
   });
 
   test('a disabled account cannot list or add vehicles', async () => {
-    expect(await status(m.disabled.request, 'GET', '/api/v1/vehicles')).toBe(403);
+    expect(await status(m.disabled.request, 'GET', '/api/v1/vehicles')).toBe(401);
     const body = { make: 'Ford', model: 'Focus', year: 2019 };
-    expect(await status(m.disabled.request, 'POST', '/api/v1/vehicles', body)).toBe(403);
+    expect(await status(m.disabled.request, 'POST', '/api/v1/vehicles', body)).toBe(401);
   });
 });

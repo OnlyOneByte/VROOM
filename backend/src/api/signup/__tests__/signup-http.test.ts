@@ -195,6 +195,18 @@ describe('sign-up modes', () => {
     const boss = (await signUp('Boss@Example.com')) as { userId: string };
     expect(await serverRoles(boss.userId)).toEqual(['builtin_admin', 'builtin_member']);
   });
+
+  test('with ADMIN_EMAILS set, a listed sign-up after the admin was removed does not become admin', async () => {
+    await ctx.sql.run('DELETE FROM users');
+    await ctx.sql.run('DELETE FROM server_settings');
+    adminConfig.adminEmails = ['boss@example.com', 'deputy@example.com'];
+    const boss = (await signUp('boss@example.com')) as { userId: string };
+    expect(await serverRoles(boss.userId)).toContain('builtin_admin');
+    await ctx.sql.run("DELETE FROM role_assignments WHERE role_id = 'builtin_admin'");
+    await setMode('open');
+    const deputy = (await signUp('deputy@example.com')) as { userId: string };
+    expect(await serverRoles(deputy.userId)).toEqual(['builtin_member']);
+  });
 });
 
 describe('a server with no admin', () => {
@@ -228,6 +240,13 @@ describe('a server with no admin', () => {
     await ctx.sql.run('DELETE FROM role_assignments');
     expect(await (await asyncDb()).transaction((tx) => ensureServerAdmin(tx))).toBeNull();
     expect(await serverRoles('newer')).toEqual([]);
+  });
+
+  test('without ADMIN_EMAILS, startup never waits for a listed admin', async () => {
+    const { awaitsListedAdmin } = await import('../store');
+    expect(await (await asyncDb()).transaction((tx) => awaitsListedAdmin(tx))).toBe(false);
+    adminConfig.adminEmails = ['newer@example.com'];
+    expect(await (await asyncDb()).transaction((tx) => awaitsListedAdmin(tx))).toBe(true);
   });
 
   test('with ADMIN_EMAILS set, startup assigns no admin and leaves it to a sign-in', async () => {

@@ -95,6 +95,7 @@ export async function hasServerAdmin(db: AsyncHandle): Promise<boolean> {
 
 export async function becomesFirstAdmin(tx: AsyncHandle, email: string): Promise<boolean> {
   if (await hasServerAdmin(tx)) return false;
+  if (CONFIG.adminEmails.length > 0 && !(await awaitsListedAdmin(tx))) return false;
   const listed = CONFIG.adminEmails;
   return listed.length > 0 ? listed.includes(email.toLowerCase()) : !(await hasRealAccounts(tx));
 }

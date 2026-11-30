@@ -43,12 +43,12 @@ beforeEach(async () => {
 afterEach(() => ctx.close());
 
 describe('odometer resolves through can() for every role', () => {
-  test('reads: members see readings, a stranger gets 404, a disabled member 403', async () => {
+  test('reads: members see readings, a stranger gets 404, a disabled member 401', async () => {
     for (const request of [ctx.authed, m.coOwner.request, m.editor.request, m.viewer.request]) {
       expect(await list(request)).toBe(200);
     }
     expect(await list(m.stranger.request)).toBe(404);
-    expect(await list(m.disabled.request)).toBe(403);
+    expect(await list(m.disabled.request)).toBe(401);
     expect((await m.viewer.request('GET', '/api/v1/odometer/entry/owners-reading')).status).toBe(
       200
     );

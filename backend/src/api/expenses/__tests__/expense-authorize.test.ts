@@ -109,7 +109,7 @@ describe('expenses resolve through can() for every role', () => {
     expect(await listIds(editor.request)).toEqual({ status: 200, ids: plain });
     expect(await listIds(viewer.request)).toEqual({ status: 200, ids: plain });
     expect((await listIds(stranger.request)).status).toBe(404);
-    expect((await listIds(disabled.request)).status).toBe(403);
+    expect((await listIds(disabled.request)).status).toBe(401);
     expect((await coOwner.request('GET', '/api/v1/expenses/loan-row')).status).toBe(200);
     expect((await viewer.request('GET', '/api/v1/expenses/loan-row')).status).toBe(404);
   });

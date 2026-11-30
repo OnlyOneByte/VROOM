@@ -44,6 +44,10 @@
 			title: 'Sign-in was cancelled',
 			body: 'The provider didn’t finish signing you in. Try again, or pick another option.'
 		},
+		account_disabled: {
+			title: 'This account is turned off',
+			body: 'An admin of this server has turned off this account. Ask them to turn it back on.'
+		},
 		signup_closed: {
 			title: 'This server isn’t taking new accounts',
 			body: 'Ask its admin if you think you should have one.'

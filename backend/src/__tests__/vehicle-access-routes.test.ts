@@ -59,7 +59,7 @@ const ALLOWED: Record<Mode, readonly Actor[]> = {
 };
 
 function deniedStatus(route: RouteCase, actor: Actor): number {
-  if (actor === 'disabled') return 403;
+  if (actor === 'disabled') return 401;
   if (actor === 'deniedRead') return route.authorized || route.mode !== 'owner' ? 403 : 404;
   return route.authorized && MEMBERS.includes(actor) ? 403 : 404;
 }

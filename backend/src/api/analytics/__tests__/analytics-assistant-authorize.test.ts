@@ -28,7 +28,7 @@ describe('vehicle analytics resolve through can() for every role', () => {
   const health = `/api/v1/analytics/vehicle-health?vehicleId=${CAR}`;
   const tco = `/api/v1/analytics/vehicle-tco?vehicleId=${CAR}`;
 
-  test('members read a shared car; strangers get 404 and disabled accounts 403', async () => {
+  test('members read a shared car; strangers get 404 and disabled accounts 401', async () => {
     for (const request of [ctx.authed, m.coOwner.request, m.editor.request, m.viewer.request]) {
       expect(await status(request, fuel)).toBe(200);
       expect(await status(request, expenses)).toBe(200);
@@ -37,7 +37,7 @@ describe('vehicle analytics resolve through can() for every role', () => {
     }
     expect(await status(m.stranger.request, fuel)).toBe(404);
     expect(await status(m.stranger.request, health)).toBe(404);
-    expect(await status(m.disabled.request, fuel)).toBe(403);
+    expect(await status(m.disabled.request, fuel)).toBe(401);
   });
 
   test('a deny on expense read blocks expense analytics but not the vehicle itself', async () => {
@@ -52,18 +52,18 @@ describe('vehicle analytics resolve through can() for every role', () => {
     const summary = `/api/v1/analytics/summary?${RANGE}`;
     expect(await status(ctx.authed, summary)).toBe(200);
     expect(await status(m.stranger.request, summary)).toBe(200);
-    expect(await status(m.disabled.request, summary)).toBe(403);
+    expect(await status(m.disabled.request, summary)).toBe(401);
   });
 });
 
 describe('the assistant resolves through can()', () => {
   test('disabled accounts cannot chat or scan receipts', async () => {
     const chat = await m.disabled.request('POST', '/api/v1/assistant/chat', { message: 'hi' });
-    expect(chat.status).toBe(403);
+    expect(chat.status).toBe(401);
     const drafts = await m.disabled.request('GET', '/api/v1/photos/receipt-drafts');
-    expect(drafts.status).toBe(403);
+    expect(drafts.status).toBe(401);
     const scan = await m.disabled.request('POST', '/api/v1/receipts/parse');
-    expect(scan.status).toBe(403);
+    expect(scan.status).toBe(401);
   });
 
   test('an account without a server role cannot use the assistant', async () => {

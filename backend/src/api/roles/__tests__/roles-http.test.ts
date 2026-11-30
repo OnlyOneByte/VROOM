@@ -161,10 +161,10 @@ describe('GET /api/v1/vehicles/:id/people', () => {
     expect(coOwnerRow?.roles.map((r) => r.key)).toEqual(['co_owner', 'viewer']);
   });
 
-  test('a stranger gets 404 and a disabled member 403', async () => {
+  test('a stranger gets 404 and a disabled member 401', async () => {
     const path = `/api/v1/vehicles/${vehicleId}/people`;
     expect((await stranger.request('GET', path)).status).toBe(404);
-    expect((await disabled.request('GET', path)).status).toBe(403);
+    expect((await disabled.request('GET', path)).status).toBe(401);
   });
 });
 
@@ -177,7 +177,7 @@ describe('role assignments', () => {
     expect((await assign(editor.request, viewer.id, CO_OWNER)).status).toBe(403);
     expect((await assign(viewer.request, editor.id, CO_OWNER)).status).toBe(403);
     expect((await assign(stranger.request, editor.id, CO_OWNER)).status).toBe(404);
-    expect((await assign(disabled.request, editor.id, CO_OWNER)).status).toBe(403);
+    expect((await assign(disabled.request, editor.id, CO_OWNER)).status).toBe(401);
   });
 
   test('the owner is not a member to assign, and a held role conflicts', async () => {
@@ -385,7 +385,7 @@ describe('vehicle roles: the owner’s own library', () => {
       400
     );
     expect((await asOwner('PATCH', `/api/v1/roles/${role.id}`, { key: 'demo' })).status).toBe(400);
-    expect((await create(disabled.request, {})).status).toBe(403);
+    expect((await create(disabled.request, {})).status).toBe(401);
   });
 
   test('the boot sync survives a custom role holding a built-in key', async () => {
@@ -483,11 +483,11 @@ describe('GET /api/v1/auth/capabilities rules', () => {
     return unpackRules(body.data.rules).flatMap((rule) => [rule.action].flat());
   };
 
-  test('a member gets their server and account rules; a disabled user gets none', async () => {
+  test('a member gets their server and account rules; a disabled user is refused', async () => {
     const member = await actions(asOwner);
     expect(member).toContain('account.profile.write');
     expect(member).not.toContain('server.roles.manage');
-    expect(await actions(disabled.request)).toEqual([]);
+    expect((await disabled.request('GET', '/api/v1/auth/capabilities')).status).toBe(401);
   });
 });
 
