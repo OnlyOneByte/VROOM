@@ -16,7 +16,8 @@ const listGranted = vi.fn<() => Promise<GrantedShare[]>>();
 const invite = vi.fn<(data: CreateShareRequest) => Promise<VehicleShare>>();
 const changeLevel = vi.fn<(id: string, level: ShareLevel) => Promise<VehicleShare>>();
 const revoke = vi.fn<(id: string) => Promise<void>>();
-const setFinancials = vi.fn<(id: string, show: boolean) => Promise<void>>();
+type FinancialsView = { showsFinancials: boolean; financialsViaRole: boolean };
+const setFinancials = vi.fn<(id: string, show: boolean) => Promise<FinancialsView>>();
 
 vi.mock('#lib/services/share-api.ts', () => ({
 	shareApi: {
@@ -104,7 +105,10 @@ beforeEach(() => {
 	invite.mockResolvedValue(share());
 	changeLevel.mockResolvedValue(share());
 	revoke.mockResolvedValue();
-	setFinancials.mockResolvedValue();
+	setFinancials.mockImplementation(async (_id, show) => ({
+		showsFinancials: show,
+		financialsViaRole: false
+	}));
 });
 
 afterEach(() => {
@@ -535,7 +539,12 @@ describe('ShareVehicleDialog loan and insurance details', () => {
 
 	test('each person has their own switch, saved one change at a time', async () => {
 		let finish = () => {};
-		setFinancials.mockImplementationOnce(() => new Promise<void>(resolve => (finish = resolve)));
+		setFinancials.mockImplementationOnce(
+			() =>
+				new Promise<FinancialsView>(
+					resolve => (finish = () => resolve({ showsFinancials: true, financialsViaRole: false }))
+				)
+		);
 		listGranted.mockResolvedValue([
 			share({ status: 'accepted', sharedWithName: 'Sam', showsFinancials: false }),
 			share({ id: 's2', status: 'accepted', sharedWithName: 'Kim', level: 'co_owner' })
@@ -574,5 +583,22 @@ describe('ShareVehicleDialog loan and insurance details', () => {
 			expect.stringContaining("Couldn't change loan and insurance details.")
 		);
 		expect(sam).toBeChecked();
+	});
+
+	test('after a change the row shows what the server says, even when a role still gives access', async () => {
+		setFinancials.mockResolvedValueOnce({ showsFinancials: true, financialsViaRole: true });
+		listGranted.mockResolvedValue([
+			share({ status: 'accepted', sharedWithName: 'Sam', showsFinancials: true })
+		]);
+		mount();
+		await settle();
+
+		await fireEvent.click(
+			screen.getByRole('switch', { name: 'Loan and insurance details for Sam' })
+		);
+		await settle();
+
+		expect(screen.getByText('On · via role')).toBeInTheDocument();
+		expect(toastSuccess).toHaveBeenCalledWith('Sam can now see loan and insurance details');
 	});
 });

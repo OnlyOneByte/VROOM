@@ -36,7 +36,11 @@ test('the owner shows loan and insurance details to one person from the Share di
 		const body = route.request().postDataJSON() as { show: boolean };
 		writes.push({ url: 'financials', body });
 		shown = body.show;
-		return fulfillData(route, body);
+		return fulfillData(route, {
+			show: body.show,
+			showsFinancials: body.show,
+			financialsViaRole: false
+		});
 	});
 	await page.route('**/api/v1/shares', route => {
 		writes.push({ url: 'invite', body: route.request().postDataJSON() });

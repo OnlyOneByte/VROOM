@@ -39,6 +39,7 @@ import {
   SHARE_LEVELS,
   setShownFinancials,
   shareRoleId,
+  vehicleRolesGrant,
 } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
 import { ROLE_TEMPLATES } from '../../permissions/roles';
@@ -336,10 +337,14 @@ async function withFinancials(share: GrantedShare): Promise<GrantedShare> {
   if (share.status !== 'accepted' || !share.sharedWithId) return share;
   const vehicle: Resource = { kind: 'vehicle', vehicleId: share.vehicleId };
   const member = await resolverFor(share.sharedWithId, [vehicle]);
-  const decisions = FINANCIAL_READS.map((permission) => member.can(permission, vehicle));
-  const showsFinancials = decisions.every((d) => d.allow);
+  const showsFinancials = FINANCIAL_READS.every((p) => member.can(p, vehicle).allow);
   const financialsViaRole =
-    showsFinancials && decisions.some((d) => d.allow && d.via !== 'override');
+    showsFinancials &&
+    (await vehicleRolesGrant(
+      appContext().asyncDb,
+      { userId: share.sharedWithId, vehicleId: share.vehicleId },
+      FINANCIAL_READS
+    ));
   return { ...share, showsFinancials, financialsViaRole };
 }
 
@@ -523,7 +528,16 @@ routes.put(
         ? setInvitationFinancials(tx, change)
         : setMemberFinancials(tx, change));
     });
-    return c.json({ success: true, data: { show } });
+    const saved = await repos().vehicleShares.findById(id);
+    const view = saved ? await withFinancials(toOwnerView(saved)) : null;
+    return c.json({
+      success: true,
+      data: {
+        show,
+        showsFinancials: view?.showsFinancials ?? show,
+        financialsViaRole: view?.financialsViaRole ?? false,
+      },
+    });
   }
 );
 

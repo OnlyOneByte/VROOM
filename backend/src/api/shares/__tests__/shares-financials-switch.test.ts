@@ -41,7 +41,8 @@ const setSwitch = (by: RequestFn, id: string, show: boolean) =>
 
 async function granted(id: string) {
   const res = await ctx.authed('GET', '/api/v1/shares/granted');
-  const rows = (await json<DataEnvelope<{ id: string; showsFinancials: boolean }[]>>(res)).data;
+  type Row = { id: string; showsFinancials: boolean; financialsViaRole: boolean };
+  const rows = (await json<DataEnvelope<Row[]>>(res)).data;
   return rows.find((row) => row.id === id);
 }
 
@@ -156,6 +157,41 @@ describe('the "Show loan and insurance details" switch', () => {
 
     expect((await setSwitch(ctx.authed, share.id, true)).status).toBe(200);
     expect((await granted(share.id))?.showsFinancials).toBe(true);
+  });
+
+  test('"via role" means the roles alone give both details, whatever the switch holds', async () => {
+    const member = await createInvitee(ctx, 'fin-split');
+    const share = await invite(ctx.authed, member, { showFinancials: true });
+    await accept(member, share.id);
+    await ctx.sql.run(
+      "INSERT INTO roles (id, scope, name) VALUES ('custom-loan', 'vehicle', 'Loan')"
+    );
+    await ctx.sql.run(
+      "INSERT INTO role_permissions (role_id, permission) VALUES ('custom-loan', 'vehicle.financing.read')"
+    );
+    await ctx.sql.run(
+      "INSERT INTO role_assignments (id, user_id, role_id, scope_id) VALUES ('ra-loan', ?, 'custom-loan', ?)",
+      [member.id, vehicleId]
+    );
+    type View = { showsFinancials: boolean; financialsViaRole: boolean };
+    const off = async () =>
+      (await json<DataEnvelope<View>>(await setSwitch(ctx.authed, share.id, false))).data;
+
+    expect(await granted(share.id)).toMatchObject({
+      showsFinancials: true,
+      financialsViaRole: false,
+    });
+    expect(await off()).toMatchObject({ showsFinancials: false, financialsViaRole: false });
+
+    await ctx.sql.run(
+      "INSERT INTO role_permissions (role_id, permission) VALUES ('custom-loan', 'vehicle.insurance.read')"
+    );
+    await setSwitch(ctx.authed, share.id, true);
+    expect(await granted(share.id)).toMatchObject({
+      showsFinancials: true,
+      financialsViaRole: true,
+    });
+    expect(await off()).toMatchObject({ showsFinancials: true, financialsViaRole: true });
   });
 
   test('a level change reports the switch as it really is', async () => {

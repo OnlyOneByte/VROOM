@@ -20,8 +20,11 @@ export const shareApi = {
 		return apiClient.put<VehicleShare>(`/shares/${id}`, { level });
 	},
 
-	async setFinancials(id: string, show: boolean): Promise<void> {
-		await apiClient.put(`/shares/${id}/financials`, { show });
+	async setFinancials(
+		id: string,
+		show: boolean
+	): Promise<{ showsFinancials: boolean; financialsViaRole: boolean }> {
+		return apiClient.put(`/shares/${id}/financials`, { show });
 	},
 
 	async revoke(id: string): Promise<void> {

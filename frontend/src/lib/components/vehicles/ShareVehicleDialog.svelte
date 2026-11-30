@@ -187,10 +187,10 @@
 		if (financialsId || show === !!share.showsFinancials) return;
 		financialsId = share.id;
 		try {
-			await shareApi.setFinancials(share.id, show);
-			shares = shares.map(s => (s.id === share.id ? { ...s, showsFinancials: show } : s));
+			const now = await shareApi.setFinancials(share.id, show);
+			shares = shares.map(s => (s.id === share.id ? { ...s, ...now } : s));
 			toast.success(
-				show
+				now.showsFinancials
 					? `${personLabel(share)} can now see loan and insurance details`
 					: `Loan and insurance details are hidden from ${personLabel(share)}`
 			);
@@ -259,23 +259,28 @@
 				/>
 				{#if emailError}<FormFieldError id="share-email-error">{emailError}</FormFieldError>{/if}
 			</div>
-			<fieldset class="space-y-2">
-				<legend class="mb-1.5 text-sm font-medium">Access level</legend>
-				<RadioGroup.Root bind:value={level} aria-label="Access level" class="space-y-2">
+			<div class="space-y-2">
+				<span id="share-level-label" class="block text-sm font-medium">Access level</span>
+				<RadioGroup.Root bind:value={level} aria-labelledby="share-level-label" class="space-y-2">
 					{#each offeredLevels as option (option.value)}
-						<Label
-							for="share-level-{option.value}"
-							class="flex min-h-10 items-start gap-3 font-normal"
-						>
-							<RadioGroup.Item value={option.value} id="share-level-{option.value}" />
-							<span>
-								<span class="block font-medium">{option.title}</span>
-								<span class="text-sm text-muted-foreground">{option.description}</span>
-							</span>
-						</Label>
+						<div class="flex min-h-10 items-start gap-3">
+							<RadioGroup.Item
+								value={option.value}
+								id="share-level-{option.value}"
+								aria-describedby="share-level-{option.value}-hint"
+							/>
+							<div>
+								<Label for="share-level-{option.value}" class="block font-medium">
+									{option.title}
+								</Label>
+								<p id="share-level-{option.value}-hint" class="text-sm text-muted-foreground">
+									{option.description}
+								</p>
+							</div>
+						</div>
 					{/each}
 				</RadioGroup.Root>
-			</fieldset>
+			</div>
 			{#if offersInviteSwitch}
 				<div class="flex items-center justify-between gap-3">
 					<div class="min-w-0">
@@ -403,7 +408,7 @@
 										Loan and insurance details<span class="sr-only"> for {personLabel(share)}</span>
 									</Label>
 									{#if share.financialsViaRole}
-										<span class="text-sm text-muted-foreground">On · via role</span>
+										<span class="text-sm font-medium">On · via role</span>
 									{:else if canShareFinancials}
 										<Switch
 											id="financials-{share.id}"

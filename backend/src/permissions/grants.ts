@@ -24,6 +24,7 @@ import {
   type Resolver,
   type Resource,
   type ScopeGrants,
+  withImplied,
 } from './resolve';
 import { DEMO_ROLE_KEY, ROLE_REACH, ROLE_TEMPLATES, type RoleScope } from './roles';
 
@@ -318,6 +319,18 @@ export async function isVehicleMember(
     .where(memberWhere(vehicleId, userId))
     .then(firstRow);
   return share !== undefined;
+}
+
+export async function vehicleRolesGrant(
+  db: AsyncHandle,
+  member: { userId: string; vehicleId: string },
+  permissions: readonly string[]
+): Promise<boolean> {
+  const held = await heldRolesAsync(db, vehicleRolesWhere(member.userId, member.vehicleId));
+  const granted = new Set(
+    held.flatMap((role) => role.permissions.flatMap((p) => [...withImplied(p)]))
+  );
+  return permissions.every((permission) => granted.has(permission));
 }
 
 async function heldRolesAsync(db: AsyncHandle, where: SQL | undefined): Promise<HeldRole[]> {
