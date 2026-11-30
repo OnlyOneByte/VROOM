@@ -344,6 +344,9 @@ verify by hand:
   errors are `FormFieldError`, which is `role="alert"` with no `aria-live`. The alert announces
   an error once as it appears, including errors no field points to with `aria-describedby`.
 - **Zoom.** Layout survives 200% browser zoom without clipping.
+- **Forced colors.** State never depends on a background or shadow alone. Selected, checked and
+  on states also show a border, outline or glyph, and buttons, dialogs and sheets keep a visible
+  edge in `forced-colors: active`.
 
 ## Mobile-first (this is a PWA)
 
