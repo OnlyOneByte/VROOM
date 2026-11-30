@@ -299,3 +299,67 @@ test.describe('Accessibility (axe) — theme palettes', () => {
 		}
 	}
 });
+
+const REDESIGNED_ROUTES = [
+	'/',
+	'/auth',
+	'/privacypolicy',
+	'/termsofservice',
+	'/no-such-page',
+	'/insurance',
+	'/insurance/new',
+	'/trips',
+	'/reminders',
+	'/reminders/new',
+	'/settings',
+	'/settings/storage',
+	'/settings/ai',
+	'/settings/providers/new',
+	'/profile'
+];
+
+const PALETTES = (['light', 'dark'] as const).flatMap(mode =>
+	Object.keys(THEME_REGISTRY)
+		.filter(themeId => mode === 'dark' || themeId !== DEFAULT_THEME_ID)
+		.map(themeId => ({ mode, themeId }))
+);
+
+test.describe('Accessibility (axe) — redesigned screens in every accent and mode', () => {
+	test.skip(
+		({ browserName }) => browserName !== 'chromium',
+		'palette contrast is engine-independent'
+	);
+
+	for (const route of REDESIGNED_ROUTES) {
+		test(`${route} has no axe violations beyond its recorded debt in any accent or mode`, async ({
+			page,
+			context
+		}, testInfo) => {
+			test.setTimeout(180_000);
+			const { debt, anonymous, ready, open } = A11Y_ROUTES[route]!;
+			if (!anonymous) await addSessionCookie(context);
+			await mockApi(page, { authenticated: !anonymous });
+
+			for (const { mode, themeId } of PALETTES) {
+				await page.addInitScript(
+					({ id, preference }) => {
+						localStorage.setItem('vroom-theme-preference', preference);
+						localStorage.setItem('vroom-theme-id', id);
+					},
+					{ id: themeId, preference: mode }
+				);
+				await page.goto(route);
+				await expect(ready(page)).toBeVisible();
+				await open?.(page);
+				const html = page.locator('html');
+				if (themeId === DEFAULT_THEME_ID) await expect(html).not.toHaveAttribute('data-theme');
+				else await expect(html).toHaveAttribute('data-theme', themeId);
+				if (mode === 'dark') await expect(html).toHaveClass(/dark/);
+				else await expect(html).not.toHaveClass(/dark/);
+
+				const label = `${attachmentLabel(route)}-${mode}-${themeId}`;
+				await expectNoNewViolations(page, testInfo, label, debt);
+			}
+		});
+	}
+});
