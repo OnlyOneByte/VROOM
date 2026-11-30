@@ -164,7 +164,7 @@
 				</div>
 				<div class="min-w-0">
 					<p class="min-w-0 font-medium break-words">{provider.displayName}</p>
-					<p class="text-sm text-muted-foreground truncate">
+					<p class="text-sm text-muted-foreground break-words">
 						{#if provider.config?.['accountEmail']}
 							{provider.config['accountEmail']} ·
 						{/if}
