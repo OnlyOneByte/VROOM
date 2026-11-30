@@ -159,12 +159,14 @@
 				</Collapsible.Trigger>
 				<Collapsible.Content class="pt-3">
 					<div class="overflow-x-auto">
-						<table class="w-full text-sm">
+						<table class="w-full table-fixed text-sm">
 							<thead>
 								<tr class="border-b text-left">
 									<th scope="col" class="py-2 pr-2 font-medium">Can</th>
 									{#each roleColumns as role (role.key)}
-										<th scope="col" class="w-20 px-1 py-2 text-center font-medium">{role.name}</th>
+										<th scope="col" class="w-14 px-1 py-2 text-center font-medium sm:w-24">
+											{role.name}
+										</th>
 									{/each}
 								</tr>
 							</thead>

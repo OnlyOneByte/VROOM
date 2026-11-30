@@ -197,8 +197,8 @@
 	<div class="divide-y rounded-md border">
 		{#each shares as share (share.id)}
 			<div class="px-3 py-2.5">
-				<div class="flex items-center justify-between gap-3">
-					<div class="min-w-0">
+				<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+					<div class="min-w-40 flex-1">
 						<p class="truncate text-sm font-medium">
 							{personName(share) ?? 'Invited'}{isSelf(share) ? ' (you)' : ''}
 						</p>
@@ -221,7 +221,7 @@
 					{#if isSelf(share)}
 						<span class="text-sm text-muted-foreground">{shareLevelLabel(share.level)}</span>
 					{:else}
-						<div class="flex items-center gap-2">
+						<div class="ml-auto flex items-center gap-2">
 							{#if share.expired}
 								<Button
 									variant="outline"
