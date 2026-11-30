@@ -14,7 +14,7 @@ import { extractErrorMessage } from '../utils/error-handling';
 import { logger } from '../utils/logger';
 import { bunSqlConnection, openAsyncPostgres, type PgConnection } from './async-postgres';
 import { type AsyncAppDatabase, openAsyncDatabase } from './async-sqlite';
-import { rawAll, UPKEEP_QUERIES } from './dialect';
+import { rawAll, refreshPlannerStats, UPKEEP_QUERIES } from './dialect';
 import { ACTIVE_DIALECT, POSTGRES_URL } from './dialect/active';
 import * as schema from './sqlite/schema';
 
@@ -183,6 +183,9 @@ export async function startPostgres(
   const { createPostgresAppContext, useAppContext } = await import('../app-context');
   const context = createPostgresAppContext(openAsyncPostgres(connection).db);
   useAppContext(context);
+  await refreshPlannerStats(context.asyncDb).catch((error: unknown) => {
+    logger.warn('Could not refresh database statistics after the migrations', { error });
+  });
   await finishSetup(context.asyncDb, setup);
 }
 

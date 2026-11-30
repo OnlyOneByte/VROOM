@@ -215,6 +215,14 @@ export async function rawAll<T>(db: AsyncHandle, query: SQL): Promise<T[]> {
   return (db as unknown as SqliteQueryable).all<T>(query);
 }
 
+export async function refreshPlannerStats(db: AsyncHandle): Promise<void> {
+  if (ACTIVE_DIALECT !== 'pg') return;
+  await db.transaction(async (tx) => {
+    await rawAll(tx, sql.raw("SET LOCAL lock_timeout = '2s'"));
+    await rawAll(tx, sql.raw('ANALYZE expenses, odometer_entries, trips'));
+  });
+}
+
 export function countNum(expression: SQLWrapper = sql`*`): SQL<number> {
   return sql<number>`count(${expression})`.mapWith(Number);
 }
