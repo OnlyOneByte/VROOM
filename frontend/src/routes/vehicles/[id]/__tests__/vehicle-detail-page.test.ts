@@ -506,6 +506,19 @@ describe('vehicle detail page overview', () => {
 		expect(captured['insurance']?.['readOnly']).toBe(false);
 	});
 
+	test('policies stay read-only for a member, even one allowed to write insurance', async () => {
+		getVehicle.mockResolvedValue({
+			...EDITOR_VEHICLE,
+			rules: rules(...VIEWER_READS, ...EDITOR_WRITES, 'vehicle.insurance.write')
+		} as unknown as Vehicle);
+		await mount();
+
+		await fireEvent.click(screen.getByRole('tab', { name: 'Insurance' }));
+
+		await waitFor(() => expect(captured['insurance']).toBeDefined());
+		expect(captured['insurance']?.['readOnly']).toBe(true);
+	});
+
 	test('details and photos sit behind one disclosure, closed at first', async () => {
 		getExpenseSummary.mockResolvedValue(DATA_SUMMARY);
 		const { container } = await mount();

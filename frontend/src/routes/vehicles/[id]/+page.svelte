@@ -1453,10 +1453,7 @@
 						{#await loadInsuranceTab()}
 							{@render tabLoading()}
 						{:then { default: InsuranceTab }}
-							<InsuranceTab
-								{vehicleId}
-								readOnly={!canOnVehicle(vehicle, 'vehicle.insurance.write')}
-							/>
+							<InsuranceTab {vehicleId} readOnly={!isOwner} />
 						{:catch}
 							{@render tabLoadError()}
 						{/await}
