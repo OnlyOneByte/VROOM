@@ -243,6 +243,9 @@ The inventory and import paths are in `DesignSystem.md`. The usage rules:
 - Destructive confirms use `common/ConfirmDialog.svelte`, which names what will be deleted and
   its cascade. Native `confirm()`/`alert()` are banned (`no-native-dialogs.test.ts`).
 - Dialogs trap focus, close on Escape, return focus to the trigger, and have a visible title.
+- A dialog never grows past the viewport: the base `DialogContent` caps its height at the dynamic
+  viewport and scrolls inside. Its primary action stays reachable at 200% zoom and on a landscape
+  phone.
 - Toasts (`appStore.addNotification`) confirm an action or report a failure. They are never the
   only place important information appears, and an error toast says what to do next.
 

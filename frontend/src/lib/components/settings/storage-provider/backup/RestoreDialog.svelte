@@ -412,7 +412,7 @@
 	}}
 >
 	<Dialog.Content
-		class="max-w-2xl max-h-[90vh] overflow-y-auto"
+		class="max-w-2xl"
 		showCloseButton={!restoring}
 		escapeKeydownBehavior={restoring ? 'ignore' : 'close'}
 		interactOutsideBehavior={restoring ? 'ignore' : 'close'}

@@ -97,7 +97,7 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="sm:max-w-lg max-h-[90vh] overflow-y-auto">
+	<Dialog.Content class="sm:max-w-lg">
 		<Dialog.Header>
 			<Dialog.Title class="flex items-center gap-2">
 				<Users class="h-5 w-5" aria-hidden="true" />

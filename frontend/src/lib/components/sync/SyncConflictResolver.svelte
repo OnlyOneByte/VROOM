@@ -81,9 +81,7 @@
 		if (!open) dismissedBatch = syncConflicts.current;
 	}}
 >
-	<DialogContent
-		class="flex max-h-[calc(100dvh-2rem)] max-w-2xl flex-col gap-3 p-4 sm:gap-4 sm:p-6"
-	>
+	<DialogContent class="flex max-w-2xl flex-col gap-3 p-4 sm:gap-4 sm:p-6">
 		{#if currentConflict}
 			<DialogHeader>
 				<div class="flex items-center gap-3">
