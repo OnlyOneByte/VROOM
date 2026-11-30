@@ -26,11 +26,14 @@ vi.mock('#lib/components/settings/cards/ModelProvidersCard.svelte', stub);
 vi.mock('#lib/components/settings/cards/MigrateFromTrackerCard.svelte', () => {
 	throw new TypeError('Failed to fetch dynamically imported module');
 });
+vi.mock('#lib/components/settings/cards/RestoreFromFileRow.svelte', () => {
+	throw new TypeError('Failed to fetch dynamically imported module');
+});
 
 const SettingsPage = (await import('../+page.svelte')).default;
 
-describe('Settings page when the migrate card cannot load', () => {
-	test('shows a message in the card’s place instead of dropping it silently', async () => {
+describe('Settings page when the lazy Your data rows cannot load', () => {
+	test('each shows a message in its place instead of dropping silently', async () => {
 		settingsStoreFake.load.mockImplementation(async () => {
 			fakeSettingsState.settings = {
 				unitPreferences: { distanceUnit: 'miles', volumeUnit: 'gallons_us', chargeUnit: 'kwh' },
@@ -43,6 +46,12 @@ describe('Settings page when the migrate card cannot load', () => {
 		expect(await screen.findByTestId('migrate-load-error')).toHaveTextContent(
 			"Couldn't load the migration tool. Check your connection and reload."
 		);
-		expect(screen.getByRole('alert')).toBe(screen.getByTestId('migrate-load-error'));
+		expect(await screen.findByTestId('restore-load-error')).toHaveTextContent(
+			"Couldn't load Restore. Check your connection and reload."
+		);
+		expect(screen.getAllByRole('alert')).toEqual([
+			screen.getByTestId('migrate-load-error'),
+			screen.getByTestId('restore-load-error')
+		]);
 	});
 });

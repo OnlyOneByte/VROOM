@@ -409,7 +409,7 @@
 										</Label>
 										<p id="export-photos-note" class="text-sm text-muted-foreground">
 											{exportPhotos
-												? 'Photos are included in this file.'
+												? "Photos go in this file, up to this server's size limit."
 												: "Off: photos stay in your storage and aren't in this file."}
 										</p>
 									{/if}
@@ -426,6 +426,14 @@
 							{#if !user?.demo}
 								{#await restoreRow then { default: RestoreFromFileRow }}
 									<RestoreFromFileRow onRestored={handleRestored} />
+								{:catch}
+									<p
+										class="py-3 text-sm text-destructive"
+										role="alert"
+										data-testid="restore-load-error"
+									>
+										Couldn't load Restore. Check your connection and reload.
+									</p>
 								{/await}
 							{/if}
 						</CardContent>

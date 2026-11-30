@@ -331,7 +331,9 @@ describe('Settings page loading', () => {
 
 		await fireEvent.click(data.getByRole('checkbox', { name: 'Include photos' }));
 
-		expect(data.getByText('Photos are included in this file.')).toBeInTheDocument();
+		expect(
+			data.getByText("Photos go in this file, up to this server's size limit.")
+		).toBeInTheDocument();
 	});
 
 	test('the demo garage has no Restore row', async () => {

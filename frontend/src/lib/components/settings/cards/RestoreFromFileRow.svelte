@@ -27,19 +27,8 @@
 		open = true;
 	}
 
-	const sum = (counts: Record<string, number>) =>
-		Object.values(counts).reduce((total, count) => total + count, 0);
-
 	function handleRestore(result: RestoreResult) {
 		if (result.photos) photoRestore = result.photos;
-		if (result.imported && result.kept) {
-			const added = sum(result.imported);
-			appStore.showSuccess(
-				`Added ${added === 1 ? '1 record' : `${added} records`} from the backup. ${sum(result.kept)} already here or skipped.`
-			);
-		} else if (result.imported) {
-			appStore.showSuccess(`Successfully restored ${sum(result.imported)} records`);
-		}
 		onRestored();
 	}
 </script>
@@ -67,7 +56,6 @@
 				bind:open
 				backupProviders={[]}
 				sheetsSyncEnabled={false}
-				fileOnly
 				onRestore={handleRestore}
 				onClose={() => {}}
 			/>
