@@ -281,6 +281,13 @@
       "when": 1795985535207,
       "tag": "0039_account_events",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1795997582933,
+      "tag": "0040_account_event_sessions",
+      "breakpoints": true
     }
   ]
 }

@@ -33,6 +33,7 @@ export interface AccountEvent {
 	network: string | null;
 	signInMethod: string | null;
 	count: number | null;
+	session: { id: string; current: boolean } | null;
 }
 
 export const authApi = {

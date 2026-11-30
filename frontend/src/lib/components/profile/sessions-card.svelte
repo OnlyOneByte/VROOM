@@ -56,7 +56,7 @@
 	const at = (seconds: number | null) => (seconds === null ? null : new Date(seconds * 1000));
 
 	function deviceOf(session: SignInSession) {
-		return session.device ?? 'Unrecognised browser';
+		return session.device ?? 'Unrecognized browser';
 	}
 
 	const iconOf = (session: SignInSession) =>
@@ -193,7 +193,7 @@
 				<p class="text-sm text-muted-foreground">
 					{others.length === 0
 						? 'You are signed in only here.'
-						: 'Don’t recognise one? Sign it out. This device stays signed in.'}
+						: 'Don’t recognize one? Sign it out. This device stays signed in.'}
 				</p>
 				<Button
 					variant="outline"

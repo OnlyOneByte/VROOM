@@ -174,7 +174,7 @@ describe('account security events', () => {
       count: null,
     });
     expect(Object.keys(event ?? {}).sort()).toEqual(
-      ['count', 'device', 'id', 'kind', 'network', 'occurredAt', 'signInMethod'].sort()
+      ['count', 'device', 'id', 'kind', 'network', 'occurredAt', 'session', 'signInMethod'].sort()
     );
   });
 
@@ -449,6 +449,69 @@ describe('account security events', () => {
         .from(accountEvents)
         .where(eq(accountEvents.userId, DEMO_USER_ID))
     ).toEqual([]);
+  });
+});
+
+describe('which session made each change', () => {
+  interface WithSession extends EventView {
+    session: { id: string; current: boolean } | null;
+  }
+
+  test('a new-browser sign-in points at that session until it ends, by handle only', async () => {
+    await link('github', 'gh-1');
+    const res = await signIn(SAFARI_IOS);
+    const signedIn = sessionCookieOf(res);
+
+    const [event] = (await events()) as WithSession[];
+    const handle = await handleOf('Safari on iOS');
+    expect(event?.session).toEqual({ id: handle, current: false });
+    const stored = storedSessionId(signedIn);
+    expect(JSON.stringify(event)).not.toContain(stored);
+    expect(JSON.stringify(event)).not.toContain(signedIn);
+
+    expect((await send(ctx.cookie, 'DELETE', `/api/v1/auth/sessions/${handle}`)).status).toBe(204);
+    const after = (await events()) as WithSession[];
+    expect(after.find((e) => e.kind === 'signed_in_new_browser')?.session).toBeNull();
+  });
+
+  test('ending this very session is still recorded, with no live session to point at', async () => {
+    const res = await send(ctx.cookie, 'GET', '/api/v1/auth/sessions');
+    const [mine] = ((await res.json()) as { data: { id: string }[] }).data;
+    expect((await send(ctx.cookie, 'DELETE', `/api/v1/auth/sessions/${mine?.id}`)).status).toBe(
+      204
+    );
+    const rows = await appContext()
+      .asyncDb.select({ kind: accountEvents.kind })
+      .from(accountEvents)
+      .where(eq(accountEvents.userId, ctx.user.id));
+    expect(rows).toEqual([{ kind: 'session_ended' }]);
+  });
+
+  test('ending another session from here is marked as this browser', async () => {
+    await otherSession();
+    await send(ctx.cookie, 'DELETE', `/api/v1/auth/sessions/${await handleOf('Safari on iOS')}`);
+    const [event] = (await events()) as WithSession[];
+    expect(event).toMatchObject({ kind: 'session_ended', session: { current: true } });
+  });
+
+  test('changes made from this browser are marked as this browser', async () => {
+    await otherSession();
+    await send(ctx.cookie, 'DELETE', '/api/v1/auth/sessions');
+    const [event] = (await events()) as WithSession[];
+    expect(event?.session?.current).toBe(true);
+  });
+
+  test('linking and unlinking point at the session that did them', async () => {
+    await linkWithGithub();
+    const google = await link('google', 'g-1');
+    await send(ctx.cookie, 'DELETE', `/api/v1/auth/accounts/${google}`);
+    const list = (await events()) as WithSession[];
+    expect(list.map((e) => [e.kind, e.session?.current])).toEqual(
+      expect.arrayContaining([
+        ['method_linked', true],
+        ['method_unlinked', true],
+      ])
+    );
   });
 });
 
