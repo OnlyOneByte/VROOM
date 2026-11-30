@@ -52,10 +52,17 @@ function pushConcurrentTriggerSkip(result: TriggerResult, reminderId: string): v
 function payloadFromReminder(
   reminder: Reminder,
   notification: ReminderNotification,
-  distanceUnit: DistanceUnit
+  distanceUnit: DistanceUnit,
+  periodsDue = 1
 ): PushPayload {
   const base = { title: `${reminder.name} due`, tag: reminder.id, url: '/reminders' };
-  if (notification.dueOdometer === null) return { ...base, body: 'This reminder is now due' };
+  if (notification.dueOdometer === null) {
+    const body =
+      periodsDue > 1
+        ? `This reminder is now due. It came due ${periodsDue} times since it last fired.`
+        : 'This reminder is now due';
+    return { ...base, body };
+  }
   const unit = DISTANCE_UNIT_SHORT_LABELS[distanceUnit];
   return {
     ...base,
@@ -438,16 +445,17 @@ async function processNotificationPeriods(
 }
 
 function pushNotifiedPeriods(reminder: Reminder, { created, members }: NotifiedPeriods): void {
-  const byUser = new Map<string, PushPayload[]>();
-  const distanceUnit = DEFAULT_UNIT_PREFERENCES.distanceUnit;
+  const latest = new Map<string, { notification: ReminderNotification; periods: number }>();
   for (const notification of created) {
-    const payload = payloadFromReminder(reminder, notification, distanceUnit);
     const time = notification.dueDate?.getTime() ?? 0;
     for (const userId of [reminder.userId, ...(members.get(time) ?? [])]) {
-      byUser.set(userId, [...(byUser.get(userId) ?? []), payload]);
+      latest.set(userId, { notification, periods: (latest.get(userId)?.periods ?? 0) + 1 });
     }
   }
-  for (const [userId, payloads] of byUser) queuePush(userId, ...payloads);
+  const distanceUnit = DEFAULT_UNIT_PREFERENCES.distanceUnit;
+  for (const [userId, { notification, periods }] of latest) {
+    queuePush(userId, payloadFromReminder(reminder, notification, distanceUnit, periods));
+  }
 }
 
 function duePeriods(

@@ -26,12 +26,14 @@ const PAST = Math.floor(new Date('2024-01-01T12:00:00.000Z').getTime() / 1000);
 let ctx: TestApp;
 let m: Members;
 let pushedTo: string[];
+let pushedBodies: string[];
 
 beforeEach(async () => {
   ctx = await createTestApp();
   await seedCar(ctx, CAR);
   m = await seedMembers(ctx, CAR, 'md');
   pushedTo = [];
+  pushedBodies = [];
   const owners = new Map<string, string>();
   for (const id of [ctx.user.id, m.coOwner.id, m.editor.id, m.viewer.id, m.stranger.id]) {
     await repos().pushSubscriptions.upsertByEndpoint(id, {
@@ -42,8 +44,9 @@ beforeEach(async () => {
     owners.set(`ep-${id}`, id);
   }
   setPushSenderForTest({
-    async send(sub) {
+    async send(sub, payload) {
       pushedTo.push(owners.get(sub.endpoint) ?? '?');
+      pushedBodies.push(payload.body);
       return { kind: 'ok' };
     },
   });
@@ -90,6 +93,7 @@ describe('reminder notifications for members of a shared car', () => {
     const expected = [ctx.user.id, m.coOwner.id, m.editor.id, m.viewer.id].sort();
     expect(await recipientsOf('md-date')).toEqual(expected);
     expect([...pushedTo].sort()).toEqual(expected);
+    expect(new Set(pushedBodies)).toEqual(new Set(['This reminder is now due']));
   });
 
   test('a member whose reminder access is turned off gets nothing', async () => {
@@ -187,7 +191,7 @@ describe('reminder notifications for members of a shared car', () => {
     expect(pushedTo).toContain(m.editor.id);
   });
 
-  test('a reminder several periods behind notifies and pushes every member once per period', async () => {
+  test('a reminder several periods behind keeps one row per period and sends one push per member', async () => {
     const now = new Date();
     const start = Math.floor(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 3, 15, 12) / 1000);
     await ctx.sql.run(
@@ -208,9 +212,12 @@ describe('reminder notifications for members of a shared car', () => {
     expect(periods).toBeGreaterThanOrEqual(3);
     for (const id of [ctx.user.id, m.coOwner.id, m.editor.id, m.viewer.id]) {
       expect(rows.filter((r) => r === id)).toHaveLength(periods);
-      expect(pushedTo.filter((p) => p === id)).toHaveLength(periods);
+      expect(pushedTo.filter((p) => p === id)).toHaveLength(1);
     }
     expect(rows).not.toContain(m.stranger.id);
+    expect(new Set(pushedBodies)).toEqual(
+      new Set([`This reminder is now due. It came due ${periods} times since it last fired.`])
+    );
   });
 
   test('a mileage notification reaches the same members, once each', async () => {

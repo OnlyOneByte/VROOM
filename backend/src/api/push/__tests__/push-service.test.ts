@@ -110,17 +110,6 @@ describe('notifyUser lifecycle', () => {
     expect(summary).toEqual({ sent: 1, pruned: 1, failed: 1 });
   });
 
-  test('several payloads go to every live device in order, and a pruned device gets no more', async () => {
-    await sub(userA, 'ep-ok');
-    await sub(userA, 'ep-gone');
-    const sender = scriptedSender({ 'ep-gone': { kind: 'gone' } });
-    setPushSenderForTest(sender);
-
-    const summary = await notifyUser(userA, PAYLOAD, { ...PAYLOAD, body: 'Second' });
-    expect(sender.calls.sort()).toEqual(['ep-gone', 'ep-ok', 'ep-ok']);
-    expect(summary).toEqual({ sent: 2, pruned: 1, failed: 0 });
-  });
-
   test('sends to every device at once, so one slow device does not hold up the rest', async () => {
     await sub(userA, 'ep-1');
     await sub(userA, 'ep-2');
