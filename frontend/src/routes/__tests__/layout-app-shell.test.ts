@@ -332,6 +332,44 @@ describe('the root layout paints the app shell without waiting on /auth/me', () 
 	});
 });
 
+describe('the root layout sends a new server admin to setup', () => {
+	function meSetupPending(): Response {
+		return new Response(
+			JSON.stringify({
+				success: true,
+				data: { user: alice, session: { expiresAt: '2099-01-01' }, setupPending: true }
+			}),
+			{ status: 200, headers: { 'content-type': 'application/json' } }
+		);
+	}
+
+	it('opens the setup page from any app page while setup is pending', async () => {
+		mockFetch.mockImplementation(async () => meSetupPending());
+		render(Layout, { children: pageContent });
+		await authStore.initialize();
+
+		await waitFor(() => expect(goto).toHaveBeenCalledWith('/setup', { replaceState: true }));
+	});
+
+	it('stays put on the setup page itself', async () => {
+		location.path = '/setup';
+		mockFetch.mockImplementation(async () => meSetupPending());
+		render(Layout, { children: pageContent });
+		await authStore.initialize();
+
+		expect(await screen.findByText('Page content')).toBeVisible();
+		expect(goto).not.toHaveBeenCalledWith('/setup', expect.anything());
+	});
+
+	it('leaves everyone with nothing to set up where they are', async () => {
+		mockFetch.mockImplementation(async () => meOk(alice));
+		render(Layout, { children: pageContent });
+		await authStore.initialize();
+		expect(await screen.findByText('Page content')).toBeVisible();
+		expect(goto).not.toHaveBeenCalledWith('/setup', expect.anything());
+	});
+});
+
 describe('the root layout hands toasts to the toaster', () => {
 	it('a toast posted right after its old one is dismissed is shown, not dismissed with it', async () => {
 		deferredMe();

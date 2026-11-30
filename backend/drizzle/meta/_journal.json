@@ -309,6 +309,13 @@
       "when": 1796035518131,
       "tag": "0043_share_notifications",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "6",
+      "when": 1796070651381,
+      "tag": "0044_server_setup_done",
+      "breakpoints": true
     }
   ]
 }

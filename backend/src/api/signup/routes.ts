@@ -16,6 +16,7 @@ import { DEMO_USER_ID } from '../auth/demo-account';
 import { attachPendingInvites } from '../shares/repository';
 import { SIGNUP_MODES } from './policy';
 import {
+  completeSetup,
   createInvite,
   inviteStatus,
   listInvites,
@@ -94,6 +95,19 @@ signupRoutes.put('/signup', authorize(SERVER), zValidator('json', settingsSchema
   });
   return c.json({ success: true, data: settings });
 });
+
+signupRoutes.post(
+  '/setup',
+  authorize(SERVER),
+  zValidator('json', z.object({ mode: z.enum(SIGNUP_MODES) }).strict()),
+  async (c) => {
+    const { mode } = c.req.valid('json');
+    const settings = await appContext().asyncDb.transaction((tx) =>
+      completeSetup(tx, mode, c.get('user').id)
+    );
+    return c.json({ success: true, data: settings });
+  }
+);
 
 signupRoutes.get('/invites', authorize(SERVER), async (c) => {
   const now = new Date();

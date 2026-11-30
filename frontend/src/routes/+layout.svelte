@@ -129,6 +129,7 @@
 		mainEl?.focus();
 	}
 	let isAuthPage = $derived(currentPath.startsWith('/auth'));
+	let isSetupPage = $derived(currentPath === routes.setup);
 	let isHomePage = $derived(currentPath === '/');
 	let mayBeSignedIn = $state(true);
 	let showSplash = $derived(
@@ -197,7 +198,12 @@
 	});
 
 	$effect(() => {
-		handleRouteProtection(currentPath, authState.isAuthenticated, authState.isLoading);
+		handleRouteProtection(
+			currentPath,
+			authState.isAuthenticated,
+			authState.isLoading,
+			!isPending && authState.user?.setupPending === true
+		);
 	});
 </script>
 
@@ -245,7 +251,7 @@
 			</div>
 		{/await}
 	</main>
-{:else if isAuthPage || isHomePage}
+{:else if isAuthPage || isHomePage || isSetupPage}
 	<main class="min-h-screen bg-background">
 		{@render children?.()}
 	</main>
