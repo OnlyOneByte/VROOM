@@ -28,7 +28,11 @@ import {
 	markExpenseNeedsAttention,
 	offlineExpenseToBackend,
 	savePendingPhotos,
-	type OfflineExpense
+	getParkedChanges,
+	getPendingChanges,
+	loadOfflineChanges,
+	type OfflineExpense,
+	type OfflineExpenseChange
 } from '../offline-storage';
 import {
 	ApiError,
@@ -42,7 +46,7 @@ import { userTimeZone } from '#lib/services/analytics-api.ts';
 import { fromBackendExpense } from '#lib/services/api-transformer.ts';
 import type { BackendExpenseResponse } from '#lib/types/index.ts';
 import { browser } from '$app/env';
-import { announceSaveFailure, clearSaveFailure } from './announce-failure';
+import { announceSaveFailure, clearSaveFailure, PHOTO_UPLOAD_FAILED } from './announce-failure';
 import { rememberSynced } from './recently-synced.svelte';
 
 export type { SyncConflict, SyncConfig };
@@ -65,6 +69,7 @@ interface SyncResult {
 	needsAttention: number;
 	conflicts: SyncConflict[];
 	errors: string[];
+	signedOut?: boolean;
 }
 
 export async function fetchLastSyncTime(): Promise<void> {
@@ -157,6 +162,7 @@ type SingleSyncResult = {
 	error?: string;
 	failureKind?: SyncFailureKind;
 	serverId?: string;
+	serverUpdatedAt?: string;
 	userMessage?: string;
 };
 
@@ -176,14 +182,28 @@ async function uploadPhotosInOrder(clientId: string, serverId: string): Promise<
 	}
 }
 
+function conflictedIds(): Set<string> {
+	return new Set(syncConflicts.current.map(conflict => conflict.localExpense.id));
+}
+
 function retryableExpenses(): OfflineExpense[] {
-	const conflicted = new Set(syncConflicts.current.map(conflict => conflict.localExpense.id));
+	const conflicted = conflictedIds();
 	return getPendingExpenses().filter(expense => !conflicted.has(expense.id));
+}
+
+function sendableChanges(skipConflicted = true): OfflineExpenseChange[] {
+	const conflicted = skipConflicted ? conflictedIds() : new Set<string>();
+	return getPendingChanges().filter(change => change.serverId && !conflicted.has(change.id));
+}
+
+function hasRetryableWork(): boolean {
+	return retryableExpenses().length > 0 || sendableChanges().length > 0;
 }
 
 class SyncManager {
 	private retryCount = new Map<string, number>();
 	private photoUploads = new Map<string, Promise<void>>();
+	private sending = new Set<string>();
 	private syncInProgress = false;
 	private autoSyncSetup = false;
 	private autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -205,6 +225,8 @@ class SyncManager {
 			await refreshOfflineQueue();
 			const pendingExpenses = options.skipConflicted ? retryableExpenses() : getPendingExpenses();
 			const result = await this.syncExpenses(pendingExpenses);
+			await this.syncChanges(result, options.skipConflicted ?? false);
+			result.success = result.failed === 0 && result.conflicts.length === 0;
 
 			await clearSyncedExpenses();
 
@@ -240,11 +262,22 @@ class SyncManager {
 			throw new Error('Cannot sync while offline');
 		}
 
-		for (const expense of getNeedsAttentionExpenses()) {
-			await clearNeedsAttention(expense.id);
+		for (const entry of [...getNeedsAttentionExpenses(), ...getParkedChanges()]) {
+			await clearNeedsAttention(entry.id);
 		}
 
 		return this.syncAll();
+	}
+
+	private async syncChanges(result: SyncResult, skipConflicted: boolean): Promise<void> {
+		if (result.signedOut || loadOfflineChanges().length === 0) return;
+		const { syncQueuedChanges } = await import('./sync-changes');
+		await syncQueuedChanges(result, {
+			pending: sendableChanges(skipConflicted),
+			sending: this.sending,
+			signInMessage: SIGN_IN_TO_SYNC,
+			retry: id => this.retryEntry(id)
+		});
 	}
 
 	private async syncExpenses(expenses: OfflineExpense[]): Promise<SyncResult> {
@@ -274,6 +307,7 @@ class SyncManager {
 		const lanes = Math.min(MAX_PARALLEL_VEHICLES, groups.length);
 		await Promise.all(Array.from({ length: lanes }, replayGroups));
 
+		if (signedOut) result.signedOut = true;
 		result.success = result.failed === 0 && result.conflicts.length === 0;
 		return result;
 	}
@@ -284,11 +318,14 @@ class SyncManager {
 	): Promise<SyncFailureKind | undefined> {
 		const config = syncConfig.current;
 		try {
-			const syncResult = await this.syncSingleExpense(expense);
+			const syncResult = await this.sendCreate(expense);
 
 			if (syncResult.success) {
 				result.synced++;
-				await markExpenseAsSynced(expense.id, syncResult.serverId);
+				await markExpenseAsSynced(expense.id, syncResult.serverId, {
+					expense,
+					updatedAt: syncResult.serverUpdatedAt
+				});
 				rememberSynced({
 					...expense,
 					...(syncResult.serverId && { serverId: syncResult.serverId })
@@ -334,9 +371,19 @@ class SyncManager {
 		}
 	}
 
+	private async sendCreate(expense: OfflineExpense): Promise<SingleSyncResult> {
+		this.sending.add(expense.id);
+		try {
+			return await this.syncSingleExpense(expense);
+		} finally {
+			this.sending.delete(expense.id);
+		}
+	}
+
 	private async syncSingleExpense(expense: OfflineExpense): Promise<SingleSyncResult> {
 		try {
 			let serverId = expense.serverId;
+			let serverUpdatedAt: string | undefined;
 			if (!serverId) {
 				if (isIncompleteFuelExpense(expense)) {
 					return { success: false, failureKind: 'terminal', error: INCOMPLETE_FUEL_REASON };
@@ -347,9 +394,11 @@ class SyncManager {
 					return { success: false, conflict: conflictWith(expense, saved) };
 				}
 				serverId = saved.id;
+				serverUpdatedAt = saved.updatedAt;
 			}
 
-			return await this.deliverQueuedPhotos(expense, serverId);
+			const delivered = await this.deliverQueuedPhotos(expense, serverId);
+			return serverUpdatedAt ? { ...delivered, serverUpdatedAt } : delivered;
 		} catch (error) {
 			return {
 				success: false,
@@ -372,7 +421,7 @@ class SyncManager {
 			return {
 				success: false,
 				failureKind: 'terminal',
-				error: `A photo couldn't be uploaded: ${extractErrorMessage(error, 'Unknown error')}`,
+				error: `${PHOTO_UPLOAD_FAILED}: ${extractErrorMessage(error, 'Unknown error')}`,
 				serverId
 			};
 		}
@@ -424,9 +473,12 @@ class SyncManager {
 		if (!getPendingExpenses().some(e => e.id === expense.id)) return;
 
 		try {
-			const result = await this.syncSingleExpense(expense);
+			const result = await this.sendCreate(expense);
 			if (result.success) {
-				await markExpenseAsSynced(expense.id, result.serverId);
+				await markExpenseAsSynced(expense.id, result.serverId, {
+					expense,
+					updatedAt: result.serverUpdatedAt
+				});
 				rememberSynced({ ...expense, ...(result.serverId && { serverId: result.serverId }) });
 				clearSaveFailure(expense.id);
 				this.retryCount.delete(expense.id);
@@ -464,6 +516,7 @@ class SyncManager {
 		conflict: SyncConflict,
 		resolution: 'keep_local' | 'keep_server'
 	): Promise<boolean> {
+		if (conflict.change) return this.resolveChangeConflict(conflict, conflict.change, resolution);
 		const local = conflict.localExpense;
 		try {
 			const serverId =
@@ -490,6 +543,21 @@ class SyncManager {
 		}
 	}
 
+	private async resolveChangeConflict(
+		conflict: SyncConflict,
+		change: OfflineExpenseChange,
+		resolution: 'keep_local' | 'keep_server'
+	): Promise<boolean> {
+		const { resolveChangeConflict } = await import('./sync-changes');
+		const resolved = await resolveChangeConflict(conflict, change, resolution);
+		if (resolved) {
+			setTimeout(() => {
+				if (hasRetryableWork()) this.syncSoon();
+			}, 0);
+		}
+		return resolved;
+	}
+
 	setupAutoSync(): void {
 		if (this.autoSyncSetup) return;
 		this.autoSyncSetup = true;
@@ -499,7 +567,8 @@ class SyncManager {
 		if (!browser) return;
 
 		const startIfPending = () => {
-			if (onlineStatus.current && getPendingExpenses().length > 0) this.restartAutoSync();
+			const pending = getPendingExpenses().length > 0 || sendableChanges(false).length > 0;
+			if (onlineStatus.current && pending) this.restartAutoSync();
 		};
 		startIfPending();
 		onOfflineQueueLoaded(startIfPending);
@@ -566,7 +635,7 @@ class SyncManager {
 
 	private continueAutoSync(): void {
 		if (!this.autoSyncSetup) return;
-		if (!onlineStatus.current || retryableExpenses().length === 0) {
+		if (!onlineStatus.current || !hasRetryableWork()) {
 			this.autoSyncAttempt = 0;
 			return;
 		}
@@ -580,7 +649,7 @@ class SyncManager {
 	}
 
 	private async runAutoSync(): Promise<void> {
-		if (!onlineStatus.current || retryableExpenses().length === 0) return;
+		if (!onlineStatus.current || !hasRetryableWork()) return;
 		if (this.syncInProgress) {
 			this.scheduleAutoSync(AUTO_SYNC_DELAY_MS);
 			return;

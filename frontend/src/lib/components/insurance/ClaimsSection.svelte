@@ -366,7 +366,7 @@
 />
 
 <Dialog.Root bind:open={() => formOpen, setDialogOpen}>
-	<Dialog.Content class="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+	<Dialog.Content class="sm:max-w-lg">
 		<Dialog.Header>
 			<Dialog.Title>{editingId ? 'Edit claim' : 'File a claim'}</Dialog.Title>
 			<Dialog.Description>Record what happened and where the claim stands.</Dialog.Description>

@@ -2,15 +2,23 @@
 	import { X, Upload, ImagePlus } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
+	import type { PhotoCategory } from '#lib/types/index.ts';
 
 	interface Props {
 		files: File[];
 		onAdd: (_file: File) => void;
 		onRemove: (_index: number) => void;
 		entityNoun?: string;
+		category?: PhotoCategory;
 	}
 
-	let { files, onAdd, onRemove, entityNoun = 'expense' }: Props = $props();
+	let {
+		files,
+		onAdd,
+		onRemove,
+		entityNoun = 'expense',
+		category = 'expense_receipts'
+	}: Props = $props();
 
 	let showUploadDialog = $state(false);
 	let mediaDialog = $state<Promise<
@@ -100,6 +108,7 @@
 			bind:open={showUploadDialog}
 			title="Add photos & receipts"
 			description="Select photos or receipts to attach to this {entityNoun}"
+			{category}
 			acceptedTypes={['image/jpeg', 'image/png', 'image/webp', 'application/pdf']}
 			onUpload={async file => {
 				onAdd(file);

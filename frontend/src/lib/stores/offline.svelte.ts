@@ -1,5 +1,5 @@
 import { browser } from '$app/env';
-import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
+import type { OfflineExpense, OfflineExpenseChange } from '#lib/utils/offline-storage.ts';
 
 let _isOnline = $state(browser ? navigator.onLine : true);
 
@@ -29,6 +29,17 @@ export const offlineExpenseQueue = {
 	},
 	set current(value: OfflineExpense[]) {
 		_offlineExpenses = value;
+	}
+};
+
+let _offlineChanges = $state<OfflineExpenseChange[]>([]);
+
+export const offlineChangeQueue = {
+	get current() {
+		return _offlineChanges;
+	},
+	set current(value: OfflineExpenseChange[]) {
+		_offlineChanges = value;
 	}
 };
 

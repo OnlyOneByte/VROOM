@@ -129,13 +129,16 @@
 			(builtins[0] ? builtinId(builtins[0]) : null)
 	);
 
-	async function useAsDefault(p: { id: string; displayName: string }) {
+	async function useAsDefault(p: { id: string; displayName: string }, trigger: HTMLElement) {
 		if (savingDefaultId) return;
 		savingDefaultId = p.id;
+		const row = trigger.closest<HTMLElement>('[data-choice-row]');
 		try {
 			await settingsApi.updateSettings({ providerDefaults: { [copy.capability]: p.id } });
 			savedDefaultId = p.id;
 			defaultsUnknown = false;
+			const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+			row?.scrollIntoView?.({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
 			appStore.showSuccess(`${copy.feature} now uses ${p.displayName}.`);
 		} catch (e) {
 			appStore.showError(`Couldn't change the provider. ${userFacingErrorMessage(e)}`);
@@ -303,7 +306,7 @@
 		<Button
 			variant="outline"
 			aria-disabled={savingDefaultId !== null}
-			onclick={() => useAsDefault(provider)}
+			onclick={event => useAsDefault(provider, event.currentTarget)}
 		>
 			{#if savingDefaultId === provider.id}
 				<LoaderCircle class="animate-spin" aria-hidden="true" />
@@ -358,7 +361,11 @@
 			<div class="divide-y">
 				{#each builtins as entry (entry.id)}
 					{@const id = builtinId(entry)}
-					<div class="space-y-3 py-3 first:pt-0" data-testid="{domain}-builtin-row">
+					<div
+						class="scroll-mb-20 space-y-3 py-3 first:pt-0 lg:scroll-mb-44 short:scroll-mb-44"
+						data-choice-row
+						data-testid="{domain}-builtin-row"
+					>
 						<div class="flex min-w-0 items-center gap-3">
 							<div
 								class="flex size-11 shrink-0 items-center justify-center rounded-(--r-md) border border-border bg-sunk"
@@ -382,7 +389,11 @@
 					</div>
 				{/each}
 				{#each providers as provider (provider.id)}
-					<div class="space-y-3 py-3 first:pt-0" data-testid="{domain}-provider-row">
+					<div
+						class="scroll-mb-20 space-y-3 py-3 first:pt-0 lg:scroll-mb-44 short:scroll-mb-44"
+						data-choice-row
+						data-testid="{domain}-provider-row"
+					>
 						<div class="flex items-center justify-between gap-2">
 							<div class="flex min-w-0 items-center gap-3">
 								<div

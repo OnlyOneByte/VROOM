@@ -1,10 +1,12 @@
-import type { OfflineExpense } from '../offline-storage';
+import type { OfflineExpense, OfflineExpenseChange } from '../offline-storage';
 
 export interface SyncConflict {
 	id: string;
 	localExpense: OfflineExpense;
+	change?: OfflineExpenseChange;
 	serverExpense: {
 		id: string;
+		updatedAt?: string;
 		date: string;
 		amount: number;
 		tags: string[];

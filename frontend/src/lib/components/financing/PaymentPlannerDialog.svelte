@@ -215,7 +215,7 @@
 				</div>
 			{/if}
 
-			<div class="space-y-2">
+			<div class="sticky -bottom-6 -mx-6 -mb-6 space-y-2 bg-surface px-6 pt-3 pb-6">
 				<Button class="w-full" disabled={!saveEnabled} onclick={handleSave}>
 					{#if isSaving}
 						<LoaderCircle class="mr-2 h-4 w-4 animate-spin" />

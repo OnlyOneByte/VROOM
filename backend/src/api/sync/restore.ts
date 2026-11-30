@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { CONFIG, TABLE_SCHEMA_MAP } from '../../config';
 import type { AsyncHandle } from '../../db/async-sqlite';
+import { refreshPlannerStats } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
 import {
   expenses,
@@ -330,6 +331,10 @@ class RestoreService {
         'This backup contains records that conflict with existing data, so nothing was restored.'
       );
     }
+
+    await refreshPlannerStats(this.db).catch((error: unknown) => {
+      logger.warn('Could not refresh database statistics after the restore', { error });
+    });
 
     if (mode === 'merge') {
       return { success: true, ...mergeCounts(summary, imported), ...skipped };

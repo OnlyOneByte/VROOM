@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Hono } from 'hono';
+import {
+  AUDIT_ACTIONS,
+  AUDITED_ROUTES,
+  SYSTEM_AUDIT_ACTIONS,
+  UNAUDITED_ADMIN_WRITES,
+} from '../../api/audit/audit-log';
 import { app } from '../../app';
 import { PERMISSION_REGISTRY } from '../registry';
 import { ROLE_TEMPLATES } from '../roles';
@@ -47,6 +55,53 @@ describe('route map contract', () => {
 
   test('the capabilities endpoint is part of the map', () => {
     expect(ROUTE_PERMISSIONS['GET /api/v1/auth/capabilities']).toBe('account.profile.read');
+  });
+});
+
+describe('admin writes and the audit log', () => {
+  const adminWrites = Object.entries(ROUTE_PERMISSIONS)
+    .filter(([key]) => !key.startsWith('GET '))
+    .filter(
+      ([, rule]) =>
+        rule === 'account.roles.manage' ||
+        rulePermissions(rule).some((permission) => permission.startsWith('server.'))
+    )
+    .map(([key]) => key);
+
+  test('every admin write records an audit row or says why it does not', () => {
+    const unlisted = adminWrites.filter(
+      (key) => !(key in AUDITED_ROUTES) && !(key in UNAUDITED_ADMIN_WRITES)
+    );
+    expect(
+      unlisted,
+      'Add these to AUDITED_ROUTES in api/audit/audit-log.ts and record the action, or to UNAUDITED_ADMIN_WRITES with a reason'
+    ).toEqual([]);
+  });
+
+  test('every audited or exempt route is a mapped admin write', () => {
+    const listed = [...Object.keys(AUDITED_ROUTES), ...Object.keys(UNAUDITED_ADMIN_WRITES)];
+    expect(listed.filter((key) => !adminWrites.includes(key))).toEqual([]);
+    expect(Object.values(UNAUDITED_ADMIN_WRITES).filter((reason) => !reason.trim())).toEqual([]);
+  });
+
+  test('every route-recorded action has a test that checks its row', () => {
+    const dirs = ['../../api/audit/__tests__', '../../api/admin/__tests__'].map((dir) =>
+      join(import.meta.dir, dir)
+    );
+    const sources = dirs
+      .flatMap((dir) => readdirSync(dir).map((name) => join(dir, name)))
+      .filter((path) => path.endsWith('.test.ts'))
+      .map((path) => readFileSync(path, 'utf8'))
+      .join('\n');
+    const untested = [...new Set(Object.values(AUDITED_ROUTES).flat())].filter(
+      (action) => !sources.includes(`'${action}'`)
+    );
+    expect(untested).toEqual([]);
+  });
+
+  test('every audit action comes from a route or from the system', () => {
+    const used = new Set([...Object.values(AUDITED_ROUTES).flat(), ...SYSTEM_AUDIT_ACTIONS]);
+    expect(AUDIT_ACTIONS.filter((action) => !used.has(action))).toEqual([]);
   });
 });
 

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { UserProviderInfo, UserSettings } from '#lib/types/index.ts';
 
@@ -94,6 +94,42 @@ describe('choosing which assistant provider is used', () => {
 			expect(await rowWith('Work Claude')).toHaveTextContent('Used for the assistant')
 		);
 	});
+
+	test.each([
+		[false, 'smooth'],
+		[true, 'auto']
+	] as const)(
+		'picking a provider brings its row into view (reduced motion %s: %s scroll)',
+		async (reduce, behavior) => {
+			const matchMedia = vi.mocked(window.matchMedia).getMockImplementation();
+			vi.mocked(window.matchMedia).mockImplementation(
+				query =>
+					({
+						matches: reduce && query === '(prefers-reduced-motion: reduce)',
+						addEventListener: vi.fn(),
+						removeEventListener: vi.fn()
+					}) as unknown as MediaQueryList
+			);
+			const scrolled: Element[] = [];
+			const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (
+				this: Element
+			) {
+				scrolled.push(this);
+			});
+			try {
+				getProviders.mockResolvedValue([OLDER, NEWER]);
+				await mount();
+				const row = await rowWith('Home Claude');
+				await fireEvent.click(within(row).getByRole('button', { name: 'Use for the assistant' }));
+				await waitFor(() => expect(showSuccess).toHaveBeenCalledTimes(1));
+				expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: 'nearest', behavior });
+				expect(scrolled).toEqual([row]);
+			} finally {
+				scroll.mockRestore();
+				if (matchMedia) vi.mocked(window.matchMedia).mockImplementation(matchMedia);
+			}
+		}
+	);
 
 	test('a turned-off provider is never offered or used', async () => {
 		getProviders.mockResolvedValue([

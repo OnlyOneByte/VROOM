@@ -370,7 +370,7 @@ describe('cross-fleet fillup count excludes split siblings', () => {
 });
 
 describe('Gas price always positive', () => {
-  test('all gasPriceHistory entries have positive pricePerVolume', async () => {
+  test('every monthly gas price is positive', async () => {
     await fc.assert(
       fc.asyncProperty(fc.integer({ min: 1, max: 10 }), async (expenseCount) => {
         testDb.close();
@@ -410,7 +410,8 @@ describe('Gas price always positive', () => {
         const result = await repo.getFuelStats(user.id, yearToRange(2024));
 
         for (const entry of result.gasPriceHistory) {
-          expect(entry.pricePerVolume).toBeGreaterThan(0);
+          expect(entry.minPrice).toBeGreaterThan(0);
+          expect(entry.weightedPrice).toBeGreaterThan(0);
         }
       }),
       { numRuns: 100 }

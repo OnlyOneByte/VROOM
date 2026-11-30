@@ -60,7 +60,17 @@ const charging: NonNullable<FuelStatsResponse['charging']> = {
 	sessionDetails: { avgEnergy: 15, minEnergy: 12, maxEnergy: 18 },
 	averageCost: { perSession: 7, perEnergyUnit: 0.467 },
 	priceHistory: [
-		{ date: '2024-01-05', month: '2024-01', fuelType: 'Level 2 (AC)', pricePerVolume: 0.467 }
+		{
+			month: '2024-01',
+			fuelType: 'Level 2 (AC)',
+			count: 1,
+			minPrice: 0.467,
+			maxPrice: 0.467,
+			meanPrice: 0.467,
+			weightedPrice: 0.467,
+			volume: 15,
+			lastDate: '2024-01-05'
+		}
 	],
 	byChargerType: []
 };

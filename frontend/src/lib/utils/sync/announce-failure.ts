@@ -7,7 +7,20 @@ import { formatCurrency, formatDate } from '#lib/utils/formatters.ts';
 import { getCategoryLabel } from '#lib/utils/chart-colors.ts';
 import type { OfflineExpense } from '../offline-storage';
 
-const toastId = (entryId: string) => `save-failed-${entryId}`;
+export const PHOTO_UPLOAD_FAILED = "A photo couldn't be uploaded";
+export const SAVED_BUT_PHOTO_FAILED = "Saved the expense, but the receipt didn't upload.";
+
+const NO_PHOTO_SOURCE = /no storage provider configured/i;
+const NO_PHOTO_SOURCE_CAUSE = 'Receipts have no photo source yet. Choose one, then retry.';
+
+export function photoFailureCause(reason: string): string {
+	const cause = reason.startsWith(PHOTO_UPLOAD_FAILED)
+		? reason.slice(PHOTO_UPLOAD_FAILED.length).replace(/^:\s*/, '')
+		: reason;
+	return NO_PHOTO_SOURCE.test(cause) ? NO_PHOTO_SOURCE_CAUSE : cause;
+}
+
+export const saveFailureToastId = (entryId: string) => `save-failed-${entryId}`;
 
 export function queuedEditHref(entryId: string, returnTo: string): string {
 	return `${resolve(routes.expenseNew)}?queued=${encodeURIComponent(entryId)}&returnTo=${encodeURIComponent(returnTo)}`;
@@ -19,14 +32,34 @@ export function announceSaveFailure(
 	retry: () => void
 ): void {
 	if (!browser) return;
+	if (entry.serverId) {
+		const cause = photoFailureCause(reason);
+		const noSource = cause === NO_PHOTO_SOURCE_CAUSE;
+		appStore.addNotification({
+			type: 'error',
+			urgent: true,
+			message: noSource ? SAVED_BUT_PHOTO_FAILED : `${SAVED_BUT_PHOTO_FAILED} Try again.`,
+			description: cause,
+			toastId: saveFailureToastId(entry.id),
+			duration: Number.POSITIVE_INFINITY,
+			action: noSource
+				? {
+						label: 'Choose source',
+						onClick: () =>
+							void gotoDynamic(`${resolve(routes.settingsStorage)}#default-photo-source`)
+					}
+				: { label: 'Try again', onClick: retry }
+		});
+		return;
+	}
 	const returnTo = `${location.pathname}${location.search}`;
-	const editable = !!entry.needsAttention && !entry.serverId;
+	const editable = !!entry.needsAttention;
 	appStore.addNotification({
 		type: 'error',
 		urgent: true,
 		message: `${formatCurrency(entry.amount)} ${getCategoryLabel(entry.category)} on ${formatDate(entry.date)} wasn't saved`,
 		description: reason,
-		toastId: toastId(entry.id),
+		toastId: saveFailureToastId(entry.id),
 		duration: Number.POSITIVE_INFINITY,
 		action: editable
 			? { label: 'Edit', onClick: () => void gotoDynamic(queuedEditHref(entry.id, returnTo)) }
@@ -35,5 +68,5 @@ export function announceSaveFailure(
 }
 
 export function clearSaveFailure(entryId: string): void {
-	if (browser) appStore.dismissToast(toastId(entryId));
+	if (browser) appStore.dismissToast(saveFailureToastId(entryId));
 }

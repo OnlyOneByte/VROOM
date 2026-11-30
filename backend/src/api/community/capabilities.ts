@@ -5,6 +5,7 @@ export const COMMUNITY_PERMISSIONS = definePermissions({
   'vehicle.community.manage': {
     label: 'Share the vehicle in community stats',
     scope: 'vehicle',
+    planned: true,
     implies: ['vehicle.community.read'],
   },
 });

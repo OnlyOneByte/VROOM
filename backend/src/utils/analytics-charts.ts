@@ -377,32 +377,64 @@ export function computeMpgAndCostPerMile(
 
 const DEFAULT_GAS_FUEL_TYPE = '87 (Regular)';
 
+export interface MonthlyPrice {
+  month: string;
+  fuelType: string;
+  count: number;
+  minPrice: number;
+  maxPrice: number;
+  meanPrice: number;
+  weightedPrice: number;
+  volume: number;
+  lastDate: string;
+}
+
 export function buildGasPriceHistory(
   rows: FuelExpenseRow[],
   include: (r: FuelExpenseRow) => boolean = isFillup,
   toUserVolume: (value: number, vehicleId: string) => number = (value) => value,
   calendar: Calendar = UTC_CALENDAR
-): Array<{
-  date: string;
-  month: string;
-  fuelType: string;
-  pricePerVolume: number;
-  volume: number;
-}> {
-  return rows.flatMap((r) => {
+): MonthlyPrice[] {
+  const groups = new Map<string, MonthlyPrice & { priceSum: number; costSum: number }>();
+  for (const r of rows) {
     const d = normalizeDate(r.date);
-    if (!d || !include(r) || r.expenseAmount <= 0) return [];
+    if (!d || !include(r) || r.expenseAmount <= 0) continue;
     const volume = toUserVolume(r.volume as number, r.vehicleId);
-    return [
-      {
-        date: d.toISOString(),
-        month: toMonthKey(d, calendar),
-        fuelType: r.fuelType ?? DEFAULT_GAS_FUEL_TYPE,
-        pricePerVolume: r.expenseAmount / volume,
+    const price = r.expenseAmount / volume;
+    const month = toMonthKey(d, calendar);
+    const fuelType = r.fuelType ?? DEFAULT_GAS_FUEL_TYPE;
+    const date = d.toISOString();
+    const key = `${month}|${fuelType}`;
+    const g = groups.get(key);
+    if (!g) {
+      groups.set(key, {
+        month,
+        fuelType,
+        count: 1,
+        minPrice: price,
+        maxPrice: price,
+        meanPrice: price,
+        weightedPrice: price,
         volume,
-      },
-    ];
-  });
+        lastDate: date,
+        priceSum: price,
+        costSum: price * volume,
+      });
+      continue;
+    }
+    g.count += 1;
+    g.minPrice = Math.min(g.minPrice, price);
+    g.maxPrice = Math.max(g.maxPrice, price);
+    g.priceSum += price;
+    g.costSum += price * volume;
+    g.volume += volume;
+    if (date > g.lastDate) g.lastDate = date;
+  }
+  return Array.from(groups.values(), ({ priceSum, costSum, ...g }) => ({
+    ...g,
+    meanPrice: priceSum / g.count,
+    weightedPrice: costSum / g.volume,
+  }));
 }
 
 export function buildTotalsByVehicle(

@@ -24,6 +24,18 @@ export interface VehicleFuelTotals {
 	cost: number;
 }
 
+export interface MonthlyPrice {
+	month: string;
+	fuelType: string;
+	count: number;
+	minPrice: number;
+	maxPrice: number;
+	meanPrice: number;
+	weightedPrice: number;
+	volume: number;
+	lastDate: string;
+}
+
 export interface FuelStatsResponse {
 	fillups: {
 		currentYear: number;
@@ -67,13 +79,7 @@ export interface FuelStatsResponse {
 		avgPerMonth: number | null;
 	};
 	monthlyConsumption: Array<{ month: string; efficiency: number | null; volume: number }>;
-	gasPriceHistory: Array<{
-		date: string;
-		month: string;
-		fuelType: string;
-		pricePerVolume: number;
-		volume?: number;
-	}>;
+	gasPriceHistory: MonthlyPrice[];
 	fillupsByVehicle?: VehicleFuelTotals[];
 	chargingByVehicle?: VehicleFuelTotals[];
 	fillupCostByVehicle: Array<{
@@ -108,7 +114,7 @@ export interface FuelStatsResponse {
 			maxEnergy: number | null;
 		};
 		averageCost: { perSession: number | null; perEnergyUnit: number | null };
-		priceHistory: Array<{ date: string; month: string; fuelType: string; pricePerVolume: number }>;
+		priceHistory: MonthlyPrice[];
 		byChargerType: Array<{
 			chargerType: ChargerType | 'unspecified';
 			sessions: number;
@@ -300,7 +306,7 @@ export interface YearEndResponse {
 	totalDistance: number;
 	avgEfficiency: number | null;
 	costPerDistance: number | null;
-	units?: UnitsMetadata;
+	units: UnitsMetadata;
 }
 
 export type AnalyticsQueryMetric =

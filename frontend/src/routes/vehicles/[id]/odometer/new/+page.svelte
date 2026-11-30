@@ -220,6 +220,7 @@
 
 		<PendingPhotoPreview
 			entityNoun="reading"
+			category="odometer_readings"
 			files={pendingFiles}
 			onAdd={file => (pendingFiles = [...pendingFiles, file])}
 			onRemove={i => (pendingFiles = pendingFiles.filter((_, idx) => idx !== i))}

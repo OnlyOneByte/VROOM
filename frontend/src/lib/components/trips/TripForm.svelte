@@ -155,7 +155,7 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="sm:max-w-lg max-h-[90vh] overflow-y-auto">
+	<Dialog.Content class="sm:max-w-lg">
 		<Dialog.Header>
 			<Dialog.Title>{isEdit ? 'Edit trip' : 'Log a trip'}</Dialog.Title>
 			<Dialog.Description>

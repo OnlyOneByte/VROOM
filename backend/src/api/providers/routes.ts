@@ -356,6 +356,10 @@ routes.post('/', zValidator('json', createProviderSchema), authorize(ownAccount)
     const descriptor = storageProviderDescriptor(body.providerType);
     if (descriptor) {
       storageConfig.providerCategories[created.id] = defaultCategorySettings(descriptor);
+      storageConfig.defaults = { ...storageConfig.defaults };
+      for (const cat of PHOTO_CATEGORIES) {
+        storageConfig.defaults[cat] ??= created.id;
+      }
     }
 
     await repos().preferences.update(user.id, { storageConfig });
@@ -459,7 +463,10 @@ async function cleanupStorageConfig(userId: string, providerId: string): Promise
   storageConfig.defaults = { ...storageConfig.defaults };
   for (const cat of PHOTO_CATEGORIES) {
     if (storageConfig.defaults[cat] === providerId) {
-      storageConfig.defaults[cat] = null;
+      const next = Object.entries(storageConfig.providerCategories).find(
+        ([, categories]) => categories[cat]?.enabled
+      );
+      storageConfig.defaults[cat] = next?.[0] ?? null;
     }
   }
 

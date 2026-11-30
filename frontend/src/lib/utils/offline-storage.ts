@@ -1,4 +1,4 @@
-import { offlineExpenseQueue } from '#lib/stores/offline.svelte.ts';
+import { offlineChangeQueue, offlineExpenseQueue } from '#lib/stores/offline.svelte.ts';
 import { toBackendExpense } from '#lib/services/api-transformer.ts';
 import { browser } from '$app/env';
 import { fromMinor, toMinor } from '#lib/utils/formatters.ts';
@@ -41,6 +41,116 @@ export interface OfflineExpense {
 	lastError?: string;
 	serverId?: string;
 	version?: string;
+	kind?: 'create';
+}
+
+export interface ExpenseChanges {
+	vehicleId?: string;
+	tags?: string[];
+	category?: string;
+	amount?: number;
+	currency?: string;
+	date?: string;
+	mileage?: number | null;
+	volume?: number | null;
+	charge?: number | null;
+	fuelType?: string | null;
+	chargerType?: ChargerType | null;
+	missedFillup?: boolean;
+	description?: string | null;
+	location?: string | null;
+}
+
+export interface OfflineExpenseChange {
+	kind: 'update' | 'delete';
+	id: string;
+	vehicleId: string;
+	serverId?: string;
+	baseUpdatedAt?: string;
+	changes?: ExpenseChanges;
+	timestamp: number;
+	needsAttention?: boolean;
+	attentionReason?: string;
+	lastError?: string;
+}
+
+export type OutboxEntry = OfflineExpense | OfflineExpenseChange;
+
+export interface SyncedExpenseRef {
+	serverId: string;
+	vehicleId: string;
+	updatedAt: string;
+}
+
+export type ChangeTarget = SyncedExpenseRef | { entryId: string };
+
+export function isQueuedChange(entry: OutboxEntry): entry is OfflineExpenseChange {
+	return entry.kind === 'update' || entry.kind === 'delete';
+}
+
+const CHANGE_FIELDS = [
+	'vehicleId',
+	'tags',
+	'category',
+	'amount',
+	'currency',
+	'date',
+	'mileage',
+	'volume',
+	'charge',
+	'fuelType',
+	'chargerType',
+	'missedFillup',
+	'description',
+	'location'
+] as const satisfies readonly (keyof ExpenseChanges & keyof OfflineExpense)[];
+
+export function applyExpenseChanges<T extends object>(base: T, changes: ExpenseChanges): T {
+	const next = { ...base } as Record<string, unknown>;
+	for (const field of CHANGE_FIELDS) {
+		if (!(field in changes)) continue;
+		const value = changes[field];
+		if (value === null) delete next[field];
+		else next[field] = value;
+	}
+	return next as T;
+}
+
+function editedFields(sent: OfflineExpense, now: OfflineExpense): ExpenseChanges | null {
+	const changes: Record<string, unknown> = {};
+	for (const field of CHANGE_FIELDS) {
+		if (JSON.stringify(sent[field]) !== JSON.stringify(now[field])) {
+			storeField(changes, field, now[field]);
+		}
+	}
+	return Object.keys(changes).length > 0 ? (changes as ExpenseChanges) : null;
+}
+
+const CLEARABLE_FIELDS: ReadonlySet<string> = new Set([
+	'mileage',
+	'volume',
+	'charge',
+	'fuelType',
+	'chargerType',
+	'description',
+	'location'
+]);
+
+function storeField(stored: Record<string, unknown>, field: string, value: unknown): void {
+	const blank = value === undefined || value === null || value === '';
+	if (!blank) stored[field] = value;
+	else if (CLEARABLE_FIELDS.has(field)) stored[field] = null;
+}
+
+function storableChanges(changes: ExpenseChanges): ExpenseChanges {
+	const stored: Record<string, unknown> = {};
+	for (const field of CHANGE_FIELDS) {
+		if (field in changes) storeField(stored, field, changes[field]);
+	}
+	if (typeof stored['amount'] === 'number') {
+		stored['amount'] = roundToMinorUnit(stored['amount'], changes.currency);
+	}
+	return stored as ExpenseChanges;
 }
 
 export function offlineExpenseToBackend(
@@ -99,14 +209,25 @@ export function setOfflineQueueOwner(userId: string | null): void {
 	outboxOwner = null;
 	if (userId && browser && hasOutboxDb()) {
 		outboxBroken = false;
-		offlineExpenseQueue.current = [];
+		publishQueue([]);
 		queueReady = loadOutbox(userId);
 		return;
 	}
 	queueReady = Promise.resolve();
 	if (userId) adoptUnscopedQueue();
-	offlineExpenseQueue.current = loadOfflineExpenses();
+	publishQueue(loadEntries());
 	if (userId) notifyQueueLoaded();
+}
+
+function publishQueue(entries: OutboxEntry[]): void {
+	const creates: OfflineExpense[] = [];
+	const changes: OfflineExpenseChange[] = [];
+	for (const entry of entries) {
+		if (isQueuedChange(entry)) changes.push(entry);
+		else creates.push(entry);
+	}
+	offlineExpenseQueue.current = creates;
+	offlineChangeQueue.current = changes;
 }
 
 export function offlineQueueReady(): Promise<void> {
@@ -120,7 +241,7 @@ export async function refreshOfflineQueue(): Promise<void> {
 	if (!owner) return;
 	try {
 		const stored = await updateOutbox(owner, () => null);
-		if (owner === outboxOwner) offlineExpenseQueue.current = stored.map(normalizeQueued);
+		if (owner === outboxOwner) publishQueue(stored.map(normalizeEntry));
 	} catch (error) {
 		if (import.meta.env.DEV) console.error('Failed to read the offline outbox:', error);
 	}
@@ -147,7 +268,7 @@ function notifyQueueLoaded(): void {
 }
 
 async function loadOutbox(owner: string): Promise<void> {
-	let loaded: OfflineExpense[] | null = null;
+	let loaded: OutboxEntry[] | null = null;
 	try {
 		loaded = await moveLocalQueueToOutbox(owner);
 	} catch (error) {
@@ -157,24 +278,24 @@ async function loadOutbox(owner: string): Promise<void> {
 	outboxBroken = !loaded;
 	if (loaded) {
 		outboxOwner = owner;
-		offlineExpenseQueue.current = loaded;
+		publishQueue(loaded);
 	} else {
 		adoptUnscopedQueue();
-		offlineExpenseQueue.current = loadOfflineExpenses();
+		publishQueue(loadEntries());
 	}
 	notifyQueueLoaded();
 }
 
-function parseQueue(stored: string): OfflineExpense[] | null {
+function parseQueue(stored: string): OutboxEntry[] | null {
 	try {
 		const parsed: unknown = JSON.parse(stored);
-		return Array.isArray(parsed) ? (parsed as OfflineExpense[]) : null;
+		return Array.isArray(parsed) ? (parsed as OutboxEntry[]) : null;
 	} catch {
 		return null;
 	}
 }
 
-function readLocalQueue(key: string): OfflineExpense[] | null {
+function readLocalQueue(key: string): OutboxEntry[] | null {
 	const stored = localStorage.getItem(key);
 	if (!stored) return null;
 	const rows = parseQueue(stored);
@@ -182,7 +303,7 @@ function readLocalQueue(key: string): OfflineExpense[] | null {
 	return rows;
 }
 
-async function moveLocalQueueToOutbox(owner: string): Promise<OfflineExpense[]> {
+async function moveLocalQueueToOutbox(owner: string): Promise<OutboxEntry[]> {
 	const sources = [queueStorageKey(owner), OFFLINE_STORAGE_KEY].map(key => ({
 		key,
 		raw: localStorage.getItem(key),
@@ -193,14 +314,14 @@ async function moveLocalQueueToOutbox(owner: string): Promise<OfflineExpense[]> 
 		if (legacy.length === 0) return null;
 		const ids = new Set(rows.map(row => row.id));
 		const added = legacy.filter(row => !ids.has(row.id) && ids.add(row.id));
-		return [...rows, ...added].map(normalizeQueued);
+		return [...rows, ...added].map(normalizeEntry);
 	});
 	for (const source of sources) {
 		if (source.rows && localStorage.getItem(source.key) === source.raw) {
 			localStorage.removeItem(source.key);
 		}
 	}
-	return stored.map(normalizeQueued);
+	return stored.map(normalizeEntry);
 }
 
 function adoptUnscopedQueue(): void {
@@ -208,8 +329,8 @@ function adoptUnscopedQueue(): void {
 	try {
 		const unscoped = localStorage.getItem(OFFLINE_STORAGE_KEY);
 		if (!unscoped) return;
-		const adopted: OfflineExpense[] = JSON.parse(unscoped);
-		const owned = loadOfflineExpenses();
+		const adopted: OutboxEntry[] = JSON.parse(unscoped);
+		const owned = loadEntries();
 		const ownedIds = new Set(owned.map(expense => expense.id));
 		const merged = [...owned, ...adopted.filter(expense => !ownedIds.has(expense.id))];
 		localStorage.setItem(queueStorageKey(), JSON.stringify(merged));
@@ -320,17 +441,33 @@ function normalizeQueued(expense: OfflineExpense): OfflineExpense {
 	return amount === expense.amount ? expense : { ...expense, amount };
 }
 
+function normalizeEntry(entry: OutboxEntry): OutboxEntry {
+	return isQueuedChange(entry) ? entry : normalizeQueued(entry);
+}
+
 export function loadOfflineExpenses(owner: string | null = queueOwner): OfflineExpense[] {
-	if (!browser) return [];
 	if (owner !== null && owner === outboxOwner) return offlineExpenseQueue.current;
+	return loadEntries(owner).filter(entry => !isQueuedChange(entry));
+}
+
+export function loadOfflineChanges(owner: string | null = queueOwner): OfflineExpenseChange[] {
+	if (owner !== null && owner === outboxOwner) return offlineChangeQueue.current;
+	return loadEntries(owner).filter(isQueuedChange);
+}
+
+function loadEntries(owner: string | null = queueOwner): OutboxEntry[] {
+	if (!browser) return [];
+	if (owner !== null && owner === outboxOwner) {
+		return [...offlineExpenseQueue.current, ...offlineChangeQueue.current];
+	}
 
 	try {
 		const stored = localStorage.getItem(queueStorageKey(owner));
 		if (!stored) return [];
 
-		const expenses: OfflineExpense[] = JSON.parse(stored);
+		const entries: OutboxEntry[] = JSON.parse(stored);
 
-		return expenses.map(normalizeQueued);
+		return entries.map(normalizeEntry);
 	} catch (error) {
 		if (import.meta.env.DEV) console.error('Failed to load offline expenses:', error);
 		stashCorruptedBlob(queueStorageKey(owner));
@@ -347,35 +484,31 @@ function stashCorruptedBlob(key: string): void {
 	}
 }
 
-function saveLocalQueue(expenses: OfflineExpense[], owner: string | null): boolean {
+function saveLocalQueue(entries: OutboxEntry[], owner: string | null): boolean {
 	try {
-		localStorage.setItem(queueStorageKey(owner), JSON.stringify(expenses));
+		localStorage.setItem(queueStorageKey(owner), JSON.stringify(entries));
 	} catch (error) {
 		if (import.meta.env.DEV) console.error('Failed to save offline expenses:', error);
 		return false;
 	}
 
-	if (owner === queueOwner) offlineExpenseQueue.current = expenses;
+	if (owner === queueOwner) publishQueue(entries);
 	return true;
 }
 
-function changeLocalQueue(
-	change: (expenses: OfflineExpense[]) => OfflineExpense[] | null,
-	owner: string | null
-): boolean {
-	const next = change(loadOfflineExpenses(owner));
+type QueueChange = (entries: OutboxEntry[]) => OutboxEntry[] | null;
+
+function changeLocalQueue(change: QueueChange, owner: string | null): boolean {
+	const next = change(loadEntries(owner));
 	return next === null || saveLocalQueue(next, owner);
 }
 
-async function changeOutbox(
-	change: (expenses: OfflineExpense[]) => OfflineExpense[] | null,
-	owner: string
-): Promise<boolean> {
+async function changeOutbox(change: QueueChange, owner: string): Promise<boolean> {
 	if (owner === queueOwner) await queueReady;
 	if (owner === queueOwner && outboxOwner !== owner) return changeLocalQueue(change, owner);
 	try {
-		const stored = await updateOutbox(owner, rows => change(rows.map(normalizeQueued)));
-		if (owner === outboxOwner) offlineExpenseQueue.current = stored.map(normalizeQueued);
+		const stored = await updateOutbox(owner, rows => change(rows.map(normalizeEntry)));
+		if (owner === outboxOwner) publishQueue(stored.map(normalizeEntry));
 		outboxChannel?.postMessage(owner);
 		return true;
 	} catch (error) {
@@ -384,10 +517,7 @@ async function changeOutbox(
 	}
 }
 
-function changeQueue(
-	change: (expenses: OfflineExpense[]) => OfflineExpense[] | null,
-	owner: string | null = queueOwner
-): Promise<boolean> {
+function changeQueue(change: QueueChange, owner: string | null = queueOwner): Promise<boolean> {
 	if (!browser) return Promise.resolve(false);
 	if (owner === null || !hasOutboxDb() || outboxBroken) {
 		return Promise.resolve(changeLocalQueue(change, owner));
@@ -398,7 +528,7 @@ function changeQueue(
 }
 
 export function saveOfflineExpenses(
-	expenses: OfflineExpense[],
+	expenses: OutboxEntry[],
 	owner: string | null = queueOwner
 ): Promise<boolean> {
 	return changeQueue(() => expenses, owner);
@@ -472,7 +602,7 @@ export async function replaceParkedExpense(
 	let stillParked = false;
 	const saved = await changeQueue(expenses => {
 		const existing = expenses.find(entry => entry.id === id);
-		stillParked = !!existing && isEditableParked(existing);
+		stillParked = !!existing && !isQueuedChange(existing) && isEditableParked(existing);
 		if (!existing || !stillParked) return null;
 		const replaced: OfflineExpense = {
 			...expense,
@@ -500,15 +630,167 @@ export async function replaceParkedExpense(
 }
 
 export async function removeOfflineExpense(id: string): Promise<void> {
-	let removed: OfflineExpense | undefined;
+	let removed: OutboxEntry | undefined;
 	const saved = await changeQueue(expenses => {
 		removed = expenses.find(expense => expense.id === id);
 		return expenses.filter(expense => expense.id !== id);
 	});
-	const clientId = (removed as OfflineExpense | undefined)?.clientId;
+	const clientId = createClientId(removed);
 	if (saved && clientId) {
 		deletePendingPhotos(clientId).catch(() => undefined);
 	}
+}
+
+function createClientId(entry: OutboxEntry | undefined): string | undefined {
+	return entry && !isQueuedChange(entry) ? entry.clientId : undefined;
+}
+
+function isUnsentCreate(entry: OutboxEntry): entry is OfflineExpense {
+	return !isQueuedChange(entry) && !entry.synced && !entry.serverId;
+}
+
+function queuedChangeFor(
+	entries: OutboxEntry[],
+	serverId: string
+): OfflineExpenseChange | undefined {
+	return entries.find(
+		(entry): entry is OfflineExpenseChange => isQueuedChange(entry) && entry.serverId === serverId
+	);
+}
+
+function newChangeId(): string {
+	return `change_${Date.now()}_${crypto.randomUUID()}`;
+}
+
+function replaceEntry(entries: OutboxEntry[], id: string, next: OutboxEntry): OutboxEntry[] {
+	return entries.map(entry => (entry.id === id ? next : entry));
+}
+
+function clearFailure<T extends OutboxEntry>(entry: T): T {
+	return { ...entry, needsAttention: false, attentionReason: undefined, lastError: undefined };
+}
+
+export async function queueExpenseEdit(
+	target: ChangeTarget,
+	changes: ExpenseChanges,
+	owner: string | null = queueOwner
+): Promise<boolean> {
+	const stored = storableChanges(changes);
+	let queued = false;
+	const saved = await changeQueue(entries => {
+		if ('entryId' in target) {
+			const create = entries.find(entry => entry.id === target.entryId);
+			if (!create || !isUnsentCreate(create)) return null;
+			queued = true;
+			return replaceEntry(entries, create.id, applyExpenseChanges(create, stored));
+		}
+		const existing = queuedChangeFor(entries, target.serverId);
+		if (existing?.kind === 'delete') return null;
+		queued = true;
+		if (existing) {
+			return replaceEntry(entries, existing.id, {
+				...clearFailure(existing),
+				changes: { ...existing.changes, ...stored }
+			});
+		}
+		return [
+			...entries,
+			{
+				kind: 'update',
+				id: newChangeId(),
+				serverId: target.serverId,
+				vehicleId: target.vehicleId,
+				baseUpdatedAt: target.updatedAt,
+				changes: stored,
+				timestamp: Date.now()
+			}
+		];
+	}, owner);
+	return saved && queued;
+}
+
+export async function queueExpenseDelete(
+	target: ChangeTarget,
+	owner: string | null = queueOwner
+): Promise<boolean> {
+	let queued = false;
+	let photosOf: string | undefined;
+	const saved = await changeQueue(entries => {
+		if ('entryId' in target) {
+			const create = entries.find(entry => entry.id === target.entryId);
+			if (!create || !isUnsentCreate(create)) return null;
+			queued = true;
+			photosOf = create.clientId;
+			return replaceEntry(entries, create.id, {
+				kind: 'delete',
+				id: create.id,
+				vehicleId: create.vehicleId,
+				timestamp: create.timestamp
+			});
+		}
+		const existing = queuedChangeFor(entries, target.serverId);
+		queued = true;
+		if (existing?.kind === 'delete') return null;
+		if (existing) {
+			const { changes: _dropped, ...rest } = clearFailure(existing);
+			return replaceEntry(entries, existing.id, { ...rest, kind: 'delete' });
+		}
+		return [
+			...entries,
+			{
+				kind: 'delete',
+				id: newChangeId(),
+				serverId: target.serverId,
+				vehicleId: target.vehicleId,
+				baseUpdatedAt: target.updatedAt,
+				timestamp: Date.now()
+			}
+		];
+	}, owner);
+	if (saved && photosOf) deletePendingPhotos(photosOf).catch(() => undefined);
+	return saved && queued;
+}
+
+function changesSince(sent: OfflineExpenseChange, now: OfflineExpenseChange): ExpenseChanges {
+	const later: Record<string, unknown> = {};
+	const before: Record<string, unknown> = { ...sent.changes };
+	for (const [field, value] of Object.entries(now.changes ?? {})) {
+		if (JSON.stringify(before[field]) !== JSON.stringify(value)) later[field] = value;
+	}
+	return later as ExpenseChanges;
+}
+
+export function settleSentChange(
+	sent: OfflineExpenseChange,
+	updatedAt: string | undefined
+): Promise<boolean> {
+	return changeQueue(entries => {
+		const now = entries.find(entry => entry.id === sent.id);
+		if (!now || !isQueuedChange(now)) return null;
+		const later = now.kind === 'update' ? changesSince(sent, now) : null;
+		const untouched = now.kind === sent.kind && (!later || Object.keys(later).length === 0);
+		if (untouched) return entries.filter(entry => entry.id !== sent.id);
+		return replaceEntry(entries, sent.id, {
+			...now,
+			...(later && { changes: later }),
+			...(updatedAt && { baseUpdatedAt: updatedAt })
+		});
+	});
+}
+
+export function rebaseQueuedChange(id: string, updatedAt: string | undefined): Promise<boolean> {
+	return updateEntry(id, entry =>
+		isQueuedChange(entry) ? { ...clearFailure(entry), baseUpdatedAt: updatedAt } : entry
+	);
+}
+
+export function dropUnsentDeletes(sending: ReadonlySet<string>): Promise<boolean> {
+	return changeQueue(entries => {
+		const kept = entries.filter(
+			entry => !isQueuedChange(entry) || !!entry.serverId || sending.has(entry.id)
+		);
+		return kept.length === entries.length ? null : kept;
+	});
 }
 
 function hasPhotoStore(): boolean {
@@ -576,10 +858,15 @@ export function getNeedsAttentionExpenses(): OfflineExpense[] {
 	return loadOfflineExpenses().filter(expense => !expense.synced && expense.needsAttention);
 }
 
-function updateEntry(
-	id: string,
-	update: (expense: OfflineExpense) => OfflineExpense
-): Promise<boolean> {
+export function getPendingChanges(): OfflineExpenseChange[] {
+	return loadOfflineChanges().filter(change => !change.needsAttention);
+}
+
+export function getParkedChanges(): OfflineExpenseChange[] {
+	return loadOfflineChanges().filter(change => change.needsAttention);
+}
+
+function updateEntry(id: string, update: (entry: OutboxEntry) => OutboxEntry): Promise<boolean> {
 	return changeQueue(expenses =>
 		expenses.map(expense => (expense.id === id ? update(expense) : expense))
 	);
@@ -600,26 +887,50 @@ export function markExpenseNeedsAttention(
 }
 
 export function clearNeedsAttention(id: string): Promise<boolean> {
-	return updateEntry(id, expense => ({
-		...expense,
-		needsAttention: false,
-		attentionReason: undefined,
-		lastError: undefined
-	}));
+	return updateEntry(id, clearFailure);
 }
 
 export function noteSyncError(id: string, message: string): Promise<boolean> {
 	return updateEntry(id, expense => ({ ...expense, lastError: message }));
 }
 
-export function markExpenseAsSynced(id: string, serverId?: string): Promise<boolean> {
-	return updateEntry(id, expense => ({
-		...expense,
-		synced: true,
-		...(serverId !== undefined && { serverId })
-	}));
+export interface SentCreate {
+	expense: OfflineExpense;
+	updatedAt: string | undefined;
+}
+
+function settleSentCreate(
+	entry: OutboxEntry,
+	serverId: string | undefined,
+	sent: SentCreate | undefined
+): OutboxEntry {
+	if (isQueuedChange(entry)) {
+		if (entry.serverId || !serverId || !sent) return entry;
+		return { ...entry, serverId, ...(sent.updatedAt && { baseUpdatedAt: sent.updatedAt }) };
+	}
+	const edited = sent && serverId ? editedFields(sent.expense, entry) : null;
+	if (edited && serverId) {
+		return {
+			kind: 'update',
+			id: entry.id,
+			serverId,
+			vehicleId: entry.vehicleId,
+			...(sent?.updatedAt && { baseUpdatedAt: sent.updatedAt }),
+			changes: edited,
+			timestamp: entry.timestamp
+		};
+	}
+	return { ...entry, synced: true, ...(serverId !== undefined && { serverId }) };
+}
+
+export function markExpenseAsSynced(
+	id: string,
+	serverId?: string,
+	sent?: SentCreate
+): Promise<boolean> {
+	return updateEntry(id, entry => settleSentCreate(entry, serverId, sent));
 }
 
 export function clearSyncedExpenses(): Promise<boolean> {
-	return changeQueue(expenses => expenses.filter(expense => !expense.synced));
+	return changeQueue(entries => entries.filter(entry => isQueuedChange(entry) || !entry.synced));
 }
