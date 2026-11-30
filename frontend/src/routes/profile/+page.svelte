@@ -36,7 +36,7 @@
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import ComingSoonCard from '#lib/components/common/coming-soon-card.svelte';
 	import SessionsCard from '#lib/components/profile/sessions-card.svelte';
-	import AccountActivityCard from '#lib/components/profile/account-activity-card.svelte';
+	import type AccountActivityCard from '#lib/components/profile/account-activity-card.svelte';
 	import { authProviderHasLogo, authProviderIcon } from '#lib/constants/auth-providers.ts';
 
 	const linkErrorMessages: Record<string, string> = {
@@ -72,6 +72,11 @@
 	let linkingProvider = $state<string | null>(null);
 	let sessionsCard = $state<ReturnType<typeof SessionsCard>>();
 	let activityCard = $state<ReturnType<typeof AccountActivityCard>>();
+	const activityCardModule = $derived(
+		browser && !demo
+			? import('#lib/components/profile/account-activity-card.svelte')
+			: new Promise<never>(() => {})
+	);
 	const methodNames = $derived([
 		...providers,
 		...accounts.map(a => ({ id: a.providerType, displayName: a.displayName }))
@@ -410,7 +415,13 @@
 				onChange={() => activityCard?.load()}
 			/>
 
-			<AccountActivityCard bind:this={activityCard} providers={methodNames} />
+			{#await activityCardModule then { default: ActivityCard }}
+				<ActivityCard
+					bind:this={activityCard}
+					providers={methodNames}
+					onChange={() => sessionsCard?.load()}
+				/>
+			{/await}
 		{/if}
 
 		<Card variant="section">

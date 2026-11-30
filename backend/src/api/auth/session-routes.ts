@@ -91,7 +91,10 @@ sessionRoutes.delete('/', requireAuth, authorize(ownAccount), async (c) => {
     .where(and(eq(sessions.userId, userId), ne(sessions.id, currentStored)))
     .returning({ id: sessions.id });
   if (ended.length > 0) {
-    await recordAccountEvent(userId, 'other_sessions_ended', { count: ended.length });
+    await recordAccountEvent(userId, 'other_sessions_ended', {
+      count: ended.length,
+      sessionId: currentStored,
+    });
   }
   return c.json({ success: true, data: { ended: ended.length } });
 });
@@ -107,6 +110,7 @@ sessionRoutes.delete('/:id', requireAuth, authorize(ownAccount), async (c) => {
     .returning({ id: sessions.id });
   if (ended.length > 0) {
     await recordAccountEvent(userId, 'session_ended', {
+      sessionId: currentStored,
       device: target.device,
       network: target.network,
       signInMethod: target.signInMethod,

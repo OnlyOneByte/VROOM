@@ -30,7 +30,15 @@
 		CardTitle
 	} from '#lib/components/ui/card/index.ts';
 	import FormLayout from '#lib/components/common/form-layout.svelte';
-	import SplitConfigEditor from '#lib/components/expenses/split/SplitConfigEditor.svelte';
+	import SplitConfigEditor, {
+		splitAmountsMatchTotal,
+		splitPercentagesTotal100
+	} from '#lib/components/expenses/split/SplitConfigEditor.svelte';
+	import {
+		buildSplitConfig,
+		resetSplitAllocations,
+		type SplitAllocationDraft
+	} from '#lib/utils/expense-helpers.ts';
 	import { insuranceApi } from '#lib/services/insurance-api.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
@@ -77,6 +85,8 @@
 	let premiumFrequency = $state('');
 	let paymentAmount = $state('');
 	let selectedVehicleIds = $state<string[]>([]);
+	let splitMethod = $state<'even' | 'absolute' | 'percentage'>('even');
+	let splitAllocations = $state<SplitAllocationDraft[]>([]);
 
 	let splitVehicles = $derived(
 		selectedVehicleIds.flatMap(id => vehicles.find(v => v.id === id) ?? [])
@@ -94,6 +104,7 @@
 		totalCost?: string;
 		monthlyCost?: string;
 		paymentAmount?: string;
+		split?: string;
 	}
 	let errors = $state<FormErrors>({});
 
@@ -124,6 +135,7 @@
 				populateFromTerm(term);
 				const coverage = policy.termVehicleCoverage.filter(tc => tc.termId === termId);
 				selectedVehicleIds = coverage.map(tc => tc.vehicleId);
+				loadSplit(term.premiumSplit);
 			} else if (renewFrom) {
 				const prev = policy.terms.find(t => t.id === renewFrom);
 				if (prev) {
@@ -133,6 +145,7 @@
 					endDate = '';
 					const prevCoverage = policy.termVehicleCoverage.filter(tc => tc.termId === renewFrom);
 					selectedVehicleIds = prevCoverage.map(tc => tc.vehicleId);
+					if (prev.premiumSplit?.method === 'percentage') loadSplit(prev.premiumSplit);
 				}
 			}
 		} catch (err) {
@@ -168,12 +181,46 @@
 		paymentAmount = source.paymentAmount?.toString() ?? '';
 	}
 
+	function loadSplit(split: InsuranceTerm['premiumSplit']) {
+		if (!split || split.method === 'even') return;
+		splitMethod = split.method;
+		splitAllocations = split.allocations.map(a => ({ ...a }));
+	}
+
+	function setSplitMethod(method: typeof splitMethod) {
+		errors.split = undefined;
+		splitMethod = method;
+		splitAllocations = resetSplitAllocations(method, selectedVehicleIds);
+	}
+
 	function toggleVehicle(id: string) {
 		if (selectedVehicleIds.includes(id)) {
 			selectedVehicleIds = selectedVehicleIds.filter(v => v !== id);
 		} else {
 			selectedVehicleIds = [...selectedVehicleIds, id];
 		}
+		splitAllocations = resetSplitAllocations(splitMethod, selectedVehicleIds);
+		errors.split = undefined;
+	}
+
+	function splitProblem(): string | undefined {
+		if (!showSplitEditor) return undefined;
+		const currency = splitVehicles[0]?.ownerCurrency;
+		if (splitMethod === 'percentage' && !splitPercentagesTotal100(splitAllocations)) {
+			return 'Split percentages must total 100%';
+		}
+		if (
+			splitMethod === 'absolute' &&
+			!splitAmountsMatchTotal(splitAllocations, premiumTotal, currency)
+		) {
+			return 'Split amounts must total the premium';
+		}
+		return undefined;
+	}
+
+	function premiumSplitConfig() {
+		const method = showSplitEditor ? splitMethod : 'even';
+		return buildSplitConfig(method, selectedVehicleIds, splitAllocations);
 	}
 
 	function validate(): boolean {
@@ -194,6 +241,8 @@
 		if (isNegative(totalCost)) newErrors.totalCost = 'Must be non-negative';
 		if (isNegative(monthlyCost)) newErrors.monthlyCost = 'Must be non-negative';
 		if (isNegative(paymentAmount)) newErrors.paymentAmount = 'Must be non-negative';
+		const split = splitProblem();
+		if (split) newErrors.split = split;
 		errors = newErrors;
 		return Object.keys(newErrors).length === 0;
 	}
@@ -239,7 +288,8 @@
 					startDate: dateOnlyToISO(startDate),
 					endDate: dateOnlyToISO(endDate),
 					...buildTermData(true),
-					vehicleCoverage
+					vehicleCoverage,
+					splitConfig: premiumSplitConfig()
 				});
 				appStore.showSuccess('Term updated successfully');
 			} else {
@@ -247,7 +297,8 @@
 					startDate: dateOnlyToISO(startDate),
 					endDate: dateOnlyToISO(endDate),
 					...buildTermData(),
-					vehicleCoverage
+					vehicleCoverage,
+					splitConfig: premiumSplitConfig()
 				});
 				appStore.showSuccess(renewFrom ? 'Term renewed successfully' : 'Term added successfully');
 			}
@@ -462,15 +513,23 @@
 							<div class="space-y-2">
 								<p class="text-xs text-muted-foreground">
 									{premiumFromMonthlyCost
-										? 'The premium is the monthly cost for each billed month of the term, split evenly between the covered vehicles.'
-										: 'The premium is split evenly between the covered vehicles.'}
+										? 'The premium is the monthly cost for each billed month of the term. Choose how it is split between the covered vehicles.'
+										: 'Choose how the premium is split between the covered vehicles.'}
 								</p>
 								<SplitConfigEditor
 									vehicles={splitVehicles}
 									totalAmount={premiumTotal}
-									splitMethod="even"
-									allocations={[]}
+									{splitMethod}
+									allocations={splitAllocations}
+									onMethodChange={setSplitMethod}
+									onAllocationsChange={allocations => {
+										splitAllocations = allocations;
+										errors.split = undefined;
+									}}
 								/>
+								{#if errors.split}
+									<FormFieldError id="split-error">{errors.split}</FormFieldError>
+								{/if}
 							</div>
 						{/if}
 					</CardContent>

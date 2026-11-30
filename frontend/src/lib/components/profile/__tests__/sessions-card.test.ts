@@ -140,7 +140,7 @@ describe('Sessions card', () => {
 		]);
 		await mount();
 		const old = screen.getAllByRole('listitem')[1] as HTMLElement;
-		expect(old).toHaveTextContent('Unrecognised browser');
+		expect(old).toHaveTextContent('Unrecognized browser');
 		expect(old).toHaveTextContent('Last active not recorded');
 		expect(old).not.toHaveTextContent('Signed in');
 	});

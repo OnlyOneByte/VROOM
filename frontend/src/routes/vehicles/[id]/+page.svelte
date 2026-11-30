@@ -325,7 +325,7 @@
 	});
 
 	let isOwner = $derived(!vehicle?.sharedAccess);
-	let canWrite = $derived(!vehicle?.sharedAccess || vehicle.sharedAccess.level === 'editor');
+	let canWrite = $derived(!vehicle?.sharedAccess || vehicle.sharedAccess.level !== 'viewer');
 	let showAddExpenseAction = $derived(canWrite && activeTab !== 'odometer');
 	let addExpenseHref = $derived(
 		`${resolve(routes.expenseNew)}?vehicleId=${vehicleId}&returnTo=${resolve(paramRoutes.vehicle, { id: vehicleId })}`

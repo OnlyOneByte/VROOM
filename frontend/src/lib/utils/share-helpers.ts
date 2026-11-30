@@ -6,7 +6,8 @@ export function pendingInvitations(shares: ReceivedShare[]): ReceivedShare[] {
 
 export const shareLevelLabels: Record<ShareLevel, string> = {
 	viewer: 'Viewer',
-	editor: 'Editor'
+	editor: 'Editor',
+	co_owner: 'Co-owner'
 };
 
 export function shareLevelLabel(level: ShareLevel): string {

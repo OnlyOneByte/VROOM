@@ -328,6 +328,32 @@ describe('Profile connected accounts', () => {
 		expect(authApi.getAccountEvents).toHaveBeenCalledTimes(2);
 	});
 
+	test('signing out from Recent activity reloads Sessions', async () => {
+		authApi.getAccountEvents.mockResolvedValue([
+			{
+				id: 'e',
+				kind: 'method_linked',
+				occurredAt: Math.floor(Date.now() / 1000),
+				device: null,
+				network: null,
+				signInMethod: 'github',
+				count: null,
+				session: null
+			}
+		]);
+		authApi.endOtherSessions.mockResolvedValue(1);
+		await mount();
+		expect(authApi.getSessions).toHaveBeenCalledTimes(1);
+		await fireEvent.click(screen.getByRole('button', { name: /^Wasn't you\?/ }));
+		await fireEvent.click(
+			within(await screen.findByRole('alertdialog')).getByRole('button', {
+				name: 'Sign out everywhere else'
+			})
+		);
+		await settle();
+		expect(authApi.getSessions).toHaveBeenCalledTimes(2);
+	});
+
 	test('signing out other devices from Sessions reloads Recent activity', async () => {
 		const now = Math.floor(Date.now() / 1000);
 		authApi.getSessions.mockResolvedValue([

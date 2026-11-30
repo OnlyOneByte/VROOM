@@ -137,6 +137,7 @@ src/api/insurance/__tests__/term-delete-photos.test.ts
 src/api/insurance/__tests__/term-delete-wrong-policy.test.ts
 src/api/insurance/__tests__/term-expense-lifecycle.test.ts
 src/api/insurance/__tests__/term-expense-recreate-failure.test.ts
+src/api/insurance/__tests__/term-premium-split.test.ts
 src/api/insurance/__tests__/term-update-photo-race.test.ts
 src/api/insurance/__tests__/terms-http.test.ts
 src/api/odometer/__tests__/create-from-trip.test.ts
@@ -262,6 +263,7 @@ src/api/shares/__tests__/shared-financials-privacy.test.ts
 src/api/shares/__tests__/shared-reminder-visibility.test.ts
 src/api/shares/__tests__/shares-active-status-pairing.test.ts
 src/api/shares/__tests__/shares-authorize.test.ts
+src/api/shares/__tests__/shares-co-owner.test.ts
 src/api/shares/__tests__/shares-granted-invitee.test.ts
 src/api/shares/__tests__/shares-invite-expiry.test.ts
 src/api/shares/__tests__/shares-invite-limits.test.ts

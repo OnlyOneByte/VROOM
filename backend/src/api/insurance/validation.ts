@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { CONFIG } from '../../config';
 import { boundedDollarsToCents, expenseDollarsToCents } from '../../utils/money';
 import { DUPLICATE_VEHICLE_MESSAGE, dateInput, hasUniqueVehicleIds } from '../../utils/validation';
+import { splitConfigSchema } from '../expenses/validation';
 
 const ins = CONFIG.validation.insurance;
 
@@ -37,6 +38,7 @@ const baseTermFields = {
   paymentAmount: expenseDollarsToCents((n) =>
     n.min(0, 'Payment amount must be non-negative')
   ).optional(),
+  splitConfig: splitConfigSchema.optional(),
 };
 
 export const createTermSchema = z
@@ -68,6 +70,7 @@ export const updateTermSchema = z
       n.min(0, 'Payment amount must be non-negative')
     ).nullish(),
     vehicleCoverage: termVehicleCoverageSchema.optional(),
+    splitConfig: splitConfigSchema.optional(),
   })
   .refine(
     (data) => {

@@ -25,7 +25,7 @@ export async function shareCar(
   ctx: TestApp,
   vehicleId: string,
   member: Invitee,
-  level: 'viewer' | 'editor'
+  level: 'viewer' | 'editor' | 'co_owner'
 ): Promise<void> {
   await ctx.sql.run(
     "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, invited_email) VALUES (?, ?, ?, ?, ?, 'accepted', ?)",

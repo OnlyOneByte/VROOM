@@ -413,7 +413,7 @@ routes.get(
       const grants = await repos().vehicleShares.findAcceptedAccessForUser(user.id);
       const grant = grants.find((g) => g.vehicleId === id);
       sharedAccess = {
-        level: grant?.level ?? access.role,
+        level: grant?.level ?? 'viewer',
         sharedBy: grant?.ownerName ?? 'Unknown',
         seesFinancials: seesFinancials(access),
         writesTrips: requestResolver(c).can('vehicle.trip.write', {
