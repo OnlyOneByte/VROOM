@@ -38,6 +38,7 @@ export default defineConfig({
 				buildSW: {
 					swSrc: 'src/service-worker/index.ts',
 					globPatterns: ['client/**/*.{js,css,ico,png,svg,webp,webmanifest,woff2}'],
+					globIgnores: ['client/screenshots/**'],
 					// withPwa appends a prerendered/ pattern that this app never matches; strict globbing would fail the build.
 					globStrict: false
 				},
@@ -61,6 +62,22 @@ export default defineConfig({
 							sizes: '512x512',
 							type: 'image/png',
 							purpose: 'maskable'
+						}
+					],
+					screenshots: [
+						{
+							src: '/screenshots/dashboard-narrow.png',
+							sizes: '1080x1920',
+							type: 'image/png',
+							form_factor: 'narrow',
+							label: 'What you spent in the last 30 days, split by car'
+						},
+						{
+							src: '/screenshots/dashboard-wide.png',
+							sizes: '1920x1080',
+							type: 'image/png',
+							form_factor: 'wide',
+							label: 'Your spending at a glance, with running cost by month'
 						}
 					]
 				}
