@@ -80,6 +80,15 @@ describe('the first-run setup', () => {
     expect(await setupPendingFor(ctx.authed)).toBe(false);
   });
 
+  test('two setup requests at once finish it only once', async () => {
+    const statuses = await Promise.all([
+      ctx.authed('POST', '/api/v1/admin/setup', { mode: 'open' }),
+      ctx.authed('POST', '/api/v1/admin/setup', { mode: 'closed' }),
+    ]);
+    expect(statuses.map((res) => res.status).sort()).toEqual([200, 409]);
+    expect(await setupRows()).toHaveLength(1);
+  });
+
   test('an unknown mode is refused', async () => {
     expect((await ctx.authed('POST', '/api/v1/admin/setup', { mode: 'everyone' })).status).toBe(
       400

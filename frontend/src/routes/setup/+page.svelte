@@ -14,7 +14,7 @@
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { routes } from '#lib/routes.ts';
-	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 
 	const MODES: { value: SignupMode; label: string; detail: string }[] = [
 		{
@@ -46,13 +46,23 @@
 		}
 	}
 
-	onMount(() => {
-		if (!authStore.user?.setupPending) {
-			void goto(resolve(routes.dashboard), { replaceState: true });
-			return;
-		}
-		void load();
+	let pending = $derived(authStore.user?.setupPending === true);
+
+	function leave() {
+		void goto(resolve(routes.dashboard), { replaceState: true });
+	}
+
+	$effect(() => {
+		if (!pending) leave();
 	});
+
+	onMount(() => {
+		if (pending) void load();
+	});
+
+	function markDone() {
+		if (authStore.user) authStore.setUser({ ...authStore.user, setupPending: false });
+	}
 
 	async function finish(event: SubmitEvent) {
 		event.preventDefault();
@@ -60,9 +70,12 @@
 		saving = true;
 		try {
 			await signupApi.completeSetup(mode);
-			if (authStore.user) authStore.setUser({ ...authStore.user, setupPending: false });
-			await goto(resolve(routes.dashboard), { replaceState: true });
+			markDone();
 		} catch (e) {
+			if (e instanceof ApiError && e.statusCode === 409) {
+				markDone();
+				return;
+			}
 			appStore.showError(`Couldn't finish setting up. ${userFacingErrorMessage(e)}`);
 		} finally {
 			saving = false;
@@ -77,7 +90,7 @@
 
 <div class="min-h-screen px-4 py-6 sm:px-10">
 	<Wordmark href={resolve(routes.dashboard)} />
-	<div class="mx-auto mt-10 w-full max-w-xl space-y-6 sm:mt-16" data-testid="first-run-setup">
+	<div class="mx-auto mt-10 w-full max-w-[39rem] space-y-6 sm:mt-16" data-testid="first-run-setup">
 		<PageHeader
 			variant="display"
 			eyebrow="New server"
@@ -101,7 +114,7 @@
 						{#each MODES as option (option.value)}
 							<Label
 								for="setup-mode-{option.value}"
-								class="flex cursor-pointer items-start gap-3 rounded-xl border bg-card p-4 font-normal has-[[data-state=checked]]:border-2 has-[[data-state=checked]]:border-foreground has-[[data-state=checked]]:p-[calc(1rem-1px)]"
+								class="flex cursor-pointer items-start gap-3 rounded-xl border p-4 font-normal has-[[data-state=checked]]:border-2 has-[[data-state=checked]]:border-foreground has-[[data-state=checked]]:p-[calc(1rem-1px)]"
 							>
 								<RadioGroup.Item
 									value={option.value}
@@ -110,7 +123,7 @@
 									class="mt-0.5"
 								/>
 								<span>
-									<span class="block font-medium">{option.label}</span>
+									<span class="block font-semibold">{option.label}</span>
 									<span class="block text-sm text-muted-foreground">{option.detail}</span>
 								</span>
 							</Label>

@@ -313,8 +313,15 @@
     {
       "idx": 44,
       "version": "6",
-      "when": 1796070651381,
-      "tag": "0044_server_setup_done",
+      "when": 1796058596549,
+      "tag": "0044_monthly_premium_recount",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "6",
+      "when": 1796076590292,
+      "tag": "0045_server_setup_done",
       "breakpoints": true
     }
   ]

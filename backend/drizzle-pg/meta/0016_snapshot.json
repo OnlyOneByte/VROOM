@@ -1,5 +1,5 @@
 {
-  "id": "13101349-235c-4faa-a3d1-48a69cda940a",
+  "id": "d9bb2a12-22c5-4684-84b8-5148254c7cbb",
   "prevId": "98470ff0-b5d2-43ce-9549-5d7c5916f8a2",
   "version": "7",
   "dialect": "postgresql",
@@ -3323,12 +3323,6 @@
         },
         "admin_assigned_at": {
           "name": "admin_assigned_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "setup_completed_at": {
-          "name": "setup_completed_at",
           "type": "bigint",
           "primaryKey": false,
           "notNull": false

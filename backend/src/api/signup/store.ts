@@ -98,14 +98,15 @@ export async function completeSetup(
   mode: SignupMode,
   actorId: string
 ): Promise<SignupSettings> {
-  if (!(await setupPending(tx))) throw new ConflictError('This server is already set up');
-  const current = await signupSettings(tx);
-  const settings = current.modeLocked ? current : await updateSignupSettings(tx, { mode }, actorId);
   await ensureServerSettings(tx);
-  await tx
+  const claimed = await tx
     .update(serverSettings)
     .set({ setupCompletedAt: new Date() })
-    .where(eq(serverSettings.id, SETTINGS_ROW));
+    .where(and(eq(serverSettings.id, SETTINGS_ROW), isNull(serverSettings.setupCompletedAt)))
+    .returning({ id: serverSettings.id });
+  if (claimed.length === 0) throw new ConflictError('This server is already set up');
+  const current = await signupSettings(tx);
+  const settings = current.modeLocked ? current : await updateSignupSettings(tx, { mode }, actorId);
   await recordAudit(tx, {
     action: 'server.setup_completed',
     actorUserId: actorId,

@@ -117,8 +117,15 @@
     {
       "idx": 16,
       "version": "7",
-      "when": 1796070652413,
-      "tag": "0016_server_setup_done",
+      "when": 1796058598284,
+      "tag": "0016_monthly_premium_recount",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796076591500,
+      "tag": "0017_server_setup_done",
       "breakpoints": true
     }
   ]

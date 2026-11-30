@@ -371,7 +371,9 @@ async function grantNewUserAccess(
   if (invite && decision.via === 'server_invite') await consumeInvite(tx, invite.id, user.id, now);
   if (decision.role === 'pending') return;
   try {
-    await attachPendingInvites(tx, user.id, user.email);
+    await appContext().asyncDb.transaction((inner) =>
+      attachPendingInvites(inner, user.id, user.email)
+    );
   } catch (error) {
     logger.warn('Could not attach pending invites on signup', { userId: user.id, error });
   }

@@ -13,13 +13,11 @@ vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 const showError = vi.fn();
 vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore: { showError } }));
-const auth = vi.hoisted(() => ({
-	user: null as User | null,
-	setUser: vi.fn((next: User) => {
-		auth.user = next;
-	})
+vi.mock('#lib/stores/auth.svelte.ts', async () => ({
+	authStore: (await import('./auth-double.svelte.ts')).authDouble
 }));
-vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: auth }));
+const { authDouble: auth } = await import('./auth-double.svelte.ts');
+const { ApiError } = await import('#lib/utils/error-handling.ts');
 
 const SetupPage = (await import('../+page.svelte')).default;
 
@@ -65,6 +63,26 @@ describe('First-run setup page', () => {
 		await waitFor(() => expect(goto).toHaveBeenCalledWith('/dashboard', { replaceState: true }));
 		expect(api.completeSetup).toHaveBeenCalledWith('approval');
 		expect(auth.user?.setupPending).toBe(false);
+	});
+
+	test('a server someone already set up sends them on instead of refusing', async () => {
+		api.completeSetup.mockRejectedValue(new ApiError('This server is already set up', 409));
+		render(SetupPage);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Continue to my garage' }));
+
+		await waitFor(() => expect(goto).toHaveBeenCalledWith('/dashboard', { replaceState: true }));
+		expect(showError).not.toHaveBeenCalled();
+		expect(auth.user?.setupPending).toBe(false);
+	});
+
+	test('leaves as soon as the server says setup is already done', async () => {
+		render(SetupPage);
+		await screen.findByRole('radio', { name: /Invite only/ });
+		expect(goto).not.toHaveBeenCalled();
+
+		auth.user = { ...ADMIN, setupPending: false };
+
+		await waitFor(() => expect(goto).toHaveBeenCalledWith('/dashboard', { replaceState: true }));
 	});
 
 	test('a mode set on the server is shown, locked, and kept', async () => {
