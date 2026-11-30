@@ -42,16 +42,13 @@ describe('Migration 0040: account events remember their session', () => {
     ]);
   });
 
-  test('ending a session clears it from its events and keeps the events', () => {
+  test('an event can name a session that no longer exists', () => {
     db.run(
       'INSERT INTO account_events (id, user_id, kind, occurred_at, session_id) VALUES (?, ?, ?, ?, ?)',
-      ['new', userId, 'signed_in_new_browser', 2, 'h1:live']
+      ['new', userId, 'session_ended', 2, 'h1:already-gone']
     );
-
-    db.run("DELETE FROM sessions WHERE id = 'h1:live'");
-
-    expect(db.query("SELECT id, session_id FROM account_events WHERE id = 'new'").all()).toEqual([
-      { id: 'new', session_id: null },
-    ]);
+    expect(db.query("SELECT session_id FROM account_events WHERE id = 'new'").get()).toEqual({
+      session_id: 'h1:already-gone',
+    });
   });
 });

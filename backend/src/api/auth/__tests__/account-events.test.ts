@@ -474,6 +474,26 @@ describe('which session made each change', () => {
     expect(after.find((e) => e.kind === 'signed_in_new_browser')?.session).toBeNull();
   });
 
+  test('ending this very session is still recorded, with no live session to point at', async () => {
+    const res = await send(ctx.cookie, 'GET', '/api/v1/auth/sessions');
+    const [mine] = ((await res.json()) as { data: { id: string }[] }).data;
+    expect((await send(ctx.cookie, 'DELETE', `/api/v1/auth/sessions/${mine?.id}`)).status).toBe(
+      204
+    );
+    const rows = await appContext()
+      .asyncDb.select({ kind: accountEvents.kind })
+      .from(accountEvents)
+      .where(eq(accountEvents.userId, ctx.user.id));
+    expect(rows).toEqual([{ kind: 'session_ended' }]);
+  });
+
+  test('ending another session from here is marked as this browser', async () => {
+    await otherSession();
+    await send(ctx.cookie, 'DELETE', `/api/v1/auth/sessions/${await handleOf('Safari on iOS')}`);
+    const [event] = (await events()) as WithSession[];
+    expect(event).toMatchObject({ kind: 'session_ended', session: { current: true } });
+  });
+
   test('changes made from this browser are marked as this browser', async () => {
     await otherSession();
     await send(ctx.cookie, 'DELETE', '/api/v1/auth/sessions');

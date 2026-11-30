@@ -101,9 +101,13 @@ export function accountEventsOf(userId: string) {
       network: accountEvents.network,
       signInMethod: accountEvents.signInMethod,
       count: accountEvents.count,
-      sessionId: accountEvents.sessionId,
+      sessionId: sessions.id,
     })
     .from(accountEvents)
+    .leftJoin(
+      sessions,
+      and(eq(sessions.id, accountEvents.sessionId), eq(sessions.userId, accountEvents.userId))
+    )
     .where(eq(accountEvents.userId, userId))
     .orderBy(desc(accountEvents.occurredAt))
     .limit(ACCOUNT_EVENT_LIST_LIMIT);

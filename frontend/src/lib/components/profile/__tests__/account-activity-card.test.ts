@@ -256,6 +256,33 @@ describe("Wasn't you?", () => {
 		expect(screen.queryByRole('alertdialog')).toBeNull();
 	});
 
+	test('the dialog explains itself, and only signing out that browser looks destructive', async () => {
+		authApi.getAccountEvents.mockResolvedValue([fromElsewhere]);
+		await mount();
+		const dialog = await open(/^Wasn't you\?/);
+		expect(screen.getByRole('alertdialog')).toHaveAccessibleDescription(
+			/Sign out the browser that did this/
+		);
+		expect(dialog.getByRole('button', { name: 'Sign out that browser' }).className).toContain(
+			'bg-destructive'
+		);
+		expect(
+			dialog.getByRole('button', { name: 'Sign out everywhere else' }).className
+		).not.toContain('bg-destructive');
+	});
+
+	test('while a sign-out runs, both actions are off so it cannot be sent twice', async () => {
+		authApi.endSession.mockReturnValue(new Promise(() => {}));
+		authApi.getAccountEvents.mockResolvedValue([fromElsewhere]);
+		await mount();
+		const dialog = await open(/^Wasn't you\?/);
+		await fireEvent.click(dialog.getByRole('button', { name: 'Sign out that browser' }));
+		await settle();
+		expect(dialog.getByRole('button', { name: 'Sign out that browser' })).toBeDisabled();
+		expect(dialog.getByRole('button', { name: 'Sign out everywhere else' })).toBeDisabled();
+		expect(authApi.endSession).toHaveBeenCalledOnce();
+	});
+
 	test('can sign out everywhere else instead', async () => {
 		authApi.getAccountEvents.mockResolvedValue([fromElsewhere]);
 		await mount();
@@ -272,7 +299,7 @@ describe("Wasn't you?", () => {
 		await mount();
 		const dialog = await open(/^Wasn't you\? Linked GitHub/);
 		expect(dialog.queryByRole('button', { name: 'Sign out that browser' })).toBeNull();
-		expect(dialog.getByText(/already signed out/)).toBeInTheDocument();
+		expect(dialog.getByText(/signed out now, or this change is older/)).toBeInTheDocument();
 		expect(dialog.getByRole('button', { name: 'Sign out everywhere else' })).toBeInTheDocument();
 	});
 

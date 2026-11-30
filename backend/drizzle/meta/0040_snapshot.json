@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "72f3fabb-e2f5-497c-8638-877c621bc913",
+  "id": "cea7ade8-016e-4c86-9965-4752bb0ecae7",
   "prevId": "76df128d-a03f-4d4e-8243-ab5aa0817cd6",
   "tables": {
     "account_events": {
@@ -93,19 +93,6 @@
             "id"
           ],
           "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "account_events_session_id_sessions_id_fk": {
-          "name": "account_events_session_id_sessions_id_fk",
-          "tableFrom": "account_events",
-          "tableTo": "sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },

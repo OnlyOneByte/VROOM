@@ -217,8 +217,9 @@
 					Sign out the browser that did this, so it has to sign in again. If you don't recognize
 					other devices either, sign out everywhere else. This device stays signed in.
 				{:else}
-					The browser that did this is already signed out. If you don't recognize other devices,
-					sign out everywhere else. This device stays signed in.
+					That browser is signed out now, or this change is older than VROOM's record of which
+					browser made it. If you don't recognize other devices, sign out everywhere else. This
+					device stays signed in.
 				{/if}
 			</AlertDialogDescription>
 		</AlertDialogHeader>

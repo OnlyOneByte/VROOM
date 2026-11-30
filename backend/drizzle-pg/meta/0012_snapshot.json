@@ -1,5 +1,5 @@
 {
-  "id": "87cd8161-87e0-4113-b7df-171d8a4d57ea",
+  "id": "ccf7b492-4f4b-42ab-bf13-24bcf3734c4a",
   "prevId": "a867c53c-bd38-4389-892b-1a1bd5c327f3",
   "version": "7",
   "dialect": "postgresql",
@@ -98,19 +98,6 @@
             "id"
           ],
           "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "account_events_session_id_sessions_id_fk": {
-          "name": "account_events_session_id_sessions_id_fk",
-          "tableFrom": "account_events",
-          "tableTo": "sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
