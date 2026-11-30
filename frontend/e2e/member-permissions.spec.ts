@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
 	addSessionCookie,
 	E2E_USER,
@@ -245,5 +245,38 @@ test.describe("a car owner's per-person settings", () => {
 		await page.goto('/trips');
 		await expect(page.getByRole('heading', { level: 1, name: 'Trips' })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Log trip' })).toHaveCount(0);
+	});
+
+	test('in forced colors, state and edges stay visible without backgrounds', async ({
+		page,
+		context
+	}) => {
+		const css = (target: Locator, prop: string) =>
+			target.evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop);
+		await page.emulateMedia({ forcedColors: 'active' });
+		await addSessionCookie(context);
+		await mockApi(page);
+		await mockSharing(page);
+
+		await page.goto(`/vehicles/${VEHICLE_CAMRY.id}`);
+		await page.getByRole('button', { name: 'Share', exact: true }).click();
+		const share = page.getByRole('dialog').first();
+		expect(await css(share, 'border-top-style')).toBe('solid');
+		const send = share.getByRole('button', { name: 'Send invitation' });
+		expect(await css(send, 'border-top-style')).toBe('solid');
+
+		const financials = share.getByRole('switch', { name: 'Show loan and insurance details' });
+		const thumb = financials.locator('[data-slot="switch-thumb"]');
+		const off = { track: await css(financials, 'background-color'), thumb: await css(thumb, 'background-color') };
+		await financials.click();
+		await expect(financials).toBeChecked();
+		await expect.poll(() => css(financials, 'background-color')).not.toBe(off.track);
+		await expect.poll(() => css(thumb, 'background-color')).not.toBe(off.thumb);
+
+		const trips = await openSamTrips(page);
+		const sheet = page.getByRole('dialog', { name: 'Sam Rivera' });
+		expect(await css(sheet, 'border-top-style')).toBe('solid');
+		expect(await css(trips.getByRole('radio', { name: 'Default' }), 'outline-style')).toBe('solid');
+		expect(await css(trips.getByRole('radio', { name: 'Deny' }), 'outline-style')).toBe('none');
 	});
 });
