@@ -73,6 +73,14 @@
 	let revokeConfirmOpen = $state(false);
 	let revokingShare = $state<GrantedShare | null>(null);
 	let permissionsOpen = $state(false);
+	let permissionsWasOpen = false;
+	$effect(() => {
+		if (permissionsOpen) permissionsWasOpen = true;
+		else if (permissionsWasOpen) {
+			permissionsWasOpen = false;
+			void load();
+		}
+	});
 	let permissionsFor = $state<{ userId: string; name: string } | null>(null);
 	function openPermissions(share: GrantedShare) {
 		if (!share.sharedWithId) return;
@@ -189,11 +197,19 @@
 		try {
 			const now = await shareApi.setFinancials(share.id, show);
 			shares = shares.map(s => (s.id === share.id ? { ...s, ...now } : s));
-			toast.success(
-				now.showsFinancials
-					? `${personLabel(share)} can now see loan and insurance details`
-					: `Loan and insurance details are hidden from ${personLabel(share)}`
-			);
+			if (now.showsFinancials !== show) {
+				toast.info(
+					now.showsFinancials
+						? `${personLabel(share)} still sees loan and insurance details through a role. Change their roles in Permissions.`
+						: `Loan and insurance details stay hidden from ${personLabel(share)}.`
+				);
+			} else {
+				toast.success(
+					show
+						? `${personLabel(share)} can now see loan and insurance details`
+						: `Loan and insurance details are hidden from ${personLabel(share)}`
+				);
+			}
 		} catch (error) {
 			appStore.showError(
 				`Couldn't change loan and insurance details. ${userFacingErrorMessage(error)}`
@@ -263,21 +279,28 @@
 				<span id="share-level-label" class="block text-sm font-medium">Access level</span>
 				<RadioGroup.Root bind:value={level} aria-labelledby="share-level-label" class="space-y-2">
 					{#each offeredLevels as option (option.value)}
-						<div class="flex min-h-10 items-start gap-3">
+						<Label
+							for="share-level-{option.value}"
+							class="flex min-h-10 cursor-pointer items-start gap-3 font-normal"
+						>
 							<RadioGroup.Item
 								value={option.value}
 								id="share-level-{option.value}"
+								aria-labelledby="share-level-{option.value}-title"
 								aria-describedby="share-level-{option.value}-hint"
 							/>
-							<div>
-								<Label for="share-level-{option.value}" class="block font-medium">
+							<span>
+								<span id="share-level-{option.value}-title" class="block font-medium">
 									{option.title}
-								</Label>
-								<p id="share-level-{option.value}-hint" class="text-sm text-muted-foreground">
+								</span>
+								<span
+									id="share-level-{option.value}-hint"
+									class="block text-sm text-muted-foreground"
+								>
 									{option.description}
-								</p>
-							</div>
-						</div>
+								</span>
+							</span>
+						</Label>
 					{/each}
 				</RadioGroup.Root>
 			</div>

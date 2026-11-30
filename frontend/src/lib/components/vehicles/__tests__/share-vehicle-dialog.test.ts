@@ -30,6 +30,7 @@ vi.mock('#lib/services/share-api.ts', () => ({
 }));
 
 const toastSuccess = vi.fn<(message: string) => void>();
+const toastInfo = vi.fn<(message: string) => void>();
 const toastError = vi.fn<(message: string) => void>();
 vi.mock('#lib/stores/app.svelte.ts', () => ({
 	appStore: { showError: (message: string) => toastError(message) }
@@ -37,6 +38,7 @@ vi.mock('#lib/stores/app.svelte.ts', () => ({
 vi.mock('svelte-sonner', () => ({
 	toast: {
 		success: (message: string) => toastSuccess(message),
+		info: (message: string) => toastInfo(message),
 		error: (message: string) => toastError(message)
 	}
 }));
@@ -585,7 +587,7 @@ describe('ShareVehicleDialog loan and insurance details', () => {
 		expect(sam).toBeChecked();
 	});
 
-	test('after a change the row shows what the server says, even when a role still gives access', async () => {
+	test('when a role still gives the details, turning the switch off says so and shows via role', async () => {
 		setFinancials.mockResolvedValueOnce({ showsFinancials: true, financialsViaRole: true });
 		listGranted.mockResolvedValue([
 			share({ status: 'accepted', sharedWithName: 'Sam', showsFinancials: true })
@@ -599,6 +601,20 @@ describe('ShareVehicleDialog loan and insurance details', () => {
 		await settle();
 
 		expect(screen.getByText('On · via role')).toBeInTheDocument();
-		expect(toastSuccess).toHaveBeenCalledWith('Sam can now see loan and insurance details');
+		expect(toastSuccess).not.toHaveBeenCalled();
+		expect(toastInfo).toHaveBeenCalledWith(
+			'Sam still sees loan and insurance details through a role. Change their roles in Permissions.'
+		);
+	});
+
+	test('the whole row of a role, description included, picks it', async () => {
+		mount();
+		await settle();
+
+		await fireEvent.click(screen.getByText(/Also adds and edits entries/));
+		expect(screen.getByRole('radio', { name: 'Editor' })).toBeChecked();
+		expect(screen.getByRole('radio', { name: 'Editor' })).toHaveAccessibleDescription(
+			/Also adds and edits entries/
+		);
 	});
 });
