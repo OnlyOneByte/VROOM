@@ -95,6 +95,21 @@ re-read it first with `refreshOfflineQueue()`, and every write posts on the
 Each write stores a plain JSON copy, because IndexedDB can't clone Svelte's reactive proxies. When
 IndexedDB is missing or won't open, the queue stays in localStorage as before.
 
+The outbox also holds changes to expenses that already synced: an entry with `op: 'update'` or
+`op: 'delete'`, the expense's `serverId`, and `baseUpdatedAt`, the `updatedAt` the user last saw.
+`queueExpenseChange()` keeps one such entry per expense: a later edit replaces the values, a delete
+replaces an edit, and the first `baseUpdatedAt` is kept. Sync sends new expenses first, then edits,
+then deletes, each with `expectedUpdatedAt` set to `baseUpdatedAt` (see the stale-write check in
+`APIConventions.md`):
+
+| Server answer | What sync does |
+|---|---|
+| 2xx, or 404 to a delete | The change is done and leaves the outbox |
+| 409 | Fetches the server copy and raises a conflict. Keeping mine resends against the server copy's `updatedAt`; keeping the server copy drops the change |
+| 403, or 404 to an edit | Drops the change and says so in an error notification. It is never retried |
+| Other 4xx | Parks it as needing attention, like a refused new expense |
+| Network error, 408, 429, 5xx | Keeps it and retries with the usual backoff |
+
 Every save path builds its outbox entry with `toOfflineExpense()`
 (`components/expenses/form/offline-expense.ts`). There are three: the offline-first save and
 the error-fallback save in `expense-form/expense-form-actions.ts`, which call

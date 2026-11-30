@@ -141,7 +141,7 @@ need; don't reshape a repository to qualify.
   expense that is already gone answers **404** (`NotFoundError`), so a client retrying a delete
   can treat that as done.
 - If it is set and the stored value differs, the server writes nothing and answers **409** with
-  code `EXPENSE_CHANGED` and `details.updatedAt` (the current value). If it is not set, the update
+  code `EXPENSE_CHANGED` and `details.updatedAt` (the current value). If it is not set, the write
   behaves as before, so imports and older clients are unaffected.
 - Every write to an expense row moves `updated_at` forward, including writes that are not edits:
   clearing a financing or other source link, deactivating a loan, the driver payer backfill, a
