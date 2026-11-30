@@ -204,7 +204,12 @@ export async function assertOdometerInOrder(
   if (!check) return;
   const neighbours = await odometerNeighbours(tx, check);
   const error = odometerOrderError(check.mileage, neighbours, check.initialMileage);
-  if (error) throw new ValidationError(error);
+  if (error) {
+    throw new ValidationError(error.message, {
+      messageCode: error.messageCode,
+      values: error.values,
+    });
+  }
 }
 
 function startOfDayIfDateOnly(d: Date, timeZone: string | undefined, isDay: boolean): Date {

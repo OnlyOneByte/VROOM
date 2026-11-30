@@ -1,5 +1,11 @@
 import { appStore } from '#lib/stores/app.svelte.ts';
 
+let serverMessage: (coded: unknown) => string | null = () => null;
+
+export function setServerMessageFormatter(format: (coded: unknown) => string | null): void {
+	serverMessage = format;
+}
+
 export function extractErrorMessage(error: unknown, fallback: string): string {
 	return error instanceof Error ? error.message : fallback;
 }
@@ -176,7 +182,7 @@ function listFields(fields: string[]): string {
 function validationSentence(issues: SchemaIssue[]): string | null {
 	if (issues.length === 0) return null;
 	const written = issues.find(issue => !SCHEMA_DEFAULT_MESSAGE.test(issue.message));
-	if (written) return asSentence(written.message);
+	if (written) return asSentence(serverMessage(written) ?? written.message);
 	const fields = [...new Set(issues.map(issue => fieldName(issue.path)).filter(f => f !== null))];
 	if (fields.length === 0) return INVALID_DETAILS_MESSAGE;
 	return `Check the ${listFields(fields)}, then try again.`;
@@ -202,6 +208,8 @@ export function userFacingErrorMessage(error: unknown): string {
 		if (status >= 500) return SERVER_FAILURE_MESSAGE;
 		const byStatus = STATUS_MESSAGES[status];
 		if (byStatus) return byStatus;
+		const coded = serverMessage(error.details);
+		if (coded) return asSentence(coded);
 		const validation = validationSentence(schemaIssues(error.details));
 		if (validation) return validation;
 		const reason = firstStatedReason(error.details);

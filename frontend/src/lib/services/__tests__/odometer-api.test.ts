@@ -76,18 +76,20 @@ describe('odometerApi', () => {
 });
 
 describe('isOdometerOrderError', () => {
-	test.each([
-		'Mileage must be greater than 41,010 (from earlier entry)',
-		'Mileage must be less than 50,000 (from later entry)',
-		'Mileage cannot be less than initial mileage'
-	])('recognises the server order refusal "%s"', message => {
-		expect(isOdometerOrderError(new ApiError(message, 400))).toBe(true);
-	});
+	const coded = (messageCode: string, status = 400) =>
+		new ApiError('Mileage is out of order', status, { messageCode, values: { before: 5 } });
+
+	test.each(['MILEAGE_NOT_AFTER_EARLIER', 'MILEAGE_NOT_BEFORE_LATER', 'MILEAGE_BELOW_INITIAL'])(
+		'recognises the server order refusal %s',
+		messageCode => {
+			expect(isOdometerOrderError(coded(messageCode))).toBe(true);
+		}
+	);
 
 	test.each([
-		['another mileage message', new ApiError('Mileage must be greater than 0', 400)],
-		['a mismatched pair', new ApiError('Mileage must be greater than 5 (from later entry)', 400)],
-		['another status', new ApiError('Mileage must be greater than 5 (from earlier entry)', 409)],
+		['another coded message', coded('ODOMETER_TOO_HIGH')],
+		['the same text with no code', new ApiError('Mileage must be greater than 5 (from earlier entry)', 400)],
+		['another status', coded('MILEAGE_NOT_AFTER_EARLIER', 409)],
 		['a plain Error', new Error('Mileage must be greater than 5 (from earlier entry)')]
 	])('ignores %s', (_label, error) => {
 		expect(isOdometerOrderError(error)).toBe(false);

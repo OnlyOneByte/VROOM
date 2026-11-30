@@ -454,7 +454,7 @@ describe('POST /api/v1/expenses/import (CSV)', () => {
         'Amount "12.345" can have at most 2 decimal places. VROOM stores amounts to the cent',
       ],
       ['ready', undefined],
-      ['error', 'Odometer must be 10,000,000 or less'],
+      ['error', 'Odometer must be 10000000 or less'],
     ]);
     expect((await listExpenses()).map((r) => r.expenseAmount)).toEqual([12.34]);
   });

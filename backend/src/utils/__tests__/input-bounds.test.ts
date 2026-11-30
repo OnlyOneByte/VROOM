@@ -208,7 +208,7 @@ describe('financing, vehicle, insurance and fill-up bounds', () => {
     const rejected = await ctx.authed('PATCH', path, { paymentAmount: 2_500_000.555 });
     expect(rejected.status).toBe(400);
     expect(JSON.stringify(await rejected.json())).toContain(
-      'Payment amount must be 1,000,000 or less'
+      'Payment amount must be 1000000 or less'
     );
     expect(await status('PATCH', path, { paymentAmount: 1_000_000 })).toBe(200);
   });
@@ -281,7 +281,7 @@ describe('financing, vehicle, insurance and fill-up bounds', () => {
     expect(res.status, JSON.stringify(body)).toBe(200);
     expect(body.data.rows.map((r) => [r.status, r.message])).toEqual([
       ['ready', undefined],
-      ['error', 'Volume must be 1,000 or less'],
+      ['error', 'Volume must be 1000 or less'],
     ]);
   });
 });

@@ -3,7 +3,7 @@ import { CONFIG } from '../../config';
 import { AppError, ConflictError, ValidationError } from '../../errors';
 import { termBillingMonths } from '../../utils/calculations';
 import { logger } from '../../utils/logger';
-import { formatNumberForMessage } from '../../utils/money';
+import { codedMessage } from '../../utils/coded-messages';
 import { deleteStoredPhotoObjects, storedPhotoObjects } from '../photos/photo-service';
 import type { TermCoverageRow } from './repository';
 import { type TermSplit, termSplitKey } from './term-split';
@@ -47,10 +47,10 @@ export function assertTermPremiumWithinCap(
   scale: number
 ): void {
   if (effectiveTermCost(params) > MAX_TERM_PREMIUM * scale) {
-    throw new ValidationError(
-      `A term's premium can be at most ${formatNumberForMessage(MAX_TERM_PREMIUM)}. ` +
-        'Lower the monthly cost or shorten the term.'
-    );
+    const { message, messageCode, values } = codedMessage('TERM_PREMIUM_TOO_HIGH', {
+      max: MAX_TERM_PREMIUM,
+    });
+    throw new ValidationError(message, { messageCode, values });
   }
 }
 
