@@ -18,20 +18,17 @@ export function currentTrace(): LiveTrace | undefined {
   return counters.getStore()?.live;
 }
 
-export async function yieldWhileTracing(): Promise<void> {
-  if (counters.getStore()?.live) await new Promise((resolve) => setImmediate(resolve));
+export function tracedStatement<T>(run: () => Promise<T>): Promise<T> {
+  const live = counters.getStore()?.live;
+  if (!live) return run();
+  live.pending++;
+  return new Promise((resolve) => setImmediate(resolve)).then(run).finally(() => {
+    live.pending--;
+  });
 }
 
-export function noteSent(text: string, result?: Promise<unknown>): void {
-  const live = counters.getStore()?.live;
-  if (!live) return;
-  live.sent.push(text);
-  if (!result) return;
-  live.pending++;
-  const done = () => {
-    live.pending--;
-  };
-  result.then(done, done);
+export function noteSent(text: string): void {
+  counters.getStore()?.live?.sent.push(text);
 }
 
 export async function countStatements<T>(

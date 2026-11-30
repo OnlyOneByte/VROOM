@@ -64,8 +64,25 @@ test('every budget names a swept route in ROUTE_PERMISSIONS', () => {
   expect(unknown, 'these budget keys are not swept, signed-in routes').toEqual([]);
 });
 
-function overOrUnder(what: string, actual: number, limit: number, field: string): string | null {
-  if (actual > limit) return `${what}: ${actual}, budget ${limit}.`;
+function mostRepeated(sql: string[]): string {
+  const times = new Map<string, number>();
+  for (const text of sql) times.set(text, (times.get(text) ?? 0) + 1);
+  const lines = [...times]
+    .filter(([, n]) => n > 1)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([text, n]) => `\n    ${n}x ${text.slice(0, 120)}`);
+  return lines.length > 0 ? ` Most repeated:${lines.join('')}` : '';
+}
+
+function overOrUnder(
+  what: string,
+  actual: number,
+  limit: number,
+  field: string,
+  sql: string[]
+): string | null {
+  if (actual > limit) return `${what}: ${actual}, budget ${limit}.${mostRepeated(sql)}`;
   if (actual < limit - budgets.margin) {
     return `${what}: ${actual}, budget ${limit}. It got faster: lower "${field}" to ${actual + budgets.margin}.`;
   }
@@ -85,21 +102,17 @@ test('key routes stay within their database round-trip budgets', () => {
       `${key}: round trips before the response on ${DB}`,
       trace.roundTrips,
       budget[DB],
-      DB
+      DB,
+      trace.sql
     );
     const detached = overOrUnder(
       `${key}: detached round trips after the response on ${DB}`,
       trace.detached,
       budget.detached,
-      'detached'
+      'detached',
+      trace.detachedSql
     );
-    const repeated = trace.repeated
-      .slice(0, 3)
-      .map((r) => `\n    ${r.times}x ${r.sql.slice(0, 120)}`)
-      .join('');
-    for (const line of [response, detached]) {
-      if (line) problems.push(`${line}${repeated ? ` Most repeated:${repeated}` : ''}`);
-    }
+    for (const line of [response, detached]) if (line) problems.push(line);
   }
   if (problems.length > 0) console.error(`${problems.join('\n')}\n${HOW_TO_FIX}`);
   expect(problems, HOW_TO_FIX).toEqual([]);
