@@ -266,4 +266,29 @@ describe('migration: recounting monthly premiums that were overcounted', () => {
 
     expect(await premiumRows(termId)).toEqual(before);
   });
+
+  test('a premium whose term counts the same months both ways keeps its cents and its stamp', async () => {
+    const ids = [await seedVehicle('Honda'), await seedVehicle('Toyota')].sort();
+    const [first, second] = [ids[1] as string, ids[0] as string];
+    const termId = await monthlyTerm([first, second], {
+      monthlyCost: 100.01,
+      endDate: '2024-11-15T12:00:00.000Z',
+    });
+    await ctx.sql.run(
+      'UPDATE expenses SET expense_amount = CASE WHEN vehicle_id = ? THEN 55005 ELSE 55006 END, updated_at = 1000 WHERE source_id = ?',
+      [first, termId]
+    );
+    const before = await premiumRows(termId);
+    expect(before.map((row) => row.group_total)).toEqual([110011, 110011]);
+
+    await recount();
+
+    const after = await premiumRows(termId);
+    expect(after).toEqual(before);
+    expect(Object.fromEntries(after.map((row) => [row.vehicle_id, row.expense_amount]))).toEqual({
+      [first]: 55005,
+      [second]: 55006,
+    });
+    expect(after.map((row) => row.updated_at)).toEqual([1000, 1000]);
+  });
 });
