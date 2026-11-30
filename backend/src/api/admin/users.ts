@@ -15,12 +15,7 @@ import {
 import { ConflictError, ForbiddenError, NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, type ResourceOf } from '../../permissions/authorize';
-import {
-  keepingARoleManager,
-  ROLE_MANAGE_PERMISSION,
-  requestResolver,
-  resolverFor,
-} from '../../permissions/grants';
+import { keepingARoleManager, ROLE_MANAGE_PERMISSION, resolverFor } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { recordAudit } from '../audit/audit-log';
@@ -29,6 +24,7 @@ import { DEMO_USER_ID } from '../auth/demo-account';
 
 const SERVER_RESOURCE: Resource = { kind: 'server' };
 const SERVER: ResourceOf = () => SERVER_RESOURCE;
+const USERS_MANAGE_PERMISSION = 'server.users.manage';
 
 type AccountStatus = 'active' | 'disabled' | 'waiting';
 
@@ -107,12 +103,23 @@ async function targetAccount(tx: AsyncHandle, id: string) {
   return user;
 }
 
-async function refuseOutranking(tx: AsyncHandle, actorCanManageRoles: boolean, targetId: string) {
-  if (actorCanManageRoles) return;
-  const target = await resolverFor(targetId, [SERVER_RESOURCE], tx);
-  if (target.can(ROLE_MANAGE_PERMISSION, SERVER_RESOURCE).allow) {
-    throw new ForbiddenError('Only someone who can manage roles can turn off this account');
+async function actorCanManageRoles(tx: AsyncHandle, actorId: string): Promise<boolean> {
+  const actor = await resolverFor(actorId, [SERVER_RESOURCE], tx);
+  if (!actor.can(USERS_MANAGE_PERMISSION, SERVER_RESOURCE).allow) {
+    throw new ForbiddenError("You don't have permission to do that");
   }
+  return actor.can(ROLE_MANAGE_PERMISSION, SERVER_RESOURCE).allow;
+}
+
+async function refuseOutranking(
+  tx: AsyncHandle,
+  actorId: string,
+  targetId: string,
+  refusal: string
+): Promise<void> {
+  if (await actorCanManageRoles(tx, actorId)) return;
+  const target = await resolverFor(targetId, [SERVER_RESOURCE], tx);
+  if (target.can(ROLE_MANAGE_PERMISSION, SERVER_RESOURCE).allow) throw new ForbiddenError(refusal);
 }
 
 export const adminUserRoutes = new Hono();
@@ -131,15 +138,16 @@ adminUserRoutes.post(
     const actorId = c.get('user').id;
     const { id } = c.req.valid('param');
     if (id === actorId) throw new ConflictError("You can't turn off your own account");
-    const actorCanManageRoles = requestResolver(c).can(
-      ROLE_MANAGE_PERMISSION,
-      SERVER_RESOURCE
-    ).allow;
     const ended = await keepingARoleManager(
       appContext().asyncDb,
       async (tx) => {
         const user = await targetAccount(tx, id);
-        await refuseOutranking(tx, actorCanManageRoles, user.id);
+        await refuseOutranking(
+          tx,
+          actorId,
+          user.id,
+          'Only someone who can manage roles can turn off this account'
+        );
         if (user.disabledAt) return null;
         await tx
           .update(users)
@@ -179,6 +187,12 @@ adminUserRoutes.post(
         .update(users)
         .set({ disabledAt: null, updatedAt: new Date() })
         .where(eq(users.id, user.id));
+      await refuseOutranking(
+        tx,
+        actorId,
+        user.id,
+        'Only someone who can manage roles can turn this account back on'
+      );
       await recordAudit(tx, {
         action: 'account.enabled',
         actorUserId: actorId,

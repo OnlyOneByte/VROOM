@@ -9,7 +9,7 @@ import {
   sessions,
   users,
 } from '../../../db/schema';
-import { assignServerRole } from '../../../permissions/grants';
+import { assignServerRole, keepingARoleManager } from '../../../permissions/grants';
 import {
   createTestApp,
   type RequestFn,
@@ -76,6 +76,11 @@ describe('listing accounts', () => {
     });
     const member = await createInvitee(ctx, 'listed');
     await db().update(users).set({ disabledAt: new Date() }).where(eq(users.id, member.id));
+    const seen = await createInvitee(ctx, 'seen');
+    await db()
+      .update(sessions)
+      .set({ lastSeenAt: 1_700_000_000 })
+      .where(eq(sessions.userId, seen.id));
     await ctx.sql.run(
       'INSERT INTO users (id, email, display_name) VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
       [DEMO_USER_ID, 'demo@example.com', 'Demo']
@@ -112,6 +117,9 @@ describe('listing accounts', () => {
       vehicleCount: 0,
       expenseCount: 0,
       lastSeenAt: null,
+    });
+    expect(listed.find((row) => row.id === seen.id)).toMatchObject({
+      lastSeenAt: '2023-11-14T22:13:20.000Z',
     });
   });
 
@@ -221,6 +229,42 @@ describe('turning an account off', () => {
   });
 });
 
+describe('two admins at once', () => {
+  test('turning each other off leaves one of them on', async () => {
+    const other = await secondAdmin();
+    const statuses = await Promise.all([
+      admin('POST', `/api/v1/admin/users/${other.id}/disable`),
+      other.request('POST', `/api/v1/admin/users/${ctx.user.id}/disable`),
+    ]);
+    expect(statuses.map((res) => res.status).sort()).toEqual([200, 403]);
+    const off = [await disabledAtOf(ctx.user.id), await disabledAtOf(other.id)];
+    expect(off.filter((at) => at === null)).toHaveLength(1);
+  });
+
+  test('a change made by an account turned off at the same moment does not land', async () => {
+    const other = await secondAdmin();
+    const member = await createInvitee(ctx, 'bystander');
+    const [first, second] = await Promise.all([
+      admin('POST', `/api/v1/admin/users/${other.id}/disable`),
+      other.request('POST', `/api/v1/admin/users/${member.id}/disable`),
+    ]);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(403);
+    expect(await disabledAtOf(member.id)).toBeNull();
+  });
+
+  test('the server never ends up with nobody who can manage roles', async () => {
+    await expect(
+      keepingARoleManager(
+        db(),
+        (tx) => tx.update(users).set({ disabledAt: new Date() }).where(eq(users.id, ctx.user.id)),
+        'kept'
+      )
+    ).rejects.toThrow('kept');
+    expect(await disabledAtOf(ctx.user.id)).toBeNull();
+  });
+});
+
 describe('turning an account back on', () => {
   test('lets it sign in again and records it', async () => {
     const member = await createInvitee(ctx, 'back');
@@ -234,6 +278,26 @@ describe('turning an account back on', () => {
     expect((await member.request('GET', '/api/v1/vehicles')).status).toBe(401);
     expect(await auditActions(member.id)).toEqual(['account.disabled', 'account.enabled']);
     expect((await eventKinds(member.id)).sort()).toEqual(['account_disabled', 'account_enabled']);
+  });
+
+  test('an account that can manage roles needs someone who can too', async () => {
+    const other = await secondAdmin();
+    await admin('POST', `/api/v1/admin/users/${other.id}/disable`);
+    const support = await createInvitee(ctx, 'support-on');
+    const role = await admin('POST', '/api/v1/roles', {
+      scope: 'server',
+      name: 'Support',
+      permissions: ['server.users.manage'],
+    });
+    const roleId = ((await role.json()) as { data: { id: string } }).data.id;
+    await admin('POST', '/api/v1/role-assignments', { userId: support.id, roleId });
+
+    expect((await support.request('POST', `/api/v1/admin/users/${other.id}/enable`)).status).toBe(
+      403
+    );
+    expect(await disabledAtOf(other.id)).not.toBeNull();
+    expect(await auditActions(other.id)).toEqual(['account.disabled']);
+    expect((await admin('POST', `/api/v1/admin/users/${other.id}/enable`)).status).toBe(200);
   });
 
   test('an account that is already on records nothing', async () => {
