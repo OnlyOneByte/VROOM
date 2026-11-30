@@ -63,6 +63,7 @@ import {
   type GeneralExpenseRow,
   isChargeSession,
   isFillup,
+  type MonthlyPrice,
   normalizeDate,
   type RadarUnitConverters,
   SEASON_MAP,
@@ -302,13 +303,7 @@ export interface FuelStatsData {
     avgPerMonth: number | null;
   };
   monthlyConsumption: Array<{ month: string; efficiency: number | null; volume: number }>;
-  gasPriceHistory: Array<{
-    date: string;
-    month: string;
-    fuelType: string;
-    pricePerVolume: number;
-    volume: number;
-  }>;
+  gasPriceHistory: MonthlyPrice[];
   fillupsByVehicle: VehicleFuelTotals[];
   chargingByVehicle: VehicleFuelTotals[];
   fillupCostByVehicle: Array<{
@@ -337,7 +332,7 @@ export interface FuelStatsData {
       maxEnergy: number | null;
     };
     averageCost: { perSession: number | null; perEnergyUnit: number | null };
-    priceHistory: Array<{ date: string; month: string; fuelType: string; pricePerVolume: number }>;
+    priceHistory: MonthlyPrice[];
     byChargerType: ChargerTypeTotals[];
   };
   costPerDistance: Array<{

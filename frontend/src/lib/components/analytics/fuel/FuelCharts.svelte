@@ -12,22 +12,12 @@
 
 	export function monthlyPriceRows(history: PriceHistory) {
 		const rows: Record<string, Record<string, unknown>> = {};
-		const sums: Record<string, number> = {};
 		for (const item of history) {
 			const month = item.month;
 			const row = (rows[month] ??= { month, date: parseMonthToDate(month) });
-			const key = `${month}|${item.fuelType}`;
-			sums[key] = (sums[key] ?? 0) + item.pricePerVolume;
-			const stats = (row[`${item.fuelType}:stats`] as MonthlyPrice | undefined) ?? {
-				count: 0,
-				min: item.pricePerVolume,
-				max: item.pricePerVolume
-			};
-			stats.count += 1;
-			stats.min = Math.min(stats.min, item.pricePerVolume);
-			stats.max = Math.max(stats.max, item.pricePerVolume);
+			const stats: MonthlyPrice = { count: item.count, min: item.minPrice, max: item.maxPrice };
 			row[`${item.fuelType}:stats`] = stats;
-			row[item.fuelType] = (sums[key] ?? 0) / stats.count;
+			row[item.fuelType] = item.meanPrice;
 		}
 		return Object.values(rows).sort((a, b) => String(a['month']).localeCompare(String(b['month'])));
 	}
