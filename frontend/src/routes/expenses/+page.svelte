@@ -60,7 +60,12 @@
 	import { usePendingRows } from '#lib/utils/sync/pending-rows.svelte.ts';
 	import { forgetRecentlySynced, recentlySynced } from '#lib/utils/sync/recently-synced.svelte.ts';
 	import { hiddenSplitGroups, isDeleteHidden } from '#lib/utils/pending-deletes.svelte.ts';
-	import { movedBackRows, stillInView, summaryEdits } from '#lib/utils/pending-edits.svelte.ts';
+	import {
+		movedBackRows,
+		shownExpense,
+		stillInView,
+		summaryEdits
+	} from '#lib/utils/pending-edits.svelte.ts';
 	import FilterPills from '#lib/components/expenses/FilterPills.svelte';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import * as Popover from '#lib/components/ui/popover/index.ts';
@@ -146,12 +151,13 @@
 	]);
 	let deletingRows = $derived(expenses.filter(isDeleteHidden));
 	let queuedDeletes = $derived(
-		expenses.filter(row => !isDeleteHidden(row) && isQueuedForDelete(row))
+		expenses.filter(row => !isDeleteHidden(row) && isQueuedForDelete(row)).map(shownExpense)
 	);
 	let queuedEdits = $derived(
 		expenses.flatMap(row => {
-			const now = withQueuedEdit(row);
-			return now === row || isQueuedForDelete(row) ? [] : [{ was: row, now }];
+			const was = shownExpense(row);
+			const now = withQueuedEdit(was);
+			return now === was || isQueuedForDelete(row) ? [] : [{ was, now }];
 		})
 	);
 	const splitSiblings = new SvelteMap<string, Expense[]>();

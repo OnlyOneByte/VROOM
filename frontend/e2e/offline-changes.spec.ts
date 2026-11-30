@@ -4,6 +4,7 @@ import { addSessionCookie, fulfillData, mockApi } from './support/mock-api';
 const OIL_PATH = '/api/v1/expenses/expense-maint';
 const SEEN = '2024-03-10T12:00:00.000Z';
 const NEWER = '2024-03-12T09:00:00.000Z';
+const COLD_SERVER_MS = 60_000;
 
 const serverOil = (over: Record<string, unknown> = {}) => ({
 	id: 'expense-maint',
@@ -96,7 +97,7 @@ test.describe('Changing a synced expense while offline', () => {
 		await addSessionCookie(context);
 		await mockApi(page);
 		await page.goto('/expenses');
-		await expect(oilRow(page)).toBeVisible();
+		await expect(oilRow(page)).toBeVisible({ timeout: COLD_SERVER_MS });
 	});
 
 	test('an edit made offline opens from the list, shows as Unsynced, and syncs only the change', async ({
