@@ -49,6 +49,11 @@ export function pendingRowState(entry: OfflineExpense): PendingRowState {
 		: { status: 'saving' };
 }
 
+export function pendingSyncNote(state: PendingRowState): string {
+	if (state.status !== 'failed') return 'Unsynced';
+	return state.reachedServer ? "Receipt didn't upload" : 'Not saved';
+}
+
 export interface PendingRowFilters {
 	vehicleId?: string | undefined;
 	categories?: readonly string[];

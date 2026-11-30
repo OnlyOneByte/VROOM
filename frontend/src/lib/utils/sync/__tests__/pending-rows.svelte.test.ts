@@ -9,6 +9,7 @@ import {
 	matchesFilters,
 	pendingExpenseRow,
 	pendingRowState,
+	pendingSyncNote,
 	withPendingByMonth,
 	withPendingInSummary,
 	withRowsInBreakdowns,
@@ -57,6 +58,14 @@ describe('pending row state', () => {
 			pendingRowState(entry('a', { needsAttention: true, attentionReason: 'x', serverId: 's1' }))
 				.editable
 		).toBe(false);
+	});
+
+	test('the short note says the receipt failed when the expense itself was saved', () => {
+		expect(pendingSyncNote({ status: 'saving' })).toBe('Unsynced');
+		expect(pendingSyncNote({ status: 'failed', error: 'x' })).toBe('Not saved');
+		expect(pendingSyncNote({ status: 'failed', error: 'x', reachedServer: true })).toBe(
+			"Receipt didn't upload"
+		);
 	});
 
 	test('the row keeps what was typed', () => {

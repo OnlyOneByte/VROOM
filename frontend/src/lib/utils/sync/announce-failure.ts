@@ -11,6 +11,12 @@ export const PHOTO_UPLOAD_FAILED = "A photo couldn't be uploaded";
 export const SAVED_BUT_PHOTO_FAILED =
 	"Saved the expense, but the receipt didn't upload. Try again.";
 
+export function photoFailureCause(reason: string): string {
+	return reason.startsWith(PHOTO_UPLOAD_FAILED)
+		? reason.slice(PHOTO_UPLOAD_FAILED.length).replace(/^:\s*/, '')
+		: reason;
+}
+
 export const saveFailureToastId = (entryId: string) => `save-failed-${entryId}`;
 
 export function queuedEditHref(entryId: string, returnTo: string): string {
@@ -28,9 +34,7 @@ export function announceSaveFailure(
 			type: 'error',
 			urgent: true,
 			message: SAVED_BUT_PHOTO_FAILED,
-			description: reason.startsWith(PHOTO_UPLOAD_FAILED)
-				? reason.slice(PHOTO_UPLOAD_FAILED.length).replace(/^:\s*/, '')
-				: reason,
+			description: photoFailureCause(reason),
 			toastId: saveFailureToastId(entry.id),
 			duration: Number.POSITIVE_INFINITY,
 			action: { label: 'Try again', onClick: retry }

@@ -45,6 +45,7 @@
 	import {
 		fitsFirstPage,
 		matchesFilters,
+		pendingSyncNote,
 		withPendingByMonth,
 		withRowsInBreakdowns,
 		withoutRowsInBreakdowns,
@@ -453,7 +454,7 @@
 					date: new Date(expense.date),
 					description: expense.description,
 					location: expense.location,
-					...(sync && { syncNote: sync.status === 'failed' ? 'Not saved' : 'Unsynced' })
+					...(sync && { syncNote: pendingSyncNote(sync) })
 				};
 			})
 	);
