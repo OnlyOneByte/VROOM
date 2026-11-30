@@ -1176,10 +1176,12 @@ routes.put(
 routes.delete(
   '/:id',
   zValidator('param', commonSchemas.idParam),
+  zValidator('query', z.object({ expectedUpdatedAt: expectedUpdatedAtSchema })),
   authorize(fromExpense),
   async (c) => {
     const user = c.get('user');
     const { id } = c.req.valid('param');
+    const { expectedUpdatedAt } = c.req.valid('query');
 
     const existingExpense = await repos().expenses.findById(id);
     if (!existingExpense) throw new NotFoundError('Expense');
@@ -1195,7 +1197,7 @@ routes.delete(
     await deleteWithPhotos(
       existingExpense.userId,
       async () => [{ entityType: 'expense', entityIds: [id] }],
-      () => repos().expenses.delete(id)
+      () => repos().expenses.delete(id, expectedUpdatedAt)
     );
     return c.json({ success: true, message: 'Expense deleted successfully' });
   }
