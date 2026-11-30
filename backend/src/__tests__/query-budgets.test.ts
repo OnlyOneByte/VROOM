@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { setPushSenderForTest, settlePushDeliveries } from '../api/push/push-service';
-import { ROUTE_PERMISSIONS } from '../permissions/route-map';
 import { createTestApp, ON_POSTGRES, requestAs } from '../test-helpers/http-client';
 import {
   AUDIT_CARS,
@@ -23,10 +22,14 @@ const DB = ON_POSTGRES ? 'postgres' : 'sqlite';
 const HOW_TO_FIX =
   'See docs/conventions/QueryPerformance.md. Remove the extra queries, or change the budget in backend/query-budgets.json and say why in the PR.';
 
-const FORM_SAVE: Record<string, (call: SweepCall) => SweepCall> = {
-  'POST /api/v1/expenses': (call) => ({
+const FORM_SAVE: Record<string, (call: SweepCall, plainCarId: string) => SweepCall> = {
+  'POST /api/v1/expenses': (call, plainCarId) => ({
     ...call,
-    body: { ...(call.body as object), clientId: 'query-budget-form-save' },
+    body: {
+      ...(call.body as object),
+      vehicleId: plainCarId,
+      clientId: 'query-budget-form-save',
+    },
   }),
 };
 
@@ -40,7 +43,7 @@ beforeAll(async () => {
   expect(data.expenses).toBe(AUDIT_CARS * budgets.expensesPerCar);
   for (const [key, method, path, swept] of sweepRequests(data.members.editor.id)) {
     if (!budgets.routes[key]) continue;
-    const call = FORM_SAVE[key]?.(swept ?? {}) ?? swept ?? {};
+    const call = FORM_SAVE[key]?.(swept ?? {}, data.vehicleIds[1] as string) ?? swept ?? {};
     const { cookie } = await requestAs(ctx, ctx.user.id);
     await traceRequest(() => sendSweepCall(ctx.app, cookie, 'GET', '/api/v1/auth/me', {}), false);
     traces[key] = await traceRequest(
@@ -98,5 +101,6 @@ test('key routes stay within their database round-trip budgets', () => {
       if (line) problems.push(`${line}${repeated ? ` Most repeated:${repeated}` : ''}`);
     }
   }
+  if (problems.length > 0) console.error(`${problems.join('\n')}\n${HOW_TO_FIX}`);
   expect(problems, HOW_TO_FIX).toEqual([]);
 });

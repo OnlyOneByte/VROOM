@@ -17,9 +17,14 @@ Every statement is a round trip. On SQLite that costs little, but on a networked
 
 ## Measuring
 
-The trace helper is `backend/src/test-helpers/query-trace.ts`. `traceRequest(send)` returns the request's statements, round trips, repeated SQL and the full SQL text, on whichever database the test runs.
+The trace helper is `backend/src/test-helpers/query-trace.ts`. `traceRequest(send)` reports two counts, on whichever database the test runs:
 
-- **Round-trip budgets:** `backend/query-budgets.json` holds a budget per key route for each database. `src/__tests__/query-budgets.test.ts` runs in Backend Tests and Backend Tests (Postgres), and fails when a route goes over its budget, naming the most repeated statements. It also fails when a route has become faster than its budget minus the margin, so the PR that speeds a route up lowers its budget too. Raise a budget only with a reason in the PR.
+- **Round trips before the response**: the statements the request waited for before it returned, including BEGIN/COMMIT. While a trace runs, each statement first yields one event-loop turn, so work that the request started but did not await (`void promise`, a `.catch()` without `await`) falls after the response, on SQLite as well as on Postgres.
+- **Detached round trips**: the statements that ran after the response. The helper waits until no statement is in flight and nothing new has been sent for three event-loop turns, so the count does not depend on timing.
+
+It also returns the repeated SQL and the full SQL text of both parts.
+
+- **Round-trip budgets:** `backend/query-budgets.json` holds, per key route, a budget for round trips before the response on each database (`sqlite`, `postgres`) and one for detached round trips (`detached`). Each budget is the measured count plus `margin` (1), so one extra round trip still passes, and two fail. `backend/src/__tests__/query-budgets.test.ts` runs in Backend Tests and Backend Tests (Postgres). It fails when a route goes over a budget, naming the most repeated statements; when a route answers with an error status; and when a route becomes faster than its budget minus the margin, so the PR that speeds a route up lowers its budget too. Raise a budget only with a reason in the PR. `POST /api/v1/expenses` is measured as the form sends it (with a `clientId`) on a car without car sharing.
 - **Every route:** `QUERY_TRACE=out.json bun test src/__tests__/query-paths.test.ts` (add `TEST_DB=postgres` for Postgres) traces all routes in the permission route map against a seed of 5 cars with 2,000 expenses each. It reruns the sweep with 10x fewer rows to show what grows with data, and lists every scan from EXPLAIN. It is skipped unless `QUERY_TRACE` is set.
 
 ## In the PR

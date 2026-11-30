@@ -13,7 +13,7 @@ import {
   TransactionRolledBackError,
 } from './async-sqlite';
 import * as schema from './pg/schema';
-import { noteSent, noteStatement } from './statement-count';
+import { noteSent, noteStatement, yieldWhileTracing } from './statement-count';
 
 type RowMode = 'array' | 'object';
 
@@ -137,6 +137,7 @@ export function openAsyncPostgres(connection: PgConnection) {
     params: unknown[],
     method: 'all' | 'execute'
   ) {
+    await yieldWhileTracing();
     const scope = current(captured);
     refuseRaw(text);
     const rowMode = method === 'all' ? 'array' : 'object';

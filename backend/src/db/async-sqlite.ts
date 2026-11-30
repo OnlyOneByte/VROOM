@@ -4,7 +4,7 @@ import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
 import { drizzle, type SqliteRemoteResult } from 'drizzle-orm/sqlite-proxy';
 import { UPKEEP_QUERIES } from './dialect';
 import * as schema from './sqlite/schema';
-import { noteSent, noteStatement } from './statement-count';
+import { noteSent, noteStatement, yieldWhileTracing } from './statement-count';
 
 const STATEMENT_CACHE_SIZE = 500;
 export const TRANSACTION_CONTROL = /^(commit|end|rollback|release)\b/i;
@@ -241,6 +241,7 @@ function createAsyncDatabase(sqlite: Database) {
   }
 
   async function gated(query: string, params: unknown[], method: Method) {
+    await yieldWhileTracing();
     const scope = scopes.getStore();
     const head = statementHead(query);
     checkControl(scope, head);
