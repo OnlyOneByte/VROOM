@@ -2,7 +2,12 @@ import { expect, test } from 'bun:test';
 import { setPushSenderForTest, settlePushDeliveries } from '../api/push/push-service';
 import { isPublicRule, ROUTE_PERMISSIONS } from '../permissions/route-map';
 import { createTestApp, ON_POSTGRES, requestAs, type TestApp } from '../test-helpers/http-client';
-import { explainScans, type QueryTrace, seedAuditData, traceRequest } from '../test-helpers/query-trace';
+import {
+  explainScans,
+  type QueryTrace,
+  seedAuditData,
+  traceRequest,
+} from '../test-helpers/query-trace';
 import { sendSweepCall } from '../test-helpers/route-bodies';
 import { quietPush, sweepConfig, sweepRequests } from '../test-helpers/route-sweep';
 
@@ -10,7 +15,9 @@ const CARS = 5;
 const SMALL = 200;
 const LARGE = 2000;
 
-async function sweep(perCar: number): Promise<{ ctx: TestApp; traces: Record<string, QueryTrace> }> {
+async function sweep(
+  perCar: number
+): Promise<{ ctx: TestApp; traces: Record<string, QueryTrace> }> {
   const ctx = await createTestApp();
   const data = await seedAuditData(ctx, perCar);
   expect(data.expenses).toBe(CARS * perCar);
@@ -57,7 +64,12 @@ test.skipIf(!process.env.QUERY_TRACE)(
         ])
       );
       const scans = Object.fromEntries(Object.entries(explain).filter(([, s]) => s.length > 0));
-      const out = { db: ON_POSTGRES ? 'postgres' : 'sqlite', perCar: { SMALL, LARGE }, routes, scans };
+      const out = {
+        db: ON_POSTGRES ? 'postgres' : 'sqlite',
+        perCar: { SMALL, LARGE },
+        routes,
+        scans,
+      };
       await Bun.write(process.env.QUERY_TRACE as string, `${JSON.stringify(out, null, 2)}\n`);
     } finally {
       setPushSenderForTest(null);
