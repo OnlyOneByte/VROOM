@@ -112,6 +112,10 @@ export async function seedSweepRecords(ctx: TestApp, id: string, inviterId: stri
     [id, id, owner, JUNE_2024]
   );
   await run(
+    "INSERT INTO share_notifications (id, user_id, vehicle_id, kind, vehicle_name, created_at) VALUES (?, ?, ?, 'accepted', 'Sweep', ?)",
+    [id, owner, id, JUNE_2024 * 1000]
+  );
+  await run(
     "INSERT INTO trips (id, vehicle_id, user_id, start_odometer, end_odometer, purpose, trip_date, created_by) VALUES (?, ?, ?, 1000, 1100, 'business', ?, ?)",
     [id, id, owner, JUNE_2024, owner]
   );
