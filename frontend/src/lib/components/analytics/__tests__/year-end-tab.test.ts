@@ -140,6 +140,13 @@ describe('YearEndTab', () => {
 		expect(row?.contains(screen.getByRole('combobox', { name: '2026, report year' }))).toBe(true);
 	});
 
+	test('the year select is as tall as the 40px chips and buttons beside it', async () => {
+		render(YearEndTab);
+		const year = await screen.findByRole('combobox', { name: '2026, report year' });
+		expect(year.className).toContain('data-[size=default]:h-10');
+		expect(year.className).not.toContain('data-[size=default]:h-11.5');
+	});
+
 	test('every category bar is one row of a shared grid, so the tracks end at the same place', async () => {
 		render(YearEndTab);
 		const bars = await screen.findByRole('list', { name: 'Where it went, 2026' });
