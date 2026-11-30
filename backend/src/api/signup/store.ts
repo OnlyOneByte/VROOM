@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import type { AsyncHandle } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
@@ -83,7 +83,7 @@ async function hasRealAccounts(db: AsyncHandle): Promise<boolean> {
   return row !== undefined;
 }
 
-async function hasServerAdmin(db: AsyncHandle): Promise<boolean> {
+export async function hasServerAdmin(db: AsyncHandle): Promise<boolean> {
   const row = await db
     .select({ id: roleAssignments.id })
     .from(roleAssignments)
@@ -119,16 +119,12 @@ export async function ensureServerAdmin(tx: AsyncHandle): Promise<string | null>
     return null;
   }
   const listed = CONFIG.adminEmails;
+  if (listed.length > 0) return null;
   const candidate = await tx
     .select({ id: users.id })
     .from(users)
     .where(
-      and(
-        ne(users.id, DEMO_USER_ID),
-        isNull(users.disabledAt),
-        isNull(users.pendingApprovalAt),
-        listed.length > 0 ? inArray(users.email, listed) : undefined
-      )
+      and(ne(users.id, DEMO_USER_ID), isNull(users.disabledAt), isNull(users.pendingApprovalAt))
     )
     .orderBy(sql`${users.createdAt} IS NULL`, users.createdAt, users.id)
     .limit(1)
@@ -137,6 +133,42 @@ export async function ensureServerAdmin(tx: AsyncHandle): Promise<string | null>
   await assignServerRole(tx, candidate.id, 'admin');
   await markAdminAssigned(tx);
   return candidate.id;
+}
+
+export async function awaitsListedAdmin(db: AsyncHandle): Promise<boolean> {
+  if (CONFIG.adminEmails.length === 0) return false;
+  const settings = await db
+    .select({ adminAssignedAt: serverSettings.adminAssignedAt })
+    .from(serverSettings)
+    .where(eq(serverSettings.id, SETTINGS_ROW))
+    .then(firstRow);
+  return !settings?.adminAssignedAt && !(await hasServerAdmin(db));
+}
+
+export async function confirmListedAdminOnSignIn(
+  tx: AsyncHandle,
+  userId: string,
+  verifiedEmail: string
+): Promise<boolean> {
+  const email = verifiedEmail.toLowerCase();
+  if (!CONFIG.adminEmails.includes(email) || userId === DEMO_USER_ID) return false;
+  if (!(await awaitsListedAdmin(tx))) return false;
+  const account = await tx
+    .select({ id: users.id })
+    .from(users)
+    .where(
+      and(
+        eq(users.id, userId),
+        eq(users.email, email),
+        isNull(users.disabledAt),
+        isNull(users.pendingApprovalAt)
+      )
+    )
+    .then(firstRow);
+  if (!account) return false;
+  await assignServerRole(tx, userId, 'admin');
+  await markAdminAssigned(tx);
+  return true;
 }
 
 export type InviteStatus = 'active' | 'used' | 'expired' | 'revoked';

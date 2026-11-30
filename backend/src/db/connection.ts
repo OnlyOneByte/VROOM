@@ -7,7 +7,7 @@ import { migrate as migratePostgres } from 'drizzle-orm/bun-sql/migrator';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
 import { hashStoredSessionIds } from '../api/auth/session-id';
-import { ensureServerAdmin } from '../api/signup/store';
+import { awaitsListedAdmin, ensureServerAdmin } from '../api/signup/store';
 import { CONFIG } from '../config';
 import { syncBuiltInRoles } from '../permissions/grants';
 import { extractErrorMessage } from '../utils/error-handling';
@@ -143,6 +143,11 @@ async function finishSetup(asyncDb: AsyncAppDatabase): Promise<void> {
   await syncBuiltInRoles(asyncDb);
   const admin = await asyncDb.transaction((tx) => ensureServerAdmin(tx));
   if (admin) logger.info('Made the oldest eligible account the server admin', { userId: admin });
+  else if (await asyncDb.transaction((tx) => awaitsListedAdmin(tx))) {
+    logger.warn(
+      'This server has no admin yet: a listed ADMIN_EMAILS account becomes admin when it signs in'
+    );
+  }
 }
 
 export function driverReason(error: unknown): string {

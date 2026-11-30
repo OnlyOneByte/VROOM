@@ -230,13 +230,17 @@ describe('a server with no admin', () => {
     expect(await serverRoles('newer')).toEqual([]);
   });
 
-  test('with ADMIN_EMAILS set, gets only a listed account as admin', async () => {
-    adminConfig.adminEmails = ['newer@example.com', 'disabled@example.com'];
-    expect(await (await asyncDb()).transaction((tx) => ensureServerAdmin(tx))).toBe('newer');
-    await ctx.sql.run('DELETE FROM role_assignments');
-    await ctx.sql.run('UPDATE server_settings SET admin_assigned_at = NULL');
-    adminConfig.adminEmails = ['nobody@example.com'];
+  test('with ADMIN_EMAILS set, startup assigns no admin and leaves it to a sign-in', async () => {
+    adminConfig.adminEmails = ['newer@example.com'];
     expect(await (await asyncDb()).transaction((tx) => ensureServerAdmin(tx))).toBeNull();
+    expect(await serverRoles('newer')).toEqual([]);
+    expect(
+      (
+        (await ctx.sql.get('SELECT admin_assigned_at AS at FROM server_settings')) as {
+          at: number | null;
+        } | null
+      )?.at ?? null
+    ).toBeNull();
   });
 });
 
