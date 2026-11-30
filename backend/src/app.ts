@@ -7,6 +7,7 @@ import { prettyJSON } from 'hono/pretty-json';
 import { secureHeaders } from 'hono/secure-headers';
 import { routes as analyticsRoutes } from './api/analytics/routes';
 import { routes as assistantRoutes } from './api/assistant/routes';
+import { auditRoutes } from './api/audit/audit-routes';
 import { DEMO_USER_ID } from './api/auth/demo';
 import { routes as authRoutes } from './api/auth/routes';
 import { INSTALLED_APP_HEADER } from './api/auth/session-details';
@@ -178,6 +179,7 @@ app.route('/api/v1/overrides', overrideRoutes);
 app.route('/api/v1/push', pushRoutes);
 app.route('/api/v1/calendar', calendarRoutes);
 app.route('/api/v1/admin', signupRoutes);
+app.route('/api/v1/admin', auditRoutes);
 
 app.use('/api/*', async (c, next) => {
   const path = c.req.path;

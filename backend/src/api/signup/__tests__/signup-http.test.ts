@@ -194,6 +194,11 @@ describe('sign-up modes', () => {
     expect(await userByEmail('stranger@example.com')).toBeNull();
     const boss = (await signUp('Boss@Example.com')) as { userId: string };
     expect(await serverRoles(boss.userId)).toEqual(['builtin_admin', 'builtin_member']);
+    expect(
+      await ctx.sql.all(
+        "SELECT target_id AS target, details FROM audit_events WHERE action = 'admin.first_assigned'"
+      )
+    ).toEqual([{ target: boss.userId, details: '{"via":"sign_up"}' }]);
   });
 
   test('with ADMIN_EMAILS set, a listed sign-up after the admin was removed does not become admin', async () => {
@@ -231,6 +236,11 @@ describe('a server with no admin', () => {
 
   test('gets its oldest active, dated account as admin at startup, once', async () => {
     expect(await (await asyncDb()).transaction((tx) => ensureServerAdmin(tx))).toBe('oldest');
+    expect(
+      await ctx.sql.all(
+        "SELECT target_id AS target, details FROM audit_events WHERE action = 'admin.first_assigned'"
+      )
+    ).toEqual([{ target: 'oldest', details: '{"via":"startup"}' }]);
     expect(await (await asyncDb()).transaction((tx) => ensureServerAdmin(tx))).toBeNull();
     expect(await serverRoles('oldest')).toEqual(['builtin_admin']);
   });

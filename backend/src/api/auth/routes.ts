@@ -30,6 +30,7 @@ import {
   consumeInvite,
   hasShareInvite,
   markAdminAssigned,
+  recordFirstAdmin,
   signupSettings,
 } from '../signup/store';
 import { accountEventRoutes, hasSignedInFrom, recordAccountEvent } from './account-events';
@@ -363,6 +364,7 @@ async function grantNewUserAccess(
   if (decision.role === 'admin') {
     await assignServerRole(tx, user.id, 'admin');
     await markAdminAssigned(tx, now);
+    await recordFirstAdmin(tx, user.id, 'sign_up');
     logger.info('First admin account created', { userId: user.id });
   }
   if (invite && decision.via === 'server_invite') await consumeInvite(tx, invite.id, user.id, now);

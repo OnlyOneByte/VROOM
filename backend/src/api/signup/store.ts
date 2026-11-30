@@ -11,6 +11,7 @@ import {
 } from '../../db/schema';
 import { ConflictError, NotFoundError } from '../../errors';
 import { assignServerRole, builtInRoleId } from '../../permissions/grants';
+import { recordAudit } from '../audit/audit-log';
 import { DEMO_USER_ID } from '../auth/demo-account';
 import { notExpired } from '../shares/repository';
 import { isSignupMode, parseDomains, type SignupMode } from './policy';
@@ -100,6 +101,21 @@ export async function becomesFirstAdmin(tx: AsyncHandle, email: string): Promise
   return listed.length > 0 ? listed.includes(email.toLowerCase()) : !(await hasRealAccounts(tx));
 }
 
+export function recordFirstAdmin(
+  tx: AsyncHandle,
+  userId: string,
+  via: 'sign_up' | 'startup' | 'sign_in'
+): Promise<void> {
+  return recordAudit(tx, {
+    action: 'admin.first_assigned',
+    actorUserId: null,
+    actorKind: 'system',
+    targetType: 'user',
+    targetId: userId,
+    details: { via },
+  });
+}
+
 export async function markAdminAssigned(tx: AsyncHandle, now: Date = new Date()): Promise<void> {
   await ensureServerSettings(tx);
   await tx
@@ -133,6 +149,7 @@ export async function ensureServerAdmin(tx: AsyncHandle): Promise<string | null>
   if (!candidate) return null;
   await assignServerRole(tx, candidate.id, 'admin');
   await markAdminAssigned(tx);
+  await recordFirstAdmin(tx, candidate.id, 'startup');
   return candidate.id;
 }
 
@@ -169,6 +186,7 @@ export async function confirmListedAdminOnSignIn(
   if (!account) return false;
   await assignServerRole(tx, userId, 'admin');
   await markAdminAssigned(tx);
+  await recordFirstAdmin(tx, userId, 'sign_in');
   return true;
 }
 

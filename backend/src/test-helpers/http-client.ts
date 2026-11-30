@@ -249,9 +249,14 @@ function resetAllTables(sqlite: import('bun:sqlite').Database): void {
       "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name != '__drizzle_migrations'"
     )
     .all() as { name: string }[];
+  const guards = sqlite
+    .query("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name = 'audit_events'")
+    .all() as { name: string; sql: string }[];
+  for (const { name } of guards) sqlite.run(`DROP TRIGGER "${name}"`);
   sqlite.run('PRAGMA foreign_keys = OFF');
   for (const { name } of rows) {
     sqlite.run(`DELETE FROM "${name}"`);
   }
   sqlite.run('PRAGMA foreign_keys = ON');
+  for (const { sql } of guards) sqlite.run(sql);
 }

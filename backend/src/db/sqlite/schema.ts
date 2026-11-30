@@ -412,6 +412,26 @@ export const sessions = sqliteTable(
   })
 );
 
+export const auditEvents = sqliteTable(
+  'audit_events',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    occurredAt: integer('occurred_at').notNull(),
+    actorUserId: text('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+    actorKind: text('actor_kind').notNull(),
+    action: text('action').notNull(),
+    targetType: text('target_type'),
+    targetId: text('target_id'),
+    details: text('details'),
+  },
+  (table) => ({
+    occurredIdx: index('audit_events_occurred_idx').on(table.occurredAt),
+    targetIdx: index('audit_events_target_idx').on(table.targetType, table.targetId),
+  })
+);
+
 export const accountEvents = sqliteTable(
   'account_events',
   {

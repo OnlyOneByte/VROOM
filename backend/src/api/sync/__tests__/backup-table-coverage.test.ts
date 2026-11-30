@@ -10,6 +10,7 @@ const EXCLUDED_BY_DESIGN = [
   'user_providers',
   'sessions',
   'account_events',
+  'audit_events',
   'push_subscriptions',
   'community_stats',
   'community_refreshes',

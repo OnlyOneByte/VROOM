@@ -770,6 +770,21 @@ An admin chooses who can create an account. The setting lives in Settings → Se
 - **A refused sign-in** creates no account and returns to the sign-in page with `auth_error=signup_closed`, `signup_invite_required` or `signup_domain_not_allowed`.
 - **Private provider targets** don't depend on the mode: with `PRIVATE_PROVIDER_ENDPOINTS` empty they are refused once a second account exists. Set `ADMIN_EMAILS` to keep them for admins.
 
+## Audit log
+
+Admin actions are recorded in an audit log. Anyone whose role holds `server.audit.read` (admins, by default) can read it (API: `GET /api/v1/admin/audit`, newest first, 50 per page). The log records:
+
+- changes to sign-up settings;
+- invites created and revoked;
+- waiting accounts approved and rejected;
+- server roles created, deleted or given different permissions;
+- server roles and server permission overrides assigned, set and removed;
+- the first admin being chosen.
+
+Each row has the time, who acted (or "system"), what they did and to whom. It never holds email addresses, network addresses or tokens.
+
+Rows are append-only: the app cannot change or remove them, and the database refuses to. They are **kept forever**. If an admin's account is deleted, their rows stay and show no actor. The audit log is not part of anyone's backup, and a restore never writes to it.
+
 ## Calendar links
 
 Each user can create a private calendar link in Settings → Calendar, which Google, Apple and Outlook Calendar subscribe to. The link carries a long random secret in its path (`/api/v1/calendar/feed/<secret>.ics`); anyone holding it can read that user's feed until they replace or turn it off. VROOM stores only a hash of the secret and prints the path with the secret replaced by `[redacted]` in its own request log.

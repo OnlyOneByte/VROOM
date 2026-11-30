@@ -39,6 +39,7 @@ src/api/analytics/__tests__/vehicle-tco-zero-state.test.ts
 src/api/analytics/__tests__/year-end.property.test.ts
 src/api/assistant/__tests__/assistant-chat-route.test.ts
 src/api/assistant/__tests__/assistant-tool-roundtrip.test.ts
+src/api/audit/__tests__/audit-log.test.ts
 src/api/auth/__tests__/account-events.test.ts
 src/api/auth/__tests__/auth-provider-repository.property.test.ts
 src/api/auth/__tests__/capabilities-http.test.ts
