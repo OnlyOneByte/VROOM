@@ -69,9 +69,7 @@
 
 	function origin(session: SignInSession) {
 		const started = at(session.createdAt);
-		const method = session.signInMethod
-			? authProviderName(session.signInMethod, providers)
-			: null;
+		const method = session.signInMethod ? authProviderName(session.signInMethod, providers) : null;
 		const signedIn = [
 			started ? `Signed in ${formatRelativeTime(started).toLowerCase()}` : method && 'Signed in',
 			method && `with ${method}`

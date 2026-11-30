@@ -350,7 +350,7 @@ const A11Y_ROUTES: Record<string, A11yRoute> = {
 	'/settings/providers/new': { debt: [], ready: pageHeading('Add storage') },
 	'/profile': {
 		debt: [],
-		ready: page => page.getByRole('button', { name: /^Wasn't you\?/ }).first()
+		ready: page => page.getByRole('button', { name: /^More for / }).first()
 	},
 	'/no-such-page': { debt: [], ready: pageHeading('Wrong turn') }
 };
