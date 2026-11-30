@@ -85,7 +85,9 @@ export function lateQuery(): TransactionEndedError {
 
 export class TransactionRolledBackError extends Error {
   constructor() {
-    super('SQLite rolled this transaction back after an earlier error, so the rest was refused');
+    super(
+      'This transaction was rolled back after an earlier error, so the rest was refused; run a statement whose failure you catch in a nested transaction'
+    );
   }
 }
 
@@ -150,6 +152,8 @@ function createAsyncDatabase(sqlite: Database) {
     ended: boolean;
     sealed: boolean;
     begun: boolean;
+    depth: number;
+    failedDepth: number | null;
     tx: Transaction;
     root: Scope;
     queue: Promise<unknown>;
@@ -248,8 +252,27 @@ function createAsyncDatabase(sqlite: Database) {
       scope.root.ended = true;
       throw new TransactionRolledBackError();
     }
+    const control = OPENING.test(head) || TRANSACTION_CONTROL.test(head);
+    if (scope && !control && scope.root.failedDepth !== null) {
+      throw new TransactionRolledBackError();
+    }
     countUnlessControl(head);
-    return execute(query, params, method);
+    if (!scope || control) return execute(query, params, method);
+    try {
+      return execute(query, params, method);
+    } catch (error) {
+      scope.root.failedDepth = Math.min(scope.root.failedDepth ?? scope.depth, scope.depth);
+      throw error;
+    }
+  }
+
+  const failedWithin = (scope: Scope) =>
+    scope.root.failedDepth !== null && scope.root.failedDepth >= scope.depth;
+
+  async function refuseIfFailed<T>(scope: Scope, run: () => Promise<T>): Promise<T> {
+    const result = await run();
+    if (failedWithin(scope)) throw new TransactionRolledBackError();
+    return result;
   }
 
   type Result = { rows: unknown[] };
@@ -314,22 +337,30 @@ function createAsyncDatabase(sqlite: Database) {
   function joinOpen<T>(parent: Scope, callback: (tx: Transaction) => Promise<T>): Promise<T> {
     const run = parent.queue.then(() => {
       if (hasEnded(parent)) throw lateQuery();
+      if (parent.root.failedDepth !== null) throw new TransactionRolledBackError();
       const child = {
         ended: false,
         sealed: false,
         begun: false,
+        depth: parent.depth + 1,
+        failedDepth: null,
         root: parent.root,
         queue: Promise.resolve(),
         nested: null,
       } as Scope;
-      const savepoint = scopes.run(child, () =>
-        parent.tx.transaction((tx) => {
-          refuseRawControl(tx, dialect, currentSession);
-          bindBuildersToScope(tx);
-          child.tx = tx;
-          return sealWhenSettled(child, () => callback(tx));
-        })
-      );
+      const savepoint = scopes
+        .run(child, () =>
+          parent.tx.transaction((tx) => {
+            refuseRawControl(tx, dialect, currentSession);
+            bindBuildersToScope(tx);
+            child.tx = tx;
+            return sealWhenSettled(child, () => refuseIfFailed(child, () => callback(tx)));
+          })
+        )
+        .catch((error: unknown) => {
+          if (failedWithin(child)) child.root.failedDepth = null;
+          throw error;
+        });
       parent.nested = savepoint;
       return savepoint.finally(() => {
         child.ended = true;
@@ -356,6 +387,8 @@ function createAsyncDatabase(sqlite: Database) {
       ended: false,
       sealed: false,
       begun: false,
+      depth: 0,
+      failedDepth: null,
       queue: Promise.resolve(),
       nested: null,
     } as Scope;
@@ -369,7 +402,7 @@ function createAsyncDatabase(sqlite: Database) {
               refuseRawControl(tx, dialect, currentSession);
               bindBuildersToScope(tx);
               scope.tx = tx;
-              return sealWhenSettled(scope, () => callback(tx));
+              return sealWhenSettled(scope, () => refuseIfFailed(scope, () => callback(tx)));
             },
             { behavior: config.behavior ?? 'immediate' }
           )
