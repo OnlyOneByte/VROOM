@@ -84,17 +84,54 @@ describe('the async Postgres session', () => {
     expect(await ids()).toEqual(['a', 'c']);
   });
 
-  test('a failed statement caught inside a transaction leaves the transaction usable, as on SQLite', async () => {
+  test('a failed statement caught in a nested transaction leaves the outer one usable', async () => {
     await session.transaction(async (tx) => {
       await tx.insert(users).values(user('a'));
       const duplicate = await tx
-        .insert(users)
-        .values(user('a'))
+        .transaction((inner) => inner.insert(users).values(user('a')))
         .catch((e: unknown) => e);
       expect(String(causeOf(duplicate))).toContain('duplicate key');
       await tx.insert(users).values(user('b'));
     });
     expect(await ids()).toEqual(['a', 'b']);
+  });
+
+  test('a failed statement caught outside a nested transaction rolls the transaction back', async () => {
+    let next: unknown;
+    const outcome = await session
+      .transaction(async (tx) => {
+        await tx.insert(users).values(user('a'));
+        await tx
+          .insert(users)
+          .values(user('a'))
+          .catch(() => undefined);
+        next = await tx
+          .insert(users)
+          .values(user('b'))
+          .catch((e: unknown) => e);
+      })
+      .catch((e: unknown) => e);
+    expect(causeOf(next)).toBeInstanceOf(TransactionRolledBackError);
+    expect(outcome).toBeInstanceOf(TransactionRolledBackError);
+    expect(await ids()).toEqual([]);
+  });
+
+  test('a nested transaction that swallows its failed statement rolls back only itself and rejects', async () => {
+    await session.transaction(async (tx) => {
+      await tx.insert(users).values(user('a'));
+      const swallowed = await tx
+        .transaction(async (inner) => {
+          await inner.insert(users).values(user('b'));
+          await inner
+            .insert(users)
+            .values(user('a'))
+            .catch(() => undefined);
+        })
+        .catch((e: unknown) => e);
+      expect(swallowed).toBeInstanceOf(TransactionRolledBackError);
+      await tx.insert(users).values(user('c'));
+    });
+    expect(await ids()).toEqual(['a', 'c']);
   });
 
   test('transactions run one at a time, so a check-then-write cannot race', async () => {
@@ -237,8 +274,7 @@ describe('the async Postgres session', () => {
     await session.transaction(async (tx) => {
       await tx.insert(users).values(user('b'));
       await tx
-        .insert(users)
-        .values(user('b'))
+        .transaction((inner) => inner.insert(users).values(user('b')))
         .catch(() => undefined);
       await new Promise((resolve) => setTimeout(resolve, 40));
       await tx.insert(users).values(user('c'));
@@ -270,7 +306,7 @@ describe('the async Postgres session', () => {
   });
 });
 
-describe('per-statement savepoints', () => {
+describe('round trips in a transaction', () => {
   function recording() {
     const real = pgliteConnection(client);
     const sent: string[] = [];
@@ -288,32 +324,27 @@ describe('per-statement savepoints', () => {
     return { recorder, sent, failOn: (text: string) => (failNext = text) };
   }
 
-  test('each one is released, also after a caught failure', async () => {
+  test('three statements make five round trips: BEGIN, the statements, COMMIT', async () => {
     const { recorder, sent } = recording();
     await recorder.transaction(async (tx) => {
       await tx.insert(users).values(user('a'));
-      for (let i = 0; i < 3; i++)
-        await tx
-          .insert(users)
-          .values(user('a'))
-          .catch(() => undefined);
+      await tx.update(users).set({ displayName: 'Ann' }).where(eq(users.id, 'a'));
+      await tx.select().from(users);
     });
-    const count = (text: string) => sent.filter((s) => s === text).length;
-    expect(count('SAVEPOINT vroom_statement')).toBe(4);
-    expect(count('RELEASE SAVEPOINT vroom_statement')).toBe(4);
-    expect(count('ROLLBACK TO SAVEPOINT vroom_statement')).toBe(3);
-    expect(await ids()).toEqual(['a']);
+    expect(sent).toHaveLength(5);
+    expect(sent[0]).toBe('BEGIN');
+    expect(sent[4]).toBe('COMMIT');
+    expect(sent.filter((s) => s.includes('SAVEPOINT'))).toEqual([]);
   });
 
-  test('a failed SAVEPOINT rolls the transaction back and rejects', async () => {
+  test('a failed nested SAVEPOINT rolls the transaction back and rejects', async () => {
     const { recorder, failOn } = recording();
     const outcome = await recorder
       .transaction(async (tx) => {
         await tx.insert(users).values(user('a'));
-        failOn('SAVEPOINT vroom_statement');
+        failOn('SAVEPOINT vroom_tx_1');
         await tx
-          .insert(users)
-          .values(user('b'))
+          .transaction((inner) => inner.insert(users).values(user('b')))
           .catch(() => undefined);
       })
       .then(
@@ -331,7 +362,7 @@ describe('a failed savepoint control', () => {
     let failNextRelease = false;
     const flaky = openAsyncPostgres({
       async query(text, params, rowMode) {
-        if (failNextRelease && text === 'RELEASE SAVEPOINT vroom_statement') {
+        if (failNextRelease && text === 'RELEASE SAVEPOINT vroom_tx_1') {
           failNextRelease = false;
           throw new Error('connection hiccup');
         }
@@ -343,8 +374,7 @@ describe('a failed savepoint control', () => {
         await tx.insert(users).values(user('a'));
         failNextRelease = true;
         await tx
-          .insert(users)
-          .values(user('b'))
+          .transaction((inner) => inner.insert(users).values(user('b')))
           .catch(() => undefined);
         await tx
           .insert(users)
