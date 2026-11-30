@@ -137,10 +137,15 @@ export function bunSqlStart(url: string): PostgresStart {
   };
 }
 
-async function finishSetup(asyncDb: AsyncAppDatabase): Promise<void> {
+export interface SetupOptions {
+  chooseFirstAdmin?: boolean;
+}
+
+async function finishSetup(asyncDb: AsyncAppDatabase, setup: SetupOptions): Promise<void> {
   const rehashed = await hashStoredSessionIds(asyncDb);
   if (rehashed > 0) logger.info(`Secured ${rehashed} stored sign-in session(s)`);
   await syncBuiltInRoles(asyncDb);
+  if (setup.chooseFirstAdmin === false) return;
   const admin = await asyncDb.transaction((tx) => ensureServerAdmin(tx));
   if (admin) logger.info('Made the oldest eligible account the server admin', { userId: admin });
   else if (await asyncDb.transaction((tx) => awaitsListedAdmin(tx))) {
@@ -161,7 +166,11 @@ export function driverReason(error: unknown): string {
   return typeof code === 'string' && !message.includes(code) ? `${message} (${code})` : message;
 }
 
-export async function startPostgres(start: PostgresStart, where: string): Promise<void> {
+export async function startPostgres(
+  start: PostgresStart,
+  where: string,
+  setup: SetupOptions = {}
+): Promise<void> {
   let connection: PgConnection;
   try {
     await start.migrate();
@@ -174,22 +183,23 @@ export async function startPostgres(start: PostgresStart, where: string): Promis
   const { createPostgresAppContext, useAppContext } = await import('../app-context');
   const context = createPostgresAppContext(openAsyncPostgres(connection).db);
   useAppContext(context);
-  await finishSetup(context.asyncDb);
+  await finishSetup(context.asyncDb, setup);
 }
 
 export async function runMigrations(
-  postgres: (url: string) => PostgresStart = bunSqlStart
+  postgres: (url: string) => PostgresStart = bunSqlStart,
+  setup: SetupOptions = {}
 ): Promise<void> {
   try {
     logger.info('Running database migrations...');
     const target = databaseTarget(CONFIG.database.url);
     if (target.kind === 'pg') {
-      await startPostgres(postgres(target.url), describeDatabase(target));
+      await startPostgres(postgres(target.url), describeDatabase(target), setup);
     } else {
       const db = getDb();
       migrate(db, { migrationsFolder: './drizzle' });
       foldUserEmailCase(db);
-      await finishSetup(openAsyncDatabase(db.$client).db);
+      await finishSetup(openAsyncDatabase(db.$client).db, setup);
     }
     logger.info('Database migrations completed successfully');
   } catch (error) {

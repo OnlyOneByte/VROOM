@@ -35,4 +35,11 @@ describe('maintenance scripts on Postgres', () => {
     expect(output).not.toContain('opens during startup migrations');
     expect(output).not.toContain(PASSWORD);
   }, 40_000);
+
+  test('the admin recovery script opens Postgres first, so an unreachable server is named', () => {
+    const { code, output } = runScript('src/scripts/recover-admin.ts', ['--email', 'a@b.co']);
+    expect(code).not.toBe(0);
+    expect(output).toContain('Could not connect to Postgres at 127.0.0.1:1/cars');
+    expect(output).not.toContain(PASSWORD);
+  }, 40_000);
 });
