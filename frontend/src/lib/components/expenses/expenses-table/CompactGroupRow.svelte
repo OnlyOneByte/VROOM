@@ -82,7 +82,9 @@
 			</div>
 			<p class="mt-0.5 flex flex-wrap gap-x-1 text-sm text-muted-foreground">
 				{#each meta as part, i (i)}
-					<span class="whitespace-nowrap">{i > 0 ? `· ${part}` : part}</span>
+					<span class="max-w-full overflow-hidden text-ellipsis whitespace-nowrap">
+						{i > 0 ? `· ${part}` : part}
+					</span>
 				{/each}
 			</p>
 			{#if shownTags.length > 0}

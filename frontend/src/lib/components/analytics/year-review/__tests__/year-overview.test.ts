@@ -93,10 +93,15 @@ describe('year figures', () => {
 	test('cheapest to run needs two cars; most fill-ups needs one', () => {
 		expect(cheapestToRun(series({ Civic: 0.12 }))).toBeNull();
 		expect(cheapestToRun(series({ Civic: 0.12, RAV4: 0.09, F150: null }))).toEqual({
+			key: 'RAV4',
 			label: 'RAV4',
 			value: 0.09
 		});
-		expect(mostFills(series({ Civic: 20, RAV4: 36 }))).toEqual({ label: 'RAV4', value: 36 });
+		expect(mostFills(series({ Civic: 20, RAV4: 36 }))).toEqual({
+			key: 'RAV4',
+			label: 'RAV4',
+			value: 36
+		});
 		expect(mostFills(series({}))).toBeNull();
 	});
 

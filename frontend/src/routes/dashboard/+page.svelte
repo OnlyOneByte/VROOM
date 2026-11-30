@@ -17,6 +17,7 @@
 	import RecentActivityCard from '#lib/components/dashboard/RecentActivityCard.svelte';
 	import RecurringCostCard from '#lib/components/dashboard/RecurringCostCard.svelte';
 	import SharedWithMeCard from '#lib/components/dashboard/SharedWithMeCard.svelte';
+	import SharingUpdatesCard from '#lib/components/dashboard/SharingUpdatesCard.svelte';
 	import {
 		loadPeriodSpend,
 		sharedSummaries,
@@ -60,6 +61,7 @@
 		ReceivedShare,
 		RecurringCostSummary,
 		ReminderWithVehicles,
+		ShareNotification,
 		Vehicle
 	} from '#lib/types/index.ts';
 	import type { TimePeriod } from '#lib/constants/time-periods.ts';
@@ -86,6 +88,7 @@
 	let invitations = $state<ReceivedShare[]>([]);
 	let invitationsError = $state<string | null>(null);
 	let waitingInvitations = $derived(pendingInvitations(invitations));
+	let sharingUpdates = $state<ShareNotification[]>([]);
 	let recurringCost = $state<RecurringCostSummary>({ count: 0, monthlyTotal: 0 });
 	let runningByMonth = $state<AnalyticsQueryResponse | null>(null);
 	let trendFailed = $state(false);
@@ -106,6 +109,16 @@
 		{ label: 'See what it costs', done: false }
 	]);
 	let currentStep = $derived(onboardingSteps.findIndex(step => !step.done));
+	let hasPhotoStorage = $state<boolean | null>(null);
+	$effect(() => {
+		if (!noVehicles && !needsFirstExpense) return;
+		import('#lib/services/provider-api.ts')
+			.then(({ providerApi }) => providerApi.getProviders('storage'))
+			.then(
+				providers => (hasPhotoStorage = providers.length > 0),
+				() => (hasPhotoStorage = null)
+			);
+	});
 
 	let explainNoPerDistance = $derived.by(() => {
 		if (!periodData.perDistance) return false;
@@ -249,6 +262,7 @@
 				loadedRecurringCost,
 				loadedPolicies,
 				loadedInvitations,
+				loadedSharingUpdates,
 				ownedPeriod,
 				loadedRunningByMonth
 			] = await Promise.all([
@@ -259,6 +273,7 @@
 				reminderApi.getRecurringCost().catch(() => ({ count: 0, monthlyTotal: 0 })),
 				insuranceApi.getAllPolicies().catch(() => [] as InsurancePolicy[]),
 				fetchInvitations(),
+				shareApi.listNotifications().catch(() => [] as ShareNotification[]),
 				loadPeriodSpend(selected, []),
 				analyticsApi
 					.query({
@@ -288,6 +303,7 @@
 			policies = loadedPolicies;
 			invitations = loadedInvitations.list;
 			invitationsError = loadedInvitations.error;
+			sharingUpdates = loadedSharingUpdates;
 			runningByMonth = loadedRunningByMonth;
 			trendFailed = loadedRunningByMonth === null;
 			hasLoaded = true;
@@ -335,6 +351,7 @@
 		onAccepted={loadDashboardData}
 		onDeclined={dropInvitation}
 	/>
+	<SharingUpdatesCard notifications={sharingUpdates} />
 {/snippet}
 
 {#snippet heroSection()}
@@ -424,7 +441,7 @@
 	{#if attention.length > 0}
 		<NeedsAttentionCard items={attention} showAll />
 	{/if}
-	{#if invitationsError || waitingInvitations.length > 0}
+	{#if invitationsError || waitingInvitations.length > 0 || sharingUpdates.some(n => !n.isRead)}
 		{@render invitationsCard()}
 	{/if}
 {/snippet}
@@ -480,6 +497,18 @@
 					<Plus class="mr-2 h-4 w-4" />
 					Add vehicle
 				</Button>
+			{/if}
+			{#if hasPhotoStorage === false}
+				<p class="mt-6 max-w-sm text-sm text-muted-foreground" data-testid="photo-storage-hint">
+					Photos of receipts and your car need somewhere to live.
+					<a
+						href={resolve(routes.settingsStorage)}
+						class="font-medium text-accent-ink underline underline-offset-4 hover:decoration-2"
+					>
+						Set up storage
+					</a>
+					to add them.
+				</p>
 			{/if}
 		{/snippet}
 	</EmptyState>

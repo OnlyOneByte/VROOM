@@ -8,7 +8,6 @@
 		DialogHeader,
 		DialogTitle
 	} from '#lib/components/ui/dialog/index.ts';
-	import { ScrollArea } from '#lib/components/ui/scroll-area/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.ts';
 	import { formatCurrency, formatDate } from '#lib/utils/formatters.ts';
@@ -33,19 +32,21 @@
 	});
 
 	async function resolveConflict(resolution: 'keep_local' | 'keep_server') {
-		if (!currentConflict) return;
+		const conflict = currentConflict;
+		if (!conflict) return;
 
 		resolving = true;
 		failed = false;
 		const attempt = opening;
 
 		try {
-			const success = await syncManager.resolveConflict(currentConflict, resolution);
+			const success = await syncManager.resolveConflict(conflict, resolution);
 
 			if (success) {
-				const remaining = syncConflicts.current.filter(c => c.id !== currentConflict!.id);
+				const remaining = syncConflicts.current.filter(c => c.id !== conflict.id);
 				syncConflicts.current = remaining;
 
+				if (currentConflict?.id !== conflict.id) return;
 				if (remaining.length > 0) {
 					currentConflict = remaining[0] ?? null;
 				} else {
@@ -80,7 +81,7 @@
 		if (!open) dismissedBatch = syncConflicts.current;
 	}}
 >
-	<DialogContent class="max-w-2xl">
+	<DialogContent class="flex max-w-2xl flex-col gap-3 p-4 sm:gap-4 sm:p-6">
 		{#if currentConflict}
 			<DialogHeader>
 				<div class="flex items-center gap-3">
@@ -95,25 +96,31 @@
 				</div>
 			</DialogHeader>
 
-			<ScrollArea class="max-h-[60vh]">
-				<div class="space-y-6 pr-4">
-					<Alert>
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div
+				class="min-h-0 overflow-y-auto rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				role="region"
+				aria-label="Both versions"
+				tabindex="0"
+			>
+				<div class="space-y-3 pr-4 sm:space-y-6">
+					<Alert role="note">
 						<TriangleAlert class="h-4 w-4" />
 						<AlertTitle>Changed on the server</AlertTitle>
 						<AlertDescription>
-							This expense reached the server and was then edited there. Choose which version of it
-							to keep. Your other expenses are not affected.
+							It was edited on the server after it synced. Pick the version to keep. Your other
+							expenses aren't affected.
 						</AlertDescription>
 					</Alert>
 
-					<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-						<div class="border border-primary/30 rounded-lg p-4">
-							<div class="flex items-center gap-2 mb-3">
+					<div class="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-4">
+						<div class="border border-primary/30 rounded-lg p-3 sm:p-4">
+							<div class="mb-2 flex items-center gap-2 sm:mb-3">
 								<div class="w-3 h-3 bg-primary rounded-full"></div>
 								<h4 class="font-medium">Your version (local)</h4>
 							</div>
 
-							<div class="space-y-2 text-sm">
+							<div class="space-y-1 text-sm sm:space-y-2">
 								<div class="flex justify-between">
 									<span class="text-muted-foreground">Category:</span>
 									<span class="font-medium">
@@ -157,13 +164,13 @@
 							</div>
 						</div>
 
-						<div class="border border-chart-2/30 rounded-lg p-4">
-							<div class="flex items-center gap-2 mb-3">
+						<div class="border border-chart-2/30 rounded-lg p-3 sm:p-4">
+							<div class="mb-2 flex items-center gap-2 sm:mb-3">
 								<div class="w-3 h-3 bg-chart-2 rounded-full"></div>
 								<h4 class="font-medium">Server version</h4>
 							</div>
 
-							<div class="space-y-2 text-sm">
+							<div class="space-y-1 text-sm sm:space-y-2">
 								<div class="flex justify-between">
 									<span class="text-muted-foreground">Category:</span>
 									<span class="font-medium">
@@ -206,7 +213,7 @@
 						</div>
 					</div>
 				</div>
-			</ScrollArea>
+			</div>
 
 			{#if failed}
 				<Alert variant="destructive" role="alert">
@@ -218,8 +225,14 @@
 				</Alert>
 			{/if}
 
-			<div class="flex flex-col sm:flex-row gap-3 pt-4 border-t border-border">
-				<Button onclick={() => resolveConflict('keep_local')} disabled={resolving} class="flex-1">
+			<div
+				class="flex shrink-0 flex-col gap-2 border-t border-border pt-3 sm:flex-row sm:gap-3 sm:pt-4"
+			>
+				<Button
+					onclick={() => resolveConflict('keep_local')}
+					disabled={resolving}
+					class="sm:flex-1"
+				>
 					<Check class="h-4 w-4 mr-2" />
 					Keep my version
 				</Button>
@@ -228,7 +241,7 @@
 					variant="secondary"
 					onclick={() => resolveConflict('keep_server')}
 					disabled={resolving}
-					class="flex-1"
+					class="sm:flex-1"
 				>
 					<Check class="h-4 w-4 mr-2" />
 					Keep server version

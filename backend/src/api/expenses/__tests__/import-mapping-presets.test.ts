@@ -104,6 +104,124 @@ describe('presetToMapping feeds applyMapping', () => {
   });
 });
 
+const SIMPLY_AUTO_HEADER =
+  'Row ID,Vehicle ID,Odometer,Qty,Partial Tank,Missed Fill Up,Total Cost,Distance Travelled,Eff,Octane,Fuel Brand,Filling Station,Notes,Day,Month,Year,Receipt Path,Latitude,Longitude,Record Type,Record Desc';
+const SIMPLY_AUTO_ROWS = [
+  '50088,Ford EcoSport,1000.0,50.0,0,1,4022.5,0.0,0.0,0.0,,MAULI PUMP,,20,1,2020,,0.0,0.0,0,Fuel Record',
+  '50089,Ford EcoSport,1100.0,0.0,0,0,3000.0,0.0,0.0,0.0,null,TALERA FORD,,21,1,2020,,18.66294,73.774527,1,Oil change, Tyre Rotation',
+  '50090,Ford EcoSport,1501.0,0.0,0,0,11457.0,0.0,0.0,0.0,null,TATA AIG,,29,1,2020,,0.0,0.0,2,Insurance',
+];
+
+describe('the Simply Auto preset', () => {
+  test('detects a Simply Auto fuel log from its header row', () => {
+    expect(detectSource(SIMPLY_AUTO_HEADER.split(','))?.id).toBe('simply-auto');
+  });
+
+  test('imports fuel, service and expense records with the date built from Day, Month and Year', () => {
+    const preset = detectSource(SIMPLY_AUTO_HEADER.split(','));
+    if (!preset) throw new Error('expected the Simply Auto preset');
+    const csv = [SIMPLY_AUTO_HEADER, ...SIMPLY_AUTO_ROWS].join('\n');
+    const native = applyMapping(csv, presetToMapping(preset, 'Daily Driver'));
+    expect(native.unmappedCategories).toEqual([]);
+    expect(native.rowErrors.size).toBe(0);
+    const plan = buildImportPlan(native.csv, [
+      { id: 'veh-1', make: 'Ford', model: 'EcoSport', year: 2016, nickname: 'Daily Driver' },
+    ]);
+    expect(plan.errorCount, plan.rows.map((row) => row.message).join(' ')).toBe(0);
+    const expenses = plan.rows.map((row) => row.expense);
+    expect(expenses.map((e) => e?.category)).toEqual(['fuel', 'maintenance', 'misc']);
+    const [header, ...lines] = native.csv.split('\n');
+    const dateAt = header?.split(',').indexOf('date') ?? -1;
+    expect(lines.map((line) => line.split(',')[dateAt]?.slice(0, 10))).toEqual([
+      '2020-01-20',
+      '2020-01-21',
+      '2020-01-29',
+    ]);
+    expect(expenses.map((e) => e?.expenseAmount)).toEqual([402250, 300000, 1145700]);
+    expect(expenses[0]?.volume).toBe(50);
+    expect(expenses[0]?.missedFillup).toBe(true);
+    expect(expenses.map((e) => e?.description)).toEqual([
+      null,
+      'Oil change, Tyre Rotation',
+      'Insurance',
+    ]);
+  });
+
+  test('a file with several cars sends each row to the VROOM car named in its Vehicle ID', () => {
+    const preset = detectSource(SIMPLY_AUTO_HEADER.split(','));
+    if (!preset) throw new Error('expected the Simply Auto preset');
+    const second = (SIMPLY_AUTO_ROWS[0] ?? '').replace('Ford EcoSport', 'Honda City');
+    const unknown = (SIMPLY_AUTO_ROWS[0] ?? '').replace('Ford EcoSport', 'Old Van');
+    const csv = [SIMPLY_AUTO_HEADER, SIMPLY_AUTO_ROWS[0], second, unknown].join('\n');
+    const native = applyMapping(csv, presetToMapping(preset, 'Daily Driver'));
+    const plan = buildImportPlan(native.csv, [
+      { id: 'veh-1', make: 'Ford', model: 'EcoSport', year: 2016, nickname: 'Ford EcoSport' },
+      { id: 'veh-2', make: 'Honda', model: 'City', year: 2019, nickname: 'Honda City' },
+      { id: 'veh-3', make: 'Toyota', model: 'Camry', year: 2020, nickname: 'Daily Driver' },
+    ]);
+    expect(plan.rows.map((row) => row.expense?.vehicleId ?? row.message)).toEqual([
+      'veh-1',
+      'veh-2',
+      'No vehicle named "Old Van" in your garage',
+    ]);
+  });
+
+  test('a file with one car goes to the car picked in the dialog, whatever its Vehicle ID says', () => {
+    const preset = detectSource(SIMPLY_AUTO_HEADER.split(','));
+    if (!preset) throw new Error('expected the Simply Auto preset');
+    const csv = [SIMPLY_AUTO_HEADER, ...SIMPLY_AUTO_ROWS].join('\n');
+    const plan = buildImportPlan(applyMapping(csv, presetToMapping(preset, 'Daily Driver')).csv, [
+      { id: 'veh-3', make: 'Toyota', model: 'Camry', year: 2020, nickname: 'Daily Driver' },
+    ]);
+    expect(plan.rows.map((row) => row.expense?.vehicleId)).toEqual(['veh-3', 'veh-3', 'veh-3']);
+  });
+
+  test('a service row keeps both its task names and its notes', () => {
+    const preset = detectSource(SIMPLY_AUTO_HEADER.split(','));
+    if (!preset) throw new Error('expected the Simply Auto preset');
+    const service = (SIMPLY_AUTO_ROWS[1] ?? '').replace(
+      'TALERA FORD,,',
+      'TALERA FORD,Checked brakes,'
+    );
+    const fuel = (SIMPLY_AUTO_ROWS[0] ?? '').replace('MAULI PUMP,,', 'MAULI PUMP,Full tank,');
+    const csv = [SIMPLY_AUTO_HEADER, fuel, service].join('\n');
+    const plan = buildImportPlan(applyMapping(csv, presetToMapping(preset, 'Daily Driver')).csv, [
+      { id: 'veh-1', make: 'Ford', model: 'EcoSport', year: 2016, nickname: 'Daily Driver' },
+    ]);
+    expect(plan.rows.map((row) => row.expense?.description)).toEqual([
+      'Full tank',
+      'Oil change, Tyre Rotation: Checked brakes',
+    ]);
+  });
+
+  test('a row that ends before a repeated column keeps the first column of that name', () => {
+    const csv = ['Date,Price,Note,Note', '2026-03-01,12.50,first'].join('\n');
+    const native = applyMapping(csv, {
+      columns: { date: 'Date', amount: 'Price', description: 'Note' },
+      targetVehicle: 'Daily Driver',
+      dateFormat: 'iso',
+      defaultCategory: 'misc',
+    });
+    const plan = buildImportPlan(native.csv, [
+      { id: 'veh-1', make: 'Ford', model: 'EcoSport', year: 2016, nickname: 'Daily Driver' },
+    ]);
+    expect(plan.rows[0]?.expense?.description ?? plan.rows[0]?.message).toBe('first');
+  });
+
+  test('a row with a missing date part has no date instead of a wrong one', () => {
+    const preset = detectSource(SIMPLY_AUTO_HEADER.split(','));
+    if (!preset) throw new Error('expected the Simply Auto preset');
+    const complete = SIMPLY_AUTO_ROWS[0] ?? '';
+    const missing = complete.replace(',20,1,2020,', ',,1,2020,');
+    const csv = [SIMPLY_AUTO_HEADER, complete, missing].join('\n');
+    const [header, ...lines] = applyMapping(csv, presetToMapping(preset)).csv.split('\n');
+    const dateAt = header?.split(',').indexOf('date') ?? -1;
+    const dates = lines.map((line) => line.split(',')[dateAt] ?? '');
+    expect(dates[0]?.slice(0, 10)).toBe('2020-01-20');
+    expect(dates[1]).toBe('');
+  });
+});
+
 describe('fuel-log presets import rows as fuel', () => {
   const vehicles: ImportVehicle[] = [
     { id: 'veh-1', make: 'Honda', model: 'Civic', year: 2020, nickname: 'Daily Driver' },
@@ -118,6 +236,7 @@ describe('fuel-log presets import rows as fuel', () => {
       'Date,Odometer,Total price,Price per unit,Volume,Type of fuel,Observation',
       '01/03/2026,48280,52.00,1.53,34,Gas,x',
     ].join('\n'),
+    'simply-auto': [SIMPLY_AUTO_HEADER, SIMPLY_AUTO_ROWS[0]].join('\n'),
   };
 
   test('every preset defaults a file with no category column to fuel', () => {

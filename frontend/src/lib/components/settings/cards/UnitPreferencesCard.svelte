@@ -136,7 +136,9 @@
 			a currency without cents asks first.
 		</p>
 		<div class="divide-y">
-			<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
+			<div
+				class="flex flex-col items-start gap-2 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+			>
 				<p class="font-medium">Distance</p>
 				<Segmented
 					label="Distance"
@@ -148,7 +150,9 @@
 					}}
 				/>
 			</div>
-			<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
+			<div
+				class="flex flex-col items-start gap-2 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+			>
 				<div>
 					<p class="font-medium">Fuel</p>
 					<p class="text-sm text-muted-foreground">For gas and diesel vehicles</p>
@@ -170,7 +174,9 @@
 				</div>
 				<span class="text-sm font-semibold">{chargeUnit === 'kwh' ? 'kWh' : chargeUnit}</span>
 			</div>
-			<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
+			<div
+				class="flex flex-col items-start gap-2 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+			>
 				<label for="currency" class="font-medium">Currency</label>
 				<Select.Root type="single" bind:value={shownCurrency} onValueChange={chooseCurrency}>
 					<Select.Trigger id="currency" class="w-full sm:w-auto sm:max-w-xs">
@@ -189,8 +195,8 @@
 				<div class="min-w-0 flex-1 basis-48">
 					<label for={RATE_ANCHOR} class="font-medium">Business mileage rate</label>
 					<p id="{RATE_ANCHOR}-help" class="text-sm text-muted-foreground">
-						{getCurrencySymbol(currencyUnit)} per {perUnit}, to value your business trips. Leave
-						empty to turn it off.
+						What a business {perUnit} is worth, in {getCurrencySymbol(currencyUnit)}, to value your
+						business trips. Leave empty to turn it off.
 					</p>
 				</div>
 				<div class="w-full space-y-1 sm:w-32 sm:shrink-0">
@@ -200,7 +206,7 @@
 						bind:value={rateDraft}
 						inputmode="decimal"
 						autocomplete="off"
-						placeholder="0.67"
+						placeholder="Off"
 						aria-describedby="{RATE_ANCHOR}-help{rateError ? ` ${RATE_ANCHOR}-error` : ''}"
 						aria-invalid={rateError ? true : undefined}
 						onfocus={() => (rateEditing = true)}

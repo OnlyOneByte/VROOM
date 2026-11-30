@@ -163,19 +163,32 @@ describe('trigger push hook', () => {
     await seedTimeReminder('rp-stall', vehicleId, 'Registration renewal');
     await seedMileageReminder(ctx, 'rp-stall-mi', vehicleId, 60000);
     const stalled: PushPayload[] = [];
-    pushLimits.sendTimeoutMs = 50;
+    const answers: Array<() => void> = [];
+    pushLimits.sendTimeoutMs = 10_000;
     setPushSenderForTest({
       send: (_sub, payload) => {
         stalled.push(payload);
-        return new Promise<PushResult>(() => {});
+        return new Promise<PushResult>((resolve) => answers.push(() => resolve({ kind: 'ok' })));
       },
     });
 
+    const started = performance.now();
     const body = await trigger();
-    expect(body.data.notifications.length).toBeGreaterThan(0);
     await addOdometerReading(ctx, vehicleId, 60200);
-    await settlePushDeliveries();
+    const elapsed = performance.now() - started;
 
+    let settled = false;
+    const delivered = settlePushDeliveries().then(() => {
+      settled = true;
+    });
+    while (!settled) {
+      for (const answer of answers.splice(0)) answer();
+      await Bun.sleep(1);
+    }
+    await delivered;
+
+    expect(body.data.notifications.length).toBeGreaterThan(0);
+    expect(elapsed).toBeLessThan(2_000);
     expect(new Set(stalled.map((p) => p.tag))).toEqual(new Set(['rp-stall', 'rp-stall-mi']));
   });
 

@@ -71,13 +71,42 @@ describe('setupAutoSync — delivery at app open', () => {
 	it('delivers a queued expense on mount, with no online transition', async () => {
 		const { storage, onlineStatus, syncManager } = graph;
 		onlineStatus.current = true;
-		expect(storage.saveOfflineExpenses([pending('queued')])).toBe(true);
+		expect(await storage.saveOfflineExpenses([pending('queued')])).toBe(true);
 
 		syncManager.setupAutoSync();
 		await vi.advanceTimersByTimeAsync(2500);
 
 		expect(deliveries()).toBe(1);
 		expect(storage.getPendingExpenses()).toHaveLength(0);
+	});
+
+	it('delivers a queue that loads after the app opened, when its account signs in', async () => {
+		const { storage, onlineStatus, syncManager } = graph;
+		onlineStatus.current = true;
+		syncManager.setupAutoSync();
+		await vi.advanceTimersByTimeAsync(2500);
+		expect(deliveries()).toBe(0);
+
+		localStorage.setItem('vroom_offline_expenses:alice', JSON.stringify([pending('queued')]));
+		storage.setOfflineQueueOwner('alice');
+		await vi.advanceTimersByTimeAsync(2500);
+
+		expect(deliveries()).toBe(1);
+		storage.setOfflineQueueOwner(null);
+	});
+
+	it('signing out does not start a sync', async () => {
+		const { storage, onlineStatus, syncManager } = graph;
+		onlineStatus.current = true;
+		storage.setOfflineQueueOwner('alice');
+		syncManager.setupAutoSync();
+		await vi.advanceTimersByTimeAsync(2500);
+		localStorage.setItem('vroom_offline_expenses', JSON.stringify([pending('guest')]));
+
+		storage.setOfflineQueueOwner(null);
+		await vi.advanceTimersByTimeAsync(2500);
+
+		expect(deliveries()).toBe(0);
 	});
 
 	it('remembers the delivered expense with its server id, found by client id', async () => {

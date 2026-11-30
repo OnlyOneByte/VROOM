@@ -34,6 +34,7 @@ export const VEHICLE_CAMRY = {
 	licensePlate: 'ABC123',
 	nickname: 'Daily Driver',
 	initialMileage: 40000,
+	managesSharing: true,
 	createdAt: '2024-01-01T12:00:00.000Z',
 	updatedAt: '2024-01-01T12:00:00.000Z'
 };
@@ -272,6 +273,46 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 			return fulfillData(route, { mode: 'invite', domainRestricted: false });
 		}
 		if (path === '/auth/accounts') return fulfillData(route, []);
+		if (path === '/auth/sessions') {
+			const now = Math.floor(Date.now() / 1000);
+			return fulfillData(route, [
+				{
+					id: 'this-browser-handle-0000',
+					current: true,
+					createdAt: now,
+					lastSeenAt: now,
+					device: 'Chrome on Linux',
+					network: '198.51.100.0/24',
+					signInMethod: 'google',
+					installedApp: false
+				}
+			]);
+		}
+		if (path === '/auth/events') {
+			const now = Math.floor(Date.now() / 1000);
+			return fulfillData(route, [
+				{
+					id: 'event-sign-in',
+					kind: 'signed_in_new_browser',
+					occurredAt: now - 3600,
+					device: 'Safari on iOS',
+					network: '203.0.113.0/24',
+					signInMethod: 'google',
+					count: null,
+					session: { id: 'phone-handle-00000000000', current: false }
+				},
+				{
+					id: 'event-linked',
+					kind: 'method_linked',
+					occurredAt: now - 86400,
+					device: null,
+					network: null,
+					signInMethod: 'github',
+					count: null,
+					session: { id: 'this-browser-handle-0000', current: true }
+				}
+			]);
+		}
 		if (path === '/auth/capabilities') {
 			return fulfillData(route, { rules: [['server.signup.manage', 'all']] });
 		}
@@ -401,7 +442,12 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 		}
 		if (path === '/reminders') return fulfillData(route, []);
 
-		if (path === '/shares/received' || path === '/shares/granted') {
+		if (
+			path === '/shares/received' ||
+			path === '/shares/notifications' ||
+			path === '/shares/granted' ||
+			path.startsWith('/shares/vehicle/')
+		) {
 			return fulfillData(route, []);
 		}
 

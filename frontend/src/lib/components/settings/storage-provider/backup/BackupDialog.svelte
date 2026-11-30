@@ -66,7 +66,7 @@
 			</ul>
 		{/if}
 
-		<Dialog.Footer class="flex gap-2">
+		<Dialog.Footer class="sticky -bottom-6 -mx-6 -mb-6 flex gap-2 bg-surface px-6 pt-3 pb-6">
 			<Button variant="outline" onclick={() => (open = false)}>Cancel</Button>
 			<Button
 				onclick={() => onSync(changed ? chosenIds : undefined)}

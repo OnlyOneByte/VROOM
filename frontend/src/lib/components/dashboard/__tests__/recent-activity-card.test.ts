@@ -13,6 +13,7 @@ interface RecentExpense {
 	description?: string | null;
 	location?: string | null;
 	vehicleName?: string;
+	syncNote?: string;
 }
 
 const ARCO: RecentExpense = {
@@ -51,6 +52,23 @@ describe('RecentActivityCard', () => {
 
 		expect(rows()[0]).toMatch(/^Shell, Main St Fuel & charging/);
 		expect(rows()[1]).toMatch(/^Misc Weekend Car · Nov 20/);
+	});
+
+	test('Unsynced and Not saved are shown but not announced, so the toast is the one status message', () => {
+		const { container } = render(RecentActivityCard, {
+			props: {
+				expenses: [
+					{ ...ARCO, syncNote: 'Unsynced' },
+					{ ...ARCO, id: 'e2', syncNote: 'Not saved' }
+				]
+			}
+		});
+
+		expect(screen.getByText('Unsynced')).toBeInTheDocument();
+		expect(screen.getByText('Not saved')).toBeInTheDocument();
+		expect(
+			container.querySelectorAll('[aria-live], [role="status"], [role="alert"], [role="log"]')
+		).toHaveLength(0);
 	});
 
 	test('the rows are one divided list, not a card each', () => {

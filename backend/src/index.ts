@@ -1,10 +1,13 @@
+import { startSessionPurge, stopSessionPurge } from './api/auth/session-purge';
 import { startCommunityStatsJob, stopCommunityStatsJob } from './api/community/aggregator';
 import { recalculateOvercountedMonthlyPremiums } from './api/insurance/hooks';
 import { startSyncWorker, stopSyncWorker } from './api/providers/sync-worker';
+import { startReminderScheduler, stopReminderScheduler } from './api/reminders/scheduler';
 import { app } from './app';
 import './api/sync/init';
 import { prepareDemoGarage } from './api/auth/demo';
-import { discoverOidc } from './api/auth/providers/oidc';
+import { discoverSignInProviders, requireSignInProvider } from './api/auth/providers/registry';
+import { removeStaleBackupTemp } from './api/sync/temp-folders';
 import { CONFIG } from './config';
 import { runMigrations, startWalCheckpoints } from './db/connection';
 import { validateTrustedProxies } from './utils/client-ip';
@@ -33,6 +36,8 @@ try {
   process.exit(1);
 }
 
+requireSignInProvider();
+
 try {
   validateTrustedProxies();
   parsePrivateEndpointPolicy(
@@ -57,7 +62,7 @@ try {
 
 for (const warning of await adminEmailWarnings(CONFIG.adminEmails)) logger.warn(warning);
 
-await discoverOidc();
+await discoverSignInProviders();
 
 try {
   await prepareDemoGarage();
@@ -73,6 +78,14 @@ try {
   });
 }
 
+try {
+  await removeStaleBackupTemp();
+} catch (error) {
+  logger.error('Failed to remove leftover backup and restore temp folders', {
+    message: extractErrorMessage(error),
+  });
+}
+
 const stopWalCheckpoints = startWalCheckpoints(
   CONFIG.env === 'development'
     ? CONFIG.database.checkpointIntervalDev
@@ -80,6 +93,8 @@ const stopWalCheckpoints = startWalCheckpoints(
 );
 
 startSyncWorker();
+startReminderScheduler();
+startSessionPurge();
 
 startCommunityStatsJob().catch((error) => {
   logger.error('Failed to start the community stats job', {
@@ -91,6 +106,8 @@ const shutdown = (signal: string) => {
   logger.shutdown(`Received ${signal}, shutting down gracefully...`);
 
   stopSyncWorker();
+  stopReminderScheduler();
+  stopSessionPurge();
   stopCommunityStatsJob();
 
   stopWalCheckpoints?.();

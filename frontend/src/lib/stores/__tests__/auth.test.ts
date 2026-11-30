@@ -205,6 +205,33 @@ describe('Auth Store', () => {
 			expect(authStore.token).toBe(null);
 		});
 
+		it('a second sign-out while one is in flight joins it, so the server gets one request', async () => {
+			authStore.setUser(mockUser, 'test-token');
+			let release: (value: unknown) => void = () => {};
+			mockFetch.mockReturnValueOnce(new Promise(resolve => (release = resolve)));
+
+			const first = authStore.logout();
+			const second = authStore.logout();
+			expect(second).toBe(first);
+			release(mockApiResponse(null));
+			await Promise.all([first, second]);
+
+			const logoutCalls = mockFetch.mock.calls.filter(([url]) =>
+				String(url).includes('/auth/logout')
+			);
+			expect(logoutCalls).toHaveLength(1);
+			expect(authStore.isAuthenticated).toBe(false);
+		});
+
+		it('after a failed sign-out, the next one sends a fresh request', async () => {
+			authStore.setUser(mockUser, 'test-token');
+			mockFetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+			await expect(authStore.logout()).rejects.toThrow();
+			mockFetch.mockResolvedValueOnce(mockApiResponse(null));
+			await authStore.logout();
+			expect(authStore.isAuthenticated).toBe(false);
+		});
+
 		it("turns this device's push off first and names its endpoint in the logout request", async () => {
 			authStore.setUser(mockUser, 'test-token');
 			releasePushForSignOut.mockResolvedValueOnce('https://push.example/device');

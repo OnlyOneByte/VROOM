@@ -6,6 +6,7 @@ import { drizzle as pgliteDrizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import { DEMO_USER_ID } from '../../api/auth/demo-account';
 import { createLucia } from '../../api/auth/lucia';
+import { storedSessionId } from '../../api/auth/session-id';
 import { DEMO_SESSION_PREFIX } from '../../api/auth/utils';
 import { CONFIG } from '../../config';
 import { LATE_QUERY, takeTransactionViolations } from '../../test-helpers/transaction-guard';
@@ -133,6 +134,22 @@ describe('the async Postgres session', () => {
     ).rejects.toThrow('roll back');
     expect(await detached).toBe(false);
     expect(await ids()).toEqual(['kept']);
+  });
+
+  test('a transaction started from outsideTransaction work runs its own queries, as on SQLite', async () => {
+    let detached: Promise<string[]> = Promise.resolve([]);
+    await session.transaction(async (tx) => {
+      await tx.insert(users).values(user('first'));
+      detached = session.outsideTransaction(() =>
+        session.transaction(async (inner) => {
+          await inner.insert(users).values(user('second'));
+          return (await inner.select({ id: users.id }).from(users)).map((r) => String(r.id));
+        })
+      );
+    });
+    const settled = await Promise.race([detached, Bun.sleep(5_000).then(() => 'stuck' as const)]);
+    expect(settled).toEqual(['first', 'second']);
+    expect(await ids()).toEqual(['first', 'second']);
   });
 
   test('a query left running after its transaction ended is refused and reported', async () => {
@@ -379,13 +396,21 @@ describe('Lucia sessions on Postgres', () => {
       {},
       { sessionId: `${DEMO_SESSION_PREFIX}${issued}_a` }
     );
-    const [stored] = await db.select().from(sessions).where(eq(sessions.id, demo.id));
+    const [stored] = await db
+      .select()
+      .from(sessions)
+      .where(eq(sessions.id, storedSessionId(demo.id)));
     expect(Number(stored?.expiresAt)).toBe(
       Math.floor((issued + CONFIG.demo.sessionDuration) / 1000)
     );
     const stale = `${DEMO_SESSION_PREFIX}${issued - CONFIG.demo.sessionDuration - 1000}_b`;
     await lucia.createSession(DEMO_USER_ID, {}, { sessionId: stale });
     expect((await lucia.validateSession(stale)).session).toBeNull();
-    expect(await db.select().from(sessions).where(eq(sessions.id, stale))).toEqual([]);
+    expect(
+      await db
+        .select()
+        .from(sessions)
+        .where(eq(sessions.id, storedSessionId(stale)))
+    ).toEqual([]);
   });
 });

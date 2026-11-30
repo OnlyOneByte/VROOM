@@ -1,13 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { getTableColumns } from 'drizzle-orm';
-import {
-  expenses,
-  insuranceClaims,
-  insuranceTerms,
-  reminders,
-  vehicleFinancing,
-  vehicles,
-} from '../../../db/schema';
+import { expenses } from '../../../db/schema';
+import * as sqliteSchema from '../../../db/sqlite/schema';
 import { coerceRow, MONEY_CENTS_FIELDS, upgradeBackupTables } from '../backup';
 
 const EXPECTED_MONEY_FIELDS = new Set<string>([
@@ -32,12 +26,12 @@ describe('MONEY_CENTS_FIELDS drift guard (restore-shim allowlist)', () => {
 
   test('every allowlisted name is a REAL integer (cents) column on at least one table', () => {
     const tables = [
-      vehicles,
-      vehicleFinancing,
-      insuranceTerms,
-      insuranceClaims,
-      expenses,
-      reminders,
+      sqliteSchema.vehicles,
+      sqliteSchema.vehicleFinancing,
+      sqliteSchema.insuranceTerms,
+      sqliteSchema.insuranceClaims,
+      sqliteSchema.expenses,
+      sqliteSchema.reminders,
     ];
     const integerFieldNames = new Set<string>();
     for (const t of tables) {

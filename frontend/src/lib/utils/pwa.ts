@@ -50,12 +50,18 @@ function handleAppInstalled(): void {
 	deferredPrompt = null;
 }
 
+export function isInstalledApp(): boolean {
+	if (!browser) return false;
+	return (
+		window.matchMedia('(display-mode: standalone)').matches ||
+		(window.navigator as { standalone?: boolean }).standalone === true
+	);
+}
+
 export function initializePWA(): void {
 	if (!browser) return;
 
-	pwaInstallState.isStandalone =
-		window.matchMedia('(display-mode: standalone)').matches ||
-		(window.navigator as { standalone?: boolean }).standalone === true;
+	pwaInstallState.isStandalone = isInstalledApp();
 	pwaInstallState.isInstalled = pwaInstallState.isStandalone;
 
 	window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
@@ -65,7 +71,6 @@ export function initializePWA(): void {
 	window.addEventListener('appinstalled', handleAppInstalled);
 }
 
-// Service-worker scope cannot read localStorage, where the outbox lives; writes are delivered by the foreground sync manager.
 export async function promptInstall(): Promise<boolean> {
 	if (!deferredPrompt) {
 		return false;

@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { appContext } from '../../app-context';
 import { CONFIG } from '../../config';
 import { firstRow } from '../../db/first-row';
-import { type CalendarFeed, type CalendarFeedOptions, calendarFeeds } from '../../db/schema';
+import { type CalendarFeed, type CalendarFeedOptions, calendarFeeds, users } from '../../db/schema';
 import { NotFoundError } from '../../errors';
 import { rateLimiter, requireAuth } from '../../middleware';
 import { authorize, ownAccount } from '../../permissions/authorize';
@@ -59,6 +59,15 @@ function describe(feed: CalendarFeed | undefined) {
   return { options: feed.options, createdAt: feed.createdAt, lastUsedAt: feed.lastUsedAt };
 }
 
+async function ownerIsDisabled(userId: string): Promise<boolean> {
+  const owner = await appContext()
+    .asyncDb.select({ disabledAt: users.disabledAt })
+    .from(users)
+    .where(eq(users.id, userId))
+    .then(firstRow);
+  return !owner || owner.disabledAt !== null;
+}
+
 async function feedOf(userId: string): Promise<CalendarFeed | undefined> {
   return appContext()
     .asyncDb.select()
@@ -77,7 +86,7 @@ routes.get('/feed/:file', feedRateLimiter, async (c) => {
         .where(eq(calendarFeeds.tokenHash, hashFeedToken(token)))
         .then(firstRow)
     : undefined;
-  if (!feed) throw new NotFoundError('Calendar feed');
+  if (!feed || (await ownerIsDisabled(feed.userId))) throw new NotFoundError('Calendar feed');
   await appContext()
     .asyncDb.update(calendarFeeds)
     .set({ lastUsedAt: new Date() })

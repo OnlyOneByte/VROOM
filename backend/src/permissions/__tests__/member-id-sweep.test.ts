@@ -29,6 +29,18 @@ const ALLOWED: Record<string, Exception> = {
     roles: ['coOwner'],
     why: 'A co-owner manages members; role and override changes name the member by this id.',
   },
+  'GET /api/v1/shares/vehicle/:id $.data[].id': {
+    roles: ['coOwner'],
+    why: 'A co-owner changes or removes each share by this id.',
+  },
+  'GET /api/v1/shares/vehicle/:id $.data[].sharedWithId': {
+    roles: ['coOwner'],
+    why: "A co-owner opens a member's permissions by this id, as from the people list.",
+  },
+  'GET /api/v1/shares/vehicle/:id $.data[].sharedWithEmail': {
+    roles: ['coOwner'],
+    why: 'A co-owner manages invitations, which are known only by the email they went to.',
+  },
   'POST /api/v1/role-assignments $.data.userId': {
     roles: ['coOwner'],
     why: 'Echoes the member the co-owner just assigned a role to.',
@@ -174,7 +186,9 @@ describe('responses to members of a shared car', () => {
       const { cookie } = await requestAs(ctx, members[role].id);
       const res = await sendSweepCall(ctx.app, cookie, method, path, call ?? {});
       if (res.ok) answered++;
-      if (res.ok && key.startsWith('POST /api/v1/shares/:id/')) invitesAnswered.add(key);
+      if (res.ok && /^POST \/api\/v1\/shares\/:id\/(accept|decline)$/.test(key)) {
+        invitesAnswered.add(key);
+      }
       const found = new Set<string>();
       fieldsHolding(parsed(await res.text()), ids, '$', found);
       sortFields(found, key, role, unexpected, gapsSeen);

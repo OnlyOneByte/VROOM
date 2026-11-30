@@ -209,13 +209,19 @@ describe('UnitPreferencesCard', () => {
 		test('shows the saved rate, per the distance unit, in the currency', () => {
 			mount({ businessMileageRate: 0.67 });
 			expect(rate()).toHaveValue('0.67');
-			expect(rate()).toHaveAccessibleDescription(/\$ per mile/);
+			expect(rate()).toHaveAccessibleDescription(/What a business mile is worth, in \$,/);
 		});
 
-		test('in kilometres and euros the hint says € per km', () => {
+		test('in kilometres and euros the hint is per km, in €', () => {
 			mount({ distanceUnit: 'kilometers', currencyUnit: 'EUR' });
 			expect(rate()).toHaveValue('');
-			expect(rate()).toHaveAccessibleDescription(/€ per km/);
+			expect(rate()).toHaveAccessibleDescription(/What a business km is worth, in €,/);
+		});
+
+		test('an empty rate reads as off, not as a number that looks saved', () => {
+			mount({ businessMileageRate: 0 });
+			expect(rate()).toHaveValue('');
+			expect(rate()).toHaveAttribute('placeholder', 'Off');
 		});
 
 		test('a new rate is saved once, a decimal comma included', async () => {

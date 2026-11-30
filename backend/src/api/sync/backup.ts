@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import AdmZip from 'adm-zip';
+import { open } from 'node:fs/promises';
 import { parse } from 'csv-parse/sync';
 import { stringify } from 'csv-stringify/sync';
 import type { Column, Table } from 'drizzle-orm';
@@ -34,6 +34,7 @@ import {
   trips,
   userPreferences,
   userProviders,
+  users,
   vehicleDrivers,
   vehicleFinancing,
   vehicleShares,
@@ -57,12 +58,14 @@ import { minorUnitScale } from '../../utils/money';
 import { joinStoragePath, storagePathSchema } from '../../utils/paths';
 import { unitPreferencesSchema } from '../../utils/unit-preferences-schema';
 import { ownedVehiclesScope } from '../../utils/vehicle-access';
+import { inspectZip, readZipEntries, writeZip, type ZipInput, zipToBuffer } from '../../utils/zip';
 import { storageProviderDescriptor } from '../providers/domains/storage/registry';
 import {
   credentialCodeOf,
   isMissingBucket,
   isMissingObject,
 } from '../providers/domains/storage/storage-provider';
+import { type PhotoExportReport, photoEntries } from './backup-photos';
 import { hasZipBackup } from './backup-strategy';
 
 interface ValidationResult {
@@ -448,6 +451,13 @@ function isBackupFile(name: string): boolean {
   return name.startsWith('vroom-backup-') && name.endsWith('.zip');
 }
 
+const PHOTO_ENTRY_ALLOWANCE = 16 * 1024 * 1024;
+
+export function providerBackupDownloadLimit(): number {
+  const photos = CONFIG.backup.maxPhotoBytes;
+  return CONFIG.backup.maxFileSize + (photos > 0 ? photos + PHOTO_ENTRY_ALLOWANCE : 0);
+}
+
 async function providerReadError(error: unknown, missing: string): Promise<unknown> {
   if (isMissingObject(error)) return new NotFoundError(missing);
   const failure = isMissingBucket(error) ? 'config' : credentialCodeOf(error);
@@ -594,7 +604,7 @@ class BackupService {
     return provider
       .download(
         { providerType: provider.type, externalId: fileRef },
-        { maxBytes: CONFIG.backup.maxFileSize }
+        { maxBytes: providerBackupDownloadLimit() }
       )
       .catch(async (error: unknown) => {
         throw await providerReadError(error, 'Backup file');
@@ -696,16 +706,30 @@ class BackupService {
             .where(inArray(reminderVehicles.reminderId, reminderIds))
         : [];
 
-    const userReminderNotifications = await db
-      .select()
-      .from(reminderNotifications)
-      .where(eq(reminderNotifications.userId, userId));
+    const userReminderNotifications =
+      reminderIds.length > 0
+        ? await db
+            .select()
+            .from(reminderNotifications)
+            .where(
+              and(
+                eq(reminderNotifications.userId, userId),
+                inArray(reminderNotifications.reminderId, reminderIds)
+              )
+            )
+        : [];
 
-    const userVehicleShares = await db
-      .select()
-      .from(vehicleShares)
-      // Scoped by ownerId so invitees' grants stay out of this user's backup.
-      .where(and(eq(vehicleShares.ownerId, userId), eq(vehicleShares.status, 'accepted')));
+    const userVehicleShares = (
+      await db
+        .select({ share: vehicleShares, inviteeEmail: users.email })
+        .from(vehicleShares)
+        .leftJoin(users, eq(users.id, vehicleShares.sharedWithId))
+        // Scoped by ownerId so invitees' grants stay out of this user's backup.
+        .where(and(eq(vehicleShares.ownerId, userId), eq(vehicleShares.status, 'accepted')))
+    ).map(({ share, inviteeEmail }) => ({
+      ...share,
+      invitedEmail: share.invitedEmail ?? inviteeEmail ?? null,
+    }));
 
     return {
       metadata: {
@@ -755,11 +779,65 @@ class BackupService {
   }
 
   async exportAsZip(userId: string): Promise<Buffer> {
+    return zipToBuffer(this.backupEntries(await this.createBackup(userId), false));
+  }
+
+  async exportForProviders(
+    userId: string,
+    wanted: { data: boolean; photosPath?: string }
+  ): Promise<{ data?: Buffer; withPhotos?: { path: string; size: number } }> {
     const backup = await this.createBackup(userId);
-    const zip = new AdmZip();
+    const data = wanted.data ? await zipToBuffer(this.backupEntries(backup, false)) : undefined;
+    if (!wanted.photosPath) return { data };
+    try {
+      const path = wanted.photosPath;
+      const size = await this.writeBackupFile(backup, path, CONFIG.backup.maxPhotoBytes);
+      return { data, withPhotos: { path, size } };
+    } catch (error) {
+      logger.warn('Backup with photos could not be built; data-only backups still go out', {
+        userId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return { data };
+    }
+  }
 
-    zip.addFile('metadata.json', Buffer.from(JSON.stringify(backup.metadata, null, 2), 'utf-8'));
+  async exportZipToFile(
+    userId: string,
+    path: string,
+    options: { photos: boolean; signal?: AbortSignal }
+  ): Promise<void> {
+    const { signal } = options;
+    const backup = await this.createBackup(userId);
+    signal?.throwIfAborted();
+    await this.writeBackupFile(backup, path, options.photos && CONFIG.backup.maxPhotoBytes, signal);
+  }
 
+  private async writeBackupFile(
+    backup: BackupData,
+    path: string,
+    photoBudget: number | false,
+    signal?: AbortSignal
+  ): Promise<number> {
+    const file = await open(path, 'wx');
+    let size = 0;
+    try {
+      await writeZip(this.backupEntries(backup, photoBudget, signal), async (chunk) => {
+        signal?.throwIfAborted();
+        await file.write(chunk);
+        size += chunk.length;
+      });
+    } finally {
+      await file.close();
+    }
+    return size;
+  }
+
+  private async *backupEntries(
+    backup: BackupData,
+    photoBudget: number | false,
+    signal?: AbortSignal
+  ): AsyncGenerator<ZipInput> {
     for (const key of Object.keys(backup)) {
       if (key === 'metadata') continue;
       const table = TABLE_SCHEMA_MAP[key];
@@ -767,11 +845,17 @@ class BackupService {
       if (table && filename) {
         const data = backup[key as keyof BackupData] as Record<string, unknown>[];
         const csv = this.convertToCSV(data, Object.keys(getTableColumns(table)));
-        zip.addFile(filename, Buffer.from(csv, 'utf-8'));
+        yield { name: filename, data: Buffer.from(csv, 'utf-8') };
       }
     }
 
-    return zip.toBuffer();
+    let metadata: BackupMetadata = backup.metadata;
+    if (photoBudget !== false) {
+      const report: PhotoExportReport = { files: [], leftOut: { overBudget: 0, unreadable: 0 } };
+      yield* photoEntries(backup.photos, photoBudget, report, undefined, signal);
+      metadata = { ...metadata, photoFiles: report.files, photosLeftOut: report.leftOut };
+    }
+    yield { name: 'metadata.json', data: Buffer.from(JSON.stringify(metadata, null, 2), 'utf-8') };
   }
 
   private convertToCSV(data: Record<string, unknown>[], columns: string[]): string {
@@ -799,46 +883,48 @@ class BackupService {
   }
 
   async parseZipBackup(file: Buffer, accountCurrency?: string): Promise<ParsedBackupData> {
-    const zip = new AdmZip(file);
-    const zipEntries = zip.getEntries();
+    const readable = new Set(['metadata.json', ...Object.values(TABLE_FILENAME_MAP)]);
+    const zipEntries = inspectZip(file);
+    const readEntries = zipEntries.filter((e) => readable.has(e.name));
 
-    for (const e of zipEntries) {
+    for (const e of readEntries) {
       // Entry sizes are attacker-declared: check the compression ratio before inflating.
-      const compressed = e.header?.compressedSize ?? 0;
-      const uncompressed = e.header?.size ?? 0;
+      const compressed = e.compressedSize;
+      const uncompressed = e.size;
       if (compressed > 0 && uncompressed / compressed > CONFIG.backup.maxCompressionRatio) {
         throw new ValidationError(
-          `Backup archive entry "${e.entryName}" has a suspicious compression ratio ` +
+          `Backup archive entry "${e.name}" has a suspicious compression ratio ` +
             `(${Math.round(uncompressed / compressed)}x exceeds the ${CONFIG.backup.maxCompressionRatio}x limit) — possible zip bomb`
         );
       }
     }
 
-    const totalUncompressed = zipEntries.reduce((sum, e) => sum + (e.header?.size ?? 0), 0);
+    const totalUncompressed = readEntries.reduce((sum, e) => sum + e.size, 0);
     if (totalUncompressed > CONFIG.backup.maxUncompressedSize) {
       throw new ValidationError(
         `Backup archive is too large when decompressed (${totalUncompressed} bytes exceeds the ${CONFIG.backup.maxUncompressedSize}-byte limit)`
       );
     }
 
-    const fileNames = zipEntries.map((entry) => entry.entryName);
+    const fileNames = zipEntries.map((entry) => entry.name);
     const missingFiles = getRequiredBackupFiles().filter((file) => !fileNames.includes(file));
 
     if (missingFiles.length > 0) {
       throw new ValidationError(`Missing required files: ${missingFiles.join(', ')}`);
     }
 
-    const metadataEntry = zip.getEntry('metadata.json');
+    const contents = readZipEntries(file, readable);
+    const metadataEntry = contents.get('metadata.json');
     if (!metadataEntry) {
       throw new ValidationError('metadata.json not found in backup archive');
     }
 
-    const metadata = JSON.parse(metadataEntry.getData().toString('utf-8')) as BackupMetadata;
+    const metadata = JSON.parse(Buffer.from(metadataEntry).toString('utf-8')) as BackupMetadata;
 
     const getCSVData = (fileName: string): Record<string, unknown>[] => {
-      const entry = zip.getEntry(fileName);
+      const entry = contents.get(fileName);
       if (!entry) return [];
-      return this.parseCSV(entry.getData().toString('utf-8'));
+      return this.parseCSV(Buffer.from(entry).toString('utf-8'));
     };
 
     const rawTables = upgradeBackupTables(
@@ -1318,10 +1404,10 @@ class BackupService {
   }
 
   validateFileSize(size: number): ValidationResult {
-    return size > CONFIG.backup.maxFileSize
+    return size > CONFIG.backup.maxUploadSize
       ? {
           valid: false,
-          errors: [`File size exceeds maximum of ${CONFIG.backup.maxFileSize} bytes`],
+          errors: [`File size exceeds maximum of ${CONFIG.backup.maxUploadSize} bytes`],
         }
       : { valid: true, errors: [] };
   }

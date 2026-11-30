@@ -14,4 +14,11 @@ describe('Alert role', () => {
 		expect(screen.getByRole('status')).toBeInTheDocument();
 		expect(screen.queryByRole('alert')).toBeNull();
 	});
+
+	test('a caller can make it a note, which is not a live region', () => {
+		render(Alert, { role: 'note' });
+		expect(screen.getByRole('note')).toBeInTheDocument();
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(screen.queryByRole('status')).toBeNull();
+	});
 });

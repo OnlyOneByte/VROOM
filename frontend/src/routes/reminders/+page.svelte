@@ -273,7 +273,7 @@
 									<p
 										class="truncate text-sm {n.isRead ? 'text-muted-foreground' : 'font-semibold'}"
 									>
-										{reminderNames.get(n.reminderId) ?? 'Reminder'}
+										{n.reminderName ?? reminderNames.get(n.reminderId) ?? 'Reminder'}
 										{#if !n.isRead}<span class="sr-only"> (unread)</span>{/if}
 									</p>
 									<p class="text-xs text-muted-foreground">

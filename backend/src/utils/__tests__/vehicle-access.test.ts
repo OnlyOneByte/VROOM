@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import { NotFoundError } from '../../errors';
+import { syncBuiltInRoles } from '../../permissions/grants';
 import { openTestDatabase, type TestDatabase } from '../../test-helpers/test-db';
 import {
   requireVehicleAccess,
@@ -32,6 +33,7 @@ beforeEach(async () => {
     [VEHICLE, OWNER, 'Honda', 'Civic', 2021]
   );
   db = testDb.asyncDb;
+  await syncBuiltInRoles(db);
 });
 afterEach(() => testDb.close());
 
@@ -40,6 +42,17 @@ async function share(status: string, level = 'viewer', sharedWith = INVITEE): Pr
     `INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, 0, 0)`,
     [`s-${status}-${level}-${sharedWith}`, VEHICLE, OWNER, sharedWith, level, status]
+  );
+  await testDb.sql.run(
+    'INSERT INTO role_assignments (id, user_id, role_id, scope_id) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING',
+    [`ra-${status}-${level}-${sharedWith}`, sharedWith, `builtin_${level}`, VEHICLE]
+  );
+}
+
+async function denyRead(userId: string): Promise<void> {
+  await testDb.sql.run(
+    "INSERT INTO permission_overrides (id, user_id, scope, scope_id, permission, effect) VALUES ('po-deny-read', ?, 'vehicle', ?, 'vehicle.read', 'deny')",
+    [userId, VEHICLE]
   );
 }
 
@@ -51,17 +64,42 @@ describe('resolveVehicleAccess', () => {
     });
   });
 
-  test('accepted viewer and editor shares resolve to their level, scoped to the owner', async () => {
+  test('accepted viewer, editor and co-owner shares resolve to a member of the owner', async () => {
     await share('accepted', 'viewer');
     await share('accepted', 'editor', STRANGER);
+    for (const userId of [INVITEE, STRANGER]) {
+      expect(await resolveVehicleAccess(VEHICLE, userId, db)).toMatchObject({
+        role: 'member',
+        ownerId: OWNER,
+      });
+    }
+    await testDb.sql.run('DELETE FROM vehicle_shares');
+    await testDb.sql.run('DELETE FROM role_assignments WHERE scope_id = ?', [VEHICLE]);
+    await share('accepted', 'co_owner');
     expect(await resolveVehicleAccess(VEHICLE, INVITEE, db)).toMatchObject({
-      role: 'viewer',
-      ownerId: OWNER,
+      role: 'member',
+      financials: { read: true, write: true },
     });
-    expect(await resolveVehicleAccess(VEHICLE, STRANGER, db)).toMatchObject({
-      role: 'editor',
-      ownerId: OWNER,
-    });
+  });
+
+  test('access follows the permission resolver, not the share row alone', async () => {
+    await testDb.sql.run(
+      `INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, created_at, updated_at)
+       VALUES ('s-bare', ?, ?, ?, 'editor', 'accepted', 0, 0)`,
+      [VEHICLE, OWNER, INVITEE]
+    );
+    expect(await resolveVehicleAccess(VEHICLE, INVITEE, db)).toBeNull();
+    await testDb.sql.run('DELETE FROM vehicle_shares');
+    await share('accepted', 'editor');
+    await denyRead(INVITEE);
+    expect(await resolveVehicleAccess(VEHICLE, INVITEE, db)).toBeNull();
+  });
+
+  test('a disabled member and a disabled owner resolve to null', async () => {
+    await share('accepted', 'editor');
+    await testDb.sql.run('UPDATE users SET disabled_at = 1 WHERE id IN (?, ?)', [INVITEE, OWNER]);
+    expect(await resolveVehicleAccess(VEHICLE, INVITEE, db)).toBeNull();
+    expect(await resolveVehicleAccess(VEHICLE, OWNER, db)).toBeNull();
   });
 
   test('pending, declined and revoked shares grant nothing', async () => {
@@ -76,7 +114,7 @@ describe('resolveVehicleAccess', () => {
     await share('revoked', 'editor');
     await share('accepted', 'viewer');
     expect(await resolveVehicleAccess(VEHICLE, INVITEE, db)).toMatchObject({
-      role: 'viewer',
+      role: 'member',
       ownerId: OWNER,
     });
   });
@@ -94,7 +132,7 @@ describe('resolveVehicleAccess', () => {
       STRANGER,
     ]);
     expect(await resolveVehicleAccess(VEHICLE, STRANGER, db)).toMatchObject({
-      role: 'editor',
+      role: 'member',
       ownerId: OWNER,
     });
   });
@@ -107,30 +145,25 @@ describe('requireVehicleAccess', () => {
     string,
     Record<VehicleAccessMode, boolean>,
   ][] = [
-    ['owner', null, OWNER, { read: true, write: true, owner: true }],
+    ['owner', null, OWNER, { read: true, owner: true }],
+    ['co-owner', () => share('accepted', 'co_owner'), INVITEE, { read: true, owner: false }],
+    ['editor', () => share('accepted', 'editor'), INVITEE, { read: true, owner: false }],
+    ['viewer', () => share('accepted', 'viewer'), INVITEE, { read: true, owner: false }],
+    ['pending', () => share('pending', 'editor'), INVITEE, { read: false, owner: false }],
     [
-      'editor',
-      () => share('accepted', 'editor'),
+      'denied read',
+      async () => {
+        await share('accepted', 'editor');
+        await denyRead(INVITEE);
+      },
       INVITEE,
-      { read: true, write: true, owner: false },
+      { read: false, owner: false },
     ],
-    [
-      'viewer',
-      () => share('accepted', 'viewer'),
-      INVITEE,
-      { read: true, write: false, owner: false },
-    ],
-    [
-      'pending',
-      () => share('pending', 'editor'),
-      INVITEE,
-      { read: false, write: false, owner: false },
-    ],
-    ['stranger', null, STRANGER, { read: false, write: false, owner: false }],
+    ['stranger', null, STRANGER, { read: false, owner: false }],
   ];
 
   for (const [who, setup, userId, allowed] of cases) {
-    for (const mode of ['read', 'write', 'owner'] as const) {
+    for (const mode of ['read', 'owner'] as const) {
       test(`${who} ${allowed[mode] ? 'passes' : 'gets NotFound on'} ${mode}`, async () => {
         await setup?.();
         const attempt = requireVehicleAccess(VEHICLE, userId, mode, db);
@@ -155,7 +188,7 @@ describe('requireVehiclesAccess', () => {
   test('returns one owner id per distinct owner, ignoring repeated vehicles', async () => {
     await addVehicle('v-own', INVITEE);
     await share('accepted', 'editor');
-    const owners = await requireVehiclesAccess([VEHICLE, 'v-own', VEHICLE], INVITEE, 'write', db);
+    const owners = await requireVehiclesAccess([VEHICLE, 'v-own', VEHICLE], INVITEE, 'read', db);
     expect([...owners].sort()).toEqual([OWNER, INVITEE].sort());
   });
 

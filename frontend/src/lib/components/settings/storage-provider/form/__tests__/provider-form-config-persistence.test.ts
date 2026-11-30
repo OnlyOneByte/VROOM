@@ -445,4 +445,59 @@ describe('ProviderForm — a settings save that fails is reported, not announced
 		});
 		expect(toasts().some(t => t.type === 'success')).toBe(false);
 	});
+
+	test('Include photos is off by default, and turning it on is saved with the backup', async () => {
+		renderEdit();
+		await awaitLoaded();
+		await fireEvent.click(screen.getByLabelText(/zip backup/i));
+		const photos = screen.getByRole('checkbox', { name: 'Include photos' });
+		expect(photos).toHaveAttribute('aria-checked', 'false');
+
+		await fireEvent.click(photos);
+		await fireEvent.click(saveButton());
+		await vi.waitFor(() => expect(updateSettings).toHaveBeenCalledTimes(2));
+
+		const sent = updateSettings.mock.calls[1]?.[0] as {
+			backupConfig?: { providers: Record<string, { enabled: boolean; includePhotos?: boolean }> };
+		};
+		expect(sent.backupConfig?.providers['drive-1']).toMatchObject({
+			enabled: true,
+			includePhotos: true
+		});
+	});
+
+	test('a saved Include photos setting is shown when the form opens', async () => {
+		getSettings.mockResolvedValue({
+			...SETTINGS_RESPONSE,
+			backupConfig: {
+				providers: {
+					'drive-1': {
+						enabled: true,
+						folderPath: 'Backups',
+						retentionCount: 10,
+						includePhotos: true
+					}
+				}
+			}
+		});
+		renderEdit();
+		await awaitLoaded();
+
+		await vi.waitFor(() =>
+			expect(screen.getByRole('checkbox', { name: 'Include photos' })).toHaveAttribute(
+				'aria-checked',
+				'true'
+			)
+		);
+	});
+
+	test('Include photos is not offered when the server keeps photos out of backups', async () => {
+		getSettings.mockResolvedValue({ ...SETTINGS_RESPONSE, backupPhotosAvailable: false });
+		renderEdit();
+		await awaitLoaded();
+		await fireEvent.click(screen.getByLabelText(/zip backup/i));
+
+		expect(screen.getByLabelText(/backups to keep/i)).toBeInTheDocument();
+		expect(screen.queryByRole('checkbox', { name: 'Include photos' })).toBeNull();
+	});
 });

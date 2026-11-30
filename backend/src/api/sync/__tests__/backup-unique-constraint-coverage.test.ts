@@ -2,9 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getTableName } from 'drizzle-orm';
+import { getTableName, type Table } from 'drizzle-orm';
 import { getTableConfig } from 'drizzle-orm/sqlite-core';
 import { TABLE_SCHEMA_MAP } from '../../../config';
+import { sqliteSource } from '../../../test-helpers/sqlite-source';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BACKUP_SRC = readFileSync(join(HERE, '..', 'backup.ts'), 'utf-8');
@@ -20,8 +21,8 @@ function uniqueCheckBody(): string {
   return BACKUP_SRC.slice(start, after > start ? after : undefined);
 }
 
-function uniqueIndexesFor(table: Parameters<typeof getTableConfig>[0]) {
-  const cfg = getTableConfig(table);
+function uniqueIndexesFor(table: Table) {
+  const cfg = getTableConfig(sqliteSource(table));
   return (cfg.indexes ?? [])
     .filter((ix) => ix.config?.unique)
     .map((ix) => ({
@@ -83,8 +84,8 @@ describe('backup unique-constraint coverage', () => {
     expect(all).toContain('expenses:expenses_user_client_idx');
     expect(all).toContain('vehicles:vehicles_user_license_plate_idx');
     expect(all).toContain('photo_refs:pr_photo_provider_idx');
-    expect(all).toContain('reminder_notifications:rn_reminder_due_idx');
-    expect(all).toContain('reminder_notifications:rn_reminder_odo_idx');
+    expect(all).toContain('reminder_notifications:rn_reminder_user_due_idx');
+    expect(all).toContain('reminder_notifications:rn_reminder_user_odo_idx');
     expect(all.length).toBeGreaterThanOrEqual(5);
   });
 });

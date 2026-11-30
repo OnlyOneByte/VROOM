@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { repos } from '../../../app-context';
+import { CONFIG } from '../../../config';
 import {
   createTestApp,
   json,
@@ -32,6 +33,7 @@ interface SettingsBody {
           enabled: boolean;
           folderPath: string;
           retentionCount: number;
+          includePhotos?: boolean;
           sheetsSyncEnabled?: boolean;
         }
       >;
@@ -95,6 +97,31 @@ describe('PUT /settings backupConfig is merged per provider, not replaced wholes
     const body = (await json<SettingsBody>(res)) as SettingsBody;
     expect(res.status, JSON.stringify(body)).toBe(200);
     expect(body.data.backupConfig.providers['drive-a']?.sheetsSyncEnabled).toBeUndefined();
+  });
+
+  test('Include photos is saved with a provider, and cleared when a later save leaves it out', async () => {
+    await seedProvider('drive-p', 'Drive P');
+
+    const on = await ctx.authed('PUT', '/api/v1/settings', {
+      backupConfig: {
+        providers: { 'drive-p': providerSettings('drive-p', { includePhotos: true }) },
+      },
+    });
+    const onBody = (await json<SettingsBody>(on)) as SettingsBody;
+    expect(on.status, JSON.stringify(onBody)).toBe(200);
+    expect(onBody.data.backupConfig.providers['drive-p']?.includePhotos).toBe(true);
+    const stored = await repos().preferences.getOrCreate(ctx.user.id);
+    expect(
+      (stored.backupConfig as SettingsBody['data']['backupConfig']).providers['drive-p']
+        ?.includePhotos
+    ).toBe(true);
+
+    const off = await ctx.authed('PUT', '/api/v1/settings', {
+      backupConfig: { providers: { 'drive-p': providerSettings('drive-p') } },
+    });
+    const offBody = (await json<SettingsBody>(off)) as SettingsBody;
+    expect(off.status, JSON.stringify(offBody)).toBe(200);
+    expect(offBody.data.backupConfig.providers['drive-p']?.includePhotos).toBeUndefined();
   });
 });
 
@@ -181,5 +208,24 @@ describe('PUT /settings never overwrites server-owned backup fields', () => {
     expect(
       JSON.parse(stored?.backup_config ?? '{}').providers['drive-x'].backupWarning
     ).toBeUndefined();
+  });
+});
+
+describe('GET /settings says whether backups can include photos', () => {
+  test('true with a photo limit, false when the server sets it to 0', async () => {
+    const read = async () =>
+      (await json<{ data: { backupPhotosAvailable: boolean } }>(
+        await ctx.authed('GET', '/api/v1/settings')
+      )) as { data: { backupPhotosAvailable: boolean } };
+    expect((await read()).data.backupPhotosAvailable).toBe(true);
+
+    const limits = CONFIG.backup as { maxPhotoBytes: number };
+    const limit = limits.maxPhotoBytes;
+    limits.maxPhotoBytes = 0;
+    try {
+      expect((await read()).data.backupPhotosAvailable).toBe(false);
+    } finally {
+      limits.maxPhotoBytes = limit;
+    }
   });
 });

@@ -29,6 +29,7 @@ export interface ProviderBackupSettings {
 	retentionCount: number;
 	lastBackupAt?: string;
 	backupWarning?: string;
+	includePhotos?: boolean;
 	sheetsSyncEnabled?: boolean;
 	sheetsSpreadsheetId?: string;
 	sheetsAutoPausedAt?: string;
@@ -100,6 +101,15 @@ export interface RestoreResult {
 			reason: RestoreDroppedReason;
 		}>;
 	};
+	photos?: PhotoRestoreStatus;
+}
+
+export interface PhotoRestoreStatus {
+	total: number;
+	restored: number;
+	failed: number;
+	needStorage: number;
+	finished: boolean;
 }
 
 export type RestoreDroppedReason =
@@ -130,6 +140,7 @@ export interface UserSettings {
 	communityRegion?: string | null;
 	communityStatsMode?: CommunityStatsMode;
 	communityStatsMinGroup?: number;
+	backupPhotosAvailable?: boolean;
 	createdAt: string;
 	updatedAt: string;
 }

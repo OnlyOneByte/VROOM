@@ -19,6 +19,6 @@ export const settingsStoreFake = {
 	},
 	load: vi.fn<() => Promise<void>>(),
 	update: vi.fn<(updates: Partial<UserSettings>) => Promise<UserSettings>>(),
-	downloadBackup: vi.fn<() => Promise<void>>(),
+	downloadBackup: vi.fn<(options?: { photos?: boolean }) => Promise<void>>(),
 	executeSync: vi.fn()
 };

@@ -3,6 +3,7 @@ import { apiClient, getApiBaseUrl } from '#lib/services/api-client.ts';
 import { ApiError, extractErrorMessage } from '#lib/utils/error-handling.ts';
 import { clearOfflineCaches, setOfflineQueueOwner } from '#lib/utils/offline-storage.ts';
 import { forgetRecentlySynced } from '#lib/utils/sync/recently-synced.svelte.ts';
+import { isInstalledApp } from '#lib/utils/pwa.ts';
 import { browser } from '$app/env';
 
 const LAST_USER_KEY = 'vroom_last_user';
@@ -36,6 +37,7 @@ function createAuthStore() {
 	let isAuthenticated = $state(false);
 	let isLoading = $state(true);
 	let error = $state<string | null>(null);
+	let pendingLogout: Promise<void> | null = null;
 	let token = $state<string | null>(null);
 	let sessionUnverified = $state(false);
 	let recheckingSession = $state(false);
@@ -129,7 +131,7 @@ function createAuthStore() {
 					session: { expiresAt: string };
 					pendingApproval?: boolean;
 					demo?: boolean;
-				}>('/auth/me');
+				}>('/auth/me', isInstalledApp() ? { headers: { 'X-Vroom-App': 'installed' } } : {});
 				signIn({
 					...result.user,
 					...(result.pendingApproval ? { pendingApproval: true } : {}),
@@ -179,26 +181,33 @@ function createAuthStore() {
 			}
 		},
 
-		async logout() {
-			try {
-				const pushEndpoint = await import('#lib/utils/push.ts').then(
-					m => m.releasePushForSignOut(),
-					() => null
-				);
-				await apiClient.post('/auth/logout', pushEndpoint ? { pushEndpoint } : undefined);
-				const signedOutUserId = user?.id ?? null;
-				signOut();
-				clearOfflineCaches(signedOutUserId);
-
-				// Import appStore dynamically to avoid circular dependency
-				const { appStore } = await import('./app.svelte');
-				appStore.reset();
-			} catch (err) {
-				error = extractErrorMessage(err, 'Logout failed');
-				throw err;
-			}
+		logout(): Promise<void> {
+			pendingLogout ??= runLogout().finally(() => {
+				pendingLogout = null;
+			});
+			return pendingLogout;
 		}
 	};
+
+	async function runLogout(): Promise<void> {
+		try {
+			const pushEndpoint = await import('#lib/utils/push.ts').then(
+				m => m.releasePushForSignOut(),
+				() => null
+			);
+			await apiClient.post('/auth/logout', pushEndpoint ? { pushEndpoint } : undefined);
+			const signedOutUserId = user?.id ?? null;
+			signOut();
+			clearOfflineCaches(signedOutUserId);
+
+			// Import appStore dynamically to avoid circular dependency
+			const { appStore } = await import('./app.svelte');
+			appStore.reset();
+		} catch (err) {
+			error = extractErrorMessage(err, 'Logout failed');
+			throw err;
+		}
+	}
 }
 
 export const authStore = createAuthStore();

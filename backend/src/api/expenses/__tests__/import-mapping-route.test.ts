@@ -370,6 +370,17 @@ describe('POST /import/detect and a detected format through /import', () => {
     expect(unknown.data).toBeNull();
   });
 
+  test("detect names the column a Simply Auto file uses for each row's car", async () => {
+    const res = await ctx.authed('POST', '/api/v1/expenses/import/detect', {
+      sample: 'Row ID,Vehicle ID,Odometer,Qty,Missed Fill Up,Total Cost,Record Type,Record Desc',
+    });
+    expect((await json<{ data: unknown }>(res)).data).toEqual({
+      id: 'simply-auto',
+      label: 'Simply Auto',
+      vehicleColumn: 'Vehicle ID',
+    });
+  });
+
   test('formats lists every importable format and the file types the picker accepts', async () => {
     const res = await ctx.authed('GET', '/api/v1/expenses/import/formats');
     expect(res.status).toBe(200);

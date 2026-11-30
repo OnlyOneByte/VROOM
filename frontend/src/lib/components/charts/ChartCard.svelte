@@ -119,9 +119,11 @@
 
 <Card.Root class={className} onfocusin={() => gate.reveal()}>
 	<Card.Header>
-		<div class="flex items-center justify-between">
-			<div>
-				<Card.Title bind:ref={titleEl} tabindex={-1} {level}>{title}</Card.Title>
+		<div class="flex items-center justify-between gap-2">
+			<div class="min-w-0">
+				<Card.Title bind:ref={titleEl} tabindex={-1} {level} class="wrap-anywhere">
+					{title}
+				</Card.Title>
 				{#if description}
 					<Card.Description>{description}</Card.Description>
 				{/if}

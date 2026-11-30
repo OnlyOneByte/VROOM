@@ -7,7 +7,7 @@ import { HTTPException } from 'hono/http-exception';
 import { type AppContext, appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import type { AsyncHandle } from '../../db/async-sqlite';
-import { userProviders, users } from '../../db/schema';
+import { sessions, userProviders, users } from '../../db/schema';
 import { createErrorResponse, isUniqueConstraintError, NotFoundError } from '../../errors';
 import { rateLimiter, requireAuth, sessionFor } from '../../middleware';
 import { authorize, ownAccount } from '../../permissions/authorize';
@@ -26,11 +26,14 @@ import { decideSignup } from '../signup/policy';
 import {
   activeInviteFor,
   becomesFirstAdmin,
+  confirmListedAdminOnSignIn,
   consumeInvite,
   hasShareInvite,
   markAdminAssigned,
+  recordFirstAdmin,
   signupSettings,
 } from '../signup/store';
+import { accountEventRoutes, hasSignedInFrom, recordAccountEvent } from './account-events';
 import { buildAuthProviderConfig } from './auth-provider-repository';
 import { DEMO_USER_ID, isDemoAvailable, startDemoSession } from './demo';
 import {
@@ -39,9 +42,16 @@ import {
   PHOTOS_UPLOAD_SCOPE,
   STORAGE_SCOPES,
 } from './providers/google';
-import { ensureOidcDiscovered } from './providers/oidc';
-import { getEnabledProvider, getEnabledProviders, getProvider } from './providers/registry';
+import {
+  ensureSignInProvidersDiscovered,
+  getEnabledProvider,
+  getEnabledProviders,
+  getProvider,
+} from './providers/registry';
 import { IDP_TIMEOUT_MS, NoVerifiedEmailError, type OAuthFlow } from './providers/types';
+import { markInstalledApp, sessionDetailsOf } from './session-details';
+import { storedSessionId } from './session-id';
+import { endSessionsStartedBy, holdSignInMethods, sessionRoutes } from './session-routes';
 import {
   clearSessionCookie,
   consumeOAuthState,
@@ -161,9 +171,14 @@ const authRateLimiter = rateLimiter({
   keyGenerator: (c) => `auth:${getClientRateKey(c)}`,
 });
 
-for (const path of ['/providers', '/login/*', '/link/*', '/callback/*']) {
-  routes.use(path, async (_c, next) => {
-    await ensureOidcDiscovered();
+routes.use('/providers', async (_c, next) => {
+  await ensureSignInProvidersDiscovered();
+  await next();
+});
+
+for (const path of ['/login/*', '/link/*', '/callback/*']) {
+  routes.use(path, async (c, next) => {
+    await ensureSignInProvidersDiscovered(c.req.path.split('/').pop() ?? '');
     await next();
   });
 }
@@ -349,6 +364,7 @@ async function grantNewUserAccess(
   if (decision.role === 'admin') {
     await assignServerRole(tx, user.id, 'admin');
     await markAdminAssigned(tx, now);
+    await recordFirstAdmin(tx, user.id, 'sign_up');
     logger.info('First admin account created', { userId: user.id });
   }
   if (invite && decision.via === 'server_invite') await consumeInvite(tx, invite.id, user.id, now);
@@ -536,6 +552,9 @@ routes.get('/callback/link/:authProvider', authRateLimiter, async (c) => {
     authResult.user.id
   );
   if (conflict) return c.redirect(profileRedirect(`link_error=${conflict}`));
+  if (await isDisabledAccount(authResult.user.id)) {
+    return c.redirect(profileRedirect('link_error=forbidden'));
+  }
 
   await repos().authProviders.create({
     userId: authResult.user.id,
@@ -545,13 +564,83 @@ routes.get('/callback/link/:authProvider', authRateLimiter, async (c) => {
     displayName: userInfo.displayName,
     avatarUrl: userInfo.avatarUrl,
   });
+  await recordAccountEvent(authResult.user.id, 'method_linked', {
+    signInMethod: authProviderId,
+    sessionId: sessionId ? storedSessionId(sessionId) : null,
+  });
 
   return c.redirect(profileRedirect('success=linked'));
 });
 
-async function createAuthSession(c: Context, userId: string) {
-  const session = await appContext().lucia.createSession(userId, {});
+async function signInExistingUser(
+  authRow: { id: string; userId: string },
+  userInfo: Parameters<typeof updateExistingUserProfile>[2] & { email: string }
+): Promise<{ userId: string } | { redirect: string }> {
+  const { userId } = authRow;
+  if (await isDisabledAccount(userId)) {
+    return { redirect: `${CONFIG.frontend.url}/auth?auth_error=account_disabled` };
+  }
+  await updateExistingUserProfile(userId, authRow.id, userInfo);
+  if (
+    await appContext().asyncDb.transaction((tx) =>
+      confirmListedAdminOnSignIn(tx, userId, userInfo.email)
+    )
+  ) {
+    logger.info('Listed admin account confirmed at sign-in', { userId });
+  }
+  await attachPendingInvitesOnSignIn(userId);
+  return { userId };
+}
+
+async function isDisabledAccount(userId: string): Promise<boolean> {
+  const [row] = await appContext()
+    .asyncDb.select({ disabledAt: users.disabledAt })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  return row?.disabledAt != null;
+}
+
+async function createAuthSession(
+  c: Context,
+  userId: string,
+  signInMethod: string,
+  providerAccountId: string
+): Promise<boolean> {
+  const details = sessionDetailsOf(c, signInMethod);
+  const session = await appContext().lucia.createSession(userId, details);
+  const stillLinked = await appContext().asyncDb.transaction(async (tx) => {
+    await holdSignInMethods(tx, userId);
+    const [owner] = await tx
+      .select({ disabledAt: users.disabledAt })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+    const [link] = await tx
+      .select({ id: userProviders.id })
+      .from(userProviders)
+      .where(
+        and(
+          eq(userProviders.userId, userId),
+          eq(userProviders.domain, 'auth'),
+          eq(userProviders.providerType, signInMethod),
+          eq(userProviders.providerAccountId, providerAccountId)
+        )
+      )
+      .limit(1);
+    const allowed = link !== undefined && owner !== undefined && owner.disabledAt === null;
+    if (!allowed) await tx.delete(sessions).where(eq(sessions.id, storedSessionId(session.id)));
+    return allowed;
+  });
+  if (!stillLinked) return false;
   setSessionCookie(c, appContext().lucia.sessionCookieName, session);
+  if (!(await hasSignedInFrom(userId, details.device, storedSessionId(session.id)))) {
+    await recordAccountEvent(userId, 'signed_in_new_browser', {
+      ...details,
+      sessionId: storedSessionId(session.id),
+    });
+  }
+  return true;
 }
 
 async function exchangeAuthTokensOrRedirect(
@@ -616,18 +705,15 @@ routes.get('/callback/:authProvider', authRateLimiter, async (c) => {
     userInfo.providerAccountId
   );
 
-  let userId: string;
-  if (existingAuthRow) {
-    userId = existingAuthRow.userId;
-    await updateExistingUserProfile(userId, existingAuthRow.id, userInfo);
-    await attachPendingInvitesOnSignIn(userId);
-  } else {
-    const resolution = await resolveNewUser(authProviderId, userInfo);
-    if ('redirect' in resolution) return c.redirect(resolution.redirect);
-    userId = resolution.userId;
-  }
+  const signIn = existingAuthRow
+    ? await signInExistingUser(existingAuthRow, userInfo)
+    : await resolveNewUser(authProviderId, userInfo);
+  if ('redirect' in signIn) return c.redirect(signIn.redirect);
+  const { userId } = signIn;
 
-  await createAuthSession(c, userId);
+  if (!(await createAuthSession(c, userId, authProviderId, userInfo.providerAccountId))) {
+    return c.redirect(authRedirect('auth_error=invalid_state'));
+  }
   return c.redirect(`${CONFIG.frontend.url}/dashboard`);
 });
 
@@ -645,6 +731,7 @@ routes.get('/me', async (c) => {
     throw new HTTPException(401, { message: 'Invalid session' });
   }
   const { session, user } = found;
+  if (user.id !== DEMO_USER_ID) await markInstalledApp(c, sessionId);
 
   return c.json({
     success: true,
@@ -798,12 +885,14 @@ routes.delete('/accounts/:id', requireAuth, authorize(ownAccount), async (c) => 
   const user = c.get('user');
   const accountId = c.req.param('id');
   const result = await appContext().asyncDb.transaction(async (tx) => {
+    await holdSignInMethods(tx, user.id);
     const authRows = await tx
-      .select({ id: userProviders.id })
+      .select({ id: userProviders.id, providerType: userProviders.providerType })
       .from(userProviders)
       .where(and(eq(userProviders.userId, user.id), eq(userProviders.domain, 'auth')));
 
-    if (!authRows.some((row) => row.id === accountId)) {
+    const unlinked = authRows.find((row) => row.id === accountId);
+    if (!unlinked) {
       return { error: 'not_found' as const };
     }
 
@@ -821,7 +910,14 @@ routes.delete('/accounts/:id', requireAuth, authorize(ownAccount), async (c) => 
         )
       );
 
-    return { success: true as const };
+    await endSessionsStartedBy(
+      tx,
+      user.id,
+      unlinked.providerType,
+      storedSessionId(c.get('session').id)
+    );
+
+    return { providerType: unlinked.providerType };
   });
 
   if ('error' in result) {
@@ -834,6 +930,10 @@ routes.delete('/accounts/:id', requireAuth, authorize(ownAccount), async (c) => 
     );
   }
 
+  await recordAccountEvent(user.id, 'method_unlinked', {
+    signInMethod: result.providerType,
+    sessionId: storedSessionId(c.get('session').id),
+  });
   return c.body(null, 204);
 });
 
@@ -1107,5 +1207,8 @@ routes.get('/callback/provider/google', authRateLimiter, async (c) => {
     )
   );
 });
+
+routes.route('/sessions', sessionRoutes);
+routes.route('/events', accountEventRoutes);
 
 export { routes };

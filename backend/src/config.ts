@@ -27,6 +27,103 @@ import type { Environment } from './types';
 const COMMUNITY_STATS_MIN_GROUP_FLOOR = 20;
 const COMMUNITY_STATS_MIN_GROUP_DEFAULT = 30;
 
+const RESERVED_SIGN_IN_IDS = ['google', 'github', 'oidc', 'demo', 'link', 'provider'];
+
+const OIDC_SETTINGS = [
+  'ISSUER',
+  'CLIENT_ID',
+  'CLIENT_SECRET',
+  'DISPLAY_NAME',
+  'REDIRECT_URI',
+  'LINK_REDIRECT_URI',
+];
+
+export function oidcEnvPrefix(id: string): string {
+  return `OIDC_${id.toUpperCase().replace(/-/g, '_')}`;
+}
+
+function sharedOidcSetting(ids: string[]): string | null {
+  const owners = new Map<string, string>();
+  for (const id of ids) {
+    for (const name of OIDC_SETTINGS) {
+      const setting = `${oidcEnvPrefix(id)}_${name}`;
+      const owner = owners.get(setting);
+      if (owner && owner !== id) return `${owner} and ${id} would both read ${setting}`;
+      owners.set(setting, id);
+    }
+  }
+  return null;
+}
+
+export const oidcProviderIdsSchema = z
+  .string()
+  .optional()
+  .transform((value) =>
+    (value ?? '')
+      .split(',')
+      .map((id) => id.trim())
+      .filter(Boolean)
+  )
+  .pipe(
+    z
+      .array(
+        z
+          .string()
+          .regex(
+            /^[a-z][a-z0-9-]{0,30}$/,
+            'OIDC_PROVIDERS ids are lowercase letters, digits and dashes, starting with a letter'
+          )
+          .refine((id) => !RESERVED_SIGN_IN_IDS.includes(id), {
+            message: `OIDC_PROVIDERS can't use ${RESERVED_SIGN_IN_IDS.join(', ')}`,
+          })
+      )
+      .refine((ids) => new Set(ids).size === ids.length, {
+        message: 'OIDC_PROVIDERS lists an id twice',
+      })
+      .superRefine((ids, ctx) => {
+        const shared = sharedOidcSetting(ids);
+        if (shared) ctx.addIssue({ code: 'custom', message: `OIDC_PROVIDERS ids ${shared}` });
+      })
+  );
+
+function wholeNumberSetting(
+  name: string,
+  raw: string | undefined,
+  fallback: number,
+  [min, max]: [number, number]
+): number {
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`${name} must be a whole number from ${min} to ${max}`);
+  }
+  return value;
+}
+
+export function parseSchedulerInterval(raw: string | undefined): number {
+  return wholeNumberSetting('REMINDER_SCHEDULER_INTERVAL_MINUTES', raw, 60, [0, 60]);
+}
+
+export function parseBackupPhotoBudgetMb(raw: string | undefined): number {
+  return wholeNumberSetting('BACKUP_MAX_PHOTO_MB', raw, 1024, [0, 3072]);
+}
+
+export function parseSchedulerStartHour(raw: string | undefined): number {
+  return wholeNumberSetting('REMINDER_SCHEDULER_START_HOUR', raw, 8, [0, 23]);
+}
+
+export function parseShareePhotoCap(raw: string | undefined): number {
+  return wholeNumberSetting('SHAREE_PHOTO_CAP_MB', raw, 500, [0, 1_000_000]);
+}
+
+export function parseShareInvitesPerHour(raw: string | undefined): number {
+  return wholeNumberSetting('SHARE_INVITES_PER_HOUR', raw, 20, [1, 10_000]);
+}
+
+export function parseShareOpenInvitesPerVehicle(raw: string | undefined): number {
+  return wholeNumberSetting('SHARE_OPEN_INVITES_PER_VEHICLE', raw, 10, [1, 10_000]);
+}
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z
@@ -49,16 +146,13 @@ const envSchema = z.object({
   GOOGLE_LINK_REDIRECT_URI: z.string().optional(),
   PROVIDER_ENCRYPTION_KEY: z.string().optional(),
   PROVIDER_ENCRYPTION_KEYS: z.string().optional(),
-  GITHUB_CLIENT_ID: z.string().optional(),
-  GITHUB_CLIENT_SECRET: z.string().optional(),
-  GITHUB_REDIRECT_URI: z.string().default('http://localhost:3001/api/v1/auth/callback/github'),
-  GITHUB_LINK_REDIRECT_URI: z.string().optional(),
   OIDC_ISSUER: z.string().optional(),
   OIDC_CLIENT_ID: z.string().optional(),
   OIDC_CLIENT_SECRET: z.string().optional(),
   OIDC_REDIRECT_URI: z.string().default('http://localhost:3001/api/v1/auth/callback/oidc'),
   OIDC_LINK_REDIRECT_URI: z.string().optional(),
   OIDC_DISPLAY_NAME: z.string().default('Single sign-on'),
+  OIDC_PROVIDERS: oidcProviderIdsSchema,
   FRONTEND_URL: z.string().optional(),
   CORS_ORIGINS: z
     .string()
@@ -110,6 +204,12 @@ const envSchema = z.object({
   VAPID_PUBLIC_KEY: z.string().optional(),
   VAPID_PRIVATE_KEY: z.string().optional(),
   VAPID_SUBJECT: z.string().optional(),
+  REMINDER_SCHEDULER_INTERVAL_MINUTES: z.string().optional().transform(parseSchedulerInterval),
+  BACKUP_MAX_PHOTO_MB: z.string().optional().transform(parseBackupPhotoBudgetMb),
+  REMINDER_SCHEDULER_START_HOUR: z.string().optional().transform(parseSchedulerStartHour),
+  SHAREE_PHOTO_CAP_MB: z.string().optional().transform(parseShareePhotoCap),
+  SHARE_INVITES_PER_HOUR: z.string().optional().transform(parseShareInvitesPerHour),
+  SHARE_OPEN_INVITES_PER_VEHICLE: z.string().optional().transform(parseShareOpenInvitesPerVehicle),
   COMMUNITY_STATS: z.enum(['off', 'local']).default('local'),
   LOCAL_OCR: z.enum(['on', 'off']).default('on'),
   COMMUNITY_STATS_MIN_GROUP: z
@@ -159,6 +259,61 @@ export function linkRedirectFrom(loginRedirectUri: string, provider: string): st
 }
 
 const env = parseEnv();
+
+export interface OAuthApp {
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+  linkRedirectUri: string;
+  settings: string;
+}
+
+const oauthApps: Record<string, OAuthApp> = {};
+
+export interface OidcProviderSettings {
+  id: string;
+  prefix: string;
+  issuer: string;
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+  linkRedirectUri: string;
+  displayName: string;
+}
+
+export function oidcProviderSettings(
+  ids: readonly string[] = env.OIDC_PROVIDERS
+): OidcProviderSettings[] {
+  return ids.map((id) => {
+    const prefix = oidcEnvPrefix(id);
+    const read = (name: string) => process.env[`${prefix}_${name}`] || '';
+    const redirectUri = read('REDIRECT_URI') || `http://localhost:3001/api/v1/auth/callback/${id}`;
+    return {
+      id,
+      prefix,
+      issuer: read('ISSUER'),
+      clientId: read('CLIENT_ID'),
+      clientSecret: read('CLIENT_SECRET'),
+      redirectUri,
+      linkRedirectUri: read('LINK_REDIRECT_URI') || linkRedirectFrom(redirectUri, id),
+      displayName: read('DISPLAY_NAME') || id,
+    };
+  });
+}
+
+export function oauthApp(prefix: string, providerId: string): OAuthApp {
+  const read = (name: string) => process.env[`${prefix}_${name}`] || '';
+  const redirectUri =
+    read('REDIRECT_URI') || `http://localhost:3001/api/v1/auth/callback/${providerId}`;
+  oauthApps[`${prefix}|${providerId}`] ??= {
+    clientId: read('CLIENT_ID'),
+    clientSecret: read('CLIENT_SECRET'),
+    redirectUri,
+    linkRedirectUri: read('LINK_REDIRECT_URI') || linkRedirectFrom(redirectUri, providerId),
+    settings: `${prefix}_CLIENT_ID/SECRET`,
+  };
+  return oauthApps[`${prefix}|${providerId}`] as OAuthApp;
+}
 
 const getDefaultFrontendUrl = (environment: Environment): string => {
   if (environment === 'production') return 'https://your-domain.com';
@@ -212,11 +367,6 @@ export const CONFIG = {
       env.GOOGLE_REDIRECT_URI.replace('/callback/google', '/callback/provider/google'),
     googleLinkRedirectUri:
       env.GOOGLE_LINK_REDIRECT_URI || linkRedirectFrom(env.GOOGLE_REDIRECT_URI, 'google'),
-    githubClientId: env.GITHUB_CLIENT_ID,
-    githubClientSecret: env.GITHUB_CLIENT_SECRET,
-    githubRedirectUri: env.GITHUB_REDIRECT_URI,
-    githubLinkRedirectUri:
-      env.GITHUB_LINK_REDIRECT_URI || linkRedirectFrom(env.GITHUB_REDIRECT_URI, 'github'),
     oidc: {
       issuer: env.OIDC_ISSUER ?? '',
       clientId: env.OIDC_CLIENT_ID ?? '',
@@ -262,6 +412,17 @@ export const CONFIG = {
     maxJitterMs: 60 * 60 * 1000,
     slowRunWarnMs: 30_000,
   },
+  shareePhotoCapBytes: env.SHAREE_PHOTO_CAP_MB * 1_048_576,
+  sharing: {
+    invitesPerHour: env.SHARE_INVITES_PER_HOUR,
+    openInvitesPerVehicle: env.SHARE_OPEN_INVITES_PER_VEHICLE,
+  },
+  reminderScheduler: {
+    enabled: env.REMINDER_SCHEDULER_INTERVAL_MINUTES > 0 && env.NODE_ENV !== 'test',
+    intervalMs: env.REMINDER_SCHEDULER_INTERVAL_MINUTES * 60_000,
+    startHour: env.REMINDER_SCHEDULER_START_HOUR,
+    firstRunDelayMs: 60_000,
+  },
   syncWorker: {
     enabled: env.NODE_ENV !== 'test',
     pollIntervalMs: 30_000,
@@ -298,7 +459,9 @@ export const CONFIG = {
     maxUncompressedSize: 200 * 1024 * 1024,
     // Measured from the real compressed size: the ZIP directory's declared size is attacker-controlled.
     maxCompressionRatio: 1000,
-    currentVersion: '3.1.0',
+    currentVersion: '3.2.0',
+    maxPhotoBytes: env.BACKUP_MAX_PHOTO_MB * 1024 * 1024,
+    maxUploadSize: 50 * 1024 * 1024 + env.BACKUP_MAX_PHOTO_MB * 1024 * 1024,
     supportedModes: ['preview', 'replace', 'merge'] as const,
     defaultRetentionCount: 10,
     maxRetentionCount: 50,
@@ -517,25 +680,9 @@ export const validateProductionConfig = () => {
   }
 };
 
-export function hasSignInProvider(): boolean {
-  const { auth } = CONFIG;
-  return (
-    !!(auth.googleClientId && auth.googleClientSecret) ||
-    !!(auth.githubClientId && auth.githubClientSecret) ||
-    !!(auth.oidc.issuer && auth.oidc.clientId && auth.oidc.clientSecret)
-  );
-}
-
 function requireProductionConfig(): void {
   const { providerKey, providerKeys } = CONFIG.encryption;
-  const requiredFields = [
-    {
-      field:
-        'a sign-in provider (GOOGLE_CLIENT_ID/SECRET, GITHUB_CLIENT_ID/SECRET or OIDC_ISSUER/CLIENT_ID/CLIENT_SECRET)',
-      value: hasSignInProvider(),
-    },
-    { field: 'PROVIDER_ENCRYPTION_KEY', value: providerKey || providerKeys },
-  ];
+  const requiredFields = [{ field: 'PROVIDER_ENCRYPTION_KEY', value: providerKey || providerKeys }];
 
   const missing = requiredFields.filter(({ value }) => !value);
 

@@ -179,6 +179,25 @@ describe('async transactions over bun:sqlite', () => {
     ]);
   });
 
+  test('a transaction started from outsideTransaction work runs its own queries', async () => {
+    const { db, transaction, outsideTransaction } = setup();
+    let detached: Promise<string[]> = Promise.resolve([]);
+    await transaction(async (tx) => {
+      await tx.insert(users).values(user('first'));
+      detached = outsideTransaction(() =>
+        transaction(async (inner) => {
+          await inner.insert(users).values(user('second'));
+          return (await inner.select({ id: users.id }).from(users)).map((r) => r.id);
+        })
+      );
+    });
+    expect((await detached).sort()).toEqual(['first', 'second']);
+    expect((await db.select({ id: users.id }).from(users)).map((r) => r.id).sort()).toEqual([
+      'first',
+      'second',
+    ]);
+  });
+
   test('a nested transaction that only starts after its root committed is refused', async () => {
     const { db, transaction } = setup();
     let queued: Promise<unknown> = Promise.resolve();

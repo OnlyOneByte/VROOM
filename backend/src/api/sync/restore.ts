@@ -1,7 +1,8 @@
-import { and, eq, getTableColumns, inArray, max, ne, type Table } from 'drizzle-orm';
+import { and, count, eq, getTableColumns, inArray, max, ne, type Table } from 'drizzle-orm';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
+import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
-import { TABLE_SCHEMA_MAP } from '../../config';
+import { CONFIG, TABLE_SCHEMA_MAP } from '../../config';
 import type { AsyncHandle } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
 import {
@@ -34,7 +35,7 @@ import {
   SyncError,
   ValidationError,
 } from '../../errors';
-import { changeShareRole, perPersonVehicleGrants } from '../../permissions/grants';
+import { changeShareRole, perPersonVehicleGrants, SHARE_LEVELS } from '../../permissions/grants';
 import {
   type BackupConfig,
   DEFAULT_PROVIDER_CAPABILITIES,
@@ -53,6 +54,7 @@ import { LOCAL_OCR_PROVIDER_ID } from '../providers/domains/vlm/registry';
 import { CAPABILITY_DOMAIN } from '../providers/resolve';
 import { DEFAULT_CURRENCY } from '../settings/repository';
 import { isKnownRegion } from '../settings/validation';
+import { inviteExpiry, notExpired } from '../shares/repository';
 import {
   backupService,
   coerceRow,
@@ -61,6 +63,7 @@ import {
   upgradeBackupTables,
 } from './backup';
 import { type RegrantReport, reapplyVehicleGrants } from './restore-grants';
+import { type PhotoRestoreStatus, stagePhotoRestore } from './restore-photos';
 
 export interface ImportSummary {
   vehicles: number;
@@ -96,6 +99,7 @@ export interface RestoreResponse {
   kept?: ImportSummary;
   skipped?: { photos: number };
   grants?: RegrantReport;
+  photos?: PhotoRestoreStatus;
 }
 
 type SummaryKey = keyof ImportSummary;
@@ -108,10 +112,47 @@ class MergePreviewRollback extends Error {
 
 const EXPENSE_SOURCES = new Set(['reminder', 'financing', 'insurance_term']);
 
+const inviteEmail = z.string().email();
+
+const inviteEmailOf = (share: Record<string, unknown>): string => {
+  const email =
+    typeof share.invitedEmail === 'string' ? share.invitedEmail.trim().toLowerCase() : '';
+  return inviteEmail.safeParse(email).success ? email : '';
+};
+
+const shareSlotKey = (share: Record<string, unknown>): string =>
+  `${share.vehicleId}\u0000${share.sharedWithId ? `id:${share.sharedWithId}` : `email:${share.invitedEmail}`}`;
+
+const withinOpenInviteCap = (
+  shares: Record<string, unknown>[],
+  openByVehicle: Map<string, number>
+): Record<string, unknown>[] =>
+  shares.filter((share) => {
+    if (share.status !== 'pending') return true;
+    const vehicleId = String(share.vehicleId);
+    const open = openByVehicle.get(vehicleId) ?? 0;
+    if (open >= CONFIG.sharing.openInvitesPerVehicle) return false;
+    openByVehicle.set(vehicleId, open + 1);
+    return true;
+  });
+
+const oneSharePerPerson = (shares: Record<string, unknown>[]): Record<string, unknown>[] => {
+  const kept = new Map<string, Record<string, unknown>>();
+  const acceptedFirst = [...shares].sort(
+    (a, b) => Number(b.status === 'accepted') - Number(a.status === 'accepted')
+  );
+  for (const share of acceptedFirst) {
+    const key = shareSlotKey(share);
+    if (!kept.has(key)) kept.set(key, share);
+  }
+  return [...kept.values()];
+};
+
 const shareConsentKey = (vehicleId: string, sharedWithId: string): string =>
   `${vehicleId}\u0000${sharedWithId}`;
 
-const clampShareLevel = (level: unknown): string => (level === 'editor' ? 'editor' : 'viewer');
+const clampShareLevel = (level: unknown): string =>
+  (SHARE_LEVELS as readonly unknown[]).includes(level) ? String(level) : 'viewer';
 
 type RestoreMode = 'replace' | 'merge' | 'preview';
 
@@ -205,7 +246,21 @@ class RestoreService {
       throw new ValidationError('Backup validation failed', validation.errors);
     }
 
-    return this.applyRestore(userId, parsedBackup, mode, skippedPhotos, currency, signal);
+    const result = await this.applyRestore(
+      userId,
+      parsedBackup,
+      mode,
+      skippedPhotos,
+      currency,
+      signal
+    );
+    const files = parsedBackup.metadata.photoFiles;
+    if (mode === 'preview' || !files?.length) return result;
+    const photos = await stagePhotoRestore(userId, file, files).catch((error: unknown) => {
+      logger.warn('The restored photos could not be staged for upload', { error });
+      return undefined;
+    });
+    return photos ? { ...result, photos } : result;
   }
 
   private withoutOrphanPhotos(data: ParsedBackupData): {
@@ -575,7 +630,6 @@ class RestoreService {
     currentPrefs: ProviderScopedPrefs | undefined,
     merge: boolean
   ): Promise<ImportSummary> {
-    const knownUserIds = new Set((await tx.select({ id: users.id }).from(users)).map((u) => u.id));
     type Row = Record<string, unknown>;
     const gate = <T extends Row>(rows: T[], keep: (row: T) => boolean): T[] =>
       merge ? rows.filter(keep) : rows;
@@ -758,16 +812,20 @@ class RestoreService {
         (row) => [String(row.vehicleId)]
       )
     );
+    const shareRows = gate(data.vehicleShares ?? [], onCar);
+    const inviteeByEmail = await this.accountsByEmail(tx, shareRows.map(inviteEmailOf));
+    const restorableShares = oneSharePerPerson(
+      shareRows.flatMap((share) =>
+        this.restoredShare(share, userId, consentedShares, inviteeByEmail)
+      )
+    );
+    const openByVehicle = await this.openInvitesByVehicle(
+      tx,
+      restorableShares.map((share) => String(share.vehicleId))
+    );
     const addedShares = await insert(
       vehicleShares,
-      gate(data.vehicleShares ?? [], onCar)
-        .filter((share) => knownUserIds.has(String(share.sharedWithId)))
-        .map((share) => ({
-          ...share,
-          ownerId: userId,
-          level: clampShareLevel(share.level),
-          status: this.resolveShareStatus(share, consentedShares),
-        }))
+      withinOpenInviteCap(restorableShares, openByVehicle)
     );
     if (!merge) await this.grantAcceptedShareRoles(tx, userId);
     const ownedProviders = await this.ownedProviderIds(tx, userId);
@@ -997,9 +1055,71 @@ class RestoreService {
     );
   }
 
-  private resolveShareStatus(share: Record<string, unknown>, consented: Set<string>): string {
-    const key = shareConsentKey(String(share.vehicleId), String(share.sharedWithId));
-    return consented.has(key) ? 'accepted' : 'pending';
+  private restoredShare(
+    share: Record<string, unknown>,
+    ownerId: string,
+    consented: Set<string>,
+    inviteeByEmail: Map<string, string>
+  ): Record<string, unknown>[] {
+    const base = {
+      ...share,
+      ownerId,
+      level: clampShareLevel(share.level),
+      financialsShownBy: null,
+    };
+    const email = inviteEmailOf(share);
+    const inviteeId = email ? (inviteeByEmail.get(email) ?? null) : null;
+    if (consented.has(shareConsentKey(String(share.vehicleId), String(share.sharedWithId)))) {
+      const ownEmail = inviteeId !== null && inviteeId === share.sharedWithId;
+      return [
+        { ...base, invitedEmail: ownEmail ? email : null, expiresAt: null, status: 'accepted' },
+      ];
+    }
+    if (!email || inviteeId === ownerId) return [];
+    return [
+      {
+        ...base,
+        invitedEmail: email,
+        sharedWithId: inviteeId,
+        status: 'pending',
+        expiresAt: inviteExpiry(),
+      },
+    ];
+  }
+
+  private async openInvitesByVehicle(
+    tx: AsyncHandle,
+    vehicleIds: string[]
+  ): Promise<Map<string, number>> {
+    const open = new Map<string, number>();
+    for (const batch of chunk([...new Set(vehicleIds)])) {
+      const rows = await tx
+        .select({ vehicleId: vehicleShares.vehicleId, open: count() })
+        .from(vehicleShares)
+        .where(
+          and(
+            inArray(vehicleShares.vehicleId, batch),
+            eq(vehicleShares.status, 'pending'),
+            notExpired()
+          )
+        )
+        .groupBy(vehicleShares.vehicleId);
+      for (const row of rows) open.set(row.vehicleId, Number(row.open));
+    }
+    return open;
+  }
+
+  private async accountsByEmail(tx: AsyncHandle, emails: string[]): Promise<Map<string, string>> {
+    const wanted = [...new Set(emails.filter(Boolean))];
+    const found = new Map<string, string>();
+    for (const batch of chunk(wanted)) {
+      const rows = await tx
+        .select({ id: users.id, email: users.email })
+        .from(users)
+        .where(inArray(users.email, batch));
+      for (const row of rows) found.set(row.email.toLowerCase(), row.id);
+    }
+    return found;
   }
 
   private async relinkPhotoRefs(

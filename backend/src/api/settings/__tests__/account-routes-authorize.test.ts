@@ -32,7 +32,7 @@ describe('account routes resolve through can()', () => {
   test('a member reads their own account; a disabled account is refused', async () => {
     for (const path of ACCOUNT_READS) {
       expect(await status(m.stranger.request, path)).not.toBe(403);
-      expect(await status(m.disabled.request, path)).toBe(403);
+      expect(await status(m.disabled.request, path)).toBe(401);
     }
   });
 

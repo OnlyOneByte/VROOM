@@ -4,7 +4,12 @@ import { authorize, vehicleParam } from '../../permissions/authorize';
 import { buildPaginatedResponse } from '../../utils/pagination';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { withoutOwnerIds } from '../drivers/attribution';
-import { parseUploadedPhoto, photoThumbnailResponse, withPhotoAuthor } from '../photos/helpers';
+import {
+  parseUploadedPhoto,
+  photoThumbnailResponse,
+  photoUploadLimiter,
+  withPhotoAuthor,
+} from '../photos/helpers';
 import {
   deletePhotoForEntity,
   getPhotoServeMetadataForEntity,
@@ -20,7 +25,7 @@ const photoRoutes = new Hono();
 
 const ofVehicle = vehicleParam('vehicleId');
 
-photoRoutes.post('/', authorize(ofVehicle), async (c) => {
+photoRoutes.post('/', photoUploadLimiter, authorize(ofVehicle), async (c) => {
   const vehicleId = c.req.param('vehicleId');
   if (!vehicleId) throw new NotFoundError('Vehicle');
 

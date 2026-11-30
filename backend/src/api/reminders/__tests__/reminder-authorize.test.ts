@@ -63,7 +63,7 @@ describe('reminder vehicle lists show only vehicles the caller can see', () => {
       expect((await listed(member.request)).vehicleIds['both-cars']).toEqual([SHARED]);
     }
     expect((await listed(m.stranger.request)).status).toBe(404);
-    expect((await listed(m.disabled.request)).status).toBe(403);
+    expect((await listed(m.disabled.request)).status).toBe(401);
   });
 });
 

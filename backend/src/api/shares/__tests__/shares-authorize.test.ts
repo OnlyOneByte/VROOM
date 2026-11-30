@@ -44,7 +44,7 @@ describe('share management resolves through can() for every role', () => {
 
     expect((await invite(m.editor.request, 'a@example.com')).status).toBe(403);
     expect((await invite(m.viewer.request, 'b@example.com')).status).toBe(403);
-    expect((await invite(m.disabled.request, 'c@example.com')).status).toBe(403);
+    expect((await invite(m.disabled.request, 'c@example.com')).status).toBe(401);
     expect((await invite(m.stranger.request, 'd@example.com')).status).toBe(404);
   });
 
@@ -69,7 +69,7 @@ describe('share management resolves through can() for every role', () => {
   });
 
   test('a disabled account cannot list or answer its invitations', async () => {
-    expect((await m.disabled.request('GET', '/api/v1/shares/received')).status).toBe(403);
+    expect((await m.disabled.request('GET', '/api/v1/shares/received')).status).toBe(401);
     expect((await m.stranger.request('GET', '/api/v1/shares/received')).status).toBe(200);
   });
 });
@@ -96,6 +96,26 @@ describe('share management cannot be used to escalate', () => {
     });
     expect(asEditor.status).toBe(403);
     expect((await invite(m.viewer.request, 'h@example.com')).status).toBe(201);
+  });
+
+  test('a manager sends again only invitations at a level they hold', async () => {
+    await overrideOn(ctx, CAR, m.viewer, 'vehicle.share.manage', 'allow');
+    const sent = async (email: string, level: 'viewer' | 'editor') => {
+      const res = await ctx.authed('POST', '/api/v1/shares', { vehicleId: CAR, email, level });
+      const { id } = (await json<DataEnvelope<{ id: string }>>(res)).data;
+      await ctx.sql.run('UPDATE vehicle_shares SET expires_at = 1 WHERE id = ?', [id]);
+      return `/api/v1/shares/${id}/resend`;
+    };
+    const editorInvite = await sent('j@example.com', 'editor');
+    const viewerInvite = await sent('k@example.com', 'viewer');
+
+    expect((await m.viewer.request('POST', editorInvite)).status).toBe(403);
+    expect(
+      await ctx.sql.get('SELECT expires_at FROM vehicle_shares WHERE invited_email = ?', [
+        'j@example.com',
+      ])
+    ).toEqual({ expires_at: 1 });
+    expect((await m.viewer.request('POST', viewerInvite)).status).toBe(200);
   });
 
   test('a manager cannot change their own share even to a level they hold', async () => {
@@ -140,7 +160,8 @@ describe('share management cannot be used to escalate', () => {
     );
     await overrideOn(ctx, CAR, m.editor, 'vehicle.share.manage', 'allow');
     expect((await m.editor.request('DELETE', shareOf(appointed))).status).toBe(403);
-    expect((await m.coOwner.request('DELETE', shareOf(appointed))).status).toBe(200);
+    expect((await m.coOwner.request('DELETE', shareOf(appointed))).status).toBe(403);
+    expect((await ctx.authed('DELETE', shareOf(appointed))).status).toBe(200);
   });
 
   test('revoking someone needs the rank to remove their overrides', async () => {

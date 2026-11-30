@@ -50,6 +50,7 @@ function withoutRowFields(body: InviteBody) {
     invitedEmail: _email,
     sharedWithEmail: _shown,
     createdAt: _created,
+    expiresAt: _expires,
     updatedAt: _updated,
     ...rest
   } = body.data;
@@ -106,12 +107,19 @@ describe('POST /api/v1/shares answers the same way for every email', () => {
     const res = await ctx.authed('GET', '/api/v1/shares/granted');
     const granted = (await json<{ data: Record<string, unknown>[] }>(res)).data;
 
-    expect(
-      granted.map((s) => [s.sharedWithEmail, s.status, s.sharedWithId, s.sharedWithName])
-    ).toEqual([
-      ['nobody-here@example.com', 'pending', null, null],
-      ['known@example.com', 'pending', null, null],
+    const rows = granted.map((s) => [
+      s.sharedWithEmail,
+      s.status,
+      s.sharedWithId,
+      s.sharedWithName,
     ]);
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        ['nobody-here@example.com', 'pending', null, null],
+        ['known@example.com', 'pending', null, null],
+      ])
+    );
   });
 });
 

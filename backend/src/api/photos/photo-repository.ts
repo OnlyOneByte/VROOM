@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, notExists, or } from 'drizzle-orm';
 import type { AsyncAppDatabase } from '../../db/async-sqlite';
-import { countNum } from '../../db/dialect';
+import { countNum, sumNum } from '../../db/dialect';
 import {
   expenses,
   insuranceClaims,
@@ -49,6 +49,18 @@ export class PhotoRepository {
       .select()
       .from(photos)
       .where(and(eq(photos.userId, userId), or(...entityGone)));
+  }
+
+  async bytesAddedBy(ownerId: string, creatorIds: string[]): Promise<Map<string, number>> {
+    const used = new Map<string, number>();
+    if (creatorIds.length === 0) return used;
+    const rows = await this.db
+      .select({ creatorId: photos.createdBy, bytes: sumNum(photos.fileSize) })
+      .from(photos)
+      .where(and(eq(photos.userId, ownerId), inArray(photos.createdBy, creatorIds)))
+      .groupBy(photos.createdBy);
+    for (const row of rows) if (row.creatorId) used.set(row.creatorId, row.bytes);
+    return used;
   }
 
   async findByEntity(entityType: string, entityId: string): Promise<Photo[]> {

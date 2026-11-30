@@ -9,6 +9,7 @@ import { assignServerRole } from '../../permissions/grants';
 import { DEMO_ROLE_KEY } from '../../permissions/roles';
 import { logger } from '../../utils/logger';
 import { DEMO_USER_ID } from './demo-account';
+import { sessionDetailsOf } from './session-details';
 import { DEMO_SESSION_PREFIX, demoSessionExpiresAt, setSessionCookie } from './utils';
 
 export { DEMO_USER_ID };
@@ -43,7 +44,9 @@ export async function startDemoSession(c: Context): Promise<Date> {
     .asyncDb.delete(sessions)
     .where(and(eq(sessions.userId, DEMO_USER_ID), lte(sessions.expiresAt, Math.floor(now / 1000))));
   const sessionId = `${DEMO_SESSION_PREFIX}${now}_${generateIdFromEntropySize(25)}`;
-  await appContext().lucia.createSession(DEMO_USER_ID, {}, { sessionId });
+  await appContext().lucia.createSession(DEMO_USER_ID, sessionDetailsOf(null, 'demo'), {
+    sessionId,
+  });
   const expiresAt = demoSessionExpiresAt(sessionId) as Date;
   setSessionCookie(c, appContext().lucia.sessionCookieName, { id: sessionId, expiresAt });
   return expiresAt;

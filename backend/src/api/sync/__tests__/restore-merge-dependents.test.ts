@@ -39,8 +39,8 @@ async function exportZip(): Promise<Buffer> {
 }
 
 async function retag(zip: Buffer, from: string, to: string): Promise<Buffer> {
-  const AdmZip = (await import('adm-zip')).default;
-  const archive = new AdmZip(zip);
+  const ZipArchive = (await import('../../../test-helpers/zip-archive')).ZipArchive;
+  const archive = new ZipArchive(zip);
   for (const entry of archive.getEntries()) {
     if (!entry.entryName.endsWith('.csv')) continue;
     const csv = entry.getData().toString('utf-8');

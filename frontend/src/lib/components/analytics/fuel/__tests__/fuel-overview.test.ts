@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { render, screen } from '@testing-library/svelte';
-import type { FuelAdvancedResponse, FuelStatsResponse } from '#lib/types/index.ts';
+import type { FuelAdvancedResponse, FuelStatsResponse, MonthlyPrice } from '#lib/types/index.ts';
 import FuelOverview from '../FuelOverview.svelte';
 import { chargerRows, economyRows, fillupRows, homeSplit, priceSummary } from '../fuel-overview';
 
@@ -18,11 +18,22 @@ const charger = (
 	pricePerEnergyUnit
 });
 
-const fill = (month: string, pricePerVolume: number, fuelType = 'Regular') => ({
-	date: `${month}-10`,
+const fill = (
+	month: string,
+	price: number,
+	fuelType = 'Regular',
+	over: Partial<MonthlyPrice> = {}
+): MonthlyPrice => ({
 	month,
 	fuelType,
-	pricePerVolume
+	count: 1,
+	minPrice: price,
+	maxPrice: price,
+	meanPrice: price,
+	weightedPrice: price,
+	volume: 10,
+	lastDate: `${month}-10`,
+	...over
 });
 
 type Radar = FuelAdvancedResponse['vehicleRadar'][number];
@@ -40,8 +51,7 @@ const car = (vehicleId: string, vehicleName: string, value: number | null): Rada
 describe('fuel overview figures', () => {
 	test('the hero averages the main fuel type only; range and cheapest month use monthly averages', () => {
 		const summary = priceSummary([
-			fill('2026-10', 3.6),
-			fill('2026-10', 3.7),
+			fill('2026-10', 3.65, 'Regular', { count: 2, volume: 20, minPrice: 3.6, maxPrice: 3.7 }),
 			fill('2026-11', 3.5),
 			fill('2026-12', 3.8),
 			fill('2026-11', 5.9, 'Diesel')
@@ -59,25 +69,28 @@ describe('fuel overview figures', () => {
 
 	test('a tie in fill-up count goes to the fuel type used most recently', () => {
 		const history = [
-			{ ...fill('2026-10', 3.5), date: '2026-10-01' },
-			{ ...fill('2026-11', 4.2, 'Premium'), date: '2026-11-20' },
-			{ ...fill('2026-11', 3.6), date: '2026-11-05' },
-			{ ...fill('2026-09', 4.1, 'Premium'), date: '2026-09-01' }
+			fill('2026-10', 3.5, 'Regular', { lastDate: '2026-10-01' }),
+			fill('2026-11', 4.2, 'Premium', { lastDate: '2026-11-20' }),
+			fill('2026-11', 3.6, 'Regular', { lastDate: '2026-11-05' }),
+			fill('2026-09', 4.1, 'Premium', { lastDate: '2026-09-01' })
 		];
 		expect(priceSummary(history)?.fuelType).toBe('Premium');
 		expect(priceSummary([...history].reverse())?.fuelType).toBe('Premium');
 	});
 
-	test('without a volume on every fill-up, the average falls back to a plain mean', () => {
-		const summary = priceSummary([{ ...fill('2026-10', 3), volume: 30 }, fill('2026-10', 4)]);
-		expect(summary?.average).toBeCloseTo(3.5);
+	test('the fill-up count, not the month count, picks the main fuel type', () => {
+		const history = [
+			fill('2026-10', 3.5, 'Regular', { count: 5 }),
+			fill('2026-10', 4.2, 'Premium'),
+			fill('2026-11', 4.2, 'Premium')
+		];
+		expect(priceSummary(history)?.fuelType).toBe('Regular');
 	});
 
 	test('the average and monthly averages weight each fill-up by its volume', () => {
 		const summary = priceSummary([
-			{ ...fill('2026-10', 3), volume: 2 },
-			{ ...fill('2026-10', 4), volume: 14 },
-			{ ...fill('2026-11', 3.5), volume: 16 }
+			fill('2026-10', (3 * 2 + 4 * 14) / 16, 'Regular', { count: 2, volume: 16 }),
+			fill('2026-11', 3.5, 'Regular', { volume: 16 })
 		]);
 		expect(summary?.average).toBeCloseTo((3 * 2 + 4 * 14 + 3.5 * 16) / 32);
 		expect(summary?.high).toBeCloseTo((3 * 2 + 4 * 14) / 16);

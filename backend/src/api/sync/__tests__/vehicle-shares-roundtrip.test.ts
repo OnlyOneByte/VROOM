@@ -71,7 +71,7 @@ describe('backup → restore round-trip preserves vehicle_shares', () => {
     expect(rows[0].shared_with_id).toBe(invitee);
     expect(rows[0].level).toBe('editor');
     expect(rows[0].status).toBe('accepted');
-    expect(rows[0].invited_email).toBe('Invitee-RT@test.com');
+    expect(rows[0].invited_email).toBe('invitee-rt@test.com');
   });
 
   test('only accepted grants are exported; pending, declined and revoked grants are not re-created', async () => {
@@ -112,7 +112,7 @@ describe('backup → restore round-trip preserves vehicle_shares', () => {
     expect(ownerBackup.vehicleShares ?? []).toHaveLength(1);
   });
 
-  test('cross-instance: a grant whose invitee user is ABSENT is skipped, not FK-aborted', async () => {
+  test('cross-instance: a grant whose invitee user is ABSENT comes back as an invite by email, not FK-aborted', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Subaru', model: 'Outback', year: 2020 });
     const present = await seedUser('inv-present', 'present@test.com');
     const absent = await seedUser('inv-absent', 'absent@test.com');
@@ -128,7 +128,9 @@ describe('backup → restore round-trip preserves vehicle_shares', () => {
     const result = await restoreService.restoreFromBackup(ctx.user.id, zip, 'replace');
     expect(result.success, JSON.stringify(result)).toBe(true);
     const rows = await shareRows();
-    expect(rows).toHaveLength(1);
-    expect(rows[0].id).toBe('s-present');
+    expect(rows.map((r): unknown[] => [r.id, r.status, r.shared_with_id])).toEqual([
+      ['s-absent', 'pending', null],
+      ['s-present', 'accepted', present],
+    ]);
   });
 });

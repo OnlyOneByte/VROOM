@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { getTableName } from 'drizzle-orm';
 import { getTableConfig } from 'drizzle-orm/sqlite-core';
 import { TABLE_SCHEMA_MAP } from '../../../config';
+import { sqliteSource } from '../../../test-helpers/sqlite-source';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BACKUP_SRC = readFileSync(join(HERE, '..', 'backup.ts'), 'utf-8');
@@ -28,7 +29,7 @@ describe('backup referential-integrity validation coverage', () => {
     const missing: string[] = [];
 
     for (const [key, table] of Object.entries(TABLE_SCHEMA_MAP)) {
-      const cfg = getTableConfig(table);
+      const cfg = getTableConfig(sqliteSource(table));
       const crossBackupFkParents = [
         ...new Set(
           cfg.foreignKeys
@@ -57,7 +58,7 @@ describe('backup referential-integrity validation coverage', () => {
   test('the FK introspection finds cross-backup FKs', () => {
     const withCrossBackupFk = Object.entries(TABLE_SCHEMA_MAP)
       .filter(([, table]) =>
-        getTableConfig(table)
+        getTableConfig(sqliteSource(table))
           .foreignKeys.map((fk) => getTableName(fk.reference().foreignTable))
           .some((parent) => !NON_BACKED_UP_PARENTS.has(parent))
       )
@@ -71,7 +72,7 @@ describe('backup referential-integrity validation coverage', () => {
 
   test('userId-PK-only tables (userPreferences, syncState) are NOT required to have a ref-validator', () => {
     for (const key of ['userPreferences', 'syncState']) {
-      const cfg = getTableConfig(TABLE_SCHEMA_MAP[key]);
+      const cfg = getTableConfig(sqliteSource(TABLE_SCHEMA_MAP[key]));
       const crossBackupFks = cfg.foreignKeys
         .map((fk) => getTableName(fk.reference().foreignTable))
         .filter((parent) => !NON_BACKED_UP_PARENTS.has(parent));

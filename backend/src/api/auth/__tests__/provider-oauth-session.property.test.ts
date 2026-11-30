@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import fc from 'fast-check';
 import { openTestDatabase, type TestDatabase } from '../../../test-helpers/test-db';
+import { storedSessionId } from '../session-id';
 
 let testDb: TestDatabase;
 
@@ -19,7 +20,7 @@ beforeEach(async () => {
   const expiresAt = Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60;
   await testDb.sql.run(
     `INSERT INTO sessions (id, user_id, expires_at)
-     VALUES ('session-a-original', '${USER_A_ID}', ${expiresAt})`
+     VALUES ('${storedSessionId('session-a-original')}', '${USER_A_ID}', ${expiresAt})`
   );
 });
 

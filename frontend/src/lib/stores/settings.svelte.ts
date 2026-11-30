@@ -92,11 +92,11 @@ function createSettingsStore() {
 			}
 		},
 
-		async downloadBackup() {
+		async downloadBackup(options: { photos?: boolean } = {}) {
 			if (!browser) return;
 			error = null;
 			try {
-				const response = await settingsApi.downloadBackup();
+				const response = await settingsApi.downloadBackup(options);
 				const blob = await response.blob();
 				triggerBlobDownload(
 					blob,

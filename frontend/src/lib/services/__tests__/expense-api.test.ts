@@ -249,6 +249,28 @@ describe('expenseApi query and photo wiring', () => {
 		});
 	});
 
+	test('split groups come back with each portion in the app shape', async () => {
+		const portion = backendExpense({
+			expenseAmount: 12.5,
+			tags: null as unknown as string[],
+			groupId: 'g1',
+			groupTotal: 25
+		});
+		const group = { groupId: 'g1', groupTotal: 25, splitMethod: 'amount', siblings: [portion] };
+		get.mockResolvedValue(group);
+		post.mockResolvedValue(group);
+		put.mockResolvedValue(group);
+		const results = [
+			await expenseApi.getSplitExpense('g1'),
+			await expenseApi.createSplitExpense({} as never),
+			await expenseApi.updateSplitExpense('g1', {} as never)
+		];
+		for (const result of results) {
+			expect(result).toMatchObject({ groupId: 'g1', groupTotal: 25, splitMethod: 'amount' });
+			expect(result.siblings[0]).toMatchObject({ amount: 12.5, tags: [], groupId: 'g1' });
+		}
+	});
+
 	test('getExpenseSummary omits empty filters, encodes provided ones and sends the time zone', async () => {
 		get.mockResolvedValue({});
 		const zone = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone);

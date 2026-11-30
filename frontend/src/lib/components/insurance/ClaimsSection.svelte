@@ -270,7 +270,7 @@
 					<p class="text-xs text-muted-foreground">No claims filed.</p>
 				</div>
 			{:else if claims.length > 0}
-				<ul class="divide-y divide-border border-y border-border">
+				<ul class="divide-y divide-border border-t border-border">
 					{#each claims as claim (claim.id)}
 						<li class="py-3">
 							<div class="flex items-start justify-between gap-3">
@@ -366,7 +366,7 @@
 />
 
 <Dialog.Root bind:open={() => formOpen, setDialogOpen}>
-	<Dialog.Content class="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+	<Dialog.Content class="sm:max-w-lg">
 		<Dialog.Header>
 			<Dialog.Title>{editingId ? 'Edit claim' : 'File a claim'}</Dialog.Title>
 			<Dialog.Description>Record what happened and where the claim stands.</Dialog.Description>

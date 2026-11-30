@@ -7,6 +7,37 @@ export interface PublicSignupInfo {
 	domainRestricted: boolean;
 }
 
+export interface SignInSession {
+	id: string;
+	current: boolean;
+	createdAt: number | null;
+	lastSeenAt: number | null;
+	device: string | null;
+	network: string | null;
+	signInMethod: string | null;
+	installedApp: boolean;
+}
+
+export type AccountEventKind =
+	| 'signed_in_new_browser'
+	| 'method_linked'
+	| 'method_unlinked'
+	| 'session_ended'
+	| 'other_sessions_ended'
+	| 'account_disabled'
+	| 'account_enabled';
+
+export interface AccountEvent {
+	id: string;
+	kind: AccountEventKind;
+	occurredAt: number;
+	device: string | null;
+	network: string | null;
+	signInMethod: string | null;
+	count: number | null;
+	session: { id: string; current: boolean } | null;
+}
+
 export const authApi = {
 	getProviders(): Promise<{ id: string; displayName: string }[]> {
 		return apiClient.get<{ id: string; displayName: string }[]>('/auth/providers');
@@ -34,5 +65,21 @@ export const authApi = {
 
 	unlinkAccount(id: string): Promise<void> {
 		return apiClient.delete<void>(`/auth/accounts/${id}`);
+	},
+
+	getSessions(): Promise<SignInSession[]> {
+		return apiClient.get<SignInSession[]>('/auth/sessions');
+	},
+
+	endSession(id: string): Promise<void> {
+		return apiClient.delete<void>(`/auth/sessions/${encodeURIComponent(id)}`);
+	},
+
+	getAccountEvents(): Promise<AccountEvent[]> {
+		return apiClient.get<AccountEvent[]>('/auth/events');
+	},
+
+	async endOtherSessions(): Promise<number> {
+		return (await apiClient.delete<{ ended: number }>('/auth/sessions')).ended;
 	}
 };

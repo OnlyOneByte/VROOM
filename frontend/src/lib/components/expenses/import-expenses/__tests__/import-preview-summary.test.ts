@@ -121,6 +121,20 @@ describe('ImportPreviewSummary', () => {
 		expect(text(container)).toBe('Choose a vehicle above to preview the import.');
 	});
 
+	test("for a file format that names each row's car, says the pick is for one-car files", () => {
+		const { container } = render(ImportPreviewSummary, {
+			...IDLE,
+			needsTargetVehicle: true,
+			needsManualMapping: false,
+			hasCsv: true,
+			vehicleColumn: 'Vehicle ID'
+		});
+
+		expect(text(container)).toBe(
+			'Choose a vehicle above to preview the import. It is used only if the file has one car.'
+		);
+	});
+
 	test('asks for a column mapping before previewing', () => {
 		const { container } = render(ImportPreviewSummary, {
 			...IDLE,

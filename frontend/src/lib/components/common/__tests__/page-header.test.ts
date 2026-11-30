@@ -32,13 +32,31 @@ describe('the shared page header', () => {
 		expect(getByText('Track a new vehicle expense')).toBeInTheDocument();
 	});
 
+	test('with a back control, the description spans the whole header on phones and sits beside the arrow from sm: up', () => {
+		const { getByRole, getByText } = render(PageHeader, {
+			title: 'AI helpers',
+			description: 'Optional. Use your own provider.',
+			back: html('<button aria-label="Go back">←</button>')
+		});
+
+		const back = getByRole('button', { name: 'Go back' }).parentElement;
+		expect(back).not.toContainElement(getByText('Optional. Use your own provider.'));
+		expect(getByText('Optional. Use your own provider.')).toHaveClass(
+			'col-span-full',
+			'sm:col-span-1',
+			'sm:col-start-2'
+		);
+	});
+
 	test('the title keeps whole words: actions wrap below it instead of squeezing it from sm: up', () => {
 		const { getByRole } = render(PageHeader, {
 			title: 'All Expenses',
 			actions: html('<button>Add Expense</button>')
 		});
 
-		const titleBlock = getByRole('heading', { level: 1 }).parentElement?.parentElement;
+		const titleBlock = getByRole('heading', { level: 1 }).closest(
+			'[data-slot="page-header-title-row"]'
+		);
 		expect(titleBlock).toHaveClass('min-w-0', 'sm:grow', 'sm:basis-[min-content]');
 		expect(titleBlock?.parentElement).toHaveClass('sm:flex-row', 'sm:flex-wrap');
 	});

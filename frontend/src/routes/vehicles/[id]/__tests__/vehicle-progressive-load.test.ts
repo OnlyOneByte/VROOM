@@ -70,6 +70,7 @@ vi.mock('#lib/services/vehicle-api.ts', () => ({
 }));
 
 import Page from '../+page.svelte';
+await import('#lib/components/expenses/ExpenseSearchFilters.svelte');
 
 describe('vehicle page draws as soon as the vehicle loads', () => {
 	test('the page and photos follow the vehicle alone, and the Insurance chunk waits for the page', async () => {

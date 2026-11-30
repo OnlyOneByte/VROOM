@@ -474,6 +474,11 @@ routes.put(
 
     const groupInfo = await repos().expenses.getSplitGroupAccessInfo(id, user.id);
     if (!groupInfo) throw new NotFoundError('Split expense');
+    if (groupInfo.sourceType === 'insurance_term') {
+      throw new ValidationError(
+        'This split is managed by an insurance term. Edit the term to change how its premium is split.'
+      );
+    }
     const existingConfig: SplitConfig = { method: 'even', vehicleIds: groupInfo.vehicleIds };
     await requireSplitWriteAccess(existingConfig, user.id);
     const { ownerId: newOwnerId, writesFinancials: mayTouch } = await requireSplitWriteAccess(
@@ -884,7 +889,16 @@ routes.post(
   (c) => {
     const { sample } = c.req.valid('json');
     const format = detectImportFormat(sample);
-    return c.json({ success: true, data: format ? { id: format.id, label: format.label } : null });
+    return c.json({
+      success: true,
+      data: format
+        ? {
+            id: format.id,
+            label: format.label,
+            ...(format.vehicleColumn && { vehicleColumn: format.vehicleColumn }),
+          }
+        : null,
+    });
   }
 );
 
@@ -1162,10 +1176,12 @@ routes.put(
 routes.delete(
   '/:id',
   zValidator('param', commonSchemas.idParam),
+  zValidator('query', z.object({ expectedUpdatedAt: expectedUpdatedAtSchema })),
   authorize(fromExpense),
   async (c) => {
     const user = c.get('user');
     const { id } = c.req.valid('param');
+    const { expectedUpdatedAt } = c.req.valid('query');
 
     const existingExpense = await repos().expenses.findById(id);
     if (!existingExpense) throw new NotFoundError('Expense');
@@ -1181,7 +1197,7 @@ routes.delete(
     await deleteWithPhotos(
       existingExpense.userId,
       async () => [{ entityType: 'expense', entityIds: [id] }],
-      () => repos().expenses.delete(id)
+      () => repos().expenses.delete(id, expectedUpdatedAt)
     );
     return c.json({ success: true, message: 'Expense deleted successfully' });
   }

@@ -3,7 +3,7 @@ import { appContext } from '../../app-context';
 import { type UserProvider, userProviders } from '../../db/schema';
 import { isSyncError, SyncErrorCode, ValidationError } from '../../errors';
 import { decrypt, secretContextOf } from '../../utils/encryption';
-import { EndpointNotAllowedError } from '../../utils/outbound-url';
+import { AdminOnlyTargetError, EndpointNotAllowedError } from '../../utils/outbound-url';
 import { LLM_PROVIDERS } from './domains/llm/registry';
 import { resolveModelSettings } from './domains/model/model-registry';
 import { getStorageProviderRegistry } from './domains/storage/registry';
@@ -13,7 +13,14 @@ import {
   ProviderConfigError,
 } from './domains/storage/storage-provider';
 
-export type HealthCode = 'auth' | 'permission' | 'unreachable' | 'busy' | 'config' | 'endpoint';
+export type HealthCode =
+  | 'auth'
+  | 'permission'
+  | 'unreachable'
+  | 'busy'
+  | 'config'
+  | 'endpoint'
+  | 'admin_only';
 
 export interface HealthResult {
   ok: boolean;
@@ -48,7 +55,9 @@ export async function recordProviderHealth(
   const status =
     code === 'auth' || code === 'permission'
       ? sql`'needs_reauth'`
-      : sql`CASE WHEN ${userProviders.status} = 'needs_reauth' THEN 'needs_reauth' WHEN ${failures} >= ${FAILURES_BEFORE_ERROR} THEN 'error' ELSE ${userProviders.status} END`;
+      : code === 'admin_only'
+        ? sql`'error'`
+        : sql`CASE WHEN ${userProviders.status} = 'needs_reauth' THEN 'needs_reauth' WHEN ${failures} >= ${FAILURES_BEFORE_ERROR} THEN 'error' ELSE ${userProviders.status} END`;
   await appContext()
     .asyncDb.update(userProviders)
     .set({ status, lastErrorCode: code, failureCount: failures, lastCheckedAt: now })
@@ -64,6 +73,7 @@ const HEALTH_MESSAGES: Record<HealthCode, string> = {
   config: 'The provider settings are incomplete or invalid. Edit them, then test again.',
   endpoint:
     "This server only lets providers reach public https:// addresses. Change the provider's address, then test again.",
+  admin_only: 'Private network targets need an admin; sign in again as the listed admin.',
 };
 
 export function healthFailure(code: HealthCode): HealthResult {
@@ -77,6 +87,7 @@ export function healthCodeOf(error: unknown): HealthCode {
   }
   if (isProviderBusy(error)) return 'busy';
   if (isSyncError(error)) return 'unreachable';
+  if (error instanceof AdminOnlyTargetError) return 'admin_only';
   if (error instanceof EndpointNotAllowedError) return 'endpoint';
   if (error instanceof ValidationError || error instanceof ProviderConfigError) return 'config';
   const message = error instanceof Error ? error.message : '';

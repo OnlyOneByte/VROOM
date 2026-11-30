@@ -24,6 +24,10 @@ const COMPOSE_VAR_REF = /\$\{([A-Z][A-Z0-9_]*)/g;
 const YAML_ENV_KEY = /^\s*-?\s*([A-Z][A-Z0-9_]*)\s*[:=]/gm;
 const REQUIRED_FIELD = /field: '([A-Z_]+)'/g;
 const PROCESS_ENV_READ = /process\.env\.([A-Z][A-Z0-9_]*)/g;
+const OAUTH_APP_READ = /oauthApp\('([A-Z][A-Z0-9_]*)'/g;
+const OAUTH_APP_SETTINGS = ['CLIENT_ID', 'CLIENT_SECRET', 'REDIRECT_URI', 'LINK_REDIRECT_URI'];
+const VROOM_IMAGE_TAG = /image: ghcr\.io\/onlyonebyte\/vroom\/(?:backend|frontend):(\S+)/g;
+const MOVING_TAG_RULE = /type=(?:raw,value=latest|semver,pattern=\{\{major\}\}\.\{\{minor\}\}),/;
 const CALLBACK_URL = /https?:\/\/[^\s`'"<>)|]*\/auth\/callback\/[^\s`'"<>),|]*/g;
 
 function repoFile(relative: string): string {
@@ -58,8 +62,10 @@ function backendReadsEnvVars(): Set<string> {
     .map((file) => file.split(sep).join('/'))
     .filter((file) => file.endsWith('.ts') && !/__tests__|test-helpers/.test(file));
   for (const file of sources) {
-    for (const name of matches(readFileSync(join(SRC_ROOT, file), 'utf8'), PROCESS_ENV_READ)) {
-      read.add(name);
+    const source = readFileSync(join(SRC_ROOT, file), 'utf8');
+    for (const name of matches(source, PROCESS_ENV_READ)) read.add(name);
+    for (const prefix of matches(source, OAUTH_APP_READ)) {
+      for (const name of OAUTH_APP_SETTINGS) read.add(`${prefix}_${name}`);
     }
   }
   return read;
@@ -161,6 +167,29 @@ describe('documented deployment examples match the backend', () => {
     ).toEqual(referenced);
   });
 
+  test('the compose file pins one released VROOM image tag for both services', () => {
+    const tags = matches(repoFile(COMPOSE), VROOM_IMAGE_TAG);
+    expect(tags.length).toBe(2);
+    expect(
+      new Set(tags).size,
+      `${COMPOSE} must run the backend and frontend from the same release`
+    ).toBe(1);
+    expect(
+      tags[0],
+      `${COMPOSE} is the Quick Start: pin a published X.Y.Z tag, never latest, dev or main`
+    ).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+
+  test('a pre-release never moves the latest or X.Y image tags', () => {
+    const job = repoFile('.github/workflows/ci-cd.yml').split('publish-images:')[1] ?? '';
+    const moving = job.split('\n').filter((line) => MOVING_TAG_RULE.test(line));
+    expect(moving.length).toBe(2);
+    for (const line of moving) expect(line).toContain('!github.event.release.prerelease');
+    expect(job, 'the action would otherwise add latest on its own').toMatch(
+      /flavor: \|\s+latest=false/
+    );
+  });
+
   describe('documented OAuth callback URLs', () => {
     let ctx: TestApp;
 
@@ -205,7 +234,7 @@ describe('documented deployment examples match the backend', () => {
           'applies and a backup over that size is 413d at the proxy'
       ).toBeTruthy();
       const allowed = (capMb(restore?.body ?? '') ?? 0) * MEGABYTE;
-      expect(allowed).toBeGreaterThanOrEqual(CONFIG.backup.maxFileSize);
+      expect(allowed).toBeGreaterThanOrEqual(CONFIG.backup.maxUploadSize);
     });
 
     test('does not raise the cap for every other route', () => {

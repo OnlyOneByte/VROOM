@@ -210,7 +210,7 @@ describe('InsuranceTermForm add mode', () => {
 		expect(addTerm.mock.calls[0]?.[1].vehicleCoverage?.vehicleIds).toEqual(['v2', 'v1']);
 	});
 
-	test('offers no split method, so the even preview is what gets saved', async () => {
+	test('splits the premium evenly unless another method is chosen', async () => {
 		await mount();
 		await fillDatesAndVehicle();
 		await fireEvent.click(screen.getByRole('checkbox', { name: '2019 Honda Civic' }));
@@ -218,12 +218,8 @@ describe('InsuranceTermForm add mode', () => {
 		await settle();
 
 		expect(
-			screen.getByText('The premium is split evenly between the covered vehicles.')
+			screen.getByText('Choose how the premium is split between the covered vehicles.')
 		).toBeInTheDocument();
-		for (const label of ['Even', 'Fixed $', '%']) {
-			expect(screen.queryByRole('button', { name: label })).toBeNull();
-		}
-		expect(screen.queryByRole('spinbutton', { name: /Percentage for|Amount for/ })).toBeNull();
 		const rowText = (name: string) =>
 			screen.getAllByText(name).at(-1)?.parentElement?.textContent?.replace(/\s+/g, ' ').trim();
 		expect(rowText('Daily')).toBe('Daily $500.00');
@@ -231,6 +227,65 @@ describe('InsuranceTermForm add mode', () => {
 
 		await clickSave();
 		expect(addTerm.mock.calls[0]?.[1].vehicleCoverage).toStrictEqual({ vehicleIds: ['v1', 'v2'] });
+		expect(addTerm.mock.calls[0]?.[1].splitConfig).toStrictEqual({
+			method: 'even',
+			vehicleIds: ['v1', 'v2']
+		});
+	});
+
+	test('saves a Fixed $ split and refuses one that misses the premium', async () => {
+		await mount();
+		await fillDatesAndVehicle();
+		await fireEvent.click(screen.getByRole('checkbox', { name: '2019 Honda Civic' }));
+		await type('total-cost', '1000');
+		await settle();
+		await fireEvent.click(screen.getByRole('button', { name: 'Fixed $' }));
+		await fireEvent.input(screen.getByRole('spinbutton', { name: 'Amount for Daily' }), {
+			target: { value: '700' }
+		});
+		await fireEvent.input(screen.getByRole('spinbutton', { name: 'Amount for 2019 Honda Civic' }), {
+			target: { value: '200' }
+		});
+
+		await clickSave();
+		expect(screen.getByText('Split amounts must total the premium')).toBeInTheDocument();
+		expect(addTerm).not.toHaveBeenCalled();
+
+		await fireEvent.input(screen.getByRole('spinbutton', { name: 'Amount for 2019 Honda Civic' }), {
+			target: { value: '300' }
+		});
+		await clickSave();
+		expect(addTerm.mock.calls[0]?.[1].splitConfig).toStrictEqual({
+			method: 'absolute',
+			allocations: [
+				{ vehicleId: 'v1', amount: 700 },
+				{ vehicleId: 'v2', amount: 300 }
+			]
+		});
+	});
+
+	test('saves a % split', async () => {
+		await mount();
+		await fillDatesAndVehicle();
+		await fireEvent.click(screen.getByRole('checkbox', { name: '2019 Honda Civic' }));
+		await type('total-cost', '1000');
+		await settle();
+		await fireEvent.click(screen.getByRole('button', { name: '%' }));
+		await fireEvent.input(screen.getByRole('spinbutton', { name: 'Percentage for Daily' }), {
+			target: { value: '80' }
+		});
+		await fireEvent.input(
+			screen.getByRole('spinbutton', { name: 'Percentage for 2019 Honda Civic' }),
+			{ target: { value: '20' } }
+		);
+		await clickSave();
+		expect(addTerm.mock.calls[0]?.[1].splitConfig).toStrictEqual({
+			method: 'percentage',
+			allocations: [
+				{ vehicleId: 'v1', percentage: 80 },
+				{ vehicleId: 'v2', percentage: 20 }
+			]
+		});
 	});
 
 	test('a monthly-only term previews the monthly cost times its billed months, as the API charges', async () => {
@@ -244,7 +299,7 @@ describe('InsuranceTermForm add mode', () => {
 
 		expect(
 			screen.getByText(
-				'The premium is the monthly cost for each billed month of the term, split evenly between the covered vehicles.'
+				'The premium is the monthly cost for each billed month of the term. Choose how it is split between the covered vehicles.'
 			)
 		).toBeInTheDocument();
 		const rowText = (name: string) =>
@@ -287,7 +342,8 @@ describe('InsuranceTermForm add mode', () => {
 		expect(addTerm).toHaveBeenCalledWith('p1', {
 			startDate: dateOnlyToISO('2026-07-01'),
 			endDate: dateOnlyToISO('2027-07-01'),
-			vehicleCoverage: { vehicleIds: ['v1'] }
+			vehicleCoverage: { vehicleIds: ['v1'] },
+			splitConfig: { method: 'even', vehicleIds: ['v1'] }
 		});
 		expect(showSuccess).toHaveBeenCalledWith('Term added successfully');
 		expect(gotoDynamic).toHaveBeenCalledWith('/insurance/p1');
@@ -320,7 +376,8 @@ describe('InsuranceTermForm add mode', () => {
 			totalCost: 999.99,
 			monthlyCost: 83.33,
 			paymentAmount: 499.5,
-			vehicleCoverage: { vehicleIds: ['v1'] }
+			vehicleCoverage: { vehicleIds: ['v1'] },
+			splitConfig: { method: 'even', vehicleIds: ['v1'] }
 		});
 	});
 
@@ -440,6 +497,43 @@ describe('InsuranceTermForm edit mode', () => {
 		expect(screen.getByRole('button', { name: /Update term/ })).toBeInTheDocument();
 	});
 
+	test('loads the saved Fixed $ split and saves it back', async () => {
+		getPolicy.mockResolvedValue(
+			makePolicy({
+				terms: [
+					{
+						...FULL_TERM,
+						premiumSplit: {
+							method: 'absolute',
+							allocations: [
+								{ vehicleId: 'v1', amount: 900 },
+								{ vehicleId: 'v2', amount: 300 }
+							]
+						}
+					}
+				],
+				termVehicleCoverage: [
+					{ termId: 't1', vehicleId: 'v1' },
+					{ termId: 't1', vehicleId: 'v2' }
+				]
+			})
+		);
+		await mount({ termId: 't1' });
+
+		expect(screen.getByRole('spinbutton', { name: 'Amount for Daily' })).toHaveValue(900);
+		expect(screen.getByRole('spinbutton', { name: 'Amount for 2019 Honda Civic' })).toHaveValue(
+			300
+		);
+		await clickSave(/Update term/);
+		expect(updateTerm.mock.calls[0]?.[2].splitConfig).toStrictEqual({
+			method: 'absolute',
+			allocations: [
+				{ vehicleId: 'v1', amount: 900 },
+				{ vehicleId: 'v2', amount: 300 }
+			]
+		});
+	});
+
 	test('an unknown term id reports and navigates back', async () => {
 		await mount({ termId: 'missing', returnTo: '/insurance/p1' });
 		expect(showError).toHaveBeenCalledWith('That term no longer exists.');
@@ -477,7 +571,8 @@ describe('InsuranceTermForm edit mode', () => {
 			monthlyCost: null,
 			premiumFrequency: null,
 			paymentAmount: null,
-			vehicleCoverage: { vehicleIds: ['v1'] }
+			vehicleCoverage: { vehicleIds: ['v1'] },
+			splitConfig: { method: 'even', vehicleIds: ['v1'] }
 		});
 		expect(showSuccess).toHaveBeenCalledWith('Term updated successfully');
 		expect(gotoDynamic).toHaveBeenCalledWith('/insurance');

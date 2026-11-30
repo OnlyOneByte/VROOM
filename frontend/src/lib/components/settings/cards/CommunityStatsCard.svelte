@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { LoaderCircle } from '@lucide/svelte';
+	import HowItWorks from '#lib/components/common/how-it-works.svelte';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import * as Select from '#lib/components/ui/select/index.ts';
 	import { Switch } from '#lib/components/ui/switch/index.ts';
@@ -71,29 +72,37 @@
 		</CardDescription>
 	</CardHeader>
 	<CardContent class="space-y-5">
-		<ul class="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-			<li>
-				Only averages and rounded group sizes for groups of about {minGroup} or more people are ever shown,
-				both with random noise added — never your own numbers.
-			</li>
-			<li>
-				What's used: make, model and model year, powertrain, vehicle kind, vehicle age, your
-				currency, and from the last 12 months your fuel, maintenance and insurance costs, your fuel
-				or charge amounts and the distance driven, worked out from your odometer readings. Your
-				region is used only if you set one below.
-			</li>
-			<li>
-				Dates and odometer readings are used to work these out, for example the 12 months, how long
-				you've had the vehicle, and the distance driven. They're never shown or stored in the stats.
-			</li>
-			<li>Never used: VIN, plate, nickname, notes, photos or locations.</li>
-			<li>You can turn this off at any time. You'll be left out from the next daily refresh.</li>
-		</ul>
+		<HowItWorks>
+			<ul class="mt-1 list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+				<li>
+					Only averages and rounded group sizes for groups of about {minGroup} or more people are ever
+					shown, both with random noise added — never your own numbers.
+				</li>
+				<li>
+					What's used: make, model and model year, powertrain, vehicle kind, vehicle age, your
+					currency, and from the last 12 months your fuel, maintenance and insurance costs, your
+					fuel or charge amounts and the distance driven, worked out from your odometer readings.
+					Your region is used only if you set one below.
+				</li>
+				<li>
+					Dates and odometer readings are used to work these out, for example the 12 months, how
+					long you've had the vehicle, and the distance driven. They're never shown or stored in the
+					stats.
+				</li>
+				<li>Never used: VIN, plate, nickname, notes, photos or locations.</li>
+				<li>You can turn this off at any time. You'll be left out of the next daily refresh.</li>
+			</ul>
+		</HowItWorks>
 
 		<div class="flex items-center justify-between gap-4">
-			<Label for="community-stats-opt-in" class="text-sm font-medium">
-				Include my vehicles in community stats
-			</Label>
+			<div class="min-w-0">
+				<Label for="community-stats-opt-in" class="text-sm font-medium">
+					Include my vehicles in community stats
+				</Label>
+				<p class="text-sm text-muted-foreground">
+					Off by default. Turning it on or off doesn't change your own data.
+				</p>
+			</div>
 			<div class="flex shrink-0 items-center gap-2">
 				{#if pendingOptIn !== null}
 					<LoaderCircle
@@ -168,9 +177,5 @@
 				</Select.Root>
 			</div>
 		{/if}
-
-		<p class="text-xs text-muted-foreground">
-			Off by default. Changing it doesn't affect your own data.
-		</p>
 	</CardContent>
 </Card>

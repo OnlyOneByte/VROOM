@@ -77,8 +77,7 @@ describe('Background Sync registration stays paired with a consuming sync listen
 				swSource,
 				`These files register a Background Sync tag: ${registrars.join(', ')}. ` +
 					'src/service-worker/index.ts has no `sync` listener, so the registration is a no-op. ' +
-					'Either add a listener that can actually flush the outbox (which requires moving the ' +
-					'outbox off localStorage, unreadable from worker scope) or drop the registration.'
+					'Either add a listener that can actually flush the IndexedDB outbox, or drop the registration.'
 			).toMatch(CONSUMER);
 		}
 		expect(registrars).toEqual([]);

@@ -10,12 +10,13 @@ export interface BackupStrategyContext {
   decryptedCredentials: Record<string, unknown>;
   providerConfig: ProviderBackupSettings;
   zipBuffer: Buffer | null;
+  zipFile?: { path: string; size: number } | null;
 }
 
 export interface BackupCapabilityResult {
   success: boolean;
   message?: string;
-  failure?: 'auth' | 'permission';
+  failure?: 'auth' | 'permission' | 'admin_only';
   warning?: string;
   metadata?: Record<string, unknown>;
 }

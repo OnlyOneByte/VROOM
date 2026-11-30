@@ -45,9 +45,7 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content
-		class="{form.manualMapping ? 'sm:max-w-2xl' : 'sm:max-w-lg'} max-h-[90vh] overflow-y-auto"
-	>
+	<Dialog.Content class={form.manualMapping ? 'sm:max-w-2xl' : 'sm:max-w-lg'}>
 		<Dialog.Header>
 			<Dialog.Title>Import from CSV</Dialog.Title>
 			<Dialog.Description>
@@ -90,6 +88,7 @@
 				needsTargetVehicle={form.needsTargetVehicle}
 				needsManualMapping={form.needsManualMapping}
 				hasCsv={!!form.csvText.trim()}
+				vehicleColumn={form.detectedPreset?.vehicleColumn}
 			/>
 
 			<CategoryRemapPanel

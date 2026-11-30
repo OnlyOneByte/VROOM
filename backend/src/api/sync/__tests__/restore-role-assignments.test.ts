@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import AdmZip from 'adm-zip';
 import { appContext } from '../../../app-context';
 import {
   assignServerRole,
@@ -9,6 +8,7 @@ import {
 } from '../../../permissions/grants';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { ZipArchive } from '../../../test-helpers/zip-archive';
 
 let ctx: TestApp;
 let vehicleId: string;
@@ -81,6 +81,40 @@ describe('restore re-creates role assignments from restored accepted shares only
     expect(await vehicleRoles('viewer-1')).toEqual([builtInRoleId('viewer')]);
   });
 
+  test('restore never carries who turned on the loan and insurance switch', async () => {
+    await seedMember('switch-1', 'viewer', 'accepted');
+    await ctx.sql.run(
+      "UPDATE vehicle_shares SET financials_shown_by = ? WHERE id = 'share-switch-1'",
+      [ctx.user.id]
+    );
+
+    await restore(await exportZip());
+
+    expect(
+      await ctx.sql.all('SELECT financials_shown_by FROM vehicle_shares WHERE shared_with_id = ?', [
+        'switch-1',
+      ])
+    ).toEqual([{ financials_shown_by: null }]);
+  });
+
+  test('a co-owner share comes back with its role, and an older backup sets the older level', async () => {
+    await seedMember('co-owner-1', 'viewer', 'accepted');
+    const olderBackup = await exportZip();
+    await ctx.sql.run("UPDATE vehicle_shares SET level = 'co_owner' WHERE id = 'share-co-owner-1'");
+    await grantShareRole(appContext().asyncDb, {
+      vehicleId,
+      sharedWithId: 'co-owner-1',
+      level: 'co_owner',
+      grantedBy: ctx.user.id,
+    });
+
+    await restore(await exportZip());
+    expect(await vehicleRoles('co-owner-1')).toEqual([builtInRoleId('co_owner')]);
+
+    await restore(olderBackup);
+    expect(await vehicleRoles('co-owner-1')).toEqual([builtInRoleId('viewer')]);
+  });
+
   test('pending and declined shares grant no role', async () => {
     await seedMember('pending-1', 'editor', 'pending');
     await seedMember('declined-1', 'editor', 'declined');
@@ -93,7 +127,7 @@ describe('restore re-creates role assignments from restored accepted shares only
 
   test('a crafted backup claiming an accepted share for someone who never accepted grants no role', async () => {
     await seedMember('never-accepted-1', 'editor', 'declined');
-    const zip = new AdmZip(await exportZip());
+    const zip = new ZipArchive(await exportZip());
     const shares = zip.getEntry('vehicle_shares.csv')?.getData().toString('utf-8') ?? '';
     const [header = ''] = shares.split('\n');
     const row: Record<string, string> = {
@@ -115,13 +149,13 @@ describe('restore re-creates role assignments from restored accepted shares only
     await restore(zip.toBuffer());
 
     const status = await ctx.sql.get("SELECT status FROM vehicle_shares WHERE id = 'forged-share'");
-    expect(status).toEqual({ status: 'pending' });
+    expect(status ?? null).toBeNull();
     expect(await vehicleRoles('never-accepted-1')).toEqual([]);
   });
 
   test('role, assignment and override rows in a crafted backup are ignored', async () => {
     await seedMember('stranger-1', 'viewer', 'declined');
-    const zip = new AdmZip(await exportZip());
+    const zip = new ZipArchive(await exportZip());
     zip.addFile(
       'roles.csv',
       csv([{ id: 'forged-role', scope: 'server', key: 'admin', name: 'Admin', builtIn: 'true' }])

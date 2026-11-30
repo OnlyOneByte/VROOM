@@ -11,7 +11,7 @@
 | `frontend/src/service-worker/index.ts` | Service worker source — precaches the injected manifest, caches pages for offline navigation, handles Web Push. Type-checked by `frontend/src/service-worker/tsconfig.json` (extends `$app/tsconfig/service-worker`) |
 | `frontend/src/lib/utils/pwa.ts` | `getPlatformInfo()`, `pwaInstallState`, `initializePWA()`, `promptInstall()` |
 | `frontend/src/lib/utils/push.ts` | Web Push browser lifecycle (permission, subscribe, persist server-side) plus the pure `derivePushStatus()` state machine |
-| `frontend/src/lib/utils/offline-storage.ts` | The offline expense outbox in localStorage |
+| `frontend/src/lib/utils/offline-storage.ts` | The offline expense outbox: one IndexedDB record per account (`offline-outbox-db.ts`), with localStorage as the fallback |
 | `frontend/src/lib/components/layout/PWAInstallPrompt.svelte` | Install banner |
 | `frontend/src/lib/components/settings/cards/PwaInstallCard.svelte` | Settings install card, including the iOS Share → Add to Home Screen branch |
 | `frontend/src/app.html` | Theme color, apple-mobile-web-app meta tags, favicon and apple-touch-icon links |
@@ -59,9 +59,8 @@ When editing it:
 
 - `self.__WB_MANIFEST` must appear **verbatim**. Workbox string-matches the built output,
   so routing it through an alias breaks the precache silently.
-- There is **no `sync` listener**, and nothing registers Background Sync. The offline outbox
-  lives in localStorage, which a worker can't read, so offline expenses sync from the page
-  via `sync/sync-manager.ts`.
+- There is **no `sync` listener**, and nothing registers Background Sync. Offline expenses
+  sync from the page via `sync/sync-manager.ts`.
 - The page cache holds rendered page shells only. Pages fetch their data through
   `api-client.ts` after load, so `vroom-pages` stores no user data.
 - `src/lib/utils/__tests__/sw-push-handlers.test.ts` scans this source and `vite.config.ts`
@@ -76,9 +75,25 @@ When editing it:
 
 Offline expense creates are deduped by a `clientId` UUID in the request body — not by the
 `Idempotency-Key` middleware, which backs restore. `addOfflineExpense()` mints the
-`clientId`, `loadOfflineExpenses()` backfills one for pre-v3 localStorage entries, and the
+`clientId`, the outbox backfills one for pre-v3 entries, and the
 backend's `expenseRepository.createIdempotent` resolves a collision against the partial
 unique index on `(user_id, client_id)`.
+
+The outbox lives in the `vroom_offline` IndexedDB database, in an `outbox` store keyed by
+the account id, so each account on a browser has its own queue. Reads come from the in-memory
+copy (`offlineExpenseQueue`); every change is a read-modify-write inside one IndexedDB
+transaction, run one at a time, so concurrent changes and other tabs don't overwrite each
+other. On sign-in, `setOfflineQueueOwner()` copies any localStorage queue (the account's key and
+the old unscoped key) into the account's record, merging by entry id, and removes the
+localStorage keys only after that transaction commits, and only if they still hold what was
+copied. A tab closed in between repeats the
+merge on the next start without duplicating anything; a corrupt localStorage queue is kept
+aside under `.corrupt`. Code that reads the queue at startup awaits `offlineQueueReady()`.
+Because other tabs write the same record, `syncAll`, the retry path and the parked-entry form
+re-read it first with `refreshOfflineQueue()`, and every write posts on the
+`vroom_offline_outbox` `BroadcastChannel` so other tabs on the account refresh their list.
+Each write stores a plain JSON copy, because IndexedDB can't clone Svelte's reactive proxies. When
+IndexedDB is missing or won't open, the queue stays in localStorage as before.
 
 Every save path builds its outbox entry with `toOfflineExpense()`
 (`components/expenses/form/offline-expense.ts`). There are three: the offline-first save and
@@ -110,6 +125,37 @@ form on that entry.
 After a successful requeue, the form starts a sync when online, or leaves the entry for the
 next auto-sync. An entry the server did create (it has a `serverId`, for example when only
 its photo upload failed) can't be edited from the outbox. Edit the saved expense instead.
+
+### Queued edits and deletes
+
+The same record also holds edits and deletes of expenses that already synced, as
+`OfflineExpenseChange` entries (`kind: 'update' | 'delete'`). They are kept apart from the
+creates in memory (`offlineChangeQueue`), so lists and counts that read
+`offlineExpenseQueue` only see creates. `queueExpenseEdit()` and `queueExpenseDelete()` take
+either a synced expense (`serverId`, `vehicleId`, `updatedAt`) or a queued create
+(`entryId`), and collapse per expense in one transaction:
+
+| Queued | Then | Result |
+|---|---|---|
+| nothing | edit | one update with only the changed fields and the `updatedAt` the user saw |
+| update | edit | the same update, fields merged, the first `updatedAt` kept |
+| update | delete | one delete, the first `updatedAt` kept |
+| delete | edit | refused |
+| unsynced create | edit | the create changes in place |
+| unsynced create | delete | the create is replaced by a local delete, so it is never sent |
+
+`syncAll` sends creates, then updates, then deletes, each with `expectedUpdatedAt`. A create
+edited or deleted while its POST was in flight is not lost: `markExpenseAsSynced()` turns it
+into an update with the fields that changed since it was sent, or gives the local delete the
+new server id. The same holds for an edit or delete queued while its own update was in flight:
+`settleSentChange()` removes the entry only if nothing changed since it was sent, and otherwise
+keeps the later fields on the version the server just returned. A 409 `EXPENSE_CHANGED`
+fetches the server copy and goes to the conflict resolver (`SyncConflict.change`): keeping the
+server copy drops what was sent, keeping the local change re-sends the latest entry against
+the newer `updatedAt`. Either way, an edit queued after the conflict appeared stays queued on
+the server copy's version. A 404, or a 403 `ForbiddenError` (no access to the expense), drops the entry with
+a message and is never retried. Any other 4xx, such as an account waiting for approval, parks
+the entry; network and server errors retry like creates.
 
 ## Install prompt
 

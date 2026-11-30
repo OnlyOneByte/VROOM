@@ -136,10 +136,35 @@ describe('GET /api/v1/vehicles/:id/people', () => {
     expect(detailed.find((p) => p.userId === editor.id)?.permissions.length).toBeGreaterThan(0);
   });
 
-  test('a stranger gets 404 and a disabled member 403', async () => {
+  test('lists the owner first, then members in share order with ties broken by share id', async () => {
+    const sharedAt = [
+      [viewer, 100],
+      [disabled, 200],
+      [coOwner, 300],
+      [editor, 300],
+    ] as const;
+    for (const [member, at] of sharedAt) {
+      await ctx.sql.run('UPDATE vehicle_shares SET created_at = ? WHERE shared_with_id = ?', [
+        at,
+        member.id,
+      ]);
+    }
+    await ctx.sql.run("UPDATE vehicle_shares SET id = 'share-0' WHERE shared_with_id = ?", [
+      editor.id,
+    ]);
+    await ctx.sql.run("UPDATE vehicle_shares SET id = 'share-z' WHERE shared_with_id = ?", [
+      coOwner.id,
+    ]);
+    const expected = [ctx.user.id, viewer.id, disabled.id, editor.id, coOwner.id];
+    expect((await people(asOwner)).map((p) => p.userId)).toEqual(expected);
+    const coOwnerRow = (await people(asOwner)).find((p) => p.userId === coOwner.id);
+    expect(coOwnerRow?.roles.map((r) => r.key)).toEqual(['co_owner', 'viewer']);
+  });
+
+  test('a stranger gets 404 and a disabled member 401', async () => {
     const path = `/api/v1/vehicles/${vehicleId}/people`;
     expect((await stranger.request('GET', path)).status).toBe(404);
-    expect((await disabled.request('GET', path)).status).toBe(403);
+    expect((await disabled.request('GET', path)).status).toBe(401);
   });
 });
 
@@ -152,7 +177,7 @@ describe('role assignments', () => {
     expect((await assign(editor.request, viewer.id, CO_OWNER)).status).toBe(403);
     expect((await assign(viewer.request, editor.id, CO_OWNER)).status).toBe(403);
     expect((await assign(stranger.request, editor.id, CO_OWNER)).status).toBe(404);
-    expect((await assign(disabled.request, editor.id, CO_OWNER)).status).toBe(403);
+    expect((await assign(disabled.request, editor.id, CO_OWNER)).status).toBe(401);
   });
 
   test('the owner is not a member to assign, and a held role conflicts', async () => {
@@ -303,6 +328,40 @@ describe('vehicle roles: the owner’s own library', () => {
     expect(await count('role_assignments', viewer.id)).toBe(1);
   });
 
+  test('the vehicle role list counts holders on the caller’s own cars only', async () => {
+    const holders = async (request: RequestFn) => {
+      const res = await request('GET', '/api/v1/roles?scope=vehicle');
+      const list = (await json<DataEnvelope<{ id: string; holders: number }[]>>(res)).data;
+      return Object.fromEntries(list.map((role) => [role.id, role.holders]));
+    };
+    const role = (await json<DataEnvelope<{ id: string }>>(await create(asOwner, {}))).data;
+    const secondCar = await seedVehicle(ctx, { nickname: 'Second' });
+    await asOwner('POST', '/api/v1/shares', {
+      vehicleId: secondCar,
+      email: viewer.email,
+      level: 'viewer',
+    });
+    const invite = (await ctx.sql.get('SELECT id FROM vehicle_shares WHERE vehicle_id = ?', [
+      secondCar,
+    ])) as { id: string };
+    await viewer.request('POST', `/api/v1/shares/${invite.id}/accept`);
+    for (const scopeId of [vehicleId, secondCar]) {
+      const given = await asOwner('POST', '/api/v1/role-assignments', {
+        userId: viewer.id,
+        roleId: role.id,
+        scopeId,
+      });
+      expect(given.status).toBe(201);
+    }
+
+    const mine = await holders(asOwner);
+    expect(mine[role.id]).toBe(1);
+    expect(mine[builtInRoleId('editor')]).toBeGreaterThanOrEqual(1);
+    const theirs = await holders(stranger.request);
+    expect(theirs[role.id]).toBeUndefined();
+    expect(theirs[builtInRoleId('editor')]).toBe(0);
+  });
+
   test('built-in roles can be duplicated but not changed or deleted', async () => {
     const copy = await create(asOwner, { copyFrom: builtInRoleId('editor') });
     expect(copy.status).toBe(201);
@@ -326,7 +385,7 @@ describe('vehicle roles: the owner’s own library', () => {
       400
     );
     expect((await asOwner('PATCH', `/api/v1/roles/${role.id}`, { key: 'demo' })).status).toBe(400);
-    expect((await create(disabled.request, {})).status).toBe(403);
+    expect((await create(disabled.request, {})).status).toBe(401);
   });
 
   test('the boot sync survives a custom role holding a built-in key', async () => {
@@ -364,6 +423,23 @@ describe('server roles', () => {
       copyFrom: builtInRoleId('demo'),
     });
     expect(demoCopy.status).toBe(400);
+  });
+
+  test('the server role list counts who holds each role on the server', async () => {
+    const holders = async () => {
+      const res = await admin('GET', '/api/v1/roles?scope=server');
+      const list = (await json<DataEnvelope<{ id: string; holders: number }[]>>(res)).data;
+      return Object.fromEntries(list.map((role) => [role.id, role.holders]));
+    };
+    const before = await holders();
+    expect(before[builtInRoleId('admin')]).toBeGreaterThanOrEqual(1);
+    await admin('POST', '/api/v1/role-assignments', {
+      userId: viewer.id,
+      roleId: builtInRoleId('admin'),
+    });
+    const after = await holders();
+    expect(after[builtInRoleId('admin')]).toBe((before[builtInRoleId('admin')] ?? 0) + 1);
+    expect(after[builtInRoleId('demo')]).toBe(0);
   });
 
   test('the last holder of server.roles.manage cannot lose it', async () => {
@@ -407,11 +483,11 @@ describe('GET /api/v1/auth/capabilities rules', () => {
     return unpackRules(body.data.rules).flatMap((rule) => [rule.action].flat());
   };
 
-  test('a member gets their server and account rules; a disabled user gets none', async () => {
+  test('a member gets their server and account rules; a disabled user is refused', async () => {
     const member = await actions(asOwner);
     expect(member).toContain('account.profile.write');
     expect(member).not.toContain('server.roles.manage');
-    expect(await actions(disabled.request)).toEqual([]);
+    expect((await disabled.request('GET', '/api/v1/auth/capabilities')).status).toBe(401);
   });
 });
 

@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, countDistinct, eq, inArray, isNull, or } from 'drizzle-orm';
 import type { MiddlewareHandler } from 'hono';
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
@@ -29,6 +29,7 @@ import {
   keepingARoleManager,
   loadResolver,
   ROLE_MANAGE_PERMISSION,
+  refuseOverManager,
   refuseUngrantable,
   refuseUnheld,
   requestResolver,
@@ -39,6 +40,7 @@ import type { Resource } from '../../permissions/resolve';
 import { DEMO_ROLE_KEY, type RoleScope } from '../../permissions/roles';
 import { readJsonBody } from '../../utils/request-body';
 import { commonSchemas, zValidator } from '../../utils/validation';
+import { type AuditEntry, recordAudit } from '../audit/audit-log';
 
 const SCOPES = ['server', 'vehicle'] as const;
 const SERVER: Resource = { kind: 'server' };
@@ -67,6 +69,10 @@ function inTransaction<T>(work: (tx: AsyncHandle) => Promise<T>): Promise<T> {
   return appContext().asyncDb.transaction(work);
 }
 
+function auditServerScope(tx: AsyncHandle, scope: RoleScope, entry: AuditEntry): Promise<void> {
+  return scope === 'server' ? recordAudit(tx, entry) : Promise.resolve();
+}
+
 function writeAt<T>(
   tx: AsyncHandle,
   scope: RoleScope,
@@ -87,6 +93,24 @@ async function roleView(db: AsyncHandle, role: Role) {
   const { id, scope, key, name, color, builtIn, ownerUserId } = role;
   const permissions = await permissionsOf(db, id);
   return { id, scope, key, name, color, builtIn, ownerUserId, permissions };
+}
+
+async function holdersOf(
+  db: AsyncHandle,
+  scope: RoleScope,
+  userId: string
+): Promise<Map<string, number>> {
+  const ownCars = db.select({ id: vehicles.id }).from(vehicles).where(eq(vehicles.userId, userId));
+  const rows = await db
+    .select({ roleId: roleAssignments.roleId, holders: countDistinct(roleAssignments.userId) })
+    .from(roleAssignments)
+    .where(
+      scope === 'server'
+        ? isNull(roleAssignments.scopeId)
+        : inArray(roleAssignments.scopeId, ownCars)
+    )
+    .groupBy(roleAssignments.roleId);
+  return new Map(rows.map((row) => [row.roleId, Number(row.holders)]));
 }
 
 async function findRole(db: AsyncHandle, id: string): Promise<Role> {
@@ -125,6 +149,15 @@ async function authorityAt(
     scopeId,
     ownerId: owner?.id ?? null,
     holds: (p) => resolver.can(p, vehicle).allow,
+  };
+}
+
+function managerGuard(c: Context, authority: Authority, targetId: string) {
+  return {
+    vehicleId: authority.scopeId,
+    ownerId: authority.ownerId,
+    actorId: c.get('user').id,
+    targetId,
   };
 }
 
@@ -222,8 +255,11 @@ roleRoutes.get('/', zValidator('query', z.object({ scope: z.enum(SCOPES) })), as
   const { scope } = c.req.valid('query');
   const db = appContext().asyncDb;
   const rows = await db.select().from(roles).where(visibleRoles(c, scope)).orderBy(roles.createdAt);
+  const holders = await holdersOf(db, scope, c.get('user').id);
   const data = [];
-  for (const row of rows) data.push(await roleView(db, row));
+  for (const row of rows) {
+    data.push({ ...(await roleView(db, row)), holders: holders.get(row.id) ?? 0 });
+  }
   return c.json({ success: true, data });
 });
 
@@ -254,6 +290,13 @@ roleRoutes.post('/', zValidator('json', createRoleSchema), async (c) => {
         .insert(rolePermissions)
         .values(permissions.map((permission) => ({ roleId: created.id, permission })));
     }
+    await auditServerScope(tx, scope, {
+      action: 'role.created',
+      actorUserId: c.get('user').id,
+      targetType: 'role',
+      targetId: created.id,
+      details: { permissionCount: permissions.length },
+    });
     return roleView(tx, created);
   });
   return c.json({ success: true, data }, 201);
@@ -281,6 +324,12 @@ roleRoutes.delete('/:id', zValidator('param', commonSchemas.idParam), async (c) 
   await inTransaction(async (tx) => {
     const role = await roleFor(c, tx, c.req.valid('param').id, true);
     await writeAt(tx, role.scope, (write) => write.delete(roles).where(eq(roles.id, role.id)));
+    await auditServerScope(tx, role.scope, {
+      action: 'role.deleted',
+      actorUserId: c.get('user').id,
+      targetType: 'role',
+      targetId: role.id,
+    });
   });
   return c.json({ success: true, message: 'Role deleted' });
 });
@@ -300,11 +349,10 @@ roleRoutes.put(
     await inTransaction(async (tx) => {
       const role = await roleFor(c, tx, c.req.valid('param').id, true);
       const current = new Set(await permissionsOf(tx, role.id));
+      const added = permissions.filter((p) => !current.has(p));
+      const removed = [...current].filter((p) => !permissions.includes(p));
       refuseUngrantable(role.scope, permissions);
-      refuseUnheld(
-        permissions.filter((p) => !current.has(p)),
-        holdsForRole(c, role.scope)
-      );
+      refuseUnheld(added, holdsForRole(c, role.scope));
       await writeAt(tx, role.scope, async (write) => {
         await write.delete(rolePermissions).where(eq(rolePermissions.roleId, role.id));
         if (permissions.length > 0) {
@@ -312,6 +360,14 @@ roleRoutes.put(
             .insert(rolePermissions)
             .values(permissions.map((permission) => ({ roleId: role.id, permission })));
         }
+      });
+      if (added.length === 0 && removed.length === 0) return;
+      await auditServerScope(tx, role.scope, {
+        action: 'role.permissions_changed',
+        actorUserId: c.get('user').id,
+        targetType: 'role',
+        targetId: role.id,
+        details: { added: added.join(','), removed: removed.join(',') },
       });
     });
     return c.json({ success: true, data: { permissions } });
@@ -337,7 +393,9 @@ async function assignable(c: Context, tx: AsyncHandle, input: z.infer<typeof ass
     throw new NotFoundError('Role');
   }
   await requireTarget(tx, authority, input.userId);
-  refuseUnheld(await permissionsOf(tx, role.id), authority.holds);
+  const permissions = await permissionsOf(tx, role.id);
+  refuseUnheld(permissions, authority.holds);
+  await refuseOverManager(tx, managerGuard(c, authority, input.userId), permissions);
   return { role, scopeId: authority.scopeId, authority };
 }
 
@@ -360,6 +418,13 @@ assignmentRoutes.post(
           .insert(roleAssignments)
           .values({ userId: input.userId, roleId: role.id, scopeId, grantedBy: c.get('user').id })
           .returning();
+        await auditServerScope(tx, role.scope, {
+          action: 'role.assigned',
+          actorUserId: c.get('user').id,
+          targetType: 'user',
+          targetId: input.userId,
+          details: { roleId: role.id },
+        });
         return row;
       });
       return c.json({ success: true, data: created }, 201);
@@ -387,6 +452,13 @@ assignmentRoutes.delete(
       if (!existing) throw new NotFoundError('Role assignment');
       refuseOverOwner(c, authority, existing.grantedBy);
       await writeAt(tx, role.scope, (write) => write.delete(roleAssignments).where(where));
+      await auditServerScope(tx, role.scope, {
+        action: 'role.removed',
+        actorUserId: c.get('user').id,
+        targetType: 'user',
+        targetId: input.userId,
+        details: { roleId: role.id },
+      });
     });
     return c.json({ success: true, message: 'Role removed' });
   }
@@ -441,15 +513,20 @@ overrideRoutes.put(
       await requireTarget(tx, authority, userId);
       refuseUngrantable(scope, [permission]);
       refuseUnheld([permission], authority.holds);
+      await refuseOverManager(
+        tx,
+        managerGuard(c, authority, userId),
+        effect === 'allow' ? [permission] : []
+      );
       const where = and(
         overrideWhere(scope, userId, authority.scopeId),
         eq(permissionOverrides.permission, permission)
       );
       const existing = await tx.select().from(permissionOverrides).where(where).then(firstRow);
       refuseOverOwner(c, authority, existing?.setBy);
-      return writeAt(tx, scope, async (write) => {
+      const row = await writeAt(tx, scope, async (write) => {
         await write.delete(permissionOverrides).where(where);
-        const [row] = await write
+        const [inserted] = await write
           .insert(permissionOverrides)
           .values({
             userId,
@@ -460,8 +537,16 @@ overrideRoutes.put(
             setBy: c.get('user').id,
           })
           .returning();
-        return row;
+        return inserted;
       });
+      await auditServerScope(tx, scope, {
+        action: 'override.set',
+        actorUserId: c.get('user').id,
+        targetType: 'user',
+        targetId: userId,
+        details: { permission, effect },
+      });
+      return row;
     });
     return c.json({ success: true, data: saved });
   }
@@ -476,6 +561,7 @@ overrideRoutes.delete(
     await inTransaction(async (tx) => {
       const authority = await authorityAt(c, tx, scope, scopeId);
       refuseUnheld([permission], authority.holds);
+      await refuseOverManager(tx, managerGuard(c, authority, userId), []);
       const where = and(
         overrideWhere(scope, userId, authority.scopeId),
         eq(permissionOverrides.permission, permission)
@@ -484,6 +570,13 @@ overrideRoutes.delete(
       if (!existing) throw new NotFoundError('Override');
       refuseOverOwner(c, authority, existing.setBy);
       await writeAt(tx, scope, (write) => write.delete(permissionOverrides).where(where));
+      await auditServerScope(tx, scope, {
+        action: 'override.cleared',
+        actorUserId: c.get('user').id,
+        targetType: 'user',
+        targetId: userId,
+        details: { permission },
+      });
     });
     return c.json({ success: true, message: 'Override removed' });
   }
@@ -514,19 +607,24 @@ async function peopleOn(
   const members = await db
     .select({ id: vehicleShares.sharedWithId })
     .from(vehicleShares)
-    .where(and(eq(vehicleShares.vehicleId, vehicleId), eq(vehicleShares.status, 'accepted')));
+    .where(and(eq(vehicleShares.vehicleId, vehicleId), eq(vehicleShares.status, 'accepted')))
+    .orderBy(vehicleShares.createdAt, vehicleShares.id);
   const memberIds = members.flatMap((row) => (row.id ? [row.id] : []));
-  const persons = await db
-    .select({ id: users.id, displayName: users.displayName })
-    .from(users)
-    .where(inArray(users.id, [owner?.id ?? '', ...memberIds]));
+  const listed = [owner?.id ?? '', ...memberIds];
+  const persons = (
+    await db
+      .select({ id: users.id, displayName: users.displayName })
+      .from(users)
+      .where(inArray(users.id, listed))
+  ).sort((a, b) => listed.indexOf(a.id) - listed.indexOf(b.id));
   const people = [];
   for (const person of persons) {
     const heldRoles = await db
       .select({ id: roles.id, key: roles.key, name: roles.name, builtIn: roles.builtIn })
       .from(roleAssignments)
       .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
-      .where(and(eq(roleAssignments.userId, person.id), eq(roleAssignments.scopeId, vehicleId)));
+      .where(and(eq(roleAssignments.userId, person.id), eq(roleAssignments.scopeId, vehicleId)))
+      .orderBy(roles.name, roles.id);
     const owned = person.id === owner?.id;
     if (!detailed) {
       people.push({
@@ -540,7 +638,8 @@ async function peopleOn(
     const overrides = await db
       .select({ permission: permissionOverrides.permission, effect: permissionOverrides.effect })
       .from(permissionOverrides)
-      .where(overrideWhere('vehicle', person.id, vehicleId));
+      .where(overrideWhere('vehicle', person.id, vehicleId))
+      .orderBy(permissionOverrides.permission, permissionOverrides.effect);
     people.push({
       userId: person.id,
       displayName: person.displayName,

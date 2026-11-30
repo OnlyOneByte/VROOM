@@ -1,0 +1,136 @@
+import { and, desc, eq } from 'drizzle-orm';
+import type { AsyncHandle } from '../../db/async-sqlite';
+import { firstRow } from '../../db/first-row';
+import { type ShareNotification, shareNotifications, users, vehicles } from '../../db/schema';
+import { NotFoundError } from '../../errors';
+import { ROLE_TEMPLATES } from '../../permissions/roles';
+import { type PushPayload, queuePush } from '../push/push-service';
+
+export type ShareNotificationKind = ShareNotification['kind'];
+
+export const SHARE_NOTIFICATIONS_LIMIT = 50;
+
+interface ShareEvent {
+  userId: string;
+  vehicleId: string;
+  kind: ShareNotificationKind;
+  personId?: string;
+  level?: string;
+}
+
+export interface ShareNotificationView extends ShareNotification {
+  title: string;
+  body: string;
+  url: string | null;
+}
+
+function levelName(level: string | null): string {
+  return ROLE_TEMPLATES.find((template) => template.key === level)?.name ?? 'a member';
+}
+
+function describe(
+  n: Pick<ShareNotification, 'kind' | 'vehicleId' | 'vehicleName' | 'personName' | 'level'>
+) {
+  const person = n.personName ?? 'Someone';
+  switch (n.kind) {
+    case 'invited':
+      return {
+        title: 'New invitation',
+        body: `${person} invited you to share ${n.vehicleName}`,
+        url: '/dashboard',
+      };
+    case 'accepted':
+      return {
+        title: 'Invitation accepted',
+        body: `${person} now has access to ${n.vehicleName}`,
+        url: `/vehicles/${n.vehicleId}?tab=people`,
+      };
+    case 'role_changed':
+      return {
+        title: 'Your access changed',
+        body: `You are now ${levelName(n.level)} on ${n.vehicleName}`,
+        url: `/vehicles/${n.vehicleId}`,
+      };
+    case 'removed':
+      return {
+        title: 'Access removed',
+        body: `You no longer have access to ${n.vehicleName}`,
+        url: null,
+      };
+  }
+}
+
+export function toNotificationView(n: ShareNotification): ShareNotificationView {
+  return { ...n, ...describe(n) };
+}
+
+export type PendingPush = { userId: string; payload: PushPayload };
+
+export async function recordShareEvent(tx: AsyncHandle, event: ShareEvent): Promise<PendingPush> {
+  const vehicle = await tx
+    .select({
+      nickname: vehicles.nickname,
+      year: vehicles.year,
+      make: vehicles.make,
+      model: vehicles.model,
+    })
+    .from(vehicles)
+    .where(eq(vehicles.id, event.vehicleId))
+    .then(firstRow);
+  if (!vehicle) throw new NotFoundError('Vehicle');
+  const person = event.personId
+    ? await tx
+        .select({ name: users.displayName })
+        .from(users)
+        .where(eq(users.id, event.personId))
+        .then(firstRow)
+    : undefined;
+  const [row] = await tx
+    .insert(shareNotifications)
+    .values({
+      userId: event.userId,
+      vehicleId: event.vehicleId,
+      kind: event.kind,
+      vehicleName: vehicle.nickname ?? `${vehicle.year} ${vehicle.make} ${vehicle.model}`,
+      personName: person?.name ?? null,
+      level: event.level ?? null,
+    })
+    .returning();
+  if (!row) throw new Error('Notification insert returned no row');
+  const { title, body, url } = describe(row);
+  return {
+    userId: row.userId,
+    payload: { title, body, tag: `share-${row.id}`, ...(url ? { url } : {}) },
+  };
+}
+
+export function sendPushes(pending: readonly PendingPush[]): void {
+  for (const { userId, payload } of pending) queuePush(userId, payload);
+}
+
+export async function listShareNotifications(
+  db: AsyncHandle,
+  userId: string
+): Promise<ShareNotificationView[]> {
+  const rows = await db
+    .select()
+    .from(shareNotifications)
+    .where(eq(shareNotifications.userId, userId))
+    .orderBy(desc(shareNotifications.createdAt), desc(shareNotifications.id))
+    .limit(SHARE_NOTIFICATIONS_LIMIT);
+  return rows.map(toNotificationView);
+}
+
+export async function markShareNotificationsRead(
+  db: AsyncHandle,
+  userId: string,
+  id?: string
+): Promise<void> {
+  const mine = eq(shareNotifications.userId, userId);
+  const updated = await db
+    .update(shareNotifications)
+    .set({ isRead: true })
+    .where(id ? and(mine, eq(shareNotifications.id, id)) : mine)
+    .returning({ id: shareNotifications.id });
+  if (id && updated.length === 0) throw new NotFoundError('Notification');
+}

@@ -1,5 +1,5 @@
 import { DrizzlePostgreSQLAdapter, DrizzleSQLiteAdapter } from '@lucia-auth/adapter-drizzle';
-import { pgTable, text } from 'drizzle-orm/pg-core';
+import { bigint, boolean, pgTable, text } from 'drizzle-orm/pg-core';
 import { type Adapter, type DatabaseSession, type DatabaseUser, Lucia, TimeSpan } from 'lucia';
 import { CONFIG } from '../../config';
 import type { AsyncPgDatabase } from '../../db/async-postgres';
@@ -7,6 +7,7 @@ import type { SqliteAppDatabase } from '../../db/async-sqlite';
 import * as pg from '../../db/pg/schema';
 import type { User } from '../../db/schema';
 import * as sqlite from '../../db/sqlite/schema';
+import { storedSessionId } from './session-id';
 import { demoSessionExpiresAt } from './utils';
 
 function cappedExpiry(sessionId: string, expiresAt: Date): Date {
@@ -20,12 +21,14 @@ class SessionAdapter implements Adapter {
   async getSessionAndUser(
     sessionId: string
   ): Promise<[session: DatabaseSession | null, user: DatabaseUser | null]> {
+    const stored = storedSessionId(sessionId);
     const demoExpiresAt = demoSessionExpiresAt(sessionId);
     if (demoExpiresAt && demoExpiresAt <= new Date()) {
-      await this.inner.deleteSession(sessionId);
+      await this.inner.deleteSession(stored);
       return [null, null];
     }
-    return this.inner.getSessionAndUser(sessionId);
+    const [session, user] = await this.inner.getSessionAndUser(stored);
+    return [session ? { ...session, id: sessionId } : null, user];
   }
 
   getUserSessions(userId: string): Promise<DatabaseSession[]> {
@@ -33,19 +36,24 @@ class SessionAdapter implements Adapter {
   }
 
   async setSession(session: DatabaseSession): Promise<void> {
-    await this.inner.setSession({
-      ...session,
-      expiresAt: cappedExpiry(session.id, session.expiresAt),
-    });
+    try {
+      await this.inner.setSession({
+        ...session,
+        id: storedSessionId(session.id),
+        expiresAt: cappedExpiry(session.id, session.expiresAt),
+      });
+    } catch {
+      throw new Error('Could not save the sign-in session');
+    }
   }
 
   async updateSessionExpiration(sessionId: string, expiresAt: Date): Promise<void> {
     if (demoSessionExpiresAt(sessionId)) return;
-    await this.inner.updateSessionExpiration(sessionId, expiresAt);
+    await this.inner.updateSessionExpiration(storedSessionId(sessionId), expiresAt);
   }
 
   deleteSession(sessionId: string): Promise<void> {
-    return this.inner.deleteSession(sessionId);
+    return this.inner.deleteSession(storedSessionId(sessionId));
   }
 
   deleteUserSessions(userId: string): Promise<void> {
@@ -65,6 +73,12 @@ const pgSessions = pgTable('sessions', {
   id: text('id').primaryKey(),
   userId: text('user_id').notNull(),
   expiresAt: pg.epochSeconds('expires_at').notNull(),
+  createdAt: bigint('created_at', { mode: 'number' }),
+  lastSeenAt: bigint('last_seen_at', { mode: 'number' }),
+  device: text('device'),
+  network: text('network'),
+  signInMethod: text('sign_in_method'),
+  installedApp: boolean('installed_app').notNull().default(false),
 });
 
 function driverAdapter(database: SessionDatabase): Adapter {
@@ -93,6 +107,7 @@ function luciaFor(target: SessionDatabase) {
       },
     },
     sessionExpiresIn: new TimeSpan(30, 'd'),
+    getSessionAttributes: (attributes) => ({ lastSeenAt: attributes.lastSeenAt ?? null }),
     getUserAttributes: (attributes) => {
       return {
         id: attributes.id,
@@ -101,6 +116,7 @@ function luciaFor(target: SessionDatabase) {
         pendingApprovalAt: attributes.pendingApprovalAt,
         createdAt: attributes.createdAt,
         updatedAt: attributes.updatedAt,
+        disabled: attributes.disabledAt != null,
       };
     },
   });
@@ -110,6 +126,11 @@ declare module 'lucia' {
   interface Register {
     Lucia: ReturnType<typeof luciaFor>;
     DatabaseUserAttributes: DatabaseUserAttributes;
+    DatabaseSessionAttributes: DatabaseSessionAttributes;
+  }
+
+  interface Session {
+    lastSeenAt: number | null;
   }
 
   interface User {
@@ -119,7 +140,16 @@ declare module 'lucia' {
     pendingApprovalAt: Date | null;
     createdAt: Date | null;
     updatedAt: Date | null;
+    disabled: boolean;
   }
+}
+
+interface DatabaseSessionAttributes {
+  createdAt?: number | null;
+  lastSeenAt?: number | null;
+  device?: string | null;
+  network?: string | null;
+  signInMethod?: string | null;
 }
 
 interface DatabaseUserAttributes {
@@ -129,6 +159,7 @@ interface DatabaseUserAttributes {
   pendingApprovalAt: Date | null;
   createdAt: Date | null;
   updatedAt: Date | null;
+  disabledAt?: Date | number | null;
 }
 
-export type AuthUser = Omit<User, 'disabledAt'>;
+export type AuthUser = Omit<User, 'disabledAt' | 'timeZone'>;

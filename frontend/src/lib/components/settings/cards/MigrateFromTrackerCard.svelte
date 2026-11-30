@@ -110,7 +110,7 @@
 </div>
 
 <Dialog.Root bind:open={dialogOpen}>
-	<Dialog.Content class="sm:max-w-lg max-h-[90vh] overflow-y-auto">
+	<Dialog.Content class="sm:max-w-lg">
 		<Dialog.Header>
 			<Dialog.Title>Migrate from another tracker</Dialog.Title>
 			<Dialog.Description>
@@ -203,7 +203,19 @@
 					again.
 				</p>
 			{:else if form.csvText.trim() && form.needsTargetVehicle}
-				<p class="text-sm text-muted-foreground">Choose a vehicle above to preview.</p>
+				{#if form.detectedPreset?.vehicleColumn}
+					<p class="text-xs text-muted-foreground" data-testid="migrate-per-car-note">
+						Columns, units, and date format are mapped automatically. If the file has more than one
+						car, each row goes to the car whose nickname, or year, make and model, matches its
+						{form.detectedPreset.vehicleColumn}, and rows with no match are listed in the preview. For
+						a file with one car, choose which vehicle its entries belong to.
+					</p>
+					<p class="text-sm text-muted-foreground">
+						Choose a vehicle above to preview. It is used only if the file has one car.
+					</p>
+				{:else}
+					<p class="text-sm text-muted-foreground">Choose a vehicle above to preview.</p>
+				{/if}
 			{/if}
 
 			<p class="sr-only" role="status">{form.previewStatus}</p>

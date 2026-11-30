@@ -194,6 +194,23 @@ describe('sign-up modes', () => {
     expect(await userByEmail('stranger@example.com')).toBeNull();
     const boss = (await signUp('Boss@Example.com')) as { userId: string };
     expect(await serverRoles(boss.userId)).toEqual(['builtin_admin', 'builtin_member']);
+    expect(
+      await ctx.sql.all(
+        "SELECT target_id AS target, details FROM audit_events WHERE action = 'admin.first_assigned'"
+      )
+    ).toEqual([{ target: boss.userId, details: '{"via":"sign_up"}' }]);
+  });
+
+  test('with ADMIN_EMAILS set, a listed sign-up after the admin was removed does not become admin', async () => {
+    await ctx.sql.run('DELETE FROM users');
+    await ctx.sql.run('DELETE FROM server_settings');
+    adminConfig.adminEmails = ['boss@example.com', 'deputy@example.com'];
+    const boss = (await signUp('boss@example.com')) as { userId: string };
+    expect(await serverRoles(boss.userId)).toContain('builtin_admin');
+    await ctx.sql.run("DELETE FROM role_assignments WHERE role_id = 'builtin_admin'");
+    await setMode('open');
+    const deputy = (await signUp('deputy@example.com')) as { userId: string };
+    expect(await serverRoles(deputy.userId)).toEqual(['builtin_member']);
   });
 });
 
@@ -219,6 +236,11 @@ describe('a server with no admin', () => {
 
   test('gets its oldest active, dated account as admin at startup, once', async () => {
     expect(await (await asyncDb()).transaction((tx) => ensureServerAdmin(tx))).toBe('oldest');
+    expect(
+      await ctx.sql.all(
+        "SELECT target_id AS target, details FROM audit_events WHERE action = 'admin.first_assigned'"
+      )
+    ).toEqual([{ target: 'oldest', details: '{"via":"startup"}' }]);
     expect(await (await asyncDb()).transaction((tx) => ensureServerAdmin(tx))).toBeNull();
     expect(await serverRoles('oldest')).toEqual(['builtin_admin']);
   });
@@ -230,13 +252,24 @@ describe('a server with no admin', () => {
     expect(await serverRoles('newer')).toEqual([]);
   });
 
-  test('with ADMIN_EMAILS set, gets only a listed account as admin', async () => {
-    adminConfig.adminEmails = ['newer@example.com', 'disabled@example.com'];
-    expect(await (await asyncDb()).transaction((tx) => ensureServerAdmin(tx))).toBe('newer');
-    await ctx.sql.run('DELETE FROM role_assignments');
-    await ctx.sql.run('UPDATE server_settings SET admin_assigned_at = NULL');
-    adminConfig.adminEmails = ['nobody@example.com'];
+  test('without ADMIN_EMAILS, startup never waits for a listed admin', async () => {
+    const { awaitsListedAdmin } = await import('../store');
+    expect(await (await asyncDb()).transaction((tx) => awaitsListedAdmin(tx))).toBe(false);
+    adminConfig.adminEmails = ['newer@example.com'];
+    expect(await (await asyncDb()).transaction((tx) => awaitsListedAdmin(tx))).toBe(true);
+  });
+
+  test('with ADMIN_EMAILS set, startup assigns no admin and leaves it to a sign-in', async () => {
+    adminConfig.adminEmails = ['newer@example.com'];
     expect(await (await asyncDb()).transaction((tx) => ensureServerAdmin(tx))).toBeNull();
+    expect(await serverRoles('newer')).toEqual([]);
+    expect(
+      (
+        (await ctx.sql.get('SELECT admin_assigned_at AS at FROM server_settings')) as {
+          at: number | null;
+        } | null
+      )?.at ?? null
+    ).toBeNull();
   });
 });
 

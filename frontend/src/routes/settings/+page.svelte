@@ -11,6 +11,8 @@
 	import { routes } from '#lib/routes.ts';
 	import { LoaderCircle, ChevronRight, CircleAlert } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
+	import { Label } from '#lib/components/ui/label/index.ts';
 	import {
 		Card,
 		CardAction,
@@ -54,6 +56,8 @@
 
 	onMount(() => trackPendingSave(() => savesInFlight > 0));
 	let isBackingUp = $state(false);
+	let exportPhotos = $state(false);
+	let photosAvailable = $derived(settings?.backupPhotosAvailable !== false);
 
 	let distanceUnit = $state<'miles' | 'kilometers'>('miles');
 	let volumeUnit = $state<'gallons_us' | 'gallons_uk' | 'liters'>('gallons_us');
@@ -202,7 +206,7 @@
 	async function handleBackup() {
 		isBackingUp = true;
 		try {
-			await settingsStore.downloadBackup();
+			await settingsStore.downloadBackup({ photos: photosAvailable && exportPhotos });
 			appStore.showSuccess('Backup downloaded successfully');
 		} catch (error) {
 			appStore.showError(`Couldn't download the backup. ${userFacingErrorMessage(error)}`);
@@ -267,7 +271,7 @@
 							<CardAction>
 								<a
 									href={resolve(routes.profile)}
-									class="-mt-2.5 inline-flex min-h-10 items-center text-sm font-semibold text-accent-ink underline-offset-4 hover:underline"
+									class="-my-3 flex min-h-10 items-center text-sm font-semibold text-accent-ink underline-offset-4 hover:underline"
 								>
 									Profile
 								</a>
@@ -277,18 +281,24 @@
 							<div class="flex items-center justify-between gap-4 pb-3">
 								<div class="min-w-0">
 									<p class="truncate font-medium">{user?.displayName ?? 'User'}</p>
-									{#if user?.email}
+									{#if user?.demo}
+										<p class="text-sm text-muted-foreground">
+											Leave the demo from the banner above
+										</p>
+									{:else if user?.email}
 										<p class="truncate text-sm text-muted-foreground">{user.email}</p>
 									{/if}
 								</div>
-								<Button variant="outline" onclick={handleSignOut} disabled={signingOut}>
-									{#if signingOut}
-										<LoaderCircle class="animate-spin" aria-hidden="true" />
-										Signing out…
-									{:else}
-										Sign out
-									{/if}
-								</Button>
+								{#if !user?.demo}
+									<Button variant="outline" onclick={handleSignOut} disabled={signingOut}>
+										{#if signingOut}
+											<LoaderCircle class="animate-spin" aria-hidden="true" />
+											Signing out…
+										{:else}
+											Sign out
+										{/if}
+									</Button>
+								{/if}
 							</div>
 							{#if managesServer}
 								<a
@@ -360,7 +370,7 @@
 						<CardHeader>
 							<CardTitle level={2} id="settings-data" class="text-base">Your data</CardTitle>
 						</CardHeader>
-						<CardContent class="divide-y">
+						<CardContent class="divide-y [&>*:first-child]:pt-0">
 							{#await migrateCard then { default: MigrateFromTrackerCard }}
 								<MigrateFromTrackerCard />
 							{:catch}
@@ -376,8 +386,17 @@
 								<div class="min-w-0">
 									<p class="font-medium">Export everything</p>
 									<p class="text-sm text-muted-foreground">
-										A ZIP of CSV files you can restore later
+										A ZIP of your data you can restore later
 									</p>
+									{#if photosAvailable}
+										<Label
+											for="export-include-photos"
+											class="-ml-1 mt-1 flex min-h-10 cursor-pointer items-center gap-3 rounded-md px-1 font-normal"
+										>
+											<Checkbox id="export-include-photos" bind:checked={exportPhotos} />
+											Include photos
+										</Label>
+									{/if}
 								</div>
 								<Button variant="outline" onclick={handleBackup} disabled={isBackingUp}>
 									{#if isBackingUp}
@@ -388,6 +407,16 @@
 									{/if}
 								</Button>
 							</div>
+						</CardContent>
+					</Card>
+
+					<Card variant="section" role="region" aria-labelledby="settings-app">
+						<CardHeader>
+							<CardTitle level={2} id="settings-app" class="text-base">
+								App, notifications and calendar
+							</CardTitle>
+						</CardHeader>
+						<CardContent class="divide-y [&>*:first-child]:pt-0">
 							<PWAInstallCard />
 							<PushNotificationsCard />
 							<CalendarFeedCard />

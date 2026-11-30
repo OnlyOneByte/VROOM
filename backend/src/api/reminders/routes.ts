@@ -236,6 +236,14 @@ function keepStoredDatesOnSameDay<
   } as T;
 }
 
+function scheduleZoneAfter(
+  existing: Reminder,
+  update: { startDate?: Date; timeZone?: string }
+): { stored: string | null; merged: string | undefined } {
+  const stored = update.startDate !== undefined ? (update.timeZone ?? 'UTC') : existing.timeZone;
+  return { stored, merged: stored ?? undefined };
+}
+
 type MergedSchedule = ReminderSchedule & { triggerMode: string; endDate?: Date | null };
 
 function scheduleChanged(existing: Reminder, merged: MergedSchedule): boolean {
@@ -291,6 +299,7 @@ routes.post(
   async (c) => {
     const user = c.get('user');
     const { timeZone } = c.req.valid('query');
+    if (timeZone) await repos().reminders.rememberTimeZone(user.id, timeZone);
     const result = await reminderTriggerService.processOverdueReminders(user.id, timeZone);
     const scaleOf = await repos().preferences.moneyScales(
       result.createdExpenses.map((e) => e.userId)
@@ -385,8 +394,24 @@ routes.get('/notifications', authorize(ownAccount), async (c) => {
   const user = c.get('user');
   const unreadOnly = c.req.query('unreadOnly') === 'true';
   const notifications = await repos().reminders.findNotifications(user.id, unreadOnly);
-  return c.json({ success: true, data: notifications });
+  const names = new Map<string, string | null>();
+  for (const reminderId of new Set(notifications.map((n) => n.reminderId))) {
+    names.set(reminderId, await readableReminderName(c, reminderId));
+  }
+  return c.json({
+    success: true,
+    data: notifications.map((n) => ({ ...n, reminderName: names.get(n.reminderId) ?? null })),
+  });
 });
+
+async function readableReminderName(c: Context, reminderId: string): Promise<string | null> {
+  const existing = await repos().reminders.findByIdWithVehicles(reminderId);
+  if (!existing) return null;
+  if (existing.reminder.userId === c.get('user').id) return existing.reminder.name;
+  const visible = await visibleVehicleIds(c, existing.vehicleIds);
+  if (visible.length === 0 || !(await mayTouchFinancialReminder(c, existing, 'read'))) return null;
+  return existing.reminder.name;
+}
 
 routes.put(
   '/notifications/:id/read',
@@ -408,7 +433,7 @@ routes.post(
     const user = c.get('user');
     const data = c.req.valid('json');
 
-    const { vehicleIds, timeZone: _createTimeZone, ...reminderData } = data;
+    const { vehicleIds, timeZone, ...reminderData } = data;
     const { ownerId } = await requireReminderVehiclesWrite(vehicleIds, user.id);
     await assertMayWriteReminder(c, {
       reminder: { userId: ownerId, expenseCategory: reminderData.expenseCategory },
@@ -422,6 +447,7 @@ routes.post(
           ...reminderFromApi(reminderData, scale),
           userId: ownerId,
           createdBy: ownerId === user.id ? null : user.id,
+          timeZone: timeZone ?? 'UTC',
           nextDueDate: reminderData.triggerMode === 'mileage' ? null : reminderData.startDate,
           ...mileage,
         },
@@ -552,9 +578,11 @@ routes.put(
       }
     }
 
+    const scheduleZone = scheduleZoneAfter(existing.reminder, partialUpdate);
     const merged = {
       ...existing.reminder,
       ...partialUpdate,
+      timeZone: scheduleZone.merged,
       vehicleIds: partialUpdate.vehicleIds ?? existing.vehicleIds,
     };
     await assertMayWriteReminder(c, { reminder: merged, vehicleIds: merged.vehicleIds });
@@ -562,7 +590,10 @@ routes.put(
     assertMergedReminderValid(merged, partialUpdate);
 
     const { vehicleIds: mergedVehicleIds, timeZone, ...reminderFields } = partialUpdate;
-    const updateFields: Partial<NewReminder> = { ...reminderFields };
+    const updateFields: Partial<NewReminder> = {
+      ...reminderFields,
+      timeZone: scheduleZone.stored,
+    };
 
     const touchesMileage =
       reminderFields.triggerMode !== undefined ||

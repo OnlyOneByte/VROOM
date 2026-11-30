@@ -112,7 +112,7 @@ describe('mileage-triggered reminders', () => {
     expect(row?.next_due_odometer).toBe(35000);
   });
 
-  test('rn_reminder_odo_idx dedups on (reminder, due_odometer)', () => {
+  test('rn_reminder_user_odo_idx dedups on (reminder, recipient, due_odometer)', () => {
     db.run(
       `INSERT INTO reminders (id, user_id, name, type, action_mode, frequency, trigger_mode, start_date, next_due_date, is_active)
        VALUES ('r1', 'u1', 'Oil change', 'maintenance', 'automatic', 'mileage', 'mileage', 1700000000, NULL, 1)`

@@ -69,6 +69,7 @@ vi.mock('#lib/services/analytics-api.ts', () => ({
 }));
 
 import Page from '../+page.svelte';
+await import('#lib/components/expenses/ExpenseSearchFilters.svelte');
 
 const SERVER_PAGE: Expense[] = [
 	{

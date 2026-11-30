@@ -81,6 +81,7 @@ export function yearCounts(response: AnalyticsQueryResponse | null) {
 }
 
 export interface CarValue {
+	key: string;
 	label: string;
 	value: number;
 }
@@ -88,7 +89,7 @@ export interface CarValue {
 function carValues(response: AnalyticsQueryResponse | null): CarValue[] {
 	return (response?.series ?? []).flatMap(s => {
 		const value = s.values[0];
-		return value == null || value <= 0 ? [] : [{ label: s.label, value }];
+		return value == null || value <= 0 ? [] : [{ key: s.key, label: s.label, value }];
 	});
 }
 

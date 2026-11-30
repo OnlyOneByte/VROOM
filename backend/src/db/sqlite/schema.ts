@@ -27,6 +27,7 @@ export const users = sqliteTable(
     displayName: text('display_name').notNull(),
     disabledAt: integer('disabled_at', { mode: 'timestamp' }),
     pendingApprovalAt: integer('pending_approval_at', { mode: 'timestamp' }),
+    timeZone: text('time_zone'),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
@@ -399,9 +400,57 @@ export const sessions = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     expiresAt: integer('expires_at').notNull(),
+    createdAt: integer('created_at'),
+    lastSeenAt: integer('last_seen_at'),
+    device: text('device'),
+    network: text('network'),
+    signInMethod: text('sign_in_method'),
+    installedApp: integer('installed_app', { mode: 'boolean' }).notNull().default(false),
   },
   (table) => ({
     userIdx: index('sessions_user_idx').on(table.userId),
+  })
+);
+
+export const auditEvents = sqliteTable(
+  'audit_events',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    occurredAt: integer('occurred_at').notNull(),
+    actorUserId: text('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+    actorKind: text('actor_kind').notNull(),
+    action: text('action').notNull(),
+    targetType: text('target_type'),
+    targetId: text('target_id'),
+    details: text('details'),
+  },
+  (table) => ({
+    occurredIdx: index('audit_events_occurred_idx').on(table.occurredAt),
+    targetIdx: index('audit_events_target_idx').on(table.targetType, table.targetId),
+  })
+);
+
+export const accountEvents = sqliteTable(
+  'account_events',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    occurredAt: integer('occurred_at').notNull(),
+    device: text('device'),
+    network: text('network'),
+    signInMethod: text('sign_in_method'),
+    count: integer('count'),
+    sessionId: text('session_id'),
+  },
+  (table) => ({
+    userTimeIdx: index('account_events_user_time_idx').on(table.userId, table.occurredAt),
   })
 );
 
@@ -540,6 +589,7 @@ export const reminders = sqliteTable(
     nextDueOdometer: integer('next_due_odometer'),
     startDate: integer('start_date', { mode: 'timestamp' }).notNull(),
     endDate: integer('end_date', { mode: 'timestamp' }),
+    timeZone: text('time_zone'),
     // PRAGMA foreign_keys is a no-op inside the migrator's transaction, so table rebuilds must go child-first.
     nextDueDate: integer('next_due_date', { mode: 'timestamp' }),
     expenseCategory: text('expense_category'),
@@ -599,9 +649,13 @@ export const reminderNotifications = sqliteTable(
   (table) => ({
     userUnreadIdx: index('rn_user_unread_idx').on(table.userId, table.isRead),
     // SQLite treats NULLs as distinct in a UNIQUE index, so mileage rows (null dueDate) are not constrained here.
-    reminderDueIdx: uniqueIndex('rn_reminder_due_idx').on(table.reminderId, table.dueDate),
-    reminderOdoIdx: uniqueIndex('rn_reminder_odo_idx')
-      .on(table.reminderId, table.dueOdometer)
+    reminderDueIdx: uniqueIndex('rn_reminder_user_due_idx').on(
+      table.reminderId,
+      table.userId,
+      table.dueDate
+    ),
+    reminderOdoIdx: uniqueIndex('rn_reminder_user_odo_idx')
+      .on(table.reminderId, table.userId, table.dueOdometer)
       .where(sql`${table.dueOdometer} IS NOT NULL`),
   })
 );
@@ -623,6 +677,10 @@ export const vehicleShares = sqliteTable(
     level: text('level').notNull(),
     status: text('status').notNull().default('pending'),
     invitedEmail: text('invited_email'),
+    financialsShownBy: text('financials_shown_by').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    expiresAt: integer('expires_at', { mode: 'timestamp' }),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
@@ -635,6 +693,32 @@ export const vehicleShares = sqliteTable(
       .where(sql`shared_with_id is null and status = 'pending'`),
     sharedWithIdx: index('vehicle_shares_shared_with_idx').on(table.sharedWithId, table.status),
     ownerIdx: index('vehicle_shares_owner_idx').on(table.ownerId),
+  })
+);
+
+export const shareNotifications = sqliteTable(
+  'share_notifications',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    vehicleId: text('vehicle_id')
+      .notNull()
+      .references(() => vehicles.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['invited', 'accepted', 'role_changed', 'removed'] }).notNull(),
+    vehicleName: text('vehicle_name').notNull(),
+    personName: text('person_name'),
+    level: text('level'),
+    isRead: integer('is_read', { mode: 'boolean' }).notNull().default(false),
+    createdAt: integer('created_at', { mode: 'timestamp_ms' })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (table) => ({
+    userUnreadIdx: index('share_notifications_user_unread_idx').on(table.userId, table.isRead),
   })
 );
 
@@ -922,6 +1006,8 @@ export type NewReminderNotification = typeof reminderNotifications.$inferInsert;
 
 export type VehicleShare = typeof vehicleShares.$inferSelect;
 export type NewVehicleShare = typeof vehicleShares.$inferInsert;
+
+export type ShareNotification = typeof shareNotifications.$inferSelect;
 
 export type PushSubscription = typeof pushSubscriptions.$inferSelect;
 export type NewPushSubscription = typeof pushSubscriptions.$inferInsert;

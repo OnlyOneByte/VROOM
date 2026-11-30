@@ -3,6 +3,7 @@
 	import { focusFirstButton, focusFirstProblem, landOn } from '#lib/utils/focus.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { Bot, Sparkles, Plus, LoaderCircle, Pencil, Trash2 } from '@lucide/svelte';
+	import EmptyState from '#lib/components/common/empty-state.svelte';
 	import HowItWorks from '#lib/components/common/how-it-works.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -27,6 +28,7 @@
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { oldestFirst } from '#lib/utils/provider-order.ts';
 	import ProviderFields, {
+		credentialsUpdate,
 		fieldConfig,
 		fieldErrorsFrom,
 		fieldSecrets,
@@ -65,7 +67,7 @@
 			description:
 				'Connect a chat-AI provider to ask questions about your vehicles and costs. Bring your own key — your questions are sent only to the provider you choose. The assistant is read-only and can never change your data. For maximum privacy, self-host with Ollama.',
 			noun: 'assistant provider',
-			addLabel: 'Add AI assistant',
+			addLabel: 'Add AI provider',
 			summary: 'Ask an AI about your vehicles and costs with your own key.',
 			dialogNote:
 				'The API key is stored encrypted and never shown again. Your questions are sent only to this provider when you chat.',
@@ -105,6 +107,7 @@
 	let formDisplayName = $state('');
 	let fieldValues = $state<Record<string, string>>({});
 	let secretValues = $state<Record<string, string>>({});
+	let clearedSecrets = $state<string[]>([]);
 	let fieldErrors = $state<Record<string, string>>({});
 	let dialogFields = $state<HTMLElement | null>(null);
 	let isSaving = $state(false);
@@ -126,13 +129,16 @@
 			(builtins[0] ? builtinId(builtins[0]) : null)
 	);
 
-	async function useAsDefault(p: { id: string; displayName: string }) {
+	async function useAsDefault(p: { id: string; displayName: string }, trigger: HTMLElement) {
 		if (savingDefaultId) return;
 		savingDefaultId = p.id;
+		const row = trigger.closest<HTMLElement>('[data-choice-row]');
 		try {
 			await settingsApi.updateSettings({ providerDefaults: { [copy.capability]: p.id } });
 			savedDefaultId = p.id;
 			defaultsUnknown = false;
+			const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+			row?.scrollIntoView?.({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
 			appStore.showSuccess(`${copy.feature} now uses ${p.displayName}.`);
 		} catch (e) {
 			appStore.showError(`Couldn't change the provider. ${userFacingErrorMessage(e)}`);
@@ -208,6 +214,7 @@
 	function resetFields() {
 		fieldValues = selectedEntry ? initialFieldValues(selectedEntry, editingConfig) : {};
 		secretValues = {};
+		clearedSecrets = [];
 		fieldErrors = {};
 	}
 
@@ -220,7 +227,14 @@
 	let canSave = $derived(
 		formDisplayName.trim().length > 0 &&
 			!!selectedEntry &&
-			fieldsReady(selectedEntry, fieldValues, secretValues, editingConfig, editingSecrets)
+			fieldsReady(
+				selectedEntry,
+				fieldValues,
+				secretValues,
+				editingConfig,
+				editingSecrets,
+				clearedSecrets
+			)
 	);
 
 	async function handleSave() {
@@ -230,6 +244,7 @@
 		try {
 			const config = fieldConfig(entry, fieldValues);
 			const credentials = fieldSecrets(entry, secretValues);
+			const changedCredentials = credentialsUpdate(entry, secretValues, clearedSecrets);
 
 			if (editingId === null) {
 				await providerApi.createProvider({
@@ -244,7 +259,7 @@
 				await providerApi.updateProvider(editingId, {
 					displayName: formDisplayName.trim(),
 					config,
-					...(Object.keys(credentials).length > 0 && { credentials })
+					...(changedCredentials && { credentials: changedCredentials })
 				});
 				appStore.showSuccess(`${formDisplayName.trim()} updated`);
 			}
@@ -291,7 +306,7 @@
 		<Button
 			variant="outline"
 			aria-disabled={savingDefaultId !== null}
-			onclick={() => useAsDefault(provider)}
+			onclick={event => useAsDefault(provider, event.currentTarget)}
 		>
 			{#if savingDefaultId === provider.id}
 				<LoaderCircle class="animate-spin" aria-hidden="true" />
@@ -310,16 +325,16 @@
 	class="outline-none"
 	bind:ref={content}
 >
-	<CardHeader>
+	<CardHeader class="max-sm:flex max-sm:flex-col max-sm:items-stretch">
 		<CardTitle level={2} id="{copy.anchor}-title" class="text-base">{copy.title}</CardTitle>
-		<CardAction>
+		<CardAction class="max-sm:order-2 max-sm:mt-1 max-sm:self-start">
 			<Button variant="outline" onclick={openCreate} data-testid="{domain}-add-provider">
 				<Plus aria-hidden="true" />
 				{copy.addLabel}
 			</Button>
 		</CardAction>
 		<CardDescription>{copy.summary}</CardDescription>
-		<HowItWorks>
+		<HowItWorks class="max-sm:order-3">
 			<p class="text-sm text-muted-foreground">{copy.description}</p>
 		</HowItWorks>
 	</CardHeader>
@@ -335,12 +350,22 @@
 				<Button variant="outline" onclick={retryLoad}>Retry</Button>
 			</div>
 		{:else if providers.length === 0 && builtins.length === 0}
-			<p class="text-sm text-muted-foreground">No {copy.noun} connected</p>
+			<EmptyState level={3}>
+				{#snippet icon()}<div class="mb-4 rounded-full bg-muted p-4">
+						<Icon class="h-8 w-8 text-muted-foreground" aria-hidden="true" />
+					</div>{/snippet}
+				{#snippet title()}No {copy.noun} yet{/snippet}
+				{#snippet description()}Add one with your own key to use {copy.useFor}.{/snippet}
+			</EmptyState>
 		{:else}
 			<div class="divide-y">
 				{#each builtins as entry (entry.id)}
 					{@const id = builtinId(entry)}
-					<div class="space-y-3 py-3 first:pt-0" data-testid="{domain}-builtin-row">
+					<div
+						class="scroll-mb-20 space-y-3 py-3 first:pt-0 lg:scroll-mb-44 short:scroll-mb-44"
+						data-choice-row
+						data-testid="{domain}-builtin-row"
+					>
 						<div class="flex min-w-0 items-center gap-3">
 							<div
 								class="flex size-11 shrink-0 items-center justify-center rounded-(--r-md) border border-border bg-sunk"
@@ -364,7 +389,11 @@
 					</div>
 				{/each}
 				{#each providers as provider (provider.id)}
-					<div class="space-y-3 py-3 first:pt-0" data-testid="{domain}-provider-row">
+					<div
+						class="scroll-mb-20 space-y-3 py-3 first:pt-0 lg:scroll-mb-44 short:scroll-mb-44"
+						data-choice-row
+						data-testid="{domain}-provider-row"
+					>
 						<div class="flex items-center justify-between gap-2">
 							<div class="flex min-w-0 items-center gap-3">
 								<div
@@ -472,6 +501,7 @@
 					savedSecrets={editingSecrets}
 					bind:values={fieldValues}
 					bind:secretValues
+					bind:clearedSecrets
 					errors={fieldErrors}
 				/>
 			{/if}

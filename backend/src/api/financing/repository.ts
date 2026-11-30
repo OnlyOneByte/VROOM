@@ -65,11 +65,19 @@ export interface DatedPayment {
   amount: number;
 }
 
-export function amortizedBalance(
+export interface ScheduledPayment<P extends DatedPayment = DatedPayment> {
+  payment: P;
+  paymentNumber: number;
+  principalAmount: number;
+  interestAmount: number;
+  remainingBalance: number;
+}
+
+export function amortizedSchedule<P extends DatedPayment>(
   terms: AmortizationTerms,
-  payments: DatedPayment[],
+  payments: P[],
   timeZone?: string
-): number {
+): ScheduledPayment<P>[] {
   const monthlyRate =
     terms.financingType === 'loan' && terms.apr && terms.apr > 0 ? terms.apr / 100 / 12 : 0;
   const ordered = [...payments].sort((a, b) => a.date.getTime() - b.date.getTime());
@@ -78,13 +86,30 @@ export function amortizedBalance(
   let accruedMonths = first
     ? Math.max(0, elapsedMonths(terms.startDate, first.date, timeZone) - 1)
     : 0;
-  for (const payment of ordered) {
+  return ordered.map((payment, index) => {
     const months = Math.max(accruedMonths, elapsedMonths(terms.startDate, payment.date, timeZone));
     const interest = Math.round(balance * monthlyRate * (months - accruedMonths));
     accruedMonths = months;
+    const interestPaid = Math.min(payment.amount, interest);
     balance = Math.max(0, balance + interest - payment.amount);
-  }
-  return balance;
+    return {
+      payment,
+      paymentNumber: index + 1,
+      principalAmount: payment.amount - interestPaid,
+      interestAmount: interestPaid,
+      remainingBalance: balance,
+    };
+  });
+}
+
+export function amortizedBalance(
+  terms: AmortizationTerms,
+  payments: DatedPayment[],
+  timeZone?: string
+): number {
+  return (
+    amortizedSchedule(terms, payments, timeZone).at(-1)?.remainingBalance ?? terms.originalAmount
+  );
 }
 
 export class FinancingRepository extends BaseRepository<VehicleFinancing, NewVehicleFinancing> {
@@ -106,49 +131,29 @@ export class FinancingRepository extends BaseRepository<VehicleFinancing, NewVeh
     return balances.get(financingId) ?? 0;
   }
 
+  async computeSchedule(
+    financingId: string,
+    timeZone?: string
+  ): Promise<ScheduledPayment<DatedPayment & { id: string }>[]> {
+    const { records, paymentsByFinancing } = await this.loadAmortization([financingId]);
+    const record = records[0];
+    if (!record) return [];
+    return amortizedSchedule(record, paymentsByFinancing.get(record.id) ?? [], timeZone);
+  }
+
   async computeBalances(financingIds: string[], timeZone?: string): Promise<Map<string, number>> {
     const balances = new Map<string, number>();
     if (financingIds.length === 0) {
       return balances;
     }
     try {
-      const records = await this.db
-        .select({
-          id: vehicleFinancing.id,
-          originalAmount: vehicleFinancing.originalAmount,
-          apr: vehicleFinancing.apr,
-          startDate: vehicleFinancing.startDate,
-          financingType: vehicleFinancing.financingType,
-        })
-        .from(vehicleFinancing)
-        .where(inArray(vehicleFinancing.id, financingIds));
-
-      const paymentRows = await this.db
-        .select({
-          sourceId: expenses.sourceId,
-          date: expenses.date,
-          amount: expenses.expenseAmount,
-        })
-        .from(expenses)
-        .where(and(eq(expenses.sourceType, 'financing'), inArray(expenses.sourceId, financingIds)))
-        .orderBy(asc(expenses.date), asc(expenses.id));
-
-      const paymentsByFinancing = new Map<string, DatedPayment[]>();
-      for (const row of paymentRows) {
-        if (row.sourceId) {
-          const list = paymentsByFinancing.get(row.sourceId) ?? [];
-          list.push({ date: row.date, amount: row.amount });
-          paymentsByFinancing.set(row.sourceId, list);
-        }
-      }
-
+      const { records, paymentsByFinancing } = await this.loadAmortization(financingIds);
       for (const record of records) {
         balances.set(
           record.id,
           amortizedBalance(record, paymentsByFinancing.get(record.id) ?? [], timeZone)
         );
       }
-
       return balances;
     } catch (error) {
       logger.error('Error batch-computing financing balances', {
@@ -157,5 +162,39 @@ export class FinancingRepository extends BaseRepository<VehicleFinancing, NewVeh
       });
       throw new DatabaseError('Failed to compute financing balances', error);
     }
+  }
+
+  private async loadAmortization(financingIds: string[]) {
+    const records = await this.db
+      .select({
+        id: vehicleFinancing.id,
+        originalAmount: vehicleFinancing.originalAmount,
+        apr: vehicleFinancing.apr,
+        startDate: vehicleFinancing.startDate,
+        financingType: vehicleFinancing.financingType,
+      })
+      .from(vehicleFinancing)
+      .where(inArray(vehicleFinancing.id, financingIds));
+
+    const paymentRows = await this.db
+      .select({
+        id: expenses.id,
+        sourceId: expenses.sourceId,
+        date: expenses.date,
+        amount: expenses.expenseAmount,
+      })
+      .from(expenses)
+      .where(and(eq(expenses.sourceType, 'financing'), inArray(expenses.sourceId, financingIds)))
+      .orderBy(asc(expenses.date), asc(expenses.id));
+
+    const paymentsByFinancing = new Map<string, (DatedPayment & { id: string })[]>();
+    for (const row of paymentRows) {
+      if (row.sourceId) {
+        const list = paymentsByFinancing.get(row.sourceId) ?? [];
+        list.push({ id: row.id, date: row.date, amount: row.amount });
+        paymentsByFinancing.set(row.sourceId, list);
+      }
+    }
+    return { records, paymentsByFinancing };
   }
 }

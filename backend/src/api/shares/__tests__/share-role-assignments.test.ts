@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { appContext } from '../../../app-context';
+import { clearRateLimits } from '../../../middleware/rate-limit';
 import { builtInRoleId, grantShareRole } from '../../../permissions/grants';
 import {
   createTestApp,
@@ -50,6 +51,7 @@ describe('share transitions read the share inside their transaction', () => {
   test('a racing accept and revoke always leave the status and roles in agreement', async () => {
     const invitee = await createInvitee(ctx, 'racer');
     for (let round = 0; round < 25; round++) {
+      clearRateLimits();
       const vehicleId = await seedVehicle(ctx, { nickname: `Race ${round}` });
       const invite = await ctx.authed('POST', '/api/v1/shares', {
         vehicleId,

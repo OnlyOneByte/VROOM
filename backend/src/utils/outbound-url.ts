@@ -1,6 +1,6 @@
 import { lookup } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
-import { and, count, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, count, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { DEMO_USER_ID } from '../api/auth/demo-account';
 import { appContext } from '../app-context';
 import { CONFIG } from '../config';
@@ -135,10 +135,16 @@ interface PrivateTargetRule {
 export interface PrivateEndpointPolicy {
   allowAll: boolean;
   rules: readonly PrivateTargetRule[];
+  adminOnly?: boolean;
 }
 
 export const BLOCK_PRIVATE: PrivateEndpointPolicy = { allowAll: false, rules: [] };
 export const ALLOW_PRIVATE: PrivateEndpointPolicy = { allowAll: true, rules: [] };
+export const ADMIN_ONLY_PRIVATE: PrivateEndpointPolicy = {
+  allowAll: false,
+  rules: [],
+  adminOnly: true,
+};
 
 function familyOf(address: string): 'ipv4' | 'ipv6' {
   return isIP(address) === 6 ? 'ipv6' : 'ipv4';
@@ -229,12 +235,6 @@ export async function privateEndpointPolicy(): Promise<PrivateEndpointPolicy> {
 export const PRIVATE_NETWORK_PERMISSION = 'server.private_network.use';
 
 export async function isNetworkAdmin(userId: string): Promise<boolean> {
-  const row = await appContext()
-    .asyncDb.select({ email: users.email })
-    .from(users)
-    .where(eq(users.id, userId))
-    .then(firstRow);
-  if (row?.email && CONFIG.adminEmails.includes(row.email.toLowerCase())) return true;
   const server = { kind: 'server' } as const;
   const resolver = await resolverFor(userId, [server]);
   return resolver.can(PRIVATE_NETWORK_PERMISSION, server).allow;
@@ -271,7 +271,7 @@ export async function privateEndpointPolicyFor(ownerId: string): Promise<Private
   const { allow, block } = CONFIG.privateProviderEndpoints;
   if (block) return BLOCK_PRIVATE;
   if (CONFIG.adminEmails.length === 0) return privateEndpointPolicy();
-  if (!(await isNetworkAdmin(ownerId))) return BLOCK_PRIVATE;
+  if (!(await isNetworkAdmin(ownerId))) return ADMIN_ONLY_PRIVATE;
   return allow.trim() === '' ? ALLOW_PRIVATE : privateEndpointPolicy();
 }
 
@@ -316,6 +316,32 @@ function mayReachPrivateByName(policy: PrivateEndpointPolicy, url: URL): boolean
 
 export class EndpointNotAllowedError extends ValidationError {}
 
+export class AdminOnlyTargetError extends EndpointNotAllowedError {}
+
+export class PlainHttpHostError extends EndpointNotAllowedError {
+  constructor(
+    message: string,
+    readonly url: URL,
+    readonly label: string
+  ) {
+    super(message);
+  }
+}
+
+export async function explainRefusal(error: unknown): Promise<unknown> {
+  if (!(error instanceof PlainHttpHostError)) return error;
+  let addresses: string[];
+  try {
+    addresses = await outboundResolver.lookup(error.url.hostname);
+  } catch {
+    return error;
+  }
+  if (!addresses.some((address) => classifyAddress(address) === 'private')) return error;
+  return new AdminOnlyTargetError(
+    `${error.label} is on the private network, which only this server's admin may use`
+  );
+}
+
 function assertTargetAllowed(
   kind: AddressClass,
   url: URL,
@@ -326,6 +352,11 @@ function assertTargetAllowed(
   if (kind === 'forbidden')
     throw new EndpointNotAllowedError(`${label} must point to a public host`);
   if (kind === 'private' && !privateTargetAllowed(policy, url, address)) {
+    if (policy.adminOnly) {
+      throw new AdminOnlyTargetError(
+        `${label} is on the private network, which only this server's admin may use`
+      );
+    }
     throw new EndpointNotAllowedError(
       `${label} must point to a public host: this server doesn't allow private network addresses`
     );
@@ -375,6 +406,7 @@ export function assertSafeOutboundUrl(
     const address = literalAddress(host) ?? (isLocalhostName(host) ? '127.0.0.1' : null);
     assertTargetAllowed(kind, url, address, label, policy);
   } else if (url.protocol !== 'https:' && !mayReachPrivateByName(policy, url)) {
+    if (policy.adminOnly) throw new PlainHttpHostError(`${label} must use https`, url, label);
     throw new EndpointNotAllowedError(`${label} must use https`);
   }
   return url;
@@ -407,7 +439,14 @@ export async function resolveSafeOutboundTarget(
   return { url, addresses };
 }
 
-const CONNECT_FAILURE_CODES = new Set(['ConnectionRefused', 'FailedToOpenSocket']);
+const CONNECT_FAILURE_CODES = new Set([
+  'ConnectionRefused',
+  'FailedToOpenSocket',
+  'ECONNREFUSED',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'EADDRNOTAVAIL',
+]);
 
 function isConnectFailure(err: unknown): boolean {
   const code = (err as { code?: unknown } | null)?.code;

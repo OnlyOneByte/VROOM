@@ -1,4 +1,5 @@
 import { appContext, repos } from '../../app-context';
+import { CONFIG } from '../../config';
 import type { Photo, PhotoRef } from '../../db/schema';
 import {
   NotFoundError,
@@ -105,6 +106,40 @@ async function ownerDefaultProvider(
   }
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1_048_576) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1_048_576).toFixed(1)} MB`;
+}
+
+async function assertUnderShareeCap(ownerId: string, uploaderId: string, size: number) {
+  const cap = CONFIG.shareePhotoCapBytes;
+  if (cap === 0) {
+    throw new PayloadTooLargeError(
+      "People a car is shared with can't add photos to its owner's storage on this server."
+    );
+  }
+  const used = (await repos().photos.bytesAddedBy(ownerId, [uploaderId])).get(uploaderId) ?? 0;
+  if (used + size > cap) {
+    throw new PayloadTooLargeError(
+      `You've used ${formatBytes(used)} of the ${formatBytes(cap)} you can add to this owner's photo storage. Remove some of your photos or ask the owner for help.`
+    );
+  }
+}
+
+const memberUploads = new Map<string, Promise<unknown>>();
+
+async function oneAtATime<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const run = (memberUploads.get(key) ?? Promise.resolve()).then(work, work);
+  const settled = run.catch(() => undefined);
+  memberUploads.set(key, settled);
+  try {
+    return await run;
+  } finally {
+    if (memberUploads.get(key) === settled) memberUploads.delete(key);
+  }
+}
+
 export async function uploadPhotoForEntity(
   entityType: string,
   entityId: string,
@@ -120,6 +155,20 @@ export async function uploadPhotoForEntity(
     throw new PayloadTooLargeError('Photo must be under 10MB');
   }
 
+  if (ownerId === userId) return storePhoto(entityType, entityId, userId, ownerId, file);
+  return oneAtATime(`${ownerId}:${userId}`, async () => {
+    await assertUnderShareeCap(ownerId, userId, file.size);
+    return storePhoto(entityType, entityId, userId, ownerId, file);
+  });
+}
+
+async function storePhoto(
+  entityType: string,
+  entityId: string,
+  userId: string,
+  ownerId: string,
+  file: File
+): Promise<Photo> {
   const category = ENTITY_TO_CATEGORY[entityType];
   if (!category) {
     throw new ValidationError(`No photo category mapping for entity type: ${entityType}`);
@@ -158,18 +207,7 @@ export async function uploadPhotoForEntity(
     fileSize: file.size,
   });
 
-  const backups = await storageProviderRegistry.getBackupProviders(ownerId, category);
-  for (const backup of backups) {
-    if (!capabilitiesOf(backup.provider).arbitraryFiles && !isImageMimeType(file.type)) {
-      continue;
-    }
-    await repos().photoRefs.create({
-      photoId: photo.id,
-      providerId: backup.providerId,
-      storageRef: '',
-      status: 'pending',
-    });
-  }
+  await addPendingBackupRefs(photo.id, ownerId, category, file.type);
 
   const existingPhotos = await repos().photos.findByEntity(entityType, entityId);
   if (existingPhotos.length === 1) {
@@ -253,6 +291,64 @@ interface PhotoServeMetadata {
   mimeType: string;
 }
 
+async function addPendingBackupRefs(
+  photoId: string,
+  ownerId: string,
+  category: PhotoCategory,
+  mimeType: string
+): Promise<void> {
+  const backups = await storageProviderRegistry.getBackupProviders(ownerId, category);
+  for (const backup of backups) {
+    if (!capabilitiesOf(backup.provider).arbitraryFiles && !isImageMimeType(mimeType)) continue;
+    await repos().photoRefs.create({
+      photoId,
+      providerId: backup.providerId,
+      storageRef: '',
+      status: 'pending',
+    });
+  }
+}
+
+export async function storeRestoredPhoto(photo: Photo, buffer: Buffer): Promise<void> {
+  if (!ALLOWED_MIME_TYPES.includes(photo.mimeType)) {
+    throw new UnprocessableEntityError(`Photo type ${photo.mimeType} is not allowed`);
+  }
+  if (buffer.length > MAX_FILE_SIZE) throw new PayloadTooLargeError('Photo must be under 10MB');
+  const category = ENTITY_TO_CATEGORY[photo.entityType];
+  if (!category) {
+    throw new ValidationError(`No photo category mapping for entity type: ${photo.entityType}`);
+  }
+  const { provider, providerId, folderPath } = await storageProviderRegistry.getDefaultProvider(
+    photo.userId,
+    category
+  );
+  if (!capabilitiesOf(provider).arbitraryFiles && !isImageMimeType(photo.mimeType)) {
+    throw new ValidationError(`${provider.type} stores images only`);
+  }
+  const storageRef = await provider.upload({
+    fileName: photo.fileName,
+    buffer,
+    mimeType: photo.mimeType,
+    entityType: photo.entityType,
+    entityId: photo.entityId,
+    pathHint: folderPath,
+  });
+  try {
+    await repos().photoRefs.create({
+      photoId: photo.id,
+      providerId,
+      storageRef: storageRef.externalId,
+      externalUrl: storageRef.externalUrl ?? null,
+      status: 'active',
+      syncedAt: new Date(),
+    });
+  } catch (error) {
+    await removeFailedUpload(provider, providerId, storageRef, undefined);
+    throw error;
+  }
+  await addPendingBackupRefs(photo.id, photo.userId, category, photo.mimeType);
+}
+
 export async function getPhotoServeMetadataForEntity(
   entityType: string,
   entityId: string,
@@ -270,8 +366,14 @@ export async function getPhotoThumbnailForEntity(
   userId: string
 ): Promise<{ buffer: Buffer; mimeType: string }> {
   const photo = await requireEntityPhoto(entityType, entityId, photoId, userId);
+  return { buffer: await readPhotoBytes(photo), mimeType: photo.mimeType };
+}
 
-  const category = ENTITY_TO_CATEGORY[entityType];
+export async function readPhotoBytes(
+  photo: Pick<Photo, 'id' | 'userId' | 'entityType'>
+): Promise<Buffer> {
+  const photoId = photo.id;
+  const category = ENTITY_TO_CATEGORY[photo.entityType];
 
   let ref = null;
   if (category) {
@@ -299,12 +401,10 @@ export async function getPhotoThumbnailForEntity(
   }
 
   const provider = await storageProviderRegistry.getProvider(ref.providerId, photo.userId);
-  const buffer = await provider.download(
+  return provider.download(
     { providerType: provider.type, externalId: ref.storageRef },
     { maxBytes: MAX_FILE_SIZE }
   );
-
-  return { buffer, mimeType: photo.mimeType };
 }
 
 export async function setCoverPhotoForEntity(

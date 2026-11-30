@@ -42,6 +42,11 @@
 		endpoint: {
 			title: 'This server only allows public https:// addresses.',
 			detail: 'Change the address to a public https:// one, then test again.'
+		},
+		admin_only: {
+			title: 'Private network targets need an admin.',
+			detail:
+				"If you're this server's listed admin, sign in again, then test again. Otherwise, ask the admin or use a public https:// address."
 		}
 	};
 

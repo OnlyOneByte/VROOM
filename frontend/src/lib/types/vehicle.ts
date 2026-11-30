@@ -30,6 +30,7 @@ export interface Vehicle {
 	ownerCurrency?: string;
 	carShareEnabled?: boolean;
 	carShare?: { enabled: boolean; manage: boolean; record: boolean };
+	managesSharing?: boolean;
 	createdAt: string;
 	updatedAt: string;
 }

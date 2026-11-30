@@ -37,7 +37,7 @@ async function saveFromVehicle(page: Page) {
 	await page.getByRole('button', { name: /More details/ }).click();
 	await page.getByLabel('Description (optional)').fill('Car wash on Elm');
 	await page.getByRole('button', { name: 'Save expense' }).click();
-	await expect(page).toHaveURL(new RegExp(`${VEHICLE}$`));
+	await expect(page).toHaveURL(url => url.pathname === VEHICLE);
 }
 
 async function reopenOnceSynced(page: Page, answered: Promise<void>) {

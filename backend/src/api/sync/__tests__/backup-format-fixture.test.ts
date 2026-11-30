@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import AdmZip from 'adm-zip';
 import { CONFIG } from '../../../config';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
+import { ZipArchive } from '../../../test-helpers/zip-archive';
 import { restoreService } from '../restore';
 
 const FIXTURE_DIR = join(import.meta.dir, 'fixtures', 'backup-2.0.0');
@@ -32,7 +32,7 @@ function fixtureFiles(): string[] {
 }
 
 function fixtureZip(version?: string): Buffer {
-  const zip = new AdmZip();
+  const zip = new ZipArchive();
   for (const name of fixtureFiles()) {
     let content = readFileSync(join(FIXTURE_DIR, name), 'utf-8');
     if (name === 'metadata.json' && version) {
@@ -94,14 +94,14 @@ describe('the frozen 2.0.0 backup fixture', () => {
   });
 
   test('a backup from a newer minor version is refused with a clear message', async () => {
-    const details = await restoreError(fixtureZip('3.2.0'));
+    const details = await restoreError(fixtureZip('3.3.0'));
 
     expect(details.join('\n')).toMatch(/newer version of VROOM.*Update VROOM/);
     expect(await count('vehicles')).toBe(0);
   });
 
   test('a backup from a newer major version is refused with a clear message', async () => {
-    setCurrentVersion('3.2.0');
+    setCurrentVersion('3.3.0');
 
     const details = await restoreError(fixtureZip('4.0.0'));
 

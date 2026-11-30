@@ -218,6 +218,97 @@
       "when": 1795879267159,
       "tag": "0030_community_release_members",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1795928689353,
+      "tag": "0031_user_time_zone",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1795944503850,
+      "tag": "0032_notification_per_recipient",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1795954470497,
+      "tag": "0033_share_invite_expiry",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1795960515380,
+      "tag": "0034_reminder_time_zone",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "6",
+      "when": 1795961741436,
+      "tag": "0035_reminder_creator_time_zone",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1795966784575,
+      "tag": "0036_session_details",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "6",
+      "when": 1795968808123,
+      "tag": "0037_assistant_access_for_custom_roles",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1795978541507,
+      "tag": "0038_assistant_off_for_shared_members",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "6",
+      "when": 1795985535207,
+      "tag": "0039_account_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1795997582933,
+      "tag": "0040_account_event_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "6",
+      "when": 1796000995881,
+      "tag": "0041_share_financials_switch",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "6",
+      "when": 1796018959175,
+      "tag": "0042_audit_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "6",
+      "when": 1796035518131,
+      "tag": "0043_share_notifications",
+      "breakpoints": true
     }
   ]
 }

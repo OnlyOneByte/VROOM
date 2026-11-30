@@ -15,7 +15,7 @@
 	/>
 </svelte:head>
 
-<div class="mx-auto w-full max-w-2xl lg:max-w-5xl">
+<div class="mx-auto w-full max-w-2xl pb-14 lg:max-w-5xl lg:pb-38 short:pb-38">
 	<div class="mb-6">
 		<PageHeader
 			title="AI helpers"

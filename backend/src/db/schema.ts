@@ -42,6 +42,7 @@ export type {
   ReminderVehicle,
   Role,
   Session,
+  ShareNotification,
   SplitMethod,
   SyncState,
   Trip,
@@ -69,6 +70,8 @@ export const userProviders = active(sqlite.userProviders, pg.userProviders);
 export const userPreferences = active(sqlite.userPreferences, pg.userPreferences);
 export const syncState = active(sqlite.syncState, pg.syncState);
 export const sessions = active(sqlite.sessions, pg.sessions);
+export const accountEvents = active(sqlite.accountEvents, pg.accountEvents);
+export const auditEvents = active(sqlite.auditEvents, pg.auditEvents);
 export const odometerEntries = active(sqlite.odometerEntries, pg.odometerEntries);
 export const trips = active(sqlite.trips, pg.trips);
 export const photos = active(sqlite.photos, pg.photos);
@@ -77,6 +80,7 @@ export const reminders = active(sqlite.reminders, pg.reminders);
 export const reminderVehicles = active(sqlite.reminderVehicles, pg.reminderVehicles);
 export const reminderNotifications = active(sqlite.reminderNotifications, pg.reminderNotifications);
 export const vehicleShares = active(sqlite.vehicleShares, pg.vehicleShares);
+export const shareNotifications = active(sqlite.shareNotifications, pg.shareNotifications);
 export const roles = active(sqlite.roles, pg.roles);
 export const rolePermissions = active(sqlite.rolePermissions, pg.rolePermissions);
 export const roleAssignments = active(sqlite.roleAssignments, pg.roleAssignments);

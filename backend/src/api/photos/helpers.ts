@@ -1,6 +1,8 @@
 import type { Context } from 'hono';
 import { repos } from '../../app-context';
+import { CONFIG } from '../../config';
 import { NotFoundError, ValidationError } from '../../errors';
+import { rateLimiter } from '../../middleware';
 import type { ResourceOf } from '../../permissions/authorize';
 import type { Resource } from '../../permissions/resolve';
 import {
@@ -9,6 +11,11 @@ import {
   seesFinancials,
 } from '../../utils/vehicle-access';
 import { policyDocumentResources } from '../insurance/access';
+
+export const photoUploadLimiter = rateLimiter({
+  ...CONFIG.rateLimit.photoUpload,
+  keyGenerator: (c) => `photoUpload:${c.get('user').id}`,
+});
 
 export async function validateEntityOwnership(
   entityType: string,

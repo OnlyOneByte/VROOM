@@ -5,7 +5,8 @@ Self-hosting VROOM with Docker.
 ## Requirements
 
 - Docker 20.10+ with Compose v2
-- 1 CPU core, 512MB RAM, 2GB disk plus database growth
+- 1 CPU core, 512MB RAM, 2GB disk plus database growth. Restoring a backup that includes photos
+  needs more: see [Backups with photos](#backups-with-photos)
 - HTTPS. The session cookie is set `Secure` when `NODE_ENV=production`, so login does not
   work over plain HTTP in a production container.
 
@@ -19,6 +20,7 @@ cp docs/examples/.env.example .env
 # fill in .env — at minimum the two Google OAuth values and PROVIDER_ENCRYPTION_KEY,
 # whose placeholder is deliberately invalid so an unedited copy fails loudly
 mkdir -p data          # the bind-mounted DATA_PATH must exist before first start
+sudo chown 1000:1000 data   # the backend runs as uid 1000 and must be able to write vroom.db
 docker compose up -d
 ```
 
@@ -107,8 +109,8 @@ These have defaults, but the defaults only suit localhost.
 | `FRONTEND_PORT` | `3000` | Host port in the example stacks |
 | `ORIGIN` | unset (derived from the request) | Frontend container only. The public origin the server reports, e.g. `https://yourdomain.com`, instead of deriving it from the request headers. Read at startup, so a change needs a container restart, not a rebuild. Leave it unset unless header-derived origins are wrong behind your proxy; an empty value stops the frontend from starting |
 | `HOST` | `127.0.0.1` | Address the backend binds. The default is loopback only, so a direct install is not exposed until you say so; containers need `0.0.0.0` (both Dockerfiles and example stacks set it). The backend exits naming `HOST` if this machine has no such address |
-| `DATABASE_URL` | `./data/vroom.db` | SQLite file path (or `sqlite:<path>`; surrounding spaces are ignored). Both Dockerfiles and example stacks set `/app/data/vroom.db`. Opt-in Postgres (#1635, in progress): `postgres://user:password@host:5432/database` runs the Postgres migrations at startup and stops with a clear message if the server can't be reached. Any other scheme refuses to start |
-| `DATA_PATH` | `./data` | Host directory bind-mounted at `/app/data` by `docker-compose.yml`. Must exist |
+| `DATABASE_URL` | `./data/vroom.db` | SQLite file path (or `sqlite:<path>`; surrounding spaces are ignored). Both Dockerfiles and example stacks set `/app/data/vroom.db`. Opt-in Postgres (see [Postgres (opt-in)](#postgres-opt-in)): `postgres://user:password@host:5432/database` runs the Postgres migrations at startup and stops with a clear message if the server can't be reached. Any other scheme refuses to start |
+| `DATA_PATH` | `./data` | Host directory bind-mounted at `/app/data` by `docker-compose.yml`. Must exist and be writable by uid 1000 (the backend user); for a custom path, run `sudo chown 1000:1000 "$DATA_PATH"` after creating it |
 | `WAL_CHECKPOINTS` | `on` | `off` stops the backend's own WAL checkpoints (every 15 minutes, at start and at shutdown), so a replication tool such as Litestream can own them. Leave it `on` without one. SQLite only; ignored on Postgres |
 | `LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug` |
 | `TRUSTED_PROXY_IPS` | empty | Comma-separated proxy IPs or CIDR ranges whose `X-Forwarded-For` is honored. It is read from the right: the nearest address that is not a trusted proxy is the client, so an entry a client added itself is ignored. Left unset behind a reverse proxy, every anonymous request shares one rate-limit bucket keyed on the proxy's IP. An invalid entry stops the backend at startup |
@@ -117,14 +119,21 @@ These have defaults, but the defaults only suit localhost.
 | `SIGNUP_ALLOWED_DOMAINS` | empty (set by an admin) | Comma-separated email domains allowed to sign up, such as `example.com,example.org`. When set, it wins over the admin setting and locks it. Set but blank counts as unset |
 | `PRIVATE_PROVIDER_ENDPOINTS` | empty (automatic) | Which private network targets S3 endpoints and model base URLs may use. Empty, the server decides by itself: while it has one account (the demo garage doesn't count), LAN and loopback hosts are allowed, so your own Ollama or MinIO works out of the box; as soon as a second account exists, providers must use public `https://` hosts, so nobody else can make the server call your LAN or the host itself. Setting a value overrides this either way. Set `allow` to allow every LAN and loopback host, or a comma-separated list of hosts, IP addresses or CIDR ranges, each with an optional `:port`, to allow only those, e.g. `192.168.1.10:11434,minio.lan:9000` for a self-hosted Ollama and MinIO. A host name entry trusts your DNS: it matches whatever private address that name resolves to, so prefer an IP address where you can. A `/0` range is refused; use `allow` for that. Plain `http://` works only for an allowed private target. Cloud metadata and link-local addresses are refused whatever it says. Without `ADMIN_EMAILS`, every signed-in user gets the same reach, so on a server other people can sign in to, set `ADMIN_EMAILS` or list only the targets you need. An invalid entry stops the backend at startup |
 | `BLOCK_PRIVATE_PROVIDER_ENDPOINTS` | off | Set to `1` to refuse every private target even when `PRIVATE_PROVIDER_ENDPOINTS` allows some |
-| `ADMIN_EMAILS` | empty | Comma-separated sign-in emails of this server's admins. When it is set, only admins' providers may use private network targets: an admin gets what `PRIVATE_PROVIDER_ENDPOINTS` allows, or every LAN and loopback host when that is empty, however many accounts exist; everyone else's S3 endpoints and model base URLs must be public `https://` hosts. Checked when a provider is saved, tested and used, so it also applies to providers saved earlier. Set it on a home server you share, e.g. `ADMIN_EMAILS=you@example.com`, to keep your own Ollama or MinIO while nobody else can reach your LAN. At startup the backend logs a warning for an entry that isn't an email address, and while no listed address belongs to an active account |
+| `ADMIN_EMAILS` | empty | Comma-separated sign-in emails that may become this server's first admin. When it is set, only accounts whose role allows private network access (admins, by default) may use private network targets: such an account gets what `PRIVATE_PROVIDER_ENDPOINTS` allows, or every LAN and loopback host when that is empty, however many accounts exist; everyone else's S3 endpoints and model base URLs must be public `https://` hosts. Checked when a provider is saved, tested and used, so it also applies to providers saved earlier. Set it on a home server you share, e.g. `ADMIN_EMAILS=you@example.com`, to keep your own Ollama or MinIO while nobody else can reach your LAN. At startup the backend logs a warning for an entry that isn't an email address, and while no listed address belongs to an active account |
 | `DEMO_MODE` | off | Set to `1` to offer a read-only demo garage from the landing page. Anyone who can reach the instance can open it without signing in, for an hour at a time. It is a separate account the server rebuilds with sample data on every start, so it never holds or sees anyone else's data; every change is refused with 403, and it can call only the routes its read-only Demo role covers, so provider, backup, sign-in-method and assistant endpoints are closed to it. Turning it off removes the demo account on the next start |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | — | Set both to add a GitHub login button. Callback defaults to `http://localhost:3001/api/v1/auth/callback/github`; override with `GITHUB_REDIRECT_URI`. Register the OAuth app's callback URL as `https://yourdomain.com/api/v1/auth/callback`: GitHub accepts any redirect under it, so login and account linking both work |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | — | Set all three to sign in with your own OpenID Connect provider (Authentik, Keycloak, Pocket ID and the like). The backend reads `OIDC_ISSUER/.well-known/openid-configuration` at startup (5 s timeout); if that fails, or names a different issuer, it logs the error, hides the OIDC button and tries again on a later sign-in request, at most every 30 s. Accounts are keyed by issuer and subject, so changing `OIDC_ISSUER` does not carry sign-ins over: a user whose email already has an account is refused until they sign in another way and link the new identity from Profile. Sign-in uses PKCE, asks for `openid profile email` only, and refuses an account whose `email_verified` is not `true` (the string `"true"` also counts). A refusal logs whether the claim was missing or false. An issuer whose user info leaves the claim out, as Microsoft Entra ID usually does, can't be used for sign-in yet |
 | `OIDC_REDIRECT_URI` | `http://localhost:3001/api/v1/auth/callback/oidc` | OIDC login callback. Register it, and the link callback below, with your provider |
 | `OIDC_LINK_REDIRECT_URI` | derived from `OIDC_REDIRECT_URI` | Callback for linking OIDC to an account on Profile, `.../callback/link/oidc` |
+| `OIDC_PROVIDERS` | empty | More OpenID Connect providers, as a comma-separated list of ids, e.g. `authentik,keycloak`. Each id gets its own button and is set up with `OIDC_<ID>_ISSUER`, `OIDC_<ID>_CLIENT_ID`, `OIDC_<ID>_CLIENT_SECRET` and an optional `OIDC_<ID>_DISPLAY_NAME`, `OIDC_<ID>_REDIRECT_URI` (default `.../callback/<id>`) and `OIDC_<ID>_LINK_REDIRECT_URI` (default `.../callback/link/<id>`); a dash in the id is an underscore in the names (`zitadel-eu` uses `OIDC_ZITADEL_EU_*`). They work like `OIDC_*` above, and each one is turned off on its own when a setting is missing. Accounts are keyed by provider, issuer and subject, so the same person at two providers is two separate sign-ins. Ids are lowercase letters, digits and dashes, start with a letter, are at most 31 characters, and can't be `google`, `github`, `oidc`, `demo`, `link` or `provider`. Two ids whose settings would share a name, such as `acme` and `acme-link`, are refused. An invalid list stops the backend at startup. Each provider is discovered on its own, and a sign-in request waits only for the provider it uses |
 | `OIDC_DISPLAY_NAME` | `Single sign-on` | Button label: "Continue with <name>" |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | — | Web push. All three or the feature stays off. Generate with `bun run vapid:gen` |
+| `REMINDER_SCHEDULER_INTERVAL_MINUTES` | `60` | Minutes (1–60) between server runs of due reminders (notifications, pushes and recurring expenses), so they fire without anyone opening the app. At most 60, so every time zone gets a run once its start hour arrives. `0` turns the scheduler off; reminders then run only when a user opens VROOM |
+| `REMINDER_SCHEDULER_START_HOUR` | `8` | Earliest hour (0–23), in each user's own time zone, at which a scheduled run fires their reminders. The zone is the one their browser last sent; without one, the server's time is used |
+| `SHAREE_PHOTO_CAP_MB` | `500` | Most photo and document storage, in MB, that each person a car is shared with can add to that car owner's storage, counted across all of the owner's cars. Owners are never limited. `0` stops shared members adding any. Owners see each member's usage in the car's Share dialog |
+| `SHARE_INVITES_PER_HOUR` | `20` | Most vehicle-share invitations each person can send in an hour, counting new ones and ones sent again. Over it, the API answers 429 with `Retry-After` |
+| `SHARE_OPEN_INVITES_PER_VEHICLE` | `10` | Most open invitations (pending and not yet expired) one vehicle can have at once. Accepted, declined, cancelled and expired invitations don't count. Over it, the API answers 429 until one is answered, cancelled or expires |
+| `BACKUP_MAX_PHOTO_MB` | `1024` | Most photo bytes, in MB, that a backup made with "Include photos" carries. From `0` to `3072` (a ZIP can't pass 4 GiB). Past it, the oldest photos are left out and the backup records how many. `0` leaves every photo out |
 | `COMMUNITY_STATS` | `local` | `off` or `local`. With `local`, users can opt in from Settings › Community comparisons to compare their vehicles with other opted-in owners on this server. Everyone starts opted out. `off` stops the daily job and hides both the settings card and the vehicle comparison. See [Community stats](#community-stats) |
 | `LOCAL_OCR` | `on` | `on` or `off`. The built-in text reader scans receipts on this server's CPU, with no AI model or key, and is every user's receipt scanner until they add a vision provider. `off` removes it: Settings no longer offers it, a default saved as the built-in reader is ignored, and users without a vision provider are asked to add one. See [Rate limits](#rate-limits) |
 | `COMMUNITY_STATS_MIN_GROUP` | `30` | The publication threshold T: a group is published only when its noisy owner count reaches it. The guarantee's δ is ½·e^(−(T − 1)/2), about 2.5e-7 at `30` and 4e-5 at `20`. You can raise it but not lower it below `20`, where the backend refuses to start |
@@ -197,11 +206,20 @@ Alpine package fixes.
 
 | Tag | Published on |
 |---|---|
-| `latest`, `X.Y.Z`, `X.Y` | a GitHub release |
+| `X.Y.Z` (e.g. `0.1.0`) | a GitHub release (`vX.Y.Z`), pre-releases included |
+| `X.Y`, `latest` | move to the most recently published GitHub release that is not a pre-release |
 | `dev`, `main`, `main-<sha>` | every push to `main` |
 
-Both example stacks pin `:latest`, i.e. the newest release. Switch them to `:dev` to track
-`main`.
+Version tags carry no `v`: release `v0.1.0` publishes `0.1.0`. `latest` never points at an
+unreleased `main` build; use `dev` for that.
+
+Images are built when a release is first published, not when it is edited. Turning a
+pre-release into a full release later leaves `X.Y` and `latest` where they were; to move
+them, publish the next version as a full release.
+
+`docker-compose.yml` pins `0.1.0`, so it changes only when you edit the tag (see
+[Updates](#updates)). `portainer-stack.yml` uses `latest`, because its bundled auto-updater
+pulls a new image only when the tag it runs moves, so it follows each release by itself.
 
 ### Build from source
 
@@ -210,8 +228,8 @@ Build both images from the repo root under the names the compose file uses, then
 stack. Compose pulls only images that are missing locally, so it runs the ones you built:
 
 ```bash
-docker build -t ghcr.io/onlyonebyte/vroom/backend:latest backend
-docker build -t ghcr.io/onlyonebyte/vroom/frontend:latest frontend
+docker build -t ghcr.io/onlyonebyte/vroom/backend:0.1.0 backend
+docker build -t ghcr.io/onlyonebyte/vroom/frontend:0.1.0 frontend
 docker compose up -d
 ```
 
@@ -244,7 +262,11 @@ Do not route `/auth` to the backend: it is the frontend sign-in page. OAuth prov
 `/api/v1/auth/callback/*`, which the `/api/*` rule already sends to the backend.
 
 Set `CORS_ORIGINS` and `FRONTEND_URL` to the public origin, leave `PUBLIC_API_URL` empty, and
-set `TRUSTED_PROXY_IPS` to the proxy's address so rate limiting keys on the real client IP:
+set `TRUSTED_PROXY_IPS` to the proxy's address so rate limiting keys on the real client IP.
+
+Left unset, the backend sees every request as coming from the proxy. All visitors then share one
+set of the limits that apply before sign-in, so one busy or hostile client can make sign-in answer
+429 for everyone. Set too wide, a client can claim any address and get a fresh limit each time.
 
 Trust only an address that nothing but your proxy can connect from:
 
@@ -321,12 +343,14 @@ server {
     gzip on;
     gzip_types application/json text/csv text/css application/javascript image/svg+xml;
 
-    # Restoring a backup uploads a whole ZIP, which the app allows up to 50MB. nginx rejects
-    # on Content-Length before the request ever reaches the backend, so this one path needs
+    # Restoring a backup uploads a whole ZIP, which the app allows up to 50MB plus
+    # BACKUP_MAX_PHOTO_MB (1074MB by default; raise this with that setting), so a
+    # backup with photos fits. nginx rejects on Content-Length before the request ever
+    # reaches the backend, so this one path needs
     # its own larger cap — raising the server-wide value instead would widen the DoS surface
     # of every other route. The regex covers the unversioned alias, which 308-redirects here.
     location ~ ^/api/(v1/)?sync/restore/from-backup$ {
-        client_max_body_size 50m;
+        client_max_body_size 1074m;
         proxy_read_timeout 11m;
         proxy_pass http://127.0.0.1:3001;
         proxy_set_header Host $host;
@@ -420,8 +444,10 @@ Cloudflare's free plan. You need a domain on Cloudflare and a free
 
 5. `docker compose up -d`. The connection is outbound-only; Cloudflare terminates TLS.
 
-No body-size tuning is needed: a restore upload tops out at 50MB, inside the 100MB
-per-request limit of Cloudflare's free plan.
+A backup without photos tops out at 50MB, inside the 100MB per-request limit of Cloudflare's
+free plan. A backup with photos can be larger: restoring one over 100MB through the tunnel fails
+at Cloudflare, so restore it over your local network instead, or keep `BACKUP_MAX_PHOTO_MB`
+under 50.
 
 ## Database
 
@@ -429,7 +455,7 @@ One SQLite file at `DATABASE_URL`, in WAL mode — so the data directory holds `
 plus `vroom.db-wal` and `vroom.db-shm`. The migrations in `backend/drizzle/` are applied
 automatically at startup; there is no manual migration step.
 
-With opt-in Postgres (#1635, in progress) there is no database file: the migrations in
+With opt-in Postgres there is no database file: the migrations in
 `backend/drizzle-pg/` run at startup instead. The file backup, Litestream and WAL checkpoint notes
 below apply to SQLite only, and `bun src/db/checkpoint.ts` says so and does nothing. On Postgres,
 the server backup is your Postgres host's own (`pg_dump`, or a managed provider's snapshots and
@@ -476,8 +502,9 @@ docker compose start backend
 
 To copy without stopping, take all three files (`vroom.db`, `-wal`, `-shm`) together.
 
-VROOM also backs itself up to Google Drive (a ZIP of CSVs) and mirrors to Google Sheets —
-configure both in Settings after login.
+VROOM also backs up each account's data to a connected storage provider (a ZIP of CSVs on
+Google Drive, an S3-compatible bucket or a WebDAV folder), and can mirror it to Google Sheets
+from a Drive provider. Configure them in Settings → Backups and storage after login.
 
 ### Restore
 
@@ -490,7 +517,7 @@ docker compose start backend
 
 Deleting the stale `-wal`/`-shm` matters: left behind, they belong to the replaced database.
 
-In-app restore from a Drive ZIP or Google Sheets lives in Settings → Backups and storage → Restore….
+In-app restore from a provider's backup ZIP, an uploaded ZIP or Google Sheets lives in Settings → Backups and storage → Restore….
 
 ### Continuous backups with Litestream
 
@@ -524,7 +551,7 @@ credentials, and losing it means everyone reconnects their providers.
 Do this once when you set Litestream up, and then monthly. It never touches the running instance.
 
 ```bash
-TAG=latest   # the backend tag your stack runs
+TAG=0.1.0    # the backend tag your stack runs
 mkdir -p drill
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/litestream.yml:/etc/litestream.yml:ro" \
   -v "$PWD/drill:/out" --env-file .env litestream/litestream:0.3.13 \
@@ -644,20 +671,41 @@ see a broken database as down.
 
 ### Updates
 
+The example compose file pins a release, so first change both `image:` tags in
+`docker-compose.yml` to the new version from the
+[releases page](https://github.com/OnlyOneByte/VROOM/releases), read its notes, and take a
+backup. Then:
+
 ```bash
 docker compose pull
 docker compose up -d
 docker image prune -af --filter "until=168h"
 ```
 
-Only containers whose image actually changed are recreated. To automate, run that from cron
-in the directory holding your `docker-compose.yml` and `.env`:
+Only containers whose image actually changed are recreated. To take every release
+automatically instead, switch both tags to `latest` and run that from cron in the directory
+holding your `docker-compose.yml` and `.env`:
 
 ```bash
 0 * * * * cd /path/to/vroom && docker compose pull -q && docker compose up -d --remove-orphans && docker image prune -af --filter "until=168h"
 ```
 
 The Portainer stack bundles Tugtainer, which does the same hourly for labelled containers.
+
+#### Upgrade notes
+
+- **Assistant questions about a shared car are off by default.** After this upgrade, a member
+  a car is shared with (Editor, Viewer, or any custom vehicle role) can no longer ask the
+  assistant about that car until its owner allows it for them: Share → Permissions for that
+  person → Assistant → Allow. Co-owners keep it, and an owner's existing per-person Allow or
+  Deny for the assistant stays as it was. Members still ask about their own cars as before.
+- **Private network targets follow the admin role.** With `ADMIN_EMAILS` set, only an account
+  that holds the admin role may point a provider at a private network address. If your server
+  has no admin yet, the listed account becomes admin the next time it signs in; until then its
+  LAN providers are refused, and the storage card and the backup status say so. Sign out and sign
+  in again as the listed account to restore them.
+- **Turned-off accounts are refused everywhere.** An account an admin has turned off can no
+  longer use its existing sessions, sign in, or use its calendar feed link.
 
 ### Rotating the encryption key
 
@@ -706,25 +754,63 @@ removing `default` turns it off.
 
 ## Who can join
 
-An admin chooses who can create an account. The setting lives under `/api/v1/admin/signup`, and the admin screen comes later. `SIGNUP_MODE` and `SIGNUP_ALLOWED_DOMAINS` override it and lock it.
+An admin chooses who can create an account. The setting lives in Settings → Server, shown to admins only (API: `/api/v1/admin/signup`). `SIGNUP_MODE` and `SIGNUP_ALLOWED_DOMAINS` override it and lock it.
 
 | Mode | A new sign-in creates an account when |
 |---|---|
 | Open | always |
 | Approval | always, but the account waits: it can sign in and sign out, and every other request answers 403 `ACCOUNT_PENDING` until an admin approves it. Rejecting deletes it |
-| Invite only | the email has an open server invite, or a pending vehicle-share invite from an active account |
+| Invite only | the email has an open server invite, or a pending vehicle-share invite from an active account that hasn't expired |
 | Closed | never |
 
 - **The first account** on an empty server always becomes admin, in any mode, and the server starts in **invite only**. With `ADMIN_EMAILS` set, only a listed email becomes that first admin; anyone else is held to the mode.
-- **On upgrade** to this version, an existing server keeps **open** sign-up, and at the first startup its oldest account that is neither disabled nor waiting becomes admin (with `ADMIN_EMAILS` set, only a listed account). This happens once: a server whose admin is later removed gets no new one by itself.
+- **On upgrade** to this version, an existing server keeps **open** sign-up, and at the first startup its oldest account that is neither disabled nor waiting becomes admin. With `ADMIN_EMAILS` set, startup assigns no one: the first listed account to sign in with that verified email becomes admin. This happens once: a server whose admin is later removed gets no new one by itself.
 - **Allowed email domains:** when the list is set, only those exact domains can sign up, so `example.com` doesn't admit `sub.example.com`. A server invite from an admin still admits any email; a vehicle-share invite doesn't.
 - **Server invites:** an admin invites an email for 1 to 90 days, 7 by default. An invite works once, matches the email exactly (lower-cased), and can be revoked while it is open. A closed server refuses invites too.
 - **A refused sign-in** creates no account and returns to the sign-in page with `auth_error=signup_closed`, `signup_invite_required` or `signup_domain_not_allowed`.
 - **Private provider targets** don't depend on the mode: with `PRIVATE_PROVIDER_ENDPOINTS` empty they are refused once a second account exists. Set `ADMIN_EMAILS` to keep them for admins.
 
+## Turning accounts off
+
+Anyone whose role holds `server.users.manage` (admins, by default) can turn an account off and back on (API: `POST /api/v1/admin/users/:id/disable` and `/enable`). `GET /api/v1/admin/users` lists accounts with their server role, status, when they were created and last seen, and how many vehicles and expenses they have; it shows nothing else from them.
+
+- **Turning an account off** signs it out everywhere, removes its notification subscriptions and pauses its calendar links until it is turned back on. It can't sign in again until it is turned back on. Its data is kept, and people its vehicles are shared with can still see them.
+- **Limits:** you can't turn off your own account or the demo account. Only someone who can manage roles can turn off an account that can manage roles, and the server always keeps at least one.
+- **Turning it back on** lets it sign in again. The account sees both changes in its recent activity, and both are in the audit log.
+
+## Recovering admin access
+
+If no one can manage the server any more (every admin is turned off, or there is no admin), run the recovery command on the host. It needs direct access to the database and has no web route.
+
+- in the container: `docker compose exec backend bun dist/scripts/recover-admin.js --email you@example.com`
+- from a checkout, in `backend/`: `bun run admin:recover --email you@example.com`
+
+It finds the account that uses that email (case doesn't matter), turns it back on, approves it if it was waiting, makes it an admin and removes any server permission denials set on it. It changes no other account. It prints what it changed and records the recovery in the audit log. It refuses an email no account uses and the demo account, and exits with an error then. The account signs in as usual afterwards.
+
+The command applies any pending database migrations first, as the server does at startup, so run it from the same version as the server: the container image, or a checkout of the same release.
+
+## Audit log
+
+Admin actions are recorded in an audit log. Anyone whose role holds `server.audit.read` (admins, by default) can read it (API: `GET /api/v1/admin/audit`, newest first, 50 per page). The log records:
+
+- changes to sign-up settings;
+- invites created and revoked;
+- waiting accounts approved and rejected;
+- accounts turned off and back on;
+- server roles created, deleted or given different permissions;
+- server roles and server permission overrides assigned, set and removed;
+- the first admin being chosen;
+- an admin recovered from the host (shown as "recovery").
+
+Each row has the time, who acted (or "system"), what they did and to whom. It never holds email addresses, network addresses or tokens.
+
+Rows are append-only: the app cannot change or remove them, and the database refuses to. They are **kept forever**. If an admin's account is deleted, their rows stay and show no actor. The audit log is not part of anyone's backup, and a restore never writes to it.
+
 ## Calendar links
 
 Each user can create a private calendar link in Settings → Calendar, which Google, Apple and Outlook Calendar subscribe to. The link carries a long random secret in its path (`/api/v1/calendar/feed/<secret>.ics`); anyone holding it can read that user's feed until they replace or turn it off. VROOM stores only a hash of the secret and prints the path with the secret replaced by `[redacted]` in its own request log.
+
+The feed covers the next 365 days: every occurrence of each date reminder (at most 60 per reminder, ending at its end date; an overdue one also keeps its due date), every insurance renewal and every loan or lease payment.
 
 **Your reverse proxy logs the full URL**, secret included, unless you filter it. Calendar apps fetch the link from their own servers every few hours, so the access log fills with working links. Filter it out before it is written. These filters replace any run of 40 or more letters, digits, `-`, `_` or `%` in the request URI, so they also catch a link written with percent-escapes (VROOM answers those with 404, but the secret would still be in the log):
 
@@ -765,8 +851,18 @@ Every signed-in user has these limits on the routes that cost the server the mos
 | Photo upload | 120 per 15 minutes |
 | Provider test (`POST /providers/:id/test`) | 30 per 15 minutes |
 | Restore | 10 per 10 minutes |
+| Vehicle-share invitations (`POST /shares`, `POST /shares/:id/resend`) | 20 per hour (`SHARE_INVITES_PER_HOUR`), and at most 10 open invitations per vehicle (`SHARE_OPEN_INVITES_PER_VEHICLE`), restores included. The per-vehicle cap answers 429 without `Retry-After`: it clears when an invitation is answered, cancelled or expires |
 
-A CSV import (not a preview) and a restore are heavy jobs: each user runs one at a time (429 for a second), and the whole server runs at most 2 at once (503 with `Retry-After` over that), so a few large uploads can't exhaust the server's memory. The limits are in memory, per backend process.
+A CSV import (not a preview) and a restore are heavy jobs: each user runs one at a time (429 for a second), and the whole server runs at most 2 at once (503 with `Retry-After` over that), which bounds how many large uploads are held at once. The limits are in memory, per backend process. A restore reads its whole upload into memory, so a backup with photos raises that cost; see [Backups with photos](#backups-with-photos).
+
+### Backups with photos
+
+A backup made with **Include photos** carries the photo files, up to `BACKUP_MAX_PHOTO_MB` (1024 MB by default), and its restore upload may be that much larger than a data-only one.
+
+- **Memory:** a restore holds the backup in memory, about twice its size while it is read, whether it was uploaded or fetched from a storage provider. With two restores allowed at once, plan for roughly four times the largest photo backup you expect to restore, or lower `BACKUP_MAX_PHOTO_MB`.
+- **Disk:** the export is written to the temp directory before it is sent, and a restore stages its photo files there until they are uploaded, so keep free space for the largest photo backup. A reverse proxy may also buffer the upload to disk.
+- **Proxy limits:** the nginx example allows 1074 MB on the restore path, which is 50 MB plus the default budget. Raise `client_max_body_size` with `BACKUP_MAX_PHOTO_MB`.
+- **Automatic backups:** a storage provider set to **Include photos** gets photos in each automatic backup, up to `BACKUP_MAX_PHOTO_MB`. That backup is written to a temp file, like a download, then uploaded from that file (8 MB parts to S3 and Google Drive, one streamed request to WebDAV), so a run holds only a few MB of it in memory whatever its size; it needs temp disk space for one photo backup per user backing up at once, removed when the run ends; folders left by a crash are removed at the next start. That cleanup assumes one backend per temp directory: give each backend its own `TMPDIR` if you run more than one on a host. With `BACKUP_MAX_PHOTO_MB=0`, the Include photos settings are hidden and backups carry data only.
 
 Limits that apply before sign-in (sign-in itself, calendar feeds, and the global limit for requests without a session) key on the client's address. An IPv6 client is keyed on its /64 network, because one client usually holds a whole /64; an IPv4-mapped IPv6 address counts as its IPv4 address.
 
@@ -779,14 +875,15 @@ or a home server you share:
 
 - **Reach:** Cloudflare Tunnel with no published ports, or a VPS where only 443 is open, and only
   to Cloudflare's published ranges. Never forward 3000 or 3001 directly.
-- **Who can sign in:** there is no sign-up control yet, so anyone with a Google, GitHub or OIDC
-  account can create an account. Until it lands, keep the Google OAuth app in *Testing* mode with
-  your people listed as test users, or sign in only through an OIDC provider you run.
+- **Who can sign in:** set sign-up to invite only, approval or closed in Settings → Server, or
+  with `SIGNUP_MODE` (see [Who can join](#who-can-join)). A new server starts in invite only, but
+  one upgraded from an earlier version keeps open sign-up.
 - **Environment:**
   - `TRUSTED_PROXY_IPS` (and `TRUSTED_CLIENT_IP_HEADER` behind Cloudflare), from the table in
     [Reverse Proxy + SSL](#reverse-proxy--ssl);
-  - `ADMIN_EMAILS` with your own sign-in email, so only your providers can reach your private
-    network;
+  - `ADMIN_EMAILS` with your own sign-in email. On a server other people can reach, set it
+    before anyone else signs up: without it, the first account to sign up becomes admin. It
+    also keeps private network targets for the admin alone;
   - `LOCAL_OCR=off` on a small server, so receipt scans don't compete for its CPU;
   - `DEMO_MODE` unset unless you want a public demo.
 - **Logs:** give Docker's log driver a cap, or the request log fills the disk:
@@ -802,7 +899,7 @@ or a home server you share:
 - **Uptime:** point an external monitor (UptimeRobot, Better Stack, or Cloudflare's health checks)
   at `https://yourdomain/` and at `/health` through a tunnel route only you can reach. `/health`
   turns `503` when the database is unusable.
-- **Upgrades:** pin an exact image tag (`X.Y.Z`) instead of `latest` with an hourly cron.
+- **Upgrades:** pin an exact image tag (`X.Y.Z`, such as `0.1.0`) instead of `latest` with an hourly cron.
   Migrations run at start and can't be undone, so take a backup (or check Litestream is current)
   before each upgrade, then `docker compose pull && docker compose up -d`.
 - **Backups:** [Litestream](#continuous-backups-with-litestream) for the database, a monthly

@@ -1,3 +1,4 @@
+import { storedSessionId } from '../api/auth/session-id';
 import { storePending } from '../utils/pending-credentials';
 import type { TestApp } from './http-client';
 
@@ -7,6 +8,7 @@ const PHOTO_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
 
 const photoStoreOf = (id: string) => `${id}-photos`;
 const sweepPhotoIds = (id: string) => [id, `${id}-2`];
+export const sweepSessionOf = (id: string) => `${id}-session`;
 
 export async function storeSweepPhotos(ctx: TestApp, id: string): Promise<void> {
   const { getStorageProviderRegistry } = await import('../api/providers/domains/storage/registry');
@@ -42,6 +44,11 @@ export async function seedSweepRecords(ctx: TestApp, id: string, inviterId: stri
       [`${id}-${account}`, owner]
     );
   }
+  await run('INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)', [
+    storedSessionId(sweepSessionOf(id)),
+    owner,
+    JUNE_2025 * 2,
+  ]);
   await run(
     "INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status) VALUES (?, ?, 'storage', 'fake', 'Sweep photos', '', 'active')",
     [photoStoreOf(id), owner]
@@ -103,6 +110,10 @@ export async function seedSweepRecords(ctx: TestApp, id: string, inviterId: stri
   await run(
     'INSERT INTO reminder_notifications (id, reminder_id, user_id, due_date) VALUES (?, ?, ?, ?)',
     [id, id, owner, JUNE_2024]
+  );
+  await run(
+    "INSERT INTO share_notifications (id, user_id, vehicle_id, kind, vehicle_name, created_at) VALUES (?, ?, ?, 'accepted', 'Sweep', ?)",
+    [id, owner, id, JUNE_2024 * 1000]
   );
   await run(
     "INSERT INTO trips (id, vehicle_id, user_id, start_odometer, end_odometer, purpose, trip_date, created_by) VALUES (?, ?, ?, 1000, 1100, 'business', ?, ?)",

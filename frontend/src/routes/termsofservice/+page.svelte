@@ -94,7 +94,7 @@
 				target="_blank"
 				rel="noopener noreferrer"
 			>
-				MIT License
+				GNU Affero General Public License v3.0 (AGPL-3.0)
 			</a>. You are free to fork, modify, and self-host your own instance. The source code is
 			available on
 			<a

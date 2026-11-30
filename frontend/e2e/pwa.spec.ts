@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { scanA11y } from './support/axe';
-import { addSessionCookie, mockApi } from './support/mock-api';
+import { addSessionCookie, fulfillData, mockApi } from './support/mock-api';
 import { THEME_REGISTRY, DEFAULT_THEME_ID } from '../src/lib/theme/theme-registry';
 
 const PREVIEW = process.env['E2E_TARGET'] === 'preview';
@@ -31,6 +31,26 @@ test.describe('PWA surface', () => {
 		expect(manifest.start_url).toBeTruthy();
 		expect(manifest.display).toBe('standalone');
 		expect(manifest.icons.length).toBeGreaterThan(0);
+	});
+
+	test('the manifest offers narrow and wide install screenshots at their real sizes', async ({
+		page
+	}) => {
+		needsRealBundle();
+		await page.goto('/');
+		const href = await page.locator('link[rel="manifest"]').getAttribute('href');
+		const manifest = await (await page.request.get(href!)).json();
+		const shots = manifest.screenshots as { src: string; sizes: string; form_factor: string }[];
+
+		expect(shots.map(shot => shot.form_factor).sort()).toEqual(['narrow', 'wide']);
+		for (const shot of shots) {
+			const response = await page.request.get(shot.src);
+			expect(response.ok()).toBeTruthy();
+			const png = await response.body();
+			const [width, height] = shot.sizes.split('x').map(Number);
+			expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([width, height]);
+			expect(shot.form_factor === 'wide' ? width! > height! : height! > width!).toBe(true);
+		}
 	});
 
 	test('registers a service worker', async ({ page }) => {
@@ -65,6 +85,7 @@ test.describe('PWA surface', () => {
 
 		expect(cachedAssets).not.toBeNull();
 		expect(cachedAssets!.some(path => path.endsWith('.js'))).toBe(true);
+		expect(cachedAssets!.filter(path => path.startsWith('/screenshots/'))).toEqual([]);
 	});
 
 	test('declares the install meta tags exactly once', async ({ page }) => {
@@ -134,11 +155,152 @@ test.describe('Responsive layout', () => {
 	});
 });
 
+test.describe('Choosing the assistant provider', () => {
+	const assistant = (id: string, displayName: string, createdAt: string) => ({
+		id,
+		domain: 'llm',
+		providerType: 'anthropic',
+		displayName,
+		status: 'active',
+		config: { model: 'claude-3-5-sonnet-latest' },
+		createdAt
+	});
+
+	const layouts = [
+		{ name: 'phone', width: 375, height: 667 },
+		{ name: 'phone landscape', width: 812, height: 375 },
+		{ name: 'desktop', width: 1280, height: 560 }
+	];
+	for (const layout of layouts)
+		for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+			test(`the confirmation toast leaves the provider it names in view (${layout.name}, motion: ${reducedMotion})`, async ({
+				page,
+				context
+			}) => {
+				await page.emulateMedia({ reducedMotion });
+				await addSessionCookie(context);
+				await mockApi(page);
+				await page.route(
+					url => url.pathname === '/api/v1/providers',
+					route =>
+						fulfillData(
+							route,
+							new URL(route.request().url()).searchParams.get('domain') === 'llm'
+								? [
+										assistant('llm-old', 'Work Claude', '2026-01-01T00:00:00.000Z'),
+										assistant('llm-new', 'Home Claude', '2026-02-01T00:00:00.000Z')
+									]
+								: []
+						)
+				);
+				await page.route(
+					url => url.pathname === '/api/v1/providers/catalog',
+					route => fulfillData(route, [])
+				);
+				await page.setViewportSize({ width: layout.width, height: layout.height });
+				await page.goto('/settings/ai');
+
+				const row = page.getByTestId('llm-provider-row').filter({ hasText: 'Home Claude' });
+				const lowest = await row.evaluate(el => {
+					const bar = document.querySelector('nav[aria-label="Main"]')?.getBoundingClientRect();
+					const bottom = bar && bar.top > 0 ? bar.top : window.innerHeight;
+					window.scrollBy(0, el.getBoundingClientRect().bottom - bottom);
+					const atBottom = Math.abs(bottom - el.getBoundingClientRect().bottom) < 2;
+					const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+					return atBottom || window.scrollY >= maxScroll - 1;
+				});
+				expect(lowest, 'the row starts as low on the screen as the page allows').toBe(true);
+				await row.getByRole('button', { name: 'Use for the assistant' }).click();
+				const toast = page.locator('[data-sonner-toast]').filter({
+					hasText: 'The assistant now uses Home Claude.'
+				});
+				await expect(toast).toHaveAttribute('data-mounted', 'true');
+				await expect(toast).toHaveCount(1);
+				await toast.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+				await expect(row).toContainText('Used for the assistant');
+
+				const overlap = () =>
+					page.evaluate(() => {
+						const shown = [...document.querySelectorAll('[data-sonner-toast]')].find(
+							el =>
+								el.textContent?.includes('The assistant now uses Home Claude.') &&
+								el.getAttribute('data-removed') !== 'true'
+						);
+						if (!shown) return null;
+						const toastBox = shown.getBoundingClientRect();
+						const rowBox = [...document.querySelectorAll('[data-testid="llm-provider-row"]')]
+							.find(el => el.textContent?.includes('Home Claude'))!
+							.getBoundingClientRect();
+						const width =
+							Math.min(toastBox.right, rowBox.right) - Math.max(toastBox.left, rowBox.left);
+						const height =
+							Math.min(toastBox.bottom, rowBox.bottom) - Math.max(toastBox.top, rowBox.top);
+						return Math.max(0, width) * Math.max(0, height);
+					});
+				if (reducedMotion === 'reduce') {
+					expect(await overlap(), 'the row is moved clear at once, without a smooth scroll').toBe(
+						0
+					);
+				}
+				await expect
+					.poll(overlap, { message: 'the toast covers part of the provider row it names' })
+					.toBe(0);
+				await expect(row).toBeInViewport();
+			});
+		}
+});
+
 interface A11yRoute {
 	debt: string[];
 	anonymous?: true;
 	ready: (page: Page) => Locator;
 	open?: (page: Page) => Promise<void>;
+	mock?: (page: Page) => Promise<void>;
+}
+
+async function mockOneStorageProvider(page: Page) {
+	await page.route(
+		url => url.pathname === '/api/v1/providers/catalog',
+		route =>
+			fulfillData(route, [
+				{
+					id: 'google-drive',
+					label: 'Google Drive',
+					shortLabel: 'Google Drive',
+					description: 'Google Drive',
+					scope: 'user',
+					connect: 'form',
+					fields: [],
+					secrets: [],
+					capability: 'storage',
+					features: { photoOnly: false, backupSheets: false }
+				}
+			])
+	);
+	await page.route(
+		url => url.pathname === '/api/v1/providers',
+		route =>
+			fulfillData(
+				route,
+				[null, 'storage'].includes(new URL(route.request().url()).searchParams.get('domain'))
+					? [
+							{
+								id: 'drive',
+								domain: 'storage',
+								providerType: 'google-drive',
+								displayName: 'Family Drive',
+								status: 'active',
+								config: { accountEmail: 'kim@example.com' },
+								createdAt: '2026-01-01T00:00:00.000Z'
+							}
+						]
+					: []
+			)
+	);
+	await page.route(
+		url => url.pathname === '/api/v1/photos/orphans',
+		route => fulfillData(route, { count: 0 })
+	);
 }
 
 const signInControl = (page: Page) =>
@@ -169,15 +331,27 @@ const A11Y_ROUTES: Record<string, A11yRoute> = {
 	},
 	'/analytics': { debt: [], ready: pageHeading('Explore') },
 	'/insurance': { debt: [], ready: expiredPolicy },
+	'/insurance/new': { debt: [], ready: page => page.getByLabel('Insurance company *') },
 	'/reminders': { debt: [], ready: pageHeading('Reminders') },
 	'/reminders/new': { debt: [], ready: pageHeading('New reminder') },
 	'/trips': { debt: [], ready: pageHeading('Trips') },
-	'/settings': { debt: [], ready: pageHeading('Settings') },
+	'/settings': {
+		debt: [],
+		mock: mockOneStorageProvider,
+		ready: page => page.getByText('Family Drive').first()
+	},
 	'/settings/server': { debt: [], ready: page => page.getByText('kim@example.com') },
-	'/settings/storage': { debt: [], ready: pageHeading('Backups and storage') },
+	'/settings/storage': {
+		debt: [],
+		mock: mockOneStorageProvider,
+		ready: page => page.locator('[data-slot="provider-tile"]').filter({ hasText: 'Family Drive' })
+	},
 	'/settings/ai': { debt: [], ready: pageHeading('AI helpers') },
 	'/settings/providers/new': { debt: [], ready: pageHeading('Add storage') },
-	'/profile': { debt: [], ready: pageHeading('Profile') },
+	'/profile': {
+		debt: [],
+		ready: page => page.getByRole('button', { name: /^Wasn't you\?/ }).first()
+	},
 	'/no-such-page': { debt: [], ready: pageHeading('Wrong turn') }
 };
 
@@ -206,13 +380,14 @@ async function expectNoNewViolations(
 }
 
 test.describe('Accessibility (axe)', () => {
-	for (const [route, { debt, anonymous, ready, open }] of Object.entries(A11Y_ROUTES)) {
+	for (const [route, { debt, anonymous, ready, open, mock }] of Object.entries(A11Y_ROUTES)) {
 		test(`${route} has no axe violations beyond its recorded debt`, async ({
 			page,
 			context
 		}, testInfo) => {
 			if (!anonymous) await addSessionCookie(context);
 			await mockApi(page, { authenticated: !anonymous });
+			await mock?.(page);
 
 			await page.goto(route);
 			await expect(ready(page)).toBeVisible();
@@ -272,5 +447,71 @@ test.describe('Accessibility (axe) — theme palettes', () => {
 				await expectNoNewViolations(page, testInfo, `dashboard-${mode}-${themeId}`, []);
 			});
 		}
+	}
+});
+
+const REDESIGNED_ROUTES = [
+	'/',
+	'/auth',
+	'/privacypolicy',
+	'/termsofservice',
+	'/no-such-page',
+	'/insurance',
+	'/insurance/new',
+	'/trips',
+	'/reminders',
+	'/reminders/new',
+	'/settings',
+	'/settings/storage',
+	'/settings/ai',
+	'/settings/providers/new',
+	'/profile'
+];
+
+const PALETTES = (['light', 'dark'] as const).flatMap(mode =>
+	Object.keys(THEME_REGISTRY)
+		.filter(themeId => mode === 'dark' || themeId !== DEFAULT_THEME_ID)
+		.map(themeId => ({ mode, themeId }))
+);
+
+test.describe('Accessibility (axe) — redesigned screens in every accent and mode', () => {
+	test.skip(
+		({ browserName }) => browserName !== 'chromium',
+		'palette contrast is engine-independent'
+	);
+
+	for (const route of REDESIGNED_ROUTES) {
+		test(`${route} has no axe violations beyond its recorded debt in any accent or mode`, async ({
+			page,
+			context
+		}, testInfo) => {
+			test.setTimeout(180_000);
+			const { debt, anonymous, ready, open, mock } = A11Y_ROUTES[route]!;
+			if (!anonymous) await addSessionCookie(context);
+			await mockApi(page, { authenticated: !anonymous });
+			await mock?.(page);
+
+			for (const { mode, themeId } of PALETTES) {
+				await page.addInitScript(
+					({ id, preference }) => {
+						localStorage.setItem('vroom-theme-preference', preference);
+						localStorage.setItem('vroom-theme-id', id);
+					},
+					{ id: themeId, preference: mode }
+				);
+				await page.goto(route);
+				await expect(ready(page)).toBeVisible();
+				await open?.(page);
+				const html = page.locator('html');
+				if (themeId === DEFAULT_THEME_ID) await expect(html).not.toHaveAttribute('data-theme');
+				else await expect(html).toHaveAttribute('data-theme', themeId);
+				if (mode === 'dark') await expect(html).toHaveClass(/dark/);
+				else await expect(html).not.toHaveClass(/dark/);
+
+				const label = `${attachmentLabel(route)}-${mode}-${themeId}`;
+				await expectNoNewViolations(page, testInfo, label, debt);
+				await expect(page).toHaveURL(route);
+			}
+		});
 	}
 });

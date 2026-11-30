@@ -1,3 +1,7 @@
+import { mkdtemp, open, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { and, eq, ne } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -14,6 +18,7 @@ import {
 } from '../../middleware';
 import { authorize, ownAccount } from '../../permissions/authorize';
 import type { BackupConfig, ProviderBackupSettings } from '../../types';
+import { logger } from '../../utils/logger';
 import { readJsonBody } from '../../utils/request-body';
 import {
   OPERATION_TIMEOUTS,
@@ -33,6 +38,8 @@ import {
 } from './backup-strategy';
 import './init';
 import { type RestoreResponse, restoreService } from './restore';
+import { latestPhotoRestore } from './restore-photos';
+import { EXPORT_FOLDER_PREFIX } from './temp-folders';
 
 const routes = new Hono();
 
@@ -235,20 +242,61 @@ routes.get('/backups/providers', authorize(ownAccount), async (c) => {
   return c.json(createSuccessResponse(allBackups));
 });
 
-routes.get('/backups/download', backupRateLimiter, authorize(ownAccount), async (c) => {
-  const user = c.get('user');
-  const zipBuffer = await withoutIdleTimeout(c, () =>
-    withTimeout(backupService.exportAsZip(user.id), OPERATION_TIMEOUTS.BACKUP, 'Backup export')
-  );
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  return new Response(zipBuffer, {
-    headers: {
+routes.get(
+  '/backups/download',
+  backupRateLimiter,
+  authorize(ownAccount),
+  zValidator('query', z.object({ photos: z.enum(['0', '1']).optional() })),
+  async (c) => {
+    const user = c.get('user');
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const headers = {
       'Content-Type': 'application/zip',
       'Content-Disposition': `attachment; filename="vroom-backup-${timestamp}.zip"`,
-      'Content-Length': zipBuffer.length.toString(),
-    },
-  });
-});
+    };
+    if (c.req.valid('query').photos !== '1') {
+      const zipBuffer = await withoutIdleTimeout(c, () =>
+        withTimeout(backupService.exportAsZip(user.id), OPERATION_TIMEOUTS.BACKUP, 'Backup export')
+      );
+      return new Response(zipBuffer, {
+        headers: { ...headers, 'Content-Length': zipBuffer.length.toString() },
+      });
+    }
+
+    if (c.req.method !== 'GET') return c.body(null, 405, { Allow: 'GET' });
+
+    const dir = await mkdtemp(join(tmpdir(), EXPORT_FOLDER_PREFIX));
+    const path = join(dir, 'backup.zip');
+    let exporting: Promise<void> = Promise.resolve();
+    try {
+      await withoutIdleTimeout(c, () =>
+        withDeadline(
+          (signal) => {
+            exporting = backupService.exportZipToFile(user.id, path, { photos: true, signal });
+            return exporting;
+          },
+          OPERATION_TIMEOUTS.BACKUP,
+          'Backup export'
+        )
+      );
+    } catch (error) {
+      void exporting
+        .catch(() => undefined)
+        .then(() => rm(dir, { recursive: true, force: true }))
+        .catch((cause: unknown) => logger.warn('Backup export files not removed', { cause }));
+      throw error;
+    }
+    try {
+      const file = await open(path, 'r');
+      const { size } = await file.stat();
+      return new Response(Readable.toWeb(file.createReadStream()) as ReadableStream, {
+        headers: { ...headers, 'Content-Length': size.toString() },
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+);
 
 routes.post(
   '/restore/from-provider',
@@ -307,7 +355,7 @@ routes.post(
   restoreRateLimiter,
   heavyJobLimiter,
   authorize(ownAccount),
-  bodyLimit({ maxSize: CONFIG.backup.maxFileSize }),
+  bodyLimit({ maxSize: CONFIG.backup.maxUploadSize }),
   idempotency({ required: true }),
   async (c) => {
     const user = c.get('user');
@@ -358,6 +406,10 @@ export interface RestoreProviderInfo {
   accountEmail: string;
   sourceTypes: ('zip' | 'sheets')[];
 }
+
+routes.get('/restore/photos', syncRateLimiter, authorize(ownAccount), (c) =>
+  c.json(createSuccessResponse(latestPhotoRestore(c.get('user').id)))
+);
 
 routes.get('/restore/providers', syncRateLimiter, authorize(ownAccount), async (c) => {
   const user = c.get('user');

@@ -161,6 +161,7 @@ describe('the copy for each code the backend sends', () => {
 		['BACKUP_FAILED', 502],
 		['AUTH_INVALID', 401],
 		['PUSH_NOT_CONFIGURED', 503],
+		['TOO_MANY_OPEN_INVITES', 429],
 		['SERVER_BUSY', 503]
 	])('%s gets its own full sentence, never the raw text or a connection hint', (code, status) => {
 		const message = userFacingErrorMessage(
@@ -171,6 +172,14 @@ describe('the copy for each code the backend sends', () => {
 		expect(message).not.toMatch(/connection/i);
 		expect([SERVER_FAILURE_MESSAGE, UNEXPECTED_FAILURE_MESSAGE]).not.toContain(message);
 	});
+});
+
+test('too many open invitations on a vehicle says what to do, not to wait a moment', () => {
+	const message = userFacingErrorMessage(
+		new ApiError('raw backend text', 429, undefined, 'TOO_MANY_OPEN_INVITES')
+	);
+	expect(message).toContain('Cancel one');
+	expect(message).not.toContain('Wait a moment');
 });
 
 describe('userFacingErrorMessage for request validation', () => {

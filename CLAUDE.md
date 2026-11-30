@@ -3,7 +3,8 @@
 VROOM is a self-hostable PWA for tracking the true cost of car ownership. Two apps in one
 repo:
 
-- `backend/` — Hono on Bun, Drizzle ORM + SQLite (WAL), Lucia auth, Biome. Dev port 3001.
+- `backend/` — Hono on Bun, Drizzle ORM + SQLite (WAL; the default) or Postgres (when
+  `DATABASE_URL` is a `postgres://` or `postgresql://` URL), Lucia auth, Biome. Dev port 3001.
 - `frontend/` — SvelteKit + Svelte 5 runes, Tailwind v4, shadcn-svelte, layerchart. Dev port 5173.
 
 Coding conventions live in `docs/conventions/*.md`. Read `Overview.md`, `SveltePatterns.md`,
@@ -26,19 +27,24 @@ separate job steps, skips only the frontend format check, and also builds the fr
 runs the Chromium e2e suite.
 
 First-time backend setup: copy `.env.example` to `.env`, then `bun run db:init` (add
-`--seed`, or `bun run db:seed`, for sample data). There is no demo login: sign-in needs a
-Google or GitHub OAuth app, and nobody can sign in as the seeded `demo@example.com` user. See
+`--seed`, or `bun run db:seed`, for sample data). Sign-in needs a Google, GitHub or OIDC
+provider configured in `.env`, and nobody can sign in as the seeded `demo@example.com` user.
+`DEMO_MODE=1` adds a separate read-only demo garage that opens without signing in. See
 `docs/development.md` § Signing in.
-Use `db:init`, not `db:push`: init applies the committed `drizzle/` migrations, while
+Use `db:init`, not `db:push`: init applies the committed `drizzle/` migrations (`drizzle-pg/`
+on Postgres), while
 `drizzle-kit push` diffs the schema straight onto the DB and will offer to drop columns.
 
 ## Architecture in one pass
 
-Backend request path: `middleware → routes → repository → Drizzle → SQLite`. One folder per
-domain under `src/api/<domain>/` (`routes.ts`, plus a `*repository.ts` for whatever data
-access it has), mounted at `/api/v1/<domain>` in `src/app.ts`. Every repository takes a
-Drizzle handle in its constructor and is exported as a singleton — no DI; many also extend
-`BaseRepository` for the common CRUD.
+Backend request path: `middleware → routes → repository → Drizzle → SQLite or Postgres`. One
+folder per domain under `src/api/<domain>/` (`routes.ts`, plus a `*repository.ts` for whatever
+data access it has), mounted at `/api/v1/<domain>` in `src/app.ts`. Every repository takes the
+async Drizzle session in its constructor and is never exported as an instance: register it in
+`contextOn` (`src/app-context.ts`, shared by `createAppContext` and `createPostgresAppContext`)
+and call it through `repos()` — no DI;
+`db-access-ratchet.test.ts` fails on a module-level instance. Many also extend `BaseRepository`
+for the common CRUD.
 
 Frontend data path: `route/page → component → store → service → apiClient`. `api-client.ts`
 is the only place app code calls the global `fetch`; `api-transformer.ts` owns the expense
@@ -60,7 +66,8 @@ A green build is the floor, not "done".
    encrypted provider credentials, per-device push subscriptions, and the server-wide
    community stats aggregate and its refresh time, which are rebuilt daily and would import
    a foreign population if restored on another server, and the roles, role assignments and
-   overrides, since a restore must never grant access: restored shares re-create theirs, and
+   overrides, since a restore must never grant access: restored shares re-create theirs, the
+   sharing notifications, which describe other people's shares on this server, and
    the driver fill-in batches, which only serve undo while entries keep their drivers, and the
    server-wide record that the minor-unit money migration ran),
    and those guards fail if

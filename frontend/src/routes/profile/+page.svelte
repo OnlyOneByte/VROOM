@@ -11,11 +11,8 @@
 	import { getApiBaseUrl } from '#lib/services/api-client.ts';
 	import type { LinkedAuthProvider } from '#lib/types/index.ts';
 	import {
-		Monitor,
 		Users,
-		LogOut,
 		UserPlus,
-		Clock,
 		LoaderCircle,
 		TriangleAlert,
 		CircleCheck,
@@ -38,6 +35,8 @@
 	import FormLayout from '#lib/components/common/form-layout.svelte';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import ComingSoonCard from '#lib/components/common/coming-soon-card.svelte';
+	import SessionsCard from '#lib/components/profile/sessions-card.svelte';
+	import type AccountActivityCard from '#lib/components/profile/account-activity-card.svelte';
 	import { authProviderHasLogo, authProviderIcon } from '#lib/constants/auth-providers.ts';
 
 	const linkErrorMessages: Record<string, string> = {
@@ -61,6 +60,7 @@
 	};
 
 	let user = $derived(authStore.user);
+	let demo = $derived(user?.demo === true);
 
 	let accounts = $state<LinkedAuthProvider[]>([]);
 	let providers = $state<{ id: string; displayName: string }[]>([]);
@@ -70,6 +70,17 @@
 	let unlinkConfirmOpen = $state(false);
 	let pendingUnlink = $state<LinkedAuthProvider | null>(null);
 	let linkingProvider = $state<string | null>(null);
+	let sessionsCard = $state<ReturnType<typeof SessionsCard>>();
+	let activityCard = $state<ReturnType<typeof AccountActivityCard>>();
+	const activityCardModule = $derived(
+		browser && !demo
+			? import('#lib/components/profile/account-activity-card.svelte')
+			: new Promise<never>(() => {})
+	);
+	const methodNames = $derived([
+		...providers,
+		...accounts.map(a => ({ id: a.providerType, displayName: a.displayName }))
+	]);
 
 	let isEditingName = $state(false);
 	let nameDraft = $state('');
@@ -136,6 +147,10 @@
 	});
 
 	onMount(async () => {
+		if (demo) {
+			isLoadingAccounts = false;
+			return;
+		}
 		try {
 			const [fetchedAccounts, fetchedProviders] = await Promise.all([
 				authApi.getLinkedAccounts(),
@@ -161,6 +176,8 @@
 		try {
 			await authApi.unlinkAccount(id);
 			accounts = accounts.filter(a => a.id !== id);
+			sessionsCard?.load();
+			activityCard?.load();
 		} catch (err) {
 			const code = err instanceof Error && 'code' in err ? (err as { code: string }).code : '';
 			if (code === 'LAST_ACCOUNT') {
@@ -203,7 +220,10 @@
 
 <FormLayout>
 	<div class="space-y-8">
-		<PageHeader title="Profile" description="Your name, how you sign in, and your data." />
+		<PageHeader
+			title="Profile"
+			description={demo ? 'Your name and your data.' : 'Your name, how you sign in, and your data.'}
+		/>
 
 		<div class="flex items-center gap-4">
 			<div
@@ -214,7 +234,9 @@
 			</div>
 			<div class="min-w-0">
 				<p class="truncate text-lg font-semibold">{user?.displayName ?? 'Unknown'}</p>
-				<p class="truncate text-sm text-muted-foreground">{user?.email ?? ''}</p>
+				{#if !demo}
+					<p class="truncate text-sm text-muted-foreground">{user?.email ?? ''}</p>
+				{/if}
 			</div>
 		</div>
 
@@ -282,10 +304,12 @@
 							{/if}
 						</dd>
 					</div>
-					<div class="flex min-h-14 items-center justify-between gap-3 py-2">
-						<dt class="text-sm font-medium">Email</dt>
-						<dd class="truncate text-sm text-muted-foreground">{user?.email ?? '—'}</dd>
-					</div>
+					{#if !demo}
+						<div class="flex min-h-14 items-center justify-between gap-3 py-2">
+							<dt class="text-sm font-medium">Email</dt>
+							<dd class="truncate text-sm text-muted-foreground">{user?.email ?? '—'}</dd>
+						</div>
+					{/if}
 					<div class="flex min-h-14 items-center justify-between gap-3 py-2">
 						<dt class="text-sm font-medium">Member since</dt>
 						<dd class="text-sm text-muted-foreground">{memberSince || '—'}</dd>
@@ -294,95 +318,111 @@
 			</CardContent>
 		</Card>
 
-		<Card variant="section">
-			<CardHeader>
-				<CardTitle level={2} class="text-base">Sign-in methods</CardTitle>
-				<CardDescription>The accounts you can sign in to VROOM with.</CardDescription>
-			</CardHeader>
-			<CardContent class="space-y-3">
-				{#if unlinkError}
-					<div class="flex items-start gap-3 rounded-(--r-md) bg-due-tint p-3" role="alert">
-						<TriangleAlert class="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
-						<p class="text-sm">{unlinkError}</p>
-					</div>
-				{/if}
-				<span class="sr-only" role="status">
-					{isLoadingAccounts ? 'Loading sign-in methods' : ''}
-				</span>
-				{#if isLoadingAccounts}
-					<div class="space-y-2" aria-hidden="true">
-						<Skeleton class="h-14 w-full" />
-						<Skeleton class="h-14 w-full" />
-					</div>
-				{:else}
-					<ul class="divide-y">
-						{#each accounts as account (account.id)}
-							{@const IconComponent = authProviderIcon(account.providerType)}
-							<li class="flex min-h-14 items-center justify-between gap-3 py-2">
-								<div class="flex min-w-0 items-center gap-3">
-									<div class="grid size-9 shrink-0 place-items-center rounded-full bg-sunk">
-										<IconComponent
-											class="size-5 {authProviderHasLogo(account.providerType)
-												? ''
-												: 'text-muted-foreground'}"
-										/>
-									</div>
-									<div class="min-w-0">
-										<p class="truncate text-sm font-medium">{account.displayName}</p>
-										<p class="truncate text-sm text-muted-foreground">{account.email}</p>
-									</div>
-								</div>
-								<Button
-									variant="outline"
-									aria-label="Unlink {account.displayName}"
-									disabled={accounts.length <= 1 || unlinkingId !== null}
-									onclick={() => confirmUnlink(account)}
-								>
-									{#if unlinkingId === account.id}
-										<LoaderCircle class="size-4 animate-spin" />
-									{/if}
-									Unlink
-								</Button>
-							</li>
-						{/each}
-					</ul>
-
-					{#if unlinkableProviders.length > 0}
-						<div class="space-y-1 pt-2">
-							<p class="text-sm font-medium">Link another account</p>
-							<ul class="divide-y">
-								{#each unlinkableProviders as provider (provider.id)}
-									{@const ProviderIcon = authProviderIcon(provider.id)}
-									<li class="flex min-h-14 items-center justify-between gap-3 py-2">
-										<div class="flex min-w-0 items-center gap-3">
-											<div class="grid size-9 shrink-0 place-items-center rounded-full bg-sunk">
-												<ProviderIcon class="size-5" />
-											</div>
-											<p class="truncate text-sm font-medium">{provider.displayName}</p>
-										</div>
-										<Button
-											variant="outline"
-											aria-label="{linkingProvider === provider.id
-												? 'Linking'
-												: 'Link'} {provider.displayName}"
-											disabled={linkingProvider !== null}
-											onclick={() => handleLink(provider.id)}
-										>
-											{#if linkingProvider === provider.id}
-												<LoaderCircle class="size-4 animate-spin" />
-												Linking…
-											{:else}
-												Link
-											{/if}
-										</Button>
-									</li>
-								{/each}
-							</ul>
+		{#if !demo}
+			<Card variant="section">
+				<CardHeader>
+					<CardTitle level={2} class="text-base">Sign-in methods</CardTitle>
+					<CardDescription>The accounts you can sign in to VROOM with.</CardDescription>
+				</CardHeader>
+				<CardContent class="space-y-3">
+					{#if unlinkError}
+						<div class="flex items-start gap-3 rounded-(--r-md) bg-due-tint p-3" role="alert">
+							<TriangleAlert class="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
+							<p class="text-sm">{unlinkError}</p>
 						</div>
 					{/if}
-				{/if}
-			</CardContent>
-		</Card>
+					<span class="sr-only" role="status">
+						{isLoadingAccounts ? 'Loading sign-in methods' : ''}
+					</span>
+					{#if isLoadingAccounts}
+						<div class="space-y-2" aria-hidden="true">
+							<Skeleton class="h-14 w-full" />
+							<Skeleton class="h-14 w-full" />
+						</div>
+					{:else}
+						<ul class="divide-y">
+							{#each accounts as account (account.id)}
+								{@const IconComponent = authProviderIcon(account.providerType)}
+								<li class="flex min-h-14 items-center justify-between gap-3 py-2">
+									<div class="flex min-w-0 items-center gap-3">
+										<div class="grid size-9 shrink-0 place-items-center rounded-full bg-sunk">
+											<IconComponent
+												class="size-5 {authProviderHasLogo(account.providerType)
+													? ''
+													: 'text-muted-foreground'}"
+											/>
+										</div>
+										<div class="min-w-0">
+											<p class="truncate text-sm font-medium">{account.displayName}</p>
+											<p class="truncate text-sm text-muted-foreground">{account.email}</p>
+										</div>
+									</div>
+									<Button
+										variant="outline"
+										aria-label="Unlink {account.displayName}"
+										disabled={accounts.length <= 1 || unlinkingId !== null}
+										onclick={() => confirmUnlink(account)}
+									>
+										{#if unlinkingId === account.id}
+											<LoaderCircle class="size-4 animate-spin" />
+										{/if}
+										Unlink
+									</Button>
+								</li>
+							{/each}
+						</ul>
+
+						{#if unlinkableProviders.length > 0}
+							<div class="space-y-1 pt-2">
+								<p class="text-sm font-medium">Link another account</p>
+								<ul class="divide-y">
+									{#each unlinkableProviders as provider (provider.id)}
+										{@const ProviderIcon = authProviderIcon(provider.id)}
+										<li class="flex min-h-14 items-center justify-between gap-3 py-2">
+											<div class="flex min-w-0 items-center gap-3">
+												<div class="grid size-9 shrink-0 place-items-center rounded-full bg-sunk">
+													<ProviderIcon class="size-5" />
+												</div>
+												<p class="truncate text-sm font-medium">{provider.displayName}</p>
+											</div>
+											<Button
+												variant="outline"
+												aria-label="{linkingProvider === provider.id
+													? 'Linking'
+													: 'Link'} {provider.displayName}"
+												disabled={linkingProvider !== null}
+												onclick={() => handleLink(provider.id)}
+											>
+												{#if linkingProvider === provider.id}
+													<LoaderCircle class="size-4 animate-spin" />
+													Linking…
+												{:else}
+													Link
+												{/if}
+											</Button>
+										</li>
+									{/each}
+								</ul>
+							</div>
+						{/if}
+					{/if}
+				</CardContent>
+			</Card>
+
+			<SessionsCard
+				bind:this={sessionsCard}
+				providers={methodNames}
+				onChange={() => activityCard?.load()}
+			/>
+
+			{#await activityCardModule then { default: ActivityCard }}
+				<ActivityCard
+					bind:this={activityCard}
+					providers={methodNames}
+					onChange={() => sessionsCard?.load()}
+				/>
+			{/await}
+		{/if}
 
 		<Card variant="section">
 			<CardHeader>
@@ -415,17 +455,6 @@
 		</Card>
 
 		<ComingSoonCard
-			icon={Monitor}
-			title="Sessions"
-			description="View and manage your active sessions"
-			items={[
-				{ icon: Monitor, label: 'Active sessions' },
-				{ icon: Clock, label: 'Last login' },
-				{ icon: LogOut, label: 'Sign out other devices' }
-			]}
-		/>
-
-		<ComingSoonCard
 			icon={Users}
 			title="Sharing"
 			description="Household access and shared vehicles"
@@ -441,7 +470,7 @@
 	bind:open={unlinkConfirmOpen}
 	title="Unlink sign-in method?"
 	description={pendingUnlink
-		? `You will no longer be able to sign in with ${pendingUnlink.displayName} (${pendingUnlink.email}). Your vehicles and expenses stay. You can link it again later.`
+		? `You will no longer be able to sign in with ${pendingUnlink.displayName} (${pendingUnlink.email}). Your vehicles and expenses stay. You can link it again later. Other browsers that may have signed in with it will be signed out.`
 		: ''}
 	confirmLabel="Unlink"
 	onConfirm={() => (pendingUnlink ? handleUnlink(pendingUnlink.id) : undefined)}

@@ -1,3 +1,5 @@
+import type { SplitConfig } from './expense.js';
+
 export interface InsuranceTerm {
 	id: string;
 	policyId: string;
@@ -14,6 +16,7 @@ export interface InsuranceTerm {
 	monthlyCost?: number | null;
 	premiumFrequency?: string;
 	paymentAmount?: number;
+	premiumSplit?: SplitConfig | null;
 	createdAt: string;
 	updatedAt: string;
 }
@@ -67,6 +70,7 @@ export interface CreateTermRequest {
 	premiumFrequency?: string;
 	paymentAmount?: number;
 	vehicleCoverage: TermVehicleCoverage;
+	splitConfig?: SplitConfig;
 }
 
 export interface UpdateTermRequest {
@@ -84,6 +88,7 @@ export interface UpdateTermRequest {
 	premiumFrequency?: string | null;
 	paymentAmount?: number | null;
 	vehicleCoverage?: TermVehicleCoverage;
+	splitConfig?: SplitConfig;
 }
 
 export const CLAIM_TYPES = ['collision', 'theft', 'weather', 'vandalism', 'other'] as const;

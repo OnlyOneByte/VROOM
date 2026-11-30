@@ -29,6 +29,7 @@ export interface ImportColumnMapping {
 export interface DetectedImportFormat {
 	id: string;
 	label: string;
+	vehicleColumn?: string;
 }
 
 export interface ImportFormatList {

@@ -136,7 +136,7 @@ describe('ModelProvidersCard', () => {
 
 		test('without the hash, nothing scrolls', async () => {
 			render(ModelProvidersCard, { props: { domain: 'llm' } });
-			await screen.findByText('No assistant provider connected');
+			await screen.findByText('No assistant provider yet');
 			await settle();
 
 			expect(scrollIntoView).not.toHaveBeenCalled();
@@ -145,7 +145,7 @@ describe('ModelProvidersCard', () => {
 
 	test.each([
 		['vlm', 'Receipt scanning', 'Built-in text reader'],
-		['llm', 'Assistant', 'No assistant provider connected']
+		['llm', 'Assistant', 'No assistant provider yet']
 	] as const)(
 		'%s domain loads its own providers and shows its copy',
 		async (domain, title, empty) => {
@@ -178,10 +178,10 @@ describe('ModelProvidersCard', () => {
 		getProviders.mockResolvedValue([]);
 		render(ModelProvidersCard, { props: { domain: 'llm' } });
 
-		await screen.findByText('No assistant provider connected');
+		await screen.findByText('No assistant provider yet');
 		const addButtons = screen.getAllByRole('button', { name: /^Add / });
 		expect(addButtons).toHaveLength(1);
-		expect(addButtons[0]).toHaveAccessibleName('Add AI assistant');
+		expect(addButtons[0]).toHaveAccessibleName('Add AI provider');
 		expect(addButtons[0]?.className).toMatch(/(^|\s)h-10(\s|$)/);
 	});
 
@@ -193,12 +193,12 @@ describe('ModelProvidersCard', () => {
 		const addButtons = screen.getAllByRole('button', { name: /^Add / });
 		expect(addButtons).toHaveLength(1);
 		expect(addButtons[0]).toHaveAccessibleName('Add AI provider');
-		expect(screen.queryByText('No receipt-scanning provider connected')).toBeNull();
+		expect(screen.queryByText('No receipt-scanning provider yet')).toBeNull();
 	});
 
 	test.each([
 		['vlm', 'Add AI provider'],
-		['llm', 'Add AI assistant']
+		['llm', 'Add AI provider']
 	] as const)('%s: %s is an outline button, not a second primary', async (domain, name) => {
 		render(ModelProvidersCard, { props: { domain } });
 		const add = await screen.findByRole('button', { name });
@@ -302,7 +302,7 @@ describe('ModelProvidersCard', () => {
 });
 
 describe('ModelProvidersCard add provider', () => {
-	test('opens with OpenAI-compatible defaults and requires name and key', async () => {
+	test('opens with OpenAI-compatible defaults and requires a name, not a key', async () => {
 		await openCreate('llm');
 		expect(screen.getByRole('heading', { name: 'Add assistant provider' })).toBeInTheDocument();
 		expect(screen.getByTestId('llm-type-trigger')).toHaveTextContent('OpenAI-compatible');
@@ -311,9 +311,8 @@ describe('ModelProvidersCard add provider', () => {
 		expect(input('llm-apiKey')).toHaveAttribute('placeholder', 'Enter API key');
 		expect(saveButton('llm')).toBeDisabled();
 
+		expect(input('llm-apiKey')).not.toBeRequired();
 		await type('llm-name', 'My GPT');
-		expect(saveButton('llm')).toBeDisabled();
-		await type('llm-apiKey', 'sk-123');
 		expect(saveButton('llm')).not.toBeDisabled();
 	});
 
@@ -478,6 +477,74 @@ describe('ModelProvidersCard edit and delete', () => {
 		});
 	});
 
+	test('a saved optional key can be removed, and saving sends credentials without it', async () => {
+		getProviders.mockResolvedValue([
+			provider('llm', 'Home LM', {
+				providerType: 'openai-compatible',
+				config: { model: 'qwen', baseUrl: 'http://nas:1234/v1' },
+				secretsSet: ['apiKey']
+			})
+		]);
+		render(ModelProvidersCard, { props: { domain: 'llm' } });
+		await settle();
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Home LM' }));
+		await settle();
+		const remove = screen.getByRole('checkbox', { name: 'Remove the saved API key' });
+		await fireEvent.click(remove);
+		await settle();
+		expect(input('llm-apiKey')).toBeDisabled();
+		expect(input('llm-apiKey')).toHaveAttribute('placeholder', 'Removed when you save');
+		await type('llm-baseUrl', 'http://nas:8000/v1');
+		await fireEvent.click(saveButton('llm'));
+		await settle();
+		expect(updateProvider).toHaveBeenCalledWith('llm-1', {
+			displayName: 'Home LM',
+			config: { model: 'qwen', baseUrl: 'http://nas:8000/v1' },
+			credentials: {}
+		});
+	});
+
+	test('changing the base URL of a provider with a saved key asks for the key before Save', async () => {
+		getProviders.mockResolvedValue([
+			provider('llm', 'Home LM', {
+				providerType: 'openai-compatible',
+				config: { model: 'qwen', baseUrl: 'http://nas:1234/v1' },
+				secretsSet: ['apiKey']
+			})
+		]);
+		render(ModelProvidersCard, { props: { domain: 'llm' } });
+		await settle();
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Home LM' }));
+		await settle();
+		expect(saveButton('llm')).not.toBeDisabled();
+		await type('llm-baseUrl', 'http://nas:8000/v1');
+		expect(input('llm-apiKey')).toBeRequired();
+		expect(saveButton('llm')).toBeDisabled();
+		await type('llm-apiKey', 'sk-new');
+		expect(saveButton('llm')).not.toBeDisabled();
+	});
+
+	test('a required key or an unsaved optional key offers no remove control', async () => {
+		getProviders.mockResolvedValue([
+			provider('llm', 'Work Claude', { secretsSet: ['apiKey'] }),
+			provider('llm', 'Keyless LM', {
+				id: 'llm-2',
+				providerType: 'openai-compatible',
+				config: { model: 'qwen', baseUrl: 'http://nas:1234/v1' },
+				secretsSet: []
+			})
+		]);
+		render(ModelProvidersCard, { props: { domain: 'llm' } });
+		await settle();
+		for (const name of ['Edit Work Claude', 'Edit Keyless LM']) {
+			await fireEvent.click(screen.getByRole('button', { name }));
+			await settle();
+			expect(screen.queryByRole('checkbox', { name: /Remove the saved/ })).toBeNull();
+			await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+			await settle();
+		}
+	});
+
 	test('editing a keyless self-hosted provider shows base URL but no key field', async () => {
 		getProviders.mockResolvedValue([
 			provider('vlm', 'Local Llava', {
@@ -523,7 +590,7 @@ describe('ModelProvidersCard edit and delete', () => {
 		await settle();
 		expect(deleteProvider).toHaveBeenCalledWith('llm-1');
 		expect(showSuccess).toHaveBeenCalledWith('Work Claude removed');
-		expect(await screen.findByText('No assistant provider connected')).toBeInTheDocument();
+		expect(await screen.findByText('No assistant provider yet')).toBeInTheDocument();
 	});
 
 	test('a delete failure reports an error and keeps the provider', async () => {

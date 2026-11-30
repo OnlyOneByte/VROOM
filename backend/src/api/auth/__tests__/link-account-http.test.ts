@@ -11,17 +11,17 @@ type MutableConfig = {
   auth: Record<string, string | undefined>;
 };
 
-const CREDENTIAL_KEYS = [
-  'githubClientId',
-  'githubClientSecret',
-  'googleClientId',
-  'googleClientSecret',
-] as const;
+const CREDENTIAL_KEYS = ['googleClientId', 'googleClientSecret'] as const;
 
 let ctx: TestApp;
 let mutableConfig: MutableConfig;
 let providers: Record<ProviderId, OAuthProviderConfig>;
-let original: { disableRateLimit: boolean; auth: Record<string, string | undefined> };
+let original: {
+  disableRateLimit: boolean;
+  auth: Record<string, string | undefined>;
+  github: { clientId: string; clientSecret: string };
+};
+let githubApp: { clientId: string; clientSecret: string };
 let exchanges: Record<ProviderId, ReturnType<typeof spyOn>>;
 const spies: { mockRestore: () => void }[] = [];
 
@@ -29,16 +29,20 @@ beforeEach(async () => {
   ctx = await createTestApp();
   // App modules must be imported after createTestApp, or they bind the wrong database.
   mutableConfig = (await import('../../../config')).CONFIG as unknown as MutableConfig;
+  const github = await import('../providers/github');
+  githubApp = github.githubApp;
   providers = {
-    github: (await import('../providers/github')).githubAuthProvider,
+    github: github.githubAuthProvider,
     google: (await import('../providers/google')).googleAuthProvider,
   };
   original = {
     disableRateLimit: mutableConfig.disableRateLimit,
     auth: Object.fromEntries(CREDENTIAL_KEYS.map((key) => [key, mutableConfig.auth[key]])),
+    github: { clientId: githubApp.clientId, clientSecret: githubApp.clientSecret },
   };
   mutableConfig.disableRateLimit = true;
   for (const key of CREDENTIAL_KEYS) mutableConfig.auth[key] = `test-${key}`;
+  Object.assign(githubApp, { clientId: 'test-github-id', clientSecret: 'test-github-secret' });
   exchanges = {
     github: spyOn(providers.github, 'validateAuthorizationCode').mockResolvedValue({
       accessToken: 'provider-access-token',
@@ -54,6 +58,7 @@ afterEach(() => {
   for (const spy of spies.splice(0)) spy.mockRestore();
   mutableConfig.disableRateLimit = original.disableRateLimit;
   Object.assign(mutableConfig.auth, original.auth);
+  Object.assign(githubApp, original.github);
   ctx.close();
 });
 
@@ -183,5 +188,19 @@ describe('linking a second sign-in account from Profile', () => {
 
     expect(res.headers.get('location')).toBe(profile('link_error=account_conflict'));
     expect(await linkedOwner('github', 'gh-taken')).toBe('other-user');
+  });
+
+  test('an account turned off while the provider answers links nothing', async () => {
+    spies.push(
+      spyOn(providers.github, 'fetchUserInfo').mockImplementation(async () => {
+        await ctx.sql.run('UPDATE users SET disabled_at = 1 WHERE id = ?', [ctx.user.id]);
+        return { providerAccountId: 'gh-late', email: 'late@example.com', displayName: 'L' };
+      })
+    );
+
+    const res = await linkRoundTrip();
+
+    expect(res.headers.get('location')).toBe(profile('link_error=forbidden'));
+    expect(await linkedOwner('github', 'gh-late')).toBeUndefined();
   });
 });

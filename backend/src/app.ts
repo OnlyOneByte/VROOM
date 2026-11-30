@@ -5,10 +5,13 @@ import { csrf } from 'hono/csrf';
 import { logger as honoLogger } from 'hono/logger';
 import { prettyJSON } from 'hono/pretty-json';
 import { secureHeaders } from 'hono/secure-headers';
+import { adminUserRoutes } from './api/admin/users';
 import { routes as analyticsRoutes } from './api/analytics/routes';
 import { routes as assistantRoutes } from './api/assistant/routes';
+import { auditRoutes } from './api/audit/audit-routes';
 import { DEMO_USER_ID } from './api/auth/demo';
 import { routes as authRoutes } from './api/auth/routes';
+import { INSTALLED_APP_HEADER } from './api/auth/session-details';
 import { routes as calendarRoutes, redactFeedTokens } from './api/calendar/routes';
 import { routes as communityRoutes } from './api/community/routes';
 import { routes as expenseRoutes } from './api/expenses/routes';
@@ -45,8 +48,8 @@ export const GLOBAL_MAX_BODY_SIZE = 10 * 1024 * 1024;
 
 // A route-level bodyLimit can only tighten the global cap, which runs first, so exemptions live here.
 const LARGER_BODY_LIMITS: Record<string, number> = {
-  '/api/v1/sync/restore/from-backup': CONFIG.backup.maxFileSize,
-  '/api/sync/restore/from-backup': CONFIG.backup.maxFileSize,
+  '/api/v1/sync/restore/from-backup': CONFIG.backup.maxUploadSize,
+  '/api/sync/restore/from-backup': CONFIG.backup.maxUploadSize,
 };
 
 const globalBodyLimit = bodyLimit({
@@ -118,7 +121,7 @@ app.use(
     origin: CONFIG.cors.origins,
     credentials: true,
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
+    allowHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', INSTALLED_APP_HEADER],
   })
 );
 
@@ -177,6 +180,8 @@ app.route('/api/v1/overrides', overrideRoutes);
 app.route('/api/v1/push', pushRoutes);
 app.route('/api/v1/calendar', calendarRoutes);
 app.route('/api/v1/admin', signupRoutes);
+app.route('/api/v1/admin', auditRoutes);
+app.route('/api/v1/admin', adminUserRoutes);
 
 app.use('/api/*', async (c, next) => {
   const path = c.req.path;

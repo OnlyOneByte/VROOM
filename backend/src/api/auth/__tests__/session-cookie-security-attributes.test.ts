@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
+import { storedSessionId } from '../session-id';
 
 let ctx: TestApp;
 let config: { env: string };
@@ -26,7 +27,10 @@ function withCookie(method: string, path: string, cookie: string): Promise<Respo
 async function agePastHalfLife(): Promise<void> {
   const id = ctx.cookie.split('=')[1];
   const twentyHoursFromNow = Math.floor((Date.now() + 20 * 60 * 60 * 1000) / 1000);
-  await ctx.sql.run('UPDATE sessions SET expires_at = ? WHERE id = ?', [twentyHoursFromNow, id]);
+  await ctx.sql.run('UPDATE sessions SET expires_at = ? WHERE id = ?', [
+    twentyHoursFromNow,
+    storedSessionId(id),
+  ]);
 }
 
 const SITES: { name: string; send: () => Promise<Response> }[] = [

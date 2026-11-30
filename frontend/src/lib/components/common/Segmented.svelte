@@ -7,22 +7,34 @@
 		options: readonly { value: T; label: string }[];
 		label: string;
 		onValueChange?: (_value: T) => void;
+		readonly?: boolean;
 		class?: string;
 	}
 
-	let { value, options, label, onValueChange, class: className }: Props = $props();
+	let {
+		value,
+		options,
+		label,
+		onValueChange,
+		readonly = false,
+		class: className
+	}: Props = $props();
 </script>
 
 <RadioGroup.Root
 	bind:value={
 		() => value,
 		v => {
-			if (v && v !== value) onValueChange?.(v as T);
+			if (v && v !== value && !readonly) onValueChange?.(v as T);
 		}
 	}
+	{readonly}
 	orientation="horizontal"
 	aria-label={label}
-	class={cn('inline-flex shrink-0 gap-0.5 rounded-full bg-sunk p-0.5', className)}
+	class={cn(
+		'inline-flex shrink-0 gap-0.5 rounded-full bg-sunk p-0.5 data-[readonly]:cursor-wait',
+		className
+	)}
 	data-slot="segmented"
 >
 	{#each options as option (option.value)}

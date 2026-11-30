@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import AdmZip from 'adm-zip';
 import { appContext } from '../../../app-context';
 import {
   assignServerRole,
@@ -9,6 +8,7 @@ import {
 } from '../../../permissions/grants';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { ZipArchive } from '../../../test-helpers/zip-archive';
 import type { RestoreResponse } from '../restore';
 
 let ctx: TestApp;
@@ -159,7 +159,7 @@ describe('a full restore keeps the per-person grants of current members, from li
     await addMember('off-2');
     await override('left-2', 'vehicle.trip.write');
     await override('off-2', 'vehicle.trip.write');
-    const zip = new AdmZip(await exportZip());
+    const zip = new ZipArchive(await exportZip());
     const shares = zip.getEntry('vehicle_shares.csv')?.getData().toString('utf-8') ?? '';
     zip.updateFile(
       'vehicle_shares.csv',
@@ -187,7 +187,7 @@ describe('a full restore keeps the per-person grants of current members, from li
   test('a crafted backup cannot add or widen any grant', async () => {
     await addMember('member-2');
     await override('member-2', 'vehicle.odometer.write');
-    const zip = new AdmZip(await exportZip());
+    const zip = new ZipArchive(await exportZip());
     zip.addFile(
       'permission_overrides.csv',
       csv([
@@ -243,7 +243,7 @@ describe('a full restore keeps the per-person grants of current members, from li
     await addMember('waiting-1');
     await assign('waiting-1', CUSTOM_ROLE);
     await ctx.sql.run('UPDATE users SET pending_approval_at = 1 WHERE id = ?', ['waiting-1']);
-    const zip = new AdmZip(await exportZip());
+    const zip = new ZipArchive(await exportZip());
     const shares = zip.getEntry('vehicle_shares.csv')?.getData().toString('utf-8') ?? '';
     zip.updateFile(
       'vehicle_shares.csv',
@@ -275,7 +275,7 @@ describe('a full restore keeps the per-person grants of current members, from li
   test('a restore that brings back none of the cars drops every grant on them', async () => {
     await addMember('member-4');
     await override('member-4', 'vehicle.expense.write');
-    const zip = new AdmZip(await exportZip());
+    const zip = new ZipArchive(await exportZip());
     for (const entry of ['vehicles.csv']) {
       const text = zip.getEntry(entry)?.getData().toString('utf-8') ?? '';
       zip.updateFile(entry, Buffer.from(text.replaceAll(vehicleId, 'another-car'), 'utf-8'));
@@ -308,7 +308,7 @@ describe('a full restore keeps the per-person grants of current members, from li
     );
     await override('limited-2', 'vehicle.trip.read', ctx.user.id, 'deny');
     await ctx.sql.run('UPDATE users SET disabled_at = 1 WHERE id = ?', ['limited-2']);
-    const zip = new AdmZip(await exportZip());
+    const zip = new ZipArchive(await exportZip());
     const shares = zip.getEntry('vehicle_shares.csv')?.getData().toString('utf-8') ?? '';
     zip.updateFile(
       'vehicle_shares.csv',
@@ -340,7 +340,7 @@ describe('a full restore keeps the per-person grants of current members, from li
     await addMember('invited-1');
     await override('left-1', 'vehicle.trip.read', ctx.user.id, 'deny');
     await override('invited-1', 'vehicle.trip.read', ctx.user.id, 'deny');
-    const zip = new AdmZip(await exportZip());
+    const zip = new ZipArchive(await exportZip());
     const shares = zip.getEntry('vehicle_shares.csv')?.getData().toString('utf-8') ?? '';
     zip.updateFile(
       'vehicle_shares.csv',

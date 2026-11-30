@@ -29,6 +29,19 @@
 		const sum = allocations.reduce((s, a) => s + (a.amount ?? 0), 0);
 		return toMinor(sum, currency) === toMinor(totalAmount, currency);
 	}
+
+	export function evenSplitAmounts(
+		totalAmount: number,
+		count: number,
+		currency?: string
+	): number[] {
+		const total = toMinor(totalAmount, currency);
+		const base = Math.floor(total / count);
+		const remainder = total - base * count;
+		return Array.from({ length: count }, (_, i) =>
+			fromMinor(base + (i < remainder ? 1 : 0), currency)
+		);
+	}
 </script>
 
 <script lang="ts">
@@ -63,15 +76,8 @@
 	}
 
 	let evenAmounts = $derived.by(() => {
-		const count = vehicles.length;
-		if (count === 0) return [];
-		const total = toMinor(totalAmount, currency);
-		const base = Math.floor(total / count);
-		const remainder = total - base * count;
-		return vehicles.map((v, i) => ({
-			vehicleId: v.id,
-			amount: fromMinor(base + (i < remainder ? 1 : 0), currency)
-		}));
+		const amounts = evenSplitAmounts(totalAmount, vehicles.length, currency);
+		return vehicles.map((v, i) => ({ vehicleId: v.id, amount: amounts[i] ?? 0 }));
 	});
 
 	let absoluteSum = $derived(allocations.reduce((sum, a) => sum + (a.amount ?? 0), 0));

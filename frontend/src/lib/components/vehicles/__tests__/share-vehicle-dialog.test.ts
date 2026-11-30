@@ -12,21 +12,33 @@ import {
 	UNEXPECTED_FAILURE_MESSAGE
 } from '#lib/utils/error-handling.ts';
 
-const listGranted = vi.fn<() => Promise<GrantedShare[]>>();
+const listForVehicle = vi.fn<(vehicleId: string) => Promise<GrantedShare[]>>();
 const invite = vi.fn<(data: CreateShareRequest) => Promise<VehicleShare>>();
 const changeLevel = vi.fn<(id: string, level: ShareLevel) => Promise<VehicleShare>>();
 const revoke = vi.fn<(id: string) => Promise<void>>();
+type FinancialsView = { showsFinancials: boolean; financialsViaRole: boolean };
+const setFinancials = vi.fn<(id: string, show: boolean) => Promise<FinancialsView>>();
 
 vi.mock('#lib/services/share-api.ts', () => ({
 	shareApi: {
-		listGranted: () => listGranted(),
+		listForVehicle: (vehicleId: string) => listForVehicle(vehicleId),
 		invite: (data: CreateShareRequest) => invite(data),
 		changeLevel: (id: string, level: ShareLevel) => changeLevel(id, level),
-		revoke: (id: string) => revoke(id)
+		revoke: (id: string) => revoke(id),
+		setFinancials: (id: string, show: boolean) => setFinancials(id, show)
+	}
+}));
+
+vi.mock('#lib/services/permission-api.ts', () => ({
+	permissionApi: {
+		people: () => Promise.resolve([]),
+		descriptors: () => Promise.resolve([]),
+		vehicleRoles: () => Promise.resolve([])
 	}
 }));
 
 const toastSuccess = vi.fn<(message: string) => void>();
+const toastInfo = vi.fn<(message: string) => void>();
 const toastError = vi.fn<(message: string) => void>();
 vi.mock('#lib/stores/app.svelte.ts', () => ({
 	appStore: { showError: (message: string) => toastError(message) }
@@ -34,6 +46,7 @@ vi.mock('#lib/stores/app.svelte.ts', () => ({
 vi.mock('svelte-sonner', () => ({
 	toast: {
 		success: (message: string) => toastSuccess(message),
+		info: (message: string) => toastInfo(message),
 		error: (message: string) => toastError(message)
 	}
 }));
@@ -62,12 +75,21 @@ async function settle(): Promise<void> {
 	}
 }
 
-function mount(props: { open?: boolean; vehicleId?: string | null } = {}) {
+function mount(
+	props: {
+		open?: boolean;
+		vehicleId?: string | null;
+		canAddCoOwner?: boolean;
+		canShareFinancials?: boolean;
+	} = {}
+) {
 	return render(ShareVehicleDialog, {
 		props: {
 			open: props.open ?? true,
 			vehicleId: props.vehicleId === undefined ? 'v1' : props.vehicleId,
-			vehicleName: 'Daily Driver'
+			vehicleName: 'Daily Driver',
+			canAddCoOwner: props.canAddCoOwner ?? true,
+			canShareFinancials: props.canShareFinancials ?? true
 		}
 	});
 }
@@ -89,10 +111,14 @@ async function pickOption(trigger: HTMLElement, optionName: string | RegExp): Pr
 
 beforeEach(() => {
 	vi.clearAllMocks();
-	listGranted.mockResolvedValue([]);
+	listForVehicle.mockResolvedValue([]);
 	invite.mockResolvedValue(share());
 	changeLevel.mockResolvedValue(share());
 	revoke.mockResolvedValue();
+	setFinancials.mockImplementation(async (_id, show) => ({
+		showsFinancials: show,
+		financialsViaRole: false
+	}));
 });
 
 afterEach(() => {
@@ -104,14 +130,14 @@ describe('ShareVehicleDialog loading the share list', () => {
 		mount({ open: false });
 		await settle();
 
-		expect(listGranted).not.toHaveBeenCalled();
+		expect(listForVehicle).not.toHaveBeenCalled();
 	});
 
 	test('does not load shares without a vehicle id', async () => {
 		mount({ vehicleId: null });
 		await settle();
 
-		expect(listGranted).not.toHaveBeenCalled();
+		expect(listForVehicle).not.toHaveBeenCalled();
 	});
 
 	test('names the vehicle in the description', async () => {
@@ -122,24 +148,22 @@ describe('ShareVehicleDialog loading the share list', () => {
 	});
 
 	test('shows skeletons while the list is loading', async () => {
-		listGranted.mockReturnValue(new Promise(() => {}));
+		listForVehicle.mockReturnValue(new Promise(() => {}));
 		mount();
 		await settle();
 
 		expect(document.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(2);
 	});
 
-	test('shows only shares for this vehicle', async () => {
-		listGranted.mockResolvedValue([
-			share({ id: 's1', sharedWithEmail: 'friend@example.com', status: 'accepted' }),
-			share({ id: 's2', vehicleId: 'other', sharedWithEmail: 'stranger@example.com' })
+	test("asks for this vehicle's people", async () => {
+		listForVehicle.mockResolvedValue([
+			share({ id: 's1', sharedWithEmail: 'friend@example.com', status: 'accepted' })
 		]);
 		mount();
 		await settle();
 
-		expect(screen.getByText('friend@example.com')).toBeInTheDocument();
-		expect(screen.getByText('accepted')).toBeInTheDocument();
-		expect(screen.queryByText('stranger@example.com')).toBeNull();
+		expect(listForVehicle).toHaveBeenCalledWith('v1');
+		expect(screen.getByText('Accepted · friend@example.com')).toBeInTheDocument();
 	});
 
 	test('shows the not-shared empty state when nobody has access', async () => {
@@ -150,8 +174,8 @@ describe('ShareVehicleDialog loading the share list', () => {
 	});
 
 	test('a load failure shows the error and Retry refetches', async () => {
-		listGranted.mockRejectedValueOnce(new ApiError('Server unavailable', 503));
-		listGranted.mockResolvedValueOnce([share()]);
+		listForVehicle.mockRejectedValueOnce(new ApiError('Server unavailable', 503));
+		listForVehicle.mockResolvedValueOnce([share()]);
 		mount();
 		await settle();
 
@@ -162,14 +186,14 @@ describe('ShareVehicleDialog loading the share list', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 		await settle();
 
-		expect(listGranted).toHaveBeenCalledTimes(2);
+		expect(listForVehicle).toHaveBeenCalledTimes(2);
 		expect(screen.getByText('friend@example.com')).toBeInTheDocument();
 	});
 
 	test('a Retry that fails again keeps the error card and focus on Retry, with no skeleton in between', async () => {
-		listGranted.mockRejectedValueOnce(new ApiError('Server unavailable', 503));
+		listForVehicle.mockRejectedValueOnce(new ApiError('Server unavailable', 503));
 		let rejectRetry: (reason: unknown) => void = () => {};
-		listGranted.mockReturnValueOnce(new Promise((_, reject) => (rejectRetry = reject)));
+		listForVehicle.mockReturnValueOnce(new Promise((_, reject) => (rejectRetry = reject)));
 		mount();
 		await settle();
 		const retry = screen.getByRole('button', { name: 'Retry' });
@@ -186,7 +210,7 @@ describe('ShareVehicleDialog loading the share list', () => {
 	});
 
 	test('a non-Error load failure falls back to a generic message', async () => {
-		listGranted.mockRejectedValueOnce('boom');
+		listForVehicle.mockRejectedValueOnce('boom');
 		mount();
 		await settle();
 
@@ -254,19 +278,20 @@ describe('ShareVehicleDialog inviting', () => {
 		expect(invite).toHaveBeenCalledWith({
 			vehicleId: 'v1',
 			email: 'pat@example.com',
-			level: 'viewer'
+			level: 'viewer',
+			showFinancials: false
 		});
 		expect(toastSuccess).toHaveBeenCalledWith('Invited pat@example.com as viewer');
 		expect(emailInput().value).toBe('');
-		expect(listGranted).toHaveBeenCalledTimes(2);
+		expect(listForVehicle).toHaveBeenCalledTimes(2);
 	});
 
 	test('the editor permission level is sent when chosen', async () => {
 		mount();
 		await settle();
 
-		await pickOption(document.getElementById('share-level') as HTMLElement, /Editor/);
-		expect(document.getElementById('share-level')).toHaveTextContent('Editor');
+		await fireEvent.click(screen.getByRole('radio', { name: /^Editor/ }));
+		expect(screen.getByRole('radio', { name: /^Editor/ })).toBeChecked();
 
 		await fireEvent.input(emailInput(), { target: { value: 'pat@example.com' } });
 		await fireEvent.click(sendButton());
@@ -275,10 +300,61 @@ describe('ShareVehicleDialog inviting', () => {
 		expect(invite).toHaveBeenCalledWith({
 			vehicleId: 'v1',
 			email: 'pat@example.com',
-			level: 'editor'
+			level: 'editor',
+			showFinancials: false
 		});
 		expect(toastSuccess).toHaveBeenCalledWith('Invited pat@example.com as editor');
-		expect(document.getElementById('share-level')).toHaveTextContent('Viewer');
+		expect(screen.getByRole('radio', { name: /^Viewer/ })).toBeChecked();
+	});
+
+	test('the three roles are described; a co-owner always sees loan details', async () => {
+		mount();
+		await settle();
+
+		const roles = screen.getAllByRole('radio').map(r => r.getAttribute('data-value'));
+		expect(roles).toEqual(['viewer', 'editor', 'co_owner']);
+		expect(screen.getByText(/except deleting or transferring the car/)).toBeInTheDocument();
+
+		await fireEvent.click(screen.getByRole('radio', { name: /^Co-owner/ }));
+		expect(screen.queryByRole('switch', { name: 'Show loan and insurance details' })).toBeNull();
+		expect(
+			screen.getByText('Co-owners always see loan and insurance details.')
+		).toBeInTheDocument();
+		await fireEvent.input(emailInput(), { target: { value: 'pat@example.com' } });
+		await fireEvent.click(sendButton());
+		await settle();
+		expect(invite).toHaveBeenCalledWith(
+			expect.objectContaining({ level: 'co_owner', showFinancials: false })
+		);
+	});
+
+	test('someone who cannot add a co-owner or share loan details is not offered either', async () => {
+		listForVehicle.mockResolvedValue([
+			share({ status: 'accepted', sharedWithName: 'Sam', showsFinancials: true })
+		]);
+		mount({ canAddCoOwner: false, canShareFinancials: false });
+		await settle();
+
+		expect(screen.queryByRole('radio', { name: /^Co-owner/ })).toBeNull();
+		expect(screen.queryByRole('switch', { name: 'Show loan and insurance details' })).toBeNull();
+		expect(screen.queryByRole('switch', { name: /for Sam/ })).toBeNull();
+		expect(screen.getByText('On')).toBeInTheDocument();
+	});
+
+	test('access that comes from a role reads as on, marked via role, with no switch', async () => {
+		listForVehicle.mockResolvedValue([
+			share({
+				status: 'accepted',
+				sharedWithName: 'Sam',
+				showsFinancials: true,
+				financialsViaRole: true
+			})
+		]);
+		mount();
+		await settle();
+
+		expect(screen.getByText('On · via role')).toBeInTheDocument();
+		expect(screen.queryByRole('switch', { name: /for Sam/ })).toBeNull();
 	});
 
 	test('shows Sending… while the invitation is in flight', async () => {
@@ -338,7 +414,7 @@ describe('ShareVehicleDialog inviting', () => {
 
 describe('ShareVehicleDialog managing existing shares', () => {
 	test('changing a share to editor calls the API and reloads', async () => {
-		listGranted.mockResolvedValue([share()]);
+		listForVehicle.mockResolvedValue([share()]);
 		mount();
 		await settle();
 
@@ -349,11 +425,11 @@ describe('ShareVehicleDialog managing existing shares', () => {
 
 		expect(changeLevel).toHaveBeenCalledWith('s1', 'editor');
 		expect(toastSuccess).toHaveBeenCalledWith('Changed to editor');
-		expect(listGranted).toHaveBeenCalledTimes(2);
+		expect(listForVehicle).toHaveBeenCalledTimes(2);
 	});
 
 	test('picking the level a share already has makes no API call', async () => {
-		listGranted.mockResolvedValue([share({ level: 'editor' })]);
+		listForVehicle.mockResolvedValue([share({ level: 'editor' })]);
 		mount();
 		await settle();
 
@@ -369,7 +445,7 @@ describe('ShareVehicleDialog managing existing shares', () => {
 	});
 
 	test('a failed level change shows an error toast', async () => {
-		listGranted.mockResolvedValue([share()]);
+		listForVehicle.mockResolvedValue([share()]);
 		changeLevel.mockRejectedValue(new ApiError('Internal server error', 500));
 		mount();
 		await settle();
@@ -385,8 +461,8 @@ describe('ShareVehicleDialog managing existing shares', () => {
 	});
 
 	test('revoking access calls the API, confirms and reloads', async () => {
-		listGranted.mockResolvedValueOnce([share()]);
-		listGranted.mockResolvedValueOnce([]);
+		listForVehicle.mockResolvedValueOnce([share()]);
+		listForVehicle.mockResolvedValueOnce([]);
 		mount();
 		await settle();
 
@@ -404,7 +480,7 @@ describe('ShareVehicleDialog managing existing shares', () => {
 	});
 
 	test('a failed revoke shows an error toast and keeps the row', async () => {
-		listGranted.mockResolvedValue([share()]);
+		listForVehicle.mockResolvedValue([share()]);
 		revoke.mockRejectedValue(new ApiError('Internal server error', 500));
 		mount();
 		await settle();
@@ -449,4 +525,175 @@ describe('ShareVehicleDialog email check matches the server', () => {
 			expect(invite).toHaveBeenCalledWith(expect.objectContaining({ email: address }));
 		}
 	);
+});
+
+describe('ShareVehicleDialog loan and insurance details', () => {
+	test('an invitation can turn them on; they are off unless chosen', async () => {
+		mount();
+		await settle();
+		const toggle = screen.getByRole('switch', { name: 'Show loan and insurance details' });
+		expect(toggle).not.toBeChecked();
+
+		await fireEvent.input(emailInput(), { target: { value: 'pat@example.com' } });
+		await fireEvent.click(toggle);
+		await fireEvent.click(sendButton());
+		await settle();
+
+		expect(invite).toHaveBeenCalledWith(expect.objectContaining({ showFinancials: true }));
+		expect(
+			screen.getByRole('switch', { name: 'Show loan and insurance details' })
+		).not.toBeChecked();
+	});
+
+	test('each person has their own switch, saved one change at a time', async () => {
+		let finish = () => {};
+		setFinancials.mockImplementationOnce(
+			() =>
+				new Promise<FinancialsView>(
+					resolve => (finish = () => resolve({ showsFinancials: true, financialsViaRole: false }))
+				)
+		);
+		listForVehicle.mockResolvedValue([
+			share({ status: 'accepted', sharedWithName: 'Sam', showsFinancials: false }),
+			share({ id: 's2', status: 'accepted', sharedWithName: 'Kim', level: 'co_owner' })
+		]);
+		mount();
+		await settle();
+
+		const sam = screen.getByRole('switch', { name: 'Loan and insurance details for Sam' });
+		expect(screen.queryByRole('switch', { name: /for Kim/ })).toBeNull();
+		await fireEvent.click(sam);
+		await fireEvent.click(sam);
+
+		expect(setFinancials).toHaveBeenCalledTimes(1);
+		expect(setFinancials).toHaveBeenCalledWith('s1', true);
+		finish();
+		await settle();
+		expect(sam).toBeChecked();
+		expect(toastSuccess).toHaveBeenCalledWith('Sam can now see loan and insurance details');
+	});
+
+	test('a refused change says so and leaves the switch as it was', async () => {
+		setFinancials.mockRejectedValueOnce(
+			new ApiError('Only the owner can change what the owner set', 403)
+		);
+		listForVehicle.mockResolvedValue([
+			share({ status: 'accepted', sharedWithName: 'Sam', showsFinancials: true })
+		]);
+		mount();
+		await settle();
+
+		const sam = screen.getByRole('switch', { name: 'Loan and insurance details for Sam' });
+		await fireEvent.click(sam);
+		await settle();
+
+		expect(toastError).toHaveBeenCalledWith(
+			expect.stringContaining("Couldn't change loan and insurance details.")
+		);
+		expect(sam).toBeChecked();
+	});
+
+	test('when a role still gives the details, turning the switch off says so and shows via role', async () => {
+		setFinancials.mockResolvedValueOnce({ showsFinancials: true, financialsViaRole: true });
+		listForVehicle.mockResolvedValue([
+			share({ status: 'accepted', sharedWithName: 'Sam', showsFinancials: true })
+		]);
+		mount();
+		await settle();
+
+		await fireEvent.click(
+			screen.getByRole('switch', { name: 'Loan and insurance details for Sam' })
+		);
+		await settle();
+
+		expect(screen.getByText('On · via role')).toBeInTheDocument();
+		expect(toastSuccess).not.toHaveBeenCalled();
+		expect(toastInfo).toHaveBeenCalledWith(
+			'Sam still sees loan and insurance details through a role. Change their roles in Permissions.'
+		);
+	});
+
+	test('the whole row of a role, description included, picks it', async () => {
+		mount();
+		await settle();
+
+		await fireEvent.click(screen.getByText(/Also adds and edits entries/));
+		expect(screen.getByRole('radio', { name: 'Editor' })).toBeChecked();
+		expect(screen.getByRole('radio', { name: 'Editor' })).toHaveAccessibleDescription(
+			/Also adds and edits entries/
+		);
+	});
+
+	test('closing Permissions reloads the list and puts focus back on its button', async () => {
+		listForVehicle.mockResolvedValue([
+			share({ status: 'accepted', sharedWithName: 'Sam', showsFinancials: false })
+		]);
+		mount();
+		await settle();
+
+		const button = screen.getByRole('button', { name: 'Permissions for Sam' });
+		button.focus();
+		await fireEvent.click(button);
+		await settle();
+		await fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+		await settle();
+		await new Promise(resolve => setTimeout(resolve, 400));
+		await settle();
+
+		expect(listForVehicle).toHaveBeenCalledTimes(2);
+		expect(document.activeElement).toBe(
+			screen.getByRole('button', { name: 'Permissions for Sam' })
+		);
+	});
+
+	test('a reload that fails keeps the list and focus, and says it could not refresh', async () => {
+		listForVehicle.mockResolvedValueOnce([
+			share({ status: 'accepted', sharedWithName: 'Sam', showsFinancials: false })
+		]);
+		listForVehicle.mockRejectedValueOnce(new ApiError('Server unavailable', 503));
+		mount();
+		await settle();
+
+		const button = screen.getByRole('button', { name: 'Permissions for Sam' });
+		button.focus();
+		await fireEvent.click(button);
+		await settle();
+		await fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+		await waitFor(() => expect(listForVehicle).toHaveBeenCalledTimes(2));
+		await settle();
+
+		expect(toastError).toHaveBeenCalledWith(
+			expect.stringContaining("Couldn't refresh who has access.")
+		);
+		expect(screen.queryByText("Couldn't load who has access")).toBeNull();
+		await waitFor(() =>
+			expect(document.activeElement).toBe(
+				screen.getByRole('button', { name: 'Permissions for Sam' })
+			)
+		);
+	});
+
+	test('a list reply that started before a switch change does not undo it', async () => {
+		const sam = share({ status: 'accepted', sharedWithName: 'Sam', showsFinancials: false });
+		let answerReload: (rows: GrantedShare[]) => void = () => {};
+		listForVehicle.mockResolvedValueOnce([sam]);
+		listForVehicle.mockReturnValueOnce(new Promise(resolve => (answerReload = resolve)));
+		invite.mockResolvedValueOnce(share({ id: 's2' }));
+		setFinancials.mockResolvedValueOnce({ showsFinancials: true, financialsViaRole: false });
+		mount();
+		await settle();
+
+		await fireEvent.input(emailInput(), { target: { value: 'new@example.com' } });
+		await fireEvent.click(sendButton());
+		await waitFor(() => expect(listForVehicle).toHaveBeenCalledTimes(2));
+		const toggle = screen.getByRole('switch', { name: 'Loan and insurance details for Sam' });
+		await fireEvent.click(toggle);
+		await settle();
+		answerReload([sam]);
+		await settle();
+
+		expect(
+			screen.getByRole('switch', { name: 'Loan and insurance details for Sam' })
+		).toBeChecked();
+	});
 });

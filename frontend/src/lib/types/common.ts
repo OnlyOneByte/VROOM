@@ -42,7 +42,7 @@ export interface Photo {
 
 export type ProviderStatus = 'active' | 'needs_reauth' | 'error' | 'disabled';
 export type ProviderHealthCode =
-	'auth' | 'permission' | 'unreachable' | 'busy' | 'config' | 'endpoint';
+	'auth' | 'permission' | 'unreachable' | 'busy' | 'config' | 'endpoint' | 'admin_only';
 
 export interface ProviderHealthResult {
 	ok: boolean;

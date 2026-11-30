@@ -2,7 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vi
 import { warmDatePickerCalendar } from '../../../test-utils/date-picker';
 import { UNEXPECTED_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import type { Expense, ExpenseSummary, UserSettings, Vehicle } from '#lib/types/index.ts';
+import type { Expense, UserSettings, Vehicle } from '#lib/types/index.ts';
 import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { offlineExpenseQueue } from '#lib/stores/offline.svelte.ts';
@@ -40,16 +40,16 @@ vi.mock('#lib/components/expenses/OfflineExpenseCards.svelte', () => ({
 	}
 }));
 
-const { getAllExpenses, getExpenseSummary, downloadExpensesCsv, getVehicles } = vi.hoisted(() => ({
+const { getAllExpenses, getExpenseCount, downloadExpensesCsv, getVehicles } = vi.hoisted(() => ({
 	getAllExpenses: vi.fn(),
-	getExpenseSummary: vi.fn<(params: { vehicleId?: string }) => Promise<ExpenseSummary>>(),
+	getExpenseCount: vi.fn<() => Promise<number>>(),
 	downloadExpensesCsv: vi.fn<(params: Record<string, unknown>) => Promise<void>>(),
 	getVehicles: vi.fn<() => Promise<Vehicle[]>>()
 }));
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: {
 		getAllExpenses: (...args: unknown[]) => getAllExpenses(...args),
-		getExpenseSummary: (params: { vehicleId?: string }) => getExpenseSummary(params),
+		getExpenseCount: () => getExpenseCount(),
 		downloadExpensesCsv: (params: Record<string, unknown>) => downloadExpensesCsv(params)
 	}
 }));
@@ -103,16 +103,6 @@ const ROWS: Expense[] = [
 		updatedAt: '2026-05-03T00:00:00.000Z'
 	}
 ];
-
-const SUMMARY: ExpenseSummary = {
-	totalAmount: 45.5,
-	expenseCount: 1,
-	monthlyAverage: 45.5,
-	recentAmount: 45.5,
-	categoryBreakdown: [],
-	monthlyTrend: [],
-	costBuckets: { ownershipTotal: 0, runningTotal: 45.5, previous: null, byVehicle: [] }
-};
 
 function pageOf(data: Expense[], totalCount = data.length) {
 	return {
@@ -185,7 +175,7 @@ beforeEach(() => {
 	offlineExpenseQueue.current = [];
 	getVehicles.mockResolvedValue([CAMRY, LEAF]);
 	getAllExpenses.mockResolvedValue(pageOf(ROWS));
-	getExpenseSummary.mockResolvedValue(SUMMARY);
+	getExpenseCount.mockResolvedValue(1);
 	downloadExpensesCsv.mockResolvedValue();
 });
 
@@ -199,7 +189,7 @@ describe('/expenses with no vehicles', () => {
 	test('shows only the Add vehicle empty state: no filters, overview, list or Add expense', async () => {
 		getVehicles.mockResolvedValue([]);
 		getAllExpenses.mockResolvedValue(pageOf([], 0));
-		getExpenseSummary.mockResolvedValue({ ...SUMMARY, totalAmount: 0, expenseCount: 0 });
+		getExpenseCount.mockResolvedValue(0);
 		render(Page);
 
 		await screen.findByRole('heading', { name: 'Add a vehicle first' });
@@ -252,7 +242,7 @@ describe('/expenses first screen', () => {
 
 	test('with expenses but no vehicles of your own, the count names no vehicles', async () => {
 		getVehicles.mockResolvedValue([]);
-		getExpenseSummary.mockResolvedValue({ ...SUMMARY, expenseCount: 1 });
+		getExpenseCount.mockResolvedValue(1);
 		await mountLoaded();
 		expect(screen.getByText('1 expense')).toBeInTheDocument();
 		expect(screen.queryByText(/across 0 vehicles/)).toBeNull();
@@ -362,12 +352,12 @@ describe('/expenses loading states', () => {
 		expect(screen.queryByText('Server unavailable.')).toBeNull();
 	});
 
-	test('a failed first summary also fails the first load', async () => {
-		getExpenseSummary.mockRejectedValueOnce(new Error('Summary down'));
+	test('a failed first expense count also fails the first load', async () => {
+		getExpenseCount.mockRejectedValueOnce(new Error('Count down'));
 		render(Page);
 
 		expect(await screen.findByText("Couldn't load expenses")).toBeTruthy();
-		expect(screen.getByText('Summary down.')).toBeTruthy();
+		expect(screen.getByText('Count down.')).toBeTruthy();
 	});
 
 	test('a non-Error first-load failure falls back to a generic reason', async () => {
@@ -398,7 +388,7 @@ describe('/expenses loading states', () => {
 });
 
 describe('/expenses filters', () => {
-	test('picking a vehicle filters the list and summary and offers to clear filters', async () => {
+	test('picking a vehicle filters the list and offers to clear filters', async () => {
 		await mountLoaded();
 		expect(screen.queryByRole('button', { name: /Clear filters/ })).toBeNull();
 		expect(captured.table['hasActiveFilters']).toBe(false);
@@ -406,7 +396,6 @@ describe('/expenses filters', () => {
 		await chooseVehicle('2020 Nissan Leaf');
 
 		await waitFor(() => expect(lastListParams()).toMatchObject({ vehicleId: 'v2', offset: 0 }));
-		expect(getExpenseSummary).toHaveBeenLastCalledWith({ vehicleId: 'v2' });
 		const sheet = await filtersSheet();
 		expect(within(sheet).getByRole('button', { name: '2020 Nissan Leaf' })).toHaveAttribute(
 			'aria-pressed',
@@ -424,7 +413,6 @@ describe('/expenses filters', () => {
 		await chooseVehicle('All');
 
 		await waitFor(() => expect(lastListParams()).not.toHaveProperty('vehicleId'));
-		expect(getExpenseSummary).toHaveBeenLastCalledWith({});
 	});
 
 	test('typing a search sends the trimmed term after a pause', async () => {
@@ -495,14 +483,11 @@ describe('/expenses filters', () => {
 
 	test('the table category filter reloads only the list, from the first page', async () => {
 		await mountLoaded();
-		const summaryCalls = getExpenseSummary.mock.calls.length;
-
 		callTable('onCategoryChange', 'maintenance');
 
 		await waitFor(() =>
 			expect(lastListParams()).toMatchObject({ category: 'maintenance', offset: 0 })
 		);
-		expect(getExpenseSummary).toHaveBeenCalledTimes(summaryCalls);
 		await waitFor(() => expect(captured.table['activeCategory']).toBe('maintenance'));
 		expect(captured.table['hasActiveFilters']).toBe(true);
 	});
@@ -678,22 +663,9 @@ describe('/expenses filters', () => {
 });
 
 describe('/expenses reloads and failures after the first load', () => {
-	test('a summary failure on a filter change leaves the list working, with no toast', async () => {
-		await mountLoaded();
-		getAllExpenses.mockResolvedValue(pageOf([], 0));
-		getExpenseSummary.mockRejectedValueOnce(new Error('Summary down'));
-
-		await chooseVehicle('2020 Nissan Leaf');
-
-		await waitFor(() => expect(captured.table['totalCount']).toBe(0));
-		expect(screen.queryByTestId('expenses-page-error')).toBeNull();
-		expect(notificationMessages()).toEqual([]);
-	});
-
-	test('when list and summary both fail only the inline list error shows, with no toast', async () => {
+	test('a list failure on a filter change shows only the inline list error, with no toast', async () => {
 		await mountLoaded();
 		getAllExpenses.mockRejectedValueOnce(new Error('List down'));
-		getExpenseSummary.mockRejectedValueOnce(new Error('Summary down'));
 
 		await chooseVehicle('2020 Nissan Leaf');
 
@@ -713,17 +685,17 @@ describe('/expenses reloads and failures after the first load', () => {
 		expect(error).toHaveTextContent(UNEXPECTED_FAILURE_MESSAGE);
 	});
 
-	test('deleting an expense reloads the current page and the summary', async () => {
+	test('deleting an expense reloads the current page', async () => {
 		getAllExpenses.mockResolvedValue(pageOf(ROWS, 45));
 		await mountLoaded();
 		callTable('onPageChange', 20);
 		await waitFor(() => expect(captured.table['currentOffset']).toBe(20));
-		const summaryCalls = getExpenseSummary.mock.calls.length;
+		const listCalls = getAllExpenses.mock.calls.length;
 
 		await callTable('onDelete', ROWS[0]);
 
 		expect(lastListParams()).toMatchObject({ offset: 20 });
-		expect(getExpenseSummary).toHaveBeenCalledTimes(summaryCalls + 1);
+		expect(getAllExpenses).toHaveBeenCalledTimes(listCalls + 1);
 	});
 });
 

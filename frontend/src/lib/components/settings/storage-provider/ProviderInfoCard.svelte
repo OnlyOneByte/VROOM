@@ -30,6 +30,8 @@
 		provider,
 		categorySettings,
 		backupEnabled = false,
+		includePhotos = false,
+		photosAvailable = true,
 		sheetsSyncEnabled = false,
 		lastBackupAt,
 		backupWarning,
@@ -43,6 +45,8 @@
 		provider: UserProviderInfo;
 		categorySettings: Record<PhotoCategory, CategorySetting>;
 		backupEnabled?: boolean;
+		includePhotos?: boolean;
+		photosAvailable?: boolean;
 		sheetsSyncEnabled?: boolean;
 		lastBackupAt?: string;
 		backupWarning?: string;
@@ -54,6 +58,12 @@
 		onReconnect?: (_provider: UserProviderInfo) => void;
 	} = $props();
 
+	let photosNote = $derived.by(() => {
+		if (!photosAvailable) return 'Backups include your data only.';
+		return includePhotos
+			? 'Backups include your photos, newest first, up to the server’s photo limit.'
+			: 'Backups include your data only. To add photos, edit this storage and turn on Include photos.';
+	});
 	let cleanupWarning = $derived(backupEnabled ? backupWarning : undefined);
 	let expanded = $state(false);
 	let syncStatus = $state<Record<string, { total: number; synced: number; failed: number }> | null>(
@@ -154,7 +164,7 @@
 				</div>
 				<div class="min-w-0">
 					<p class="min-w-0 font-medium break-words">{provider.displayName}</p>
-					<p class="text-sm text-muted-foreground truncate">
+					<p class="text-sm text-muted-foreground break-words">
 						{#if provider.config?.['accountEmail']}
 							{provider.config['accountEmail']} ·
 						{/if}
@@ -185,7 +195,7 @@
 					variant="ghost"
 					size="icon"
 					class="size-10"
-					aria-label={expanded ? 'Collapse storage details' : 'Expand storage details'}
+					aria-label="Show details for {provider.displayName}"
 					aria-expanded={expanded}
 					onclick={() => (expanded = !expanded)}
 				>
@@ -245,14 +255,15 @@
 					</div>
 					<Switch
 						id="backup-{provider.id}"
+						aria-label="ZIP backup for {provider.displayName}"
 						aria-describedby={cleanupWarning ? `backup-warning-${provider.id}` : undefined}
 						checked={backupEnabled}
 						onCheckedChange={checked => onBackupToggle?.(provider.id, checked === true)}
 					/>
 				</div>
 				{#if backupEnabled}
-					<p class="text-xs text-muted-foreground">
-						Backups include your data only — images and photos are not included.
+					<p class="text-xs text-muted-foreground" data-testid="backup-photos-note">
+						{photosNote}
 					</p>
 				{/if}
 			{:else}
@@ -269,6 +280,7 @@
 					</div>
 					<Switch
 						id="sheets-{provider.id}"
+						aria-label="Sheets sync for {provider.displayName}"
 						checked={sheetsSyncEnabled}
 						onCheckedChange={checked => onSheetsSyncToggle?.(provider.id, checked === true)}
 					/>

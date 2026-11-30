@@ -52,6 +52,7 @@ export interface ReminderNotification {
 	isRead: boolean;
 	createdAt: string;
 	updatedAt: string;
+	reminderName?: string | null;
 }
 
 export interface TriggerResult {

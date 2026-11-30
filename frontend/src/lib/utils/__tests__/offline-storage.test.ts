@@ -166,14 +166,14 @@ describe('Offline Storage', () => {
 			});
 		}
 
-		it('saveOfflineExpenses returns false when setItem throws', () => {
+		it('saveOfflineExpenses returns false when setItem throws', async () => {
 			blockNextWrite(new DOMException('exceeded the quota', 'QuotaExceededError'));
 
-			expect(saveOfflineExpenses([row])).toBe(false);
+			expect(await saveOfflineExpenses([row])).toBe(false);
 		});
 
-		it('saveOfflineExpenses returns true when the write lands', () => {
-			expect(saveOfflineExpenses([row])).toBe(true);
+		it('saveOfflineExpenses returns true when the write lands', async () => {
+			expect(await saveOfflineExpenses([row])).toBe(true);
 		});
 
 		it('addOfflineExpense propagates the failure to its caller (the save-offline toast depends on it)', async () => {
@@ -803,7 +803,7 @@ function fakePhotoDb(failure: { mode: PhotoDbFailure } = { mode: 'none' }) {
 	const factory = {
 		photos,
 		database,
-		open: () => {
+		open: (name: string) => {
 			const request: {
 				result?: unknown;
 				error?: DOMException;
@@ -812,7 +812,7 @@ function fakePhotoDb(failure: { mode: PhotoDbFailure } = { mode: 'none' }) {
 				onerror?: () => void;
 			} = {};
 			queueMicrotask(() => {
-				if (failure.mode === 'open') {
+				if (failure.mode === 'open' || name !== 'vroom_offline_photos') {
 					request.error = new DOMException('blocked', 'SecurityError');
 					request.onerror?.();
 					return;
@@ -1186,12 +1186,12 @@ describe('queue owner scoping', () => {
 		expect(offlineExpenseQueue.current.map(e => e.id)).toEqual(['guest-after']);
 	});
 
-	it('saving another owner queue writes its key without touching the in-memory queue', () => {
+	it('saving another owner queue writes its key without touching the in-memory queue', async () => {
 		const store = useStore({});
 		setOfflineQueueOwner('user-6');
 		offlineExpenseQueue.current = [];
 
-		expect(saveOfflineExpenses([queuedRow({ id: 'other' })], 'user-7')).toBe(true);
+		expect(await saveOfflineExpenses([queuedRow({ id: 'other' })], 'user-7')).toBe(true);
 
 		expect(JSON.parse(store.get(scoped('user-7'))!)).toHaveLength(1);
 		expect(offlineExpenseQueue.current).toEqual([]);

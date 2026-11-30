@@ -255,7 +255,9 @@ describe('BackupOrchestrator.execute() outcome', () => {
     const upload = spyOn(getStorageProviderRegistry(), 'createProviderInstance').mockResolvedValue({
       upload: async () => ({ externalId: 'ref-1' }),
     } as never);
-    const zip = spyOn(backupService, 'exportAsZip').mockResolvedValue(Buffer.from('zip'));
+    const zip = spyOn(backupService, 'exportForProviders').mockResolvedValue({
+      data: Buffer.from('zip'),
+    });
     const cleanup = spyOn(backupService, 'enforceRetention').mockRejectedValue(
       new Error('AccessDenied: list not allowed')
     );
@@ -462,7 +464,7 @@ describe('BackupOrchestrator.execute() outcome', () => {
       },
     });
     const { backupService } = await import('../backup');
-    const zipSpy = spyOn(backupService, 'exportAsZip');
+    const zipSpy = spyOn(backupService, 'exportForProviders');
     try {
       await seedEnabledProvider(ctx, 'psheets', 'fake-sheets-only');
       await ctx.sql.run(
@@ -511,7 +513,9 @@ describe('BackupOrchestrator.execute() outcome', () => {
       },
     });
     const { backupService } = await import('../backup');
-    const zipSpy = spyOn(backupService, 'exportAsZip').mockRejectedValue(new Error('zip exploded'));
+    const zipSpy = spyOn(backupService, 'exportForProviders').mockRejectedValue(
+      new Error('zip exploded')
+    );
     try {
       await seedEnabledProvider(ctx, 'pzip', 'fake-zip-probe');
       const { backupOrchestrator } = await import('../backup-orchestrator');

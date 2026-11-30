@@ -40,10 +40,10 @@ async function editCsv(
   fileName: string,
   edit: (rows: Record<string, string>[]) => Record<string, string>[]
 ): Promise<Buffer> {
-  const AdmZip = (await import('adm-zip')).default;
+  const ZipArchive = (await import('../../../test-helpers/zip-archive')).ZipArchive;
   const { parse } = await import('csv-parse/sync');
   const { stringify } = await import('csv-stringify/sync');
-  const zip = new AdmZip(zipBuffer);
+  const zip = new ZipArchive(zipBuffer);
   const csv = zip.getEntry(fileName)?.getData().toString('utf-8') ?? '';
   const rows = parse(csv, { columns: true }) as Record<string, string>[];
   const header =

@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/svelte';
 import type { Expense, Vehicle, VehicleFinancing } from '#lib/types/index.ts';
+import { interestFreeSchedule } from '#lib/components/financing/__tests__/financing-fixtures';
 
 const getExpensesByVehicle = vi.fn();
 vi.mock('#lib/services/expense-api.ts', () => ({ expenseApi: { getExpensesByVehicle } }));
-vi.mock('#lib/services/vehicle-api.ts', () => ({ vehicleApi: { updatePaymentAmount: vi.fn() } }));
+const getPaymentSchedule = vi.fn();
+vi.mock('#lib/services/vehicle-api.ts', () => ({
+	vehicleApi: { updatePaymentAmount: vi.fn(), getPaymentSchedule }
+}));
 
 const FinanceTab = (await import('../FinanceTab.svelte')).default;
 
@@ -61,6 +65,14 @@ function monthly(prefix: string, from: Date, count: number, sourceId?: string): 
 	);
 }
 
+function serve(...pages: Expense[][]) {
+	const all = pages.flat();
+	getPaymentSchedule.mockResolvedValueOnce(interestFreeSchedule(all, FINANCING));
+	pages.forEach((data, i) =>
+		getExpensesByVehicle.mockResolvedValueOnce(page(data, i < pages.length - 1))
+	);
+}
+
 function page(data: Expense[], hasMore: boolean) {
 	return {
 		data,
@@ -78,7 +90,7 @@ afterEach(() => {
 });
 
 describe('FinanceTab payment history', () => {
-	test('pages past 100 expenses and keeps only this loan’s payments', async () => {
+	test('pages past 100 expenses and lists this loan’s scheduled payments', async () => {
 		const current = monthly('cur', new Date(2022, 1, 1), 53);
 		const earlierLoan = monthly('old', new Date(2019, 0, 1), 30, 'fin-earlier');
 		const insurance = monthly('ins', new Date(2022, 0, 1), 40).map(e => ({
@@ -89,9 +101,7 @@ describe('FinanceTab payment history', () => {
 		const all = [...current, ...earlierLoan, ...insurance].sort((a, b) =>
 			b.date.localeCompare(a.date)
 		);
-		getExpensesByVehicle
-			.mockResolvedValueOnce(page(all.slice(0, 100), true))
-			.mockResolvedValueOnce(page(all.slice(100), false));
+		serve(all.slice(0, 100), all.slice(100));
 
 		render(FinanceTab, { props: { vehicle: VEHICLE, vehicleId: 'veh-1', vehicleStatsData: null } });
 
@@ -101,9 +111,7 @@ describe('FinanceTab payment history', () => {
 	});
 
 	test('the next payment is due after the newest payment, and overdue when the last due date is unpaid', async () => {
-		getExpensesByVehicle.mockResolvedValueOnce(
-			page(monthly('cur', new Date(2022, 1, 1), 52).reverse(), false)
-		);
+		serve(monthly('cur', new Date(2022, 1, 1), 52).reverse());
 
 		render(FinanceTab, { props: { vehicle: VEHICLE, vehicleId: 'veh-1', vehicleStatsData: null } });
 
@@ -111,9 +119,7 @@ describe('FinanceTab payment history', () => {
 	});
 
 	test('with the last due date paid, the next payment is due next month', async () => {
-		getExpensesByVehicle.mockResolvedValueOnce(
-			page(monthly('cur', new Date(2022, 1, 1), 53).reverse(), false)
-		);
+		serve(monthly('cur', new Date(2022, 1, 1), 53).reverse());
 
 		render(FinanceTab, { props: { vehicle: VEHICLE, vehicleId: 'veh-1', vehicleStatsData: null } });
 
@@ -122,6 +128,7 @@ describe('FinanceTab payment history', () => {
 
 	test('a payment history that fails to load never shows the loan as overdue', async () => {
 		getExpensesByVehicle.mockRejectedValueOnce(new Error('offline'));
+		getPaymentSchedule.mockResolvedValueOnce([]);
 
 		render(FinanceTab, { props: { vehicle: VEHICLE, vehicleId: 'veh-1', vehicleStatsData: null } });
 

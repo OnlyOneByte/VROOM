@@ -22,6 +22,97 @@
       "when": 1795899975501,
       "tag": "0002_deferred_driver_vehicle_fk",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795928694268,
+      "tag": "0003_user_time_zone",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795944510614,
+      "tag": "0004_notification_per_recipient",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795954475575,
+      "tag": "0005_share_invite_expiry",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795960518283,
+      "tag": "0006_reminder_time_zone",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795961742444,
+      "tag": "0007_reminder_creator_time_zone",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795966785314,
+      "tag": "0008_session_details",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795968810771,
+      "tag": "0009_assistant_access_for_custom_roles",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795978545933,
+      "tag": "0010_assistant_off_for_shared_members",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795985536108,
+      "tag": "0011_account_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1795997584133,
+      "tag": "0012_account_event_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796000996992,
+      "tag": "0013_share_financials_switch",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796018960136,
+      "tag": "0014_audit_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796035519448,
+      "tag": "0015_share_notifications",
+      "breakpoints": true
     }
   ]
 }

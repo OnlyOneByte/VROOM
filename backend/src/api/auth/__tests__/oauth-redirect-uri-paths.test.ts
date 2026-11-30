@@ -64,15 +64,20 @@ describe('OAuth redirect-URI defaults resolve to mounted routes', () => {
 
   test('the link URIs derived from the login defaults hit the link callback', async () => {
     const { linkRedirectFrom } = await import('../../../config');
-    for (const [name, provider] of [
-      ['GOOGLE_REDIRECT_URI', 'google'],
-      ['GITHUB_REDIRECT_URI', 'github'],
-    ] as const) {
-      const loginDefault = redirectUriDefaults().find((d) => d.name === name)?.uri ?? '';
-      const derived = linkRedirectFrom(loginDefault, provider);
-      expect(new URL(derived).pathname).toBe(`/api/v1/auth/callback/link/${provider}`);
-      expect(await statusFor(derived)).not.toBe(404);
-    }
+    const loginDefault =
+      redirectUriDefaults().find((d) => d.name === 'GOOGLE_REDIRECT_URI')?.uri ?? '';
+    const derived = linkRedirectFrom(loginDefault, 'google');
+    expect(new URL(derived).pathname).toBe('/api/v1/auth/callback/link/google');
+    expect(await statusFor(derived)).not.toBe(404);
+  });
+
+  test('a provider set up through oauthApp defaults to callbacks the backend serves', async () => {
+    const { oauthApp } = await import('../../../config');
+    const app = oauthApp('VROOM_TEST_UNSET_APP', 'github');
+    expect(new URL(app.redirectUri).pathname).toBe('/api/v1/auth/callback/github');
+    expect(new URL(app.linkRedirectUri).pathname).toBe('/api/v1/auth/callback/link/github');
+    expect(await statusFor(app.redirectUri)).not.toBe(404);
+    expect(await statusFor(app.linkRedirectUri)).not.toBe(404);
   });
 
   test('an unset link URI follows the login URI host, and never equals it', async () => {

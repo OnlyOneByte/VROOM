@@ -14,12 +14,7 @@ type MutableConfig = {
   auth: Record<string, unknown> & { oidc: Record<string, string> };
 };
 
-const SIGN_IN_KEYS = [
-  'googleClientId',
-  'googleClientSecret',
-  'githubClientId',
-  'githubClientSecret',
-];
+const SIGN_IN_KEYS = ['googleClientId', 'googleClientSecret'];
 
 let ctx: TestApp;
 let config: MutableConfig;
@@ -28,7 +23,9 @@ let saved: {
   disableRateLimit: boolean;
   auth: Record<string, unknown>;
   oidc: Record<string, string>;
+  github: { clientId: string; clientSecret: string };
 };
+let githubApp: { clientId: string; clientSecret: string };
 let discoverOidc: () => Promise<void>;
 let ensureOidcDiscovered: () => Promise<void>;
 let hasSignInProvider: () => boolean;
@@ -37,12 +34,14 @@ beforeEach(async () => {
   ctx = await createTestApp();
   const configModule = await import('../../../config');
   config = configModule.CONFIG as unknown as MutableConfig;
-  hasSignInProvider = configModule.hasSignInProvider;
+  ({ hasSignInProvider } = await import('../providers/registry'));
+  ({ githubApp } = await import('../providers/github'));
   ({ discoverOidc, ensureOidcDiscovered } = await import('../providers/oidc'));
   saved = {
     disableRateLimit: config.disableRateLimit,
     auth: Object.fromEntries(SIGN_IN_KEYS.map((key) => [key, config.auth[key]])),
     oidc: { ...config.auth.oidc },
+    github: { clientId: githubApp.clientId, clientSecret: githubApp.clientSecret },
   };
   issuer = startFakeOidcIssuer({
     sub: 'idp-user-1',
@@ -52,6 +51,7 @@ beforeEach(async () => {
   });
   config.disableRateLimit = true;
   for (const key of SIGN_IN_KEYS) config.auth[key] = '';
+  Object.assign(githubApp, { clientId: '', clientSecret: '' });
   Object.assign(config.auth.oidc, {
     issuer: issuer.issuer,
     clientId: 'vroom',
@@ -67,6 +67,7 @@ afterEach(async () => {
   config.disableRateLimit = saved.disableRateLimit;
   Object.assign(config.auth, saved.auth);
   Object.assign(config.auth.oidc, saved.oidc);
+  Object.assign(githubApp, saved.github);
   issuer.stop();
   await discoverOidc();
   ctx.close();

@@ -30,10 +30,10 @@ describe('restore rejects junction rows that reference out-of-backup ids', () =>
 
     const { backupService } = await import('../backup');
     const { restoreService } = await import('../restore');
-    const AdmZip = (await import('adm-zip')).default;
+    const ZipArchive = (await import('../../../test-helpers/zip-archive')).ZipArchive;
 
     const zip = await backupService.exportAsZip(ctx.user.id);
-    const archive = new AdmZip(zip);
+    const archive = new ZipArchive(zip);
     const junctionCsv = archive.getEntry('reminder_vehicles.csv')?.getData().toString('utf-8');
     expect(junctionCsv, 'export contains reminder_vehicles.csv').toBeTruthy();
     expect(junctionCsv as string, 'junction references the real vehicle').toContain(vehicleId);
@@ -78,10 +78,10 @@ describe('restore rejects junction rows that reference out-of-backup ids', () =>
 
     const { backupService } = await import('../backup');
     const { restoreService } = await import('../restore');
-    const AdmZip = (await import('adm-zip')).default;
+    const ZipArchive = (await import('../../../test-helpers/zip-archive')).ZipArchive;
 
     const zip = await backupService.exportAsZip(ctx.user.id);
-    const archive = new AdmZip(zip);
+    const archive = new ZipArchive(zip);
     const finCsv = archive.getEntry('vehicle_financing.csv')?.getData().toString('utf-8');
     expect(finCsv, 'export contains vehicle_financing.csv').toBeTruthy();
     expect(finCsv as string, 'financing references the real vehicle').toContain(vehicleId);
@@ -130,10 +130,10 @@ describe('restore rejects junction rows that reference out-of-backup ids', () =>
 
     const { backupService } = await import('../backup');
     const { restoreService } = await import('../restore');
-    const AdmZip = (await import('adm-zip')).default;
+    const ZipArchive = (await import('../../../test-helpers/zip-archive')).ZipArchive;
 
     const zip = await backupService.exportAsZip(ctx.user.id);
-    const archive = new AdmZip(zip);
+    const archive = new ZipArchive(zip);
     const expCsv = archive.getEntry('expenses.csv')?.getData().toString('utf-8');
     expect(expCsv, 'export contains expenses.csv').toBeTruthy();
     expect(expCsv as string, 'the expense references the real reminder source').toContain(

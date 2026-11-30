@@ -34,6 +34,7 @@
 	} from '#lib/constants/providers.ts';
 	import { providerCatalog } from '#lib/stores/provider-catalog.svelte.ts';
 	import ProviderFields, {
+		credentialsUpdate,
 		fieldConfig,
 		fieldErrorsFrom,
 		fieldSecrets,
@@ -84,6 +85,7 @@
 	let storedSecrets = $derived(isEditMode ? existingProvider?.secretsSet : undefined);
 	let fieldValues = $state<Record<string, string>>({});
 	let secretValues = $state<Record<string, string>>({});
+	let clearedSecrets = $state<string[]>([]);
 	let fieldErrors = $state<Record<string, string>>({});
 	let connectionCard = $state<HTMLElement | null>(null);
 
@@ -91,6 +93,7 @@
 		const entry = providerCatalog.storageEntry(providerType);
 		fieldValues = entry ? initialFieldValues(entry, stored) : {};
 		secretValues = {};
+		clearedSecrets = [];
 		fieldErrors = {};
 	}
 	let displayName = $state('');
@@ -125,6 +128,7 @@
 	let backupEnabled = $state(false);
 	let backupFolderPath = $state('Backups');
 	let backupRetentionCount = $state(10);
+	let includePhotos = $state(false);
 	let sheetsSyncEnabled = $state(false);
 	let sheetsSpreadsheetId = $state('');
 	let backupConfig = $state<BackupConfig>({ providers: {} });
@@ -176,6 +180,7 @@
 					backupEnabled = providerSettings.enabled;
 					backupFolderPath = providerSettings.folderPath || 'Backups';
 					backupRetentionCount = providerSettings.retentionCount || 10;
+					includePhotos = providerSettings.includePhotos ?? false;
 					sheetsSyncEnabled = providerSettings.sheetsSyncEnabled ?? false;
 					sheetsSpreadsheetId = providerSettings.sheetsSpreadsheetId ?? '';
 				}
@@ -230,7 +235,14 @@
 		if (hasBackupErrors && anyBackupEnabled) return false;
 		if (selectedForm) return connection.ready;
 		if (usesFields && selectedEntry) {
-			return fieldsReady(selectedEntry, fieldValues, secretValues, storedConfig, storedSecrets);
+			return fieldsReady(
+				selectedEntry,
+				fieldValues,
+				secretValues,
+				storedConfig,
+				storedSecrets,
+				clearedSecrets
+			);
 		}
 		return true;
 	});
@@ -278,8 +290,14 @@
 					displayName: displayName.trim(),
 					config
 				};
+				const changed =
+					usesFields && selectedEntry
+						? credentialsUpdate(selectedEntry, secretValues, clearedSecrets)
+						: undefined;
 				if (Object.keys(credentials).length > 0) {
 					updateData.credentials = credentials;
+				} else if (changed) {
+					updateData.credentials = changed;
 				}
 				await providerApi.updateProvider(providerId, updateData);
 				resultId = providerId;
@@ -316,6 +334,7 @@
 						enabled: backupEnabled && supportsZipBackup(selectedType),
 						folderPath: backupFolderPath.trim() || 'Backups',
 						retentionCount: backupRetentionCount,
+						includePhotos,
 						...(supportsSheetsBackup(selectedType) && {
 							sheetsSyncEnabled,
 							sheetsSpreadsheetId: sheetsSpreadsheetId || undefined
@@ -445,7 +464,7 @@
 							class="inline-flex h-10 items-center gap-2 rounded-full border px-4 text-sm font-medium transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none
 								{selected
 								? 'border-foreground bg-foreground text-background'
-								: 'cursor-pointer border-border bg-surface text-foreground hover:bg-sunk'}"
+								: 'cursor-pointer border-border-strong bg-surface text-foreground hover:bg-sunk'}"
 							onclick={() => selectType(pt.id)}
 						>
 							<Icon class="size-4" aria-hidden="true" />
@@ -502,6 +521,7 @@
 							savedSecrets={storedSecrets}
 							bind:values={fieldValues}
 							bind:secretValues
+							bind:clearedSecrets
 							errors={fieldErrors}
 						/>
 					{/if}
@@ -545,6 +565,8 @@
 							bind:backupFolderPath
 							bind:backupEnabled
 							bind:backupRetentionCount
+							bind:includePhotos
+							photosAvailable={settingsStore.settings?.backupPhotosAvailable !== false}
 							bind:sheetsSyncEnabled
 							bind:sheetsSpreadsheetId
 						/>

@@ -213,3 +213,59 @@ describe('authApi.unlinkAccount', () => {
 		});
 	});
 });
+
+describe('authApi sessions', () => {
+	it('GETs /auth/events and returns the list', async () => {
+		const row = {
+			id: 'e',
+			kind: 'method_linked',
+			occurredAt: 1,
+			device: null,
+			network: null,
+			signInMethod: 'google',
+			count: null
+		};
+		mockFetch.mockResolvedValueOnce(jsonResponse({ success: true, data: [row] }));
+
+		expect(await authApi.getAccountEvents()).toEqual([row]);
+		const { url } = lastCall();
+		expect(url).toBe('/api/v1/auth/events');
+	});
+
+	it('GETs /auth/sessions and returns the list', async () => {
+		const row = {
+			id: 'h',
+			current: true,
+			createdAt: 1,
+			lastSeenAt: 2,
+			device: null,
+			network: null,
+			signInMethod: null
+		};
+		mockFetch.mockResolvedValueOnce(jsonResponse({ success: true, data: [row] }));
+
+		expect(await authApi.getSessions()).toEqual([row]);
+		const { url, init } = lastCall();
+		expect(url).toBe('/api/v1/auth/sessions');
+		expect(init.method ?? 'GET').toBe('GET');
+	});
+
+	it('DELETEs one session by its id, encoded', async () => {
+		mockFetch.mockResolvedValueOnce(emptyResponse());
+
+		await authApi.endSession('a/b');
+
+		const { url, init } = lastCall();
+		expect(url).toBe('/api/v1/auth/sessions/a%2Fb');
+		expect(init.method).toBe('DELETE');
+	});
+
+	it('DELETEs /auth/sessions to sign out everywhere else and returns how many ended', async () => {
+		mockFetch.mockResolvedValueOnce(jsonResponse({ success: true, data: { ended: 3 } }));
+
+		expect(await authApi.endOtherSessions()).toBe(3);
+		const { url, init } = lastCall();
+		expect(url).toBe('/api/v1/auth/sessions');
+		expect(init.method).toBe('DELETE');
+	});
+});

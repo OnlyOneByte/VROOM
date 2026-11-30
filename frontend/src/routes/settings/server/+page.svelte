@@ -12,17 +12,19 @@
 	import PendingAccountsCard from '#lib/components/settings/who-can-join/PendingAccountsCard.svelte';
 	import { signupApi, type SignupSettings } from '#lib/services/signup-api.ts';
 	import { routes } from '#lib/routes.ts';
-	import { can } from '#lib/utils/permissions.ts';
+	import { can, type PackedRules } from '#lib/utils/permissions.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 
 	let settings = $state<SignupSettings | null>(null);
 	let allowed = $state<boolean | null>(null);
+	let rules = $state<PackedRules | null>(null);
 	let loadError = $state<string | null>(null);
 
 	async function load() {
 		loadError = null;
 		try {
-			allowed = can(await signupApi.serverRules(), 'server.signup.manage');
+			rules = await signupApi.serverRules();
+			allowed = can(rules, 'server.signup.manage');
 			if (allowed) settings = await signupApi.getSettings();
 		} catch (e) {
 			loadError = userFacingErrorMessage(e);
@@ -39,7 +41,7 @@
 
 <FormLayout>
 	<div class="mb-6">
-		<PageHeader title="Server" description="Who can join, invites and new accounts">
+		<PageHeader title="Server" description="Who can join, invites, new accounts and roles">
 			{#snippet back()}
 				<Button
 					variant="ghost"
@@ -71,6 +73,19 @@
 			<SignupModeCard {settings} onChange={next => (settings = next)} />
 			<PendingAccountsCard />
 			<ServerInvitesCard closed={settings.mode === 'closed'} />
+			{#if rules && can(rules, 'server.roles.manage')}
+				{#await import('#lib/components/settings/roles/ServerRolesCard.svelte')}
+					<Skeleton class="h-48 w-full rounded-xl" />
+				{:then { default: ServerRolesCard }}
+					<ServerRolesCard {rules} />
+				{:catch}
+					<LoadErrorCard
+						title="Couldn't load the role editor"
+						message="Check your connection, then reload the page."
+						onRetry={() => location.reload()}
+					/>
+				{/await}
+			{/if}
 		</div>
 	{/if}
 </FormLayout>

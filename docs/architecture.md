@@ -1,13 +1,13 @@
 # Architecture
 
-VROOM is a monorepo: a Bun/Hono REST API over SQLite, and a SvelteKit PWA that consumes it.
+VROOM is a monorepo: a Bun/Hono REST API over SQLite (the default) or Postgres, and a SvelteKit PWA that consumes it.
 
 ```
 Browser (SvelteKit PWA)
     ↓ REST /api/v1/* (JSON, cookie auth)
 Hono backend (Bun)
     ↓ Drizzle ORM
-SQLite (WAL mode)
+SQLite (WAL mode), or Postgres when DATABASE_URL is a postgres:// URL
     ↓ optional, user-configured
 Storage providers — Google Drive / Sheets / Photos, S3-compatible, WebDAV
 ```
@@ -19,16 +19,19 @@ names and file names are the index, and they change more often than prose does.
 
 ### Layering
 
-`middleware → routes → repository → Drizzle → SQLite`, one folder per domain under
+`middleware → routes → repository → Drizzle → SQLite or Postgres`, one folder per domain under
 `src/api/<domain>/` holding `routes.ts` (HTTP + Zod validation) and, for whatever data access
 the domain has, one or more `*repository.ts` — usually `repository.ts`, sometimes split
 (`insurance/claims-repository.ts`, `photos/photo-ref-repository.ts`) and sometimes owning no
 table at all (`analytics/repository.ts` only aggregates). Domains mount at
 `/api/v1/<domain>` in `src/app.ts`.
 
-Every repository takes a Drizzle handle in its constructor and is exported as a singleton.
-There is no DI container — that constructor handle is what lets tests pass an in-memory
-database. Many extend `BaseRepository` (`src/utils/repository.ts`) for
+Every repository takes the async Drizzle session in its constructor, and none is exported as an
+instance. `contextOn` (`src/app-context.ts`), which `createAppContext` and `createPostgresAppContext`
+both call, builds one of each per context, and app code
+reaches them through `repos()`. There is no DI container — that constructor handle is what lets
+tests build a context on an in-memory database. `src/__tests__/db-access-ratchet.test.ts` fails on
+any module-level repository instance. Many extend `BaseRepository` (`src/utils/repository.ts`) for
 findById/create/update/delete; the rest only ever need their own queries.
 
 `src/app.ts` builds the app with **no side effects** — no migrations, no timers, no server
@@ -37,40 +40,54 @@ backend drivable in-process from tests via `app.request()`.
 
 ### Middleware order
 
-Composed in `src/app.ts`, in this order: error handler → body limit (10MB; 50MB for the
-backup restore upload) → secure headers (CSP, HSTS, `X-Frame-Options`) → optional auth
-(`/api/*` only) → rate limiter → CORS → CSRF → request logging → activity tracking.
+Composed in `src/app.ts`, in this order, after the error handler (`app.onError`): compression
+(`/api/*`) → body limit (10MB; 50MB plus `BACKUP_MAX_PHOTO_MB` for the backup restore upload) → a default
+`Cache-Control: private, no-store` on `/api/*` responses that set none (and
+`Referrer-Policy: no-referrer` on the calendar feed) → secure headers (CSP, HSTS,
+`X-Frame-Options`) → optional auth (`/api/*`) → route guard (`/api/*`) → rate limiter → CORS →
+CSRF → request logging → activity tracking.
 
 Optional auth runs _before_ the rate limiter on purpose: it populates the user context, so
-authenticated callers are rate-limited per user instead of sharing an IP bucket.
+authenticated callers are rate-limited per user instead of sharing an IP bucket. The route
+guard (`src/permissions/route-guard.ts`) refuses a matched route that has no entry in the
+permission route map, and refuses demo-account writes the demo role does not allow.
 
 ### Authentication
 
-Lucia sessions over HTTP-only cookies, established by OAuth (Google, GitHub). `requireAuth`
-rejects anonymous requests; `optionalAuth` only populates context. Every repository read and
-write is scoped by `userId` — cross-tenant isolation is enforced in the data layer, not just
-at the route.
+Lucia sessions over HTTP-only cookies, established by OAuth: Google, GitHub, or any number of
+OpenID Connect providers. `requireAuth` rejects anonymous requests; `optionalAuth` only
+populates context. Every repository read and write is scoped by `userId` — cross-tenant
+isolation is enforced in the data layer, not just at the route.
+
+Sign-in providers live in `src/api/auth/providers/registry.ts`. An OpenID Connect provider
+takes settings only, and an OAuth provider takes two production files;
+[Adding a sign-in provider](conventions/AddingASignInProvider.md) walks through both.
 
 ### Errors
 
-`AppError` is the base (500) with `ValidationError` (400), `AuthenticationError` (401),
-`NotFoundError` (404), `ConflictError` (409), `UnprocessableEntityError` (422), and
-`DatabaseError` (500). Sync and provider failures use a separate `SyncError` carrying a
+`AppError` is the base (500) with `ValidationError` (400), `NoProviderError` (400),
+`AuthenticationError` (401), `ForbiddenError` (403), `DemoReadOnlyError` (403),
+`AccountPendingError` (403), `NotFoundError` (404), `ConflictError` (409),
+`ExpenseChangedError` (409), `PayloadTooLargeError` (413), `UnprocessableEntityError` (422),
+`DatabaseError` (500), and `ScopeNotLoadedError` (500). Sync and provider failures use a separate `SyncError` carrying a
 `SyncErrorCode` (`AUTH_INVALID`, `NETWORK_ERROR`, `QUOTA_EXCEEDED`, `PERMISSION_DENIED`,
 `CONFLICT_DETECTED`, `SYNC_IN_PROGRESS`), so callers can tell a revoked token from a
 transient network blip and avoid retrying what will never succeed.
 
 ### Database
 
-SQLite via `bun:sqlite` + Drizzle. Tables are defined once, in `src/db/sqlite/schema.ts`; `src/db/pg/schema.ts` builds their Postgres twins from it, and `src/db/schema.ts` exports the active dialect's tables under the same names (#1682). Migrations live in
-`backend/drizzle/` and run on startup via `drizzle-orm/bun-sqlite/migrator`; `bun run db:init`
+SQLite via `bun:sqlite` + Drizzle by default. When `DATABASE_URL` is a `postgres://` or
+`postgresql://` URL, the server runs on Postgres instead, through Bun.sql
+(`src/db/connection.ts`, `src/db/async-postgres.ts`). Tables are defined once, in `src/db/sqlite/schema.ts`; `src/db/pg/schema.ts` builds their Postgres twins from it, and `src/db/schema.ts` exports the active dialect's tables under the same names (#1682). Migrations live in
+`backend/drizzle/` (SQLite) and `backend/drizzle-pg/` (Postgres) and run on startup via
+`drizzle-orm/bun-sqlite/migrator` or `drizzle-orm/bun-sql/migrator`; `bun run db:init`
 applies them locally. Do not use `drizzle-kit push` against a real database — it diffs the
 schema directly and will offer to drop columns.
 
 Migrations start from a single `0000_baseline`. A database created before that baseline cannot
 migrate in place; the deployment guide covers how to move one forward.
 
-PRAGMAs set in `src/db/connection.ts`: WAL journaling for concurrent reads, `synchronous =
+On SQLite, PRAGMAs set in `src/db/connection.ts`: WAL journaling for concurrent reads, `synchronous =
 NORMAL`, `foreign_keys = ON`, a large page cache, and `wal_autocheckpoint`. A timer
 checkpoints the WAL periodically, plus forced checkpoints on startup and shutdown. A copy of
 `vroom.db` taken while the backend runs must include its `-wal` and `-shm` files, or it can miss
@@ -78,8 +95,8 @@ recent writes.
 
 **Async transactions (#1378): one connection, one transaction at a time.** The `bun:sqlite`
 driver needs a synchronous transaction callback: an awaited statement inside it commits on its
-own. Postgres and MySQL drivers are async only. The chosen path, prototyped in
-`src/db/async-sqlite.ts`, keeps the single `bun:sqlite` connection and drives it through
+own. Postgres and MySQL drivers are async only. The chosen path, shipped in
+`src/db/async-sqlite.ts` as the session every SQLite query runs on, keeps the single `bun:sqlite` connection and drives it through
 Drizzle's async `sqlite-proxy` session:
 
 - A transaction runs `BEGIN IMMEDIATE`, awaits its callback, then commits, or rolls back if the
@@ -134,8 +151,9 @@ Two alternatives were rejected:
   same single-writer result. Reconsider it only if serialising transactions becomes a
   bottleneck.
 
-On Postgres (#1635) the same `transaction(async (tx) => …)` signature maps onto the driver's
-own pooled transaction, so call sites won't change again.
+On Postgres (#1635) the same `transaction(async (tx) => …)` signature runs through
+`src/db/async-postgres.ts` on one reserved Bun.sql connection, so call sites are the same on
+both databases.
 
 **One database handle (#1378).** All app code queries through the async session,
 `appContext().asyncDb`, directly or through a repository, and every transaction runs on it.
@@ -182,12 +200,40 @@ there (a notification, activity tracking, a sync trigger) joins the transaction 
 open, and is refused with `TransactionEndedError` once it has closed. Start such work after
 the transaction returns, or hand it to `outsideTransaction`. Tests report every refused late
 query through `reportLateQueries` and fail the test even when the code swallows the error.
-Today the app's detached calls (the activity tracker in `changeTracker`, the sync worker and
-community refresh timers, and the backup lock release) all start outside any transaction.
+Today the app's detached calls (the activity tracker in `changeTracker`, the sync worker,
+reminder scheduler and community refresh timers, queued push deliveries, and the backup lock
+release) all start outside any transaction.
 The guard has two limits. It cannot see detached work that runs while its transaction is still
 open: that work joins the transaction, and if the transaction rolls back the work is lost
 without a report. And its listener is process-wide, so a late query from a timer that fires
 after its own test has finished fails whichever test is running then.
+
+**Reminder scheduler.** `src/api/reminders/scheduler.ts` starts from `src/index.ts` next to the
+sync worker. Every `REMINDER_SCHEDULER_INTERVAL_MINUTES` (default 60, at most 60, `0` turns it
+off) it finds the active accounts with a date reminder due within a day and runs the same
+`processOverdueReminders` the `POST /reminders/trigger` visit runs, in each account's stored
+`users.time_zone` (saved from the zone that request sends). An account is skipped until
+`REMINDER_SCHEDULER_START_HOUR` (default 8) in its zone. Runs never overlap. A run and a visit, or
+two server instances, can't book the same period twice: `claimPeriod` moves `next_due_date` with
+a compare-and-swap, and notifications are unique per reminder, recipient and due point.
+
+A date reminder's schedule (its day of the month and time of day) is worked out in
+`reminders.time_zone`, the zone it was created in or its start date was last changed from, so a
+visit from a far zone can't move it to another day. A request that sends no zone stores `UTC`,
+the zone its plain dates are stored in. Older reminders without one fall back to the zone
+of the request or scheduler run. Whether a period is due today still uses that request's zone.
+
+When a reminder fires, the owner and every member of the reminder's cars who may see it get
+their own notification row and push (`src/api/reminders/recipients.ts`): an accepted share, an
+active account (not disabled, not waiting for approval), `vehicle.reminder.read` on at least one
+of the cars and, for a financial reminder, financial read on all of them. A push goes only to
+people whose row was just inserted. Each person reads and marks only their own row. The list
+names the reminder only while its reader can still see it under those same rules; otherwise the
+name is `null` and the page shows a generic label. A backup
+keeps only the account's own rows for its own reminders. A member who leaves a car keeps the
+notifications they already received. An owner's full (replace) restore deletes and recreates
+their reminders, which also removes the members' notification rows for them, just as deleting a
+reminder does.
 
 The role-manager count skips accounts still waiting for approval, so a role given to one can't
 stand in for the last real role manager.
@@ -284,6 +330,13 @@ one registry per capability:
 - **vlm** — receipt parsing (Anthropic, Gemini, OpenAI-compatible, and presets for Ollama, LM Studio, vLLM and OpenRouter), plus the built-in `local-ocr` text reader (tesseract.js on the server), used when no AI provider is set up or when it is picked as the default
 - **llm** — the assistant (the same providers, plus tool-calling)
 
+The assistant always answers with the asker's own AI provider. A tool that reads one car
+(`src/api/providers/domains/llm/tools.ts`) needs `vehicle.expense.read` and
+`vehicle.assistant.use` on it. Co-owners hold that permission; Editor, Viewer and custom vehicle
+roles don't, so a car owner turns questions on for one person with an allow override (Share →
+Permissions), and can turn a co-owner's off with a deny. Without a car, tools read only the
+asker's own cars.
+
 Adding an OpenAI-compatible AI provider takes one entry in each of the two model registries; [Adding an AI provider](conventions/AddingAnAIProvider.md) walks through it.
 
 Each domain defines a provider interface and a registry; adding a vendor means adding one
@@ -301,7 +354,7 @@ backup settings left on them.
 Every provider is a `ProviderDescriptor` (`src/api/providers/descriptor.ts`): label, config
 schema and field specs, secret names, connect kind, availability and features.
 `GET /api/v1/providers/catalog` serves the available descriptors as JSON (storage, the two
-model capabilities, and the built-in import formats, which `GET /expenses/import/formats`
+model capabilities, the sign-in providers, and the built-in import formats, which `GET /expenses/import/formats`
 still lists for the import dialog), and the frontend
 reads labels, fields and features from it (`lib/stores/provider-catalog.svelte.ts`). The
 frontend keeps only what can't travel as JSON in `PROVIDER_UI`: a custom icon or a custom
@@ -395,10 +448,10 @@ original row instead of creating a duplicate.
 
 | Decision                               | Rationale                                                                                           |
 | -------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| SQLite over Postgres                   | Single file, no server to run or secure, trivially backed up — right for self-hosting one household |
+| SQLite by default, Postgres optional   | Single file, no server to run or secure, trivially backed up — right for self-hosting one household |
 | WAL mode                               | Readers don't block the writer, which matters because analytics queries are wide                    |
 | Hono on Bun                            | Small, fast, first-class TypeScript, no transpile step                                              |
-| Repository singletons, no DI framework | Less indirection to trace; constructor-injected DB handle is all testing needs                      |
+| Repositories per app context, no DI    | Less indirection to trace; constructor-injected DB handle is all testing needs                      |
 | Side-effect-free `app.ts`              | Lets the real app run in-process against an in-memory DB, so route tests exercise real middleware   |
 | Polymorphic `source_type`/`source_id`  | New expense-generating features add no columns and no query paths                                   |
 | Provider registries per capability     | A new storage or model vendor is one file; call sites stay untouched                                |

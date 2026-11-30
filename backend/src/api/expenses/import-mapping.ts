@@ -27,10 +27,20 @@ export interface ColumnMapping {
   columns: Partial<Record<NativeField, string>>;
   targetVehicle?: string;
   dateFormat: ImportDateFormat;
+  dateParts?: DateParts;
+  joinTrailingCells?: boolean;
+  nonFuelDescription?: string;
+  sourceVehicleColumn?: string;
   distanceUnit?: DistanceUnit;
   volumeUnit?: VolumeUnit;
   categoryMap?: Record<string, ExpenseCategory>;
   defaultCategory?: ExpenseCategory;
+}
+
+export interface DateParts {
+  day: string;
+  month: string;
+  year: string;
 }
 
 const mappedHeader = z.string().min(1).max(200).optional();
@@ -234,6 +244,10 @@ export function mapVolume(
   return String(Number(convertVolume(n, from, to).toFixed(3)));
 }
 
+function withoutZeroVolume(category: string, volume: string): string {
+  return category !== 'fuel' && volume !== '' && Number(volume) === 0 ? '' : volume;
+}
+
 export function mapMileage(
   raw: string,
   from: DistanceUnit | null | undefined,
@@ -301,6 +315,14 @@ function ambiguityMessage(label: string, raw: string): string {
   return `${label} "${s}" could mean ${readings.join(' or ')}. Write it without the thousands separator, or with decimals, so it reads one way.`;
 }
 
+function taskNames(rec: Record<string, string>, column: string | undefined): string {
+  return column ? (rec[column] ?? '').trim() : '';
+}
+
+function rowDescription(notes: string, task: string): string {
+  return task && notes ? `${task}: ${notes}` : notes || task;
+}
+
 export function applyMapping(
   foreignCsv: string,
   mapping: ColumnMapping,
@@ -309,13 +331,21 @@ export function applyMapping(
 ): ApplyMappingResult {
   let records: Record<string, string>[];
   try {
-    records = parse(foreignCsv, {
+    const [header = [], ...body] = parse(foreignCsv, {
       bom: true,
       delimiter: csvDelimiter(foreignCsv),
-      columns: true,
       skip_empty_lines: true,
       trim: true,
       relax_column_count: true,
+    }) as string[][];
+    records = body.map((row) => {
+      const cells =
+        mapping.joinTrailingCells && row.length > header.length
+          ? [...row.slice(0, header.length - 1), row.slice(header.length - 1).join(', ')]
+          : row;
+      return Object.fromEntries(
+        header.flatMap((name, i) => (i < cells.length ? [[name, cells[i] ?? '']] : []))
+      );
     });
   } catch (err) {
     throw new CsvMappingError(
@@ -327,6 +357,25 @@ export function applyMapping(
   const read = (rec: Record<string, string>, field: NativeField): string => {
     const header = cols[field];
     return header ? (rec[header] ?? '') : '';
+  };
+
+  const parts = mapping.dateParts;
+  const readDate = (rec: Record<string, string>): string => {
+    if (!parts) return read(rec, 'date');
+    const [day, month, year] = [parts.day, parts.month, parts.year].map((h) =>
+      (rec[h] ?? '').trim()
+    );
+    return day && month && year ? `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}` : '';
+  };
+
+  const idColumn = cols.vehicle ? undefined : mapping.sourceVehicleColumn;
+  const fileVehicle = (rec: Record<string, string>) =>
+    idColumn ? (rec[idColumn] ?? '').trim() : '';
+  const perRowVehicle =
+    new Set(records.map((rec) => fileVehicle(rec).toLowerCase()).filter(Boolean)).size > 1;
+  const vehicleOf = (rec: Record<string, string>): string => {
+    if (cols.vehicle) return read(rec, 'vehicle');
+    return perRowVehicle ? fileVehicle(rec) : (mapping.targetVehicle ?? '');
   };
 
   const decimals = columnDecimals(records, read);
@@ -343,10 +392,10 @@ export function applyMapping(
       isUnresolved(read(rec, field), decimals[field])
     ).map(({ field, label }) => ambiguityMessage(label, read(rec, field)));
     if (ambiguities.length > 0) rowErrors.set(i, ambiguities.join(' '));
-    const vehicle = cols.vehicle ? read(rec, 'vehicle') : (mapping.targetVehicle ?? '');
+    const vehicle = vehicleOf(rec);
     const target = targetUnitsFor(vehicle);
     return {
-      date: normalizeForeignDate(read(rec, 'date'), mapping.dateFormat, timeZone),
+      date: normalizeForeignDate(readDate(rec), parts ? 'iso' : mapping.dateFormat, timeZone),
       vehicle,
       category: category.value,
       amount: normalizeDecimal(read(rec, 'amount'), decimals.amount.decimal),
@@ -356,14 +405,20 @@ export function applyMapping(
         target.distanceUnit,
         decimals.mileage.decimal
       ),
-      volume: mapVolume(
-        read(rec, 'volume'),
-        mapping.volumeUnit,
-        target.volumeUnit,
-        decimals.volume.decimal
+      volume: withoutZeroVolume(
+        category.value,
+        mapVolume(
+          read(rec, 'volume'),
+          mapping.volumeUnit,
+          target.volumeUnit,
+          decimals.volume.decimal
+        )
       ),
       fuelType: read(rec, 'fuelType'),
-      description: read(rec, 'description'),
+      description: rowDescription(
+        read(rec, 'description'),
+        category.value === 'fuel' ? '' : taskNames(rec, mapping.nonFuelDescription)
+      ),
       tags: read(rec, 'tags'),
       missedFillup: read(rec, 'missedFillup'),
     } satisfies Record<NativeField, string>;

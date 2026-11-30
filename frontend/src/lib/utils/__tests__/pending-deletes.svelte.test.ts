@@ -120,6 +120,9 @@ describe('deleting an expense waits 5 s for Undo', () => {
 		scheduleDelete(expense());
 		expect(isDeleteHidden(expense())).toBe(true);
 		expect(lastAction().label).toBe('Undo');
+		expect(appStore.dismissToast.mock.invocationCallOrder.at(-1)!).toBeLessThan(
+			appStore.addNotification.mock.invocationCallOrder.at(-1)!
+		);
 		await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
 		expect(expenseApi.deleteExpense).toHaveBeenCalledTimes(2);
 	});
@@ -145,6 +148,10 @@ describe('deleting an expense waits 5 s for Undo', () => {
 		expect(refresh).not.toHaveBeenCalled();
 		expect(appStore.addNotification).toHaveBeenCalledTimes(2);
 		expect(lastAction().label).toBe('Retry');
+		expect(appStore.dismissToast).toHaveBeenCalledExactlyOnceWith('expense-delete-e1');
+		expect(appStore.dismissToast.mock.invocationCallOrder[0]!).toBeLessThan(
+			appStore.addNotification.mock.invocationCallOrder[1]!
+		);
 
 		retryDelete('e1');
 		expect(appStore.dismissToast).toHaveBeenCalledWith('expense-delete-e1');

@@ -3,7 +3,13 @@ import { type drive_v3, google } from 'googleapis';
 import { CONFIG } from '../../../config';
 import { SyncError, SyncErrorCode } from '../../../errors';
 import { OPERATION_TIMEOUTS } from '../../../utils/timeout';
-import { type DownloadOptions, readWithinSize } from '../domains/storage/storage-provider';
+import {
+  type DownloadOptions,
+  fileParts,
+  readWithinSize,
+  transferTimeoutMs,
+  UploadHttpError,
+} from '../domains/storage/storage-provider';
 
 interface DriveFolder {
   id: string;
@@ -27,30 +33,116 @@ function escapeDriveQuery(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
+async function* driveChunks(file: {
+  path: string;
+  size: number;
+}): AsyncGenerator<{ range: string; data: Buffer; end: number }> {
+  if (file.size === 0) {
+    yield { range: 'bytes */0', data: Buffer.alloc(0), end: -1 };
+    return;
+  }
+  for await (const { offset, data } of fileParts(file.path, file.size)) {
+    const end = offset + data.length - 1;
+    yield { range: `bytes ${offset}-${end}/${file.size}`, data, end };
+  }
+}
+
+async function uploadFailure(step: string, res: Response): Promise<UploadHttpError> {
+  const text = await res.text().catch(() => '');
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = undefined;
+  }
+  return new UploadHttpError(step, res.status, data);
+}
+
+export interface DriveUploadEndpoint {
+  url: string;
+  accessToken: () => Promise<string>;
+}
+
+const DRIVE_UPLOAD_URL = 'https://www.googleapis.com/upload/drive/v3/files';
+const FILE_FIELDS = 'id, name, mimeType, parents, webViewLink, size, createdTime, modifiedTime';
+
 export class GoogleDriveService {
   private drive: drive_v3.Drive;
+  private uploadEndpoint: DriveUploadEndpoint;
 
-  constructor(refreshToken: string, driveClient?: drive_v3.Drive) {
-    if (driveClient) {
-      this.drive = driveClient;
-      return;
-    }
-
+  constructor(
+    refreshToken: string,
+    driveClient?: drive_v3.Drive,
+    uploadEndpoint?: DriveUploadEndpoint
+  ) {
     const oauth2Client = new google.auth.OAuth2(
       CONFIG.auth.googleClientId,
       CONFIG.auth.googleClientSecret,
       CONFIG.auth.googleStorageRedirectUri
     );
-
     oauth2Client.setCredentials({
       refresh_token: refreshToken,
     });
+    this.uploadEndpoint = uploadEndpoint ?? {
+      url: DRIVE_UPLOAD_URL,
+      accessToken: async () => {
+        const { token } = await oauth2Client.getAccessToken();
+        if (!token) throw new SyncError(SyncErrorCode.AUTH_INVALID, 'Google Drive gave no token');
+        return token;
+      },
+    };
+    this.drive =
+      driveClient ??
+      google.drive({
+        version: 'v3',
+        auth: oauth2Client,
+        timeout: OPERATION_TIMEOUTS.DOWNLOAD,
+      });
+  }
 
-    this.drive = google.drive({
-      version: 'v3',
-      auth: oauth2Client,
-      timeout: OPERATION_TIMEOUTS.DOWNLOAD,
+  async uploadFileFromPath(
+    fileName: string,
+    file: { path: string; size: number },
+    mimeType: string,
+    parentFolderId?: string
+  ): Promise<DriveFile> {
+    const fields = encodeURIComponent(FILE_FIELDS);
+    const start = await fetch(`${this.uploadEndpoint.url}?uploadType=resumable&fields=${fields}`, {
+      method: 'POST',
+      headers: {
+        authorization: await this.bearer(),
+        'content-type': 'application/json; charset=UTF-8',
+        'x-upload-content-type': mimeType,
+        'x-upload-content-length': String(file.size),
+      },
+      body: JSON.stringify({
+        name: fileName,
+        ...(parentFolderId && { parents: [parentFolderId] }),
+      }),
+      signal: AbortSignal.timeout(OPERATION_TIMEOUTS.DOWNLOAD),
     });
+    const session = start.headers.get('location');
+    if (!start.ok || !session) throw await uploadFailure('Google Drive upload start', start);
+    await start.body?.cancel();
+
+    for await (const { range, data, end } of driveChunks(file)) {
+      const res = await fetch(session, {
+        method: 'PUT',
+        headers: { authorization: await this.bearer(), 'content-range': range },
+        body: data,
+        signal: AbortSignal.timeout(transferTimeoutMs(data.length)),
+      });
+      if (res.ok) return (await res.json()) as DriveFile;
+      if (res.status !== 308 || res.headers.get('range') !== `bytes=0-${end}`) {
+        throw await uploadFailure('Google Drive upload', res);
+      }
+      await res.body?.cancel();
+    }
+    throw new SyncError(SyncErrorCode.NETWORK_ERROR, 'Google Drive did not confirm the upload');
+  }
+
+  private async bearer(): Promise<string> {
+    return `Bearer ${await this.uploadEndpoint.accessToken()}`;
   }
 
   async findFolder(name: string, parentId?: string): Promise<DriveFolder | null> {
@@ -156,7 +248,7 @@ export class GoogleDriveService {
     const response = await this.drive.files.create({
       requestBody: fileMetadata,
       media: { mimeType, body: stream },
-      fields: 'id, name, mimeType, parents, webViewLink, size, createdTime, modifiedTime',
+      fields: FILE_FIELDS,
     });
 
     if (!response.data) {

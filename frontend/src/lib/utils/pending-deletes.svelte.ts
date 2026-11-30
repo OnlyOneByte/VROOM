@@ -19,6 +19,7 @@ interface PendingDelete {
 	error?: string;
 	forbidden?: boolean;
 	timer?: ReturnType<typeof setTimeout>;
+	deletedAt?: number;
 	onDeleted?: (() => Promise<void> | void) | undefined;
 }
 
@@ -53,7 +54,7 @@ async function send(key: string): Promise<void> {
 		});
 		return;
 	}
-	update(key, { status: 'deleted' });
+	update(key, { status: 'deleted', deletedAt: Date.now() });
 	try {
 		await entry.onDeleted?.();
 	} catch {
@@ -98,6 +99,14 @@ export function retryDelete(key: string): void {
 export function isDeleteHidden(expense: Pick<Expense, 'id' | 'groupId'>): boolean {
 	const status = deletes.get(keyOf(expense))?.status;
 	return status !== undefined && status !== 'failed';
+}
+
+export function hiddenSplitGroups(): { groupId: string; deletedAt?: number }[] {
+	return [...deletes.values()].flatMap(({ expense, status, deletedAt }) =>
+		expense.groupId && status !== 'failed'
+			? [{ groupId: expense.groupId, ...(deletedAt !== undefined && { deletedAt }) }]
+			: []
+	);
 }
 
 export function deleteFailureStates(expenses: readonly Expense[]): [string, PendingRowState][] {

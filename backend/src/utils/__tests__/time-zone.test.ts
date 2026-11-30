@@ -59,12 +59,15 @@ describe('zonedMidnight', () => {
     expect(nextDay.toISOString()).toBe('2025-09-07T04:00:00.000Z');
   });
 
-  test('a skipped day in a zone whose old offset was beyond 15 hours starts where the next day does', () => {
-    expect(zonedMidnight(1844, 11, 31, 'Asia/Manila').toISOString()).toBe(
-      '1844-12-31T15:56:00.000Z'
-    );
-    expect(zonedMidnight(1844, 11, 31, 'Pacific/Palau').toISOString()).toBe(
-      '1844-12-31T15:02:04.000Z'
-    );
-  });
+  test.each(['Asia/Manila', 'Pacific/Palau'])(
+    'a skipped day in %s, whose old offset was beyond 15 hours, starts where the next day does',
+    (zone) => {
+      const skipped = zonedMidnight(1844, 11, 31, zone);
+      expect(skipped.getTime()).toBe(zonedMidnight(1845, 0, 1, zone).getTime());
+      expect(calendarDayIn(skipped, zone)).toBe('1845-01-01');
+      expect(calendarDayIn(new Date(skipped.getTime() - 1000), zone)).toBe('1844-12-30');
+      expect(skipped.getUTCFullYear()).toBe(1844);
+      expect(skipped.getUTCHours()).toBeGreaterThanOrEqual(15);
+    }
+  );
 });

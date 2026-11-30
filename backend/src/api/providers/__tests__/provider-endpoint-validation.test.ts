@@ -28,7 +28,8 @@ import {
 } from '../../../utils/outbound-url';
 import { resolveModelSettings } from '../domains/model/model-registry';
 import { postModelJson } from '../domains/model/model-transport';
-import { s3RequestHandlerFor, s3RequestTimeoutMs } from '../domains/storage/s3-compat-provider';
+import { s3RequestHandlerFor } from '../domains/storage/s3-compat-provider';
+import { transferTimeoutMs as s3RequestTimeoutMs } from '../domains/storage/storage-provider';
 import { healthCodeOf } from '../provider-status';
 import { classifyPhotosApiError } from '../services/google-photos-service';
 
@@ -596,6 +597,7 @@ describe('with ADMIN_EMAILS set, only admins reach private targets', () => {
   beforeEach(async () => {
     previousAdmins = admin.adminEmails;
     admin.adminEmails = [ctx.user.email.toLowerCase()];
+    await assignServerRole(appContext().asyncDb, ctx.user.id, 'admin');
     memberId = `member-${crypto.randomUUID()}`;
     await ctx.sql.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
       memberId,
@@ -612,6 +614,58 @@ describe('with ADMIN_EMAILS set, only admins reach private targets', () => {
   test('the admin can save a LAN endpoint even though a second account exists', async () => {
     const res = await ctx.authed('POST', '/api/v1/providers', s3Body('http://192.168.1.20:9000'));
     expect(res.status).toBe(201);
+  });
+
+  test('a listed email alone does not reach private targets without the admin role', async () => {
+    admin.adminEmails = [ctx.user.email.toLowerCase(), `${memberId}@example.com`];
+    expect(
+      (await member.request('POST', '/api/v1/providers', s3Body('http://192.168.1.20:9000'))).status
+    ).toBe(400);
+  });
+
+  test('a disabled admin does not reach private targets', async () => {
+    await ctx.sql.run(
+      'INSERT INTO role_assignments (id, user_id, role_id, scope_id, granted_by) VALUES (?, ?, ?, NULL, ?)',
+      [`ra-${memberId}`, memberId, builtInRoleId('admin'), ctx.user.id]
+    );
+    await ctx.sql.run('UPDATE users SET disabled_at = ? WHERE id = ?', [Date.now(), memberId]);
+    const policy = await privateEndpointPolicyFor(memberId);
+    const handler = s3RequestHandlerFor(policy) as unknown as {
+      handle: (request: unknown) => Promise<unknown>;
+    };
+    await expect(
+      handler.handle({
+        protocol: 'http:',
+        hostname: '192.168.1.20',
+        port: 9000,
+        path: '/',
+        method: 'GET',
+        headers: {},
+      })
+    ).rejects.toThrow(ValidationError);
+  });
+
+  test('a disabled admin gets the admin-only policy, checked without a request', async () => {
+    await ctx.sql.run(
+      'INSERT INTO role_assignments (id, user_id, role_id, scope_id, granted_by) VALUES (?, ?, ?, NULL, ?)',
+      [`ra-${memberId}`, memberId, builtInRoleId('admin'), ctx.user.id]
+    );
+    expect((await privateEndpointPolicyFor(memberId)).allowAll).toBe(true);
+    await ctx.sql.run('UPDATE users SET disabled_at = ? WHERE id = ?', [Date.now(), memberId]);
+    expect(await privateEndpointPolicyFor(memberId)).toMatchObject({
+      allowAll: false,
+      adminOnly: true,
+    });
+  });
+
+  test("a member's LAN endpoint is refused with a reason that names the admin rule", async () => {
+    const res = await member.request(
+      'POST',
+      '/api/v1/providers',
+      s3Body('http://192.168.1.20:9000')
+    );
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(await res.json())).toContain("only this server's admin may use");
   });
 
   test('a user who holds the built-in admin role, but is not listed in ADMIN_EMAILS, is an admin too', async () => {

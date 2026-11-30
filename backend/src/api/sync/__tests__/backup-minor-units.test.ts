@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import AdmZip from 'adm-zip';
 import { useTestApp } from '../../../test-helpers/http-client';
+import { ZipArchive } from '../../../test-helpers/zip-archive';
 import { backupService, centsToMinorUnits, rescaleParts } from '../backup';
 import { restoreService } from '../restore';
 
@@ -13,7 +13,7 @@ const LOAN_PAYMENT_ID = 'xdfo83wsg1gk954b2slxyb2s';
 const app = useTestApp();
 
 function fixtureZip(currency: string, version?: string): Buffer {
-  const zip = new AdmZip();
+  const zip = new ZipArchive();
   for (const name of readdirSync(FIXTURE_DIR).sort()) {
     let content = readFileSync(join(FIXTURE_DIR, name), 'utf-8');
     if (name === 'user_preferences.csv') content = content.replace('"USD"', `"${currency}"`);
@@ -25,36 +25,31 @@ function fixtureZip(currency: string, version?: string): Buffer {
   return zip.toBuffer();
 }
 
-function stored(sql: string, ...params: string[]): number {
-  return (
-    Object.values(
-      app()
-        .sqlite.query(sql)
-        .get(...params) as Record<string, number>
-    )[0] ?? NaN
-  );
+async function stored(sql: string, ...params: string[]): Promise<number> {
+  const row = await app().sql.get<Record<string, number | string>>(sql, params);
+  return Number(Object.values(row ?? {})[0] ?? NaN);
 }
 
 const loanPayment = () =>
   stored('SELECT expense_amount FROM expenses WHERE id = ?', LOAN_PAYMENT_ID);
 
 describe('backup 3.1.0 stores minor units of the backup currency', () => {
-  test('a 2.0.0 backup restores, exports as 3.1.0 and restores again unchanged', async () => {
+  test('a 2.0.0 backup restores, exports as the current format and restores again unchanged', async () => {
     const first = await restoreService.restoreFromBackup(
       app().user.id,
       fixtureZip('USD'),
       'replace'
     );
     expect(first.success, JSON.stringify(first)).toBe(true);
-    expect(loanPayment()).toBe(37286);
+    expect(await loanPayment()).toBe(37286);
 
     const exported = await backupService.exportAsZip(app().user.id);
-    const metadata = JSON.parse(new AdmZip(exported).readAsText('metadata.json'));
-    expect(metadata.version).toBe('3.1.0');
+    const metadata = JSON.parse(new ZipArchive(exported).readAsText('metadata.json'));
+    expect(metadata.version).toBe('3.2.0');
 
     const second = await restoreService.restoreFromBackup(app().user.id, exported, 'replace');
     expect(second.success, JSON.stringify(second)).toBe(true);
-    expect(loanPayment()).toBe(37286);
+    expect(await loanPayment()).toBe(37286);
   });
 
   test('a 2.0.0 backup in a no-decimal currency is rescaled once, never twice', async () => {
@@ -64,12 +59,12 @@ describe('backup 3.1.0 stores minor units of the backup currency', () => {
       'replace'
     );
     expect(first.success, JSON.stringify(first)).toBe(true);
-    expect(loanPayment()).toBe(373);
+    expect(await loanPayment()).toBe(373);
 
     const exported = await backupService.exportAsZip(app().user.id);
     const second = await restoreService.restoreFromBackup(app().user.id, exported, 'replace');
     expect(second.success, JSON.stringify(second)).toBe(true);
-    expect(loanPayment()).toBe(373);
+    expect(await loanPayment()).toBe(373);
   });
 
   test('a 3.0.0 yen backup still holds cents and is rescaled on restore', async () => {
@@ -79,7 +74,7 @@ describe('backup 3.1.0 stores minor units of the backup currency', () => {
       'replace'
     );
     expect(result.success, JSON.stringify(result)).toBe(true);
-    expect(loanPayment()).toBe(373);
+    expect(await loanPayment()).toBe(373);
   });
 
   test('equal remainders go to the earlier part, compared exactly', () => {
@@ -115,7 +110,7 @@ describe('backup 3.1.0 stores minor units of the backup currency', () => {
   test('the frozen 3.1.0 yen fixture is unchanged and restores without rescaling', async () => {
     const dir = join(import.meta.dir, 'fixtures', 'backup-3.1.0-jpy');
     const hash = createHash('sha256');
-    const zip = new AdmZip();
+    const zip = new ZipArchive();
     for (const name of readdirSync(dir).sort()) {
       hash.update(name);
       hash.update(readFileSync(join(dir, name)));
@@ -126,7 +121,7 @@ describe('backup 3.1.0 stores minor units of the backup currency', () => {
     );
     const result = await restoreService.restoreFromBackup(app().user.id, zip.toBuffer(), 'replace');
     expect(result.success, JSON.stringify(result)).toBe(true);
-    expect(loanPayment()).toBe(373);
+    expect(await loanPayment()).toBe(373);
   });
 
   test('rounding never pushes a leg below zero, and the legs keep their total', () => {
@@ -167,11 +162,11 @@ describe('backup 3.1.0 stores minor units of the backup currency', () => {
       'INSERT INTO user_preferences (user_id, currency_unit) VALUES (?, ?) ON CONFLICT (user_id) DO UPDATE SET currency_unit = excluded.currency_unit',
       [app().user.id, 'JPY']
     );
-    const zip = new AdmZip(fixtureZip('USD'));
+    const zip = new ZipArchive(fixtureZip('USD'));
     zip.deleteFile('user_preferences.csv');
     const result = await restoreService.restoreFromBackup(app().user.id, zip.toBuffer(), 'replace');
     expect(result.success, JSON.stringify(result)).toBe(true);
-    expect(loanPayment()).toBe(373);
+    expect(await loanPayment()).toBe(373);
   });
 
   test('a backup without preferences is rescaled with the account currency', () => {

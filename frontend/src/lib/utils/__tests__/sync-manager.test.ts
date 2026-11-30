@@ -14,6 +14,8 @@ vi.mock('../offline-storage', async () => {
 		isIncompleteFuelExpense: actual.isIncompleteFuelExpense,
 		INCOMPLETE_FUEL_REASON: actual.INCOMPLETE_FUEL_REASON,
 		loadOfflineExpenses,
+		refreshOfflineQueue: async () => undefined,
+		onOfflineQueueLoaded: () => () => undefined,
 		saveOfflineExpenses: vi.fn(),
 		markExpenseAsSynced: vi.fn(),
 		markExpenseNeedsAttention: vi.fn(),
@@ -22,6 +24,9 @@ vi.mock('../offline-storage', async () => {
 		clearSyncedExpenses: vi.fn(),
 		loadPendingPhotos: vi.fn(async () => []),
 		savePendingPhotos: vi.fn(async () => true),
+		loadOfflineChanges: () => [],
+		getPendingChanges: () => [],
+		getParkedChanges: () => [],
 		getPendingExpenses: () =>
 			(loadOfflineExpenses() as ReturnType<typeof actual.loadOfflineExpenses>).filter(
 				e => !e.synced && !e.needsAttention

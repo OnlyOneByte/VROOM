@@ -26,10 +26,19 @@
 			<Sparkles class="h-4 w-4 text-chart-2" />
 			Detected a <span class="font-semibold">{preset.label}</span> fuel log
 		</div>
-		<p class="text-xs text-muted-foreground">
-			Columns, units, and date format are mapped automatically. This file has no vehicle column, so
-			choose which vehicle these entries belong to.
-		</p>
+		{#if preset.vehicleColumn}
+			<p class="text-xs text-muted-foreground" data-testid="per-car-import-note">
+				Columns, units, and date format are mapped automatically. If the file has more than one car,
+				each row goes to the car whose nickname, or year, make and model, matches its
+				{preset.vehicleColumn}, and rows with no match are listed in the preview. For a file with
+				one car, choose which vehicle its entries belong to.
+			</p>
+		{:else}
+			<p class="text-xs text-muted-foreground">
+				Columns, units, and date format are mapped automatically. This file has no vehicle column,
+				so choose which vehicle these entries belong to.
+			</p>
+		{/if}
 		<div class="space-y-1.5">
 			<TargetVehiclePicker
 				{vehicles}
