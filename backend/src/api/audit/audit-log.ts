@@ -21,6 +21,34 @@ const AUDIT_DETAIL_KEYS = {
 } as const;
 
 export type AuditAction = keyof typeof AUDIT_DETAIL_KEYS;
+
+export const AUDIT_ACTIONS = Object.keys(AUDIT_DETAIL_KEYS) as AuditAction[];
+
+export const AUDITED_ROUTES: Record<string, readonly AuditAction[]> = {
+  'PUT /api/v1/admin/signup': ['signup.settings_changed'],
+  'POST /api/v1/admin/invites': ['invite.created'],
+  'DELETE /api/v1/admin/invites/:id': ['invite.revoked'],
+  'POST /api/v1/admin/pending-accounts/:id/approve': ['account.approved'],
+  'DELETE /api/v1/admin/pending-accounts/:id': ['account.rejected'],
+  'POST /api/v1/admin/users/:id/disable': ['account.disabled'],
+  'POST /api/v1/admin/users/:id/enable': ['account.enabled'],
+  'POST /api/v1/roles': ['role.created'],
+  'DELETE /api/v1/roles/:id': ['role.deleted'],
+  'PUT /api/v1/roles/:id/permissions': ['role.permissions_changed'],
+  'POST /api/v1/role-assignments': ['role.assigned'],
+  'DELETE /api/v1/role-assignments': ['role.removed'],
+  'PUT /api/v1/overrides': ['override.set'],
+  'DELETE /api/v1/overrides': ['override.cleared'],
+};
+
+export const UNAUDITED_ADMIN_WRITES: Record<string, string> = {
+  'PATCH /api/v1/roles/:id': 'Only renames or recolours a role; what it grants is unchanged',
+};
+
+export const SYSTEM_AUDIT_ACTIONS: readonly AuditAction[] = [
+  'admin.first_assigned',
+  'admin.recovered',
+];
 export type AuditActorKind = 'user' | 'system' | 'recovery';
 type DetailValue = string | number | boolean;
 
