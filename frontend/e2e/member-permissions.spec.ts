@@ -261,13 +261,16 @@ test.describe("a car owner's per-person settings", () => {
 		await page.goto(`/vehicles/${VEHICLE_CAMRY.id}`);
 		await page.getByRole('button', { name: 'Share', exact: true }).click();
 		const share = page.getByRole('dialog').first();
-		expect(await css(share, 'border-top-style')).toBe('solid');
+		expect(await css(share, 'border-top-width')).toBe('1px');
 		const send = share.getByRole('button', { name: 'Send invitation' });
-		expect(await css(send, 'border-top-style')).toBe('solid');
+		expect(await css(send, 'border-top-width')).toBe('1px');
 
 		const financials = share.getByRole('switch', { name: 'Show loan and insurance details' });
 		const thumb = financials.locator('[data-slot="switch-thumb"]');
-		const off = { track: await css(financials, 'background-color'), thumb: await css(thumb, 'background-color') };
+		const off = {
+			track: await css(financials, 'background-color'),
+			thumb: await css(thumb, 'background-color')
+		};
 		await financials.click();
 		await expect(financials).toBeChecked();
 		await expect.poll(() => css(financials, 'background-color')).not.toBe(off.track);
@@ -275,7 +278,7 @@ test.describe("a car owner's per-person settings", () => {
 
 		const trips = await openSamTrips(page);
 		const sheet = page.getByRole('dialog', { name: 'Sam Rivera' });
-		expect(await css(sheet, 'border-top-style')).toBe('solid');
+		expect(await css(sheet, 'border-top-width')).toBe('1px');
 		expect(await css(trips.getByRole('radio', { name: 'Default' }), 'outline-style')).toBe('solid');
 		expect(await css(trips.getByRole('radio', { name: 'Deny' }), 'outline-style')).toBe('none');
 	});
