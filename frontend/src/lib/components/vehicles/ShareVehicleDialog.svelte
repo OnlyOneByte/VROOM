@@ -132,7 +132,7 @@
 	const showsPhotoUsage = (share: GrantedShare) =>
 		share.status === 'accepted' &&
 		share.photoCapBytes !== undefined &&
-		(share.level === 'editor' || (share.photoBytes ?? 0) > 0);
+		(share.level !== 'viewer' || (share.photoBytes ?? 0) > 0);
 
 	const shareStatusLine = (share: GrantedShare) => {
 		if (share.status === 'accepted') {

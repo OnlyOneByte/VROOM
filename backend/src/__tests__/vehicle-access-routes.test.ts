@@ -9,9 +9,28 @@ import {
 } from '../test-helpers/http-client';
 import { createInvitee } from '../test-helpers/invitee';
 import { seedVehicle } from '../test-helpers/seed';
-import type { VehicleAccessMode } from '../utils/vehicle-access';
 
-type Actor = 'owner' | 'editor' | 'viewer' | 'stranger';
+type Mode = 'read' | 'write' | 'owner';
+type Actor =
+  | 'owner'
+  | 'coOwner'
+  | 'editor'
+  | 'viewer'
+  | 'deniedRead'
+  | 'pending'
+  | 'stranger'
+  | 'disabled';
+const ACTORS: readonly Actor[] = [
+  'owner',
+  'coOwner',
+  'editor',
+  'viewer',
+  'deniedRead',
+  'pending',
+  'stranger',
+  'disabled',
+];
+const MEMBERS: readonly Actor[] = ['coOwner', 'editor', 'viewer', 'deniedRead'];
 
 interface Fixture {
   vehicleId: string;
@@ -26,18 +45,24 @@ interface Fixture {
 
 interface RouteCase {
   name: string;
-  mode: VehicleAccessMode;
+  mode: Mode;
   request: (fx: Fixture) => [method: string, path: string, body?: unknown];
   expectInBody?: (fx: Fixture) => string;
   authorized?: boolean;
   allowed?: readonly Actor[];
 }
 
-const ALLOWED: Record<VehicleAccessMode, readonly Actor[]> = {
-  read: ['owner', 'editor', 'viewer'],
-  write: ['owner', 'editor'],
-  owner: ['owner'],
+const ALLOWED: Record<Mode, readonly Actor[]> = {
+  read: ['owner', 'coOwner', 'editor', 'viewer'],
+  write: ['owner', 'coOwner', 'editor'],
+  owner: ['owner', 'coOwner'],
 };
+
+function deniedStatus(route: RouteCase, actor: Actor): number {
+  if (actor === 'disabled') return 403;
+  if (actor === 'deniedRead') return route.authorized || route.mode !== 'owner' ? 403 : 404;
+  return route.authorized && MEMBERS.includes(actor) ? 403 : 404;
+}
 
 const EXPENSE_BODY = {
   category: 'maintenance',
@@ -91,6 +116,7 @@ const ROUTES: RouteCase[] = [
     name: 'DELETE /vehicles/:id',
     mode: 'owner',
     authorized: true,
+    allowed: ['owner'],
     request: (fx) => ['DELETE', `/vehicles/${fx.vehicleId}`],
   },
   {
@@ -146,7 +172,7 @@ const ROUTES: RouteCase[] = [
     name: 'DELETE /expenses/:id',
     mode: 'write',
     authorized: true,
-    allowed: ['owner'],
+    allowed: ['owner', 'coOwner'],
     request: (fx) => ['DELETE', `/expenses/${fx.expenseId}`],
   },
   {
@@ -193,11 +219,13 @@ const ROUTES: RouteCase[] = [
   {
     name: 'POST /insurance',
     mode: 'owner',
+    allowed: ['owner'],
     request: (fx) => ['POST', '/insurance', policyBody(fx.vehicleId)],
   },
   {
     name: 'POST /insurance/:id/terms',
     mode: 'owner',
+    allowed: ['owner'],
     request: (fx) => [
       'POST',
       `/insurance/${fx.policyId}/terms`,
@@ -211,6 +239,7 @@ const ROUTES: RouteCase[] = [
   {
     name: 'PUT /insurance/:id/terms/:termId',
     mode: 'owner',
+    allowed: ['owner'],
     request: (fx) => [
       'PUT',
       `/insurance/${fx.policyId}/terms/${fx.termId}`,
@@ -220,6 +249,7 @@ const ROUTES: RouteCase[] = [
   {
     name: 'DELETE /insurance/:id/terms/:termId',
     mode: 'owner',
+    allowed: ['owner'],
     request: (fx) => ['DELETE', `/insurance/${fx.policyId}/terms/${fx.termId}`],
   },
   {
@@ -287,7 +317,7 @@ const ROUTES: RouteCase[] = [
     name: 'DELETE /odometer/:id',
     mode: 'write',
     authorized: true,
-    allowed: ['owner'],
+    allowed: ['owner', 'coOwner'],
     request: (fx) => ['DELETE', `/odometer/${fx.odometerId}`],
   },
   {
@@ -409,25 +439,51 @@ beforeEach(async () => {
     tripId: trip.data.id,
   };
 
+  const coOwner = await createInvitee(ctx, 'access-co-owner');
   const editor = await createInvitee(ctx, 'access-editor');
   const viewer = await createInvitee(ctx, 'access-viewer');
+  const deniedRead = await createInvitee(ctx, 'access-denied-read');
+  const pending = await createInvitee(ctx, 'access-pending');
   const stranger = await createInvitee(ctx, 'access-stranger');
+  const disabled = await createInvitee(ctx, 'access-disabled');
+  await coOwner.acceptShare(vehicleId, 'co_owner');
   await editor.acceptShare(vehicleId, 'editor');
   await viewer.acceptShare(vehicleId, 'viewer');
+  await deniedRead.acceptShare(vehicleId, 'editor');
+  await disabled.acceptShare(vehicleId, 'editor');
+  const denied = await ctx.authed('PUT', '/api/v1/overrides', {
+    userId: deniedRead.id,
+    scope: 'vehicle',
+    scopeId: vehicleId,
+    permission: 'vehicle.read',
+    effect: 'deny',
+  });
+  expect(denied.status).toBe(200);
+  const invited = await ctx.authed('POST', '/api/v1/shares', {
+    vehicleId,
+    email: pending.email,
+    level: 'editor',
+  });
+  expect(invited.status).toBe(201);
+  await ctx.sql.run('UPDATE users SET disabled_at = 1 WHERE id = ?', [disabled.id]);
   as = {
     owner: ctx.authed,
+    coOwner: coOwner.request,
     editor: editor.request,
     viewer: viewer.request,
+    deniedRead: deniedRead.request,
+    pending: pending.request,
     stranger: stranger.request,
+    disabled: disabled.request,
   };
 }, SETUP_TIMEOUT_MS);
 afterEach(() => ctx.close());
 
-describe('every vehicle-scoped route enforces owner / editor / viewer / stranger access', () => {
+describe('every vehicle-scoped route follows the permission resolver for each kind of person', () => {
   for (const route of ROUTES) {
-    for (const actor of ['owner', 'editor', 'viewer', 'stranger'] as const) {
+    for (const actor of ACTORS) {
       const allowed = (route.allowed ?? ALLOWED[route.mode]).includes(actor);
-      const denied = route.authorized && actor !== 'stranger' ? 403 : 404;
+      const denied = deniedStatus(route, actor);
       test(`${route.name} as ${actor} → ${allowed ? 'allowed' : denied}`, async () => {
         const [method, path, body] = route.request(fx);
         const res = await as[actor](method, `/api/v1${path}`, body);

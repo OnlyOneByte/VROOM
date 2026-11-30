@@ -81,6 +81,24 @@ describe('restore re-creates role assignments from restored accepted shares only
     expect(await vehicleRoles('viewer-1')).toEqual([builtInRoleId('viewer')]);
   });
 
+  test('a co-owner share comes back with its role, and an older backup sets the older level', async () => {
+    await seedMember('co-owner-1', 'viewer', 'accepted');
+    const olderBackup = await exportZip();
+    await ctx.sql.run("UPDATE vehicle_shares SET level = 'co_owner' WHERE id = 'share-co-owner-1'");
+    await grantShareRole(appContext().asyncDb, {
+      vehicleId,
+      sharedWithId: 'co-owner-1',
+      level: 'co_owner',
+      grantedBy: ctx.user.id,
+    });
+
+    await restore(await exportZip());
+    expect(await vehicleRoles('co-owner-1')).toEqual([builtInRoleId('co_owner')]);
+
+    await restore(olderBackup);
+    expect(await vehicleRoles('co-owner-1')).toEqual([builtInRoleId('viewer')]);
+  });
+
   test('pending and declined shares grant no role', async () => {
     await seedMember('pending-1', 'editor', 'pending');
     await seedMember('declined-1', 'editor', 'declined');

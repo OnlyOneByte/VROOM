@@ -8,7 +8,13 @@ import {
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
-import { type Members, overrideOn, seedCar, seedMembers } from '../../../test-helpers/members';
+import {
+  type Members,
+  overrideOn,
+  seedCar,
+  seedMembers,
+  shareCar,
+} from '../../../test-helpers/members';
 import { uploadPhotoForEntity } from '../photo-service';
 import { type FakePhotoStorage, installFakePhotoStorage } from './fake-photo-storage';
 
@@ -29,11 +35,7 @@ beforeEach(async () => {
   await seedCar(ctx, CAR);
   await seedCar(ctx, OTHER_CAR);
   m = await seedMembers(ctx, CAR, 'cap');
-  await ctx.sql.run(
-    `INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, invited_email)
-     VALUES ('share-cap-2', ?, ?, ?, 'editor', 'accepted', ?)`,
-    [OTHER_CAR, ctx.user.id, m.editor.id, m.editor.email]
-  );
+  await shareCar(ctx, OTHER_CAR, m.editor, 'editor');
   storage = await installFakePhotoStorage(ctx);
   settings.shareePhotoCapBytes = 100;
 }, SETUP_TIMEOUT_MS);

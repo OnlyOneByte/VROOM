@@ -7,7 +7,7 @@ describe('shareLevelLabel', () => {
 		expect(shareLevelLabel('editor')).toBe('Editor');
 	});
 
-	it('the label map covers exactly the two ShareLevels', () => {
-		expect(Object.keys(shareLevelLabels).sort()).toEqual(['editor', 'viewer']);
+	it('the label map covers exactly the three ShareLevels', () => {
+		expect(Object.keys(shareLevelLabels).sort()).toEqual(['co_owner', 'editor', 'viewer']);
 	});
 });

@@ -35,7 +35,7 @@ import {
   SyncError,
   ValidationError,
 } from '../../errors';
-import { changeShareRole, perPersonVehicleGrants } from '../../permissions/grants';
+import { changeShareRole, perPersonVehicleGrants, SHARE_LEVELS } from '../../permissions/grants';
 import {
   type BackupConfig,
   DEFAULT_PROVIDER_CAPABILITIES,
@@ -151,7 +151,8 @@ const oneSharePerPerson = (shares: Record<string, unknown>[]): Record<string, un
 const shareConsentKey = (vehicleId: string, sharedWithId: string): string =>
   `${vehicleId}\u0000${sharedWithId}`;
 
-const clampShareLevel = (level: unknown): string => (level === 'editor' ? 'editor' : 'viewer');
+const clampShareLevel = (level: unknown): string =>
+  (SHARE_LEVELS as readonly unknown[]).includes(level) ? String(level) : 'viewer';
 
 type RestoreMode = 'replace' | 'merge' | 'preview';
 

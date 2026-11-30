@@ -1,4 +1,4 @@
-export type ShareLevel = 'viewer' | 'editor';
+export type ShareLevel = 'viewer' | 'editor' | 'co_owner';
 type ShareStatus = 'pending' | 'accepted' | 'declined' | 'revoked';
 
 export interface VehicleShare {

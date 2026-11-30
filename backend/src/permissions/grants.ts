@@ -109,8 +109,10 @@ export async function assignServerRole(
     .onConflictDoNothing();
 }
 
+export const SHARE_LEVELS = ['viewer', 'editor', 'co_owner'] as const;
+
 export function shareRoleId(level: string): string {
-  return builtInRoleId(level === 'editor' ? 'editor' : 'viewer');
+  return builtInRoleId((SHARE_LEVELS as readonly string[]).includes(level) ? level : 'viewer');
 }
 
 interface ShareGrant {
@@ -129,11 +131,12 @@ function shareRoleValues(share: ShareGrant) {
   };
 }
 
-function shareRolesWhere(share: ShareGrant): SQL | undefined {
+function shareRolesWhere(share: ShareGrant, previousLevel?: string): SQL | undefined {
+  const replaced = ['editor', 'viewer', ...(previousLevel === 'co_owner' ? ['co_owner'] : [])];
   return and(
     eq(roleAssignments.userId, share.sharedWithId),
     eq(roleAssignments.scopeId, share.vehicleId),
-    inArray(roleAssignments.roleId, [shareRoleId('editor'), shareRoleId('viewer')])
+    inArray(roleAssignments.roleId, replaced.map(shareRoleId))
   );
 }
 
@@ -141,9 +144,45 @@ export async function grantShareRole(db: AsyncHandle, share: ShareGrant): Promis
   await db.insert(roleAssignments).values(shareRoleValues(share)).onConflictDoNothing();
 }
 
-export async function changeShareRole(db: AsyncHandle, share: ShareGrant): Promise<void> {
-  await db.delete(roleAssignments).where(shareRolesWhere(share));
+export async function changeShareRole(
+  db: AsyncHandle,
+  share: ShareGrant,
+  previousLevel?: string
+): Promise<void> {
+  await db.delete(roleAssignments).where(shareRolesWhere(share, previousLevel));
   await grantShareRole(db, share);
+}
+
+const MANAGES_SHARING = 'vehicle.share.manage';
+
+interface CoOwnerGuard {
+  vehicleId: string | null;
+  ownerId: string | null;
+  actorId: string;
+  targetId: string;
+}
+
+export async function refuseOverCoOwner(
+  db: AsyncHandle,
+  guard: CoOwnerGuard,
+  grants: readonly string[]
+): Promise<void> {
+  if (!guard.vehicleId || !guard.ownerId || guard.actorId === guard.ownerId) return;
+  if (grants.includes(MANAGES_SHARING)) {
+    throw new ForbiddenError('Only the owner can let someone manage who has access');
+  }
+  const coOwner = await db
+    .select({ id: roleAssignments.id })
+    .from(roleAssignments)
+    .where(
+      and(
+        eq(roleAssignments.userId, guard.targetId),
+        eq(roleAssignments.scopeId, guard.vehicleId),
+        eq(roleAssignments.roleId, shareRoleId('co_owner'))
+      )
+    )
+    .then(firstRow);
+  if (coOwner) throw new ForbiddenError("Only the owner can change a co-owner's access");
 }
 
 export async function endVehicleMembership(
@@ -429,7 +468,7 @@ export async function perPersonVehicleGrants(db: AsyncHandle, ownerId: string) {
     .select()
     .from(permissionOverrides)
     .where(inArray(permissionOverrides.scopeId, owned));
-  const assignments = await db
+  const rows = await db
     .select()
     .from(roleAssignments)
     .where(
@@ -438,5 +477,20 @@ export async function perPersonVehicleGrants(db: AsyncHandle, ownerId: string) {
         notInArray(roleAssignments.roleId, [shareRoleId('editor'), shareRoleId('viewer')])
       )
     );
+  const coOwnerShares = await db
+    .select({ vehicleId: vehicleShares.vehicleId, userId: vehicleShares.sharedWithId })
+    .from(vehicleShares)
+    .where(
+      and(
+        inArray(vehicleShares.vehicleId, owned),
+        eq(vehicleShares.status, 'accepted'),
+        eq(vehicleShares.level, 'co_owner')
+      )
+    );
+  const fromShareLevel = new Set(coOwnerShares.map((s) => `${s.vehicleId} ${s.userId}`));
+  const assignments = rows.filter(
+    (row) =>
+      row.roleId !== shareRoleId('co_owner') || !fromShareLevel.has(`${row.scopeId} ${row.userId}`)
+  );
   return { overrides, assignments };
 }

@@ -29,6 +29,7 @@ import {
   keepingARoleManager,
   loadResolver,
   ROLE_MANAGE_PERMISSION,
+  refuseOverCoOwner,
   refuseUngrantable,
   refuseUnheld,
   requestResolver,
@@ -143,6 +144,15 @@ async function authorityAt(
     scopeId,
     ownerId: owner?.id ?? null,
     holds: (p) => resolver.can(p, vehicle).allow,
+  };
+}
+
+function coOwnerGuard(c: Context, authority: Authority, targetId: string) {
+  return {
+    vehicleId: authority.scopeId,
+    ownerId: authority.ownerId,
+    actorId: c.get('user').id,
+    targetId,
   };
 }
 
@@ -358,7 +368,9 @@ async function assignable(c: Context, tx: AsyncHandle, input: z.infer<typeof ass
     throw new NotFoundError('Role');
   }
   await requireTarget(tx, authority, input.userId);
-  refuseUnheld(await permissionsOf(tx, role.id), authority.holds);
+  const permissions = await permissionsOf(tx, role.id);
+  refuseUnheld(permissions, authority.holds);
+  await refuseOverCoOwner(tx, coOwnerGuard(c, authority, input.userId), permissions);
   return { role, scopeId: authority.scopeId, authority };
 }
 
@@ -462,6 +474,11 @@ overrideRoutes.put(
       await requireTarget(tx, authority, userId);
       refuseUngrantable(scope, [permission]);
       refuseUnheld([permission], authority.holds);
+      await refuseOverCoOwner(
+        tx,
+        coOwnerGuard(c, authority, userId),
+        effect === 'allow' ? [permission] : []
+      );
       const where = and(
         overrideWhere(scope, userId, authority.scopeId),
         eq(permissionOverrides.permission, permission)
@@ -497,6 +514,7 @@ overrideRoutes.delete(
     await inTransaction(async (tx) => {
       const authority = await authorityAt(c, tx, scope, scopeId);
       refuseUnheld([permission], authority.holds);
+      await refuseOverCoOwner(tx, coOwnerGuard(c, authority, userId), []);
       const where = and(
         overrideWhere(scope, userId, authority.scopeId),
         eq(permissionOverrides.permission, permission)
