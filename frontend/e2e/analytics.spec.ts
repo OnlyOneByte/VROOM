@@ -187,6 +187,25 @@ test.describe('Analytics', () => {
 		expect(await page.evaluate(() => window.scrollY)).toBe(0);
 	});
 
+	for (const [screen, viewport] of [
+		['200% zoom', { width: 640, height: 400 }],
+		['a landscape phone', { width: 844, height: 390 }]
+	] as const) {
+		test(`Share year keeps Close and Download on screen at ${screen}`, async ({ page }) => {
+			await page.setViewportSize(viewport);
+			await mockAnalytics(page);
+
+			await page.goto('/analytics');
+			await page.getByRole('tab', { name: 'Year in review', exact: true }).click();
+			await page.getByRole('button', { name: 'Share year' }).click();
+
+			const dialog = page.getByRole('dialog');
+			await expect(dialog.getByTestId('share-card-preview')).toBeVisible();
+			await expect(dialog.getByRole('button', { name: 'Close' })).toBeInViewport({ ratio: 1 });
+			await expect(dialog.getByRole('link', { name: 'Download' })).toBeInViewport({ ratio: 1 });
+		});
+	}
+
 	test('the fuel tab renders the figures from the summary payload', async ({ page }) => {
 		await mockAnalytics(page);
 
