@@ -347,12 +347,14 @@ describe('ProviderForm — a new provider stores the photo root path the user ty
 		await vi.waitFor(() => expect(updateSettings).toHaveBeenCalled());
 		const sent = updateSettings.mock.calls[0]?.[0] as {
 			storageConfig?: {
+				defaults: Record<string, string | null>;
 				providerCategories: Record<string, Record<string, { folderPath: string }>>;
 			};
 		};
 		const folders = sent.storageConfig?.providerCategories['drive-new'] ?? {};
 		expect(folders['vehicle_photos']?.folderPath).toBe('vehicles');
 		expect(folders['expense_receipts']?.folderPath).toBe('receipts');
+		expect(sent.storageConfig?.defaults, 'leaves the defaults the server filled').toEqual({});
 	});
 });
 

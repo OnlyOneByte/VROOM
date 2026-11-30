@@ -22,6 +22,8 @@
 		AlertDialogTitle
 	} from '#lib/components/ui/alert-dialog/index.ts';
 	import { providerApi } from '#lib/services/provider-api.ts';
+	import { landOn } from '#lib/utils/focus.ts';
+	import { onDestroy, onMount } from 'svelte';
 	import type { PhotoCategory, StorageConfig, UserProviderInfo } from '#lib/types/index.ts';
 
 	const CATEGORY_META: Record<PhotoCategory, { label: string; icon: typeof Camera }> = {
@@ -47,6 +49,13 @@
 		providers: UserProviderInfo[];
 		onUpdate: (_config: StorageConfig) => void;
 	} = $props();
+
+	let section = $state<HTMLElement | null>(null);
+	let stopLanding: (() => void) | undefined;
+	onDestroy(() => stopLanding?.());
+	onMount(() => {
+		if (location.hash === '#default-photo-source' && section) stopLanding = landOn(section);
+	});
 
 	let showSyncGapDialog = $state(false);
 	let checkingCategory = $state<PhotoCategory | null>(null);
@@ -185,7 +194,12 @@
 	}
 </script>
 
-<div id="default-photo-source" class="scroll-mt-20 space-y-4">
+<div
+	id="default-photo-source"
+	bind:this={section}
+	tabindex="-1"
+	class="scroll-mt-20 space-y-4 outline-none"
+>
 	<div class="flex items-center gap-2">
 		<Camera class="h-4 w-4 text-muted-foreground" />
 		<p class="text-sm font-medium">Default photo source</p>

@@ -55,7 +55,9 @@ describe('PendingSyncNote', () => {
 		});
 
 		expect(
-			screen.getByText("Saved, but the receipt didn't upload: No storage provider configured")
+			screen.getByText(
+				"Saved, but the receipt didn't upload: Receipts have no photo source yet. Choose one, then retry."
+			)
 		).toBeInTheDocument();
 		expect(screen.queryByText(/Not saved/)).toBeNull();
 		await fireEvent.click(

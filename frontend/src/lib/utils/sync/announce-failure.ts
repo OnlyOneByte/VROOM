@@ -11,10 +11,14 @@ export const PHOTO_UPLOAD_FAILED = "A photo couldn't be uploaded";
 export const SAVED_BUT_PHOTO_FAILED =
 	"Saved the expense, but the receipt didn't upload. Try again.";
 
+const NO_PHOTO_SOURCE = /no storage provider configured/i;
+const NO_PHOTO_SOURCE_CAUSE = 'Receipts have no photo source yet. Choose one, then retry.';
+
 export function photoFailureCause(reason: string): string {
-	return reason.startsWith(PHOTO_UPLOAD_FAILED)
+	const cause = reason.startsWith(PHOTO_UPLOAD_FAILED)
 		? reason.slice(PHOTO_UPLOAD_FAILED.length).replace(/^:\s*/, '')
 		: reason;
+	return NO_PHOTO_SOURCE.test(cause) ? NO_PHOTO_SOURCE_CAUSE : cause;
 }
 
 export const saveFailureToastId = (entryId: string) => `save-failed-${entryId}`;
@@ -30,14 +34,22 @@ export function announceSaveFailure(
 ): void {
 	if (!browser) return;
 	if (entry.serverId) {
+		const cause = photoFailureCause(reason);
+		const noSource = cause === NO_PHOTO_SOURCE_CAUSE;
 		appStore.addNotification({
 			type: 'error',
 			urgent: true,
 			message: SAVED_BUT_PHOTO_FAILED,
-			description: photoFailureCause(reason),
+			description: cause,
 			toastId: saveFailureToastId(entry.id),
 			duration: Number.POSITIVE_INFINITY,
-			action: { label: 'Try again', onClick: retry }
+			action: noSource
+				? {
+						label: 'Choose source',
+						onClick: () =>
+							void gotoDynamic(`${resolve(routes.settingsStorage)}#default-photo-source`)
+					}
+				: { label: 'Try again', onClick: retry }
 		});
 		return;
 	}

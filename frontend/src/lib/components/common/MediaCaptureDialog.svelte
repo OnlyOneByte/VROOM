@@ -9,11 +9,17 @@
 	import { routes } from '#lib/routes.ts';
 	import { providerApi } from '#lib/services/provider-api.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
-	import { PHOTO_CATEGORY_LABELS } from '#lib/constants/ui.ts';
 	import type { PhotoCategory } from '#lib/types/index.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import UploadTab from './media/UploadTab.svelte';
 	import CameraTab from './media/CameraTab.svelte';
+
+	const CATEGORY_NOUN: Record<PhotoCategory, string> = {
+		vehicle_photos: 'Vehicle photos',
+		expense_receipts: 'Expense receipts',
+		insurance_docs: 'Insurance documents',
+		odometer_readings: 'Odometer photos'
+	};
 
 	const DEFAULT_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 	const DEFAULT_MAX_SIZE = 10_485_760;
@@ -195,7 +201,7 @@
 					<HardDrive class="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
 					<div class="min-w-0">
 						<p class="text-sm font-medium text-foreground">
-							{PHOTO_CATEGORY_LABELS[category]} have no storage yet
+							{CATEGORY_NOUN[category]} have no storage yet
 						</p>
 						<p class="mt-1 text-sm text-muted-foreground">
 							Pick which storage holds them under Default photo source, then add files here.
