@@ -1,7 +1,11 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import type { Expense } from '#lib/types/index.ts';
-import { ApiError, isForbiddenError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+import {
+	NetworkError,
+	isForbiddenError,
+	userFacingErrorMessage
+} from '#lib/utils/error-handling.ts';
 import {
 	REFRESH_AFTER_DELETE_FAILED,
 	deleteExpenseRecord
@@ -42,7 +46,7 @@ function update(key: string, change: Partial<PendingDelete>): void {
 
 function canQueueOffline(expense: Expense, error?: unknown): boolean {
 	if (expense.groupId) return false;
-	return error === undefined ? !onlineStatus.current : !(error instanceof ApiError);
+	return error === undefined ? !onlineStatus.current : error instanceof NetworkError;
 }
 
 async function queueOffline(key: string, expense: Expense): Promise<boolean> {

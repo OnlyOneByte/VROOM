@@ -117,12 +117,18 @@ function leaveGoneRecord(state: ExpenseFormState, label: string): void {
 	gotoDynamic(state.ctx.returnTo);
 }
 
+export const OFFLINE_EXPENSE_MESSAGE =
+	"This expense isn't saved on this device. Connect to the internet, then try again.";
+
 function reportExpenseLoadFailure(state: ExpenseFormState, error: unknown, label: string): void {
 	if (error instanceof ApiError && error.statusCode === 404) {
 		leaveGoneRecord(state, label);
 		return;
 	}
-	state.expenseError = userFacingErrorMessage(error);
+	state.expenseNeedsConnection = !onlineStatus.current;
+	state.expenseError = state.expenseNeedsConnection
+		? OFFLINE_EXPENSE_MESSAGE
+		: userFacingErrorMessage(error);
 	logLoadFailure(error, `Couldn't load this ${label}`);
 }
 

@@ -37,6 +37,7 @@ export class ExpenseFormState {
 	vehicles = $state<Vehicle[]>([]);
 	vehiclesError = $state<string | null>(null);
 	expenseError = $state<string | null>(null);
+	expenseNeedsConnection = $state(false);
 	vehicleError = $state<string | null>(null);
 	historyCheckDeferred = $state(false);
 	errors = $state<ExpenseFormErrors>({});

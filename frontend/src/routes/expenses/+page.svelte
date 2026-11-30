@@ -18,7 +18,8 @@
 	} from '@lucide/svelte';
 	import { offlineExpenseQueue, onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.ts';
-	import { removeOfflineExpense } from '#lib/utils/offline-storage.ts';
+	import { loadCachedVehicles, removeOfflineExpense } from '#lib/utils/offline-storage.ts';
+	import { listedPage, rememberListedPage } from '#lib/utils/sync/queued-changes.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { expenseApi } from '#lib/services/expense-api.ts';
@@ -324,6 +325,13 @@
 			} else {
 				loadError = null;
 				offlineLoad = true;
+				const listed = listedPage(JSON.stringify(buildListParams(0)));
+				if (listed) {
+					expenses = listed.rows;
+					totalCount = listed.totalCount;
+					expenseCount = listed.totalCount;
+					vehicles = loadCachedVehicles();
+				}
 			}
 		} finally {
 			isLoading = false;
@@ -384,6 +392,11 @@
 	) {
 		const { offset } = params;
 		expenses = pageResult.data;
+		rememberListedPage({
+			key: JSON.stringify(params),
+			rows: pageResult.data,
+			totalCount: pageResult.pagination.totalCount
+		});
 		listRequestedAt = requestedAt;
 		listOrder = { sortBy: params.sortBy, sortDir: params.sortDir };
 		totalCount = pageResult.pagination.totalCount;
@@ -694,8 +707,9 @@
 			<WifiOff class="h-4 w-4" />
 			<AlertTitle>You're offline</AlertTitle>
 			<AlertDescription>
-				Your expense history loads when you reconnect. Expenses you add now are saved on this device
-				and sync automatically.
+				{expenses.length > 0
+					? 'Showing the expenses loaded earlier. Changes you make now are saved on this device and sync automatically.'
+					: 'Your expense history loads when you reconnect. Expenses you add now are saved on this device and sync automatically.'}
 			</AlertDescription>
 		</Alert>
 		<OfflineExpenseCards
@@ -705,6 +719,17 @@
 			onRemovePending={removeOfflineExpense}
 			onRemoveNeedsAttention={removeOfflineExpense}
 		/>
+		{#if expenses.length > 0}
+			<ExpensesTable
+				{expenses}
+				{vehicles}
+				showVehicleColumn={true}
+				scrollHeight="auto"
+				returnTo={resolve(routes.expenses)}
+				onDelete={handleDeleteExpense}
+				ledger
+			/>
+		{/if}
 	</div>
 {:else if vehicles.length === 0 && expenseCount === 0}
 	<div class="space-y-6">

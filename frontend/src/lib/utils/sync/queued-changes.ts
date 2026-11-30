@@ -61,7 +61,7 @@ export function queuedChangeStates(expenses: readonly Expense[]): [string, Pendi
 			: change.lastError;
 		const state: PendingRowState = error
 			? { status: 'failed', kind: 'edit', error, changeId: change.id }
-			: { status: 'saving', kind: 'edit' };
+			: { status: 'saving', kind: 'edit', actionable: true };
 		return [[expense.id, state]];
 	});
 }
@@ -72,6 +72,22 @@ export function rememberSeenExpenses(expenses: readonly Expense[]): void {
 
 export function seenExpense(expenseId: string): Expense | undefined {
 	return seenExpenses.get(expenseId);
+}
+
+interface ListedPage {
+	key: string;
+	rows: Expense[];
+	totalCount: number;
+}
+
+let lastListedPage: ListedPage | null = null;
+
+export function rememberListedPage(page: ListedPage): void {
+	lastListedPage = page;
+}
+
+export function listedPage(key: string): ListedPage | null {
+	return lastListedPage?.key === key ? lastListedPage : null;
 }
 
 export function syncedExpenseRef(expense: Expense): SyncedExpenseRef {

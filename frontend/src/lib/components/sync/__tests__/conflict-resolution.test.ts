@@ -189,3 +189,36 @@ describe('while a choice is being saved', () => {
 		expect(keepMine()).toBeEnabled();
 	});
 });
+
+describe('a conflict on a change made offline', () => {
+	const change = (kind: 'update' | 'delete'): SyncConflict => ({
+		...conflict(kind),
+		change: { kind, id: kind, serverId: 'server-' + kind, vehicleId: 'v1', timestamp: 1 }
+	});
+
+	it('names an offline edit and offers Keep my edit or the server version', async () => {
+		const dialog = await open(change('update'));
+
+		expect(within(dialog).getByText('Changed on the server too')).toBeInTheDocument();
+		expect(within(dialog).getByRole('heading', { name: 'Your offline edit' })).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole('button', { name: /Keep my edit/ }));
+
+		await waitFor(() =>
+			expect(resolveConflict).toHaveBeenCalledWith(change('update'), 'keep_local')
+		);
+	});
+
+	it('names an offline delete and offers Delete it anyway or Keep the expense', async () => {
+		const dialog = await open(change('delete'));
+
+		expect(within(dialog).getByText('Changed after you deleted it')).toBeInTheDocument();
+		expect(within(dialog).queryByText('Saved offline at the garage')).toBeNull();
+		expect(within(dialog).getByText('Edited on the laptop')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: /Delete it anyway/ })).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole('button', { name: /Keep the expense/ }));
+
+		await waitFor(() =>
+			expect(resolveConflict).toHaveBeenCalledWith(change('delete'), 'keep_server')
+		);
+	});
+});
