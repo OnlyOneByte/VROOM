@@ -67,15 +67,13 @@ async function eventKinds(userId: string): Promise<string[]> {
 describe('listing accounts', () => {
   test('returns each account with its role, status and counts only', async () => {
     const vehicleId = await seedVehicle(ctx);
-    await db()
-      .insert(expenses)
-      .values({
-        vehicleId,
-        userId: ctx.user.id,
-        category: 'maintenance',
-        date: new Date(),
-        expenseAmount: 4000,
-      });
+    await db().insert(expenses).values({
+      vehicleId,
+      userId: ctx.user.id,
+      category: 'maintenance',
+      date: new Date(),
+      expenseAmount: 4000,
+    });
     const member = await createInvitee(ctx, 'listed');
     await db().update(users).set({ disabledAt: new Date() }).where(eq(users.id, member.id));
     await ctx.sql.run(
@@ -120,9 +118,9 @@ describe('listing accounts', () => {
   test('is only for those who may see accounts', async () => {
     const member = await createInvitee(ctx, 'plain');
     expect((await member.request('GET', '/api/v1/admin/users')).status).toBe(403);
-    expect((await member.request('POST', `/api/v1/admin/users/${ctx.user.id}/disable`)).status).toBe(
-      403
-    );
+    expect(
+      (await member.request('POST', `/api/v1/admin/users/${ctx.user.id}/disable`)).status
+    ).toBe(403);
     expect((await ctx.anon('GET', '/api/v1/admin/users')).status).toBe(401);
   });
 });
@@ -142,7 +140,9 @@ describe('turning an account off', () => {
     expect(res.status).toBe(200);
 
     expect(await disabledAtOf(member.id)).not.toBeNull();
-    expect(await db().select().from(sessions).where(eq(sessions.userId, member.id))).toHaveLength(0);
+    expect(await db().select().from(sessions).where(eq(sessions.userId, member.id))).toHaveLength(
+      0
+    );
     expect(
       await db().select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, member.id))
     ).toHaveLength(0);
@@ -154,7 +154,10 @@ describe('turning an account off', () => {
         .status
     ).toBe(401);
     const fresh = await requestAs(ctx, member.id);
-    expect((await fresh.request('POST', '/api/v1/vehicles', { make: 'A', model: 'B', year: 2020 })).status).toBe(401);
+    expect(
+      (await fresh.request('POST', '/api/v1/vehicles', { make: 'A', model: 'B', year: 2020 }))
+        .status
+    ).toBe(401);
   });
 
   test('turning it off twice records it once', async () => {

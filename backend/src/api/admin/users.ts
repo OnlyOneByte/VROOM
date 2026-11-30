@@ -32,7 +32,10 @@ const SERVER: ResourceOf = () => SERVER_RESOURCE;
 
 type AccountStatus = 'active' | 'disabled' | 'waiting';
 
-function statusOf(user: { disabledAt: Date | null; pendingApprovalAt: Date | null }): AccountStatus {
+function statusOf(user: {
+  disabledAt: Date | null;
+  pendingApprovalAt: Date | null;
+}): AccountStatus {
   if (user.disabledAt) return 'disabled';
   if (user.pendingApprovalAt) return 'waiting';
   return 'active';

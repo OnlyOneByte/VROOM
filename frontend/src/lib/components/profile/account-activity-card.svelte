@@ -60,7 +60,9 @@
 		method_linked: Link,
 		method_unlinked: Unlink,
 		session_ended: LogOut,
-		other_sessions_ended: LogOut
+		other_sessions_ended: LogOut,
+		account_disabled: Shield,
+		account_enabled: Shield
 	};
 
 	function methodName(id: string | null) {
@@ -80,6 +82,10 @@
 				return 'Signed out a device';
 			case 'other_sessions_ended':
 				return 'Signed out everywhere else';
+			case 'account_disabled':
+				return 'An admin turned this account off';
+			case 'account_enabled':
+				return 'An admin turned this account back on';
 			default:
 				return 'Account change';
 		}
@@ -90,6 +96,9 @@
 			case 'other_sessions_ended':
 				if (event.count === null) return '';
 				return event.count === 1 ? '1 other device' : `${event.count} other devices`;
+			case 'account_disabled':
+				if (!event.count) return '';
+				return event.count === 1 ? 'Signed out 1 device' : `Signed out ${event.count} devices`;
 			case 'signed_in_new_browser':
 			case 'session_ended':
 				return [
@@ -174,7 +183,10 @@
 			<ul bind:this={list} class="divide-y outline-none" aria-label="Recent activity" tabindex="-1">
 				{#each events as event (event.id)}
 					{@const Icon = ICONS[event.kind] ?? Shield}
-					{@const fromHere = event.session?.current === true}
+					{@const askable =
+						event.session?.current !== true &&
+						event.kind !== 'account_disabled' &&
+						event.kind !== 'account_enabled'}
 					<li class="flex min-h-14 items-center gap-3 py-2">
 						<div class="grid size-9 shrink-0 place-items-center rounded-full bg-sunk">
 							<Icon class="size-5 text-muted-foreground" aria-hidden="true" />
@@ -190,7 +202,7 @@
 								<p class="text-sm text-muted-foreground">{detailOf(event)}</p>
 							{/if}
 						</div>
-						{#if !fromHere}
+						{#if askable}
 							<Button
 								variant="outline"
 								aria-label="Wasn't you? {titleOf(event)}, {formatCompactRelativeTime(
