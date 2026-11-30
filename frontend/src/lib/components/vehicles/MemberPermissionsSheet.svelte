@@ -36,7 +36,7 @@
 		{ value: 'default', label: 'Default' },
 		{ value: 'allow', label: 'Allow' }
 	] as const;
-	const SHARE_ROLE_KEYS = new Set(['editor', 'viewer']);
+	const SHARE_ROLE_KEYS = new Set(['editor', 'viewer', 'co_owner']);
 	const AREAS: Record<string, string> = {
 		financing: 'Loan',
 		insurance: 'Insurance',
@@ -271,7 +271,7 @@
 						{/if}
 					</div>
 					<p class="mt-2 text-xs text-muted-foreground">
-						Change Viewer or Editor from the access level in the Share dialog.
+						Change Viewer, Editor or Co-owner from the access level in the Share dialog.
 					</p>
 					{#if ownsCar}
 						<Button

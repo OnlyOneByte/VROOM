@@ -19,6 +19,7 @@ type PublicShare = Omit<VehicleShare, 'financialsShownBy'>;
 
 export interface GrantedShare extends PublicShare {
   showsFinancials: boolean;
+  financialsViaRole: boolean;
   sharedWithEmail: string | null;
   sharedWithName: string | null;
   expired: boolean;
@@ -61,16 +62,14 @@ export function toOwnerView(
   invitee: { sharedWithEmail: string | null; sharedWithName: string | null } = {
     sharedWithEmail: null,
     sharedWithName: null,
-  },
-  memberSeesFinancials = false
+  }
 ): GrantedShare {
   const identified = share.status === 'accepted';
   const { financialsShownBy, ...rest } = share;
   return {
     ...rest,
-    showsFinancials:
-      share.level === 'co_owner' ||
-      (identified ? memberSeesFinancials : financialsShownBy !== null),
+    showsFinancials: share.level === 'co_owner' || (!identified && financialsShownBy !== null),
+    financialsViaRole: share.level === 'co_owner',
     sharedWithId: identified ? share.sharedWithId : null,
     sharedWithEmail: identified ? invitee.sharedWithEmail : share.invitedEmail,
     sharedWithName: identified ? invitee.sharedWithName : null,

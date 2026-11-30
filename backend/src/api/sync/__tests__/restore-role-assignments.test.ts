@@ -81,6 +81,22 @@ describe('restore re-creates role assignments from restored accepted shares only
     expect(await vehicleRoles('viewer-1')).toEqual([builtInRoleId('viewer')]);
   });
 
+  test('restore never carries who turned on the loan and insurance switch', async () => {
+    await seedMember('switch-1', 'viewer', 'accepted');
+    await ctx.sql.run(
+      "UPDATE vehicle_shares SET financials_shown_by = ? WHERE id = 'share-switch-1'",
+      [ctx.user.id]
+    );
+
+    await restore(await exportZip());
+
+    expect(
+      await ctx.sql.all('SELECT financials_shown_by FROM vehicle_shares WHERE shared_with_id = ?', [
+        'switch-1',
+      ])
+    ).toEqual([{ financials_shown_by: null }]);
+  });
+
   test('a co-owner share comes back with its role, and an older backup sets the older level', async () => {
     await seedMember('co-owner-1', 'viewer', 'accepted');
     const olderBackup = await exportZip();

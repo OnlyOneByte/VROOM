@@ -197,6 +197,23 @@ describe('per-person permissions on a shared car', () => {
 		expect(screen.queryByRole('button', { name: 'Remove the Editor role' })).toBeNull();
 	});
 
+	test('a co-owner chip has no remove button either, and Co-owner is not offered as a role', async () => {
+		api.vehicleRoles.mockResolvedValueOnce([
+			{ id: 'builtin_co_owner', key: 'co_owner', name: 'Co-owner', builtIn: true, permissions: [] },
+			{ id: 'custom-weekend', key: null, name: 'Weekend driver', builtIn: false, permissions: [] }
+		]);
+		api.people.mockResolvedValue([
+			sam({ roles: [{ id: 'builtin_co_owner', key: 'co_owner', name: 'Co-owner', builtIn: true }] })
+		]);
+		open();
+
+		await screen.findByText('Co-owner');
+		expect(screen.queryByRole('button', { name: 'Remove the Co-owner role' })).toBeNull();
+		await fireEvent.click(screen.getByRole('combobox', { name: 'Add a role for Sam' }));
+		expect(screen.queryByRole('option', { name: 'Co-owner' })).toBeNull();
+		expect(await screen.findByRole('option', { name: 'Weekend driver' })).toBeInTheDocument();
+	});
+
 	test('a role picked while a change saves is refused out loud, then can be picked again', async () => {
 		const notify = vi.spyOn(appStore, 'addNotification');
 		let finish = () => {};

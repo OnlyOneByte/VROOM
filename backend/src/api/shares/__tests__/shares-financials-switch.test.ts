@@ -41,7 +41,8 @@ const setSwitch = (by: RequestFn, id: string, show: boolean) =>
 
 async function granted(id: string) {
   const res = await ctx.authed('GET', '/api/v1/shares/granted');
-  const rows = (await json<DataEnvelope<{ id: string; showsFinancials: boolean }[]>>(res)).data;
+  type Row = { id: string; showsFinancials: boolean; financialsViaRole: boolean };
+  const rows = (await json<DataEnvelope<Row[]>>(res)).data;
   return rows.find((row) => row.id === id);
 }
 
@@ -126,6 +127,82 @@ describe('the "Show loan and insurance details" switch', () => {
     await accept(member, share.id);
 
     expect(await seesLoan(member)).toBe(false);
+  });
+
+  test('reads from what the person can actually see, marking access that comes from a role', async () => {
+    const member = await createInvitee(ctx, 'fin-role');
+    const share = await invite(ctx.authed, member);
+    await accept(member, share.id);
+    await ctx.sql.run(
+      "INSERT INTO roles (id, scope, name) VALUES ('custom-books', 'vehicle', 'Books')"
+    );
+    await ctx.sql.run(
+      "INSERT INTO role_permissions (role_id, permission) VALUES ('custom-books', 'vehicle.financing.read'), ('custom-books', 'vehicle.insurance.read')"
+    );
+    await ctx.sql.run(
+      "INSERT INTO role_assignments (id, user_id, role_id, scope_id) VALUES ('ra-books', ?, 'custom-books', ?)",
+      [member.id, vehicleId]
+    );
+
+    const row = await ctx.authed('GET', '/api/v1/shares/granted');
+    const rows = (
+      await json<
+        DataEnvelope<{ id: string; showsFinancials: boolean; financialsViaRole: boolean }[]>
+      >(row)
+    ).data;
+    expect(rows.find((r) => r.id === share.id)).toMatchObject({
+      showsFinancials: true,
+      financialsViaRole: true,
+    });
+
+    expect((await setSwitch(ctx.authed, share.id, true)).status).toBe(200);
+    expect((await granted(share.id))?.showsFinancials).toBe(true);
+  });
+
+  test('"via role" means the roles alone give both details, whatever the switch holds', async () => {
+    const member = await createInvitee(ctx, 'fin-split');
+    const share = await invite(ctx.authed, member, { showFinancials: true });
+    await accept(member, share.id);
+    await ctx.sql.run(
+      "INSERT INTO roles (id, scope, name) VALUES ('custom-loan', 'vehicle', 'Loan')"
+    );
+    await ctx.sql.run(
+      "INSERT INTO role_permissions (role_id, permission) VALUES ('custom-loan', 'vehicle.financing.read')"
+    );
+    await ctx.sql.run(
+      "INSERT INTO role_assignments (id, user_id, role_id, scope_id) VALUES ('ra-loan', ?, 'custom-loan', ?)",
+      [member.id, vehicleId]
+    );
+    type View = { showsFinancials: boolean; financialsViaRole: boolean };
+    const off = async () =>
+      (await json<DataEnvelope<View>>(await setSwitch(ctx.authed, share.id, false))).data;
+
+    expect(await granted(share.id)).toMatchObject({
+      showsFinancials: true,
+      financialsViaRole: false,
+    });
+    expect(await off()).toMatchObject({ showsFinancials: false, financialsViaRole: false });
+
+    await ctx.sql.run(
+      "INSERT INTO role_permissions (role_id, permission) VALUES ('custom-loan', 'vehicle.insurance.read')"
+    );
+    await setSwitch(ctx.authed, share.id, true);
+    expect(await granted(share.id)).toMatchObject({
+      showsFinancials: true,
+      financialsViaRole: true,
+    });
+    expect(await off()).toMatchObject({ showsFinancials: true, financialsViaRole: true });
+  });
+
+  test('a level change reports the switch as it really is', async () => {
+    const member = await createInvitee(ctx, 'fin-level');
+    const share = await invite(ctx.authed, member, { showFinancials: true });
+    await accept(member, share.id);
+
+    const changed = await ctx.authed('PUT', `/api/v1/shares/${share.id}`, { level: 'editor' });
+    const body =
+      await json<DataEnvelope<{ showsFinancials: boolean; financialsViaRole: boolean }>>(changed);
+    expect(body.data).toMatchObject({ showsFinancials: true, financialsViaRole: false });
   });
 
   test('co-owners always see the details, and nobody switches their own', async () => {

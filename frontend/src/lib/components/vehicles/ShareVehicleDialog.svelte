@@ -6,6 +6,7 @@
 	import { Input } from '#lib/components/ui/input/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { Switch } from '#lib/components/ui/switch/index.ts';
+	import * as RadioGroup from '#lib/components/ui/radio-group/index.ts';
 	import { FormFieldError } from '#lib/components/ui/form-field/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
@@ -24,9 +25,32 @@
 		open: boolean;
 		vehicleId: string | null;
 		vehicleName: string;
+		canShareFinancials?: boolean;
+		canAddCoOwner?: boolean;
 	}
 
-	let { open = $bindable(), vehicleId, vehicleName }: Props = $props();
+	let {
+		open = $bindable(),
+		vehicleId,
+		vehicleName,
+		canShareFinancials = false,
+		canAddCoOwner = false
+	}: Props = $props();
+
+	const LEVELS: { value: ShareLevel; title: string; description: string }[] = [
+		{ value: 'viewer', title: 'Viewer', description: 'Sees the car, its costs, trips and photos.' },
+		{
+			value: 'editor',
+			title: 'Editor',
+			description: 'Also adds and edits entries, logs trips and adds photos.'
+		},
+		{
+			value: 'co_owner',
+			title: 'Co-owner',
+			description: 'Everything you can do, except deleting or transferring the car.'
+		}
+	];
+	let offeredLevels = $derived(LEVELS.filter(l => canAddCoOwner || l.value !== 'co_owner'));
 
 	let email = $state('');
 	let level = $state<ShareLevel>('viewer');
@@ -49,6 +73,14 @@
 	let revokeConfirmOpen = $state(false);
 	let revokingShare = $state<GrantedShare | null>(null);
 	let permissionsOpen = $state(false);
+	let permissionsWasOpen = false;
+	$effect(() => {
+		if (permissionsOpen) permissionsWasOpen = true;
+		else if (permissionsWasOpen) {
+			permissionsWasOpen = false;
+			void load();
+		}
+	});
 	let permissionsFor = $state<{ userId: string; name: string } | null>(null);
 	function openPermissions(share: GrantedShare) {
 		if (!share.sharedWithId) return;
@@ -102,7 +134,12 @@
 		}
 		inviting = true;
 		try {
-			await shareApi.invite({ vehicleId, email: email.trim(), level, showFinancials });
+			await shareApi.invite({
+				vehicleId,
+				email: email.trim(),
+				level,
+				showFinancials: offersInviteSwitch && showFinancials
+			});
 			toast.success(`Invited ${email.trim()} as ${shareLevelLabel(level).toLowerCase()}`);
 			email = '';
 			level = 'viewer';
@@ -152,18 +189,27 @@
 
 	const offersFinancialsSwitch = (share: GrantedShare) =>
 		share.level !== 'co_owner' && !share.expired;
+	let offersInviteSwitch = $derived(canShareFinancials && level !== 'co_owner');
 
 	async function setFinancials(share: GrantedShare, show: boolean) {
 		if (financialsId || show === !!share.showsFinancials) return;
 		financialsId = share.id;
 		try {
-			await shareApi.setFinancials(share.id, show);
-			shares = shares.map(s => (s.id === share.id ? { ...s, showsFinancials: show } : s));
-			toast.success(
-				show
-					? `${personLabel(share)} can now see loan and insurance details`
-					: `Loan and insurance details are hidden from ${personLabel(share)}`
-			);
+			const now = await shareApi.setFinancials(share.id, show);
+			shares = shares.map(s => (s.id === share.id ? { ...s, ...now } : s));
+			if (now.showsFinancials !== show) {
+				toast.info(
+					now.showsFinancials
+						? `${personLabel(share)} still sees loan and insurance details through a role. Change their roles in Permissions.`
+						: `Loan and insurance details stay hidden from ${personLabel(share)}.`
+				);
+			} else {
+				toast.success(
+					show
+						? `${personLabel(share)} can now see loan and insurance details`
+						: `Loan and insurance details are hidden from ${personLabel(share)}`
+				);
+			}
 		} catch (error) {
 			appStore.showError(
 				`Couldn't change loan and insurance details. ${userFacingErrorMessage(error)}`
@@ -229,33 +275,54 @@
 				/>
 				{#if emailError}<FormFieldError id="share-email-error">{emailError}</FormFieldError>{/if}
 			</div>
-			<div class="space-y-1.5">
-				<Label for="share-level">Access level</Label>
-				<Select.Root type="single" bind:value={level}>
-					<Select.Trigger id="share-level" class="w-full">
-						{shareLevelLabel(level)}
-					</Select.Trigger>
-					<Select.Content>
-						<Select.Item value="viewer" label="Viewer">Viewer — can view only</Select.Item>
-						<Select.Item value="editor" label="Editor">
-							Editor — can view + add expenses
-						</Select.Item>
-					</Select.Content>
-				</Select.Root>
+			<div class="space-y-2">
+				<span id="share-level-label" class="block text-sm font-medium">Access level</span>
+				<RadioGroup.Root bind:value={level} aria-labelledby="share-level-label" class="space-y-2">
+					{#each offeredLevels as option (option.value)}
+						<Label
+							for="share-level-{option.value}"
+							class="flex min-h-10 cursor-pointer items-start gap-3 font-normal"
+						>
+							<RadioGroup.Item
+								value={option.value}
+								id="share-level-{option.value}"
+								aria-labelledby="share-level-{option.value}-title"
+								aria-describedby="share-level-{option.value}-hint"
+							/>
+							<span>
+								<span id="share-level-{option.value}-title" class="block font-medium">
+									{option.title}
+								</span>
+								<span
+									id="share-level-{option.value}-hint"
+									class="block text-sm text-muted-foreground"
+								>
+									{option.description}
+								</span>
+							</span>
+						</Label>
+					{/each}
+				</RadioGroup.Root>
 			</div>
-			<div class="flex items-center justify-between gap-3">
-				<div class="min-w-0">
-					<Label for="share-financials">Show loan and insurance details</Label>
-					<p id="share-financials-hint" class="text-sm text-muted-foreground">
-						Off unless you turn it on. You can change it later.
-					</p>
+			{#if offersInviteSwitch}
+				<div class="flex items-center justify-between gap-3">
+					<div class="min-w-0">
+						<Label for="share-financials">Show loan and insurance details</Label>
+						<p id="share-financials-hint" class="text-sm text-muted-foreground">
+							Off unless you turn it on. You can change it later.
+						</p>
+					</div>
+					<Switch
+						id="share-financials"
+						aria-describedby="share-financials-hint"
+						bind:checked={showFinancials}
+					/>
 				</div>
-				<Switch
-					id="share-financials"
-					aria-describedby="share-financials-hint"
-					bind:checked={showFinancials}
-				/>
-			</div>
+			{:else if level === 'co_owner'}
+				<p class="text-sm text-muted-foreground">
+					Co-owners always see loan and insurance details.
+				</p>
+			{/if}
 			<Button type="submit" class="w-full" aria-disabled={inviting || undefined}>
 				{inviting ? 'Sending…' : 'Send invitation'}
 			</Button>
@@ -263,7 +330,7 @@
 
 		<div class="mt-2 min-w-0">
 			<h3 class="mb-2 text-sm font-medium text-muted-foreground">People with access</h3>
-			{#if isLoading && !loadError}
+			{#if isLoading && !loadError && shares.length === 0}
 				<div class="space-y-2">
 					{#each Array(2) as _, i (i)}
 						<Skeleton class="h-12 w-full" />
@@ -328,6 +395,9 @@
 											<Select.Content>
 												<Select.Item value="viewer" label="Viewer">Viewer</Select.Item>
 												<Select.Item value="editor" label="Editor">Editor</Select.Item>
+												{#if canAddCoOwner}
+													<Select.Item value="co_owner" label="Co-owner">Co-owner</Select.Item>
+												{/if}
 											</Select.Content>
 										</Select.Root>
 									{/if}
@@ -352,16 +422,28 @@
 								</div>
 							</div>
 							{#if offersFinancialsSwitch(share)}
+								{@const toggles = !share.financialsViaRole && canShareFinancials}
 								<div class="mt-2 flex items-center justify-between gap-3">
-									<Label for="financials-{share.id}" class="text-sm font-normal">
+									<Label
+										for={toggles ? `financials-${share.id}` : undefined}
+										class="text-sm font-normal"
+									>
 										Loan and insurance details<span class="sr-only"> for {personLabel(share)}</span>
 									</Label>
-									<Switch
-										id="financials-{share.id}"
-										aria-disabled={financialsId === share.id || undefined}
-										class="aria-disabled:cursor-wait"
-										bind:checked={() => !!share.showsFinancials, v => setFinancials(share, v)}
-									/>
+									{#if share.financialsViaRole}
+										<span class="text-sm font-medium">On · via role</span>
+									{:else if canShareFinancials}
+										<Switch
+											id="financials-{share.id}"
+											aria-disabled={financialsId === share.id || undefined}
+											class="aria-disabled:cursor-wait"
+											bind:checked={() => !!share.showsFinancials, v => setFinancials(share, v)}
+										/>
+									{:else}
+										<span class="text-sm text-muted-foreground">
+											{share.showsFinancials ? 'On' : 'Off'}
+										</span>
+									{/if}
 								</div>
 							{/if}
 						</div>
