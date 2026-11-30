@@ -135,6 +135,11 @@ need; don't reshape a repository to qualify.
 - `PUT /api/v1/expenses/:id` and `PUT /api/v1/expenses/split/:id` take an optional
   `expectedUpdatedAt`: the ISO `updatedAt` the client last saw (for a split, the latest
   `updatedAt` among its legs).
+- `DELETE /api/v1/expenses/:id` takes the same value as a query parameter,
+  `?expectedUpdatedAt=<ISO>`. The check and the delete are one statement, so a change that lands
+  after the route read the row still refuses the delete, and the expense's photos stay with it. An
+  expense that is already gone answers **404** (`NotFoundError`), so a client retrying a delete
+  can treat that as done.
 - If it is set and the stored value differs, the server writes nothing and answers **409** with
   code `EXPENSE_CHANGED` and `details.updatedAt` (the current value). If it is not set, the update
   behaves as before, so imports and older clients are unaffected.

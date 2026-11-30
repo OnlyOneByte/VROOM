@@ -262,9 +262,11 @@ describe('DELETE /expenses/:id with expectedUpdatedAt', () => {
 
   const photoCount = async () =>
     Number(
-      (await ctx.sql.get<{ n: number | string }>(
-        "SELECT COUNT(*) AS n FROM photos WHERE id = 'receipt-1'"
-      ))?.n
+      (
+        await ctx.sql.get<{ n: number | string }>(
+          "SELECT COUNT(*) AS n FROM photos WHERE id = 'receipt-1'"
+        )
+      )?.n
     );
 
   test('a matching value deletes the expense and its photos', async () => {
