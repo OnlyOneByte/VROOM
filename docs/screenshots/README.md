@@ -48,3 +48,14 @@ The images in the top-level README come from the demo garage, the read-only samp
 5. Look at every image before you commit it.
    - If the UI changed what an image shows, update its alt text in the README.
    - The demo banner is hidden in the captures, because every page shows it.
+
+## Install screenshots
+
+The web app manifest lists two screenshots that browsers show in the install dialog. They live in `frontend/static/screenshots/` and are left out of the service worker's precache, so they cost nothing until someone opens the install dialog.
+
+| File | Form factor | Size |
+|---|---|---|
+| `dashboard-narrow.png` | `narrow` (phones) | 1080×1920 (360×640 at 3×) |
+| `dashboard-wide.png` | `wide` (desktops) | 1920×1080 (1280×720 at 1.5×) |
+
+The same run in step 3 captures them, in the light scheme, straight into that folder (`SHOTS_INSTALL_OUT` writes them somewhere else). If you change their size or file name, update `screenshots` in `frontend/vite.config.ts` to match; `e2e/pwa.spec.ts` checks that each listed size is the real one.

@@ -115,6 +115,23 @@ for (const scheme of ['light', 'dark'] as const) {
 	});
 }
 
+const INSTALL_OUT = process.env['SHOTS_INSTALL_OUT'] ?? 'static/screenshots';
+
+for (const [form, viewport, scale] of [
+	['narrow', { width: 360, height: 640 }, 3],
+	['wide', { width: 1280, height: 720 }, 1.5]
+] as const) {
+	test.describe(`install screenshot, ${form}`, () => {
+		test.use({ colorScheme: 'light', viewport, deviceScaleFactor: scale });
+
+		test('dashboard', async ({ page }) => {
+			await openDemoGarage(page);
+			await settled(page);
+			await page.screenshot({ path: `${INSTALL_OUT}/dashboard-${form}.png` });
+		});
+	});
+}
+
 class Frames {
 	private count = 0;
 	constructor(

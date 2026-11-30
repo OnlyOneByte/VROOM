@@ -33,6 +33,26 @@ test.describe('PWA surface', () => {
 		expect(manifest.icons.length).toBeGreaterThan(0);
 	});
 
+	test('the manifest offers narrow and wide install screenshots at their real sizes', async ({
+		page
+	}) => {
+		needsRealBundle();
+		await page.goto('/');
+		const href = await page.locator('link[rel="manifest"]').getAttribute('href');
+		const manifest = await (await page.request.get(href!)).json();
+		const shots = manifest.screenshots as { src: string; sizes: string; form_factor: string }[];
+
+		expect(shots.map(shot => shot.form_factor).sort()).toEqual(['narrow', 'wide']);
+		for (const shot of shots) {
+			const response = await page.request.get(shot.src);
+			expect(response.ok()).toBeTruthy();
+			const png = await response.body();
+			const [width, height] = shot.sizes.split('x').map(Number);
+			expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([width, height]);
+			expect(shot.form_factor === 'wide' ? width! > height! : height! > width!).toBe(true);
+		}
+	});
+
 	test('registers a service worker', async ({ page }) => {
 		needsRealBundle();
 		await page.goto('/');
@@ -65,6 +85,7 @@ test.describe('PWA surface', () => {
 
 		expect(cachedAssets).not.toBeNull();
 		expect(cachedAssets!.some(path => path.endsWith('.js'))).toBe(true);
+		expect(cachedAssets!.filter(path => path.startsWith('/screenshots/'))).toEqual([]);
 	});
 
 	test('declares the install meta tags exactly once', async ({ page }) => {
