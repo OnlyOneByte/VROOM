@@ -99,7 +99,35 @@ describe('server roles', () => {
 		expect(switchFor(dialog, 'See accounts')).toBeDisabled();
 		expect(within(dialog).queryByRole('button', { name: /^Delete/ })).toBeNull();
 		await fireEvent.click(within(dialog).getByRole('button', { name: 'Duplicate Admin' }));
-		expect(api.createRole).toHaveBeenCalledWith('server', 'Admin copy', 'builtin_admin');
+		expect(api.createRole).toHaveBeenCalledWith('server', 'Admin 2', 'builtin_admin');
+	});
+
+	test('a duplicate takes the next free name and opens with its name field focused', async () => {
+		api.roles.mockResolvedValue([
+			role({ id: 'builtin_admin', key: 'admin', name: 'Admin', builtIn: true }),
+			role({ id: 'r-a2', name: 'admin 2' })
+		]);
+		api.createRole.mockResolvedValueOnce(role({ id: 'r-a3', name: 'Admin 3' }));
+		const dialog = await openRole('Admin');
+		api.roles.mockResolvedValue([
+			role({ id: 'builtin_admin', key: 'admin', name: 'Admin', builtIn: true }),
+			role({ id: 'r-a2', name: 'admin 2' }),
+			role({ id: 'r-a3', name: 'Admin 3' })
+		]);
+
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Duplicate Admin' }));
+		expect(api.createRole).toHaveBeenCalledWith('server', 'Admin 3', 'builtin_admin');
+		const name = await screen.findByLabelText('Name');
+		await vi.waitFor(() => expect(document.activeElement).toBe(name));
+		expect(name).toHaveValue('Admin 3');
+	});
+
+	test('New role never repeats a name already in the list', async () => {
+		api.roles.mockResolvedValue([role({ name: 'New role' })]);
+		render(ServerRolesCard, { props: { rules: HELD } });
+
+		await fireEvent.click(await screen.findByRole('button', { name: 'New role' }));
+		expect(api.createRole).toHaveBeenCalledWith('server', 'New role 2', undefined);
 	});
 
 	test('toggling a permission saves the whole list, one change at a time', async () => {
@@ -175,13 +203,38 @@ describe('server roles', () => {
 		await vi.waitFor(() => expect(button).toHaveAttribute('aria-busy', 'false'));
 	});
 
-	test('a custom role can be renamed and deleted', async () => {
+	test('a role name saves on Enter or when the field is left, like the switches', async () => {
 		const dialog = await openRole('Support');
+		expect(within(dialog).queryByRole('button', { name: 'Rename' })).toBeNull();
 
 		const name = within(dialog).getByLabelText('Name');
 		await fireEvent.input(name, { target: { value: 'Helpdesk' } });
-		await fireEvent.click(within(dialog).getByRole('button', { name: 'Rename' }));
+		await fireEvent.keyDown(name, { key: 'Enter' });
 		expect(api.renameRole).toHaveBeenCalledWith('r-support', 'Helpdesk');
+		await vi.waitFor(() => expect(api.roles).toHaveBeenCalledTimes(2));
+
+		await fireEvent.input(name, { target: { value: 'Desk' } });
+		await fireEvent.blur(name);
+		await vi.waitFor(() => expect(api.renameRole).toHaveBeenCalledWith('r-support', 'Desk'));
+	});
+
+	test('Escape puts the name back, and a refused name returns to the saved one', async () => {
+		const dialog = await openRole('Support');
+		const name = within(dialog).getByLabelText('Name');
+
+		await fireEvent.input(name, { target: { value: 'Oops' } });
+		await fireEvent.keyDown(name, { key: 'Escape' });
+		expect(name).toHaveValue('Support');
+		expect(screen.getByRole('dialog', { name: 'Support' })).toBeInTheDocument();
+
+		api.renameRole.mockRejectedValueOnce(new Error('A role with this name already exists'));
+		await fireEvent.input(name, { target: { value: 'Admin' } });
+		await fireEvent.blur(name);
+		await vi.waitFor(() => expect(name).toHaveValue('Support'));
+	});
+
+	test('a custom role can be deleted', async () => {
+		const dialog = await openRole('Support');
 
 		await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete Support' }));
 		const confirm = await screen.findByRole('alertdialog');

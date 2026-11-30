@@ -18,6 +18,8 @@
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { formatDate } from '#lib/utils/formatters.ts';
 
+	let { approval }: { approval: boolean } = $props();
+
 	let accounts = $state<PendingAccount[]>([]);
 	let loading = $state(true);
 	let loadError = $state<string | null>(null);
@@ -25,11 +27,14 @@
 	let rejecting = $state<PendingAccount | null>(null);
 	let confirmReject = $state(false);
 	let list = $state<HTMLElement | null>(null);
+	let hadAccounts = $state(false);
+	let shown = $derived(approval || hadAccounts || !!loadError);
 
 	async function load() {
 		loadError = null;
 		try {
 			accounts = await signupApi.listPending();
+			hadAccounts = accounts.length > 0;
 		} catch (e) {
 			logLoadFailure(e, "Couldn't load waiting accounts");
 			loadError = userFacingErrorMessage(e);
@@ -86,6 +91,7 @@
 	}
 </script>
 
+{#if shown}
 <Card
 	variant="section"
 	id="pending-accounts"
@@ -169,6 +175,7 @@
 		</div>
 	</CardContent>
 </Card>
+{/if}
 
 <ConfirmDialog
 	bind:open={confirmReject}
