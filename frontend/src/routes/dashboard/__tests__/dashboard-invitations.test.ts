@@ -1,22 +1,30 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { ApiError, SERVER_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
-import type { ReceivedShare } from '#lib/types/index.ts';
+import type { ReceivedShare, ShareNotification } from '#lib/types/index.ts';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn(() => Promise.resolve()) }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('#lib/components/charts/index.ts', () => ({ AppBarChart: () => {} }));
 vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
-const { listReceived, decline } = vi.hoisted(() => ({
-	listReceived: vi.fn<() => Promise<ReceivedShare[]>>(),
-	decline: vi.fn<(id: string) => Promise<void>>()
-}));
+const { listReceived, decline, listNotifications, markNotificationRead, markAllRead } = vi.hoisted(
+	() => ({
+		listReceived: vi.fn<() => Promise<ReceivedShare[]>>(),
+		decline: vi.fn<(id: string) => Promise<void>>(),
+		listNotifications: vi.fn<() => Promise<ShareNotification[]>>(),
+		markNotificationRead: vi.fn<(id: string) => Promise<void>>(),
+		markAllRead: vi.fn<() => Promise<void>>()
+	})
+);
 vi.mock('#lib/services/share-api.ts', () => ({
 	shareApi: {
 		listReceived: () => listReceived(),
 		accept: () => Promise.resolve(),
-		decline: (id: string) => decline(id)
+		decline: (id: string) => decline(id),
+		listNotifications: () => listNotifications(),
+		markNotificationRead: (id: string) => markNotificationRead(id),
+		markAllNotificationsRead: () => markAllRead()
 	}
 }));
 vi.mock('#lib/services/vehicle-api.ts', () => ({
@@ -71,9 +79,24 @@ const INVITE: ReceivedShare = {
 	sharedBy: 'Sam'
 };
 
+const UPDATE = (id: string, over: Partial<ShareNotification> = {}): ShareNotification => ({
+	id,
+	vehicleId: 'v9',
+	kind: 'accepted',
+	isRead: false,
+	title: 'Invitation accepted',
+	body: `Ana ${id} now has access to Camp Wagon`,
+	url: null,
+	createdAt: '2026-01-02T00:00:00.000Z',
+	...over
+});
+
 beforeEach(() => {
 	listReceived.mockReset();
 	decline.mockReset().mockResolvedValue();
+	listNotifications.mockReset().mockResolvedValue([]);
+	markNotificationRead.mockReset().mockResolvedValue();
+	markAllRead.mockReset().mockResolvedValue();
 	vi.mocked(window.matchMedia).mockReturnValue({
 		matches: false,
 		addEventListener: vi.fn(),
@@ -128,5 +151,66 @@ describe('dashboard invitations', () => {
 
 		expect(await screen.findByText('Camp Wagon')).toBeInTheDocument();
 		expect(screen.queryByText("Couldn't load your invitations")).toBeNull();
+	});
+});
+
+describe('dashboard sharing updates', () => {
+	test('shows unread updates with a link to the car, and leaves read ones out', async () => {
+		listReceived.mockResolvedValue([]);
+		listNotifications.mockResolvedValue([
+			UPDATE('n1'),
+			UPDATE('n2', {
+				kind: 'removed',
+				title: 'Access removed',
+				body: 'You no longer have access to Van'
+			}),
+			UPDATE('n3', { isRead: true, body: 'Already seen' })
+		]);
+		render(Page);
+
+		const card = await screen.findByTestId('sharing-updates');
+		expect(screen.getByRole('heading', { level: 2, name: 'Sharing updates' })).toBeInTheDocument();
+		expect(
+			screen.getByRole('link', { name: 'Ana n1 now has access to Camp Wagon' })
+		).toHaveAttribute('href', '/vehicles/[id]?tab=people');
+		expect(screen.queryByRole('link', { name: 'You no longer have access to Van' })).toBeNull();
+		expect(card).toHaveTextContent('You no longer have access to Van');
+		expect(card).not.toHaveTextContent('Already seen');
+	});
+
+	test('marking one read removes it, and a failed request brings it back', async () => {
+		listReceived.mockResolvedValue([]);
+		listNotifications.mockResolvedValue([UPDATE('n1'), UPDATE('n2')]);
+		markNotificationRead.mockRejectedValueOnce(new ApiError('down', 500));
+		render(Page);
+
+		const markFirst = await screen.findByRole('button', {
+			name: 'Mark as read: Ana n1 now has access to Camp Wagon'
+		});
+		await fireEvent.click(markFirst);
+		await waitFor(() => expect(markNotificationRead).toHaveBeenCalledWith('n1'));
+		expect(
+			await screen.findByRole('button', {
+				name: 'Mark as read: Ana n1 now has access to Camp Wagon'
+			})
+		).toBeInTheDocument();
+
+		await fireEvent.click(
+			screen.getByRole('button', { name: 'Mark as read: Ana n2 now has access to Camp Wagon' })
+		);
+		await waitFor(() =>
+			expect(screen.queryByText('Ana n2 now has access to Camp Wagon')).toBeNull()
+		);
+		expect(screen.getByText('Ana n1 now has access to Camp Wagon')).toBeInTheDocument();
+	});
+
+	test('Mark all read clears the card', async () => {
+		listReceived.mockResolvedValue([]);
+		listNotifications.mockResolvedValue([UPDATE('n1'), UPDATE('n2')]);
+		render(Page);
+
+		await fireEvent.click(await screen.findByRole('button', { name: 'Mark all read' }));
+		expect(markAllRead).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(screen.queryByTestId('sharing-updates')).toBeNull());
 	});
 });
