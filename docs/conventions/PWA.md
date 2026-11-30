@@ -126,6 +126,32 @@ After a successful requeue, the form starts a sync when online, or leaves the en
 next auto-sync. An entry the server did create (it has a `serverId`, for example when only
 its photo upload failed) can't be edited from the outbox. Edit the saved expense instead.
 
+### Queued edits and deletes
+
+The same record also holds edits and deletes of expenses that already synced, as
+`OfflineExpenseChange` entries (`kind: 'update' | 'delete'`). They are kept apart from the
+creates in memory (`offlineChangeQueue`), so lists and counts that read
+`offlineExpenseQueue` only see creates. `queueExpenseEdit()` and `queueExpenseDelete()` take
+either a synced expense (`serverId`, `vehicleId`, `updatedAt`) or a queued create
+(`entryId`), and collapse per expense in one transaction:
+
+| Queued | Then | Result |
+|---|---|---|
+| nothing | edit | one update with only the changed fields and the `updatedAt` the user saw |
+| update | edit | the same update, fields merged, the first `updatedAt` kept |
+| update | delete | one delete, the first `updatedAt` kept |
+| delete | edit | refused |
+| unsynced create | edit | the create changes in place |
+| unsynced create | delete | the create is replaced by a local delete, so it is never sent |
+
+`syncAll` sends creates, then updates, then deletes, each with `expectedUpdatedAt`. A create
+edited or deleted while its POST was in flight is not lost: `markExpenseAsSynced()` turns it
+into an update with the fields that changed since it was sent, or gives the local delete the
+new server id. A 409 `EXPENSE_CHANGED` fetches the server copy and goes to the conflict
+resolver (`SyncConflict.change`): keeping the server copy drops the entry, keeping the local
+change re-sends it against the newer `updatedAt`. A 403 or 404 drops the entry with a message
+and is never retried; other failures retry like creates, and a 4xx refusal parks the entry.
+
 ## Install prompt
 
 `initializePWA()` attaches the `beforeinstallprompt` and `appinstalled` listeners and
