@@ -113,6 +113,20 @@
       "when": 1796035519448,
       "tag": "0015_share_notifications",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796039685768,
+      "tag": "0016_share_notification_person",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796039687750,
+      "tag": "0017_share_notification_drop_name",
+      "breakpoints": true
     }
   ]
 }
