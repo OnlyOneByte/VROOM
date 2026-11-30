@@ -552,6 +552,9 @@ routes.get('/callback/link/:authProvider', authRateLimiter, async (c) => {
     authResult.user.id
   );
   if (conflict) return c.redirect(profileRedirect(`link_error=${conflict}`));
+  if (await isDisabledAccount(authResult.user.id)) {
+    return c.redirect(profileRedirect('link_error=forbidden'));
+  }
 
   await repos().authProviders.create({
     userId: authResult.user.id,
