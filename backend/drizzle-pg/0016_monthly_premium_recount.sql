@@ -65,6 +65,7 @@ WITH "term_dates" AS (
 ),
 "allocations" AS (
 	SELECT
+		"el"."term_id",
 		"el"."group_id",
 		"v"."vehicle_id",
 		"el"."corrected",
@@ -86,5 +87,6 @@ SET
 	"updated_at" = "a"."stamp"
 FROM "allocations" "a"
 WHERE "e"."source_type" = 'insurance_term'
+	AND "a"."term_id" = "e"."source_id"
 	AND "a"."group_id" = "e"."group_id"
 	AND "a"."vehicle_id" = "e"."vehicle_id";

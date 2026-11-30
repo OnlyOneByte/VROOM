@@ -63,6 +63,7 @@ WITH `term_dates` AS (
 ),
 `allocations` AS (
 	SELECT
+		`el`.`term_id`,
 		`el`.`group_id`,
 		`v`.`vehicle_id`,
 		`el`.`corrected`,
@@ -78,9 +79,9 @@ WITH `term_dates` AS (
 )
 UPDATE `expenses`
 SET
-	`expense_amount` = (SELECT `a`.`amount` FROM `allocations` `a` WHERE `a`.`group_id` = `expenses`.`group_id` AND `a`.`vehicle_id` = `expenses`.`vehicle_id`),
-	`group_total` = (SELECT `a`.`corrected` FROM `allocations` `a` WHERE `a`.`group_id` = `expenses`.`group_id` AND `a`.`vehicle_id` = `expenses`.`vehicle_id`),
+	`expense_amount` = (SELECT `a`.`amount` FROM `allocations` `a` WHERE `a`.`term_id` = `expenses`.`source_id` AND `a`.`group_id` = `expenses`.`group_id` AND `a`.`vehicle_id` = `expenses`.`vehicle_id`),
+	`group_total` = (SELECT `a`.`corrected` FROM `allocations` `a` WHERE `a`.`term_id` = `expenses`.`source_id` AND `a`.`group_id` = `expenses`.`group_id` AND `a`.`vehicle_id` = `expenses`.`vehicle_id`),
 	`split_method` = 'even',
-	`updated_at` = (SELECT `a`.`stamp` FROM `allocations` `a` WHERE `a`.`group_id` = `expenses`.`group_id` AND `a`.`vehicle_id` = `expenses`.`vehicle_id`)
+	`updated_at` = (SELECT `a`.`stamp` FROM `allocations` `a` WHERE `a`.`term_id` = `expenses`.`source_id` AND `a`.`group_id` = `expenses`.`group_id` AND `a`.`vehicle_id` = `expenses`.`vehicle_id`)
 WHERE `source_type` = 'insurance_term'
-	AND EXISTS (SELECT 1 FROM `allocations` `a` WHERE `a`.`group_id` = `expenses`.`group_id` AND `a`.`vehicle_id` = `expenses`.`vehicle_id`);
+	AND EXISTS (SELECT 1 FROM `allocations` `a` WHERE `a`.`term_id` = `expenses`.`source_id` AND `a`.`group_id` = `expenses`.`group_id` AND `a`.`vehicle_id` = `expenses`.`vehicle_id`);

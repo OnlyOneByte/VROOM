@@ -10,6 +10,7 @@ import {
   type TestApp,
 } from '../../test-helpers/http-client';
 import { seedVehicle as seedVehicleShared } from '../../test-helpers/seed';
+import type { SqlParam } from '../../test-helpers/test-sql';
 
 const MIGRATION = readFileSync(
   join(
@@ -184,6 +185,61 @@ describe('migration: recounting monthly premiums that were overcounted', () => {
     await recount();
 
     expect(await amounts(termId)).toEqual([65000, 65000]);
+  });
+
+  describe('a split that was changed by hand is kept', () => {
+    let termId: string;
+    let first: PremiumRow;
+    let v1: string;
+
+    beforeEach(async () => {
+      v1 = await seedVehicle('Honda');
+      termId = await monthlyTerm([v1, await seedVehicle('Toyota')], { monthlyCost: 100 });
+      await overcount(termId, [65000, 65000]);
+      [first] = (await premiumRows(termId)) as [PremiumRow];
+    });
+
+    const sql = (statement: string, params: SqlParam[] = []) => ctx.sql.run(statement, params);
+
+    test.each([
+      [
+        'one row lost its group',
+        () => sql('UPDATE expenses SET group_id = NULL WHERE id = ?', [first.id]),
+      ],
+      [
+        'one row moved to another group',
+        () => sql("UPDATE expenses SET group_id = 'other-group' WHERE id = ?", [first.id]),
+      ],
+      [
+        'it was re-split by amount',
+        () => sql("UPDATE expenses SET split_method = 'absolute' WHERE source_id = ?", [termId]),
+      ],
+      [
+        'its total no longer matches the old count',
+        () => sql('UPDATE expenses SET group_total = 1 WHERE source_id = ?', [termId]),
+      ],
+      [
+        'both rows are on the same car',
+        () => sql('UPDATE expenses SET vehicle_id = ? WHERE source_id = ?', [v1, termId]),
+      ],
+      [
+        'the term now covers another car',
+        async () => {
+          const v3 = await seedVehicle('Mazda');
+          await sql(
+            'INSERT INTO insurance_term_vehicles (term_id, vehicle_id, position) VALUES (?, ?, 999)',
+            [termId, v3]
+          );
+        },
+      ],
+    ])('when %s', async (_name, tamper) => {
+      await tamper();
+      const before = await premiumRows(termId);
+
+      await recount();
+
+      expect(await premiumRows(termId)).toEqual(before);
+    });
   });
 
   test('a correctly counted premium is left alone', async () => {
