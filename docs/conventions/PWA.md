@@ -85,9 +85,13 @@ copy (`offlineExpenseQueue`); every change is a read-modify-write inside one Ind
 transaction, run one at a time, so concurrent changes and other tabs don't overwrite each
 other. On sign-in, `setOfflineQueueOwner()` copies any localStorage queue (the account's key and
 the old unscoped key) into the account's record, merging by entry id, and removes the
-localStorage keys only after that transaction commits. A tab closed in between repeats the
+localStorage keys only after that transaction commits, and only if they still hold what was
+copied. A tab closed in between repeats the
 merge on the next start without duplicating anything; a corrupt localStorage queue is kept
-aside under `.corrupt`. Code that reads the queue at startup awaits `offlineQueueReady()`. When
+aside under `.corrupt`. Code that reads the queue at startup awaits `offlineQueueReady()`.
+Because other tabs write the same record, `syncAll`, the retry path and the parked-entry form
+re-read it first with `refreshOfflineQueue()`, and every write posts on the
+`vroom_offline_outbox` `BroadcastChannel` so other tabs on the account refresh their list. When
 IndexedDB is missing or won't open, the queue stays in localStorage as before.
 
 Every save path builds its outbox entry with `toOfflineExpense()`

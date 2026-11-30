@@ -86,6 +86,7 @@ let queueOwner: string | null = null;
 let outboxOwner: string | null = null;
 let outboxBroken = false;
 let queueReady: Promise<void> = Promise.resolve();
+let outboxWrites: Promise<unknown> = Promise.resolve();
 const loadListeners = new Set<() => void>();
 
 function queueStorageKey(owner: string | null = queueOwner): string {
@@ -114,6 +115,7 @@ export function offlineQueueReady(): Promise<void> {
 
 export async function refreshOfflineQueue(): Promise<void> {
 	await queueReady;
+	await outboxWrites;
 	const owner = outboxOwner;
 	if (!owner) return;
 	try {
@@ -381,8 +383,6 @@ async function changeOutbox(
 		return false;
 	}
 }
-
-let outboxWrites: Promise<unknown> = Promise.resolve();
 
 function changeQueue(
 	change: (expenses: OfflineExpense[]) => OfflineExpense[] | null,
