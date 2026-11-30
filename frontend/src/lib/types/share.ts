@@ -36,6 +36,17 @@ export interface ReceivedShare extends VehicleShare {
 	sharedBy: string;
 }
 
+export interface ShareNotification {
+	id: string;
+	vehicleId: string;
+	kind: 'invited' | 'accepted' | 'role_changed' | 'removed';
+	isRead: boolean;
+	title: string;
+	body: string;
+	url: string | null;
+	createdAt: string;
+}
+
 export interface SharedAccess {
 	level: ShareLevel;
 	sharedBy: string;
