@@ -6,6 +6,7 @@ import { offlineEditChanges } from '#lib/components/expenses/form/offline-expens
 import {
 	isQueuedForDelete,
 	queuedChangeStates,
+	queuedListChanges,
 	rememberDeliveredChange,
 	withQueuedEdit
 } from '../queued-changes';
@@ -86,6 +87,26 @@ describe('showing queued changes on a list', () => {
 		expect(withQueuedEdit(expense({ id: 'exp-3' })).amount).toBe(55);
 		const saved = expense({ id: 'exp-3', amount: 55, updatedAt: '2024-03-11T00:00:00.000Z' });
 		expect(withQueuedEdit({ ...saved, amount: 60 }).amount).toBe(60);
+	});
+
+	it('measures a queued edit from the row as shown, so an online edit in flight is counted once', () => {
+		offlineChangeQueue.current = [change({ changes: { amount: 120 } })];
+		const onlineEdit = (row: Expense) => ({ ...row, amount: 100 });
+
+		const { edited, deleted } = queuedListChanges([expense()], onlineEdit);
+
+		expect(deleted).toEqual([]);
+		expect(edited.map(({ was, now }) => [was.amount, now.amount])).toEqual([[100, 120]]);
+	});
+
+	it('measures a queued delete from the row as shown, and gives it no edit', () => {
+		offlineChangeQueue.current = [change({ kind: 'delete', changes: undefined })];
+		const onlineEdit = (row: Expense) => ({ ...row, amount: 100 });
+
+		const { edited, deleted } = queuedListChanges([expense()], onlineEdit);
+
+		expect(edited).toEqual([]);
+		expect(deleted.map(row => row.amount)).toEqual([100]);
 	});
 
 	it('keeps hiding a delivered delete', () => {

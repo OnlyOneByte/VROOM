@@ -53,6 +53,24 @@ export function withQueuedEdit<T extends Expense>(expense: T): T {
 	return applyExpenseChanges(sentView, change.changes);
 }
 
+export function queuedListChanges<T extends Expense>(
+	rows: readonly T[],
+	shown: (row: T) => T
+): { deleted: T[]; edited: { was: T; now: T }[] } {
+	const deleted: T[] = [];
+	const edited: { was: T; now: T }[] = [];
+	for (const row of rows) {
+		const was = shown(row);
+		if (isQueuedForDelete(row)) {
+			deleted.push(was);
+			continue;
+		}
+		const now = withQueuedEdit(was);
+		if (now !== was) edited.push({ was, now });
+	}
+	return { deleted, edited };
+}
+
 export function queuedChangeStates(expenses: readonly Expense[]): [string, PendingRowState][] {
 	return expenses.flatMap((expense): [string, PendingRowState][] => {
 		const change = queuedChangeFor(expense.id);
