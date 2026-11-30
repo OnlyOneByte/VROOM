@@ -15,7 +15,10 @@ interface AcceptedShareAccess {
   ownerName: string;
 }
 
-export interface GrantedShare extends VehicleShare {
+type PublicShare = Omit<VehicleShare, 'financialsShownBy'>;
+
+export interface GrantedShare extends PublicShare {
+  showsFinancials: boolean;
   sharedWithEmail: string | null;
   sharedWithName: string | null;
   expired: boolean;
@@ -23,7 +26,7 @@ export interface GrantedShare extends VehicleShare {
   photoCapBytes?: number;
 }
 
-export interface ReceivedShare extends VehicleShare {
+export interface ReceivedShare extends PublicShare {
   vehicleName: string;
   sharedBy: string;
 }
@@ -58,11 +61,16 @@ export function toOwnerView(
   invitee: { sharedWithEmail: string | null; sharedWithName: string | null } = {
     sharedWithEmail: null,
     sharedWithName: null,
-  }
+  },
+  memberSeesFinancials = false
 ): GrantedShare {
   const identified = share.status === 'accepted';
+  const { financialsShownBy, ...rest } = share;
   return {
-    ...share,
+    ...rest,
+    showsFinancials:
+      share.level === 'co_owner' ||
+      (identified ? memberSeesFinancials : financialsShownBy !== null),
     sharedWithId: identified ? share.sharedWithId : null,
     sharedWithEmail: identified ? invitee.sharedWithEmail : share.invitedEmail,
     sharedWithName: identified ? invitee.sharedWithName : null,
@@ -175,8 +183,8 @@ export class VehicleShareRepository extends BaseRepository<VehicleShare, NewVehi
       .orderBy(vehicleShares.createdAt, vehicleShares.id);
     return rows
       .filter((r) => isActiveShareStatus(r.share.status) && !isExpiredInvite(r.share))
-      .map((r) => ({
-        ...r.share,
+      .map(({ share: { financialsShownBy: _shownBy, ...share }, ...r }) => ({
+        ...share,
         vehicleName: r.nickname ?? `${r.year} ${r.make} ${r.model}`,
         sharedBy: r.ownerName,
       }));

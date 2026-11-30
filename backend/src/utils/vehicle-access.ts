@@ -5,7 +5,7 @@ import { sqlFalse } from '../db/dialect';
 import { firstRow } from '../db/first-row';
 import { expenses, vehicleShares, vehicles } from '../db/schema';
 import { NotFoundError } from '../errors';
-import { resolverFor, vehicleResources } from '../permissions/grants';
+import { FINANCIAL_READS, resolverFor, vehicleResources } from '../permissions/grants';
 import type { Resource } from '../permissions/resolve';
 
 export type VehicleRole = 'owner' | 'member';
@@ -17,7 +17,8 @@ export interface VehicleAccess {
   financials: { read: boolean; write: boolean };
 }
 
-export const FINANCIAL_READS = ['vehicle.financing.read', 'vehicle.insurance.read'] as const;
+export { FINANCIAL_READS } from '../permissions/grants';
+
 const FINANCIAL_WRITES = ['vehicle.financing.write', 'vehicle.insurance.write'] as const;
 
 export function financialAccessOf(

@@ -92,6 +92,13 @@
       "when": 1795997584133,
       "tag": "0012_account_event_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796000996992,
+      "tag": "0013_share_financials_switch",
+      "breakpoints": true
     }
   ]
 }

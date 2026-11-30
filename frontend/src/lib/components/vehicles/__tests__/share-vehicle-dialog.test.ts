@@ -16,13 +16,15 @@ const listGranted = vi.fn<() => Promise<GrantedShare[]>>();
 const invite = vi.fn<(data: CreateShareRequest) => Promise<VehicleShare>>();
 const changeLevel = vi.fn<(id: string, level: ShareLevel) => Promise<VehicleShare>>();
 const revoke = vi.fn<(id: string) => Promise<void>>();
+const setFinancials = vi.fn<(id: string, show: boolean) => Promise<void>>();
 
 vi.mock('#lib/services/share-api.ts', () => ({
 	shareApi: {
 		listGranted: () => listGranted(),
 		invite: (data: CreateShareRequest) => invite(data),
 		changeLevel: (id: string, level: ShareLevel) => changeLevel(id, level),
-		revoke: (id: string) => revoke(id)
+		revoke: (id: string) => revoke(id),
+		setFinancials: (id: string, show: boolean) => setFinancials(id, show)
 	}
 }));
 
@@ -93,6 +95,7 @@ beforeEach(() => {
 	invite.mockResolvedValue(share());
 	changeLevel.mockResolvedValue(share());
 	revoke.mockResolvedValue();
+	setFinancials.mockResolvedValue();
 });
 
 afterEach(() => {
@@ -254,7 +257,8 @@ describe('ShareVehicleDialog inviting', () => {
 		expect(invite).toHaveBeenCalledWith({
 			vehicleId: 'v1',
 			email: 'pat@example.com',
-			level: 'viewer'
+			level: 'viewer',
+			showFinancials: false
 		});
 		expect(toastSuccess).toHaveBeenCalledWith('Invited pat@example.com as viewer');
 		expect(emailInput().value).toBe('');
@@ -275,7 +279,8 @@ describe('ShareVehicleDialog inviting', () => {
 		expect(invite).toHaveBeenCalledWith({
 			vehicleId: 'v1',
 			email: 'pat@example.com',
-			level: 'editor'
+			level: 'editor',
+			showFinancials: false
 		});
 		expect(toastSuccess).toHaveBeenCalledWith('Invited pat@example.com as editor');
 		expect(document.getElementById('share-level')).toHaveTextContent('Viewer');
@@ -449,4 +454,66 @@ describe('ShareVehicleDialog email check matches the server', () => {
 			expect(invite).toHaveBeenCalledWith(expect.objectContaining({ email: address }));
 		}
 	);
+});
+
+describe('ShareVehicleDialog loan and insurance details', () => {
+	test('an invitation can turn them on; they are off unless chosen', async () => {
+		mount();
+		await settle();
+		const toggle = screen.getByRole('switch', { name: 'Show loan and insurance details' });
+		expect(toggle).not.toBeChecked();
+
+		await fireEvent.input(emailInput(), { target: { value: 'pat@example.com' } });
+		await fireEvent.click(toggle);
+		await fireEvent.click(sendButton());
+		await settle();
+
+		expect(invite).toHaveBeenCalledWith(expect.objectContaining({ showFinancials: true }));
+		expect(
+			screen.getByRole('switch', { name: 'Show loan and insurance details' })
+		).not.toBeChecked();
+	});
+
+	test('each person has their own switch, saved one change at a time', async () => {
+		let finish = () => {};
+		setFinancials.mockImplementationOnce(() => new Promise<void>(resolve => (finish = resolve)));
+		listGranted.mockResolvedValue([
+			share({ status: 'accepted', sharedWithName: 'Sam', showsFinancials: false }),
+			share({ id: 's2', status: 'accepted', sharedWithName: 'Kim', level: 'co_owner' })
+		]);
+		mount();
+		await settle();
+
+		const sam = screen.getByRole('switch', { name: 'Show loan and insurance details to Sam' });
+		expect(screen.queryByRole('switch', { name: /to Kim/ })).toBeNull();
+		await fireEvent.click(sam);
+		await fireEvent.click(sam);
+
+		expect(setFinancials).toHaveBeenCalledTimes(1);
+		expect(setFinancials).toHaveBeenCalledWith('s1', true);
+		finish();
+		await settle();
+		expect(sam).toBeChecked();
+		expect(toastSuccess).toHaveBeenCalledWith('Sam can now see loan and insurance details');
+	});
+
+	test('a refused change says so and leaves the switch as it was', async () => {
+		setFinancials.mockRejectedValueOnce(
+			new ApiError('Only the owner can change what the owner set', 403)
+		);
+		listGranted.mockResolvedValue([
+			share({ status: 'accepted', sharedWithName: 'Sam', showsFinancials: true })
+		]);
+		mount();
+		await settle();
+
+		const sam = screen.getByRole('switch', { name: 'Show loan and insurance details to Sam' });
+		await fireEvent.click(sam);
+		await settle();
+
+		expect(toastError).toHaveBeenCalledWith(
+			expect.stringContaining("Couldn't change loan and insurance details.")
+		);
+		expect(sam).toBeChecked();
+	});
 });

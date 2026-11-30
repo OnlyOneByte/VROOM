@@ -237,6 +237,7 @@ export const SHEET_HEADERS = {
     'level',
     'status',
     'invitedEmail',
+    'financialsShownBy',
     'expiresAt',
     'createdAt',
     'updatedAt',

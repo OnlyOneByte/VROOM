@@ -29,7 +29,7 @@ import {
   keepingARoleManager,
   loadResolver,
   ROLE_MANAGE_PERMISSION,
-  refuseOverCoOwner,
+  refuseOverManager,
   refuseUngrantable,
   refuseUnheld,
   requestResolver,
@@ -147,7 +147,7 @@ async function authorityAt(
   };
 }
 
-function coOwnerGuard(c: Context, authority: Authority, targetId: string) {
+function managerGuard(c: Context, authority: Authority, targetId: string) {
   return {
     vehicleId: authority.scopeId,
     ownerId: authority.ownerId,
@@ -370,7 +370,7 @@ async function assignable(c: Context, tx: AsyncHandle, input: z.infer<typeof ass
   await requireTarget(tx, authority, input.userId);
   const permissions = await permissionsOf(tx, role.id);
   refuseUnheld(permissions, authority.holds);
-  await refuseOverCoOwner(tx, coOwnerGuard(c, authority, input.userId), permissions);
+  await refuseOverManager(tx, managerGuard(c, authority, input.userId), permissions);
   return { role, scopeId: authority.scopeId, authority };
 }
 
@@ -474,9 +474,9 @@ overrideRoutes.put(
       await requireTarget(tx, authority, userId);
       refuseUngrantable(scope, [permission]);
       refuseUnheld([permission], authority.holds);
-      await refuseOverCoOwner(
+      await refuseOverManager(
         tx,
-        coOwnerGuard(c, authority, userId),
+        managerGuard(c, authority, userId),
         effect === 'allow' ? [permission] : []
       );
       const where = and(
@@ -514,7 +514,7 @@ overrideRoutes.delete(
     await inTransaction(async (tx) => {
       const authority = await authorityAt(c, tx, scope, scopeId);
       refuseUnheld([permission], authority.holds);
-      await refuseOverCoOwner(tx, coOwnerGuard(c, authority, userId), []);
+      await refuseOverManager(tx, managerGuard(c, authority, userId), []);
       const where = and(
         overrideWhere(scope, userId, authority.scopeId),
         eq(permissionOverrides.permission, permission)

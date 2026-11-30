@@ -5,6 +5,7 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Input } from '#lib/components/ui/input/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
+	import { Switch } from '#lib/components/ui/switch/index.ts';
 	import { FormFieldError } from '#lib/components/ui/form-field/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
@@ -29,6 +30,7 @@
 
 	let email = $state('');
 	let level = $state<ShareLevel>('viewer');
+	let showFinancials = $state(false);
 	let inviting = $state(false);
 	let emailError = $state<string | null>(null);
 	let emailInput = $state<HTMLInputElement | null>(null);
@@ -100,10 +102,11 @@
 		}
 		inviting = true;
 		try {
-			await shareApi.invite({ vehicleId, email: email.trim(), level });
+			await shareApi.invite({ vehicleId, email: email.trim(), level, showFinancials });
 			toast.success(`Invited ${email.trim()} as ${shareLevelLabel(level).toLowerCase()}`);
 			email = '';
 			level = 'viewer';
+			showFinancials = false;
 			await load();
 		} catch (error) {
 			appStore.showError(`Couldn't send the invitation. ${userFacingErrorMessage(error)}`);
@@ -145,6 +148,30 @@
 	};
 
 	let resendingId = $state<string | null>(null);
+	let financialsId = $state<string | null>(null);
+
+	const offersFinancialsSwitch = (share: GrantedShare) =>
+		share.level !== 'co_owner' && !share.expired;
+
+	async function setFinancials(share: GrantedShare, show: boolean) {
+		if (financialsId || show === !!share.showsFinancials) return;
+		financialsId = share.id;
+		try {
+			await shareApi.setFinancials(share.id, show);
+			shares = shares.map(s => (s.id === share.id ? { ...s, showsFinancials: show } : s));
+			toast.success(
+				show
+					? `${personLabel(share)} can now see loan and insurance details`
+					: `Loan and insurance details are hidden from ${personLabel(share)}`
+			);
+		} catch (error) {
+			appStore.showError(
+				`Couldn't change loan and insurance details. ${userFacingErrorMessage(error)}`
+			);
+		} finally {
+			financialsId = null;
+		}
+	}
 
 	async function resend(share: GrantedShare) {
 		if (resendingId) return;
@@ -216,6 +243,19 @@
 					</Select.Content>
 				</Select.Root>
 			</div>
+			<div class="flex items-center justify-between gap-3">
+				<div class="min-w-0">
+					<Label for="share-financials">Show loan and insurance details</Label>
+					<p id="share-financials-hint" class="text-sm text-muted-foreground">
+						Off unless you turn it on. You can change it later.
+					</p>
+				</div>
+				<Switch
+					id="share-financials"
+					aria-describedby="share-financials-hint"
+					bind:checked={showFinancials}
+				/>
+			</div>
 			<Button type="submit" class="w-full" aria-disabled={inviting || undefined}>
 				{inviting ? 'Sending…' : 'Send invitation'}
 			</Button>
@@ -239,76 +279,89 @@
 			{:else if shares.length > 0}
 				<div class="divide-y rounded-md border">
 					{#each shares as share (share.id)}
-						<div class="flex items-center justify-between gap-3 px-3 py-2.5">
-							<div class="min-w-0">
-								<p class="truncate text-sm font-medium">
-									{personName(share) ?? 'Invited'}
-								</p>
-								<p
-									class="text-xs {share.status === 'accepted' ? 'truncate' : ''} {share.expired
-										? 'text-destructive'
-										: 'text-muted-foreground'}"
-								>
-									{shareStatusLine(share)}
-								</p>
-								{#if showsPhotoUsage(share)}
-									<p class="text-xs text-muted-foreground">
-										Photos added: <span class="whitespace-nowrap">
-											{formatBytes(share.photoBytes ?? 0)} of
-										</span>
-										<span class="whitespace-nowrap">{formatBytes(share.photoCapBytes ?? 0)}</span>
+						<div class="px-3 py-2.5">
+							<div class="flex items-center justify-between gap-3">
+								<div class="min-w-0">
+									<p class="truncate text-sm font-medium">
+										{personName(share) ?? 'Invited'}
 									</p>
-								{/if}
-							</div>
-							<div class="flex items-center gap-2">
-								{#if share.expired}
-									<Button
-										variant="outline"
-										onclick={() => resend(share)}
-										aria-disabled={resendingId === share.id || undefined}
-										aria-label="{resendingId === share.id
-											? 'Sending'
-											: 'Send again'} to {personLabel(share)}"
+									<p
+										class="text-xs {share.status === 'accepted' ? 'truncate' : ''} {share.expired
+											? 'text-destructive'
+											: 'text-muted-foreground'}"
 									>
-										{resendingId === share.id ? 'Sending…' : 'Send again'}
-									</Button>
-								{:else}
-									<Select.Root
-										type="single"
-										value={share.level}
-										onValueChange={v => changeLevel(share, v as ShareLevel)}
-									>
-										<Select.Trigger
-											class="w-[110px]"
-											aria-label="Change access level for {personLabel(share)}"
+										{shareStatusLine(share)}
+									</p>
+									{#if showsPhotoUsage(share)}
+										<p class="text-xs text-muted-foreground">
+											Photos added: <span class="whitespace-nowrap">
+												{formatBytes(share.photoBytes ?? 0)} of
+											</span>
+											<span class="whitespace-nowrap">{formatBytes(share.photoCapBytes ?? 0)}</span>
+										</p>
+									{/if}
+								</div>
+								<div class="flex items-center gap-2">
+									{#if share.expired}
+										<Button
+											variant="outline"
+											onclick={() => resend(share)}
+											aria-disabled={resendingId === share.id || undefined}
+											aria-label="{resendingId === share.id
+												? 'Sending'
+												: 'Send again'} to {personLabel(share)}"
 										>
-											{shareLevelLabel(share.level)}
-										</Select.Trigger>
-										<Select.Content>
-											<Select.Item value="viewer" label="Viewer">Viewer</Select.Item>
-											<Select.Item value="editor" label="Editor">Editor</Select.Item>
-										</Select.Content>
-									</Select.Root>
-								{/if}
-								{#if share.status === 'accepted' && share.sharedWithId}
+											{resendingId === share.id ? 'Sending…' : 'Send again'}
+										</Button>
+									{:else}
+										<Select.Root
+											type="single"
+											value={share.level}
+											onValueChange={v => changeLevel(share, v as ShareLevel)}
+										>
+											<Select.Trigger
+												class="w-[110px]"
+												aria-label="Change access level for {personLabel(share)}"
+											>
+												{shareLevelLabel(share.level)}
+											</Select.Trigger>
+											<Select.Content>
+												<Select.Item value="viewer" label="Viewer">Viewer</Select.Item>
+												<Select.Item value="editor" label="Editor">Editor</Select.Item>
+											</Select.Content>
+										</Select.Root>
+									{/if}
+									{#if share.status === 'accepted' && share.sharedWithId}
+										<Button
+											variant="ghost"
+											size="icon-lg"
+											onclick={() => openPermissions(share)}
+											aria-label="Permissions for {personLabel(share)}"
+										>
+											<SlidersHorizontal class="h-4 w-4" />
+										</Button>
+									{/if}
 									<Button
 										variant="ghost"
 										size="icon-lg"
-										onclick={() => openPermissions(share)}
-										aria-label="Permissions for {personLabel(share)}"
+										onclick={() => confirmRevoke(share)}
+										aria-label="Revoke access for {personLabel(share)}"
 									>
-										<SlidersHorizontal class="h-4 w-4" />
+										<Trash2 class="h-4 w-4 text-destructive" />
 									</Button>
-								{/if}
-								<Button
-									variant="ghost"
-									size="icon-lg"
-									onclick={() => confirmRevoke(share)}
-									aria-label="Revoke access for {personLabel(share)}"
-								>
-									<Trash2 class="h-4 w-4 text-destructive" />
-								</Button>
+								</div>
 							</div>
+							{#if offersFinancialsSwitch(share)}
+								<div class="mt-2 flex items-center justify-between gap-3">
+									<span class="text-sm" aria-hidden="true">Loan and insurance details</span>
+									<Switch
+										aria-label="Show loan and insurance details to {personLabel(share)}"
+										aria-disabled={financialsId === share.id || undefined}
+										class="aria-disabled:cursor-wait"
+										bind:checked={() => !!share.showsFinancials, v => setFinancials(share, v)}
+									/>
+								</div>
+							{/if}
 						</div>
 					{/each}
 				</div>

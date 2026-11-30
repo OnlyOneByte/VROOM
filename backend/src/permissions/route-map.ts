@@ -206,6 +206,7 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'PUT /api/v1/shares/:id': 'vehicle.share.manage',
   'DELETE /api/v1/shares/:id': 'vehicle.share.manage',
   'POST /api/v1/shares/:id/resend': 'vehicle.share.manage',
+  'PUT /api/v1/shares/:id/financials': 'vehicle.share.manage',
   'GET /api/v1/shares/received': 'account.share.read',
   'POST /api/v1/shares/:id/accept': 'account.share.manage',
   'POST /api/v1/shares/:id/decline': 'account.share.manage',
