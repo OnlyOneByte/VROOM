@@ -223,6 +223,22 @@ describe('migration: recounting monthly premiums that were overcounted', () => {
         () => sql('UPDATE expenses SET vehicle_id = ? WHERE source_id = ?', [v1, termId]),
       ],
       [
+        'one row moved to a car the term does not cover',
+        async () => {
+          const v3 = await seedVehicle('Mazda');
+          await sql('UPDATE expenses SET vehicle_id = ? WHERE id = ?', [v3, first.id]);
+        },
+      ],
+      [
+        'its rows belong to someone other than the policy owner',
+        async () => {
+          await sql(
+            "INSERT INTO users (id, email, display_name) VALUES ('someone-else', 'else@example.com', 'Else')"
+          );
+          await sql("UPDATE expenses SET user_id = 'someone-else' WHERE source_id = ?", [termId]);
+        },
+      ],
+      [
         'the term now covers another car',
         async () => {
           const v3 = await seedVehicle('Mazda');
