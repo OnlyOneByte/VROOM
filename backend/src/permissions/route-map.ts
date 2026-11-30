@@ -234,6 +234,9 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'GET /api/v1/admin/pending-accounts': 'server.signup.manage',
   'POST /api/v1/admin/pending-accounts/:id/approve': 'server.signup.manage',
   'DELETE /api/v1/admin/pending-accounts/:id': 'server.signup.manage',
+  'GET /api/v1/admin/users': 'server.users.read',
+  'POST /api/v1/admin/users/:id/disable': 'server.users.manage',
+  'POST /api/v1/admin/users/:id/enable': 'server.users.manage',
 
   'GET /api/v1/push/vapid-public-key': 'account.push.read',
   'POST /api/v1/push/subscribe': 'account.push.write',

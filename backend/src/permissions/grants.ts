@@ -486,13 +486,14 @@ async function roleManagerCount(tx: AsyncHandle): Promise<number> {
 
 export async function keepingARoleManager<T>(
   asyncDb: AsyncAppDatabase,
-  change: (tx: AsyncTransaction) => Promise<T>
+  change: (tx: AsyncTransaction) => Promise<T>,
+  refusal = 'At least one person must keep the permission to manage roles'
 ): Promise<T> {
   return asyncDb.transaction(async (tx) => {
     const before = await roleManagerCount(tx);
     const result = await change(tx);
     if (before > 0 && (await roleManagerCount(tx)) === 0) {
-      throw new ConflictError('At least one person must keep the permission to manage roles');
+      throw new ConflictError(refusal);
     }
     return result;
   });

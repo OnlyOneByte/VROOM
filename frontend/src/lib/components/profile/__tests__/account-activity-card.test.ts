@@ -101,6 +101,21 @@ describe('Recent activity card', () => {
 		expect(rows()[0]).toHaveTextContent('Unrecognized browser');
 	});
 
+	test('says when an admin turned the account off or back on, with no "Wasn\'t you?"', async () => {
+		authApi.getAccountEvents.mockResolvedValue([
+			event({ id: 'a', kind: 'account_disabled', count: 2 }),
+			event({ id: 'b', kind: 'account_disabled', count: 1 }),
+			event({ id: 'c', kind: 'account_enabled' })
+		]);
+		await mount();
+		const [off, offOne, on] = rows();
+		expect(off).toHaveTextContent('An admin turned this account off');
+		expect(off).toHaveTextContent('Signed out 2 devices');
+		expect(offOne).toHaveTextContent('Signed out 1 device');
+		expect(on).toHaveTextContent('An admin turned this account back on');
+		for (const row of rows()) expect(within(row).queryByRole('button')).toBeNull();
+	});
+
 	test('a kind this screen does not know yet still shows a plain row', async () => {
 		authApi.getAccountEvents.mockResolvedValue([
 			event({ kind: 'something_new' as AccountEvent['kind'], device: 'Firefox on macOS' })

@@ -770,6 +770,14 @@ An admin chooses who can create an account. The setting lives in Settings → Se
 - **A refused sign-in** creates no account and returns to the sign-in page with `auth_error=signup_closed`, `signup_invite_required` or `signup_domain_not_allowed`.
 - **Private provider targets** don't depend on the mode: with `PRIVATE_PROVIDER_ENDPOINTS` empty they are refused once a second account exists. Set `ADMIN_EMAILS` to keep them for admins.
 
+## Turning accounts off
+
+Anyone whose role holds `server.users.manage` (admins, by default) can turn an account off and back on (API: `POST /api/v1/admin/users/:id/disable` and `/enable`). `GET /api/v1/admin/users` lists accounts with their server role, status, when they were created and last seen, and how many vehicles and expenses they have; it shows nothing else from them.
+
+- **Turning an account off** signs it out everywhere, removes its notification subscriptions and pauses its calendar links until it is turned back on. It can't sign in again until it is turned back on. Its data is kept, and people its vehicles are shared with can still see them.
+- **Limits:** you can't turn off your own account or the demo account. Only someone who can manage roles can turn off an account that can manage roles, and the server always keeps at least one.
+- **Turning it back on** lets it sign in again. The account sees both changes in its recent activity, and both are in the audit log.
+
 ## Audit log
 
 Admin actions are recorded in an audit log. Anyone whose role holds `server.audit.read` (admins, by default) can read it (API: `GET /api/v1/admin/audit`, newest first, 50 per page). The log records:
@@ -777,6 +785,7 @@ Admin actions are recorded in an audit log. Anyone whose role holds `server.audi
 - changes to sign-up settings;
 - invites created and revoked;
 - waiting accounts approved and rejected;
+- accounts turned off and back on;
 - server roles created, deleted or given different permissions;
 - server roles and server permission overrides assigned, set and removed;
 - the first admin being chosen.

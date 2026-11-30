@@ -7,6 +7,8 @@ const AUDIT_DETAIL_KEYS = {
   'invite.revoked': [],
   'account.approved': [],
   'account.rejected': [],
+  'account.disabled': [],
+  'account.enabled': [],
   'role.created': ['permissionCount'],
   'role.deleted': [],
   'role.permissions_changed': ['added', 'removed'],

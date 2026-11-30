@@ -15,7 +15,9 @@ export type AccountEventKind =
   | 'method_linked'
   | 'method_unlinked'
   | 'session_ended'
-  | 'other_sessions_ended';
+  | 'other_sessions_ended'
+  | 'account_disabled'
+  | 'account_enabled';
 
 export interface AccountEventDetails {
   device?: string | null;
