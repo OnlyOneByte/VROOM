@@ -274,8 +274,9 @@ Every view that loads or mutates data handles all of these:
    also toast it; log it with `logLoadFailure`. Toasts are for the result of an action the user
    took and for background work with no place on screen.
    That inline error is `common/LoadErrorCard.svelte` (`compact` inside dialogs and cards): it owns
-   the alert role, the busy Retry and where focus goes after a retry. Don't hand-write a
-   `CircleAlert` + Retry block; `load-error-card-adoption.test.ts` guards this.
+   the alert role, the busy Retry and where focus goes after a retry. Don't hand-write an error
+   and a Retry or Try again button; `no-hand-written-load-error.test.ts` guards this, and lists
+   the load errors still to convert.
    A card that loads several sections shows one `LoadErrorCard` for all of them, whose Retry
    reloads only the sections that failed, so the card keeps one primary action (the policy card
    lifts `loadError` from its documents and claims sections).
