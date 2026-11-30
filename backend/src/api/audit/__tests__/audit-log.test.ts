@@ -4,6 +4,7 @@ import { auditEvents } from '../../../db/schema';
 import { assignServerRole, builtInRoleId } from '../../../permissions/grants';
 import {
   createTestApp,
+  ON_POSTGRES,
   type RequestFn,
   requestAs,
   SETUP_TIMEOUT_MS,
@@ -131,6 +132,35 @@ describe('every admin action writes one audit row', () => {
     });
   });
 
+  test('creating, changing and deleting a server role', async () => {
+    const created = await admin('POST', '/api/v1/roles', {
+      scope: 'server',
+      name: 'Support',
+      permissions: ['server.users.read'],
+    });
+    expect(created.status).toBe(201);
+    const role = ((await created.json()) as { data: { id: string } }).data;
+    expect(
+      (
+        await admin('PUT', `/api/v1/roles/${role.id}/permissions`, {
+          permissions: ['server.audit.read'],
+        })
+      ).status
+    ).toBe(200);
+    expect((await admin('DELETE', `/api/v1/roles/${role.id}`)).status).toBe(200);
+
+    expect(await only('role.created')).toMatchObject({
+      targetType: 'role',
+      targetId: role.id,
+      details: { permissionCount: 1 },
+    });
+    expect(await only('role.permissions_changed')).toMatchObject({
+      targetId: role.id,
+      details: { added: 'server.audit.read', removed: 'server.users.read' },
+    });
+    expect(await only('role.deleted')).toMatchObject({ targetType: 'role', targetId: role.id });
+  });
+
   test('sharing a vehicle is not a server action and writes nothing', async () => {
     const vehicleId = await seedVehicle(ctx);
     const member = await createInvitee(ctx, 'audit-member');
@@ -175,6 +205,60 @@ describe('the audit log', () => {
     expect(rest.next).toBeNull();
   });
 
+  test('rows that share a time are ordered by id and split across pages without loss', async () => {
+    const db = appContext().asyncDb;
+    for (let i = 0; i < AUDIT_PAGE_SIZE + 1; i++) {
+      await db.insert(auditEvents).values({
+        id: `same-${String(i).padStart(3, '0')}`,
+        occurredAt: 5_000,
+        actorUserId: null,
+        actorKind: 'system',
+        action: 'invite.revoked',
+      });
+    }
+    const first = (
+      (await (await admin('GET', '/api/v1/admin/audit')).json()) as {
+        data: { events: AuditView[]; next: string | null };
+      }
+    ).data;
+    const second = (
+      (await (await admin('GET', `/api/v1/admin/audit?before=${first.next}`)).json()) as {
+        data: { events: AuditView[]; next: string | null };
+      }
+    ).data;
+    const ids = [...first.events, ...second.events].map((e) => e.id);
+    expect(ids).toHaveLength(AUDIT_PAGE_SIZE + 1);
+    expect(new Set(ids).size).toBe(AUDIT_PAGE_SIZE + 1);
+    expect(ids[0]).toBe(`same-${String(AUDIT_PAGE_SIZE).padStart(3, '0')}`);
+    expect(second.next).toBeNull();
+  });
+
+  test('a page that holds exactly the last rows says there is no next page', async () => {
+    const db = appContext().asyncDb;
+    for (let i = 0; i < AUDIT_PAGE_SIZE; i++) {
+      await db.insert(auditEvents).values({
+        occurredAt: 9_000 + i,
+        actorUserId: null,
+        actorKind: 'system',
+        action: 'invite.revoked',
+      });
+    }
+    const page = (
+      (await (await admin('GET', '/api/v1/admin/audit')).json()) as {
+        data: { events: AuditView[]; next: string | null };
+      }
+    ).data;
+    expect(page.events).toHaveLength(AUDIT_PAGE_SIZE);
+    expect(page.next).toBeNull();
+  });
+
+  test('an unusable cursor is refused', async () => {
+    for (const before of ['99999999999999999999:x', '1:', "1:a' OR 1=1", '-1:a']) {
+      const res = await admin('GET', `/api/v1/admin/audit?before=${encodeURIComponent(before)}`);
+      expect(res.status).toBe(400);
+    }
+  });
+
   test('is only for those who may read it', async () => {
     const member = await createInvitee(ctx, 'audit-member');
     expect((await member.request('GET', '/api/v1/admin/audit')).status).toBe(403);
@@ -207,5 +291,28 @@ describe('the audit log', () => {
     const listed = await rows();
     expect(listed).toHaveLength(2);
     expect(listed.filter((r) => r.actorUserId === null)).toHaveLength(1);
+  });
+
+  test('a row cannot be moved to another actor, emptied of its actor, or replaced', async () => {
+    await admin('PUT', '/api/v1/admin/signup', { mode: 'approval' });
+    const other = await createInvitee(ctx, 'audit-other');
+    await expect(
+      ctx.sql.run('UPDATE audit_events SET actor_user_id = ?', [other.id])
+    ).rejects.toThrow();
+    await expect(ctx.sql.run('UPDATE audit_events SET actor_user_id = NULL')).rejects.toThrow();
+    const [row] = await rows();
+    await expect(
+      ctx.sql.run(
+        "INSERT OR REPLACE INTO audit_events (id, occurred_at, actor_kind, action) VALUES (?, 1, 'system', 'invite.revoked')",
+        [row?.id ?? '']
+      )
+    ).rejects.toThrow();
+    expect(await rows()).toHaveLength(1);
+  });
+
+  test.if(ON_POSTGRES)('on Postgres the table cannot be emptied in one go either', async () => {
+    await admin('PUT', '/api/v1/admin/signup', { mode: 'approval' });
+    await expect(ctx.sql.run('TRUNCATE audit_events')).rejects.toThrow();
+    expect(await rows()).toHaveLength(1);
   });
 });

@@ -12,7 +12,7 @@ const pageSchema = z
   .object({
     before: z
       .string()
-      .regex(/^\d+:[A-Za-z0-9_-]+$/)
+      .regex(/^\d{1,15}:[A-Za-z0-9_-]{1,64}$/)
       .optional(),
   })
   .strict();

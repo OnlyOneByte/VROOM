@@ -772,12 +772,13 @@ An admin chooses who can create an account. The setting lives in Settings → Se
 
 ## Audit log
 
-Admin actions are recorded in an audit log that admins can read (API: `GET /api/v1/admin/audit`, newest first, 50 per page). The log records:
+Admin actions are recorded in an audit log. Anyone whose role holds `server.audit.read` (admins, by default) can read it (API: `GET /api/v1/admin/audit`, newest first, 50 per page). The log records:
 
 - changes to sign-up settings;
 - invites created and revoked;
 - waiting accounts approved and rejected;
-- server roles and server permission overrides set and removed;
+- server roles created, deleted or given different permissions;
+- server roles and server permission overrides assigned, set and removed;
 - the first admin being chosen.
 
 Each row has the time, who acted (or "system"), what they did and to whom. It never holds email addresses, network addresses or tokens.

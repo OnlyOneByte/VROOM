@@ -7,6 +7,9 @@ const AUDIT_DETAIL_KEYS = {
   'invite.revoked': [],
   'account.approved': [],
   'account.rejected': [],
+  'role.created': ['permissionCount'],
+  'role.deleted': [],
+  'role.permissions_changed': ['added', 'removed'],
   'role.assigned': ['roleId'],
   'role.removed': ['roleId'],
   'override.set': ['permission', 'effect'],
@@ -22,7 +25,7 @@ export interface AuditEntry {
   action: AuditAction;
   actorUserId: string | null;
   actorKind?: AuditActorKind;
-  targetType?: 'user' | 'invite' | 'server';
+  targetType?: 'user' | 'invite' | 'server' | 'role';
   targetId?: string | null;
   details?: Record<string, DetailValue | null | undefined>;
 }
