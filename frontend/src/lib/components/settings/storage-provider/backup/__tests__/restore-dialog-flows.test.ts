@@ -70,13 +70,15 @@ const onRestore = vi.fn();
 const onClose = vi.fn();
 
 function mount(
-	backupProviders = [{ id: 'prov-zip', displayName: 'Family Drive', providerType: 'google-drive' }]
+	backupProviders = [{ id: 'prov-zip', displayName: 'Family Drive', providerType: 'google-drive' }],
+	fileOnly = false
 ) {
 	render(RestoreDialog, {
 		props: {
 			open: true,
 			backupProviders,
 			sheetsSyncEnabled: false,
+			fileOnly,
 			onRestore,
 			onClose
 		}
@@ -259,11 +261,20 @@ describe('restoring a ZIP backup from storage', () => {
 		expect(restoreFromProvider).toHaveBeenCalledOnce();
 	});
 
-	test('with no storage connected and Sheets off, restoring from storage is not offered', async () => {
+	test('with no storage connected and Sheets off, it skips the chooser and asks for the file', async () => {
 		mount([]);
 
-		expect(await screen.findByText('Upload file')).toBeInTheDocument();
+		expect(await screen.findByLabelText('Backup file')).toBeInTheDocument();
 		expect(within(dialog()).queryByText('Restore from storage')).toBeNull();
+		expect(within(dialog()).queryByRole('button', { name: 'Back' })).toBeNull();
+	});
+
+	test('opened for a file, it asks for the file even when storage is connected', async () => {
+		mount(undefined, true);
+
+		expect(await screen.findByLabelText('Backup file')).toBeInTheDocument();
+		expect(within(dialog()).queryByText('Restore from storage')).toBeNull();
+		expect(within(dialog()).queryByRole('button', { name: 'Back' })).toBeNull();
 	});
 
 	test('storage with no backups says so instead of an empty list', async () => {

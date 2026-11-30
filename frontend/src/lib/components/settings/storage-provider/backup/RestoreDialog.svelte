@@ -59,6 +59,7 @@
 		open: boolean;
 		backupProviders: Array<{ id: string; displayName: string; providerType: string }>;
 		sheetsSyncEnabled: boolean;
+		fileOnly?: boolean;
 		onRestore: (_result: RestoreResult) => void;
 		onClose: () => void;
 	}
@@ -67,6 +68,7 @@
 		open = $bindable(),
 		backupProviders,
 		sheetsSyncEnabled,
+		fileOnly = false,
 		onRestore,
 		onClose
 	}: Props = $props();
@@ -400,6 +402,14 @@
 	});
 
 	let hasProviderOptions = $derived(backupProviders.length > 0 || sheetsSyncEnabled);
+	let fileSourceOnly = $derived(fileOnly || !hasProviderOptions);
+
+	$effect(() => {
+		if (open && step === 1 && fileSourceOnly) {
+			flowType = 'file';
+			step = 2;
+		}
+	});
 </script>
 
 <Dialog.Root
@@ -694,7 +704,7 @@
 		</div>
 
 		<Dialog.Footer class="flex gap-2">
-			{#if step > 1 && step < 4}
+			{#if step > 1 && step < 4 && !(step === 2 && fileSourceOnly)}
 				<Button variant="ghost" onclick={handleBack} disabled={isProcessing}>
 					<ArrowLeft aria-hidden="true" />Back
 				</Button>

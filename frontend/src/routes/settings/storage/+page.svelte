@@ -8,6 +8,7 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import StorageProvidersCard from '#lib/components/settings/cards/StorageProvidersCard.svelte';
 	import PhotoRestoreProgress from '#lib/components/settings/storage-provider/backup/PhotoRestoreProgress.svelte';
+	import { restoreSummary } from '#lib/components/settings/storage-provider/backup/restore-summary.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
@@ -236,16 +237,8 @@
 
 	function handleRestoreComplete(result: RestoreResult) {
 		if (result.photos) photoRestore = result.photos;
-		const sum = (counts: Record<string, number>) =>
-			Object.values(counts).reduce((total, count) => total + count, 0);
-		if (result.imported && result.kept) {
-			const added = sum(result.imported);
-			appStore.showSuccess(
-				`Added ${added === 1 ? '1 record' : `${added} records`} from the backup. ${sum(result.kept)} already here or skipped.`
-			);
-		} else if (result.imported) {
-			appStore.showSuccess(`Successfully restored ${sum(result.imported)} records`);
-		}
+		const summary = restoreSummary(result);
+		if (summary) appStore.showSuccess(summary);
 		settingsStore.load();
 		isInitialized = false;
 	}

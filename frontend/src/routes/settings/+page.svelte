@@ -78,6 +78,8 @@
 
 	const migrateCard = import('#lib/components/settings/cards/MigrateFromTrackerCard.svelte');
 	migrateCard.catch(() => undefined);
+	const restoreRow = import('#lib/components/settings/cards/RestoreFromFileRow.svelte');
+	restoreRow.catch(() => undefined);
 
 	let isInitialized = $state(false);
 
@@ -201,6 +203,11 @@
 	function communitySavedMessage(updates: CommunityStatsUpdate): string {
 		if (updates.communityStatsOptIn === undefined) return 'Region saved';
 		return updates.communityStatsOptIn ? 'Community stats turned on' : 'Community stats turned off';
+	}
+
+	function handleRestored() {
+		settingsStore.load();
+		isInitialized = false;
 	}
 
 	async function handleBackup() {
@@ -393,9 +400,18 @@
 											for="export-include-photos"
 											class="-ml-1 mt-1 flex min-h-10 cursor-pointer items-center gap-3 rounded-md px-1 font-normal"
 										>
-											<Checkbox id="export-include-photos" bind:checked={exportPhotos} />
+											<Checkbox
+												id="export-include-photos"
+												bind:checked={exportPhotos}
+												aria-describedby="export-photos-note"
+											/>
 											Include photos
 										</Label>
+										<p id="export-photos-note" class="text-sm text-muted-foreground">
+											{exportPhotos
+												? 'Photos are included in this file.'
+												: "Off: photos stay in your storage and aren't in this file."}
+										</p>
 									{/if}
 								</div>
 								<Button variant="outline" onclick={handleBackup} disabled={isBackingUp}>
@@ -407,6 +423,11 @@
 									{/if}
 								</Button>
 							</div>
+							{#if !user?.demo}
+								{#await restoreRow then { default: RestoreFromFileRow }}
+									<RestoreFromFileRow onRestored={handleRestored} />
+								{/await}
+							{/if}
 						</CardContent>
 					</Card>
 
