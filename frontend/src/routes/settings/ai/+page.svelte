@@ -5,7 +5,6 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import ModelProvidersCard from '#lib/components/settings/cards/ModelProvidersCard.svelte';
 	import { routes } from '#lib/routes.ts';
-	import { TOAST_ZONE } from '#lib/components/ui/sonner/clearance.ts';
 </script>
 
 <svelte:head>
@@ -16,7 +15,7 @@
 	/>
 </svelte:head>
 
-<div class="mx-auto w-full max-w-2xl lg:max-w-5xl" style:padding-bottom={TOAST_ZONE}>
+<div class="mx-auto w-full max-w-2xl pb-14 lg:max-w-5xl lg:pb-38 short:pb-38">
 	<div class="mb-6">
 		<PageHeader
 			title="AI helpers"

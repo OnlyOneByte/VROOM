@@ -37,7 +37,6 @@
 	} from '../ProviderFields.svelte';
 	import { providerCatalog } from '#lib/stores/provider-catalog.svelte.ts';
 	import type { UserProviderInfo } from '#lib/types/index.ts';
-	import { TOAST_ZONE } from '#lib/components/ui/sonner/clearance.ts';
 
 	type ModelDomain = 'vlm' | 'llm';
 
@@ -363,8 +362,7 @@
 				{#each builtins as entry (entry.id)}
 					{@const id = builtinId(entry)}
 					<div
-						class="space-y-3 py-3 first:pt-0"
-						style:scroll-margin-bottom={TOAST_ZONE}
+						class="scroll-mb-20 space-y-3 py-3 first:pt-0 lg:scroll-mb-44 short:scroll-mb-44"
 						data-choice-row
 						data-testid="{domain}-builtin-row"
 					>
@@ -392,8 +390,7 @@
 				{/each}
 				{#each providers as provider (provider.id)}
 					<div
-						class="space-y-3 py-3 first:pt-0"
-						style:scroll-margin-bottom={TOAST_ZONE}
+						class="scroll-mb-20 space-y-3 py-3 first:pt-0 lg:scroll-mb-44 short:scroll-mb-44"
 						data-choice-row
 						data-testid="{domain}-provider-row"
 					>

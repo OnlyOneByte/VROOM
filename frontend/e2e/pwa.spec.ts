@@ -155,7 +155,7 @@ test.describe('Responsive layout', () => {
 	});
 });
 
-test.describe('Choosing the assistant provider on a phone', () => {
+test.describe('Choosing the assistant provider', () => {
 	const assistant = (id: string, displayName: string, createdAt: string) => ({
 		id,
 		domain: 'llm',
@@ -166,68 +166,88 @@ test.describe('Choosing the assistant provider on a phone', () => {
 		createdAt
 	});
 
-	for (const reducedMotion of ['no-preference', 'reduce'] as const) {
-		test(`the confirmation toast leaves the provider it names in view (motion: ${reducedMotion})`, async ({
-			page,
-			context
-		}) => {
-			await page.emulateMedia({ reducedMotion });
-			await addSessionCookie(context);
-			await mockApi(page);
-			await page.route(
-				url => url.pathname === '/api/v1/providers',
-				route =>
-					fulfillData(
-						route,
-						new URL(route.request().url()).searchParams.get('domain') === 'llm'
-							? [
-									assistant('llm-old', 'Work Claude', '2026-01-01T00:00:00.000Z'),
-									assistant('llm-new', 'Home Claude', '2026-02-01T00:00:00.000Z')
-								]
-							: []
-					)
-			);
-			await page.route(
-				url => url.pathname === '/api/v1/providers/catalog',
-				route => fulfillData(route, [])
-			);
-			await page.setViewportSize({ width: 375, height: 667 });
-			await page.goto('/settings/ai');
+	const layouts = [
+		{ name: 'phone', width: 375, height: 667 },
+		{ name: 'phone landscape', width: 812, height: 375 },
+		{ name: 'desktop', width: 1280, height: 560 }
+	];
+	for (const layout of layouts)
+		for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+			test(`the confirmation toast leaves the provider it names in view (${layout.name}, motion: ${reducedMotion})`, async ({
+				page,
+				context
+			}) => {
+				await page.emulateMedia({ reducedMotion });
+				await addSessionCookie(context);
+				await mockApi(page);
+				await page.route(
+					url => url.pathname === '/api/v1/providers',
+					route =>
+						fulfillData(
+							route,
+							new URL(route.request().url()).searchParams.get('domain') === 'llm'
+								? [
+										assistant('llm-old', 'Work Claude', '2026-01-01T00:00:00.000Z'),
+										assistant('llm-new', 'Home Claude', '2026-02-01T00:00:00.000Z')
+									]
+								: []
+						)
+				);
+				await page.route(
+					url => url.pathname === '/api/v1/providers/catalog',
+					route => fulfillData(route, [])
+				);
+				await page.setViewportSize({ width: layout.width, height: layout.height });
+				await page.goto('/settings/ai');
 
-			const row = page.getByTestId('llm-provider-row').filter({ hasText: 'Home Claude' });
-			await row.evaluate(el => {
-				const bar = document.querySelector('nav[aria-label="Main"]')?.getBoundingClientRect();
-				const bottom = bar && bar.top > 0 ? bar.top : window.innerHeight;
-				window.scrollBy(0, el.getBoundingClientRect().bottom - bottom);
-			});
-			await row.getByRole('button', { name: 'Use for the assistant' }).click();
-			const toast = page.locator('[data-sonner-toast]').filter({
-				hasText: 'The assistant now uses Home Claude.'
-			});
-			await expect(toast).toBeVisible();
-			await expect(row).toContainText('Used for the assistant');
-			await expect(toast).toHaveCount(1);
-
-			const overlap = () =>
-				page.evaluate(() => {
-					const toastBox = document.querySelector('[data-sonner-toast]')!.getBoundingClientRect();
-					const rowBox = [...document.querySelectorAll('[data-testid="llm-provider-row"]')]
-						.find(el => el.textContent?.includes('Home Claude'))!
-						.getBoundingClientRect();
-					const width =
-						Math.min(toastBox.right, rowBox.right) - Math.max(toastBox.left, rowBox.left);
-					const height =
-						Math.min(toastBox.bottom, rowBox.bottom) - Math.max(toastBox.top, rowBox.top);
-					return Math.max(0, width) * Math.max(0, height);
+				const row = page.getByTestId('llm-provider-row').filter({ hasText: 'Home Claude' });
+				const lowest = await row.evaluate(el => {
+					const bar = document.querySelector('nav[aria-label="Main"]')?.getBoundingClientRect();
+					const bottom = bar && bar.top > 0 ? bar.top : window.innerHeight;
+					window.scrollBy(0, el.getBoundingClientRect().bottom - bottom);
+					const atBottom = Math.abs(bottom - el.getBoundingClientRect().bottom) < 2;
+					const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+					return atBottom || window.scrollY >= maxScroll - 1;
 				});
-			if (reducedMotion === 'reduce') {
-				expect(await overlap(), 'the row is moved clear at once, without a smooth scroll').toBe(0);
-			}
-			await expect
-				.poll(overlap, { message: 'the toast covers part of the provider row it names' })
-				.toBe(0);
-		});
-	}
+				expect(lowest, 'the row starts as low on the screen as the page allows').toBe(true);
+				await row.getByRole('button', { name: 'Use for the assistant' }).click();
+				const toast = page.locator('[data-sonner-toast]').filter({
+					hasText: 'The assistant now uses Home Claude.'
+				});
+				await expect(toast).toHaveAttribute('data-mounted', 'true');
+				await expect(toast).toHaveCount(1);
+				await toast.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+				await expect(row).toContainText('Used for the assistant');
+
+				const overlap = () =>
+					page.evaluate(() => {
+						const shown = [...document.querySelectorAll('[data-sonner-toast]')].find(
+							el =>
+								el.textContent?.includes('The assistant now uses Home Claude.') &&
+								el.getAttribute('data-removed') !== 'true'
+						);
+						if (!shown) return null;
+						const toastBox = shown.getBoundingClientRect();
+						const rowBox = [...document.querySelectorAll('[data-testid="llm-provider-row"]')]
+							.find(el => el.textContent?.includes('Home Claude'))!
+							.getBoundingClientRect();
+						const width =
+							Math.min(toastBox.right, rowBox.right) - Math.max(toastBox.left, rowBox.left);
+						const height =
+							Math.min(toastBox.bottom, rowBox.bottom) - Math.max(toastBox.top, rowBox.top);
+						return Math.max(0, width) * Math.max(0, height);
+					});
+				if (reducedMotion === 'reduce') {
+					expect(await overlap(), 'the row is moved clear at once, without a smooth scroll').toBe(
+						0
+					);
+				}
+				await expect
+					.poll(overlap, { message: 'the toast covers part of the provider row it names' })
+					.toBe(0);
+				await expect(row).toBeInViewport();
+			});
+		}
 });
 
 interface A11yRoute {

@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { themeStore } from '#lib/stores/theme.svelte.ts';
 	import { Toaster as Sonner, type ToasterProps as SonnerProps } from 'svelte-sonner';
-	import { BOTTOM_BAR_CLEARANCE } from './clearance.ts';
+
+	const BOTTOM_BAR_CLEARANCE = '6.5rem';
 
 	let {
 		offset = { bottom: BOTTOM_BAR_CLEARANCE },
