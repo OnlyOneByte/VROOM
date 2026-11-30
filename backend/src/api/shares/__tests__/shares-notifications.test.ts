@@ -69,6 +69,29 @@ async function invitee(name: string): Promise<Invitee> {
   return person;
 }
 
+async function refuseNotificationInserts() {
+  if (ACTIVE_DIALECT === 'pg') {
+    await ctx.sql.run(
+      "CREATE FUNCTION refuse_notes() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$ LANGUAGE plpgsql"
+    );
+    await ctx.sql.run(
+      'CREATE TRIGGER refuse_notes BEFORE INSERT ON share_notifications FOR EACH ROW EXECUTE FUNCTION refuse_notes()'
+    );
+    return;
+  }
+  await ctx.sql.run(
+    "CREATE TRIGGER refuse_notes BEFORE INSERT ON share_notifications BEGIN SELECT RAISE(ABORT, 'refused'); END"
+  );
+}
+
+async function allowNotificationInserts() {
+  await ctx.sql.run(
+    ACTIVE_DIALECT === 'pg'
+      ? 'DROP TRIGGER refuse_notes ON share_notifications'
+      : 'DROP TRIGGER refuse_notes'
+  );
+}
+
 async function shareIdOf(userId: string): Promise<string> {
   const row = (await ctx.sql.get(
     "SELECT id FROM vehicle_shares WHERE shared_with_id = ? AND status = 'accepted'",
@@ -177,26 +200,21 @@ describe('sharing notifications', () => {
     expect(JSON.stringify(listed)).not.toContain(rosa.id);
   });
 
-  test.skipIf(ACTIVE_DIALECT === 'pg')(
-    'an invitation whose notification cannot be saved is not created, so trying again works',
-    async () => {
-      const sam = await invitee('Sam');
-      await ctx.sql.run(
-        "CREATE TRIGGER refuse_notes BEFORE INSERT ON share_notifications BEGIN SELECT RAISE(ABORT, 'refused'); END"
-      );
-      const body = { vehicleId, email: sam.email, level: 'viewer' };
-      expect((await ctx.authed('POST', '/api/v1/shares', body)).status).toBe(500);
-      const open = (await ctx.sql.get(
-        'SELECT COUNT(*) AS n FROM vehicle_shares WHERE shared_with_id = ?',
-        [sam.id]
-      )) as { n: number };
-      expect(Number(open.n)).toBe(0);
+  test('an invitation whose notification cannot be saved is not created, so trying again works', async () => {
+    const sam = await invitee('Sam');
+    await refuseNotificationInserts();
+    const body = { vehicleId, email: sam.email, level: 'viewer' };
+    expect((await ctx.authed('POST', '/api/v1/shares', body)).status).toBe(500);
+    const open = (await ctx.sql.get(
+      'SELECT COUNT(*) AS n FROM vehicle_shares WHERE shared_with_id = ?',
+      [sam.id]
+    )) as { n: number };
+    expect(Number(open.n)).toBe(0);
 
-      await ctx.sql.run('DROP TRIGGER refuse_notes');
-      expect((await ctx.authed('POST', '/api/v1/shares', body)).status).toBe(201);
-      expect((await listFor(sam.request)).map((n) => n.kind)).toEqual(['invited']);
-    }
-  );
+    await allowNotificationInserts();
+    expect((await ctx.authed('POST', '/api/v1/shares', body)).status).toBe(201);
+    expect((await listFor(sam.request)).map((n) => n.kind)).toEqual(['invited']);
+  });
 
   test('an invitation to an email with no account yet notifies nobody', async () => {
     const invite = await ctx.authed('POST', '/api/v1/shares', {
