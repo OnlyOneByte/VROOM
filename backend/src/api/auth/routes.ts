@@ -26,6 +26,7 @@ import { decideSignup } from '../signup/policy';
 import {
   activeInviteFor,
   becomesFirstAdmin,
+  confirmListedAdminOnSignIn,
   consumeInvite,
   hasShareInvite,
   markAdminAssigned,
@@ -668,6 +669,14 @@ routes.get('/callback/:authProvider', authRateLimiter, async (c) => {
   if (existingAuthRow) {
     userId = existingAuthRow.userId;
     await updateExistingUserProfile(userId, existingAuthRow.id, userInfo);
+    const listedAdmin = userId;
+    if (
+      await appContext().asyncDb.transaction((tx) =>
+        confirmListedAdminOnSignIn(tx, listedAdmin, userInfo.email)
+      )
+    ) {
+      logger.info('Listed admin account confirmed at sign-in', { userId });
+    }
     await attachPendingInvitesOnSignIn(userId);
   } else {
     const resolution = await resolveNewUser(authProviderId, userInfo);
