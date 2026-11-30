@@ -14,7 +14,11 @@ import type { CategorySetting, PhotoCategory, StorageConfig } from '../../types'
 import { DEFAULT_STORAGE_CONFIG, PHOTO_CATEGORIES } from '../../types';
 import { decrypt, encrypt, secretContextOf } from '../../utils/encryption';
 import { logger } from '../../utils/logger';
-import { assertSafeOutboundUrl, privateEndpointPolicyFor } from '../../utils/outbound-url';
+import {
+  assertSafeOutboundUrl,
+  explainRefusal,
+  privateEndpointPolicyFor,
+} from '../../utils/outbound-url';
 import { consumePending, getPendingEmail } from '../../utils/pending-credentials';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { SIGN_IN_PROVIDERS } from '../auth/providers/registry';
@@ -254,7 +258,12 @@ async function assertOwnerMayReach(
   const entry = TARGET_FIELD_LABELS[domain];
   const target = entry ? config?.[entry[0]] : undefined;
   if (entry && typeof target === 'string') {
-    assertSafeOutboundUrl(target, entry[1], await privateEndpointPolicyFor(ownerId));
+    const policy = await privateEndpointPolicyFor(ownerId);
+    try {
+      assertSafeOutboundUrl(target, entry[1], policy);
+    } catch (error) {
+      throw await explainRefusal(error);
+    }
   }
 }
 
