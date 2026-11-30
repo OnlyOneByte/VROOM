@@ -54,6 +54,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await settlePushDeliveries();
   setPushSenderForTest(null);
+  await allowNotificationInserts();
   ctx.close();
 });
 
@@ -72,7 +73,7 @@ async function invitee(name: string): Promise<Invitee> {
 async function refuseNotificationInserts() {
   if (ACTIVE_DIALECT === 'pg') {
     await ctx.sql.run(
-      "CREATE FUNCTION refuse_notes() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$ LANGUAGE plpgsql"
+      "CREATE OR REPLACE FUNCTION refuse_notes() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$ LANGUAGE plpgsql"
     );
     await ctx.sql.run(
       'CREATE TRIGGER refuse_notes BEFORE INSERT ON share_notifications FOR EACH ROW EXECUTE FUNCTION refuse_notes()'
@@ -85,11 +86,12 @@ async function refuseNotificationInserts() {
 }
 
 async function allowNotificationInserts() {
-  await ctx.sql.run(
-    ACTIVE_DIALECT === 'pg'
-      ? 'DROP TRIGGER refuse_notes ON share_notifications'
-      : 'DROP TRIGGER refuse_notes'
-  );
+  if (ACTIVE_DIALECT === 'pg') {
+    await ctx.sql.run('DROP TRIGGER IF EXISTS refuse_notes ON share_notifications');
+    await ctx.sql.run('DROP FUNCTION IF EXISTS refuse_notes()');
+    return;
+  }
+  await ctx.sql.run('DROP TRIGGER IF EXISTS refuse_notes');
 }
 
 async function shareIdOf(userId: string): Promise<string> {
@@ -214,6 +216,32 @@ describe('sharing notifications', () => {
     await allowNotificationInserts();
     expect((await ctx.authed('POST', '/api/v1/shares', body)).status).toBe(201);
     expect((await listFor(sam.request)).map((n) => n.kind)).toEqual(['invited']);
+  });
+
+  test('sending an invitation again saves its notification with the renewal, or neither', async () => {
+    const tess = await invitee('Tess');
+    const invite = await ctx.authed('POST', '/api/v1/shares', {
+      vehicleId,
+      email: tess.email,
+      level: 'viewer',
+    });
+    const shareId = (await json<DataEnvelope<{ id: string }>>(invite)).data.id;
+    const expiry = async () =>
+      (
+        (await ctx.sql.get('SELECT expires_at AS e FROM vehicle_shares WHERE id = ?', [
+          shareId,
+        ])) as { e: number }
+      ).e;
+    await ctx.sql.run('UPDATE vehicle_shares SET expires_at = 1 WHERE id = ?', [shareId]);
+
+    await refuseNotificationInserts();
+    expect((await ctx.authed('POST', `/api/v1/shares/${shareId}/resend`)).status).toBe(500);
+    expect(Number(await expiry())).toBe(1);
+
+    await allowNotificationInserts();
+    expect((await ctx.authed('POST', `/api/v1/shares/${shareId}/resend`)).status).toBe(200);
+    expect(Number(await expiry())).toBeGreaterThan(1);
+    expect((await listFor(tess.request)).map((n) => n.kind)).toEqual(['invited', 'invited']);
   });
 
   test('an invitation to an email with no account yet notifies nobody', async () => {
