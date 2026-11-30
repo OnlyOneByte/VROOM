@@ -332,32 +332,15 @@ function withoutShareOwner<T extends { ownerId: string }>(c: Context, share: T):
   return rest as T;
 }
 
-async function membersShownFinancials(ownerId: string): Promise<Set<string>> {
-  const owned = appContext()
-    .asyncDb.select({ id: vehicles.id })
-    .from(vehicles)
-    .where(eq(vehicles.userId, ownerId));
-  const rows = await appContext()
-    .asyncDb.select({
-      vehicleId: permissionOverrides.scopeId,
-      userId: permissionOverrides.userId,
-      permission: permissionOverrides.permission,
-    })
-    .from(permissionOverrides)
-    .where(
-      and(
-        eq(permissionOverrides.scope, 'vehicle'),
-        eq(permissionOverrides.effect, 'allow'),
-        inArray(permissionOverrides.scopeId, owned),
-        inArray(permissionOverrides.permission, [...FINANCIAL_READS])
-      )
-    );
-  const counts = new Map<string, number>();
-  for (const row of rows) {
-    const key = `${row.vehicleId} ${row.userId}`;
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  return new Set([...counts].filter(([, n]) => n === FINANCIAL_READS.length).map(([k]) => k));
+async function withFinancials(share: GrantedShare): Promise<GrantedShare> {
+  if (share.status !== 'accepted' || !share.sharedWithId) return share;
+  const vehicle: Resource = { kind: 'vehicle', vehicleId: share.vehicleId };
+  const member = await resolverFor(share.sharedWithId, [vehicle]);
+  const decisions = FINANCIAL_READS.map((permission) => member.can(permission, vehicle));
+  const showsFinancials = decisions.every((d) => d.allow);
+  const financialsViaRole =
+    showsFinancials && decisions.some((d) => d.allow && d.via !== 'override');
+  return { ...share, showsFinancials, financialsViaRole };
 }
 
 routes.get('/granted', authorize(ownAccount), async (c) => {
@@ -365,12 +348,11 @@ routes.get('/granted', authorize(ownAccount), async (c) => {
   const shares = await repos().vehicleShares.findByOwner(user.id);
   const members = shares.flatMap((s) => (s.sharedWithId ? [s.sharedWithId] : []));
   const used = await repos().photos.bytesAddedBy(user.id, [...new Set(members)]);
-  const shown = await membersShownFinancials(user.id);
+  const withAccess = await Promise.all(shares.map(withFinancials));
   const response: ApiResponse<GrantedShare[]> = {
     success: true,
-    data: shares.map((s) => ({
+    data: withAccess.map((s) => ({
       ...s,
-      showsFinancials: s.showsFinancials || shown.has(`${s.vehicleId} ${s.sharedWithId ?? ''}`),
       photoBytes: s.sharedWithId ? (used.get(s.sharedWithId) ?? 0) : 0,
       photoCapBytes: CONFIG.shareePhotoCapBytes,
     })),
@@ -430,7 +412,7 @@ routes.put(
     );
     return c.json({
       success: true,
-      data: withoutShareOwner(c, toOwnerView(updated)),
+      data: withoutShareOwner(c, await withFinancials(toOwnerView(updated))),
       message: 'Share level updated',
     });
   }

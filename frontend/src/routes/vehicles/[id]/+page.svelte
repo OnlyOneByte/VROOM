@@ -1048,7 +1048,13 @@
 		</div>
 		{#if isOwner && !showingCachedVehicle && hasOpenedShare}
 			{#await loadShareDialog() then { default: ShareVehicleDialog }}
-				<ShareVehicleDialog bind:open={shareOpen} {vehicleId} vehicleName={vehicleDisplayName} />
+				<ShareVehicleDialog
+					bind:open={shareOpen}
+					{vehicleId}
+					vehicleName={vehicleDisplayName}
+					canShareFinancials={isOwner}
+					canAddCoOwner={isOwner}
+				/>
 			{/await}
 		{/if}
 

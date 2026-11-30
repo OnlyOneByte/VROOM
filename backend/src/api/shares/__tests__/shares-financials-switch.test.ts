@@ -128,6 +128,47 @@ describe('the "Show loan and insurance details" switch', () => {
     expect(await seesLoan(member)).toBe(false);
   });
 
+  test('reads from what the person can actually see, marking access that comes from a role', async () => {
+    const member = await createInvitee(ctx, 'fin-role');
+    const share = await invite(ctx.authed, member);
+    await accept(member, share.id);
+    await ctx.sql.run(
+      "INSERT INTO roles (id, scope, name) VALUES ('custom-books', 'vehicle', 'Books')"
+    );
+    await ctx.sql.run(
+      "INSERT INTO role_permissions (role_id, permission) VALUES ('custom-books', 'vehicle.financing.read'), ('custom-books', 'vehicle.insurance.read')"
+    );
+    await ctx.sql.run(
+      "INSERT INTO role_assignments (id, user_id, role_id, scope_id) VALUES ('ra-books', ?, 'custom-books', ?)",
+      [member.id, vehicleId]
+    );
+
+    const row = await ctx.authed('GET', '/api/v1/shares/granted');
+    const rows = (
+      await json<
+        DataEnvelope<{ id: string; showsFinancials: boolean; financialsViaRole: boolean }[]>
+      >(row)
+    ).data;
+    expect(rows.find((r) => r.id === share.id)).toMatchObject({
+      showsFinancials: true,
+      financialsViaRole: true,
+    });
+
+    expect((await setSwitch(ctx.authed, share.id, true)).status).toBe(200);
+    expect((await granted(share.id))?.showsFinancials).toBe(true);
+  });
+
+  test('a level change reports the switch as it really is', async () => {
+    const member = await createInvitee(ctx, 'fin-level');
+    const share = await invite(ctx.authed, member, { showFinancials: true });
+    await accept(member, share.id);
+
+    const changed = await ctx.authed('PUT', `/api/v1/shares/${share.id}`, { level: 'editor' });
+    const body =
+      await json<DataEnvelope<{ showsFinancials: boolean; financialsViaRole: boolean }>>(changed);
+    expect(body.data).toMatchObject({ showsFinancials: true, financialsViaRole: false });
+  });
+
   test('co-owners always see the details, and nobody switches their own', async () => {
     const coOwner = await createInvitee(ctx, 'fin-always');
     await coOwner.acceptShare(vehicleId, 'co_owner');

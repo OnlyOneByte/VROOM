@@ -20,6 +20,7 @@ export interface GrantedShare extends VehicleShare {
 	photoBytes?: number;
 	photoCapBytes?: number;
 	showsFinancials?: boolean;
+	financialsViaRole?: boolean;
 }
 
 export interface CreateShareRequest {

@@ -64,12 +64,21 @@ async function settle(): Promise<void> {
 	}
 }
 
-function mount(props: { open?: boolean; vehicleId?: string | null } = {}) {
+function mount(
+	props: {
+		open?: boolean;
+		vehicleId?: string | null;
+		canAddCoOwner?: boolean;
+		canShareFinancials?: boolean;
+	} = {}
+) {
 	return render(ShareVehicleDialog, {
 		props: {
 			open: props.open ?? true,
 			vehicleId: props.vehicleId === undefined ? 'v1' : props.vehicleId,
-			vehicleName: 'Daily Driver'
+			vehicleName: 'Daily Driver',
+			canAddCoOwner: props.canAddCoOwner ?? true,
+			canShareFinancials: props.canShareFinancials ?? true
 		}
 	});
 }
@@ -269,8 +278,8 @@ describe('ShareVehicleDialog inviting', () => {
 		mount();
 		await settle();
 
-		await pickOption(document.getElementById('share-level') as HTMLElement, /Editor/);
-		expect(document.getElementById('share-level')).toHaveTextContent('Editor');
+		await fireEvent.click(screen.getByRole('radio', { name: /^Editor/ }));
+		expect(screen.getByRole('radio', { name: /^Editor/ })).toBeChecked();
 
 		await fireEvent.input(emailInput(), { target: { value: 'pat@example.com' } });
 		await fireEvent.click(sendButton());
@@ -283,7 +292,57 @@ describe('ShareVehicleDialog inviting', () => {
 			showFinancials: false
 		});
 		expect(toastSuccess).toHaveBeenCalledWith('Invited pat@example.com as editor');
-		expect(document.getElementById('share-level')).toHaveTextContent('Viewer');
+		expect(screen.getByRole('radio', { name: /^Viewer/ })).toBeChecked();
+	});
+
+	test('the three roles are described; a co-owner always sees loan details', async () => {
+		mount();
+		await settle();
+
+		const roles = screen.getAllByRole('radio').map(r => r.getAttribute('data-value'));
+		expect(roles).toEqual(['viewer', 'editor', 'co_owner']);
+		expect(screen.getByText(/except deleting or transferring the car/)).toBeInTheDocument();
+
+		await fireEvent.click(screen.getByRole('radio', { name: /^Co-owner/ }));
+		expect(screen.queryByRole('switch', { name: 'Show loan and insurance details' })).toBeNull();
+		expect(
+			screen.getByText('Co-owners always see loan and insurance details.')
+		).toBeInTheDocument();
+		await fireEvent.input(emailInput(), { target: { value: 'pat@example.com' } });
+		await fireEvent.click(sendButton());
+		await settle();
+		expect(invite).toHaveBeenCalledWith(
+			expect.objectContaining({ level: 'co_owner', showFinancials: false })
+		);
+	});
+
+	test('someone who cannot add a co-owner or share loan details is not offered either', async () => {
+		listGranted.mockResolvedValue([
+			share({ status: 'accepted', sharedWithName: 'Sam', showsFinancials: true })
+		]);
+		mount({ canAddCoOwner: false, canShareFinancials: false });
+		await settle();
+
+		expect(screen.queryByRole('radio', { name: /^Co-owner/ })).toBeNull();
+		expect(screen.queryByRole('switch', { name: 'Show loan and insurance details' })).toBeNull();
+		expect(screen.queryByRole('switch', { name: /for Sam/ })).toBeNull();
+		expect(screen.getByText('On')).toBeInTheDocument();
+	});
+
+	test('access that comes from a role reads as on, marked via role, with no switch', async () => {
+		listGranted.mockResolvedValue([
+			share({
+				status: 'accepted',
+				sharedWithName: 'Sam',
+				showsFinancials: true,
+				financialsViaRole: true
+			})
+		]);
+		mount();
+		await settle();
+
+		expect(screen.getByText('On · via role')).toBeInTheDocument();
+		expect(screen.queryByRole('switch', { name: /for Sam/ })).toBeNull();
 	});
 
 	test('shows Sending… while the invitation is in flight', async () => {
