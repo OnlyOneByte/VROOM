@@ -84,6 +84,7 @@ export const INCOMPLETE_FUEL_REASON =
 
 let queueOwner: string | null = null;
 let outboxOwner: string | null = null;
+let outboxBroken = false;
 let queueReady: Promise<void> = Promise.resolve();
 const loadListeners = new Set<() => void>();
 
@@ -96,6 +97,7 @@ export function setOfflineQueueOwner(userId: string | null): void {
 	queueOwner = userId;
 	outboxOwner = null;
 	if (userId && browser && hasOutboxDb()) {
+		outboxBroken = false;
 		offlineExpenseQueue.current = [];
 		queueReady = loadOutbox(userId);
 		return;
@@ -103,11 +105,34 @@ export function setOfflineQueueOwner(userId: string | null): void {
 	queueReady = Promise.resolve();
 	if (userId) adoptUnscopedQueue();
 	offlineExpenseQueue.current = loadOfflineExpenses();
-	notifyQueueLoaded();
+	if (userId) notifyQueueLoaded();
 }
 
 export function offlineQueueReady(): Promise<void> {
 	return queueReady;
+}
+
+export async function refreshOfflineQueue(): Promise<void> {
+	await queueReady;
+	const owner = outboxOwner;
+	if (!owner) return;
+	try {
+		const stored = await updateOutbox(owner, () => null);
+		if (owner === outboxOwner) offlineExpenseQueue.current = stored.map(normalizeQueued);
+	} catch (error) {
+		if (import.meta.env.DEV) console.error('Failed to read the offline outbox:', error);
+	}
+}
+
+const outboxChannel =
+	browser && typeof BroadcastChannel !== 'undefined'
+		? new BroadcastChannel('vroom_offline_outbox')
+		: null;
+
+if (outboxChannel) {
+	outboxChannel.onmessage = event => {
+		if (event.data === outboxOwner) void refreshOfflineQueue();
+	};
 }
 
 export function onOfflineQueueLoaded(listener: () => void): () => void {
@@ -127,6 +152,7 @@ async function loadOutbox(owner: string): Promise<void> {
 		if (import.meta.env.DEV) console.error('Failed to open the offline outbox:', error);
 	}
 	if (queueOwner !== owner) return;
+	outboxBroken = !loaded;
 	if (loaded) {
 		outboxOwner = owner;
 		offlineExpenseQueue.current = loaded;
@@ -157,6 +183,7 @@ function readLocalQueue(key: string): OfflineExpense[] | null {
 async function moveLocalQueueToOutbox(owner: string): Promise<OfflineExpense[]> {
 	const sources = [queueStorageKey(owner), OFFLINE_STORAGE_KEY].map(key => ({
 		key,
+		raw: localStorage.getItem(key),
 		rows: readLocalQueue(key)
 	}));
 	const legacy = sources.flatMap(source => source.rows ?? []);
@@ -166,7 +193,11 @@ async function moveLocalQueueToOutbox(owner: string): Promise<OfflineExpense[]> 
 		const added = legacy.filter(row => !ids.has(row.id) && ids.add(row.id));
 		return [...rows, ...added].map(normalizeQueued);
 	});
-	for (const source of sources) if (source.rows) localStorage.removeItem(source.key);
+	for (const source of sources) {
+		if (source.rows && localStorage.getItem(source.key) === source.raw) {
+			localStorage.removeItem(source.key);
+		}
+	}
 	return stored.map(normalizeQueued);
 }
 
@@ -343,6 +374,7 @@ async function changeOutbox(
 	try {
 		const stored = await updateOutbox(owner, rows => change(rows.map(normalizeQueued)));
 		if (owner === outboxOwner) offlineExpenseQueue.current = stored.map(normalizeQueued);
+		outboxChannel?.postMessage(owner);
 		return true;
 	} catch (error) {
 		if (import.meta.env.DEV) console.error('Failed to save offline expenses:', error);
@@ -357,7 +389,9 @@ function changeQueue(
 	owner: string | null = queueOwner
 ): Promise<boolean> {
 	if (!browser) return Promise.resolve(false);
-	if (owner === null || !hasOutboxDb()) return Promise.resolve(changeLocalQueue(change, owner));
+	if (owner === null || !hasOutboxDb() || outboxBroken) {
+		return Promise.resolve(changeLocalQueue(change, owner));
+	}
 	const write = outboxWrites.then(() => changeOutbox(change, owner));
 	outboxWrites = write.catch(() => undefined);
 	return write;

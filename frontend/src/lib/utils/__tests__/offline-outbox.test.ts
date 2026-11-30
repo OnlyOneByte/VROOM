@@ -206,6 +206,42 @@ describe('the offline outbox in IndexedDB', () => {
 		expect(await storedOutbox('bob')).toBeUndefined();
 	});
 
+	it('a localStorage queue written while the copy is in flight is kept for the next start', async () => {
+		ls.setItem(scoped('alice'), JSON.stringify([row('a1')]));
+		const { storage, queue } = await openApp();
+
+		storage.setOfflineQueueOwner('alice');
+		ls.setItem(scoped('alice'), JSON.stringify([row('a1'), row('late')]));
+		await storage.offlineQueueReady();
+
+		expect(ids(queue.current)).toEqual(['a1']);
+		expect(ls.getItem(scoped('alice'))).not.toBeNull();
+		const next = await signIn('alice');
+		expect(ids(next.queue.current)).toEqual(['a1', 'late']);
+	});
+
+	it('another tab sees what this tab changed before it syncs', async () => {
+		const first = await signIn('alice');
+		expect(await first.storage.addOfflineExpense(input)).toBe(true);
+		const second = await signIn('alice');
+		const [queued] = second.storage.getPendingExpenses();
+
+		await first.storage.removeOfflineExpense(queued!.id);
+		expect(await first.storage.addOfflineExpense({ ...input, amount: 7 })).toBe(true);
+		await second.storage.refreshOfflineQueue();
+
+		expect(second.storage.getPendingExpenses().map(entry => entry.amount)).toEqual([7]);
+	});
+
+	it('another tab open on the same account updates its list when this tab changes the outbox', async () => {
+		const first = await signIn('alice');
+		const second = await signIn('alice');
+
+		expect(await first.storage.addOfflineExpense(input)).toBe(true);
+
+		await vi.waitFor(() => expect(second.queue.current).toHaveLength(1));
+	});
+
 	it('falls back to localStorage when IndexedDB cannot be opened', async () => {
 		vi.stubGlobal('indexedDB', {
 			open: () => {
@@ -223,5 +259,7 @@ describe('the offline outbox in IndexedDB', () => {
 
 		expect(JSON.parse(ls.getItem(scoped('alice'))!)).toHaveLength(1);
 		expect(storage.getPendingExpenses()).toHaveLength(1);
+		expect(await storage.addOfflineExpense(input, [], 'cid-carol', 'carol')).toBe(true);
+		expect(JSON.parse(ls.getItem(scoped('carol'))!)).toHaveLength(1);
 	});
 });

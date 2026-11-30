@@ -21,7 +21,7 @@ import {
 	INCOMPLETE_FUEL_REASON,
 	isIncompleteFuelExpense,
 	loadOfflineExpenses,
-	offlineQueueReady,
+	refreshOfflineQueue,
 	onOfflineQueueLoaded,
 	loadPendingPhotos,
 	markExpenseAsSynced,
@@ -202,7 +202,7 @@ class SyncManager {
 		syncState.current = 'syncing';
 
 		try {
-			await offlineQueueReady();
+			await refreshOfflineQueue();
 			const pendingExpenses = options.skipConflicted ? retryableExpenses() : getPendingExpenses();
 			const result = await this.syncExpenses(pendingExpenses);
 
@@ -420,6 +420,7 @@ class SyncManager {
 	private async retrySingleExpense(expense: OfflineExpense): Promise<void> {
 		if (!onlineStatus.current) return;
 
+		await refreshOfflineQueue();
 		if (!getPendingExpenses().some(e => e.id === expense.id)) return;
 
 		try {
