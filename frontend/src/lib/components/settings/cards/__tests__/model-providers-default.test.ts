@@ -111,11 +111,11 @@ describe('choosing which assistant provider is used', () => {
 					}) as unknown as MediaQueryList
 			);
 			const scrolled: Element[] = [];
-			const scroll = vi
-				.spyOn(Element.prototype, 'scrollIntoView')
-				.mockImplementation(function (this: Element) {
-					scrolled.push(this);
-				});
+			const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (
+				this: Element
+			) {
+				scrolled.push(this);
+			});
 			try {
 				getProviders.mockResolvedValue([OLDER, NEWER]);
 				await mount();
