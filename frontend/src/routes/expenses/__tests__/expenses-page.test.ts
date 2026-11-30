@@ -5,7 +5,9 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import type { Expense, UserSettings, Vehicle } from '#lib/types/index.ts';
 import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
-import { offlineExpenseQueue } from '#lib/stores/offline.svelte.ts';
+import { offlineChangeQueue, offlineExpenseQueue } from '#lib/stores/offline.svelte.ts';
+import { pendingAmountsByMonth } from '#lib/utils/sync/pending-rows.ts';
+import { resetPendingEdits, scheduleEdit } from '#lib/utils/pending-edits.svelte.ts';
 
 vi.mock('$app/navigation', () => ({
 	goto: vi.fn(() => Promise.resolve()),
@@ -40,16 +42,20 @@ vi.mock('#lib/components/expenses/OfflineExpenseCards.svelte', () => ({
 	}
 }));
 
-const { getAllExpenses, getExpenseCount, downloadExpensesCsv, getVehicles } = vi.hoisted(() => ({
-	getAllExpenses: vi.fn(),
-	getExpenseCount: vi.fn<() => Promise<number>>(),
-	downloadExpensesCsv: vi.fn<(params: Record<string, unknown>) => Promise<void>>(),
-	getVehicles: vi.fn<() => Promise<Vehicle[]>>()
-}));
+const { getAllExpenses, getExpenseCount, downloadExpensesCsv, getVehicles, getMonthlyTotals } =
+	vi.hoisted(() => ({
+		getMonthlyTotals: vi.fn<() => Promise<{ month: string; amount: number }[]>>(),
+		getAllExpenses: vi.fn(),
+		getExpenseCount: vi.fn<() => Promise<number>>(),
+		downloadExpensesCsv: vi.fn<(params: Record<string, unknown>) => Promise<void>>(),
+		getVehicles: vi.fn<() => Promise<Vehicle[]>>()
+	}));
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: {
 		getAllExpenses: (...args: unknown[]) => getAllExpenses(...args),
 		getExpenseCount: () => getExpenseCount(),
+		getMonthlyTotals: () => getMonthlyTotals(),
+		updateExpense: () => new Promise(() => undefined),
 		downloadExpensesCsv: (params: Record<string, unknown>) => downloadExpensesCsv(params)
 	}
 }));
@@ -177,10 +183,12 @@ beforeEach(() => {
 	getAllExpenses.mockResolvedValue(pageOf(ROWS));
 	getExpenseCount.mockResolvedValue(1);
 	downloadExpensesCsv.mockResolvedValue();
+	getMonthlyTotals.mockResolvedValue([]);
 });
 
 afterEach(() => {
 	offlineExpenseQueue.current = [];
+	offlineChangeQueue.current = [];
 });
 
 const SEARCH_DEBOUNCE_WAIT = { timeout: 4000 };
@@ -814,5 +822,50 @@ describe('/expenses import and export', () => {
 
 		await waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('false'));
 		expect(downloadExpensesCsv).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('/expenses with changes queued offline', () => {
+	const MAY = [...pendingAmountsByMonth(ROWS).keys()][0]!;
+	const queued = (kind: 'update' | 'delete') => ({
+		kind,
+		id: `change-${kind}`,
+		serverId: 'e1',
+		vehicleId: 'v1',
+		baseUpdatedAt: ROWS[0]!.updatedAt,
+		...(kind === 'update' && { changes: { amount: 60 } }),
+		timestamp: 1
+	});
+
+	test('the month total and count follow a queued edit and a queued delete', async () => {
+		getMonthlyTotals.mockResolvedValue([{ month: MAY, amount: 45.5 }]);
+		offlineChangeQueue.current = [queued('update')];
+		await mountLoaded();
+
+		await waitFor(() =>
+			expect((captured.table['monthTotals'] as Map<string, number>).get(MAY)).toBeCloseTo(60)
+		);
+
+		offlineChangeQueue.current = [queued('delete')];
+		await waitFor(() =>
+			expect((captured.table['monthTotals'] as Map<string, number>).get(MAY)).toBeCloseTo(0)
+		);
+		expect(screen.getByText(/^0 expenses/)).toBeInTheDocument();
+	});
+
+	test('an expense with an online edit in flight and a queued edit is counted once', async () => {
+		getMonthlyTotals.mockResolvedValue([{ month: MAY, amount: 45.5 }]);
+		const before = ROWS[0]!;
+		scheduleEdit(before, { ...before, amount: 100 }, { ...before, amount: 100 });
+		offlineChangeQueue.current = [queued('update')];
+		try {
+			await mountLoaded();
+
+			await waitFor(() =>
+				expect((captured.table['monthTotals'] as Map<string, number>).get(MAY)).toBeCloseTo(60)
+			);
+		} finally {
+			resetPendingEdits();
+		}
 	});
 });

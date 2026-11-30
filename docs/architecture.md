@@ -84,6 +84,8 @@ SQLite via `bun:sqlite` + Drizzle by default. When `DATABASE_URL` is a `postgres
 applies them locally. Do not use `drizzle-kit push` against a real database — it diffs the
 schema directly and will offer to drop columns.
 
+Every statement is a round trip, and on a networked Postgres that means a network RTT. Before you add or change a query, read the [query performance checklist](conventions/QueryPerformance.md). `backend/query-budgets.json` caps the round trips of key routes on both databases, and `src/__tests__/query-budgets.test.ts` enforces those caps in CI.
+
 Migrations start from a single `0000_baseline`. A database created before that baseline cannot
 migrate in place; the deployment guide covers how to move one forward.
 
