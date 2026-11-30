@@ -567,6 +567,26 @@ routes.get('/callback/link/:authProvider', authRateLimiter, async (c) => {
   return c.redirect(profileRedirect('success=linked'));
 });
 
+async function signInExistingUser(
+  authRow: { id: string; userId: string },
+  userInfo: Parameters<typeof updateExistingUserProfile>[2] & { email: string }
+): Promise<{ userId: string } | { redirect: string }> {
+  const { userId } = authRow;
+  if (await isDisabledAccount(userId)) {
+    return { redirect: `${CONFIG.frontend.url}/auth?auth_error=account_disabled` };
+  }
+  await updateExistingUserProfile(userId, authRow.id, userInfo);
+  if (
+    await appContext().asyncDb.transaction((tx) =>
+      confirmListedAdminOnSignIn(tx, userId, userInfo.email)
+    )
+  ) {
+    logger.info('Listed admin account confirmed at sign-in', { userId });
+  }
+  await attachPendingInvitesOnSignIn(userId);
+  return { userId };
+}
+
 async function isDisabledAccount(userId: string): Promise<boolean> {
   const [row] = await appContext()
     .asyncDb.select({ disabledAt: users.disabledAt })
@@ -680,27 +700,11 @@ routes.get('/callback/:authProvider', authRateLimiter, async (c) => {
     userInfo.providerAccountId
   );
 
-  let userId: string;
-  if (existingAuthRow) {
-    userId = existingAuthRow.userId;
-    if (await isDisabledAccount(userId)) {
-      return c.redirect(authRedirect('auth_error=account_disabled'));
-    }
-    await updateExistingUserProfile(userId, existingAuthRow.id, userInfo);
-    const signedIn = existingAuthRow.userId;
-    if (
-      await appContext().asyncDb.transaction((tx) =>
-        confirmListedAdminOnSignIn(tx, signedIn, userInfo.email)
-      )
-    ) {
-      logger.info('Listed admin account confirmed at sign-in', { userId });
-    }
-    await attachPendingInvitesOnSignIn(userId);
-  } else {
-    const resolution = await resolveNewUser(authProviderId, userInfo);
-    if ('redirect' in resolution) return c.redirect(resolution.redirect);
-    userId = resolution.userId;
-  }
+  const signIn = existingAuthRow
+    ? await signInExistingUser(existingAuthRow, userInfo)
+    : await resolveNewUser(authProviderId, userInfo);
+  if ('redirect' in signIn) return c.redirect(signIn.redirect);
+  const { userId } = signIn;
 
   if (!(await createAuthSession(c, userId, authProviderId, userInfo.providerAccountId))) {
     return c.redirect(authRedirect('auth_error=invalid_state'));

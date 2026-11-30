@@ -382,11 +382,6 @@ export function assertSafeOutboundUrl(
     const address = literalAddress(host) ?? (isLocalhostName(host) ? '127.0.0.1' : null);
     assertTargetAllowed(kind, url, address, label, policy);
   } else if (url.protocol !== 'https:' && !mayReachPrivateByName(policy, url)) {
-    if (policy.adminOnly) {
-      throw new AdminOnlyTargetError(
-        `${label} must use https, or point to the private network as this server's admin`
-      );
-    }
     throw new EndpointNotAllowedError(`${label} must use https`);
   }
   return url;

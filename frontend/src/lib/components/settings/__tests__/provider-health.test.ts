@@ -35,7 +35,7 @@ describe('ProviderHealth', () => {
 			props: { provider: provider('admin_only'), onFix: vi.fn(), onUpdated: vi.fn() }
 		});
 		expect(screen.getByText('Private network targets need an admin.')).toBeTruthy();
-		expect(screen.getByText(/Sign in again as the listed admin/)).toBeTruthy();
+		expect(screen.getByText(/If you're this server's listed admin, sign in again/)).toBeTruthy();
 		expect(screen.queryByText("Couldn't connect.")).toBeNull();
 	});
 

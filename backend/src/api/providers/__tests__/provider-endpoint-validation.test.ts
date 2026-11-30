@@ -628,6 +628,28 @@ describe('with ADMIN_EMAILS set, only admins reach private targets', () => {
       'INSERT INTO role_assignments (id, user_id, role_id, scope_id, granted_by) VALUES (?, ?, ?, NULL, ?)',
       [`ra-${memberId}`, memberId, builtInRoleId('admin'), ctx.user.id]
     );
+    await ctx.sql.run('UPDATE users SET disabled_at = ? WHERE id = ?', [Date.now(), memberId]);
+    const policy = await privateEndpointPolicyFor(memberId);
+    const handler = s3RequestHandlerFor(policy) as unknown as {
+      handle: (request: unknown) => Promise<unknown>;
+    };
+    await expect(
+      handler.handle({
+        protocol: 'http:',
+        hostname: '192.168.1.20',
+        port: 9000,
+        path: '/',
+        method: 'GET',
+        headers: {},
+      })
+    ).rejects.toThrow(ValidationError);
+  });
+
+  test('a disabled admin gets the admin-only policy, checked without a request', async () => {
+    await ctx.sql.run(
+      'INSERT INTO role_assignments (id, user_id, role_id, scope_id, granted_by) VALUES (?, ?, ?, NULL, ?)',
+      [`ra-${memberId}`, memberId, builtInRoleId('admin'), ctx.user.id]
+    );
     expect((await privateEndpointPolicyFor(memberId)).allowAll).toBe(true);
     await ctx.sql.run('UPDATE users SET disabled_at = ? WHERE id = ?', [Date.now(), memberId]);
     expect(await privateEndpointPolicyFor(memberId)).toMatchObject({

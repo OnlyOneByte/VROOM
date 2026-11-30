@@ -39,17 +39,26 @@ async function storageProvider(): Promise<string> {
 }
 
 describe('a private target refused because its owner is not an admin', () => {
-  test('is refused with its own error, which is still an endpoint refusal', async () => {
-    for (const raw of ['http://192.168.1.20:9000', 'http://nas.home.example:9000']) {
-      let refusal: unknown;
-      try {
-        assertSafeOutboundUrl(raw, 'S3 endpoint', ADMIN_ONLY_PRIVATE);
-      } catch (error) {
-        refusal = error;
-      }
-      expect(refusal).toBeInstanceOf(AdminOnlyTargetError);
-      expect(refusal).toBeInstanceOf(EndpointNotAllowedError);
+  test('a private address is refused with its own error, which is still an endpoint refusal', () => {
+    let refusal: unknown;
+    try {
+      assertSafeOutboundUrl('http://192.168.1.20:9000', 'S3 endpoint', ADMIN_ONLY_PRIVATE);
+    } catch (error) {
+      refusal = error;
     }
+    expect(refusal).toBeInstanceOf(AdminOnlyTargetError);
+    expect(refusal).toBeInstanceOf(EndpointNotAllowedError);
+  });
+
+  test('a public host over plain http keeps the plain https reason, not the admin one', () => {
+    let refusal: unknown;
+    try {
+      assertSafeOutboundUrl('http://s3.amazonaws.com', 'S3 endpoint', ADMIN_ONLY_PRIVATE);
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toBeInstanceOf(EndpointNotAllowedError);
+    expect(refusal).not.toBeInstanceOf(AdminOnlyTargetError);
   });
 
   test('a public https address is still fine for that owner', () => {

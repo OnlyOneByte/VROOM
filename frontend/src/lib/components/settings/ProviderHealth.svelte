@@ -45,7 +45,8 @@
 		},
 		admin_only: {
 			title: 'Private network targets need an admin.',
-			detail: 'Sign in again as the listed admin, then test again.'
+			detail:
+				"If you're this server's listed admin, sign in again, then test again. Otherwise, ask the admin or use a public https:// address."
 		}
 	};
 

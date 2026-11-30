@@ -8,7 +8,11 @@ import {
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../../../test-helpers/http-client';
-import { ALLOW_PRIVATE } from '../../../../../utils/outbound-url';
+import {
+  ADMIN_ONLY_PRIVATE,
+  AdminOnlyTargetError,
+  ALLOW_PRIVATE,
+} from '../../../../../utils/outbound-url';
 import { ProviderConfigError } from '../storage-provider';
 import { parseMultistatus, WebDavProvider } from '../webdav-provider';
 
@@ -270,5 +274,16 @@ describe('WebDAV provider routes', () => {
       config: { url: 'https://evil.example.net/dav', username: 'me' },
     });
     expect(res.status).toBe(400);
+  });
+});
+
+describe('a connection test refused by the admin rule', () => {
+  test('keeps the admin-only reason instead of reporting the server as unreachable', async () => {
+    const p = new WebDavProvider(
+      { url: dav.url, username: dav.username },
+      dav.password,
+      ADMIN_ONLY_PRIVATE
+    );
+    await expect(p.healthCheck()).rejects.toBeInstanceOf(AdminOnlyTargetError);
   });
 });
