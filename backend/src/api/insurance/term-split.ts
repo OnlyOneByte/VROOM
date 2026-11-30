@@ -25,7 +25,9 @@ export async function storedTermSplit(
   termId: string,
   userId: string
 ): Promise<TermSplit | undefined> {
-  const rows = await repos().expenses.findBySource('insurance_term', termId, userId);
+  const rows = (await repos().expenses.findBySource('insurance_term', termId, userId)).sort(
+    (a, b) => a.vehicleId.localeCompare(b.vehicleId)
+  );
   const method = rows[0]?.splitMethod;
   const total = rows[0]?.groupTotal ?? 0;
   if (method === 'absolute') {
@@ -38,6 +40,12 @@ export async function storedTermSplit(
     return { method, allocations: percentagesFrom(rows, total) };
   }
   return undefined;
+}
+
+export function termSplitKey(split: TermSplit | undefined): string {
+  if (!split) return 'even';
+  const allocations = [...split.allocations].sort((a, b) => a.vehicleId.localeCompare(b.vehicleId));
+  return JSON.stringify({ ...split, allocations });
 }
 
 export function requestedTermSplit(

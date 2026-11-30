@@ -188,6 +188,7 @@
 	}
 
 	function setSplitMethod(method: typeof splitMethod) {
+		errors.split = undefined;
 		splitMethod = method;
 		splitAllocations = resetSplitAllocations(method, selectedVehicleIds);
 	}
@@ -199,6 +200,7 @@
 			selectedVehicleIds = [...selectedVehicleIds, id];
 		}
 		splitAllocations = resetSplitAllocations(splitMethod, selectedVehicleIds);
+		errors.split = undefined;
 	}
 
 	function splitProblem(): string | undefined {
@@ -520,7 +522,10 @@
 									{splitMethod}
 									allocations={splitAllocations}
 									onMethodChange={setSplitMethod}
-									onAllocationsChange={allocations => (splitAllocations = allocations)}
+									onAllocationsChange={allocations => {
+										splitAllocations = allocations;
+										errors.split = undefined;
+									}}
 								/>
 								{#if errors.split}
 									<FormFieldError id="split-error">{errors.split}</FormFieldError>

@@ -34,6 +34,14 @@ const TERM = {
   endDate: '2025-01-01T00:00:00.000Z',
 };
 
+const byVehicle = (split: unknown) => {
+  const { allocations, ...rest } = split as { allocations: Array<{ vehicleId: string }> };
+  return {
+    ...rest,
+    allocations: [...allocations].sort((a, b) => a.vehicleId.localeCompare(b.vehicleId)),
+  };
+};
+
 async function premiumRows(termId: string) {
   return (await ctx.sql.all(
     `SELECT vehicle_id, expense_amount, split_method FROM expenses
@@ -74,7 +82,7 @@ describe('an insurance term premium split by Fixed $ or %', () => {
     expect(res.status, JSON.stringify(body)).toBe(201);
     const termId = body.data.terms[0]?.id as string;
     expect(await amounts(termId)).toEqual({ [carA]: 90_000, [carB]: 30_000 });
-    expect(body.data.terms[0]?.premiumSplit).toEqual(splitConfig);
+    expect(byVehicle(body.data.terms[0]?.premiumSplit)).toEqual(byVehicle(splitConfig));
   });
 
   test('a % split is kept in proportion when the cost changes', async () => {
@@ -95,13 +103,15 @@ describe('an insurance term premium split by Fixed $ or %', () => {
 
     expect(updated.res.status, JSON.stringify(updated.body)).toBe(200);
     expect(await amounts(termId)).toEqual({ [carA]: 150_000, [carB]: 50_000 });
-    expect(updated.body.data.terms[0]?.premiumSplit).toEqual({
-      method: 'percentage',
-      allocations: [
-        { vehicleId: carA, percentage: 75 },
-        { vehicleId: carB, percentage: 25 },
-      ],
-    });
+    expect(byVehicle(updated.body.data.terms[0]?.premiumSplit)).toEqual(
+      byVehicle({
+        method: 'percentage',
+        allocations: [
+          { vehicleId: carA, percentage: 75 },
+          { vehicleId: carB, percentage: 25 },
+        ],
+      })
+    );
   });
 
   test('changing only the split rebuilds the premium rows', async () => {
@@ -220,6 +230,50 @@ describe('an insurance term premium split by Fixed $ or %', () => {
     const { res } = await createPolicy({ totalCost: 1200, splitConfig });
     expect(res.status).toBe(400);
     expect(await ctx.sql.all('SELECT id FROM insurance_policies')).toEqual([]);
+  });
+
+  test('the policy the term form loads carries the split, so a plain edit keeps it', async () => {
+    const splitConfig = {
+      method: 'absolute',
+      allocations: [
+        { vehicleId: carA, amount: 900 },
+        { vehicleId: carB, amount: 300 },
+      ],
+    };
+    const { body } = await createPolicy({ totalCost: 1200, splitConfig });
+    const termId = body.data.terms[0]?.id as string;
+
+    const res = await ctx.authed('GET', `/api/v1/insurance/${body.data.id}`);
+    const loaded = await json<DataEnvelope<Policy>>(res);
+    expect(res.status).toBe(200);
+    const saved = loaded.data.terms[0]?.premiumSplit;
+    expect(byVehicle(saved)).toEqual(byVehicle(splitConfig));
+
+    const updated = await updateTerm(body.data, { policyNumber: 'N-1', splitConfig: saved });
+    expect(updated.res.status, JSON.stringify(updated.body)).toBe(200);
+    expect(await amounts(termId)).toEqual({ [carA]: 90_000, [carB]: 30_000 });
+  });
+
+  test('the premium split can only be changed on the term', async () => {
+    const { body } = await createPolicy({ totalCost: 1200 });
+    const termId = body.data.terms[0]?.id as string;
+    const [row] = (await ctx.sql.all(
+      `SELECT group_id FROM expenses WHERE source_type = 'insurance_term' AND source_id = ?`,
+      [termId]
+    )) as Array<{ group_id: string }>;
+
+    const res = await ctx.authed('PUT', `/api/v1/expenses/split/${row?.group_id}`, {
+      splitConfig: {
+        method: 'absolute',
+        allocations: [
+          { vehicleId: carA, amount: 1100 },
+          { vehicleId: carB, amount: 100 },
+        ],
+      },
+    });
+
+    expect(res.status).toBe(400);
+    expect(await amounts(termId)).toEqual({ [carA]: 60_000, [carB]: 60_000 });
   });
 
   test('an even term reads back with no premium split', async () => {

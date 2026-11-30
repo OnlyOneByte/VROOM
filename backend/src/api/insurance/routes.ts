@@ -265,8 +265,10 @@ routes.post('/', zValidator('json', createPolicySchema), authorize(ownAccount), 
 routes.get('/:id', zValidator('param', idParamSchema), authorize(fromPolicyOwner), async (c) => {
   const user = c.get('user');
   const { id } = c.req.valid('param');
-  const policy = await validateInsuranceOwnership(id, user.id);
-  return c.json({ success: true, data: policyToApi(policy, await ownScale(c)) });
+  await validateInsuranceOwnership(id, user.id);
+  const policy = await repos().insurancePolicies.findById(id);
+  if (!policy) throw new NotFoundError('Insurance policy');
+  return c.json({ success: true, data: await ownPolicyToApi(policy, user.id, await ownScale(c)) });
 });
 
 routes.put(

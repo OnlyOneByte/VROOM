@@ -6,7 +6,7 @@ import { logger } from '../../utils/logger';
 import { formatNumberForMessage } from '../../utils/money';
 import { deleteStoredPhotoObjects, storedPhotoObjects } from '../photos/photo-service';
 import type { MonthlyPricedTerm, TermCoverageRow } from './repository';
-import type { TermSplit } from './term-split';
+import { type TermSplit, termSplitKey } from './term-split';
 
 export function vehicleIdsForTerm(
   termVehicleCoverage: readonly TermCoverageRow[],
@@ -201,7 +201,7 @@ function termExpenseInputsChanged(previous: TermExpenseParams, next: TermExpense
     !sameTime(previous.startDate, next.startDate) ||
     !sameTime(previous.endDate, next.endDate) ||
     previous.vehicleIds.join(',') !== next.vehicleIds.join(',') ||
-    JSON.stringify(previous.splitConfig ?? null) !== JSON.stringify(next.splitConfig ?? null)
+    termSplitKey(previous.splitConfig) !== termSplitKey(next.splitConfig)
   );
 }
 
