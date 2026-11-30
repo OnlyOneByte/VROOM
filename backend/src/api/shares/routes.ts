@@ -202,6 +202,16 @@ async function refuseOverSharee(
   removesOverrides: boolean
 ): Promise<void> {
   if (!share.sharedWithId || !ownerId || c.get('user').id === ownerId) return;
+  await refuseOverManager(
+    tx,
+    {
+      vehicleId: share.vehicleId,
+      ownerId,
+      actorId: c.get('user').id,
+      targetId: share.sharedWithId,
+    },
+    []
+  );
   const heldRows = await tx
     .select({ permission: rolePermissions.permission })
     .from(roleAssignments)
@@ -311,6 +321,10 @@ routes.post(
     return c.json(response, 201);
   }
 );
+
+function withoutShownBy({ financialsShownBy: _shownBy, ...share }: VehicleShare) {
+  return share;
+}
 
 function withoutShareOwner<T extends { ownerId: string }>(c: Context, share: T): T {
   if (share.ownerId === c.get('user').id) return share;
@@ -624,7 +638,7 @@ routes.post(
     );
     return c.json({
       success: true,
-      data: withoutShareOwner(c, updated),
+      data: withoutShareOwner(c, withoutShownBy(updated)),
       message: 'Invitation accepted',
     });
   }

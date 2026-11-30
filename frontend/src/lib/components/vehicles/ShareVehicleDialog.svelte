@@ -353,9 +353,11 @@
 							</div>
 							{#if offersFinancialsSwitch(share)}
 								<div class="mt-2 flex items-center justify-between gap-3">
-									<span class="text-sm" aria-hidden="true">Loan and insurance details</span>
+									<Label for="financials-{share.id}" class="text-sm font-normal">
+										Loan and insurance details<span class="sr-only"> for {personLabel(share)}</span>
+									</Label>
 									<Switch
-										aria-label="Show loan and insurance details to {personLabel(share)}"
+										id="financials-{share.id}"
 										aria-disabled={financialsId === share.id || undefined}
 										class="aria-disabled:cursor-wait"
 										bind:checked={() => !!share.showsFinancials, v => setFinancials(share, v)}

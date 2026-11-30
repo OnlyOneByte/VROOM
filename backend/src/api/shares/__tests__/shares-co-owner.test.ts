@@ -203,6 +203,19 @@ describe("a co-owner's per-person settings", () => {
     expect(onEditor.status).toBe(200);
     expect((await editor.request('GET', `/api/v1/vehicles/${vehicleId}`)).status).toBe(403);
 
+    const managerShare = await shareIdOf(manager.id);
+    const editorShare = await shareIdOf(editor.id);
+    const level = (by: Invitee | null, id: string, next: string) =>
+      (by ? by.request : ctx.authed)('PUT', `/api/v1/shares/${id}`, { level: next });
+    expect((await level(coOwner, managerShare, 'viewer')).status).toBe(403);
+    expect((await coOwner.request('DELETE', `/api/v1/shares/${managerShare}`)).status).toBe(403);
+    const switchOn = await coOwner.request('PUT', `/api/v1/shares/${managerShare}/financials`, {
+      show: true,
+    });
+    expect(switchOn.status).toBe(403);
+    expect((await level(coOwner, editorShare, 'viewer')).status).toBe(200);
+
+    expect((await level(null, managerShare, 'viewer')).status).toBe(200);
     const byOwner = await ctx.authed(
       'PUT',
       '/api/v1/overrides',

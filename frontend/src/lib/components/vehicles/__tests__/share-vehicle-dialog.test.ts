@@ -484,8 +484,8 @@ describe('ShareVehicleDialog loan and insurance details', () => {
 		mount();
 		await settle();
 
-		const sam = screen.getByRole('switch', { name: 'Show loan and insurance details to Sam' });
-		expect(screen.queryByRole('switch', { name: /to Kim/ })).toBeNull();
+		const sam = screen.getByRole('switch', { name: 'Loan and insurance details for Sam' });
+		expect(screen.queryByRole('switch', { name: /for Kim/ })).toBeNull();
 		await fireEvent.click(sam);
 		await fireEvent.click(sam);
 
@@ -507,7 +507,7 @@ describe('ShareVehicleDialog loan and insurance details', () => {
 		mount();
 		await settle();
 
-		const sam = screen.getByRole('switch', { name: 'Show loan and insurance details to Sam' });
+		const sam = screen.getByRole('switch', { name: 'Loan and insurance details for Sam' });
 		await fireEvent.click(sam);
 		await settle();
 

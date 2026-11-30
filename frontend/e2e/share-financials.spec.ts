@@ -45,7 +45,7 @@ test('the owner shows loan and insurance details to one person from the Share di
 
 	await page.goto(`/vehicles/${VEHICLE_CAMRY.id}`);
 	await page.getByRole('button', { name: 'Share', exact: true }).click();
-	const sam = page.getByRole('switch', { name: 'Show loan and insurance details to Sam Rivera' });
+	const sam = page.getByRole('switch', { name: 'Loan and insurance details for Sam Rivera' });
 	await expect(sam).not.toBeChecked();
 	await sam.focus();
 	await page.keyboard.press('Space');
