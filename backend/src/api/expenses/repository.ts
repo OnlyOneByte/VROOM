@@ -574,6 +574,25 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     });
   }
 
+  async delete(id: string, expectedUpdatedAt?: Date): Promise<void> {
+    const deleted = await this.db
+      .delete(expenses)
+      .where(
+        and(
+          eq(expenses.id, id),
+          expectedUpdatedAt ? eq(expenses.updatedAt, expectedUpdatedAt) : undefined
+        )
+      )
+      .returning({ id: expenses.id });
+    if (deleted.length > 0) return;
+    const [now] = await this.db
+      .select({ updatedAt: expenses.updatedAt })
+      .from(expenses)
+      .where(eq(expenses.id, id));
+    if (!now) throw new NotFoundError('Resource');
+    throw new ExpenseChangedError(now.updatedAt);
+  }
+
   async importExpenses(
     rows: NewExpense[],
     userId: string

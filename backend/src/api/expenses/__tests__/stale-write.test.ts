@@ -243,3 +243,97 @@ describe('PUT /expenses/split/:id with expectedUpdatedAt', () => {
     expect(await legAmounts(groupId)).toHaveLength(3);
   });
 });
+
+describe('DELETE /expenses/:id with expectedUpdatedAt', () => {
+  const remove = (id: string, expected?: string) =>
+    ctx.authed(
+      'DELETE',
+      expected === undefined
+        ? `/api/v1/expenses/${id}`
+        : `/api/v1/expenses/${id}?expectedUpdatedAt=${encodeURIComponent(expected)}`
+    );
+
+  async function addPhoto(expenseId: string): Promise<void> {
+    await ctx.sql.run(
+      "INSERT INTO photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size) VALUES ('receipt-1', ?, 'expense', ?, 'r.jpg', 'image/jpeg', 10)",
+      [ctx.user.id, expenseId]
+    );
+  }
+
+  const photoCount = async () =>
+    Number(
+      (
+        await ctx.sql.get<{ n: number | string }>(
+          "SELECT COUNT(*) AS n FROM photos WHERE id = 'receipt-1'"
+        )
+      )?.n
+    );
+
+  test('a matching value deletes the expense and its photos', async () => {
+    const row = await createExpense();
+    await addPhoto(row.id);
+
+    const res = await remove(row.id, row.updatedAt);
+
+    expect(res.status).toBe(200);
+    expect(await stored(row.id)).toBeFalsy();
+    expect(await photoCount()).toBe(0);
+  });
+
+  test('a stale value is refused with 409, and the expense and its photos stay', async () => {
+    const row = await createExpense();
+    await addPhoto(row.id);
+    const edited = await put(row.id, { description: 'Edited elsewhere' });
+    const current = (await json<DataEnvelope<Row>>(edited)).data;
+    const before = await stored(row.id);
+
+    const res = await remove(row.id, row.updatedAt);
+
+    expect(res.status).toBe(409);
+    const body = await json<ErrorBody>(res);
+    expect(body.error.code).toBe('EXPENSE_CHANGED');
+    expect(body.error.details?.updatedAt).toBe(current.updatedAt);
+    expect(await stored(row.id)).toEqual(before);
+    expect(await photoCount()).toBe(1);
+  });
+
+  test('no value deletes as before, even after other writes', async () => {
+    const row = await createExpense();
+    await put(row.id, { description: 'Edited' });
+
+    const res = await remove(row.id);
+
+    expect(res.status).toBe(200);
+    expect(await stored(row.id)).toBeFalsy();
+  });
+
+  test('an expense that is already gone answers 404, with or without a value', async () => {
+    const row = await createExpense();
+    expect((await remove(row.id)).status).toBe(200);
+
+    for (const expected of [undefined, row.updatedAt]) {
+      const res = await remove(row.id, expected);
+      expect(res.status).toBe(404);
+      expect((await json<ErrorBody>(res)).error.code).toBe('NotFoundError');
+    }
+  });
+
+  test('a value that is not a date-time is refused with 400 and nothing is deleted', async () => {
+    const row = await createExpense();
+
+    const res = await remove(row.id, 'yesterday');
+
+    expect(res.status).toBe(400);
+    expect(await stored(row.id)).toBeTruthy();
+  });
+
+  test('the check runs in the same statement as the delete, so a change after the route read it still wins', async () => {
+    const row = await createExpense();
+    await put(row.id, { description: 'Edited elsewhere' });
+
+    const refused = repos().expenses.delete(row.id, new Date(row.updatedAt));
+
+    await expect(refused).rejects.toMatchObject({ code: 'EXPENSE_CHANGED' });
+    expect(await stored(row.id)).toBeTruthy();
+  });
+});
