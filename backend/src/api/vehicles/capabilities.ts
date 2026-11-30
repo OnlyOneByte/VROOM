@@ -16,6 +16,7 @@ export const VEHICLE_PERMISSIONS = definePermissions({
   'vehicle.transfer': {
     label: 'Transfer ownership',
     scope: 'vehicle',
+    grantable: false,
     planned: true,
     implies: ['vehicle.read'],
   },

@@ -40,6 +40,9 @@ export function refuseUngrantable(scope: RoleScope, permissions: readonly string
   for (const permission of permissions) {
     const descriptor = PERMISSION_REGISTRY.get(permission);
     if (!descriptor) throw new ValidationError(`"${permission}" is not a known permission`);
+    if (descriptor.planned) {
+      throw new ValidationError(`"${permission}" isn't in use yet and can't be granted`);
+    }
     if (!descriptor.grantable) {
       throw new ValidationError(
         `"${permission}" belongs to the vehicle owner and can't be granted`
@@ -65,8 +68,13 @@ export function builtInRoleId(key: string): string {
   return `builtin_${key}`;
 }
 
+const PLANNED_PERMISSIONS = PERMISSION_REGISTRY.list.filter((d) => d.planned).map((d) => d.id);
+
 export async function syncBuiltInRoles(asyncDb: AsyncAppDatabase): Promise<void> {
   await asyncDb.transaction(async (tx) => {
+    await tx
+      .delete(rolePermissions)
+      .where(inArray(rolePermissions.permission, PLANNED_PERMISSIONS));
     await tx
       .update(roles)
       .set({ key: null })
