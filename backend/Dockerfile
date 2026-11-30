@@ -6,7 +6,7 @@ COPY package.json bun.lock* ./
 RUN bun install --frozen-lockfile
 
 COPY . .
-RUN bun build src/index.ts src/scripts/rotate-provider-keys.ts --outdir ./dist --target bun --external tesseract.js --external @tesseract.js-data/eng
+RUN bun build src/index.ts src/scripts/rotate-provider-keys.ts src/scripts/recover-admin.ts --outdir ./dist --target bun --external tesseract.js --external @tesseract.js-data/eng
 
 FROM oven/bun:1.4.5-alpine AS production
 
@@ -21,8 +21,8 @@ RUN bun install --production --frozen-lockfile && \
 
 # dist/index.js bundles every module except bun:sqlite, node builtins and the OCR engine (which
 # runs its own worker script and model files from node_modules), and startup migrations read
-# ./drizzle (./drizzle-pg on Postgres), so these and node_modules are the whole runtime. dist/scripts/rotate-provider-keys.js is the
-# key rotation command, bundled the same way. Don't copy src/: it can't run without devDependencies.
+# ./drizzle (./drizzle-pg on Postgres), so these and node_modules are the whole runtime. dist/scripts/rotate-provider-keys.js and
+# dist/scripts/recover-admin.js are the key rotation and admin recovery commands, bundled the same way. Don't copy src/: it can't run without devDependencies.
 COPY --chown=bun:bun --from=builder /app/dist ./dist
 COPY --chown=bun:bun --from=builder /app/drizzle ./drizzle
 COPY --chown=bun:bun --from=builder /app/drizzle-pg ./drizzle-pg

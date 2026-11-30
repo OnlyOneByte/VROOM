@@ -22,7 +22,8 @@ vi.mock('#lib/components/dashboard/SharedWithMeCard.svelte', () => ({
 vi.mock('#lib/services/share-api.ts', () => ({
 	shareApi: {
 		listReceived: () =>
-			Promise.resolve([{ id: 's1', status: 'pending', vehicleName: 'Van', level: 'viewer' }])
+			Promise.resolve([{ id: 's1', status: 'pending', vehicleName: 'Van', level: 'viewer' }]),
+		listNotifications: () => Promise.resolve([])
 	}
 }));
 

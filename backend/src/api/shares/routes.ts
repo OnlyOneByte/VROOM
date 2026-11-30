@@ -46,6 +46,13 @@ import { ROLE_TEMPLATES } from '../../permissions/roles';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { carShareEnabled, ensureMemberDriver } from '../drivers/repository';
 import {
+  listShareNotifications,
+  markShareNotificationsRead,
+  type PendingPush,
+  recordShareEvent,
+  sendPushes,
+} from './notifications';
+import {
   ACTIVE_SHARE_STATUSES,
   findInviteeId,
   type GrantedShare,
@@ -129,6 +136,18 @@ function renewInvite(
     { ...change, expiresAt: inviteExpiry() },
     { check, afterwards: async () => {} }
   );
+}
+
+async function notifyInvitee(share: VehicleShare): Promise<void> {
+  if (!share.sharedWithId) return;
+  const push = await recordShareEvent(appContext().asyncDb, {
+    userId: share.sharedWithId,
+    vehicleId: share.vehicleId,
+    kind: 'invited',
+    personId: share.ownerId,
+    level: share.level,
+  });
+  sendPushes([push]);
 }
 
 const inviteSchema = z.object({
@@ -313,6 +332,7 @@ routes.post(
       if (isUniqueConstraintError(error)) throw alreadyShared;
       throw error;
     });
+    await notifyInvitee(created);
 
     const response: ApiResponse<GrantedShare> = {
       success: true,
@@ -413,6 +433,7 @@ routes.put(
     refuseUnheldLevel(c, share.vehicleId, level);
 
     let ownerId: string | null = null;
+    const pushes: PendingPush[] = [];
     const updated = await transitionShare(
       id,
       ACTIVE_SHARE_STATUSES,
@@ -438,10 +459,21 @@ routes.put(
               },
               before.level
             );
+            if (before.level !== level) {
+              pushes.push(
+                await recordShareEvent(tx, {
+                  userId: row.sharedWithId,
+                  vehicleId: row.vehicleId,
+                  kind: 'role_changed',
+                  level,
+                })
+              );
+            }
           }
         },
       }
     );
+    sendPushes(pushes);
     return c.json({
       success: true,
       data: withoutShareOwner(c, await withFinancials(toOwnerView(updated))),
@@ -456,6 +488,7 @@ routes.delete(
   authorize(fromShare),
   async (c) => {
     const { id } = c.req.valid('param');
+    const pushes: PendingPush[] = [];
     await transitionShare(
       id,
       ANY_STATUS,
@@ -472,10 +505,18 @@ routes.delete(
         afterwards: async (tx, before) => {
           if (before.status === 'accepted' && before.sharedWithId) {
             await endVehicleMembership(tx, before.vehicleId, before.sharedWithId);
+            pushes.push(
+              await recordShareEvent(tx, {
+                userId: before.sharedWithId,
+                vehicleId: before.vehicleId,
+                kind: 'removed',
+              })
+            );
           }
         },
       }
     );
+    sendPushes(pushes);
     return c.json({ success: true, message: 'Share revoked' });
   }
 );
@@ -589,11 +630,33 @@ routes.post(
     ]);
     if (isExpiredInvite(share)) await refuseOverOpenInvites(share.vehicleId);
     const renewed = await renewInvite(id, {});
+    await notifyInvitee(renewed);
     return c.json({
       success: true,
       data: withoutShareOwner(c, toOwnerView(renewed)),
       message: 'Invitation sent again',
     });
+  }
+);
+
+routes.get('/notifications', authorize(ownAccount), async (c) => {
+  const data = await listShareNotifications(appContext().asyncDb, c.get('user').id);
+  return c.json({ success: true, data });
+});
+
+routes.put('/notifications/read', authorize(ownAccount), async (c) => {
+  await markShareNotificationsRead(appContext().asyncDb, c.get('user').id);
+  return c.json({ success: true, message: 'Notifications marked as read' });
+});
+
+routes.put(
+  '/notifications/:id/read',
+  zValidator('param', commonSchemas.idParam),
+  authorize(ownAccount),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    await markShareNotificationsRead(appContext().asyncDb, c.get('user').id, id);
+    return c.json({ success: true, message: 'Notification marked as read' });
   }
 );
 
@@ -628,6 +691,7 @@ routes.post(
     );
     if (isExpiredInvite(share)) throw expired;
 
+    const pushes: PendingPush[] = [];
     const updated = await transitionShare(
       id,
       ['pending'],
@@ -656,9 +720,19 @@ routes.post(
           if (await carShareEnabled(tx, row.vehicleId)) {
             await ensureMemberDriver(tx, row.vehicleId, user.id);
           }
+          pushes.push(
+            await recordShareEvent(tx, {
+              userId: (await vehicleOwnerId(tx, row.vehicleId)) ?? row.ownerId,
+              vehicleId: row.vehicleId,
+              kind: 'accepted',
+              personId: user.id,
+              level: row.level,
+            })
+          );
         },
       }
     );
+    sendPushes(pushes);
     return c.json({
       success: true,
       data: withoutShareOwner(c, withoutShownBy(updated)),

@@ -175,6 +175,7 @@ export const reminders = pgTwin(sqlite.reminders);
 export const reminderVehicles = pgTwin(sqlite.reminderVehicles);
 export const reminderNotifications = pgTwin(sqlite.reminderNotifications);
 export const vehicleShares = pgTwin(sqlite.vehicleShares);
+export const shareNotifications = pgTwin(sqlite.shareNotifications);
 export const roles = pgTwin(sqlite.roles);
 export const rolePermissions = pgTwin(sqlite.rolePermissions);
 export const roleAssignments = pgTwin(sqlite.roleAssignments);

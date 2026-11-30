@@ -7,7 +7,7 @@ import { formatCurrency, formatDate } from '#lib/utils/formatters.ts';
 import { getCategoryLabel } from '#lib/utils/chart-colors.ts';
 import type { OfflineExpense } from '../offline-storage';
 
-const toastId = (entryId: string) => `save-failed-${entryId}`;
+export const saveFailureToastId = (entryId: string) => `save-failed-${entryId}`;
 
 export function queuedEditHref(entryId: string, returnTo: string): string {
 	return `${resolve(routes.expenseNew)}?queued=${encodeURIComponent(entryId)}&returnTo=${encodeURIComponent(returnTo)}`;
@@ -26,7 +26,7 @@ export function announceSaveFailure(
 		urgent: true,
 		message: `${formatCurrency(entry.amount)} ${getCategoryLabel(entry.category)} on ${formatDate(entry.date)} wasn't saved`,
 		description: reason,
-		toastId: toastId(entry.id),
+		toastId: saveFailureToastId(entry.id),
 		duration: Number.POSITIVE_INFINITY,
 		action: editable
 			? { label: 'Edit', onClick: () => void gotoDynamic(queuedEditHref(entry.id, returnTo)) }
@@ -35,5 +35,5 @@ export function announceSaveFailure(
 }
 
 export function clearSaveFailure(entryId: string): void {
-	if (browser) appStore.dismissToast(toastId(entryId));
+	if (browser) appStore.dismissToast(saveFailureToastId(entryId));
 }

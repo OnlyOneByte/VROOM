@@ -3,6 +3,7 @@ import type {
 	GrantedShare,
 	ReceivedShare,
 	ShareLevel,
+	ShareNotification,
 	VehicleShare
 } from '#lib/types/index.ts';
 import { apiClient } from './api-client';
@@ -49,5 +50,17 @@ export const shareApi = {
 
 	async decline(id: string): Promise<void> {
 		await apiClient.post(`/shares/${id}/decline`);
+	},
+
+	async listNotifications(): Promise<ShareNotification[]> {
+		return apiClient.get<ShareNotification[]>('/shares/notifications');
+	},
+
+	async markNotificationRead(id: string): Promise<void> {
+		await apiClient.put(`/shares/notifications/${id}/read`);
+	},
+
+	async markAllNotificationsRead(): Promise<void> {
+		await apiClient.put('/shares/notifications/read');
 	}
 };

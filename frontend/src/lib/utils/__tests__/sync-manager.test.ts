@@ -24,6 +24,9 @@ vi.mock('../offline-storage', async () => {
 		clearSyncedExpenses: vi.fn(),
 		loadPendingPhotos: vi.fn(async () => []),
 		savePendingPhotos: vi.fn(async () => true),
+		loadOfflineChanges: () => [],
+		getPendingChanges: () => [],
+		getParkedChanges: () => [],
 		getPendingExpenses: () =>
 			(loadOfflineExpenses() as ReturnType<typeof actual.loadOfflineExpenses>).filter(
 				e => !e.synced && !e.needsAttention

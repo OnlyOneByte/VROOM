@@ -66,7 +66,8 @@ A green build is the floor, not "done".
    encrypted provider credentials, per-device push subscriptions, and the server-wide
    community stats aggregate and its refresh time, which are rebuilt daily and would import
    a foreign population if restored on another server, and the roles, role assignments and
-   overrides, since a restore must never grant access: restored shares re-create theirs, and
+   overrides, since a restore must never grant access: restored shares re-create theirs, the
+   sharing notifications, which describe other people's shares on this server, and
    the driver fill-in batches, which only serve undo while entries keep their drivers, and the
    server-wide record that the minor-unit money migration ran),
    and those guards fail if

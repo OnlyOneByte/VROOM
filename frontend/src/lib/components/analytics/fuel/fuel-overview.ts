@@ -1,4 +1,4 @@
-import type { FuelAdvancedResponse, FuelStatsResponse } from '#lib/types/index.ts';
+import type { FuelAdvancedResponse, FuelStatsResponse, MonthlyPrice } from '#lib/types/index.ts';
 import { CHARGER_TYPE_LABELS } from '#lib/types/index.ts';
 
 export interface PriceSummary {
@@ -10,14 +10,12 @@ export interface PriceSummary {
 	months: number;
 }
 
-type PriceEntry = FuelStatsResponse['gasPriceHistory'][number];
-
-function mainFuelType(history: PriceEntry[]): string | null {
+function mainFuelType(history: MonthlyPrice[]): string | null {
 	const types = new Map<string, { count: number; last: string }>();
 	for (const item of history) {
 		const t = types.get(item.fuelType) ?? { count: 0, last: '' };
-		t.count += 1;
-		if (item.date > t.last) t.last = item.date;
+		t.count += item.count;
+		if (item.lastDate > t.last) t.last = item.lastDate;
 		types.set(item.fuelType, t);
 	}
 	let best: { type: string; count: number; last: string } | null = null;
@@ -29,31 +27,18 @@ function mainFuelType(history: PriceEntry[]): string | null {
 	return best?.type ?? null;
 }
 
-function weightedMean(items: PriceEntry[]): number {
-	const byVolume = items.every(item => item.volume != null && item.volume > 0);
-	let sum = 0;
-	let weight = 0;
-	for (const item of items) {
-		const w = byVolume ? (item.volume as number) : 1;
-		sum += item.pricePerVolume * w;
-		weight += w;
-	}
-	return sum / weight;
-}
-
-export function priceSummary(history: PriceEntry[]): PriceSummary | null {
+export function priceSummary(history: MonthlyPrice[]): PriceSummary | null {
 	const fuelType = mainFuelType(history);
 	if (fuelType == null) return null;
-	const fills = history.filter(item => item.fuelType === fuelType);
-	const byMonth = new Map<string, PriceEntry[]>();
-	for (const item of fills) byMonth.set(item.month, [...(byMonth.get(item.month) ?? []), item]);
-	const monthly = [...byMonth].map(([month, items]) => ({ month, avg: weightedMean(items) }));
-	const cheapest = monthly.reduce((a, b) => (b.avg < a.avg ? b : a));
+	const monthly = history.filter(item => item.fuelType === fuelType);
+	const cheapest = monthly.reduce((a, b) => (b.weightedPrice < a.weightedPrice ? b : a));
+	const volume = monthly.reduce((sum, m) => sum + m.volume, 0);
+	const cost = monthly.reduce((sum, m) => sum + m.weightedPrice * m.volume, 0);
 	return {
 		fuelType,
-		average: weightedMean(fills),
-		low: cheapest.avg,
-		high: Math.max(...monthly.map(m => m.avg)),
+		average: cost / volume,
+		low: cheapest.weightedPrice,
+		high: Math.max(...monthly.map(m => m.weightedPrice)),
 		cheapestMonth: cheapest.month,
 		months: monthly.length
 	};

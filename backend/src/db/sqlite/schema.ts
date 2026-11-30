@@ -696,6 +696,32 @@ export const vehicleShares = sqliteTable(
   })
 );
 
+export const shareNotifications = sqliteTable(
+  'share_notifications',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    vehicleId: text('vehicle_id')
+      .notNull()
+      .references(() => vehicles.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['invited', 'accepted', 'role_changed', 'removed'] }).notNull(),
+    vehicleName: text('vehicle_name').notNull(),
+    personName: text('person_name'),
+    level: text('level'),
+    isRead: integer('is_read', { mode: 'boolean' }).notNull().default(false),
+    createdAt: integer('created_at', { mode: 'timestamp_ms' })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (table) => ({
+    userUnreadIdx: index('share_notifications_user_unread_idx').on(table.userId, table.isRead),
+  })
+);
+
 export const roles = sqliteTable(
   'roles',
   {
@@ -980,6 +1006,8 @@ export type NewReminderNotification = typeof reminderNotifications.$inferInsert;
 
 export type VehicleShare = typeof vehicleShares.$inferSelect;
 export type NewVehicleShare = typeof vehicleShares.$inferInsert;
+
+export type ShareNotification = typeof shareNotifications.$inferSelect;
 
 export type PushSubscription = typeof pushSubscriptions.$inferSelect;
 export type NewPushSubscription = typeof pushSubscriptions.$inferInsert;

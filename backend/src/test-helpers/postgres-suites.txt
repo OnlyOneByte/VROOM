@@ -272,6 +272,7 @@ src/api/shares/__tests__/shares-granted-invitee.test.ts
 src/api/shares/__tests__/shares-invite-expiry.test.ts
 src/api/shares/__tests__/shares-invite-limits.test.ts
 src/api/shares/__tests__/shares-invite-unknown-email.test.ts
+src/api/shares/__tests__/shares-notifications.test.ts
 src/api/shares/__tests__/shares-routes.test.ts
 src/api/shares/__tests__/shares-vehicle-list.test.ts
 src/api/signup/__tests__/first-admin-sign-in.test.ts
@@ -379,6 +380,7 @@ src/permissions/__tests__/member-id-sweep.test.ts
 src/permissions/__tests__/route-guard.test.ts
 src/permissions/__tests__/scope-loading.test.ts
 src/permissions/__tests__/shadow-vehicle-access.test.ts
+src/scripts/__tests__/recover-admin.test.ts
 src/scripts/__tests__/rotate-provider-keys.test.ts
 src/test-helpers/__tests__/cross-tenant-idor.test.ts
 src/test-helpers/__tests__/fail-writes.test.ts
