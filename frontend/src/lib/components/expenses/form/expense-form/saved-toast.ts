@@ -91,10 +91,17 @@ export async function undoAdd(added: AddedExpense): Promise<void> {
 	}
 }
 
+export const SAVED_TOAST_ID = 'expense-saved';
+
+export function dismissSavedToast(): void {
+	appStore.dismissToast(SAVED_TOAST_ID);
+}
+
 export function announceAdded(toast: SavedToast, added: AddedExpense): void {
 	appStore.addNotification({
 		type: 'success',
 		...toast,
+		toastId: SAVED_TOAST_ID,
 		duration: UNDO_WINDOW_MS,
 		action: { label: 'Undo', onClick: () => void undoAdd(added) }
 	});

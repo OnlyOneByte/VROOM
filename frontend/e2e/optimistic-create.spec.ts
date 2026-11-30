@@ -71,4 +71,29 @@ test.describe('Adding an expense does not wait for the server', () => {
 		await expect(description).toHaveValue('Car wash on Elm');
 		await expect(page.getByRole('radio', { name: 'Misc' })).toBeChecked();
 	});
+
+	test('at 375, the Saved toast never blocks Save on the next entry', async ({ page }) => {
+		await page.setViewportSize({ width: 375, height: 667 });
+		const posts: string[] = [];
+		await page.route(
+			url => url.pathname === '/api/v1/expenses',
+			route => {
+				if (route.request().method() === 'POST') posts.push(route.request().url());
+				return route.fallback();
+			}
+		);
+
+		await addCarWash(page);
+		await expect(page).toHaveURL(/\/expenses$/);
+		await expect(page.getByText(/^Saved \$12\.34/)).toBeVisible();
+
+		await page.getByRole('link', { name: 'Add expense' }).filter({ visible: true }).click();
+		await expect(page).toHaveURL(/\/expenses\/new/);
+		await page.getByRole('radio', { name: 'Misc' }).click();
+		await page.getByLabel('Amount *').fill('9.99');
+		await page.getByRole('button', { name: 'Save expense' }).click({ timeout: 2000 });
+
+		await expect(page).toHaveURL(/\/expenses$/);
+		await expect.poll(() => posts.length).toBe(2);
+	});
 });

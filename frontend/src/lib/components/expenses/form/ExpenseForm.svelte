@@ -71,6 +71,7 @@
 	} from './expense-form/expense-form-loaders';
 	import { deleteExpense, submitExpense } from './expense-form/expense-form-actions';
 	import { saveQueuedExpense } from './expense-form/requeue-expense';
+	import { dismissSavedToast } from './expense-form/saved-toast';
 	import { buildDuplicateQuery } from './expense-form/expense-navigation';
 	import InsuranceManagedView from './expense-form/InsuranceManagedView.svelte';
 	import VehicleSelectField from './expense-form/VehicleSelectField.svelte';
@@ -159,6 +160,8 @@
 	);
 
 	onMount(() => preloadDynamic(returnTo));
+
+	onMount(dismissSavedToast);
 
 	onMount(async () => {
 		await settingsStore.load();
