@@ -71,7 +71,7 @@ export function initializePWA(): void {
 	window.addEventListener('appinstalled', handleAppInstalled);
 }
 
-// Service-worker scope cannot read localStorage, where the outbox lives; writes are delivered by the foreground sync manager.
+// Queued offline writes are delivered by the foreground sync manager, not the service worker.
 export async function promptInstall(): Promise<boolean> {
 	if (!deferredPrompt) {
 		return false;

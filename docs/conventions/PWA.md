@@ -92,8 +92,6 @@ aside under `.corrupt`. Code that reads the queue at startup awaits `offlineQueu
 Because other tabs write the same record, `syncAll`, the retry path and the parked-entry form
 re-read it first with `refreshOfflineQueue()`, and every write posts on the
 `vroom_offline_outbox` `BroadcastChannel` so other tabs on the account refresh their list.
-When this tab's copy is known to be current (it wrote or read it last, nothing is loading or
-queued, and the channel exists), `refreshOfflineQueue()` returns `null` and sync sends at once.
 Each write stores a plain JSON copy, because IndexedDB can't clone Svelte's reactive proxies. When
 IndexedDB is missing or won't open, the queue stays in localStorage as before.
 

@@ -132,7 +132,7 @@ function readPushPayload(event: PushEvent): PushPayload {
 	}
 }
 
-// No sync listener: the offline outbox lives in localStorage, which workers cannot read.
+// No sync listener: offline expenses sync from the page, through sync/sync-manager.ts.
 sw.addEventListener('push', (event: PushEvent) => {
 	const payload = readPushPayload(event);
 	const title = payload.title ?? DEFAULT_TITLE;
