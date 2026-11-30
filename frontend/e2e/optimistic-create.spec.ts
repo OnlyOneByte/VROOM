@@ -71,4 +71,36 @@ test.describe('Adding an expense does not wait for the server', () => {
 		await expect(description).toHaveValue('Car wash on Elm');
 		await expect(page.getByRole('radio', { name: 'Misc' })).toBeChecked();
 	});
+
+	test('at 375, the Saved toast never blocks Save on the next entry', async ({ page }) => {
+		await page.setViewportSize({ width: 375, height: 667 });
+		const posts: string[] = [];
+		await page.route(
+			url => url.pathname === '/api/v1/expenses',
+			route => {
+				if (route.request().method() === 'POST') posts.push(route.request().url());
+				return route.fallback();
+			}
+		);
+
+		await addCarWash(page);
+		await expect(page).toHaveURL(/\/expenses$/);
+		await expect(page.getByText(/^Saved \$12\.34/)).toBeVisible();
+
+		await page.getByRole('link', { name: 'Add expense' }).filter({ visible: true }).click();
+		await expect(page).toHaveURL(/\/expenses\/new/);
+		await page.getByRole('radio', { name: 'Misc' }).click();
+		await page.getByLabel('Amount *').fill('9.99');
+
+		const toast = page.locator('[data-sonner-toast]').filter({ hasText: 'Saved $12.34' });
+		const save = page.getByRole('button', { name: 'Save expense' });
+		await expect(toast.getByRole('button', { name: 'Undo' })).toBeVisible();
+		const toastBox = await toast.boundingBox();
+		const saveBox = await save.boundingBox();
+		expect(toastBox!.y + toastBox!.height).toBeLessThanOrEqual(saveBox!.y);
+		await save.click({ position: { x: 20, y: 4 }, timeout: 2000 });
+
+		await expect(page).toHaveURL(/\/expenses$/);
+		await expect.poll(() => posts.length).toBe(2);
+	});
 });
