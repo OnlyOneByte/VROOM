@@ -27,7 +27,7 @@
     "POST /api/v1/odometer/:vehicleId": { "sqlite": 31, "postgres": 30, "detached": 0 },
     "POST /api/v1/trips": { "sqlite": 39, "postgres": 38, "detached": 0 },
     "POST /api/v1/reminders": { "sqlite": 26, "postgres": 25, "detached": 0 },
-    "POST /api/v1/reminders/trigger": { "sqlite": 459, "postgres": 458, "detached": 0 },
+    "POST /api/v1/reminders/trigger": { "sqlite": 52, "postgres": 51, "detached": 0 },
     "POST /api/v1/insurance/:id/claims": { "sqlite": 23, "postgres": 22, "detached": 0 },
     "POST /api/v1/financing/vehicles/:vehicleId/financing": { "sqlite": 21, "postgres": 20, "detached": 0 },
     "POST /api/v1/shares": { "sqlite": 18, "postgres": 17, "detached": 0 },

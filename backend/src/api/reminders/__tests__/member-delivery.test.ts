@@ -187,6 +187,32 @@ describe('reminder notifications for members of a shared car', () => {
     expect(pushedTo).toContain(m.editor.id);
   });
 
+  test('a reminder several periods behind notifies and pushes every member once per period', async () => {
+    const now = new Date();
+    const start = Math.floor(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 3, 15, 12) / 1000);
+    await ctx.sql.run(
+      `INSERT INTO reminders (id, user_id, name, type, action_mode, frequency, trigger_mode,
+         start_date, next_due_date, is_active)
+       VALUES ('md-behind', ?, 'Tire rotation', 'notification', 'automatic', 'monthly', 'time', ?, ?, TRUE)`,
+      [ctx.user.id, start, start]
+    );
+    await ctx.sql.run('INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES (?, ?)', [
+      'md-behind',
+      CAR,
+    ]);
+
+    await trigger();
+
+    const rows = await recipientsOf('md-behind');
+    const periods = rows.filter((id) => id === ctx.user.id).length;
+    expect(periods).toBeGreaterThanOrEqual(3);
+    for (const id of [ctx.user.id, m.coOwner.id, m.editor.id, m.viewer.id]) {
+      expect(rows.filter((r) => r === id)).toHaveLength(periods);
+      expect(pushedTo.filter((p) => p === id)).toHaveLength(periods);
+    }
+    expect(rows).not.toContain(m.stranger.id);
+  });
+
   test('a mileage notification reaches the same members, once each', async () => {
     await seedMileageReminder(ctx, 'md-mi', CAR, 60000);
     await addOdometerReading(ctx, CAR, 60200);
