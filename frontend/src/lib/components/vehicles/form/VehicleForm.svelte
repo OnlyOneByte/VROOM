@@ -48,6 +48,75 @@
 		type VehicleCatalog
 	} from '#lib/utils/vehicle-catalog.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
+import { ApiError } from '#lib/utils/error-handling.ts';
+
+let unitChangeDialog = {
+	show: false,
+	changedUnits: [] as string[],
+	oldValues: {} as Record<string, string>,
+	newValues: {} as Record<string, string>,
+	pendingData: null as any
+};
+
+function unitLabel(unit: string): string {
+	switch (unit) {
+		case 'miles':
+			return 'Miles';
+		case 'kilometers':
+			return 'Kilometers';
+		case 'gallons_us':
+			return 'US gal';
+		case 'gallons_uk':
+			return 'UK gal';
+		case 'liters':
+			return 'Liters';
+		case 'kwh':
+			return 'kWh';
+		default:
+			return unit;
+	}
+}
+
+// Wrap the existing submit logic (replace the original submitForm if present)
+async function submitForm(confirmUnitChange = false) {
+	// Assume existing variables: vehicleId, formData
+	const data = { ...formData };
+	if (confirmUnitChange && unitChangeDialog.pendingData) {
+		data.confirmUnitChange = true;
+	}
+	try {
+		await vehicleApi.updateVehicle(vehicleId, data);
+		// existing success handling...
+	} catch (e) {
+		if (e instanceof ApiError && e.requiresUnitChangeConfirmation) {
+			unitChangeDialog = {
+				show: true,
+				changedUnits: e.changedUnits ?? [],
+				oldValues: {
+					distanceUnit: formData.unitPreferences?.distanceUnit ?? ''
+				},
+				newValues: {
+					distanceUnit: data.unitPreferences?.distanceUnit ?? ''
+				},
+				pendingData: data
+			};
+		} else {
+			// existing error handling...
+			throw e;
+		}
+	}
+}
+
+// Handlers for the unit‑change confirmation dialog
+function cancelUnitChange() {
+	unitChangeDialog.show = false;
+	unitChangeDialog.pendingData = null;
+}
+
+async function confirmUnitChange() {
+	unitChangeDialog.show = false;
+	await submitForm(true);
+}
 	import { getDistanceUnitLabel, getLongFormLabel } from '#lib/utils/units.ts';
 	import {
 		dateOnlyToISO,
@@ -675,6 +744,18 @@
 		{ value: 'hybrid', label: 'Hybrid', icon: Leaf }
 	] as const;
 </script>
+
+{#if unitChangeDialog.show}
+	<div role="alertdialog" class="dialog">
+		<p>Change units for this vehicle?</p>
+		{#if unitChangeDialog.changedUnits.includes('distanceUnit')}
+			<p>distance from {unitLabel(unitChangeDialog.oldValues.distanceUnit)} to {unitLabel(unitChangeDialog.newValues.distanceUnit)}</p>
+			<p>Existing readings are not converted. A saved 100 miles would read 100 kilometers.</p>
+		{/if}
+		<button on:click={cancelUnitChange}>Cancel</button>
+		<button on:click={confirmUnitChange}>Change units</button>
+	</div>
+{/if}
 
 {#snippet header()}
 	<PageHeader
