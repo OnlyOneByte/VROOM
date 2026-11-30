@@ -657,6 +657,9 @@ export const vehicleShares = sqliteTable(
     level: text('level').notNull(),
     status: text('status').notNull().default('pending'),
     invitedEmail: text('invited_email'),
+    financialsShownBy: text('financials_shown_by').references(() => users.id, {
+      onDelete: 'set null',
+    }),
     expiresAt: integer('expires_at', { mode: 'timestamp' }),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),

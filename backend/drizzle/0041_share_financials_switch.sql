@@ -1,0 +1,1 @@
+ALTER TABLE `vehicle_shares` ADD `financials_shown_by` text REFERENCES users(id) ON UPDATE no action ON DELETE set null;

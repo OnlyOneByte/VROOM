@@ -19,12 +19,14 @@ export interface GrantedShare extends VehicleShare {
 	expired?: boolean;
 	photoBytes?: number;
 	photoCapBytes?: number;
+	showsFinancials?: boolean;
 }
 
 export interface CreateShareRequest {
 	vehicleId: string;
 	email: string;
 	level: ShareLevel;
+	showFinancials?: boolean;
 }
 
 export interface ReceivedShare extends VehicleShare {

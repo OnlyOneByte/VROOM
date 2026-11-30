@@ -145,6 +145,7 @@ export function writeRouteCalls(vehicleId: string, memberId: string): Record<str
     },
     'POST /api/v1/shares': { body: { vehicleId, email: 'sweep@x.test', level: 'viewer' } },
     'PUT /api/v1/shares/:id': { body: { level: 'viewer' } },
+    'PUT /api/v1/shares/:id/financials': { body: { show: false } },
     'POST /api/v1/roles': { body: { scope: 'vehicle', name: 'Sweep' } },
     'PATCH /api/v1/roles/:id': { body: { name: 'Sweep' } },
     'PUT /api/v1/roles/:id/permissions': { body: { permissions: [] } },

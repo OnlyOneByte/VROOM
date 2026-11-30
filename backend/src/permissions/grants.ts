@@ -155,34 +155,57 @@ export async function changeShareRole(
 
 const MANAGES_SHARING = 'vehicle.share.manage';
 
-interface CoOwnerGuard {
+export const FINANCIAL_READS = ['vehicle.financing.read', 'vehicle.insurance.read'] as const;
+
+interface ManagerGuard {
   vehicleId: string | null;
   ownerId: string | null;
   actorId: string;
   targetId: string;
 }
 
-export async function refuseOverCoOwner(
+export async function refuseOverManager(
   db: AsyncHandle,
-  guard: CoOwnerGuard,
+  guard: ManagerGuard,
   grants: readonly string[]
 ): Promise<void> {
   if (!guard.vehicleId || !guard.ownerId || guard.actorId === guard.ownerId) return;
   if (grants.includes(MANAGES_SHARING)) {
     throw new ForbiddenError('Only the owner can let someone manage who has access');
   }
-  const coOwner = await db
-    .select({ id: roleAssignments.id })
-    .from(roleAssignments)
+  const vehicle: Resource = { kind: 'vehicle', vehicleId: guard.vehicleId };
+  const target = await resolverFor(guard.targetId, [vehicle], db);
+  if (target.can(MANAGES_SHARING, vehicle).allow) {
+    throw new ForbiddenError(
+      'Only the owner can change the access of someone who manages this car'
+    );
+  }
+}
+
+export async function setShownFinancials(
+  db: AsyncHandle,
+  member: { vehicleId: string; userId: string; setBy: string },
+  show: boolean
+): Promise<void> {
+  await db
+    .delete(permissionOverrides)
     .where(
       and(
-        eq(roleAssignments.userId, guard.targetId),
-        eq(roleAssignments.scopeId, guard.vehicleId),
-        eq(roleAssignments.roleId, shareRoleId('co_owner'))
+        overridesWhere(member.userId, 'vehicle', member.vehicleId),
+        inArray(permissionOverrides.permission, [...FINANCIAL_READS])
       )
-    )
-    .then(firstRow);
-  if (coOwner) throw new ForbiddenError("Only the owner can change a co-owner's access");
+    );
+  if (!show) return;
+  await db.insert(permissionOverrides).values(
+    FINANCIAL_READS.map((permission) => ({
+      userId: member.userId,
+      scope: 'vehicle' as const,
+      scopeId: member.vehicleId,
+      permission,
+      effect: 'allow' as const,
+      setBy: member.setBy,
+    }))
+  );
 }
 
 export async function endVehicleMembership(

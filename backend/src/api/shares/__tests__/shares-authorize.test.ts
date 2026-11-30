@@ -160,7 +160,8 @@ describe('share management cannot be used to escalate', () => {
     );
     await overrideOn(ctx, CAR, m.editor, 'vehicle.share.manage', 'allow');
     expect((await m.editor.request('DELETE', shareOf(appointed))).status).toBe(403);
-    expect((await m.coOwner.request('DELETE', shareOf(appointed))).status).toBe(200);
+    expect((await m.coOwner.request('DELETE', shareOf(appointed))).status).toBe(403);
+    expect((await ctx.authed('DELETE', shareOf(appointed))).status).toBe(200);
   });
 
   test('revoking someone needs the rank to remove their overrides', async () => {

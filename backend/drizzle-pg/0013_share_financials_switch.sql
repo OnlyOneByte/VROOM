@@ -1,0 +1,2 @@
+ALTER TABLE "vehicle_shares" ADD COLUMN "financials_shown_by" text;--> statement-breakpoint
+ALTER TABLE "vehicle_shares" ADD CONSTRAINT "vehicle_shares_financials_shown_by_users_id_fk" FOREIGN KEY ("financials_shown_by") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;

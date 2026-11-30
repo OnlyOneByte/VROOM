@@ -1061,7 +1061,12 @@ class RestoreService {
     consented: Set<string>,
     inviteeByEmail: Map<string, string>
   ): Record<string, unknown>[] {
-    const base = { ...share, ownerId, level: clampShareLevel(share.level) };
+    const base = {
+      ...share,
+      ownerId,
+      level: clampShareLevel(share.level),
+      financialsShownBy: null,
+    };
     const email = inviteEmailOf(share);
     const inviteeId = email ? (inviteeByEmail.get(email) ?? null) : null;
     if (consented.has(shareConsentKey(String(share.vehicleId), String(share.sharedWithId)))) {
