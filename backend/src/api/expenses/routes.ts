@@ -962,12 +962,14 @@ routes.post('/', zValidator('json', createExpenseSchema), authorize(fromBodyVehi
         )
     ));
   } catch (error) {
-    const replay =
-      expenseData.clientId &&
-      (await repos().expenses.findReplay(expenseData.clientId, ownerId, expenseData.vehicleId));
-    if (!replay) throw error;
-    createdExpense = replay;
-    scale = await repos().preferences.moneyScale(ownerId);
+    const { clientId } = expenseData;
+    if (!clientId) throw error;
+    const replay = await repos().preferences.writeAtCurrentScale(ownerId, () =>
+      repos().expenses.findReplay(clientId, ownerId, expenseData.vehicleId)
+    );
+    if (!replay.result) throw error;
+    createdExpense = replay.result;
+    scale = replay.scale;
   }
   assertMayTouchFinancialExpense(writesFinancials(access), createdExpense.sourceType);
 

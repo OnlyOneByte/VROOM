@@ -37,10 +37,12 @@ describe('a currency change landing between a write reading the scale and saving
       const read = preferences.moneyScale.bind(preferences);
       const sent: { change?: Promise<Response> } = {};
       const spy = spyOn(preferences, 'moneyScale').mockImplementation(async (userId: string) => {
+        const scale = await read(userId);
         sent.change ??= ctx.outsideTransaction(() =>
           ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'JPY' })
         );
-        return read(userId);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return scale;
       });
       try {
         const raced = await ctx.authed('POST', '/api/v1/expenses', expenseBody());

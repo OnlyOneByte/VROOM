@@ -176,9 +176,11 @@ session. Key rotation reads each batch and decrypts it before its write transact
 writes with a compare-and-set on the old ciphertext. A demo or sample garage is seeded in one
 transaction, so a failed seed leaves none of it. Insurance writes check vehicle ownership inside
 the transaction that writes, and a currency change rescales the owner's money and saves the new
-currency in one transaction. A money write re-checks the owner's money scale inside the
-transaction that saves it (`preferences.writeAtScale`), and refuses with a 409 if a currency
-change committed after the request converted its amounts.
+currency in one transaction. Creating an expense or a split reads the owner's money scale once,
+inside the transaction that saves it (`preferences.writeAtCurrentScale`), and converts the
+amounts there, so a currency change lands wholly before or wholly after it and there is nothing
+to refuse. Other money writes convert before the transaction, re-check the scale inside it
+(`preferences.writeAtScale`), and refuse with a 409 if a currency change committed in between.
 
 A read that gates a write runs inside the async transaction that does the write. An async
 transaction opens with `BEGIN IMMEDIATE` and the session queues every other writer behind it,
