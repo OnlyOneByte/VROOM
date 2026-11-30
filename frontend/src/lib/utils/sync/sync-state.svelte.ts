@@ -12,6 +12,7 @@ export interface SyncConflict {
 		description?: string;
 		volume?: number;
 		charge?: number;
+		updatedAt?: string;
 	};
 }
 

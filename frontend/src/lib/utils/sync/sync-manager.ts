@@ -26,6 +26,7 @@ import {
 	loadPendingPhotos,
 	markExpenseAsSynced,
 	markExpenseNeedsAttention,
+	removeOfflineExpense,
 	offlineExpenseToBackend,
 	savePendingPhotos,
 	type OfflineExpense
@@ -42,7 +43,7 @@ import { userTimeZone } from '#lib/services/analytics-api.ts';
 import { fromBackendExpense } from '#lib/services/api-transformer.ts';
 import type { BackendExpenseResponse } from '#lib/types/index.ts';
 import { browser } from '$app/env';
-import { announceSaveFailure, clearSaveFailure } from './announce-failure';
+import { announceDroppedChange, announceSaveFailure, clearSaveFailure } from './announce-failure';
 import { rememberSynced } from './recently-synced.svelte';
 
 export type { SyncConflict, SyncConfig };
@@ -158,7 +159,61 @@ type SingleSyncResult = {
 	failureKind?: SyncFailureKind;
 	serverId?: string;
 	userMessage?: string;
+	dropped?: string;
 };
+
+const NO_ACCESS_REASON = "You no longer have access to this expense, so the change wasn't kept.";
+const GONE_REASON = "This expense was deleted, so the change wasn't kept.";
+
+function statusOf(error: unknown): number | undefined {
+	return error instanceof ApiError ? error.statusCode : undefined;
+}
+
+function droppedReason(
+	change: OfflineExpense,
+	status: number | undefined
+): string | null | undefined {
+	if (status === 403) return NO_ACCESS_REASON;
+	if (status === 404) return change.op === 'delete' ? null : GONE_REASON;
+	return undefined;
+}
+
+function failureOf(error: unknown): SingleSyncResult {
+	return {
+		success: false,
+		failureKind: classifySyncFailure(error),
+		error: extractErrorMessage(error, 'Unknown error'),
+		userMessage: userFacingErrorMessage(error)
+	};
+}
+
+function settleFailedChange(change: OfflineExpense, error: unknown): SingleSyncResult {
+	const dropped = droppedReason(change, statusOf(error));
+	if (dropped === null) return { success: true, serverId: change.serverId };
+	if (dropped) return { success: false, dropped };
+	return failureOf(error);
+}
+
+const SEND_ORDER = { create: 0, update: 1, delete: 2 } as const;
+
+function inSendOrder(expenses: OfflineExpense[]): OfflineExpense[] {
+	return [...expenses].sort((a, b) => SEND_ORDER[a.op ?? 'create'] - SEND_ORDER[b.op ?? 'create']);
+}
+
+function sendChange(change: OfflineExpense, expectedUpdatedAt: string | undefined) {
+	const path = `/expenses/${encodeURIComponent(change.serverId ?? '')}`;
+	if (change.op === 'delete') {
+		const query = expectedUpdatedAt
+			? `?expectedUpdatedAt=${encodeURIComponent(expectedUpdatedAt)}`
+			: '';
+		return apiClient.delete(`${path}${query}`);
+	}
+	return apiClient.put<BackendExpenseResponse>(path, {
+		...offlineExpenseToBackend(change, { clearEmptyFields: true }),
+		...(expectedUpdatedAt && { expectedUpdatedAt }),
+		timeZone: userTimeZone()
+	});
+}
 
 function conflictWith(local: OfflineExpense, server: BackendExpenseResponse): SyncConflict {
 	return { id: local.id, localExpense: local, serverExpense: fromBackendExpense(server) };
@@ -204,7 +259,7 @@ class SyncManager {
 		try {
 			await refreshOfflineQueue();
 			const pendingExpenses = options.skipConflicted ? retryableExpenses() : getPendingExpenses();
-			const result = await this.syncExpenses(pendingExpenses);
+			const result = await this.syncExpenses(inSendOrder(pendingExpenses));
 
 			await clearSyncedExpenses();
 
@@ -289,14 +344,19 @@ class SyncManager {
 			if (syncResult.success) {
 				result.synced++;
 				await markExpenseAsSynced(expense.id, syncResult.serverId);
-				rememberSynced({
-					...expense,
-					...(syncResult.serverId && { serverId: syncResult.serverId })
-				});
+				if (!expense.op) {
+					rememberSynced({
+						...expense,
+						...(syncResult.serverId && { serverId: syncResult.serverId })
+					});
+				}
 				clearSaveFailure(expense.id);
 				this.retryCount.delete(expense.id);
 			} else if (syncResult.conflict) {
 				result.conflicts.push(syncResult.conflict);
+			} else if (syncResult.dropped) {
+				await this.dropChange(expense, syncResult.dropped);
+				result.errors.push(syncResult.dropped);
 			} else if (syncResult.failureKind === 'terminal') {
 				const reason = syncResult.error || 'Entry needs attention';
 				await this.recordFailure(expense.id, reason, { park: true, serverId: syncResult.serverId });
@@ -334,7 +394,35 @@ class SyncManager {
 		}
 	}
 
+	private async sendQueuedChange(change: OfflineExpense): Promise<SingleSyncResult> {
+		try {
+			await sendChange(change, change.baseUpdatedAt);
+			return { success: true, serverId: change.serverId };
+		} catch (error) {
+			if (statusOf(error) === 409) return this.changeConflict(change);
+			return settleFailedChange(change, error);
+		}
+	}
+
+	private async changeConflict(change: OfflineExpense): Promise<SingleSyncResult> {
+		try {
+			const server = await apiClient.get<BackendExpenseResponse>(
+				`/expenses/${encodeURIComponent(change.serverId ?? '')}`
+			);
+			return { success: false, conflict: conflictWith(change, server) };
+		} catch (error) {
+			return settleFailedChange(change, error);
+		}
+	}
+
+	private async dropChange(change: OfflineExpense, reason: string): Promise<void> {
+		this.retryCount.delete(change.id);
+		await removeOfflineExpense(change.id);
+		announceDroppedChange(change, reason);
+	}
+
 	private async syncSingleExpense(expense: OfflineExpense): Promise<SingleSyncResult> {
+		if (expense.op) return this.sendQueuedChange(expense);
 		try {
 			let serverId = expense.serverId;
 			if (!serverId) {
@@ -351,12 +439,7 @@ class SyncManager {
 
 			return await this.deliverQueuedPhotos(expense, serverId);
 		} catch (error) {
-			return {
-				success: false,
-				failureKind: classifySyncFailure(error),
-				error: extractErrorMessage(error, 'Unknown error'),
-				userMessage: userFacingErrorMessage(error)
-			};
+			return failureOf(error);
 		}
 	}
 
@@ -417,17 +500,20 @@ class SyncManager {
 		return upload;
 	}
 
-	private async retrySingleExpense(expense: OfflineExpense): Promise<void> {
+	private async retrySingleExpense(queued: OfflineExpense): Promise<void> {
 		if (!onlineStatus.current) return;
 
 		await refreshOfflineQueue();
-		if (!getPendingExpenses().some(e => e.id === expense.id)) return;
+		const expense = getPendingExpenses().find(e => e.id === queued.id);
+		if (!expense) return;
 
 		try {
 			const result = await this.syncSingleExpense(expense);
 			if (result.success) {
 				await markExpenseAsSynced(expense.id, result.serverId);
-				rememberSynced({ ...expense, ...(result.serverId && { serverId: result.serverId }) });
+				if (!expense.op) {
+					rememberSynced({ ...expense, ...(result.serverId && { serverId: result.serverId }) });
+				}
 				clearSaveFailure(expense.id);
 				this.retryCount.delete(expense.id);
 				const currentExpenses = offlineExpenseQueue.current;
@@ -446,6 +532,8 @@ class SyncManager {
 					syncConflicts.current = [...syncConflicts.current, result.conflict];
 					syncState.current = 'error';
 				}
+			} else if (result.dropped) {
+				await this.dropChange(expense, result.dropped);
 			} else if (result.failureKind === 'terminal') {
 				await this.recordFailure(expense.id, result.error || 'Entry needs attention', {
 					park: true,
@@ -465,6 +553,7 @@ class SyncManager {
 		resolution: 'keep_local' | 'keep_server'
 	): Promise<boolean> {
 		const local = conflict.localExpense;
+		if (local.op) return this.resolveChangeConflict(conflict, resolution);
 		try {
 			const serverId =
 				resolution === 'keep_local'
@@ -488,6 +577,34 @@ class SyncManager {
 			});
 			return true;
 		}
+	}
+
+	private async resolveChangeConflict(
+		conflict: SyncConflict,
+		resolution: 'keep_local' | 'keep_server'
+	): Promise<boolean> {
+		const change = conflict.localExpense;
+		try {
+			if (resolution === 'keep_local') await sendChange(change, conflict.serverExpense.updatedAt);
+		} catch (error) {
+			if (import.meta.env.DEV) console.error('Failed to resolve conflict:', error);
+			if (statusOf(error) === 409) return false;
+			const settled = settleFailedChange(change, error);
+			if (settled.dropped) {
+				await this.dropChange(change, settled.dropped);
+				return true;
+			}
+			if (!settled.success) {
+				if (settled.failureKind !== 'terminal') return false;
+				await this.recordFailure(change.id, settled.error ?? 'Entry needs attention', {
+					park: true,
+					serverId: change.serverId
+				});
+				return true;
+			}
+		}
+		await markExpenseAsSynced(change.id);
+		return true;
 	}
 
 	setupAutoSync(): void {

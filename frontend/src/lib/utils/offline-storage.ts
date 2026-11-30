@@ -41,7 +41,16 @@ export interface OfflineExpense {
 	lastError?: string;
 	serverId?: string;
 	version?: string;
+	op?: QueuedChange;
+	baseUpdatedAt?: string;
 }
+
+export type QueuedChange = 'update' | 'delete';
+
+export type QueuedExpenseValues = Omit<
+	OfflineExpense,
+	'id' | 'clientId' | 'timestamp' | 'synced' | 'version' | 'op' | 'baseUpdatedAt' | 'serverId'
+>;
 
 export function offlineExpenseToBackend(
 	expense: OfflineExpense,
@@ -425,6 +434,32 @@ export async function addOfflineExpense(
 	const queued = await changeQueue(expenses => [...expenses, offlineExpense], owner);
 	if (!queued && photos.length > 0) await deletePendingPhotos(clientId).catch(() => undefined);
 	return queued;
+}
+
+export function queueExpenseChange(
+	op: QueuedChange,
+	target: { serverId: string; updatedAt: string },
+	values: QueuedExpenseValues,
+	owner: string | null = queueOwner
+): Promise<boolean> {
+	return changeQueue(expenses => {
+		const earlier = expenses.find(
+			entry => entry.op && !entry.synced && entry.serverId === target.serverId
+		);
+		const entry: OfflineExpense = {
+			...values,
+			amount: roundToMinorUnit(values.amount, values.currency),
+			id: earlier?.id ?? `offline_${op}_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`,
+			op,
+			serverId: target.serverId,
+			baseUpdatedAt: earlier?.baseUpdatedAt ?? target.updatedAt,
+			timestamp: earlier?.timestamp ?? Date.now(),
+			synced: false,
+			version: OFFLINE_STORAGE_VERSION
+		};
+		if (!earlier) return [...expenses, entry];
+		return expenses.map(existing => (existing === earlier ? entry : existing));
+	}, owner);
 }
 
 function isEditableParked(expense: OfflineExpense): boolean {
