@@ -90,8 +90,9 @@ export function openAsyncPostgres(connection: PgConnection) {
   }
 
   const control = (text: string) => {
-    noteSent(text);
-    return connection.query(text, [], 'object');
+    const result = connection.query(text, [], 'object');
+    noteSent(text, result);
+    return result;
   };
 
   const ended = (scope: Scope) => scope.ended || scope.sealed || scope.root.ended;
@@ -162,9 +163,11 @@ export function openAsyncPostgres(connection: PgConnection) {
     if (scope && failed(scope)) throw new TransactionRolledBackError();
     if (!onConnection(scope)) return RETRY;
     noteStatement();
-    noteSent(text);
-    if (!scope) return connection.query(text, params, rowMode);
-    return statement(scope, text, params, rowMode);
+    const result = scope
+      ? statement(scope, text, params, rowMode)
+      : connection.query(text, params, rowMode);
+    noteSent(text, result);
+    return result;
   }
 
   const clientFor =
