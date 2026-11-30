@@ -71,8 +71,6 @@
 	{:else}
 		<div class="space-y-6">
 			<SignupModeCard {settings} onChange={next => (settings = next)} />
-			<PendingAccountsCard />
-			<ServerInvitesCard closed={settings.mode === 'closed'} />
 			{#if rules && can(rules, 'server.roles.manage')}
 				{#await import('#lib/components/settings/roles/ServerRolesCard.svelte')}
 					<Skeleton class="h-48 w-full rounded-xl" />
@@ -86,6 +84,8 @@
 					/>
 				{/await}
 			{/if}
+			<PendingAccountsCard approval={settings.mode === 'approval'} />
+			<ServerInvitesCard closed={settings.mode === 'closed'} />
 		</div>
 	{/if}
 </FormLayout>

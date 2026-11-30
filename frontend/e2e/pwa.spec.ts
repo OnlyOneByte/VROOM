@@ -167,9 +167,19 @@ test.describe('Choosing the assistant provider', () => {
 	});
 
 	const layouts = [
-		{ name: 'phone', width: 375, height: 667 },
-		{ name: 'phone landscape', width: 812, height: 375 },
-		{ name: 'desktop', width: 1280, height: 560 }
+		{ name: 'phone', width: 375, height: 667, providers: 2 },
+		{ name: 'phone landscape', width: 812, height: 375, providers: 2 },
+		{ name: 'desktop', width: 1280, height: 560, providers: 2 },
+		{ name: 'phone landscape, four providers', width: 812, height: 375, providers: 4 },
+		{ name: 'desktop, six providers', width: 1280, height: 560, providers: 6 }
+	];
+	const providers = [
+		assistant('llm-old', 'Work Claude', '2026-01-01T00:00:00.000Z'),
+		assistant('llm-new', 'Home Claude', '2026-02-01T00:00:00.000Z'),
+		assistant('llm-road', 'Road Claude', '2026-03-01T00:00:00.000Z'),
+		assistant('llm-spare', 'Spare Claude', '2026-04-01T00:00:00.000Z'),
+		assistant('llm-trip', 'Trip Claude', '2026-05-01T00:00:00.000Z'),
+		assistant('llm-shop', 'Shop Claude', '2026-06-01T00:00:00.000Z')
 	];
 	for (const layout of layouts)
 		for (const reducedMotion of ['no-preference', 'reduce'] as const) {
@@ -186,10 +196,7 @@ test.describe('Choosing the assistant provider', () => {
 						fulfillData(
 							route,
 							new URL(route.request().url()).searchParams.get('domain') === 'llm'
-								? [
-										assistant('llm-old', 'Work Claude', '2026-01-01T00:00:00.000Z'),
-										assistant('llm-new', 'Home Claude', '2026-02-01T00:00:00.000Z')
-									]
+								? providers.slice(0, layout.providers)
 								: []
 						)
 				);
@@ -201,15 +208,22 @@ test.describe('Choosing the assistant provider', () => {
 				await page.goto('/settings/ai');
 
 				const row = page.getByTestId('llm-provider-row').filter({ hasText: 'Home Claude' });
-				const lowest = await row.evaluate(el => {
+				const start = await row.evaluate(el => {
 					const bar = document.querySelector('nav[aria-label="Main"]')?.getBoundingClientRect();
-					const bottom = bar && bar.top > 0 ? bar.top : window.innerHeight;
+					const bottom = bar && bar.top > window.innerHeight / 2 ? bar.top : window.innerHeight;
 					window.scrollBy(0, el.getBoundingClientRect().bottom - bottom);
 					const atBottom = Math.abs(bottom - el.getBoundingClientRect().bottom) < 2;
 					const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
-					return atBottom || window.scrollY >= maxScroll - 1;
+					return { atBottom, atMaxScroll: window.scrollY >= maxScroll - 1 };
 				});
-				expect(lowest, 'the row starts as low on the screen as the page allows').toBe(true);
+				if (layout.providers > 2) {
+					expect(start.atBottom, 'the row starts at the bottom of the screen').toBe(true);
+				} else {
+					expect(
+						start.atBottom || start.atMaxScroll,
+						'the row starts as low on the screen as the page allows'
+					).toBe(true);
+				}
 				await row.getByRole('button', { name: 'Use for the assistant' }).click();
 				const toast = page.locator('[data-sonner-toast]').filter({
 					hasText: 'The assistant now uses Home Claude.'

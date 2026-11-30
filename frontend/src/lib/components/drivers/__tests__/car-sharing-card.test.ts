@@ -50,7 +50,8 @@ describe('CarSharingCard', () => {
 		list.mockRejectedValueOnce(new Error('offline')).mockResolvedValue([]);
 		render(CarSharingCard, { props: { vehicleId: 'car', enabled: true } });
 		await settle();
-		expect(screen.getByRole('alert').textContent).toContain("Couldn't load the drivers.");
+		expect(screen.getByRole('alert').textContent).toContain("Couldn't load the drivers");
+		expect(screen.getByRole('alert').textContent).toContain('Offline.');
 		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 		await settle();
 		expect(screen.queryByRole('alert')).toBeNull();
