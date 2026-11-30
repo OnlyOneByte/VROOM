@@ -189,4 +189,18 @@ describe('linking a second sign-in account from Profile', () => {
     expect(res.headers.get('location')).toBe(profile('link_error=account_conflict'));
     expect(await linkedOwner('github', 'gh-taken')).toBe('other-user');
   });
+
+  test('an account turned off while the provider answers links nothing', async () => {
+    spies.push(
+      spyOn(providers.github, 'fetchUserInfo').mockImplementation(async () => {
+        await ctx.sql.run('UPDATE users SET disabled_at = 1 WHERE id = ?', [ctx.user.id]);
+        return { providerAccountId: 'gh-late', email: 'late@example.com', displayName: 'L' };
+      })
+    );
+
+    const res = await linkRoundTrip();
+
+    expect(res.headers.get('location')).toBe(profile('link_error=forbidden'));
+    expect(await linkedOwner('github', 'gh-late')).toBeUndefined();
+  });
 });
