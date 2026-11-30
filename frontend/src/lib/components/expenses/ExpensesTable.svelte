@@ -21,6 +21,12 @@
 	} from '#lib/utils/pending-deletes.svelte.ts';
 	import { editFailureStates, shownExpense } from '#lib/utils/pending-edits.svelte.ts';
 	import {
+		isQueuedForDelete,
+		queuedChangeStates,
+		rememberSeenExpenses,
+		withQueuedEdit
+	} from '#lib/utils/sync/queued-changes.ts';
+	import {
 		buildDisplayRows,
 		visibleExpenses,
 		type GroupRow,
@@ -88,15 +94,19 @@
 	}: Props = $props();
 
 	let expenses = $derived(
-		allExpenses.filter(expense => !isDeleteHidden(expense)).map(shownExpense)
+		allExpenses
+			.filter(expense => !isDeleteHidden(expense) && !isQueuedForDelete(expense))
+			.map(expense => withQueuedEdit(shownExpense(expense)))
 	);
 	let pendingStates = $derived(
 		new Map([
 			...(queuedStates ?? []),
 			...deleteFailureStates(expenses),
-			...editFailureStates(expenses)
+			...editFailureStates(expenses),
+			...queuedChangeStates(expenses)
 		])
 	);
+	$effect(() => rememberSeenExpenses(allExpenses));
 
 	let onDelete = $derived(canWrite && authStore.user?.demo !== true ? onDeleteProp : undefined);
 

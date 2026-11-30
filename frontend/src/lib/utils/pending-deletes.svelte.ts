@@ -1,15 +1,22 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import type { Expense } from '#lib/types/index.ts';
-import { isForbiddenError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+import { ApiError, isForbiddenError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 import {
 	REFRESH_AFTER_DELETE_FAILED,
 	deleteExpenseRecord
 } from '#lib/components/expenses/expenses-table/expense-table-actions.ts';
 import type { PendingRowState } from '#lib/utils/sync/pending-rows.ts';
 import { expenseName } from '#lib/components/expenses/expense-delete-copy.ts';
+import { onlineStatus } from '#lib/stores/offline.svelte.ts';
+import { queueExpenseDelete } from '#lib/utils/offline-storage.ts';
+import { syncedExpenseRef } from '#lib/utils/sync/queued-changes.ts';
+import { syncManager } from '#lib/utils/sync/sync-manager.ts';
 
 export const UNDO_WINDOW_MS = 5000;
+
+export const QUEUED_DELETE_MESSAGE =
+	"You're offline, so the delete will sync when you're back online.";
 
 type Status = 'waiting' | 'sending' | 'deleted' | 'failed';
 
@@ -33,14 +40,32 @@ function update(key: string, change: Partial<PendingDelete>): void {
 	if (entry) deletes.set(key, { ...entry, ...change });
 }
 
+function canQueueOffline(expense: Expense, error?: unknown): boolean {
+	if (expense.groupId) return false;
+	return error === undefined ? !onlineStatus.current : !(error instanceof ApiError);
+}
+
+async function queueOffline(key: string, expense: Expense): Promise<boolean> {
+	const queued = await queueExpenseDelete(syncedExpenseRef(expense));
+	if (!queued) return false;
+	deletes.delete(key);
+	appStore.addNotification({ type: 'info', message: QUEUED_DELETE_MESSAGE });
+	syncManager.requestAutoSync();
+	return true;
+}
+
 async function send(key: string): Promise<void> {
 	const entry = deletes.get(key);
 	if (!entry) return;
 	appStore.dismissToast(toastId(key));
 	update(key, { status: 'sending', timer: undefined });
+	if (canQueueOffline(entry.expense) && (await queueOffline(key, entry.expense))) return;
 	try {
 		await deleteExpenseRecord(entry.expense);
 	} catch (error) {
+		if (canQueueOffline(entry.expense, error) && (await queueOffline(key, entry.expense))) {
+			return;
+		}
 		const reason = userFacingErrorMessage(error);
 		const forbidden = isForbiddenError(error);
 		update(key, { status: 'failed', error: reason, forbidden });

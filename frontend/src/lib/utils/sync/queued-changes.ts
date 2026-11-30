@@ -1,0 +1,79 @@
+import { SvelteMap } from 'svelte/reactivity';
+import { offlineChangeQueue } from '#lib/stores/offline.svelte.ts';
+import {
+	applyExpenseChanges,
+	type ExpenseChanges,
+	type OfflineExpenseChange,
+	type SyncedExpenseRef
+} from '#lib/utils/offline-storage.ts';
+import type { Expense } from '#lib/types/index.ts';
+import type { PendingRowState } from './pending-rows';
+
+interface DeliveredChange {
+	kind: OfflineExpenseChange['kind'];
+	changes: ExpenseChanges;
+	updatedAt: string | undefined;
+}
+
+const seenExpenses = new Map<string, Expense>();
+const delivered = new SvelteMap<string, DeliveredChange>();
+
+function queuedChangeFor(expenseId: string): OfflineExpenseChange | undefined {
+	return offlineChangeQueue.current.find(change => change.serverId === expenseId);
+}
+
+function deliveredAfter(expense: Pick<Expense, 'id' | 'updatedAt'>): DeliveredChange | undefined {
+	const sent = delivered.get(expense.id);
+	if (!sent) return undefined;
+	if (sent.kind === 'update' && sent.updatedAt && expense.updatedAt >= sent.updatedAt) {
+		return undefined;
+	}
+	return sent;
+}
+
+export function rememberDeliveredChange(
+	change: OfflineExpenseChange,
+	updatedAt: string | undefined
+): void {
+	if (!change.serverId) return;
+	delivered.set(change.serverId, { kind: change.kind, changes: change.changes ?? {}, updatedAt });
+}
+
+export function isQueuedForDelete(expense: Pick<Expense, 'id' | 'updatedAt'>): boolean {
+	const queued = queuedChangeFor(expense.id) ?? deliveredAfter(expense);
+	return queued?.kind === 'delete';
+}
+
+export function withQueuedEdit<T extends Expense>(expense: T): T {
+	const sent = deliveredAfter(expense);
+	const sentView = sent?.kind === 'update' ? applyExpenseChanges(expense, sent.changes) : expense;
+	const change = queuedChangeFor(expense.id);
+	if (change?.kind !== 'update' || !change.changes) return sentView;
+	return applyExpenseChanges(sentView, change.changes);
+}
+
+export function queuedChangeStates(expenses: readonly Expense[]): [string, PendingRowState][] {
+	return expenses.flatMap((expense): [string, PendingRowState][] => {
+		const change = queuedChangeFor(expense.id);
+		if (change?.kind !== 'update') return [];
+		const error = change.needsAttention
+			? (change.attentionReason ?? 'Needs attention')
+			: change.lastError;
+		const state: PendingRowState = error
+			? { status: 'failed', kind: 'edit', error, changeId: change.id }
+			: { status: 'saving', kind: 'edit' };
+		return [[expense.id, state]];
+	});
+}
+
+export function rememberSeenExpenses(expenses: readonly Expense[]): void {
+	for (const expense of expenses) seenExpenses.set(expense.id, expense);
+}
+
+export function seenExpense(expenseId: string): Expense | undefined {
+	return seenExpenses.get(expenseId);
+}
+
+export function syncedExpenseRef(expense: Expense): SyncedExpenseRef {
+	return { serverId: expense.id, vehicleId: expense.vehicleId, updatedAt: expense.updatedAt };
+}

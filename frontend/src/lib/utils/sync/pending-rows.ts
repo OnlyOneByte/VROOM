@@ -9,6 +9,7 @@ export interface PendingRowState {
 	conflict?: boolean;
 	editable?: boolean;
 	reachedServer?: boolean;
+	changeId?: string;
 }
 
 export function pendingExpenseRow(entry: OfflineExpense): Expense {

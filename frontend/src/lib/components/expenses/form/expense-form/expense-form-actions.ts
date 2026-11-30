@@ -3,7 +3,12 @@ import { isOdometerOrderError } from '#lib/services/odometer-api.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { authStore } from '#lib/stores/auth.svelte.ts';
 import { onlineStatus } from '#lib/stores/offline.svelte.ts';
-import { addOfflineExpense, currentOfflineQueueOwner } from '#lib/utils/offline-storage.ts';
+import {
+	addOfflineExpense,
+	currentOfflineQueueOwner,
+	queueExpenseEdit
+} from '#lib/utils/offline-storage.ts';
+import { syncedExpenseRef } from '#lib/utils/sync/queued-changes.ts';
 import { classifySyncFailure } from '#lib/utils/sync/classify-failure.ts';
 import { syncManager } from '#lib/utils/sync/sync-manager.ts';
 import { buildSplitConfig } from '#lib/utils/expense-helpers.ts';
@@ -12,7 +17,7 @@ import { scheduleDelete } from '#lib/utils/pending-deletes.svelte.ts';
 import { scheduleEdit } from '#lib/utils/pending-edits.svelte.ts';
 import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 import type { ExpenseCategory } from '#lib/types/index.ts';
-import { toOfflineExpense } from '../offline-expense';
+import { offlineEditChanges, toOfflineExpense } from '../offline-expense';
 import { buildExpenseData } from './expense-payload';
 import { rememberQuickAdd } from './quick-add-memory';
 import { announceAdded, savedToast } from './saved-toast';
@@ -24,6 +29,12 @@ import {
 	UNQUEUED_SAVE_MESSAGE
 } from './expense-submit-outcome';
 import type { ExpenseFormState } from './expense-form-state.svelte';
+
+export const OFFLINE_EDIT_QUEUED = "Changes saved offline. They'll sync when you're back online.";
+export const OFFLINE_EDIT_NOT_SAVED =
+	"Your changes couldn't be saved on this device. Try again, or wait until you're online.";
+export const OFFLINE_EDIT_NEEDS_CONNECTION =
+	'Changing who paid or removing a financing link needs a connection. Try again when you’re online.';
 
 const saveClientIds = new WeakMap<ExpenseFormState, string>();
 
@@ -114,7 +125,18 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 				sourceId: state.clearsFinancingLink ? null : undefined
 			};
 			const before = state.originalExpense;
-			if (before) {
+			if (before && !onlineStatus.current) {
+				if (payerChanged || state.clearsFinancingLink) {
+					state.submitError = OFFLINE_EDIT_NEEDS_CONNECTION;
+					return;
+				}
+				const changes = offlineEditChanges(before, expenseData);
+				if (!(await queueExpenseEdit(syncedExpenseRef(before), changes))) {
+					state.submitError = OFFLINE_EDIT_NOT_SAVED;
+					return;
+				}
+				appStore.addNotification({ type: 'info', message: OFFLINE_EDIT_QUEUED });
+			} else if (before) {
 				const paidBy = payerChanged ? { paidByDriverId: state.paidByDriverId } : {};
 				scheduleEdit(before, { ...before, ...expenseData, ...paidBy }, payload, savedToast(state));
 			} else {

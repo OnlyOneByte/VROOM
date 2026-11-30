@@ -25,6 +25,7 @@ import { splitStateFromGroup } from './split-config';
 import { readQuickAddMemory } from './quick-add-memory';
 import type { ExpenseFormState } from './expense-form-state.svelte';
 import { shownExpense } from '#lib/utils/pending-edits.svelte.ts';
+import { isQueuedForDelete, seenExpense, withQueuedEdit } from '#lib/utils/sync/queued-changes.ts';
 
 interface PreselectedValues {
 	vehicleId: string | null;
@@ -130,8 +131,12 @@ export async function loadExpense(state: ExpenseFormState): Promise<void> {
 	state.isLoading = true;
 	state.expenseError = null;
 	try {
-		const loaded = await expenseApi.getExpense(expenseId!);
-		const expense = loaded && shownExpense(loaded);
+		const loaded = await expenseApi.getExpense(expenseId!).catch((error: unknown) => {
+			const seen = onlineStatus.current ? undefined : seenExpense(expenseId!);
+			if (!seen) throw error;
+			return seen;
+		});
+		const expense = loaded && !isQueuedForDelete(loaded) && withQueuedEdit(shownExpense(loaded));
 		if (!expense) {
 			leaveGoneRecord(state, 'expense');
 			return;
