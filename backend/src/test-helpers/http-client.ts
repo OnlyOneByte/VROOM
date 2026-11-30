@@ -222,9 +222,14 @@ async function sendRequest(
 ): Promise<Response> {
   const headers: Record<string, string> = { 'Sec-Fetch-Site': 'same-origin' };
   if (cookie) headers.Cookie = cookie;
-  if (body === undefined) return app.request(path, { method, headers });
-  headers['Content-Type'] = 'application/json';
-  return app.request(path, { method, headers, body: JSON.stringify(body) });
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const res = await app.request(path, {
+    method,
+    headers,
+    ...(body !== undefined && { body: JSON.stringify(body) }),
+  });
+  await (await import('../middleware/activity')).activityChecksSettled();
+  return res;
 }
 
 export type RequestFn = (method: string, path: string, body?: unknown) => Promise<Response>;

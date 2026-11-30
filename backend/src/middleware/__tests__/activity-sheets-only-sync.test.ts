@@ -57,7 +57,6 @@ describe('activityTracker arms the inactivity timer for a Sheets-only-sync provi
       const body = await json<{ success: boolean }>(write);
       expect(write.status, JSON.stringify(body)).toBeLessThan(300);
 
-      await activityChecksSettled();
       expect(spy).toHaveBeenCalled();
       expect(spy.mock.calls[0]?.[0]).toBe(ctx.user.id);
     } finally {
@@ -74,13 +73,20 @@ describe('the backup check after a write', () => {
       year: 2021,
     });
     const vehicleId = (await json<{ data: { id: string } }>(vehicle)).data.id;
-    await activityChecksSettled();
     return () =>
-      ctx.authed('POST', '/api/v1/expenses', {
-        vehicleId,
-        category: 'maintenance',
-        expenseAmount: 12,
-        date: '2024-03-01T00:00:00.000Z',
+      ctx.app.request('/api/v1/expenses', {
+        method: 'POST',
+        headers: {
+          Cookie: ctx.cookie,
+          'Sec-Fetch-Site': 'same-origin',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          vehicleId,
+          category: 'maintenance',
+          expenseAmount: 12,
+          date: '2024-03-01T00:00:00.000Z',
+        }),
       });
   };
 
