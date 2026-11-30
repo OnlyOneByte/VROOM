@@ -20,10 +20,9 @@
 	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.ts';
 	import { loadCachedVehicles, removeOfflineExpense } from '#lib/utils/offline-storage.ts';
 	import {
-		isQueuedForDelete,
 		listedPage,
-		rememberListedPage,
-		withQueuedEdit
+		queuedListChanges,
+		rememberListedPage
 	} from '#lib/utils/sync/queued-changes.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
@@ -60,7 +59,12 @@
 	import { usePendingRows } from '#lib/utils/sync/pending-rows.svelte.ts';
 	import { forgetRecentlySynced, recentlySynced } from '#lib/utils/sync/recently-synced.svelte.ts';
 	import { hiddenSplitGroups, isDeleteHidden } from '#lib/utils/pending-deletes.svelte.ts';
-	import { movedBackRows, stillInView, summaryEdits } from '#lib/utils/pending-edits.svelte.ts';
+	import {
+		movedBackRows,
+		shownExpense,
+		stillInView,
+		summaryEdits
+	} from '#lib/utils/pending-edits.svelte.ts';
 	import FilterPills from '#lib/components/expenses/FilterPills.svelte';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import * as Popover from '#lib/components/ui/popover/index.ts';
@@ -145,15 +149,14 @@
 		)
 	]);
 	let deletingRows = $derived(expenses.filter(isDeleteHidden));
-	let queuedDeletes = $derived(
-		expenses.filter(row => !isDeleteHidden(row) && isQueuedForDelete(row))
+	let queuedChanges = $derived(
+		queuedListChanges(
+			expenses.filter(row => !isDeleteHidden(row)),
+			shownExpense
+		)
 	);
-	let queuedEdits = $derived(
-		expenses.flatMap(row => {
-			const now = withQueuedEdit(row);
-			return now === row || isQueuedForDelete(row) ? [] : [{ was: row, now }];
-		})
-	);
+	let queuedDeletes = $derived(queuedChanges.deleted);
+	let queuedEdits = $derived(queuedChanges.edited);
 	const splitSiblings = new SvelteMap<string, Expense[]>();
 	$effect(() => {
 		for (const { groupId, deletedAt } of hiddenSplitGroups()) {
@@ -616,8 +619,8 @@
 				...deletingRows,
 				...deletingElsewhere(monthTotalsRequestedAt),
 				...edited.before,
-				...queuedDeletes,
-				...queuedEdits.map(({ was }) => was)
+				...queuedDeletes.filter(backInView),
+				...queuedEdits.map(({ was }) => was).filter(backInView)
 			],
 			-1
 		);

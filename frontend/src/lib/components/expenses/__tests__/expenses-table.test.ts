@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { offlineChangeQueue } from '#lib/stores/offline.svelte.ts';
 import { UNEXPECTED_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { Expense, Vehicle } from '#lib/types/index.ts';
@@ -653,5 +654,36 @@ describe('ExpensesTable month groups', () => {
 		mountTable();
 
 		expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0);
+	});
+});
+
+describe('ExpensesTable a queued delete the server refused', () => {
+	afterEach(() => {
+		offlineChangeQueue.current = [];
+	});
+
+	test('Keep expense asks first, then drops the queued delete and shows the row as usual', async () => {
+		offlineChangeQueue.current = [
+			{
+				kind: 'delete',
+				id: 'change-mid',
+				serverId: 'mid',
+				vehicleId: VEHICLE.id,
+				baseUpdatedAt: MID_LARGE.updatedAt,
+				timestamp: 1,
+				needsAttention: true,
+				attentionReason: 'Part of a split'
+			}
+		];
+		mountTable();
+
+		expect(screen.getByText('Not deleted: Part of a split')).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole('button', { name: /and drop the offline delete/ }));
+		const dialog = await screen.findByRole('alertdialog', { name: 'Keep this expense?' });
+		expect(offlineChangeQueue.current).toHaveLength(1);
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Keep expense' }));
+
+		await waitFor(() => expect(offlineChangeQueue.current).toEqual([]));
+		expect(screen.queryByText(/^Not deleted:/)).toBeNull();
 	});
 });
