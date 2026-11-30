@@ -9,5 +9,5 @@ export const ACCOUNT_PERMISSIONS = definePermissions({
   },
   'account.signin.manage': { label: 'Link and unlink sign-in methods', scope: 'account' },
   'account.session.manage': { label: 'Refresh and sign out sessions', scope: 'account' },
-  'account.delete': { label: 'Delete your account', scope: 'account' },
+  'account.delete': { label: 'Delete your account', scope: 'account', planned: true },
 });

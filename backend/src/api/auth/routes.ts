@@ -784,16 +784,16 @@ routes.get('/capabilities', requireAuth, async (c) => {
   return c.json({
     success: true,
     data: {
-      permissions: PERMISSION_REGISTRY.list.map(
-        ({ id, label, scope, grantable, implies, sensitive }) => ({
+      permissions: PERMISSION_REGISTRY.list
+        .filter((descriptor) => !descriptor.planned)
+        .map(({ id, label, scope, grantable, implies, sensitive }) => ({
           id,
           label,
           scope,
           grantable,
           implies,
           sensitive,
-        })
-      ),
+        })),
       roles: ROLE_TEMPLATES.map(({ key, name, scope, permissions }) => ({
         key,
         name,

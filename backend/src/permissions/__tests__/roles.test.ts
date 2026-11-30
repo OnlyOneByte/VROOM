@@ -130,8 +130,16 @@ describe('built-in role templates', () => {
     expect(deletes).toHaveLength(5);
   });
 
-  test('admins hold every server permission', () => {
-    const server = PERMISSION_REGISTRY.list.filter((d) => d.scope === 'server').map((d) => d.id);
+  test('admins hold every server permission that is in use', () => {
+    const server = PERMISSION_REGISTRY.list
+      .filter((d) => d.scope === 'server' && !d.planned)
+      .map((d) => d.id);
     expect(role('admin').permissions).toEqual(expect.arrayContaining(server));
+  });
+
+  test('no built-in role holds a planned permission', () => {
+    const planned = PERMISSION_REGISTRY.list.filter((d) => d.planned).map((d) => d.id);
+    const held = ROLE_TEMPLATES.flatMap((t) => t.permissions).filter((id) => planned.includes(id));
+    expect(held).toEqual([]);
   });
 });
