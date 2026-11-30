@@ -162,22 +162,6 @@ type SingleSyncResult = {
 	dropped?: string;
 };
 
-const NO_ACCESS_REASON = "You no longer have access to this expense, so the change wasn't kept.";
-const GONE_REASON = "This expense was deleted, so the change wasn't kept.";
-
-function statusOf(error: unknown): number | undefined {
-	return error instanceof ApiError ? error.statusCode : undefined;
-}
-
-function droppedReason(
-	change: OfflineExpense,
-	status: number | undefined
-): string | null | undefined {
-	if (status === 403) return NO_ACCESS_REASON;
-	if (status === 404) return change.op === 'delete' ? null : GONE_REASON;
-	return undefined;
-}
-
 function failureOf(error: unknown): SingleSyncResult {
 	return {
 		success: false,
@@ -187,32 +171,10 @@ function failureOf(error: unknown): SingleSyncResult {
 	};
 }
 
-function settleFailedChange(change: OfflineExpense, error: unknown): SingleSyncResult {
-	const dropped = droppedReason(change, statusOf(error));
-	if (dropped === null) return { success: true, serverId: change.serverId };
-	if (dropped) return { success: false, dropped };
-	return failureOf(error);
-}
-
 const SEND_ORDER = { create: 0, update: 1, delete: 2 } as const;
 
 function inSendOrder(expenses: OfflineExpense[]): OfflineExpense[] {
 	return [...expenses].sort((a, b) => SEND_ORDER[a.op ?? 'create'] - SEND_ORDER[b.op ?? 'create']);
-}
-
-function sendChange(change: OfflineExpense, expectedUpdatedAt: string | undefined) {
-	const path = `/expenses/${encodeURIComponent(change.serverId ?? '')}`;
-	if (change.op === 'delete') {
-		const query = expectedUpdatedAt
-			? `?expectedUpdatedAt=${encodeURIComponent(expectedUpdatedAt)}`
-			: '';
-		return apiClient.delete(`${path}${query}`);
-	}
-	return apiClient.put<BackendExpenseResponse>(path, {
-		...offlineExpenseToBackend(change, { clearEmptyFields: true }),
-		...(expectedUpdatedAt && { expectedUpdatedAt }),
-		timeZone: userTimeZone()
-	});
 }
 
 function conflictWith(local: OfflineExpense, server: BackendExpenseResponse): SyncConflict {
@@ -395,24 +357,15 @@ class SyncManager {
 	}
 
 	private async sendQueuedChange(change: OfflineExpense): Promise<SingleSyncResult> {
-		try {
-			await sendChange(change, change.baseUpdatedAt);
-			return { success: true, serverId: change.serverId };
-		} catch (error) {
-			if (statusOf(error) === 409) return this.changeConflict(change);
-			return settleFailedChange(change, error);
+		const changes = await import('./queued-changes');
+		let outcome = await changes.sendQueuedChange(change);
+		if (outcome.kind === 'changed') outcome = await changes.fetchServerCopy(change);
+		if (outcome.kind === 'done') return { success: true, serverId: change.serverId };
+		if (outcome.kind === 'conflict') {
+			return { success: false, conflict: conflictWith(change, outcome.server) };
 		}
-	}
-
-	private async changeConflict(change: OfflineExpense): Promise<SingleSyncResult> {
-		try {
-			const server = await apiClient.get<BackendExpenseResponse>(
-				`/expenses/${encodeURIComponent(change.serverId ?? '')}`
-			);
-			return { success: false, conflict: conflictWith(change, server) };
-		} catch (error) {
-			return settleFailedChange(change, error);
-		}
+		if (outcome.kind === 'dropped') return { success: false, dropped: outcome.reason };
+		return failureOf(outcome.kind === 'failed' ? outcome.error : undefined);
 	}
 
 	private async dropChange(change: OfflineExpense, reason: string): Promise<void> {
@@ -584,22 +537,22 @@ class SyncManager {
 		resolution: 'keep_local' | 'keep_server'
 	): Promise<boolean> {
 		const change = conflict.localExpense;
-		try {
-			if (resolution === 'keep_local') await sendChange(change, conflict.serverExpense.updatedAt);
-		} catch (error) {
-			if (import.meta.env.DEV) console.error('Failed to resolve conflict:', error);
-			if (statusOf(error) === 409) return false;
-			const settled = settleFailedChange(change, error);
-			if (settled.dropped) {
-				await this.dropChange(change, settled.dropped);
+		if (resolution === 'keep_local') {
+			const { sendQueuedChange } = await import('./queued-changes');
+			const outcome = await sendQueuedChange(change, conflict.serverExpense.updatedAt);
+			if (outcome.kind === 'changed') return false;
+			if (outcome.kind === 'dropped') {
+				await this.dropChange(change, outcome.reason);
 				return true;
 			}
-			if (!settled.success) {
-				if (settled.failureKind !== 'terminal') return false;
-				await this.recordFailure(change.id, settled.error ?? 'Entry needs attention', {
-					park: true,
-					serverId: change.serverId
-				});
+			if (outcome.kind === 'failed') {
+				if (import.meta.env.DEV) console.error('Failed to resolve conflict:', outcome.error);
+				if (classifySyncFailure(outcome.error) !== 'terminal') return false;
+				await this.recordFailure(
+					change.id,
+					extractErrorMessage(outcome.error, 'Entry needs attention'),
+					{ park: true, serverId: change.serverId }
+				);
 				return true;
 			}
 		}
