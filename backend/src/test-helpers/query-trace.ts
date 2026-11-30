@@ -2,15 +2,17 @@ import { appContext } from '../app-context';
 import { OPENING, TRANSACTION_CONTROL } from '../db/async-sqlite';
 import * as schema from '../db/schema';
 import { traceStatements } from '../db/statement-count';
-import { type DataEnvelope, json, type TestApp } from './http-client';
-import { createInvitee, type Invitee } from './invitee';
-import { shareCar } from './members';
+import { assignServerRole } from '../permissions/grants';
+import { type DataEnvelope, json, ON_POSTGRES, type TestApp } from './http-client';
+import type { Members } from './members';
+import { seedSweepCar, VEHICLE_ID } from './route-sweep';
 
 export interface AuditData {
   vehicleIds: string[];
   evId: string;
   sharedId: string;
-  editor: Invitee;
+  members: Members;
+  expenses: number;
 }
 
 export interface QueryTrace {
@@ -24,25 +26,27 @@ export interface QueryTrace {
 
 const CARS = [
   { make: 'Honda', model: 'Civic', year: 2019 },
-  { make: 'Toyota', model: 'Camry', year: 2021 },
   { make: 'Ford', model: 'F-150', year: 2018 },
   { make: 'Tesla', model: 'Model 3', year: 2023, vehicleType: 'electric' },
   { make: 'Kia', model: 'Soul', year: 2020 },
 ];
 const CATEGORIES = ['fuel', 'maintenance', 'insurance', 'parking', 'tolls', 'misc'];
-const DAY_MS = 86_400_000;
+const SPAN_MS = Date.UTC(2024, 4, 31) - Date.UTC(2020, 0, 1);
 const CHUNK = 250;
 
 export async function seedAuditData(ctx: TestApp, expensesPerCar = 2000): Promise<AuditData> {
-  const vehicleIds: string[] = [];
+  await assignServerRole(appContext().asyncDb, ctx.user.id, 'admin');
+  const members = await seedSweepCar(ctx);
+  const vehicleIds: string[] = [VEHICLE_ID];
   for (const car of CARS) {
     const res = await ctx.authed('POST', '/api/v1/vehicles', { ...car, initialMileage: 1000 });
     vehicleIds.push((await json<DataEnvelope<{ id: string }>>(res)).data.id);
   }
+  const evId = vehicleIds[3] as string;
   const db = appContext().asyncDb;
   const start = Date.UTC(2020, 0, 1);
   for (const [carIndex, vehicleId] of vehicleIds.entries()) {
-    const electric = carIndex === 3;
+    const electric = vehicleId === evId;
     const rows = Array.from({ length: expensesPerCar }, (_, i) => {
       const category = CATEGORIES[i % CATEGORIES.length] as string;
       const fuel = category === 'fuel';
@@ -52,8 +56,8 @@ export async function seedAuditData(ctx: TestApp, expensesPerCar = 2000): Promis
         userId: ctx.user.id,
         createdBy: ctx.user.id,
         category,
-        date: new Date(start + i * DAY_MS),
-        mileage: fuel ? 1000 + i * 40 : null,
+        date: new Date(start + Math.floor((i * SPAN_MS) / expensesPerCar)),
+        mileage: fuel ? Math.floor((i * 999) / expensesPerCar) : null,
         expenseAmount: 1000 + ((i * 37) % 9000),
         volume: fuel ? (electric ? 40 : 10) : null,
         fuelType: fuel && !electric ? '87 (Regular)' : null,
@@ -63,17 +67,20 @@ export async function seedAuditData(ctx: TestApp, expensesPerCar = 2000): Promis
       await db.insert(schema.expenses).values(rows.slice(i, i + CHUNK));
     }
   }
-  const sharedId = vehicleIds[4] as string;
-  const editor = await createInvitee(ctx, 'audit-editor');
-  await shareCar(ctx, sharedId, editor, 'editor');
-  return { vehicleIds, evId: vehicleIds[3] as string, sharedId, editor };
+  const counted = await ctx.sql.get<{ n: number }>(
+    "SELECT COUNT(*) AS n FROM expenses WHERE id LIKE 'audit-%'"
+  );
+  return { vehicleIds, evId, sharedId: VEHICLE_ID, members, expenses: Number(counted?.n) };
 }
 
 const isControl = (text: string) => OPENING.test(text) || TRANSACTION_CONTROL.test(text);
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 
-export async function traceRequest(send: () => Promise<Response>): Promise<QueryTrace> {
-  await (await send()).arrayBuffer();
+export async function traceRequest(
+  send: () => Promise<Response>,
+  warm = true
+): Promise<QueryTrace> {
+  if (warm) await (await send()).arrayBuffer();
   const { result, sent } = await traceStatements(async () => {
     const res = await send();
     await res.arrayBuffer();
@@ -96,4 +103,27 @@ export async function traceRequest(send: () => Promise<Response>): Promise<Query
     repeated,
     sql,
   };
+}
+
+const EXPLAINABLE = /^(select|with|update|delete)\b/i;
+const SQLITE_SCAN = /^SCAN (?!CONSTANT|\()\S+(?: AS \S+)?$/;
+const PG_SCAN = /Seq Scan on (\S+)/g;
+
+export async function explainScans(ctx: TestApp, text: string): Promise<string[]> {
+  if (!EXPLAINABLE.test(text)) return [];
+  try {
+    if (ON_POSTGRES) {
+      const count = Math.max(0, ...[...text.matchAll(/\$(\d+)/g)].map((m) => Number(m[1])));
+      const rows = await ctx.sql.all<{ 'QUERY PLAN': string }>(
+        `EXPLAIN (GENERIC_PLAN) ${text}`,
+        Array.from({ length: count }, () => null)
+      );
+      const plan = rows.map((row) => row['QUERY PLAN']).join('\n');
+      return [...plan.matchAll(PG_SCAN)].map((match) => `Seq Scan on ${match[1]}`);
+    }
+    const rows = await ctx.sql.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${text}`);
+    return rows.map((row) => row.detail).filter((detail) => SQLITE_SCAN.test(detail));
+  } catch (error) {
+    return [`explain failed: ${String(error).slice(0, 120)}`];
+  }
 }
