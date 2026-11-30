@@ -81,6 +81,15 @@ afterEach(() => {
 });
 
 describe('ProviderInfoCard header', () => {
+	test('a long account email wraps onto more lines instead of being cut off', async () => {
+		const email = 'household.car.records.backup.account@example-family-domain.org';
+		await mount({ provider: provider({ config: { accountEmail: email } }) });
+
+		const line = screen.getByText(new RegExp(email.replaceAll('.', '\\.')));
+		expect(line).toHaveClass('break-words');
+		expect(line).not.toHaveClass('truncate');
+	});
+
 	test.each([
 		['active', 'Connected'],
 		['needs_reauth', 'Needs reconnecting'],

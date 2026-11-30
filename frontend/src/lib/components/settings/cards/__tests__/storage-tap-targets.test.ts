@@ -108,12 +108,13 @@ describe('Storage Providers controls are 40px tap targets on phones', () => {
 		expect(primaries.length).toBeLessThanOrEqual(1);
 	});
 
-	test('the page grid has a shrinkable column below lg, so a long account email truncates instead of widening the page', async () => {
+	test('the page grid has a shrinkable column below lg, so a long account email wraps instead of widening the page', async () => {
 		providers.mockResolvedValue([DRIVE]);
 		render(StorageProvidersCard, { props: {} });
 
 		const email = await screen.findByText(/demo@example\.com/);
-		expect(email.className).toMatch(/(^|\s)truncate(\s|$)/);
+		expect(email.className).toMatch(/(^|\s)break-words(\s|$)/);
+		expect(email.className).not.toMatch(/(^|\s)truncate(\s|$)/);
 		const grid = screen.getByRole('region', { name: 'Your storage' }).parentElement?.parentElement;
 		expect(grid?.className).toMatch(/(^|\s)grid(\s|$)/);
 		expect(grid?.className).toMatch(/(^|\s)grid-cols-1(\s|$)/);
