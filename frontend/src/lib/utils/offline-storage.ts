@@ -85,9 +85,16 @@ export const INCOMPLETE_FUEL_REASON =
 let queueOwner: string | null = null;
 let outboxOwner: string | null = null;
 let outboxBroken = false;
+let freshOwner: string | null = null;
+let loadingOwner: string | null = null;
+let writesInFlight = 0;
 let queueReady: Promise<void> = Promise.resolve();
 let outboxWrites: Promise<unknown> = Promise.resolve();
 const loadListeners = new Set<() => void>();
+const outboxChannel =
+	browser && typeof BroadcastChannel !== 'undefined'
+		? new BroadcastChannel('vroom_offline_outbox')
+		: null;
 
 function queueStorageKey(owner: string | null = queueOwner): string {
 	return owner ? `${OFFLINE_STORAGE_KEY}:${owner}` : OFFLINE_STORAGE_KEY;
@@ -97,8 +104,10 @@ export function setOfflineQueueOwner(userId: string | null): void {
 	if (userId === queueOwner) return;
 	queueOwner = userId;
 	outboxOwner = null;
+	freshOwner = null;
 	if (userId && browser && hasOutboxDb()) {
 		outboxBroken = false;
+		loadingOwner = userId;
 		offlineExpenseQueue.current = [];
 		queueReady = loadOutbox(userId);
 		return;
@@ -113,27 +122,36 @@ export function offlineQueueReady(): Promise<void> {
 	return queueReady;
 }
 
-export async function refreshOfflineQueue(): Promise<void> {
+function setOutboxCopy(owner: string, stored: OfflineExpense[]): void {
+	offlineExpenseQueue.current = stored.map(normalizeQueued);
+	freshOwner = owner;
+}
+
+export function refreshOfflineQueue(): Promise<void> | null {
+	if (!browser || queueOwner === null || !hasOutboxDb() || outboxBroken) return null;
+	const settled = loadingOwner === null && writesInFlight === 0;
+	if (settled && outboxChannel && freshOwner !== null && freshOwner === outboxOwner) return null;
+	return readOutboxAgain();
+}
+
+async function readOutboxAgain(): Promise<void> {
 	await queueReady;
 	await outboxWrites;
 	const owner = outboxOwner;
 	if (!owner) return;
 	try {
 		const stored = await updateOutbox(owner, () => null);
-		if (owner === outboxOwner) offlineExpenseQueue.current = stored.map(normalizeQueued);
+		if (owner === outboxOwner) setOutboxCopy(owner, stored);
 	} catch (error) {
 		if (import.meta.env.DEV) console.error('Failed to read the offline outbox:', error);
 	}
 }
 
-const outboxChannel =
-	browser && typeof BroadcastChannel !== 'undefined'
-		? new BroadcastChannel('vroom_offline_outbox')
-		: null;
-
 if (outboxChannel) {
 	outboxChannel.onmessage = event => {
-		if (event.data === outboxOwner) void refreshOfflineQueue();
+		if (event.data !== outboxOwner) return;
+		freshOwner = null;
+		void readOutboxAgain();
 	};
 }
 
@@ -153,11 +171,12 @@ async function loadOutbox(owner: string): Promise<void> {
 	} catch (error) {
 		if (import.meta.env.DEV) console.error('Failed to open the offline outbox:', error);
 	}
+	if (loadingOwner === owner) loadingOwner = null;
 	if (queueOwner !== owner) return;
 	outboxBroken = !loaded;
 	if (loaded) {
 		outboxOwner = owner;
-		offlineExpenseQueue.current = loaded;
+		setOutboxCopy(owner, loaded);
 	} else {
 		adoptUnscopedQueue();
 		offlineExpenseQueue.current = loadOfflineExpenses();
@@ -375,7 +394,7 @@ async function changeOutbox(
 	if (owner === queueOwner && outboxOwner !== owner) return changeLocalQueue(change, owner);
 	try {
 		const stored = await updateOutbox(owner, rows => change(rows.map(normalizeQueued)));
-		if (owner === outboxOwner) offlineExpenseQueue.current = stored.map(normalizeQueued);
+		if (owner === outboxOwner) setOutboxCopy(owner, stored);
 		outboxChannel?.postMessage(owner);
 		return true;
 	} catch (error) {
@@ -392,7 +411,10 @@ function changeQueue(
 	if (owner === null || !hasOutboxDb() || outboxBroken) {
 		return Promise.resolve(changeLocalQueue(change, owner));
 	}
-	const write = outboxWrites.then(() => changeOutbox(change, owner));
+	writesInFlight++;
+	const write = outboxWrites
+		.then(() => changeOutbox(change, owner))
+		.finally(() => writesInFlight--);
 	outboxWrites = write.catch(() => undefined);
 	return write;
 }

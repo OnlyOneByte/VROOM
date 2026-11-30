@@ -32,7 +32,7 @@ export async function updateOutbox(
 				try {
 					const next = change(stored);
 					result = next ?? stored;
-					if (next) store.put(next, owner);
+					if (next) store.put(JSON.parse(JSON.stringify(next)), owner);
 				} catch (error) {
 					transaction.abort();
 					reject(error);

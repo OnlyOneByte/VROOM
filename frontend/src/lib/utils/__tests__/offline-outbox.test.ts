@@ -146,6 +146,15 @@ describe('the offline outbox in IndexedDB', () => {
 		expect(ls.getItem(scoped('alice'))).toBeNull();
 	});
 
+	it('stores form values that arrive as reactive proxies, which IndexedDB cannot clone', async () => {
+		const { storage } = await signIn('alice');
+		const tags = new Proxy(['fuel'], {});
+
+		expect(await storage.addOfflineExpense({ ...input, tags })).toBe(true);
+
+		expect((await storedOutbox('alice'))?.[0]?.tags).toEqual(['fuel']);
+	});
+
 	it('changes made at the same time are all kept', async () => {
 		ls.setItem(scoped('alice'), JSON.stringify([row('a1'), row('a2'), row('a3')]));
 		const { storage } = await signIn('alice');
