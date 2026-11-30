@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { ApiError } from '#lib/utils/error-handling.ts';
 import {
 	UNQUEUED_AFTER_SESSION_END_MESSAGE,
@@ -36,7 +36,9 @@ const { loadOfflineExpenses, removeOfflineExpense, syncState } = vi.hoisted(() =
 	removeOfflineExpense: vi.fn(),
 	syncState: { current: 'idle' }
 }));
+const queueExpenseEdit = vi.hoisted(() => vi.fn(async () => true));
 vi.mock('#lib/utils/offline-storage.ts', () => ({
+	queueExpenseEdit,
 	addOfflineExpense,
 	loadOfflineExpenses,
 	removeOfflineExpense,
@@ -48,7 +50,13 @@ vi.mock('#lib/utils/sync/sync-manager.ts', () => ({
 }));
 
 const { ExpenseFormState } = await import('../expense-form-state.svelte');
-const { submitExpense, deleteExpense } = await import('../expense-form-actions');
+const {
+	submitExpense,
+	deleteExpense,
+	OFFLINE_EDIT_NEEDS_CONNECTION,
+	OFFLINE_EDIT_NOT_SAVED,
+	OFFLINE_EDIT_QUEUED
+} = await import('../expense-form-actions');
 
 function createState(expenseId?: string) {
 	const state = new ExpenseFormState({ expenseId, returnTo: '/expenses' }, false);
@@ -326,6 +334,61 @@ describe('submitExpense — edit modes', () => {
 			"Couldn't save this expense. Your session has ended. Sign in again to continue."
 		);
 		expect(addOfflineExpense).not.toHaveBeenCalled();
+	});
+});
+
+describe('submitExpense — editing offline', () => {
+	function offlineEdit() {
+		online.current = false;
+		const state = createState('e1');
+		state.originalExpense = {
+			...makeExpense('e1'),
+			vehicleId: 'v1',
+			category: 'maintenance',
+			amount: 99,
+			date: '2025-03-10T12:00:00.000Z',
+			description: 'Brakes',
+			updatedAt: '2025-03-10T12:00:00.000Z'
+		};
+		state.paidByDriverId = null;
+		return state;
+	}
+
+	afterEach(() => {
+		online.current = true;
+	});
+
+	test('queues only the changed fields against the version on screen and goes back', async () => {
+		const state = offlineEdit();
+		await submitExpense(state);
+
+		expect(expenseApiMock.updateExpense).not.toHaveBeenCalled();
+		expect(queueExpenseEdit).toHaveBeenCalledExactlyOnceWith(
+			{ serverId: 'e1', vehicleId: 'v1', updatedAt: '2025-03-10T12:00:00.000Z' },
+			expect.objectContaining({ amount: 120.5 })
+		);
+		const [, queued] = queueExpenseEdit.mock.calls[0] as unknown as [unknown, object];
+		expect(Object.keys(queued)).not.toContain('description');
+		notified('info', OFFLINE_EDIT_QUEUED);
+		expect(gotoDynamic).toHaveBeenCalledWith('/expenses');
+	});
+
+	test('an edit that cannot be stored keeps the user on the form', async () => {
+		queueExpenseEdit.mockResolvedValueOnce(false);
+		const state = offlineEdit();
+		await submitExpense(state);
+
+		expect(state.submitError).toBe(OFFLINE_EDIT_NOT_SAVED);
+		expect(gotoDynamic).not.toHaveBeenCalled();
+	});
+
+	test('changing who paid needs a connection', async () => {
+		const state = offlineEdit();
+		state.paidByDriverId = 'driver-2';
+		await submitExpense(state);
+
+		expect(queueExpenseEdit).not.toHaveBeenCalled();
+		expect(state.submitError).toBe(OFFLINE_EDIT_NEEDS_CONNECTION);
 	});
 });
 

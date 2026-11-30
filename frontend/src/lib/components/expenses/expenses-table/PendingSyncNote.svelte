@@ -45,7 +45,8 @@
 				aria-label="Retry deleting {label}"
 				onclick={event => {
 					event.stopPropagation();
-					retryDelete(deleteKey);
+					if (pending.changeId) syncManager.retryEntry(pending.changeId);
+					else retryDelete(deleteKey);
 				}}
 			>
 				Retry
@@ -93,7 +94,8 @@
 				aria-label="Retry saving changes to {label}"
 				onclick={event => {
 					event.stopPropagation();
-					retryEdit(entryId);
+					if (pending.changeId) syncManager.retryEntry(pending.changeId);
+					else retryEdit(entryId);
 				}}
 			>
 				Retry

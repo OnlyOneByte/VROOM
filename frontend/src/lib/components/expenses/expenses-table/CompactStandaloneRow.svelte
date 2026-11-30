@@ -98,7 +98,7 @@
 		? 'motion-safe:animate-[row-arrive_200ms_ease-out]'
 		: ''}"
 >
-	{#if canWrite && !pending}
+	{#if canWrite && (!pending || pending.actionable)}
 		<!-- A button cannot contain interactive content, so actions sit beside the summary, not inside it. -->
 		<button
 			type="button"
@@ -124,7 +124,7 @@
 			/>
 		</div>
 	{/if}
-	{#if isSelected && canWrite && !pending}
+	{#if isSelected && canWrite && (!pending || pending.actionable)}
 		<div class={MOBILE_ROW_ACTIONS_CONTAINER_CLASS}>
 			<Button
 				variant="ghost"

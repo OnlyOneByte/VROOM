@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Expense } from '#lib/types/index.ts';
 import { makeExpense, makeSplitGroup, makeVehicle } from './expense-form-fixtures';
 import {
@@ -35,8 +35,11 @@ const {
 	loadLastFuelExpense,
 	loadVehicle,
 	loadVehicleContext,
-	loadVehicles
+	loadVehicles,
+	OFFLINE_EXPENSE_MESSAGE
 } = await import('../expense-form-loaders');
+const { offlineChangeQueue, onlineStatus } = await import('#lib/stores/offline.svelte.ts');
+const { rememberSeenExpenses } = await import('#lib/utils/sync/queued-changes.ts');
 
 function createState(expenseId?: string) {
 	return new ExpenseFormState({ expenseId, returnTo: '/expenses' }, !!expenseId);
@@ -207,6 +210,49 @@ describe('loadExpense — single expense', () => {
 		await loadExpense(state);
 		expect(gotoDynamic).not.toHaveBeenCalled();
 		expect(state.expenseError).toBe(NETWORK_FAILURE_MESSAGE);
+	});
+});
+
+describe('loadExpense — offline', () => {
+	afterEach(() => {
+		onlineStatus.current = true;
+		offlineChangeQueue.current = [];
+	});
+
+	test('opens an expense seen in a list, with its queued edit applied', async () => {
+		const seen = makeExpense('e-seen', { vehicleId: 'v1', amount: 10 });
+		rememberSeenExpenses([seen]);
+		offlineChangeQueue.current = [
+			{
+				kind: 'update',
+				id: 'c1',
+				serverId: 'e-seen',
+				vehicleId: 'v1',
+				changes: { amount: 25 },
+				timestamp: 1
+			}
+		];
+		onlineStatus.current = false;
+		expenseApiMock.getExpense.mockRejectedValue(new NetworkError(new TypeError('offline')));
+		const state = createState('e-seen');
+
+		await loadExpense(state);
+
+		expect(state.expenseError).toBeNull();
+		expect(state.originalExpense?.amount).toBe(25);
+		expect(state.formData.amount).toBe('25.00');
+	});
+
+	test('an expense not on this device says it needs a connection', async () => {
+		onlineStatus.current = false;
+		expenseApiMock.getExpense.mockRejectedValue(new NetworkError(new TypeError('offline')));
+		const state = createState('e-unknown');
+
+		await loadExpense(state);
+
+		expect(state.isLoading).toBe(false);
+		expect(state.expenseNeedsConnection).toBe(true);
+		expect(state.expenseError).toBe(OFFLINE_EXPENSE_MESSAGE);
 	});
 });
 

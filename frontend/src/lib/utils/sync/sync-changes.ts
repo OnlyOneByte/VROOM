@@ -18,6 +18,7 @@ import {
 } from '../offline-storage';
 import { clearSaveFailure, saveFailureToastId } from './announce-failure';
 import { classifySyncFailure } from './classify-failure';
+import { rememberDeliveredChange } from './queued-changes';
 import type { SyncConflict } from './sync-state.svelte';
 
 export interface ChangeTally {
@@ -134,6 +135,7 @@ async function dropChange(change: OfflineExpenseChange, error: unknown): Promise
 	const alreadyDeleted =
 		change.kind === 'delete' && error instanceof ApiError && error.statusCode === 404;
 	if (alreadyDeleted) {
+		rememberDeliveredChange(change, undefined);
 		appStore.addNotification({ type: 'info', message: DELETE_GONE_MESSAGE });
 	} else {
 		announceChangeFailure(change, CHANGE_GONE_MESSAGE);
@@ -166,6 +168,7 @@ async function deliverChange(
 	if (!serverId) return { status: 'dropped' };
 	try {
 		const updatedAt = await sendChange(change, serverId);
+		rememberDeliveredChange(change, updatedAt);
 		await settleSentChange(change, updatedAt);
 		clearSaveFailure(change.id);
 		return { status: 'sent' };

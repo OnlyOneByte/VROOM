@@ -550,7 +550,11 @@ class SyncManager {
 	): Promise<boolean> {
 		const { resolveChangeConflict } = await import('./sync-changes');
 		const resolved = await resolveChangeConflict(conflict, change, resolution);
-		if (resolved && resolution === 'keep_local') setTimeout(() => this.syncSoon(), 0);
+		if (resolved) {
+			setTimeout(() => {
+				if (hasRetryableWork()) this.syncSoon();
+			}, 0);
+		}
 		return resolved;
 	}
 
