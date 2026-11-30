@@ -87,7 +87,8 @@ describe('sign-in page', () => {
 		['signup_closed', 'This server isn’t taking new accounts'],
 		['signup_invite_required', 'This server is invite only'],
 		['signup_domain_not_allowed', 'only takes accounts from certain email domains'],
-		['provider_error', 'The sign-in provider refused the request']
+		['provider_error', 'The sign-in provider refused the request'],
+		['account_disabled', 'This account is turned off']
 	])('a refused sign-in (%s) says why', async (code, message) => {
 		authApi.getProviders.mockResolvedValue([]);
 		page.url = new URL(`https://app.example/auth?auth_error=${code}`);

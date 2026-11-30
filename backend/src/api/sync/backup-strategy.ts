@@ -16,7 +16,7 @@ export interface BackupStrategyContext {
 export interface BackupCapabilityResult {
   success: boolean;
   message?: string;
-  failure?: 'auth' | 'permission';
+  failure?: 'auth' | 'permission' | 'admin_only';
   warning?: string;
   metadata?: Record<string, unknown>;
 }

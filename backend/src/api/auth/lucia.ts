@@ -116,6 +116,7 @@ function luciaFor(target: SessionDatabase) {
         pendingApprovalAt: attributes.pendingApprovalAt,
         createdAt: attributes.createdAt,
         updatedAt: attributes.updatedAt,
+        disabled: attributes.disabledAt != null,
       };
     },
   });
@@ -139,6 +140,7 @@ declare module 'lucia' {
     pendingApprovalAt: Date | null;
     createdAt: Date | null;
     updatedAt: Date | null;
+    disabled: boolean;
   }
 }
 
@@ -157,6 +159,7 @@ interface DatabaseUserAttributes {
   pendingApprovalAt: Date | null;
   createdAt: Date | null;
   updatedAt: Date | null;
+  disabledAt?: Date | number | null;
 }
 
 export type AuthUser = Omit<User, 'disabledAt' | 'timeZone'>;

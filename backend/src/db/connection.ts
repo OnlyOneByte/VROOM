@@ -145,7 +145,7 @@ async function finishSetup(asyncDb: AsyncAppDatabase): Promise<void> {
   if (admin) logger.info('Made the oldest eligible account the server admin', { userId: admin });
   else if (await asyncDb.transaction((tx) => awaitsListedAdmin(tx))) {
     logger.warn(
-      'This server has no admin yet: a listed ADMIN_EMAILS account becomes admin when it signs in'
+      'This server has no admin yet: a listed ADMIN_EMAILS account becomes admin when it signs in, and private network targets stay off until then'
     );
   }
 }

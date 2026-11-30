@@ -699,6 +699,13 @@ The Portainer stack bundles Tugtainer, which does the same hourly for labelled c
   assistant about that car until its owner allows it for them: Share → Permissions for that
   person → Assistant → Allow. Co-owners keep it, and an owner's existing per-person Allow or
   Deny for the assistant stays as it was. Members still ask about their own cars as before.
+- **Private network targets follow the admin role.** With `ADMIN_EMAILS` set, only an account
+  that holds the admin role may point a provider at a private network address. If your server
+  has no admin yet, the listed account becomes admin the next time it signs in; until then its
+  LAN providers are refused, and the storage card and the backup status say so. Sign out and sign
+  in again as the listed account to restore them.
+- **Turned-off accounts are refused everywhere.** An account an admin has turned off can no
+  longer use its existing sessions, sign in, or use its calendar feed link.
 
 ### Rotating the encryption key
 
@@ -838,8 +845,9 @@ or a home server you share:
 - **Environment:**
   - `TRUSTED_PROXY_IPS` (and `TRUSTED_CLIENT_IP_HEADER` behind Cloudflare), from the table in
     [Reverse Proxy + SSL](#reverse-proxy--ssl);
-  - `ADMIN_EMAILS` with your own sign-in email, so only your providers can reach your private
-    network;
+  - `ADMIN_EMAILS` with your own sign-in email. On a server other people can reach, set it
+    before anyone else signs up: without it, the first account to sign up becomes admin. It
+    also keeps private network targets for the admin alone;
   - `LOCAL_OCR=off` on a small server, so receipt scans don't compete for its CPU;
   - `DEMO_MODE` unset unless you want a public demo.
 - **Logs:** give Docker's log driver a cap, or the request log fills the disk:

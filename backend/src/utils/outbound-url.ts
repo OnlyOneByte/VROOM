@@ -135,10 +135,16 @@ interface PrivateTargetRule {
 export interface PrivateEndpointPolicy {
   allowAll: boolean;
   rules: readonly PrivateTargetRule[];
+  adminOnly?: boolean;
 }
 
 export const BLOCK_PRIVATE: PrivateEndpointPolicy = { allowAll: false, rules: [] };
 export const ALLOW_PRIVATE: PrivateEndpointPolicy = { allowAll: true, rules: [] };
+export const ADMIN_ONLY_PRIVATE: PrivateEndpointPolicy = {
+  allowAll: false,
+  rules: [],
+  adminOnly: true,
+};
 
 function familyOf(address: string): 'ipv4' | 'ipv6' {
   return isIP(address) === 6 ? 'ipv6' : 'ipv4';
@@ -265,7 +271,7 @@ export async function privateEndpointPolicyFor(ownerId: string): Promise<Private
   const { allow, block } = CONFIG.privateProviderEndpoints;
   if (block) return BLOCK_PRIVATE;
   if (CONFIG.adminEmails.length === 0) return privateEndpointPolicy();
-  if (!(await isNetworkAdmin(ownerId))) return BLOCK_PRIVATE;
+  if (!(await isNetworkAdmin(ownerId))) return ADMIN_ONLY_PRIVATE;
   return allow.trim() === '' ? ALLOW_PRIVATE : privateEndpointPolicy();
 }
 
@@ -310,6 +316,8 @@ function mayReachPrivateByName(policy: PrivateEndpointPolicy, url: URL): boolean
 
 export class EndpointNotAllowedError extends ValidationError {}
 
+export class AdminOnlyTargetError extends EndpointNotAllowedError {}
+
 function assertTargetAllowed(
   kind: AddressClass,
   url: URL,
@@ -320,6 +328,11 @@ function assertTargetAllowed(
   if (kind === 'forbidden')
     throw new EndpointNotAllowedError(`${label} must point to a public host`);
   if (kind === 'private' && !privateTargetAllowed(policy, url, address)) {
+    if (policy.adminOnly) {
+      throw new AdminOnlyTargetError(
+        `${label} is on the private network, which only this server's admin may use`
+      );
+    }
     throw new EndpointNotAllowedError(
       `${label} must point to a public host: this server doesn't allow private network addresses`
     );
@@ -369,6 +382,11 @@ export function assertSafeOutboundUrl(
     const address = literalAddress(host) ?? (isLocalhostName(host) ? '127.0.0.1' : null);
     assertTargetAllowed(kind, url, address, label, policy);
   } else if (url.protocol !== 'https:' && !mayReachPrivateByName(policy, url)) {
+    if (policy.adminOnly) {
+      throw new AdminOnlyTargetError(
+        `${label} must use https, or point to the private network as this server's admin`
+      );
+    }
     throw new EndpointNotAllowedError(`${label} must use https`);
   }
   return url;

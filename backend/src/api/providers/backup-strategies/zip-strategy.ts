@@ -1,4 +1,5 @@
 import { logger } from '../../../utils/logger';
+import { AdminOnlyTargetError } from '../../../utils/outbound-url';
 import {
   backupFilePrefix,
   backupService,
@@ -95,6 +96,9 @@ export async function uploadZipBackup(
 }
 
 export function capabilityFailure(error: unknown, fallback: string): BackupCapabilityResult {
+  if (error instanceof AdminOnlyTargetError) {
+    return { success: false, failure: 'admin_only', message: healthFailure('admin_only').message };
+  }
   const failure = credentialCodeOf(error);
   if (failure) return { success: false, failure, message: healthFailure(failure).message };
   return { success: false, message: error instanceof Error ? error.message : fallback };

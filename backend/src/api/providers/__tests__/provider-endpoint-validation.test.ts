@@ -628,21 +628,22 @@ describe('with ADMIN_EMAILS set, only admins reach private targets', () => {
       'INSERT INTO role_assignments (id, user_id, role_id, scope_id, granted_by) VALUES (?, ?, ?, NULL, ?)',
       [`ra-${memberId}`, memberId, builtInRoleId('admin'), ctx.user.id]
     );
+    expect((await privateEndpointPolicyFor(memberId)).allowAll).toBe(true);
     await ctx.sql.run('UPDATE users SET disabled_at = ? WHERE id = ?', [Date.now(), memberId]);
-    const policy = await privateEndpointPolicyFor(memberId);
-    const handler = s3RequestHandlerFor(policy) as unknown as {
-      handle: (request: unknown) => Promise<unknown>;
-    };
-    await expect(
-      handler.handle({
-        protocol: 'http:',
-        hostname: '192.168.1.20',
-        port: 9000,
-        path: '/',
-        method: 'GET',
-        headers: {},
-      })
-    ).rejects.toThrow(ValidationError);
+    expect(await privateEndpointPolicyFor(memberId)).toMatchObject({
+      allowAll: false,
+      adminOnly: true,
+    });
+  });
+
+  test("a member's LAN endpoint is refused with a reason that names the admin rule", async () => {
+    const res = await member.request(
+      'POST',
+      '/api/v1/providers',
+      s3Body('http://192.168.1.20:9000')
+    );
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(await res.json())).toContain("only this server's admin may use");
   });
 
   test('a user who holds the built-in admin role, but is not listed in ADMIN_EMAILS, is an admin too', async () => {

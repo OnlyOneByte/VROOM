@@ -95,6 +95,11 @@ export async function validateAndRefreshSession(
     return null;
   }
 
+  if (user.disabled) {
+    await lucia.invalidateSession(sessionId);
+    return null;
+  }
+
   if ((session.lastSeenAt ?? 0) < Math.floor(Date.now() / 1000) - LAST_SEEN_STEP_SECONDS) {
     await markSessionSeen(sessionId);
   }

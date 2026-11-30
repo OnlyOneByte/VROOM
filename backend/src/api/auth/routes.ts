@@ -567,6 +567,15 @@ routes.get('/callback/link/:authProvider', authRateLimiter, async (c) => {
   return c.redirect(profileRedirect('success=linked'));
 });
 
+async function isDisabledAccount(userId: string): Promise<boolean> {
+  const [row] = await appContext()
+    .asyncDb.select({ disabledAt: users.disabledAt })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  return row?.disabledAt != null;
+}
+
 async function createAuthSession(
   c: Context,
   userId: string,
@@ -577,6 +586,11 @@ async function createAuthSession(
   const session = await appContext().lucia.createSession(userId, details);
   const stillLinked = await appContext().asyncDb.transaction(async (tx) => {
     await holdSignInMethods(tx, userId);
+    const [owner] = await tx
+      .select({ disabledAt: users.disabledAt })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
     const [link] = await tx
       .select({ id: userProviders.id })
       .from(userProviders)
@@ -589,8 +603,9 @@ async function createAuthSession(
         )
       )
       .limit(1);
-    if (!link) await tx.delete(sessions).where(eq(sessions.id, storedSessionId(session.id)));
-    return link !== undefined;
+    const allowed = link !== undefined && owner !== undefined && owner.disabledAt === null;
+    if (!allowed) await tx.delete(sessions).where(eq(sessions.id, storedSessionId(session.id)));
+    return allowed;
   });
   if (!stillLinked) return false;
   setSessionCookie(c, appContext().lucia.sessionCookieName, session);
@@ -668,6 +683,9 @@ routes.get('/callback/:authProvider', authRateLimiter, async (c) => {
   let userId: string;
   if (existingAuthRow) {
     userId = existingAuthRow.userId;
+    if (await isDisabledAccount(userId)) {
+      return c.redirect(authRedirect('auth_error=account_disabled'));
+    }
     await updateExistingUserProfile(userId, existingAuthRow.id, userInfo);
     const signedIn = existingAuthRow.userId;
     if (

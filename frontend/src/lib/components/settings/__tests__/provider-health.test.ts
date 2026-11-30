@@ -30,6 +30,15 @@ describe('ProviderHealth', () => {
 		expect(screen.getByRole('button', { name: 'Edit settings' })).toBeTruthy();
 	});
 
+	test('a private target refused because its owner is not an admin says to sign in as the admin', () => {
+		render(ProviderHealth, {
+			props: { provider: provider('admin_only'), onFix: vi.fn(), onUpdated: vi.fn() }
+		});
+		expect(screen.getByText('Private network targets need an admin.')).toBeTruthy();
+		expect(screen.getByText(/Sign in again as the listed admin/)).toBeTruthy();
+		expect(screen.queryByText("Couldn't connect.")).toBeNull();
+	});
+
 	test('a settings problem keeps its own message', () => {
 		render(ProviderHealth, {
 			props: { provider: provider('config'), onFix: vi.fn(), onUpdated: vi.fn() }
