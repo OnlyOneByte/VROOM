@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { offlineExpenseQueue, onlineStatus, syncState } from '#lib/stores/offline.svelte.ts';
 import { authStore } from '#lib/stores/auth.svelte.ts';
+import { providerNeedsAttention } from '#lib/utils/sync/sync-state.svelte.ts';
 import type { User } from '#lib/types/index.ts';
 import { onWideScreen } from './wide-screen.ts';
 
@@ -12,9 +13,8 @@ vi.mock('$app/state', () => ({
 	}
 }));
 
-const attention = { current: false };
-
-vi.mock('#lib/utils/sync/sync-manager.ts', () => {
+vi.mock('#lib/utils/sync/sync-manager.ts', async () => {
+	const state = await import('#lib/utils/sync/sync-state.svelte.ts');
 	const store = <T>(value: T) => ({
 		get current() {
 			return value;
@@ -29,9 +29,17 @@ vi.mock('#lib/utils/sync/sync-manager.ts', () => {
 		lastDataChangeTime: store<Date | null>(null),
 		backupEnabled: store(true),
 		sheetsSyncEnabled: store(false),
-		providerNeedsAttention: attention
+		providerNeedsAttention: state.providerNeedsAttention
 	};
 });
+
+vi.mock('#lib/utils/sync/sync-loader.ts', () => ({
+	fetchLastSyncTime: vi.fn(),
+	loadSyncManager: () =>
+		Promise.resolve({ setupAutoSync: vi.fn(), syncAll: vi.fn(), retryParked: vi.fn() })
+}));
+
+const attention = providerNeedsAttention;
 
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
