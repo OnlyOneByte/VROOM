@@ -218,8 +218,9 @@
 						</div>
 						{#if askable}
 							<Popover.Root
-								open={menuFor === event.id}
-								onOpenChange={open => (menuFor = open ? event.id : null)}
+								bind:open={
+									() => menuFor === event.id, (open: boolean) => (menuFor = open ? event.id : null)
+								}
 							>
 								<Popover.Trigger>
 									{#snippet child({ props })}
