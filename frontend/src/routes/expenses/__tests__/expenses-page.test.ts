@@ -7,6 +7,7 @@ import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { offlineChangeQueue, offlineExpenseQueue } from '#lib/stores/offline.svelte.ts';
 import { pendingAmountsByMonth } from '#lib/utils/sync/pending-rows.ts';
+import { resetPendingEdits, scheduleEdit } from '#lib/utils/pending-edits.svelte.ts';
 
 vi.mock('$app/navigation', () => ({
 	goto: vi.fn(() => Promise.resolve()),
@@ -54,6 +55,7 @@ vi.mock('#lib/services/expense-api.ts', () => ({
 		getAllExpenses: (...args: unknown[]) => getAllExpenses(...args),
 		getExpenseCount: () => getExpenseCount(),
 		getMonthlyTotals: () => getMonthlyTotals(),
+		updateExpense: () => new Promise(() => undefined),
 		downloadExpensesCsv: (params: Record<string, unknown>) => downloadExpensesCsv(params)
 	}
 }));
@@ -849,5 +851,21 @@ describe('/expenses with changes queued offline', () => {
 			expect((captured.table['monthTotals'] as Map<string, number>).get(MAY)).toBeCloseTo(0)
 		);
 		expect(screen.getByText(/^0 expenses/)).toBeInTheDocument();
+	});
+
+	test('an expense with an online edit in flight and a queued edit is counted once', async () => {
+		getMonthlyTotals.mockResolvedValue([{ month: MAY, amount: 45.5 }]);
+		const before = ROWS[0]!;
+		scheduleEdit(before, { ...before, amount: 100 }, { ...before, amount: 100 });
+		offlineChangeQueue.current = [queued('update')];
+		try {
+			await mountLoaded();
+
+			await waitFor(() =>
+				expect((captured.table['monthTotals'] as Map<string, number>).get(MAY)).toBeCloseTo(60)
+			);
+		} finally {
+			resetPendingEdits();
+		}
 	});
 });
