@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { scanA11y } from './support/axe';
-import { addSessionCookie, mockApi } from './support/mock-api';
+import { addSessionCookie, fulfillData, mockApi } from './support/mock-api';
 import { THEME_REGISTRY, DEFAULT_THEME_ID } from '../src/lib/theme/theme-registry';
 
 const PREVIEW = process.env['E2E_TARGET'] === 'preview';
@@ -160,6 +160,52 @@ interface A11yRoute {
 	anonymous?: true;
 	ready: (page: Page) => Locator;
 	open?: (page: Page) => Promise<void>;
+	mock?: (page: Page) => Promise<void>;
+}
+
+async function mockOneStorageProvider(page: Page) {
+	await page.route(
+		url => url.pathname === '/api/v1/providers/catalog',
+		route =>
+			fulfillData(route, [
+				{
+					id: 'google-drive',
+					label: 'Google Drive',
+					shortLabel: 'Google Drive',
+					description: 'Google Drive',
+					scope: 'user',
+					connect: 'form',
+					fields: [],
+					secrets: [],
+					capability: 'storage',
+					features: { photoOnly: false, backupSheets: false }
+				}
+			])
+	);
+	await page.route(
+		url => url.pathname === '/api/v1/providers',
+		route =>
+			fulfillData(
+				route,
+				[null, 'storage'].includes(new URL(route.request().url()).searchParams.get('domain'))
+					? [
+							{
+								id: 'drive',
+								domain: 'storage',
+								providerType: 'google-drive',
+								displayName: 'Family Drive',
+								status: 'active',
+								config: { accountEmail: 'kim@example.com' },
+								createdAt: '2026-01-01T00:00:00.000Z'
+							}
+						]
+					: []
+			)
+	);
+	await page.route(
+		url => url.pathname === '/api/v1/photos/orphans',
+		route => fulfillData(route, { count: 0 })
+	);
 }
 
 const signInControl = (page: Page) =>
@@ -194,9 +240,17 @@ const A11Y_ROUTES: Record<string, A11yRoute> = {
 	'/reminders': { debt: [], ready: pageHeading('Reminders') },
 	'/reminders/new': { debt: [], ready: pageHeading('New reminder') },
 	'/trips': { debt: [], ready: pageHeading('Trips') },
-	'/settings': { debt: [], ready: pageHeading('Settings') },
+	'/settings': {
+		debt: [],
+		mock: mockOneStorageProvider,
+		ready: page => page.getByText('Family Drive').first()
+	},
 	'/settings/server': { debt: [], ready: page => page.getByText('kim@example.com') },
-	'/settings/storage': { debt: [], ready: pageHeading('Backups and storage') },
+	'/settings/storage': {
+		debt: [],
+		mock: mockOneStorageProvider,
+		ready: page => page.locator('[data-slot="provider-tile"]').filter({ hasText: 'Family Drive' })
+	},
 	'/settings/ai': { debt: [], ready: pageHeading('AI helpers') },
 	'/settings/providers/new': { debt: [], ready: pageHeading('Add storage') },
 	'/profile': {
@@ -231,13 +285,14 @@ async function expectNoNewViolations(
 }
 
 test.describe('Accessibility (axe)', () => {
-	for (const [route, { debt, anonymous, ready, open }] of Object.entries(A11Y_ROUTES)) {
+	for (const [route, { debt, anonymous, ready, open, mock }] of Object.entries(A11Y_ROUTES)) {
 		test(`${route} has no axe violations beyond its recorded debt`, async ({
 			page,
 			context
 		}, testInfo) => {
 			if (!anonymous) await addSessionCookie(context);
 			await mockApi(page, { authenticated: !anonymous });
+			await mock?.(page);
 
 			await page.goto(route);
 			await expect(ready(page)).toBeVisible();
@@ -336,9 +391,10 @@ test.describe('Accessibility (axe) — redesigned screens in every accent and mo
 			context
 		}, testInfo) => {
 			test.setTimeout(180_000);
-			const { debt, anonymous, ready, open } = A11Y_ROUTES[route]!;
+			const { debt, anonymous, ready, open, mock } = A11Y_ROUTES[route]!;
 			if (!anonymous) await addSessionCookie(context);
 			await mockApi(page, { authenticated: !anonymous });
+			await mock?.(page);
 
 			for (const { mode, themeId } of PALETTES) {
 				await page.addInitScript(
@@ -359,6 +415,7 @@ test.describe('Accessibility (axe) — redesigned screens in every accent and mo
 
 				const label = `${attachmentLabel(route)}-${mode}-${themeId}`;
 				await expectNoNewViolations(page, testInfo, label, debt);
+				await expect(page).toHaveURL(route);
 			}
 		});
 	}
