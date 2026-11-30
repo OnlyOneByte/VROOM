@@ -88,6 +88,7 @@ describe('choosing which assistant provider is used', () => {
 		await waitFor(() =>
 			expect(showSuccess).toHaveBeenCalledWith('The assistant now uses Work Claude.')
 		);
+		expect(showSuccess).toHaveBeenCalledTimes(1);
 		expect(updateSettings).toHaveBeenCalledWith({ providerDefaults: { 'ai.llm': 'llm-old' } });
 		await waitFor(async () =>
 			expect(await rowWith('Work Claude')).toHaveTextContent('Used for the assistant')
