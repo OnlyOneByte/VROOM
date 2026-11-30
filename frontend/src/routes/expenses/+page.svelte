@@ -20,10 +20,9 @@
 	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.ts';
 	import { loadCachedVehicles, removeOfflineExpense } from '#lib/utils/offline-storage.ts';
 	import {
-		isQueuedForDelete,
 		listedPage,
-		rememberListedPage,
-		withQueuedEdit
+		queuedListChanges,
+		rememberListedPage
 	} from '#lib/utils/sync/queued-changes.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
@@ -150,16 +149,14 @@
 		)
 	]);
 	let deletingRows = $derived(expenses.filter(isDeleteHidden));
-	let queuedDeletes = $derived(
-		expenses.filter(row => !isDeleteHidden(row) && isQueuedForDelete(row)).map(shownExpense)
+	let queuedChanges = $derived(
+		queuedListChanges(
+			expenses.filter(row => !isDeleteHidden(row)),
+			shownExpense
+		)
 	);
-	let queuedEdits = $derived(
-		expenses.flatMap(row => {
-			const was = shownExpense(row);
-			const now = withQueuedEdit(was);
-			return now === was || isQueuedForDelete(row) ? [] : [{ was, now }];
-		})
-	);
+	let queuedDeletes = $derived(queuedChanges.deleted);
+	let queuedEdits = $derived(queuedChanges.edited);
 	const splitSiblings = new SvelteMap<string, Expense[]>();
 	$effect(() => {
 		for (const { groupId, deletedAt } of hiddenSplitGroups()) {
