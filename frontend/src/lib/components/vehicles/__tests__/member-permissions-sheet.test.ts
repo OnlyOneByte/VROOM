@@ -57,6 +57,7 @@ vi.mock('#lib/services/permission-api.ts', () => ({
 }));
 
 const MemberPermissionsSheet = (await import('../MemberPermissionsSheet.svelte')).default;
+await import('#lib/components/settings/roles/RoleLibrary.svelte');
 
 const sam = (over: Partial<VehiclePerson> = {}): VehiclePerson => ({
 	userId: 'u-sam',
