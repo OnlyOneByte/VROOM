@@ -151,8 +151,9 @@ new server id. The same holds for an edit or delete queued while its own update 
 `settleSentChange()` removes the entry only if nothing changed since it was sent, and otherwise
 keeps the later fields on the version the server just returned. A 409 `EXPENSE_CHANGED`
 fetches the server copy and goes to the conflict resolver (`SyncConflict.change`): keeping the
-server copy drops what was sent, keeping the local change re-sends it against the newer
-`updatedAt`. A 404, or a 403 `ForbiddenError` (no access to the expense), drops the entry with
+server copy drops what was sent, keeping the local change re-sends the latest entry against
+the newer `updatedAt`. Either way, an edit queued after the conflict appeared stays queued on
+the server copy's version. A 404, or a 403 `ForbiddenError` (no access to the expense), drops the entry with
 a message and is never retried. Any other 4xx, such as an account waiting for approval, parks
 the entry; network and server errors retry like creates.
 

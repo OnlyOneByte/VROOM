@@ -221,6 +221,8 @@ export async function resolveChangeConflict(
 	change: OfflineExpenseChange,
 	resolution: 'keep_local' | 'keep_server'
 ): Promise<boolean> {
-	if (resolution === 'keep_server') return settleSentChange(change, undefined);
+	if (resolution === 'keep_server') {
+		return settleSentChange(change, conflict.serverExpense.updatedAt);
+	}
 	return rebaseQueuedChange(change.id, conflict.serverExpense.updatedAt);
 }

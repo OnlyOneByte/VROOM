@@ -248,6 +248,64 @@ describe('syncing offline edits and deletes', () => {
 		MODULE_LOAD_TIMEOUT_MS
 	);
 
+	async function conflictOnFirstPut() {
+		const tab = await openTab();
+		await tab.storage.queueExpenseEdit(synced, { amount: 20 });
+		reply = (url, { method }) => {
+			const putsSoFar = writes().filter(call => call.method === 'PUT').length;
+			if (method === 'PUT' && putsSoFar === 1) {
+				return refused(409, 'EXPENSE_CHANGED', { updatedAt: NEWER });
+			}
+			if (method === 'GET' && url.includes('/expenses/exp-1')) return ok(serverRow('exp-1'));
+			return undefined;
+		};
+		await tab.syncManager.syncAll();
+		const [conflict] = tab.syncConflicts.current;
+		await tab.storage.queueExpenseEdit(synced, { description: 'after the conflict' });
+		return { ...tab, conflict: conflict! };
+	}
+
+	it(
+		'keeping mine sends the latest edit, including one made after the conflict appeared',
+		async () => {
+			const { syncManager, syncConflicts, storage, conflict } = await conflictOnFirstPut();
+
+			expect(await syncManager.resolveConflict(conflict, 'keep_local')).toBe(true);
+			syncConflicts.current = [];
+			await syncManager.syncAll();
+
+			const puts = writes().filter(call => call.method === 'PUT');
+			expect(puts[1]!.body).toMatchObject({
+				expenseAmount: 20,
+				description: 'after the conflict',
+				expectedUpdatedAt: NEWER
+			});
+			expect(storage.loadOfflineChanges()).toEqual([]);
+		},
+		MODULE_LOAD_TIMEOUT_MS
+	);
+
+	it(
+		'keeping the server copy drops my sent change but sends an edit made after the conflict, on that copy',
+		async () => {
+			const { syncManager, syncConflicts, storage, conflict } = await conflictOnFirstPut();
+
+			expect(await syncManager.resolveConflict(conflict, 'keep_server')).toBe(true);
+			syncConflicts.current = [];
+			await syncManager.syncAll();
+
+			const puts = writes().filter(call => call.method === 'PUT');
+			expect(puts).toHaveLength(2);
+			expect(puts[1]!.body).toEqual({
+				description: 'after the conflict',
+				timeZone: expect.any(String),
+				expectedUpdatedAt: NEWER
+			});
+			expect(storage.loadOfflineChanges()).toEqual([]);
+		},
+		MODULE_LOAD_TIMEOUT_MS
+	);
+
 	it.each([
 		['update', 404],
 		['update', 403],
