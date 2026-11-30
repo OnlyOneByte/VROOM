@@ -669,10 +669,10 @@ routes.get('/callback/:authProvider', authRateLimiter, async (c) => {
   if (existingAuthRow) {
     userId = existingAuthRow.userId;
     await updateExistingUserProfile(userId, existingAuthRow.id, userInfo);
-    const listedAdmin = userId;
+    const signedIn = existingAuthRow.userId;
     if (
       await appContext().asyncDb.transaction((tx) =>
-        confirmListedAdminOnSignIn(tx, listedAdmin, userInfo.email)
+        confirmListedAdminOnSignIn(tx, signedIn, userInfo.email)
       )
     ) {
       logger.info('Listed admin account confirmed at sign-in', { userId });

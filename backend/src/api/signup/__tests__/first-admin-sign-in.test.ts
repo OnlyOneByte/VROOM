@@ -142,6 +142,17 @@ describe('a listed admin account on a server with no admin yet', () => {
     expect(await isAdmin('second')).toBe(false);
   });
 
+  test('an existing admin blocks it even when no assignment was recorded', async () => {
+    config.adminEmails = ['boss@example.com'];
+    await addAccount('boss', 'boss@example.com');
+    await ctx.sql.run(
+      "INSERT INTO role_assignments (id, user_id, role_id, scope_id) VALUES ('ra-admin', ?, 'builtin_admin', NULL)",
+      [ctx.user.id]
+    );
+    await signInAs('boss', 'boss@example.com');
+    expect(await isAdmin('boss')).toBe(false);
+  });
+
   test('without ADMIN_EMAILS, signing in never assigns an admin', async () => {
     await addAccount('boss', 'boss@example.com');
     await signInAs('boss', 'boss@example.com');

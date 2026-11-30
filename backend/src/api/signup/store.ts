@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import type { AsyncHandle } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
@@ -135,6 +135,16 @@ export async function ensureServerAdmin(tx: AsyncHandle): Promise<string | null>
   return candidate.id;
 }
 
+export async function awaitsListedAdmin(db: AsyncHandle): Promise<boolean> {
+  if (CONFIG.adminEmails.length === 0) return false;
+  const settings = await db
+    .select({ adminAssignedAt: serverSettings.adminAssignedAt })
+    .from(serverSettings)
+    .where(eq(serverSettings.id, SETTINGS_ROW))
+    .then(firstRow);
+  return !settings?.adminAssignedAt && !(await hasServerAdmin(db));
+}
+
 export async function confirmListedAdminOnSignIn(
   tx: AsyncHandle,
   userId: string,
@@ -142,12 +152,7 @@ export async function confirmListedAdminOnSignIn(
 ): Promise<boolean> {
   const email = verifiedEmail.toLowerCase();
   if (!CONFIG.adminEmails.includes(email) || userId === DEMO_USER_ID) return false;
-  const settings = await tx
-    .select({ adminAssignedAt: serverSettings.adminAssignedAt })
-    .from(serverSettings)
-    .where(eq(serverSettings.id, SETTINGS_ROW))
-    .then(firstRow);
-  if (settings?.adminAssignedAt || (await hasServerAdmin(tx))) return false;
+  if (!(await awaitsListedAdmin(tx))) return false;
   const account = await tx
     .select({ id: users.id })
     .from(users)
