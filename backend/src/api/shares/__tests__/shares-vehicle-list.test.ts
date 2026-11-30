@@ -92,18 +92,20 @@ describe("a vehicle's list of people with access", () => {
     expect(rows.map((r) => r.id)).toEqual([await shareOf(editor.id)]);
   });
 
-  test('a member reads whether they manage access, and which share to leave', async () => {
+  test('the vehicle says whether the caller manages access, and which share a member leaves', async () => {
     const member = await createInvitee(ctx, 'list-self');
     await member.acceptShare(vehicleId, 'viewer');
     const own = { id: await shareOf(member.id) };
-    const access = async () => {
-      const res = await member.request('GET', `/api/v1/vehicles/${vehicleId}`);
-      type Access = { sharedAccess: { managesSharing: boolean; shareId: string } };
-      return (await json<DataEnvelope<Access>>(res)).data.sharedAccess;
-    };
+    type Car = { managesSharing: boolean; sharedAccess?: { shareId: string } };
+    const car = async (request: TestApp['authed']) =>
+      (await json<DataEnvelope<Car>>(await request('GET', `/api/v1/vehicles/${vehicleId}`))).data;
 
-    expect(await access()).toMatchObject({ managesSharing: false, shareId: own.id });
+    expect(await car(ctx.authed)).toMatchObject({ managesSharing: true });
+    expect(await car(member.request)).toMatchObject({
+      managesSharing: false,
+      sharedAccess: { shareId: own.id },
+    });
     await ctx.authed('PUT', `/api/v1/shares/${own.id}`, { level: 'co_owner' });
-    expect((await access()).managesSharing).toBe(true);
+    expect((await car(member.request)).managesSharing).toBe(true);
   });
 });

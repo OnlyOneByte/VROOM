@@ -41,6 +41,5 @@ export interface SharedAccess {
 	sharedBy: string;
 	seesFinancials?: boolean;
 	writesTrips?: boolean;
-	managesSharing?: boolean;
 	shareId?: string;
 }

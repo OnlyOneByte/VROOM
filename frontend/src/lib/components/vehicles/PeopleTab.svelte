@@ -22,6 +22,7 @@
 		onShare: () => void;
 		onLeft: () => void;
 		shareOpen?: boolean;
+		managesSharing?: boolean;
 	}
 
 	let {
@@ -30,7 +31,8 @@
 		sharedAccess,
 		onShare,
 		onLeft,
-		shareOpen = false
+		shareOpen = false,
+		managesSharing = false
 	}: Props = $props();
 
 	let list = $state<ShareList | null>(null);
@@ -44,7 +46,7 @@
 	});
 
 	let isOwner = $derived(!sharedAccess);
-	let manages = $derived(isOwner || !!sharedAccess?.managesSharing);
+	let manages = $derived(managesSharing);
 
 	type Person = { displayName: string | null; owner: boolean; roles: { name: string }[] };
 	type Capabilities = Awaited<ReturnType<typeof permissionApi.capabilities>>;

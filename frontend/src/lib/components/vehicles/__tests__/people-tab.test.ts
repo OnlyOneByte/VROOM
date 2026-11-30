@@ -54,7 +54,7 @@ import PeopleTab from '../PeopleTab.svelte';
 
 const onShare = vi.fn();
 const onLeft = vi.fn();
-function mount(sharedAccess?: SharedAccess) {
+function mount(sharedAccess?: SharedAccess, managesSharing = !sharedAccess) {
 	return render(PeopleTab, {
 		props: {
 			vehicleId: 'v1',
@@ -62,7 +62,8 @@ function mount(sharedAccess?: SharedAccess) {
 			sharedAccess,
 			onShare,
 			onLeft,
-			shareOpen: false
+			shareOpen: false,
+			managesSharing
 		}
 	});
 }
@@ -95,7 +96,7 @@ describe('People tab', () => {
 	});
 
 	test('someone who manages access gets Share and the list of people and invitations', async () => {
-		mount(member({ managesSharing: true }));
+		mount(member(), true);
 
 		await fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
 		expect(onShare).toHaveBeenCalled();
@@ -103,7 +104,7 @@ describe('People tab', () => {
 	});
 
 	test('closing the Share dialog reloads the list', async () => {
-		const view = mount(member({ managesSharing: true }));
+		const view = mount(member(), true);
 		await waitFor(() => expect(listForVehicle).toHaveBeenCalledTimes(1));
 
 		await view.rerender({ shareOpen: true });
@@ -133,7 +134,7 @@ describe('People tab', () => {
 			row('mgr', 'Lee', { managesAccess: true }),
 			row('ed', 'Sam', {})
 		]);
-		mount(member({ managesSharing: true, seesFinancials: true }));
+		mount(member({ seesFinancials: true }), true);
 
 		expect(
 			await screen.findByRole('button', { name: 'Revoke access for Sam' })

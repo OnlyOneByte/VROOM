@@ -73,12 +73,8 @@ test('a member sees who has access and can leave the car', async ({ page, contex
 	await addSessionCookie(context);
 	const shared = {
 		...VEHICLE_CAMRY,
-		sharedAccess: {
-			level: 'viewer',
-			sharedBy: 'Alex Owner',
-			shareId: 's-me',
-			managesSharing: false
-		}
+		managesSharing: false,
+		sharedAccess: { level: 'viewer', sharedBy: 'Alex Owner', shareId: 's-me' }
 	};
 	await mockApi(page, { vehicles: [shared] });
 	await page.route('**/api/v1/auth/capabilities', route => fulfillData(route, CAPABILITIES));

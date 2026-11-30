@@ -69,7 +69,6 @@ interface SharedAccess {
   sharedBy: string;
   seesFinancials: boolean;
   writesTrips: boolean;
-  managesSharing?: boolean;
   shareId?: string;
 }
 
@@ -422,10 +421,6 @@ routes.get(
           kind: 'vehicle',
           vehicleId: id,
         }).allow,
-        managesSharing: requestResolver(c).can('vehicle.share.manage', {
-          kind: 'vehicle',
-          vehicleId: id,
-        }).allow,
         shareId: grant?.shareId,
       };
     }
@@ -451,16 +446,25 @@ routes.get(
       responseData = { ...responseData, sharedAccess };
     }
     const carShare = carShareAccess(c, id, vehicle.carShareEnabled);
+    const managesSharing = requestResolver(c).can('vehicle.share.manage', {
+      kind: 'vehicle',
+      vehicleId: id,
+    }).allow;
 
     const ownerCurrency = (await repos().preferences.currencies([vehicle.userId]))(vehicle.userId);
     const response: ApiResponse<
-      typeof responseData & { carShare: typeof carShare; ownerCurrency: string }
+      typeof responseData & {
+        carShare: typeof carShare;
+        ownerCurrency: string;
+        managesSharing: boolean;
+      }
     > = {
       success: true,
       data: {
         ...withoutOwnerIds(c, vehicleRowToApi(responseData, minorUnitScale(ownerCurrency))),
         ownerCurrency,
         carShare,
+        managesSharing,
       },
     };
 

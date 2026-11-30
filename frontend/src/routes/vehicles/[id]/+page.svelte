@@ -326,7 +326,7 @@
 	});
 
 	let isOwner = $derived(!vehicle?.sharedAccess);
-	let managesSharing = $derived(isOwner || !!vehicle?.sharedAccess?.managesSharing);
+	let managesSharing = $derived(!!vehicle?.managesSharing);
 	let canWrite = $derived(!vehicle?.sharedAccess || vehicle.sharedAccess.level !== 'viewer');
 	let showAddExpenseAction = $derived(canWrite && activeTab !== 'odometer');
 	let addExpenseHref = $derived(
@@ -981,15 +981,17 @@
 						<Pencil class="mr-2 h-4 w-4" aria-hidden="true" />
 						Edit
 					</Button>
-					<Button
-						variant="outline"
-						size="sm"
-						onclick={openShare}
-						class="hidden h-10 shrink-0 lg:inline-flex"
-					>
-						<Users class="h-4 w-4 mr-2" aria-hidden="true" />
-						Share
-					</Button>
+					{#if managesSharing}
+						<Button
+							variant="outline"
+							size="sm"
+							onclick={openShare}
+							class="hidden h-10 shrink-0 lg:inline-flex"
+						>
+							<Users class="h-4 w-4 mr-2" aria-hidden="true" />
+							Share
+						</Button>
+					{/if}
 					<div class="lg:hidden">
 						<Button
 							bind:ref={moreMenuTrigger}
@@ -1019,17 +1021,19 @@
 										<Pencil class="mr-2 h-4 w-4" aria-hidden="true" />
 										Edit
 									</Button>
-									<Button
-										variant="ghost"
-										class="h-10 w-full justify-start"
-										onclick={() => {
-											moreMenuOpen = false;
-											openShare();
-										}}
-									>
-										<Users class="mr-2 h-4 w-4" aria-hidden="true" />
-										Share
-									</Button>
+									{#if managesSharing}
+										<Button
+											variant="ghost"
+											class="h-10 w-full justify-start"
+											onclick={() => {
+												moreMenuOpen = false;
+												openShare();
+											}}
+										>
+											<Users class="mr-2 h-4 w-4" aria-hidden="true" />
+											Share
+										</Button>
+									{/if}
 								</VehicleActionsMenu>
 							{/await}
 						{/if}
@@ -1464,6 +1468,7 @@
 								{vehicleId}
 								vehicleName={vehicleDisplayName}
 								sharedAccess={vehicle.sharedAccess}
+								{managesSharing}
 								onShare={openShare}
 								{shareOpen}
 								onLeft={() => goto(resolve(routes.vehicles))}
