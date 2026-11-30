@@ -29,6 +29,14 @@ vi.mock('#lib/services/share-api.ts', () => ({
 	}
 }));
 
+vi.mock('#lib/services/permission-api.ts', () => ({
+	permissionApi: {
+		people: () => Promise.resolve([]),
+		descriptors: () => Promise.resolve([]),
+		vehicleRoles: () => Promise.resolve([])
+	}
+}));
+
 const toastSuccess = vi.fn<(message: string) => void>();
 const toastInfo = vi.fn<(message: string) => void>();
 const toastError = vi.fn<(message: string) => void>();
@@ -615,6 +623,28 @@ describe('ShareVehicleDialog loan and insurance details', () => {
 		expect(screen.getByRole('radio', { name: 'Editor' })).toBeChecked();
 		expect(screen.getByRole('radio', { name: 'Editor' })).toHaveAccessibleDescription(
 			/Also adds and edits entries/
+		);
+	});
+
+	test('closing Permissions reloads the list and puts focus back on its button', async () => {
+		listGranted.mockResolvedValue([
+			share({ status: 'accepted', sharedWithName: 'Sam', showsFinancials: false })
+		]);
+		mount();
+		await settle();
+
+		const button = screen.getByRole('button', { name: 'Permissions for Sam' });
+		button.focus();
+		await fireEvent.click(button);
+		await settle();
+		await fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+		await settle();
+		await new Promise(resolve => setTimeout(resolve, 400));
+		await settle();
+
+		expect(listGranted).toHaveBeenCalledTimes(2);
+		expect(document.activeElement).toBe(
+			screen.getByRole('button', { name: 'Permissions for Sam' })
 		);
 	});
 });
