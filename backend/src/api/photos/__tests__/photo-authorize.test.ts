@@ -44,12 +44,12 @@ beforeEach(async () => {
 afterEach(() => ctx.close());
 
 describe('photos resolve through can() for every role', () => {
-  test('reads: viewers now see vehicle photos; strangers 404; a disabled member 403', async () => {
+  test('reads: viewers now see vehicle photos; strangers 404; a disabled member 401', async () => {
     for (const request of [ctx.authed, m.coOwner.request, m.editor.request, m.viewer.request]) {
       expect(await list(request)).toBe(200);
     }
     expect(await list(m.stranger.request)).toBe(404);
-    expect(await list(m.disabled.request)).toBe(403);
+    expect(await list(m.disabled.request)).toBe(401);
     await overrideOn(ctx, CAR, m.viewer, 'vehicle.photo.read', 'deny');
     expect(await list(m.viewer.request)).toBe(403);
   });

@@ -67,7 +67,7 @@ describe('financing resolves through can() for every role', () => {
     expect(await status(m.editor.request, 'GET', loan)).toBe(403);
     expect(await status(m.viewer.request, 'GET', loan)).toBe(403);
     expect(await status(m.stranger.request, 'GET', loan)).toBe(404);
-    expect(await status(m.disabled.request, 'GET', loan)).toBe(403);
+    expect(await status(m.disabled.request, 'GET', loan)).toBe(401);
     await overrideOn(ctx, CAR, m.viewer, 'vehicle.financing.read', 'allow');
     expect(await status(m.viewer.request, 'GET', loan)).toBe(200);
   });
@@ -136,7 +136,7 @@ describe('insurance resolves through can() for every role', () => {
     expect(await status(m.coOwner.request, 'GET', shared)).toBe(200);
     expect(await status(m.editor.request, 'GET', shared)).toBe(403);
     expect(await status(m.viewer.request, 'GET', shared)).toBe(403);
-    expect(await status(m.disabled.request, 'GET', shared)).toBe(403);
+    expect(await status(m.disabled.request, 'GET', shared)).toBe(401);
     expect(await status(m.stranger.request, 'GET', shared)).toBe(404);
     await overrideOn(ctx, CAR, m.viewer, 'vehicle.insurance.read', 'allow');
     expect(await status(m.viewer.request, 'GET', shared)).toBe(200);
@@ -169,7 +169,7 @@ describe('insurance resolves through can() for every role', () => {
     expect(await claimIds(m.editor.request)).toEqual([]);
     expect(await claimIds(m.viewer.request)).toEqual([]);
     expect(await status(m.stranger.request, 'GET', claims)).toBe(404);
-    expect(await status(m.disabled.request, 'GET', claims)).toBe(403);
+    expect(await status(m.disabled.request, 'GET', claims)).toBe(401);
 
     const docs = (claimId: string) => `/api/v1/photos/insurance_claim/${claimId}`;
     expect(await status(m.coOwner.request, 'GET', docs('claim-shared'))).toBe(200);

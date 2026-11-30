@@ -44,7 +44,7 @@ describe('share management resolves through can() for every role', () => {
 
     expect((await invite(m.editor.request, 'a@example.com')).status).toBe(403);
     expect((await invite(m.viewer.request, 'b@example.com')).status).toBe(403);
-    expect((await invite(m.disabled.request, 'c@example.com')).status).toBe(403);
+    expect((await invite(m.disabled.request, 'c@example.com')).status).toBe(401);
     expect((await invite(m.stranger.request, 'd@example.com')).status).toBe(404);
   });
 
@@ -69,7 +69,7 @@ describe('share management resolves through can() for every role', () => {
   });
 
   test('a disabled account cannot list or answer its invitations', async () => {
-    expect((await m.disabled.request('GET', '/api/v1/shares/received')).status).toBe(403);
+    expect((await m.disabled.request('GET', '/api/v1/shares/received')).status).toBe(401);
     expect((await m.stranger.request('GET', '/api/v1/shares/received')).status).toBe(200);
   });
 });
