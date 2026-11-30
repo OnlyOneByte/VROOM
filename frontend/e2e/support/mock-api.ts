@@ -444,6 +444,7 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 
 		if (
 			path === '/shares/received' ||
+			path === '/shares/notifications' ||
 			path === '/shares/granted' ||
 			path.startsWith('/shares/vehicle/')
 		) {

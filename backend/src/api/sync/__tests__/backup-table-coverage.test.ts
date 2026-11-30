@@ -21,6 +21,7 @@ const EXCLUDED_BY_DESIGN = [
   'role_permissions',
   'role_assignments',
   'permission_overrides',
+  'share_notifications',
   'server_settings',
   'server_invites',
   'driver_backfills',

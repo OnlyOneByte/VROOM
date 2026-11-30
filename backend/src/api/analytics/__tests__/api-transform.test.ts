@@ -102,11 +102,15 @@ describe('analytics api-transform: money cents→dollars, non-money untouched', 
       monthlyConsumption: [{ month: '2024-01', efficiency: 28, volume: 40 }],
       gasPriceHistory: [
         {
-          date: '2024-01-01',
           month: '2024-01',
           fuelType: 'regular',
-          pricePerVolume: 350,
+          count: 2,
+          minPrice: 300,
+          maxPrice: 400,
+          meanPrice: 350,
+          weightedPrice: 360,
           volume: 12.5,
+          lastDate: '2024-01-20',
         },
       ],
       fillupsByVehicle: [{ vehicleId: 'v1', vehicleName: 'C', count: 3, volume: 36, cost: 13500 }],
@@ -125,7 +129,17 @@ describe('analytics api-transform: money cents→dollars, non-money untouched', 
         sessionDetails: { avgEnergy: 15, minEnergy: 10, maxEnergy: 20 },
         averageCost: { perSession: 900, perEnergyUnit: 60 },
         priceHistory: [
-          { date: '2024-01-05', month: '2024-01', fuelType: 'Level 2 (AC)', pricePerVolume: 30 },
+          {
+            month: '2024-01',
+            fuelType: 'Level 2 (AC)',
+            count: 1,
+            minPrice: 30,
+            maxPrice: 30,
+            meanPrice: 30,
+            weightedPrice: 30,
+            volume: 15,
+            lastDate: '2024-01-05',
+          },
         ],
         byChargerType: [
           {
@@ -156,9 +170,19 @@ describe('analytics api-transform: money cents→dollars, non-money untouched', 
       avgEfficiency: 27,
       chargeAvgEfficiency: null,
     });
-    expect(r.gasPriceHistory[0].pricePerVolume).toBe(3.5);
-    expect(r.gasPriceHistory[0].month).toBe('2024-01');
-    expect(r.gasPriceHistory[0].volume).toBe(12.5);
+    expect(r.gasPriceHistory).toEqual([
+      {
+        month: '2024-01',
+        fuelType: 'regular',
+        count: 2,
+        minPrice: 3,
+        maxPrice: 4,
+        meanPrice: 3.5,
+        weightedPrice: 3.6,
+        volume: 12.5,
+        lastDate: '2024-01-20',
+      },
+    ]);
     expect(r.fillupsByVehicle).toEqual([
       { vehicleId: 'v1', vehicleName: 'C', count: 3, volume: 36, cost: 135 },
     ]);
@@ -178,8 +202,15 @@ describe('analytics api-transform: money cents→dollars, non-money untouched', 
     expect(r.charging.energy.currentYear).toBe(60);
     expect(r.charging.efficiency.avgEfficiency).toBe(4);
     expect(r.charging.sessionDetails.maxEnergy).toBe(20);
-    expect(r.charging.priceHistory[0].pricePerVolume).toBe(0.3);
-    expect(r.charging.priceHistory[0].month).toBe('2024-01');
+    expect(r.charging.priceHistory[0]).toMatchObject({
+      month: '2024-01',
+      minPrice: 0.3,
+      maxPrice: 0.3,
+      meanPrice: 0.3,
+      weightedPrice: 0.3,
+      volume: 15,
+      count: 1,
+    });
   });
 
   test('financing: payments/balances/interest convert; apr (percent) untouched', () => {

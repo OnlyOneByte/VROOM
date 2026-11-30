@@ -1,4 +1,4 @@
-import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
+import type { OutboxEntry } from '#lib/utils/offline-storage.ts';
 
 const OUTBOX_DB_NAME = 'vroom_offline';
 const OUTBOX_STORE = 'outbox';
@@ -18,17 +18,17 @@ function openOutboxDb(): Promise<IDBDatabase> {
 
 export async function updateOutbox(
 	owner: string,
-	change: (stored: OfflineExpense[]) => OfflineExpense[] | null
-): Promise<OfflineExpense[]> {
+	change: (stored: OutboxEntry[]) => OutboxEntry[] | null
+): Promise<OutboxEntry[]> {
 	const db = await openOutboxDb();
 	try {
 		return await new Promise((resolve, reject) => {
 			const transaction = db.transaction(OUTBOX_STORE, 'readwrite');
 			const store = transaction.objectStore(OUTBOX_STORE);
-			let result: OfflineExpense[] = [];
+			let result: OutboxEntry[] = [];
 			const read = store.get(owner);
 			read.onsuccess = () => {
-				const stored = Array.isArray(read.result) ? (read.result as OfflineExpense[]) : [];
+				const stored = Array.isArray(read.result) ? (read.result as OutboxEntry[]) : [];
 				try {
 					const next = change(stored);
 					result = next ?? stored;
