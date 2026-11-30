@@ -8,7 +8,8 @@ repo:
 - `frontend/` — SvelteKit + Svelte 5 runes, Tailwind v4, shadcn-svelte, layerchart. Dev port 5173.
 
 Coding conventions live in `docs/conventions/*.md`. Read `Overview.md`, `SveltePatterns.md`,
-`CodeQualityRules.md`, `DatabaseMigrations.md`, and `Testing.md` before writing code;
+`CodeQualityRules.md`, `DatabaseMigrations.md`, and `Testing.md` before writing code
+(`QueryPerformance.md` too when you add or change a query);
 `DesignSystem.md` + `UIQuality.md` before writing UI.
 
 ## Commands
