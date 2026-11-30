@@ -247,39 +247,59 @@ test.describe("a car owner's per-person settings", () => {
 		await expect(page.getByRole('button', { name: 'Log trip' })).toHaveCount(0);
 	});
 
-	test('in forced colors, state and edges stay visible without backgrounds', async ({
-		page,
-		context
-	}) => {
-		const css = (target: Locator, prop: string) =>
-			target.evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop);
-		await page.emulateMedia({ forcedColors: 'active' });
-		await addSessionCookie(context);
-		await mockApi(page);
-		await mockSharing(page);
+	for (const [os, app] of [
+		['light', 'light'],
+		['light', 'dark'],
+		['dark', 'dark']
+	] as const) {
+		test(`in forced colors (${os} system, ${app} app), state and edges stay visible`, async ({
+			page,
+			context
+		}) => {
+			const css = (target: Locator, prop: string) =>
+				target.evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop);
+			const system = (colour: string) =>
+				page.evaluate(c => {
+					const probe = document.createElement('div');
+					probe.style.cssText = `forced-color-adjust:none;background-color:${c}`;
+					document.body.append(probe);
+					const value = getComputedStyle(probe).backgroundColor;
+					probe.remove();
+					return value;
+				}, colour);
+			await page.emulateMedia({ forcedColors: 'active', colorScheme: os });
+			await context.addInitScript(
+				mode => localStorage.setItem('vroom-theme-preference', mode),
+				app
+			);
+			await addSessionCookie(context);
+			await mockApi(page);
+			await mockSharing(page);
 
-		await page.goto(`/vehicles/${VEHICLE_CAMRY.id}`);
-		await page.getByRole('button', { name: 'Share', exact: true }).click();
-		const share = page.getByRole('dialog').first();
-		expect(await css(share, 'border-top-width')).toBe('1px');
-		const send = share.getByRole('button', { name: 'Send invitation' });
-		expect(await css(send, 'border-top-width')).toBe('1px');
+			await page.goto(`/vehicles/${VEHICLE_CAMRY.id}`);
+			await page.getByRole('button', { name: 'Share', exact: true }).click();
+			const share = page.getByRole('dialog').first();
+			expect(await css(share, 'border-top-width')).toBe('1px');
+			const send = share.getByRole('button', { name: 'Send invitation' });
+			expect(await css(send, 'border-top-width')).toBe('1px');
 
-		const financials = share.getByRole('switch', { name: 'Show loan and insurance details' });
-		const thumb = financials.locator('[data-slot="switch-thumb"]');
-		const off = {
-			track: await css(financials, 'background-color'),
-			thumb: await css(thumb, 'background-color')
-		};
-		await financials.click();
-		await expect(financials).toBeChecked();
-		await expect.poll(() => css(financials, 'background-color')).not.toBe(off.track);
-		await expect.poll(() => css(thumb, 'background-color')).not.toBe(off.thumb);
+			const financials = share.getByRole('switch', { name: 'Show loan and insurance details' });
+			const thumb = financials.locator('[data-slot="switch-thumb"]');
+			expect(await css(financials, 'background-color')).toBe(await system('Canvas'));
+			expect(await css(thumb, 'background-color')).toBe(await system('CanvasText'));
+			await financials.click();
+			await expect(financials).toBeChecked();
+			const highlight = await system('Highlight');
+			await expect.poll(() => css(financials, 'background-color')).toBe(highlight);
+			const highlightText = await system('HighlightText');
+			await expect.poll(() => css(thumb, 'background-color')).toBe(highlightText);
 
-		const trips = await openSamTrips(page);
-		const sheet = page.getByRole('dialog', { name: 'Sam Rivera' });
-		expect(await css(sheet, 'border-top-width')).toBe('1px');
-		expect(await css(trips.getByRole('radio', { name: 'Default' }), 'outline-style')).toBe('solid');
-		expect(await css(trips.getByRole('radio', { name: 'Deny' }), 'outline-style')).toBe('none');
-	});
+			const trips = await openSamTrips(page);
+			const sheet = page.getByRole('dialog', { name: 'Sam Rivera' });
+			expect(await css(sheet, 'border-top-width')).toBe('1px');
+			const radio = (name: string) => trips.getByRole('radio', { name });
+			expect(await css(radio('Default'), 'outline-style')).toBe('solid');
+			expect(await css(radio('Deny'), 'outline-style')).toBe('none');
+		});
+	}
 });
