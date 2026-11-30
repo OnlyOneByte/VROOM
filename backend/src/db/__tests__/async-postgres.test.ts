@@ -273,9 +273,7 @@ describe('the async Postgres session', () => {
     });
     await session.transaction(async (tx) => {
       await tx.insert(users).values(user('b'));
-      await tx
-        .transaction((inner) => inner.insert(users).values(user('b')))
-        .catch(() => undefined);
+      await tx.transaction((inner) => inner.insert(users).values(user('b'))).catch(() => undefined);
       await new Promise((resolve) => setTimeout(resolve, 40));
       await tx.insert(users).values(user('c'));
     });

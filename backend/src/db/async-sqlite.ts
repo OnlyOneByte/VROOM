@@ -252,12 +252,21 @@ function createAsyncDatabase(sqlite: Database) {
       scope.root.ended = true;
       throw new TransactionRolledBackError();
     }
-    const control = OPENING.test(head) || TRANSACTION_CONTROL.test(head);
-    if (scope && !control && scope.root.failedDepth !== null) {
-      throw new TransactionRolledBackError();
-    }
     countUnlessControl(head);
-    if (!scope || control) return execute(query, params, method);
+    return statementIn(scope, head, query, params, method);
+  }
+
+  function statementIn(
+    scope: Scope | undefined,
+    head: string,
+    query: string,
+    params: unknown[],
+    method: Method
+  ) {
+    if (!scope || OPENING.test(head) || TRANSACTION_CONTROL.test(head)) {
+      return execute(query, params, method);
+    }
+    if (scope.root.failedDepth !== null) throw new TransactionRolledBackError();
     try {
       return execute(query, params, method);
     } catch (error) {

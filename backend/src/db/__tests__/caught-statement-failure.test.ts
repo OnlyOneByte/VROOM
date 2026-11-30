@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { inArray } from 'drizzle-orm';
 import { appContext } from '../../app-context';
-import { SETUP_TIMEOUT_MS, createTestApp, type TestApp } from '../../test-helpers/http-client';
+import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../test-helpers/http-client';
 import { TransactionRolledBackError } from '../async-sqlite';
 import { users } from '../schema';
 
