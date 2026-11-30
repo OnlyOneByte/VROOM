@@ -105,6 +105,24 @@ describe('PendingSyncNote', () => {
 		expect(screen.queryByRole('button', { name: /Apply my changes/ })).toBeNull();
 	});
 
+	test('no row state announces itself, so the toast is the one status message', () => {
+		const states = [
+			{ status: 'saving' },
+			{ status: 'failed', error: 'Mileage too low', editable: true },
+			{ status: 'failed', kind: 'edit', error: 'Server down' },
+			{ status: 'failed', kind: 'edit', error: 'Changed elsewhere', conflict: true },
+			{ status: 'failed', kind: 'delete', error: 'Server down' }
+		] as const;
+		for (const pending of states) {
+			const { container, unmount } = render(PendingSyncNote, { props: { ...props, pending } });
+			expect(container.textContent).not.toBe('');
+			expect(
+				container.querySelectorAll('[aria-live], [role="status"], [role="alert"], [role="log"]')
+			).toHaveLength(0);
+			unmount();
+		}
+	});
+
 	test('Discard asks first, then removes the entry from this device', async () => {
 		render(PendingSyncNote, {
 			props: { ...props, pending: { status: 'failed', error: 'Mileage too low', editable: true } }
