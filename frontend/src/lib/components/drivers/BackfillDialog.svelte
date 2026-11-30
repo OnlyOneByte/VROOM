@@ -8,6 +8,7 @@
 </script>
 
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { LoaderCircle } from '@lucide/svelte';
 	import DatePicker from '#lib/components/common/date-picker.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
@@ -44,7 +45,6 @@
 	let busy = $state(false);
 	let previewFailed = $state(false);
 	let previewError = $state('');
-	let attempt = $state(0);
 	let latest = 0;
 
 	let request = $derived.by((): BackfillRequest | null => {
@@ -66,24 +66,38 @@
 		batches = await driverApi.backfills(vehicleId).catch(() => []);
 	}
 
-	$effect(() => {
-		const wanted = request;
-		void attempt;
+	function loadPreview(wanted: BackfillRequest | null): Promise<void> {
 		const mine = ++latest;
 		preview = null;
-		previewFailed = false;
-		if (!wanted) return;
-		driverApi
+		if (!wanted) return Promise.resolve();
+		return driverApi
 			.previewBackfill(vehicleId, wanted)
-			.then(result => {
-				if (mine === latest) preview = result;
+			.then(async result => {
+				if (mine !== latest) return;
+				preview = result;
+				if (previewFailed) {
+					await tick();
+					focusNextStep();
+				}
+				previewFailed = false;
 			})
 			.catch(error => {
 				if (mine !== latest) return;
 				previewError = userFacingErrorMessage(error);
 				previewFailed = true;
 			});
+	}
+
+	$effect(() => {
+		const wanted = request;
+		previewFailed = false;
+		void loadPreview(wanted);
 	});
+
+	function focusNextStep() {
+		const apply = document.getElementById('backfill-apply') as HTMLButtonElement | null;
+		(apply && !apply.disabled ? apply : document.getElementById('backfill-close'))?.focus();
+	}
 
 	$effect(() => {
 		void refresh();
@@ -201,7 +215,7 @@
 				compact
 				title="Couldn't work out what would change"
 				message={previewError}
-				onRetry={() => attempt++}
+				onRetry={() => loadPreview(request)}
 			/>
 		{:else}
 			<p class="flex min-h-10 items-center text-sm" role="status">{summaryText}</p>
@@ -231,10 +245,21 @@
 		{/if}
 
 		<Dialog.Footer>
-			<Button type="button" variant="outline" size="lg" onclick={() => (open = false)}>
+			<Button
+				id="backfill-close"
+				type="button"
+				variant="outline"
+				size="lg"
+				onclick={() => (open = false)}
+			>
 				Close
 			</Button>
-			<Button size="lg" disabled={busy || !preview || preview.total === 0} onclick={apply}>
+			<Button
+				id="backfill-apply"
+				size="lg"
+				disabled={busy || !preview || preview.total === 0}
+				onclick={apply}
+			>
 				{#if busy}<LoaderCircle class="size-4 animate-spin" aria-hidden="true" />{/if}
 				{preview && preview.total > 0 ? `Fill in ${preview.total}` : 'Fill in'}
 			</Button>

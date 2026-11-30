@@ -85,6 +85,21 @@ describe('BackfillDialog', () => {
 		expect(screen.getByRole('status').textContent).toContain('2 trips');
 	});
 
+	test('after Retry, focus moves to the new Retry or to the next step, not back to the top', async () => {
+		previewBackfill.mockRejectedValue(new Error('offline'));
+		backfills.mockResolvedValue([]);
+		mount();
+		await settle();
+		screen.getByRole('button', { name: 'Retry' }).focus();
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		await settle();
+		expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Retry' }));
+		previewBackfill.mockResolvedValue(summary(2));
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		await settle();
+		expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Fill in 2' }));
+	});
+
 	test('a date range covers whole local days, from midnight to the end of the last day', () => {
 		const { from, to } = rangeBounds('2024-03-01', '2024-03-31');
 		expect(new Date(from)).toEqual(new Date(2024, 2, 1, 0, 0, 0, 0));

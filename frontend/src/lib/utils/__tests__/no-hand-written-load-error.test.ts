@@ -9,6 +9,7 @@ const SRC_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const SHARED_CARD = 'lib/components/common/LoadErrorCard.svelte';
 
 const HAND_WRITTEN_LOAD_ERRORS = [
+	'lib/components/expenses/ImportFromPhotosDialog.svelte#1',
 	'lib/components/expenses/form/ExpenseForm.svelte#1',
 	'lib/components/expenses/form/ExpenseForm.svelte#2',
 	'lib/components/settings/cards/MigrateFromTrackerCard.svelte#1',
@@ -25,7 +26,6 @@ const NOT_LOAD_ERRORS = [
 	'lib/components/analytics/year-review/ShareYearDialog.svelte#1',
 	'lib/components/charts/ChartCard.svelte#1',
 	'lib/components/common/media/CameraTab.svelte#1',
-	'lib/components/expenses/ImportFromPhotosDialog.svelte#1',
 	'lib/components/expenses/expenses-table/PendingSyncNote.svelte#1',
 	'lib/components/expenses/expenses-table/PendingSyncNote.svelte#2',
 	'lib/components/expenses/expenses-table/PendingSyncNote.svelte#3',
