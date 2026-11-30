@@ -42,6 +42,30 @@ describe('PendingSyncNote', () => {
 		expect(screen.queryByRole('link', { name: /Edit/ })).toBeNull();
 	});
 
+	test('a row that reached the server but whose receipt failed says it was saved', async () => {
+		render(PendingSyncNote, {
+			props: {
+				...props,
+				pending: {
+					status: 'failed',
+					error: "A photo couldn't be uploaded: No storage provider configured",
+					reachedServer: true
+				}
+			}
+		});
+
+		expect(
+			screen.getByText(
+				"Saved, but the receipt didn't upload: Receipts have no photo source yet. Choose one, then retry."
+			)
+		).toBeInTheDocument();
+		expect(screen.queryByText(/Not saved/)).toBeNull();
+		await fireEvent.click(
+			screen.getByRole('button', { name: 'Retry uploading the receipt for $40.00 Arco' })
+		);
+		expect(retryEntry).toHaveBeenCalledWith('offline_1');
+	});
+
 	test('a failed edit or delete keeps its reason but offers no Retry or Edit without write access', () => {
 		const edit = { status: 'failed', kind: 'edit', error: 'Server down' } as const;
 		const writer = render(PendingSyncNote, { props: { ...props, pending: edit } });

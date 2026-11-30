@@ -73,6 +73,35 @@
 	function formatAmount(amount: number): string {
 		return formatCurrency(amount);
 	}
+
+	const CONFLICT_COPY = {
+		create: {
+			title: 'Changed on the server',
+			description:
+				"It was edited on the server after it synced. Pick the version to keep. Your other expenses aren't affected.",
+			local: 'Your version (local)',
+			keepLocal: 'Keep my version',
+			keepServer: 'Keep server version'
+		},
+		update: {
+			title: 'Changed on the server too',
+			description:
+				'You edited this expense offline, and it was also changed on the server. Pick the version to keep.',
+			local: 'Your offline edit',
+			keepLocal: 'Keep my edit',
+			keepServer: 'Keep server version'
+		},
+		delete: {
+			title: 'Changed after you deleted it',
+			description:
+				'You deleted this expense offline, but it was changed on the server since. Delete it anyway, or keep it.',
+			local: 'Deleted on this device',
+			keepLocal: 'Delete it anyway',
+			keepServer: 'Keep the expense'
+		}
+	};
+
+	let copy = $derived(CONFLICT_COPY[currentConflict?.change?.kind ?? 'create']);
 </script>
 
 <Dialog
@@ -106,62 +135,68 @@
 				<div class="space-y-3 pr-4 sm:space-y-6">
 					<Alert role="note">
 						<TriangleAlert class="h-4 w-4" />
-						<AlertTitle>Changed on the server</AlertTitle>
-						<AlertDescription>
-							It was edited on the server after it synced. Pick the version to keep. Your other
-							expenses aren't affected.
-						</AlertDescription>
+						<AlertTitle>{copy.title}</AlertTitle>
+						<AlertDescription>{copy.description}</AlertDescription>
 					</Alert>
 
 					<div class="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-4">
 						<div class="border border-primary/30 rounded-lg p-3 sm:p-4">
 							<div class="mb-2 flex items-center gap-2 sm:mb-3">
 								<div class="w-3 h-3 bg-primary rounded-full"></div>
-								<h4 class="font-medium">Your version (local)</h4>
+								<h4 class="font-medium">{copy.local}</h4>
 							</div>
 
-							<div class="space-y-1 text-sm sm:space-y-2">
-								<div class="flex justify-between">
-									<span class="text-muted-foreground">Category:</span>
-									<span class="font-medium">
-										{getCategoryLabel(currentConflict.localExpense.category)}
-									</span>
-								</div>
-								{#if currentConflict.localExpense.tags && currentConflict.localExpense.tags.length > 0}
+							{#if currentConflict.change?.kind === 'delete'}
+								<p class="text-sm text-muted-foreground">
+									You deleted this expense while offline. Delete it anyway to remove the server
+									version too.
+								</p>
+							{:else}
+								<div class="space-y-1 text-sm sm:space-y-2">
 									<div class="flex justify-between">
-										<span class="text-muted-foreground">Tags:</span>
-										<span class="font-medium">{currentConflict.localExpense.tags.join(', ')}</span>
+										<span class="text-muted-foreground">Category:</span>
+										<span class="font-medium">
+											{getCategoryLabel(currentConflict.localExpense.category)}
+										</span>
 									</div>
-								{/if}
-								<div class="flex justify-between">
-									<span class="text-muted-foreground">Amount:</span>
-									<span class="font-medium">
-										{formatAmount(currentConflict.localExpense.amount)}
-									</span>
-								</div>
-								<div class="flex justify-between">
-									<span class="text-muted-foreground">Date:</span>
-									<span class="font-medium">{formatDate(currentConflict.localExpense.date)}</span>
-								</div>
-								{#if currentConflict.localExpense.description}
-									<div>
-										<span class="text-muted-foreground">Description:</span>
-										<p class="font-medium mt-1">{currentConflict.localExpense.description}</p>
-									</div>
-								{/if}
-								{#if currentConflict.localExpense.volume}
+									{#if currentConflict.localExpense.tags && currentConflict.localExpense.tags.length > 0}
+										<div class="flex justify-between">
+											<span class="text-muted-foreground">Tags:</span>
+											<span class="font-medium">
+												{currentConflict.localExpense.tags.join(', ')}
+											</span>
+										</div>
+									{/if}
 									<div class="flex justify-between">
-										<span class="text-muted-foreground">Volume:</span>
-										<span class="font-medium">{currentConflict.localExpense.volume}</span>
+										<span class="text-muted-foreground">Amount:</span>
+										<span class="font-medium">
+											{formatAmount(currentConflict.localExpense.amount)}
+										</span>
 									</div>
-								{/if}
-								{#if currentConflict.localExpense.charge}
 									<div class="flex justify-between">
-										<span class="text-muted-foreground">Charge:</span>
-										<span class="font-medium">{currentConflict.localExpense.charge}</span>
+										<span class="text-muted-foreground">Date:</span>
+										<span class="font-medium">{formatDate(currentConflict.localExpense.date)}</span>
 									</div>
-								{/if}
-							</div>
+									{#if currentConflict.localExpense.description}
+										<div>
+											<span class="text-muted-foreground">Description:</span>
+											<p class="font-medium mt-1">{currentConflict.localExpense.description}</p>
+										</div>
+									{/if}
+									{#if currentConflict.localExpense.volume}
+										<div class="flex justify-between">
+											<span class="text-muted-foreground">Volume:</span>
+											<span class="font-medium">{currentConflict.localExpense.volume}</span>
+										</div>
+									{/if}
+									{#if currentConflict.localExpense.charge}
+										<div class="flex justify-between">
+											<span class="text-muted-foreground">Charge:</span>
+											<span class="font-medium">{currentConflict.localExpense.charge}</span>
+										</div>
+									{/if}
+								</div>
+							{/if}
 						</div>
 
 						<div class="border border-chart-2/30 rounded-lg p-3 sm:p-4">
@@ -234,7 +269,7 @@
 					class="sm:flex-1"
 				>
 					<Check class="h-4 w-4 mr-2" />
-					Keep my version
+					{copy.keepLocal}
 				</Button>
 
 				<Button
@@ -244,7 +279,7 @@
 					class="sm:flex-1"
 				>
 					<Check class="h-4 w-4 mr-2" />
-					Keep server version
+					{copy.keepServer}
 				</Button>
 
 				<Button variant="ghost" onclick={closeModal} disabled={resolving}>

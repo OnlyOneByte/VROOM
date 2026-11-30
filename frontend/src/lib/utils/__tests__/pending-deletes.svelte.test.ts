@@ -8,9 +8,17 @@ vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: { deleteExpense: vi.fn(), deleteSplitExpense: vi.fn() }
 }));
 
+const queueExpenseDelete = vi.hoisted(() => vi.fn(async () => true));
+vi.mock('#lib/utils/offline-storage.ts', async importActual => ({
+	...(await importActual<typeof import('#lib/utils/offline-storage.ts')>()),
+	queueExpenseDelete
+}));
+
 import { expenseApi } from '#lib/services/expense-api.ts';
-import { ApiError } from '#lib/utils/error-handling.ts';
+import { onlineStatus } from '#lib/stores/offline.svelte.ts';
+import { ApiError, NetworkError } from '#lib/utils/error-handling.ts';
 import {
+	QUEUED_DELETE_MESSAGE,
 	UNDO_WINDOW_MS,
 	deleteFailureStates,
 	isDeleteHidden,
@@ -159,5 +167,74 @@ describe('deleting an expense waits 5 s for Undo', () => {
 		expect(expenseApi.deleteExpense).toHaveBeenCalledTimes(2);
 		expect(refresh).toHaveBeenCalledTimes(1);
 		expect(deleteFailureStates([expense()])).toEqual([]);
+	});
+});
+
+describe('deleting an expense while offline', () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+		vi.resetAllMocks();
+		queueExpenseDelete.mockResolvedValue(true);
+		vi.mocked(expenseApi.deleteExpense).mockResolvedValue(undefined);
+	});
+	afterEach(() => {
+		onlineStatus.current = true;
+		resetPendingDeletes();
+		vi.useRealTimers();
+	});
+
+	test('keeps the 5 s Undo, then queues the delete instead of sending it', async () => {
+		onlineStatus.current = false;
+		scheduleDelete(expense({ updatedAt: '2026-11-20T12:00:00.000Z' }));
+		expect(lastAction().label).toBe('Undo');
+
+		await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS - 100);
+		expect(queueExpenseDelete).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(200);
+
+		expect(expenseApi.deleteExpense).not.toHaveBeenCalled();
+		expect(queueExpenseDelete).toHaveBeenCalledExactlyOnceWith({
+			serverId: 'e1',
+			vehicleId: 'v1',
+			updatedAt: '2026-11-20T12:00:00.000Z'
+		});
+		expect(appStore.addNotification).toHaveBeenLastCalledWith(
+			expect.objectContaining({ message: QUEUED_DELETE_MESSAGE })
+		);
+		expect(deleteFailureStates([expense()])).toEqual([]);
+	});
+
+	test('Undo inside the 5 s queues nothing', async () => {
+		onlineStatus.current = false;
+		scheduleDelete(expense());
+		lastAction().onClick();
+		await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS + 100);
+
+		expect(queueExpenseDelete).not.toHaveBeenCalled();
+		expect(isDeleteHidden(expense())).toBe(false);
+	});
+
+	test('a DELETE that fails on the network is queued; a server refusal is not', async () => {
+		vi.mocked(expenseApi.deleteExpense).mockRejectedValueOnce(new NetworkError(new Error('down')));
+		scheduleDelete(expense());
+		await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS + 100);
+		expect(queueExpenseDelete).toHaveBeenCalledTimes(1);
+
+		vi.mocked(expenseApi.deleteExpense).mockRejectedValueOnce(new ApiError('busy', 500));
+		scheduleDelete(expense({ id: 'e2' }));
+		await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS + 100);
+		expect(queueExpenseDelete).toHaveBeenCalledTimes(1);
+		expect(deleteFailureStates([expense({ id: 'e2' })])).toHaveLength(1);
+	});
+
+	test('a split expense still needs a connection', async () => {
+		onlineStatus.current = false;
+		vi.mocked(expenseApi.deleteSplitExpense).mockRejectedValueOnce(
+			new NetworkError(new Error('down'))
+		);
+		scheduleDelete(expense({ groupId: 'g' }));
+		await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS + 100);
+
+		expect(queueExpenseDelete).not.toHaveBeenCalled();
 	});
 });

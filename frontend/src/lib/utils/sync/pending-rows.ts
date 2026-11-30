@@ -9,6 +9,8 @@ export interface PendingRowState {
 	conflict?: boolean;
 	editable?: boolean;
 	reachedServer?: boolean;
+	changeId?: string;
+	actionable?: boolean;
 }
 
 export function pendingExpenseRow(entry: OfflineExpense): Expense {
@@ -47,6 +49,11 @@ export function pendingRowState(entry: OfflineExpense): PendingRowState {
 				reachedServer: !!entry.serverId
 			}
 		: { status: 'saving' };
+}
+
+export function pendingSyncNote(state: PendingRowState): string {
+	if (state.status !== 'failed') return 'Unsynced';
+	return state.reachedServer ? "Receipt didn't upload" : 'Not saved';
 }
 
 export interface PendingRowFilters {

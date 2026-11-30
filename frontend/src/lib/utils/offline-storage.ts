@@ -105,11 +105,8 @@ const CHANGE_FIELDS = [
 	'location'
 ] as const satisfies readonly (keyof ExpenseChanges & keyof OfflineExpense)[];
 
-export function applyExpenseChanges<T extends Partial<OfflineExpense>>(
-	base: T,
-	changes: ExpenseChanges
-): T {
-	const next: Record<string, unknown> = { ...base };
+export function applyExpenseChanges<T extends object>(base: T, changes: ExpenseChanges): T {
+	const next = { ...base } as Record<string, unknown>;
 	for (const field of CHANGE_FIELDS) {
 		if (!(field in changes)) continue;
 		const value = changes[field];

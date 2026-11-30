@@ -108,7 +108,7 @@
 		<div
 			class="flex items-center justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100"
 		>
-			{#if canWrite && !pending}
+			{#if canWrite && (!pending || pending.actionable)}
 				<Button
 					variant="ghost"
 					size="icon"
@@ -120,7 +120,7 @@
 					<Pencil class="h-4 w-4" />
 				</Button>
 			{/if}
-			{#if canDelete && !pending}
+			{#if canDelete && (!pending || pending.actionable)}
 				<Button
 					variant="ghost"
 					size="icon"

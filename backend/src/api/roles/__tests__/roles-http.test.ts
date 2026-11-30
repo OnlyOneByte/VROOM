@@ -467,6 +467,34 @@ describe('server roles', () => {
     expect((await admin('GET', '/api/v1/roles?scope=server')).status).toBe(200);
   });
 
+  test('a role that held a permission now kept for later can still be edited and assigned', async () => {
+    const created = await admin('POST', '/api/v1/roles', {
+      scope: 'server',
+      name: 'Support',
+      permissions: ['server.users.read'],
+    });
+    const roleId = (await json<DataEnvelope<{ id: string }>>(created)).data.id;
+    await ctx.sql.run('INSERT INTO role_permissions (role_id, permission) VALUES (?, ?)', [
+      roleId,
+      'server.health.read',
+    ]);
+
+    await syncBuiltInRoles(appContext().asyncDb);
+
+    const assign = await admin('POST', '/api/v1/role-assignments', { userId: viewer.id, roleId });
+    expect(assign.status).toBe(201);
+    const copy = await admin('POST', '/api/v1/roles', {
+      scope: 'server',
+      name: 'Support copy',
+      copyFrom: roleId,
+    });
+    expect(copy.status).toBe(201);
+    const rows = await ctx.sql.all('SELECT permission FROM role_permissions WHERE role_id = ?', [
+      roleId,
+    ]);
+    expect(rows).not.toContainEqual({ permission: 'server.health.read' });
+  });
+
   test('members cannot assign server roles', async () => {
     const res = await asOwner('POST', '/api/v1/role-assignments', {
       userId: viewer.id,

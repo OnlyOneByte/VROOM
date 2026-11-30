@@ -639,7 +639,9 @@
 			<ExpenseFormHeader title="Edit expense" onBack={handleBack} />
 			<LoadErrorCard
 				data-testid="expense-load-error"
-				title="Couldn't load this {form.groupId ? 'split expense' : 'expense'}"
+				title={form.expenseNeedsConnection
+					? 'Needs a connection to open this expense'
+					: `Couldn't load this ${form.groupId ? 'split expense' : 'expense'}`}
 				message={form.expenseError}
 				onRetry={() => retry(reloadExpense)}
 			/>

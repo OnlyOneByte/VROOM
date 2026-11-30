@@ -1,7 +1,11 @@
 <script lang="ts">
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { syncManager } from '#lib/utils/sync/sync-manager.ts';
-	import { clearSaveFailure, queuedEditHref } from '#lib/utils/sync/announce-failure.ts';
+	import {
+		clearSaveFailure,
+		photoFailureCause,
+		queuedEditHref
+	} from '#lib/utils/sync/announce-failure.ts';
 	import { removeOfflineExpense } from '#lib/utils/offline-storage.ts';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import type { PendingRowState } from '#lib/utils/sync/pending-rows.ts';
@@ -41,7 +45,8 @@
 				aria-label="Retry deleting {label}"
 				onclick={event => {
 					event.stopPropagation();
-					retryDelete(deleteKey);
+					if (pending.changeId) syncManager.retryEntry(pending.changeId);
+					else retryDelete(deleteKey);
 				}}
 			>
 				Retry
@@ -89,7 +94,8 @@
 				aria-label="Retry saving changes to {label}"
 				onclick={event => {
 					event.stopPropagation();
-					retryEdit(entryId);
+					if (pending.changeId) syncManager.retryEntry(pending.changeId);
+					else retryEdit(entryId);
 				}}
 			>
 				Retry
@@ -107,12 +113,18 @@
 	</div>
 {:else}
 	<div class="flex flex-wrap items-center gap-2 whitespace-normal" data-testid="pending-sync-error">
-		<span class="text-xs text-destructive">Not saved: {pending.error}</span>
+		<span class="text-xs text-destructive">
+			{pending.reachedServer
+				? `Saved, but the receipt didn't upload: ${photoFailureCause(pending.error ?? '')}`
+				: `Not saved: ${pending.error}`}
+		</span>
 		<Button
 			variant="outline"
 			size="sm"
 			class="h-7"
-			aria-label="Retry saving {label}"
+			aria-label={pending.reachedServer
+				? `Retry uploading the receipt for ${label}`
+				: `Retry saving ${label}`}
 			onclick={() => syncManager.retryEntry(entryId)}
 		>
 			Retry

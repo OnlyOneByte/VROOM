@@ -326,6 +326,7 @@ src/api/sync/__tests__/restore-money-version.test.ts
 src/api/sync/__tests__/restore-orphan-photos.test.ts
 src/api/sync/__tests__/restore-photo-files.test.ts
 src/api/sync/__tests__/restore-photo-ref-provider-scope.test.ts
+src/api/sync/__tests__/restore-planner-stats.test.ts
 src/api/sync/__tests__/restore-providers.test.ts
 src/api/sync/__tests__/restore-refusal-reason.test.ts
 src/api/sync/__tests__/restore-replace-counts.test.ts

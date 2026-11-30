@@ -98,3 +98,16 @@ export function defaultFolderSettings(
 		])
 	) as Record<PhotoCategory, CategorySetting>;
 }
+
+export function newProviderDefaults(
+	defaultsBefore: Partial<Record<PhotoCategory, string | null>>,
+	folderSettings: Partial<Record<PhotoCategory, CategorySetting>>
+): Partial<Record<PhotoCategory, null>> {
+	return Object.fromEntries(
+		Object.entries(folderSettings)
+			.filter(
+				([category, setting]) => !setting?.enabled && !defaultsBefore[category as PhotoCategory]
+			)
+			.map(([category]) => [category, null])
+	);
+}

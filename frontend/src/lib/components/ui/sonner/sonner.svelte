@@ -1,12 +1,11 @@
 <script lang="ts">
 	import { themeStore } from '#lib/stores/theme.svelte.ts';
+	import { TOAST_CLEARANCE } from '#lib/utils/toast-clearance.ts';
 	import { Toaster as Sonner, type ToasterProps as SonnerProps } from 'svelte-sonner';
 
-	const BOTTOM_BAR_CLEARANCE = '6.5rem';
-
 	let {
-		offset = { bottom: BOTTOM_BAR_CLEARANCE },
-		mobileOffset = { bottom: BOTTOM_BAR_CLEARANCE },
+		offset = { bottom: TOAST_CLEARANCE },
+		mobileOffset = { bottom: TOAST_CLEARANCE },
 		...restProps
 	}: SonnerProps = $props();
 </script>

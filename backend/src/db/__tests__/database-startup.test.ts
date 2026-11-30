@@ -192,4 +192,35 @@ describe.skipIf(ACTIVE_DIALECT !== 'pg')('startup on Postgres', () => {
     expect(rows.map((row) => row.id)).toEqual([storedSessionId(old)]);
     expect((await appContext().lucia.validateSession(old)).user?.id).toBe('boot-user');
   });
+
+  test('refreshes planner statistics for the expense tables after migrating', async () => {
+    try {
+      before = appContext();
+    } catch {
+      before = null;
+    }
+    const pglite = new PGlite();
+    client = pglite;
+    await runMigrations(() => ({
+      migrate: async () => {
+        await migrate(drizzle(pglite), {
+          migrationsFolder: join(import.meta.dir, '../../../drizzle-pg'),
+        });
+        await pglite.query(
+          "INSERT INTO users (id, email, display_name) VALUES ('stats-user', 's@example.com', 'S')"
+        );
+        await pglite.query(
+          "INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('stats-car', 'stats-user', 'Kia', 'Rio', 2020)"
+        );
+        await pglite.query(
+          "INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount, missed_fillup) VALUES ('stats-e', 'stats-car', 'stats-user', 'fuel', 1600000000, 2500, FALSE)"
+        );
+      },
+      connect: async () => pgliteConnection(pglite),
+    }));
+    const { rows } = await pglite.query<{ estimate: number }>(
+      "SELECT reltuples AS estimate FROM pg_class WHERE relkind = 'r' AND relname = 'expenses'"
+    );
+    expect(Number(rows[0]?.estimate)).toBe(1);
+  });
 });
