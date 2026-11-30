@@ -2,7 +2,6 @@
 	import { Upload } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import PhotoRestoreProgress from '#lib/components/settings/storage-provider/backup/PhotoRestoreProgress.svelte';
-	import { restoreSummary } from '#lib/components/settings/storage-provider/backup/restore-summary.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import type { PhotoRestoreStatus, RestoreResult } from '#lib/types/index.ts';
@@ -28,10 +27,19 @@
 		open = true;
 	}
 
+	const sum = (counts: Record<string, number>) =>
+		Object.values(counts).reduce((total, count) => total + count, 0);
+
 	function handleRestore(result: RestoreResult) {
 		if (result.photos) photoRestore = result.photos;
-		const summary = restoreSummary(result);
-		if (summary) appStore.showSuccess(summary);
+		if (result.imported && result.kept) {
+			const added = sum(result.imported);
+			appStore.showSuccess(
+				`Added ${added === 1 ? '1 record' : `${added} records`} from the backup. ${sum(result.kept)} already here or skipped.`
+			);
+		} else if (result.imported) {
+			appStore.showSuccess(`Successfully restored ${sum(result.imported)} records`);
+		}
 		onRestored();
 	}
 </script>
