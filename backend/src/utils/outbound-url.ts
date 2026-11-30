@@ -318,6 +318,30 @@ export class EndpointNotAllowedError extends ValidationError {}
 
 export class AdminOnlyTargetError extends EndpointNotAllowedError {}
 
+export class PlainHttpHostError extends EndpointNotAllowedError {
+  constructor(
+    message: string,
+    readonly url: URL,
+    readonly label: string
+  ) {
+    super(message);
+  }
+}
+
+export async function explainRefusal(error: unknown): Promise<unknown> {
+  if (!(error instanceof PlainHttpHostError)) return error;
+  let addresses: string[];
+  try {
+    addresses = await outboundResolver.lookup(error.url.hostname);
+  } catch {
+    return error;
+  }
+  if (!addresses.some((address) => classifyAddress(address) === 'private')) return error;
+  return new AdminOnlyTargetError(
+    `${error.label} is on the private network, which only this server's admin may use`
+  );
+}
+
 function assertTargetAllowed(
   kind: AddressClass,
   url: URL,
@@ -382,6 +406,7 @@ export function assertSafeOutboundUrl(
     const address = literalAddress(host) ?? (isLocalhostName(host) ? '127.0.0.1' : null);
     assertTargetAllowed(kind, url, address, label, policy);
   } else if (url.protocol !== 'https:' && !mayReachPrivateByName(policy, url)) {
+    if (policy.adminOnly) throw new PlainHttpHostError(`${label} must use https`, url, label);
     throw new EndpointNotAllowedError(`${label} must use https`);
   }
   return url;

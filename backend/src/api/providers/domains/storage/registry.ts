@@ -12,6 +12,7 @@ import { decrypt, secretContextOf } from '../../../../utils/encryption';
 import {
   ALLOW_PRIVATE,
   assertSafeOutboundUrl,
+  explainRefusal,
   type PrivateEndpointPolicy,
   privateEndpointPolicyFor,
 } from '../../../../utils/outbound-url';
@@ -491,13 +492,19 @@ export class StorageProviderRegistry {
         ? {}
         : (JSON.parse(decrypt(row.credentials, secretContextOf(row))) as Record<string, unknown>);
     const config = row.config as Record<string, unknown> | null;
-    const provider = descriptor.create({
-      id: row.id,
-      ownerId: row.userId,
-      credentials,
-      config,
-      outbound: await privateEndpointPolicyFor(row.userId),
-    });
+    const outbound = await privateEndpointPolicyFor(row.userId);
+    let provider: StorageProvider;
+    try {
+      provider = descriptor.create({
+        id: row.id,
+        ownerId: row.userId,
+        credentials,
+        config,
+        outbound,
+      });
+    } catch (error) {
+      throw await explainRefusal(error);
+    }
     validateProviderConfig(descriptor, config, Object.keys(config ?? {}));
     return provider;
   }

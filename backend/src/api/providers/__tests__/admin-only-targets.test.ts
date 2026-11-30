@@ -8,6 +8,8 @@ import {
   AdminOnlyTargetError,
   assertSafeOutboundUrl,
   EndpointNotAllowedError,
+  explainRefusal,
+  outboundResolver,
 } from '../../../utils/outbound-url';
 import { capabilityFailure } from '../backup-strategies/zip-strategy';
 import { healthCodeOf, healthFailure, recordProviderHealth } from '../provider-status';
@@ -15,12 +17,25 @@ import { healthCodeOf, healthFailure, recordProviderHealth } from '../provider-s
 const REASON = 'Private network targets need an admin; sign in again as the listed admin.';
 
 let ctx: TestApp;
+const stubLookup = outboundResolver.lookup;
 
 beforeEach(async () => {
   ctx = await createTestApp();
 }, SETUP_TIMEOUT_MS);
 
-afterEach(() => ctx.close());
+afterEach(() => {
+  outboundResolver.lookup = stubLookup;
+  ctx.close();
+});
+
+function refusalOf(raw: string): unknown {
+  try {
+    assertSafeOutboundUrl(raw, 'S3 endpoint', ADMIN_ONLY_PRIVATE);
+  } catch (error) {
+    return error;
+  }
+  return undefined;
+}
 
 async function storageProvider(): Promise<string> {
   const [row] = await appContext()
@@ -90,5 +105,76 @@ describe('a private target refused because its owner is not an admin', () => {
       .from(userProviders)
       .where(eq(userProviders.id, id));
     expect(row).toEqual({ status: 'error', code: 'admin_only' });
+  });
+});
+
+describe('a plain-http host name for an owner who is not an admin', () => {
+  test('that resolves to the private network gets the admin-only reason', async () => {
+    outboundResolver.lookup = async () => ['192.168.1.20'];
+    const explained = await explainRefusal(refusalOf('http://nas.home.example:9000'));
+    expect(explained).toBeInstanceOf(AdminOnlyTargetError);
+    expect(healthCodeOf(explained)).toBe('admin_only');
+  });
+
+  test('that resolves to a public address keeps the https reason', async () => {
+    outboundResolver.lookup = async () => ['93.184.216.34'];
+    const explained = await explainRefusal(refusalOf('http://files.example.com'));
+    expect(explained).toBeInstanceOf(EndpointNotAllowedError);
+    expect(explained).not.toBeInstanceOf(AdminOnlyTargetError);
+    expect(healthCodeOf(explained)).toBe('endpoint');
+  });
+
+  test('that does not resolve keeps the https reason', async () => {
+    outboundResolver.lookup = async () => {
+      throw new Error('no such host');
+    };
+    const original = refusalOf('http://nas.home.example:9000');
+    expect(await explainRefusal(original)).toBe(original);
+  });
+
+  test('other refusals pass through untouched', async () => {
+    const error = new EndpointNotAllowedError('S3 endpoint must point to a public host');
+    expect(await explainRefusal(error)).toBe(error);
+  });
+
+  test("a member's saved provider at such a host is built with the admin-only reason", async () => {
+    outboundResolver.lookup = async () => ['192.168.1.20'];
+    const { getStorageProviderRegistry } = await import('../domains/storage/registry');
+    const { encrypt } = await import('../../../utils/encryption');
+    const { CONFIG } = await import('../../../config');
+    const admins = CONFIG as { adminEmails: string[] };
+    const before = admins.adminEmails;
+    admins.adminEmails = ['someone-else@example.com'];
+    try {
+      const id = `lan-${crypto.randomUUID()}`;
+      await ctx.sql.run(
+        `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, config, status)
+         VALUES (?, ?, 'storage', 's3', 'Home MinIO', ?, ?, 'active')`,
+        [
+          id,
+          ctx.user.id,
+          encrypt(JSON.stringify({ accessKeyId: 'a', secretAccessKey: 'b' }), {
+            rowId: id,
+            userId: ctx.user.id,
+            domain: 'storage',
+          }),
+          JSON.stringify({
+            endpoint: 'http://nas.home.example:9000',
+            bucket: 'b',
+            region: 'us-east-1',
+          }),
+        ]
+      );
+      const [row] = await appContext()
+        .asyncDb.select()
+        .from(userProviders)
+        .where(eq(userProviders.id, id));
+      const refusal = await getStorageProviderRegistry()
+        .createProviderInstance(row as never)
+        .catch((error: unknown) => error);
+      expect(refusal).toBeInstanceOf(AdminOnlyTargetError);
+    } finally {
+      admins.adminEmails = before;
+    }
   });
 });

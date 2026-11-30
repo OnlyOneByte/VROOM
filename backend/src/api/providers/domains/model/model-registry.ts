@@ -5,6 +5,7 @@ import { decrypt, secretContextOf } from '../../../../utils/encryption';
 import {
   ALLOW_PRIVATE,
   assertSafeOutboundUrl,
+  explainRefusal,
   type PrivateEndpointPolicy,
   privateEndpointPolicyFor,
 } from '../../../../utils/outbound-url';
@@ -140,7 +141,13 @@ export async function resolveModelSettings(
   }
   const baseUrl = typeof config.baseUrl === 'string' ? config.baseUrl : undefined;
   const outbound = await privateEndpointPolicyFor(row.userId);
-  if (baseUrl) assertSafeOutboundUrl(baseUrl, `${domain} base URL`, outbound);
+  if (baseUrl) {
+    try {
+      assertSafeOutboundUrl(baseUrl, `${domain} base URL`, outbound);
+    } catch (error) {
+      throw await explainRefusal(error);
+    }
+  }
 
   const credentials = JSON.parse(decrypt(row.credentials, secretContextOf(row))) as Record<
     string,
