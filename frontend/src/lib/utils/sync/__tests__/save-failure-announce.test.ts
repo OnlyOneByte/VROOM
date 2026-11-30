@@ -140,7 +140,7 @@ describe('a queued save that fails is announced once, and Retry clears it', () =
 		);
 
 		const [notice] = appStore.addNotification.mock.calls[0] as [Record<string, unknown>];
-		expect(notice['message']).toBe("Saved the expense, but the receipt didn't upload. Try again.");
+		expect(notice['message']).toBe("Saved the expense, but the receipt didn't upload.");
 		expect(notice['description']).toBe(
 			'Receipts have no photo source yet. Choose one, then retry.'
 		);
