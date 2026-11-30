@@ -1,5 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, count, desc, eq, gt, inArray, isNull, lt, ne, or } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, lt, ne } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
@@ -32,8 +32,6 @@ interface CreateTermInput {
   paymentAmount?: number;
   vehicleCoverage: { vehicleIds: string[] };
 }
-
-export type MonthlyPricedTerm = InsuranceTerm & { userId: string };
 
 interface UpdateTermInput {
   startDate?: Date;
@@ -640,19 +638,5 @@ export class InsurancePolicyRepository {
       });
       throw new DatabaseError('Failed to delete term from insurance policy');
     }
-  }
-
-  async findMonthlyPricedTerms(): Promise<MonthlyPricedTerm[]> {
-    const rows = await this.db
-      .select({ term: insuranceTerms, userId: insurancePolicies.userId })
-      .from(insuranceTerms)
-      .innerJoin(insurancePolicies, eq(insuranceTerms.policyId, insurancePolicies.id))
-      .where(
-        and(
-          gt(insuranceTerms.monthlyCost, 0),
-          or(isNull(insuranceTerms.totalCost), eq(insuranceTerms.totalCost, 0))
-        )
-      );
-    return rows.map((r) => ({ ...r.term, userId: r.userId }));
   }
 }
