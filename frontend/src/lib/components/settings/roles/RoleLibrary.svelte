@@ -70,12 +70,15 @@
 		editorOpen = true;
 	}
 
+	const NAME_LIMIT = 50;
+
 	function freeName(base: string): string {
 		const taken = new Set(roles.map(r => r.name.toLowerCase()));
 		if (!taken.has(base.toLowerCase())) return base;
+		const numbered = (n: number) => `${base.slice(0, NAME_LIMIT - ` ${n}`.length).trimEnd()} ${n}`;
 		let n = 2;
-		while (taken.has(`${base} ${n}`.toLowerCase())) n += 1;
-		return `${base} ${n}`;
+		while (taken.has(numbered(n).toLowerCase())) n += 1;
+		return numbered(n);
 	}
 
 	async function create(base: string, copyFrom?: string) {

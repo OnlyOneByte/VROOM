@@ -153,6 +153,20 @@ describe('Server settings page', () => {
 		expect(await screen.findByTestId('invite-list')).toBeInTheDocument();
 	});
 
+	test('outside approval mode, a failed waiting list stays on screen through Retry', async () => {
+		let finish = (_: PendingAccount[]) => {};
+		api.listPending
+			.mockRejectedValueOnce(new Error('offline'))
+			.mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
+		render(ServerPage);
+		const waiting = await screen.findByRole('region', { name: 'Waiting for approval' });
+		const retry = within(waiting).getByRole('button', { name: 'Retry' });
+		await fireEvent.click(retry);
+		expect(retry).toBeInTheDocument();
+		finish([]);
+		expect(await screen.findByTestId('pending-empty')).toBeInTheDocument();
+	});
+
 	test('an out-of-range expiry is refused on the days field', async () => {
 		render(ServerPage);
 		await fireEvent.input(await screen.findByLabelText(/^Email/), {

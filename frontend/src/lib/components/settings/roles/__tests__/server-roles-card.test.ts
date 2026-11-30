@@ -122,6 +122,34 @@ describe('server roles', () => {
 		expect(name).toHaveValue('Admin 3');
 	});
 
+	test('a long name keeps its number within the 50-character limit', async () => {
+		const long = 'R'.repeat(50);
+		api.roles.mockResolvedValue([
+			role({ id: 'builtin_long', key: 'long', name: long, builtIn: true })
+		]);
+		const builtIn = await openRole(long);
+		await fireEvent.click(within(builtIn).getByRole('button', { name: `Duplicate ${long}` }));
+		expect(api.createRole).toHaveBeenCalledWith('server', `${'R'.repeat(48)} 2`, 'builtin_long');
+	});
+
+	test('a switch flipped right after editing the name still saves, and so does the name', async () => {
+		let finish = () => {};
+		api.renameRole.mockImplementationOnce(() => new Promise<void>(resolve => (finish = resolve)));
+		const dialog = await openRole('Support');
+
+		const name = within(dialog).getByLabelText('Name');
+		await fireEvent.input(name, { target: { value: 'Helpdesk' } });
+		await fireEvent.blur(name);
+		await fireEvent.click(switchFor(dialog, 'See your profile'));
+
+		expect(api.renameRole).toHaveBeenCalledWith('r-support', 'Helpdesk');
+		expect(api.setRolePermissions).toHaveBeenCalledWith('r-support', [
+			'server.users.manage',
+			'account.profile.read'
+		]);
+		finish();
+	});
+
 	test('New role never repeats a name already in the list', async () => {
 		api.roles.mockResolvedValue([role({ name: 'New role' })]);
 		render(ServerRolesCard, { props: { rules: HELD } });

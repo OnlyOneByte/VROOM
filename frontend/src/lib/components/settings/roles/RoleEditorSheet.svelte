@@ -59,6 +59,7 @@
 
 	const wide = new MediaQuery('min-width: 40rem');
 	let saving = $state(false);
+	let renaming = $state(false);
 	let pending = $state<'duplicate' | null>(null);
 	let name = $state('');
 	let nameInput = $state<HTMLInputElement | null>(null);
@@ -115,10 +116,7 @@
 			await onChanged();
 		} catch (error) {
 			appStore.showError(`${failure} ${userFacingErrorMessage(error)}`);
-			if (role) {
-				granted = [...role.permissions];
-				name = role.name;
-			}
+			if (role) granted = [...role.permissions];
 		} finally {
 			saving = false;
 			pending = null;
@@ -134,22 +132,31 @@
 		void run(() => permissionApi.setRolePermissions(roleId, next), "Couldn't save that change.");
 	}
 
-	function saveName() {
+	async function saveName() {
 		if (!role) return;
 		const trimmed = name.trim();
 		if (!trimmed) {
 			name = role.name;
 			return;
 		}
-		if (saving || trimmed === role.name) return;
-		const roleId = role.id;
-		void run(() => permissionApi.renameRole(roleId, trimmed), "Couldn't rename the role.");
+		if (renaming || trimmed === role.name) return;
+		const saved = role.name;
+		renaming = true;
+		try {
+			await permissionApi.renameRole(role.id, trimmed);
+			await onChanged();
+		} catch (error) {
+			appStore.showError(`Couldn't rename the role. ${userFacingErrorMessage(error)}`);
+			name = saved;
+		} finally {
+			renaming = false;
+		}
 	}
 
 	function nameKeys(event: KeyboardEvent) {
 		if (event.key === 'Enter') {
 			event.preventDefault();
-			saveName();
+			void saveName();
 		} else if (event.key === 'Escape' && role && name !== role.name) {
 			event.preventDefault();
 			event.stopPropagation();
@@ -202,7 +209,7 @@
 				</Sheet.Description>
 			</Sheet.Header>
 
-			<div class="space-y-6 px-4 pb-6" aria-busy={saving}>
+			<div class="space-y-6 px-4 pb-6" aria-busy={saving || renaming}>
 				{#if role.builtIn && onDuplicate}
 					<Button
 						variant="outline"
@@ -232,7 +239,7 @@
 							maxlength={50}
 							required
 							enterkeyhint="done"
-							onblur={saveName}
+							onblur={() => void saveName()}
 							onkeydown={nameKeys}
 						/>
 					</div>
