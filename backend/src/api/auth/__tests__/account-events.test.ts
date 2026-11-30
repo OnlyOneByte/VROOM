@@ -494,6 +494,29 @@ describe('which session made each change', () => {
     expect(event).toMatchObject({ kind: 'session_ended', session: { current: true } });
   });
 
+  test('an event never points at another person’s session', async () => {
+    await addUser('someone-else');
+    const now = Math.floor(Date.now() / 1000);
+    const theirs = await appContext().lucia.createSession('someone-else', {
+      createdAt: now,
+      lastSeenAt: now,
+      device: 'Firefox on macOS',
+      network: null,
+      signInMethod: 'google',
+    });
+    await appContext()
+      .asyncDb.insert(accountEvents)
+      .values({
+        userId: ctx.user.id,
+        kind: 'method_linked',
+        occurredAt: now,
+        sessionId: storedSessionId(theirs.id),
+      });
+
+    const [event] = (await events()) as WithSession[];
+    expect(event?.session).toBeNull();
+  });
+
   test('changes made from this browser are marked as this browser', async () => {
     await otherSession();
     await send(ctx.cookie, 'DELETE', '/api/v1/auth/sessions');
