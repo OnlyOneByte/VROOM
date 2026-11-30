@@ -393,10 +393,10 @@ describe('vehicle roles: the owner’s own library', () => {
     expect((await create(asOwner, { name: 'driver' })).status).toBe(409);
     expect((await create(asOwner, { name: 'EDITOR' })).status).toBe(409);
     expect((await create(stranger.request, {})).status).toBe(201);
-    const second = (await json<DataEnvelope<{ id: string }>>(await create(asOwner, { name: 'Helper' })))
-      .data;
-    const rename = (id: string, name: string) =>
-      asOwner('PATCH', `/api/v1/roles/${id}`, { name });
+    const second = (
+      await json<DataEnvelope<{ id: string }>>(await create(asOwner, { name: 'Helper' }))
+    ).data;
+    const rename = (id: string, name: string) => asOwner('PATCH', `/api/v1/roles/${id}`, { name });
     expect((await rename(second.id, 'Driver')).status).toBe(409);
     expect((await rename(first.id, 'DRIVER')).status).toBe(200);
   });
