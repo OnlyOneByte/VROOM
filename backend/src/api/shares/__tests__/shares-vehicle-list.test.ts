@@ -25,6 +25,8 @@ type Listed = {
   ownerId?: string;
   sharedWithEmail: string | null;
   expiresAt: string | null;
+  photoBytes?: number;
+  managesAccess?: boolean;
 };
 
 const shareOf = async (userId: string) =>
@@ -66,18 +68,28 @@ describe("a vehicle's list of people with access", () => {
     expect(pending).toMatchObject({ sharedWithEmail: 'list-pending@test.com' });
     expect(pending?.expiresAt).toBeTruthy();
     expect(asManager.every((s) => s.ownerId === undefined)).toBe(true);
+    expect(asOwner.find((s) => s.status === 'accepted')).toMatchObject({
+      photoBytes: 0,
+      managesAccess: true,
+    });
+    expect(asManager.some((s) => 'photoBytes' in s)).toBe(false);
   });
 
   test('is refused to members who do not manage access, and leaves out ended shares', async () => {
     const editor = await createInvitee(ctx, 'list-editor');
     await editor.acceptShare(vehicleId, 'editor');
-    const gone = await createInvitee(ctx, 'list-gone');
-    await gone.acceptShare(vehicleId, 'viewer');
-    await gone.request('POST', `/api/v1/shares/${await shareOf(gone.id)}/decline`);
+    const left = await createInvitee(ctx, 'list-left');
+    await left.acceptShare(vehicleId, 'viewer');
+    const leftShare = await shareOf(left.id);
+    await left.request('POST', `/api/v1/shares/${leftShare}/decline`);
+    const removed = await createInvitee(ctx, 'list-removed');
+    await removed.acceptShare(vehicleId, 'viewer');
+    const removedShare = await shareOf(removed.id);
+    await ctx.authed('DELETE', `/api/v1/shares/${removedShare}`);
 
     expect((await list(editor.request)).status).toBe(403);
     const rows = (await json<DataEnvelope<Listed[]>>(await list(ctx.authed))).data;
-    expect(rows).toHaveLength(1);
+    expect(rows.map((r) => r.id)).toEqual([await shareOf(editor.id)]);
   });
 
   test('a member reads whether they manage access, and which share to leave', async () => {

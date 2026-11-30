@@ -1465,6 +1465,7 @@
 								vehicleName={vehicleDisplayName}
 								sharedAccess={vehicle.sharedAccess}
 								onShare={openShare}
+								{shareOpen}
 								onLeft={() => goto(resolve(routes.vehicles))}
 							/>
 						{:catch}

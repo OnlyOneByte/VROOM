@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import * as Card from '#lib/components/ui/card/index.ts';
 	import * as Collapsible from '#lib/components/ui/collapsible/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -20,9 +21,27 @@
 		sharedAccess?: SharedAccess;
 		onShare: () => void;
 		onLeft: () => void;
+		shareOpen?: boolean;
 	}
 
-	let { vehicleId, vehicleName, sharedAccess, onShare, onLeft }: Props = $props();
+	let {
+		vehicleId,
+		vehicleName,
+		sharedAccess,
+		onShare,
+		onLeft,
+		shareOpen = false
+	}: Props = $props();
+
+	let list = $state<ShareList | null>(null);
+	let shareWasOpen = false;
+	$effect(() => {
+		if (shareOpen) shareWasOpen = true;
+		else if (shareWasOpen) {
+			shareWasOpen = false;
+			untrack(() => void list?.load());
+		}
+	});
 
 	let isOwner = $derived(!sharedAccess);
 	let manages = $derived(isOwner || !!sharedAccess?.managesSharing);
@@ -49,8 +68,11 @@
 		}
 	}
 
+	let loadedFor = '';
 	$effect(() => {
-		if (vehicleId) void load();
+		if (!vehicleId || vehicleId === loadedFor) return;
+		loadedFor = vehicleId;
+		untrack(() => void load());
 	});
 
 	const SHARE_ROLES = ['viewer', 'editor', 'co_owner'];
@@ -98,7 +120,7 @@
 		{/if}
 	</Card.Header>
 	<Card.Content class="space-y-3">
-		{#if loading && people.length === 0}
+		{#if loading && !loadError && people.length === 0}
 			<Skeleton class="h-12 w-full" />
 		{:else if loadError}
 			<LoadErrorCard
@@ -116,6 +138,7 @@
 			{/if}
 			{#if manages}
 				<ShareList
+					bind:this={list}
 					{vehicleId}
 					{vehicleName}
 					canShareFinancials={isOwner || !!sharedAccess?.seesFinancials}

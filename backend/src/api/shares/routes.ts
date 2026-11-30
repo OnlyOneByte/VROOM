@@ -345,7 +345,8 @@ async function withFinancials(share: GrantedShare): Promise<GrantedShare> {
       { userId: share.sharedWithId, vehicleId: share.vehicleId },
       FINANCIAL_READS
     ));
-  return { ...share, showsFinancials, financialsViaRole };
+  const managesAccess = member.can('vehicle.share.manage', vehicle).allow;
+  return { ...share, showsFinancials, financialsViaRole, managesAccess };
 }
 
 async function withUsage(ownerId: string, shares: GrantedShare[]): Promise<GrantedShare[]> {
@@ -381,7 +382,10 @@ routes.get(
     const shares = (await repos().vehicleShares.findByVehicle(id)).filter((s) =>
       isActiveShareStatus(s.status)
     );
-    const listed = await withUsage(ownerId, shares);
+    if (c.get('user').id === ownerId) {
+      return c.json({ success: true, data: await withUsage(ownerId, shares) });
+    }
+    const listed = await Promise.all(shares.map(withFinancials));
     return c.json({
       success: true,
       data: listed.map(({ invitedEmail: _invited, ...s }) => withoutShareOwner(c, s)),

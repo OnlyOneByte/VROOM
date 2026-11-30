@@ -20,6 +20,7 @@ type PublicShare = Omit<VehicleShare, 'financialsShownBy'>;
 export interface GrantedShare extends PublicShare {
   showsFinancials: boolean;
   financialsViaRole: boolean;
+  managesAccess?: boolean;
   sharedWithEmail: string | null;
   sharedWithName: string | null;
   expired: boolean;

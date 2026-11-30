@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import * as Select from '#lib/components/ui/select/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -56,6 +57,8 @@
 	}
 	const isSelf = (share: GrantedShare) =>
 		!!share.sharedWithId && share.sharedWithId === authStore.user?.id;
+	const outOfReach = (share: GrantedShare) =>
+		isSelf(share) || (!canAddCoOwner && (share.level === 'co_owner' || !!share.managesAccess));
 	const personName = (share: GrantedShare) =>
 		share.sharedWithName?.trim() || share.sharedWithEmail || null;
 	const personLabel = (share: GrantedShare) =>
@@ -65,8 +68,11 @@
 			? `${personName(share)} will no longer see “${vehicleName}” or its expenses. You can invite them again later.`
 			: `The invitation ${personName(share) ? `to ${personName(share)}` : `sent ${formatDate(share.createdAt)}`} will be cancelled, so it can't be accepted. You can invite them again later.`;
 
+	let loadedFor = '';
 	$effect(() => {
-		if (vehicleId) void load();
+		if (!vehicleId || vehicleId === loadedFor) return;
+		loadedFor = vehicleId;
+		untrack(() => void load());
 	});
 
 	let latestLoad = 0;
@@ -218,7 +224,7 @@
 							</p>
 						{/if}
 					</div>
-					{#if isSelf(share)}
+					{#if outOfReach(share)}
 						<span class="text-sm text-muted-foreground">{shareLevelLabel(share.level)}</span>
 					{:else}
 						<div class="ml-auto flex items-center gap-2">
@@ -233,8 +239,6 @@
 								>
 									{resendingId === share.id ? 'Sending…' : 'Send again'}
 								</Button>
-							{:else if share.level === 'co_owner' && !canAddCoOwner}
-								<span class="text-sm text-muted-foreground">Co-owner</span>
 							{:else}
 								<Select.Root
 									type="single"
@@ -266,21 +270,19 @@
 									<SlidersHorizontal class="h-4 w-4" />
 								</Button>
 							{/if}
-							{#if share.level !== 'co_owner' || canAddCoOwner}
-								<Button
-									variant="ghost"
-									size="icon-lg"
-									onclick={() => confirmRevoke(share)}
-									aria-label="Revoke access for {personLabel(share)}"
-								>
-									<Trash2 class="h-4 w-4 text-destructive" />
-								</Button>
-							{/if}
+							<Button
+								variant="ghost"
+								size="icon-lg"
+								onclick={() => confirmRevoke(share)}
+								aria-label="Revoke access for {personLabel(share)}"
+							>
+								<Trash2 class="h-4 w-4 text-destructive" />
+							</Button>
 						</div>
 					{/if}
 				</div>
 				{#if offersFinancialsSwitch(share)}
-					{@const toggles = !share.financialsViaRole && canShareFinancials && !isSelf(share)}
+					{@const toggles = !share.financialsViaRole && canShareFinancials && !outOfReach(share)}
 					<div class="mt-2 flex items-center justify-between gap-3">
 						<Label for={toggles ? `financials-${share.id}` : undefined} class="text-sm font-normal">
 							Loan and insurance details<span class="sr-only"> for {personLabel(share)}</span>

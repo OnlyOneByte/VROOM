@@ -56,7 +56,14 @@ const onShare = vi.fn();
 const onLeft = vi.fn();
 function mount(sharedAccess?: SharedAccess) {
 	return render(PeopleTab, {
-		props: { vehicleId: 'v1', vehicleName: 'Daily Driver', sharedAccess, onShare, onLeft }
+		props: {
+			vehicleId: 'v1',
+			vehicleName: 'Daily Driver',
+			sharedAccess,
+			onShare,
+			onLeft,
+			shareOpen: false
+		}
 	});
 }
 
@@ -93,6 +100,53 @@ describe('People tab', () => {
 		await fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
 		expect(onShare).toHaveBeenCalled();
 		await waitFor(() => expect(listForVehicle).toHaveBeenCalledWith('v1'));
+	});
+
+	test('closing the Share dialog reloads the list', async () => {
+		const view = mount(member({ managesSharing: true }));
+		await waitFor(() => expect(listForVehicle).toHaveBeenCalledTimes(1));
+
+		await view.rerender({ shareOpen: true });
+		await new Promise(resolve => setTimeout(resolve, 0));
+		const beforeClose = listForVehicle.mock.calls.length;
+		await view.rerender({ shareOpen: false });
+
+		await waitFor(() => expect(listForVehicle).toHaveBeenCalledTimes(beforeClose + 1));
+	});
+
+	test("a manager who isn't the owner gets no controls for co-owners or other managers", async () => {
+		const row = (id: string, name: string, extra: Partial<GrantedShare>): GrantedShare => ({
+			id,
+			vehicleId: 'v1',
+			ownerId: 'owner',
+			sharedWithId: `u-${id}`,
+			sharedWithEmail: `${id}@example.com`,
+			sharedWithName: name,
+			level: 'editor',
+			status: 'accepted',
+			createdAt: '2026-01-01T00:00:00.000Z',
+			updatedAt: '2026-01-01T00:00:00.000Z',
+			...extra
+		});
+		listForVehicle.mockResolvedValue([
+			row('co', 'Kim', { level: 'co_owner', showsFinancials: true, financialsViaRole: true }),
+			row('mgr', 'Lee', { managesAccess: true }),
+			row('ed', 'Sam', {})
+		]);
+		mount(member({ managesSharing: true, seesFinancials: true }));
+
+		expect(
+			await screen.findByRole('button', { name: 'Revoke access for Sam' })
+		).toBeInTheDocument();
+		for (const name of ['Kim', 'Lee']) {
+			expect(screen.queryByRole('button', { name: `Revoke access for ${name}` })).toBeNull();
+			expect(screen.queryByRole('button', { name: `Permissions for ${name}` })).toBeNull();
+			expect(
+				screen.queryByRole('combobox', { name: `Change access level for ${name}` })
+			).toBeNull();
+		}
+		expect(screen.queryByRole('switch', { name: /for Lee/ })).toBeNull();
+		expect(screen.getByRole('switch', { name: /for Sam/ })).toBeInTheDocument();
 	});
 
 	test('leaving asks first, then declines the share', async () => {
