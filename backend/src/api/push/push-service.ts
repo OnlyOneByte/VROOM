@@ -108,44 +108,53 @@ async function sendToSubscription(
   sub: PushSubscription,
   payload: PushPayload,
   summary: NotifySummary
-): Promise<void> {
+): Promise<boolean> {
   const result = await sendWithDeadline(sender, sub, payload);
   if (result.kind === 'ok') {
     await repos().pushSubscriptions.markSuccess(sub.id);
     summary.sent += 1;
-    return;
+    return true;
   }
   if (result.kind === 'gone') {
     await repos().pushSubscriptions.prune(sub.id);
     summary.pruned += 1;
-    return;
+    return false;
   }
   const failures = await repos().pushSubscriptions.incrementFailure(sub.id);
   summary.failed += 1;
   if (failures >= CONFIG.validation.push.maxConsecutiveFailures) {
     await repos().pushSubscriptions.prune(sub.id);
     summary.pruned += 1;
+    return false;
   }
+  return true;
 }
 
-export async function notifyUser(userId: string, payload: PushPayload): Promise<NotifySummary> {
+export async function notifyUser(
+  userId: string,
+  ...payloads: PushPayload[]
+): Promise<NotifySummary> {
   const summary: NotifySummary = { sent: 0, pruned: 0, failed: 0 };
   const sender = activeSender;
   try {
     if (sender === webPushSender && !CONFIG.push.enabled) return summary;
 
-    const subscriptions = await repos().pushSubscriptions.findByUser(userId);
-    await Promise.all(
-      subscriptions.map((sub) =>
-        sendToSubscription(sender, sub, payload, summary).catch((err) => {
-          summary.failed += 1;
-          logger.warn('Push notify: a single subscription failed', {
-            userId,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        })
-      )
-    );
+    let live = await repos().pushSubscriptions.findByUser(userId);
+    for (const payload of payloads) {
+      const kept = await Promise.all(
+        live.map((sub) =>
+          sendToSubscription(sender, sub, payload, summary).catch((err) => {
+            summary.failed += 1;
+            logger.warn('Push notify: a single subscription failed', {
+              userId,
+              error: err instanceof Error ? err.message : String(err),
+            });
+            return true;
+          })
+        )
+      );
+      live = live.filter((_, i) => kept[i]);
+    }
   } catch (err) {
     // Log the error message only: payloads and keys must never reach logs.
     logger.warn('Push notifyUser failed (best-effort, swallowed)', {
@@ -158,8 +167,8 @@ export async function notifyUser(userId: string, payload: PushPayload): Promise<
 
 const inFlight = new Set<Promise<NotifySummary>>();
 
-export function queuePush(userId: string, payload: PushPayload): void {
-  const delivery = notifyUser(userId, payload);
+export function queuePush(userId: string, ...payloads: PushPayload[]): void {
+  const delivery = notifyUser(userId, ...payloads);
   inFlight.add(delivery);
   void delivery.finally(() => inFlight.delete(delivery));
 }
