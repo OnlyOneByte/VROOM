@@ -68,7 +68,7 @@ export async function undoAdd(added: AddedExpense): Promise<void> {
 		}
 		await syncSettled();
 		const local = loadOfflineExpenses().find(entry => entry.clientId === added.clientId);
-		if (local) removeOfflineExpense(local.id);
+		if (local) await removeOfflineExpense(local.id);
 		if (local && !local.synced && !local.serverId) {
 			appStore.addNotification({ type: 'success', message: 'Expense removed' });
 			return;

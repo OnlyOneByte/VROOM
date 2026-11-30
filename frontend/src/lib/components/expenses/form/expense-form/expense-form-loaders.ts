@@ -7,6 +7,7 @@ import {
 	cacheVehicleHistory,
 	currentOfflineQueueOwner,
 	findParkedExpense,
+	refreshOfflineQueue,
 	loadCachedVehicleHistory,
 	loadCachedVehicles,
 	loadPendingPhotos
@@ -63,6 +64,7 @@ export async function loadVehicles(state: ExpenseFormState): Promise<void> {
 }
 
 export async function loadQueuedExpense(state: ExpenseFormState, id: string): Promise<void> {
+	await refreshOfflineQueue();
 	const queued = findParkedExpense(id);
 	if (!queued) {
 		appStore.addNotification({

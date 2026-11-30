@@ -150,9 +150,21 @@ test.describe('Expense form', () => {
 		const readOutbox = () =>
 			page.evaluate(
 				userId =>
-					JSON.parse(localStorage.getItem(`vroom_offline_expenses:${userId}`) ?? '[]') as Array<
-						Record<string, unknown>
-					>,
+					new Promise<Array<Record<string, unknown>>>((resolve, reject) => {
+						const open = indexedDB.open('vroom_offline', 1);
+						open.onerror = () => reject(open.error);
+						open.onsuccess = () => {
+							const get = open.result
+								.transaction('outbox', 'readonly')
+								.objectStore('outbox')
+								.get(userId);
+							get.onerror = () => reject(get.error);
+							get.onsuccess = () => {
+								open.result.close();
+								resolve((get.result as Array<Record<string, unknown>> | undefined) ?? []);
+							};
+						};
+					}),
 				E2E_USER.id
 			);
 
