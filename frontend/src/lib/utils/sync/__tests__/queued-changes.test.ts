@@ -68,6 +68,17 @@ describe('showing queued changes on a list', () => {
 		expect(isQueuedForDelete(expense({ id: 'exp-2' }))).toBe(false);
 	});
 
+	it('shows a refused delete again, as Not deleted with the change id for Retry', () => {
+		offlineChangeQueue.current = [
+			change({ kind: 'delete', changes: undefined, needsAttention: true, attentionReason: 'No' })
+		];
+
+		expect(isQueuedForDelete(expense())).toBe(false);
+		expect(queuedChangeStates([expense()])).toEqual([
+			['exp-1', { status: 'failed', kind: 'delete', error: 'No', changeId: 'change-1' }]
+		]);
+	});
+
 	it('keeps showing a delivered edit until the list holds the saved version', () => {
 		const sent = change({ serverId: 'exp-3', changes: { amount: 55 } });
 		rememberDeliveredChange(sent, '2024-03-11T00:00:00.000Z');

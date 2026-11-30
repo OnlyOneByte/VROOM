@@ -41,7 +41,8 @@
 				aria-label="Retry deleting {label}"
 				onclick={event => {
 					event.stopPropagation();
-					retryDelete(deleteKey);
+					if (pending.changeId) syncManager.retryEntry(pending.changeId);
+					else retryDelete(deleteKey);
 				}}
 			>
 				Retry

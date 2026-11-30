@@ -40,8 +40,9 @@ export function rememberDeliveredChange(
 }
 
 export function isQueuedForDelete(expense: Pick<Expense, 'id' | 'updatedAt'>): boolean {
-	const queued = queuedChangeFor(expense.id) ?? deliveredAfter(expense);
-	return queued?.kind === 'delete';
+	const queued = queuedChangeFor(expense.id);
+	if (queued) return queued.kind === 'delete' && !queued.needsAttention;
+	return deliveredAfter(expense)?.kind === 'delete';
 }
 
 export function withQueuedEdit<T extends Expense>(expense: T): T {
@@ -55,6 +56,10 @@ export function withQueuedEdit<T extends Expense>(expense: T): T {
 export function queuedChangeStates(expenses: readonly Expense[]): [string, PendingRowState][] {
 	return expenses.flatMap((expense): [string, PendingRowState][] => {
 		const change = queuedChangeFor(expense.id);
+		if (change?.kind === 'delete' && change.needsAttention) {
+			const error = change.attentionReason ?? 'Needs attention';
+			return [[expense.id, { status: 'failed', kind: 'delete', error, changeId: change.id }]];
+		}
 		if (change?.kind !== 'update') return [];
 		const error = change.needsAttention
 			? (change.attentionReason ?? 'Needs attention')

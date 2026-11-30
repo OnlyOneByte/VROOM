@@ -92,6 +92,7 @@ async function deleteOil(page: Page) {
 
 test.describe('Changing a synced expense while offline', () => {
 	test.beforeEach(async ({ page, context }) => {
+		test.slow(true, 'a cold dev server compiles the list and edit routes on first use');
 		await addSessionCookie(context);
 		await mockApi(page);
 		await page.goto('/expenses');
@@ -117,6 +118,8 @@ test.describe('Changing a synced expense while offline', () => {
 		expect(body).not.toHaveProperty('description');
 		await expect(oilRow(page).getByText('Unsynced')).toHaveCount(0);
 		await expect(oilRow(page).getByText('$120.00')).toBeVisible();
+		await expect(page.getByText('$165.50')).toBeVisible();
+		await expect(page.getByText('$135.49')).toHaveCount(0);
 	});
 
 	test('a delete made offline keeps its 5 s Undo, then waits and syncs on reconnect', async ({
@@ -132,12 +135,45 @@ test.describe('Changing a synced expense while offline', () => {
 			page.getByText("You're offline, so the delete will sync when you're back online.")
 		).toBeVisible({ timeout: 10_000 });
 		await expect(oilRow(page)).toHaveCount(0);
+		await expect(page.getByText('1 expense across 2 vehicles')).toBeVisible();
+		await expect(page.getByText('$135.49')).toHaveCount(0);
 		expect(writes).toHaveLength(0);
 
 		await goOnline(page);
 		await expect.poll(() => writes.length, { timeout: 15_000 }).toBe(1);
 		expect(writes[0]!.method()).toBe('DELETE');
 		expect(writes[0]!.url()).toContain(`expectedUpdatedAt=${encodeURIComponent(SEEN)}`);
+		await expect(oilRow(page)).toHaveCount(0);
+	});
+
+	test('an offline delete the server refuses comes back as Not deleted, and Retry sends it again', async ({
+		page
+	}) => {
+		const writes: Request[] = [];
+		await page.route(
+			url => url.pathname === OIL_PATH,
+			route => {
+				if (route.request().method() !== 'DELETE') return route.fallback();
+				writes.push(route.request());
+				if (writes.length > 1) return fulfillData(route, { success: true });
+				return route.fulfill({
+					status: 400,
+					json: { success: false, error: { code: 'ValidationError', message: 'Part of a split' } }
+				});
+			}
+		);
+		await goOffline(page);
+		await deleteOil(page);
+		await expect(page.getByText("You're offline, so the delete will sync")).toBeVisible({
+			timeout: 10_000
+		});
+
+		await goOnline(page);
+		const row = oilRow(page);
+		await expect(row.getByText(/^Not deleted:/)).toBeVisible({ timeout: 15_000 });
+		await row.getByRole('button', { name: /^Retry deleting/ }).click();
+
+		await expect.poll(() => writes.length, { timeout: 15_000 }).toBe(2);
 		await expect(oilRow(page)).toHaveCount(0);
 	});
 

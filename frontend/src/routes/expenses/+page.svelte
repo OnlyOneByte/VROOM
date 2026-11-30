@@ -19,7 +19,12 @@
 	import { offlineExpenseQueue, onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.ts';
 	import { loadCachedVehicles, removeOfflineExpense } from '#lib/utils/offline-storage.ts';
-	import { listedPage, rememberListedPage } from '#lib/utils/sync/queued-changes.ts';
+	import {
+		isQueuedForDelete,
+		listedPage,
+		rememberListedPage,
+		withQueuedEdit
+	} from '#lib/utils/sync/queued-changes.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { expenseApi } from '#lib/services/expense-api.ts';
@@ -140,6 +145,15 @@
 		)
 	]);
 	let deletingRows = $derived(expenses.filter(isDeleteHidden));
+	let queuedDeletes = $derived(
+		expenses.filter(row => !isDeleteHidden(row) && isQueuedForDelete(row))
+	);
+	let queuedEdits = $derived(
+		expenses.flatMap(row => {
+			const now = withQueuedEdit(row);
+			return now === row || isQueuedForDelete(row) ? [] : [{ was: row, now }];
+		})
+	);
 	const splitSiblings = new SvelteMap<string, Expense[]>();
 	$effect(() => {
 		for (const { groupId, deletedAt } of hiddenSplitGroups()) {
@@ -219,6 +233,7 @@
 			totalCount +
 			pendingMatching.filter(row => pending.states.get(row.id)?.status === 'saving').length -
 			deletingRows.length -
+			queuedDeletes.length -
 			deletingElsewhere(listRequestedAt).length;
 		const expenses = `${formatNumber(count, 0)} ${count === 1 ? 'expense' : 'expenses'}`;
 		if (totalCountFiltered) {
@@ -597,10 +612,19 @@
 		);
 		const withoutRemoved = withPendingByMonth(
 			withQueued,
-			[...deletingRows, ...deletingElsewhere(monthTotalsRequestedAt), ...edited.before],
+			[
+				...deletingRows,
+				...deletingElsewhere(monthTotalsRequestedAt),
+				...edited.before,
+				...queuedDeletes,
+				...queuedEdits.map(({ was }) => was)
+			],
 			-1
 		);
-		return withPendingByMonth(withoutRemoved, edited.after);
+		return withPendingByMonth(withoutRemoved, [
+			...edited.after,
+			...queuedEdits.map(({ now }) => now).filter(row => matchesFilters(row, pendingFilters))
+		]);
 	});
 	let displayExpenses = $derived<ExpenseWithVehicle[]>(
 		[
