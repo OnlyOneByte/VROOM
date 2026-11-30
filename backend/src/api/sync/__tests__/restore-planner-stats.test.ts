@@ -68,4 +68,26 @@ describe.skipIf(!ON_POSTGRES)('restore on Postgres', () => {
 
     expect(Object.values(await plannerRowEstimates())).toEqual([-1, -1, -1]);
   });
+
+  test('a restore that rolls back does not refresh them', async () => {
+    const zip = await backupWithExpenses(3);
+    await ctx.sql.run('TRUNCATE expenses, odometer_entries, trips CASCADE');
+    await ctx.sql.run(
+      "INSERT INTO users (id, email, display_name) VALUES ('them', 't@test.com', 'T')"
+    );
+    await ctx.sql.run(
+      "INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('their-car', 'them', 'Kia', 'Rio', 2020)"
+    );
+    await ctx.sql.run(
+      `INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount, missed_fillup)
+       VALUES ('e-0', 'their-car', 'them', 'fuel', 1600000000, 2500, FALSE)`
+    );
+
+    const { restoreService } = await import('../restore');
+    await expect(restoreService.restoreFromBackup(ctx.user.id, zip, 'replace')).rejects.toThrow(
+      'nothing was restored'
+    );
+
+    expect(Object.values(await plannerRowEstimates())).toEqual([-1, -1, -1]);
+  });
 });

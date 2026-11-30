@@ -217,7 +217,10 @@ export async function rawAll<T>(db: AsyncHandle, query: SQL): Promise<T[]> {
 
 export async function refreshPlannerStats(db: AsyncHandle): Promise<void> {
   if (ACTIVE_DIALECT !== 'pg') return;
-  await rawAll(db, sql.raw('ANALYZE expenses, odometer_entries, trips'));
+  await db.transaction(async (tx) => {
+    await rawAll(tx, sql.raw("SET LOCAL lock_timeout = '2s'"));
+    await rawAll(tx, sql.raw('ANALYZE expenses, odometer_entries, trips'));
+  });
 }
 
 export function countNum(expression: SQLWrapper = sql`*`): SQL<number> {
