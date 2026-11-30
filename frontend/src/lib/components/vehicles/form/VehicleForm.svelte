@@ -78,34 +78,34 @@ function unitLabel(unit: string): string {
 }
 
 // Wrap the existing submit logic (replace the original submitForm if present)
-async function submitForm(confirmUnitChange = false) {
-	// Assume existing variables: vehicleId, formData
-	const data = { ...formData };
-	if (confirmUnitChange && unitChangeDialog.pendingData) {
-		data.confirmUnitChange = true;
-	}
-	try {
-		await vehicleApi.updateVehicle(vehicleId, data);
-		// existing success handling...
-	} catch (e) {
-		if (e instanceof ApiError && e.requiresUnitChangeConfirmation) {
-			unitChangeDialog = {
-				show: true,
-				changedUnits: e.changedUnits ?? [],
-				oldValues: {
-					distanceUnit: formData.unitPreferences?.distanceUnit ?? ''
-				},
-				newValues: {
-					distanceUnit: data.unitPreferences?.distanceUnit ?? ''
-				},
-				pendingData: data
-			};
-		} else {
-			// existing error handling...
-			throw e;
+	function submitForm(confirmUnitChange = false) {
+		// Assume existing variables: vehicleId, formData
+		const data = { ...formData };
+		if (confirmUnitChange && unitChangeDialog.pendingData) {
+			data.confirmUnitChange = true;
+		}
+		try {
+			await vehicleApi.updateVehicle(vehicleId, data);
+			// existing success handling...
+		} catch (e) {
+			if (e instanceof ApiError && e.requiresUnitChangeConfirmation) {
+				unitChangeDialog = {
+					show: true,
+					changedUnits: e.changedUnits ?? [],
+					oldValues: {
+						distanceUnit: formData.unitPreferences?.distanceUnit ?? ''
+					},
+					newValues: {
+						distanceUnit: data.unitPreferences?.distanceUnit ?? ''
+					},
+					pendingData: data
+				};
+			} else {
+				// existing error handling...
+				throw e;
+			}
 		}
 	}
-}
 
 // Handlers for the unit‑change confirmation dialog
 function cancelUnitChange() {
