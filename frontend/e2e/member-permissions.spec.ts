@@ -4,7 +4,8 @@ import {
 	E2E_USER,
 	fulfillData,
 	mockApi,
-	VEHICLE_CAMRY
+	VEHICLE_CAMRY,
+	vehicleRules
 } from './support/mock-api';
 
 const SAM = 'u-sam';
@@ -233,7 +234,8 @@ test.describe("a car owner's per-person settings", () => {
 		const shared = (writesTrips: boolean) => ({
 			...VEHICLE_CAMRY,
 			userId: 'someone-else',
-			sharedAccess: { level: 'editor', sharedBy: 'Alex', seesFinancials: false, writesTrips }
+			sharedAccess: { level: 'editor', sharedBy: 'Alex' },
+			rules: vehicleRules('vehicle.trip.read', ...(writesTrips ? ['vehicle.trip.write'] : []))
 		});
 
 		await mockApi(page, { vehicles: [shared(true)] });

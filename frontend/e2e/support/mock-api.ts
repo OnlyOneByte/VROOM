@@ -22,6 +22,9 @@ export async function addSessionCookie(context: BrowserContext) {
 
 const UNITS = { distanceUnit: 'miles', volumeUnit: 'gallons_us', chargeUnit: 'kwh' };
 
+export const vehicleRules = (...permissions: string[]) =>
+	permissions.map(permission => [permission, 'all']);
+
 export const VEHICLE_CAMRY = {
 	id: 'vehicle-camry',
 	userId: E2E_USER.id,
@@ -34,7 +37,6 @@ export const VEHICLE_CAMRY = {
 	licensePlate: 'ABC123',
 	nickname: 'Daily Driver',
 	initialMileage: 40000,
-	managesSharing: true,
 	createdAt: '2024-01-01T12:00:00.000Z',
 	updatedAt: '2024-01-01T12:00:00.000Z'
 };
