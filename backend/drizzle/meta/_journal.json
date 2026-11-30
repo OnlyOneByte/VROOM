@@ -295,6 +295,13 @@
       "when": 1796000995881,
       "tag": "0041_share_financials_switch",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "6",
+      "when": 1796018959175,
+      "tag": "0042_audit_events",
+      "breakpoints": true
     }
   ]
 }

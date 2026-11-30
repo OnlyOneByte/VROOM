@@ -95,6 +95,18 @@ describe('a listed admin account on a server with no admin yet', () => {
       '/dashboard'
     );
     expect(await isAdmin('boss')).toBe(true);
+    expect(
+      await ctx.sql.all(
+        "SELECT action, actor_kind AS kind, target_id AS target, details FROM audit_events WHERE action = 'admin.first_assigned'"
+      )
+    ).toEqual([
+      {
+        action: 'admin.first_assigned',
+        kind: 'system',
+        target: 'boss',
+        details: '{"via":"sign_in"}',
+      },
+    ]);
   });
 
   test('does not become admin when the provider vouches for a different email', async () => {

@@ -40,6 +40,7 @@ import type { Resource } from '../../permissions/resolve';
 import { DEMO_ROLE_KEY, type RoleScope } from '../../permissions/roles';
 import { readJsonBody } from '../../utils/request-body';
 import { commonSchemas, zValidator } from '../../utils/validation';
+import { recordAudit } from '../audit/audit-log';
 
 const SCOPES = ['server', 'vehicle'] as const;
 const SERVER: Resource = { kind: 'server' };
@@ -393,6 +394,15 @@ assignmentRoutes.post(
           .insert(roleAssignments)
           .values({ userId: input.userId, roleId: role.id, scopeId, grantedBy: c.get('user').id })
           .returning();
+        if (role.scope === 'server') {
+          await recordAudit(tx, {
+            action: 'role.assigned',
+            actorUserId: c.get('user').id,
+            targetType: 'user',
+            targetId: input.userId,
+            details: { roleId: role.id },
+          });
+        }
         return row;
       });
       return c.json({ success: true, data: created }, 201);
@@ -420,6 +430,15 @@ assignmentRoutes.delete(
       if (!existing) throw new NotFoundError('Role assignment');
       refuseOverOwner(c, authority, existing.grantedBy);
       await writeAt(tx, role.scope, (write) => write.delete(roleAssignments).where(where));
+      if (role.scope === 'server') {
+        await recordAudit(tx, {
+          action: 'role.removed',
+          actorUserId: c.get('user').id,
+          targetType: 'user',
+          targetId: input.userId,
+          details: { roleId: role.id },
+        });
+      }
     });
     return c.json({ success: true, message: 'Role removed' });
   }
@@ -485,9 +504,9 @@ overrideRoutes.put(
       );
       const existing = await tx.select().from(permissionOverrides).where(where).then(firstRow);
       refuseOverOwner(c, authority, existing?.setBy);
-      return writeAt(tx, scope, async (write) => {
+      const row = await writeAt(tx, scope, async (write) => {
         await write.delete(permissionOverrides).where(where);
-        const [row] = await write
+        const [inserted] = await write
           .insert(permissionOverrides)
           .values({
             userId,
@@ -498,8 +517,18 @@ overrideRoutes.put(
             setBy: c.get('user').id,
           })
           .returning();
-        return row;
+        return inserted;
       });
+      if (scope === 'server') {
+        await recordAudit(tx, {
+          action: 'override.set',
+          actorUserId: c.get('user').id,
+          targetType: 'user',
+          targetId: userId,
+          details: { permission, effect },
+        });
+      }
+      return row;
     });
     return c.json({ success: true, data: saved });
   }
@@ -523,6 +552,15 @@ overrideRoutes.delete(
       if (!existing) throw new NotFoundError('Override');
       refuseOverOwner(c, authority, existing.setBy);
       await writeAt(tx, scope, (write) => write.delete(permissionOverrides).where(where));
+      if (scope === 'server') {
+        await recordAudit(tx, {
+          action: 'override.cleared',
+          actorUserId: c.get('user').id,
+          targetType: 'user',
+          targetId: userId,
+          details: { permission },
+        });
+      }
     });
     return c.json({ success: true, message: 'Override removed' });
   }

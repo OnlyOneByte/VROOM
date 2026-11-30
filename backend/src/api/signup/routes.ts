@@ -11,6 +11,7 @@ import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, type ResourceOf } from '../../permissions/authorize';
 import { assignServerRole, keepingARoleManager } from '../../permissions/grants';
 import { commonSchemas, zValidator } from '../../utils/validation';
+import { recordAudit } from '../audit/audit-log';
 import { DEMO_USER_ID } from '../auth/demo-account';
 import { attachPendingInvites } from '../shares/repository';
 import { SIGNUP_MODES } from './policy';
@@ -81,9 +82,16 @@ signupRoutes.get('/signup', authorize(SERVER), async (c) =>
 
 signupRoutes.put('/signup', authorize(SERVER), zValidator('json', settingsSchema), async (c) => {
   const change = c.req.valid('json');
-  const settings = await appContext().asyncDb.transaction((tx) =>
-    updateSignupSettings(tx, change, c.get('user').id)
-  );
+  const settings = await appContext().asyncDb.transaction(async (tx) => {
+    const updated = await updateSignupSettings(tx, change, c.get('user').id);
+    await recordAudit(tx, {
+      action: 'signup.settings_changed',
+      actorUserId: c.get('user').id,
+      targetType: 'server',
+      details: { mode: change.mode, allowedDomainCount: change.allowedDomains?.length },
+    });
+    return updated;
+  });
   return c.json({ success: true, data: settings });
 });
 
@@ -101,7 +109,17 @@ signupRoutes.post('/invites', authorize(SERVER), zValidator('json', inviteSchema
     expiresInDays: expiresInDays ?? CONFIG.signup.inviteTtlDays,
     createdBy: c.get('user').id,
   };
-  const invite = await appContext().asyncDb.transaction((tx) => createInvite(tx, input, now));
+  const invite = await appContext().asyncDb.transaction(async (tx) => {
+    const created = await createInvite(tx, input, now);
+    await recordAudit(tx, {
+      action: 'invite.created',
+      actorUserId: input.createdBy,
+      targetType: 'invite',
+      targetId: created.id,
+      details: { expiresInDays: input.expiresInDays },
+    });
+    return created;
+  });
   return c.json({ success: true, data: inviteView(invite, now) }, 201);
 });
 
@@ -112,7 +130,16 @@ signupRoutes.delete(
   async (c) => {
     const now = new Date();
     const { id } = c.req.valid('param');
-    const invite = await appContext().asyncDb.transaction((tx) => revokeInvite(tx, id, now));
+    const invite = await appContext().asyncDb.transaction(async (tx) => {
+      const revoked = await revokeInvite(tx, id, now);
+      await recordAudit(tx, {
+        action: 'invite.revoked',
+        actorUserId: c.get('user').id,
+        targetType: 'invite',
+        targetId: revoked.id,
+      });
+      return revoked;
+    });
     return c.json({ success: true, data: inviteView(invite, now) });
   }
 );
@@ -141,6 +168,12 @@ signupRoutes.post(
         .where(eq(users.id, user.id));
       await assignServerRole(tx, user.id, 'member');
       await attachPendingInvites(tx, user.id, user.email);
+      await recordAudit(tx, {
+        action: 'account.approved',
+        actorUserId: c.get('user').id,
+        targetType: 'user',
+        targetId: user.id,
+      });
       return user.id;
     });
     return c.json({ success: true, data: { id } });
@@ -155,6 +188,12 @@ signupRoutes.delete(
     const id = await keepingARoleManager(appContext().asyncDb, async (tx) => {
       const user = await pendingUser(tx, c.req.valid('param').id);
       await tx.delete(users).where(and(eq(users.id, user.id), isNotNull(users.pendingApprovalAt)));
+      await recordAudit(tx, {
+        action: 'account.rejected',
+        actorUserId: c.get('user').id,
+        targetType: 'user',
+        targetId: user.id,
+      });
       return user.id;
     });
     return c.json({ success: true, data: { id } });
