@@ -25,7 +25,7 @@
 	import OfflineIndicator from '../sync/OfflineIndicator.svelte';
 	import { syncState, onlineStatus, offlineExpenseQueue } from '#lib/stores/offline.svelte.ts';
 	import { providerNeedsAttention, syncConflicts } from '#lib/utils/sync/sync-state.svelte.ts';
-	import { fetchLastSyncTime, loadSyncManager } from '#lib/utils/sync/sync-loader.ts';
+	import { fetchLastSyncTime, startAutoSync } from '#lib/utils/sync/sync-loader.ts';
 	import { getSyncStatusInfo } from '#lib/utils/sync/sync-status.ts';
 	import { countPendingSync } from '#lib/utils/sync/pending-expenses.ts';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
@@ -83,25 +83,13 @@
 	}
 
 	onMount(() => {
-		let stopped = false;
-		const startSync = () => {
-			loadSyncManager().then(
-				manager => {
-					if (!stopped) manager.setupAutoSync();
-				},
-				() => {
-					if (!stopped) window.addEventListener('online', startSync, { once: true });
-				}
-			);
-		};
-		startSync();
+		const stopAutoSync = startAutoSync();
 		const interval = setInterval(() => {
 			if (onlineStatus.current) fetchLastSyncTime();
 		}, 30000);
 
 		return () => {
-			stopped = true;
-			window.removeEventListener('online', startSync);
+			stopAutoSync();
 			clearInterval(interval);
 		};
 	});

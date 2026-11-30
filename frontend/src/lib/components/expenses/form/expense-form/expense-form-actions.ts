@@ -10,7 +10,7 @@ import {
 } from '#lib/utils/offline-storage.ts';
 import { syncedExpenseRef } from '#lib/utils/sync/queued-changes.ts';
 import { classifySyncFailure } from '#lib/utils/sync/classify-failure.ts';
-import { loadSyncManager } from '#lib/utils/sync/sync-loader.ts';
+import { withSyncManager } from '#lib/utils/sync/sync-loader.ts';
 import { buildSplitConfig } from '#lib/utils/expense-helpers.ts';
 import { gotoDynamic } from '#lib/utils/navigation.ts';
 import { scheduleDelete } from '#lib/utils/pending-deletes.svelte.ts';
@@ -180,7 +180,7 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 		) {
 			rememberEntry();
 			announceAdded(savedToast(state), { clientId, payload: createPayload });
-			void loadSyncManager().then(manager => manager.syncSoon());
+			withSyncManager(manager => manager.syncSoon());
 			gotoDynamic(returnTo);
 		} else if (onlineStatus.current) {
 			const created = await expenseApi.createExpense(createPayload, clientId);
@@ -234,7 +234,7 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 				type: 'warning',
 				message: offlineQueuedMessage(failureKind)
 			});
-			void loadSyncManager().then(manager => manager.requestAutoSync());
+			withSyncManager(manager => manager.requestAutoSync());
 
 			gotoDynamic(returnTo);
 		} else if (isOdometerOrderError(error)) {

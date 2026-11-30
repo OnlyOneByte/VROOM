@@ -35,6 +35,7 @@ vi.mock('#lib/utils/sync/sync-manager.ts', async () => {
 
 vi.mock('#lib/utils/sync/sync-loader.ts', () => ({
 	fetchLastSyncTime: vi.fn(),
+	startAutoSync: () => () => {},
 	loadSyncManager: () =>
 		Promise.resolve({ setupAutoSync: vi.fn(), syncAll: vi.fn(), retryParked: vi.fn() })
 }));

@@ -1,4 +1,6 @@
 import { apiClient } from '#lib/services/api-client.ts';
+import { appStore } from '#lib/stores/app.svelte.ts';
+import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 import {
 	backupEnabled,
 	lastBackupTime,
@@ -50,6 +52,64 @@ export async function fetchLastSyncTime(): Promise<void> {
 	}
 }
 
+export const SYNC_RETRY_MS = 30000;
+export const LOAD_FAILURES_BEFORE_RELOAD = 3;
+export const RELOAD_TOAST_ID = 'sync-code-reload';
+
+type SyncManager = Awaited<ReturnType<typeof loadSyncManager>>;
+
 export function loadSyncManager() {
 	return import('./sync-manager').then(module => module.syncManager);
+}
+
+export function withSyncManager(run: (manager: SyncManager) => unknown): void {
+	loadSyncManager().then(run, error => {
+		if (import.meta.env.DEV) console.error('Failed to load the sync code:', error);
+	});
+}
+
+function promptReload() {
+	appStore.addNotification({
+		type: 'warning',
+		message: 'A new version of VROOM is available.',
+		description: 'Reload to keep syncing your changes. They are saved on this device.',
+		duration: Number.POSITIVE_INFINITY,
+		toastId: RELOAD_TOAST_ID,
+		action: { label: 'Reload', onClick: () => location.reload() }
+	});
+}
+
+export function startAutoSync(): () => void {
+	let stopped = false;
+	let loading = false;
+	let failures = 0;
+	const stop = () => {
+		stopped = true;
+		clearInterval(timer);
+		window.removeEventListener('online', attempt);
+	};
+	function attempt() {
+		if (stopped || loading) return;
+		loading = true;
+		loadSyncManager().then(
+			manager => {
+				loading = false;
+				if (stopped) return;
+				stop();
+				manager.setupAutoSync();
+			},
+			() => {
+				loading = false;
+				if (stopped || !onlineStatus.current) return;
+				failures += 1;
+				if (failures < LOAD_FAILURES_BEFORE_RELOAD) return;
+				stop();
+				promptReload();
+			}
+		);
+	}
+	const timer = setInterval(attempt, SYNC_RETRY_MS);
+	window.addEventListener('online', attempt);
+	attempt();
+	return stop;
 }

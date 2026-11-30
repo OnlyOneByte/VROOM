@@ -672,6 +672,16 @@
 				onBack={handleBack}
 				onForceDelete={confirmDelete}
 			/>
+		{:catch}
+			<div class="space-y-6">
+				<ExpenseFormHeader title="Edit expense" onBack={handleBack} />
+				<LoadErrorCard
+					data-testid="insurance-view-load-error"
+					title="Couldn't open this expense"
+					message="Check your connection and reload the page."
+					onRetry={() => location.reload()}
+				/>
+			</div>
 		{/await}
 	{:else if form.vehiclesError}
 		<div class="space-y-6">
@@ -870,6 +880,14 @@
 							onMethodChange={form.handleMethodChange}
 							onAllocationsChange={form.handleAllocationsChange}
 						/>
+					{:catch}
+						<p
+							class="text-sm text-destructive"
+							role="alert"
+							data-testid="split-breakdown-load-error"
+						>
+							Couldn't load the split breakdown. Check your connection and reload.
+						</p>
 					{/await}
 				{/if}
 
