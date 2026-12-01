@@ -238,7 +238,10 @@
 				</Button>
 			{/if}
 			<Select.Root type="single" value={String(selectedYear)} onValueChange={handleYearChange}>
-				<Select.Trigger aria-label="{selectedYear}, report year" class="w-fit gap-2 font-medium">
+				<Select.Trigger
+					aria-label="{selectedYear}, report year"
+					class="w-fit gap-2 font-medium data-[size=default]:h-10"
+				>
 					{selectedYear}
 				</Select.Trigger>
 				<Select.Content>

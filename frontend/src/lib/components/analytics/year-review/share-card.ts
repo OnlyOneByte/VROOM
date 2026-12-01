@@ -224,6 +224,13 @@ function wrap(ctx: CardContext, text: string, width: number): string[] {
 	return lines;
 }
 
+function wordmarkWidth(ctx: CardContext): number {
+	ctx.font = WORDMARK_FONT;
+	const letters = Array.from('VROOM');
+	const glyphs = letters.reduce((sum, letter) => sum + ctx.measureText(letter).width, 0);
+	return glyphs + WORDMARK_TRACKING * (letters.length - 1);
+}
+
 function drawWordmark(ctx: CardContext, colors: ShareCardColors, x: number, y: number): void {
 	ctx.font = WORDMARK_FONT;
 	let left = x;
@@ -250,7 +257,9 @@ export function drawShareCard(
 	ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
 
 	let y = PAD;
-	text(model.heading, `700 52px ${UI_FONT}`, colors.text, PAD, y);
+	const markWidth = wordmarkWidth(ctx);
+	drawWordmark(ctx, colors, CARD_WIDTH - PAD - markWidth, y + 2);
+	text(model.heading, `700 52px ${UI_FONT}`, colors.text, PAD, y, inner - markWidth - 48);
 	y += 72;
 	text(model.subheading, `400 34px ${UI_FONT}`, colors.muted, PAD, y);
 	y += 96;
@@ -295,7 +304,6 @@ export function drawShareCard(
 		text(stat.label, `400 34px ${UI_FONT}`, colors.muted, x, statY, column - 24);
 		text(stat.value, `600 36px ${UI_FONT}`, colors.text, x, statY + 48, column - 24);
 	});
-	drawWordmark(ctx, colors, PAD, CARD_HEIGHT - PAD - 20);
 	return { ...model, bars };
 }
 
