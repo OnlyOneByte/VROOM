@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { createRawSnippet } from 'svelte';
 import type { AnalyticsQueryCoverage, AnalyticsQueryParams } from '#lib/types/index.ts';
 
 const api = vi.hoisted(() => ({ query: vi.fn(), queryItems: vi.fn() }));
@@ -128,6 +129,27 @@ describe('YearEndTab', () => {
 		expect(text()).not.toMatch(/shared with you/);
 	});
 
+	test('the page filters, Share year and the year sit in one toolbar row', async () => {
+		const filters = createRawSnippet(() => ({
+			render: () => '<button type="button">Cars All cars</button>'
+		}));
+		render(YearEndTab, { props: { filters } });
+		const share = await screen.findByRole('button', { name: 'Share year' });
+		const row = screen.getByRole('button', { name: 'Cars All cars' }).parentElement;
+		expect(row?.contains(share)).toBe(true);
+		expect(row?.contains(screen.getByRole('combobox', { name: '2026, report year' }))).toBe(true);
+	});
+
+	test('every category bar is one row of a shared grid, so the tracks end at the same place', async () => {
+		render(YearEndTab);
+		const bars = await screen.findByRole('list', { name: 'Where it went, 2026' });
+		expect(bars.className).toContain('grid-cols-[minmax(0,8rem)_minmax(4rem,1fr)_auto]');
+		for (const row of within(bars).getAllByRole('listitem')) {
+			expect(row.className).toContain('grid-cols-subgrid');
+			expect(row.className).toContain('col-span-3');
+		}
+	});
+
 	test('the summary counts, names the biggest month and compares with the same point last year', async () => {
 		render(YearEndTab);
 		await screen.findByText('2026 so far · 3 vehicles');
@@ -148,7 +170,9 @@ describe('YearEndTab', () => {
 		render(YearEndTab);
 		const list = await screen.findByRole('list', { name: 'Highlights' });
 		expect(list.textContent).toMatch(/Cheapest car to run\s*Sparky · \$0\.09\/mi/);
-		expect(list.textContent).toMatch(/Most fill-ups and charges\s*Daily Driver · 36/);
+		expect(list.textContent).toMatch(
+			/Most fill-ups and charges\s*Daily Driver · 36\s+fill-ups and charges/
+		);
 		expect(list.textContent).toMatch(
 			/Biggest single expense \(excluding fill-ups and charges\)\s*Insurance · \$1,200\.00 · Feb 10/
 		);

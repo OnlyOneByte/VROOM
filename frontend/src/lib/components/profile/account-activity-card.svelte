@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { Link, LogIn, LogOut, Shield, Unlink } from '@lucide/svelte';
+	import { Ellipsis, Link, LogIn, LogOut, Shield, ShieldAlert, Unlink } from '@lucide/svelte';
 	import {
 		Card,
 		CardContent,
@@ -22,7 +22,9 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { authApi, type AccountEvent } from '#lib/services/auth-api.ts';
-	import { capitalize, formatCompactRelativeTime, formatDateWith } from '#lib/utils/formatters.ts';
+	import { formatCompactRelativeTime, formatDateWith } from '#lib/utils/formatters.ts';
+	import { authProviderName } from '#lib/constants/auth-providers.ts';
+	import * as Popover from '#lib/components/ui/popover/index.ts';
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 
 	interface Props {
@@ -67,7 +69,7 @@
 
 	function methodName(id: string | null) {
 		if (!id) return 'a sign-in method';
-		return providers.find(p => p.id === id)?.displayName ?? capitalize(id);
+		return authProviderName(id, providers);
 	}
 
 	function titleOf(event: AccountEvent) {
@@ -119,9 +121,21 @@
 	const fullDateOf = (event: AccountEvent) =>
 		formatDateWith(dateOf(event), { dateStyle: 'medium', timeStyle: 'short' });
 
+	let menuFor = $state<string | null>(null);
+
 	function askWasntYou(event: AccountEvent) {
+		menuFor = null;
 		disowned = event;
 		disownOpen = true;
+	}
+
+	function backToRow(event: Event) {
+		const trigger = disowned
+			? list?.querySelector<HTMLElement>(`[data-event-menu="${CSS.escape(disowned.id)}"]`)
+			: null;
+		if (!trigger) return;
+		event.preventDefault();
+		trigger.focus();
 	}
 
 	async function act(run: () => Promise<unknown>, done: string, failed: string) {
@@ -203,15 +217,38 @@
 							{/if}
 						</div>
 						{#if askable}
-							<Button
-								variant="outline"
-								aria-label="Wasn't you? {titleOf(event)}, {formatCompactRelativeTime(
-									dateOf(event)
-								).toLowerCase()}"
-								onclick={() => askWasntYou(event)}
+							<Popover.Root
+								bind:open={
+									() => menuFor === event.id, (open: boolean) => (menuFor = open ? event.id : null)
+								}
 							>
-								Wasn't you?
-							</Button>
+								<Popover.Trigger>
+									{#snippet child({ props })}
+										<Button
+											{...props}
+											data-event-menu={event.id}
+											variant="ghost"
+											size="icon"
+											class="shrink-0"
+											aria-label="More for {titleOf(event)}, {formatCompactRelativeTime(
+												dateOf(event)
+											).toLowerCase()}"
+										>
+											<Ellipsis class="size-4" />
+										</Button>
+									{/snippet}
+								</Popover.Trigger>
+								<Popover.Content align="end" class="flex w-52 flex-col gap-1 p-1">
+									<Button
+										variant="ghost"
+										class="h-10 w-full justify-start"
+										onclick={() => askWasntYou(event)}
+									>
+										<ShieldAlert />
+										Wasn't you?
+									</Button>
+								</Popover.Content>
+							</Popover.Root>
 						{/if}
 					</li>
 				{/each}
@@ -221,7 +258,7 @@
 </Card>
 
 <AlertDialog bind:open={disownOpen}>
-	<AlertDialogContent>
+	<AlertDialogContent onCloseAutoFocus={backToRow}>
 		<AlertDialogHeader>
 			<AlertDialogTitle>Wasn't you?</AlertDialogTitle>
 			<AlertDialogDescription>
