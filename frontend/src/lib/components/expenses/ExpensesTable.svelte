@@ -38,6 +38,7 @@
 		vehicles?: Vehicle[];
 		showVehicleColumn?: boolean;
 		canWrite?: boolean;
+		canDeleteEntry?: (_expense: Expense) => boolean;
 		returnTo?: string;
 		onDelete?: (_expense: Expense) => Promise<void>;
 		emptyTitle?: string;
@@ -68,6 +69,7 @@
 		vehicles = [],
 		showVehicleColumn = true,
 		canWrite = true,
+		canDeleteEntry,
 		returnTo = '/expenses',
 		onDelete: onDeleteProp,
 		emptyTitle = 'No expenses yet',
@@ -108,7 +110,10 @@
 	);
 	$effect(() => rememberSeenExpenses(allExpenses));
 
-	let onDelete = $derived(canWrite && authStore.user?.demo !== true ? onDeleteProp : undefined);
+	let onDelete = $derived(authStore.user?.demo !== true ? onDeleteProp : undefined);
+	const canDelete = (entries: Expense[]) =>
+		onDelete !== undefined &&
+		entries.every(entry => (canDeleteEntry ? canDeleteEntry(entry) : canWrite));
 
 	let vehicleMap = $derived(new Map(vehicles.map(v => [v.id, v])));
 
@@ -221,7 +226,7 @@
 		{vehicleMap}
 		{showVehicleColumn}
 		{canWrite}
-		canDelete={onDelete !== undefined}
+		{canDelete}
 		{returnTo}
 		{categoryFilter}
 		{sortBy}
@@ -240,7 +245,7 @@
 		{vehicleMap}
 		{showVehicleColumn}
 		{canWrite}
-		canDelete={onDelete !== undefined}
+		{canDelete}
 		{returnTo}
 		{scrollHeight}
 		{categoryFilter}

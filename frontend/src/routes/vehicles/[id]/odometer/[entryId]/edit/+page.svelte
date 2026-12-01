@@ -22,6 +22,8 @@
 	import { Textarea } from '#lib/components/ui/textarea/index.ts';
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import { isOdometerOrderError, odometerApi } from '#lib/services/odometer-api.ts';
+	import { vehicleApi } from '#lib/services/vehicle-api.ts';
+	import { canOnVehicle } from '#lib/utils/vehicle-rules.ts';
 	import {
 		dateOnlyToISO,
 		formatDate,
@@ -56,6 +58,7 @@
 	let fieldErrors = $state<OdometerFormErrors>({});
 	let submitError = $state<string | null>(null);
 	let deleteDialogOpen = $state(false);
+	let deletable = $state(true);
 	let deleteError = $state<string | null>(null);
 	let latest = $state<{ odometer: number; date: string } | null>(null);
 	let formElement = $state<HTMLFormElement | null>(null);
@@ -86,15 +89,20 @@
 		loadError = null;
 		offlineLoad = false;
 		try {
-			const [entry, latestResponse] = await Promise.all([
+			const [entry, latestResponse, vehicle] = await Promise.all([
 				odometerApi.getEntry(entryId),
-				odometerApi.getEntries(vehicleId, { limit: 1, offset: 0 })
+				odometerApi.getEntries(vehicleId, { limit: 1, offset: 0 }),
+				vehicleApi.getVehicle(vehicleId).catch(() => null)
 			]);
 
 			if (!entry) {
 				loadError = 'Odometer entry not found';
 				return;
 			}
+
+			deletable =
+				vehicle === null ||
+				canOnVehicle(vehicle, 'vehicle.odometer.delete', entry.ownEntry ? 'own' : 'other');
 
 			saved = { odometer: entry.odometer, recordedAt: entry.recordedAt };
 			odometer = String(entry.odometer);
@@ -294,7 +302,7 @@
 			{/if}
 
 			<div class="flex flex-wrap gap-3 border-t border-border pt-6">
-				{#if authStore.user?.demo !== true}
+				{#if authStore.user?.demo !== true && deletable}
 					<Button
 						type="button"
 						variant="outline"

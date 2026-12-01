@@ -45,6 +45,7 @@ export interface Expense {
 	vehicleId: string;
 	userId: string;
 	tags: string[];
+	ownEntry?: boolean;
 	category: ExpenseCategory;
 	amount: number;
 	currency?: string;
@@ -99,6 +100,7 @@ export interface BackendExpenseResponse {
 	vehicleId: string;
 	userId: string;
 	tags: string[];
+	ownEntry?: boolean;
 	category: string;
 	expenseAmount: number;
 	date: string;

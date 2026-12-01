@@ -1362,6 +1362,12 @@
 											pendingStates={pending.states}
 											showVehicleColumn={false}
 											{canWrite}
+											canDeleteEntry={expense =>
+												canOnVehicle(
+													vehicle,
+													'vehicle.expense.delete',
+													expense.ownEntry ? 'own' : 'other'
+												)}
 											returnTo={resolve(paramRoutes.vehicle, { id: vehicleId })}
 											onDelete={handleDeleteExpense}
 											emptyTitle={COMMON_MESSAGES.NO_EXPENSES}
