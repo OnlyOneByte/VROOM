@@ -5,7 +5,7 @@ import { type AuthUser, sessionWithGrants, withPrefetchedSession } from '../api/
 import { clearSessionCookie, validateAndRefreshSession } from '../api/auth/utils';
 import { appContext } from '../app-context';
 import { AccountPendingError, AuthenticationError } from '../errors';
-import { primeRequestResolver } from '../permissions/grants';
+import { primeRequestResolver, type SnapshotCars } from '../permissions/grants';
 import type { Actor } from '../permissions/resolve';
 import { assertDemoMayUse, defersSession, markSessionGate } from '../permissions/route-guard';
 import { logger } from '../utils/logger';
@@ -58,7 +58,7 @@ export function hasDeferredSession(c: Context): boolean {
 
 export async function resolveDeferredSession(
   c: Context,
-  vehicleIds: readonly string[] | null
+  vehicleIds: SnapshotCars | null
 ): Promise<Response | undefined> {
   const sessionId = deferredSessions.get(c);
   if (!sessionId) return undefined;

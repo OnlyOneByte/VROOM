@@ -11,7 +11,12 @@ import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import * as pg from '../../db/pg/schema';
 import type { User } from '../../db/schema';
 import * as sqlite from '../../db/sqlite/schema';
-import { builtInRoleId, type SnapshotRow, snapshotUnion } from '../../permissions/grants';
+import {
+  builtInRoleId,
+  type SnapshotCars,
+  type SnapshotRow,
+  snapshotUnion,
+} from '../../permissions/grants';
 import { DEMO_ROLE_KEY } from '../../permissions/roles';
 import { storedSessionId } from './session-id';
 import { demoSessionExpiresAt } from './utils';
@@ -183,7 +188,7 @@ function sessionFromRow(dialect: 'sqlite' | 'pg', row: Record<string, unknown>):
 export async function sessionWithGrants(
   db: AsyncHandle,
   sessionId: string,
-  vehicleIds: readonly string[]
+  vehicleIds: SnapshotCars
 ): Promise<PrefetchedSession> {
   const storedId = storedSessionId(sessionId);
   const pgMode = ACTIVE_DIALECT === 'pg';

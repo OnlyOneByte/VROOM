@@ -22,7 +22,7 @@ export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
         .from(vehicles)
         .leftJoin(vehicleFinancing, eq(vehicles.id, vehicleFinancing.vehicleId))
         .where(ownedVehiclesScope(userId))
-        .orderBy(vehicles.createdAt);
+        .orderBy(vehicles.createdAt, vehicles.id);
 
       return result.map((row) => ({
         ...row.vehicle,
@@ -44,7 +44,8 @@ export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
       .select({ vehicle: vehicles, financing: vehicleFinancing })
       .from(vehicles)
       .leftJoin(vehicleFinancing, eq(vehicles.id, vehicleFinancing.vehicleId))
-      .where(inArray(vehicles.id, vehicleIds));
+      .where(inArray(vehicles.id, vehicleIds))
+      .orderBy(vehicles.createdAt, vehicles.id);
     return result.map((row) => ({
       ...row.vehicle,
       financing: row.financing || undefined,

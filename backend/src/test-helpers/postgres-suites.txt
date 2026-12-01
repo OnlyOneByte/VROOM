@@ -376,6 +376,7 @@ src/api/vehicles/__tests__/unit-change-confirm.test.ts
 src/api/vehicles/__tests__/vehicle-delete-cascade.test.ts
 src/api/vehicles/__tests__/vehicle-kind-http.test.ts
 src/api/vehicles/__tests__/vehicle-photo-routes-http.test.ts
+src/api/vehicles/__tests__/vehicle-reads-parity.test.ts
 src/api/vehicles/__tests__/vehicle-stats-current-odometer.test.ts
 src/api/vehicles/__tests__/vehicles-authorize.test.ts
 src/api/vehicles/__tests__/vehicles-http.test.ts
