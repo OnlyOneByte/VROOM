@@ -26,14 +26,14 @@ const db = getDb();
 const ENABLED = process.env.PG_PORTABILITY === '1';
 
 const EXPECTED_FAILURES: Record<string, string> = {
-  'query cost/tag #1': '#1682',
-  'query count/tag #1': '#1682',
-  'items tag ["fuel",""] #1': '#1682',
-  'items tag ["fuel",""] #2': '#1682',
+  'query cost/tag #1': 'json_each on text',
+  'query count/tag #1': 'json_each on text',
+  'items tag ["fuel",""] #1': 'json_each on text',
+  'items tag ["fuel",""] #2': 'json_each on text',
 };
 
-const ISSUE_ERRORS: Record<string, RegExp> = {
-  '#1682': /function json_each\(text\) does not exist/,
+const KNOWN_ERRORS: Record<string, RegExp> = {
+  'json_each on text': /function json_each\(text\) does not exist/,
 };
 
 interface Captured {
@@ -210,7 +210,7 @@ function writeSummary(text: string): void {
 describe.skipIf(!ENABLED)('raw SQL runs the same on Postgres', () => {
   test('every captured query returns the same rows, or is a listed expected failure', async () => {
     const pg = await startPglite(undefined, (attempt, error) =>
-      writeSummary(`- PGlite startup attempt ${attempt} crashed and was retried (#1931): ${error}`)
+      writeSummary(`- PGlite startup attempt ${attempt} crashed and was retried: ${error}`)
     );
     const ctx = await createTestApp();
     await seedGarage(ctx.user.id);
@@ -250,13 +250,13 @@ describe.skipIf(!ENABLED)('raw SQL runs the same on Postgres', () => {
 
     const unexpected = [...failures]
       .filter(([label, why]) => {
-        const issue = EXPECTED_FAILURES[label];
-        return !issue || !ISSUE_ERRORS[issue]?.test(why);
+        const known = EXPECTED_FAILURES[label];
+        return !known || !KNOWN_ERRORS[known]?.test(why);
       })
       .map(([label, why]) => `${label}: ${why}`);
     expect(
       unexpected,
-      'New Postgres failures (fix them, or list them with the issue that fixes them):'
+      'New Postgres failures (fix them, or list them with the known error they hit):'
     ).toEqual([]);
     const stale = Object.keys(EXPECTED_FAILURES).filter((label) => !failures.has(label));
     expect(stale, 'These now pass on Postgres; delete them from EXPECTED_FAILURES:').toEqual([]);
