@@ -60,12 +60,26 @@ export const SYNC_WAIT_CAP_MS = 1500;
 type SyncManager = Awaited<ReturnType<typeof loadSyncManager>>;
 
 let reloadPrompted = false;
+let newVersionPrompted = false;
+
+export function promptNewVersion() {
+	if (newVersionPrompted) return;
+	newVersionPrompted = true;
+	appStore.addNotification({
+		type: 'info',
+		message: 'A new version of VROOM is ready.',
+		description: "Reload when you're ready. Changes waiting to sync stay on this device.",
+		duration: Number.POSITIVE_INFINITY,
+		toastId: RELOAD_TOAST_ID,
+		action: { label: 'Reload', onClick: () => location.reload() }
+	});
+}
 
 export function loadSyncManager() {
 	return import('./sync-manager').then(module => {
 		if (reloadPrompted) {
 			reloadPrompted = false;
-			appStore.dismissToast(RELOAD_TOAST_ID);
+			if (!newVersionPrompted) appStore.dismissToast(RELOAD_TOAST_ID);
 			module.syncManager.setupAutoSync();
 		}
 		return module.syncManager;

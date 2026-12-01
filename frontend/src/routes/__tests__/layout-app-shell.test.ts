@@ -7,11 +7,13 @@ import type { User } from '#lib/types/index.ts';
 
 const location = vi.hoisted(() => ({ path: '/dashboard' }));
 const goto = vi.hoisted(() => vi.fn());
+const updated = vi.hoisted(() => ({ current: false, check: vi.fn() }));
 
 vi.mock('$app/state', () => ({
 	get page() {
 		return { url: new URL(`http://localhost${location.path}`) };
-	}
+	},
+	updated
 }));
 vi.mock('$app/navigation', () => ({ goto, afterNavigate: vi.fn(), beforeNavigate: vi.fn() }));
 vi.mock('virtual:pwa-info', () => ({ pwaInfo: undefined }));
@@ -101,6 +103,7 @@ beforeEach(() => {
 	ls.clear();
 	offlineExpenseQueue.current = [];
 	location.path = '/dashboard';
+	updated.current = false;
 });
 
 describe('authStore.initialize from the remembered user', () => {
@@ -363,5 +366,28 @@ describe('the root layout hands toasts to the toaster', () => {
 		expect(dismissed.mock.invocationCallOrder[0]!).toBeLessThan(shown.mock.invocationCallOrder[0]!);
 		shown.mockRestore();
 		dismissed.mockRestore();
+	});
+
+	it('offers a reload, without reloading, when a new version is deployed', async () => {
+		deferredMe();
+		const shown = vi.spyOn(toast, 'info');
+		const reload = vi.spyOn(window.location, 'reload');
+		updated.current = true;
+
+		render(Layout, { children: pageContent });
+
+		await waitFor(() =>
+			expect(shown).toHaveBeenCalledWith(
+				'A new version of VROOM is ready.',
+				expect.objectContaining({
+					id: 'sync-code-reload',
+					duration: Number.POSITIVE_INFINITY,
+					action: expect.objectContaining({ label: 'Reload' })
+				})
+			)
+		);
+		expect(reload).not.toHaveBeenCalled();
+		shown.mockRestore();
+		reload.mockRestore();
 	});
 });
