@@ -816,7 +816,7 @@ export function memberCarsAtCheck(c: Context): string[] | undefined {
 
 export function readableCarsAtCheck(c: Context): LoadedCar[] | undefined {
   const cars = carsAtCheck.get(c);
-  if (!cars) return undefined;
+  if (!cars || !memberCarsLoaded.has(c)) return undefined;
   return [...cars.keys()].flatMap((id) => {
     const car = carAtCheck(c, id);
     return car ? [car] : [];

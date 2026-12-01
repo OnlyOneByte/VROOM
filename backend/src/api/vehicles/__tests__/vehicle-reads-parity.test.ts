@@ -5,6 +5,7 @@ import { expenses, vehicleShares } from '../../../db/schema';
 import { traceStatements } from '../../../db/statement-count';
 import * as auth from '../../../middleware/auth';
 import * as grants from '../../../permissions/grants';
+import * as routeGuard from '../../../permissions/route-guard';
 import {
   createTestApp,
   type DataEnvelope,
@@ -150,6 +151,33 @@ describe('vehicle page and list reads', () => {
         const fast = await body(request, path);
         const slow = await slowPath(() => body(request, path));
         expect({ who, path, ...fast }).toEqual({ who, path, ...slow });
+      }
+    }
+  });
+
+  test('answer the same when the session check is not deferred', async () => {
+    const paths = [
+      '/api/v1/vehicles',
+      '/api/v1/vehicles?include=shared',
+      `/api/v1/vehicles/${financedCar}`,
+      `/api/v1/expenses?vehicleId=${financedCar}`,
+      '/api/v1/expenses/summary',
+      '/api/v1/trips',
+      '/api/v1/settings',
+    ];
+    for (const [who, request] of [
+      ['owner', ctx.authed],
+      ['editor', editor.request],
+    ] as [string, RequestFn][]) {
+      for (const path of paths) {
+        const deferred = await body(request, path);
+        const eager = spyOn(routeGuard, 'defersSession').mockReturnValue(false);
+        try {
+          const notDeferred = await body(request, path);
+          expect({ who, path, ...notDeferred }).toEqual({ who, path, ...deferred });
+        } finally {
+          eager.mockRestore();
+        }
       }
     }
   });
