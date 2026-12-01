@@ -2,19 +2,23 @@
 	import { type DateValue, parseDate } from '@internationalized/date';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { RangeCalendar } from '#lib/components/ui/range-calendar/index.js';
+	import { MediaQuery } from 'svelte/reactivity';
 
 	interface Props {
 		startValue?: string | undefined;
 		endValue?: string | undefined;
+		single?: boolean;
 		onpicked: () => void;
 	}
 
 	let {
 		startValue = $bindable(undefined),
 		endValue = $bindable(undefined),
+		single = false,
 		onpicked
 	}: Props = $props();
 
+	const phone = new MediaQuery('width < 48rem');
 	let rangeValue = $state<{ start: DateValue; end: DateValue } | undefined>(undefined);
 
 	$effect(() => {
@@ -50,9 +54,9 @@
 
 <RangeCalendar
 	bind:value={rangeValue}
-	numberOfMonths={2}
+	numberOfMonths={single || phone.current ? 1 : 2}
 	captionLayout="dropdown"
-	class="[&_td:has([data-outside-month])]:p-0 [&_td:has([data-outside-month])]:bg-transparent [&_[data-outside-month]]:invisible"
+	class="max-sm:[--cell-size:min(--spacing(11),calc((100vw-3.5rem)/7))] [&_td:has([data-outside-month])]:p-0 [&_td:has([data-outside-month])]:bg-transparent [&_[data-outside-month]]:invisible"
 />
 {#if rangeValue}
 	<div class="border-t p-2 flex justify-end">

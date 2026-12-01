@@ -41,6 +41,15 @@ describe('DateRangePicker calendar loading', () => {
 		expect(calendarRequested).toHaveBeenCalledTimes(3);
 	});
 
+	test('inside a sheet it shows one month, so the calendar fits the sheet', async () => {
+		const sheet = document.body.appendChild(document.createElement('div'));
+		sheet.setAttribute('role', 'dialog');
+		render(DateRangePicker, { target: sheet, props: { id: 'in-sheet' } });
+		await fireEvent.click(document.getElementById('in-sheet') as Element);
+		expect(await screen.findAllByRole('grid', {}, { timeout: 5000 })).toHaveLength(1);
+		sheet.remove();
+	});
+
 	test('an invalid date shows the placeholder', async () => {
 		render(DateRangePicker, {
 			props: { startValue: '2026-02-30', endValue: '2026-03-02', id: 'bad' }
