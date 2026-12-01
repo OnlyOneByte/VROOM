@@ -107,6 +107,9 @@
 			class={cn(SELECT_TRIGGER_CLASS, 'h-10 gap-1.5 rounded-full px-3.5')}
 			onpointerenter={() => void loadPeriodSelect()}
 			onfocus={() => void loadPeriodSelect()}
+			onpointerdown={event => {
+				if (event.pointerType === 'mouse' && event.button === 0) openPeriodSelect();
+			}}
 			onclick={openPeriodSelect}
 			onkeydown={onStandInKey}
 		>

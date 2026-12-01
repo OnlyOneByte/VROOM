@@ -92,6 +92,14 @@ describe('DashboardHero', () => {
 		expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Period: 30 days' }));
 	});
 
+	test('a mouse press on the chip opens the select even if no click follows', async () => {
+		render(DashboardHero, { props: BASE });
+
+		const standIn = screen.getByRole('combobox', { name: 'Period: 30 days' });
+		await fireEvent.pointerDown(standIn, { button: 0, pointerType: 'mouse' });
+		await screen.findByRole('option', { name: '90 days' }, { timeout: 5000 });
+	});
+
 	test('the stand-in chip uses the same classes as the select trigger', () => {
 		const here = dirname(fileURLToPath(import.meta.url));
 		const trigger = readFileSync(join(here, '../../ui/select/select-trigger.svelte'), 'utf8');
