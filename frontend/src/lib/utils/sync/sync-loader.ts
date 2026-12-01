@@ -104,6 +104,7 @@ export function withSyncManager(run: (manager: SyncManager) => unknown): Promise
 
 function promptReload() {
 	reloadPrompted = true;
+	if (newVersionPrompted) return;
 	appStore.addNotification({
 		type: 'warning',
 		message: "Couldn't load part of VROOM.",
