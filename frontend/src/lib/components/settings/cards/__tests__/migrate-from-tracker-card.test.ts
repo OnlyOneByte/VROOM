@@ -221,41 +221,43 @@ describe('MigrateFromTrackerCard dialog flow', () => {
 	});
 
 	test('the dialog names the apps it reads, and the preview shows the app, dates and first rows', async () => {
-		const raw = (date: string, amount: string) => ({
+		const raw = (month: number, day: number, amount: string) => ({
 			vehicle: '',
-			category: 'fuel',
+			category: 'Fuel',
 			amount,
-			date
+			date: new Date(2026, month - 1, day, 12).toISOString()
 		});
 		importExpensesCsv.mockResolvedValue(
 			result({
 				readyCount: 4,
 				totalRows: 4,
 				rows: [
-					{ row: 2, status: 'ready', raw: raw('2026-02-01', '41.10') },
-					{ row: 3, status: 'ready', raw: raw('2026-01-05', '38.00') },
-					{ row: 4, status: 'ready', raw: raw('2026-03-09', '44.25') },
-					{ row: 5, status: 'ready', raw: raw('2026-03-20', '40.00') }
+					{ row: 2, status: 'ready', raw: raw(2, 1, '41.1') },
+					{ row: 3, status: 'ready', raw: raw(1, 5, '38') },
+					{ row: 4, status: 'ready', raw: raw(3, 9, '44.25') },
+					{ row: 5, status: 'ready', raw: raw(3, 20, '40') }
 				]
 			})
 		);
 		await mount();
-		expect(screen.getByText('Import from another app')).toBeInTheDocument();
-		expect(screen.getByText(/use Import CSV on Expenses/)).toBeInTheDocument();
+		expect(screen.getByText('Import CSV')).toBeInTheDocument();
+		expect(
+			screen.getByText(/Import CSV on Expenses does the same, and also takes VROOM's own CSV/)
+		).toBeInTheDocument();
 		await openDialog();
 
-		expect(screen.getByRole('heading', { name: 'Import from another app' })).toBeInTheDocument();
+		expect(screen.getByRole('heading', { name: 'Import CSV' })).toBeInTheDocument();
 		expect(screen.getByText(/Works with exports from Fuelio\./)).toBeInTheDocument();
 
 		await chooseFile();
 
 		const sample = screen.getByTestId('import-preview-sample');
-		expect(sample).toHaveTextContent('From Fuelio · 2026-01-05 to 2026-03-20');
+		expect(sample).toHaveTextContent('From Fuelio · Jan 5, 2026 to Mar 20, 2026');
 		const rows = within(sample).getAllByRole('listitem');
 		expect(rows.map(r => r.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
-			'2026-02-01 Fuel & charging 41.10',
-			'2026-01-05 Fuel & charging 38.00',
-			'2026-03-09 Fuel & charging 44.25'
+			'Feb 1, 2026 Fuel & charging $41.10',
+			'Jan 5, 2026 Fuel & charging $38.00',
+			'Mar 9, 2026 Fuel & charging $44.25'
 		]);
 	});
 

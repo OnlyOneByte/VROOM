@@ -1,4 +1,5 @@
 import type { ExpenseImportResult } from '#lib/services/expense-api.ts';
+import { formatCurrency, formatDate } from '#lib/utils/formatters.ts';
 
 type ImportRow = ExpenseImportResult['rows'][number];
 
@@ -8,6 +9,15 @@ export interface PreviewSample {
 }
 
 const SAMPLE_SIZE = 3;
+
+function showDate(raw: string): string {
+	return Number.isFinite(Date.parse(raw)) ? formatDate(raw) : raw;
+}
+
+function showAmount(raw: string): string {
+	const amount = Number(raw.replace(/^(\d+),(\d+)$/, '$1.$2'));
+	return raw && Number.isFinite(amount) ? formatCurrency(amount) : raw;
+}
 
 export function previewSample(rows: ImportRow[]): PreviewSample {
 	const ready = rows.filter(
@@ -25,10 +35,10 @@ export function previewSample(rows: ImportRow[]): PreviewSample {
 	return {
 		rows: ready.slice(0, SAMPLE_SIZE).map(({ row, raw }) => ({
 			row,
-			date: raw.date,
-			category: raw.category,
-			amount: raw.amount
+			date: showDate(raw.date),
+			category: raw.category.toLowerCase(),
+			amount: showAmount(raw.amount)
 		})),
-		range: first && last ? { from: first.date, to: last.date } : null
+		range: first && last ? { from: showDate(first.date), to: showDate(last.date) } : null
 	};
 }
