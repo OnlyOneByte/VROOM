@@ -240,6 +240,9 @@
 								<span class="whitespace-nowrap">{formatBytes(share.photoCapBytes ?? 0)}</span>
 							</p>
 						{/if}
+						{#if financialsTag(share)}
+							<p class="text-xs text-muted-foreground">{financialsTag(share)}</p>
+						{/if}
 					</div>
 					{#if outOfReach(share)}
 						<span class="text-sm text-muted-foreground">{shareLevelLabel(share.level)}</span>
@@ -338,9 +341,6 @@
 						</div>
 					{/if}
 				</div>
-				{#if financialsTag(share)}
-					<p class="mt-1 text-xs text-muted-foreground">{financialsTag(share)}</p>
-				{/if}
 			</div>
 		{/each}
 	</div>
