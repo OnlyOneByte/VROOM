@@ -150,7 +150,6 @@ export async function readableVehicles(
   return readableFrom(resolver, candidates, userId);
 }
 
-// Same answer as readableVehicles(userId) when the session check loaded every member car.
 export async function readableVehiclesAtCheck(c: Context): Promise<ReadableVehicle[]> {
   const userId = c.get('user').id;
   const loaded = memberCarsAtCheck(c);

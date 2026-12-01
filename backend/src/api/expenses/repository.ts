@@ -853,7 +853,6 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     }
   }
 
-  // One grouped read over the widest window; totals, months, recent spend and buckets come from its groups.
   async getSummary(filters: ExpenseSummaryFilters): Promise<ExpenseSummary> {
     try {
       const now = new Date();

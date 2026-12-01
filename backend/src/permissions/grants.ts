@@ -810,7 +810,6 @@ export function primeRequestResolver(
 
 const memberCarsLoaded = new WeakMap<Context, string[]>();
 
-// Every car the user owns or has an accepted share on, when the session check loaded them all.
 export function memberCarsAtCheck(c: Context): string[] | undefined {
   return memberCarsLoaded.get(c);
 }

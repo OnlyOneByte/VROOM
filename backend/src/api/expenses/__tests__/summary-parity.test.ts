@@ -177,7 +177,7 @@ describe('expense summary', () => {
       .where(eq(expenses.userId, ctx.user.id));
     const periods: Period[] = ['7d', '30d', '90d', '1y', 'all'];
     for (const period of periods) {
-      for (const timeZone of [undefined, 'Pacific/Auckland', 'Asia/Kathmandu']) {
+      for (const timeZone of [undefined, 'Pacific/Auckland', 'Asia/Kolkata']) {
         for (const vehicleId of [undefined, carA, carB]) {
           for (const hideFinancials of [false, true]) {
             const filters = { period, timeZone, vehicleId, hideFinancials };
