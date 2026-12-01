@@ -6,7 +6,14 @@ import { countStatements } from '../../db/statement-count';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../test-helpers/http-client';
 import { createInvitee, type Invitee } from '../../test-helpers/invitee';
 import { seedVehicle } from '../../test-helpers/seed';
-import { assignServerRole, grantSnapshot, memberAccessFor, resolverFor } from '../grants';
+import {
+  assignServerRole,
+  grantSnapshot,
+  loadingResolverFor,
+  memberAccessFor,
+  resolverFor,
+  shareRoleId,
+} from '../grants';
 import { PERMISSION_REGISTRY } from '../registry';
 import type { Decision, Resolver, Resource } from '../resolve';
 import { DEMO_ROLE_KEY } from '../roles';
@@ -49,6 +56,7 @@ beforeEach(async () => {
     'allowed',
     'server',
     'disabled',
+    'leftover',
   ]) {
     made.push(await createInvitee(ctx, `snap-${name}`));
   }
@@ -63,7 +71,9 @@ beforeEach(async () => {
     allowed,
     serverOverride,
     disabled,
+    leftover,
   ] = made as [
+    Invitee,
     Invitee,
     Invitee,
     Invitee,
@@ -91,6 +101,13 @@ beforeEach(async () => {
   await override(deniedRead.id, 'vehicle', vehicleId, 'vehicle.read', 'deny');
   await override(allowed.id, 'vehicle', vehicleId, 'vehicle.expense.write', 'allow');
   await override(serverOverride.id, 'server', null, SERVER_PERMISSION, 'allow');
+  for (const holder of [leftover.id, ctx.user.id]) {
+    await ctx.sql.run(
+      'INSERT INTO role_assignments (id, user_id, role_id, scope_id) VALUES (?, ?, ?, ?)',
+      [`ra-${holder}`, holder, shareRoleId('editor'), vehicleId]
+    );
+    await override(holder, 'vehicle', vehicleId, 'vehicle.expense.write', 'allow');
+  }
   await assignServerRole(db(), demoStranger.id, DEMO_ROLE_KEY);
   await db().update(users).set({ disabledAt: new Date() }).where(eq(users.id, disabled.id));
   people = {
@@ -105,6 +122,7 @@ beforeEach(async () => {
     allowed: allowed.id,
     serverOverride: serverOverride.id,
     disabled: disabled.id,
+    leftover: leftover.id,
   };
 }, SETUP_TIMEOUT_MS * 2);
 afterEach(() => ctx.close());
@@ -166,5 +184,37 @@ describe('the one-statement permission snapshot', () => {
     expect(result.vehicles.get('no-such-car')).toBeNull();
     expect(result.vehicles.get(vehicleId)?.member).toBe(true);
     expect(result.server.roles.length).toBeGreaterThan(0);
+  });
+
+  test('car roles and overrides count only through an accepted share', async () => {
+    const none = { roles: [], overrides: [] };
+    for (const userId of [people.leftover, people.owner] as string[]) {
+      const { vehicles } = await grantSnapshot(db(), userId, [vehicleId]);
+      expect(vehicles.get(vehicleId)?.member).toBe(false);
+      expect(vehicles.get(vehicleId)?.grants).toEqual(none);
+    }
+  });
+
+  test('loads cars as they are asked for and refuses any car never loaded', async () => {
+    const resolver = await loadingResolverFor(people.editor as string);
+    const car = (id: string): Resource => ({ kind: 'vehicle', vehicleId: id });
+    const first = await countStatements(() => resolver.load([car(vehicleId)]));
+    expect(first.statements).toBe(1);
+    expect(resolver.can('vehicle.read', car(vehicleId)).allow).toBe(true);
+    expect(() => resolver.can('vehicle.read', car(otherVehicleId))).toThrow();
+    const second = await countStatements(() =>
+      resolver.load([car(vehicleId), car(otherVehicleId)])
+    );
+    expect(second.statements).toBe(1);
+    expect(resolver.can('vehicle.read', car(otherVehicleId)).allow).toBe(true);
+    expect(resolver.can('vehicle.write', car(otherVehicleId)).allow).toBe(false);
+    expect(resolver.can('vehicle.expense.write', car(vehicleId)).allow).toBe(true);
+    const again = await countStatements(() => resolver.load([car(vehicleId), car(otherVehicleId)]));
+    expect(again.statements).toBe(0);
+    await resolver.load([car('no-such-car')]);
+    expect(resolver.can('vehicle.read', car('no-such-car'))).toEqual({
+      allow: false,
+      reason: 'not_found',
+    });
   });
 });
