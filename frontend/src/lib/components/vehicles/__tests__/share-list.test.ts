@@ -426,6 +426,23 @@ describe('ShareList managing existing shares', () => {
 		]);
 	});
 });
+describe('ShareList row menus', () => {
+	test("opening another row's menu while one is open leaves the new one open", async () => {
+		listForVehicle.mockResolvedValue([
+			share({ status: 'accepted', sharedWithName: 'Sam' }),
+			share({ id: 's2', status: 'accepted', sharedWithName: 'Kim' })
+		]);
+		mount();
+		await settle();
+
+		await openMenu('Sam');
+		await fireEvent.click(screen.getByRole('button', { name: 'More for Kim' }));
+		await settle();
+
+		expect(screen.getByRole('dialog', { name: 'Actions for Kim' })).toBeInTheDocument();
+		expect(screen.queryByRole('dialog', { name: 'Actions for Sam' })).toBeNull();
+	});
+});
 describe('ShareList loan and insurance details', () => {
 	test('each person has their own menu item, saved one change at a time', async () => {
 		let finish = () => {};
@@ -444,7 +461,15 @@ describe('ShareList loan and insurance details', () => {
 
 		expect(await loanItems('Kim')).toEqual([]);
 		await pickFromMenu('Sam', 'Show loan and insurance');
-		await pickFromMenu('Sam', 'Show loan and insurance');
+		const busy = await openMenu('Sam');
+		const saving = within(busy).getByRole('button', {
+			name: 'Saving… loan and insurance setting for Sam'
+		});
+		expect(saving).toHaveAttribute('aria-disabled', 'true');
+		expect(within(busy).queryByRole('button', { name: /^(Show|Hide) loan/ })).toBeNull();
+		await fireEvent.click(saving);
+		await fireEvent.keyDown(busy, { key: 'Escape' });
+		await settle();
 
 		expect(setFinancials).toHaveBeenCalledTimes(1);
 		expect(setFinancials).toHaveBeenCalledWith('s1', true);

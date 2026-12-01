@@ -170,6 +170,29 @@ describe('per-person permissions on a shared car', () => {
 		);
 	});
 
+	test('with a custom role on top of the level, the description names it and compares with their roles', async () => {
+		api.people.mockResolvedValueOnce([
+			sam({
+				roles: [
+					{ id: 'builtin_editor', key: 'editor', name: 'Editor', builtIn: true },
+					{ id: 'custom-weekend', key: null, name: 'Weekend driver', builtIn: false }
+				]
+			})
+		]);
+		open();
+		await screen.findByText('Log trips');
+		expect(screen.getByRole('dialog', { name: 'Sam' })).toHaveAccessibleDescription(
+			'Sam is an Editor on Daily Driver, with the Weekend driver role too. Change a single permission below to give Sam more or less than their roles do.'
+		);
+	});
+
+	test("each row's result line describes its choice, so the new result is read after a change", async () => {
+		open();
+
+		const group = await screen.findByRole('radiogroup', { name: 'Log trips for Sam' });
+		expect(group).toHaveAccessibleDescription('On from Editor');
+	});
+
 	test('an area counts how many of its permissions are changed for this person', async () => {
 		api.people.mockResolvedValue([
 			sam({ overrides: [{ permission: 'vehicle.trip.write', effect: 'deny' }], permissions: [] })

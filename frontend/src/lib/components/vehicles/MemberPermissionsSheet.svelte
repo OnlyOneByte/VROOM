@@ -70,6 +70,9 @@
 	let explain = $derived(explainer(descriptors));
 	let level = $derived(person?.roles.find(r => r.key && SHARE_ROLE_KEYS.has(r.key))?.name);
 	let article = $derived(/^[AEIOU]/.test(level ?? '') ? 'an' : 'a');
+	let extraRoles = $derived(
+		person?.roles.filter(r => !(r.key && SHARE_ROLE_KEYS.has(r.key))).map(r => r.name) ?? []
+	);
 	const areaOf = (d: PermissionDescriptor) => AREAS[d.id.split('.')[1] ?? ''] ?? 'Car';
 	let groups = $derived.by(() => {
 		const rows = descriptors.filter(d => d.scope === 'vehicle' && d.grantable);
@@ -184,7 +187,12 @@
 		<Sheet.Header>
 			<Sheet.Title>{name}</Sheet.Title>
 			<Sheet.Description>
-				{#if level}
+				{#if level && extraRoles.length > 0}
+					{name} is {article} <strong>{level}</strong> on {vehicleName}, with the
+					{new Intl.ListFormat('en', { type: 'conjunction' }).format(extraRoles)}
+					{extraRoles.length > 1 ? 'roles' : 'role'} too. Change a single permission below to give
+					{name} more or less than their roles do.
+				{:else if level}
 					{name} is {article} <strong>{level}</strong> on {vehicleName}. Change a single permission
 					below to give {name} more or less than {level}s get.
 				{:else}
@@ -315,12 +323,15 @@
 										>
 											<div class="min-w-0 flex-1">
 												<p class="text-sm font-medium">{row.label}</p>
-												<p class="text-xs text-muted-foreground">{state.detail}</p>
+												<p id="result-{row.id}" class="text-xs text-muted-foreground">
+													{state.detail}
+												</p>
 											</div>
 											<Segmented
 												value={choiceOf(row.id)}
 												options={CHOICES}
 												label="{row.label} for {name}"
+												describedby="result-{row.id}"
 												readonly={saving}
 												onValueChange={choice => choose(row.id, choice)}
 											/>

@@ -75,6 +75,24 @@ describe('ShareList revoke', () => {
 		expect(within(dialog).getByRole('button', { name: 'Cancel invitation' })).toBeInTheDocument();
 	});
 
+	test('Cancel in the confirm dialog puts focus back on the row’s ⋯ button', async () => {
+		render(ShareList, {
+			props: { vehicleId: 'v1', vehicleName: 'Daily Driver' }
+		});
+
+		await pickFromMenu('Remove access…');
+		const dialog = await screen.findByRole('alertdialog');
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		await waitFor(() =>
+			expect(document.activeElement).toBe(
+				screen.getByRole('button', { name: 'More for friend@example.com' })
+			)
+		);
+		expect(revoke).not.toHaveBeenCalled();
+	});
+
 	test('a failed revoke keeps the dialog open so the user can retry', async () => {
 		revoke.mockRejectedValueOnce(new Error('boom'));
 		render(ShareList, {

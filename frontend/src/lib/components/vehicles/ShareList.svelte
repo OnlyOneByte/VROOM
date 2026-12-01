@@ -7,7 +7,15 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
-	import { Ellipsis, Eye, EyeOff, Users, Trash2, SlidersHorizontal } from '@lucide/svelte';
+	import {
+		Ellipsis,
+		Eye,
+		EyeOff,
+		LoaderCircle,
+		Users,
+		Trash2,
+		SlidersHorizontal
+	} from '@lucide/svelte';
 	import MemberPermissionsSheet from './MemberPermissionsSheet.svelte';
 	import { toast } from 'svelte-sonner';
 	import { shareApi } from '#lib/services/share-api.ts';
@@ -281,7 +289,13 @@
 								</Select.Root>
 							{/if}
 							<Popover.Root
-								bind:open={() => menuFor === share.id, open => (menuFor = open ? share.id : null)}
+								bind:open={
+									() => menuFor === share.id,
+									open => {
+										if (open) menuFor = share.id;
+										else if (menuFor === share.id) menuFor = null;
+									}
+								}
 							>
 								<Popover.Trigger>
 									{#snippet child({ props })}
@@ -311,18 +325,32 @@
 										</Button>
 									{/if}
 									{#if togglesFinancials(share)}
-										<Button
-											variant="ghost"
-											class="h-10 w-full justify-start"
-											onclick={() => fromMenu(() => setFinancials(share, !share.showsFinancials))}
-										>
-											{#if share.showsFinancials}<EyeOff />{:else}<Eye />{/if}
-											{share.showsFinancials ? 'Hide' : 'Show'} loan and insurance<span
-												class="sr-only"
+										{#if financialsId === share.id}
+											<Button
+												variant="ghost"
+												class="h-10 w-full justify-start"
+												aria-disabled="true"
+												data-testid="financials-saving"
 											>
-												{` for ${personLabel(share)}`}
-											</span>
-										</Button>
+												<LoaderCircle class="animate-spin" />
+												Saving…<span class="sr-only">
+													{` loan and insurance setting for ${personLabel(share)}`}
+												</span>
+											</Button>
+										{:else}
+											<Button
+												variant="ghost"
+												class="h-10 w-full justify-start"
+												onclick={() => fromMenu(() => setFinancials(share, !share.showsFinancials))}
+											>
+												{#if share.showsFinancials}<EyeOff />{:else}<Eye />{/if}
+												{share.showsFinancials ? 'Hide' : 'Show'} loan and insurance<span
+													class="sr-only"
+												>
+													{` for ${personLabel(share)}`}
+												</span>
+											</Button>
+										{/if}
 									{/if}
 									<Button
 										variant="ghost"
