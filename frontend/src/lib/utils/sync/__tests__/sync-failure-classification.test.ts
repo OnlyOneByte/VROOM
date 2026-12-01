@@ -24,14 +24,12 @@ let saveOfflineExpenses: StorageModule['saveOfflineExpenses'];
 let onlineStatus: OfflineStoreModule['onlineStatus'];
 let syncState: OfflineStoreModule['syncState'];
 
-const MODULE_LOAD_TIMEOUT_MS = 60_000;
-
 beforeEach(async () => {
 	vi.resetModules();
 	({ syncManager, syncConfig } = await import('../sync-manager'));
 	({ loadOfflineExpenses, saveOfflineExpenses } = await import('../../offline-storage'));
 	({ onlineStatus, syncState } = await import('../../../stores/offline.svelte'));
-}, MODULE_LOAD_TIMEOUT_MS);
+});
 
 const mockFetch = vi.fn();
 global.fetch = mockFetch;

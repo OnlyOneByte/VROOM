@@ -49,8 +49,6 @@ async function freshGraph() {
 	return { storage, onlineStatus, syncManager };
 }
 
-const MODULE_LOAD_TIMEOUT_MS = 60_000;
-
 describe('setupAutoSync — delivery at app open', () => {
 	let graph: Awaited<ReturnType<typeof freshGraph>>;
 
@@ -62,7 +60,7 @@ describe('setupAutoSync — delivery at app open', () => {
 		);
 		graph = await freshGraph();
 		vi.useFakeTimers();
-	}, MODULE_LOAD_TIMEOUT_MS);
+	});
 
 	afterEach(() => {
 		vi.useRealTimers();

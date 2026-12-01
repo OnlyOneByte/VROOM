@@ -15,7 +15,6 @@ let sync: SyncModule;
 let storage: StorageModule;
 let offline: OfflineStoreModule;
 
-const MODULE_LOAD_TIMEOUT_MS = 60_000;
 const RETRY_DELAY_MS = 100;
 
 type Call = { method: string; url: string; body: Record<string, unknown> | undefined };
@@ -105,7 +104,7 @@ beforeEach(async () => {
 		retryDelay: RETRY_DELAY_MS,
 		conflictResolution: 'ask_user'
 	};
-}, MODULE_LOAD_TIMEOUT_MS);
+});
 
 afterEach(() => {
 	vi.useRealTimers();

@@ -111,8 +111,6 @@ function posts(): Array<Record<string, unknown>> {
 		.map(([, init]) => JSON.parse((init as { body: string }).body));
 }
 
-const MODULE_LOAD_TIMEOUT_MS = 60_000;
-
 let storage: typeof import('../../offline-storage');
 let syncManager: (typeof import('../sync-manager'))['syncManager'];
 
@@ -134,7 +132,7 @@ describe('offline photo delivery', () => {
 			conflictResolution: 'ask_user'
 		};
 		uploadPhoto.mockResolvedValue({ id: 'photo' });
-	}, MODULE_LOAD_TIMEOUT_MS);
+	});
 
 	afterEach(() => {
 		vi.unstubAllGlobals();
@@ -264,7 +262,7 @@ describe('conflicts the day-window lookup cannot see', () => {
 		const { onlineStatus, syncState } = await import('../../../stores/offline.svelte');
 		onlineStatus.current = true;
 		syncState.current = 'idle';
-	}, MODULE_LOAD_TIMEOUT_MS);
+	});
 
 	function serveLookupThenCreate(created: ReturnType<typeof serverRow>): void {
 		mockFetch.mockImplementation((_url: string, init?: { method?: string }) =>
