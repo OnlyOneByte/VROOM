@@ -304,7 +304,7 @@
 	const demo = $derived(authStore.user?.demo === true);
 	const shownEntry = $derived(form.groupId ? form.groupLegs[0] : form.originalExpense);
 	const mayDelete = $derived(shownEntry?.canDelete === true);
-	const mayEdit = $derived(!form.isEditMode || shownEntry?.canEdit === true);
+	const mayEdit = $derived(!form.isEditMode || demo || shownEntry?.canEdit === true);
 
 	async function save() {
 		if (demo || !mayEdit) return;
@@ -399,6 +399,18 @@
 	);
 </script>
 
+{#snippet editPhotos()}
+	{#if form.originalExpense}
+		{#await loadPhotoSection() then { default: ExpensePhotoSection }}
+			<ExpensePhotoSection entityType="expense" entityId={form.originalExpense.id} />
+		{:catch}
+			<p class="text-sm text-destructive" role="alert" data-testid="photo-section-load-error">
+				Couldn't load photos. Check your connection and reload.
+			</p>
+		{/await}
+	{/if}
+{/snippet}
+
 {#snippet detailsBody()}
 	<fieldset
 		disabled={form.isGroupEditMode}
@@ -432,17 +444,7 @@
 		{/await}
 	</fieldset>
 
-	{#if form.isEditMode}
-		{#if form.originalExpense}
-			{#await loadPhotoSection() then { default: ExpensePhotoSection }}
-				<ExpensePhotoSection entityType="expense" entityId={form.originalExpense.id} />
-			{:catch}
-				<p class="text-sm text-destructive" role="alert" data-testid="photo-section-load-error">
-					Couldn't load photos. Check your connection and reload.
-				</p>
-			{/await}
-		{/if}
-	{:else if form.queuedPhotosUnreadable && form.queuedExpense?.clientId}
+	{#if !form.isEditMode && form.queuedPhotosUnreadable && form.queuedExpense?.clientId}
 		{@const clientId = form.queuedExpense.clientId}
 		<div class="space-y-2" data-testid="queued-photos-unreadable">
 			<h2 class="text-sm font-medium text-foreground">Photos & receipts</h2>
@@ -463,7 +465,7 @@
 				{#if photosRetryFailed}Still couldn't load them. Try again in a moment.{/if}
 			</p>
 		</div>
-	{:else}
+	{:else if !form.isEditMode}
 		<div bind:this={photoPicker}>
 			<PendingPhotoPreview
 				files={form.pendingFiles}
@@ -734,9 +736,22 @@
 						? 'space-y-5'
 						: 'space-y-5 sm:rounded-lg sm:border sm:bg-card sm:p-6'}
 			>
+				{#if !mayEdit}
+					<p
+						id="read-only-note"
+						class="flex items-start gap-2 rounded-lg border bg-muted/50 p-4 text-sm text-foreground"
+						data-testid="read-only-note"
+					>
+						<Info class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+						You can see this expense, but not edit it.
+					</p>
+				{/if}
 				<fieldset
 					disabled={!mayEdit}
-					class="min-w-0 {quickAdd ? 'space-y-4 sm:space-y-6' : 'space-y-5'}"
+					aria-describedby={mayEdit ? undefined : 'read-only-note'}
+					class="min-w-0 {quickAdd ? 'space-y-4 sm:space-y-6' : 'space-y-5'} {mayEdit
+						? ''
+						: '[&_[role=combobox]:disabled]:opacity-100 [&_input:disabled]:opacity-100 [&_textarea:disabled]:opacity-100'}"
 				>
 					{#if quickAdd}
 						{@render amountField()}
@@ -989,6 +1004,10 @@
 						</FormFieldError>
 					{/if}
 				</fieldset>
+
+				{#if form.isEditMode}
+					{@render editPhotos()}
+				{/if}
 
 				<ExpenseSaveRow
 					isSubmitting={form.isSubmitting}

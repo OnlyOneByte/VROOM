@@ -854,12 +854,16 @@ describe('ExpenseForm edit mode', () => {
 		await renderEdit({ ...EXISTING, canEdit: false });
 
 		expect(await screen.findByTestId('read-only-note')).toHaveTextContent(
-			'You can see this expense, but not change it.'
+			'You can see this expense, but not edit it.'
 		);
 		expect(screen.queryByRole('button', { name: /save (expense|changes)/i })).toBeNull();
 		expect(screen.queryByRole('button', { name: /duplicate/i })).toBeNull();
 		expect(field('amount')).toBeDisabled();
-		expect(field('description')).toBeDisabled();
+		expect(field('amount').closest('fieldset')).toHaveAccessibleDescription(
+			'You can see this expense, but not edit it.'
+		);
+		expect(await screen.findByRole('button', { name: /upload/i })).toBeEnabled();
+		await vi.waitFor(() => expect(field('description')).toBeDisabled());
 		await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
 		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/expenses'));
 		expect(updateExpense).not.toHaveBeenCalled();

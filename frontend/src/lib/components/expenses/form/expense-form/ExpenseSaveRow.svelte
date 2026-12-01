@@ -39,11 +39,10 @@
 {/snippet}
 
 {#if readOnly}
-	<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-		<p class="text-sm text-muted-foreground" data-testid="read-only-note">
-			You can see this expense, but not change it.
-		</p>
-		<Button type="button" variant="outline" onclick={onCancel} class="h-10 px-5">Back</Button>
+	<div class="flex justify-end">
+		<Button type="button" variant="outline" onclick={onCancel} class="h-10 w-full px-5 sm:w-auto">
+			Back
+		</Button>
 	</div>
 {:else if quick}
 	<div
