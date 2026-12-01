@@ -20,7 +20,7 @@
 		"/privacypolicy": 127,
 		"/profile": 154,
 		"/reminders": 205,
-		"/settings": 200,
+		"/settings": 201,
 		"/settings/ai": 188,
 		"/settings/providers/new": 190,
 		"/settings/providers/[id]/edit": 192,
