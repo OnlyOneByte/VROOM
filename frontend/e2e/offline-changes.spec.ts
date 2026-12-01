@@ -139,7 +139,7 @@ test.describe('Changing a synced expense while offline', () => {
 		expect(writes.at(-1)!.postDataJSON()).toMatchObject({ expenseAmount: 120 });
 	});
 
-	test('a delete made offline keeps its 5 s Undo, then waits and syncs on reconnect', async ({
+	test('a delete made offline keeps its Undo window, then waits and syncs on reconnect', async ({
 		page
 	}) => {
 		const writes = await watchOil(page);
