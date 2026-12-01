@@ -9,6 +9,7 @@ vi.mock('#lib/services/expense-api.ts', () => ({
 
 import { expenseApi } from '#lib/services/expense-api.ts';
 import { ApiError, REQUEST_TIMEOUT_MESSAGE } from '#lib/utils/error-handling.ts';
+import { UNDO_WINDOW_MS } from '#lib/utils/pending-deletes.svelte.ts';
 import {
 	applyMyChanges,
 	reloadLatest,
@@ -178,7 +179,7 @@ describe('editing an expense updates the row while the PUT runs', () => {
 			.mockResolvedValueOnce(saved);
 		scheduleEdit(saved, changed, payload, { message: 'Saved $55.00 for Sparky' });
 		const toast = notices()[0] ?? {};
-		expect(toast).toMatchObject({ message: 'Saved $55.00 for Sparky', duration: 5000 });
+		expect(toast).toMatchObject({ message: 'Saved $55.00 for Sparky', duration: UNDO_WINDOW_MS });
 		await vi.waitFor(() => expect(expenseApi.updateExpense).toHaveBeenCalledTimes(1));
 
 		(toast['action'] as { label: string; onClick: () => void }).onClick();
@@ -384,7 +385,7 @@ describe('editing an expense updates the row while the PUT runs', () => {
 			type: 'success',
 			message: 'Expense updated successfully',
 			toastId: 'expense-edit-e1',
-			duration: 5000,
+			duration: UNDO_WINDOW_MS,
 			action: { label: 'Undo' }
 		});
 	});
