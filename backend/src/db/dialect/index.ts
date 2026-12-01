@@ -210,8 +210,8 @@ function columnDefault(column: Column): unknown {
   const hasStatic = column.default !== null && column.default !== undefined;
   if (hasStatic && ACTIVE_DIALECT !== 'pg') return column.default;
   if (column.defaultFn !== undefined) return column.defaultFn();
+  if (!column.default && column.onUpdateFn !== undefined) return column.onUpdateFn();
   if (hasStatic) return column.default;
-  if (column.onUpdateFn !== undefined) return column.onUpdateFn();
   return NO_DEFAULT;
 }
 

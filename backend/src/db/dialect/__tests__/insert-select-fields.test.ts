@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import { type SQL, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
-import { pgTable, text as pgText } from 'drizzle-orm/pg-core';
+import { integer as pgInteger, pgTable, text as pgText } from 'drizzle-orm/pg-core';
 import { drizzle as pgDrizzle } from 'drizzle-orm/pg-proxy';
 import { integer, SQLiteSyncDialect, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { ACTIVE_DIALECT } from '../active';
@@ -21,6 +21,9 @@ const table = sqliteTable('defaults_probe', {
   both: text('both')
     .default('static')
     .$defaultFn(() => 'fn'),
+  falsyAndUpdate: integer('falsy_and_update')
+    .default(0)
+    .$onUpdateFn(() => 5),
   noDefault: text('no_default'),
   flag: integer('flag', { mode: 'boolean' }),
   at: integer('at', { mode: 'timestamp' }),
@@ -48,17 +51,24 @@ const pgTable_ = pgTable('defaults_probe', {
   both: pgText('both')
     .default('static')
     .$defaultFn(() => 'fn'),
+  falsyAndUpdate: pgInteger('falsy_and_update')
+    .default(0)
+    .$onUpdateFn(() => 5),
 });
 
 describe('insert-select values', () => {
-  test('a column with both defaults takes the one the active database insert would', () => {
+  test('columns with competing defaults take what the active database insert would', () => {
     const pgInsert = pgDrizzle(async () => ({ rows: [] }))
       .insert(pgTable_)
       .values({})
       .toSQL();
-    expect(pgInsert.params).toEqual(['fn']);
-    const query = dialect.sqlToQuery(insertSelectFields(table, { id: 'row' }).both as SQL);
-    expect(query.params).toEqual([ACTIVE_DIALECT === 'pg' ? 'fn' : 'static']);
+    expect(pgInsert.params).toEqual(['fn', 5]);
+    const fields = insertSelectFields(table, { id: 'row' });
+    const params = (name: 'both' | 'falsyAndUpdate') =>
+      dialect.sqlToQuery(fields[name] as SQL).params;
+    const onPg = ACTIVE_DIALECT === 'pg';
+    expect(params('both')).toEqual([onPg ? 'fn' : 'static']);
+    expect(params('falsyAndUpdate')).toEqual([onPg ? 5 : 0]);
   });
 
   test.skipIf(ACTIVE_DIALECT === 'pg')(
