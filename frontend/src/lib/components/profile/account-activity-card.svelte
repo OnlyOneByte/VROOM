@@ -64,7 +64,8 @@
 		session_ended: LogOut,
 		other_sessions_ended: LogOut,
 		account_disabled: Shield,
-		account_enabled: Shield
+		account_enabled: Shield,
+		signed_out_by_admin: LogOut
 	};
 
 	function methodName(id: string | null) {
@@ -88,6 +89,8 @@
 				return 'An admin turned this account off';
 			case 'account_enabled':
 				return 'An admin turned this account back on';
+			case 'signed_out_by_admin':
+				return 'An admin signed this account out everywhere';
 			default:
 				return 'Account change';
 		}
@@ -99,6 +102,7 @@
 				if (event.count === null) return '';
 				return event.count === 1 ? '1 other device' : `${event.count} other devices`;
 			case 'account_disabled':
+			case 'signed_out_by_admin':
 				if (!event.count) return '';
 				return event.count === 1 ? 'Signed out 1 device' : `Signed out ${event.count} devices`;
 			case 'signed_in_new_browser':
@@ -200,7 +204,8 @@
 					{@const askable =
 						event.session?.current !== true &&
 						event.kind !== 'account_disabled' &&
-						event.kind !== 'account_enabled'}
+						event.kind !== 'account_enabled' &&
+						event.kind !== 'signed_out_by_admin'}
 					<li class="flex min-h-14 items-center gap-3 py-2">
 						<div class="grid size-9 shrink-0 place-items-center rounded-full bg-sunk">
 							<Icon class="size-5 text-muted-foreground" aria-hidden="true" />

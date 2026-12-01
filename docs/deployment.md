@@ -772,7 +772,7 @@ An admin chooses who can create an account. The setting lives in Settings → Se
 
 ## Turning accounts off
 
-Anyone whose role holds `server.users.manage` (admins, by default) can turn an account off and back on (API: `POST /api/v1/admin/users/:id/disable` and `/enable`). `GET /api/v1/admin/users` lists accounts with their server role, status, when they were created and last seen, and how many vehicles and expenses they have; it shows nothing else from them.
+Anyone whose role holds `server.users.manage` (admins, by default) can turn an account off and back on (API: `POST /api/v1/admin/users/:id/disable` and `/enable`), and can sign an account out on every device without turning it off (`POST /api/v1/admin/users/:id/sessions/end`; it can sign in again straight away). `GET /api/v1/admin/users` lists accounts with their server role, status, sign-in methods, when they were created and last seen, how many sessions they have, and how many vehicles they own, vehicles shared with them and expenses they have; it shows nothing else from them. Only someone who can manage roles can turn off or sign out an account that can manage roles.
 
 - **Turning an account off** signs it out everywhere, removes its notification subscriptions and pauses its calendar links until it is turned back on. It can't sign in again until it is turned back on. Its data is kept, and people its vehicles are shared with can still see them.
 - **Limits:** you can't turn off your own account or the demo account. Only someone who can manage roles can turn off an account that can manage roles, and the server always keeps at least one.

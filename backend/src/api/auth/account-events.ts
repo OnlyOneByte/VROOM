@@ -17,7 +17,8 @@ export type AccountEventKind =
   | 'session_ended'
   | 'other_sessions_ended'
   | 'account_disabled'
-  | 'account_enabled';
+  | 'account_enabled'
+  | 'signed_out_by_admin';
 
 export interface AccountEventDetails {
   device?: string | null;
