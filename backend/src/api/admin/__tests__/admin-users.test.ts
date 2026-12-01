@@ -7,6 +7,7 @@ import {
   expenses,
   pushSubscriptions,
   sessions,
+  userProviders,
   users,
 } from '../../../db/schema';
 import { assignServerRole, keepingARoleManager } from '../../../permissions/grants';
@@ -100,6 +101,9 @@ describe('listing accounts', () => {
           'id',
           'lastSeenAt',
           'roles',
+          'sessionCount',
+          'sharedVehicleCount',
+          'signInMethods',
           'status',
           'vehicleCount',
         ].sort()
@@ -121,6 +125,55 @@ describe('listing accounts', () => {
     expect(listed.find((row) => row.id === seen.id)).toMatchObject({
       lastSeenAt: '2023-11-14T22:13:20.000Z',
     });
+  });
+
+  test('counts vehicles shared with each account, its live sessions and its sign-in methods', async () => {
+    const vehicleId = await seedVehicle(ctx);
+    const sharee = await createInvitee(ctx, 'shared-with');
+    await sharee.acceptShare(vehicleId, 'viewer');
+    await db()
+      .insert(userProviders)
+      .values([
+        {
+          userId: sharee.id,
+          domain: 'auth',
+          providerType: 'github',
+          providerAccountId: 'gh-1',
+          displayName: 'GitHub',
+          credentials: '',
+        },
+        {
+          userId: sharee.id,
+          domain: 'auth',
+          providerType: 'google',
+          providerAccountId: 'g-1',
+          displayName: 'Google',
+          credentials: '',
+        },
+        {
+          userId: sharee.id,
+          domain: 'storage',
+          providerType: 'webdav',
+          displayName: 'Backups',
+          credentials: '',
+        },
+      ]);
+    const expired = await createInvitee(ctx, 'expired');
+    await db().update(sessions).set({ expiresAt: 1 }).where(eq(sessions.userId, expired.id));
+
+    const res = await admin('GET', '/api/v1/admin/users');
+    const listed = ((await res.json()) as { data: Record<string, unknown>[] }).data;
+    expect(listed.find((row) => row.id === sharee.id)).toMatchObject({
+      vehicleCount: 0,
+      sharedVehicleCount: 1,
+      sessionCount: 1,
+      signInMethods: ['github', 'google'],
+    });
+    expect(listed.find((row) => row.id === ctx.user.id)).toMatchObject({
+      vehicleCount: 1,
+      sharedVehicleCount: 0,
+    });
+    expect(listed.find((row) => row.id === expired.id)).toMatchObject({ sessionCount: 0 });
   });
 
   test('is only for those who may see accounts', async () => {
@@ -304,5 +357,95 @@ describe('turning an account back on', () => {
     const member = await createInvitee(ctx, 'on');
     expect((await admin('POST', `/api/v1/admin/users/${member.id}/enable`)).status).toBe(200);
     expect(await auditActions(member.id)).toEqual([]);
+  });
+});
+
+async function sessionCountOf(id: string) {
+  return (await db().select().from(sessions).where(eq(sessions.userId, id))).length;
+}
+
+describe('signing an account out everywhere', () => {
+  test('ends every session, records it and tells the account', async () => {
+    const member = await createInvitee(ctx, 'everywhere');
+    await requestAs(ctx, member.id);
+    expect(await sessionCountOf(member.id)).toBe(2);
+
+    const res = await admin('POST', `/api/v1/admin/users/${member.id}/sessions/end`);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { data: unknown }).data).toEqual({ id: member.id, ended: 2 });
+    expect(await sessionCountOf(member.id)).toBe(0);
+    expect((await member.request('GET', '/api/v1/vehicles')).status).toBe(401);
+    expect(await disabledAtOf(member.id)).toBeNull();
+    expect(await auditActions(member.id)).toEqual(['account.sessions_ended']);
+    const [row] = await db()
+      .select({ details: auditEvents.details, actor: auditEvents.actorUserId })
+      .from(auditEvents)
+      .where(eq(auditEvents.targetId, member.id));
+    expect(row?.actor).toBe(ctx.user.id);
+    const details = typeof row?.details === 'string' ? JSON.parse(row.details) : row?.details;
+    expect(details).toEqual({ count: 2 });
+    expect(await eventKinds(member.id)).toEqual(['signed_out_by_admin']);
+    const fresh = await requestAs(ctx, member.id);
+    expect((await fresh.request('GET', '/api/v1/vehicles')).status).toBe(200);
+  });
+
+  test('an account with no sessions records nothing', async () => {
+    const member = await createInvitee(ctx, 'idle');
+    await db().delete(sessions).where(eq(sessions.userId, member.id));
+    const res = await admin('POST', `/api/v1/admin/users/${member.id}/sessions/end`);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { data: unknown }).data).toEqual({ id: member.id, ended: 0 });
+    expect(await auditActions(member.id)).toEqual([]);
+    expect(await eventKinds(member.id)).toEqual([]);
+  });
+
+  test('you cannot sign yourself out from here', async () => {
+    const res = await admin('POST', `/api/v1/admin/users/${ctx.user.id}/sessions/end`);
+    expect(res.status).toBe(409);
+    expect(await sessionCountOf(ctx.user.id)).toBeGreaterThan(0);
+    expect(await auditActions(ctx.user.id)).toEqual([]);
+  });
+
+  test('an account that can manage roles needs someone who can too', async () => {
+    const support = await createInvitee(ctx, 'support-out');
+    const role = await admin('POST', '/api/v1/roles', {
+      scope: 'server',
+      name: 'Support',
+      permissions: ['server.users.manage'],
+    });
+    const roleId = ((await role.json()) as { data: { id: string } }).data.id;
+    await admin('POST', '/api/v1/role-assignments', { userId: support.id, roleId });
+    const member = await createInvitee(ctx, 'helped-out');
+    const other = await secondAdmin();
+
+    expect(
+      (await support.request('POST', `/api/v1/admin/users/${other.id}/sessions/end`)).status
+    ).toBe(403);
+    expect(await sessionCountOf(other.id)).toBeGreaterThan(0);
+    expect(await auditActions(other.id)).toEqual([]);
+    expect(
+      (await support.request('POST', `/api/v1/admin/users/${member.id}/sessions/end`)).status
+    ).toBe(200);
+    expect(await sessionCountOf(member.id)).toBe(0);
+  });
+
+  test('members, signed-out callers, the demo account and unknown accounts are refused', async () => {
+    const member = await createInvitee(ctx, 'plain-out');
+    const target = await createInvitee(ctx, 'target-out');
+    expect(
+      (await member.request('POST', `/api/v1/admin/users/${target.id}/sessions/end`)).status
+    ).toBe(403);
+    expect((await ctx.anon('POST', `/api/v1/admin/users/${target.id}/sessions/end`)).status).toBe(
+      401
+    );
+    expect(await sessionCountOf(target.id)).toBeGreaterThan(0);
+    await ctx.sql.run(
+      'INSERT INTO users (id, email, display_name) VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
+      [DEMO_USER_ID, 'demo@example.com', 'Demo']
+    );
+    expect((await admin('POST', `/api/v1/admin/users/${DEMO_USER_ID}/sessions/end`)).status).toBe(
+      404
+    );
+    expect((await admin('POST', '/api/v1/admin/users/nobody/sessions/end')).status).toBe(404);
   });
 });
