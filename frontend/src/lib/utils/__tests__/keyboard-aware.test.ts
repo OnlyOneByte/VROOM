@@ -1,0 +1,84 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { keyboardAware } from '../keyboard-aware';
+
+const SCREEN = 800;
+const KEYBOARD = 320;
+
+class FakeViewport extends EventTarget {
+	height = SCREEN;
+	offsetTop = 0;
+}
+
+let viewport: FakeViewport;
+let scrollBy: ReturnType<typeof vi.fn>;
+let bar: HTMLElement;
+let field: HTMLInputElement;
+let action: { destroy: () => void };
+const originalScrollBy = window.scrollBy;
+
+const rect = (top: number, height: number) =>
+	({ top, bottom: top + height, left: 0, right: 375, width: 375, height, x: 0, y: top }) as DOMRect;
+
+const frames = () => new Promise(resolve => setTimeout(resolve, 40));
+
+beforeEach(() => {
+	viewport = new FakeViewport();
+	Object.defineProperty(window, 'visualViewport', { value: viewport, configurable: true });
+	Object.defineProperty(window, 'innerHeight', { value: SCREEN, configurable: true });
+	vi.stubGlobal('requestAnimationFrame', (cb: (time: number) => void) => setTimeout(() => cb(0), 0));
+	vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
+	scrollBy = vi.fn();
+	window.scrollBy = scrollBy as unknown as typeof window.scrollBy;
+
+	field = document.createElement('input');
+	bar = document.createElement('div');
+	document.body.append(field, bar);
+	vi.spyOn(field, 'getBoundingClientRect').mockReturnValue(rect(600, 44));
+	vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue(rect(SCREEN - KEYBOARD - 70, 70));
+	action = keyboardAware(bar);
+});
+
+afterEach(() => {
+	action.destroy();
+	field.remove();
+	bar.remove();
+	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
+	window.scrollBy = originalScrollBy;
+});
+
+function openKeyboard() {
+	viewport.height = SCREEN - KEYBOARD;
+	viewport.dispatchEvent(new Event('resize'));
+}
+
+describe('keyboardAware', () => {
+	test('while the keyboard is up for a field, the bar is marked and the field is scrolled above it', async () => {
+		field.focus();
+		openKeyboard();
+		await frames();
+
+		expect(bar).toHaveAttribute('data-keyboard-open');
+		const visibleBottom = SCREEN - KEYBOARD - 70;
+		expect(scrollBy).toHaveBeenCalledWith({ top: 644 - visibleBottom + 12, behavior: 'instant' });
+	});
+
+	test('the mark clears when the keyboard closes', async () => {
+		field.focus();
+		openKeyboard();
+		await frames();
+		viewport.height = SCREEN;
+		viewport.dispatchEvent(new Event('resize'));
+		await frames();
+
+		expect(bar).not.toHaveAttribute('data-keyboard-open');
+	});
+
+	test('a shorter viewport with no field focused is not taken for a keyboard', async () => {
+		openKeyboard();
+		await frames();
+
+		expect(bar).not.toHaveAttribute('data-keyboard-open');
+		expect(scrollBy).not.toHaveBeenCalled();
+	});
+});
