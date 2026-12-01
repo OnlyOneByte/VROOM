@@ -5,7 +5,7 @@
 
 	export const DEFAULT_CHARGING_FUEL_TYPE = 'Electric';
 
-	export const ODOMETER_CHECK = "That's much higher than usual. Check the odometer?";
+	export const ODOMETER_CHECK = "That's more than almost any car gets. Check the odometer?";
 
 	export interface EnergyCapabilities {
 		canFuel: boolean;
@@ -179,9 +179,10 @@
 	let efficiency = $derived.by(() => {
 		if (!showMpgCalculation) return null;
 		if (!charging && calculatedMpg) {
+			const rating = rateFuelEfficiency(calculatedMpg, distanceUnit, volumeUnit);
 			return {
 				text: `${calculatedMpg} ${getFuelEfficiencyLabel(distanceUnit, volumeUnit)}`,
-				rating: rateFuelEfficiency(calculatedMpg, distanceUnit, volumeUnit),
+				rating: rating === 'check' && trackCharging ? 'excellent' : rating,
 				low: 'Low fuel efficiency - consider a maintenance check.',
 				excellent: 'Excellent fuel efficiency!'
 			};

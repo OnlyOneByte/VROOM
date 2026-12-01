@@ -262,6 +262,30 @@ describe('ProviderForm name', () => {
 		expect(suggested).toMatch(/^My /);
 		expect(createProvider.mock.calls[0]?.[0]?.displayName).toBe(suggested);
 	});
+
+	test('clearing the name of a saved storage keeps its stored name', async () => {
+		render(ProviderForm, {
+			props: {
+				providerId: 's3-1',
+				existingProvider: {
+					id: 's3-1',
+					domain: 'storage',
+					providerType: 's3',
+					displayName: 'Bucket',
+					status: 'active',
+					config: { endpoint: 'https://s3.example.com', bucket: 'vroom', region: 'eu-1' },
+					createdAt: '2026-01-01T00:00:00.000Z'
+				}
+			}
+		});
+		await vi.waitFor(() =>
+			expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Bucket')
+		);
+		await type('Name', '   ');
+		await fireEvent.click(saveButton());
+		await vi.waitFor(() => expect(updateProvider).toHaveBeenCalled());
+		expect(updateProvider.mock.calls[0]?.[1]?.displayName).toBe('Bucket');
+	});
 });
 
 describe('ProviderForm save reason for Google storage', () => {

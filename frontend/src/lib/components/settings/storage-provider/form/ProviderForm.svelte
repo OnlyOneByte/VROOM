@@ -237,7 +237,8 @@
 	let defaultName = $derived(
 		`My ${providerTypes.find(p => p.id === selectedType)?.label ?? 'storage'}`
 	);
-	let saveName = $derived(displayName.trim() || defaultName);
+	let storedName = $derived(existingProvider?.displayName || defaultName);
+	let saveName = $derived(displayName.trim() || (isEditMode ? storedName : defaultName));
 
 	let canSave = $derived.by(() => {
 		if (!selectedType) return false;
@@ -398,7 +399,7 @@
 		isDeleting = true;
 		try {
 			await providerApi.deleteProvider(providerId, { force });
-			appStore.showSuccess(`${saveName} removed`);
+			appStore.showSuccess(`${storedName} removed`);
 			navigateBack();
 		} catch (error) {
 			if (photosOnlyOnProvider(error) !== null && error instanceof Error) {
@@ -639,14 +640,14 @@
 
 <ConfirmDialog
 	bind:open={deleteConfirmOpen}
-	title="Delete {saveName}?"
+	title="Delete {storedName}?"
 	description="VROOM stops backing up here and removes this storage's settings. Your files stay in the storage itself."
 	onConfirm={() => handleDelete()}
 />
 
 <ConfirmDialog
 	bind:open={photoLossConfirmOpen}
-	title="Delete {saveName}?"
+	title="Delete {storedName}?"
 	description={photoLossMessage}
 	confirmLabel="Delete anyway"
 	onConfirm={() => handleDelete(true)}

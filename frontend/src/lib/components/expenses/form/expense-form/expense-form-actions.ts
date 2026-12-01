@@ -262,7 +262,7 @@ export function deleteExpense(state: ExpenseFormState): Promise<void> {
 		scheduleDelete(
 			state.groupId ? { ...expense, groupId: state.groupId } : expense,
 			undefined,
-			state.vehicle?.vehicleType
+			state.vehicles.find(v => v.id === expense.vehicleId)?.vehicleType
 		);
 		state.showDeleteConfirm = false;
 		gotoDynamic(state.ctx.returnTo);

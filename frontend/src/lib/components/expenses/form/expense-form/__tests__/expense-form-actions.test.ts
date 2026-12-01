@@ -595,6 +595,18 @@ describe('deleteExpense', () => {
 		}
 	});
 
+	test('the delete names the expense after its own car, not the one picked in the form', async () => {
+		const state = createState('e1');
+		state.originalExpense = loaded;
+		state.vehicles = [
+			makeVehicle(loaded.vehicleId, { vehicleType: 'electric' }),
+			makeVehicle('other', { vehicleType: 'gas' })
+		];
+		state.formData.vehicleId = 'other';
+		await deleteExpense(state);
+		expect(scheduleDelete).toHaveBeenCalledWith(loaded, undefined, 'electric');
+	});
+
 	test('a split expense is scheduled as its whole group', async () => {
 		const state = createState('e1');
 		state.originalExpense = loaded;

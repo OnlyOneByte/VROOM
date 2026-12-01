@@ -352,9 +352,15 @@ describe('efficiency readout', () => {
 		mount({ showMpgCalculation: true, calculatedMpg: 72.5 });
 		expect(screen.getByText(/72\.5 mi\/gal since last fill-up/)).toBeInTheDocument();
 		expect(
-			screen.getByText("That's much higher than usual. Check the odometer?")
+			screen.getByText("That's more than almost any car gets. Check the odometer?")
 		).toBeInTheDocument();
 		expect(screen.queryByText(/Excellent/)).toBeNull();
+	});
+
+	test('a plug-in hybrid that also charges is not told to check a high mpg', () => {
+		mount({ showMpgCalculation: true, calculatedMpg: 90, trackCharging: true });
+		expect(screen.queryByText(/Check the odometer/)).toBeNull();
+		expect(screen.getByText(/Excellent fuel efficiency/)).toBeInTheDocument();
 	});
 
 	test('judges the verdict in the vehicle units, so an ordinary km/L figure gets none', () => {
