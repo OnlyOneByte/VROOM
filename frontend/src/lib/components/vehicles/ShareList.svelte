@@ -247,7 +247,7 @@
 			</div>
 			<div class="ml-auto flex items-center gap-2">
 				{#if outOfReach(share)}
-					<span class="w-[110px] text-sm text-muted-foreground">
+					<span class="w-[110px] px-3 text-sm text-muted-foreground">
 						{shareLevelLabel(share.level)}
 					</span>
 					<span class="size-10" aria-hidden="true"></span>
@@ -381,13 +381,13 @@
 			{#if owner || members.length > 0}
 				<ul class="divide-y rounded-md border">
 					{#if owner}
-						<li class="flex items-center gap-3 px-3 py-2.5">
+						<li class="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
 							<InitialsAvatar name={owner.name} />
-							<p class="min-w-0 flex-1 truncate text-sm font-medium">
+							<p class="min-w-40 flex-1 truncate text-sm font-medium">
 								{owner.name}{owner.you ? ' (you)' : ''}
 							</p>
 							<div class="ml-auto flex items-center gap-2">
-								<span class="w-[110px] text-sm text-muted-foreground">Owner</span>
+								<span class="w-[110px] px-3 text-sm text-muted-foreground">Owner</span>
 								<span class="size-10" aria-hidden="true"></span>
 							</div>
 						</li>
