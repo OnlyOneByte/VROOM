@@ -13,6 +13,7 @@ import { buildQueryString } from './api-utils';
 import { userTimeZone } from './analytics-api';
 import { photoCollection } from './photo-api';
 import {
+	addCachedVehicle,
 	cacheVehicles,
 	currentOfflineQueueOwner,
 	removeCachedVehicle,
@@ -46,7 +47,10 @@ export const vehicleApi = {
 	},
 
 	async createVehicle(data: Partial<Vehicle>): Promise<Vehicle> {
-		return apiClient.post<Vehicle>('/vehicles', data);
+		const requestedFor = currentOfflineQueueOwner();
+		const vehicle = await apiClient.post<Vehicle>('/vehicles', data);
+		addCachedVehicle(vehicle, requestedFor);
+		return vehicle;
 	},
 
 	async updateVehicle(vehicleId: string, data: UpdateVehicleRequest): Promise<Vehicle> {

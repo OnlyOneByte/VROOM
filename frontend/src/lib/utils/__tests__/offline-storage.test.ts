@@ -23,6 +23,7 @@ import {
 	loadCachedVehicles,
 	loadCachedVehicleHistory,
 	updateCachedVehicle,
+	addCachedVehicle,
 	removeCachedVehicle,
 	findParkedExpense,
 	replaceParkedExpense,
@@ -1227,6 +1228,17 @@ describe('queue owner scoping', () => {
 		cacheVehicles([vehicle('v1', 'Mine')], 'user-9');
 
 		updateCachedVehicle(vehicle('shared', 'Theirs'), 'user-9');
+
+		expect(loadCachedVehicles().map(v => v.id)).toEqual(['v1']);
+	});
+
+	it('a created vehicle is added once, even to an empty cache, and only for the account that asked', () => {
+		useStore({});
+		setOfflineQueueOwner('user-7');
+
+		addCachedVehicle(vehicle('v1', 'First'), 'user-7');
+		addCachedVehicle(vehicle('v1', 'First'), 'user-7');
+		addCachedVehicle(vehicle('v2', 'Theirs'), 'someone-else');
 
 		expect(loadCachedVehicles().map(v => v.id)).toEqual(['v1']);
 	});
