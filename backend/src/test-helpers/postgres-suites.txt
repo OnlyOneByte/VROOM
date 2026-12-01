@@ -91,6 +91,7 @@ src/api/expenses/__tests__/delete-photo-atomicity.test.ts
 src/api/expenses/__tests__/delete-split-child.test.ts
 src/api/expenses/__tests__/entry-actions-parity.test.ts
 src/api/expenses/__tests__/expense-authorize.test.ts
+src/api/expenses/__tests__/expense-edit-parity.test.ts
 src/api/expenses/__tests__/expense-location-csv.test.ts
 src/api/expenses/__tests__/expense-location-roundtrip.test.ts
 src/api/expenses/__tests__/expense-repository.property.test.ts
