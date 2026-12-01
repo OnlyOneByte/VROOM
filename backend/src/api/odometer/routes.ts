@@ -22,7 +22,7 @@ import {
   WHOLE_DISTANCE_MESSAGE,
   zValidator,
 } from '../../utils/validation';
-import { requireVehicleAccess, seesFinancials } from '../../utils/vehicle-access';
+import { seesFinancials, vehicleAccess } from '../../utils/vehicle-access';
 import { attributedDriver, memberView } from '../drivers/attribution';
 import { assertOdometerInOrder } from '../expenses/repository';
 import type { OdometerCheck } from '../expenses/validation';
@@ -76,11 +76,10 @@ routes.get(
   zValidator('query', listQuerySchema),
   authorize(vehicleParam('vehicleId')),
   async (c) => {
-    const user = c.get('user');
     const { vehicleId } = c.req.valid('param');
     const query = c.req.valid('query');
 
-    const { ownerId } = await requireVehicleAccess(vehicleId, user.id, 'read');
+    const { ownerId } = await vehicleAccess(c, vehicleId);
 
     const { limit, offset } = clampPagination(query);
 
@@ -102,11 +101,10 @@ routes.get(
   zValidator('query', listQuerySchema),
   authorize(vehicleParam('vehicleId')),
   async (c) => {
-    const user = c.get('user');
     const { vehicleId } = c.req.valid('param');
     const query = c.req.valid('query');
 
-    const access = await requireVehicleAccess(vehicleId, user.id, 'read');
+    const access = await vehicleAccess(c, vehicleId);
 
     const { limit, offset } = clampPagination(query);
 
@@ -149,7 +147,7 @@ routes.post(
     const { vehicleId } = c.req.valid('param');
     const data = c.req.valid('json');
 
-    const { ownerId } = await requireVehicleAccess(vehicleId, user.id, 'read');
+    const { ownerId } = await vehicleAccess(c, vehicleId);
     const driverId = await attributedDriver(c, vehicleId, data.driverId);
 
     const entry = await repos().odometer.createChecked(

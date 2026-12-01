@@ -67,15 +67,15 @@ vi.mock('#lib/services/share-api.ts', () => ({
 	}
 }));
 
-const ShareVehicleDialog = (await import('../ShareVehicleDialog.svelte')).default;
+const ShareList = (await import('../ShareList.svelte')).default;
 
 const rowDetail = (text: string) => (_content: string, element: Element | null) =>
 	element?.tagName === 'P' && element.textContent === text;
 
-describe('ShareVehicleDialog "People with access"', () => {
+describe('ShareList "People with access"', () => {
 	test('lists pending and accepted shares', async () => {
-		render(ShareVehicleDialog, {
-			props: { open: true, vehicleId: 'v1', vehicleName: 'Daily Driver' }
+		render(ShareList, {
+			props: { vehicleId: 'v1', vehicleName: 'Daily Driver' }
 		});
 
 		expect(await screen.findByText('pending@example.com')).toBeInTheDocument();
@@ -83,8 +83,8 @@ describe('ShareVehicleDialog "People with access"', () => {
 	});
 
 	test('a row shows the invitee by name, with their email and status, never their user id', async () => {
-		render(ShareVehicleDialog, {
-			props: { open: true, vehicleId: 'v1', vehicleName: 'Daily Driver' }
+		render(ShareList, {
+			props: { vehicleId: 'v1', vehicleName: 'Daily Driver' }
 		});
 
 		expect(await screen.findByText('Sam Rivera')).toBeInTheDocument();
@@ -96,8 +96,8 @@ describe('ShareVehicleDialog "People with access"', () => {
 	});
 
 	test('only accepted members get a Permissions button', async () => {
-		render(ShareVehicleDialog, {
-			props: { open: true, vehicleId: 'v1', vehicleName: 'Daily Driver' }
+		render(ShareList, {
+			props: { vehicleId: 'v1', vehicleName: 'Daily Driver' }
 		});
 
 		expect(
@@ -109,8 +109,8 @@ describe('ShareVehicleDialog "People with access"', () => {
 	});
 
 	test("a member who has added photos shows their usage against the cap; one who can't add any doesn't", async () => {
-		render(ShareVehicleDialog, {
-			props: { open: true, vehicleId: 'v1', vehicleName: 'Daily Driver' }
+		render(ShareList, {
+			props: { vehicleId: 'v1', vehicleName: 'Daily Driver' }
 		});
 
 		await screen.findByText('Sam Rivera');
@@ -125,8 +125,8 @@ describe('ShareVehicleDialog "People with access"', () => {
 	});
 
 	test('a blank display name falls back to the email', async () => {
-		render(ShareVehicleDialog, {
-			props: { open: true, vehicleId: 'v1', vehicleName: 'Daily Driver' }
+		render(ShareList, {
+			props: { vehicleId: 'v1', vehicleName: 'Daily Driver' }
 		});
 
 		expect(
@@ -135,8 +135,8 @@ describe('ShareVehicleDialog "People with access"', () => {
 	});
 
 	test('a pending invitation shows the email the owner typed and when it was sent', async () => {
-		render(ShareVehicleDialog, {
-			props: { open: true, vehicleId: 'v1', vehicleName: 'Daily Driver' }
+		render(ShareList, {
+			props: { vehicleId: 'v1', vehicleName: 'Daily Driver' }
 		});
 
 		expect(await screen.findByText('pending@example.com')).toBeInTheDocument();
@@ -144,8 +144,8 @@ describe('ShareVehicleDialog "People with access"', () => {
 	});
 
 	test('a pending invitation the API does not name is shown by when it was sent, never by id', async () => {
-		render(ShareVehicleDialog, {
-			props: { open: true, vehicleId: 'v1', vehicleName: 'Daily Driver' }
+		render(ShareList, {
+			props: { vehicleId: 'v1', vehicleName: 'Daily Driver' }
 		});
 
 		expect(await screen.findByText('Invited')).toBeInTheDocument();
@@ -157,8 +157,8 @@ describe('ShareVehicleDialog "People with access"', () => {
 	});
 
 	test('a pending invitation shows when it expires', async () => {
-		render(ShareVehicleDialog, {
-			props: { open: true, vehicleId: 'v1', vehicleName: 'Daily Driver' }
+		render(ShareList, {
+			props: { vehicleId: 'v1', vehicleName: 'Daily Driver' }
 		});
 
 		expect(await screen.findByText('soon@example.com')).toBeInTheDocument();
@@ -167,8 +167,8 @@ describe('ShareVehicleDialog "People with access"', () => {
 	});
 
 	test('an expired invitation is marked expired and can be sent again', async () => {
-		render(ShareVehicleDialog, {
-			props: { open: true, vehicleId: 'v1', vehicleName: 'Daily Driver' }
+		render(ShareList, {
+			props: { vehicleId: 'v1', vehicleName: 'Daily Driver' }
 		});
 
 		expect(await screen.findByText('late@example.com')).toBeInTheDocument();
@@ -180,13 +180,11 @@ describe('ShareVehicleDialog "People with access"', () => {
 		).toBeInTheDocument();
 	});
 
-	test('the list can shrink below its longest name, so the name truncates instead of widening the dialog', async () => {
-		render(ShareVehicleDialog, {
-			props: { open: true, vehicleId: 'v1', vehicleName: 'Daily Driver' }
+	test('a long name truncates instead of widening the list', async () => {
+		render(ShareList, {
+			props: { vehicleId: 'v1', vehicleName: 'Daily Driver' }
 		});
 
-		const heading = await screen.findByRole('heading', { name: 'People with access' });
-		expect(heading.parentElement).toHaveClass('min-w-0');
 		expect(await screen.findByText('accepted@example.com')).toHaveClass('truncate');
 	});
 });

@@ -691,6 +691,12 @@
 		document.getElementById('vehicle-tab-expenses')?.focus();
 	}
 
+	async function manageAccess() {
+		activeTab = 'people';
+		await tick();
+		document.getElementById('vehicle-tab-people')?.focus();
+	}
+
 	function buildExpenseListParams(offset: number) {
 		return {
 			limit: pageSize,
@@ -988,7 +994,7 @@
 							Edit
 						</Button>
 					{/if}
-					{#if managesSharing}
+					{#if managesSharing && activeTab !== 'people'}
 						<Button
 							variant="outline"
 							size="sm"
@@ -1069,6 +1075,7 @@
 					vehicleName={vehicleDisplayName}
 					canShareFinancials={isOwner || seesFinancials(vehicle)}
 					canAddCoOwner={isOwner}
+					onManage={activeTab === 'people' ? undefined : manageAccess}
 				/>
 			{/await}
 		{/if}
@@ -1094,7 +1101,7 @@
 					<TabsTrigger value="odometer" class="shrink-0">Odometer</TabsTrigger>
 					<TabsTrigger value="insurance" class="shrink-0">Insurance</TabsTrigger>
 					<TabsTrigger value="trips" class="shrink-0">Trips</TabsTrigger>
-					<TabsTrigger value="people" class="shrink-0">People</TabsTrigger>
+					<TabsTrigger value="people" id="vehicle-tab-people" class="shrink-0">People</TabsTrigger>
 				</TabsList>
 
 				<TabsContent value="overview" class="space-y-6">
@@ -1362,6 +1369,12 @@
 											pendingStates={pending.states}
 											showVehicleColumn={false}
 											{canWrite}
+											canDeleteEntry={expense =>
+												canOnVehicle(
+													vehicle,
+													'vehicle.expense.delete',
+													expense.ownEntry ? 'own' : 'other'
+												)}
 											returnTo={resolve(paramRoutes.vehicle, { id: vehicleId })}
 											onDelete={handleDeleteExpense}
 											emptyTitle={COMMON_MESSAGES.NO_EXPENSES}

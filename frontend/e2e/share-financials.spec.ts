@@ -7,7 +7,7 @@ import {
 	VEHICLE_CAMRY
 } from './support/mock-api';
 
-test('the owner shows loan and insurance details to one person from the Share dialog', async ({
+test('the owner shows loan and insurance details to one person on the People tab, then invites', async ({
 	page,
 	context
 }) => {
@@ -47,8 +47,11 @@ test('the owner shows loan and insurance details to one person from the Share di
 		return fulfillData(route, { id: 's2' }, 201);
 	});
 
-	await page.goto(`/vehicles/${VEHICLE_CAMRY.id}`);
-	await page.getByRole('button', { name: 'Share', exact: true }).click();
+	await page.route(`**/api/v1/vehicles/${VEHICLE_CAMRY.id}/people`, route =>
+		fulfillData(route, [{ displayName: 'Me', owner: true, roles: [] }])
+	);
+
+	await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=people`);
 	const sam = page.getByRole('switch', { name: 'Loan and insurance details for Sam Rivera' });
 	await expect(sam).not.toBeChecked();
 	await sam.focus();
@@ -56,6 +59,7 @@ test('the owner shows loan and insurance details to one person from the Share di
 	await expect(sam).toBeChecked();
 	await expect(sam).toBeFocused();
 
+	await page.getByRole('button', { name: 'Share', exact: true }).click();
 	await page.getByLabel('Invitee email').fill('kim@example.com');
 	await page.getByRole('switch', { name: 'Show loan and insurance details', exact: true }).click();
 	await page.getByRole('button', { name: 'Send invitation' }).click();
@@ -106,10 +110,14 @@ test('the owner invites a co-owner by keyboard, and access from a role reads as 
 		return fulfillData(route, { id: 's2' }, 201);
 	});
 
-	await page.goto(`/vehicles/${VEHICLE_CAMRY.id}`);
+	await page.route(`**/api/v1/vehicles/${VEHICLE_CAMRY.id}/people`, route =>
+		fulfillData(route, [{ displayName: 'Me', owner: true, roles: [] }])
+	);
+
+	await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=people`);
+	await expect(page.getByText('On · via role')).toBeVisible();
 	await page.getByRole('button', { name: 'Share', exact: true }).click();
 	const dialog = page.getByRole('dialog', { name: 'Share vehicle' });
-	await expect(dialog.getByText('On · via role')).toBeVisible();
 
 	await page.getByLabel('Invitee email').fill('kim@example.com');
 	await dialog.getByRole('radio', { name: /^Viewer/ }).focus();

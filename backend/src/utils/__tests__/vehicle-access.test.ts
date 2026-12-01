@@ -5,9 +5,9 @@ import { syncBuiltInRoles } from '../../permissions/grants';
 import { openTestDatabase, type TestDatabase } from '../../test-helpers/test-db';
 import {
   requireVehicleAccess,
-  requireVehiclesAccess,
+  requireVehicleOwner,
+  requireVehiclesOwner,
   resolveVehicleAccess,
-  type VehicleAccessMode,
 } from '../vehicle-access';
 
 let testDb: TestDatabase;
@@ -138,46 +138,55 @@ describe('resolveVehicleAccess', () => {
   });
 });
 
-describe('requireVehicleAccess', () => {
-  const cases: [
-    string,
-    (() => Promise<void>) | null,
-    string,
-    Record<VehicleAccessMode, boolean>,
-  ][] = [
-    ['owner', null, OWNER, { read: true, owner: true }],
-    ['co-owner', () => share('accepted', 'co_owner'), INVITEE, { read: true, owner: false }],
-    ['editor', () => share('accepted', 'editor'), INVITEE, { read: true, owner: false }],
-    ['viewer', () => share('accepted', 'viewer'), INVITEE, { read: true, owner: false }],
-    ['pending', () => share('pending', 'editor'), INVITEE, { read: false, owner: false }],
+describe('requireVehicleAccess and requireVehicleOwner', () => {
+  const cases: [string, (() => Promise<void>) | null, string, Record<'read' | 'owner', boolean>][] =
     [
-      'denied read',
-      async () => {
-        await share('accepted', 'editor');
-        await denyRead(INVITEE);
-      },
-      INVITEE,
-      { read: false, owner: false },
-    ],
-    ['stranger', null, STRANGER, { read: false, owner: false }],
-  ];
+      ['owner', null, OWNER, { read: true, owner: true }],
+      ['co-owner', () => share('accepted', 'co_owner'), INVITEE, { read: true, owner: false }],
+      ['editor', () => share('accepted', 'editor'), INVITEE, { read: true, owner: false }],
+      ['viewer', () => share('accepted', 'viewer'), INVITEE, { read: true, owner: false }],
+      ['pending', () => share('pending', 'editor'), INVITEE, { read: false, owner: false }],
+      [
+        'denied read',
+        async () => {
+          await share('accepted', 'editor');
+          await denyRead(INVITEE);
+        },
+        INVITEE,
+        { read: false, owner: false },
+      ],
+      ['stranger', null, STRANGER, { read: false, owner: false }],
+      [
+        'disabled owner',
+        () => testDb.sql.run('UPDATE users SET disabled_at = 1 WHERE id = ?', [OWNER]),
+        OWNER,
+        { read: false, owner: false },
+      ],
+    ];
 
   for (const [who, setup, userId, allowed] of cases) {
-    for (const mode of ['read', 'owner'] as const) {
-      test(`${who} ${allowed[mode] ? 'passes' : 'gets NotFound on'} ${mode}`, async () => {
-        await setup?.();
-        const attempt = requireVehicleAccess(VEHICLE, userId, mode, db);
-        if (allowed[mode]) {
-          expect((await attempt).ownerId).toBe(OWNER);
-        } else {
-          await expect(attempt).rejects.toBeInstanceOf(NotFoundError);
-        }
-      });
-    }
+    test(`${who} ${allowed.read ? 'passes' : 'gets NotFound on'} read`, async () => {
+      await setup?.();
+      const attempt = requireVehicleAccess(VEHICLE, userId, db);
+      if (allowed.read) {
+        expect((await attempt).ownerId).toBe(OWNER);
+      } else {
+        await expect(attempt).rejects.toBeInstanceOf(NotFoundError);
+      }
+    });
+    test(`${who} ${allowed.owner ? 'passes' : 'gets NotFound on'} owner`, async () => {
+      await setup?.();
+      const attempt = requireVehicleOwner(VEHICLE, userId, db);
+      if (allowed.owner) {
+        await attempt;
+      } else {
+        await expect(attempt).rejects.toBeInstanceOf(NotFoundError);
+      }
+    });
   }
 });
 
-describe('requireVehiclesAccess', () => {
+describe('requireVehiclesOwner', () => {
   async function addVehicle(id: string, owner: string): Promise<void> {
     await testDb.sql.run(
       'INSERT INTO vehicles (id, user_id, make, model, year) VALUES (?, ?, ?, ?, ?)',
@@ -185,21 +194,20 @@ describe('requireVehiclesAccess', () => {
     );
   }
 
-  test('returns one owner id per distinct owner, ignoring repeated vehicles', async () => {
-    await addVehicle('v-own', INVITEE);
-    await share('accepted', 'editor');
-    const owners = await requireVehiclesAccess([VEHICLE, 'v-own', VEHICLE], INVITEE, 'read', db);
-    expect([...owners].sort()).toEqual([OWNER, INVITEE].sort());
+  test('passes when every vehicle is owned, ignoring repeated ones', async () => {
+    await addVehicle('v-own', OWNER);
+    await requireVehiclesOwner([VEHICLE, 'v-own', VEHICLE], OWNER, db);
   });
 
-  test('an empty list passes with no owners', async () => {
-    expect((await requireVehiclesAccess([], STRANGER, 'owner', db)).size).toBe(0);
+  test('an empty list passes', async () => {
+    await requireVehiclesOwner([], STRANGER, db);
   });
 
-  test('one inaccessible vehicle fails the whole list', async () => {
+  test('one vehicle owned by someone else fails the whole list, even with a co-owner share', async () => {
     await addVehicle('v-own', INVITEE);
-    await expect(
-      requireVehiclesAccess(['v-own', VEHICLE], INVITEE, 'read', db)
-    ).rejects.toBeInstanceOf(NotFoundError);
+    await share('accepted', 'co_owner');
+    await expect(requireVehiclesOwner(['v-own', VEHICLE], INVITEE, db)).rejects.toBeInstanceOf(
+      NotFoundError
+    );
   });
 });

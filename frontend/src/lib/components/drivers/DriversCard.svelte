@@ -120,6 +120,7 @@
 						{#if stats.distance && stats.distance.unattributed > 0}
 							<span
 								data-slot="bar-segment"
+								data-remainder
 								class="h-full bg-muted-foreground/40"
 								style:width="{(stats.distance.unattributed / total) * 100}%"
 							></span>

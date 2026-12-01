@@ -38,6 +38,7 @@ export interface ScopeGrants {
 }
 
 export interface VehicleFacts {
+  ownerId?: string;
   owner: boolean;
   member: boolean;
   demoGarage: boolean;
@@ -274,6 +275,7 @@ export interface AsyncGrantSource {
 
 export interface LoadingResolver extends Resolver {
   load(resources: readonly Resource[]): Promise<void>;
+  ownerOf(vehicleId: string): string | null;
 }
 
 export function createLoadingResolver(actor: Actor, source: AsyncGrantSource): LoadingResolver {
@@ -301,5 +303,9 @@ export function createLoadingResolver(actor: Actor, source: AsyncGrantSource): L
     const loaded = await source.vehiclesFacts(actor.userId, [...missing]);
     for (const vehicleId of missing) vehicles.set(vehicleId, loaded.get(vehicleId) ?? null);
   };
-  return { ...resolver, load };
+  const ownerOf = (vehicleId: string): string | null => {
+    if (!vehicles.has(vehicleId)) throw new ScopeNotLoadedError(`vehicle ${vehicleId}`);
+    return vehicles.get(vehicleId)?.ownerId ?? null;
+  };
+  return { ...resolver, load, ownerOf };
 }

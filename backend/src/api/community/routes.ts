@@ -9,7 +9,7 @@ import { authorize } from '../../permissions/authorize';
 import { DistanceUnit, type UnitPreferences, VolumeUnit } from '../../types';
 import { convertDistance, convertEfficiency } from '../../utils/unit-conversions';
 import { zValidator } from '../../utils/validation';
-import { requireVehicleAccess } from '../../utils/vehicle-access';
+import { vehicleAccess } from '../../utils/vehicle-access';
 import {
   bandFor,
   COMMUNITY_WINDOW_MS,
@@ -119,7 +119,7 @@ routes.get(
   async (c) => {
     const user = c.get('user');
     const { vehicleId } = c.req.valid('query');
-    const { ownerId } = await requireVehicleAccess(vehicleId, user.id, 'read');
+    const { ownerId } = await vehicleAccess(c, vehicleId);
 
     if (CONFIG.communityStats.mode === 'off') {
       return c.json({
