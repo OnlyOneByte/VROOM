@@ -251,11 +251,11 @@ describe('drawing the card', () => {
 		expect(calls.some(c => c.text === 'VROOM')).toBe(false);
 	});
 
-	it('signs the top-right corner, clear of the heading and away from the stats', () => {
-		const model = buildShareCard(input({ year: 2025 }), {
-			...DEFAULT_SHARE_OPTIONS,
-			showCarNames: true
-		});
+	it('signs the top-right corner and cuts a long heading short of it', () => {
+		const model = {
+			...buildShareCard(input({ year: 2025 }), DEFAULT_SHARE_OPTIONS),
+			heading: '2025 in review for a very long household name that runs on'
+		};
 		const { ctx, calls } = fakeContext();
 
 		drawShareCard(ctx as unknown as CanvasRenderingContext2D, model, colors);
@@ -264,13 +264,11 @@ describe('drawing the card', () => {
 		const last = mark.at(-1)!;
 		ctx.font = last.font;
 		expect(last.x + ctx.measureText(last.text).width).toBeCloseTo(CARD_WIDTH - 88);
+		expect(mark.every(c => c.y < 200)).toBe(true);
 		const heading = calls[5]!;
-		expect(heading.text).toContain('2025');
+		expect(heading.text.endsWith('…')).toBe(true);
 		ctx.font = heading.font;
 		expect(heading.x + ctx.measureText(heading.text).width).toBeLessThanOrEqual(mark[0]!.x - 32);
-		const stats = calls.slice(5).filter(c => c.y > CARD_HEIGHT - 300);
-		expect(stats.length).toBeGreaterThan(0);
-		expect(mark.every(c => c.y < 200)).toBe(true);
 	});
 
 	it('shortens a label too long for its row rather than running off the card', () => {

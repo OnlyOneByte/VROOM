@@ -24,6 +24,15 @@ vi.mock('../year-review/share-card', async original => ({
 	renderShareCard
 }));
 
+const screenSize = vi.hoisted(() => ({ mobile: false }));
+vi.mock('#lib/hooks/is-mobile.svelte.ts', () => ({
+	IsMobile: class {
+		get current() {
+			return screenSize.mobile;
+		}
+	}
+}));
+
 import YearEndTab from '../YearEndTab.svelte';
 
 const one = (key: string, value: number) => ({ key, label: key, values: [value] });
@@ -115,6 +124,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.useRealTimers();
+	screenSize.mobile = false;
 });
 
 describe('YearEndTab', () => {
@@ -138,6 +148,14 @@ describe('YearEndTab', () => {
 		const row = screen.getByRole('button', { name: 'Cars All cars' }).parentElement;
 		expect(row?.contains(share)).toBe(true);
 		expect(row?.contains(screen.getByRole('combobox', { name: '2026, report year' }))).toBe(true);
+	});
+
+	test('on a phone, Share year is an icon button that keeps the name Share year', async () => {
+		screenSize.mobile = true;
+		render(YearEndTab);
+		const share = await screen.findByRole('button', { name: 'Share year' });
+		expect(share).toHaveTextContent('');
+		expect(screen.queryByRole('button', { name: /^Share 20/ })).toBeNull();
 	});
 
 	test('the year select is as tall as the 40px chips and buttons beside it', async () => {
