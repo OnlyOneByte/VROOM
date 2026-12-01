@@ -1,14 +1,17 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { DrizzlePostgreSQLAdapter, DrizzleSQLiteAdapter } from '@lucia-auth/adapter-drizzle';
 import { eq, type SQL, type SQLWrapper, sql } from 'drizzle-orm';
 import { bigint, boolean, pgTable, text } from 'drizzle-orm/pg-core';
 import { type Adapter, type DatabaseSession, type DatabaseUser, Lucia, TimeSpan } from 'lucia';
 import { CONFIG } from '../../config';
 import type { AsyncPgDatabase } from '../../db/async-postgres';
-import type { SqliteAppDatabase } from '../../db/async-sqlite';
+import type { AsyncHandle, SqliteAppDatabase } from '../../db/async-sqlite';
+import { aliasedColumns, decodeAliased, rawAll, sqlTrue } from '../../db/dialect';
+import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import * as pg from '../../db/pg/schema';
 import type { User } from '../../db/schema';
 import * as sqlite from '../../db/sqlite/schema';
-import { builtInRoleId } from '../../permissions/grants';
+import { builtInRoleId, type SnapshotRow, snapshotUnion } from '../../permissions/grants';
 import { DEMO_ROLE_KEY } from '../../permissions/roles';
 import { storedSessionId } from './session-id';
 import { demoSessionExpiresAt } from './utils';
@@ -18,9 +21,20 @@ function cappedExpiry(sessionId: string, expiresAt: Date): Date {
   return demoExpiresAt && demoExpiresAt < expiresAt ? demoExpiresAt : expiresAt;
 }
 
-type SessionLookup = (
-  storedId: string
-) => Promise<[session: DatabaseSession | null, user: DatabaseUser | null]>;
+type SessionAndUser = [session: DatabaseSession | null, user: DatabaseUser | null];
+type SessionLookup = (storedId: string) => Promise<SessionAndUser>;
+
+const prefetchedSessions = new AsyncLocalStorage<Map<string, SessionAndUser>>();
+
+export interface PrefetchedSession {
+  storedId: string;
+  lookup: SessionAndUser;
+  grantRows: SnapshotRow[];
+}
+
+export function withPrefetchedSession<T>(prefetched: PrefetchedSession, run: () => T): T {
+  return prefetchedSessions.run(new Map([[prefetched.storedId, prefetched.lookup]]), run);
+}
 
 class SessionAdapter implements Adapter {
   constructor(
@@ -37,7 +51,8 @@ class SessionAdapter implements Adapter {
       await this.inner.deleteSession(stored);
       return [null, null];
     }
-    const [session, user] = await this.lookup(stored);
+    const prefetched = prefetchedSessions.getStore()?.get(stored);
+    const [session, user] = prefetched ?? (await this.lookup(stored));
     return [session ? { ...session, id: sessionId } : null, user];
   }
 
@@ -144,6 +159,50 @@ function sessionLookup(database: SessionDatabase): SessionLookup {
     const { id, userId, expiresAt, ...attributes } = row.session;
     const session = { id, userId, expiresAt: new Date(expiresAt * 1000), attributes };
     return [session, asDatabaseUser(row.user, row.demo)];
+  };
+}
+
+function sessionFromRow(
+  dialect: 'sqlite' | 'pg',
+  row: Record<string, unknown>
+): SessionAndUser {
+  const pgMode = dialect === 'pg';
+  const stored = decodeAliased<Record<string, unknown>>(
+    pgMode ? pgSessions : sqlite.sessions,
+    row,
+    's'
+  );
+  const user = decodeAliased<Record<string, unknown>>(pgMode ? pg.users : sqlite.users, row, 'u');
+  const { id, userId, expiresAt, ...attributes } = stored;
+  const session = {
+    id: String(id),
+    userId: String(userId),
+    expiresAt: pgMode ? (expiresAt as Date) : new Date(Number(expiresAt) * 1000),
+    attributes,
+  };
+  return [session, asDatabaseUser(user, row.demo_role)];
+}
+
+export async function sessionWithGrants(
+  db: AsyncHandle,
+  sessionId: string,
+  vehicleIds: readonly string[]
+): Promise<PrefetchedSession> {
+  const storedId = storedSessionId(sessionId);
+  const pgMode = ACTIVE_DIALECT === 'pg';
+  const sessions = pgMode ? pgSessions : sqlite.sessions;
+  const users = pgMode ? pg.users : sqlite.users;
+  const assignments = pgMode ? pg.roleAssignments : sqlite.roleAssignments;
+  const userRef = sql`(select ${sessions.userId} from ${sessions} where ${eq(sessions.id, storedId)})`;
+  const rows = await rawAll<Record<string, unknown>>(
+    db,
+    sql`select ${aliasedColumns(sessions, 's')}, ${aliasedColumns(users, 'u')}, ${demoRoleExists(assignments, users.id)} as demo_role, snap.* from ${sessions} inner join ${users} on ${eq(sessions.userId, users.id)} left join (${snapshotUnion(userRef, vehicleIds)}) snap on ${sqlTrue()} where ${eq(sessions.id, storedId)} order by snap.k, snap.a, snap.b, snap.c`
+  );
+  const first = rows[0];
+  return {
+    storedId,
+    lookup: first ? sessionFromRow(ACTIVE_DIALECT, first) : [null, null],
+    grantRows: rows.filter((row) => row.k != null) as unknown as SnapshotRow[],
   };
 }
 

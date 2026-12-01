@@ -1,5 +1,6 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { ForbiddenError, NotFoundError } from '../errors';
+import { hasDeferredSession, resolveDeferredSession } from '../middleware/auth';
 import { loadResolver, requestResolver } from './grants';
 import type { Decision, Resource } from './resolve';
 import { isPublicRule, ROUTE_PERMISSIONS, type RouteRule } from './route-map';
@@ -44,8 +45,19 @@ function checkRule(c: Context, rule: RouteRule, resource: Resource): void {
   for (const permission of permissions) requireCan(c, permission, resource);
 }
 
+const vehicleIdsOf = (resources: readonly Resource[]) =>
+  resources.flatMap((resource) => (resource.kind === 'vehicle' ? [resource.vehicleId] : []));
+
 export function authorize(resourceOf: ResourceOf): MiddlewareHandler {
   return async function authorized(c, next) {
+    if (hasDeferredSession(c)) {
+      const early = await resourceOf(c);
+      const limited = await resolveDeferredSession(
+        c,
+        vehicleIdsOf(Array.isArray(early) ? early : [early])
+      );
+      if (limited) return limited;
+    }
     const rule = routeRuleOf(c);
     if (!rule || isPublicRule(rule)) throw new ForbiddenError();
     const found = await resourceOf(c);

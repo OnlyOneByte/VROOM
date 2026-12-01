@@ -12,7 +12,7 @@ import {
 import type { Context } from 'hono';
 import { appContext } from '../app-context';
 import type { AsyncAppDatabase, AsyncHandle, AsyncTransaction } from '../db/async-sqlite';
-import { rawAll, sqlFalse } from '../db/dialect';
+import { aliasedColumns, decodeAliased, nullColumns, rawAll, sqlFalse } from '../db/dialect';
 import { firstRow } from '../db/first-row';
 import {
   permissionOverrides,
@@ -268,7 +268,9 @@ const OVERRIDE_COLUMNS = {
   effect: permissionOverrides.effect,
 };
 
-function serverRolesWhere(userId: string): SQL | undefined {
+type UserRef = string | SQL;
+
+function serverRolesWhere(userId: UserRef): SQL | undefined {
   return and(
     eq(roleAssignments.userId, userId),
     isNull(roleAssignments.scopeId),
@@ -277,7 +279,7 @@ function serverRolesWhere(userId: string): SQL | undefined {
 }
 
 function overridesWhere(
-  userId: string,
+  userId: UserRef,
   scope: 'server' | 'vehicle',
   scopeId: string | null
 ): SQL | undefined {
@@ -555,7 +557,7 @@ async function usersServerGrants(
   );
 }
 
-interface SnapshotRow {
+export interface SnapshotRow {
   k: string;
   a: string | null;
   b: string | null;
@@ -566,14 +568,14 @@ interface SnapshotRow {
 
 const NO_TEXT = sql`cast(null as text)`;
 const builtInFlag = sql`case when ${roles.builtIn} then '1' else '0' end`;
-const VEHICLE_COLUMNS = Object.entries(getTableColumns(vehicles));
-const vehicleCells = sql.join(
-  VEHICLE_COLUMNS.map(([, column], i) => sql`${column} as ${sql.raw(`v${i}`)}`),
-  sql`, `
-);
-const noVehicleCells = sql.raw(VEHICLE_COLUMNS.map(() => 'null').join(', '));
+const vehicleCells = aliasedColumns(vehicles, 'v');
+const noVehicleCells = nullColumns(vehicles);
 
 function snapshotQuery(userId: string, vehicleIds: readonly string[]): SQL {
+  return sql`${snapshotUnion(userId, vehicleIds)} order by 1, 2, 3, 4`;
+}
+
+export function snapshotUnion(userId: UserRef, vehicleIds: readonly string[]): SQL {
   const ownerCurrency = sql`(select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${vehicles.userId})`;
   const ownDriver = sql`(select ${vehicleDrivers.id} from ${vehicleDrivers} where ${and(eq(vehicleDrivers.vehicleId, vehicles.id), eq(vehicleDrivers.userId, userId), isNull(vehicleDrivers.archivedAt))})`;
   const ids = [...vehicleIds];
@@ -591,16 +593,11 @@ function snapshotQuery(userId: string, vehicleIds: readonly string[]): SQL {
       sql`select 'demo', ${roleAssignments.userId}, ${NO_TEXT}, ${NO_TEXT}, ${NO_TEXT}, ${noVehicleCells} from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${and(inArray(roleAssignments.userId, sql`(select ${vehicles.userId} from ${vehicles} where ${inArray(vehicles.id, ids)})`), isNull(roleAssignments.scopeId), eq(roles.builtIn, true), eq(roles.key, DEMO_ROLE_KEY))}`
     );
   }
-  return sql`${sql.join(parts, sql` union all `)} order by 1, 2, 3, 4`;
+  return sql.join(parts, sql` union all `);
 }
 
-function vehicleRowFrom(row: SnapshotRow): Vehicle {
-  const entries = VEHICLE_COLUMNS.map(([name, column], i) => {
-    const raw = row[`v${i}`];
-    return [name, raw === null || raw === undefined ? null : column.mapFromDriverValue(raw)];
-  });
-  return Object.fromEntries(entries) as Vehicle;
-}
+const vehicleRowFrom = (row: SnapshotRow): Vehicle =>
+  decodeAliased<Vehicle>(vehicles, row as unknown as Record<string, unknown>, 'v');
 
 export interface LoadedCar {
   vehicle: Vehicle;
@@ -778,6 +775,26 @@ async function resolverForRequest(c: Context): Promise<LoadingResolver> {
   const cars = new Map<string, LoadedCar>();
   carsAtCheck.set(c, cars);
   return createLoadingResolver(actor, asyncGrantSource(appContext().asyncDb, cars));
+}
+
+export function primeRequestResolver(
+  c: Context,
+  actor: Actor,
+  rows: readonly SnapshotRow[],
+  vehicleIds: readonly string[]
+): void {
+  const cars = loadedCars(rows);
+  let primed: GrantSnapshot | null = decodeSnapshot(rows, actor.userId, [...new Set(vehicleIds)]);
+  const source = asyncGrantSource(appContext().asyncDb, cars);
+  const fetchSnapshot = source.snapshot as NonNullable<AsyncGrantSource['snapshot']>;
+  source.snapshot = async (userId, ids) => {
+    const ready = primed;
+    primed = null;
+    if (ready && userId === actor.userId && ids.every((id) => ready.vehicles.has(id))) return ready;
+    return fetchSnapshot(userId, ids);
+  };
+  carsAtCheck.set(c, cars);
+  c.set('resolver', createLoadingResolver(actor, source));
 }
 
 export function carAtCheck(c: Context, vehicleId: string): LoadedCar | undefined {
