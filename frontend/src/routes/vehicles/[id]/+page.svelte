@@ -86,9 +86,20 @@
 	import { loadCachedVehicles } from '#lib/utils/offline-storage.ts';
 	import { useExpenseListReload } from '../../expenses/expense-list-reload.svelte';
 	import type { PageData } from './$types';
+	import type { FirstPaintRequests } from './+page';
 
 	let { data }: { data: PageData } = $props();
 	let vehicleId = $derived(data.vehicleId);
+
+	const firstPaint: Partial<FirstPaintRequests> = untrack(() => ({ ...data.firstPaint }));
+	function takeFirstPaint<K extends Exclude<keyof FirstPaintRequests, 'vehicleId'>>(
+		key: K
+	): FirstPaintRequests[K] | undefined {
+		if (firstPaint.vehicleId !== vehicleId) return undefined;
+		const request = firstPaint[key];
+		delete firstPaint[key];
+		return request;
+	}
 
 	let isLoading = $state(true);
 	let vehicleLoadError = $state<string | null>(null);
@@ -506,7 +517,7 @@
 	async function loadVehicle() {
 		vehicleLoadError = null;
 		try {
-			vehicle = await vehicleApi.getVehicle(vehicleId);
+			vehicle = await (takeFirstPaint('vehicle') ?? vehicleApi.getVehicle(vehicleId));
 			showingCachedVehicle = false;
 		} catch (error) {
 			if (error instanceof ApiError && (error.statusCode === 404 || error.statusCode === 400)) {
@@ -536,10 +547,8 @@
 		summaryLoadError = null;
 		const requestedAt = Date.now();
 		try {
-			const loaded = await expenseApi.getExpenseSummary({
-				vehicleId,
-				period: selectedStatsPeriod
-			});
+			const loaded = await (takeFirstPaint('summary') ??
+				expenseApi.getExpenseSummary({ vehicleId, period: selectedStatsPeriod }));
 			if (isCurrent()) {
 				summary = loaded;
 				summaryRequestedAt = requestedAt;
@@ -558,7 +567,7 @@
 	async function loadFuelEfficiency() {
 		const isCurrent = nextFuelEfficiencyRequest();
 		isLoadingFuelEfficiency = true;
-		void vehicleApi.getVehicleStats(vehicleId, '1y').then(
+		void (takeFirstPaint('yearStats') ?? vehicleApi.getVehicleStats(vehicleId, '1y')).then(
 			loaded => {
 				if (isCurrent()) yearStats = loaded;
 			},
@@ -567,7 +576,8 @@
 			}
 		);
 		try {
-			const result = await analyticsApi.getFuelEfficiency({ vehicleId });
+			const result = await (takeFirstPaint('fuelEfficiency') ??
+				analyticsApi.getFuelEfficiency({ vehicleId }));
 			if (isCurrent()) fuelEfficiencyPoints = result.fuelEfficiencyTrend;
 		} catch (error) {
 			if (isCurrent())
@@ -731,7 +741,8 @@
 		const isCurrent = nextVehicleStatsRequest();
 		isLoadingVehicleStats = true;
 		try {
-			const loaded = await vehicleApi.getVehicleStats(vehicleId, selectedStatsPeriod);
+			const loaded = await (takeFirstPaint('stats') ??
+				vehicleApi.getVehicleStats(vehicleId, selectedStatsPeriod));
 			if (isCurrent()) {
 				vehicleStatsData = loaded;
 				statsError = null;
