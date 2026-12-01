@@ -124,8 +124,8 @@ async function load() {
 onMount(load);
 ```
 
-Template: `{#if isLoading}` → `Skeleton`, `{:else if loadError}` → `LoadErrorCard` (`common/LoadErrorCard.svelte`),
-`{:else}` → `EmptyState` or the data.
+Template: `{#if isLoading}` → `Skeleton`, `{:else if loadError}` → `LoadErrorCard`
+(`common/LoadErrorCard.svelte`), `{:else}` → `EmptyState` or the data.
 
 ## Conditional Classes
 
