@@ -1,7 +1,7 @@
 import type { Context } from 'hono';
 import { appContext, repos } from '../../app-context';
 import { ForbiddenError, ValidationError } from '../../errors';
-import { loadResolver, requestResolver } from '../../permissions/grants';
+import { carAtCheck, loadResolver, requestResolver } from '../../permissions/grants';
 import { findDriver, ownDriverId } from './repository';
 
 type DriverField = 'driverId' | 'paidByDriverId';
@@ -88,7 +88,11 @@ export async function attributedDriverFor(
     if (requested) throw new ValidationError('Car sharing is off for this vehicle');
     return creating ? null : undefined;
   }
-  if (requested === undefined) return creating ? ownDriverId(db, vehicleId, userId) : undefined;
+  if (requested === undefined) {
+    if (!creating) return undefined;
+    const car = carAtCheck(c, vehicleId);
+    return car ? car.ownDriverId : ownDriverId(db, vehicleId, userId);
+  }
   if (requested !== null) await assertActiveDriver(vehicleId, requested);
   await assertMayAttribute(c, vehicleId, requested, current);
   return requested;

@@ -19,6 +19,7 @@ import { type AsyncAppDatabase, type AsyncHandle, inAsyncTransaction } from '../
 import {
   countNum,
   formatYearMonth,
+  insertSelectFields,
   jsonArraySome,
   sqlFalse,
   sqlTrue,
@@ -26,7 +27,14 @@ import {
 } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
-import { expenses, odometerEntries, photos, vehicles } from '../../db/schema';
+import {
+  expenses,
+  odometerEntries,
+  photos,
+  userPreferences,
+  users,
+  vehicles,
+} from '../../db/schema';
 import {
   ConflictError,
   DatabaseError,
@@ -518,6 +526,26 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
       return replayFor(existing, data.vehicleId);
     };
     return inAsyncTransaction() ? create() : this.db.transaction(create);
+  }
+
+  async createIfCurrency(
+    data: NewExpense,
+    currency: string,
+    fallbackCurrency: string
+  ): Promise<Expense | null> {
+    const ownerCurrency = sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${users.id}), ${fallbackCurrency})`;
+    const [created] = await this.db
+      .insert(expenses)
+      .select(
+        (qb) =>
+          qb
+            .select(insertSelectFields(expenses, data))
+            .from(users)
+            .where(and(eq(users.id, data.userId), sql`${ownerCurrency} = ${currency}`)) as never
+      )
+      .onConflictDoNothing()
+      .returning();
+    return created ?? null;
   }
 
   async update(

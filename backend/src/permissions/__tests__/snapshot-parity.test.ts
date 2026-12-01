@@ -1,14 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
-import { appContext } from '../../app-context';
+import { ownDriverId } from '../../api/drivers/repository';
+import { appContext, repos } from '../../app-context';
+import type { Vehicle } from '../../db/schema';
 import { users } from '../../db/schema';
 import { countStatements } from '../../db/statement-count';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../test-helpers/http-client';
 import { createInvitee, type Invitee } from '../../test-helpers/invitee';
 import { seedVehicle } from '../../test-helpers/seed';
-import { ownDriverId } from '../../api/drivers/repository';
-import { repos } from '../../app-context';
-import type { Vehicle } from '../../db/schema';
 import {
   assignServerRole,
   grantSnapshot,

@@ -1,4 +1,13 @@
-import { type Column, is, Name, SQL, type SQLWrapper, sql } from 'drizzle-orm';
+import {
+  type Column,
+  getTableColumns,
+  is,
+  Name,
+  SQL,
+  type SQLWrapper,
+  sql,
+  type Table,
+} from 'drizzle-orm';
 import type { AsyncHandle } from '../async-sqlite';
 import { ACTIVE_DIALECT, type DialectName } from './active';
 
@@ -193,6 +202,28 @@ export function sqlTrue(): SQL {
 
 export function sqlFalse(): SQL {
   return sql`FALSE`;
+}
+
+export function insertSelectFields(
+  table: Table,
+  data: Record<string, unknown>
+): Record<string, SQL> {
+  const fields: Record<string, SQL> = {};
+  for (const [key, column] of Object.entries(getTableColumns(table))) {
+    let value = data[key];
+    if (value === undefined)
+      value = column.defaultFn?.() ?? column.onUpdateFn?.() ?? column.default;
+    if (is(value, SQL)) {
+      fields[key] = value;
+      continue;
+    }
+    const param = sql.param(value ?? null, column);
+    fields[key] =
+      ACTIVE_DIALECT === 'pg'
+        ? sql`cast(${param} as ${sql.raw(column.getSQLType())})`
+        : sql`${param}`;
+  }
+  return fields;
 }
 
 export function rawJsonValue<T>(value: unknown): T | null {
