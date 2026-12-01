@@ -21,6 +21,7 @@ const editor = (over: Partial<VehiclePerson>): VehiclePerson => ({
 	userId: 'u',
 	displayName: 'Sam',
 	owner: false,
+	you: false,
 	roles: [{ id: 'r-editor', key: 'editor', name: 'Editor', builtIn: true }],
 	overrides: [],
 	permissions: [],

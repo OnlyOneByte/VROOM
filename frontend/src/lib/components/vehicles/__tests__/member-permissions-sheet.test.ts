@@ -63,6 +63,7 @@ const sam = (over: Partial<VehiclePerson> = {}): VehiclePerson => ({
 	userId: 'u-sam',
 	displayName: 'Sam',
 	owner: false,
+	you: false,
 	roles: [{ id: 'builtin_editor', key: 'editor', name: 'Editor', builtIn: true }],
 	overrides: [],
 	permissions: [{ permission: 'vehicle.trip.write', via: 'role', roleIds: ['builtin_editor'] }],

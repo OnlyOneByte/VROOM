@@ -11,10 +11,17 @@ vi.mock('#lib/services/share-api.ts', () => ({
 	}
 }));
 
-const people = [
-	{ displayName: 'Alex', owner: true, roles: [] },
-	{ displayName: 'Sam', owner: false, roles: [{ name: 'Editor' }] }
+type Person = {
+	displayName: string | null;
+	owner: boolean;
+	you: boolean;
+	roles: { name: string }[];
+};
+const people: Person[] = [
+	{ displayName: 'Alex', owner: true, you: false, roles: [] },
+	{ displayName: 'Sam', owner: false, you: false, roles: [{ name: 'Editor' }] }
 ];
+const peopleOnCar = vi.fn(() => Promise.resolve(people));
 const capabilities = {
 	permissions: [
 		{ id: 'vehicle.read', label: 'See the vehicle', scope: 'vehicle', grantable: true },
@@ -39,7 +46,7 @@ const capabilities = {
 };
 vi.mock('#lib/services/permission-api.ts', () => ({
 	permissionApi: {
-		people: () => Promise.resolve(people),
+		people: () => peopleOnCar(),
 		capabilities: () => Promise.resolve(capabilities)
 	}
 }));
@@ -98,6 +105,28 @@ describe('People tab', () => {
 		expect(screen.getByText('Alex').parentElement).toHaveTextContent('Alex Owner');
 		expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
 		expect(listForVehicle).not.toHaveBeenCalled();
+	});
+
+	test("a member's own row is marked (you) from the server's you flag", async () => {
+		peopleOnCar.mockResolvedValueOnce([people[0]!, { ...people[1]!, you: true }]);
+		mount(member());
+
+		const sam = (await screen.findByText('Sam (you)')).closest('li');
+		expect(sam).toHaveTextContent('Sam (you) Editor');
+		expect(screen.getByText('Alex').closest('li')).not.toHaveTextContent('(you)');
+	});
+
+	test.each([
+		['a member', false],
+		['someone who manages access', true]
+	])('for %s, an owner with no name reads Someone with the icon avatar', async (_who, manages) => {
+		peopleOnCar.mockResolvedValueOnce([{ ...people[0]!, displayName: null }, people[1]!]);
+		mount(member(), manages);
+
+		const owner = (await screen.findByText(/^Someone/)).closest('li') as HTMLElement;
+		const avatar = owner.querySelector('[data-slot="initials-avatar"]');
+		expect(avatar?.textContent?.trim()).toBe('');
+		expect(avatar?.querySelector('svg')).not.toBeNull();
 	});
 
 	test('someone who manages access gets Share and the list of people and invitations', async () => {

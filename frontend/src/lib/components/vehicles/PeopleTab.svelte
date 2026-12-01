@@ -52,7 +52,12 @@
 	let isOwner = $derived(!sharedAccess);
 	let manages = $derived(managesSharing);
 
-	type Person = { displayName: string | null; owner: boolean; roles: { name: string }[] };
+	type Person = {
+		displayName: string | null;
+		owner: boolean;
+		you?: boolean;
+		roles: { name: string }[];
+	};
 	const OWN_ACCESS: Record<ShareLevel, string> = {
 		viewer: "You're a Viewer. Viewers can see this car's entries, but not change them.",
 		editor: "You're an Editor. Editors can add and edit entries, log trips and add photos.",
@@ -163,7 +168,9 @@
 					{#each [...people].sort((a, b) => Number(b.owner) - Number(a.owner)) as person, i (i)}
 						<li class="flex items-center gap-3 px-3 py-2.5">
 							<InitialsAvatar name={person.displayName} />
-							<p class="min-w-0 flex-1 truncate text-sm font-medium">{nameOf(person)}</p>
+							<p class="min-w-0 flex-1 truncate text-sm font-medium">
+								{nameOf(person)}{person.you ? ' (you)' : ''}
+							</p>
 							<span class="text-sm text-muted-foreground">
 								{person.owner ? 'Owner' : person.roles.map(r => r.name).join(', ') || 'Member'}
 							</span>
