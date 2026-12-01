@@ -6,8 +6,6 @@ export const publicRoutes = ['/', '/auth', '/privacypolicy', '/termsofservice'];
 
 const authRedirectRoutes = ['/auth'];
 
-const legalRoutes = ['/privacypolicy', '/termsofservice'];
-
 function matchesRoute(pathname: string, routeList: string[]): boolean {
 	return routeList.some(route => {
 		if (route === '/') return pathname === '/';
@@ -26,22 +24,21 @@ export function isProtectedRoute(pathname: string): boolean {
 export function handleRouteProtection(
 	pathname: string,
 	isAuthenticated: boolean,
-	isLoading: boolean,
-	setupPending = false
+	isLoading: boolean
 ) {
 	if (isLoading) return;
 
-	if (!isAuthenticated) {
-		if (isProtectedRoute(pathname)) goto(resolve(routes.auth));
+	if (pathname === '/' && isAuthenticated) {
+		goto(resolve(routes.dashboard));
 		return;
 	}
 
-	if (setupPending && pathname !== routes.setup && !matchesRoute(pathname, legalRoutes)) {
-		goto(resolve(routes.setup), { replaceState: true });
+	if (!isAuthenticated && isProtectedRoute(pathname)) {
+		goto(resolve(routes.auth));
 		return;
 	}
 
-	if (pathname === '/' || matchesRoute(pathname, authRedirectRoutes)) {
+	if (isAuthenticated && matchesRoute(pathname, authRedirectRoutes)) {
 		goto(resolve(routes.dashboard));
 	}
 }

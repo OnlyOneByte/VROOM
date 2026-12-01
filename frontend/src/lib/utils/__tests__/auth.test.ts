@@ -101,24 +101,4 @@ describe('handleRouteProtection redirects', () => {
 		handleRouteProtection('/insurance', true, false);
 		expect(goto).not.toHaveBeenCalled();
 	});
-	it('sends an admin with setup pending to /setup from app pages, / and /auth', () => {
-		for (const path of ['/dashboard', '/', '/auth', '/settings/server']) {
-			handleRouteProtection(path, true, false, true);
-		}
-		expect(vi.mocked(goto).mock.calls).toEqual(
-			Array.from({ length: 4 }, () => ['/setup', { replaceState: true }])
-		);
-	});
-
-	it('leaves an admin with setup pending on /setup and on the legal pages', () => {
-		for (const path of ['/setup', '/privacypolicy', '/termsofservice']) {
-			handleRouteProtection(path, true, false, true);
-		}
-		expect(goto).not.toHaveBeenCalled();
-	});
-
-	it('never sends a signed-out visitor to /setup', () => {
-		handleRouteProtection('/dashboard', false, false, true);
-		expect(goto).toHaveBeenCalledWith('/auth');
-	});
 });

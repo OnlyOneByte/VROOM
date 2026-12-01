@@ -198,12 +198,7 @@
 	});
 
 	$effect(() => {
-		handleRouteProtection(
-			currentPath,
-			authState.isAuthenticated,
-			authState.isLoading,
-			!isPending && authState.user?.setupPending === true
-		);
+		handleRouteProtection(currentPath, authState.isAuthenticated, authState.isLoading);
 	});
 </script>
 
