@@ -23,6 +23,7 @@
 		onLeft: () => void;
 		shareOpen?: boolean;
 		managesSharing?: boolean;
+		seesFinancials?: boolean;
 	}
 
 	let {
@@ -32,7 +33,8 @@
 		onShare,
 		onLeft,
 		shareOpen = false,
-		managesSharing = false
+		managesSharing = false,
+		seesFinancials = false
 	}: Props = $props();
 
 	let list = $state<ShareList | null>(null);
@@ -143,7 +145,7 @@
 					bind:this={list}
 					{vehicleId}
 					{vehicleName}
-					canShareFinancials={isOwner || !!sharedAccess?.seesFinancials}
+					canShareFinancials={isOwner || seesFinancials}
 					canAddCoOwner={isOwner}
 					emptyHint="Share this car to give someone else access."
 				/>

@@ -131,21 +131,24 @@ const VEHICLE = {
 	vehicleType: 'gas',
 	nickname: 'Daily Driver',
 	unitPreferences: { distanceUnit: 'kilometers', volumeUnit: 'liters', chargeUnit: 'kwh' },
-	managesSharing: true,
 	createdAt: '2024-01-01T00:00:00.000Z',
 	updatedAt: '2024-01-01T00:00:00.000Z'
 } as unknown as Vehicle;
 
+const rules = (...permissions: string[]) => permissions.map(p => [p, 'all']);
+const VIEWER_READS = ['vehicle.expense.read', 'vehicle.odometer.read', 'vehicle.trip.read'];
+const EDITOR_WRITES = ['vehicle.expense.write', 'vehicle.odometer.write', 'vehicle.trip.write'];
+
 const VIEWER_VEHICLE = {
 	...VEHICLE,
-	managesSharing: false,
-	sharedAccess: { level: 'viewer', sharedBy: 'owner@example.com' }
+	sharedAccess: { level: 'viewer', sharedBy: 'owner@example.com' },
+	rules: rules(...VIEWER_READS)
 } as unknown as Vehicle;
 
 const EDITOR_VEHICLE = {
 	...VEHICLE,
-	managesSharing: false,
-	sharedAccess: { level: 'editor', sharedBy: 'owner@example.com' }
+	sharedAccess: { level: 'editor', sharedBy: 'owner@example.com' },
+	rules: rules(...VIEWER_READS, ...EDITOR_WRITES)
 } as unknown as Vehicle;
 
 const EMPTY_SUMMARY: ExpenseSummary = {
@@ -435,6 +438,38 @@ describe('vehicle detail page overview', () => {
 		expect(screen.getAllByRole('link', { name: /Add expense/ }).length).toBeGreaterThan(0);
 	});
 
+	test('a Viewer allowed to add expenses gets Add expense, whatever the share level says', async () => {
+		getVehicle.mockResolvedValue({
+			...VIEWER_VEHICLE,
+			rules: rules(...VIEWER_READS, 'vehicle.expense.write')
+		} as unknown as Vehicle);
+		await mount();
+
+		expect(screen.getAllByRole('link', { name: /Add expense/ }).length).toBeGreaterThan(0);
+	});
+
+	test('an Editor denied adding expenses gets no Add expense', async () => {
+		getVehicle.mockResolvedValue({
+			...EDITOR_VEHICLE,
+			rules: [...rules(...VIEWER_READS, ...EDITOR_WRITES), ['vehicle.expense.write', 'all', 0, 1]]
+		} as unknown as Vehicle);
+		await mount();
+
+		expect(screen.getByText('No expenses yet')).toBeInTheDocument();
+		expect(screen.queryByRole('link', { name: /Add expense/ })).toBeNull();
+	});
+
+	test('a member allowed to manage access gets Share, but not Edit', async () => {
+		getVehicle.mockResolvedValue({
+			...EDITOR_VEHICLE,
+			rules: rules(...VIEWER_READS, ...EDITOR_WRITES, 'vehicle.share.manage')
+		} as unknown as Vehicle);
+		await mount();
+
+		expect(screen.getByRole('button', { name: 'Share' })).toBeInTheDocument();
+		expect(screen.queryByRole('link', { name: 'Edit' })).toBeNull();
+	});
+
 	test('the cover photo becomes the header image', async () => {
 		getPhotos.mockResolvedValue({
 			data: [
@@ -469,6 +504,19 @@ describe('vehicle detail page overview', () => {
 		await waitFor(() => expect(captured['insurance']).toBeDefined());
 		expect(captured['insurance']?.['vehicleId']).toBe('v1');
 		expect(captured['insurance']?.['readOnly']).toBe(false);
+	});
+
+	test('policies stay read-only for a member, even one allowed to write insurance', async () => {
+		getVehicle.mockResolvedValue({
+			...EDITOR_VEHICLE,
+			rules: rules(...VIEWER_READS, ...EDITOR_WRITES, 'vehicle.insurance.write')
+		} as unknown as Vehicle);
+		await mount();
+
+		await fireEvent.click(screen.getByRole('tab', { name: 'Insurance' }));
+
+		await waitFor(() => expect(captured['insurance']).toBeDefined());
+		expect(captured['insurance']?.['readOnly']).toBe(true);
 	});
 
 	test('details and photos sit behind one disclosure, closed at first', async () => {

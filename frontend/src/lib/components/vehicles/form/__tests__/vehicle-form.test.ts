@@ -348,7 +348,7 @@ describe('VehicleForm create mode', () => {
 		});
 	});
 
-	test('a successful create adds the vehicle, announces it and returns to the Garage', async () => {
+	test('a successful create adds the vehicle, announces it and lands on that vehicle', async () => {
 		const saved: Vehicle = { ...EXISTING, id: 'new-1', make: 'Toyota', model: 'Camry' };
 		createVehicle.mockResolvedValue(saved);
 		await renderCreate();
@@ -356,35 +356,11 @@ describe('VehicleForm create mode', () => {
 
 		await fireEvent.click(screen.getByRole('button', { name: /save vehicle/i }));
 
-		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/vehicles'));
+		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/vehicles/new-1'));
 		expect(appStore.vehicles).toContainEqual(saved);
-		expect(notificationMessages()).toContain('Vehicle added successfully!');
-		expect(refreshAll).not.toHaveBeenCalled();
-	});
-
-	test('the first vehicle returns to the dashboard checklist, where the next step is a fill-up', async () => {
-		const saved: Vehicle = { ...EXISTING, id: 'new-1', make: 'Toyota', model: 'Camry' };
-		createVehicle.mockResolvedValue(saved);
-		getVehicles.mockResolvedValue([saved]);
-		await renderCreate();
-		await fillRequired();
-
-		await fireEvent.click(screen.getByRole('button', { name: /save vehicle/i }));
-
-		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/dashboard'));
-		expect(notificationMessages()).toContain('Vehicle added successfully!');
-	});
-
-	test('if the vehicle count cannot load after a create, it still lands on the Garage', async () => {
-		createVehicle.mockResolvedValue({ ...EXISTING, id: 'new-1' });
-		getVehicles.mockRejectedValue(new ApiError('Network error', 0));
-		await renderCreate();
-		await fillRequired();
-
-		await fireEvent.click(screen.getByRole('button', { name: /save vehicle/i }));
-
-		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/vehicles'));
 		expect(notificationMessages()).toEqual(['Vehicle added successfully!']);
+		expect(refreshAll).not.toHaveBeenCalled();
+		expect(getVehicles).not.toHaveBeenCalled();
 	});
 
 	test('a failed create keeps the user on the form with an error notification', async () => {
@@ -797,7 +773,7 @@ describe('VehicleForm financing on create', () => {
 			paymentFrequency: 'monthly',
 			paymentDayOfMonth: 1
 		});
-		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/vehicles'));
+		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/vehicles/new-1'));
 	});
 
 	test('a new 0% APR loan saves the principal split evenly over the term', async () => {
@@ -859,7 +835,7 @@ describe('VehicleForm financing on create', () => {
 
 		await fireEvent.click(screen.getByRole('button', { name: /save vehicle/i }));
 
-		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/vehicles'));
+		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/vehicles/new-1'));
 		expect(notificationMessages()).toEqual(
 			expect.arrayContaining([
 				`The vehicle was saved, but its financing couldn't be saved. ${SERVER_FAILURE_MESSAGE}`,
@@ -883,7 +859,7 @@ describe('VehicleForm financing on create', () => {
 
 		await fireEvent.click(within(dialog).getByRole('button', { name: 'Change units' }));
 
-		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/vehicles'));
+		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/vehicles/new-1'));
 		expect(createVehicle).toHaveBeenCalledTimes(2);
 		expect(createdPayload()).not.toHaveProperty('confirmUnitChange');
 	});

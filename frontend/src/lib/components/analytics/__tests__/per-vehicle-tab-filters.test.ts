@@ -33,14 +33,19 @@ const getVehicles = vi.hoisted(() =>
 				year: 2021,
 				make: 'Ford',
 				model: 'F-150',
-				sharedAccess: { seesFinancials: false }
+				sharedAccess: {},
+				rules: []
 			},
 			{
 				id: 'open',
 				year: 2018,
 				make: 'Mazda',
 				model: 'CX-5',
-				sharedAccess: { seesFinancials: true }
+				sharedAccess: {},
+				rules: [
+					['vehicle.financing.read', 'all'],
+					['vehicle.insurance.read', 'all']
+				]
 			},
 			{
 				id: 'euro',
@@ -48,7 +53,11 @@ const getVehicles = vi.hoisted(() =>
 				make: 'VW',
 				model: 'Golf',
 				ownerCurrency: 'EUR',
-				sharedAccess: { seesFinancials: true }
+				sharedAccess: {},
+				rules: [
+					['vehicle.financing.read', 'all'],
+					['vehicle.insurance.read', 'all']
+				]
 			},
 			{
 				id: 'yen',
@@ -56,7 +65,11 @@ const getVehicles = vi.hoisted(() =>
 				make: 'Mazda',
 				model: 'Demio',
 				ownerCurrency: 'JPY',
-				sharedAccess: { seesFinancials: true }
+				sharedAccess: {},
+				rules: [
+					['vehicle.financing.read', 'all'],
+					['vehicle.insurance.read', 'all']
+				]
 			}
 		])
 	)

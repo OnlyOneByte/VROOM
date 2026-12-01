@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { createInsertSchema } from 'drizzle-zod';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
@@ -67,9 +67,11 @@ const routes = new Hono();
 interface SharedAccess {
   level: string;
   sharedBy: string;
-  seesFinancials: boolean;
-  writesTrips: boolean;
   shareId?: string;
+}
+
+function vehicleRules(c: Context, vehicleId: string) {
+  return requestResolver(c).packedRulesFor({ kind: 'vehicle', vehicleId });
 }
 
 const VIN_PATTERN = new RegExp(
@@ -314,9 +316,6 @@ routes.get('/', zValidator('query', listVehiclesQuerySchema), authorize(ownAccou
             sharedAccess: {
               level: g?.level ?? 'viewer',
               sharedBy: g?.ownerName ?? 'Unknown',
-              seesFinancials: financial,
-              writesTrips: resolver.can('vehicle.trip.write', { kind: 'vehicle', vehicleId: v.id })
-                .allow,
             },
           };
         })
@@ -347,6 +346,7 @@ routes.get('/', zValidator('query', listVehiclesQuerySchema), authorize(ownAccou
       ...vehicleRowToApi(v, minorUnitScale(ownerCurrency)),
       ownerCurrency,
       carShare: carShareAccess(c, v.id, v.carShareEnabled),
+      rules: vehicleRules(c, v.id),
     };
   });
   const response: ApiResponse<typeof apiVehicles> = {
@@ -416,11 +416,6 @@ routes.get(
       sharedAccess = {
         level: grant?.level ?? 'viewer',
         sharedBy: grant?.ownerName ?? 'Unknown',
-        seesFinancials: seesFinancials(access),
-        writesTrips: requestResolver(c).can('vehicle.trip.write', {
-          kind: 'vehicle',
-          vehicleId: id,
-        }).allow,
         shareId: grant?.shareId,
       };
     }
@@ -446,17 +441,14 @@ routes.get(
       responseData = { ...responseData, sharedAccess };
     }
     const carShare = carShareAccess(c, id, vehicle.carShareEnabled);
-    const managesSharing = requestResolver(c).can('vehicle.share.manage', {
-      kind: 'vehicle',
-      vehicleId: id,
-    }).allow;
+    const rules = vehicleRules(c, id);
 
     const ownerCurrency = (await repos().preferences.currencies([vehicle.userId]))(vehicle.userId);
     const response: ApiResponse<
       typeof responseData & {
         carShare: typeof carShare;
         ownerCurrency: string;
-        managesSharing: boolean;
+        rules: typeof rules;
       }
     > = {
       success: true,
@@ -464,7 +456,7 @@ routes.get(
         ...withoutOwnerIds(c, vehicleRowToApi(responseData, minorUnitScale(ownerCurrency))),
         ownerCurrency,
         carShare,
-        managesSharing,
+        rules,
       },
     };
 
