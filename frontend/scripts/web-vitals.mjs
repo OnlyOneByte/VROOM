@@ -1,5 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+	appendFileSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync
+} from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
@@ -11,6 +18,7 @@ const vehicleId = process.env.VITALS_VEHICLE_ID;
 const runs = Number(process.env.VITALS_RUNS ?? 7);
 const cpuRate = 4;
 const metrics = ['lcp', 'tbt', 'cls'];
+const bundleJson = join(root, 'test-results/bundle-budget.json');
 
 if (!session || !vehicleId) {
 	console.error(
@@ -29,23 +37,46 @@ const routes = [
 	['Add Odometer Reading', `/vehicles/${vehicleId}/odometer/new`, '/vehicles/[id]/odometer/new']
 ];
 
-spawnSync(process.execPath, [join(root, 'scripts/bundle-budget.mjs')], { stdio: 'ignore' });
-const bundle = JSON.parse(readFileSync(join(root, 'test-results/bundle-budget.json'), 'utf8'));
+rmSync(bundleJson, { force: true });
+const sizes = spawnSync(process.execPath, [join(root, 'scripts/bundle-budget.mjs')], {
+	encoding: 'utf8'
+});
+if (!existsSync(bundleJson)) {
+	console.error(`web-vitals: bundle-budget wrote no sizes.\n${sizes.stderr}`);
+	process.exit(1);
+}
+const bundle = JSON.parse(readFileSync(bundleJson, 'utf8'));
 const jsKb = routeId => bundle.find(row => row.route === routeId)?.size;
 
 function observe() {
-	window.__vitals = { lcp: 0, lcpElement: '', lcpSkeleton: false, cls: 0, longTasks: [] };
+	window.__vitals = { lcp: 0, lcpElement: '(none)', skeletonsGone: 0, cls: 0, longTasks: [] };
+	const describe = el => {
+		const slot = el.closest('[data-slot]')?.getAttribute('data-slot');
+		const text = (el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 24);
+		return `${el.tagName.toLowerCase()}${slot ? `[data-slot=${slot}]` : ''}${text ? ` "${text}"` : ''}`;
+	};
 	new PerformanceObserver(list => {
 		for (const entry of list.getEntries()) {
-			const el = entry.element;
-			const slot = el?.closest('[data-slot]')?.getAttribute('data-slot');
 			window.__vitals.lcp = entry.startTime;
-			window.__vitals.lcpElement = el
-				? `${el.tagName.toLowerCase()}${slot ? `[data-slot=${slot}]` : ''}${el.id ? `#${el.id}` : ''}`
-				: '(none)';
-			window.__vitals.lcpSkeleton = !!el?.closest('[data-slot="skeleton"]');
+			if (entry.element) window.__vitals.lcpElement = describe(entry.element);
 		}
 	}).observe({ type: 'largest-contentful-paint', buffered: true });
+	new MutationObserver(records => {
+		const removed = records.some(record =>
+			[...record.removedNodes].some(
+				node =>
+					node.nodeType === 1 &&
+					(node.matches('[data-slot="skeleton"]') || node.querySelector('[data-slot="skeleton"]'))
+			)
+		);
+		if (removed && window.__skeletonsOnScreen() === 0)
+			window.__vitals.skeletonsGone = performance.now();
+	}).observe(document, { childList: true, subtree: true });
+	window.__skeletonsOnScreen = () =>
+		[...document.querySelectorAll('[data-slot="skeleton"]')].filter(el => {
+			const box = el.getBoundingClientRect();
+			return box.width > 0 && box.height > 0 && box.bottom > 0 && box.top < innerHeight;
+		}).length;
 	new PerformanceObserver(list => {
 		for (const entry of list.getEntries())
 			if (!entry.hadRecentInput) window.__vitals.cls += entry.value;
@@ -62,8 +93,10 @@ function readVitals() {
 		(sum, [start, duration]) => sum + Math.max(0, start + duration - Math.max(start + 50, fcp)),
 		0
 	);
-	const { lcp, lcpElement, lcpSkeleton, cls } = window.__vitals;
-	return { lcp, lcpElement, lcpSkeleton, cls, tbt, path: location.pathname };
+	const { lcp, lcpElement, cls } = window.__vitals;
+	const loading = window.__skeletonsOnScreen() > 0;
+	const ready = loading ? performance.now() : Math.max(lcp, window.__vitals.skeletonsGone);
+	return { lcp, lcpElement, ready, loading, cls, tbt, path: location.pathname };
 }
 
 const median = values => values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)];
@@ -113,22 +146,22 @@ for (const [name, path, routeId] of routes) {
 	}
 	const budget = budgets.routes[name];
 	const byLcp = samples.toSorted((a, b) => a.lcp - b.lcp);
-	const skeletonLoads = samples.filter(sample => sample.lcpSkeleton).length;
 	const row = {
 		name,
 		lcp: Math.round(median(samples.map(sample => sample.lcp))),
 		lcpElement: byLcp[Math.floor(byLcp.length / 2)].lcpElement,
-		skeletonLoads,
+		ready: Math.round(median(samples.map(sample => sample.ready))),
+		stillLoading: samples.filter(sample => sample.loading).length,
 		tbt: Math.round(median(samples.map(sample => sample.tbt))),
 		cls: Number(median(samples.map(sample => sample.cls)).toFixed(3)),
 		js: jsKb(routeId),
 		budget
 	};
 	row.over = metrics.filter(metric => row[metric] > budget[metric]);
-	if (skeletonLoads * 2 > runs) row.over.push('lcp on a skeleton');
+	if (row.ready > budget.lcp) row.over.push('skeletons');
 	results.push(row);
 	console.log(
-		`${name}: LCP ${row.lcp} ms on ${row.lcpElement} (skeleton in ${skeletonLoads} of ${runs}), TBT ${row.tbt} ms, CLS ${row.cls}, JS ${row.js?.toFixed(1)} KB`
+		`${name}: LCP ${row.lcp} ms on ${row.lcpElement}, skeletons gone ${row.ready} ms (still loading in ${row.stillLoading} of ${runs}), TBT ${row.tbt} ms, CLS ${row.cls}, JS ${row.js?.toFixed(1)} KB`
 	);
 }
 await browser.close();
@@ -137,11 +170,11 @@ const over = results.filter(row => row.over.length > 0);
 const lines = [
 	`Web vitals at 375×812, ${cpuRate}× CPU, median of ${runs} cold loads: ${results.length - over.length} of ${results.length} routes within budget.`,
 	'',
-	'| Route | LCP (ms) | LCP element | TBT (ms) | CLS | JS (KB gzip) | Budget (LCP / TBT / CLS) | Status |',
-	'|---|---|---|---|---|---|---|---|',
+	'| Route | LCP (ms) | LCP element | Skeletons gone (ms) | TBT (ms) | CLS | JS (KB gzip) | Budget (LCP / TBT / CLS) | Status |',
+	'|---|---|---|---|---|---|---|---|---|',
 	...results.map(
 		row =>
-			`| ${row.name} | ${row.lcp} | \`${row.lcpElement}\` | ${row.tbt} | ${row.cls} | ${row.js?.toFixed(1) ?? 'n/a'} | ${row.budget.lcp} / ${row.budget.tbt} / ${row.budget.cls} | ${row.over.length ? `**OVER** ${row.over.join(', ').toUpperCase()}` : 'ok'} |`
+			`| ${row.name} | ${row.lcp} | \`${row.lcpElement}\` | ${row.ready} | ${row.tbt} | ${row.cls} | ${row.js?.toFixed(1) ?? 'n/a'} | ${row.budget.lcp} / ${row.budget.tbt} / ${row.budget.cls} | ${row.over.length ? `**OVER** ${row.over.join(', ').toUpperCase()}` : 'ok'} |`
 	)
 ];
 const table = lines.join('\n');
@@ -154,7 +187,7 @@ if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMM
 
 if (over.length > 0) {
 	console.error(
-		`\nweb-vitals: ${over.length} route(s) over budget. Fix the regression, or raise the budget in web-vitals-budgets.json and say why in the PR. LCP ON A SKELETON means most loads ended with a loading placeholder as the largest paint, so the LCP number does not measure real content.`
+		`\nweb-vitals: ${over.length} route(s) over budget. Fix the regression, or raise the budget in web-vitals-budgets.json and say why in the PR. SKELETONS means the last loading placeholder in the first screen left later than the LCP budget, so real content arrived too late even if LCP looked fast.`
 	);
 	process.exit(1);
 }
