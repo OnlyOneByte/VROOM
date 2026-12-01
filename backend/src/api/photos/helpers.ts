@@ -69,6 +69,16 @@ async function insuranceDocumentResources(
     : { kind: 'account', userId: claim.ownerId };
 }
 
+async function visibleExpense(c: Context, expenseId: string): Promise<Expense> {
+  const expense = await repos().expenses.findById(expenseId);
+  if (!expense) throw new NotFoundError('Expense');
+  const resolver = await loadResolver(c, [{ kind: 'vehicle', vehicleId: expense.vehicleId }]);
+  const access = accessFrom(resolver, expense.vehicleId, c.get('user').id);
+  if (!access) throw new NotFoundError('Expense');
+  assertMaySeeExpense(seesFinancials(access), expense);
+  return expense;
+}
+
 export async function photoEntityResource(
   c: Context,
   entityType: string,
@@ -81,8 +91,7 @@ export async function photoEntityResource(
     case 'insurance_claim':
       return insuranceDocumentResources(c, entityType, entityId);
     case 'expense': {
-      const expense = await repos().expenses.findById(entityId);
-      if (!expense) throw new NotFoundError('Expense');
+      const expense = await visibleExpense(c, entityId);
       return { kind: 'vehicle', vehicleId: expense.vehicleId };
     }
     case 'odometer_entry': {
@@ -111,12 +120,7 @@ async function mayEditExpense(c: Context, expense: Expense): Promise<boolean> {
 
 export const requireEntryEdit: MiddlewareHandler = async (c, next) => {
   if (c.req.param('entityType') === 'expense') {
-    const expense = await repos().expenses.findById(c.req.param('entityId') ?? '');
-    if (!expense) throw new NotFoundError('Expense');
-    const resolver = await loadResolver(c, [{ kind: 'vehicle', vehicleId: expense.vehicleId }]);
-    const access = accessFrom(resolver, expense.vehicleId, c.get('user').id);
-    if (!access) throw new NotFoundError('Expense');
-    assertMaySeeExpense(seesFinancials(access), expense);
+    const expense = await visibleExpense(c, c.req.param('entityId') ?? '');
     if (!(await mayEditExpense(c, expense))) throw new ForbiddenError();
   }
   await next();

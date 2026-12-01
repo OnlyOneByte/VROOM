@@ -229,7 +229,7 @@ interface Check {
 
 const photoOutcomes = new Set<string>();
 
-async function passesUploadGate(cookie: string, entity: string): Promise<boolean> {
+async function uploadStatus(cookie: string, entity: string): Promise<number> {
   const form = new FormData();
   form.append('photo', new File([new Uint8Array([1, 2, 3])], 'r.jpg', { type: 'image/jpeg' }));
   const res = await ctx.app.request(`/api/v1/photos/${entity}`, {
@@ -237,12 +237,18 @@ async function passesUploadGate(cookie: string, entity: string): Promise<boolean
     headers: { Cookie: cookie, 'Sec-Fetch-Site': 'same-origin' },
     body: form,
   });
-  return res.status !== 403 && res.status !== 404;
+  return res.status;
+}
+
+const passed = (status: number) => status !== 403 && status !== 404;
+
+async function passesUploadGate(cookie: string, entity: string): Promise<boolean> {
+  return passed(await uploadStatus(cookie, entity));
 }
 
 let photoCounter = 0;
 
-async function deletesPhoto(check: Check, entityType: string, entityId: string): Promise<boolean> {
+async function deleteStatus(check: Check, entityType: string, entityId: string): Promise<number> {
   const photoId = `parity-photo-${++photoCounter}`;
   await ctx.sql.run(
     `INSERT INTO photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size, created_by)
@@ -250,17 +256,33 @@ async function deletesPhoto(check: Check, entityType: string, entityId: string):
     [photoId, ctx.user.id, entityType, entityId, check.memberId]
   );
   const res = await check.request('DELETE', `/api/v1/photos/${entityType}/${entityId}/${photoId}`);
-  return res.status < 300;
+  return res.status;
+}
+
+async function deletesPhoto(check: Check, entityType: string, entityId: string): Promise<boolean> {
+  return (await deleteStatus(check, entityType, entityId)) < 300;
+}
+
+function photoVerdict(status: number, allowed: boolean): string {
+  if (allowed) return passed(status) ? 'allowed' : `refused with ${status}`;
+  return `${status}`;
 }
 
 async function checkPhotos(check: Check, id: string, shown: Flags | null): Promise<void> {
   const canEdit = shown?.canEdit ?? false;
+  const visible = (await check.request('GET', `/api/v1/expenses/${id}`)).status === 200;
+  const refused = visible ? '403' : '404';
   const upload = canEdit && check.photoWrite;
   photoOutcomes.add(`${check.photoWrite}:${upload}`);
-  expect(await passesUploadGate(check.cookie, `expense/${id}`), `${id} photo upload`).toBe(upload);
+  photoOutcomes.add(`refused ${refused}`);
+  const uploaded = await uploadStatus(check.cookie, `expense/${id}`);
+  expect(photoVerdict(uploaded, upload), `${id} photo upload`).toBe(upload ? 'allowed' : refused);
   const remove = canEdit && check.photoDelete;
   photoOutcomes.add(`delete ${check.photoDelete}:${remove}`);
-  expect(await deletesPhoto(check, 'expense', id), `${id} photo delete`).toBe(remove);
+  const removed = await deleteStatus(check, 'expense', id);
+  expect(removed < 300 ? 'allowed' : `${removed}`, `${id} photo delete`).toBe(
+    remove ? 'allowed' : refused
+  );
 }
 
 async function checkSingle(check: Check, id: string): Promise<void> {
@@ -396,6 +418,8 @@ describe('canEdit and canDelete match what the routes decide', () => {
       'delete true:false',
       'delete true:true',
       'false:false',
+      'refused 403',
+      'refused 404',
       'true:false',
       'true:true',
     ]);
