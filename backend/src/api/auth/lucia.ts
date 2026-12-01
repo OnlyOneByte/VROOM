@@ -162,10 +162,7 @@ function sessionLookup(database: SessionDatabase): SessionLookup {
   };
 }
 
-function sessionFromRow(
-  dialect: 'sqlite' | 'pg',
-  row: Record<string, unknown>
-): SessionAndUser {
+function sessionFromRow(dialect: 'sqlite' | 'pg', row: Record<string, unknown>): SessionAndUser {
   const pgMode = dialect === 'pg';
   const stored = decodeAliased<Record<string, unknown>>(
     pgMode ? pgSessions : sqlite.sessions,

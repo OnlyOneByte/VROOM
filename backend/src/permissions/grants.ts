@@ -1,14 +1,4 @@
-import {
-  and,
-  eq,
-  getTableColumns,
-  inArray,
-  isNotNull,
-  isNull,
-  notInArray,
-  type SQL,
-  sql,
-} from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, notInArray, type SQL, sql } from 'drizzle-orm';
 import type { Context } from 'hono';
 import { appContext } from '../app-context';
 import type { AsyncAppDatabase, AsyncHandle, AsyncTransaction } from '../db/async-sqlite';

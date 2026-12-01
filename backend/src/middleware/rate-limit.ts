@@ -159,18 +159,28 @@ export const heavyJobLimiter = (c: Context, next: Next) =>
     if (refused) c.res = refused;
   });
 
-export const globalRateLimiter = rateLimiter({
-  ...CONFIG.rateLimit.global,
-  keyGenerator: (c) => {
+const globalLimits = (times: number, keyGenerator: (c: Context) => string): RateLimitConfig => ({
+  get windowMs() {
+    return CONFIG.rateLimit.global.windowMs;
+  },
+  get limit() {
+    return CONFIG.rateLimit.global.limit * times;
+  },
+  get message() {
+    return CONFIG.rateLimit.global.message;
+  },
+  keyGenerator,
+});
+
+export const globalRateLimiter = rateLimiter(
+  globalLimits(1, (c) => {
     // Keys by trusted client IP: the raw X-Forwarded-For header is spoofable.
     const user = c.get('user');
     if (user?.id === DEMO_USER_ID) return `global:demo:${getClientRateKey(c)}`;
     return `global:${user?.id || getClientRateKey(c)}`;
-  },
-});
+  })
+);
 
-export const signedOutAbuseLimiter = rateLimiter({
-  ...CONFIG.rateLimit.global,
-  limit: CONFIG.rateLimit.global.limit * 10,
-  keyGenerator: (c) => `global-ip:${getClientRateKey(c)}`,
-});
+export const signedOutAbuseLimiter = rateLimiter(
+  globalLimits(10, (c) => `global-ip:${getClientRateKey(c)}`)
+);

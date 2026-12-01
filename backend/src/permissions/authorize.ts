@@ -45,19 +45,25 @@ function checkRule(c: Context, rule: RouteRule, resource: Resource): void {
   for (const permission of permissions) requireCan(c, permission, resource);
 }
 
-const vehicleIdsOf = (resources: readonly Resource[]) =>
-  resources.flatMap((resource) => (resource.kind === 'vehicle' ? [resource.vehicleId] : []));
+async function resourcesOf(c: Context, resourceOf: ResourceOf): Promise<Resource[]> {
+  const found = await resourceOf(c);
+  return Array.isArray(found) ? found : [found];
+}
+
+async function checkDeferredSession(
+  c: Context,
+  resourceOf: ResourceOf
+): Promise<Response | undefined> {
+  if (!hasDeferredSession(c)) return undefined;
+  const resources = await resourcesOf(c, resourceOf);
+  const vehicleIds = resources.flatMap((r) => (r.kind === 'vehicle' ? [r.vehicleId] : []));
+  return resolveDeferredSession(c, vehicleIds);
+}
 
 export function authorize(resourceOf: ResourceOf): MiddlewareHandler {
   return async function authorized(c, next) {
-    if (hasDeferredSession(c)) {
-      const early = await resourceOf(c);
-      const limited = await resolveDeferredSession(
-        c,
-        vehicleIdsOf(Array.isArray(early) ? early : [early])
-      );
-      if (limited) return limited;
-    }
+    const limited = await checkDeferredSession(c, resourceOf);
+    if (limited) return limited;
     const rule = routeRuleOf(c);
     if (!rule || isPublicRule(rule)) throw new ForbiddenError();
     const found = await resourceOf(c);
