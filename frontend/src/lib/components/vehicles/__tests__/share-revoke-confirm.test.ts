@@ -26,17 +26,17 @@ vi.mock('#lib/services/share-api.ts', () => ({
 	}
 }));
 
-const ShareVehicleDialog = (await import('../ShareVehicleDialog.svelte')).default;
+const ShareList = (await import('../ShareList.svelte')).default;
 
 beforeEach(() => {
 	listForVehicle.mockClear();
 	revoke.mockClear();
 });
 
-describe('ShareVehicleDialog revoke', () => {
+describe('ShareList revoke', () => {
 	test('asks before revoking and names who loses access', async () => {
-		render(ShareVehicleDialog, {
-			props: { open: true, vehicleId: 'v1', vehicleName: 'Daily Driver' }
+		render(ShareList, {
+			props: { vehicleId: 'v1', vehicleName: 'Daily Driver' }
 		});
 
 		await fireEvent.click(
@@ -54,8 +54,8 @@ describe('ShareVehicleDialog revoke', () => {
 
 	test('revoking a pending invitation says it will be cancelled, not that they lose access', async () => {
 		listForVehicle.mockResolvedValueOnce([{ ...SHARE, status: 'pending' }]);
-		render(ShareVehicleDialog, {
-			props: { open: true, vehicleId: 'v1', vehicleName: 'Daily Driver' }
+		render(ShareList, {
+			props: { vehicleId: 'v1', vehicleName: 'Daily Driver' }
 		});
 
 		await fireEvent.click(
@@ -71,8 +71,8 @@ describe('ShareVehicleDialog revoke', () => {
 
 	test('a failed revoke keeps the dialog open so the user can retry', async () => {
 		revoke.mockRejectedValueOnce(new Error('boom'));
-		render(ShareVehicleDialog, {
-			props: { open: true, vehicleId: 'v1', vehicleName: 'Daily Driver' }
+		render(ShareList, {
+			props: { vehicleId: 'v1', vehicleName: 'Daily Driver' }
 		});
 
 		await fireEvent.click(
