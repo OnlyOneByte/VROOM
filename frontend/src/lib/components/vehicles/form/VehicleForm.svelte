@@ -50,31 +50,33 @@
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 import { ApiError } from '#lib/utils/error-handling.ts';
 
-let unitChangeDialog = {
-	show: false,
-	changedUnits: [] as string[],
-	oldValues: {} as Record<string, string>,
-	newValues: {} as Record<string, string>,
-	pendingData: null as any
-};
 
-function unitLabel(unit: string): string {
-	switch (unit) {
-		case 'miles':
-			return 'Miles';
-		case 'kilometers':
-			return 'Kilometers';
-		case 'gallons_us':
-			return 'US gal';
-		case 'gallons_uk':
-			return 'UK gal';
-		case 'liters':
-			return 'Liters';
-		case 'kwh':
-			return 'kWh';
-		default:
-			return unit;
-	}
+FILE: frontend/src/lib/components/vehicles/form/VehicleForm.svelte
+	let unitChangeDescription = $derived.by(() => {
+		const saved = vehicle?.unitPreferences;
+		if (!saved) return '';
+		const changes = [
+			['distance', saved.distanceUnit, distanceUnit],
+			['fuel volume', saved.volumeUnit, volumeUnit],
+			['charge', saved.chargeUnit, chargeUnit]
+		] as const;
+		const changed = changes.filter(([, from, to]) => from !== to);
+		const summary = changed
+			.map(
+				([name, from, to]) => `${name} from ${getLongFormLabel(from)} to ${getLongFormLabel(to)}`
+			)
+			.join(' and ');
+		const [, fromUnit, toUnit] = changed[0] ?? [];
+		const inSentence = (unit: DistanceUnit | VolumeUnit | ChargeUnit) => {
+			const label = getLongFormLabel(unit);
+			return label.charAt(0).toLowerCase() + label.slice(1);
+		};
+		const example =
+			fromUnit && toUnit
+				? ` For example, a saved 100 ${inSentence(fromUnit)} would read 100 ${inSentence(toUnit)}.`
+				: '';
+		return `You're changing ${summary}. Readings already saved for this vehicle, such as its initial mileage, odometer entries, trips and fill-ups, are not converted: each number stays the same and is shown in the new units.${example} Only change units if they were set wrong.`;
+	});
 }
 
 // Wrap the existing submit logic (replace the original submitForm if present)
