@@ -48,7 +48,7 @@ try {
   process.exit(1);
 }
 
-// A db:push-bootstrapped database fails here with 'already exists'; see DatabaseMigrations.md.
+// A DB made by drizzle-kit push fails here with 'already exists'; see DatabaseMigrations.md.
 try {
   await runMigrations();
 } catch (error) {

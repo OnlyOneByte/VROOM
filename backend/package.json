@@ -17,7 +17,6 @@
     "start": "bun dist/index.js",
     "db:generate": "drizzle-kit generate",
     "db:generate:pg": "drizzle-kit generate --config drizzle.pg.config.ts",
-    "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
     "db:init": "bun src/db/init.ts",
     "db:seed": "bun src/db/init.ts --seed",

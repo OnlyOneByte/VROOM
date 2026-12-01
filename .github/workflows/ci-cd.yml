@@ -97,7 +97,7 @@ jobs:
 
   postgres-move-smoke:
     # Optional: boots the real backend on SQLite, then on a Postgres service container, and moves
-    # one seeded account across with its backup ZIP and a Replace All restore (#1635). The service
+    # one seeded account across with its backup ZIP and a Replace All restore. The service
     # is only reachable on the runner's loopback; its password is throwaway, made from the run id.
     name: Postgres boot and SQLite move (optional)
     runs-on: ubuntu-latest
@@ -265,9 +265,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          # Single source of truth, shared with local dev. `node-version: '22'` resolved to the
-          # latest 22.x, which silently satisfied the lockfile's `^22.22.2` floor while a
-          # developer on an older 22.x could not install at all.
+          # The same Node as local dev.
           node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: frontend/package-lock.json
