@@ -37,6 +37,12 @@ vi.mock('#lib/services/share-api.ts', () => ({
 					photoCapBytes: 524_288_000
 				},
 				{
+					...share('s11', 'editor-no-photos@example.com', 'accepted'),
+					level: 'editor',
+					photoBytes: 0,
+					photoCapBytes: 524_288_000
+				},
+				{
 					...share('s7', 'blank-name@example.com', 'accepted'),
 					sharedWithName: '   ',
 					photoBytes: 0,
@@ -121,20 +127,51 @@ describe('ShareList "People with access"', () => {
 		).toBeInTheDocument();
 	});
 
-	test("a member who has added photos shows their usage against the cap; one who can't add any doesn't", async () => {
+	test('photo usage shows only for a member who has added photos, as used of cap', async () => {
 		render(ShareList, {
 			props: { vehicleId: 'v1', vehicleName: 'Daily Driver' }
 		});
 
 		await screen.findByText('Sam Rivera');
+		expect(screen.getByText('editor-no-photos@example.com')).toBeInTheDocument();
 		const usage = screen.getAllByText(
-			(_content, element) =>
-				element?.tagName === 'P' && /^Photos added:/.test(element.textContent ?? '')
+			(_content, element) => element?.tagName === 'P' && /^Photos:/.test(element.textContent ?? '')
 		);
 		expect(usage).toHaveLength(1);
-		expect(usage[0]).toHaveTextContent('Photos added: 1.5 MB of 500.0 MB', {
+		expect(usage[0]).toHaveTextContent('Photos: 1.5 MB of 500.0 MB', {
 			normalizeWhitespace: true
 		});
+	});
+
+	test('members and invitations are listed apart, the owner first under Members, each with an avatar', async () => {
+		render(ShareList, {
+			props: {
+				vehicleId: 'v1',
+				vehicleName: 'Daily Driver',
+				owner: { name: 'Alex Owner', you: true }
+			}
+		});
+
+		const members = await screen.findByRole('region', { name: 'Members' });
+		const invitations = screen.getByRole('region', { name: 'Invitations' });
+		const rowsOf = (section: HTMLElement) =>
+			within(section)
+				.getAllByRole('listitem')
+				.map(item => item.querySelector('p')?.textContent?.trim());
+		expect(rowsOf(members)[0]).toBe('Alex Owner (you)');
+		expect(within(members).getAllByRole('listitem')[0]).toHaveTextContent('Owner');
+		expect(rowsOf(members)).toContain('Sam Rivera');
+		expect(rowsOf(members)).not.toContain('pending@example.com');
+		expect(rowsOf(invitations)).toEqual(
+			expect.arrayContaining(['pending@example.com', 'soon@example.com', 'late@example.com'])
+		);
+		expect(rowsOf(invitations)).not.toContain('Sam Rivera');
+		expect(screen.queryByText('revoked@example.com')).toBeNull();
+		expect(screen.queryByText('declined@example.com')).toBeNull();
+		const avatar = within(members)
+			.getAllByRole('listitem')[1]
+			?.querySelector('[data-slot="initials-avatar"]');
+		expect(avatar).toHaveAttribute('aria-hidden', 'true');
 	});
 
 	test('a blank display name falls back to the email', async () => {
