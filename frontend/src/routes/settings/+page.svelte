@@ -21,13 +21,9 @@
 		CardTitle
 	} from '#lib/components/ui/card/index.ts';
 	import UnitPreferencesCard from '#lib/components/settings/cards/UnitPreferencesCard.svelte';
-	import CommunityStatsCard from '#lib/components/settings/cards/CommunityStatsCard.svelte';
 	import ThemeCard from '#lib/components/settings/cards/ThemeCard.svelte';
 	import ThemePickerCard from '#lib/components/settings/cards/ThemePickerCard.svelte';
-	import PWAInstallCard from '#lib/components/settings/cards/PwaInstallCard.svelte';
-	import PushNotificationsCard from '#lib/components/settings/cards/PushNotificationsCard.svelte';
-	import CalendarFeedCard from '#lib/components/settings/cards/CalendarFeedCard.svelte';
-	import { fetchLastSyncTime } from '#lib/utils/sync/sync-manager.ts';
+	import { fetchLastSyncTime } from '#lib/utils/sync/sync-loader.ts';
 	import { providerApi } from '#lib/services/provider-api.ts';
 	import { signupApi } from '#lib/services/signup-api.ts';
 	import { can } from '#lib/utils/permissions.ts';
@@ -78,6 +74,14 @@
 
 	const migrateCard = import('#lib/components/settings/cards/MigrateFromTrackerCard.svelte');
 	migrateCard.catch(() => undefined);
+	const communityStatsCard = import('#lib/components/settings/cards/CommunityStatsCard.svelte');
+	communityStatsCard.catch(() => undefined);
+	const appCards = Promise.all([
+		import('#lib/components/settings/cards/PwaInstallCard.svelte'),
+		import('#lib/components/settings/cards/PushNotificationsCard.svelte'),
+		import('#lib/components/settings/cards/CalendarFeedCard.svelte')
+	]);
+	appCards.catch(() => undefined);
 
 	let isInitialized = $state(false);
 
@@ -256,12 +260,18 @@
 						onRateChange={saveRate}
 					/>
 					{#if settings.communityStatsMode !== 'off'}
-						<CommunityStatsCard
-							optIn={settings.communityStatsOptIn ?? false}
-							region={settings.communityRegion ?? null}
-							minGroup={settings.communityStatsMinGroup}
-							onSave={saveCommunityStats}
-						/>
+						{#await communityStatsCard then { default: CommunityStatsCard }}
+							<CommunityStatsCard
+								optIn={settings.communityStatsOptIn ?? false}
+								region={settings.communityRegion ?? null}
+								minGroup={settings.communityStatsMinGroup}
+								onSave={saveCommunityStats}
+							/>
+						{:catch}
+							<p class="text-sm text-destructive" role="alert" data-testid="community-load-error">
+								Couldn't load community stats. Check your connection and reload.
+							</p>
+						{/await}
 					{/if}
 				</div>
 				<div class="space-y-6">
@@ -417,9 +427,19 @@
 							</CardTitle>
 						</CardHeader>
 						<CardContent class="divide-y [&>*:first-child]:pt-0">
-							<PWAInstallCard />
-							<PushNotificationsCard />
-							<CalendarFeedCard />
+							{#await appCards then [{ default: PWAInstallCard }, { default: PushNotificationsCard }, { default: CalendarFeedCard }]}
+								<PWAInstallCard />
+								<PushNotificationsCard />
+								<CalendarFeedCard />
+							{:catch}
+								<p
+									class="py-3 text-sm text-destructive"
+									role="alert"
+									data-testid="app-cards-load-error"
+								>
+									Couldn't load these settings. Check your connection and reload.
+								</p>
+							{/await}
 						</CardContent>
 					</Card>
 				</div>

@@ -1,15 +1,9 @@
 <script lang="ts">
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { canOnVehicle, seesFinancials } from '#lib/utils/vehicle-rules.ts';
-	import { mayDeleteExpenses, spansOtherCars } from '#lib/utils/expense-delete-rules.ts';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { routes, paramRoutes } from '#lib/routes.ts';
-	import {
-		formatCurrencyAxis,
-		formatCurrencyTooltip,
-		parseMonthToDate
-	} from '#lib/utils/chart-formatters.ts';
 	import { onMount, tick, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import {
@@ -28,22 +22,21 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.ts';
-	import ChartCard from '#lib/components/charts/ChartCard.svelte';
+	import * as Card from '#lib/components/ui/card/index.ts';
 	import VehicleHeader from '#lib/components/vehicles/VehicleHeader.svelte';
 	import VehicleInfoCard from '#lib/components/vehicles/VehicleInfoCard.svelte';
 	import CostPerMileHero from '#lib/components/vehicles/CostPerMileHero.svelte';
 	import { distanceDriven } from '#lib/utils/cost-per-distance.ts';
+	import { resolveCurrentOdometer } from '#lib/utils/current-odometer.ts';
 	import { lastTwelveMonths } from '#lib/utils/fuel-economy.ts';
 	import {
 		Collapsible,
 		CollapsibleContent,
 		CollapsibleTrigger
 	} from '#lib/components/ui/collapsible/index.ts';
-	import { resolveCurrentOdometer } from '#lib/utils/financing-calculations.ts';
 	import FuelEfficiencyStatsCard from '#lib/components/vehicles/FuelEfficiencyStatsCard.svelte';
 	import type { AttentionItem } from '#lib/components/dashboard/dashboard-data.ts';
 	import { formatDate, formatNumber } from '#lib/utils/formatters.ts';
-	import ChartGroup from '#lib/components/analytics/fuel/ChartGroup.svelte';
 	import {
 		fitsFirstPage,
 		matchesFilters,
@@ -58,18 +51,12 @@
 	import { recentlySynced } from '#lib/utils/sync/recently-synced.svelte.ts';
 	import { isDeleteHidden } from '#lib/utils/pending-deletes.svelte.ts';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
-	import { categoryLabels } from '#lib/utils/expense-helpers.ts';
 	import {
 		getDistanceUnitLabel,
 		getFuelEfficiencyLabel,
 		getElectricEfficiencyLabel
 	} from '#lib/utils/units.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
-	import {
-		buildChartConfig,
-		CHART_COLORS,
-		getCategoryChartColor
-	} from '#lib/utils/chart-colors.ts';
 	import { hasActiveFilters as checkActiveFilters } from '#lib/utils/expense-filters.ts';
 	import { COMMON_MESSAGES, VEHICLE_MESSAGES } from '#lib/constants/messages.ts';
 	import { type TimePeriod } from '#lib/constants/time-periods.ts';
@@ -91,7 +78,6 @@
 		Photo,
 		ExpenseSummary,
 		FuelEfficiencyPoint,
-		ExpenseCategory,
 		ReminderWithVehicles
 	} from '#lib/types/index.ts';
 	import { latest } from '#lib/utils/latest-request.ts';
@@ -190,18 +176,9 @@
 	let hasOpenedDetails = $state(false);
 	let hasOpenedUpload = $state(false);
 
-	const CATEGORY_CHART_TITLE = 'Spending by category';
-	const CATEGORY_SERIES = [{ key: 'value', label: 'Spent', color: CHART_COLORS[0] as string }];
-	const CATEGORY_CONFIG = buildChartConfig(CATEGORY_SERIES);
-	const CATEGORY_CHART_DESCRIPTION = 'All time, largest first';
-	const CATEGORY_PADDING = { top: 4, left: 120, bottom: 24, right: 16 };
 	const CHARTS_LOAD_ERROR = "Charts couldn't be loaded. Check your connection and reload.";
 	const fuelChartLoading = import('#lib/components/charts/FuelEfficiencyTrendChart.svelte');
-	const loadSpendCharts = () =>
-		Promise.all([
-			import('#lib/components/charts/ExpenseTrendChart.svelte'),
-			import('#lib/components/charts/index.ts')
-		]);
+	const loadSpendCharts = () => import('#lib/components/vehicles/VehicleSpendCharts.svelte');
 	const loadExpensesTab = () =>
 		Promise.all([
 			import('#lib/components/expenses/ExpenseSearchFilters.svelte'),
@@ -250,15 +227,6 @@
 		]);
 	});
 
-	let expenseTrendData = $derived.by(() => {
-		if (!chartSummary?.monthlyTrend.length) return [];
-		return chartSummary.monthlyTrend.map(item => ({
-			date: parseMonthToDate(item.period),
-			amount: item.amount,
-			count: item.count
-		}));
-	});
-
 	let fuelEfficiencyData = $derived.by(() => {
 		return fuelEfficiencyPoints.map(point => ({
 			date: new Date(point.date),
@@ -268,21 +236,6 @@
 	});
 
 	let recentFuelEfficiency = $derived(lastTwelveMonths(fuelEfficiencyData));
-
-	let categoryChartData = $derived.by(() => {
-		if (!chartSummary?.categoryBreakdown.length) return [];
-		const total = chartSummary.categoryBreakdown.reduce((sum, item) => sum + item.amount, 0);
-		if (total === 0) return [];
-		return chartSummary.categoryBreakdown
-			.map(item => ({
-				key: item.category,
-				label: categoryLabels[item.category as ExpenseCategory] || item.category,
-				value: item.amount,
-				percentage: (item.amount / total) * 100,
-				color: getCategoryChartColor(item.category)
-			}))
-			.sort((a, b) => b.value - a.value);
-	});
 
 	const lastMonth = { from: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000), to: new Date() };
 
@@ -315,7 +268,6 @@
 		vehicle ? vehicle.nickname || `${vehicle.year} ${vehicle.make} ${vehicle.model}` : ''
 	);
 
-	const trendDescription = 'All time';
 	let fuelChartTitle = $derived(
 		vehicle?.vehicleType === 'electric' ? 'Electric efficiency' : 'Fuel efficiency'
 	);
@@ -877,41 +829,22 @@
 </script>
 
 {#snippet fuelChartPlaceholder(error: string | null)}
-	<ChartCard
-		title={fuelChartTitle}
-		description={fuelChartDescription}
-		level={3}
-		height={280}
-		isLoading={!error}
-		{error}
-	>
-		{null}
-	</ChartCard>
-{/snippet}
-
-{#snippet spendChartPlaceholders(error: string | null)}
-	<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-		<ChartCard
-			title="Expense trends"
-			description={trendDescription}
-			height={300}
-			isLoading={!error}
-			{error}
-		>
-			{null}
-		</ChartCard>
-		{#if categoryChartData.length > 0 || summary === null}
-			<ChartCard
-				title={CATEGORY_CHART_TITLE}
-				description={CATEGORY_CHART_DESCRIPTION}
-				height={300}
-				isLoading={!error}
-				{error}
-			>
-				{null}
-			</ChartCard>
-		{/if}
-	</div>
+	<Card.Root>
+		<Card.Header>
+			<Card.Title level={3} class="wrap-anywhere">{fuelChartTitle}</Card.Title>
+			<Card.Description>{fuelChartDescription}</Card.Description>
+		</Card.Header>
+		<Card.Content>
+			{#if error}
+				<div class="flex h-[280px] flex-col items-center justify-center gap-1 text-center">
+					<h4 class="font-medium">Couldn't load the chart</h4>
+					<p class="text-sm text-muted-foreground">{error}</p>
+				</div>
+			{:else}
+				<Skeleton class="w-full" style="height: 280px" />
+			{/if}
+		</Card.Content>
+	</Card.Root>
 {/snippet}
 
 {#snippet tabLoading()}
@@ -1371,9 +1304,6 @@
 											pendingStates={pending.states}
 											showVehicleColumn={false}
 											{canWrite}
-											canDeleteEntry={expense =>
-												mayDeleteExpenses(vehicle ? [vehicle] : [], [expense]) &&
-												!(vehicle?.sharedAccess && spansOtherCars(expense))}
 											returnTo={resolve(paramRoutes.vehicle, { id: vehicleId })}
 											onDelete={handleDeleteExpense}
 											emptyTitle={COMMON_MESSAGES.NO_EXPENSES}
@@ -1404,42 +1334,20 @@
 							{@render tabLoadError()}
 						{/await}
 						{#if hasExpenseData}
-							<ChartGroup
-								title="More detail"
-								description="Spending by month and by category"
-								level={3}
-							>
-								{#await loadSpendCharts()}
-									{@render spendChartPlaceholders(null)}
-								{:then [{ default: ExpenseTrendChart }, { AppBarChart }]}
-									<div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
-										<ExpenseTrendChart
-											data={expenseTrendData}
-											description={trendDescription}
-											isLoading={isLoadingStats}
-										/>
-										{#if categoryChartData.length > 0 || summary === null}
-											<AppBarChart
-												title={CATEGORY_CHART_TITLE}
-												description={CATEGORY_CHART_DESCRIPTION}
-												data={categoryChartData}
-												x="value"
-												y="label"
-												orientation="horizontal"
-												padding={CATEGORY_PADDING}
-												series={CATEGORY_SERIES}
-												config={CATEGORY_CONFIG}
-												yAxisFormat={v => String(v)}
-												xAxisProps={{ format: formatCurrencyAxis }}
-												tooltipFormat={formatCurrencyTooltip}
-												isLoading={isLoadingStats}
-											/>
-										{/if}
-									</div>
-								{:catch}
-									{@render spendChartPlaceholders(CHARTS_LOAD_ERROR)}
-								{/await}
-							</ChartGroup>
+							{#await loadSpendCharts()}
+								<Skeleton class="h-[4.25rem] w-full rounded-lg" />
+							{:then { default: VehicleSpendCharts }}
+								<VehicleSpendCharts
+									summary={chartSummary}
+									loaded={summary !== null}
+									isLoading={isLoadingStats}
+								/>
+							{:catch}
+								<div class="rounded-lg border bg-card px-4 py-3">
+									<h3 class="font-semibold">More detail</h3>
+									<p class="text-sm text-muted-foreground">{CHARTS_LOAD_ERROR}</p>
+								</div>
+							{/await}
 						{/if}
 					{/if}
 				</TabsContent>

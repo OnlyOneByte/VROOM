@@ -36,7 +36,7 @@ export function financialAccessOf(
 }
 
 // Authorize against vehicles.userId; vehicle_shares.ownerId is only a list key.
-function accessFrom(
+export function accessFrom(
   resolver: LoadingResolver,
   vehicleId: string,
   userId: string

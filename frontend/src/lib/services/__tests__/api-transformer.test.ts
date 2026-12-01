@@ -143,4 +143,11 @@ describe('fromBackendExpense', () => {
 	test('a groupTotal of zero is preserved', () => {
 		expect(fromBackendExpense(backend({ groupTotal: 0 })).groupTotal).toBe(0);
 	});
+
+	test("the server's canEdit and canDelete come through as sent, false included, and stay absent when not sent", () => {
+		const flagged = fromBackendExpense(backend({ canEdit: true, canDelete: false }));
+		expect([flagged.canEdit, flagged.canDelete]).toEqual([true, false]);
+		const plain = fromBackendExpense(backend({}));
+		expect('canEdit' in plain || 'canDelete' in plain).toBe(false);
+	});
 });
