@@ -4,6 +4,7 @@ import { storedSessionId } from '../../api/auth/session-id';
 import { appContext } from '../../app-context';
 import { CONFIG } from '../../config';
 import { traceStatements } from '../../db/statement-count';
+import { DEFERRED_SESSION_ROUTES } from '../../permissions/route-guard';
 import {
   createTestApp,
   requestAs,
@@ -147,10 +148,26 @@ describe('a signed-out caller on a route that checks the session with its permis
     } finally {
       for (const spy of spies) spy.mockRestore();
     }
-    expect(lines.some((line) => line.includes('Request refused before the session check'))).toBe(
-      true
-    );
+    expect(lines.some((line) => line.includes('Server error before the session check'))).toBe(true);
     expect(lines.filter((line) => line.includes('MARKER'))).toEqual([]);
+  });
+
+  test('each such route checks the session in requireAuth and authorize()', () => {
+    for (const key of DEFERRED_SESSION_ROUTES) {
+      const [method, path] = key.split(' ') as [string, string];
+      const onRoute = ctx.app.routes.filter((r) => r.method === method && r.path === path);
+      const before = ctx.app.routes.filter(
+        (r) => r.method === 'ALL' && r.path.endsWith('/*') && path.startsWith(r.path.slice(0, -2))
+      );
+      expect({ key, authorize: onRoute.some((r) => r.handler.name === 'authorized') }).toEqual({
+        key,
+        authorize: true,
+      });
+      expect({ key, requireAuth: before.some((r) => r.handler === requireAuth) }).toEqual({
+        key,
+        requireAuth: true,
+      });
+    }
   });
 
   test('touches the database only for the session check', async () => {
@@ -211,6 +228,26 @@ describe('a signed-in caller on those routes', () => {
     }
   });
 
+  test('a disabled or waiting account sending a bad body is refused as on other routes', async () => {
+    const { cookie } = await requestAs(ctx, ctx.user.id);
+    await ctx.sql.run('UPDATE users SET pending_approval_at = ? WHERE id = ?', [
+      Math.floor(Date.now() / 1000),
+      ctx.user.id,
+    ]);
+    const waiting = (await send('GET', '/api/v1/settings', { cookie })).status;
+    expect(waiting).toBe(403);
+    expect((await saveExpense({ cookie, body: '{}' })).status).toBe(waiting);
+    expect((await saveExpense({ cookie, body: '{"veh' })).status).toBe(waiting);
+    await ctx.sql.run('UPDATE users SET pending_approval_at = NULL, disabled_at = ? WHERE id = ?', [
+      Math.floor(Date.now() / 1000),
+      ctx.user.id,
+    ]);
+    const disabled = await requestAs(ctx, ctx.user.id);
+    expect((await saveExpense({ cookie: disabled.cookie, body: '{}' })).status).toBe(401);
+    const again = await requestAs(ctx, ctx.user.id);
+    expect((await send('GET', '/api/v1/settings', { cookie: again.cookie })).status).toBe(401);
+  });
+
   test('an account waiting for approval is refused the same way as on other routes', async () => {
     await ctx.sql.run('UPDATE users SET pending_approval_at = ? WHERE id = ?', [
       Math.floor(Date.now() / 1000),
@@ -233,6 +270,15 @@ describe('rate limits on those routes', () => {
     expect((await readCar({ cookie })).status).toBe(200);
     expect((await saveExpense({ cookie })).status).toBe(429);
     expect((await readCar({ cookie })).status).toBe(429);
+  });
+
+  test('a request refused for its body still counts once against the per-user limit', async () => {
+    limits.limit = 3;
+    const { cookie } = await requestAs(ctx, ctx.user.id);
+    expect((await saveExpense({ cookie, body: '{}' })).status).toBe(400);
+    expect((await saveExpense({ cookie, body: '{"veh' })).status).toBe(400);
+    expect((await saveExpense({ cookie })).status).toBe(201);
+    expect((await saveExpense({ cookie, body: '{}' })).status).toBe(429);
   });
 
   test('before the body is read, one address gets ten times the per-user limit', async () => {

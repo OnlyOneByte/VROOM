@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import type { Context } from 'hono';
+import { sessionWithGrants } from '../../api/auth/lucia';
 import { ownDriverId } from '../../api/drivers/repository';
 import { appContext, repos } from '../../app-context';
 import type { Vehicle } from '../../db/schema';
@@ -17,12 +18,13 @@ import {
   loadingResolverFor,
   loadResolver,
   memberAccessFor,
+  primeRequestResolver,
   resolverFor,
   shareRoleId,
   vehicleResources,
 } from '../grants';
 import { PERMISSION_REGISTRY } from '../registry';
-import type { Decision, Resolver, Resource } from '../resolve';
+import type { Decision, LoadingResolver, Resolver, Resource } from '../resolve';
 import { DEMO_ROLE_KEY } from '../roles';
 
 let ctx: TestApp;
@@ -178,6 +180,44 @@ describe('the one-statement permission snapshot', () => {
         expect({ person, decisions: decisions(fromSnapshot, userId) }).toEqual({
           person,
           decisions: decisions(fromParts, userId),
+        });
+      }
+    }
+  );
+
+  test.each([
+    ['an owner without the demo role', false],
+    ['an owner holding the demo role', true],
+  ])(
+    'the session statement primes a resolver that decides like the per-part loaders, with %s',
+    async (_, demoOwner) => {
+      if (demoOwner) await assignServerRole(db(), ctx.user.id, DEMO_ROLE_KEY);
+      const cars = [vehicleId, otherVehicleId, 'no-such-car'];
+      const old = await memberAccessFor(Object.values(people), cars);
+      const lucia = appContext().lucia;
+      for (const [person, userId] of Object.entries(people)) {
+        const sessionId = (await lucia.createSession(userId, {})).id;
+        const prefetched = await sessionWithGrants(db(), sessionId, cars);
+        const [, user] = prefetched.lookup;
+        if (!user) throw new Error(`expected a session for ${person}`);
+        const vars = new Map<string, unknown>();
+        const c = {
+          get: (k: string) => vars.get(k),
+          set: (k: string, v: unknown) => vars.set(k, v),
+        } as unknown as Context;
+        const attributes = user.attributes as { disabledAt?: unknown; demo?: boolean };
+        const actor = {
+          userId,
+          disabled: attributes.disabledAt != null,
+          demo: attributes.demo === true,
+        };
+        primeRequestResolver(c, actor, prefetched.grantRows, cars);
+        const primed = vars.get('resolver') as LoadingResolver;
+        const { statements } = await countStatements(() => primed.load(resourcesFor(userId)));
+        expect({ person, statements }).toEqual({ person, statements: 0 });
+        expect({ person, decisions: decisions(primed, userId) }).toEqual({
+          person,
+          decisions: decisions(old.resolvers.get(userId) as Resolver, userId),
         });
       }
     }

@@ -26,11 +26,20 @@ const isBodyParseFailure = (err: HTTPException): boolean =>
   (err.message === 'Malformed JSON in request body' ||
     err.message.startsWith('Malformed FormData request'));
 
+function logBeforeSessionCheck(err: Error): void {
+  const clientError =
+    err instanceof ZodError ||
+    (err instanceof HTTPException && err.status < 500) ||
+    (isAppError(err) && err.statusCode < 500);
+  if (clientError) logger.warn('Request refused before the session check');
+  else logger.error('Server error before the session check', { errorName: err.name });
+}
+
 export const errorHandler: ErrorHandler = (err, c) => {
   const isDevelopment = CONFIG.env === 'development';
 
   if (hasDeferredSession(c)) {
-    logger.warn('Request refused before the session check');
+    logBeforeSessionCheck(err);
   } else if (isAppError(err) && err.statusCode < 500) {
     logger.warn('Client error', { message: err.message, statusCode: err.statusCode });
   } else {
