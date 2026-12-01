@@ -12,8 +12,8 @@ vi.mock('#lib/services/share-api.ts', () => ({
 }));
 
 const people = [
-	{ userId: 'u-alex', displayName: 'Alex', owner: true, roles: [] },
-	{ userId: 'u-sam', displayName: 'Sam', owner: false, roles: [{ name: 'Editor' }] }
+	{ displayName: 'Alex', owner: true, roles: [] },
+	{ displayName: 'Sam', owner: false, roles: [{ name: 'Editor' }] }
 ];
 const capabilities = {
 	permissions: [
@@ -51,7 +51,6 @@ vi.mock('#lib/stores/app.svelte.ts', () => ({
 vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 
 import PeopleTab from '../PeopleTab.svelte';
-import { authStore } from '#lib/stores/auth.svelte.ts';
 
 const onShare = vi.fn();
 const onLeft = vi.fn();
@@ -159,21 +158,17 @@ describe('People tab', () => {
 		expect(screen.queryByText(/^Loan and insurance:/)).toBeNull();
 	});
 
-	test("a member's own row is marked (you), and one line says what their level lets them do", async () => {
-		authStore.setUser({
-			id: 'u-sam',
-			email: 'sam@example.com',
-			displayName: 'Sam',
-			createdAt: '2026-01-01T00:00:00Z',
-			updatedAt: '2026-01-01T00:00:00Z'
-		});
-		mount(member({ level: 'editor' }));
+	test.each([
+		['viewer', "You're a Viewer. Viewers can see this car's entries, but not change them."],
+		['editor', "You're an Editor. Editors can add and edit entries, log trips and add photos."],
+		[
+			'co_owner',
+			"You're a Co-owner. Co-owners can do almost everything here, but can't add co-owners or delete the car."
+		]
+	] as const)('a %s member gets one line about what their level allows', async (level, line) => {
+		mount(member({ level }));
 
-		expect((await screen.findByText('Sam (you)')).closest('li')).toHaveTextContent('Sam (you) Editor');
-		expect(screen.getByTestId('own-access')).toHaveTextContent(
-			"You're an Editor: you can add and edit entries, log trips and add photos."
-		);
-		authStore.clearUser();
+		expect(await screen.findByTestId('own-access')).toHaveTextContent(line);
 	});
 
 	test('the owner sees no line about their own access', async () => {

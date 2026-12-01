@@ -14,7 +14,6 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { groupByArea } from '#lib/utils/permission-areas.ts';
-	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import type { SharedAccess, ShareLevel } from '#lib/types/index.ts';
 
 	interface Props {
@@ -52,18 +51,13 @@
 	let isOwner = $derived(!sharedAccess);
 	let manages = $derived(managesSharing);
 
-	type Person = {
-		userId: string;
-		displayName: string | null;
-		owner: boolean;
-		roles: { name: string }[];
-	};
+	type Person = { displayName: string | null; owner: boolean; roles: { name: string }[] };
 	const OWN_ACCESS: Record<ShareLevel, string> = {
-		viewer: "You're a Viewer: you can see this car's entries, but not change them.",
-		editor: "You're an Editor: you can add and edit entries, log trips and add photos.",
-		co_owner: "You're a Co-owner: you can do everything here except transfer or delete the car."
+		viewer: "You're a Viewer. Viewers can see this car's entries, but not change them.",
+		editor: "You're an Editor. Editors can add and edit entries, log trips and add photos.",
+		co_owner:
+			"You're a Co-owner. Co-owners can do almost everything here, but can't add co-owners or delete the car."
 	};
-	const isMe = (person: Person) => person.userId === authStore.user?.id;
 	type Capabilities = Awaited<ReturnType<typeof permissionApi.capabilities>>;
 	let people = $state<Person[]>([]);
 	let capabilities = $state<Capabilities | null>(null);
@@ -171,9 +165,7 @@
 				<ul class="divide-y rounded-md border">
 					{#each people.filter(p => !p.owner) as person, i (i)}
 						<li class="flex items-center justify-between gap-3 px-3 py-2.5">
-							<p class="truncate text-sm font-medium">
-								{nameOf(person)}{isMe(person) ? ' (you)' : ''}
-							</p>
+							<p class="truncate text-sm font-medium">{nameOf(person)}</p>
 							<span class="text-sm text-muted-foreground">
 								{person.roles.map(r => r.name).join(', ') || 'Member'}
 							</span>
