@@ -13,7 +13,8 @@
 	import { shareApi } from '#lib/services/share-api.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
-	import type { SharedAccess } from '#lib/types/index.ts';
+	import { groupByArea } from '#lib/utils/permission-areas.ts';
+	import type { SharedAccess, ShareLevel } from '#lib/types/index.ts';
 
 	interface Props {
 		vehicleId: string;
@@ -51,6 +52,12 @@
 	let manages = $derived(managesSharing);
 
 	type Person = { displayName: string | null; owner: boolean; roles: { name: string }[] };
+	const OWN_ACCESS: Record<ShareLevel, string> = {
+		viewer: "You're a Viewer. Viewers can see this car's entries, but not change them.",
+		editor: "You're an Editor. Editors can add and edit entries, log trips and add photos.",
+		co_owner:
+			"You're a Co-owner. Co-owners can do almost everything here, but can't add co-owners or delete the car."
+	};
 	type Capabilities = Awaited<ReturnType<typeof permissionApi.capabilities>>;
 	let people = $state<Person[]>([]);
 	let capabilities = $state<Capabilities | null>(null);
@@ -85,8 +92,8 @@
 			key => capabilities?.roles.find(r => r.key === key && r.scope === 'vehicle') ?? []
 		)
 	);
-	let roleRows = $derived(
-		(capabilities?.permissions ?? []).filter(p => p.scope === 'vehicle' && p.grantable)
+	let roleGroups = $derived(
+		groupByArea((capabilities?.permissions ?? []).filter(p => p.scope === 'vehicle' && p.grantable))
 	);
 	let owner = $derived(people.find(p => p.owner));
 	const nameOf = (person: Person) => person.displayName?.trim() || 'Someone';
@@ -115,6 +122,11 @@
 					? 'Everyone who can see this car, and invitations not yet answered.'
 					: 'Everyone who can see this car.'}
 			</Card.Description>
+			{#if sharedAccess}
+				<p class="text-sm text-foreground" data-testid="own-access">
+					{OWN_ACCESS[sharedAccess.level]}
+				</p>
+			{/if}
 		</div>
 		{#if manages}
 			<Button onclick={onShare}>
@@ -171,7 +183,7 @@
 	</Card.Content>
 </Card.Root>
 
-{#if roleRows.length > 0 && roleColumns.length > 0}
+{#if roleGroups.length > 0 && roleColumns.length > 0}
 	<Card.Root>
 		<Card.Content>
 			<Collapsible.Root bind:open={tableOpen}>
@@ -186,7 +198,7 @@
 				</Collapsible.Trigger>
 				<Collapsible.Content class="pt-3">
 					<div class="overflow-x-auto">
-						<table class="w-full table-fixed text-sm">
+						<table class="w-full max-w-prose table-fixed text-sm">
 							<thead>
 								<tr class="border-b text-left">
 									<th scope="col" class="py-2 pr-2 font-medium">Can</th>
@@ -197,23 +209,34 @@
 									{/each}
 								</tr>
 							</thead>
-							<tbody>
-								{#each roleRows as row (row.id)}
-									<tr class="border-b last:border-0">
-										<th scope="row" class="py-2 pr-2 text-left font-normal">{row.label}</th>
-										{#each roleColumns as role (role.key)}
-											<td class="px-1 py-2 text-center">
-												{#if role.permissions.includes(row.id)}
-													<Check class="mx-auto h-4 w-4 text-primary" aria-hidden="true" />
-													<span class="sr-only">Yes</span>
-												{:else}
-													<span class="sr-only">No</span>
-												{/if}
-											</td>
-										{/each}
+							{#each roleGroups as group (group.area)}
+								<tbody>
+									<tr>
+										<th
+											scope="rowgroup"
+											colspan={roleColumns.length + 1}
+											class="pt-4 pb-1 text-left text-xs font-semibold tracking-wide text-muted-foreground uppercase"
+										>
+											{group.area}
+										</th>
 									</tr>
-								{/each}
-							</tbody>
+									{#each group.rows as row (row.id)}
+										<tr class="border-b last:border-0">
+											<th scope="row" class="py-2 pr-2 text-left font-normal">{row.label}</th>
+											{#each roleColumns as role (role.key)}
+												<td class="px-1 py-2 text-center">
+													{#if role.permissions.includes(row.id)}
+														<Check class="mx-auto h-4 w-4 text-primary" aria-hidden="true" />
+														<span class="sr-only">Yes</span>
+													{:else}
+														<span class="sr-only">No</span>
+													{/if}
+												</td>
+											{/each}
+										</tr>
+									{/each}
+								</tbody>
+							{/each}
 						</table>
 					</div>
 				</Collapsible.Content>

@@ -158,6 +158,26 @@ describe('People tab', () => {
 		expect(screen.queryByText(/^Loan and insurance:/)).toBeNull();
 	});
 
+	test.each([
+		['viewer', "You're a Viewer. Viewers can see this car's entries, but not change them."],
+		['editor', "You're an Editor. Editors can add and edit entries, log trips and add photos."],
+		[
+			'co_owner',
+			"You're a Co-owner. Co-owners can do almost everything here, but can't add co-owners or delete the car."
+		]
+	] as const)('a %s member gets one line about what their level allows', async (level, line) => {
+		mount(member({ level }));
+
+		expect(await screen.findByTestId('own-access')).toHaveTextContent(line);
+	});
+
+	test('the owner sees no line about their own access', async () => {
+		mount();
+
+		expect(await screen.findByRole('button', { name: 'Share' })).toBeInTheDocument();
+		expect(screen.queryByTestId('own-access')).toBeNull();
+	});
+
 	test('leaving asks first, then declines the share', async () => {
 		mount(member());
 
@@ -192,5 +212,24 @@ describe('People tab', () => {
 				.map(c => c.textContent?.trim())
 		).toEqual(['No', 'Yes', 'Yes']);
 		expect(within(table).queryByText('Delete the vehicle')).toBeNull();
+	});
+
+	test('the role table groups rows by area, like the permissions sheet, each under its own heading', async () => {
+		mount(member());
+
+		await fireEvent.click(await screen.findByRole('button', { name: 'What each role can do' }));
+		const table = await screen.findByRole('table');
+		const groups = within(table)
+			.getAllByRole('rowgroup')
+			.slice(1)
+			.map(group =>
+				within(group)
+					.getAllByRole('row')
+					.map(row => [...row.children].map(cell => cell.textContent?.trim()).join('|'))
+			);
+		expect(groups).toEqual([
+			['Expenses', 'Add expenses|No|Yes|Yes'],
+			['Car', 'See the vehicle|Yes|Yes|Yes']
+		]);
 	});
 });
