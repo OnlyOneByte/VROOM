@@ -1,9 +1,12 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
-	import * as Select from '#lib/components/ui/select/index.ts';
+	import { onMount, type Snippet } from 'svelte';
+	import { ChevronDown } from '@lucide/svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
+	import { SELECT_TRIGGER_CLASS } from './period-trigger-class.ts';
 	import HeroFigure from '#lib/components/common/hero-figure.svelte';
-	import { PERIOD_OPTIONS, isValidPeriod, type TimePeriod } from '#lib/constants/time-periods.ts';
+	import { cn } from '#lib/utils.js';
+	import { loadWhenIdle } from '#lib/utils/idle.ts';
+	import type { TimePeriod } from '#lib/constants/time-periods.ts';
 	import { COST_BUCKETS, costBucketColor, type CostBucket } from '#lib/utils/cost-bucket.ts';
 	import { formatCurrency } from '#lib/utils/formatters.ts';
 	import type { BucketAmounts } from '#lib/utils/cost-bucket.ts';
@@ -46,6 +49,33 @@
 	let phrases = $derived(PERIOD_PHRASES[period]);
 	let change = $derived(percentChange(total, previousTotal));
 	let bucketTotal = $derived(COST_BUCKETS.reduce((sum, bucket) => sum + buckets[bucket], 0));
+	type PeriodSelectComponent = typeof import('./PeriodSelect.svelte').default;
+	let PeriodSelect = $state<PeriodSelectComponent | null>(null);
+	let standIn = $state<HTMLButtonElement | null>(null);
+	let openOnLoad = $state(false);
+	let focusOnLoad = $state(false);
+
+	function loadPeriodSelect() {
+		return import('./PeriodSelect.svelte').then(module => {
+			focusOnLoad = standIn !== null && document.activeElement === standIn;
+			PeriodSelect = module.default;
+		});
+	}
+
+	function openPeriodSelect() {
+		openOnLoad = true;
+		void loadPeriodSelect();
+	}
+
+	function onStandInKey(event: KeyboardEvent) {
+		if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(event.key)) {
+			event.preventDefault();
+			openPeriodSelect();
+		}
+	}
+
+	onMount(() => loadWhenIdle([loadPeriodSelect]));
+
 	let segments = $derived(
 		COST_BUCKETS.filter(bucket => buckets[bucket] > 0).map(bucket => ({
 			bucket,
@@ -55,28 +85,35 @@
 </script>
 
 {#snippet periodChip()}
-	<Select.Root
-		type="single"
-		value={period}
-		onValueChange={value => {
-			if (value && isValidPeriod(value)) onPeriodChange(value);
-		}}
-	>
-		<Select.Trigger
-			class="h-10 gap-1.5 rounded-full px-3.5"
-			aria-label="Period: {phrases.chip}"
+	{#if PeriodSelect}
+		<PeriodSelect
+			{period}
 			disabled={isUpdating || isLoading}
+			initiallyOpen={openOnLoad}
+			focus={focusOnLoad}
+			{onPeriodChange}
+		/>
+	{:else}
+		<button
+			bind:this={standIn}
+			type="button"
+			role="combobox"
+			aria-expanded="false"
+			aria-haspopup="listbox"
+			aria-label="Period: {phrases.chip}"
+			data-slot="select-trigger"
+			data-size="default"
+			disabled={isUpdating || isLoading}
+			class={cn(SELECT_TRIGGER_CLASS, 'h-10 gap-1.5 rounded-full px-3.5')}
+			onpointerenter={() => void loadPeriodSelect()}
+			onfocus={() => void loadPeriodSelect()}
+			onclick={openPeriodSelect}
+			onkeydown={onStandInKey}
 		>
 			{phrases.chip}
-		</Select.Trigger>
-		<Select.Content>
-			{#each PERIOD_OPTIONS as option (option.value)}
-				<Select.Item value={option.value} label={PERIOD_PHRASES[option.value].chip}>
-					{PERIOD_PHRASES[option.value].chip}
-				</Select.Item>
-			{/each}
-		</Select.Content>
-	</Select.Root>
+			<ChevronDown class="size-4 opacity-50" />
+		</button>
+	{/if}
 {/snippet}
 
 <section

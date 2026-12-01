@@ -1,6 +1,10 @@
-import { describe, expect, test } from 'vitest';
-import { render, screen } from '@testing-library/svelte';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, test, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/svelte';
 import DashboardHero from '../DashboardHero.svelte';
+import { SELECT_TRIGGER_CLASS } from '../period-trigger-class.ts';
 
 const BASE = {
 	period: '30d' as const,
@@ -65,6 +69,33 @@ describe('DashboardHero', () => {
 		expect(screen.getByTestId('dashboard-hero')).toHaveAttribute('aria-busy', 'true');
 		expect(container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(6);
 		expect(container.querySelector('.min-h-9.sm\\:min-h-4')).not.toBeNull();
+	});
+
+	test('the period chip opens the real select on first click and changes the period', async () => {
+		const onPeriodChange = vi.fn();
+		render(DashboardHero, { props: { ...BASE, onPeriodChange } });
+
+		await fireEvent.click(screen.getByRole('combobox', { name: 'Period: 30 days' }));
+		const option = await screen.findByRole('option', { name: '90 days' }, { timeout: 5000 });
+		await fireEvent.pointerUp(option, { button: 0, pointerType: 'mouse' });
+		await fireEvent.click(option);
+		expect(onPeriodChange).toHaveBeenCalledWith('90d');
+	});
+
+	test('the period chip opens from the keyboard and keeps focus on the chip', async () => {
+		render(DashboardHero, { props: BASE });
+
+		const standIn = screen.getByRole('combobox', { name: 'Period: 30 days' });
+		standIn.focus();
+		await fireEvent.keyDown(standIn, { key: 'ArrowDown' });
+		await screen.findByRole('option', { name: '90 days' }, { timeout: 5000 });
+		expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Period: 30 days' }));
+	});
+
+	test('the stand-in chip uses the same classes as the select trigger', () => {
+		const here = dirname(fileURLToPath(import.meta.url));
+		const trigger = readFileSync(join(here, '../../ui/select/select-trigger.svelte'), 'utf8');
+		expect(trigger).toContain(`"${SELECT_TRIGGER_CLASS}"`);
 	});
 
 	test('with shared vehicles the running cost says it covers your own', () => {
