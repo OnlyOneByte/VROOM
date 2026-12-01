@@ -373,6 +373,8 @@ describe('a full Fuelio backup with stations, skipped costs, pictures and a trip
 "CostTitle","Date","Odo","CostTypeID","Notes","Cost","flag","idR","read","RemindOdo","RemindDate","isTemplate","RepeatOdo","RepeatMonths","isIncome","UniqueId"
 "Wipers","2025-03-05 10:00","12100","1","front pair","20.0","0","0","1","0","2011-01-01","0","0","0","0","10"
 "Policy","2025-03-01 00:00","0","31","","80.0","0","0","1","0","2011-01-01","0","0","0","0","11"
+"Policy split","2025-04-01 00:00","0","31","","40.005","0","0","1","0","2011-01-01","0","0","0","0","14"
+"Toll","2025-04-02 00:00","0","7","","2.4999999999999996","0","0","1","0","2011-01-01","0","0","0","0","15"
 "Sold old rims","2025-03-08 12:00","0","1","","50.0","0","0","1","0","2011-01-01","0","0","0","1","12"
 "Oil change plan","2025-03-09 12:00","0","1","","40.0","0","0","1","0","2011-01-01","1","0","0","0","13"
 "## Pictures"
@@ -408,8 +410,15 @@ describe('a full Fuelio backup with stations, skipped costs, pictures and a trip
     expect(policy?.expense?.category).toBe('financial');
   });
 
+  test('amounts Fuelio stored past the cent are rounded to the cent it shows', () => {
+    const amount = (description: string) =>
+      plan.rows.find((r) => r.expense?.description === description)?.expense?.expenseAmount;
+    expect(amount('Policy split')).toBe(4001);
+    expect(amount('Toll')).toBe(250);
+  });
+
   test('income and template entries are skipped with a reason, everything else is ready', () => {
-    expect(plan.readyCount).toBe(4);
+    expect(plan.readyCount).toBe(6);
     expect(plan.rows.filter((r) => r.status === 'error').map((r) => r.message)).toEqual([
       'This Fuelio entry is income, not an expense, so it is not imported',
       'This Fuelio entry is a cost template, not a cost, so it is not imported',

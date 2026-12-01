@@ -148,6 +148,16 @@ function stationName(raw: string): string {
     .join(' - ');
 }
 
+function fuelioAmount(raw: string): string {
+  const value = normalizeDecimal(raw);
+  const match = /^(-?)(\d+)\.(\d{2})(\d+)$/.exec(value);
+  if (!match) return value;
+  const [, sign, whole, cents, rest] = match;
+  const total = Number(`${whole}${cents}`) + (Number(rest?.[0]) >= 5 ? 1 : 0);
+  const digits = String(total).padStart(3, '0');
+  return `${sign}${digits.slice(0, -2)}.${digits.slice(-2)}`;
+}
+
 function joinText(parts: string[]): string {
   return parts.filter(Boolean).join(' — ');
 }
@@ -173,7 +183,7 @@ function buildLogRows(
     date: normalizeForeignDate(cell(rec, dateKey), dateFormat, opts.timeZone),
     vehicle: opts.targetVehicle,
     category: 'fuel',
-    amount: normalizeDecimal(cell(rec, priceKey)),
+    amount: fuelioAmount(cell(rec, priceKey)),
     mileage: mapMileage(cell(rec, odoKey), fileDistanceUnit, opts.targetUnits.distanceUnit),
     volume: mapVolume(cell(rec, fuelKey), fileVolumeUnit, opts.targetUnits.volumeUnit),
     // Fuelio's numeric fuel-type codes have no reliable VROOM mapping, so the field stays blank.
@@ -242,7 +252,7 @@ function buildCostRows(
       date: normalizeForeignDate(cell(rec, cDateKey), dateFormat, opts.timeZone),
       vehicle: opts.targetVehicle,
       category: mapped ?? 'misc',
-      amount: normalizeDecimal(cell(rec, cCostKey)),
+      amount: fuelioAmount(cell(rec, cCostKey)),
       mileage: costMileage(cell(rec, cOdoKey), distanceUnit, opts),
       volume: '',
       fuelType: '',
