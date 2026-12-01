@@ -207,8 +207,10 @@ export function sqlFalse(): SQL {
 const NO_DEFAULT = Symbol('no default');
 
 function columnDefault(column: Column): unknown {
-  if (column.default !== null && column.default !== undefined) return column.default;
+  const hasStatic = column.default !== null && column.default !== undefined;
+  if (hasStatic && ACTIVE_DIALECT !== 'pg') return column.default;
   if (column.defaultFn !== undefined) return column.defaultFn();
+  if (hasStatic) return column.default;
   if (column.onUpdateFn !== undefined) return column.onUpdateFn();
   return NO_DEFAULT;
 }
