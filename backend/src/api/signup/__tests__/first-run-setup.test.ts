@@ -51,7 +51,6 @@ describe('the first-run setup', () => {
     expect(await setupPendingFor(ctx.authed)).toBe(false);
   });
 
-
   test('the first admin is asked once, and their choice sets who can join', async () => {
     expect(await setupPendingFor(ctx.authed)).toBe(true);
 

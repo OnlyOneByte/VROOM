@@ -1,0 +1,2 @@
+ALTER TABLE "share_notifications" ADD COLUMN "person_id" text;--> statement-breakpoint
+ALTER TABLE "share_notifications" ADD CONSTRAINT "share_notifications_person_id_users_id_fk" FOREIGN KEY ("person_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;

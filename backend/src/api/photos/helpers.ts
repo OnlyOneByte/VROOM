@@ -24,7 +24,7 @@ export async function validateEntityOwnership(
 ): Promise<string> {
   switch (entityType) {
     case 'vehicle':
-      return (await requireVehicleAccess(entityId, userId, 'read')).ownerId;
+      return (await requireVehicleAccess(entityId, userId)).ownerId;
     case 'insurance_policy': {
       const policy = await repos().insurancePolicies.findById(entityId);
       if (!policy) throw new NotFoundError('Insurance policy');
@@ -38,14 +38,14 @@ export async function validateEntityOwnership(
     case 'expense': {
       const expense = await repos().expenses.findById(entityId);
       if (!expense) throw new NotFoundError('Expense');
-      const access = await requireVehicleAccess(expense.vehicleId, userId, 'read');
+      const access = await requireVehicleAccess(expense.vehicleId, userId);
       assertMaySeeExpense(seesFinancials(access), expense);
       return access.ownerId;
     }
     case 'odometer_entry': {
       const entry = await repos().odometer.findById(entityId);
       if (!entry) throw new NotFoundError('Odometer entry');
-      return (await requireVehicleAccess(entry.vehicleId, userId, 'read')).ownerId;
+      return (await requireVehicleAccess(entry.vehicleId, userId)).ownerId;
     }
     default:
       throw new ValidationError(`Unknown entity type: ${entityType}`);

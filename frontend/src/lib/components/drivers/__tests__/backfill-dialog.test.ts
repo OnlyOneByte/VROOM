@@ -16,6 +16,7 @@ vi.mock('#lib/services/driver-api.ts', () => ({
 	}
 }));
 
+import { appStore } from '#lib/stores/app.svelte.ts';
 import BackfillDialog, { rangeBounds } from '../BackfillDialog.svelte';
 
 const settle = async () => {
@@ -42,6 +43,7 @@ const mount = () =>
 afterEach(() => {
 	cleanup();
 	vi.clearAllMocks();
+	vi.restoreAllMocks();
 });
 
 describe('BackfillDialog', () => {
@@ -98,6 +100,65 @@ describe('BackfillDialog', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 		await settle();
 		expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Fill in 2' }));
+	});
+
+	test('a retry clicked without focusing the button, as Safari does, still moves on to Fill in', async () => {
+		previewBackfill.mockRejectedValue(new Error('offline'));
+		backfills.mockResolvedValue([]);
+		mount();
+		await settle();
+		previewBackfill.mockResolvedValue(summary(2));
+		(document.activeElement as HTMLElement | null)?.blur();
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		await settle();
+		expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Fill in 2' }));
+	});
+
+	test('a retry that works leaves focus alone when the user moved on while it ran', async () => {
+		previewBackfill.mockRejectedValue(new Error('offline'));
+		backfills.mockResolvedValue([]);
+		mount();
+		await settle();
+		let answer: (value: BackfillSummary) => void = () => {};
+		previewBackfill.mockReturnValueOnce(new Promise(resolve => (answer = resolve)));
+		screen.getByRole('button', { name: 'Retry' }).focus();
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		const close = document.getElementById('backfill-close') as HTMLButtonElement;
+		close.focus();
+		answer(summary(2));
+		await settle();
+		expect(screen.getByRole('button', { name: 'Fill in 2' })).toBeTruthy();
+		expect(document.activeElement).toBe(close);
+	});
+
+	test('undoing a fill-in after the preview failed clears the error once the new preview loads', async () => {
+		previewBackfill.mockRejectedValueOnce(new Error('offline'));
+		backfills.mockResolvedValue([
+			{ id: 'b1', mode: 'logged', createdAt: '2026-11-20T10:00:00.000Z', total: 4 }
+		]);
+		undoBackfill.mockResolvedValue({ reverted: 4 });
+		mount();
+		await settle();
+		expect(screen.getByRole('alert').textContent).toContain("Couldn't work out what would change");
+		previewBackfill.mockResolvedValue(summary(4));
+		await fireEvent.click(screen.getByRole('button', { name: /^Undo Who logged it · 4 entries/ }));
+		await settle();
+		expect(screen.queryByText("Couldn't work out what would change")).toBeNull();
+		expect(screen.getByRole('status').textContent).toContain('4 trips');
+	});
+
+	test('when the preview fails after a fill-in, the fill-in is not reported as failed', async () => {
+		previewBackfill.mockResolvedValueOnce(summary(3));
+		backfills.mockResolvedValue([]);
+		backfill.mockResolvedValue({ ...summary(3), batchId: 'b1' });
+		const showError = vi.spyOn(appStore, 'showError');
+		mount();
+		await settle();
+		previewBackfill.mockRejectedValue(new Error('offline'));
+		await fireEvent.click(screen.getByRole('button', { name: 'Fill in 3' }));
+		await settle();
+		expect(showError).not.toHaveBeenCalled();
+		expect(screen.getByRole('alert').textContent).toContain("Couldn't work out what would change");
 	});
 
 	test('a date range covers whole local days, from midnight to the end of the last day', () => {

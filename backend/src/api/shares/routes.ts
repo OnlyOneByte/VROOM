@@ -6,6 +6,7 @@ import { CONFIG } from '../../config';
 import type { AsyncHandle, AsyncTransaction } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
 import {
+  type NewVehicleShare,
   permissionOverrides,
   roleAssignments,
   rolePermissions,
@@ -51,6 +52,7 @@ import {
   type PendingPush,
   recordShareEvent,
   sendPushes,
+  settleInvitationNotices,
 } from './notifications';
 import {
   ACTIVE_SHARE_STATUSES,
@@ -125,29 +127,45 @@ function transitionShare(
   });
 }
 
+async function recordInvite(
+  tx: AsyncTransaction,
+  share: VehicleShare,
+  pushes: PendingPush[]
+): Promise<void> {
+  if (!share.sharedWithId) return;
+  pushes.push(
+    await recordShareEvent(tx, {
+      userId: share.sharedWithId,
+      vehicleId: share.vehicleId,
+      kind: 'invited',
+      personId: share.ownerId,
+      level: share.level,
+    })
+  );
+}
+
 function renewInvite(
   id: string,
   change: { level?: string; financialsShownBy?: string | null },
+  pushes: PendingPush[],
   check?: Transition['check']
 ): Promise<VehicleShare> {
   return transitionShare(
     id,
     ['pending'],
     { ...change, expiresAt: inviteExpiry() },
-    { check, afterwards: async () => {} }
+    { check, afterwards: (tx, _before, after) => recordInvite(tx, after, pushes) }
   );
 }
 
-async function notifyInvitee(share: VehicleShare): Promise<void> {
-  if (!share.sharedWithId) return;
-  const push = await recordShareEvent(appContext().asyncDb, {
-    userId: share.sharedWithId,
-    vehicleId: share.vehicleId,
-    kind: 'invited',
-    personId: share.ownerId,
-    level: share.level,
+function createInvite(values: NewVehicleShare, pushes: PendingPush[]): Promise<VehicleShare> {
+  if (!values.sharedWithId) return repos().vehicleShares.create(values);
+  return appContext().asyncDb.transaction(async (tx) => {
+    const [row] = await tx.insert(vehicleShares).values(values).returning();
+    if (!row) throw new Error('Invitation insert returned no row');
+    await recordInvite(tx, row, pushes);
+    return row;
   });
-  sendPushes([push]);
 }
 
 const inviteSchema = z.object({
@@ -314,25 +332,29 @@ routes.post(
     if (existing && !isExpiredInvite(existing)) throw alreadyShared;
     await refuseOverOpenInvites(vehicleId);
 
+    const pushes: PendingPush[] = [];
     const created = await (existing
-      ? renewInvite(existing.id, { level, financialsShownBy }, async (_, before) => {
+      ? renewInvite(existing.id, { level, financialsShownBy }, pushes, async (_, before) => {
           if (!isExpiredInvite(before)) throw alreadyShared;
         })
-      : repos().vehicleShares.create({
-          vehicleId,
-          ownerId: vehicle.userId,
-          sharedWithId: inviteeId,
-          level,
-          status: 'pending',
-          invitedEmail: email,
-          financialsShownBy,
-          expiresAt: inviteExpiry(),
-        })
+      : createInvite(
+          {
+            vehicleId,
+            ownerId: vehicle.userId,
+            sharedWithId: inviteeId,
+            level,
+            status: 'pending',
+            invitedEmail: email,
+            financialsShownBy,
+            expiresAt: inviteExpiry(),
+          },
+          pushes
+        )
     ).catch((error: unknown) => {
       if (isUniqueConstraintError(error)) throw alreadyShared;
       throw error;
     });
-    await notifyInvitee(created);
+    sendPushes(pushes);
 
     const response: ApiResponse<GrantedShare> = {
       success: true,
@@ -629,8 +651,9 @@ routes.post(
       share.level,
     ]);
     if (isExpiredInvite(share)) await refuseOverOpenInvites(share.vehicleId);
-    const renewed = await renewInvite(id, {});
-    await notifyInvitee(renewed);
+    const pushes: PendingPush[] = [];
+    const renewed = await renewInvite(id, {}, pushes);
+    sendPushes(pushes);
     return c.json({
       success: true,
       data: withoutShareOwner(c, toOwnerView(renewed)),
@@ -720,6 +743,7 @@ routes.post(
           if (await carShareEnabled(tx, row.vehicleId)) {
             await ensureMemberDriver(tx, row.vehicleId, user.id);
           }
+          await settleInvitationNotices(tx, user.id, row.vehicleId);
           pushes.push(
             await recordShareEvent(tx, {
               userId: (await vehicleOwnerId(tx, row.vehicleId)) ?? row.ownerId,
@@ -765,6 +789,7 @@ routes.post(
         afterwards: async (tx, before) => {
           if (before.status === 'accepted')
             await endVehicleMembership(tx, before.vehicleId, user.id);
+          await settleInvitationNotices(tx, user.id, before.vehicleId);
         },
       }
     );

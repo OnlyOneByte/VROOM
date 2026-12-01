@@ -30,8 +30,8 @@ import {
   financialAccessOf,
   isFinancialCategory,
   isFinancialExpense,
-  requireVehicleAccess,
-  requireVehiclesAccess,
+  vehicleAccess,
+  vehiclesAccess,
 } from '../../utils/vehicle-access';
 import { memberView, withoutOwnerIds } from '../drivers/attribution';
 import { expenseSplitService } from '../expenses/split-service';
@@ -83,10 +83,10 @@ async function resolveMileageFields(
 }
 
 async function requireReminderVehiclesWrite(
-  vehicleIds: readonly string[],
-  actingUserId: string
+  c: Context,
+  vehicleIds: readonly string[]
 ): Promise<{ ownerId: string }> {
-  const [ownerId, ...otherOwners] = await requireVehiclesAccess(vehicleIds, actingUserId, 'read');
+  const [ownerId, ...otherOwners] = await vehiclesAccess(c, vehicleIds);
   if (ownerId === undefined) {
     throw new ValidationError('A reminder needs at least one vehicle');
   }
@@ -97,15 +97,16 @@ async function requireReminderVehiclesWrite(
 }
 
 async function requireExistingReminderWrite(
-  existing: ReminderWithVehicles,
-  actingUserId: string
+  c: Context,
+  existing: ReminderWithVehicles
 ): Promise<{ ownerId: string }> {
+  const actingUserId = c.get('user').id;
   const { reminder, vehicleIds } = existing;
   if (vehicleIds.length === 0) {
     if (reminder.userId !== actingUserId) throw new NotFoundError('Reminder');
     return { ownerId: actingUserId };
   }
-  const { ownerId } = await requireReminderVehiclesWrite(vehicleIds, actingUserId);
+  const { ownerId } = await requireReminderVehiclesWrite(c, vehicleIds);
   if (ownerId !== reminder.userId) throw new NotFoundError('Reminder');
   return { ownerId };
 }
@@ -334,14 +335,13 @@ routes.post(
   zValidator('query', timeZoneQuerySchema),
   authorize(fromReminder),
   async (c) => {
-    const user = c.get('user');
     const { id } = c.req.valid('param');
     const { timeZone } = c.req.valid('query');
 
     const existing = await repos().reminders.findByIdWithVehicles(id);
     if (!existing) throw new NotFoundError('Reminder');
     const { reminder, vehicleIds } = existing;
-    const { ownerId } = await requireExistingReminderWrite(existing, user.id);
+    const { ownerId } = await requireExistingReminderWrite(c, existing);
     await assertMayWriteReminder(c, existing);
 
     const fields: { lastServiceOdometer?: number; nextDueOdometer?: number; nextDueDate?: Date } =
@@ -434,7 +434,7 @@ routes.post(
     const data = c.req.valid('json');
 
     const { vehicleIds, timeZone, ...reminderData } = data;
-    const { ownerId } = await requireReminderVehiclesWrite(vehicleIds, user.id);
+    const { ownerId } = await requireReminderVehiclesWrite(c, vehicleIds);
     await assertMayWriteReminder(c, {
       reminder: { userId: ownerId, expenseCategory: reminderData.expenseCategory },
       vehicleIds,
@@ -482,7 +482,7 @@ routes.get('/', authorize(fromQueryVehicle), async (c) => {
 
   let listUserId = user.id;
   if (vehicleId) {
-    const { ownerId } = await requireVehicleAccess(vehicleId, user.id, 'read');
+    const { ownerId } = await vehicleAccess(c, vehicleId);
     listUserId = ownerId;
   }
 
@@ -549,12 +549,11 @@ routes.put(
   zValidator('json', updateReminderSchema),
   authorize(fromReminder),
   async (c) => {
-    const user = c.get('user');
     const { id } = c.req.valid('param');
 
     const existing = await repos().reminders.findByIdWithVehicles(id);
     if (!existing) throw new NotFoundError('Reminder');
-    const { ownerId } = await requireExistingReminderWrite(existing, user.id);
+    const { ownerId } = await requireExistingReminderWrite(c, existing);
     await assertMayWriteReminder(c, existing);
     const scale = await repos().preferences.moneyScale(ownerId);
     const partialUpdate = reminderFromApi(
@@ -568,8 +567,8 @@ routes.put(
         requireCan(c, 'vehicle.reminder.write', vehicleResource(vehicleId));
       }
       const { ownerId: newOwnerId } = await requireReminderVehiclesWrite(
-        partialUpdate.vehicleIds,
-        user.id
+        c,
+        partialUpdate.vehicleIds
       );
       if (newOwnerId !== ownerId) {
         throw new ValidationError(
@@ -635,12 +634,11 @@ routes.delete(
   zValidator('param', commonSchemas.idParam),
   authorize(fromReminder),
   async (c) => {
-    const user = c.get('user');
     const { id } = c.req.valid('param');
 
     const existing = await repos().reminders.findByIdWithVehicles(id);
     if (!existing) throw new NotFoundError('Reminder');
-    const { ownerId } = await requireExistingReminderWrite(existing, user.id);
+    const { ownerId } = await requireExistingReminderWrite(c, existing);
     await assertMayWriteReminder(c, existing);
 
     // clearSource must run before the delete: a dangling sourceId fails backup validation on restore.

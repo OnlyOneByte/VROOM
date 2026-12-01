@@ -111,6 +111,7 @@
 					>
 						{#each shown as driver (driver.driverId)}
 							<span
+								data-slot="bar-segment"
 								class="h-full"
 								style:width="{(driver.distance.total / total) * 100}%"
 								style:background-color={driverColor(driver)}
@@ -118,6 +119,8 @@
 						{/each}
 						{#if stats.distance && stats.distance.unattributed > 0}
 							<span
+								data-slot="bar-segment"
+								data-remainder
 								class="h-full bg-muted-foreground/40"
 								style:width="{(stats.distance.unattributed / total) * 100}%"
 							></span>

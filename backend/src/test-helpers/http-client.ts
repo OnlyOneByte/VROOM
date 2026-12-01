@@ -40,6 +40,9 @@ export interface TestApp {
   close: () => void;
 }
 
+const settleActivityChecks = async () =>
+  (await import('../middleware/activity')).activityChecksSettled();
+
 type OutsideTransaction = <T>(fn: () => T | PromiseLike<T>) => Promise<T>;
 let postgresOutsideTransaction: OutsideTransaction | undefined;
 
@@ -165,6 +168,7 @@ async function createPostgresTestApp(seedUser: Partial<TestUser>): Promise<TestA
 }
 
 export async function createTestApp(seedUser: Partial<TestUser> = {}): Promise<TestApp> {
+  await settleActivityChecks();
   (await import('../middleware/rate-limit')).clearRateLimits();
   if (ON_POSTGRES) return createPostgresTestApp(seedUser);
   const { getDb, runMigrations } = await import('../db/connection');
@@ -221,9 +225,14 @@ async function sendRequest(
 ): Promise<Response> {
   const headers: Record<string, string> = { 'Sec-Fetch-Site': 'same-origin' };
   if (cookie) headers.Cookie = cookie;
-  if (body === undefined) return app.request(path, { method, headers });
-  headers['Content-Type'] = 'application/json';
-  return app.request(path, { method, headers, body: JSON.stringify(body) });
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const res = await app.request(path, {
+    method,
+    headers,
+    ...(body !== undefined && { body: JSON.stringify(body) }),
+  });
+  await settleActivityChecks();
+  return res;
 }
 
 export type RequestFn = (method: string, path: string, body?: unknown) => Promise<Response>;

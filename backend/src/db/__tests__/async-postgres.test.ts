@@ -386,6 +386,41 @@ describe('a failed savepoint control', () => {
     expect(outcome).toBeInstanceOf(TransactionRolledBackError);
     expect(await ids()).toEqual([]);
   });
+
+  test('a failed rollback of a nested transaction fails the whole transaction', async () => {
+    const real = pgliteConnection(client);
+    let failRollback = false;
+    const flaky = openAsyncPostgres({
+      async query(text, params, rowMode) {
+        if (failRollback && text === 'ROLLBACK TO SAVEPOINT vroom_tx_1') {
+          throw new Error('connection hiccup');
+        }
+        return real.query(text, params, rowMode);
+      },
+    });
+    const outcome = await flaky
+      .transaction(async (tx) => {
+        await tx.insert(users).values(user('a'));
+        failRollback = true;
+        await tx
+          .transaction(async (inner) => {
+            await inner.insert(users).values(user('b'));
+            throw new Error('stop');
+          })
+          .catch(() => undefined);
+        failRollback = false;
+        await tx
+          .insert(users)
+          .values(user('c'))
+          .catch(() => undefined);
+      })
+      .then(
+        () => 'committed',
+        (e: unknown) => e
+      );
+    expect(outcome).toBeInstanceOf(TransactionRolledBackError);
+    expect(await ids()).toEqual([]);
+  });
 });
 
 describe('the Bun.sql connection', () => {

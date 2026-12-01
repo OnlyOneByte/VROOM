@@ -16,7 +16,7 @@ import { readJsonBody } from '../../utils/request-body';
 import { buildTripSummary } from '../../utils/trip-summary';
 import { convertDistance } from '../../utils/unit-conversions';
 import { commonSchemas, zValidator } from '../../utils/validation';
-import { readableVehicles, requireVehicleAccess } from '../../utils/vehicle-access';
+import { readableVehicles, vehicleAccess } from '../../utils/vehicle-access';
 import { attributedDriver, hideDriverFields } from '../drivers/attribution';
 import { createTrip, deleteTrip, updateTrip } from './service';
 import {
@@ -83,8 +83,8 @@ function present(c: Context, rows: Trip[]) {
   });
 }
 
-async function ownerOf(vehicleId: string | undefined, userId: string): Promise<string> {
-  return vehicleId ? (await requireVehicleAccess(vehicleId, userId, 'read')).ownerId : userId;
+async function ownerOf(c: Context, vehicleId: string | undefined): Promise<string> {
+  return vehicleId ? (await vehicleAccess(c, vehicleId)).ownerId : c.get('user').id;
 }
 
 async function tripOf(id: string): Promise<Trip> {
@@ -97,7 +97,7 @@ routes.post('/', zValidator('json', createTripSchema), authorize(fromBodyVehicle
   const user = c.get('user');
   const data = c.req.valid('json');
 
-  const ownerId = await ownerOf(data.vehicleId, user.id);
+  const ownerId = await ownerOf(c, data.vehicleId);
   const driverId = await attributedDriver(c, data.vehicleId, data.driverId);
   const trip = await createTrip(
     ownerId,
@@ -133,7 +133,7 @@ routes.get('/', zValidator('query', listQuerySchema), authorize(fromQueryVehicle
     return c.json(buildPaginatedResponse(present(c, rows), totalCount, limit, offset));
   }
 
-  const ownerId = await ownerOf(query.vehicleId, user.id);
+  const ownerId = await ownerOf(c, query.vehicleId);
   const { data, totalCount } = await repos().trips.findByUserIdPaginated(ownerId, limit, offset, {
     vehicleId: query.vehicleId,
     purpose: query.purpose,
@@ -150,7 +150,7 @@ routes.get(
     const user = c.get('user');
     const { vehicleId, rate } = c.req.valid('query');
 
-    const ownerId = await ownerOf(vehicleId, user.id);
+    const ownerId = await ownerOf(c, vehicleId);
     const readable = vehicleId ? null : await tripReadableVehicles(user.id);
     const trips = readable
       ? await repos().trips.findReadable(readable)

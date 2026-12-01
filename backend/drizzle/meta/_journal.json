@@ -320,8 +320,22 @@
     {
       "idx": 45,
       "version": "6",
-      "when": 1796076590292,
-      "tag": "0045_server_setup_done",
+      "when": 1796082746878,
+      "tag": "0045_share_notification_person",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "6",
+      "when": 1796082772025,
+      "tag": "0046_share_notification_drop_name",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1796102200958,
+      "tag": "0047_server_setup_done",
       "breakpoints": true
     }
   ]

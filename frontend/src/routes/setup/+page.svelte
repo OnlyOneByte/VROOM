@@ -143,9 +143,9 @@
 
 				<p class="text-sm text-muted-foreground">
 					Locked out later? Run
-					<code class="font-mono text-xs text-foreground"
-						>bun run admin:recover --email {authStore.user?.email ?? 'you@example.com'}</code
-					>
+					<code class="font-mono text-xs text-foreground">
+						bun run admin:recover --email {authStore.user?.email ?? 'you@example.com'}
+					</code>
 					on the server.
 				</p>
 

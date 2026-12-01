@@ -239,6 +239,7 @@ describe("Wasn't you?", () => {
 
 	async function open(name: RegExp) {
 		await fireEvent.click(screen.getByRole('button', { name }));
+		await fireEvent.click(await screen.findByRole('button', { name: "Wasn't you?" }));
 		return within(await screen.findByRole('alertdialog'));
 	}
 
@@ -248,10 +249,10 @@ describe("Wasn't you?", () => {
 		const [here, there, gone] = rows();
 		expect(within(here as HTMLElement).queryByRole('button')).toBeNull();
 		expect(
-			within(there as HTMLElement).getByRole('button', { name: /^Wasn't you\?/ })
+			within(there as HTMLElement).getByRole('button', { name: /^More for/ })
 		).toBeInTheDocument();
 		expect(
-			within(gone as HTMLElement).getByRole('button', { name: /^Wasn't you\?/ })
+			within(gone as HTMLElement).getByRole('button', { name: /^More for/ })
 		).toBeInTheDocument();
 	});
 
@@ -260,7 +261,7 @@ describe("Wasn't you?", () => {
 		authApi.getAccountEvents.mockResolvedValue([fromElsewhere]);
 		render(AccountActivityCard, { providers: [], onChange });
 		await settle();
-		const dialog = await open(/^Wasn't you\? Signed in from a new browser/);
+		const dialog = await open(/^More for Signed in from a new browser/);
 		await fireEvent.click(dialog.getByRole('button', { name: 'Sign out that browser' }));
 		await settle();
 		expect(authApi.endSession).toHaveBeenCalledWith('h-there');
@@ -274,7 +275,7 @@ describe("Wasn't you?", () => {
 	test('the dialog explains itself, and only signing out that browser looks destructive', async () => {
 		authApi.getAccountEvents.mockResolvedValue([fromElsewhere]);
 		await mount();
-		const dialog = await open(/^Wasn't you\?/);
+		const dialog = await open(/^More for/);
 		expect(screen.getByRole('alertdialog')).toHaveAccessibleDescription(
 			/Sign out the browser that did this/
 		);
@@ -290,7 +291,7 @@ describe("Wasn't you?", () => {
 		authApi.endSession.mockReturnValue(new Promise(() => {}));
 		authApi.getAccountEvents.mockResolvedValue([fromElsewhere]);
 		await mount();
-		const dialog = await open(/^Wasn't you\?/);
+		const dialog = await open(/^More for/);
 		await fireEvent.click(dialog.getByRole('button', { name: 'Sign out that browser' }));
 		await settle();
 		expect(dialog.getByRole('button', { name: 'Sign out that browser' })).toBeDisabled();
@@ -301,7 +302,7 @@ describe("Wasn't you?", () => {
 	test('can sign out everywhere else instead', async () => {
 		authApi.getAccountEvents.mockResolvedValue([fromElsewhere]);
 		await mount();
-		const dialog = await open(/^Wasn't you\?/);
+		const dialog = await open(/^More for/);
 		await fireEvent.click(dialog.getByRole('button', { name: 'Sign out everywhere else' }));
 		await settle();
 		expect(authApi.endOtherSessions).toHaveBeenCalledOnce();
@@ -309,10 +310,27 @@ describe("Wasn't you?", () => {
 		expect(showSuccess).toHaveBeenCalledWith('Signed out everywhere else');
 	});
 
+	test('sits in a row menu, not as a button on every row, and Escape goes back to that menu button', async () => {
+		authApi.getAccountEvents.mockResolvedValue([fromElsewhere, alreadyGone]);
+		await mount();
+		expect(screen.queryByRole('button', { name: "Wasn't you?" })).toBeNull();
+		const trigger = screen.getByRole('button', { name: /^More for Signed in from a new browser/ });
+		await open(/^More for Signed in from a new browser/);
+		await fireEvent.keyDown(screen.getByRole('alertdialog'), { key: 'Escape' });
+		await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
+	});
+
+	test('a method the server no longer offers still has its proper name', async () => {
+		authApi.getAccountEvents.mockResolvedValue([alreadyGone]);
+		render(AccountActivityCard, { providers: [] });
+		await settle();
+		expect(rows()[0]).toHaveTextContent('Linked GitHub');
+	});
+
 	test('when that browser is already signed out, it only offers signing out everywhere else', async () => {
 		authApi.getAccountEvents.mockResolvedValue([alreadyGone]);
 		await mount();
-		const dialog = await open(/^Wasn't you\? Linked GitHub/);
+		const dialog = await open(/^More for Linked GitHub/);
 		expect(dialog.queryByRole('button', { name: 'Sign out that browser' })).toBeNull();
 		expect(dialog.getByText(/signed out now, or this change is older/)).toBeInTheDocument();
 		expect(dialog.getByRole('button', { name: 'Sign out everywhere else' })).toBeInTheDocument();
@@ -322,7 +340,7 @@ describe("Wasn't you?", () => {
 		authApi.endSession.mockRejectedValue(new ApiError('Internal server error', 500));
 		authApi.getAccountEvents.mockResolvedValue([fromElsewhere]);
 		await mount();
-		const dialog = await open(/^Wasn't you\?/);
+		const dialog = await open(/^More for/);
 		await fireEvent.click(dialog.getByRole('button', { name: 'Sign out that browser' }));
 		await settle();
 		expect(showError).toHaveBeenCalledWith(
