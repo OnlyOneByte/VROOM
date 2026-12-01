@@ -58,6 +58,8 @@
 	}
 
 	let open = $state(false);
+	let trigger = $state<HTMLElement | null>(null);
+	let sheet = $derived(open ? (trigger?.closest('[role="dialog"]') ?? null) : null);
 	let start = $derived(localDate(startValue));
 	let end = $derived(localDate(endValue));
 
@@ -87,6 +89,7 @@
 					className
 				)}
 				{...props}
+				bind:ref={trigger}
 			>
 				<CalendarIcon class="mr-2 size-4" />
 				<span class="min-w-0 truncate">{displayValue}</span>
@@ -94,8 +97,18 @@
 		{/snippet}
 	</Popover.Trigger>
 	{#if RangeCalendar}
-		<Popover.Content class="w-auto p-0" align="start">
-			<RangeCalendar bind:startValue bind:endValue onpicked={() => (open = false)} />
+		<Popover.Content
+			class="max-h-[calc(var(--bits-floating-available-height)-env(safe-area-inset-top)-env(safe-area-inset-bottom))] w-auto max-w-[calc(100vw-2rem-env(safe-area-inset-left)-env(safe-area-inset-right))] overflow-y-auto overscroll-contain p-0 max-sm:w-[calc(100vw-2rem-env(safe-area-inset-left)-env(safe-area-inset-right))]"
+			align="start"
+			collisionPadding={16}
+			collisionBoundary={sheet}
+		>
+			<RangeCalendar
+				bind:startValue
+				bind:endValue
+				single={sheet !== null}
+				onpicked={() => (open = false)}
+			/>
 		</Popover.Content>
 	{/if}
 </Popover.Root>
