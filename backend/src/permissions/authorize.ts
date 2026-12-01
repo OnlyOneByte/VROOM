@@ -48,6 +48,8 @@ function checkRule(c: Context, rule: RouteRule, resource: Resource): void {
 
 type CarsFromRequest = (c: Context) => string[] | Promise<string[]>;
 
+export const MAX_CARS_BEFORE_SESSION = 50;
+
 const carsBeforeSession = new WeakMap<ResourceOf, CarsFromRequest>();
 const deferrableChecks = new WeakSet<MiddlewareHandler>();
 
@@ -66,7 +68,8 @@ async function checkDeferredSession(
 ): Promise<Response | undefined> {
   if (!hasDeferredSession(c)) return undefined;
   const carsOf = carsBeforeSession.get(resourceOf);
-  return resolveDeferredSession(c, carsOf ? await carsOf(c) : []);
+  const cars = [...new Set(carsOf ? await carsOf(c) : [])];
+  return resolveDeferredSession(c, cars.length <= MAX_CARS_BEFORE_SESSION ? cars : []);
 }
 
 export function authorize(resourceOf: ResourceOf): MiddlewareHandler {
