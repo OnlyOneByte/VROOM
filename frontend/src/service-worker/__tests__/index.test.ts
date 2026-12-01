@@ -118,6 +118,24 @@ describe('push', () => {
 		});
 	});
 
+	test('a due reading is written in the browser locale, not the plain-digits fallback', async () => {
+		vi.stubGlobal('self', { ...worker, navigator: { language: 'de-DE' } });
+		vi.resetModules();
+		await import('../index.ts');
+		await dispatchPush({
+			json: () => ({
+				title: 'Oil change due',
+				body: 'Due at 150000 km',
+				dueOdometer: 150000,
+				distanceLabel: 'km'
+			})
+		});
+		expect(worker.registration.showNotification).toHaveBeenLastCalledWith(
+			'Oil change due',
+			expect.objectContaining({ body: 'Due at 150.000 km' })
+		);
+	});
+
 	test('an empty payload falls back to the default title, empty body and reminders url', async () => {
 		await dispatchPush({ json: () => ({}) });
 		expect(worker.registration.showNotification).toHaveBeenCalledWith('VROOM reminder', {

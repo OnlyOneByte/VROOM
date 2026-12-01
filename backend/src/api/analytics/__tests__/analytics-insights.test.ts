@@ -31,8 +31,10 @@ const RANGE = { start: seconds('2025-01-01T00:00:00Z'), end: seconds('2026-01-01
 let testDb: AnalyticsTestDb;
 let repo: AnalyticsInsightsRepository;
 
-function insights(overrides: Partial<{ start: number; end: number; timeZone: string }> = {}) {
-  return repo.insights(OWNER.id, { ...RANGE, timeZone: 'UTC', ...overrides });
+function insights(
+  overrides: Partial<{ start: number; end: number; timeZone: string; locale: string }> = {}
+) {
+  return repo.insights(OWNER.id, { ...RANGE, timeZone: 'UTC', locale: 'en-US', ...overrides });
 }
 
 function find(list: Insight[], id: Insight['id']) {
@@ -164,6 +166,14 @@ describe('record month', () => {
     await seedMonths();
     await setPrefs({ distanceUnit: 'kilometers', volumeUnit: 'liters' }, 'EUR');
     expect(find(await insights(), 'recordMonth')?.sentence).toContain('€300.00');
+  });
+
+  test('writes months and money in the user locale', async () => {
+    await seedMonths();
+    await setPrefs({ distanceUnit: 'kilometers', volumeUnit: 'liters' }, 'EUR');
+    const sentence = find(await insights({ locale: 'de-DE' }), 'recordMonth')?.sentence;
+    expect(sentence).toStartWith('Juni 2025 had the highest running costs');
+    expect(sentence?.replace(/\s/g, ' ')).toContain('(300,00 €)');
   });
 });
 
@@ -399,11 +409,12 @@ describe('insights scope', () => {
     await expense(CAMRY.id, 'maintenance', '2025-02-10T12:00:00Z', 10_000);
     await expense(CAMRY.id, 'maintenance', '2025-03-10T12:00:00Z', 20_000);
     await expense(CAMRY.id, 'maintenance', '2025-06-03T12:00:00Z', 30_000);
-    const list = await repo.insights('stranger', { ...RANGE, timeZone: 'UTC' });
+    const list = await repo.insights('stranger', { ...RANGE, timeZone: 'UTC', locale: 'en-US' });
     expect(list).toEqual([]);
     const forced = await repo.insights('stranger', {
       ...RANGE,
       timeZone: 'UTC',
+      locale: 'en-US',
       vehicleIds: [CAMRY.id],
     });
     expect(forced).toEqual([]);
@@ -458,7 +469,7 @@ describe.skipIf(ON_POSTGRES)('insights performance guard', () => {
       new AnalyticsQueryRepository(openAsyncDatabase(db.$client).db)
     );
     const end = PERF_START + PERF_SPAN;
-    const query = { start: end - 365 * 86_400, end, timeZone: 'UTC' };
+    const query = { start: end - 365 * 86_400, end, timeZone: 'UTC', locale: 'en-US' };
     await perf.insights('perf', query);
     const began = performance.now();
     const list = await perf.insights('perf', query);

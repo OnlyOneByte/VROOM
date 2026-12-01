@@ -18,11 +18,11 @@ ratchet({
   scan: inlineFormatSites,
   tolerated: ['utils/money.ts'],
   guidance:
-    'Format numbers in backend messages with formatNumberForMessage() from utils/money.ts ' +
-    'instead of calling toLocaleString() inline:',
+    'Send raw values for the client to format, or use formatMoneyIn()/formatDateIn() from ' +
+    "utils/money.ts with the user's locale, instead of calling toLocaleString() inline:",
   probe: () => {
     expect(INLINE_FORMAT.test("max.toLocaleString('en-US')")).toBe(true);
     expect(INLINE_FORMAT.test('d.toLocaleDateString()')).toBe(true);
-    expect(INLINE_FORMAT.test('formatNumberForMessage(max)')).toBe(false);
+    expect(INLINE_FORMAT.test('formatMoneyIn(locale, max, currency)')).toBe(false);
   },
 });

@@ -8,7 +8,6 @@ import type { SplitConfig } from '../../db/types';
 import { ValidationError } from '../../errors';
 import { DEFAULT_UNIT_PREFERENCES, type DistanceUnit, parseUnitPreferences } from '../../types';
 import { logger } from '../../utils/logger';
-import { formatNumberForMessage } from '../../utils/money';
 import { isValidTimeZone, zonedDayWindow, zonedParts, zoneOffsetMs } from '../../utils/time-zone';
 import { DISTANCE_UNIT_SHORT_LABELS } from '../../utils/unit-conversions';
 import { expenseSplitService } from '../expenses/split-service';
@@ -55,11 +54,15 @@ function payloadFromReminder(
   notification: ReminderNotification,
   distanceUnit: DistanceUnit
 ): PushPayload {
-  const body =
-    notification.dueOdometer !== null
-      ? `Due at ${formatNumberForMessage(notification.dueOdometer)} ${DISTANCE_UNIT_SHORT_LABELS[distanceUnit]}`
-      : 'This reminder is now due';
-  return { title: `${reminder.name} due`, body, tag: reminder.id, url: '/reminders' };
+  const base = { title: `${reminder.name} due`, tag: reminder.id, url: '/reminders' };
+  if (notification.dueOdometer === null) return { ...base, body: 'This reminder is now due' };
+  const unit = DISTANCE_UNIT_SHORT_LABELS[distanceUnit];
+  return {
+    ...base,
+    body: `Due at ${notification.dueOdometer} ${unit}`,
+    dueOdometer: notification.dueOdometer,
+    distanceLabel: unit,
+  };
 }
 
 function firePushForNotification(

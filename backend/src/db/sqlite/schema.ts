@@ -823,6 +823,7 @@ export interface CalendarFeedOptions {
   vehicleNames: boolean;
   amounts: boolean;
   timeZone?: string;
+  locale?: string;
 }
 
 export const calendarFeeds = sqliteTable(
