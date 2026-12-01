@@ -268,14 +268,14 @@ function createAsyncDatabase(sqlite: Database) {
     params: unknown[],
     method: Method
   ) {
-    if (!scope || OPENING.test(head) || TRANSACTION_CONTROL.test(head)) {
-      return execute(query, params, method);
-    }
-    if (scope.root.failedDepth !== null) throw new TransactionRolledBackError();
+    const control = OPENING.test(head) || TRANSACTION_CONTROL.test(head);
+    if (!scope || (control && !ROLLBACK.test(head))) return execute(query, params, method);
+    if (!control && scope.root.failedDepth !== null) throw new TransactionRolledBackError();
     try {
       return execute(query, params, method);
     } catch (error) {
-      scope.root.failedDepth = Math.min(scope.root.failedDepth ?? scope.depth, scope.depth);
+      const depth = control ? 0 : scope.depth;
+      scope.root.failedDepth = Math.min(scope.root.failedDepth ?? depth, depth);
       throw error;
     }
   }
