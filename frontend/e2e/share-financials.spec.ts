@@ -48,7 +48,7 @@ test('the owner shows loan and insurance details to one person on the People tab
 	});
 
 	await page.route(`**/api/v1/vehicles/${VEHICLE_CAMRY.id}/people`, route =>
-		fulfillData(route, [{ displayName: 'Me', owner: true, roles: [] }])
+		fulfillData(route, [{ displayName: 'Me', owner: true, you: true, roles: [] }])
 	);
 
 	await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=people`);
@@ -122,7 +122,7 @@ test('the owner invites a co-owner by keyboard, and access from a role reads as 
 	});
 
 	await page.route(`**/api/v1/vehicles/${VEHICLE_CAMRY.id}/people`, route =>
-		fulfillData(route, [{ displayName: 'Me', owner: true, roles: [] }])
+		fulfillData(route, [{ displayName: 'Me', owner: true, you: true, roles: [] }])
 	);
 
 	await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=people`);

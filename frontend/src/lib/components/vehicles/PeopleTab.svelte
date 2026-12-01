@@ -55,7 +55,7 @@
 	type Person = {
 		displayName: string | null;
 		owner: boolean;
-		you?: boolean;
+		you: boolean;
 		roles: { name: string }[];
 	};
 	const OWN_ACCESS: Record<ShareLevel, string> = {
