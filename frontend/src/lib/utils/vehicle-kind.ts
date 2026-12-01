@@ -1,4 +1,8 @@
-import { Car, Caravan, Motorbike, Truck, Van } from '@lucide/svelte';
+import Car from '@lucide/svelte/icons/car';
+import Caravan from '@lucide/svelte/icons/caravan';
+import Motorbike from '@lucide/svelte/icons/motorbike';
+import Truck from '@lucide/svelte/icons/truck';
+import Van from '@lucide/svelte/icons/van';
 import type { VehicleKind } from '#lib/types/vehicle.ts';
 
 export const VEHICLE_KIND_LABELS: Record<VehicleKind, string> = {
