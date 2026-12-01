@@ -25,6 +25,7 @@ const { SYNC_RETRY_MS, LOAD_FAILURES_BEFORE_RELOAD, RELOAD_TOAST_ID, SYNC_WAIT_C
 let onlineStatus: (typeof import('#lib/stores/offline.svelte.ts'))['onlineStatus'];
 let startAutoSync: (typeof import('../sync-loader'))['startAutoSync'];
 let withSyncManager: (typeof import('../sync-loader'))['withSyncManager'];
+let promptNewVersion: (typeof import('../sync-loader'))['promptNewVersion'];
 
 const unhandled = vi.fn();
 
@@ -32,7 +33,7 @@ beforeEach(async () => {
 	vi.resetModules();
 	vi.doMock('../sync-manager', syncManagerModule);
 	({ onlineStatus } = await import('#lib/stores/offline.svelte.ts'));
-	({ startAutoSync, withSyncManager } = await import('../sync-loader'));
+	({ startAutoSync, withSyncManager, promptNewVersion } = await import('../sync-loader'));
 	vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
 	vi.mocked(window.addEventListener).mockClear();
 	vi.mocked(window.removeEventListener).mockClear();
@@ -222,5 +223,33 @@ describe('withSyncManager', () => {
 		await withSyncManager(manager => manager.requestAutoSync());
 		expect(setupAutoSync).toHaveBeenCalledTimes(1);
 		expect(dismissToast).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('promptNewVersion', () => {
+	it('shows one lasting Reload prompt in the shared reload toast, however often it is called', () => {
+		promptNewVersion();
+		promptNewVersion();
+		expect(addNotification).toHaveBeenCalledTimes(1);
+		expect(addNotification).toHaveBeenCalledWith(
+			expect.objectContaining({
+				message: 'A new version of VROOM is ready.',
+				toastId: RELOAD_TOAST_ID,
+				duration: Number.POSITIVE_INFINITY,
+				action: expect.objectContaining({ label: 'Reload' })
+			})
+		);
+	});
+
+	it('stays up when the sync code loads after the reload prompt, and auto-sync still starts', async () => {
+		load.failures = LOAD_FAILURES_BEFORE_RELOAD;
+		startAutoSync();
+		await settle();
+		for (let i = 1; i < LOAD_FAILURES_BEFORE_RELOAD; i++) await nextRetry();
+		promptNewVersion();
+
+		await withSyncManager(manager => manager.requestAutoSync());
+		expect(setupAutoSync).toHaveBeenCalledTimes(1);
+		expect(dismissToast).not.toHaveBeenCalled();
 	});
 });
