@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { sql } from 'drizzle-orm';
 import { appContext } from '../../../app-context';
 import { expenses, odometerEntries } from '../../../db/schema';
+import { rawAll } from '../../../db/dialect';
 import { traceStatements } from '../../../db/statement-count';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
 import { zonedDayWindow } from '../../../utils/time-zone';
-import { assertOdometerInOrder } from '../repository';
+import { assertOdometerInOrder, clearlyInOrder } from '../repository';
 
 type Reading = { id: string; at: number; value: number };
 
@@ -129,6 +131,34 @@ describe('odometer neighbours', () => {
         }
       }
     }
+  });
+
+  test('the one-statement guard only lets through readings the full check accepts', async () => {
+    let allowed = 0;
+    for (const timeZone of ZONES) {
+      for (let hours = -12; hours <= 360; hours += 11) {
+        const date = new Date(START + hours * HOUR);
+        const { before, after } = reference(date, timeZone);
+        const candidates = [before, after, 999, 1_000, 1_300, 1_600, 2_000].flatMap((v) =>
+          v == null ? [] : [v - 1, v, v + 1]
+        );
+        for (const mileage of candidates) {
+          const check = { vehicleId: car, mileage, date, timeZone };
+          const [row] = await rawAll<{ ok: unknown }>(
+            appContext().asyncDb,
+            sql`select case when ${clearlyInOrder(check)} then 1 else 0 end as ok`
+          );
+          if (Number(row?.ok) !== 1) continue;
+          allowed += 1;
+          const label = { timeZone, at: date.toISOString(), mileage };
+          expect({ ...label, refused: await refusal(mileage, date, timeZone) }).toEqual({
+            ...label,
+            refused: null,
+          });
+        }
+      }
+    }
+    expect(allowed).toBeGreaterThan(50);
   });
 
   test('take one statement', async () => {
