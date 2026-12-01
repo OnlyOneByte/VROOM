@@ -235,19 +235,30 @@ function moneyDollarsToCents(build: (base: z.ZodNumber) => z.ZodNumber = (n) => 
   return build(z.number()).transform(dollarsToCents);
 }
 
-export function formatNumberForMessage(value: number): string {
-  return value.toLocaleString('en-US');
+export const DEFAULT_LOCALE = 'en-US';
+
+export function isValidLocale(locale: string): boolean {
+  try {
+    return Intl.getCanonicalLocales(locale).length === 1;
+  } catch {
+    return false;
+  }
 }
 
-export function formatMoneyForMessage(minor: number, currency: string): string {
-  return (minor / minorUnitScale(currency)).toLocaleString(
-    'en-US',
-    currencyFormatOptions(currency)
-  );
+export function localeOrDefault(locale: string | null | undefined): string {
+  return locale && isValidLocale(locale) ? locale : DEFAULT_LOCALE;
 }
 
-export function formatDateForMessage(date: Date, options: Intl.DateTimeFormatOptions): string {
-  return date.toLocaleDateString('en-US', options);
+export function formatMoneyIn(locale: string, minor: number, currency: string): string {
+  return (minor / minorUnitScale(currency)).toLocaleString(locale, currencyFormatOptions(currency));
+}
+
+export function formatDateIn(
+  locale: string,
+  date: Date,
+  options: Intl.DateTimeFormatOptions
+): string {
+  return date.toLocaleDateString(locale, options);
 }
 
 const RELATIVE_DRIFT_TOLERANCE = 1e-12;

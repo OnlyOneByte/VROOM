@@ -6,6 +6,7 @@ import { EXPENSE_CATEGORIES } from '../../db/types';
 import { requireAuth } from '../../middleware';
 import { authorize, ownAccount, queryVehicleOrOwnAccount } from '../../permissions/authorize';
 import { calendarParts, zonedCalendar } from '../../utils/analytics-charts';
+import { DEFAULT_LOCALE, isValidLocale } from '../../utils/money';
 import { isValidTimeZone } from '../../utils/time-zone';
 import { zValidator } from '../../utils/validation';
 import {
@@ -42,6 +43,7 @@ import {
 const routes = new Hono();
 
 const timeZone = z.string().max(64).refine(isValidTimeZone, 'Unknown time zone').optional();
+const locale = z.string().max(35).refine(isValidLocale, 'Unknown locale').optional();
 const vehicleIds = z
   .string()
   .max(4000)
@@ -169,6 +171,7 @@ const insightsQuerySchema = z
     end: epochSeconds,
     vehicleIds: csv.pipe(z.array(z.string().min(1).max(64)).min(1).max(50)).optional(),
     timeZone,
+    locale,
   })
   .refine((q) => q.start < q.end, { message: 'start must be before end', path: ['end'] });
 
@@ -281,12 +284,13 @@ routes.get(
   authorize(ownAccount),
   async (c) => {
     const user = c.get('user');
-    const { start, end, vehicleIds: ids, timeZone: zone } = c.req.valid('query');
+    const { start, end, vehicleIds: ids, timeZone: zone, locale: lang } = c.req.valid('query');
     const data = await repos().analyticsInsights.insights(user.id, {
       start,
       end,
       vehicleIds: ids,
       timeZone: zone ?? 'UTC',
+      locale: lang ?? DEFAULT_LOCALE,
     });
     return c.json({ success: true, data });
   }
