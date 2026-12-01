@@ -884,6 +884,7 @@ routes.post(
     let importCsv = csv;
     let unmappedCategories: string[] = [];
     let rowErrors = new Map<number, string>();
+    let notices: string[] = [];
     if (mapping) {
       const targetUnitsFor = targetUnitsResolver(vehicles);
       try {
@@ -894,6 +895,7 @@ routes.post(
         importCsv = result.csv;
         unmappedCategories = result.unmappedCategories;
         rowErrors = result.rowErrors;
+        notices = 'notices' in result ? (result.notices ?? []) : [];
       } catch (err) {
         if (err instanceof CsvMappingError) {
           throw new ValidationError(err.message);
@@ -918,6 +920,7 @@ routes.post(
           dryRun: true,
           imported: 0,
           unmappedCategories,
+          notices,
           ...summarizeImportPlan(plan, accountCurrency),
         },
       });
@@ -939,6 +942,7 @@ routes.post(
         imported,
         duplicates,
         unmappedCategories,
+        notices,
         ...summarizeImportPlan(plan, accountCurrency),
       },
     });

@@ -27,6 +27,7 @@ export interface NativeCsvResult {
   csv: string;
   unmappedCategories: string[];
   rowErrors: Map<number, string>;
+  notices?: string[];
 }
 
 export interface ImportFormat {
