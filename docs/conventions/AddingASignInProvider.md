@@ -68,8 +68,9 @@ OIDC_KEYCLOAK_REDIRECT_URI=https://cars.example.com/api/v1/auth/callback/keycloa
   - **Who can link:** linking needs the `account.signin.manage` permission, which members and
     admins have.
 - **Allowed ids:** lowercase letters, digits and dashes, starting with a letter, at most 31
-  characters. `google`, `github`, `oidc`, `demo`, `link` and `provider` are taken. An invalid
-  list stops the backend at startup.
+  characters. Every built-in sign-in id (`google`, `github`, `oidc`, and any provider added to
+  `AUTH_PROVIDERS` later) is taken, and so are `demo`, `link` and `provider`. An invalid list
+  stops the backend at startup.
 
 ## An OAuth provider without OIDC discovery: two production files
 

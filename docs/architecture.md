@@ -375,8 +375,15 @@ form. A provider without an entry uses `DEFAULT_PROVIDER_ICON` and the form buil
 descriptor. A test checks that every OAuth provider has a custom form entry and that every
 entry is a backend storage id.
 Adding a storage provider takes two production files; [Adding a storage provider](conventions/AddingAStorageProvider.md) walks through the WebDAV example.
+Adding an import format takes one production file for a CSV preset and two for any other layout;
+[Adding an import format](conventions/AddingAnImportFormat.md) covers both.
+Those counts are for the usual case of each kind. Three cases take more by design:
+- an OAuth-connected storage provider also needs its custom form in `PROVIDER_UI`;
+- an AI service with a new wire format needs an adapter per capability;
+- a CSV preset that needs a new mapping option also changes `import-mapping.ts`.
+
 Every provider also passes the contract kit for its capability
-(`backend/src/test-helpers/provider-contracts/`: storage, model, auth and descriptor), run by
+(`backend/src/test-helpers/provider-contracts/`: storage, model, auth, import and descriptor), run by
 `provider-contracts.test.ts` and `auth-provider-contracts.test.ts`; both fail when a registry
 entry has no contract subject.
 

@@ -59,12 +59,14 @@ const updateExpense = vi.fn();
 const deleteExpense = vi.fn();
 const getExpensesByVehicle = vi.fn(() => Promise.resolve({ data: [] as Expense[] }));
 const getSplitExpense = vi.fn<(groupId: string) => Promise<SplitExpenseGroup>>();
+const updateSplitExpense = vi.fn();
 const getPhotos = vi.fn(() => Promise.resolve({ data: [] }));
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: {
 		createExpense,
 		getExpense,
 		getSplitExpense,
+		updateSplitExpense,
 		updateExpense,
 		deleteExpense,
 		getExpensesByVehicle,
@@ -864,17 +866,26 @@ describe('ExpenseForm edit mode', () => {
 		);
 		expect(await screen.findByRole('button', { name: /upload/i })).toBeEnabled();
 		await vi.waitFor(() => expect(field('description')).toBeDisabled());
+		const removeTag = screen.getByRole('button', { name: 'Remove oil tag' });
+		expect(removeTag).toBeDisabled();
+		expect(removeTag).toHaveClass('disabled:hidden');
+		expect(field('amount').closest('fieldset')?.className).toContain(
+			'[&_[data-slot=tag-box]:has(input:disabled)]:opacity-100'
+		);
+		expect(field('amount').closest('fieldset')?.className).toContain(
+			'[&_button[aria-haspopup]:disabled]:opacity-100'
+		);
 		await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
 		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/expenses'));
 		expect(updateExpense).not.toHaveBeenCalled();
 	});
 
-	test("a split opens read-only when the server's canEdit for the group is false", async () => {
+	function splitLegs(canEdit: boolean): Expense[] {
 		const leg = (id: string, vehicleId: string): Expense => ({
 			...EXISTING,
 			id,
 			vehicleId,
-			canEdit: false,
+			canEdit,
 			groupId: 'g1',
 			groupTotal: 100,
 			splitMethod: 'even'
@@ -886,10 +897,28 @@ describe('ExpenseForm edit mode', () => {
 			splitMethod: 'even',
 			siblings: legs
 		});
-		await renderEdit(legs[0]!);
+		return legs;
+	}
+
+	test("a split opens read-only when the server's canEdit for the group is false", async () => {
+		await renderEdit(splitLegs(false)[0]!);
 
 		expect(await screen.findByTestId('read-only-note')).toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: /save (expense|changes)/i })).toBeNull();
+		expect(screen.queryByTestId('split-edit-note')).toBeNull();
+	});
+
+	test('an editable split explains what can change, and a save error sits after the photos', async () => {
+		updateSplitExpense.mockRejectedValue(new ApiError('The split could not be updated', 400));
+		await renderEdit(splitLegs(true)[0]!);
+
+		expect(await screen.findByTestId('split-edit-note')).toBeInTheDocument();
+		const upload = await screen.findByRole('button', { name: /upload/i });
+		await save();
+		const error = await screen.findByTestId('submit-error');
+		const saveButton = screen.getByRole('button', { name: /save changes/i });
+		expect(upload.compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(error.compareDocumentPosition(saveButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 
 	test('with canEdit the form saves as before', async () => {

@@ -27,7 +27,7 @@ import type { Environment } from './types';
 const COMMUNITY_STATS_MIN_GROUP_FLOOR = 20;
 const COMMUNITY_STATS_MIN_GROUP_DEFAULT = 30;
 
-const RESERVED_SIGN_IN_IDS = ['google', 'github', 'oidc', 'demo', 'link', 'provider'];
+const AUTH_ROUTE_WORDS = ['demo', 'link', 'provider'];
 
 const OIDC_SETTINGS = [
   'ISSUER',
@@ -73,8 +73,8 @@ export const oidcProviderIdsSchema = z
             /^[a-z][a-z0-9-]{0,30}$/,
             'OIDC_PROVIDERS ids are lowercase letters, digits and dashes, starting with a letter'
           )
-          .refine((id) => !RESERVED_SIGN_IN_IDS.includes(id), {
-            message: `OIDC_PROVIDERS can't use ${RESERVED_SIGN_IN_IDS.join(', ')}`,
+          .refine((id) => !AUTH_ROUTE_WORDS.includes(id), {
+            message: `OIDC_PROVIDERS can't use ${AUTH_ROUTE_WORDS.join(', ')}`,
           })
       )
       .refine((ids) => new Set(ids).size === ids.length, {

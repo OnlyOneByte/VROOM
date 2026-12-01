@@ -1053,6 +1053,7 @@ class BackupService {
     return [
       ...this.validateExpenseRefs(backup.expenses, vehicleIds, userIds),
       ...this.validateExpenseSourceRefs(backup.expenses, reminderIds),
+      ...this.validateLoanPaymentCars(backup.expenses, backup.financing),
       ...this.validateVehicleFkRefs(backup.financing, vehicleIds, 'Financing'),
       ...this.validateInsuranceRefs(backup.insurance),
       ...this.validateInsuranceTermRefs(backup.insuranceTerms ?? [], policyIds),
@@ -1343,6 +1344,31 @@ class BackupService {
             `Expense ${expense.id} references non-existent reminder source ${expense.sourceId}`
           );
         }
+      }
+    }
+    return errors;
+  }
+
+  private validateLoanPaymentCars(
+    expenseList: Record<string, unknown>[],
+    financingList: Record<string, unknown>[]
+  ): string[] {
+    const loanCar = new Map(financingList.map((f) => [String(f.id), String(f.vehicleId)]));
+    const groupCars = new Map<string, Set<string>>();
+    for (const expense of expenseList) {
+      if (!expense.groupId) continue;
+      const groupId = String(expense.groupId);
+      groupCars.set(groupId, (groupCars.get(groupId) ?? new Set()).add(String(expense.vehicleId)));
+    }
+    const errors: string[] = [];
+    for (const expense of expenseList) {
+      if (expense.sourceType !== 'financing' || !expense.sourceId) continue;
+      const car = loanCar.get(String(expense.sourceId));
+      if (car !== undefined && car !== String(expense.vehicleId)) {
+        errors.push(`Expense ${expense.id} links a loan on another vehicle`);
+      }
+      if ((groupCars.get(String(expense.groupId ?? ''))?.size ?? 0) > 1) {
+        errors.push(`Expense ${expense.id} is a loan payment split across vehicles`);
       }
     }
     return errors;
