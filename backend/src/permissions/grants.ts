@@ -32,6 +32,7 @@ import { DEMO_ROLE_KEY, ROLE_REACH, ROLE_TEMPLATES, type RoleScope } from './rol
 declare module 'hono' {
   interface ContextVariableMap {
     resolver: LoadingResolver;
+    actor: Actor;
   }
 }
 
@@ -627,6 +628,14 @@ export function vehicleResources(vehicleIds: Iterable<string>): Resource[] {
 
 const creating = new WeakMap<Context, Promise<LoadingResolver>>();
 
+async function resolverForRequest(c: Context): Promise<LoadingResolver> {
+  const userId = c.get('user').id;
+  const actor = c.get('actor');
+  if (actor?.userId !== userId) return loadingResolverFor(userId);
+  const db = appContext().asyncDb;
+  return createLoadingResolver(actor, asyncGrantSource(db));
+}
+
 export async function loadResolver(
   c: Context,
   resources: readonly Resource[]
@@ -635,7 +644,7 @@ export async function loadResolver(
   if (!resolver) {
     let pending = creating.get(c);
     if (!pending) {
-      pending = loadingResolverFor(c.get('user').id);
+      pending = resolverForRequest(c);
       creating.set(c, pending);
     }
     resolver = await pending;

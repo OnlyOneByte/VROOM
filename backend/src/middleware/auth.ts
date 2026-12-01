@@ -1,9 +1,11 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { getCookie } from 'hono/cookie';
+import type { User } from 'lucia';
 import type { AuthUser } from '../api/auth/lucia';
 import { clearSessionCookie, validateAndRefreshSession } from '../api/auth/utils';
 import { appContext } from '../app-context';
 import { AccountPendingError, AuthenticationError } from '../errors';
+import type { Actor } from '../permissions/resolve';
 import { logger } from '../utils/logger';
 
 declare module 'hono' {
@@ -28,6 +30,7 @@ export const requireAuth: MiddlewareHandler = async (c, next) => {
 
   c.set('session', result.session);
   c.set('user', result.user);
+  if (result.actor) c.set('actor', result.actor);
   if (result.user.pendingApprovalAt && !PENDING_ALLOWED.has(`${c.req.method} ${c.req.path}`)) {
     throw new AccountPendingError();
   }
@@ -37,7 +40,11 @@ export const requireAuth: MiddlewareHandler = async (c, next) => {
 export async function sessionFor(
   c: Context,
   sessionId: string
-): Promise<{ user: AuthUser; session: { id: string; expiresAt: Date } } | null> {
+): Promise<{
+  user: AuthUser;
+  session: { id: string; expiresAt: Date };
+  actor?: Actor;
+} | null> {
   const session = c.get('session');
   const user = c.get('user');
   if (session?.id === sessionId && user) return { user, session };
@@ -46,7 +53,12 @@ export async function sessionFor(
   return {
     user: result.user,
     session: { id: result.session.id, expiresAt: result.session.expiresAt },
+    actor: actorOf(result.user),
   };
+}
+
+function actorOf(user: User): Actor {
+  return { userId: user.id, disabled: user.disabled, demo: user.demo };
 }
 
 const PENDING_ALLOWED = new Set([
@@ -65,6 +77,7 @@ export const optionalAuth: MiddlewareHandler = async (c, next) => {
       if (result) {
         c.set('user', result.user);
         c.set('session', { id: result.session.id, expiresAt: result.session.expiresAt });
+        c.set('actor', actorOf(result.user));
       }
     }
   } catch (error) {
