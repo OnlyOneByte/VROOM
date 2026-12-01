@@ -109,10 +109,10 @@
 	$effect(() => rememberSeenExpenses(allExpenses));
 
 	let onDelete = $derived(authStore.user?.demo !== true ? onDeleteProp : undefined);
-	const allows = (entries: Expense[], flag: 'canEdit' | 'canDelete') =>
-		entries.every(entry => entry[flag] ?? (!entry.groupId && canWrite));
-	const canEdit = (entries: Expense[]) => allows(entries, 'canEdit');
-	const canDelete = (entries: Expense[]) => onDelete !== undefined && allows(entries, 'canDelete');
+	const canEdit = (entries: Expense[]) => entries.every(entry => entry.canEdit ?? canWrite);
+	const canDelete = (entries: Expense[]) =>
+		onDelete !== undefined &&
+		entries.every(entry => entry.canDelete ?? (!entry.groupId && canWrite));
 
 	let vehicleMap = $derived(new Map(vehicles.map(v => [v.id, v])));
 

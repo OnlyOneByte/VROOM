@@ -55,38 +55,39 @@ function allowedOn(
   );
 }
 
-const editsSplit = (entry: Classified) => entry.sourceType !== 'insurance_term';
-
 export function splitAuthor(group: Pick<SplitGroupInfo, 'authors' | 'ownerId'>): string | null {
   const [only, ...others] = group.authors;
   return others.length === 0 ? (only ?? group.ownerId) : null;
 }
 
-export function splitActions(c: Context, group: SplitGroupInfo): EntryActions {
+export function splitActions(c: Context, group: SplitGroupInfo): (leg: ExpenseRow) => EntryActions {
   const author = splitAuthor(group);
-  return {
-    canEdit: editsSplit(group) && allowedOn(c, WRITE, group.vehicleIds, author, group),
-    canDelete: allowedOn(c, DELETE, group.vehicleIds, author, group),
-  };
+  const canDelete = allowedOn(c, DELETE, group.vehicleIds, author, group);
+  if (group.sourceType === 'insurance_term') {
+    return (leg) => ({
+      canEdit: allowedOn(c, WRITE, [leg.vehicleId], leg.createdBy ?? leg.userId, leg),
+      canDelete,
+    });
+  }
+  const canEdit = allowedOn(c, WRITE, group.vehicleIds, author, group);
+  return () => ({ canEdit, canDelete });
 }
 
 export function rowActions(c: Context, row: ExpenseRow): EntryActions | null {
   const owner = row.userId === c.get('user').id;
   if (row.groupId && !owner) return null;
   const author = row.createdBy ?? row.userId;
-  const canEdit = allowedOn(c, WRITE, [row.vehicleId], author, row);
-  const canDelete = allowedOn(c, DELETE, [row.vehicleId], author, row);
-  return { canEdit: canEdit && (!row.groupId || editsSplit(row)), canDelete };
+  return {
+    canEdit: allowedOn(c, WRITE, [row.vehicleId], author, row),
+    canDelete: allowedOn(c, DELETE, [row.vehicleId], author, row),
+  };
 }
 
-export function ownRowActions(c: Context, row: ExpenseRow): EntryActions {
+export function ownRowActions(c: Context): EntryActions {
   const resolver = loadedResolver(c);
   const account = { kind: 'account' as const, userId: c.get('user').id };
   const can = (permission: string) => resolver.can(permission, account).allow;
-  return {
-    canEdit: can(WRITE) && (!row.groupId || editsSplit(row)),
-    canDelete: can(DELETE),
-  };
+  return { canEdit: can(WRITE), canDelete: can(DELETE) };
 }
 
 export function withActions<T extends object>(row: T, actions: EntryActions | null): T {

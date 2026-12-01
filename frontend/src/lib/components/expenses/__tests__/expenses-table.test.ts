@@ -313,11 +313,12 @@ describe('ExpensesTable deleting', () => {
 		expect(screen.getAllByRole('button', { name: 'Delete expense' })).toHaveLength(4);
 	});
 
-	test('a split leg the server sent no flags for offers no Delete or Edit', () => {
+	test('a split leg the server sent no flags for keeps Edit, which opens the split with exact flags, but offers no Delete', () => {
 		const unflagged = SPLIT.map(({ canEdit: _edit, canDelete: _delete, ...leg }) => leg);
 		mountTable({ expenses: [...STANDALONE, ...unflagged] });
 
 		expect(screen.getAllByRole('button', { name: 'Delete expense' })).toHaveLength(3);
+		expect(screen.getByRole('link', { name: 'Edit split expense' })).toBeInTheDocument();
 	});
 
 	test("Edit follows each row's canEdit from the server", () => {

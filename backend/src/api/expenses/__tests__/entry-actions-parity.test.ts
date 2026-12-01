@@ -22,6 +22,7 @@ interface Setup {
   name: string;
   level?: Level;
   overrides?: Override[];
+  demo?: boolean;
 }
 
 const FINANCIAL_READS = ['vehicle.financing.read', 'vehicle.insurance.read'];
@@ -31,6 +32,7 @@ const allow = (...permissions: string[]): Override[] =>
 
 const SETUPS: Setup[] = [
   { name: 'the owner' },
+  { name: 'the owner on a demo account', demo: true },
   { name: 'a viewer', level: 'viewer' },
   { name: 'an editor', level: 'editor' },
   { name: 'a co-owner', level: 'co_owner' },
@@ -83,6 +85,11 @@ afterEach(() => ctx.close());
 let overrideCounter = 0;
 
 async function memberFor(setup: Setup): Promise<Invitee | null> {
+  if (setup.demo) {
+    const { assignServerRole } = await import('../../../permissions/grants');
+    const { appContext } = await import('../../../app-context');
+    await assignServerRole(appContext().asyncDb, ctx.user.id, 'demo');
+  }
   if (!setup.level) return null;
   const member = await createInvitee(ctx, 'parity');
   for (const car of [CAR, OTHER]) await shareCar(ctx, car, member, setup.level);
@@ -100,11 +107,16 @@ async function memberFor(setup: Setup): Promise<Invitee | null> {
 async function insertExpense(
   id: string,
   vehicleId: string,
-  options: { category?: string; createdBy?: string | null; groupId?: string }
+  options: {
+    category?: string;
+    createdBy?: string | null;
+    groupId?: string;
+    sourceType?: string;
+  }
 ): Promise<void> {
   await ctx.sql.run(
-    `INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount, missed_fillup, created_by, group_id, group_total, split_method)
-     VALUES (?, ?, ?, ?, 1700000000, 5000, FALSE, ?, ?, ?, ?)`,
+    `INSERT INTO expenses (id, vehicle_id, user_id, category, date, expense_amount, missed_fillup, created_by, group_id, group_total, split_method, source_type, source_id)
+     VALUES (?, ?, ?, ?, 1700000000, 5000, FALSE, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       vehicleId,
@@ -114,6 +126,8 @@ async function insertExpense(
       options.groupId ?? null,
       options.groupId ? 10000 : null,
       options.groupId ? 'even' : null,
+      options.sourceType ?? null,
+      options.sourceType ? `${options.sourceType}-source` : null,
     ]
   );
 }
@@ -124,21 +138,27 @@ async function seedEntries(authorId: string | null) {
     { id: 'member-plain', createdBy: authorId },
     { id: 'owner-financial', createdBy: null, category: 'financial' },
     { id: 'member-financial', createdBy: authorId, category: 'financial' },
+    { id: 'owner-financing', createdBy: null, sourceType: 'financing' },
+    { id: 'owner-insurance', createdBy: null, sourceType: 'insurance_term' },
   ];
   for (const entry of singles) await insertExpense(entry.id, CAR, entry);
   const groups = [
     { id: 'owner-split', createdBy: null },
     { id: 'member-split', createdBy: authorId },
+    { id: 'insurance-split', createdBy: null, sourceType: 'insurance_term' },
   ];
   for (const group of groups) {
     for (const car of [CAR, OTHER]) {
       await insertExpense(`${group.id}-${car}`, car, {
-        createdBy: group.createdBy,
+        ...group,
         groupId: group.id,
       });
     }
   }
-  return { singles: singles.map((s) => s.id), groups: groups.map((g) => g.id) };
+  return {
+    singles: singles.map((s) => s.id),
+    groups: groups.map((g) => ({ id: g.id, insurance: g.sourceType === 'insurance_term' })),
+  };
 }
 
 async function rowsOf(request: RequestFn, path: string): Promise<Row[]> {
@@ -150,14 +170,16 @@ async function flagsOf(request: RequestFn, path: string): Promise<Flags | null> 
   const res = await request('GET', path);
   if (res.status !== 200) return null;
   const body = await json<DataEnvelope<Row | { siblings: Row[] }>>(res);
-  const row = 'siblings' in body.data ? body.data.siblings[0] : body.data;
+  const row =
+    'siblings' in body.data
+      ? body.data.siblings.find((leg) => leg.id.endsWith(`-${CAR}`))
+      : body.data;
   return { canEdit: row?.canEdit, canDelete: row?.canDelete };
 }
 
 const seen: { setup: string; action: 'edit' | 'delete'; allowed: boolean }[] = [];
 
-const allowed = async (request: RequestFn, method: string, path: string, body?: unknown) =>
-  (await request(method, path, body)).status < 300;
+const pick = ({ canEdit, canDelete }: Flags): Flags => ({ canEdit, canDelete });
 
 async function decided(
   setup: string,
@@ -165,13 +187,13 @@ async function decided(
   method: 'PUT' | 'DELETE',
   path: string,
   body?: unknown
-): Promise<boolean> {
-  const result = await allowed(request, method, path, body);
-  seen.push({ setup, action: method === 'PUT' ? 'edit' : 'delete', allowed: result });
-  return result;
+): Promise<{ allowed: boolean; flags?: Flags }> {
+  const res = await request(method, path, body);
+  const allowed = res.status < 300;
+  seen.push({ setup, action: method === 'PUT' ? 'edit' : 'delete', allowed });
+  const data = allowed ? (await json<{ data?: Row }>(res)).data : undefined;
+  return { allowed, flags: data && 'canEdit' in data ? pick(data) : undefined };
 }
-
-const pick = ({ canEdit, canDelete }: Flags): Flags => ({ canEdit, canDelete });
 
 interface Check {
   setup: string;
@@ -183,24 +205,45 @@ async function checkSingle({ setup, request, listed }: Check, id: string): Promi
   const shown = await flagsOf(request, `/api/v1/expenses/${id}`);
   for (const row of listed(id)) expect(pick(row), `${id} in a list`).toEqual(shown ?? {});
   const path = `/api/v1/expenses/${id}`;
-  const edits = await decided(setup, request, 'PUT', path, { description: 'checked' });
-  expect(shown?.canEdit ?? false, `${id} canEdit`).toBe(edits);
+  const edit = await decided(setup, request, 'PUT', path, { description: 'checked' });
+  expect(shown?.canEdit ?? false, `${id} canEdit`).toBe(edit.allowed);
+  if (edit.allowed) expect(edit.flags, `${id} flags after the edit`).toEqual(shown ?? {});
   const deletes = await decided(setup, request, 'DELETE', path);
-  expect(shown?.canDelete ?? false, `${id} canDelete`).toBe(deletes);
+  expect(shown?.canDelete ?? false, `${id} canDelete`).toBe(deletes.allowed);
 }
 
-async function checkGroup({ setup, request, listed }: Check, id: string): Promise<void> {
+async function checkGroup(
+  { setup, request, listed }: Check,
+  { id, insurance }: { id: string; insurance: boolean }
+): Promise<void> {
   const path = `/api/v1/expenses/split/${id}`;
   const shown = await flagsOf(request, path);
   const flagged = listed(`${id}-${CAR}`).filter((row) => row.canDelete !== undefined);
   for (const row of flagged) expect(pick(row), `${id} leg in a list`).toEqual(shown ?? {});
-  const edits = await decided(setup, request, 'PUT', path, {
-    splitConfig: { method: 'even', vehicleIds: [CAR, OTHER] },
-    totalAmount: 100,
-  });
-  expect(shown?.canEdit ?? false, `${id} canEdit`).toBe(edits);
+  const edit = insurance
+    ? await decided(setup, request, 'PUT', `/api/v1/expenses/${id}-${CAR}`, {
+        description: 'checked',
+      })
+    : await decided(setup, request, 'PUT', path, {
+        splitConfig: { method: 'even', vehicleIds: [CAR, OTHER] },
+        totalAmount: 100,
+      });
+  expect(shown?.canEdit ?? false, `${id} canEdit`).toBe(edit.allowed);
   const deletes = await decided(setup, request, 'DELETE', path);
-  expect(shown?.canDelete ?? false, `${id} canDelete`).toBe(deletes);
+  expect(shown?.canDelete ?? false, `${id} canDelete`).toBe(deletes.allowed);
+}
+
+async function checkCreate({ setup, request }: Check): Promise<void> {
+  const res = await request('POST', '/api/v1/expenses', {
+    vehicleId: CAR,
+    category: 'maintenance',
+    expenseAmount: 12,
+    date: '2024-02-01T00:00:00.000Z',
+  });
+  if (res.status !== 201) return;
+  const created = (await json<DataEnvelope<Row>>(res)).data;
+  const shown = await flagsOf(request, `/api/v1/expenses/${created.id}`);
+  expect(pick(created), `${setup}: flags on a new expense`).toEqual(shown ?? {});
 }
 
 async function listsFor(request: RequestFn, member: Invitee | null) {
@@ -218,7 +261,8 @@ describe('canEdit and canDelete match what the routes decide', () => {
       const { singles, groups } = await seedEntries(member?.id ?? null);
       const check = { setup: setup.name, request, listed: await listsFor(request, member) };
       for (const id of singles) await checkSingle(check, id);
-      for (const id of groups) await checkGroup(check, id);
+      for (const group of groups) await checkGroup(check, group);
+      await checkCreate(check);
     },
     SETUP_TIMEOUT_MS
   );
@@ -240,7 +284,10 @@ describe('canEdit and canDelete match what the routes decide', () => {
       expect([...outcomes].sort(), action).toEqual([false, true]);
     }
     const owner = seen.filter((s) => s.setup === 'the owner');
-    expect(owner.length).toBe(12);
+    const demo = seen.filter((s) => s.setup === 'the owner on a demo account');
+    expect(demo.length).toBe(18);
+    expect(demo.some((s) => s.allowed)).toBe(false);
+    expect(owner.length).toBe(18);
     expect(owner.every((s) => s.allowed)).toBe(true);
   });
 });

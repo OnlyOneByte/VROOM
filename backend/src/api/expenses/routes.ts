@@ -395,9 +395,9 @@ function groupOf(siblings: readonly Expense[]): SplitGroupInfo {
 }
 
 function splitView(c: Context, siblings: readonly Expense[], scale: number) {
-  const actions = splitActions(c, groupOf(siblings));
+  const actionsFor = splitActions(c, groupOf(siblings));
   return siblings.map((leg) =>
-    withActions(memberView(c, leg.vehicleId, expenseToApi(leg, scale)), actions)
+    withActions(memberView(c, leg.vehicleId, expenseToApi(leg, scale)), actionsFor(leg))
   );
 }
 
@@ -1054,7 +1054,7 @@ routes.get('/', zValidator('query', expenseQuerySchema), authorize(fromQueryVehi
   const rows = data.map((expense) =>
     query.vehicleId
       ? rowView(c, expense, scale)
-      : withActions(expenseToApi(expense, scale), ownRowActions(c, expense))
+      : withActions(expenseToApi(expense, scale), ownRowActions(c))
   );
   return c.json(buildPaginatedResponse(rows, totalCount, limit, offset));
 });
