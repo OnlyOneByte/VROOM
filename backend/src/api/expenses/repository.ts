@@ -15,7 +15,7 @@ import {
   type SQL,
   sql,
 } from 'drizzle-orm';
-import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
+import { type AsyncAppDatabase, type AsyncHandle, inAsyncTransaction } from '../../db/async-sqlite';
 import {
   countNum,
   formatYearMonth,
@@ -500,29 +500,19 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     data: NewExpense,
     odometer: OdometerCheck | null = null
   ): Promise<Expense> {
-    const { clientId, userId } = data;
-    try {
-      return await this.db.transaction(async (tx) => {
-        if (clientId) {
-          const existing = await tx
-            .select()
-            .from(expenses)
-            .where(and(eq(expenses.clientId, clientId), eq(expenses.userId, userId)))
-            .then(firstRow);
-          if (existing) return replayFor(existing, data.vehicleId);
-        }
-        await assertOdometerInOrder(tx, odometer);
-        const [created] = await tx.insert(expenses).values(data).returning();
-        if (!created) throw new Error('Expense insert returned no row');
-        return created;
-      });
-    } catch (error) {
-      if (!clientId || error instanceof ValidationError || error instanceof ConflictError)
-        throw error;
-      const raced = await this.findByClientId(clientId, userId);
-      if (raced) return replayFor(raced, data.vehicleId);
-      throw error;
-    }
+    const create = async () => {
+      await assertOdometerInOrder(this.db, odometer);
+      const [created] = await this.db
+        .insert(expenses)
+        .values(data)
+        .onConflictDoNothing()
+        .returning();
+      if (created) return created;
+      const existing = data.clientId && (await this.findByClientId(data.clientId, data.userId));
+      if (!existing) throw new Error('Expense insert returned no row');
+      return replayFor(existing, data.vehicleId);
+    };
+    return inAsyncTransaction() ? create() : this.db.transaction(create);
   }
 
   async update(

@@ -19,5 +19,6 @@ const { setLocalOcrForTest } = await import('../api/providers/domains/vlm/local-
 const { fakeOcrWorker } = await import('./fake-ocr');
 beforeEach(() => setLocalOcrForTest({ createWorker: fakeOcrWorker }));
 afterEach(() => expect(guard.takeTransactionViolations()).toEqual([]));
+afterEach(async () => (await import('../middleware/activity')).activityChecksSettled());
 
 export {};
