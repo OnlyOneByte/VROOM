@@ -616,16 +616,19 @@ export async function vehiclePeople(c: Context) {
   const caller = requestResolver(c);
   enforce(caller.can('vehicle.share.read', vehicle), 'Vehicle');
   const detailed = caller.can('vehicle.share.manage', vehicle).allow;
-  const people = await appContext().asyncDb.transaction((tx) => peopleOn(tx, vehicle, detailed), {
-    behavior: 'deferred',
-  });
+  const callerId = c.get('user').id;
+  const people = await appContext().asyncDb.transaction(
+    (tx) => peopleOn(tx, vehicle, detailed, callerId),
+    { behavior: 'deferred' }
+  );
   return c.json({ success: true, data: people });
 }
 
 async function peopleOn(
   db: AsyncHandle,
   vehicle: Resource & { kind: 'vehicle' },
-  detailed: boolean
+  detailed: boolean,
+  callerId: string
 ) {
   const { vehicleId } = vehicle;
   const owner = await db
@@ -671,6 +674,7 @@ async function peopleOn(
       people.push({
         displayName: person.displayName,
         owner: person.id === owner?.id,
+        you: person.id === callerId,
         roles: rolesOf(person.id).map(({ name }) => ({ name })),
       });
     }
@@ -706,6 +710,7 @@ async function peopleOn(
       userId: person.id,
       displayName: person.displayName,
       owner: owned,
+      you: person.id === callerId,
       roles: heldRoles,
       overrides,
       permissions: VEHICLE_PERMISSIONS.flatMap(({ id }) => {
