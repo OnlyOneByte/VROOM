@@ -2,11 +2,16 @@ import { describe, expect, test, vi } from 'vitest';
 import { render, screen } from '@testing-library/svelte';
 import MileageField from '../MileageField.svelte';
 
-function mount(quick: boolean, previousFuelMileage: number | null = 45000) {
+function mount(
+	quick: boolean,
+	previousFuelMileage: number | null = 45000,
+	vehicleType?: 'gas' | 'electric' | 'hybrid'
+) {
 	return render(MileageField, {
 		required: true,
 		previousFuelMileage,
 		distanceLabel: 'Miles',
+		vehicleType,
 		quick,
 		onInput: vi.fn(),
 		onBlur: vi.fn()
@@ -19,7 +24,21 @@ describe('MileageField last reading', () => {
 		expect(screen.getByText('Last time: 45,000')).toBeInTheDocument();
 		expect(screen.queryByText('last 45,000')).toBeNull();
 		expect(screen.getByLabelText('Odometer *')).toHaveAccessibleDescription(
-			'Previous fuel entry: 45,000 miles'
+			'Last fill-up: 45,000 miles'
+		);
+	});
+
+	test('on an EV the earlier reading is the last charge', () => {
+		mount(true, 45000, 'electric');
+		expect(screen.getByLabelText('Odometer *')).toHaveAccessibleDescription(
+			'Last charge: 45,000 miles'
+		);
+	});
+
+	test('a hybrid reading could be either kind of entry', () => {
+		mount(true, 45000, 'hybrid');
+		expect(screen.getByLabelText('Odometer *')).toHaveAccessibleDescription(
+			'Last fill-up or charge: 45,000 miles'
 		);
 	});
 

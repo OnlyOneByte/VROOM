@@ -105,12 +105,14 @@ describe('PendingPhotoPreview', () => {
 		})) as HTMLInputElement;
 		Object.defineProperty(input, 'files', { value: [photo, receipt], configurable: true });
 		await fireEvent.change(input);
-		await fireEvent.click(screen.getByRole('button', { name: 'Upload (2)' }));
+		expect(screen.queryByRole('button', { name: /^Upload/ })).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Add (2)' }));
 
 		await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(2));
 		expect(onAdd).toHaveBeenNthCalledWith(1, photo);
 		expect(onAdd).toHaveBeenNthCalledWith(2, receipt);
-		expect(await screen.findByText('Upload complete')).toBeInTheDocument();
+		expect(await screen.findByText('Added. They upload when you save.')).toBeInTheDocument();
+		expect(screen.queryByText('Upload complete')).toBeNull();
 	});
 
 	test('the add dialog names an expense by default', async () => {

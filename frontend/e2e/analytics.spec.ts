@@ -58,7 +58,7 @@ test.describe('Analytics', () => {
 		await page.goto('/analytics');
 		await expect(page.getByRole('tab', { name: 'Year in review', exact: true })).toBeAttached();
 		await expect(
-			page.getByRole('heading', { name: 'Total cost per month by category' })
+			page.getByRole('heading', { name: 'Running cost per month by category' })
 		).toBeAttached();
 
 		expect(await page.evaluate(() => window.scrollY)).toBe(0);
@@ -265,7 +265,7 @@ test.describe('Analytics', () => {
 			'true'
 		);
 		await expect(
-			page.getByRole('heading', { name: 'Total cost per month by category' })
+			page.getByRole('heading', { name: 'Running cost per month by category' })
 		).toBeVisible();
 		await expect.poll(() => requests.at(-1)?.get('groupBy')).toBe('category');
 		expect(requests.at(-1)?.get('include')).toBe('running');
@@ -273,7 +273,7 @@ test.describe('Analytics', () => {
 		const { ids } = await scanA11y(page, testInfo, 'explore');
 		expect(ids).toEqual([]);
 
-		await page.getByRole('button', { name: 'Metric Total cost' }).click();
+		await page.getByRole('button', { name: 'Metric Running cost' }).click();
 		await page.getByRole('button', { name: 'Cost per mile' }).click();
 		await expect(page).toHaveURL(/metric=costPerDistance/);
 		await page.getByRole('button', { name: /^Split by/ }).click();
@@ -329,7 +329,7 @@ test.describe('Analytics', () => {
 		await numbers.getByRole('button', { name: 'Download CSV' }).click();
 		const file = await download;
 		expect(file.suggestedFilename()).toMatch(
-			/^vroom-total-cost-by-month-\d{4}-\d{2}-to-\d{4}-\d{2}\.csv$/
+			/^vroom-running-cost-by-month-\d{4}-\d{2}-to-\d{4}-\d{2}\.csv$/
 		);
 		const csv = await readFile((await file.path()) as string, 'utf8');
 		expect(csv.startsWith('\uFEFFMonth,')).toBe(true);
@@ -341,7 +341,7 @@ test.describe('Analytics', () => {
 		await mockAnalytics(page);
 		await page.goto('/analytics?split=vehicle&cars=vehicle-camry,vehicle-civic');
 		await page.mouse.move(640, 600);
-		const panels = page.getByRole('region', { name: 'Total cost per month by car' });
+		const panels = page.getByRole('region', { name: 'Running cost per month by car' });
 		await panels
 			.getByRole('heading', { level: 3 })
 			.first()
@@ -362,7 +362,7 @@ test.describe('Analytics', () => {
 		await page.goto('/analytics?split=none&compare=prevPeriod');
 		await page.mouse.move(640, 600);
 		const heading = page
-			.getByRole('heading', { name: 'Total cost per month, against the period before', level: 2 })
+			.getByRole('heading', { name: 'Running cost per month, against the period before', level: 2 })
 			.last();
 		await heading.scrollIntoViewIfNeeded();
 		await page.getByRole('button', { name: 'Table', exact: true }).first().click();
@@ -374,16 +374,16 @@ test.describe('Analytics', () => {
 	test('the hero and chips follow the view in the URL', async ({ page }) => {
 		await mockAnalytics(page);
 		const views: Array<[string, string, string, RegExp]> = [
-			['', 'Total cost per month by category', 'Metric Total cost', /^in running costs over/],
+			['', 'Running cost per month by category', 'Metric Running cost', /^in running costs over/],
 			[
 				'?split=fuelType&inc=all',
 				'Total cost per month by fuel type',
-				'Metric Total cost, all costs',
+				'Metric Total cost',
 				/^in all costs over/
 			],
 			[
 				'?split=none&compare=prevYear',
-				'Total cost per month, against the year before',
+				'Running cost per month, against the year before',
 				'Compare The year before',
 				/^in running costs over/
 			],
@@ -408,10 +408,10 @@ test.describe('Analytics', () => {
 		await page.mouse.move(640, 600);
 
 		await page
-			.getByRole('heading', { name: 'Total cost per month by category' })
+			.getByRole('heading', { name: 'Running cost per month by category' })
 			.scrollIntoViewIfNeeded();
 		const chart = page
-			.getByRole('img', { name: /Total cost per month by category/ })
+			.getByRole('img', { name: /Running cost per month by category/ })
 			.and(page.locator('[tabindex="0"]'));
 		await chart.focus();
 		await page.keyboard.press('ArrowRight');
@@ -444,7 +444,7 @@ test.describe('Analytics', () => {
 		await mockAnalytics(page);
 		await page.goto('/analytics?split=vehicle');
 		await page.mouse.move(640, 600);
-		const panels = page.getByRole('region', { name: 'Total cost per month by car' });
+		const panels = page.getByRole('region', { name: 'Running cost per month by car' });
 		await expect(panels.getByRole('heading', { level: 3 })).toHaveCount(2);
 		await expect(panels).toContainText(/One \$0 – \$[\d,]+ scale for every car/);
 
@@ -505,7 +505,7 @@ test.describe('Analytics', () => {
 		await expect(page).toHaveURL(/range=all/);
 		await expect(page).toHaveURL(/cars=vehicle-civic/);
 		await expect(
-			page.getByRole('heading', { name: 'Total cost per month by category' })
+			page.getByRole('heading', { name: 'Running cost per month by category' })
 		).toBeVisible();
 	});
 
@@ -600,7 +600,7 @@ test.describe('Analytics', () => {
 		await page.mouse.move(640, 600);
 		await expect.poll(() => requests.at(-1)?.get('annotations')).toBe('services,trips');
 		await page
-			.getByRole('heading', { name: 'Total cost per month by category', level: 2 })
+			.getByRole('heading', { name: 'Running cost per month by category', level: 2 })
 			.last()
 			.scrollIntoViewIfNeeded();
 		const lane = page.getByRole('group', { name: /Services and trips: 1 marker/ });

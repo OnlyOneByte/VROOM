@@ -96,7 +96,12 @@ export function metricInfo(metric: ExploreMetric) {
 	return EXPLORE_METRICS.find(m => m.value === metric) ?? EXPLORE_METRICS[0];
 }
 
-export function metricLabel(metric: ExploreMetric, distance = 'mile'): string {
+export function metricLabel(
+	metric: ExploreMetric,
+	distance = 'mile',
+	inc: AnalyticsQueryInclude = 'running'
+): string {
+	if (metric === 'cost') return inc === 'all' ? 'Total cost' : 'Running cost';
 	return metric === 'costPerDistance' ? `Cost per ${distance}` : metricInfo(metric).label;
 }
 
@@ -235,7 +240,7 @@ export function chartKind(query: ExploreQuery): 'bar' | 'line' {
 }
 
 export function describeQuery(query: ExploreQuery, distance = 'mile'): string {
-	const metric = metricLabel(query.metric, distance);
+	const metric = metricLabel(query.metric, distance, query.inc);
 	const per = EXPLORE_INTERVALS.find(i => i.value === query.per)?.label.toLowerCase();
 	const split = EXPLORE_SPLITS.find(s => s.value === query.split)?.label.toLowerCase();
 	const time = query.per === 'none' ? 'over the whole range' : `per ${per}`;

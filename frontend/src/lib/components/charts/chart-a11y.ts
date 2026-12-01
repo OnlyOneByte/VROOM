@@ -40,11 +40,16 @@ function numeric(value: unknown): number | null {
 	return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+function plural(noun: string): string {
+	return noun.endsWith('y') && !/[aeiou]y$/.test(noun) ? `${noun.slice(0, -1)}ies` : `${noun}s`;
+}
+
 export function chartSummary(
 	title: string,
 	columns: ChartA11yColumn[],
 	rows: ChartA11yRow[],
-	overTime = true
+	overTime = true,
+	noun = 'category'
 ): string {
 	if (rows.length === 0) return `${title}: no data.`;
 	type Pick = { row: ChartA11yRow; col: number; value: number };
@@ -62,7 +67,7 @@ export function chartSummary(
 	const last = rows[rows.length - 1]!.label;
 	const parts = overTime
 		? [`${title}: ${rows.length === 1 ? first : `${rows.length} points, ${first} to ${last}`}.`]
-		: [`${title}: ${rows.length === 1 ? '1 category' : `${rows.length} categories`}.`];
+		: [`${title}: ${rows.length} ${rows.length === 1 ? noun : plural(noun)}.`];
 	const describe = (pick: Pick) => {
 		const column = columns[pick.col]!;
 		const who = columns.length > 1 ? `${column.label}, ` : '';
@@ -98,7 +103,10 @@ export function buildChartA11y(options: BuildOptions): ChartA11y {
 		categoryLabel: options.categoryLabel ?? fallbackLabel,
 		columns: series,
 		rows,
-		summary: [chartSummary(title, series, plainRows, isDate), ...(options.notes ?? [])].join(' ')
+		summary: [
+			chartSummary(title, series, plainRows, isDate, options.categoryLabel?.toLowerCase()),
+			...(options.notes ?? [])
+		].join(' ')
 	};
 }
 
