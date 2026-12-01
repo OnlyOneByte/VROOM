@@ -7,7 +7,8 @@ export function setServerMessageFormatter(format: (coded: unknown) => string | n
 }
 
 export function extractErrorMessage(error: unknown, fallback: string): string {
-	return error instanceof Error ? error.message : fallback;
+	if (!(error instanceof Error)) return fallback;
+	return serverMessage((error as { details?: unknown }).details) ?? error.message;
 }
 
 interface AppError {

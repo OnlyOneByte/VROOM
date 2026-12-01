@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { ApiError, userFacingErrorMessage } from '../error-handling';
+import { ApiError, extractErrorMessage, userFacingErrorMessage } from '../error-handling';
 import { installServerMessages, serverMessage } from '../server-messages';
 
 const settings = vi.hoisted(() => ({ currencyUnit: 'EUR' }));
@@ -71,6 +71,19 @@ describe('userFacingErrorMessage with coded server errors', () => {
 			]
 		});
 		expect(userFacingErrorMessage(error)).toBe('Odometer must be 10.000.000 or less.');
+	});
+
+	test('extractErrorMessage, which parks refused offline entries, formats a coded error too', () => {
+		inGerman();
+		const error = new ApiError('Mileage must be greater than 10000 (from earlier entry)', 400, {
+			messageCode: 'MILEAGE_NOT_AFTER_EARLIER',
+			values: { before: 10_000 }
+		});
+		expect(extractErrorMessage(error, 'fallback')).toBe(
+			'Mileage must be greater than 10.000 (from earlier entry)'
+		);
+		expect(extractErrorMessage(new Error('Plain reason'), 'fallback')).toBe('Plain reason');
+		expect(extractErrorMessage('not an error', 'fallback')).toBe('fallback');
 	});
 
 	test('a coded error with a bad value keeps the server’s text', () => {

@@ -46,6 +46,9 @@ import {
 	savePendingPhotos
 } from '../offline-storage';
 import { expenseApi } from '#lib/services/expense-api.ts';
+import { installServerMessages } from '#lib/utils/server-messages.ts';
+
+installServerMessages();
 
 function apiOk(data: unknown) {
 	return new Response(JSON.stringify({ success: true, data }), {
@@ -54,8 +57,8 @@ function apiOk(data: unknown) {
 	});
 }
 
-function apiError(status: number, message = 'Error') {
-	return new Response(JSON.stringify({ error: { message } }), {
+function apiError(status: number, message = 'Error', details?: Record<string, unknown>) {
+	return new Response(JSON.stringify({ error: { message, details } }), {
 		status,
 		headers: { 'content-type': 'application/json' }
 	});
@@ -506,7 +509,7 @@ describe('Sync Manager', () => {
 			}
 		});
 
-		it('a fill-up whose odometer the server refuses is parked with the server message', async () => {
+		it('a fill-up whose odometer the server refuses is parked with the reason in the user’s format', async () => {
 			const queued: OfflineExpense = {
 				...malformedFuel,
 				id: 'odometer-1',
@@ -516,7 +519,10 @@ describe('Sync Manager', () => {
 			};
 			vi.mocked(loadOfflineExpenses).mockReturnValue([queued]);
 			mockFetch.mockResolvedValueOnce(
-				apiError(400, 'Mileage must be greater than 10,000 (from earlier entry)')
+				apiError(400, 'Mileage must be greater than 10000 (from earlier entry)', {
+					messageCode: 'MILEAGE_NOT_AFTER_EARLIER',
+					values: { before: 10_000 }
+				})
 			);
 
 			const result = await syncManager.syncAll();
