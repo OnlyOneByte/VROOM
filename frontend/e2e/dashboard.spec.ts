@@ -220,7 +220,8 @@ test.describe('Dashboard', () => {
 			const boxes = (await segments.evaluateAll(els => els.map(el => el.getBoundingClientRect().toJSON()))) as DOMRect[];
 			for (const [i, box] of boxes.entries()) {
 				expect(box.width).toBeGreaterThan(0);
-				if (i > 0) expect(box.x).toBeGreaterThanOrEqual(boxes[i - 1].x + boxes[i - 1].width);
+				const prev = boxes[i - 1];
+				if (prev) expect(box.x).toBeGreaterThanOrEqual(prev.x + prev.width);
 			}
 		});
 
