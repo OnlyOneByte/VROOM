@@ -30,10 +30,15 @@ describe('QueryBar driver split', () => {
 describe('QueryBar chips', () => {
 	test('each chip names its setting and current value', () => {
 		render(QueryBar, { props: { query: DEFAULT_EXPLORE, onChange: () => {} } });
-		for (const name of ['Metric Total cost', 'By Month', 'Split by Category', 'Compare None']) {
+		for (const name of ['Metric Running cost', 'By Month', 'Split by Category', 'Compare None']) {
 			expect(screen.getByRole('button', { name })).toBeTruthy();
 		}
 		expect(screen.queryByRole('button', { name: /Reset/ })).toBeNull();
+	});
+
+	test('with all costs included the cost metric reads as the total cost', () => {
+		render(QueryBar, { props: { query: { ...DEFAULT_EXPLORE, inc: 'all' }, onChange: () => {} } });
+		expect(screen.getByRole('button', { name: 'Metric Total cost' })).toBeTruthy();
 	});
 
 	test('picking a value sends the query once, closes the menu and returns focus to the chip', async () => {

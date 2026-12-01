@@ -55,7 +55,11 @@
 	import { convertVolume, distanceSinceLast } from './expense-form/mileage-efficiency';
 	import type { ReceiptDraft } from '#lib/services/vlm-api.ts';
 	import FormLayout from '#lib/components/common/form-layout.svelte';
-	import { EXPENSE_CATEGORY_INFO } from '#lib/constants/expense-categories.ts';
+	import {
+		EXPENSE_CATEGORY_INFO,
+		categoryShortLabel,
+		type ExpenseCategory
+	} from '#lib/constants/expense-categories.ts';
 	import {
 		ExpenseFormState,
 		FUEL_NEEDS_VEHICLE_MESSAGE,
@@ -269,8 +273,9 @@
 	}
 
 	const categoryLabel = $derived(
-		Object.entries(EXPENSE_CATEGORY_INFO).find(([key]) => key === form.formData.category)?.[1]
-			.shortLabel
+		form.formData.category in EXPENSE_CATEGORY_INFO
+			? categoryShortLabel(form.formData.category as ExpenseCategory, form.vehicle?.vehicleType)
+			: undefined
 	);
 	const editTitle = $derived(
 		form.originalExpense?.description?.trim() ||
@@ -465,6 +470,7 @@
 		error={form.touched['mileage'] ? form.errors['mileage'] : undefined}
 		previousFuelMileage={form.previousFuelHint}
 		distanceLabel={form.distLabel}
+		vehicleType={form.vehicle?.vehicleType}
 		quick={quickAdd && form.showFuelFields}
 		describedBy={showsOdometerCheckDeferred ? 'odometer-check-deferred' : undefined}
 		onInput={form.handleMileageChange}
@@ -533,6 +539,7 @@
 		touched={form.touched['category']}
 		quick={quickAdd}
 		{select}
+		vehicleType={form.vehicle?.vehicleType}
 		onSelect={form.selectCategory}
 	/>
 {/snippet}

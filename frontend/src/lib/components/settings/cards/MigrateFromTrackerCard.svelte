@@ -27,8 +27,8 @@
 			previewFailed: format => `Couldn't read that ${format ? `${format.label} ` : ''}file`,
 			detectFailed: "Couldn't read that file",
 			done: (imported, format) =>
-				`Migrated ${imported} ${imported === 1 ? 'entry' : 'entries'} from ${format?.label ?? 'your old app'}`,
-			failed: format => `Couldn't migrate from ${format?.label ?? 'your old app'}`
+				`Imported ${imported} ${imported === 1 ? 'entry' : 'entries'} from ${format?.label ?? 'your old app'}`,
+			failed: format => `Couldn't import from ${format?.label ?? 'your old app'}`
 		}
 	});
 
@@ -207,8 +207,8 @@
 					<p class="text-xs text-muted-foreground" data-testid="migrate-per-car-note">
 						Columns, units, and date format are mapped automatically. If the file has more than one
 						car, each row goes to the car whose nickname, or year, make and model, matches its
-						{form.detectedPreset.vehicleColumn}, and rows with no match are listed in the preview. For
-						a file with one car, choose which vehicle its entries belong to.
+						{form.detectedPreset.vehicleColumn}, and rows with no match are listed in the preview.
+						For a file with one car, choose which vehicle its entries belong to.
 					</p>
 					<p class="text-sm text-muted-foreground">
 						Choose a vehicle above to preview. It is used only if the file has one car.
@@ -241,11 +241,11 @@
 			>
 				{#if form.isImporting}
 					<LoaderCircle class="mr-2 h-4 w-4 animate-spin" />
-					Migrating…
+					Importing…
 				{:else if form.isPreviewing && form.preview}
 					{PREVIEW_UPDATING_LABEL}
 				{:else}
-					Migrate {form.preview?.readyCount ?? 0}
+					Import {form.preview?.readyCount ?? 0}
 					{(form.preview?.readyCount ?? 0) === 1 ? 'entry' : 'entries'}
 				{/if}
 			</Button>

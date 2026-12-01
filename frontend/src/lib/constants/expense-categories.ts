@@ -1,4 +1,5 @@
 import { Coffee, CreditCard, FileText, Fuel, Sparkles, Wrench } from '@lucide/svelte';
+import type { VehicleType } from '#lib/types/vehicle.ts';
 
 export const EXPENSE_CATEGORIES = [
 	'fuel',
@@ -66,6 +67,12 @@ export const EXPENSE_CATEGORY_INFO: Record<ExpenseCategory, ExpenseCategoryInfo>
 		icon: Coffee
 	}
 };
+
+export function categoryShortLabel(category: ExpenseCategory, vehicleType?: VehicleType): string {
+	return category === 'fuel' && vehicleType === 'electric'
+		? 'Charging'
+		: EXPENSE_CATEGORY_INFO[category].shortLabel;
+}
 
 export function mapExpenseCategories<T>(
 	pick: (info: ExpenseCategoryInfo, category: ExpenseCategory) => T
