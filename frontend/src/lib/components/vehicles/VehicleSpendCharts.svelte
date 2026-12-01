@@ -7,7 +7,11 @@
 		formatCurrencyTooltip,
 		parseMonthToDate
 	} from '#lib/utils/chart-formatters.ts';
-	import { buildChartConfig, CHART_COLORS, getCategoryChartColor } from '#lib/utils/chart-colors.ts';
+	import {
+		buildChartConfig,
+		CHART_COLORS,
+		getCategoryChartColor
+	} from '#lib/utils/chart-colors.ts';
 	import { categoryLabels } from '#lib/utils/expense-helpers.ts';
 	import type { ExpenseCategory, ExpenseSummary } from '#lib/types/index.ts';
 

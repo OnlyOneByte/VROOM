@@ -27,7 +27,8 @@
 	import VehicleHeader from '#lib/components/vehicles/VehicleHeader.svelte';
 	import VehicleInfoCard from '#lib/components/vehicles/VehicleInfoCard.svelte';
 	import CostPerMileHero from '#lib/components/vehicles/CostPerMileHero.svelte';
-	import { distanceDriven, resolveCurrentOdometer } from '#lib/utils/cost-per-distance.ts';
+	import { distanceDriven } from '#lib/utils/cost-per-distance.ts';
+	import { resolveCurrentOdometer } from '#lib/utils/current-odometer.ts';
 	import { lastTwelveMonths } from '#lib/utils/fuel-economy.ts';
 	import {
 		Collapsible,
@@ -828,7 +829,6 @@
 	}
 </script>
 
-
 {#snippet fuelChartPlaceholder(error: string | null)}
 	<Card.Root>
 		<Card.Header>
@@ -837,9 +837,10 @@
 		</Card.Header>
 		<Card.Content>
 			{#if error}
-				<p class="flex h-[280px] items-center justify-center text-center text-sm text-muted-foreground">
-					{error}
-				</p>
+				<div class="flex h-[280px] flex-col items-center justify-center gap-1 text-center">
+					<h4 class="font-medium">Couldn't load the chart</h4>
+					<p class="text-sm text-muted-foreground">{error}</p>
+				</div>
 			{:else}
 				<Skeleton class="w-full" style="height: 280px" />
 			{/if}
@@ -1346,7 +1347,10 @@
 									isLoading={isLoadingStats}
 								/>
 							{:catch}
-								<p class="text-sm text-muted-foreground">{CHARTS_LOAD_ERROR}</p>
+								<div class="rounded-lg border bg-card px-4 py-3">
+									<h3 class="font-semibold">More detail</h3>
+									<p class="text-sm text-muted-foreground">{CHARTS_LOAD_ERROR}</p>
+								</div>
 							{/await}
 						{/if}
 					{/if}
