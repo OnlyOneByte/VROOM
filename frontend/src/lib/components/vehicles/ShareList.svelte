@@ -317,7 +317,7 @@
 											{share.showsFinancials ? 'Hide' : 'Show'} loan and insurance<span
 												class="sr-only"
 											>
-												for {personLabel(share)}
+												{` for ${personLabel(share)}`}
 											</span>
 										</Button>
 									{/if}
@@ -330,7 +330,7 @@
 										{share.status === 'accepted' ? 'Remove access…' : 'Cancel invitation…'}<span
 											class="sr-only"
 										>
-											for {personLabel(share)}
+											{` for ${personLabel(share)}`}
 										</span>
 									</Button>
 								</Popover.Content>

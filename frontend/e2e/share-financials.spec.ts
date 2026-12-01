@@ -52,12 +52,23 @@ test('the owner shows loan and insurance details to one person on the People tab
 	);
 
 	await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=people`);
-	const sam = page.getByRole('switch', { name: 'Loan and insurance details for Sam Rivera' });
-	await expect(sam).not.toBeChecked();
-	await sam.focus();
-	await page.keyboard.press('Space');
-	await expect(sam).toBeChecked();
-	await expect(sam).toBeFocused();
+	const more = page.getByRole('button', { name: 'More for Sam Rivera' });
+	const menu = page.getByRole('dialog', { name: 'Actions for Sam Rivera' });
+	await expect(page.getByText('Loan and insurance: shown')).toHaveCount(0);
+	await more.focus();
+	await page.keyboard.press('Enter');
+	const show = menu.getByRole('button', { name: 'Show loan and insurance for Sam Rivera' });
+	await show.focus();
+	await page.keyboard.press('Enter');
+	await expect(menu).toHaveCount(0);
+	await expect(page.getByText('Loan and insurance: shown', { exact: true })).toBeVisible();
+	await expect(more).toBeFocused();
+	await more.click();
+	await expect(
+		menu.getByRole('button', { name: 'Hide loan and insurance for Sam Rivera' })
+	).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(menu).toHaveCount(0);
 
 	await page.getByRole('button', { name: 'Share', exact: true }).click();
 	await page.getByLabel('Invitee email').fill('kim@example.com');
@@ -80,7 +91,7 @@ test('the owner shows loan and insurance details to one person on the People tab
 		]);
 });
 
-test('the owner invites a co-owner by keyboard, and access from a role reads as on', async ({
+test('the owner invites a co-owner by keyboard, and access from a role reads as shown through a role', async ({
 	page,
 	context
 }) => {
@@ -115,7 +126,13 @@ test('the owner invites a co-owner by keyboard, and access from a role reads as 
 	);
 
 	await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=people`);
-	await expect(page.getByText('On · via role')).toBeVisible();
+	await expect(page.getByText('Loan and insurance: shown through a role')).toBeVisible();
+	await page.getByRole('button', { name: 'More for Sam Rivera' }).click();
+	const menu = page.getByRole('dialog', { name: 'Actions for Sam Rivera' });
+	await expect(menu.getByRole('button', { name: 'Permissions… for Sam Rivera' })).toBeVisible();
+	await expect(menu.getByRole('button', { name: /loan and insurance/ })).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await expect(menu).toHaveCount(0);
 	await page.getByRole('button', { name: 'Share', exact: true }).click();
 	const dialog = page.getByRole('dialog', { name: 'Share vehicle' });
 

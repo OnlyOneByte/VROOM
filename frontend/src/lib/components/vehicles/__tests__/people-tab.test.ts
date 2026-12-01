@@ -141,18 +141,21 @@ describe('People tab', () => {
 		]);
 		mount(member(), true, true);
 
+		await fireEvent.click(await screen.findByRole('button', { name: 'More for Sam' }));
+		const menu = await screen.findByRole('dialog', { name: 'Actions for Sam' });
 		expect(
-			await screen.findByRole('button', { name: 'Revoke access for Sam' })
+			within(menu).getByRole('button', { name: 'Remove access… for Sam' })
+		).toBeInTheDocument();
+		expect(
+			within(menu).getByRole('button', { name: 'Show loan and insurance for Sam' })
 		).toBeInTheDocument();
 		for (const name of ['Kim', 'Lee']) {
-			expect(screen.queryByRole('button', { name: `Revoke access for ${name}` })).toBeNull();
-			expect(screen.queryByRole('button', { name: `Permissions for ${name}` })).toBeNull();
+			expect(screen.queryByRole('button', { name: `More for ${name}` })).toBeNull();
 			expect(
 				screen.queryByRole('combobox', { name: `Change access level for ${name}` })
 			).toBeNull();
 		}
-		expect(screen.queryByRole('switch', { name: /for Lee/ })).toBeNull();
-		expect(screen.getByRole('switch', { name: /for Sam/ })).toBeInTheDocument();
+		expect(screen.queryByText(/^Loan and insurance:/)).toBeNull();
 	});
 
 	test('leaving asks first, then declines the share', async () => {
