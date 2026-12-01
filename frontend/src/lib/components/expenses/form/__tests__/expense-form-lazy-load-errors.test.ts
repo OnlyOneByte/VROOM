@@ -80,6 +80,9 @@ vi.mock('#lib/services/expense-api.ts', () => ({
 vi.mock('#lib/components/expenses/form/ExpensePhotoSection.svelte', missingChunk);
 vi.mock('#lib/components/expenses/form/expense-form/InsuranceManagedView.svelte', missingChunk);
 vi.mock('#lib/components/expenses/form/expense-form/ExpenseSplitBreakdown.svelte', missingChunk);
+vi.mock('#lib/components/expenses/form/expense-form/ExpenseNotesFields.svelte', () => ({
+	default: () => {}
+}));
 
 const ExpenseForm = (await import('../ExpenseForm.svelte')).default;
 
