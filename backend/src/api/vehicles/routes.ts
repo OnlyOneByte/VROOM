@@ -46,12 +46,7 @@ import {
   WHOLE_DISTANCE_MESSAGE,
   zValidator,
 } from '../../utils/validation';
-import {
-  requireVehicleAccess,
-  resolveVehicleAccess,
-  seesFinancials,
-  sharedVehicleView,
-} from '../../utils/vehicle-access';
+import { seesFinancials, sharedVehicleView, vehicleAccess } from '../../utils/vehicle-access';
 import { catalogModelMatchesMake, isCatalogModel } from '../../utils/vehicle-catalog';
 import { calculateVehicleStats } from '../../utils/vehicle-stats';
 import { carShareAccess, withoutOwnerIds } from '../drivers/attribution';
@@ -309,8 +304,8 @@ routes.get('/', zValidator('query', listVehiclesQuerySchema), authorize(ownAccou
       sharedRows = await Promise.all(
         sharedVehicles.map(async (v) => {
           const g = byVehicleId.get(v.id);
-          const access = await resolveVehicleAccess(v.id, user.id);
-          const financial = access !== null && seesFinancials(access);
+          const access = await vehicleAccess(c, v.id);
+          const financial = seesFinancials(access);
           return {
             ...(financial ? v : sharedVehicleView(v)),
             sharedAccess: {
@@ -402,7 +397,7 @@ routes.get(
     const { id } = c.req.valid('param');
     const { timeZone } = c.req.valid('query');
 
-    const access = await requireVehicleAccess(id, user.id, 'read');
+    const access = await vehicleAccess(c, id);
     const vehicle = (await repos().vehicles.findByIds([id]))[0] ?? null;
 
     if (!vehicle) {
@@ -470,7 +465,6 @@ routes.put(
   zValidator('json', updateVehicleSchema),
   authorize(vehicleParam('id')),
   async (c) => {
-    const user = c.get('user');
     const { id } = c.req.valid('param');
     const updateData = c.req.valid('json');
 
@@ -478,7 +472,7 @@ routes.put(
     if (!existingVehicle) {
       throw new NotFoundError('Vehicle');
     }
-    const access = await requireVehicleAccess(id, user.id, 'read');
+    const access = await vehicleAccess(c, id);
     if (
       !seesFinancials(access) &&
       (updateData.purchasePrice !== undefined || updateData.vin !== undefined)

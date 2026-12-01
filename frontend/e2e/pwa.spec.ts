@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { scanA11y } from './support/axe';
-import { addSessionCookie, fulfillData, mockApi } from './support/mock-api';
+import { addSessionCookie, E2E_USER, fulfillData, mockApi } from './support/mock-api';
 import { THEME_REGISTRY, DEFAULT_THEME_ID } from '../src/lib/theme/theme-registry';
 
 const PREVIEW = process.env['E2E_TARGET'] === 'preview';
@@ -272,6 +272,18 @@ interface A11yRoute {
 	mock?: (page: Page) => Promise<void>;
 }
 
+async function mockSetupPending(page: Page) {
+	await page.route(
+		url => url.pathname === '/api/v1/auth/me',
+		route =>
+			fulfillData(route, {
+				user: E2E_USER,
+				session: { id: 'e2e-session', expiresAt: '2099-01-01T00:00:00.000Z' },
+				setupPending: true
+			})
+	);
+}
+
 async function mockOneStorageProvider(page: Page) {
 	await page.route(
 		url => url.pathname === '/api/v1/providers/catalog',
@@ -361,6 +373,11 @@ const A11Y_ROUTES: Record<string, A11yRoute> = {
 		ready: page => page.locator('[data-slot="provider-tile"]').filter({ hasText: 'Family Drive' })
 	},
 	'/settings/ai': { debt: [], ready: pageHeading('AI helpers') },
+	'/setup': {
+		debt: [],
+		mock: mockSetupPending,
+		ready: page => page.getByRole('radio', { name: /Invite only/ })
+	},
 	'/settings/providers/new': { debt: [], ready: pageHeading('Add storage') },
 	'/profile': {
 		debt: [],

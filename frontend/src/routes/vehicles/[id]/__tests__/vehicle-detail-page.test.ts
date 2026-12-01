@@ -53,6 +53,7 @@ vi.mock('#lib/components/vehicles/VehiclePhotoCarousel.svelte', () => capture('p
 vi.mock('#lib/components/vehicles/FinanceTab.svelte', () => capture('finance'));
 vi.mock('#lib/components/vehicles/OdometerTab.svelte', () => capture('odometer'));
 vi.mock('#lib/components/vehicles/ShareVehicleDialog.svelte', () => capture('share'));
+vi.mock('#lib/components/vehicles/PeopleTab.svelte', () => capture('people'));
 vi.mock('#lib/components/vehicles/FuelEfficiencyStatsCard.svelte', () => capture('fuelStats'));
 vi.mock('#lib/components/vehicles/CommunityCompareCard.svelte', () => capture('compare'));
 vi.mock('#lib/components/common/MediaCaptureDialog.svelte', () => capture('media'));
@@ -334,6 +335,21 @@ describe('vehicle detail page overview', () => {
 		await vi.waitFor(() => expect(captured['share']?.['open']).toBe(true));
 		expect(captured['share']?.['vehicleId']).toBe('v1');
 		expect(captured['share']?.['vehicleName']).toBe('Daily Driver');
+	});
+
+	test('Manage access in the share dialog moves to the People tab, which keeps the only Share button', async () => {
+		await mount();
+		await fireEvent.click(screen.getByRole('button', { name: 'Share' }));
+		await vi.waitFor(() => expect(captured['share']?.['onManage']).toBeTypeOf('function'));
+
+		await (captured['share']?.['onManage'] as () => Promise<void>)();
+
+		const peopleTab = screen.getByRole('tab', { name: 'People' });
+		await vi.waitFor(() => expect(peopleTab).toHaveAttribute('aria-selected', 'true'));
+		expect(document.activeElement).toBe(peopleTab);
+		await vi.waitFor(() => expect(captured['people']?.['onShare']).toBeTypeOf('function'));
+		expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
+		expect(captured['share']?.['onManage']).toBeUndefined();
 	});
 
 	test('the More menu mounts its items only while open, and its Share closes it and opens the dialog', async () => {
@@ -1149,6 +1165,26 @@ describe('vehicle detail page tabs', () => {
 
 		expect(screen.queryByRole('button', { name: /export csv/i })).toBeNull();
 		expect(captured['table']?.['canWrite']).toBe(true);
+	});
+
+	test("a member's split that also covers other cars offers no Delete here; the owner's does", async () => {
+		const leg = { ...EXPENSE, groupId: 'g1', amount: 40 };
+		const canDelete = () => captured['table']?.['canDeleteEntry'] as (e: Expense) => boolean;
+		getVehicle.mockResolvedValue({
+			...EDITOR_VEHICLE,
+			rules: rules(...VIEWER_READS, ...EDITOR_WRITES, 'vehicle.expense.delete')
+		} as unknown as Vehicle);
+		await mount();
+		await openTab('Expenses');
+
+		expect(canDelete()({ ...leg, groupTotal: 40 })).toBe(true);
+		expect(canDelete()({ ...leg, groupTotal: 100 })).toBe(false);
+
+		cleanup();
+		getVehicle.mockResolvedValue(VEHICLE);
+		await mount();
+		await openTab('Expenses');
+		expect(canDelete()({ ...leg, groupTotal: 100 })).toBe(true);
 	});
 });
 

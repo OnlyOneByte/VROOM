@@ -332,6 +332,18 @@ describe('the root layout paints the app shell without waiting on /auth/me', () 
 	});
 });
 
+describe('the root layout shows the setup page on its own', () => {
+	it('renders /setup without the app navigation', async () => {
+		location.path = '/setup';
+		mockFetch.mockImplementation(async () => meOk(alice));
+		render(Layout, { children: pageContent });
+		await authStore.initialize();
+
+		expect(await screen.findByText('Page content')).toBeVisible();
+		expect(screen.queryByRole('navigation')).toBeNull();
+	});
+});
+
 describe('the root layout hands toasts to the toaster', () => {
 	it('a toast posted right after its old one is dismissed is shown, not dismissed with it', async () => {
 		deferredMe();

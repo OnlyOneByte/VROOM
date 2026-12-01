@@ -43,8 +43,12 @@ describe('a tab whose code fails to load', () => {
 			render(Page);
 			await fireEvent.click(await screen.findByRole('tab', { name: tab }));
 			const panel = await screen.findByRole('tabpanel');
-			await within(panel).findByText(`Couldn't load ${tab}`);
-			expect(panel.querySelector('[aria-label="Analytics filters"]')).not.toBeNull();
+			const error = await within(panel).findByText(`Couldn't load ${tab}`);
+			const filters = panel.querySelector('[aria-label="Analytics filters"]');
+			expect(filters).not.toBeNull();
+			expect(
+				filters!.compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING
+			).toBeTruthy();
 		}
 	);
 });

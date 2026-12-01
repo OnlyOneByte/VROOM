@@ -487,6 +487,7 @@ async function usersVehiclesFacts(
     const owner = row.ownerId === userId;
     const member = memberships.has(keyOf(userId, row.id));
     facts.get(userId)?.set(row.id, {
+      ownerId: row.ownerId,
       owner,
       member,
       demoGarage: !owner && !member && demoOwners.has(row.ownerId),

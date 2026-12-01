@@ -37,6 +37,14 @@ describe('LoanHero', () => {
 		);
 	});
 
+	test('only the Left to pay part of the split is marked as the remainder', () => {
+		mount();
+
+		const remainders = document.querySelectorAll('[data-slot="bar-segment"][data-remainder]');
+		expect(document.querySelectorAll('[data-slot="bar-segment"]')).toHaveLength(3);
+		expect([...remainders].map(el => el.getAttribute('data-part'))).toEqual(['left']);
+	});
+
 	test('without an APR it leaves out the interest still to go', () => {
 		mount({ apr: undefined });
 

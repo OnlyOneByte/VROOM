@@ -86,8 +86,7 @@ async function mockSharing(page: Page) {
 }
 
 async function openSamTrips(page: Page) {
-	await page.goto(`/vehicles/${VEHICLE_CAMRY.id}`);
-	await page.getByRole('button', { name: 'Share', exact: true }).click();
+	await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=people`);
 	await page.getByRole('button', { name: 'Permissions for Sam Rivera' }).click();
 	await page
 		.getByRole('dialog', { name: 'Sam Rivera' })
@@ -97,7 +96,7 @@ async function openSamTrips(page: Page) {
 }
 
 test.describe("a car owner's per-person settings", () => {
-	test('deny a sharee one permission from the Share dialog', async ({ page, context }) => {
+	test('deny a sharee one permission from the People tab', async ({ page, context }) => {
 		await addSessionCookie(context);
 		await mockApi(page);
 		const { overrideWrites: writes } = await mockSharing(page);
@@ -206,8 +205,7 @@ test.describe("a car owner's per-person settings", () => {
 			])
 		);
 
-		await page.goto(`/vehicles/${VEHICLE_CAMRY.id}`);
-		await page.getByRole('button', { name: 'Share', exact: true }).click();
+		await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=people`);
 		await page.getByRole('button', { name: 'Permissions for Sam Rivera' }).click();
 		await page.getByRole('button', { name: 'Make or change your roles' }).click();
 		await page.getByRole('button', { name: 'New role' }).click();
@@ -312,6 +310,12 @@ test.describe("a car owner's per-person settings", () => {
 			const radio = (name: string) => trips.getByRole('radio', { name });
 			expect(await css(radio('Default'), 'outline-style')).toBe('solid');
 			expect(await css(radio('Deny'), 'outline-style')).toBe('none');
+
+			await radio('Default').focus();
+			await page.keyboard.press('Shift+Tab');
+			await page.keyboard.press('Tab');
+			await expect(radio('Default')).toBeFocused();
+			await expect.poll(() => css(radio('Default'), 'outline-style')).toBe('double');
 		});
 	}
 });

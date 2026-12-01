@@ -229,6 +229,7 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'DELETE /api/v1/overrides': ROLE_SCOPED,
 
   'GET /api/v1/admin/signup': 'server.signup.manage',
+  'POST /api/v1/admin/setup': 'server.signup.manage',
   'GET /api/v1/admin/audit': 'server.audit.read',
   'PUT /api/v1/admin/signup': 'server.signup.manage',
   'GET /api/v1/admin/invites': 'server.signup.manage',
