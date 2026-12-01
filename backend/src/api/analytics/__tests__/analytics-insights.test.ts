@@ -358,6 +358,8 @@ describe('cost per trip', () => {
     }
     const sentence = find(await insights({ locale: 'de-DE' }), 'costPerTrip')?.sentence;
     expect(sentence).toStartWith('Your average trip is 1.300 mi');
+    const english = find(await insights(), 'costPerTrip')?.sentence;
+    expect(english).toStartWith('Your average trip is 1,300 mi');
   });
 });
 

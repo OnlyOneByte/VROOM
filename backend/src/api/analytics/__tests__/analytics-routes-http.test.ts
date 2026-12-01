@@ -46,11 +46,15 @@ describe('analytics routes (real HTTP stack)', () => {
 
   test('insights take an optional locale and refuse an unknown one', async () => {
     const base = '/api/v1/analytics/insights?start=1735689600&end=1767225600&timeZone=UTC';
-    for (const query of ['', '&locale=de-DE', '&locale=pt-BR']) {
+    const longest = 'en-US-u-ca-gregory-nu-latn-hc-h23';
+    for (const query of ['', '&locale=de-DE', '&locale=pt-BR', `&locale=${longest}`]) {
       const res = await ctx.authed('GET', `${base}${query}`);
       expect(`${query} ${res.status}`).toBe(`${query} 200`);
     }
-    for (const bad of ['not%20a%20locale', 'en_US', 'x'.repeat(36)]) {
+    const tooLong = 'en-US-u-ca-gregory-nu-latn-hc-h23-kn';
+    expect(Intl.getCanonicalLocales(tooLong)).toHaveLength(1);
+    expect(tooLong).toHaveLength(36);
+    for (const bad of ['not%20a%20locale', 'en_US', tooLong]) {
       const res = await ctx.authed('GET', `${base}&locale=${bad}`);
       expect(`${bad} ${res.status}`).toBe(`${bad} 400`);
     }

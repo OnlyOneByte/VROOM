@@ -51,6 +51,9 @@ vi.mock('#lib/services/permission-api.ts', () => ({
 	}
 }));
 
+const auth = vi.hoisted(() => ({ user: null as { id: string } | null }));
+vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: auth }));
+
 const toastError = vi.fn<(message: string) => void>();
 vi.mock('#lib/stores/app.svelte.ts', () => ({
 	appStore: { showError: (message: string) => toastError(message) }
@@ -94,6 +97,7 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.clearAllMocks();
+	auth.user = null;
 });
 
 describe('People tab', () => {
@@ -113,6 +117,29 @@ describe('People tab', () => {
 
 		const sam = (await screen.findByText('Sam (you)')).closest('li');
 		expect(sam).toHaveTextContent('Sam (you) Editor');
+		expect(screen.getByText('Alex').closest('li')).not.toHaveTextContent('(you)');
+	});
+
+	test('a co-owner who manages access sees their own row marked (you)', async () => {
+		auth.user = { id: 'u-sam' };
+		listForVehicle.mockResolvedValue([
+			{
+				id: 's-sam',
+				vehicleId: 'v1',
+				ownerId: 'u-alex',
+				sharedWithId: 'u-sam',
+				sharedWithEmail: 'sam@example.com',
+				sharedWithName: 'Sam',
+				level: 'co_owner',
+				status: 'accepted',
+				createdAt: '2026-01-01T00:00:00.000Z',
+				updatedAt: '2026-01-01T00:00:00.000Z'
+			} as GrantedShare
+		]);
+		mount(member({ level: 'co_owner' }), true);
+
+		const sam = (await screen.findByText('Sam (you)')).closest('li');
+		expect(sam).toHaveTextContent('Co-owner');
 		expect(screen.getByText('Alex').closest('li')).not.toHaveTextContent('(you)');
 	});
 

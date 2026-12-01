@@ -15,6 +15,7 @@ function samPerson(denied: boolean) {
 		userId: SAM,
 		displayName: 'Sam Rivera',
 		owner: false,
+		you: false,
 		roles: [{ id: 'builtin_editor', key: 'editor', name: 'Editor', builtIn: true }],
 		overrides: denied ? [{ permission: 'vehicle.trip.write', effect: 'deny' }] : [],
 		permissions: denied
@@ -208,7 +209,14 @@ test.describe("a car owner's per-person settings", () => {
 		});
 		await page.route(`**/api/v1/vehicles/${VEHICLE_CAMRY.id}/people`, route =>
 			fulfillData(route, [
-				{ ...samPerson(false), userId: E2E_USER.id, displayName: 'Me', owner: true, roles: [] },
+				{
+					...samPerson(false),
+					userId: E2E_USER.id,
+					displayName: 'Me',
+					owner: true,
+					you: true,
+					roles: []
+				},
 				samPerson(false)
 			])
 		);
