@@ -99,7 +99,7 @@ function assertNotChanged(stored: Date | null, expected: Date | undefined): void
   }
 }
 
-const NEIGHBOUR_SPAN_SECONDS = 48 * 60 * 60;
+const NEIGHBOUR_SPAN_SECONDS = 72 * 60 * 60;
 
 interface ReadingSource {
   table: typeof expenses | typeof odometerEntries;
@@ -145,15 +145,29 @@ function readingsNear(source: ReadingSource, side: 'before' | 'after', edge: Dat
 
 type NearbyReading = { side: 'before' | 'after'; at: number; value: number };
 
-async function nearbyReadings(tx: AsyncHandle, check: OdometerCheck): Promise<NearbyReading[]> {
+function nearbyReadingsQuery(
+  check: Pick<OdometerCheck, 'vehicleId' | 'date' | 'timeZone' | 'excludeId'>
+): SQL {
   const day = zonedDayWindow(check.date, check.timeZone);
   const parts = readingSources(check.vehicleId, check.excludeId).flatMap((source) => [
     readingsNear(source, 'before', day.dayStart),
     readingsNear(source, 'after', day.nextDay),
   ]);
+  return sql.join(parts, sql` union all `);
+}
+
+export function clearlyInOrder(check: OdometerCheck): SQL {
+  return sql`not exists (select 1 from (${nearbyReadingsQuery(check)}) nearby where (nearby.side = 'before' and nearby.value >= ${check.mileage}) or (nearby.side = 'after' and nearby.value <= ${check.mileage}))`;
+}
+
+export function belowInitialMileage(check: OdometerCheck): boolean {
+  return Boolean(check.initialMileage && check.mileage < check.initialMileage);
+}
+
+async function nearbyReadings(tx: AsyncHandle, check: OdometerCheck): Promise<NearbyReading[]> {
   const rows = await rawAll<{ side: 'before' | 'after'; at: unknown; value: unknown }>(
     tx,
-    sql.join(parts, sql` union all `)
+    nearbyReadingsQuery(check)
   );
   return rows.map((row) => ({
     side: row.side,
