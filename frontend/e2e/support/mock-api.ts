@@ -211,7 +211,7 @@ export const ANALYTICS_SUMMARY = {
 };
 
 const OWNER_ACTIONS = { canEdit: true, canDelete: true };
-const withOwnerActions = <T extends object>(expense: T) => ({ ...OWNER_ACTIONS, ...expense });
+const withOwnerActions = (expense: unknown) => ({ ...OWNER_ACTIONS, ...(expense as object) });
 
 export async function fulfillData(route: Route, data: unknown, status = 200) {
 	await route.fulfill({
