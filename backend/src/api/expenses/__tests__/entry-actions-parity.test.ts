@@ -21,6 +21,7 @@ type Row = Flags & { id: string };
 interface Setup {
   name: string;
   level?: Level;
+  otherLevel?: Level;
   overrides?: Override[];
   demo?: boolean;
 }
@@ -71,6 +72,19 @@ const SETUPS: Setup[] = [
     level: 'editor',
     overrides: [{ permission: 'vehicle.read', effect: 'deny', cars: [OTHER] }],
   },
+  {
+    name: 'an editor on one car and a viewer on the other, who may change loan and insurance on the first',
+    level: 'editor',
+    otherLevel: 'viewer',
+    overrides: [
+      ...allow(...FINANCIAL_READS),
+      ...FINANCIAL_WRITES.map((permission) => ({
+        permission,
+        effect: 'allow' as const,
+        cars: [CAR],
+      })),
+    ],
+  },
 ];
 
 let ctx: TestApp;
@@ -92,7 +106,8 @@ async function memberFor(setup: Setup): Promise<Invitee | null> {
   }
   if (!setup.level) return null;
   const member = await createInvitee(ctx, 'parity');
-  for (const car of [CAR, OTHER]) await shareCar(ctx, car, member, setup.level);
+  await shareCar(ctx, CAR, member, setup.level);
+  await shareCar(ctx, OTHER, member, setup.otherLevel ?? setup.level);
   for (const override of setup.overrides ?? []) {
     for (const car of override.cars ?? [CAR, OTHER]) {
       await ctx.sql.run(
@@ -146,6 +161,7 @@ async function seedEntries(authorId: string | null) {
     { id: 'owner-split', createdBy: null },
     { id: 'member-split', createdBy: authorId },
     { id: 'insurance-split', createdBy: null, sourceType: 'insurance_term' },
+    { id: 'financial-split', createdBy: null, category: 'financial' },
   ];
   for (const group of groups) {
     for (const car of [CAR, OTHER]) {
@@ -169,11 +185,16 @@ async function rowsOf(request: RequestFn, path: string): Promise<Row[]> {
 async function flagsOf(request: RequestFn, path: string): Promise<Flags | null> {
   const res = await request('GET', path);
   if (res.status !== 200) return null;
-  const body = await json<DataEnvelope<Row | { siblings: Row[] }>>(res);
+  return flagsIn((await json<DataEnvelope<Shown>>(res)).data);
+}
+
+type Shown = Row | { siblings: (Row & { vehicleId?: string })[] };
+
+function flagsIn(data: Shown): Flags {
   const row =
-    'siblings' in body.data
-      ? body.data.siblings.find((leg) => leg.id.endsWith(`-${CAR}`))
-      : body.data;
+    'siblings' in data
+      ? data.siblings.find((leg) => leg.id.endsWith(`-${CAR}`) || leg.vehicleId === CAR)
+      : data;
   return { canEdit: row?.canEdit, canDelete: row?.canDelete };
 }
 
@@ -191,13 +212,14 @@ async function decided(
   const res = await request(method, path, body);
   const allowed = res.status < 300;
   seen.push({ setup, action: method === 'PUT' ? 'edit' : 'delete', allowed });
-  const data = allowed ? (await json<{ data?: Row }>(res)).data : undefined;
-  return { allowed, flags: data && 'canEdit' in data ? pick(data) : undefined };
+  const data = allowed ? (await json<{ data?: Shown }>(res)).data : undefined;
+  return { allowed, flags: data ? flagsIn(data) : undefined };
 }
 
 interface Check {
   setup: string;
   request: RequestFn;
+  owner: boolean;
   listed: (id: string) => Row[];
 }
 
@@ -213,12 +235,14 @@ async function checkSingle({ setup, request, listed }: Check, id: string): Promi
 }
 
 async function checkGroup(
-  { setup, request, listed }: Check,
+  { setup, request, owner, listed }: Check,
   { id, insurance }: { id: string; insurance: boolean }
 ): Promise<void> {
   const path = `/api/v1/expenses/split/${id}`;
   const shown = await flagsOf(request, path);
-  const flagged = listed(`${id}-${CAR}`).filter((row) => row.canDelete !== undefined);
+  const legs = listed(`${id}-${CAR}`);
+  const flagged = legs.filter((row) => row.canDelete !== undefined);
+  if (owner) expect(flagged.length, `${id}: the owner's legs carry flags in every list`).toBe(2);
   for (const row of flagged) expect(pick(row), `${id} leg in a list`).toEqual(shown ?? {});
   const edit = insurance
     ? await decided(setup, request, 'PUT', `/api/v1/expenses/${id}-${CAR}`, {
@@ -229,6 +253,9 @@ async function checkGroup(
         totalAmount: 100,
       });
   expect(shown?.canEdit ?? false, `${id} canEdit`).toBe(edit.allowed);
+  if (edit.allowed && !insurance) {
+    expect(edit.flags, `${id} flags after the split edit`).toEqual(shown ?? {});
+  }
   const deletes = await decided(setup, request, 'DELETE', path);
   expect(shown?.canDelete ?? false, `${id} canDelete`).toBe(deletes.allowed);
 }
@@ -244,6 +271,17 @@ async function checkCreate({ setup, request }: Check): Promise<void> {
   const created = (await json<DataEnvelope<Row>>(res)).data;
   const shown = await flagsOf(request, `/api/v1/expenses/${created.id}`);
   expect(pick(created), `${setup}: flags on a new expense`).toEqual(shown ?? {});
+
+  const split = await request('POST', '/api/v1/expenses/split', {
+    splitConfig: { method: 'even', vehicleIds: [CAR, OTHER] },
+    totalAmount: 40,
+    category: 'maintenance',
+    date: '2024-02-02T00:00:00.000Z',
+  });
+  if (split.status !== 201) return;
+  const made = (await json<DataEnvelope<{ groupId: string; siblings: Row[] }>>(split)).data;
+  const splitShown = await flagsOf(request, `/api/v1/expenses/split/${made.groupId}`);
+  expect(flagsIn(made), `${setup}: flags on a new split`).toEqual(splitShown ?? {});
 }
 
 async function listsFor(request: RequestFn, member: Invitee | null) {
@@ -259,7 +297,8 @@ describe('canEdit and canDelete match what the routes decide', () => {
       const member = await memberFor(setup);
       const request = member?.request ?? ctx.authed;
       const { singles, groups } = await seedEntries(member?.id ?? null);
-      const check = { setup: setup.name, request, listed: await listsFor(request, member) };
+      const listed = await listsFor(request, member);
+      const check = { setup: setup.name, request, owner: member === null, listed };
       for (const id of singles) await checkSingle(check, id);
       for (const group of groups) await checkGroup(check, group);
       await checkCreate(check);
@@ -285,9 +324,9 @@ describe('canEdit and canDelete match what the routes decide', () => {
     }
     const owner = seen.filter((s) => s.setup === 'the owner');
     const demo = seen.filter((s) => s.setup === 'the owner on a demo account');
-    expect(demo.length).toBe(18);
+    expect(demo.length).toBe(20);
     expect(demo.some((s) => s.allowed)).toBe(false);
-    expect(owner.length).toBe(18);
+    expect(owner.length).toBe(20);
     expect(owner.every((s) => s.allowed)).toBe(true);
   });
 });
