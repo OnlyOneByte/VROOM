@@ -102,6 +102,18 @@ describe('BackfillDialog', () => {
 		expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Fill in 2' }));
 	});
 
+	test('a retry clicked without focusing the button, as Safari does, still moves on to Fill in', async () => {
+		previewBackfill.mockRejectedValue(new Error('offline'));
+		backfills.mockResolvedValue([]);
+		mount();
+		await settle();
+		previewBackfill.mockResolvedValue(summary(2));
+		(document.activeElement as HTMLElement | null)?.blur();
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		await settle();
+		expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Fill in 2' }));
+	});
+
 	test('a retry that works leaves focus alone when the user moved on while it ran', async () => {
 		previewBackfill.mockRejectedValue(new Error('offline'));
 		backfills.mockResolvedValue([]);

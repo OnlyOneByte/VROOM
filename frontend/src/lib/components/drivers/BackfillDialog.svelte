@@ -66,6 +66,16 @@
 		batches = await driverApi.backfills(vehicleId).catch(() => []);
 	}
 
+	function focusIsUnclaimed(): boolean {
+		const active = document.activeElement;
+		return (
+			!active ||
+			active === document.body ||
+			active.matches('[role="dialog"]') ||
+			!!active.closest('[data-slot="load-error-card"]')
+		);
+	}
+
 	function loadPreview(wanted: BackfillRequest | null): Promise<void> {
 		const mine = ++latest;
 		preview = null;
@@ -75,9 +85,7 @@
 			.then(async result => {
 				if (mine !== latest) return;
 				preview = result;
-				const retriedFromCard =
-					previewFailed && !!document.activeElement?.closest('[data-slot="load-error-card"]');
-				if (retriedFromCard) {
+				if (previewFailed && focusIsUnclaimed()) {
 					await tick();
 					focusNextStep();
 				}
