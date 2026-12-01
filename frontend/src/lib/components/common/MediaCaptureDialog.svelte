@@ -32,6 +32,7 @@
 		maxFileSize?: number;
 		multiple?: boolean;
 		category?: PhotoCategory;
+		deferred?: boolean;
 		onUpload: (_file: File) => Promise<unknown>;
 		onUploadComplete?: (_result: unknown) => void;
 		onClose: () => void;
@@ -45,6 +46,7 @@
 		maxFileSize = DEFAULT_MAX_SIZE,
 		multiple = true,
 		category,
+		deferred = false,
 		onUpload,
 		onUploadComplete,
 		onClose
@@ -57,6 +59,12 @@
 	let uploadErrors = $state<string[]>([]);
 
 	let allDone = $derived(!uploading && uploadIndex > 0 && uploadIndex >= uploadTotal);
+	let doneMessage = $derived.by(() => {
+		const done = uploadTotal - uploadErrors.length;
+		const partial = uploadErrors.length > 0 ? ` (${done} of ${uploadTotal} succeeded)` : '';
+		if (!deferred) return `Upload complete${partial}`;
+		return `Added${partial}. ${done === 1 ? 'It uploads' : 'They upload'} when you save.`;
+	});
 
 	let hasCameraSupport = $derived(browser && !!navigator.mediaDevices?.getUserMedia);
 
@@ -156,9 +164,7 @@
 		{#if allDone}
 			<div class="py-4 text-center">
 				<p class="text-sm font-medium text-foreground">
-					Upload complete{uploadErrors.length > 0
-						? ` (${uploadTotal - uploadErrors.length} of ${uploadTotal} succeeded)`
-						: ''}
+					{doneMessage}
 				</p>
 			</div>
 
@@ -241,6 +247,7 @@
 						{uploadIndex}
 						{uploadTotal}
 						{uploadErrors}
+						{deferred}
 						onFilesReady={handleFilesReady}
 						onClose={handleClose}
 					/>

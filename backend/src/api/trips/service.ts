@@ -2,7 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import type { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
-import { type Trip, trips } from '../../db/schema';
+import { type Trip, trips, type Vehicle } from '../../db/schema';
 import { NotFoundError, ValidationError } from '../../errors';
 import { logger } from '../../utils/logger';
 import { requireVehicleOwner } from '../../utils/vehicle-access';
@@ -79,10 +79,18 @@ export async function createTrip(
   userId: string,
   data: CreateTripInput,
   createdBy: string | null = null,
-  db: AsyncAppDatabase = appContext().asyncDb
+  db: AsyncAppDatabase = appContext().asyncDb,
+  ownCar?: Vehicle
 ): Promise<Trip> {
-  await requireVehicleOwner(data.vehicleId, userId);
-  const check = await readingCheck(data.vehicleId, data.endOdometer, data.tripDate, data.timeZone);
+  if (!ownCar) await requireVehicleOwner(data.vehicleId, userId);
+  const check = await readingCheck(
+    data.vehicleId,
+    data.endOdometer,
+    data.tripDate,
+    data.timeZone,
+    undefined,
+    ownCar
+  );
   const trip = await db.transaction(async (tx) => {
     await assertOdometerInOrder(tx, check);
     await assertNoOverlap(tx, {

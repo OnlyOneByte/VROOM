@@ -109,6 +109,7 @@
 			title="Add photos & receipts"
 			description="Select photos or receipts to attach to this {entityNoun}"
 			{category}
+			deferred
 			acceptedTypes={['image/jpeg', 'image/png', 'image/webp', 'application/pdf']}
 			onUpload={async file => {
 				onAdd(file);

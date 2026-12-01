@@ -72,6 +72,15 @@ describe('ExpenseDeleteDialog: what it says', () => {
 		expect(await description()).toBe(`“Maintenance”, $89.50 on Mar 15, 2026. ${UNDO}`);
 	});
 
+	test('an EV charge with no description is named as a charge', async () => {
+		renderDialog({
+			originalExpense: { ...EXPENSE, category: 'fuel', description: '' },
+			vehicle: { ...SPARKY, vehicleType: 'electric' }
+		});
+
+		expect(await description()).toBe(`“Charging” for Sparky, $89.50 on Mar 15, 2026. ${UNDO}`);
+	});
+
 	const GROUP_CHILD = { ...EXPENSE, groupId: 'g1', amount: 50, groupTotal: 100 };
 
 	test('an insurance-managed group warns that the whole group goes and shows its total', async () => {
