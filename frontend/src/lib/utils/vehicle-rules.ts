@@ -1,6 +1,7 @@
 export type VehicleRule = readonly [actions: string, subject: string, ...rest: unknown[]];
 
-type RuledVehicle = { rules?: readonly VehicleRule[]; sharedAccess?: unknown } | null | undefined;
+export type RuledVehicle =
+	{ rules?: readonly VehicleRule[]; sharedAccess?: unknown } | null | undefined;
 
 export const FINANCIAL_READS = ['vehicle.financing.read', 'vehicle.insurance.read'] as const;
 
@@ -24,38 +25,6 @@ export function canOnVehicle(
 	if (ruled(vehicle.rules, permission)) return true;
 	return (
 		entry === 'own' && permission.endsWith('.delete') && ruled(vehicle.rules, `${permission}_own`)
-	);
-}
-
-type Entry = {
-	vehicleId: string;
-	ownEntry?: boolean;
-	groupId?: string;
-	groupTotal?: number;
-	amount?: number;
-};
-
-export function mayDeleteExpenses(
-	vehicles: readonly ({ id: string } & NonNullable<RuledVehicle>)[],
-	entries: readonly Entry[]
-): boolean {
-	return (
-		entries.length > 0 &&
-		entries.every(entry =>
-			canOnVehicle(
-				vehicles.find(vehicle => vehicle.id === entry.vehicleId),
-				'vehicle.expense.delete',
-				entry.ownEntry ? 'own' : 'other'
-			)
-		)
-	);
-}
-
-export function spansOtherCars(entry: Entry): boolean {
-	return (
-		!!entry.groupId &&
-		entry.groupTotal !== undefined &&
-		Math.abs(entry.groupTotal - (entry.amount ?? 0)) > 0.005
 	);
 }
 

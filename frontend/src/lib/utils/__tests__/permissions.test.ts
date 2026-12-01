@@ -3,12 +3,8 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 import { can, type PackedRules } from '#lib/utils/permissions.ts';
-import {
-	canOnVehicle,
-	mayDeleteExpenses,
-	spansOtherCars,
-	type VehicleRule
-} from '#lib/utils/vehicle-rules.ts';
+import { canOnVehicle, type VehicleRule } from '#lib/utils/vehicle-rules.ts';
+import { mayDeleteExpenses, spansOtherCars } from '#lib/utils/expense-delete-rules.ts';
 
 const CASES = JSON.parse(
 	readFileSync(

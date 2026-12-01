@@ -42,7 +42,7 @@
 	import DatePicker from '#lib/components/common/date-picker.svelte';
 	import DriverChip from '#lib/components/drivers/DriverChip.svelte';
 	import { showsDriverChip } from '#lib/utils/driver-helpers.ts';
-	import { mayDeleteExpenses } from '#lib/utils/vehicle-rules.ts';
+	import { mayDeleteExpenses } from '#lib/utils/expense-delete-rules.ts';
 	import NoVehiclesEmptyState from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
