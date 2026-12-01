@@ -222,10 +222,16 @@ describe('the one-statement permission snapshot', () => {
 
   test('a car from the check is only handed out when the request may read it', async () => {
     const cars = [vehicleId, otherVehicleId, 'no-such-car'];
+    const actorOf = async (userId: string) => {
+      const lucia = appContext().lucia;
+      const { user } = await lucia.validateSession((await lucia.createSession(userId, {})).id);
+      if (!user) throw new Error(`expected a session for ${userId}`);
+      return { userId, disabled: user.disabled, demo: user.demo };
+    };
     const requestAs = async (userId: string, actorId = userId) => {
       const vars = new Map<string, unknown>([
         ['user', { id: userId }],
-        ['actor', { userId: actorId, disabled: false, demo: false }],
+        ['actor', await actorOf(actorId)],
       ]);
       const c = {
         get: (k: string) => vars.get(k),
@@ -238,17 +244,36 @@ describe('the one-statement permission snapshot', () => {
       const carOf = await requestAs(people[person] as string);
       return cars.map(carOf);
     };
-    expect(await handed('owner')).toEqual([vehicleId, otherVehicleId, undefined]);
-    expect(await handed('editor')).toEqual([vehicleId, otherVehicleId, undefined]);
-    expect(await handed('viewer')).toEqual([vehicleId, undefined, undefined]);
-    for (const person of ['stranger', 'pending', 'deniedRead', 'leftover', 'demoStranger']) {
-      expect({ person, cars: await handed(person) }).toEqual({
-        person,
-        cars: [undefined, undefined, undefined],
-      });
-    }
+    expect((await actorOf(people.disabled as string)).disabled).toBe(true);
+    expect((await actorOf(people.demoStranger as string)).demo).toBe(true);
+    const none = [undefined, undefined, undefined];
+    const expectHanded = async (expected: Record<string, (string | undefined)[]>) => {
+      for (const [person, carsFor] of Object.entries(expected)) {
+        expect({ person, cars: await handed(person) }).toEqual({ person, cars: carsFor });
+      }
+    };
+    await expectHanded({
+      owner: [vehicleId, otherVehicleId, undefined],
+      coOwner: [vehicleId, undefined, undefined],
+      editor: [vehicleId, otherVehicleId, undefined],
+      viewer: [vehicleId, undefined, undefined],
+      stranger: none,
+      pending: none,
+      deniedRead: none,
+      leftover: none,
+      disabled: none,
+      demoStranger: none,
+    });
     const foreignActor = await requestAs(people.viewer as string, people.owner as string);
-    expect(cars.map(foreignActor)).toEqual([undefined, undefined, undefined]);
+    expect(cars.map(foreignActor)).toEqual(none);
+
+    await assignServerRole(db(), ctx.user.id, DEMO_ROLE_KEY);
+    await expectHanded({
+      owner: [vehicleId, otherVehicleId, undefined],
+      demoStranger: [vehicleId, otherVehicleId, undefined],
+      stranger: none,
+      disabled: none,
+    });
   });
 
   test('car roles and overrides count only through an accepted share', async () => {

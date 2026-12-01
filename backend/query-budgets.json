@@ -20,6 +20,7 @@
     "GET /api/v1/shares/granted": { "sqlite": 14, "postgres": 14, "detached": 0 },
     "GET /api/v1/sync/backups/download": { "sqlite": 24, "postgres": 24, "detached": 0 },
     "POST /api/v1/expenses": { "sqlite": 3, "postgres": 3, "detached": 4 },
+    "POST /api/v1/expenses (car-share member)": { "sqlite": 3, "postgres": 3, "detached": 5 },
     "POST /api/v1/expenses/split": { "sqlite": 10, "postgres": 10, "detached": 4 },
     "PUT /api/v1/expenses/:id": { "sqlite": 15, "postgres": 15, "detached": 4 },
     "POST /api/v1/vehicles": { "sqlite": 9, "postgres": 9, "detached": 4 },

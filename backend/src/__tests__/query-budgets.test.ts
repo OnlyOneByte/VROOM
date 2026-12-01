@@ -33,6 +33,8 @@ const FORM_SAVE: Record<string, (call: SweepCall, plainCarId: string) => SweepCa
   }),
 };
 
+const MEMBER_SAVE = 'POST /api/v1/expenses (car-share member)';
+
 const traces: Record<string, QueryTrace> = {};
 
 beforeAll(async () => {
@@ -41,7 +43,22 @@ beforeAll(async () => {
   const ctx = await createTestApp();
   const data = await seedAuditData(ctx, budgets.expensesPerCar);
   expect(data.expenses).toBe(AUDIT_CARS * budgets.expensesPerCar);
-  for (const [key, method, path, swept] of sweepRequests(data.members.editor.id)) {
+  const sweep = sweepRequests(data.members.editor.id);
+  const formSave = sweep.find(([key]) => FORM_SAVE[key])?.[3] ?? {};
+  const member = await requestAs(ctx, data.members.editor.id);
+  const memberSave = {
+    ...formSave,
+    body: { ...(formSave.body as object), vehicleId: data.sharedId, clientId: 'member-form-save' },
+  };
+  await traceRequest(
+    () => sendSweepCall(ctx.app, member.cookie, 'GET', '/api/v1/auth/me', {}),
+    false
+  );
+  traces[MEMBER_SAVE] = await traceRequest(
+    () => sendSweepCall(ctx.app, member.cookie, 'POST', '/api/v1/expenses', memberSave),
+    false
+  );
+  for (const [key, method, path, swept] of sweep) {
     if (!budgets.routes[key]) continue;
     const call = FORM_SAVE[key]?.(swept ?? {}, data.vehicleIds[1] as string) ?? swept ?? {};
     const { cookie } = await requestAs(ctx, ctx.user.id);
