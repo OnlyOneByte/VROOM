@@ -204,24 +204,29 @@ export function sqlFalse(): SQL {
   return sql`FALSE`;
 }
 
+const NO_DEFAULT = Symbol('no default');
+
+function columnDefault(column: Column): unknown {
+  if (column.default !== null && column.default !== undefined) return column.default;
+  if (column.defaultFn !== undefined) return column.defaultFn();
+  if (column.onUpdateFn !== undefined) return column.onUpdateFn();
+  return NO_DEFAULT;
+}
+
+function typed(value: SQL, column: Column): SQL {
+  return ACTIVE_DIALECT === 'pg' ? sql`cast(${value} as ${sql.raw(column.getSQLType())})` : value;
+}
+
 export function insertSelectFields(
   table: Table,
   data: Record<string, unknown>
 ): Record<string, SQL> {
   const fields: Record<string, SQL> = {};
   for (const [key, column] of Object.entries(getTableColumns(table))) {
-    let value = data[key];
-    if (value === undefined)
-      value = column.defaultFn?.() ?? column.onUpdateFn?.() ?? column.default;
-    if (is(value, SQL)) {
-      fields[key] = value;
-      continue;
-    }
-    const param = sql.param(value ?? null, column);
-    fields[key] =
-      ACTIVE_DIALECT === 'pg'
-        ? sql`cast(${param} as ${sql.raw(column.getSQLType())})`
-        : sql`${param}`;
+    const value = data[key] === undefined ? columnDefault(column) : data[key];
+    if (value === NO_DEFAULT) fields[key] = typed(sql`null`, column);
+    else if (is(value, SQL)) fields[key] = value;
+    else fields[key] = typed(sql`${sql.param(value, column)}`, column);
   }
   return fields;
 }

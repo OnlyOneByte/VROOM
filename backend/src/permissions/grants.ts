@@ -781,7 +781,10 @@ async function resolverForRequest(c: Context): Promise<LoadingResolver> {
 }
 
 export function carAtCheck(c: Context, vehicleId: string): LoadedCar | undefined {
-  return carsAtCheck.get(c)?.get(vehicleId);
+  const car = carsAtCheck.get(c)?.get(vehicleId);
+  const resolver = c.get('resolver');
+  if (!car || !resolver) return undefined;
+  return resolver.can('vehicle.read', { kind: 'vehicle', vehicleId }).allow ? car : undefined;
 }
 
 export async function loadResolver(
