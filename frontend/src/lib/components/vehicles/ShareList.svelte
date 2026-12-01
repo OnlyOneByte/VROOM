@@ -16,6 +16,7 @@
 		Trash2,
 		SlidersHorizontal
 	} from '@lucide/svelte';
+	import InitialsAvatar from '#lib/components/common/InitialsAvatar.svelte';
 	import MemberPermissionsSheet from './MemberPermissionsSheet.svelte';
 	import { toast } from 'svelte-sonner';
 	import { shareApi } from '#lib/services/share-api.ts';
@@ -32,6 +33,7 @@
 		canShareFinancials?: boolean;
 		canAddCoOwner?: boolean;
 		emptyHint?: string;
+		owner?: { name: string | null; you: boolean };
 	}
 
 	let {
@@ -39,12 +41,15 @@
 		vehicleName,
 		canShareFinancials = false,
 		canAddCoOwner = false,
-		emptyHint = 'Invite someone above to give them access to this vehicle.'
+		emptyHint = 'Invite someone above to give them access to this vehicle.',
+		owner
 	}: Props = $props();
 
 	let isLoading = $state(false);
 	let loadError = $state<string | null>(null);
 	let shares = $state<GrantedShare[]>([]);
+	let members = $derived(shares.filter(s => s.status === 'accepted'));
+	let invitations = $derived(shares.filter(s => s.status === 'pending'));
 	let revokeConfirmOpen = $state(false);
 	let revokingShare = $state<GrantedShare | null>(null);
 	let permissionsOpen = $state(false);
@@ -121,9 +126,7 @@
 	}
 
 	const showsPhotoUsage = (share: GrantedShare) =>
-		share.status === 'accepted' &&
-		share.photoCapBytes !== undefined &&
-		(share.level !== 'viewer' || (share.photoBytes ?? 0) > 0);
+		share.status === 'accepted' && share.photoCapBytes !== undefined && (share.photoBytes ?? 0) > 0;
 
 	const shareStatusLine = (share: GrantedShare) => {
 		if (share.status === 'accepted') {
@@ -216,6 +219,151 @@
 	}
 </script>
 
+{#snippet row(share: GrantedShare)}
+	<li class="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
+		<InitialsAvatar name={personName(share)} />
+		<div class="min-w-40 flex-1">
+			<p class="truncate text-sm font-medium">
+				{personName(share) ?? 'Invited'}{isSelf(share) ? ' (you)' : ''}
+			</p>
+			<p
+				class="text-xs {share.status === 'accepted' ? 'truncate' : ''} {share.expired
+					? 'text-destructive'
+					: 'text-muted-foreground'}"
+			>
+				{shareStatusLine(share)}
+			</p>
+			{#if showsPhotoUsage(share)}
+				<p class="text-xs text-muted-foreground">
+					Photos: <span class="whitespace-nowrap">
+						{formatBytes(share.photoBytes ?? 0)} of
+					</span>
+					<span class="whitespace-nowrap">{formatBytes(share.photoCapBytes ?? 0)}</span>
+				</p>
+			{/if}
+			{#if financialsTag(share)}
+				<p class="text-xs text-muted-foreground">{financialsTag(share)}</p>
+			{/if}
+		</div>
+		<div class="ml-auto flex items-center gap-2">
+			{#if outOfReach(share)}
+				<span class="w-[110px] px-3 text-sm text-muted-foreground">
+					{shareLevelLabel(share.level)}
+				</span>
+				<span class="size-10" aria-hidden="true"></span>
+			{:else}
+				{#if share.expired}
+					<Button
+						variant="outline"
+						class="w-[110px]"
+						onclick={() => resend(share)}
+						aria-disabled={resendingId === share.id || undefined}
+						aria-label="{resendingId === share.id ? 'Sending' : 'Send again'} to {personLabel(
+							share
+						)}"
+					>
+						{resendingId === share.id ? 'Sending…' : 'Send again'}
+					</Button>
+				{:else}
+					<Select.Root
+						type="single"
+						value={share.level}
+						onValueChange={v => changeLevel(share, v as ShareLevel)}
+					>
+						<Select.Trigger
+							class="w-[110px]"
+							aria-label="Change access level for {personLabel(share)}"
+						>
+							{shareLevelLabel(share.level)}
+						</Select.Trigger>
+						<Select.Content>
+							<Select.Item value="viewer" label="Viewer">Viewer</Select.Item>
+							<Select.Item value="editor" label="Editor">Editor</Select.Item>
+							{#if canAddCoOwner}
+								<Select.Item value="co_owner" label="Co-owner">Co-owner</Select.Item>
+							{/if}
+						</Select.Content>
+					</Select.Root>
+				{/if}
+				<Popover.Root
+					bind:open={
+						() => menuFor === share.id,
+						open => {
+							if (open) menuFor = share.id;
+							else if (menuFor === share.id) menuFor = null;
+						}
+					}
+				>
+					<Popover.Trigger>
+						{#snippet child({ props })}
+							<Button
+								{...props}
+								variant="ghost"
+								size="icon-lg"
+								aria-label="More for {personLabel(share)}"
+							>
+								<Ellipsis class="h-4 w-4" />
+							</Button>
+						{/snippet}
+					</Popover.Trigger>
+					<Popover.Content
+						align="end"
+						class="flex w-64 flex-col gap-1 p-1"
+						aria-label="Actions for {personLabel(share)}"
+					>
+						{#if share.status === 'accepted' && share.sharedWithId}
+							<Button
+								variant="ghost"
+								class="h-10 w-full justify-start"
+								onclick={() => fromMenu(() => openPermissions(share))}
+							>
+								<SlidersHorizontal />
+								Permissions…<span class="sr-only"> for {personLabel(share)}</span>
+							</Button>
+						{/if}
+						{#if togglesFinancials(share)}
+							<Button
+								variant="ghost"
+								class="h-10 w-full justify-start"
+								aria-disabled={financialsId !== null || undefined}
+								onclick={() => {
+									if (financialsId === null) {
+										fromMenu(() => setFinancials(share, !share.showsFinancials));
+									}
+								}}
+							>
+								{#if financialsId === share.id}
+									<LoaderCircle class="animate-spin" />
+									Saving…<span class="sr-only">
+										{` loan and insurance setting for ${personLabel(share)}`}
+									</span>
+								{:else}
+									{#if share.showsFinancials}<EyeOff />{:else}<Eye />{/if}
+									{share.showsFinancials ? 'Hide' : 'Show'} loan and insurance<span class="sr-only">
+										{` for ${personLabel(share)}`}
+									</span>
+								{/if}
+							</Button>
+						{/if}
+						<Button
+							variant="ghost"
+							class="h-10 w-full justify-start text-destructive hover:text-destructive"
+							onclick={() => fromMenu(() => confirmRevoke(share))}
+						>
+							<Trash2 />
+							{share.status === 'accepted' ? 'Remove access…' : 'Cancel invitation…'}<span
+								class="sr-only"
+							>
+								{` for ${personLabel(share)}`}
+							</span>
+						</Button>
+					</Popover.Content>
+				</Popover.Root>
+			{/if}
+		</div>
+	</li>
+{/snippet}
+
 {#if isLoading && !loadError && shares.length === 0}
 	<div class="space-y-2">
 		{#each Array(2) as _, i (i)}
@@ -224,164 +372,54 @@
 	</div>
 {:else if loadError}
 	<LoadErrorCard compact title="Couldn't load who has access" message={loadError} onRetry={load} />
-{:else if shares.length > 0}
-	<div class="divide-y rounded-md border">
-		{#each shares as share (share.id)}
-			<div class="px-3 py-2.5">
-				<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-					<div class="min-w-40 flex-1">
-						<p class="truncate text-sm font-medium">
-							{personName(share) ?? 'Invited'}{isSelf(share) ? ' (you)' : ''}
-						</p>
-						<p
-							class="text-xs {share.status === 'accepted' ? 'truncate' : ''} {share.expired
-								? 'text-destructive'
-								: 'text-muted-foreground'}"
-						>
-							{shareStatusLine(share)}
-						</p>
-						{#if showsPhotoUsage(share)}
-							<p class="text-xs text-muted-foreground">
-								Photos added: <span class="whitespace-nowrap">
-									{formatBytes(share.photoBytes ?? 0)} of
-								</span>
-								<span class="whitespace-nowrap">{formatBytes(share.photoCapBytes ?? 0)}</span>
-							</p>
-						{/if}
-						{#if financialsTag(share)}
-							<p class="text-xs text-muted-foreground">{financialsTag(share)}</p>
-						{/if}
-					</div>
-					{#if outOfReach(share)}
-						<span class="text-sm text-muted-foreground">{shareLevelLabel(share.level)}</span>
-					{:else}
-						<div class="ml-auto flex items-center gap-2">
-							{#if share.expired}
-								<Button
-									variant="outline"
-									onclick={() => resend(share)}
-									aria-disabled={resendingId === share.id || undefined}
-									aria-label="{resendingId === share.id ? 'Sending' : 'Send again'} to {personLabel(
-										share
-									)}"
-								>
-									{resendingId === share.id ? 'Sending…' : 'Send again'}
-								</Button>
-							{:else}
-								<Select.Root
-									type="single"
-									value={share.level}
-									onValueChange={v => changeLevel(share, v as ShareLevel)}
-								>
-									<Select.Trigger
-										class="w-[110px]"
-										aria-label="Change access level for {personLabel(share)}"
-									>
-										{shareLevelLabel(share.level)}
-									</Select.Trigger>
-									<Select.Content>
-										<Select.Item value="viewer" label="Viewer">Viewer</Select.Item>
-										<Select.Item value="editor" label="Editor">Editor</Select.Item>
-										{#if canAddCoOwner}
-											<Select.Item value="co_owner" label="Co-owner">Co-owner</Select.Item>
-										{/if}
-									</Select.Content>
-								</Select.Root>
-							{/if}
-							<Popover.Root
-								bind:open={
-									() => menuFor === share.id,
-									open => {
-										if (open) menuFor = share.id;
-										else if (menuFor === share.id) menuFor = null;
-									}
-								}
-							>
-								<Popover.Trigger>
-									{#snippet child({ props })}
-										<Button
-											{...props}
-											variant="ghost"
-											size="icon-lg"
-											aria-label="More for {personLabel(share)}"
-										>
-											<Ellipsis class="h-4 w-4" />
-										</Button>
-									{/snippet}
-								</Popover.Trigger>
-								<Popover.Content
-									align="end"
-									class="flex w-64 flex-col gap-1 p-1"
-									aria-label="Actions for {personLabel(share)}"
-								>
-									{#if share.status === 'accepted' && share.sharedWithId}
-										<Button
-											variant="ghost"
-											class="h-10 w-full justify-start"
-											onclick={() => fromMenu(() => openPermissions(share))}
-										>
-											<SlidersHorizontal />
-											Permissions…<span class="sr-only"> for {personLabel(share)}</span>
-										</Button>
-									{/if}
-									{#if togglesFinancials(share)}
-										<Button
-											variant="ghost"
-											class="h-10 w-full justify-start"
-											aria-disabled={financialsId !== null || undefined}
-											onclick={() => {
-												if (financialsId === null) {
-													fromMenu(() => setFinancials(share, !share.showsFinancials));
-												}
-											}}
-										>
-											{#if financialsId === share.id}
-												<LoaderCircle class="animate-spin" />
-												Saving…<span class="sr-only">
-													{` loan and insurance setting for ${personLabel(share)}`}
-												</span>
-											{:else}
-												{#if share.showsFinancials}<EyeOff />{:else}<Eye />{/if}
-												{share.showsFinancials ? 'Hide' : 'Show'} loan and insurance<span
-													class="sr-only"
-												>
-													{` for ${personLabel(share)}`}
-												</span>
-											{/if}
-										</Button>
-									{/if}
-									<Button
-										variant="ghost"
-										class="h-10 w-full justify-start text-destructive hover:text-destructive"
-										onclick={() => fromMenu(() => confirmRevoke(share))}
-									>
-										<Trash2 />
-										{share.status === 'accepted' ? 'Remove access…' : 'Cancel invitation…'}<span
-											class="sr-only"
-										>
-											{` for ${personLabel(share)}`}
-										</span>
-									</Button>
-								</Popover.Content>
-							</Popover.Root>
-						</div>
-					{/if}
-				</div>
-			</div>
-		{/each}
-	</div>
 {:else}
-	<EmptyState>
-		{#snippet icon()}
-			<Users class="h-12 w-12 text-muted-foreground" />
-		{/snippet}
-		{#snippet title()}
-			Not shared yet
-		{/snippet}
-		{#snippet description()}
-			{emptyHint}
-		{/snippet}
-	</EmptyState>
+	<div class="space-y-5">
+		{#if owner || members.length > 0}
+			<section aria-labelledby="people-members" class="space-y-2">
+				<h3 id="people-members" class="text-sm font-medium">Members</h3>
+				<ul class="divide-y rounded-md border">
+					{#if owner}
+						<li class="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
+							<InitialsAvatar name={owner.name} />
+							<p class="min-w-40 flex-1 truncate text-sm font-medium">
+								{owner.name ?? 'Someone'}{owner.you ? ' (you)' : ''}
+							</p>
+							<div class="ml-auto flex items-center gap-2">
+								<span class="w-[110px] px-3 text-sm text-muted-foreground">Owner</span>
+								<span class="size-10" aria-hidden="true"></span>
+							</div>
+						</li>
+					{/if}
+					{#each members as share (share.id)}
+						{@render row(share)}
+					{/each}
+				</ul>
+			</section>
+		{/if}
+		{#if invitations.length > 0}
+			<section aria-labelledby="people-invitations" class="space-y-2">
+				<h3 id="people-invitations" class="text-sm font-medium">Invitations</h3>
+				<ul class="divide-y rounded-md border">
+					{#each invitations as share (share.id)}
+						{@render row(share)}
+					{/each}
+				</ul>
+			</section>
+		{/if}
+		{#if members.length === 0 && invitations.length === 0}
+			<EmptyState>
+				{#snippet icon()}
+					<Users class="h-12 w-12 text-muted-foreground" />
+				{/snippet}
+				{#snippet title()}
+					Not shared yet
+				{/snippet}
+				{#snippet description()}
+					{emptyHint}
+				{/snippet}
+			</EmptyState>
+		{/if}
+	</div>
 {/if}
 
 {#if permissionsFor}

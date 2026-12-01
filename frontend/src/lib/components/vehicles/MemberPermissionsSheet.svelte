@@ -10,6 +10,7 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { explainer } from '#lib/utils/permission-explain.ts';
+	import { AREA_ORDER, areaOf, groupByArea } from '#lib/utils/permission-areas.ts';
 	import { tick } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import {
@@ -36,20 +37,6 @@
 		{ value: 'deny', label: 'Block' }
 	] as const;
 	const SHARE_ROLE_KEYS = new Set(['editor', 'viewer', 'co_owner']);
-	const AREAS: Record<string, string> = {
-		financing: 'Loan',
-		insurance: 'Insurance',
-		expense: 'Expenses',
-		odometer: 'Odometer',
-		trip: 'Trips',
-		reminder: 'Reminders',
-		photo: 'Photos',
-		driver: 'Drivers',
-		driver_stats: 'Drivers',
-		share: 'People',
-		community: 'Community',
-		assistant: 'Assistant'
-	};
 
 	let loading = $state(false);
 	let loadError = $state<string | null>(null);
@@ -64,7 +51,6 @@
 	let ownsCar = $state(false);
 	let libraryHeading = $state<HTMLElement | null>(null);
 	let libraryButton = $state<HTMLElement | null>(null);
-	const AREA_ORDER = [...new Set([...Object.values(AREAS), 'Car'])];
 	const wide = new MediaQuery('min-width: 40rem');
 
 	let explain = $derived(explainer(descriptors));
@@ -73,13 +59,12 @@
 	let extraRoles = $derived(
 		person?.roles.filter(r => !(r.key && SHARE_ROLE_KEYS.has(r.key))).map(r => r.name) ?? []
 	);
-	const areaOf = (d: PermissionDescriptor) => AREAS[d.id.split('.')[1] ?? ''] ?? 'Car';
-	let groups = $derived.by(() => {
-		const rows = descriptors.filter(d => d.scope === 'vehicle' && d.grantable);
-		return AREA_ORDER.map(area => ({ area, rows: rows.filter(d => areaOf(d) === area) }))
-			.filter(group => group.rows.length > 0)
-			.map(group => ({ ...group, sensitive: group.rows.some(r => r.sensitive) }));
-	});
+	let groups = $derived(
+		groupByArea(descriptors.filter(d => d.scope === 'vehicle' && d.grantable)).map(group => ({
+			...group,
+			sensitive: group.rows.some(r => r.sensitive)
+		}))
+	);
 	let addable = $derived(
 		roles.filter(
 			r => !(r.key && SHARE_ROLE_KEYS.has(r.key)) && !person?.roles.some(h => h.id === r.id)

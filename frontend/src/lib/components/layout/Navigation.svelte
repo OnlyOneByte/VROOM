@@ -33,6 +33,7 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { cn } from '#lib/utils.ts';
 	import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
+	import { initialsOf } from '#lib/utils/initials.ts';
 
 	const wide = new MediaQuery('min-width: 64rem');
 	let moreOpen = $state(false);
@@ -164,14 +165,7 @@
 		}).text
 	);
 
-	let initials = $derived(
-		(authStore.user?.displayName ?? authStore.user?.email ?? '')
-			.split(/\s+/)
-			.filter(Boolean)
-			.slice(0, 2)
-			.map(part => part[0]?.toUpperCase())
-			.join('')
-	);
+	let initials = $derived(initialsOf(authStore.user?.displayName ?? authStore.user?.email));
 
 	const panelClass =
 		'absolute right-0 top-full z-50 mt-2 w-72 rounded-[var(--r-lg)] border border-border bg-popover p-2 text-popover-foreground shadow-[var(--shadow-pop)] outline-none';

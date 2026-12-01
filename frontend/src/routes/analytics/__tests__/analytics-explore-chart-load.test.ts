@@ -69,6 +69,8 @@ vi.mock('#lib/services/analytics-api.ts', () => ({
 
 import Page from '../+page.svelte';
 
+await import('#lib/components/analytics/explore/ExploreTab.svelte');
+
 describe("Explore's chart code", () => {
 	test('a bar view loads only the bar chart; a failed prefetch is silent, a failed load offers Retry', async () => {
 		render(Page);
