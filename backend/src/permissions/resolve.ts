@@ -271,6 +271,12 @@ export interface AsyncGrantSource {
     userId: string,
     vehicleIds: readonly string[]
   ): Promise<ReadonlyMap<string, VehicleFacts | null>>;
+  snapshot?(userId: string, vehicleIds: readonly string[]): Promise<GrantSnapshot>;
+}
+
+export interface GrantSnapshot {
+  server: ScopeGrants;
+  vehicles: ReadonlyMap<string, VehicleFacts | null>;
 }
 
 export interface LoadingResolver extends Resolver {
@@ -291,17 +297,27 @@ export function createLoadingResolver(actor: Actor, source: AsyncGrantSource): L
       return vehicles.get(vehicleId) ?? null;
     },
   });
+  const byParts = async (
+    userId: string,
+    vehicleIds: readonly string[]
+  ): Promise<GrantSnapshot> => ({
+    server: server ?? (await source.serverGrants(userId)),
+    vehicles: vehicleIds.length ? await source.vehiclesFacts(userId, vehicleIds) : new Map(),
+  });
+  const fetchGrants = (userId: string, vehicleIds: readonly string[]) =>
+    source.snapshot ? source.snapshot(userId, vehicleIds) : byParts(userId, vehicleIds);
   const load = async (resources: readonly Resource[]): Promise<void> => {
-    server ??= await source.serverGrants(actor.userId);
     const missing = new Set<string>();
     for (const resource of resources) {
       if (resource.kind === 'vehicle' && !vehicles.has(resource.vehicleId)) {
         missing.add(resource.vehicleId);
       }
     }
-    if (missing.size === 0) return;
-    const loaded = await source.vehiclesFacts(actor.userId, [...missing]);
-    for (const vehicleId of missing) vehicles.set(vehicleId, loaded.get(vehicleId) ?? null);
+    if (server && missing.size === 0) return;
+    const loaded = await fetchGrants(actor.userId, [...missing]);
+    server ??= loaded.server;
+    for (const vehicleId of missing)
+      vehicles.set(vehicleId, loaded.vehicles.get(vehicleId) ?? null);
   };
   const ownerOf = (vehicleId: string): string | null => {
     if (!vehicles.has(vehicleId)) throw new ScopeNotLoadedError(`vehicle ${vehicleId}`);
