@@ -45,7 +45,8 @@ export interface Expense {
 	vehicleId: string;
 	userId: string;
 	tags: string[];
-	ownEntry?: boolean;
+	canEdit?: boolean;
+	canDelete?: boolean;
 	category: ExpenseCategory;
 	amount: number;
 	currency?: string;
@@ -100,7 +101,8 @@ export interface BackendExpenseResponse {
 	vehicleId: string;
 	userId: string;
 	tags: string[];
-	ownEntry?: boolean;
+	canEdit?: boolean;
+	canDelete?: boolean;
 	category: string;
 	expenseAmount: number;
 	date: string;

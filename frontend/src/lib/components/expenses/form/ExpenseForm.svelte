@@ -42,7 +42,6 @@
 	import DatePicker from '#lib/components/common/date-picker.svelte';
 	import DriverChip from '#lib/components/drivers/DriverChip.svelte';
 	import { showsDriverChip } from '#lib/utils/driver-helpers.ts';
-	import { mayDeleteExpenses } from '#lib/utils/expense-delete-rules.ts';
 	import NoVehiclesEmptyState from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
@@ -304,10 +303,7 @@
 
 	const demo = $derived(authStore.user?.demo === true);
 	const mayDelete = $derived(
-		mayDeleteExpenses(
-			[...form.vehicles, ...form.legCars, ...(form.vehicle ? [form.vehicle] : [])],
-			form.groupId ? form.groupLegs : form.originalExpense ? [form.originalExpense] : []
-		)
+		(form.groupId ? form.groupLegs[0] : form.originalExpense)?.canDelete === true
 	);
 
 	async function save() {

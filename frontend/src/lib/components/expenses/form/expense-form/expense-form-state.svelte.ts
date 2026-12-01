@@ -45,7 +45,6 @@ export class ExpenseFormState {
 	touched = $state<Record<string, boolean>>({});
 	originalExpense = $state<Expense | null>(null);
 	groupLegs = $state<Expense[]>([]);
-	legCars = $state<Vehicle[]>([]);
 	paidByDriverId = $state<string | null | undefined>(undefined);
 	vehicle = $state<Vehicle | null>(null);
 	lastFuelExpense = $state<Expense | null>(null);

@@ -29,6 +29,8 @@ vi.mock('#lib/services/expense-api.ts', () => ({
 		getExpense: vi.fn(() =>
 			Promise.resolve({
 				id: 'x1',
+				canEdit: true,
+				canDelete: true,
 				vehicleId: 'v1',
 				userId: 'user-1',
 				tags: [],
