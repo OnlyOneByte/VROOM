@@ -312,6 +312,12 @@ test.describe("a car owner's per-person settings", () => {
 			const radio = (name: string) => trips.getByRole('radio', { name });
 			expect(await css(radio('Default'), 'outline-style')).toBe('solid');
 			expect(await css(radio('Deny'), 'outline-style')).toBe('none');
+
+			await radio('Default').focus();
+			await page.keyboard.press('Shift+Tab');
+			await page.keyboard.press('Tab');
+			await expect(radio('Default')).toBeFocused();
+			await expect.poll(() => css(radio('Default'), 'outline-style')).toBe('double');
 		});
 	}
 });
