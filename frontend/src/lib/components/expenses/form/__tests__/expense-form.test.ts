@@ -918,7 +918,9 @@ describe('ExpenseForm edit mode', () => {
 		const error = await screen.findByTestId('submit-error');
 		const saveButton = screen.getByRole('button', { name: /save changes/i });
 		expect(upload.compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-		expect(error.compareDocumentPosition(saveButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(
+			error.compareDocumentPosition(saveButton) & Node.DOCUMENT_POSITION_FOLLOWING
+		).toBeTruthy();
 	});
 
 	test('with canEdit the form saves as before', async () => {
