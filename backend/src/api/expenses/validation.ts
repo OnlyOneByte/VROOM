@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { CONFIG } from '../../config';
 import { EXPENSE_CATEGORIES, isElectricFuelType, type SplitConfig } from '../../db/types';
-import { dollarsToCents, expenseDollarsToCents, formatNumberForMessage } from '../../utils/money';
+import { type CodedMessage, codedMessage, schemaMessage } from '../../utils/coded-messages';
+import { dollarsToCents, expenseDollarsToCents } from '../../utils/money';
 import { DUPLICATE_VEHICLE_MESSAGE, dateInput, hasUniqueVehicleIds } from '../../utils/validation';
 
 export const MILEAGE_NOT_POSITIVE_MESSAGE = 'Mileage must be greater than 0';
@@ -24,18 +25,22 @@ export function odometerOrderError(
   mileage: number,
   { before, after }: OdometerNeighbours,
   initialMileage?: number | null
-): string | null {
+): CodedMessage | null {
   if (initialMileage && mileage < initialMileage) {
-    return 'Mileage cannot be less than initial mileage';
+    return codedMessage('MILEAGE_BELOW_INITIAL');
   }
   if (before != null && mileage <= before) {
-    return `Mileage must be greater than ${formatNumberForMessage(before)} (from earlier entry)`;
+    return codedMessage('MILEAGE_NOT_AFTER_EARLIER', { before });
   }
   if (after != null && mileage >= after) {
-    return `Mileage must be less than ${formatNumberForMessage(after)} (from later entry)`;
+    return codedMessage('MILEAGE_NOT_BEFORE_LATER', { after });
   }
   return null;
 }
+
+const SPLIT_TOTAL_OUT_OF_RANGE_MESSAGE = schemaMessage('SPLIT_TOTAL_OUT_OF_RANGE', {
+  max: CONFIG.validation.expense.maxAmount,
+});
 
 export const FUEL_SPLIT_MESSAGE = 'Fuel expenses cannot be split. Log the fill-up on one vehicle.';
 
@@ -231,7 +236,7 @@ export const updateSplitSchema = z
     if (total <= 0 || total > dollarsToCents(max)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: `The split total must be more than 0 and at most ${formatNumberForMessage(max)}`,
+        message: SPLIT_TOTAL_OUT_OF_RANGE_MESSAGE,
         path: ['splitConfig', 'allocations'],
       });
     }

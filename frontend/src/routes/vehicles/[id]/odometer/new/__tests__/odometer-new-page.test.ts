@@ -44,6 +44,9 @@ vi.mock('#lib/services/odometer-api.ts', async importOriginal => ({
 }));
 
 import Page from '../+page.svelte';
+import { loadServerMessages } from '#lib/utils/error-handling.ts';
+
+await loadServerMessages();
 
 const TODAY = new Date(2026, 10, 21, 9, 0, 0);
 const LATEST_NOTE = /^Your latest reading is [\d,]+\.$/;
@@ -459,7 +462,10 @@ describe('new odometer reading submit', () => {
 	test('an out-of-order refusal is shown on the odometer field and focuses it', async () => {
 		getEntries.mockResolvedValue(latest([entry({ odometer: 50000 })]));
 		create.mockRejectedValue(
-			new ApiError('Mileage must be greater than 50,000 (from earlier entry)', 400)
+			new ApiError('Mileage must be greater than 50000 (from earlier entry)', 400, {
+				messageCode: 'MILEAGE_NOT_AFTER_EARLIER',
+				values: { before: 50_000 }
+			})
 		);
 		mount();
 		await settle();

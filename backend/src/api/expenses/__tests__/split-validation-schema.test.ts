@@ -237,7 +237,7 @@ describe('updateSplitSchema — shares the same refinement', () => {
     expect(r.success).toBe(valid);
     if (!r.success) {
       expect(r.error.issues[0]?.message).toBe(
-        'The split total must be more than 0 and at most 1,000,000'
+        'The split total must be more than 0 and at most 1000000'
       );
     }
   });
