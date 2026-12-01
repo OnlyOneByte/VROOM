@@ -5,7 +5,8 @@ import { createRawSnippet } from 'svelte';
 vi.mock('$app/state', () => ({
 	get page() {
 		return { url: new URL('http://localhost/dashboard') };
-	}
+	},
+	updated: { current: false, check: vi.fn() }
 }));
 vi.mock('$app/navigation', () => ({
 	goto: vi.fn(),

@@ -1,7 +1,8 @@
 # Testing External APIs — inject a client, don't `mock.module`
 
 VROOM talks to third-party APIs: Google Drive, Google Sheets, Google Photos, S3,
-and the VLM/LLM adapters (Anthropic, Gemini, OpenAI-compatible). Tests must NEVER
+WebDAV servers, OIDC sign-in providers, the VLM/LLM adapters (Anthropic, Gemini,
+OpenAI-compatible) and the local OCR engine (tesseract.js). Tests must NEVER
 hit a real one: no network, no credentials, deterministic.
 
 ## The trap: `mock.module` leaks across files
@@ -13,8 +14,8 @@ stubbed VROOM module means the test exercises a hand-written *re-implementation*
 instead of the shipping code.
 
 **Rule: never `mock.module` a VROOM module.** Mocking a *third-party* package you
-never test directly is tolerable, but the tree has no `mock.module` calls left; the
-S3 ones were removed in #1701. Prefer the patterns below.
+never test directly is tolerable, but the tree has no `mock.module` calls left.
+Prefer the patterns below.
 
 ## Pattern 1 — constructor-inject the client (SDK-object APIs)
 
@@ -59,9 +60,9 @@ stubFetch(() => new Response('overloaded', { status: 529 }));
 await expect(provider.extractReceipt(IMAGE)).rejects.toThrow(/HTTP 529/);
 ```
 
-## The fakes: `src/test-helpers/fake-google-clients.ts`
+## The fakes: `src/test-helpers/`
 
-In-memory `drive_v3.Drive` + `sheets_v4.Sheets` backed by one shared
+`fake-google-clients.ts`: in-memory `drive_v3.Drive` + `sheets_v4.Sheets` backed by one shared
 `FakeGoogleStore`, shaped like the real SDK (`{ data: { … } }` responses).
 `fake-google-photos-client.ts` is the same shape for `PhotosClient`.
 
@@ -80,6 +81,19 @@ const sheets = new GoogleSheetsService('fake-refresh-token', makeFakeSheetsClien
   children with `store.childrenOf(id)` (`''` = root / no-parent). `idOf(file)`
   narrows an optional in `toEqual([…])` and fails clearly when the expected
   folder was never created.
+
+The other protocols are faked at the wire, so the shipping client code runs unchanged:
+
+- `fake-webdav-server.ts`: `startFakeWebDav()` serves an in-memory WebDAV folder on
+  `127.0.0.1` with Basic auth, and records every request (method, path, auth header,
+  length). The storage provider tests and the provider contracts use it.
+- `fake-oidc-issuer.ts`: `startFakeOidcIssuer(user)` serves discovery, the token
+  endpoint and userinfo for one user on `127.0.0.1`, and records the token requests. It
+  only names `/authorize` in the discovery document and doesn't serve it. The OIDC
+  sign-in tests use it.
+- `fake-ocr.ts`: `fakeOcrWorker()` stands in for the tesseract.js worker and returns fixed
+  text for the receipt fixtures. `preload.ts` installs it before every test, so no test
+  loads the real OCR model.
 
 ## Resilience is a first-class test target
 

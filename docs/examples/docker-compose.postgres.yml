@@ -1,4 +1,4 @@
-# Opt-in Postgres instead of the SQLite file (#1635). Use it on top of docker-compose.yml:
+# Opt-in Postgres instead of the SQLite file. Use it on top of docker-compose.yml:
 #   docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d
 # Postgres stays on the stack's own network and publishes no port, so only the backend can reach it.
 # Set POSTGRES_PASSWORD in .env (letters and digits only, since it is part of DATABASE_URL).

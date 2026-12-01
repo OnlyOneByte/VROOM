@@ -34,7 +34,7 @@ afterEach(async () => {
 
 describe('the SQLite to Postgres move script', () => {
   test('a backup restored with Replace All keeps every table row count', async () => {
-    const dir = process.env.KIROCREW_SCRATCH ?? process.env.TMPDIR ?? '/tmp';
+    const dir = process.env.TMPDIR ?? '/tmp';
     const before = join(dir, `move-before-${process.pid}.zip`);
     const after = join(dir, `move-after-${process.pid}.zip`);
     await exportBackup(base, session, before);
@@ -44,7 +44,7 @@ describe('the SQLite to Postgres move script', () => {
   }, 60_000);
 
   test('the account to move into comes from the sign-up path with a working session', async () => {
-    const dir = process.env.KIROCREW_SCRATCH ?? process.env.TMPDIR ?? '/tmp';
+    const dir = process.env.TMPDIR ?? '/tmp';
     const empty = join(dir, `move-signup-${process.pid}.zip`);
     const moved = await signUpSession();
     const me = await fetch(`${base}/api/v1/auth/me`, {
@@ -62,7 +62,7 @@ describe('the SQLite to Postgres move script', () => {
   }, 60_000);
 
   test('a backup with rows missing after the move is reported table by table', async () => {
-    const dir = process.env.KIROCREW_SCRATCH ?? process.env.TMPDIR ?? '/tmp';
+    const dir = process.env.TMPDIR ?? '/tmp';
     const before = join(dir, `move-full-${process.pid}.zip`);
     const after = join(dir, `move-empty-${process.pid}.zip`);
     await exportBackup(base, session, before);
@@ -79,7 +79,7 @@ describe('the SQLite to Postgres move script', () => {
 
 describe('the move script command line', () => {
   test('a session command prints only the session id on stdout, even with info logging', () => {
-    const dir = process.env.KIROCREW_SCRATCH ?? process.env.TMPDIR ?? '/tmp';
+    const dir = process.env.TMPDIR ?? '/tmp';
     const { TEST_DB: _testDb, ...env } = process.env;
     const run = Bun.spawnSync(['bun', 'src/db/postgres-move-smoke.ts', 'session-postgres'], {
       cwd: join(import.meta.dir, '..', '..', '..'),
