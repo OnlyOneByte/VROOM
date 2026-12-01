@@ -17,7 +17,9 @@ const cacheVehicles = vi.fn();
 const currentOfflineQueueOwner = vi.fn(() => 'u1');
 const updateCachedVehicle = vi.fn();
 const removeCachedVehicle = vi.fn();
+const addCachedVehicle = vi.fn();
 vi.mock('#lib/utils/offline-storage.ts', () => ({
+	addCachedVehicle,
 	cacheVehicles,
 	currentOfflineQueueOwner,
 	updateCachedVehicle,
@@ -34,6 +36,7 @@ beforeEach(() => {
 	currentOfflineQueueOwner.mockReturnValue('u1');
 	updateCachedVehicle.mockClear();
 	removeCachedVehicle.mockClear();
+	addCachedVehicle.mockClear();
 });
 
 describe('vehicleApi.getFinancing', () => {
@@ -186,6 +189,22 @@ describe('vehicleApi keeps the offline vehicle cache current', () => {
 		put.mockResolvedValueOnce({ id: 'v1', nickname: 'Daily' });
 		await vehicleApi.updateVehicle('v1', { nickname: 'Daily' });
 		expect(updateCachedVehicle).toHaveBeenCalledWith({ id: 'v1', nickname: 'Daily' }, 'u1');
+	});
+
+	test('a created vehicle joins the cache, tagged with the account that asked', async () => {
+		let reply!: (value: unknown) => void;
+		post.mockReturnValueOnce(new Promise(resolve => (reply = resolve)));
+		const pending = vehicleApi.createVehicle({ make: 'Mazda' });
+		await Promise.resolve();
+		currentOfflineQueueOwner.mockReturnValue('u2');
+		reply({ id: 'v9', make: 'Mazda' });
+		await pending;
+		expect(addCachedVehicle).toHaveBeenCalledWith({ id: 'v9', make: 'Mazda' }, 'u1');
+
+		addCachedVehicle.mockClear();
+		post.mockRejectedValueOnce(new ApiError('Bad request', 400));
+		await expect(vehicleApi.createVehicle({})).rejects.toThrow();
+		expect(addCachedVehicle).not.toHaveBeenCalled();
 	});
 
 	test('a delete removes the vehicle from the cache only once the server agrees', async () => {

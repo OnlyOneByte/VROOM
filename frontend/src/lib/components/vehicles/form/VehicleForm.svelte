@@ -612,11 +612,7 @@
 					type: 'success',
 					message: 'Vehicle added successfully!'
 				});
-				const isFirstCar = await vehicleApi.getVehicles().then(
-					vehicles => vehicles.length === 1,
-					() => false
-				);
-				goto(resolve(isFirstCar ? routes.dashboard : routes.vehicles));
+				goto(resolve(paramRoutes.vehicle, { id: savedVehicle.id }));
 			}
 		} catch (error) {
 			if (!confirmUnitChange && needsUnitChangeConfirmation(error)) {

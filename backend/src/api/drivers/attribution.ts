@@ -70,10 +70,20 @@ export async function attributedDriver(
   requested: string | null | undefined,
   current?: string | null
 ): Promise<string | null | undefined> {
+  const vehicle = await repos().vehicles.findById(vehicleId);
+  return attributedDriverFor(c, vehicleId, vehicle, requested, current);
+}
+
+export async function attributedDriverFor(
+  c: Context,
+  vehicleId: string,
+  vehicle: { carShareEnabled: boolean } | null,
+  requested: string | null | undefined,
+  current?: string | null
+): Promise<string | null | undefined> {
   const db = appContext().asyncDb;
   const userId = c.get('user').id;
   const creating = current === undefined;
-  const vehicle = await repos().vehicles.findById(vehicleId);
   if (!vehicle?.carShareEnabled) {
     if (requested) throw new ValidationError('Car sharing is off for this vehicle');
     return creating ? null : undefined;

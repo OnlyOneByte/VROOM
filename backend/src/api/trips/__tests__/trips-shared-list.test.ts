@@ -7,6 +7,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { type Members, overrideOn, seedCar, seedMembers } from '../../../test-helpers/members';
+import { type PackedRules, rulesAllow } from '../../../test-helpers/vehicle-rules';
 
 let ctx: TestApp;
 let m: Members;
@@ -31,7 +32,7 @@ type TripRow = {
   id: string;
   vehicleId: string;
   driverId?: string | null;
-  access?: { edit: boolean; delete: boolean };
+  ownEntry?: boolean;
 };
 
 async function listedBy(member: Members['viewer']): Promise<TripRow[]> {
@@ -80,7 +81,7 @@ describe('trip rows for members of a shared car', () => {
     expect(own?.['userId']).toBe(ctx.user.id);
   });
 
-  test('say what each member may do with each trip', async () => {
+  test('say which trips the member logged, without naming anyone', async () => {
     const res = await m.editor.request('POST', '/api/v1/trips', {
       vehicleId: CAR,
       startOdometer: 160,
@@ -90,22 +91,23 @@ describe('trip rows for members of a shared car', () => {
     });
     expect(res.status).toBe(201);
     const created = (await json<DataEnvelope<TripRow>>(res)).data;
-    expect(created.access).toEqual({ edit: true, delete: true });
+    expect(created.ownEntry).toBe(true);
 
     const rows = await listedBy(m.editor);
-    const ownersTrip = rows.find((row) => row.id !== created.id);
-    expect(ownersTrip?.access).toEqual({ edit: true, delete: false });
-    expect((await listedBy(m.viewer))[0]?.access).toEqual({ edit: false, delete: false });
+    expect(rows.find((row) => row.id !== created.id)?.ownEntry).toBe(false);
+    expect((await listedBy(m.viewer)).every((row) => row.ownEntry === false)).toBe(true);
   });
 
-  test('shared cars say whether the member may log trips on them', async () => {
-    const writes = async (member: Members['viewer']) => {
+  test("shared cars carry the member's rules for logging and removing trips", async () => {
+    const rulesOf = async (member: Members['viewer']) => {
       const res = await member.request('GET', '/api/v1/vehicles?include=shared');
-      const list = (
-        await json<DataEnvelope<{ id: string; sharedAccess?: { writesTrips: boolean } }[]>>(res)
-      ).data;
-      return list.find((v) => v.id === CAR)?.sharedAccess?.writesTrips;
+      const list = (await json<DataEnvelope<{ id: string; rules: PackedRules }[]>>(res)).data;
+      return list.find((v) => v.id === CAR)?.rules;
     };
+    const writes = async (member: Members['viewer']) =>
+      rulesAllow(await rulesOf(member), 'vehicle.trip.write');
+    expect(rulesAllow(await rulesOf(m.editor), 'vehicle.trip.delete')).toBe(false);
+    expect(rulesAllow(await rulesOf(m.editor), 'vehicle.trip.delete_own')).toBe(true);
     expect(await writes(m.viewer)).toBe(false);
     expect(await writes(m.editor)).toBe(true);
     await overrideOn(ctx, CAR, m.viewer, 'vehicle.trip.write', 'allow');

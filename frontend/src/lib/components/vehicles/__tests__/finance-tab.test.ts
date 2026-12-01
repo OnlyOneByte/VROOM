@@ -175,7 +175,8 @@ describe('FinanceTab for a shared vehicle', () => {
 	test('says the loan is private when the sharee cannot see it', () => {
 		mount(
 			makeVehicle(undefined, {
-				sharedAccess: { level: 'viewer', sharedBy: 'Sam', seesFinancials: false }
+				sharedAccess: { level: 'viewer', sharedBy: 'Sam' },
+				rules: [['vehicle.expense.read', 'all']]
 			}),
 			{ isOwner: false }
 		);
@@ -186,7 +187,8 @@ describe('FinanceTab for a shared vehicle', () => {
 	test('shows no active financing to a sharee who can see loan details', () => {
 		mount(
 			makeVehicle(undefined, {
-				sharedAccess: { level: 'editor', sharedBy: 'Sam', seesFinancials: true }
+				sharedAccess: { level: 'editor', sharedBy: 'Sam' },
+				rules: [['vehicle.financing.read', 'all']]
 			}),
 			{ isOwner: false }
 		);

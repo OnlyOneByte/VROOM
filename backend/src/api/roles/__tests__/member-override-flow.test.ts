@@ -7,6 +7,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { type Members, seedCar, seedMembers } from '../../../test-helpers/members';
+import { type PackedRules, rulesAllow } from '../../../test-helpers/vehicle-rules';
 
 const CAR = 'flow-car';
 
@@ -35,8 +36,8 @@ const logTrip = (request: Members['editor']['request']) => {
 
 async function writesTrips(): Promise<boolean> {
   const res = await m.editor.request('GET', `/api/v1/vehicles/${CAR}`);
-  const body = await json<DataEnvelope<{ sharedAccess: { writesTrips: boolean } }>>(res);
-  return body.data.sharedAccess.writesTrips;
+  const body = await json<DataEnvelope<{ rules: PackedRules }>>(res);
+  return rulesAllow(body.data.rules, 'vehicle.trip.write');
 }
 
 type Person = { userId: string; overrides: { permission: string; effect: string }[] };

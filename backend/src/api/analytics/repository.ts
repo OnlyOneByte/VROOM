@@ -23,7 +23,7 @@ import {
   vehicleFinancing,
   vehicles,
 } from '../../db/schema';
-import { ELECTRIC_FUEL_TYPES, isElectricFuelType } from '../../db/types';
+import { ELECTRIC_FUEL_TYPES, type ExpenseCategory, isElectricFuelType } from '../../db/types';
 import { DatabaseError, ValidationError } from '../../errors';
 import { DEFAULT_UNIT_PREFERENCES, parseUnitPreferences, type UnitPreferences } from '../../types';
 import {
@@ -97,6 +97,40 @@ import { isTermInForce, termInForceAt } from '../insurance/in-force';
 export type { FuelEfficiencyPoint } from '../../utils/analytics-charts';
 
 export type VehicleFilter = readonly string[] | undefined;
+
+export type TcoBucket =
+  | 'financingInterest'
+  | 'insuranceCost'
+  | 'fuelCost'
+  | 'maintenanceCost'
+  | 'otherCosts';
+
+const TCO_BUCKET_BY_CATEGORY: Record<ExpenseCategory, TcoBucket> = {
+  fuel: 'fuelCost',
+  maintenance: 'maintenanceCost',
+  financial: 'otherCosts',
+  regulatory: 'otherCosts',
+  enhancement: 'otherCosts',
+  misc: 'otherCosts',
+};
+
+const TCO_BUCKET_BY_FINANCIAL_SOURCE: Partial<Record<string, TcoBucket>> = {
+  financing: 'financingInterest',
+  insurance_term: 'insuranceCost',
+};
+
+export function tcoBucket(category: string, sourceType: string | null): TcoBucket {
+  if (
+    category === 'financial' &&
+    sourceType &&
+    Object.hasOwn(TCO_BUCKET_BY_FINANCIAL_SOURCE, sourceType)
+  ) {
+    return TCO_BUCKET_BY_FINANCIAL_SOURCE[sourceType] ?? 'otherCosts';
+  }
+  return Object.hasOwn(TCO_BUCKET_BY_CATEGORY, category)
+    ? TCO_BUCKET_BY_CATEGORY[category as ExpenseCategory]
+    : 'otherCosts';
+}
 
 function termVehicleIds(
   junctionRows: Array<{ termId: string; vehicleId: string }>,
@@ -1379,28 +1413,16 @@ export class AnalyticsRepository {
       expenseAmount: number;
       sourceType: string | null;
     }>
-  ): {
-    financingInterest: number;
-    insuranceCost: number;
-    fuelCost: number;
-    maintenanceCost: number;
-    otherCosts: number;
-  } {
-    let financingInterest = 0;
-    let insuranceCost = 0;
-    let fuelCost = 0;
-    let maintenanceCost = 0;
-    let otherCosts = 0;
-    for (const row of rows) {
-      if (row.category === 'financial' && row.sourceType === 'financing')
-        financingInterest += row.expenseAmount;
-      else if (row.category === 'financial' && row.sourceType === 'insurance_term')
-        insuranceCost += row.expenseAmount;
-      else if (row.category === 'fuel') fuelCost += row.expenseAmount;
-      else if (row.category === 'maintenance') maintenanceCost += row.expenseAmount;
-      else otherCosts += row.expenseAmount;
-    }
-    return { financingInterest, insuranceCost, fuelCost, maintenanceCost, otherCosts };
+  ): Record<TcoBucket, number> {
+    const totals: Record<TcoBucket, number> = {
+      financingInterest: 0,
+      insuranceCost: 0,
+      fuelCost: 0,
+      maintenanceCost: 0,
+      otherCosts: 0,
+    };
+    for (const row of rows) totals[tcoBucket(row.category, row.sourceType)] += row.expenseAmount;
+    return totals;
   }
 
   private computeTCOTotal(
