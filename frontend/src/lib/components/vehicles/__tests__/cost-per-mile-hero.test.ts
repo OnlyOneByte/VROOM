@@ -41,7 +41,7 @@ describe('CostPerMileHero', () => {
 		);
 		expect(screen.getByRole('list')).toHaveTextContent(/Running 13¢\s*Ownership 45¢/);
 		const dial = screen.getByRole('img', {
-			name: 'True cost per mile, all in: 58¢; running 13¢, ownership 45¢'
+			name: 'True cost per mile, all in: 58¢; running 13¢, ownership 45¢; on a 0 to 80¢ scale'
 		});
 		expect(dial).toHaveTextContent('ALL-IN ¢ / MI');
 		expect(screen.getByRole('img', { name: '$501' })).toBeInTheDocument();
@@ -69,7 +69,9 @@ describe('CostPerMileHero', () => {
 		expect(screen.getByTestId('cost-sentence')).toHaveTextContent(
 			'This car costs €0.20 a km to run over 1,500 km. No ownership costs logged yet.'
 		);
-		const dial = screen.getByRole('img', { name: 'True cost per km: €0.20, all running' });
+		const dial = screen.getByRole('img', {
+			name: 'True cost per km: €0.20, all running; on a 0 to €0.80 scale'
+		});
 		expect(dial).toHaveTextContent('ALL-IN EUR / KM');
 		expect(screen.getByRole('list')).not.toHaveTextContent('Ownership');
 	});
@@ -83,7 +85,7 @@ describe('CostPerMileHero', () => {
 			distanceUnit: 'miles'
 		});
 
-		screen.getByRole('img', { name: /all in: 90¢/ });
+		screen.getByRole('img', { name: /all in: 90¢.*; on a 0 to \$1\.20 scale$/ });
 		const labels = [...container.querySelectorAll('text.dial-figure')].map(t => t.textContent);
 		expect(labels).toEqual(['0', '30', '60', '90', '120']);
 	});
@@ -120,7 +122,7 @@ describe('CostPerMileHero', () => {
 		);
 		expect(screen.getByRole('list')).toHaveTextContent(/Running \$2\.13\s*Ownership 83¢/);
 		const dial = screen.getByRole('img', {
-			name: 'True cost per mile, all in: $2.96; running $2.13, ownership 83¢'
+			name: 'True cost per mile, all in: $2.96; running $2.13, ownership 83¢; on a 0 to $4.00 scale'
 		});
 		expect(dial).toHaveTextContent('ALL-IN USD / MI');
 		expect(dial).not.toHaveTextContent('296');

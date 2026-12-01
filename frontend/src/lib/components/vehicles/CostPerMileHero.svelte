@@ -70,15 +70,17 @@
 		const factor = inCents ? 100 : 1;
 		const running = perDistance.running * factor;
 		const ownership = owns ? perDistance.ownership * factor : 0;
+		const max = dialMax(running + ownership, inCents ? 80 : 0.8);
+		const scale = `on a 0 to ${rate(max / factor)} scale`;
 		return {
 			running,
 			ownership,
 			value: rate(all),
-			max: dialMax(running + ownership, inCents ? 80 : 0.8),
+			max,
 			caption: `ALL-IN ${inCents ? '¢' : currency} / ${km ? 'KM' : 'MI'}`,
 			label: owns
-				? `True cost per ${unitName}, all in: ${rate(all)}; running ${rate(perDistance.running)}, ownership ${rate(perDistance.ownership)}`
-				: `True cost per ${unitName}: ${rate(all)}, all running`
+				? `True cost per ${unitName}, all in: ${rate(all)}; running ${rate(perDistance.running)}, ownership ${rate(perDistance.ownership)}; ${scale}`
+				: `True cost per ${unitName}: ${rate(all)}, all running; ${scale}`
 		};
 	});
 

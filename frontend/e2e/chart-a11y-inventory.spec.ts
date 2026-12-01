@@ -11,7 +11,9 @@ interface Result {
 	table: boolean | null;
 }
 
-const KNOWN_GAPS = new Set(['Vehicle: Overview › dial']);
+const KNOWN_GAPS = new Set<string>();
+
+const RANGE = /\d[^;,]*?\b(?:to|of)\b[^;,]*?\d|\d\s*[–-]\s*\d/i;
 
 const done = (r: Result) => r.textAlternative && r.keyboard !== false && r.table !== false;
 
@@ -54,8 +56,14 @@ async function inventory(page: Page, view: string): Promise<Result[]> {
 	const dials = page.locator('[data-slot="dial"]:visible');
 	for (let i = 0; i < (await dials.count()); i++) {
 		const label = (await dials.nth(i).getAttribute('aria-label')) ?? '';
-		const valueAndRange = /\d/.test(label) && /\bscale\b.*\d/i.test(label);
-		results.push({ view, chart: 'dial', textAlternative: valueAndRange, keyboard: null, table: null });
+		const valueAndRange = /\d/.test(label) && RANGE.test(label);
+		results.push({
+			view,
+			chart: `dial ${i + 1}`,
+			textAlternative: valueAndRange,
+			keyboard: null,
+			table: null
+		});
 	}
 	return results;
 }
@@ -113,6 +121,8 @@ test.describe('Chart accessibility inventory', () => {
 			});
 			console.log(`[chart-a11y] ${JSON.stringify(results)}`);
 			expect(results.length).toBeGreaterThan(0);
+			const names = results.map(r => r.chart);
+			expect(names.filter((name, i) => names.indexOf(name) !== i)).toEqual([]);
 			const known = (r: Result) => KNOWN_GAPS.has(`${r.view} › ${r.chart}`);
 			expect(results.filter(r => !done(r) && !known(r))).toEqual([]);
 			expect(results.filter(r => done(r) && known(r))).toEqual([]);

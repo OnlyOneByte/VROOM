@@ -171,6 +171,17 @@ describe('AppPieChart', () => {
 		expect(items[1]).not.toHaveClass('bg-muted');
 	});
 
+	test('the Table view lists every slice with its value and share', async () => {
+		await mount();
+		await fireEvent.click(screen.getByRole('button', { name: 'Table' }));
+		const rows = within(screen.getByRole('table')).getAllByRole('row');
+		expect(rows.map(row => row.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+			'Categories Value',
+			'Fuel $1,234.50, 61.7%',
+			'Maintenance $765.50, 38.3%'
+		]);
+	});
+
 	test('nothing chart-related renders until the card scrolls into view', async () => {
 		vi.stubGlobal(
 			'IntersectionObserver',

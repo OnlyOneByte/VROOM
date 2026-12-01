@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { type Page, expect, test } from '@playwright/test';
 import { ANALYTICS_SUMMARY, addSessionCookie, mockApi } from './support/mock-api';
-import { mockAnalytics } from './support/mock-analytics';
+import { AUGUST, MOCK_YEAR, mockAnalytics } from './support/mock-analytics';
 import { scanA11y } from './support/axe';
 
 
@@ -418,17 +418,19 @@ test.describe('Analytics', () => {
 		await page.keyboard.press('Enter');
 
 		const panel = page.getByRole('dialog');
-		await expect(panel.getByRole('heading', { name: 'Aug ’26' })).toBeVisible();
-		await expect(page).toHaveURL(/sel=2026-08/);
+		await expect(panel.getByRole('heading', { name: AUGUST })).toBeVisible();
+		await expect(page).toHaveURL(new RegExp(`sel=${MOCK_YEAR}-08`));
 		const largest = panel.getByRole('list', { name: 'Largest expenses' });
 		await expect(largest.getByText('Brake pads')).toBeVisible();
 		await expect(largest.getByText('Fuel & charging')).toBeVisible();
 		await expect(panel.getByRole('list', { name: 'Split of this period' })).toBeVisible();
 		await expect(panel.getByRole('link', { name: /Open in Expenses/ })).toHaveAttribute(
 			'href',
-			/category=fuel%2Cmaintenance%2Cregulatory%2Cenhancement%2Cmisc&startDate=2026-08-01&endDate=2026-08-31/
+			new RegExp(
+				`category=fuel%2Cmaintenance%2Cregulatory%2Cenhancement%2Cmisc&startDate=${MOCK_YEAR}-08-01&endDate=${MOCK_YEAR}-08-31`
+			)
 		);
-		await expect(page.getByRole('navigation', { name: 'Drill path' })).toContainText('Aug ’26');
+		await expect(page.getByRole('navigation', { name: 'Drill path' })).toContainText(AUGUST);
 
 		await page.keyboard.press('Escape');
 		await expect(panel).toBeHidden();
@@ -476,9 +478,9 @@ test.describe('Analytics', () => {
 
 	test('a tag bar takes its value from the expenses, counted once', async ({ page }) => {
 		await mockAnalytics(page);
-		await page.goto('/analytics?split=tag&sel=2026-08');
+		await page.goto(`/analytics?split=tag&sel=${MOCK_YEAR}-08`);
 		const panel = page.getByRole('dialog');
-		await expect(panel.getByRole('heading', { name: 'Aug ’26' })).toBeVisible();
+		await expect(panel.getByRole('heading', { name: AUGUST })).toBeVisible();
 		await expect(panel.getByText('$230.00', { exact: true })).toBeVisible();
 		await expect(panel.getByText(/below your average|above your average/)).toHaveCount(0);
 	});
@@ -514,8 +516,8 @@ test.describe('Analytics', () => {
 		const insights = page.getByRole('region', { name: 'Things we noticed' });
 		await insights.scrollIntoViewIfNeeded();
 		await insights.getByRole('button', { name: 'Show in chart: Record month' }).click();
-		await expect(page).toHaveURL(/sel=2026-08/);
-		await expect(page.getByRole('dialog').getByRole('heading', { name: 'Aug ’26' })).toBeVisible();
+		await expect(page).toHaveURL(new RegExp(`sel=${MOCK_YEAR}-08`));
+		await expect(page.getByRole('dialog').getByRole('heading', { name: AUGUST })).toBeVisible();
 	});
 
 	test('each car on its own draws one panel per car on a shared scale', async ({ page }) => {
