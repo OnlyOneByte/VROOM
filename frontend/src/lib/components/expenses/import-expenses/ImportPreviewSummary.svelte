@@ -3,8 +3,10 @@
 	import { Alert, AlertDescription } from '#lib/components/ui/alert/index.ts';
 	import type { ExpenseImportResult } from '#lib/services/expense-api.ts';
 	import PreviewUpdatingOverlay from './PreviewUpdatingOverlay.svelte';
+	import ImportPreviewSample from './ImportPreviewSample.svelte';
 
 	interface Props {
+		sourceLabel?: string | undefined;
 		isPreviewing: boolean;
 		preview: ExpenseImportResult | null;
 		errorRows: ExpenseImportResult['rows'];
@@ -16,6 +18,7 @@
 	}
 
 	let {
+		sourceLabel,
 		isPreviewing,
 		preview,
 		errorRows,
@@ -50,6 +53,8 @@
 				</span>
 			{/if}
 		</div>
+
+		<ImportPreviewSample {preview} {sourceLabel} />
 
 		{#if preview.currencyWarning}
 			<Alert variant="warning" role="status" class="mt-3" data-testid="import-currency-warning">

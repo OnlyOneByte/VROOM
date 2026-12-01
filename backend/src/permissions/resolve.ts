@@ -266,7 +266,10 @@ export function createResolver(actor: Actor, source: GrantSource): Resolver {
 
 export interface AsyncGrantSource {
   serverGrants(userId: string): Promise<ScopeGrants>;
-  vehicleFacts(userId: string, vehicleId: string): Promise<VehicleFacts | null>;
+  vehiclesFacts(
+    userId: string,
+    vehicleIds: readonly string[]
+  ): Promise<ReadonlyMap<string, VehicleFacts | null>>;
 }
 
 export interface LoadingResolver extends Resolver {
@@ -288,10 +291,15 @@ export function createLoadingResolver(actor: Actor, source: AsyncGrantSource): L
   });
   const load = async (resources: readonly Resource[]): Promise<void> => {
     server ??= await source.serverGrants(actor.userId);
+    const missing = new Set<string>();
     for (const resource of resources) {
-      if (resource.kind !== 'vehicle' || vehicles.has(resource.vehicleId)) continue;
-      vehicles.set(resource.vehicleId, await source.vehicleFacts(actor.userId, resource.vehicleId));
+      if (resource.kind === 'vehicle' && !vehicles.has(resource.vehicleId)) {
+        missing.add(resource.vehicleId);
+      }
     }
+    if (missing.size === 0) return;
+    const loaded = await source.vehiclesFacts(actor.userId, [...missing]);
+    for (const vehicleId of missing) vehicles.set(vehicleId, loaded.get(vehicleId) ?? null);
   };
   return { ...resolver, load };
 }

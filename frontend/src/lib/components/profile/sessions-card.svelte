@@ -15,11 +15,8 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { authApi, type SignInSession } from '#lib/services/auth-api.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
-	import {
-		capitalize,
-		formatCompactRelativeTime,
-		formatRelativeTime
-	} from '#lib/utils/formatters.ts';
+	import { formatCompactRelativeTime, formatRelativeTime } from '#lib/utils/formatters.ts';
+	import { authProviderName } from '#lib/constants/auth-providers.ts';
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 
 	interface Props {
@@ -72,10 +69,7 @@
 
 	function origin(session: SignInSession) {
 		const started = at(session.createdAt);
-		const method = session.signInMethod
-			? (providers.find(p => p.id === session.signInMethod)?.displayName ??
-				capitalize(session.signInMethod))
-			: null;
+		const method = session.signInMethod ? authProviderName(session.signInMethod, providers) : null;
 		const signedIn = [
 			started ? `Signed in ${formatRelativeTime(started).toLowerCase()}` : method && 'Signed in',
 			method && `with ${method}`

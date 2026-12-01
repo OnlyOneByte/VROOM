@@ -395,6 +395,7 @@ src/utils/__tests__/date-input.test.ts
 src/utils/__tests__/duplicate-vehicle-ids.test.ts
 src/utils/__tests__/input-bounds.test.ts
 src/utils/__tests__/money-capture.test.ts
+src/utils/__tests__/readable-vehicles-statements.test.ts
 src/utils/__tests__/request-body.test.ts
 src/utils/__tests__/text-field-constraints.test.ts
 src/utils/__tests__/vehicle-access.test.ts

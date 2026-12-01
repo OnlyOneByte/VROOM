@@ -66,6 +66,16 @@
 		batches = await driverApi.backfills(vehicleId).catch(() => []);
 	}
 
+	function focusIsUnclaimed(): boolean {
+		const active = document.activeElement;
+		return (
+			!active ||
+			active === document.body ||
+			active.matches('[role="dialog"]') ||
+			!!active.closest('[data-slot="load-error-card"]')
+		);
+	}
+
 	function loadPreview(wanted: BackfillRequest | null): Promise<void> {
 		const mine = ++latest;
 		preview = null;
@@ -75,7 +85,7 @@
 			.then(async result => {
 				if (mine !== latest) return;
 				preview = result;
-				if (previewFailed) {
+				if (previewFailed && focusIsUnclaimed()) {
 					await tick();
 					focusNextStep();
 				}
@@ -113,8 +123,7 @@
 				message: `Filled in ${done.total} ${done.total === 1 ? 'entry' : 'entries'}.`
 			});
 			await refresh();
-			const again = request;
-			preview = again ? await driverApi.previewBackfill(vehicleId, again) : null;
+			await loadPreview(request);
 		} catch (error) {
 			appStore.showError(`Couldn't fill in the drivers. ${userFacingErrorMessage(error)}`);
 		} finally {
@@ -131,7 +140,7 @@
 				message: `Undid ${reverted} of ${batch.total}.`
 			});
 			await refresh();
-			if (request) preview = await driverApi.previewBackfill(vehicleId, request);
+			await loadPreview(request);
 		} catch (error) {
 			appStore.showError(`Couldn't undo it. ${userFacingErrorMessage(error)}`);
 		} finally {

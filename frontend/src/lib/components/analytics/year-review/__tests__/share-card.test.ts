@@ -216,14 +216,38 @@ describe('drawing the card', () => {
 		const drawn = calls.map(c => c.text).join(' | ');
 		expect(drawn).toContain(model.hero.value);
 		expect(drawn).toContain(model.bars[3]!.label);
-		expect(drawn).toContain('VROOM');
+		expect(drawn).not.toContain('VROOM');
 		for (const call of calls) {
+			ctx.font = call.font;
 			expect(call.x).toBeGreaterThanOrEqual(0);
 			expect(call.x + ctx.measureText(call.text).width).toBeLessThanOrEqual(CARD_WIDTH);
 			expect(call.y).toBeLessThan(CARD_HEIGHT);
 			expect(SHARE_CARD_FONTS as readonly string[]).toContain(call.font);
-			expect([colors.text, colors.muted]).toContain(call.color);
+			expect([colors.text, colors.muted, colors.bar]).toContain(call.color);
 		}
+	});
+
+	it('signs the card with the app wordmark: spaced figure letters with the accent O', () => {
+		const model = buildShareCard(input(), DEFAULT_SHARE_OPTIONS);
+		const { ctx, calls } = fakeContext();
+
+		drawShareCard(ctx as unknown as CanvasRenderingContext2D, model, colors);
+
+		const mark = calls.slice(-5);
+		expect(mark.map(c => c.text).join('')).toBe('VROOM');
+		expect(new Set(mark.map(c => c.font))).toEqual(new Set(['700 48px "Barlow Condensed"']));
+		expect(mark.map(c => c.color)).toEqual([
+			colors.text,
+			colors.text,
+			colors.bar,
+			colors.text,
+			colors.text
+		]);
+		const gaps = mark
+			.slice(1)
+			.map((c, i) => c.x - mark[i]!.x - ctx.measureText(mark[i]!.text).width);
+		for (const gap of gaps) expect(gap).toBeCloseTo(14.4);
+		expect(calls.some(c => c.text === 'VROOM')).toBe(false);
 	});
 
 	it('shortens a label too long for its row rather than running off the card', () => {
