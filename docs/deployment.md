@@ -692,6 +692,13 @@ holding your `docker-compose.yml` and `.env`:
 
 The Portainer stack bundles Tugtainer, which does the same hourly for labelled containers.
 
+#### Upgrading to 0.1.0
+
+- **The backend port is published on `127.0.0.1` only.** A browser that called the backend at
+  `<server-ip>:3001` with no proxy in front stops working. Put a reverse proxy or the tunnel in
+  front, or delete the `127.0.0.1:` prefix in your copy of the compose file (see the note under
+  [Quick Start](#quick-start)).
+
 #### Upgrading to 0.2.0
 
 - **Assistant questions about a shared car are off by default.** From 0.2.0, a member
@@ -764,7 +771,9 @@ An admin chooses who can create an account. The setting lives in Settings → Se
 | Closed | never |
 
 - **The first account** on an empty server always becomes admin, in any mode, and the server starts in **invite only**. With `ADMIN_EMAILS` set, only a listed email becomes that first admin; anyone else is held to the mode.
-- **A server first run on a version older than 0.1.0** keeps **open** sign-up when it upgrades, and at the first startup its oldest account that is neither disabled nor waiting becomes admin. With `ADMIN_EMAILS` set, startup assigns no one: the first listed account to sign in with that verified email becomes admin. This happens once: a server whose admin is later removed gets no new one by itself.
+- **A SQLite server that already had accounts before sign-up modes existed** keeps **open** sign-up
+  (the migration that adds sign-up modes sets it only for such a database). Every other server,
+  including any on Postgres, starts in **invite only**. At the first startup its oldest account that is neither disabled nor waiting becomes admin. With `ADMIN_EMAILS` set, startup assigns no one: the first listed account to sign in with that verified email becomes admin. This happens once: a server whose admin is later removed gets no new one by itself.
 - **Allowed email domains:** when the list is set, only those exact domains can sign up, so `example.com` doesn't admit `sub.example.com`. A server invite from an admin still admits any email; a vehicle-share invite doesn't.
 - **Server invites:** an admin invites an email for 1 to 90 days, 7 by default. An invite works once, matches the email exactly (lower-cased), and can be revoked while it is open. A closed server refuses invites too.
 - **A refused sign-in** creates no account and returns to the sign-in page with `auth_error=signup_closed`, `signup_invite_required` or `signup_domain_not_allowed`.

@@ -69,7 +69,7 @@ takes settings only, and an OAuth provider takes two production files;
 `AuthenticationError` (401), `ForbiddenError` (403), `DemoReadOnlyError` (403),
 `AccountPendingError` (403), `NotFoundError` (404), `ConflictError` (409),
 `ExpenseChangedError` (409), `PayloadTooLargeError` (413), `UnprocessableEntityError` (422),
-`OpenInvitesFullError` (429, too many open server invites),
+`OpenInvitesFullError` (429, too many open share invites for one vehicle),
 `DatabaseError` (500), and `ScopeNotLoadedError` (500). Sync and provider failures use a separate `SyncError` carrying a
 `SyncErrorCode` (`AUTH_INVALID`, `NETWORK_ERROR`, `QUOTA_EXCEEDED`, `PERMISSION_DENIED`,
 `CONFLICT_DETECTED`, `SYNC_IN_PROGRESS`), so callers can tell a revoked token from a
