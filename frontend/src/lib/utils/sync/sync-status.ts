@@ -1,13 +1,11 @@
-import {
-	Wifi,
-	WifiOff,
-	RefreshCw,
-	CircleCheck,
-	CircleAlert,
-	Clock,
-	ServerOff,
-	TriangleAlert
-} from '@lucide/svelte';
+import Wifi from '@lucide/svelte/icons/wifi';
+import WifiOff from '@lucide/svelte/icons/wifi-off';
+import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+import CircleCheck from '@lucide/svelte/icons/circle-check';
+import CircleAlert from '@lucide/svelte/icons/circle-exclamation-point';
+import Clock from '@lucide/svelte/icons/clock';
+import ServerOff from '@lucide/svelte/icons/server-off';
+import TriangleAlert from '@lucide/svelte/icons/triangle-exclamation-point';
 
 type LucideIcon = typeof Wifi;
 

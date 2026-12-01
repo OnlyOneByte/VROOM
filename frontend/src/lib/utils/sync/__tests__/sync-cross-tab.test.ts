@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
 
+const MODULE_LOAD_TIMEOUT_MS = 60_000;
+
 const ls = window.localStorage as Storage & { __reset: () => void };
 
 const input = {
@@ -64,7 +66,7 @@ describe('syncing with the outbox open in two tabs', () => {
 		await second.syncManager.syncAll();
 
 		expect(deliveries()).toBe(0);
-	});
+	}, MODULE_LOAD_TIMEOUT_MS);
 
 	it('sends an entry another tab added', async () => {
 		const first = await openTab();
@@ -74,5 +76,5 @@ describe('syncing with the outbox open in two tabs', () => {
 		await second.syncManager.syncAll();
 
 		expect(deliveries()).toBe(1);
-	});
+	}, MODULE_LOAD_TIMEOUT_MS);
 });

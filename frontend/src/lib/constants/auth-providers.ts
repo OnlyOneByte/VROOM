@@ -1,5 +1,5 @@
 import type { Component } from 'svelte';
-import { LogIn } from '@lucide/svelte';
+import LogIn from '@lucide/svelte/icons/log-in';
 import GoogleLogo from '#lib/components/icons/GoogleLogo.svelte';
 import GitHubLogo from '#lib/components/icons/GitHubLogo.svelte';
 import { capitalize } from '#lib/utils/formatters.ts';

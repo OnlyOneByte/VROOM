@@ -48,6 +48,8 @@ function setVisibility(state: 'visible' | 'hidden'): void {
 	document.dispatchEvent(new Event('visibilitychange'));
 }
 
+const MODULE_LOAD_TIMEOUT_MS = 60_000;
+
 async function freshGraph() {
 	vi.resetModules();
 	const storage = await import('../../offline-storage');
@@ -90,7 +92,7 @@ describe('auto-sync triggers', () => {
 			realAddDocumentListener(type, listener, options);
 		});
 		vi.useFakeTimers();
-	});
+	}, MODULE_LOAD_TIMEOUT_MS);
 
 	afterEach(() => {
 		vi.useRealTimers();
