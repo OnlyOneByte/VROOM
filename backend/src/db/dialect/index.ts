@@ -204,6 +204,31 @@ export function sqlFalse(): SQL {
   return sql`FALSE`;
 }
 
+export function aliasedColumns(table: Table, prefix: string): SQL {
+  return sql.join(
+    Object.values(getTableColumns(table)).map(
+      (column, i) => sql`${column} as ${sql.raw(`${prefix}${i}`)}`
+    ),
+    sql`, `
+  );
+}
+
+export function nullColumns(table: Table): SQL {
+  return sql.raw(
+    Object.keys(getTableColumns(table))
+      .map(() => 'null')
+      .join(', ')
+  );
+}
+
+export function decodeAliased<T>(table: Table, row: Record<string, unknown>, prefix: string): T {
+  const entries = Object.entries(getTableColumns(table)).map(([name, column], i) => {
+    const raw = row[`${prefix}${i}`];
+    return [name, raw === null || raw === undefined ? null : column.mapFromDriverValue(raw)];
+  });
+  return Object.fromEntries(entries) as T;
+}
+
 const NO_DEFAULT = Symbol('no default');
 
 function columnDefault(column: Column): unknown {

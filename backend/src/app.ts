@@ -9,7 +9,6 @@ import { adminUserRoutes } from './api/admin/users';
 import { routes as analyticsRoutes } from './api/analytics/routes';
 import { routes as assistantRoutes } from './api/assistant/routes';
 import { auditRoutes } from './api/audit/audit-routes';
-import { DEMO_USER_ID } from './api/auth/demo';
 import { routes as authRoutes } from './api/auth/routes';
 import { INSTALLED_APP_HEADER } from './api/auth/session-details';
 import { routes as calendarRoutes, redactFeedTokens } from './api/calendar/routes';
@@ -34,9 +33,9 @@ import { routes as vehicleRoutes } from './api/vehicles/routes';
 import { CONFIG } from './config';
 import { checkDatabaseHealth } from './db/connection';
 import { createErrorResponse, NotFoundError } from './errors';
-import { activityTracker, bodyLimit, errorHandler, optionalAuth, rateLimiter } from './middleware';
-import { routeGuard } from './permissions/route-guard';
-import { getClientRateKey } from './utils/client-ip';
+import { activityTracker, bodyLimit, errorHandler, optionalAuth } from './middleware';
+import { globalRateLimiter, signedOutAbuseLimiter } from './middleware/rate-limit';
+import { defersSession, routeGuard } from './permissions/route-guard';
 import { redactRequestLine } from './utils/log-redaction';
 import { logger } from './utils/logger';
 
@@ -99,21 +98,13 @@ app.use(
   })
 );
 
-const globalRateLimiter = rateLimiter({
-  ...CONFIG.rateLimit.global,
-  keyGenerator: (c) => {
-    // Keys by trusted client IP: the raw X-Forwarded-For header is spoofable.
-    const user = c.get('user');
-    if (user?.id === DEMO_USER_ID) return `global:demo:${getClientRateKey(c)}`;
-    return `global:${user?.id || getClientRateKey(c)}`;
-  },
-});
-
 app.use('/api/*', optionalAuth);
 
 app.use('/api/*', routeGuard);
 
-app.use('*', globalRateLimiter);
+app.use('*', (c, next) =>
+  defersSession(c) ? signedOutAbuseLimiter(c, next) : globalRateLimiter(c, next)
+);
 
 app.use(
   '*',

@@ -1,12 +1,15 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { getCookie } from 'hono/cookie';
 import type { User } from 'lucia';
-import type { AuthUser } from '../api/auth/lucia';
+import { type AuthUser, sessionWithGrants, withPrefetchedSession } from '../api/auth/lucia';
 import { clearSessionCookie, validateAndRefreshSession } from '../api/auth/utils';
 import { appContext } from '../app-context';
 import { AccountPendingError, AuthenticationError } from '../errors';
+import { primeRequestResolver } from '../permissions/grants';
 import type { Actor } from '../permissions/resolve';
+import { assertDemoMayUse, defersSession } from '../permissions/route-guard';
 import { logger } from '../utils/logger';
+import { globalRateLimiter } from './rate-limit';
 
 declare module 'hono' {
   interface ContextVariableMap {
@@ -15,11 +18,23 @@ declare module 'hono' {
   }
 }
 
+const deferredSessions = new WeakMap<Context, string>();
+
 export const requireAuth: MiddlewareHandler = async (c, next) => {
   const sessionId = getCookie(c, appContext().lucia.sessionCookieName);
 
   if (!sessionId) {
     throw new AuthenticationError('Authentication required');
+  }
+
+  if (defersSession(c) && !c.get('user')) {
+    deferredSessions.set(c, sessionId);
+    await next();
+    if (deferredSessions.has(c)) {
+      const limited = await resolveDeferredSession(c, null);
+      if (limited) c.res = limited;
+    }
+    return;
   }
 
   const result = await sessionFor(c, sessionId);
@@ -36,6 +51,41 @@ export const requireAuth: MiddlewareHandler = async (c, next) => {
   }
   return next();
 };
+
+export function hasDeferredSession(c: Context): boolean {
+  return deferredSessions.has(c);
+}
+
+export async function resolveDeferredSession(
+  c: Context,
+  vehicleIds: readonly string[] | null
+): Promise<Response | undefined> {
+  const sessionId = deferredSessions.get(c);
+  if (!sessionId) return undefined;
+  deferredSessions.delete(c);
+  const db = appContext().asyncDb;
+  const prefetched = vehicleIds ? await sessionWithGrants(db, sessionId, vehicleIds) : null;
+  const result = prefetched
+    ? await withPrefetchedSession(prefetched, () => sessionFor(c, sessionId))
+    : await sessionFor(c, sessionId);
+  if (!result) {
+    clearSessionCookie(c, appContext().lucia.sessionCookieName);
+    throw new AuthenticationError('Invalid or expired session');
+  }
+  c.set('session', result.session);
+  c.set('user', result.user);
+  if (result.actor) c.set('actor', result.actor);
+  assertDemoMayUse(c);
+  const limited = await globalRateLimiter(c, async () => {});
+  if (limited) return limited;
+  if (result.user.pendingApprovalAt && !PENDING_ALLOWED.has(`${c.req.method} ${c.req.path}`)) {
+    throw new AccountPendingError();
+  }
+  if (prefetched && vehicleIds && result.actor) {
+    primeRequestResolver(c, result.actor, prefetched.grantRows, vehicleIds);
+  }
+  return undefined;
+}
 
 export async function sessionFor(
   c: Context,
@@ -69,6 +119,7 @@ const PENDING_ALLOWED = new Set([
 
 // Use validateAndRefreshSession: lucia.validateSession refreshes the sliding expiry only once per request.
 export const optionalAuth: MiddlewareHandler = async (c, next) => {
+  if (defersSession(c)) return next();
   try {
     const sessionId = getCookie(c, appContext().lucia.sessionCookieName);
 
