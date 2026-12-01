@@ -14,7 +14,7 @@ import { DatabaseError, NotFoundError, ValidationError } from '../../errors';
 import { termBillingMonths } from '../../utils/calculations';
 import { chunk } from '../../utils/chunk';
 import { logger } from '../../utils/logger';
-import { requireVehiclesAccess } from '../../utils/vehicle-access';
+import { requireVehiclesOwner } from '../../utils/vehicle-access';
 
 interface CreateTermInput {
   startDate: Date;
@@ -210,7 +210,7 @@ export class InsurancePolicyRepository {
 
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Policy creation requires sequential steps within a transaction
       return await this.db.transaction(async (tx) => {
-        await requireVehiclesAccess(allVehicleIds, userId, 'owner', tx);
+        await requireVehiclesOwner(allVehicleIds, userId, tx);
         const policyId = createId();
         const now = new Date();
         const isActive = data.isActive !== false;
@@ -408,7 +408,7 @@ export class InsurancePolicyRepository {
     try {
       const termId = createId();
       await this.db.transaction(async (tx) => {
-        await requireVehiclesAccess(term.vehicleCoverage.vehicleIds, userId, 'owner', tx);
+        await requireVehiclesOwner(term.vehicleCoverage.vehicleIds, userId, tx);
         const existing = await tx
           .select()
           .from(insurancePolicies)
@@ -484,7 +484,7 @@ export class InsurancePolicyRepository {
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Term update requires field-by-field mapping and junction management
       await this.db.transaction(async (tx) => {
         if (vehicleCoverage) {
-          await requireVehiclesAccess(vehicleCoverage.vehicleIds, userId, 'owner', tx);
+          await requireVehiclesOwner(vehicleCoverage.vehicleIds, userId, tx);
         }
         const existing = await tx
           .select()
