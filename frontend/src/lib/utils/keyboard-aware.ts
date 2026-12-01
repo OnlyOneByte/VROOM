@@ -9,9 +9,13 @@ function focusedField(): HTMLElement | null {
 }
 
 function keepVisible(bar: HTMLElement, field: HTMLElement, viewport: VisualViewport) {
-	if (bar.contains(field)) return;
+	if (!bar.isConnected || !field.isConnected || bar.contains(field)) return;
 	const visibleTop = viewport.offsetTop;
-	const visibleBottom = Math.min(bar.getBoundingClientRect().top, visibleTop + viewport.height);
+	const barTop = bar.getBoundingClientRect().top;
+	const visibleBottom = Math.min(
+		barTop > visibleTop ? barTop : Infinity,
+		visibleTop + viewport.height
+	);
 	const rect = field.getBoundingClientRect();
 	if (rect.bottom > visibleBottom - GAP) {
 		window.scrollBy({ top: rect.bottom - visibleBottom + GAP, behavior: 'instant' });
@@ -23,14 +27,24 @@ function keepVisible(bar: HTMLElement, field: HTMLElement, viewport: VisualViewp
 export function keyboardAware(bar: HTMLElement): { destroy: () => void } {
 	const viewport = window.visualViewport;
 	if (!viewport) return { destroy() {} };
+	let fullHeight = window.innerHeight;
+	let fullWidth = window.innerWidth;
 	let frame = 0;
+	let follow = 0;
 	const update = () => {
 		cancelAnimationFrame(frame);
+		cancelAnimationFrame(follow);
 		frame = requestAnimationFrame(() => {
+			if (window.innerWidth !== fullWidth) {
+				fullWidth = window.innerWidth;
+				fullHeight = window.innerHeight;
+			}
 			const field = focusedField();
-			const open = !!field && window.innerHeight - viewport.height > KEYBOARD_MIN_HEIGHT;
+			if (!field) fullHeight = Math.max(fullHeight, window.innerHeight);
+			const unzoomed = Math.abs(viewport.scale - 1) < 0.01;
+			const open = !!field && unzoomed && fullHeight - viewport.height > KEYBOARD_MIN_HEIGHT;
 			bar.toggleAttribute('data-keyboard-open', open);
-			if (open && field) requestAnimationFrame(() => keepVisible(bar, field, viewport));
+			if (open && field) follow = requestAnimationFrame(() => keepVisible(bar, field, viewport));
 		});
 	};
 	viewport.addEventListener('resize', update);
@@ -40,6 +54,7 @@ export function keyboardAware(bar: HTMLElement): { destroy: () => void } {
 	return {
 		destroy() {
 			cancelAnimationFrame(frame);
+			cancelAnimationFrame(follow);
 			viewport.removeEventListener('resize', update);
 			document.removeEventListener('focusin', update);
 			document.removeEventListener('focusout', update);

@@ -70,7 +70,7 @@
 			onmousedown={keepFieldFocus}
 			onclick={onCancel}
 			disabled={isSubmitting}
-			class="mt-1 h-11 w-full rounded-full text-base group-data-[keyboard-open]:hidden"
+			class="mt-1 h-11 w-full rounded-full text-base max-sm:group-data-[keyboard-open]:hidden"
 		>
 			Cancel
 		</Button>

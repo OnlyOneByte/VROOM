@@ -7,6 +7,7 @@ const KEYBOARD = 320;
 class FakeViewport extends EventTarget {
 	height = SCREEN;
 	offsetTop = 0;
+	scale = 1;
 }
 
 let viewport: FakeViewport;
@@ -25,7 +26,9 @@ beforeEach(() => {
 	viewport = new FakeViewport();
 	Object.defineProperty(window, 'visualViewport', { value: viewport, configurable: true });
 	Object.defineProperty(window, 'innerHeight', { value: SCREEN, configurable: true });
-	vi.stubGlobal('requestAnimationFrame', (cb: (time: number) => void) => setTimeout(() => cb(0), 0));
+	vi.stubGlobal('requestAnimationFrame', (cb: (time: number) => void) =>
+		setTimeout(() => cb(0), 0)
+	);
 	vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
 	scrollBy = vi.fn();
 	window.scrollBy = scrollBy as unknown as typeof window.scrollBy;
@@ -79,6 +82,42 @@ describe('keyboardAware', () => {
 		await frames();
 
 		expect(bar).not.toHaveAttribute('data-keyboard-open');
+		expect(scrollBy).not.toHaveBeenCalled();
+	});
+
+	test('a browser that shrinks the whole page for the keyboard is caught too', async () => {
+		field.focus();
+		Object.defineProperty(window, 'innerHeight', { value: SCREEN - KEYBOARD, configurable: true });
+		openKeyboard();
+		await frames();
+
+		expect(bar).toHaveAttribute('data-keyboard-open');
+	});
+
+	test('pinch zoom on a focused field is not taken for a keyboard', async () => {
+		field.focus();
+		viewport.scale = 2;
+		viewport.height = SCREEN / 2;
+		viewport.dispatchEvent(new Event('resize'));
+		await frames();
+
+		expect(bar).not.toHaveAttribute('data-keyboard-open');
+		expect(scrollBy).not.toHaveBeenCalled();
+	});
+
+	test('nothing scrolls once the action is destroyed or the bar is gone', async () => {
+		field.focus();
+		openKeyboard();
+		await new Promise(resolve => setTimeout(resolve, 0));
+		expect(bar).toHaveAttribute('data-keyboard-open');
+		action.destroy();
+		await frames();
+		expect(scrollBy).not.toHaveBeenCalled();
+
+		action = keyboardAware(bar);
+		openKeyboard();
+		bar.remove();
+		await frames();
 		expect(scrollBy).not.toHaveBeenCalled();
 	});
 });
