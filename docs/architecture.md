@@ -108,9 +108,11 @@ Drizzle's async `sqlite-proxy` session:
   through `AsyncLocalStorage` and never waits.
 - Transactions from different requests queue: SQLite has a single writer anyway. A
   `transaction()` (or `db.transaction()`, or `tx.transaction()` on the handle a callback
-  receives) started inside an open one joins it through a savepoint. Nested transactions that run at once take turns, and the parent's own queries wait
-  while one is open, so a failed savepoint only undoes its own writes. `db.batch` runs as a
-  transaction, or as a savepoint inside one, so a failed batch leaves none of its rows.
+  receives) started inside an open one joins it through a savepoint. Nested transactions that
+  run at once take turns, and the parent's own queries wait while one is open, so a failed
+  savepoint only undoes its own writes. If undoing them fails, the whole transaction fails, on
+  SQLite and Postgres alike. `db.batch` runs as a transaction, or as a savepoint inside one, so a
+  failed batch leaves none of its rows.
 - A query that still carries a transaction's context after it ended throws
   `TransactionEndedError` instead of committing on its own. Examples are an un-awaited write, or
   a `Promise.all` branch that outlives a failed sibling, or a nested transaction still queued
@@ -178,9 +180,11 @@ session. Key rotation reads each batch and decrypts it before its write transact
 writes with a compare-and-set on the old ciphertext. A demo or sample garage is seeded in one
 transaction, so a failed seed leaves none of it. Insurance writes check vehicle ownership inside
 the transaction that writes, and a currency change rescales the owner's money and saves the new
-currency in one transaction. A money write re-checks the owner's money scale inside the
-transaction that saves it (`preferences.writeAtScale`), and refuses with a 409 if a currency
-change committed after the request converted its amounts.
+currency in one transaction. Creating an expense or a split reads the owner's money scale once,
+inside the transaction that saves it (`preferences.writeAtCurrentScale`), and converts the
+amounts there, so a currency change lands wholly before or wholly after it and there is nothing
+to refuse. Other money writes convert before the transaction, re-check the scale inside it
+(`preferences.writeAtScale`), and refuse with a 409 if a currency change committed in between.
 
 A read that gates a write runs inside the async transaction that does the write. An async
 transaction opens with `BEGIN IMMEDIATE` and the session queues every other writer behind it,
