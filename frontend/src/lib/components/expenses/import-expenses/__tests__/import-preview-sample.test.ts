@@ -46,7 +46,9 @@ describe('previewSample', () => {
 	});
 
 	test('category names are matched without regard to case', () => {
-		const sample = previewSample([{ row: 2, status: 'ready', raw: raw('2026-01-05', '5', 'Fuel') }]);
+		const sample = previewSample([
+			{ row: 2, status: 'ready', raw: raw('2026-01-05', '5', 'Fuel') }
+		]);
 
 		expect(sample.rows[0]?.category).toBe('fuel');
 	});

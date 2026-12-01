@@ -100,8 +100,8 @@
 		{:else}
 			<p class="text-sm text-muted-foreground">
 				Your history from another app's export. Running it again won't create duplicates. Import CSV
-				on Expenses does the same, and also takes VROOM's own CSV or lets you match any CSV's columns
-				by hand.
+				on Expenses does the same, and also takes VROOM's own CSV or lets you match any CSV's
+				columns by hand.
 			</p>
 		{/if}
 	</div>
