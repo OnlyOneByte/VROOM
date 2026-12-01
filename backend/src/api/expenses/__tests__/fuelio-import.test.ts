@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { DistanceUnit, VolumeUnit } from '../../../types';
 import { calendarDayIn } from '../../../utils/time-zone';
 import { convertDistance, convertVolume } from '../../../utils/unit-conversions';
-import { isFuelioExport, parseFuelioExport } from '../fuelio-import';
+import { FuelioParseError, isFuelioExport, parseFuelioExport } from '../fuelio-import';
 import { buildImportPlan, type ImportableExpense, type ImportVehicle } from '../import-csv';
 
 const FUELIO_CSV = `"## Vehicle"
@@ -57,6 +57,13 @@ describe('parseFuelioExport', () => {
     expect(() => parseFuelioExport('a,b\n1,2', { targetVehicle: 'x', targetUnits: {} })).toThrow(
       /Fuelio/
     );
+  });
+
+  test('a file cut off inside a quoted cell fails as a Fuelio read error, not a crash', () => {
+    const cut = FUELIO_CSV.slice(0, FUELIO_CSV.indexOf('5W-30') + 3);
+    expect(() =>
+      parseFuelioExport(cut, { targetVehicle: TARGET_VEHICLE, targetUnits: TARGET_UNITS })
+    ).toThrow(FuelioParseError);
   });
 
   test('omitting costs migrates only the fuel log', () => {
