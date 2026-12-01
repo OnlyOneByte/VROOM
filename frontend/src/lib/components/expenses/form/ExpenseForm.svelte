@@ -297,7 +297,7 @@
 	const demo = $derived(authStore.user?.demo === true);
 	const mayDelete = $derived(
 		mayDeleteExpenses(
-			form.vehicles,
+			form.vehicle ? [...form.vehicles, form.vehicle] : form.vehicles,
 			form.groupId ? form.groupLegs : form.originalExpense ? [form.originalExpense] : []
 		)
 	);
@@ -655,7 +655,9 @@
 			/>
 		</div>
 	{:else if form.isInsuranceManaged}
-		{#await import('./expense-form/InsuranceManagedView.svelte') then { default: InsuranceManagedView }}
+		{#await import('./expense-form/InsuranceManagedView.svelte')}
+			<Skeleton class="h-64 w-full" />
+		{:then { default: InsuranceManagedView }}
 			<InsuranceManagedView
 				category={form.formData.category}
 				amount={form.formData.amount}
@@ -666,6 +668,12 @@
 				isDeleting={form.isDeleting}
 				onBack={handleBack}
 				onForceDelete={mayDelete ? confirmDelete : undefined}
+			/>
+		{:catch}
+			<LoadErrorCard
+				title="Couldn't open this insurance expense"
+				message="Check your connection and try again."
+				onRetry={() => location.reload()}
 			/>
 		{/await}
 	{:else if form.vehiclesError}

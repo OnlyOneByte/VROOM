@@ -855,25 +855,41 @@ describe('ExpenseForm edit mode', () => {
 	async function shownActions(): Promise<{ deletes: boolean }> {
 		await screen.findByRole('button', { name: /save (expense|changes)/i });
 		await vi.waitFor(() => expect(getVehicles).toHaveBeenCalled());
-		await Promise.resolve();
+		for (let i = 0; i < 5; i++) await new Promise(resolve => setTimeout(resolve, 0));
 		return { deletes: screen.queryByRole('button', { name: /^delete$/i }) !== null };
 	}
 
+	function sharedWithMe(car: Vehicle) {
+		getVehicles.mockResolvedValue([CAMRY, LEAF].filter(owned => owned.id !== car.id));
+		getVehicle.mockImplementation(id => Promise.resolve(id === car.id ? car : CAMRY));
+	}
+
 	test('a member who may add but not delete expenses gets no Delete', async () => {
-		getVehicles.mockResolvedValue([memberCar(CAMRY), LEAF]);
+		sharedWithMe(memberCar(CAMRY));
 		await renderEdit();
 
 		expect(await shownActions()).toEqual({ deletes: false });
 	});
 
-	test('a member who may delete only their own entries gets Delete on one they added', async () => {
-		getVehicles.mockResolvedValue([memberCar(CAMRY, 'vehicle.expense.delete_own'), LEAF]);
-		await renderEdit({ ...EXISTING, ownEntry: true });
+	test("a member who may delete expenses gets Delete, though a shared car isn't in their own list", async () => {
+		sharedWithMe(memberCar(CAMRY, 'vehicle.expense.delete'));
+		await renderEdit();
 
-		expect(await shownActions()).toEqual({ deletes: true });
+		expect(await screen.findByRole('button', { name: /^delete$/i })).toBeTruthy();
+		expect(getVehicles).toHaveBeenCalledWith();
 	});
 
-	test('a split offers Delete only when every leg may be deleted on its own car', async () => {
+	test('a member who may delete only their own entries gets Delete on one they added, not on others', async () => {
+		sharedWithMe(memberCar(CAMRY, 'vehicle.expense.delete_own'));
+		await renderEdit({ ...EXISTING, ownEntry: true });
+		expect(await screen.findByRole('button', { name: /^delete$/i })).toBeTruthy();
+
+		cleanup();
+		await renderEdit();
+		expect(await shownActions()).toEqual({ deletes: false });
+	});
+
+	test("a split offers Delete when every leg's car allows it, and not when a leg's car can't be checked", async () => {
 		const legs = [
 			{ ...EXISTING, id: 'e1', groupId: 'g1', groupTotal: 100, splitMethod: 'even' as const },
 			{
@@ -891,14 +907,13 @@ describe('ExpenseForm edit mode', () => {
 			splitMethod: 'even',
 			siblings: legs
 		});
-		getVehicles.mockResolvedValue([CAMRY, memberCar(LEAF)]);
 		await renderEdit(legs[0]!);
-		expect(await shownActions()).toEqual({ deletes: false });
+		expect(await screen.findByRole('button', { name: /^delete$/i })).toBeTruthy();
 
 		cleanup();
-		getVehicles.mockResolvedValue([CAMRY, memberCar(LEAF, 'vehicle.expense.delete')]);
+		sharedWithMe(memberCar(LEAF, 'vehicle.expense.delete'));
 		await renderEdit(legs[0]!);
-		expect(await shownActions()).toEqual({ deletes: true });
+		expect(await shownActions()).toEqual({ deletes: false });
 	});
 });
 
@@ -1251,14 +1266,7 @@ describe('ExpenseForm financing and insurance links', () => {
 			splitMethod: 'even',
 			siblings: legs
 		});
-		getVehicles.mockResolvedValue([
-			CAMRY,
-			{
-				...LEAF,
-				sharedAccess: { level: 'viewer', sharedBy: 'Alex', shareId: 's1' },
-				rules: [['vehicle.read', 'all']]
-			} as Vehicle
-		]);
+		getVehicles.mockResolvedValue([CAMRY]);
 		render(ExpenseForm, { props: { expenseId: 'ins-1', returnTo: '/vehicles/v1' } });
 
 		await screen.findByRole('heading', { name: 'Insurance expense' });
