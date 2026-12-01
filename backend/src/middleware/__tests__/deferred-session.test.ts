@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { Hono } from 'hono';
 import { storedSessionId } from '../../api/auth/session-id';
 import { appContext } from '../../app-context';
 import { CONFIG } from '../../config';
@@ -11,6 +12,9 @@ import {
   type TestApp,
 } from '../../test-helpers/http-client';
 import { seedVehicle } from '../../test-helpers/seed';
+import { logger } from '../../utils/logger';
+import { requireAuth } from '../auth';
+import { errorHandler } from '../error-handler';
 import { clearRateLimits } from '../rate-limit';
 
 let ctx: TestApp;
@@ -90,6 +94,63 @@ describe('a signed-out caller on a route that checks the session with its permis
     const res = await call();
     expect(res.status).toBe(401);
     expect(await ctx.sql.all('SELECT id FROM expenses')).toEqual(before);
+  });
+
+  test('no log line carries body content', async () => {
+    const lines: string[] = [];
+    const methods = ['debug', 'info', 'warn', 'error'] as const;
+    const spies = methods.map((method) =>
+      spyOn(logger, method).mockImplementation((...args: unknown[]) => {
+        lines.push(
+          JSON.stringify(args, (_, v) =>
+            v instanceof Error ? { ...v, message: v.message, stack: v.stack } : v
+          )
+        );
+      })
+    );
+    const { cookie } = await requestAs(ctx, ctx.user.id);
+    try {
+      for (const caller of [garbage(), cookie, undefined]) {
+        await saveExpense({ cookie: caller, body: '{"vehicleId":"MARKER-body-' });
+        await saveExpense({
+          cookie: caller,
+          body: '{"vehicleId":"MARKER-x","category":"MARKER-y"}',
+        });
+        await saveExpense({ cookie: caller, body: '{"vehicleId": MARKER }' });
+      }
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.filter((line) => line.includes('MARKER'))).toEqual([]);
+  });
+
+  test('an error raised before the session check is logged without its message', async () => {
+    const app = new Hono();
+    app.onError(errorHandler);
+    app.post('/api/v1/expenses', requireAuth, () => {
+      throw new Error('Unexpected token in JSON at position 3: MARKER-secret');
+    });
+    const lines: string[] = [];
+    const spies = (['debug', 'info', 'warn', 'error'] as const).map((method) =>
+      spyOn(logger, method).mockImplementation((...args: unknown[]) => {
+        lines.push(JSON.stringify(args, (_, v) => (v instanceof Error ? String(v.stack) : v)));
+      })
+    );
+    try {
+      const res = await app.request(
+        '/api/v1/expenses',
+        { method: 'POST', headers: { Cookie: garbage() } },
+        socketFrom('203.0.113.9')
+      );
+      expect(res.status).toBe(401);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    expect(lines.some((line) => line.includes('Request refused before the session check'))).toBe(
+      true
+    );
+    expect(lines.filter((line) => line.includes('MARKER'))).toEqual([]);
   });
 
   test('touches the database only for the session check', async () => {
