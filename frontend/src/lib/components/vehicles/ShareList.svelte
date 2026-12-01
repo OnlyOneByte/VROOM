@@ -2,13 +2,12 @@
 	import { untrack } from 'svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import * as Select from '#lib/components/ui/select/index.ts';
+	import * as Popover from '#lib/components/ui/popover/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Label } from '#lib/components/ui/label/index.ts';
-	import { Switch } from '#lib/components/ui/switch/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
-	import { Users, Trash2, SlidersHorizontal } from '@lucide/svelte';
+	import { Ellipsis, Eye, EyeOff, Users, Trash2, SlidersHorizontal } from '@lucide/svelte';
 	import MemberPermissionsSheet from './MemberPermissionsSheet.svelte';
 	import { toast } from 'svelte-sonner';
 	import { shareApi } from '#lib/services/share-api.ts';
@@ -131,8 +130,23 @@
 	let resendingId = $state<string | null>(null);
 	let financialsId = $state<string | null>(null);
 
-	const offersFinancialsSwitch = (share: GrantedShare) =>
+	let menuFor = $state<string | null>(null);
+	function fromMenu(action: () => unknown) {
+		menuFor = null;
+		void action();
+	}
+
+	const hasFinancialsSetting = (share: GrantedShare) =>
 		share.level !== 'co_owner' && !share.expired;
+	const togglesFinancials = (share: GrantedShare) =>
+		hasFinancialsSetting(share) &&
+		canShareFinancials &&
+		!share.financialsViaRole &&
+		!outOfReach(share);
+	const financialsTag = (share: GrantedShare) =>
+		hasFinancialsSetting(share) && share.showsFinancials
+			? `Loan and insurance: shown${share.financialsViaRole ? ' through a role' : ''}`
+			: null;
 
 	async function setFinancials(share: GrantedShare, show: boolean) {
 		if (financialsId || show === !!share.showsFinancials) return;
@@ -180,11 +194,14 @@
 
 	async function revoke() {
 		if (!revokingShare) return;
+		const member = revokingShare.status === 'accepted';
 		try {
 			await shareApi.revoke(revokingShare.id);
-			toast.success('Access revoked');
+			toast.success(member ? 'Access removed' : 'Invitation cancelled');
 		} catch (error) {
-			appStore.showError(`Couldn't revoke access. ${userFacingErrorMessage(error)}`);
+			appStore.showError(
+				`Couldn't ${member ? 'remove access' : 'cancel the invitation'}. ${userFacingErrorMessage(error)}`
+			);
 			throw error;
 		}
 		await load();
@@ -260,48 +277,69 @@
 									</Select.Content>
 								</Select.Root>
 							{/if}
-							{#if share.status === 'accepted' && share.sharedWithId}
-								<Button
-									variant="ghost"
-									size="icon-lg"
-									onclick={() => openPermissions(share)}
-									aria-label="Permissions for {personLabel(share)}"
-								>
-									<SlidersHorizontal class="h-4 w-4" />
-								</Button>
-							{/if}
-							<Button
-								variant="ghost"
-								size="icon-lg"
-								onclick={() => confirmRevoke(share)}
-								aria-label="Revoke access for {personLabel(share)}"
+							<Popover.Root
+								bind:open={() => menuFor === share.id, open => (menuFor = open ? share.id : null)}
 							>
-								<Trash2 class="h-4 w-4 text-destructive" />
-							</Button>
+								<Popover.Trigger>
+									{#snippet child({ props })}
+										<Button
+											{...props}
+											variant="ghost"
+											size="icon-lg"
+											aria-label="More for {personLabel(share)}"
+										>
+											<Ellipsis class="h-4 w-4" />
+										</Button>
+									{/snippet}
+								</Popover.Trigger>
+								<Popover.Content
+									align="end"
+									class="flex w-64 flex-col gap-1 p-1"
+									aria-label="Actions for {personLabel(share)}"
+								>
+									{#if share.status === 'accepted' && share.sharedWithId}
+										<Button
+											variant="ghost"
+											class="h-10 w-full justify-start"
+											onclick={() => fromMenu(() => openPermissions(share))}
+										>
+											<SlidersHorizontal />
+											Permissions…<span class="sr-only"> for {personLabel(share)}</span>
+										</Button>
+									{/if}
+									{#if togglesFinancials(share)}
+										<Button
+											variant="ghost"
+											class="h-10 w-full justify-start"
+											onclick={() => fromMenu(() => setFinancials(share, !share.showsFinancials))}
+										>
+											{#if share.showsFinancials}<EyeOff />{:else}<Eye />{/if}
+											{share.showsFinancials ? 'Hide' : 'Show'} loan and insurance<span
+												class="sr-only"
+											>
+												for {personLabel(share)}
+											</span>
+										</Button>
+									{/if}
+									<Button
+										variant="ghost"
+										class="h-10 w-full justify-start text-destructive hover:text-destructive"
+										onclick={() => fromMenu(() => confirmRevoke(share))}
+									>
+										<Trash2 />
+										{share.status === 'accepted' ? 'Remove access…' : 'Cancel invitation…'}<span
+											class="sr-only"
+										>
+											for {personLabel(share)}
+										</span>
+									</Button>
+								</Popover.Content>
+							</Popover.Root>
 						</div>
 					{/if}
 				</div>
-				{#if offersFinancialsSwitch(share)}
-					{@const toggles = !share.financialsViaRole && canShareFinancials && !outOfReach(share)}
-					<div class="mt-2 flex items-center justify-between gap-3">
-						<Label for={toggles ? `financials-${share.id}` : undefined} class="text-sm font-normal">
-							Loan and insurance details<span class="sr-only"> for {personLabel(share)}</span>
-						</Label>
-						{#if share.financialsViaRole}
-							<span class="text-sm font-medium">On · via role</span>
-						{:else if toggles}
-							<Switch
-								id="financials-{share.id}"
-								aria-disabled={financialsId === share.id || undefined}
-								class="aria-disabled:cursor-wait"
-								bind:checked={() => !!share.showsFinancials, v => setFinancials(share, v)}
-							/>
-						{:else}
-							<span class="text-sm text-muted-foreground">
-								{share.showsFinancials ? 'On' : 'Off'}
-							</span>
-						{/if}
-					</div>
+				{#if financialsTag(share)}
+					<p class="mt-1 text-xs text-muted-foreground">{financialsTag(share)}</p>
 				{/if}
 			</div>
 		{/each}
@@ -332,8 +370,8 @@
 
 <ConfirmDialog
 	bind:open={revokeConfirmOpen}
-	title="Revoke access?"
+	title={revokingShare?.status === 'accepted' ? 'Remove access?' : 'Cancel invitation?'}
 	description={revokingShare ? revokeDescription(revokingShare) : ''}
-	confirmLabel="Revoke"
+	confirmLabel={revokingShare?.status === 'accepted' ? 'Remove' : 'Cancel invitation'}
 	onConfirm={revoke}
 />
