@@ -279,7 +279,9 @@ Trust only an address that nothing but your proxy can connect from:
 
 Never trust a whole private range such as `172.16.0.0/12` while the backend publishes a port: Docker
 can hand on a connection to a published port from the network's gateway, and a LAN may use the
-same range. Pin the stack's network and the tunnel's address in `docker-compose.yml`:
+same range. The example compose files pin the stack's network and the tunnel's address for you, and
+pass `TRUSTED_PROXY_IPS` and `TRUSTED_CLIENT_IP_HEADER` through empty, which trusts no proxy, until
+you set one of the rows above in `.env`. A compose file of your own needs the same pins:
 
 ```yaml
 services:
