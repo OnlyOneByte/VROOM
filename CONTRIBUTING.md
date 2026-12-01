@@ -14,7 +14,7 @@ Thanks for helping. This page is the short version; the details live in the docs
 
 ## Making the change
 
-- Branch from `main`, and use [conventional commits](https://www.conventionalcommits.org/)
+- Branch from `dev`, and use [conventional commits](https://www.conventionalcommits.org/)
   (`feat:`, `fix:`, `docs:`, `chore:` and so on).
 - Don't add code comments. `backend/src/__tests__/no-code-comments.test.ts` fails CI on any
   comment outside its allowlist, and the few allowed cases are listed under "No comments in
@@ -33,8 +33,30 @@ Thanks for helping. This page is the short version; the details live in the docs
   on its first line so the merge closes the issue.
 - UI changes need before/after screenshots at desktop and mobile width, or a GIF for motion,
   checked against [`docs/conventions/UIQuality.md`](docs/conventions/UIQuality.md).
-- CI must pass. `main` requires Backend Tests, Backend Tests (Postgres), Frontend Tests and
-  Web Vitals. Project policy is that someone other than the author reviews the PR before it
-  merges; GitHub doesn't enforce that part.
+- Target `dev`. CI must pass: `dev` and `main` both require Backend Tests, Backend Tests
+  (Postgres), Frontend Tests and Web Vitals. Project policy is that someone other than the
+  author reviews the PR before it merges; GitHub doesn't enforce that part.
+
+## Branches and releases
+
+- `dev` is the default branch. Every pull request, Dependabot's included, targets it and is
+  squash-merged.
+- `main` is what production runs. It moves only by a release PR or a hotfix. Images are
+  published from `main`, and the deploy fires on a published release whose commit is on
+  `main`.
+- **Release:** squash the cycle's migrations first (below), then open a "Release vX.Y.Z" PR
+  from `dev` to `main` and merge it with a **merge commit**, never a squash. A squash gives
+  `dev` and `main` different histories, so the next release PR conflicts, and Release Drafter
+  loses the list of merged PRs.
+- **Hotfix:** branch from `main`, open the PR against `main`, then open a PR from `main` to
+  `dev` and merge it with a merge commit. Avoid migrations in a hotfix; one that is needed
+  ships on `main` first and the cycle's `dev`-only migrations are renumbered after it in the
+  merge back.
+- **Migrations at release:** a migration on `main` never changes, because production has
+  applied it. The ones added on `dev` since the last release are folded into one milestone
+  migration per database with `bun run db:squash <name>`; see
+  [`docs/conventions/DatabaseMigrations.md`](docs/conventions/DatabaseMigrations.md#release-squash).
+  CI's migration guard (part of Backend Tests) fails if a migration on `main` changed, or if a
+  PR that removes migrations builds a different schema than its base on SQLite or Postgres.
 
 Security problems go through [SECURITY.md](SECURITY.md), not public issues.

@@ -2,8 +2,8 @@
 
 ## Supported versions
 
-VROOM is under active development. Security fixes land on `main` and ship in the next
-`main`/`dev` image; older releases don't get backports.
+VROOM is under active development. Security fixes land on `main`, as a hotfix or with the next
+release, and ship in the next `main`/`dev` image; older releases don't get backports.
 
 ## Reporting a vulnerability
 
