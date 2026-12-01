@@ -44,10 +44,10 @@ the network by default (Docker's published ports bypass host firewalls such as u
 VROOM from other machines, put a reverse proxy in front that sends `/api/*` to the backend
 (see [Reverse Proxy + SSL](#reverse-proxy--ssl)) or use the tunnel.
 
-> **Breaking change for direct-IP installs (#2073):** if your browser reaches the backend at
-> `<server-ip>:3001` with no proxy in front (`PUBLIC_API_URL=http://<server-ip>:3001`), the
-> updated compose files stop that from working. Add a reverse proxy or the tunnel, or keep
-> publishing on every interface by deleting the `127.0.0.1:` prefix in your copy.
+> **Reaching the backend by IP with no proxy:** if your browser calls the backend at
+> `<server-ip>:3001` (`PUBLIC_API_URL=http://<server-ip>:3001`), the loopback-only port above
+> blocks that. Add a reverse proxy or the tunnel, or publish on every interface by deleting the
+> `127.0.0.1:` prefix in your copy.
 
 Examples in [`docs/examples/`](examples/):
 
@@ -482,7 +482,7 @@ Keep the old file until the restore is verified. What happens to links into the 
   it displays again. Photos whose storage account isn't connected when you restore stay
   unlinked; their files are still in that storage. Google Drive only lets an app open files that
   same app created, so Drive photos display again only when the new instance uses the same Google
-  OAuth client ID. Backups made before this release and Google Sheets restores carry no storage
+  OAuth client ID. Backups made before 0.1.0 and Google Sheets restores carry no storage
   account details, so they don't re-link.
 - **Vehicle shares**: re-invite people once they have signed in to the new instance.
 - **Backup and photo storage settings**: set them up again for the reconnected providers.
@@ -692,9 +692,9 @@ holding your `docker-compose.yml` and `.env`:
 
 The Portainer stack bundles Tugtainer, which does the same hourly for labelled containers.
 
-#### Upgrade notes
+#### Upgrading to 0.2.0
 
-- **Assistant questions about a shared car are off by default.** After this upgrade, a member
+- **Assistant questions about a shared car are off by default.** From 0.2.0, a member
   a car is shared with (Editor, Viewer, or any custom vehicle role) can no longer ask the
   assistant about that car until its owner allows it for them: Share → Permissions for that
   person → Assistant → Allow. Co-owners keep it, and an owner's existing per-person Allow or
@@ -764,7 +764,7 @@ An admin chooses who can create an account. The setting lives in Settings → Se
 | Closed | never |
 
 - **The first account** on an empty server always becomes admin, in any mode, and the server starts in **invite only**. With `ADMIN_EMAILS` set, only a listed email becomes that first admin; anyone else is held to the mode.
-- **On upgrade** to this version, an existing server keeps **open** sign-up, and at the first startup its oldest account that is neither disabled nor waiting becomes admin. With `ADMIN_EMAILS` set, startup assigns no one: the first listed account to sign in with that verified email becomes admin. This happens once: a server whose admin is later removed gets no new one by itself.
+- **A server first run on a version older than 0.1.0** keeps **open** sign-up when it upgrades, and at the first startup its oldest account that is neither disabled nor waiting becomes admin. With `ADMIN_EMAILS` set, startup assigns no one: the first listed account to sign in with that verified email becomes admin. This happens once: a server whose admin is later removed gets no new one by itself.
 - **Allowed email domains:** when the list is set, only those exact domains can sign up, so `example.com` doesn't admit `sub.example.com`. A server invite from an admin still admits any email; a vehicle-share invite doesn't.
 - **Server invites:** an admin invites an email for 1 to 90 days, 7 by default. An invite works once, matches the email exactly (lower-cased), and can be revoked while it is open. A closed server refuses invites too.
 - **A refused sign-in** creates no account and returns to the sign-in page with `auth_error=signup_closed`, `signup_invite_required` or `signup_domain_not_allowed`.
