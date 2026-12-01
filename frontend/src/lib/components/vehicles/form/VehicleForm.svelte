@@ -54,31 +54,46 @@ import { ApiError } from '#lib/utils/error-handling.ts';
 FILE: frontend/src/lib/components/vehicles/form/VehicleForm.svelte
 
 FILE: frontend/src/lib/components/vehicles/form/VehicleForm.svelte
-	let unitChangeDescription = $derived.by(() => {
-		const saved = vehicle?.unitPreferences;
-		if (!saved) return '';
-		const changes = [
-			['distance', saved.distanceUnit, distanceUnit],
-			['fuel volume', saved.volumeUnit, volumeUnit],
-			['charge', saved.chargeUnit, chargeUnit]
-		] as const;
-		const changed = changes.filter(([, from, to]) => from !== to);
-		const summary = changed
-			.map(
-				([name, from, to]) => `${name} from ${getLongFormLabel(from)} to ${getLongFormLabel(to)}`
-			)
-			.join(' and ');
-		const [, fromUnit, toUnit] = changed[0] ?? [];
-		const inSentence = (unit: DistanceUnit | VolumeUnit | ChargeUnit) => {
-			const label = getLongFormLabel(unit);
-			return label.charAt(0).toLowerCase() + label.slice(1);
-		};
-		const example =
-			fromUnit && toUnit
-				? ` For example, a saved 100 ${inSentence(fromUnit)} would read 100 ${inSentence(toUnit)}.`
-				: '';
-		return `You're changing ${summary}. Readings already saved for this vehicle, such as its initial mileage, odometer entries, trips and fill-ups, are not converted: each number stays the same and is shown in the new units.${example} Only change units if they were set wrong.`;
-	});
+	// Wrap the existing submit logic (replace the original submitForm if present)
+	async function submitForm(confirmUnitChange = false) {
+		// Assume existing variables: vehicleId, formData
+		const data = { ...formData };
+		if (confirmUnitChange && unitChangeDialog.pendingData) {
+			data.confirmUnitChange = true;
+		}
+		try {
+			await vehicleApi.updateVehicle(vehicleId, data);
+			// existing success handling...
+		} catch (e) {
+			if (e instanceof ApiError && e.requiresUnitChangeConfirmation) {
+				unitChangeDialog = {
+					show: true,
+					changedUnits: e.changedUnits ?? [],
+					oldValues: {
+						distanceUnit: formData.unitPreferences?.distanceUnit ?? ''
+					},
+					newValues: {
+						distanceUnit: data.unitPreferences?.distanceUnit ?? ''
+					},
+					pendingData: data
+				};
+			} else {
+				// existing error handling...
+				throw e;
+			}
+		}
+	}
+
+// Handlers for the unit‑change confirmation dialog
+function cancelUnitChange() {
+	unitChangeDialog.show = false;
+	unitChangeDialog.pendingData = null;
+}
+
+async function confirmUnitChange() {
+	unitChangeDialog.show = false;
+	await submitForm(true);
+}
 }
 
 // Wrap the existing submit logic (replace the original submitForm if present)
