@@ -8,7 +8,7 @@
 	let {
 		ref = $bindable(null),
 		value,
-		id = uid,
+		id: idProp,
 		disabled = false,
 		type = 'button',
 		class: className,
@@ -20,6 +20,7 @@
 	}: HTMLButtonAttributes & { ref?: HTMLElement | null; value: string } = $props();
 
 	const tabs = getTabsContext();
+	let id = $derived(idProp ?? uid);
 	let active = $derived(tabs.value === value);
 	let isDisabled = $derived(!!disabled || tabs.disabled);
 

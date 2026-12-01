@@ -1,8 +1,10 @@
 <script lang="ts">
 	import * as Tabs from '../index.ts';
 
-	let { value = 'one', onValueChange }: { value?: string; onValueChange?: (v: string) => void } =
-		$props();
+	let {
+		value = 'one',
+		onValueChange
+	}: { value?: string; onValueChange?: (_value: string) => void } = $props();
 </script>
 
 <Tabs.Root bind:value {onValueChange}>

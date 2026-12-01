@@ -12,13 +12,13 @@
 		readonly disabled: boolean;
 		readonly triggerIds: Record<string, string>;
 		readonly contentIds: Record<string, string>;
-		select(value: string): void;
+		select(_value: string): void;
 	};
 
 	export type TabsRootProps = HTMLAttributes<HTMLDivElement> & {
 		ref?: HTMLElement | null;
 		value?: string;
-		onValueChange?: (value: string) => void;
+		onValueChange?: (_value: string) => void;
 		orientation?: TabsOrientation;
 		loop?: boolean;
 		activationMode?: 'automatic' | 'manual';

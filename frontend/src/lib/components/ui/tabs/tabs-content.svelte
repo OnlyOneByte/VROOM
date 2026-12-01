@@ -8,7 +8,7 @@
 	let {
 		ref = $bindable(null),
 		value,
-		id = uid,
+		id: idProp,
 		tabindex = 0,
 		class: className,
 		children,
@@ -16,6 +16,7 @@
 	}: HTMLAttributes<HTMLDivElement> & { ref?: HTMLElement | null; value: string } = $props();
 
 	const tabs = getTabsContext();
+	let id = $derived(idProp ?? uid);
 	let active = $derived(tabs.value === value);
 
 	$effect.pre(() => {
