@@ -218,6 +218,30 @@ describe('dashboard sharing updates', () => {
 		expect(screen.queryByText("Couldn't load your sharing updates")).toBeNull();
 	});
 
+	test('declining an invitation also clears its "New invitation" update', async () => {
+		listReceived.mockResolvedValue([INVITE]);
+		listNotifications.mockResolvedValue([
+			UPDATE('n1', {
+				kind: 'invited',
+				vehicleId: INVITE.vehicleId,
+				title: 'New invitation',
+				body: 'Sam invited you to share Camp Wagon'
+			}),
+			UPDATE('n2')
+		]);
+		render(Page);
+
+		expect(await screen.findByText('Sam invited you to share Camp Wagon')).toBeInTheDocument();
+		await fireEvent.click(
+			screen.getByRole('button', { name: 'Decline the invitation to Camp Wagon' })
+		);
+
+		await waitFor(() =>
+			expect(screen.queryByText('Sam invited you to share Camp Wagon')).toBeNull()
+		);
+		expect(screen.getByText('Ana n2 now has access to Camp Wagon')).toBeInTheDocument();
+	});
+
 	test('Mark all read clears the card', async () => {
 		listReceived.mockResolvedValue([]);
 		listNotifications.mockResolvedValue([UPDATE('n1'), UPDATE('n2')]);

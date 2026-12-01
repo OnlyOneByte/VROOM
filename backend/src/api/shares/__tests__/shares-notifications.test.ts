@@ -170,8 +170,15 @@ describe('sharing notifications', () => {
     const pia = await invitee('Pia');
     const quinn = await invitee('Quinn');
     await pia.acceptShare(vehicleId, 'viewer');
+    const otherCar = await seedVehicle(ctx, { nickname: 'Van' });
+    await ctx.authed('POST', '/api/v1/shares', {
+      vehicleId: otherCar,
+      email: pia.email,
+      level: 'viewer',
+    });
     const [ownerNote] = await listFor(ctx.authed);
     const [piaNote] = await listFor(pia.request);
+    expect(piaNote?.isRead).toBe(false);
     expect(await listFor(quinn.request)).toEqual([]);
 
     const foreign = await quinn.request('PUT', `/api/v1/shares/notifications/${piaNote?.id}/read`);
@@ -242,6 +249,29 @@ describe('sharing notifications', () => {
     expect((await ctx.authed('POST', `/api/v1/shares/${shareId}/resend`)).status).toBe(200);
     expect(Number(await expiry())).toBeGreaterThan(1);
     expect((await listFor(tess.request)).map((n) => n.kind)).toEqual(['invited', 'invited']);
+  });
+
+  test('answering an invitation marks its updates as read, whichever way', async () => {
+    const otherCar = await seedVehicle(ctx, { nickname: 'Van' });
+    const uma = await invitee('Uma');
+    const ids: string[] = [];
+    for (const car of [vehicleId, otherCar]) {
+      const res = await ctx.authed('POST', '/api/v1/shares', {
+        vehicleId: car,
+        email: uma.email,
+        level: 'viewer',
+      });
+      ids.push((await json<DataEnvelope<{ id: string }>>(res)).data.id);
+    }
+    expect((await listFor(uma.request)).filter((n) => !n.isRead)).toHaveLength(2);
+
+    expect((await uma.request('POST', `/api/v1/shares/${ids[0]}/accept`)).status).toBe(200);
+    expect((await uma.request('POST', `/api/v1/shares/${ids[1]}/decline`)).status).toBe(200);
+
+    expect((await listFor(uma.request)).map((n) => [n.kind, n.isRead])).toEqual([
+      ['invited', true],
+      ['invited', true],
+    ]);
   });
 
   test('an invitation to an email with no account yet notifies nobody', async () => {

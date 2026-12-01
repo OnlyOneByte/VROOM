@@ -139,3 +139,20 @@ export async function markShareNotificationsRead(
     .returning({ id: shareNotifications.id });
   if (id && updated.length === 0) throw new NotFoundError('Notification');
 }
+
+export async function settleInvitationNotices(
+  db: AsyncHandle,
+  userId: string,
+  vehicleId: string
+): Promise<void> {
+  await db
+    .update(shareNotifications)
+    .set({ isRead: true })
+    .where(
+      and(
+        eq(shareNotifications.userId, userId),
+        eq(shareNotifications.vehicleId, vehicleId),
+        eq(shareNotifications.kind, 'invited')
+      )
+    );
+}

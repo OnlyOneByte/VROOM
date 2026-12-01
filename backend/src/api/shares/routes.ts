@@ -52,6 +52,7 @@ import {
   type PendingPush,
   recordShareEvent,
   sendPushes,
+  settleInvitationNotices,
 } from './notifications';
 import {
   ACTIVE_SHARE_STATUSES,
@@ -741,6 +742,7 @@ routes.post(
           if (await carShareEnabled(tx, row.vehicleId)) {
             await ensureMemberDriver(tx, row.vehicleId, user.id);
           }
+          await settleInvitationNotices(tx, user.id, row.vehicleId);
           pushes.push(
             await recordShareEvent(tx, {
               userId: (await vehicleOwnerId(tx, row.vehicleId)) ?? row.ownerId,
@@ -786,6 +788,7 @@ routes.post(
         afterwards: async (tx, before) => {
           if (before.status === 'accepted')
             await endVehicleMembership(tx, before.vehicleId, user.id);
+          await settleInvitationNotices(tx, user.id, before.vehicleId);
         },
       }
     );

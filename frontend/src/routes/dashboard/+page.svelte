@@ -265,6 +265,9 @@
 
 	function dropInvitation(share: ReceivedShare) {
 		invitations = invitations.filter(s => s.id !== share.id);
+		sharingUpdates = sharingUpdates.filter(
+			n => !(n.kind === 'invited' && n.vehicleId === share.vehicleId)
+		);
 	}
 
 	async function loadDashboardData() {
