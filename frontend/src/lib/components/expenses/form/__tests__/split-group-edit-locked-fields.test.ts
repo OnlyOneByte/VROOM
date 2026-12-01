@@ -29,6 +29,8 @@ function makeLeg(id: string, vehicleId: string, amount: number): Expense {
 		id,
 		vehicleId,
 		userId: 'u1',
+		canEdit: true,
+		canDelete: true,
 		tags: ['parking'],
 		category: 'misc',
 		amount,

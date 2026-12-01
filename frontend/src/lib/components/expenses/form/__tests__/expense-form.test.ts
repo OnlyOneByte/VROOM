@@ -850,6 +850,56 @@ describe('ExpenseForm edit mode', () => {
 		return { deletes: screen.queryByRole('button', { name: /^delete$/i }) !== null };
 	}
 
+	test('without canEdit from the server the expense opens read-only: fields off, no Save, a note and Back', async () => {
+		await renderEdit({ ...EXISTING, canEdit: false });
+
+		expect(await screen.findByTestId('read-only-note')).toHaveTextContent(
+			'You can see this expense, but not edit it.'
+		);
+		expect(screen.queryByRole('button', { name: /save (expense|changes)/i })).toBeNull();
+		expect(screen.queryByRole('button', { name: /duplicate/i })).toBeNull();
+		expect(field('amount')).toBeDisabled();
+		expect(field('amount').closest('fieldset')).toHaveAccessibleDescription(
+			'You can see this expense, but not edit it.'
+		);
+		expect(await screen.findByRole('button', { name: /upload/i })).toBeEnabled();
+		await vi.waitFor(() => expect(field('description')).toBeDisabled());
+		await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/expenses'));
+		expect(updateExpense).not.toHaveBeenCalled();
+	});
+
+	test("a split opens read-only when the server's canEdit for the group is false", async () => {
+		const leg = (id: string, vehicleId: string): Expense => ({
+			...EXISTING,
+			id,
+			vehicleId,
+			canEdit: false,
+			groupId: 'g1',
+			groupTotal: 100,
+			splitMethod: 'even'
+		});
+		const legs = [leg('e1', 'v1'), leg('e2', 'v2')];
+		getSplitExpense.mockResolvedValue({
+			groupId: 'g1',
+			groupTotal: 100,
+			splitMethod: 'even',
+			siblings: legs
+		});
+		await renderEdit(legs[0]!);
+
+		expect(await screen.findByTestId('read-only-note')).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: /save (expense|changes)/i })).toBeNull();
+	});
+
+	test('with canEdit the form saves as before', async () => {
+		await renderEdit({ ...EXISTING, canEdit: true });
+
+		expect(await screen.findByRole('button', { name: /save changes/i })).toBeEnabled();
+		expect(screen.queryByTestId('read-only-note')).toBeNull();
+		expect(field('amount')).not.toBeDisabled();
+	});
+
 	test("Delete follows the server's canDelete for the expense", async () => {
 		await renderEdit({ ...EXISTING, canDelete: false });
 		expect(await shownActions()).toEqual({ deletes: false });
