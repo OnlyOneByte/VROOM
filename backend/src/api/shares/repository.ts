@@ -4,7 +4,7 @@ import { and, count, eq, gt, inArray, isNull, or, type SQL, sql } from 'drizzle-
 import { CONFIG } from '../../config';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import type { NewVehicleShare, VehicleShare } from '../../db/schema';
-import { users, vehicleShares, vehicles } from '../../db/schema';
+import { photos, users, vehicleShares, vehicles } from '../../db/schema';
 import { BaseRepository } from '../../utils/repository';
 
 interface AcceptedShareAccess {
@@ -27,6 +27,8 @@ export interface GrantedShare extends PublicShare {
   photoBytes?: number;
   photoCapBytes?: number;
 }
+
+export type SharesWithUsage = { share: GrantedShare; photoBytes: number }[];
 
 export interface ReceivedShare extends PublicShare {
   vehicleName: string;
@@ -158,6 +160,30 @@ export class VehicleShareRepository extends BaseRepository<VehicleShare, NewVehi
 
   findByVehicle(vehicleId: string): Promise<GrantedShare[]> {
     return this.findGranted(eq(vehicleShares.vehicleId, vehicleId));
+  }
+
+  findByOwnerWithUsage(ownerId: string): Promise<SharesWithUsage> {
+    return this.findGrantedWithUsage(eq(vehicleShares.ownerId, ownerId), ownerId);
+  }
+
+  findByVehicleWithUsage(vehicleId: string, ownerId: string): Promise<SharesWithUsage> {
+    return this.findGrantedWithUsage(eq(vehicleShares.vehicleId, vehicleId), ownerId);
+  }
+
+  private async findGrantedWithUsage(where: SQL, ownerId: string): Promise<SharesWithUsage> {
+    const used = sql<number>`(select coalesce(sum(${photos.fileSize}), 0) from ${photos} where ${photos.userId} = ${ownerId} and ${photos.createdBy} = ${vehicleShares.sharedWithId})`;
+    const rows = await this.db
+      .select({
+        share: vehicleShares,
+        sharedWithEmail: users.email,
+        sharedWithName: users.displayName,
+        used: used.mapWith(Number),
+      })
+      .from(vehicleShares)
+      .leftJoin(users, eq(users.id, vehicleShares.sharedWithId))
+      .where(where)
+      .orderBy(vehicleShares.createdAt, vehicleShares.id);
+    return rows.map((r) => ({ share: toOwnerView(r.share, r), photoBytes: Number(r.used) || 0 }));
   }
 
   private async findGranted(where: SQL): Promise<GrantedShare[]> {

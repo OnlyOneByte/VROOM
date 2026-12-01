@@ -523,48 +523,6 @@ async function usersVehiclesFacts(
   return facts;
 }
 
-async function usersServerGrants(
-  db: AsyncHandle,
-  userIds: readonly string[]
-): Promise<Map<string, ScopeGrants>> {
-  const ids = [...userIds];
-  const roleRows = await db
-    .select({ ...HELD_ROLE_COLUMNS, userId: roleAssignments.userId })
-    .from(roleAssignments)
-    .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
-    .where(
-      and(
-        inArray(roleAssignments.userId, ids),
-        isNull(roleAssignments.scopeId),
-        eq(roles.scope, 'server')
-      )
-    );
-  const overrideRows = await db
-    .select({ ...OVERRIDE_COLUMNS, userId: permissionOverrides.userId })
-    .from(permissionOverrides)
-    .where(
-      and(
-        inArray(permissionOverrides.userId, ids),
-        eq(permissionOverrides.scope, 'server'),
-        isNull(permissionOverrides.scopeId)
-      )
-    );
-  const rolesByUser = groupBy(await withPermissions(db, roleRows), (row) => row.userId);
-  const overridesByUser = groupBy(overrideRows, (row) => row.userId);
-  return new Map(
-    ids.map((userId) => [
-      userId,
-      {
-        roles: (rolesByUser.get(userId) ?? []).map((row) => row.held),
-        overrides: (overridesByUser.get(userId) ?? []).map(({ permission, effect }) => ({
-          permission,
-          effect,
-        })),
-      },
-    ])
-  );
-}
-
 export interface SnapshotRow {
   k: string;
   a: string | null;
@@ -747,6 +705,133 @@ async function actorForAsync(db: AsyncHandle, userId: string): Promise<Actor> {
   return actorFrom(userId, await actorQuery(db, userId).then(firstRow));
 }
 
+type MemberRow = {
+  k: string;
+  a: string | null;
+  b: string | null;
+  c: string | null;
+  d: string | null;
+  e: string | null;
+};
+
+function membersSnapshotQuery(userIds: string[], vehicleIds: string[]): SQL {
+  const none = NO_TEXT;
+  const flag = (condition: SQL) => sql`case when ${condition} then '1' else '0' end`;
+  const parts: SQL[] = [
+    sql`select 'actor' as k, ${users.id} as a, ${flag(sql`${users.disabledAt} is not null`)} as b, ${flag(sql`exists (select 1 from ${roleAssignments} where ${demoRoleJoin()})`)} as c, ${none} as d, ${none} as e from ${users} where ${inArray(users.id, userIds)}`,
+    sql`select 'srole', ${roleAssignments.userId}, ${roles.id}, ${roles.key}, ${builtInFlag}, ${none} from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${and(inArray(roleAssignments.userId, userIds), isNull(roleAssignments.scopeId), eq(roles.scope, 'server'))}`,
+    sql`select 'sover', ${permissionOverrides.userId}, ${permissionOverrides.permission}, ${permissionOverrides.effect}, ${none}, ${none} from ${permissionOverrides} where ${and(inArray(permissionOverrides.userId, userIds), eq(permissionOverrides.scope, 'server'), isNull(permissionOverrides.scopeId))}`,
+    sql`select 'perm', ${rolePermissions.roleId}, ${rolePermissions.permission}, ${none}, ${none}, ${none} from ${rolePermissions} where ${rolePermissions.roleId} in (select ${roleAssignments.roleId} from ${roleAssignments} where ${inArray(roleAssignments.userId, userIds)})`,
+  ];
+  if (vehicleIds.length > 0) {
+    parts.push(
+      sql`select 'veh', ${vehicles.id}, ${vehicles.userId}, ${none}, ${none}, ${none} from ${vehicles} where ${inArray(vehicles.id, vehicleIds)}`,
+      sql`select 'share', ${vehicleShares.vehicleId}, ${vehicleShares.sharedWithId}, ${none}, ${none}, ${none} from ${vehicleShares} where ${and(inArray(vehicleShares.vehicleId, vehicleIds), inArray(vehicleShares.sharedWithId, userIds), eq(vehicleShares.status, 'accepted'))}`,
+      sql`select 'vrole', ${roleAssignments.userId}, ${roleAssignments.scopeId}, ${roles.id}, ${roles.key}, ${builtInFlag} from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${and(inArray(roleAssignments.userId, userIds), inArray(roleAssignments.scopeId, vehicleIds), eq(roles.scope, 'vehicle'))}`,
+      sql`select 'vover', ${permissionOverrides.userId}, ${permissionOverrides.scopeId}, ${permissionOverrides.permission}, ${permissionOverrides.effect}, ${none} from ${permissionOverrides} where ${and(inArray(permissionOverrides.userId, userIds), eq(permissionOverrides.scope, 'vehicle'), inArray(permissionOverrides.scopeId, vehicleIds))}`,
+      sql`select 'demo', ${roleAssignments.userId}, ${none}, ${none}, ${none}, ${none} from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${and(sql`${roleAssignments.userId} in (select ${vehicles.userId} from ${vehicles} where ${inArray(vehicles.id, vehicleIds)})`, isNull(roleAssignments.scopeId), eq(roles.builtIn, true), eq(roles.key, DEMO_ROLE_KEY))}`
+    );
+  }
+  return sql.join(parts, sql` union all `);
+}
+
+interface MembersSnapshot {
+  actors: Map<string, Actor>;
+  server: Map<string, ScopeGrants>;
+  facts: FactsByUser;
+}
+
+function decodeMembersSnapshot(
+  rows: readonly MemberRow[],
+  userIds: string[],
+  vehicleIds: string[]
+): MembersSnapshot {
+  const byKind = groupBy(rows, (row) => row.k);
+  const kind = (k: string) => byKind.get(k) ?? [];
+  const permissionsOf = groupBy(kind('perm'), (row) => row.a);
+  const held = (id: string, key: string | null, builtIn: string | null): HeldRole => ({
+    id,
+    permissions: (permissionsOf.get(id) ?? []).map((row) => String(row.b)),
+    builtInDemo: builtIn === '1' && key === DEMO_ROLE_KEY,
+  });
+  const actorRows = new Map(kind('actor').map((row) => [String(row.a), row]));
+  const actors = new Map(
+    userIds.map((userId) => {
+      const row = actorRows.get(userId);
+      return [userId, { userId, disabled: !row || row.b === '1', demo: row?.c === '1' }];
+    })
+  );
+  const sroles = groupBy(kind('srole'), (row) => row.a);
+  const sovers = groupBy(kind('sover'), (row) => row.a);
+  const server = new Map(
+    userIds.map((userId) => [
+      userId,
+      {
+        roles: (sroles.get(userId) ?? []).map((row) => held(String(row.b), row.c, row.d)),
+        overrides: (sovers.get(userId) ?? []).map((row) => ({
+          permission: String(row.b),
+          effect: row.c as HeldOverride['effect'],
+        })),
+      },
+    ])
+  );
+  const keyOf = (userId: string, vehicleId: string) => `${userId}\u0000${vehicleId}`;
+  const cars = kind('veh').map((row) => ({ id: String(row.a), ownerId: String(row.b) }));
+  const pairs = userIds.flatMap((userId) => cars.map((row) => ({ userId, row })));
+  const notOwned = pairs.filter(({ userId, row }) => row.ownerId !== userId);
+  const askedUsers = new Set(notOwned.map((pair) => pair.userId));
+  const askedCars = new Set(notOwned.map((pair) => pair.row.id));
+  const memberships = new Set(
+    kind('share')
+      .filter((row) => row.b && askedUsers.has(row.b) && askedCars.has(String(row.a)))
+      .map((row) => keyOf(String(row.b), String(row.a)))
+  );
+  const vroles = groupBy(
+    [...kind('vrole')].sort((x, y) =>
+      String(x.c) < String(y.c) ? -1 : String(x.c) > String(y.c) ? 1 : 0
+    ),
+    (row) => keyOf(String(row.a), String(row.b))
+  );
+  const vovers = groupBy(kind('vover'), (row) => keyOf(String(row.a), String(row.b)));
+  const demoOwners = new Set(kind('demo').map((row) => String(row.a)));
+  const facts: FactsByUser = new Map(
+    userIds.map((userId) => [userId, new Map(vehicleIds.map((id) => [id, null]))])
+  );
+  for (const { userId, row } of pairs) {
+    const key = keyOf(userId, row.id);
+    const owner = row.ownerId === userId;
+    const member = memberships.has(key);
+    facts.get(userId)?.set(row.id, {
+      ownerId: row.ownerId,
+      owner,
+      member,
+      demoGarage: !owner && !member && demoOwners.has(row.ownerId),
+      grants: member
+        ? {
+            roles: (vroles.get(key) ?? []).map((r) => held(String(r.c), r.d, r.e)),
+            overrides: (vovers.get(key) ?? []).map((r) => ({
+              permission: String(r.c),
+              effect: r.d as HeldOverride['effect'],
+            })),
+          }
+        : { roles: [], overrides: [] },
+    });
+  }
+  return { actors, server, facts };
+}
+
+export async function membersSnapshot(
+  db: AsyncHandle,
+  userIds: readonly string[],
+  vehicleIds: readonly string[]
+): Promise<MembersSnapshot> {
+  const unique = [...new Set(userIds)];
+  const cars = [...new Set(vehicleIds)];
+  if (unique.length === 0) return { actors: new Map(), server: new Map(), facts: new Map() };
+  const rows = await rawAll<MemberRow>(db, membersSnapshotQuery(unique, cars));
+  return decodeMembersSnapshot(rows, unique, cars);
+}
+
 export interface MemberAccess {
   resolvers: Map<string, Resolver>;
   rolesGrant(userId: string, vehicleId: string, permissions: readonly string[]): boolean;
@@ -760,17 +845,11 @@ export async function memberAccessFor(
   const unique = [...new Set(userIds)];
   const cars = [...new Set(vehicleIds)];
   if (unique.length === 0) return { resolvers: new Map(), rolesGrant: () => false };
-  const actorRows = await db
-    .select({ ...ACTOR_COLUMNS, userId: users.id })
-    .from(users)
-    .leftJoin(roleAssignments, demoRoleJoin())
-    .where(inArray(users.id, unique));
-  const actorRow = new Map(actorRows.map((row) => [row.userId, row]));
-  const server = await usersServerGrants(db, unique);
-  const facts = await usersVehiclesFacts(db, unique, cars);
+  const { actors, server, facts } = await membersSnapshot(db, unique, cars);
   const resolvers = new Map<string, Resolver>();
   for (const userId of unique) {
-    const resolver = createLoadingResolver(actorFrom(userId, actorRow.get(userId)), {
+    const actor = actors.get(userId) ?? { userId, disabled: true, demo: false };
+    const resolver = createLoadingResolver(actor, {
       serverGrants: async () => server.get(userId) ?? { roles: [], overrides: [] },
       vehiclesFacts: async () => facts.get(userId) ?? new Map(),
     });
