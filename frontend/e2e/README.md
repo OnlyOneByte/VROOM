@@ -41,8 +41,8 @@ The jobs are in `.github/workflows/ci-cd.yml`:
   security headers:
 
   ```bash
-  E2E_TARGET=preview npx playwright test --project=chromium \
-    --grep "PWA surface|Opening the app offline|Security headers" --grep-invert @quarantine
+  E2E_TARGET=preview npx playwright test --project=chromium --grep-invert @quarantine \
+    --grep "PWA surface|Opening the app offline|With the service worker and no network at all|Security headers"
   ```
 
 - **`frontend-e2e-quarantine`** (`Quarantined E2E`) runs only the tests tagged `@quarantine`, when
@@ -79,8 +79,9 @@ can never serve a stale bundle, and it needs neither the backend nor a database.
 is the PWA surface. `vite dev` serves no service worker and no web app manifest, so the tests
 that need them skip with that reason on the dev target and run on the preview target: six in
 `pwa.spec.ts` (the manifest and its install screenshots, service worker registration,
-precaching, and the two new-version prompts) and the three in `offline.spec.ts`'s _Opening the
-app offline_. Run the preview target when you change `vite.config.ts`, the service
+precaching, and the two new-version prompts), the three in `offline.spec.ts`'s _Opening the
+app offline_, and the two in `offline-changes.spec.ts`'s _With the service worker and no network
+at all_. A new preview-only `describe` must be added to that `--grep` too, or CI never runs it. Run the preview target when you change `vite.config.ts`, the service
 worker, or the manifest.
 
 Turning on `devOptions` would make those pass against a dev service worker, which is a
@@ -143,7 +144,7 @@ So **do not run the typecheck or unit suites alongside `npm run test:e2e`.** If 
 | `analytics.spec.ts`              | summary load, quick stats, fuel tab, tab switching, zero-data state, error + retry                                                                                                                                                                                                               |
 | `pwa.spec.ts`                    | install meta tags, offline badge, responsive overflow, mobile nav, the assistant-provider confirmation toast staying in view, the route, theme and every-accent axe ratchets, and six preview-only tests (manifest, install screenshots, service worker, precache, new-version prompts)          |
 | `expenses-a11y.spec.ts`          | the expense list's axe-clean states: split group collapsed and expanded, row actions revealed by tap, insurance-blocked delete, keyboard reach into a split row's actions                                                                                                                        |
-| `offline-changes.spec.ts`        | editing and deleting a synced expense offline: Unsynced rows, Undo, Retry, drop, conflicts with a newer server copy, a reload in between, an expense not on this device, and (with the service worker) no network at all                                                                         |
+| `offline-changes.spec.ts`        | editing and deleting a synced expense offline: Unsynced rows, Undo, Retry, drop, conflicts with a newer server copy, a reload in between, an expense not on this device, and (with the service worker, preview-only) no network at all                                                           |
 | `offline.spec.ts`                | an expense saved offline shows on the list and the form reopens with the cached vehicles; an entry the server rejected can be edited and synced; preview-only: a visited page reloads offline, an unvisited one shows the offline page, and the dashboard and Add expense open offline unvisited |
 | `backup-now-choose.spec.ts`      | Back up now: provider switches start from the saved settings, photo-only storage left out, only the chosen ids sent; keeping the saved choice sends no list                                                                                                                                      |
 | `chart-a11y-inventory.spec.ts`   | every chart on the dashboard, each analytics tab and Explore chart shape, and each vehicle tab has a text alternative, arrow-key access to its points and a table; each view attaches its chart inventory as JSON                                                                                |
