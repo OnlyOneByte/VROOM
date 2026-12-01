@@ -70,10 +70,20 @@ export async function attributedDriver(
   requested: string | null | undefined,
   current?: string | null
 ): Promise<string | null | undefined> {
+  const vehicle = await repos().vehicles.findById(vehicleId);
+  return attributedDriverFor(c, vehicleId, vehicle, requested, current);
+}
+
+export async function attributedDriverFor(
+  c: Context,
+  vehicleId: string,
+  vehicle: { carShareEnabled: boolean } | null,
+  requested: string | null | undefined,
+  current?: string | null
+): Promise<string | null | undefined> {
   const db = appContext().asyncDb;
   const userId = c.get('user').id;
   const creating = current === undefined;
-  const vehicle = await repos().vehicles.findById(vehicleId);
   if (!vehicle?.carShareEnabled) {
     if (requested) throw new ValidationError('Car sharing is off for this vehicle');
     return creating ? null : undefined;
@@ -109,6 +119,7 @@ export function withoutOwnerIds<T extends object>(c: Context, value: T): T {
   const shown = value as Record<string, unknown>;
   if (shown['userId'] === c.get('user').id) return value;
   if (!('userId' in shown) && !('createdBy' in shown)) return value;
-  const { userId: _userId, createdBy: _createdBy, ...rest } = shown;
-  return rest as T;
+  const { userId: _userId, createdBy, ...rest } = shown;
+  if (!('createdBy' in shown)) return rest as T;
+  return { ...rest, ownEntry: createdBy === c.get('user').id } as T;
 }

@@ -13,7 +13,7 @@ import {
   TransactionRolledBackError,
 } from './async-sqlite';
 import * as schema from './pg/schema';
-import { noteSent, noteStatement } from './statement-count';
+import { noteSent, noteStatement, tracedStatement } from './statement-count';
 
 type RowMode = 'array' | 'object';
 
@@ -130,7 +130,16 @@ export function openAsyncPostgres(connection: PgConnection) {
     if (root.failedDepth !== null && root.failedDepth >= child.depth) root.failedDepth = null;
   }
 
-  async function gated(
+  function gated(
+    captured: Scope | undefined,
+    text: string,
+    params: unknown[],
+    method: 'all' | 'execute'
+  ) {
+    return tracedStatement(() => gatedNow(captured, text, params, method));
+  }
+
+  async function gatedNow(
     captured: Scope | undefined,
     text: string,
     params: unknown[],

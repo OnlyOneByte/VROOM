@@ -82,7 +82,7 @@ function trip(overrides: Partial<Trip> = {}): Trip {
 		startLocation: null,
 		endLocation: null,
 		note: null,
-		access: { edit: true, delete: true },
+		ownEntry: true,
 		createdAt: '2026-11-10T12:00:00.000Z',
 		updatedAt: '2026-11-10T12:00:00.000Z',
 		...overrides
@@ -474,7 +474,8 @@ describe('trips on cars shared with you', () => {
 		...CAMRY,
 		id: 'v9',
 		nickname: 'Family van',
-		sharedAccess: { level: 'viewer', sharedBy: 'Sam', seesFinancials: false, writesTrips: false }
+		sharedAccess: { level: 'viewer', sharedBy: 'Sam' },
+		rules: [['vehicle.trip.read', 'all']]
 	} as Vehicle;
 
 	test('the page loads shared cars along with your own', async () => {
@@ -486,9 +487,7 @@ describe('trips on cars shared with you', () => {
 
 	test('a trip on a car you can only view has no Edit or Delete, and the form leaves that car out', async () => {
 		getVehicles.mockResolvedValue([CAMRY, SHARED_VIEW]);
-		list.mockResolvedValue(
-			tripPage([trip({ id: 't9', vehicleId: 'v9', access: { edit: false, delete: false } })])
-		);
+		list.mockResolvedValue(tripPage([trip({ id: 't9', vehicleId: 'v9', ownEntry: false })]));
 		render(Page);
 		await settle();
 
@@ -508,16 +507,20 @@ describe('trips on cars shared with you', () => {
 		expect(screen.queryByRole('button', { name: /Log trip/ })).toBeNull();
 	});
 
-	test('buttons follow what you may do with each trip, not your share level', async () => {
+	test('buttons follow your rules on the car and who logged each trip, not your share level', async () => {
 		const viewerWhoLogs = {
 			...SHARED_VIEW,
-			sharedAccess: { level: 'viewer', sharedBy: 'Sam', writesTrips: true }
+			rules: [
+				['vehicle.trip.read', 'all'],
+				['vehicle.trip.write', 'all'],
+				['vehicle.trip.delete_own', 'all']
+			]
 		} as Vehicle;
 		getVehicles.mockResolvedValue([viewerWhoLogs]);
 		list.mockResolvedValue(
 			tripPage([
-				trip({ id: 't9', vehicleId: 'v9', access: { edit: true, delete: false } }),
-				trip({ id: 't8', vehicleId: 'v9', access: { edit: true, delete: true } })
+				trip({ id: 't9', vehicleId: 'v9', ownEntry: false }),
+				trip({ id: 't8', vehicleId: 'v9', ownEntry: true })
 			])
 		);
 		render(Page);

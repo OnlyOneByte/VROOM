@@ -84,7 +84,7 @@ SQLite via `bun:sqlite` + Drizzle by default. When `DATABASE_URL` is a `postgres
 applies them locally. Do not use `drizzle-kit push` against a real database — it diffs the
 schema directly and will offer to drop columns.
 
-Every statement is a round trip, and on a networked Postgres that means a network RTT. Before you add or change a query, read the [query performance checklist](conventions/QueryPerformance.md). `backend/query-budgets.json` caps the round trips of key routes on both databases, and `src/__tests__/query-budgets.test.ts` enforces those caps in CI.
+Every statement is a round trip, and on a networked Postgres that means a network RTT. Before you add or change a query, read the [query performance checklist](conventions/QueryPerformance.md). `backend/query-budgets.json` caps the round trips of key routes on both databases, and `backend/src/__tests__/query-budgets.test.ts` enforces those caps in CI.
 
 Migrations start from a single `0000_baseline`. A database created before that baseline cannot
 migrate in place; the deployment guide covers how to move one forward.
@@ -108,9 +108,11 @@ Drizzle's async `sqlite-proxy` session:
   through `AsyncLocalStorage` and never waits.
 - Transactions from different requests queue: SQLite has a single writer anyway. A
   `transaction()` (or `db.transaction()`, or `tx.transaction()` on the handle a callback
-  receives) started inside an open one joins it through a savepoint. Nested transactions that run at once take turns, and the parent's own queries wait
-  while one is open, so a failed savepoint only undoes its own writes. `db.batch` runs as a
-  transaction, or as a savepoint inside one, so a failed batch leaves none of its rows.
+  receives) started inside an open one joins it through a savepoint. Nested transactions that
+  run at once take turns, and the parent's own queries wait while one is open, so a failed
+  savepoint only undoes its own writes. If undoing them fails, the whole transaction fails, on
+  SQLite and Postgres alike. `db.batch` runs as a transaction, or as a savepoint inside one, so a
+  failed batch leaves none of its rows.
 - A query that still carries a transaction's context after it ended throws
   `TransactionEndedError` instead of committing on its own. Examples are an un-awaited write, or
   a `Promise.all` branch that outlives a failed sibling, or a nested transaction still queued
@@ -178,9 +180,11 @@ session. Key rotation reads each batch and decrypts it before its write transact
 writes with a compare-and-set on the old ciphertext. A demo or sample garage is seeded in one
 transaction, so a failed seed leaves none of it. Insurance writes check vehicle ownership inside
 the transaction that writes, and a currency change rescales the owner's money and saves the new
-currency in one transaction. A money write re-checks the owner's money scale inside the
-transaction that saves it (`preferences.writeAtScale`), and refuses with a 409 if a currency
-change committed after the request converted its amounts.
+currency in one transaction. Creating an expense or a split reads the owner's money scale once,
+inside the transaction that saves it (`preferences.writeAtCurrentScale`), and converts the
+amounts there, so a currency change lands wholly before or wholly after it and there is nothing
+to refuse. Other money writes convert before the transaction, re-check the scale inside it
+(`preferences.writeAtScale`), and refuse with a 409 if a currency change committed in between.
 
 A read that gates a write runs inside the async transaction that does the write. An async
 transaction opens with `BEGIN IMMEDIATE` and the session queues every other writer behind it,

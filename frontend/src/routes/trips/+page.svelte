@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { authStore } from '#lib/stores/auth.svelte.ts';
+	import { canOnVehicle } from '#lib/utils/vehicle-rules.ts';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
@@ -42,7 +43,10 @@
 	let totalCount = $state(0);
 
 	let distLabel = $derived(getDistanceUnitLabel(settingsStore.unitPreferences.distanceUnit, true));
-	let loggable = $derived(vehicles.filter(v => !v.sharedAccess || v.sharedAccess.writesTrips));
+	let loggable = $derived(vehicles.filter(v => canOnVehicle(v, 'vehicle.trip.write')));
+	let vehicleById = $derived(new Map(vehicles.map(v => [v.id, v])));
+	const tripCan = (trip: Trip, permission: string) =>
+		canOnVehicle(vehicleById.get(trip.vehicleId), permission, trip.ownEntry ? 'own' : 'other');
 	let vehicleNames = $derived(new Map(vehicles.map(v => [v.id, getVehicleDisplayName(v)])));
 	let vehicleDistLabels = $derived(
 		new Map(
@@ -234,12 +238,12 @@
 			</p>
 		</div>
 		<div class="flex shrink-0 items-center gap-2">
-			{#if trip.access?.edit}
+			{#if tripCan(trip, 'vehicle.trip.write')}
 				<Button variant="ghost" size="icon" aria-label="Edit trip" onclick={() => openEdit(trip)}>
 					<Pencil class="h-4 w-4" />
 				</Button>
 			{/if}
-			{#if authStore.user?.demo !== true && trip.access?.delete}
+			{#if authStore.user?.demo !== true && tripCan(trip, 'vehicle.trip.delete')}
 				<Button
 					variant="ghost"
 					size="icon"

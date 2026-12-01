@@ -1,0 +1,1 @@
+ALTER TABLE `share_notifications` ADD `person_id` text REFERENCES users(id) ON UPDATE no action ON DELETE set null;

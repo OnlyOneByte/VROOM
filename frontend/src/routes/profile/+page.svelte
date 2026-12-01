@@ -10,15 +10,7 @@
 	import { authApi } from '#lib/services/auth-api.ts';
 	import { getApiBaseUrl } from '#lib/services/api-client.ts';
 	import type { LinkedAuthProvider } from '#lib/types/index.ts';
-	import {
-		Users,
-		UserPlus,
-		LoaderCircle,
-		TriangleAlert,
-		CircleCheck,
-		Check,
-		X
-	} from '@lucide/svelte';
+	import { LoaderCircle, TriangleAlert, CircleCheck, Check, X } from '@lucide/svelte';
 	import {
 		Card,
 		CardContent,
@@ -34,7 +26,6 @@
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import FormLayout from '#lib/components/common/form-layout.svelte';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
-	import ComingSoonCard from '#lib/components/common/coming-soon-card.svelte';
 	import SessionsCard from '#lib/components/profile/sessions-card.svelte';
 	import type AccountActivityCard from '#lib/components/profile/account-activity-card.svelte';
 	import { authProviderHasLogo, authProviderIcon } from '#lib/constants/auth-providers.ts';
@@ -453,16 +444,6 @@
 				</ul>
 			</CardContent>
 		</Card>
-
-		<ComingSoonCard
-			icon={Users}
-			title="Sharing"
-			description="Household access and shared vehicles"
-			items={[
-				{ icon: UserPlus, label: 'Invite household member' },
-				{ icon: Users, label: 'Manage shared access' }
-			]}
-		/>
 	</div>
 </FormLayout>
 

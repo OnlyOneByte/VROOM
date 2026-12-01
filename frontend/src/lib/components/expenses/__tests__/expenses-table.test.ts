@@ -290,6 +290,27 @@ describe('ExpensesTable paging', () => {
 });
 
 describe('ExpensesTable deleting', () => {
+	test('Delete follows the per-entry check, whatever write access says', () => {
+		mountTable({ canWrite: false, canDeleteEntry: (e: { id: string }) => e.id === 'mid' });
+
+		expect(screen.getAllByRole('button', { name: 'Delete expense' })).toHaveLength(1);
+	});
+
+	test('a split group offers Delete only when every leg may be deleted', () => {
+		mountTable({
+			expenses: [...STANDALONE, ...SPLIT],
+			canDeleteEntry: (e: { id: string }) => e.id !== 'split-b'
+		});
+
+		expect(screen.getAllByRole('button', { name: 'Delete expense' })).toHaveLength(3);
+	});
+
+	test('a split group whose legs may all be deleted offers Delete', () => {
+		mountTable({ expenses: [...STANDALONE, ...SPLIT], canDeleteEntry: () => true });
+
+		expect(screen.getAllByRole('button', { name: 'Delete expense' })).toHaveLength(4);
+	});
+
 	test('a confirmed delete hides the row at once and offers Undo, with no DELETE sent yet', async () => {
 		const onDelete = vi.fn(async () => {});
 		const { container } = mountTable({ onDelete });

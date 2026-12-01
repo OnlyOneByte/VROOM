@@ -4,7 +4,12 @@ import { type Context, Hono, type Next } from 'hono';
 import { z } from 'zod';
 import { type AppContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import { type Expense, expenses as expensesTable, type NewExpense } from '../../db/schema';
+import {
+  type Expense,
+  expenses as expensesTable,
+  type NewExpense,
+  type Vehicle,
+} from '../../db/schema';
 import { CHARGER_TYPES, EXPENSE_CATEGORIES } from '../../db/types';
 import { NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, heavyJobLimiter, rateLimiter, requireAuth } from '../../middleware';
@@ -48,7 +53,12 @@ import {
   seesFinancials,
   writesFinancials,
 } from '../../utils/vehicle-access';
-import { assertMayClearDriver, attributedDriver, memberView } from '../drivers/attribution';
+import {
+  assertMayClearDriver,
+  attributedDriver,
+  attributedDriverFor,
+  memberView,
+} from '../drivers/attribution';
 import { deleteWithPhotos } from '../photos/photo-service';
 import { reminderTriggerService } from '../reminders/trigger-service';
 import {
@@ -95,10 +105,11 @@ const timeZoneSchema = z.string().max(64).refine(isValidTimeZone, 'Unknown time 
 
 async function odometerCheck(
   { vehicleId, mileage, date, timeZone }: OdometerReadingInput,
-  excludeId?: string
+  excludeId?: string,
+  known?: Vehicle | null
 ): Promise<OdometerCheck | null> {
   if (mileage == null) return null;
-  const vehicle = await repos().vehicles.findById(vehicleId);
+  const vehicle = known === undefined ? await repos().vehicles.findById(vehicleId) : known;
   return {
     vehicleId,
     mileage,
@@ -433,13 +444,14 @@ routes.post(
       payers.set(vehicleId, (await attributedDriver(c, vehicleId, undefined)) ?? null);
     }
     const payerFor = (vehicleId: string) => payers.get(vehicleId) ?? null;
-    const scale = await repos().preferences.moneyScale(ownerId);
-    const siblings = await repos().preferences.writeAtScale(ownerId, scale, () =>
-      repos().expenses.createSplitExpense(splitFromApi(data, scale), {
-        ownerId,
-        createdBy,
-        payerFor,
-      })
+    const { result: siblings, scale } = await repos().preferences.writeAtCurrentScale(
+      ownerId,
+      (atScale) =>
+        repos().expenses.createSplitExpense(splitFromApi(data, atScale), {
+          ownerId,
+          createdBy,
+          payerFor,
+        })
     );
     const first = siblings[0];
     if (!first?.groupId || first.groupTotal == null || !first.splitMethod) {
@@ -915,18 +927,18 @@ routes.post('/', zValidator('json', createExpenseSchema), authorize(fromBodyVehi
   const access = await requireVehicleAccess(expenseData.vehicleId, user.id, 'read');
   const { ownerId } = access;
   const createdBy = ownerId === user.id ? null : user.id;
-  const paidByDriverId = await attributedDriver(
+  const vehicle = await repos().vehicles.findById(expenseData.vehicleId);
+  const paidByDriverId = await attributedDriverFor(
     c,
     expenseData.vehicleId,
+    vehicle,
     expenseData.paidByDriverId
   );
   assertMayTouchFinancialExpense(writesFinancials(access), expenseData.sourceType);
 
-  let createdExpense = expenseData.clientId
-    ? await repos().expenses.findReplay(expenseData.clientId, ownerId, expenseData.vehicleId)
-    : null;
-
-  if (!createdExpense) {
+  let createdExpense: Expense;
+  let scale: number;
+  try {
     await assertFinancingSourceValid(
       expenseData.sourceType,
       expenseData.sourceId,
@@ -940,14 +952,24 @@ routes.post('/', zValidator('json', createExpenseSchema), authorize(fromBodyVehi
       expenseData.fuelType
     );
 
-    const scale = await repos().preferences.moneyScale(ownerId);
-    const odometer = await odometerCheck({ ...expenseData, timeZone });
-    createdExpense = await repos().preferences.writeAtScale(ownerId, scale, () =>
-      repos().expenses.createIdempotent(
-        { ...expenseFromApi(expenseData, scale), paidByDriverId, userId: ownerId, createdBy },
-        odometer
-      )
+    const odometer = await odometerCheck({ ...expenseData, timeZone }, undefined, vehicle);
+    ({ result: createdExpense, scale } = await repos().preferences.writeAtCurrentScale(
+      ownerId,
+      (atScale) =>
+        repos().expenses.createIdempotent(
+          { ...expenseFromApi(expenseData, atScale), paidByDriverId, userId: ownerId, createdBy },
+          odometer
+        )
+    ));
+  } catch (error) {
+    const { clientId } = expenseData;
+    if (!clientId) throw error;
+    const replay = await repos().preferences.writeAtCurrentScale(ownerId, () =>
+      repos().expenses.findReplay(clientId, ownerId, expenseData.vehicleId)
     );
+    if (!replay.result) throw error;
+    createdExpense = replay.result;
+    scale = replay.scale;
   }
   assertMayTouchFinancialExpense(writesFinancials(access), createdExpense.sourceType);
 
@@ -962,11 +984,7 @@ routes.post('/', zValidator('json', createExpenseSchema), authorize(fromBodyVehi
   return c.json(
     {
       success: true,
-      data: memberView(
-        c,
-        createdExpense.vehicleId,
-        expenseToApi(createdExpense, await repos().preferences.moneyScale(ownerId))
-      ),
+      data: memberView(c, createdExpense.vehicleId, expenseToApi(createdExpense, scale)),
       message: 'Expense created successfully',
     },
     201

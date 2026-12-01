@@ -61,6 +61,16 @@ export class PreferencesRepository {
     });
   }
 
+  writeAtCurrentScale<T>(
+    userId: string,
+    write: (scale: number) => Promise<T>
+  ): Promise<{ result: T; scale: number }> {
+    return this.db.transaction(async () => {
+      const scale = await this.moneyScale(userId);
+      return { result: await write(scale), scale };
+    });
+  }
+
   async currencies(userIds: Iterable<string>): Promise<(userId: string) => string> {
     const ids = [...new Set(userIds)];
     const rows = ids.length
@@ -302,12 +312,12 @@ export class SyncStateRepository {
   }
 
   async markDataChanged(userId: string): Promise<void> {
+    const now = new Date();
     try {
-      await this.getOrCreate(userId);
       await this.db
-        .update(syncState)
-        .set({ lastDataChangeDate: new Date() })
-        .where(eq(syncState.userId, userId));
+        .insert(syncState)
+        .values({ userId, lastSyncDate: null, lastDataChangeDate: now, lastBackupDate: null })
+        .onConflictDoUpdate({ target: syncState.userId, set: { lastDataChangeDate: now } });
     } catch (error) {
       if (error instanceof DatabaseError) throw error;
       throw new DatabaseError('Failed to mark data changed', error);

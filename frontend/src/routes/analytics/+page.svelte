@@ -1,5 +1,6 @@
 <script lang="ts">
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
+	import { seesFinancials } from '#lib/utils/vehicle-rules.ts';
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { COMMON_MESSAGES } from '#lib/constants/messages.ts';
 	import { onMount, tick } from 'svelte';
@@ -68,9 +69,7 @@
 		return known.length > 0 ? known : undefined;
 	});
 	let sharedCars = $derived(vehicles.filter(v => v.carShare?.enabled));
-	let hiddenFinancials = $derived(
-		new Set(vehicles.filter(v => v.sharedAccess && !v.sharedAccess.seesFinancials).map(v => v.id))
-	);
+	let hiddenFinancials = $derived(new Set(vehicles.filter(v => !seesFinancials(v)).map(v => v.id)));
 	let filtered = $derived(!isDefaultFilters(filters));
 	let nonDefaultRange = $derived(filters.range !== DEFAULT_RANGE);
 	let vehicleOptions = $derived(
@@ -337,7 +336,7 @@
 				{/if}
 			</Tabs.List>
 
-			{#if !noVehicles && activeTab !== 'explore'}
+			{#if !noVehicles && activeTab !== 'explore' && activeTab !== 'year-end'}
 				{@render filterChips(false)}
 			{/if}
 
@@ -454,15 +453,18 @@
 			{:else if activeTab === 'year-end'}
 				<Tabs.Content value="year-end">
 					{#await import('#lib/components/analytics/YearEndTab.svelte')}
+						{#if !noVehicles}{@render filterChips(false)}{/if}
 						<div class="flex justify-center p-8">
 							<LoaderCircle class="h-8 w-8 animate-spin text-muted-foreground" />
 						</div>
 					{:then { default: YearEndTab }}
 						<YearEndTab
+							filters={noVehicles ? undefined : exploreFilterChips}
 							{vehicleIds}
 							ownVehicleIds={vehicles.filter(v => !v.sharedAccess).map(v => v.id)}
 						/>
 					{:catch}
+						{#if !noVehicles}{@render filterChips(false)}{/if}
 						{@render tabLoadError('Year in review')}
 					{/await}
 				</Tabs.Content>

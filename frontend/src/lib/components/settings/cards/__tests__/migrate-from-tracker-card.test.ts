@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import type { ExpenseImportResult } from '#lib/services/expense-api.ts';
 import type { ImportColumnMapping, Vehicle } from '#lib/types/index.ts';
 import type { DetectedImportFormat } from '#lib/types/import-mapping.ts';
@@ -220,6 +220,47 @@ describe('MigrateFromTrackerCard dialog flow', () => {
 		expect(commitButton()).toHaveTextContent('Migrate 3 entries');
 	});
 
+	test('the dialog names the apps it reads, and the preview shows the app, dates and first rows', async () => {
+		const raw = (month: number, day: number, amount: string) => ({
+			vehicle: '',
+			category: 'Fuel',
+			amount,
+			date: new Date(2026, month - 1, day, 12).toISOString()
+		});
+		importExpensesCsv.mockResolvedValue(
+			result({
+				readyCount: 4,
+				totalRows: 4,
+				rows: [
+					{ row: 2, status: 'ready', raw: raw(2, 1, '41.1') },
+					{ row: 3, status: 'ready', raw: raw(1, 5, '38') },
+					{ row: 4, status: 'ready', raw: raw(3, 9, '44.25') },
+					{ row: 5, status: 'ready', raw: raw(3, 20, '40') }
+				]
+			})
+		);
+		await mount();
+		expect(screen.getByText('Import CSV')).toBeInTheDocument();
+		expect(
+			screen.getByText(/Import CSV on Expenses does the same, and also takes VROOM's own CSV/)
+		).toBeInTheDocument();
+		await openDialog();
+
+		expect(screen.getByRole('heading', { name: 'Import CSV' })).toBeInTheDocument();
+		expect(screen.getByText(/Works with exports from Fuelio\./)).toBeInTheDocument();
+
+		await chooseFile();
+
+		const sample = screen.getByTestId('import-preview-sample');
+		expect(sample).toHaveTextContent('From Fuelio · Jan 5, 2026 to Mar 20, 2026');
+		const rows = within(sample).getAllByRole('listitem');
+		expect(rows.map(r => r.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+			'Feb 1, 2026 Fuel & charging $41.10',
+			'Jan 5, 2026 Fuel & charging $38.00',
+			'Mar 9, 2026 Fuel & charging $44.25'
+		]);
+	});
+
 	test('shows a reading indicator while the preview is pending', async () => {
 		importExpensesCsv.mockReturnValue(new Promise(() => {}));
 		await mount();
@@ -411,7 +452,9 @@ describe('MigrateFromTrackerCard dialog flow', () => {
 			'each row goes to the car whose nickname, or year, make and model, matches its Vehicle ID'
 		);
 		expect(
-			screen.getByText('Choose a vehicle above to preview. It is used only if the file has one car.')
+			screen.getByText(
+				'Choose a vehicle above to preview. It is used only if the file has one car.'
+			)
 		).toBeTruthy();
 		expect(screen.queryByText('Choose a vehicle above to preview.')).toBeNull();
 	});

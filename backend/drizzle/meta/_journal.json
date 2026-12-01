@@ -316,6 +316,20 @@
       "when": 1796058596549,
       "tag": "0044_monthly_premium_recount",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "6",
+      "when": 1796082746878,
+      "tag": "0045_share_notification_person",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "6",
+      "when": 1796082772025,
+      "tag": "0046_share_notification_drop_name",
+      "breakpoints": true
     }
   ]
 }

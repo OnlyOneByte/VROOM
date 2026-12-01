@@ -4,7 +4,8 @@ import {
 	E2E_USER,
 	fulfillData,
 	mockApi,
-	VEHICLE_CAMRY
+	VEHICLE_CAMRY,
+	vehicleRules
 } from './support/mock-api';
 
 const SAM = 'u-sam';
@@ -233,7 +234,8 @@ test.describe("a car owner's per-person settings", () => {
 		const shared = (writesTrips: boolean) => ({
 			...VEHICLE_CAMRY,
 			userId: 'someone-else',
-			sharedAccess: { level: 'editor', sharedBy: 'Alex', seesFinancials: false, writesTrips }
+			sharedAccess: { level: 'editor', sharedBy: 'Alex' },
+			rules: vehicleRules('vehicle.trip.read', ...(writesTrips ? ['vehicle.trip.write'] : []))
 		});
 
 		await mockApi(page, { vehicles: [shared(true)] });
@@ -294,12 +296,28 @@ test.describe("a car owner's per-person settings", () => {
 			const highlightText = await system('HighlightText');
 			await expect.poll(() => css(thumb, 'background-color')).toBe(highlightText);
 
+			await page.keyboard.press('Shift+Tab');
+			await page.keyboard.press('Tab');
+			await expect(financials).toBeFocused();
+			expect(await css(financials, 'outline-style')).toBe('solid');
+			await expect.poll(() => css(financials, 'outline-color')).toBe(highlight);
+			await page.keyboard.press('Tab');
+			await expect(send).toBeFocused();
+			expect(await css(send, 'outline-style')).toBe('solid');
+			expect(await css(send, 'outline-width')).toBe('2px');
+
 			const trips = await openSamTrips(page);
 			const sheet = page.getByRole('dialog', { name: 'Sam Rivera' });
 			expect(await css(sheet, 'border-top-width')).toBe('1px');
 			const radio = (name: string) => trips.getByRole('radio', { name });
 			expect(await css(radio('Default'), 'outline-style')).toBe('solid');
 			expect(await css(radio('Deny'), 'outline-style')).toBe('none');
+
+			await radio('Default').focus();
+			await page.keyboard.press('Shift+Tab');
+			await page.keyboard.press('Tab');
+			await expect(radio('Default')).toBeFocused();
+			await expect.poll(() => css(radio('Default'), 'outline-style')).toBe('double');
 		});
 	}
 });

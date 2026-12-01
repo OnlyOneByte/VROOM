@@ -1,6 +1,11 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { applyMigration, countRows, loadMigrations } from './migration-helpers';
+import {
+  applyMigration,
+  applyMigrationsUpTo,
+  countRows,
+  loadMigrations,
+} from './migration-helpers';
 
 const migrations = loadMigrations();
 
@@ -254,6 +259,36 @@ describe('vehicle sharing: vehicle_shares_active_idx', () => {
     db.run("DELETE FROM users WHERE id = 'u2'");
     expect(countRows(db, 'vehicle_shares')).toBe(0);
     expect(countRows(db, 'vehicles')).toBe(1);
+  });
+});
+
+describe('sharing notifications', () => {
+  let db: Database;
+  beforeEach(() => {
+    db = new Database(':memory:');
+    db.run('PRAGMA foreign_keys = ON');
+    applyMigrationsUpTo(db, migrations, migrations.length - 1);
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@test.com', 'User A')");
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'b@test.com', 'User B')");
+    db.run(
+      "INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('v1', 'u1', 'Toyota', 'Camry', 2022)"
+    );
+    db.run(
+      "INSERT INTO share_notifications (id, user_id, vehicle_id, kind, vehicle_name, person_id, created_at) VALUES ('n1', 'u1', 'v1', 'accepted', 'Camry', 'u2', 1)"
+    );
+  });
+  afterEach(() => db.close());
+
+  test('deleting the other person clears person_id and keeps the notification', () => {
+    db.run("DELETE FROM users WHERE id = 'u2'");
+    expect(db.query('SELECT id, person_id AS p FROM share_notifications').all()).toEqual([
+      { id: 'n1', p: null },
+    ]);
+  });
+
+  test('deleting the vehicle removes the notification', () => {
+    db.run("DELETE FROM vehicles WHERE id = 'v1'");
+    expect(countRows(db, 'share_notifications')).toBe(0);
   });
 });
 
