@@ -751,7 +751,7 @@
 					aria-describedby={mayEdit ? undefined : 'read-only-note'}
 					class="min-w-0 {quickAdd ? 'space-y-4 sm:space-y-6' : 'space-y-5'} {mayEdit
 						? ''
-						: '[&_[role=combobox]:disabled]:opacity-100 [&_input:disabled]:opacity-100 [&_textarea:disabled]:opacity-100'}"
+						: '[&_[role=combobox]:disabled]:opacity-100 [&_button[aria-haspopup]:disabled]:opacity-100 [&_div:has(input:disabled)]:opacity-100 [&_input:disabled]:opacity-100 [&_textarea:disabled]:opacity-100'}"
 				>
 					{#if quickAdd}
 						{@render amountField()}
@@ -774,7 +774,7 @@
 						</div>
 					{/if}
 
-					{#if form.isGroupEditMode}
+					{#if form.isGroupEditMode && mayEdit}
 						<div
 							class="flex items-start gap-3 rounded-lg border bg-muted/50 p-4"
 							data-testid="split-edit-note"
@@ -992,21 +992,21 @@
 							</CollapsibleContent>
 						</Collapsible>
 					{/if}
-
-					{#if form.submitError}
-						<FormFieldError
-							id="submit-error"
-							data-testid="submit-error"
-							tabindex={-1}
-							class="rounded-md bg-destructive/10 p-3"
-						>
-							{form.submitError}
-						</FormFieldError>
-					{/if}
 				</fieldset>
 
 				{#if form.isEditMode}
 					{@render editPhotos()}
+				{/if}
+
+				{#if form.submitError}
+					<FormFieldError
+						id="submit-error"
+						data-testid="submit-error"
+						tabindex={-1}
+						class="rounded-md bg-destructive/10 p-3"
+					>
+						{form.submitError}
+					</FormFieldError>
 				{/if}
 
 				<ExpenseSaveRow
