@@ -8,7 +8,7 @@ the descriptor:
 - ZIP backups and restore;
 - the provider catalog.
 
-The worked example is the WebDAV provider (#2268), which covers Nextcloud, ownCloud and most
+The worked example is the WebDAV provider, which covers Nextcloud, ownCloud and most
 NAS boxes.
 
 ## The files
