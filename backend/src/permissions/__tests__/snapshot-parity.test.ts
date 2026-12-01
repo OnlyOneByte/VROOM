@@ -250,6 +250,7 @@ describe('the one-statement permission snapshot', () => {
           vehicle: (await repos().vehicles.findById(id)) as Vehicle,
           ownDriverId: await ownDriverId(db(), id, userId),
           ownerCurrency: prefs?.currencyUnit ?? null,
+          insertionOrder: expect.anything(),
         });
       }
     }

@@ -4,8 +4,9 @@ import type { User } from 'lucia';
 import { type AuthUser, sessionWithGrants, withPrefetchedSession } from '../api/auth/lucia';
 import { clearSessionCookie, validateAndRefreshSession } from '../api/auth/utils';
 import { appContext } from '../app-context';
+import type { UserPreferences } from '../db/schema';
 import { AccountPendingError, AuthenticationError } from '../errors';
-import { primeRequestResolver } from '../permissions/grants';
+import { primeRequestResolver, type SnapshotCars } from '../permissions/grants';
 import type { Actor } from '../permissions/resolve';
 import { assertDemoMayUse, defersSession, markSessionGate } from '../permissions/route-guard';
 import { logger } from '../utils/logger';
@@ -19,6 +20,17 @@ declare module 'hono' {
 }
 
 const deferredSessions = new WeakMap<Context, string>();
+const preferencesAtSessionCheck = new WeakMap<
+  Context,
+  { userId: string; preferences: UserPreferences | null }
+>();
+
+export function preferencesAtCheck(c: Context): UserPreferences | null | undefined {
+  const loaded = preferencesAtSessionCheck.get(c);
+  if (!loaded || loaded.userId !== c.get('user')?.id) return undefined;
+  if (loaded.preferences && loaded.preferences.userId !== loaded.userId) return undefined;
+  return loaded.preferences;
+}
 
 export const requireAuth: MiddlewareHandler = markSessionGate(async (c: Context, next: Next) => {
   const sessionId = getCookie(c, appContext().lucia.sessionCookieName);
@@ -58,7 +70,7 @@ export function hasDeferredSession(c: Context): boolean {
 
 export async function resolveDeferredSession(
   c: Context,
-  vehicleIds: readonly string[] | null
+  vehicleIds: SnapshotCars | null
 ): Promise<Response | undefined> {
   const sessionId = deferredSessions.get(c);
   if (!sessionId) return undefined;
@@ -83,6 +95,10 @@ export async function resolveDeferredSession(
   }
   if (prefetched && vehicleIds && result.actor) {
     primeRequestResolver(c, result.actor, prefetched.grantRows, vehicleIds);
+    preferencesAtSessionCheck.set(c, {
+      userId: result.user.id,
+      preferences: prefetched.preferences,
+    });
   }
   return undefined;
 }

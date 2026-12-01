@@ -46,7 +46,7 @@ function checkRule(c: Context, rule: RouteRule, resource: Resource): void {
   for (const permission of permissions) requireCan(c, permission, resource);
 }
 
-type CarsFromRequest = (c: Context) => string[] | Promise<string[]>;
+type CarsFromRequest = (c: Context) => string[] | 'mine' | Promise<string[]>;
 
 export const MAX_CARS_BEFORE_SESSION = 50;
 
@@ -68,9 +68,16 @@ async function checkDeferredSession(
 ): Promise<Response | undefined> {
   if (!hasDeferredSession(c)) return undefined;
   const carsOf = carsBeforeSession.get(resourceOf);
-  const cars = [...new Set(carsOf ? await carsOf(c) : [])];
+  const wanted = carsOf ? await carsOf(c) : [];
+  if (wanted === 'mine') return resolveDeferredSession(c, 'mine');
+  const cars = [...new Set(wanted)];
   return resolveDeferredSession(c, cars.length <= MAX_CARS_BEFORE_SESSION ? cars : []);
 }
+
+export const ownAccountWithCars: ResourceOf = deferrable(
+  (c) => ({ kind: 'account', userId: c.get('user').id }),
+  () => 'mine'
+);
 
 export function authorize(resourceOf: ResourceOf): MiddlewareHandler {
   const authorized: MiddlewareHandler = async (c, next) => {
@@ -102,12 +109,16 @@ export function vehicleOrOwnAccount(vehicleId: string | undefined, c: Context): 
   return vehicleId ? { kind: 'vehicle', vehicleId } : { kind: 'account', userId: c.get('user').id };
 }
 
-export function queryVehicleOrOwnAccount(name = 'vehicleId'): ResourceOf {
+export function queryVehicleOrOwnAccount(
+  name = 'vehicleId',
+  withoutVehicle: 'none' | 'mine' = 'none'
+): ResourceOf {
   return deferrable(
     (c) => vehicleOrOwnAccount(c.req.query(name), c),
     (c) => {
       const id = c.req.query(name);
-      return id ? [id] : [];
+      if (id) return [id];
+      return withoutVehicle === 'mine' ? 'mine' : [];
     }
   );
 }

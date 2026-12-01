@@ -9,9 +9,14 @@ import type { AsyncHandle, SqliteAppDatabase } from '../../db/async-sqlite';
 import { aliasedColumns, decodeAliased, rawAll, sqlTrue } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import * as pg from '../../db/pg/schema';
-import type { User } from '../../db/schema';
+import type { User, UserPreferences } from '../../db/schema';
 import * as sqlite from '../../db/sqlite/schema';
-import { builtInRoleId, type SnapshotRow, snapshotUnion } from '../../permissions/grants';
+import {
+  builtInRoleId,
+  type SnapshotCars,
+  type SnapshotRow,
+  snapshotUnion,
+} from '../../permissions/grants';
 import { DEMO_ROLE_KEY } from '../../permissions/roles';
 import { storedSessionId } from './session-id';
 import { demoSessionExpiresAt } from './utils';
@@ -30,6 +35,7 @@ export interface PrefetchedSession {
   storedId: string;
   lookup: SessionAndUser;
   grantRows: SnapshotRow[];
+  preferences: UserPreferences | null;
 }
 
 export function withPrefetchedSession<T>(prefetched: PrefetchedSession, run: () => T): T {
@@ -183,23 +189,25 @@ function sessionFromRow(dialect: 'sqlite' | 'pg', row: Record<string, unknown>):
 export async function sessionWithGrants(
   db: AsyncHandle,
   sessionId: string,
-  vehicleIds: readonly string[]
+  vehicleIds: SnapshotCars
 ): Promise<PrefetchedSession> {
   const storedId = storedSessionId(sessionId);
   const pgMode = ACTIVE_DIALECT === 'pg';
   const sessions = pgMode ? pgSessions : sqlite.sessions;
   const users = pgMode ? pg.users : sqlite.users;
   const assignments = pgMode ? pg.roleAssignments : sqlite.roleAssignments;
+  const prefs = pgMode ? pg.userPreferences : sqlite.userPreferences;
   const userRef = sql`(select ${sessions.userId} from ${sessions} where ${eq(sessions.id, storedId)})`;
   const rows = await rawAll<Record<string, unknown>>(
     db,
-    sql`select ${aliasedColumns(sessions, 's')}, ${aliasedColumns(users, 'u')}, ${demoRoleExists(assignments, users.id)} as demo_role, snap.* from ${sessions} inner join ${users} on ${eq(sessions.userId, users.id)} left join (${snapshotUnion(userRef, vehicleIds)}) snap on ${sqlTrue()} where ${eq(sessions.id, storedId)} order by snap.k, snap.a, snap.b, snap.c`
+    sql`select ${aliasedColumns(sessions, 's')}, ${aliasedColumns(users, 'u')}, ${aliasedColumns(prefs, 'p')}, ${demoRoleExists(assignments, users.id)} as demo_role, snap.* from ${sessions} inner join ${users} on ${eq(sessions.userId, users.id)} left join ${prefs} on ${eq(prefs.userId, users.id)} left join (${snapshotUnion(userRef, vehicleIds)}) snap on ${sqlTrue()} where ${eq(sessions.id, storedId)} order by snap.k, snap.a, snap.b, snap.c`
   );
   const first = rows[0];
   return {
     storedId,
     lookup: first ? sessionFromRow(ACTIVE_DIALECT, first) : [null, null],
     grantRows: rows.filter((row) => row.k != null) as unknown as SnapshotRow[],
+    preferences: first?.p0 == null ? null : decodeAliased<UserPreferences>(prefs, first, 'p'),
   };
 }
 
