@@ -111,7 +111,7 @@ edited or deleted; the built-in keys are reserved, and a role's scope never chan
    this way, so any route mapped to the account scope must scope its query to the caller's own
    vehicles.
 
-A redaction that used to ask "is owner" asks for permissions instead: loan and insurance details
+Redactions ask for permissions, not "is owner": loan and insurance details
 show to whoever holds both `vehicle.financing.read` and `vehicle.insurance.read` (the owner, a
 co-owner, or a person with allow overrides), and loan-linked or premium expenses can be changed by
 whoever holds both `.write` permissions.
