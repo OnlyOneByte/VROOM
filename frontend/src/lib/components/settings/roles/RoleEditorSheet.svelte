@@ -6,6 +6,7 @@
 	import { Switch } from '#lib/components/ui/switch/index.ts';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import { ChevronDown, Copy, LoaderCircle, Lock } from '@lucide/svelte';
+	import { tick } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
@@ -26,6 +27,7 @@
 		afterDelete: HTMLElement | null;
 		onChanged: () => void | Promise<void>;
 		onDuplicate?: (_role: VehicleRole) => Promise<void>;
+		focusName?: boolean;
 	}
 
 	let {
@@ -37,7 +39,8 @@
 		holds,
 		afterDelete,
 		onChanged,
-		onDuplicate
+		onDuplicate,
+		focusName = false
 	}: Props = $props();
 
 	let deleted = false;
@@ -56,11 +59,20 @@
 
 	const wide = new MediaQuery('min-width: 40rem');
 	let saving = $state(false);
-	let pending = $state<'rename' | 'duplicate' | null>(null);
+	let renaming = $state(false);
+	let pending = $state<'duplicate' | null>(null);
 	let name = $state('');
+	let nameInput = $state<HTMLInputElement | null>(null);
 	let granted = $state<string[]>([]);
 	let confirmDelete = $state(false);
 	let shownId = '';
+
+	function focusNameField(event?: Event) {
+		if (!focusName || !nameInput) return;
+		event?.preventDefault();
+		nameInput.focus();
+		nameInput.select();
+	}
 
 	$effect(() => {
 		if (!open) shownId = '';
@@ -68,8 +80,10 @@
 		deleted = false;
 		granted = [...role.permissions];
 		if (role.id !== shownId) {
+			const wasShowing = shownId !== '';
 			shownId = role.id;
 			name = role.name;
+			if (wasShowing) void tick().then(() => focusNameField());
 		}
 	});
 
@@ -118,13 +132,36 @@
 		void run(() => permissionApi.setRolePermissions(roleId, next), "Couldn't save that change.");
 	}
 
-	function rename(event: SubmitEvent) {
-		event.preventDefault();
+	async function saveName() {
+		if (!role) return;
 		const trimmed = name.trim();
-		if (!role || saving || !trimmed || trimmed === role.name) return;
-		const roleId = role.id;
-		pending = 'rename';
-		void run(() => permissionApi.renameRole(roleId, trimmed), "Couldn't rename the role.");
+		if (!trimmed) {
+			name = role.name;
+			return;
+		}
+		if (renaming || trimmed === role.name) return;
+		const saved = role.name;
+		renaming = true;
+		try {
+			await permissionApi.renameRole(role.id, trimmed);
+			await onChanged();
+		} catch (error) {
+			appStore.showError(`Couldn't rename the role. ${userFacingErrorMessage(error)}`);
+			name = saved;
+		} finally {
+			renaming = false;
+		}
+	}
+
+	function nameKeys(event: KeyboardEvent) {
+		if (event.key === 'Enter') {
+			event.preventDefault();
+			void saveName();
+		} else if (event.key === 'Escape' && role && name !== role.name) {
+			event.preventDefault();
+			event.stopPropagation();
+			name = role.name;
+		}
 	}
 
 	async function duplicate() {
@@ -159,6 +196,7 @@
 	<Sheet.Content
 		side={wide.current ? 'right' : 'bottom'}
 		class={wide.current ? 'overflow-y-auto sm:max-w-md' : 'max-h-[90vh] overflow-y-auto'}
+		onOpenAutoFocus={focusNameField}
 		onCloseAutoFocus={returnFocus}
 	>
 		{#if role}
@@ -171,7 +209,7 @@
 				</Sheet.Description>
 			</Sheet.Header>
 
-			<div class="space-y-6 px-4 pb-6" aria-busy={saving}>
+			<div class="space-y-6 px-4 pb-6" aria-busy={saving || renaming}>
 				{#if role.builtIn && onDuplicate}
 					<Button
 						variant="outline"
@@ -192,22 +230,19 @@
 						This role belongs to the demo garage and can't be copied.
 					</p>
 				{:else}
-					<form class="flex items-end gap-2" onsubmit={rename}>
-						<div class="min-w-0 flex-1 space-y-1.5">
-							<Label for="role-name">Name</Label>
-							<Input id="role-name" bind:value={name} maxlength={50} required />
-						</div>
-						<Button
-							type="submit"
-							variant="outline"
-							class="h-10"
-							aria-busy={pending === 'rename'}
-							aria-disabled={saving || undefined}
-						>
-							{#if pending === 'rename'}<LoaderCircle class="h-4 w-4 animate-spin" />{/if}
-							Rename
-						</Button>
-					</form>
+					<div class="space-y-1.5">
+						<Label for="role-name">Name</Label>
+						<Input
+							id="role-name"
+							bind:ref={nameInput}
+							bind:value={name}
+							maxlength={50}
+							required
+							enterkeyhint="done"
+							onblur={() => void saveName()}
+							onkeydown={nameKeys}
+						/>
+					</div>
 				{/if}
 
 				<section aria-labelledby="role-permissions">

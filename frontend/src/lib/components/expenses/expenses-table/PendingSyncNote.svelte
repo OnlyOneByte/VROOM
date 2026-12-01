@@ -24,6 +24,7 @@
 
 	let { pending, entryId, returnTo, label, deleteKey = entryId, canWrite = true }: Props = $props();
 	let confirmDiscard = $state(false);
+	let confirmKeep = $state(false);
 	let writable = $derived(canWrite && pending.editable !== false);
 </script>
 
@@ -51,8 +52,37 @@
 			>
 				Retry
 			</Button>
+			{#if pending.changeId}
+				<Button
+					variant="ghost"
+					size="sm"
+					class="h-7"
+					aria-label="Keep expense {label} and drop the offline delete"
+					onclick={event => {
+						event.stopPropagation();
+						confirmKeep = true;
+					}}
+				>
+					Keep expense
+				</Button>
+			{/if}
 		{/if}
 	</div>
+	{#if pending.changeId}
+		<ConfirmDialog
+			bind:open={confirmKeep}
+			title="Keep this expense?"
+			description="{label} stays as it is. The delete you made offline is dropped from this device and won't be sent again."
+			confirmLabel="Keep expense"
+			destructive={false}
+			onConfirm={() => {
+				const changeId = pending.changeId;
+				if (!changeId) return;
+				removeOfflineExpense(changeId);
+				clearSaveFailure(changeId);
+			}}
+		/>
+	{/if}
 {:else if pending.kind === 'edit' && pending.conflict}
 	<div class="flex flex-wrap items-center gap-2 whitespace-normal" data-testid="edit-conflict-note">
 		<span class="text-xs text-destructive">{pending.error}</span>

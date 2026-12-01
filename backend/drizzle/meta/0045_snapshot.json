@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "eb0ed906-839c-4e7d-96ed-e861e3b81a1a",
-  "prevId": "41f95c0a-3598-4929-99dd-c4f4b22b7d05",
+  "id": "4700978c-1b97-4e89-b9ad-61277d75e8b7",
+  "prevId": "fd1faf50-62b2-4d68-aae7-c8aa909a807c",
   "tables": {
     "account_events": {
       "name": "account_events",
@@ -3036,6 +3036,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
+          "autoincrement": false
+        },
+        "person_name": {
+          "name": "person_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
           "autoincrement": false
         },
         "person_id": {

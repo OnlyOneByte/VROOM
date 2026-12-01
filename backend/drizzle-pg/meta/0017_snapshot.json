@@ -1,6 +1,6 @@
 {
-  "id": "e1751b2b-0f38-4bd0-a360-1962107d0205",
-  "prevId": "108bc277-594c-4265-8194-884a549fb7ec",
+  "id": "efd82be0-2f1e-4d86-a7b5-9c2c3b8e4269",
+  "prevId": "d9bb2a12-22c5-4684-84b8-5148254c7cbb",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3481,6 +3481,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "person_name": {
+          "name": "person_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "person_id": {
           "name": "person_id",

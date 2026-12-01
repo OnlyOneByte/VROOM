@@ -1,4 +1,4 @@
-import { and, countDistinct, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, countDistinct, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { MiddlewareHandler } from 'hono';
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
@@ -215,6 +215,32 @@ function visibleRoles(c: Context, scope: RoleScope) {
   );
 }
 
+async function refuseTakenName(
+  db: AsyncHandle,
+  scope: RoleScope,
+  ownerUserId: string | null,
+  name: string,
+  exceptId?: string
+): Promise<void> {
+  const library =
+    scope === 'vehicle' && ownerUserId
+      ? or(eq(roles.builtIn, true), eq(roles.ownerUserId, ownerUserId))
+      : undefined;
+  const taken = await db
+    .select({ id: roles.id })
+    .from(roles)
+    .where(
+      and(
+        eq(roles.scope, scope),
+        library,
+        sql`lower(${roles.name}) = lower(${name})`,
+        exceptId ? ne(roles.id, exceptId) : undefined
+      )
+    )
+    .then(firstRow);
+  if (taken) throw new ConflictError('A role with this name already exists');
+}
+
 function holdsForRole(c: Context, scope: RoleScope): (permission: string) => boolean {
   if (scope === 'vehicle') return () => true;
   const resolver = requestResolver(c);
@@ -280,6 +306,7 @@ roleRoutes.post('/', zValidator('json', createRoleSchema), async (c) => {
     ];
     refuseUngrantable(scope, permissions);
     refuseUnheld(permissions, holdsForRole(c, scope));
+    await refuseTakenName(tx, scope, ownerUserId, name);
     const [created] = await tx
       .insert(roles)
       .values({ scope, name, color: color ?? null, ownerUserId })
@@ -309,6 +336,8 @@ roleRoutes.patch(
   async (c) => {
     const data = await inTransaction(async (tx) => {
       const role = await roleFor(c, tx, c.req.valid('param').id, true);
+      const { name } = c.req.valid('json');
+      if (name) await refuseTakenName(tx, role.scope, role.ownerUserId, name, role.id);
       const [updated] = await tx
         .update(roles)
         .set({ ...c.req.valid('json'), updatedAt: new Date() })
