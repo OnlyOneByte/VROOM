@@ -1,15 +1,19 @@
-import type { Context } from 'hono';
+import type { Context, MiddlewareHandler } from 'hono';
 import { repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import { NotFoundError, ValidationError } from '../../errors';
+import type { Expense } from '../../db/schema';
+import { ForbiddenError, NotFoundError, ValidationError } from '../../errors';
 import { rateLimiter } from '../../middleware';
 import type { ResourceOf } from '../../permissions/authorize';
+import { loadResolver } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
 import {
+  accessFrom,
   assertMaySeeExpense,
   requireVehicleAccess,
   seesFinancials,
 } from '../../utils/vehicle-access';
+import { rowActions, splitActions } from '../expenses/entry-actions';
 import { policyDocumentResources } from '../insurance/access';
 
 export const photoUploadLimiter = rateLimiter({
@@ -93,6 +97,30 @@ export async function photoEntityResource(
 
 export const fromPhotoEntity: ResourceOf = (c) =>
   photoEntityResource(c, c.req.param('entityType') ?? '', c.req.param('entityId') ?? '');
+
+async function mayEditExpense(c: Context, expense: Expense): Promise<boolean> {
+  if (!expense.groupId) return rowActions(c, expense)?.canEdit === true;
+  const group = await repos().expenses.getSplitGroupAccessInfo(expense.groupId, c.get('user').id);
+  if (!group) throw new NotFoundError('Expense');
+  await loadResolver(
+    c,
+    group.vehicleIds.map((vehicleId) => ({ kind: 'vehicle' as const, vehicleId }))
+  );
+  return splitActions(c, group)(expense).canEdit;
+}
+
+export const requireEntryEdit: MiddlewareHandler = async (c, next) => {
+  if (c.req.param('entityType') === 'expense') {
+    const expense = await repos().expenses.findById(c.req.param('entityId') ?? '');
+    if (!expense) throw new NotFoundError('Expense');
+    const resolver = await loadResolver(c, [{ kind: 'vehicle', vehicleId: expense.vehicleId }]);
+    const access = accessFrom(resolver, expense.vehicleId, c.get('user').id);
+    if (!access) throw new NotFoundError('Expense');
+    assertMaySeeExpense(seesFinancials(access), expense);
+    if (!(await mayEditExpense(c, expense))) throw new ForbiddenError();
+  }
+  await next();
+};
 
 export function withPhotoAuthor(resourceOf: ResourceOf): ResourceOf {
   return async (c) => {

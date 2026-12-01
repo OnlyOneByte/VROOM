@@ -221,11 +221,53 @@ interface Check {
   request: RequestFn;
   owner: boolean;
   listed: (id: string) => Row[];
+  cookie: string;
+  memberId: string | null;
+  photoWrite: boolean;
+  photoDelete: boolean;
 }
 
-async function checkSingle({ setup, request, listed }: Check, id: string): Promise<void> {
+const photoOutcomes = new Set<string>();
+
+async function passesUploadGate(cookie: string, entity: string): Promise<boolean> {
+  const form = new FormData();
+  form.append('photo', new File([new Uint8Array([1, 2, 3])], 'r.jpg', { type: 'image/jpeg' }));
+  const res = await ctx.app.request(`/api/v1/photos/${entity}`, {
+    method: 'POST',
+    headers: { Cookie: cookie, 'Sec-Fetch-Site': 'same-origin' },
+    body: form,
+  });
+  return res.status !== 403 && res.status !== 404;
+}
+
+let photoCounter = 0;
+
+async function deletesPhoto(check: Check, entityType: string, entityId: string): Promise<boolean> {
+  const photoId = `parity-photo-${++photoCounter}`;
+  await ctx.sql.run(
+    `INSERT INTO photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size, created_by)
+     VALUES (?, ?, ?, ?, 'r.jpg', 'image/jpeg', 3, ?)`,
+    [photoId, ctx.user.id, entityType, entityId, check.memberId]
+  );
+  const res = await check.request('DELETE', `/api/v1/photos/${entityType}/${entityId}/${photoId}`);
+  return res.status < 300;
+}
+
+async function checkPhotos(check: Check, id: string, shown: Flags | null): Promise<void> {
+  const canEdit = shown?.canEdit ?? false;
+  const upload = canEdit && check.photoWrite;
+  photoOutcomes.add(`${check.photoWrite}:${upload}`);
+  expect(await passesUploadGate(check.cookie, `expense/${id}`), `${id} photo upload`).toBe(upload);
+  const remove = canEdit && check.photoDelete;
+  photoOutcomes.add(`delete ${check.photoDelete}:${remove}`);
+  expect(await deletesPhoto(check, 'expense', id), `${id} photo delete`).toBe(remove);
+}
+
+async function checkSingle(check: Check, id: string): Promise<void> {
+  const { setup, request, listed } = check;
   const shown = await flagsOf(request, `/api/v1/expenses/${id}`);
   for (const row of listed(id)) expect(pick(row), `${id} in a list`).toEqual(shown ?? {});
+  await checkPhotos(check, id, shown);
   const path = `/api/v1/expenses/${id}`;
   const edit = await decided(setup, request, 'PUT', path, { description: 'checked' });
   expect(shown?.canEdit ?? false, `${id} canEdit`).toBe(edit.allowed);
@@ -235,11 +277,13 @@ async function checkSingle({ setup, request, listed }: Check, id: string): Promi
 }
 
 async function checkGroup(
-  { setup, request, owner, listed }: Check,
+  check: Check,
   { id, insurance }: { id: string; insurance: boolean }
 ): Promise<void> {
+  const { setup, request, owner, listed } = check;
   const path = `/api/v1/expenses/split/${id}`;
   const shown = await flagsOf(request, path);
+  await checkPhotos(check, `${id}-${CAR}`, shown);
   const legs = listed(`${id}-${CAR}`);
   const flagged = legs.filter((row) => row.canDelete !== undefined);
   if (owner) expect(flagged.length, `${id}: the owner's legs carry flags in every list`).toBe(2);
@@ -298,7 +342,23 @@ describe('canEdit and canDelete match what the routes decide', () => {
       const request = member?.request ?? ctx.authed;
       const { singles, groups } = await seedEntries(member?.id ?? null);
       const listed = await listsFor(request, member);
-      const check = { setup: setup.name, request, owner: member === null, listed };
+      const base = {
+        setup: setup.name,
+        request,
+        owner: member === null,
+        listed,
+        cookie: member?.cookie ?? ctx.cookie,
+        memberId: member?.id ?? null,
+      };
+      const check: Check = {
+        ...base,
+        photoWrite: await passesUploadGate(base.cookie, `vehicle/${CAR}`),
+        photoDelete: await deletesPhoto(
+          { ...base, photoWrite: false, photoDelete: false },
+          'vehicle',
+          CAR
+        ),
+      };
       for (const id of singles) await checkSingle(check, id);
       for (const group of groups) await checkGroup(check, group);
       await checkCreate(check);
@@ -328,5 +388,16 @@ describe('canEdit and canDelete match what the routes decide', () => {
     expect(demo.some((s) => s.allowed)).toBe(false);
     expect(owner.length).toBe(20);
     expect(owner.every((s) => s.allowed)).toBe(true);
+    expect(
+      [...photoOutcomes].sort(),
+      'photo uploads are refused for lack of canEdit alone in some setup'
+    ).toEqual([
+      'delete false:false',
+      'delete true:false',
+      'delete true:true',
+      'false:false',
+      'true:false',
+      'true:true',
+    ]);
   });
 });

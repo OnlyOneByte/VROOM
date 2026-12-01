@@ -11,6 +11,7 @@ import {
   parseUploadedPhoto,
   photoThumbnailResponse,
   photoUploadLimiter,
+  requireEntryEdit,
   withPhotoAuthor,
 } from './helpers';
 import {
@@ -71,17 +72,23 @@ routes.get(
   }
 );
 
-routes.post('/:entityType/:entityId', photoUploadLimiter, authorize(fromPhotoEntity), async (c) => {
-  const entityType = c.req.param('entityType');
-  const entityId = c.req.param('entityId');
-  if (!entityType || !entityId) throw new NotFoundError('Entity');
+routes.post(
+  '/:entityType/:entityId',
+  photoUploadLimiter,
+  authorize(fromPhotoEntity),
+  requireEntryEdit,
+  async (c) => {
+    const entityType = c.req.param('entityType');
+    const entityId = c.req.param('entityId');
+    if (!entityType || !entityId) throw new NotFoundError('Entity');
 
-  const user = c.get('user');
-  const file = await parseUploadedPhoto(c);
+    const user = c.get('user');
+    const file = await parseUploadedPhoto(c);
 
-  const photo = await uploadPhotoForEntity(entityType, entityId, user.id, file);
-  return c.json({ success: true, data: withoutOwnerIds(c, photo) }, 201);
-});
+    const photo = await uploadPhotoForEntity(entityType, entityId, user.id, file);
+    return c.json({ success: true, data: withoutOwnerIds(c, photo) }, 201);
+  }
+);
 
 routes.get('/:entityType/:entityId/:photoId/thumbnail', authorize(fromPhotoEntity), async (c) => {
   const entityType = c.req.param('entityType');
@@ -119,6 +126,7 @@ routes.get('/:entityType/:entityId/:photoId/thumbnail', authorize(fromPhotoEntit
 routes.delete(
   '/:entityType/:entityId/:photoId',
   authorize(withPhotoAuthor(fromPhotoEntity)),
+  requireEntryEdit,
   async (c) => {
     const entityType = c.req.param('entityType');
     const entityId = c.req.param('entityId');
