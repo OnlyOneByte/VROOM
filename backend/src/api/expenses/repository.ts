@@ -382,6 +382,115 @@ function sumBuckets(rows: CostBucketTotals[]): CostBucketTotals {
   );
 }
 
+interface SummaryWindow {
+  start: Date | null;
+  previousStart: Date | null;
+  recentStart: Date;
+}
+
+interface SummaryGroup {
+  vehicleId: string;
+  category: string;
+  month: Date | string;
+  periodAmount: number;
+  periodCount: number;
+  recentAmount: number;
+  bucketCount: number;
+  previousAmount: number;
+}
+
+function summaryWindow(period: NonNullable<ExpenseSummaryFilters['period']>, now: Date) {
+  const start = getPeriodStartDate(period, now);
+  return {
+    start,
+    previousStart: start ? new Date(start.getTime() - (now.getTime() - start.getTime())) : null,
+    recentStart: new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000),
+  };
+}
+
+type Tally = { amount: number; count: number };
+
+function addTo(map: Map<string, Tally>, key: string, amount: number, count: number): void {
+  const bucket = map.get(key) ?? { amount: 0, count: 0 };
+  bucket.amount += amount;
+  bucket.count += count;
+  map.set(key, bucket);
+}
+
+function summarize(
+  groups: readonly SummaryGroup[],
+  window: SummaryWindow,
+  timeZone: string | undefined
+): ExpenseSummary {
+  const calendar = zonedCalendar(timeZone);
+  const categories = new Map<string, Tally>();
+  const months = new Map<string, Tally>();
+  let totalAmount = 0;
+  let expenseCount = 0;
+  let recentAmount = 0;
+  for (const group of groups) {
+    recentAmount += Number(group.recentAmount) || 0;
+    const count = Number(group.periodCount) || 0;
+    if (count === 0) continue;
+    const amount = Number(group.periodAmount) || 0;
+    totalAmount += amount;
+    expenseCount += count;
+    addTo(categories, group.category, amount, count);
+    const month =
+      group.month instanceof Date ? calendar.day(group.month).slice(0, 7) : String(group.month);
+    addTo(months, month, amount, count);
+  }
+  const monthlyTrend = [...months.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([period, bucket]) => ({ period, ...bucket }));
+  return {
+    totalAmount,
+    expenseCount,
+    monthlyAverage: computeMonthlyAverage(totalAmount, monthlyTrend),
+    recentAmount,
+    categoryBreakdown: [...categories.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([category, bucket]) => ({ category, ...bucket })),
+    monthlyTrend,
+    costBuckets: costBucketsOf(groups, window.start !== null),
+  };
+}
+
+function costBucketsOf(groups: readonly SummaryGroup[], hasPrevious: boolean): CostBuckets {
+  const isOwnership = (category: string) =>
+    (OWNERSHIP_CATEGORIES as readonly string[]).includes(category);
+  const vehicles = new Map<string, { current: CostBucketTotals; previous: CostBucketTotals }>();
+  for (const group of groups) {
+    if ((Number(group.bucketCount) || 0) === 0) continue;
+    const entry = vehicles.get(group.vehicleId) ?? {
+      current: { ownershipTotal: 0, runningTotal: 0 },
+      previous: { ownershipTotal: 0, runningTotal: 0 },
+    };
+    const key = isOwnership(group.category) ? 'ownershipTotal' : 'runningTotal';
+    entry.current[key] += Number(group.periodAmount) || 0;
+    entry.previous[key] += Number(group.previousAmount) || 0;
+    vehicles.set(group.vehicleId, entry);
+  }
+  const byVehicle = [...vehicles.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([vehicleId, entry]) => ({
+      vehicleId,
+      ...entry.current,
+      previous: hasPrevious ? entry.previous : null,
+    }));
+  return {
+    ...sumBuckets(byVehicle),
+    previous: hasPrevious
+      ? sumBuckets(byVehicle.map((row) => row.previous ?? zeroBuckets()))
+      : null,
+    byVehicle,
+  };
+}
+
+function zeroBuckets(): CostBucketTotals {
+  return { ownershipTotal: 0, runningTotal: 0 };
+}
+
 function computeMonthlyAverage(
   totalAmount: number,
   monthlyTrend: Array<{ period: string }>
@@ -662,25 +771,24 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
 
       const baseWhere = and(eq(expenses.userId, filters.userId ?? ''), ...conditions);
 
-      const [countResult] = await this.db
-        .select({ count: countNum() })
-        .from(expenses)
-        .where(baseWhere);
-
-      const totalCount = countResult?.count ?? 0;
-
       const sortColumn = EXPENSE_SORT_COLUMNS[filters.sortBy ?? 'date'];
       const dir = filters.sortDir === 'asc' ? asc : desc;
-      const data = await this.db
-        .select()
+      const rows = await this.db
+        .select({ expense: expenses, total: sql<number>`count(*) over ()` })
         .from(expenses)
         .where(baseWhere)
         .orderBy(dir(sortColumn), dir(expenses.id))
         .limit(limit)
         .offset(offset);
 
+      const counted = async () =>
+        (await this.db.select({ count: countNum() }).from(expenses).where(baseWhere))[0]?.count ??
+        0;
+      const first = rows[0];
+      const totalCount = first ? Number(first.total) : offset > 0 ? await counted() : 0;
+
       return {
-        data,
+        data: rows.map((row) => row.expense),
         totalCount,
       };
     } catch (error) {
@@ -733,28 +841,6 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
       .map(([month, bucket]) => ({ month, ...bucket }));
   }
 
-  private async zonedMonthlyTrend(
-    where: SQL | undefined,
-    timeZone: string
-  ): Promise<Array<{ period: string; amount: number; count: number }>> {
-    const rows = await this.db
-      .select({ date: expenses.date, amount: expenses.expenseAmount })
-      .from(expenses)
-      .where(where);
-    const calendar = zonedCalendar(timeZone);
-    const months = new Map<string, { amount: number; count: number }>();
-    for (const row of rows) {
-      const period = calendar.day(row.date).slice(0, 7);
-      const bucket = months.get(period) ?? { amount: 0, count: 0 };
-      bucket.amount += row.amount;
-      bucket.count += 1;
-      months.set(period, bucket);
-    }
-    return [...months.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([period, bucket]) => ({ period, ...bucket }));
-  }
-
   async countAll(filters: Pick<ExpenseSummaryFilters, 'userId' | 'vehicleId' | 'hideFinancials'>) {
     try {
       const [row] = await this.db
@@ -767,92 +853,13 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     }
   }
 
+  // One grouped read over the widest window; totals, months, recent spend and buckets come from its groups.
   async getSummary(filters: ExpenseSummaryFilters): Promise<ExpenseSummary> {
     try {
-      const periodConditions: SQL[] = [eq(expenses.userId, filters.userId)];
-      const visibility = summaryVisibility(filters);
-      periodConditions.push(...visibility);
-
-      const period = filters.period ?? 'all';
-      if (period !== 'all') {
-        const startDate = getPeriodStartDate(period) ?? new Date(0);
-        periodConditions.push(gte(expenses.date, startDate));
-      }
-
-      const periodWhere = and(...periodConditions);
-
-      const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-      const recentConditions: SQL[] = [
-        eq(expenses.userId, filters.userId),
-        gte(expenses.date, thirtyDaysAgo),
-        ...visibility,
-      ];
-      const recentWhere = and(...recentConditions);
-
-      const [totals, categoryBreakdown, monthlyTrend, recentTotals, costBuckets] =
-        await Promise.all([
-          this.db
-            .select({
-              totalAmount: sumNum(expenses.expenseAmount),
-              expenseCount: countNum(),
-            })
-            .from(expenses)
-            .where(periodWhere),
-
-          this.db
-            .select({
-              category: expenses.category,
-              amount: sumNum(expenses.expenseAmount),
-              count: countNum(),
-            })
-            .from(expenses)
-            .where(periodWhere)
-            .groupBy(expenses.category),
-
-          filters.timeZone
-            ? this.zonedMonthlyTrend(periodWhere, filters.timeZone)
-            : this.db
-                .select({
-                  period: formatYearMonth(expenses.date).as('period'),
-                  amount: sumNum(expenses.expenseAmount),
-                  count: countNum(),
-                })
-                .from(expenses)
-                .where(periodWhere)
-                .groupBy(formatYearMonth(expenses.date))
-                .orderBy(formatYearMonth(expenses.date)),
-
-          this.db
-            .select({
-              amount: sumNum(expenses.expenseAmount),
-            })
-            .from(expenses)
-            .where(recentWhere),
-
-          this.costBuckets(filters, period),
-        ]);
-
-      const totalAmount = Number(totals[0]?.totalAmount) || 0;
-      const expenseCount = Number(totals[0]?.expenseCount) || 0;
-      const monthlyAverage = computeMonthlyAverage(totalAmount, monthlyTrend);
-
-      return {
-        totalAmount,
-        expenseCount,
-        monthlyAverage,
-        recentAmount: Number(recentTotals[0]?.amount) || 0,
-        categoryBreakdown: categoryBreakdown.map((row) => ({
-          category: row.category,
-          amount: Number(row.amount) || 0,
-          count: Number(row.count) || 0,
-        })),
-        monthlyTrend: monthlyTrend.map((row) => ({
-          period: row.period,
-          amount: Number(row.amount) || 0,
-          count: Number(row.count) || 0,
-        })),
-        costBuckets,
-      };
+      const now = new Date();
+      const window = summaryWindow(filters.period ?? 'all', now);
+      const groups = await this.summaryGroups(filters, window);
+      return summarize(groups, window, filters.timeZone);
     } catch (error) {
       logger.error('Failed to get expense summary', {
         filters,
@@ -862,54 +869,38 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     }
   }
 
-  private async costBuckets(
+  private async summaryGroups(
     filters: ExpenseSummaryFilters,
-    period: NonNullable<ExpenseSummaryFilters['period']>
-  ): Promise<CostBuckets> {
-    const now = new Date();
-    const start = getPeriodStartDate(period, now);
-    const previousStart = start
-      ? new Date(start.getTime() - (now.getTime() - start.getTime()))
+    window: SummaryWindow
+  ): Promise<SummaryGroup[]> {
+    const { start, previousStart, recentStart } = window;
+    const earliest = previousStart
+      ? new Date(Math.min(previousStart.getTime(), recentStart.getTime()))
       : null;
     const conditions: SQL[] = [eq(expenses.userId, filters.userId), ...summaryVisibility(filters)];
-    if (previousStart) conditions.push(gte(expenses.date, previousStart));
-
-    const isOwnership = inArray(expenses.category, [...OWNERSHIP_CATEGORIES]);
-    const inCurrent = start ? gte(expenses.date, start) : sqlTrue();
-    const inPrevious = start ? lt(expenses.date, start) : sqlFalse();
-    const bucketSum = (when: SQL) =>
+    if (earliest) conditions.push(gte(expenses.date, earliest));
+    const inPeriod = start ? gte(expenses.date, start) : sqlTrue();
+    const inBuckets = previousStart ? gte(expenses.date, previousStart) : sqlTrue();
+    const inPrevious = start ? sql`${inBuckets} AND ${lt(expenses.date, start)}` : sqlFalse();
+    const amountWhen = (when: SQL) =>
       sumNum(sql`CASE WHEN ${when} THEN ${expenses.expenseAmount} ELSE 0 END`);
-
+    const countWhen = (when: SQL) => sumNum(sql`CASE WHEN ${when} THEN 1 ELSE 0 END`);
+    const month = filters.timeZone ? expenses.date : formatYearMonth(expenses.date);
     const rows = await this.db
       .select({
         vehicleId: expenses.vehicleId,
-        ownershipTotal: bucketSum(sql`${inCurrent} AND ${isOwnership}`),
-        runningTotal: bucketSum(sql`${inCurrent} AND NOT ${isOwnership}`),
-        previousOwnershipTotal: bucketSum(sql`${inPrevious} AND ${isOwnership}`),
-        previousRunningTotal: bucketSum(sql`${inPrevious} AND NOT ${isOwnership}`),
+        category: expenses.category,
+        month,
+        periodAmount: amountWhen(inPeriod),
+        periodCount: countWhen(inPeriod),
+        recentAmount: amountWhen(gte(expenses.date, window.recentStart)),
+        bucketCount: countWhen(inBuckets),
+        previousAmount: amountWhen(inPrevious),
       })
       .from(expenses)
       .where(and(...conditions))
-      .groupBy(expenses.vehicleId);
-
-    const byVehicle = rows.map((row) => ({
-      vehicleId: row.vehicleId,
-      ownershipTotal: Number(row.ownershipTotal) || 0,
-      runningTotal: Number(row.runningTotal) || 0,
-      previous: start
-        ? {
-            ownershipTotal: Number(row.previousOwnershipTotal) || 0,
-            runningTotal: Number(row.previousRunningTotal) || 0,
-          }
-        : null,
-    }));
-    return {
-      ...sumBuckets(byVehicle),
-      previous: start
-        ? sumBuckets(byVehicle.map((row) => row.previous ?? { ownershipTotal: 0, runningTotal: 0 }))
-        : null,
-      byVehicle,
-    };
+      .groupBy(expenses.vehicleId, expenses.category, month);
+    return rows.map((row) => ({ ...row, month: row.month as Date | string }));
   }
 
   // photo-service imports this module, so receipt file removal has to stay with the caller.

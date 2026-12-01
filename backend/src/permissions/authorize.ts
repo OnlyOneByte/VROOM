@@ -109,12 +109,16 @@ export function vehicleOrOwnAccount(vehicleId: string | undefined, c: Context): 
   return vehicleId ? { kind: 'vehicle', vehicleId } : { kind: 'account', userId: c.get('user').id };
 }
 
-export function queryVehicleOrOwnAccount(name = 'vehicleId'): ResourceOf {
+export function queryVehicleOrOwnAccount(
+  name = 'vehicleId',
+  withoutVehicle: 'none' | 'mine' = 'none'
+): ResourceOf {
   return deferrable(
     (c) => vehicleOrOwnAccount(c.req.query(name), c),
     (c) => {
       const id = c.req.query(name);
-      return id ? [id] : [];
+      if (id) return [id];
+      return withoutVehicle === 'mine' ? 'mine' : [];
     }
   );
 }

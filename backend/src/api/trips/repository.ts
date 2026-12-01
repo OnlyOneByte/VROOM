@@ -1,4 +1,18 @@
-import { and, asc, count, desc, eq, gt, gte, inArray, lt, ne, or, type SQL } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  lt,
+  ne,
+  or,
+  type SQL,
+  sql,
+} from 'drizzle-orm';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { sqlFalse } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
@@ -125,15 +139,26 @@ export class TripRepository extends BaseRepository<Trip, NewTrip> {
       readableTripsScope(readable),
       purpose ? eq(trips.purpose, purpose) : undefined
     );
-    const data = await this.db
-      .select()
+    return this.pageWithTotal(where, limit, offset);
+  }
+
+  private async pageWithTotal(
+    where: SQL | undefined,
+    limit: number,
+    offset: number
+  ): Promise<{ data: Trip[]; totalCount: number }> {
+    const rows = await this.db
+      .select({ trip: trips, total: sql<number>`count(*) over ()` })
       .from(trips)
       .where(where)
       .orderBy(desc(trips.tripDate), desc(trips.createdAt), desc(trips.id))
       .limit(limit)
       .offset(offset);
+    const first = rows[0];
+    if (first) return { data: rows.map((row) => row.trip), totalCount: Number(first.total) };
+    if (offset === 0) return { data: [], totalCount: 0 };
     const [result] = await this.db.select({ count: count() }).from(trips).where(where);
-    return { data, totalCount: result?.count ?? 0 };
+    return { data: [], totalCount: result?.count ?? 0 };
   }
 
   async findVehicleDistanceUnits(
@@ -175,17 +200,6 @@ export class TripRepository extends BaseRepository<Trip, NewTrip> {
     const conditions = [eq(trips.userId, userId)];
     if (filters?.vehicleId) conditions.push(eq(trips.vehicleId, filters.vehicleId));
     if (filters?.purpose) conditions.push(eq(trips.purpose, filters.purpose));
-    const where = and(...conditions);
-
-    const data = await this.db
-      .select()
-      .from(trips)
-      .where(where)
-      .orderBy(desc(trips.tripDate), desc(trips.createdAt), desc(trips.id))
-      .limit(limit)
-      .offset(offset);
-
-    const [result] = await this.db.select({ count: count() }).from(trips).where(where);
-    return { data, totalCount: result?.count ?? 0 };
+    return this.pageWithTotal(and(...conditions), limit, offset);
   }
 }

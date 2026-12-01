@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { appContext } from '../../../app-context';
 import { expenses } from '../../../db/schema';
 import { traceStatements } from '../../../db/statement-count';
+import * as auth from '../../../middleware/auth';
 import * as grants from '../../../permissions/grants';
 import {
   createTestApp,
@@ -55,6 +56,19 @@ beforeEach(async () => {
         sourceId: financingId,
       });
   }
+  for (const [vehicleId, start] of [
+    [financedCar, 1000],
+    [plainCar, 5000],
+  ] as const) {
+    const trip = await ctx.authed('POST', '/api/v1/trips', {
+      vehicleId,
+      startOdometer: start,
+      endOdometer: start + 100,
+      purpose: 'business',
+      tripDate: '2024-06-20T13:30:00.000Z',
+    });
+    expect(trip.status).toBe(201);
+  }
   await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'JPY' });
   viewer = await createInvitee(ctx, 'reads-viewer');
   editor = await createInvitee(ctx, 'reads-editor');
@@ -70,13 +84,16 @@ async function body(request: RequestFn, path: string) {
 }
 
 async function slowPath<T>(run: () => Promise<T>): Promise<T> {
-  const single = spyOn(grants, 'carAtCheck').mockReturnValue(undefined);
-  const list = spyOn(grants, 'readableCarsAtCheck').mockReturnValue(undefined);
+  const spies = [
+    spyOn(grants, 'carAtCheck').mockReturnValue(undefined),
+    spyOn(grants, 'readableCarsAtCheck').mockReturnValue(undefined),
+    spyOn(grants, 'memberCarsAtCheck').mockReturnValue(undefined),
+    spyOn(auth, 'preferencesAtCheck').mockReturnValue(undefined),
+  ];
   try {
     return await run();
   } finally {
-    single.mockRestore();
-    list.mockRestore();
+    for (const spy of spies) spy.mockRestore();
   }
 }
 
@@ -93,6 +110,16 @@ describe('vehicle page and list reads', () => {
       `/api/v1/vehicles/${financedCar}`,
       `/api/v1/vehicles/${plainCar}`,
       '/api/v1/vehicles/no-such-car',
+      '/api/v1/expenses',
+      `/api/v1/expenses?vehicleId=${financedCar}`,
+      `/api/v1/expenses?vehicleId=${financedCar}&limit=1&offset=1`,
+      `/api/v1/expenses?vehicleId=${financedCar}&offset=500`,
+      '/api/v1/expenses/summary',
+      `/api/v1/expenses/summary?vehicleId=${financedCar}&period=year`,
+      '/api/v1/trips',
+      `/api/v1/trips?vehicleId=${financedCar}&offset=500`,
+      '/api/v1/trips/summary',
+      '/api/v1/settings',
     ];
     for (const [who, request] of callers) {
       for (const path of paths) {
@@ -103,12 +130,27 @@ describe('vehicle page and list reads', () => {
     }
   });
 
-  test('the owner list and a car page each take two statements', async () => {
-    for (const path of ['/api/v1/vehicles', `/api/v1/vehicles/${financedCar}`]) {
+  test('a page past the end still reports the total', async () => {
+    const res = await ctx.authed('GET', `/api/v1/expenses?vehicleId=${financedCar}&offset=500`);
+    const page = (await res.json()) as { data: unknown[]; pagination: { totalCount: number } };
+    expect(res.status).toBe(200);
+    expect(page.data).toEqual([]);
+    expect(page.pagination.totalCount).toBe(3);
+  });
+
+  test('the dashboard reads each take two statements or fewer', async () => {
+    const paths = [
+      '/api/v1/vehicles',
+      `/api/v1/vehicles/${financedCar}`,
+      '/api/v1/expenses',
+      '/api/v1/trips',
+      '/api/v1/settings',
+    ];
+    for (const path of paths) {
       await ctx.authed('GET', path);
       const { result, live } = await traceStatements(() => ctx.authed('GET', path));
       expect(result.status).toBe(200);
-      expect({ path, statements: live.sent.length }).toEqual({ path, statements: 2 });
+      expect({ path, ok: live.sent.length <= 2 }).toEqual({ path, ok: true });
     }
   });
 });

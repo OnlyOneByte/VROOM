@@ -804,7 +804,15 @@ export function primeRequestResolver(
     return fetchSnapshot(userId, ids);
   };
   carsAtCheck.set(c, cars);
+  if (requested === 'mine') memberCarsLoaded.set(c, vehicleIds);
   c.set('resolver', createLoadingResolver(actor, source));
+}
+
+const memberCarsLoaded = new WeakMap<Context, string[]>();
+
+// Every car the user owns or has an accepted share on, when the session check loaded them all.
+export function memberCarsAtCheck(c: Context): string[] | undefined {
+  return memberCarsLoaded.get(c);
 }
 
 export function readableCarsAtCheck(c: Context): LoadedCar[] | undefined {

@@ -9,6 +9,7 @@ import {
   FINANCIAL_READS,
   loadingResolverFor,
   loadResolver,
+  memberCarsAtCheck,
   vehicleResources,
 } from '../permissions/grants';
 import type { LoadingResolver, Resource } from '../permissions/resolve';
@@ -146,6 +147,23 @@ export async function readableVehicles(
   if (candidates.length === 0) return [];
   const resolver = await loadingResolverFor(userId, db);
   await resolver.load(vehicleResources(candidates));
+  return readableFrom(resolver, candidates, userId);
+}
+
+// Same answer as readableVehicles(userId) when the session check loaded every member car.
+export async function readableVehiclesAtCheck(c: Context): Promise<ReadableVehicle[]> {
+  const userId = c.get('user').id;
+  const loaded = memberCarsAtCheck(c);
+  if (!loaded) return readableVehicles(userId);
+  const resolver = await loadResolver(c, vehicleResources(loaded));
+  return readableFrom(resolver, loaded, userId);
+}
+
+function readableFrom(
+  resolver: LoadingResolver,
+  candidates: readonly string[],
+  userId: string
+): ReadableVehicle[] {
   const readable: ReadableVehicle[] = [];
   for (const vehicleId of candidates) {
     const access = accessFrom(resolver, vehicleId, userId);

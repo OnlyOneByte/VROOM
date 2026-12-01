@@ -4,6 +4,7 @@ import type { User } from 'lucia';
 import { type AuthUser, sessionWithGrants, withPrefetchedSession } from '../api/auth/lucia';
 import { clearSessionCookie, validateAndRefreshSession } from '../api/auth/utils';
 import { appContext } from '../app-context';
+import type { UserPreferences } from '../db/schema';
 import { AccountPendingError, AuthenticationError } from '../errors';
 import { primeRequestResolver, type SnapshotCars } from '../permissions/grants';
 import type { Actor } from '../permissions/resolve';
@@ -19,6 +20,11 @@ declare module 'hono' {
 }
 
 const deferredSessions = new WeakMap<Context, string>();
+const preferencesAtSessionCheck = new WeakMap<Context, UserPreferences | null>();
+
+export function preferencesAtCheck(c: Context): UserPreferences | null | undefined {
+  return preferencesAtSessionCheck.get(c);
+}
 
 export const requireAuth: MiddlewareHandler = markSessionGate(async (c: Context, next: Next) => {
   const sessionId = getCookie(c, appContext().lucia.sessionCookieName);
@@ -83,6 +89,7 @@ export async function resolveDeferredSession(
   }
   if (prefetched && vehicleIds && result.actor) {
     primeRequestResolver(c, result.actor, prefetched.grantRows, vehicleIds);
+    preferencesAtSessionCheck.set(c, prefetched.preferences);
   }
   return undefined;
 }
