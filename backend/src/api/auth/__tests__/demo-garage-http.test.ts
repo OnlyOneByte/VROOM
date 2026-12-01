@@ -202,6 +202,25 @@ describe('demo garage, on', () => {
     expect(await rowCounts()).toEqual(before);
   });
 
+  test('a well-formed expense on a demo car is refused and the car stays readable', async () => {
+    const cookie = await demoCookie();
+    const [car] = await ctx.sql.all<{ id: string }>('SELECT id FROM vehicles WHERE user_id = ?', [
+      DEMO_USER_ID,
+    ]);
+    if (!car) throw new Error('expected a demo car');
+    const before = await rowCounts();
+    const res = await send(cookie, 'POST', '/api/v1/expenses', {
+      vehicleId: car.id,
+      category: 'maintenance',
+      expenseAmount: 12,
+      date: '2026-01-15',
+    });
+    expect(res.status).toBe(403);
+    expect((await json<{ error: { code: string } }>(res)).error.code).toBe('DEMO_READ_ONLY');
+    expect(await rowCounts()).toEqual(before);
+    expect((await send(cookie, 'GET', `/api/v1/vehicles/${car.id}`)).status).toBe(200);
+  });
+
   test('provider, backup, sign-in and assistant reads are closed too', async () => {
     const cookie = await demoCookie();
     for (const path of [

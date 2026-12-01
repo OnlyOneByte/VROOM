@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
+import type { Context } from 'hono';
+import { sessionWithGrants } from '../../api/auth/lucia';
 import { ownDriverId } from '../../api/drivers/repository';
 import { appContext, repos } from '../../app-context';
 import type { Vehicle } from '../../db/schema';
@@ -10,15 +12,19 @@ import { createInvitee, type Invitee } from '../../test-helpers/invitee';
 import { seedVehicle } from '../../test-helpers/seed';
 import {
   assignServerRole,
+  carAtCheck,
   grantSnapshot,
   type LoadedCar,
   loadingResolverFor,
+  loadResolver,
   memberAccessFor,
+  primeRequestResolver,
   resolverFor,
   shareRoleId,
+  vehicleResources,
 } from '../grants';
 import { PERMISSION_REGISTRY } from '../registry';
-import type { Decision, Resolver, Resource } from '../resolve';
+import type { Decision, LoadingResolver, Resolver, Resource } from '../resolve';
 import { DEMO_ROLE_KEY } from '../roles';
 
 let ctx: TestApp;
@@ -179,6 +185,44 @@ describe('the one-statement permission snapshot', () => {
     }
   );
 
+  test.each([
+    ['an owner without the demo role', false],
+    ['an owner holding the demo role', true],
+  ])(
+    'the session statement primes a resolver that decides like the per-part loaders, with %s',
+    async (_, demoOwner) => {
+      if (demoOwner) await assignServerRole(db(), ctx.user.id, DEMO_ROLE_KEY);
+      const cars = [vehicleId, otherVehicleId, 'no-such-car'];
+      const old = await memberAccessFor(Object.values(people), cars);
+      const lucia = appContext().lucia;
+      for (const [person, userId] of Object.entries(people)) {
+        const sessionId = (await lucia.createSession(userId, {})).id;
+        const prefetched = await sessionWithGrants(db(), sessionId, cars);
+        const [, user] = prefetched.lookup;
+        if (!user) throw new Error(`expected a session for ${person}`);
+        const vars = new Map<string, unknown>();
+        const c = {
+          get: (k: string) => vars.get(k),
+          set: (k: string, v: unknown) => vars.set(k, v),
+        } as unknown as Context;
+        const attributes = user.attributes as { disabledAt?: unknown; demo?: boolean };
+        const actor = {
+          userId,
+          disabled: attributes.disabledAt != null,
+          demo: attributes.demo === true,
+        };
+        primeRequestResolver(c, actor, prefetched.grantRows, cars);
+        const primed = vars.get('resolver') as LoadingResolver;
+        const { statements } = await countStatements(() => primed.load(resourcesFor(userId)));
+        expect({ person, statements }).toEqual({ person, statements: 0 });
+        expect({ person, decisions: decisions(primed, userId) }).toEqual({
+          person,
+          decisions: decisions(old.resolvers.get(userId) as Resolver, userId),
+        });
+      }
+    }
+  );
+
   test('loads the server grants and every car in one statement', async () => {
     const { result, statements } = await countStatements(() =>
       grantSnapshot(db(), people.editor as string, [vehicleId, otherVehicleId, 'no-such-car'])
@@ -214,6 +258,62 @@ describe('the one-statement permission snapshot', () => {
     expect(ownerCar.get(otherVehicleId)?.ownDriverId).not.toBeNull();
     expect(ownerCar.get(otherVehicleId)?.vehicle.carShareEnabled).toBe(true);
     expect(ownerCar.get(otherVehicleId)?.ownerCurrency).toBe('JPY');
+  });
+
+  test('a car from the check is only handed out when the request may read it', async () => {
+    const cars = [vehicleId, otherVehicleId, 'no-such-car'];
+    const actorOf = async (userId: string) => {
+      const lucia = appContext().lucia;
+      const { user } = await lucia.validateSession((await lucia.createSession(userId, {})).id);
+      if (!user) throw new Error(`expected a session for ${userId}`);
+      return { userId, disabled: user.disabled, demo: user.demo };
+    };
+    const requestAs = async (userId: string, actorId = userId) => {
+      const vars = new Map<string, unknown>([
+        ['user', { id: userId }],
+        ['actor', await actorOf(actorId)],
+      ]);
+      const c = {
+        get: (k: string) => vars.get(k),
+        set: (k: string, v: unknown) => vars.set(k, v),
+      } as unknown as Context;
+      await loadResolver(c, vehicleResources(cars));
+      return (id: string) => carAtCheck(c, id)?.vehicle.id;
+    };
+    const handed = async (person: string) => {
+      const carOf = await requestAs(people[person] as string);
+      return cars.map(carOf);
+    };
+    expect((await actorOf(people.disabled as string)).disabled).toBe(true);
+    expect((await actorOf(people.demoStranger as string)).demo).toBe(true);
+    const none = [undefined, undefined, undefined];
+    const expectHanded = async (expected: Record<string, (string | undefined)[]>) => {
+      for (const [person, carsFor] of Object.entries(expected)) {
+        expect({ person, cars: await handed(person) }).toEqual({ person, cars: carsFor });
+      }
+    };
+    await expectHanded({
+      owner: [vehicleId, otherVehicleId, undefined],
+      coOwner: [vehicleId, undefined, undefined],
+      editor: [vehicleId, otherVehicleId, undefined],
+      viewer: [vehicleId, undefined, undefined],
+      stranger: none,
+      pending: none,
+      deniedRead: none,
+      leftover: none,
+      disabled: none,
+      demoStranger: none,
+    });
+    const foreignActor = await requestAs(people.viewer as string, people.owner as string);
+    expect(cars.map(foreignActor)).toEqual(none);
+
+    await assignServerRole(db(), ctx.user.id, DEMO_ROLE_KEY);
+    await expectHanded({
+      owner: [vehicleId, otherVehicleId, undefined],
+      demoStranger: [vehicleId, otherVehicleId, undefined],
+      stranger: none,
+      disabled: none,
+    });
   });
 
   test('car roles and overrides count only through an accepted share', async () => {

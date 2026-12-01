@@ -162,7 +162,7 @@
   "backend/src/api/vehicles/routes.ts: SQLite caps bound parameters, and inArray binds one per id: keep batches small.",
   "backend/src/api/vehicles/routes.ts: Split configs are JSON with no FK: prune deleted legs or reminders will target them.",
   "backend/src/app.ts: A route-level bodyLimit can only tighten the global cap, which runs first, so exemptions live here.",
-  "backend/src/app.ts: Keys by trusted client IP: the raw X-Forwarded-For header is spoofable.",
+  "backend/src/middleware/rate-limit.ts: Keys by trusted client IP: the raw X-Forwarded-For header is spoofable.",
   "backend/src/app.ts: Must precede the generic photo routes, or /:entityType/:entityId matches /receipt-drafts first.",
   "backend/src/config.ts: Measured from the real compressed size: the ZIP directory's declared size is attacker-controlled.",
   "backend/src/config.ts: Only vapidPublicKey and vapidSubject may reach a response. The private key must never be exposed.",

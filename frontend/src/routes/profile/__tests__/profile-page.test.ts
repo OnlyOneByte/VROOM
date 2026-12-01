@@ -448,7 +448,7 @@ describe('Profile connected accounts', () => {
 		expect(status).toHaveTextContent('');
 	});
 
-	test('Sessions is live, and the shipped Sharing and Notifications no longer say coming soon', async () => {
+	test('Sessions is a section, Sharing and Notifications are not, and one item says Coming soon', async () => {
 		await mount();
 		const titles = screen.getAllByRole('heading', { level: 2 }).map(h => h.textContent?.trim());
 		expect(titles).toContain('Sessions');

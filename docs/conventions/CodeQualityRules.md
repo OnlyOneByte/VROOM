@@ -51,6 +51,7 @@ working around a failure.
 | `category-color-label-convergence` | a second category → color, label, or icon map anywhere under `src`; a badge/chart/icon rendering that stops resolving to the one assignment; a component printing a category as the bare enum value instead of its label; a `--chart-N` token in `app.css` that `StatCard`'s icon map and type don't both list | assign each category's color, label, and icon once, in `EXPENSE_CATEGORY_INFO` (`constants/expense-categories`), and derive every rendering from it; the ordered list must match `EXPENSE_CATEGORIES` in `backend/src/db/types.ts` |
 | `no-small-or-faded-text` | an arbitrary text size below 12px (`text-[10px]`, `text-[0.7rem]`), or a text token faded with an opacity suffix (`text-muted-foreground/60`, `text-primary/80`) | `text-xs` or larger, and the plain token (`text-muted-foreground`) |
 | `no-hand-written-load-error` | an error message beside a Retry or Try again button written by hand in a `.svelte` file (a ratchet: the listed files are the ones still to convert) | `common/LoadErrorCard.svelte` |
+| `no-icon-barrel-in-modules` | a plain `.ts` module (tests excluded) importing the whole `@lucide/svelte` barrel | one import per icon, `import Car from '@lucide/svelte/icons/car'`; `.svelte` components may keep the barrel |
 | `no-hand-rolled-page-title` | an `<h1>` in a `.svelte` file outside the tolerated pages (landing, auth, legal) | `common/page-header.svelte` (title, description, back and actions snippets) |
 | `assistant-safe-render` | `{@html}` on the assistant surface, which renders untrusted LLM output | a plain-text node with `whitespace-pre-wrap` |
 | `_helpers/no-duplicate-file-walker` | a new guard re-declaring `collectSvelteFiles` | import `__tests__/_helpers/collect-svelte-files` |
@@ -63,8 +64,8 @@ with the route (e.g. `routes/reminders/__tests__/reminder-card-mobile-stack.test
 - Series colors come from `CHART_COLORS` in `#lib/utils/chart-colors`. A category's color is
   assigned exactly once, in `EXPENSE_CATEGORY_INFO` (`#lib/constants/expense-categories`); every
   surface derives its own rendering from it — `getCategoryChartColor` (a CSS color value, for a
-  chart fill or legend swatch) and `getCategoryBadgeClasses` in `expense-helpers` (a Tailwind `text-*`/`bg-*` pair, for
-  a badge). Never hardcode a hex or build a second category map.
+  chart fill or legend swatch) and `getCategoryBadgeClasses` in `expense-helpers` (a Tailwind
+  `text-*`/`bg-*` pair, for a badge). Never hardcode a hex or build a second category map.
 - The tokens are `var(--chart-1)` … `var(--chart-8)` — plain `var()`, not `hsl(var(--chart-N))`,
   since the values are oklch under Tailwind v4. Eight exist so a fleet of ≥6 vehicles gets
   distinct series colors; `theme/theme-registry.ts` defines all eight per theme and

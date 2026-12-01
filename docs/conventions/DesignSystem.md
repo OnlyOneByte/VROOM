@@ -117,9 +117,10 @@ These rules live in the UI design guide, `UIQuality.md` (*Layout and spacing*, *
 | Pagination | `common/pagination-controls.svelte` | `currentOffset`, `pageSize`, `totalCount`, `isLoading?`, `onPageChange` |
 | Date | `common/date-picker.svelte` | `bind:value` — a date-only `YYYY-MM-DD` string (convert with `dateOnlyToISO` / `toDateInputValue`, never a UTC `.slice(0,10)`) |
 | Date range | `common/date-range-picker.svelte` | `bind:startValue`, `bind:endValue` (same `YYYY-MM-DD` form) |
-| Time period | `common/period-selector.svelte` | `selectedPeriod`, `isLoading`, `onPeriodChange` |
 | Photo capture / upload | `common/MediaCaptureDialog.svelte` | `bind:open`, `onUpload`, `onClose` — camera + upload tabs |
 | Form page wrapper | `common/form-layout.svelte` | wraps form content centered |
+| Demo save note | `common/demo-save-note.svelte` | `class?`, `id?` (default `DEMO_SAVE_NOTE_ID`). "Saving is off in the demo garage." beside a form's disabled Save; the Save button points `aria-describedby` at `DEMO_SAVE_NOTE_ID` |
+| How it works | `common/how-it-works.svelte` | `children` (Snippet), `class?`. A "How it works" disclosure (`<details>`) that hides an explanation until opened |
 | Form actions | `common/form-action-bar.svelte` | `children` (Snippet: the Save and Cancel buttons). Sticks to the bottom of the screen below `lg` and on short screens, and sits under the form otherwise; while it sticks, toasts rise above it |
 | Load error with Retry | `common/LoadErrorCard.svelte` | `title`, `message`, `onRetry` (may be async), `compact?` (inside dialogs and cards), `onRecovered?` (where focus goes after a successful retry, when the default doesn't fit), `data-testid?`. Owns the alert role, the busy Retry and the focus after a retry; never hand-write a load error (`no-hand-written-load-error.test.ts`, UIQuality.md) |
 | Money amount | `common/MoneyInput.svelte` | `id`, `bind:value`, `bind:ref?`, `currency?` (defaults to the user's), `min?`, `required?`, `onblur?`, `aria-invalid`, `aria-describedby`. The currency symbol inside the field, the currency named for screen readers, and the step that fits the currency's minor unit |

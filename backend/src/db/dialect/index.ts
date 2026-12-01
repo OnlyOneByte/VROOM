@@ -204,24 +204,56 @@ export function sqlFalse(): SQL {
   return sql`FALSE`;
 }
 
+export function aliasedColumns(table: Table, prefix: string): SQL {
+  return sql.join(
+    Object.values(getTableColumns(table)).map(
+      (column, i) => sql`${column} as ${sql.raw(`${prefix}${i}`)}`
+    ),
+    sql`, `
+  );
+}
+
+export function nullColumns(table: Table): SQL {
+  return sql.raw(
+    Object.keys(getTableColumns(table))
+      .map(() => 'null')
+      .join(', ')
+  );
+}
+
+export function decodeAliased<T>(table: Table, row: Record<string, unknown>, prefix: string): T {
+  const entries = Object.entries(getTableColumns(table)).map(([name, column], i) => {
+    const raw = row[`${prefix}${i}`];
+    return [name, raw === null || raw === undefined ? null : column.mapFromDriverValue(raw)];
+  });
+  return Object.fromEntries(entries) as T;
+}
+
+const NO_DEFAULT = Symbol('no default');
+
+function columnDefault(column: Column): unknown {
+  const hasStatic = column.default !== null && column.default !== undefined;
+  if (hasStatic && ACTIVE_DIALECT !== 'pg') return column.default;
+  if (column.defaultFn !== undefined) return column.defaultFn();
+  if (!column.default && column.onUpdateFn !== undefined) return column.onUpdateFn();
+  if (hasStatic) return column.default;
+  return NO_DEFAULT;
+}
+
+function typed(value: SQL, column: Column): SQL {
+  return ACTIVE_DIALECT === 'pg' ? sql`cast(${value} as ${sql.raw(column.getSQLType())})` : value;
+}
+
 export function insertSelectFields(
   table: Table,
   data: Record<string, unknown>
 ): Record<string, SQL> {
   const fields: Record<string, SQL> = {};
   for (const [key, column] of Object.entries(getTableColumns(table))) {
-    let value = data[key];
-    if (value === undefined)
-      value = column.defaultFn?.() ?? column.onUpdateFn?.() ?? column.default;
-    if (is(value, SQL)) {
-      fields[key] = value;
-      continue;
-    }
-    const param = sql.param(value ?? null, column);
-    fields[key] =
-      ACTIVE_DIALECT === 'pg'
-        ? sql`cast(${param} as ${sql.raw(column.getSQLType())})`
-        : sql`${param}`;
+    const value = data[key] === undefined ? columnDefault(column) : data[key];
+    if (value === NO_DEFAULT) fields[key] = typed(sql`null`, column);
+    else if (is(value, SQL)) fields[key] = value;
+    else fields[key] = typed(sql`${sql.param(value, column)}`, column);
   }
   return fields;
 }

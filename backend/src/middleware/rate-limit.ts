@@ -1,6 +1,8 @@
 import type { Context, Next } from 'hono';
+import { DEMO_USER_ID } from '../api/auth/demo-account';
 import { CONFIG } from '../config';
 import { createErrorResponse } from '../errors';
+import { getClientRateKey } from '../utils/client-ip';
 
 interface RateLimitConfig {
   windowMs: number;
@@ -156,3 +158,29 @@ export const heavyJobLimiter = (c: Context, next: Next) =>
     const refused = await heavyJobsOnServer(c, next);
     if (refused) c.res = refused;
   });
+
+const globalLimits = (times: number, keyGenerator: (c: Context) => string): RateLimitConfig => ({
+  get windowMs() {
+    return CONFIG.rateLimit.global.windowMs;
+  },
+  get limit() {
+    return CONFIG.rateLimit.global.limit * times;
+  },
+  get message() {
+    return CONFIG.rateLimit.global.message;
+  },
+  keyGenerator,
+});
+
+export const globalRateLimiter = rateLimiter(
+  globalLimits(1, (c) => {
+    // Keys by trusted client IP: the raw X-Forwarded-For header is spoofable.
+    const user = c.get('user');
+    if (user?.id === DEMO_USER_ID) return `global:demo:${getClientRateKey(c)}`;
+    return `global:${user?.id || getClientRateKey(c)}`;
+  })
+);
+
+export const signedOutAbuseLimiter = rateLimiter(
+  globalLimits(10, (c) => `global-ip:${getClientRateKey(c)}`)
+);

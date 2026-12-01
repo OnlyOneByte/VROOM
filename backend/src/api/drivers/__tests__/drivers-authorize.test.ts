@@ -153,6 +153,18 @@ describe('recording who drove or paid', () => {
       await status(m.editor.request, 'POST', '/api/v1/trips', trip({ driverId: coOwnerDriver?.id }))
     ).toBe(201);
 
+    const paid = await m.editor.request('POST', '/api/v1/expenses', {
+      vehicleId: CAR,
+      category: 'maintenance',
+      expenseAmount: 12,
+      date: '2024-03-02',
+      clientId: 'member-default-payer',
+    });
+    expect(paid.status).toBe(201);
+    expect((await json<DataEnvelope<{ paidByDriverId?: string }>>(paid)).data.paidByDriverId).toBe(
+      editorDriver?.id
+    );
+
     await overrideOn(ctx, CAR, m.editor, 'vehicle.driver.record', 'deny');
     expect(
       await status(m.editor.request, 'POST', '/api/v1/trips', trip({ driverId: coOwnerDriver?.id }))
