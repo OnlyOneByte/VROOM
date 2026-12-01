@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { eq } from 'drizzle-orm';
 import { appContext } from '../../../app-context';
-import { expenses } from '../../../db/schema';
+import { expenses, vehicleShares } from '../../../db/schema';
 import { traceStatements } from '../../../db/statement-count';
 import * as auth from '../../../middleware/auth';
 import * as grants from '../../../permissions/grants';
@@ -20,6 +21,9 @@ let financedCar: string;
 let plainCar: string;
 let viewer: Invitee;
 let editor: Invitee;
+let hidden: Invitee;
+let coOwner: Invitee;
+let pending: Invitee;
 
 async function addFinancing(vehicleId: string): Promise<string> {
   const res = await ctx.authed('POST', `/api/v1/financing/vehicles/${vehicleId}/financing`, {
@@ -75,6 +79,23 @@ beforeEach(async () => {
   await viewer.acceptShare(financedCar, 'viewer');
   await editor.acceptShare(financedCar, 'editor');
   await editor.acceptShare(plainCar, 'viewer');
+  hidden = await createInvitee(ctx, 'reads-hidden');
+  await hidden.acceptShare(financedCar, 'viewer');
+  const [share] = await appContext()
+    .asyncDb.select({ id: vehicleShares.id })
+    .from(vehicleShares)
+    .where(eq(vehicleShares.sharedWithId, hidden.id));
+  const hide = await ctx.authed('PUT', `/api/v1/shares/${share?.id}/financials`, { show: false });
+  expect(hide.status).toBe(200);
+  coOwner = await createInvitee(ctx, 'reads-co-owner');
+  await coOwner.acceptShare(plainCar, 'co_owner');
+  pending = await createInvitee(ctx, 'reads-pending');
+  const invite = await ctx.authed('POST', '/api/v1/shares', {
+    vehicleId: financedCar,
+    email: pending.email,
+    level: 'viewer',
+  });
+  expect(invite.status).toBe(201);
 }, SETUP_TIMEOUT_MS);
 afterEach(() => ctx.close());
 
@@ -98,11 +119,14 @@ async function slowPath<T>(run: () => Promise<T>): Promise<T> {
 }
 
 describe('vehicle page and list reads', () => {
-  test('answer exactly as the per-part reads do, for owner, viewer and editor', async () => {
+  test('answer exactly as the per-part reads do, for every kind of member', async () => {
     const callers: [string, RequestFn][] = [
       ['owner', ctx.authed],
       ['viewer', viewer.request],
       ['editor', editor.request],
+      ['viewer without financials', hidden.request],
+      ['co-owner', coOwner.request],
+      ['pending invitee', pending.request],
     ];
     const paths = [
       '/api/v1/vehicles',
@@ -115,7 +139,7 @@ describe('vehicle page and list reads', () => {
       `/api/v1/expenses?vehicleId=${financedCar}&limit=1&offset=1`,
       `/api/v1/expenses?vehicleId=${financedCar}&offset=500`,
       '/api/v1/expenses/summary',
-      `/api/v1/expenses/summary?vehicleId=${financedCar}&period=year`,
+      `/api/v1/expenses/summary?vehicleId=${financedCar}&period=1y`,
       '/api/v1/trips',
       `/api/v1/trips?vehicleId=${financedCar}&offset=500`,
       '/api/v1/trips/summary',

@@ -20,10 +20,16 @@ declare module 'hono' {
 }
 
 const deferredSessions = new WeakMap<Context, string>();
-const preferencesAtSessionCheck = new WeakMap<Context, UserPreferences | null>();
+const preferencesAtSessionCheck = new WeakMap<
+  Context,
+  { userId: string; preferences: UserPreferences | null }
+>();
 
 export function preferencesAtCheck(c: Context): UserPreferences | null | undefined {
-  return preferencesAtSessionCheck.get(c);
+  const loaded = preferencesAtSessionCheck.get(c);
+  if (!loaded || loaded.userId !== c.get('user')?.id) return undefined;
+  if (loaded.preferences && loaded.preferences.userId !== loaded.userId) return undefined;
+  return loaded.preferences;
 }
 
 export const requireAuth: MiddlewareHandler = markSessionGate(async (c: Context, next: Next) => {
@@ -89,7 +95,10 @@ export async function resolveDeferredSession(
   }
   if (prefetched && vehicleIds && result.actor) {
     primeRequestResolver(c, result.actor, prefetched.grantRows, vehicleIds);
-    preferencesAtSessionCheck.set(c, prefetched.preferences);
+    preferencesAtSessionCheck.set(c, {
+      userId: result.user.id,
+      preferences: prefetched.preferences,
+    });
   }
   return undefined;
 }
