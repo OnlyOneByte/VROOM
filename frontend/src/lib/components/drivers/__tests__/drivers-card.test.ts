@@ -84,6 +84,8 @@ describe('DriversCard', () => {
 		expect(screen.getByText('Unattributed')).toBeTruthy();
 		expect(screen.getByText(/67% of the distance · \$84\.00 paid/)).toBeTruthy();
 		expect(screen.getByText('(you)')).toBeTruthy();
+		const segments = [...document.querySelectorAll('[data-slot="bar-segment"]')];
+		expect(segments.map(el => el.hasAttribute('data-remainder'))).toEqual([false, false, true]);
 	});
 
 	test('a driver sees only their own row, with no bar and no share', async () => {
