@@ -410,13 +410,7 @@ function calculateExtraPaymentImpactImpl(
 
 export const calculateExtraPaymentImpact = memoizeMulti(calculateExtraPaymentImpactImpl);
 
-export function resolveCurrentOdometer(
-	currentOdometer: number | null | undefined,
-	currentMileage: number | null | undefined,
-	initialMileage: number | null | undefined
-): number | null {
-	return currentOdometer ?? currentMileage ?? initialMileage ?? null;
-}
+export { resolveCurrentOdometer } from './current-odometer';
 
 export function leaseTotalMileageAllowance(financing: VehicleFinancing): number {
 	const leaseYears = financing.termMonths > 0 ? financing.termMonths / 12 : 1;
