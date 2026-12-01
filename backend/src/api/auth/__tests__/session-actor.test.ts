@@ -72,6 +72,31 @@ describe('the session check', () => {
     }
   });
 
+  test('an actor stored for a different account is never used; the account is read fresh', async () => {
+    const { user } = await appContext().lucia.validateSession(cookieValue());
+    if (!user) throw new Error('expected a session user');
+    const account = { kind: 'account', userId: ctx.user.id } as const;
+    const vars = new Map<string, unknown>([
+      ['user', user],
+      ['actor', { userId: `${user.id}-other`, disabled: true, demo: true }],
+    ]);
+    const c = { get: (k: string) => vars.get(k), set: (k: string, v: unknown) => vars.set(k, v) };
+    const { result: resolver, statements } = await countStatements(() =>
+      loadResolver(c as unknown as Context, [account])
+    );
+    const fresh = await countStatements(async () => {
+      const own = await loadingResolverFor(ctx.user.id);
+      await own.load([account]);
+      return own;
+    });
+    expect(statements).toBe(fresh.statements);
+    expect(resolver.rulesFor(account).length).toBeGreaterThan(0);
+    expect(resolver.rulesFor(account)).toEqual(fresh.result.rulesFor(account));
+    for (const { id: permission } of PERMISSION_REGISTRY.list) {
+      expect(resolver.can(permission, account)).toEqual(fresh.result.can(permission, account));
+    }
+  });
+
   test('a signed-in request loads its permissions without reading the account again', async () => {
     const { result, live } = await traceStatements(async () => {
       const res = await ctx.authed('GET', '/api/v1/vehicles');
