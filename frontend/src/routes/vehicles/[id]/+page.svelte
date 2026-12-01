@@ -1,6 +1,7 @@
 <script lang="ts">
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { canOnVehicle, seesFinancials } from '#lib/utils/vehicle-rules.ts';
+	import { mayDeleteExpenses, spansOtherCars } from '#lib/utils/expense-delete-rules.ts';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { routes, paramRoutes } from '#lib/routes.ts';
@@ -329,6 +330,7 @@
 
 	let isOwner = $derived(!vehicle?.sharedAccess);
 	let managesSharing = $derived(canOnVehicle(vehicle, 'vehicle.share.manage'));
+	let offersShare = $derived(managesSharing && activeTab !== 'people');
 	let canWrite = $derived(canOnVehicle(vehicle, 'vehicle.expense.write'));
 	let canLogMileage = $derived(canOnVehicle(vehicle, 'vehicle.odometer.write'));
 	let canEditVehicle = $derived(canOnVehicle(vehicle, 'vehicle.write'));
@@ -691,6 +693,12 @@
 		document.getElementById('vehicle-tab-expenses')?.focus();
 	}
 
+	async function manageAccess() {
+		activeTab = 'people';
+		await tick();
+		document.getElementById('vehicle-tab-people')?.focus();
+	}
+
 	function buildExpenseListParams(offset: number) {
 		return {
 			limit: pageSize,
@@ -976,7 +984,7 @@
 				/>
 			</div>
 			<div class="flex shrink-0 items-center gap-2">
-				{#if (canEditVehicle || managesSharing) && !showingCachedVehicle}
+				{#if (canEditVehicle || offersShare) && !showingCachedVehicle}
 					{#if canEditVehicle}
 						<Button
 							variant="outline"
@@ -988,7 +996,7 @@
 							Edit
 						</Button>
 					{/if}
-					{#if managesSharing}
+					{#if offersShare}
 						<Button
 							variant="outline"
 							size="sm"
@@ -1030,7 +1038,7 @@
 											Edit
 										</Button>
 									{/if}
-									{#if managesSharing}
+									{#if offersShare}
 										<Button
 											variant="ghost"
 											class="h-10 w-full justify-start"
@@ -1069,6 +1077,7 @@
 					vehicleName={vehicleDisplayName}
 					canShareFinancials={isOwner || seesFinancials(vehicle)}
 					canAddCoOwner={isOwner}
+					onManage={activeTab === 'people' ? undefined : manageAccess}
 				/>
 			{/await}
 		{/if}
@@ -1094,7 +1103,7 @@
 					<TabsTrigger value="odometer" class="shrink-0">Odometer</TabsTrigger>
 					<TabsTrigger value="insurance" class="shrink-0">Insurance</TabsTrigger>
 					<TabsTrigger value="trips" class="shrink-0">Trips</TabsTrigger>
-					<TabsTrigger value="people" class="shrink-0">People</TabsTrigger>
+					<TabsTrigger value="people" id="vehicle-tab-people" class="shrink-0">People</TabsTrigger>
 				</TabsList>
 
 				<TabsContent value="overview" class="space-y-6">
@@ -1363,11 +1372,8 @@
 											showVehicleColumn={false}
 											{canWrite}
 											canDeleteEntry={expense =>
-												canOnVehicle(
-													vehicle,
-													'vehicle.expense.delete',
-													expense.ownEntry ? 'own' : 'other'
-												)}
+												mayDeleteExpenses(vehicle ? [vehicle] : [], [expense]) &&
+												!(vehicle?.sharedAccess && spansOtherCars(expense))}
 											returnTo={resolve(paramRoutes.vehicle, { id: vehicleId })}
 											onDelete={handleDeleteExpense}
 											emptyTitle={COMMON_MESSAGES.NO_EXPENSES}

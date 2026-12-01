@@ -4,6 +4,8 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
+	import { goto } from '$app/navigation';
+	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { routes } from '#lib/routes.ts';
 	import { Plus, Check, ListChecks } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -227,6 +229,10 @@
 	});
 
 	onMount(loadDashboardData);
+
+	$effect(() => {
+		if (authStore.user?.setupPending) void goto(resolve(routes.setup), { replaceState: true });
+	});
 
 	const nextPeriodRequest = latest();
 

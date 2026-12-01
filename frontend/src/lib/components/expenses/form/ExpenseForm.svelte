@@ -42,6 +42,7 @@
 	import DatePicker from '#lib/components/common/date-picker.svelte';
 	import DriverChip from '#lib/components/drivers/DriverChip.svelte';
 	import { showsDriverChip } from '#lib/utils/driver-helpers.ts';
+	import { mayDeleteExpenses } from '#lib/utils/expense-delete-rules.ts';
 	import NoVehiclesEmptyState from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
@@ -302,6 +303,12 @@
 	const backLabel = $derived(returnTo.startsWith('/expenses') ? 'Expenses' : 'Back');
 
 	const demo = $derived(authStore.user?.demo === true);
+	const mayDelete = $derived(
+		mayDeleteExpenses(
+			[...form.vehicles, ...form.legCars, ...(form.vehicle ? [form.vehicle] : [])],
+			form.groupId ? form.groupLegs : form.originalExpense ? [form.originalExpense] : []
+		)
+	);
 
 	async function save() {
 		if (demo) return;
@@ -564,17 +571,19 @@
 				Duplicate
 			</Button>
 		{/if}
-		<Button
-			type="button"
-			variant="outline"
-			class="text-destructive hover:text-destructive"
-			onmousedown={keepFieldFocus}
-			onclick={confirmDelete}
-			disabled={demo || form.isSubmitting || form.isDeleting}
-		>
-			<Trash2 aria-hidden="true" />
-			Delete
-		</Button>
+		{#if mayDelete}
+			<Button
+				type="button"
+				variant="outline"
+				class="text-destructive hover:text-destructive"
+				onmousedown={keepFieldFocus}
+				onclick={confirmDelete}
+				disabled={demo || form.isSubmitting || form.isDeleting}
+			>
+				<Trash2 aria-hidden="true" />
+				Delete
+			</Button>
+		{/if}
 	</div>
 {/snippet}
 
@@ -660,7 +669,9 @@
 			/>
 		</div>
 	{:else if form.isInsuranceManaged}
-		{#await loadInsuranceView() then { default: InsuranceManagedView }}
+		{#await loadInsuranceView()}
+			<Skeleton class="h-64 w-full" />
+		{:then { default: InsuranceManagedView }}
 			<InsuranceManagedView
 				category={form.formData.category}
 				amount={form.formData.amount}
@@ -670,15 +681,15 @@
 				photoEntityId={photoEntityIdForInsurance}
 				isDeleting={form.isDeleting}
 				onBack={handleBack}
-				onForceDelete={confirmDelete}
+				onForceDelete={mayDelete ? confirmDelete : undefined}
 			/>
 		{:catch}
 			<div class="space-y-6">
 				<ExpenseFormHeader title="Edit expense" onBack={handleBack} />
 				<LoadErrorCard
 					data-testid="insurance-view-load-error"
-					title="Couldn't open this expense"
-					message="Check your connection and reload the page."
+					title="Couldn't open this insurance expense"
+					message="Check your connection and try again."
 					onRetry={() => location.reload()}
 				/>
 			</div>

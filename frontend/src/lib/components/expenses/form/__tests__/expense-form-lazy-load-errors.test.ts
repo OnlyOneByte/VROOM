@@ -108,8 +108,8 @@ describe('expense form when a late-loading section cannot load', () => {
 		render(ExpenseForm, { props: { expenseId: 'e1', returnTo: '/expenses' } });
 
 		const card = await screen.findByTestId('insurance-view-load-error');
-		expect(card).toHaveTextContent("Couldn't open this expense");
-		expect(card).toHaveTextContent('Check your connection and reload the page.');
+		expect(card).toHaveTextContent("Couldn't open this insurance expense");
+		expect(card).toHaveTextContent('Check your connection and try again.');
 		expect(screen.getByRole('button', { name: /back/i })).toBeInTheDocument();
 	});
 });

@@ -134,6 +134,13 @@
       "when": 1796082773020,
       "tag": "0018_share_notification_drop_name",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796102202252,
+      "tag": "0019_server_setup_done",
+      "breakpoints": true
     }
   ]
 }

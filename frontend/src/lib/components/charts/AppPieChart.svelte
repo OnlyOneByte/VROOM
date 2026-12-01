@@ -103,7 +103,7 @@
 	{error}
 	{isEmpty}
 	{icon}
-	textAlternative={a11y.summary}
+	table={a11y}
 	class={className}
 >
 	<div class="flex flex-col md:flex-row gap-6">

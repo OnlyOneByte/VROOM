@@ -26,6 +26,7 @@
 		"/settings/providers/[id]/edit": 190,
 		"/settings/server": 163,
 		"/settings/storage": 195,
+		"/setup": 135,
 		"/termsofservice": 123,
 		"/trips": 192,
 		"/vehicles": 135,

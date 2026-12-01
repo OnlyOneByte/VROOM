@@ -16,7 +16,7 @@
 		photoEntityId: string | null;
 		isDeleting: boolean;
 		onBack: () => void;
-		onForceDelete: () => void;
+		onForceDelete?: () => void;
 	}
 
 	let {
@@ -98,14 +98,16 @@
 			<ArrowLeft class="mr-2 h-4 w-4" />
 			Back to Expenses
 		</Button>
-		<Button
-			variant="outline"
-			class="h-10"
-			onclick={onForceDelete}
-			disabled={isDeleting || authStore.user?.demo === true}
-		>
-			<Trash2 class="mr-2 h-4 w-4 text-destructive" />
-			Force delete
-		</Button>
+		{#if onForceDelete}
+			<Button
+				variant="outline"
+				class="h-10"
+				onclick={onForceDelete}
+				disabled={isDeleting || authStore.user?.demo === true}
+			>
+				<Trash2 class="mr-2 h-4 w-4 text-destructive" />
+				Force delete
+			</Button>
+		{/if}
 	</div>
 </div>
