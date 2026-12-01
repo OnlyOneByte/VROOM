@@ -108,6 +108,7 @@ src/api/expenses/__tests__/import-time-zone.test.ts
 src/api/expenses/__tests__/missing-row-status.test.ts
 src/api/expenses/__tests__/monthly-totals.test.ts
 src/api/expenses/__tests__/non-fuel-clears-fuel-fields.test.ts
+src/api/expenses/__tests__/odometer-neighbours-parity.test.ts
 src/api/expenses/__tests__/odometer-order.test.ts
 src/api/expenses/__tests__/search-minor-units.test.ts
 src/api/expenses/__tests__/search-paginated.test.ts
@@ -157,6 +158,7 @@ src/api/odometer/__tests__/get-current-odometer.test.ts
 src/api/odometer/__tests__/odometer-authorize.test.ts
 src/api/odometer/__tests__/odometer-history-route.test.ts
 src/api/odometer/__tests__/odometer-history.property.test.ts
+src/api/odometer/__tests__/odometer-trip-writes-parity.test.ts
 src/api/odometer/__tests__/recorded-at-today.test.ts
 src/api/odometer/__tests__/repository.property.test.ts
 src/api/odometer/__tests__/shared-odometer.test.ts

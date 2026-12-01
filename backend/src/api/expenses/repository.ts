@@ -14,6 +14,7 @@ import {
   min,
   ne,
   type SQL,
+  type SQLWrapper,
   sql,
 } from 'drizzle-orm';
 import { type AsyncAppDatabase, type AsyncHandle, inAsyncTransaction } from '../../db/async-sqlite';
@@ -22,6 +23,7 @@ import {
   formatYearMonth,
   insertSelectFields,
   jsonArraySome,
+  rawAll,
   sqlFalse,
   sqlTrue,
   sumNum,
@@ -44,7 +46,7 @@ import {
   ValidationError,
 } from '../../errors';
 import { zonedCalendar } from '../../utils/analytics-charts';
-import { getPeriodStartDate } from '../../utils/calculations';
+import { getPeriodStartDate, maxOf, minOf } from '../../utils/calculations';
 import { logger } from '../../utils/logger';
 import { clampPagination, type PaginatedResult } from '../../utils/pagination';
 import { BaseRepository } from '../../utils/repository';
@@ -97,112 +99,93 @@ function assertNotChanged(stored: Date | null, expected: Date | undefined): void
   }
 }
 
-interface Readings {
-  at(tx: AsyncHandle, bound: 'before' | 'after', edge: Date): Promise<Date | null>;
-  bound(tx: AsyncHandle, kind: 'max' | 'min', from: Date, to: Date): Promise<number | null>;
+const NEIGHBOUR_SPAN_SECONDS = 48 * 60 * 60;
+
+interface ReadingSource {
+  table: typeof expenses | typeof odometerEntries;
+  at: SQLWrapper;
+  value: SQLWrapper;
+  base: SQL | undefined;
 }
 
-function expenseReadings(vehicleId: string, excludeId?: string): Readings {
-  const where = (...bounds: SQL[]) =>
-    and(
-      eq(expenses.vehicleId, vehicleId),
-      isNotNull(expenses.mileage),
-      ...bounds,
-      excludeId ? ne(expenses.id, excludeId) : undefined
-    );
-  return {
-    at: async (tx, side, edge) => {
-      const row = await tx
-        .select({ date: expenses.date })
-        .from(expenses)
-        .where(where(side === 'before' ? lt(expenses.date, edge) : gte(expenses.date, edge)))
-        .orderBy(side === 'before' ? desc(expenses.date) : asc(expenses.date))
-        .limit(1)
-        .then(firstRow);
-      return row?.date ?? null;
+function readingSources(vehicleId: string, excludeId?: string): ReadingSource[] {
+  return [
+    {
+      table: expenses,
+      at: expenses.date,
+      value: expenses.mileage,
+      base: and(
+        eq(expenses.vehicleId, vehicleId),
+        isNotNull(expenses.mileage),
+        excludeId ? ne(expenses.id, excludeId) : undefined
+      ),
     },
-    bound: async (tx, kind, from, to) => {
-      const row = await tx
-        .select({ value: kind === 'max' ? max(expenses.mileage) : min(expenses.mileage) })
-        .from(expenses)
-        .where(where(gte(expenses.date, from), lt(expenses.date, to)))
-        .then(firstRow);
-      return row?.value ?? null;
+    {
+      table: odometerEntries,
+      at: odometerEntries.recordedAt,
+      value: odometerEntries.odometer,
+      base: and(
+        eq(odometerEntries.vehicleId, vehicleId),
+        excludeId ? ne(odometerEntries.id, excludeId) : undefined
+      ),
     },
-  };
+  ];
 }
 
-function manualReadings(vehicleId: string, excludeId?: string): Readings {
-  const where = (...bounds: SQL[]) =>
-    and(
-      eq(odometerEntries.vehicleId, vehicleId),
-      ...bounds,
-      excludeId ? ne(odometerEntries.id, excludeId) : undefined
-    );
-  const at = odometerEntries.recordedAt;
-  return {
-    at: async (tx, side, edge) => {
-      const row = await tx
-        .select({ date: at })
-        .from(odometerEntries)
-        .where(where(side === 'before' ? lt(at, edge) : gte(at, edge)))
-        .orderBy(side === 'before' ? desc(at) : asc(at))
-        .limit(1)
-        .then(firstRow);
-      return row?.date ?? null;
-    },
-    bound: async (tx, kind, from, to) => {
-      const row = await tx
-        .select({
-          value: kind === 'max' ? max(odometerEntries.odometer) : min(odometerEntries.odometer),
-        })
-        .from(odometerEntries)
-        .where(where(gte(at, from), lt(at, to)))
-        .then(firstRow);
-      return row?.value ?? null;
-    },
-  };
+function readingsNear(source: ReadingSource, side: 'before' | 'after', edge: Date): SQL {
+  const { table, at, value, base } = source;
+  const onSide = side === 'before' ? lt(at as never, edge) : gte(at as never, edge);
+  const nearest = sql`(select ${sql.raw(side === 'before' ? 'max' : 'min')}(${at}) from ${table} where ${and(base, onSide)})`;
+  const within =
+    side === 'before'
+      ? sql`${at} >= ${nearest} - ${sql.raw(String(NEIGHBOUR_SPAN_SECONDS))}`
+      : sql`${at} < ${nearest} + ${sql.raw(String(NEIGHBOUR_SPAN_SECONDS))}`;
+  return sql`select ${sql.raw(`'${side}'`)} as side, ${at} as at, ${value} as value from ${table} where ${and(base, onSide, within)}`;
 }
 
-function pick(values: (number | null)[], kind: 'max' | 'min'): number | null {
-  const present = values.filter((v): v is number => v != null);
-  if (present.length === 0) return null;
-  return kind === 'max' ? Math.max(...present) : Math.min(...present);
-}
+type NearbyReading = { side: 'before' | 'after'; at: number; value: number };
 
-async function inTurn<T, R>(items: T[], each: (item: T) => Promise<R>): Promise<R[]> {
-  const results: R[] = [];
-  for (const item of items) results.push(await each(item));
-  return results;
+async function nearbyReadings(tx: AsyncHandle, check: OdometerCheck): Promise<NearbyReading[]> {
+  const day = zonedDayWindow(check.date, check.timeZone);
+  const parts = readingSources(check.vehicleId, check.excludeId).flatMap((source) => [
+    readingsNear(source, 'before', day.dayStart),
+    readingsNear(source, 'after', day.nextDay),
+  ]);
+  const rows = await rawAll<{ side: 'before' | 'after'; at: unknown; value: unknown }>(
+    tx,
+    sql.join(parts, sql` union all `)
+  );
+  return rows.map((row) => ({
+    side: row.side,
+    at: Number(row.at) * 1000,
+    value: Number(row.value),
+  }));
 }
 
 async function odometerNeighbours(
   tx: AsyncHandle,
-  { vehicleId, date, timeZone, excludeId }: OdometerCheck
+  check: OdometerCheck
 ): Promise<OdometerNeighbours> {
-  const sources = [expenseReadings(vehicleId, excludeId), manualReadings(vehicleId, excludeId)];
-  const day = zonedDayWindow(date, timeZone);
-  const nearest = async (side: 'before' | 'after') => {
-    const edge = side === 'before' ? day.dayStart : day.nextDay;
-    const times = (await inTurn(sources, (s) => s.at(tx, side, edge)))
-      .map((at) => at?.getTime())
-      .filter((t): t is number => t != null);
-    if (times.length === 0) return null;
-    const time = side === 'before' ? Math.max(...times) : Math.min(...times);
-    return zonedDayWindow(new Date(time), timeZone);
-  };
-  const earlierDay = await nearest('before');
-  const laterDay = await nearest('after');
+  const day = zonedDayWindow(check.date, check.timeZone);
+  const rows = await nearbyReadings(tx, check);
+  const earlier = rows.filter((row) => row.side === 'before');
+  const later = rows.filter((row) => row.side === 'after');
+  const earlierDay = earlier.length
+    ? zonedDayWindow(new Date(maxOf(earlier.map((row) => row.at))), check.timeZone)
+    : null;
+  const laterDay = later.length
+    ? zonedDayWindow(new Date(minOf(later.map((row) => row.at))), check.timeZone)
+    : null;
+  const inEarlierDay = earlier.filter(
+    (row) =>
+      earlierDay && row.at >= earlierDay.dayStart.getTime() && row.at < day.dayStart.getTime()
+  );
+  const inLaterDay = later.filter(
+    (row) => laterDay && row.at >= day.nextDay.getTime() && row.at < laterDay.nextDay.getTime()
+  );
   return {
-    before: earlierDay
-      ? pick(
-          await inTurn(sources, (s) => s.bound(tx, 'max', earlierDay.dayStart, day.dayStart)),
-          'max'
-        )
-      : null,
-    after: laterDay
-      ? pick(await inTurn(sources, (s) => s.bound(tx, 'min', day.nextDay, laterDay.nextDay)), 'min')
-      : null,
+    before: inEarlierDay.length ? maxOf(inEarlierDay.map((row) => row.value)) : null,
+    after: inLaterDay.length ? minOf(inLaterDay.map((row) => row.value)) : null,
   };
 }
 

@@ -10,7 +10,7 @@ import {
   vehicleEntry,
   vehicleParam,
 } from '../../permissions/authorize';
-import { requestResolver } from '../../permissions/grants';
+import { carAtCheck, requestResolver } from '../../permissions/grants';
 import { buildPaginatedResponse, clampPagination } from '../../utils/pagination';
 import { isValidTimeZone, zonedDayWindow } from '../../utils/time-zone';
 import {
@@ -160,7 +160,16 @@ routes.post(
         driverId,
         createdBy: ownerId === user.id ? null : user.id,
       },
-      inOrder(await readingCheck(vehicleId, data.odometer, data.recordedAt, data.timeZone))
+      inOrder(
+        await readingCheck(
+          vehicleId,
+          data.odometer,
+          data.recordedAt,
+          data.timeZone,
+          undefined,
+          carAtCheck(c, vehicleId)?.vehicle
+        )
+      )
     );
 
     await reminderTriggerService.recheckMileageReminders(ownerId, vehicleId, data.timeZone);
