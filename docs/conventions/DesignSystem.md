@@ -117,7 +117,6 @@ These rules live in the UI design guide, `UIQuality.md` (*Layout and spacing*, *
 | Pagination | `common/pagination-controls.svelte` | `currentOffset`, `pageSize`, `totalCount`, `isLoading?`, `onPageChange` |
 | Date | `common/date-picker.svelte` | `bind:value` — a date-only `YYYY-MM-DD` string (convert with `dateOnlyToISO` / `toDateInputValue`, never a UTC `.slice(0,10)`) |
 | Date range | `common/date-range-picker.svelte` | `bind:startValue`, `bind:endValue` (same `YYYY-MM-DD` form) |
-| Time period | `common/period-selector.svelte` | `selectedPeriod`, `isLoading`, `onPeriodChange` |
 | Photo capture / upload | `common/MediaCaptureDialog.svelte` | `bind:open`, `onUpload`, `onClose` — camera + upload tabs |
 | Form page wrapper | `common/form-layout.svelte` | wraps form content centered |
 | Form actions | `common/form-action-bar.svelte` | `children` (Snippet: the Save and Cancel buttons). Sticks to the bottom of the screen below `lg` and on short screens, and sits under the form otherwise; while it sticks, toasts rise above it |

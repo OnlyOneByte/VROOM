@@ -360,7 +360,7 @@ describe('Settings page loading', () => {
 		expect(account.getByText('Leave the demo from the banner above')).toBeInTheDocument();
 	});
 
-	test('AI helpers links to its page, and the provider cards no longer sit on Settings', async () => {
+	test('AI helpers links to its page, and the provider cards are not on Settings', async () => {
 		await mount();
 		const ai = within(screen.getByRole('region', { name: 'AI helpers' }));
 		expect(ai.getByRole('link', { name: /^Receipt scanning and the assistant/ })).toHaveAttribute(

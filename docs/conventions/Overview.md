@@ -134,7 +134,7 @@ All monetary values are stored AND computed as **integer minor units of the owne
 - Never access browser-only APIs (`window`, `document`, `PerformanceObserver`) at module top level or without a guard — including `window.location` inside event handlers, since SvelteKit may SSR the component. Guard with `browser` from `$app/env` or initialize lazily.
 - An array index access can yield `undefined` — guard (or narrow) before dereferencing. The frontend tsconfig sets `noUncheckedIndexedAccess` so the compiler says so there; `backend/tsconfig.json` does NOT, so on the backend `rows[0].id` type-checks and throws at runtime.
 - Memoization caches (`Map`-based) must have a max size to prevent memory leaks. Use LRU eviction or clear on navigation.
-- Stubbed or unimplemented API functions must not be called from UI — render a "coming soon" state (`common/coming-soon-card.svelte`) instead of catching a thrown error.
+- Stubbed or unimplemented API functions must not be called from UI — render a "coming soon" state instead of catching a thrown error.
 - Category color/label maps must use the real enum values: `fuel`, `maintenance`, `financial`, `regulatory`, `enhancement`, `misc`. No stale keys like `insurance`, `parking`, `tolls`.
 - Branch on the raw enum value (`category === 'fuel'`), never on a display label (`=== 'Fuel'`). `categoryLabels` (`utils/expense-helpers`, derived from `EXPENSE_CATEGORY_INFO`) holds display strings that can be reworded without touching the values, so a label comparison breaks silently.
 - Every `{#each}` block needs a key: `{#each items as item (item.id)}`. For index-only arrays (e.g., skeleton placeholders), use `{#each Array(3) as _, i (i)}`. Satisfies `svelte/require-each-key`.
