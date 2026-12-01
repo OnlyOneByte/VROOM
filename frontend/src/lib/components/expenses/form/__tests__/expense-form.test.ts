@@ -889,7 +889,7 @@ describe('ExpenseForm edit mode', () => {
 		expect(await shownActions()).toEqual({ deletes: false });
 	});
 
-	test("a split offers Delete when every leg's car allows it, and not when a leg's car can't be checked", async () => {
+	test("a split on your own cars offers Delete; a member's split checks each shared car", async () => {
 		const legs = [
 			{ ...EXISTING, id: 'e1', groupId: 'g1', groupTotal: 100, splitMethod: 'even' as const },
 			{
@@ -909,10 +909,32 @@ describe('ExpenseForm edit mode', () => {
 		});
 		await renderEdit(legs[0]!);
 		expect(await screen.findByRole('button', { name: /^delete$/i })).toBeTruthy();
+		expect(getVehicle).not.toHaveBeenCalledWith('v2');
 
-		cleanup();
-		sharedWithMe(memberCar(LEAF, 'vehicle.expense.delete'));
-		await renderEdit(legs[0]!);
+		const memberSplit = (camry: Vehicle, leaf: Vehicle | null) => {
+			cleanup();
+			getVehicle.mockClear();
+			getVehicles.mockResolvedValue([]);
+			getVehicle.mockImplementation(id =>
+				id === 'v2'
+					? leaf
+						? Promise.resolve(leaf)
+						: Promise.reject(new Error('offline'))
+					: Promise.resolve(camry)
+			);
+			return renderEdit(legs[0]!);
+		};
+		const deletes = 'vehicle.expense.delete';
+
+		await memberSplit(memberCar(CAMRY, deletes), memberCar(LEAF, deletes));
+		expect(await screen.findByRole('button', { name: /^delete$/i })).toBeTruthy();
+
+		await memberSplit(memberCar(CAMRY, deletes), memberCar(LEAF));
+		await vi.waitFor(() => expect(getVehicle).toHaveBeenCalledWith('v2'));
+		expect(await shownActions()).toEqual({ deletes: false });
+
+		await memberSplit(memberCar(CAMRY, deletes), null);
+		await vi.waitFor(() => expect(getVehicle).toHaveBeenCalledWith('v2'));
 		expect(await shownActions()).toEqual({ deletes: false });
 	});
 });
@@ -1267,9 +1289,17 @@ describe('ExpenseForm financing and insurance links', () => {
 			siblings: legs
 		});
 		getVehicles.mockResolvedValue([CAMRY]);
+		const viewerLeaf = {
+			...LEAF,
+			sharedAccess: { level: 'viewer', sharedBy: 'Alex', shareId: 's1' },
+			rules: [['vehicle.read', 'all']]
+		} as Vehicle;
+		getVehicle.mockImplementation(id => Promise.resolve(id === 'v2' ? viewerLeaf : CAMRY));
 		render(ExpenseForm, { props: { expenseId: 'ins-1', returnTo: '/vehicles/v1' } });
 
 		await screen.findByRole('heading', { name: 'Insurance expense' });
+		await vi.waitFor(() => expect(getVehicle).toHaveBeenCalledWith('v2'));
+		for (let i = 0; i < 5; i++) await new Promise(resolve => setTimeout(resolve, 0));
 		expect(screen.getByRole('button', { name: /Back to Expenses/ })).toBeTruthy();
 		expect(screen.queryByRole('button', { name: /Force delete/ })).toBeNull();
 	});

@@ -297,7 +297,7 @@
 	const demo = $derived(authStore.user?.demo === true);
 	const mayDelete = $derived(
 		mayDeleteExpenses(
-			form.vehicle ? [...form.vehicles, form.vehicle] : form.vehicles,
+			[...form.vehicles, ...form.legCars, ...(form.vehicle ? [form.vehicle] : [])],
 			form.groupId ? form.groupLegs : form.originalExpense ? [form.originalExpense] : []
 		)
 	);
