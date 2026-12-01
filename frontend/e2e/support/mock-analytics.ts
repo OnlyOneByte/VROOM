@@ -1,6 +1,10 @@
 import type { Page } from '@playwright/test';
 import { mockApi } from './mock-api';
 
+export const MOCK_NOW = new Date(2026, 11, 1, 12);
+export const MOCK_YEAR = MOCK_NOW.getFullYear();
+export const AUGUST = `Aug ’${String(MOCK_YEAR).slice(2)}`;
+
 const QUERY_SERIES: Record<string, Array<{ key: string; label: string }>> = {
 	category: [
 		{ key: 'fuel', label: 'Fuel' },
@@ -16,7 +20,7 @@ const QUERY_SERIES: Record<string, Array<{ key: string; label: string }>> = {
 function queryPayload(params: URLSearchParams) {
 	const interval = params.get('interval') ?? 'month';
 	const groupBy = params.get('groupBy') ?? 'none';
-	const buckets = interval === 'none' ? ['total'] : ['2026-08', '2026-09', '2026-10', '2026-11'];
+	const buckets = interval === 'none' ? ['total'] : ['08', '09', '10', '11'].map(m => `${MOCK_YEAR}-${m}`);
 	const series = (QUERY_SERIES[groupBy] ?? QUERY_SERIES['none'] ?? []).map((s, i) => ({
 		...s,
 		values: buckets.map((_, b) => 100 * (i + 1) + 10 * b)
@@ -38,7 +42,7 @@ function queryPayload(params: URLSearchParams) {
 		...(params.get('annotations') && {
 			annotations: [
 				{
-					t: Math.floor(new Date(2026, 7, 15, 12).getTime() / 1000),
+					t: Math.floor(new Date(MOCK_YEAR, 7, 15, 12).getTime() / 1000),
 					kind: 'service',
 					vehicleId: 'vehicle-camry',
 					vehicleName: '2020 Toyota Camry',
@@ -61,7 +65,7 @@ const BUCKET_ITEMS = {
 	items: [
 		{
 			id: 'e1',
-			date: 1754784000,
+			date: Math.floor(new Date(MOCK_YEAR, 7, 10, 12).getTime() / 1000),
 			category: 'maintenance',
 			vehicleId: 'vehicle-camry',
 			vehicleName: '2020 Toyota Camry',
@@ -87,12 +91,13 @@ const INSIGHTS = [
 		title: 'Record month',
 		value: 230,
 		unit: 'money',
-		sentence: 'August 2026 had the highest running costs in this period.',
-		query: { metric: 'cost', per: 'month', split: 'category', sel: '2026-08' }
+		sentence: `August ${MOCK_YEAR} had the highest running costs in this period.`,
+		query: { metric: 'cost', per: 'month', split: 'category', sel: `${MOCK_YEAR}-08` }
 	}
 ];
 
 export async function mockAnalytics(page: Page, requests: URLSearchParams[] = []) {
+	await page.clock.setFixedTime(MOCK_NOW);
 	await mockApi(page);
 	await page.route(
 		url => url.pathname === '/api/v1/analytics/insights',

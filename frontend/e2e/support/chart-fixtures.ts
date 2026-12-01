@@ -6,6 +6,7 @@ import {
 	fulfillData,
 	fulfillPage
 } from './mock-api';
+import { MOCK_NOW } from './mock-analytics';
 
 type Row = Record<string, unknown>;
 
@@ -14,7 +15,7 @@ const CARS = [
 	{ vehicleId: VEHICLE_CIVIC.id, vehicleName: '2019 Honda Civic' }
 ];
 
-function recentMonths(count: number, now = new Date()): string[] {
+function recentMonths(count: number, now = MOCK_NOW): string[] {
 	return Array.from({ length: count }, (_, i) => {
 		const date = new Date(now.getFullYear(), now.getMonth() - count + i, 1);
 		return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
@@ -188,7 +189,7 @@ export const FINANCING = {
 	],
 	loanBreakdown: recentMonths(
 		5,
-		new Date(new Date().getFullYear(), new Date().getMonth() + 6, 1)
+		new Date(MOCK_NOW.getFullYear(), MOCK_NOW.getMonth() + 6, 1)
 	).map((month, i) => ({ month, interest: 68 - i * 2, principal: 677.5 + i * 2 }))
 };
 
