@@ -295,6 +295,42 @@ describe('dashboard sharing updates', () => {
 		expect(screen.getByText('Ana n1 now has access to Camp Wagon')).toBeInTheDocument();
 	});
 
+	test('a failed load says why, and Retry shows the updates in its place', async () => {
+		listReceived.mockResolvedValue([]);
+		listNotifications
+			.mockRejectedValueOnce(new ApiError('SQLITE_BUSY', 500))
+			.mockResolvedValueOnce([UPDATE('n1')]);
+		render(Page);
+
+		expect(await screen.findByText("Couldn't load your sharing updates")).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+		expect(await screen.findByTestId('sharing-updates')).toBeInTheDocument();
+		expect(screen.queryByText("Couldn't load your sharing updates")).toBeNull();
+	});
+
+	test('a declined invitation does not come back as a "New invitation" update', async () => {
+		listReceived.mockResolvedValue([INVITE]);
+		listNotifications.mockResolvedValue([
+			UPDATE('n1', {
+				kind: 'invited',
+				vehicleId: INVITE.vehicleId,
+				title: 'New invitation',
+				body: 'Sam invited you to share Camp Wagon'
+			}),
+			UPDATE('n2')
+		]);
+		render(Page);
+
+		await fireEvent.click(
+			await screen.findByRole('button', { name: 'Decline the invitation to Camp Wagon' })
+		);
+
+		await waitFor(() => expect(screen.queryByTestId('shared-with-you')).toBeNull());
+		expect(screen.getByText('Ana n2 now has access to Camp Wagon')).toBeInTheDocument();
+		expect(screen.queryByText('Sam invited you to share Camp Wagon')).toBeNull();
+	});
+
 	test('Mark all read clears the card', async () => {
 		listReceived.mockResolvedValue([]);
 		listNotifications.mockResolvedValue([UPDATE('n1'), UPDATE('n2')]);

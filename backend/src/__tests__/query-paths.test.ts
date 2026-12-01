@@ -3,6 +3,7 @@ import { setPushSenderForTest, settlePushDeliveries } from '../api/push/push-ser
 import { isPublicRule, ROUTE_PERMISSIONS } from '../permissions/route-map';
 import { createTestApp, ON_POSTGRES, requestAs, type TestApp } from '../test-helpers/http-client';
 import {
+  AUDIT_CARS,
   explainScans,
   type QueryTrace,
   seedAuditData,
@@ -11,7 +12,6 @@ import {
 import { sendSweepCall } from '../test-helpers/route-bodies';
 import { quietPush, sweepConfig, sweepRequests } from '../test-helpers/route-sweep';
 
-const CARS = 5;
 const SMALL = 200;
 const LARGE = 2000;
 
@@ -20,7 +20,7 @@ async function sweep(
 ): Promise<{ ctx: TestApp; traces: Record<string, QueryTrace> }> {
   const ctx = await createTestApp();
   const data = await seedAuditData(ctx, perCar);
-  expect(data.expenses).toBe(CARS * perCar);
+  expect(data.expenses).toBe(AUDIT_CARS * perCar);
   const traces: Record<string, QueryTrace> = {};
   for (const key of Object.keys(ROUTE_PERMISSIONS)) {
     const rule = ROUTE_PERMISSIONS[key as keyof typeof ROUTE_PERMISSIONS];

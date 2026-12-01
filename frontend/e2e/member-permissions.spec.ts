@@ -296,6 +296,16 @@ test.describe("a car owner's per-person settings", () => {
 			const highlightText = await system('HighlightText');
 			await expect.poll(() => css(thumb, 'background-color')).toBe(highlightText);
 
+			await page.keyboard.press('Shift+Tab');
+			await page.keyboard.press('Tab');
+			await expect(financials).toBeFocused();
+			expect(await css(financials, 'outline-style')).toBe('solid');
+			await expect.poll(() => css(financials, 'outline-color')).toBe(highlight);
+			await page.keyboard.press('Tab');
+			await expect(send).toBeFocused();
+			expect(await css(send, 'outline-style')).toBe('solid');
+			expect(await css(send, 'outline-width')).toBe('2px');
+
 			const trips = await openSamTrips(page);
 			const sheet = page.getByRole('dialog', { name: 'Sam Rivera' });
 			expect(await css(sheet, 'border-top-width')).toBe('1px');

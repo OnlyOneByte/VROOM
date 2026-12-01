@@ -36,4 +36,15 @@ describe('a tab whose code fails to load', () => {
 			expect(card.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
 		}
 	);
+
+	test.each(['Explore', 'Year in review'])(
+		'%s keeps the page filters above the error',
+		async tab => {
+			render(Page);
+			await fireEvent.click(await screen.findByRole('tab', { name: tab }));
+			const panel = await screen.findByRole('tabpanel');
+			await within(panel).findByText(`Couldn't load ${tab}`);
+			expect(panel.querySelector('[aria-label="Analytics filters"]')).not.toBeNull();
+		}
+	);
 });
