@@ -24,7 +24,7 @@ interface Person {
   owner: boolean;
   roles: { key: string | null }[];
   overrides: { permission: string; effect: string }[];
-  permissions: { permission: string; via: string }[];
+  permissions: { permission: string; via: string; roleIds?: string[] }[];
 }
 
 let ctx: TestApp;
@@ -159,6 +159,14 @@ describe('GET /api/v1/vehicles/:id/people', () => {
     expect((await people(asOwner)).map((p) => p.userId)).toEqual(expected);
     const coOwnerRow = (await people(asOwner)).find((p) => p.userId === coOwner.id);
     expect(coOwnerRow?.roles.map((r) => r.key)).toEqual(['co_owner', 'viewer']);
+  });
+
+  test('a permission held through two roles lists their role ids in id order', async () => {
+    const row = (await people(asOwner)).find((p) => p.userId === coOwner.id);
+    const shared = row?.permissions.filter((p) => (p.roleIds?.length ?? 0) > 1) ?? [];
+    expect(shared.length).toBeGreaterThan(0);
+    const both = [CO_OWNER, builtInRoleId('viewer')].sort();
+    for (const permission of shared) expect(permission.roleIds).toEqual(both);
   });
 
   test('a stranger gets 404 and a disabled member 401', async () => {

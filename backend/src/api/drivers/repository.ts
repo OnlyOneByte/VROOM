@@ -1,4 +1,4 @@
-import { and, count, eq, isNull } from 'drizzle-orm';
+import { and, count, eq, inArray, isNull } from 'drizzle-orm';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
 import {
@@ -134,6 +134,48 @@ export async function ensureMemberDriver(
   });
 }
 
+async function ensureMemberDrivers(
+  tx: AsyncHandle,
+  vehicleId: string,
+  userIds: readonly string[]
+): Promise<void> {
+  if (userIds.length === 0) return;
+  const drivers = await tx
+    .select({ id: vehicleDrivers.id, userId: vehicleDrivers.userId })
+    .from(vehicleDrivers)
+    .where(eq(vehicleDrivers.vehicleId, vehicleId));
+  const driverOf = new Map(drivers.flatMap((d) => (d.userId ? [[d.userId, d.id] as const] : [])));
+  const existing = userIds.flatMap((userId) => {
+    const id = driverOf.get(userId);
+    return id ? [id] : [];
+  });
+  if (existing.length) {
+    await tx
+      .update(vehicleDrivers)
+      .set({ archivedAt: null })
+      .where(inArray(vehicleDrivers.id, existing));
+  }
+  const missing = userIds.filter((userId) => !driverOf.has(userId));
+  if (missing.length === 0) return;
+  const names = new Map(
+    (
+      await tx
+        .select({ id: users.id, name: users.displayName })
+        .from(users)
+        .where(inArray(users.id, missing))
+    ).map((row) => [row.id, row.name])
+  );
+  await tx.insert(vehicleDrivers).values(
+    missing.map((userId, i) => ({
+      vehicleId,
+      userId,
+      name: names.get(userId) || 'Driver',
+      color: colorAfter(drivers.length + i),
+      createdBy: userId,
+    }))
+  );
+}
+
 export async function setCarShare(
   asyncDb: AsyncAppDatabase,
   vehicleId: string,
@@ -154,9 +196,12 @@ export async function setCarShare(
       .select({ userId: vehicleShares.sharedWithId })
       .from(vehicleShares)
       .where(and(eq(vehicleShares.vehicleId, vehicleId), eq(vehicleShares.status, 'accepted')));
-    for (const userId of [owner?.userId, ...members.map((m) => m.userId)]) {
-      if (userId) await ensureMemberDriver(tx, vehicleId, userId);
-    }
+    const people = [
+      ...new Set(
+        [owner?.userId, ...members.map((m) => m.userId)].filter((id): id is string => !!id)
+      ),
+    ];
+    await ensureMemberDrivers(tx, vehicleId, people);
   });
 }
 

@@ -116,6 +116,16 @@ describe('Recent activity card', () => {
 		for (const row of rows()) expect(within(row).queryByRole('button')).toBeNull();
 	});
 
+	test('says when an admin signed the account out everywhere, with no "Wasn\'t you?"', async () => {
+		authApi.getAccountEvents.mockResolvedValue([
+			event({ id: 'a', kind: 'signed_out_by_admin', count: 3 })
+		]);
+		await mount();
+		expect(rows()[0]).toHaveTextContent('An admin signed this account out everywhere');
+		expect(rows()[0]).toHaveTextContent('Signed out 3 devices');
+		expect(within(rows()[0]!).queryByRole('button')).toBeNull();
+	});
+
 	test('a kind this screen does not know yet still shows a plain row', async () => {
 		authApi.getAccountEvents.mockResolvedValue([
 			event({ kind: 'something_new' as AccountEvent['kind'], device: 'Firefox on macOS' })
