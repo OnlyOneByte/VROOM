@@ -159,6 +159,7 @@ function renewInvite(
 }
 
 function createInvite(values: NewVehicleShare, pushes: PendingPush[]): Promise<VehicleShare> {
+  if (!values.sharedWithId) return repos().vehicleShares.create(values);
   return appContext().asyncDb.transaction(async (tx) => {
     const [row] = await tx.insert(vehicleShares).values(values).returning();
     if (!row) throw new Error('Invitation insert returned no row');

@@ -77,18 +77,13 @@ export async function recordShareEvent(tx: AsyncHandle, event: ShareEvent): Prom
       year: vehicles.year,
       make: vehicles.make,
       model: vehicles.model,
+      personName: users.displayName,
     })
     .from(vehicles)
+    .leftJoin(users, eq(users.id, event.personId ?? ''))
     .where(eq(vehicles.id, event.vehicleId))
     .then(firstRow);
   if (!vehicle) throw new NotFoundError('Vehicle');
-  const person = event.personId
-    ? await tx
-        .select({ name: users.displayName })
-        .from(users)
-        .where(eq(users.id, event.personId))
-        .then(firstRow)
-    : undefined;
   const [row] = await tx
     .insert(shareNotifications)
     .values({
@@ -101,7 +96,7 @@ export async function recordShareEvent(tx: AsyncHandle, event: ShareEvent): Prom
     })
     .returning();
   if (!row) throw new Error('Notification insert returned no row');
-  const { title, body, url } = describe(row, person?.name ?? null);
+  const { title, body, url } = describe(row, vehicle.personName ?? null);
   return {
     userId: row.userId,
     payload: { title, body, tag: `share-${row.id}`, ...(url ? { url } : {}) },

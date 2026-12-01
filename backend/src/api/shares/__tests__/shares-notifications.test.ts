@@ -177,17 +177,19 @@ describe('sharing notifications', () => {
       level: 'viewer',
     });
     const [ownerNote] = await listFor(ctx.authed);
-    const [piaNote] = await listFor(pia.request);
+    const piaNote = (await listFor(pia.request)).find((n) => n.vehicleId === otherCar);
+    const piaRead = async () =>
+      (await listFor(pia.request)).find((n) => n.id === piaNote?.id)?.isRead;
     expect(piaNote?.isRead).toBe(false);
     expect(await listFor(quinn.request)).toEqual([]);
 
     const foreign = await quinn.request('PUT', `/api/v1/shares/notifications/${piaNote?.id}/read`);
     expect(foreign.status).toBe(404);
-    expect((await listFor(pia.request))[0]?.isRead).toBe(false);
+    expect(await piaRead()).toBe(false);
 
     const own = await pia.request('PUT', `/api/v1/shares/notifications/${piaNote?.id}/read`);
     expect(own.status).toBe(200);
-    expect((await listFor(pia.request))[0]?.isRead).toBe(true);
+    expect(await piaRead()).toBe(true);
 
     expect((await quinn.request('PUT', '/api/v1/shares/notifications/read')).status).toBe(200);
     expect((await listFor(ctx.authed)).find((n) => n.id === ownerNote?.id)?.isRead).toBe(false);
