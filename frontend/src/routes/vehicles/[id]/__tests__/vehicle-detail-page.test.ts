@@ -1166,6 +1166,26 @@ describe('vehicle detail page tabs', () => {
 		expect(screen.queryByRole('button', { name: /export csv/i })).toBeNull();
 		expect(captured['table']?.['canWrite']).toBe(true);
 	});
+
+	test("a member's split that also covers other cars offers no Delete here; the owner's does", async () => {
+		const leg = { ...EXPENSE, groupId: 'g1', amount: 40 };
+		const canDelete = () => captured['table']?.['canDeleteEntry'] as (e: Expense) => boolean;
+		getVehicle.mockResolvedValue({
+			...EDITOR_VEHICLE,
+			rules: rules(...VIEWER_READS, ...EDITOR_WRITES, 'vehicle.expense.delete')
+		} as unknown as Vehicle);
+		await mount();
+		await openTab('Expenses');
+
+		expect(canDelete()({ ...leg, groupTotal: 40 })).toBe(true);
+		expect(canDelete()({ ...leg, groupTotal: 100 })).toBe(false);
+
+		cleanup();
+		getVehicle.mockResolvedValue(VEHICLE);
+		await mount();
+		await openTab('Expenses');
+		expect(canDelete()({ ...leg, groupTotal: 100 })).toBe(true);
+	});
 });
 
 describe('vehicle detail page Next up and Recent expenses', () => {

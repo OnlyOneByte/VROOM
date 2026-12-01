@@ -1,6 +1,7 @@
 <script lang="ts">
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { canOnVehicle, seesFinancials } from '#lib/utils/vehicle-rules.ts';
+	import { mayDeleteExpenses, spansOtherCars } from '#lib/utils/expense-delete-rules.ts';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { routes, paramRoutes } from '#lib/routes.ts';
@@ -1370,11 +1371,8 @@
 											showVehicleColumn={false}
 											{canWrite}
 											canDeleteEntry={expense =>
-												canOnVehicle(
-													vehicle,
-													'vehicle.expense.delete',
-													expense.ownEntry ? 'own' : 'other'
-												)}
+												mayDeleteExpenses(vehicle ? [vehicle] : [], [expense]) &&
+												!(vehicle?.sharedAccess && spansOtherCars(expense))}
 											returnTo={resolve(paramRoutes.vehicle, { id: vehicleId })}
 											onDelete={handleDeleteExpense}
 											emptyTitle={COMMON_MESSAGES.NO_EXPENSES}

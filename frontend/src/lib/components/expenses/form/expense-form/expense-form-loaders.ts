@@ -163,6 +163,7 @@ export async function loadExpense(state: ExpenseFormState): Promise<void> {
 					leaveGoneRecord(state, 'split expense');
 					return;
 				}
+				state.groupLegs = splitGroup.siblings;
 
 				const isInsurance = first.tags?.includes('insurance') ?? false;
 				if (isInsurance) {
