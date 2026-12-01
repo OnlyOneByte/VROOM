@@ -330,6 +330,7 @@
 
 	let isOwner = $derived(!vehicle?.sharedAccess);
 	let managesSharing = $derived(canOnVehicle(vehicle, 'vehicle.share.manage'));
+	let offersShare = $derived(managesSharing && activeTab !== 'people');
 	let canWrite = $derived(canOnVehicle(vehicle, 'vehicle.expense.write'));
 	let canLogMileage = $derived(canOnVehicle(vehicle, 'vehicle.odometer.write'));
 	let canEditVehicle = $derived(canOnVehicle(vehicle, 'vehicle.write'));
@@ -983,7 +984,7 @@
 				/>
 			</div>
 			<div class="flex shrink-0 items-center gap-2">
-				{#if (canEditVehicle || managesSharing) && !showingCachedVehicle}
+				{#if (canEditVehicle || offersShare) && !showingCachedVehicle}
 					{#if canEditVehicle}
 						<Button
 							variant="outline"
@@ -995,7 +996,7 @@
 							Edit
 						</Button>
 					{/if}
-					{#if managesSharing && activeTab !== 'people'}
+					{#if offersShare}
 						<Button
 							variant="outline"
 							size="sm"
@@ -1037,7 +1038,7 @@
 											Edit
 										</Button>
 									{/if}
-									{#if managesSharing}
+									{#if offersShare}
 										<Button
 											variant="ghost"
 											class="h-10 w-full justify-start"

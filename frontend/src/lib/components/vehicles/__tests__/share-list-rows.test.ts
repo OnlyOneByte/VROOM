@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, test, vi } from 'vitest';
 import type { GrantedShare } from '#lib/types/index.ts';
 
@@ -72,6 +72,11 @@ const ShareList = (await import('../ShareList.svelte')).default;
 const rowDetail = (text: string) => (_content: string, element: Element | null) =>
 	element?.tagName === 'P' && element.textContent === text;
 
+async function openMenu(person: string): Promise<HTMLElement> {
+	await fireEvent.click(await screen.findByRole('button', { name: `More for ${person}` }));
+	return screen.findByRole('dialog', { name: `Actions for ${person}` });
+}
+
 describe('ShareList "People with access"', () => {
 	test('lists pending and accepted shares', async () => {
 		render(ShareList, {
@@ -89,23 +94,31 @@ describe('ShareList "People with access"', () => {
 
 		expect(await screen.findByText('Sam Rivera')).toBeInTheDocument();
 		expect(screen.getByText(rowDetail('Accepted · sam@example.com'))).toBeInTheDocument();
-		expect(
-			screen.getByRole('button', { name: 'Revoke access for Sam Rivera' })
-		).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'More for Sam Rivera' })).toBeInTheDocument();
 		expect(screen.queryByText('u-s6')).toBeNull();
+		const menu = await openMenu('Sam Rivera');
+		expect(
+			within(menu).getByRole('button', { name: 'Remove access… for Sam Rivera' })
+		).toBeInTheDocument();
 	});
 
-	test('only accepted members get a Permissions button', async () => {
+	test('only accepted members get a Permissions item', async () => {
 		render(ShareList, {
 			props: { vehicleId: 'v1', vehicleName: 'Daily Driver' }
 		});
 
+		const member = await openMenu('Sam Rivera');
 		expect(
-			await screen.findByRole('button', { name: 'Permissions for Sam Rivera' })
+			within(member).getByRole('button', { name: 'Permissions… for Sam Rivera' })
 		).toBeInTheDocument();
+		await fireEvent.keyDown(member, { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+		const invitee = await openMenu('pending@example.com');
+		expect(within(invitee).queryByRole('button', { name: /Permissions/ })).toBeNull();
 		expect(
-			screen.queryByRole('button', { name: 'Permissions for pending@example.com' })
-		).toBeNull();
+			within(invitee).getByRole('button', { name: 'Cancel invitation… for pending@example.com' })
+		).toBeInTheDocument();
 	});
 
 	test("a member who has added photos shows their usage against the cap; one who can't add any doesn't", async () => {
@@ -130,7 +143,7 @@ describe('ShareList "People with access"', () => {
 		});
 
 		expect(
-			await screen.findByRole('button', { name: 'Revoke access for blank-name@example.com' })
+			await screen.findByRole('button', { name: 'More for blank-name@example.com' })
 		).toBeInTheDocument();
 	});
 
@@ -150,10 +163,13 @@ describe('ShareList "People with access"', () => {
 
 		expect(await screen.findByText('Invited')).toBeInTheDocument();
 		expect(screen.getByText(rowDetail('Pending · sent Mar 4, 2026'))).toBeInTheDocument();
-		expect(
-			screen.getByRole('button', { name: 'Revoke access for the invitation sent Mar 4, 2026' })
-		).toBeInTheDocument();
 		expect(screen.queryByText('u-s8')).toBeNull();
+		const menu = await openMenu('the invitation sent Mar 4, 2026');
+		expect(
+			within(menu).getByRole('button', {
+				name: 'Cancel invitation… for the invitation sent Mar 4, 2026'
+			})
+		).toBeInTheDocument();
 	});
 
 	test('a pending invitation shows when it expires', async () => {
@@ -175,9 +191,11 @@ describe('ShareList "People with access"', () => {
 		expect(screen.getByText(rowDetail('Expired Jan 9, 2026'))).toBeInTheDocument();
 		await fireEvent.click(screen.getByRole('button', { name: 'Send again to late@example.com' }));
 		expect(resend).toHaveBeenCalledWith('s10');
+		const menu = await openMenu('late@example.com');
 		expect(
-			screen.getByRole('button', { name: 'Revoke access for late@example.com' })
+			within(menu).getByRole('button', { name: 'Cancel invitation… for late@example.com' })
 		).toBeInTheDocument();
+		expect(within(menu).queryByRole('button', { name: /loan and insurance/ })).toBeNull();
 	});
 
 	test('a long name truncates instead of widening the list', async () => {

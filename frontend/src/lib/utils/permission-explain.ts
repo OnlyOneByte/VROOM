@@ -37,16 +37,16 @@ export function explainer(descriptors: readonly PermissionDescriptor[]) {
 	return (person: VehiclePerson, permission: string, name: string): RowState => {
 		const denies = person.overrides.filter(o => o.effect === 'deny');
 		if (denies.some(o => o.permission === permission)) {
-			return { on: false, detail: `Denied just for ${name}` };
+			return { on: false, detail: `Blocked for ${name}` };
 		}
 		const blocker = denies.find(o => denyTargets(o.permission).has(permission));
-		if (blocker) return { on: false, detail: `Off: "${label(blocker.permission)}" is denied` };
+		if (blocker) return { on: false, detail: `Off: "${label(blocker.permission)}" is blocked` };
 		const granted = person.permissions.find(p => p.permission === permission);
-		if (!granted) return { on: false, detail: 'Off: no role gives it' };
+		if (!granted) return { on: false, detail: 'Off' };
 		if (granted.via === 'override') {
 			const allows = person.overrides.filter(o => o.effect === 'allow');
 			if (allows.some(o => o.permission === permission)) {
-				return { on: true, detail: `Allowed just for ${name}` };
+				return { on: true, detail: `Allowed for ${name}` };
 			}
 			const source = allows.find(o => withImplied(o.permission).has(permission));
 			if (source) return { on: true, detail: `On: comes with "${label(source.permission)}"` };

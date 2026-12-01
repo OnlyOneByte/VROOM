@@ -112,6 +112,19 @@ describe('ShareVehicleDialog is for inviting only', () => {
 		expect(onManage).toHaveBeenCalledTimes(1);
 	});
 
+	test('closing the dialog with Escape does not hand over to the People tab', async () => {
+		const onManage = vi.fn();
+		mount({ onManage });
+		await settle();
+
+		await fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+		await new Promise(resolve => setTimeout(resolve, 400));
+		await settle();
+
+		expect(screen.queryByRole('dialog')).toBeNull();
+		expect(onManage).not.toHaveBeenCalled();
+	});
+
 	test('without a People tab to go to, there is no Manage access', async () => {
 		mount();
 		await settle();
