@@ -447,7 +447,7 @@ describe('ExpenseForm create mode', () => {
 			synced: false
 		});
 		expect(createExpense).not.toHaveBeenCalled();
-		expect(syncSoon).toHaveBeenCalledOnce();
+		await vi.waitFor(() => expect(syncSoon).toHaveBeenCalledOnce());
 		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/vehicles/v1'));
 		expect(notificationMessages()).toContainEqual(expect.stringMatching(/^Saved \$120\.50 for /));
 	});

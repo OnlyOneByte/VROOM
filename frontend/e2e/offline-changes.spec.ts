@@ -81,7 +81,7 @@ async function editOilOffline(page: Page, amount: string) {
 	await expect(
 		page.getByText("Changes saved offline. They'll sync when you're back online.")
 	).toBeVisible();
-	await expect(page).toHaveURL(/\/expenses$/);
+	await expect(page).toHaveURL(url => url.pathname === '/expenses');
 }
 
 async function deleteOil(page: Page) {
@@ -121,6 +121,22 @@ test.describe('Changing a synced expense while offline', () => {
 		await expect(oilRow(page).getByText('$120.00')).toBeVisible();
 		await expect(page.getByText('$165.50')).toBeVisible();
 		await expect(page.getByText('$135.49')).toHaveCount(0);
+	});
+
+	test('a change queued before a reload is sent once the reloaded page is back online', async ({
+		page
+	}) => {
+		const writes = await watchOil(page);
+		await goOffline(page);
+		await editOilOffline(page, '120.00');
+
+		await page.reload();
+		await expect(page.getByRole('heading', { name: 'Expenses', exact: true })).toBeVisible();
+		expect(writes).toHaveLength(0);
+
+		await goOnline(page);
+		await expect.poll(() => writes.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
+		expect(writes.at(-1)!.postDataJSON()).toMatchObject({ expenseAmount: 120 });
 	});
 
 	test('a delete made offline keeps its 5 s Undo, then waits and syncs on reconnect', async ({
@@ -351,5 +367,42 @@ test.describe('With the service worker and no network at all', () => {
 		await oilRow(page).getByRole('link', { name: 'Edit', exact: true }).click();
 		await expect(page.getByRole('heading', { name: 'Oil change', level: 1 })).toBeVisible();
 		await expect(page.getByLabel('Amount *')).toHaveValue('89.99');
+	});
+	test('an expense saved right after an offline reload is sent once the device is back online', async ({
+		page,
+		context
+	}) => {
+		await addSessionCookie(context);
+		await mockApi(page);
+		const posts: string[] = [];
+		page.on('request', request => {
+			if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/expenses') {
+				posts.push(request.url());
+			}
+		});
+		await page.goto('/expenses');
+		await page.evaluate(() => navigator.serviceWorker.ready);
+		await page.reload();
+		await expect(oilRow(page)).toBeVisible();
+
+		await context.route('**/api/v1/**', abortApi);
+		await context.setOffline(true);
+		await page.reload();
+		await expect(page.getByRole('heading', { name: 'Expenses', exact: true })).toBeVisible();
+		await page
+			.getByRole('link', { name: /Add expense/i })
+			.first()
+			.click();
+		await expect(page.getByRole('heading', { name: 'New expense' })).toBeVisible();
+		await page.getByRole('radio', { name: 'Misc' }).click();
+		await page.getByLabel('Amount *').fill('12.34');
+		await page.getByRole('button', { name: 'Save expense' }).click();
+		await expect(page.getByText('Expense saved offline. Will sync when online.')).toBeVisible();
+		expect(posts).toHaveLength(0);
+
+		await context.unroute('**/api/v1/**', abortApi);
+		await context.setOffline(false);
+		await page.evaluate(() => window.dispatchEvent(new Event('online')));
+		await expect.poll(() => posts.length, { timeout: 30_000 }).toBe(1);
 	});
 });

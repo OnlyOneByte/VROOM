@@ -10,7 +10,7 @@ vi.mock('#lib/stores/settings.svelte.ts', async () => ({
 vi.mock('#lib/services/provider-api.ts', () => ({
 	providerApi: { getProviders: () => Promise.resolve([]) }
 }));
-vi.mock('#lib/utils/sync/sync-manager.ts', () => ({ fetchLastSyncTime: () => Promise.resolve() }));
+vi.mock('#lib/utils/sync/sync-loader.ts', () => ({ fetchLastSyncTime: () => Promise.resolve() }));
 
 const { stub } = vi.hoisted(() => ({
 	stub: async () => ({ default: (await import('./SettingsChildStub.svelte')).default })

@@ -40,7 +40,7 @@ vi.mock('#lib/services/settings-api.ts', () => ({
 		updateSettings: (u: unknown) => updateSettings(u)
 	}
 }));
-vi.mock('#lib/utils/sync/sync-manager.ts', () => ({
+vi.mock('#lib/utils/sync/sync-loader.ts', () => ({
 	fetchLastSyncTime: () => Promise.resolve(null)
 }));
 vi.mock('#lib/stores/app.svelte.ts', () => ({

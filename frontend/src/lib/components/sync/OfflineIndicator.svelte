@@ -3,7 +3,7 @@
 	import { focusLeftOn, focusMainHeading } from '#lib/utils/focus.ts';
 	import { onlineStatus, syncState, offlineExpenseQueue } from '#lib/stores/offline.svelte.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
-	import { syncManager } from '#lib/utils/sync/sync-manager.ts';
+	import { loadSyncManager } from '#lib/utils/sync/sync-loader.ts';
 	import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
 	import { countPendingSync } from '#lib/utils/sync/pending-expenses.ts';
 	import { Wifi, WifiOff, RefreshCw, CircleCheck, CircleAlert, ServerOff } from '@lucide/svelte';
@@ -39,7 +39,7 @@
 	async function handleSync() {
 		if (!onlineStatus.current || pendingCount === 0) return;
 		try {
-			await syncManager.syncAll();
+			await (await loadSyncManager()).syncAll();
 		} catch (error) {
 			handleErrorWithNotification(error, 'Sync failed');
 		}

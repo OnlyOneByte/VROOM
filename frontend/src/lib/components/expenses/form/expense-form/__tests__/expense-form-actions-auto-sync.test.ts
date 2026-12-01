@@ -44,7 +44,7 @@ describe('submitExpense — a queued save is synced', () => {
 		await submitExpense(createState());
 
 		expect(addOfflineExpense).toHaveBeenCalledTimes(1);
-		expect(syncSoon).toHaveBeenCalledTimes(1);
+		await vi.waitFor(() => expect(syncSoon).toHaveBeenCalledTimes(1));
 		expect(createExpense).not.toHaveBeenCalled();
 	});
 
@@ -55,7 +55,7 @@ describe('submitExpense — a queued save is synced', () => {
 		await submitExpense(createState());
 
 		expect(addOfflineExpense).toHaveBeenCalledTimes(2);
-		expect(requestAutoSync).toHaveBeenCalledTimes(1);
+		await vi.waitFor(() => expect(requestAutoSync).toHaveBeenCalledTimes(1));
 	});
 
 	test('a direct save the server refuses is not queued and asks for nothing', async () => {
