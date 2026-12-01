@@ -235,7 +235,7 @@ describe('only the navigation for the screen width is rendered', () => {
 
 		render(Navigation);
 
-		expect(syncManager.setupAutoSync).toHaveBeenCalledOnce();
+		await vi.waitFor(() => expect(syncManager.setupAutoSync).toHaveBeenCalledOnce());
 		expect(screen.queryByRole('button', { name: 'Sync now' })).toBeNull();
 	});
 

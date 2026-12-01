@@ -33,7 +33,7 @@ const { serverRules } = vi.hoisted(() => ({
 	serverRules: vi.fn<() => Promise<PackedRules>>(async () => [])
 }));
 vi.mock('#lib/services/signup-api.ts', () => ({ signupApi: { serverRules } }));
-vi.mock('#lib/utils/sync/sync-manager.ts', () => ({
+vi.mock('#lib/utils/sync/sync-loader.ts', () => ({
 	fetchLastSyncTime: () => fetchLastSyncTime()
 }));
 vi.mock('svelte-sonner', () => ({

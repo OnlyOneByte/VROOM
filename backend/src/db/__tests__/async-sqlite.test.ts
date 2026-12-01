@@ -603,3 +603,46 @@ describe('fire-and-forget work started inside a transaction callback', () => {
     expect((await db.select({ id: users.id }).from(users)).map((r) => r.id)).toEqual(['outside']);
   });
 });
+
+describe('a nested transaction whose rollback fails', () => {
+  test('fails the whole transaction, so none of its writes are committed', async () => {
+    const sqlite = new Database(':memory:');
+    sqlite.run('PRAGMA foreign_keys = ON');
+    applyMigrationsUpTo(sqlite, migrations, migrations.length - 1);
+    const prepare = sqlite.prepare.bind(sqlite);
+    let failRollback = false;
+    Object.assign(sqlite, {
+      prepare: (query: string) =>
+        failRollback && /^rollback to savepoint/i.test(query)
+          ? {
+              run() {
+                throw new Error('disk I/O error');
+              },
+            }
+          : prepare(query),
+    });
+    const { db, transaction } = openAsyncDatabase(sqlite);
+
+    const outcome = await transaction(async (tx) => {
+      await tx.insert(users).values(user('a'));
+      failRollback = true;
+      await tx
+        .transaction(async (inner) => {
+          await inner.insert(users).values(user('b'));
+          throw new Error('stop');
+        })
+        .catch(() => undefined);
+      failRollback = false;
+      await tx
+        .insert(users)
+        .values(user('c'))
+        .catch(() => undefined);
+    }).then(
+      () => 'committed',
+      (e: unknown) => e
+    );
+
+    expect(outcome).toBeInstanceOf(TransactionRolledBackError);
+    expect(await db.select({ id: users.id }).from(users)).toEqual([]);
+  });
+});

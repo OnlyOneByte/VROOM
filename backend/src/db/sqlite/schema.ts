@@ -710,7 +710,7 @@ export const shareNotifications = sqliteTable(
       .references(() => vehicles.id, { onDelete: 'cascade' }),
     kind: text('kind', { enum: ['invited', 'accepted', 'role_changed', 'removed'] }).notNull(),
     vehicleName: text('vehicle_name').notNull(),
-    personName: text('person_name'),
+    personId: text('person_id').references(() => users.id, { onDelete: 'set null' }),
     level: text('level'),
     isRead: integer('is_read', { mode: 'boolean' }).notNull().default(false),
     createdAt: integer('created_at', { mode: 'timestamp_ms' })
@@ -930,6 +930,7 @@ export const serverSettings = sqliteTable('server_settings', {
   updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   updatedBy: text('updated_by').references(() => users.id, { onDelete: 'set null' }),
   adminAssignedAt: integer('admin_assigned_at', { mode: 'timestamp' }),
+  setupCompletedAt: integer('setup_completed_at', { mode: 'timestamp' }),
 });
 
 export const serverInvites = sqliteTable(

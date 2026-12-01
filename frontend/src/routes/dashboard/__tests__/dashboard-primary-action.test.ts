@@ -81,8 +81,9 @@ describe('dashboard primary action', () => {
 		render(Page);
 
 		await screen.findByRole('heading', { name: 'Add your first vehicle' });
-		expect(controls('Add vehicle')).toHaveLength(1);
-		expect(controls('Add vehicle')[0]).toHaveAttribute('href', '/vehicles/new');
+		expect(controls('Add a vehicle')).toHaveLength(1);
+		expect(controls('Add a vehicle')[0]).toHaveAttribute('href', '/vehicles/new');
+		expect(controls('Add vehicle')).toHaveLength(0);
 		expect(controls('Log fill-up')).toHaveLength(0);
 	});
 

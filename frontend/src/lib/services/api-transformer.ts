@@ -124,6 +124,7 @@ export function fromBackendExpense(backendExpense: BackendExpenseResponse): Expe
 	if (backendExpense.mileage !== undefined) {
 		frontendExpense.mileage = backendExpense.mileage;
 	}
+	if (backendExpense.ownEntry) frontendExpense.ownEntry = true;
 	if (backendExpense.fuelType) {
 		frontendExpense.fuelType = backendExpense.fuelType;
 	}

@@ -10,6 +10,7 @@ export const routes = {
 	settings: '/settings',
 	settingsProviderNew: '/settings/providers/new',
 	settingsServer: '/settings/server',
+	setup: '/setup',
 	settingsStorage: '/settings/storage',
 	settingsAi: '/settings/ai',
 	profile: '/profile',

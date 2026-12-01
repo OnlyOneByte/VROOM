@@ -13,7 +13,7 @@ import {
   TransactionRolledBackError,
 } from './async-sqlite';
 import * as schema from './pg/schema';
-import { noteStatement } from './statement-count';
+import { noteSent, noteStatement, tracedStatement } from './statement-count';
 
 type RowMode = 'array' | 'object';
 
@@ -89,7 +89,10 @@ export function openAsyncPostgres(connection: PgConnection) {
     return next;
   }
 
-  const control = (text: string) => connection.query(text, [], 'object');
+  const control = (text: string) => {
+    noteSent(text);
+    return connection.query(text, [], 'object');
+  };
 
   const ended = (scope: Scope) => scope.ended || scope.sealed || scope.root.ended;
 
@@ -127,7 +130,16 @@ export function openAsyncPostgres(connection: PgConnection) {
     if (root.failedDepth !== null && root.failedDepth >= child.depth) root.failedDepth = null;
   }
 
-  async function gated(
+  function gated(
+    captured: Scope | undefined,
+    text: string,
+    params: unknown[],
+    method: 'all' | 'execute'
+  ) {
+    return tracedStatement(() => gatedNow(captured, text, params, method));
+  }
+
+  async function gatedNow(
     captured: Scope | undefined,
     text: string,
     params: unknown[],
@@ -159,6 +171,7 @@ export function openAsyncPostgres(connection: PgConnection) {
     if (scope && failed(scope)) throw new TransactionRolledBackError();
     if (!onConnection(scope)) return RETRY;
     noteStatement();
+    noteSent(text);
     if (!scope) return connection.query(text, params, rowMode);
     return statement(scope, text, params, rowMode);
   }

@@ -42,6 +42,7 @@
 	import DatePicker from '#lib/components/common/date-picker.svelte';
 	import DriverChip from '#lib/components/drivers/DriverChip.svelte';
 	import { showsDriverChip } from '#lib/utils/driver-helpers.ts';
+	import { mayDeleteExpenses } from '#lib/utils/expense-delete-rules.ts';
 	import NoVehiclesEmptyState from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
@@ -49,7 +50,6 @@
 	import CategorySelector from './CategorySelector.svelte';
 	import FuelFieldsSection, { type EnergyMode } from './FuelFieldsSection.svelte';
 	import FuelTypeFields from './FuelTypeFields.svelte';
-	import ExpensePhotoSection from './ExpensePhotoSection.svelte';
 	import PendingPhotoPreview from './PendingPhotoPreview.svelte';
 	import ReceiptScanButton from './ReceiptScanButton.svelte';
 	import { convertVolume, distanceSinceLast } from './expense-form/mileage-efficiency';
@@ -72,7 +72,6 @@
 	import { deleteExpense, submitExpense } from './expense-form/expense-form-actions';
 	import { saveQueuedExpense } from './expense-form/requeue-expense';
 	import { buildDuplicateQuery } from './expense-form/expense-navigation';
-	import InsuranceManagedView from './expense-form/InsuranceManagedView.svelte';
 	import VehicleSelectField from './expense-form/VehicleSelectField.svelte';
 	import SplitVehiclePicker from './expense-form/SplitVehiclePicker.svelte';
 	import MileageField from './expense-form/MileageField.svelte';
@@ -81,7 +80,6 @@
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import ExpenseDeleteDialog from './expense-form/ExpenseDeleteDialog.svelte';
 	import ExpenseAmountField from './expense-form/ExpenseAmountField.svelte';
-	import ExpenseSplitBreakdown from './expense-form/ExpenseSplitBreakdown.svelte';
 	import ExpenseFormSubtitle from './expense-form/ExpenseFormSubtitle.svelte';
 
 	interface Props {
@@ -219,6 +217,16 @@
 			: undefined
 	);
 	const showsPayer = $derived(!form.isSplit && !form.isLoading && !!form.formData.vehicleId);
+	let photoSection: Promise<typeof import('./ExpensePhotoSection.svelte')> | undefined;
+	let insuranceView:
+		Promise<typeof import('./expense-form/InsuranceManagedView.svelte')> | undefined;
+	let splitBreakdown:
+		Promise<typeof import('./expense-form/ExpenseSplitBreakdown.svelte')> | undefined;
+	const loadPhotoSection = () => (photoSection ??= import('./ExpensePhotoSection.svelte'));
+	const loadInsuranceView = () =>
+		(insuranceView ??= import('./expense-form/InsuranceManagedView.svelte'));
+	const loadSplitBreakdown = () =>
+		(splitBreakdown ??= import('./expense-form/ExpenseSplitBreakdown.svelte'));
 	const showsSubtitle = $derived(form.isEditMode || !!form.queuedExpense || !onlineStatus.current);
 	const dateLabel = $derived(
 		form.formData.date === toDateInputValue(new Date())
@@ -295,6 +303,12 @@
 	const backLabel = $derived(returnTo.startsWith('/expenses') ? 'Expenses' : 'Back');
 
 	const demo = $derived(authStore.user?.demo === true);
+	const mayDelete = $derived(
+		mayDeleteExpenses(
+			[...form.vehicles, ...form.legCars, ...(form.vehicle ? [form.vehicle] : [])],
+			form.groupId ? form.groupLegs : form.originalExpense ? [form.originalExpense] : []
+		)
+	);
 
 	async function save() {
 		if (demo) return;
@@ -424,7 +438,13 @@
 
 	{#if form.isEditMode}
 		{#if form.originalExpense}
-			<ExpensePhotoSection entityType="expense" entityId={form.originalExpense.id} />
+			{#await loadPhotoSection() then { default: ExpensePhotoSection }}
+				<ExpensePhotoSection entityType="expense" entityId={form.originalExpense.id} />
+			{:catch}
+				<p class="text-sm text-destructive" role="alert" data-testid="photo-section-load-error">
+					Couldn't load photos. Check your connection and reload.
+				</p>
+			{/await}
 		{/if}
 	{:else if form.queuedPhotosUnreadable && form.queuedExpense?.clientId}
 		{@const clientId = form.queuedExpense.clientId}
@@ -551,17 +571,19 @@
 				Duplicate
 			</Button>
 		{/if}
-		<Button
-			type="button"
-			variant="outline"
-			class="text-destructive hover:text-destructive"
-			onmousedown={keepFieldFocus}
-			onclick={confirmDelete}
-			disabled={demo || form.isSubmitting || form.isDeleting}
-		>
-			<Trash2 aria-hidden="true" />
-			Delete
-		</Button>
+		{#if mayDelete}
+			<Button
+				type="button"
+				variant="outline"
+				class="text-destructive hover:text-destructive"
+				onmousedown={keepFieldFocus}
+				onclick={confirmDelete}
+				disabled={demo || form.isSubmitting || form.isDeleting}
+			>
+				<Trash2 aria-hidden="true" />
+				Delete
+			</Button>
+		{/if}
 	</div>
 {/snippet}
 
@@ -647,17 +669,31 @@
 			/>
 		</div>
 	{:else if form.isInsuranceManaged}
-		<InsuranceManagedView
-			category={form.formData.category}
-			amount={form.formData.amount}
-			date={form.formData.date}
-			description={form.formData.description}
-			tags={form.formData.tags}
-			photoEntityId={photoEntityIdForInsurance}
-			isDeleting={form.isDeleting}
-			onBack={handleBack}
-			onForceDelete={confirmDelete}
-		/>
+		{#await loadInsuranceView()}
+			<Skeleton class="h-64 w-full" />
+		{:then { default: InsuranceManagedView }}
+			<InsuranceManagedView
+				category={form.formData.category}
+				amount={form.formData.amount}
+				date={form.formData.date}
+				description={form.formData.description}
+				tags={form.formData.tags}
+				photoEntityId={photoEntityIdForInsurance}
+				isDeleting={form.isDeleting}
+				onBack={handleBack}
+				onForceDelete={mayDelete ? confirmDelete : undefined}
+			/>
+		{:catch}
+			<div class="space-y-6">
+				<ExpenseFormHeader title="Edit expense" onBack={handleBack} />
+				<LoadErrorCard
+					data-testid="insurance-view-load-error"
+					title="Couldn't open this insurance expense"
+					message="Check your connection and try again."
+					onRetry={() => location.reload()}
+				/>
+			</div>
+		{/await}
 	{:else if form.vehiclesError}
 		<div class="space-y-6">
 			<ExpenseFormHeader
@@ -844,16 +880,26 @@
 				{/if}
 
 				{#if form.isSplit && form.selectedVehicleIds.length >= 2 && form.parsedTotalAmount > 0}
-					<ExpenseSplitBreakdown
-						vehicles={form.selectedVehicleIds.flatMap(
-							id => form.vehicles.find(v => v.id === id) ?? []
-						)}
-						totalAmount={form.parsedTotalAmount}
-						splitMethod={form.splitMethod}
-						allocations={form.splitAllocations}
-						onMethodChange={form.handleMethodChange}
-						onAllocationsChange={form.handleAllocationsChange}
-					/>
+					{#await loadSplitBreakdown() then { default: ExpenseSplitBreakdown }}
+						<ExpenseSplitBreakdown
+							vehicles={form.selectedVehicleIds.flatMap(
+								id => form.vehicles.find(v => v.id === id) ?? []
+							)}
+							totalAmount={form.parsedTotalAmount}
+							splitMethod={form.splitMethod}
+							allocations={form.splitAllocations}
+							onMethodChange={form.handleMethodChange}
+							onAllocationsChange={form.handleAllocationsChange}
+						/>
+					{:catch}
+						<p
+							class="text-sm text-destructive"
+							role="alert"
+							data-testid="split-breakdown-load-error"
+						>
+							Couldn't load the split breakdown. Check your connection and reload.
+						</p>
+					{/await}
 				{/if}
 
 				<fieldset

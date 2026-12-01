@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -127,6 +127,9 @@ for (const [name, view] of Object.entries(budgets.views ?? {})) {
 
 const unknown = Object.keys(budgets.routes).filter(id => !rows.some(row => row.route === id));
 const over = rows.filter(row => row.size > row.budget);
+
+mkdirSync(join(root, 'test-results'), { recursive: true });
+writeFileSync(join(root, 'test-results/bundle-budget.json'), `${JSON.stringify(rows, null, '\t')}\n`);
 
 const width = Math.max(...rows.map(row => row.route.length));
 console.log(

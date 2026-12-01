@@ -118,7 +118,7 @@ async function requireAssistantAccess(vehicleId: string | undefined, userId: str
 async function resolveScope(vehicleId: string | undefined, userId: string): Promise<string> {
   if (!vehicleId) return userId;
   await requireAssistantAccess(vehicleId, userId);
-  return (await requireVehicleAccess(vehicleId, userId, 'read')).ownerId;
+  return (await requireVehicleAccess(vehicleId, userId)).ownerId;
 }
 
 const TOOL_LIST: AssistantTool[] = [

@@ -4,7 +4,12 @@ import { type Context, Hono, type Next } from 'hono';
 import { z } from 'zod';
 import { type AppContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import { type Expense, expenses as expensesTable, type NewExpense } from '../../db/schema';
+import {
+  type Expense,
+  expenses as expensesTable,
+  type NewExpense,
+  type Vehicle,
+} from '../../db/schema';
 import { CHARGER_TYPES, EXPENSE_CATEGORIES } from '../../db/types';
 import { NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, heavyJobLimiter, rateLimiter, requireAuth } from '../../middleware';
@@ -43,12 +48,18 @@ import {
 import {
   assertMaySeeExpense,
   assertMayTouchFinancialExpense,
-  requireVehicleAccess,
   resolveExpenseReadScope,
   seesFinancials,
+  type VehicleAccess,
+  vehicleAccess,
   writesFinancials,
 } from '../../utils/vehicle-access';
-import { assertMayClearDriver, attributedDriver, memberView } from '../drivers/attribution';
+import {
+  assertMayClearDriver,
+  attributedDriver,
+  attributedDriverFor,
+  memberView,
+} from '../drivers/attribution';
 import { deleteWithPhotos } from '../photos/photo-service';
 import { reminderTriggerService } from '../reminders/trigger-service';
 import {
@@ -95,10 +106,11 @@ const timeZoneSchema = z.string().max(64).refine(isValidTimeZone, 'Unknown time 
 
 async function odometerCheck(
   { vehicleId, mileage, date, timeZone }: OdometerReadingInput,
-  excludeId?: string
+  excludeId?: string,
+  known?: Vehicle | null
 ): Promise<OdometerCheck | null> {
   if (mileage == null) return null;
-  const vehicle = await repos().vehicles.findById(vehicleId);
+  const vehicle = known === undefined ? await repos().vehicles.findById(vehicleId) : known;
   return {
     vehicleId,
     mileage,
@@ -305,14 +317,17 @@ async function assertSplitFinancingSourceValid(
 }
 
 async function requireSplitWriteAccess(
-  splitConfig: SplitConfig,
-  actingUserId: string
+  c: Context,
+  splitConfig: SplitConfig
 ): Promise<{ ownerId: string; createdBy: string | null; writesFinancials: boolean }> {
-  const accesses = await Promise.all(
-    [...new Set(splitConfigVehicleIds(splitConfig))].map((vehicleId) =>
-      requireVehicleAccess(vehicleId, actingUserId, 'read')
-    )
+  const actingUserId = c.get('user').id;
+  const vehicleIds = [...new Set(splitConfigVehicleIds(splitConfig))];
+  await loadResolver(
+    c,
+    vehicleIds.map((vehicleId) => vehicleResource(vehicleId))
   );
+  const accesses: VehicleAccess[] = [];
+  for (const vehicleId of vehicleIds) accesses.push(await vehicleAccess(c, vehicleId));
   const [ownerId, ...otherOwners] = [...new Set(accesses.map((access) => access.ownerId))];
   if (ownerId === undefined) throw new ValidationError('Split has no vehicles');
   if (otherOwners.length > 0) {
@@ -417,14 +432,13 @@ routes.post(
   zValidator('json', createSplitExpenseSchema),
   authorize(fromSplitBody),
   async (c) => {
-    const user = c.get('user');
     const data = c.req.valid('json');
 
     const {
       ownerId,
       createdBy,
       writesFinancials: mayTouch,
-    } = await requireSplitWriteAccess(data.splitConfig, user.id);
+    } = await requireSplitWriteAccess(c, data.splitConfig);
     assertMayTouchFinancialExpense(mayTouch, data.sourceType);
     await assertSplitFinancingSourceValid(data.sourceType, data.sourceId, data.splitConfig);
 
@@ -433,13 +447,14 @@ routes.post(
       payers.set(vehicleId, (await attributedDriver(c, vehicleId, undefined)) ?? null);
     }
     const payerFor = (vehicleId: string) => payers.get(vehicleId) ?? null;
-    const scale = await repos().preferences.moneyScale(ownerId);
-    const siblings = await repos().preferences.writeAtScale(ownerId, scale, () =>
-      repos().expenses.createSplitExpense(splitFromApi(data, scale), {
-        ownerId,
-        createdBy,
-        payerFor,
-      })
+    const { result: siblings, scale } = await repos().preferences.writeAtCurrentScale(
+      ownerId,
+      (atScale) =>
+        repos().expenses.createSplitExpense(splitFromApi(data, atScale), {
+          ownerId,
+          createdBy,
+          payerFor,
+        })
     );
     const first = siblings[0];
     if (!first?.groupId || first.groupTotal == null || !first.splitMethod) {
@@ -480,10 +495,10 @@ routes.put(
       );
     }
     const existingConfig: SplitConfig = { method: 'even', vehicleIds: groupInfo.vehicleIds };
-    await requireSplitWriteAccess(existingConfig, user.id);
+    await requireSplitWriteAccess(c, existingConfig);
     const { ownerId: newOwnerId, writesFinancials: mayTouch } = await requireSplitWriteAccess(
-      data.splitConfig,
-      user.id
+      c,
+      data.splitConfig
     );
     if (newOwnerId !== groupInfo.ownerId) {
       throw new ValidationError('A split cannot be moved to a vehicle owned by a different user');
@@ -545,7 +560,7 @@ routes.get(
     const groupInfo = await repos().expenses.getSplitGroupAccessInfo(id, user.id);
     if (!groupInfo) throw new NotFoundError('Split expense');
     for (const vehicleId of groupInfo.vehicleIds) {
-      const access = await requireVehicleAccess(vehicleId, user.id, 'read');
+      const access = await vehicleAccess(c, vehicleId);
       assertMaySeeExpense(seesFinancials(access), groupInfo);
     }
 
@@ -578,10 +593,10 @@ routes.delete(
 
     const groupInfo = await repos().expenses.getSplitGroupAccessInfo(id, user.id);
     if (!groupInfo) throw new NotFoundError('Split expense');
-    const { writesFinancials: mayTouch } = await requireSplitWriteAccess(
-      { method: 'even', vehicleIds: groupInfo.vehicleIds },
-      user.id
-    );
+    const { writesFinancials: mayTouch } = await requireSplitWriteAccess(c, {
+      method: 'even',
+      vehicleIds: groupInfo.vehicleIds,
+    });
     assertMayTouchFinancialExpense(mayTouch, groupInfo.sourceType);
     assertMaySeeExpense(mayTouch, groupInfo);
 
@@ -614,7 +629,7 @@ routes.get(
     const user = c.get('user');
     const { vehicleId, period, timeZone } = c.req.valid('query');
 
-    const scope = await resolveExpenseReadScope(vehicleId, user.id);
+    const scope = await resolveExpenseReadScope(vehicleId, user.id, c);
     const summary = await repos().expenses.getSummary({
       ...scope,
       vehicleId,
@@ -637,7 +652,7 @@ routes.get(
   authorize(fromQueryVehicle),
   async (c) => {
     const { vehicleId } = c.req.valid('query');
-    const scope = await resolveExpenseReadScope(vehicleId, c.get('user').id);
+    const scope = await resolveExpenseReadScope(vehicleId, c.get('user').id, c);
     const expenseCount = await repos().expenses.countAll({ ...scope, vehicleId });
     return c.json({ success: true, data: { expenseCount } });
   }
@@ -692,7 +707,7 @@ routes.get(
       c.req.valid('query');
     const plainDays = plainDayFilters(c.req.query('startDate'), c.req.query('endDate'));
 
-    const scope = await resolveExpenseReadScope(vehicleId, user.id);
+    const scope = await resolveExpenseReadScope(vehicleId, user.id, c);
     const isSharedExport = scope.userId !== user.id;
     const prefs = await repos().preferences.getByUserId(scope.userId);
     const currency = prefs?.currencyUnit || 'USD';
@@ -912,21 +927,21 @@ routes.post('/', zValidator('json', createExpenseSchema), authorize(fromBodyVehi
   }
   const expenseData = clearFuelFieldsIfNotFuel(body);
 
-  const access = await requireVehicleAccess(expenseData.vehicleId, user.id, 'read');
+  const access = await vehicleAccess(c, expenseData.vehicleId);
   const { ownerId } = access;
   const createdBy = ownerId === user.id ? null : user.id;
-  const paidByDriverId = await attributedDriver(
+  const vehicle = await repos().vehicles.findById(expenseData.vehicleId);
+  const paidByDriverId = await attributedDriverFor(
     c,
     expenseData.vehicleId,
+    vehicle,
     expenseData.paidByDriverId
   );
   assertMayTouchFinancialExpense(writesFinancials(access), expenseData.sourceType);
 
-  let createdExpense = expenseData.clientId
-    ? await repos().expenses.findReplay(expenseData.clientId, ownerId, expenseData.vehicleId)
-    : null;
-
-  if (!createdExpense) {
+  let createdExpense: Expense;
+  let scale: number;
+  try {
     await assertFinancingSourceValid(
       expenseData.sourceType,
       expenseData.sourceId,
@@ -940,14 +955,24 @@ routes.post('/', zValidator('json', createExpenseSchema), authorize(fromBodyVehi
       expenseData.fuelType
     );
 
-    const scale = await repos().preferences.moneyScale(ownerId);
-    const odometer = await odometerCheck({ ...expenseData, timeZone });
-    createdExpense = await repos().preferences.writeAtScale(ownerId, scale, () =>
-      repos().expenses.createIdempotent(
-        { ...expenseFromApi(expenseData, scale), paidByDriverId, userId: ownerId, createdBy },
-        odometer
-      )
+    const odometer = await odometerCheck({ ...expenseData, timeZone }, undefined, vehicle);
+    ({ result: createdExpense, scale } = await repos().preferences.writeAtCurrentScale(
+      ownerId,
+      (atScale) =>
+        repos().expenses.createIdempotent(
+          { ...expenseFromApi(expenseData, atScale), paidByDriverId, userId: ownerId, createdBy },
+          odometer
+        )
+    ));
+  } catch (error) {
+    const { clientId } = expenseData;
+    if (!clientId) throw error;
+    const replay = await repos().preferences.writeAtCurrentScale(ownerId, () =>
+      repos().expenses.findReplay(clientId, ownerId, expenseData.vehicleId)
     );
+    if (!replay.result) throw error;
+    createdExpense = replay.result;
+    scale = replay.scale;
   }
   assertMayTouchFinancialExpense(writesFinancials(access), createdExpense.sourceType);
 
@@ -962,11 +987,7 @@ routes.post('/', zValidator('json', createExpenseSchema), authorize(fromBodyVehi
   return c.json(
     {
       success: true,
-      data: memberView(
-        c,
-        createdExpense.vehicleId,
-        expenseToApi(createdExpense, await repos().preferences.moneyScale(ownerId))
-      ),
+      data: memberView(c, createdExpense.vehicleId, expenseToApi(createdExpense, scale)),
       message: 'Expense created successfully',
     },
     201
@@ -977,7 +998,7 @@ routes.get('/', zValidator('query', expenseQuerySchema), authorize(fromQueryVehi
   const user = c.get('user');
   const query = c.req.valid('query');
 
-  const scope = await resolveExpenseReadScope(query.vehicleId, user.id);
+  const scope = await resolveExpenseReadScope(query.vehicleId, user.id, c);
   const scale = await repos().preferences.moneyScale(scope.userId);
   const { data, totalCount } = await repos().expenses.findPaginated({
     ...scope,
@@ -1014,7 +1035,7 @@ routes.get(
     const user = c.get('user');
     const query = c.req.valid('query');
 
-    const scope = await resolveExpenseReadScope(query.vehicleId, user.id);
+    const scope = await resolveExpenseReadScope(query.vehicleId, user.id, c);
     const scale = await repos().preferences.moneyScale(scope.userId);
     const months = await repos().expenses.getMonthlyTotals({
       ...scope,
@@ -1041,11 +1062,10 @@ routes.get(
   zValidator('param', commonSchemas.idParam),
   authorize(fromExpense),
   async (c) => {
-    const user = c.get('user');
     const { id } = c.req.valid('param');
     const expense = await repos().expenses.findById(id);
     if (!expense) throw new NotFoundError('Expense');
-    const access = await requireVehicleAccess(expense.vehicleId, user.id, 'read');
+    const access = await vehicleAccess(c, expense.vehicleId);
     assertMaySeeExpense(seesFinancials(access), expense);
     return c.json({
       success: true,
@@ -1083,7 +1103,6 @@ routes.put(
   zValidator('json', updateExpenseSchema),
   authorize(fromExpense),
   async (c) => {
-    const user = c.get('user');
     const { id } = c.req.valid('param');
     const { timeZone, expectedUpdatedAt, ...body } = c.req.valid('json');
 
@@ -1091,7 +1110,7 @@ routes.put(
     if (!existingExpense) throw new NotFoundError('Expense');
     const scale = await repos().preferences.moneyScale(existingExpense.userId);
     const updateData = expenseFromApi(body, scale);
-    const access = await requireVehicleAccess(existingExpense.vehicleId, user.id, 'read');
+    const access = await vehicleAccess(c, existingExpense.vehicleId);
     assertMaySeeExpense(writesFinancials(access), existingExpense);
     assertMayTouchFinancialExpense(
       writesFinancials(access),
@@ -1110,7 +1129,7 @@ routes.put(
     if (updateData.vehicleId && updateData.vehicleId !== existingExpense.vehicleId) {
       await loadResolver(c, [vehicleResource(updateData.vehicleId)]);
       requireCan(c, 'vehicle.expense.write', vehicleResource(updateData.vehicleId));
-      const target = await requireVehicleAccess(updateData.vehicleId, user.id, 'read');
+      const target = await vehicleAccess(c, updateData.vehicleId);
       if (target.ownerId !== existingExpense.userId) {
         throw new ValidationError('Cannot move an expense to a vehicle owned by a different user');
       }
@@ -1179,13 +1198,12 @@ routes.delete(
   zValidator('query', z.object({ expectedUpdatedAt: expectedUpdatedAtSchema })),
   authorize(fromExpense),
   async (c) => {
-    const user = c.get('user');
     const { id } = c.req.valid('param');
     const { expectedUpdatedAt } = c.req.valid('query');
 
     const existingExpense = await repos().expenses.findById(id);
     if (!existingExpense) throw new NotFoundError('Expense');
-    const access = await requireVehicleAccess(existingExpense.vehicleId, user.id, 'read');
+    const access = await vehicleAccess(c, existingExpense.vehicleId);
     assertMaySeeExpense(writesFinancials(access), existingExpense);
     assertMayTouchFinancialExpense(writesFinancials(access), existingExpense.sourceType);
     if (existingExpense.groupId) {

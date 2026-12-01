@@ -341,8 +341,13 @@
 										class="grid grid-cols-[minmax(0,8rem)_minmax(4rem,1fr)_auto] items-center gap-3 text-sm"
 									>
 										<span class="break-words">{row.label}</span>
-										<span class="h-2.5 rounded-full bg-muted-foreground/15" aria-hidden="true">
+										<span
+											class="h-2.5 rounded-full bg-muted-foreground/15"
+											aria-hidden="true"
+											data-slot="bar-track"
+										>
 											<span
+												data-slot="bar-fill"
 												class="block h-full rounded-full bg-chart-1"
 												style:width="{Math.max(2, row.share * 100)}%"
 											></span>

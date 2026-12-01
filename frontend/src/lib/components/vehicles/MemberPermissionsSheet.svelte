@@ -1,7 +1,6 @@
 <script lang="ts">
 	import * as Sheet from '#lib/components/ui/sheet/index.ts';
 	import * as Select from '#lib/components/ui/select/index.ts';
-	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import Segmented from '#lib/components/common/Segmented.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
@@ -32,9 +31,9 @@
 
 	type Choice = 'deny' | 'default' | 'allow';
 	const CHOICES = [
-		{ value: 'deny', label: 'Deny' },
-		{ value: 'default', label: 'Default' },
-		{ value: 'allow', label: 'Allow' }
+		{ value: 'default', label: 'Role default' },
+		{ value: 'allow', label: 'Allow' },
+		{ value: 'deny', label: 'Block' }
 	] as const;
 	const SHARE_ROLE_KEYS = new Set(['editor', 'viewer', 'co_owner']);
 	const AREAS: Record<string, string> = {
@@ -69,6 +68,8 @@
 	const wide = new MediaQuery('min-width: 40rem');
 
 	let explain = $derived(explainer(descriptors));
+	let level = $derived(person?.roles.find(r => r.key && SHARE_ROLE_KEYS.has(r.key))?.name);
+	let article = $derived(/^[AEIOU]/.test(level ?? '') ? 'an' : 'a');
 	const areaOf = (d: PermissionDescriptor) => AREAS[d.id.split('.')[1] ?? ''] ?? 'Car';
 	let groups = $derived.by(() => {
 		const rows = descriptors.filter(d => d.scope === 'vehicle' && d.grantable);
@@ -178,12 +179,18 @@
 <Sheet.Root bind:open>
 	<Sheet.Content
 		side={wide.current ? 'right' : 'bottom'}
-		class={wide.current ? 'overflow-y-auto sm:max-w-md' : 'max-h-[90vh] overflow-y-auto'}
+		class={wide.current ? 'overflow-y-auto sm:max-w-xl' : 'max-h-[90vh] overflow-y-auto'}
 	>
 		<Sheet.Header>
 			<Sheet.Title>{name}</Sheet.Title>
 			<Sheet.Description>
-				On {vehicleName}. Roles add up; a setting just for {name} wins over every role.
+				{#if level}
+					{name} is {article} <strong>{level}</strong> on {vehicleName}. Change a single permission
+					below to give {name} more or less than {level}s get.
+				{:else}
+					On {vehicleName}. Change a single permission below to give {name} more or less than their roles
+					do.
+				{/if}
 			</Sheet.Description>
 		</Sheet.Header>
 
@@ -242,7 +249,7 @@
 					</h3>
 					<div class="flex flex-wrap items-center gap-2">
 						{#each person.roles as role (role.id)}
-							<Badge variant="outline" class="h-10 gap-1 px-3 text-sm">
+							<span class="inline-flex h-10 items-center gap-1 rounded-md bg-muted px-3 text-sm">
 								{role.name}
 								{#if !(role.key && SHARE_ROLE_KEYS.has(role.key))}
 									<button
@@ -255,7 +262,7 @@
 										<X class="h-4 w-4" />
 									</button>
 								{/if}
-							</Badge>
+							</span>
 						{/each}
 						{#if addable.length > 0}
 							<Select.Root type="single" bind:value={roleChoice} onValueChange={pickRole}>
@@ -271,7 +278,7 @@
 						{/if}
 					</div>
 					<p class="mt-2 text-xs text-muted-foreground">
-						Change Viewer, Editor or Co-owner from the access level in the Share dialog.
+						Change Viewer, Editor or Co-owner with the access level on the People tab.
 					</p>
 					{#if ownsCar}
 						<Button
@@ -296,7 +303,7 @@
 								>
 									<span>{group.area}</span>
 									<span class="flex items-center gap-2 text-xs text-muted-foreground">
-										{#if changed > 0}{changed} set just for {name}{/if}
+										{#if changed > 0}{changed} changed{/if}
 										<ChevronDown class="h-4 w-4 transition-transform group-open:rotate-180" />
 									</span>
 								</summary>
@@ -310,18 +317,13 @@
 												<p class="text-sm font-medium">{row.label}</p>
 												<p class="text-xs text-muted-foreground">{state.detail}</p>
 											</div>
-											<div class="flex items-center justify-between gap-2">
-												<Segmented
-													value={choiceOf(row.id)}
-													options={CHOICES}
-													label="{row.label} for {name}"
-													readonly={saving}
-													onValueChange={choice => choose(row.id, choice)}
-												/>
-												<Badge variant={state.on ? 'ok' : 'outline'} class="w-12 justify-center">
-													{state.on ? 'On' : 'Off'}
-												</Badge>
-											</div>
+											<Segmented
+												value={choiceOf(row.id)}
+												options={CHOICES}
+												label="{row.label} for {name}"
+												readonly={saving}
+												onValueChange={choice => choose(row.id, choice)}
+											/>
 										</li>
 									{/each}
 								</ul>
@@ -329,8 +331,7 @@
 						{/each}
 					</div>
 					<p class="mt-3 text-xs text-muted-foreground">
-						Order: Deny always wins, then Allow, then whatever {name}'s roles give. Only you can
-						transfer or delete the car.
+						Only the owner can transfer or delete the car.
 					</p>
 				</section>
 			{/if}

@@ -24,7 +24,7 @@ interface Person {
   owner: boolean;
   roles: { key: string | null }[];
   overrides: { permission: string; effect: string }[];
-  permissions: { permission: string; via: string }[];
+  permissions: { permission: string; via: string; roleIds?: string[] }[];
 }
 
 let ctx: TestApp;
@@ -159,6 +159,14 @@ describe('GET /api/v1/vehicles/:id/people', () => {
     expect((await people(asOwner)).map((p) => p.userId)).toEqual(expected);
     const coOwnerRow = (await people(asOwner)).find((p) => p.userId === coOwner.id);
     expect(coOwnerRow?.roles.map((r) => r.key)).toEqual(['co_owner', 'viewer']);
+  });
+
+  test('a permission held through two roles lists their role ids in id order', async () => {
+    const row = (await people(asOwner)).find((p) => p.userId === coOwner.id);
+    const shared = row?.permissions.filter((p) => (p.roleIds?.length ?? 0) > 1) ?? [];
+    expect(shared.length).toBeGreaterThan(0);
+    const both = [CO_OWNER, builtInRoleId('viewer')].sort();
+    for (const permission of shared) expect(permission.roleIds).toEqual(both);
   });
 
   test('a stranger gets 404 and a disabled member 401', async () => {
@@ -388,6 +396,19 @@ describe('vehicle roles: the owner’s own library', () => {
     expect((await create(disabled.request, {})).status).toBe(401);
   });
 
+  test('a role name is taken once per library, whatever its case', async () => {
+    const first = (await json<DataEnvelope<{ id: string }>>(await create(asOwner, {}))).data;
+    expect((await create(asOwner, { name: 'driver' })).status).toBe(409);
+    expect((await create(asOwner, { name: 'EDITOR' })).status).toBe(409);
+    expect((await create(stranger.request, {})).status).toBe(201);
+    const second = (
+      await json<DataEnvelope<{ id: string }>>(await create(asOwner, { name: 'Helper' }))
+    ).data;
+    const rename = (id: string, name: string) => asOwner('PATCH', `/api/v1/roles/${id}`, { name });
+    expect((await rename(second.id, 'Driver')).status).toBe(409);
+    expect((await rename(first.id, 'DRIVER')).status).toBe(200);
+  });
+
   test('the boot sync survives a custom role holding a built-in key', async () => {
     const role = (await json<DataEnvelope<{ id: string }>>(await create(asOwner, {}))).data;
     await ctx.sql.run('DELETE FROM roles WHERE id = ?', [CO_OWNER]);
@@ -423,6 +444,10 @@ describe('server roles', () => {
       copyFrom: builtInRoleId('demo'),
     });
     expect(demoCopy.status).toBe(400);
+    const again = await admin('POST', '/api/v1/roles', { scope: 'server', name: ' support ' });
+    expect(again.status).toBe(409);
+    const builtInName = await admin('POST', '/api/v1/roles', { scope: 'server', name: 'Admin' });
+    expect(builtInName.status).toBe(409);
   });
 
   test('the server role list counts who holds each role on the server', async () => {

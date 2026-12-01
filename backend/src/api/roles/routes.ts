@@ -1,4 +1,4 @@
-import { and, countDistinct, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, countDistinct, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { MiddlewareHandler } from 'hono';
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
@@ -28,12 +28,12 @@ import {
   isVehicleMember,
   keepingARoleManager,
   loadResolver,
+  memberAccessFor,
   ROLE_MANAGE_PERMISSION,
   refuseOverManager,
   refuseUngrantable,
   refuseUnheld,
   requestResolver,
-  resolverFor,
 } from '../../permissions/grants';
 import { PERMISSION_REGISTRY } from '../../permissions/registry';
 import type { Resource } from '../../permissions/resolve';
@@ -215,6 +215,32 @@ function visibleRoles(c: Context, scope: RoleScope) {
   );
 }
 
+async function refuseTakenName(
+  db: AsyncHandle,
+  scope: RoleScope,
+  ownerUserId: string | null,
+  name: string,
+  exceptId?: string
+): Promise<void> {
+  const library =
+    scope === 'vehicle' && ownerUserId
+      ? or(eq(roles.builtIn, true), eq(roles.ownerUserId, ownerUserId))
+      : undefined;
+  const taken = await db
+    .select({ id: roles.id })
+    .from(roles)
+    .where(
+      and(
+        eq(roles.scope, scope),
+        library,
+        sql`lower(${roles.name}) = lower(${name})`,
+        exceptId ? ne(roles.id, exceptId) : undefined
+      )
+    )
+    .then(firstRow);
+  if (taken) throw new ConflictError('A role with this name already exists');
+}
+
 function holdsForRole(c: Context, scope: RoleScope): (permission: string) => boolean {
   if (scope === 'vehicle') return () => true;
   const resolver = requestResolver(c);
@@ -280,6 +306,7 @@ roleRoutes.post('/', zValidator('json', createRoleSchema), async (c) => {
     ];
     refuseUngrantable(scope, permissions);
     refuseUnheld(permissions, holdsForRole(c, scope));
+    await refuseTakenName(tx, scope, ownerUserId, name);
     const [created] = await tx
       .insert(roles)
       .values({ scope, name, color: color ?? null, ownerUserId })
@@ -309,6 +336,8 @@ roleRoutes.patch(
   async (c) => {
     const data = await inTransaction(async (tx) => {
       const role = await roleFor(c, tx, c.req.valid('param').id, true);
+      const { name } = c.req.valid('json');
+      if (name) await refuseTakenName(tx, role.scope, role.ownerUserId, name, role.id);
       const [updated] = await tx
         .update(roles)
         .set({ ...c.req.valid('json'), updatedAt: new Date() })
@@ -617,29 +646,62 @@ async function peopleOn(
       .from(users)
       .where(inArray(users.id, listed))
   ).sort((a, b) => listed.indexOf(a.id) - listed.indexOf(b.id));
+  const personIds = persons.map((person) => person.id);
+  const roleRows = personIds.length
+    ? await db
+        .select({
+          userId: roleAssignments.userId,
+          id: roles.id,
+          key: roles.key,
+          name: roles.name,
+          builtIn: roles.builtIn,
+        })
+        .from(roleAssignments)
+        .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
+        .where(
+          and(inArray(roleAssignments.userId, personIds), eq(roleAssignments.scopeId, vehicleId))
+        )
+        .orderBy(roles.name, roles.id)
+    : [];
+  const rolesOf = (userId: string) =>
+    roleRows.filter((row) => row.userId === userId).map(({ userId: _userId, ...role }) => role);
   const people = [];
-  for (const person of persons) {
-    const heldRoles = await db
-      .select({ id: roles.id, key: roles.key, name: roles.name, builtIn: roles.builtIn })
-      .from(roleAssignments)
-      .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
-      .where(and(eq(roleAssignments.userId, person.id), eq(roleAssignments.scopeId, vehicleId)))
-      .orderBy(roles.name, roles.id);
-    const owned = person.id === owner?.id;
-    if (!detailed) {
+  if (!detailed) {
+    for (const person of persons) {
       people.push({
         displayName: person.displayName,
-        owner: owned,
-        roles: heldRoles.map(({ name }) => ({ name })),
+        owner: person.id === owner?.id,
+        roles: rolesOf(person.id).map(({ name }) => ({ name })),
       });
-      continue;
     }
-    const resolver = await resolverFor(person.id, [vehicle], db);
-    const overrides = await db
-      .select({ permission: permissionOverrides.permission, effect: permissionOverrides.effect })
-      .from(permissionOverrides)
-      .where(overrideWhere('vehicle', person.id, vehicleId))
-      .orderBy(permissionOverrides.permission, permissionOverrides.effect);
+    return people;
+  }
+  const { resolvers } = await memberAccessFor(personIds, [vehicleId], db);
+  const overrideRows = personIds.length
+    ? await db
+        .select({
+          userId: permissionOverrides.userId,
+          permission: permissionOverrides.permission,
+          effect: permissionOverrides.effect,
+        })
+        .from(permissionOverrides)
+        .where(
+          and(
+            inArray(permissionOverrides.userId, personIds),
+            eq(permissionOverrides.scope, 'vehicle'),
+            eq(permissionOverrides.scopeId, vehicleId)
+          )
+        )
+        .orderBy(permissionOverrides.permission, permissionOverrides.effect)
+    : [];
+  for (const person of persons) {
+    const owned = person.id === owner?.id;
+    const heldRoles = rolesOf(person.id);
+    const resolver = resolvers.get(person.id);
+    if (!resolver) continue;
+    const overrides = overrideRows
+      .filter((row) => row.userId === person.id)
+      .map(({ permission, effect }) => ({ permission, effect }));
     people.push({
       userId: person.id,
       displayName: person.displayName,

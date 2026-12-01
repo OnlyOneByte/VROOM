@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { offlineChangeQueue } from '#lib/stores/offline.svelte.ts';
 import { UNEXPECTED_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { Expense, Vehicle } from '#lib/types/index.ts';
@@ -289,6 +290,27 @@ describe('ExpensesTable paging', () => {
 });
 
 describe('ExpensesTable deleting', () => {
+	test('Delete follows the per-entry check, whatever write access says', () => {
+		mountTable({ canWrite: false, canDeleteEntry: (e: { id: string }) => e.id === 'mid' });
+
+		expect(screen.getAllByRole('button', { name: 'Delete expense' })).toHaveLength(1);
+	});
+
+	test('a split group offers Delete only when every leg may be deleted', () => {
+		mountTable({
+			expenses: [...STANDALONE, ...SPLIT],
+			canDeleteEntry: (e: { id: string }) => e.id !== 'split-b'
+		});
+
+		expect(screen.getAllByRole('button', { name: 'Delete expense' })).toHaveLength(3);
+	});
+
+	test('a split group whose legs may all be deleted offers Delete', () => {
+		mountTable({ expenses: [...STANDALONE, ...SPLIT], canDeleteEntry: () => true });
+
+		expect(screen.getAllByRole('button', { name: 'Delete expense' })).toHaveLength(4);
+	});
+
 	test('a confirmed delete hides the row at once and offers Undo, with no DELETE sent yet', async () => {
 		const onDelete = vi.fn(async () => {});
 		const { container } = mountTable({ onDelete });
@@ -653,5 +675,36 @@ describe('ExpensesTable month groups', () => {
 		mountTable();
 
 		expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0);
+	});
+});
+
+describe('ExpensesTable a queued delete the server refused', () => {
+	afterEach(() => {
+		offlineChangeQueue.current = [];
+	});
+
+	test('Keep expense asks first, then drops the queued delete and shows the row as usual', async () => {
+		offlineChangeQueue.current = [
+			{
+				kind: 'delete',
+				id: 'change-mid',
+				serverId: 'mid',
+				vehicleId: VEHICLE.id,
+				baseUpdatedAt: MID_LARGE.updatedAt,
+				timestamp: 1,
+				needsAttention: true,
+				attentionReason: 'Part of a split'
+			}
+		];
+		mountTable();
+
+		expect(screen.getByText('Not deleted: Part of a split')).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole('button', { name: /and drop the offline delete/ }));
+		const dialog = await screen.findByRole('alertdialog', { name: 'Keep this expense?' });
+		expect(offlineChangeQueue.current).toHaveLength(1);
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Keep expense' }));
+
+		await waitFor(() => expect(offlineChangeQueue.current).toEqual([]));
+		expect(screen.queryByText(/^Not deleted:/)).toBeNull();
 	});
 });
