@@ -208,8 +208,8 @@ The inventory and import paths are in `DesignSystem.md`. The usage rules:
   never covers the last field: pad the form by the bar's height.
 - **One save model per page.** Settings that apply instantly need no Save button; when a page
   needs one, it shows only while something is unsaved and is never fixed from `lg` up.
-- One control per setting. When a value can be set in two places, one of them is read-only and
-  says where to change it. Within one sheet, every field saves the same way.
+- **One control per setting.** When a value can be set in two places, one of them is read-only
+  and says where to change it. Within one sheet, every field saves the same way.
 
 ### Cards
 - A card is one topic: title, optional description, content, optional footer action.
@@ -242,8 +242,7 @@ The inventory and import paths are in `DesignSystem.md`. The usage rules:
 
 ### Dialogs, sheets and toasts
 - `Dialog` for short focused tasks; anything longer than one phone screen becomes a page.
-- A dialog does one job. It doesn't repeat a list the page behind it already shows; it links to
-  it.
+- A dialog does one job. It doesn't repeat a list the page behind it already shows; it links to it.
 - Destructive confirms use `common/ConfirmDialog.svelte`, which names what will be deleted and
   its cascade. Native `confirm()`/`alert()` are banned (`no-native-dialogs.test.ts`).
 - Dialogs trap focus, close on Escape, return focus to the trigger, and have a visible title.
@@ -345,7 +344,9 @@ verify by hand:
   a custom control shows the same ring. On a tinted surface where `ring-ring/50` falls below 3:1
   (a tag chip's remove button), use `focus-visible:ring-[3px] focus-visible:ring-foreground`, as
   busy buttons do. Focus moves into a dialog on open and back on close, and
-  after a failed submit it moves to the first invalid field (see *Forms*).
+  after a failed submit it moves to the first invalid field (see *Forms*). In forced colors the
+  ring (a box-shadow) disappears, so `app.css` draws every `:focus-visible` as a 2px `Highlight`
+  outline instead; don't override it.
 - **Colour is never the only signal** — see *Colour and theme tokens* for contrast.
 - **Semantics.** Lists are lists, tables are `Table`, headings are headings. Updates that matter
   use one live role, never two on the same element: sync status is `role="status"`, and form
