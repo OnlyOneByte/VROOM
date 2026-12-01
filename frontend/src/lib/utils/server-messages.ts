@@ -1,4 +1,3 @@
-import { setServerMessageFormatter } from './error-handling';
 import { formatCurrency, formatNumber, formatNumberUpTo } from './formatters';
 
 type Values = Record<string, unknown>;
@@ -58,8 +57,4 @@ export function serverMessage(coded: unknown): string | null {
 		if (error instanceof MissingValueError) return null;
 		throw error;
 	}
-}
-
-export function installServerMessages(): void {
-	setServerMessageFormatter(serverMessage);
 }

@@ -1,12 +1,17 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { ApiError, extractErrorMessage, userFacingErrorMessage } from '../error-handling';
-import { installServerMessages, serverMessage } from '../server-messages';
+import {
+	ApiError,
+	extractErrorMessage,
+	loadServerMessages,
+	userFacingErrorMessage
+} from '../error-handling';
+import { serverMessage } from '../server-messages';
 
 const settings = vi.hoisted(() => ({ currencyUnit: 'EUR' }));
 
 vi.mock('#lib/stores/settings.svelte.ts', () => ({ settingsStore: { settings } }));
 
-installServerMessages();
+await loadServerMessages();
 
 const inGerman = () => vi.spyOn(navigator, 'language', 'get').mockReturnValue('de-DE');
 

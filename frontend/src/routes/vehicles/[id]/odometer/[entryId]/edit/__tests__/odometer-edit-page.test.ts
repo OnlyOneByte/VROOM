@@ -63,10 +63,10 @@ vi.mock('#lib/services/expense-api.ts', () => ({
 }));
 
 import Page from '../+page.svelte';
-import { installServerMessages } from '#lib/utils/server-messages.ts';
+import { loadServerMessages } from '#lib/utils/error-handling.ts';
 import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 
-installServerMessages();
+await loadServerMessages();
 
 const LATEST_NOTE = /^Your latest reading is [\d,]+\.$/;
 

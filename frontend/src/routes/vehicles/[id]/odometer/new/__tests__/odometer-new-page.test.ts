@@ -44,9 +44,9 @@ vi.mock('#lib/services/odometer-api.ts', async importOriginal => ({
 }));
 
 import Page from '../+page.svelte';
-import { installServerMessages } from '#lib/utils/server-messages.ts';
+import { loadServerMessages } from '#lib/utils/error-handling.ts';
 
-installServerMessages();
+await loadServerMessages();
 
 const TODAY = new Date(2026, 10, 21, 9, 0, 0);
 const LATEST_NOTE = /^Your latest reading is [\d,]+\.$/;

@@ -29,7 +29,7 @@ vi.mock('#lib/services/expense-api.ts', () => ({
 }));
 
 const ExpenseForm = (await import('../ExpenseForm.svelte')).default;
-(await import('#lib/utils/server-messages.ts')).installServerMessages();
+await (await import('#lib/utils/error-handling.ts')).loadServerMessages();
 
 const localStorageMock = window.localStorage as unknown as {
 	clear: () => void;

@@ -46,9 +46,9 @@ import {
 	savePendingPhotos
 } from '../offline-storage';
 import { expenseApi } from '#lib/services/expense-api.ts';
-import { installServerMessages } from '#lib/utils/server-messages.ts';
+import { loadServerMessages } from '#lib/utils/error-handling.ts';
 
-installServerMessages();
+await loadServerMessages();
 
 function apiOk(data: unknown) {
 	return new Response(JSON.stringify({ success: true, data }), {

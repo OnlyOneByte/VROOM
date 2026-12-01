@@ -1,10 +1,19 @@
 import { appStore } from '#lib/stores/app.svelte.ts';
 
-let serverMessage: (coded: unknown) => string | null = () => null;
+type ServerMessageFormatter = (coded: unknown) => string | null;
 
-export function setServerMessageFormatter(format: (coded: unknown) => string | null): void {
-	serverMessage = format;
+let loading: Promise<ServerMessageFormatter> | undefined;
+
+export function loadServerMessages(): Promise<ServerMessageFormatter> {
+	return (loading ??= import('./server-messages').then(m => (serverMessage = m.serverMessage)));
 }
+
+let serverMessage: ServerMessageFormatter = coded => {
+	if (typeof (coded as { messageCode?: unknown } | null)?.messageCode === 'string') {
+		loadServerMessages().catch(() => undefined);
+	}
+	return null;
+};
 
 export function extractErrorMessage(error: unknown, fallback: string): string {
 	if (!(error instanceof Error)) return fallback;
