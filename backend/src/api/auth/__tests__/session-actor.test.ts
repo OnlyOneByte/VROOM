@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { eq } from 'drizzle-orm';
+import type { Context } from 'hono';
 import { appContext } from '../../../app-context';
+import { users } from '../../../db/schema';
 import { countStatements, traceStatements } from '../../../db/statement-count';
-import { assignServerRole } from '../../../permissions/grants';
+import { assignServerRole, loadingResolverFor, loadResolver } from '../../../permissions/grants';
+import { PERMISSION_REGISTRY } from '../../../permissions/registry';
 import { DEMO_ROLE_KEY } from '../../../permissions/roles';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 
@@ -29,6 +33,43 @@ describe('the session check', () => {
     await assignServerRole(appContext().asyncDb, ctx.user.id, DEMO_ROLE_KEY);
     const { user } = await appContext().lucia.validateSession(cookieValue());
     expect(user?.demo).toBe(true);
+  });
+
+  test.each([
+    ['a plain account', async () => {}],
+    ['a demo account', () => assignServerRole(appContext().asyncDb, ctx.user.id, DEMO_ROLE_KEY)],
+    [
+      'a disabled account',
+      () =>
+        appContext()
+          .asyncDb.update(users)
+          .set({ disabledAt: new Date() })
+          .where(eq(users.id, ctx.user.id)),
+    ],
+  ])('the session actor decides like the resolver actor for %s', async (_, arrange) => {
+    await arrange();
+    const { user } = await appContext().lucia.validateSession(cookieValue());
+    if (!user) throw new Error('expected a session user');
+    const account = { kind: 'account', userId: ctx.user.id } as const;
+    const vars = new Map<string, unknown>([
+      ['user', user],
+      ['actor', { userId: user.id, disabled: user.disabled, demo: user.demo }],
+    ]);
+    const c = { get: (k: string) => vars.get(k), set: (k: string, v: unknown) => vars.set(k, v) };
+    const { result: fromSession, statements } = await countStatements(() =>
+      loadResolver(c as unknown as Context, [account])
+    );
+    const fresh = await countStatements(async () => {
+      const resolver = await loadingResolverFor(ctx.user.id);
+      await resolver.load([account]);
+      return resolver;
+    });
+    const fromQuery = fresh.result;
+    expect(statements).toBe(fresh.statements - 1);
+    expect(fromSession.rulesFor(account)).toEqual(fromQuery.rulesFor(account));
+    for (const { id: permission } of PERMISSION_REGISTRY.list) {
+      expect(fromSession.can(permission, account)).toEqual(fromQuery.can(permission, account));
+    }
   });
 
   test('a signed-in request loads its permissions without reading the account again', async () => {
