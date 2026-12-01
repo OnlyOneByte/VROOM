@@ -342,6 +342,23 @@ describe('cost per trip', () => {
     await setUnits('user', MILES, 'EUR');
     expect(find(await insights(), 'costPerTrip')?.sentence).toContain('€0.08 per mile');
   });
+
+  test('writes the average and the business share in the user locale', async () => {
+    await seedTrips(3);
+    const sentence = find(await insights({ locale: 'de-DE' }), 'costPerTrip')?.sentence;
+    expect(sentence?.replace(/\s/g, ' ')).toBe(
+      'Your average trip is 20 mi, at 0,08 $ per mile in running costs. 50 % of trip distance was for business.'
+    );
+  });
+
+  test('groups a long average trip in the user locale', async () => {
+    await seedTrips(0);
+    for (const [i, distance] of [1200, 1300, 1400].entries()) {
+      await trip(CAMRY.id, `2025-0${4 + i}-10T12:00:00Z`, 10_100 + i * 100, distance, 'personal');
+    }
+    const sentence = find(await insights({ locale: 'de-DE' }), 'costPerTrip')?.sentence;
+    expect(sentence).toStartWith('Your average trip is 1.300 mi');
+  });
 });
 
 describe('cheapest station', () => {

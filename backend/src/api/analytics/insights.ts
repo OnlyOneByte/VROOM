@@ -6,7 +6,7 @@ import { ELECTRIC_FUEL_TYPES } from '../../db/types';
 import { DatabaseError } from '../../errors';
 import { DEFAULT_UNIT_PREFERENCES, parseUnitPreferences, type UnitPreferences } from '../../types';
 import { logger } from '../../utils/logger';
-import { formatDateIn, formatMoneyIn, minorUnitScale } from '../../utils/money';
+import { formatDateIn, formatMoneyIn, formatNumberIn, minorUnitScale } from '../../utils/money';
 import { convertDistance, convertVolume } from '../../utils/unit-conversions';
 import { ownedVehiclesScope } from '../../utils/vehicle-access';
 import {
@@ -55,6 +55,8 @@ interface Context {
   cars: Car[];
   userUnits: UnitPreferences;
   money: (minor: number) => string;
+  number: (value: number) => string;
+  percent: (value: number) => string;
   scale: number;
 }
 
@@ -278,6 +280,9 @@ export class AnalyticsInsightsRepository {
         units: parseUnitPreferences(r.units) ?? { ...DEFAULT_UNIT_PREFERENCES },
       })),
       money: (minor) => formatMoneyIn(query.locale, minor, currency),
+      number: (value) => formatNumberIn(query.locale, value),
+      percent: (value) =>
+        formatNumberIn(query.locale, value / 100, { style: 'percent', maximumFractionDigits: 0 }),
       scale: minorUnitScale(currency),
     };
   }
@@ -378,7 +383,7 @@ export class AnalyticsInsightsRepository {
     if (!pick) return null;
     const record =
       pick.best > pick.days
-        ? ` Its longest stretch was ${pick.best} days.`
+        ? ` Its longest stretch was ${ctx.number(pick.best)} days.`
         : ' That is its longest stretch yet.';
     return {
       id: 'repairFree',
@@ -441,7 +446,7 @@ export class AnalyticsInsightsRepository {
       title: 'Winter penalty',
       value: pick.penalty,
       unit: 'percent',
-      sentence: `${pick.car.name} uses ${pick.penalty}% more ${amount === 'kWh' ? 'kWh' : `${amount}s`} per ${distance} in ${months} than in the rest of the year.`,
+      sentence: `${pick.car.name} uses ${ctx.percent(pick.penalty)} more ${amount === 'kWh' ? 'kWh' : `${amount}s`} per ${distance} in ${months} than in the rest of the year.`,
       query: {
         metric: pick.energy === 'electric' ? 'evEfficiency' : 'mpg',
         per: 'month',
@@ -487,7 +492,7 @@ export class AnalyticsInsightsRepository {
       title: 'Cost per trip',
       value: round(cost) / ctx.scale,
       unit: 'money',
-      sentence: `Your average trip is ${round(average)} ${short}, at ${ctx.money(perDistance)} per ${DISTANCE_WORD[user] ?? 'mile'} in running costs.${share > 0 ? ` ${share}% of trip distance was for business.` : ''}`,
+      sentence: `Your average trip is ${ctx.number(round(average))} ${short}, at ${ctx.money(perDistance)} per ${DISTANCE_WORD[user] ?? 'mile'} in running costs.${share > 0 ? ` ${ctx.percent(share)} of trip distance was for business.` : ''}`,
       query: { metric: 'costPerDistance', per: 'month', split: 'vehicle' },
     };
   }
@@ -526,7 +531,7 @@ export class AnalyticsInsightsRepository {
       title: 'Cheapest station',
       value: round(price) / ctx.scale,
       unit: 'moneyPerVolume',
-      sentence: `${station.name} averaged ${ctx.money(price)} per ${unit}${grade ? ` of ${grade}` : ''} over ${station.n} fill-ups, ${ctx.money(otherPrice - price)} less than your other stations.`,
+      sentence: `${station.name} averaged ${ctx.money(price)} per ${unit}${grade ? ` of ${grade}` : ''} over ${ctx.number(station.n)} fill-ups, ${ctx.money(otherPrice - price)} less than your other stations.`,
       query: { metric: 'cost', per: 'month', split: 'fuelType' },
     };
   }

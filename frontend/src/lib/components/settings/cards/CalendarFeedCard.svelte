@@ -47,8 +47,8 @@
 	const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 	const locale = currentLocale();
 
-	function withTimeZone<T>(
-		send: (_zone: { timeZone?: string; locale?: string }) => Promise<T>
+	function withBrowserSettings<T>(
+		send: (_browser: { timeZone?: string; locale?: string }) => Promise<T>
 	): Promise<T> {
 		return send({ timeZone, locale }).catch(e =>
 			e instanceof ApiError && e.statusCode === 400 ? send({}) : Promise.reject(e)
@@ -69,7 +69,9 @@
 	async function createLink() {
 		busy = true;
 		try {
-			const created = await withTimeZone(zone => calendarApi.createFeed({ ...options, ...zone }));
+			const created = await withBrowserSettings(browser =>
+				calendarApi.createFeed({ ...options, ...browser })
+			);
 			feed = created.feed;
 			link = absoluteApiUrl(created.path);
 		} catch (e) {
@@ -85,7 +87,9 @@
 		options = { ...options, [key]: value };
 		if (!feed) return;
 		try {
-			feed = await withTimeZone(zone => calendarApi.updateOptions({ [key]: value, ...zone }));
+			feed = await withBrowserSettings(browser =>
+				calendarApi.updateOptions({ [key]: value, ...browser })
+			);
 		} catch (e) {
 			options = { ...options, [key]: previous };
 			appStore.showError(`Couldn't save that. ${userFacingErrorMessage(e)}`);
