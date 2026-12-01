@@ -241,7 +241,7 @@
 <div class="relative max-sm:-mx-4">
 	<div
 		bind:this={bar}
-		class="flex items-center gap-2 max-sm:snap-x max-sm:overflow-x-auto max-sm:px-4 max-sm:py-0.5 max-sm:[scrollbar-width:none] max-sm:[&_button]:shrink-0 max-sm:[&_button]:snap-start max-sm:[&_button]:scroll-ml-4 sm:flex-wrap"
+		class="flex items-center gap-2 max-sm:snap-x max-sm:overflow-x-auto max-sm:px-4 max-sm:py-1 max-sm:[scrollbar-width:none] max-sm:[&_button]:shrink-0 max-sm:[&_button]:snap-start max-sm:[&_button]:scroll-ml-4 sm:flex-wrap"
 		role="group"
 		aria-label="Chart options"
 	>
@@ -257,7 +257,7 @@
 		{@render filters?.()}
 		<Button
 			variant="outline"
-			class="h-10 gap-1.5 rounded-full px-4 {copied ? '' : 'max-sm:w-10 max-sm:px-0'}"
+			class="relative h-10 gap-1.5 rounded-full px-4 {copied ? '' : 'max-sm:w-10 max-sm:px-0'}"
 			onclick={copyLink}
 		>
 			{#if copied === 'done'}
@@ -275,8 +275,8 @@
 				Reset
 			</Button>
 		{/if}
-		<span class="sr-only" aria-live="polite">
-			{copied === 'done' ? 'Link copied' : copied === 'failed' ? "Couldn't copy the link" : ''}
-		</span>
 	</div>
+	<span class="sr-only" aria-live="polite">
+		{copied === 'done' ? 'Link copied' : copied === 'failed' ? "Couldn't copy the link" : ''}
+	</span>
 </div>

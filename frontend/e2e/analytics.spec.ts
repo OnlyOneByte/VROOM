@@ -4,7 +4,6 @@ import { ANALYTICS_SUMMARY, addSessionCookie, mockApi } from './support/mock-api
 import { AUGUST, MOCK_YEAR, mockAnalytics } from './support/mock-analytics';
 import { scanA11y } from './support/axe';
 
-
 async function openGroup(page: Page, title: string) {
 	const summary = page
 		.locator('summary')
@@ -89,7 +88,7 @@ test.describe('Analytics', () => {
 		await page.setViewportSize({ width: 375, height: 812 });
 		await mockAnalytics(page);
 		await page.goto('/analytics');
-		const chart = page.getByRole('heading', { name: 'Total cost per month by category' });
+		const chart = page.getByRole('heading', { name: 'Running cost per month by category' });
 		await expect(chart).toBeVisible();
 
 		const options = await page.getByRole('group', { name: 'Chart options' }).boundingBox();
