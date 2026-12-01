@@ -38,7 +38,6 @@
 		vehicles?: Vehicle[];
 		showVehicleColumn?: boolean;
 		canWrite?: boolean;
-		canDeleteEntry?: (_expense: Expense) => boolean;
 		returnTo?: string;
 		onDelete?: (_expense: Expense) => Promise<void>;
 		emptyTitle?: string;
@@ -69,7 +68,6 @@
 		vehicles = [],
 		showVehicleColumn = true,
 		canWrite = true,
-		canDeleteEntry,
 		returnTo = '/expenses',
 		onDelete: onDeleteProp,
 		emptyTitle = 'No expenses yet',
@@ -111,9 +109,10 @@
 	$effect(() => rememberSeenExpenses(allExpenses));
 
 	let onDelete = $derived(authStore.user?.demo !== true ? onDeleteProp : undefined);
-	const canDelete = (entries: Expense[]) =>
-		onDelete !== undefined &&
-		entries.every(entry => (canDeleteEntry ? canDeleteEntry(entry) : canWrite));
+	const allows = (entries: Expense[], flag: 'canEdit' | 'canDelete') =>
+		entries.every(entry => entry[flag] ?? (!entry.groupId && canWrite));
+	const canEdit = (entries: Expense[]) => allows(entries, 'canEdit');
+	const canDelete = (entries: Expense[]) => onDelete !== undefined && allows(entries, 'canDelete');
 
 	let vehicleMap = $derived(new Map(vehicles.map(v => [v.id, v])));
 
@@ -225,7 +224,7 @@
 		rows={tableRows}
 		{vehicleMap}
 		{showVehicleColumn}
-		{canWrite}
+		{canEdit}
 		{canDelete}
 		{returnTo}
 		{categoryFilter}
@@ -244,7 +243,7 @@
 		rows={tableRows}
 		{vehicleMap}
 		{showVehicleColumn}
-		{canWrite}
+		{canEdit}
 		{canDelete}
 		{returnTo}
 		{scrollHeight}
