@@ -23,6 +23,7 @@
 		CollapsibleTrigger
 	} from '#lib/components/ui/collapsible/index.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
+	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import {
@@ -37,6 +38,20 @@
 		BackupFileInfo,
 		RestoreDroppedReason
 	} from '#lib/types/index.ts';
+
+	const sum = (counts: Record<string, number>) =>
+		Object.values(counts).reduce((total, count) => total + count, 0);
+
+	function announceRestored(result: RestoreResult) {
+		if (result.imported && result.kept) {
+			const added = sum(result.imported);
+			appStore.showSuccess(
+				`Added ${added === 1 ? '1 record' : `${added} records`} from the backup. ${sum(result.kept)} already here or skipped.`
+			);
+		} else if (result.imported) {
+			appStore.showSuccess(`Successfully restored ${sum(result.imported)} records`);
+		}
+	}
 
 	type FlowType = 'file' | 'provider';
 
@@ -268,6 +283,7 @@
 				throw new Error('Invalid restore configuration');
 			}
 			restoring = false;
+			announceRestored(result);
 			onRestore(result);
 			const dropped = result.grants?.dropped ?? [];
 			if (dropped.length === 0) {
@@ -400,6 +416,15 @@
 	});
 
 	let hasProviderOptions = $derived(backupProviders.length > 0 || sheetsSyncEnabled);
+	let fileInput = $state<HTMLInputElement | null>(null);
+
+	$effect(() => {
+		if (open && step === 1 && !hasProviderOptions) {
+			flowType = 'file';
+			step = 2;
+			void tick().then(() => fileInput?.focus());
+		}
+	});
 </script>
 
 <Dialog.Root
@@ -492,7 +517,13 @@
 			{#if step === 2 && flowType === 'file'}
 				<div class="space-y-3">
 					<Label for="backup-file">Backup file</Label>
-					<Input id="backup-file" type="file" accept=".zip" onchange={handleFileUpload} />
+					<Input
+						bind:ref={fileInput}
+						id="backup-file"
+						type="file"
+						accept=".zip"
+						onchange={handleFileUpload}
+					/>
 					{#if isProcessing}
 						<div class="flex items-center gap-2 text-sm text-muted-foreground">
 							<LoaderCircle class="h-4 w-4 animate-spin" /><span>Generating preview...</span>
@@ -694,7 +725,7 @@
 		</div>
 
 		<Dialog.Footer class="flex gap-2">
-			{#if step > 1 && step < 4}
+			{#if step > 1 && step < 4 && !(step === 2 && !hasProviderOptions)}
 				<Button variant="ghost" onclick={handleBack} disabled={isProcessing}>
 					<ArrowLeft aria-hidden="true" />Back
 				</Button>
