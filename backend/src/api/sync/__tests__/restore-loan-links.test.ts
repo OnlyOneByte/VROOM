@@ -95,8 +95,19 @@ describe('restore keeps loan payments on the loan’s own car', () => {
     const { backupService } = await services();
     const zip = await backupService.exportAsZip(ctx.user.id);
     const details = await refusal(zip, 'replace');
-    expect(details).toContain('loan-split-first');
-    expect(details).toContain('split across vehicles');
+    expect(details.match(/split across vehicles/g)).toHaveLength(1);
+    expect(details).toContain('Split loan-split ');
+  });
+
+  test('merge keeps a payment on the loan’s own car (control)', async () => {
+    await payment('own-car-payment', first);
+    const { backupService, restoreService } = await services();
+    const zip = await backupService.exportAsZip(ctx.user.id);
+    await ctx.sql.run("DELETE FROM expenses WHERE id = 'own-car-payment'");
+
+    const result = await restoreService.restoreFromBackup(ctx.user.id, zip, 'merge');
+    expect(result.success, JSON.stringify(result)).toBe(true);
+    expect(await expenseIds()).toEqual(['own-car-payment']);
   });
 
   test('merge reads the loan’s car from the database, not the backup', async () => {
