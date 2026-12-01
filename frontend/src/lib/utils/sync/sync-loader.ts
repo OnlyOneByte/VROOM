@@ -55,6 +55,7 @@ export async function fetchLastSyncTime(): Promise<void> {
 export const SYNC_RETRY_MS = 30000;
 export const LOAD_FAILURES_BEFORE_RELOAD = 3;
 export const RELOAD_TOAST_ID = 'sync-code-reload';
+export const SYNC_WAIT_CAP_MS = 1500;
 
 type SyncManager = Awaited<ReturnType<typeof loadSyncManager>>;
 
@@ -72,7 +73,8 @@ export function loadSyncManager() {
 }
 
 export function withSyncManager(run: (manager: SyncManager) => unknown): Promise<void> {
-	return loadSyncManager().then(
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const loaded = loadSyncManager().then(
 		manager => {
 			run(manager);
 		},
@@ -80,6 +82,10 @@ export function withSyncManager(run: (manager: SyncManager) => unknown): Promise
 			if (import.meta.env.DEV) console.error('Failed to load the sync code:', error);
 		}
 	);
+	const capped = new Promise<void>(resolve => {
+		timer = setTimeout(resolve, SYNC_WAIT_CAP_MS);
+	});
+	return Promise.race([loaded, capped]).finally(() => clearTimeout(timer));
 }
 
 function promptReload() {

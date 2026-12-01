@@ -88,6 +88,11 @@ fails the format check, so the backend refuses to start with it. Keep the compos
 root next to `.env`: Compose reads `.env` from the compose file's own directory, not from your
 shell's.
 
+This guide puts Caddy in front of the stack instead of a Cloudflare Tunnel, so delete the
+`cloudflared` service from `docker-compose.yml`: with no tunnel token it exits on start and is
+restarted forever. Set `TRUSTED_PROXY_IPS=172.30.0.1` in `.env`, the stack network's gateway that
+Caddy's connections arrive from, so rate limits apply per visitor.
+
 ```bash
 docker compose up -d
 ```
