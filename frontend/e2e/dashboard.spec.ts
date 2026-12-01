@@ -192,4 +192,59 @@ test.describe('Dashboard', () => {
 
 		await expect(page.getByTestId('trend-insight')).toHaveText('Highest: August 2026, $812.00.');
 	});
+
+	test.describe('in forced colors', () => {
+		const systemColor = (page: Page, name: string) =>
+			page.evaluate(color => {
+				const probe = document.createElement('div');
+				probe.style.cssText = `forced-color-adjust:none;background-color:${color}`;
+				document.body.append(probe);
+				const value = getComputedStyle(probe).backgroundColor;
+				probe.remove();
+				return value;
+			}, name);
+
+		test.beforeEach(async ({ page }) => {
+			await page.emulateMedia({ forcedColors: 'active' });
+			await mockDashboard(page);
+			await page.goto('/dashboard');
+		});
+
+		test('every spend split segment is drawn, side by side', async ({ page }) => {
+			const segments = page.getByTestId('dashboard-split-bar').locator('[data-slot="bar-segment"]');
+			await expect(segments.first()).toBeVisible();
+			const canvasText = await systemColor(page, 'CanvasText');
+			const fills = await segments.evaluateAll(els => els.map(el => getComputedStyle(el).backgroundColor));
+			expect(fills.length).toBeGreaterThan(1);
+			expect(new Set(fills)).toEqual(new Set([canvasText]));
+			const boxes = (await segments.evaluateAll(els => els.map(el => el.getBoundingClientRect().toJSON()))) as DOMRect[];
+			for (const [i, box] of boxes.entries()) {
+				expect(box.width).toBeGreaterThan(0);
+				if (i > 0) expect(box.x).toBeGreaterThanOrEqual(boxes[i - 1].x + boxes[i - 1].width);
+			}
+		});
+
+		test('a leftover segment is an outline and a progress bar keeps its track and fill', async ({ page }) => {
+			await page.evaluate(() => {
+				const host = document.createElement('div');
+				host.innerHTML = `<div style="display:flex;height:8px;width:200px">
+					<span data-slot="bar-segment" style="width:50%"></span>
+					<span data-slot="bar-segment" data-remainder style="width:50%"></span></div>
+					<div data-slot="progress" style="height:8px;width:200px">
+					<div data-slot="progress-indicator" style="height:100%;width:40%"></div></div>`;
+				host.id = 'hc-probe';
+				document.body.append(host);
+			});
+			const [canvas, canvasText] = [await systemColor(page, 'Canvas'), await systemColor(page, 'CanvasText')];
+			const css = (selector: string, prop: string) =>
+				page.locator(`#hc-probe ${selector}`).evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop);
+
+			expect(await css('[data-slot="bar-segment"]:not([data-remainder])', 'background-color')).toBe(canvasText);
+			expect(await css('[data-remainder]', 'background-color')).toBe(canvas);
+			expect(await css('[data-remainder]', 'border-top-width')).toBe('1px');
+			expect(await css('[data-remainder]', 'border-top-color')).toBe(canvasText);
+			expect(await css('[data-slot="progress"]', 'border-top-width')).toBe('1px');
+			expect(await css('[data-slot="progress-indicator"]', 'background-color')).toBe(canvasText);
+		});
+	});
 });

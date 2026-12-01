@@ -212,6 +212,11 @@
 			background-color: CanvasText !important;
 			border-inline-end: 2px solid Canvas;
 		}
+
+		[data-slot='bar-segment'][data-remainder] {
+			background-color: Canvas !important;
+			border: 1px solid CanvasText;
+		}
 	}
 
 	body {

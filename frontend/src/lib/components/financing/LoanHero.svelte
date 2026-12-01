@@ -120,6 +120,7 @@
 						class="rounded-full {part.bar}"
 						style:width="{(part.amount / splitTotal) * 100}%"
 						data-part={part.key}
+						data-remainder={part.key === 'left' ? '' : undefined}
 					></div>
 				{/each}
 			</div>
