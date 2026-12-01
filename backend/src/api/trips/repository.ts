@@ -34,6 +34,25 @@ function readableTripsScope(readable: readonly ReadableVehicle[]): SQL {
   ) as SQL;
 }
 
+export interface TripSpan {
+  vehicleId: string;
+  userId: string;
+  start: number;
+  end: number;
+  excludeTripId?: string;
+}
+
+export function overlapping(span: TripSpan): SQL | undefined {
+  return and(
+    eq(trips.vehicleId, span.vehicleId),
+    eq(trips.userId, span.userId),
+    lt(trips.startOdometer, trips.endOdometer),
+    lt(trips.startOdometer, span.end),
+    gt(trips.endOdometer, span.start),
+    span.excludeTripId ? ne(trips.id, span.excludeTripId) : undefined
+  );
+}
+
 interface TripFilters {
   vehicleId?: string;
   purpose?: string;
@@ -58,23 +77,11 @@ export class TripRepository extends BaseRepository<Trip, NewTrip> {
     return row ?? null;
   }
 
-  async findOverlapping(
-    span: { vehicleId: string; userId: string; start: number; end: number; excludeTripId?: string },
-    db: AsyncHandle = this.db
-  ): Promise<Trip | null> {
+  async findOverlapping(span: TripSpan, db: AsyncHandle = this.db): Promise<Trip | null> {
     return db
       .select()
       .from(trips)
-      .where(
-        and(
-          eq(trips.vehicleId, span.vehicleId),
-          eq(trips.userId, span.userId),
-          lt(trips.startOdometer, trips.endOdometer),
-          lt(trips.startOdometer, span.end),
-          gt(trips.endOdometer, span.start),
-          span.excludeTripId ? ne(trips.id, span.excludeTripId) : undefined
-        )
-      )
+      .where(overlapping(span))
       .limit(1)
       .then((rows) => rows[0] ?? null);
   }

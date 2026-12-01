@@ -265,6 +265,14 @@ export function insertSelectFields(
   return fields;
 }
 
+export function insertSelect(table: Table, data: Record<string, unknown>, from: SQL): SQL {
+  const columns = Object.values(getTableColumns(table)).map((column) =>
+    sql.identifier(column.name)
+  );
+  const values = Object.values(insertSelectFields(table, data));
+  return sql`insert into ${table} (${sql.join(columns, sql`, `)}) select ${sql.join(values, sql`, `)} ${from}`;
+}
+
 export function rawJsonValue<T>(value: unknown): T | null {
   if (value == null || value === '') return null;
   return (typeof value === 'string' ? JSON.parse(value) : value) as T;

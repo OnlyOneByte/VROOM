@@ -8,6 +8,8 @@
 		class?: string;
 		align?: 'start' | 'center' | 'end';
 		sideOffset?: number;
+		collisionPadding?: number;
+		collisionBoundary?: Element | null;
 		children?: Snippet;
 		onOpenAutoFocus?: (_event: Event) => void;
 		onCloseAutoFocus?: (_event: Event) => void;
