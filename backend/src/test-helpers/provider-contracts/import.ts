@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { buildImportPlan, type ImportVehicle } from '../../api/expenses/import-csv';
+import {
+  buildImportPlan,
+  CsvImportError,
+  type ImportableExpense,
+  type ImportVehicle,
+} from '../../api/expenses/import-csv';
+import { CsvMappingError } from '../../api/expenses/import-mapping';
 import {
   detectImportFormat,
   type ImportFormat,
@@ -10,6 +16,9 @@ import { DistanceUnit, VolumeUnit } from '../../types';
 export interface ImportContractSubject {
   sample: string;
   rows: number;
+  first: Pick<ImportableExpense, 'category' | 'expenseAmount' | 'mileage' | 'volume'> & {
+    day: string;
+  };
 }
 
 const VEHICLE: ImportVehicle = {
@@ -29,7 +38,15 @@ const OPTIONS: ImportFormatOptions = {
   timeZone: 'UTC',
 };
 
-const NOT_AN_EXPORT = 'Date,Vehicle,Category,Amount,Notes\n2026-03-01,Daily Driver,fuel,40.00,x\n';
+const NOT_AN_EXPORT = [
+  'Date,Vehicle,Category,Amount,Notes\n2026-03-01,Daily Driver,fuel,40.00,x\n',
+  'Date,Odometer,Amount,Notes\n2026-03-01,30000,40.00,x\n',
+];
+
+function expectUserFacingError(error: unknown): void {
+  expect(error instanceof CsvMappingError || error instanceof CsvImportError).toBe(true);
+  expect((error as Error).message).not.toBe('');
+}
 
 function plan(format: ImportFormat, text: string) {
   const native = format.toNativeCsv(text, OPTIONS);
@@ -40,8 +57,7 @@ function readyRows(format: ImportFormat, text: string): number {
   try {
     return plan(format, text).readyCount;
   } catch (error) {
-    expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).not.toBe('');
+    expectUserFacingError(error);
     return 0;
   }
 }
@@ -68,7 +84,7 @@ export function describeImportContract(
       for (const [id, other] of Object.entries(others)) {
         expect(format.detect(other.sample), id).toBe(false);
       }
-      expect(format.detect(NOT_AN_EXPORT)).toBe(false);
+      for (const text of NOT_AN_EXPORT) expect(format.detect(text), text).toBe(false);
       expect(format.detect('')).toBe(false);
     });
 
@@ -78,10 +94,18 @@ export function describeImportContract(
       expect(errors).toEqual([]);
       expect(result.readyCount).toBe(subject.rows);
       for (const row of result.rows) expect(row.expense?.vehicleId).toBe(VEHICLE.id);
+      const first = result.rows[0]?.expense;
+      expect({
+        category: first?.category,
+        expenseAmount: first?.expenseAmount,
+        mileage: first?.mileage,
+        volume: first?.volume,
+        day: first?.date.toISOString().slice(0, 10),
+      }).toEqual(subject.first);
     });
 
     test('a file that is not its export imports nothing, or fails with a message', () => {
-      expect(readyRows(format, NOT_AN_EXPORT)).toBe(0);
+      for (const text of NOT_AN_EXPORT) expect(readyRows(format, text), text).toBe(0);
     });
 
     test('a file cut off mid-row never imports more than it should, and flags what it drops', () => {
@@ -91,8 +115,7 @@ export function describeImportContract(
         const notReady = result.rows.filter((row) => row.status === 'error');
         for (const row of notReady) expect(row.message ?? '').not.toBe('');
       } catch (error) {
-        expect(error).toBeInstanceOf(Error);
-        expect((error as Error).message).not.toBe('');
+        expectUserFacingError(error);
       }
     });
   });

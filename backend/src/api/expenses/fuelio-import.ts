@@ -80,14 +80,20 @@ function splitSections(text: string): Record<string, string> {
 
 function parseBlock(block: string | undefined): Record<string, string>[] {
   if (!block?.trim()) return [];
-  return parse(block, {
-    bom: true,
-    delimiter: csvDelimiter(block),
-    columns: true,
-    skip_empty_lines: true,
-    trim: true,
-    relax_column_count: true,
-  }) as Record<string, string>[];
+  try {
+    return parse(block, {
+      bom: true,
+      delimiter: csvDelimiter(block),
+      columns: true,
+      skip_empty_lines: true,
+      trim: true,
+      relax_column_count: true,
+    }) as Record<string, string>[];
+  } catch (err) {
+    throw new FuelioParseError(
+      `Could not read the Fuelio export: ${err instanceof Error ? err.message : 'unknown error'}`
+    );
+  }
 }
 
 function findKey(record: Record<string, string> | undefined, re: RegExp): string | undefined {

@@ -293,7 +293,17 @@ const FUELIO_EXPORT = `"## Vehicle"
 `;
 
 const IMPORT_SUBJECTS: Record<string, ImportContractSubject> = {
-  fuelio: { sample: FUELIO_EXPORT, rows: 3 },
+  fuelio: {
+    sample: FUELIO_EXPORT,
+    rows: 3,
+    first: {
+      category: 'fuel',
+      expenseAmount: 6890,
+      mileage: 28092,
+      volume: 11.122,
+      day: '2024-01-05',
+    },
+  },
   fuelly: {
     sample: [
       'Date,Odometer,Fill Amount,Price,Fuel Type,Notes',
@@ -301,6 +311,7 @@ const IMPORT_SUBJECTS: Record<string, ImportContractSubject> = {
       '03/15/2026,30310,8.5,34.10,Gas,top-up',
     ].join('\n'),
     rows: 2,
+    first: { category: 'fuel', expenseAmount: 3600, mileage: 30000, volume: 9, day: '2026-03-01' },
   },
   drivvo: {
     sample: [
@@ -309,6 +320,13 @@ const IMPORT_SUBJECTS: Record<string, ImportContractSubject> = {
       '15/03/2026,48790,49.30,1.45,34,Gas,top-up',
     ].join('\n'),
     rows: 2,
+    first: {
+      category: 'fuel',
+      expenseAmount: 5200,
+      mileage: 30000,
+      volume: 8.982,
+      day: '2026-03-01',
+    },
   },
   'simply-auto': {
     sample: [
@@ -317,6 +335,13 @@ const IMPORT_SUBJECTS: Record<string, ImportContractSubject> = {
       '50089,Ford EcoSport,1100.0,0.0,0,0,3000.0,0.0,0.0,0.0,null,TALERA FORD,,21,1,2020,,18.66294,73.774527,1,Oil change',
     ].join('\n'),
     rows: 2,
+    first: {
+      category: 'fuel',
+      expenseAmount: 402250,
+      mileage: 1000,
+      volume: 50,
+      day: '2020-01-20',
+    },
   },
 };
 
