@@ -210,6 +210,9 @@ export const ANALYTICS_SUMMARY = {
 	}
 };
 
+const OWNER_ACTIONS = { canEdit: true, canDelete: true };
+const withOwnerActions = <T extends object>(expense: T) => ({ ...OWNER_ACTIONS, ...expense });
+
 export async function fulfillData(route: Route, data: unknown, status = 200) {
 	await route.fulfill({
 		status,
@@ -390,6 +393,7 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 					{
 						id: 'expense-created',
 						userId: E2E_USER.id,
+						...OWNER_ACTIONS,
 						tags: [],
 						createdAt: '2024-03-20T12:00:00.000Z',
 						updatedAt: '2024-03-20T12:00:00.000Z',
@@ -398,14 +402,14 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 					201
 				);
 			}
-			return fulfillPage(route, expenses);
+			return fulfillPage(route, expenses.map(withOwnerActions));
 		}
 		const expenseId = /^\/expenses\/([^/]+)$/.exec(path)?.[1];
 		if (expenseId) {
 			if (method === 'DELETE') return fulfillData(route, { success: true });
 			const match = (expenses as Array<{ id: string }>).find(e => e.id === expenseId);
 			return match
-				? fulfillData(route, match)
+				? fulfillData(route, withOwnerActions(match))
 				: fulfillError(route, 404, `No expense fixture for ${expenseId}`);
 		}
 
