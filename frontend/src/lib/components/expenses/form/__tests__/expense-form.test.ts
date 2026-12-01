@@ -866,6 +866,15 @@ describe('ExpenseForm edit mode', () => {
 		);
 		expect(await screen.findByRole('button', { name: /upload/i })).toBeEnabled();
 		await vi.waitFor(() => expect(field('description')).toBeDisabled());
+		const removeTag = screen.getByRole('button', { name: 'Remove oil tag' });
+		expect(removeTag).toBeDisabled();
+		expect(removeTag).toHaveClass('disabled:hidden');
+		expect(field('amount').closest('fieldset')?.className).toContain(
+			'[&_[data-slot=tag-box]:has(input:disabled)]:opacity-100'
+		);
+		expect(field('amount').closest('fieldset')?.className).toContain(
+			'[&_button[aria-haspopup]:disabled]:opacity-100'
+		);
 		await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
 		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/expenses'));
 		expect(updateExpense).not.toHaveBeenCalled();

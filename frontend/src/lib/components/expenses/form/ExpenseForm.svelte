@@ -751,7 +751,7 @@
 					aria-describedby={mayEdit ? undefined : 'read-only-note'}
 					class="min-w-0 {quickAdd ? 'space-y-4 sm:space-y-6' : 'space-y-5'} {mayEdit
 						? ''
-						: '[&_[role=combobox]:disabled]:opacity-100 [&_button[aria-haspopup]:disabled]:opacity-100 [&_div:has(input:disabled)]:opacity-100 [&_input:disabled]:opacity-100 [&_textarea:disabled]:opacity-100'}"
+						: '[&_[role=combobox]:disabled]:opacity-100 [&_button[aria-haspopup]:disabled]:opacity-100 [&_[data-slot=tag-box]:has(input:disabled)]:opacity-100 [&_input:disabled]:opacity-100 [&_textarea:disabled]:opacity-100'}"
 				>
 					{#if quickAdd}
 						{@render amountField()}
