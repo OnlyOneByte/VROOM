@@ -12,8 +12,8 @@ vi.mock('#lib/services/share-api.ts', () => ({
 }));
 
 const people = [
-	{ displayName: 'Alex', owner: true, roles: [] },
-	{ displayName: 'Sam', owner: false, roles: [{ name: 'Editor' }] }
+	{ userId: 'u-alex', displayName: 'Alex', owner: true, roles: [] },
+	{ userId: 'u-sam', displayName: 'Sam', owner: false, roles: [{ name: 'Editor' }] }
 ];
 const capabilities = {
 	permissions: [
@@ -51,6 +51,7 @@ vi.mock('#lib/stores/app.svelte.ts', () => ({
 vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 
 import PeopleTab from '../PeopleTab.svelte';
+import { authStore } from '#lib/stores/auth.svelte.ts';
 
 const onShare = vi.fn();
 const onLeft = vi.fn();
@@ -158,6 +159,30 @@ describe('People tab', () => {
 		expect(screen.queryByText(/^Loan and insurance:/)).toBeNull();
 	});
 
+	test("a member's own row is marked (you), and one line says what their level lets them do", async () => {
+		authStore.setUser({
+			id: 'u-sam',
+			email: 'sam@example.com',
+			displayName: 'Sam',
+			createdAt: '2026-01-01T00:00:00Z',
+			updatedAt: '2026-01-01T00:00:00Z'
+		});
+		mount(member({ level: 'editor' }));
+
+		expect((await screen.findByText('Sam (you)')).closest('li')).toHaveTextContent('Sam (you) Editor');
+		expect(screen.getByTestId('own-access')).toHaveTextContent(
+			"You're an Editor: you can add and edit entries, log trips and add photos."
+		);
+		authStore.clearUser();
+	});
+
+	test('the owner sees no line about their own access', async () => {
+		mount();
+
+		expect(await screen.findByRole('button', { name: 'Share' })).toBeInTheDocument();
+		expect(screen.queryByTestId('own-access')).toBeNull();
+	});
+
 	test('leaving asks first, then declines the share', async () => {
 		mount(member());
 
@@ -192,5 +217,24 @@ describe('People tab', () => {
 				.map(c => c.textContent?.trim())
 		).toEqual(['No', 'Yes', 'Yes']);
 		expect(within(table).queryByText('Delete the vehicle')).toBeNull();
+	});
+
+	test('the role table groups rows by area, like the permissions sheet, each under its own heading', async () => {
+		mount(member());
+
+		await fireEvent.click(await screen.findByRole('button', { name: 'What each role can do' }));
+		const table = await screen.findByRole('table');
+		const groups = within(table)
+			.getAllByRole('rowgroup')
+			.slice(1)
+			.map(group =>
+				within(group)
+					.getAllByRole('row')
+					.map(row => [...row.children].map(cell => cell.textContent?.trim()).join('|'))
+			);
+		expect(groups).toEqual([
+			['Expenses', 'Add expenses|No|Yes|Yes'],
+			['Car', 'See the vehicle|Yes|Yes|Yes']
+		]);
 	});
 });
