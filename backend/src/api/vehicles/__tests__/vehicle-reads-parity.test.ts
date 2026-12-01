@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { appContext } from '../../../app-context';
-import { expenses, vehicleShares } from '../../../db/schema';
+import { ACTIVE_DIALECT } from '../../../db/dialect/active';
+import { expenses, vehicleShares, vehicles } from '../../../db/schema';
 import { traceStatements } from '../../../db/statement-count';
 import * as auth from '../../../middleware/auth';
 import * as grants from '../../../permissions/grants';
@@ -180,6 +181,36 @@ describe('vehicle page and list reads', () => {
         }
       }
     }
+  });
+
+  test('cars created in the same second keep their insertion order', async () => {
+    const createdAt = new Date('2025-01-01T00:00:00Z');
+    for (const [id, nickname] of [
+      ['zz-tied-first', 'first'],
+      ['aa-tied-second', 'second'],
+    ]) {
+      await appContext().asyncDb.insert(vehicles).values({
+        id,
+        userId: ctx.user.id,
+        make: 'Make',
+        model: 'Model',
+        year: 2020,
+        nickname,
+        createdAt,
+      });
+    }
+    const order = (list: unknown) =>
+      (list as { data: { id: string }[] }).data
+        .map((v) => v.id)
+        .filter((id) => id.includes('-tied-'));
+    const expected =
+      ACTIVE_DIALECT === 'sqlite'
+        ? ['zz-tied-first', 'aa-tied-second']
+        : ['aa-tied-second', 'zz-tied-first'];
+    const fast = await body(ctx.authed, '/api/v1/vehicles');
+    const slow = await slowPath(() => body(ctx.authed, '/api/v1/vehicles'));
+    expect(order(fast.body)).toEqual(expected);
+    expect(order(slow.body)).toEqual(expected);
   });
 
   test('a page past the end still reports the total', async () => {

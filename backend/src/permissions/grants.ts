@@ -12,7 +12,14 @@ import {
 import type { Context } from 'hono';
 import { appContext } from '../app-context';
 import type { AsyncAppDatabase, AsyncHandle, AsyncTransaction } from '../db/async-sqlite';
-import { aliasedColumns, decodeAliased, nullColumns, rawAll, sqlFalse } from '../db/dialect';
+import {
+  aliasedColumns,
+  decodeAliased,
+  insertionOrder,
+  nullColumns,
+  rawAll,
+  sqlFalse,
+} from '../db/dialect';
 import { firstRow } from '../db/first-row';
 import {
   permissionOverrides,
@@ -563,6 +570,7 @@ export interface SnapshotRow {
   b: string | null;
   c: string | null;
   d: string | null;
+  e?: unknown;
   [vehicleColumn: `v${number}`]: unknown;
 }
 
@@ -589,17 +597,17 @@ export function snapshotUnion(userId: UserRef, cars: SnapshotCars): SQL {
   const inCars = (column: SQLWrapper): SQL =>
     cars === 'mine' ? sql`${column} in ${carsOfUser(userId)}` : inArray(column as never, ids);
   const parts: SQL[] = [
-    sql`select 'veh' as k, ${vehicles.id} as a, ${vehicles.userId} as b, ${ownDriver} as c, ${ownerCurrency} as d, ${vehicleCells} from ${vehicles} where ${anyCars ? inCars(vehicles.id) : sqlFalse()}`,
-    sql`select 'srole', ${roles.id}, ${roles.key}, ${builtInFlag}, ${NO_TEXT}, ${noVehicleCells} from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${serverRolesWhere(userId)}`,
-    sql`select 'sover', ${permissionOverrides.permission}, ${permissionOverrides.effect}, ${NO_TEXT}, ${NO_TEXT}, ${noVehicleCells} from ${permissionOverrides} where ${overridesWhere(userId, 'server', null)}`,
-    sql`select 'perm', ${rolePermissions.roleId}, ${rolePermissions.permission}, ${NO_TEXT}, ${NO_TEXT}, ${noVehicleCells} from ${rolePermissions} where ${rolePermissions.roleId} in (select ${roleAssignments.roleId} from ${roleAssignments} where ${eq(roleAssignments.userId, userId)})`,
+    sql`select 'veh' as k, ${vehicles.id} as a, ${vehicles.userId} as b, ${ownDriver} as c, ${ownerCurrency} as d, ${insertionOrder(vehicles, vehicles.id)} as e, ${vehicleCells} from ${vehicles} where ${anyCars ? inCars(vehicles.id) : sqlFalse()}`,
+    sql`select 'srole', ${roles.id}, ${roles.key}, ${builtInFlag}, ${NO_TEXT}, null, ${noVehicleCells} from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${serverRolesWhere(userId)}`,
+    sql`select 'sover', ${permissionOverrides.permission}, ${permissionOverrides.effect}, ${NO_TEXT}, ${NO_TEXT}, null, ${noVehicleCells} from ${permissionOverrides} where ${overridesWhere(userId, 'server', null)}`,
+    sql`select 'perm', ${rolePermissions.roleId}, ${rolePermissions.permission}, ${NO_TEXT}, ${NO_TEXT}, null, ${noVehicleCells} from ${rolePermissions} where ${rolePermissions.roleId} in (select ${roleAssignments.roleId} from ${roleAssignments} where ${eq(roleAssignments.userId, userId)})`,
   ];
   if (anyCars) {
     parts.push(
-      sql`select 'share', ${vehicleShares.vehicleId}, ${NO_TEXT}, ${NO_TEXT}, ${NO_TEXT}, ${noVehicleCells} from ${vehicleShares} where ${and(inCars(vehicleShares.vehicleId), eq(vehicleShares.sharedWithId, userId), eq(vehicleShares.status, 'accepted'))}`,
-      sql`select 'vrole', ${roleAssignments.scopeId}, ${roles.id}, ${roles.key}, ${builtInFlag}, ${noVehicleCells} from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${and(eq(roleAssignments.userId, userId), inCars(roleAssignments.scopeId), eq(roles.scope, 'vehicle'))}`,
-      sql`select 'vover', ${permissionOverrides.scopeId}, ${permissionOverrides.permission}, ${permissionOverrides.effect}, ${NO_TEXT}, ${noVehicleCells} from ${permissionOverrides} where ${and(eq(permissionOverrides.userId, userId), eq(permissionOverrides.scope, 'vehicle'), inCars(permissionOverrides.scopeId))}`,
-      sql`select 'demo', ${roleAssignments.userId}, ${NO_TEXT}, ${NO_TEXT}, ${NO_TEXT}, ${noVehicleCells} from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${and(sql`${roleAssignments.userId} in (select ${vehicles.userId} from ${vehicles} where ${inCars(vehicles.id)})`, isNull(roleAssignments.scopeId), eq(roles.builtIn, true), eq(roles.key, DEMO_ROLE_KEY))}`
+      sql`select 'share', ${vehicleShares.vehicleId}, ${NO_TEXT}, ${NO_TEXT}, ${NO_TEXT}, null, ${noVehicleCells} from ${vehicleShares} where ${and(inCars(vehicleShares.vehicleId), eq(vehicleShares.sharedWithId, userId), eq(vehicleShares.status, 'accepted'))}`,
+      sql`select 'vrole', ${roleAssignments.scopeId}, ${roles.id}, ${roles.key}, ${builtInFlag}, null, ${noVehicleCells} from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${and(eq(roleAssignments.userId, userId), inCars(roleAssignments.scopeId), eq(roles.scope, 'vehicle'))}`,
+      sql`select 'vover', ${permissionOverrides.scopeId}, ${permissionOverrides.permission}, ${permissionOverrides.effect}, ${NO_TEXT}, null, ${noVehicleCells} from ${permissionOverrides} where ${and(eq(permissionOverrides.userId, userId), eq(permissionOverrides.scope, 'vehicle'), inCars(permissionOverrides.scopeId))}`,
+      sql`select 'demo', ${roleAssignments.userId}, ${NO_TEXT}, ${NO_TEXT}, ${NO_TEXT}, null, ${noVehicleCells} from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${and(sql`${roleAssignments.userId} in (select ${vehicles.userId} from ${vehicles} where ${inCars(vehicles.id)})`, isNull(roleAssignments.scopeId), eq(roles.builtIn, true), eq(roles.key, DEMO_ROLE_KEY))}`
     );
   }
   return sql.join(parts, sql` union all `);
@@ -612,6 +620,7 @@ export interface LoadedCar {
   vehicle: Vehicle;
   ownDriverId: string | null;
   ownerCurrency: string | null;
+  insertionOrder: number | string;
 }
 
 function loadedCars(rows: readonly SnapshotRow[]): Map<string, LoadedCar> {
@@ -620,7 +629,12 @@ function loadedCars(rows: readonly SnapshotRow[]): Map<string, LoadedCar> {
       .filter((row) => row.k === 'veh')
       .map((row) => [
         String(row.a),
-        { vehicle: vehicleRowFrom(row), ownDriverId: row.c, ownerCurrency: row.d },
+        {
+          vehicle: vehicleRowFrom(row),
+          ownDriverId: row.c,
+          ownerCurrency: row.d,
+          insertionOrder: typeof row.e === 'number' ? row.e : String(row.e),
+        },
       ])
   );
 }

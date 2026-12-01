@@ -27,6 +27,7 @@ import {
 } from '../../permissions/authorize';
 import {
   carAtCheck,
+  type LoadedCar,
   loadResolver,
   readableCarsAtCheck,
   requestResolver,
@@ -293,9 +294,9 @@ const listVehiclesQuerySchema = z.object({
   include: z.enum(['shared']).optional(),
   timeZone: timeZoneSchema,
 });
-const byCreatedThenId = (a: Vehicle, b: Vehicle): number =>
-  (a.createdAt?.getTime() ?? 0) - (b.createdAt?.getTime() ?? 0) ||
-  (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+const byCreatedThenInserted = (a: LoadedCar, b: LoadedCar): number =>
+  (a.vehicle.createdAt?.getTime() ?? 0) - (b.vehicle.createdAt?.getTime() ?? 0) ||
+  (a.insertionOrder < b.insertionOrder ? -1 : a.insertionOrder > b.insertionOrder ? 1 : 0);
 
 routes.get(
   '/',
@@ -317,10 +318,10 @@ routes.get(
       financing: financed?.get(v.id)?.financing,
     });
     const checkedCars = (keep: (v: Vehicle) => boolean) =>
-      (checked ?? [])
+      [...(checked ?? [])]
+        .sort(byCreatedThenInserted)
         .map((car) => car.vehicle)
         .filter(keep)
-        .sort(byCreatedThenId)
         .map(withFinancing);
     const userVehicles = checked
       ? checkedCars((v) => v.userId === user.id)
