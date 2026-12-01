@@ -40,7 +40,8 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS}
       LOG_LEVEL: ${LOG_LEVEL:-warn}
       # Empty by default: no proxy is trusted. For the tunnel, set TRUSTED_PROXY_IPS=172.30.0.10
-      # and TRUSTED_CLIENT_IP_HEADER=CF-Connecting-IP (see the optional variables below).
+      # and TRUSTED_CLIENT_IP_HEADER=CF-Connecting-IP; for Caddy or nginx on the host instead,
+      # TRUSTED_PROXY_IPS=172.30.0.1 alone (see the optional variables below).
       TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
       TRUSTED_CLIENT_IP_HEADER: ${TRUSTED_CLIENT_IP_HEADER:-}
     restart: unless-stopped
@@ -122,10 +123,14 @@ networks:
   vroom-network:
     driver: bridge
     # Pinned, so the gateway (172.30.0.1) and the tunnel's address stay the same across restarts.
+    # If 172.30.0.0/24 clashes with another network ("Pool overlaps"), pick another /24 and
+    # change the subnet, gateway, ip_range, tunnel address and TRUSTED_PROXY_IPS together.
     ipam:
       config:
         - subnet: 172.30.0.0/24
           gateway: 172.30.0.1
+          # Dynamic addresses come from the upper half only, so no other container can take .10.
+          ip_range: 172.30.0.128/25
 
 # ============================================================================
 # REQUIRED ENVIRONMENT VARIABLES (Add in Portainer UI → Environment variables)
@@ -152,7 +157,7 @@ networks:
 # FRONTEND_PORT=3000             # Host port for frontend
 # TUGTAINER_PORT=3002            # Host port for Tugtainer dashboard
 # LOG_LEVEL=warn                 # error, warn, info, debug
-# TRUSTED_PROXY_IPS=172.30.0.10           # the tunnel; empty trusts no proxy
+# TRUSTED_PROXY_IPS=172.30.0.10           # the tunnel (172.30.0.1 for a proxy on the host); empty trusts no proxy
 # TRUSTED_CLIENT_IP_HEADER=CF-Connecting-IP # the header the tunnel sets
 # PUBLIC_API_URL=                # leave empty behind the tunnel or a single-domain proxy;
 #                                # set it only when frontend and backend are on different origins

@@ -97,7 +97,11 @@ networks:
   vroom-network:
     driver: bridge
     # Pinned, so the gateway (172.30.0.1) and the tunnel's address stay the same across restarts.
+    # If 172.30.0.0/24 clashes with another network ("Pool overlaps"), pick another /24 and
+    # change the subnet, gateway, ip_range, tunnel address and TRUSTED_PROXY_IPS together.
     ipam:
       config:
         - subnet: 172.30.0.0/24
           gateway: 172.30.0.1
+          # Dynamic addresses come from the upper half only, so no other container can take .10.
+          ip_range: 172.30.0.128/25

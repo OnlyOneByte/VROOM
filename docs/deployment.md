@@ -274,7 +274,7 @@ Trust only an address that nothing but your proxy can connect from:
 |---|---|---|---|
 | Backend run directly on the host (no Docker), Caddy or nginx on the same host | `127.0.0.1` | — | `HOST=127.0.0.1` |
 | Backend in the example stack, Caddy or nginx on the host | the stack network's gateway, e.g. `172.30.0.1` with the pinned network below | — | the backend published as `"127.0.0.1:3001:3001"` only. The container sees the gateway, not `127.0.0.1`, for every host connection |
-| Cloudflare Tunnel (`cloudflared` in the stack) | the `cloudflared` container's fixed address, e.g. `172.30.0.10` | `CF-Connecting-IP` | no `ports:` entry for the backend at all, so nothing else reaches it |
+| Cloudflare Tunnel (`cloudflared` in the stack) | the `cloudflared` container's fixed address, e.g. `172.30.0.10` | `CF-Connecting-IP` | nothing but `cloudflared` can hold that address (the example keeps dynamic addresses in the upper half of the subnet with `ip_range`). A backend published on `127.0.0.1` only is fine: those connections come from the gateway, which isn't trusted |
 | Cloudflare proxy in front of either of the first two | as in that row | `CF-Connecting-IP` (Caddy and nginx pass it through unchanged) | ports 80 and 443 firewalled to Cloudflare's published ranges, or a client can reach the proxy directly and set `CF-Connecting-IP` itself |
 
 Never trust a whole private range such as `172.16.0.0/12` while the backend publishes a port: Docker
@@ -296,7 +296,12 @@ networks:
       config:
         - subnet: 172.30.0.0/24
           gateway: 172.30.0.1
+          ip_range: 172.30.0.128/25
 ```
+
+If `172.30.0.0/24` clashes with another network (`docker compose up` reports "Pool overlaps"), pick
+another /24 and change the subnet, gateway, `ip_range`, the tunnel's address and `TRUSTED_PROXY_IPS`
+together.
 
 Upstreams below use `127.0.0.1` rather than `localhost`: the backend binds one loopback
 address (`HOST`, `127.0.0.1` by default), while `localhost` resolves to both families and
