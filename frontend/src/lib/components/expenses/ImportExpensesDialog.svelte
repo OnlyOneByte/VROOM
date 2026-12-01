@@ -81,6 +81,7 @@
 			{/if}
 
 			<ImportPreviewSummary
+				sourceLabel={form.detectedPreset?.label}
 				isPreviewing={form.isPreviewing}
 				preview={form.preview}
 				errorRows={form.errorRows}
