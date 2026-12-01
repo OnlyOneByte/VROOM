@@ -180,7 +180,7 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 		) {
 			rememberEntry();
 			announceAdded(savedToast(state), { clientId, payload: createPayload });
-			withSyncManager(manager => manager.syncSoon());
+			await withSyncManager(manager => manager.syncSoon());
 			gotoDynamic(returnTo);
 		} else if (onlineStatus.current) {
 			const created = await expenseApi.createExpense(createPayload, clientId);
@@ -234,7 +234,7 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 				type: 'warning',
 				message: offlineQueuedMessage(failureKind)
 			});
-			withSyncManager(manager => manager.requestAutoSync());
+			await withSyncManager(manager => manager.requestAutoSync());
 
 			gotoDynamic(returnTo);
 		} else if (isOdometerOrderError(error)) {

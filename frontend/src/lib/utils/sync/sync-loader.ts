@@ -58,20 +58,35 @@ export const RELOAD_TOAST_ID = 'sync-code-reload';
 
 type SyncManager = Awaited<ReturnType<typeof loadSyncManager>>;
 
-export function loadSyncManager() {
-	return import('./sync-manager').then(module => module.syncManager);
-}
+let reloadPrompted = false;
 
-export function withSyncManager(run: (manager: SyncManager) => unknown): void {
-	loadSyncManager().then(run, error => {
-		if (import.meta.env.DEV) console.error('Failed to load the sync code:', error);
+export function loadSyncManager() {
+	return import('./sync-manager').then(module => {
+		if (reloadPrompted) {
+			reloadPrompted = false;
+			appStore.dismissToast(RELOAD_TOAST_ID);
+			module.syncManager.setupAutoSync();
+		}
+		return module.syncManager;
 	});
 }
 
+export function withSyncManager(run: (manager: SyncManager) => unknown): Promise<void> {
+	return loadSyncManager().then(
+		manager => {
+			run(manager);
+		},
+		error => {
+			if (import.meta.env.DEV) console.error('Failed to load the sync code:', error);
+		}
+	);
+}
+
 function promptReload() {
+	reloadPrompted = true;
 	appStore.addNotification({
 		type: 'warning',
-		message: 'A new version of VROOM is available.',
+		message: "Couldn't load part of VROOM.",
 		description: 'Reload to keep syncing your changes. They are saved on this device.',
 		duration: Number.POSITIVE_INFINITY,
 		toastId: RELOAD_TOAST_ID,

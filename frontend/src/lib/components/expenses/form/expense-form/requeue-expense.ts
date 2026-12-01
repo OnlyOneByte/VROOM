@@ -57,11 +57,11 @@ export async function saveQueuedExpense(state: ExpenseFormState): Promise<void> 
 				: "Entry updated. It will sync when you're back online."
 		});
 		if (onlineStatus.current) {
-			withSyncManager(manager =>
+			await withSyncManager(manager =>
 				manager.syncAll({ skipConflicted: true }).catch(() => manager.requestAutoSync())
 			);
 		} else {
-			withSyncManager(manager => manager.requestAutoSync());
+			await withSyncManager(manager => manager.requestAutoSync());
 		}
 		gotoDynamic(state.ctx.returnTo);
 	} finally {

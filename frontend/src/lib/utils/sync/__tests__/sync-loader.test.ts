@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { load, setupAutoSync, requestAutoSync, addNotification } = vi.hoisted(() => ({
+const { load, setupAutoSync, requestAutoSync, addNotification, dismissToast } = vi.hoisted(() => ({
 	load: { failures: 0 },
 	setupAutoSync: vi.fn(),
 	requestAutoSync: vi.fn(),
-	addNotification: vi.fn()
+	addNotification: vi.fn(),
+	dismissToast: vi.fn()
 }));
 
 function syncManagerModule() {
@@ -15,7 +16,7 @@ function syncManagerModule() {
 	return { syncManager: { setupAutoSync, requestAutoSync } };
 }
 
-vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore: { addNotification } }));
+vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore: { addNotification, dismissToast } }));
 
 const { SYNC_RETRY_MS, LOAD_FAILURES_BEFORE_RELOAD, RELOAD_TOAST_ID } =
 	await import('../sync-loader');
@@ -37,6 +38,7 @@ beforeEach(async () => {
 	setupAutoSync.mockClear();
 	requestAutoSync.mockClear();
 	addNotification.mockClear();
+	dismissToast.mockClear();
 	unhandled.mockClear();
 	onlineStatus.current = true;
 	process.on('unhandledRejection', unhandled);
@@ -166,12 +168,38 @@ describe('withSyncManager', () => {
 		expect(requestAutoSync).toHaveBeenCalledTimes(1);
 	});
 
+	it('resolves only after the action has run, so a save can start the sync before it navigates', async () => {
+		let ranFirst = false;
+		await withSyncManager(() => {
+			ranFirst = true;
+		});
+		expect(ranFirst).toBe(true);
+	});
+
 	it('swallows a failed load instead of leaving an unhandled rejection', async () => {
 		load.failures = 1;
-		withSyncManager(manager => manager.requestAutoSync());
+		await expect(withSyncManager(manager => manager.requestAutoSync())).resolves.toBeUndefined();
 		await settle();
 		expect(load.failures).toBe(0);
 		expect(requestAutoSync).not.toHaveBeenCalled();
 		expect(unhandled).not.toHaveBeenCalled();
+	});
+
+	it('after the reload prompt, a later successful load sets up auto-sync again and closes the prompt', async () => {
+		load.failures = LOAD_FAILURES_BEFORE_RELOAD;
+		startAutoSync();
+		await settle();
+		for (let i = 1; i < LOAD_FAILURES_BEFORE_RELOAD; i++) await nextRetry();
+		expect(addNotification).toHaveBeenCalledTimes(1);
+		expect(setupAutoSync).not.toHaveBeenCalled();
+
+		await withSyncManager(manager => manager.requestAutoSync());
+		expect(setupAutoSync).toHaveBeenCalledTimes(1);
+		expect(dismissToast).toHaveBeenCalledWith(RELOAD_TOAST_ID);
+		expect(requestAutoSync).toHaveBeenCalledTimes(1);
+
+		await withSyncManager(manager => manager.requestAutoSync());
+		expect(setupAutoSync).toHaveBeenCalledTimes(1);
+		expect(dismissToast).toHaveBeenCalledTimes(1);
 	});
 });
