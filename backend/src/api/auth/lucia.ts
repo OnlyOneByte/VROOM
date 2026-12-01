@@ -1,4 +1,5 @@
 import { DrizzlePostgreSQLAdapter, DrizzleSQLiteAdapter } from '@lucia-auth/adapter-drizzle';
+import { eq, type SQL, type SQLWrapper, sql } from 'drizzle-orm';
 import { bigint, boolean, pgTable, text } from 'drizzle-orm/pg-core';
 import { type Adapter, type DatabaseSession, type DatabaseUser, Lucia, TimeSpan } from 'lucia';
 import { CONFIG } from '../../config';
@@ -7,6 +8,8 @@ import type { SqliteAppDatabase } from '../../db/async-sqlite';
 import * as pg from '../../db/pg/schema';
 import type { User } from '../../db/schema';
 import * as sqlite from '../../db/sqlite/schema';
+import { builtInRoleId } from '../../permissions/grants';
+import { DEMO_ROLE_KEY } from '../../permissions/roles';
 import { storedSessionId } from './session-id';
 import { demoSessionExpiresAt } from './utils';
 
@@ -15,8 +18,15 @@ function cappedExpiry(sessionId: string, expiresAt: Date): Date {
   return demoExpiresAt && demoExpiresAt < expiresAt ? demoExpiresAt : expiresAt;
 }
 
+type SessionLookup = (
+  storedId: string
+) => Promise<[session: DatabaseSession | null, user: DatabaseUser | null]>;
+
 class SessionAdapter implements Adapter {
-  constructor(private readonly inner: Adapter) {}
+  constructor(
+    private readonly inner: Adapter,
+    private readonly lookup: SessionLookup
+  ) {}
 
   async getSessionAndUser(
     sessionId: string
@@ -27,7 +37,7 @@ class SessionAdapter implements Adapter {
       await this.inner.deleteSession(stored);
       return [null, null];
     }
-    const [session, user] = await this.inner.getSessionAndUser(stored);
+    const [session, user] = await this.lookup(stored);
     return [session ? { ...session, id: sessionId } : null, user];
   }
 
@@ -88,6 +98,55 @@ function driverAdapter(database: SessionDatabase): Adapter {
   return new DrizzleSQLiteAdapter(database.db, sqlite.sessions, sqlite.users);
 }
 
+function demoRoleExists(
+  assignments: typeof sqlite.roleAssignments | typeof pg.roleAssignments,
+  userId: SQLWrapper
+): SQL<unknown> {
+  return sql`exists (select 1 from ${assignments} where ${assignments.userId} = ${userId} and ${assignments.scopeId} is null and ${assignments.roleId} = ${builtInRoleId(DEMO_ROLE_KEY)})`;
+}
+
+function asDatabaseUser(user: Record<string, unknown>, demo: unknown): DatabaseUser {
+  const { id, ...attributes } = user;
+  const withDemo = { ...attributes, demo: Boolean(demo) } as unknown as DatabaseUserAttributes;
+  return { id: String(id), attributes: withDemo };
+}
+
+function sessionLookup(database: SessionDatabase): SessionLookup {
+  if (database.dialect === 'pg') {
+    return async (storedId) => {
+      const rows = await database.db
+        .select({
+          session: pgSessions,
+          user: pg.users,
+          demo: demoRoleExists(pg.roleAssignments, pg.users.id),
+        })
+        .from(pgSessions)
+        .innerJoin(pg.users, eq(pgSessions.userId, pg.users.id))
+        .where(eq(pgSessions.id, storedId));
+      const row = rows.length === 1 ? rows[0] : undefined;
+      if (!row) return [null, null];
+      const { id, userId, expiresAt, ...attributes } = row.session;
+      return [{ id, userId, expiresAt, attributes }, asDatabaseUser(row.user, row.demo)];
+    };
+  }
+  return async (storedId) => {
+    const rows = await database.db
+      .select({
+        session: sqlite.sessions,
+        user: sqlite.users,
+        demo: demoRoleExists(sqlite.roleAssignments, sqlite.users.id),
+      })
+      .from(sqlite.sessions)
+      .innerJoin(sqlite.users, eq(sqlite.sessions.userId, sqlite.users.id))
+      .where(eq(sqlite.sessions.id, storedId));
+    const row = rows.length === 1 ? rows[0] : undefined;
+    if (!row) return [null, null];
+    const { id, userId, expiresAt, ...attributes } = row.session;
+    const session = { id, userId, expiresAt: new Date(expiresAt * 1000), attributes };
+    return [session, asDatabaseUser(row.user, row.demo)];
+  };
+}
+
 export function createLucia(db: SqliteAppDatabase): ReturnType<typeof luciaFor>;
 export function createLucia(db: AsyncPgDatabase, dialect: 'pg'): ReturnType<typeof luciaFor>;
 export function createLucia(
@@ -99,7 +158,7 @@ export function createLucia(
 }
 
 function luciaFor(target: SessionDatabase) {
-  return new Lucia(new SessionAdapter(driverAdapter(target)), {
+  return new Lucia(new SessionAdapter(driverAdapter(target), sessionLookup(target)), {
     sessionCookie: {
       attributes: {
         secure: CONFIG.env === 'production',
@@ -117,6 +176,7 @@ function luciaFor(target: SessionDatabase) {
         createdAt: attributes.createdAt,
         updatedAt: attributes.updatedAt,
         disabled: attributes.disabledAt != null,
+        demo: attributes.demo === true,
       };
     },
   });
@@ -141,6 +201,7 @@ declare module 'lucia' {
     createdAt: Date | null;
     updatedAt: Date | null;
     disabled: boolean;
+    demo: boolean;
   }
 }
 
@@ -160,6 +221,7 @@ interface DatabaseUserAttributes {
   createdAt: Date | null;
   updatedAt: Date | null;
   disabledAt?: Date | number | null;
+  demo?: boolean;
 }
 
 export type AuthUser = Omit<User, 'disabledAt' | 'timeZone'>;
