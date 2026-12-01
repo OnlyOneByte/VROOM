@@ -33,6 +33,7 @@ interface FuelioParseOptions {
   includeCosts?: boolean;
   timeZone?: string;
   categoryMap?: Record<string, ExpenseCategory>;
+  scale?: number;
 }
 
 const FUELIO_COST_CATEGORY_MAP: Record<string, ExpenseCategory> = {
@@ -142,20 +143,24 @@ function vehicleDistanceUnit(vehicleRec: Record<string, string> | undefined): Di
 
 function stationName(raw: string): string {
   return raw
-    .split(' - ')
+    .split(/\s+-(?=\s|$)/)
     .map((part) => part.trim())
     .filter((part) => part && part.toLowerCase() !== 'no name')
     .join(' - ');
 }
 
-function fuelioAmount(raw: string): string {
+function fuelioAmount(raw: string, scale: number): string {
   const value = normalizeDecimal(raw);
-  const match = /^(-?)(\d+)\.(\d{2})(\d+)$/.exec(value);
-  if (!match) return value;
-  const [, sign, whole, cents, rest] = match;
-  const total = Number(`${whole}${cents}`) + (Number(rest?.[0]) >= 5 ? 1 : 0);
-  const digits = String(total).padStart(3, '0');
-  return `${sign}${digits.slice(0, -2)}.${digits.slice(-2)}`;
+  const places = Math.round(Math.log10(scale));
+  const match = /^(-?)(\d+)\.(\d+)$/.exec(value);
+  if (!match?.[2] || !match[3] || match[3].length <= places) return value;
+  const [, sign, whole, fraction] = match;
+  const kept = fraction.slice(0, places);
+  const total = Number(`${whole}${kept}`) + (Number(fraction[places]) >= 5 ? 1 : 0);
+  const digits = String(total).padStart(places + 1, '0');
+  return places === 0
+    ? `${sign}${digits}`
+    : `${sign}${digits.slice(0, -places)}.${digits.slice(-places)}`;
 }
 
 function joinText(parts: string[]): string {
@@ -183,7 +188,7 @@ function buildLogRows(
     date: normalizeForeignDate(cell(rec, dateKey), dateFormat, opts.timeZone),
     vehicle: opts.targetVehicle,
     category: 'fuel',
-    amount: fuelioAmount(cell(rec, priceKey)),
+    amount: fuelioAmount(cell(rec, priceKey), opts.scale ?? 100),
     mileage: mapMileage(cell(rec, odoKey), fileDistanceUnit, opts.targetUnits.distanceUnit),
     volume: mapVolume(cell(rec, fuelKey), fileVolumeUnit, opts.targetUnits.volumeUnit),
     // Fuelio's numeric fuel-type codes have no reliable VROOM mapping, so the field stays blank.
@@ -252,7 +257,7 @@ function buildCostRows(
       date: normalizeForeignDate(cell(rec, cDateKey), dateFormat, opts.timeZone),
       vehicle: opts.targetVehicle,
       category: mapped ?? 'misc',
-      amount: fuelioAmount(cell(rec, cCostKey)),
+      amount: fuelioAmount(cell(rec, cCostKey), opts.scale ?? 100),
       mileage: costMileage(cell(rec, cOdoKey), distanceUnit, opts),
       volume: '',
       fuelType: '',
@@ -322,12 +327,13 @@ export const fuelioFormat: ImportFormat = {
   label: 'Fuelio',
   accept: CSV_ACCEPT,
   detect: isFuelioExport,
-  toNativeCsv: (text, { mapping, targetUnitsFor, timeZone }) =>
+  toNativeCsv: (text, { mapping, targetUnitsFor, timeZone, scale }) =>
     parseFuelioExport(text, {
       targetVehicle: mapping.targetVehicle ?? '',
       targetUnits: targetUnitsFor(mapping.targetVehicle ?? ''),
       includeCosts: true,
       timeZone,
       categoryMap: mapping.categoryMap,
+      scale,
     }),
 };

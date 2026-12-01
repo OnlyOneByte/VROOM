@@ -66,7 +66,7 @@
 			<Alert role="status" class="mt-3" data-testid="import-notices">
 				<AlertDescription>
 					<ul class="space-y-1">
-						{#each preview.notices as notice (notice)}
+						{#each preview.notices as notice, index (index)}
 							<li>{notice}</li>
 						{/each}
 					</ul>

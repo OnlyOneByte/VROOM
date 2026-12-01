@@ -881,6 +881,7 @@ routes.post(
       throw new ValidationError('Add a vehicle before importing expenses');
     }
     const { currencyUnit: accountCurrency } = await repos().preferences.getOrCreate(user.id);
+    const scale = minorUnitScale(accountCurrency);
 
     let importCsv = csv;
     let unmappedCategories: string[] = [];
@@ -891,7 +892,7 @@ routes.post(
       try {
         const format = findImportFormat(mapping.source);
         const result: NativeCsvResult = format
-          ? format.toNativeCsv(csv, { mapping, targetUnitsFor, timeZone })
+          ? format.toNativeCsv(csv, { mapping, targetUnitsFor, timeZone, scale })
           : applyMapping(csv, mapping, targetUnitsFor, timeZone);
         importCsv = result.csv;
         unmappedCategories = result.unmappedCategories;
@@ -905,7 +906,6 @@ routes.post(
       }
     }
 
-    const scale = minorUnitScale(accountCurrency);
     let plan: ReturnType<typeof buildImportPlan>;
     try {
       plan = buildImportPlan(importCsv, vehicles, rowErrors, timeZone, scale);

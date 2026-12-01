@@ -417,6 +417,35 @@ describe('a full Fuelio backup with stations, skipped costs, pictures and a trip
     expect(amount('Toll')).toBe(250);
   });
 
+  test('a whole-unit currency rounds to the unit, not the cent', () => {
+    const yen = parseFuelioExport(FULL_BACKUP, {
+      targetVehicle: TARGET_VEHICLE,
+      targetUnits: TARGET_UNITS,
+      scale: 1,
+    });
+    const rows = buildImportPlan(yen.csv, VEHICLES, yen.rowErrors, undefined, 1).rows;
+    const amount = (description: string) =>
+      rows.find((r) => r.expense?.description === description)?.expense?.expenseAmount;
+    expect(amount('Policy split')).toBe(4000);
+    expect(amount('Toll')).toBe(200);
+    expect(rows.filter((r) => r.status === 'ready')).toHaveLength(6);
+  });
+
+  test('an unquoted station keeps no dangling separator', () => {
+    const unquoted = FULL_BACKUP.replace('"Acme Fuel - Springfield"', 'Acme Fuel - ').replace(
+      '"No name - "',
+      'No name - '
+    );
+    const r = parseFuelioExport(unquoted, {
+      targetVehicle: TARGET_VEHICLE,
+      targetUnits: TARGET_UNITS,
+    });
+    const fuel = buildImportPlan(r.csv, VEHICLES, r.rowErrors).rows.filter(
+      (row) => row.expense?.category === 'fuel'
+    );
+    expect(fuel.map((row) => row.expense?.description)).toEqual(['Acme Fuel — grade 87', null]);
+  });
+
   test('income and template entries are skipped with a reason, everything else is ready', () => {
     expect(plan.readyCount).toBe(6);
     expect(plan.rows.filter((r) => r.status === 'error').map((r) => r.message)).toEqual([

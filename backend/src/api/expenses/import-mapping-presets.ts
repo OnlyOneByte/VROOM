@@ -21,6 +21,7 @@ export interface ImportFormatOptions {
   mapping: ColumnMapping;
   targetUnitsFor: TargetUnitsResolver;
   timeZone?: string;
+  scale?: number;
 }
 
 export interface NativeCsvResult {
