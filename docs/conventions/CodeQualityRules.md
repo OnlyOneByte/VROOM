@@ -64,8 +64,8 @@ with the route (e.g. `routes/reminders/__tests__/reminder-card-mobile-stack.test
 - Series colors come from `CHART_COLORS` in `#lib/utils/chart-colors`. A category's color is
   assigned exactly once, in `EXPENSE_CATEGORY_INFO` (`#lib/constants/expense-categories`); every
   surface derives its own rendering from it — `getCategoryChartColor` (a CSS color value, for a
-  chart fill or legend swatch) and `getCategoryBadgeClasses` in `expense-helpers` (a Tailwind `text-*`/`bg-*` pair, for
-  a badge). Never hardcode a hex or build a second category map.
+  chart fill or legend swatch) and `getCategoryBadgeClasses` in `expense-helpers` (a Tailwind
+  `text-*`/`bg-*` pair, for a badge). Never hardcode a hex or build a second category map.
 - The tokens are `var(--chart-1)` … `var(--chart-8)` — plain `var()`, not `hsl(var(--chart-N))`,
   since the values are oklch under Tailwind v4. Eight exist so a fleet of ≥6 vehicles gets
   distinct series colors; `theme/theme-registry.ts` defines all eight per theme and

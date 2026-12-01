@@ -252,4 +252,20 @@ describe('promptNewVersion', () => {
 		expect(setupAutoSync).toHaveBeenCalledTimes(1);
 		expect(dismissToast).not.toHaveBeenCalled();
 	});
+
+	it('keeps its text when the sync code then keeps failing, and auto-sync still starts later', async () => {
+		promptNewVersion();
+		load.failures = LOAD_FAILURES_BEFORE_RELOAD;
+		startAutoSync();
+		await settle();
+		for (let i = 1; i < LOAD_FAILURES_BEFORE_RELOAD; i++) await nextRetry();
+		expect(addNotification).toHaveBeenCalledTimes(1);
+		expect(addNotification).toHaveBeenCalledWith(
+			expect.objectContaining({ message: 'A new version of VROOM is ready.' })
+		);
+
+		await withSyncManager(manager => manager.requestAutoSync());
+		expect(setupAutoSync).toHaveBeenCalledTimes(1);
+		expect(dismissToast).not.toHaveBeenCalled();
+	});
 });

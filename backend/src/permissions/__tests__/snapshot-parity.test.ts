@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
+import type { Context } from 'hono';
 import { ownDriverId } from '../../api/drivers/repository';
 import { appContext, repos } from '../../app-context';
 import type { Vehicle } from '../../db/schema';
@@ -10,12 +11,15 @@ import { createInvitee, type Invitee } from '../../test-helpers/invitee';
 import { seedVehicle } from '../../test-helpers/seed';
 import {
   assignServerRole,
+  carAtCheck,
   grantSnapshot,
   type LoadedCar,
   loadingResolverFor,
+  loadResolver,
   memberAccessFor,
   resolverFor,
   shareRoleId,
+  vehicleResources,
 } from '../grants';
 import { PERMISSION_REGISTRY } from '../registry';
 import type { Decision, Resolver, Resource } from '../resolve';
@@ -214,6 +218,37 @@ describe('the one-statement permission snapshot', () => {
     expect(ownerCar.get(otherVehicleId)?.ownDriverId).not.toBeNull();
     expect(ownerCar.get(otherVehicleId)?.vehicle.carShareEnabled).toBe(true);
     expect(ownerCar.get(otherVehicleId)?.ownerCurrency).toBe('JPY');
+  });
+
+  test('a car from the check is only handed out when the request may read it', async () => {
+    const cars = [vehicleId, otherVehicleId, 'no-such-car'];
+    const requestAs = async (userId: string, actorId = userId) => {
+      const vars = new Map<string, unknown>([
+        ['user', { id: userId }],
+        ['actor', { userId: actorId, disabled: false, demo: false }],
+      ]);
+      const c = {
+        get: (k: string) => vars.get(k),
+        set: (k: string, v: unknown) => vars.set(k, v),
+      } as unknown as Context;
+      await loadResolver(c, vehicleResources(cars));
+      return (id: string) => carAtCheck(c, id)?.vehicle.id;
+    };
+    const handed = async (person: string) => {
+      const carOf = await requestAs(people[person] as string);
+      return cars.map(carOf);
+    };
+    expect(await handed('owner')).toEqual([vehicleId, otherVehicleId, undefined]);
+    expect(await handed('editor')).toEqual([vehicleId, otherVehicleId, undefined]);
+    expect(await handed('viewer')).toEqual([vehicleId, undefined, undefined]);
+    for (const person of ['stranger', 'pending', 'deniedRead', 'leftover', 'demoStranger']) {
+      expect({ person, cars: await handed(person) }).toEqual({
+        person,
+        cars: [undefined, undefined, undefined],
+      });
+    }
+    const foreignActor = await requestAs(people.viewer as string, people.owner as string);
+    expect(cars.map(foreignActor)).toEqual([undefined, undefined, undefined]);
   });
 
   test('car roles and overrides count only through an accepted share', async () => {
