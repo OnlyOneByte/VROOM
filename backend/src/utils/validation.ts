@@ -7,6 +7,7 @@ import { CONFIG } from '../config';
 import type { InsurancePolicy } from '../db/schema';
 import { isElectricFuelType } from '../db/types';
 import { createErrorResponse, NotFoundError, ValidationError } from '../errors';
+import { markSafeBeforeSession } from '../permissions/route-guard';
 import { schemaMessage, withMessageCodes } from './coded-messages';
 
 export const MAX_ODOMETER_READING = CONFIG.validation.vehicle.maxOdometerReading;
@@ -26,20 +27,22 @@ export function zValidator<Target extends keyof ValidationTargets, Schema extend
   target: Target,
   schema: Schema
 ) {
-  return honoZValidator(target, schema, (result, c) => {
-    if (result.success) return;
-    const { issues } = result.error;
-    return c.json(
-      createErrorResponse(
-        'ValidationError',
-        issues.length === 1
-          ? `Invalid ${target}: ${describeIssue(issues[0])}`
-          : `Invalid ${target}: ${issues.map(describeIssue).join('; ')}`,
-        { target, issues: withMessageCodes(issues) }
-      ),
-      400
-    );
-  });
+  return markSafeBeforeSession(
+    honoZValidator(target, schema, (result, c) => {
+      if (result.success) return;
+      const { issues } = result.error;
+      return c.json(
+        createErrorResponse(
+          'ValidationError',
+          issues.length === 1
+            ? `Invalid ${target}: ${describeIssue(issues[0])}`
+            : `Invalid ${target}: ${issues.map(describeIssue).join('; ')}`,
+          { target, issues: withMessageCodes(issues) }
+        ),
+        400
+      );
+    })
+  );
 }
 
 const clampedPaginationFields = {

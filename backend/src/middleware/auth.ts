@@ -1,4 +1,4 @@
-import type { Context, MiddlewareHandler } from 'hono';
+import type { Context, MiddlewareHandler, Next } from 'hono';
 import { getCookie } from 'hono/cookie';
 import type { User } from 'lucia';
 import { type AuthUser, sessionWithGrants, withPrefetchedSession } from '../api/auth/lucia';
@@ -7,7 +7,7 @@ import { appContext } from '../app-context';
 import { AccountPendingError, AuthenticationError } from '../errors';
 import { primeRequestResolver } from '../permissions/grants';
 import type { Actor } from '../permissions/resolve';
-import { assertDemoMayUse, defersSession } from '../permissions/route-guard';
+import { assertDemoMayUse, defersSession, markSessionGate } from '../permissions/route-guard';
 import { logger } from '../utils/logger';
 import { globalRateLimiter } from './rate-limit';
 
@@ -20,7 +20,7 @@ declare module 'hono' {
 
 const deferredSessions = new WeakMap<Context, string>();
 
-export const requireAuth: MiddlewareHandler = async (c, next) => {
+export const requireAuth: MiddlewareHandler = markSessionGate(async (c: Context, next: Next) => {
   const sessionId = getCookie(c, appContext().lucia.sessionCookieName);
 
   if (!sessionId) {
@@ -50,7 +50,7 @@ export const requireAuth: MiddlewareHandler = async (c, next) => {
     throw new AccountPendingError();
   }
   return next();
-};
+});
 
 export function hasDeferredSession(c: Context): boolean {
   return deferredSessions.has(c);

@@ -12,6 +12,8 @@ import {
   socketFrom,
   type TestApp,
 } from '../../test-helpers/http-client';
+import { sendSweepCall } from '../../test-helpers/route-bodies';
+import { sweepRequests } from '../../test-helpers/route-sweep';
 import { seedVehicle } from '../../test-helpers/seed';
 import { logger } from '../../utils/logger';
 import { requireAuth } from '../auth';
@@ -168,6 +170,50 @@ describe('a signed-out caller on a route that checks the session with its permis
         requireAuth: true,
       });
     }
+  });
+
+  test('every deferred route answers 401 and reads only the session first', async () => {
+    const swept = sweepRequests('nobody').filter(([key]) => DEFERRED_SESSION_ROUTES.has(key));
+    expect(swept.length).toBeGreaterThan(80);
+    const signedOut = async (
+      [key, method, path, call]: (typeof swept)[number],
+      cookie: string
+    ): Promise<string | null> => {
+      const { result, live } = await traceStatements(() =>
+        sendSweepCall(ctx.app, cookie, method, path, call ?? {})
+      );
+      const onlySession = live.sent.every(
+        (text) => /^select /i.test(text) && text.includes('"sessions"')
+      );
+      const ok = result.status === 401 && onlySession && live.sent.length <= (cookie ? 1 : 0);
+      return ok ? null : `${key} ${cookie ? 'unknown session' : 'no cookie'}: ${result.status}`;
+    };
+    const problems: string[] = [];
+    for (const route of swept) {
+      for (const cookie of [garbage(), '']) {
+        const problem = await signedOut(route, cookie);
+        if (problem) problems.push(problem);
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  test('a body naming many cars still costs one small statement before the 401', async () => {
+    const ids = Array.from({ length: 20_000 }, (_, i) => `made-up-car-${i}`);
+    const body = JSON.stringify({
+      name: 'Oil change',
+      type: 'notification',
+      frequency: 'monthly',
+      startDate: '2026-01-15T00:00:00.000Z',
+      vehicleIds: ids,
+    });
+    const { result, live } = await traceStatements(() =>
+      send('POST', '/api/v1/reminders', { cookie: garbage(), body })
+    );
+    expect(result.status).toBe(401);
+    expect(live.sent).toHaveLength(1);
+    expect(live.sent[0]).not.toContain('made-up-car');
+    expect((live.sent[0] ?? '').length).toBeLessThan(20_000);
   });
 
   test('touches the database only for the session check', async () => {

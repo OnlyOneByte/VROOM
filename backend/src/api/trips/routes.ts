@@ -6,9 +6,11 @@ import { NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import {
   authorize,
+  bodyCarIds,
+  deferrable,
+  queryVehicleOrOwnAccount,
   type ResourceOf,
   vehicleEntry,
-  vehicleOrOwnAccount,
 } from '../../permissions/authorize';
 import { DEFAULT_UNIT_PREFERENCES, parseUnitPreferences } from '../../types';
 import { buildPaginatedResponse, clampPagination } from '../../utils/pagination';
@@ -51,12 +53,15 @@ const summaryQuerySchema = z.object({
 routes.use('*', requireAuth);
 routes.use('*', changeTracker);
 
-const fromBodyVehicle: ResourceOf = async (c) => ({
-  kind: 'vehicle',
-  vehicleId: (await readJsonBody<{ vehicleId: string }>(c)).vehicleId,
-});
+const fromBodyVehicle: ResourceOf = deferrable(
+  async (c) => ({
+    kind: 'vehicle',
+    vehicleId: (await readJsonBody<{ vehicleId: string }>(c)).vehicleId,
+  }),
+  (c) => bodyCarIds(c, 'vehicleId')
+);
 
-const fromQueryVehicle: ResourceOf = (c) => vehicleOrOwnAccount(c.req.query('vehicleId'), c);
+const fromQueryVehicle = queryVehicleOrOwnAccount();
 
 const fromTrip: ResourceOf = async (c) => {
   const trip = await repos().trips.findById(c.req.param('id') ?? '');
