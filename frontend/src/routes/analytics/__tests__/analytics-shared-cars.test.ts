@@ -42,14 +42,19 @@ const SHARED = {
 	year: 2021,
 	make: 'Ford',
 	model: 'F-150',
-	sharedAccess: { seesFinancials: false }
+	sharedAccess: {},
+	rules: []
 };
 const OPEN = {
 	id: 'open',
 	year: 2018,
 	make: 'Mazda',
 	model: 'CX-5',
-	sharedAccess: { seesFinancials: true }
+	sharedAccess: {},
+	rules: [
+		['vehicle.financing.read', 'all'],
+		['vehicle.insurance.read', 'all']
+	]
 };
 const getVehicles = vi.hoisted(() => vi.fn());
 vi.mock('#lib/services/vehicle-api.ts', () => ({ vehicleApi: { getVehicles } }));

@@ -50,7 +50,5 @@ export interface ShareNotification {
 export interface SharedAccess {
 	level: ShareLevel;
 	sharedBy: string;
-	seesFinancials?: boolean;
-	writesTrips?: boolean;
 	shareId?: string;
 }

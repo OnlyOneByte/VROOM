@@ -63,14 +63,47 @@ describe('Server settings page', () => {
 	});
 
 	test('the three parts are ruled sections with plain headings, like the other Settings pages', async () => {
+		api.getSettings.mockResolvedValue({ ...SETTINGS, mode: 'approval' });
 		render(ServerPage);
 		await screen.findByTestId('signup-mode-approval');
+		await screen.findByRole('region', { name: 'Waiting for approval' });
 		for (const name of ['Who can join', 'Waiting for approval', 'Invites']) {
 			const region = screen.getByRole('region', { name });
 			expect(region).toHaveAttribute('data-variant', 'section');
 			const heading = within(region).getByRole('heading', { level: 2, name });
 			expect(heading.parentElement?.querySelector('svg')).toBeNull();
 		}
+	});
+
+	test('Waiting for approval shows only in approval mode or while someone is waiting', async () => {
+		render(ServerPage);
+		await screen.findByRole('region', { name: 'Invites' });
+		await waitFor(() => expect(api.listPending).toHaveBeenCalled());
+		expect(screen.queryByRole('region', { name: 'Waiting for approval' })).toBeNull();
+		cleanup();
+
+		api.listPending.mockResolvedValue([
+			{ id: 'p1', email: 'kim@example.com', displayName: 'Kim', pendingSince: null }
+		]);
+		render(ServerPage);
+		const waiting = await screen.findByRole('region', { name: 'Waiting for approval' });
+		expect(within(waiting).getByText('kim@example.com')).toBeInTheDocument();
+	});
+
+	test('Roles comes right after Who can join, above invites and waiting accounts', async () => {
+		api.getSettings.mockResolvedValue({ ...SETTINGS, mode: 'approval' });
+		api.serverRules.mockResolvedValue(
+			packRules(
+				['server.signup.manage', 'server.roles.manage'].map(action => ({ action, subject: 'all' }))
+			) as PackedRules
+		);
+		render(ServerPage);
+		await screen.findByRole('region', { name: 'Roles' });
+		await screen.findByRole('region', { name: 'Waiting for approval' });
+		const names = screen
+			.getAllByRole('heading', { level: 2 })
+			.map(heading => heading.textContent?.trim());
+		expect(names).toEqual(['Who can join', 'Roles', 'Waiting for approval', 'Invites']);
 	});
 
 	test('the Roles section shows only to someone who manages roles', async () => {
@@ -118,6 +151,20 @@ describe('Server settings page', () => {
 		expect(card).not.toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 		expect(await screen.findByTestId('invite-list')).toBeInTheDocument();
+	});
+
+	test('outside approval mode, a failed waiting list stays on screen through Retry', async () => {
+		let finish = (_: PendingAccount[]) => {};
+		api.listPending
+			.mockRejectedValueOnce(new Error('offline'))
+			.mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
+		render(ServerPage);
+		const waiting = await screen.findByRole('region', { name: 'Waiting for approval' });
+		const retry = within(waiting).getByRole('button', { name: 'Retry' });
+		await fireEvent.click(retry);
+		expect(retry).toBeInTheDocument();
+		finish([]);
+		expect(await screen.findByTestId('pending-empty')).toBeInTheDocument();
 	});
 
 	test('an out-of-range expiry is refused on the days field', async () => {
@@ -174,6 +221,7 @@ describe('Server settings page', () => {
 	});
 
 	test('approving a waiting account takes it off the list', async () => {
+		api.getSettings.mockResolvedValue({ ...SETTINGS, mode: 'approval' });
 		api.listPending.mockResolvedValue([
 			{ id: 'p1', email: 'kim@example.com', displayName: 'Kim', pendingSince: null }
 		]);

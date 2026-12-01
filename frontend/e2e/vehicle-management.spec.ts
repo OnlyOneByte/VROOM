@@ -13,7 +13,7 @@ test.describe('Fleet overview', () => {
 
 		await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
 		await expect(page.getByRole('heading', { name: 'Add your first vehicle' })).toBeVisible();
-		await expect(page.getByRole('link', { name: 'Add vehicle' })).toBeVisible();
+		await expect(page.getByRole('link', { name: 'Add a vehicle' })).toBeVisible();
 	});
 
 	test('the dashboard lists the fleet and links each vehicle to its page', async ({ page }) => {
@@ -90,7 +90,7 @@ test.describe('Adding a vehicle', () => {
 
 		await expect(async () => {
 			if (!/\/vehicles\/new$/.test(page.url())) {
-				await page.getByRole('link', { name: 'Add vehicle' }).click();
+				await page.getByRole('link', { name: 'Add a vehicle' }).click();
 			}
 			expect(page.url()).toMatch(/\/vehicles\/new$/);
 		}).toPass({ timeout: 20_000, intervals: [300, 1000, 2000] });
@@ -119,7 +119,7 @@ test.describe('Adding a vehicle', () => {
 		expect(posted).toBe(false);
 	});
 
-	test('a filled form POSTs the vehicle and returns to the Garage', async ({ page }) => {
+	test('a filled form POSTs the vehicle and lands on the new vehicle', async ({ page }) => {
 		await page.goto('/vehicles/new');
 
 		await page.getByLabel('Make', { exact: true }).fill('Tesla');
@@ -137,6 +137,6 @@ test.describe('Adding a vehicle', () => {
 		expect(body).toMatchObject({ make: 'Tesla', model: 'Model 3', year: 2023 });
 
 		await expect(page.getByText('Vehicle added successfully!')).toBeVisible();
-		await expect(page).toHaveURL(/\/vehicles$/);
+		await expect(page).toHaveURL(/\/vehicles\/vehicle-created$/);
 	});
 });

@@ -33,6 +33,7 @@
 	let loadError = $state<string | null>(null);
 	let creating = $state(false);
 	let editingId = $state<string | null>(null);
+	let createdId = $state<string | null>(null);
 	let editorOpen = $state(false);
 	let newRoleButton = $state<HTMLElement | null>(null);
 
@@ -69,13 +70,25 @@
 		editorOpen = true;
 	}
 
-	async function create(name: string, copyFrom?: string) {
+	const NAME_LIMIT = 50;
+
+	function freeName(base: string): string {
+		const taken = new Set(roles.map(r => r.name.toLowerCase()));
+		if (!taken.has(base.toLowerCase())) return base;
+		const numbered = (n: number) => `${base.slice(0, NAME_LIMIT - ` ${n}`.length).trimEnd()} ${n}`;
+		let n = 2;
+		while (taken.has(numbered(n).toLowerCase())) n += 1;
+		return numbered(n);
+	}
+
+	async function create(base: string, copyFrom?: string) {
 		if (creating) return;
 		creating = true;
 		try {
-			const role = await permissionApi.createRole(scope, name, copyFrom);
+			const role = await permissionApi.createRole(scope, freeName(base), copyFrom);
 			await reload();
 			if (!roles.some(r => r.id === role.id)) roles = [...roles, { ...role, holders: 0 }];
+			createdId = role.id;
 			edit(role);
 		} catch (e) {
 			appStore.showError(`Couldn't create the role. ${userFacingErrorMessage(e)}`);
@@ -104,7 +117,10 @@
 				<button
 					type="button"
 					class="flex min-h-12 w-full items-center gap-3 px-3 py-2 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-					onclick={() => edit(role)}
+					onclick={() => {
+						createdId = null;
+						edit(role);
+					}}
 				>
 					<span class="min-w-0 flex-1">
 						<span class="block truncate text-sm font-medium">{role.name}</span>
@@ -143,6 +159,7 @@
 	{areas}
 	{holds}
 	afterDelete={newRoleButton}
+	focusName={editingId !== null && editingId === createdId}
 	onChanged={reload}
-	onDuplicate={editing?.key === DEMO_KEY ? undefined : role => create(`${role.name} copy`, role.id)}
+	onDuplicate={editing?.key === DEMO_KEY ? undefined : role => create(role.name, role.id)}
 />
