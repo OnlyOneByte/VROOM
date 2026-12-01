@@ -234,6 +234,10 @@ The inventory and import paths are in `DesignSystem.md`. The usage rules:
 - Every chart can be read without seeing it: the wrappers give the plot a `role="img"` summary
   (range, highest, lowest), one tab stop where the arrow keys step through the buckets with the
   tooltip text read out, and a Chart/Table toggle whose table uses the tooltip's formatters.
+  A single-value gauge (`Dial`) needs only a label that gives its value and its range ("on a
+  0 to 80¢ scale"). `e2e/chart-a11y-inventory.spec.ts` guards this rule: it opens every chart
+  view and fails if a chart card or gauge misses any of it. A new chart view goes in its `VIEWS`
+  list.
 - Every chart card carries one plain-language insight sentence under the chart ("Highest:
   August, $812"). Cost charts default to running costs, with ownership as a toggle or a separate
   series.
