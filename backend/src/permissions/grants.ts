@@ -476,6 +476,7 @@ async function vehiclesFacts(
     const owner = row.ownerId === userId;
     const member = memberIds.has(row.id);
     facts.set(row.id, {
+      ownerId: row.ownerId,
       owner,
       member,
       demoGarage: !owner && !member && demoOwners.has(row.ownerId),
