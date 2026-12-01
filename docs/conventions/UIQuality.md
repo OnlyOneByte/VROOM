@@ -208,6 +208,8 @@ The inventory and import paths are in `DesignSystem.md`. The usage rules:
   never covers the last field: pad the form by the bar's height.
 - **One save model per page.** Settings that apply instantly need no Save button; when a page
   needs one, it shows only while something is unsaved and is never fixed from `lg` up.
+- One control per setting. When a value can be set in two places, one of them is read-only and
+  says where to change it. Within one sheet, every field saves the same way.
 
 ### Cards
 - A card is one topic: title, optional description, content, optional footer action.
@@ -240,12 +242,16 @@ The inventory and import paths are in `DesignSystem.md`. The usage rules:
 
 ### Dialogs, sheets and toasts
 - `Dialog` for short focused tasks; anything longer than one phone screen becomes a page.
+- A dialog does one job. It doesn't repeat a list the page behind it already shows; it links to
+  it.
 - Destructive confirms use `common/ConfirmDialog.svelte`, which names what will be deleted and
   its cascade. Native `confirm()`/`alert()` are banned (`no-native-dialogs.test.ts`).
 - Dialogs trap focus, close on Escape, return focus to the trigger, and have a visible title.
 - A dialog never grows past the viewport: the base `DialogContent` caps its height at the dynamic
   viewport and scrolls inside. Its primary action stays reachable at 200% zoom and on a landscape
-  phone.
+  phone: when the body can scroll, pin the action row with
+  `sticky -bottom-6 -mx-6 -mb-6 bg-surface px-6 pt-3 pb-6`, as Share year, Back up now and
+  Payment planner do.
 - Toasts (`appStore.addNotification`) confirm an action or report a failure. They are never the
   only place important information appears, and an error toast says what to do next.
 
@@ -266,6 +272,8 @@ Every view that loads or mutates data handles all of these:
    Add vehicle as its action (`/trips` is the reference). Don't render zero-value stat tiles,
    filters or charts over no data. While an empty state shows its action, the page shows no second
    button for the same action under another label.
+   Inside a settings page, an empty section is one muted line, not a full `EmptyState` card.
+   Sections that can't have content in the current mode are hidden.
 3. **Error** — a visible, recoverable message, never a silent `catch {}` that leaves the user on
    a spinner. `handleErrorWithNotification` is the shared path: it toasts via
    `appStore.addNotification` and logs to console only under `import.meta.env.DEV`. Where the view
