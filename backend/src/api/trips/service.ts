@@ -5,7 +5,7 @@ import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { type Trip, trips } from '../../db/schema';
 import { NotFoundError, ValidationError } from '../../errors';
 import { logger } from '../../utils/logger';
-import { requireVehicleAccess } from '../../utils/vehicle-access';
+import { requireVehicleOwner } from '../../utils/vehicle-access';
 import { assertOdometerInOrder } from '../expenses/repository';
 import { readingCheck } from '../odometer/repository';
 import { deletePhotosForEntities } from '../photos/photo-service';
@@ -81,7 +81,7 @@ export async function createTrip(
   createdBy: string | null = null,
   db: AsyncAppDatabase = appContext().asyncDb
 ): Promise<Trip> {
-  await requireVehicleAccess(data.vehicleId, userId, 'owner');
+  await requireVehicleOwner(data.vehicleId, userId);
   const check = await readingCheck(data.vehicleId, data.endOdometer, data.tripDate, data.timeZone);
   const trip = await db.transaction(async (tx) => {
     await assertOdometerInOrder(tx, check);

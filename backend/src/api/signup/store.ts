@@ -84,6 +84,46 @@ async function hasRealAccounts(db: AsyncHandle): Promise<boolean> {
   return row !== undefined;
 }
 
+let setupKnownDone = false;
+
+export function forgetSetupDone(): void {
+  setupKnownDone = false;
+}
+
+export async function setupPending(db: AsyncHandle): Promise<boolean> {
+  if (setupKnownDone) return false;
+  const row = await db
+    .select({ setupCompletedAt: serverSettings.setupCompletedAt })
+    .from(serverSettings)
+    .where(eq(serverSettings.id, SETTINGS_ROW))
+    .then(firstRow);
+  setupKnownDone = Boolean(row?.setupCompletedAt);
+  return !setupKnownDone;
+}
+
+export async function completeSetup(
+  tx: AsyncHandle,
+  mode: SignupMode,
+  actorId: string
+): Promise<SignupSettings> {
+  await ensureServerSettings(tx);
+  const claimed = await tx
+    .update(serverSettings)
+    .set({ setupCompletedAt: new Date() })
+    .where(and(eq(serverSettings.id, SETTINGS_ROW), isNull(serverSettings.setupCompletedAt)))
+    .returning({ id: serverSettings.id });
+  if (claimed.length === 0) throw new ConflictError('This server is already set up');
+  const current = await signupSettings(tx);
+  const settings = current.modeLocked ? current : await updateSignupSettings(tx, { mode }, actorId);
+  await recordAudit(tx, {
+    action: 'server.setup_completed',
+    actorUserId: actorId,
+    targetType: 'server',
+    details: { mode: settings.mode },
+  });
+  return settings;
+}
+
 export async function hasServerAdmin(db: AsyncHandle): Promise<boolean> {
   const row = await db
     .select({ id: roleAssignments.id })

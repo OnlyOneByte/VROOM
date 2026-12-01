@@ -372,6 +372,12 @@ export function loadCachedVehicles(): Vehicle[] {
 	return readOwnerCache<Vehicle>(VEHICLE_CACHE_KEY) ?? [];
 }
 
+export function addCachedVehicle(vehicle: Vehicle, requestedFor: string | null): void {
+	const cached = readOwnerCache<Vehicle>(VEHICLE_CACHE_KEY) ?? [];
+	if (cached.some(v => v.id === vehicle.id)) return;
+	writeOwnerCache(VEHICLE_CACHE_KEY, [...cached, vehicle], requestedFor);
+}
+
 export function updateCachedVehicle(vehicle: Vehicle, requestedFor: string | null): void {
 	const cached = readOwnerCache<Vehicle>(VEHICLE_CACHE_KEY);
 	if (!cached?.some(v => v.id === vehicle.id)) return;

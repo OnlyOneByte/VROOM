@@ -42,6 +42,11 @@ vi.mock('#lib/services/odometer-api.ts', async importOriginal => ({
 	}
 }));
 
+const getVehicle = vi.fn<(vehicleId: string) => Promise<unknown>>();
+vi.mock('#lib/services/vehicle-api.ts', () => ({
+	vehicleApi: { getVehicle: (vehicleId: string) => getVehicle(vehicleId) }
+}));
+
 const photoMocks = vi.hoisted(() => ({
 	getPhotos: vi.fn<(entityType: string, entityId: string) => Promise<PaginatedResponse<Photo>>>(),
 	deletePhoto: vi.fn<(entityType: string, entityId: string, photoId: string) => Promise<void>>()
@@ -143,12 +148,40 @@ beforeEach(() => {
 	getEntries.mockResolvedValue(latest([entry()]));
 	update.mockResolvedValue(entry());
 	deleteEntry.mockResolvedValue();
+	getVehicle.mockRejectedValue(new Error('not loaded'));
 	photoMocks.getPhotos.mockResolvedValue(photoPage([]));
 	photoMocks.deletePhoto.mockResolvedValue();
 });
 
 afterEach(() => {
 	cleanup();
+});
+
+describe('edit odometer reading: who sees Delete', () => {
+	const member = (...permissions: string[]) => ({
+		id: 'v1',
+		sharedAccess: { level: 'editor', sharedBy: 'Alex' },
+		rules: permissions.map(p => [p, 'all'])
+	});
+
+	test('a member who may only delete their own readings gets Delete on one they added', async () => {
+		getVehicle.mockResolvedValue(member('vehicle.odometer.write', 'vehicle.odometer.delete_own'));
+		getEntry.mockResolvedValue(entry({ ownEntry: true }));
+		mount();
+		await settle();
+
+		expect(await screen.findByRole('button', { name: 'Delete' })).toBeInTheDocument();
+	});
+
+	test("the same member gets no Delete on someone else's reading", async () => {
+		getVehicle.mockResolvedValue(member('vehicle.odometer.write', 'vehicle.odometer.delete_own'));
+		getEntry.mockResolvedValue(entry({ ownEntry: false }));
+		mount();
+		await settle();
+
+		expect(odometerInput().value).toBe('45000');
+		expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+	});
 });
 
 describe('edit odometer reading load states', () => {

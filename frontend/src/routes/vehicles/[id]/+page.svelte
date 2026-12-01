@@ -1,5 +1,7 @@
 <script lang="ts">
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
+	import { canOnVehicle, seesFinancials } from '#lib/utils/vehicle-rules.ts';
+	import { mayDeleteExpenses, spansOtherCars } from '#lib/utils/expense-delete-rules.ts';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { routes, paramRoutes } from '#lib/routes.ts';
@@ -327,8 +329,11 @@
 	});
 
 	let isOwner = $derived(!vehicle?.sharedAccess);
-	let managesSharing = $derived(!!vehicle?.managesSharing);
-	let canWrite = $derived(!vehicle?.sharedAccess || vehicle.sharedAccess.level !== 'viewer');
+	let managesSharing = $derived(canOnVehicle(vehicle, 'vehicle.share.manage'));
+	let offersShare = $derived(managesSharing && activeTab !== 'people');
+	let canWrite = $derived(canOnVehicle(vehicle, 'vehicle.expense.write'));
+	let canLogMileage = $derived(canOnVehicle(vehicle, 'vehicle.odometer.write'));
+	let canEditVehicle = $derived(canOnVehicle(vehicle, 'vehicle.write'));
 	let showAddExpenseAction = $derived(canWrite && activeTab !== 'odometer');
 	let addExpenseHref = $derived(
 		`${resolve(routes.expenseNew)}?vehicleId=${vehicleId}&returnTo=${resolve(paramRoutes.vehicle, { id: vehicleId })}`
@@ -507,8 +512,9 @@
 			loadOdometerTab,
 			loadFinanceTab,
 			loadInsuranceTab,
-			...(isOwner ? [loadUploadDialog, loadShareDialog] : []),
-			...(isOwner && !moreMenuHidden.current ? [loadActionsMenu] : [])
+			...(isOwner ? [loadUploadDialog] : []),
+			...(managesSharing ? [loadShareDialog] : []),
+			...((canEditVehicle || managesSharing) && !moreMenuHidden.current ? [loadActionsMenu] : [])
 		]);
 	});
 
@@ -685,6 +691,12 @@
 		activeTab = 'expenses';
 		await tick();
 		document.getElementById('vehicle-tab-expenses')?.focus();
+	}
+
+	async function manageAccess() {
+		activeTab = 'people';
+		await tick();
+		document.getElementById('vehicle-tab-people')?.focus();
 	}
 
 	function buildExpenseListParams(offset: number) {
@@ -972,17 +984,19 @@
 				/>
 			</div>
 			<div class="flex shrink-0 items-center gap-2">
-				{#if isOwner && !showingCachedVehicle}
-					<Button
-						variant="outline"
-						size="sm"
-						href={resolve(paramRoutes.vehicleEdit, { id: vehicleId })}
-						class="hidden h-10 shrink-0 lg:inline-flex"
-					>
-						<Pencil class="mr-2 h-4 w-4" aria-hidden="true" />
-						Edit
-					</Button>
-					{#if managesSharing}
+				{#if (canEditVehicle || offersShare) && !showingCachedVehicle}
+					{#if canEditVehicle}
+						<Button
+							variant="outline"
+							size="sm"
+							href={resolve(paramRoutes.vehicleEdit, { id: vehicleId })}
+							class="hidden h-10 shrink-0 lg:inline-flex"
+						>
+							<Pencil class="mr-2 h-4 w-4" aria-hidden="true" />
+							Edit
+						</Button>
+					{/if}
+					{#if offersShare}
 						<Button
 							variant="outline"
 							size="sm"
@@ -1014,15 +1028,17 @@
 									trigger={moreMenuTrigger}
 									id={MORE_MENU_ID}
 								>
-									<Button
-										variant="ghost"
-										class="h-10 w-full justify-start"
-										href={resolve(paramRoutes.vehicleEdit, { id: vehicleId })}
-									>
-										<Pencil class="mr-2 h-4 w-4" aria-hidden="true" />
-										Edit
-									</Button>
-									{#if managesSharing}
+									{#if canEditVehicle}
+										<Button
+											variant="ghost"
+											class="h-10 w-full justify-start"
+											href={resolve(paramRoutes.vehicleEdit, { id: vehicleId })}
+										>
+											<Pencil class="mr-2 h-4 w-4" aria-hidden="true" />
+											Edit
+										</Button>
+									{/if}
+									{#if offersShare}
 										<Button
 											variant="ghost"
 											class="h-10 w-full justify-start"
@@ -1059,8 +1075,9 @@
 					bind:open={shareOpen}
 					{vehicleId}
 					vehicleName={vehicleDisplayName}
-					canShareFinancials={isOwner || !!vehicle?.sharedAccess?.seesFinancials}
+					canShareFinancials={isOwner || seesFinancials(vehicle)}
 					canAddCoOwner={isOwner}
+					onManage={activeTab === 'people' ? undefined : manageAccess}
 				/>
 			{/await}
 		{/if}
@@ -1086,7 +1103,7 @@
 					<TabsTrigger value="odometer" class="shrink-0">Odometer</TabsTrigger>
 					<TabsTrigger value="insurance" class="shrink-0">Insurance</TabsTrigger>
 					<TabsTrigger value="trips" class="shrink-0">Trips</TabsTrigger>
-					<TabsTrigger value="people" class="shrink-0">People</TabsTrigger>
+					<TabsTrigger value="people" id="vehicle-tab-people" class="shrink-0">People</TabsTrigger>
 				</TabsList>
 
 				<TabsContent value="overview" class="space-y-6">
@@ -1139,7 +1156,7 @@
 							onRetryDistance={loadVehicleStats}
 							{distanceUnit}
 							name={vehicleDisplayName}
-							logMileageHref={canWrite
+							logMileageHref={canLogMileage
 								? resolve(paramRoutes.vehicleOdometerNew, { id: vehicleId })
 								: undefined}
 						/>
@@ -1354,6 +1371,9 @@
 											pendingStates={pending.states}
 											showVehicleColumn={false}
 											{canWrite}
+											canDeleteEntry={expense =>
+												mayDeleteExpenses(vehicle ? [vehicle] : [], [expense]) &&
+												!(vehicle?.sharedAccess && spansOtherCars(expense))}
 											returnTo={resolve(paramRoutes.vehicle, { id: vehicleId })}
 											onDelete={handleDeleteExpense}
 											emptyTitle={COMMON_MESSAGES.NO_EXPENSES}
@@ -1429,7 +1449,11 @@
 						{#await loadOdometerTab()}
 							{@render tabLoading()}
 						{:then { default: OdometerTab }}
-							<OdometerTab {vehicleId} {canWrite} unitPreferences={vehicle?.unitPreferences} />
+							<OdometerTab
+								{vehicleId}
+								canWrite={canLogMileage}
+								unitPreferences={vehicle?.unitPreferences}
+							/>
 						{:catch}
 							{@render tabLoadError()}
 						{/await}
@@ -1470,6 +1494,7 @@
 								vehicleName={vehicleDisplayName}
 								sharedAccess={vehicle.sharedAccess}
 								{managesSharing}
+								seesFinancials={seesFinancials(vehicle)}
 								onShare={openShare}
 								{shareOpen}
 								onLeft={() => goto(resolve(routes.vehicles))}
@@ -1485,7 +1510,12 @@
 						{#await loadFinanceTab()}
 							{@render tabLoading()}
 						{:then { default: FinanceTab }}
-							<FinanceTab {vehicle} {vehicleId} {isOwner} {vehicleStatsData} />
+							<FinanceTab
+								{vehicle}
+								{vehicleId}
+								isOwner={canOnVehicle(vehicle, 'vehicle.financing.write')}
+								{vehicleStatsData}
+							/>
 						{:catch}
 							{@render tabLoadError()}
 						{/await}

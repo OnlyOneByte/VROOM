@@ -78,6 +78,7 @@ src/api/drivers/__tests__/driver-stats.test.ts
 src/api/drivers/__tests__/drivers-authorize.test.ts
 src/api/drivers/__tests__/drivers-edits.test.ts
 src/api/drivers/__tests__/explore-driver.test.ts
+src/api/drivers/__tests__/member-own-entries.test.ts
 src/api/drivers/__tests__/member-row-view-reminders.test.ts
 src/api/drivers/__tests__/member-row-view.test.ts
 src/api/drivers/__tests__/split.test.ts
@@ -248,6 +249,7 @@ src/api/reminders/__tests__/trigger-idempotency-cas.test.ts
 src/api/reminders/__tests__/trigger-mileage.test.ts
 src/api/reminders/__tests__/trigger-nonprogress-frequency.test.ts
 src/api/reminders/__tests__/trigger-push-hook.test.ts
+src/api/roles/__tests__/member-list-statements.test.ts
 src/api/roles/__tests__/roles-http.test.ts
 src/api/settings/__tests__/account-routes-authorize.test.ts
 src/api/settings/__tests__/backup-config-merge.test.ts
@@ -277,6 +279,7 @@ src/api/shares/__tests__/shares-notifications.test.ts
 src/api/shares/__tests__/shares-routes.test.ts
 src/api/shares/__tests__/shares-vehicle-list.test.ts
 src/api/signup/__tests__/first-admin-sign-in.test.ts
+src/api/signup/__tests__/first-run-setup.test.ts
 src/api/signup/__tests__/signup-http.test.ts
 src/api/sync/__tests__/async-tx-atomicity.test.ts
 src/api/sync/__tests__/backup-chosen-providers.test.ts
@@ -395,6 +398,7 @@ src/utils/__tests__/date-input.test.ts
 src/utils/__tests__/duplicate-vehicle-ids.test.ts
 src/utils/__tests__/input-bounds.test.ts
 src/utils/__tests__/money-capture.test.ts
+src/utils/__tests__/readable-vehicles-statements.test.ts
 src/utils/__tests__/request-body.test.ts
 src/utils/__tests__/text-field-constraints.test.ts
 src/utils/__tests__/vehicle-access.test.ts

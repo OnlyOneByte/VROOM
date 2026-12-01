@@ -8,6 +8,11 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { type Members, overrideOn, seedCar, seedMembers } from '../../../test-helpers/members';
+import {
+  FINANCIAL_PERMISSIONS,
+  type PackedRules,
+  rulesAllow,
+} from '../../../test-helpers/vehicle-rules';
 
 let ctx: TestApp;
 let m: Members;
@@ -85,14 +90,14 @@ describe('financing resolves through can() for every role', () => {
   test('the vehicle tells a sharee whether loan details are visible to them', async () => {
     const view = async (request: RequestFn) =>
       (
-        await json<
-          DataEnvelope<{ financing?: unknown; sharedAccess?: { seesFinancials: boolean } }>
-        >(await request('GET', `/api/v1/vehicles/${CAR}`))
+        await json<DataEnvelope<{ financing?: unknown; rules: PackedRules }>>(
+          await request('GET', `/api/v1/vehicles/${CAR}`)
+        )
       ).data;
-    expect((await view(m.coOwner.request)).sharedAccess?.seesFinancials).toBe(true);
+    expect(rulesAllow((await view(m.coOwner.request)).rules, ...FINANCIAL_PERMISSIONS)).toBe(true);
     expect((await view(m.coOwner.request)).financing).toBeTruthy();
     const viewer = await view(m.viewer.request);
-    expect(viewer.sharedAccess?.seesFinancials).toBe(false);
+    expect(rulesAllow(viewer.rules, ...FINANCIAL_PERMISSIONS)).toBe(false);
     expect(viewer.financing).toBeUndefined();
   });
 });

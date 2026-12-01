@@ -9,6 +9,7 @@ const AUDIT_DETAIL_KEYS = {
   'account.rejected': [],
   'account.disabled': [],
   'account.enabled': [],
+  'account.sessions_ended': ['count'],
   'role.created': ['permissionCount'],
   'role.deleted': [],
   'role.permissions_changed': ['added', 'removed'],
@@ -17,6 +18,7 @@ const AUDIT_DETAIL_KEYS = {
   'override.set': ['permission', 'effect'],
   'override.cleared': ['permission'],
   'admin.first_assigned': ['via'],
+  'server.setup_completed': ['mode'],
   'admin.recovered': ['enabled', 'approved', 'promoted', 'clearedDenials'],
 } as const;
 
@@ -26,12 +28,14 @@ export const AUDIT_ACTIONS = Object.keys(AUDIT_DETAIL_KEYS) as AuditAction[];
 
 export const AUDITED_ROUTES: Record<string, readonly AuditAction[]> = {
   'PUT /api/v1/admin/signup': ['signup.settings_changed'],
+  'POST /api/v1/admin/setup': ['server.setup_completed'],
   'POST /api/v1/admin/invites': ['invite.created'],
   'DELETE /api/v1/admin/invites/:id': ['invite.revoked'],
   'POST /api/v1/admin/pending-accounts/:id/approve': ['account.approved'],
   'DELETE /api/v1/admin/pending-accounts/:id': ['account.rejected'],
   'POST /api/v1/admin/users/:id/disable': ['account.disabled'],
   'POST /api/v1/admin/users/:id/enable': ['account.enabled'],
+  'POST /api/v1/admin/users/:id/sessions/end': ['account.sessions_ended'],
   'POST /api/v1/roles': ['role.created'],
   'DELETE /api/v1/roles/:id': ['role.deleted'],
   'PUT /api/v1/roles/:id/permissions': ['role.permissions_changed'],

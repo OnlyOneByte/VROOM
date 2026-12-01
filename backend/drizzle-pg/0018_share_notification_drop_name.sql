@@ -1,0 +1,1 @@
+ALTER TABLE "share_notifications" DROP COLUMN "person_name";

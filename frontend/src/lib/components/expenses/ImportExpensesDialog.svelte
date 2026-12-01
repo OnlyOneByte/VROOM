@@ -47,7 +47,7 @@
 <Dialog.Root bind:open>
 	<Dialog.Content class={form.manualMapping ? 'sm:max-w-2xl' : 'sm:max-w-lg'}>
 		<Dialog.Header>
-			<Dialog.Title>Import from CSV</Dialog.Title>
+			<Dialog.Title>Import CSV</Dialog.Title>
 			<Dialog.Description>
 				{#if form.manualMapping}
 					{form.fileName ?? 'Your file'} · {rowCount}
@@ -81,6 +81,7 @@
 			{/if}
 
 			<ImportPreviewSummary
+				sourceLabel={form.detectedPreset?.label}
 				isPreviewing={form.isPreviewing}
 				preview={form.preview}
 				errorRows={form.errorRows}

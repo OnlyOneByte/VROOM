@@ -4,7 +4,7 @@ import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
 import { drizzle, type SqliteRemoteResult } from 'drizzle-orm/sqlite-proxy';
 import { UPKEEP_QUERIES } from './dialect';
 import * as schema from './sqlite/schema';
-import { noteSent, noteStatement } from './statement-count';
+import { noteSent, noteStatement, tracedStatement } from './statement-count';
 
 const STATEMENT_CACHE_SIZE = 500;
 export const TRANSACTION_CONTROL = /^(commit|end|rollback|release)\b/i;
@@ -240,7 +240,11 @@ function createAsyncDatabase(sqlite: Database) {
     return (scope.sealed || scope.root.sealed) && !TRANSACTION_CONTROL.test(query);
   }
 
-  async function gated(query: string, params: unknown[], method: Method) {
+  function gated(query: string, params: unknown[], method: Method) {
+    return tracedStatement(() => gatedNow(query, params, method));
+  }
+
+  async function gatedNow(query: string, params: unknown[], method: Method) {
     const scope = scopes.getStore();
     const head = statementHead(query);
     checkControl(scope, head);
@@ -264,14 +268,14 @@ function createAsyncDatabase(sqlite: Database) {
     params: unknown[],
     method: Method
   ) {
-    if (!scope || OPENING.test(head) || TRANSACTION_CONTROL.test(head)) {
-      return execute(query, params, method);
-    }
-    if (scope.root.failedDepth !== null) throw new TransactionRolledBackError();
+    const control = OPENING.test(head) || TRANSACTION_CONTROL.test(head);
+    if (!scope || (control && !ROLLBACK.test(head))) return execute(query, params, method);
+    if (!control && scope.root.failedDepth !== null) throw new TransactionRolledBackError();
     try {
       return execute(query, params, method);
     } catch (error) {
-      scope.root.failedDepth = Math.min(scope.root.failedDepth ?? scope.depth, scope.depth);
+      const depth = control ? 0 : scope.depth;
+      scope.root.failedDepth = Math.min(scope.root.failedDepth ?? depth, depth);
       throw error;
     }
   }

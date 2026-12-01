@@ -172,7 +172,7 @@ describe('the resolver differs from the old share-level rule only where intended
       vehicleId,
     });
     expect(decision).toEqual({ allow: false, reason: 'not_found' });
-    await expect(requireVehicleAccess(vehicleId, people.stranger, 'read')).rejects.toThrow(
+    await expect(requireVehicleAccess(vehicleId, people.stranger)).rejects.toThrow(
       'Vehicle not found'
     );
   });
