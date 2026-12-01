@@ -7,7 +7,6 @@
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.ts';
 	import { FormFieldError } from '#lib/components/ui/form-field/index.ts';
 	import { Users } from '@lucide/svelte';
-	import ShareList from './ShareList.svelte';
 	import { toast } from 'svelte-sonner';
 	import { shareApi } from '#lib/services/share-api.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
@@ -21,6 +20,7 @@
 		vehicleName: string;
 		canShareFinancials?: boolean;
 		canAddCoOwner?: boolean;
+		onManage?: () => void;
 	}
 
 	let {
@@ -28,7 +28,8 @@
 		vehicleId,
 		vehicleName,
 		canShareFinancials = false,
-		canAddCoOwner = false
+		canAddCoOwner = false,
+		onManage
 	}: Props = $props();
 
 	const LEVELS: { value: ShareLevel; title: string; description: string }[] = [
@@ -60,7 +61,18 @@
 		return EMAIL_SHAPE.test(value) ? null : 'Enter a full email address, like person@example.com';
 	}
 
-	let list = $state<ShareList | null>(null);
+	let managing = false;
+	function manage() {
+		managing = true;
+		open = false;
+	}
+	function focusAfterManage(event: Event) {
+		if (!managing) return;
+		managing = false;
+		event.preventDefault();
+		onManage?.();
+	}
+
 	$effect(() => {
 		if (open) emailError = null;
 	});
@@ -86,7 +98,6 @@
 			email = '';
 			level = 'viewer';
 			showFinancials = false;
-			await list?.load();
 		} catch (error) {
 			appStore.showError(`Couldn't send the invitation. ${userFacingErrorMessage(error)}`);
 		} finally {
@@ -97,7 +108,7 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="sm:max-w-lg">
+	<Dialog.Content class="sm:max-w-lg" onCloseAutoFocus={focusAfterManage}>
 		<Dialog.Header>
 			<Dialog.Title class="flex items-center gap-2">
 				<Users class="h-5 w-5" aria-hidden="true" />
@@ -178,17 +189,13 @@
 			</Button>
 		</form>
 
-		<div class="mt-2 min-w-0">
-			<h3 class="mb-2 text-sm font-medium text-muted-foreground">People with access</h3>
-			{#if vehicleId}
-				<ShareList
-					bind:this={list}
-					{vehicleId}
-					{vehicleName}
-					{canShareFinancials}
-					{canAddCoOwner}
-				/>
-			{/if}
-		</div>
+		{#if onManage}
+			<div class="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+				<p class="text-sm text-muted-foreground">
+					Change roles or remove access on the People tab.
+				</p>
+				<Button variant="outline" onclick={manage}>Manage access</Button>
+			</div>
+		{/if}
 	</Dialog.Content>
 </Dialog.Root>
