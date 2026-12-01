@@ -111,7 +111,7 @@ describe('vehicle Overview puts the numbers first', () => {
 		const recent = screen.getByText('Last 30 days');
 		const hero = screen.getByTestId('cost-per-mile-hero');
 		const recentExpenses = screen.getByRole('heading', { name: 'Recent expenses' });
-		const details = screen.getByRole('button', { name: 'Details and photos' });
+		const details = await screen.findByRole('button', { name: 'Details and photos' });
 
 		expect(follows(recent, hero) || hero.contains(recent)).toBe(true);
 		expect(follows(nextUp, hero)).toBe(true);

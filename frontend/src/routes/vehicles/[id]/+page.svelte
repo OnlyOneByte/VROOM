@@ -15,7 +15,6 @@
 		LoaderCircle,
 		WifiOff,
 		Ellipsis,
-		ChevronRight,
 		Pencil
 	} from '@lucide/svelte';
 	import { Tabs, TabsContent, TabsList, TabsTrigger } from '#lib/components/ui/tabs/index.ts';
@@ -29,11 +28,6 @@
 	import { distanceDriven } from '#lib/utils/cost-per-distance.ts';
 	import { resolveCurrentOdometer } from '#lib/utils/current-odometer.ts';
 	import { lastTwelveMonths } from '#lib/utils/fuel-economy.ts';
-	import {
-		Collapsible,
-		CollapsibleContent,
-		CollapsibleTrigger
-	} from '#lib/components/ui/collapsible/index.ts';
 	import FuelEfficiencyStatsCard from '#lib/components/vehicles/FuelEfficiencyStatsCard.svelte';
 	import type { AttentionItem } from '#lib/components/dashboard/dashboard-data.ts';
 	import { formatDate, formatNumber } from '#lib/utils/formatters.ts';
@@ -172,8 +166,6 @@
 				actionsMenuLoading = null;
 			});
 	}
-	let detailsOpen = $state(false);
-	let hasOpenedDetails = $state(false);
 	let hasOpenedUpload = $state(false);
 
 	const CHARTS_LOAD_ERROR = "Charts couldn't be loaded. Check your connection and reload.";
@@ -194,6 +186,8 @@
 	const loadUploadDialog = () => import('#lib/components/common/MediaCaptureDialog.svelte');
 	const loadShareDialog = () => import('#lib/components/vehicles/ShareVehicleDialog.svelte');
 	const loadActionsMenu = () => import('#lib/components/vehicles/VehicleActionsMenu.svelte');
+	const loadDetailsDisclosure = () =>
+		import('#lib/components/vehicles/VehicleDetailsDisclosure.svelte');
 	const loadOverviewModules = () =>
 		Promise.all([
 			import('#lib/components/dashboard/NeedsAttentionCard.svelte'),
@@ -1190,48 +1184,35 @@
 							{/await}
 						{/if}
 
-						<Collapsible
-							bind:open={detailsOpen}
-							onOpenChange={open => {
-								if (open) hasOpenedDetails = true;
-							}}
-							class="rounded-xl border bg-card"
-						>
-							<CollapsibleTrigger
-								class="flex min-h-12 w-full items-center gap-2 rounded-xl px-4 text-left text-sm font-semibold outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:px-6"
-							>
-								<ChevronRight
-									class="h-4 w-4 shrink-0 transition-transform {detailsOpen ? 'rotate-90' : ''}"
-									aria-hidden="true"
-								/>
-								Details and photos
-							</CollapsibleTrigger>
-							<CollapsibleContent class="space-y-6 border-t p-4 sm:p-6">
-								{#if hasOpenedDetails}
-									<VehicleInfoCard {vehicle} {isOwner} />
-									{#await loadPhotoCarousel()}
-										<Skeleton class="h-48 w-full rounded-xl" />
-									{:then { default: VehiclePhotoCarousel }}
-										<VehiclePhotoCarousel
-											{vehicleId}
-											photos={vehiclePhotos}
-											{isOwner}
-											isLoading={isLoadingPhotos}
-											onUpload={() => {
-												hasOpenedUpload = true;
-												showUploadDialog = true;
-											}}
-											onDelete={handleDeletePhoto}
-											onSetCover={handleSetCover}
-										/>
-									{:catch}
-										<p class="text-sm text-muted-foreground" role="alert">
-											Photos couldn't be loaded. Check your connection and reload.
-										</p>
-									{/await}
-								{/if}
-							</CollapsibleContent>
-						</Collapsible>
+						{#await loadDetailsDisclosure() then { default: VehicleDetailsDisclosure }}
+							<VehicleDetailsDisclosure>
+								<VehicleInfoCard {vehicle} {isOwner} />
+								{#await loadPhotoCarousel()}
+									<Skeleton class="h-48 w-full rounded-xl" />
+								{:then { default: VehiclePhotoCarousel }}
+									<VehiclePhotoCarousel
+										{vehicleId}
+										photos={vehiclePhotos}
+										{isOwner}
+										isLoading={isLoadingPhotos}
+										onUpload={() => {
+											hasOpenedUpload = true;
+											showUploadDialog = true;
+										}}
+										onDelete={handleDeletePhoto}
+										onSetCover={handleSetCover}
+									/>
+								{:catch}
+									<p class="text-sm text-muted-foreground" role="alert">
+										Photos couldn't be loaded. Check your connection and reload.
+									</p>
+								{/await}
+							</VehicleDetailsDisclosure>
+						{:catch}
+							<p class="text-sm text-muted-foreground" data-testid="vehicle-details-load-error">
+								Couldn't load details and photos. Reload the page to try again.
+							</p>
+						{/await}
 					{/if}
 				</TabsContent>
 
