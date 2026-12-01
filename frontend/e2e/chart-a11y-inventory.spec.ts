@@ -13,6 +13,8 @@ interface Result {
 
 const KNOWN_GAPS = new Set<string>();
 
+const MUST_DRAW: Record<string, string[]> = { 'Vehicle: Overview': ['dial 1'] };
+
 const RANGE = /\d[^;,]*?\b(?:to|of)\b[^;,]*?\d|\d\s*[–-]\s*\d/i;
 
 const done = (r: Result) => r.textAlternative && r.keyboard !== false && r.table !== false;
@@ -123,6 +125,7 @@ test.describe('Chart accessibility inventory', () => {
 			expect(results.length).toBeGreaterThan(0);
 			const names = results.map(r => r.chart);
 			expect(names.filter((name, i) => names.indexOf(name) !== i)).toEqual([]);
+			for (const name of MUST_DRAW[view] ?? []) expect(names).toContain(name);
 			const known = (r: Result) => KNOWN_GAPS.has(`${r.view} › ${r.chart}`);
 			expect(results.filter(r => !done(r) && !known(r))).toEqual([]);
 			expect(results.filter(r => done(r) && known(r))).toEqual([]);

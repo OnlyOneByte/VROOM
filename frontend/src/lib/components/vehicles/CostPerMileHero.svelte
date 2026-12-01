@@ -71,7 +71,7 @@
 		const running = perDistance.running * factor;
 		const ownership = owns ? perDistance.ownership * factor : 0;
 		const max = dialMax(running + ownership, inCents ? 80 : 0.8);
-		const scale = `on a 0 to ${rate(max / factor)} scale`;
+		const scale = `on a 0 to ${inCents ? `${formatNumberUpTo(max, 0)}¢` : rate(max)} scale`;
 		return {
 			running,
 			ownership,

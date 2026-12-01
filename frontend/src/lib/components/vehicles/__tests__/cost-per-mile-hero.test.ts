@@ -85,7 +85,7 @@ describe('CostPerMileHero', () => {
 			distanceUnit: 'miles'
 		});
 
-		screen.getByRole('img', { name: /all in: 90¢.*; on a 0 to \$1\.20 scale$/ });
+		screen.getByRole('img', { name: /all in: 90¢.*; on a 0 to 120¢ scale$/ });
 		const labels = [...container.querySelectorAll('text.dial-figure')].map(t => t.textContent);
 		expect(labels).toEqual(['0', '30', '60', '90', '120']);
 	});

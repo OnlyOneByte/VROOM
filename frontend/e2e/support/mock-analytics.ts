@@ -1,7 +1,8 @@
 import type { Page } from '@playwright/test';
 import { mockApi } from './mock-api';
 
-export const MOCK_YEAR = new Date().getFullYear();
+export const MOCK_NOW = new Date(2026, 11, 1, 12);
+export const MOCK_YEAR = MOCK_NOW.getFullYear();
 export const AUGUST = `Aug ’${String(MOCK_YEAR).slice(2)}`;
 
 const QUERY_SERIES: Record<string, Array<{ key: string; label: string }>> = {
@@ -64,7 +65,7 @@ const BUCKET_ITEMS = {
 	items: [
 		{
 			id: 'e1',
-			date: 1754784000,
+			date: Math.floor(new Date(MOCK_YEAR, 7, 10, 12).getTime() / 1000),
 			category: 'maintenance',
 			vehicleId: 'vehicle-camry',
 			vehicleName: '2020 Toyota Camry',
@@ -96,6 +97,7 @@ const INSIGHTS = [
 ];
 
 export async function mockAnalytics(page: Page, requests: URLSearchParams[] = []) {
+	await page.clock.setFixedTime(MOCK_NOW);
 	await mockApi(page);
 	await page.route(
 		url => url.pathname === '/api/v1/analytics/insights',
