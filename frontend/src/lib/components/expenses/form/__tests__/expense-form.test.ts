@@ -59,12 +59,14 @@ const updateExpense = vi.fn();
 const deleteExpense = vi.fn();
 const getExpensesByVehicle = vi.fn(() => Promise.resolve({ data: [] as Expense[] }));
 const getSplitExpense = vi.fn<(groupId: string) => Promise<SplitExpenseGroup>>();
+const updateSplitExpense = vi.fn();
 const getPhotos = vi.fn(() => Promise.resolve({ data: [] }));
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: {
 		createExpense,
 		getExpense,
 		getSplitExpense,
+		updateSplitExpense,
 		updateExpense,
 		deleteExpense,
 		getExpensesByVehicle,
@@ -93,6 +95,8 @@ const { FUEL_NEEDS_VEHICLE_MESSAGE } = await import('../expense-form/expense-for
 
 const EXISTING: Expense = {
 	id: 'exp-1',
+	canEdit: true,
+	canDelete: true,
 	vehicleId: 'v1',
 	userId: 'u1',
 	tags: ['oil'],
@@ -445,7 +449,7 @@ describe('ExpenseForm create mode', () => {
 			synced: false
 		});
 		expect(createExpense).not.toHaveBeenCalled();
-		expect(syncSoon).toHaveBeenCalledOnce();
+		await vi.waitFor(() => expect(syncSoon).toHaveBeenCalledOnce());
 		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/vehicles/v1'));
 		expect(notificationMessages()).toContainEqual(expect.stringMatching(/^Saved \$120\.50 for /));
 	});
@@ -842,6 +846,135 @@ describe('ExpenseForm edit mode', () => {
 		expect(deleteExpense).not.toHaveBeenCalled();
 		resetPendingDeletes();
 	});
+
+	async function shownActions(): Promise<{ deletes: boolean }> {
+		await screen.findByRole('button', { name: /save (expense|changes)/i });
+		return { deletes: screen.queryByRole('button', { name: /^delete$/i }) !== null };
+	}
+
+	test('without canEdit from the server the expense opens read-only: fields off, no Save, a note and Back', async () => {
+		await renderEdit({ ...EXISTING, canEdit: false });
+
+		expect(await screen.findByTestId('read-only-note')).toHaveTextContent(
+			'You can see this expense, but not edit it.'
+		);
+		expect(screen.queryByRole('button', { name: /save (expense|changes)/i })).toBeNull();
+		expect(screen.queryByRole('button', { name: /duplicate/i })).toBeNull();
+		expect(field('amount')).toBeDisabled();
+		expect(field('amount').closest('fieldset')).toHaveAccessibleDescription(
+			'You can see this expense, but not edit it.'
+		);
+		expect(await screen.findByRole('button', { name: /upload/i })).toBeEnabled();
+		await vi.waitFor(() => expect(field('description')).toBeDisabled());
+		const removeTag = screen.getByRole('button', { name: 'Remove oil tag' });
+		expect(removeTag).toBeDisabled();
+		expect(removeTag).toHaveClass('disabled:hidden');
+		expect(field('amount').closest('fieldset')?.className).toContain(
+			'[&_[data-slot=tag-box]:has(input:disabled)]:opacity-100'
+		);
+		expect(field('amount').closest('fieldset')?.className).toContain(
+			'[&_button[aria-haspopup]:disabled]:opacity-100'
+		);
+		await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/expenses'));
+		expect(updateExpense).not.toHaveBeenCalled();
+	});
+
+	function splitLegs(canEdit: boolean): Expense[] {
+		const leg = (id: string, vehicleId: string): Expense => ({
+			...EXISTING,
+			id,
+			vehicleId,
+			canEdit,
+			groupId: 'g1',
+			groupTotal: 100,
+			splitMethod: 'even'
+		});
+		const legs = [leg('e1', 'v1'), leg('e2', 'v2')];
+		getSplitExpense.mockResolvedValue({
+			groupId: 'g1',
+			groupTotal: 100,
+			splitMethod: 'even',
+			siblings: legs
+		});
+		return legs;
+	}
+
+	test("a split opens read-only when the server's canEdit for the group is false", async () => {
+		await renderEdit(splitLegs(false)[0]!);
+
+		expect(await screen.findByTestId('read-only-note')).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: /save (expense|changes)/i })).toBeNull();
+		expect(screen.queryByTestId('split-edit-note')).toBeNull();
+	});
+
+	test('an editable split explains what can change, and a save error sits after the photos', async () => {
+		updateSplitExpense.mockRejectedValue(new ApiError('The split could not be updated', 400));
+		await renderEdit(splitLegs(true)[0]!);
+
+		expect(await screen.findByTestId('split-edit-note')).toBeInTheDocument();
+		const upload = await screen.findByRole('button', { name: /upload/i });
+		await save();
+		const error = await screen.findByTestId('submit-error');
+		const saveButton = screen.getByRole('button', { name: /save changes/i });
+		expect(upload.compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(
+			error.compareDocumentPosition(saveButton) & Node.DOCUMENT_POSITION_FOLLOWING
+		).toBeTruthy();
+	});
+
+	test('with canEdit the form saves as before', async () => {
+		await renderEdit({ ...EXISTING, canEdit: true });
+
+		expect(await screen.findByRole('button', { name: /save changes/i })).toBeEnabled();
+		expect(screen.queryByTestId('read-only-note')).toBeNull();
+		expect(field('amount')).not.toBeDisabled();
+	});
+
+	test("Delete follows the server's canDelete for the expense", async () => {
+		await renderEdit({ ...EXISTING, canDelete: false });
+		expect(await shownActions()).toEqual({ deletes: false });
+
+		cleanup();
+		await renderEdit({ ...EXISTING, canDelete: true });
+		expect(await screen.findByRole('button', { name: /^delete$/i })).toBeTruthy();
+	});
+
+	test('an expense without a canDelete from the server offers no Delete', async () => {
+		const { canDelete: _unused, ...unflagged } = EXISTING;
+		await renderEdit(unflagged);
+		expect(await shownActions()).toEqual({ deletes: false });
+	});
+
+	test("a split's Delete follows the canDelete the server sent for the group", async () => {
+		const leg = (id: string, vehicleId: string, canDelete: boolean): Expense => ({
+			...EXISTING,
+			id,
+			vehicleId,
+			canDelete,
+			groupId: 'g1',
+			groupTotal: 100,
+			splitMethod: 'even'
+		});
+		const showSplit = async (canDelete: boolean) => {
+			const legs = [leg('e1', 'v1', canDelete), leg('e2', 'v2', canDelete)];
+			getSplitExpense.mockResolvedValue({
+				groupId: 'g1',
+				groupTotal: 100,
+				splitMethod: 'even',
+				siblings: legs
+			});
+			await renderEdit(legs[0]!);
+		};
+
+		await showSplit(true);
+		expect(await screen.findByRole('button', { name: /^delete$/i })).toBeTruthy();
+		cleanup();
+		await showSplit(false);
+		await vi.waitFor(() => expect(getSplitExpense).toHaveBeenCalledTimes(2));
+		expect(await shownActions()).toEqual({ deletes: false });
+		expect(getVehicle).not.toHaveBeenCalledWith('v2');
+	});
 });
 
 async function scanReceipt(draft: ReceiptDraft): Promise<File> {
@@ -1182,5 +1315,24 @@ describe('ExpenseForm financing and insurance links', () => {
 
 		await fireEvent.click(screen.getByRole('button', { name: /Back to Expenses/ }));
 		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/vehicles/v1'));
+	});
+
+	test("an insurance-managed split offers no Force delete when the server says it can't be deleted", async () => {
+		const legs = [insuranceLeg('ins-1', 'v1', 300), insuranceLeg('ins-2', 'v2', 300)].map(leg => ({
+			...leg,
+			canDelete: false
+		}));
+		getExpense.mockResolvedValue(legs[0]!);
+		getSplitExpense.mockResolvedValue({
+			groupId: 'g-ins',
+			groupTotal: 600,
+			splitMethod: 'even',
+			siblings: legs
+		});
+		render(ExpenseForm, { props: { expenseId: 'ins-1', returnTo: '/vehicles/v1' } });
+
+		await screen.findByRole('heading', { name: 'Insurance expense' });
+		expect(screen.getByRole('button', { name: /Back to Expenses/ })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: /Force delete/ })).toBeNull();
 	});
 });

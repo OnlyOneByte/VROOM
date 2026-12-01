@@ -108,7 +108,11 @@
 	);
 	$effect(() => rememberSeenExpenses(allExpenses));
 
-	let onDelete = $derived(canWrite && authStore.user?.demo !== true ? onDeleteProp : undefined);
+	let onDelete = $derived(authStore.user?.demo !== true ? onDeleteProp : undefined);
+	const canEdit = (entries: Expense[]) => entries.every(entry => entry.canEdit ?? canWrite);
+	const canDelete = (entries: Expense[]) =>
+		onDelete !== undefined &&
+		entries.every(entry => entry.canDelete ?? (!entry.groupId && canWrite));
 
 	let vehicleMap = $derived(new Map(vehicles.map(v => [v.id, v])));
 
@@ -220,8 +224,8 @@
 		rows={tableRows}
 		{vehicleMap}
 		{showVehicleColumn}
-		{canWrite}
-		canDelete={onDelete !== undefined}
+		{canEdit}
+		{canDelete}
 		{returnTo}
 		{categoryFilter}
 		{sortBy}
@@ -239,8 +243,8 @@
 		rows={tableRows}
 		{vehicleMap}
 		{showVehicleColumn}
-		{canWrite}
-		canDelete={onDelete !== undefined}
+		{canEdit}
+		{canDelete}
 		{returnTo}
 		{scrollHeight}
 		{categoryFilter}

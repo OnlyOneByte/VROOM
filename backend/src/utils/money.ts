@@ -4,6 +4,7 @@ import { CONFIG } from '../config';
 import type { SplitConfig } from '../db/types';
 import { ValidationError } from '../errors';
 import SHARED_CURRENCIES from '../shared-currencies.json';
+import { schemaMessage } from './coded-messages';
 
 // Round before truncating: 12.34 * 100 is 1233.9999… in binary floating point.
 export function dollarsToCents(dollars: number): number {
@@ -234,19 +235,38 @@ function moneyDollarsToCents(build: (base: z.ZodNumber) => z.ZodNumber = (n) => 
   return build(z.number()).transform(dollarsToCents);
 }
 
-export function formatNumberForMessage(value: number): string {
-  return value.toLocaleString('en-US');
+export const DEFAULT_LOCALE = 'en-US';
+
+export function isValidLocale(locale: string): boolean {
+  try {
+    return Intl.getCanonicalLocales(locale).length === 1;
+  } catch {
+    return false;
+  }
 }
 
-export function formatMoneyForMessage(minor: number, currency: string): string {
-  return (minor / minorUnitScale(currency)).toLocaleString(
-    'en-US',
-    currencyFormatOptions(currency)
-  );
+export function localeOrDefault(locale: string | null | undefined): string {
+  return locale && isValidLocale(locale) ? locale : DEFAULT_LOCALE;
 }
 
-export function formatDateForMessage(date: Date, options: Intl.DateTimeFormatOptions): string {
-  return date.toLocaleDateString('en-US', options);
+export function formatNumberIn(
+  locale: string,
+  value: number,
+  options?: Intl.NumberFormatOptions
+): string {
+  return value.toLocaleString(locale, options);
+}
+
+export function formatMoneyIn(locale: string, minor: number, currency: string): string {
+  return (minor / minorUnitScale(currency)).toLocaleString(locale, currencyFormatOptions(currency));
+}
+
+export function formatDateIn(
+  locale: string,
+  date: Date,
+  options: Intl.DateTimeFormatOptions
+): string {
+  return date.toLocaleDateString(locale, options);
 }
 
 const RELATIVE_DRIFT_TOLERANCE = 1e-12;
@@ -268,7 +288,7 @@ export function boundedDollarsToCents(
 ) {
   return moneyDollarsToCents((n) =>
     build(n)
-      .max(max, `${label} must be ${formatNumberForMessage(max)} or less`)
+      .max(max, schemaMessage('AMOUNT_TOO_HIGH', { field: label, max }))
       .refine(hasAtMostTwoDecimals, `${label} can have at most 2 decimal places`)
   );
 }

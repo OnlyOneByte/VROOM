@@ -4,20 +4,16 @@ import { repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import { EXPENSE_CATEGORIES } from '../../db/types';
 import { requireAuth } from '../../middleware';
-import {
-  authorize,
-  ownAccount,
-  type ResourceOf,
-  vehicleOrOwnAccount,
-} from '../../permissions/authorize';
+import { authorize, ownAccount, queryVehicleOrOwnAccount } from '../../permissions/authorize';
 import { calendarParts, zonedCalendar } from '../../utils/analytics-charts';
+import { DEFAULT_LOCALE, isValidLocale } from '../../utils/money';
 import { isValidTimeZone } from '../../utils/time-zone';
 import { zValidator } from '../../utils/validation';
 import {
   type ReadableVehicle,
   readableVehicles,
-  requireVehicleAccess,
   seesFinancials,
+  vehicleAccess,
 } from '../../utils/vehicle-access';
 import { QUERY_ANNOTATIONS } from './annotations';
 import {
@@ -47,6 +43,7 @@ import {
 const routes = new Hono();
 
 const timeZone = z.string().max(64).refine(isValidTimeZone, 'Unknown time zone').optional();
+const locale = z.string().max(35).refine(isValidLocale, 'Unknown locale').optional();
 const vehicleIds = z
   .string()
   .max(4000)
@@ -174,6 +171,7 @@ const insightsQuerySchema = z
     end: epochSeconds,
     vehicleIds: csv.pipe(z.array(z.string().min(1).max(64)).min(1).max(50)).optional(),
     timeZone,
+    locale,
   })
   .refine((q) => q.start < q.end, { message: 'start must be before end', path: ['end'] });
 
@@ -219,7 +217,7 @@ const bucketItemsSchema = z
     path: ['groupBy'],
   });
 
-const fromVehicleQuery: ResourceOf = (c) => vehicleOrOwnAccount(c.req.query('vehicleId'), c);
+const fromVehicleQuery = queryVehicleOrOwnAccount();
 
 interface QueryCoverage {
   vehicleIds: string[];
@@ -286,12 +284,13 @@ routes.get(
   authorize(ownAccount),
   async (c) => {
     const user = c.get('user');
-    const { start, end, vehicleIds: ids, timeZone: zone } = c.req.valid('query');
+    const { start, end, vehicleIds: ids, timeZone: zone, locale: lang } = c.req.valid('query');
     const data = await repos().analyticsInsights.insights(user.id, {
       start,
       end,
       vehicleIds: ids,
       timeZone: zone ?? 'UTC',
+      locale: lang ?? DEFAULT_LOCALE,
     });
     return c.json({ success: true, data });
   }
@@ -370,9 +369,7 @@ routes.get(
     const user = c.get('user');
     const { startDate, endDate, vehicleId, vehicleIds, timeZone } = c.req.valid('query');
 
-    const scopeId = vehicleId
-      ? (await requireVehicleAccess(vehicleId, user.id, 'read')).ownerId
-      : user.id;
+    const scopeId = vehicleId ? (await vehicleAccess(c, vehicleId)).ownerId : user.id;
 
     const data = await repos().analytics.getFuelStats(
       scopeId,
@@ -458,7 +455,7 @@ routes.get(
     const user = c.get('user');
     const { startDate, endDate, vehicleId, vehicleIds, timeZone } = c.req.valid('query');
 
-    const access = vehicleId ? await requireVehicleAccess(vehicleId, user.id, 'read') : null;
+    const access = vehicleId ? await vehicleAccess(c, vehicleId) : null;
     const scopeId = access ? access.ownerId : user.id;
 
     const data = await repos().analytics.getFuelAdvanced(
@@ -480,9 +477,8 @@ routes.get(
   zValidator('query', vehicleIdQuerySchema),
   authorize(fromVehicleQuery),
   async (c) => {
-    const user = c.get('user');
     const { vehicleId, timeZone } = c.req.valid('query');
-    const scopeId = (await requireVehicleAccess(vehicleId, user.id, 'read')).ownerId;
+    const scopeId = (await vehicleAccess(c, vehicleId)).ownerId;
     const data = await repos().analytics.getVehicleHealth(scopeId, vehicleId, timeZone);
     return c.json({ success: true, data });
   }
@@ -493,9 +489,8 @@ routes.get(
   zValidator('query', yearVehicleQuerySchema),
   authorize(fromVehicleQuery),
   async (c) => {
-    const user = c.get('user');
     const { vehicleId, year, timeZone } = c.req.valid('query');
-    const access = await requireVehicleAccess(vehicleId, user.id, 'read');
+    const access = await vehicleAccess(c, vehicleId);
     const data = await repos().analytics.getVehicleTCO(
       access.ownerId,
       vehicleId,
@@ -515,9 +510,8 @@ routes.get(
   zValidator('query', dateRangeRequiredVehicleQuerySchema),
   authorize(fromVehicleQuery),
   async (c) => {
-    const user = c.get('user');
     const { vehicleId, startDate, endDate, timeZone } = c.req.valid('query');
-    const access = await requireVehicleAccess(vehicleId, user.id, 'read');
+    const access = await vehicleAccess(c, vehicleId);
     const data = await repos().analytics.getVehicleExpenses(
       access.ownerId,
       vehicleId,
@@ -551,9 +545,7 @@ routes.get(
     const user = c.get('user');
     const { vehicleId } = c.req.valid('query');
 
-    const scopeId = vehicleId
-      ? (await requireVehicleAccess(vehicleId, user.id, 'read')).ownerId
-      : user.id;
+    const scopeId = vehicleId ? (await vehicleAccess(c, vehicleId)).ownerId : user.id;
 
     const fuelEfficiencyTrend = await repos().analytics.getFuelEfficiencyTrend(scopeId, vehicleId);
 

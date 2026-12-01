@@ -44,6 +44,22 @@ describe('analytics routes (real HTTP stack)', () => {
     }
   });
 
+  test('insights take an optional locale and refuse an unknown one', async () => {
+    const base = '/api/v1/analytics/insights?start=1735689600&end=1767225600&timeZone=UTC';
+    const longest = 'en-US-u-ca-gregory-nu-latn-hc-h23';
+    for (const query of ['', '&locale=de-DE', '&locale=pt-BR', `&locale=${longest}`]) {
+      const res = await ctx.authed('GET', `${base}${query}`);
+      expect(`${query} ${res.status}`).toBe(`${query} 200`);
+    }
+    const tooLong = 'en-US-u-ca-gregory-nu-latn-hc-h23-kn';
+    expect(Intl.getCanonicalLocales(tooLong)).toHaveLength(1);
+    expect(tooLong).toHaveLength(36);
+    for (const bad of ['not%20a%20locale', 'en_US', tooLong]) {
+      const res = await ctx.authed('GET', `${base}&locale=${bad}`);
+      expect(`${bad} ${res.status}`).toBe(`${bad} 400`);
+    }
+  });
+
   test('vehicle-tco serves an OWNED vehicle (200 + envelope)', async () => {
     const vehicleId = await seedVehicle(ctx, { nickname: 'Daily Driver' });
     const res = await ctx.authed('GET', `/api/v1/analytics/vehicle-tco?vehicleId=${vehicleId}`);

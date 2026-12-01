@@ -6,9 +6,11 @@ import { NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import {
   authorize,
+  bodyCarIds,
+  deferrable,
+  queryVehicleOrOwnAccount,
   type ResourceOf,
   vehicleEntry,
-  vehicleOrOwnAccount,
 } from '../../permissions/authorize';
 import { DEFAULT_UNIT_PREFERENCES, parseUnitPreferences } from '../../types';
 import { buildPaginatedResponse, clampPagination } from '../../utils/pagination';
@@ -16,7 +18,7 @@ import { readJsonBody } from '../../utils/request-body';
 import { buildTripSummary } from '../../utils/trip-summary';
 import { convertDistance } from '../../utils/unit-conversions';
 import { commonSchemas, zValidator } from '../../utils/validation';
-import { readableVehicles, requireVehicleAccess } from '../../utils/vehicle-access';
+import { readableVehiclesAtCheck, vehicleAccess } from '../../utils/vehicle-access';
 import { attributedDriver, hideDriverFields } from '../drivers/attribution';
 import { createTrip, deleteTrip, updateTrip } from './service';
 import {
@@ -51,12 +53,15 @@ const summaryQuerySchema = z.object({
 routes.use('*', requireAuth);
 routes.use('*', changeTracker);
 
-const fromBodyVehicle: ResourceOf = async (c) => ({
-  kind: 'vehicle',
-  vehicleId: (await readJsonBody<{ vehicleId: string }>(c)).vehicleId,
-});
+const fromBodyVehicle: ResourceOf = deferrable(
+  async (c) => ({
+    kind: 'vehicle',
+    vehicleId: (await readJsonBody<{ vehicleId: string }>(c)).vehicleId,
+  }),
+  (c) => bodyCarIds(c, 'vehicleId')
+);
 
-const fromQueryVehicle: ResourceOf = (c) => vehicleOrOwnAccount(c.req.query('vehicleId'), c);
+const fromQueryVehicle = queryVehicleOrOwnAccount('vehicleId', 'mine');
 
 const fromTrip: ResourceOf = async (c) => {
   const trip = await repos().trips.findById(c.req.param('id') ?? '');
@@ -64,8 +69,8 @@ const fromTrip: ResourceOf = async (c) => {
   return vehicleEntry(trip.vehicleId, trip.userId, trip.createdBy);
 };
 
-async function tripReadableVehicles(userId: string) {
-  return (await readableVehicles(userId)).filter((v) => v.seesTrips);
+async function tripReadableVehicles(c: Context) {
+  return (await readableVehiclesAtCheck(c)).filter((v) => v.seesTrips);
 }
 
 function withoutDriver(trip: Trip): Trip {
@@ -83,8 +88,8 @@ function present(c: Context, rows: Trip[]) {
   });
 }
 
-async function ownerOf(vehicleId: string | undefined, userId: string): Promise<string> {
-  return vehicleId ? (await requireVehicleAccess(vehicleId, userId, 'read')).ownerId : userId;
+async function ownerOf(c: Context, vehicleId: string | undefined): Promise<string> {
+  return vehicleId ? (await vehicleAccess(c, vehicleId)).ownerId : c.get('user').id;
 }
 
 async function tripOf(id: string): Promise<Trip> {
@@ -97,7 +102,7 @@ routes.post('/', zValidator('json', createTripSchema), authorize(fromBodyVehicle
   const user = c.get('user');
   const data = c.req.valid('json');
 
-  const ownerId = await ownerOf(data.vehicleId, user.id);
+  const ownerId = await ownerOf(c, data.vehicleId);
   const driverId = await attributedDriver(c, data.vehicleId, data.driverId);
   const trip = await createTrip(
     ownerId,
@@ -116,12 +121,11 @@ routes.post('/', zValidator('json', createTripSchema), authorize(fromBodyVehicle
 });
 
 routes.get('/', zValidator('query', listQuerySchema), authorize(fromQueryVehicle), async (c) => {
-  const user = c.get('user');
   const query = c.req.valid('query');
   const { limit, offset } = clampPagination(query);
 
   if (!query.vehicleId) {
-    const readable = await tripReadableVehicles(user.id);
+    const readable = await tripReadableVehicles(c);
     const { data, totalCount } = await repos().trips.findReadablePaginated(
       readable,
       limit,
@@ -133,7 +137,7 @@ routes.get('/', zValidator('query', listQuerySchema), authorize(fromQueryVehicle
     return c.json(buildPaginatedResponse(present(c, rows), totalCount, limit, offset));
   }
 
-  const ownerId = await ownerOf(query.vehicleId, user.id);
+  const ownerId = await ownerOf(c, query.vehicleId);
   const { data, totalCount } = await repos().trips.findByUserIdPaginated(ownerId, limit, offset, {
     vehicleId: query.vehicleId,
     purpose: query.purpose,
@@ -150,8 +154,8 @@ routes.get(
     const user = c.get('user');
     const { vehicleId, rate } = c.req.valid('query');
 
-    const ownerId = await ownerOf(vehicleId, user.id);
-    const readable = vehicleId ? null : await tripReadableVehicles(user.id);
+    const ownerId = await ownerOf(c, vehicleId);
+    const readable = vehicleId ? null : await tripReadableVehicles(c);
     const trips = readable
       ? await repos().trips.findReadable(readable)
       : await repos().trips.findByVehicle(vehicleId ?? '', ownerId);

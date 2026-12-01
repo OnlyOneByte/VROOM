@@ -31,8 +31,10 @@ const RANGE = { start: seconds('2025-01-01T00:00:00Z'), end: seconds('2026-01-01
 let testDb: AnalyticsTestDb;
 let repo: AnalyticsInsightsRepository;
 
-function insights(overrides: Partial<{ start: number; end: number; timeZone: string }> = {}) {
-  return repo.insights(OWNER.id, { ...RANGE, timeZone: 'UTC', ...overrides });
+function insights(
+  overrides: Partial<{ start: number; end: number; timeZone: string; locale: string }> = {}
+) {
+  return repo.insights(OWNER.id, { ...RANGE, timeZone: 'UTC', locale: 'en-US', ...overrides });
 }
 
 function find(list: Insight[], id: Insight['id']) {
@@ -164,6 +166,14 @@ describe('record month', () => {
     await seedMonths();
     await setPrefs({ distanceUnit: 'kilometers', volumeUnit: 'liters' }, 'EUR');
     expect(find(await insights(), 'recordMonth')?.sentence).toContain('€300.00');
+  });
+
+  test('writes months and money in the user locale', async () => {
+    await seedMonths();
+    await setPrefs({ distanceUnit: 'kilometers', volumeUnit: 'liters' }, 'EUR');
+    const sentence = find(await insights({ locale: 'de-DE' }), 'recordMonth')?.sentence;
+    expect(sentence).toStartWith('Juni 2025 had the highest running costs');
+    expect(sentence?.replace(/\s/g, ' ')).toContain('(300,00 €)');
   });
 });
 
@@ -332,6 +342,25 @@ describe('cost per trip', () => {
     await setUnits('user', MILES, 'EUR');
     expect(find(await insights(), 'costPerTrip')?.sentence).toContain('€0.08 per mile');
   });
+
+  test('writes the average and the business share in the user locale', async () => {
+    await seedTrips(3);
+    const sentence = find(await insights({ locale: 'de-DE' }), 'costPerTrip')?.sentence;
+    expect(sentence?.replace(/\s/g, ' ')).toBe(
+      'Your average trip is 20 mi, at 0,08 $ per mile in running costs. 50 % of trip distance was for business.'
+    );
+  });
+
+  test('groups a long average trip in the user locale', async () => {
+    await seedTrips(0);
+    for (const [i, distance] of [1200, 1300, 1400].entries()) {
+      await trip(CAMRY.id, `2025-0${4 + i}-10T12:00:00Z`, 10_100 + i * 100, distance, 'personal');
+    }
+    const sentence = find(await insights({ locale: 'de-DE' }), 'costPerTrip')?.sentence;
+    expect(sentence).toStartWith('Your average trip is 1.300 mi');
+    const english = find(await insights(), 'costPerTrip')?.sentence;
+    expect(english).toStartWith('Your average trip is 1,300 mi');
+  });
 });
 
 describe('cheapest station', () => {
@@ -399,11 +428,12 @@ describe('insights scope', () => {
     await expense(CAMRY.id, 'maintenance', '2025-02-10T12:00:00Z', 10_000);
     await expense(CAMRY.id, 'maintenance', '2025-03-10T12:00:00Z', 20_000);
     await expense(CAMRY.id, 'maintenance', '2025-06-03T12:00:00Z', 30_000);
-    const list = await repo.insights('stranger', { ...RANGE, timeZone: 'UTC' });
+    const list = await repo.insights('stranger', { ...RANGE, timeZone: 'UTC', locale: 'en-US' });
     expect(list).toEqual([]);
     const forced = await repo.insights('stranger', {
       ...RANGE,
       timeZone: 'UTC',
+      locale: 'en-US',
       vehicleIds: [CAMRY.id],
     });
     expect(forced).toEqual([]);
@@ -458,7 +488,7 @@ describe.skipIf(ON_POSTGRES)('insights performance guard', () => {
       new AnalyticsQueryRepository(openAsyncDatabase(db.$client).db)
     );
     const end = PERF_START + PERF_SPAN;
-    const query = { start: end - 365 * 86_400, end, timeZone: 'UTC' };
+    const query = { start: end - 365 * 86_400, end, timeZone: 'UTC', locale: 'en-US' };
     await perf.insights('perf', query);
     const began = performance.now();
     const list = await perf.insights('perf', query);

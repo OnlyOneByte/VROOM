@@ -1,7 +1,7 @@
 import type { Context } from 'hono';
 import { appContext, repos } from '../../app-context';
 import { ForbiddenError, ValidationError } from '../../errors';
-import { loadResolver, requestResolver } from '../../permissions/grants';
+import { carAtCheck, loadResolver, requestResolver } from '../../permissions/grants';
 import { findDriver, ownDriverId } from './repository';
 
 type DriverField = 'driverId' | 'paidByDriverId';
@@ -70,7 +70,7 @@ export async function attributedDriver(
   requested: string | null | undefined,
   current?: string | null
 ): Promise<string | null | undefined> {
-  const vehicle = await repos().vehicles.findById(vehicleId);
+  const vehicle = carAtCheck(c, vehicleId)?.vehicle ?? (await repos().vehicles.findById(vehicleId));
   return attributedDriverFor(c, vehicleId, vehicle, requested, current);
 }
 
@@ -88,7 +88,11 @@ export async function attributedDriverFor(
     if (requested) throw new ValidationError('Car sharing is off for this vehicle');
     return creating ? null : undefined;
   }
-  if (requested === undefined) return creating ? ownDriverId(db, vehicleId, userId) : undefined;
+  if (requested === undefined) {
+    if (!creating) return undefined;
+    const car = carAtCheck(c, vehicleId);
+    return car ? car.ownDriverId : ownDriverId(db, vehicleId, userId);
+  }
   if (requested !== null) await assertActiveDriver(vehicleId, requested);
   await assertMayAttribute(c, vehicleId, requested, current);
   return requested;
@@ -119,6 +123,7 @@ export function withoutOwnerIds<T extends object>(c: Context, value: T): T {
   const shown = value as Record<string, unknown>;
   if (shown['userId'] === c.get('user').id) return value;
   if (!('userId' in shown) && !('createdBy' in shown)) return value;
-  const { userId: _userId, createdBy: _createdBy, ...rest } = shown;
-  return rest as T;
+  const { userId: _userId, createdBy, ...rest } = shown;
+  if (!('createdBy' in shown)) return rest as T;
+  return { ...rest, ownEntry: createdBy === c.get('user').id } as T;
 }

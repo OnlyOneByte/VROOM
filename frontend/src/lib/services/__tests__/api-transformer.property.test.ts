@@ -173,7 +173,7 @@ describe('toBackendExpense — charge survives only when fuelType is carried', (
 		expect(out.volume).toBeUndefined();
 	});
 
-	test('an electric entry WITH fuelType maps charge → backend volume (the fix carries it)', () => {
+	test('an electric entry WITH fuelType maps charge → backend volume', () => {
 		const out = toBackendExpense({ ...electric, fuelType: 'Electric' });
 		expect(out.volume).toBe(42);
 		expect(out.fuelType).toBe('Electric');

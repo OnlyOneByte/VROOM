@@ -119,6 +119,17 @@ interface PushPayload {
 	body?: string;
 	tag?: string;
 	url?: string;
+	dueOdometer?: number;
+	distanceLabel?: string;
+}
+
+function pushBody(payload: PushPayload): string {
+	const { dueOdometer, distanceLabel } = payload;
+	if (typeof dueOdometer !== 'number' || typeof distanceLabel !== 'string') {
+		return payload.body ?? '';
+	}
+	const reading = new Intl.NumberFormat(sw.navigator?.language).format(dueOdometer);
+	return `Due at ${reading} ${distanceLabel}`;
 }
 
 const DEFAULT_TITLE = 'VROOM reminder';
@@ -138,7 +149,7 @@ sw.addEventListener('push', (event: PushEvent) => {
 	const url = payload.url ?? DEFAULT_URL;
 	event.waitUntil(
 		sw.registration.showNotification(title, {
-			body: payload.body ?? '',
+			body: pushBody(payload),
 			icon: '/pwa-192x192.png',
 			tag: payload.tag,
 			data: { url }

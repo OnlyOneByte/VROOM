@@ -49,7 +49,6 @@
 	import CategorySelector from './CategorySelector.svelte';
 	import FuelFieldsSection, { type EnergyMode } from './FuelFieldsSection.svelte';
 	import FuelTypeFields from './FuelTypeFields.svelte';
-	import ExpensePhotoSection from './ExpensePhotoSection.svelte';
 	import PendingPhotoPreview from './PendingPhotoPreview.svelte';
 	import ReceiptScanButton from './ReceiptScanButton.svelte';
 	import { convertVolume, distanceSinceLast } from './expense-form/mileage-efficiency';
@@ -76,7 +75,6 @@
 	import { deleteExpense, submitExpense } from './expense-form/expense-form-actions';
 	import { saveQueuedExpense } from './expense-form/requeue-expense';
 	import { buildDuplicateQuery } from './expense-form/expense-navigation';
-	import InsuranceManagedView from './expense-form/InsuranceManagedView.svelte';
 	import VehicleSelectField from './expense-form/VehicleSelectField.svelte';
 	import SplitVehiclePicker from './expense-form/SplitVehiclePicker.svelte';
 	import MileageField from './expense-form/MileageField.svelte';
@@ -85,7 +83,6 @@
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import ExpenseDeleteDialog from './expense-form/ExpenseDeleteDialog.svelte';
 	import ExpenseAmountField from './expense-form/ExpenseAmountField.svelte';
-	import ExpenseSplitBreakdown from './expense-form/ExpenseSplitBreakdown.svelte';
 	import ExpenseFormSubtitle from './expense-form/ExpenseFormSubtitle.svelte';
 
 	interface Props {
@@ -223,6 +220,16 @@
 			: undefined
 	);
 	const showsPayer = $derived(!form.isSplit && !form.isLoading && !!form.formData.vehicleId);
+	let photoSection: Promise<typeof import('./ExpensePhotoSection.svelte')> | undefined;
+	let insuranceView:
+		Promise<typeof import('./expense-form/InsuranceManagedView.svelte')> | undefined;
+	let splitBreakdown:
+		Promise<typeof import('./expense-form/ExpenseSplitBreakdown.svelte')> | undefined;
+	const loadPhotoSection = () => (photoSection ??= import('./ExpensePhotoSection.svelte'));
+	const loadInsuranceView = () =>
+		(insuranceView ??= import('./expense-form/InsuranceManagedView.svelte'));
+	const loadSplitBreakdown = () =>
+		(splitBreakdown ??= import('./expense-form/ExpenseSplitBreakdown.svelte'));
 	const showsSubtitle = $derived(form.isEditMode || !!form.queuedExpense || !onlineStatus.current);
 	const dateLabel = $derived(
 		form.formData.date === toDateInputValue(new Date())
@@ -300,9 +307,12 @@
 	const backLabel = $derived(returnTo.startsWith('/expenses') ? 'Expenses' : 'Back');
 
 	const demo = $derived(authStore.user?.demo === true);
+	const shownEntry = $derived(form.groupId ? form.groupLegs[0] : form.originalExpense);
+	const mayDelete = $derived(shownEntry?.canDelete === true);
+	const mayEdit = $derived(!form.isEditMode || demo || shownEntry?.canEdit === true);
 
 	async function save() {
-		if (demo) return;
+		if (demo || !mayEdit) return;
 		await (form.queuedExpense ? saveQueuedExpense(form) : submitExpense(form));
 		if (form.errors['vehicleDetails']) {
 			focusInView(retryButton);
@@ -394,6 +404,18 @@
 	);
 </script>
 
+{#snippet editPhotos()}
+	{#if form.originalExpense}
+		{#await loadPhotoSection() then { default: ExpensePhotoSection }}
+			<ExpensePhotoSection entityType="expense" entityId={form.originalExpense.id} />
+		{:catch}
+			<p class="text-sm text-destructive" role="alert" data-testid="photo-section-load-error">
+				Couldn't load photos. Check your connection and reload.
+			</p>
+		{/await}
+	{/if}
+{/snippet}
+
 {#snippet detailsBody()}
 	<fieldset
 		disabled={form.isGroupEditMode}
@@ -427,11 +449,7 @@
 		{/await}
 	</fieldset>
 
-	{#if form.isEditMode}
-		{#if form.originalExpense}
-			<ExpensePhotoSection entityType="expense" entityId={form.originalExpense.id} />
-		{/if}
-	{:else if form.queuedPhotosUnreadable && form.queuedExpense?.clientId}
+	{#if !form.isEditMode && form.queuedPhotosUnreadable && form.queuedExpense?.clientId}
 		{@const clientId = form.queuedExpense.clientId}
 		<div class="space-y-2" data-testid="queued-photos-unreadable">
 			<h2 class="text-sm font-medium text-foreground">Photos & receipts</h2>
@@ -452,7 +470,7 @@
 				{#if photosRetryFailed}Still couldn't load them. Try again in a moment.{/if}
 			</p>
 		</div>
-	{:else}
+	{:else if !form.isEditMode}
 		<div bind:this={photoPicker}>
 			<PendingPhotoPreview
 				files={form.pendingFiles}
@@ -546,7 +564,7 @@
 
 {#snippet editActions()}
 	<div class="flex flex-wrap gap-2">
-		{#if form.canDuplicate}
+		{#if form.canDuplicate && mayEdit}
 			<Button
 				type="button"
 				variant="outline"
@@ -558,17 +576,19 @@
 				Duplicate
 			</Button>
 		{/if}
-		<Button
-			type="button"
-			variant="outline"
-			class="text-destructive hover:text-destructive"
-			onmousedown={keepFieldFocus}
-			onclick={confirmDelete}
-			disabled={demo || form.isSubmitting || form.isDeleting}
-		>
-			<Trash2 aria-hidden="true" />
-			Delete
-		</Button>
+		{#if mayDelete}
+			<Button
+				type="button"
+				variant="outline"
+				class="text-destructive hover:text-destructive"
+				onmousedown={keepFieldFocus}
+				onclick={confirmDelete}
+				disabled={demo || form.isSubmitting || form.isDeleting}
+			>
+				<Trash2 aria-hidden="true" />
+				Delete
+			</Button>
+		{/if}
 	</div>
 {/snippet}
 
@@ -654,17 +674,31 @@
 			/>
 		</div>
 	{:else if form.isInsuranceManaged}
-		<InsuranceManagedView
-			category={form.formData.category}
-			amount={form.formData.amount}
-			date={form.formData.date}
-			description={form.formData.description}
-			tags={form.formData.tags}
-			photoEntityId={photoEntityIdForInsurance}
-			isDeleting={form.isDeleting}
-			onBack={handleBack}
-			onForceDelete={confirmDelete}
-		/>
+		{#await loadInsuranceView()}
+			<Skeleton class="h-64 w-full" />
+		{:then { default: InsuranceManagedView }}
+			<InsuranceManagedView
+				category={form.formData.category}
+				amount={form.formData.amount}
+				date={form.formData.date}
+				description={form.formData.description}
+				tags={form.formData.tags}
+				photoEntityId={photoEntityIdForInsurance}
+				isDeleting={form.isDeleting}
+				onBack={handleBack}
+				onForceDelete={mayDelete ? confirmDelete : undefined}
+			/>
+		{:catch}
+			<div class="space-y-6">
+				<ExpenseFormHeader title="Edit expense" onBack={handleBack} />
+				<LoadErrorCard
+					data-testid="insurance-view-load-error"
+					title="Couldn't open this insurance expense"
+					message="Check your connection and try again."
+					onRetry={() => location.reload()}
+				/>
+			</div>
+		{/await}
 	{:else if form.vehiclesError}
 		<div class="space-y-6">
 			<ExpenseFormHeader
@@ -709,234 +743,266 @@
 						? 'space-y-5'
 						: 'space-y-5 sm:rounded-lg sm:border sm:bg-card sm:p-6'}
 			>
-				{#if quickAdd}
-					{@render amountField()}
-				{/if}
-				{#if form.queuedExpense}
-					<div
-						class="flex items-start gap-3 rounded-lg border bg-muted/50 p-4"
-						data-testid="queued-edit-note"
+				{#if !mayEdit}
+					<p
+						id="read-only-note"
+						class="flex items-start gap-2 rounded-lg border bg-muted/50 p-4 text-sm text-foreground"
+						data-testid="read-only-note"
 					>
-						<TriangleAlert class="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-						<div class="space-y-1 text-sm text-foreground">
-							<p class="font-medium">This entry couldn't sync.</p>
-							{#if form.queuedExpense.attentionReason}
-								<p>{form.queuedExpense.attentionReason}</p>
-							{/if}
-							<p class="text-muted-foreground">
-								Fix it here and save, and it goes back in the queue to sync.
-							</p>
-						</div>
-					</div>
+						<Info class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+						You can see this expense, but not edit it.
+					</p>
 				{/if}
-
-				{#if form.isGroupEditMode}
-					<div
-						class="flex items-start gap-3 rounded-lg border bg-muted/50 p-4"
-						data-testid="split-edit-note"
-					>
-						<Info class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-						<p class="text-sm text-foreground">
-							You can change the vehicles and amounts of a split here. To change its date, category,
-							mileage, description, location or tags, delete the split and add it again.
-						</p>
-					</div>
-				{/if}
-
-				{#if form.isSplit}
-					<SplitVehiclePicker
-						vehicles={form.vehicles}
-						selectedVehicleIds={form.selectedVehicleIds}
-						showRemove={!form.isEditMode}
-						onToggle={form.handleSplitVehicleToggle}
-						onRemoveSplit={() => form.handleSplitToggle(false)}
-					/>
-				{/if}
-
-				{#if form.isEditMode}
-					<div class="grid gap-x-3 gap-y-5 sm:grid-cols-2" data-testid="expense-edit-grid">
-						{@render amountField()}
-						<div class="min-w-0 space-y-2">
-							<Label for="date">Date *</Label>
-							{@render dateField('w-full')}
-						</div>
-						<fieldset disabled={form.isGroupEditMode} class="contents">
-							{@render categoryField(true)}
-						</fieldset>
-						{#if !form.isSplit}
-							<div class="min-w-0 space-y-2">
-								{@render vehicleField(true)}
-							</div>
-						{/if}
-					</div>
-				{/if}
-				<div class="space-y-2 empty:hidden {quickAdd ? '-mt-2 text-center' : ''}">
-					{#if !form.isEditMode}
-						<div class="flex flex-wrap items-center gap-2 {quickAdd ? 'justify-center' : ''}">
-							{#if rowBreak}
-								<div
-									class="flex basis-full items-center justify-center gap-2 sm:contents"
-									data-testid="quick-vehicle-row"
-								>
-									{@render vehicleField(false)}
-								</div>
-							{:else if !form.isSplit}
-								{@render vehicleField(false)}
-							{/if}
-							<Label for="date" class="sr-only">Date *</Label>
-							{@render dateField('h-10 w-auto rounded-full px-3.5')}
-							{@render driverChip()}
-							{#if canScanReceipt}
-								<ReceiptScanButton onDraft={handleReceiptDraft} />
-							{/if}
-						</div>
-					{:else if showsPayer}
-						<div class="flex empty:hidden">{@render driverChip()}</div>
-					{/if}
-					{#if vehicleError}
-						<FormFieldError id="vehicleId-error">{vehicleError}</FormFieldError>
-					{/if}
-					{#if dateError}
-						<FormFieldError id="date-error">{dateError}</FormFieldError>
-					{/if}
-					{#if !form.isSplit}
-						{#if form.showFuelSplitHint}
-							<p
-								id="fuel-split-hint"
-								class="text-xs text-muted-foreground"
-								data-testid="fuel-split-hint"
-							>
-								Fill-ups can't be split across vehicles. Log each one on the vehicle you filled.
-							</p>
-						{/if}
-						{#if showsOdometerCheckDeferred}
-							<p
-								id="odometer-check-deferred"
-								class="text-xs text-muted-foreground"
-								data-testid="odometer-check-deferred"
-							>
-								This vehicle's past entries aren't on this device, so the odometer reading is
-								checked when this entry syncs. If it doesn't fit, the entry waits under Needs
-								attention for you to fix.
-							</p>
-						{/if}
-						{#if form.vehicleError}
-							<div class="space-y-2 text-sm" role="alert" data-testid="vehicle-load-error">
-								<p id="vehicle-load-message" class="flex items-start gap-2 text-destructive">
-									<CircleAlert class="mt-0.5 h-4 w-4 shrink-0" />
-									<span>
-										{form.showFuelFields
-											? FUEL_NEEDS_VEHICLE_MESSAGE
-											: "Couldn't load this vehicle's details."}
-										{form.vehicleError}
-									</span>
-								</p>
-								<Button
-									bind:ref={retryButton}
-									variant="outline"
-									size="lg"
-									aria-describedby="vehicle-load-message"
-									aria-disabled={isRetrying}
-									onclick={retryVehicleContext}
-								>
-									Retry
-								</Button>
-							</div>
-						{/if}
-					{/if}
-				</div>
-
-				{#if !quickAdd && !form.isEditMode}
-					{@render amountField()}
-				{/if}
-
-				{#if form.isSplit && form.selectedVehicleIds.length >= 2 && form.parsedTotalAmount > 0}
-					<ExpenseSplitBreakdown
-						vehicles={form.selectedVehicleIds.flatMap(
-							id => form.vehicles.find(v => v.id === id) ?? []
-						)}
-						totalAmount={form.parsedTotalAmount}
-						splitMethod={form.splitMethod}
-						allocations={form.splitAllocations}
-						onMethodChange={form.handleMethodChange}
-						onAllocationsChange={form.handleAllocationsChange}
-					/>
-				{/if}
-
 				<fieldset
-					disabled={form.isGroupEditMode}
-					class="min-w-0 space-y-5 empty:hidden disabled:[&_button]:cursor-not-allowed disabled:[&_button]:opacity-50"
+					disabled={!mayEdit}
+					aria-describedby={mayEdit ? undefined : 'read-only-note'}
+					class="min-w-0 {quickAdd ? 'space-y-4 sm:space-y-6' : 'space-y-5'} {mayEdit
+						? ''
+						: '[&_[role=combobox]:disabled]:opacity-100 [&_button[aria-haspopup]:disabled]:opacity-100 [&_[data-slot=tag-box]:has(input:disabled)]:opacity-100 [&_input:disabled]:opacity-100 [&_textarea:disabled]:opacity-100'}"
 				>
-					{#if !form.isEditMode}
-						{@render categoryField(false)}
+					{#if quickAdd}
+						{@render amountField()}
 					{/if}
-
-					{#if form.isFinancingPayment}
-						<div class="flex items-center gap-3 rounded-lg border bg-muted/50 p-4">
-							<CreditCard class="h-4 w-4 text-chart-3" />
-							<span class="text-sm font-medium leading-none text-foreground">
-								Financing payment
-							</span>
+					{#if form.queuedExpense}
+						<div
+							class="flex items-start gap-3 rounded-lg border bg-muted/50 p-4"
+							data-testid="queued-edit-note"
+						>
+							<TriangleAlert class="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+							<div class="space-y-1 text-sm text-foreground">
+								<p class="font-medium">This entry couldn't sync.</p>
+								{#if form.queuedExpense.attentionReason}
+									<p>{form.queuedExpense.attentionReason}</p>
+								{/if}
+								<p class="text-muted-foreground">
+									Fix it here and save, and it goes back in the queue to sync.
+								</p>
+							</div>
 						</div>
 					{/if}
 
-					{#if form.showFuelFields && form.vehicle}
-						<FuelFieldsSection
-							trackFuel={form.vehicle.trackFuel}
-							trackCharging={form.vehicle.trackCharging}
-							bind:volume={form.formData.volume}
-							bind:charge={form.formData.charge}
-							bind:fuelType={form.formData.fuelType}
-							bind:energyMode
-							amount={form.formData.amount}
-							volumeUnit={form.effectiveVolumeUnit}
-							chargeUnit={form.effectiveChargeUnit}
-							distanceUnit={form.effectiveDistanceUnit}
-							calculatedMpg={form.calculatedMpg}
-							calculatedEfficiency={form.calculatedEfficiency}
-							showMpgCalculation={form.showMpgCalculation && !form.formData.missedFillup}
-							errors={form.errors}
-							touched={form.touched}
-							onBlur={form.handleBlur}
-							onMileageChange={form.handleMileageChange}
-							quick={quickAdd}
-							distanceSinceLast={sinceLast}
+					{#if form.isGroupEditMode && mayEdit}
+						<div
+							class="flex items-start gap-3 rounded-lg border bg-muted/50 p-4"
+							data-testid="split-edit-note"
 						>
-							{#snippet odometer()}
-								{#if form.asksForMileage}
-									{@render mileageField()}
+							<Info class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+							<p class="text-sm text-foreground">
+								You can change the vehicles and amounts of a split here. To change its date,
+								category, mileage, description, location or tags, delete the split and add it again.
+							</p>
+						</div>
+					{/if}
+
+					{#if form.isSplit}
+						<SplitVehiclePicker
+							vehicles={form.vehicles}
+							selectedVehicleIds={form.selectedVehicleIds}
+							showRemove={!form.isEditMode}
+							onToggle={form.handleSplitVehicleToggle}
+							onRemoveSplit={() => form.handleSplitToggle(false)}
+						/>
+					{/if}
+
+					{#if form.isEditMode}
+						<div class="grid gap-x-3 gap-y-5 sm:grid-cols-2" data-testid="expense-edit-grid">
+							{@render amountField()}
+							<div class="min-w-0 space-y-2">
+								<Label for="date">Date *</Label>
+								{@render dateField('w-full')}
+							</div>
+							<fieldset disabled={form.isGroupEditMode} class="contents">
+								{@render categoryField(true)}
+							</fieldset>
+							{#if !form.isSplit}
+								<div class="min-w-0 space-y-2">
+									{@render vehicleField(true)}
+								</div>
+							{/if}
+						</div>
+					{/if}
+					<div class="space-y-2 empty:hidden {quickAdd ? '-mt-2 text-center' : ''}">
+						{#if !form.isEditMode}
+							<div class="flex flex-wrap items-center gap-2 {quickAdd ? 'justify-center' : ''}">
+								{#if rowBreak}
+									<div
+										class="flex basis-full items-center justify-center gap-2 sm:contents"
+										data-testid="quick-vehicle-row"
+									>
+										{@render vehicleField(false)}
+									</div>
+								{:else if !form.isSplit}
+									{@render vehicleField(false)}
 								{/if}
-							{/snippet}
-						</FuelFieldsSection>
-					{:else if form.showFuelFields && form.asksForMileage}
-						{@render mileageField()}
+								<Label for="date" class="sr-only">Date *</Label>
+								{@render dateField('h-10 w-auto rounded-full px-3.5')}
+								{@render driverChip()}
+								{#if canScanReceipt}
+									<ReceiptScanButton onDraft={handleReceiptDraft} />
+								{/if}
+							</div>
+						{:else if showsPayer}
+							<div class="flex empty:hidden">{@render driverChip()}</div>
+						{/if}
+						{#if vehicleError}
+							<FormFieldError id="vehicleId-error">{vehicleError}</FormFieldError>
+						{/if}
+						{#if dateError}
+							<FormFieldError id="date-error">{dateError}</FormFieldError>
+						{/if}
+						{#if !form.isSplit}
+							{#if form.showFuelSplitHint}
+								<p
+									id="fuel-split-hint"
+									class="text-xs text-muted-foreground"
+									data-testid="fuel-split-hint"
+								>
+									Fill-ups can't be split across vehicles. Log each one on the vehicle you filled.
+								</p>
+							{/if}
+							{#if showsOdometerCheckDeferred}
+								<p
+									id="odometer-check-deferred"
+									class="text-xs text-muted-foreground"
+									data-testid="odometer-check-deferred"
+								>
+									This vehicle's past entries aren't on this device, so the odometer reading is
+									checked when this entry syncs. If it doesn't fit, the entry waits under Needs
+									attention for you to fix.
+								</p>
+							{/if}
+							{#if form.vehicleError}
+								<div class="space-y-2 text-sm" role="alert" data-testid="vehicle-load-error">
+									<p id="vehicle-load-message" class="flex items-start gap-2 text-destructive">
+										<CircleAlert class="mt-0.5 h-4 w-4 shrink-0" />
+										<span>
+											{form.showFuelFields
+												? FUEL_NEEDS_VEHICLE_MESSAGE
+												: "Couldn't load this vehicle's details."}
+											{form.vehicleError}
+										</span>
+									</p>
+									<Button
+										bind:ref={retryButton}
+										variant="outline"
+										size="lg"
+										aria-describedby="vehicle-load-message"
+										aria-disabled={isRetrying}
+										onclick={retryVehicleContext}
+									>
+										Retry
+									</Button>
+								</div>
+							{/if}
+						{/if}
+					</div>
+
+					{#if !quickAdd && !form.isEditMode}
+						{@render amountField()}
+					{/if}
+
+					{#if form.isSplit && form.selectedVehicleIds.length >= 2 && form.parsedTotalAmount > 0}
+						{#await loadSplitBreakdown() then { default: ExpenseSplitBreakdown }}
+							<ExpenseSplitBreakdown
+								vehicles={form.selectedVehicleIds.flatMap(
+									id => form.vehicles.find(v => v.id === id) ?? []
+								)}
+								totalAmount={form.parsedTotalAmount}
+								splitMethod={form.splitMethod}
+								allocations={form.splitAllocations}
+								onMethodChange={form.handleMethodChange}
+								onAllocationsChange={form.handleAllocationsChange}
+							/>
+						{:catch}
+							<p
+								class="text-sm text-destructive"
+								role="alert"
+								data-testid="split-breakdown-load-error"
+							>
+								Couldn't load the split breakdown. Check your connection and reload.
+							</p>
+						{/await}
+					{/if}
+
+					<fieldset
+						disabled={form.isGroupEditMode}
+						class="min-w-0 space-y-5 empty:hidden disabled:[&_button]:cursor-not-allowed disabled:[&_button]:opacity-50"
+					>
+						{#if !form.isEditMode}
+							{@render categoryField(false)}
+						{/if}
+
+						{#if form.isFinancingPayment}
+							<div class="flex items-center gap-3 rounded-lg border bg-muted/50 p-4">
+								<CreditCard class="h-4 w-4 text-chart-3" />
+								<span class="text-sm font-medium leading-none text-foreground">
+									Financing payment
+								</span>
+							</div>
+						{/if}
+
+						{#if form.showFuelFields && form.vehicle}
+							<FuelFieldsSection
+								trackFuel={form.vehicle.trackFuel}
+								trackCharging={form.vehicle.trackCharging}
+								bind:volume={form.formData.volume}
+								bind:charge={form.formData.charge}
+								bind:fuelType={form.formData.fuelType}
+								bind:energyMode
+								amount={form.formData.amount}
+								volumeUnit={form.effectiveVolumeUnit}
+								chargeUnit={form.effectiveChargeUnit}
+								distanceUnit={form.effectiveDistanceUnit}
+								calculatedMpg={form.calculatedMpg}
+								calculatedEfficiency={form.calculatedEfficiency}
+								showMpgCalculation={form.showMpgCalculation && !form.formData.missedFillup}
+								errors={form.errors}
+								touched={form.touched}
+								onBlur={form.handleBlur}
+								onMileageChange={form.handleMileageChange}
+								quick={quickAdd}
+								distanceSinceLast={sinceLast}
+							>
+								{#snippet odometer()}
+									{#if form.asksForMileage}
+										{@render mileageField()}
+									{/if}
+								{/snippet}
+							</FuelFieldsSection>
+						{:else if form.showFuelFields && form.asksForMileage}
+							{@render mileageField()}
+						{/if}
+					</fieldset>
+
+					{#if form.isEditMode}
+						{@render detailsBody()}
+					{:else}
+						<Collapsible bind:open={detailsOpen}>
+							<CollapsibleTrigger
+								class="flex min-h-12 w-full items-center justify-between gap-3 text-left font-medium outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 {quickAdd
+									? 'border-y px-0 hover:underline'
+									: 'rounded-md border bg-background px-3 text-sm hover:bg-muted'}"
+							>
+								<span class="shrink-0">More details</span>
+								<span
+									class="flex min-w-0 items-center gap-1 text-xs font-normal text-muted-foreground"
+								>
+									<span class="truncate">{detailsSummary}</span>
+									<ChevronDown
+										class="size-4 shrink-0 transition-transform {detailsOpen ? 'rotate-180' : ''}"
+										aria-hidden="true"
+									/>
+								</span>
+							</CollapsibleTrigger>
+							<CollapsibleContent class="space-y-5 pt-5">
+								{@render detailsBody()}
+							</CollapsibleContent>
+						</Collapsible>
 					{/if}
 				</fieldset>
 
 				{#if form.isEditMode}
-					{@render detailsBody()}
-				{:else}
-					<Collapsible bind:open={detailsOpen}>
-						<CollapsibleTrigger
-							class="flex min-h-12 w-full items-center justify-between gap-3 text-left font-medium outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 {quickAdd
-								? 'border-y px-0 hover:underline'
-								: 'rounded-md border bg-background px-3 text-sm hover:bg-muted'}"
-						>
-							<span class="shrink-0">More details</span>
-							<span
-								class="flex min-w-0 items-center gap-1 text-xs font-normal text-muted-foreground"
-							>
-								<span class="truncate">{detailsSummary}</span>
-								<ChevronDown
-									class="size-4 shrink-0 transition-transform {detailsOpen ? 'rotate-180' : ''}"
-									aria-hidden="true"
-								/>
-							</span>
-						</CollapsibleTrigger>
-						<CollapsibleContent class="space-y-5 pt-5">
-							{@render detailsBody()}
-						</CollapsibleContent>
-					</Collapsible>
+					{@render editPhotos()}
 				{/if}
 
 				{#if form.submitError}
@@ -956,6 +1022,7 @@
 					quick={quickAdd}
 					edit={form.isEditMode}
 					disabled={form.isDeleting}
+					readOnly={!mayEdit}
 				/>
 			</form>
 		</div>

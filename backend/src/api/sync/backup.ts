@@ -1053,6 +1053,7 @@ class BackupService {
     return [
       ...this.validateExpenseRefs(backup.expenses, vehicleIds, userIds),
       ...this.validateExpenseSourceRefs(backup.expenses, reminderIds),
+      ...this.validateLoanPaymentCars(backup.expenses, backup.financing),
       ...this.validateVehicleFkRefs(backup.financing, vehicleIds, 'Financing'),
       ...this.validateInsuranceRefs(backup.insurance),
       ...this.validateInsuranceTermRefs(backup.insuranceTerms ?? [], policyIds),
@@ -1346,6 +1347,39 @@ class BackupService {
       }
     }
     return errors;
+  }
+
+  private validateLoanPaymentCars(
+    expenseList: Record<string, unknown>[],
+    financingList: Record<string, unknown>[]
+  ): string[] {
+    const loanCar = new Map(financingList.map((f) => [String(f.id), String(f.vehicleId)]));
+    const loanPayments = expenseList.filter(
+      (expense) => expense.sourceType === 'financing' && expense.sourceId
+    );
+    const errors = loanPayments
+      .filter((expense) => {
+        const car = loanCar.get(String(expense.sourceId));
+        return car !== undefined && car !== String(expense.vehicleId);
+      })
+      .map((expense) => `Expense ${expense.id} links a loan on another vehicle`);
+    return [...errors, ...this.loanSplitsAcrossCars(expenseList, loanPayments)];
+  }
+
+  private loanSplitsAcrossCars(
+    expenseList: Record<string, unknown>[],
+    loanPayments: Record<string, unknown>[]
+  ): string[] {
+    const groupCars = new Map<string, Set<string>>();
+    for (const expense of expenseList) {
+      if (!expense.groupId) continue;
+      const groupId = String(expense.groupId);
+      groupCars.set(groupId, (groupCars.get(groupId) ?? new Set()).add(String(expense.vehicleId)));
+    }
+    const groups = new Set(loanPayments.map((expense) => String(expense.groupId ?? '')));
+    return [...groups]
+      .filter((groupId) => (groupCars.get(groupId)?.size ?? 0) > 1)
+      .map((groupId) => `Split ${groupId} is a loan payment split across vehicles`);
   }
 
   private validateReminderRefs(

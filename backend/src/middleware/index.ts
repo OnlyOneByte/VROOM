@@ -1,5 +1,11 @@
 export { activityTracker, changeTracker } from './activity';
-export { optionalAuth, requireAuth, sessionFor } from './auth';
+export {
+  expenseAtCheck,
+  optionalAuth,
+  preferencesAtCheck,
+  requireAuth,
+  sessionFor,
+} from './auth';
 export { bodyLimit } from './body-limit';
 export { errorHandler } from './error-handler';
 export { idempotency } from './idempotency';

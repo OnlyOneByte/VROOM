@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, type Component } from 'svelte';
-	import { page } from '$app/state';
+	import { page, updated } from '$app/state';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { handleRouteProtection, isPublicRoute } from '#lib/utils/auth.js';
@@ -12,6 +12,7 @@
 	import PWAInstallPrompt from '#lib/components/layout/PWAInstallPrompt.svelte';
 	import { NOTIFICATION_LIMITS } from '#lib/constants/limits.ts';
 	import { syncConflicts } from '#lib/utils/sync/sync-state.svelte.ts';
+	import { promptNewVersion } from '#lib/utils/sync/sync-loader.ts';
 	import { pwaInfo } from 'virtual:pwa-info';
 	import '../app.css';
 	// Theme overrides must load after app.css, or non-default themes flash the default palette.
@@ -105,6 +106,9 @@
 				await import('virtual:pwa-register');
 			pwaRegister.registerSW({
 				immediate: true,
+				onNeedReload() {
+					void updated.check();
+				},
 				onRegistered(r: ServiceWorkerRegistration | undefined) {
 					if (import.meta.env.DEV) console.log('SW Registered:', r);
 				},
@@ -129,6 +133,7 @@
 		mainEl?.focus();
 	}
 	let isAuthPage = $derived(currentPath.startsWith('/auth'));
+	let isSetupPage = $derived(currentPath === routes.setup);
 	let isHomePage = $derived(currentPath === '/');
 	let mayBeSignedIn = $state(true);
 	let showSplash = $derived(
@@ -141,6 +146,10 @@
 			loadUserSettings();
 			maybeTriggerRecurring();
 		}
+	});
+
+	$effect(() => {
+		if (updated.current) promptNewVersion();
 	});
 
 	$effect(() => {
@@ -245,7 +254,7 @@
 			</div>
 		{/await}
 	</main>
-{:else if isAuthPage || isHomePage}
+{:else if isAuthPage || isHomePage || isSetupPage}
 	<main class="min-h-screen bg-background">
 		{@render children?.()}
 	</main>

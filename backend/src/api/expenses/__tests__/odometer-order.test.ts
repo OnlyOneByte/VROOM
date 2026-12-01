@@ -54,17 +54,17 @@ describe('the odometer reading must fit between the entries around its date', ()
   test('a reading at or below an earlier entry is refused with a readable message', async () => {
     await created('2024-03-01', 10_000);
     expect(await rejection(await fillUp('2024-03-10', 9_000))).toBe(
-      'Mileage must be greater than 10,000 (from earlier entry)'
+      'Mileage must be greater than 10000 (from earlier entry)'
     );
-    expect(await rejection(await fillUp('2024-03-10', 10_000))).toContain('greater than 10,000');
+    expect(await rejection(await fillUp('2024-03-10', 10_000))).toContain('greater than 10000');
   });
 
   test('a reading at or above a later entry is refused', async () => {
     await created('2024-03-20', 10_800);
     expect(await rejection(await fillUp('2024-03-10', 10_900))).toBe(
-      'Mileage must be less than 10,800 (from later entry)'
+      'Mileage must be less than 10800 (from later entry)'
     );
-    expect(await rejection(await fillUp('2024-03-10', 10_800))).toContain('less than 10,800');
+    expect(await rejection(await fillUp('2024-03-10', 10_800))).toContain('less than 10800');
   });
 
   test('entries on the same day are not compared, matching the form', async () => {
@@ -78,8 +78,8 @@ describe('the odometer reading must fit between the entries around its date', ()
     await created('2024-03-20T08:00:00.000Z', 11_000);
     await created('2024-03-20T20:00:00.000Z', 11_500);
 
-    expect(await rejection(await fillUp('2024-03-15', 10_200))).toContain('greater than 10,400');
-    expect(await rejection(await fillUp('2024-03-15', 11_200))).toContain('less than 11,000');
+    expect(await rejection(await fillUp('2024-03-15', 10_200))).toContain('greater than 10400');
+    expect(await rejection(await fillUp('2024-03-15', 11_200))).toContain('less than 11000');
     await created('2024-03-15', 10_500);
   });
 
@@ -102,15 +102,15 @@ describe('the odometer reading must fit between the entries around its date', ()
         mileage,
       });
 
-    expect(await rejection(await service(9_000))).toContain('greater than 10,000');
+    expect(await rejection(await service(9_000))).toContain('greater than 10000');
     const res = await service(10_500);
     const body = await json<DataEnvelope<{ id: string; mileage: number | null }>>(res);
     expect(res.status).toBe(201);
     expect(body.data.mileage).toBe(10_500);
-    expect(await rejection(await fillUp('2024-03-20', 10_400))).toContain('greater than 10,500');
+    expect(await rejection(await fillUp('2024-03-20', 10_400))).toContain('greater than 10500');
 
     const edited = await ctx.authed('PUT', `/api/v1/expenses/${body.data.id}`, { mileage: 9_500 });
-    expect(await rejection(edited)).toContain('greater than 10,000');
+    expect(await rejection(edited)).toContain('greater than 10000');
     const read = await ctx.authed('GET', `/api/v1/expenses/${body.data.id}`);
     expect((await json<DataEnvelope<{ mileage: number | null }>>(read)).data.mileage).toBe(10_500);
   });
@@ -147,7 +147,7 @@ describe('the odometer reading must fit between the entries around its date', ()
     const id = await created('2024-03-10', 10_400);
 
     const moved = await ctx.authed('PUT', `/api/v1/expenses/${id}`, { date: '2024-03-25' });
-    expect(await rejection(moved)).toBe('Mileage must be greater than 10,800 (from earlier entry)');
+    expect(await rejection(moved)).toBe('Mileage must be greater than 10800 (from earlier entry)');
 
     const fixed = await ctx.authed('PUT', `/api/v1/expenses/${id}`, {
       date: '2024-03-25',
@@ -184,7 +184,7 @@ describe('the odometer reading must fit between the entries around its date', ()
 
     expect(
       await rejection(await fillUp(lateEvening, 10_500, { timeZone: 'Pacific/Auckland' }))
-    ).toBe('Mileage must be less than 10,000 (from later entry)');
+    ).toBe('Mileage must be less than 10000 (from later entry)');
     expect((await fillUp(lateEvening, 10_500)).status).toBe(201);
   });
 
@@ -192,7 +192,7 @@ describe('the odometer reading must fit between the entries around its date', ()
     await created('2024-02-10T20:00:00.000Z', 10_000);
     const sameEvening = '2024-02-11T06:00:00.000Z';
 
-    expect(await rejection(await fillUp(sameEvening, 9_900))).toContain('greater than 10,000');
+    expect(await rejection(await fillUp(sameEvening, 9_900))).toContain('greater than 10000');
     const res = await fillUp(sameEvening, 9_900, { timeZone: 'America/Los_Angeles' });
     const body = await json<DataEnvelope<{ id: string }>>(res);
     expect(res.status).toBe(201);
@@ -203,7 +203,7 @@ describe('the odometer reading must fit between the entries around its date', ()
     });
     expect(edited.status).toBe(200);
     const unzoned = await ctx.authed('PUT', `/api/v1/expenses/${body.data.id}`, { mileage: 9_700 });
-    expect(await rejection(unzoned)).toContain('greater than 10,000');
+    expect(await rejection(unzoned)).toContain('greater than 10000');
   });
 
   test('an unknown time zone is refused', async () => {
@@ -270,8 +270,8 @@ describe('the odometer check sees what the form sees', () => {
       );
     }
 
-    expect(await rejection(await fillUp('2024-03-10', 9_500))).toContain('greater than 10,000');
-    expect(await rejection(await fillUp('2023-01-10', 12_500))).toContain('less than 12,000');
+    expect(await rejection(await fillUp('2024-03-10', 9_500))).toContain('greater than 10000');
+    expect(await rejection(await fillUp('2023-01-10', 12_500))).toContain('less than 12000');
     await created('2024-03-10', 11_000);
   });
 
@@ -290,7 +290,7 @@ describe('the odometer check sees what the form sees', () => {
     expect(theirs.status).toBe(201);
 
     const moved = await ctx.authed('PUT', `/api/v1/expenses/${id}`, { vehicleId: other });
-    expect(await rejection(moved)).toBe('Mileage must be greater than 50,000 (from earlier entry)');
+    expect(await rejection(moved)).toBe('Mileage must be greater than 50000 (from earlier entry)');
   });
 
   test('turning an entry into a fill-up checks its reading', async () => {
@@ -308,7 +308,7 @@ describe('the odometer check sees what the form sees', () => {
       fuelType: 'Regular',
       mileage: 9_000,
     });
-    expect(await rejection(turned)).toContain('greater than 10,000');
+    expect(await rejection(turned)).toContain('greater than 10000');
   });
 });
 
@@ -329,10 +329,10 @@ describe('manual odometer readings share the order check with expenses', () => {
     await manualCreated('2024-03-20', 61_000);
 
     expect(await rejection(await fillUp('2024-03-10', 30_000))).toBe(
-      'Mileage must be greater than 60,000 (from earlier entry)'
+      'Mileage must be greater than 60000 (from earlier entry)'
     );
     expect(await rejection(await fillUp('2024-03-10', 61_500))).toBe(
-      'Mileage must be less than 61,000 (from later entry)'
+      'Mileage must be less than 61000 (from later entry)'
     );
     await created('2024-03-10', 60_500);
   });
@@ -342,9 +342,9 @@ describe('manual odometer readings share the order check with expenses', () => {
     await manualCreated('2024-03-20', 11_000);
 
     expect(await rejection(await manual('2024-03-10', 9_000))).toBe(
-      'Mileage must be greater than 10,000 (from earlier entry)'
+      'Mileage must be greater than 10000 (from earlier entry)'
     );
-    expect(await rejection(await manual('2024-03-10', 11_000))).toContain('less than 11,000');
+    expect(await rejection(await manual('2024-03-10', 11_000))).toContain('less than 11000');
     await manualCreated('2024-03-10', 10_500);
   });
 
@@ -367,9 +367,9 @@ describe('manual odometer readings share the order check with expenses', () => {
     const id = await manualCreated('2024-03-10', 10_400);
 
     const low = await ctx.authed('PUT', `/api/v1/odometer/${id}`, { odometer: 9_500 });
-    expect(await rejection(low)).toContain('greater than 10,000');
+    expect(await rejection(low)).toContain('greater than 10000');
     const moved = await ctx.authed('PUT', `/api/v1/odometer/${id}`, { recordedAt: '2024-03-25' });
-    expect(await rejection(moved)).toContain('greater than 11,000');
+    expect(await rejection(moved)).toContain('greater than 11000');
     const fine = await ctx.authed('PUT', `/api/v1/odometer/${id}`, { odometer: 10_600 });
     expect(fine.status).toBe(200);
   });
@@ -400,7 +400,7 @@ describe('manual odometer readings share the order check with expenses', () => {
 
     expect(
       await rejection(await manual(lateEvening, 10_500, { timeZone: 'Pacific/Auckland' }))
-    ).toBe('Mileage must be less than 10,000 (from later entry)');
+    ).toBe('Mileage must be less than 10000 (from later entry)');
     expect((await manual(lateEvening, 10_500)).status).toBe(201);
     expect(
       await rejection(await manual(lateEvening, 10_500, { timeZone: 'Mars/Olympus' }))
@@ -424,16 +424,26 @@ describe('odometerOrderError', () => {
   });
 
   test('a reading below the vehicle initial mileage is refused', () => {
-    expect(odometerOrderError(900, none, 1_000)).toBe(
-      'Mileage cannot be less than initial mileage'
-    );
+    expect(odometerOrderError(900, none, 1_000)).toEqual({
+      message: 'Mileage cannot be less than initial mileage',
+      messageCode: 'MILEAGE_BELOW_INITIAL',
+      values: {},
+    });
     expect(odometerOrderError(1_000, none, 1_000)).toBeNull();
   });
 
-  test('the earlier and later readings bound it, exclusive', () => {
-    const neighbours = { before: 300, after: 700 };
-    expect(odometerOrderError(301, neighbours)).toBeNull();
-    expect(odometerOrderError(300, neighbours)).toContain('greater than 300');
-    expect(odometerOrderError(700, neighbours)).toContain('less than 700');
+  test('the earlier and later readings bound it, exclusive, with the raw reading for the client to format', () => {
+    const neighbours = { before: 12_300, after: 12_700 };
+    expect(odometerOrderError(12_301, neighbours)).toBeNull();
+    expect(odometerOrderError(12_300, neighbours)).toEqual({
+      message: 'Mileage must be greater than 12300 (from earlier entry)',
+      messageCode: 'MILEAGE_NOT_AFTER_EARLIER',
+      values: { before: 12_300 },
+    });
+    expect(odometerOrderError(12_700, neighbours)).toEqual({
+      message: 'Mileage must be less than 12700 (from later entry)',
+      messageCode: 'MILEAGE_NOT_BEFORE_LATER',
+      values: { after: 12_700 },
+    });
   });
 });

@@ -209,7 +209,7 @@ describe('ImportExpensesDialog', () => {
 	test('starts with nothing to import and the import button disabled', () => {
 		renderDialog();
 
-		expect(screen.getByText('Import from CSV')).toBeInTheDocument();
+		expect(screen.getByText('Import CSV')).toBeInTheDocument();
 		expect(importButton()).toHaveTextContent('Import 0 expenses');
 		expect(importButton()).toBeDisabled();
 	});
@@ -234,7 +234,32 @@ describe('ImportExpensesDialog', () => {
 			false,
 			expect.objectContaining({ source: 'fuelly' })
 		);
-		await waitFor(() => expect(screen.queryByText('Import from CSV')).toBeNull());
+		await waitFor(() => expect(screen.queryByText('Import CSV')).toBeNull());
+	});
+
+	test('the preview names the detected app, its dates and its first rows', async () => {
+		mocks.detectImportSource.mockResolvedValue(FUELLY);
+		const raw = (day: number, amount: string) => ({
+			vehicle: '',
+			category: 'fuel',
+			amount,
+			date: new Date(2026, 0, day, 12).toISOString()
+		});
+		mocks.importExpensesCsv.mockResolvedValue(
+			previewResult({
+				rows: [
+					{ row: 2, status: 'ready', raw: raw(2, '40') },
+					{ row: 3, status: 'ready', raw: raw(9, '42.5') }
+				]
+			})
+		);
+		renderDialog();
+
+		await chooseFile(FUEL_CSV, 'fuel.csv');
+
+		const sample = await screen.findByTestId('import-preview-sample');
+		expect(sample).toHaveTextContent('From Fuelly · Jan 2, 2026 to Jan 9, 2026');
+		expect(sample).toHaveTextContent('Jan 9, 2026 Fuel & charging $42.50');
 	});
 
 	test('a single ready row is labelled in the singular', async () => {
@@ -283,7 +308,7 @@ describe('ImportExpensesDialog', () => {
 			expect(mocks.addNotification).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }))
 		);
 		expect(onImported).not.toHaveBeenCalled();
-		expect(screen.getByText('Import from CSV')).toBeInTheDocument();
+		expect(screen.getByText('Import CSV')).toBeInTheDocument();
 	});
 
 	test('cancel closes the dialog and discards the loaded file', async () => {
@@ -293,7 +318,7 @@ describe('ImportExpensesDialog', () => {
 		await waitFor(() => expect(screen.getByText('fuel.csv')).toBeInTheDocument());
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-		await waitFor(() => expect(screen.queryByText('Import from CSV')).toBeNull());
+		await waitFor(() => expect(screen.queryByText('Import CSV')).toBeNull());
 
 		await rerender({ open: true });
 

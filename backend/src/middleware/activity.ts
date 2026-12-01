@@ -2,6 +2,7 @@ import type { Context, MiddlewareHandler, Next } from 'hono';
 import { activityTracker as userActivityTracker } from '../api/sync/activity-tracker';
 import { filterEnabledProviders, loadProviderTypes } from '../api/sync/backup-orchestrator';
 import { repos } from '../app-context';
+import { markSafeBeforeSession } from '../permissions/route-guard';
 import type { BackupConfig } from '../types';
 import { logger } from '../utils/logger';
 
@@ -56,3 +57,5 @@ export async function changeTracker(c: Context, next: Next) {
     }
   }
 }
+
+markSafeBeforeSession(changeTracker);

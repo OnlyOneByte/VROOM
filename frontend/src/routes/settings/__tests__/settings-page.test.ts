@@ -33,7 +33,7 @@ const { serverRules } = vi.hoisted(() => ({
 	serverRules: vi.fn<() => Promise<PackedRules>>(async () => [])
 }));
 vi.mock('#lib/services/signup-api.ts', () => ({ signupApi: { serverRules } }));
-vi.mock('#lib/utils/sync/sync-manager.ts', () => ({
+vi.mock('#lib/utils/sync/sync-loader.ts', () => ({
 	fetchLastSyncTime: () => fetchLastSyncTime()
 }));
 vi.mock('svelte-sonner', () => ({
@@ -309,6 +309,40 @@ describe('Settings page loading', () => {
 		expect(within(data).getByRole('button', { name: 'Export' })).toBeInTheDocument();
 	});
 
+	test('Restore from a file sits beside Export and opens the restore dialog', async () => {
+		await mount();
+		const data = within(screen.getByRole('region', { name: 'Your data' }));
+		expect(data.getByText('Restore from a file')).toBeInTheDocument();
+		expect(screen.queryByTestId('stub-open')).toBeNull();
+
+		await fireEvent.click(data.getByRole('button', { name: 'Restore…' }));
+		await settle();
+
+		expect(screen.getByTestId('stub-open')).toBeInTheDocument();
+	});
+
+	test('the Include photos note says what leaving photos out means', async () => {
+		await mount();
+		const data = within(screen.getByRole('region', { name: 'Your data' }));
+		const note = "Off: photos stay in your storage and aren't in this file.";
+		expect(data.getByRole('checkbox', { name: 'Include photos' })).toHaveAccessibleDescription(
+			note
+		);
+
+		await fireEvent.click(data.getByRole('checkbox', { name: 'Include photos' }));
+
+		expect(
+			data.getByText("Photos go in this file, up to this server's size limit.")
+		).toBeInTheDocument();
+	});
+
+	test('the demo garage has no Restore row', async () => {
+		authStore.setUser({ ...USER, demo: true, email: 'demo-garage@vroom.invalid' });
+		await mount();
+		const data = within(screen.getByRole('region', { name: 'Your data' }));
+		expect(data.queryByText('Restore from a file')).toBeNull();
+	});
+
 	test('the app, notifications and calendar have a section of their own, apart from Your data', async () => {
 		await mount();
 		const app = screen.getByRole('region', { name: 'App, notifications and calendar' });
@@ -326,7 +360,7 @@ describe('Settings page loading', () => {
 		expect(account.getByText('Leave the demo from the banner above')).toBeInTheDocument();
 	});
 
-	test('AI helpers links to its page, and the provider cards no longer sit on Settings', async () => {
+	test('AI helpers links to its page, and the provider cards are not on Settings', async () => {
 		await mount();
 		const ai = within(screen.getByRole('region', { name: 'AI helpers' }));
 		expect(ai.getByRole('link', { name: /^Receipt scanning and the assistant/ })).toHaveAttribute(

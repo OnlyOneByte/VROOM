@@ -19,8 +19,8 @@
 		rows: DisplayRow[];
 		vehicleMap: ReadonlyMap<string, Vehicle>;
 		showVehicleColumn: boolean;
-		canWrite: boolean;
-		canDelete: boolean;
+		canEdit: (_entries: Expense[]) => boolean;
+		canDelete: (_entries: Expense[]) => boolean;
 		returnTo: string;
 		categoryFilter: string;
 		sortBy: SortField;
@@ -40,7 +40,7 @@
 		rows,
 		vehicleMap,
 		showVehicleColumn,
-		canWrite,
+		canEdit,
 		canDelete,
 		returnTo,
 		categoryFilter,
@@ -67,8 +67,8 @@
 			expense={row.expense}
 			{vehicleMap}
 			{showVehicleColumn}
-			{canWrite}
-			{canDelete}
+			canWrite={canEdit([row.expense])}
+			canDelete={canDelete([row.expense])}
 			{returnTo}
 			isSelected={selectedRowId === row.expense.id}
 			{onSelect}
@@ -81,8 +81,8 @@
 			{row}
 			{vehicleMap}
 			{showVehicleColumn}
-			{canWrite}
-			{canDelete}
+			canWrite={canEdit(row.children)}
+			canDelete={canDelete(row.children)}
 			{returnTo}
 			isSelected={selectedRowId === row.groupId}
 			{onSelect}

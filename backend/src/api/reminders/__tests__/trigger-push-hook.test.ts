@@ -113,7 +113,9 @@ describe('trigger push hook', () => {
     expect(sender.payloads).toHaveLength(1);
     const p = sender.payloads[0];
     expect(p?.title).toBe('Oil change due');
-    expect(p?.body).toBe('Due at 60,000 mi');
+    expect(p?.body).toBe('Due at 60000 mi');
+    expect(p?.dueOdometer).toBe(60000);
+    expect(p?.distanceLabel).toBe('mi');
     expect(p?.tag).toBe('rp-mi');
     expect(p?.url).toBe('/reminders');
   });
@@ -137,7 +139,8 @@ describe('trigger push hook', () => {
     await settlePushDeliveries();
 
     expect(sender.payloads).toHaveLength(1);
-    expect(sender.payloads[0]?.body).toBe('Due at 150,000 km');
+    expect(sender.payloads[0]?.body).toBe('Due at 150000 km');
+    expect(sender.payloads[0]?.distanceLabel).toBe('km');
   });
 
   test('a throwing push sender does not fail the trigger or lose the notification', async () => {

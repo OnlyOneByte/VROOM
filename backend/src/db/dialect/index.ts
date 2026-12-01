@@ -1,4 +1,14 @@
-import { type Column, is, Name, SQL, type SQLWrapper, sql } from 'drizzle-orm';
+import {
+  type Column,
+  getTableColumns,
+  getTableName,
+  is,
+  Name,
+  SQL,
+  type SQLWrapper,
+  sql,
+  type Table,
+} from 'drizzle-orm';
 import type { AsyncHandle } from '../async-sqlite';
 import { ACTIVE_DIALECT, type DialectName } from './active';
 
@@ -187,12 +197,72 @@ export const {
   jsonAddMissingEntries,
 } = active;
 
+export function insertionOrder(table: Table, id: Column): SQL {
+  return ACTIVE_DIALECT === 'sqlite'
+    ? sql`${sql.identifier(getTableName(table))}.rowid`
+    : sql`${id}`;
+}
+
 export function sqlTrue(): SQL {
   return sql`TRUE`;
 }
 
 export function sqlFalse(): SQL {
   return sql`FALSE`;
+}
+
+export function aliasedColumns(table: Table, prefix: string): SQL {
+  return sql.join(
+    Object.values(getTableColumns(table)).map(
+      (column, i) => sql`${column} as ${sql.raw(`${prefix}${i}`)}`
+    ),
+    sql`, `
+  );
+}
+
+export function nullColumns(table: Table): SQL {
+  return sql.raw(
+    Object.keys(getTableColumns(table))
+      .map(() => 'null')
+      .join(', ')
+  );
+}
+
+export function decodeAliased<T>(table: Table, row: Record<string, unknown>, prefix: string): T {
+  const entries = Object.entries(getTableColumns(table)).map(([name, column], i) => {
+    const raw = row[`${prefix}${i}`];
+    return [name, raw === null || raw === undefined ? null : column.mapFromDriverValue(raw)];
+  });
+  return Object.fromEntries(entries) as T;
+}
+
+const NO_DEFAULT = Symbol('no default');
+
+function columnDefault(column: Column): unknown {
+  const hasStatic = column.default !== null && column.default !== undefined;
+  if (hasStatic && ACTIVE_DIALECT !== 'pg') return column.default;
+  if (column.defaultFn !== undefined) return column.defaultFn();
+  if (!column.default && column.onUpdateFn !== undefined) return column.onUpdateFn();
+  if (hasStatic) return column.default;
+  return NO_DEFAULT;
+}
+
+function typed(value: SQL, column: Column): SQL {
+  return ACTIVE_DIALECT === 'pg' ? sql`cast(${value} as ${sql.raw(column.getSQLType())})` : value;
+}
+
+export function insertSelectFields(
+  table: Table,
+  data: Record<string, unknown>
+): Record<string, SQL> {
+  const fields: Record<string, SQL> = {};
+  for (const [key, column] of Object.entries(getTableColumns(table))) {
+    const value = data[key] === undefined ? columnDefault(column) : data[key];
+    if (value === NO_DEFAULT) fields[key] = typed(sql`null`, column);
+    else if (is(value, SQL)) fields[key] = value;
+    else fields[key] = typed(sql`${sql.param(value, column)}`, column);
+  }
+  return fields;
 }
 
 export function rawJsonValue<T>(value: unknown): T | null {

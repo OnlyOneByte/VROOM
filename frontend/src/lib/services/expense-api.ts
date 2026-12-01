@@ -24,6 +24,8 @@ interface ExpenseImportRow {
 	row: number;
 	status: 'ready' | 'error';
 	message?: string;
+	messageCode?: string;
+	values?: Record<string, unknown>;
 	raw?: { vehicle: string; category: string; amount: string; date: string };
 }
 

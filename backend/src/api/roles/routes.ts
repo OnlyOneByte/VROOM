@@ -28,12 +28,12 @@ import {
   isVehicleMember,
   keepingARoleManager,
   loadResolver,
+  memberAccessFor,
   ROLE_MANAGE_PERMISSION,
   refuseOverManager,
   refuseUngrantable,
   refuseUnheld,
   requestResolver,
-  resolverFor,
 } from '../../permissions/grants';
 import { PERMISSION_REGISTRY } from '../../permissions/registry';
 import type { Resource } from '../../permissions/resolve';
@@ -616,16 +616,19 @@ export async function vehiclePeople(c: Context) {
   const caller = requestResolver(c);
   enforce(caller.can('vehicle.share.read', vehicle), 'Vehicle');
   const detailed = caller.can('vehicle.share.manage', vehicle).allow;
-  const people = await appContext().asyncDb.transaction((tx) => peopleOn(tx, vehicle, detailed), {
-    behavior: 'deferred',
-  });
+  const callerId = c.get('user').id;
+  const people = await appContext().asyncDb.transaction(
+    (tx) => peopleOn(tx, vehicle, detailed, callerId),
+    { behavior: 'deferred' }
+  );
   return c.json({ success: true, data: people });
 }
 
 async function peopleOn(
   db: AsyncHandle,
   vehicle: Resource & { kind: 'vehicle' },
-  detailed: boolean
+  detailed: boolean,
+  callerId: string
 ) {
   const { vehicleId } = vehicle;
   const owner = await db
@@ -646,33 +649,68 @@ async function peopleOn(
       .from(users)
       .where(inArray(users.id, listed))
   ).sort((a, b) => listed.indexOf(a.id) - listed.indexOf(b.id));
+  const personIds = persons.map((person) => person.id);
+  const roleRows = personIds.length
+    ? await db
+        .select({
+          userId: roleAssignments.userId,
+          id: roles.id,
+          key: roles.key,
+          name: roles.name,
+          builtIn: roles.builtIn,
+        })
+        .from(roleAssignments)
+        .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
+        .where(
+          and(inArray(roleAssignments.userId, personIds), eq(roleAssignments.scopeId, vehicleId))
+        )
+        .orderBy(roles.name, roles.id)
+    : [];
+  const rolesOf = (userId: string) =>
+    roleRows.filter((row) => row.userId === userId).map(({ userId: _userId, ...role }) => role);
   const people = [];
-  for (const person of persons) {
-    const heldRoles = await db
-      .select({ id: roles.id, key: roles.key, name: roles.name, builtIn: roles.builtIn })
-      .from(roleAssignments)
-      .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
-      .where(and(eq(roleAssignments.userId, person.id), eq(roleAssignments.scopeId, vehicleId)))
-      .orderBy(roles.name, roles.id);
-    const owned = person.id === owner?.id;
-    if (!detailed) {
+  if (!detailed) {
+    for (const person of persons) {
       people.push({
         displayName: person.displayName,
-        owner: owned,
-        roles: heldRoles.map(({ name }) => ({ name })),
+        owner: person.id === owner?.id,
+        you: person.id === callerId,
+        roles: rolesOf(person.id).map(({ name }) => ({ name })),
       });
-      continue;
     }
-    const resolver = await resolverFor(person.id, [vehicle], db);
-    const overrides = await db
-      .select({ permission: permissionOverrides.permission, effect: permissionOverrides.effect })
-      .from(permissionOverrides)
-      .where(overrideWhere('vehicle', person.id, vehicleId))
-      .orderBy(permissionOverrides.permission, permissionOverrides.effect);
+    return people;
+  }
+  const { resolvers } = await memberAccessFor(personIds, [vehicleId], db);
+  const overrideRows = personIds.length
+    ? await db
+        .select({
+          userId: permissionOverrides.userId,
+          permission: permissionOverrides.permission,
+          effect: permissionOverrides.effect,
+        })
+        .from(permissionOverrides)
+        .where(
+          and(
+            inArray(permissionOverrides.userId, personIds),
+            eq(permissionOverrides.scope, 'vehicle'),
+            eq(permissionOverrides.scopeId, vehicleId)
+          )
+        )
+        .orderBy(permissionOverrides.permission, permissionOverrides.effect)
+    : [];
+  for (const person of persons) {
+    const owned = person.id === owner?.id;
+    const heldRoles = rolesOf(person.id);
+    const resolver = resolvers.get(person.id);
+    if (!resolver) continue;
+    const overrides = overrideRows
+      .filter((row) => row.userId === person.id)
+      .map(({ permission, effect }) => ({ permission, effect }));
     people.push({
       userId: person.id,
       displayName: person.displayName,
       owner: owned,
+      you: person.id === callerId,
       roles: heldRoles,
       overrides,
       permissions: VEHICLE_PERMISSIONS.flatMap(({ id }) => {

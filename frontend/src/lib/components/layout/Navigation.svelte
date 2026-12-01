@@ -24,12 +24,8 @@
 	} from '@lucide/svelte';
 	import OfflineIndicator from '../sync/OfflineIndicator.svelte';
 	import { syncState, onlineStatus, offlineExpenseQueue } from '#lib/stores/offline.svelte.ts';
-	import {
-		syncConflicts,
-		syncManager,
-		fetchLastSyncTime,
-		providerNeedsAttention
-	} from '#lib/utils/sync/sync-manager.ts';
+	import { providerNeedsAttention, syncConflicts } from '#lib/utils/sync/sync-state.svelte.ts';
+	import { fetchLastSyncTime, startAutoSync } from '#lib/utils/sync/sync-loader.ts';
 	import { getSyncStatusInfo } from '#lib/utils/sync/sync-status.ts';
 	import { countPendingSync } from '#lib/utils/sync/pending-expenses.ts';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
@@ -37,6 +33,7 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { cn } from '#lib/utils.ts';
 	import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
+	import { initialsOf } from '#lib/utils/initials.ts';
 
 	const wide = new MediaQuery('min-width: 64rem');
 	let moreOpen = $state(false);
@@ -87,15 +84,15 @@
 	}
 
 	onMount(() => {
-		syncManager.setupAutoSync();
-
+		const stopAutoSync = startAutoSync();
 		const interval = setInterval(() => {
-			if (onlineStatus.current) {
-				fetchLastSyncTime();
-			}
+			if (onlineStatus.current) fetchLastSyncTime();
 		}, 30000);
 
-		return () => clearInterval(interval);
+		return () => {
+			stopAutoSync();
+			clearInterval(interval);
+		};
 	});
 
 	let currentPath = $derived(page.url.pathname);
@@ -168,14 +165,7 @@
 		}).text
 	);
 
-	let initials = $derived(
-		(authStore.user?.displayName ?? authStore.user?.email ?? '')
-			.split(/\s+/)
-			.filter(Boolean)
-			.slice(0, 2)
-			.map(part => part[0]?.toUpperCase())
-			.join('')
-	);
+	let initials = $derived(initialsOf(authStore.user?.displayName ?? authStore.user?.email));
 
 	const panelClass =
 		'absolute right-0 top-full z-50 mt-2 w-72 rounded-[var(--r-lg)] border border-border bg-popover p-2 text-popover-foreground shadow-[var(--shadow-pop)] outline-none';

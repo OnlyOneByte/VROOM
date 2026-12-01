@@ -90,6 +90,12 @@ export interface NamedOidc {
 }
 
 export function namedOidcProviders(list: OidcProviderSettings[]): Record<string, NamedOidc> {
+  const builtIn = list.filter((settings) => Object.hasOwn(AUTH_PROVIDERS, settings.id));
+  if (builtIn.length > 0) {
+    throw new Error(
+      `OIDC_PROVIDERS can't use a built-in sign-in id (${builtIn.map((s) => s.id).join(', ')}); built-in ids are ${Object.keys(AUTH_PROVIDERS).join(', ')}`
+    );
+  }
   return Object.fromEntries(
     list.map((settings) => {
       const oidc = createOidcProvider(settings.id, settings, settings.prefix);

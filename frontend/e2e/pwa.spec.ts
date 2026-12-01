@@ -1,9 +1,14 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { scanA11y } from './support/axe';
-import { addSessionCookie, fulfillData, mockApi } from './support/mock-api';
+import { addSessionCookie, E2E_USER, fulfillData, mockApi } from './support/mock-api';
 import { THEME_REGISTRY, DEFAULT_THEME_ID } from '../src/lib/theme/theme-registry';
 
 const PREVIEW = process.env['E2E_TARGET'] === 'preview';
+const SERVED_SERVICE_WORKERS = [
+	'.svelte-kit/output/client/service-worker.js',
+	'build/client/service-worker.js'
+];
 const needsRealBundle = () =>
 	test.skip(!PREVIEW, 'needs the production bundle; run with E2E_TARGET=preview');
 
@@ -86,6 +91,62 @@ test.describe('PWA surface', () => {
 		expect(cachedAssets).not.toBeNull();
 		expect(cachedAssets!.some(path => path.endsWith('.js'))).toBe(true);
 		expect(cachedAssets!.filter(path => path.startsWith('/screenshots/'))).toEqual([]);
+	});
+
+	test('offers one reload, without reloading by itself, when a new version is deployed', async ({
+		page
+	}) => {
+		needsRealBundle();
+		await page.goto('/');
+		await page.evaluate(() => navigator.serviceWorker.ready);
+		await page.evaluate(() => Object.assign(window, { e2eBeforeDeploy: true }));
+		const deployed = (route: import('@playwright/test').Route) =>
+			route.fulfill({ json: { version: 'next-deploy' } });
+		await page.route('**/_app/version.json', deployed);
+
+		await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+		const prompt = page.getByText('A new version of VROOM is ready.');
+		await expect(prompt).toBeVisible();
+		await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+		await expect(prompt).toHaveCount(1);
+		expect(await page.evaluate(() => 'e2eBeforeDeploy' in window)).toBe(true);
+
+		await page.unroute('**/_app/version.json', deployed);
+		await page.getByRole('button', { name: 'Reload' }).click();
+		await page.waitForFunction(() => !('e2eBeforeDeploy' in window));
+		await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible();
+		await expect(prompt).toBeHidden();
+	});
+
+	test('a new service worker taking over asks before reloading the tab', async ({ page }) => {
+		needsRealBundle();
+		test.skip(
+			test.info().project.name !== 'chromium',
+			'edits the served service worker, so only one project may run it at a time'
+		);
+		await page.goto('/');
+		await page.evaluate(() => navigator.serviceWorker.ready);
+		await page.evaluate(() => Object.assign(window, { e2eBeforeDeploy: true }));
+		await page.route('**/_app/version.json', route =>
+			route.fulfill({ json: { version: 'next-deploy' } })
+		);
+		const served = SERVED_SERVICE_WORKERS.filter(file => existsSync(file));
+		const originals = served.map(file => readFileSync(file, 'utf8'));
+		try {
+			served.forEach((file, i) => writeFileSync(file, `${originals[i]}\nself.e2eNext = 1;`));
+			const next = await page.request.get('/service-worker.js');
+			expect(await next.text()).toContain('self.e2eNext = 1;');
+
+			await page.evaluate(async () => {
+				const registration = await navigator.serviceWorker.getRegistration();
+				await registration?.update();
+			});
+
+			await expect(page.getByText('A new version of VROOM is ready.')).toBeVisible();
+			expect(await page.evaluate(() => 'e2eBeforeDeploy' in window)).toBe(true);
+		} finally {
+			served.forEach((file, i) => writeFileSync(file, originals[i]!));
+		}
 	});
 
 	test('declares the install meta tags exactly once', async ({ page }) => {
@@ -272,6 +333,18 @@ interface A11yRoute {
 	mock?: (page: Page) => Promise<void>;
 }
 
+async function mockSetupPending(page: Page) {
+	await page.route(
+		url => url.pathname === '/api/v1/auth/me',
+		route =>
+			fulfillData(route, {
+				user: E2E_USER,
+				session: { id: 'e2e-session', expiresAt: '2099-01-01T00:00:00.000Z' },
+				setupPending: true
+			})
+	);
+}
+
 async function mockOneStorageProvider(page: Page) {
 	await page.route(
 		url => url.pathname === '/api/v1/providers/catalog',
@@ -361,10 +434,15 @@ const A11Y_ROUTES: Record<string, A11yRoute> = {
 		ready: page => page.locator('[data-slot="provider-tile"]').filter({ hasText: 'Family Drive' })
 	},
 	'/settings/ai': { debt: [], ready: pageHeading('AI helpers') },
+	'/setup': {
+		debt: [],
+		mock: mockSetupPending,
+		ready: page => page.getByRole('radio', { name: /Invite only/ })
+	},
 	'/settings/providers/new': { debt: [], ready: pageHeading('Add storage') },
 	'/profile': {
 		debt: [],
-		ready: page => page.getByRole('button', { name: /^Wasn't you\?/ }).first()
+		ready: page => page.getByRole('button', { name: /^More for / }).first()
 	},
 	'/no-such-page': { debt: [], ready: pageHeading('Wrong turn') }
 };

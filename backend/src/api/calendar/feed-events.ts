@@ -13,7 +13,7 @@ import {
   vehicleFinancing,
   vehicles,
 } from '../../db/schema';
-import { currencyFormatOptions, minorUnitScale } from '../../utils/money';
+import { formatMoneyIn, localeOrDefault } from '../../utils/money';
 import { calendarDayIn, isValidTimeZone } from '../../utils/time-zone';
 import {
   advanceReminderDueDate,
@@ -289,7 +289,7 @@ export async function buildFeedEvents(
     .where(eq(userPreferences.userId, userId))
     .then(firstRow);
   const currency = prefs?.currency ?? 'USD';
-  const formatter = new Intl.NumberFormat('en-US', currencyFormatOptions(currency));
+  const locale = localeOrDefault(options.locale);
   const timeZone = options.timeZone && isValidTimeZone(options.timeZone) ? options.timeZone : null;
   const day = (date: Date) => (timeZone ? calendarDayIn(date, timeZone) : isoDay(date));
   const today = new Date(`${day(now)}T00:00:00Z`);
@@ -299,7 +299,7 @@ export async function buildFeedEvents(
     timeZone: timeZone ?? 'UTC',
     stepsLeft: { count: MAX_SCHEDULE_STEPS_PER_FEED },
     vehicleNames: new Map(owned.map((v) => [v.id, v.nickname || `${v.make} ${v.model}`])),
-    money: (minor) => formatter.format(minor / minorUnitScale(currency)),
+    money: (minor) => formatMoneyIn(locale, minor, currency),
     day,
     today,
     horizon: new Date(today.getTime() + HORIZON_DAYS * DAY_MS),

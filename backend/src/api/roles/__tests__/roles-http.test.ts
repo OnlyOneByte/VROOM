@@ -22,9 +22,10 @@ import { seedVehicle } from '../../../test-helpers/seed';
 interface Person {
   userId: string;
   owner: boolean;
+  you: boolean;
   roles: { key: string | null }[];
   overrides: { permission: string; effect: string }[];
-  permissions: { permission: string; via: string }[];
+  permissions: { permission: string; via: string; roleIds?: string[] }[];
 }
 
 let ctx: TestApp;
@@ -130,10 +131,25 @@ describe('GET /api/v1/vehicles/:id/people', () => {
     const list = (await json<DataEnvelope<Record<string, unknown>[]>>(res)).data;
     expect(list.length).toBeGreaterThan(1);
     for (const person of list) {
-      expect(Object.keys(person).sort()).toEqual(['displayName', 'owner', 'roles']);
+      expect(Object.keys(person).sort()).toEqual(['displayName', 'owner', 'roles', 'you']);
     }
+    expect(list.filter((person) => person.you === true)).toHaveLength(1);
     const detailed = await people(coOwner.request);
     expect(detailed.find((p) => p.userId === editor.id)?.permissions.length).toBeGreaterThan(0);
+  });
+
+  test("marks the caller's own row, and only that row, as you", async () => {
+    const asViewer = await people(viewer.request);
+    const viewerRows = asViewer.filter((p) => p.you);
+    expect(viewerRows).toHaveLength(1);
+    expect(viewerRows[0]?.owner).toBe(false);
+    expect(viewerRows[0]?.roles.map((r) => (r as { name?: string }).name)).toEqual(['Viewer']);
+    const asOwnerList = await people(asOwner);
+    expect(asOwnerList.filter((p) => p.you).map((p) => p.userId)).toEqual([ctx.user.id]);
+    const asEditor = await people(editor.request);
+    expect(
+      asEditor.filter((p) => p.you).map((p) => p.roles.map((r) => (r as { name?: string }).name))
+    ).toEqual([['Editor']]);
   });
 
   test('lists the owner first, then members in share order with ties broken by share id', async () => {
@@ -159,6 +175,14 @@ describe('GET /api/v1/vehicles/:id/people', () => {
     expect((await people(asOwner)).map((p) => p.userId)).toEqual(expected);
     const coOwnerRow = (await people(asOwner)).find((p) => p.userId === coOwner.id);
     expect(coOwnerRow?.roles.map((r) => r.key)).toEqual(['co_owner', 'viewer']);
+  });
+
+  test('a permission held through two roles lists their role ids in id order', async () => {
+    const row = (await people(asOwner)).find((p) => p.userId === coOwner.id);
+    const shared = row?.permissions.filter((p) => (p.roleIds?.length ?? 0) > 1) ?? [];
+    expect(shared.length).toBeGreaterThan(0);
+    const both = [CO_OWNER, builtInRoleId('viewer')].sort();
+    for (const permission of shared) expect(permission.roleIds).toEqual(both);
   });
 
   test('a stranger gets 404 and a disabled member 401', async () => {

@@ -336,7 +336,7 @@
 				{/if}
 			</Tabs.List>
 
-			{#if !noVehicles && activeTab !== 'explore'}
+			{#if !noVehicles && activeTab !== 'explore' && activeTab !== 'year-end'}
 				{@render filterChips(false)}
 			{/if}
 
@@ -453,15 +453,18 @@
 			{:else if activeTab === 'year-end'}
 				<Tabs.Content value="year-end">
 					{#await import('#lib/components/analytics/YearEndTab.svelte')}
+						{#if !noVehicles}{@render filterChips(false)}{/if}
 						<div class="flex justify-center p-8">
 							<LoaderCircle class="h-8 w-8 animate-spin text-muted-foreground" />
 						</div>
 					{:then { default: YearEndTab }}
 						<YearEndTab
+							filters={noVehicles ? undefined : exploreFilterChips}
 							{vehicleIds}
 							ownVehicleIds={vehicles.filter(v => !v.sharedAccess).map(v => v.id)}
 						/>
 					{:catch}
+						{#if !noVehicles}{@render filterChips(false)}{/if}
 						{@render tabLoadError('Year in review')}
 					{/await}
 				</Tabs.Content>

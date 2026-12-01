@@ -344,7 +344,8 @@ describe('Profile connected accounts', () => {
 		authApi.endOtherSessions.mockResolvedValue(1);
 		await mount();
 		expect(authApi.getSessions).toHaveBeenCalledTimes(1);
-		await fireEvent.click(screen.getByRole('button', { name: /^Wasn't you\?/ }));
+		await fireEvent.click(screen.getByRole('button', { name: /^More for Linked GitHub/ }));
+		await fireEvent.click(await screen.findByRole('button', { name: "Wasn't you?" }));
 		await fireEvent.click(
 			within(await screen.findByRole('alertdialog')).getByRole('button', {
 				name: 'Sign out everywhere else'
@@ -447,12 +448,14 @@ describe('Profile connected accounts', () => {
 		expect(status).toHaveTextContent('');
 	});
 
-	test('Sessions is live, Sharing is still coming soon, and Notifications is gone', async () => {
+	test('Sessions is a section, Sharing and Notifications are not, and one item says Coming soon', async () => {
 		await mount();
 		const titles = screen.getAllByRole('heading', { level: 2 }).map(h => h.textContent?.trim());
-		expect(titles).toEqual(expect.arrayContaining(['Sessions', 'Sharing']));
+		expect(titles).toContain('Sessions');
+		expect(titles).not.toContain('Sharing');
 		expect(titles).not.toContain('Notifications');
-		expect(screen.getAllByText('Coming soon')).toHaveLength(2);
+		expect(screen.queryByText('Invite household member')).toBeNull();
+		expect(screen.getAllByText('Coming soon')).toHaveLength(1);
 		expect(screen.queryByText('Coming Soon')).toBeNull();
 	});
 });

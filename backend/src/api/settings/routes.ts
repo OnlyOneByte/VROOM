@@ -12,7 +12,7 @@ import {
   userProviders,
 } from '../../db/schema';
 import { ValidationError } from '../../errors';
-import { changeTracker, requireAuth } from '../../middleware';
+import { changeTracker, preferencesAtCheck, requireAuth } from '../../middleware';
 import { authorize, ownAccount } from '../../permissions/authorize';
 import SHARED_CURRENCIES from '../../shared-currencies.json';
 import {
@@ -224,7 +224,7 @@ const updateSettingsSchema = baseSettingsSchema
 routes.get('/', authorize(ownAccount), async (c) => {
   const user = c.get('user');
 
-  const prefs = await repos().preferences.getOrCreate(user.id);
+  const prefs = preferencesAtCheck(c) ?? (await repos().preferences.getOrCreate(user.id));
 
   return c.json({
     success: true,

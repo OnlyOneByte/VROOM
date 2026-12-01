@@ -38,6 +38,7 @@ export interface ScopeGrants {
 }
 
 export interface VehicleFacts {
+  ownerId?: string;
   owner: boolean;
   member: boolean;
   demoGarage: boolean;
@@ -266,11 +267,21 @@ export function createResolver(actor: Actor, source: GrantSource): Resolver {
 
 export interface AsyncGrantSource {
   serverGrants(userId: string): Promise<ScopeGrants>;
-  vehicleFacts(userId: string, vehicleId: string): Promise<VehicleFacts | null>;
+  vehiclesFacts(
+    userId: string,
+    vehicleIds: readonly string[]
+  ): Promise<ReadonlyMap<string, VehicleFacts | null>>;
+  snapshot?(userId: string, vehicleIds: readonly string[]): Promise<GrantSnapshot>;
+}
+
+export interface GrantSnapshot {
+  server: ScopeGrants;
+  vehicles: ReadonlyMap<string, VehicleFacts | null>;
 }
 
 export interface LoadingResolver extends Resolver {
   load(resources: readonly Resource[]): Promise<void>;
+  ownerOf(vehicleId: string): string | null;
 }
 
 export function createLoadingResolver(actor: Actor, source: AsyncGrantSource): LoadingResolver {
@@ -286,12 +297,36 @@ export function createLoadingResolver(actor: Actor, source: AsyncGrantSource): L
       return vehicles.get(vehicleId) ?? null;
     },
   });
+  const byParts = async (
+    userId: string,
+    vehicleIds: readonly string[]
+  ): Promise<GrantSnapshot> => ({
+    server: server ?? (await source.serverGrants(userId)),
+    vehicles: vehicleIds.length ? await source.vehiclesFacts(userId, vehicleIds) : new Map(),
+  });
+  const fetchGrants = (userId: string, vehicleIds: readonly string[]) =>
+    source.snapshot ? source.snapshot(userId, vehicleIds) : byParts(userId, vehicleIds);
   const load = async (resources: readonly Resource[]): Promise<void> => {
-    server ??= await source.serverGrants(actor.userId);
+    const missing = new Set<string>();
     for (const resource of resources) {
-      if (resource.kind !== 'vehicle' || vehicles.has(resource.vehicleId)) continue;
-      vehicles.set(resource.vehicleId, await source.vehicleFacts(actor.userId, resource.vehicleId));
+      if (resource.kind === 'vehicle' && !vehicles.has(resource.vehicleId)) {
+        missing.add(resource.vehicleId);
+      }
+    }
+    if (server && missing.size === 0) return;
+    const loaded = await fetchGrants(actor.userId, [...missing]);
+    server ??= loaded.server;
+    keep(missing, loaded.vehicles);
+  };
+  const keep = (asked: Set<string>, loaded: ReadonlyMap<string, VehicleFacts | null>) => {
+    for (const vehicleId of asked) vehicles.set(vehicleId, loaded.get(vehicleId) ?? null);
+    for (const [vehicleId, facts] of loaded) {
+      if (!vehicles.has(vehicleId)) vehicles.set(vehicleId, facts);
     }
   };
-  return { ...resolver, load };
+  const ownerOf = (vehicleId: string): string | null => {
+    if (!vehicles.has(vehicleId)) throw new ScopeNotLoadedError(`vehicle ${vehicleId}`);
+    return vehicles.get(vehicleId)?.ownerId ?? null;
+  };
+  return { ...resolver, load, ownerOf };
 }

@@ -305,6 +305,19 @@ describe('analyticsApi — method→endpoint wiring', () => {
 		return mockGet.mock.calls[0]?.[0] as string;
 	}
 
+	it("insights: sends the browser's time zone and locale with the range", async () => {
+		const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('de-DE');
+		try {
+			await analyticsApi.insights({ start: 1700000000, end: 1710000000 });
+			const url = new URL(calledUrl(), 'http://x');
+			expect(url.pathname).toBe('/analytics/insights');
+			expect(url.searchParams.get('locale')).toBe('de-DE');
+			expect(url.searchParams.get('timeZone')).toBe(decodeURIComponent(ZONE));
+		} finally {
+			language.mockRestore();
+		}
+	});
+
 	it('getFuelEfficiency: no vehicleId → bare path (no "?")', async () => {
 		await analyticsApi.getFuelEfficiency();
 		expect(calledUrl()).toBe('/analytics/fuel-efficiency');

@@ -21,6 +21,8 @@ const VEHICLE: Vehicle = {
 const rowBase = {
 	vehicleId: VEHICLE.id,
 	userId: 'u1',
+	canEdit: true,
+	canDelete: true,
 	createdAt: '2024-03-12T12:00:00.000Z',
 	updatedAt: '2024-03-12T12:00:00.000Z'
 };
@@ -291,7 +293,10 @@ describe('compact layout: a row never nests one control inside another', () => {
 	});
 
 	test('a read-only row is not a control, because it has nothing to reveal', () => {
-		const { container } = mountTable({ canWrite: false });
+		const { container } = mountTable({
+			canWrite: false,
+			expenses: EXPENSES.map(row => ({ ...row, canEdit: false, canDelete: false }))
+		});
 		const row = compactRow(container, 'Fuel & charging');
 
 		expect(row.matches(INTERACTIVE)).toBe(false);

@@ -15,7 +15,7 @@ import {
   splitConfigToApi,
 } from '../../utils/money';
 import { validateInsuranceOwnership, zValidator } from '../../utils/validation';
-import { requireVehicleAccess } from '../../utils/vehicle-access';
+import { requireVehicleOwner, vehicleAccess } from '../../utils/vehicle-access';
 import { deleteWithPhotos } from '../photos/photo-service';
 import { fromPolicyOwner, fromPolicyReaders } from './access';
 import { createClaimSchema, updateClaimSchema } from './claims-validation';
@@ -151,7 +151,7 @@ async function validateClaimRefs(
   userId: string
 ): Promise<void> {
   if (data.vehicleId) {
-    await requireVehicleAccess(data.vehicleId, userId, 'owner');
+    await requireVehicleOwner(data.vehicleId, userId);
   }
   if (!data.vehicleId && !data.termId) return;
   const policy = await repos().insurancePolicies.findById(policyId);
@@ -196,7 +196,7 @@ routes.get(
   async (c) => {
     const user = c.get('user');
     const { vehicleId } = c.req.valid('param');
-    const access = await requireVehicleAccess(vehicleId, user.id, 'read');
+    const access = await vehicleAccess(c, vehicleId);
     const seesCosts = requestResolver(c).can('vehicle.insurance.read', {
       kind: 'vehicle',
       vehicleId,

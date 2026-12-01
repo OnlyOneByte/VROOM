@@ -4,14 +4,17 @@ import { userTimeZone } from './analytics-api';
 import { apiClient, withPagination } from './api-client';
 import { entityPhotos } from './photo-api';
 
-const ODOMETER_ORDER_MESSAGE =
-	/^Mileage (must be greater than [\d,]+ \(from earlier entry\)|must be less than [\d,]+ \(from later entry\)|cannot be less than initial mileage)$/;
+const ODOMETER_ORDER_CODES: ReadonlySet<unknown> = new Set([
+	'MILEAGE_BELOW_INITIAL',
+	'MILEAGE_NOT_AFTER_EARLIER',
+	'MILEAGE_NOT_BEFORE_LATER'
+]);
 
 export function isOdometerOrderError(error: unknown): error is ApiError {
 	return (
 		error instanceof ApiError &&
 		error.statusCode === 400 &&
-		ODOMETER_ORDER_MESSAGE.test(error.message)
+		ODOMETER_ORDER_CODES.has(error.details?.['messageCode'])
 	);
 }
 

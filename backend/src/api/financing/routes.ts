@@ -8,11 +8,11 @@ import { ForbiddenError, NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, type ResourceOf, vehicleParam } from '../../permissions/authorize';
 import { requestResolver } from '../../permissions/grants';
+import { schemaMessage } from '../../utils/coded-messages';
 import {
   boundedDollarsToCents,
   financingFromApi,
   financingWithBalanceToApi,
-  formatNumberForMessage,
   parsedToMinor,
 } from '../../utils/money';
 import { isValidTimeZone } from '../../utils/time-zone';
@@ -32,7 +32,9 @@ const FINANCING_TYPES = ['loan', 'lease', 'own'] as const;
 const PAYMENT_FREQUENCIES = ['monthly', 'bi-weekly', 'weekly', 'custom'] as const;
 
 const fin = CONFIG.validation.financing;
-const MILEAGE_LIMIT_TOO_HIGH_MESSAGE = `Mileage limit must be ${formatNumberForMessage(MAX_ODOMETER_READING)} or less`;
+const MILEAGE_LIMIT_TOO_HIGH_MESSAGE = schemaMessage('MILEAGE_LIMIT_TOO_HIGH', {
+  max: MAX_ODOMETER_READING,
+});
 
 const paymentAmountSchema = boundedDollarsToCents(
   'Payment amount',

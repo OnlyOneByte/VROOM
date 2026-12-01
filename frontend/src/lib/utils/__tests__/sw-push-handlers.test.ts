@@ -45,8 +45,8 @@ describe('vite PWA config wires the build-sw service worker', () => {
 	});
 });
 
-describe('the dead static service worker is removed', () => {
-	test('static/sw.js no longer exists (a second registered SW would collide)', () => {
+describe('there is one service worker', () => {
+	test('static/sw.js does not exist (a second registered SW would collide)', () => {
 		expect(existsSync(join(FRONTEND_ROOT, 'static', 'sw.js'))).toBe(false);
 	});
 });

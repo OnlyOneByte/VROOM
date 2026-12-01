@@ -44,10 +44,10 @@ the network by default (Docker's published ports bypass host firewalls such as u
 VROOM from other machines, put a reverse proxy in front that sends `/api/*` to the backend
 (see [Reverse Proxy + SSL](#reverse-proxy--ssl)) or use the tunnel.
 
-> **Breaking change for direct-IP installs (#2073):** if your browser reaches the backend at
-> `<server-ip>:3001` with no proxy in front (`PUBLIC_API_URL=http://<server-ip>:3001`), the
-> updated compose files stop that from working. Add a reverse proxy or the tunnel, or keep
-> publishing on every interface by deleting the `127.0.0.1:` prefix in your copy.
+> **Reaching the backend by IP with no proxy:** if your browser calls the backend at
+> `<server-ip>:3001` (`PUBLIC_API_URL=http://<server-ip>:3001`), the loopback-only port above
+> blocks that. Add a reverse proxy or the tunnel, or publish on every interface by deleting the
+> `127.0.0.1:` prefix in your copy.
 
 Examples in [`docs/examples/`](examples/):
 
@@ -125,7 +125,7 @@ These have defaults, but the defaults only suit localhost.
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | — | Set all three to sign in with your own OpenID Connect provider (Authentik, Keycloak, Pocket ID and the like). The backend reads `OIDC_ISSUER/.well-known/openid-configuration` at startup (5 s timeout); if that fails, or names a different issuer, it logs the error, hides the OIDC button and tries again on a later sign-in request, at most every 30 s. Accounts are keyed by issuer and subject, so changing `OIDC_ISSUER` does not carry sign-ins over: a user whose email already has an account is refused until they sign in another way and link the new identity from Profile. Sign-in uses PKCE, asks for `openid profile email` only, and refuses an account whose `email_verified` is not `true` (the string `"true"` also counts). A refusal logs whether the claim was missing or false. An issuer whose user info leaves the claim out, as Microsoft Entra ID usually does, can't be used for sign-in yet |
 | `OIDC_REDIRECT_URI` | `http://localhost:3001/api/v1/auth/callback/oidc` | OIDC login callback. Register it, and the link callback below, with your provider |
 | `OIDC_LINK_REDIRECT_URI` | derived from `OIDC_REDIRECT_URI` | Callback for linking OIDC to an account on Profile, `.../callback/link/oidc` |
-| `OIDC_PROVIDERS` | empty | More OpenID Connect providers, as a comma-separated list of ids, e.g. `authentik,keycloak`. Each id gets its own button and is set up with `OIDC_<ID>_ISSUER`, `OIDC_<ID>_CLIENT_ID`, `OIDC_<ID>_CLIENT_SECRET` and an optional `OIDC_<ID>_DISPLAY_NAME`, `OIDC_<ID>_REDIRECT_URI` (default `.../callback/<id>`) and `OIDC_<ID>_LINK_REDIRECT_URI` (default `.../callback/link/<id>`); a dash in the id is an underscore in the names (`zitadel-eu` uses `OIDC_ZITADEL_EU_*`). They work like `OIDC_*` above, and each one is turned off on its own when a setting is missing. Accounts are keyed by provider, issuer and subject, so the same person at two providers is two separate sign-ins. Ids are lowercase letters, digits and dashes, start with a letter, are at most 31 characters, and can't be `google`, `github`, `oidc`, `demo`, `link` or `provider`. Two ids whose settings would share a name, such as `acme` and `acme-link`, are refused. An invalid list stops the backend at startup. Each provider is discovered on its own, and a sign-in request waits only for the provider it uses |
+| `OIDC_PROVIDERS` | empty | More OpenID Connect providers, as a comma-separated list of ids, e.g. `authentik,keycloak`. Each id gets its own button and is set up with `OIDC_<ID>_ISSUER`, `OIDC_<ID>_CLIENT_ID`, `OIDC_<ID>_CLIENT_SECRET` and an optional `OIDC_<ID>_DISPLAY_NAME`, `OIDC_<ID>_REDIRECT_URI` (default `.../callback/<id>`) and `OIDC_<ID>_LINK_REDIRECT_URI` (default `.../callback/link/<id>`); a dash in the id is an underscore in the names (`zitadel-eu` uses `OIDC_ZITADEL_EU_*`). They work like `OIDC_*` above, and each one is turned off on its own when a setting is missing. Accounts are keyed by provider, issuer and subject, so the same person at two providers is two separate sign-ins. Ids are lowercase letters, digits and dashes, start with a letter, are at most 31 characters, and can't be a built-in sign-in id (`google`, `github`, `oidc`, or any added later) or `demo`, `link` or `provider`. Two ids whose settings would share a name, such as `acme` and `acme-link`, are refused. An invalid list stops the backend at startup. Each provider is discovered on its own, and a sign-in request waits only for the provider it uses |
 | `OIDC_DISPLAY_NAME` | `Single sign-on` | Button label: "Continue with <name>" |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | — | Web push. All three or the feature stays off. Generate with `bun run vapid:gen` |
 | `REMINDER_SCHEDULER_INTERVAL_MINUTES` | `60` | Minutes (1–60) between server runs of due reminders (notifications, pushes and recurring expenses), so they fire without anyone opening the app. At most 60, so every time zone gets a run once its start hour arrives. `0` turns the scheduler off; reminders then run only when a user opens VROOM |
@@ -274,12 +274,14 @@ Trust only an address that nothing but your proxy can connect from:
 |---|---|---|---|
 | Backend run directly on the host (no Docker), Caddy or nginx on the same host | `127.0.0.1` | — | `HOST=127.0.0.1` |
 | Backend in the example stack, Caddy or nginx on the host | the stack network's gateway, e.g. `172.30.0.1` with the pinned network below | — | the backend published as `"127.0.0.1:3001:3001"` only. The container sees the gateway, not `127.0.0.1`, for every host connection |
-| Cloudflare Tunnel (`cloudflared` in the stack) | the `cloudflared` container's fixed address, e.g. `172.30.0.10` | `CF-Connecting-IP` | no `ports:` entry for the backend at all, so nothing else reaches it |
+| Cloudflare Tunnel (`cloudflared` in the stack) | the `cloudflared` container's fixed address, e.g. `172.30.0.10` | `CF-Connecting-IP` | nothing but `cloudflared` can hold that address (the example keeps dynamic addresses in the upper half of the subnet with `ip_range`). A backend published on `127.0.0.1` only is fine: those connections come from the gateway, which isn't trusted |
 | Cloudflare proxy in front of either of the first two | as in that row | `CF-Connecting-IP` (Caddy and nginx pass it through unchanged) | ports 80 and 443 firewalled to Cloudflare's published ranges, or a client can reach the proxy directly and set `CF-Connecting-IP` itself |
 
 Never trust a whole private range such as `172.16.0.0/12` while the backend publishes a port: Docker
 can hand on a connection to a published port from the network's gateway, and a LAN may use the
-same range. Pin the stack's network and the tunnel's address in `docker-compose.yml`:
+same range. The example compose files pin the stack's network and the tunnel's address for you, and
+pass `TRUSTED_PROXY_IPS` and `TRUSTED_CLIENT_IP_HEADER` through empty, which trusts no proxy, until
+you set one of the rows above in `.env`. A compose file of your own needs the same pins:
 
 ```yaml
 services:
@@ -294,7 +296,12 @@ networks:
       config:
         - subnet: 172.30.0.0/24
           gateway: 172.30.0.1
+          ip_range: 172.30.0.128/25
 ```
+
+If `172.30.0.0/24` clashes with another network (`docker compose up` reports "Pool overlaps"), pick
+another /24 and change the subnet, gateway, `ip_range`, the tunnel's address and `TRUSTED_PROXY_IPS`
+together.
 
 Upstreams below use `127.0.0.1` rather than `localhost`: the backend binds one loopback
 address (`HOST`, `127.0.0.1` by default), while `localhost` resolves to both families and
@@ -482,7 +489,7 @@ Keep the old file until the restore is verified. What happens to links into the 
   it displays again. Photos whose storage account isn't connected when you restore stay
   unlinked; their files are still in that storage. Google Drive only lets an app open files that
   same app created, so Drive photos display again only when the new instance uses the same Google
-  OAuth client ID. Backups made before this release and Google Sheets restores carry no storage
+  OAuth client ID. Backups made before 0.1.0 and Google Sheets restores carry no storage
   account details, so they don't re-link.
 - **Vehicle shares**: re-invite people once they have signed in to the new instance.
 - **Backup and photo storage settings**: set them up again for the reconnected providers.
@@ -692,9 +699,16 @@ holding your `docker-compose.yml` and `.env`:
 
 The Portainer stack bundles Tugtainer, which does the same hourly for labelled containers.
 
-#### Upgrade notes
+#### Upgrading to 0.1.0
 
-- **Assistant questions about a shared car are off by default.** After this upgrade, a member
+- **The backend port is published on `127.0.0.1` only.** A browser that called the backend at
+  `<server-ip>:3001` with no proxy in front stops working. Put a reverse proxy or the tunnel in
+  front, or delete the `127.0.0.1:` prefix in your copy of the compose file (see the note under
+  [Quick Start](#quick-start)).
+
+#### Upgrading to 0.2.0
+
+- **Assistant questions about a shared car are off by default.** From 0.2.0, a member
   a car is shared with (Editor, Viewer, or any custom vehicle role) can no longer ask the
   assistant about that car until its owner allows it for them: Share → Permissions for that
   person → Assistant → Allow. Co-owners keep it, and an owner's existing per-person Allow or
@@ -764,7 +778,7 @@ An admin chooses who can create an account. The setting lives in Settings → Se
 | Closed | never |
 
 - **The first account** on an empty server always becomes admin, in any mode, and the server starts in **invite only**. With `ADMIN_EMAILS` set, only a listed email becomes that first admin; anyone else is held to the mode.
-- **On upgrade** to this version, an existing server keeps **open** sign-up, and at the first startup its oldest account that is neither disabled nor waiting becomes admin. With `ADMIN_EMAILS` set, startup assigns no one: the first listed account to sign in with that verified email becomes admin. This happens once: a server whose admin is later removed gets no new one by itself.
+- **A SQLite server that already had accounts before sign-up modes existed** keeps **open** sign-up (the migration that adds sign-up modes sets it only for such a database). Every other server, including any on Postgres, starts in **invite only**. On a server that keeps open sign-up, at the first startup after the upgrade its oldest account that is neither disabled nor waiting becomes admin. With `ADMIN_EMAILS` set, startup assigns no one: the first listed account to sign in with that verified email becomes admin. This happens once: a server whose admin is later removed gets no new one by itself.
 - **Allowed email domains:** when the list is set, only those exact domains can sign up, so `example.com` doesn't admit `sub.example.com`. A server invite from an admin still admits any email; a vehicle-share invite doesn't.
 - **Server invites:** an admin invites an email for 1 to 90 days, 7 by default. An invite works once, matches the email exactly (lower-cased), and can be revoked while it is open. A closed server refuses invites too.
 - **A refused sign-in** creates no account and returns to the sign-in page with `auth_error=signup_closed`, `signup_invite_required` or `signup_domain_not_allowed`.
@@ -772,7 +786,7 @@ An admin chooses who can create an account. The setting lives in Settings → Se
 
 ## Turning accounts off
 
-Anyone whose role holds `server.users.manage` (admins, by default) can turn an account off and back on (API: `POST /api/v1/admin/users/:id/disable` and `/enable`). `GET /api/v1/admin/users` lists accounts with their server role, status, when they were created and last seen, and how many vehicles and expenses they have; it shows nothing else from them.
+Anyone whose role holds `server.users.manage` (admins, by default) can turn an account off and back on (API: `POST /api/v1/admin/users/:id/disable` and `/enable`), and can sign an account out on every device without turning it off (`POST /api/v1/admin/users/:id/sessions/end`; it can sign in again straight away). `GET /api/v1/admin/users` lists accounts with their server role, status, sign-in methods, when they were created and last seen, how many sessions they have, and how many vehicles they own, vehicles shared with them and expenses they have; it shows nothing else from them. Only someone who can manage roles can turn off or sign out an account that can manage roles.
 
 - **Turning an account off** signs it out everywhere, removes its notification subscriptions and pauses its calendar links until it is turned back on. It can't sign in again until it is turned back on. Its data is kept, and people its vehicles are shared with can still see them.
 - **Limits:** you can't turn off your own account or the demo account. Only someone who can manage roles can turn off an account that can manage roles, and the server always keeps at least one.

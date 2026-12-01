@@ -130,11 +130,13 @@ function createAuthStore() {
 					user: User;
 					session: { expiresAt: string };
 					pendingApproval?: boolean;
+					setupPending?: boolean;
 					demo?: boolean;
 				}>('/auth/me', isInstalledApp() ? { headers: { 'X-Vroom-App': 'installed' } } : {});
 				signIn({
 					...result.user,
 					...(result.pendingApproval ? { pendingApproval: true } : {}),
+					...(result.setupPending ? { setupPending: true } : {}),
 					...(result.demo ? { demo: true } : {})
 				});
 			} catch (err) {

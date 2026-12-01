@@ -62,6 +62,8 @@ function storedOutbox(owner: string): Promise<OfflineExpense[] | undefined> {
 
 const ids = (rows: OfflineExpense[] | undefined) => (rows ?? []).map(entry => entry.id);
 
+await import('../offline-storage');
+
 beforeEach(() => {
 	ls.__reset();
 	vi.stubGlobal('indexedDB', new IDBFactory());

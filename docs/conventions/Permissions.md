@@ -92,7 +92,7 @@ edited or deleted; the built-in keys are reserved, and a role's scope never chan
 - A full restore is refused (409) while the account's vehicles carry overrides or custom-role
   assignments, since the restore re-creates the vehicles and would drop them. Merge mode is fine.
 
-`can()` in `src/permissions/resolve.ts` decides, following the design's algorithm:
+`can()` in `src/permissions/resolve.ts` decides, in this order:
 
 1. Unknown permission, or one that doesn't fit the resource → forbidden. Disabled user → disabled.
 2. The scope chain: server and the actor's own account resolve at server scope; a vehicle only at
@@ -111,7 +111,7 @@ edited or deleted; the built-in keys are reserved, and a role's scope never chan
    this way, so any route mapped to the account scope must scope its query to the caller's own
    vehicles.
 
-A redaction that used to ask "is owner" asks for permissions instead: loan and insurance details
+Redactions ask for permissions, not "is owner": loan and insurance details
 show to whoever holds both `vehicle.financing.read` and `vehicle.insurance.read` (the owner, a
 co-owner, or a person with allow overrides), and loan-linked or premium expenses can be changed by
 whoever holds both `.write` permissions.

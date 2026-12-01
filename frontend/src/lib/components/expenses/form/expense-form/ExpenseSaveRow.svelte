@@ -11,9 +11,17 @@
 		quick?: boolean;
 		edit?: boolean;
 		disabled?: boolean;
+		readOnly?: boolean;
 	}
 
-	let { isSubmitting, onCancel, quick = false, edit = false, disabled = false }: Props = $props();
+	let {
+		isSubmitting,
+		onCancel,
+		quick = false,
+		edit = false,
+		disabled = false,
+		readOnly = false
+	}: Props = $props();
 	const demo = $derived(authStore.user?.demo === true);
 
 	function keepFieldFocus(event: MouseEvent) {
@@ -30,7 +38,13 @@
 	{/if}
 {/snippet}
 
-{#if quick}
+{#if readOnly}
+	<div class="flex justify-end">
+		<Button type="button" variant="outline" onclick={onCancel} class="h-10 w-full px-5 sm:w-auto">
+			Back
+		</Button>
+	</div>
+{:else if quick}
 	<div
 		use:clearToasts
 		class="sticky bottom-0 z-10 -mx-4 flex flex-col items-center gap-1 bg-background px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:static sm:mx-0 sm:bg-transparent sm:p-0"

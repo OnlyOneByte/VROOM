@@ -6,7 +6,7 @@ import { ELECTRIC_FUEL_TYPES } from '../../db/types';
 import { DatabaseError } from '../../errors';
 import { DEFAULT_UNIT_PREFERENCES, parseUnitPreferences, type UnitPreferences } from '../../types';
 import { logger } from '../../utils/logger';
-import { formatDateForMessage, formatMoneyForMessage, minorUnitScale } from '../../utils/money';
+import { formatDateIn, formatMoneyIn, formatNumberIn, minorUnitScale } from '../../utils/money';
 import { convertDistance, convertVolume } from '../../utils/unit-conversions';
 import { ownedVehiclesScope } from '../../utils/vehicle-access';
 import {
@@ -39,6 +39,7 @@ export interface InsightsQuery {
   end: number;
   vehicleIds?: string[];
   timeZone: string;
+  locale: string;
 }
 
 interface Car {
@@ -54,6 +55,8 @@ interface Context {
   cars: Car[];
   userUnits: UnitPreferences;
   money: (minor: number) => string;
+  number: (value: number) => string;
+  percent: (value: number) => string;
   scale: number;
 }
 
@@ -190,17 +193,17 @@ function round(value: number, digits = 0): number {
   return Math.round(value * f) / f;
 }
 
-function monthName(key: string): string {
+function monthName(key: string, locale: string): string {
   const [year, month] = key.split('-').map(Number);
-  return formatDateForMessage(new Date(Date.UTC(year ?? 1970, (month ?? 1) - 1, 1)), {
+  return formatDateIn(locale, new Date(Date.UTC(year ?? 1970, (month ?? 1) - 1, 1)), {
     month: 'long',
     year: 'numeric',
     timeZone: 'UTC',
   });
 }
 
-function dayName(seconds: number, timeZone: string): string {
-  return formatDateForMessage(new Date(seconds * 1000), {
+function dayName(seconds: number, timeZone: string, locale: string): string {
+  return formatDateIn(locale, new Date(seconds * 1000), {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
@@ -276,7 +279,10 @@ export class AnalyticsInsightsRepository {
         type: r.type,
         units: parseUnitPreferences(r.units) ?? { ...DEFAULT_UNIT_PREFERENCES },
       })),
-      money: (minor) => formatMoneyForMessage(minor, currency),
+      money: (minor) => formatMoneyIn(query.locale, minor, currency),
+      number: (value) => formatNumberIn(query.locale, value),
+      percent: (value) =>
+        formatNumberIn(query.locale, value / 100, { style: 'percent', maximumFractionDigits: 0 }),
       scale: minorUnitScale(currency),
     };
   }
@@ -336,7 +342,7 @@ export class AnalyticsInsightsRepository {
       title: 'Record month',
       value: best.v / ctx.scale,
       unit: 'money',
-      sentence: `${monthName(key)} had the highest running costs in this period.${what}`,
+      sentence: `${monthName(key, ctx.query.locale)} had the highest running costs in this period.${what}`,
       query: { metric: 'cost', per: 'month', split: 'category', sel: key },
     };
   }
@@ -377,14 +383,14 @@ export class AnalyticsInsightsRepository {
     if (!pick) return null;
     const record =
       pick.best > pick.days
-        ? ` Its longest stretch was ${pick.best} days.`
+        ? ` Its longest stretch was ${ctx.number(pick.best)} days.`
         : ' That is its longest stretch yet.';
     return {
       id: 'repairFree',
       title: 'Repair-free streak',
       value: pick.days,
       unit: 'days',
-      sentence: `${pick.car.name}: no repairs since ${dayName(pick.since, ctx.query.timeZone)}. Oil changes, rotations and washes don't count.${record}`,
+      sentence: `${pick.car.name}: no repairs since ${dayName(pick.since, ctx.query.timeZone, ctx.query.locale)}. Oil changes, rotations and washes don't count.${record}`,
       query: { metric: 'cost', per: 'month', split: 'category', range: 'all', cars: pick.car.id },
     };
   }
@@ -429,7 +435,7 @@ export class AnalyticsInsightsRepository {
       pick.energy === 'electric' ? 'kWh' : (VOLUME_WORD[ctx.userUnits.volumeUnit] ?? 'gallon');
     const months = winter
       .map((m) =>
-        formatDateForMessage(new Date(Date.UTC(2000, m - 1, 1)), {
+        formatDateIn(ctx.query.locale, new Date(Date.UTC(2000, m - 1, 1)), {
           month: 'short',
           timeZone: 'UTC',
         })
@@ -440,7 +446,7 @@ export class AnalyticsInsightsRepository {
       title: 'Winter penalty',
       value: pick.penalty,
       unit: 'percent',
-      sentence: `${pick.car.name} uses ${pick.penalty}% more ${amount === 'kWh' ? 'kWh' : `${amount}s`} per ${distance} in ${months} than in the rest of the year.`,
+      sentence: `${pick.car.name} uses ${ctx.percent(pick.penalty)} more ${amount === 'kWh' ? 'kWh' : `${amount}s`} per ${distance} in ${months} than in the rest of the year.`,
       query: {
         metric: pick.energy === 'electric' ? 'evEfficiency' : 'mpg',
         per: 'month',
@@ -486,7 +492,7 @@ export class AnalyticsInsightsRepository {
       title: 'Cost per trip',
       value: round(cost) / ctx.scale,
       unit: 'money',
-      sentence: `Your average trip is ${round(average)} ${short}, at ${ctx.money(perDistance)} per ${DISTANCE_WORD[user] ?? 'mile'} in running costs.${share > 0 ? ` ${share}% of trip distance was for business.` : ''}`,
+      sentence: `Your average trip is ${ctx.number(round(average))} ${short}, at ${ctx.money(perDistance)} per ${DISTANCE_WORD[user] ?? 'mile'} in running costs.${share > 0 ? ` ${ctx.percent(share)} of trip distance was for business.` : ''}`,
       query: { metric: 'costPerDistance', per: 'month', split: 'vehicle' },
     };
   }
@@ -525,7 +531,7 @@ export class AnalyticsInsightsRepository {
       title: 'Cheapest station',
       value: round(price) / ctx.scale,
       unit: 'moneyPerVolume',
-      sentence: `${station.name} averaged ${ctx.money(price)} per ${unit}${grade ? ` of ${grade}` : ''} over ${station.n} fill-ups, ${ctx.money(otherPrice - price)} less than your other stations.`,
+      sentence: `${station.name} averaged ${ctx.money(price)} per ${unit}${grade ? ` of ${grade}` : ''} over ${ctx.number(station.n)} fill-ups, ${ctx.money(otherPrice - price)} less than your other stations.`,
       query: { metric: 'cost', per: 'month', split: 'fuelType' },
     };
   }

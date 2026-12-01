@@ -10,6 +10,7 @@
 	import PreviewUpdatingOverlay, {
 		PREVIEW_UPDATING_LABEL
 	} from '#lib/components/expenses/import-expenses/PreviewUpdatingOverlay.svelte';
+	import ImportPreviewSample from '#lib/components/expenses/import-expenses/ImportPreviewSample.svelte';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
@@ -31,6 +32,14 @@
 			failed: format => `Couldn't import from ${format?.label ?? 'your old app'}`
 		}
 	});
+
+	let supportedApps = $derived(
+		form.formats?.formats.length
+			? new Intl.ListFormat('en', { type: 'conjunction' }).format(
+					form.formats.formats.map(f => f.label)
+				)
+			: ''
+	);
 
 	let extensions = $derived(form.formats?.accept.filter(type => type.startsWith('.')) ?? []);
 	let chooseLabel = $derived(
@@ -81,7 +90,7 @@
 
 <div class="flex items-center justify-between gap-4 py-3" bind:this={content}>
 	<div class="min-w-0">
-		<p class="font-medium">Import</p>
+		<p class="font-medium">Import CSV</p>
 		{#if loadError}
 			<p class="text-sm text-destructive" role="alert" data-testid="migrate-error">{loadError}</p>
 		{:else if !isLoading && vehicles.length === 0}
@@ -90,7 +99,9 @@
 			</p>
 		{:else}
 			<p class="text-sm text-muted-foreground">
-				Your history from another tracker. Running it again won't create duplicates.
+				Your history from another app's export. Running it again won't create duplicates. Import CSV
+				on Expenses does the same, and also takes VROOM's own CSV or lets you match any CSV's
+				columns by hand.
 			</p>
 		{/if}
 	</div>
@@ -112,11 +123,12 @@
 <Dialog.Root bind:open={dialogOpen}>
 	<Dialog.Content class="sm:max-w-lg">
 		<Dialog.Header>
-			<Dialog.Title>Migrate from another tracker</Dialog.Title>
+			<Dialog.Title>Import CSV</Dialog.Title>
 			<Dialog.Description>
-				Pick the vehicle to import into, then upload the export file from your old app. You'll see a
-				preview before anything is saved. Units are converted to your vehicle's units automatically,
-				and amounts import in your configured currency.
+				{#if supportedApps}Works with exports from {supportedApps}.{/if}
+				Pick the vehicle to import into, then upload the export file from your old app. You'll see a preview
+				before anything is saved. Units are converted to your vehicle's units automatically, and amounts
+				import in your configured currency.
 			</Dialog.Description>
 		</Dialog.Header>
 
@@ -185,6 +197,8 @@
 							</span>
 						{/if}
 					</div>
+
+					<ImportPreviewSample {preview} sourceLabel={form.detectedPreset?.label} />
 
 					{#if form.errorRows.length > 0}
 						<div class="mt-3 max-h-40 space-y-1.5 overflow-y-auto border-t pt-3">

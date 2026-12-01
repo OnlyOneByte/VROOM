@@ -79,8 +79,12 @@ Tailwind's 4px scale is the only spacing scale. Match the neighbours; don't inve
 
 ## Typography
 
-VROOM uses the system font stack (no web fonts), so it is fast offline. Hierarchy comes from
-size and weight, not from new families or colours.
+VROOM ships two self-hosted fonts, so it needs no font service and works offline. Hanken Grotesk
+(`--font-ui`) is the body face. Barlow Condensed (`--font-fig`, bold only) is for figures, page
+titles and the wordmark. Both files live in `frontend/static/fonts/` and are declared in
+`frontend/src/lib/theme/fonts.css`, with metric-matched fallbacks so text doesn't shift while
+they load. Don't add another family. Hierarchy comes from size and weight, not from new families
+or colours.
 
 | Role | Classes |
 |---|---|
@@ -102,11 +106,11 @@ size and weight, not from new families or colours.
 
 ## Colour and theme tokens
 
-VROOM ships the C3 palette in light and dark with four accents. Their ids (used by the
+VROOM ships one palette in light and dark with four accents. Their ids (used by the
 `themePreference` setting) are `default` (labelled Amber), `vermilion`, `electric` and
-`racing-green`. An accent changes only `--accent`, `--accent-ink` and `--needle`. Ids from before
-C3 still resolve: `canonicalThemeId()` in `frontend/src/lib/theme/theme-ids.ts` maps the 11 old
-families onto the four accents. The token table and the role of each token live in
+`racing-green`. An accent changes only `--accent`, `--accent-ink` and `--needle`. Ids of the older
+themes still resolve: `canonicalThemeId()` in `frontend/src/lib/theme/theme-ids.ts` maps each old
+theme family onto one of the four accents. The token table and the role of each token live in
 `DesignSystem.md` → *Design tokens*.
 
 - **Only tokens.** `bg-*`/`text-*`/`border-*` from the token set. No hex, `rgb()`, `gray-*`,
@@ -208,8 +212,8 @@ The inventory and import paths are in `DesignSystem.md`. The usage rules:
   never covers the last field: pad the form by the bar's height.
 - **One save model per page.** Settings that apply instantly need no Save button; when a page
   needs one, it shows only while something is unsaved and is never fixed from `lg` up.
-- One control per setting. When a value can be set in two places, one of them is read-only and
-  says where to change it. Within one sheet, every field saves the same way.
+- **One control per setting.** When a value can be set in two places, one of them is read-only
+  and says where to change it. Within one sheet, every field saves the same way.
 
 ### Cards
 - A card is one topic: title, optional description, content, optional footer action.
@@ -234,6 +238,10 @@ The inventory and import paths are in `DesignSystem.md`. The usage rules:
 - Every chart can be read without seeing it: the wrappers give the plot a `role="img"` summary
   (range, highest, lowest), one tab stop where the arrow keys step through the buckets with the
   tooltip text read out, and a Chart/Table toggle whose table uses the tooltip's formatters.
+  A single-value gauge (`Dial`) needs only a label that gives its value and its range ("on a
+  0 to 80¢ scale"). `e2e/chart-a11y-inventory.spec.ts` guards this rule: it opens every chart
+  view and fails if a chart card or gauge misses any of it. A new chart view goes in its `VIEWS`
+  list.
 - Every chart card carries one plain-language insight sentence under the chart ("Highest:
   August, $812"). Cost charts default to running costs, with ownership as a toggle or a separate
   series.
@@ -242,8 +250,7 @@ The inventory and import paths are in `DesignSystem.md`. The usage rules:
 
 ### Dialogs, sheets and toasts
 - `Dialog` for short focused tasks; anything longer than one phone screen becomes a page.
-- A dialog does one job. It doesn't repeat a list the page behind it already shows; it links to
-  it.
+- A dialog does one job. It doesn't repeat a list the page behind it already shows; it links to it.
 - Destructive confirms use `common/ConfirmDialog.svelte`, which names what will be deleted and
   its cascade. Native `confirm()`/`alert()` are banned (`no-native-dialogs.test.ts`).
 - Dialogs trap focus, close on Escape, return focus to the trigger, and have a visible title.
@@ -346,7 +353,9 @@ verify by hand:
   a custom control shows the same ring. On a tinted surface where `ring-ring/50` falls below 3:1
   (a tag chip's remove button), use `focus-visible:ring-[3px] focus-visible:ring-foreground`, as
   busy buttons do. Focus moves into a dialog on open and back on close, and
-  after a failed submit it moves to the first invalid field (see *Forms*).
+  after a failed submit it moves to the first invalid field (see *Forms*). In forced colors the
+  ring (a box-shadow) disappears, so `app.css` draws every `:focus-visible` as a 2px `Highlight`
+  outline instead; don't override it.
 - **Colour is never the only signal** — see *Colour and theme tokens* for contrast.
 - **Semantics.** Lists are lists, tables are `Table`, headings are headings. Updates that matter
   use one live role, never two on the same element: sync status is `role="status"`, and form

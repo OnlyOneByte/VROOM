@@ -15,7 +15,7 @@ import { expenseName } from '#lib/components/expenses/expense-delete-copy.ts';
 import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 import { queueExpenseDelete } from '#lib/utils/offline-storage.ts';
 import { syncedExpenseRef } from '#lib/utils/sync/queued-changes.ts';
-import { syncManager } from '#lib/utils/sync/sync-manager.ts';
+import { withSyncManager } from '#lib/utils/sync/sync-loader.ts';
 
 export const UNDO_WINDOW_MS = 5000;
 
@@ -54,7 +54,7 @@ async function queueOffline(key: string, expense: Expense): Promise<boolean> {
 	if (!queued) return false;
 	deletes.delete(key);
 	appStore.addNotification({ type: 'info', message: QUEUED_DELETE_MESSAGE });
-	syncManager.requestAutoSync();
+	withSyncManager(manager => manager.requestAutoSync());
 	return true;
 }
 

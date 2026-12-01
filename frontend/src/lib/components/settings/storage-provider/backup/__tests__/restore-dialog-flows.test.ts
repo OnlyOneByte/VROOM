@@ -72,7 +72,7 @@ const onClose = vi.fn();
 function mount(
 	backupProviders = [{ id: 'prov-zip', displayName: 'Family Drive', providerType: 'google-drive' }]
 ) {
-	render(RestoreDialog, {
+	return render(RestoreDialog, {
 		props: {
 			open: true,
 			backupProviders,
@@ -93,8 +93,8 @@ const backupRows = () =>
 		.getAllByRole('button')
 		.filter(element => /2026/.test(element.textContent ?? ''));
 
-async function chooseFile(name = 'vroom-backup.zip') {
-	await fireEvent.click(await screen.findByText('Upload file'));
+async function chooseFile(name = 'vroom-backup.zip', fromChooser = true) {
+	if (fromChooser) await fireEvent.click(await screen.findByText('Upload file'));
 	const file = new File(['zip-bytes'], name, { type: 'application/zip' });
 	const input = within(dialog()).getByLabelText('Backup file') as HTMLInputElement;
 	input.files = [file] as unknown as FileList;
@@ -176,6 +176,54 @@ describe('restoring from an uploaded file', () => {
 		await fireEvent.click(button(/Back/));
 
 		expect(title()).toBe('Restore data');
+	});
+
+	test('a finished restore announces what came back', async () => {
+		const { appStore } = await import('#lib/stores/app.svelte.ts');
+		const showSuccess = vi.spyOn(appStore, 'showSuccess');
+		onTestFinished(() => showSuccess.mockRestore());
+		uploadBackup.mockImplementation((_file, mode) =>
+			Promise.resolve(
+				mode === 'preview'
+					? PREVIEW
+					: ({ success: true, imported: { vehicles: 2, expenses: 14 } } as RestoreResult)
+			)
+		);
+		mount();
+		await chooseFile();
+		await waitFor(() => expect(title()).toBe('Preview import'));
+
+		await fireEvent.click(button('Merge'));
+
+		await waitFor(() =>
+			expect(showSuccess).toHaveBeenCalledWith('Successfully restored 16 records')
+		);
+	});
+});
+
+describe('restoring from a file with nothing else to restore from', () => {
+	test('Back from the preview returns to the file picker and focuses it', async () => {
+		mount([]);
+		await chooseFile('vroom-backup.zip', false);
+		await waitFor(() => expect(title()).toBe('Preview import'));
+
+		await fireEvent.click(button(/Back/));
+
+		await waitFor(() => expect(title()).toBe('Upload backup file'));
+		expect(within(dialog()).queryByRole('button', { name: /Back/ })).toBeNull();
+		await waitFor(() => expect(within(dialog()).getByLabelText('Backup file')).toHaveFocus());
+	});
+
+	test('closing and reopening starts at the file picker again', async () => {
+		const view = mount([]);
+		await chooseFile('vroom-backup.zip', false);
+		await waitFor(() => expect(title()).toBe('Preview import'));
+
+		await fireEvent.click(button('Cancel'));
+		await view.rerender({ open: true });
+
+		expect(await screen.findByLabelText('Backup file')).toBeInTheDocument();
+		expect(title()).toBe('Upload backup file');
 	});
 });
 
@@ -259,11 +307,12 @@ describe('restoring a ZIP backup from storage', () => {
 		expect(restoreFromProvider).toHaveBeenCalledOnce();
 	});
 
-	test('with no storage connected and Sheets off, restoring from storage is not offered', async () => {
+	test('with no storage connected and Sheets off, it skips the chooser and asks for the file', async () => {
 		mount([]);
 
-		expect(await screen.findByText('Upload file')).toBeInTheDocument();
+		expect(await screen.findByLabelText('Backup file')).toBeInTheDocument();
 		expect(within(dialog()).queryByText('Restore from storage')).toBeNull();
+		expect(within(dialog()).queryByRole('button', { name: 'Back' })).toBeNull();
 	});
 
 	test('storage with no backups says so instead of an empty list', async () => {

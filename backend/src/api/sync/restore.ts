@@ -215,11 +215,14 @@ function coverOnlyOnNew<T extends Record<string, unknown>>(
 
 function linksToOwnSource(
   row: Record<string, unknown>,
-  sources: Record<string, Set<string>>
+  sources: Record<string, Set<string>>,
+  financingCar: Map<string, string>
 ): boolean {
   if (row.sourceId == null || row.sourceId === '') return true;
   const type = String(row.sourceType);
-  return EXPENSE_SOURCES.has(type) && Boolean(sources[type]?.has(String(row.sourceId)));
+  const sourceId = String(row.sourceId);
+  if (type === 'financing') return financingCar.get(sourceId) === String(row.vehicleId);
+  return EXPENSE_SOURCES.has(type) && Boolean(sources[type]?.has(sourceId));
 }
 
 function coerceRows(rows: Record<string, unknown>[], table: Table): Record<string, unknown>[] {
@@ -606,25 +609,31 @@ class RestoreService {
     return Number(row?.last ?? 0);
   }
 
-  private async mineAmong(
+  private async ownersAmong(
     tx: AsyncHandle,
     table: SQLiteTable,
     idColumn: SQLiteColumn,
     ownerColumn: SQLiteColumn,
     ids: string[],
     isMine: (owner: string) => boolean
-  ): Promise<Set<string>> {
-    const found = new Set<string>();
+  ): Promise<Map<string, string>> {
+    const found = new Map<string, string>();
     for (const batch of chunk([...new Set(ids)])) {
       const rows = await tx
         .select({ id: idColumn, owner: ownerColumn })
         .from(table)
         .where(inArray(idColumn, batch));
       for (const row of rows) {
-        if (isMine(String(row.owner))) found.add(String(row.id));
+        if (isMine(String(row.owner))) found.set(String(row.id), String(row.owner));
       }
     }
     return found;
+  }
+
+  private async mineAmong(
+    ...args: Parameters<RestoreService['ownersAmong']>
+  ): Promise<Set<string>> {
+    return new Set((await this.ownersAmong(...args)).keys());
   }
 
   private async insertBackupData(
@@ -695,13 +704,16 @@ class RestoreService {
 
     const financingRows = gate(data.financing ?? [], onCar);
     const addedFinancing = await insert(vehicleFinancing, financingRows);
-    const financingOk = await mine(
-      vehicleFinancing,
-      vehicleFinancing.id,
-      vehicleFinancing.vehicleId,
-      financingRows,
-      ownCar
-    );
+    const financingCar = merge
+      ? await this.ownersAmong(
+          tx,
+          vehicleFinancing,
+          vehicleFinancing.id,
+          vehicleFinancing.vehicleId,
+          financingRows.map((row) => String(row.id)),
+          ownCar
+        )
+      : new Map(financingRows.map((row) => [String(row.id), String(row.vehicleId)]));
 
     const policyRows = this.stampUserId(data.insurance, userId);
     const addedPolicies = await insert(insurancePolicies, policyRows);
@@ -780,7 +792,6 @@ class RestoreService {
 
     const sources: Record<string, Set<string>> = {
       reminder: reminderOk,
-      financing: financingOk,
       insurance_term: termOk,
     };
     const groupsTaken = await this.expenseGroupsTaken(tx, data.expenses ?? []);
@@ -788,7 +799,9 @@ class RestoreService {
       gate(
         this.stampUserId(data.expenses, userId),
         (row) =>
-          onCar(row) && optional(driverOk, row.paidByDriverId) && linksToOwnSource(row, sources)
+          onCar(row) &&
+          optional(driverOk, row.paidByDriverId) &&
+          linksToOwnSource(row, sources, financingCar)
       ).filter((row) => !groupsTaken.has(String(row.groupId ?? ''))),
       consentedShares,
       (row) => [String(row.vehicleId)]

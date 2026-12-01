@@ -69,6 +69,8 @@ vi.mock('#lib/services/analytics-api.ts', () => ({
 
 import Page from '../+page.svelte';
 
+await import('#lib/components/analytics/explore/ExploreTab.svelte');
+
 describe("Explore's chart code", () => {
 	test('a line view opened by URL prefetches the line chart, and a failed load offers Retry', async () => {
 		render(Page);

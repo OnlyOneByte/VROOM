@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - [Bun](https://bun.sh/) 1.4.5 — backend runtime, the version CI and `backend/Dockerfile` use.
-  Bun 1.3.5 can crash the built-in receipt text reader (#1695)
+  Bun 1.3.5 can crash the built-in receipt text reader
 - Node.js — frontend. Use the version in `.nvmrc` (`nvm use` reads it); `npm ci` fails with
   `EBADENGINE` on any Node outside `^22.23.3 || ^24.15.0 || >=26.0.0`, the `engines` range in
   `frontend/package.json`
@@ -27,8 +27,8 @@ npm ci
 npm run dev             # http://localhost:5173, proxies /api to :3001
 ```
 
-Use `db:init` rather than `db:push`. Init applies the committed migrations in
-`backend/drizzle/`, matching what the server does on startup; `drizzle-kit push` diffs the
+Use `db:init`, never `drizzle-kit push`. Init applies the committed migrations in
+`backend/drizzle/`, matching what the server does on startup; push diffs the
 schema onto the database directly and will offer to drop columns.
 
 Install the frontend with `npm ci`, not `npm install`. Re-resolving the lockfile changes
@@ -153,9 +153,11 @@ The CI runner is faster than a mid-range phone, so local runs on a slower machin
 quality, Svelte 5 runes patterns, API and repository patterns, migrations, testing (including
 external APIs, and [what to do about a flaky test](conventions/Flaky-Tests.md)), the design system, UI quality, PWA behavior, backup/restore,
 [how a feature declares its permissions](conventions/Permissions.md),
+[the query performance checklist](conventions/QueryPerformance.md),
 [adding a storage provider](conventions/AddingAStorageProvider.md),
-[adding an AI provider](conventions/AddingAnAIProvider.md), and
-[adding a sign-in provider](conventions/AddingASignInProvider.md). Read the ones
+[adding an AI provider](conventions/AddingAnAIProvider.md),
+[adding a sign-in provider](conventions/AddingASignInProvider.md), and
+[adding an import format](conventions/AddingAnImportFormat.md). Read the ones
 relevant to what you're touching before writing code; they are the authority on style, and they
 are more specific than this guide.
 

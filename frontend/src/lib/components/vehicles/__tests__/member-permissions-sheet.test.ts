@@ -63,6 +63,7 @@ const sam = (over: Partial<VehiclePerson> = {}): VehiclePerson => ({
 	userId: 'u-sam',
 	displayName: 'Sam',
 	owner: false,
+	you: false,
 	roles: [{ id: 'builtin_editor', key: 'editor', name: 'Editor', builtIn: true }],
 	overrides: [],
 	permissions: [{ permission: 'vehicle.trip.write', via: 'role', roleIds: ['builtin_editor'] }],
@@ -108,9 +109,111 @@ describe('per-person permissions on a shared car', () => {
 		expect(screen.queryByText('Delete the car')).toBeNull();
 		expect(screen.queryByText('See users')).toBeNull();
 		const trips = await rowFor('Log trips');
-		expect(trips).toHaveTextContent('On from Editor');
-		expect(within(trips).getByText('On')).toBeInTheDocument();
-		expect(await rowFor('See loan and insurance')).toHaveTextContent('Off: no role gives it');
+		expect([...trips.querySelectorAll('p')].map(p => p.textContent)).toEqual([
+			'Log trips',
+			'On from Editor'
+		]);
+		expect(within(trips).queryByText('On')).toBeNull();
+		const loan = await rowFor('See loan and insurance');
+		expect([...loan.querySelectorAll('p')].map(p => p.textContent)).toEqual([
+			'See loan and insurance',
+			'Off'
+		]);
+		expect(screen.getByText('Only the owner can transfer or delete the car.')).toBeInTheDocument();
+		expect(
+			screen.getByText('Change Viewer, Editor or Co-owner with the access level on the People tab.')
+		).toBeInTheDocument();
+	});
+
+	test('the description names the level, and the options are Role default, Allow and Block in that order', async () => {
+		open();
+
+		const sheet = await screen.findByRole('dialog', { name: 'Sam' });
+		await screen.findByText('Log trips');
+		expect(sheet).toHaveAccessibleDescription(
+			'Sam is an Editor on Daily Driver. Change a single permission below to give Sam more or less than Editors get.'
+		);
+		expect(within(sheet).getByText('Editor', { selector: 'strong' })).toBeInTheDocument();
+		const group = screen.getByRole('radiogroup', { name: 'Log trips for Sam' });
+		expect(
+			within(group)
+				.getAllByRole('radio')
+				.map(o => o.textContent?.trim())
+		).toEqual(['Role default', 'Allow', 'Block']);
+	});
+
+	test('a viewer is "a Viewer", and someone without a share role is described by their roles', async () => {
+		api.people.mockResolvedValueOnce([
+			sam({ roles: [{ id: 'builtin_viewer', key: 'viewer', name: 'Viewer', builtIn: true }] })
+		]);
+		const first = render(MemberPermissionsSheet, {
+			props: {
+				open: true,
+				vehicleId: 'v1',
+				vehicleName: 'Daily Driver',
+				userId: 'u-sam',
+				name: 'Sam'
+			}
+		});
+		await screen.findByText('Log trips');
+		expect(screen.getByRole('dialog', { name: 'Sam' })).toHaveAccessibleDescription(
+			'Sam is a Viewer on Daily Driver. Change a single permission below to give Sam more or less than Viewers get.'
+		);
+		first.unmount();
+
+		api.people.mockResolvedValueOnce([
+			sam({ roles: [{ id: 'custom-weekend', key: null, name: 'Weekend driver', builtIn: false }] })
+		]);
+		open();
+		await screen.findByText('Log trips');
+		expect(screen.getByRole('dialog', { name: 'Sam' })).toHaveAccessibleDescription(
+			'On Daily Driver. Change a single permission below to give Sam more or less than their roles do.'
+		);
+	});
+
+	test('with a custom role on top of the level, the description names it and compares with their roles', async () => {
+		api.people.mockResolvedValueOnce([
+			sam({
+				roles: [
+					{ id: 'builtin_editor', key: 'editor', name: 'Editor', builtIn: true },
+					{ id: 'custom-weekend', key: null, name: 'Weekend driver', builtIn: false }
+				]
+			})
+		]);
+		open();
+		await screen.findByText('Log trips');
+		expect(screen.getByRole('dialog', { name: 'Sam' })).toHaveAccessibleDescription(
+			'Sam is an Editor on Daily Driver, with the Weekend driver role too. Change a single permission below to give Sam more or less than their roles do.'
+		);
+	});
+
+	test("each row's result line describes its choice, so the new result is read after a change", async () => {
+		open();
+
+		const group = await screen.findByRole('radiogroup', { name: 'Log trips for Sam' });
+		expect(group).toHaveAccessibleDescription('On from Editor');
+		const result = document.getElementById('result-vehicle.trip.write');
+		expect(result).toHaveAttribute('aria-live', 'polite');
+
+		api.people.mockResolvedValue([
+			sam({ overrides: [{ permission: 'vehicle.trip.write', effect: 'deny' }], permissions: [] })
+		]);
+		await fireEvent.click(within(group).getByRole('radio', { name: 'Block' }));
+
+		await vi.waitFor(() => expect(group).toHaveAccessibleDescription('Blocked for Sam'));
+		expect(document.getElementById('result-vehicle.trip.write')).toBe(result);
+	});
+
+	test('an area counts how many of its permissions are changed for this person', async () => {
+		api.people.mockResolvedValue([
+			sam({ overrides: [{ permission: 'vehicle.trip.write', effect: 'deny' }], permissions: [] })
+		]);
+		open();
+
+		const trips = (await rowFor('Log trips')).closest('details') as HTMLElement;
+		expect(trips.querySelector('summary')).toHaveTextContent('Trips 1 changed');
+		const loan = (await rowFor('See loan and insurance')).closest('details') as HTMLElement;
+		expect(loan.querySelector('summary')).not.toHaveTextContent('changed');
 	});
 
 	test('while a change is saving, every control waits, so a second click sends nothing', async () => {
@@ -119,24 +222,24 @@ describe('per-person permissions on a shared car', () => {
 		open();
 
 		const group = await screen.findByRole('radiogroup', { name: 'Log trips for Sam' });
-		const deny = within(group).getByRole('radio', { name: 'Deny' });
+		const deny = within(group).getByRole('radio', { name: 'Block' });
 		await fireEvent.click(deny);
 		deny.focus();
 		await fireEvent.click(within(group).getByRole('radio', { name: 'Allow' }));
 		await fireEvent.click(
 			within(screen.getByRole('radiogroup', { name: 'See loan and insurance for Sam' })).getByRole(
 				'radio',
-				{ name: 'Deny' }
+				{ name: 'Block' }
 			)
 		);
 
 		expect(api.setOverride).toHaveBeenCalledTimes(1);
 		expect(group).toHaveAttribute('aria-readonly', 'true');
-		expect(within(group).getByRole('radio', { name: 'Deny' })).not.toBeDisabled();
+		expect(within(group).getByRole('radio', { name: 'Block' })).not.toBeDisabled();
 		expect(document.activeElement).toBe(deny);
 		finish();
 		await vi.waitFor(() => expect(group).not.toHaveAttribute('aria-readonly'));
-		expect(document.activeElement).toBe(within(group).getByRole('radio', { name: 'Deny' }));
+		expect(document.activeElement).toBe(within(group).getByRole('radio', { name: 'Block' }));
 	});
 
 	test('each row is a labelled three-way radio group a keyboard can reach', async () => {
@@ -144,29 +247,36 @@ describe('per-person permissions on a shared car', () => {
 
 		const group = await screen.findByRole('radiogroup', { name: 'Log trips for Sam' });
 		const options = within(group).getAllByRole('radio');
-		expect(options.map(o => o.textContent?.trim())).toEqual(['Deny', 'Default', 'Allow']);
-		expect(within(group).getByRole('radio', { name: 'Default' })).toHaveAttribute(
+		expect(options.map(o => o.textContent?.trim())).toEqual(['Role default', 'Allow', 'Block']);
+		expect(within(group).getByRole('radio', { name: 'Role default' })).toHaveAttribute(
 			'aria-checked',
 			'true'
 		);
 	});
 
-	test('choosing Deny saves an override and the row then reads denied and off', async () => {
+	test('choosing Block saves an override and the row then reads blocked', async () => {
 		open();
 		api.people.mockResolvedValue([
 			sam({ overrides: [{ permission: 'vehicle.trip.write', effect: 'deny' }], permissions: [] })
 		]);
 
 		const group = await screen.findByRole('radiogroup', { name: 'Log trips for Sam' });
-		await fireEvent.click(within(group).getByRole('radio', { name: 'Deny' }));
+		await fireEvent.click(within(group).getByRole('radio', { name: 'Block' }));
 
 		expect(api.setOverride).toHaveBeenCalledWith('v1', 'u-sam', 'vehicle.trip.write', 'deny');
 		const trips = await rowFor('Log trips');
-		await vi.waitFor(() => expect(trips).toHaveTextContent('Denied just for Sam'));
-		expect(within(trips).getByText('Off')).toBeInTheDocument();
+		await vi.waitFor(() => expect(trips).toHaveTextContent('Blocked for Sam'));
+		expect([...trips.querySelectorAll('p')].map(p => p.textContent)).toEqual([
+			'Log trips',
+			'Blocked for Sam'
+		]);
+		expect(within(trips).getByRole('radio', { name: 'Block' })).toHaveAttribute(
+			'aria-checked',
+			'true'
+		);
 	});
 
-	test('choosing Default removes the override and the area stays open around it', async () => {
+	test('choosing Role default removes the override and the area stays open around it', async () => {
 		api.people.mockResolvedValueOnce([
 			sam({ overrides: [{ permission: 'vehicle.trip.write', effect: 'deny' }], permissions: [] })
 		]);
@@ -175,7 +285,7 @@ describe('per-person permissions on a shared car', () => {
 		const group = await screen.findByRole('radiogroup', { name: 'Log trips for Sam' });
 		const trips = group.closest('details') as HTMLDetailsElement;
 		expect(trips.open).toBe(true);
-		await fireEvent.click(within(group).getByRole('radio', { name: 'Default' }));
+		await fireEvent.click(within(group).getByRole('radio', { name: 'Role default' }));
 
 		expect(api.clearOverride).toHaveBeenCalledWith('v1', 'u-sam', 'vehicle.trip.write');
 		await vi.waitFor(() => expect(trips).toHaveTextContent('On from Editor'));
@@ -207,7 +317,12 @@ describe('per-person permissions on a shared car', () => {
 		]);
 		open();
 
-		await screen.findByText('Co-owner');
+		const roles = (await screen.findByRole('heading', { name: 'Roles' })).closest(
+			'section'
+		) as HTMLElement;
+		expect(within(roles).getByText('Co-owner')).toBeInTheDocument();
+		expect(within(roles).queryByText('Co-owner', { selector: '[data-slot="badge"]' })).toBeNull();
+		expect(screen.getByText('Co-owner', { selector: 'strong' })).toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: 'Remove the Co-owner role' })).toBeNull();
 		await fireEvent.click(screen.getByRole('combobox', { name: 'Add a role for Sam' }));
 		expect(screen.queryByRole('option', { name: 'Co-owner' })).toBeNull();
@@ -221,7 +336,7 @@ describe('per-person permissions on a shared car', () => {
 		open();
 
 		const group = await screen.findByRole('radiogroup', { name: 'Log trips for Sam' });
-		await fireEvent.click(within(group).getByRole('radio', { name: 'Deny' }));
+		await fireEvent.click(within(group).getByRole('radio', { name: 'Block' }));
 		await pickRole('Weekend driver');
 
 		expect(api.addRole).not.toHaveBeenCalled();

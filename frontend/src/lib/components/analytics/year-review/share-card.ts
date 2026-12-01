@@ -161,8 +161,12 @@ const BAR_ROW = 92;
 const UI_FONT = '"Hanken Grotesk"';
 const FIGURE_FONT = '"Barlow Condensed"';
 
+const WORDMARK_FONT = `700 48px ${FIGURE_FONT}`;
+const WORDMARK_TRACKING = 0.3 * 48;
+
 export const SHARE_CARD_FONTS = [
 	`700 168px ${FIGURE_FONT}`,
+	WORDMARK_FONT,
 	`700 52px ${UI_FONT}`,
 	`600 36px ${UI_FONT}`,
 	`400 34px ${UI_FONT}`
@@ -220,6 +224,23 @@ function wrap(ctx: CardContext, text: string, width: number): string[] {
 	return lines;
 }
 
+function wordmarkWidth(ctx: CardContext): number {
+	ctx.font = WORDMARK_FONT;
+	const letters = Array.from('VROOM');
+	const glyphs = letters.reduce((sum, letter) => sum + ctx.measureText(letter).width, 0);
+	return glyphs + WORDMARK_TRACKING * (letters.length - 1);
+}
+
+function drawWordmark(ctx: CardContext, colors: ShareCardColors, x: number, y: number): void {
+	ctx.font = WORDMARK_FONT;
+	let left = x;
+	Array.from('VROOM').forEach((letter, i) => {
+		ctx.fillStyle = i === 2 ? colors.bar : colors.text;
+		ctx.fillText(letter, left, y);
+		left += ctx.measureText(letter).width + WORDMARK_TRACKING;
+	});
+}
+
 export function drawShareCard(
 	ctx: CardContext,
 	model: ShareCardModel,
@@ -236,7 +257,9 @@ export function drawShareCard(
 	ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
 
 	let y = PAD;
-	text(model.heading, `700 52px ${UI_FONT}`, colors.text, PAD, y);
+	const markWidth = wordmarkWidth(ctx);
+	drawWordmark(ctx, colors, CARD_WIDTH - PAD - markWidth, y + 2);
+	text(model.heading, `700 52px ${UI_FONT}`, colors.text, PAD, y, inner - markWidth - 48);
 	y += 72;
 	text(model.subheading, `400 34px ${UI_FONT}`, colors.muted, PAD, y);
 	y += 96;
@@ -281,7 +304,6 @@ export function drawShareCard(
 		text(stat.label, `400 34px ${UI_FONT}`, colors.muted, x, statY, column - 24);
 		text(stat.value, `600 36px ${UI_FONT}`, colors.text, x, statY + 48, column - 24);
 	});
-	text('VROOM', `600 36px ${UI_FONT}`, colors.muted, PAD, CARD_HEIGHT - PAD - 8);
 	return { ...model, bars };
 }
 

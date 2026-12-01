@@ -1,5 +1,5 @@
 import type { ExpenseCategory, SplitConfig } from '#lib/types/index.ts';
-import { DollarSign } from '@lucide/svelte';
+import DollarSign from '@lucide/svelte/icons/dollar-sign';
 import { mapExpenseCategories } from '#lib/constants/expense-categories.ts';
 import {
 	CATEGORY_LABELS,

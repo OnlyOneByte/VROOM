@@ -50,6 +50,8 @@ function expense(overrides: Partial<Expense> & Pick<Expense, 'id'>): Expense {
 	return {
 		vehicleId: VEHICLE.id,
 		userId: 'u1',
+		canEdit: true,
+		canDelete: true,
 		tags: [],
 		category: 'fuel',
 		amount: 10,
@@ -290,6 +292,44 @@ describe('ExpensesTable paging', () => {
 });
 
 describe('ExpensesTable deleting', () => {
+	const flagged = <T extends { id: string }>(rows: T[], canDelete: (id: string) => boolean) =>
+		rows.map(row => ({ ...row, canDelete: canDelete(row.id) }));
+
+	test("Delete follows each row's canDelete from the server, whatever write access says", () => {
+		mountTable({ canWrite: false, expenses: flagged(STANDALONE, id => id === 'mid') });
+
+		expect(screen.getAllByRole('button', { name: 'Delete expense' })).toHaveLength(1);
+	});
+
+	test('a split group offers Delete only when every leg says it may be deleted', () => {
+		mountTable({ expenses: [...STANDALONE, ...flagged(SPLIT, id => id !== 'split-b')] });
+
+		expect(screen.getAllByRole('button', { name: 'Delete expense' })).toHaveLength(3);
+	});
+
+	test('a split group whose legs may all be deleted offers Delete', () => {
+		mountTable({ expenses: [...STANDALONE, ...flagged(SPLIT, () => true)] });
+
+		expect(screen.getAllByRole('button', { name: 'Delete expense' })).toHaveLength(4);
+	});
+
+	test('a split leg the server sent no flags for keeps Edit, which opens the split with exact flags, but offers no Delete', () => {
+		const unflagged = SPLIT.map(({ canEdit: _edit, canDelete: _delete, ...leg }) => leg);
+		mountTable({ expenses: [...STANDALONE, ...unflagged] });
+
+		expect(screen.getAllByRole('button', { name: 'Delete expense' })).toHaveLength(3);
+		expect(screen.getByRole('link', { name: 'Edit split expense' })).toBeInTheDocument();
+	});
+
+	test("Edit follows each row's canEdit from the server", () => {
+		mountTable({
+			canWrite: false,
+			expenses: STANDALONE.map(row => ({ ...row, canEdit: row.id === 'mid' }))
+		});
+
+		expect(screen.getAllByRole('link', { name: 'Edit expense' })).toHaveLength(1);
+	});
+
 	test('a confirmed delete hides the row at once and offers Undo, with no DELETE sent yet', async () => {
 		const onDelete = vi.fn(async () => {});
 		const { container } = mountTable({ onDelete });
@@ -374,7 +414,10 @@ describe('ExpensesTable deleting', () => {
 		scheduleEdit(NEW_MEDIUM, { ...NEW_MEDIUM, amount: 99 }, {} as never);
 		await waitFor(() => expect(appStore.notifications).toHaveLength(1));
 
-		mountTable({ canWrite: false });
+		mountTable({
+			canWrite: false,
+			expenses: STANDALONE.map(row => ({ ...row, canEdit: false, canDelete: false }))
+		});
 
 		expect(
 			screen.getByText(`Changes not saved: ${UNEXPECTED_FAILURE_MESSAGE}`)
@@ -445,7 +488,10 @@ describe('ExpensesTable deleting', () => {
 	});
 
 	test('read-only viewers get no delete controls even when a handler is passed', () => {
-		mountTable({ canWrite: false });
+		mountTable({
+			canWrite: false,
+			expenses: STANDALONE.map(row => ({ ...row, canEdit: false, canDelete: false }))
+		});
 
 		expect(screen.queryByRole('button', { name: 'Delete expense' })).toBeNull();
 		expect(screen.queryByRole('link', { name: 'Edit expense' })).toBeNull();

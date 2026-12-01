@@ -3,7 +3,7 @@ import { goto } from '$app/navigation';
 import { apiClient } from '../api-client';
 import { authStore } from '../../stores/auth.svelte';
 import { appStore } from '../../stores/app.svelte';
-import { ApiError, NetworkError } from '../../utils/error-handling';
+import { ApiError, extractErrorMessage, NetworkError } from '../../utils/error-handling';
 import type { User } from '../../types/index.js';
 
 const env = vi.hoisted(() => ({ browser: true }));
@@ -49,6 +49,24 @@ async function rejection(request: Promise<unknown>): Promise<unknown> {
 describe('api client error responses', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+	});
+
+	it('the first coded error of a session is already in the user’s format when it is thrown', async () => {
+		mockFetch.mockResolvedValueOnce(
+			jsonResponse(400, {
+				error: {
+					code: 'ValidationError',
+					message: 'Odometer must be 10000000 or less',
+					details: { messageCode: 'ODOMETER_TOO_HIGH', values: { max: 10_000_000 } }
+				}
+			})
+		);
+
+		const error = await rejection(apiClient.post('/odometer/v1', {}));
+
+		expect(extractErrorMessage(error, 'fallback')).toMatch(
+			/^Odometer must be 10\D000\D000 or less$/
+		);
 	});
 
 	it('falls back to the status message when the error body names no message', async () => {

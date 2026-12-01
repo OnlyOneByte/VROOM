@@ -69,6 +69,7 @@ takes settings only, and an OAuth provider takes two production files;
 `AuthenticationError` (401), `ForbiddenError` (403), `DemoReadOnlyError` (403),
 `AccountPendingError` (403), `NotFoundError` (404), `ConflictError` (409),
 `ExpenseChangedError` (409), `PayloadTooLargeError` (413), `UnprocessableEntityError` (422),
+`OpenInvitesFullError` (429, too many open share invites for one vehicle),
 `DatabaseError` (500), and `ScopeNotLoadedError` (500). Sync and provider failures use a separate `SyncError` carrying a
 `SyncErrorCode` (`AUTH_INVALID`, `NETWORK_ERROR`, `QUOTA_EXCEEDED`, `PERMISSION_DENIED`,
 `CONFLICT_DETECTED`, `SYNC_IN_PROGRESS`), so callers can tell a revoked token from a
@@ -78,13 +79,13 @@ transient network blip and avoid retrying what will never succeed.
 
 SQLite via `bun:sqlite` + Drizzle by default. When `DATABASE_URL` is a `postgres://` or
 `postgresql://` URL, the server runs on Postgres instead, through Bun.sql
-(`src/db/connection.ts`, `src/db/async-postgres.ts`). Tables are defined once, in `src/db/sqlite/schema.ts`; `src/db/pg/schema.ts` builds their Postgres twins from it, and `src/db/schema.ts` exports the active dialect's tables under the same names (#1682). Migrations live in
+(`src/db/connection.ts`, `src/db/async-postgres.ts`). Tables are defined once, in `src/db/sqlite/schema.ts`; `src/db/pg/schema.ts` builds their Postgres twins from it, and `src/db/schema.ts` exports the active dialect's tables under the same names. Migrations live in
 `backend/drizzle/` (SQLite) and `backend/drizzle-pg/` (Postgres) and run on startup via
 `drizzle-orm/bun-sqlite/migrator` or `drizzle-orm/bun-sql/migrator`; `bun run db:init`
 applies them locally. Do not use `drizzle-kit push` against a real database — it diffs the
 schema directly and will offer to drop columns.
 
-Every statement is a round trip, and on a networked Postgres that means a network RTT. Before you add or change a query, read the [query performance checklist](conventions/QueryPerformance.md). `backend/query-budgets.json` caps the round trips of key routes on both databases, and `src/__tests__/query-budgets.test.ts` enforces those caps in CI.
+Every statement is a round trip, and on a networked Postgres that means a network RTT. Before you add or change a query, read the [query performance checklist](conventions/QueryPerformance.md). `backend/query-budgets.json` caps the round trips of key routes on both databases, and `backend/src/__tests__/query-budgets.test.ts` enforces those caps in CI.
 
 Migrations start from a single `0000_baseline`. A database created before that baseline cannot
 migrate in place; the deployment guide covers how to move one forward.
@@ -95,7 +96,7 @@ checkpoints the WAL periodically, plus forced checkpoints on startup and shutdow
 `vroom.db` taken while the backend runs must include its `-wal` and `-shm` files, or it can miss
 recent writes.
 
-**Async transactions (#1378): one connection, one transaction at a time.** The `bun:sqlite`
+**Async transactions: one connection, one transaction at a time.** The `bun:sqlite`
 driver needs a synchronous transaction callback: an awaited statement inside it commits on its
 own. Postgres and MySQL drivers are async only. The chosen path, shipped in
 `src/db/async-sqlite.ts` as the session every SQLite query runs on, keeps the single `bun:sqlite` connection and drives it through
@@ -162,11 +163,11 @@ Two alternatives were rejected:
   same single-writer result. Reconsider it only if serialising transactions becomes a
   bottleneck.
 
-On Postgres (#1635) the same `transaction(async (tx) => …)` signature runs through
+On Postgres the same `transaction(async (tx) => …)` signature runs through
 `src/db/async-postgres.ts` on one reserved Bun.sql connection, so call sites are the same on
 both databases.
 
-**One database handle (#1378).** All app code queries through the async session,
+**One database handle.** All app code queries through the async session,
 `appContext().asyncDb`, directly or through a repository, and every transaction runs on it.
 Only `src/db/` holds the synchronous `bun:sqlite` handle: `getDb()` opens the connection,
 migrations and the boot-time email fold run on it before the async session is used, and
@@ -304,7 +305,7 @@ un-awaited one could slip into the moment the callback settles.
 
 A query runs in the scope that is current when it runs. When Bun has dropped that context,
 it falls back to the scope it was built in. Bun drops the `AsyncLocalStorage` context when an
-async callback returns an un-awaited query after an earlier `await` (#1786). So each scope
+async callback returns an un-awaited query after an earlier `await`. So each scope
 hands its builders, and the raw `run`/`all`/`get`/`values`, a session whose client re-enters
 that scope when the context is gone.
 
@@ -375,8 +376,15 @@ form. A provider without an entry uses `DEFAULT_PROVIDER_ICON` and the form buil
 descriptor. A test checks that every OAuth provider has a custom form entry and that every
 entry is a backend storage id.
 Adding a storage provider takes two production files; [Adding a storage provider](conventions/AddingAStorageProvider.md) walks through the WebDAV example.
+Adding an import format takes one production file for a CSV preset and two for any other layout;
+[Adding an import format](conventions/AddingAnImportFormat.md) covers both.
+Those counts are for the usual case of each kind. Three cases take more by design:
+- an OAuth-connected storage provider also needs its custom form in `PROVIDER_UI`;
+- an AI service with a new wire format needs an adapter per capability;
+- a CSV preset that needs a new mapping option also changes `import-mapping.ts`.
+
 Every provider also passes the contract kit for its capability
-(`backend/src/test-helpers/provider-contracts/`: storage, model, auth and descriptor), run by
+(`backend/src/test-helpers/provider-contracts/`: storage, model, auth, import and descriptor), run by
 `provider-contracts.test.ts` and `auth-provider-contracts.test.ts`; both fail when a registry
 entry has no contract subject.
 
@@ -398,7 +406,7 @@ Before a bucket is stored, the job enforces the privacy rules:
 - running cost is fuel plus maintenance in the window over the distance between the lowest and highest readings in the window. Fill-ups at or below the lowest reading are left out, because they paid for distance driven before it;
 - the count and the sum are noised separately, and everything published is computed from those two noisy numbers. No quantiles are published.
 
-#### The release, and what it guarantees (#1591)
+#### The release, and what it guarantees
 
 For one bucket with owner values `v₁ … vₙ` in `[lo, hi]`, each rounded to the unit's publish step, each release computes:
 
