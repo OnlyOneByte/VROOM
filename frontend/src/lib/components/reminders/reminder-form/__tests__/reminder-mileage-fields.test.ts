@@ -7,8 +7,12 @@ import { makeVehicle } from './reminder-form-fixtures.ts';
 
 afterEach(() => cleanup());
 
-const miles = makeVehicle('v1', { unitPreferences: { distanceUnit: 'miles' } as never });
-const km = makeVehicle('v2', { unitPreferences: { distanceUnit: 'kilometers' } as never });
+const miles = makeVehicle('v1', {
+	unitPreferences: { distanceUnit: 'miles', volumeUnit: 'gallons_us', chargeUnit: 'kwh' }
+});
+const km = makeVehicle('v2', {
+	unitPreferences: { distanceUnit: 'kilometers', volumeUnit: 'liters', chargeUnit: 'kwh' }
+});
 
 function setup(selected: string[]) {
 	const form = new ReminderFormState();
