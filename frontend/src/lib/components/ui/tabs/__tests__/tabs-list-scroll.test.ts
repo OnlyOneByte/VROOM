@@ -70,4 +70,73 @@ describe('TabsList on a narrow screen', () => {
 		expect(screen.getByRole('tablist').getAttribute('style')).toContain('transparent)');
 		expect(screen.getByRole('tablist').getAttribute('style')).not.toContain('transparent, black');
 	});
+
+	test('with reduced motion, a tap scrolls the list at once', async () => {
+		const base = vi.mocked(window.matchMedia).getMockImplementation();
+		vi.mocked(window.matchMedia).mockImplementation(
+			query =>
+				({
+					matches: query === '(prefers-reduced-motion: reduce)',
+					addEventListener: vi.fn(),
+					removeEventListener: vi.fn()
+				}) as unknown as MediaQueryList
+		);
+		try {
+			render(TabsFixture, { value: 'three' });
+			await waitFor(() => expect(scrollBy).toHaveBeenCalled());
+			scrollBy.mockClear();
+
+			await fireEvent.click(screen.getByRole('tab', { name: 'One' }));
+
+			await waitFor(() =>
+				expect(scrollBy).toHaveBeenCalledWith({ left: -24, behavior: 'instant' })
+			);
+		} finally {
+			if (base) vi.mocked(window.matchMedia).mockImplementation(base);
+		}
+	});
+});
+
+describe('a sticky TabsList', () => {
+	const originalWindowScrollBy = window.scrollBy;
+	let pageScroll: ReturnType<typeof vi.fn>;
+	const STUCK_AT = 64;
+	const SCROLLED_PAST = -500;
+
+	beforeEach(() => {
+		pageScroll = vi.fn();
+		window.scrollBy = pageScroll as unknown as typeof window.scrollBy;
+		const real = window.getComputedStyle;
+		vi.spyOn(window, 'getComputedStyle').mockImplementation((el: Element) =>
+			el.getAttribute('data-slot') === 'tabs-bar'
+				? ({ position: 'sticky', top: `${STUCK_AT}px` } as CSSStyleDeclaration)
+				: real(el)
+		);
+		const rects = vi.mocked(Element.prototype.getBoundingClientRect).getMockImplementation();
+		vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+			if (this.matches('[aria-hidden="true"].absolute')) {
+				return { ...rect(0, 0), top: SCROLLED_PAST, bottom: SCROLLED_PAST } as DOMRect;
+			}
+			return rects!.call(this);
+		});
+	});
+
+	afterEach(() => {
+		window.scrollBy = originalWindowScrollBy;
+	});
+
+	test('switching tabs while scrolled past the bar starts the new tab at the bar', async () => {
+		render(TabsFixture, { sticky: true });
+		await waitFor(() => expect(screen.getByRole('tablist')).toBeInTheDocument());
+		expect(pageScroll).not.toHaveBeenCalled();
+
+		await fireEvent.click(screen.getByRole('tab', { name: 'Three' }));
+
+		await waitFor(() =>
+			expect(pageScroll).toHaveBeenCalledWith({
+				top: SCROLLED_PAST - STUCK_AT,
+				behavior: 'instant'
+			})
+		);
+	});
 });

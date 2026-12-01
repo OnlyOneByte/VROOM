@@ -59,10 +59,20 @@
 
 	$effect(() => {
 		if (!ref) return;
+		const list = ref;
 		const observer = new ResizeObserver(updateFade);
-		observer.observe(ref);
-		for (const tab of ref.children) observer.observe(tab);
-		return () => observer.disconnect();
+		const watch = () => {
+			observer.disconnect();
+			observer.observe(list);
+			for (const tab of list.children) observer.observe(tab);
+		};
+		const added = new MutationObserver(watch);
+		added.observe(list, { childList: true });
+		watch();
+		return () => {
+			added.disconnect();
+			observer.disconnect();
+		};
 	});
 
 	let painted = false;
@@ -106,7 +116,7 @@
 	<div
 		bind:this={bar}
 		data-slot="tabs-bar"
-		class="max-lg:sticky max-lg:top-[calc(4rem+env(safe-area-inset-top))] short:static z-30 -mx-4 -mt-2 bg-background px-4 py-2 sm:-mx-6 sm:px-6 lg:mx-0 lg:mt-0 lg:p-0"
+		class="max-lg:sticky max-lg:top-[calc(4rem+env(safe-area-inset-top))] short:static z-30 -mx-4 -mt-2 bg-background px-4 pt-2 sm:-mx-6 sm:px-6 lg:mx-0 lg:mt-0 lg:p-0"
 	>
 		{@render list()}
 	</div>
