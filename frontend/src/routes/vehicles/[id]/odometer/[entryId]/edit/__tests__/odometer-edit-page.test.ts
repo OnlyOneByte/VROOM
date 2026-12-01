@@ -63,7 +63,10 @@ vi.mock('#lib/services/expense-api.ts', () => ({
 }));
 
 import Page from '../+page.svelte';
+import { loadServerMessages } from '#lib/utils/error-handling.ts';
 import { onlineStatus } from '#lib/stores/offline.svelte.ts';
+
+await loadServerMessages();
 
 const LATEST_NOTE = /^Your latest reading is [\d,]+\.$/;
 
@@ -480,7 +483,10 @@ describe('edit odometer reading save', () => {
 	test('an out-of-order refusal is shown on the odometer field and focuses it', async () => {
 		getEntries.mockResolvedValue(latest([entry({ id: 'newest', odometer: 60000 })]));
 		update.mockRejectedValue(
-			new ApiError('Mileage must be less than 50,000 (from later entry)', 400)
+			new ApiError('Mileage must be less than 50000 (from later entry)', 400, {
+				messageCode: 'MILEAGE_NOT_BEFORE_LATER',
+				values: { after: 50_000 }
+			})
 		);
 		mount();
 		await settle();

@@ -139,7 +139,7 @@ describe('saveQueuedExpense', () => {
 			expect.objectContaining({ vehicleId: 'v1', category: 'fuel', amount: 45.1, volume: 12.5 }),
 			[]
 		);
-		expect(syncAll).toHaveBeenCalledWith({ skipConflicted: true });
+		await vi.waitFor(() => expect(syncAll).toHaveBeenCalledWith({ skipConflicted: true }));
 		expect(addNotification).toHaveBeenCalledWith({
 			type: 'success',
 			message: 'Entry updated. Syncing it now.'
@@ -203,7 +203,7 @@ describe('saveQueuedExpense', () => {
 			message: "Entry updated. It will sync when you're back online."
 		});
 		expect(syncAll).not.toHaveBeenCalled();
-		expect(requestAutoSync).toHaveBeenCalled();
+		await vi.waitFor(() => expect(requestAutoSync).toHaveBeenCalled());
 	});
 
 	test('a sync already running hands the entry to the auto-sync instead', async () => {

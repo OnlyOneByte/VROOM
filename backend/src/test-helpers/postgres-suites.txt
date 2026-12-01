@@ -88,6 +88,7 @@ src/api/expenses/__tests__/count-http.test.ts
 src/api/expenses/__tests__/date-range-boundary.test.ts
 src/api/expenses/__tests__/delete-photo-atomicity.test.ts
 src/api/expenses/__tests__/delete-split-child.test.ts
+src/api/expenses/__tests__/entry-actions-parity.test.ts
 src/api/expenses/__tests__/expense-authorize.test.ts
 src/api/expenses/__tests__/expense-location-csv.test.ts
 src/api/expenses/__tests__/expense-location-roundtrip.test.ts
@@ -250,6 +251,7 @@ src/api/reminders/__tests__/trigger-idempotency-cas.test.ts
 src/api/reminders/__tests__/trigger-mileage.test.ts
 src/api/reminders/__tests__/trigger-nonprogress-frequency.test.ts
 src/api/reminders/__tests__/trigger-push-hook.test.ts
+src/api/roles/__tests__/member-list-statements.test.ts
 src/api/roles/__tests__/roles-http.test.ts
 src/api/settings/__tests__/account-routes-authorize.test.ts
 src/api/settings/__tests__/backup-config-merge.test.ts

@@ -159,7 +159,7 @@ describe('submitExpense — online create goes through the queue', () => {
 		);
 		expect(expenseApiMock.createExpense).not.toHaveBeenCalled();
 		savedWithUndo('Saved $120.50');
-		expect(syncSoon).toHaveBeenCalledOnce();
+		await vi.waitFor(() => expect(syncSoon).toHaveBeenCalledOnce());
 		expect(gotoDynamic).toHaveBeenCalledWith('/expenses');
 		expect(state.submitError).toBeNull();
 	});

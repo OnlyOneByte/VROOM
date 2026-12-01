@@ -1,9 +1,9 @@
 import { test, expect, type Page } from '@playwright/test';
-import { addSessionCookie, fulfillData, mockApi } from './support/mock-api';
+import { E2E_USER, addSessionCookie, fulfillData, mockApi } from './support/mock-api';
 
 const PREVIEW = { success: true, preview: { vehicles: 2, expenses: 14, insurance: 1 } };
 
-async function mockStorage(page: Page) {
+async function mockStorage(page: Page, { backups }: { backups: boolean }) {
 	await page.route(
 		url => url.pathname === '/api/v1/providers/catalog',
 		route => fulfillData(route, [])
@@ -23,10 +23,29 @@ async function mockStorage(page: Page) {
 				}
 			])
 	);
+	if (!backups) return;
+	await page.route(
+		url => url.pathname === '/api/v1/settings',
+		route => {
+			if (route.request().method() !== 'GET') return route.fallback();
+			return fulfillData(route, {
+				id: 'settings-1',
+				userId: E2E_USER.id,
+				currencyUnit: 'USD',
+				backupConfig: {
+					providers: { drive: { enabled: true, folderPath: 'Backups', retentionCount: 10 } }
+				},
+				syncInactivityMinutes: 5,
+				syncOnInactivity: true,
+				createdAt: '2024-01-01T12:00:00.000Z',
+				updatedAt: '2024-01-01T12:00:00.000Z'
+			});
+		}
+	);
 }
 
-async function mockRestore(page: Page) {
-	await mockStorage(page);
+async function mockRestore(page: Page, backups = true) {
+	await mockStorage(page, { backups });
 	const requests: string[] = [];
 	let release: () => void = () => {};
 	const held = new Promise<void>(resolve => (release = resolve));
@@ -42,11 +61,15 @@ async function mockRestore(page: Page) {
 	return { requests, release };
 }
 
-async function openRestore(page: Page) {
+async function openDialog(page: Page) {
 	await page.setViewportSize({ width: 1280, height: 800 });
 	await page.goto('/settings/storage');
 	await page.getByRole('button', { name: 'Restore…' }).click();
-	const dialog = page.getByRole('dialog');
+	return page.getByRole('dialog');
+}
+
+async function openRestore(page: Page) {
+	const dialog = await openDialog(page);
 	await dialog.getByText('Upload file').click();
 	await dialog.getByLabel('Backup file').setInputFiles({
 		name: 'vroom-backup.zip',
@@ -61,6 +84,15 @@ test.describe('The restore dialog', () => {
 	test.beforeEach(async ({ page, context }) => {
 		await addSessionCookie(context);
 		await mockApi(page);
+	});
+
+	test('with no backup storage it opens straight on the file picker', async ({ page }) => {
+		await mockRestore(page, false);
+		const dialog = await openDialog(page);
+
+		await expect(dialog.getByLabel('Backup file')).toBeFocused();
+		await expect(dialog.getByText('Upload file')).toHaveCount(0);
+		await expect(dialog.getByRole('button', { name: 'Back', exact: true })).toHaveCount(0);
 	});
 
 	test('a press outside the dialog closes it before a restore starts', async ({ page }) => {

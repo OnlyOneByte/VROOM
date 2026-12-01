@@ -13,6 +13,7 @@ import {
   syncErrorResponse,
   ValidationError,
 } from '../errors';
+import { withMessageCodes } from '../utils/coded-messages';
 import { logger } from '../utils/logger';
 
 const HTTP_FALLBACK_MESSAGES: Partial<Record<number, string>> = {
@@ -37,7 +38,10 @@ export const errorHandler: ErrorHandler = (err, c) => {
   }
 
   if (err instanceof ZodError) {
-    const validationError = new ValidationError('Invalid request data', err.issues);
+    const validationError = new ValidationError(
+      'Invalid request data',
+      withMessageCodes(err.issues)
+    );
     return c.json(formatErrorResponse(validationError, isDevelopment), 400);
   }
 

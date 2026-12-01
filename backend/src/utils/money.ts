@@ -4,6 +4,7 @@ import { CONFIG } from '../config';
 import type { SplitConfig } from '../db/types';
 import { ValidationError } from '../errors';
 import SHARED_CURRENCIES from '../shared-currencies.json';
+import { schemaMessage } from './coded-messages';
 
 // Round before truncating: 12.34 * 100 is 1233.9999… in binary floating point.
 export function dollarsToCents(dollars: number): number {
@@ -268,7 +269,7 @@ export function boundedDollarsToCents(
 ) {
   return moneyDollarsToCents((n) =>
     build(n)
-      .max(max, `${label} must be ${formatNumberForMessage(max)} or less`)
+      .max(max, schemaMessage('AMOUNT_TOO_HIGH', { field: label, max }))
       .refine(hasAtMostTwoDecimals, `${label} can have at most 2 decimal places`)
   );
 }

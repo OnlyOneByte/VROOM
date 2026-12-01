@@ -11,6 +11,7 @@ import { expenseApi, type ExpenseImportResult } from '#lib/services/expense-api.
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
 import { DETECT_SAMPLE_LENGTH, parseCsvHeaders } from '#lib/utils/import-mapping-helpers.ts';
+import { serverMessage } from '#lib/utils/server-messages.ts';
 import { detectionOutcome } from './import-detection';
 import { buildImportMapping, type ManualColumns } from './import-mapping';
 
@@ -79,7 +80,11 @@ export class ImportExpensesForm {
 	);
 	needsTargetVehicle = $derived(!!this.detectedPreset && !this.targetVehicle);
 	needsManualMapping = $derived(this.manualMapping && !this.mapping);
-	errorRows = $derived(this.preview?.rows.filter(r => r.status === 'error') ?? []);
+	errorRows = $derived(
+		(this.preview?.rows ?? [])
+			.filter(r => r.status === 'error')
+			.map(r => ({ ...r, message: serverMessage(r) ?? r.message }))
+	);
 	previewStatus = $derived(this.#previewStatus());
 
 	constructor(getVehicles: () => Vehicle[], options: ImportFormOptions = {}) {

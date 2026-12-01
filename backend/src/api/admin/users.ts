@@ -1,4 +1,4 @@
-import { and, count, eq, isNull, max, ne } from 'drizzle-orm';
+import { and, count, eq, gt, isNull, max, ne } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { appContext } from '../../app-context';
 import type { AsyncHandle } from '../../db/async-sqlite';
@@ -9,7 +9,9 @@ import {
   roleAssignments,
   roles,
   sessions,
+  userProviders,
   users,
+  vehicleShares,
   vehicles,
 } from '../../db/schema';
 import { ConflictError, ForbiddenError, NotFoundError } from '../../errors';
@@ -73,10 +75,27 @@ export async function listAccounts(db: AsyncHandle) {
     .select({ userId: sessions.userId, at: max(sessions.lastSeenAt) })
     .from(sessions)
     .groupBy(sessions.userId);
+  const sharedCounts = await db
+    .select({ userId: vehicleShares.sharedWithId, n: count() })
+    .from(vehicleShares)
+    .where(eq(vehicleShares.status, 'accepted'))
+    .groupBy(vehicleShares.sharedWithId);
+  const liveSessions = await db
+    .select({ userId: sessions.userId, n: count() })
+    .from(sessions)
+    .where(gt(sessions.expiresAt, Math.floor(Date.now() / 1000)))
+    .groupBy(sessions.userId);
+  const methods = await db
+    .selectDistinct({ userId: userProviders.userId, type: userProviders.providerType })
+    .from(userProviders)
+    .where(eq(userProviders.domain, 'auth'))
+    .orderBy(userProviders.providerType);
 
   const vehiclesOf = countsBy(vehicleCounts, (row) => row.n);
   const expensesOf = countsBy(expenseCounts, (row) => row.n);
   const seenOf = countsBy(lastSeen, (row) => row.at);
+  const sharedOf = new Map(sharedCounts.map((row) => [row.userId, row.n]));
+  const sessionsOf = countsBy(liveSessions, (row) => row.n);
   return accounts.map((account) => {
     const seen = seenOf.get(account.id);
     return {
@@ -89,6 +108,9 @@ export async function listAccounts(db: AsyncHandle) {
       lastSeenAt: seen ? new Date(Number(seen) * 1000).toISOString() : null,
       vehicleCount: Number(vehiclesOf.get(account.id) ?? 0),
       expenseCount: Number(expensesOf.get(account.id) ?? 0),
+      sharedVehicleCount: Number(sharedOf.get(account.id) ?? 0),
+      sessionCount: Number(sessionsOf.get(account.id) ?? 0),
+      signInMethods: methods.filter((row) => row.userId === account.id).map((row) => row.type),
     };
   });
 }
@@ -203,5 +225,42 @@ adminUserRoutes.post(
     });
     if (changed) await recordAccountEvent(id, 'account_enabled');
     return c.json({ success: true, data: { id, status: 'active' } });
+  }
+);
+
+adminUserRoutes.post(
+  '/users/:id/sessions/end',
+  authorize(SERVER),
+  zValidator('param', commonSchemas.idParam),
+  async (c) => {
+    const actorId = c.get('user').id;
+    const { id } = c.req.valid('param');
+    if (id === actorId) {
+      throw new ConflictError('To sign yourself out everywhere, use Sessions on your profile');
+    }
+    const ended = await appContext().asyncDb.transaction(async (tx) => {
+      const user = await targetAccount(tx, id);
+      await refuseOutranking(
+        tx,
+        actorId,
+        user.id,
+        'Only someone who can manage roles can sign this account out'
+      );
+      const endedSessions = await tx
+        .delete(sessions)
+        .where(eq(sessions.userId, user.id))
+        .returning({ id: sessions.id });
+      if (endedSessions.length === 0) return 0;
+      await recordAudit(tx, {
+        action: 'account.sessions_ended',
+        actorUserId: actorId,
+        targetType: 'user',
+        targetId: user.id,
+        details: { count: endedSessions.length },
+      });
+      return endedSessions.length;
+    });
+    if (ended > 0) await recordAccountEvent(id, 'signed_out_by_admin', { count: ended });
+    return c.json({ success: true, data: { id, ended } });
   }
 );

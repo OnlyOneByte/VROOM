@@ -33,6 +33,7 @@ import {
   FINANCIAL_READS,
   grantShareRole,
   loadResolver,
+  memberAccessFor,
   refuseOverManager,
   refuseUnheld,
   requestResolver,
@@ -40,7 +41,6 @@ import {
   SHARE_LEVELS,
   setShownFinancials,
   shareRoleId,
-  vehicleRolesGrant,
 } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
 import { ROLE_TEMPLATES } from '../../permissions/roles';
@@ -375,26 +375,33 @@ function withoutShareOwner<T extends { ownerId: string }>(c: Context, share: T):
   return rest as T;
 }
 
+async function withFinancialsAll(shares: GrantedShare[]): Promise<GrantedShare[]> {
+  const accepted = shares.filter((s) => s.status === 'accepted' && s.sharedWithId);
+  const access = await memberAccessFor(
+    accepted.flatMap((s) => (s.sharedWithId ? [s.sharedWithId] : [])),
+    accepted.map((s) => s.vehicleId)
+  );
+  return shares.map((share) => {
+    const member = share.sharedWithId ? access.resolvers.get(share.sharedWithId) : undefined;
+    if (share.status !== 'accepted' || !share.sharedWithId || !member) return share;
+    const vehicle: Resource = { kind: 'vehicle', vehicleId: share.vehicleId };
+    const showsFinancials = FINANCIAL_READS.every((p) => member.can(p, vehicle).allow);
+    const financialsViaRole =
+      showsFinancials && access.rolesGrant(share.sharedWithId, share.vehicleId, FINANCIAL_READS);
+    const managesAccess = member.can('vehicle.share.manage', vehicle).allow;
+    return { ...share, showsFinancials, financialsViaRole, managesAccess };
+  });
+}
+
 async function withFinancials(share: GrantedShare): Promise<GrantedShare> {
-  if (share.status !== 'accepted' || !share.sharedWithId) return share;
-  const vehicle: Resource = { kind: 'vehicle', vehicleId: share.vehicleId };
-  const member = await resolverFor(share.sharedWithId, [vehicle]);
-  const showsFinancials = FINANCIAL_READS.every((p) => member.can(p, vehicle).allow);
-  const financialsViaRole =
-    showsFinancials &&
-    (await vehicleRolesGrant(
-      appContext().asyncDb,
-      { userId: share.sharedWithId, vehicleId: share.vehicleId },
-      FINANCIAL_READS
-    ));
-  const managesAccess = member.can('vehicle.share.manage', vehicle).allow;
-  return { ...share, showsFinancials, financialsViaRole, managesAccess };
+  const [shown] = await withFinancialsAll([share]);
+  return shown ?? share;
 }
 
 async function withUsage(ownerId: string, shares: GrantedShare[]): Promise<GrantedShare[]> {
   const members = shares.flatMap((s) => (s.sharedWithId ? [s.sharedWithId] : []));
   const used = await repos().photos.bytesAddedBy(ownerId, [...new Set(members)]);
-  const withAccess = await Promise.all(shares.map(withFinancials));
+  const withAccess = await withFinancialsAll(shares);
   return withAccess.map((s) => ({
     ...s,
     photoBytes: s.sharedWithId ? (used.get(s.sharedWithId) ?? 0) : 0,
@@ -427,7 +434,7 @@ routes.get(
     if (c.get('user').id === ownerId) {
       return c.json({ success: true, data: await withUsage(ownerId, shares) });
     }
-    const listed = await Promise.all(shares.map(withFinancials));
+    const listed = await withFinancialsAll(shares);
     return c.json({
       success: true,
       data: listed.map(({ invitedEmail: _invited, ...s }) => withoutShareOwner(c, s)),

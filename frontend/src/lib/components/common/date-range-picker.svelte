@@ -1,15 +1,32 @@
+<script lang="ts" module>
+	type RangeCalendarComponent = (typeof import('./date-range-calendar.svelte'))['default'];
+
+	let calendarModule: Promise<RangeCalendarComponent> | undefined;
+	let RangeCalendar = $state<RangeCalendarComponent>();
+
+	function loadCalendar(): Promise<RangeCalendarComponent> {
+		calendarModule ??= import('./date-range-calendar.svelte').then(
+			module => (RangeCalendar = module.default),
+			error => {
+				calendarModule = undefined;
+				throw error;
+			}
+		);
+		return calendarModule;
+	}
+
+	function prefetchCalendar() {
+		loadCalendar().catch(() => {});
+	}
+</script>
+
 <script lang="ts">
-	import { currentLocale } from '#lib/utils/formatters.ts';
+	import { formatDateWith } from '#lib/utils/formatters.ts';
+	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { appStore } from '#lib/stores/app.svelte.ts';
 	import CalendarIcon from '@lucide/svelte/icons/calendar';
-	import {
-		type DateValue,
-		DateFormatter,
-		getLocalTimeZone,
-		parseDate
-	} from '@internationalized/date';
 	import { cn } from '#lib/utils.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { RangeCalendar } from '#lib/components/ui/range-calendar/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 
 	interface Props {
@@ -30,65 +47,45 @@
 		id
 	}: Props = $props();
 
-	const df = new DateFormatter(currentLocale(), {
-		dateStyle: 'medium'
-	});
-
-	let rangeValue = $state<{ start: DateValue; end: DateValue } | undefined>(undefined);
-	let open = $state(false);
-
-	$effect(() => {
-		if (startValue && endValue) {
-			try {
-				rangeValue = { start: parseDate(startValue), end: parseDate(endValue) };
-			} catch {
-				rangeValue = undefined;
-			}
-		} else {
-			rangeValue = undefined;
-		}
-	});
-
-	$effect(() => {
-		if (rangeValue?.start && rangeValue?.end) {
-			const newStart = rangeValue.start.toString();
-			const newEnd = rangeValue.end.toString();
-			if (newStart !== startValue || newEnd !== endValue) {
-				startValue = newStart;
-				endValue = newEnd;
-				open = false;
-			}
-		}
-	});
-
-	let displayValue = $derived.by(() => {
-		if (rangeValue?.start && rangeValue?.end) {
-			const start = df.format(rangeValue.start.toDate(getLocalTimeZone()));
-			const end = df.format(rangeValue.end.toDate(getLocalTimeZone()));
-			return `${start} – ${end}`;
-		}
-		return placeholder;
-	});
-
-	function clearRange() {
-		rangeValue = undefined;
-		startValue = undefined;
-		endValue = undefined;
+	function localDate(text: string | undefined): Date | undefined {
+		const match = text?.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+		if (!match) return undefined;
+		const [year, month, day] = match.slice(1).map(Number) as [number, number, number];
+		const date = new Date(`${match[0]}T00:00:00`);
+		return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
+			? date
+			: undefined;
 	}
+
+	let open = $state(false);
+	let start = $derived(localDate(startValue));
+	let end = $derived(localDate(endValue));
+
+	$effect(() => {
+		if (!open) return;
+		loadCalendar().catch(error => {
+			open = false;
+			appStore.showError(`Couldn't open the calendar. ${userFacingErrorMessage(error)}`);
+		});
+	});
+
+	let displayValue = $derived(
+		start && end
+			? `${formatDateWith(start, { dateStyle: 'medium' })} – ${formatDateWith(end, { dateStyle: 'medium' })}`
+			: placeholder
+	);
 </script>
 
 <Popover.Root bind:open>
-	<Popover.Trigger>
+	<Popover.Trigger {disabled} {id} onpointerenter={prefetchCalendar} onfocusin={prefetchCalendar}>
 		{#snippet child({ props })}
 			<Button
 				variant="outline"
 				class={cn(
 					'h-11.5 w-full min-w-0 justify-start rounded-[var(--r-md)] border-[1.5px] bg-surface text-left font-normal',
-					!rangeValue && 'text-muted-foreground',
+					!(start && end) && 'text-muted-foreground',
 					className
 				)}
-				{disabled}
-				{id}
 				{...props}
 			>
 				<CalendarIcon class="mr-2 size-4" />
@@ -96,17 +93,9 @@
 			</Button>
 		{/snippet}
 	</Popover.Trigger>
-	<Popover.Content class="w-auto p-0" align="start">
-		<RangeCalendar
-			bind:value={rangeValue}
-			numberOfMonths={2}
-			captionLayout="dropdown"
-			class="[&_td:has([data-outside-month])]:p-0 [&_td:has([data-outside-month])]:bg-transparent [&_[data-outside-month]]:invisible"
-		/>
-		{#if rangeValue}
-			<div class="border-t p-2 flex justify-end">
-				<Button variant="ghost" size="sm" onclick={clearRange}>Clear</Button>
-			</div>
-		{/if}
-	</Popover.Content>
+	{#if RangeCalendar}
+		<Popover.Content class="w-auto p-0" align="start">
+			<RangeCalendar bind:startValue bind:endValue onpicked={() => (open = false)} />
+		</Popover.Content>
+	{/if}
 </Popover.Root>

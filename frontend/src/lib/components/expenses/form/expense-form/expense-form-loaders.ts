@@ -164,7 +164,6 @@ export async function loadExpense(state: ExpenseFormState): Promise<void> {
 					return;
 				}
 				state.groupLegs = splitGroup.siblings;
-				void loadLegCars(state);
 
 				const isInsurance = first.tags?.includes('insurance') ?? false;
 				if (isInsurance) {
@@ -222,24 +221,6 @@ export async function loadExpense(state: ExpenseFormState): Promise<void> {
 	} finally {
 		state.isLoading = false;
 	}
-}
-
-async function loadLegCars(state: ExpenseFormState): Promise<void> {
-	const known = new Set(state.vehicles.map(vehicle => vehicle.id));
-	const missing = [...new Set(state.groupLegs.map(leg => leg.vehicleId))].filter(
-		id => !known.has(id)
-	);
-	if (missing.length === 0) return;
-	const cars = await Promise.all(
-		missing.map(async id => {
-			try {
-				return await vehicleApi.getVehicle(id);
-			} catch {
-				return null;
-			}
-		})
-	);
-	state.legCars = cars.filter((car): car is Vehicle => !!car);
 }
 
 export async function loadVehicle(state: ExpenseFormState): Promise<Error | null> {

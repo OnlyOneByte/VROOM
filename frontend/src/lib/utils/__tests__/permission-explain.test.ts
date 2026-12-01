@@ -33,11 +33,11 @@ describe('why a permission is on or off for a person', () => {
 
 		expect(explain(sam, 'vehicle.expense.read', 'Sam')).toEqual({
 			on: false,
-			detail: 'Denied just for Sam'
+			detail: 'Blocked for Sam'
 		});
 		expect(explain(sam, 'vehicle.expense.write', 'Sam')).toEqual({
 			on: false,
-			detail: 'Off: "See expenses" is denied'
+			detail: 'Off: "See expenses" is blocked'
 		});
 	});
 
@@ -45,9 +45,9 @@ describe('why a permission is on or off for a person', () => {
 		const sam = editor({ overrides: [{ permission: 'vehicle.expense.delete', effect: 'deny' }] });
 
 		expect(explain(sam, 'vehicle.expense.delete_own', 'Sam').detail).toBe(
-			'Off: "Delete any expense" is denied'
+			'Off: "Delete any expense" is blocked'
 		);
-		expect(explain(sam, 'vehicle.expense.read', 'Sam').detail).toBe('Off: no role gives it');
+		expect(explain(sam, 'vehicle.expense.read', 'Sam').detail).toBe('Off');
 	});
 
 	test('an allow on a write says the read comes with it, not that the read was allowed', () => {
@@ -59,7 +59,7 @@ describe('why a permission is on or off for a person', () => {
 			]
 		});
 
-		expect(explain(sam, 'vehicle.expense.write', 'Sam').detail).toBe('Allowed just for Sam');
+		expect(explain(sam, 'vehicle.expense.write', 'Sam').detail).toBe('Allowed for Sam');
 		expect(explain(sam, 'vehicle.expense.read', 'Sam').detail).toBe(
 			'On: comes with "Add and edit expenses"'
 		);

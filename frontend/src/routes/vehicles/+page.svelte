@@ -20,7 +20,7 @@
 	import { formatCurrency, formatNumber } from '#lib/utils/formatters.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
-	import { resolveCurrentOdometer } from '#lib/utils/financing-calculations.ts';
+	import { resolveCurrentOdometer } from '#lib/utils/current-odometer.ts';
 	import { latest } from '#lib/utils/latest-request.ts';
 	import type { ReceivedShare, Vehicle } from '#lib/types/index.ts';
 

@@ -28,7 +28,7 @@
 		rows: DisplayRow[];
 		vehicleMap: ReadonlyMap<string, Vehicle>;
 		showVehicleColumn: boolean;
-		canWrite: boolean;
+		canEdit: (_entries: Expense[]) => boolean;
 		canDelete: (_entries: Expense[]) => boolean;
 		returnTo: string;
 		scrollHeight: string;
@@ -48,7 +48,7 @@
 		rows,
 		vehicleMap,
 		showVehicleColumn,
-		canWrite,
+		canEdit,
 		canDelete,
 		returnTo,
 		scrollHeight,
@@ -146,7 +146,7 @@
 									expense={row.expense}
 									{vehicleMap}
 									{showVehicleColumn}
-									{canWrite}
+									canWrite={canEdit([row.expense])}
 									canDelete={canDelete([row.expense])}
 									{returnTo}
 									onDelete={onDeleteExpense}
@@ -157,7 +157,7 @@
 									{row}
 									{vehicleMap}
 									{showVehicleColumn}
-									{canWrite}
+									canWrite={canEdit(row.children)}
 									canDelete={canDelete(row.children)}
 									{returnTo}
 									isExpanded={expandedGroups.has(row.groupId)}

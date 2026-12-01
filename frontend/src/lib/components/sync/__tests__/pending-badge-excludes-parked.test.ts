@@ -76,7 +76,7 @@ describe('OfflineIndicator', () => {
 
 		await fireEvent.click(screen.getByRole('button', { name: /sync 1/i }));
 
-		expect(syncAll).toHaveBeenCalledTimes(1);
+		await vi.waitFor(() => expect(syncAll).toHaveBeenCalledTimes(1));
 	});
 
 	it('surfaces a refused sync instead of swallowing it', async () => {

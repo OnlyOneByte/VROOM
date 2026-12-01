@@ -12,7 +12,7 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { providerApi } from '#lib/services/provider-api.ts';
-	import { fetchLastSyncTime } from '#lib/utils/sync/sync-manager.ts';
+	import { fetchLastSyncTime } from '#lib/utils/sync/sync-loader.ts';
 	import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { routes } from '#lib/routes.ts';
 	import { supportsZipBackup } from '#lib/constants/providers.ts';
@@ -236,16 +236,6 @@
 
 	function handleRestoreComplete(result: RestoreResult) {
 		if (result.photos) photoRestore = result.photos;
-		const sum = (counts: Record<string, number>) =>
-			Object.values(counts).reduce((total, count) => total + count, 0);
-		if (result.imported && result.kept) {
-			const added = sum(result.imported);
-			appStore.showSuccess(
-				`Added ${added === 1 ? '1 record' : `${added} records`} from the backup. ${sum(result.kept)} already here or skipped.`
-			);
-		} else if (result.imported) {
-			appStore.showSuccess(`Successfully restored ${sum(result.imported)} records`);
-		}
 		settingsStore.load();
 		isInitialized = false;
 	}

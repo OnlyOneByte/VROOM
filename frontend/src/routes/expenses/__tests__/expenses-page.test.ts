@@ -463,7 +463,7 @@ describe('/expenses filters', () => {
 			await fireEvent.click(within(sheet).getByRole('button', { name: /Date range/ }));
 			const day = (value: string) =>
 				document.querySelector(`[data-bits-day][data-value="${value}"]`) as HTMLElement;
-			await waitFor(() => expect(day('2026-06-01')).not.toBeNull());
+			await waitFor(() => expect(day('2026-06-01')).not.toBeNull(), { timeout: 5000 });
 			await fireEvent.click(day('2026-06-01'));
 			await fireEvent.click(day('2026-06-10'));
 

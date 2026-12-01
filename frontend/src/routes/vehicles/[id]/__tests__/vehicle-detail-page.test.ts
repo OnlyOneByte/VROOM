@@ -367,6 +367,35 @@ describe('vehicle detail page overview', () => {
 		expect(screen.getAllByRole('button', { name: 'Share' })).toHaveLength(1);
 	});
 
+	test('on the People tab the More menu offers Edit but no Share', async () => {
+		render(Page, { props: { data: { vehicleId: 'v1', tab: 'people' } } as never });
+		await settle();
+		expect(screen.getByRole('tab', { name: 'People' })).toHaveAttribute('aria-selected', 'true');
+		await vi.waitFor(() => expect(captured['people']).toBeDefined());
+		expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+		const menu = await screen.findByRole('dialog', { name: 'Vehicle actions' });
+
+		expect(within(menu).getByRole('link', { name: 'Edit' })).toBeInTheDocument();
+		expect(within(menu).queryByRole('button', { name: 'Share' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
+	});
+
+	test('on the People tab a member who can only manage access gets no More actions at all', async () => {
+		getVehicle.mockResolvedValue({
+			...EDITOR_VEHICLE,
+			rules: rules(...VIEWER_READS, ...EDITOR_WRITES, 'vehicle.share.manage')
+		} as unknown as Vehicle);
+		render(Page, { props: { data: { vehicleId: 'v1', tab: 'people' } } as never });
+		await settle();
+		expect(screen.getByRole('tab', { name: 'People' })).toHaveAttribute('aria-selected', 'true');
+		await vi.waitFor(() => expect(captured['people']).toBeDefined());
+
+		expect(screen.queryByRole('button', { name: 'More actions' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
+	});
+
 	test('the first Upload photos tap mounts the upload dialog open', async () => {
 		await mount();
 		await openDetails();
@@ -1165,26 +1194,6 @@ describe('vehicle detail page tabs', () => {
 
 		expect(screen.queryByRole('button', { name: /export csv/i })).toBeNull();
 		expect(captured['table']?.['canWrite']).toBe(true);
-	});
-
-	test("a member's split that also covers other cars offers no Delete here; the owner's does", async () => {
-		const leg = { ...EXPENSE, groupId: 'g1', amount: 40 };
-		const canDelete = () => captured['table']?.['canDeleteEntry'] as (e: Expense) => boolean;
-		getVehicle.mockResolvedValue({
-			...EDITOR_VEHICLE,
-			rules: rules(...VIEWER_READS, ...EDITOR_WRITES, 'vehicle.expense.delete')
-		} as unknown as Vehicle);
-		await mount();
-		await openTab('Expenses');
-
-		expect(canDelete()({ ...leg, groupTotal: 40 })).toBe(true);
-		expect(canDelete()({ ...leg, groupTotal: 100 })).toBe(false);
-
-		cleanup();
-		getVehicle.mockResolvedValue(VEHICLE);
-		await mount();
-		await openTab('Expenses');
-		expect(canDelete()({ ...leg, groupTotal: 100 })).toBe(true);
 	});
 });
 
