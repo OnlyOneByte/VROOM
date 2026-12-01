@@ -7,6 +7,7 @@ import {
   gte,
   inArray,
   isNotNull,
+  isNull,
   lt,
   lte,
   max,
@@ -655,6 +656,27 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
       .onConflictDoNothing()
       .returning();
     return created ?? null;
+  }
+
+  async updateIfUnchanged(
+    id: string,
+    data: Partial<NewExpense>,
+    seen: { updatedAt: Date | null; currency: string; fallbackCurrency: string }
+  ): Promise<Expense | null> {
+    const ownerCurrency = sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${expenses.userId}), ${seen.fallbackCurrency})`;
+    const [updated] = await this.db
+      .update(expenses)
+      .set({ ...data, updatedAt: nextUpdatedAt([seen.updatedAt]) })
+      .where(
+        and(
+          eq(expenses.id, id),
+          seen.updatedAt ? eq(expenses.updatedAt, seen.updatedAt) : isNull(expenses.updatedAt),
+          isNull(expenses.groupId),
+          sql`${ownerCurrency} = ${seen.currency}`
+        )
+      )
+      .returning();
+    return updated ?? null;
   }
 
   async update(

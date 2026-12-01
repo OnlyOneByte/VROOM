@@ -2,7 +2,7 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { ForbiddenError, NotFoundError } from '../errors';
 import { hasDeferredSession, resolveDeferredSession } from '../middleware/auth';
 import { readJsonBody } from '../utils/request-body';
-import { loadResolver, requestResolver } from './grants';
+import { type ExpenseCars, isExpenseCars, loadResolver, requestResolver } from './grants';
 import type { Decision, Resource } from './resolve';
 import { isPublicRule, ROUTE_PERMISSIONS, type RouteRule } from './route-map';
 
@@ -46,7 +46,7 @@ function checkRule(c: Context, rule: RouteRule, resource: Resource): void {
   for (const permission of permissions) requireCan(c, permission, resource);
 }
 
-type CarsFromRequest = (c: Context) => string[] | 'mine' | Promise<string[]>;
+type CarsFromRequest = (c: Context) => string[] | 'mine' | Promise<string[] | ExpenseCars>;
 
 export const MAX_CARS_BEFORE_SESSION = 50;
 
@@ -70,8 +70,14 @@ async function checkDeferredSession(
   const carsOf = carsBeforeSession.get(resourceOf);
   const wanted = carsOf ? await carsOf(c) : [];
   if (wanted === 'mine') return resolveDeferredSession(c, 'mine');
-  const cars = [...new Set(wanted)];
-  return resolveDeferredSession(c, cars.length <= MAX_CARS_BEFORE_SESSION ? cars : []);
+  const capped = (ids: readonly string[]) => {
+    const unique = [...new Set(ids)];
+    return unique.length <= MAX_CARS_BEFORE_SESSION ? unique : [];
+  };
+  if (isExpenseCars(wanted)) {
+    return resolveDeferredSession(c, { expenseId: wanted.expenseId, plus: capped(wanted.plus) });
+  }
+  return resolveDeferredSession(c, capped(wanted));
 }
 
 export const ownAccountWithCars: ResourceOf = deferrable(

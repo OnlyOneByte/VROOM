@@ -5,6 +5,7 @@ const ROUTES_SRC = await Bun.file(`${import.meta.dir}/../routes.ts`).text();
 const PERSIST_CALLS = [
   'repos().expenses.createIdempotent(',
   'repos().expenses.update(',
+  'repos().expenses.updateIfUnchanged(',
   'repos().expenses.createSplitExpense(',
   'repos().expenses.updateSplitExpense(',
 ] as const;
@@ -22,7 +23,7 @@ function handlerStartBefore(offset: number): number {
 }
 
 describe('expense source-link validation coverage', () => {
-  test('routes.ts has exactly four expense-persist write paths', () => {
+  test('routes.ts has exactly five expense-persist write paths', () => {
     for (const call of PERSIST_CALLS) {
       const n = ROUTES_SRC.split(call).length - 1;
       expect(n, `${call} should appear exactly once`).toBe(1);

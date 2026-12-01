@@ -4,9 +4,9 @@ import type { User } from 'lucia';
 import { type AuthUser, sessionWithGrants, withPrefetchedSession } from '../api/auth/lucia';
 import { clearSessionCookie, validateAndRefreshSession } from '../api/auth/utils';
 import { appContext } from '../app-context';
-import type { UserPreferences } from '../db/schema';
+import type { Expense, UserPreferences } from '../db/schema';
 import { AccountPendingError, AuthenticationError } from '../errors';
-import { primeRequestResolver, type SnapshotCars } from '../permissions/grants';
+import { isExpenseCars, primeRequestResolver, type SnapshotCars } from '../permissions/grants';
 import type { Actor } from '../permissions/resolve';
 import { assertDemoMayUse, defersSession, markSessionGate } from '../permissions/route-guard';
 import { logger } from '../utils/logger';
@@ -22,14 +22,29 @@ declare module 'hono' {
 const deferredSessions = new WeakMap<Context, string>();
 const preferencesAtSessionCheck = new WeakMap<
   Context,
-  { userId: string; preferences: UserPreferences | null }
+  {
+    userId: string;
+    preferences: UserPreferences | null;
+    expense?: { id: string; row: Expense | null };
+  }
 >();
 
-export function preferencesAtCheck(c: Context): UserPreferences | null | undefined {
+function loadedAtCheck(c: Context) {
   const loaded = preferencesAtSessionCheck.get(c);
-  if (!loaded || loaded.userId !== c.get('user')?.id) return undefined;
+  return loaded && loaded.userId === c.get('user')?.id ? loaded : undefined;
+}
+
+export function preferencesAtCheck(c: Context): UserPreferences | null | undefined {
+  const loaded = loadedAtCheck(c);
+  if (!loaded) return undefined;
   if (loaded.preferences && loaded.preferences.userId !== loaded.userId) return undefined;
   return loaded.preferences;
+}
+
+export function expenseAtCheck(c: Context, id: string): Expense | null | undefined {
+  const loaded = loadedAtCheck(c)?.expense;
+  if (!loaded || loaded.id !== id) return undefined;
+  return loaded.row?.id === id ? loaded.row : null;
 }
 
 export const requireAuth: MiddlewareHandler = markSessionGate(async (c: Context, next: Next) => {
@@ -98,6 +113,9 @@ export async function resolveDeferredSession(
     preferencesAtSessionCheck.set(c, {
       userId: result.user.id,
       preferences: prefetched.preferences,
+      ...(isExpenseCars(vehicleIds) && {
+        expense: { id: vehicleIds.expenseId, row: prefetched.expense },
+      }),
     });
   }
   return undefined;

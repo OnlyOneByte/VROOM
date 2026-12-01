@@ -22,6 +22,7 @@ import {
 } from '../db/dialect';
 import { firstRow } from '../db/first-row';
 import {
+  expenses,
   permissionOverrides,
   roleAssignments,
   rolePermissions,
@@ -579,7 +580,23 @@ const builtInFlag = sql`case when ${roles.builtIn} then '1' else '0' end`;
 const vehicleCells = aliasedColumns(vehicles, 'v');
 const noVehicleCells = nullColumns(vehicles);
 
-export type SnapshotCars = readonly string[] | 'mine';
+export interface ExpenseCars {
+  expenseId: string;
+  plus: readonly string[];
+}
+
+export type SnapshotCars = readonly string[] | 'mine' | ExpenseCars;
+
+export function isExpenseCars(cars: SnapshotCars): cars is ExpenseCars {
+  return cars !== 'mine' && !Array.isArray(cars);
+}
+
+function carsOfExpense(cars: ExpenseCars, column: SQLWrapper): SQL {
+  const ofExpense = sql`${column} in (select ${expenses.vehicleId} from ${expenses} where ${eq(expenses.id, cars.expenseId)})`;
+  return cars.plus.length
+    ? sql`(${ofExpense} or ${inArray(column as never, [...cars.plus])})`
+    : ofExpense;
+}
 
 function snapshotQuery(userId: string, vehicleIds: readonly string[]): SQL {
   return sql`${snapshotUnion(userId, vehicleIds)} order by 1, 2, 3, 4`;
@@ -592,10 +609,13 @@ function carsOfUser(userId: UserRef): SQL {
 export function snapshotUnion(userId: UserRef, cars: SnapshotCars): SQL {
   const ownerCurrency = sql`(select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${vehicles.userId})`;
   const ownDriver = sql`(select ${vehicleDrivers.id} from ${vehicleDrivers} where ${and(eq(vehicleDrivers.vehicleId, vehicles.id), eq(vehicleDrivers.userId, userId), isNull(vehicleDrivers.archivedAt))})`;
-  const ids = cars === 'mine' ? [] : [...cars];
-  const anyCars = cars === 'mine' || ids.length > 0;
-  const inCars = (column: SQLWrapper): SQL =>
-    cars === 'mine' ? sql`${column} in ${carsOfUser(userId)}` : inArray(column as never, ids);
+  const ids = Array.isArray(cars) ? [...cars] : [];
+  const anyCars = !Array.isArray(cars) || ids.length > 0;
+  const inCars = (column: SQLWrapper): SQL => {
+    if (cars === 'mine') return sql`${column} in ${carsOfUser(userId)}`;
+    if (isExpenseCars(cars)) return carsOfExpense(cars, column);
+    return inArray(column as never, ids);
+  };
   const parts: SQL[] = [
     sql`select 'veh' as k, ${vehicles.id} as a, ${vehicles.userId} as b, ${ownDriver} as c, ${ownerCurrency} as d, ${insertionOrder(vehicles, vehicles.id)} as e, ${vehicleCells} from ${vehicles} where ${anyCars ? inCars(vehicles.id) : sqlFalse()}`,
     sql`select 'srole', ${roles.id}, ${roles.key}, ${builtInFlag}, ${NO_TEXT}, null, ${noVehicleCells} from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${serverRolesWhere(userId)}`,
@@ -807,7 +827,12 @@ export function primeRequestResolver(
   requested: SnapshotCars
 ): void {
   const cars = loadedCars(rows);
-  const vehicleIds = requested === 'mine' ? [...cars.keys()] : [...new Set(requested)];
+  const vehicleIds =
+    requested === 'mine'
+      ? [...cars.keys()]
+      : isExpenseCars(requested)
+        ? [...new Set([...cars.keys(), ...requested.plus])]
+        : [...new Set(requested)];
   let primed: GrantSnapshot | null = decodeSnapshot(rows, actor.userId, vehicleIds);
   const source = asyncGrantSource(appContext().asyncDb, cars);
   const fetchSnapshot = source.snapshot as NonNullable<AsyncGrantSource['snapshot']>;

@@ -70,7 +70,7 @@ export async function attributedDriver(
   requested: string | null | undefined,
   current?: string | null
 ): Promise<string | null | undefined> {
-  const vehicle = await repos().vehicles.findById(vehicleId);
+  const vehicle = carAtCheck(c, vehicleId)?.vehicle ?? (await repos().vehicles.findById(vehicleId));
   return attributedDriverFor(c, vehicleId, vehicle, requested, current);
 }
 

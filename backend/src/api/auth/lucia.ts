@@ -9,10 +9,11 @@ import type { AsyncHandle, SqliteAppDatabase } from '../../db/async-sqlite';
 import { aliasedColumns, decodeAliased, rawAll, sqlTrue } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import * as pg from '../../db/pg/schema';
-import type { User, UserPreferences } from '../../db/schema';
+import type { Expense, User, UserPreferences } from '../../db/schema';
 import * as sqlite from '../../db/sqlite/schema';
 import {
   builtInRoleId,
+  isExpenseCars,
   type SnapshotCars,
   type SnapshotRow,
   snapshotUnion,
@@ -36,6 +37,7 @@ export interface PrefetchedSession {
   lookup: SessionAndUser;
   grantRows: SnapshotRow[];
   preferences: UserPreferences | null;
+  expense: Expense | null;
 }
 
 export function withPrefetchedSession<T>(prefetched: PrefetchedSession, run: () => T): T {
@@ -197,10 +199,16 @@ export async function sessionWithGrants(
   const users = pgMode ? pg.users : sqlite.users;
   const assignments = pgMode ? pg.roleAssignments : sqlite.roleAssignments;
   const prefs = pgMode ? pg.userPreferences : sqlite.userPreferences;
+  const expenseTable = pgMode ? pg.expenses : sqlite.expenses;
+  const expenseId = isExpenseCars(vehicleIds) ? vehicleIds.expenseId : null;
+  const expenseCells = expenseId ? sql`, ${aliasedColumns(expenseTable, 'x')}` : sql``;
+  const expenseJoin = expenseId
+    ? sql` left join ${expenseTable} on ${eq(expenseTable.id, expenseId)}`
+    : sql``;
   const userRef = sql`(select ${sessions.userId} from ${sessions} where ${eq(sessions.id, storedId)})`;
   const rows = await rawAll<Record<string, unknown>>(
     db,
-    sql`select ${aliasedColumns(sessions, 's')}, ${aliasedColumns(users, 'u')}, ${aliasedColumns(prefs, 'p')}, ${demoRoleExists(assignments, users.id)} as demo_role, snap.* from ${sessions} inner join ${users} on ${eq(sessions.userId, users.id)} left join ${prefs} on ${eq(prefs.userId, users.id)} left join (${snapshotUnion(userRef, vehicleIds)}) snap on ${sqlTrue()} where ${eq(sessions.id, storedId)} order by snap.k, snap.a, snap.b, snap.c`
+    sql`select ${aliasedColumns(sessions, 's')}, ${aliasedColumns(users, 'u')}, ${aliasedColumns(prefs, 'p')}${expenseCells}, ${demoRoleExists(assignments, users.id)} as demo_role, snap.* from ${sessions} inner join ${users} on ${eq(sessions.userId, users.id)} left join ${prefs} on ${eq(prefs.userId, users.id)}${expenseJoin} left join (${snapshotUnion(userRef, vehicleIds)}) snap on ${sqlTrue()} where ${eq(sessions.id, storedId)} order by snap.k, snap.a, snap.b, snap.c`
   );
   const first = rows[0];
   return {
@@ -208,6 +216,7 @@ export async function sessionWithGrants(
     lookup: first ? sessionFromRow(ACTIVE_DIALECT, first) : [null, null],
     grantRows: rows.filter((row) => row.k != null) as unknown as SnapshotRow[],
     preferences: first?.p0 == null ? null : decodeAliased<UserPreferences>(prefs, first, 'p'),
+    expense: first?.x0 == null ? null : decodeAliased<Expense>(expenseTable, first, 'x'),
   };
 }
 
