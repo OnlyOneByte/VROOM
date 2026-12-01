@@ -191,6 +191,16 @@ describe('per-person permissions on a shared car', () => {
 
 		const group = await screen.findByRole('radiogroup', { name: 'Log trips for Sam' });
 		expect(group).toHaveAccessibleDescription('On from Editor');
+		const result = document.getElementById('result-vehicle.trip.write');
+		expect(result).toHaveAttribute('aria-live', 'polite');
+
+		api.people.mockResolvedValue([
+			sam({ overrides: [{ permission: 'vehicle.trip.write', effect: 'deny' }], permissions: [] })
+		]);
+		await fireEvent.click(within(group).getByRole('radio', { name: 'Block' }));
+
+		await vi.waitFor(() => expect(group).toHaveAccessibleDescription('Blocked for Sam'));
+		expect(document.getElementById('result-vehicle.trip.write')).toBe(result);
 	});
 
 	test('an area counts how many of its permissions are changed for this person', async () => {

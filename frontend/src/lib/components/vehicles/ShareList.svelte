@@ -325,32 +325,30 @@
 										</Button>
 									{/if}
 									{#if togglesFinancials(share)}
-										{#if financialsId === share.id}
-											<Button
-												variant="ghost"
-												class="h-10 w-full justify-start"
-												aria-disabled="true"
-												data-testid="financials-saving"
-											>
+										<Button
+											variant="ghost"
+											class="h-10 w-full justify-start"
+											aria-disabled={financialsId !== null || undefined}
+											onclick={() => {
+												if (financialsId === null) {
+													fromMenu(() => setFinancials(share, !share.showsFinancials));
+												}
+											}}
+										>
+											{#if financialsId === share.id}
 												<LoaderCircle class="animate-spin" />
 												Saving…<span class="sr-only">
 													{` loan and insurance setting for ${personLabel(share)}`}
 												</span>
-											</Button>
-										{:else}
-											<Button
-												variant="ghost"
-												class="h-10 w-full justify-start"
-												onclick={() => fromMenu(() => setFinancials(share, !share.showsFinancials))}
-											>
+											{:else}
 												{#if share.showsFinancials}<EyeOff />{:else}<Eye />{/if}
 												{share.showsFinancials ? 'Hide' : 'Show'} loan and insurance<span
 													class="sr-only"
 												>
 													{` for ${personLabel(share)}`}
 												</span>
-											</Button>
-										{/if}
+											{/if}
+										</Button>
 									{/if}
 									<Button
 										variant="ghost"

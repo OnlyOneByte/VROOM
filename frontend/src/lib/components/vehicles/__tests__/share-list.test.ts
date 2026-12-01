@@ -468,16 +468,49 @@ describe('ShareList loan and insurance details', () => {
 		expect(saving).toHaveAttribute('aria-disabled', 'true');
 		expect(within(busy).queryByRole('button', { name: /^(Show|Hide) loan/ })).toBeNull();
 		await fireEvent.click(saving);
-		await fireEvent.keyDown(busy, { key: 'Escape' });
 		await settle();
 
 		expect(setFinancials).toHaveBeenCalledTimes(1);
 		expect(setFinancials).toHaveBeenCalledWith('s1', true);
 		finish();
 		await settle();
+		expect(saving.isConnected).toBe(true);
+		expect(saving).toHaveAccessibleName('Hide loan and insurance for Sam');
+		expect(saving).not.toHaveAttribute('aria-disabled');
+		await fireEvent.keyDown(busy, { key: 'Escape' });
+		await settle();
 		expect(screen.getByText('Loan and insurance: shown')).toBeInTheDocument();
 		expect(await loanItems('Sam')).toEqual(['Hide loan and insurance for Sam']);
 		expect(toastSuccess).toHaveBeenCalledWith('Sam can now see loan and insurance details');
+	});
+
+	test("while one person's change saves, everyone else's loan item is marked off and does nothing", async () => {
+		let finish = () => {};
+		setFinancials.mockImplementationOnce(
+			() =>
+				new Promise<FinancialsView>(
+					resolve => (finish = () => resolve({ showsFinancials: true, financialsViaRole: false }))
+				)
+		);
+		listForVehicle.mockResolvedValue([
+			share({ status: 'accepted', sharedWithName: 'Sam', showsFinancials: false }),
+			share({ id: 's2', status: 'accepted', sharedWithName: 'Kim', showsFinancials: false })
+		]);
+		mount();
+		await settle();
+
+		await pickFromMenu('Sam', 'Show loan and insurance');
+		const kim = await openMenu('Kim');
+		const item = within(kim).getByRole('button', { name: 'Show loan and insurance for Kim' });
+		expect(item).toHaveAttribute('aria-disabled', 'true');
+		await fireEvent.click(item);
+		await settle();
+		expect(setFinancials).toHaveBeenCalledTimes(1);
+		expect(screen.getByRole('dialog', { name: 'Actions for Kim' })).toBeInTheDocument();
+
+		finish();
+		await settle();
+		expect(item).not.toHaveAttribute('aria-disabled');
 	});
 
 	test('hiding loan details from the menu saves it and drops the shown line', async () => {

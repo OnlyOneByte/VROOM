@@ -323,7 +323,11 @@
 										>
 											<div class="min-w-0 flex-1">
 												<p class="text-sm font-medium">{row.label}</p>
-												<p id="result-{row.id}" class="text-xs text-muted-foreground">
+												<p
+													id="result-{row.id}"
+													class="text-xs text-muted-foreground"
+													aria-live="polite"
+												>
 													{state.detail}
 												</p>
 											</div>
