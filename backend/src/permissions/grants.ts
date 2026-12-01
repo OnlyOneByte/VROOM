@@ -375,7 +375,8 @@ async function memberGrants(
         inArray(roleAssignments.scopeId, vehicleIds),
         eq(roles.scope, 'vehicle')
       )
-    );
+    )
+    .orderBy(roleAssignments.roleId);
   const overrideRows = await db
     .select({
       ...OVERRIDE_COLUMNS,
