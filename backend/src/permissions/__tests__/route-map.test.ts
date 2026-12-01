@@ -85,9 +85,11 @@ describe('admin writes and the audit log', () => {
   });
 
   test('every route-recorded action has a test that checks its row', () => {
-    const dirs = ['../../api/audit/__tests__', '../../api/admin/__tests__'].map((dir) =>
-      join(import.meta.dir, dir)
-    );
+    const dirs = [
+      '../../api/audit/__tests__',
+      '../../api/admin/__tests__',
+      '../../api/signup/__tests__',
+    ].map((dir) => join(import.meta.dir, dir));
     const sources = dirs
       .flatMap((dir) => readdirSync(dir).map((name) => join(dir, name)))
       .filter((path) => path.endsWith('.test.ts'))

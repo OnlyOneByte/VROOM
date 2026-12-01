@@ -31,6 +31,7 @@ import {
   hasShareInvite,
   markAdminAssigned,
   recordFirstAdmin,
+  setupPending,
   signupSettings,
 } from '../signup/store';
 import { accountEventRoutes, hasSignedInFrom, recordAccountEvent } from './account-events';
@@ -719,6 +720,12 @@ routes.get('/callback/:authProvider', authRateLimiter, async (c) => {
   return c.redirect(`${CONFIG.frontend.url}/dashboard`);
 });
 
+async function needsServerSetup(userId: string): Promise<boolean> {
+  if (userId === DEMO_USER_ID || !(await setupPending(appContext().asyncDb))) return false;
+  const server = { kind: 'server' as const };
+  return (await resolverFor(userId, [server])).can('server.signup.manage', server).allow;
+}
+
 routes.get('/me', async (c) => {
   const sessionId = getCookie(c, appContext().lucia.sessionCookieName);
 
@@ -744,6 +751,7 @@ routes.get('/me', async (c) => {
       },
       demo: user.id === DEMO_USER_ID,
       pendingApproval: user.pendingApprovalAt !== null,
+      setupPending: await needsServerSetup(user.id),
     },
   });
 });
