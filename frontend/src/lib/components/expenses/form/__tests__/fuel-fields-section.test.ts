@@ -348,6 +348,15 @@ describe('efficiency readout', () => {
 		expect(screen.getByText(/Excellent fuel efficiency/)).toBeInTheDocument();
 	});
 
+	test('a figure far above any real car asks to check the odometer, not to celebrate', () => {
+		mount({ showMpgCalculation: true, calculatedMpg: 72.5 });
+		expect(screen.getByText(/72\.5 mi\/gal since last fill-up/)).toBeInTheDocument();
+		expect(
+			screen.getByText("That's much higher than usual. Check the odometer?")
+		).toBeInTheDocument();
+		expect(screen.queryByText(/Excellent/)).toBeNull();
+	});
+
 	test('judges the verdict in the vehicle units, so an ordinary km/L figure gets none', () => {
 		const section = mount({
 			showMpgCalculation: true,

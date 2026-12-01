@@ -298,7 +298,7 @@ test.describe('Expense list', () => {
 		await first.getByRole('button', { name: 'Delete', exact: true }).click();
 
 		const dialog = page.getByRole('alertdialog', { name: 'Delete expense?' });
-		await expect(dialog.getByText(/You can undo it for 5 seconds\./)).toBeVisible();
+		await expect(dialog.getByText(/You can undo it for 8 seconds\./)).toBeVisible();
 		const described = await dialog.getByText(/Costco fill-up|Oil change/).textContent();
 		await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
 

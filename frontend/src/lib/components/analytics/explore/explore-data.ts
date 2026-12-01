@@ -55,7 +55,8 @@ export function weeksNeedYear(per: AnalyticsQueryInterval, bucketCount: number):
 
 export function seriesFor(
 	response: Pick<AnalyticsQueryResponse, 'series' | 'groupBy'>,
-	vehicleColors: Record<string, string> = {}
+	vehicleColors: Record<string, string> = {},
+	totalLabel?: string
 ): ExploreSeries[] {
 	return response.series.map((s, i) => {
 		const palette = response.groupBy === 'vehicle' ? VEHICLE_COLORS : CHART_COLORS;
@@ -66,7 +67,12 @@ export function seriesFor(
 				: response.groupBy === 'vehicle'
 					? (vehicleColors[s.key] ?? fallback)
 					: fallback;
-		const label = response.groupBy === 'category' ? getCategoryLabel(s.key) : s.label;
+		const label =
+			response.groupBy === 'category'
+				? getCategoryLabel(s.key)
+				: response.groupBy === 'none' && totalLabel
+					? totalLabel
+					: s.label;
 		return { key: `s${i}`, sourceKey: s.key, label, color, values: s.values };
 	});
 }

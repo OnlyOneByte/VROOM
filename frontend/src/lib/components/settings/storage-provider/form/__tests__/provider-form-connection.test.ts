@@ -31,6 +31,7 @@ vi.mock('../../use-google-oauth.svelte', () => ({
 
 interface ProviderPayload {
 	providerType?: string;
+	displayName?: string;
 	config?: Record<string, unknown>;
 	credentials?: Record<string, unknown>;
 	nonce?: string;
@@ -231,17 +232,35 @@ describe('ProviderForm save explains what is missing', () => {
 		await fireEvent.click(screen.getByRole('button', { name: /S3 \/ B2 \/ R2/ }));
 
 		expect(saveButton()).toHaveAttribute('aria-disabled', 'true');
-		expect(saveButton()).toHaveAccessibleDescription('Give this storage a name to save it.');
+		expect(saveButton()).toHaveAccessibleDescription('Finish the connection details to save.');
 		await fireEvent.click(saveButton());
 		expect(createProvider).not.toHaveBeenCalled();
 
-		await type('Name', 'My Provider');
 		await type('Endpoint', 'https://s3.example.com');
 		expect(saveButton()).toHaveAttribute('aria-disabled', 'true');
 		expect(saveButton()).toHaveAccessibleDescription('Finish the connection details to save.');
 		await fireEvent.click(saveButton());
 		await fireEvent.keyDown(saveButton(), { key: 'Enter' });
 		expect(createProvider).not.toHaveBeenCalled();
+	});
+});
+
+describe('ProviderForm name', () => {
+	test('a name left empty saves as the name the field suggests', async () => {
+		render(ProviderForm, { props: {} });
+		await fireEvent.click(screen.getByRole('button', { name: /S3 \/ B2 \/ R2/ }));
+		const suggested = (screen.getByLabelText('Name') as HTMLInputElement).placeholder;
+		await type('Endpoint', 'https://s3.example.com');
+		await type('Bucket', 'vroom');
+		await type('Region', 'us-east-1');
+		await type('Access Key ID', 'AKIA');
+		await type('Secret Access Key', 'secret');
+
+		expect(saveButton()).not.toHaveAttribute('aria-disabled');
+		await fireEvent.click(saveButton());
+		await vi.waitFor(() => expect(createProvider).toHaveBeenCalled());
+		expect(suggested).toMatch(/^My /);
+		expect(createProvider.mock.calls[0]?.[0]?.displayName).toBe(suggested);
 	});
 });
 

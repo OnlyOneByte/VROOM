@@ -204,7 +204,7 @@ describe('submitExpense — online create goes through the queue', () => {
 			expect.objectContaining({ vehicleId: 'v1' }),
 			clientId
 		);
-		expect(scheduleDelete).toHaveBeenCalledWith(saved);
+		expect(scheduleDelete).toHaveBeenCalledWith(saved, undefined, undefined);
 	});
 });
 
@@ -238,7 +238,7 @@ describe('submitExpense — online create when the queue cannot be stored', () =
 		expenseApiMock.createExpense.mockResolvedValue(created);
 		await submitExpense(createState());
 		await pressUndo();
-		expect(scheduleDelete).toHaveBeenCalledWith(created);
+		expect(scheduleDelete).toHaveBeenCalledWith(created, undefined, undefined);
 	});
 
 	test('uploads pending photos against the created expense and clears them', async () => {
@@ -574,7 +574,7 @@ describe('deleteExpense', () => {
 		state.originalExpense = loaded;
 		state.showDeleteConfirm = true;
 		await deleteExpense(state);
-		expect(scheduleDelete).toHaveBeenCalledWith(loaded);
+		expect(scheduleDelete).toHaveBeenCalledWith(loaded, undefined, undefined);
 		expect(expenseApiMock.deleteExpense).not.toHaveBeenCalled();
 		expect(gotoDynamic).toHaveBeenCalledWith('/expenses');
 		expect(state.showDeleteConfirm).toBe(false);
@@ -600,6 +600,6 @@ describe('deleteExpense', () => {
 		state.originalExpense = loaded;
 		state.groupId = 'g1';
 		await deleteExpense(state);
-		expect(scheduleDelete).toHaveBeenCalledWith({ ...loaded, groupId: 'g1' });
+		expect(scheduleDelete).toHaveBeenCalledWith({ ...loaded, groupId: 'g1' }, undefined, undefined);
 	});
 });

@@ -1,6 +1,6 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { appStore } from '#lib/stores/app.svelte.ts';
-import type { Expense } from '#lib/types/index.ts';
+import type { Expense, VehicleType } from '#lib/types/index.ts';
 import {
 	NetworkError,
 	isForbiddenError,
@@ -17,7 +17,7 @@ import { queueExpenseDelete } from '#lib/utils/offline-storage.ts';
 import { syncedExpenseRef } from '#lib/utils/sync/queued-changes.ts';
 import { withSyncManager } from '#lib/utils/sync/sync-loader.ts';
 
-export const UNDO_WINDOW_MS = 5000;
+export const UNDO_WINDOW_MS = 8000;
 
 export const QUEUED_DELETE_MESSAGE =
 	"You're offline, so the delete will sync when you're back online.";
@@ -26,6 +26,7 @@ type Status = 'waiting' | 'sending' | 'deleted' | 'failed';
 
 interface PendingDelete {
 	expense: Expense;
+	vehicleType?: VehicleType | undefined;
 	status: Status;
 	error?: string;
 	forbidden?: boolean;
@@ -75,7 +76,7 @@ async function send(key: string): Promise<void> {
 		update(key, { status: 'failed', error: reason, forbidden });
 		appStore.addNotification({
 			type: 'error',
-			message: `Couldn’t delete “${expenseName(entry.expense)}”`,
+			message: `Couldn’t delete “${expenseName(entry.expense, entry.vehicleType)}”`,
 			description: reason,
 			toastId: toastId(key),
 			duration: Number.POSITIVE_INFINITY,
@@ -91,20 +92,25 @@ async function send(key: string): Promise<void> {
 	}
 }
 
-export function scheduleDelete(expense: Expense, onDeleted?: () => Promise<void> | void): void {
+export function scheduleDelete(
+	expense: Expense,
+	onDeleted?: () => Promise<void> | void,
+	vehicleType?: VehicleType
+): void {
 	const key = keyOf(expense);
 	const existing = deletes.get(key);
 	if (existing && existing.status !== 'failed') return;
 	if (existing) appStore.dismissToast(toastId(key));
 	deletes.set(key, {
 		expense,
+		vehicleType,
 		status: 'waiting',
 		onDeleted,
 		timer: setTimeout(() => void send(key), UNDO_WINDOW_MS)
 	});
 	appStore.addNotification({
 		type: 'success',
-		message: `Deleted “${expenseName(expense)}”`,
+		message: `Deleted “${expenseName(expense, vehicleType)}”`,
 		toastId: toastId(key),
 		duration: UNDO_WINDOW_MS,
 		action: { label: 'Undo', onClick: () => undoDelete(key) }

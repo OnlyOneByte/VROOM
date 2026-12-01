@@ -5,6 +5,8 @@
 
 	export const DEFAULT_CHARGING_FUEL_TYPE = 'Electric';
 
+	export const ODOMETER_CHECK = "That's much higher than usual. Check the odometer?";
+
 	export interface EnergyCapabilities {
 		canFuel: boolean;
 		canCharge: boolean;
@@ -329,6 +331,8 @@
 			</p>
 			{#if efficiency?.rating === 'low'}
 				<p class="text-sm text-foreground">{efficiency.low}</p>
+			{:else if efficiency?.rating === 'check'}
+				<p class="text-sm text-foreground" data-testid="efficiency-check">{ODOMETER_CHECK}</p>
 			{:else if efficiency?.rating === 'excellent'}
 				<p class="text-sm text-foreground">{efficiency.excellent}</p>
 			{/if}
@@ -342,6 +346,8 @@
 			<p class="tabular-nums">{readout}</p>
 			{#if efficiency?.rating === 'low'}
 				<p class="text-foreground">{efficiency.low}</p>
+			{:else if efficiency?.rating === 'check'}
+				<p class="text-foreground" data-testid="efficiency-check">{ODOMETER_CHECK}</p>
 			{:else if efficiency?.rating === 'excellent'}
 				<p class="text-foreground">{efficiency.excellent}</p>
 			{/if}

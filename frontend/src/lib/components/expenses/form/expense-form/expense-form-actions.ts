@@ -179,7 +179,11 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 			))
 		) {
 			rememberEntry();
-			announceAdded(savedToast(state), { clientId, payload: createPayload });
+			announceAdded(savedToast(state), {
+				clientId,
+				vehicleType: state.vehicle?.vehicleType,
+				payload: createPayload
+			});
 			await withSyncManager(manager => manager.syncSoon());
 			gotoDynamic(returnTo);
 		} else if (onlineStatus.current) {
@@ -188,7 +192,12 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 			await uploadPendingPhotos(state, created.id);
 			rememberEntry();
 
-			announceAdded(savedToast(state), { clientId, payload: createPayload, created });
+			announceAdded(savedToast(state), {
+				clientId,
+				vehicleType: state.vehicle?.vehicleType,
+				payload: createPayload,
+				created
+			});
 			gotoDynamic(returnTo);
 		} else {
 			const queued = await addOfflineExpense(
@@ -250,7 +259,11 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 export function deleteExpense(state: ExpenseFormState): Promise<void> {
 	const expense = state.originalExpense;
 	if (state.ctx.expenseId && expense && !authStore.user?.demo) {
-		scheduleDelete(state.groupId ? { ...expense, groupId: state.groupId } : expense);
+		scheduleDelete(
+			state.groupId ? { ...expense, groupId: state.groupId } : expense,
+			undefined,
+			state.vehicle?.vehicleType
+		);
 		state.showDeleteConfirm = false;
 		gotoDynamic(state.ctx.returnTo);
 	}
