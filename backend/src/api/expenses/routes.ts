@@ -63,6 +63,13 @@ import {
 import { deleteWithPhotos } from '../photos/photo-service';
 import { reminderTriggerService } from '../reminders/trigger-service';
 import {
+  ownRowActions,
+  rowActions,
+  type SplitGroupInfo,
+  splitActions,
+  withActions,
+} from './entry-actions';
+import {
   buildImportPlan,
   CsvImportError,
   importCsvSchema,
@@ -376,6 +383,31 @@ const fromSplitGroupAndBody: ResourceOf = async (c) => [
   ...((await fromSplitBody(c)) as Resource[]),
 ];
 
+function groupOf(siblings: readonly Expense[]): SplitGroupInfo {
+  const first = siblings[0];
+  return {
+    vehicleIds: [...new Set(siblings.map((leg) => leg.vehicleId))],
+    ownerId: first?.userId ?? '',
+    authors: [...new Set(siblings.map((leg) => leg.createdBy))],
+    sourceType: first?.sourceType ?? null,
+    category: first?.category ?? '',
+  };
+}
+
+function splitView(c: Context, siblings: readonly Expense[], scale: number) {
+  const actions = splitActions(c, groupOf(siblings));
+  return siblings.map((leg) =>
+    withActions(memberView(c, leg.vehicleId, expenseToApi(leg, scale)), actions)
+  );
+}
+
+function rowView(c: Context, expense: Expense, scale: number) {
+  return withActions(
+    memberView(c, expense.vehicleId, expenseToApi(expense, scale)),
+    rowActions(c, expense)
+  );
+}
+
 const PLAIN_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 function plainDayFilters(
@@ -465,7 +497,7 @@ routes.post(
       {
         success: true,
         data: {
-          siblings: siblings.map((leg) => memberView(c, leg.vehicleId, expenseToApi(leg, scale))),
+          siblings: splitView(c, siblings, scale),
           groupId: first.groupId,
           groupTotal: first.groupTotal / scale,
           splitMethod: first.splitMethod,
@@ -539,7 +571,7 @@ routes.put(
     return c.json({
       success: true,
       data: {
-        siblings: siblings.map((leg) => memberView(c, leg.vehicleId, expenseToApi(leg, scale))),
+        siblings: splitView(c, siblings, scale),
         groupId: first.groupId,
         groupTotal: first.groupTotal / scale,
         splitMethod: first.splitMethod,
@@ -574,7 +606,7 @@ routes.get(
     return c.json({
       success: true,
       data: {
-        siblings: siblings.map((leg) => memberView(c, leg.vehicleId, expenseToApi(leg, scale))),
+        siblings: splitView(c, siblings, scale),
         groupId: first.groupId,
         groupTotal: first.groupTotal / scale,
         splitMethod: first.splitMethod,
@@ -987,7 +1019,7 @@ routes.post('/', zValidator('json', createExpenseSchema), authorize(fromBodyVehi
   return c.json(
     {
       success: true,
-      data: memberView(c, createdExpense.vehicleId, expenseToApi(createdExpense, scale)),
+      data: rowView(c, createdExpense, scale),
       message: 'Expense created successfully',
     },
     201
@@ -1021,8 +1053,8 @@ routes.get('/', zValidator('query', expenseQuerySchema), authorize(fromQueryVehi
 
   const rows = data.map((expense) =>
     query.vehicleId
-      ? memberView(c, expense.vehicleId, expenseToApi(expense, scale))
-      : expenseToApi(expense, scale)
+      ? rowView(c, expense, scale)
+      : withActions(expenseToApi(expense, scale), ownRowActions(c, expense))
   );
   return c.json(buildPaginatedResponse(rows, totalCount, limit, offset));
 });
@@ -1069,11 +1101,7 @@ routes.get(
     assertMaySeeExpense(seesFinancials(access), expense);
     return c.json({
       success: true,
-      data: memberView(
-        c,
-        expense.vehicleId,
-        expenseToApi(expense, await repos().preferences.moneyScale(expense.userId))
-      ),
+      data: rowView(c, expense, await repos().preferences.moneyScale(expense.userId)),
     });
   }
 );
@@ -1182,11 +1210,7 @@ routes.put(
 
     return c.json({
       success: true,
-      data: memberView(
-        c,
-        updatedExpense.vehicleId,
-        expenseToApi(updatedExpense, await repos().preferences.moneyScale(updatedExpense.userId))
-      ),
+      data: rowView(c, updatedExpense, await repos().preferences.moneyScale(updatedExpense.userId)),
       message: 'Expense updated successfully',
     });
   }
