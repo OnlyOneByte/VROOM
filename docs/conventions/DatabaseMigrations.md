@@ -36,7 +36,7 @@ running SQL) and restart.
 
 ## Rules
 
-- **Never `bun run db:push`.** It diffs the live DB and applies the diff with no row in
+- **Never `drizzle-kit push`.** It diffs the live DB and applies the diff with no row in
   `__drizzle_migrations`, so the database and the migration folder silently disagree; with
   `strict: true` in `drizzle.config.ts` it also prompts to drop whatever it believes you removed.
 - Never hand-edit a *generated* migration. Fix the schema and regenerate.
@@ -53,7 +53,7 @@ running SQL) and restart.
 - A data backfill that changes a column's *declared* type must also change `schema.ts` and ship a
   snapshot. An `UPDATE`-only backfill rewrites values and leaves the stored column type alone, and
   SQLite's loose typing hides the mismatch with `schema.ts`.
-- Do not modify `__drizzle_migrations` by hand except to recover a DB bootstrapped by `db:push`
+- Do not modify `__drizzle_migrations` by hand except to recover a DB bootstrapped by `drizzle-kit push`
   (see Production).
 
 ## Testing migrations
@@ -137,7 +137,7 @@ or a listed one that now passes, fails the run.
 - Prod runs `runMigrations()` on startup, so migrations deploy with the next container build.
   `backend/Dockerfile` copies `backend/drizzle/` and `backend/drizzle-pg/` into the image —
   uncommitted migration files do not ship.
-- Recovering a DB bootstrapped with `db:push` (no migration history): insert the already-applied
+- Recovering a DB bootstrapped with `drizzle-kit push` (no migration history): insert the already-applied
   migrations' rows before deploying new ones. The prod image ships no `sqlite3` binary, so run this
   against the mounted volume from the host. The path is the host side of the data volume
   (`DATA_PATH`, `./data` in the example stack):

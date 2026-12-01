@@ -176,7 +176,7 @@
   "backend/src/db/sqlite/schema.ts: PRAGMA foreign_keys is a no-op inside the migrator's transaction, so table rebuilds must go child-first.",
   "backend/src/db/sqlite/schema.ts: SQLite treats NULLs as distinct in a UNIQUE index, so mileage rows (null dueDate) are not constrained here.",
   "backend/src/errors.ts: Raw messages can contain internal details, so they are shown only in development.",
-  "backend/src/index.ts: A db:push-bootstrapped database fails here with 'already exists'; see DatabaseMigrations.md.",
+  "backend/src/index.ts: A DB made by drizzle-kit push fails here with 'already exists'; see DatabaseMigrations.md.",
   "backend/src/index.ts: Bun binds every interface when no hostname is given, so HOST must always be passed through.",
   "backend/src/index.ts: Bun reports an address this machine does not own as a port conflict, not as a bad address.",
   "backend/src/middleware/auth.ts: Use validateAndRefreshSession: lucia.validateSession refreshes the sliding expiry only once per request.",

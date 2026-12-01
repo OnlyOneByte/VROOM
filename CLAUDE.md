@@ -32,9 +32,9 @@ First-time backend setup: copy `.env.example` to `.env`, then `bun run db:init` 
 provider configured in `.env`, and nobody can sign in as the seeded `demo@example.com` user.
 `DEMO_MODE=1` adds a separate read-only demo garage that opens without signing in. See
 `docs/development.md` § Signing in.
-Use `db:init`, not `db:push`: init applies the committed `drizzle/` migrations (`drizzle-pg/`
+Use `db:init`, never `drizzle-kit push`: init applies the committed `drizzle/` migrations (`drizzle-pg/`
 on Postgres), while
-`drizzle-kit push` diffs the schema straight onto the DB and will offer to drop columns.
+push diffs the schema straight onto the DB and will offer to drop columns.
 
 ## Architecture in one pass
 
