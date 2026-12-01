@@ -1,6 +1,7 @@
 export type VehicleRule = readonly [actions: string, subject: string, ...rest: unknown[]];
 
-type RuledVehicle = { rules?: readonly VehicleRule[]; sharedAccess?: unknown } | null | undefined;
+export type RuledVehicle =
+	{ rules?: readonly VehicleRule[]; sharedAccess?: unknown } | null | undefined;
 
 export const FINANCIAL_READS = ['vehicle.financing.read', 'vehicle.insurance.read'] as const;
 
