@@ -3,7 +3,7 @@ import { repos } from '../../app-context';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { rawAll, sqlFalse } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
-import type { NewOdometerEntry, OdometerEntry } from '../../db/schema';
+import type { NewOdometerEntry, OdometerEntry, Vehicle } from '../../db/schema';
 import { odometerEntries } from '../../db/schema';
 import { DatabaseError, NotFoundError } from '../../errors';
 import { logger } from '../../utils/logger';
@@ -51,9 +51,10 @@ export async function readingCheck(
   odometer: number,
   recordedAt: Date,
   timeZone: string | undefined,
-  excludeId?: string
+  excludeId?: string,
+  known?: Pick<Vehicle, 'initialMileage'>
 ): Promise<OdometerCheck> {
-  const vehicle = await repos().vehicles.findById(vehicleId);
+  const vehicle = known ?? (await repos().vehicles.findById(vehicleId));
   return {
     vehicleId,
     mileage: odometer,
