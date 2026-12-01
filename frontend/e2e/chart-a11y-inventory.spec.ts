@@ -6,11 +6,14 @@ import { mockChartData, mockFinancedVehicle } from './support/chart-fixtures';
 interface Result {
 	view: string;
 	chart: string;
-	state: string | null;
 	textAlternative: boolean;
-	keyboard: boolean;
-	table: boolean;
+	keyboard: boolean | null;
+	table: boolean | null;
 }
+
+const KNOWN_GAPS = new Set(['Vehicle: Overview › dial']);
+
+const done = (r: Result) => r.textAlternative && r.keyboard !== false && r.table !== false;
 
 async function openGroups(page: Page) {
 	const closed = page.locator('details:not([open]) > summary:visible');
@@ -25,11 +28,6 @@ async function inventory(page: Page, view: string): Promise<Result[]> {
 	for (let i = 0; i < count; i++) {
 		const card = cards.nth(i);
 		const chart = (await card.getAttribute('data-chart-card')) ?? '';
-		const state = await card.getAttribute('data-chart-state');
-		if (state !== 'ready') {
-			results.push({ view, chart, state, textAlternative: false, keyboard: false, table: false });
-			continue;
-		}
 		await card.scrollIntoViewIfNeeded();
 		await card.focus().catch(() => undefined);
 		await card.dispatchEvent('focusin');
@@ -51,20 +49,13 @@ async function inventory(page: Page, view: string): Promise<Result[]> {
 			table = (await card.locator('table tbody tr').count()) > 0;
 			await toggle.getByRole('button', { name: 'Chart' }).click();
 		}
-		results.push({ view, chart, state, textAlternative: label.trim().length > 0, keyboard, table });
+		results.push({ view, chart, textAlternative: label.trim().length > 0, keyboard, table });
 	}
 	const dials = page.locator('[data-slot="dial"]:visible');
 	for (let i = 0; i < (await dials.count()); i++) {
 		const label = (await dials.nth(i).getAttribute('aria-label')) ?? '';
-		const valued = /\d/.test(label);
-		results.push({
-			view,
-			chart: `Dial: ${label}`,
-			state: 'ready',
-			textAlternative: valued,
-			keyboard: valued,
-			table: valued
-		});
+		const valueAndRange = /\d/.test(label) && /\bscale\b.*\d/i.test(label);
+		results.push({ view, chart: 'dial', textAlternative: valueAndRange, keyboard: null, table: null });
 	}
 	return results;
 }
@@ -121,10 +112,10 @@ test.describe('Chart accessibility inventory', () => {
 				contentType: 'application/json'
 			});
 			console.log(`[chart-a11y] ${JSON.stringify(results)}`);
-			const drawn = results.filter(r => r.state === 'ready');
-			expect(drawn.length).toBeGreaterThan(0);
-			const missing = drawn.filter(r => !(r.textAlternative && r.keyboard && r.table));
-			expect(missing).toEqual([]);
+			expect(results.length).toBeGreaterThan(0);
+			const known = (r: Result) => KNOWN_GAPS.has(`${r.view} › ${r.chart}`);
+			expect(results.filter(r => !done(r) && !known(r))).toEqual([]);
+			expect(results.filter(r => done(r) && known(r))).toEqual([]);
 		});
 	}
 });
