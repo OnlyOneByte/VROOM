@@ -90,6 +90,7 @@
 	let invitationsError = $state<string | null>(null);
 	let waitingInvitations = $derived(pendingInvitations(invitations));
 	let sharingUpdates = $state<ShareNotification[]>([]);
+	let sharingUpdatesError = $state<string | null>(null);
 	let shownUpdates = $derived(
 		sharingUpdates.filter(
 			n => !(n.kind === 'invited' && waitingInvitations.some(i => i.vehicleId === n.vehicleId))
@@ -249,8 +250,29 @@
 		invitationsError = result.error;
 	}
 
+	async function fetchSharingUpdates(): Promise<{
+		list: ShareNotification[];
+		error: string | null;
+	}> {
+		try {
+			return { list: await shareApi.listNotifications(), error: null };
+		} catch (error) {
+			logLoadFailure(error, "Couldn't load your sharing updates");
+			return { list: [], error: userFacingErrorMessage(error) };
+		}
+	}
+
+	async function retrySharingUpdates() {
+		const result = await fetchSharingUpdates();
+		sharingUpdates = result.list;
+		sharingUpdatesError = result.error;
+	}
+
 	function dropInvitation(share: ReceivedShare) {
 		invitations = invitations.filter(s => s.id !== share.id);
+		sharingUpdates = sharingUpdates.filter(
+			n => !(n.kind === 'invited' && n.vehicleId === share.vehicleId)
+		);
 	}
 
 	async function loadDashboardData() {
@@ -279,7 +301,7 @@
 				reminderApi.getRecurringCost().catch(() => ({ count: 0, monthlyTotal: 0 })),
 				insuranceApi.getAllPolicies().catch(() => [] as InsurancePolicy[]),
 				fetchInvitations(),
-				shareApi.listNotifications().catch(() => [] as ShareNotification[]),
+				fetchSharingUpdates(),
 				loadPeriodSpend(selected, []),
 				analyticsApi
 					.query({
@@ -309,7 +331,8 @@
 			policies = loadedPolicies;
 			invitations = loadedInvitations.list;
 			invitationsError = loadedInvitations.error;
-			sharingUpdates = loadedSharingUpdates;
+			sharingUpdates = loadedSharingUpdates.list;
+			sharingUpdatesError = loadedSharingUpdates.error;
 			runningByMonth = loadedRunningByMonth;
 			trendFailed = loadedRunningByMonth === null;
 			hasLoaded = true;
@@ -362,9 +385,17 @@
 	/>
 {/snippet}
 
+{#snippet sharingUpdatesCard()}
+	<SharingUpdatesCard
+		notifications={shownUpdates}
+		loadError={sharingUpdatesError}
+		onRetry={retrySharingUpdates}
+	/>
+{/snippet}
+
 {#snippet invitationsCard()}
 	{@render sharedWithMe()}
-	<SharingUpdatesCard notifications={shownUpdates} />
+	{@render sharingUpdatesCard()}
 {/snippet}
 
 {#snippet heroSection()}
@@ -454,7 +485,7 @@
 	{#if attention.length > 0}
 		<NeedsAttentionCard items={attention} showAll />
 	{/if}
-	{#if invitationsError || waitingInvitations.length > 0 || shownUpdates.some(n => !n.isRead)}
+	{#if invitationsError || sharingUpdatesError || waitingInvitations.length > 0 || shownUpdates.some(n => !n.isRead)}
 		{@render invitationsCard()}
 	{/if}
 {/snippet}
@@ -546,11 +577,11 @@
 	{:else if noVehicles}
 		{@render sharedWithMe()}
 		{@render checklist()}
-		<SharingUpdatesCard notifications={shownUpdates} />
+		{@render sharingUpdatesCard()}
 	{:else if needsFirstExpense}
 		{@render sharedWithMe()}
 		{@render checklist()}
-		<SharingUpdatesCard notifications={shownUpdates} />
+		{@render sharingUpdatesCard()}
 		<NeedsAttentionCard items={attention} showAll />
 		<VehicleRowsCard
 			rows={vehicleRows}
