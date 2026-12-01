@@ -7,7 +7,7 @@ manual column mapping in the dialog. How much work a new format takes depends on
 | The export | What it takes |
 |---|---|
 | A CSV with one header row (Fuelly, Drivvo) | **One production file**: an entry in `MAPPING_PRESETS` |
-| A CSV that needs a mapping the presets can't express yet | That entry, plus the new option in `import-mapping.ts`. Simply Auto (#2328) added date parts, joined trailing cells and per-row cars this way |
+| A CSV that needs a mapping the presets can't express yet | That entry, plus the new option in `import-mapping.ts`. Simply Auto added date parts, joined trailing cells and service names this way (#2328); per-row cars followed in #2353, which also wired the car column through the route and the dialog, so any preset can use it now |
 | Any other layout (several sections, JSON, …) | **Two production files**: a parser that implements `ImportFormat`, and its line in `IMPORT_FORMATS` |
 
 All of these live in `backend/src/api/expenses/`. Registering the format gives you the rest:
@@ -47,7 +47,7 @@ Add an entry to `MAPPING_PRESETS` in `import-mapping-presets.ts`. The Fuelly ent
 | Key | What it does |
 |---|---|
 | `id`, `label` | The format's id (in URLs and the catalog) and the name the dialog shows |
-| `signature` | Header words that identify the file. Headers are lower-cased with everything but letters and digits removed (`Fill Amount` → `fillamount`), and every word must appear in some header. When several presets match, the one with the longest signature wins. Pick words only this app's export has: `odometer` alone would also claim VROOM's own CSV and other apps' |
+| `signature` | Header words that identify the file. Headers are lower-cased with everything but letters and digits removed (`Fill Amount` → `fillamount`), and every word must appear in some header. When several presets match, the one with the longest signature wins. Across all formats, the first entry in `IMPORT_FORMATS` whose `detect` matches is used, and the presets come after the other formats. Pick words only this app's export has: `odometer` alone would also claim the Fuelly, Drivvo and Simply Auto exports and any plain expense CSV with an Odometer column |
 | `columns` | Which header feeds each VROOM field (`date`, `vehicle`, `category`, `amount`, `mileage`, `volume`, `fuelType`, `description`, `tags`, `missedFillup`) |
 | `dateFormat` | `iso`, `mdy`, `dmy` or `epoch` |
 | `distanceUnit`, `volumeUnit` | The units the export is in. Values are converted to the target car's units |
@@ -66,8 +66,9 @@ Write a parser file next to `fuelio-import.ts`, export an `ImportFormat`, and ad
 | Member | What it must do |
 |---|---|
 | `id`, `label`, `accept` | Id, dialog name and file types (`CSV_ACCEPT` for a CSV) |
+| `vehicleColumn` | Optional: the column that names the car, for a file with several cars. The dialog then explains that each row goes to the car whose nickname, or year, make and model, matches that column, and the preview lists rows with no match |
 | `detect(sample)` | Return true only for this app's export. `sample` is the start of the file, up to `IMPORT_DETECT_SAMPLE_LENGTH` (8192) characters |
-| `toNativeCsv(text, options)` | Return VROOM's own CSV (`csv`), the category values it couldn't map (`unmappedCategories`) and per-row errors (`rowErrors`). Read `options.mapping.targetVehicle` and `options.targetUnitsFor(vehicle)` for the car and its units |
+| `toNativeCsv(text, options)` | Return VROOM's own CSV (`csv`), the category values it couldn't map (`unmappedCategories`) and per-row errors (`rowErrors`). Read `options.mapping.targetVehicle` and `options.targetUnitsFor(vehicle)` for the car and its units, apply `options.mapping.categoryMap` (the person's category choices from the preview) over your own mapping, and read dates in `options.timeZone` |
 
 ### Rules a format must follow
 
