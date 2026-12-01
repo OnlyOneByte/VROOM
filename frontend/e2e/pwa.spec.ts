@@ -120,6 +120,10 @@ test.describe('PWA surface', () => {
 
 	test('a new service worker taking over asks before reloading the tab', async ({ page }) => {
 		needsRealBundle();
+		test.skip(
+			test.info().project.name !== 'chromium',
+			'edits the served service worker, so only one project may run it at a time'
+		);
 		await page.goto('/');
 		await page.evaluate(() => navigator.serviceWorker.ready);
 		await page.evaluate(() => Object.assign(window, { e2eBeforeDeploy: true }));
