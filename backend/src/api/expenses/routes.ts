@@ -15,10 +15,12 @@ import { NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, heavyJobLimiter, rateLimiter, requireAuth } from '../../middleware';
 import {
   authorize,
+  bodyCarIds,
+  deferrable,
   ownAccount,
+  queryVehicleOrOwnAccount,
   type ResourceOf,
   requireCan,
-  vehicleOrOwnAccount,
 } from '../../permissions/authorize';
 import { carAtCheck, loadResolver, vehicleResources } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
@@ -352,10 +354,12 @@ function vehicleResource(vehicleId: string, entryCreatedBy?: string | null): Res
   return { kind: 'vehicle', vehicleId, entryCreatedBy };
 }
 
-const fromQueryVehicle: ResourceOf = (c) => vehicleOrOwnAccount(c.req.query('vehicleId'), c);
+const fromQueryVehicle = queryVehicleOrOwnAccount();
 
-const fromBodyVehicle: ResourceOf = async (c) =>
-  vehicleResource((await readJsonBody<{ vehicleId: string }>(c)).vehicleId);
+const fromBodyVehicle: ResourceOf = deferrable(
+  async (c) => vehicleResource((await readJsonBody<{ vehicleId: string }>(c)).vehicleId),
+  (c) => bodyCarIds(c, 'vehicleId')
+);
 
 const fromExpense: ResourceOf = async (c) => {
   const expense = await repos().expenses.findById(c.req.param('id') ?? '');

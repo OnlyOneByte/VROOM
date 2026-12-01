@@ -8,7 +8,7 @@ import { firstRow } from '../../db/first-row';
 import { type serverInvites, users } from '../../db/schema';
 import { NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
-import { authorize, type ResourceOf } from '../../permissions/authorize';
+import { authorize, serverResource } from '../../permissions/authorize';
 import { assignServerRole, keepingARoleManager } from '../../permissions/grants';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { recordAudit } from '../audit/audit-log';
@@ -26,7 +26,7 @@ import {
   updateSignupSettings,
 } from './store';
 
-const SERVER: ResourceOf = () => ({ kind: 'server' });
+const SERVER = serverResource;
 
 const settingsSchema = z
   .object({

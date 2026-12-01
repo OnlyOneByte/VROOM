@@ -4,12 +4,7 @@ import { repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import { EXPENSE_CATEGORIES } from '../../db/types';
 import { requireAuth } from '../../middleware';
-import {
-  authorize,
-  ownAccount,
-  type ResourceOf,
-  vehicleOrOwnAccount,
-} from '../../permissions/authorize';
+import { authorize, ownAccount, queryVehicleOrOwnAccount } from '../../permissions/authorize';
 import { calendarParts, zonedCalendar } from '../../utils/analytics-charts';
 import { isValidTimeZone } from '../../utils/time-zone';
 import { zValidator } from '../../utils/validation';
@@ -219,7 +214,7 @@ const bucketItemsSchema = z
     path: ['groupBy'],
   });
 
-const fromVehicleQuery: ResourceOf = (c) => vehicleOrOwnAccount(c.req.query('vehicleId'), c);
+const fromVehicleQuery = queryVehicleOrOwnAccount();
 
 interface QueryCoverage {
   vehicleIds: string[];

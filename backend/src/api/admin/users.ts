@@ -16,7 +16,7 @@ import {
 } from '../../db/schema';
 import { ConflictError, ForbiddenError, NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
-import { authorize, type ResourceOf } from '../../permissions/authorize';
+import { authorize, serverResource } from '../../permissions/authorize';
 import { keepingARoleManager, ROLE_MANAGE_PERMISSION, resolverFor } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
 import { commonSchemas, zValidator } from '../../utils/validation';
@@ -25,7 +25,7 @@ import { recordAccountEvent } from '../auth/account-events';
 import { DEMO_USER_ID } from '../auth/demo-account';
 
 const SERVER_RESOURCE: Resource = { kind: 'server' };
-const SERVER: ResourceOf = () => SERVER_RESOURCE;
+const SERVER = serverResource;
 const USERS_MANAGE_PERMISSION = 'server.users.manage';
 
 type AccountStatus = 'active' | 'disabled' | 'waiting';
