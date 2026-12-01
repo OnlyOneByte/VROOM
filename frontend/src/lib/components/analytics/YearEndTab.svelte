@@ -230,7 +230,7 @@
 				<Button
 					variant="outline"
 					size={isMobile.current ? 'icon' : 'default'}
-					aria-label={isMobile.current ? `Share ${selectedYear}` : undefined}
+					aria-label={isMobile.current ? 'Share year' : undefined}
 					onclick={() => (shareOpen = true)}
 				>
 					<Share2 aria-hidden="true" />
