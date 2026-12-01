@@ -5,7 +5,13 @@ type ServerMessageFormatter = (coded: unknown) => string | null;
 let loading: Promise<ServerMessageFormatter> | undefined;
 
 export function loadServerMessages(): Promise<ServerMessageFormatter> {
-	return (loading ??= import('./server-messages').then(m => (serverMessage = m.serverMessage)));
+	return (loading ??= import('./server-messages').then(
+		m => (serverMessage = m.serverMessage),
+		(error: unknown) => {
+			loading = undefined;
+			throw error;
+		}
+	));
 }
 
 let serverMessage: ServerMessageFormatter = coded => {

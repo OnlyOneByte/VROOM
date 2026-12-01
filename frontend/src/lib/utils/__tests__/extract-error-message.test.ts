@@ -30,7 +30,7 @@ describe('extractErrorMessage', () => {
 		expect(extractErrorMessage(coded, 'fallback')).toBe('Odometer must be 9999999 or less');
 		await vi.waitFor(() =>
 			expect(extractErrorMessage(coded, 'fallback')).toMatch(
-				/^Odometer must be 1\D?000\D?000 or less$/
+				/^Odometer must be 1\D000\D000 or less$/
 			)
 		);
 	});

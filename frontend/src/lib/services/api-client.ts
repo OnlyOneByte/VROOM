@@ -1,6 +1,11 @@
 import { browser } from '$app/env';
 import { PUBLIC_API_URL } from '$app/env/public';
-import { ApiError, isSessionExpiryError, NetworkError } from '#lib/utils/error-handling.ts';
+import {
+	ApiError,
+	isSessionExpiryError,
+	loadServerMessages,
+	NetworkError
+} from '#lib/utils/error-handling.ts';
 import { hasPendingSave } from '#lib/utils/pending-saves.ts';
 import { buildQueryString } from './api-utils';
 
@@ -143,6 +148,9 @@ async function fetchOrThrow(url: string, options: ApiOptions, retry = true): Pro
 		}
 		const error = new ApiError(message, response.status, details, code);
 		if (isSessionExpiryError(error)) await handleSessionExpiry(fullUrl);
+		if (JSON.stringify(details ?? {}).includes('"messageCode"')) {
+			await loadServerMessages().catch(() => undefined);
+		}
 		throw error;
 	}
 
