@@ -2,6 +2,7 @@ import { browser } from '$app/env';
 import { analyticsApi } from '#lib/services/analytics-api.ts';
 import { expenseApi } from '#lib/services/expense-api.ts';
 import { vehicleApi } from '#lib/services/vehicle-api.ts';
+import { appMounted } from '#lib/utils/app-mounted.ts';
 import type { PageLoad } from './$types';
 
 function quiet<T>(request: Promise<T>): Promise<T> {
@@ -27,6 +28,6 @@ export const load: PageLoad = ({ params, url }) => {
 	return {
 		vehicleId: params.id,
 		...(tab ? { tab } : {}),
-		...(browser ? { firstPaint: startFirstPaintRequests(params.id) } : {})
+		...(browser && !appMounted() ? { firstPaint: startFirstPaintRequests(params.id) } : {})
 	};
 };

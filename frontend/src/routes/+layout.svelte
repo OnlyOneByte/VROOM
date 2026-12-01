@@ -13,6 +13,7 @@
 	import { NOTIFICATION_LIMITS } from '#lib/constants/limits.ts';
 	import { syncConflicts } from '#lib/utils/sync/sync-state.svelte.ts';
 	import { promptNewVersion } from '#lib/utils/sync/sync-loader.ts';
+	import { markAppMounted } from '#lib/utils/app-mounted.ts';
 	import { pwaInfo } from 'virtual:pwa-info';
 	import '../app.css';
 	// Theme overrides must load after app.css, or non-default themes flash the default palette.
@@ -83,6 +84,7 @@
 	let webManifestLink = $derived(pwaInfo ? pwaInfo.webManifest.linkTag : '');
 
 	onMount(() => {
+		markAppMounted();
 		const timeZoneTimer = setTimeout(userTimeZone);
 		return () => clearTimeout(timeZoneTimer);
 	});

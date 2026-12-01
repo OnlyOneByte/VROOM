@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { render, screen } from '@testing-library/svelte';
 import type { Vehicle } from '#lib/types/index.ts';
 import type { FirstPaintRequests } from '../+page';
@@ -96,24 +96,40 @@ describe('the vehicle page uses the requests its load already started', () => {
 });
 
 describe('the vehicle page load', () => {
-	test('starts the first-paint requests in the browser, with the parameters the page asks for', async () => {
+	const unhandled = vi.fn();
+
+	async function loadPage(options: { browser: boolean; mounted?: boolean }, search = '') {
 		vi.resetModules();
 		vi.doMock('$app/env', async importOriginal => ({
 			...(await importOriginal<typeof import('$app/env')>()),
-			browser: true
+			browser: options.browser
 		}));
-		const unhandled = vi.fn();
-		process.on('unhandledRejection', unhandled);
-		api.getVehicleStats.mockRejectedValue(new Error('offline'));
+		if (options.mounted) (await import('#lib/utils/app-mounted.ts')).markAppMounted();
 		const { load } = await import('../+page');
-
 		const data = (await load({
 			params: { id: 'v1' },
-			url: new URL('http://localhost/vehicles/v1')
-		} as never)) as { firstPaint?: Record<string, unknown> };
+			url: new URL(`http://localhost/vehicles/v1${search}`)
+		} as never)) as Record<string, unknown>;
 		await new Promise(resolve => setTimeout(resolve, 0));
+		return data;
+	}
 
-		expect(data.firstPaint?.['vehicleId']).toBe('v1');
+	beforeEach(() => {
+		unhandled.mockReset();
+		process.on('unhandledRejection', unhandled);
+	});
+
+	afterEach(() => {
+		process.off('unhandledRejection', unhandled);
+		vi.doUnmock('$app/env');
+	});
+
+	test('on a cold load, starts the first-paint requests with the parameters the page asks for', async () => {
+		api.getVehicleStats.mockRejectedValue(new Error('offline'));
+
+		const data = await loadPage({ browser: true });
+
+		expect((data['firstPaint'] as Record<string, unknown>)['vehicleId']).toBe('v1');
 		expect(api.getVehicle).toHaveBeenCalledExactlyOnceWith('v1');
 		expect(api.getExpenseSummary).toHaveBeenCalledExactlyOnceWith({
 			vehicleId: 'v1',
@@ -125,25 +141,22 @@ describe('the vehicle page load', () => {
 		]);
 		expect(api.getFuelEfficiency).toHaveBeenCalledExactlyOnceWith({ vehicleId: 'v1' });
 		expect(unhandled).not.toHaveBeenCalled();
-		process.off('unhandledRejection', unhandled);
-		vi.doUnmock('$app/env');
+	});
+
+	test('once the app is running, a hover preload or a client navigation starts nothing', async () => {
+		const data = await loadPage({ browser: true, mounted: true });
+
+		expect(data).toEqual({ vehicleId: 'v1' });
+		expect(api.getVehicle).not.toHaveBeenCalled();
+		expect(api.getExpenseSummary).not.toHaveBeenCalled();
+		expect(api.getVehicleStats).not.toHaveBeenCalled();
+		expect(api.getFuelEfficiency).not.toHaveBeenCalled();
 	});
 
 	test('starts nothing while rendering on the server', async () => {
-		vi.resetModules();
-		vi.doMock('$app/env', async importOriginal => ({
-			...(await importOriginal<typeof import('$app/env')>()),
-			browser: false
-		}));
-		const { load } = await import('../+page');
-
-		const data = (await load({
-			params: { id: 'v1' },
-			url: new URL('http://localhost/vehicles/v1?tab=odometer')
-		} as never)) as Record<string, unknown>;
+		const data = await loadPage({ browser: false }, '?tab=odometer');
 
 		expect(data).toEqual({ vehicleId: 'v1', tab: 'odometer' });
 		expect(api.getVehicle).not.toHaveBeenCalled();
-		vi.doUnmock('$app/env');
 	});
 });
