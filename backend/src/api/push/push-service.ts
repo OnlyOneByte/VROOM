@@ -17,6 +17,8 @@ export interface PushPayload {
   body: string;
   tag?: string;
   url?: string;
+  dueOdometer?: number;
+  distanceLabel?: string;
 }
 
 export type PushResult = { kind: 'ok' } | { kind: 'gone' } | { kind: 'transientError' };

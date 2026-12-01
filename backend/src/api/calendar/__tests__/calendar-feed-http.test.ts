@@ -116,6 +116,21 @@ describe('the calendar feed link', () => {
     expect(rich).not.toContain('Insurance renews');
   });
 
+  test('amounts follow the locale the link was made in, and an unknown locale is refused', async () => {
+    await ownGarage(ctx.user.id);
+    await createFeed();
+    await ctx.authed('PUT', '/api/v1/calendar/feed', {
+      options: { amounts: true, locale: 'de-DE' },
+    });
+    const ics = (await (await fetchFeed(await createFeed())).text()).replace(/\s/g, ' ');
+    expect(ics).toMatch(/Reminder: Oil change · 45\\?,00 \$/);
+
+    const refused = await ctx.authed('PUT', '/api/v1/calendar/feed', {
+      options: { locale: 'not a locale!' },
+    });
+    expect(refused.status).toBe(400);
+  });
+
   test('a new link kills the old one, and turning it off kills both', async () => {
     const first = await createFeed();
     const second = await createFeed();

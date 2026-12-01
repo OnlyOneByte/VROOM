@@ -182,7 +182,9 @@ async function captureWorkload(userId: string): Promise<Captured[]> {
     );
   }
   out.push(
-    ...(await capture('insights', () => insights.insights(userId, { ...range, timeZone: 'UTC' })))
+    ...(await capture('insights', () =>
+      insights.insights(userId, { ...range, timeZone: 'UTC', locale: 'en-US' })
+    ))
   );
   const vehicles = db.$client
     .query('SELECT id FROM vehicles WHERE user_id = ? ORDER BY id')

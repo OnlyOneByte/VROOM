@@ -316,8 +316,13 @@ export function createLoadingResolver(actor: Actor, source: AsyncGrantSource): L
     if (server && missing.size === 0) return;
     const loaded = await fetchGrants(actor.userId, [...missing]);
     server ??= loaded.server;
-    for (const vehicleId of missing)
-      vehicles.set(vehicleId, loaded.vehicles.get(vehicleId) ?? null);
+    keep(missing, loaded.vehicles);
+  };
+  const keep = (asked: Set<string>, loaded: ReadonlyMap<string, VehicleFacts | null>) => {
+    for (const vehicleId of asked) vehicles.set(vehicleId, loaded.get(vehicleId) ?? null);
+    for (const [vehicleId, facts] of loaded) {
+      if (!vehicles.has(vehicleId)) vehicles.set(vehicleId, facts);
+    }
   };
   const ownerOf = (vehicleId: string): string | null => {
     if (!vehicles.has(vehicleId)) throw new ScopeNotLoadedError(`vehicle ${vehicleId}`);

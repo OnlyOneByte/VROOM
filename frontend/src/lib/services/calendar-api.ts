@@ -7,6 +7,7 @@ export interface CalendarFeedOptions {
 	vehicleNames: boolean;
 	amounts: boolean;
 	timeZone?: string;
+	locale?: string;
 }
 
 export interface CalendarFeedInfo {

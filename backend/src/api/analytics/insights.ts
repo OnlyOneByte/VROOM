@@ -6,7 +6,7 @@ import { ELECTRIC_FUEL_TYPES } from '../../db/types';
 import { DatabaseError } from '../../errors';
 import { DEFAULT_UNIT_PREFERENCES, parseUnitPreferences, type UnitPreferences } from '../../types';
 import { logger } from '../../utils/logger';
-import { formatDateForMessage, formatMoneyForMessage, minorUnitScale } from '../../utils/money';
+import { formatDateIn, formatMoneyIn, minorUnitScale } from '../../utils/money';
 import { convertDistance, convertVolume } from '../../utils/unit-conversions';
 import { ownedVehiclesScope } from '../../utils/vehicle-access';
 import {
@@ -39,6 +39,7 @@ export interface InsightsQuery {
   end: number;
   vehicleIds?: string[];
   timeZone: string;
+  locale: string;
 }
 
 interface Car {
@@ -190,17 +191,17 @@ function round(value: number, digits = 0): number {
   return Math.round(value * f) / f;
 }
 
-function monthName(key: string): string {
+function monthName(key: string, locale: string): string {
   const [year, month] = key.split('-').map(Number);
-  return formatDateForMessage(new Date(Date.UTC(year ?? 1970, (month ?? 1) - 1, 1)), {
+  return formatDateIn(locale, new Date(Date.UTC(year ?? 1970, (month ?? 1) - 1, 1)), {
     month: 'long',
     year: 'numeric',
     timeZone: 'UTC',
   });
 }
 
-function dayName(seconds: number, timeZone: string): string {
-  return formatDateForMessage(new Date(seconds * 1000), {
+function dayName(seconds: number, timeZone: string, locale: string): string {
+  return formatDateIn(locale, new Date(seconds * 1000), {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
@@ -276,7 +277,7 @@ export class AnalyticsInsightsRepository {
         type: r.type,
         units: parseUnitPreferences(r.units) ?? { ...DEFAULT_UNIT_PREFERENCES },
       })),
-      money: (minor) => formatMoneyForMessage(minor, currency),
+      money: (minor) => formatMoneyIn(query.locale, minor, currency),
       scale: minorUnitScale(currency),
     };
   }
@@ -336,7 +337,7 @@ export class AnalyticsInsightsRepository {
       title: 'Record month',
       value: best.v / ctx.scale,
       unit: 'money',
-      sentence: `${monthName(key)} had the highest running costs in this period.${what}`,
+      sentence: `${monthName(key, ctx.query.locale)} had the highest running costs in this period.${what}`,
       query: { metric: 'cost', per: 'month', split: 'category', sel: key },
     };
   }
@@ -384,7 +385,7 @@ export class AnalyticsInsightsRepository {
       title: 'Repair-free streak',
       value: pick.days,
       unit: 'days',
-      sentence: `${pick.car.name}: no repairs since ${dayName(pick.since, ctx.query.timeZone)}. Oil changes, rotations and washes don't count.${record}`,
+      sentence: `${pick.car.name}: no repairs since ${dayName(pick.since, ctx.query.timeZone, ctx.query.locale)}. Oil changes, rotations and washes don't count.${record}`,
       query: { metric: 'cost', per: 'month', split: 'category', range: 'all', cars: pick.car.id },
     };
   }
@@ -429,7 +430,7 @@ export class AnalyticsInsightsRepository {
       pick.energy === 'electric' ? 'kWh' : (VOLUME_WORD[ctx.userUnits.volumeUnit] ?? 'gallon');
     const months = winter
       .map((m) =>
-        formatDateForMessage(new Date(Date.UTC(2000, m - 1, 1)), {
+        formatDateIn(ctx.query.locale, new Date(Date.UTC(2000, m - 1, 1)), {
           month: 'short',
           timeZone: 'UTC',
         })

@@ -1,6 +1,7 @@
 import {
   type Column,
   getTableColumns,
+  getTableName,
   is,
   Name,
   SQL,
@@ -195,6 +196,12 @@ export const {
   jsonMergePatch,
   jsonAddMissingEntries,
 } = active;
+
+export function insertionOrder(table: Table, id: Column): SQL {
+  return ACTIVE_DIALECT === 'sqlite'
+    ? sql`${sql.identifier(getTableName(table))}.rowid`
+    : sql`${id}`;
+}
 
 export function sqlTrue(): SQL {
   return sql`TRUE`;

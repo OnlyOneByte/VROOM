@@ -37,6 +37,7 @@ const FEED: CalendarFeedInfo = {
 };
 const PATH = `/calendar/feed/${'a'.repeat(43)}.ics`;
 const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const LOCALE = navigator.language;
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -61,7 +62,7 @@ describe('CalendarFeedCard', () => {
 		await fireEvent.click(create);
 		const url = (await screen.findByLabelText('Your private calendar link')) as HTMLInputElement;
 		expect(url.value).toBe(new URL(`/api/v1${PATH}`, window.location.origin).href);
-		expect(createFeed).toHaveBeenCalledWith({ ...OPTIONS, timeZone: TIME_ZONE });
+		expect(createFeed).toHaveBeenCalledWith({ ...OPTIONS, timeZone: TIME_ZONE, locale: LOCALE });
 		const assign = vi.fn();
 		vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, assign } as Location);
 		await fireEvent.click(screen.getByRole('button', { name: 'Open in Apple Calendar' }));
@@ -80,7 +81,11 @@ describe('CalendarFeedCard', () => {
 		render(CalendarFeedCard);
 		await fireEvent.click(await screen.findByTestId('calendar-amounts'));
 		await waitFor(() =>
-			expect(updateOptions).toHaveBeenCalledWith({ amounts: true, timeZone: TIME_ZONE })
+			expect(updateOptions).toHaveBeenCalledWith({
+				amounts: true,
+				timeZone: TIME_ZONE,
+				locale: LOCALE
+			})
 		);
 	});
 
@@ -136,7 +141,11 @@ describe('CalendarFeedCard', () => {
 		render(CalendarFeedCard);
 		await fireEvent.click(await screen.findByTestId('calendar-create'));
 		await screen.findByTestId('calendar-link');
-		expect(createFeed).toHaveBeenNthCalledWith(1, { ...OPTIONS, timeZone: TIME_ZONE });
+		expect(createFeed).toHaveBeenNthCalledWith(1, {
+			...OPTIONS,
+			timeZone: TIME_ZONE,
+			locale: LOCALE
+		});
 		expect(createFeed).toHaveBeenNthCalledWith(2, OPTIONS);
 	});
 
@@ -148,7 +157,11 @@ describe('CalendarFeedCard', () => {
 		const amounts = await screen.findByTestId('calendar-amounts');
 		await fireEvent.click(amounts);
 		await waitFor(() => expect(updateOptions).toHaveBeenNthCalledWith(2, { amounts: true }));
-		expect(updateOptions).toHaveBeenNthCalledWith(1, { amounts: true, timeZone: TIME_ZONE });
+		expect(updateOptions).toHaveBeenNthCalledWith(1, {
+			amounts: true,
+			timeZone: TIME_ZONE,
+			locale: LOCALE
+		});
 		expect(showError).not.toHaveBeenCalled();
 		expect(amounts).toHaveAttribute('aria-checked', 'true');
 	});

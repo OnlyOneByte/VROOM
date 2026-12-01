@@ -64,6 +64,7 @@ import {
 } from '../drivers/attribution';
 import { deleteWithPhotos } from '../photos/photo-service';
 import { reminderTriggerService } from '../reminders/trigger-service';
+import { moneyScaleAtCheck } from '../settings/money-scale';
 import { DEFAULT_CURRENCY } from '../settings/repository';
 import {
   ownRowActions,
@@ -676,7 +677,7 @@ routes.get(
 
     return c.json({
       success: true,
-      data: expenseSummaryToApi(summary, await repos().preferences.moneyScale(scope.userId)),
+      data: expenseSummaryToApi(summary, await moneyScaleAtCheck(c, scope.userId, vehicleId)),
     });
   }
 );
@@ -1045,7 +1046,7 @@ routes.get('/', zValidator('query', expenseQuerySchema), authorize(fromQueryVehi
   const query = c.req.valid('query');
 
   const scope = await resolveExpenseReadScope(query.vehicleId, user.id, c);
-  const scale = await repos().preferences.moneyScale(scope.userId);
+  const scale = await moneyScaleAtCheck(c, scope.userId, query.vehicleId);
   const { data, totalCount } = await repos().expenses.findPaginated({
     ...scope,
     vehicleId: query.vehicleId,
