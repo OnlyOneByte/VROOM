@@ -857,6 +857,7 @@ describe('ExpenseForm edit mode', () => {
 			'You can see this expense, but not change it.'
 		);
 		expect(screen.queryByRole('button', { name: /save (expense|changes)/i })).toBeNull();
+		expect(screen.queryByRole('button', { name: /duplicate/i })).toBeNull();
 		expect(field('amount')).toBeDisabled();
 		expect(field('description')).toBeDisabled();
 		await fireEvent.click(screen.getByRole('button', { name: 'Back' }));

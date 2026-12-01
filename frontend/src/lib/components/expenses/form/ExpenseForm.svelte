@@ -555,7 +555,7 @@
 
 {#snippet editActions()}
 	<div class="flex flex-wrap gap-2">
-		{#if form.canDuplicate}
+		{#if form.canDuplicate && mayEdit}
 			<Button
 				type="button"
 				variant="outline"
@@ -734,7 +734,10 @@
 						? 'space-y-5'
 						: 'space-y-5 sm:rounded-lg sm:border sm:bg-card sm:p-6'}
 			>
-				<fieldset disabled={!mayEdit} class="contents">
+				<fieldset
+					disabled={!mayEdit}
+					class="min-w-0 {quickAdd ? 'space-y-4 sm:space-y-6' : 'space-y-5'}"
+				>
 					{#if quickAdd}
 						{@render amountField()}
 					{/if}
