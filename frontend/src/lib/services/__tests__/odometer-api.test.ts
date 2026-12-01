@@ -88,7 +88,10 @@ describe('isOdometerOrderError', () => {
 
 	test.each([
 		['another coded message', coded('ODOMETER_TOO_HIGH')],
-		['the same text with no code', new ApiError('Mileage must be greater than 5 (from earlier entry)', 400)],
+		[
+			'the same text with no code',
+			new ApiError('Mileage must be greater than 5 (from earlier entry)', 400)
+		],
 		['another status', coded('MILEAGE_NOT_AFTER_EARLIER', 409)],
 		['a plain Error', new Error('Mileage must be greater than 5 (from earlier entry)')]
 	])('ignores %s', (_label, error) => {
