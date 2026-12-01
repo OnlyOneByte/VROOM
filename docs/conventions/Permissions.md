@@ -92,7 +92,7 @@ edited or deleted; the built-in keys are reserved, and a role's scope never chan
 - A full restore is refused (409) while the account's vehicles carry overrides or custom-role
   assignments, since the restore re-creates the vehicles and would drop them. Merge mode is fine.
 
-`can()` in `src/permissions/resolve.ts` decides, following the design's algorithm:
+`can()` in `src/permissions/resolve.ts` decides, in this order:
 
 1. Unknown permission, or one that doesn't fit the resource → forbidden. Disabled user → disabled.
 2. The scope chain: server and the actor's own account resolve at server scope; a vehicle only at

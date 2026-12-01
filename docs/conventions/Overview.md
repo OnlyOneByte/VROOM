@@ -80,10 +80,10 @@ Route strings live in `#lib/routes.ts` (`routes` for static, `paramRoutes` for p
 |---|---|
 | `components/` | Svelte components by domain (vehicles, expenses, analytics, …), `ui/` for shadcn primitives, `common/` for app-level patterns |
 | `services/` | API layer: `api-client.ts` (base) plus one `<domain>-api.ts` per domain, and `api-transformer.ts` for backend↔frontend shapes |
-| `stores/` | Rune-based state modules (`app.svelte.ts`, `auth.svelte.ts`, `offline.svelte.ts`, `settings.svelte.ts`, `theme.svelte.ts`) — not `svelte/store` writables |
+| `stores/` | Rune-based state modules (`app.svelte.ts`, `auth.svelte.ts`, `offline.svelte.ts`, `provider-catalog.svelte.ts`, `settings.svelte.ts`, `theme.svelte.ts`) — not `svelte/store` writables |
 | `types/` | TypeScript type definitions (main barrel: `types/index.ts`) |
 | `utils/` | Shared utility functions (formatters, validation, filters, calculations) |
-| `constants/` | App constants: `limits.ts`, `messages.ts`, `providers.ts`, `time-periods.ts`, `ui.ts` |
+| `constants/` | App constants: `auth-providers.ts`, `currencies.ts`, `expense-categories.ts`, `limits.ts`, `messages.ts`, `providers.ts`, `regions.ts`, `time-periods.ts`, `ui.ts`, `vehicle-catalog.json` |
 | `hooks/` | Svelte 5 reactive hooks (e.g., `is-mobile.svelte.ts`) |
 | `theme/` | Theme registry and color-space helpers |
 
@@ -101,7 +101,7 @@ Routes live in `frontend/src/routes/` under SvelteKit file-based routing; `#lib/
 
 | Directory | Purpose |
 |---|---|
-| `api/` | Route handlers by domain: auth, signup, vehicles, drivers, expenses, financing, insurance, odometer, photos, providers, reminders, calendar, settings, shares, roles, sync, trips, analytics, assistant, community, push |
+| `api/` | Route handlers by domain: admin, audit, auth, signup, vehicles, drivers, expenses, financing, insurance, odometer, photos, providers, reminders, calendar, settings, shares, roles, sync, trips, analytics, assistant, community, push |
 | `db/` | Database connection, schema, migrations, seeding |
 | `middleware/` | Hono middleware: auth, rate-limit, error-handler, idempotency, body-limit, activity tracking |
 | `utils/` | Shared utilities: calculations, money, logger, validation, unit-conversions, vehicle-stats |
@@ -136,7 +136,7 @@ All monetary values are stored AND computed as **integer minor units of the owne
 - Memoization caches (`Map`-based) must have a max size to prevent memory leaks. Use LRU eviction or clear on navigation.
 - Stubbed or unimplemented API functions must not be called from UI — render a "coming soon" state (`common/coming-soon-card.svelte`) instead of catching a thrown error.
 - Category color/label maps must use the real enum values: `fuel`, `maintenance`, `financial`, `regulatory`, `enhancement`, `misc`. No stale keys like `insurance`, `parking`, `tolls`.
-- Branch on the raw enum value (`category === 'fuel'`), never on a display label (`=== 'Fuel'`). `categoryLabels` (frontend) and `EXPENSE_CATEGORY_LABELS` (backend, also emitted as the `label` field by `GET /expenses/categories`) are display strings that can be reworded without touching the values, so a label comparison breaks silently.
+- Branch on the raw enum value (`category === 'fuel'`), never on a display label (`=== 'Fuel'`). `categoryLabels` (`utils/expense-helpers`, derived from `EXPENSE_CATEGORY_INFO`) holds display strings that can be reworded without touching the values, so a label comparison breaks silently.
 - Every `{#each}` block needs a key: `{#each items as item (item.id)}`. For index-only arrays (e.g., skeleton placeholders), use `{#each Array(3) as _, i (i)}`. Satisfies `svelte/require-each-key`.
 - Use `SvelteMap`, `SvelteSet`, and `SvelteDate` from `svelte/reactivity` instead of the native built-ins when the instance lives in a reactive context (`$state`, `$derived`) — natives don't trigger re-renders on mutation. Satisfies `svelte/prefer-svelte-reactivity`. Exception: a `Map`/`Set` created and consumed inside one `$derived.by()` expression isn't mutated reactively and doesn't need the Svelte variant.
 - Remove dead code and `console.log` debug statements, and don't shadow variable names in templates or loops.

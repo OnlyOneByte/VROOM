@@ -79,8 +79,12 @@ Tailwind's 4px scale is the only spacing scale. Match the neighbours; don't inve
 
 ## Typography
 
-VROOM uses the system font stack (no web fonts), so it is fast offline. Hierarchy comes from
-size and weight, not from new families or colours.
+VROOM ships two self-hosted fonts, so it needs no font service and works offline. Hanken Grotesk
+(`--font-ui`) is the body face. Barlow Condensed (`--font-fig`, bold only) is for figures, page
+titles and the wordmark. Both files live in `frontend/static/fonts/` and are declared in
+`frontend/src/lib/theme/fonts.css`, with metric-matched fallbacks so text doesn't shift while
+they load. Don't add another family. Hierarchy comes from size and weight, not from new families
+or colours.
 
 | Role | Classes |
 |---|---|
@@ -102,11 +106,11 @@ size and weight, not from new families or colours.
 
 ## Colour and theme tokens
 
-VROOM ships the C3 palette in light and dark with four accents. Their ids (used by the
+VROOM ships one palette in light and dark with four accents. Their ids (used by the
 `themePreference` setting) are `default` (labelled Amber), `vermilion`, `electric` and
-`racing-green`. An accent changes only `--accent`, `--accent-ink` and `--needle`. Ids from before
-C3 still resolve: `canonicalThemeId()` in `frontend/src/lib/theme/theme-ids.ts` maps the 11 old
-families onto the four accents. The token table and the role of each token live in
+`racing-green`. An accent changes only `--accent`, `--accent-ink` and `--needle`. Ids of the older
+themes still resolve: `canonicalThemeId()` in `frontend/src/lib/theme/theme-ids.ts` maps each old
+theme family onto one of the four accents. The token table and the role of each token live in
 `DesignSystem.md` → *Design tokens*.
 
 - **Only tokens.** `bg-*`/`text-*`/`border-*` from the token set. No hex, `rgb()`, `gray-*`,

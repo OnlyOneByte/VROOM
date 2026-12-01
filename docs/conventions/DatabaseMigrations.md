@@ -109,7 +109,7 @@ for the coercion and validation pipeline in detail.
 
 ## SQLite-only SQL
 
-SQLite is the default database, and the server also runs on Postgres (#964) when `DATABASE_URL`
+SQLite is the default database, and the server also runs on Postgres when `DATABASE_URL`
 is a `postgres://` or `postgresql://` URL. Every SQLite-only construct belongs in one place, `backend/src/db/dialect/`,
 so the Postgres dialect can replace it there. Write these there, as a helper, never inline in a
 repository or route:
@@ -139,9 +139,10 @@ or a listed one that now passes, fails the run.
   uncommitted migration files do not ship.
 - Recovering a DB bootstrapped with `db:push` (no migration history): insert the already-applied
   migrations' rows before deploying new ones. The prod image ships no `sqlite3` binary, so run this
-  against the mounted volume from the host.
+  against the mounted volume from the host. The path is the host side of the data volume
+  (`DATA_PATH`, `./data` in the example stack):
   ```
-  sqlite3 /app/data/vroom.db "INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('<sha256>', <when>);"
+  sqlite3 ./data/vroom.db "INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('<sha256>', <when>);"
   ```
   `<sha256>` is `shasum -a 256 <migration_file>` and `<when>` is that migration's `when` from
   `_journal.json`. Only the highest `created_at` is consulted, so it gates every lower-numbered
