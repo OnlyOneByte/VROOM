@@ -145,7 +145,7 @@ async function createPostgresTestApp(seedUser: Partial<TestUser>): Promise<TestA
   await assignServerRole(db, id, 'member');
   await db
     .insert(schema.serverSettings)
-    .values({ id: 1, signupMode: 'open' })
+    .values({ id: 1, signupMode: 'open', setupCompletedAt: new Date() })
     .onConflictDoNothing();
 
   const session = await appContext().lucia.createSession(id, {});
@@ -191,7 +191,7 @@ export async function createTestApp(seedUser: Partial<TestUser> = {}): Promise<T
   await db.insert(schema.users).values({ id, email, displayName });
   await assignServerRole(appContext().asyncDb, id, 'member');
   db.insert(schema.serverSettings)
-    .values({ id: 1, signupMode: 'open' })
+    .values({ id: 1, signupMode: 'open', setupCompletedAt: new Date() })
     .onConflictDoNothing()
     .run();
 
