@@ -22,7 +22,7 @@ interface ProviderResponse {
 }
 
 const S3_CONFIG = { endpoint: 'https://s3.example.com', bucket: 'b', region: 'us-east-1' };
-const S3_SECRETS = { accessKeyId: 'AKIA-TEST', secretAccessKey: 'shh' };
+const S3_SECRETS = { accessKeyId: 'AKIA-TEST', secretAccessKey: 'SECRET-KEY-DO-NOT-ECHO' };
 const LLM_CONFIG = { model: 'gpt-4o-mini', baseUrl: 'https://api.openai.com/v1' };
 
 async function create(body: Record<string, unknown>): Promise<ProviderResponse> {
@@ -55,8 +55,8 @@ describe('provider responses say which secrets are saved, never what they are', 
     expect(created.secretsSet).toEqual(['accessKeyId', 'secretAccessKey']);
     const listRes = await ctx.authed('GET', '/api/v1/providers');
     const listed = await listRes.text();
-    expect(listed).not.toContain('AKIA-TEST');
-    expect(listed).not.toContain('shh');
+    expect(listed).not.toContain(S3_SECRETS.accessKeyId);
+    expect(listed).not.toContain(S3_SECRETS.secretAccessKey);
     const row = (JSON.parse(listed) as DataEnvelope<ProviderResponse[]>).data.find(
       (p) => p.id === created.id
     );
