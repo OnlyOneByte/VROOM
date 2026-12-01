@@ -117,7 +117,12 @@
 	</Button>
 {/snippet}
 
-<Card.Root class={className} onfocusin={() => gate.reveal()}>
+<Card.Root
+	class={className}
+	data-chart-card={title}
+	data-chart-state={isLoading ? 'loading' : error ? 'error' : isEmpty ? 'empty' : 'ready'}
+	onfocusin={() => gate.reveal()}
+>
 	<Card.Header>
 		<div class="flex items-center justify-between gap-2">
 			<div class="min-w-0">
