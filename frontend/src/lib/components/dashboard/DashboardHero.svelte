@@ -153,6 +153,7 @@
 					<div class="flex h-2 w-full gap-1" aria-hidden="true" data-testid="dashboard-split-bar">
 						{#each segments as segment (segment.bucket)}
 							<span
+								data-slot="bar-segment"
 								class="h-full rounded-full"
 								style:width="{segment.share}%"
 								style:background-color={costBucketColor(segment.bucket)}

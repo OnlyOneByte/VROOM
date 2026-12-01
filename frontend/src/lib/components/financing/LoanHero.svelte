@@ -116,6 +116,7 @@
 			<div class="flex h-2 gap-1" aria-hidden="true">
 				{#each split as part (part.key)}
 					<div
+						data-slot="bar-segment"
 						class="rounded-full {part.bar}"
 						style:width="{(part.amount / splitTotal) * 100}%"
 						data-part={part.key}

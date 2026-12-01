@@ -187,6 +187,49 @@ test.describe('Analytics', () => {
 		expect(await page.evaluate(() => window.scrollY)).toBe(0);
 	});
 
+	test('on a phone, the Year in review controls are one row of equal heights', async ({ page }) => {
+		await page.setViewportSize({ width: 375, height: 812 });
+		await mockAnalytics(page);
+		await page.goto('/analytics');
+		await page.getByRole('tab', { name: 'Year in review', exact: true }).click();
+
+		const controls = [
+			page.getByRole('button', { name: /^Cars/ }),
+			page.getByRole('button', { name: 'Share year' }),
+			page.getByRole('combobox', { name: /report year/ })
+		];
+		const boxes = [];
+		for (const control of controls) boxes.push(await control.boundingBox());
+		const heights = boxes.map(box => Math.round(box?.height ?? 0));
+		expect(new Set(heights)).toEqual(new Set([40]));
+		const bottoms = boxes.map(box => Math.round((box?.y ?? 0) + (box?.height ?? 0)));
+		expect(new Set(bottoms).size).toBe(1);
+	});
+
+	test('in forced colors, the Where it went bars keep their track and length', async ({ page }) => {
+		await page.emulateMedia({ forcedColors: 'active' });
+		await mockAnalytics(page);
+		await page.goto('/analytics');
+		await page.getByRole('tab', { name: 'Year in review', exact: true }).click();
+
+		const bars = page.getByRole('list', { name: /Where it went/ });
+		const track = bars.locator('[data-slot="bar-track"]').first();
+		const fill = bars.locator('[data-slot="bar-fill"]').first();
+		const css = (el: typeof track, prop: string) =>
+			el.evaluate((node, p) => getComputedStyle(node).getPropertyValue(p), prop);
+		const canvasText = await page.evaluate(() => {
+			const probe = document.createElement('div');
+			probe.style.cssText = 'forced-color-adjust:none;background-color:CanvasText';
+			document.body.append(probe);
+			const value = getComputedStyle(probe).backgroundColor;
+			probe.remove();
+			return value;
+		});
+		expect(await css(track, 'border-top-width')).toBe('1px');
+		expect(await css(fill, 'background-color')).toBe(canvasText);
+		expect((await fill.boundingBox())?.width ?? 0).toBeGreaterThan(0);
+	});
+
 	for (const [screen, viewport] of [
 		['200% zoom', { width: 640, height: 400 }],
 		['a landscape phone', { width: 844, height: 390 }]
