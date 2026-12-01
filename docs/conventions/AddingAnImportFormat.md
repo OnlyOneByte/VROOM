@@ -1,0 +1,104 @@
+# Adding an import format
+
+An import format reads another app's export, so people can bring their history into VROOM.
+VROOM ships Fuelio, Fuelly, Drivvo and Simply Auto. Any other CSV can still be imported with
+manual column mapping in the dialog. How much work a new format takes depends on its file:
+
+| The export | What it takes |
+|---|---|
+| A CSV with one header row (Fuelly, Drivvo) | **One production file**: an entry in `MAPPING_PRESETS` |
+| A CSV that needs a mapping the presets can't express yet | That entry, plus the new option in `import-mapping.ts`. Simply Auto added date parts, joined trailing cells and service names this way (#2328); per-row cars followed in #2353, which also wired the car column through the route and the dialog, so any preset can use it now |
+| Any other layout (several sections, JSON, …) | **Two production files**: a parser that implements `ImportFormat`, and its line in `IMPORT_FORMATS` |
+
+All of these live in `backend/src/api/expenses/`. Registering the format gives you the rest:
+- detection when someone picks a file;
+- the format's name in the import dialog and its file types in the picker
+  (`GET /expenses/import/formats`);
+- the provider catalog entry (an `import` descriptor in `IMPORT_PROVIDERS`);
+- the import itself: preview, row errors, units, categories and the atomic write.
+
+The frontend needs no change.
+
+## A CSV preset: one production file
+
+Add an entry to `MAPPING_PRESETS` in `import-mapping-presets.ts`. The Fuelly entry:
+
+```ts
+{
+  id: 'fuelly',
+  label: 'Fuelly',
+  signature: ['odometer', 'fillamount'],
+  columns: {
+    date: 'Date',
+    mileage: 'Odometer',
+    volume: 'Fill Amount',
+    amount: 'Price',
+    fuelType: 'Fuel Type',
+    description: 'Notes',
+  },
+  dateFormat: 'mdy',
+  distanceUnit: DistanceUnit.MILES,
+  volumeUnit: VolumeUnit.GALLONS_US,
+  categoryMap: { gas: 'fuel', fuel: 'fuel', service: 'maintenance' },
+  defaultCategory: 'fuel',
+},
+```
+
+| Key | What it does |
+|---|---|
+| `id`, `label` | The format's id (in URLs and the catalog) and the name the dialog shows |
+| `signature` | Header words that identify the file. Headers are lower-cased with everything but letters and digits removed (`Fill Amount` → `fillamount`), and every word must appear in some header. When several presets match, the one with the longest signature wins. Across all formats, the first entry in `IMPORT_FORMATS` whose `detect` matches is used, and the presets come after the other formats. Pick words only this app's export has: `odometer` alone would also claim the Fuelly, Drivvo and Simply Auto exports and any plain expense CSV with an Odometer column |
+| `columns` | Which header feeds each VROOM field (`date`, `vehicle`, `category`, `amount`, `mileage`, `volume`, `fuelType`, `description`, `tags`, `missedFillup`) |
+| `dateFormat` | `iso`, `mdy`, `dmy` or `epoch` |
+| `distanceUnit`, `volumeUnit` | The units the export is in. Values are converted to the target car's units |
+| `categoryMap`, `defaultCategory` | The export's category values mapped to VROOM categories, and the category for a row with none. Unmapped values are listed in the preview, and the person can map them there |
+
+Optional keys for unusual files: `dateParts` (the date split over day, month and year
+columns), `joinTrailingCells` (a free-text last column that may contain unquoted commas),
+`nonFuelDescription` (the column that names a service or expense row) and `sourceVehicleColumn`
+(the column that names the car, for a file with several cars).
+
+## Any other layout: two production files
+
+Write a parser file next to `fuelio-import.ts`, export an `ImportFormat`, and add it to
+`IMPORT_FORMATS`:
+
+| Member | What it must do |
+|---|---|
+| `id`, `label`, `accept` | Id, dialog name and file types (`CSV_ACCEPT` for a CSV) |
+| `vehicleColumn` | Optional: the column that names the car, for a file with several cars. The dialog then explains that each row goes to the car whose nickname, or year, make and model, matches that column, and the preview lists rows with no match |
+| `detect(sample)` | Return true only for this app's export. `sample` is the start of the file, up to `IMPORT_DETECT_SAMPLE_LENGTH` (8192) characters |
+| `toNativeCsv(text, options)` | Return VROOM's own CSV (`csv`), the category values it couldn't map (`unmappedCategories`) and per-row errors (`rowErrors`). Read `options.mapping.targetVehicle` and `options.targetUnitsFor(vehicle)` for the car and its units, apply `options.mapping.categoryMap` (the person's category choices from the preview) over your own mapping, and read dates in `options.timeZone` |
+
+### Rules a format must follow
+
+- **Never let a parse error escape.** A file the format can't read throws a subclass of
+  `CsvMappingError` with a plain message. The import route turns that into a 400. Any other
+  error becomes a 500. `fuelio-import.ts` wraps every `csv-parse` call this way.
+- **Don't claim other files.** `detect` must be false for every other format's export and for a
+  plain expense CSV.
+- **Never import a row wrong.** A row the format can't read becomes a row error with a message,
+  not a guessed value.
+
+## Tests
+
+The **import contract** (`backend/src/test-helpers/provider-contracts/import.ts`) runs on every
+entry in `IMPORT_FORMATS`. Add the format to `IMPORT_SUBJECTS` in
+`backend/src/api/providers/__tests__/provider-contracts.test.ts`: a real sample export, its
+number of rows, and its first row as it should import (category, amount in minor units,
+mileage, volume and date). The coverage test fails until the subject is there. The contract
+checks that the format:
+- recognises its own sample, and the registry picks it for that sample;
+- doesn't claim another format's sample, a plain expense CSV or an empty file;
+- imports its sample as ready rows on the chosen car, with the first row as declared;
+- imports nothing from a file that isn't its export, or fails with a user-facing error;
+- when the file is cut off mid-row, imports no more than the full file and gives every dropped
+  row a message, or fails with a user-facing error.
+
+Give the format its own tests too, for anything the contract doesn't cover, such as category
+mapping, unit conversion and files with several cars. See `import-mapping-presets.test.ts` and
+`fuelio-import.test.ts`.
+
+## Docs
+
+Add the app to the import line in `README.md`.
