@@ -97,6 +97,7 @@ import {
   findImportFormat,
   IMPORT_DETECT_SAMPLE_LENGTH,
   importFormatList,
+  type NativeCsvResult,
 } from './import-mapping-presets';
 import {
   clearFuelFieldsIfNotFuel,
@@ -889,13 +890,13 @@ routes.post(
       const targetUnitsFor = targetUnitsResolver(vehicles);
       try {
         const format = findImportFormat(mapping.source);
-        const result = format
+        const result: NativeCsvResult = format
           ? format.toNativeCsv(csv, { mapping, targetUnitsFor, timeZone })
           : applyMapping(csv, mapping, targetUnitsFor, timeZone);
         importCsv = result.csv;
         unmappedCategories = result.unmappedCategories;
         rowErrors = result.rowErrors;
-        notices = 'notices' in result ? (result.notices ?? []) : [];
+        notices = result.notices ?? [];
       } catch (err) {
         if (err instanceof CsvMappingError) {
           throw new ValidationError(err.message);
