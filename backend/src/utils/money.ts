@@ -249,6 +249,14 @@ export function localeOrDefault(locale: string | null | undefined): string {
   return locale && isValidLocale(locale) ? locale : DEFAULT_LOCALE;
 }
 
+export function formatNumberIn(
+  locale: string,
+  value: number,
+  options?: Intl.NumberFormatOptions
+): string {
+  return value.toLocaleString(locale, options);
+}
+
 export function formatMoneyIn(locale: string, minor: number, currency: string): string {
   return (minor / minorUnitScale(currency)).toLocaleString(locale, currencyFormatOptions(currency));
 }
