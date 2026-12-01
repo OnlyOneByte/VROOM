@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { load, setupAutoSync, requestAutoSync, addNotification, dismissToast } = vi.hoisted(() => ({
-	load: { failures: 0 },
+	load: { failures: 0, gate: null as Promise<void> | null },
 	setupAutoSync: vi.fn(),
 	requestAutoSync: vi.fn(),
 	addNotification: vi.fn(),
 	dismissToast: vi.fn()
 }));
 
-function syncManagerModule() {
+async function syncManagerModule() {
+	if (load.gate) await load.gate;
 	if (load.failures > 0) {
 		load.failures -= 1;
 		throw new Error('Failed to fetch dynamically imported module');
@@ -18,7 +19,7 @@ function syncManagerModule() {
 
 vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore: { addNotification, dismissToast } }));
 
-const { SYNC_RETRY_MS, LOAD_FAILURES_BEFORE_RELOAD, RELOAD_TOAST_ID } =
+const { SYNC_RETRY_MS, LOAD_FAILURES_BEFORE_RELOAD, RELOAD_TOAST_ID, SYNC_WAIT_CAP_MS } =
 	await import('../sync-loader');
 
 let onlineStatus: (typeof import('#lib/stores/offline.svelte.ts'))['onlineStatus'];
@@ -47,6 +48,7 @@ beforeEach(async () => {
 afterEach(() => {
 	process.off('unhandledRejection', unhandled);
 	load.failures = 0;
+	load.gate = null;
 	vi.useRealTimers();
 });
 
@@ -174,6 +176,25 @@ describe('withSyncManager', () => {
 			ranFirst = true;
 		});
 		expect(ranFirst).toBe(true);
+	});
+
+	it('stops waiting for a hung load after the cap, and still runs the action once it loads', async () => {
+		let release = () => {};
+		load.gate = new Promise(resolve => {
+			release = resolve;
+		});
+		let done = false;
+		void withSyncManager(manager => manager.requestAutoSync()).then(() => {
+			done = true;
+		});
+		await vi.advanceTimersByTimeAsync(SYNC_WAIT_CAP_MS - 1);
+		expect(done).toBe(false);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(done).toBe(true);
+		expect(requestAutoSync).not.toHaveBeenCalled();
+		release();
+		await settle();
+		expect(requestAutoSync).toHaveBeenCalledTimes(1);
 	});
 
 	it('swallows a failed load instead of leaving an unhandled rejection', async () => {
