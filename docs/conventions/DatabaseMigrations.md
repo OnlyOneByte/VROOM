@@ -76,20 +76,29 @@ one migration per database instead of one per PR.
      survive as written; nothing is regenerated.
    - The newest squashed snapshot, renamed to `NNNN_snapshot.json`, with `prevId` pointing at
      `main`'s newest snapshot. The other squashed snapshots are deleted.
-   - The journal `when` is the highest squashed `when`. Production, which stopped at `main`'s
-     last migration, applies it; a database that already ran the whole cycle skips it.
+   - The journal `when` is the highest squashed `when`, and always newer than `main`'s last
+     migration. Production, which stopped at `main`'s last migration, applies it; a database
+     that already ran the whole cycle skips it.
+
    A cycle of fewer than two migrations is left alone.
 2. Fold the squashed migrations' `migration-NNNN.test.ts` files into one test for the
    milestone: apply up to `main`'s last migration, seed, apply the milestone.
 3. Run the backend suite on SQLite and Postgres, and open the PR against `dev`. It must change
    no schema; CI's guard rebuilds both databases from the base and from the head and fails on
    any difference.
-4. A local database that ran only part of the cycle skips the milestone too, so delete and
-   recreate it.
+4. A local database that ran only part of the cycle tries to apply the whole milestone and
+   fails on the DDL it already has, so delete and recreate it.
 
-The guard runs in Backend Tests on every PR and push (`bun run db:check-migrations
---shipped origin/main [--base <ref>]`): every journal entry, SQL file and snapshot on `main`
-must be byte-identical on the branch.
+The guard runs in Backend Tests on every PR, push and merge-queue run (`bun run
+db:check-migrations --shipped <ref> [--base <ref>]`; the shipped ref is `origin/main`, or the
+previous `main` on a push to `main`):
+
+- every journal entry, SQL file and snapshot on `main` must be byte-identical on the branch;
+- every migration newer than `main` must have a journal `when` newer than `main`'s last one,
+  or production would skip it;
+- a PR that removes migrations must rebuild the same tables, columns, indexes, constraints,
+  triggers, functions and views as its base on both databases. A merge of `main` into `dev`
+  that brings in a hotfix migration is exempt, since its schema changes by design.
 
 ## Testing migrations
 

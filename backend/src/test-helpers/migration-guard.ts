@@ -18,12 +18,15 @@ import { drizzle as sqliteDrizzle } from 'drizzle-orm/bun-sqlite';
 import { migrate as sqliteMigrate } from 'drizzle-orm/bun-sqlite/migrator';
 import { drizzle as pgDrizzle } from 'drizzle-orm/pglite';
 import { migrate as pgMigrate } from 'drizzle-orm/pglite/migrator';
-import { devOnlyEntries, MIGRATION_DIRS, readJournal } from './migration-squash';
+import { entriesProductionWouldSkip, MIGRATION_DIRS, readJournal } from './migration-squash';
 
 const PG_CATALOG = [
   "SELECT table_name || '.' || column_name || ' ' || data_type || ' ' || is_nullable || ' ' || coalesce(column_default, '-') AS x FROM information_schema.columns WHERE table_schema = 'public'",
   "SELECT indexdef AS x FROM pg_indexes WHERE schemaname = 'public'",
   "SELECT conrelid::regclass::text || ' ' || conname || ' ' || pg_get_constraintdef(oid) AS x FROM pg_constraint WHERE connamespace = 'public'::regnamespace",
+  "SELECT tgrelid::regclass::text || ' ' || pg_get_triggerdef(oid) AS x FROM pg_trigger WHERE NOT tgisinternal AND tgrelid::regclass::text NOT LIKE 'drizzle.%'",
+  "SELECT 'function ' || pg_get_functiondef(oid) AS x FROM pg_proc WHERE pronamespace = 'public'::regnamespace",
+  "SELECT 'view ' || viewname || ' ' || definition AS x FROM pg_views WHERE schemaname = 'public'",
 ];
 
 function filesUnder(dir: string): string[] {
@@ -36,7 +39,12 @@ function filesUnder(dir: string): string[] {
 export function shippedDrift(shippedDir: string, headDir: string): string[] {
   const problems: string[] = [];
   try {
-    devOnlyEntries(readJournal(shippedDir), readJournal(headDir));
+    const skipped = entriesProductionWouldSkip(readJournal(shippedDir), readJournal(headDir));
+    for (const entry of skipped) {
+      problems.push(
+        `${entry.tag} has a journal \`when\` no newer than main's last migration, so production would never apply it; give it a newer \`when\``
+      );
+    }
   } catch (error) {
     problems.push(error instanceof Error ? error.message : String(error));
   }
@@ -49,6 +57,13 @@ export function shippedDrift(shippedDir: string, headDir: string): string[] {
     }
   }
   return problems;
+}
+
+export function newlyShipped(shippedDir: string, baseDir: string): string[] {
+  const inBase = new Set(readJournal(baseDir).entries.map((e) => e.tag));
+  return readJournal(shippedDir)
+    .entries.map((e) => e.tag)
+    .filter((tag) => !inBase.has(tag));
 }
 
 export function removedMigrations(baseDir: string, headDir: string): string[] {
@@ -141,6 +156,13 @@ async function check(shippedRef: string, baseRef: string | undefined, scratch: s
     removedMigrations(join(baseRoot, dir), dir).map((file) => `${dir}/${file}`)
   );
   if (removed.length === 0) return problems;
+  const merged = MIGRATION_DIRS.flatMap((dir) =>
+    newlyShipped(join(shippedRoot, dir), join(baseRoot, dir))
+  );
+  if (merged.length > 0) {
+    console.log(`Merging main's ${merged.join(', ')} in: the schema is expected to change.`);
+    return problems;
+  }
   console.log(`Migrations removed (a squash): ${removed.join(', ')}. Comparing schemas.`);
   return [...problems, ...(await squashSchemaDrift(baseRoot, '.'))];
 }

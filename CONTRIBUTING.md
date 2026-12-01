@@ -39,8 +39,8 @@ Thanks for helping. This page is the short version; the details live in the docs
 
 ## Branches and releases
 
-- `dev` is the default branch. Every pull request, Dependabot's included, targets it and is
-  squash-merged.
+- `dev` is the default branch. Every feature, fix and Dependabot pull request targets it and
+  is squash-merged. Only release, hotfix and merge-back PRs (below) differ.
 - `main` is what production runs. It moves only by a release PR or a hotfix. Images are
   published from `main`, and the deploy fires on a published release whose commit is on
   `main`.
@@ -49,9 +49,11 @@ Thanks for helping. This page is the short version; the details live in the docs
   `dev` and `main` different histories, so the next release PR conflicts, and Release Drafter
   loses the list of merged PRs.
 - **Hotfix:** branch from `main`, open the PR against `main`, then open a PR from `main` to
-  `dev` and merge it with a merge commit. Avoid migrations in a hotfix; one that is needed
-  ships on `main` first and the cycle's `dev`-only migrations are renumbered after it in the
-  merge back.
+  `dev` and merge it with a merge commit. Avoid migrations in a hotfix. If one is needed, the
+  merge back renumbers the cycle's `dev`-only migrations after it and gives each a journal
+  `when` newer than the hotfix's, or production would skip them; the migration guard fails
+  until both are done. Until the merge back lands, every `dev` PR fails the guard too, so
+  merge it back straight away.
 - **Migrations at release:** a migration on `main` never changes, because production has
   applied it. The ones added on `dev` since the last release are folded into one milestone
   migration per database with `bun run db:squash <name>`; see

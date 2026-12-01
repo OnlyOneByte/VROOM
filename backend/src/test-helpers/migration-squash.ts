@@ -58,6 +58,15 @@ export function devOnlyEntries(shipped: Journal, head: Journal): JournalEntry[] 
   return head.entries.slice(shipped.entries.length);
 }
 
+export function lastShippedWhen(shipped: Journal): number {
+  return Math.max(0, ...shipped.entries.map((e) => e.when));
+}
+
+export function entriesProductionWouldSkip(shipped: Journal, head: Journal): JournalEntry[] {
+  const floor = lastShippedWhen(shipped);
+  return devOnlyEntries(shipped, head).filter((e) => e.when <= floor);
+}
+
 function newestSnapshotBefore(dir: string, idx: number): string | undefined {
   const before = readdirSync(join(dir, 'meta'))
     .map((file) => file.match(SNAPSHOT_FILE))
@@ -100,7 +109,7 @@ export function squashFolder(dir: string, shipped: Journal, name: string): Squas
   const merged: JournalEntry = {
     idx: first.idx,
     version: last.version,
-    when: Math.max(...cycle.map((e) => e.when)),
+    when: Math.max(lastShippedWhen(shipped) + 1, ...cycle.map((e) => e.when)),
     tag,
     breakpoints: true,
   };

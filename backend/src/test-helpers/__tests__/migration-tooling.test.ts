@@ -11,7 +11,12 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { removedMigrations, shippedDrift, squashSchemaDrift } from '../migration-guard';
+import {
+  newlyShipped,
+  removedMigrations,
+  shippedDrift,
+  squashSchemaDrift,
+} from '../migration-guard';
 import {
   devOnlyEntries,
   type Journal,
@@ -134,4 +139,58 @@ describe('the migration guard', () => {
     expect(drift.some((line) => line.startsWith('SQLite gained: table users'))).toBe(true);
     expect(drift.every((line) => line.startsWith('SQLite'))).toBe(true);
   }, 120000);
+
+  test('flags a squash that drops a Postgres trigger and its function', async () => {
+    const base = join(root, 'pg-drifted');
+    cpSync(squashed(), base, { recursive: true });
+    const tag = readJournal(join(base, 'drizzle-pg')).entries.at(-1)?.tag;
+    appendFileSync(
+      join(base, 'drizzle-pg', `${tag}.sql`),
+      '--> statement-breakpoint\nDROP TRIGGER "audit_events_append_only" ON "audit_events";--> statement-breakpoint\nDROP FUNCTION "audit_events_append_only"();'
+    );
+    const drift = await squashSchemaDrift(head(), base);
+    expect(drift.length).toBeGreaterThan(0);
+    expect(drift.every((line) => line.startsWith('Postgres lost'))).toBe(true);
+    expect(drift.some((line) => line.includes('TRIGGER audit_events_append_only'))).toBe(true);
+    expect(drift.some((line) => line.startsWith('Postgres lost: function'))).toBe(true);
+  }, 120000);
+
+  test('flags a migration on main that was deleted', () => {
+    const dir = join(root, 'deleted');
+    cpSync(join(squashed(), 'drizzle'), dir, { recursive: true });
+    rmSync(join(dir, '0001_share_invited_email.sql'));
+    expect(shippedDrift(join(shipped(), 'drizzle'), dir)).toEqual([
+      '0001_share_invited_email.sql is on main but missing here',
+    ]);
+  });
+
+  test('flags a migration newer than main whose `when` production would skip', () => {
+    const dir = join(root, 'stale-when');
+    cpSync(join(squashed(), 'drizzle'), dir, { recursive: true });
+    const journal = readJournal(dir);
+    const milestone = journal.entries.at(-1);
+    const floor = readJournal(join(shipped(), 'drizzle')).entries.at(-1)?.when ?? 0;
+    if (milestone) milestone.when = floor;
+    writeFileSync(join(dir, 'meta', '_journal.json'), JSON.stringify(journal, null, 2));
+    const problems = shippedDrift(join(shipped(), 'drizzle'), dir);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain(`${milestone?.tag} has a journal`);
+  });
+
+  test('a squash always gets a `when` newer than main, even after a hotfix', () => {
+    const dir = join(root, 'after-hotfix');
+    cpSync(join(BACKEND, 'drizzle'), dir, { recursive: true });
+    const journal = readJournal(dir);
+    const shippedJournal = { ...journal, entries: journal.entries.slice(0, -CYCLE) };
+    const floor = shippedJournal.entries.at(-1)?.when ?? 0;
+    for (const entry of journal.entries.slice(-CYCLE)) entry.when = floor - 10;
+    writeFileSync(join(dir, 'meta', '_journal.json'), JSON.stringify(journal, null, 2));
+    squashFolder(dir, shippedJournal, 'milestone');
+    expect(readJournal(dir).entries.at(-1)?.when).toBe(floor + 1);
+  });
+
+  test('a merge of main into dev names the migrations it brings in', () => {
+    expect(newlyShipped(join(head(), 'drizzle'), join(shipped(), 'drizzle'))).toHaveLength(CYCLE);
+    expect(newlyShipped(join(shipped(), 'drizzle'), join(head(), 'drizzle'))).toEqual([]);
+  });
 });
