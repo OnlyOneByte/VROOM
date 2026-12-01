@@ -842,6 +842,64 @@ describe('ExpenseForm edit mode', () => {
 		expect(deleteExpense).not.toHaveBeenCalled();
 		resetPendingDeletes();
 	});
+
+	const memberCar = (car: Vehicle, ...permissions: string[]) =>
+		({
+			...car,
+			sharedAccess: { level: 'editor', sharedBy: 'Alex', shareId: 's1' },
+			rules: ['vehicle.read', 'vehicle.expense.read', 'vehicle.expense.write', ...permissions].map(
+				permission => [permission, 'all']
+			)
+		}) as Vehicle;
+
+	async function shownActions(): Promise<{ deletes: boolean }> {
+		await screen.findByRole('button', { name: /save (expense|changes)/i });
+		await vi.waitFor(() => expect(getVehicles).toHaveBeenCalled());
+		await Promise.resolve();
+		return { deletes: screen.queryByRole('button', { name: /^delete$/i }) !== null };
+	}
+
+	test('a member who may add but not delete expenses gets no Delete', async () => {
+		getVehicles.mockResolvedValue([memberCar(CAMRY), LEAF]);
+		await renderEdit();
+
+		expect(await shownActions()).toEqual({ deletes: false });
+	});
+
+	test('a member who may delete only their own entries gets Delete on one they added', async () => {
+		getVehicles.mockResolvedValue([memberCar(CAMRY, 'vehicle.expense.delete_own'), LEAF]);
+		await renderEdit({ ...EXISTING, ownEntry: true });
+
+		expect(await shownActions()).toEqual({ deletes: true });
+	});
+
+	test('a split offers Delete only when every leg may be deleted on its own car', async () => {
+		const legs = [
+			{ ...EXISTING, id: 'e1', groupId: 'g1', groupTotal: 100, splitMethod: 'even' as const },
+			{
+				...EXISTING,
+				id: 'e2',
+				vehicleId: 'v2',
+				groupId: 'g1',
+				groupTotal: 100,
+				splitMethod: 'even' as const
+			}
+		];
+		getSplitExpense.mockResolvedValue({
+			groupId: 'g1',
+			groupTotal: 100,
+			splitMethod: 'even',
+			siblings: legs
+		});
+		getVehicles.mockResolvedValue([CAMRY, memberCar(LEAF)]);
+		await renderEdit(legs[0]!);
+		expect(await shownActions()).toEqual({ deletes: false });
+
+		cleanup();
+		getVehicles.mockResolvedValue([CAMRY, memberCar(LEAF, 'vehicle.expense.delete')]);
+		await renderEdit(legs[0]!);
+		expect(await shownActions()).toEqual({ deletes: true });
+	});
 });
 
 async function scanReceipt(draft: ReceiptDraft): Promise<File> {

@@ -3,7 +3,12 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 import { can, type PackedRules } from '#lib/utils/permissions.ts';
-import { canOnVehicle, type VehicleRule } from '#lib/utils/vehicle-rules.ts';
+import {
+	canOnVehicle,
+	mayDeleteExpenses,
+	spansOtherCars,
+	type VehicleRule
+} from '#lib/utils/vehicle-rules.ts';
 
 const CASES = JSON.parse(
 	readFileSync(
@@ -50,5 +55,50 @@ describe('per-car rules', () => {
 		expect(canOnVehicle({}, 'vehicle.expense.write')).toBe(true);
 		expect(canOnVehicle({ sharedAccess: {} }, 'vehicle.expense.write')).toBe(false);
 		expect(canOnVehicle(null, 'vehicle.read')).toBe(false);
+	});
+});
+
+describe('deleting expenses across cars', () => {
+	const mine = { id: 'mine' };
+	const deletesAll = {
+		id: 'a',
+		sharedAccess: {},
+		rules: [['vehicle.expense.delete', 'all']] as VehicleRule[]
+	};
+	const deletesOwn = {
+		id: 'b',
+		sharedAccess: {},
+		rules: [['vehicle.expense.delete_own', 'all']] as VehicleRule[]
+	};
+	const addsOnly = {
+		id: 'c',
+		sharedAccess: {},
+		rules: [['vehicle.expense.write', 'all']] as VehicleRule[]
+	};
+	const fleet = [mine, deletesAll, deletesOwn, addsOnly];
+
+	test('every leg must be deletable on its own car', () => {
+		expect(mayDeleteExpenses(fleet, [{ vehicleId: 'mine' }, { vehicleId: 'a' }])).toBe(true);
+		expect(mayDeleteExpenses(fleet, [{ vehicleId: 'mine' }, { vehicleId: 'c' }])).toBe(false);
+	});
+
+	test('delete-own allows only what you added', () => {
+		expect(mayDeleteExpenses(fleet, [{ vehicleId: 'b', ownEntry: true }])).toBe(true);
+		expect(mayDeleteExpenses(fleet, [{ vehicleId: 'b' }])).toBe(false);
+	});
+
+	test('a leg on a car not in the list, or no legs at all, is not deletable', () => {
+		expect(mayDeleteExpenses(fleet, [{ vehicleId: 'mine' }, { vehicleId: 'gone' }])).toBe(false);
+		expect(mayDeleteExpenses(fleet, [])).toBe(false);
+	});
+
+	test('a split leg spans other cars when the group total is more than its own amount', () => {
+		expect(spansOtherCars({ vehicleId: 'a', groupId: 'g', groupTotal: 100, amount: 40 })).toBe(
+			true
+		);
+		expect(spansOtherCars({ vehicleId: 'a', groupId: 'g', groupTotal: 40, amount: 40 })).toBe(
+			false
+		);
+		expect(spansOtherCars({ vehicleId: 'a', amount: 40 })).toBe(false);
 	});
 });
