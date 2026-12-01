@@ -12,7 +12,13 @@ import {
 } from '../../db/schema';
 import { CHARGER_TYPES, EXPENSE_CATEGORIES } from '../../db/types';
 import { NotFoundError, ValidationError } from '../../errors';
-import { changeTracker, heavyJobLimiter, rateLimiter, requireAuth } from '../../middleware';
+import {
+  changeTracker,
+  expenseAtCheck,
+  heavyJobLimiter,
+  rateLimiter,
+  requireAuth,
+} from '../../middleware';
 import {
   authorize,
   bodyCarIds,
@@ -64,7 +70,7 @@ import {
 } from '../drivers/attribution';
 import { deleteWithPhotos } from '../photos/photo-service';
 import { reminderTriggerService } from '../reminders/trigger-service';
-import { moneyScaleAtCheck } from '../settings/money-scale';
+import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
 import { DEFAULT_CURRENCY } from '../settings/repository';
 import {
   ownRowActions,
@@ -362,11 +368,22 @@ const fromBodyVehicle: ResourceOf = deferrable(
   (c) => bodyCarIds(c, 'vehicleId')
 );
 
-const fromExpense: ResourceOf = async (c) => {
-  const expense = await repos().expenses.findById(c.req.param('id') ?? '');
-  if (!expense) throw new NotFoundError('Expense');
-  return vehicleResource(expense.vehicleId, expense.createdBy ?? expense.userId);
-};
+async function storedExpense(c: Context, id: string): Promise<Expense | null> {
+  const loaded = expenseAtCheck(c, id);
+  return loaded !== undefined ? loaded : repos().expenses.findById(id);
+}
+
+const fromExpense: ResourceOf = deferrable(
+  async (c) => {
+    const expense = await storedExpense(c, c.req.param('id') ?? '');
+    if (!expense) throw new NotFoundError('Expense');
+    return vehicleResource(expense.vehicleId, expense.createdBy ?? expense.userId);
+  },
+  async (c) => ({
+    expenseId: c.req.param('id') ?? '',
+    plus: c.req.method === 'PUT' ? await bodyCarIds(c, 'vehicleId') : [],
+  })
+);
 
 const fromSplitBody: ResourceOf = async (c) => {
   const { splitConfig } = await readJsonBody<{ splitConfig: SplitConfig }>(c);
@@ -1110,7 +1127,7 @@ routes.get(
   authorize(fromExpense),
   async (c) => {
     const { id } = c.req.valid('param');
-    const expense = await repos().expenses.findById(id);
+    const expense = await storedExpense(c, id);
     if (!expense) throw new NotFoundError('Expense');
     const access = await vehicleAccess(c, expense.vehicleId);
     assertMaySeeExpense(seesFinancials(access), expense);
@@ -1120,6 +1137,37 @@ routes.get(
     });
   }
 );
+
+async function scaleOf(currency: string | null, ownerId: string): Promise<number> {
+  return currency ? minorUnitScale(currency) : repos().preferences.moneyScale(ownerId);
+}
+
+function editedFuelFields(update: Partial<NewExpense>, existing: Expense) {
+  const pick = <K extends 'category' | 'mileage' | 'volume' | 'fuelType'>(key: K) =>
+    update[key] !== undefined ? (update[key] as Expense[K]) : existing[key];
+  return {
+    category: pick('category'),
+    mileage: pick('mileage'),
+    volume: pick('volume'),
+    fuelType: pick('fuelType'),
+  };
+}
+
+function oneStatementEdit(
+  existing: Expense,
+  edit: {
+    odometer: OdometerCheck | null;
+    expectedUpdatedAt: Date | undefined;
+    currency: string | null;
+  }
+): { updatedAt: Date | null; currency: string; fallbackCurrency: string } | null {
+  const { odometer, expectedUpdatedAt, currency } = edit;
+  if (currency === null || odometer !== null || existing.groupId !== null) return null;
+  if (expectedUpdatedAt && expectedUpdatedAt.getTime() !== existing.updatedAt?.getTime()) {
+    return null;
+  }
+  return { updatedAt: existing.updatedAt, currency, fallbackCurrency: DEFAULT_CURRENCY };
+}
 
 async function payerChange(
   c: Context,
@@ -1149,9 +1197,10 @@ routes.put(
     const { id } = c.req.valid('param');
     const { timeZone, expectedUpdatedAt, ...body } = c.req.valid('json');
 
-    const existingExpense = await repos().expenses.findById(id);
+    const existingExpense = await storedExpense(c, id);
     if (!existingExpense) throw new NotFoundError('Expense');
-    const scale = await repos().preferences.moneyScale(existingExpense.userId);
+    const currency = currencyAtCheck(c, existingExpense.userId, existingExpense.vehicleId);
+    const scale = await scaleOf(currency, existingExpense.userId);
     const updateData = expenseFromApi(body, scale);
     const access = await vehicleAccess(c, existingExpense.vehicleId);
     assertMaySeeExpense(writesFinancials(access), existingExpense);
@@ -1184,14 +1233,12 @@ routes.put(
       updateData.vehicleId ?? existingExpense.vehicleId
     );
 
-    const finalCategory =
-      updateData.category !== undefined ? updateData.category : existingExpense.category;
-    const finalMileage =
-      updateData.mileage !== undefined ? updateData.mileage : existingExpense.mileage;
-    const finalVolume =
-      updateData.volume !== undefined ? updateData.volume : existingExpense.volume;
-    const finalFuelType =
-      updateData.fuelType !== undefined ? updateData.fuelType : existingExpense.fuelType;
+    const {
+      category: finalCategory,
+      mileage: finalMileage,
+      volume: finalVolume,
+      fuelType: finalFuelType,
+    } = editedFuelFields(updateData, existingExpense);
 
     validateFuelExpenseData(finalCategory, finalMileage, finalVolume, finalFuelType);
 
@@ -1209,11 +1256,12 @@ routes.put(
       timeZone,
     });
 
-    const updatedExpense = await repos().preferences.writeAtScale(
-      existingExpense.userId,
-      scale,
-      () => repos().expenses.update(id, normalizedUpdate, odometer, expectedUpdatedAt)
-    );
+    const seen = oneStatementEdit(existingExpense, { odometer, expectedUpdatedAt, currency });
+    const updatedExpense =
+      (seen && (await repos().expenses.updateIfUnchanged(id, normalizedUpdate, seen))) ||
+      (await repos().preferences.writeAtScale(existingExpense.userId, scale, () =>
+        repos().expenses.update(id, normalizedUpdate, odometer, expectedUpdatedAt)
+      ));
 
     if (updatedExpense.mileage != null) {
       await reminderTriggerService.recheckMileageReminders(
@@ -1225,7 +1273,7 @@ routes.put(
 
     return c.json({
       success: true,
-      data: rowView(c, updatedExpense, await repos().preferences.moneyScale(updatedExpense.userId)),
+      data: rowView(c, updatedExpense, scale),
       message: 'Expense updated successfully',
     });
   }
@@ -1240,7 +1288,7 @@ routes.delete(
     const { id } = c.req.valid('param');
     const { expectedUpdatedAt } = c.req.valid('query');
 
-    const existingExpense = await repos().expenses.findById(id);
+    const existingExpense = await storedExpense(c, id);
     if (!existingExpense) throw new NotFoundError('Expense');
     const access = await vehicleAccess(c, existingExpense.vehicleId);
     assertMaySeeExpense(writesFinancials(access), existingExpense);
