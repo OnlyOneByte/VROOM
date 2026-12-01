@@ -426,6 +426,31 @@ describe('ShareList managing existing shares', () => {
 		]);
 	});
 });
+describe('ShareList sections', () => {
+	test('with only invitations and no owner row, there is no empty Members heading', async () => {
+		listForVehicle.mockResolvedValue([share({ status: 'pending' })]);
+		mount();
+		await settle();
+
+		expect(screen.getByRole('region', { name: 'Invitations' })).toBeInTheDocument();
+		expect(screen.queryByRole('region', { name: 'Members' })).toBeNull();
+	});
+
+	test('an owner with no display name reads Someone, and the avatar shows the person icon, not an initial', async () => {
+		listForVehicle.mockResolvedValue([]);
+		render(ShareList, {
+			props: { vehicleId: 'v1', vehicleName: 'Daily Driver', owner: { name: null, you: false } }
+		});
+		await settle();
+
+		const members = screen.getByRole('region', { name: 'Members' });
+		const row = within(members).getByRole('listitem');
+		expect(row).toHaveTextContent('Someone');
+		const avatar = row.querySelector('[data-slot="initials-avatar"]');
+		expect(avatar?.textContent?.trim()).toBe('');
+		expect(avatar?.querySelector('svg')).not.toBeNull();
+	});
+});
 describe('ShareList row menus', () => {
 	test("opening another row's menu while one is open leaves the new one open", async () => {
 		listForVehicle.mockResolvedValue([
