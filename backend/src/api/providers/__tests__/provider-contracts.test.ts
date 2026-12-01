@@ -12,6 +12,10 @@ import { startFakeWebDav } from '../../../test-helpers/fake-webdav-server';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { describeDescriptorContract } from '../../../test-helpers/provider-contracts/descriptor';
 import {
+  describeImportContract,
+  type ImportContractSubject,
+} from '../../../test-helpers/provider-contracts/import';
+import {
   describeModelContract,
   type ModelContractSubject,
 } from '../../../test-helpers/provider-contracts/model';
@@ -270,14 +274,72 @@ for (const [capability, table] of Object.entries(REGISTRIES)) {
   }
 }
 
+const FUELIO_EXPORT = `"## Vehicle"
+"Name","Description","DistUnit","FuelUnit","ConsumptionUnit","ImportCSVDateFormat","VIN","Insurance","Plate","Make","Model","Year","TankCount","Tank1Type","Tank2Type"
+"Golf","Daily driver","0","0","2","yyyy-MM-dd","","","ABC-123","Volkswagen","Golf","2018","1","0","0"
+
+"## Log"
+"Data","Odo (km)","Fuel (litres)","Full","Price (optional)","mpg (optional)","latitude (optional)","longitude (optional)","City (optional)","Notes (optional)","Missed","TankNumber","FuelType","VolumePrice","StationID (optional)"
+"2024-01-05","45210","42.10","1","68.90",,,,,"first fill",0,"1","0","1.636",
+"2024-01-19","45620","20.00","0","32.80",,,,,"partial top-up",1,"1","0","1.640",
+
+"## CostCategories"
+"CostTypeID","Name","priority","color"
+"1","Service","0","#795548"
+
+"## Costs"
+"CostTitle","Date","Odo","CostTypeID","Notes","Cost","flag","idR","read","RemindOdo","RemindDate","isTemplate","RepeatOdo","RepeatMonths"
+"Oil change","2024-01-10","45300","1","5W-30","89.00","0","0","1","0","2011-01-01","0","0","0"
+`;
+
+const IMPORT_SUBJECTS: Record<string, ImportContractSubject> = {
+  fuelio: { sample: FUELIO_EXPORT, rows: 3 },
+  fuelly: {
+    sample: [
+      'Date,Odometer,Fill Amount,Price,Fuel Type,Notes',
+      '03/01/2026,30000,9,36.00,Gas,first fill',
+      '03/15/2026,30310,8.5,34.10,Gas,top-up',
+    ].join('\n'),
+    rows: 2,
+  },
+  drivvo: {
+    sample: [
+      'Date,Odometer,Total price,Price per unit,Volume,Type of fuel,Observation',
+      '01/03/2026,48280,52.00,1.53,34,Gas,first fill',
+      '15/03/2026,48790,49.30,1.45,34,Gas,top-up',
+    ].join('\n'),
+    rows: 2,
+  },
+  'simply-auto': {
+    sample: [
+      'Row ID,Vehicle ID,Odometer,Qty,Partial Tank,Missed Fill Up,Total Cost,Distance Travelled,Eff,Octane,Fuel Brand,Filling Station,Notes,Day,Month,Year,Receipt Path,Latitude,Longitude,Record Type,Record Desc',
+      '50088,Ford EcoSport,1000.0,50.0,0,1,4022.5,0.0,0.0,0.0,,MAULI PUMP,,20,1,2020,,0.0,0.0,0,Fuel Record',
+      '50089,Ford EcoSport,1100.0,0.0,0,0,3000.0,0.0,0.0,0.0,null,TALERA FORD,,21,1,2020,,18.66294,73.774527,1,Oil change',
+    ].join('\n'),
+    rows: 2,
+  },
+};
+
+for (const format of IMPORT_FORMATS) {
+  const subject = IMPORT_SUBJECTS[format.id];
+  if (!subject) continue;
+  const others = Object.fromEntries(
+    Object.entries(IMPORT_SUBJECTS).filter(([id]) => id !== format.id)
+  );
+  describeImportContract(`import/${format.id}`, format, subject, others);
+}
+
 describe('provider contract coverage', () => {
-  test('every storage, assistant and receipt-reading provider runs its capability contract', () => {
+  test('every storage, assistant, receipt-reading and import provider runs its capability contract', () => {
     expect([...Object.keys(IN_PROCESS_STORAGE), 's3'].sort()).toEqual(
       Object.keys(STORAGE_PROVIDERS).sort()
     );
     expect(Object.keys(LLM_SUBJECTS).sort()).toEqual(Object.keys(LLM_PROVIDERS).sort());
     expect(Object.keys(VISION_SUBJECTS).sort()).toEqual(Object.keys(VISION_PROVIDERS).sort());
     expect(Object.keys(IMPORT_PROVIDERS)).toEqual(IMPORT_FORMATS.map((format) => format.id));
+    expect(Object.keys(IMPORT_SUBJECTS).sort()).toEqual(
+      IMPORT_FORMATS.map((format) => format.id).sort()
+    );
   });
 });
 

@@ -376,7 +376,7 @@ descriptor. A test checks that every OAuth provider has a custom form entry and 
 entry is a backend storage id.
 Adding a storage provider takes two production files; [Adding a storage provider](conventions/AddingAStorageProvider.md) walks through the WebDAV example.
 Every provider also passes the contract kit for its capability
-(`backend/src/test-helpers/provider-contracts/`: storage, model, auth and descriptor), run by
+(`backend/src/test-helpers/provider-contracts/`: storage, model, auth, import and descriptor), run by
 `provider-contracts.test.ts` and `auth-provider-contracts.test.ts`; both fail when a registry
 entry has no contract subject.
 
