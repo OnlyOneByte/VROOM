@@ -780,7 +780,8 @@ An admin chooses who can create an account. The setting lives in Settings → Se
 - **The first account** on an empty server always becomes admin, in any mode, and the server starts in **invite only**. With `ADMIN_EMAILS` set, only a listed email becomes that first admin; anyone else is held to the mode.
 - **A SQLite server that already had accounts before sign-up modes existed** keeps **open** sign-up
   (the migration that adds sign-up modes sets it only for such a database). Every other server,
-  including any on Postgres, starts in **invite only**. At the first startup its oldest account that is neither disabled nor waiting becomes admin. With `ADMIN_EMAILS` set, startup assigns no one: the first listed account to sign in with that verified email becomes admin. This happens once: a server whose admin is later removed gets no new one by itself.
+  including any on Postgres, starts in **invite only**. On a server that keeps open sign-up, at the first startup after the
+  upgrade its oldest account that is neither disabled nor waiting becomes admin. With `ADMIN_EMAILS` set, startup assigns no one: the first listed account to sign in with that verified email becomes admin. This happens once: a server whose admin is later removed gets no new one by itself.
 - **Allowed email domains:** when the list is set, only those exact domains can sign up, so `example.com` doesn't admit `sub.example.com`. A server invite from an admin still admits any email; a vehicle-share invite doesn't.
 - **Server invites:** an admin invites an email for 1 to 90 days, 7 by default. An invite works once, matches the email exactly (lower-cased), and can be revoked while it is open. A closed server refuses invites too.
 - **A refused sign-in** creates no account and returns to the sign-in page with `auth_error=signup_closed`, `signup_invite_required` or `signup_domain_not_allowed`.

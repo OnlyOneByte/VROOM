@@ -78,8 +78,8 @@ Notes:
   theme's dashboard in dark mode, and every other theme's dashboard in light and dark mode.
 - Chart colors come from `utils/chart-colors`: series `CHART_COLORS[i % CHART_COLORS.length]`
   (8 colors), category `getCategoryChartColor` (badges use `getCategoryBadgeClasses` from
-  `utils/expense-helpers`; both derive from the one assignment in `EXPENSE_CATEGORY_INFO`, `constants/expense-categories`), chart
-  config `buildChartConfig`.
+  `utils/expense-helpers`; both derive from the one assignment in `EXPENSE_CATEGORY_INFO`,
+  `constants/expense-categories`), chart config `buildChartConfig`.
 
 ## Spacing, typography, layout scale
 
@@ -122,7 +122,7 @@ These rules live in the UI design guide, `UIQuality.md` (*Layout and spacing*, *
 | Form page wrapper | `common/form-layout.svelte` | wraps form content centered |
 | Form actions | `common/form-action-bar.svelte` | `children` (Snippet: the Save and Cancel buttons). Sticks to the bottom of the screen below `lg` and on short screens, and sits under the form otherwise; while it sticks, toasts rise above it |
 | Load error with Retry | `common/LoadErrorCard.svelte` | `title`, `message`, `onRetry` (may be async), `compact?` (inside dialogs and cards), `onRecovered?` (where focus goes after a successful retry, when the default doesn't fit), `data-testid?`. Owns the alert role, the busy Retry and the focus after a retry; never hand-write a load error (`no-hand-written-load-error.test.ts`, UIQuality.md) |
-| Money amount | `common/MoneyInput.svelte` | `id`, `bind:value`, `currency?` (defaults to the user's), `min?`, `required?`, `onblur?`, `aria-invalid`, `aria-describedby`. The currency symbol inside the field, the currency named for screen readers, and the step that fits the currency's minor unit |
+| Money amount | `common/MoneyInput.svelte` | `id`, `bind:value`, `bind:ref?`, `currency?` (defaults to the user's), `min?`, `required?`, `onblur?`, `aria-invalid`, `aria-describedby`. The currency symbol inside the field, the currency named for screen readers, and the step that fits the currency's minor unit |
 | Segmented choice | `common/Segmented.svelte` | `value`, `options` (`{ value, label }[]`), `label` (accessible name), `onValueChange?`, `readonly?`, `class?`. A radio group drawn as pills, for a few short options |
 | No vehicles yet | `common/NoVehiclesEmptyState.svelte` | `description`, `level?`. The "Add a vehicle first" empty state with an Add vehicle button; build the description with `addVehicleFirstTo('…')` |
 | Wordmark (app header) | `common/Wordmark.svelte` | `href?`, `label?` (accessible name, default "VROOM home"), `class?` — the spaced "VROOM" with the accent O, as a focus-ringed link when `href` is set and plain text otherwise; used alone, with no icon, in the app nav, sign-in and landing headers. Never hand-write it (`wordmark.test.ts`) |

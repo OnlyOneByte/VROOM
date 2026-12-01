@@ -14,7 +14,8 @@ stubbed VROOM module means the test exercises a hand-written *re-implementation*
 instead of the shipping code.
 
 **Rule: never `mock.module` a VROOM module.** Mocking a *third-party* package you
-never test directly is tolerable, but the tree has no `mock.module` calls left. Prefer the patterns below.
+never test directly is tolerable, but the tree has no `mock.module` calls left.
+Prefer the patterns below.
 
 ## Pattern 1 — constructor-inject the client (SDK-object APIs)
 
