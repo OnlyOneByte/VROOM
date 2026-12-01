@@ -1241,4 +1241,28 @@ describe('ExpenseForm financing and insurance links', () => {
 		await fireEvent.click(screen.getByRole('button', { name: /Back to Expenses/ }));
 		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/vehicles/v1'));
 	});
+
+	test('an insurance-managed split offers no Force delete when a leg may not be deleted', async () => {
+		const legs = [insuranceLeg('ins-1', 'v1', 300), insuranceLeg('ins-2', 'v2', 300)];
+		getExpense.mockResolvedValue(legs[0]!);
+		getSplitExpense.mockResolvedValue({
+			groupId: 'g-ins',
+			groupTotal: 600,
+			splitMethod: 'even',
+			siblings: legs
+		});
+		getVehicles.mockResolvedValue([
+			CAMRY,
+			{
+				...LEAF,
+				sharedAccess: { level: 'viewer', sharedBy: 'Alex', shareId: 's1' },
+				rules: [['vehicle.read', 'all']]
+			} as Vehicle
+		]);
+		render(ExpenseForm, { props: { expenseId: 'ins-1', returnTo: '/vehicles/v1' } });
+
+		await screen.findByRole('heading', { name: 'Insurance expense' });
+		expect(screen.getByRole('button', { name: /Back to Expenses/ })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: /Force delete/ })).toBeNull();
+	});
 });

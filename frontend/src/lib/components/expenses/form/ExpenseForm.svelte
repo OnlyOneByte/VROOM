@@ -73,7 +73,6 @@
 	import { deleteExpense, submitExpense } from './expense-form/expense-form-actions';
 	import { saveQueuedExpense } from './expense-form/requeue-expense';
 	import { buildDuplicateQuery } from './expense-form/expense-navigation';
-	import InsuranceManagedView from './expense-form/InsuranceManagedView.svelte';
 	import VehicleSelectField from './expense-form/VehicleSelectField.svelte';
 	import SplitVehiclePicker from './expense-form/SplitVehiclePicker.svelte';
 	import MileageField from './expense-form/MileageField.svelte';
@@ -656,17 +655,19 @@
 			/>
 		</div>
 	{:else if form.isInsuranceManaged}
-		<InsuranceManagedView
-			category={form.formData.category}
-			amount={form.formData.amount}
-			date={form.formData.date}
-			description={form.formData.description}
-			tags={form.formData.tags}
-			photoEntityId={photoEntityIdForInsurance}
-			isDeleting={form.isDeleting}
-			onBack={handleBack}
-			onForceDelete={mayDelete ? confirmDelete : undefined}
-		/>
+		{#await import('./expense-form/InsuranceManagedView.svelte') then { default: InsuranceManagedView }}
+			<InsuranceManagedView
+				category={form.formData.category}
+				amount={form.formData.amount}
+				date={form.formData.date}
+				description={form.formData.description}
+				tags={form.formData.tags}
+				photoEntityId={photoEntityIdForInsurance}
+				isDeleting={form.isDeleting}
+				onBack={handleBack}
+				onForceDelete={mayDelete ? confirmDelete : undefined}
+			/>
+		{/await}
 	{:else if form.vehiclesError}
 		<div class="space-y-6">
 			<ExpenseFormHeader
