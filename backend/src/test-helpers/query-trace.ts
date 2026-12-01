@@ -1,7 +1,7 @@
 import { appContext } from '../app-context';
 import { OPENING, TRANSACTION_CONTROL } from '../db/async-sqlite';
 import * as schema from '../db/schema';
-import { traceStatements } from '../db/statement-count';
+import { currentTrace, type LiveTrace, traceStatements } from '../db/statement-count';
 import { assignServerRole } from '../permissions/grants';
 import { type DataEnvelope, json, ON_POSTGRES, type TestApp } from './http-client';
 import type { Members } from './members';
@@ -19,9 +19,10 @@ export interface QueryTrace {
   status: number;
   statements: number;
   roundTrips: number;
-  afterResponse: number;
+  detached: number;
   repeated: { sql: string; times: number }[];
   sql: string[];
+  detachedSql: string[];
 }
 
 const CARS = [
@@ -30,6 +31,7 @@ const CARS = [
   { make: 'Tesla', model: 'Model 3', year: 2023, vehicleType: 'electric' },
   { make: 'Kia', model: 'Soul', year: 2020 },
 ];
+export const AUDIT_CARS = CARS.length + 1;
 const CATEGORIES = ['fuel', 'maintenance', 'insurance', 'parking', 'tolls', 'misc'];
 const SPAN_MS = Date.UTC(2024, 4, 31) - Date.UTC(2020, 0, 1);
 const CHUNK = 250;
@@ -80,17 +82,22 @@ export async function traceRequest(
   send: () => Promise<Response>,
   warm = true
 ): Promise<QueryTrace> {
-  if (warm) await (await send()).arrayBuffer();
-  const { result, sent } = await traceStatements(async () => {
+  if (warm) {
+    const warmed = await traceStatements(async () => (await send()).arrayBuffer());
+    await settleDetached(warmed.live);
+  }
+  let responsePath = 0;
+  const { result, live } = await traceStatements(async () => {
     const res = await send();
+    responsePath = currentTrace()?.sent.length ?? 0;
     await res.arrayBuffer();
     return res.status;
   });
-  const beforeResponse = sent.length;
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  const sql = sent.map(oneLine);
+  await settleDetached(live);
+  const all = live.sent.map(oneLine);
+  const sql = all.slice(0, responsePath);
   const times = new Map<string, number>();
-  for (const text of sql) if (!isControl(text)) times.set(text, (times.get(text) ?? 0) + 1);
+  for (const text of all) if (!isControl(text)) times.set(text, (times.get(text) ?? 0) + 1);
   const repeated = [...times]
     .filter(([, n]) => n > 1)
     .map(([text, n]) => ({ sql: text, times: n }))
@@ -99,10 +106,25 @@ export async function traceRequest(
     status: result,
     statements: sql.filter((text) => !isControl(text)).length,
     roundTrips: sql.length,
-    afterResponse: sql.length - beforeResponse,
+    detached: all.length - sql.length,
     repeated,
     sql,
+    detachedSql: all.slice(responsePath),
   };
+}
+
+const QUIET_TURNS = 3;
+const MAX_TURNS = 10_000;
+
+async function settleDetached(live: LiveTrace): Promise<void> {
+  let quiet = 0;
+  for (let turn = 0; quiet < QUIET_TURNS; turn++) {
+    if (turn > MAX_TURNS) throw new Error('Detached database work never settled');
+    const sentBefore = live.sent.length;
+    await new Promise((resolve) => setImmediate(resolve));
+    const idle = live.pending === 0 && live.sent.length === sentBefore;
+    quiet = idle ? quiet + 1 : 0;
+  }
 }
 
 const EXPLAINABLE = /^(select|with|update|delete)\b/i;

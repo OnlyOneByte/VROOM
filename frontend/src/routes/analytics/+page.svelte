@@ -336,7 +336,7 @@
 				{/if}
 			</Tabs.List>
 
-			{#if !noVehicles && activeTab !== 'explore'}
+			{#if !noVehicles && activeTab !== 'explore' && activeTab !== 'year-end'}
 				{@render filterChips(false)}
 			{/if}
 
@@ -458,6 +458,7 @@
 						</div>
 					{:then { default: YearEndTab }}
 						<YearEndTab
+							filters={noVehicles ? undefined : exploreFilterChips}
 							{vehicleIds}
 							ownVehicleIds={vehicles.filter(v => !v.sharedAccess).map(v => v.id)}
 						/>

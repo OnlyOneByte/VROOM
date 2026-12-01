@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { Check } from '@lucide/svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import * as Card from '#lib/components/ui/card/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { paramRoutes } from '#lib/routes.ts';
@@ -12,9 +13,11 @@
 
 	interface Props {
 		notifications: ShareNotification[];
+		loadError: string | null;
+		onRetry: () => void;
 	}
 
-	let { notifications }: Props = $props();
+	let { notifications, loadError, onRetry }: Props = $props();
 
 	let readIds = $state<string[]>([]);
 	let unread = $derived(notifications.filter(n => !n.isRead && !readIds.includes(n.id)));
@@ -46,7 +49,9 @@
 	}
 </script>
 
-{#if unread.length > 0}
+{#if loadError}
+	<LoadErrorCard compact title="Couldn't load your sharing updates" message={loadError} {onRetry} />
+{:else if unread.length > 0}
 	<Card.Root class="gap-3 py-5" data-testid="sharing-updates">
 		<Card.Header class="flex flex-row flex-wrap items-center justify-between gap-2 px-5">
 			<Card.Title level={2} class="text-lg">Sharing updates</Card.Title>

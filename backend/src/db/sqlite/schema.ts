@@ -710,7 +710,7 @@ export const shareNotifications = sqliteTable(
       .references(() => vehicles.id, { onDelete: 'cascade' }),
     kind: text('kind', { enum: ['invited', 'accepted', 'role_changed', 'removed'] }).notNull(),
     vehicleName: text('vehicle_name').notNull(),
-    personName: text('person_name'),
+    personId: text('person_id').references(() => users.id, { onDelete: 'set null' }),
     level: text('level'),
     isRead: integer('is_read', { mode: 'boolean' }).notNull().default(false),
     createdAt: integer('created_at', { mode: 'timestamp_ms' })
