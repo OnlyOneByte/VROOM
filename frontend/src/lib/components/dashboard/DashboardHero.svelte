@@ -2,7 +2,7 @@
 	import { onMount, type Snippet } from 'svelte';
 	import { ChevronDown } from '@lucide/svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
-	import { SELECT_TRIGGER_CLASS } from '#lib/components/ui/select/trigger-class.ts';
+	import { SELECT_TRIGGER_CLASS } from './period-trigger-class.ts';
 	import HeroFigure from '#lib/components/common/hero-figure.svelte';
 	import { cn } from '#lib/utils.js';
 	import { loadWhenIdle } from '#lib/utils/idle.ts';
