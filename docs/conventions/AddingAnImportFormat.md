@@ -7,7 +7,7 @@ manual column mapping in the dialog. How much work a new format takes depends on
 | The export | What it takes |
 |---|---|
 | A CSV with one header row (Fuelly, Drivvo) | **One production file**: an entry in `MAPPING_PRESETS` |
-| A CSV that needs a mapping the presets can't express yet | That entry, plus the new option in `import-mapping.ts`. Simply Auto added date parts, joined trailing cells and service names this way; per-row cars came later, and also wired the car column through the route and the dialog, so any preset can use it now |
+| A CSV that needs a mapping the presets can't express yet | That entry, plus the new option in `import-mapping.ts`. Simply Auto added date parts, joined trailing cells and service names this way; per-row cars came later. That change also wired the car column through the route and the dialog, so any preset can use it now |
 | Any other layout (several sections, JSON, …) | **Two production files**: a parser that implements `ImportFormat`, and its line in `IMPORT_FORMATS` |
 
 All of these live in `backend/src/api/expenses/`. Registering the format gives you the rest:

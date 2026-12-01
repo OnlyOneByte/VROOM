@@ -65,9 +65,10 @@ export class EntityRepository extends BaseRepository<Entity, NewEntity> {
 }
 ```
 
-Don't export an instance. Register the repository in `contextOn` (`backend/src/app-context.ts`), which both
-`createAppContext` and `createPostgresAppContext` use, and call it as `repos().entity.findByUserId(...)`; tests build `createAppContext(sqlite)` on their
-own connection. Code outside a repository that needs the database itself uses
+Don't export an instance. Register the repository in `contextOn` (`backend/src/app-context.ts`),
+which both `createAppContext` and `createPostgresAppContext` use, and call it as
+`repos().entity.findByUserId(...)`; tests build `createAppContext(sqlite)` on their own
+connection. Code outside a repository that needs the database itself uses
 `appContext().asyncDb`, inside a function, never at module scope. Only the context factory and the
 DB tooling call `getDb()`, which opens the database on first call; `db-access-ratchet.test.ts`
 fails on any other call and on any module-level repository instance: a top-level `const`/`let`
@@ -129,7 +130,10 @@ need; don't reshape a repository to qualify.
   secure-headers are applied once in `app.ts` — don't re-apply per domain.
 - Scoped limiters come from `CONFIG.rateLimit` (`auth`, `calendar`, `sync`, `backup`, `restore`,
   `trigger`, `receiptScan`, `receiptDrafts`, `assistant`, `expenseImport`, `importPreview`,
-  `photoUpload`, `providerTest`) and are applied in the owning `routes.ts`. A config entry nothing applies is a bug.
+  `photoUpload`, `providerTest`) and are applied by the domain that owns the route, usually in
+  its `routes.ts` (the photo and receipt ones live in `photos/helpers.ts`,
+  `photos/receipt-drafts-route.ts` and `providers/vlm-routes.ts`). A config entry nothing applies
+  is a bug.
 - `idempotency({ required })` replays a cached 2xx JSON body per `Idempotency-Key`
   (`sync/routes.ts`); a non-JSON 2xx is intentionally left uncached.
 

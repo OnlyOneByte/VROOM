@@ -83,7 +83,7 @@ Route strings live in `#lib/routes.ts` (`routes` for static, `paramRoutes` for p
 | `stores/` | Rune-based state modules (`app.svelte.ts`, `auth.svelte.ts`, `offline.svelte.ts`, `provider-catalog.svelte.ts`, `settings.svelte.ts`, `theme.svelte.ts`) — not `svelte/store` writables |
 | `types/` | TypeScript type definitions (main barrel: `types/index.ts`) |
 | `utils/` | Shared utility functions (formatters, validation, filters, calculations) |
-| `constants/` | App constants: `auth-providers.ts`, `currencies.ts`, `expense-categories.ts`, `limits.ts`, `messages.ts`, `providers.ts`, `regions.ts`, `time-periods.ts`, `ui.ts` |
+| `constants/` | App constants: `auth-providers.ts`, `currencies.ts`, `expense-categories.ts`, `limits.ts`, `messages.ts`, `providers.ts`, `regions.ts`, `time-periods.ts`, `ui.ts`, `vehicle-catalog.json` |
 | `hooks/` | Svelte 5 reactive hooks (e.g., `is-mobile.svelte.ts`) |
 | `theme/` | Theme registry and color-space helpers |
 

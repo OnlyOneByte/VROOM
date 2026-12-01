@@ -86,8 +86,9 @@ The other protocols are faked at the wire, so the shipping client code runs unch
 - `fake-webdav-server.ts`: `startFakeWebDav()` serves an in-memory WebDAV folder on
   `127.0.0.1` with Basic auth, and records every request (method, path, auth header,
   length). The storage provider tests and the provider contracts use it.
-- `fake-oidc-issuer.ts`: `startFakeOidcIssuer(user)` serves discovery, authorize, token
-  and userinfo for one user on `127.0.0.1`, and records the token requests. The OIDC
+- `fake-oidc-issuer.ts`: `startFakeOidcIssuer(user)` serves discovery, the token
+  endpoint and userinfo for one user on `127.0.0.1`, and records the token requests. It
+  only names `/authorize` in the discovery document and doesn't serve it. The OIDC
   sign-in tests use it.
 - `fake-ocr.ts`: `fakeOcrWorker()` stands in for the tesseract.js worker and returns fixed
   text for the receipt fixtures. `preload.ts` installs it before every test, so no test
