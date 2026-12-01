@@ -56,9 +56,10 @@ function resolve(frame) {
 const byFile = new Map();
 const byFn = new Map();
 const byOwner = new Map();
+const byOwnerFn = new Map();
 const add = (map, key, ms) => map.set(key, (map.get(key) ?? 0) + ms);
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.VITALS_CHROMIUM || undefined });
 for (let i = 0; i < runs; i++) {
 	const context = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 2, isMobile: true });
 	await context.addCookies([{ name: 'auth_session', value: session, domain: '127.0.0.1', path: '/' }]);
@@ -84,7 +85,7 @@ for (let i = 0; i < runs; i++) {
 		}
 		return '(no src frame)';
 	};
-	const bigTasks = long.filter(l => l[0] < zero).sort((a, b) => b[1] - a[1]).slice(0, 2);
+	const bigTasks = long.filter(l => l[0] < zero);
 	for (const [start, dur] of bigTasks) {
 		const owners = new Map();
 		let tt = profile.startTime;
@@ -93,6 +94,7 @@ for (let i = 0; i < runs; i++) {
 			const at = (tt - profile.startTime) / 1000;
 			if (at < start || at > start + dur) continue;
 			add(owners, ownerOf(profile.samples[s]), (profile.timeDeltas[s + 1] ?? 0) / 1000);
+			if (process.env.OWNER && ownerOf(profile.samples[s]) === process.env.OWNER) { const r = resolve(nodes.get(profile.samples[s]).callFrame); add(byOwnerFn, `${r.file} ${r.fn}`, (profile.timeDeltas[s + 1] ?? 0) / 1000); }
 		}
 		const list = [...owners].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => `${Math.round(v)} ${k}`);
 		console.log(`  long task @${start} (${dur} ms) by owner: ${list.join(' | ')}`);
@@ -129,3 +131,4 @@ console.log('\nTWO BIGGEST LONG TASKS, BY SOURCE OWNER (ms per load)');
 for (const line of top(byOwner, 20)) console.log(line);
 console.log('\nSELF TIME BY FUNCTION');
 for (const line of top(byFn, 30)) console.log(line);
+console.log('\nOWNER FNS'); for (const line of top(byOwnerFn, 25)) console.log(line);
