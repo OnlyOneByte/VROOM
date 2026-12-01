@@ -79,6 +79,8 @@ describe('the one-statement expense insert', () => {
     expect(
       await repo.createIfCurrency(full({ clientId: 'e', expenseAmount: 1 }), 'USD', 'USD')
     ).toBeNull();
-    expect((await rows()).map((row) => [row.id, row.expenseAmount])).toEqual([[first?.id, 4250]]);
+    expect((await rows()).map((row) => [row.id, row.expenseAmount])).toEqual([
+      [first?.id as string, 4250],
+    ]);
   });
 });

@@ -85,7 +85,6 @@ src/api/drivers/__tests__/member-row-view.test.ts
 src/api/drivers/__tests__/split.test.ts
 src/api/expenses/__tests__/charger-type.test.ts
 src/api/expenses/__tests__/count-http.test.ts
-src/api/expenses/__tests__/create-currency-race-http.test.ts
 src/api/expenses/__tests__/create-if-currency.test.ts
 src/api/expenses/__tests__/date-range-boundary.test.ts
 src/api/expenses/__tests__/delete-photo-atomicity.test.ts

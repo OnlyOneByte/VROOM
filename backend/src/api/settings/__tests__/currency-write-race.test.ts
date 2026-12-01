@@ -45,11 +45,41 @@ describe('a currency change landing between a write reading the scale and saving
         return scale;
       });
       try {
-        const raced = await ctx.authed('POST', '/api/v1/expenses', expenseBody());
+        const raced = await ctx.authed('POST', '/api/v1/expenses', {
+          ...expenseBody(),
+          mileage: 1000,
+        });
         expect(raced.status).toBe(201);
         expect((await sent.change)?.status).toBe(200);
       } finally {
         spy.mockRestore();
+      }
+      expect(await storedAmounts()).toEqual([30]);
+    },
+    RACE_TIMEOUT_MS
+  );
+
+  test(
+    'a change after the permission check makes the one-statement save fall back',
+    async () => {
+      const expenses = repos().expenses;
+      const insert = expenses.createIfCurrency.bind(expenses);
+      const sent: { change?: Response; direct?: unknown } = {};
+      const direct = spyOn(expenses, 'createIfCurrency').mockImplementation(async (...args) => {
+        sent.change = await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'JPY' });
+        sent.direct = await insert(...args);
+        return sent.direct as Awaited<ReturnType<typeof insert>>;
+      });
+      const fallback = spyOn(repos().preferences, 'writeAtCurrentScale');
+      try {
+        const raced = await ctx.authed('POST', '/api/v1/expenses', expenseBody());
+        expect(raced.status).toBe(201);
+        expect(sent.change?.status).toBe(200);
+        expect(sent.direct).toBeNull();
+        expect(fallback).toHaveBeenCalledTimes(1);
+      } finally {
+        direct.mockRestore();
+        fallback.mockRestore();
       }
       expect(await storedAmounts()).toEqual([30]);
     },
