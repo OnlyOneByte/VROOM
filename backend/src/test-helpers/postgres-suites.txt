@@ -121,6 +121,7 @@ src/api/expenses/__tests__/split-service.property.test.ts
 src/api/expenses/__tests__/stale-write.test.ts
 src/api/expenses/__tests__/summary-cost-buckets.test.ts
 src/api/expenses/__tests__/summary-http.test.ts
+src/api/expenses/__tests__/summary-parity.test.ts
 src/api/expenses/__tests__/update-clear-description.test.ts
 src/api/expenses/__tests__/update-preserves-tags.test.ts
 src/api/expenses/__tests__/update-unlink-financing.test.ts
