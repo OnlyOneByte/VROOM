@@ -1,6 +1,7 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { ForbiddenError, NotFoundError } from '../errors';
 import { hasDeferredSession, resolveDeferredSession } from '../middleware/auth';
+import { readJsonBody } from '../utils/request-body';
 import { loadResolver, requestResolver } from './grants';
 import type { Decision, Resource } from './resolve';
 import { isPublicRule, ROUTE_PERMISSIONS, type RouteRule } from './route-map';
@@ -45,9 +46,20 @@ function checkRule(c: Context, rule: RouteRule, resource: Resource): void {
   for (const permission of permissions) requireCan(c, permission, resource);
 }
 
-async function resourcesOf(c: Context, resourceOf: ResourceOf): Promise<Resource[]> {
-  const found = await resourceOf(c);
-  return Array.isArray(found) ? found : [found];
+type CarsFromRequest = (c: Context) => string[] | Promise<string[]>;
+
+export const MAX_CARS_BEFORE_SESSION = 50;
+
+const carsBeforeSession = new WeakMap<ResourceOf, CarsFromRequest>();
+const deferrableChecks = new WeakSet<MiddlewareHandler>();
+
+export function deferrable<T extends ResourceOf>(resourceOf: T, carsOf: CarsFromRequest): T {
+  carsBeforeSession.set(resourceOf, carsOf);
+  return resourceOf;
+}
+
+export function isDeferrableCheck(handler: unknown): boolean {
+  return deferrableChecks.has(handler as MiddlewareHandler);
 }
 
 async function checkDeferredSession(
@@ -55,13 +67,13 @@ async function checkDeferredSession(
   resourceOf: ResourceOf
 ): Promise<Response | undefined> {
   if (!hasDeferredSession(c)) return undefined;
-  const resources = await resourcesOf(c, resourceOf);
-  const vehicleIds = resources.flatMap((r) => (r.kind === 'vehicle' ? [r.vehicleId] : []));
-  return resolveDeferredSession(c, vehicleIds);
+  const carsOf = carsBeforeSession.get(resourceOf);
+  const cars = [...new Set(carsOf ? await carsOf(c) : [])];
+  return resolveDeferredSession(c, cars.length <= MAX_CARS_BEFORE_SESSION ? cars : []);
 }
 
 export function authorize(resourceOf: ResourceOf): MiddlewareHandler {
-  return async function authorized(c, next) {
+  const authorized: MiddlewareHandler = async (c, next) => {
     const limited = await checkDeferredSession(c, resourceOf);
     if (limited) return limited;
     const rule = routeRuleOf(c);
@@ -73,16 +85,50 @@ export function authorize(resourceOf: ResourceOf): MiddlewareHandler {
     for (const resource of resources) checkRule(c, rule, resource);
     await next();
   };
+  if (carsBeforeSession.has(resourceOf)) deferrableChecks.add(authorized);
+  return authorized;
 }
 
-export const ownAccount: ResourceOf = (c) => ({ kind: 'account', userId: c.get('user').id });
+const noCars = () => [];
+
+export const ownAccount: ResourceOf = deferrable(
+  (c) => ({ kind: 'account', userId: c.get('user').id }),
+  noCars
+);
+
+export const serverResource: ResourceOf = deferrable(() => ({ kind: 'server' }), noCars);
 
 export function vehicleOrOwnAccount(vehicleId: string | undefined, c: Context): Resource {
   return vehicleId ? { kind: 'vehicle', vehicleId } : { kind: 'account', userId: c.get('user').id };
 }
 
+export function queryVehicleOrOwnAccount(name = 'vehicleId'): ResourceOf {
+  return deferrable(
+    (c) => vehicleOrOwnAccount(c.req.query(name), c),
+    (c) => {
+      const id = c.req.query(name);
+      return id ? [id] : [];
+    }
+  );
+}
+
+export async function bodyCarIds(c: Context, key: string): Promise<string[]> {
+  let body: unknown;
+  try {
+    body = await readJsonBody(c);
+  } catch {
+    return [];
+  }
+  const value = body && typeof body === 'object' ? (body as Record<string, unknown>)[key] : null;
+  const ids = Array.isArray(value) ? value : [value];
+  return ids.filter((id): id is string => typeof id === 'string' && id.length > 0);
+}
+
 export function vehicleParam(name: string): ResourceOf {
-  return (c) => ({ kind: 'vehicle', vehicleId: c.req.param(name) ?? '' });
+  return deferrable(
+    (c) => ({ kind: 'vehicle', vehicleId: c.req.param(name) ?? '' }),
+    (c) => [c.req.param(name) ?? '']
+  );
 }
 
 export function vehicleEntry(

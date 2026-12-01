@@ -8,11 +8,13 @@ import { NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, rateLimiter, requireAuth } from '../../middleware';
 import {
   authorize,
+  bodyCarIds,
+  deferrable,
   ownAccount,
+  queryVehicleOrOwnAccount,
   type ResourceOf,
   requireCan,
   vehicleEntry,
-  vehicleOrOwnAccount,
 } from '../../permissions/authorize';
 import { loadResolver, vehicleResources } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
@@ -113,10 +115,12 @@ async function requireExistingReminderWrite(
 
 const vehicleResource = (vehicleId: string): Resource => ({ kind: 'vehicle', vehicleId });
 
-const fromQueryVehicle: ResourceOf = (c) => vehicleOrOwnAccount(c.req.query('vehicleId'), c);
+const fromQueryVehicle = queryVehicleOrOwnAccount();
 
-const fromBodyVehicles: ResourceOf = async (c) =>
-  (await readJsonBody<{ vehicleIds: string[] }>(c)).vehicleIds.map(vehicleResource);
+const fromBodyVehicles: ResourceOf = deferrable(
+  async (c) => (await readJsonBody<{ vehicleIds: string[] }>(c)).vehicleIds.map(vehicleResource),
+  (c) => bodyCarIds(c, 'vehicleIds')
+);
 
 async function reminderResources(c: Context): Promise<Resource[]> {
   const existing = await repos().reminders.findByIdWithVehicles(c.req.param('id') ?? '');

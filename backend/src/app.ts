@@ -35,7 +35,12 @@ import { checkDatabaseHealth } from './db/connection';
 import { createErrorResponse, NotFoundError } from './errors';
 import { activityTracker, bodyLimit, errorHandler, optionalAuth } from './middleware';
 import { globalRateLimiter, signedOutAbuseLimiter } from './middleware/rate-limit';
-import { defersSession, routeGuard } from './permissions/route-guard';
+import { isDeferrableCheck } from './permissions/authorize';
+import {
+  defersSession,
+  registerDeferredSessionRoutes,
+  routeGuard,
+} from './permissions/route-guard';
 import { redactRequestLine } from './utils/log-redaction';
 import { logger } from './utils/logger';
 
@@ -211,5 +216,7 @@ app.notFound((c) =>
     404
   )
 );
+
+registerDeferredSessionRoutes(app.routes, isDeferrableCheck);
 
 export { app };
