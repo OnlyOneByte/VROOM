@@ -1,6 +1,7 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { ForbiddenError, NotFoundError } from '../errors';
 import { hasDeferredSession, resolveDeferredSession } from '../middleware/auth';
+import { readJsonBody } from '../utils/request-body';
 import { loadResolver, requestResolver } from './grants';
 import type { Decision, Resource } from './resolve';
 import { isPublicRule, ROUTE_PERMISSIONS, type RouteRule } from './route-map';
@@ -111,7 +112,7 @@ export function queryVehicleOrOwnAccount(name = 'vehicleId'): ResourceOf {
 export async function bodyCarIds(c: Context, key: string): Promise<string[]> {
   let body: unknown;
   try {
-    body = await c.req.json();
+    body = await readJsonBody(c);
   } catch {
     return [];
   }

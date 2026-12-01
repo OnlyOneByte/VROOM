@@ -99,6 +99,6 @@ export const routeGuard: MiddlewareHandler = async (c, next) => {
   const key = matchedRouteKey(c);
   if (!key) return next();
   if (!ROUTE_PERMISSIONS[key]) throw new ForbiddenError();
-  if (!DEFERRED_SESSION_ROUTES.has(key)) assertDemoMayUse(c);
+  if (c.get('user') || !DEFERRED_SESSION_ROUTES.has(key)) assertDemoMayUse(c);
   return next();
 };
