@@ -1,4 +1,4 @@
-import { and, eq, isNull, notInArray, or, type SQL, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, notInArray, or, type SQL, sql } from 'drizzle-orm';
 import { appContext } from '../app-context';
 import type { AsyncHandle } from '../db/async-sqlite';
 import { sqlFalse } from '../db/dialect';
@@ -121,24 +121,28 @@ export async function readableVehicles(
   vehicleIds?: readonly string[],
   db: AsyncHandle = appContext().asyncDb
 ): Promise<ReadableVehicle[]> {
-  const candidates = vehicleIds?.length ? vehicleIds : await memberVehicleIds(userId, db);
-  const members: Array<{ vehicleId: string; access: VehicleAccess }> = [];
-  for (const vehicleId of new Set(candidates)) {
-    const access = await resolveVehicleAccess(vehicleId, userId, db);
-    if (allowsMode(access, 'read')) members.push({ vehicleId, access });
-  }
-  const shared = members.filter((m) => m.access.role !== 'owner').map((m) => m.vehicleId);
-  const resolver = shared.length ? await resolverFor(userId, vehicleResources(shared), db) : null;
+  const candidates = [
+    ...new Set(vehicleIds?.length ? vehicleIds : await memberVehicleIds(userId, db)),
+  ];
+  if (candidates.length === 0) return [];
+  const owners = await db
+    .select({ id: vehicles.id, ownerId: vehicles.userId })
+    .from(vehicles)
+    .where(inArray(vehicles.id, candidates));
+  const ownerOf = new Map(owners.map((row) => [row.id, row.ownerId]));
+  const resolver = await resolverFor(userId, vehicleResources(candidates), db);
   const readable: ReadableVehicle[] = [];
-  for (const { vehicleId, access } of members) {
+  for (const vehicleId of candidates) {
+    const ownerId = ownerOf.get(vehicleId);
     const vehicle = { kind: 'vehicle' as const, vehicleId };
-    const can = (permission: string) =>
-      access.role === 'owner' || resolver?.can(permission, vehicle).allow === true;
+    if (!ownerId || !resolver.can('vehicle.read', vehicle).allow) continue;
+    const owner = ownerId === userId;
+    const can = (permission: string) => owner || resolver.can(permission, vehicle).allow;
     if (!can('vehicle.expense.read')) continue;
     readable.push({
       vehicleId,
-      ownerId: access.ownerId,
-      hideFinancials: !seesFinancials(access),
+      ownerId,
+      hideFinancials: !owner && !financialAccessOf(resolver, vehicleId).read,
       seesTrips: can('vehicle.trip.read'),
       seesDrivers: can('vehicle.driver.record') || can('vehicle.driver_stats.read'),
     });
