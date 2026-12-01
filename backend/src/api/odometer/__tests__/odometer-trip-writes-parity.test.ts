@@ -115,8 +115,16 @@ async function storedState(car: string) {
     .from(trips)
     .where(eq(trips.vehicleId, car))
     .orderBy(asc(trips.startOdometer));
+  const tripIds = await appContext()
+    .asyncDb.select({ id: trips.id, start: trips.startOdometer })
+    .from(trips)
+    .where(eq(trips.vehicleId, car));
+  const startOf = new Map(tripIds.map((t) => [t.id, t.start]));
   return {
-    entries: entries.map(({ tripId, ...entry }) => ({ ...entry, linked: tripId !== null })),
+    entries: entries.map(({ tripId, ...entry }) => ({
+      ...entry,
+      linkedTrip: tripId === null ? null : (startOf.get(tripId) ?? 'missing'),
+    })),
     trips: tripRows,
   };
 }

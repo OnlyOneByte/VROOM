@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { sql } from 'drizzle-orm';
 import { appContext } from '../../../app-context';
-import { expenses, odometerEntries } from '../../../db/schema';
 import { rawAll } from '../../../db/dialect';
+import { expenses, odometerEntries } from '../../../db/schema';
 import { traceStatements } from '../../../db/statement-count';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';

@@ -186,7 +186,11 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
   }
 
   tripEntryStatements(
-    entry: LinkedTripEntryKey & { createdBy: string | null; driverId: string | null },
+    entry: LinkedTripEntryKey & {
+      createdBy: string | null;
+      driverId: string | null;
+      note?: string;
+    },
     created: SQL
   ): { link: SQL; insert: SQL } {
     const sameReading = this.sameReadingWhere(entry);
@@ -197,7 +201,7 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
       driverId: entry.driverId,
       odometer: entry.odometer,
       recordedAt: entry.recordedAt,
-      note: OdometerRepository.TRIP_PROVENANCE_NOTE,
+      note: entry.note ?? OdometerRepository.TRIP_PROVENANCE_NOTE,
       sourceTripId: entry.tripId,
     };
     return {
