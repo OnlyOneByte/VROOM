@@ -52,6 +52,8 @@ import { ApiError } from '#lib/utils/error-handling.ts';
 
 
 FILE: frontend/src/lib/components/vehicles/form/VehicleForm.svelte
+
+FILE: frontend/src/lib/components/vehicles/form/VehicleForm.svelte
 	let unitChangeDescription = $derived.by(() => {
 		const saved = vehicle?.unitPreferences;
 		if (!saved) return '';
