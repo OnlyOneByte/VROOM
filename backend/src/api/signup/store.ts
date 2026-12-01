@@ -84,13 +84,21 @@ async function hasRealAccounts(db: AsyncHandle): Promise<boolean> {
   return row !== undefined;
 }
 
+let setupKnownDone = false;
+
+export function forgetSetupDone(): void {
+  setupKnownDone = false;
+}
+
 export async function setupPending(db: AsyncHandle): Promise<boolean> {
+  if (setupKnownDone) return false;
   const row = await db
     .select({ setupCompletedAt: serverSettings.setupCompletedAt })
     .from(serverSettings)
     .where(eq(serverSettings.id, SETTINGS_ROW))
     .then(firstRow);
-  return !row?.setupCompletedAt;
+  setupKnownDone = Boolean(row?.setupCompletedAt);
+  return !setupKnownDone;
 }
 
 export async function completeSetup(

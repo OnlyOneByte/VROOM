@@ -12,6 +12,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { createInvitee } from '../../../test-helpers/invitee';
+import { forgetSetupDone } from '../store';
 
 let ctx: TestApp;
 const signup = CONFIG.signup as { mode: string | undefined };
@@ -22,6 +23,7 @@ beforeEach(async () => {
   savedMode = signup.mode;
   await assignServerRole(appContext().asyncDb, ctx.user.id, 'admin');
   await ctx.sql.run('UPDATE server_settings SET setup_completed_at = NULL');
+  forgetSetupDone();
 }, SETUP_TIMEOUT_MS);
 
 afterEach(() => {
@@ -42,6 +44,14 @@ const setupRows = () =>
     .where(eq(auditEvents.action, 'server.setup_completed'));
 
 describe('the first-run setup', () => {
+  test('once setup is known to be done, /auth/me reads it no more', async () => {
+    await ctx.sql.run('UPDATE server_settings SET setup_completed_at = 1');
+    expect(await setupPendingFor(ctx.authed)).toBe(false);
+    await ctx.sql.run('UPDATE server_settings SET setup_completed_at = NULL');
+    expect(await setupPendingFor(ctx.authed)).toBe(false);
+  });
+
+
   test('the first admin is asked once, and their choice sets who can join', async () => {
     expect(await setupPendingFor(ctx.authed)).toBe(true);
 
