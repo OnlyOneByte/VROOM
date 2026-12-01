@@ -199,7 +199,7 @@ describe('MigrateFromTrackerCard dialog flow', () => {
 		expect(screen.getByTestId('migrate-vehicle')).toHaveTextContent('2019 Toyota Corolla');
 		expect(screen.getByText('Choose your export file (.csv)')).toBeInTheDocument();
 		expect(commitButton()).toBeDisabled();
-		expect(commitButton()).toHaveTextContent('Migrate 0 entries');
+		expect(commitButton()).toHaveTextContent('Import 0 entries');
 	});
 
 	test('choosing a file runs a dry-run preview against the selected vehicle', async () => {
@@ -217,7 +217,7 @@ describe('MigrateFromTrackerCard dialog flow', () => {
 		expect(screen.getByText('fuelio.csv')).toBeInTheDocument();
 		expect(screen.getByTestId('migrate-preview')).toHaveTextContent('3 ready');
 		expect(commitButton()).toBeEnabled();
-		expect(commitButton()).toHaveTextContent('Migrate 3 entries');
+		expect(commitButton()).toHaveTextContent('Import 3 entries');
 	});
 
 	test('the dialog names the apps it reads, and the preview shows the app, dates and first rows', async () => {
@@ -298,7 +298,7 @@ describe('MigrateFromTrackerCard dialog flow', () => {
 		expect(screen.getByText('Unrecognized categories')).toBeInTheDocument();
 		expect(screen.getByText('Parking')).toBeInTheDocument();
 		expect(screen.getByText('Tolls')).toBeInTheDocument();
-		expect(commitButton()).toHaveTextContent('Migrate 1 entry');
+		expect(commitButton()).toHaveTextContent('Import 1 entry');
 	});
 
 	test('a category remap is sent with the preview and the migration', async () => {
@@ -351,7 +351,7 @@ describe('MigrateFromTrackerCard dialog flow', () => {
 		expect(document.activeElement).toBe(trigger);
 	});
 
-	test('a re-preview after a remap keeps the result in place, marked as updating, with Migrate off', async () => {
+	test('a re-preview after a remap keeps the result in place, marked as updating, with Import off', async () => {
 		let land: (value: ExpenseImportResult) => void = () => {};
 		importExpensesCsv.mockResolvedValueOnce(result({ unmappedCategories: ['Parking'] }));
 		importExpensesCsv.mockReturnValue(new Promise(resolve => (land = resolve)));
@@ -381,7 +381,7 @@ describe('MigrateFromTrackerCard dialog flow', () => {
 		expect(screen.getByRole('status')).toHaveTextContent(
 			'Preview: 2 ready, 1 row needs attention.'
 		);
-		expect(commitButton()).toHaveTextContent('Migrate 2 entries');
+		expect(commitButton()).toHaveTextContent('Import 2 entries');
 		expect(commitButton()).toBeEnabled();
 	});
 
@@ -412,7 +412,7 @@ describe('MigrateFromTrackerCard dialog flow', () => {
 		expect(status).toHaveTextContent('Preview: 3 ready.');
 		expect(screen.queryByTestId('preview-updating')).toBeNull();
 		expect(screen.queryByText('Updating…')).toBeNull();
-		expect(commitButton()).toHaveTextContent('Migrate 3 entries');
+		expect(commitButton()).toHaveTextContent('Import 3 entries');
 		expect(commitButton()).toBeEnabled();
 	});
 
@@ -569,7 +569,7 @@ describe('MigrateFromTrackerCard dialog flow', () => {
 			false,
 			expect.objectContaining({ source: 'fuelio' })
 		);
-		expect(showSuccess).toHaveBeenCalledWith('Migrated 3 entries from Fuelio');
+		expect(showSuccess).toHaveBeenCalledWith('Imported 3 entries from Fuelio');
 		expect(screen.queryByTestId('migrate-commit')).toBeNull();
 	});
 
@@ -583,7 +583,7 @@ describe('MigrateFromTrackerCard dialog flow', () => {
 		await fireEvent.click(commitButton());
 		await settle();
 
-		expect(showSuccess).toHaveBeenCalledWith('Migrated 1 entry from Fuelio');
+		expect(showSuccess).toHaveBeenCalledWith('Imported 1 entry from Fuelio');
 	});
 
 	test('shows a migrating state while the commit is in flight', async () => {
@@ -594,7 +594,7 @@ describe('MigrateFromTrackerCard dialog flow', () => {
 		await fireEvent.click(commitButton());
 		await settle();
 
-		expect(commitButton()).toHaveTextContent('Migrating…');
+		expect(commitButton()).toHaveTextContent('Importing…');
 		expect(commitButton()).toBeDisabled();
 		expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
 	});
@@ -608,10 +608,10 @@ describe('MigrateFromTrackerCard dialog flow', () => {
 		await fireEvent.click(commitButton());
 		await settle();
 
-		expect(notifyError).toHaveBeenCalledWith(error, "Couldn't migrate from Fuelio");
+		expect(notifyError).toHaveBeenCalledWith(error, "Couldn't import from Fuelio");
 		expect(showSuccess).not.toHaveBeenCalled();
 		expect(commitButton()).toBeEnabled();
-		expect(commitButton()).toHaveTextContent('Migrate 3 entries');
+		expect(commitButton()).toHaveTextContent('Import 3 entries');
 	});
 
 	test('Cancel closes the dialog and reopening starts from a clean slate', async () => {
@@ -666,7 +666,7 @@ describe('MigrateFromTrackerCard dialog flow', () => {
 		importExpensesCsv.mockResolvedValueOnce(result({ dryRun: false, imported: 2 }));
 		await fireEvent.click(commitButton());
 		await settle();
-		expect(showSuccess).toHaveBeenCalledWith('Migrated 2 entries from Fuelly');
+		expect(showSuccess).toHaveBeenCalledWith('Imported 2 entries from Fuelly');
 	});
 
 	test('an unrecognized file says so and never previews', async () => {

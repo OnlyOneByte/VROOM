@@ -33,7 +33,10 @@
 		settingsStore.unitPreferences.distanceUnit === 'kilometers' ? 'km' : 'mile'
 	);
 	let metrics = $derived(
-		EXPLORE_METRICS.map(m => ({ value: m.value, label: metricLabel(m.value, distanceWord) }))
+		EXPLORE_METRICS.map(m => ({
+			value: m.value,
+			label: metricLabel(m.value, distanceWord, query.inc)
+		}))
 	);
 	let splits = $derived(
 		EXPLORE_SPLITS.filter(
@@ -49,7 +52,7 @@
 		{ value: 'all', label: 'All costs' }
 	];
 	let metricText = $derived(
-		`${metricLabel(query.metric, distanceWord)}${costsApply && query.inc === 'all' ? ', all costs' : ''}`
+		`${metricLabel(query.metric, distanceWord, query.inc)}${costsApply && query.inc === 'all' && query.metric !== 'cost' ? ', all costs' : ''}`
 	);
 	let isDefault = $derived(
 		JSON.stringify({ ...query, hide: [] }) === JSON.stringify({ ...DEFAULT_EXPLORE, hide: [] })

@@ -116,12 +116,15 @@ describe('Explore query in the URL', () => {
 	});
 
 	test('the query reads as a sentence', () => {
-		expect(describeQuery(DEFAULT_EXPLORE)).toBe('Total cost per month by category');
+		expect(describeQuery(DEFAULT_EXPLORE)).toBe('Running cost per month by category');
 		expect(describeQuery(applyPreset({ per: 'none', split: 'vehicle' }))).toBe(
-			'Total cost over the whole range by car'
+			'Running cost over the whole range by car'
 		);
 		expect(describeQuery(applyPreset({ split: 'none', compare: 'prevYear' }))).toBe(
-			'Total cost per month, against the year before'
+			'Running cost per month, against the year before'
+		);
+		expect(describeQuery({ ...DEFAULT_EXPLORE, inc: 'all' })).toBe(
+			'Total cost per month by category'
 		);
 	});
 });
@@ -408,7 +411,9 @@ describe('each car on its own', () => {
 	test('switching to each car clears hidden cars, and the whole range reads plainly', () => {
 		const query = parseExplore(new URLSearchParams('split=vehicle&hide=camry&compare=cars'));
 		expect(query.hide).toEqual([]);
-		expect(describeQuery({ ...query, per: 'none' })).toBe('Total cost over the whole range by car');
+		expect(describeQuery({ ...query, per: 'none' })).toBe(
+			'Running cost over the whole range by car'
+		);
 	});
 });
 
