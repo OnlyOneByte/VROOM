@@ -8,6 +8,7 @@
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import { Check, ChevronDown, LogOut, UserPlus } from '@lucide/svelte';
 	import ShareList from './ShareList.svelte';
+	import InitialsAvatar from '#lib/components/common/InitialsAvatar.svelte';
 	import { toast } from 'svelte-sonner';
 	import { permissionApi } from '#lib/services/permission-api.ts';
 	import { shareApi } from '#lib/services/share-api.ts';
@@ -145,34 +146,31 @@
 				message={loadError}
 				onRetry={load}
 			/>
+		{:else if manages}
+			<ShareList
+				bind:this={list}
+				{vehicleId}
+				{vehicleName}
+				canShareFinancials={isOwner || seesFinancials}
+				canAddCoOwner={isOwner}
+				owner={owner ? { name: nameOf(owner), you: isOwner } : undefined}
+				emptyHint="Share this car to give someone else access."
+			/>
 		{:else}
-			{#if owner}
-				<div class="flex items-center justify-between gap-3 rounded-md border px-3 py-2.5">
-					<p class="truncate text-sm font-medium">{nameOf(owner)}{isOwner ? ' (you)' : ''}</p>
-					<span class="text-sm text-muted-foreground">Owner</span>
-				</div>
-			{/if}
-			{#if manages}
-				<ShareList
-					bind:this={list}
-					{vehicleId}
-					{vehicleName}
-					canShareFinancials={isOwner || seesFinancials}
-					canAddCoOwner={isOwner}
-					emptyHint="Share this car to give someone else access."
-				/>
-			{:else}
+			<section aria-labelledby="people-members" class="space-y-2">
+				<h3 id="people-members" class="text-sm font-medium">Members</h3>
 				<ul class="divide-y rounded-md border">
-					{#each people.filter(p => !p.owner) as person, i (i)}
-						<li class="flex items-center justify-between gap-3 px-3 py-2.5">
-							<p class="truncate text-sm font-medium">{nameOf(person)}</p>
+					{#each [...people].sort((a, b) => Number(b.owner) - Number(a.owner)) as person, i (i)}
+						<li class="flex items-center gap-3 px-3 py-2.5">
+							<InitialsAvatar name={nameOf(person)} />
+							<p class="min-w-0 flex-1 truncate text-sm font-medium">{nameOf(person)}</p>
 							<span class="text-sm text-muted-foreground">
-								{person.roles.map(r => r.name).join(', ') || 'Member'}
+								{person.owner ? 'Owner' : person.roles.map(r => r.name).join(', ') || 'Member'}
 							</span>
 						</li>
 					{/each}
 				</ul>
-			{/if}
+			</section>
 		{/if}
 		{#if sharedAccess?.shareId}
 			<Button variant="outline" onclick={() => (leaveOpen = true)}>
