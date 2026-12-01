@@ -27,13 +27,19 @@ vi.mock('#lib/services/share-api.ts', () => ({
 		markAllNotificationsRead: () => markAllRead()
 	}
 }));
+const fleet = vi.hoisted(() => ({ empty: false }));
 vi.mock('#lib/services/vehicle-api.ts', () => ({
 	vehicleApi: {
 		getVehicles: () =>
-			Promise.resolve([
-				{ id: 'v1', year: 2020, make: 'Toyota', model: 'Camry', vehicleType: 'gas' }
-			])
+			Promise.resolve(
+				fleet.empty
+					? []
+					: [{ id: 'v1', year: 2020, make: 'Toyota', model: 'Camry', vehicleType: 'gas' }]
+			)
 	}
+}));
+vi.mock('#lib/services/provider-api.ts', () => ({
+	providerApi: { getProviders: () => Promise.resolve([]) }
 }));
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: {
@@ -152,6 +158,91 @@ describe('dashboard invitations', () => {
 		expect(await screen.findByText('Camp Wagon')).toBeInTheDocument();
 		expect(screen.queryByText("Couldn't load your invitations")).toBeNull();
 	});
+
+	test('for a new user, a pending invitation comes before the checklist and is not repeated as an update', async () => {
+		fleet.empty = true;
+		listReceived.mockResolvedValue([INVITE]);
+		listNotifications.mockResolvedValue([
+			UPDATE('n-invite', {
+				kind: 'invited',
+				title: 'New invitation',
+				body: 'Sam invited you to share Camp Wagon'
+			}),
+			UPDATE('n-other', { vehicleId: 'v8', body: 'Ana now has access to Road Trip' })
+		]);
+		try {
+			render(Page);
+
+			const shared = await screen.findByTestId('shared-with-you');
+			const checklist = await screen.findByRole('list', { name: 'Getting started' });
+			expect(
+				shared.compareDocumentPosition(checklist) & Node.DOCUMENT_POSITION_FOLLOWING
+			).toBeTruthy();
+			expect(await screen.findByText('Ana now has access to Road Trip')).toBeInTheDocument();
+			expect(screen.queryByText('Sam invited you to share Camp Wagon')).toBeNull();
+		} finally {
+			fleet.empty = false;
+		}
+	});
+
+	test('for a new user with no invitation, the checklist comes first', async () => {
+		fleet.empty = true;
+		listReceived.mockResolvedValue([]);
+		listNotifications.mockResolvedValue([UPDATE('n-other')]);
+		try {
+			render(Page);
+
+			const checklist = await screen.findByRole('list', { name: 'Getting started' });
+			const updates = await screen.findByTestId('sharing-updates');
+			expect(
+				checklist.compareDocumentPosition(updates) & Node.DOCUMENT_POSITION_FOLLOWING
+			).toBeTruthy();
+		} finally {
+			fleet.empty = false;
+		}
+	});
+
+	test('for a new user, an invitation list that failed to load says so before the checklist', async () => {
+		fleet.empty = true;
+		listReceived.mockRejectedValue(new ApiError('SQLITE_BUSY', 500));
+		try {
+			render(Page);
+
+			const error = await screen.findByText("Couldn't load your invitations");
+			const checklist = await screen.findByRole('list', { name: 'Getting started' });
+			expect(
+				error.compareDocumentPosition(checklist) & Node.DOCUMENT_POSITION_FOLLOWING
+			).toBeTruthy();
+		} finally {
+			fleet.empty = false;
+		}
+	});
+
+	test('for a new user, an update marked read stays gone after declining the invitation', async () => {
+		fleet.empty = true;
+		listReceived.mockResolvedValue([INVITE]);
+		listNotifications.mockResolvedValue([
+			UPDATE('n-other', { vehicleId: 'v8', body: 'Ana now has access to Road Trip' })
+		]);
+		try {
+			render(Page);
+
+			await fireEvent.click(
+				await screen.findByRole('button', {
+					name: 'Mark as read: Ana now has access to Road Trip'
+				})
+			);
+			await waitFor(() => expect(screen.queryByText('Ana now has access to Road Trip')).toBeNull());
+			await fireEvent.click(
+				screen.getByRole('button', { name: 'Decline the invitation to Camp Wagon' })
+			);
+
+			await waitFor(() => expect(screen.queryByTestId('shared-with-you')).toBeNull());
+			expect(screen.queryByText('Ana now has access to Road Trip')).toBeNull();
+		} finally {
+			fleet.empty = false;
+		}
+	});
 });
 
 describe('dashboard sharing updates', () => {
@@ -218,7 +309,7 @@ describe('dashboard sharing updates', () => {
 		expect(screen.queryByText("Couldn't load your sharing updates")).toBeNull();
 	});
 
-	test('declining an invitation also clears its "New invitation" update', async () => {
+	test('a declined invitation does not come back as a "New invitation" update', async () => {
 		listReceived.mockResolvedValue([INVITE]);
 		listNotifications.mockResolvedValue([
 			UPDATE('n1', {
@@ -231,15 +322,13 @@ describe('dashboard sharing updates', () => {
 		]);
 		render(Page);
 
-		expect(await screen.findByText('Sam invited you to share Camp Wagon')).toBeInTheDocument();
 		await fireEvent.click(
-			screen.getByRole('button', { name: 'Decline the invitation to Camp Wagon' })
+			await screen.findByRole('button', { name: 'Decline the invitation to Camp Wagon' })
 		);
 
-		await waitFor(() =>
-			expect(screen.queryByText('Sam invited you to share Camp Wagon')).toBeNull()
-		);
+		await waitFor(() => expect(screen.queryByTestId('shared-with-you')).toBeNull());
 		expect(screen.getByText('Ana n2 now has access to Camp Wagon')).toBeInTheDocument();
+		expect(screen.queryByText('Sam invited you to share Camp Wagon')).toBeNull();
 	});
 
 	test('Mark all read clears the card', async () => {

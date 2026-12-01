@@ -27,38 +27,30 @@ async function storedAmounts(): Promise<number[]> {
   ).map((row) => row.a);
 }
 
-function changeCurrencyAfterTheFirstScaleRead(code: string) {
-  const preferences = repos().preferences;
-  const read = preferences.moneyScale.bind(preferences);
-  let changed = false;
-  return spyOn(preferences, 'moneyScale').mockImplementation(async (userId: string) => {
-    const scale = await read(userId);
-    if (!changed) {
-      changed = true;
-      const res = await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: code });
-      expect(res.status).toBe(200);
-    }
-    return scale;
-  });
-}
-
 const RACE_TIMEOUT_MS = 10_000;
 
 describe('a currency change landing between a write reading the scale and saving', () => {
   test(
-    'the expense write is refused instead of saving at the old scale',
+    'the expense is stored at the scale of the currency it was written in',
     async () => {
-      const spy = changeCurrencyAfterTheFirstScaleRead('JPY');
+      const preferences = repos().preferences;
+      const read = preferences.moneyScale.bind(preferences);
+      const sent: { change?: Promise<Response> } = {};
+      const spy = spyOn(preferences, 'moneyScale').mockImplementation(async (userId: string) => {
+        const scale = await read(userId);
+        sent.change ??= ctx.outsideTransaction(() =>
+          ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'JPY' })
+        );
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return scale;
+      });
       try {
         const raced = await ctx.authed('POST', '/api/v1/expenses', expenseBody());
-        expect(raced.status).toBe(409);
-        expect(await storedAmounts()).toEqual([]);
+        expect(raced.status).toBe(201);
+        expect((await sent.change)?.status).toBe(200);
       } finally {
         spy.mockRestore();
       }
-
-      const retried = await ctx.authed('POST', '/api/v1/expenses', expenseBody());
-      expect(retried.status).toBe(201);
       expect(await storedAmounts()).toEqual([30]);
     },
     RACE_TIMEOUT_MS
