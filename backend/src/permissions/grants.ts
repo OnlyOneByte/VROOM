@@ -1,7 +1,8 @@
-import { and, eq, inArray, isNotNull, isNull, notInArray, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, notInArray, type SQL, sql } from 'drizzle-orm';
 import type { Context } from 'hono';
 import { appContext } from '../app-context';
 import type { AsyncAppDatabase, AsyncHandle, AsyncTransaction } from '../db/async-sqlite';
+import { rawAll } from '../db/dialect';
 import { firstRow } from '../db/first-row';
 import {
   permissionOverrides,
@@ -19,6 +20,8 @@ import {
   type Actor,
   type AsyncGrantSource,
   createLoadingResolver,
+  type GrantSnapshot,
+  type HeldOverride,
   type HeldRole,
   type LoadingResolver,
   type Resolver,
@@ -540,6 +543,95 @@ async function usersServerGrants(
   );
 }
 
+interface SnapshotRow {
+  k: string;
+  a: string | null;
+  b: string | null;
+  c: string | null;
+  d: string | null;
+}
+
+const NO_TEXT = sql`cast(null as text)`;
+const builtInFlag = sql`case when ${roles.builtIn} then '1' else '0' end`;
+
+function snapshotQuery(userId: string, vehicleIds: readonly string[]): SQL {
+  const parts: SQL[] = [
+    sql`select 'srole' as k, ${roles.id} as a, ${roles.key} as b, ${builtInFlag} as c, ${NO_TEXT} as d from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${serverRolesWhere(userId)}`,
+    sql`select 'sover', ${permissionOverrides.permission}, ${permissionOverrides.effect}, ${NO_TEXT}, ${NO_TEXT} from ${permissionOverrides} where ${overridesWhere(userId, 'server', null)}`,
+    sql`select 'perm', ${rolePermissions.roleId}, ${rolePermissions.permission}, ${NO_TEXT}, ${NO_TEXT} from ${rolePermissions} where ${rolePermissions.roleId} in (select ${roleAssignments.roleId} from ${roleAssignments} where ${eq(roleAssignments.userId, userId)})`,
+  ];
+  if (vehicleIds.length > 0) {
+    const ids = [...vehicleIds];
+    parts.push(
+      sql`select 'veh', ${vehicles.id}, ${vehicles.userId}, ${NO_TEXT}, ${NO_TEXT} from ${vehicles} where ${inArray(vehicles.id, ids)}`,
+      sql`select 'share', ${vehicleShares.vehicleId}, ${NO_TEXT}, ${NO_TEXT}, ${NO_TEXT} from ${vehicleShares} where ${and(inArray(vehicleShares.vehicleId, ids), eq(vehicleShares.sharedWithId, userId), eq(vehicleShares.status, 'accepted'))}`,
+      sql`select 'vrole', ${roleAssignments.scopeId}, ${roles.id}, ${roles.key}, ${builtInFlag} from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${and(eq(roleAssignments.userId, userId), inArray(roleAssignments.scopeId, ids), eq(roles.scope, 'vehicle'))}`,
+      sql`select 'vover', ${permissionOverrides.scopeId}, ${permissionOverrides.permission}, ${permissionOverrides.effect}, ${NO_TEXT} from ${permissionOverrides} where ${and(eq(permissionOverrides.userId, userId), eq(permissionOverrides.scope, 'vehicle'), inArray(permissionOverrides.scopeId, ids))}`,
+      sql`select 'demo', ${roleAssignments.userId}, ${NO_TEXT}, ${NO_TEXT}, ${NO_TEXT} from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${and(inArray(roleAssignments.userId, sql`(select ${vehicles.userId} from ${vehicles} where ${inArray(vehicles.id, ids)})`), isNull(roleAssignments.scopeId), eq(roles.builtIn, true), eq(roles.key, DEMO_ROLE_KEY))}`
+    );
+  }
+  return sql`${sql.join(parts, sql` union all `)} order by 1, 2, 3, 4`;
+}
+
+function decodeSnapshot(
+  rows: readonly SnapshotRow[],
+  userId: string,
+  vehicleIds: readonly string[]
+): GrantSnapshot {
+  const byKind = groupBy(rows, (row) => row.k);
+  const kind = (k: string) => byKind.get(k) ?? [];
+  const permissions = groupBy(kind('perm'), (row) => row.a);
+  const held = (id: string, key: string | null, builtIn: string | null): HeldRole => ({
+    id,
+    permissions: (permissions.get(id) ?? []).map((row) => String(row.b)),
+    builtInDemo: builtIn === '1' && key === DEMO_ROLE_KEY,
+  });
+  const asOverride = (permission: string | null, effect: string | null): HeldOverride => ({
+    permission: String(permission),
+    effect: effect as HeldOverride['effect'],
+  });
+  const server: ScopeGrants = {
+    roles: kind('srole').map((row) => held(String(row.a), row.b, row.c)),
+    overrides: kind('sover').map((row) => asOverride(row.a, row.b)),
+  };
+  const owners = new Map(kind('veh').map((row) => [String(row.a), String(row.b)]));
+  const shared = new Set(kind('share').map((row) => row.a));
+  const demoOwners = new Set(kind('demo').map((row) => row.a));
+  const vehicleRoles = groupBy(kind('vrole'), (row) => row.a);
+  const vehicleOverrides = groupBy(kind('vover'), (row) => row.a);
+  const grantsOn = (vehicleId: string): ScopeGrants => ({
+    roles: (vehicleRoles.get(vehicleId) ?? []).map((row) => held(String(row.b), row.c, row.d)),
+    overrides: (vehicleOverrides.get(vehicleId) ?? []).map((row) => asOverride(row.b, row.c)),
+  });
+  const facts = new Map<string, VehicleFacts | null>();
+  for (const vehicleId of vehicleIds) {
+    const ownerId = owners.get(vehicleId);
+    if (ownerId === undefined) {
+      facts.set(vehicleId, null);
+      continue;
+    }
+    const owner = ownerId === userId;
+    const member = !owner && shared.has(vehicleId);
+    facts.set(vehicleId, {
+      ownerId,
+      owner,
+      member,
+      demoGarage: !owner && !member && demoOwners.has(ownerId),
+      grants: member ? grantsOn(vehicleId) : { roles: [], overrides: [] },
+    });
+  }
+  return { server, vehicles: facts };
+}
+
+export async function grantSnapshot(
+  db: AsyncHandle,
+  userId: string,
+  vehicleIds: readonly string[]
+): Promise<GrantSnapshot> {
+  const ids = [...new Set(vehicleIds)];
+  return decodeSnapshot(await rawAll<SnapshotRow>(db, snapshotQuery(userId, ids)), userId, ids);
+}
+
 function asyncGrantSource(db: AsyncHandle): AsyncGrantSource {
   return {
     serverGrants: async (userId) => ({
@@ -551,6 +643,7 @@ function asyncGrantSource(db: AsyncHandle): AsyncGrantSource {
     }),
     vehiclesFacts: async (userId, vehicleIds) =>
       (await usersVehiclesFacts(db, [userId], vehicleIds)).get(userId) ?? new Map(),
+    snapshot: (userId, vehicleIds) => grantSnapshot(db, userId, vehicleIds),
   };
 }
 

@@ -390,6 +390,7 @@ src/permissions/__tests__/member-id-sweep.test.ts
 src/permissions/__tests__/route-guard.test.ts
 src/permissions/__tests__/scope-loading.test.ts
 src/permissions/__tests__/shadow-vehicle-access.test.ts
+src/permissions/__tests__/snapshot-parity.test.ts
 src/scripts/__tests__/recover-admin.test.ts
 src/scripts/__tests__/rotate-provider-keys.test.ts
 src/test-helpers/__tests__/cross-tenant-idor.test.ts
