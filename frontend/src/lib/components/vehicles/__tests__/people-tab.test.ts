@@ -54,7 +54,11 @@ import PeopleTab from '../PeopleTab.svelte';
 
 const onShare = vi.fn();
 const onLeft = vi.fn();
-function mount(sharedAccess?: SharedAccess, managesSharing = !sharedAccess) {
+function mount(
+	sharedAccess?: SharedAccess,
+	managesSharing = !sharedAccess,
+	seesFinancials = false
+) {
 	return render(PeopleTab, {
 		props: {
 			vehicleId: 'v1',
@@ -63,7 +67,8 @@ function mount(sharedAccess?: SharedAccess, managesSharing = !sharedAccess) {
 			onShare,
 			onLeft,
 			shareOpen: false,
-			managesSharing
+			managesSharing,
+			seesFinancials
 		}
 	});
 }
@@ -134,7 +139,7 @@ describe('People tab', () => {
 			row('mgr', 'Lee', { managesAccess: true }),
 			row('ed', 'Sam', {})
 		]);
-		mount(member({ seesFinancials: true }), true);
+		mount(member(), true, true);
 
 		expect(
 			await screen.findByRole('button', { name: 'Revoke access for Sam' })
