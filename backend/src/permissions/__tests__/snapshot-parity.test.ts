@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
-import { appContext } from '../../app-context';
+import { ownDriverId } from '../../api/drivers/repository';
+import { appContext, repos } from '../../app-context';
+import type { Vehicle } from '../../db/schema';
 import { users } from '../../db/schema';
 import { countStatements } from '../../db/statement-count';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../test-helpers/http-client';
@@ -9,6 +11,7 @@ import { seedVehicle } from '../../test-helpers/seed';
 import {
   assignServerRole,
   grantSnapshot,
+  type LoadedCar,
   loadingResolverFor,
   memberAccessFor,
   resolverFor,
@@ -184,6 +187,33 @@ describe('the one-statement permission snapshot', () => {
     expect(result.vehicles.get('no-such-car')).toBeNull();
     expect(result.vehicles.get(vehicleId)?.member).toBe(true);
     expect(result.server.roles.length).toBeGreaterThan(0);
+  });
+
+  test('returns each car row, the own driver and the owner currency as the separate reads do', async () => {
+    const share = await ctx.authed('PUT', `/api/v1/vehicles/${otherVehicleId}/car-share`, {
+      enabled: true,
+    });
+    expect(share.status).toBe(200);
+    await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'JPY' });
+    const cars = [vehicleId, otherVehicleId, 'no-such-car'];
+    for (const userId of Object.values(people)) {
+      const loaded = new Map<string, LoadedCar>();
+      await grantSnapshot(db(), userId, cars, loaded);
+      expect(loaded.has('no-such-car')).toBe(false);
+      for (const id of [vehicleId, otherVehicleId]) {
+        const prefs = await repos().preferences.getByUserId(ctx.user.id);
+        expect(loaded.get(id)).toEqual({
+          vehicle: (await repos().vehicles.findById(id)) as Vehicle,
+          ownDriverId: await ownDriverId(db(), id, userId),
+          ownerCurrency: prefs?.currencyUnit ?? null,
+        });
+      }
+    }
+    const ownerCar = new Map<string, LoadedCar>();
+    await grantSnapshot(db(), ctx.user.id, [otherVehicleId], ownerCar);
+    expect(ownerCar.get(otherVehicleId)?.ownDriverId).not.toBeNull();
+    expect(ownerCar.get(otherVehicleId)?.vehicle.carShareEnabled).toBe(true);
+    expect(ownerCar.get(otherVehicleId)?.ownerCurrency).toBe('JPY');
   });
 
   test('car roles and overrides count only through an accepted share', async () => {

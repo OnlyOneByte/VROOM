@@ -20,7 +20,7 @@ import {
   requireCan,
   vehicleOrOwnAccount,
 } from '../../permissions/authorize';
-import { loadResolver, vehicleResources } from '../../permissions/grants';
+import { carAtCheck, loadResolver, vehicleResources } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
 import { neutralizeCsvRow } from '../../utils/csv-safety';
 import {
@@ -62,6 +62,7 @@ import {
 } from '../drivers/attribution';
 import { deleteWithPhotos } from '../photos/photo-service';
 import { reminderTriggerService } from '../reminders/trigger-service';
+import { DEFAULT_CURRENCY } from '../settings/repository';
 import {
   ownRowActions,
   rowActions,
@@ -962,7 +963,8 @@ routes.post('/', zValidator('json', createExpenseSchema), authorize(fromBodyVehi
   const access = await vehicleAccess(c, expenseData.vehicleId);
   const { ownerId } = access;
   const createdBy = ownerId === user.id ? null : user.id;
-  const vehicle = await repos().vehicles.findById(expenseData.vehicleId);
+  const car = carAtCheck(c, expenseData.vehicleId);
+  const vehicle = car?.vehicle ?? (await repos().vehicles.findById(expenseData.vehicleId));
   const paidByDriverId = await attributedDriverFor(
     c,
     expenseData.vehicleId,
@@ -988,14 +990,22 @@ routes.post('/', zValidator('json', createExpenseSchema), authorize(fromBodyVehi
     );
 
     const odometer = await odometerCheck({ ...expenseData, timeZone }, undefined, vehicle);
-    ({ result: createdExpense, scale } = await repos().preferences.writeAtCurrentScale(
-      ownerId,
-      (atScale) =>
-        repos().expenses.createIdempotent(
-          { ...expenseFromApi(expenseData, atScale), paidByDriverId, userId: ownerId, createdBy },
-          odometer
-        )
-    ));
+    const row = (atScale: number) => ({
+      ...expenseFromApi(expenseData, atScale),
+      paidByDriverId,
+      userId: ownerId,
+      createdBy,
+    });
+    const seenCurrency = car && !odometer ? (car.ownerCurrency ?? DEFAULT_CURRENCY) : null;
+    const seenScale = seenCurrency ? minorUnitScale(seenCurrency) : 0;
+    const direct = seenCurrency
+      ? await repos().expenses.createIfCurrency(row(seenScale), seenCurrency, DEFAULT_CURRENCY)
+      : null;
+    ({ result: createdExpense, scale } = direct
+      ? { result: direct, scale: seenScale }
+      : await repos().preferences.writeAtCurrentScale(ownerId, (atScale) =>
+          repos().expenses.createIdempotent(row(atScale), odometer)
+        ));
   } catch (error) {
     const { clientId } = expenseData;
     if (!clientId) throw error;
