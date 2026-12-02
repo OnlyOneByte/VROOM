@@ -167,11 +167,15 @@ describe.skipIf(!ON_POSTGRES)('turning car sharing on', () => {
     const turnOn = () => ctx.authed('PUT', `/api/v1/vehicles/${car}/car-share`, { enabled: true });
     const responses = await Promise.all([turnOn(), turnOn()]);
     expect(responses.map((res) => res.status)).toEqual([200, 200]);
-    const people = (await listDrivers(appContext().asyncDb, car)).flatMap((d) =>
-      d.userId ? [d.userId] : []
-    );
+    const stored = await listDrivers(appContext().asyncDb, car);
+    const people = stored.flatMap((d) => (d.userId ? [d.userId] : []));
     expect(people).toHaveLength(new Set(people).size);
     expect(people).toHaveLength(2);
+    const storedIds = stored.map((d) => d.id).sort();
+    for (const res of responses) {
+      const body = (await res.json()) as { data: { drivers: { id: string }[] } };
+      expect(body.data.drivers.map((d) => d.id).sort()).toEqual(storedIds);
+    }
   });
 });
 
