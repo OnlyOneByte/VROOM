@@ -71,7 +71,8 @@
 		<Switch
 			{id}
 			bind:checked={() => checked, next => onToggle(next)}
-			disabled={!canChange || locked !== null || saving !== null}
+			disabled={!canChange || locked !== null}
+			aria-disabled={saving !== null}
 			aria-describedby="{id}-help"
 			aria-busy={busy}
 		/>

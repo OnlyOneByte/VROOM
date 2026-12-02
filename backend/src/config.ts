@@ -346,6 +346,9 @@ export const CONFIG = {
   privateProviderEndpoints: {
     block: env.BLOCK_PRIVATE_PROVIDER_ENDPOINTS,
     allow: env.PRIVATE_PROVIDER_ENDPOINTS ?? '',
+    locked:
+      isPresent(process.env.PRIVATE_PROVIDER_ENDPOINTS) ||
+      isPresent(process.env.BLOCK_PRIVATE_PROVIDER_ENDPOINTS),
   },
   adminEmails: env.ADMIN_EMAILS,
   disableRateLimit: env.DISABLE_RATE_LIMIT && (env.NODE_ENV as Environment) !== 'production',

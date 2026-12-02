@@ -26,6 +26,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
 	'admin.first_assigned': 'First admin chosen',
 	'server.setup_completed': 'Server set up',
 	'server.features_changed': 'Server features changed',
+	'server.private_network_changed': 'Private network list changed',
 	'admin.recovered': 'Admin recovered from the host'
 };
 
@@ -64,6 +65,15 @@ function featuresSentence(event: AuditEvent): string {
 	return parts.length > 0 ? capitalized(parts.join(', ')) : 'Server features changed';
 }
 
+function privateNetworkSentence(event: AuditEvent): string {
+	if (detail(event, 'followsEnvironment') === true) {
+		return 'Private network set to follow the environment';
+	}
+	const count = Number(detail(event, 'entryCount'));
+	if (!Number.isInteger(count) || count < 1) return 'Private network list changed';
+	return `Private network limited to ${count === 1 ? '1 address' : `${count} addresses`}`;
+}
+
 export function auditSentence(event: AuditEvent): string {
 	const target = targetOf(event);
 	const mode = MODE_NAMES[String(detail(event, 'mode'))];
@@ -74,6 +84,8 @@ export function auditSentence(event: AuditEvent): string {
 			return mode ? `Server set up, sign-up ${mode}` : 'Server set up';
 		case 'server.features_changed':
 			return featuresSentence(event);
+		case 'server.private_network_changed':
+			return privateNetworkSentence(event);
 		case 'account.approved':
 			return `${capitalized(target)} approved`;
 		case 'account.rejected':

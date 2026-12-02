@@ -8,6 +8,7 @@
     "GET /api/v1/admin/health": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/admin/server-settings": { "sqlite": 2, "postgres": 2, "detached": 0 },
     "PUT /api/v1/admin/server-settings": { "sqlite": 6, "postgres": 3, "detached": 5 },
+    "PUT /api/v1/admin/server-settings/private-network": { "sqlite": 6, "postgres": 3, "detached": 5 },
     "GET /api/v1/settings": { "sqlite": 2, "postgres": 2, "detached": 0 },
     "GET /api/v1/vehicles": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/vehicles/:id": { "sqlite": 3, "postgres": 3, "detached": 0 },

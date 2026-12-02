@@ -5,7 +5,14 @@ import { insertSelect, rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import { firstRow } from '../../db/first-row';
 import { auditEvents, serverSettings } from '../../db/schema';
-import { ConflictError } from '../../errors';
+import { ConflictError, ValidationError } from '../../errors';
+import { extractErrorMessage } from '../../utils/error-handling';
+import {
+  parsePrivateAllowlist,
+  privateAllowlistLocked,
+  storedPrivateAllowlist,
+  useStoredPrivateAllowlist,
+} from '../../utils/outbound-url';
 import { type AuditEntry, auditRow, recordAudit } from '../audit/audit-log';
 
 const SETTINGS_ROW = 1;
@@ -36,6 +43,7 @@ export async function loadServerFeatures(db: AsyncHandle): Promise<void> {
     .select({
       communityStatsMode: serverSettings.communityStatsMode,
       demoGarage: serverSettings.demoGarage,
+      privateNetworkAllowlist: serverSettings.privateNetworkAllowlist,
     })
     .from(serverSettings)
     .where(eq(serverSettings.id, SETTINGS_ROW))
@@ -44,31 +52,66 @@ export async function loadServerFeatures(db: AsyncHandle): Promise<void> {
     communityStatsMode: asMode(row?.communityStatsMode),
     demoGarage: row?.demoGarage ?? null,
   };
+  const allowlist = row?.privateNetworkAllowlist;
+  useStoredPrivateAllowlist(typeof allowlist === 'string' ? allowlist.split(',') : null);
 }
 
 export function forgetServerFeaturesForTests(): void {
   stored = { communityStatsMode: null, demoGarage: null };
+  useStoredPrivateAllowlist(null);
 }
 
-export function communityStatsMode(): CommunityStatsMode {
-  if (CONFIG.communityStats.modeLocked) return CONFIG.communityStats.mode;
-  return stored.communityStatsMode ?? CONFIG.communityStats.mode;
+export interface PrivateNetworkView {
+  locked: boolean;
+  narrowed: boolean;
+  entries?: readonly string[];
 }
 
-export function communityStatsJobEnabled(): boolean {
-  return communityStatsMode() !== 'off' && CONFIG.env !== 'test';
-}
-
-export function demoGarageEnabled(): boolean {
-  if (CONFIG.demo.locked) return CONFIG.demo.enabled;
-  return stored.demoGarage ?? CONFIG.demo.enabled;
-}
-
-export function serverFeatures(): ServerFeatures {
+export function privateNetworkView(showEntries: boolean): PrivateNetworkView {
+  const entries = storedPrivateAllowlist();
+  const narrowed = !privateAllowlistLocked() && entries !== null;
   return {
-    communityStats: { mode: communityStatsMode(), locked: CONFIG.communityStats.modeLocked },
-    demoGarage: { enabled: demoGarageEnabled(), locked: CONFIG.demo.locked },
+    locked: privateAllowlistLocked(),
+    narrowed,
+    ...(showEntries && narrowed && entries && { entries }),
   };
+}
+
+function sameEntries(a: readonly string[] | null, b: readonly string[] | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.length === b.length && a.every((entry, i) => entry === b[i]);
+}
+
+export async function savePrivateAllowlist(
+  db: AsyncHandle,
+  entries: readonly string[] | null,
+  actorId: string
+): Promise<{ changed: boolean }> {
+  if (privateAllowlistLocked()) {
+    throw new ConflictError(
+      'The private network list is set by PRIVATE_PROVIDER_ENDPOINTS on the server'
+    );
+  }
+  if (entries !== null) {
+    try {
+      parsePrivateAllowlist(entries);
+    } catch (error) {
+      throw new ValidationError(extractErrorMessage(error));
+    }
+  }
+  if (sameEntries(entries, storedPrivateAllowlist())) return { changed: false };
+  await writeSettingsWithAudit(
+    db,
+    { privateNetworkAllowlist: entries === null ? null : entries.join(',') },
+    {
+      action: 'server.private_network_changed',
+      actorUserId: actorId,
+      targetType: 'server',
+      targetId: null,
+      details: { entryCount: entries?.length ?? 0, followsEnvironment: entries === null },
+    }
+  );
+  return { changed: true };
 }
 
 type SettingsChange = Partial<Omit<typeof serverSettings.$inferInsert, 'id'>>;
@@ -104,6 +147,27 @@ async function writeSettingsWithAudit(
       .onConflictDoUpdate({ target: serverSettings.id, set: values });
     await recordAudit(tx, audit);
   });
+}
+
+export function communityStatsMode(): CommunityStatsMode {
+  if (CONFIG.communityStats.modeLocked) return CONFIG.communityStats.mode;
+  return stored.communityStatsMode ?? CONFIG.communityStats.mode;
+}
+
+export function communityStatsJobEnabled(): boolean {
+  return communityStatsMode() !== 'off' && CONFIG.env !== 'test';
+}
+
+export function demoGarageEnabled(): boolean {
+  if (CONFIG.demo.locked) return CONFIG.demo.enabled;
+  return stored.demoGarage ?? CONFIG.demo.enabled;
+}
+
+export function serverFeatures(): ServerFeatures {
+  return {
+    communityStats: { mode: communityStatsMode(), locked: CONFIG.communityStats.modeLocked },
+    demoGarage: { enabled: demoGarageEnabled(), locked: CONFIG.demo.locked },
+  };
 }
 
 export async function saveServerFeatures(

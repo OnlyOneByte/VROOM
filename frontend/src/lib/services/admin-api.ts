@@ -55,9 +55,16 @@ export interface ServerFeatures {
 	demoGarage: { enabled: boolean; locked: boolean };
 }
 
+export interface PrivateNetworkList {
+	locked: boolean;
+	narrowed: boolean;
+	entries?: string[];
+}
+
 export interface ServerSettingsView {
 	environment: { name: string; state: EnvState }[];
 	features: ServerFeatures;
+	privateNetwork: PrivateNetworkList;
 }
 
 export const adminApi = {
@@ -74,6 +81,12 @@ export const adminApi = {
 		demoGarage?: boolean;
 	}): Promise<ServerSettingsView> {
 		return apiClient.put<ServerSettingsView>('/admin/server-settings', change);
+	},
+
+	changePrivateNetwork(entries: string[] | null): Promise<ServerSettingsView> {
+		return apiClient.put<ServerSettingsView>('/admin/server-settings/private-network', {
+			entries
+		});
 	},
 
 	listAccounts(): Promise<ServerAccount[]> {

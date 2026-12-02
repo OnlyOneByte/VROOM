@@ -1,17 +1,21 @@
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext } from '../../app-context';
 import { CONFIG } from '../../config';
 import { requireAuth } from '../../middleware';
 import { authorize, serverResource } from '../../permissions/authorize';
+import { requestResolver } from '../../permissions/grants';
 import { extractErrorMessage } from '../../utils/error-handling';
 import { logger } from '../../utils/logger';
+import { PRIVATE_NETWORK_PERMISSION, useStoredPrivateAllowlist } from '../../utils/outbound-url';
 import { zValidator } from '../../utils/validation';
 import { prepareDemoGarage } from '../auth/demo';
 import { startCommunityStatsJob, stopCommunityStatsJob } from '../community/aggregator';
 import {
+  privateNetworkView,
   rememberServerFeatures,
   type ServerFeatureChange,
+  savePrivateAllowlist,
   saveServerFeatures,
   serverFeatures,
 } from './server-features';
@@ -65,8 +69,25 @@ const changeSchema = z
   .strict()
   .refine((change) => Object.keys(change).length > 0, 'Send at least one setting to change');
 
-function settingsView() {
-  return { environment: environmentStates(), features: serverFeatures() };
+const PRIVATE_ENTRY = /^[^\s,]{1,253}$/;
+
+const privateNetworkSchema = z
+  .object({
+    entries: z
+      .array(z.string().trim().toLowerCase().regex(PRIVATE_ENTRY, 'Write one address per entry'))
+      .min(1, 'Add at least one address, or follow the environment instead')
+      .max(100)
+      .nullable(),
+  })
+  .strict();
+
+function settingsView(c: Context) {
+  const showEntries = requestResolver(c).can(PRIVATE_NETWORK_PERMISSION, { kind: 'server' }).allow;
+  return {
+    environment: environmentStates(),
+    features: serverFeatures(),
+    privateNetwork: privateNetworkView(showEntries),
+  };
 }
 
 function applyAtRuntime(applied: ServerFeatureChange): void {
@@ -89,7 +110,20 @@ export const adminServerSettingsRoutes = new Hono();
 adminServerSettingsRoutes.use('*', requireAuth);
 
 adminServerSettingsRoutes.get('/server-settings', authorize(serverResource), (c) =>
-  c.json({ success: true, data: settingsView() })
+  c.json({ success: true, data: settingsView(c) })
+);
+
+adminServerSettingsRoutes.put(
+  '/server-settings/private-network',
+  authorize(serverResource),
+  zValidator('json', privateNetworkSchema),
+  async (c) => {
+    const actorId = c.get('user').id;
+    const { entries } = c.req.valid('json');
+    const { changed } = await savePrivateAllowlist(appContext().asyncDb, entries, actorId);
+    if (changed) useStoredPrivateAllowlist(entries);
+    return c.json({ success: true, data: settingsView(c) });
+  }
 );
 
 adminServerSettingsRoutes.put(
@@ -101,6 +135,6 @@ adminServerSettingsRoutes.put(
     const applied = await saveServerFeatures(appContext().asyncDb, c.req.valid('json'), actorId);
     rememberServerFeatures(applied);
     applyAtRuntime(applied);
-    return c.json({ success: true, data: settingsView() });
+    return c.json({ success: true, data: settingsView(c) });
   }
 );

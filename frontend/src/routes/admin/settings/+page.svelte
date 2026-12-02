@@ -19,9 +19,15 @@
 	let seesEnvironment = $state(false);
 	let changesSettings = $state(false);
 	let managesSignup = $state(false);
-	let featuresCard = $state<Promise<
-		typeof import('#lib/components/admin/FeaturesCard.svelte')
-	> | null>(null);
+	let usesPrivateNetwork = $state(false);
+	let cards = $state<ReturnType<typeof loadCards> | null>(null);
+
+	function loadCards() {
+		return Promise.all([
+			import('#lib/components/admin/FeaturesCard.svelte'),
+			import('#lib/components/admin/PrivateNetworkCard.svelte')
+		]);
+	}
 
 	async function load() {
 		loadError = null;
@@ -48,9 +54,10 @@
 		seesEnvironment = can(rules, 'server.settings.read');
 		changesSettings = can(rules, 'server.settings.write');
 		managesSignup = can(rules, 'server.signup.manage');
+		usesPrivateNetwork = can(rules, 'server.private_network.use');
 		if (managesSignup) void load();
 		if (seesEnvironment) {
-			featuresCard = import('#lib/components/admin/FeaturesCard.svelte');
+			cards = loadCards();
 			void loadView();
 		}
 	}
@@ -68,19 +75,30 @@
 {/snippet}
 
 {#snippet features()}
-	{#if featuresCard}
-		{#await featuresCard}
+	{#if cards}
+		{#await cards}
 			{@render featuresLoading()}
-		{:then { default: FeaturesCard }}
+		{:then [{ default: FeaturesCard }, { default: PrivateNetworkCard }]}
 			{#if view}
 				<FeaturesCard
 					features={view.features}
 					canChange={changesSettings}
 					onChange={next => view && (view = { ...view, features: next })}
 				/>
+				<PrivateNetworkCard
+					list={view.privateNetwork}
+					canChange={usesPrivateNetwork}
+					onChange={next => view && (view = { ...view, privateNetwork: next })}
+				/>
 			{:else if !viewError}
 				{@render featuresLoading()}
 			{/if}
+		{:catch}
+			<LoadErrorCard
+				title="Couldn't load these settings"
+				message="Part of the page didn't download. Check your connection, then reload."
+				onRetry={() => location.reload()}
+			/>
 		{/await}
 	{/if}
 {/snippet}

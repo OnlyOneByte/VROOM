@@ -500,12 +500,20 @@ export async function refreshSafely(
 
 let generation = 0;
 let started = false;
+let inFlight: Promise<void> | null = null;
+
+function refreshOnce(): Promise<void> {
+  inFlight ??= refreshSafely().finally(() => {
+    inFlight = null;
+  });
+  return inFlight;
+}
 
 function scheduleNext(delayMs: number, run: number): void {
   if (run !== generation) return;
   timer = setTimeout(() => {
     timer = null;
-    void refreshSafely().finally(() => {
+    void refreshOnce().finally(() => {
       scheduleNext(
         CONFIG.communityStats.refreshIntervalMs +
           Math.floor(Math.random() * CONFIG.communityStats.maxJitterMs),

@@ -58,6 +58,32 @@ describe('the community stats job', () => {
     }
   });
 
+  test('stopped and started again during a refresh, it never runs two at once', async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const repository = repos().communityStats;
+    const original = repository.noiseKey.bind(repository);
+    let calls = 0;
+    const spy = spyOn(repository, 'noiseKey').mockImplementation(async (scope) => {
+      calls++;
+      await gate;
+      return original(scope);
+    });
+    try {
+      await startCommunityStatsJob();
+      await until(() => calls === 1);
+      stopCommunityStatsJob();
+      await startCommunityStatsJob();
+      await Bun.sleep(50);
+      expect(calls).toBe(1);
+      release();
+      await until(() => communityStatsJobScheduled());
+      expect(calls).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   test('stopped while it is still starting, it never schedules', async () => {
     const starting = startCommunityStatsJob();
     stopCommunityStatsJob();
