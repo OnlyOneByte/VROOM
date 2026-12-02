@@ -429,6 +429,8 @@ export const auditEvents = sqliteTable(
   (table) => ({
     occurredIdx: index('audit_events_occurred_idx').on(table.occurredAt),
     targetIdx: index('audit_events_target_idx').on(table.targetType, table.targetId),
+    actionIdx: index('audit_events_action_idx').on(table.action, table.occurredAt, table.id),
+    actorIdx: index('audit_events_actor_idx').on(table.actorUserId, table.occurredAt, table.id),
   })
 );
 

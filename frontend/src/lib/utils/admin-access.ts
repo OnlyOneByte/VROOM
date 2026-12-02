@@ -4,7 +4,8 @@ import { can, type PackedRules } from '#lib/utils/permissions.ts';
 export const ADMIN_TABS = [
 	{ name: 'Users', href: routes.adminUsers, permission: 'server.users.read' },
 	{ name: 'Roles', href: routes.adminRoles, permission: 'server.roles.manage' },
-	{ name: 'Server settings', href: routes.adminSettings, permission: 'server.signup.manage' }
+	{ name: 'Server settings', href: routes.adminSettings, permission: 'server.signup.manage' },
+	{ name: 'Audit log', href: routes.adminAudit, permission: 'server.audit.read' }
 ] as const;
 
 export type AdminTab = (typeof ADMIN_TABS)[number];

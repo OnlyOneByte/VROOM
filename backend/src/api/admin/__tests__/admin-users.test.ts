@@ -95,6 +95,7 @@ describe('listing accounts', () => {
     for (const row of listed) {
       expect(Object.keys(row).sort()).toEqual(
         [
+          'admin',
           'createdAt',
           'displayName',
           'email',
@@ -112,12 +113,14 @@ describe('listing accounts', () => {
     }
     expect(listed.find((row) => row.id === ctx.user.id)).toMatchObject({
       roles: expect.arrayContaining(['Admin']),
+      admin: true,
       status: 'active',
       vehicleCount: 1,
       expenseCount: 1,
     });
     expect(listed.find((row) => row.id === member.id)).toMatchObject({
       roles: ['Member'],
+      admin: false,
       status: 'disabled',
       vehicleCount: 0,
       expenseCount: 0,

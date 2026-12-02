@@ -27,6 +27,7 @@ import { DEMO_USER_ID } from '../auth/demo-account';
 const SERVER_RESOURCE: Resource = { kind: 'server' };
 const SERVER = serverResource;
 const USERS_MANAGE_PERMISSION = 'server.users.manage';
+const ADMIN_ROLE_KEY = 'admin';
 
 type AccountStatus = 'active' | 'disabled' | 'waiting';
 
@@ -58,6 +59,7 @@ function accountRows(db: AsyncHandle) {
       pendingApprovalAt: users.pendingApprovalAt,
       createdAt: users.createdAt,
       role: roles.name,
+      roleKey: roles.key,
       method: userProviders.providerType,
       vehicleCount: countOf(
         sql`select count(*) from ${vehicles} where ${vehicles.userId} = ${users.id}`
@@ -104,6 +106,7 @@ function toAccount(row: AccountRow) {
     email: row.email,
     displayName: row.displayName,
     roles: [] as string[],
+    admin: false,
     status: statusOf(row),
     createdAt: row.createdAt?.toISOString() ?? null,
     lastSeenAt: row.lastSeen ? new Date(Number(row.lastSeen) * 1000).toISOString() : null,
@@ -126,6 +129,7 @@ export async function listAccounts(db: AsyncHandle) {
     accounts.set(row.id, account);
     addOnce(account.roles, row.role);
     addOnce(account.signInMethods, row.method);
+    if (row.roleKey === ADMIN_ROLE_KEY) account.admin = true;
   }
   return [...accounts.values()];
 }

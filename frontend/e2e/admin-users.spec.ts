@@ -29,12 +29,31 @@ test('an admin finds Users under More and signs an account out everywhere', asyn
 	const sheet = page.getByTestId('manage-account');
 	await expect(sheet.getByText('2 active')).toBeVisible();
 	await sheet.getByRole('button', { name: 'Sign out everywhere' }).click();
-	await page
-		.getByRole('alertdialog')
-		.getByRole('button', { name: 'Sign out everywhere' })
-		.click();
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Sign out everywhere' }).click();
 	await expect.poll(() => ended).toHaveLength(1);
 	expect(ended[0]).toContain('/admin/users/user-sam/sessions/end');
+});
+
+test('an admin opens the Audit log tab and filters it by what happened', async ({
+	page,
+	context
+}) => {
+	await addSessionCookie(context);
+	await mockApi(page);
+	await mockServerAdmin(page);
+	await page.goto('/admin/users');
+	await page.getByRole('link', { name: 'Audit log' }).click();
+	await expect(page).toHaveURL(/\/admin\/audit$/);
+	await expect(page.getByText('Morgan Lee turned off')).toBeVisible();
+	await expect(page.getByText('Sign-up set to Approval')).toBeVisible();
+
+	await page.getByLabel('What happened').click();
+	await page.getByRole('option', { name: 'Account turned off' }).click();
+	await expect(page.getByText('Sign-up set to Approval')).toHaveCount(0);
+	await expect(page.getByText('Morgan Lee turned off')).toBeVisible();
+
+	await page.getByRole('button', { name: 'Clear filters' }).click();
+	await expect(page.getByText('Sign-up set to Approval')).toBeVisible();
 });
 
 test('the old server settings address opens Server settings', async ({ page, context }) => {

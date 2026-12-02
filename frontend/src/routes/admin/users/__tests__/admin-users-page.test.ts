@@ -44,6 +44,7 @@ function account(id: string, extra: Partial<ServerAccount> = {}): ServerAccount 
 		email: `${id}@example.com`,
 		displayName: id.charAt(0).toUpperCase() + id.slice(1),
 		roles: ['Member'],
+		admin: false,
 		status: 'active',
 		createdAt: '2026-11-01T00:00:00.000Z',
 		lastSeenAt: null,
@@ -57,7 +58,7 @@ function account(id: string, extra: Partial<ServerAccount> = {}): ServerAccount 
 }
 
 const ACCOUNTS = [
-	account('me', { roles: ['Admin', 'Member'] }),
+	account('me', { roles: ['Admin', 'Member'], admin: true }),
 	account('sam', { signInMethods: ['github'], sharedVehicleCount: 1 }),
 	account('riley', { status: 'waiting', signInMethods: ['oidc'] }),
 	account('morgan', { status: 'disabled', sessionCount: 0 })
@@ -172,7 +173,7 @@ describe('Users page', () => {
 	test('making someone admin asks first; removing admin does not', async () => {
 		admin.listAccounts.mockResolvedValue([
 			...ACCOUNTS,
-			account('jordan', { roles: ['Admin', 'Member'] })
+			account('jordan', { roles: ['Admin', 'Member'], admin: true })
 		]);
 		render(UsersPage);
 		await screen.findByTestId('users-table');
@@ -193,18 +194,15 @@ describe('Users page', () => {
 		await waitFor(() => expect(admin.removeServerRole).toHaveBeenCalledWith('jordan', 'r-admin'));
 	});
 
-	test('without role management the role is read-only but still uses the renamed admin role', async () => {
+	test('without role management the role is read-only, Admins follows the server flag and roles are never fetched', async () => {
 		signup.serverRules.mockResolvedValue(
 			packRules(
 				['server.users.read', 'server.users.manage'].map(action => ({ action, subject: 'all' }))
 			) as PackedRules
 		);
-		roles.mockResolvedValue([
-			{ id: 'r-admin', key: 'admin', name: 'Boss', builtIn: true, permissions: [], holders: 1 }
-		]);
 		admin.listAccounts.mockResolvedValue([
-			account('me', { roles: ['Boss', 'Member'] }),
-			account('lee', { roles: ['Boss', 'Member'] }),
+			account('me', { roles: ['Boss', 'Member'], admin: true }),
+			account('lee', { roles: ['Boss', 'Member'], admin: true }),
 			account('sam')
 		]);
 		render(UsersPage);
@@ -215,7 +213,7 @@ describe('Users page', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Manage lee@example.com' }));
 		const sheet = await screen.findByTestId('manage-account');
 		expect(within(sheet).queryByRole('radio')).toBeNull();
-		expect(within(sheet).getAllByText('Boss').length).toBeGreaterThan(0);
+		expect(roles).not.toHaveBeenCalled();
 	});
 
 	test('a failed reject says so and keeps the question open', async () => {

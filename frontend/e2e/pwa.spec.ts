@@ -444,6 +444,11 @@ const A11Y_ROUTES: Record<string, A11yRoute> = {
 		mock: mockServerAdmin,
 		ready: page => page.getByRole('button', { name: /^Member/ })
 	},
+	'/admin/audit': {
+		debt: [],
+		mock: mockServerAdmin,
+		ready: page => page.getByText('Morgan Lee turned off')
+	},
 	'/settings/storage': {
 		debt: [],
 		mock: mockOneStorageProvider,

@@ -27,7 +27,6 @@
 	import {
 		accountName,
 		filterCounts,
-		isAdmin,
 		matchesFilter,
 		matchesSearch,
 		signInLabel,
@@ -57,10 +56,10 @@
 	let approvingId = $state<string | null>(null);
 
 	let adminName = $derived(adminRole?.name ?? 'Admin');
-	let counts = $derived(accounts ? filterCounts(accounts, adminName) : null);
+	let counts = $derived(accounts ? filterCounts(accounts) : null);
 	let shown = $derived(
 		(accounts ?? []).filter(
-			account => matchesFilter(account, filter, adminName) && matchesSearch(account, query)
+			account => matchesFilter(account, filter) && matchesSearch(account, query)
 		)
 	);
 	let managing = $derived(accounts?.find(account => account.id === managingId) ?? null);
@@ -88,7 +87,7 @@
 		canApprove = can(rules, 'server.signup.manage');
 		canManageRoles = can(rules, 'server.roles.manage');
 		void loadAccounts();
-		void loadAdminRole();
+		if (canManageRoles) void loadAdminRole();
 	}
 
 	async function approve(account: ServerAccount) {
@@ -162,7 +161,7 @@
 		<Badge variant="soon">Waiting for approval</Badge>
 	{:else if account.status === 'disabled'}
 		<Badge variant="outline">Turned off</Badge>
-	{:else if isAdmin(account, adminName)}
+	{:else if account.admin}
 		<Badge variant="info">{adminName}</Badge>
 	{:else}
 		<span class="text-sm">{account.roles[0] ?? 'Member'}</span>

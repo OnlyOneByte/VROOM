@@ -5,6 +5,7 @@
 	"routes": {
 		"/": 126,
 		"/admin": 128,
+		"/admin/audit": 180,
 		"/admin/roles": 164,
 		"/admin/settings": 164,
 		"/admin/users": 166,
