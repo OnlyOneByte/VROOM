@@ -231,8 +231,8 @@ export const expenseApi = {
 		return fromBackendExpense(data);
 	},
 
-	async deleteExpense(expenseId: string): Promise<void> {
-		await apiClient.delete(`/expenses/${expenseId}`);
+	async deleteExpense(expenseId: string, options?: { keepalive?: boolean }): Promise<void> {
+		await apiClient.delete(`/expenses/${expenseId}`, options);
 	},
 
 	getPhotos(
@@ -287,7 +287,7 @@ export const expenseApi = {
 		return splitGroup(apiClient.get<BackendSplitGroup>(`/expenses/split/${groupId}`));
 	},
 
-	async deleteSplitExpense(groupId: string): Promise<void> {
-		await apiClient.delete(`/expenses/split/${groupId}`);
+	async deleteSplitExpense(groupId: string, options?: { keepalive?: boolean }): Promise<void> {
+		await apiClient.delete(`/expenses/split/${groupId}`, options);
 	}
 };

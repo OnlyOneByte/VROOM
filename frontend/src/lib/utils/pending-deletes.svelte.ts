@@ -59,14 +59,15 @@ async function queueOffline(key: string, expense: Expense): Promise<boolean> {
 	return true;
 }
 
-async function send(key: string): Promise<void> {
+async function send(key: string, keepalive = false): Promise<void> {
 	const entry = deletes.get(key);
 	if (!entry) return;
+	clearTimeout(entry.timer);
 	appStore.dismissToast(toastId(key));
 	update(key, { status: 'sending', timer: undefined });
 	if (canQueueOffline(entry.expense) && (await queueOffline(key, entry.expense))) return;
 	try {
-		await deleteExpenseRecord(entry.expense);
+		await deleteExpenseRecord(entry.expense, keepalive);
 	} catch (error) {
 		if (canQueueOffline(entry.expense, error) && (await queueOffline(key, entry.expense))) {
 			return;
@@ -92,11 +93,29 @@ async function send(key: string): Promise<void> {
 	}
 }
 
+function sendWaitingDeletes(): void {
+	for (const [key, entry] of deletes) {
+		if (entry.status === 'waiting') void send(key, true);
+	}
+}
+
+let listening = false;
+
+function sendOnLeave(): void {
+	if (listening || typeof window === 'undefined') return;
+	listening = true;
+	window.addEventListener('pagehide', sendWaitingDeletes);
+	document.addEventListener('visibilitychange', () => {
+		if (document.visibilityState === 'hidden') sendWaitingDeletes();
+	});
+}
+
 export function scheduleDelete(
 	expense: Expense,
 	onDeleted?: () => Promise<void> | void,
 	vehicleType?: VehicleType
 ): void {
+	sendOnLeave();
 	const key = keyOf(expense);
 	const existing = deletes.get(key);
 	if (existing && existing.status !== 'failed') return;

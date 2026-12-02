@@ -332,6 +332,31 @@ test.describe('Expense list', () => {
 		await expect(row).toHaveCount(0);
 	});
 
+	test('a page hide inside the 8 s sends the DELETE at once, as a request that outlives the page', async ({
+		page
+	}) => {
+		const { deleted, row, path } = await deleteFirstExpense(page);
+		await expect(row).toHaveCount(0);
+		expect(deleted).toEqual([]);
+		await page.evaluate(() => {
+			const send = window.fetch.bind(window);
+			const flags: boolean[] = [];
+			Object.assign(window, { keepaliveFlags: flags });
+			window.fetch = (input, init) => {
+				if (init?.method === 'DELETE') flags.push(init.keepalive === true);
+				return send(input, init);
+			};
+		});
+
+		await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+
+		await expect.poll(() => deleted, { timeout: 3000 }).toEqual([path]);
+		const flags = await page.evaluate(
+			() => (window as unknown as { keepaliveFlags: boolean[] }).keepaliveFlags
+		);
+		expect(flags).toEqual([true]);
+	});
+
 	test('a failed DELETE brings the row back with its error and Retry', async ({ page }) => {
 		const { deleted, row, path } = await deleteFirstExpense(page, 500);
 

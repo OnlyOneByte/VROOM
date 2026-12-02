@@ -75,6 +75,7 @@ interface ApiOptions {
 	headers?: Record<string, string>;
 	body?: unknown;
 	signal?: AbortSignal;
+	keepalive?: boolean;
 }
 
 function toFetchBody(body: unknown): globalThis.BodyInit | undefined {
@@ -105,7 +106,7 @@ function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
 }
 
 async function fetchOrThrow(url: string, options: ApiOptions, retry = true): Promise<Response> {
-	const { body, headers: customHeaders, method, signal } = options;
+	const { body, headers: customHeaders, method, signal, keepalive } = options;
 	const fullUrl = url.startsWith('http') ? url : `${getApiBaseUrl()}${url}`;
 	const headers: Record<string, string> = { ...(customHeaders || {}) };
 
@@ -114,7 +115,14 @@ async function fetchOrThrow(url: string, options: ApiOptions, retry = true): Pro
 	}
 
 	const send = () =>
-		fetch(fullUrl, { method, credentials: 'include', headers, signal, body: toFetchBody(body) });
+		fetch(fullUrl, {
+			method,
+			credentials: 'include',
+			headers,
+			signal,
+			body: toFetchBody(body),
+			...(keepalive && { keepalive })
+		});
 	let response: Response;
 	try {
 		response = await send();
