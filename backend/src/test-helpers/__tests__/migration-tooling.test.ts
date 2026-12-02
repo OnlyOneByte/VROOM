@@ -12,6 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  mergeBackDrift,
   newlyShipped,
   removedMigrations,
   shippedDrift,
@@ -193,4 +194,43 @@ describe('the migration guard', () => {
     expect(newlyShipped(join(head(), 'drizzle'), join(shipped(), 'drizzle'))).toHaveLength(CYCLE);
     expect(newlyShipped(join(shipped(), 'drizzle'), join(head(), 'drizzle'))).toEqual([]);
   });
+});
+
+function migrationsWithout(name: string, dropped: (fromEnd: number) => boolean): string {
+  const base = join(root, name);
+  for (const dir of MIGRATION_DIRS) {
+    const target = join(base, dir);
+    cpSync(join(BACKEND, dir), target, { recursive: true });
+    const journal = readJournal(target);
+    const total = journal.entries.length;
+    const gone = journal.entries.filter((_, i) => dropped(total - i));
+    for (const entry of gone) {
+      rmSync(join(target, `${entry.tag}.sql`));
+      rmSync(join(target, 'meta', `${String(entry.idx).padStart(4, '0')}_snapshot.json`), {
+        force: true,
+      });
+    }
+    const kept = journal.entries.filter((entry) => !gone.includes(entry));
+    writeFileSync(
+      join(target, 'meta', '_journal.json'),
+      JSON.stringify({ ...journal, entries: kept }, null, 2)
+    );
+  }
+  return base;
+}
+
+describe('a merge of main into dev', () => {
+  test("passes when dev keeps its own migrations after main's hotfix", async () => {
+    const main = migrationsWithout('mb-main', (fromEnd) => fromEnd === 1);
+    const dev = migrationsWithout('mb-dev', (fromEnd) => fromEnd === 2 || fromEnd === 3);
+    expect(await mergeBackDrift(main, dev, head(), join(root, 'mb-ok'))).toEqual([]);
+  }, 120000);
+
+  test("flags a merge that drops one of dev's own migrations", async () => {
+    const main = migrationsWithout('mb-main-2', (fromEnd) => fromEnd === 1);
+    const dev = migrationsWithout('mb-dev-2', (fromEnd) => fromEnd === 2 || fromEnd === 3);
+    const drift = await mergeBackDrift(main, dev, main, join(root, 'mb-bad'));
+    expect(drift.some((line) => line.startsWith('SQLite lost'))).toBe(true);
+    expect(drift.some((line) => line.startsWith('Postgres lost'))).toBe(true);
+  }, 120000);
 });

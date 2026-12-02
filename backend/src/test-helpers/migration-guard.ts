@@ -3,6 +3,8 @@
 import { Database } from 'bun:sqlite';
 import { execFileSync } from 'node:child_process';
 import {
+  copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -66,6 +68,19 @@ export function newlyShipped(shippedDir: string, baseDir: string): string[] {
     .filter((tag) => !inBase.has(tag));
 }
 
+export function mergeBackExpected(shippedDir: string, baseDir: string, outDir: string): void {
+  cpSync(shippedDir, outDir, { recursive: true });
+  const journal = readJournal(shippedDir);
+  const shippedTags = new Set(journal.entries.map((e) => e.tag));
+  let last = journal.entries.at(-1);
+  for (const entry of readJournal(baseDir).entries.filter((e) => !shippedTags.has(e.tag))) {
+    copyFileSync(join(baseDir, `${entry.tag}.sql`), join(outDir, `${entry.tag}.sql`));
+    last = { ...entry, idx: (last?.idx ?? -1) + 1, when: (last?.when ?? 0) + 1 };
+    journal.entries.push(last);
+  }
+  writeFileSync(join(outDir, 'meta', '_journal.json'), JSON.stringify(journal, null, 2));
+}
+
 export function removedMigrations(baseDir: string, headDir: string): string[] {
   return filesUnder(baseDir).filter(
     (file) => file.endsWith('.sql') && !existsSync(join(headDir, file))
@@ -123,6 +138,20 @@ export async function squashSchemaDrift(baseRoot: string, headRoot: string): Pro
   ];
 }
 
+export async function mergeBackDrift(
+  shippedRoot: string,
+  baseRoot: string,
+  headRoot: string,
+  scratch: string
+): Promise<string[]> {
+  const expectedRoot = join(scratch, 'merge-back-expected');
+  for (const dir of MIGRATION_DIRS) {
+    mergeBackExpected(join(shippedRoot, dir), join(baseRoot, dir), join(expectedRoot, dir));
+  }
+  console.log("Merging main's migrations in: comparing with main's schema plus dev's own.");
+  return squashSchemaDrift(expectedRoot, headRoot);
+}
+
 export function materialize(ref: string, into: string): void {
   for (const dir of MIGRATION_DIRS) {
     const files = execFileSync('git', ['ls-tree', '-r', '--name-only', ref, '--', dir], {
@@ -152,17 +181,16 @@ async function check(shippedRef: string, baseRef: string | undefined, scratch: s
   if (!baseRef) return problems;
   const baseRoot = join(scratch, 'base');
   materialize(baseRef, baseRoot);
-  const removed = MIGRATION_DIRS.flatMap((dir) =>
-    removedMigrations(join(baseRoot, dir), dir).map((file) => `${dir}/${file}`)
-  );
-  if (removed.length === 0) return problems;
   const merged = MIGRATION_DIRS.flatMap((dir) =>
     newlyShipped(join(shippedRoot, dir), join(baseRoot, dir))
   );
   if (merged.length > 0) {
-    console.log(`Merging main's ${merged.join(', ')} in: the schema is expected to change.`);
-    return problems;
+    return [...problems, ...(await mergeBackDrift(shippedRoot, baseRoot, '.', scratch))];
   }
+  const removed = MIGRATION_DIRS.flatMap((dir) =>
+    removedMigrations(join(baseRoot, dir), dir).map((file) => `${dir}/${file}`)
+  );
+  if (removed.length === 0) return problems;
   console.log(`Migrations removed (a squash): ${removed.join(', ')}. Comparing schemas.`);
   return [...problems, ...(await squashSchemaDrift(baseRoot, '.'))];
 }
