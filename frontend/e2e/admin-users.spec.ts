@@ -1,0 +1,46 @@
+import { expect, test } from '@playwright/test';
+import { addSessionCookie, fulfillData, mockApi, mockServerAdmin } from './support/mock-api';
+
+test('an admin finds Users under More and signs an account out everywhere', async ({
+	page,
+	context
+}) => {
+	await addSessionCookie(context);
+	await mockApi(page);
+	await mockServerAdmin(page);
+	const ended: string[] = [];
+	await page.route('**/api/v1/admin/users/*/sessions/end', route => {
+		ended.push(route.request().url());
+		return fulfillData(route, { id: 'user-sam', ended: 2 });
+	});
+
+	await page.goto('/dashboard');
+	await page.getByRole('button', { name: 'More' }).last().click();
+	await page.getByRole('link', { name: 'Admin' }).click();
+	await expect(page).toHaveURL(/\/admin\/users$/);
+	await expect(page.getByRole('link', { name: 'Users' })).toHaveAttribute('aria-current', 'page');
+
+	await page.getByRole('button', { name: /^Waiting 1/ }).click();
+	await expect(page.getByText('kim@example.com')).toBeVisible();
+	await expect(page.getByText('sam@example.com')).toHaveCount(0);
+	await page.getByRole('button', { name: /^All 4/ }).click();
+
+	await page.getByRole('button', { name: 'Manage sam@example.com' }).click();
+	const sheet = page.getByTestId('manage-account');
+	await expect(sheet.getByText('2 active')).toBeVisible();
+	await sheet.getByRole('button', { name: 'Sign out everywhere' }).click();
+	await page
+		.getByRole('alertdialog')
+		.getByRole('button', { name: 'Sign out everywhere' })
+		.click();
+	await expect.poll(() => ended).toHaveLength(1);
+	expect(ended[0]).toContain('/admin/users/user-sam/sessions/end');
+});
+
+test('the old server settings address opens Server settings', async ({ page, context }) => {
+	await addSessionCookie(context);
+	await mockApi(page);
+	await page.goto('/settings/server');
+	await expect(page).toHaveURL(/\/admin\/settings$/);
+	await expect(page.getByRole('heading', { level: 1, name: 'Server settings' })).toBeVisible();
+});
