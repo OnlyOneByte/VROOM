@@ -26,6 +26,11 @@ describe('every page loads the navigation, so its menus load on first use', () =
 		expect(readFileSync(join(LAYOUT, 'Navigation.svelte'), 'utf8')).toContain(
 			"import('./nav-overlays.ts')"
 		);
-		expect(staticImports('nav-overlays.ts')).toEqual(['./NavPopover.svelte', './NavSheet.svelte']);
+		expect(staticImports('nav-overlays.ts')).toEqual([
+			'#lib/services/signup-api.ts',
+			'#lib/utils/admin-access.ts',
+			'./NavPopover.svelte',
+			'./NavSheet.svelte'
+		]);
 	});
 });
