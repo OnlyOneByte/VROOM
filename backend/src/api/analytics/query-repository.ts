@@ -24,6 +24,7 @@ import { zonedMidnight, zonedParts, zoneOffsetMs } from '../../utils/time-zone';
 import { canonicalScale, convertDistance, convertVolume } from '../../utils/unit-conversions';
 import type { ReadableVehicle } from '../../utils/vehicle-access';
 import { listDrivers } from '../drivers/repository';
+import type { AnalyticsPreload } from './repository';
 import { OWNERSHIP_CATEGORIES } from '../expenses/repository';
 import {
   type QueryAnnotation,
@@ -590,10 +591,16 @@ export class AnalyticsQueryRepository {
   async query(
     userId: string,
     query: AnalyticsQuery,
-    readable?: ReadableVehicle[]
+    readable?: ReadableVehicle[],
+    preload?: AnalyticsPreload
   ): Promise<AnalyticsQueryResult> {
     try {
-      return await this.run(userId, query, readable ?? (await this.ownedOnly(userId, query)));
+      return await this.run(
+        userId,
+        query,
+        readable ?? (await this.ownedOnly(userId, query)),
+        preload
+      );
     } catch (error) {
       if (error instanceof ValidationError) throw error;
       logger.error('Failed to run analytics query', {
@@ -624,12 +631,18 @@ export class AnalyticsQueryRepository {
   private async run(
     userId: string,
     query: AnalyticsQuery,
-    readable: ReadableVehicle[]
+    readable: ReadableVehicle[],
+    preload?: AnalyticsPreload
   ): Promise<AnalyticsQueryResult> {
     if (!isValidQueryCombination(query.metric, query.groupBy)) {
       throw new ValidationError(`metric=${query.metric} cannot be grouped by ${query.groupBy}`);
     }
-    const { ctx, currency, range, prior } = await this.loadContext(userId, query, readable);
+    const { ctx, currency, range, prior } = await this.loadContext(
+      userId,
+      query,
+      readable,
+      preload
+    );
     const rows = await this.aggregate(ctx);
     const primary = this.shapePeriod(ctx, 0, range, rows[0]);
     const comparePeriod = prior && rows[1] ? this.shapePeriod(ctx, 1, prior, rows[1]) : null;
@@ -670,20 +683,36 @@ export class AnalyticsQueryRepository {
     };
   }
 
-  private async loadContext(userId: string, query: AnalyticsQuery, wanted: ReadableVehicle[]) {
+  private async preferencesOf(
+    userId: string,
+    preload?: AnalyticsPreload
+  ): Promise<{ unitPreferences: unknown; currency: string } | undefined> {
+    if (preload?.preferences !== undefined) {
+      const known = preload.preferences;
+      return known ? { unitPreferences: known.unitPreferences, currency: known.currencyUnit } : undefined;
+    }
+    const rows = await this.db
+      .select({
+        unitPreferences: userPreferences.unitPreferences,
+        currency: userPreferences.currencyUnit,
+      })
+      .from(userPreferences)
+      .where(eq(userPreferences.userId, userId))
+      .limit(1);
+    return rows[0];
+  }
+
+  private async loadContext(
+    userId: string,
+    query: AnalyticsQuery,
+    wanted: ReadableVehicle[],
+    preload?: AnalyticsPreload
+  ) {
     const timeZone = query.timeZone ?? 'UTC';
-    const [prefsRows, vehicleRows] = await Promise.all([
-      this.db
-        .select({
-          unitPreferences: userPreferences.unitPreferences,
-          currency: userPreferences.currencyUnit,
-        })
-        .from(userPreferences)
-        .where(eq(userPreferences.userId, userId))
-        .limit(1),
+    const [prefs, vehicleRows] = await Promise.all([
+      this.preferencesOf(userId, preload),
       this.selectVehicles(wanted),
     ]);
-    const prefs = prefsRows[0];
     const userUnits = parseUnitPreferences(prefs?.unitPreferences) ?? {
       ...DEFAULT_UNIT_PREFERENCES,
     };

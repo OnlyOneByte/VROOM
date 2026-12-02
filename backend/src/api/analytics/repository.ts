@@ -13,13 +13,16 @@ import {
   sql,
 } from 'drizzle-orm';
 import type { AsyncAppDatabase } from '../../db/async-sqlite';
-import { countNum, sqlFalse, sumNum } from '../../db/dialect';
+import { countNum, insertionOrder, sqlFalse, sumNum } from '../../db/dialect';
 import {
   expenses,
   insurancePolicies,
   insuranceTerms,
   insuranceTermVehicles,
+  type InsurancePolicy,
+  type UserPreferences,
   userPreferences,
+  type Vehicle,
   vehicleFinancing,
   vehicles,
 } from '../../db/schema';
@@ -163,6 +166,83 @@ function ownerScope(
   return vehicleCondition
     ? [eq(expenses.userId, userId), vehicleCondition]
     : [eq(expenses.userId, userId)];
+}
+
+interface HeldInsurance {
+  policyRows: InsurancePolicy[];
+  termRows: Array<{
+    id: string;
+    policyId: string;
+    startDate: Date | null;
+    endDate: Date | null;
+    monthlyCost: number | null;
+    totalCost: number | null;
+    deductibleAmount: number | null;
+    coverageDescription: string | null;
+  }>;
+  junctionRows: Array<{ termId: string; vehicleId: string }>;
+}
+
+export interface AnalyticsPreload {
+  preferences?: UserPreferences | null;
+  vehicles?: ReadonlyMap<string, Vehicle>;
+}
+
+interface WindowRow extends GeneralExpenseRow {
+  chargerType: string | null;
+  current: number;
+  previousFuel: number;
+  maintenance: number;
+}
+
+function asGeneralRow(r: WindowRow): GeneralExpenseRow {
+  return {
+    id: r.id,
+    vehicleId: r.vehicleId,
+    category: r.category,
+    description: r.description,
+    expenseAmount: r.expenseAmount,
+    date: r.date,
+    mileage: r.mileage,
+    volume: r.volume,
+    fuelType: r.fuelType,
+    missedFillup: r.missedFillup,
+  };
+}
+
+function asFuelRow(r: WindowRow): FuelExpenseRow {
+  return {
+    date: r.date,
+    mileage: r.mileage,
+    volume: r.volume,
+    fuelType: r.fuelType,
+    chargerType: r.chargerType,
+    missedFillup: r.missedFillup,
+    expenseAmount: r.expenseAmount,
+    vehicleId: r.vehicleId,
+  };
+}
+
+function fuelAggregatesOf(rows: readonly FuelExpenseRow[]): FuelAggregates {
+  const gasVolume = new Map<string, number>();
+  const agg: FuelAggregates = { count: 0, volumeByVehicle: new Map(), chargeCount: 0, chargeEnergy: 0 };
+  for (const r of rows) {
+    const positive = r.volume != null && r.volume > 0;
+    if (isElectricFuelType(r.fuelType)) {
+      if (positive) agg.chargeCount++;
+      agg.chargeEnergy += r.volume ?? 0;
+      continue;
+    }
+    if (positive) agg.count++;
+    gasVolume.set(r.vehicleId, (gasVolume.get(r.vehicleId) ?? 0) + (r.volume ?? 0));
+  }
+  for (const [vehicleId, total] of gasVolume) if (total > 0) agg.volumeByVehicle.set(vehicleId, total);
+  return agg;
+}
+
+function vehicleLabel(r: Pick<Vehicle, 'year' | 'make' | 'model' | 'nickname'>): string {
+  const base = `${r.year} ${r.make} ${r.model}`;
+  return r.nickname ? `${base} (${r.nickname})` : base;
 }
 
 function mergeInsurance(parts: InsuranceData[]): InsuranceData {
@@ -612,6 +692,106 @@ export class AnalyticsRepository {
       if (error instanceof ValidationError) throw error;
       throw new DatabaseError('Failed to read vehicle unit preferences', error);
     }
+  }
+
+  private userUnitsOf(userId: string, preload?: AnalyticsPreload): Promise<UnitPreferences> {
+    if (preload?.preferences === undefined) return this.getUserUnits(userId);
+    return Promise.resolve(this.resolveUnitsOrDefault(preload.preferences ?? undefined));
+  }
+
+  private vehicleUnitsOf(
+    userId: string,
+    readable: readonly ReadableVehicle[] | undefined,
+    preload?: AnalyticsPreload
+  ): Promise<Map<string, UnitPreferences>> {
+    if (!preload?.vehicles) return this.getAllVehicleUnits(userId, readable);
+    const result = new Map<string, UnitPreferences>();
+    for (const vehicle of preload.vehicles.values()) {
+      const parsed = parseUnitPreferences(vehicle.unitPreferences);
+      if (!parsed) {
+        return Promise.reject(
+          new ValidationError(`Vehicle ${vehicle.id} has invalid unit preferences`)
+        );
+      }
+      result.set(vehicle.id, parsed);
+    }
+    return Promise.resolve(result);
+  }
+
+  private vehicleNamesOf(
+    userId: string,
+    filter: VehicleFilter,
+    readable: readonly ReadableVehicle[] | undefined,
+    preload?: AnalyticsPreload
+  ): Promise<Map<string, string>> {
+    const known = preload?.vehicles;
+    if (!known) return this.queryVehicleNameMap(userId, filter, readable);
+    const picked = filter ? new Set(filter) : undefined;
+    const ids = readable
+      ? readable.map((v) => v.vehicleId)
+      : [...known.keys()].filter((id) => !picked || picked.has(id));
+    const names = new Map<string, string>();
+    for (const id of ids) {
+      const vehicle = known.get(id);
+      if (vehicle) names.set(id, vehicleLabel(vehicle));
+    }
+    return Promise.resolve(names);
+  }
+
+  private async queryExpenseWindow(
+    userId: string,
+    range: DateRange,
+    filter: VehicleFilter,
+    readable: readonly ReadableVehicle[] | undefined,
+    extra: { previousFuel?: DateRange; maintenanceOf?: readonly { id: string; ownerId: string }[] }
+  ) {
+    const scoped = and(...ownerScope(userId, filter, readable));
+    const within = (window: DateRange) =>
+      and(gte(expenses.date, new Date(window.start * 1000)), lt(expenses.date, new Date(window.end * 1000)));
+    const current = and(scoped, within(range)) as SQL;
+    const previousFuel = extra.previousFuel
+      ? (and(scoped, eq(expenses.category, 'fuel'), within(extra.previousFuel)) as SQL)
+      : sqlFalse();
+    const maintenance = extra.maintenanceOf?.length
+      ? (and(
+          or(
+            ...extra.maintenanceOf.map((v) =>
+              and(eq(expenses.vehicleId, v.id), eq(expenses.userId, v.ownerId))
+            )
+          ),
+          eq(expenses.category, 'maintenance')
+        ) as SQL)
+      : sqlFalse();
+    const flag = (condition: SQL) => sql<number>`case when ${condition} then 1 else 0 end`;
+    const rows: WindowRow[] = await this.db
+      .select({
+        id: expenses.id,
+        vehicleId: expenses.vehicleId,
+        category: expenses.category,
+        description: expenses.description,
+        expenseAmount: expenses.expenseAmount,
+        date: expenses.date,
+        mileage: expenses.mileage,
+        volume: expenses.volume,
+        fuelType: expenses.fuelType,
+        missedFillup: expenses.missedFillup,
+        chargerType: expenses.chargerType,
+        current: flag(current),
+        previousFuel: flag(previousFuel),
+        maintenance: flag(maintenance),
+      })
+      .from(expenses)
+      .where(or(current, previousFuel, maintenance))
+      .orderBy(asc(expenses.date), asc(expenses.mileage));
+    const currentRows = rows.filter((r) => Number(r.current) === 1);
+    return {
+      allExpenses: currentRows.map(asGeneralRow),
+      fuelRows: currentRows.filter((r) => r.category === 'fuel').map(asFuelRow),
+      previousFuelRows: rows.filter((r) => Number(r.previousFuel) === 1).map(asFuelRow),
+      maintenance: rows
+        .filter((r) => Number(r.maintenance) === 1)
+        .map((r) => ({ vehicleId: r.vehicleId, date: r.date as Date | null, mileage: r.mileage })),
+    };
   }
 
   private allVehiclesMatchUnits(
@@ -1545,9 +1725,10 @@ export class AnalyticsRepository {
   private async computeFleetHealthScore(
     vehicleRows: Array<{ id: string; ownerId?: string }>,
     userId: string,
-    timeZone: string | undefined
+    timeZone: string | undefined,
+    maintenanceRows?: Array<{ vehicleId: string; date: Date | null; mileage: number | null }>
   ): Promise<number> {
-    const allMaintenance = await this.db
+    const allMaintenance = maintenanceRows ?? await this.db
       .select({
         vehicleId: expenses.vehicleId,
         date: expenses.date,
@@ -1584,12 +1765,7 @@ export class AnalyticsRepository {
       const owner = v.ownerId ?? userId;
       owners.set(owner, [...(owners.get(owner) ?? []), v.id]);
     }
-    const coveredVehicleIds = new Set<string>();
-    for (const [owner, ids] of owners) {
-      for (const id of await this.queryCoveredVehicleIds(ids, owner, timeZone)) {
-        coveredVehicleIds.add(id);
-      }
-    }
+    const coveredVehicleIds = await this.queryCoveredVehicleIdsOf(owners, timeZone);
 
     let totalScore = 0;
     for (const v of vehicleRows) {
@@ -1604,12 +1780,20 @@ export class AnalyticsRepository {
     return Math.round(totalScore / vehicleRows.length);
   }
 
-  private async queryCoveredVehicleIds(
+  private queryCoveredVehicleIds(
     vehicleIds: string[],
     userId: string,
     timeZone: string | undefined
   ): Promise<Set<string>> {
-    if (vehicleIds.length === 0) return new Set();
+    return this.queryCoveredVehicleIdsOf(new Map([[userId, vehicleIds]]), timeZone);
+  }
+
+  private async queryCoveredVehicleIdsOf(
+    owners: ReadonlyMap<string, readonly string[]>,
+    timeZone: string | undefined
+  ): Promise<Set<string>> {
+    const pairs = [...owners].filter(([, ids]) => ids.length > 0);
+    if (pairs.length === 0) return new Set();
     const now = new Date();
 
     const rows = await this.db
@@ -1619,9 +1803,15 @@ export class AnalyticsRepository {
       .innerJoin(insurancePolicies, eq(insuranceTerms.policyId, insurancePolicies.id))
       .where(
         and(
-          inArray(insuranceTermVehicles.vehicleId, vehicleIds),
+          or(
+            ...pairs.map(([ownerId, ids]) =>
+              and(
+                inArray(insuranceTermVehicles.vehicleId, [...ids]),
+                eq(insurancePolicies.userId, ownerId)
+              )
+            )
+          ),
           eq(insurancePolicies.isActive, true),
-          eq(insurancePolicies.userId, userId),
           termInForceAt(now, timeZone)
         )
       );
@@ -1633,7 +1823,8 @@ export class AnalyticsRepository {
     userId: string,
     range: DateRange,
     vehicles?: string | VehicleFilter,
-    timeZone?: string
+    timeZone?: string,
+    preload?: AnalyticsPreload
   ): Promise<FuelStatsData> {
     const filter = toVehicleFilter(vehicles);
     try {
@@ -1641,15 +1832,16 @@ export class AnalyticsRepository {
         start: range.start - (range.end - range.start),
         end: range.start,
       };
-      const [vehicleNameMap, fuelRows, prevFuelRows, prevYearAgg, userUnits, vehicleUnitsMap] =
-        await Promise.all([
-          this.queryVehicleNameMap(userId, filter),
-          this.queryFuelExpenses(userId, range, filter),
-          this.queryFuelExpenses(userId, prevRange, filter),
-          this.queryFuelAggregates(userId, prevRange, filter),
-          this.getUserUnits(userId),
-          this.getAllVehicleUnits(userId),
-        ]);
+      const [vehicleNameMap, bothRanges, userUnits, vehicleUnitsMap] = await Promise.all([
+        this.vehicleNamesOf(userId, filter, undefined, preload),
+        this.queryFuelExpenses(userId, { start: prevRange.start, end: range.end }, filter),
+        this.userUnitsOf(userId, preload),
+        this.vehicleUnitsOf(userId, undefined, preload),
+      ]);
+      const startsAt = range.start * 1000;
+      const fuelRows = bothRanges.filter((r) => toDate(r.date as Date).getTime() >= startsAt);
+      const prevFuelRows = bothRanges.filter((r) => toDate(r.date as Date).getTime() < startsAt);
+      const prevYearAgg = fuelAggregatesOf(prevFuelRows);
 
       const fuelRowsByVehicle = sortByVehicleThenDate(fuelRows);
 
@@ -1918,18 +2110,17 @@ export class AnalyticsRepository {
     range: DateRange,
     timeZone?: string,
     filter?: VehicleFilter,
-    readable?: readonly ReadableVehicle[]
+    readable?: readonly ReadableVehicle[],
+    preload?: AnalyticsPreload
   ): Promise<CrossVehicleData> {
     try {
-      const [vehicleNameMap, allExpenses, fuelRows, userUnits, vehicleUnitsMap] = await Promise.all(
-        [
-          this.queryVehicleNameMap(userId, filter, readable),
-          this.queryAllExpenses(userId, range, filter, false, readable),
-          this.queryFuelExpenses(userId, range, filter, readable),
-          this.getUserUnits(userId),
-          this.getAllVehicleUnits(userId, readable),
-        ]
-      );
+      const [vehicleNameMap, window, userUnits, vehicleUnitsMap] = await Promise.all([
+        this.vehicleNamesOf(userId, filter, readable, preload),
+        this.queryExpenseWindow(userId, range, filter, readable, {}),
+        this.userUnitsOf(userId, preload),
+        this.vehicleUnitsOf(userId, readable, preload),
+      ]);
+      const { allExpenses, fuelRows } = window;
 
       const convert = this.fleetUnitConverter(vehicleUnitsMap, userUnits, zonedCalendar(timeZone));
 
@@ -1994,14 +2185,16 @@ export class AnalyticsRepository {
     userId: string,
     timeZone?: string,
     filter?: VehicleFilter,
-    readable?: readonly ReadableVehicle[]
+    readable?: readonly ReadableVehicle[],
+    preload?: AnalyticsPreload
   ): Promise<FinancingData> {
     const calendar = zonedCalendar(timeZone);
     try {
-      const vehicleNameMap = await this.queryVehicleNameMap(
+      const vehicleNameMap = await this.vehicleNamesOf(
         userId,
         filter,
-        readable?.filter((v) => !v.hideFinancials)
+        readable?.filter((v) => !v.hideFinancials),
+        preload
       );
       const userVehicleIds = [...vehicleNameMap.keys()];
       if (userVehicleIds.length === 0) {
@@ -2080,73 +2273,127 @@ export class AnalyticsRepository {
     userId: string,
     timeZone: string | undefined,
     filter: VehicleFilter,
-    readable: readonly ReadableVehicle[]
+    readable: readonly ReadableVehicle[],
+    preload?: AnalyticsPreload
   ): Promise<InsuranceData> {
     const shared = new Map<string, string[]>();
     for (const v of readable) {
       if (v.ownerId === userId || v.hideFinancials) continue;
       shared.set(v.ownerId, [...(shared.get(v.ownerId) ?? []), v.vehicleId]);
     }
-    const parts = await Promise.all([
-      this.getInsurance(userId, timeZone, filter),
-      ...[...shared].map(([ownerId, ids]) => this.getInsurance(ownerId, timeZone, ids)),
-    ]);
-    return mergeInsurance(parts);
+    const owners: Array<[string, VehicleFilter]> = [[userId, filter], ...shared];
+    try {
+      const [held, ...names] = await Promise.all([
+        this.queryInsuranceRows(owners.map(([ownerId]) => ownerId)),
+        ...owners.map(([ownerId]) => this.ownerVehicleNames(ownerId, preload)),
+      ]);
+      const parts = owners.map(([ownerId, ownerFilter], i) =>
+        this.insuranceFrom(ownerId, timeZone, ownerFilter, held.get(ownerId), names[i] ?? new Map())
+      );
+      return mergeInsurance(parts);
+    } catch (error) {
+      if (error instanceof DatabaseError) throw error;
+      logger.error('Failed to compute insurance analytics', {
+        userId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw new DatabaseError('Failed to compute insurance analytics', error);
+    }
+  }
+
+  private ownerVehicleNames(ownerId: string, preload?: AnalyticsPreload): Promise<Map<string, string>> {
+    if (!preload?.vehicles) return this.queryVehicleNameMap(ownerId);
+    const names = new Map<string, string>();
+    for (const vehicle of preload.vehicles.values()) {
+      if (vehicle.userId === ownerId) names.set(vehicle.id, vehicleLabel(vehicle));
+    }
+    return Promise.resolve(names);
+  }
+
+  private async queryInsuranceRows(ownerIds: readonly string[]): Promise<Map<string, HeldInsurance>> {
+    const rows = await this.db
+      .select({
+        policy: insurancePolicies,
+        term: {
+          id: insuranceTerms.id,
+          policyId: insuranceTerms.policyId,
+          startDate: insuranceTerms.startDate,
+          endDate: insuranceTerms.endDate,
+          monthlyCost: insuranceTerms.monthlyCost,
+          totalCost: insuranceTerms.totalCost,
+          deductibleAmount: insuranceTerms.deductibleAmount,
+          coverageDescription: insuranceTerms.coverageDescription,
+        },
+        link: { termId: insuranceTermVehicles.termId, vehicleId: insuranceTermVehicles.vehicleId },
+      })
+      .from(insurancePolicies)
+      .leftJoin(insuranceTerms, eq(insuranceTerms.policyId, insurancePolicies.id))
+      .leftJoin(insuranceTermVehicles, eq(insuranceTermVehicles.termId, insuranceTerms.id))
+      .where(inArray(insurancePolicies.userId, [...new Set(ownerIds)]))
+      .orderBy(
+        insertionOrder(insurancePolicies, insurancePolicies.id),
+        insertionOrder(insuranceTerms, insuranceTerms.id),
+        asc(insuranceTermVehicles.vehicleId)
+      );
+    const held = new Map<string, HeldInsurance>();
+    const seenPolicies = new Set<string>();
+    const seenTerms = new Set<string>();
+    for (const { policy, term, link } of rows) {
+      const entry = held.get(policy.userId) ?? { policyRows: [], termRows: [], junctionRows: [] };
+      held.set(policy.userId, entry);
+      if (!seenPolicies.has(policy.id)) {
+        seenPolicies.add(policy.id);
+        entry.policyRows.push(policy);
+      }
+      if (term && !seenTerms.has(term.id)) {
+        seenTerms.add(term.id);
+        entry.termRows.push(term);
+      }
+      if (link) entry.junctionRows.push(link);
+    }
+    return held;
   }
 
   async getInsurance(
     userId: string,
     timeZone?: string,
     filter?: VehicleFilter,
-    readable?: readonly ReadableVehicle[]
+    readable?: readonly ReadableVehicle[],
+    preload?: AnalyticsPreload
   ): Promise<InsuranceData> {
-    if (readable) return this.insuranceAcrossOwners(userId, timeZone, filter, readable);
+    if (readable) return this.insuranceAcrossOwners(userId, timeZone, filter, readable, preload);
+    try {
+      const [vehicleNameMap, held] = await Promise.all([
+        this.queryVehicleNameMap(userId),
+        this.queryInsuranceRows([userId]),
+      ]);
+      return this.insuranceFrom(userId, timeZone, filter, held.get(userId), vehicleNameMap);
+    } catch (error) {
+      logger.error('Failed to compute insurance analytics', {
+        userId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw new DatabaseError('Failed to compute insurance analytics', error);
+    }
+  }
+
+  private insuranceFrom(
+    userId: string,
+    timeZone: string | undefined,
+    filter: VehicleFilter,
+    held: HeldInsurance | undefined,
+    vehicleNameMap: Map<string, string>
+  ): InsuranceData {
     const calendar = zonedCalendar(timeZone);
     try {
-      const vehicleNameMap = await this.queryVehicleNameMap(userId);
       const emptyResult: InsuranceData = {
         summary: { totalMonthlyPremiums: 0, totalAnnualPremiums: 0, activePoliciesCount: 0 },
         vehicleDetails: [],
         monthlyPremiumTrend: [],
         costByCarrier: [],
       };
-
-      const policyRows = await this.db
-        .select()
-        .from(insurancePolicies)
-        .where(eq(insurancePolicies.userId, userId));
-      if (policyRows.length === 0) return emptyResult;
-
-      const policyIds = policyRows.map((p) => p.id);
-
-      const termRows =
-        policyIds.length > 0
-          ? await this.db
-              .select({
-                id: insuranceTerms.id,
-                policyId: insuranceTerms.policyId,
-                startDate: insuranceTerms.startDate,
-                endDate: insuranceTerms.endDate,
-                monthlyCost: insuranceTerms.monthlyCost,
-                totalCost: insuranceTerms.totalCost,
-                deductibleAmount: insuranceTerms.deductibleAmount,
-                coverageDescription: insuranceTerms.coverageDescription,
-              })
-              .from(insuranceTerms)
-              .where(inArray(insuranceTerms.policyId, policyIds))
-          : [];
-
-      const termIds = termRows.map((t) => t.id);
-      const junctionRows =
-        termIds.length > 0
-          ? await this.db
-              .select({
-                termId: insuranceTermVehicles.termId,
-                vehicleId: insuranceTermVehicles.vehicleId,
-              })
-              .from(insuranceTermVehicles)
-              .where(inArray(insuranceTermVehicles.termId, termIds))
-          : [];
+      if (!held || held.policyRows.length === 0) return emptyResult;
+      const { policyRows, termRows, junctionRows } = held;
 
       const activePolicies = policyRows.filter((p) => p.isActive);
 
@@ -2396,13 +2643,33 @@ export class AnalyticsRepository {
     }
   }
 
+  private async summaryVehicles(
+    userId: string,
+    filter: VehicleFilter,
+    readable: readonly ReadableVehicle[] | undefined,
+    preload?: AnalyticsPreload
+  ): Promise<Array<{ id: string; ownerId: string }>> {
+    if (readable) return readable.map((v) => ({ id: v.vehicleId, ownerId: v.ownerId }));
+    if (preload?.vehicles) {
+      const picked = filter ? new Set(filter) : undefined;
+      return [...preload.vehicles.values()]
+        .filter((v) => v.userId === userId && (!picked || picked.has(v.id)))
+        .map((v) => ({ id: v.id, ownerId: v.userId }));
+    }
+    return this.db
+      .select({ id: vehicles.id, ownerId: vehicles.userId })
+      .from(vehicles)
+      .where(and(ownedVehiclesScope(userId), vehicleFilterCondition(vehicles.id, filter)));
+  }
+
   async getSummary(
     userId: string,
     range: DateRange,
     ytdStart?: number,
     timeZone?: string,
     filter?: VehicleFilter,
-    readable?: readonly ReadableVehicle[]
+    readable?: readonly ReadableVehicle[],
+    preload?: AnalyticsPreload
   ): Promise<AnalyticsSummaryData> {
     try {
       const prevRange: DateRange = {
@@ -2410,35 +2677,18 @@ export class AnalyticsRepository {
         end: range.start,
       };
 
-      const [
-        vehicleNameMap,
-        vehicleRows,
-        allExpenses,
-        fuelRows,
-        prevFuelRows,
-        prevYearAgg,
-        userUnits,
-        vehicleUnitsMap,
-      ] = await Promise.all([
-        this.queryVehicleNameMap(userId, filter, readable),
-        this.db
-          .select({
-            id: vehicles.id,
-            ownerId: vehicles.userId,
-          })
-          .from(vehicles)
-          .where(
-            readable
-              ? readableVehiclesScope(readable)
-              : and(ownedVehiclesScope(userId), vehicleFilterCondition(vehicles.id, filter))
-          ),
-        this.queryAllExpenses(userId, range, filter, false, readable),
-        this.queryFuelExpenses(userId, range, filter, readable),
-        this.queryFuelExpenses(userId, prevRange, filter, readable),
-        this.queryFuelAggregates(userId, prevRange, filter, readable),
-        this.getUserUnits(userId),
-        this.getAllVehicleUnits(userId, readable),
+      const vehicleRows = await this.summaryVehicles(userId, filter, readable, preload);
+      const [vehicleNameMap, window, userUnits, vehicleUnitsMap] = await Promise.all([
+        this.vehicleNamesOf(userId, filter, readable, preload),
+        this.queryExpenseWindow(userId, range, filter, readable, {
+          previousFuel: prevRange,
+          maintenanceOf: vehicleRows,
+        }),
+        this.userUnitsOf(userId, preload),
+        this.vehicleUnitsOf(userId, readable, preload),
       ]);
+      const { allExpenses, fuelRows, previousFuelRows: prevFuelRows } = window;
+      const prevYearAgg = fuelAggregatesOf(prevFuelRows);
 
       const fuelRowsByVehicle = sortByVehicleThenDate(fuelRows);
 
@@ -2447,7 +2697,7 @@ export class AnalyticsRepository {
       const ytdSpending = yearToDateSpending(allExpenses, range, ytdStart);
       const fleetHealthScore =
         vehicleRows.length > 0
-          ? await this.computeFleetHealthScore(vehicleRows, userId, timeZone)
+          ? await this.computeFleetHealthScore(vehicleRows, userId, timeZone, window.maintenance)
           : 0;
 
       const quickStats: QuickStatsData = {

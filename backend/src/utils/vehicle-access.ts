@@ -6,7 +6,9 @@ import { sqlFalse } from '../db/dialect';
 import { expenses, users, vehicleShares, vehicles } from '../db/schema';
 import { NotFoundError } from '../errors';
 import {
+  carAtCheck,
   FINANCIAL_READS,
+  type LoadedCar,
   loadingResolverFor,
   loadResolver,
   memberCarsAtCheck,
@@ -156,6 +158,33 @@ export async function readableVehiclesAtCheck(c: Context): Promise<ReadableVehic
   if (!loaded) return readableVehicles(userId);
   const resolver = await loadResolver(c, vehicleResources(loaded));
   return readableFrom(resolver, loaded, userId);
+}
+
+function byInsertion(a: LoadedCar, b: LoadedCar): number {
+  return a.insertionOrder < b.insertionOrder ? -1 : a.insertionOrder > b.insertionOrder ? 1 : 0;
+}
+
+function memberCarsInListOrder(c: Context, userId: string): string[] | undefined {
+  const loaded = memberCarsAtCheck(c);
+  if (!loaded) return undefined;
+  const cars = loaded.flatMap((id) => carAtCheck(c, id) ?? []);
+  const owned = cars.filter((car) => car.vehicle.userId === userId).sort(byInsertion);
+  const shared = cars.filter((car) => car.vehicle.userId !== userId).sort(byInsertion);
+  return [...owned, ...shared].map((car) => car.vehicle.id);
+}
+
+export async function readableVehiclesFor(
+  c: Context,
+  vehicleIds?: readonly string[]
+): Promise<ReadableVehicle[]> {
+  const userId = c.get('user').id;
+  const candidates = vehicleIds?.length
+    ? [...new Set(vehicleIds)]
+    : memberCarsInListOrder(c, userId);
+  if (!candidates) return readableVehicles(userId);
+  if (candidates.length === 0) return [];
+  const resolver = await loadResolver(c, vehicleResources(candidates));
+  return readableFrom(resolver, candidates, userId);
 }
 
 function readableFrom(
