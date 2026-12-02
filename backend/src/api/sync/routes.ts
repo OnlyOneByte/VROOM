@@ -10,6 +10,7 @@ import { CONFIG } from '../../config';
 import { userProviders } from '../../db/schema';
 import { createErrorResponse, createSuccessResponse, ValidationError } from '../../errors';
 import { heavyJobLimiter, idempotency, rateLimiter, requireAuth } from '../../middleware';
+import { preferencesAtCheck } from '../../middleware/auth';
 import { authorize, ownAccount } from '../../permissions/authorize';
 import type { BackupConfig, ProviderBackupSettings } from '../../types';
 import { logger } from '../../utils/logger';
@@ -112,8 +113,8 @@ async function validateProviderIds(userId: string, raw: unknown): Promise<string
 
 routes.post(
   '/',
-  syncRateLimiter,
   authorize(ownAccount),
+  syncRateLimiter,
   idempotency({ required: false }),
   async (c) => {
     const user = c.get('user');
@@ -130,7 +131,13 @@ routes.post(
     const providerIds = await validateProviderIds(userId, body?.providerIds);
 
     const result = await withoutIdleTimeout(c, () =>
-      backupOrchestrator.execute(userId, user.displayName, force, providerIds)
+      backupOrchestrator.execute(
+        userId,
+        user.displayName,
+        force,
+        providerIds,
+        preferencesAtCheck(c)
+      )
     );
 
     if (result.status === 'in_progress') {
