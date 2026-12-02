@@ -121,21 +121,6 @@
 
 	let stacked = $derived(seriesLayout === 'stack' && series.length > 1);
 
-	function isStackTop(row: Record<string, unknown>, index: number): boolean {
-		return series.slice(index + 1).every(s => !(Number(row[s.key]) > 0));
-	}
-
-	let plottedSeries = $derived(
-		stacked
-			? series.map((s, i) => ({
-					...s,
-					props: {
-						rounded: (row: Record<string, unknown>) => (isStackTop(row, i) ? 'top' : 'none')
-					}
-				}))
-			: series
-	);
-
 	let isEmpty = $derived(data.length === 0);
 	let context = $state<ChartState<Record<string, unknown>>>();
 	let a11y = $derived(
@@ -353,7 +338,7 @@
 					{data}
 					{x}
 					y={seriesLayout === 'stack' && Array.isArray(y) ? undefined : y}
-					series={plottedSeries}
+					{series}
 					{orientation}
 					seriesLayout={seriesLayout ?? (series.length > 1 ? 'group' : undefined)}
 					{yDomain}
