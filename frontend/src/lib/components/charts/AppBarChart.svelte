@@ -1,6 +1,6 @@
 <script lang="ts">
 	import './bar-chart-animations.css';
-	import { Bar, BarChart, Rule, Text } from 'layerchart';
+	import { Axis, Bar, BarChart, Rule, Text } from 'layerchart';
 	import * as Chart from '#lib/components/ui/chart/index.ts';
 	import ChartCard from './ChartCard.svelte';
 	import ChartPlot from './ChartPlot.svelte';
@@ -278,6 +278,38 @@
 	{/each}
 {/snippet}
 
+{#snippet noMarks()}{/snippet}
+
+{#snippet valueGrid({ context: chart }: { context: ChartState<Record<string, unknown>> })}
+	<g class="lc-group-g lc-grid">
+		<g class="lc-group-g lc-grid-y">
+			{#each yTicks(chart.yScale) as tick (tick)}
+				{@const at = chart.yScale(tick)}
+				<line class="lc-line lc-grid-y-rule lc-grid-y-line" x1="0" y1={at} x2={chart.width} y2={at} />
+			{/each}
+		</g>
+	</g>
+{/snippet}
+
+{#snippet valueAxes({ context: chart }: { context: ChartState<Record<string, unknown>> })}
+	<g class="lc-group-g lc-axis placement-left" data-placement="left">
+		{#each yTicks(chart.yScale) as tick (tick)}
+			<g class="lc-group-g lc-axis-tick-group">
+				<text
+					x="-4"
+					y={chart.yScale(tick)}
+					dy="3.5"
+					text-anchor="end"
+					class="lc-text lc-axis-tick-label">{yAxisFormat(tick)}</text
+				>
+			</g>
+		{/each}
+	</g>
+	{#if frameStep >= 3}
+		<Axis placement="bottom" {...resolvedXAxisProps} tickLabel={edgeTickLabel} />
+	{/if}
+{/snippet}
+
 {#snippet edgeTickLabel({ props }: { props: TextProps })}
 	<EdgeTickLabel {props} clearGutter />
 {/snippet}
@@ -320,9 +352,10 @@
 					seriesLayout={seriesLayout ?? (series.length > 1 ? 'group' : undefined)}
 					{yDomain}
 					padding={resolvedPadding}
-					grid={frameStep >= 1}
-					axis={frameStep >= 3 ? true : frameStep === 2 ? 'y' : false}
-					marks={plainStack ? stackedMarks : undefined}
+					grid={frameStep < 1 ? false : vertical ? valueGrid : true}
+					axis={frameStep < 2 ? false : vertical ? valueAxes : frameStep >= 3 ? true : 'y'}
+					rule={false}
+					marks={frameStep < 1 ? noMarks : plainStack ? stackedMarks : undefined}
 					props={{
 						bars: {
 							stroke: 'none',
@@ -331,14 +364,8 @@
 							...barSize
 						},
 						...barProps,
-						xAxis: vertical
-							? { ...resolvedXAxisProps, tickLabel: edgeTickLabel }
-							: resolvedXAxisProps,
-						yAxis: {
-							format: yAxisFormat,
-							...(orientation === 'vertical' && { ticks: yTicks })
-						},
-						...(orientation === 'vertical' && { grid: { yTicks } })
+						xAxis: resolvedXAxisProps,
+						yAxis: { format: yAxisFormat }
 					}}
 				>
 					{#snippet aboveMarks({ context: chart })}
