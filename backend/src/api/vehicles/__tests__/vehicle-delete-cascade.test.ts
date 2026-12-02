@@ -382,7 +382,13 @@ describe('a post-delete reminder-cleanup throw does NOT fail the vehicle delete'
   test('deactivateVehicleless throwing still returns 200 and the vehicle is deleted', async () => {
     const vehicleId = await seedVehicle(ctx);
     const original = repos().reminders.deactivateVehicleless.bind(repos().reminders);
+    const originalOneStatement = repos().vehicles.cleanUpAfterDeleteInOneStatement.bind(
+      repos().vehicles
+    );
     repos().reminders.deactivateVehicleless = async () => {
+      throw new Error('simulated cleanup hiccup');
+    };
+    repos().vehicles.cleanUpAfterDeleteInOneStatement = async () => {
       throw new Error('simulated cleanup hiccup');
     };
     try {
@@ -396,6 +402,7 @@ describe('a post-delete reminder-cleanup throw does NOT fail the vehicle delete'
       expect(n).toBe(0);
     } finally {
       repos().reminders.deactivateVehicleless = original;
+      repos().vehicles.cleanUpAfterDeleteInOneStatement = originalOneStatement;
     }
   });
 });

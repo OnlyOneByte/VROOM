@@ -66,7 +66,7 @@ import { carShareAccess, withoutOwnerIds } from '../drivers/attribution';
 import { carShareRoutes, driverRoutes } from '../drivers/routes';
 import { nextUpdatedAtFor } from '../expenses/updated-at';
 import { withComputedBalance } from '../financing/repository';
-import { deleteWithPhotos } from '../photos/photo-service';
+import { deleteStoredPhotoObjects, deleteWithPhotos } from '../photos/photo-service';
 import { vehiclePeople } from '../roles/routes';
 import { DEFAULT_CURRENCY } from '../settings/repository';
 import { photoRoutes } from './photo-routes';
@@ -622,6 +622,20 @@ routes.delete(
   async (c) => {
     const user = c.get('user');
     const { id } = c.req.valid('param');
+
+    const deleted = await repos().vehicles.deleteInOneStatement(id, user.id);
+    if (deleted) {
+      await deleteStoredPhotoObjects(deleted.refs, user.id);
+      try {
+        await repos().vehicles.cleanUpAfterDeleteInOneStatement(id, user.id, deleted);
+      } catch (error) {
+        logger.error('Post-delete vehicle cleanup failed (vehicle already deleted)', {
+          vehicleId: id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      return c.json({ success: true, message: 'Vehicle deleted successfully' });
+    }
 
     // Photos have no FK: the vehicle cascade would orphan them, so delete them before the row goes.
     const splitGroupIds = await splitGroupIdsForVehicle(id, user.id);

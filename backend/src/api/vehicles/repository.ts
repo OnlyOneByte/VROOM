@@ -1,16 +1,150 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, ne, or, type SQL, sql } from 'drizzle-orm';
 import type { AsyncAppDatabase } from '../../db/async-sqlite';
-import { insertionOrder } from '../../db/dialect';
-import type { NewVehicle, Vehicle, VehicleWithFinancing } from '../../db/schema';
-import { vehicleFinancing, vehicles } from '../../db/schema';
-import { DatabaseError } from '../../errors';
+import { aliasedColumns, decodeAliased, insertionOrder, rawAll } from '../../db/dialect';
+import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import type { NewVehicle, PhotoRef, Vehicle, VehicleWithFinancing } from '../../db/schema';
+import {
+  expenses,
+  odometerEntries,
+  photoRefs,
+  photos,
+  reminders,
+  reminderVehicles,
+  vehicleFinancing,
+  vehicles,
+} from '../../db/schema';
+import type { SplitConfig } from '../../db/types';
+import { DatabaseError, NotFoundError } from '../../errors';
 import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
 import { ownedVehiclesScope } from '../../utils/vehicle-access';
+import { nextUpdatedAt } from '../expenses/updated-at';
+import {
+  absoluteTotalAfterPrune,
+  pruneVehicleFromSplitConfig,
+} from '../reminders/split-config-helpers';
+
+export interface DeletedVehicle {
+  refs: PhotoRef[];
+  groupIds: string[];
+  latestLegUpdate: Date | null;
+  splitReminders: { id: string; config: SplitConfig }[];
+  orphanReminderIds: string[];
+}
+
+function jsonList<T>(value: unknown): T[] {
+  const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+  return Array.isArray(parsed) ? (parsed as T[]) : [];
+}
 
 export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
   constructor(db: AsyncAppDatabase) {
     super(db, vehicles);
+  }
+
+  async deleteInOneStatement(vehicleId: string, userId: string): Promise<DeletedVehicle | null> {
+    if (ACTIVE_DIALECT !== 'pg') return null;
+    const doomed = sql`select ${photos.id} from ${photos} where ${or(
+      and(eq(photos.entityType, 'vehicle'), eq(photos.entityId, vehicleId)),
+      and(
+        eq(photos.entityType, 'expense'),
+        sql`${photos.entityId} in (select ${expenses.id} from ${expenses} where ${eq(expenses.vehicleId, vehicleId)})`
+      ),
+      and(
+        eq(photos.entityType, 'odometer_entry'),
+        sql`${photos.entityId} in (select ${odometerEntries.id} from ${odometerEntries} where ${eq(odometerEntries.vehicleId, vehicleId)})`
+      )
+    )}`;
+    const groups = sql`select distinct ${expenses.groupId} from ${expenses} where ${and(eq(expenses.vehicleId, vehicleId), eq(expenses.userId, userId), isNotNull(expenses.groupId))}`;
+    const otherCars = sql`select 1 from ${reminderVehicles} where ${reminderVehicles.reminderId} = ${reminders.id} and ${reminderVehicles.vehicleId} <> ${vehicleId}`;
+    const rows = await rawAll<Record<string, unknown>>(
+      this.db,
+      sql`with doomed as (${doomed}), gone_vehicle as (delete from ${vehicles} where ${eq(vehicles.id, vehicleId)} returning 1),
+      gone_photos as (delete from ${photos} where ${photos.id} in (select id from doomed) and exists (select 1 from ${vehicles} where ${eq(vehicles.id, vehicleId)}) returning 1),
+      info as (select (select count(*) from gone_vehicle) as deleted,
+        (select coalesce(json_agg(g.group_id), '[]') from (${groups}) g) as group_ids,
+        (select max(${expenses.updatedAt}) from ${expenses} where ${and(eq(expenses.userId, userId), ne(expenses.vehicleId, vehicleId))} and ${expenses.groupId} in (${groups})) as latest_leg,
+        (select coalesce(json_agg(json_build_object('id', ${reminders.id}, 'config', ${reminders.expenseSplitConfig})), '[]') from ${reminders} where ${and(eq(reminders.userId, userId), isNotNull(reminders.expenseSplitConfig))}) as splits,
+        (select coalesce(json_agg(${reminders.id}), '[]') from ${reminders} where ${and(eq(reminders.userId, userId), eq(reminders.isActive, true))} and not exists (${otherCars})) as orphans)
+      select info.*, ${aliasedColumns(photoRefs, 'r')} from info left join ${photoRefs} on ${photoRefs.photoId} in (select id from doomed)`
+    );
+    const info = rows[0];
+    if (!info || Number(info.deleted) === 0) throw new NotFoundError('Resource');
+    return {
+      refs: rows.flatMap((row) =>
+        row.r0 == null ? [] : [decodeAliased<PhotoRef>(photoRefs, row, 'r')]
+      ),
+      groupIds: jsonList<string>(info.group_ids),
+      latestLegUpdate:
+        info.latest_leg == null
+          ? null
+          : (expenses.updatedAt.mapFromDriverValue(info.latest_leg as never) as Date),
+      splitReminders: jsonList<{ id: string; config: unknown }>(info.splits).map((row) => ({
+        id: row.id,
+        config: (typeof row.config === 'string'
+          ? JSON.parse(row.config)
+          : row.config) as SplitConfig,
+      })),
+      orphanReminderIds: jsonList<string>(info.orphans),
+    };
+  }
+
+  async cleanUpAfterDeleteInOneStatement(
+    vehicleId: string,
+    userId: string,
+    deleted: DeletedVehicle
+  ): Promise<void> {
+    const now = new Date();
+    const writes: SQL[] = [];
+    if (deleted.groupIds.length > 0) {
+      const legs = and(eq(expenses.userId, userId), inArray(expenses.groupId, deleted.groupIds));
+      writes.push(
+        this.db
+          .update(expenses)
+          .set({
+            groupTotal: sql`(SELECT sum(legs.expense_amount) FROM ${expenses} AS legs
+            WHERE legs.group_id = ${expenses.groupId} AND legs.user_id = ${expenses.userId})`,
+            updatedAt: nextUpdatedAt([deleted.latestLegUpdate]),
+          })
+          .where(legs)
+          .getSQL()
+      );
+    }
+    const orphans = new Set(deleted.orphanReminderIds);
+    const pruned = new Set<string>();
+    for (const { id, config } of deleted.splitReminders) {
+      const next = pruneVehicleFromSplitConfig(config, vehicleId);
+      if (next === config) continue;
+      const absoluteTotal = absoluteTotalAfterPrune(config, vehicleId);
+      pruned.add(id);
+      writes.push(
+        this.db
+          .update(reminders)
+          .set({
+            expenseSplitConfig: next,
+            ...(absoluteTotal === null ? {} : { expenseAmount: absoluteTotal }),
+            ...(orphans.has(id) && { isActive: false }),
+            updatedAt: now,
+          })
+          .where(and(eq(reminders.id, id), eq(reminders.userId, userId)))
+          .getSQL()
+      );
+    }
+    const deactivate = [...orphans].filter((id) => !pruned.has(id));
+    if (deactivate.length > 0) {
+      writes.push(
+        this.db
+          .update(reminders)
+          .set({ isActive: false, updatedAt: now })
+          .where(and(eq(reminders.userId, userId), inArray(reminders.id, deactivate)))
+          .getSQL()
+      );
+    }
+    if (writes.length === 0) return;
+    const ctes = writes.map(
+      (write, i) => sql`${sql.identifier(`w${i}`)} as (${write} returning 1)`
+    );
+    await rawAll(this.db, sql`with ${sql.join(ctes, sql`, `)} select 1`);
   }
 
   async findByUserId(userId: string): Promise<VehicleWithFinancing[]> {
