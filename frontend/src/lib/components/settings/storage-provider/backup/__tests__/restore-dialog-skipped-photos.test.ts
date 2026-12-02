@@ -14,6 +14,7 @@ const sheetsProvider: RestoreProviderInfo = {
 };
 vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	settingsStore: {
+		discardUpload: () => {},
 		loadRestoreProviders: () => Promise.resolve([sheetsProvider]),
 		restoreFromProvider: (request: unknown) => restoreFromProvider(request)
 	}

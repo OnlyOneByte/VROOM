@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import { settingsStore } from '../settings.svelte';
 import { themeStore } from '../theme.svelte';
 import { ApiError, SERVER_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
@@ -125,11 +125,28 @@ describe('settings store — state-management contracts', () => {
 			return file;
 		};
 
+		const OK = { success: true } as never;
+
+		function partsUploads(...ids: string[]) {
+			const queue = [...ids];
+			return vi
+				.spyOn(settingsApi, 'uploadBackupInParts')
+				.mockImplementation(async (_file, options) => {
+					const id = queue.shift() ?? 'up-extra';
+					options?.onStarted?.(id);
+					options?.onSent?.(RESTORE_PART_BYTES);
+					return id;
+				});
+		}
+
+		afterEach(() => {
+			settingsStore.reset();
+			vi.restoreAllMocks();
+		});
+
 		it('is sent in parts once, and the preview and the restore both use that upload', async () => {
-			const upload = vi.spyOn(settingsApi, 'uploadBackupInParts').mockResolvedValue('up-1');
-			const restore = vi.spyOn(settingsApi, 'restoreFromUpload').mockResolvedValue({
-				success: true
-			} as never);
+			const upload = partsUploads('up-1');
+			const restore = vi.spyOn(settingsApi, 'restoreFromUpload').mockResolvedValue(OK);
 			const single = vi.spyOn(settingsApi, 'uploadBackup');
 			mockFetch.mockResolvedValue(okJson(SETTINGS));
 			const file = bigFile();
@@ -143,14 +160,69 @@ describe('settings store — state-management contracts', () => {
 				['up-1', 'replace']
 			]);
 			expect(single).not.toHaveBeenCalled();
-			vi.restoreAllMocks();
+		});
+
+		it('a refused replace keeps the upload, so merging instead does not send the file again', async () => {
+			const upload = partsUploads('up-1');
+			const restore = vi
+				.spyOn(settingsApi, 'restoreFromUpload')
+				.mockResolvedValueOnce(OK)
+				.mockRejectedValueOnce(new ApiError('Record conflict', 409))
+				.mockResolvedValueOnce(OK);
+			mockFetch.mockResolvedValue(okJson(SETTINGS));
+			const file = bigFile();
+
+			await settingsStore.uploadBackup(file, 'preview');
+			await expect(settingsStore.uploadBackup(file, 'replace')).rejects.toMatchObject({
+				statusCode: 409
+			});
+			await settingsStore.uploadBackup(file, 'merge');
+
+			expect(upload).toHaveBeenCalledTimes(1);
+			expect(restore.mock.calls.map(([id, mode]) => [id, mode])).toEqual([
+				['up-1', 'preview'],
+				['up-1', 'replace'],
+				['up-1', 'merge']
+			]);
+		});
+
+		it('discarding deletes the kept upload on the server, and a new file replaces the old one', async () => {
+			partsUploads('up-1', 'up-2', 'up-3');
+			vi.spyOn(settingsApi, 'restoreFromUpload').mockResolvedValue(OK);
+			const cancel = vi.spyOn(settingsApi, 'cancelUpload').mockResolvedValue();
+
+			await settingsStore.uploadBackup(bigFile(), 'preview');
+			await settingsStore.uploadBackup(bigFile(), 'preview');
+			expect(cancel.mock.calls).toEqual([['up-1']]);
+
+			settingsStore.discardUpload();
+			expect(cancel.mock.calls).toEqual([['up-1'], ['up-2']]);
+		});
+
+		it('discarding while the parts upload stops sending them', async () => {
+			let signal: AbortSignal | undefined;
+			vi.spyOn(settingsApi, 'uploadBackupInParts').mockImplementation(
+				(_file, options) =>
+					new Promise((_resolve, reject) => {
+						signal = options?.signal;
+						options?.onStarted?.('up-1');
+						signal?.addEventListener('abort', () => reject(new Error('aborted')));
+					})
+			);
+			const cancel = vi.spyOn(settingsApi, 'cancelUpload').mockResolvedValue();
+
+			const running = settingsStore.uploadBackup(bigFile(), 'preview').catch(e => e);
+			await vi.waitFor(() => expect(signal).toBeDefined());
+			settingsStore.discardUpload();
+
+			expect(signal?.aborted).toBe(true);
+			expect(await running).toBeInstanceOf(Error);
+			expect(cancel.mock.calls).toEqual([['up-1']]);
+			expect(settingsStore.uploadProgress).toBeNull();
 		});
 
 		it('is sent again when the kept upload has expired', async () => {
-			const upload = vi
-				.spyOn(settingsApi, 'uploadBackupInParts')
-				.mockResolvedValueOnce('up-1')
-				.mockResolvedValueOnce('up-2');
+			const upload = partsUploads('up-1', 'up-2');
 			const restore = vi
 				.spyOn(settingsApi, 'restoreFromUpload')
 				.mockResolvedValueOnce({ success: true } as never)
@@ -164,23 +236,21 @@ describe('settings store — state-management contracts', () => {
 
 			expect(upload).toHaveBeenCalledTimes(2);
 			expect(restore.mock.calls.map(([id]) => id)).toEqual(['up-1', 'up-1', 'up-2']);
-			vi.restoreAllMocks();
 		});
 
 		it('shows how much has been sent while the parts upload', async () => {
 			const seen: unknown[] = [];
-			vi.spyOn(settingsApi, 'uploadBackupInParts').mockImplementation(async (_file, onSent) => {
-				onSent?.(RESTORE_PART_BYTES);
+			vi.spyOn(settingsApi, 'uploadBackupInParts').mockImplementation(async (_file, options) => {
+				options?.onSent?.(RESTORE_PART_BYTES);
 				seen.push(settingsStore.uploadProgress);
 				return 'up-1';
 			});
-			vi.spyOn(settingsApi, 'restoreFromUpload').mockResolvedValue({ success: true } as never);
+			vi.spyOn(settingsApi, 'restoreFromUpload').mockResolvedValue(OK);
 
 			await settingsStore.uploadBackup(bigFile(), 'preview');
 
 			expect(seen).toEqual([{ sentBytes: RESTORE_PART_BYTES, totalBytes: RESTORE_PART_BYTES + 1 }]);
 			expect(settingsStore.uploadProgress).toBeNull();
-			vi.restoreAllMocks();
 		});
 	});
 

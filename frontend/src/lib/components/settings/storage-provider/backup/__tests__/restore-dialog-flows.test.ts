@@ -52,12 +52,16 @@ const listBackupsFromProvider = vi.fn<(providerId: string) => Promise<BackupFile
 const restoreFromProvider = vi.fn<(request: Record<string, unknown>) => Promise<RestoreResult>>();
 const uploadBackup = vi.fn<(file: File, mode: string) => Promise<RestoreResult>>();
 const store = vi.hoisted(() => ({
-	uploadProgress: null as { sentBytes: number; totalBytes: number } | null
+	uploadProgress: null as { sentBytes: number; totalBytes: number } | null,
+	discards: 0
 }));
 vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	settingsStore: {
 		get uploadProgress() {
 			return store.uploadProgress;
+		},
+		discardUpload: () => {
+			store.discards++;
 		},
 		loadRestoreProviders: () => loadRestoreProviders(),
 		listBackupsFromProvider: (providerId: string) => listBackupsFromProvider(providerId),
@@ -313,6 +317,43 @@ describe('restoring a ZIP backup from storage', () => {
 		} finally {
 			store.uploadProgress = null;
 		}
+	});
+
+	test('a file sent again from the preview step shows its upload progress there', async () => {
+		const MB = 1024 * 1024;
+		uploadBackup.mockImplementation((_file, mode) =>
+			mode === 'preview' ? Promise.resolve(PREVIEW) : new Promise(() => {})
+		);
+		try {
+			store.uploadProgress = { sentBytes: 50 * MB, totalBytes: 480 * MB };
+			mount([]);
+			await chooseFile('vroom-backup-photos.zip', false);
+			await waitFor(() => expect(title()).toBe('Preview import'));
+
+			await fireEvent.click(button('Merge'));
+
+			expect(await within(dialog()).findByText('Uploading 50 of 480 MB…')).toBeInTheDocument();
+			expect(within(dialog()).getByRole('progressbar', { name: 'Backup upload' })).toHaveAttribute(
+				'aria-valuetext',
+				'Uploading 50 of 480 MB…'
+			);
+		} finally {
+			store.uploadProgress = null;
+		}
+	});
+
+	test('closing the dialog, or going back from the preview, lets go of the upload', async () => {
+		uploadBackup.mockResolvedValue(PREVIEW);
+		mount([]);
+		await chooseFile('vroom-backup-photos.zip', false);
+		await waitFor(() => expect(title()).toBe('Preview import'));
+		const before = store.discards;
+
+		await fireEvent.click(button(/Back/));
+		expect(store.discards).toBe(before + 1);
+
+		await fireEvent.click(button('Cancel'));
+		expect(store.discards).toBe(before + 2);
 	});
 
 	test('while a backup is being previewed, the other backups and Back cannot be pressed', async () => {

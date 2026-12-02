@@ -118,20 +118,36 @@ export const settingsApi = {
 		);
 	},
 
-	async uploadBackupInParts(file: File, onSent?: (sentBytes: number) => void): Promise<string> {
-		const upload = await apiClient.post<RestoreUpload>('/sync/restore/uploads', {
-			size: file.size
-		});
+	async uploadBackupInParts(
+		file: File,
+		options: {
+			signal?: AbortSignal;
+			onStarted?: (uploadId: string) => void;
+			onSent?: (sentBytes: number) => void;
+		} = {}
+	): Promise<string> {
+		const { signal } = options;
+		const upload = await apiClient.post<RestoreUpload>(
+			'/sync/restore/uploads',
+			{ size: file.size },
+			{ signal }
+		);
+		options.onStarted?.(upload.uploadId);
 		const partBytes = Math.min(upload.partMaxBytes, RESTORE_PART_BYTES);
 		for (let part = 0; part * partBytes < file.size; part++) {
 			const end = Math.min((part + 1) * partBytes, file.size);
 			await apiClient.put(
 				`/sync/restore/uploads/${upload.uploadId}/parts/${part}`,
-				file.slice(part * partBytes, end)
+				file.slice(part * partBytes, end),
+				{ signal }
 			);
-			onSent?.(end);
+			options.onSent?.(end);
 		}
 		return upload.uploadId;
+	},
+
+	async cancelUpload(uploadId: string): Promise<void> {
+		await apiClient.delete(`/sync/restore/uploads/${uploadId}`);
 	},
 
 	async restoreFromUpload(

@@ -4,15 +4,16 @@ const get = vi.fn();
 const post = vi.fn();
 const put = vi.fn();
 const raw = vi.fn();
+const del = vi.fn();
 vi.mock('../api-client', () => ({
-	apiClient: { get, post, put, raw }
+	apiClient: { get, post, put, raw, delete: del }
 }));
 
 const { settingsApi, RESTORE_TIMEOUT_MS } = await import('../settings-api');
 const { RequestTimeoutError } = await import('#lib/utils/error-handling.ts');
 
 beforeEach(() => {
-	for (const fn of [get, post, put, raw]) fn.mockReset();
+	for (const fn of [get, post, put, raw, del]) fn.mockReset();
 });
 afterEach(() => vi.clearAllMocks());
 
@@ -151,9 +152,20 @@ describe('settingsApi — a backup uploaded in parts', () => {
 		const sent: number[] = [];
 		const file = new File(['0123456789'], 'backup.zip', { type: 'application/zip' });
 
-		expect(await settingsApi.uploadBackupInParts(file, bytes => sent.push(bytes))).toBe('up-1');
+		const started: string[] = [];
+		const { signal } = new AbortController();
 
-		expect(post.mock.calls[0]).toEqual(['/sync/restore/uploads', { size: 10 }]);
+		expect(
+			await settingsApi.uploadBackupInParts(file, {
+				signal,
+				onStarted: id => started.push(id),
+				onSent: bytes => sent.push(bytes)
+			})
+		).toBe('up-1');
+
+		expect(post.mock.calls[0]).toEqual(['/sync/restore/uploads', { size: 10 }, { signal }]);
+		expect(started).toEqual(['up-1']);
+		expect(put.mock.calls.every(([, , options]) => options?.signal === signal)).toBe(true);
 		const parts = put.mock.calls as [string, Blob][];
 		expect(parts.map(([url]) => url)).toEqual([
 			'/sync/restore/uploads/up-1/parts/0',
@@ -162,6 +174,12 @@ describe('settingsApi — a backup uploaded in parts', () => {
 		]);
 		expect(await Promise.all(parts.map(([, blob]) => blob.text()))).toEqual(['0123', '4567', '89']);
 		expect(sent).toEqual([4, 8, 10]);
+	});
+
+	test('cancelling an upload deletes it on the server', async () => {
+		del.mockResolvedValueOnce(undefined);
+		await settingsApi.cancelUpload('up-1');
+		expect(del).toHaveBeenCalledWith('/sync/restore/uploads/up-1');
 	});
 
 	test('restores from the upload with the mode and an Idempotency-Key', async () => {

@@ -238,16 +238,18 @@
 		selectedFile = file;
 		isProcessing = true;
 		error = null;
+		const stillChosen = () => open && selectedFile === file;
 		try {
 			const result = await settingsStore.uploadBackup(file, 'preview');
+			if (!stillChosen()) return;
 			restorePreview = result.preview ?? null;
 			skippedPhotos = result.skipped?.photos ?? 0;
 			mergePreview = result.merge ?? null;
 			step = 3;
 		} catch (err) {
-			error = `Couldn't preview the file. ${userFacingErrorMessage(err)}`;
+			if (stillChosen()) error = `Couldn't preview the file. ${userFacingErrorMessage(err)}`;
 		} finally {
-			isProcessing = false;
+			if (stillChosen()) isProcessing = false;
 		}
 	}
 
@@ -316,6 +318,7 @@
 
 	function close() {
 		open = false;
+		settingsStore.discardUpload();
 		resetState();
 		onClose();
 	}
@@ -374,6 +377,7 @@
 				selectedSourceType = null;
 				step = 2;
 			} else {
+				settingsStore.discardUpload();
 				selectedFile = null;
 				step = 1;
 			}
@@ -429,6 +433,23 @@
 		}
 	});
 </script>
+
+{#snippet uploadProgressLine(upload: { sentBytes: number; totalBytes: number })}
+	{@const label = `Uploading ${wholeMb(upload.sentBytes)} of ${wholeMb(upload.totalBytes)} MB…`}
+	<div class="space-y-2">
+		<div class="flex items-center gap-2 text-sm text-muted-foreground">
+			<LoaderCircle class="h-4 w-4 animate-spin" aria-hidden="true" />
+			<span>{label}</span>
+		</div>
+		<Progress
+			value={upload.sentBytes}
+			max={upload.totalBytes}
+			class="h-1.5"
+			aria-label="Backup upload"
+			aria-valuetext={label}
+		/>
+	</div>
+{/snippet}
 
 <Dialog.Root
 	bind:open
@@ -525,24 +546,11 @@
 						id="backup-file"
 						type="file"
 						accept=".zip"
+						disabled={isProcessing}
 						onchange={handleFileUpload}
 					/>
 					{#if isProcessing && settingsStore.uploadProgress}
-						{@const upload = settingsStore.uploadProgress}
-						<div class="space-y-2">
-							<div class="flex items-center gap-2 text-sm text-muted-foreground">
-								<LoaderCircle class="h-4 w-4 animate-spin" aria-hidden="true" />
-								<span>
-									Uploading {wholeMb(upload.sentBytes)} of {wholeMb(upload.totalBytes)} MB…
-								</span>
-							</div>
-							<Progress
-								value={upload.sentBytes}
-								max={upload.totalBytes}
-								class="h-1.5"
-								aria-label="Backup upload"
-							/>
-						</div>
+						{@render uploadProgressLine(settingsStore.uploadProgress)}
 					{:else if isProcessing}
 						<div class="flex items-center gap-2 text-sm text-muted-foreground">
 							<LoaderCircle class="h-4 w-4 animate-spin" /><span>Generating preview...</span>
@@ -610,6 +618,10 @@
 				<div class="flex items-center gap-2 py-4 text-sm text-muted-foreground">
 					<LoaderCircle class="h-4 w-4 animate-spin" /><span>Loading from Google Sheets...</span>
 				</div>
+			{/if}
+
+			{#if step === 3 && settingsStore.uploadProgress}
+				{@render uploadProgressLine(settingsStore.uploadProgress)}
 			{/if}
 
 			{#if step === 3 && restorePreview}

@@ -27,6 +27,7 @@ function createSettingsStore() {
 	let loadFailure: unknown = null;
 	let uploadProgress = $state<{ sentBytes: number; totalBytes: number } | null>(null);
 	let uploaded: { file: File; uploadId: string } | null = null;
+	let sending: AbortController | null = null;
 
 	async function fetchSettings(): Promise<void> {
 		isLoading = true;
@@ -49,16 +50,38 @@ function createSettingsStore() {
 		throw loadFailure;
 	}
 
+	function discardUpload(): void {
+		sending?.abort();
+		sending = null;
+		uploadProgress = null;
+		const leftOnServer = uploaded?.uploadId ?? null;
+		uploaded = null;
+		if (leftOnServer) void settingsApi.cancelUpload(leftOnServer).catch(() => undefined);
+	}
+
 	async function sendInParts(file: File): Promise<string> {
+		discardUpload();
+		const controller = new AbortController();
+		sending = controller;
 		uploadProgress = { sentBytes: 0, totalBytes: file.size };
 		try {
-			const uploadId = await settingsApi.uploadBackupInParts(file, sentBytes => {
-				uploadProgress = { sentBytes, totalBytes: file.size };
+			return await settingsApi.uploadBackupInParts(file, {
+				signal: controller.signal,
+				onStarted: uploadId => {
+					uploaded = { file, uploadId };
+				},
+				onSent: sentBytes => {
+					uploadProgress = { sentBytes, totalBytes: file.size };
+				}
 			});
-			uploaded = { file, uploadId };
-			return uploadId;
+		} catch (err) {
+			if (sending === controller) discardUpload();
+			throw err;
 		} finally {
-			uploadProgress = null;
+			if (sending === controller) {
+				sending = null;
+				uploadProgress = null;
+			}
 		}
 	}
 
@@ -68,22 +91,22 @@ function createSettingsStore() {
 		idempotencyKey: string
 	): Promise<RestoreResult> {
 		const reused = uploaded?.file === file ? uploaded.uploadId : null;
+		const uploadId = reused ?? (await sendInParts(file));
+		let result: RestoreResult;
 		try {
-			const uploadId = reused ?? (await sendInParts(file));
-			try {
-				return await settingsApi.restoreFromUpload(uploadId, mode, idempotencyKey);
-			} catch (err) {
-				const expired = reused && err instanceof ApiError && err.statusCode === 404;
-				if (!expired) throw err;
-				return await settingsApi.restoreFromUpload(
-					await sendInParts(file),
-					mode,
-					`${idempotencyKey}-again`
-				);
-			}
-		} finally {
-			if (mode !== 'preview') uploaded = null;
+			result = await settingsApi.restoreFromUpload(uploadId, mode, idempotencyKey);
+		} catch (err) {
+			const expired = reused && err instanceof ApiError && err.statusCode === 404;
+			if (!expired) throw err;
+			uploaded = null;
+			result = await settingsApi.restoreFromUpload(
+				await sendInParts(file),
+				mode,
+				`${idempotencyKey}-again`
+			);
 		}
+		if (mode !== 'preview') uploaded = null;
+		return result;
 	}
 
 	async function reloadAfterChange(): Promise<void> {
@@ -242,7 +265,10 @@ function createSettingsStore() {
 			restoreProviders = [];
 			inFlight = null;
 			loadFailure = null;
-		}
+			discardUpload();
+		},
+
+		discardUpload
 	};
 }
 
