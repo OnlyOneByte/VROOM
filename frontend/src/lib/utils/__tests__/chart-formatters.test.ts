@@ -1,6 +1,8 @@
 import { describe, expect, test, vi } from 'vitest';
 import { scaleBand, scaleLinear, scaleTime } from 'd3-scale';
 import {
+	isInProgressPeriod,
+	soFar,
 	distinctYTicks,
 	dayXAxisProps,
 	byVehicleMonth,
@@ -443,5 +445,32 @@ describe('dayXAxisProps (day-and-month ticks sized to the plot)', () => {
 			'1. Okt.',
 			'1. Nov.'
 		]);
+	});
+});
+
+describe('isInProgressPeriod', () => {
+	const now = new Date(2026, 11, 2, 9);
+
+	test('a month, quarter or year is in progress from its first day until the next one starts', () => {
+		expect(isInProgressPeriod(new Date(2026, 11, 1), 'month', now)).toBe(true);
+		expect(isInProgressPeriod(new Date(2026, 10, 1), 'month', now)).toBe(false);
+		expect(isInProgressPeriod(new Date(2026, 9, 1), 'quarter', now)).toBe(true);
+		expect(isInProgressPeriod(new Date(2026, 6, 1), 'quarter', now)).toBe(false);
+		expect(isInProgressPeriod(new Date(2026, 0, 1), 'year', now)).toBe(true);
+		expect(isInProgressPeriod(new Date(2025, 0, 1), 'year', now)).toBe(false);
+	});
+
+	test('a week is in progress for the seven days from its start', () => {
+		expect(isInProgressPeriod(new Date(2026, 10, 30), 'week', now)).toBe(true);
+		expect(isInProgressPeriod(new Date(2026, 10, 23), 'week', now)).toBe(false);
+	});
+
+	test('a period that has not started yet is not in progress', () => {
+		expect(isInProgressPeriod(new Date(2027, 0, 1), 'month', now)).toBe(false);
+	});
+
+	test('soFar marks only the period in progress', () => {
+		expect(soFar('Dec ’26', true)).toBe('Dec ’26 (so far)');
+		expect(soFar('Nov ’26', false)).toBe('Nov ’26');
 	});
 });

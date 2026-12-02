@@ -150,6 +150,21 @@ describe('C3 bar columns', () => {
 		expect(seen.labels.map(label => label['value'])).toEqual(['$751']);
 	});
 
+	test('an in-progress period is washed out and says it is a total so far', async () => {
+		await mount({ ...SINGLE, partial: new Date(2026, 7, 1) });
+		expect(seen.bars).toHaveLength(1);
+		expect(seen.bars[0]).toMatchObject({ data: MONTHS[2], y: 'amount', fill: 'var(--card)' });
+		expect(seen.bars[0]?.['fillOpacity']).toBeGreaterThan(0);
+		expect(screen.getByText(/Aug 2026 is still in progress/)).toBeInTheDocument();
+		expect(screen.getByRole('img', { name: /Aug 2026 \(so far\)/ })).toBeInTheDocument();
+	});
+
+	test('with no in-progress period nothing is washed out and there is no note', async () => {
+		await mount(SINGLE);
+		expect(seen.bars).toHaveLength(0);
+		expect(screen.queryByText(/still in progress/)).toBeNull();
+	});
+
 	test('a current month with no value gets no label', async () => {
 		const data = [...MONTHS, { date: new Date(2026, 8, 1), amount: null }];
 		await mount({ ...SINGLE, data, current: new Date(2026, 8, 1) });

@@ -13,7 +13,8 @@
 		CHART_PADDING,
 		distinctYTicks,
 		fittedBandTicks,
-		monthlyXAxisProps
+		monthlyXAxisProps,
+		soFar
 	} from '#lib/utils/chart-formatters.ts';
 	import type { Snippet } from 'svelte';
 	import type { ChartState, TextProps } from 'layerchart';
@@ -58,6 +59,7 @@
 		onSelect?: ChartSelectHandler;
 		annotations?: ChartAnnotations;
 		current?: unknown;
+		partial?: unknown;
 		referenceLines?: ReferenceLine[];
 		valueLabels?: boolean;
 		fitTicks?: boolean;
@@ -100,6 +102,7 @@
 		onSelect,
 		annotations,
 		current,
+		partial,
 		referenceLines = [],
 		valueLabels = true,
 		fitTicks = false,
@@ -108,6 +111,7 @@
 	}: Props = $props();
 
 	const COLUMN_RADIUS = 6;
+	const PARTIAL_OPACITY = 0.45;
 	const Y_TICK_LABEL = {
 		x: -4,
 		dy: 3.5,
@@ -123,6 +127,9 @@
 
 	let isEmpty = $derived(data.length === 0);
 	let context = $state<ChartState<Record<string, unknown>>>();
+	let labelFormat = $derived((v: unknown) =>
+		soFar(tooltipLabelFormat(v), partial !== undefined && sameBucket(v, partial))
+	);
 	let a11y = $derived(
 		buildChartA11y({
 			title,
@@ -131,7 +138,7 @@
 			categoryKey: orientation === 'horizontal' && typeof y === 'string' ? y : x,
 			categoryLabel,
 			series,
-			labelFormat: tooltipLabelFormat,
+			labelFormat,
 			valueFormat: tooltipFormat,
 			notes: referenceLines.map(
 				line => `${line.label}: ${tooltipFormat(line.value, series[0]?.key ?? '')}.`
@@ -179,6 +186,10 @@
 	let currentRow = $derived(
 		current === undefined ? undefined : data.find(row => sameBucket(row[categoryKey], current))
 	);
+	let partialIndex = $derived(
+		partial === undefined ? -1 : data.findIndex(row => sameBucket(row[categoryKey], partial))
+	);
+	let partialRow = $derived(partialIndex >= 0 ? data[partialIndex] : undefined);
 
 	let peakRow = $derived.by(() => {
 		if (!singleSeries || !valueKey) return undefined;
@@ -244,12 +255,14 @@
 		{@const opacity = chart.series.isHighlighted(s.key, true) ? 1 : 0.1}
 		<g class="lc-group-g lc-bars">
 			{#each segments[i] ?? [] as seg (seg.row)}
+				{@const partialSeg = seg.row === partialIndex}
 				{#if seg.path}
 					<path
 						class="lc-rect lc-bar lc-bars-bar"
 						fill={s.color}
 						stroke="none"
-						{opacity}
+						opacity={partialSeg ? opacity * PARTIAL_OPACITY : opacity}
+						data-partial-period={partialSeg ? '' : undefined}
 						d={seg.path}
 					/>
 				{:else}
@@ -257,7 +270,8 @@
 						class="lc-rect lc-bar lc-bars-bar"
 						fill={s.color}
 						stroke="none"
-						{opacity}
+						opacity={partialSeg ? opacity * PARTIAL_OPACITY : opacity}
+						data-partial-period={partialSeg ? '' : undefined}
 						x={seg.x}
 						y={seg.y}
 						width={seg.width}
@@ -361,6 +375,19 @@
 				>
 					{#snippet aboveMarks({ context: chart })}
 						{#if frameStep >= 1}
+							{#if partialRow && singleSeries && valueKey}
+								<Bar
+									data={partialRow}
+									{...vertical ? { y: valueKey } : { x: valueKey }}
+									fill="var(--card)"
+									fillOpacity={1 - PARTIAL_OPACITY}
+									stroke="none"
+									rounded="edge"
+									radius={vertical ? COLUMN_RADIUS : 5}
+									{...barSize}
+									data-partial-period
+								/>
+							{/if}
 							{#if currentRow && singleSeries && valueKey}
 								<Bar
 									data={currentRow}
@@ -411,7 +438,7 @@
 					{#snippet tooltip()}
 						<Chart.Tooltip
 							labelAxis={orientation === 'horizontal' ? 'y' : 'x'}
-							labelFormatter={tooltipLabelFormat}
+							labelFormatter={labelFormat}
 							valueFormatter={tooltipFormat}
 						/>
 					{/snippet}
@@ -438,6 +465,12 @@
 				onToggle={onToggleSeries}
 				class="mt-3 justify-center"
 			/>
+		{/if}
+		{#if partialRow}
+			<p class="mt-3 text-xs text-muted-foreground" data-partial-note>
+				{tooltipLabelFormat(partialRow[categoryKey])} is still in progress, so its bar is lighter and
+				shows the total so far.
+			</p>
 		{/if}
 		{@render footer?.()}
 	{/snippet}
