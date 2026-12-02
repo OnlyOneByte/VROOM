@@ -53,10 +53,14 @@ const restoreFromProvider = vi.fn<(request: Record<string, unknown>) => Promise<
 const uploadBackup = vi.fn<(file: File, mode: string) => Promise<RestoreResult>>();
 const store = vi.hoisted(() => ({
 	uploadProgress: null as { sentBytes: number; totalBytes: number } | null,
+	restorePhase: null as string | null,
 	discards: 0
 }));
 vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	settingsStore: {
+		get restorePhase() {
+			return store.restorePhase;
+		},
 		get uploadProgress() {
 			return store.uploadProgress;
 		},
@@ -352,6 +356,38 @@ describe('restoring a ZIP backup from storage', () => {
 
 		await waitFor(() => expect(store.discards).toBe(before + 1));
 		expect(onClose).toHaveBeenCalled();
+	});
+
+	test('while the restore runs on the server, the dialog says what it is doing', async () => {
+		uploadBackup.mockImplementation((_file, mode) =>
+			mode === 'preview' ? Promise.resolve(PREVIEW) : new Promise(() => {})
+		);
+		try {
+			store.restorePhase = 'restoring';
+			mount([]);
+			await chooseFile('vroom-backup.zip', false);
+			await waitFor(() => expect(title()).toBe('Preview import'));
+
+			await fireEvent.click(button('Merge'));
+
+			const status = await within(dialog()).findByRole('status');
+			expect(status).toHaveTextContent('Restoring your records…');
+		} finally {
+			store.restorePhase = null;
+		}
+	});
+
+	test('reading a large backup for its preview says so', async () => {
+		uploadBackup.mockImplementation(() => new Promise(() => {}));
+		try {
+			store.restorePhase = 'reading';
+			mount([]);
+			await chooseFile('vroom-backup.zip', false);
+
+			expect(await within(dialog()).findByText('Reading the backup…')).toBeInTheDocument();
+		} finally {
+			store.restorePhase = null;
+		}
 	});
 
 	test('closing the dialog, or going back from the preview, lets go of the upload', async () => {

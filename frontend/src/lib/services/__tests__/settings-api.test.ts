@@ -9,8 +9,8 @@ vi.mock('../api-client', () => ({
 	apiClient: { get, post, put, raw, delete: del }
 }));
 
-const { settingsApi, RESTORE_TIMEOUT_MS } = await import('../settings-api');
-const { RequestTimeoutError } = await import('#lib/utils/error-handling.ts');
+const { settingsApi, RESTORE_POLL_MS, RESTORE_TIMEOUT_MS } = await import('../settings-api');
+const { ApiError, RequestTimeoutError } = await import('#lib/utils/error-handling.ts');
 
 beforeEach(() => {
 	for (const fn of [get, post, put, raw, del]) fn.mockReset();
@@ -105,7 +105,10 @@ describe('settingsApi.restoreFromProvider — body branching + idempotency', () 
 		expect(post).toHaveBeenCalledWith(
 			'/sync/restore/from-provider',
 			{ providerId: 'p1', sourceType: 'zip', fileRef: 'backups/2024.zip', mode: 'replace' },
-			{ headers: { 'Idempotency-Key': 'idem-zip-1' }, signal: expect.any(AbortSignal) }
+			{
+				headers: { 'Idempotency-Key': 'idem-zip-1', Prefer: 'respond-async' },
+				signal: expect.any(AbortSignal)
+			}
 		);
 	});
 
@@ -121,7 +124,7 @@ describe('settingsApi.restoreFromProvider — body branching + idempotency', () 
 		expect(body).toEqual({ providerId: 'p2', sourceType: 'sheets', mode: 'merge' });
 		expect(body).not.toHaveProperty('fileRef');
 		expect(post.mock.calls[0]?.[2]).toEqual({
-			headers: { 'Idempotency-Key': 'idem-sheets-1' },
+			headers: { 'Idempotency-Key': 'idem-sheets-1', Prefer: 'respond-async' },
 			signal: expect.any(AbortSignal)
 		});
 	});
@@ -139,7 +142,7 @@ describe('settingsApi.uploadBackup — FormData + idempotency', () => {
 		expect((body as FormData).get('file')).toBe(file);
 		expect((body as FormData).get('mode')).toBe('preview');
 		expect(opts).toEqual({
-			headers: { 'Idempotency-Key': 'idem-up-1' },
+			headers: { 'Idempotency-Key': 'idem-up-1', Prefer: 'respond-async' },
 			signal: expect.any(AbortSignal)
 		});
 	});
@@ -188,8 +191,75 @@ describe('settingsApi — a backup uploaded in parts', () => {
 		expect(post.mock.calls[0]).toEqual([
 			'/sync/restore/uploads/up-1/restore',
 			{ mode: 'merge' },
-			{ headers: { 'Idempotency-Key': 'idem-parts' }, signal: expect.any(AbortSignal) }
+			{
+				headers: { 'Idempotency-Key': 'idem-parts', Prefer: 'respond-async' },
+				signal: expect.any(AbortSignal)
+			}
 		]);
+	});
+});
+
+describe('settingsApi — a restore that runs as a job', () => {
+	beforeEach(() => vi.useFakeTimers());
+	afterEach(() => vi.useRealTimers());
+
+	const running = (phase: string) => ({ jobId: 'job-1', state: 'running', phase });
+
+	async function settle<T>(promise: Promise<T>): Promise<T> {
+		for (let i = 0; i < 10; i++) await vi.advanceTimersByTimeAsync(RESTORE_POLL_MS);
+		return promise;
+	}
+
+	test('polls the job, reports each phase, and returns the real result', async () => {
+		post.mockResolvedValueOnce(running('reading'));
+		get
+			.mockResolvedValueOnce(running('restoring'))
+			.mockResolvedValueOnce({ jobId: 'job-1', state: 'done', result: { success: true, n: 7 } });
+		const phases: string[] = [];
+
+		const result = await settle(
+			settingsApi.restoreFromUpload('up-1', 'merge', 'idem-job', phase => phases.push(phase))
+		);
+
+		expect(result).toEqual({ success: true, n: 7 });
+		expect(phases).toEqual(['reading', 'restoring']);
+		expect(get.mock.calls[0]?.[0]).toBe('/sync/restore/jobs/job-1');
+	});
+
+	test('a failed job throws the same error the request would have', async () => {
+		post.mockResolvedValueOnce(running('reading'));
+		get.mockResolvedValueOnce({
+			jobId: 'job-1',
+			state: 'failed',
+			error: { status: 409, code: 'ConflictError', message: 'Records clash' }
+		});
+
+		const outcome = settle(settingsApi.restoreFromUpload('up-1', 'replace', 'k').catch(e => e));
+		expect(await outcome).toMatchObject({
+			statusCode: 409,
+			code: 'ConflictError',
+			message: 'Records clash'
+		});
+	});
+
+	test('a proxy timeout while polling is not an error: it keeps polling', async () => {
+		post.mockResolvedValueOnce(running('restoring'));
+		get
+			.mockRejectedValueOnce(new ApiError('Request failed with status 524', 524))
+			.mockResolvedValueOnce({ jobId: 'job-1', state: 'done', result: { success: true } });
+
+		expect(await settle(settingsApi.restoreFromUpload('up-1', 'merge', 'k'))).toEqual({
+			success: true
+		});
+		expect(get).toHaveBeenCalledTimes(2);
+	});
+
+	test('a job the server no longer knows ends with its own error, not a 404', async () => {
+		post.mockResolvedValueOnce(running('restoring'));
+		get.mockRejectedValueOnce(new ApiError('Restore job not found', 404));
+
+		const outcome = settle(settingsApi.restoreFromUpload('up-1', 'merge', 'k').catch(e => e));
+		expect(await outcome).toMatchObject({ statusCode: 410, code: 'RESTORE_JOB_LOST' });
 	});
 });
 

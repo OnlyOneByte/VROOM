@@ -7,7 +7,7 @@ import type {
 	RestoreProviderInfo,
 	RestoreResult
 } from '../types/index.js';
-import { RESTORE_PART_BYTES, settingsApi } from '#lib/services/settings-api.ts';
+import { RESTORE_PART_BYTES, type RestorePhase, settingsApi } from '#lib/services/settings-api.ts';
 import { themeStore } from '#lib/stores/theme.svelte.ts';
 import { triggerBlobDownload } from '#lib/utils/download.ts';
 import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
@@ -28,6 +28,10 @@ function createSettingsStore() {
 	let inFlight: Promise<void> | null = null;
 	let loadFailure: unknown = null;
 	let uploadProgress = $state<{ sentBytes: number; totalBytes: number } | null>(null);
+	let restorePhase = $state<RestorePhase | null>(null);
+	const showPhase = (phase: RestorePhase) => {
+		restorePhase = phase;
+	};
 	let uploaded: { file: File; uploadId: string } | null = null;
 	let sending: AbortController | null = null;
 	let sendingDone: Promise<unknown> | null = null;
@@ -116,7 +120,7 @@ function createSettingsStore() {
 		const uploadId = reused ?? (await sendInParts(file));
 		let result: RestoreResult;
 		try {
-			result = await settingsApi.restoreFromUpload(uploadId, mode, idempotencyKey);
+			result = await settingsApi.restoreFromUpload(uploadId, mode, idempotencyKey, showPhase);
 		} catch (err) {
 			const expired = reused && err instanceof ApiError && err.statusCode === 404;
 			if (!expired) throw err;
@@ -124,7 +128,8 @@ function createSettingsStore() {
 			result = await settingsApi.restoreFromUpload(
 				await sendInParts(file),
 				mode,
-				`${idempotencyKey}-again`
+				`${idempotencyKey}-again`,
+				showPhase
 			);
 		}
 		if (mode !== 'preview') uploaded = null;
@@ -196,6 +201,10 @@ function createSettingsStore() {
 			return uploadProgress;
 		},
 
+		get restorePhase() {
+			return restorePhase;
+		},
+
 		async uploadBackup(file: File, mode: 'preview' | 'replace' | 'merge' = 'preview') {
 			error = null;
 			try {
@@ -203,7 +212,7 @@ function createSettingsStore() {
 				const result =
 					file.size > RESTORE_PART_BYTES
 						? await restoreInParts(file, mode, idempotencyKey)
-						: await settingsApi.uploadBackup(file, mode, idempotencyKey);
+						: await settingsApi.uploadBackup(file, mode, idempotencyKey, showPhase);
 
 				if (mode !== 'preview') {
 					await reloadAfterChange();
@@ -212,6 +221,8 @@ function createSettingsStore() {
 			} catch (err) {
 				error = userFacingErrorMessage(err);
 				throw err;
+			} finally {
+				restorePhase = null;
 			}
 		},
 
@@ -254,7 +265,7 @@ function createSettingsStore() {
 		}): Promise<RestoreResult> {
 			error = null;
 			try {
-				const result = await settingsApi.restoreFromProvider(opts);
+				const result = await settingsApi.restoreFromProvider({ ...opts, onPhase: showPhase });
 				if (opts.mode !== 'preview') {
 					await reloadAfterChange();
 				}
@@ -262,6 +273,8 @@ function createSettingsStore() {
 			} catch (err) {
 				error = userFacingErrorMessage(err);
 				throw err;
+			} finally {
+				restorePhase = null;
 			}
 		},
 
