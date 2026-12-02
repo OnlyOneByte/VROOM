@@ -8,6 +8,7 @@ export interface ServerAccount {
 	email: string;
 	displayName: string | null;
 	roles: string[];
+	admin: boolean;
 	status: AccountStatus;
 	createdAt: string | null;
 	lastSeenAt: string | null;
@@ -18,9 +19,33 @@ export interface ServerAccount {
 	signInMethods: string[];
 }
 
+export interface AuditEvent {
+	id: string;
+	occurredAt: number;
+	actorUserId: string | null;
+	actorKind: 'user' | 'system' | 'recovery';
+	actorName: string | null;
+	action: string;
+	targetType: string | null;
+	targetId: string | null;
+	targetName: string | null;
+	details: Record<string, unknown> | null;
+}
+
+export interface AuditQuery {
+	action?: string;
+	actor?: string;
+	until?: number;
+	before?: string;
+}
+
 export const adminApi = {
 	listAccounts(): Promise<ServerAccount[]> {
 		return apiClient.get<ServerAccount[]>('/admin/users');
+	},
+
+	listAudit(query: AuditQuery): Promise<{ events: AuditEvent[]; next: string | null }> {
+		return apiClient.get(`/admin/audit${buildQueryString({ ...query })}`);
 	},
 
 	disable(id: string): Promise<void> {

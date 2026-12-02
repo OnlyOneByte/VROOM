@@ -57,47 +57,42 @@ export const auditRoutes = new Hono();
 
 auditRoutes.use('*', requireAuth);
 
-auditRoutes.get(
-  '/audit',
-  authorize(serverResource),
-  zValidator('query', pageSchema),
-  async (c) => {
-    const rows = await appContext()
-      .asyncDb.select({
-        id: auditEvents.id,
-        occurredAt: auditEvents.occurredAt,
-        actorUserId: auditEvents.actorUserId,
-        actorKind: auditEvents.actorKind,
-        action: auditEvents.action,
-        targetType: auditEvents.targetType,
-        targetId: auditEvents.targetId,
-        details: auditEvents.details,
-        actorName,
-        targetName,
-      })
-      .from(auditEvents)
-      .where(filtersOf(c.req.valid('query')))
-      .orderBy(desc(auditEvents.occurredAt), desc(auditEvents.id))
-      .limit(AUDIT_PAGE_SIZE + 1);
-    const page = rows.slice(0, AUDIT_PAGE_SIZE);
-    const last = page.at(-1);
-    return c.json({
-      success: true,
-      data: {
-        events: page.map((row) => ({
-          id: row.id,
-          occurredAt: row.occurredAt,
-          actorUserId: row.actorUserId,
-          actorKind: row.actorKind,
-          actorName: row.actorName,
-          action: row.action,
-          targetType: row.targetType,
-          targetId: row.targetId,
-          targetName: row.targetName,
-          details: row.details ? JSON.parse(row.details) : null,
-        })),
-        next: rows.length > AUDIT_PAGE_SIZE && last ? cursorOf(last) : null,
-      },
-    });
-  }
-);
+auditRoutes.get('/audit', authorize(serverResource), zValidator('query', pageSchema), async (c) => {
+  const rows = await appContext()
+    .asyncDb.select({
+      id: auditEvents.id,
+      occurredAt: auditEvents.occurredAt,
+      actorUserId: auditEvents.actorUserId,
+      actorKind: auditEvents.actorKind,
+      action: auditEvents.action,
+      targetType: auditEvents.targetType,
+      targetId: auditEvents.targetId,
+      details: auditEvents.details,
+      actorName,
+      targetName,
+    })
+    .from(auditEvents)
+    .where(filtersOf(c.req.valid('query')))
+    .orderBy(desc(auditEvents.occurredAt), desc(auditEvents.id))
+    .limit(AUDIT_PAGE_SIZE + 1);
+  const page = rows.slice(0, AUDIT_PAGE_SIZE);
+  const last = page.at(-1);
+  return c.json({
+    success: true,
+    data: {
+      events: page.map((row) => ({
+        id: row.id,
+        occurredAt: row.occurredAt,
+        actorUserId: row.actorUserId,
+        actorKind: row.actorKind,
+        actorName: row.actorName,
+        action: row.action,
+        targetType: row.targetType,
+        targetId: row.targetId,
+        targetName: row.targetName,
+        details: row.details ? JSON.parse(row.details) : null,
+      })),
+      next: rows.length > AUDIT_PAGE_SIZE && last ? cursorOf(last) : null,
+    },
+  });
+});

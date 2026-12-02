@@ -1,0 +1,97 @@
+import type { AuditEvent } from '#lib/services/admin-api.ts';
+
+const MODE_NAMES: Record<string, string> = {
+	open: 'Open',
+	approval: 'Approval',
+	invite: 'Invite only',
+	closed: 'Closed'
+};
+
+export const AUDIT_ACTION_LABELS: Record<string, string> = {
+	'signup.settings_changed': 'Sign-up settings changed',
+	'invite.created': 'Invite created',
+	'invite.revoked': 'Invite revoked',
+	'account.approved': 'Account approved',
+	'account.rejected': 'Sign-up rejected',
+	'account.disabled': 'Account turned off',
+	'account.enabled': 'Account turned back on',
+	'account.sessions_ended': 'Signed out everywhere',
+	'role.created': 'Role created',
+	'role.deleted': 'Role deleted',
+	'role.permissions_changed': 'Role permissions changed',
+	'role.assigned': 'Role given',
+	'role.removed': 'Role taken away',
+	'override.set': 'Permission set',
+	'override.cleared': 'Permission cleared',
+	'admin.first_assigned': 'First admin chosen',
+	'server.setup_completed': 'Server set up',
+	'admin.recovered': 'Admin recovered from the host'
+};
+
+function targetOf(event: AuditEvent): string {
+	if (event.targetName?.trim()) return event.targetName.trim();
+	if (event.targetType === 'role') return 'a deleted role';
+	return 'an account';
+}
+
+function detail(event: AuditEvent, key: string): unknown {
+	return event.details?.[key];
+}
+
+function capitalized(text: string): string {
+	return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+export function auditSentence(event: AuditEvent): string {
+	const target = targetOf(event);
+	const mode = MODE_NAMES[String(detail(event, 'mode'))];
+	switch (event.action) {
+		case 'signup.settings_changed':
+			return mode ? `Sign-up set to ${mode}` : 'Sign-up settings changed';
+		case 'server.setup_completed':
+			return mode ? `Server set up, sign-up ${mode}` : 'Server set up';
+		case 'account.approved':
+			return `${capitalized(target)} approved`;
+		case 'account.rejected':
+			return 'A waiting sign-up was rejected';
+		case 'account.disabled':
+			return `${capitalized(target)} turned off`;
+		case 'account.enabled':
+			return `${capitalized(target)} turned back on`;
+		case 'account.sessions_ended': {
+			const count = Number(detail(event, 'count'));
+			const sessions = count === 1 ? '1 session' : `${count} sessions`;
+			return `${capitalized(target)} signed out everywhere (${sessions})`;
+		}
+		case 'role.created':
+		case 'role.deleted':
+		case 'role.permissions_changed':
+			return `${AUDIT_ACTION_LABELS[event.action]}: ${target}`;
+		case 'role.assigned':
+			return `Role given to ${target}`;
+		case 'role.removed':
+			return `Role taken away from ${target}`;
+		case 'override.set': {
+			const effect = detail(event, 'effect') === 'deny' ? 'denied' : 'allowed';
+			return `${String(detail(event, 'permission') ?? 'A permission')} ${effect} for ${target}`;
+		}
+		case 'override.cleared':
+			return `Permission cleared for ${target}`;
+		case 'admin.first_assigned':
+			return `${capitalized(target)} became the first admin`;
+		case 'admin.recovered':
+			return `${capitalized(target)} made admin again from the host`;
+		default:
+			return AUDIT_ACTION_LABELS[event.action] ?? event.action;
+	}
+}
+
+export function auditActor(event: AuditEvent): string {
+	if (event.actorKind === 'system') return 'System';
+	if (event.actorKind === 'recovery') return 'Host recovery';
+	return event.actorName?.trim() || 'A deleted account';
+}
+
+export function endOfDaySeconds(date: string): number {
+	return Math.floor(new Date(`${date}T23:59:59`).getTime() / 1000);
+}

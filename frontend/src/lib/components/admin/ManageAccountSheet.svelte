@@ -8,7 +8,7 @@
 	import { adminApi, type ServerAccount } from '#lib/services/admin-api.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
-	import { accountName, isAdmin } from '#lib/utils/admin-accounts.ts';
+	import { accountName } from '#lib/utils/admin-accounts.ts';
 
 	interface Props {
 		account: ServerAccount | null;
@@ -27,9 +27,10 @@
 	let busy = $state<'enable' | 'role' | null>(null);
 
 	let name = $derived(account ? accountName(account) : '');
-	let admin = $derived(account && adminRole ? isAdmin(account, adminRole.name) : false);
+	let admin = $derived(account?.admin ?? false);
+	let adminLabel = $derived(adminRole?.name ?? 'Admin');
 	let roleLabel = $derived(
-		account ? (account.roles.filter(role => role !== adminRole?.name)[0] ?? 'Member') : ''
+		account ? (account.roles.filter(role => role !== adminLabel)[0] ?? 'Member') : ''
 	);
 
 	async function run(action: () => Promise<unknown>, success: string, failure: string) {
@@ -107,7 +108,7 @@
 			<Sheet.Header>
 				<Sheet.Title class="font-(family-name:--font-fig) text-2xl uppercase">{name}</Sheet.Title>
 				<Sheet.Description>
-					{account.email} · {admin ? adminRole?.name : roleLabel}
+					{account.email} · {admin ? adminLabel : roleLabel}
 					{account.status === 'disabled' ? ' · turned off' : ''}
 				</Sheet.Description>
 			</Sheet.Header>
@@ -154,7 +155,7 @@
 							onValueChange={onRoleChange}
 						/>
 					{:else}
-						<p class="text-sm text-muted-foreground">{admin ? adminRole?.name : roleLabel}</p>
+						<p class="text-sm text-muted-foreground">{admin ? adminLabel : roleLabel}</p>
 					{/if}
 				</section>
 

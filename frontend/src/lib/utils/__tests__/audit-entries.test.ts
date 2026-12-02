@@ -1,0 +1,75 @@
+import { describe, expect, test } from 'vitest';
+import type { AuditEvent } from '#lib/services/admin-api.ts';
+import {
+	AUDIT_ACTION_LABELS,
+	auditActor,
+	auditSentence,
+	endOfDaySeconds
+} from '#lib/utils/audit-entries.ts';
+
+function event(action: string, extra: Partial<AuditEvent> = {}): AuditEvent {
+	return {
+		id: 'e1',
+		occurredAt: 1_700_000_000,
+		actorUserId: 'u1',
+		actorKind: 'user',
+		actorName: 'Alex Kim',
+		action,
+		targetType: 'user',
+		targetId: 'u2',
+		targetName: 'Morgan Lee',
+		details: null,
+		...extra
+	};
+}
+
+describe('audit log wording', () => {
+	test('says what happened to whom in plain words', () => {
+		expect(auditSentence(event('account.disabled'))).toBe('Morgan Lee turned off');
+		expect(auditSentence(event('account.sessions_ended', { details: { count: 1 } }))).toBe(
+			'Morgan Lee signed out everywhere (1 session)'
+		);
+		expect(auditSentence(event('signup.settings_changed', { details: { mode: 'invite' } }))).toBe(
+			'Sign-up set to Invite only'
+		);
+		expect(
+			auditSentence(event('override.set', { details: { permission: 'x.read', effect: 'deny' } }))
+		).toBe('x.read denied for Morgan Lee');
+		expect(auditSentence(event('role.deleted', { targetType: 'role', targetName: 'Family' }))).toBe(
+			'Role deleted: Family'
+		);
+	});
+
+	test('a gone account or role still reads as a sentence', () => {
+		expect(auditSentence(event('account.enabled', { targetName: null }))).toBe(
+			'An account turned back on'
+		);
+		expect(auditSentence(event('role.deleted', { targetType: 'role', targetName: null }))).toBe(
+			'Role deleted: a deleted role'
+		);
+		expect(auditSentence(event('account.rejected', { targetName: null }))).toBe(
+			'A waiting sign-up was rejected'
+		);
+	});
+
+	test('every action the server records has a label', () => {
+		for (const action of Object.keys(AUDIT_ACTION_LABELS)) {
+			expect(auditSentence(event(action))).not.toBe(action);
+		}
+	});
+
+	test('names who acted, including the system and host recovery', () => {
+		expect(auditActor(event('invite.revoked'))).toBe('Alex Kim');
+		expect(auditActor(event('invite.revoked', { actorKind: 'system', actorName: null }))).toBe(
+			'System'
+		);
+		expect(auditActor(event('admin.recovered', { actorKind: 'recovery' }))).toBe('Host recovery');
+		expect(auditActor(event('invite.revoked', { actorName: null }))).toBe('A deleted account');
+	});
+
+	test('a chosen day includes everything until its last second', () => {
+		const end = endOfDaySeconds('2026-11-20');
+		expect(new Date(end * 1000).getDate()).toBe(20);
+		expect(new Date((end + 1) * 1000).getDate()).toBe(21);
+	});
+});

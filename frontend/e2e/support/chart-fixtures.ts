@@ -187,10 +187,9 @@ export const FINANCING = {
 		{ type: 'loan', value: 745.5, count: 1 },
 		{ type: 'own', value: 0, count: 1 }
 	],
-	loanBreakdown: recentMonths(
-		5,
-		new Date(MOCK_NOW.getFullYear(), MOCK_NOW.getMonth() + 6, 1)
-	).map((month, i) => ({ month, interest: 68 - i * 2, principal: 677.5 + i * 2 }))
+	loanBreakdown: recentMonths(5, new Date(MOCK_NOW.getFullYear(), MOCK_NOW.getMonth() + 6, 1)).map(
+		(month, i) => ({ month, interest: 68 - i * 2, principal: 677.5 + i * 2 })
+	)
 };
 
 export const INSURANCE = {

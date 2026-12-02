@@ -13,6 +13,7 @@ const base: ServerAccount = {
 	email: 'kim@example.com',
 	displayName: 'Kim Lee',
 	roles: ['Member'],
+	admin: false,
 	status: 'active',
 	createdAt: null,
 	lastSeenAt: null,
@@ -51,14 +52,14 @@ describe('account display helpers', () => {
 		expect(matchesSearch(base, '')).toBe(true);
 	});
 
-	test('filter counts use the admin role name the server gives', () => {
+	test('Admins counts the accounts the server marks as admin, whatever the role is called', () => {
 		const accounts = [
-			{ ...base, roles: ['Server boss', 'Member'] },
+			{ ...base, roles: ['Server boss', 'Member'], admin: true },
+			{ ...base, roles: ['Admin'] },
 			{ ...base, status: 'waiting' as const },
-			{ ...base, status: 'disabled' as const },
-			base
+			{ ...base, status: 'disabled' as const }
 		];
-		expect(filterCounts(accounts, 'Server boss')).toEqual({
+		expect(filterCounts(accounts)).toEqual({
 			all: 4,
 			admins: 1,
 			waiting: 1,

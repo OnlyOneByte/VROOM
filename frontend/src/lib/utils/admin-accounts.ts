@@ -19,16 +19,8 @@ export function accountName(account: ServerAccount): string {
 	return account.displayName?.trim() || account.email;
 }
 
-export function isAdmin(account: ServerAccount, adminRoleName: string): boolean {
-	return account.roles.includes(adminRoleName);
-}
-
-export function matchesFilter(
-	account: ServerAccount,
-	filter: AccountFilter,
-	adminRoleName: string
-): boolean {
-	if (filter === 'admins') return isAdmin(account, adminRoleName);
+export function matchesFilter(account: ServerAccount, filter: AccountFilter): boolean {
+	if (filter === 'admins') return account.admin;
 	if (filter === 'waiting') return account.status === 'waiting';
 	if (filter === 'disabled') return account.status === 'disabled';
 	return true;
@@ -42,12 +34,9 @@ export function matchesSearch(account: ServerAccount, query: string): boolean {
 	);
 }
 
-export function filterCounts(
-	accounts: ServerAccount[],
-	adminRoleName: string
-): Record<AccountFilter, number> {
+export function filterCounts(accounts: ServerAccount[]): Record<AccountFilter, number> {
 	const count = (filter: AccountFilter) =>
-		accounts.filter(account => matchesFilter(account, filter, adminRoleName)).length;
+		accounts.filter(account => matchesFilter(account, filter)).length;
 	return {
 		all: accounts.length,
 		admins: count('admins'),

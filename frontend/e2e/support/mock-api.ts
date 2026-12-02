@@ -242,6 +242,7 @@ export async function fulfillError(route: Route, status: number, message: string
 }
 
 const ADMIN_ACCOUNT_DEFAULTS = {
+	admin: false,
 	createdAt: '2024-01-10T12:00:00.000Z',
 	expenseCount: 0,
 	sharedVehicleCount: 0,
@@ -255,6 +256,7 @@ export const ADMIN_ACCOUNTS = [
 		email: E2E_USER.email,
 		displayName: E2E_USER.displayName,
 		roles: ['Admin', 'Member'],
+		admin: true,
 		status: 'active',
 		lastSeenAt: '2099-01-01T00:00:00.000Z',
 		vehicleCount: 3,
@@ -302,7 +304,14 @@ export const ADMIN_ACCOUNTS = [
 
 export const SERVER_ROLES = [
 	{ id: 'builtin_admin', key: 'admin', name: 'Admin', builtIn: true, permissions: [], holders: 1 },
-	{ id: 'builtin_member', key: 'member', name: 'Member', builtIn: true, permissions: [], holders: 4 }
+	{
+		id: 'builtin_member',
+		key: 'member',
+		name: 'Member',
+		builtIn: true,
+		permissions: [],
+		holders: 4
+	}
 ];
 
 export async function mockServerAdmin(page: Page) {
@@ -321,7 +330,51 @@ export async function mockServerAdmin(page: Page) {
 	);
 	await page.route('**/api/v1/admin/users', route => fulfillData(route, ADMIN_ACCOUNTS));
 	await page.route('**/api/v1/roles?scope=server', route => fulfillData(route, SERVER_ROLES));
+	await page.route('**/api/v1/admin/audit*', route => {
+		const action = new URL(route.request().url()).searchParams.get('action');
+		const events = AUDIT_EVENTS.filter(event => !action || event.action === action);
+		return fulfillData(route, { events, next: null });
+	});
 }
+
+export const AUDIT_EVENTS = [
+	{
+		id: 'audit-3',
+		occurredAt: 1_710_403_200,
+		actorUserId: E2E_USER.id,
+		actorKind: 'user',
+		actorName: E2E_USER.displayName,
+		action: 'account.disabled',
+		targetType: 'user',
+		targetId: 'user-morgan',
+		targetName: 'Morgan Lee',
+		details: null
+	},
+	{
+		id: 'audit-2',
+		occurredAt: 1_710_316_800,
+		actorUserId: E2E_USER.id,
+		actorKind: 'user',
+		actorName: E2E_USER.displayName,
+		action: 'signup.settings_changed',
+		targetType: 'server',
+		targetId: null,
+		targetName: null,
+		details: { mode: 'approval', allowedDomainCount: 1 }
+	},
+	{
+		id: 'audit-1',
+		occurredAt: 1_710_230_400,
+		actorUserId: null,
+		actorKind: 'system',
+		actorName: null,
+		action: 'admin.first_assigned',
+		targetType: 'user',
+		targetId: E2E_USER.id,
+		targetName: E2E_USER.displayName,
+		details: { via: 'first_account' }
+	}
+];
 
 export interface MockApiOptions {
 	authenticated?: boolean;
