@@ -66,6 +66,7 @@ export function keyboardAware(bar: HTMLElement): { destroy: () => void } {
 			width = w;
 			resized = false;
 			const fullHeight = baselines.get(w) ?? window.innerHeight;
+			// Only a focused field can move the footer; a resize alone just updates the baseline.
 			const open = !!field && unzoomed && fullHeight - viewport.height > KEYBOARD_MIN_HEIGHT;
 			bar.toggleAttribute('data-keyboard-open', open);
 			if (open && field) follow = requestAnimationFrame(() => keepVisible(bar, field, viewport));

@@ -121,6 +121,28 @@ describe('keyboardAware', () => {
 		expect(bar).not.toHaveAttribute('data-keyboard-open');
 	});
 
+	test('a resize with nothing focused never changes the footer by itself', async () => {
+		const marks: boolean[] = [];
+		const observer = new MutationObserver(() => marks.push(bar.hasAttribute('data-keyboard-open')));
+		observer.observe(bar, { attributes: true, attributeFilter: ['data-keyboard-open'] });
+		for (const [h, visible] of [
+			[300, 300],
+			[SCREEN, SCREEN],
+			[SCREEN, SCREEN - KEYBOARD],
+			[500, 200]
+		]) {
+			setWindow(1024, h);
+			viewport.height = visible;
+			viewport.dispatchEvent(new Event('resize'));
+			await frames();
+		}
+		observer.disconnect();
+
+		expect(marks).not.toContain(true);
+		expect(bar).not.toHaveAttribute('data-keyboard-open');
+		expect(scrollBy).not.toHaveBeenCalled();
+	});
+
 	test('a blur while the keyboard is still closing keeps the baseline', async () => {
 		field.focus();
 		setWindow(1024, SCREEN - KEYBOARD);
