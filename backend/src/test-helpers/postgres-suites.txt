@@ -367,6 +367,7 @@ src/api/sync/__tests__/trips-roundtrip.test.ts
 src/api/sync/__tests__/unified-restore.test.ts
 src/api/sync/__tests__/vehicle-kind-roundtrip.test.ts
 src/api/sync/__tests__/vehicle-shares-roundtrip.test.ts
+src/api/trips/__tests__/entry-actions-parity.test.ts
 src/api/trips/__tests__/repository.test.ts
 src/api/trips/__tests__/service.test.ts
 src/api/trips/__tests__/trip-authorize.test.ts
