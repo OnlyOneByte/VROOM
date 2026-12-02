@@ -10,6 +10,7 @@
 		jobState,
 		jobSummary,
 		providerGroups,
+		providerSummary,
 		uptimeLabel,
 		type JobState
 	} from '#lib/utils/server-health.ts';
@@ -127,7 +128,7 @@
 							<li class="flex flex-wrap justify-between gap-x-4 gap-y-1 py-3">
 								<span class="font-medium">{group.label}</span>
 								<span class="tabular-nums">
-									{group.working} working{#if group.attention > 0}<span class="text-warning">
+									{providerSummary(group)}{#if group.attention > 0}<span class="text-warning">
 											· {group.attention}
 											{group.attention === 1 ? 'needs' : 'need'} attention
 										</span>{/if}

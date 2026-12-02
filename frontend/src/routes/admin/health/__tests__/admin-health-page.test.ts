@@ -21,7 +21,7 @@ const HEALTH: ServerHealth = {
 		{ id: 'google', displayName: 'Google' },
 		{ id: 'github', displayName: 'GitHub' }
 	],
-	providers: [{ domain: 'storage', type: 'webdav', status: 'failed', n: 1 }],
+	providers: [{ domain: 'storage', type: 'webdav', label: 'WebDAV', status: 'error', n: 1 }],
 	jobs: [
 		{ name: 'reminders', running: true, lastRunAt: new Date().toISOString(), lastOk: true },
 		{ name: 'photo_sync', running: true, lastRunAt: new Date().toISOString(), lastOk: false }
@@ -48,7 +48,7 @@ describe('Health page', () => {
 		expect(jobs.getByText('Reminders')).toBeInTheDocument();
 		expect(jobs.getByText(/^Failed .* Check the server log\.$/)).toBeInTheDocument();
 		const providers = screen.getByTestId('health-providers');
-		expect(providers).toHaveTextContent(/Storage · Webdav/);
+		expect(providers).toHaveTextContent(/Storage · WebDAV/);
 		expect(providers).toHaveTextContent(/0 working\s*·\s*1\s+needs attention/);
 		expect(screen.getByRole('link', { name: 'Health' })).toHaveAttribute('aria-current', 'page');
 	});

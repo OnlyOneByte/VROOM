@@ -12,10 +12,9 @@ export const JOB_LABELS: Record<string, { name: string; what: string }> = {
 };
 
 const DOMAIN_LABELS: Record<string, string> = {
-	auth: 'Sign-in',
 	storage: 'Storage',
-	ai: 'AI',
-	import: 'Import'
+	llm: 'AI assistant',
+	vlm: 'AI receipt reading'
 };
 
 export type JobState = 'ok' | 'failed' | 'waiting' | 'off';
@@ -53,17 +52,25 @@ function readable(text: string): string {
 export interface ProviderGroup {
 	label: string;
 	working: number;
+	off: number;
 	attention: number;
 }
 
 export function providerGroups(rows: ProviderRow[]): ProviderGroup[] {
 	const groups = new Map<string, ProviderGroup>();
 	for (const row of rows) {
-		const label = `${DOMAIN_LABELS[row.domain] ?? readable(row.domain)} · ${readable(row.type)}`;
-		const group = groups.get(label) ?? { label, working: 0, attention: 0 };
+		const label = `${DOMAIN_LABELS[row.domain] ?? readable(row.domain)} · ${row.label}`;
+		const group = groups.get(label) ?? { label, working: 0, off: 0, attention: 0 };
 		if (row.status === 'active') group.working += row.n;
+		else if (row.status === 'disabled') group.off += row.n;
 		else group.attention += row.n;
 		groups.set(label, group);
 	}
 	return [...groups.values()];
+}
+
+export function providerSummary(group: ProviderGroup): string {
+	const parts = [`${group.working} working`];
+	if (group.off > 0) parts.push(`${group.off} turned off`);
+	return parts.join(' · ');
 }

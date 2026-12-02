@@ -1,11 +1,24 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { appContext } from '../../../app-context';
 import { userProviders } from '../../../db/schema';
 import { assignServerRole } from '../../../permissions/grants';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { createInvitee } from '../../../test-helpers/invitee';
-import { markJobRun, markJobStarted, resetJobStatusesForTest } from '../../../utils/job-status';
+import {
+  jobStatuses,
+  markJobRun,
+  markJobStarted,
+  resetJobStatusesForTest,
+} from '../../../utils/job-status';
+import { logger } from '../../../utils/logger';
 import { DEMO_USER_ID } from '../../auth/demo-account';
+import { purgeExpiredSessions } from '../../auth/session-purge';
+import { refreshSafely } from '../../community/aggregator';
+import { processBatch, type SyncWorkerDeps } from '../../providers/sync-worker';
+
+type CommunityStatsRepository = Parameters<typeof refreshSafely>[0];
+
+const statusOf = (name: string) => jobStatuses().find((job) => job.name === name);
 
 let ctx: TestApp;
 
@@ -25,7 +38,7 @@ type Health = {
   uptimeSeconds: number;
   database: string;
   signIn: { id: string; displayName: string }[];
-  providers: { domain: string; type: string; status: string; n: number }[];
+  providers: { domain: string; type: string; label: string; status: string; n: number }[];
   jobs: { name: string; running: boolean; lastRunAt: string | null; lastOk: boolean | null }[];
 };
 
@@ -91,11 +104,37 @@ describe('server health', () => {
       ]);
     const { data, raw } = await health();
     expect(data.providers).toEqual([
-      { domain: 'storage', type: 'webdav', status: 'active', n: 2 },
-      { domain: 'storage', type: 'webdav', status: 'error', n: 1 },
+      { domain: 'storage', type: 'webdav', label: 'WebDAV', status: 'active', n: 2 },
+      { domain: 'storage', type: 'webdav', label: 'WebDAV', status: 'error', n: 1 },
     ]);
     for (const text of [ctx.user.id, member.id, member.email, 'NAS', 'secret-token-value']) {
       expect(raw).not.toContain(text);
+    }
+  });
+
+  test('each job records whether its own run worked', async () => {
+    const quiet = spyOn(logger, 'error').mockImplementation(() => {});
+    try {
+      const refs = (findPendingOrFailed: () => Promise<never[]>) =>
+        ({
+          photoRefRepository: { findPendingOrFailed },
+        }) as unknown as SyncWorkerDeps;
+      await processBatch(refs(() => Promise.reject(new Error('locked'))));
+      expect(statusOf('photo_sync')).toMatchObject({ lastOk: false });
+      await processBatch(refs(() => Promise.resolve([])));
+      expect(statusOf('photo_sync')).toMatchObject({ lastOk: true });
+
+      await refreshSafely({
+        lastRefreshedAt: () => Promise.reject(new Error('locked')),
+        refreshScope: () => Promise.reject(new Error('locked')),
+      } as unknown as CommunityStatsRepository);
+      expect(statusOf('community_stats')).toMatchObject({ lastOk: false });
+
+      await purgeExpiredSessions();
+      expect(statusOf('session_cleanup')).toMatchObject({ lastOk: true });
+      expect(statusOf('session_cleanup')?.lastRunAt).not.toBeNull();
+    } finally {
+      quiet.mockRestore();
     }
   });
 

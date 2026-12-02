@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { jobState, jobSummary, providerGroups, uptimeLabel } from '#lib/utils/server-health.ts';
+import {
+	jobState,
+	jobSummary,
+	providerGroups,
+	providerSummary,
+	uptimeLabel
+} from '#lib/utils/server-health.ts';
 
 const NOW = new Date('2026-12-02T12:00:00Z');
 
@@ -35,19 +41,23 @@ describe('server health wording', () => {
 		expect(uptimeLabel(2 * 86_400 + 5 * 3600)).toBe('2 d 5 h');
 	});
 
-	test('providers group by kind and type, splitting working from needing attention', () => {
-		expect(
-			providerGroups([
-				{ domain: 'storage', type: 'google-drive', status: 'active', n: 3 },
-				{ domain: 'storage', type: 'google-drive', status: 'needs_reauth', n: 1 },
-				{ domain: 'storage', type: 'google-drive', status: 'error', n: 1 },
-				{ domain: 'ai', type: 'openai', status: 'active', n: 2 },
-				{ domain: 'calendar_x', type: 'web_dav', status: 'active', n: 1 }
-			])
-		).toEqual([
-			{ label: 'Storage · Google drive', working: 3, attention: 2 },
-			{ label: 'AI · Openai', working: 2, attention: 0 },
-			{ label: 'Calendar x · Web dav', working: 1, attention: 0 }
+	test('providers group by kind and name; turned off is not trouble, the rest needs attention', () => {
+		const groups = providerGroups([
+			{ domain: 'storage', type: 'gdrive', label: 'Google Drive', status: 'active', n: 3 },
+			{ domain: 'storage', type: 'gdrive', label: 'Google Drive', status: 'needs_reauth', n: 1 },
+			{ domain: 'storage', type: 'gdrive', label: 'Google Drive', status: 'error', n: 1 },
+			{ domain: 'storage', type: 'gdrive', label: 'Google Drive', status: 'disabled', n: 2 },
+			{ domain: 'llm', type: 'openai', label: 'OpenAI', status: 'active', n: 2 },
+			{ domain: 'vlm', type: 'gemini', label: 'Gemini', status: 'active', n: 1 },
+			{ domain: 'new_kind', type: 'x', label: 'X', status: 'active', n: 1 }
 		]);
+		expect(groups).toEqual([
+			{ label: 'Storage · Google Drive', working: 3, off: 2, attention: 2 },
+			{ label: 'AI assistant · OpenAI', working: 2, off: 0, attention: 0 },
+			{ label: 'AI receipt reading · Gemini', working: 1, off: 0, attention: 0 },
+			{ label: 'New kind · X', working: 1, off: 0, attention: 0 }
+		]);
+		expect(providerSummary(groups[0]!)).toBe('3 working · 2 turned off');
+		expect(providerSummary(groups[1]!)).toBe('2 working');
 	});
 });

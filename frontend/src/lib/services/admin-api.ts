@@ -44,7 +44,7 @@ export interface ServerHealth {
 	uptimeSeconds: number;
 	database: 'sqlite' | 'postgres';
 	signIn: { id: string; displayName: string }[];
-	providers: { domain: string; type: string; status: string; n: number }[];
+	providers: { domain: string; type: string; label: string; status: string; n: number }[];
 	jobs: { name: string; running: boolean; lastRunAt: string | null; lastOk: boolean | null }[];
 }
 

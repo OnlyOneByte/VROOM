@@ -336,8 +336,9 @@ export async function mockServerAdmin(page: Page) {
 			database: 'sqlite',
 			signIn: [{ id: 'google', displayName: 'Google' }],
 			providers: [
-				{ domain: 'storage', type: 'webdav', status: 'active', n: 2 },
-				{ domain: 'storage', type: 'webdav', status: 'failed', n: 1 }
+				{ domain: 'storage', type: 'webdav', label: 'WebDAV', status: 'active', n: 2 },
+				{ domain: 'storage', type: 'webdav', label: 'WebDAV', status: 'needs_reauth', n: 1 },
+				{ domain: 'llm', type: 'openai', label: 'OpenAI', status: 'disabled', n: 1 }
 			],
 			jobs: [
 				{ name: 'reminders', running: true, lastRunAt: '2024-03-14T08:00:00.000Z', lastOk: true },

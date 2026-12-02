@@ -9,8 +9,20 @@ import { authorize, serverResource } from '../../permissions/authorize';
 import { jobStatuses } from '../../utils/job-status';
 import { DEMO_USER_ID } from '../auth/demo-account';
 import { ensureSignInProvidersDiscovered, getEnabledProviders } from '../auth/providers/registry';
+import { LLM_PROVIDERS } from '../providers/domains/llm/registry';
+import { STORAGE_PROVIDERS } from '../providers/domains/storage/registry';
+import { BUILTIN_VISION_PROVIDERS, VISION_PROVIDERS } from '../providers/domains/vlm/registry';
 
 const STARTED_AT = Date.now();
+
+const labelsOf = (descriptors: Record<string, { label: string }>) =>
+  new Map(Object.entries(descriptors).map(([type, descriptor]) => [type, descriptor.label]));
+
+const PROVIDER_LABELS: Record<string, Map<string, string>> = {
+  storage: labelsOf(STORAGE_PROVIDERS),
+  llm: labelsOf(LLM_PROVIDERS),
+  vlm: labelsOf({ ...VISION_PROVIDERS, ...BUILTIN_VISION_PROVIDERS }),
+};
 
 async function providerCounts() {
   const rows = await appContext()
@@ -24,7 +36,11 @@ async function providerCounts() {
     .where(and(ne(userProviders.userId, DEMO_USER_ID), ne(userProviders.domain, 'auth')))
     .groupBy(userProviders.domain, userProviders.providerType, userProviders.status)
     .orderBy(userProviders.domain, userProviders.providerType, userProviders.status);
-  return rows.map((row) => ({ ...row, n: Number(row.n) }));
+  return rows.map((row) => ({
+    ...row,
+    label: PROVIDER_LABELS[row.domain]?.get(row.type) ?? row.type,
+    n: Number(row.n),
+  }));
 }
 
 export const adminHealthRoutes = new Hono();

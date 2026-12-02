@@ -160,15 +160,17 @@ export async function processBatch(deps: SyncWorkerDeps = defaultDeps()): Promis
     const pendingRefs = await deps.photoRefRepository.findPendingOrFailed(
       CONFIG.syncWorker.batchSize
     );
-    if (pendingRefs.length === 0) return;
+    if (pendingRefs.length > 0) {
+      logger.debug(`Sync worker: processing ${pendingRefs.length} pending refs`);
+      const nowMs = Date.now();
+      const now = new Date(nowMs);
+      evictStaleInFlightRefs(nowMs);
 
-    logger.debug(`Sync worker: processing ${pendingRefs.length} pending refs`);
-    const nowMs = Date.now();
-    const now = new Date(nowMs);
-    evictStaleInFlightRefs(nowMs);
-
-    await processRefs(pendingRefs, startedAt, now, deps);
+      await processRefs(pendingRefs, startedAt, now, deps);
+    }
+    markJobRun('photo_sync', true);
   } catch (error) {
+    markJobRun('photo_sync', false);
     logger.error('Sync worker: batch processing error', {
       error: error instanceof Error ? error.message : String(error),
     });
@@ -394,14 +396,11 @@ export function startSyncWorker(): void {
   }
 
   intervalId = setInterval(() => {
-    processBatch()
-      .then(() => markJobRun('photo_sync', true))
-      .catch((error) => {
-        markJobRun('photo_sync', false);
-        logger.error('Sync worker: unhandled error in poll cycle', {
-          error: error instanceof Error ? error.message : String(error),
-        });
+    processBatch().catch((error) => {
+      logger.error('Sync worker: unhandled error in poll cycle', {
+        error: error instanceof Error ? error.message : String(error),
       });
+    });
   }, CONFIG.syncWorker.pollIntervalMs);
   markJobStarted('photo_sync');
 

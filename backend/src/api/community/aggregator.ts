@@ -515,9 +515,14 @@ export function firstRunDelayMs(newest: Date | null, now: Date): number {
 
 export async function startCommunityStatsJob(): Promise<void> {
   if (!CONFIG.communityStats.enabled || timer) return;
-  const newest = await repos().communityStats.lastRefreshedAt(LOCAL_SCOPE);
-  scheduleNext(firstRunDelayMs(newest, new Date()));
   markJobStarted('community_stats');
+  try {
+    const newest = await repos().communityStats.lastRefreshedAt(LOCAL_SCOPE);
+    scheduleNext(firstRunDelayMs(newest, new Date()));
+  } catch (error) {
+    markJobRun('community_stats', false);
+    throw error;
+  }
 }
 
 export function stopCommunityStatsJob(): void {
