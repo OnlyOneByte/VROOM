@@ -19,6 +19,7 @@ const getVehicles = vi.fn(() =>
 );
 vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	settingsStore: {
+		discardUpload: () => {},
 		loadRestoreProviders: () => Promise.resolve([sheetsProvider]),
 		restoreFromProvider: (request: { mode: string }) => restoreFromProvider(request),
 		uploadBackup: vi.fn(),

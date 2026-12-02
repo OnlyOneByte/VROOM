@@ -78,7 +78,7 @@ interface ApiOptions {
 }
 
 function toFetchBody(body: unknown): globalThis.BodyInit | undefined {
-	if (body instanceof FormData) return body;
+	if (body instanceof FormData || body instanceof Blob) return body;
 	if (body) return JSON.stringify(body);
 	return undefined;
 }
@@ -109,7 +109,9 @@ async function fetchOrThrow(url: string, options: ApiOptions, retry = true): Pro
 	const fullUrl = url.startsWith('http') ? url : `${getApiBaseUrl()}${url}`;
 	const headers: Record<string, string> = { ...(customHeaders || {}) };
 
-	if (body && !(body instanceof FormData)) {
+	if (body instanceof Blob) {
+		headers['Content-Type'] = 'application/octet-stream';
+	} else if (body && !(body instanceof FormData)) {
 		headers['Content-Type'] = 'application/json';
 	}
 

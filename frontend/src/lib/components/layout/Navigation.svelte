@@ -185,7 +185,7 @@
 		<button
 			bind:this={syncTrigger}
 			type="button"
-			class="inline-flex min-h-10 items-center gap-1.5 rounded-full px-2 text-[13px] font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			class="inline-flex min-h-10 min-w-10 items-center justify-center gap-1.5 rounded-full px-2 text-[13px] font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			aria-label="Sync status: {syncStatusInfo.text}"
 			aria-haspopup="dialog"
 			aria-expanded={syncOpen}

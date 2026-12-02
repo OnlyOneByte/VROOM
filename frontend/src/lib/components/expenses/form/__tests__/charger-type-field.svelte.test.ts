@@ -102,8 +102,7 @@ describe('missed previous fill-up', () => {
 
 		await fireEvent.click(screen.getByText('Skip this entry in fuel efficiency calculations'));
 		expect(state.missedFillup).toBe(true);
-		expect(
-			screen.getByRole('checkbox', { name: /Missed previous fill-up/ })
-		).toHaveAccessibleDescription('Skip this entry in fuel efficiency calculations');
+		const box = screen.getByRole('checkbox', { name: 'Missed previous fill-up' });
+		expect(box).toHaveAccessibleDescription('Skip this entry in fuel efficiency calculations');
 	});
 });

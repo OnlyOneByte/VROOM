@@ -7,12 +7,13 @@ import { vehicleFinancing } from '../../db/schema';
 import { ForbiddenError, NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, type ResourceOf, vehicleParam } from '../../permissions/authorize';
-import { requestResolver } from '../../permissions/grants';
+import { carAtCheck, requestResolver } from '../../permissions/grants';
 import { schemaMessage } from '../../utils/coded-messages';
 import {
   boundedDollarsToCents,
   financingFromApi,
   financingWithBalanceToApi,
+  minorUnitScale,
   parsedToMinor,
 } from '../../utils/money';
 import { isValidTimeZone } from '../../utils/time-zone';
@@ -23,6 +24,7 @@ import {
   WHOLE_DISTANCE_MESSAGE,
   zValidator,
 } from '../../utils/validation';
+import { currencyAtCheck } from '../settings/money-scale';
 import { deactivateFinancing } from './hooks';
 import { withComputedBalance } from './repository';
 
@@ -174,42 +176,59 @@ routes.post(
   authorize(vehicleParam('vehicleId')),
   async (c) => {
     const { vehicleId } = c.req.valid('param');
-    const vehicle = await repos().vehicles.findById(vehicleId);
+    const vehicle =
+      carAtCheck(c, vehicleId)?.vehicle ?? (await repos().vehicles.findById(vehicleId));
     if (!vehicle) throw new NotFoundError('Vehicle');
-    const scale = await repos().preferences.moneyScale(vehicle.userId);
+    const ownerId = vehicle.userId;
+    const currency = currencyAtCheck(c, ownerId, vehicleId);
+    const scale = currency
+      ? minorUnitScale(currency)
+      : await repos().preferences.moneyScale(ownerId);
     const financingData = financingFromApi(c.req.valid('json'), scale);
 
     const existingFinancing = await repos().financing.findByVehicleId(vehicleId);
 
     if (existingFinancing) {
       // update() skips undefined keys, so every reset field must be set to null explicitly.
-      const updatedFinancing = await repos().preferences.writeAtScale(vehicle.userId, scale, () =>
-        repos().financing.update(existingFinancing.id, {
-          ...financingData,
-          apr: financingData.apr ?? null,
-          paymentDayOfMonth: financingData.paymentDayOfMonth ?? null,
-          paymentDayOfWeek: financingData.paymentDayOfWeek ?? null,
-          residualValue: financingData.residualValue ?? null,
-          mileageLimit: financingData.mileageLimit ?? null,
-          excessMileageFee: financingData.excessMileageFee ?? null,
-          isActive: true,
-          endDate: null,
-        })
-      );
+      const reset = {
+        ...financingData,
+        apr: financingData.apr ?? null,
+        paymentDayOfMonth: financingData.paymentDayOfMonth ?? null,
+        paymentDayOfWeek: financingData.paymentDayOfWeek ?? null,
+        residualValue: financingData.residualValue ?? null,
+        mileageLimit: financingData.mileageLimit ?? null,
+        excessMileageFee: financingData.excessMileageFee ?? null,
+        isActive: true,
+        endDate: null,
+      };
+      const updatedFinancing =
+        (currency &&
+          (await repos().financing.updateIfCurrency(
+            existingFinancing.id,
+            reset,
+            ownerId,
+            currency
+          ))) ||
+        (await repos().preferences.writeAtScale(ownerId, scale, () =>
+          repos().financing.update(existingFinancing.id, reset)
+        ));
       return c.json({
         success: true,
-        data: await financingRowToApi(updatedFinancing),
+        data: financingWithBalanceToApi(updatedFinancing, scale),
         message: 'Financing updated successfully',
       });
     }
 
-    const createdFinancing = await repos().preferences.writeAtScale(vehicle.userId, scale, () =>
-      repos().financing.create({ ...financingData, vehicleId })
-    );
+    const values = { ...financingData, vehicleId };
+    const createdFinancing =
+      (currency && (await repos().financing.createIfCurrency(values, ownerId, currency))) ||
+      (await repos().preferences.writeAtScale(ownerId, scale, () =>
+        repos().financing.create(values)
+      ));
     return c.json(
       {
         success: true,
-        data: await financingRowToApi(createdFinancing),
+        data: financingWithBalanceToApi(createdFinancing, scale),
         message: 'Financing created successfully',
       },
       201
