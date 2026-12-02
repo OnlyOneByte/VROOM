@@ -222,7 +222,16 @@ export class ExpenseFormState {
 		}
 	}
 
+	refreshMileageError = () => {
+		if (!this.touched['mileage'] && !this.errors['mileage']) return;
+		const error = validateExpenseField('mileage', this.validationContext());
+		if (error === (this.errors['mileage'] ?? null)) return;
+		const { mileage: _stale, ...rest } = this.errors;
+		this.errors = error ? { ...rest, mileage: error } : rest;
+	};
+
 	handleMileageChange = () => {
+		this.refreshMileageError();
 		const result = calculateMileageEfficiency({
 			category: this.formData.category,
 			mileage: this.formData.mileage,

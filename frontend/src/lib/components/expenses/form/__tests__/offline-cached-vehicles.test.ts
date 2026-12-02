@@ -44,7 +44,8 @@ function fakeState(vehicleId: string): FormState {
 		nextContextRequest: always,
 		nextVehicleRequest: always,
 		nextLastFuelRequest: always,
-		nextHistoryRequest: always
+		nextHistoryRequest: always,
+		refreshMileageError: () => {}
 	} as unknown as FormState;
 }
 

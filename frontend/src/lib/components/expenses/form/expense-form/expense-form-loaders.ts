@@ -274,17 +274,22 @@ export async function loadAllVehicleExpenses(state: ExpenseFormState): Promise<E
 		const requestedFor = currentOfflineQueueOwner();
 		const result = await expenseApi.getExpensesByVehicle(vehicleId, { limit: 100 });
 		cacheVehicleHistory(vehicleId, result.data, requestedFor);
-		if (isCurrent()) state.allVehicleExpenses = result.data;
+		if (isCurrent()) {
+			state.allVehicleExpenses = result.data;
+			state.refreshMileageError();
+		}
 		return null;
 	} catch (error) {
 		if (!isCurrent()) return null;
 		if (onlineStatus.current) {
 			state.allVehicleExpenses = [];
+			state.refreshMileageError();
 			return toError(error);
 		}
 		const cached = loadCachedVehicleHistory(state.formData.vehicleId);
 		state.allVehicleExpenses = [...(cached ?? []), ...queuedExpensesFor(state)];
 		state.historyCheckDeferred = !cached;
+		state.refreshMileageError();
 		return null;
 	}
 }

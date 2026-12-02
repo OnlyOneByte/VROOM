@@ -188,6 +188,46 @@ describe('ExpenseFormState — validation', () => {
 		expect(state.errors['amount']).toBeUndefined();
 	});
 
+	test('typing a reading past the earlier entry clears the error a shorter reading left (#2710)', () => {
+		const state = createState();
+		fillValidFuel(state);
+		state.allVehicleExpenses = [
+			makeExpense('prev', { date: '2025-03-01T12:00:00.000Z', mileage: 178_116 })
+		];
+		state.formData.mileage = '17927';
+		state.handleBlur('mileage');
+		expect(state.errors['mileage']).toBe(
+			'Mileage must be greater than 178,116 (from earlier entry)'
+		);
+
+		state.formData.mileage = '179275';
+		state.handleMileageChange();
+
+		expect(state.errors['mileage']).toBeUndefined();
+		expect(state.validateForm()).toBe(true);
+	});
+
+	test('a reading typed before the field was touched shows no error yet', () => {
+		const state = createState();
+		fillValidFuel(state);
+		state.allVehicleExpenses = [makeExpense('prev', { date: '2025-03-01', mileage: 178_116 })];
+		state.formData.mileage = '17';
+		state.handleMileageChange();
+		expect(state.errors['mileage']).toBeUndefined();
+	});
+
+	test("the error follows the car's entries when they load after the reading", () => {
+		const state = createState();
+		fillValidFuel(state);
+		state.formData.mileage = '1000';
+		state.handleBlur('mileage');
+		expect(state.errors['mileage']).toBeUndefined();
+
+		state.allVehicleExpenses = [makeExpense('prev', { date: '2025-03-01', mileage: 2_000 })];
+		state.refreshMileageError();
+		expect(state.errors['mileage']).toMatch(/greater than 2,000/);
+	});
+
 	test('blurring the date revalidates a filled mileage against earlier entries', () => {
 		const state = createState();
 		fillValidFuel(state);
