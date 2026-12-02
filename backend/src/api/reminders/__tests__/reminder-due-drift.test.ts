@@ -8,6 +8,8 @@ import {
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 let ctx: TestApp;
 let vehicleId: string;
 let isSameSubmittedDay: typeof import('../routes').isSameSubmittedDay;
@@ -83,7 +85,9 @@ describe('mark-serviced after the trigger already advanced the period', () => {
 
 describe('resuming a paused reminder', () => {
   test('moves the due date to the first occurrence from now, so nothing backfills', async () => {
-    const id = await createReminder({ frequency: 'weekly' });
+    const start = new Date(Date.now() - 25 * DAY_MS);
+    start.setUTCHours(12, 0, 0, 0);
+    const id = await createReminder({ frequency: 'weekly', startDate: start.toISOString() });
     await put(id, { isActive: false });
 
     const before = Date.now();
