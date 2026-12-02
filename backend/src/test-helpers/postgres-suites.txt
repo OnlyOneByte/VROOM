@@ -10,6 +10,7 @@ src/__tests__/not-found-envelope.test.ts
 src/__tests__/query-budgets.test.ts
 src/__tests__/shared-limits.test.ts
 src/__tests__/vehicle-access-routes.test.ts
+src/api/__tests__/one-statement-writes-parity.test.ts
 src/api/admin/__tests__/admin-users.test.ts
 src/api/analytics/__tests__/analytics-assistant-authorize.test.ts
 src/api/analytics/__tests__/analytics-insights.test.ts
