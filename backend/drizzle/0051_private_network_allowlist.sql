@@ -1,0 +1,1 @@
+ALTER TABLE `server_settings` ADD `private_network_allowlist` text;

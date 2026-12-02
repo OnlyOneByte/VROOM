@@ -1,7 +1,7 @@
 import { afterAll, beforeAll } from 'bun:test';
 import { CONFIG } from '../config';
 
-type PrivateEndpointSettings = { block: boolean; allow: string };
+type PrivateEndpointSettings = { block: boolean; allow: string; locked?: boolean };
 
 export function usePrivateProviderEndpoints(settings: PrivateEndpointSettings): void {
   const config = CONFIG as { privateProviderEndpoints: PrivateEndpointSettings };

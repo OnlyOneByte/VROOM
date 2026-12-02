@@ -27,6 +27,7 @@ import {
   queryVehicleOrOwnAccount,
   type ResourceOf,
   requireCan,
+  withActions,
 } from '../../permissions/authorize';
 import { carAtCheck, loadResolver, vehicleResources } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
@@ -67,18 +68,13 @@ import {
   attributedDriver,
   attributedDriverFor,
   memberView,
+  withoutSplitTotals,
 } from '../drivers/attribution';
 import { deleteWithPhotos } from '../photos/photo-service';
 import { reminderTriggerService } from '../reminders/trigger-service';
 import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
 import { DEFAULT_CURRENCY } from '../settings/repository';
-import {
-  ownRowActions,
-  rowActions,
-  type SplitGroupInfo,
-  splitActions,
-  withActions,
-} from './entry-actions';
+import { ownRowActions, rowActions, type SplitGroupInfo, splitActions } from './entry-actions';
 import {
   buildImportPlan,
   CsvImportError,
@@ -436,10 +432,8 @@ function splitView(c: Context, siblings: readonly Expense[], scale: number) {
 }
 
 function rowView(c: Context, expense: Expense, scale: number) {
-  return withActions(
-    memberView(c, expense.vehicleId, expenseToApi(expense, scale)),
-    rowActions(c, expense)
-  );
+  const shown = withoutSplitTotals(c, expense.userId, expenseToApi(expense, scale));
+  return withActions(memberView(c, expense.vehicleId, shown), rowActions(c, expense));
 }
 
 const PLAIN_DAY = /^\d{4}-\d{2}-\d{2}$/;

@@ -20,6 +20,7 @@ import {
 	userFacingErrorMessage
 } from '#lib/utils/error-handling.ts';
 import { padAmountInput, toDateInputValue } from '#lib/utils/formatters.ts';
+import { HISTORY_LIMIT } from '../expense-form-validation';
 import { parsePreselectedTags } from './expense-navigation';
 import { splitStateFromGroup } from './split-config';
 import { readQuickAddMemory } from './quick-add-memory';
@@ -276,7 +277,7 @@ export async function loadAllVehicleExpenses(state: ExpenseFormState): Promise<E
 	try {
 		const vehicleId = state.formData.vehicleId;
 		const requestedFor = currentOfflineQueueOwner();
-		const result = await expenseApi.getExpensesByVehicle(vehicleId, { limit: 100 });
+		const result = await expenseApi.getExpensesByVehicle(vehicleId, { limit: HISTORY_LIMIT });
 		cacheVehicleHistory(vehicleId, result.data, requestedFor);
 		if (isCurrent()) {
 			state.allVehicleExpenses = result.data;

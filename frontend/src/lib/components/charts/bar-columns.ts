@@ -34,9 +34,18 @@ export function stackSegments(g: StackGeometry): StackSegment[][] {
 	const inset = (g.bandwidth - g.width) / 2;
 	const totals = g.data.map(() => 0);
 	const tops = g.data.map(row => {
+		let total = 0;
+		let peak = 0;
 		let top = -1;
 		g.keys.forEach((key, i) => {
-			if (Number(row[key]) > 0) top = i;
+			const value = Number(row[key]);
+			if (!Number.isFinite(value) || value === 0) return;
+			const reach = Math.max(total, total + value);
+			total += value;
+			if (reach >= peak && reach > 0) {
+				peak = reach;
+				top = i;
+			}
 		});
 		return top;
 	});

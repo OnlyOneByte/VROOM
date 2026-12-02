@@ -18,12 +18,12 @@ export function expenseEditHref(expenseId: string, returnTo: string): string {
 	return `${resolve(paramRoutes.expenseEdit, { id: expenseId })}?returnTo=${returnTo}`;
 }
 
-export async function deleteExpenseRecord(expense: Expense, keepalive = false): Promise<void> {
-	const options = keepalive ? [{ keepalive }] : [];
+export async function deleteExpenseRecord(expense: Expense): Promise<void> {
+	const options = { keepalive: true };
 	if (expense.groupId) {
-		await expenseApi.deleteSplitExpense(expense.groupId, ...options);
+		await expenseApi.deleteSplitExpense(expense.groupId, options);
 	} else {
-		await expenseApi.deleteExpense(expense.id, ...options);
+		await expenseApi.deleteExpense(expense.id, options);
 	}
 }
 

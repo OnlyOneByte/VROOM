@@ -36,7 +36,7 @@ import {
   vehicleAccess,
   vehiclesAccess,
 } from '../../utils/vehicle-access';
-import { memberView, withoutOwnerIds } from '../drivers/attribution';
+import { memberView, withoutOwnerIds, withoutSplitTotals } from '../drivers/attribution';
 import { expenseSplitService } from '../expenses/split-service';
 import { currencyAtCheck } from '../settings/money-scale';
 import { withMileageDue } from './mileage-due';
@@ -547,13 +547,15 @@ routes.get(
       return financialAccessOf(resolver, expense.vehicleId).read || !isFinancialExpense(expense);
     });
     const scale = await repos().preferences.moneyScale(existing.reminder.userId);
-    const isOwner = c.get('user').id === existing.reminder.userId;
     return c.json({
       success: true,
-      data: readable.map((expense) => {
-        const row = memberView(c, expense.vehicleId, expenseToApi(expense, scale));
-        return isOwner ? row : { ...row, groupTotal: null, splitMethod: null };
-      }),
+      data: readable.map((expense) =>
+        withoutSplitTotals(
+          c,
+          existing.reminder.userId,
+          memberView(c, expense.vehicleId, expenseToApi(expense, scale))
+        )
+      ),
     });
   }
 );

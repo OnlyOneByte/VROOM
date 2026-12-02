@@ -3,6 +3,7 @@ import {
 	addSessionCookie,
 	BACKEND_EXPENSES,
 	fulfillData,
+	fulfillError,
 	mockApi,
 	VEHICLE_CAMRY
 } from './support/mock-api';
@@ -72,7 +73,7 @@ async function scan(
 	browserPage: Page,
 	context: BrowserContext,
 	path: string,
-	{ trips = [TRIP], shown }: { trips?: unknown[]; shown?: Shown }
+	{ trips = [TRIP], shown, toast = false }: { trips?: unknown[]; shown?: Shown; toast?: boolean }
 ) {
 	await addSessionCookie(context);
 	await mockApi(browserPage, { expenses: [...TAGGED, ...MANY] });
@@ -81,14 +82,18 @@ async function scan(
 		route.fulfill(page([...TAGGED, ...MANY].slice(0, 50), 120))
 	);
 	await browserPage.route('**/api/v1/vehicles/*/stats?*', route => fulfillData(route, {}));
+	if (toast) {
+		await browserPage.route('**/api/v1/vehicles/*/photos*', route =>
+			fulfillError(route, 500, 'Photos are unavailable')
+		);
+	}
 	await browserPage.goto(path);
 	await expect(browserPage.locator('main')).toBeVisible();
 	await browserPage.waitForLoadState('networkidle');
 	if (shown) await expect(browserPage.getByRole(shown.role, { name: shown.name })).toBeVisible();
-	if (path === '/vehicles/vehicle-camry') {
-		await expect(
-			browserPage.locator('[data-sonner-toast] [data-close-button]').first()
-		).toBeVisible();
+	if (toast) {
+		const raised = browserPage.locator('[data-sonner-toast]', { hasText: "Couldn't load photos" });
+		await expect(raised.locator('[data-close-button]')).toBeVisible();
 	}
 
 	expect(await smallTapTargets(browserPage)).toEqual([]);
@@ -105,7 +110,10 @@ test.describe('tap targets on a 375px touch screen', () => {
 
 	for (const path of PAGES) {
 		test(`${path} has no control under 40×40px`, async ({ page: browserPage, context }) => {
-			await scan(browserPage, context, path, { shown: SHOWS[path] });
+			await scan(browserPage, context, path, {
+				shown: SHOWS[path],
+				toast: path === '/vehicles/vehicle-camry'
+			});
 		});
 	}
 

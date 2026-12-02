@@ -115,9 +115,6 @@ describe('the app registry', () => {
     expect(ids((d) => d.planned)).toEqual([
       'account.delete',
       'server.ai.use',
-      'server.health.read',
-      'server.settings.read',
-      'server.settings.write',
       'server.users.delete',
       'vehicle.community.manage',
       'vehicle.transfer',

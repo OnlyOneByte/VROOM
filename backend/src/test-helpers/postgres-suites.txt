@@ -11,6 +11,8 @@ src/__tests__/query-budgets.test.ts
 src/__tests__/shared-limits.test.ts
 src/__tests__/vehicle-access-routes.test.ts
 src/api/__tests__/one-statement-writes-parity.test.ts
+src/api/admin/__tests__/admin-private-network.test.ts
+src/api/admin/__tests__/admin-server-settings.test.ts
 src/api/admin/__tests__/admin-users.test.ts
 src/api/analytics/__tests__/analytics-assistant-authorize.test.ts
 src/api/analytics/__tests__/analytics-insights.test.ts
@@ -112,11 +114,13 @@ src/api/expenses/__tests__/missing-row-status.test.ts
 src/api/expenses/__tests__/monthly-totals.test.ts
 src/api/expenses/__tests__/non-fuel-clears-fuel-fields.test.ts
 src/api/expenses/__tests__/odometer-neighbours-parity.test.ts
+src/api/expenses/__tests__/odometer-order-parity.test.ts
 src/api/expenses/__tests__/odometer-order.test.ts
 src/api/expenses/__tests__/search-minor-units.test.ts
 src/api/expenses/__tests__/search-paginated.test.ts
 src/api/expenses/__tests__/shared-expense-read.test.ts
 src/api/expenses/__tests__/shared-expense-write.test.ts
+src/api/expenses/__tests__/shared-split-detail.test.ts
 src/api/expenses/__tests__/shared-split-write.test.ts
 src/api/expenses/__tests__/sort-paginated.test.ts
 src/api/expenses/__tests__/split-financing-balance-roundtrip.test.ts
@@ -296,6 +300,7 @@ src/api/sync/__tests__/backup-chosen-providers.test.ts
 src/api/sync/__tests__/backup-createbackup-keys.test.ts
 src/api/sync/__tests__/backup-format-fixture.test.ts
 src/api/sync/__tests__/backup-minor-units.test.ts
+src/api/sync/__tests__/backup-one-statement-parity.test.ts
 src/api/sync/__tests__/backup-orchestrator-config-merge.test.ts
 src/api/sync/__tests__/backup-orchestrator-execute.test.ts
 src/api/sync/__tests__/backup-orchestrator-lock.test.ts
@@ -365,6 +370,7 @@ src/api/sync/__tests__/trips-roundtrip.test.ts
 src/api/sync/__tests__/unified-restore.test.ts
 src/api/sync/__tests__/vehicle-kind-roundtrip.test.ts
 src/api/sync/__tests__/vehicle-shares-roundtrip.test.ts
+src/api/trips/__tests__/entry-actions-parity.test.ts
 src/api/trips/__tests__/repository.test.ts
 src/api/trips/__tests__/service.test.ts
 src/api/trips/__tests__/trip-authorize.test.ts

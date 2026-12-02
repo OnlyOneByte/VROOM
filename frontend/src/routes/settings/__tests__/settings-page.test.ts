@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { hasPendingSave } from '#lib/utils/pending-saves.ts';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import type { User, UserProviderInfo, UserSettings } from '#lib/types/index.ts';
+import type { User, UserProviderInfo, UserSettings, Vehicle } from '#lib/types/index.ts';
 import { fakeSettingsState, settingsStoreFake } from './settings-store-fake.svelte.ts';
 import { ApiError, SERVER_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
 import { packRules } from '@casl/ability/extra';
@@ -28,6 +28,13 @@ vi.mock('#lib/stores/app.svelte.ts', () => ({
 }));
 vi.mock('#lib/services/provider-api.ts', () => ({
 	providerApi: { getProviders: (domain?: string) => getProviders(domain) }
+}));
+const { getVehicles, updateVehicle } = vi.hoisted(() => ({
+	getVehicles: vi.fn<() => Promise<Vehicle[]>>(),
+	updateVehicle: vi.fn<(id: string, data: unknown) => Promise<Vehicle>>()
+}));
+vi.mock('#lib/services/vehicle-api.ts', () => ({
+	vehicleApi: { getVehicles: () => getVehicles(), updateVehicle }
 }));
 const { serverRules } = vi.hoisted(() => ({
 	serverRules: vi.fn<() => Promise<PackedRules>>(async () => [])
@@ -141,6 +148,8 @@ beforeEach(() => {
 	});
 	getProviders.mockResolvedValue([]);
 	fetchLastSyncTime.mockResolvedValue();
+	getVehicles.mockResolvedValue([]);
+	updateVehicle.mockImplementation(async id => ({ id }) as Vehicle);
 });
 
 afterEach(() => {
@@ -272,16 +281,23 @@ describe('Settings page loading', () => {
 		logout.mockRestore();
 	});
 
-	test('only someone who manages sign-up sees the Server link', async () => {
+	test('only someone with an admin page to open sees the Admin link', async () => {
 		await mount();
 		expect(screen.queryByTestId('settings-server-link')).toBeNull();
 		cleanup();
 
+		for (const action of ['server.signup.manage', 'server.users.read', 'server.roles.manage']) {
+			serverRules.mockResolvedValueOnce(packRules([{ action, subject: 'all' }]) as PackedRules);
+			await mount();
+			expect(screen.getByTestId('settings-server-link')).toHaveAttribute('href', '/admin');
+			cleanup();
+		}
+
 		serverRules.mockResolvedValueOnce(
-			packRules([{ action: 'server.signup.manage', subject: 'all' }]) as PackedRules
+			packRules([{ action: 'server.private_network.use', subject: 'all' }]) as PackedRules
 		);
 		await mount();
-		expect(screen.getByTestId('settings-server-link')).toHaveAttribute('href', '/settings/server');
+		expect(screen.queryByTestId('settings-server-link')).toBeNull();
 	});
 
 	test('the Account section falls back to generic text without a user', async () => {
@@ -461,6 +477,198 @@ describe('Settings page preferences', () => {
 		});
 		expect(showSuccess).toHaveBeenCalledWith('Units saved');
 		expect(fetchLastSyncTime).toHaveBeenCalledTimes(1);
+	});
+
+	describe('existing cars after a distance change', () => {
+		const KM = { distanceUnit: 'kilometers', volumeUnit: 'liters', chargeUnit: 'kwh' } as const;
+		const car = (id: string, nickname: string, distanceUnit: 'miles' | 'kilometers') =>
+			({
+				id,
+				nickname,
+				make: 'Toyota',
+				model: 'Camry',
+				year: 2020,
+				vehicleType: 'gas',
+				unitPreferences: { ...KM, distanceUnit }
+			}) as Vehicle;
+		const dialog = () => screen.queryByRole('alertdialog');
+
+		beforeEach(() => {
+			getVehicles.mockResolvedValue([
+				car('a', 'Daily', 'kilometers'),
+				car('b', 'Weekend', 'kilometers'),
+				car('c', 'Old truck', 'miles')
+			]);
+		});
+
+		test('offers to switch the cars that differ, and Switch all switches only those', async () => {
+			await mount();
+			await change('stub distance', 'miles');
+
+			const prompt = await waitFor(() => {
+				const found = dialog();
+				expect(found).not.toBeNull();
+				return found as HTMLElement;
+			});
+			expect(prompt).toHaveTextContent('Also switch your 2 vehicles to miles?');
+			expect(prompt).toHaveTextContent(
+				'Existing readings are not converted. A saved 100 kilometers would read 100 miles.'
+			);
+
+			await fireEvent.click(within(prompt).getByRole('button', { name: 'Switch all' }));
+			await settle();
+
+			expect(updateVehicle.mock.calls.map(([id]) => id)).toEqual(['a', 'b']);
+			expect(updateVehicle).toHaveBeenCalledWith('a', {
+				unitPreferences: { distanceUnit: 'miles' },
+				confirmUnitChange: true
+			});
+			expect(showSuccess).toHaveBeenCalledWith('Switched 2 vehicles to miles');
+			expect(dialog()).toBeNull();
+		});
+
+		test('Only new vehicles leaves every car as it is', async () => {
+			await mount();
+			await change('stub distance', 'miles');
+			const prompt = await waitFor(() => dialog() as HTMLElement);
+
+			await fireEvent.click(within(prompt).getByRole('button', { name: 'Only new vehicles' }));
+			await settle();
+
+			expect(updateVehicle).not.toHaveBeenCalled();
+			expect(dialog()).toBeNull();
+		});
+
+		test('one car names itself, and a car that fails to switch is named', async () => {
+			getVehicles.mockResolvedValue([
+				car('a', 'Daily', 'kilometers'),
+				car('c', 'Old truck', 'miles')
+			]);
+			updateVehicle.mockRejectedValue(new ApiError('offline', 503));
+			await mount();
+			await change('stub distance', 'miles');
+			const prompt = await waitFor(() => dialog() as HTMLElement);
+			expect(prompt).toHaveTextContent('Also switch Daily to miles?');
+
+			await fireEvent.click(within(prompt).getByRole('button', { name: 'Switch all' }));
+			await settle();
+
+			expect(showError).toHaveBeenCalledWith("Couldn't switch Daily. Change it from Edit vehicle.");
+			expect(showSuccess).not.toHaveBeenCalledWith(expect.stringMatching(/^Switched/));
+		});
+
+		test('when every car already matches, nothing is asked', async () => {
+			getVehicles.mockResolvedValue([car('c', 'Old truck', 'miles')]);
+			await mount();
+			await change('stub distance', 'miles');
+
+			expect(showSuccess).toHaveBeenCalledWith('Units saved');
+			expect(dialog()).toBeNull();
+		});
+
+		function holdSaves() {
+			const releases: Array<() => void> = [];
+			settingsStoreFake.update.mockImplementation(
+				updates =>
+					new Promise(resolve => {
+						releases.push(() => {
+							const next = { ...fakeSettingsState.settings!, ...updates } as UserSettings;
+							fakeSettingsState.settings = next;
+							resolve(next);
+						});
+					})
+			);
+			return async () => {
+				settingsStoreFake.load.mockImplementation(async () => {});
+				for (const release of releases.splice(0)) release();
+				await settle();
+			};
+		}
+
+		test('picking Miles then Kilometers again before the save lands asks nothing about miles', async () => {
+			getVehicles.mockResolvedValue([
+				car('a', 'Daily', 'kilometers'),
+				car('b', 'Weekend', 'kilometers')
+			]);
+			const release = holdSaves();
+			await mount();
+			await change('stub distance', 'miles');
+			await change('stub distance', 'kilometers');
+			await release();
+
+			expect(dialog()).toBeNull();
+			expect(updateVehicle).not.toHaveBeenCalled();
+		});
+
+		test('a distance change and then a fuel change each get their own question, one after the other', async () => {
+			getVehicles.mockResolvedValue([car('a', 'Daily', 'kilometers')]);
+			const release = holdSaves();
+			await mount();
+			await change('stub distance', 'miles');
+			await change('stub volume', 'gallons_us');
+			await release();
+
+			const first = await waitFor(() => {
+				const found = dialog();
+				expect(found).not.toBeNull();
+				return found as HTMLElement;
+			});
+			expect(first).toHaveTextContent('Also switch Daily to miles?');
+			await fireEvent.click(within(first).getByRole('button', { name: 'Only new vehicles' }));
+			await settle();
+
+			const second = await waitFor(() => {
+				const found = dialog();
+				expect(found).toHaveTextContent('gallons (US)');
+				return found as HTMLElement;
+			});
+			expect(second).toHaveTextContent('Also switch Daily to gallons (US)?');
+			expect(second).toHaveTextContent(
+				'Existing fill-ups are not converted. Their amounts stay the same and are read as gallons (US).'
+			);
+		});
+
+		test('Switch all on a distance and then a fuel prompt switches both, and the second never undoes the first', async () => {
+			getVehicles.mockResolvedValue([car('a', 'Daily', 'kilometers')]);
+			const release = holdSaves();
+			await mount();
+			await change('stub distance', 'miles');
+			await change('stub volume', 'gallons_us');
+			await release();
+
+			for (const unit of ['miles', 'gallons (US)']) {
+				const prompt = await waitFor(() => {
+					const found = dialog();
+					expect(found).toHaveTextContent(`to ${unit}?`);
+					return found as HTMLElement;
+				});
+				await fireEvent.click(within(prompt).getByRole('button', { name: 'Switch all' }));
+				await settle();
+			}
+
+			expect(updateVehicle.mock.calls).toEqual([
+				['a', { unitPreferences: { distanceUnit: 'miles' }, confirmUnitChange: true }],
+				['a', { unitPreferences: { volumeUnit: 'gallons_us' }, confirmUnitChange: true }]
+			]);
+		});
+
+		test('the demo garage is never asked', async () => {
+			authStore.setUser({ ...USER, demo: true });
+			await mount();
+			await change('stub distance', 'miles');
+
+			expect(getVehicles).not.toHaveBeenCalled();
+			expect(dialog()).toBeNull();
+		});
+
+		test('a save that fails asks nothing', async () => {
+			settingsStoreFake.update.mockRejectedValue(new ApiError('down', 500));
+			await mount();
+			await change('stub distance', 'miles');
+
+			expect(getVehicles).not.toHaveBeenCalled();
+			expect(dialog()).toBeNull();
+		});
 	});
 
 	test('changing the currency saves just the currency', async () => {

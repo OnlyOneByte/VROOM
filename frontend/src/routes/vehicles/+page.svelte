@@ -44,6 +44,9 @@
 	let distanceLabel = $derived(
 		getDistanceUnitLabel(settingsStore.unitPreferences.distanceUnit, true)
 	);
+	let perUnitWord = $derived(
+		settingsStore.unitPreferences.distanceUnit === 'kilometers' ? 'km' : 'mile'
+	);
 	let title = $derived(
 		isLoading || loadError ? 'Garage' : `${owned.length} vehicle${owned.length === 1 ? '' : 's'}`
 	);
@@ -176,7 +179,7 @@
 <div class="mx-auto max-w-5xl space-y-6">
 	<PageHeader
 		{title}
-		description="Running costs over the last 30 days. Open a car for its all-in cost per mile."
+		description="Running costs over the last 30 days. Open a car for its all-in cost per {perUnitWord}."
 	>
 		{#snippet actions()}
 			{#if !isLoading && !loadError && owned.length > 0}

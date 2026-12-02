@@ -91,14 +91,26 @@ describe('leaving the app inside the Undo window', () => {
 		scheduleDelete(expense({ groupId: 'g' }));
 
 		hideTab('visible');
-		expect(expenseApi.deleteSplitExpense).not.toHaveBeenCalled();
-		hideTab('hidden');
-		closePage();
 		await vi.advanceTimersByTimeAsync(0);
+		expect(expenseApi.deleteSplitExpense).not.toHaveBeenCalled();
 
+		hideTab('hidden');
+		await vi.advanceTimersByTimeAsync(0);
 		expect(expenseApi.deleteSplitExpense).toHaveBeenCalledExactlyOnceWith('g', {
 			keepalive: true
 		});
+		expect(appStore.dismissToast).toHaveBeenCalledWith('expense-delete-g');
+
+		closePage();
+		await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
+		expect(expenseApi.deleteSplitExpense).toHaveBeenCalledOnce();
+	});
+
+	test('a delete the 8 s timer sends also outlives the page', async () => {
+		scheduleDelete(expense());
+		await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS + 100);
+
+		expect(expenseApi.deleteExpense).toHaveBeenCalledExactlyOnceWith('e1', { keepalive: true });
 	});
 
 	test('an undone delete is not sent when the page goes away', async () => {

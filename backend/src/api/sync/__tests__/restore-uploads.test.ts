@@ -113,6 +113,33 @@ describe('restoring a backup uploaded in parts', () => {
     expect(afterMerge.status, 'a finished restore removes its upload').toBe(404);
   });
 
+  test('a restore from an upload can run as a job, and the upload goes once it is done', async () => {
+    const backup = backupBytes(40);
+    const upload = await start(backup.byteLength);
+    await putPart(upload.uploadId, 0, backup);
+
+    const res = await send('POST', `/${upload.uploadId}/restore`, json({ mode: 'merge' }), {
+      ...asJson,
+      'idempotency-key': 'as-a-job',
+      prefer: 'respond-async',
+    });
+    expect(res.status).toBe(202);
+    const { jobId } = ((await res.json()) as Envelope<{ jobId: string }>).data;
+
+    let state = 'running';
+    for (let poll = 0; poll < 50 && state === 'running'; poll++) {
+      await Bun.sleep(5);
+      const job = await ctx.app.request(`/api/v1/sync/restore/jobs/${jobId}`, {
+        headers: { cookie: ctx.cookie },
+      });
+      state = ((await job.json()) as Envelope<{ state: string }>).data.state;
+    }
+    expect(state).toBe('done');
+    expect(restored[0]?.equals(Buffer.from(backup))).toBe(true);
+    const again = await restore(upload.uploadId, 'merge', 'again');
+    expect(again.status, 'the upload is gone').toBe(404);
+  });
+
   test('a part out of order, or sent twice, is refused and names the next part', async () => {
     const upload = await start(30);
     const early = await putPart(upload.uploadId, 1, backupBytes(10));

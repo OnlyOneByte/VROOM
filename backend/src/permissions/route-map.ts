@@ -169,6 +169,7 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'DELETE /api/v1/sync/restore/uploads/:uploadId': 'account.backup.restore',
   'GET /api/v1/sync/restore/providers': 'account.backup.restore',
   'GET /api/v1/sync/restore/photos': 'account.backup.restore',
+  'GET /api/v1/sync/restore/jobs/:jobId': 'account.backup.restore',
 
   'GET /api/v1/analytics/query': 'vehicle.expense.read',
   'GET /api/v1/analytics/query/items': 'vehicle.expense.read',
@@ -243,6 +244,10 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'POST /api/v1/admin/pending-accounts/:id/approve': 'server.signup.manage',
   'DELETE /api/v1/admin/pending-accounts/:id': 'server.signup.manage',
   'GET /api/v1/admin/users': 'server.users.read',
+  'GET /api/v1/admin/health': 'server.health.read',
+  'GET /api/v1/admin/server-settings': 'server.settings.read',
+  'PUT /api/v1/admin/server-settings': 'server.settings.write',
+  'PUT /api/v1/admin/server-settings/private-network': 'server.private_network.use',
   'POST /api/v1/admin/users/:id/disable': 'server.users.manage',
   'POST /api/v1/admin/users/:id/enable': 'server.users.manage',
   'POST /api/v1/admin/users/:id/sessions/end': 'server.users.manage',

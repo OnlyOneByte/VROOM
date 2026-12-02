@@ -11,8 +11,9 @@ import {
   queryVehicleOrOwnAccount,
   type ResourceOf,
   vehicleEntry,
+  vehicleEntryActions,
 } from '../../permissions/authorize';
-import { carAtCheck } from '../../permissions/grants';
+import { carAtCheck, loadResolver, vehicleResources } from '../../permissions/grants';
 import { DEFAULT_UNIT_PREFERENCES, parseUnitPreferences } from '../../types';
 import { buildPaginatedResponse, clampPagination } from '../../utils/pagination';
 import { readJsonBody } from '../../utils/request-body';
@@ -79,13 +80,14 @@ function withoutDriver(trip: Trip): Trip {
   return rest as Trip;
 }
 
-function present(c: Context, rows: Trip[]) {
+async function present(c: Context, rows: Trip[]) {
   const userId = c.get('user').id;
+  await loadResolver(c, vehicleResources(new Set(rows.map((trip) => trip.vehicleId))));
   return rows.map((trip) => {
-    const ownEntry = trip.createdBy === userId;
-    if (trip.userId === userId) return { ...trip, ownEntry };
+    const actions = vehicleEntryActions(c, 'trip', trip);
+    if (trip.userId === userId) return { ...trip, ...actions };
     const { userId: _userId, createdBy: _createdBy, ...shared } = trip;
-    return { ...shared, ownEntry };
+    return { ...shared, ...actions };
   });
 }
 
@@ -118,7 +120,7 @@ routes.post('/', zValidator('json', createTripSchema), authorize(fromBodyVehicle
   return c.json(
     {
       success: true,
-      data: present(c, [hideDriverFields(c, trip.vehicleId, trip)])[0],
+      data: (await present(c, [hideDriverFields(c, trip.vehicleId, trip)]))[0],
       message: 'Trip created',
     },
     201
@@ -139,7 +141,7 @@ routes.get('/', zValidator('query', listQuerySchema), authorize(fromQueryVehicle
     );
     const seesDrivers = new Set(readable.filter((v) => v.seesDrivers).map((v) => v.vehicleId));
     const rows = data.map((trip) => (seesDrivers.has(trip.vehicleId) ? trip : withoutDriver(trip)));
-    return c.json(buildPaginatedResponse(present(c, rows), totalCount, limit, offset));
+    return c.json(buildPaginatedResponse(await present(c, rows), totalCount, limit, offset));
   }
 
   const ownerId = await ownerOf(c, query.vehicleId);
@@ -148,7 +150,7 @@ routes.get('/', zValidator('query', listQuerySchema), authorize(fromQueryVehicle
     purpose: query.purpose,
   });
   const rows = data.map((trip) => hideDriverFields(c, trip.vehicleId, trip));
-  return c.json(buildPaginatedResponse(present(c, rows), totalCount, limit, offset));
+  return c.json(buildPaginatedResponse(await present(c, rows), totalCount, limit, offset));
 });
 
 routes.get(
@@ -204,7 +206,7 @@ routes.put(
     );
     return c.json({
       success: true,
-      data: present(c, [hideDriverFields(c, updated.vehicleId, updated)])[0],
+      data: (await present(c, [hideDriverFields(c, updated.vehicleId, updated)]))[0],
       message: 'Trip updated',
     });
   }

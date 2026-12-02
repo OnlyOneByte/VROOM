@@ -96,7 +96,17 @@ test.describe('Analytics', () => {
 		expect((await chart.boundingBox())?.y ?? 812).toBeLessThan(700);
 		await expect(page.getByRole('button', { name: 'Copy link' })).toBeVisible();
 
+		const snapOf = (locator: ReturnType<typeof page.locator>) =>
+			locator.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).scrollSnapAlign));
+		const pills = page.getByRole('group', { name: 'Chart options' }).getByRole('button', {
+			name: /^(Metric|By|Split by|Compare|Range|Cars)|Copy link/
+		});
+		expect(new Set(await snapOf(pills))).toEqual(new Set(['start']));
+
 		await page.getByRole('button', { name: /^Compare/ }).click();
+		expect(new Set(await snapOf(page.locator('#explore-menu-compare button')))).toEqual(
+			new Set(['none'])
+		);
 		const menu = await page.locator('#explore-menu-compare').boundingBox();
 		expect(menu?.x ?? 0).toBeGreaterThanOrEqual(16);
 		expect((menu?.x ?? 0) + (menu?.width ?? 0)).toBeLessThanOrEqual(359);

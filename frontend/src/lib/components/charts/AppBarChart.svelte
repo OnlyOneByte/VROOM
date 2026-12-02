@@ -108,27 +108,18 @@
 	}: Props = $props();
 
 	const COLUMN_RADIUS = 6;
+	const Y_TICK_LABEL = {
+		x: -4,
+		dy: 3.5,
+		'text-anchor': 'end',
+		class: 'lc-text lc-axis-tick-label'
+	} as const;
 
 	let series = $derived(
 		hiddenKeys?.length ? legendItems.filter(s => !hiddenKeys.includes(s.key)) : legendItems
 	);
 
 	let stacked = $derived(seriesLayout === 'stack' && series.length > 1);
-
-	function isStackTop(row: Record<string, unknown>, index: number): boolean {
-		return series.slice(index + 1).every(s => !(Number(row[s.key]) > 0));
-	}
-
-	let plottedSeries = $derived(
-		stacked
-			? series.map((s, i) => ({
-					...s,
-					props: {
-						rounded: (row: Record<string, unknown>) => (isStackTop(row, i) ? 'top' : 'none')
-					}
-				}))
-			: series
-	);
 
 	let isEmpty = $derived(data.length === 0);
 	let context = $state<ChartState<Record<string, unknown>>>();
@@ -285,7 +276,13 @@
 		<g class="lc-group-g lc-grid-y">
 			{#each yTicks(chart.yScale) as tick (tick)}
 				{@const at = chart.yScale(tick)}
-				<line class="lc-line lc-grid-y-rule lc-grid-y-line" x1="0" y1={at} x2={chart.width} y2={at} />
+				<line
+					class="lc-line lc-grid-y-rule lc-grid-y-line"
+					x1="0"
+					y1={at}
+					x2={chart.width}
+					y2={at}
+				/>
 			{/each}
 		</g>
 	</g>
@@ -295,13 +292,7 @@
 	<g class="lc-group-g lc-axis placement-left" data-placement="left">
 		{#each yTicks(chart.yScale) as tick (tick)}
 			<g class="lc-group-g lc-axis-tick-group">
-				<text
-					x="-4"
-					y={chart.yScale(tick)}
-					dy="3.5"
-					text-anchor="end"
-					class="lc-text lc-axis-tick-label">{yAxisFormat(tick)}</text
-				>
+				<text {...Y_TICK_LABEL} y={chart.yScale(tick)}>{yAxisFormat(tick)}</text>
 			</g>
 		{/each}
 	</g>
@@ -347,7 +338,7 @@
 					{data}
 					{x}
 					y={seriesLayout === 'stack' && Array.isArray(y) ? undefined : y}
-					series={plottedSeries}
+					{series}
 					{orientation}
 					seriesLayout={seriesLayout ?? (series.length > 1 ? 'group' : undefined)}
 					{yDomain}
@@ -369,50 +360,52 @@
 					}}
 				>
 					{#snippet aboveMarks({ context: chart })}
-						{#if currentRow && singleSeries && valueKey}
-							<Bar
-								data={currentRow}
-								{...vertical ? { y: valueKey } : { x: valueKey }}
-								fill="var(--foreground)"
-								stroke="none"
-								rounded="edge"
-								radius={vertical ? COLUMN_RADIUS : 5}
-								{...barSize}
-								data-current-period
-							/>
-						{/if}
-						{#each referenceLines as line, i (`${i}-${line.label}`)}
-							<Rule
-								{...vertical ? { y: line.value } : { x: line.value }}
-								dashArray="4 4"
-								style="stroke: var(--muted-foreground); stroke-width: 1.5px"
-								data-reference-line
-							/>
-							{#if vertical && !narrow}
-								<Text
-									x={chart.width}
-									y={chart.yScale(line.value) - 6}
-									value="{line.label} {yAxisFormat(line.value)}"
-									textAnchor="end"
-									stroke="var(--card)"
-									strokeWidth={4}
-									style="paint-order: stroke"
-									class="fill-muted-foreground text-xs"
-									data-reference-label
+						{#if frameStep >= 1}
+							{#if currentRow && singleSeries && valueKey}
+								<Bar
+									data={currentRow}
+									{...vertical ? { y: valueKey } : { x: valueKey }}
+									fill="var(--foreground)"
+									stroke="none"
+									rounded="edge"
+									radius={vertical ? COLUMN_RADIUS : 5}
+									{...barSize}
+									data-current-period
 								/>
 							{/if}
-						{/each}
-						{#if valueKey}
-							{#each labelRows as row, i (i)}
-								<Text
-									x={(chart.xScale(row[x]) ?? 0) + (chart.xScale.bandwidth?.() ?? 0) / 2}
-									y={chart.yScale(Number(row[valueKey])) - 6}
-									value={yAxisFormat(Number(row[valueKey]))}
-									textAnchor="middle"
-									class="fill-foreground text-xs font-semibold"
-									data-value-label
+							{#each referenceLines as line, i (`${i}-${line.label}`)}
+								<Rule
+									{...vertical ? { y: line.value } : { x: line.value }}
+									dashArray="4 4"
+									style="stroke: var(--muted-foreground); stroke-width: 1.5px"
+									data-reference-line
 								/>
+								{#if vertical && !narrow}
+									<Text
+										x={chart.width}
+										y={chart.yScale(line.value) - 6}
+										value="{line.label} {yAxisFormat(line.value)}"
+										textAnchor="end"
+										stroke="var(--card)"
+										strokeWidth={4}
+										style="paint-order: stroke"
+										class="fill-muted-foreground text-xs"
+										data-reference-label
+									/>
+								{/if}
 							{/each}
+							{#if valueKey}
+								{#each labelRows as row, i (i)}
+									<Text
+										x={(chart.xScale(row[x]) ?? 0) + (chart.xScale.bandwidth?.() ?? 0) / 2}
+										y={chart.yScale(Number(row[valueKey])) - 6}
+										value={yAxisFormat(Number(row[valueKey]))}
+										textAnchor="middle"
+										class="fill-foreground text-xs font-semibold"
+										data-value-label
+									/>
+								{/each}
+							{/if}
 						{/if}
 					{/snippet}
 					{#snippet tooltip()}

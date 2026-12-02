@@ -162,13 +162,16 @@ describe('every mapped route enforces its permission', () => {
 });
 
 describe('the route guard', () => {
-  function guarded(userId?: string): Hono {
+  function guarded(userId?: string, demo = false): Hono {
     const probe = new Hono();
     probe.onError((error, c) =>
       c.json({ code: (error as AppError).code }, (error as AppError).statusCode as 403)
     );
     probe.use('*', async (c, next) => {
-      if (userId) c.set('user', { id: userId } as never);
+      if (userId) {
+        c.set('user', { id: userId } as never);
+        c.set('actor', { userId, disabled: false, demo });
+      }
       await next();
     });
     probe.use('*', routeGuard);
@@ -187,8 +190,8 @@ describe('the route guard', () => {
     expect((await guarded().request('/health')).status).toBe(200);
   });
 
-  test('the demo account may only call routes its role covers', async () => {
-    const demo = guarded(DEMO_USER_ID);
+  test('an account with the Demo role may only call routes its role covers', async () => {
+    const demo = guarded('any-demo-account', true);
     expect((await demo.request('/api/v1/settings')).status).toBe(200);
     const write = await demo.request('/api/v1/settings', { method: 'PUT' });
     expect(write.status).toBe(403);
@@ -198,6 +201,8 @@ describe('the route guard', () => {
     expect((await guarded('someone').request('/api/v1/settings', { method: 'PUT' })).status).toBe(
       200
     );
+    const roleless = await guarded(DEMO_USER_ID).request('/api/v1/settings', { method: 'PUT' });
+    expect(roleless.status, 'the demo account stays read-only without its role').toBe(403);
   });
 });
 

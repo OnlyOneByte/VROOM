@@ -9,9 +9,11 @@ import {
   sameEnergyPairs,
   sortByVehicleThenDate,
 } from '../../utils/analytics-charts';
+import { markJobRun, markJobStarted, markJobStopped } from '../../utils/job-status';
 import { logger } from '../../utils/logger';
 import { minorUnitScale } from '../../utils/money';
 import { canonicalScale, convertDistance, convertVolume } from '../../utils/unit-conversions';
+import { communityStatsJobEnabled } from '../admin/server-features';
 import FUEL_ECONOMY from './fuel-economy-ratings.json';
 import type { CommunityStatsRepository } from './repository';
 import USD_RATE_TABLE from './usd-rates.json';
@@ -489,20 +491,40 @@ export async function refreshSafely(
 ): Promise<void> {
   try {
     await refreshCommunityStats(repository);
+    markJobRun('community_stats', true);
   } catch (error) {
+    markJobRun('community_stats', false);
     logger.error('community stats refresh failed', { error: refreshFailureSummary(error) });
   }
 }
 
-function scheduleNext(delayMs: number): void {
+let generation = 0;
+let started = false;
+let inFlight: Promise<void> | null = null;
+
+function refreshOnce(): Promise<void> {
+  inFlight ??= refreshSafely().finally(() => {
+    inFlight = null;
+  });
+  return inFlight;
+}
+
+function scheduleNext(delayMs: number, run: number): void {
+  if (run !== generation) return;
   timer = setTimeout(() => {
-    void refreshSafely().finally(() => {
+    timer = null;
+    void refreshOnce().finally(() => {
       scheduleNext(
         CONFIG.communityStats.refreshIntervalMs +
-          Math.floor(Math.random() * CONFIG.communityStats.maxJitterMs)
+          Math.floor(Math.random() * CONFIG.communityStats.maxJitterMs),
+        run
       );
     });
   }, delayMs);
+}
+
+export function communityStatsJobScheduled(): boolean {
+  return timer !== null;
 }
 
 export function firstRunDelayMs(newest: Date | null, now: Date): number {
@@ -511,12 +533,24 @@ export function firstRunDelayMs(newest: Date | null, now: Date): number {
 }
 
 export async function startCommunityStatsJob(): Promise<void> {
-  if (!CONFIG.communityStats.enabled || timer) return;
-  const newest = await repos().communityStats.lastRefreshedAt(LOCAL_SCOPE);
-  scheduleNext(firstRunDelayMs(newest, new Date()));
+  if (!communityStatsJobEnabled() || started) return;
+  started = true;
+  const run = ++generation;
+  markJobStarted('community_stats');
+  try {
+    const newest = await repos().communityStats.lastRefreshedAt(LOCAL_SCOPE);
+    scheduleNext(firstRunDelayMs(newest, new Date()), run);
+  } catch (error) {
+    if (run === generation) started = false;
+    markJobRun('community_stats', false);
+    throw error;
+  }
 }
 
 export function stopCommunityStatsJob(): void {
+  generation++;
+  started = false;
   if (timer) clearTimeout(timer);
   timer = null;
+  markJobStopped('community_stats');
 }

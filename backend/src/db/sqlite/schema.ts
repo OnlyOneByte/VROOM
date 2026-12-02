@@ -429,6 +429,8 @@ export const auditEvents = sqliteTable(
   (table) => ({
     occurredIdx: index('audit_events_occurred_idx').on(table.occurredAt),
     targetIdx: index('audit_events_target_idx').on(table.targetType, table.targetId),
+    actionIdx: index('audit_events_action_idx').on(table.action, table.occurredAt, table.id),
+    actorIdx: index('audit_events_actor_idx').on(table.actorUserId, table.occurredAt, table.id),
   })
 );
 
@@ -693,6 +695,7 @@ export const vehicleShares = sqliteTable(
       .where(sql`shared_with_id is null and status = 'pending'`),
     sharedWithIdx: index('vehicle_shares_shared_with_idx').on(table.sharedWithId, table.status),
     ownerIdx: index('vehicle_shares_owner_idx').on(table.ownerId),
+    vehicleStatusIdx: index('vehicle_shares_vehicle_status_idx').on(table.vehicleId, table.status),
   })
 );
 
@@ -719,6 +722,7 @@ export const shareNotifications = sqliteTable(
   },
   (table) => ({
     userUnreadIdx: index('share_notifications_user_unread_idx').on(table.userId, table.isRead),
+    vehicleIdx: index('share_notifications_vehicle_idx').on(table.vehicleId),
   })
 );
 
@@ -932,6 +936,9 @@ export const serverSettings = sqliteTable('server_settings', {
   updatedBy: text('updated_by').references(() => users.id, { onDelete: 'set null' }),
   adminAssignedAt: integer('admin_assigned_at', { mode: 'timestamp' }),
   setupCompletedAt: integer('setup_completed_at', { mode: 'timestamp' }),
+  communityStatsMode: text('community_stats_mode'),
+  demoGarage: integer('demo_garage', { mode: 'boolean' }),
+  privateNetworkAllowlist: text('private_network_allowlist'),
 });
 
 export const serverInvites = sqliteTable(

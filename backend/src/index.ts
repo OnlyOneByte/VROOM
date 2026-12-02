@@ -1,7 +1,9 @@
+import { loadServerFeatures } from './api/admin/server-features';
 import { startSessionPurge, stopSessionPurge } from './api/auth/session-purge';
 import { startCommunityStatsJob, stopCommunityStatsJob } from './api/community/aggregator';
 import { startSyncWorker, stopSyncWorker } from './api/providers/sync-worker';
 import { startReminderScheduler, stopReminderScheduler } from './api/reminders/scheduler';
+import { appContext } from './app-context';
 import { serverOptions } from './server-options';
 import './api/sync/init';
 import { prepareDemoGarage } from './api/auth/demo';
@@ -61,6 +63,8 @@ try {
 for (const warning of await adminEmailWarnings(CONFIG.adminEmails)) logger.warn(warning);
 
 await discoverSignInProviders();
+
+await loadServerFeatures(appContext().asyncDb);
 
 try {
   await prepareDemoGarage();

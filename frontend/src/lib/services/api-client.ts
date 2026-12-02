@@ -91,8 +91,12 @@ function canRetry(method: string | undefined): boolean {
 	return online && (method ?? 'GET').toUpperCase() === 'GET';
 }
 
-function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
+export function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
 	return new Promise((resolve, reject) => {
+		if (signal?.aborted) {
+			reject(signal.reason);
+			return;
+		}
 		const onAbort = () => {
 			clearTimeout(timer);
 			reject(signal?.reason);

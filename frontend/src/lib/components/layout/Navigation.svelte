@@ -16,6 +16,7 @@
 		Bot,
 		Settings,
 		User,
+		UserCog,
 		Ellipsis,
 		ChevronDown,
 		ChevronRight,
@@ -43,6 +44,15 @@
 
 	let overlays = $state<Promise<typeof import('./nav-overlays.ts')>>();
 
+	let showAdmin = $state(false);
+	let adminChecked = false;
+
+	function checkAdmin(module: typeof import('./nav-overlays.ts')) {
+		if (adminChecked || authStore.user?.demo) return;
+		adminChecked = true;
+		void module.adminAccess().then(allowed => (showAdmin = allowed));
+	}
+
 	function loadOverlays() {
 		overlays ??= import('./nav-overlays.ts').catch(error => {
 			overlays = undefined;
@@ -51,6 +61,7 @@
 			syncOpen = false;
 			throw error;
 		});
+		overlays.then(checkAdmin, () => {});
 		return overlays;
 	}
 
@@ -104,15 +115,17 @@
 	const reminders = { name: 'Reminders', href: routes.reminders, icon: Bell } as const;
 	const primary = [home, log, garage, explore, reminders] as const;
 
-	const more = [
+	const baseMore = [
 		{ name: 'Insurance', href: routes.insurance, icon: Shield },
 		{ name: 'Trips', href: routes.trips, icon: MapPin },
 		{ name: 'Assistant', href: routes.assistant, icon: Bot },
 		{ name: 'Settings', href: routes.settings, icon: Settings },
 		{ name: 'Profile', href: routes.profile, icon: User }
 	] as const;
+	const adminItem = { name: 'Admin', href: routes.admin, icon: UserCog } as const;
 
-	const sheetItems = [explore, reminders, ...more];
+	let more = $derived(showAdmin ? [...baseMore, adminItem] : baseMore);
+	let sheetItems = $derived([explore, reminders, ...more]);
 
 	function isActive(href: string): boolean {
 		if (href === routes.dashboard) {

@@ -11,6 +11,7 @@ export interface SweepCall {
 
 const DATE = '2024-06-01T00:00:00.000Z';
 export const SWEEP_UPLOAD_ID = '00000000-0000-4000-8000-000000000000';
+export const SWEEP_JOB_ID = '00000000-0000-4000-8000-000000000001';
 const FROM = 1_704_067_200;
 const TO = 1_735_689_600;
 const span = `start=${FROM}&end=${TO}`;
@@ -174,6 +175,7 @@ export function writeRouteCalls(vehicleId: string, memberId: string): Record<str
       path: `/api/v1/auth/sessions/${sessionHandleOf(storedSessionId(sweepSessionOf(vehicleId)))}`,
     },
     'GET /api/v1/photos/:entityType/:entityId': { path: `/api/v1/photos/vehicle/${vehicleId}` },
+    'GET /api/v1/sync/restore/jobs/:jobId': { path: `/api/v1/sync/restore/jobs/${SWEEP_JOB_ID}` },
     'GET /api/v1/photos/:entityType/:entityId/:photoId/thumbnail': {
       path: `/api/v1/photos/vehicle/${vehicleId}/${vehicleId}-2/thumbnail`,
     },
@@ -232,6 +234,8 @@ export function writeRouteCalls(vehicleId: string, memberId: string): Record<str
     'GET /api/v1/overrides': {
       path: `/api/v1/overrides?userId=${memberId}&scope=vehicle&scopeId=${vehicleId}`,
     },
+    'PUT /api/v1/admin/server-settings': { body: { communityStats: 'off' } },
+    'PUT /api/v1/admin/server-settings/private-network': { body: { entries: ['10.0.0.5'] } },
     'POST /api/v1/calendar/feed': { body: {} },
     'PUT /api/v1/calendar/feed': { body: { options: {} } },
   };

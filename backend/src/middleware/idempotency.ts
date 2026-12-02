@@ -3,24 +3,33 @@ import type { Context, Next } from 'hono';
 import { UnprocessableEntityError, ValidationError } from '../errors';
 
 const MAX_KEY_LENGTH = 255;
+export const IDEMPOTENCY_KEPT_MS = 24 * 60 * 60 * 1000;
 
 interface IdempotencyRecord {
   fingerprint: string;
   response: unknown;
   timestamp: number;
   status: number;
+  respondedAsync: boolean;
+}
+
+export function prefersRespondAsync(c: Context): boolean {
+  return (c.req.header('prefer') ?? '')
+    .split(',')
+    .some((preference) => preference.split(/[=;]/)[0]?.trim().toLowerCase() === 'respond-async');
 }
 
 class IdempotencyStore {
   private store = new Map<string, IdempotencyRecord>();
-  private readonly TTL = 24 * 60 * 60 * 1000;
+  private readonly TTL = IDEMPOTENCY_KEPT_MS;
   private readonly MAX_SIZE = 10000;
 
-  set(key: string, fingerprint: string, response: unknown, status: number): void {
+  set(record: Omit<IdempotencyRecord, 'timestamp'> & { key: string }): void {
     if (this.store.size >= this.MAX_SIZE) {
       this.cleanup();
     }
-    this.store.set(key, { fingerprint, response, timestamp: Date.now(), status });
+    const { key, ...rest } = record;
+    this.store.set(key, { ...rest, timestamp: Date.now() });
   }
 
   get(key: string): IdempotencyRecord | undefined {
@@ -85,11 +94,20 @@ function readIdempotencyKey(c: Context, required: boolean): string | null {
   return key;
 }
 
-function cachedReplay(storeKey: string, fingerprint: string): IdempotencyRecord | undefined {
+function cachedReplay(
+  storeKey: string,
+  fingerprint: string,
+  wantsAsync: boolean
+): IdempotencyRecord | undefined {
   const cached = idempotencyStore.get(storeKey);
   if (cached && cached.fingerprint !== fingerprint) {
     throw new UnprocessableEntityError(
       'This Idempotency-Key was already used for a different request'
+    );
+  }
+  if (cached?.respondedAsync && !wantsAsync) {
+    throw new UnprocessableEntityError(
+      'This Idempotency-Key started a background job; repeat it with Prefer: respond-async'
     );
   }
   return cached;
@@ -108,7 +126,8 @@ export function idempotency(options: { required?: boolean } = {}) {
     const storeKey = `${userId}:${idempotencyKey}`;
     const fingerprint = await requestFingerprint(c);
 
-    const cached = cachedReplay(storeKey, fingerprint);
+    const wantsAsync = prefersRespondAsync(c);
+    const cached = cachedReplay(storeKey, fingerprint, wantsAsync);
     if (cached) {
       return c.json(cached.response, cached.status as never);
     }
@@ -120,7 +139,13 @@ export function idempotency(options: { required?: boolean } = {}) {
 
     try {
       const responseBody = await c.res.clone().json();
-      idempotencyStore.set(storeKey, fingerprint, responseBody, status);
+      idempotencyStore.set({
+        key: storeKey,
+        fingerprint,
+        response: responseBody,
+        status,
+        respondedAsync: status === 202 && wantsAsync,
+      });
     } catch {
       // Not JSON: leave the response uncached.
     }

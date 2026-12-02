@@ -241,6 +241,199 @@ export async function fulfillError(route: Route, status: number, message: string
 	});
 }
 
+const ADMIN_ACCOUNT_DEFAULTS = {
+	admin: false,
+	createdAt: '2024-01-10T12:00:00.000Z',
+	expenseCount: 0,
+	sharedVehicleCount: 0,
+	sessionCount: 1
+};
+
+export const ADMIN_ACCOUNTS = [
+	{
+		...ADMIN_ACCOUNT_DEFAULTS,
+		id: E2E_USER.id,
+		email: E2E_USER.email,
+		displayName: E2E_USER.displayName,
+		roles: ['Admin', 'Member'],
+		admin: true,
+		status: 'active',
+		lastSeenAt: '2099-01-01T00:00:00.000Z',
+		vehicleCount: 3,
+		expenseCount: 120,
+		signInMethods: ['google']
+	},
+	{
+		...ADMIN_ACCOUNT_DEFAULTS,
+		id: 'user-sam',
+		email: 'sam@example.com',
+		displayName: 'Sam Rivera',
+		roles: ['Member'],
+		status: 'active',
+		lastSeenAt: '2024-03-14T08:00:00.000Z',
+		vehicleCount: 1,
+		sharedVehicleCount: 1,
+		sessionCount: 2,
+		signInMethods: ['github']
+	},
+	{
+		...ADMIN_ACCOUNT_DEFAULTS,
+		id: 'pending-kim',
+		email: 'kim@example.com',
+		displayName: 'Kim Park',
+		roles: ['Member'],
+		status: 'waiting',
+		lastSeenAt: null,
+		vehicleCount: 0,
+		sessionCount: 0,
+		signInMethods: ['oidc']
+	},
+	{
+		...ADMIN_ACCOUNT_DEFAULTS,
+		id: 'user-morgan',
+		email: 'morgan@example.com',
+		displayName: 'Morgan Lee',
+		roles: ['Member'],
+		status: 'disabled',
+		lastSeenAt: '2023-09-03T08:00:00.000Z',
+		vehicleCount: 2,
+		sessionCount: 0,
+		signInMethods: ['google']
+	}
+];
+
+export const SERVER_ROLES = [
+	{ id: 'builtin_admin', key: 'admin', name: 'Admin', builtIn: true, permissions: [], holders: 1 },
+	{
+		id: 'builtin_member',
+		key: 'member',
+		name: 'Member',
+		builtIn: true,
+		permissions: [],
+		holders: 4
+	}
+];
+
+export async function mockServerAdmin(page: Page) {
+	await page.route('**/api/v1/auth/capabilities', route =>
+		fulfillData(route, {
+			permissions: [],
+			roles: [],
+			rules: [
+				['server.signup.manage', 'all'],
+				['server.roles.manage', 'all'],
+				['server.users.read', 'all'],
+				['server.users.manage', 'all'],
+				['server.audit.read', 'all'],
+				['server.health.read', 'all'],
+				['server.settings.read', 'all'],
+				['server.settings.write', 'all'],
+				['server.private_network.use', 'all']
+			]
+		})
+	);
+	let features = {
+		communityStats: { mode: 'local', locked: true },
+		demoGarage: { enabled: false, locked: false }
+	};
+	let privateNetwork: { locked: boolean; narrowed: boolean; entries?: string[] } = {
+		locked: false,
+		narrowed: false
+	};
+	const view = () => ({
+		environment: [
+			{ name: 'PROVIDER_ENCRYPTION_KEY', state: 'set' },
+			{ name: 'ADMIN_EMAILS', state: 'not_set' },
+			{ name: 'DEMO_MODE', state: 'not_set' },
+			{ name: 'COMMUNITY_STATS', state: 'on' },
+			{ name: 'PRIVATE_PROVIDER_ENDPOINTS', state: 'not_set' }
+		],
+		features,
+		privateNetwork
+	});
+	await page.route('**/api/v1/admin/server-settings', route => {
+		if (route.request().method() === 'PUT') {
+			const change = (route.request().postDataJSON() ?? {}) as { demoGarage?: boolean };
+			if (change.demoGarage !== undefined) {
+				features = { ...features, demoGarage: { enabled: change.demoGarage, locked: false } };
+			}
+		}
+		return fulfillData(route, view());
+	});
+	await page.route('**/api/v1/admin/server-settings/private-network', route => {
+		const { entries } = (route.request().postDataJSON() ?? {}) as { entries: string[] | null };
+		privateNetwork = entries
+			? { locked: false, narrowed: true, entries }
+			: { locked: false, narrowed: false };
+		return fulfillData(route, view());
+	});
+	await page.route('**/api/v1/admin/health', route =>
+		fulfillData(route, {
+			version: '1.0.0',
+			uptimeSeconds: 7_500,
+			database: 'sqlite',
+			signIn: [{ id: 'google', displayName: 'Google' }],
+			providers: [
+				{ domain: 'storage', type: 'webdav', label: 'WebDAV', status: 'active', n: 2 },
+				{ domain: 'storage', type: 'webdav', label: 'WebDAV', status: 'needs_reauth', n: 1 },
+				{ domain: 'llm', type: 'openai', label: 'OpenAI', status: 'disabled', n: 1 }
+			],
+			jobs: [
+				{ name: 'reminders', running: true, lastRunAt: '2024-03-14T08:00:00.000Z', lastOk: true },
+				{ name: 'session_cleanup', running: true, lastRunAt: null, lastOk: null },
+				{ name: 'photo_sync', running: true, lastRunAt: '2024-03-14T08:00:00.000Z', lastOk: false },
+				{ name: 'community_stats', running: false, lastRunAt: null, lastOk: null }
+			]
+		})
+	);
+	await page.route('**/api/v1/admin/users', route => fulfillData(route, ADMIN_ACCOUNTS));
+	await page.route('**/api/v1/roles?scope=server', route => fulfillData(route, SERVER_ROLES));
+	await page.route('**/api/v1/admin/audit*', route => {
+		const action = new URL(route.request().url()).searchParams.get('action');
+		const events = AUDIT_EVENTS.filter(event => !action || event.action === action);
+		return fulfillData(route, { events, next: null });
+	});
+}
+
+export const AUDIT_EVENTS = [
+	{
+		id: 'audit-3',
+		occurredAt: 1_710_403_200,
+		actorUserId: E2E_USER.id,
+		actorKind: 'user',
+		actorName: E2E_USER.displayName,
+		action: 'account.disabled',
+		targetType: 'user',
+		targetId: 'user-morgan',
+		targetName: 'Morgan Lee',
+		details: null
+	},
+	{
+		id: 'audit-2',
+		occurredAt: 1_710_316_800,
+		actorUserId: E2E_USER.id,
+		actorKind: 'user',
+		actorName: E2E_USER.displayName,
+		action: 'signup.settings_changed',
+		targetType: 'server',
+		targetId: null,
+		targetName: null,
+		details: { mode: 'approval', allowedDomainCount: 1 }
+	},
+	{
+		id: 'audit-1',
+		occurredAt: 1_710_230_400,
+		actorUserId: null,
+		actorKind: 'system',
+		actorName: null,
+		action: 'admin.first_assigned',
+		targetType: 'user',
+		targetId: E2E_USER.id,
+		targetName: E2E_USER.displayName,
+		details: { via: 'first_account' }
+	}
+];
+
 export interface MockApiOptions {
 	authenticated?: boolean;
 	vehicles?: unknown[];

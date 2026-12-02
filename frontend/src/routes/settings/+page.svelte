@@ -9,7 +9,8 @@
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { routes } from '#lib/routes.ts';
-	import { LoaderCircle, ChevronRight, CircleAlert } from '@lucide/svelte';
+	import { LoaderCircle, ChevronRight } from '@lucide/svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
@@ -26,8 +27,15 @@
 	import { fetchLastSyncTime } from '#lib/utils/sync/sync-loader.ts';
 	import { providerApi } from '#lib/services/provider-api.ts';
 	import { signupApi } from '#lib/services/signup-api.ts';
-	import { can } from '#lib/utils/permissions.ts';
-	import type { CommunityStatsUpdate, UserProviderInfo, UserSettings } from '#lib/types/index.ts';
+	import { hasAdminAccess } from '#lib/utils/admin-access.ts';
+	import type {
+		CommunityStatsUpdate,
+		UnitPreferences,
+		UserProviderInfo,
+		UserSettings
+	} from '#lib/types/index.ts';
+	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
+	import type { UnitSwitchOffer } from '#lib/utils/vehicle-unit-switch.ts';
 
 	let user = $derived(authStore.user);
 
@@ -86,6 +94,7 @@
 	appCards.catch(() => undefined);
 
 	let isInitialized = $state(false);
+	let lastUnits: UnitPreferences | null = null;
 
 	onMount(() => {
 		if (location.hash === '#settings-connections') {
@@ -103,8 +112,7 @@
 	});
 
 	function retryLoad() {
-		settingsStore.load();
-		loadProviders();
+		return Promise.all([settingsStore.load(), loadProviders()]);
 	}
 
 	async function loadProviders() {
@@ -118,7 +126,7 @@
 
 	onMount(async () => {
 		try {
-			managesServer = can(await signupApi.serverRules(), 'server.signup.manage');
+			managesServer = hasAdminAccess(await signupApi.serverRules());
 		} catch (error) {
 			logLoadFailure(error, "Couldn't check server permissions");
 			managesServer = false;
@@ -132,6 +140,7 @@
 			chargeUnit = settings.unitPreferences.chargeUnit;
 			currencyUnit = settings.currencyUnit;
 			businessMileageRate = settings.businessMileageRate ?? 0;
+			lastUnits = { ...settings.unitPreferences };
 			isInitialized = true;
 		}
 	});
@@ -177,13 +186,58 @@
 			await persist(updates);
 			await fetchLastSyncTime();
 			appStore.showSuccess(savedMessage);
+			return true;
 		} catch (error) {
 			appStore.showError(`Couldn't save settings. ${userFacingErrorMessage(error)}`);
+			return false;
 		}
 	}
 
+	const unitSwitcher = () => import('#lib/utils/vehicle-unit-switch.ts');
+	let unitSwitch = $state<UnitSwitchOffer | null>(null);
+	let unitSwitchOpen = $state(false);
+
+	function stillChosen(offer: UnitSwitchOffer): boolean {
+		const chosen = offer.change.key === 'distanceUnit' ? distanceUnit : volumeUnit;
+		return chosen === offer.change.value;
+	}
+
+	async function offerVehicleSwitch(before: UnitPreferences, after: UnitPreferences) {
+		if (user?.demo) return;
+		const switcher = await unitSwitcher();
+		const change = switcher.changedUnit(before, after);
+		if (!change) return;
+		const offer = await switcher.unitSwitchOffer(change);
+		if (!offer) return;
+		queuedSwitches = [...queuedSwitches.filter(q => q.change.key !== offer.change.key), offer];
+	}
+
+	let queuedSwitches = $state<UnitSwitchOffer[]>([]);
+
+	$effect(() => {
+		if (unitSwitchOpen || queuedSwitches.length === 0) return;
+		const [next, ...rest] = queuedSwitches;
+		queuedSwitches = rest;
+		if (next && stillChosen(next)) {
+			unitSwitch = next;
+			unitSwitchOpen = true;
+		}
+	});
+
+	async function switchAll() {
+		if (!unitSwitch) return;
+		const { success, error } = await (await unitSwitcher()).switchAndReport(unitSwitch);
+		if (error) appStore.showError(error);
+		if (success) appStore.showSuccess(success);
+	}
+
 	function saveUnits() {
-		void saveSettings({ unitPreferences: { distanceUnit, volumeUnit, chargeUnit } }, 'Units saved');
+		const before = lastUnits ?? settings?.unitPreferences;
+		const after = { distanceUnit, volumeUnit, chargeUnit };
+		lastUnits = after;
+		void saveSettings({ unitPreferences: after }, 'Units saved').then(saved => {
+			if (saved && before) void offerVehicleSwitch(before, after);
+		});
 	}
 
 	function saveCurrency() {
@@ -238,14 +292,7 @@
 	</div>
 
 	{#if loadError}
-		<div class="rounded-lg border bg-card p-6">
-			<div class="mb-4 flex items-center gap-3 text-destructive">
-				<CircleAlert class="h-5 w-5" />
-				<p class="font-medium">Couldn't load settings</p>
-			</div>
-			<p class="mb-4 text-sm text-muted-foreground">{loadError}</p>
-			<Button onclick={retryLoad}>Retry</Button>
-		</div>
+		<LoadErrorCard title="Couldn't load settings" message={loadError} onRetry={retryLoad} />
 	{:else if !settings}
 		<div class="flex items-center justify-center py-12">
 			<LoaderCircle class="h-8 w-8 animate-spin text-primary" />
@@ -319,16 +366,16 @@
 							</div>
 							{#if managesServer}
 								<a
-									href={resolve(routes.settingsServer)}
+									href={resolve(routes.admin)}
 									class="group flex items-center justify-between gap-4 rounded-md py-3 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 									data-testid="settings-server-link"
 								>
 									<span class="min-w-0">
 										<span class="block font-medium underline-offset-4 group-hover:underline">
-											Server
+											Admin
 										</span>
 										<span class="block text-sm text-muted-foreground">
-											Who can join, invites and new accounts
+											Users, roles and who can join this server
 										</span>
 									</span>
 									<ChevronRight class="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -476,3 +523,13 @@
 		</div>
 	{/if}
 </div>
+
+<ConfirmDialog
+	bind:open={unitSwitchOpen}
+	title={unitSwitch?.title ?? ''}
+	description={unitSwitch?.description ?? ''}
+	confirmLabel="Switch all"
+	cancelLabel="Only new vehicles"
+	destructive={false}
+	onConfirm={switchAll}
+/>

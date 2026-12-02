@@ -382,6 +382,61 @@ describe('vehicle detail page overview', () => {
 		expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
 	});
 
+	test('the More menu offers New reminder for this car', async () => {
+		await mount();
+		await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+		const menu = await screen.findByRole('dialog', { name: 'Vehicle actions' });
+
+		expect(within(menu).getByRole('link', { name: 'New reminder' })).toHaveAttribute(
+			'href',
+			'/reminders/new?vehicleId=v1'
+		);
+	});
+
+	test('on desktop, where there is no More menu, the header offers New reminder beside Edit', async () => {
+		await mount();
+
+		const header = screen.getByRole('link', { name: 'New reminder' });
+		expect(header).toHaveAttribute('href', '/reminders/new?vehicleId=v1');
+		expect(header).toHaveClass('hidden', 'lg:inline-flex');
+	});
+
+	test('the desktop header offers no New reminder to a member who may not add reminders', async () => {
+		getVehicle.mockResolvedValue({
+			...EDITOR_VEHICLE,
+			rules: rules(...VIEWER_READS, ...EDITOR_WRITES, 'vehicle.write')
+		} as unknown as Vehicle);
+		await mount();
+
+		expect(screen.queryByRole('link', { name: 'New reminder' })).toBeNull();
+	});
+
+	test('an editor who may add reminders, but not edit the car, gets New reminder alone', async () => {
+		getVehicle.mockResolvedValue({
+			...EDITOR_VEHICLE,
+			rules: rules(...VIEWER_READS, ...EDITOR_WRITES, 'vehicle.reminder.write')
+		} as unknown as Vehicle);
+		await mount();
+		await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+		const menu = await screen.findByRole('dialog', { name: 'Vehicle actions' });
+
+		expect(within(menu).getByRole('link', { name: 'New reminder' })).toBeInTheDocument();
+		expect(within(menu).queryByRole('link', { name: 'Edit' })).toBeNull();
+	});
+
+	test('a member who may not add reminders is not offered New reminder', async () => {
+		getVehicle.mockResolvedValue({
+			...EDITOR_VEHICLE,
+			rules: rules(...VIEWER_READS, ...EDITOR_WRITES, 'vehicle.write')
+		} as unknown as Vehicle);
+		await mount();
+		await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+		const menu = await screen.findByRole('dialog', { name: 'Vehicle actions' });
+
+		expect(within(menu).getByRole('link', { name: 'Edit' })).toBeInTheDocument();
+		expect(within(menu).queryByRole('link', { name: 'New reminder' })).toBeNull();
+	});
+
 	test('on the People tab a member who can only manage access gets no More actions at all', async () => {
 		getVehicle.mockResolvedValue({
 			...EDITOR_VEHICLE,

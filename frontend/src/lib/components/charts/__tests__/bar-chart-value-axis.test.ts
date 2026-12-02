@@ -1,15 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/svelte';
+import type { Component } from 'svelte';
+import { CHART_PADDING, distinctYTicks, formatCurrencyAxis } from '#lib/utils/chart-formatters.ts';
+import { real, SIZE } from './stubs/real-layerchart';
 
-vi.mock('layerchart', async () => ({
-	BarChart: (await import('./stubs/ValueAxesBarChart.svelte')).default,
-	Axis: () => {},
-	Bar: () => {},
-	Rule: () => {},
-	Text: () => {},
-	Tooltip: { Root: () => {} },
-	getChartContext: () => ({})
-}));
+vi.mock('layerchart', async importOriginal => {
+	const layerchart = await importOriginal<typeof import('layerchart')>();
+	real.BarChart = layerchart.BarChart as unknown as Component<Record<string, unknown>>;
+	return { ...layerchart, BarChart: (await import('./stubs/SizedBarChart.svelte')).default };
+});
 
 const AppBarChart = (await import('../AppBarChart.svelte')).default;
 
@@ -33,12 +32,36 @@ class VisibleIntersectionObserver {
 const SERIES = [{ key: 'a', label: 'Sedan', color: 'var(--chart-1)' }];
 const DATA = [
 	{ month: 'Jan', a: 400 },
-	{ month: 'Feb', a: 900 }
+	{ month: 'Feb', a: 2350 },
+	{ month: 'Mar', a: 1200 }
 ];
 const CONFIG = { a: { label: 'Sedan', color: 'var(--chart-1)' } };
+const HEIGHT = 300;
 
 async function settle() {
-	for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0));
+	for (let i = 0; i < 20; i++) await new Promise(r => setTimeout(r, 0));
+}
+
+function gridLines(root: Element) {
+	return [...root.querySelectorAll('.lc-grid-y-line')].map(line => ({
+		x1: Number(line.getAttribute('x1')),
+		x2: Number(line.getAttribute('x2')),
+		y: Number(line.getAttribute('y1'))
+	}));
+}
+
+function yLabels(root: Element) {
+	return [...root.querySelectorAll('.placement-left .lc-axis-tick-label')].map(text => {
+		const tspan = text.querySelector('tspan');
+		const box = text.closest('svg.lc-text-svg');
+		return {
+			x: Number(box?.getAttribute('x') ?? 0) + Number(text.getAttribute('x')),
+			y: Number(text.getAttribute('y')),
+			dy: Number((tspan ?? text).getAttribute('dy')),
+			anchor: text.getAttribute('text-anchor'),
+			text: text.textContent
+		};
+	});
 }
 
 let offsetParent: PropertyDescriptor | undefined;
@@ -58,18 +81,37 @@ afterEach(() => {
 	if (offsetParent) Object.defineProperty(HTMLElement.prototype, 'offsetParent', offsetParent);
 });
 
-describe('a vertical bar chart draws its value grid and labels', () => {
-	test('one grid line per y label, at the same height', async () => {
-		const { container } = render(AppBarChart, {
+describe('a vertical bar chart draws its value grid and labels like layerchart', () => {
+	test('same grid lines and y labels as layerchart Grid and Axis on the same chart', async () => {
+		const ours = render(AppBarChart, {
 			props: { title: 'Cost', data: DATA, x: 'month', y: 'a', series: SERIES, config: CONFIG }
+		});
+		const yTicks = distinctYTicks(
+			formatCurrencyAxis,
+			HEIGHT - CHART_PADDING.top - CHART_PADDING.bottom
+		);
+		const reference = render(real.BarChart!, {
+			props: {
+				data: DATA,
+				x: 'month',
+				y: 'a',
+				series: SERIES,
+				padding: CHART_PADDING,
+				width: SIZE.width,
+				height: SIZE.height,
+				grid: true,
+				axis: 'y',
+				rule: false,
+				props: { yAxis: { format: formatCurrencyAxis, ticks: yTicks }, grid: { yTicks } }
+			}
 		});
 		await settle();
 
-		const lines = [...container.querySelectorAll('.lc-grid-y-line')].map(l => l.getAttribute('y1'));
-		const labels = [...container.querySelectorAll('.lc-axis-tick-label')];
-		expect(lines).toEqual(['200', '150', '100', '50', '0']);
-		expect(labels.map(l => l.getAttribute('y'))).toEqual(lines);
-		expect(labels.map(l => l.textContent)).toEqual(['$0', '$250', '$500', '$750', '$1,000']);
-		expect(labels.every(l => l.getAttribute('text-anchor') === 'end')).toBe(true);
+		const expectedLines = gridLines(reference.container);
+		const expectedLabels = yLabels(reference.container);
+		expect(expectedLines.length).toBeGreaterThan(2);
+		expect(expectedLabels.map(l => l.text)).toContain('$0');
+		expect(gridLines(ours.container)).toEqual(expectedLines);
+		expect(yLabels(ours.container)).toEqual(expectedLabels);
 	});
 });

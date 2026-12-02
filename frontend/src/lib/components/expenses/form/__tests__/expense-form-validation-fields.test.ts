@@ -213,7 +213,7 @@ describe('validateMileage (via the mileage field) — odometer order', () => {
 		).toBe('Mileage cannot be less than initial mileage');
 	});
 
-	test('must exceed the max of all EARLIER-dated entries', () => {
+	test('must exceed the reading on the nearest earlier day', () => {
 		const c = ctx({
 			category: 'fuel',
 			vehicle: fuelVehicle,
@@ -223,7 +223,7 @@ describe('validateMileage (via the mileage field) — odometer order', () => {
 		expect(validateExpenseField('mileage', c)).toContain('must be greater than 25,000');
 	});
 
-	test('must be below the min of all LATER-dated entries', () => {
+	test('must be below the reading on the nearest later day', () => {
 		const c = ctx({
 			category: 'fuel',
 			vehicle: fuelVehicle,

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { eq } from 'drizzle-orm';
 import { appContext } from '../../../app-context';
-import { auditEvents } from '../../../db/schema';
+import { auditEvents, users } from '../../../db/schema';
 import { assignServerRole, builtInRoleId } from '../../../permissions/grants';
 import {
   createTestApp,
@@ -109,8 +110,14 @@ describe('every admin action writes one audit row', () => {
         .status
     ).toBe(200);
 
-    expect(await only('role.assigned')).toMatchObject({ targetId: member.id, details: { roleId } });
-    expect(await only('role.removed')).toMatchObject({ targetId: member.id, details: { roleId } });
+    expect(await only('role.assigned')).toMatchObject({
+      targetId: member.id,
+      details: { roleId, roleName: 'Admin' },
+    });
+    expect(await only('role.removed')).toMatchObject({
+      targetId: member.id,
+      details: { roleId, roleName: 'Admin' },
+    });
   });
 
   test('setting and clearing a server permission override', async () => {
@@ -153,15 +160,20 @@ describe('every admin action writes one audit row', () => {
     expect(await only('role.created')).toMatchObject({
       targetType: 'role',
       targetId: role.id,
-      details: { permissionCount: 2 },
+      details: { permissionCount: 2, roleName: 'Support' },
     });
     const changed = await only('role.permissions_changed');
     expect(changed.targetId).toBe(role.id);
     expect(changed.details).toEqual({
       added: 'server.signup.manage,server.roles.manage',
       removed: 'server.users.read',
+      roleName: 'Support',
     });
-    expect(await only('role.deleted')).toMatchObject({ targetType: 'role', targetId: role.id });
+    expect(await only('role.deleted')).toMatchObject({
+      targetType: 'role',
+      targetId: role.id,
+      details: { roleName: 'Support' },
+    });
   });
 
   test('sharing a vehicle is not a server action and writes nothing', async () => {
@@ -253,6 +265,154 @@ describe('the audit log', () => {
     ).data;
     expect(page.events).toHaveLength(AUDIT_PAGE_SIZE);
     expect(page.next).toBeNull();
+  });
+
+  test('filters by action, by who acted and by an end time, and pages within the filter', async () => {
+    const db = appContext().asyncDb;
+    const other = await createInvitee(ctx, 'audit-actor');
+    const rowsOf = (
+      actorUserId: string,
+      action: 'invite.revoked' | 'account.approved',
+      at: number
+    ) => db.insert(auditEvents).values({ occurredAt: at, actorUserId, actorKind: 'user', action });
+    for (let i = 0; i < AUDIT_PAGE_SIZE + 2; i++)
+      await rowsOf(other.id, 'account.approved', 20_000 + i);
+    await rowsOf(ctx.user.id, 'account.approved', 30_000);
+    await rowsOf(other.id, 'invite.revoked', 30_001);
+
+    const view = async (query: string) =>
+      (
+        (await (await admin('GET', `/api/v1/admin/audit?${query}`)).json()) as {
+          data: { events: AuditView[]; next: string | null };
+        }
+      ).data;
+
+    const byAction = await view('action=invite.revoked');
+    expect(byAction.events.map((e) => [e.action, e.actorUserId])).toEqual([
+      ['invite.revoked', other.id],
+    ]);
+
+    const byActor = await view(`actor=${ctx.user.id}&action=account.approved`);
+    expect(byActor.events.map((e) => e.occurredAt)).toEqual([30_000]);
+
+    const first = await view(`actor=${other.id}&action=account.approved`);
+    expect(first.events).toHaveLength(AUDIT_PAGE_SIZE);
+    const second = await view(`actor=${other.id}&action=account.approved&before=${first.next}`);
+    expect(second.events.map((e) => e.occurredAt)).toEqual([20_001, 20_000]);
+    expect(second.next).toBeNull();
+
+    const until = await view('until=20001');
+    expect(until.events.map((e) => e.occurredAt)).toEqual([20_001, 20_000]);
+  });
+
+  test('names who acted and the account or role acted on, never their email', async () => {
+    const db = appContext().asyncDb;
+    const target = await createInvitee(ctx, 'audit-target');
+    await db.insert(auditEvents).values([
+      {
+        occurredAt: 40_000,
+        actorUserId: ctx.user.id,
+        actorKind: 'user',
+        action: 'account.disabled',
+        targetType: 'user',
+        targetId: target.id,
+      },
+      {
+        occurredAt: 40_001,
+        actorUserId: ctx.user.id,
+        actorKind: 'user',
+        action: 'role.deleted',
+        targetType: 'role',
+        targetId: builtInRoleId('member'),
+      },
+      {
+        occurredAt: 40_002,
+        actorUserId: null,
+        actorKind: 'system',
+        action: 'invite.revoked',
+        targetType: 'invite',
+        targetId: 'inv-1',
+      },
+    ]);
+    const res = await admin('GET', '/api/v1/admin/audit');
+    const body = await res.text();
+    const events = (JSON.parse(body) as { data: { events: Record<string, unknown>[] } }).data
+      .events;
+    const [invite, role, account] = events;
+    expect(account).toMatchObject({
+      actorName: expect.any(String),
+      targetName: expect.any(String),
+    });
+    expect(account?.targetName).not.toBe('');
+    expect(role).toMatchObject({ targetName: 'Member' });
+    expect(invite).toMatchObject({ actorName: null, targetName: null });
+    expect(body).not.toContain(target.email);
+    expect(body).not.toContain(ctx.user.email);
+  });
+
+  test('an unknown action or an unusable person or time is refused', async () => {
+    for (const query of [
+      'action=account.deleted',
+      'actor=a%27b',
+      'until=-1',
+      'until=soon',
+      'until=',
+      'until=1e3',
+      'until=0x10',
+    ]) {
+      expect((await admin('GET', `/api/v1/admin/audit?${query}`)).status).toBe(400);
+    }
+  });
+
+  test('someone who may read the log but not see accounts gets role names, not account names', async () => {
+    const created = await admin('POST', '/api/v1/roles', {
+      scope: 'server',
+      name: 'Auditor',
+      permissions: ['server.audit.read'],
+    });
+    const role = ((await created.json()) as { data: { id: string } }).data;
+    const auditor = await createInvitee(ctx, 'auditor-only');
+    expect(
+      (await admin('POST', '/api/v1/role-assignments', { userId: auditor.id, roleId: role.id }))
+        .status
+    ).toBe(201);
+    const named = await createInvitee(ctx, 'named-by-email');
+    await appContext()
+      .asyncDb.update(users)
+      .set({ displayName: named.email })
+      .where(eq(users.id, named.id));
+    await appContext()
+      .asyncDb.insert(auditEvents)
+      .values([
+        {
+          occurredAt: 50_000,
+          actorUserId: named.id,
+          actorKind: 'user',
+          action: 'account.disabled',
+          targetType: 'user',
+          targetId: named.id,
+        },
+        {
+          occurredAt: 50_001,
+          actorUserId: named.id,
+          actorKind: 'user',
+          action: 'role.deleted',
+          targetType: 'role',
+          targetId: builtInRoleId('member'),
+        },
+      ]);
+
+    const res = await auditor.request('GET', '/api/v1/admin/audit?until=50001');
+    expect(res.status).toBe(200);
+    const body = await res.text();
+    const [roleRow, accountRow] = (JSON.parse(body) as { data: { events: AuditView[] } }).data
+      .events as (AuditView & { actorName: string | null; targetName: string | null })[];
+    expect(roleRow).toMatchObject({ actorName: null, targetName: 'Member' });
+    expect(accountRow).toMatchObject({ actorName: null, targetName: null });
+    expect(body).not.toContain(named.email);
+
+    const asAdmin = await admin('GET', '/api/v1/admin/audit?until=50001');
+    expect(await asAdmin.text()).toContain(named.email);
   });
 
   test('an unusable cursor is refused', async () => {

@@ -1,0 +1,201 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { eq } from 'drizzle-orm';
+import { appContext } from '../../../app-context';
+import { CONFIG } from '../../../config';
+import { auditEvents, serverSettings } from '../../../db/schema';
+import { assignServerRole } from '../../../permissions/grants';
+import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
+import { createInvitee } from '../../../test-helpers/invitee';
+import { usePrivateProviderEndpoints } from '../../../test-helpers/outbound';
+import {
+  assertSafeOutboundUrl,
+  privateEndpointPolicy,
+  privateEndpointPolicyFor,
+  useStoredPrivateAllowlist,
+} from '../../../utils/outbound-url';
+import { forgetServerFeaturesForTests, loadServerFeatures } from '../server-features';
+
+let ctx: TestApp;
+
+const endpoints = CONFIG as {
+  privateProviderEndpoints: { block: boolean; allow: string; locked?: boolean };
+};
+
+usePrivateProviderEndpoints({ block: false, allow: '', locked: false });
+
+beforeEach(async () => {
+  ctx = await createTestApp();
+  await assignServerRole(appContext().asyncDb, ctx.user.id, 'admin');
+}, SETUP_TIMEOUT_MS);
+
+afterEach(() => {
+  endpoints.privateProviderEndpoints = { block: false, allow: '', locked: false };
+  return ctx.close();
+});
+
+type PrivateNetwork = { locked: boolean; narrowed: boolean; entries?: string[] };
+
+const PATH = '/api/v1/admin/server-settings/private-network';
+
+async function save(entries: string[] | null) {
+  return ctx.authed('PUT', PATH, { entries });
+}
+
+async function viewOf(res: Response): Promise<PrivateNetwork> {
+  expect(res.status).toBe(200);
+  return ((await res.json()) as { data: { privateNetwork: PrivateNetwork } }).data.privateNetwork;
+}
+
+async function auditDetails() {
+  const rows = await appContext()
+    .asyncDb.select({ details: auditEvents.details })
+    .from(auditEvents)
+    .where(eq(auditEvents.action, 'server.private_network_changed'));
+  return rows.map((row) =>
+    typeof row.details === 'string' ? JSON.parse(row.details) : row.details
+  );
+}
+
+async function reaches(url: string): Promise<boolean> {
+  try {
+    assertSafeOutboundUrl(url, 'Endpoint', await privateEndpointPolicy());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+describe('the private network list', () => {
+  test('narrows which private addresses providers may reach, is recorded, and survives a restart', async () => {
+    expect(await reaches('http://10.0.0.5/')).toBe(true);
+    const view = await viewOf(await save(['192.168.1.20:9000']));
+    expect(view).toEqual({ locked: false, narrowed: true, entries: ['192.168.1.20:9000'] });
+    expect(await reaches('http://192.168.1.20:9000/')).toBe(true);
+    expect(await reaches('http://192.168.1.20:9001/')).toBe(false);
+    expect(await reaches('http://10.0.0.5/')).toBe(false);
+    expect(await auditDetails()).toEqual([{ entryCount: 1, followsEnvironment: false }]);
+
+    forgetServerFeaturesForTests();
+    expect(await reaches('http://10.0.0.5/')).toBe(true);
+    await loadServerFeatures(appContext().asyncDb);
+    expect(await reaches('http://10.0.0.5/')).toBe(false);
+    expect(await reaches('http://192.168.1.20:9000/')).toBe(true);
+  });
+
+  test('narrows what an admin may reach when admin emails are set', async () => {
+    const config = CONFIG as { adminEmails: string[] };
+    const before = config.adminEmails;
+    try {
+      config.adminEmails = ['someone@example.com'];
+      await viewOf(await save(['10.1.0.0/16']));
+      const policy = await privateEndpointPolicyFor(ctx.user.id);
+      expect(() => assertSafeOutboundUrl('http://10.1.2.3/', 'Endpoint', policy)).not.toThrow();
+      expect(() => assertSafeOutboundUrl('http://10.2.0.1/', 'Endpoint', policy)).toThrow();
+    } finally {
+      config.adminEmails = before;
+    }
+  });
+
+  test('cloud metadata and link-local addresses stay refused whatever is saved', async () => {
+    await viewOf(
+      await save(['169.254.169.254', '169.254.0.0/16', 'metadata.google.internal', 'fe80::/10'])
+    );
+    expect(await reaches('http://169.254.169.254/latest/meta-data/')).toBe(false);
+    expect(await reaches('http://169.254.10.1/')).toBe(false);
+    expect(await reaches('http://metadata.google.internal/')).toBe(false);
+    expect(await reaches('http://[fe80::1]/')).toBe(false);
+  });
+
+  test('an entry the environment variable would refuse is refused, and nothing is saved', async () => {
+    const bad = [['0.0.0.0/0'], ['10.0.0.0/0'], ['::/0'], ['not_a_host!'], ['10.0.0.1:99999'], []];
+    for (const entries of bad) expect((await save(entries)).status).toBe(400);
+    for (const body of [{}, { entries: 'a,b' }, { entries: ['a b'] }, { entries: null, x: 1 }]) {
+      expect((await ctx.authed('PUT', PATH, body)).status).toBe(400);
+    }
+    expect(await auditDetails()).toEqual([]);
+    expect(await reaches('http://10.0.0.5/')).toBe(true);
+  });
+
+  test('following the environment again is recorded; saving the same list records nothing', async () => {
+    await viewOf(await save(['10.0.0.5']));
+    await viewOf(await save(['10.0.0.5']));
+    expect(await viewOf(await save(null))).toEqual({ locked: false, narrowed: false });
+    expect(await reaches('http://10.9.9.9/')).toBe(true);
+    expect(await auditDetails()).toEqual([
+      { entryCount: 1, followsEnvironment: false },
+      { entryCount: 0, followsEnvironment: true },
+    ]);
+  });
+
+  test('the environment locks it, and a saved list has no effect while it does', async () => {
+    useStoredPrivateAllowlist(['10.0.0.5']);
+    endpoints.privateProviderEndpoints = { block: false, allow: 'allow', locked: true };
+    expect((await save(['192.168.1.1'])).status).toBe(409);
+    const view = await viewOf(await ctx.authed('GET', '/api/v1/admin/server-settings'));
+    expect(view).toEqual({ locked: true, narrowed: false });
+    expect(await reaches('http://10.9.9.9/')).toBe(true);
+    expect(await auditDetails()).toEqual([]);
+  });
+
+  test('saving leaves the other server settings as they were', async () => {
+    await appContext()
+      .asyncDb.insert(serverSettings)
+      .values({ id: 1, signupMode: 'invite', communityStatsMode: 'off' })
+      .onConflictDoUpdate({
+        target: serverSettings.id,
+        set: { signupMode: 'invite', communityStatsMode: 'off' },
+      });
+    await viewOf(await save(['10.0.0.5']));
+    const [row] = await appContext()
+      .asyncDb.select({
+        signupMode: serverSettings.signupMode,
+        communityStatsMode: serverSettings.communityStatsMode,
+        list: serverSettings.privateNetworkAllowlist,
+        updatedBy: serverSettings.updatedBy,
+      })
+      .from(serverSettings);
+    expect(row).toEqual({
+      signupMode: 'invite',
+      communityStatsMode: 'off',
+      list: '10.0.0.5',
+      updatedBy: ctx.user.id,
+    });
+  });
+
+  test('a saved list that no longer reads as valid allows no private address', async () => {
+    await appContext().asyncDb.insert(serverSettings).values({ id: 1 }).onConflictDoNothing();
+    await appContext()
+      .asyncDb.update(serverSettings)
+      .set({ privateNetworkAllowlist: '10.0.0.0/0' })
+      .where(eq(serverSettings.id, 1));
+    await loadServerFeatures(appContext().asyncDb);
+    expect(await reaches('http://10.0.0.5/')).toBe(false);
+  });
+
+  test('only the private network permission may change it or see its entries', async () => {
+    await viewOf(await save(['10.0.0.5']));
+    const role = async (name: string, permissions: string[]) => {
+      const res = await ctx.authed('POST', '/api/v1/roles', { scope: 'server', name, permissions });
+      return ((await res.json()) as { data: { id: string } }).data.id;
+    };
+    const writer = await createInvitee(ctx, 'settings-writer');
+    const writerRole = await role('Settings writer', ['server.settings.write']);
+    await ctx.authed('POST', '/api/v1/role-assignments', { userId: writer.id, roleId: writerRole });
+    const seen = await viewOf(await writer.request('GET', '/api/v1/admin/server-settings'));
+    expect(seen).toEqual({ locked: false, narrowed: true });
+    expect((await writer.request('PUT', PATH, { entries: null })).status).toBe(403);
+
+    const network = await createInvitee(ctx, 'network-user');
+    const networkRole = await role('Network', ['server.private_network.use']);
+    await ctx.authed('POST', '/api/v1/role-assignments', {
+      userId: network.id,
+      roleId: networkRole,
+    });
+    expect((await network.request('PUT', PATH, { entries: ['10.0.0.6'] })).status).toBe(200);
+
+    const member = await createInvitee(ctx, 'network-member');
+    expect((await member.request('PUT', PATH, { entries: null })).status).toBe(403);
+    expect((await ctx.anon('PUT', PATH, { entries: null })).status).toBe(401);
+    expect(await auditDetails()).toHaveLength(2);
+  });
+});

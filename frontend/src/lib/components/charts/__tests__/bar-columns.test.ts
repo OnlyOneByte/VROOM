@@ -51,6 +51,33 @@ describe('stackSegments', () => {
 		expect(upkeep?.[0]?.path).toBe('M2,70v-4a6,6 0 0 1 6,-6h0a6,6 0 0 1 6,6v4z');
 	});
 
+	test('a negative segment drawn over the top of the column takes the rounded top', () => {
+		const [fuel, upkeep] = geometry([{ month: 'a', fuel: 30, upkeep: -10 }]);
+		expect(upkeep?.[0]).toMatchObject({ y: 70, height: 10 });
+		expect(upkeep?.[0]?.path).toBeDefined();
+		expect(fuel?.[0]?.path).toBeUndefined();
+	});
+
+	test('a segment that ends below the column top does not take the rounded top', () => {
+		const data = [{ month: 'a', fuel: 30, upkeep: -10, tyres: 5 }];
+		const [fuel, upkeep, tyres] = stackSegments({
+			data,
+			keys: ['fuel', 'upkeep', 'tyres'],
+			x: 'month',
+			xScale,
+			yScale,
+			bandwidth: 16,
+			width: 12,
+			radius: 6
+		});
+		expect([fuel, upkeep, tyres].map(s => Boolean(s?.[0]?.path))).toEqual([false, true, false]);
+	});
+
+	test('a column with nothing above zero has no rounded top', () => {
+		const [fuel, upkeep] = geometry([{ month: 'a', fuel: -5, upkeep: -3 }]);
+		expect([fuel, upkeep].map(s => Boolean(s?.[0]?.path))).toEqual([false, false]);
+	});
+
 	test('the corner radius never exceeds a short segment', () => {
 		const [fuel] = geometry([{ month: 'a', fuel: 2, upkeep: 0 }]);
 		expect(fuel?.[0]?.path).toBe('M2,100v0a2,2 0 0 1 2,-2h8a2,2 0 0 1 2,2v0z');

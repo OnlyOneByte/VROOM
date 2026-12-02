@@ -4,6 +4,7 @@
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { Bot, Sparkles, Plus, LoaderCircle, Pencil, Trash2 } from '@lucide/svelte';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import HowItWorks from '#lib/components/common/how-it-works.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -57,7 +58,7 @@
 			feature: 'Receipt scanning',
 			useFor: 'receipt scanning',
 			useForTitle: 'receipt scanning',
-			loadError: "Couldn't load your receipt-scanning providers.",
+			loadError: "Couldn't load your receipt-scanning providers",
 			capability: 'ai.vision',
 			anchor: 'receipt-scanning'
 		},
@@ -75,7 +76,7 @@
 			feature: 'The assistant',
 			useFor: 'the assistant',
 			useForTitle: 'the assistant',
-			loadError: "Couldn't load your assistant providers.",
+			loadError: "Couldn't load your assistant providers",
 			capability: 'ai.llm',
 			anchor: 'assistant-providers'
 		}
@@ -167,7 +168,7 @@
 			savedDefaultId = settings?.providerDefaults?.[copy.capability] ?? null;
 			error = null;
 		} catch (e) {
-			error = `${copy.loadError} ${userFacingErrorMessage(e)}`;
+			error = userFacingErrorMessage(e);
 		} finally {
 			isLoading = false;
 		}
@@ -182,14 +183,6 @@
 		const card = document.getElementById(copy.anchor);
 		if (card) stopLanding = landOn(card);
 	});
-
-	async function retryLoad() {
-		await loadData();
-		await tick();
-		focusFirstButton(
-			error ? content?.querySelector(`[data-testid="${domain}-provider-error"]`) : content
-		);
-	}
 
 	function openCreate() {
 		editingId = null;
@@ -345,10 +338,14 @@
 				<span class="sr-only">Loading your {copy.noun}s</span>
 			</div>
 		{:else if error}
-			<div class="space-y-3" data-testid="{domain}-provider-error">
-				<p class="text-sm text-destructive" role="alert">{error}</p>
-				<Button variant="outline" onclick={retryLoad}>Retry</Button>
-			</div>
+			<LoadErrorCard
+				compact
+				data-testid="{domain}-provider-error"
+				title={copy.loadError}
+				message={error}
+				onRetry={loadData}
+				onRecovered={() => focusFirstButton(content)}
+			/>
 		{:else if providers.length === 0 && builtins.length === 0}
 			<EmptyState level={3}>
 				{#snippet icon()}<div class="mb-4 rounded-full bg-muted p-4">

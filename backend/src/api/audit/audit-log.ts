@@ -10,15 +10,17 @@ const AUDIT_DETAIL_KEYS = {
   'account.disabled': [],
   'account.enabled': [],
   'account.sessions_ended': ['count'],
-  'role.created': ['permissionCount'],
-  'role.deleted': [],
-  'role.permissions_changed': ['added', 'removed'],
-  'role.assigned': ['roleId'],
-  'role.removed': ['roleId'],
+  'role.created': ['permissionCount', 'roleName'],
+  'role.deleted': ['roleName'],
+  'role.permissions_changed': ['added', 'removed', 'roleName'],
+  'role.assigned': ['roleId', 'roleName'],
+  'role.removed': ['roleId', 'roleName'],
   'override.set': ['permission', 'effect'],
   'override.cleared': ['permission'],
   'admin.first_assigned': ['via'],
   'server.setup_completed': ['mode'],
+  'server.features_changed': ['communityStats', 'demoGarage'],
+  'server.private_network_changed': ['entryCount', 'followsEnvironment'],
   'admin.recovered': ['enabled', 'approved', 'promoted', 'clearedDenials'],
 } as const;
 
@@ -29,6 +31,8 @@ export const AUDIT_ACTIONS = Object.keys(AUDIT_DETAIL_KEYS) as AuditAction[];
 export const AUDITED_ROUTES: Record<string, readonly AuditAction[]> = {
   'PUT /api/v1/admin/signup': ['signup.settings_changed'],
   'POST /api/v1/admin/setup': ['server.setup_completed'],
+  'PUT /api/v1/admin/server-settings': ['server.features_changed'],
+  'PUT /api/v1/admin/server-settings/private-network': ['server.private_network_changed'],
   'POST /api/v1/admin/invites': ['invite.created'],
   'DELETE /api/v1/admin/invites/:id': ['invite.revoked'],
   'POST /api/v1/admin/pending-accounts/:id/approve': ['account.approved'],
@@ -78,8 +82,8 @@ function allowedDetails(entry: AuditEntry): string | null {
   return Object.keys(kept).length > 0 ? JSON.stringify(kept) : null;
 }
 
-export async function recordAudit(tx: AsyncHandle, entry: AuditEntry): Promise<void> {
-  await tx.insert(auditEvents).values({
+export function auditRow(entry: AuditEntry) {
+  return {
     occurredAt: Date.now(),
     actorUserId: entry.actorUserId,
     actorKind: entry.actorKind ?? (entry.actorUserId ? 'user' : 'system'),
@@ -87,5 +91,9 @@ export async function recordAudit(tx: AsyncHandle, entry: AuditEntry): Promise<v
     targetType: entry.targetType ?? null,
     targetId: entry.targetId ?? null,
     details: allowedDetails(entry),
-  });
+  };
+}
+
+export async function recordAudit(tx: AsyncHandle, entry: AuditEntry): Promise<void> {
+  await tx.insert(auditEvents).values(auditRow(entry));
 }

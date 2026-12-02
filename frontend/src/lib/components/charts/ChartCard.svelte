@@ -2,6 +2,7 @@
 	import { animateOnView } from '#lib/utils/animate-on-view.ts';
 	import { createVisibilityWatch } from '#lib/utils/visibility-watch.svelte.ts';
 	import * as Card from '#lib/components/ui/card/index.ts';
+	import { cn } from '#lib/utils.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -117,7 +118,7 @@
 	</Button>
 {/snippet}
 
-<Card.Root class={className} data-chart-card={title} onfocusin={() => gate.reveal()}>
+<Card.Root class={cn('min-w-0', className)} data-chart-card={title} onfocusin={() => gate.reveal()}>
 	<Card.Header>
 		<div class="flex items-center justify-between gap-2">
 			<div class="min-w-0">

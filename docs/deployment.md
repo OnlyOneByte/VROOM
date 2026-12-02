@@ -117,10 +117,10 @@ These have defaults, but the defaults only suit localhost.
 | `TRUSTED_CLIENT_IP_HEADER` | empty | A header a trusted proxy sets to the client IP, such as `CF-Connecting-IP`. Read only when the request comes from a `TRUSTED_PROXY_IPS` address, and before `X-Forwarded-For` |
 | `SIGNUP_MODE` | empty (set by an admin) | Who can create an account: `open`, `approval`, `invite` or `closed`. When set, it wins over the admin setting and locks it. See [Who can join](#who-can-join) |
 | `SIGNUP_ALLOWED_DOMAINS` | empty (set by an admin) | Comma-separated email domains allowed to sign up, such as `example.com,example.org`. When set, it wins over the admin setting and locks it. Set but blank counts as unset |
-| `PRIVATE_PROVIDER_ENDPOINTS` | empty (automatic) | Which private network targets S3 endpoints and model base URLs may use. Empty, the server decides by itself: while it has one account (the demo garage doesn't count), LAN and loopback hosts are allowed, so your own Ollama or MinIO works out of the box; as soon as a second account exists, providers must use public `https://` hosts, so nobody else can make the server call your LAN or the host itself. Setting a value overrides this either way. Set `allow` to allow every LAN and loopback host, or a comma-separated list of hosts, IP addresses or CIDR ranges, each with an optional `:port`, to allow only those, e.g. `192.168.1.10:11434,minio.lan:9000` for a self-hosted Ollama and MinIO. A host name entry trusts your DNS: it matches whatever private address that name resolves to, so prefer an IP address where you can. A `/0` range is refused; use `allow` for that. Plain `http://` works only for an allowed private target. Cloud metadata and link-local addresses are refused whatever it says. Without `ADMIN_EMAILS`, every signed-in user gets the same reach, so on a server other people can sign in to, set `ADMIN_EMAILS` or list only the targets you need. An invalid entry stops the backend at startup |
+| `PRIVATE_PROVIDER_ENDPOINTS` | empty (automatic) | Which private network targets S3 endpoints and model base URLs may use. Empty, the server decides by itself: while it has one account (the demo garage doesn't count), LAN and loopback hosts are allowed, so your own Ollama or MinIO works out of the box; as soon as a second account exists, providers must use public `https://` hosts, so nobody else can make the server call your LAN or the host itself. Setting a value overrides this either way. Set `allow` to allow every LAN and loopback host, or a comma-separated list of hosts, IP addresses or CIDR ranges, each with an optional `:port`, to allow only those, e.g. `192.168.1.10:11434,minio.lan:9000` for a self-hosted Ollama and MinIO. A host name entry trusts your DNS: it matches whatever private address that name resolves to, so prefer an IP address where you can. A `/0` range is refused; use `allow` for that. Plain `http://` works only for an allowed private target. Cloud metadata and link-local addresses are refused whatever it says. Without `ADMIN_EMAILS`, every signed-in user gets the same reach, so on a server other people can sign in to, set `ADMIN_EMAILS` or list only the targets you need. An invalid entry stops the backend at startup. When this and `BLOCK_PRIVATE_PROVIDER_ENDPOINTS` are both unset, an admin can narrow the automatic choice to a list in Server settings (see [Private network list on the page](#private-network-list-on-the-page)) |
 | `BLOCK_PRIVATE_PROVIDER_ENDPOINTS` | off | Set to `1` to refuse every private target even when `PRIVATE_PROVIDER_ENDPOINTS` allows some |
 | `ADMIN_EMAILS` | empty | Comma-separated sign-in emails that may become this server's first admin. When it is set, only accounts whose role allows private network access (admins, by default) may use private network targets: such an account gets what `PRIVATE_PROVIDER_ENDPOINTS` allows, or every LAN and loopback host when that is empty, however many accounts exist; everyone else's S3 endpoints and model base URLs must be public `https://` hosts. Checked when a provider is saved, tested and used, so it also applies to providers saved earlier. Set it on a home server you share, e.g. `ADMIN_EMAILS=you@example.com`, to keep your own Ollama or MinIO while nobody else can reach your LAN. At startup the backend logs a warning for an entry that isn't an email address, and while no listed address belongs to an active account |
-| `DEMO_MODE` | off | Set to `1` to offer a read-only demo garage from the landing page. Anyone who can reach the instance can open it without signing in, for an hour at a time. It is a separate account the server rebuilds with sample data on every start, so it never holds or sees anyone else's data; every change is refused with 403, and it can call only the routes its read-only Demo role covers, so provider, backup, sign-in-method and assistant endpoints are closed to it. Turning it off removes the demo account on the next start |
+| `DEMO_MODE` | off | Set to `1` to offer a read-only demo garage from the landing page. Anyone who can reach the instance can open it without signing in, for an hour at a time. It is a separate account the server rebuilds with sample data on every start, so it never holds or sees anyone else's data; every change is refused with 403, and it can call only the routes its read-only Demo role covers, so provider, backup, sign-in-method and assistant endpoints are closed to it. Turning it off removes the demo account on the next start. When unset, an admin can switch it on or off in Server settings (see [Features you can switch on the page](#features-you-can-switch-on-the-page)) |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | — | Set both to add a GitHub login button. Callback defaults to `http://localhost:3001/api/v1/auth/callback/github`; override with `GITHUB_REDIRECT_URI`. Register the OAuth app's callback URL as `https://yourdomain.com/api/v1/auth/callback`: GitHub accepts any redirect under it, so login and account linking both work |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | — | Set all three to sign in with your own OpenID Connect provider (Authentik, Keycloak, Pocket ID and the like). The backend reads `OIDC_ISSUER/.well-known/openid-configuration` at startup (5 s timeout); if that fails, or names a different issuer, it logs the error, hides the OIDC button and tries again on a later sign-in request, at most every 30 s. Accounts are keyed by issuer and subject, so changing `OIDC_ISSUER` does not carry sign-ins over: a user whose email already has an account is refused until they sign in another way and link the new identity from Profile. Sign-in uses PKCE, asks for `openid profile email` only, and refuses an account whose `email_verified` is not `true` (the string `"true"` also counts). A refusal logs whether the claim was missing or false. An issuer whose user info leaves the claim out, as Microsoft Entra ID usually does, can't be used for sign-in yet |
 | `OIDC_REDIRECT_URI` | `http://localhost:3001/api/v1/auth/callback/oidc` | OIDC login callback. Register it, and the link callback below, with your provider |
@@ -134,7 +134,7 @@ These have defaults, but the defaults only suit localhost.
 | `SHARE_INVITES_PER_HOUR` | `20` | Most vehicle-share invitations each person can send in an hour, counting new ones and ones sent again. Over it, the API answers 429 with `Retry-After` |
 | `SHARE_OPEN_INVITES_PER_VEHICLE` | `10` | Most open invitations (pending and not yet expired) one vehicle can have at once. Accepted, declined, cancelled and expired invitations don't count. Over it, the API answers 429 until one is answered, cancelled or expires |
 | `BACKUP_MAX_PHOTO_MB` | `1024` | Most photo bytes, in MB, that a backup made with "Include photos" carries. From `0` to `3072` (a ZIP can't pass 4 GiB). Past it, the oldest photos are left out and the backup records how many. `0` leaves every photo out |
-| `COMMUNITY_STATS` | `local` | `off` or `local`. With `local`, users can opt in from Settings › Community comparisons to compare their vehicles with other opted-in owners on this server. Everyone starts opted out. `off` stops the daily job and hides both the settings card and the vehicle comparison. See [Community stats](#community-stats) |
+| `COMMUNITY_STATS` | `local` | `off` or `local`. With `local`, users can opt in from Settings › Community comparisons to compare their vehicles with other opted-in owners on this server. Everyone starts opted out. `off` stops the daily job and hides both the settings card and the vehicle comparison. When unset, an admin can switch it in Server settings (see [Features you can switch on the page](#features-you-can-switch-on-the-page)). See [Community stats](#community-stats) |
 | `LOCAL_OCR` | `on` | `on` or `off`. The built-in text reader scans receipts on this server's CPU, with no AI model or key, and is every user's receipt scanner until they add a vision provider. `off` removes it: Settings no longer offers it, a default saved as the built-in reader is ignored, and users without a vision provider are asked to add one. See [Rate limits](#rate-limits) |
 | `COMMUNITY_STATS_MIN_GROUP` | `30` | The publication threshold T: a group is published only when its noisy owner count reaches it. The guarantee's δ is ½·e^(−(T − 1)/2), about 2.5e-7 at `30` and 4e-5 at `20`. You can raise it but not lower it below `20`, where the backend refuses to start |
 | `GOOGLE_PROVIDER_REDIRECT_URI` | derived from `GOOGLE_REDIRECT_URI` | Storage-connect callback. Override only if it must differ from the derived `.../callback/provider/google` |
@@ -476,6 +476,11 @@ free plan. A backup with photos can be larger, so the restore page uploads any f
 parts of 50MB, and each request stays under that limit. See
 [Backups with photos](#backups-with-photos) for how the parts are handled.
 
+Cloudflare also closes a request whose answer takes longer than 100 seconds. The restore page
+therefore runs every restore as a job: the request answers at once, and the page checks the job
+every 2 seconds until it is done, so a long restore can't time out at the proxy. See
+"Restoring as a job" under [Backups with photos](#backups-with-photos).
+
 ## Database
 
 One SQLite file at `DATABASE_URL`, in WAL mode — so the data directory holds `vroom.db`
@@ -788,7 +793,7 @@ removing `default` turns it off.
 
 ## Who can join
 
-An admin chooses who can create an account. The setting lives in Settings → Server, shown to admins only (API: `/api/v1/admin/signup`). `SIGNUP_MODE` and `SIGNUP_ALLOWED_DOMAINS` override it and lock it.
+An admin chooses who can create an account. The setting lives in More → Admin → Server settings (`/admin/settings`), shown to admins only (API: `/api/v1/admin/signup`). `SIGNUP_MODE` and `SIGNUP_ALLOWED_DOMAINS` override it and lock it.
 
 | Mode | A new sign-in creates an account when |
 |---|---|
@@ -811,6 +816,8 @@ Anyone whose role holds `server.users.manage` (admins, by default) can turn an a
 - **Turning an account off** signs it out everywhere, removes its notification subscriptions and pauses its calendar links until it is turned back on. It can't sign in again until it is turned back on. Its data is kept, and people its vehicles are shared with can still see them.
 - **Limits:** you can't turn off your own account or the demo account. Only someone who can manage roles can turn off an account that can manage roles, and the server always keeps at least one.
 - **Turning it back on** lets it sign in again. The account sees both changes in its recent activity, and both are in the audit log.
+- **Signing an account out everywhere** ends its sessions but leaves it on, so it can sign in again at once. The account sees it in its recent activity and it is in the audit log, both with the number of sessions that were still live. When it had no live sessions, nothing is recorded.
+- **In the app**, these are on **More → Admin → Users** (`/admin/users`): search and filter accounts, approve or reject waiting ones, and open **Manage** to make an account admin or remove it, turn it off or on, or sign it out everywhere. Server roles are on the **Roles** tab and sign-up settings on **Server settings** (`/admin/settings`; the old `/settings/server` link goes there).
 
 ## Recovering admin access
 
@@ -830,7 +837,7 @@ Admin actions are recorded in an audit log. Anyone whose role holds `server.audi
 - changes to sign-up settings;
 - invites created and revoked;
 - waiting accounts approved and rejected;
-- accounts turned off and back on;
+- accounts turned off and back on, and accounts signed out everywhere;
 - server roles created, deleted or given different permissions;
 - server roles and server permission overrides assigned, set and removed;
 - the first admin being chosen;
@@ -838,7 +845,32 @@ Admin actions are recorded in an audit log. Anyone whose role holds `server.audi
 
 Each row has the time, who acted (or "system"), what they did and to whom. It never holds email addresses, network addresses or tokens.
 
-Rows are append-only: the app cannot change or remove them, and the database refuses to. They are **kept forever**. If an admin's account is deleted, their rows stay and show no actor. The audit log is not part of anyone's backup, and a restore never writes to it.
+In the app it is on **More → Admin → Audit log** (`/admin/audit`), with filters for what happened, who did it (shown to those who can also see accounts) and a last day. The API takes the same filters as `action`, `actor` (an account id) and `until` (a Unix time in seconds), and names the role acted on. The current display names of who acted and of the account acted on are included only for readers who can also see accounts (`server.users.read`), since a display name can be an email address when a sign-in provider sends no name.
+
+Rows are append-only: the app cannot change or remove them, and the database refuses to. They are **kept forever**. If an admin's account is deleted, their rows stay and show no actor. The audit log is not part of anyone's backup, and a restore never writes to it. Role rows written from this version on keep the role's name at the time, so a deleted role is still named.
+
+## Server health
+
+Anyone whose role holds `server.health.read` (admins, by default) can see **More → Admin → Health** (`/admin/health`; API: `GET /api/v1/admin/health`). It shows:
+
+- the version, the database kind (SQLite or PostgreSQL) and how long the server has been running;
+- the sign-in apps that are set up;
+- the background jobs (reminders, session cleanup, photo sync, community stats): whether each is on, when it last ran and whether that run worked. These times are kept in memory, so they start empty after a restart;
+- connected providers (storage, AI and the like; sign-in links are not counted) as counts by kind, type and status (working or needing attention).
+
+It never shows anyone's data: no names, accounts, provider settings or secrets.
+
+## Settings set by the environment
+
+Anyone whose role holds `server.settings.read` (admins, by default) sees, on **More → Admin → Server settings**, which settings the server's environment sets (API: `GET /api/v1/admin/server-settings`). Each one reads only **Set** / **Not set** or **On** / **Off**, never its value: `PROVIDER_ENCRYPTION_KEY` (or `PROVIDER_ENCRYPTION_KEYS`), `ADMIN_EMAILS`, `SIGNUP_MODE`, `SIGNUP_ALLOWED_DOMAINS`, `FRONTEND_URL`, `TRUSTED_PROXY_IPS`, `DISABLE_RATE_LIMIT`, `DEMO_MODE`, `COMMUNITY_STATS`, `PRIVATE_PROVIDER_ENDPOINTS`, `BLOCK_PRIVATE_PROVIDER_ENDPOINTS`, push notifications (`VAPID_*`) and `LOCAL_OCR`. The rate limiting row says whether rate limiting is in effect: `DISABLE_RATE_LIMIT` switches it off only outside production. A role with `server.settings.read` but not `server.signup.manage` sees this list without the sign-up settings. To change one, edit the environment on the host and restart the server.
+
+### Features you can switch on the page
+
+Community stats and the demo garage can also be switched on or off under **Features** on the same page, by anyone whose role holds `server.settings.write` (admins, by default; API: `PUT /api/v1/admin/server-settings` with `communityStats` (`off` or `local`) and/or `demoGarage` (true or false)). The change takes effect at once and is kept across restarts: turning community stats off stops the daily job and the comparisons, and turning the demo garage on rebuilds it with sample data, or removes the demo account when turned off. Each change is in the audit log. When `COMMUNITY_STATS` or `DEMO_MODE` is set in the environment, that setting is locked on the page and the environment wins. A server where neither was ever switched on the page keeps following the environment defaults.
+
+### Private network list on the page
+
+When neither `PRIVATE_PROVIDER_ENDPOINTS` nor `BLOCK_PRIVATE_PROVIDER_ENDPOINTS` is set, anyone whose role holds `server.private_network.use` (admins, by default) can save a list of private addresses under **Private network** on the same page (API: `PUT /api/v1/admin/server-settings/private-network` with `entries`, a list, or `null` to follow the environment again). Each entry is checked exactly like a `PRIVATE_PROVIDER_ENDPOINTS` entry. The list can only narrow what the environment allows: where the server would allow every LAN and loopback host, providers may then reach only the listed ones, and where it refuses private targets, it still does. Cloud metadata and link-local addresses stay refused. The change takes effect at once, is kept across restarts and is in the audit log, which records how many entries were saved but not which. Others who can see server settings see only whether a list is in use. When either variable is set, the list is locked on the page and the environment wins.
 
 ## Calendar links
 
@@ -904,6 +936,13 @@ A backup made with **Include photos** carries the photo files, up to `BACKUP_MAX
   - Cancelling an upload that's in use (a part arriving, or a restore reading it) is accepted: the upload is gone at once for any later call and stops counting against the limits, and its file is removed when that use ends, so its disk is in use until then. Cancelling doesn't stop a restore that is already running: a merge or replace in progress still finishes.
   - On a slow connection, the 2-hour limit sets the speed a full upload needs: at the default budget (about 1074 MB), that's about 150 KB/s on average. A slower link can still restore a smaller backup, or one made without photos.
   - Uploads are kept in memory per backend process, like the other job limits, and their files are removed at the next start after a crash.
+- **Restoring as a job:** a restore request (`POST /api/v1/sync/restore/from-backup`, `.../from-provider` or `.../uploads/<id>/restore`) sent with `Prefer: respond-async` answers `202` at once with `{ jobId, state: "running", phase }`. The restore goes on in the backend, and `GET /api/v1/sync/restore/jobs/<jobId>` reports it.
+  - While it runs, `state` is `running`, and `phase` is `downloading`, `reading`, `restoring` or `photos`.
+  - When it ends, `state` is `done` with the same `result` the request would have answered, or `failed` with the same `error` (status, code and message).
+  - A job belongs to the user who started it. Anyone else gets 404.
+  - A finished job is kept for 24 hours, as long as a repeated `Idempotency-Key` is answered from cache, and the last five per user. A repeat of a key that started a job must also ask for `respond-async`, in any letter case; a repeat without it is refused with 422 instead of getting a job back. A key that got a direct answer replays that answer whatever `Prefer` the repeat sends. Jobs live in memory per backend process, so after a restart the page reports that it lost track of the restore.
+  - A running job keeps its place in the heavy-job limits (one per user, two per server) until it ends.
+  - Without the header, the request waits and answers with the result, as before.
 - **Memory:** a restore holds the backup in memory. One fetched from a storage provider takes about twice its size while it is read. A single-request upload takes more while it is received and parsed: the backend's memory rose by 2.9 to 3.8 times the upload in three runs with a 135 MB backup. At the default budget, plan for about 4 GB for one full-size photo backup uploaded that way, and about 8 GB for two at once, or lower `BACKUP_MAX_PHOTO_MB`. An upload in parts is written to disk as it arrives, and the restore reads that file through a memory map: with the same 135 MB backup, memory rose by 1.5 to 1.6 times its size, and about one of those times is the mapped file, which the system can drop under pressure.
 - **Disk:** the export is written to the temp directory before it is sent, and a restore stages its photo files there until they are uploaded, so keep free space for the largest photo backup. An upload in parts also needs the backup's size in the temp directory until it is removed, up to four uploads at once; after a restore the space is freed once the backend releases its memory map of the file. A reverse proxy may also buffer the upload to disk.
 - **Proxy limits:** the nginx example allows 1075 MB on the single-request restore path, which is 50 MB plus the default budget plus 1 MB for the form, and 50 MB on each part of an upload in parts. Raise `client_max_body_size` on the single-request path with `BACKUP_MAX_PHOTO_MB`. A proxy that refuses a large upload (Cloudflare's free plan stops at 100 MB) answers with its own 413; the restore page then says the file is too large to upload.
@@ -920,7 +959,7 @@ or a home server you share:
 
 - **Reach:** Cloudflare Tunnel with no published ports, or a VPS where only 443 is open, and only
   to Cloudflare's published ranges. Never forward 3000 or 3001 directly.
-- **Who can sign in:** set sign-up to invite only, approval or closed in Settings → Server, or
+- **Who can sign in:** set sign-up to invite only, approval or closed in Admin → Server settings, or
   with `SIGNUP_MODE` (see [Who can join](#who-can-join)). A new server starts in invite only, but
   one upgraded from an earlier version keeps open sign-up.
 - **Environment:**

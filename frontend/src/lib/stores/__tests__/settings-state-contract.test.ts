@@ -345,6 +345,44 @@ describe('settings store — state-management contracts', () => {
 		expect(mockFetch).toHaveBeenCalledTimes(3);
 		expect(settingsStore.settings?.currencyUnit).toBe('GBP');
 	});
+
+	it('an uploaded restore shows the phase the server reports, and clears it once done', async () => {
+		let finish: (value: never) => void = () => {};
+		const upload = vi
+			.spyOn(settingsApi, 'uploadBackup')
+			.mockImplementation((_file, _mode, _key, onPhase) => {
+				onPhase?.('reading');
+				onPhase?.('restoring');
+				return new Promise(resolve => (finish = resolve));
+			});
+		onTestFinished(() => upload.mockRestore());
+
+		const file = new File(['backup-bytes'], 'vroom-backup.zip', { type: 'application/zip' });
+		const restore = settingsStore.uploadBackup(file, 'preview');
+
+		expect(settingsStore.restorePhase).toBe('restoring');
+		finish({ success: true, preview: {} } as never);
+		await restore;
+		expect(settingsStore.restorePhase).toBeNull();
+	});
+
+	it('a restore from storage shows its phase, and clears it when it fails', async () => {
+		let fail: (error: unknown) => void = () => {};
+		const fromProvider = vi.spyOn(settingsApi, 'restoreFromProvider').mockImplementation(opts => {
+			opts.onPhase?.('downloading');
+			return new Promise((_resolve, reject) => (fail = reject));
+		});
+		onTestFinished(() => fromProvider.mockRestore());
+
+		const restore = settingsStore
+			.restoreFromProvider({ providerId: 'p1', sourceType: 'zip', mode: 'merge', idempotencyKey: 'k4' })
+			.catch(e => e);
+
+		expect(settingsStore.restorePhase).toBe('downloading');
+		fail(new ApiError('Records clash', 409));
+		expect(await restore).toMatchObject({ statusCode: 409 });
+		expect(settingsStore.restorePhase).toBeNull();
+	});
 });
 
 describe('settings store load() reconciles the server theme', () => {

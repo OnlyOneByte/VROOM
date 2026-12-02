@@ -141,6 +141,34 @@
       "when": 1796102202252,
       "tag": "0019_server_setup_done",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796212351306,
+      "tag": "0020_share_lookup_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796216678562,
+      "tag": "0021_audit_filter_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796233171763,
+      "tag": "0022_server_feature_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796236117443,
+      "tag": "0023_private_network_allowlist",
+      "breakpoints": true
     }
   ]
 }

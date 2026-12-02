@@ -59,7 +59,7 @@ async function queueOffline(key: string, expense: Expense): Promise<boolean> {
 	return true;
 }
 
-async function send(key: string, keepalive = false): Promise<void> {
+async function send(key: string): Promise<void> {
 	const entry = deletes.get(key);
 	if (!entry) return;
 	clearTimeout(entry.timer);
@@ -67,7 +67,7 @@ async function send(key: string, keepalive = false): Promise<void> {
 	update(key, { status: 'sending', timer: undefined });
 	if (canQueueOffline(entry.expense) && (await queueOffline(key, entry.expense))) return;
 	try {
-		await deleteExpenseRecord(entry.expense, keepalive);
+		await deleteExpenseRecord(entry.expense);
 	} catch (error) {
 		if (canQueueOffline(entry.expense, error) && (await queueOffline(key, entry.expense))) {
 			return;
@@ -95,7 +95,7 @@ async function send(key: string, keepalive = false): Promise<void> {
 
 function sendWaitingDeletes(): void {
 	for (const [key, entry] of deletes) {
-		if (entry.status === 'waiting') void send(key, true);
+		if (entry.status === 'waiting') void send(key);
 	}
 }
 

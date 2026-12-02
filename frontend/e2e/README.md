@@ -192,7 +192,7 @@ Three layers, each covering what the others cannot reach:
 
 - **`pwa.spec.ts`, `A11Y_ROUTES`.** `/`, `/auth`, `/privacypolicy`, `/termsofservice`, `/dashboard`, `/expenses`, `/expenses/new`,
   `/vehicles`, `/vehicles/new`, a vehicle's detail page, `/analytics`, `/insurance`, `/insurance/new`,
-  `/reminders`, `/reminders/new`, `/trips`, `/settings`, `/settings/server`, `/settings/storage`,
+  `/reminders`, `/reminders/new`, `/trips`, `/settings`, `/admin/users`, `/admin/roles`, `/admin/settings`, `/settings/storage`,
   `/settings/ai`, `/setup`, `/settings/providers/new`, `/profile` and the not-found page, as they first render. Each entry carries its debt list, whether it is a signed-out surface, and a
   locator that proves its own content rendered.
 - **`pwa.spec.ts`, the theme sweep.** `/dashboard` in dark mode under each non-default registry

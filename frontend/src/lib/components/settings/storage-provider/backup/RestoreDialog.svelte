@@ -24,6 +24,7 @@
 		CollapsibleTrigger
 	} from '#lib/components/ui/collapsible/index.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
+	import type { RestorePhase } from '#lib/services/settings-api.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
@@ -41,6 +42,18 @@
 	} from '#lib/types/index.ts';
 
 	const wholeMb = (bytes: number) => Math.round(bytes / (1024 * 1024));
+
+	const RESTORE_PHASE_TEXT: Record<RestorePhase, string> = {
+		downloading: 'Downloading the backup from storage…',
+		reading: 'Reading the backup…',
+		restoring: 'Restoring your records…',
+		photos: 'Preparing your photos…'
+	};
+
+	function previewText(phase: RestorePhase | null): string {
+		if (phase === 'downloading' || phase === 'reading') return RESTORE_PHASE_TEXT[phase];
+		return 'Generating preview...';
+	}
 
 	const sum = (counts: Record<string, number>) =>
 		Object.values(counts).reduce((total, count) => total + count, 0);
@@ -554,7 +567,9 @@
 						{@render uploadProgressLine(settingsStore.uploadProgress)}
 					{:else if isProcessing}
 						<div class="flex items-center gap-2 text-sm text-muted-foreground">
-							<LoaderCircle class="h-4 w-4 animate-spin" /><span>Generating preview...</span>
+							<LoaderCircle class="h-4 w-4 animate-spin" /><span>
+								{previewText(settingsStore.restorePhase)}
+							</span>
 						</div>
 					{/if}
 				</div>
@@ -610,7 +625,9 @@
 				{/if}
 				{#if isProcessing}
 					<div class="flex items-center gap-2 text-sm text-muted-foreground">
-						<LoaderCircle class="h-4 w-4 animate-spin" /><span>Generating preview...</span>
+						<LoaderCircle class="h-4 w-4 animate-spin" /><span>
+							{previewText(settingsStore.restorePhase)}
+						</span>
 					</div>
 				{/if}
 			{/if}
@@ -623,6 +640,11 @@
 
 			{#if step === 3 && settingsStore.uploadProgress}
 				{@render uploadProgressLine(settingsStore.uploadProgress)}
+			{:else if step === 3 && restoring && settingsStore.restorePhase}
+				<div class="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+					<LoaderCircle class="h-4 w-4 animate-spin" aria-hidden="true" />
+					<span>{RESTORE_PHASE_TEXT[settingsStore.restorePhase]}</span>
+				</div>
 			{/if}
 
 			{#if step === 3 && restorePreview}

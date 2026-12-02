@@ -89,10 +89,11 @@ export function openAsyncPostgres(connection: PgConnection) {
     return next;
   }
 
-  const control = (text: string) => {
-    noteSent(text);
-    return connection.query(text, [], 'object');
-  };
+  const control = (text: string) =>
+    tracedStatement(() => {
+      noteSent(text);
+      return connection.query(text, [], 'object');
+    });
 
   const ended = (scope: Scope) => scope.ended || scope.sealed || scope.root.ended;
 

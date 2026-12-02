@@ -1,9 +1,10 @@
+import { finishedRestoreJobForTests } from '../api/sync/restore-jobs';
 import { openCompletedRestoreUploadForTests } from '../api/sync/restore-uploads';
 import { CONFIG } from '../config';
 import { isPublicRule, ROUTE_PERMISSIONS } from '../permissions/route-map';
 import type { TestApp } from './http-client';
 import { type Members, seedCar, seedMembers } from './members';
-import { SWEEP_UPLOAD_ID, type SweepCall, writeRouteCalls } from './route-bodies';
+import { SWEEP_JOB_ID, SWEEP_UPLOAD_ID, type SweepCall, writeRouteCalls } from './route-bodies';
 import { seedSweepRecords, storeSweepPhotos } from './sweep-records';
 
 export const VEHICLE_ID = 'sweep-car';
@@ -36,9 +37,12 @@ const configWas = {
   disableRateLimit: config.disableRateLimit,
   allowFakeStorageProvider: config.allowFakeStorageProvider,
 };
+const privateEndpoints = CONFIG.privateProviderEndpoints as { locked: boolean };
+const lockedWas = privateEndpoints.locked;
 export const sweepConfig = (on: boolean) => {
   config.disableRateLimit = on || configWas.disableRateLimit;
   config.allowFakeStorageProvider = on || configWas.allowFakeStorageProvider;
+  privateEndpoints.locked = on ? false : lockedWas;
 };
 
 export function sweepRequests(
@@ -60,5 +64,6 @@ export async function seedSweepCar(ctx: TestApp): Promise<Members> {
   await seedSweepRecords(ctx, VEHICLE_ID, members.stranger.id);
   await storeSweepPhotos(ctx, VEHICLE_ID);
   await openCompletedRestoreUploadForTests(ctx.user.id, SWEEP_UPLOAD_ID, new Uint8Array([0x50]));
+  finishedRestoreJobForTests(ctx.user.id, SWEEP_JOB_ID, { success: true });
   return members;
 }
