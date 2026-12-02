@@ -7,9 +7,12 @@ import { createInvitee } from '../../../test-helpers/invitee';
 import { type RestoreResponse, restoreService } from '../restore';
 import { RESTORE_PART_MAX_BYTES } from '../restore-body-limit';
 import {
+  addRestoreUploadPart,
+  cancelRestoreUpload,
   dropAllRestoreUploadsForTests,
   expireIdleUploads,
   startRestoreUpload,
+  UPLOAD_FIRST_PART_WAIT_MS,
   UPLOAD_IDLE_EXPIRY_MS,
   UPLOAD_MAX_AGE_MS,
 } from '../restore-uploads';
@@ -99,6 +102,7 @@ describe('restoring a backup uploaded in parts', () => {
     expect(((await last.json()) as Envelope<Upload>).data).toMatchObject({
       receivedBytes: 3000,
       nextPart: 2,
+      expiresInSeconds: UPLOAD_IDLE_EXPIRY_MS / 1000,
     });
 
     expect((await restore(upload.uploadId, 'preview')).status).toBe(200);
@@ -188,13 +192,97 @@ describe('restoring a backup uploaded in parts', () => {
     expect((await putPart(upload.uploadId, 0, backupBytes(10))).status).toBe(404);
   });
 
+  const uploadFolders = async () =>
+    (await readdir(tmpdir())).filter((name) => name.startsWith(UPLOAD_PREFIX)).length;
+
+  test('an upload that never gets its first part is dropped after two minutes', async () => {
+    const before = await uploadFolders();
+    const empty = await start(10);
+    const started = await start(10);
+    await putPart(started.uploadId, 0, backupBytes(5));
+
+    await expireIdleUploads(Date.now() + UPLOAD_FIRST_PART_WAIT_MS + 5000);
+
+    expect((await putPart(empty.uploadId, 0, backupBytes(10))).status).toBe(404);
+    expect((await putPart(started.uploadId, 1, backupBytes(5))).status, 'still active').toBe(200);
+    expect(await uploadFolders()).toBe(before + 1);
+  });
+
+  test('a slow first part that failed can still be sent again after two minutes', async () => {
+    const startedAt = Date.now();
+    const upload = await start(20);
+    try {
+      setSystemTime(new Date(startedAt + UPLOAD_FIRST_PART_WAIT_MS + 60_000));
+      expect((await putPart(upload.uploadId, 0, backupBytes(25))).status, 'the part fails').toBe(
+        413
+      );
+      await expireIdleUploads(Date.now() + 10_000);
+    } finally {
+      setSystemTime();
+    }
+    expect((await putPart(upload.uploadId, 0, backupBytes(20))).status).toBe(200);
+  });
+
+  test('cancelling while a part is still arriving removes the upload once the part ends', async () => {
+    const before = await uploadFolders();
+    const upload = await start(20);
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const slowPart = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        controller.enqueue(backupBytes(5));
+        await held;
+        controller.enqueue(backupBytes(5));
+        controller.close();
+      },
+    });
+
+    const arriving = addRestoreUploadPart(ctx.user.id, upload.uploadId, 0, slowPart);
+    await expect(cancelRestoreUpload(ctx.user.id, upload.uploadId)).resolves.toBeUndefined();
+    expect((await putPart(upload.uploadId, 1, backupBytes(1))).status, 'gone at once').toBe(404);
+    expect(await uploadFolders(), 'its folder stays while the part is written').toBe(before + 1);
+
+    release();
+    await arriving;
+    expect(await uploadFolders(), 'and goes when the part ends').toBe(before);
+  });
+
+  test('cancelling during a restore removes the upload once the restore ends', async () => {
+    const before = await uploadFolders();
+    const upload = await start(10);
+    await putPart(upload.uploadId, 0, backupBytes(10));
+    let finish: () => void = () => {};
+    let running: () => void = () => {};
+    const restoreIsRunning = new Promise<void>((resolve) => {
+      running = resolve;
+    });
+    restoreSpy.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ success: true } as unknown as RestoreResponse);
+          running();
+        })
+    );
+    const restoring = restore(upload.uploadId, 'preview');
+    await restoreIsRunning;
+
+    expect((await send('DELETE', `/${upload.uploadId}`)).status).toBe(200);
+    finish();
+    expect((await restoring).status).toBe(200);
+    expect(await uploadFolders()).toBe(before);
+    expect((await restore(upload.uploadId, 'merge', 'after-cancel')).status).toBe(404);
+  });
+
   test('an upload kept busy with activity still expires at its maximum age', async () => {
     const startedAt = Date.now();
     const upload = await start(30);
     try {
-      expect(upload.expiresInSeconds, 'a new upload has its idle window').toBe(
-        UPLOAD_IDLE_EXPIRY_MS / 1000
-      );
+      expect(
+        upload.expiresInSeconds,
+        'a new upload with nothing sent has the first-part window'
+      ).toBe(UPLOAD_FIRST_PART_WAIT_MS / 1000);
       setSystemTime(new Date(startedAt + UPLOAD_MAX_AGE_MS - 60_000));
       const late = await putPart(upload.uploadId, 0, backupBytes(10));
       expect(late.status).toBe(200);

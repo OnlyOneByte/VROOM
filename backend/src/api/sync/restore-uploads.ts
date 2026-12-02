@@ -12,6 +12,7 @@ const MB = 1024 * 1024;
 
 export const UPLOAD_IDLE_EXPIRY_MS = 30 * 60 * 1000;
 export const UPLOAD_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+export const UPLOAD_FIRST_PART_WAIT_MS = 2 * 60 * 1000;
 const SWEEP_EVERY_MS = 60 * 1000;
 const OPEN_UPLOADS_PER_USER = 2;
 const OPEN_UPLOADS_ON_SERVER = CONFIG.rateLimit.heavyJobsAtOnce * 2;
@@ -26,6 +27,7 @@ interface UploadSession {
   receivedBytes: number;
   nextPart: number;
   busy: boolean;
+  deleteWhenIdle: boolean;
   touchedAt: number;
   startedAt: number;
 }
@@ -70,6 +72,8 @@ const sessions = new Map<string, UploadSession>();
 let sweeper: ReturnType<typeof setInterval> | undefined;
 
 function progressOf(session: UploadSession): UploadProgress {
+  const idleWindow =
+    session.receivedBytes === 0 ? UPLOAD_FIRST_PART_WAIT_MS : UPLOAD_IDLE_EXPIRY_MS;
   return {
     uploadId: session.id,
     totalBytes: session.totalBytes,
@@ -77,10 +81,7 @@ function progressOf(session: UploadSession): UploadProgress {
     nextPart: session.nextPart,
     partMaxBytes: RESTORE_PART_MAX_BYTES,
     expiresInSeconds: Math.floor(
-      Math.max(
-        0,
-        Math.min(UPLOAD_IDLE_EXPIRY_MS, session.startedAt + UPLOAD_MAX_AGE_MS - Date.now())
-      ) / 1000
+      Math.max(0, Math.min(idleWindow, session.startedAt + UPLOAD_MAX_AGE_MS - Date.now())) / 1000
     ),
   };
 }
@@ -108,7 +109,9 @@ export async function expireIdleUploads(now = Date.now()): Promise<void> {
   for (const session of [...sessions.values()]) {
     const idle = now - session.touchedAt > UPLOAD_IDLE_EXPIRY_MS;
     const tooOld = now - session.startedAt > UPLOAD_MAX_AGE_MS;
-    if (!session.busy && (idle || tooOld)) {
+    const neverSent =
+      session.receivedBytes === 0 && now - session.touchedAt > UPLOAD_FIRST_PART_WAIT_MS;
+    if (!session.busy && (idle || tooOld || neverSent)) {
       await removeSession(session);
     }
   }
@@ -190,6 +193,7 @@ async function openSession(userId: string, id: string, totalBytes: number): Prom
     receivedBytes: 0,
     nextPart: 0,
     busy: false,
+    deleteWhenIdle: false,
     touchedAt: Date.now(),
     startedAt: Date.now(),
   };
@@ -268,8 +272,7 @@ export async function addRestoreUploadPart(
     session.nextPart++;
     return progressOf(session);
   } finally {
-    session.busy = false;
-    session.touchedAt = Date.now();
+    await finishUse(session);
   }
 }
 
@@ -295,15 +298,24 @@ export async function withCompletedRestoreUpload<T>(
     const result = await use(archiveReadFromDisk);
     return { result, done: () => removeSession(session) };
   } finally {
-    session.busy = false;
-    session.touchedAt = Date.now();
+    await finishUse(session);
   }
 }
 
 export async function cancelRestoreUpload(userId: string, uploadId: string): Promise<void> {
   const session = ownedSession(userId, uploadId);
-  if (session.busy) throw new ConflictError('This upload is still being used');
+  if (session.busy) {
+    forgetSession(session);
+    session.deleteWhenIdle = true;
+    return;
+  }
   await removeSession(session);
+}
+
+async function finishUse(session: UploadSession): Promise<void> {
+  session.busy = false;
+  session.touchedAt = Date.now();
+  if (session.deleteWhenIdle) await deleteFiles(session);
 }
 
 export async function dropAllRestoreUploadsForTests(): Promise<void> {
