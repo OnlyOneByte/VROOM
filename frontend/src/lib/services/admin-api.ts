@@ -48,9 +48,19 @@ export interface ServerHealth {
 	jobs: { name: string; running: boolean; lastRunAt: string | null; lastOk: boolean | null }[];
 }
 
+export type EnvState = 'set' | 'not_set' | 'on' | 'off';
+
 export const adminApi = {
 	health(): Promise<ServerHealth> {
 		return apiClient.get<ServerHealth>('/admin/health');
+	},
+
+	async environment(): Promise<{ name: string; state: EnvState }[]> {
+		return (
+			await apiClient.get<{ environment: { name: string; state: EnvState }[] }>(
+				'/admin/server-settings'
+			)
+		).environment;
 	},
 
 	listAccounts(): Promise<ServerAccount[]> {

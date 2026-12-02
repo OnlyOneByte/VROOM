@@ -325,7 +325,18 @@ export async function mockServerAdmin(page: Page) {
 				['server.users.read', 'all'],
 				['server.users.manage', 'all'],
 				['server.audit.read', 'all'],
-				['server.health.read', 'all']
+				['server.health.read', 'all'],
+				['server.settings.read', 'all']
+			]
+		})
+	);
+	await page.route('**/api/v1/admin/server-settings', route =>
+		fulfillData(route, {
+			environment: [
+				{ name: 'PROVIDER_ENCRYPTION_KEY', state: 'set' },
+				{ name: 'ADMIN_EMAILS', state: 'not_set' },
+				{ name: 'DEMO_MODE', state: 'off' },
+				{ name: 'COMMUNITY_STATS', state: 'on' }
 			]
 		})
 	);
