@@ -51,7 +51,7 @@ function pushConcurrentTriggerSkip(result: TriggerResult, reminderId: string): v
 
 function payloadFromReminder(
   reminder: Reminder,
-  notification: ReminderNotification,
+  notification: Pick<ReminderNotification, 'dueOdometer'>,
   distanceUnit: DistanceUnit,
   periodsDue = 1
 ): PushPayload {
@@ -394,7 +394,7 @@ async function processExpensePeriod(
   });
 }
 
-type NotifiedPeriods = { created: ReminderNotification[]; members: Map<number, string[]> };
+type NotifiedPeriods = { created: ReminderNotification[]; newPeriods: Map<string, number> };
 
 async function processNotificationPeriods(
   reminder: Reminder,
@@ -404,7 +404,7 @@ async function processNotificationPeriods(
   now: Date
 ): Promise<NotifiedPeriods | null> {
   const [firstDue] = dues;
-  if (!firstDue) return { created: [], members: new Map() };
+  if (!firstDue) return { created: [], newPeriods: new Map() };
   return appContext().asyncDb.transaction(async (tx) => {
     if (!(await repos().reminders.claimPeriod(tx, reminder.id, firstDue, finalDue, now))) {
       return null;
@@ -420,8 +420,8 @@ async function processNotificationPeriods(
     const created = await tx
       .insert(reminderNotifications)
       .values(dues.map((due) => row(reminder.userId, due)))
+      .onConflictDoNothing()
       .returning();
-    if (created.length !== dues.length) throw new Error('Notification insert returned no row');
     created.sort((a, b) => (a.dueDate?.getTime() ?? 0) - (b.dueDate?.getTime() ?? 0));
     const recipients = await memberRecipients(tx, reminder, vehicleIds);
     const inserted =
@@ -430,31 +430,20 @@ async function processNotificationPeriods(
             .insert(reminderNotifications)
             .values(dues.flatMap((due) => recipients.map((userId) => row(userId, due))))
             .onConflictDoNothing()
-            .returning({
-              userId: reminderNotifications.userId,
-              dueDate: reminderNotifications.dueDate,
-            })
+            .returning({ userId: reminderNotifications.userId })
         : [];
-    const members = new Map<number, string[]>();
-    for (const { userId, dueDate } of inserted) {
-      const time = dueDate?.getTime() ?? 0;
-      members.set(time, [...(members.get(time) ?? []), userId]);
+    const newPeriods = new Map<string, number>();
+    for (const { userId } of [...created, ...inserted]) {
+      newPeriods.set(userId, (newPeriods.get(userId) ?? 0) + 1);
     }
-    return { created, members };
+    return { created, newPeriods };
   });
 }
 
-function pushNotifiedPeriods(reminder: Reminder, { created, members }: NotifiedPeriods): void {
-  const latest = new Map<string, { notification: ReminderNotification; periods: number }>();
-  for (const notification of created) {
-    const time = notification.dueDate?.getTime() ?? 0;
-    for (const userId of [reminder.userId, ...(members.get(time) ?? [])]) {
-      latest.set(userId, { notification, periods: (latest.get(userId)?.periods ?? 0) + 1 });
-    }
-  }
+function pushNotifiedPeriods(reminder: Reminder, { newPeriods }: NotifiedPeriods): void {
   const distanceUnit = DEFAULT_UNIT_PREFERENCES.distanceUnit;
-  for (const [userId, { notification, periods }] of latest) {
-    queuePush(userId, payloadFromReminder(reminder, notification, distanceUnit, periods));
+  for (const [userId, periods] of newPeriods) {
+    queuePush(userId, payloadFromReminder(reminder, { dueOdometer: null }, distanceUnit, periods));
   }
 }
 

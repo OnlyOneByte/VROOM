@@ -80,6 +80,41 @@ async function recipientsOf(reminderId: string): Promise<string[]> {
   return rows.map((r) => r.user_id);
 }
 
+async function seedBehindReminder(id: string): Promise<number> {
+  const now = new Date();
+  const start = Math.floor(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 3, 15, 12) / 1000);
+  await ctx.sql.run(
+    `INSERT INTO reminders (id, user_id, name, type, action_mode, frequency, trigger_mode,
+       start_date, next_due_date, is_active)
+     VALUES (?, ?, 'Tire rotation', 'notification', 'automatic', 'monthly', 'time', ?, ?, TRUE)`,
+    [id, ctx.user.id, start, start]
+  );
+  await ctx.sql.run('INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES (?, ?)', [
+    id,
+    CAR,
+  ]);
+  return start;
+}
+
+async function holdPeriod(reminderId: string, userId: string, dueDate: number) {
+  await ctx.sql.run(
+    `INSERT INTO reminder_notifications (id, reminder_id, user_id, due_date, is_read)
+     VALUES (?, ?, ?, ?, FALSE)`,
+    [`rn-${reminderId}-${userId}`, reminderId, userId, dueDate]
+  );
+}
+
+function bodyFor(userId: string): string | undefined {
+  const bodies = pushedBodies.filter((_, i) => pushedTo[i] === userId);
+  expect(bodies).toHaveLength(1);
+  return bodies[0];
+}
+
+const cameDue = (periods: number) =>
+  periods > 1
+    ? `This reminder is now due. It came due ${periods} times since it last fired.`
+    : 'This reminder is now due';
+
 async function trigger() {
   expect((await ctx.authed('POST', '/api/v1/reminders/trigger')).status).toBe(200);
   await settlePushDeliveries();
@@ -219,6 +254,41 @@ describe('reminder notifications for members of a shared car', () => {
     expect(new Set(pushedBodies)).toEqual(
       new Set([`This reminder is now due. It came due ${periods} times since it last fired.`])
     );
+  });
+
+  test('an owner who already holds one missed period still gets the rest, and the reminder moves on', async () => {
+    const start = await seedBehindReminder('md-owner-held');
+    await holdPeriod('md-owner-held', ctx.user.id, start);
+
+    const res = await ctx.authed('POST', '/api/v1/reminders/trigger');
+    const body = await json<DataEnvelope<{ skipped: Array<{ reminderId: string }> }>>(res);
+    await settlePushDeliveries();
+
+    expect(body.data.skipped.map((s) => s.reminderId)).not.toContain('md-owner-held');
+    const rows = await recipientsOf('md-owner-held');
+    const periods = rows.filter((id) => id === m.viewer.id).length;
+    expect(periods).toBeGreaterThanOrEqual(3);
+    expect(rows.filter((id) => id === ctx.user.id)).toHaveLength(periods);
+    const due = (await ctx.sql.get(
+      "SELECT next_due_date AS due FROM reminders WHERE id = 'md-owner-held'"
+    )) as { due: number | string };
+    expect(Number(due.due)).toBeGreaterThan(Math.floor(Date.now() / 1000));
+    expect(bodyFor(ctx.user.id)).toBe(cameDue(periods - 1));
+    expect(bodyFor(m.viewer.id)).toBe(cameDue(periods));
+  });
+
+  test('a member who already holds some missed periods is told only about the new ones', async () => {
+    const start = await seedBehindReminder('md-member-held');
+    await holdPeriod('md-member-held', m.viewer.id, start);
+
+    await trigger();
+
+    const rows = await recipientsOf('md-member-held');
+    const periods = rows.filter((id) => id === ctx.user.id).length;
+    expect(periods).toBeGreaterThanOrEqual(3);
+    expect(rows.filter((id) => id === m.viewer.id)).toHaveLength(periods);
+    expect(bodyFor(m.viewer.id)).toBe(cameDue(periods - 1));
+    expect(bodyFor(m.editor.id)).toBe(cameDue(periods));
   });
 
   test('a catch-up that fails on a later period books nothing, and the retry books every period exactly once', async () => {
