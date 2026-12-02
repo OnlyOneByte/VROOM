@@ -64,7 +64,10 @@ describe('audit log wording', () => {
 			'System'
 		);
 		expect(auditActor(event('admin.recovered', { actorKind: 'recovery' }))).toBe('Host recovery');
-		expect(auditActor(event('invite.revoked', { actorName: null }))).toBe('A deleted account');
+		expect(auditActor(event('invite.revoked', { actorUserId: null, actorName: null }))).toBe(
+			'A deleted account'
+		);
+		expect(auditActor(event('invite.revoked', { actorName: null }))).toBe('An account');
 	});
 
 	test('a chosen day includes everything until its last second', () => {

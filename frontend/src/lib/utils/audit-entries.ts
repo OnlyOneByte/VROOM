@@ -89,7 +89,8 @@ export function auditSentence(event: AuditEvent): string {
 export function auditActor(event: AuditEvent): string {
 	if (event.actorKind === 'system') return 'System';
 	if (event.actorKind === 'recovery') return 'Host recovery';
-	return event.actorName?.trim() || 'A deleted account';
+	if (event.actorUserId === null) return 'A deleted account';
+	return event.actorName?.trim() || 'An account';
 }
 
 export function endOfDaySeconds(date: string): number {
