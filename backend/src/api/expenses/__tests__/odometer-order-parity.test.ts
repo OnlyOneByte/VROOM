@@ -2,11 +2,22 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { appContext } from '../../../app-context';
 import { expenses } from '../../../db/schema';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
-import CASES from '../../../test-helpers/odometer-parity-cases.json';
+import RAW_CASES from '../../../test-helpers/odometer-parity-cases.json';
 import { seedVehicle } from '../../../test-helpers/seed';
 import { assertOdometerInOrder } from '../repository';
 
 const midday = (day: string) => new Date(`${day}T12:00:00.000Z`);
+
+type Bound = { before?: number; after?: number };
+const SIDES: Record<string, keyof Bound> = {
+  MILEAGE_NOT_AFTER_EARLIER: 'before',
+  MILEAGE_NOT_BEFORE_LATER: 'after',
+};
+
+type Case = (typeof RAW_CASES)[number] & {
+  expected: { side: keyof Bound; value: number } | null;
+};
+const CASES = RAW_CASES as Case[];
 
 let ctx: TestApp;
 let car: string;
@@ -27,12 +38,10 @@ async function verdict(mileage: number, day: string) {
     });
     return null;
   } catch (error) {
-    const { messageCode, values } =
-      (error as { details?: { messageCode?: string; values?: Record<string, number> } }).details ??
-      {};
-    if (messageCode === 'MILEAGE_NOT_AFTER_EARLIER') return { side: 'before', value: values?.before };
-    if (messageCode === 'MILEAGE_NOT_BEFORE_LATER') return { side: 'after', value: values?.after };
-    throw error;
+    const details = (error as { details?: { messageCode?: string; values?: Bound } }).details;
+    const side = SIDES[details?.messageCode ?? ''];
+    if (!side) throw error;
+    return { side, value: details?.values?.[side] };
   }
 }
 
