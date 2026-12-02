@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import {
 	addSessionCookie,
 	BACKEND_EXPENSES,
@@ -48,13 +48,52 @@ const PAGES = [
 	'/settings'
 ];
 
-const SHOWS: Record<string, { role: 'button' | 'link'; name: RegExp }> = {
+type Shown = { role: 'button' | 'link'; name: RegExp };
+
+const SHOWS: Record<string, Shown> = {
 	'/dashboard': { role: 'link', name: /^All vehicles$/ },
 	'/vehicles/vehicle-camry?tab=expenses': { role: 'button', name: /Export CSV/ },
 	'/vehicles/vehicle-camry?tab=trips': { role: 'link', name: /^All trips$/ },
 	'/expenses': { role: 'button', name: /next/i },
 	'/expenses/expense-maint/edit': { role: 'button', name: /Remove commute/ }
 };
+
+function page(rows: unknown[], totalCount = rows.length) {
+	return {
+		json: {
+			success: true,
+			data: rows,
+			pagination: { totalCount, limit: 50, offset: 0, hasMore: totalCount > rows.length }
+		}
+	};
+}
+
+async function scan(
+	browserPage: Page,
+	context: BrowserContext,
+	path: string,
+	{ trips = [TRIP], shown }: { trips?: unknown[]; shown?: Shown }
+) {
+	await addSessionCookie(context);
+	await mockApi(browserPage, { expenses: [...TAGGED, ...MANY] });
+	await browserPage.route('**/api/v1/trips?*', route => route.fulfill(page(trips)));
+	await browserPage.route('**/api/v1/expenses?*', route =>
+		route.fulfill(page([...TAGGED, ...MANY].slice(0, 50), 120))
+	);
+	await browserPage.route('**/api/v1/vehicles/*/stats?*', route => fulfillData(route, {}));
+	await browserPage.goto(path);
+	await expect(browserPage.locator('main')).toBeVisible();
+	await browserPage.waitForLoadState('networkidle');
+	if (shown) await expect(browserPage.getByRole(shown.role, { name: shown.name })).toBeVisible();
+	if (path === '/vehicles/vehicle-camry') {
+		await expect(
+			browserPage.locator('[data-sonner-toast] [data-close-button]').first()
+		).toBeVisible();
+	}
+
+	expect(await smallTapTargets(browserPage)).toEqual([]);
+	expect(await clippedPlaceholders(browserPage), 'every input hint fits its field').toEqual([]);
+}
 
 test.describe('tap targets on a 375px touch screen', () => {
 	test.use({
@@ -65,36 +104,18 @@ test.describe('tap targets on a 375px touch screen', () => {
 	});
 
 	for (const path of PAGES) {
-		test(`${path} has no control under 40×40px`, async ({ page, context }) => {
-			await addSessionCookie(context);
-			await mockApi(page, { expenses: [...TAGGED, ...MANY] });
-			await page.route('**/api/v1/trips?*', route =>
-				route.fulfill({
-					json: {
-						success: true,
-						data: [TRIP],
-						pagination: { totalCount: 1, limit: 50, offset: 0, hasMore: false }
-					}
-				})
-			);
-			await page.route('**/api/v1/expenses?*', route =>
-				route.fulfill({
-					json: {
-						success: true,
-						data: [...TAGGED, ...MANY].slice(0, 50),
-						pagination: { totalCount: 120, limit: 50, offset: 0, hasMore: true }
-					}
-				})
-			);
-			await page.route('**/api/v1/vehicles/*/stats?*', route => fulfillData(route, {}));
-			await page.goto(path);
-			await expect(page.locator('main')).toBeVisible();
-			await page.waitForLoadState('networkidle');
-			const shown = SHOWS[path];
-			if (shown) await expect(page.getByRole(shown.role, { name: shown.name })).toBeVisible();
-
-			expect(await smallTapTargets(page)).toEqual([]);
-			expect(await clippedPlaceholders(page), 'every input hint fits its field').toEqual([]);
+		test(`${path} has no control under 40×40px`, async ({ page: browserPage, context }) => {
+			await scan(browserPage, context, path, { shown: SHOWS[path] });
 		});
 	}
+
+	test('an empty car Trips tab has no control under 40×40px', async ({
+		page: browserPage,
+		context
+	}) => {
+		await scan(browserPage, context, '/vehicles/vehicle-camry?tab=trips', {
+			trips: [],
+			shown: { role: 'link', name: /^Go to Trips$/ }
+		});
+	});
 });

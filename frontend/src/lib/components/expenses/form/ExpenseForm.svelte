@@ -210,6 +210,7 @@
 
 	const quickAdd = $derived(!form.queuedExpense && !form.isGroupEditMode);
 	const editGrid = $derived(form.isEditMode && !quickAdd);
+	const GROUP_LOCKED = '[&_button]:cursor-not-allowed [&_button]:opacity-50';
 	const rowBreak = $derived(quickAdd && form.canSplit && !form.isSplit);
 	const sinceLast = $derived(distanceSinceLast(form.formData.mileage, form.previousFuelHint));
 	const payerEntry = $derived(
@@ -421,7 +422,7 @@
 {#snippet detailsBody()}
 	<fieldset
 		disabled={form.isGroupEditMode}
-		class="min-w-0 space-y-5 disabled:[&_button]:cursor-not-allowed disabled:[&_button]:opacity-50"
+		class="min-w-0 space-y-5 {form.isGroupEditMode ? GROUP_LOCKED : ''}"
 	>
 		{#if !form.showFuelFields && form.asksForMileage}
 			{@render mileageField()}
@@ -928,7 +929,7 @@
 
 					<fieldset
 						disabled={form.isGroupEditMode}
-						class="min-w-0 space-y-5 empty:hidden disabled:[&_button]:cursor-not-allowed disabled:[&_button]:opacity-50"
+						class="min-w-0 space-y-5 empty:hidden {form.isGroupEditMode ? GROUP_LOCKED : ''}"
 					>
 						{#if !editGrid}
 							{@render categoryField(false)}

@@ -56,6 +56,7 @@ export function smallTapTargets(page: Page, min = MIN_TAP_TARGET): Promise<Small
 		function grow(el: Element, rect: DOMRect, pseudo: '::before' | '::after') {
 			const style = getComputedStyle(el, pseudo);
 			if (style.content === 'none' || style.position !== 'absolute') return null;
+			if (style.pointerEvents === 'none') return null;
 			let block: Element | null = el;
 			while (block && getComputedStyle(block).position === 'static') block = block.parentElement;
 			if (!block) return null;
@@ -81,9 +82,10 @@ export function smallTapTargets(page: Page, min = MIN_TAP_TARGET): Promise<Small
 					height = Math.max(height, box.height);
 				}
 			}
-			const labels = (el as HTMLInputElement).labels ?? [];
+			const labels = [...((el as HTMLInputElement).labels ?? [])];
 			const wrapping = el.closest('label');
-			for (const label of [...labels, ...(wrapping ? [wrapping] : [])]) {
+			if (wrapping?.control === el && !labels.includes(wrapping)) labels.push(wrapping);
+			for (const label of labels) {
 				const box = label.getBoundingClientRect();
 				width = Math.max(width, Math.max(rect.right, box.right) - Math.min(rect.left, box.left));
 				height = Math.max(height, Math.max(rect.bottom, box.bottom) - Math.min(rect.top, box.top));
@@ -102,7 +104,7 @@ export function smallTapTargets(page: Page, min = MIN_TAP_TARGET): Promise<Small
 		function inRunningText(el: Element): boolean {
 			if (el.tagName !== 'A') return false;
 			const parent = el.parentElement;
-			if (!parent || !['P', 'LI', 'SPAN', 'SMALL'].includes(parent.tagName)) return false;
+			if (!parent || !['P', 'LI'].includes(parent.tagName)) return false;
 			return [...parent.childNodes].some(
 				node => node !== el && node.nodeType === Node.TEXT_NODE && node.textContent?.trim()
 			);
@@ -121,7 +123,6 @@ export function smallTapTargets(page: Page, min = MIN_TAP_TARGET): Promise<Small
 		const found: { name: string; width: number; height: number }[] = [];
 		for (const el of document.querySelectorAll(CONTROLS)) {
 			if (!visible(el) || inRunningText(el)) continue;
-			if (el.parentElement?.closest(CONTROLS)) continue;
 			const { width, height } = hitBox(el);
 			if (width + 0.5 < min || height + 0.5 < min) {
 				found.push({ name: nameOf(el), width: Math.round(width), height: Math.round(height) });

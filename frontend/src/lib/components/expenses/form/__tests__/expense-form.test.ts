@@ -890,6 +890,10 @@ describe('ExpenseForm edit mode', () => {
 		expect(field('amount').closest('fieldset')?.className).toContain(
 			'[&_button[aria-haspopup]:disabled]:opacity-100'
 		);
+		const chip = screen.getByRole('radio', { name: /^Maintenance/ });
+		for (let el: Element | null = chip; el; el = el.parentElement) {
+			expect(el.getAttribute('class') ?? '').not.toMatch(/opacity-50/);
+		}
 		await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
 		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/expenses'));
 		expect(updateExpense).not.toHaveBeenCalled();

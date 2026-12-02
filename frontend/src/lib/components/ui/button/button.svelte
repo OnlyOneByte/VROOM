@@ -22,10 +22,10 @@
 			},
 			size: {
 				default: 'h-10 px-4 has-[>svg]:px-3.5',
-				sm: 'h-8 pointer-coarse:h-10 gap-1.5 px-3 text-[13px] has-[>svg]:px-2.5',
+				sm: 'h-8 pointer-coarse:min-h-10 gap-1.5 px-3 text-[13px] has-[>svg]:px-2.5',
 				lg: 'h-10 px-5 text-[15px] has-[>svg]:px-4',
 				icon: 'size-10',
-				'icon-sm': 'size-8 pointer-coarse:size-10',
+				'icon-sm': 'size-8 pointer-coarse:min-h-10 pointer-coarse:min-w-10',
 				'icon-lg': 'size-10'
 			}
 		},
