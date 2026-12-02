@@ -2,7 +2,7 @@
 	import { formatDateWith } from '#lib/utils/formatters.ts';
 	import { onMount } from 'svelte';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
-	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import PageHeader from '#lib/components/common/page-header.svelte';
 	import { page } from '$app/state';
 	import { browser } from '$app/env';
@@ -64,7 +64,11 @@
 	let linkingProvider = $state<string | null>(null);
 	let sessionsCard = $state<ReturnType<typeof SessionsCard>>();
 	let activityCard = $state<ReturnType<typeof AccountActivityCard>>();
-	const importActivityCard = () => import('#lib/components/profile/account-activity-card.svelte');
+	const importActivityCard = () =>
+		import('#lib/components/profile/account-activity-card.svelte').catch((err: unknown) => {
+			logLoadFailure(err, 'load the Recent activity card');
+			throw err;
+		});
 	let activityCardRetry = $state<ReturnType<typeof importActivityCard>>();
 	const activityCardModule = $derived(
 		browser && !demo
@@ -417,22 +421,22 @@
 				onChange={() => activityCard?.load()}
 			/>
 
-			{#await activityCardModule then { default: ActivityCard }}
-				<ActivityCard
-					bind:this={activityCard}
-					providers={methodNames}
-					onChange={() => sessionsCard?.load()}
-				/>
-			{:catch}
-				<div>
+			<div class="empty:hidden">
+				{#await activityCardModule then { default: ActivityCard }}
+					<ActivityCard
+						bind:this={activityCard}
+						providers={methodNames}
+						onChange={() => sessionsCard?.load()}
+					/>
+				{:catch}
 					<LoadErrorCard
 						title="Couldn't load Recent activity"
 						message="Check your connection, then try again."
 						onRetry={retryActivityCard}
 						onRecovered={() => document.getElementById('recent-activity-title')?.focus()}
 					/>
-				</div>
-			{/await}
+				{/await}
+			</div>
 		{/if}
 
 		<Card variant="section">

@@ -67,12 +67,18 @@ describe('Profile Recent activity', () => {
 		expect(screen.getByText("Couldn't load Recent activity")).toBeInTheDocument();
 	});
 
-	test('a Retry that works shows the card and moves focus to its heading', async () => {
-		render(ProfilePage);
+	test('a Retry that works shows the card and focuses its heading, even with Sessions failed too', async () => {
+		authApi.getSessions.mockRejectedValueOnce(new Error('offline'));
+		const main = document.body.appendChild(document.createElement('main'));
+		render(ProfilePage, { target: main });
 		await screen.findByText("Couldn't load Recent activity");
+		await screen.findByText("Couldn't load your sessions");
 
 		mocks.fails = false;
-		await pressRetry();
+		const retries = screen.getAllByRole('button', { name: /Retry/ });
+		const retry = retries[retries.length - 1]!;
+		retry.focus();
+		await fireEvent.click(retry);
 
 		const heading = await screen.findByRole(
 			'heading',
@@ -83,5 +89,6 @@ describe('Profile Recent activity', () => {
 		await vi.waitFor(() => expect(document.activeElement).toBe(heading));
 		expect(mocks.requested).toBe(2);
 		expect(authApi.getAccountEvents).toHaveBeenCalledTimes(1);
+		main.remove();
 	});
 });
