@@ -5,10 +5,12 @@ import { appContext } from '../../app-context';
 import { auditEvents, roles, users } from '../../db/schema';
 import { requireAuth } from '../../middleware';
 import { authorize, serverResource } from '../../permissions/authorize';
+import { requestResolver } from '../../permissions/grants';
 import { zValidator } from '../../utils/validation';
 import { AUDIT_ACTIONS, AUDIT_PAGE_SIZE } from './audit-log';
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
+const ACCOUNTS_READ = 'server.users.read';
 
 const pageSchema = z.object({
   before: z
@@ -17,7 +19,11 @@ const pageSchema = z.object({
     .optional(),
   action: z.enum(AUDIT_ACTIONS as [string, ...string[]]).optional(),
   actor: z.string().regex(ID).optional(),
-  until: z.coerce.number().int().min(0).max(999_999_999_999).optional(),
+  until: z
+    .string()
+    .regex(/^\d{1,12}$/)
+    .transform(Number)
+    .optional(),
 });
 
 type PageQuery = z.infer<typeof pageSchema>;
@@ -44,20 +50,35 @@ function filtersOf(query: PageQuery) {
   );
 }
 
-const actorName = sql<
-  string | null
->`(select ${users.displayName} from ${users} where ${users.id} = ${auditEvents.actorUserId})`;
+const roleName = sql`(select ${roles.name} from ${roles} where ${roles.id} = ${auditEvents.targetId})`;
 
-const targetName = sql<string | null>`case ${auditEvents.targetType}
-  when 'user' then (select ${users.displayName} from ${users} where ${users.id} = ${auditEvents.targetId})
-  when 'role' then (select ${roles.name} from ${roles} where ${roles.id} = ${auditEvents.targetId})
-  end`;
+function namesFor(seesAccounts: boolean) {
+  if (!seesAccounts) {
+    return {
+      actorName: sql<string | null>`null`,
+      targetName: sql<
+        string | null
+      >`case ${auditEvents.targetType} when 'role' then ${roleName} end`,
+    };
+  }
+  return {
+    actorName: sql<
+      string | null
+    >`(select ${users.displayName} from ${users} where ${users.id} = ${auditEvents.actorUserId})`,
+    targetName: sql<string | null>`case ${auditEvents.targetType}
+      when 'user' then (select ${users.displayName} from ${users} where ${users.id} = ${auditEvents.targetId})
+      when 'role' then ${roleName}
+      end`,
+  };
+}
 
 export const auditRoutes = new Hono();
 
 auditRoutes.use('*', requireAuth);
 
 auditRoutes.get('/audit', authorize(serverResource), zValidator('query', pageSchema), async (c) => {
+  const seesAccounts = requestResolver(c).can(ACCOUNTS_READ, { kind: 'server' }).allow;
+  const { actorName, targetName } = namesFor(seesAccounts);
   const rows = await appContext()
     .asyncDb.select({
       id: auditEvents.id,

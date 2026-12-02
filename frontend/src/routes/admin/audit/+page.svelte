@@ -46,32 +46,41 @@
 		until: until ? endOfDaySeconds(until) : undefined
 	});
 	let filtered = $derived(action !== ANY || actor !== ANY || until !== undefined);
+	let showFilters = $derived(filtered || events === null || events.length > 0);
+
+	let generation = 0;
 
 	async function load() {
+		const mine = ++generation;
 		loadError = null;
 		events = null;
-		const asked = query;
+		next = null;
+		loadingMore = false;
 		try {
-			const page = await adminApi.listAudit(asked);
-			if (asked !== query) return;
+			const page = await adminApi.listAudit(query);
+			if (mine !== generation) return;
 			events = page.events;
 			next = page.next;
 		} catch (e) {
-			loadError = userFacingErrorMessage(e);
+			if (mine === generation) loadError = userFacingErrorMessage(e);
 		}
 	}
 
 	async function loadMore() {
 		if (!next || loadingMore) return;
+		const mine = generation;
 		loadingMore = true;
 		try {
 			const page = await adminApi.listAudit({ ...query, before: next });
+			if (mine !== generation) return;
 			events = [...(events ?? []), ...page.events];
 			next = page.next;
 		} catch (error) {
-			handleErrorWithNotification(error, "Couldn't load more of the audit log");
+			if (mine === generation) {
+				handleErrorWithNotification(error, "Couldn't load more of the audit log");
+			}
 		} finally {
-			loadingMore = false;
+			if (mine === generation) loadingMore = false;
 		}
 	}
 
@@ -129,7 +138,7 @@
 	onAllowed={start}
 >
 	<div class="space-y-4">
-		{#if !roomy.current}
+		{#if showFilters && !roomy.current}
 			<Button
 				variant="outline"
 				size="lg"
@@ -145,7 +154,7 @@
 		<div
 			id="audit-filters"
 			class="grid gap-3 sm:grid-cols-3"
-			hidden={!roomy.current && !filtersOpen}
+			hidden={!showFilters || (!roomy.current && !filtersOpen)}
 		>
 			<div class="space-y-2">
 				<Label for="audit-action">What happened</Label>

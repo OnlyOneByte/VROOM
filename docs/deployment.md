@@ -845,7 +845,7 @@ Admin actions are recorded in an audit log. Anyone whose role holds `server.audi
 
 Each row has the time, who acted (or "system"), what they did and to whom. It never holds email addresses, network addresses or tokens.
 
-In the app it is on **More → Admin → Audit log** (`/admin/audit`), with filters for what happened, who did it (shown to those who can also see accounts) and a last day. The API takes the same filters as `action`, `actor` (an account id) and `until` (a Unix time in seconds), and lists the current display name of who acted and of the account or role acted on.
+In the app it is on **More → Admin → Audit log** (`/admin/audit`), with filters for what happened, who did it (shown to those who can also see accounts) and a last day. The API takes the same filters as `action`, `actor` (an account id) and `until` (a Unix time in seconds), and names the role acted on. The current display names of who acted and of the account acted on are included only for readers who can also see accounts (`server.users.read`), since a display name can be an email address when a sign-in provider sends no name.
 
 Rows are append-only: the app cannot change or remove them, and the database refuses to. They are **kept forever**. If an admin's account is deleted, their rows stay and show no actor. The audit log is not part of anyone's backup, and a restore never writes to it.
 

@@ -78,6 +78,42 @@ describe('Audit log page', () => {
 		expect(within(screen.getByTestId('audit-list')).getAllByRole('listitem')).toHaveLength(2);
 	});
 
+	test('an older page that lands after the filter changed is dropped', async () => {
+		let finishOlder = (_: { events: AuditEvent[]; next: string | null }) => {};
+		admin.listAudit.mockImplementation(async q => {
+			if (q.before) return new Promise(resolve => (finishOlder = resolve));
+			if (q.action) return { events: [event('f1', { targetName: 'Filtered' })], next: 'f:1' };
+			return { events: [event('e1')], next: '1:e1' };
+		});
+		render(AuditPage);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Filters' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Show older' }));
+		const trigger = screen.getByLabelText('What happened');
+		await fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
+		await fireEvent.pointerUp(trigger, { button: 0, pointerType: 'mouse' });
+		const option = await screen.findByRole('option', { name: 'Account turned off' });
+		await fireEvent.pointerUp(option, { button: 0, pointerType: 'mouse' });
+		await fireEvent.click(option);
+		expect(await screen.findByText('Filtered turned off')).toBeInTheDocument();
+
+		finishOlder({ events: [event('old', { targetName: 'Stale' })], next: null });
+		await new Promise(resolve => setTimeout(resolve, 0));
+		expect(screen.queryByText('Stale turned off')).toBeNull();
+		expect(screen.getByRole('button', { name: 'Show older' })).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+		expect(admin.listAudit).toHaveBeenLastCalledWith(
+			expect.objectContaining({ action: 'account.disabled', before: 'f:1' })
+		);
+	});
+
+	test('an empty log hides the filters', async () => {
+		admin.listAudit.mockResolvedValue({ events: [], next: null });
+		render(AuditPage);
+		await screen.findByTestId('audit-empty');
+		expect(screen.queryByRole('button', { name: 'Filters' })).toBeNull();
+		expect(document.getElementById('audit-filters')).toHaveAttribute('hidden');
+	});
+
 	test('an empty log and an empty filter say different things', async () => {
 		admin.listAudit.mockResolvedValue({ events: [], next: null });
 		render(AuditPage);

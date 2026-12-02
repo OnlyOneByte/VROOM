@@ -84,5 +84,18 @@ describe('Postgres migration 0021: audit log filter indexes', () => {
       'audit_events_action_idx',
       'audit_events_actor_idx',
     ]);
+
+    await db.exec('SET enable_seqscan = off; SET enable_bitmapscan = off');
+    for (const [column, index] of [
+      ['action', 'audit_events_action_idx'],
+      ['actor_user_id', 'audit_events_actor_idx'],
+    ]) {
+      const plan = await db.query<{ 'QUERY PLAN': string }>(
+        `EXPLAIN SELECT * FROM audit_events WHERE ${column} = 'x' ORDER BY occurred_at DESC, id DESC LIMIT 51`
+      );
+      const text = plan.rows.map((row) => row['QUERY PLAN']).join('\n');
+      expect(text).toContain(index);
+      expect(text).not.toContain('Sort');
+    }
   });
 });
