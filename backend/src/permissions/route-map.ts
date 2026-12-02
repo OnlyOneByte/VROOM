@@ -245,6 +245,7 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'DELETE /api/v1/admin/pending-accounts/:id': 'server.signup.manage',
   'GET /api/v1/admin/users': 'server.users.read',
   'GET /api/v1/admin/health': 'server.health.read',
+  'GET /api/v1/admin/server-settings': 'server.settings.read',
   'POST /api/v1/admin/users/:id/disable': 'server.users.manage',
   'POST /api/v1/admin/users/:id/enable': 'server.users.manage',
   'POST /api/v1/admin/users/:id/sessions/end': 'server.users.manage',

@@ -15,7 +15,7 @@ export const SERVER_PERMISSIONS = definePermissions({
   },
   'server.roles.manage': { label: 'Create roles and assign them', scope: 'server' },
   'server.signup.manage': { label: 'Choose who can sign up', scope: 'server' },
-  'server.settings.read': { label: 'See server settings', scope: 'server', planned: true },
+  'server.settings.read': { label: 'See server settings', scope: 'server' },
   'server.settings.write': {
     label: 'Change server settings',
     scope: 'server',
