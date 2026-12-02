@@ -537,20 +537,44 @@ describe('ExpenseForm quick add', () => {
 		expect(categoryButton('Misc').getAttribute('aria-checked')).toBe('true');
 	});
 
-	test('on a phone the vehicle and Split share their own row; the rest wraps with the normal gap', async () => {
+	test('quick add groups the vehicle and date, a labelled category row, then Split and Scan as tools', async () => {
 		await renderCreate();
 
-		const row = await screen.findByTestId('quick-vehicle-row');
-		expect(row).toHaveClass('basis-full', 'gap-2', 'sm:contents');
-		expect(row.parentElement).toHaveClass('flex-wrap', 'gap-2');
-		expect(row.parentElement?.className).not.toMatch(/gap-y-0/);
-		expect(row.querySelector('#vehicle')).not.toBeNull();
-		expect(within(row).getByRole('button', { name: 'Split cost across vehicles' })).toBeTruthy();
-		expect(row.querySelector('#date')).toBeNull();
+		const context = await screen.findByTestId('expense-context-row');
+		expect(context.querySelector('#vehicle')).not.toBeNull();
+		expect(context.querySelector('#date')).not.toBeNull();
+		expect(context.className).not.toMatch(/justify-center/);
+		expect(
+			within(context).queryByRole('button', { name: 'Split cost across vehicles' })
+		).toBeNull();
+
+		expect(screen.getByRole('radiogroup', { name: 'Category *' })).toBeVisible();
+		expect(screen.getByText('Category *')).not.toHaveClass('sr-only');
+
+		const tools = screen.getByTestId('expense-tools-row');
+		const split = within(tools).getByRole('button', { name: 'Split cost across vehicles' });
+		expect(split).toHaveClass('hover:bg-sunk', 'h-10');
+		expect(split).not.toHaveClass('border');
+		expect(split.textContent?.trim()).toBe('Split');
+		expect(within(tools).getByTestId('receipt-scan-button')).toBeTruthy();
 
 		await fireEvent.click(categoryButton('Fuel'));
-		expect(screen.queryByTestId('quick-vehicle-row')).toBeNull();
-		expect(document.getElementById('vehicle')).not.toBeNull();
+		expect(
+			within(screen.getByTestId('expense-tools-row')).queryByRole('button', {
+				name: 'Split cost across vehicles'
+			})
+		).toBeNull();
+	});
+
+	test('only Save expense is filled: the vehicle chip and the chosen category are not', async () => {
+		await renderCreate();
+		await fireEvent.click(categoryButton('Misc'));
+
+		const vehicle = document.getElementById('vehicle') as HTMLElement;
+		expect(vehicle.className).not.toMatch(/(^|\s)bg-primary(\s|$)/);
+		const misc = categoryButton('Misc');
+		expect(misc.className).not.toMatch(/(^|\s)bg-primary(\s|$)/);
+		expect(misc.className).toMatch(/bg-accent-fill\/15/);
 	});
 
 	test('a category in the URL wins over the remembered one', async () => {
@@ -560,6 +584,46 @@ describe('ExpenseForm quick add', () => {
 
 		expect(categoryButton('Fuel').getAttribute('aria-checked')).toBe('true');
 		expect(categoryButton('Misc').getAttribute('aria-checked')).toBe('false');
+	});
+
+	test('with nothing remembered on this device, the vehicle\u2019s latest entry picks the category', async () => {
+		getExpensesByVehicle.mockResolvedValue({
+			data: [
+				{ ...EXISTING, id: 'old', category: 'fuel', date: dateOnlyToISO('2026-05-01') },
+				{ ...EXISTING, id: 'new', category: 'maintenance', date: dateOnlyToISO('2026-06-01') }
+			]
+		});
+
+		await renderCreate();
+
+		await vi.waitFor(() =>
+			expect(categoryButton('Maintenance').getAttribute('aria-checked')).toBe('true')
+		);
+		expect(categoryButton('Fuel').getAttribute('aria-checked')).toBe('false');
+	});
+
+	test('a category remembered on this device wins over the vehicle\u2019s latest entry', async () => {
+		await saveMisc();
+		getExpensesByVehicle.mockResolvedValue({
+			data: [{ ...EXISTING, id: 'new', category: 'maintenance', date: dateOnlyToISO('2026-06-01') }]
+		});
+
+		await renderCreate();
+		await vi.waitFor(() => expect(getExpensesByVehicle).toHaveBeenCalledWith('v1', { limit: 100 }));
+
+		expect(categoryButton('Misc').getAttribute('aria-checked')).toBe('true');
+		expect(categoryButton('Maintenance').getAttribute('aria-checked')).toBe('false');
+	});
+
+	test('a category in the URL wins over the vehicle\u2019s latest entry', async () => {
+		getExpensesByVehicle.mockResolvedValue({
+			data: [{ ...EXISTING, id: 'new', category: 'maintenance', date: dateOnlyToISO('2026-06-01') }]
+		});
+
+		await renderCreate({ preselectedCategory: 'financial' });
+		await vi.waitFor(() => expect(getExpensesByVehicle).toHaveBeenCalledWith('v1', { limit: 100 }));
+
+		expect(categoryButton('Financial').getAttribute('aria-checked')).toBe('true');
 	});
 
 	test('switching vehicle swaps a remembered category for that vehicle\u2019s own', async () => {

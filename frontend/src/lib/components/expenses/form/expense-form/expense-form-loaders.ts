@@ -281,6 +281,7 @@ export async function loadAllVehicleExpenses(state: ExpenseFormState): Promise<E
 		if (isCurrent()) {
 			state.allVehicleExpenses = result.data;
 			state.refreshMileageError();
+			state.applyRememberedCategory(result.data);
 		}
 		return null;
 	} catch (error) {

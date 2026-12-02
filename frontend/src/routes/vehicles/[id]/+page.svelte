@@ -293,7 +293,7 @@
 	);
 	let showAddExpenseAction = $derived(canWrite && activeTab !== 'odometer');
 	let addExpenseHref = $derived(
-		`${resolve(routes.expenseNew)}?vehicleId=${vehicleId}&returnTo=${resolve(paramRoutes.vehicle, { id: vehicleId })}`
+		`${resolve(routes.expenseNew)}?vehicleId=${vehicleId}${activeTab === 'loan' ? '&category=financial' : ''}&returnTo=${resolve(paramRoutes.vehicle, { id: vehicleId })}`
 	);
 
 	let nextUp = $derived(

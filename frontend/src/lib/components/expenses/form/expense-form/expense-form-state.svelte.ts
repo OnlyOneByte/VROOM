@@ -205,10 +205,12 @@ export class ExpenseFormState {
 		this.handleBlur('category');
 	};
 
-	applyRememberedCategory = () => {
+	applyRememberedCategory = (history: readonly { date: string; category: string }[] = []) => {
 		if (this.isEditMode || this.queuedExpense || this.isSplit) return;
 		if (this.formData.category && !this.categoryFromMemory) return;
-		const remembered = readQuickAddMemory().categoryByVehicle[this.formData.vehicleId];
+		const remembered =
+			readQuickAddMemory().categoryByVehicle[this.formData.vehicleId] ??
+			history.reduce((a, b) => (b.date > a.date ? b : a), history[0]!)?.category;
 		if (!remembered || remembered === this.formData.category) return;
 		this.applyCategory(remembered);
 		this.categoryFromMemory = true;
