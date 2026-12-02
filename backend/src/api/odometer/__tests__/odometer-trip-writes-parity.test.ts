@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { asc, eq } from 'drizzle-orm';
-import { appContext } from '../../../app-context';
+import { appContext, repos } from '../../../app-context';
 import { odometerEntries, trips } from '../../../db/schema';
 import * as grants from '../../../permissions/grants';
 import * as routeGuard from '../../../permissions/route-guard';
@@ -12,6 +12,7 @@ import {
 } from '../../../test-helpers/http-client';
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { seedVehicle } from '../../../test-helpers/seed';
+import * as tripService from '../../trips/service';
 
 let ctx: TestApp;
 let editor: Invitee;
@@ -48,6 +49,9 @@ const steps: Step[] = [
   trip(5_100, 5_150, '2025-01-12'),
   trip(4_900, 4_950, '2025-01-15'),
   trip(5_300, 5_400, '2025-01-14'),
+  reading(6_000, '2025-02-01'),
+  trip(5_900, 6_000, '2025-02-01'),
+  trip(6_000, 6_100, '2025-02-03'),
 ];
 
 beforeEach(async () => {
@@ -77,7 +81,15 @@ async function withSpies<T>(spies: (() => { mockRestore(): void })[], run: () =>
 const paths: ((run: () => Promise<unknown>) => Promise<unknown>)[] = [
   (run) => run(),
   (run) => withSpies([() => spyOn(routeGuard, 'defersSession').mockReturnValue(false)], run),
-  (run) => withSpies([() => spyOn(grants, 'carAtCheck').mockReturnValue(undefined)], run),
+  (run) =>
+    withSpies(
+      [
+        () => spyOn(grants, 'carAtCheck').mockReturnValue(undefined),
+        () => spyOn(repos().odometer, 'createIfClearlyInOrder').mockResolvedValue(null),
+        () => spyOn(tripService.oneStatementTrip, 'create').mockResolvedValue(null),
+      ],
+      run
+    ),
 ];
 
 function comparable(car: string, status: number, body: unknown) {
@@ -89,7 +101,12 @@ function comparable(car: string, status: number, body: unknown) {
 
 async function storedState(car: string) {
   const entries = await appContext()
-    .asyncDb.select({ odometer: odometerEntries.odometer, at: odometerEntries.recordedAt })
+    .asyncDb.select({
+      odometer: odometerEntries.odometer,
+      at: odometerEntries.recordedAt,
+      note: odometerEntries.note,
+      tripId: odometerEntries.sourceTripId,
+    })
     .from(odometerEntries)
     .where(eq(odometerEntries.vehicleId, car))
     .orderBy(asc(odometerEntries.recordedAt), asc(odometerEntries.odometer));
@@ -98,7 +115,18 @@ async function storedState(car: string) {
     .from(trips)
     .where(eq(trips.vehicleId, car))
     .orderBy(asc(trips.startOdometer));
-  return { entries, trips: tripRows };
+  const tripIds = await appContext()
+    .asyncDb.select({ id: trips.id, start: trips.startOdometer })
+    .from(trips)
+    .where(eq(trips.vehicleId, car));
+  const startOf = new Map(tripIds.map((t) => [t.id, t.start]));
+  return {
+    entries: entries.map(({ tripId, ...entry }) => ({
+      ...entry,
+      linkedTrip: tripId === null ? null : (startOf.get(tripId) ?? 'missing'),
+    })),
+    trips: tripRows,
+  };
 }
 
 describe('odometer and trip writes', () => {

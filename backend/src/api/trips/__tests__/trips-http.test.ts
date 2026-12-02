@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { sql } from 'drizzle-orm';
 import { repos } from '../../../app-context';
+import { odometerEntries } from '../../../db/schema';
 import {
   createTestApp,
   type DataEnvelope,
@@ -280,10 +282,16 @@ describe('POST /api/v1/trips (create)', () => {
 
   test('a failing odometer write rolls the trip back, so a retry cannot duplicate it', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Toyota', model: 'Camry', year: 2022 });
-    const original = repos().odometer.createFromTrip;
-    repos().odometer.createFromTrip = () => {
+    const odometer = repos().odometer;
+    const original = odometer.createFromTrip;
+    const originalStatements = odometer.tripEntryStatements;
+    odometer.createFromTrip = () => {
       throw new Error('simulated DB hiccup in createFromTrip');
     };
+    odometer.tripEntryStatements = (entry, created) => ({
+      ...originalStatements.call(odometer, entry, created),
+      insert: sql`insert into ${odometerEntries} (id) select cast(1 / 0 as text) from ${created}`,
+    });
     try {
       const res = await ctx.authed(
         'POST',
@@ -300,7 +308,8 @@ describe('POST /api/v1/trips (create)', () => {
       ).n;
       expect(n).toBe(0);
     } finally {
-      repos().odometer.createFromTrip = original;
+      odometer.createFromTrip = original;
+      odometer.tripEntryStatements = originalStatements;
     }
   });
 });

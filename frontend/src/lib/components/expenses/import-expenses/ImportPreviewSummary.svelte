@@ -62,6 +62,18 @@
 			</Alert>
 		{/if}
 
+		{#if preview.notices?.length}
+			<Alert role="status" class="mt-3" data-testid="import-notices">
+				<AlertDescription>
+					<ul class="space-y-1">
+						{#each preview.notices as notice, index (index)}
+							<li>{notice}</li>
+						{/each}
+					</ul>
+				</AlertDescription>
+			</Alert>
+		{/if}
+
 		{#if errorRows.length > 0}
 			<div class="mt-3 max-h-40 space-y-1.5 overflow-y-auto border-t pt-3">
 				{#each errorRows as row (row.row)}
