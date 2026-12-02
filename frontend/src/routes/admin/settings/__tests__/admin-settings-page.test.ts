@@ -168,6 +168,7 @@ describe('Server settings private network list', () => {
 		await fireEvent.click(follow);
 		expect(follow).toHaveAttribute('aria-disabled', 'true');
 		expect(follow).toHaveFocus();
+		expect(screen.getByRole('status')).toHaveTextContent('Saving…');
 		await fireEvent.click(follow);
 		expect(changePrivateNetwork).toHaveBeenCalledTimes(1);
 		finish({
@@ -176,6 +177,8 @@ describe('Server settings private network list', () => {
 			privateNetwork: { locked: false, narrowed: false }
 		});
 		expect(await screen.findByText('Follows the environment.')).toBeInTheDocument();
+		await waitFor(() => expect(screen.getByLabelText('Allowed addresses')).toHaveFocus());
+		expect(screen.queryByRole('status')).toBeNull();
 	});
 
 	test('a role without the private network permission sees it read-only', async () => {
