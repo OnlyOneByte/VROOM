@@ -119,7 +119,7 @@ describe('ExpenseSearchFilters: the Filters sheet', () => {
 			filters: { tags: ['tolls'] }
 		});
 		expect(screen.getByRole('button', { name: 'Remove tag tolls' })).toBeInTheDocument();
-		await fireEvent.click(screen.getByRole('button', { name: 'Clear', exact: true }));
+		await fireEvent.click(screen.getByRole('button', { name: /^Clear$/ }));
 		expect(onCategoryChange).toHaveBeenCalledWith('');
 		expect(onClearFilters).not.toHaveBeenCalled();
 		expect(screen.queryByRole('button', { name: 'Remove tag tolls' })).toBeNull();
