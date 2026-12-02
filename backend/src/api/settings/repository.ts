@@ -1,4 +1,4 @@
-import { and, eq, getTableColumns, inArray, sql, type Table } from 'drizzle-orm';
+import { and, eq, getTableColumns, inArray, type SQL, sql, type Table } from 'drizzle-orm';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { insertSelectFields, jsonAddMissingEntries, jsonMergePatch } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
@@ -24,6 +24,10 @@ import { type BackupTables, MONEY_CENTS_FIELDS, rescaleMoneyTables } from '../sy
 
 export const DEFAULT_CURRENCY = 'USD';
 
+export function ownerCurrencyIs(ownerId: string, currency: string): SQL {
+  return sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${ownerId}), ${DEFAULT_CURRENCY}) = ${currency}`;
+}
+
 export async function insertIfCurrency<R>(
   db: AsyncHandle,
   table: Table,
@@ -31,7 +35,6 @@ export async function insertIfCurrency<R>(
   ownerId: string,
   currency: string
 ): Promise<R | null> {
-  const ownerCurrency = sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${users.id}), ${DEFAULT_CURRENCY})`;
   const rows = (await db
     .insert(table as never)
     .select(
@@ -39,7 +42,7 @@ export async function insertIfCurrency<R>(
         qb
           .select(insertSelectFields(table, data))
           .from(users)
-          .where(and(eq(users.id, ownerId), sql`${ownerCurrency} = ${currency}`)) as never
+          .where(and(eq(users.id, ownerId), ownerCurrencyIs(ownerId, currency))) as never
     )
     .returning()) as R[];
   return rows[0] ?? null;
