@@ -125,12 +125,13 @@ describe('keyboardAware', () => {
 		const marks: boolean[] = [];
 		const observer = new MutationObserver(() => marks.push(bar.hasAttribute('data-keyboard-open')));
 		observer.observe(bar, { attributes: true, attributeFilter: ['data-keyboard-open'] });
-		for (const [h, visible] of [
+		const unfocusedResizes: [number, number][] = [
 			[300, 300],
 			[SCREEN, SCREEN],
 			[SCREEN, SCREEN - KEYBOARD],
 			[500, 200]
-		]) {
+		];
+		for (const [h, visible] of unfocusedResizes) {
 			setWindow(1024, h);
 			viewport.height = visible;
 			viewport.dispatchEvent(new Event('resize'));
@@ -157,14 +158,16 @@ describe('keyboardAware', () => {
 	});
 
 	describe('rotating a phone with a field focused', () => {
-		// Portrait 375 x 800 with 60 px of browser bars on an 860 px tall screen.
-		const LANDSCAPE = 375 - 60;
+		const PHONE_WIDTH = 375;
+		const PHONE_SCREEN_HEIGHT = 860;
+		const BROWSER_BARS = PHONE_SCREEN_HEIGHT - SCREEN;
+		const LANDSCAPE = PHONE_WIDTH - BROWSER_BARS;
 		const restart = (coarse: boolean) => {
 			action.destroy();
 			vi.stubGlobal('matchMedia', (q: string) => ({
 				matches: coarse && q === '(pointer: coarse)'
 			}));
-			setWindow(375, SCREEN);
+			setWindow(PHONE_WIDTH, SCREEN);
 			action = keyboardAware(bar);
 		};
 		const resizeTo = (w: number, h: number, visible = h) => {
@@ -176,19 +179,19 @@ describe('keyboardAware', () => {
 		test('the keyboard is still caught in the new orientation, and on rotating back', async () => {
 			restart(true);
 			field.focus();
-			resizeTo(375, SCREEN - KEYBOARD);
+			resizeTo(PHONE_WIDTH, SCREEN - KEYBOARD);
 			await frames();
 			expect(bar).toHaveAttribute('data-keyboard-open');
 
-			resizeTo(860, LANDSCAPE - 200);
+			resizeTo(PHONE_SCREEN_HEIGHT, LANDSCAPE - 200);
 			await frames();
 			expect(bar).toHaveAttribute('data-keyboard-open');
 
-			resizeTo(860, LANDSCAPE);
+			resizeTo(PHONE_SCREEN_HEIGHT, LANDSCAPE);
 			await frames();
 			expect(bar).not.toHaveAttribute('data-keyboard-open');
 
-			resizeTo(375, SCREEN - KEYBOARD);
+			resizeTo(PHONE_WIDTH, SCREEN - KEYBOARD);
 			await frames();
 			expect(bar).toHaveAttribute('data-keyboard-open');
 		});
@@ -196,7 +199,7 @@ describe('keyboardAware', () => {
 		test('with a mouse, a window resize is not taken for a rotation', async () => {
 			restart(false);
 			field.focus();
-			resizeTo(860, LANDSCAPE - 200);
+			resizeTo(PHONE_SCREEN_HEIGHT, LANDSCAPE - 200);
 			await frames();
 
 			expect(bar).not.toHaveAttribute('data-keyboard-open');
