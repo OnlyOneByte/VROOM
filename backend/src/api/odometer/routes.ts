@@ -9,7 +9,9 @@ import {
   authorize,
   type ResourceOf,
   vehicleEntry,
+  vehicleEntryActions,
   vehicleParam,
+  withActions,
 } from '../../permissions/authorize';
 import { carAtCheck, requestResolver } from '../../permissions/grants';
 import { buildPaginatedResponse, clampPagination } from '../../utils/pagination';
@@ -25,7 +27,6 @@ import {
 } from '../../utils/validation';
 import { seesFinancials, vehicleAccess } from '../../utils/vehicle-access';
 import { attributedDriver, memberView } from '../drivers/attribution';
-import { vehicleEntryActions, withActions } from '../expenses/entry-actions';
 import { assertOdometerInOrder } from '../expenses/repository';
 import type { OdometerCheck } from '../expenses/validation';
 import { deleteWithPhotos } from '../photos/photo-service';

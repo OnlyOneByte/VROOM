@@ -11,6 +11,7 @@ import {
   queryVehicleOrOwnAccount,
   type ResourceOf,
   vehicleEntry,
+  vehicleEntryActions,
 } from '../../permissions/authorize';
 import { carAtCheck, loadResolver, vehicleResources } from '../../permissions/grants';
 import { DEFAULT_UNIT_PREFERENCES, parseUnitPreferences } from '../../types';
@@ -21,7 +22,6 @@ import { convertDistance } from '../../utils/unit-conversions';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { readableVehiclesAtCheck, vehicleAccess } from '../../utils/vehicle-access';
 import { attributedDriver, hideDriverFields } from '../drivers/attribution';
-import { vehicleEntryActions } from '../expenses/entry-actions';
 import { createTrip, deleteTrip, updateTrip } from './service';
 import {
   createTripSchema,

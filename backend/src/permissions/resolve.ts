@@ -2,6 +2,7 @@ import { createMongoAbility, type MongoAbility, type RawRuleOf } from '@casl/abi
 import { type PackRule, packRules } from '@casl/ability/extra';
 import { ScopeNotLoadedError } from '../errors';
 import { PERMISSION_REGISTRY } from './registry';
+import { ROLE_REACH } from './roles';
 import { type PermissionScope, parsePermissionId } from './vocabulary';
 
 export interface Actor {
@@ -58,9 +59,6 @@ type ScopeState =
   | { kind: 'hidden' }
   | { kind: 'owner'; rules: Rule[] }
   | { kind: 'rules'; rules: Rule[]; ability: Ability; roles: readonly HeldRole[] };
-
-const SERVER_REACH: readonly PermissionScope[] = ['server', 'account'];
-const VEHICLE_REACH: readonly PermissionScope[] = ['vehicle'];
 
 function transitiveClosure(edges: (id: string) => readonly string[], start: string): Set<string> {
   const seen = new Set<string>([start]);
@@ -206,7 +204,7 @@ export function createResolver(actor: Actor, source: GrantSource): Resolver {
 
   const serverState = (): ScopeState => {
     const grants = source.serverGrants(actor.userId);
-    return rulesState(buildRules(grants, SERVER_REACH), grants.roles);
+    return rulesState(buildRules(grants, ROLE_REACH.server), grants.roles);
   };
 
   const vehicleState = (vehicleId: string): ScopeState => {
@@ -214,7 +212,7 @@ export function createResolver(actor: Actor, source: GrantSource): Resolver {
     if (!facts) return { kind: 'hidden' };
     if (facts.owner && !actor.demo) return { kind: 'owner', rules: OWNER_RULES };
     if (facts.member) {
-      return rulesState(buildRules(facts.grants, VEHICLE_REACH), facts.grants.roles);
+      return rulesState(buildRules(facts.grants, ROLE_REACH.vehicle), facts.grants.roles);
     }
     const demoRoles =
       facts.demoGarage || facts.owner
@@ -225,7 +223,10 @@ export function createResolver(actor: Actor, source: GrantSource): Resolver {
       ...role,
       permissions: role.permissions.filter((p) => parsePermissionId(p)?.action === 'read'),
     }));
-    return rulesState(buildRules({ roles: demoReads, overrides: [] }, VEHICLE_REACH), demoReads);
+    return rulesState(
+      buildRules({ roles: demoReads, overrides: [] }, ROLE_REACH.vehicle),
+      demoReads
+    );
   };
 
   const stateFor = (resource: Resource): ScopeState => {
