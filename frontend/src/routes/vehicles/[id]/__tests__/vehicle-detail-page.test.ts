@@ -595,13 +595,21 @@ describe('vehicle detail page overview', () => {
 		expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
 	});
 
-	test('Add expense on the Loan tab starts the entry as Financial', async () => {
+	test('Add expense on the Loan tab starts the entry as a Financial payment on that loan', async () => {
 		render(Page, { props: { data: { vehicleId: 'v1', tab: 'loan' } } as never });
 		await settle();
-
 		expect(screen.getAllByRole('link', { name: /Add expense/ })[0]).toHaveAttribute(
 			'href',
 			'/expenses/new?vehicleId=v1&category=financial&returnTo=/vehicles/v1'
+		);
+		cleanup();
+
+		getVehicle.mockResolvedValue({ ...VEHICLE, financing: { id: 'fin-1', isActive: true } });
+		render(Page, { props: { data: { vehicleId: 'v1', tab: 'loan' } } as never });
+		await settle();
+		expect(screen.getAllByRole('link', { name: /Add expense/ })[0]).toHaveAttribute(
+			'href',
+			'/expenses/new?vehicleId=v1&category=financial&financingId=fin-1&returnTo=/vehicles/v1'
 		);
 	});
 

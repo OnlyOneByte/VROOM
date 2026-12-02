@@ -86,7 +86,8 @@ vi.mock('#lib/utils/sync/sync-manager.ts', () => ({
 }));
 
 const ExpenseForm = (await import('../ExpenseForm.svelte')).default;
-const { loadOfflineExpenses } = await import('#lib/utils/offline-storage.ts');
+const { loadOfflineExpenses, cacheVehicleHistory, setOfflineQueueOwner } =
+	await import('#lib/utils/offline-storage.ts');
 const { isDeleteHidden, resetPendingDeletes } =
 	await import('#lib/utils/pending-deletes.svelte.ts');
 const { resetPendingEdits, scheduleEdit } = await import('#lib/utils/pending-edits.svelte.ts');
@@ -586,44 +587,73 @@ describe('ExpenseForm quick add', () => {
 		expect(categoryButton('Misc').getAttribute('aria-checked')).toBe('false');
 	});
 
-	test('with nothing remembered on this device, the vehicle\u2019s latest entry picks the category', async () => {
-		getExpensesByVehicle.mockResolvedValue({
-			data: [
-				{ ...EXISTING, id: 'old', category: 'fuel', date: dateOnlyToISO('2026-05-01') },
-				{ ...EXISTING, id: 'new', category: 'maintenance', date: dateOnlyToISO('2026-06-01') }
-			]
+	describe('the category from the vehicle\u2019s history on this device', () => {
+		const entry = (id: string, category: string, day: string, extra = {}) =>
+			({ ...EXISTING, id, category, date: dateOnlyToISO(day), ...extra }) as Expense;
+
+		beforeEach(() => setOfflineQueueOwner('u1'));
+		afterEach(() => setOfflineQueueOwner(null));
+
+		test('with nothing remembered, the latest logged entry picks the category', async () => {
+			cacheVehicleHistory(
+				'v1',
+				[entry('old', 'fuel', '2026-05-01'), entry('new', 'maintenance', '2026-06-01')],
+				'u1'
+			);
+
+			await renderCreate();
+
+			expect(categoryButton('Maintenance').getAttribute('aria-checked')).toBe('true');
+			expect(categoryButton('Fuel').getAttribute('aria-checked')).toBe('false');
 		});
 
-		await renderCreate();
+		test('an insurance premium, a loan payment or a future entry does not pick it', async () => {
+			cacheVehicleHistory(
+				'v1',
+				[
+					entry('real', 'maintenance', '2026-05-01'),
+					entry('premium', 'financial', '2026-06-01', { tags: ['insurance'] }),
+					entry('loan', 'financial', '2026-06-02', { sourceType: 'financing' }),
+					entry('later', 'regulatory', '2099-01-01')
+				],
+				'u1'
+			);
 
-		await vi.waitFor(() =>
-			expect(categoryButton('Maintenance').getAttribute('aria-checked')).toBe('true')
-		);
-		expect(categoryButton('Fuel').getAttribute('aria-checked')).toBe('false');
-	});
+			await renderCreate();
 
-	test('a category remembered on this device wins over the vehicle\u2019s latest entry', async () => {
-		await saveMisc();
-		getExpensesByVehicle.mockResolvedValue({
-			data: [{ ...EXISTING, id: 'new', category: 'maintenance', date: dateOnlyToISO('2026-06-01') }]
+			expect(categoryButton('Maintenance').getAttribute('aria-checked')).toBe('true');
 		});
 
-		await renderCreate();
-		await vi.waitFor(() => expect(getExpensesByVehicle).toHaveBeenCalledWith('v1', { limit: 100 }));
+		test('a category remembered on this device wins over the latest entry', async () => {
+			await saveMisc();
+			cacheVehicleHistory('v1', [entry('new', 'maintenance', '2026-06-01')], 'u1');
 
-		expect(categoryButton('Misc').getAttribute('aria-checked')).toBe('true');
-		expect(categoryButton('Maintenance').getAttribute('aria-checked')).toBe('false');
-	});
+			await renderCreate();
 
-	test('a category in the URL wins over the vehicle\u2019s latest entry', async () => {
-		getExpensesByVehicle.mockResolvedValue({
-			data: [{ ...EXISTING, id: 'new', category: 'maintenance', date: dateOnlyToISO('2026-06-01') }]
+			expect(categoryButton('Misc').getAttribute('aria-checked')).toBe('true');
+			expect(categoryButton('Maintenance').getAttribute('aria-checked')).toBe('false');
 		});
 
-		await renderCreate({ preselectedCategory: 'financial' });
-		await vi.waitFor(() => expect(getExpensesByVehicle).toHaveBeenCalledWith('v1', { limit: 100 }));
+		test('a category in the URL wins over the latest entry', async () => {
+			cacheVehicleHistory('v1', [entry('new', 'maintenance', '2026-06-01')], 'u1');
 
-		expect(categoryButton('Financial').getAttribute('aria-checked')).toBe('true');
+			await renderCreate({ preselectedCategory: 'financial' });
+
+			expect(categoryButton('Financial').getAttribute('aria-checked')).toBe('true');
+		});
+
+		test('history that arrives from the server after the form shows never changes the category', async () => {
+			getExpensesByVehicle.mockResolvedValue({ data: [entry('new', 'maintenance', '2026-06-01')] });
+
+			await renderCreate();
+			await vi.waitFor(() =>
+				expect(getExpensesByVehicle).toHaveBeenCalledWith('v1', { limit: 100 })
+			);
+
+			for (const name of ['Fuel', 'Maintenance', 'Misc']) {
+				expect(categoryButton(name).getAttribute('aria-checked')).toBe('false');
+			}
+		});
 	});
 
 	test('switching vehicle swaps a remembered category for that vehicle\u2019s own', async () => {

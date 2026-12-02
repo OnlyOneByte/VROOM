@@ -109,7 +109,7 @@
 					)
 						? 'opacity-50'
 						: ''} {quick ? 'sm:h-11' : ''} {checked
-						? 'border-accent-ink bg-accent-fill/15 text-foreground'
+						? 'border-accent-ink bg-accent-fill/15 text-foreground ring-1 ring-accent-ink'
 						: 'border-input bg-background text-foreground hover:bg-accent hover:text-accent-foreground'} {showError
 						? 'border-destructive'
 						: ''}"

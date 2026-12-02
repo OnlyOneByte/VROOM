@@ -73,8 +73,8 @@ test.describe('Expense form', () => {
 		await expect(group.getByRole('radio')).toHaveCount(6);
 
 		await page.getByLabel('Amount *').fill('30');
-		await page.getByTestId('receipt-scan-button').focus();
-		await page.keyboard.press('Tab');
+		await page.getByTestId('expense-tools-row').getByRole('button').first().focus();
+		await page.keyboard.press('Shift+Tab');
 		await expect(group.getByRole('radio', { name: 'Fuel' })).toBeFocused();
 
 		await page.keyboard.press('ArrowRight');

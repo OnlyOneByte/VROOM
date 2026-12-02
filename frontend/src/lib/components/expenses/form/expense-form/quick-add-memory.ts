@@ -1,6 +1,6 @@
 import { browser } from '$app/env';
 import { EXPENSE_CATEGORIES } from '#lib/constants/expense-categories.ts';
-import { currentOfflineQueueOwner } from '#lib/utils/offline-storage.ts';
+import { currentOfflineQueueOwner, loadCachedVehicleHistory } from '#lib/utils/offline-storage.ts';
 
 const STORAGE_KEY = 'vroom.expense.quick-add';
 
@@ -37,6 +37,16 @@ export function readQuickAddMemory(): QuickAddMemory {
 	} catch {
 		return EMPTY;
 	}
+}
+
+export function lastLoggedCategory(vehicleId: string): string | undefined {
+	const now = new Date().toISOString();
+	let latest: { date: string; category: string } | undefined;
+	for (const entry of loadCachedVehicleHistory(vehicleId) ?? []) {
+		if (entry.sourceType || entry.tags?.includes('insurance') || entry.date > now) continue;
+		if (!latest || entry.date > latest.date) latest = entry;
+	}
+	return isCategory(latest?.category) ? latest.category : undefined;
 }
 
 export function rememberQuickAdd(vehicleId: string, category: string): void {
