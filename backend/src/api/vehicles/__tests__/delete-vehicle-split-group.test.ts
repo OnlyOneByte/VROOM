@@ -76,6 +76,27 @@ describe('vehicle delete and materialized split groups', () => {
     expect(surviving[0]).toEqual({ vehicle_id: v1, expense_amount: 5000, group_total: 5000 });
   });
 
+  test('the surviving leg is stamped after the newest leg it had', async () => {
+    const [v1, v2] = [await createVehicle('Keeper'), await createVehicle('Doomed')];
+    const groupId = await createEvenSplit([v1, v2], 100);
+    const { and, eq } = await import('drizzle-orm');
+    const { appContext } = await import('../../../app-context');
+    const { expenses } = await import('../../../db/schema');
+    const db = appContext().asyncDb;
+    const ahead = new Date(Date.now() + 86_400_000);
+    await db
+      .update(expenses)
+      .set({ updatedAt: ahead })
+      .where(and(eq(expenses.groupId, groupId), eq(expenses.vehicleId, v1)));
+
+    const del = await ctx.authed('DELETE', `/api/v1/vehicles/${v2}`);
+    expect(del.status).toBe(200);
+
+    const [leg] = await db.select().from(expenses).where(eq(expenses.groupId, groupId));
+    const storedAhead = Math.floor(ahead.getTime() / 1000) * 1000;
+    expect(leg?.updatedAt?.getTime()).toBeGreaterThanOrEqual(storedAhead + 1000);
+  });
+
   test('a later even edit re-divides the surviving total, not the pre-delete one', async () => {
     const [v1, v2] = [await createVehicle('Keeper'), await createVehicle('Doomed')];
     const groupId = await createEvenSplit([v1, v2], 100);

@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { repos } from '../../../app-context';
+import { NotFoundError } from '../../../errors';
 import {
   createTestApp,
   type DataEnvelope,
   json,
+  ON_POSTGRES,
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
@@ -196,6 +198,22 @@ describe('a deleted vehicle is pruned from reminders’ expenseSplitConfig blob'
     expect(cfg?.vehicleIds).not.toContain(v2);
   });
 
+  test('a reminder on only the deleted car is both pruned and turned off', async () => {
+    const v1 = await seedVehicle(ctx);
+    const v2 = await seedVehicle(ctx);
+    const v3 = await seedVehicle(ctx);
+    await seedSplitReminder('rm-both', { method: 'even', vehicleIds: [v1, v2, v3] }, [v1]);
+
+    const del = await ctx.authed('DELETE', `/api/v1/vehicles/${v1}`);
+    expect(del.status, await del.text()).toBe(200);
+
+    expect((await splitConfig('rm-both'))?.vehicleIds?.sort()).toEqual([v2, v3].sort());
+    const row = (await ctx.sql.get('SELECT is_active AS a FROM reminders WHERE id = ?', [
+      'rm-both',
+    ])) as { a: unknown };
+    expect(Boolean(row.a)).toBe(false);
+  });
+
   test("a 'percentage' split drops the leg + RESCALES survivors back to 100%", async () => {
     const v1 = await seedVehicle(ctx);
     const v2 = await seedVehicle(ctx);
@@ -376,6 +394,18 @@ describe('vehicle delete handles photos for every photo-bearing entity type', ()
       expect(await photoCount(entityType, entityId)).toBe(1);
     });
   }
+});
+
+describe.skipIf(!ON_POSTGRES)('the one-statement delete', () => {
+  test('a car that is already gone is a not-found and keeps every photo row', async () => {
+    const vehicleId = await seedVehicle(ctx);
+    await ctx.sql.run('DELETE FROM vehicles WHERE id = ?', [vehicleId]);
+    await seedPhoto({ id: 'left-behind', entityType: 'vehicle', entityId: vehicleId });
+    await expect(repos().vehicles.deleteInOneStatement(vehicleId, ctx.user.id)).rejects.toThrow(
+      NotFoundError
+    );
+    expect(await photoCount('vehicle', vehicleId)).toBe(1);
+  });
 });
 
 describe('a post-delete reminder-cleanup throw does NOT fail the vehicle delete', () => {
