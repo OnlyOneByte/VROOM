@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { cn, type WithElementRef } from '#lib/utils.js';
+	import { tableClasses } from './table-classes.ts';
 	import type { HTMLAttributes } from 'svelte/elements';
 
 	let {
@@ -13,7 +14,7 @@
 <tbody
 	bind:this={ref}
 	data-slot="table-body"
-	class={cn('[&_tr:last-child]:border-0', className)}
+	class={cn(tableClasses.body, className)}
 	{...restProps}
 >
 	{@render children?.()}
