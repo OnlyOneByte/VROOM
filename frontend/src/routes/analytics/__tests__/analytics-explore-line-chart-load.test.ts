@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import type { AnalyticsQueryResponse } from '#lib/types/index.ts';
 
@@ -6,11 +6,14 @@ const mocks = vi.hoisted(() => ({
 	barRequested: vi.fn(),
 	lineRequested: vi.fn(),
 	lineFails: true,
+	countPending: false,
 	url: new URL('https://vroom.test/analytics?metric=costPerDistance')
 }));
 
 vi.mock('#lib/services/expense-api.ts', () => ({
-	expenseApi: { getExpenseCount: () => Promise.resolve(1) }
+	expenseApi: {
+		getExpenseCount: () => (mocks.countPending ? new Promise(() => {}) : Promise.resolve(1))
+	}
 }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
@@ -72,11 +75,31 @@ import Page from '../+page.svelte';
 
 await import('#lib/components/analytics/explore/ExploreTab.svelte');
 
+beforeEach(() => {
+	mocks.lineFails = true;
+	mocks.countPending = false;
+	mocks.barRequested.mockClear();
+	mocks.lineRequested.mockClear();
+});
+
 describe("Explore's chart code", () => {
-	test('a line view opened by URL prefetches the line chart, and a failed load offers Retry', async () => {
+	test('a line view opened by URL prefetches the line chart once, and only that chart', async () => {
+		mocks.countPending = true;
+		const { unmount } = render(Page);
+
+		await waitFor(() => expect(mocks.lineRequested).toHaveBeenCalledTimes(1));
+		await new Promise(r => setTimeout(r, 50));
+		expect(mocks.lineRequested).toHaveBeenCalledTimes(1);
+		expect(mocks.barRequested).not.toHaveBeenCalled();
+		expect(screen.queryByText("Couldn't load this chart")).toBeNull();
+		unmount();
+	});
+
+	test('a failed line chart load shows one error card, and Retry loads it exactly once more', async () => {
 		render(Page);
 
 		expect(await screen.findByText("Couldn't load this chart")).toBeInTheDocument();
+		expect(screen.getAllByText("Couldn't load this chart")).toHaveLength(1);
 		const failedLoads = mocks.lineRequested.mock.calls.length;
 		mocks.lineFails = false;
 		await fireEvent.click(screen.getByRole('button', { name: /Retry/ }));
