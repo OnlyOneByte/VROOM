@@ -84,7 +84,7 @@
 	}
 </script>
 
-<div bind:this={content} class={loadError ? 'py-3' : ''}>
+<div bind:this={content} class="py-3 outline-none" tabindex="-1">
 	{#if loadError}
 		<p class="mb-2 font-medium">Import CSV</p>
 		<LoadErrorCard
@@ -96,7 +96,7 @@
 			onRecovered={() => focusFirstButton(content)}
 		/>
 	{:else}
-		<div class="flex items-center justify-between gap-4 py-3">
+		<div class="flex items-center justify-between gap-4">
 			<div class="min-w-0">
 				<p class="font-medium">Import CSV</p>
 				{#if !isLoading && vehicles.length === 0}

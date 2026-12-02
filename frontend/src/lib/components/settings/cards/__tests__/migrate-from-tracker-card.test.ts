@@ -198,6 +198,17 @@ describe('MigrateFromTrackerCard card states', () => {
 		}
 	});
 
+	test('a Retry that finds no vehicles moves focus to the row, not the page body', async () => {
+		getVehicles.mockRejectedValueOnce(new ApiError('boom', 500)).mockResolvedValueOnce([]);
+		await mount();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		await settle();
+
+		expect(screen.getByTestId('migrate-no-vehicle')).toBeInTheDocument();
+		expect(screen.getByTestId('migrate-no-vehicle').closest('[tabindex="-1"]')).toHaveFocus();
+	});
+
 	test('a non-Error rejection falls back to a generic load message', async () => {
 		getVehicles.mockRejectedValueOnce('boom');
 		await mount();
