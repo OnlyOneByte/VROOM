@@ -528,7 +528,9 @@ describe('/expenses totals while a split expense waits to be deleted', () => {
 			);
 			vi.runOnlyPendingTimers();
 			vi.useRealTimers();
-			await waitFor(() => expect(deleteSplitExpense).toHaveBeenCalledWith('g1'));
+			await waitFor(() =>
+				expect(deleteSplitExpense).toHaveBeenCalledWith('g1', { keepalive: true })
+			);
 			await waitFor(() => expect(january()).toBe(5));
 
 			getAllExpenses.mockResolvedValue({

@@ -97,6 +97,7 @@ function mount(
 		description: string;
 		multiple: boolean;
 		category: 'expense_receipts';
+		deferred: boolean;
 	}> = {}
 ) {
 	const onUpload = overrides.onUpload ?? vi.fn(async (file: File) => ({ name: file.name }));
@@ -110,7 +111,8 @@ function mount(
 		...(overrides.title ? { title: overrides.title } : {}),
 		...(overrides.description ? { description: overrides.description } : {}),
 		...(overrides.multiple !== undefined ? { multiple: overrides.multiple } : {}),
-		...(overrides.category ? { category: overrides.category } : {})
+		...(overrides.category ? { category: overrides.category } : {}),
+		...(overrides.deferred ? { deferred: true } : {})
 	});
 	return { ...view, onUpload, onUploadComplete, onClose };
 }
@@ -287,6 +289,21 @@ describe('MediaCaptureDialog: camera', () => {
 		await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
 		expect(onUpload).toHaveBeenCalledWith(expect.objectContaining({ type: 'image/jpeg' }));
 		expect(onUploadComplete).toHaveBeenCalledOnce();
+	});
+
+	test('a dialog that only adds the photo for later says Adding while it hands it over', async () => {
+		installCamera();
+		mount({ deferred: true, onUpload: () => new Promise(() => {}) });
+		const tab = await screen.findByRole('tab', { name: 'Camera' });
+
+		await fireEvent.mouseDown(tab);
+		await fireEvent.click(tab);
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Take photo' })).toBeEnabled());
+		await fireEvent.click(screen.getByRole('button', { name: 'Take photo' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Use photo' }));
+
+		expect(await screen.findByRole('button', { name: 'Adding...' })).toBeDisabled();
+		expect(screen.queryByText(/Uploading/)).toBeNull();
 	});
 
 	test('a failed capture upload shows the error and keeps the dialog open', async () => {
