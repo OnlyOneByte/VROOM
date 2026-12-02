@@ -236,3 +236,10 @@ export function byVehicleMonth<T extends { month: string; vehicleId: string }>(
 	}
 	return [...byMonth.values()].sort((a, b) => String(a['month']).localeCompare(String(b['month'])));
 }
+
+export function paddedYDomain(values: number[]): [number, number] {
+	const min = Math.min(...values);
+	const max = Math.max(...values);
+	const pad = max > min ? (max - min) * 0.1 : Math.max(max * 0.01, 1);
+	return [Math.max(0, min - pad), max + pad];
+}

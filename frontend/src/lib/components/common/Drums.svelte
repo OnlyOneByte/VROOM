@@ -44,7 +44,7 @@
 		}).formatToParts(value);
 		const out: Cell[] = [];
 		for (const part of parts) {
-			if (part.type === 'group' || part.type === 'literal') continue;
+			if (part.type === 'literal') continue;
 			if (part.type === 'integer' || part.type === 'fraction') {
 				const kind = part.type === 'integer' ? 'digit' : 'cent';
 				for (const char of part.value) out.push({ key: '', char, kind, width: DIGIT_EM });

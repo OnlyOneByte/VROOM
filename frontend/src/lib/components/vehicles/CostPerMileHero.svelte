@@ -7,7 +7,12 @@
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import type { ExpenseSummary } from '#lib/types/index.ts';
 	import type { DistanceUnit } from '#lib/types/settings.ts';
-	import { formatCurrency, formatNumber, formatNumberUpTo } from '#lib/utils/formatters.ts';
+	import {
+		formatCurrency,
+		formatNumber,
+		formatNumberUpTo,
+		numberFormat
+	} from '#lib/utils/formatters.ts';
 	import { costBucketColor } from '#lib/utils/cost-bucket.ts';
 	import { costPerDistance } from '#lib/utils/cost-per-distance.ts';
 
@@ -77,7 +82,7 @@
 			ownership,
 			value: rate(all),
 			max,
-			caption: `ALL-IN ${inCents ? '¢' : currency} / ${km ? 'KM' : 'MI'}`,
+			caption: `ALL-IN ${inCents ? '¢' : symbol}/${km ? 'KM' : 'MI'}`,
 			label: owns
 				? `True cost per ${unitName}, all in: ${rate(all)}; running ${rate(perDistance.running)}, ownership ${rate(perDistance.ownership)}; ${scale}`
 				: `True cost per ${unitName}: ${rate(all)}, all running; ${scale}`
@@ -85,6 +90,12 @@
 	});
 
 	let over = $derived(`over ${formatNumber(distance ?? 0, 0)} ${unitPlural}`);
+	let capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+	let symbol = $derived(
+		numberFormat({ style: 'currency', currency, currencyDisplay: 'narrowSymbol' })
+			.formatToParts(0)
+			.find(part => part.type === 'currency')?.value ?? currency
+	);
 
 	let amounts = $derived(
 		summary ? [summary.recentAmount, summary.monthlyAverage, summary.totalAmount] : []
@@ -133,22 +144,20 @@
 				data-testid="cost-sentence"
 			>
 				{#if owns}
-					{name} costs <strong>{rate(perDistance.total)}</strong> a {unitName}
-					{over}: <strong>{rate(perDistance.running)}</strong> to run it and
-					<strong>{rate(perDistance.ownership)}</strong> to own it.
+					{capitalized(over)}, {name} costs <strong>{rate(perDistance.running)}</strong> a
+					{unitName} to run and <strong>{rate(perDistance.ownership)}</strong> to own.
 				{:else}
-					{name} costs <strong>{rate(perDistance.running)}</strong> a {unitName} to run
-					{over}. No ownership costs logged yet.
+					{capitalized(over)}, it's all running cost: no ownership costs logged yet.
 				{/if}
 			</p>
-			<ul class="flex h-5 flex-wrap gap-x-5 text-sm text-muted-foreground">
+			<ul class="flex h-5 flex-wrap gap-x-5 text-sm text-muted-foreground" aria-label="Dial key">
 				<li class="flex items-center gap-1.5">
 					<span
 						class="h-2 w-2 shrink-0 rounded-full"
 						style:background-color={costBucketColor('upkeep')}
 						aria-hidden="true"
 					></span>
-					Running {rate(perDistance.running)}
+					Running
 				</li>
 				{#if owns}
 					<li class="flex items-center gap-1.5">
@@ -157,7 +166,7 @@
 							style:background-color={costBucketColor('ownership')}
 							aria-hidden="true"
 						></span>
-						Ownership {rate(perDistance.ownership)}
+						Ownership
 					</li>
 				{/if}
 			</ul>

@@ -38,10 +38,18 @@ describe('Drums', () => {
 		]);
 	});
 
-	test('thousands separators are not drawn, but the label keeps them', () => {
-		const { container } = render(Drums, { props: { amount: 13061, currency: 'USD' } });
-		expect(screen.getByRole('img', { name: '$13,061' })).toBeInTheDocument();
-		expect(cells(container).map(([, char]) => char)).toEqual(['$', '1', '3', '0', '6', '1']);
+	test('thousands separators get their own narrow cell, so big totals stay readable', () => {
+		const { container } = render(Drums, { props: { amount: 67289, currency: 'USD' } });
+		expect(screen.getByRole('img', { name: '$67,289' })).toBeInTheDocument();
+		expect(cells(container)).toEqual([
+			['sep', '$'],
+			['digit', '6'],
+			['digit', '7'],
+			['sep', ','],
+			['digit', '2'],
+			['digit', '8'],
+			['digit', '9']
+		]);
 	});
 
 	test('with cents, the fraction sits in its own cream cells after the decimal point', () => {
@@ -66,6 +74,7 @@ describe('Drums', () => {
 		});
 		expect(cells(container)).toEqual([
 			['digit', '1'],
+			['sep', '.'],
 			['digit', '2'],
 			['digit', '3'],
 			['digit', '4'],
@@ -76,10 +85,13 @@ describe('Drums', () => {
 		]);
 	});
 
-	test('in Spanish the thousands separator is still not drawn', () => {
+	test('in Spanish the locale decides the separator, and four digits stay ungrouped', () => {
 		inLocale('es-ES');
 		const { container } = render(Drums, { props: { amount: 13061, currency: 'EUR' } });
-		expect(cells(container).map(([, char]) => char)).toEqual(['1', '3', '0', '6', '1', '€']);
+		expect(cells(container).map(([, char]) => char)).toEqual(['1', '3', '.', '0', '6', '1', '€']);
+		cleanup();
+		const four = render(Drums, { props: { amount: 1306, currency: 'EUR' } });
+		expect(cells(four.container).map(([, char]) => char)).toEqual(['1', '3', '0', '6', '€']);
 	});
 
 	test('Eastern Arabic digits each get their own cell', () => {
