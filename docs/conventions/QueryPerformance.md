@@ -2,6 +2,8 @@
 
 Every statement is a round trip. On SQLite that costs little, but on a networked Postgres each one is a full network round trip (1 ms or more), so a request with 40 statements spends 40 ms or more just waiting. Use this checklist whenever you add or change a query.
 
+Fewer round trips outrank keeping the current structure. A bigger change, such as a new query shape, a different layer boundary or a reworked permission or repository API, is fine when it cuts round trips and is proven with parity tests on both SQLite and Postgres.
+
 ## The checklist
 
 1. **Count the round trips of the request.** Trace the route (below) before and after the change. The number to watch is the whole request: middleware, permission checks, the handler and the work after it.

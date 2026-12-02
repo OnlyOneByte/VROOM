@@ -141,6 +141,13 @@
       "when": 1796102202252,
       "tag": "0019_server_setup_done",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796212351306,
+      "tag": "0020_share_lookup_indexes",
+      "breakpoints": true
     }
   ]
 }

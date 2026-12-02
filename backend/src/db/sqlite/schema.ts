@@ -693,6 +693,7 @@ export const vehicleShares = sqliteTable(
       .where(sql`shared_with_id is null and status = 'pending'`),
     sharedWithIdx: index('vehicle_shares_shared_with_idx').on(table.sharedWithId, table.status),
     ownerIdx: index('vehicle_shares_owner_idx').on(table.ownerId),
+    vehicleStatusIdx: index('vehicle_shares_vehicle_status_idx').on(table.vehicleId, table.status),
   })
 );
 
@@ -719,6 +720,7 @@ export const shareNotifications = sqliteTable(
   },
   (table) => ({
     userUnreadIdx: index('share_notifications_user_unread_idx').on(table.userId, table.isRead),
+    vehicleIdx: index('share_notifications_vehicle_idx').on(table.vehicleId),
   })
 );
 
