@@ -31,19 +31,10 @@
 		CommunityStatsUpdate,
 		UnitPreferences,
 		UserProviderInfo,
-		UserSettings,
-		Vehicle
+		UserSettings
 	} from '#lib/types/index.ts';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
-	import { vehicleApi } from '#lib/services/vehicle-api.ts';
-	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
-	import {
-		changedUnit,
-		switchVehicleUnits,
-		unitName,
-		vehiclesToSwitch,
-		type UnitSwitch
-	} from '#lib/utils/vehicle-unit-switch.ts';
+	import type { UnitSwitchOffer } from '#lib/utils/vehicle-unit-switch.ts';
 
 	let user = $derived(authStore.user);
 
@@ -102,6 +93,7 @@
 	appCards.catch(() => undefined);
 
 	let isInitialized = $state(false);
+	let lastUnits: UnitPreferences | null = null;
 
 	onMount(() => {
 		if (location.hash === '#settings-connections') {
@@ -148,6 +140,7 @@
 			chargeUnit = settings.unitPreferences.chargeUnit;
 			currencyUnit = settings.currencyUnit;
 			businessMileageRate = settings.businessMileageRate ?? 0;
+			lastUnits = { ...settings.unitPreferences };
 			isInitialized = true;
 		}
 	});
@@ -200,50 +193,48 @@
 		}
 	}
 
-	let unitSwitch = $state<{ change: UnitSwitch; vehicles: Vehicle[] } | null>(null);
+	const unitSwitcher = () => import('#lib/utils/vehicle-unit-switch.ts');
+	let unitSwitch = $state<UnitSwitchOffer | null>(null);
 	let unitSwitchOpen = $state(false);
 
-	let unitSwitchTitle = $derived.by(() => {
-		if (!unitSwitch) return '';
-		const [first] = unitSwitch.vehicles;
-		const which =
-			unitSwitch.vehicles.length === 1 && first
-				? getVehicleDisplayName(first)
-				: `your ${unitSwitch.vehicles.length} vehicles`;
-		return `Also switch ${which} to ${unitName(unitSwitch.change)}?`;
-	});
+	function stillChosen(offer: UnitSwitchOffer): boolean {
+		const chosen = offer.change.key === 'distanceUnit' ? distanceUnit : volumeUnit;
+		return chosen === offer.change.value;
+	}
 
 	async function offerVehicleSwitch(before: UnitPreferences, after: UnitPreferences) {
-		const change = changedUnit(before, after);
-		if (!change || user?.demo) return;
-		const vehicles = await vehicleApi.getVehicles().catch((): Vehicle[] => []);
-		const mismatched = vehiclesToSwitch(vehicles, change);
-		if (mismatched.length === 0) return;
-		unitSwitch = { change, vehicles: mismatched };
-		unitSwitchOpen = true;
+		if (user?.demo) return;
+		const switcher = await unitSwitcher();
+		const change = switcher.changedUnit(before, after);
+		if (!change) return;
+		const offer = await switcher.unitSwitchOffer(change);
+		if (!offer) return;
+		queuedSwitches = [...queuedSwitches.filter(q => q.change.key !== offer.change.key), offer];
 	}
+
+	let queuedSwitches = $state<UnitSwitchOffer[]>([]);
+
+	$effect(() => {
+		if (unitSwitchOpen || queuedSwitches.length === 0) return;
+		const [next, ...rest] = queuedSwitches;
+		queuedSwitches = rest;
+		if (next && stillChosen(next)) {
+			unitSwitch = next;
+			unitSwitchOpen = true;
+		}
+	});
 
 	async function switchAll() {
 		if (!unitSwitch) return;
-		const { change, vehicles } = unitSwitch;
-		const failed = await switchVehicleUnits(vehicles, change);
-		const switched = vehicles.length - failed.length;
-		if (failed.length > 0) {
-			const names = failed.map(getVehicleDisplayName).join(', ');
-			appStore.showError(
-				`Couldn't switch ${names}. Change ${failed.length === 1 ? 'it' : 'them'} from Edit vehicle.`
-			);
-		}
-		if (switched > 0) {
-			appStore.showSuccess(
-				`Switched ${switched === 1 ? '1 vehicle' : `${switched} vehicles`} to ${unitName(change)}`
-			);
-		}
+		const { success, error } = await (await unitSwitcher()).switchAndReport(unitSwitch);
+		if (error) appStore.showError(error);
+		if (success) appStore.showSuccess(success);
 	}
 
 	function saveUnits() {
-		const before = settings?.unitPreferences;
+		const before = lastUnits ?? settings?.unitPreferences;
 		const after = { distanceUnit, volumeUnit, chargeUnit };
+		lastUnits = after;
 		void saveSettings({ unitPreferences: after }, 'Units saved').then(saved => {
 			if (saved && before) void offerVehicleSwitch(before, after);
 		});
@@ -542,10 +533,8 @@
 
 <ConfirmDialog
 	bind:open={unitSwitchOpen}
-	title={unitSwitchTitle}
-	description={unitSwitch?.change.key === 'distanceUnit'
-		? `Existing readings are not converted. A saved 100 ${unitSwitch.change.value === 'kilometers' ? 'miles' : 'kilometers'} would read 100 ${unitSwitch.change.value}.`
-		: `Existing fill-ups are not converted. A saved 10 keeps reading 10, now in ${unitSwitch ? unitName(unitSwitch.change) : ''}.`}
+	title={unitSwitch?.title ?? ''}
+	description={unitSwitch?.description ?? ''}
 	confirmLabel="Switch all"
 	cancelLabel="Only new vehicles"
 	destructive={false}

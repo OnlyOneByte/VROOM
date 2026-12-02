@@ -566,6 +566,77 @@ describe('Settings page preferences', () => {
 			expect(dialog()).toBeNull();
 		});
 
+		function holdSaves() {
+			const releases: Array<() => void> = [];
+			settingsStoreFake.update.mockImplementation(
+				updates =>
+					new Promise(resolve => {
+						releases.push(() => {
+							const next = { ...fakeSettingsState.settings!, ...updates } as UserSettings;
+							fakeSettingsState.settings = next;
+							resolve(next);
+						});
+					})
+			);
+			return async () => {
+				settingsStoreFake.load.mockImplementation(async () => {});
+				for (const release of releases.splice(0)) release();
+				await settle();
+			};
+		}
+
+		test('picking Miles then Kilometers again before the save lands asks nothing about miles', async () => {
+			getVehicles.mockResolvedValue([
+				car('a', 'Daily', 'kilometers'),
+				car('b', 'Weekend', 'kilometers')
+			]);
+			const release = holdSaves();
+			await mount();
+			await change('stub distance', 'miles');
+			await change('stub distance', 'kilometers');
+			await release();
+
+			expect(dialog()).toBeNull();
+			expect(updateVehicle).not.toHaveBeenCalled();
+		});
+
+		test('a distance change and then a fuel change each get their own question, one after the other', async () => {
+			getVehicles.mockResolvedValue([car('a', 'Daily', 'kilometers')]);
+			const release = holdSaves();
+			await mount();
+			await change('stub distance', 'miles');
+			await change('stub volume', 'gallons_us');
+			await release();
+
+			const first = await waitFor(() => {
+				const found = dialog();
+				expect(found).not.toBeNull();
+				return found as HTMLElement;
+			});
+			expect(first).toHaveTextContent('Also switch Daily to miles?');
+			await fireEvent.click(within(first).getByRole('button', { name: 'Only new vehicles' }));
+			await settle();
+
+			const second = await waitFor(() => {
+				const found = dialog();
+				expect(found).toHaveTextContent('gallons (US)');
+				return found as HTMLElement;
+			});
+			expect(second).toHaveTextContent('Also switch Daily to gallons (US)?');
+			expect(second).toHaveTextContent(
+				'Existing fill-ups are not converted. Their amounts stay the same and are read as gallons (US).'
+			);
+		});
+
+		test('the demo garage is never asked', async () => {
+			authStore.setUser({ ...USER, demo: true });
+			await mount();
+			await change('stub distance', 'miles');
+
+			expect(getVehicles).not.toHaveBeenCalled();
+			expect(dialog()).toBeNull();
+		});
+
 		test('a save that fails asks nothing', async () => {
 			settingsStoreFake.update.mockRejectedValue(new ApiError('down', 500));
 			await mount();

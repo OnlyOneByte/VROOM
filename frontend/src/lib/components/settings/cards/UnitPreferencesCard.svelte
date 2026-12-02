@@ -115,9 +115,7 @@
 		onCurrencyChange?.();
 	}
 
-	let pendingRounds = $derived(
-		pendingCurrency !== null && minorUnitScale(pendingCurrency) < minorUnitScale(currencyUnit)
-	);
+	let pendingRounds = $state(false);
 
 	let pendingDescription = $derived.by(() => {
 		if (!pendingCurrency) return '';
@@ -130,6 +128,7 @@
 	function chooseCurrency(code: string) {
 		if (!code || code === currencyUnit) return;
 		pendingCurrency = code;
+		pendingRounds = minorUnitScale(code) < minorUnitScale(currencyUnit);
 		confirmOpen = true;
 	}
 </script>
