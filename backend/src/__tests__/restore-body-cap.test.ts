@@ -97,7 +97,7 @@ describe('a counted body keeps the request Bun knows the client of', () => {
     await server.stop(true);
   });
 
-  test('a chunked upload still resolves the client address and idle timeout', async () => {
+  test('a chunked upload still resolves the client address', async () => {
     const encoder = new TextEncoder();
     const res = await fetch(`http://127.0.0.1:${server.port}/ip`, {
       method: 'POST',

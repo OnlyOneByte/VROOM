@@ -158,6 +158,18 @@ export async function readableVehiclesAtCheck(c: Context): Promise<ReadableVehic
   return readableFrom(resolver, loaded, userId);
 }
 
+export async function readableVehiclesFor(
+  c: Context,
+  vehicleIds?: readonly string[]
+): Promise<ReadableVehicle[]> {
+  const userId = c.get('user').id;
+  const candidates = vehicleIds?.length ? [...new Set(vehicleIds)] : memberCarsAtCheck(c);
+  if (!candidates) return readableVehicles(userId);
+  if (candidates.length === 0) return [];
+  const resolver = await loadResolver(c, vehicleResources(candidates));
+  return readableFrom(resolver, candidates, userId);
+}
+
 function readableFrom(
   resolver: LoadingResolver,
   candidates: readonly string[],

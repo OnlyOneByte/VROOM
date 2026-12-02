@@ -11,6 +11,7 @@ import { UPLOAD_PREFIX } from './temp-folders';
 const MB = 1024 * 1024;
 
 export const UPLOAD_IDLE_EXPIRY_MS = 30 * 60 * 1000;
+export const UPLOAD_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 const SWEEP_EVERY_MS = 60 * 1000;
 const OPEN_UPLOADS_PER_USER = 2;
 const OPEN_UPLOADS_ON_SERVER = CONFIG.rateLimit.heavyJobsAtOnce * 2;
@@ -26,6 +27,7 @@ interface UploadSession {
   nextPart: number;
   busy: boolean;
   touchedAt: number;
+  startedAt: number;
 }
 
 export interface UploadProgress {
@@ -74,7 +76,12 @@ function progressOf(session: UploadSession): UploadProgress {
     receivedBytes: session.receivedBytes,
     nextPart: session.nextPart,
     partMaxBytes: RESTORE_PART_MAX_BYTES,
-    expiresInSeconds: UPLOAD_IDLE_EXPIRY_MS / 1000,
+    expiresInSeconds: Math.floor(
+      Math.max(
+        0,
+        Math.min(UPLOAD_IDLE_EXPIRY_MS, session.startedAt + UPLOAD_MAX_AGE_MS - Date.now())
+      ) / 1000
+    ),
   };
 }
 
@@ -99,7 +106,9 @@ async function removeSession(session: UploadSession): Promise<void> {
 
 export async function expireIdleUploads(now = Date.now()): Promise<void> {
   for (const session of [...sessions.values()]) {
-    if (!session.busy && now - session.touchedAt > UPLOAD_IDLE_EXPIRY_MS) {
+    const idle = now - session.touchedAt > UPLOAD_IDLE_EXPIRY_MS;
+    const tooOld = now - session.startedAt > UPLOAD_MAX_AGE_MS;
+    if (!session.busy && (idle || tooOld)) {
       await removeSession(session);
     }
   }
@@ -182,6 +191,7 @@ async function openSession(userId: string, id: string, totalBytes: number): Prom
     nextPart: 0,
     busy: false,
     touchedAt: Date.now(),
+    startedAt: Date.now(),
   };
   await (await open(session.path, 'w')).close();
   sessions.set(session.id, session);
