@@ -51,7 +51,7 @@ async function car(id: string, userId: string, extra: Partial<typeof vehicles.$i
       make: 'Make',
       model: id,
       year: 2020,
-      createdAt: at(900 - carsMade),
+      createdAt: at(800 + carsMade),
       ...extra,
     });
 }
@@ -165,8 +165,8 @@ beforeAll(async () => {
   await policy('pol-view', viewer.id, ['par-view']);
   await financing('fin-gas', 'par-gas');
   await financing('fin-co', 'par-co');
-  await shareCar(ctx, 'par-gas', viewer, 'viewer');
   await shareCar(ctx, 'par-co', viewer, 'co_owner');
+  await shareCar(ctx, 'par-gas', viewer, 'viewer');
   await ctx.sql.run(
     "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, invited_email) VALUES (?, ?, ?, ?, 'viewer', 'accepted', ?)",
     ['share-par-eur', 'par-eur', euro.id, viewer.id, viewer.email]

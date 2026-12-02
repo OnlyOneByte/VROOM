@@ -19,7 +19,6 @@ import { DEFAULT_LOCALE, isValidLocale } from '../../utils/money';
 import { isValidTimeZone } from '../../utils/time-zone';
 import { zValidator } from '../../utils/validation';
 import {
-  byCreation,
   type ReadableVehicle,
   readableVehiclesFor,
   seesFinancials,
@@ -243,8 +242,7 @@ function ownerPreload(c: Context, ownerId: string): AnalyticsPreload {
   const loaded = memberCarsAtCheck(c);
   const owned = loaded
     ?.flatMap((id) => carAtCheck(c, id) ?? [])
-    .filter((car) => car.vehicle.userId === ownerId)
-    .sort(byCreation);
+    .filter((car) => car.vehicle.userId === ownerId);
   return {
     ...(preferences !== undefined && { preferences }),
     ...(owned && { vehicles: new Map(owned.map((car) => [car.vehicle.id, car.vehicle])) }),
