@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-const { apiClient, getApiBaseUrl, withPagination } = await import('../api-client');
+const { apiClient, getApiBaseUrl, pause, withPagination } = await import('../api-client');
 const { NetworkError } = await import('#lib/utils/error-handling.ts');
 const { ApiError } = await import('#lib/utils/error-handling.ts');
 
@@ -30,6 +30,22 @@ beforeEach(() => {
 });
 afterEach(() => {
 	vi.clearAllMocks();
+});
+
+describe('pause', () => {
+	test('a signal that is already aborted ends the wait at once, with its reason', async () => {
+		vi.useFakeTimers();
+		try {
+			const controller = new AbortController();
+			controller.abort(new Error('gave up'));
+			const outcome = pause(60_000, controller.signal).catch(e => e);
+
+			expect(vi.getTimerCount()).toBe(0);
+			expect(await outcome).toMatchObject({ message: 'gave up' });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });
 
 describe('getApiBaseUrl', () => {

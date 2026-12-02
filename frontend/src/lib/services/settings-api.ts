@@ -8,7 +8,7 @@ import type {
 	UserSettings
 } from '#lib/types/settings.ts';
 import { ApiError, NetworkError, RequestTimeoutError } from '#lib/utils/error-handling.ts';
-import { apiClient } from './api-client';
+import { apiClient, pause } from './api-client';
 
 export const RESTORE_TIMEOUT_MS = 25 * 60 * 1000;
 
@@ -34,7 +34,7 @@ interface RestoreJob {
 }
 
 const RUN_AS_A_JOB = { Prefer: 'respond-async' };
-const PROXY_GAVE_UP = new Set([502, 503, 504, 524]);
+const PROXY_GAVE_UP = new Set([502, 503, 504, 521, 522, 524]);
 
 async function withRestoreDeadline<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
 	const controller = new AbortController();
@@ -44,20 +44,6 @@ async function withRestoreDeadline<T>(run: (signal: AbortSignal) => Promise<T>):
 	} finally {
 		clearTimeout(timer);
 	}
-}
-
-function pause(ms: number, signal: AbortSignal): Promise<void> {
-	return new Promise((resolve, reject) => {
-		const timer = setTimeout(resolve, ms);
-		signal.addEventListener(
-			'abort',
-			() => {
-				clearTimeout(timer);
-				reject(signal.reason);
-			},
-			{ once: true }
-		);
-	});
 }
 
 const isJob = (answer: unknown): answer is RestoreJob =>
