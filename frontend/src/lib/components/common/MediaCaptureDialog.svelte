@@ -258,6 +258,7 @@
 						<CameraTab
 							bind:this={cameraTabRef}
 							{uploadErrors}
+							{deferred}
 							onUploadCapture={handleUploadCapture}
 							onClose={handleClose}
 						/>

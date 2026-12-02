@@ -9,9 +9,10 @@
 		// eslint-disable-next-line no-unused-vars
 		onUploadCapture: (file: File) => Promise<void>;
 		onClose: () => void;
+		deferred?: boolean;
 	}
 
-	let { uploadErrors, onUploadCapture, onClose }: Props = $props();
+	let { uploadErrors, onUploadCapture, onClose, deferred = false }: Props = $props();
 
 	let videoEl = $state<HTMLVideoElement | null>(null);
 	let canvasEl = $state<HTMLCanvasElement | null>(null);
@@ -220,7 +221,7 @@
 		<Button onclick={uploadCapture} disabled={uploadingCapture}>
 			{#if uploadingCapture}
 				<LoaderCircle class="mr-2 h-4 w-4 animate-spin" />
-				Uploading...
+				{deferred ? 'Adding...' : 'Uploading...'}
 			{:else}
 				<Upload class="mr-2 h-4 w-4" />
 				Use photo
