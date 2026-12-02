@@ -24,7 +24,6 @@ import { zonedMidnight, zonedParts, zoneOffsetMs } from '../../utils/time-zone';
 import { canonicalScale, convertDistance, convertVolume } from '../../utils/unit-conversions';
 import type { ReadableVehicle } from '../../utils/vehicle-access';
 import { listDrivers } from '../drivers/repository';
-import type { AnalyticsPreload } from './repository';
 import { OWNERSHIP_CATEGORIES } from '../expenses/repository';
 import {
   type QueryAnnotation,
@@ -33,6 +32,7 @@ import {
   type TripLane,
   tripLane,
 } from './annotations';
+import type { AnalyticsPreload } from './repository';
 import { ownedScope, readableDriver, readableRowsOf } from './vehicle-scope';
 
 export const QUERY_METRICS = [
@@ -694,7 +694,9 @@ export class AnalyticsQueryRepository {
   ): Promise<{ unitPreferences: unknown; currency: string } | undefined> {
     if (preload?.preferences !== undefined) {
       const known = preload.preferences;
-      return known ? { unitPreferences: known.unitPreferences, currency: known.currencyUnit } : undefined;
+      return known
+        ? { unitPreferences: known.unitPreferences, currency: known.currencyUnit }
+        : undefined;
     }
     const rows = await this.db
       .select({
@@ -826,7 +828,12 @@ export class AnalyticsQueryRepository {
   ): Promise<{ aggregates: AggregateRow[]; distances: DistanceRow[] }> {
     const aggregate = this.aggregateParts(ctx);
     const distance = this.distanceAggregate(ctx);
-    const ctes = [bucketsCte(ctx.periods), unitsCte(ctx), ...(aggregate?.ctes ?? []), ...distance.ctes];
+    const ctes = [
+      bucketsCte(ctx.periods),
+      unitsCte(ctx),
+      ...(aggregate?.ctes ?? []),
+      ...distance.ctes,
+    ];
     const aggregateSelect = aggregate
       ? sql`SELECT 0 AS part, a.period, a.idx, a.is_total, a.key, a.cost, a.n, a.volume, a.eff_distance, a.eff_energy, NULL AS vehicle_id, NULL AS distance
         FROM (${aggregate.body}) a

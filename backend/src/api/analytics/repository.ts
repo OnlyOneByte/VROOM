@@ -1,32 +1,19 @@
-import {
-  and,
-  asc,
-  eq,
-  gte,
-  inArray,
-  isNotNull,
-  isNull,
-  lt,
-  notInArray,
-  or,
-  type SQL,
-  sql,
-} from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNotNull, lt, or, type SQL, sql } from 'drizzle-orm';
 import type { AsyncAppDatabase } from '../../db/async-sqlite';
-import { countNum, insertionOrder, sqlFalse, sumNum } from '../../db/dialect';
+import { insertionOrder, sqlFalse, sumNum } from '../../db/dialect';
 import {
   expenses,
+  type InsurancePolicy,
   insurancePolicies,
   insuranceTerms,
   insuranceTermVehicles,
-  type InsurancePolicy,
   type UserPreferences,
   userPreferences,
   type Vehicle,
   vehicleFinancing,
   vehicles,
 } from '../../db/schema';
-import { ELECTRIC_FUEL_TYPES, type ExpenseCategory, isElectricFuelType } from '../../db/types';
+import { type ExpenseCategory, isElectricFuelType } from '../../db/types';
 import { DatabaseError, ValidationError } from '../../errors';
 import { DEFAULT_UNIT_PREFERENCES, parseUnitPreferences, type UnitPreferences } from '../../types';
 import {
@@ -225,7 +212,12 @@ function asFuelRow(r: WindowRow): FuelExpenseRow {
 
 function fuelAggregatesOf(rows: readonly FuelExpenseRow[]): FuelAggregates {
   const gasVolume = new Map<string, number>();
-  const agg: FuelAggregates = { count: 0, volumeByVehicle: new Map(), chargeCount: 0, chargeEnergy: 0 };
+  const agg: FuelAggregates = {
+    count: 0,
+    volumeByVehicle: new Map(),
+    chargeCount: 0,
+    chargeEnergy: 0,
+  };
   for (const r of rows) {
     const positive = r.volume != null && r.volume > 0;
     if (isElectricFuelType(r.fuelType)) {
@@ -236,7 +228,8 @@ function fuelAggregatesOf(rows: readonly FuelExpenseRow[]): FuelAggregates {
     if (positive) agg.count++;
     gasVolume.set(r.vehicleId, (gasVolume.get(r.vehicleId) ?? 0) + (r.volume ?? 0));
   }
-  for (const [vehicleId, total] of gasVolume) if (total > 0) agg.volumeByVehicle.set(vehicleId, total);
+  for (const [vehicleId, total] of gasVolume)
+    if (total > 0) agg.volumeByVehicle.set(vehicleId, total);
   return agg;
 }
 
@@ -747,7 +740,10 @@ export class AnalyticsRepository {
   ) {
     const scoped = and(...ownerScope(userId, filter, readable));
     const within = (window: DateRange) =>
-      and(gte(expenses.date, new Date(window.start * 1000)), lt(expenses.date, new Date(window.end * 1000)));
+      and(
+        gte(expenses.date, new Date(window.start * 1000)),
+        lt(expenses.date, new Date(window.end * 1000))
+      );
     const current = and(scoped, within(range)) as SQL;
     const previousFuel = extra.previousFuel
       ? (and(scoped, eq(expenses.category, 'fuel'), within(extra.previousFuel)) as SQL)
@@ -1208,49 +1204,6 @@ export class AnalyticsRepository {
         and(eq(expenses.userId, userId), gte(expenses.date, yearStart), lt(expenses.date, yearEnd))
       );
     return result[0]?.total ?? 0;
-  }
-
-  private async queryFuelAggregates(
-    userId: string,
-    range: DateRange,
-    filter?: VehicleFilter,
-    readable?: readonly ReadableVehicle[]
-  ): Promise<FuelAggregates> {
-    const conditions = [
-      ...ownerScope(userId, filter, readable),
-      eq(expenses.category, 'fuel'),
-      gte(expenses.date, new Date(range.start * 1000)),
-      lt(expenses.date, new Date(range.end * 1000)),
-    ];
-    const isCharge = inArray(expenses.fuelType, [...ELECTRIC_FUEL_TYPES]);
-    const isGas = or(
-      isNull(expenses.fuelType),
-      notInArray(expenses.fuelType, [...ELECTRIC_FUEL_TYPES])
-    );
-    const rows = await this.db
-      .select({
-        vehicleId: expenses.vehicleId,
-        count: countNum(sql`CASE WHEN ${expenses.volume} > 0 AND ${isGas} THEN 1 END`),
-        totalGallons: sumNum(sql`CASE WHEN ${isGas} THEN ${expenses.volume} END`),
-        chargeCount: countNum(sql`CASE WHEN ${expenses.volume} > 0 AND ${isCharge} THEN 1 END`),
-        chargeEnergy: sumNum(sql`CASE WHEN ${isCharge} THEN ${expenses.volume} END`),
-      })
-      .from(expenses)
-      .where(and(...conditions))
-      .groupBy(expenses.vehicleId);
-    const agg: FuelAggregates = {
-      count: 0,
-      volumeByVehicle: new Map(),
-      chargeCount: 0,
-      chargeEnergy: 0,
-    };
-    for (const r of rows) {
-      agg.count += r.count;
-      agg.chargeCount += r.chargeCount;
-      agg.chargeEnergy += r.chargeEnergy;
-      if (r.totalGallons > 0) agg.volumeByVehicle.set(r.vehicleId, r.totalGallons);
-    }
-    return agg;
   }
 
   private buildOdometerProgression(
@@ -1728,24 +1681,26 @@ export class AnalyticsRepository {
     timeZone: string | undefined,
     maintenanceRows?: Array<{ vehicleId: string; date: Date | null; mileage: number | null }>
   ): Promise<number> {
-    const allMaintenance = maintenanceRows ?? await this.db
-      .select({
-        vehicleId: expenses.vehicleId,
-        date: expenses.date,
-        mileage: expenses.mileage,
-      })
-      .from(expenses)
-      .where(
-        and(
-          or(
-            ...vehicleRows.map((v) =>
-              and(eq(expenses.vehicleId, v.id), eq(expenses.userId, v.ownerId ?? userId))
-            )
-          ),
-          eq(expenses.category, 'maintenance')
+    const allMaintenance =
+      maintenanceRows ??
+      (await this.db
+        .select({
+          vehicleId: expenses.vehicleId,
+          date: expenses.date,
+          mileage: expenses.mileage,
+        })
+        .from(expenses)
+        .where(
+          and(
+            or(
+              ...vehicleRows.map((v) =>
+                and(eq(expenses.vehicleId, v.id), eq(expenses.userId, v.ownerId ?? userId))
+              )
+            ),
+            eq(expenses.category, 'maintenance')
+          )
         )
-      )
-      .orderBy(asc(expenses.date), asc(expenses.mileage));
+        .orderBy(asc(expenses.date), asc(expenses.mileage)));
 
     const maintenanceByVehicle = new Map<
       string,
@@ -2281,7 +2236,7 @@ export class AnalyticsRepository {
       if (v.ownerId === userId || v.hideFinancials) continue;
       shared.set(v.ownerId, [...(shared.get(v.ownerId) ?? []), v.vehicleId]);
     }
-    const owners: Array<[string, VehicleFilter]> = [[userId, filter], ...shared];
+    const owners: [string, VehicleFilter][] = [[userId, filter], ...shared];
     try {
       const [held, ...names] = await Promise.all([
         this.queryInsuranceRows(owners.map(([ownerId]) => ownerId)),
@@ -2301,7 +2256,10 @@ export class AnalyticsRepository {
     }
   }
 
-  private ownerVehicleNames(ownerId: string, preload?: AnalyticsPreload): Promise<Map<string, string>> {
+  private ownerVehicleNames(
+    ownerId: string,
+    preload?: AnalyticsPreload
+  ): Promise<Map<string, string>> {
     if (!preload?.vehicles) return this.queryVehicleNameMap(ownerId);
     const names = new Map<string, string>();
     for (const vehicle of preload.vehicles.values()) {
@@ -2310,7 +2268,9 @@ export class AnalyticsRepository {
     return Promise.resolve(names);
   }
 
-  private async queryInsuranceRows(ownerIds: readonly string[]): Promise<Map<string, HeldInsurance>> {
+  private async queryInsuranceRows(
+    ownerIds: readonly string[]
+  ): Promise<Map<string, HeldInsurance>> {
     const rows = await this.db
       .select({
         policy: insurancePolicies,

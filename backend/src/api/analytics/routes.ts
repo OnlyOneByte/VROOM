@@ -14,18 +14,19 @@ import {
   vehicleOrOwnAccount,
 } from '../../permissions/authorize';
 import { carAtCheck, memberCarsAtCheck } from '../../permissions/grants';
-import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
-import { DEFAULT_CURRENCY } from '../settings/repository';
 import { calendarParts, zonedCalendar } from '../../utils/analytics-charts';
 import { DEFAULT_LOCALE, isValidLocale } from '../../utils/money';
 import { isValidTimeZone } from '../../utils/time-zone';
 import { zValidator } from '../../utils/validation';
 import {
+  byCreation,
   type ReadableVehicle,
   readableVehiclesFor,
   seesFinancials,
   vehicleAccess,
 } from '../../utils/vehicle-access';
+import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
+import { DEFAULT_CURRENCY } from '../settings/repository';
 import { QUERY_ANNOTATIONS } from './annotations';
 import {
   analyticsQueryToApi,
@@ -243,9 +244,7 @@ function ownerPreload(c: Context, ownerId: string): AnalyticsPreload {
   const owned = loaded
     ?.flatMap((id) => carAtCheck(c, id) ?? [])
     .filter((car) => car.vehicle.userId === ownerId)
-    .sort((a, b) =>
-      a.insertionOrder < b.insertionOrder ? -1 : a.insertionOrder > b.insertionOrder ? 1 : 0
-    );
+    .sort(byCreation);
   return {
     ...(preferences !== undefined && { preferences }),
     ...(owned && { vehicles: new Map(owned.map((car) => [car.vehicle.id, car.vehicle])) }),

@@ -160,7 +160,9 @@ export async function readableVehiclesAtCheck(c: Context): Promise<ReadableVehic
   return readableFrom(resolver, loaded, userId);
 }
 
-function byInsertion(a: LoadedCar, b: LoadedCar): number {
+export function byCreation(a: LoadedCar, b: LoadedCar): number {
+  const created = (a.vehicle.createdAt?.getTime() ?? 0) - (b.vehicle.createdAt?.getTime() ?? 0);
+  if (created !== 0) return created;
   return a.insertionOrder < b.insertionOrder ? -1 : a.insertionOrder > b.insertionOrder ? 1 : 0;
 }
 
@@ -168,8 +170,8 @@ function memberCarsInListOrder(c: Context, userId: string): string[] | undefined
   const loaded = memberCarsAtCheck(c);
   if (!loaded) return undefined;
   const cars = loaded.flatMap((id) => carAtCheck(c, id) ?? []);
-  const owned = cars.filter((car) => car.vehicle.userId === userId).sort(byInsertion);
-  const shared = cars.filter((car) => car.vehicle.userId !== userId).sort(byInsertion);
+  const owned = cars.filter((car) => car.vehicle.userId === userId).sort(byCreation);
+  const shared = cars.filter((car) => car.vehicle.userId !== userId).sort(byCreation);
   return [...owned, ...shared].map((car) => car.vehicle.id);
 }
 
