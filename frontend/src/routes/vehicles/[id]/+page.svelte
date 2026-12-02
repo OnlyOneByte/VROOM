@@ -288,6 +288,9 @@
 	let canLogMileage = $derived(canOnVehicle(vehicle, 'vehicle.odometer.write'));
 	let canEditVehicle = $derived(canOnVehicle(vehicle, 'vehicle.write'));
 	let canAddReminder = $derived(canOnVehicle(vehicle, 'vehicle.reminder.write'));
+	let newReminderHref = $derived(
+		`${resolve(routes.reminderNew)}?${new URLSearchParams({ vehicleId })}`
+	);
 	let showAddExpenseAction = $derived(canWrite && activeTab !== 'odometer');
 	let addExpenseHref = $derived(
 		`${resolve(routes.expenseNew)}?vehicleId=${vehicleId}&returnTo=${resolve(paramRoutes.vehicle, { id: vehicleId })}`
@@ -942,6 +945,17 @@
 							Share
 						</Button>
 					{/if}
+					{#if canAddReminder}
+						<Button
+							variant="outline"
+							size="sm"
+							href={newReminderHref}
+							class="hidden h-10 shrink-0 lg:inline-flex"
+						>
+							<Bell class="mr-2 h-4 w-4" aria-hidden="true" />
+							New reminder
+						</Button>
+					{/if}
 					<div class="lg:hidden">
 						<Button
 							bind:ref={moreMenuTrigger}
@@ -977,7 +991,7 @@
 										<Button
 											variant="ghost"
 											class="h-10 w-full justify-start"
-											href={`${resolve(routes.reminderNew)}?${new URLSearchParams({ vehicleId })}`}
+											href={newReminderHref}
 										>
 											<Bell class="mr-2 h-4 w-4" aria-hidden="true" />
 											New reminder

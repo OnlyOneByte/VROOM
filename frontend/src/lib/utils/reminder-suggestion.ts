@@ -11,14 +11,16 @@ interface ServicePreset {
 }
 
 const SERVICE_VERB = '(flush\\w*|chang\\w*|replac\\w*|servic\\w*)';
+const COOLANT_PART = '(hose|reservoir|cap|tank|pump|sensor|leak|line|pipe)';
 
 const REPAIR_WORDS =
 	/\b(leak\w*|repair\w*|sensor|gasket|housing|pressure|hose|reservoir|cap|pump|light|top(ped|ping)? ?up)\b/;
 
 const SERVICE_PRESETS: ServicePreset[] = [
 	{
-		pattern: /\b(transmission|gearbox) (fluid|oil|flush|service)\b/,
-		weakPattern: new RegExp(`\\bcoolant ${SERVICE_VERB}\\b|\\b${SERVICE_VERB} (the )?coolant\\b`),
+		pattern: new RegExp(
+			`\\b(transmission|gearbox) (fluid|oil|flush|service)\\b|\\bcoolant ${SERVICE_VERB}\\b|\\b${SERVICE_VERB} (the )?coolant\\b(?! ${COOLANT_PART})`
+		),
 		months: 24,
 		miles: 30000,
 		kilometers: 48000
