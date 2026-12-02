@@ -211,7 +211,9 @@ describe('restoring a backup uploaded in parts', () => {
     const upload = await start(20);
     try {
       setSystemTime(new Date(startedAt + UPLOAD_FIRST_PART_WAIT_MS + 60_000));
-      expect((await putPart(upload.uploadId, 0, backupBytes(25))).status, 'the part fails').toBe(413);
+      expect((await putPart(upload.uploadId, 0, backupBytes(25))).status, 'the part fails').toBe(
+        413
+      );
       await expireIdleUploads(Date.now() + 10_000);
     } finally {
       setSystemTime();
