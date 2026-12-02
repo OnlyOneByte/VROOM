@@ -46,8 +46,8 @@ ratchet({
 		'(`compact` inside a card) with the title, the userFacingErrorMessage and onRetry, so the ' +
 		'text, alert role and focus handling stay the same everywhere. If it retries something ' +
 		'else (a camera, a sync, a scan, a send), add it to NOT_LOAD_ERRORS. A message inside a ' +
-		'form field whose Retry is described by that message and takes focus on a blocked save ' +
-		'goes in INLINE_FIELD_ERRORS. New sites:',
+		'form field, whose Retry is described by that message and sits in the form flow, goes ' +
+		'in INLINE_FIELD_ERRORS. New sites:',
 	scan: () =>
 		files.flatMap(({ file, rel }) =>
 			Array.from({ length: retrySites(readFileSync(file, 'utf-8')) }, (_, i) => `${rel}#${i + 1}`)

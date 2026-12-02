@@ -6,10 +6,11 @@ export function readFlag(key: string): boolean {
 	}
 }
 
-export function setFlag(key: string): void {
+export function setFlag(key: string): boolean {
 	try {
 		localStorage.setItem(key, '1');
+		return true;
 	} catch {
-		return;
+		return false;
 	}
 }

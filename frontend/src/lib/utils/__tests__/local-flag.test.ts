@@ -9,7 +9,7 @@ afterEach(() => {
 describe('local flags', () => {
 	test('a flag reads false until it is set, then true', () => {
 		expect(readFlag('vroom.test.flag')).toBe(false);
-		setFlag('vroom.test.flag');
+		expect(setFlag('vroom.test.flag')).toBe(true);
 		expect(readFlag('vroom.test.flag')).toBe(true);
 		expect(localStorage.getItem('vroom.test.flag')).toBe('1');
 	});
@@ -21,7 +21,7 @@ describe('local flags', () => {
 		vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
 			throw new DOMException('full', 'QuotaExceededError');
 		});
-		expect(() => setFlag('vroom.test.flag')).not.toThrow();
+		expect(setFlag('vroom.test.flag')).toBe(false);
 		expect(readFlag('vroom.test.flag')).toBe(false);
 	});
 });

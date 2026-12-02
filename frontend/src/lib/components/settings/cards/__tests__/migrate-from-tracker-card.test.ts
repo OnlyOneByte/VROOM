@@ -174,6 +174,30 @@ describe('MigrateFromTrackerCard card states', () => {
 		expect(getVehicles).toHaveBeenCalledTimes(2);
 	});
 
+	test('next to another failed row on the page, Retry keeps focus in this row', async () => {
+		const main = document.body.appendChild(document.createElement('main'));
+		main.innerHTML =
+			'<div data-slot="load-error-card"><button type="button">Other Retry</button></div>';
+		getVehicles
+			.mockRejectedValueOnce(new ApiError('boom', 500))
+			.mockRejectedValueOnce(new ApiError('boom', 500));
+		try {
+			render(MigrateFromTrackerCard, { target: main });
+			await settle();
+			const own = () => within(screen.getByTestId('migrate-error')).getByRole('button');
+
+			await fireEvent.click(own());
+			await settle();
+			expect(own()).toHaveFocus();
+
+			await fireEvent.click(own());
+			await settle();
+			expect(screen.getByTestId('migrate-open')).toHaveFocus();
+		} finally {
+			main.remove();
+		}
+	});
+
 	test('a non-Error rejection falls back to a generic load message', async () => {
 		getVehicles.mockRejectedValueOnce('boom');
 		await mount();

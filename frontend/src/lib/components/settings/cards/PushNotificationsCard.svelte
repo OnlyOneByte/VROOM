@@ -115,16 +115,15 @@
 			<LoaderCircle class="h-5 w-5 animate-spin text-muted-foreground" aria-hidden="true" />
 		</div>
 	{:else if status === 'error'}
-		<div class="space-y-2" data-testid="push-error">
-			<p class="font-medium">Reminder notifications</p>
-			<LoadErrorCard
-				compact
-				title="Couldn't check notification status"
-				message={loadError ?? UNEXPECTED_FAILURE_MESSAGE}
-				onRetry={loadStatus}
-				onRecovered={() => focusFirstButton(content)}
-			/>
-		</div>
+		<p class="mb-2 font-medium">Reminder notifications</p>
+		<LoadErrorCard
+			compact
+			data-testid="push-error"
+			title="Couldn't check notification status"
+			message={loadError ?? UNEXPECTED_FAILURE_MESSAGE}
+			onRetry={loadStatus}
+			onRecovered={() => focusFirstButton(content)}
+		/>
 	{:else}
 		<div class="flex items-center justify-between gap-4" data-testid="push-card">
 			<div class="min-w-0">

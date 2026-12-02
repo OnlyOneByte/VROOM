@@ -84,9 +84,9 @@
 	}
 </script>
 
-{#if loadError}
-	<div class="space-y-2 py-3" bind:this={content}>
-		<p class="font-medium">Import CSV</p>
+<div bind:this={content} class={loadError ? 'py-3' : ''}>
+	{#if loadError}
+		<p class="mb-2 font-medium">Import CSV</p>
 		<LoadErrorCard
 			compact
 			data-testid="migrate-error"
@@ -95,36 +95,36 @@
 			onRetry={loadVehicles}
 			onRecovered={() => focusFirstButton(content)}
 		/>
-	</div>
-{:else}
-	<div class="flex items-center justify-between gap-4 py-3" bind:this={content}>
-		<div class="min-w-0">
-			<p class="font-medium">Import CSV</p>
-			{#if !isLoading && vehicles.length === 0}
-				<p class="text-sm text-muted-foreground" data-testid="migrate-no-vehicle">
-					{addVehicleFirstTo('import your history')}
-				</p>
-			{:else}
-				<p class="text-sm text-muted-foreground">
-					Your history from another app's export. Running it again won't create duplicates. Import
-					CSV on Expenses does the same, and also takes VROOM's own CSV or lets you match any CSV's
-					columns by hand.
-				</p>
+	{:else}
+		<div class="flex items-center justify-between gap-4 py-3">
+			<div class="min-w-0">
+				<p class="font-medium">Import CSV</p>
+				{#if !isLoading && vehicles.length === 0}
+					<p class="text-sm text-muted-foreground" data-testid="migrate-no-vehicle">
+						{addVehicleFirstTo('import your history')}
+					</p>
+				{:else}
+					<p class="text-sm text-muted-foreground">
+						Your history from another app's export. Running it again won't create duplicates. Import
+						CSV on Expenses does the same, and also takes VROOM's own CSV or lets you match any
+						CSV's columns by hand.
+					</p>
+				{/if}
+			</div>
+			{#if isLoading}
+				<LoaderCircle
+					class="h-5 w-5 animate-spin text-muted-foreground"
+					aria-hidden="true"
+					data-testid="migrate-loading"
+				/>
+			{:else if vehicles.length > 0}
+				<div class="shrink-0" data-testid="migrate-card">
+					<Button variant="outline" onclick={openDialog} data-testid="migrate-open">Import</Button>
+				</div>
 			{/if}
 		</div>
-		{#if isLoading}
-			<LoaderCircle
-				class="h-5 w-5 animate-spin text-muted-foreground"
-				aria-hidden="true"
-				data-testid="migrate-loading"
-			/>
-		{:else if vehicles.length > 0}
-			<div class="shrink-0" data-testid="migrate-card">
-				<Button variant="outline" onclick={openDialog} data-testid="migrate-open">Import</Button>
-			</div>
-		{/if}
-	</div>
-{/if}
+	{/if}
+</div>
 
 <Dialog.Root bind:open={dialogOpen}>
 	<Dialog.Content class="sm:max-w-lg">

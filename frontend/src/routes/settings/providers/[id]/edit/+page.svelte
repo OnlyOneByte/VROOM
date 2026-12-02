@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
+	import { focusMainHeading } from '#lib/utils/focus.ts';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -84,6 +85,8 @@
 		loadProvider();
 	});
 
+	let notFoundBack = $state<HTMLButtonElement | null>(null);
+
 	async function retryLoad() {
 		isLoading = true;
 		error = null;
@@ -134,12 +137,17 @@
 					<p class="mb-4 text-sm text-muted-foreground">
 						It may have been removed. Go back to Backups and storage to see your storage.
 					</p>
-					<Button size="lg" variant="outline" onclick={backToSettings}>
+					<Button bind:ref={notFoundBack} size="lg" variant="outline" onclick={backToSettings}>
 						Back to Backups and storage
 					</Button>
 				</div>
 			{:else if error}
-				<LoadErrorCard title="Couldn't load this storage" message={error} onRetry={retryLoad} />
+				<LoadErrorCard
+					title="Couldn't load this storage"
+					message={error}
+					onRetry={retryLoad}
+					onRecovered={() => (notFound ? notFoundBack?.focus() : focusMainHeading())}
+				/>
 			{/if}
 		</div>
 	</FormLayout>
