@@ -1,9 +1,10 @@
+import { finishedRestoreJobForTests } from '../api/sync/restore-jobs';
 import { openCompletedRestoreUploadForTests } from '../api/sync/restore-uploads';
 import { CONFIG } from '../config';
 import { isPublicRule, ROUTE_PERMISSIONS } from '../permissions/route-map';
 import type { TestApp } from './http-client';
 import { type Members, seedCar, seedMembers } from './members';
-import { SWEEP_UPLOAD_ID, type SweepCall, writeRouteCalls } from './route-bodies';
+import { SWEEP_JOB_ID, SWEEP_UPLOAD_ID, type SweepCall, writeRouteCalls } from './route-bodies';
 import { seedSweepRecords, storeSweepPhotos } from './sweep-records';
 
 export const VEHICLE_ID = 'sweep-car';
@@ -60,5 +61,6 @@ export async function seedSweepCar(ctx: TestApp): Promise<Members> {
   await seedSweepRecords(ctx, VEHICLE_ID, members.stranger.id);
   await storeSweepPhotos(ctx, VEHICLE_ID);
   await openCompletedRestoreUploadForTests(ctx.user.id, SWEEP_UPLOAD_ID, new Uint8Array([0x50]));
+  finishedRestoreJobForTests(ctx.user.id, SWEEP_JOB_ID, { success: true });
   return members;
 }

@@ -129,14 +129,28 @@ export function concurrencyLimiter(config: ConcurrencyLimitConfig) {
       );
     }
     inFlight.set(key, running + 1);
-    try {
-      await next();
-    } finally {
+    const release = () => {
       const left = (inFlight.get(key) ?? 1) - 1;
       if (left > 0) inFlight.set(key, left);
       else inFlight.delete(key);
+    };
+    try {
+      await next();
+    } finally {
+      const jobStillRunning = slotsHeldUntil.get(c);
+      if (jobStillRunning) void jobStillRunning.finally(release);
+      else release();
     }
   };
+}
+
+const slotsHeldUntil = new WeakMap<Context, Promise<unknown>>();
+
+export function holdConcurrencySlotsUntil(c: Context, job: Promise<unknown>): void {
+  slotsHeldUntil.set(
+    c,
+    job.catch(() => undefined)
+  );
 }
 
 const heavyJobsPerUser = concurrencyLimiter({

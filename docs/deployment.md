@@ -476,6 +476,11 @@ free plan. A backup with photos can be larger, so the restore page uploads any f
 parts of 50MB, and each request stays under that limit. See
 [Backups with photos](#backups-with-photos) for how the parts are handled.
 
+Cloudflare also closes a request whose answer takes longer than 100 seconds. The restore page
+therefore runs every restore as a job: the request answers at once, and the page checks the job
+every 2 seconds until it is done, so a long restore can't time out at the proxy. See
+"Restoring as a job" under [Backups with photos](#backups-with-photos).
+
 ## Database
 
 One SQLite file at `DATABASE_URL`, in WAL mode — so the data directory holds `vroom.db`
@@ -904,6 +909,13 @@ A backup made with **Include photos** carries the photo files, up to `BACKUP_MAX
   - Cancelling an upload that's in use (a part arriving, or a restore reading it) is accepted: the upload is gone at once for any later call and stops counting against the limits, and its file is removed when that use ends, so its disk is in use until then. Cancelling doesn't stop a restore that is already running: a merge or replace in progress still finishes.
   - On a slow connection, the 2-hour limit sets the speed a full upload needs: at the default budget (about 1074 MB), that's about 150 KB/s on average. A slower link can still restore a smaller backup, or one made without photos.
   - Uploads are kept in memory per backend process, like the other job limits, and their files are removed at the next start after a crash.
+- **Restoring as a job:** a restore request (`POST /api/v1/sync/restore/from-backup`, `.../from-provider` or `.../uploads/<id>/restore`) sent with `Prefer: respond-async` answers `202` at once with `{ jobId, state: "running", phase }`. The restore goes on in the backend, and `GET /api/v1/sync/restore/jobs/<jobId>` reports it.
+  - While it runs, `state` is `running`, and `phase` is `downloading`, `reading`, `restoring` or `photos`.
+  - When it ends, `state` is `done` with the same `result` the request would have answered, or `failed` with the same `error` (status, code and message).
+  - A job belongs to the user who started it. Anyone else gets 404.
+  - A finished job is kept for an hour, and the last five per user. Jobs live in memory per backend process, so after a restart the page reports that it lost track of the restore.
+  - A running job keeps its place in the heavy-job limits (one per user, two per server) until it ends.
+  - Without the header, the request waits and answers with the result, as before.
 - **Memory:** a restore holds the backup in memory. One fetched from a storage provider takes about twice its size while it is read. A single-request upload takes more while it is received and parsed: the backend's memory rose by 2.9 to 3.8 times the upload in three runs with a 135 MB backup. At the default budget, plan for about 4 GB for one full-size photo backup uploaded that way, and about 8 GB for two at once, or lower `BACKUP_MAX_PHOTO_MB`. An upload in parts is written to disk as it arrives, and the restore reads that file through a memory map: with the same 135 MB backup, memory rose by 1.5 to 1.6 times its size, and about one of those times is the mapped file, which the system can drop under pressure.
 - **Disk:** the export is written to the temp directory before it is sent, and a restore stages its photo files there until they are uploaded, so keep free space for the largest photo backup. An upload in parts also needs the backup's size in the temp directory until it is removed, up to four uploads at once; after a restore the space is freed once the backend releases its memory map of the file. A reverse proxy may also buffer the upload to disk.
 - **Proxy limits:** the nginx example allows 1075 MB on the single-request restore path, which is 50 MB plus the default budget plus 1 MB for the form, and 50 MB on each part of an upload in parts. Raise `client_max_body_size` on the single-request path with `BACKUP_MAX_PHOTO_MB`. A proxy that refuses a large upload (Cloudflare's free plan stops at 100 MB) answers with its own 413; the restore page then says the file is too large to upload.

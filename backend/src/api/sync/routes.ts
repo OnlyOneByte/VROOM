@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { and, eq, ne } from 'drizzle-orm';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
@@ -32,8 +32,9 @@ import {
   isSyncEnabled,
 } from './backup-strategy';
 import './init';
-import { type RestoreResponse, restoreService } from './restore';
+import { type RestorePhase, type RestoreResponse, restoreService } from './restore';
 import { restoreBodyLimit, restorePartBodyLimit } from './restore-body-limit';
+import { restoreJobStatus, startRestoreJob, wantsRestoreJob } from './restore-jobs';
 import { latestPhotoRestore } from './restore-photos';
 import {
   addRestoreUploadPart,
@@ -306,6 +307,25 @@ routes.get(
   }
 );
 
+async function answerRestore(
+  c: Context,
+  run: (onPhase?: (phase: RestorePhase) => void) => Promise<unknown>
+) {
+  if (wantsRestoreJob(c)) {
+    return c.json(createSuccessResponse(startRestoreJob(c, run), 'Restore started'), 202);
+  }
+  const result = await withoutIdleTimeout(c, () => run());
+  return c.json(createSuccessResponse(result, 'Restore operation completed'));
+}
+
+routes.get(
+  '/restore/jobs/:jobId',
+  authorize(ownAccount),
+  zValidator('param', z.object({ jobId: z.string().uuid() })),
+  (c) =>
+    c.json(createSuccessResponse(restoreJobStatus(c.get('user').id, c.req.valid('param').jobId)))
+);
+
 routes.post(
   '/restore/from-provider',
   restoreRateLimiter,
@@ -333,27 +353,28 @@ routes.post(
       throw new ValidationError('Provider not found or inactive');
     }
 
-    const result = await withoutIdleTimeout(c, async (): Promise<RestoreResponse> => {
+    return answerRestore(c, async (onPhase): Promise<RestoreResponse> => {
       if (body.sourceType === 'zip') {
+        onPhase?.('downloading');
         const zipBuffer = await withTimeout(
           backupService.downloadBackup(user.id, body.providerId, body.fileRef),
           OPERATION_TIMEOUTS.RESTORE,
           'Download backup from provider'
         );
         return withDeadline(
-          (signal) => restoreService.restoreFromBackup(user.id, zipBuffer, body.mode, signal),
+          (signal) =>
+            restoreService.restoreFromBackup(user.id, zipBuffer, body.mode, signal, onPhase),
           OPERATION_TIMEOUTS.RESTORE,
           'Restore from provider backup'
         );
       }
+      onPhase?.('restoring');
       return withDeadline(
         (signal) => restoreService.restoreFromSheets(user.id, body.providerId, body.mode, signal),
         OPERATION_TIMEOUTS.RESTORE,
         'Restore from provider sheets'
       );
     });
-
-    return c.json(createSuccessResponse(result, 'Restore operation completed'));
   }
 );
 
@@ -390,20 +411,20 @@ routes.post(
       throw new ValidationError(sizeValidation.errors[0]);
     }
 
-    const result = await withoutIdleTimeout(c, () =>
+    return answerRestore(c, (onPhase) =>
       withDeadline(
         (signal) =>
           restoreService.restoreFromBackup(
             user.id,
             fileBuffer,
             mode as 'preview' | 'merge' | 'replace',
-            signal
+            signal,
+            onPhase
           ),
         OPERATION_TIMEOUTS.RESTORE,
         'Restore from backup'
       )
     );
-    return c.json(createSuccessResponse(result, 'Restore operation completed'));
   }
 );
 
@@ -446,17 +467,18 @@ routes.post(
   async (c) => {
     const user = c.get('user');
     const { mode } = c.req.valid('json');
-    const { result, done } = await withoutIdleTimeout(c, () =>
-      withCompletedRestoreUpload(user.id, c.req.valid('param').uploadId, (archive) =>
+    const { uploadId } = c.req.valid('param');
+    return answerRestore(c, async (onPhase) => {
+      const { result, done } = await withCompletedRestoreUpload(user.id, uploadId, (archive) =>
         withDeadline(
-          (signal) => restoreService.restoreFromBackup(user.id, archive, mode, signal),
+          (signal) => restoreService.restoreFromBackup(user.id, archive, mode, signal, onPhase),
           OPERATION_TIMEOUTS.RESTORE,
           'Restore from backup'
         )
-      )
-    );
-    if (mode !== 'preview') await done();
-    return c.json(createSuccessResponse(result, 'Restore operation completed'));
+      );
+      if (mode !== 'preview') await done();
+      return result;
+    });
   }
 );
 
