@@ -290,19 +290,36 @@ function pictureCount(sections: Record<string, string>, logRecords: Record<strin
   const typeKey = findKey(pictures[0], /^type$/i);
   const targetKey = findKey(pictures[0], /^target_?id$/i);
   if (!typeKey || !targetKey || (!idsByType['1'] && !idsByType['2'])) return pictures.length;
-  return pictures.filter((pic) =>
-    idsByType[cell(pic, typeKey).trim()]?.has(cell(pic, targetKey).trim())
-  ).length;
+  return pictures.filter((pic) => {
+    const ids = idsByType[cell(pic, typeKey).trim()];
+    return ids === null || ids?.has(cell(pic, targetKey).trim());
+  }).length;
 }
 
-function fitDescriptions(rows: NativeRow[]): number {
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const WORD_BACKTRACK = 40;
+
+function shorten(text: string, max: number): string {
+  const limit = max - 1;
+  let end = 0;
+  for (const { index, segment } of graphemes.segment(text)) {
+    if (index + segment.length > limit) break;
+    end = index + segment.length;
+  }
+  const head = text.slice(0, end);
+  const space = head.search(/\s\S*$/);
+  const cut = space > 0 && space >= limit - WORD_BACKTRACK ? head.slice(0, space) : head;
+  return `${cut.trimEnd()}…`;
+}
+
+function fitDescriptions(rows: NativeRow[], skipped: Map<number, string>): number {
   const max = CONFIG.validation.expense.descriptionMaxLength;
   let shortened = 0;
-  for (const row of rows) {
-    if (row.description.length <= max) continue;
-    row.description = `${row.description.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
-    shortened += 1;
-  }
+  rows.forEach((row, index) => {
+    if (row.description.length <= max) return;
+    row.description = shorten(row.description, max);
+    if (!skipped.has(index)) shortened += 1;
+  });
   return shortened;
 }
 
@@ -315,7 +332,7 @@ function sectionNotices(
   if (shortened > 0) {
     const max = CONFIG.validation.expense.descriptionMaxLength;
     notices.push(
-      `${plural(shortened, 'entry has', 'entries have')} notes longer than ${max} characters. They were shortened to fit and end in "…".`
+      `${plural(shortened, 'entry has', 'entries have')} descriptions longer than ${max} characters. They were shortened to fit and end in "…".`
     );
   }
   const pictures = pictureCount(sections, logRecords);
@@ -358,7 +375,7 @@ export function parseFuelioExport(text: string, opts: FuelioParseOptions): Fueli
   for (const [index, reason] of costs.skipped) rowErrors.set(logRows.length + index, reason);
 
   const rows = [...logRows, ...costs.rows];
-  const shortened = fitDescriptions(rows);
+  const shortened = fitDescriptions(rows, rowErrors);
 
   return {
     csv: stringifyNative(rows),
