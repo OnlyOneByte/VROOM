@@ -15,7 +15,9 @@
 		dateOnlyToISO,
 		toDateInputValue
 	} from '#lib/utils/formatters.ts';
-	import { Images, LoaderCircle, CircleAlert, ImageOff } from '@lucide/svelte';
+	import { Images, LoaderCircle, ImageOff } from '@lucide/svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
+	import { readFlag, setFlag } from '#lib/utils/local-flag.ts';
 	import { photosImportApi, type ReceiptDraftItem } from '#lib/services/photos-import-api.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
@@ -74,9 +76,7 @@
 		if (key === lastOpenKey) return;
 		lastOpenKey = key;
 		if (!open) return;
-		const disclosed =
-			typeof localStorage !== 'undefined' && localStorage.getItem(DISCLOSURE_KEY) === '1';
-		if (disclosed) {
+		if (readFlag(DISCLOSURE_KEY)) {
 			void sweep();
 		} else {
 			showDisclosure = true;
@@ -84,11 +84,7 @@
 	});
 
 	function acknowledgeDisclosure() {
-		try {
-			localStorage.setItem(DISCLOSURE_KEY, '1');
-		} catch {
-			// localStorage throws in private mode or when site data is blocked.
-		}
+		setFlag(DISCLOSURE_KEY);
 		showDisclosure = false;
 		void sweep();
 	}
@@ -136,12 +132,6 @@
 		}
 	}
 
-	function retry() {
-		rows = [];
-		loadError = null;
-		void sweep();
-	}
-
 	function vehicleLabel(id: string): string {
 		const v = vehicles.find(x => x.id === id);
 		return v ? getVehicleDisplayName(v) : 'Select a vehicle';
@@ -169,14 +159,12 @@
 					{/each}
 				</div>
 			{:else if loadError}
-				<div class="rounded-lg border bg-card p-6" data-testid="photos-import-error">
-					<div class="mb-3 flex items-center gap-3 text-destructive">
-						<CircleAlert class="h-5 w-5" />
-						<p class="font-medium">Couldn't load Photos receipts</p>
-					</div>
-					<p class="mb-4 text-sm text-muted-foreground">{loadError}</p>
-					<Button onclick={retry}>Retry</Button>
-				</div>
+				<LoadErrorCard
+					data-testid="photos-import-error"
+					title="Couldn't load Photos receipts"
+					message={loadError}
+					onRetry={sweep}
+				/>
 			{:else if rows.length === 0}
 				<div
 					class="flex flex-col items-center justify-center py-12 text-center"

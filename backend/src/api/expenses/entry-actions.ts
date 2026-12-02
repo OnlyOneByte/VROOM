@@ -1,13 +1,8 @@
 import type { Context } from 'hono';
 import { ScopeNotLoadedError } from '../../errors';
-import { vehicleEntry } from '../../permissions/authorize';
+import type { EntryActions } from '../../permissions/authorize';
 import type { LoadingResolver } from '../../permissions/resolve';
 import { accessFrom, isFinancialExpense } from '../../utils/vehicle-access';
-
-export interface EntryActions {
-  canEdit: boolean;
-  canDelete: boolean;
-}
 
 interface Classified {
   sourceType: string | null;
@@ -89,21 +84,4 @@ export function ownRowActions(c: Context): EntryActions {
   const account = { kind: 'account' as const, userId: c.get('user').id };
   const can = (permission: string) => resolver.can(permission, account).allow;
   return { canEdit: can(WRITE), canDelete: can(DELETE) };
-}
-
-export function vehicleEntryActions(
-  c: Context,
-  area: 'trip' | 'odometer',
-  entry: { vehicleId: string; userId: string; createdBy: string | null }
-): EntryActions {
-  const resolver = loadedResolver(c);
-  const resource = vehicleEntry(entry.vehicleId, entry.userId, entry.createdBy);
-  return {
-    canEdit: resolver.can(`vehicle.${area}.write`, resource).allow,
-    canDelete: resolver.can(`vehicle.${area}.delete`, resource).allow,
-  };
-}
-
-export function withActions<T extends object>(row: T, actions: EntryActions | null): T {
-  return actions ? { ...row, ...actions } : row;
 }

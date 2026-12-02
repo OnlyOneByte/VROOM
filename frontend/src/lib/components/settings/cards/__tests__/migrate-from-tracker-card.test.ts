@@ -149,9 +149,8 @@ describe('MigrateFromTrackerCard card states', () => {
 	test('a vehicle load failure shows the message and Retry reloads', async () => {
 		getVehicles.mockRejectedValueOnce(new ApiError('SQLITE_BUSY: database is locked', 500));
 		await mount();
-		expect(screen.getByTestId('migrate-error')).toHaveTextContent(
-			`Couldn't load your vehicles. ${SERVER_FAILURE_MESSAGE}`
-		);
+		expect(screen.getByRole('alert')).toHaveTextContent("Couldn't load your vehicles");
+		expect(screen.getByRole('alert')).toHaveTextContent(SERVER_FAILURE_MESSAGE);
 		expect(screen.getByTestId('migrate-error')).not.toHaveTextContent('SQLITE_BUSY');
 		const retry = screen.getByRole('button', { name: 'Retry' });
 		expect(retry.className).toMatch(/(^|\s)h-10(\s|$)/);
@@ -171,22 +170,57 @@ describe('MigrateFromTrackerCard card states', () => {
 		await settle();
 
 		expect(screen.getByRole('button', { name: 'Retry' })).toHaveFocus();
-		expect(screen.getByRole('alert')).toHaveTextContent("Couldn't load your vehicles.");
+		expect(screen.getByRole('alert')).toHaveTextContent("Couldn't load your vehicles");
 		expect(getVehicles).toHaveBeenCalledTimes(2);
+	});
+
+	test('next to another failed row on the page, Retry keeps focus in this row', async () => {
+		const main = document.body.appendChild(document.createElement('main'));
+		main.innerHTML =
+			'<div data-slot="load-error-card"><button type="button">Other Retry</button></div>';
+		getVehicles
+			.mockRejectedValueOnce(new ApiError('boom', 500))
+			.mockRejectedValueOnce(new ApiError('boom', 500));
+		try {
+			render(MigrateFromTrackerCard, { target: main });
+			await settle();
+			const own = () => within(screen.getByTestId('migrate-error')).getByRole('button');
+
+			await fireEvent.click(own());
+			await settle();
+			expect(own()).toHaveFocus();
+
+			await fireEvent.click(own());
+			await settle();
+			expect(screen.getByTestId('migrate-open')).toHaveFocus();
+		} finally {
+			main.remove();
+		}
+	});
+
+	test('a Retry that finds no vehicles moves focus to the row, not the page body', async () => {
+		getVehicles.mockRejectedValueOnce(new ApiError('boom', 500)).mockResolvedValueOnce([]);
+		await mount();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		await settle();
+
+		expect(screen.getByTestId('migrate-no-vehicle')).toBeInTheDocument();
+		expect(screen.getByTestId('migrate-no-vehicle').closest('[tabindex="-1"]')).toHaveFocus();
 	});
 
 	test('a non-Error rejection falls back to a generic load message', async () => {
 		getVehicles.mockRejectedValueOnce('boom');
 		await mount();
-		expect(screen.getByTestId('migrate-error')).toHaveTextContent(
-			`Couldn't load your vehicles. ${UNEXPECTED_FAILURE_MESSAGE}`
-		);
+		expect(screen.getByRole('alert')).toHaveTextContent(UNEXPECTED_FAILURE_MESSAGE);
 	});
 
 	test('with no vehicles it asks the user to add one first', async () => {
 		getVehicles.mockResolvedValue([]);
 		await mount();
-		expect(screen.getByTestId('migrate-no-vehicle')).toHaveTextContent('Add a vehicle first');
+		expect(screen.getByTestId('migrate-no-vehicle')).toHaveTextContent(
+			'Add a vehicle first to import your history.'
+		);
 		expect(screen.queryByTestId('migrate-open')).toBeNull();
 	});
 });

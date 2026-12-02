@@ -174,7 +174,14 @@
 
 <Card variant="section">
 	<CardHeader>
-		<CardTitle level={2} class="text-base">Recent activity</CardTitle>
+		<CardTitle
+			level={2}
+			id="recent-activity-title"
+			tabindex={-1}
+			class="w-fit rounded-sm text-base outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+		>
+			Recent activity
+		</CardTitle>
 		<CardDescription>Security changes to your account in the last 90 days.</CardDescription>
 	</CardHeader>
 	<CardContent class="space-y-3">

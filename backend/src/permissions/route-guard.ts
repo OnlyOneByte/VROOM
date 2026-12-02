@@ -1,8 +1,7 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { matchedRoutes } from 'hono/route';
-import { DEMO_USER_ID } from '../api/auth/demo-account';
 import { DemoReadOnlyError, ForbiddenError } from '../errors';
-import { withImplied } from './resolve';
+import { isDemoActor, withImplied } from './resolve';
 import { DEMO_ROLE_KEY, ROLE_TEMPLATES } from './roles';
 import { isPublicRule, ROUTE_PERMISSIONS, rulePermissions } from './route-map';
 
@@ -85,7 +84,9 @@ export function defersSession(c: Context): boolean {
 export function assertDemoMayUse(c: Context): void {
   const key = matchedRouteKey(c);
   const rule = key ? ROUTE_PERMISSIONS[key] : undefined;
-  if (!rule || c.get('user')?.id !== DEMO_USER_ID) return;
+  const user = c.get('user');
+  const actor = c.get('actor') ?? (user ? { userId: user.id, disabled: false } : undefined);
+  if (!rule || !actor || !isDemoActor(actor)) return;
   if (isPublicRule(rule)) {
     if (c.req.method !== 'GET' && c.req.method !== 'HEAD') throw new DemoReadOnlyError();
     return;
