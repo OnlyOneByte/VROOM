@@ -2,6 +2,7 @@ import { EXPENSE_CATEGORIES } from '#lib/constants/expense-categories.ts';
 import { toDateInputValue } from '#lib/utils/formatters.ts';
 import { getDistanceUnitLabel } from '#lib/utils/units.ts';
 import { reminderToday } from '#lib/utils/reminder-helpers.ts';
+import { daysInMonth } from '#lib/utils/reminder-suggestion.ts';
 import type { SplitAllocationDraft } from '#lib/utils/expense-helpers.ts';
 import type { ExpenseCategory, ReminderWithVehicles, Vehicle } from '#lib/types/index.ts';
 import type { TriggerMode } from '#lib/types/reminder.ts';
@@ -88,6 +89,45 @@ export function draftFromReminder(reminder: ReminderWithVehicles): ReminderDraft
 		expenseTags: r.expenseTags ? [...r.expenseTags] : [],
 		splitMethod: split ? split.method : 'even',
 		splitAllocations: split ? split.allocations.map(a => ({ ...a })) : []
+	};
+}
+
+const wholeNumber = (value: string | null, min: number, max: number) =>
+	value && /^\d{1,8}$/.test(value) && Number(value) >= min && Number(value) <= max
+		? String(Number(value))
+		: null;
+
+function realDate(value: string | null): string | null {
+	const parts = value?.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+	if (!value || !parts) return null;
+	const [year, month, day] = parts.slice(1).map(Number) as [number, number, number];
+	return month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(year, month) ? value : null;
+}
+
+export function draftPresetFromQuery(
+	params: URLSearchParams,
+	vehicles: Vehicle[]
+): Partial<ReminderDraft> {
+	const vehicleId = params.get('vehicleId');
+	const months = wholeNumber(params.get('everyMonths'), 1, 120);
+	const distance = wholeNumber(params.get('everyDistance'), 1, 1_000_000);
+	const odometer = wholeNumber(params.get('lastOdometer'), 0, 10_000_000);
+	const start = realDate(params.get('start'));
+	const name = params.get('name')?.trim().slice(0, 100);
+	return {
+		...(name && { name }),
+		...(vehicleId && vehicles.some(v => v.id === vehicleId) && { selectedVehicleIds: [vehicleId] }),
+		...(months &&
+			(months === '12'
+				? { frequency: 'yearly' as const }
+				: { frequency: 'custom' as const, intervalValue: months, intervalUnit: 'month' as const })),
+		...(distance &&
+			odometer !== null && {
+				triggerMode: months ? ('both' as const) : ('mileage' as const),
+				intervalMileage: distance,
+				lastServiceOdometer: odometer
+			}),
+		...(start && { startDate: start })
 	};
 }
 

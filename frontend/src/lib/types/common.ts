@@ -10,6 +10,7 @@ export interface Notification {
 	toastId?: string;
 	description?: string;
 	action?: { label: string; onClick: () => void };
+	secondaryAction?: { label: string; onClick: () => void };
 }
 
 export interface AppState {

@@ -26,7 +26,9 @@ const { expenseApiMock, addNotification, gotoDynamic, addOfflineExpense, online,
 
 vi.mock('#lib/services/expense-api.ts', () => ({ expenseApi: expenseApiMock }));
 vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore: { addNotification } }));
-vi.mock('#lib/utils/navigation.ts', () => ({ gotoDynamic }));
+const gotoWithQuery = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock('#lib/utils/navigation.ts', () => ({ gotoDynamic, gotoWithQuery }));
+vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 const auth = vi.hoisted(() => ({ user: null as { demo?: boolean } | null }));
 vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: auth }));
 const scheduleDelete = vi.hoisted(() => vi.fn());
@@ -162,6 +164,40 @@ describe('submitExpense — online create goes through the queue', () => {
 		await vi.waitFor(() => expect(syncSoon).toHaveBeenCalledOnce());
 		expect(gotoDynamic).toHaveBeenCalledWith('/expenses');
 		expect(state.submitError).toBeNull();
+	});
+
+	test('a logged service offers Remind me next time, which opens New reminder filled in', async () => {
+		const state = createState();
+		state.formData.description = 'Oil change';
+		state.formData.mileage = '46200';
+		await submitExpense(state);
+
+		const toast = addNotification.mock.calls
+			.map(([n]) => n as { secondaryAction?: { label: string; onClick: () => void } })
+			.find(n => n.secondaryAction);
+		expect(toast?.secondaryAction?.label).toBe('Remind me next time');
+		toast?.secondaryAction?.onClick();
+		expect(gotoWithQuery).toHaveBeenCalledWith('/reminders/new', {
+			vehicleId: 'v1',
+			name: 'Oil change',
+			everyMonths: '6',
+			start: '2025-09-10',
+			everyDistance: '5000',
+			lastOdometer: '46200'
+		});
+	});
+
+	test('a fill-up gets no reminder offer', async () => {
+		const state = createState();
+		state.formData.category = 'fuel';
+		state.formData.volume = '10';
+		state.formData.mileage = '900';
+		await submitExpense(state);
+
+		savedWithUndo('Saved $120.50');
+		expect(
+			addNotification.mock.calls.some(([n]) => (n as { secondaryAction?: unknown }).secondaryAction)
+		).toBe(false);
 	});
 
 	test('the saved toast names the vehicle and, for a fill-up, the economy since the last one', async () => {

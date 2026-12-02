@@ -17,6 +17,7 @@
 	import type { ReminderWithVehicles, Vehicle } from '#lib/types/index.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { ReminderFormState } from './reminder-form/reminder-form-state.svelte';
+	import { draftPresetFromQuery } from './reminder-form/reminder-form-model';
 	import {
 		SERVER_FIELD_ERRORS_TOAST,
 		serverFieldErrors
@@ -31,9 +32,10 @@
 		reminder?: ReminderWithVehicles | null;
 		vehicles: Vehicle[];
 		returnTo: string;
+		presetQuery?: string;
 	}
 
-	let { reminder = null, vehicles, returnTo }: Props = $props();
+	let { reminder = null, vehicles, returnTo, presetQuery = '' }: Props = $props();
 
 	const form = new ReminderFormState();
 	let formEl = $state<HTMLFormElement | null>(null);
@@ -47,7 +49,11 @@
 		const key = reminder?.reminder.id ?? 'new';
 		if (key === lastKey) return;
 		lastKey = key;
-		form.load(reminder, vehicles);
+		form.load(
+			reminder,
+			vehicles,
+			reminder ? {} : draftPresetFromQuery(new URLSearchParams(presetQuery), vehicles)
+		);
 	});
 
 	function leave() {

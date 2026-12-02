@@ -1,3 +1,4 @@
+import { resolve } from '$app/paths';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { syncState } from '#lib/stores/offline.svelte.ts';
 import { expenseApi } from '#lib/services/expense-api.ts';
@@ -11,7 +12,11 @@ import {
 import { formatCurrency, formatNumberUpTo } from '#lib/utils/formatters.ts';
 import { getElectricEfficiencyLabel, getFuelEfficiencyLabel } from '#lib/utils/units.ts';
 import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
-import type { Expense, VehicleType } from '#lib/types/index.ts';
+import { gotoWithQuery } from '#lib/utils/navigation.ts';
+import { reminderSuggestionParams, suggestReminder } from '#lib/utils/reminder-suggestion.ts';
+import { routes } from '#lib/routes.ts';
+import type { Expense, ExpenseCategory, VehicleType } from '#lib/types/index.ts';
+import { hasMileageEntry } from '../expense-form-validation';
 import type { ExpenseFormState } from './expense-form-state.svelte';
 
 type CreatePayload = Parameters<typeof expenseApi.createExpense>[0];
@@ -26,7 +31,10 @@ export interface AddedExpense {
 export interface SavedToast {
 	message: string;
 	description?: string | undefined;
+	remindParams?: Record<string, string> | undefined;
 }
+
+export const REMIND_NEXT_TIME = 'Remind me next time';
 
 const SYNC_POLL_MS = 100;
 const SYNC_WAIT_POLLS = 100;
@@ -49,9 +57,22 @@ function efficiencyLine(state: ExpenseFormState): string | undefined {
 export function savedToast(state: ExpenseFormState): SavedToast {
 	const amount = formatCurrency(parseFloat(state.formData.amount), state.currencyUnit);
 	const vehicle = state.vehicles.find(v => v.id === state.formData.vehicleId);
+	const { category, description, tags, mileage, date } = state.formData;
+	const suggestion = suggestReminder(
+		{
+			vehicleId: state.formData.vehicleId,
+			category: category as ExpenseCategory,
+			description,
+			tags,
+			mileage: hasMileageEntry(mileage) ? Number(mileage) : undefined,
+			date
+		},
+		state.effectiveDistanceUnit
+	);
 	return {
 		message: vehicle ? `Saved ${amount} for ${getVehicleDisplayName(vehicle)}` : `Saved ${amount}`,
-		description: efficiencyLine(state)
+		description: efficiencyLine(state),
+		remindParams: suggestion ? reminderSuggestionParams(suggestion) : undefined
 	};
 }
 
@@ -94,10 +115,17 @@ export async function undoAdd(added: AddedExpense): Promise<void> {
 }
 
 export function announceAdded(toast: SavedToast, added: AddedExpense): void {
+	const { remindParams, ...shown } = toast;
 	appStore.addNotification({
 		type: 'success',
-		...toast,
+		...shown,
 		duration: UNDO_WINDOW_MS,
-		action: { label: 'Undo', onClick: () => void undoAdd(added) }
+		action: { label: 'Undo', onClick: () => void undoAdd(added) },
+		...(remindParams !== undefined && {
+			secondaryAction: {
+				label: REMIND_NEXT_TIME,
+				onClick: () => void gotoWithQuery(resolve(routes.reminderNew), remindParams)
+			}
+		})
 	});
 }
