@@ -20,6 +20,7 @@ const AUDIT_DETAIL_KEYS = {
   'admin.first_assigned': ['via'],
   'server.setup_completed': ['mode'],
   'server.features_changed': ['communityStats', 'demoGarage'],
+  'server.private_network_changed': ['entryCount', 'followsEnvironment'],
   'admin.recovered': ['enabled', 'approved', 'promoted', 'clearedDenials'],
 } as const;
 
@@ -31,6 +32,7 @@ export const AUDITED_ROUTES: Record<string, readonly AuditAction[]> = {
   'PUT /api/v1/admin/signup': ['signup.settings_changed'],
   'POST /api/v1/admin/setup': ['server.setup_completed'],
   'PUT /api/v1/admin/server-settings': ['server.features_changed'],
+  'PUT /api/v1/admin/server-settings/private-network': ['server.private_network_changed'],
   'POST /api/v1/admin/invites': ['invite.created'],
   'DELETE /api/v1/admin/invites/:id': ['invite.revoked'],
   'POST /api/v1/admin/pending-accounts/:id/approve': ['account.approved'],

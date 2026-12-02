@@ -938,6 +938,7 @@ export const serverSettings = sqliteTable('server_settings', {
   setupCompletedAt: integer('setup_completed_at', { mode: 'timestamp' }),
   communityStatsMode: text('community_stats_mode'),
   demoGarage: integer('demo_garage', { mode: 'boolean' }),
+  privateNetworkAllowlist: text('private_network_allowlist'),
 });
 
 export const serverInvites = sqliteTable(

@@ -3,7 +3,14 @@ import { CONFIG } from '../../config';
 import type { AsyncHandle } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
 import { serverSettings } from '../../db/schema';
-import { ConflictError } from '../../errors';
+import { ConflictError, ValidationError } from '../../errors';
+import { extractErrorMessage } from '../../utils/error-handling';
+import {
+  parsePrivateAllowlist,
+  privateAllowlistLocked,
+  storedPrivateAllowlist,
+  useStoredPrivateAllowlist,
+} from '../../utils/outbound-url';
 
 const SETTINGS_ROW = 1;
 
@@ -33,6 +40,7 @@ export async function loadServerFeatures(db: AsyncHandle): Promise<void> {
     .select({
       communityStatsMode: serverSettings.communityStatsMode,
       demoGarage: serverSettings.demoGarage,
+      privateNetworkAllowlist: serverSettings.privateNetworkAllowlist,
     })
     .from(serverSettings)
     .where(eq(serverSettings.id, SETTINGS_ROW))
@@ -41,10 +49,62 @@ export async function loadServerFeatures(db: AsyncHandle): Promise<void> {
     communityStatsMode: asMode(row?.communityStatsMode),
     demoGarage: row?.demoGarage ?? null,
   };
+  const allowlist = row?.privateNetworkAllowlist;
+  useStoredPrivateAllowlist(typeof allowlist === 'string' ? allowlist.split(',') : null);
 }
 
 export function forgetServerFeaturesForTests(): void {
   stored = { communityStatsMode: null, demoGarage: null };
+  useStoredPrivateAllowlist(null);
+}
+
+export interface PrivateNetworkView {
+  locked: boolean;
+  narrowed: boolean;
+  entries?: readonly string[];
+}
+
+export function privateNetworkView(showEntries: boolean): PrivateNetworkView {
+  const entries = storedPrivateAllowlist();
+  const narrowed = !privateAllowlistLocked() && entries !== null;
+  return {
+    locked: privateAllowlistLocked(),
+    narrowed,
+    ...(showEntries && narrowed && entries && { entries }),
+  };
+}
+
+function sameEntries(a: readonly string[] | null, b: readonly string[] | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.length === b.length && a.every((entry, i) => entry === b[i]);
+}
+
+export async function savePrivateAllowlist(
+  tx: AsyncHandle,
+  entries: readonly string[] | null,
+  actorId: string
+): Promise<{ changed: boolean }> {
+  if (privateAllowlistLocked()) {
+    throw new ConflictError('The private network list is set by PRIVATE_PROVIDER_ENDPOINTS on the server');
+  }
+  if (entries !== null) {
+    try {
+      parsePrivateAllowlist(entries);
+    } catch (error) {
+      throw new ValidationError(extractErrorMessage(error));
+    }
+  }
+  if (sameEntries(entries, storedPrivateAllowlist())) return { changed: false };
+  await tx.insert(serverSettings).values({ id: SETTINGS_ROW }).onConflictDoNothing();
+  await tx
+    .update(serverSettings)
+    .set({
+      privateNetworkAllowlist: entries === null ? null : entries.join(','),
+      updatedAt: new Date(),
+      updatedBy: actorId,
+    })
+    .where(eq(serverSettings.id, SETTINGS_ROW));
+  return { changed: true };
 }
 
 export function communityStatsMode(): CommunityStatsMode {

@@ -162,6 +162,13 @@
       "when": 1796233171763,
       "tag": "0022_server_feature_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796236117443,
+      "tag": "0023_private_network_allowlist",
+      "breakpoints": true
     }
   ]
 }
