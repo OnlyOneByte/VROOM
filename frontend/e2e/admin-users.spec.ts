@@ -56,6 +56,23 @@ test('an admin opens the Audit log tab and filters it by what happened', async (
 	await expect(page.getByText('Sign-up set to Approval')).toBeVisible();
 });
 
+test('an admin turns the demo garage on, and a locked feature cannot be changed', async ({
+	page,
+	context
+}) => {
+	await addSessionCookie(context);
+	await mockApi(page);
+	await mockServerAdmin(page);
+	await page.goto('/admin/settings');
+	const demo = page.getByRole('switch', { name: 'Demo garage' });
+	await expect(demo).toHaveAttribute('aria-checked', 'false');
+	await demo.click();
+	await expect(demo).toHaveAttribute('aria-checked', 'true');
+	await expect(page.getByText('Demo garage turned on. It is ready in a moment.')).toBeVisible();
+	await expect(page.getByRole('switch', { name: 'Community stats' })).toBeDisabled();
+	await expect(page.getByText('Set by COMMUNITY_STATS on the server.')).toBeVisible();
+});
+
 test('the old server settings address opens Server settings', async ({ page, context }) => {
 	await addSessionCookie(context);
 	await mockApi(page);

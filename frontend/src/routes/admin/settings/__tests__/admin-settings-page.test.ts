@@ -22,13 +22,28 @@ vi.mock('#lib/services/permission-api.ts', () => ({
 const environment = vi.hoisted(() =>
 	vi.fn<() => Promise<{ name: string; state: 'set' | 'not_set' | 'on' | 'off' }[]>>()
 );
-vi.mock('#lib/services/admin-api.ts', () => ({ adminApi: { environment } }));
+const features = vi.hoisted(() => ({
+	current: {
+		communityStats: { mode: 'local' as 'off' | 'local', locked: false },
+		demoGarage: { enabled: false, locked: false }
+	}
+}));
+const changeFeatures = vi.hoisted(() => vi.fn());
+vi.mock('#lib/services/admin-api.ts', () => ({
+	adminApi: {
+		serverSettings: async () => ({ environment: await environment(), features: features.current }),
+		changeFeatures
+	}
+}));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/admin/settings') } }));
 const showSuccess = vi.fn();
 const showError = vi.fn();
-vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore: { showSuccess, showError } }));
+const addNotification = vi.fn();
+vi.mock('#lib/stores/app.svelte.ts', () => ({
+	appStore: { showSuccess, showError, addNotification }
+}));
 
 const ServerPage = (await import('../+page.svelte')).default;
 
@@ -56,8 +71,69 @@ beforeEach(() => {
 	api.updateSettings.mockImplementation(async c => ({ ...SETTINGS, ...c }));
 	api.listInvites.mockResolvedValue([]);
 	api.listPending.mockResolvedValue([]);
+	environment.mockResolvedValue([]);
+	features.current = {
+		communityStats: { mode: 'local', locked: false },
+		demoGarage: { enabled: false, locked: false }
+	};
 });
 afterEach(cleanup);
+
+describe('Server settings features', () => {
+	const rulesWith = (...actions: string[]) =>
+		packRules(actions.map(action => ({ action, subject: 'all' }))) as PackedRules;
+
+	test('turning the demo garage on saves it and says so', async () => {
+		api.serverRules.mockResolvedValue(
+			rulesWith('server.signup.manage', 'server.settings.read', 'server.settings.write')
+		);
+		changeFeatures.mockResolvedValue({
+			environment: [],
+			features: { ...features.current, demoGarage: { enabled: true, locked: false } }
+		});
+		render(ServerPage);
+		const demo = await screen.findByRole('switch', { name: 'Demo garage' });
+		expect(demo).toHaveAttribute('aria-checked', 'false');
+		await fireEvent.click(demo);
+		await waitFor(() => expect(changeFeatures).toHaveBeenCalledWith({ demoGarage: true }));
+		await waitFor(() => expect(demo).toHaveAttribute('aria-checked', 'true'));
+		expect(showSuccess).toHaveBeenCalledWith('Demo garage turned on. It is ready in a moment.');
+	});
+
+	test('a failed change leaves the switch as it was', async () => {
+		api.serverRules.mockResolvedValue(rulesWith('server.settings.read', 'server.settings.write'));
+		changeFeatures.mockRejectedValue(new Error('offline'));
+		render(ServerPage);
+		const stats = await screen.findByRole('switch', { name: 'Community stats' });
+		expect(stats).toHaveAttribute('aria-checked', 'true');
+		await fireEvent.click(stats);
+		await waitFor(() => expect(changeFeatures).toHaveBeenCalledWith({ communityStats: 'off' }));
+		await waitFor(() => expect(stats).toHaveAttribute('aria-checked', 'true'));
+		expect(showSuccess).not.toHaveBeenCalled();
+	});
+
+	test('a setting the environment sets is locked and says where', async () => {
+		api.serverRules.mockResolvedValue(rulesWith('server.settings.read', 'server.settings.write'));
+		features.current = {
+			communityStats: { mode: 'off', locked: true },
+			demoGarage: { enabled: false, locked: false }
+		};
+		render(ServerPage);
+		const stats = await screen.findByRole('switch', { name: 'Community stats' });
+		expect(stats).toBeDisabled();
+		expect(screen.getByText('Set by COMMUNITY_STATS on the server.')).toBeInTheDocument();
+		expect(screen.getByRole('switch', { name: 'Demo garage' })).toBeEnabled();
+	});
+
+	test('a role that may only see settings sees the switches read-only', async () => {
+		api.serverRules.mockResolvedValue(rulesWith('server.settings.read'));
+		render(ServerPage);
+		expect(await screen.findByRole('switch', { name: 'Demo garage' })).toBeDisabled();
+		expect(
+			screen.getByText('Your role can see these settings but not change them.')
+		).toBeInTheDocument();
+	});
+});
 
 describe('Server settings page', () => {
 	const withSettingsRead = () =>

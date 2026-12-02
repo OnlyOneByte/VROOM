@@ -8,7 +8,7 @@
 		"/admin/audit": 180,
 		"/admin/health": 136,
 		"/admin/roles": 164,
-		"/admin/settings": 164,
+		"/admin/settings": 170,
 		"/admin/users": 166,
 		"/analytics": 308,
 		"/assistant": 146,

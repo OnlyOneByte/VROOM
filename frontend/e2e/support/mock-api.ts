@@ -326,20 +326,32 @@ export async function mockServerAdmin(page: Page) {
 				['server.users.manage', 'all'],
 				['server.audit.read', 'all'],
 				['server.health.read', 'all'],
-				['server.settings.read', 'all']
+				['server.settings.read', 'all'],
+				['server.settings.write', 'all']
 			]
 		})
 	);
-	await page.route('**/api/v1/admin/server-settings', route =>
-		fulfillData(route, {
+	let features = {
+		communityStats: { mode: 'local', locked: true },
+		demoGarage: { enabled: false, locked: false }
+	};
+	await page.route('**/api/v1/admin/server-settings', route => {
+		if (route.request().method() === 'PUT') {
+			const change = (route.request().postDataJSON() ?? {}) as { demoGarage?: boolean };
+			if (change.demoGarage !== undefined) {
+				features = { ...features, demoGarage: { enabled: change.demoGarage, locked: false } };
+			}
+		}
+		return fulfillData(route, {
 			environment: [
 				{ name: 'PROVIDER_ENCRYPTION_KEY', state: 'set' },
 				{ name: 'ADMIN_EMAILS', state: 'not_set' },
-				{ name: 'DEMO_MODE', state: 'off' },
+				{ name: 'DEMO_MODE', state: 'not_set' },
 				{ name: 'COMMUNITY_STATS', state: 'on' }
-			]
-		})
-	);
+			],
+			features
+		});
+	});
 	await page.route('**/api/v1/admin/health', route =>
 		fulfillData(route, {
 			version: '1.0.0',

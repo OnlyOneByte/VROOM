@@ -50,17 +50,30 @@ export interface ServerHealth {
 
 export type EnvState = 'set' | 'not_set' | 'on' | 'off';
 
+export interface ServerFeatures {
+	communityStats: { mode: 'off' | 'local'; locked: boolean };
+	demoGarage: { enabled: boolean; locked: boolean };
+}
+
+export interface ServerSettingsView {
+	environment: { name: string; state: EnvState }[];
+	features: ServerFeatures;
+}
+
 export const adminApi = {
 	health(): Promise<ServerHealth> {
 		return apiClient.get<ServerHealth>('/admin/health');
 	},
 
-	async environment(): Promise<{ name: string; state: EnvState }[]> {
-		return (
-			await apiClient.get<{ environment: { name: string; state: EnvState }[] }>(
-				'/admin/server-settings'
-			)
-		).environment;
+	serverSettings(): Promise<ServerSettingsView> {
+		return apiClient.get<ServerSettingsView>('/admin/server-settings');
+	},
+
+	changeFeatures(change: {
+		communityStats?: 'off' | 'local';
+		demoGarage?: boolean;
+	}): Promise<ServerSettingsView> {
+		return apiClient.put<ServerSettingsView>('/admin/server-settings', change);
 	},
 
 	listAccounts(): Promise<ServerAccount[]> {

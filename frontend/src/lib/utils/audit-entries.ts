@@ -25,6 +25,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
 	'override.cleared': 'Permission cleared',
 	'admin.first_assigned': 'First admin chosen',
 	'server.setup_completed': 'Server set up',
+	'server.features_changed': 'Server features changed',
 	'admin.recovered': 'Admin recovered from the host'
 };
 
@@ -52,6 +53,17 @@ function capitalized(text: string): string {
 	return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+function featuresSentence(event: AuditEvent): string {
+	const parts: string[] = [];
+	const stats = detail(event, 'communityStats');
+	if (stats === 'off' || stats === 'local') {
+		parts.push(`community stats turned ${stats === 'off' ? 'off' : 'on'}`);
+	}
+	const demo = detail(event, 'demoGarage');
+	if (typeof demo === 'boolean') parts.push(`demo garage turned ${demo ? 'on' : 'off'}`);
+	return parts.length > 0 ? capitalized(parts.join(', ')) : 'Server features changed';
+}
+
 export function auditSentence(event: AuditEvent): string {
 	const target = targetOf(event);
 	const mode = MODE_NAMES[String(detail(event, 'mode'))];
@@ -60,6 +72,8 @@ export function auditSentence(event: AuditEvent): string {
 			return mode ? `Sign-up set to ${mode}` : 'Sign-up settings changed';
 		case 'server.setup_completed':
 			return mode ? `Server set up, sign-up ${mode}` : 'Server set up';
+		case 'server.features_changed':
+			return featuresSentence(event);
 		case 'account.approved':
 			return `${capitalized(target)} approved`;
 		case 'account.rejected':
