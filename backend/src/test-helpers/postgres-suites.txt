@@ -296,6 +296,7 @@ src/api/sync/__tests__/backup-chosen-providers.test.ts
 src/api/sync/__tests__/backup-createbackup-keys.test.ts
 src/api/sync/__tests__/backup-format-fixture.test.ts
 src/api/sync/__tests__/backup-minor-units.test.ts
+src/api/sync/__tests__/backup-one-statement-parity.test.ts
 src/api/sync/__tests__/backup-orchestrator-config-merge.test.ts
 src/api/sync/__tests__/backup-orchestrator-execute.test.ts
 src/api/sync/__tests__/backup-orchestrator-lock.test.ts

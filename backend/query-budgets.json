@@ -18,7 +18,7 @@
     "GET /api/v1/trips": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/shares/vehicle/:id": { "sqlite": 4, "postgres": 4, "detached": 0 },
     "GET /api/v1/shares/granted": { "sqlite": 4, "postgres": 4, "detached": 0 },
-    "GET /api/v1/sync/backups/download": { "sqlite": 24, "postgres": 24, "detached": 0 },
+    "GET /api/v1/sync/backups/download": { "sqlite": 23, "postgres": 3, "detached": 0 },
     "POST /api/v1/expenses": { "sqlite": 3, "postgres": 3, "detached": 4 },
     "POST /api/v1/expenses (car-share member)": { "sqlite": 3, "postgres": 3, "detached": 5 },
     "POST /api/v1/expenses/split": { "sqlite": 3, "postgres": 3, "detached": 4 },
