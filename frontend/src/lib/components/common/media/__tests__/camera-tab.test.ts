@@ -209,15 +209,18 @@ describe('CameraTab: capturing', () => {
 	test.each([
 		[false, 'Uploading...'],
 		[true, 'Adding...']
-	])('while the photo is handed over (deferred: %s) the button reads %s', async (deferred, busy) => {
-		mount({ deferred, onUploadCapture: () => new Promise(() => {}) });
-		await fireEvent.click(await waitForViewfinder());
+	])(
+		'while the photo is handed over (deferred: %s) the button reads %s',
+		async (deferred, busy) => {
+			mount({ deferred, onUploadCapture: () => new Promise(() => {}) });
+			await fireEvent.click(await waitForViewfinder());
 
-		await fireEvent.click(await screen.findByRole('button', { name: 'Use photo' }));
+			await fireEvent.click(await screen.findByRole('button', { name: 'Use photo' }));
 
-		expect(await screen.findByRole('button', { name: busy })).toBeDisabled();
-		if (deferred) expect(screen.queryByText(/Uploading/)).toBeNull();
-	});
+			expect(await screen.findByRole('button', { name: busy })).toBeDisabled();
+			if (deferred) expect(screen.queryByText(/Uploading/)).toBeNull();
+		}
+	);
 
 	test('retaking discards the preview and reopens the camera', async () => {
 		mount();
