@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { repos } from '../../../app-context';
+import { inAsyncTransaction } from '../../../db/async-sqlite';
 import {
   createTestApp,
   type DataEnvelope,
@@ -95,7 +96,7 @@ describe('the shared-reading lookup runs inside the reading change transaction',
     const inTransaction: boolean[] = [];
     const real = repos().trips.findOtherAtOdometerKey.bind(repos().trips);
     const spy = spyOn(repos().trips, 'findOtherAtOdometerKey').mockImplementation((args, db) => {
-      inTransaction.push(ctx.sqlite.inTransaction);
+      inTransaction.push(inAsyncTransaction());
       return real(args, db);
     });
     return { inTransaction, restore: () => spy.mockRestore() };
