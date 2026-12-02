@@ -200,14 +200,13 @@
 		if (!chartLoaded && !chartError) untrack(() => loadChart(kind));
 	});
 
-	$effect(() => {
-		if (!chartLoaded) return;
-		const timer = setTimeout(() => {
-			importChart('bar').catch(() => {});
-			importChart('line').catch(() => {});
-		}, 2000);
-		return () => clearTimeout(timer);
-	});
+	let otherChartsRequested = false;
+	function preloadOtherCharts() {
+		if (otherChartsRequested || !chartLoaded) return;
+		otherChartsRequested = true;
+		importChart('bar').catch(() => {});
+		importChart('line').catch(() => {});
+	}
 	let compareLabel = $derived(
 		shown.compare === 'prevYear' ? 'the year before' : 'the period before'
 	);
@@ -602,7 +601,12 @@
 	}
 </script>
 
-<div class="space-y-4 md:space-y-6" bind:this={root}>
+<div
+	class="space-y-4 md:space-y-6"
+	bind:this={root}
+	onpointerdown={preloadOtherCharts}
+	onfocusin={preloadOtherCharts}
+>
 	{#if response && hasData(response)}
 		<div
 			class="flex min-h-48 flex-col gap-2 transition-opacity md:min-h-28 md:flex-row md:items-center md:gap-5"
