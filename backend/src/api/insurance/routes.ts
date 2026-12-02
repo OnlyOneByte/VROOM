@@ -5,19 +5,31 @@ import type { SplitConfig } from '../../db/types';
 import { NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, ownAccount, vehicleParam } from '../../permissions/authorize';
-import { loadResolver, requestResolver, vehicleResources } from '../../permissions/grants';
+import {
+  carAtCheck,
+  loadResolver,
+  requestResolver,
+  vehicleResources,
+} from '../../permissions/grants';
 import {
   insuranceClaimFromApi,
   insuranceClaimToApi,
   insuranceTermFromApi,
   insuranceTermToApi,
+  minorUnitScale,
   splitConfigFromApi,
   splitConfigToApi,
 } from '../../utils/money';
 import { validateInsuranceOwnership, zValidator } from '../../utils/validation';
 import { requireVehicleOwner, vehicleAccess } from '../../utils/vehicle-access';
 import { deleteWithPhotos } from '../photos/photo-service';
-import { fromPolicyOwner, fromPolicyReaders } from './access';
+import { currencyAtCheck } from '../settings/money-scale';
+import {
+  fromPolicyOwner,
+  fromPolicyOwnerWithBodyCar,
+  fromPolicyReaders,
+  policyAtCheck,
+} from './access';
 import { createClaimSchema, updateClaimSchema } from './claims-validation';
 import {
   assertTermPremiumWithinCap,
@@ -147,14 +159,14 @@ const claimParamsSchema = z.object({
 
 async function validateClaimRefs(
   data: { vehicleId?: string | null; termId?: string | null },
-  policyId: string,
-  userId: string
+  policy: Awaited<ReturnType<typeof policyAtCheck>>,
+  userId: string,
+  c: Context
 ): Promise<void> {
-  if (data.vehicleId) {
+  if (data.vehicleId && carAtCheck(c, data.vehicleId)?.vehicle.userId !== userId) {
     await requireVehicleOwner(data.vehicleId, userId);
   }
   if (!data.vehicleId && !data.termId) return;
-  const policy = await repos().insurancePolicies.findById(policyId);
   if (data.termId && !policy?.terms.some((t) => t.id === data.termId)) {
     throw new ValidationError('That term is not on this policy');
   }
@@ -504,21 +516,27 @@ routes.post(
   '/:id/claims',
   zValidator('param', idParamSchema),
   zValidator('json', createClaimSchema),
-  authorize(fromPolicyOwner),
+  authorize(fromPolicyOwnerWithBodyCar),
   async (c) => {
     const user = c.get('user');
     const { id } = c.req.valid('param');
-    await validateInsuranceOwnership(id, user.id);
+    const policy = await policyAtCheck(c, id);
+    if (policy.userId !== user.id) throw new NotFoundError('Insurance policy');
     const data = c.req.valid('json');
-    await validateClaimRefs(data, id, user.id);
-    const scale = await ownScale(c);
-    const claim = await repos().preferences.writeAtScale(user.id, scale, () =>
-      repos().insuranceClaims.create(id, insuranceClaimFromApi(data, scale))
-    );
+    await validateClaimRefs(data, policy, user.id, c);
+    const currency = currencyAtCheck(c, user.id);
+    const scale = currency ? minorUnitScale(currency) : await ownScale(c);
+    const values = insuranceClaimFromApi(data, scale);
+    const claim =
+      (currency &&
+        (await repos().insuranceClaims.createIfCurrency(id, values, user.id, currency))) ||
+      (await repos().preferences.writeAtScale(user.id, scale, () =>
+        repos().insuranceClaims.create(id, values)
+      ));
     return c.json(
       {
         success: true,
-        data: insuranceClaimToApi(claim, await ownScale(c)),
+        data: insuranceClaimToApi(claim, scale),
         message: 'Claim filed successfully',
       },
       201
@@ -547,8 +565,9 @@ routes.put(
           vehicleId: updates.vehicleId !== undefined ? updates.vehicleId : existing.vehicleId,
           termId: updates.termId !== undefined ? updates.termId : existing.termId,
         },
-        id,
-        user.id
+        await policyAtCheck(c, id),
+        user.id,
+        c
       );
     }
     const scale = await ownScale(c);

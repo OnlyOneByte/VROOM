@@ -23,6 +23,7 @@ import {
   absoluteTotalAfterPrune,
   pruneVehicleFromSplitConfig,
 } from '../reminders/split-config-helpers';
+import { insertIfCurrency } from '../settings/repository';
 
 export interface DeletedVehicle {
   refs: PhotoRef[];
@@ -138,6 +139,10 @@ export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
       (write, i) => sql`${sql.identifier(`w${i}`)} as (${write} returning 1)`
     );
     await rawAll(this.db, sql`with ${sql.join(ctes, sql`, `)} select 1`);
+  }
+
+  createIfCurrency(data: NewVehicle, currency: string): Promise<Vehicle | null> {
+    return insertIfCurrency<Vehicle>(this.db, vehicles, data, data.userId, currency);
   }
 
   async findByUserId(userId: string): Promise<VehicleWithFinancing[]> {
