@@ -382,6 +382,17 @@ describe('vehicle detail page overview', () => {
 		expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
 	});
 
+	test('the More menu offers New reminder for this car', async () => {
+		await mount();
+		await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+		const menu = await screen.findByRole('dialog', { name: 'Vehicle actions' });
+
+		expect(within(menu).getByRole('link', { name: 'New reminder' })).toHaveAttribute(
+			'href',
+			'/reminders/new?vehicleId=v1'
+		);
+	});
+
 	test('on the People tab a member who can only manage access gets no More actions at all', async () => {
 		getVehicle.mockResolvedValue({
 			...EDITOR_VEHICLE,

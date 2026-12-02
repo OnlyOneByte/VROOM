@@ -20,7 +20,7 @@ import type { ExpenseCategory } from '#lib/types/index.ts';
 import { offlineEditChanges, toOfflineExpense } from '../offline-expense';
 import { buildExpenseData } from './expense-payload';
 import { rememberQuickAdd } from './quick-add-memory';
-import { announceAdded, savedToast } from './saved-toast';
+import { announceAdded, savedToast, withoutDuplicateOffer } from './saved-toast';
 import {
 	canQueueFailedSave,
 	offlineQueuedMessage,
@@ -179,7 +179,7 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 			))
 		) {
 			rememberEntry();
-			announceAdded(savedToast(state), {
+			announceAdded(await withoutDuplicateOffer(savedToast(state)), {
 				clientId,
 				vehicleType: state.vehicle?.vehicleType,
 				payload: createPayload
@@ -187,12 +187,13 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 			await withSyncManager(manager => manager.syncSoon());
 			gotoDynamic(returnTo);
 		} else if (onlineStatus.current) {
+			const toast = withoutDuplicateOffer(savedToast(state));
 			const created = await expenseApi.createExpense(createPayload, clientId);
 
 			await uploadPendingPhotos(state, created.id);
 			rememberEntry();
 
-			announceAdded(savedToast(state), {
+			announceAdded(await toast, {
 				clientId,
 				vehicleType: state.vehicle?.vehicleType,
 				payload: createPayload,

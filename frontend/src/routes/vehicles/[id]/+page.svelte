@@ -16,7 +16,8 @@
 		WifiOff,
 		Ellipsis,
 		ChevronRight,
-		Pencil
+		Pencil,
+		Bell
 	} from '@lucide/svelte';
 	import { Tabs, TabsContent, TabsList, TabsTrigger } from '#lib/components/ui/tabs/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -969,6 +970,14 @@
 										>
 											<Pencil class="mr-2 h-4 w-4" aria-hidden="true" />
 											Edit
+										</Button>
+										<Button
+											variant="ghost"
+											class="h-10 w-full justify-start"
+											href={`${resolve(routes.reminderNew)}?${new URLSearchParams({ vehicleId })}`}
+										>
+											<Bell class="mr-2 h-4 w-4" aria-hidden="true" />
+											New reminder
 										</Button>
 									{/if}
 									{#if offersShare}

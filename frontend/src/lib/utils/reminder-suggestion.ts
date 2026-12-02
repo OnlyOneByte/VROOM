@@ -11,14 +11,15 @@ interface ServicePreset {
 
 const SERVICE_PRESETS: ServicePreset[] = [
 	{
-		pattern: /\b(transmission|gearbox) (fluid|oil|flush|service)\b|\bcoolant\b/,
+		pattern:
+			/\b(transmission|gearbox) (fluid|oil|flush|service)\b|\bcoolant (flush|change|replace\w*)\b|\b(flush|change|replace\w*) (the )?coolant\b/,
 		months: 24,
 		miles: 30000,
 		kilometers: 48000
 	},
 	{
 		tag: 'oil-change',
-		pattern: /\boil (change|service)\b|\boil and filter\b|\blube\b/,
+		pattern: /\boil (change|service|filter)\b|\boil (and|&) filter\b|\bengine oil\b|\blube\b/,
 		months: 6,
 		miles: 5000,
 		kilometers: 8000

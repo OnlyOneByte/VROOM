@@ -34,7 +34,14 @@ describe('suggestReminder', () => {
 		['Oil leak repair', 12, undefined],
 		['Transmission oil change', 24, 30000],
 		['Transmission repair', 12, undefined],
-		['Oil and filter', 6, 5000]
+		['Oil and filter', 6, 5000],
+		['Oil & filter', 6, 5000],
+		['Oil filter', 6, 5000],
+		['Engine oil', 6, 5000],
+		['Coolant leak', 12, undefined],
+		['Coolant flush', 24, 30000],
+		['Replaced coolant', 24, 30000],
+		['Coolant change', 24, 30000]
 	])('%s matches the service it names, not a word in it', (description, months, distance) => {
 		const suggestion = suggestReminder(service({ description }), 'miles');
 		expect(suggestion?.months).toBe(months);
