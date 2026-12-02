@@ -92,3 +92,18 @@ describe('where you charged', () => {
 		expect(kept.chargerType).toBe('workplace');
 	});
 });
+
+describe('missed previous fill-up', () => {
+	test('the whole row is a 44px tap target that toggles the box', async () => {
+		const state = mount('fuel');
+		const row = screen.getByTestId('missed-fillup-row');
+		expect(row.tagName).toBe('LABEL');
+		expect(row).toHaveClass('min-h-11');
+
+		await fireEvent.click(screen.getByText('Skip this entry in fuel efficiency calculations'));
+		expect(state.missedFillup).toBe(true);
+		expect(
+			screen.getByRole('checkbox', { name: /Missed previous fill-up/ })
+		).toHaveAccessibleDescription('Skip this entry in fuel efficiency calculations');
+	});
+});

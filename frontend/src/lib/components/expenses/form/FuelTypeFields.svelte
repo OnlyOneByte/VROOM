@@ -150,14 +150,16 @@
 	</div>
 {/if}
 
-<div class="flex items-center gap-3 rounded-lg border bg-muted/50 p-3">
-	<Checkbox id="missedFillup" bind:checked={missedFillup} />
-	<div>
-		<label for="missedFillup" class="cursor-pointer text-sm font-medium leading-none">
-			Missed previous fill-up
-		</label>
-		<p class="text-xs text-muted-foreground mt-1">
+<label
+	for="missedFillup"
+	class="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border bg-muted/50 p-3"
+	data-testid="missed-fillup-row"
+>
+	<Checkbox id="missedFillup" bind:checked={missedFillup} aria-describedby="missedFillup-note" />
+	<span>
+		<span class="block text-sm font-medium leading-none">Missed previous fill-up</span>
+		<span id="missedFillup-note" class="mt-1 block text-xs text-muted-foreground">
 			Skip this entry in fuel efficiency calculations
-		</p>
-	</div>
-</div>
+		</span>
+	</span>
+</label>
