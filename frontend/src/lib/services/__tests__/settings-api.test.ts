@@ -5,8 +5,9 @@ const post = vi.fn();
 const put = vi.fn();
 const raw = vi.fn();
 const del = vi.fn();
-vi.mock('../api-client', () => ({
-	apiClient: { get, post, put, raw, delete: del }
+vi.mock('../api-client', async () => ({
+	apiClient: { get, post, put, raw, delete: del },
+	pause: (await vi.importActual<typeof import('../api-client')>('../api-client')).pause
 }));
 
 const { settingsApi, RESTORE_POLL_MS, RESTORE_TIMEOUT_MS } = await import('../settings-api');
@@ -242,16 +243,35 @@ describe('settingsApi — a restore that runs as a job', () => {
 		});
 	});
 
-	test('a proxy timeout while polling is not an error: it keeps polling', async () => {
-		post.mockResolvedValueOnce(running('restoring'));
-		get
-			.mockRejectedValueOnce(new ApiError('Request failed with status 524', 524))
-			.mockResolvedValueOnce({ jobId: 'job-1', state: 'done', result: { success: true } });
+	test.each([521, 522, 524])(
+		'a proxy answering %i while polling is not an error: it keeps polling',
+		async status => {
+			post.mockResolvedValueOnce(running('restoring'));
+			get
+				.mockRejectedValueOnce(new ApiError(`Request failed with status ${status}`, status))
+				.mockResolvedValueOnce({ jobId: 'job-1', state: 'done', result: { success: true } });
 
-		expect(await settle(settingsApi.restoreFromUpload('up-1', 'merge', 'k'))).toEqual({
-			success: true
-		});
-		expect(get).toHaveBeenCalledTimes(2);
+			expect(await settle(settingsApi.restoreFromUpload('up-1', 'merge', 'k'))).toEqual({
+				success: true
+			});
+			expect(get).toHaveBeenCalledTimes(2);
+		}
+	);
+
+	test('waiting between polls leaves no abort listeners behind', async () => {
+		const added = vi.spyOn(AbortSignal.prototype, 'addEventListener');
+		const removed = vi.spyOn(AbortSignal.prototype, 'removeEventListener');
+		post.mockResolvedValueOnce(running('restoring'));
+		for (let i = 0; i < 5; i++) get.mockResolvedValueOnce(running('restoring'));
+		get.mockResolvedValueOnce({ jobId: 'job-1', state: 'done', result: { success: true } });
+
+		await settle(settingsApi.restoreFromUpload('up-1', 'merge', 'k'));
+		const aborts = (spy: typeof added) => spy.mock.calls.filter(([type]) => type === 'abort');
+		const counts = [aborts(added).length, aborts(removed).length];
+		added.mockRestore();
+		removed.mockRestore();
+
+		expect(counts).toEqual([6, 6]);
 	});
 
 	test('a job the server no longer knows ends with its own error, not a 404', async () => {

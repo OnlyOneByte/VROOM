@@ -3,6 +3,7 @@ import type { Context, Next } from 'hono';
 import { UnprocessableEntityError, ValidationError } from '../errors';
 
 const MAX_KEY_LENGTH = 255;
+export const IDEMPOTENCY_KEPT_MS = 24 * 60 * 60 * 1000;
 
 interface IdempotencyRecord {
   fingerprint: string;
@@ -13,7 +14,7 @@ interface IdempotencyRecord {
 
 class IdempotencyStore {
   private store = new Map<string, IdempotencyRecord>();
-  private readonly TTL = 24 * 60 * 60 * 1000;
+  private readonly TTL = IDEMPOTENCY_KEPT_MS;
   private readonly MAX_SIZE = 10000;
 
   set(key: string, fingerprint: string, response: unknown, status: number): void {
@@ -43,7 +44,8 @@ class IdempotencyStore {
 const idempotencyStore = new IdempotencyStore();
 
 async function requestFingerprint(c: Context): Promise<string> {
-  const hash = createHash('sha256').update(`${c.req.method} ${c.req.path}\n`);
+  const prefer = c.req.header('prefer') ?? '';
+  const hash = createHash('sha256').update(`${c.req.method} ${c.req.path}\n${prefer}\n`);
   const body = await c.req.arrayBuffer();
   const form = await multipartFields(body, c.req.header('content-type') ?? '');
   if (!form) return hash.update(new Uint8Array(body)).digest('hex');
