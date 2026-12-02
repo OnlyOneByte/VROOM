@@ -13,7 +13,7 @@ interface ServicePreset {
 const SERVICE_VERB = '(flush\\w*|chang\\w*|replac\\w*|servic\\w*)';
 const COOLANT_PART =
 	'(hoses?|reservoirs?|caps?|tanks?|pumps?|sensors?|leak\\w*|temp\\w*|thermostats?|expansion|overflow|bottles?|level|light)';
-const NOT_A_PART = `(?!( \\w+)? ${COOLANT_PART}\\b)`;
+const NOT_A_PART = `(?!( (?!(and|with|plus)\\b)\\w+)? ${COOLANT_PART}\\b)`;
 
 const REPAIR_WORDS =
 	/\b(leak\w*|repair\w*|sensor|gasket|housing|pressure|hose|reservoir|cap|pump|light|top(ped|ping)? ?up)\b/;

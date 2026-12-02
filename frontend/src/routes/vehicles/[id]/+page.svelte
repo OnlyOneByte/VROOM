@@ -940,6 +940,7 @@
 							size="sm"
 							href={newReminderHref}
 							aria-label="New reminder"
+							title="New reminder"
 							class="hidden h-10 shrink-0 lg:inline-flex lg:max-xl:w-10 lg:max-xl:px-0"
 						>
 							<Bell class="h-4 w-4 xl:mr-2" aria-hidden="true" />
