@@ -252,8 +252,8 @@ routes.get('/backups/providers', authorize(ownAccount), async (c) => {
 
 routes.get(
   '/backups/download',
-  backupRateLimiter,
   authorize(ownAccount),
+  backupRateLimiter,
   zValidator('query', z.object({ photos: z.enum(['0', '1']).optional() })),
   async (c) => {
     const user = c.get('user');
