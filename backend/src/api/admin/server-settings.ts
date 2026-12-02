@@ -7,7 +7,6 @@ import { authorize, serverResource } from '../../permissions/authorize';
 import { extractErrorMessage } from '../../utils/error-handling';
 import { logger } from '../../utils/logger';
 import { zValidator } from '../../utils/validation';
-import { recordAudit } from '../audit/audit-log';
 import { prepareDemoGarage } from '../auth/demo';
 import { startCommunityStatsJob, stopCommunityStatsJob } from '../community/aggregator';
 import {
@@ -99,19 +98,7 @@ adminServerSettingsRoutes.put(
   zValidator('json', changeSchema),
   async (c) => {
     const actorId = c.get('user').id;
-    const applied = await appContext().asyncDb.transaction(async (tx) => {
-      const saved = await saveServerFeatures(tx, c.req.valid('json'), actorId);
-      if (Object.keys(saved).length > 0) {
-        await recordAudit(tx, {
-          action: 'server.features_changed',
-          actorUserId: actorId,
-          targetType: 'server',
-          targetId: null,
-          details: saved,
-        });
-      }
-      return saved;
-    });
+    const applied = await saveServerFeatures(appContext().asyncDb, c.req.valid('json'), actorId);
     rememberServerFeatures(applied);
     applyAtRuntime(applied);
     return c.json({ success: true, data: settingsView() });

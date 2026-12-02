@@ -1,9 +1,12 @@
-import { eq } from 'drizzle-orm';
+import { eq, getTableColumns, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import type { AsyncHandle } from '../../db/async-sqlite';
+import { insertSelect, rawAll } from '../../db/dialect';
+import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import { firstRow } from '../../db/first-row';
-import { serverSettings } from '../../db/schema';
+import { auditEvents, serverSettings } from '../../db/schema';
 import { ConflictError } from '../../errors';
+import { type AuditEntry, auditRow, recordAudit } from '../audit/audit-log';
 
 const SETTINGS_ROW = 1;
 
@@ -68,8 +71,43 @@ export function serverFeatures(): ServerFeatures {
   };
 }
 
+type SettingsChange = Partial<Omit<typeof serverSettings.$inferInsert, 'id'>>;
+
+async function writeSettingsWithAudit(
+  db: AsyncHandle,
+  change: SettingsChange,
+  audit: AuditEntry
+): Promise<void> {
+  const values: SettingsChange = { ...change, updatedAt: new Date(), updatedBy: audit.actorUserId };
+  if (ACTIVE_DIALECT === 'pg') {
+    const columns = getTableColumns(serverSettings);
+    const updates = sql.join(
+      Object.keys(values).map((key) => {
+        const name = sql.identifier(columns[key as keyof typeof columns].name);
+        return sql`${name} = excluded.${name}`;
+      }),
+      sql`, `
+    );
+    const saved = sql.identifier('saved_settings');
+    const upsert = insertSelect(serverSettings, { ...values, id: SETTINGS_ROW }, sql``);
+    const audited = insertSelect(auditEvents, auditRow(audit), sql`from ${saved}`);
+    await rawAll(
+      db,
+      sql`with ${saved} as (${upsert} on conflict (id) do update set ${updates} returning 1) ${audited}`
+    );
+    return;
+  }
+  await db.transaction(async (tx) => {
+    await tx
+      .insert(serverSettings)
+      .values({ ...values, id: SETTINGS_ROW })
+      .onConflictDoUpdate({ target: serverSettings.id, set: values });
+    await recordAudit(tx, audit);
+  });
+}
+
 export async function saveServerFeatures(
-  tx: AsyncHandle,
+  db: AsyncHandle,
   change: ServerFeatureChange,
   actorId: string
 ): Promise<ServerFeatureChange> {
@@ -87,16 +125,20 @@ export async function saveServerFeatures(
     applied.demoGarage = change.demoGarage;
   }
   if (Object.keys(applied).length === 0) return applied;
-  await tx.insert(serverSettings).values({ id: SETTINGS_ROW }).onConflictDoNothing();
-  await tx
-    .update(serverSettings)
-    .set({
+  await writeSettingsWithAudit(
+    db,
+    {
       ...(applied.communityStats !== undefined && { communityStatsMode: applied.communityStats }),
       ...(applied.demoGarage !== undefined && { demoGarage: applied.demoGarage }),
-      updatedAt: new Date(),
-      updatedBy: actorId,
-    })
-    .where(eq(serverSettings.id, SETTINGS_ROW));
+    },
+    {
+      action: 'server.features_changed',
+      actorUserId: actorId,
+      targetType: 'server',
+      targetId: null,
+      details: applied,
+    }
+  );
   return applied;
 }
 
