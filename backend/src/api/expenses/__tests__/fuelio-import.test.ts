@@ -495,8 +495,34 @@ describe('Fuelio notes', () => {
       [500, true],
     ]);
     expect(r.notices).toEqual([
-      '2 entries have notes longer than 500 characters. They were shortened to fit and end in "…".',
+      '2 entries have descriptions longer than 500 characters. They were shortened to fit and end in "…".',
     ]);
+  });
+
+  const fitted = (note: string) => {
+    const r = parseFuelioExport(withNote(note), {
+      targetVehicle: TARGET_VEHICLE,
+      targetUnits: TARGET_UNITS,
+    });
+    return buildImportPlan(r.csv, VEHICLES, r.rowErrors).rows[0]?.expense?.description ?? '';
+  };
+
+  test('a long note is cut at the end of a word, not mid-word or after a space', () => {
+    const description = fitted('words '.repeat(150));
+    expect(description.length).toBeLessThanOrEqual(500);
+    expect(description).toMatch(/ words…$/);
+    expect(description).not.toMatch(/\s…$/);
+  });
+
+  test('a long note is never cut inside an emoji or a letter with an accent', () => {
+    const family = '👨‍👩‍👧';
+    const family500 = fitted(family.repeat(80));
+    expect(family500.length).toBeLessThanOrEqual(500);
+    expect(family500.slice(0, -1).split(family).join('')).toBe('');
+
+    const accented = fitted('é'.repeat(300));
+    expect(accented.length).toBeLessThanOrEqual(500);
+    expect(accented.slice(0, -1).split('é').join('')).toBe('');
   });
 
   test('blank lines inside a multi-line note are kept', () => {
@@ -507,5 +533,41 @@ describe('Fuelio notes', () => {
     const plan = buildImportPlan(r.csv, VEHICLES, r.rowErrors);
     expect(plan.readyCount).toBe(4);
     expect(plan.rows[0]?.expense?.description).toBe('line one\n\nline three');
+  });
+});
+
+describe('Fuelio notices count only what is imported', () => {
+  const BACKUP = `"## Vehicle"
+"Name","DistUnit","FuelUnit","ImportCSVDateFormat"
+"Hatch","1","1","yyyy-MM-dd"
+"## Log"
+"Data","Odo (mi)","Fuel (us gallons)","Full","Price (optional)","City (optional)","Notes (optional)","Missed"
+"2025-03-02 08:15","12000.0","9.5","1","30.40","Acme","grade 87","0"
+"## CostCategories"
+"CostTypeID","Name"
+"1","Service"
+"## Costs"
+"CostTitle","Date","Odo","CostTypeID","Notes","Cost","isTemplate","isIncome","UniqueId"
+"Wipers","2025-03-05 10:00","12100","1","front pair","20.0","0","0","10"
+"Sold old rims","2025-03-08 12:00","0","1","${'y'.repeat(600)}","50.0","0","1","12"
+"## Pictures"
+"Filename","Note","Type","target_id"
+"fill-up.jpg",,"1","1"
+"wipers.jpg",,"2","10"
+"other-car.jpg",,"2","999"
+`;
+  const parse = (text: string) =>
+    parseFuelioExport(text, { targetVehicle: TARGET_VEHICLE, targetUnits: TARGET_UNITS });
+
+  test('a skipped income entry with a long note does not add to the shortened count', () => {
+    const r = parse(BACKUP);
+    expect(r.notices.some((n) => n.includes('longer than'))).toBe(false);
+    expect([...r.rowErrors.values()]).toEqual([
+      'This Fuelio entry is income, not an expense, so it is not imported',
+    ]);
+  });
+
+  test('with ids only in Costs, every fill-up photo is still counted, and other cars are not', () => {
+    expect(parse(BACKUP).notices[0]).toMatch(/^This file lists 2 photos\./);
   });
 });
