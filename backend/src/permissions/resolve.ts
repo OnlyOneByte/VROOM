@@ -207,16 +207,21 @@ export interface Resolver {
 export function createResolver(actor: Actor, source: GrantSource): Resolver {
   const states = new Map<string, ScopeState>();
 
+  const demo = isDemoActor(actor);
+
   const serverState = (): ScopeState => {
-    const grants = source.serverGrants(actor.userId);
+    const held = source.serverGrants(actor.userId);
+    const grants = demo
+      ? { roles: held.roles.filter((role) => role.builtInDemo), overrides: [] }
+      : held;
     return rulesState(buildRules(grants, ROLE_REACH.server), grants.roles);
   };
 
   const vehicleState = (vehicleId: string): ScopeState => {
     const facts = source.vehicleFacts(actor.userId, vehicleId);
     if (!facts) return { kind: 'hidden' };
-    if (facts.owner && !isDemoActor(actor)) return { kind: 'owner', rules: OWNER_RULES };
-    if (facts.member) {
+    if (facts.owner && !demo) return { kind: 'owner', rules: OWNER_RULES };
+    if (facts.member && !demo) {
       return rulesState(buildRules(facts.grants, ROLE_REACH.vehicle), facts.grants.roles);
     }
     const demoRoles =
@@ -265,7 +270,7 @@ export function createResolver(actor: Actor, source: GrantSource): Resolver {
     const state = stateFor(resource);
     if (state.kind === 'hidden') return [];
     if (resource.kind !== 'account') return state.rules;
-    return [...state.rules, ...(isDemoActor(actor) ? DEMO_OWN_ACCOUNT_RULES : OWN_ACCOUNT_RULES)];
+    return [...state.rules, ...(demo ? DEMO_OWN_ACCOUNT_RULES : OWN_ACCOUNT_RULES)];
   };
 
   return { can, rulesFor, packedRulesFor: (resource) => packRules(rulesFor(resource)) };
