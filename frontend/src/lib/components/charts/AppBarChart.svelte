@@ -20,7 +20,7 @@
 	import EdgeTickLabel from './EdgeTickLabel.svelte';
 	import { buildChartA11y, type ChartSelectHandler } from './chart-a11y.ts';
 	import type { ChartAnnotations } from './types.ts';
-	import { columnWidth } from './bar-columns.ts';
+	import { columnWidth, stackSegments } from './bar-columns.ts';
 
 	interface LegendItem {
 		key: string;
@@ -164,6 +164,15 @@
 		vertical ? columnWidth(context?.xScale?.bandwidth?.(), grouped) : undefined
 	);
 	let barSize = $derived(fixedWidth ? { width: fixedWidth } : vertical ? {} : { height: 10 });
+	let plainStack = $derived(stacked && vertical);
+
+	let plot = $state<HTMLElement | null>(null);
+	let axesReady = $state(false);
+	$effect(() => {
+		if (!plot || axesReady) return;
+		const timer = setTimeout(() => (axesReady = true));
+		return () => clearTimeout(timer);
+	});
 
 	function hasValue(value: unknown): boolean {
 		return value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
@@ -226,6 +235,47 @@
 	);
 </script>
 
+{#snippet stackedMarks({ context: chart }: { context: ChartState<Record<string, unknown>> })}
+	{@const band = chart.xScale.bandwidth?.() ?? 0}
+	{@const segments = stackSegments({
+		data,
+		keys: series.map(s => s.key),
+		x,
+		xScale: chart.xScale,
+		yScale: chart.yScale,
+		bandwidth: band,
+		width: fixedWidth ?? band,
+		radius: COLUMN_RADIUS
+	})}
+	{#each series as s, i (s.key)}
+		{@const opacity = chart.series.isHighlighted(s.key, true) ? 1 : 0.1}
+		<g class="lc-group-g lc-bars">
+			{#each segments[i] ?? [] as seg (seg.row)}
+				{#if seg.path}
+					<path
+						class="lc-rect lc-bar lc-bars-bar"
+						fill={s.color}
+						stroke="none"
+						{opacity}
+						d={seg.path}
+					/>
+				{:else}
+					<rect
+						class="lc-rect lc-bar lc-bars-bar"
+						fill={s.color}
+						stroke="none"
+						{opacity}
+						x={seg.x}
+						y={seg.y}
+						width={seg.width}
+						height={seg.height}
+					/>
+				{/if}
+			{/each}
+		</g>
+	{/each}
+{/snippet}
+
 {#snippet edgeTickLabel({ props }: { props: TextProps })}
 	<EdgeTickLabel {props} clearGutter />
 {/snippet}
@@ -255,7 +305,7 @@
 		onStep={showRow}
 		onSelect={onSelect ? i => onSelect(data[i]!, null) : undefined}
 	>
-		<div style="height: {height}px" bind:clientWidth={plotWidth}>
+		<div style="height: {height}px" bind:this={plot} bind:clientWidth={plotWidth}>
 			<Chart.Container {config} class="h-full w-full">
 				<BarChart
 					bind:context
@@ -268,6 +318,8 @@
 					seriesLayout={seriesLayout ?? (series.length > 1 ? 'group' : undefined)}
 					{yDomain}
 					padding={resolvedPadding}
+					axis={axesReady}
+					marks={plainStack ? stackedMarks : undefined}
 					props={{
 						bars: {
 							stroke: 'none',
