@@ -67,6 +67,7 @@ import {
   attributedDriver,
   attributedDriverFor,
   memberView,
+  withoutSplitTotals,
 } from '../drivers/attribution';
 import { deleteWithPhotos } from '../photos/photo-service';
 import { reminderTriggerService } from '../reminders/trigger-service';
@@ -436,9 +437,7 @@ function splitView(c: Context, siblings: readonly Expense[], scale: number) {
 }
 
 function rowView(c: Context, expense: Expense, scale: number) {
-  const row = expenseToApi(expense, scale);
-  const shown =
-    expense.userId === c.get('user').id ? row : { ...row, groupTotal: null, splitMethod: null };
+  const shown = withoutSplitTotals(c, expense.userId, expenseToApi(expense, scale));
   return withActions(memberView(c, expense.vehicleId, shown), rowActions(c, expense));
 }
 

@@ -22,8 +22,6 @@
 	import { Textarea } from '#lib/components/ui/textarea/index.ts';
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import { isOdometerOrderError, odometerApi } from '#lib/services/odometer-api.ts';
-	import { vehicleApi } from '#lib/services/vehicle-api.ts';
-	import { canOnVehicle } from '#lib/utils/vehicle-rules.ts';
 	import {
 		dateOnlyToISO,
 		formatDate,
@@ -89,10 +87,9 @@
 		loadError = null;
 		offlineLoad = false;
 		try {
-			const [entry, latestResponse, vehicle] = await Promise.all([
+			const [entry, latestResponse] = await Promise.all([
 				odometerApi.getEntry(entryId),
-				odometerApi.getEntries(vehicleId, { limit: 1, offset: 0 }),
-				vehicleApi.getVehicle(vehicleId).catch(() => null)
+				odometerApi.getEntries(vehicleId, { limit: 1, offset: 0 })
 			]);
 
 			if (!entry) {
@@ -100,9 +97,7 @@
 				return;
 			}
 
-			deletable =
-				vehicle === null ||
-				canOnVehicle(vehicle, 'vehicle.odometer.delete', entry.ownEntry ? 'own' : 'other');
+			deletable = entry.canDelete === true;
 
 			saved = { odometer: entry.odometer, recordedAt: entry.recordedAt };
 			odometer = String(entry.odometer);

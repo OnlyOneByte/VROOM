@@ -1,7 +1,8 @@
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { repos } from '../../app-context';
 import type { AsyncHandle } from '../../db/async-sqlite';
+import type { OdometerEntry } from '../../db/schema';
 import { NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import {
@@ -24,6 +25,7 @@ import {
 } from '../../utils/validation';
 import { seesFinancials, vehicleAccess } from '../../utils/vehicle-access';
 import { attributedDriver, memberView } from '../drivers/attribution';
+import { vehicleEntryActions, withActions } from '../expenses/entry-actions';
 import { assertOdometerInOrder } from '../expenses/repository';
 import type { OdometerCheck } from '../expenses/validation';
 import { deleteWithPhotos } from '../photos/photo-service';
@@ -52,6 +54,13 @@ const createBodySchema = odometerCreateSchema.extend({
 });
 
 const updateSchema = createBodySchema.partial();
+
+function entryView(c: Context, entry: OdometerEntry) {
+  return withActions(
+    memberView(c, entry.vehicleId, entry),
+    vehicleEntryActions(c, 'odometer', entry)
+  );
+}
 
 function inOrder(check: OdometerCheck | null) {
   return (tx: AsyncHandle) => assertOdometerInOrder(tx, check);
@@ -90,7 +99,7 @@ routes.get(
       offset
     );
 
-    const rows = data.map((entry) => memberView(c, vehicleId, entry));
+    const rows = data.map((entry) => entryView(c, entry));
     return c.json(buildPaginatedResponse(rows, totalCount, limit, offset));
   }
 );
@@ -133,7 +142,7 @@ routes.get(
     const entry = await repos().odometer.findById(id);
     if (!entry) throw new NotFoundError('Odometer entry');
 
-    return c.json({ success: true, data: memberView(c, entry.vehicleId, entry) });
+    return c.json({ success: true, data: entryView(c, entry) });
   }
 );
 
@@ -176,7 +185,7 @@ routes.post(
     return c.json(
       {
         success: true,
-        data: memberView(c, vehicleId, entry),
+        data: entryView(c, entry),
         message: 'Odometer reading created',
       },
       201
@@ -220,7 +229,7 @@ routes.put(
 
     return c.json({
       success: true,
-      data: memberView(c, updated.vehicleId, updated),
+      data: entryView(c, updated),
       message: 'Odometer reading updated',
     });
   }

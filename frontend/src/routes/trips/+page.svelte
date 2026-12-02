@@ -44,9 +44,6 @@
 
 	let distLabel = $derived(getDistanceUnitLabel(settingsStore.unitPreferences.distanceUnit, true));
 	let loggable = $derived(vehicles.filter(v => canOnVehicle(v, 'vehicle.trip.write')));
-	let vehicleById = $derived(new Map(vehicles.map(v => [v.id, v])));
-	const tripCan = (trip: Trip, permission: string) =>
-		canOnVehicle(vehicleById.get(trip.vehicleId), permission, trip.ownEntry ? 'own' : 'other');
 	let vehicleNames = $derived(new Map(vehicles.map(v => [v.id, getVehicleDisplayName(v)])));
 	let vehicleDistLabels = $derived(
 		new Map(
@@ -238,12 +235,12 @@
 			</p>
 		</div>
 		<div class="flex shrink-0 items-center gap-2">
-			{#if tripCan(trip, 'vehicle.trip.write')}
+			{#if trip.canEdit === true}
 				<Button variant="ghost" size="icon" aria-label="Edit trip" onclick={() => openEdit(trip)}>
 					<Pencil class="h-4 w-4" />
 				</Button>
 			{/if}
-			{#if authStore.user?.demo !== true && tripCan(trip, 'vehicle.trip.delete')}
+			{#if authStore.user?.demo !== true && trip.canDelete === true}
 				<Button
 					variant="ghost"
 					size="icon"
