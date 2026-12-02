@@ -2,15 +2,11 @@
 
 import { BlockList, isIP } from 'node:net';
 import type { Context } from 'hono';
-import { getConnInfo } from 'hono/bun';
 import { CONFIG } from '../config';
+import { bunServer, socketRequest } from './socket-request';
 
 function getSocketIp(c: Context): string | undefined {
-  try {
-    return getConnInfo(c).remote.address;
-  } catch {
-    return undefined;
-  }
+  return bunServer(c)?.requestIP?.(socketRequest(c))?.address;
 }
 
 function familyOf(address: string): 'ipv4' | 'ipv6' {

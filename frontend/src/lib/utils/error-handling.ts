@@ -98,10 +98,14 @@ function isNetworkError(error: unknown): boolean {
 	return error instanceof NetworkError;
 }
 
+const TOO_LARGE_MESSAGE = "That's too large to upload. Try a smaller file.";
+
 const ERROR_CODE_MESSAGES: Record<string, string> = {
 	AuthenticationError: 'Your session has ended. Sign in again to continue.',
 	RATE_LIMIT_EXCEEDED: 'That was a lot of requests at once. Wait a moment, then try again.',
-	PAYLOAD_TOO_LARGE: "That's too large to upload. Try a smaller file.",
+	PAYLOAD_TOO_LARGE: TOO_LARGE_MESSAGE,
+	BACKUP_TOO_LARGE:
+		"That backup is bigger than this server can restore. Restore a backup made without photos, or ask the server's admin to raise BACKUP_MAX_PHOTO_MB.",
 	BACKUP_IN_PROGRESS: 'A backup is already running. Try again once it finishes.',
 	BACKUP_FAILED:
 		"The backup didn't reach any of your storage. Check it in Settings → Backups and storage, then try again.",
@@ -114,6 +118,7 @@ const ERROR_CODE_MESSAGES: Record<string, string> = {
 
 const STATUS_MESSAGES: Record<number, string> = {
 	401: 'Your session has ended. Sign in again to continue.',
+	413: TOO_LARGE_MESSAGE,
 	429: 'That was a lot of requests at once. Wait a moment, then try again.'
 };
 

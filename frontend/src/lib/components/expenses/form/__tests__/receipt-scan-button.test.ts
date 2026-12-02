@@ -212,7 +212,7 @@ describe('ReceiptScanButton: errors', () => {
 		[
 			'a proxy rejecting a large upload (413, no JSON body)',
 			new ApiError('Request failed with status 413', 413),
-			"Couldn't read the receipt. Something went wrong. Try again, and reload the page if it keeps happening. Or fill it in manually."
+			"Couldn't read the receipt. That's too large to upload. Try a smaller file. Or fill it in manually."
 		],
 		[
 			'a proxy gateway error (502, no JSON body)',
