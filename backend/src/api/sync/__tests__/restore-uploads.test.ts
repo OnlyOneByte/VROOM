@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { CONFIG } from '../../../config';
@@ -11,6 +11,7 @@ import {
   expireIdleUploads,
   startRestoreUpload,
   UPLOAD_IDLE_EXPIRY_MS,
+  UPLOAD_MAX_AGE_MS,
 } from '../restore-uploads';
 import { UPLOAD_PREFIX } from '../temp-folders';
 
@@ -184,6 +185,19 @@ describe('restoring a backup uploaded in parts', () => {
 
     expect(await folders()).toBe(before);
     expect((await putPart(upload.uploadId, 0, backupBytes(10))).status).toBe(404);
+  });
+
+  test('an upload kept busy with activity still expires at its maximum age', async () => {
+    const startedAt = Date.now();
+    const upload = await start(30);
+    try {
+      setSystemTime(new Date(startedAt + UPLOAD_MAX_AGE_MS - 60_000));
+      expect((await putPart(upload.uploadId, 0, backupBytes(10))).status).toBe(200);
+      await expireIdleUploads(startedAt + UPLOAD_MAX_AGE_MS + 5000);
+    } finally {
+      setSystemTime();
+    }
+    expect((await putPart(upload.uploadId, 1, backupBytes(10))).status).toBe(404);
   });
 
   test('a user keeps at most two uploads; starting a third drops the oldest', async () => {
