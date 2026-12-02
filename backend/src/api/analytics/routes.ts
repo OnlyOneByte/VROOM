@@ -1,20 +1,31 @@
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import { EXPENSE_CATEGORIES } from '../../db/types';
 import { requireAuth } from '../../middleware';
-import { authorize, ownAccount, queryVehicleOrOwnAccount } from '../../permissions/authorize';
+import { preferencesAtCheck } from '../../middleware/auth';
+import {
+  authorize,
+  deferrable,
+  ownAccount,
+  queryVehicleOrOwnAccount,
+  type ResourceOf,
+  vehicleOrOwnAccount,
+} from '../../permissions/authorize';
+import { carAtCheck, memberCarsAtCheck } from '../../permissions/grants';
 import { calendarParts, zonedCalendar } from '../../utils/analytics-charts';
 import { DEFAULT_LOCALE, isValidLocale } from '../../utils/money';
 import { isValidTimeZone } from '../../utils/time-zone';
 import { zValidator } from '../../utils/validation';
 import {
   type ReadableVehicle,
-  readableVehicles,
+  readableVehiclesFor,
   seesFinancials,
   vehicleAccess,
 } from '../../utils/vehicle-access';
+import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
+import { DEFAULT_CURRENCY } from '../settings/repository';
 import { QUERY_ANNOTATIONS } from './annotations';
 import {
   analyticsQueryToApi,
@@ -39,6 +50,7 @@ import {
   QUERY_INTERVALS,
   QUERY_METRICS,
 } from './query-repository';
+import type { AnalyticsPreload } from './repository';
 
 const routes = new Hono();
 
@@ -219,6 +231,24 @@ const bucketItemsSchema = z
 
 const fromVehicleQuery = queryVehicleOrOwnAccount();
 
+const fromVehicleQueryOrMine: ResourceOf = deferrable(
+  (c) => vehicleOrOwnAccount(c.req.query('vehicleId'), c),
+  () => 'mine'
+);
+
+function ownerPreload(c: Context, ownerId: string): AnalyticsPreload {
+  if (ownerId !== c.get('user').id) return {};
+  const preferences = preferencesAtCheck(c);
+  const loaded = memberCarsAtCheck(c);
+  const owned = loaded
+    ?.flatMap((id) => carAtCheck(c, id) ?? [])
+    .filter((car) => car.vehicle.userId === ownerId);
+  return {
+    ...(preferences !== undefined && { preferences }),
+    ...(owned && { vehicles: new Map(owned.map((car) => [car.vehicle.id, car.vehicle])) }),
+  };
+}
+
 interface QueryCoverage {
   vehicleIds: string[];
   otherCurrency: Array<{ vehicleId: string; currency: string }>;
@@ -230,18 +260,44 @@ function withFinancials(scope: ReadableVehicle[], coverage: QueryCoverage): Quer
   return { ...coverage, vehicleIds: coverage.vehicleIds.filter((id) => shown.has(id)) };
 }
 
-async function queryScope(
-  userId: string,
-  vehicleIds?: string[]
-): Promise<{ scope: ReadableVehicle[]; coverage: QueryCoverage }> {
-  if (vehicleIds && vehicleIds.length === 0) {
-    return { scope: [], coverage: { vehicleIds: [], otherCurrency: [], unavailable: 0 } };
+async function currenciesFor(
+  c: Context,
+  readable: readonly ReadableVehicle[]
+): Promise<(userId: string) => string> {
+  const userId = c.get('user').id;
+  const known = new Map<string, string | null>([[userId, currencyAtCheck(c, userId)]]);
+  for (const v of readable) {
+    if (!known.get(v.ownerId)) known.set(v.ownerId, currencyAtCheck(c, v.ownerId, v.vehicleId));
   }
-  const readable = await readableVehicles(userId, vehicleIds);
-  const currencyOf = await repos().preferences.currencies([
-    userId,
-    ...readable.map((v) => v.ownerId),
-  ]);
+  if ([...known.values()].some((currency) => currency === null)) {
+    return repos().preferences.currencies(known.keys());
+  }
+  return (id) => known.get(id) ?? DEFAULT_CURRENCY;
+}
+
+function preloadOf(c: Context, scope: readonly ReadableVehicle[]): AnalyticsPreload {
+  const preferences = preferencesAtCheck(c);
+  const cars = scope.map((v) => carAtCheck(c, v.vehicleId)?.vehicle);
+  const vehicles = cars.every((car) => car !== undefined)
+    ? new Map(cars.map((car) => [car.id, car]))
+    : undefined;
+  return { ...(preferences !== undefined && { preferences }), ...(vehicles && { vehicles }) };
+}
+
+async function queryScope(
+  c: Context,
+  vehicleIds?: string[]
+): Promise<{ scope: ReadableVehicle[]; coverage: QueryCoverage; preload: AnalyticsPreload }> {
+  if (vehicleIds && vehicleIds.length === 0) {
+    return {
+      scope: [],
+      coverage: { vehicleIds: [], otherCurrency: [], unavailable: 0 },
+      preload: preloadOf(c, []),
+    };
+  }
+  const userId = c.get('user').id;
+  const readable = await readableVehiclesFor(c, vehicleIds);
+  const currencyOf = await currenciesFor(c, readable);
   const scope = readable.filter((v) => currencyOf(v.ownerId) === currencyOf(userId));
   const otherCurrency = readable
     .filter((v) => currencyOf(v.ownerId) !== currencyOf(userId))
@@ -254,24 +310,36 @@ async function queryScope(
       otherCurrency,
       unavailable: asked.size === 0 ? 0 : asked.size - readable.length,
     },
+    preload: preloadOf(c, scope),
   };
 }
+
+const ownAccountWithQueryCars: ResourceOf = deferrable(
+  (c) => ({ kind: 'account', userId: c.get('user').id }),
+  (c) => {
+    const ids = (c.req.query('vehicleIds') ?? '')
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean);
+    return ids.length > 0 ? ids : 'mine';
+  }
+);
 
 routes.use('*', requireAuth);
 
 routes.get(
   '/query/items',
   zValidator('query', bucketItemsSchema),
-  authorize(ownAccount),
+  authorize(ownAccountWithQueryCars),
   async (c) => {
     const user = c.get('user');
     const query = c.req.valid('query');
-    const { scope, coverage } = await queryScope(user.id, query.vehicleIds);
+    const { scope, coverage } = await queryScope(c, query.vehicleIds);
     const data = await repos().analyticsQuery.items(user.id, query, scope);
     return c.json({
       success: true,
       data: {
-        ...bucketItemsToApi(data, await repos().preferences.moneyScale(user.id)),
+        ...bucketItemsToApi(data, await moneyScaleAtCheck(c, user.id)),
         coverage,
       },
     });
@@ -299,16 +367,16 @@ routes.get(
 routes.get(
   '/query',
   zValidator('query', analyticsQuerySchema),
-  authorize(ownAccount),
+  authorize(ownAccountWithQueryCars),
   async (c) => {
     const user = c.get('user');
     const query = c.req.valid('query');
-    const { scope, coverage } = await queryScope(user.id, query.vehicleIds);
-    const data = await repos().analyticsQuery.query(user.id, query, scope);
+    const { scope, coverage, preload } = await queryScope(c, query.vehicleIds);
+    const data = await repos().analyticsQuery.query(user.id, query, scope, preload);
     return c.json({
       success: true,
       data: {
-        ...analyticsQueryToApi(data, await repos().preferences.moneyScale(user.id)),
+        ...analyticsQueryToApi(data, await moneyScaleAtCheck(c, user.id)),
         coverage,
       },
     });
@@ -318,23 +386,24 @@ routes.get(
 routes.get(
   '/summary',
   zValidator('query', summaryQuerySchema),
-  authorize(ownAccount),
+  authorize(ownAccountWithQueryCars),
   async (c) => {
     const user = c.get('user');
     const { startDate, endDate, ytdStart, timeZone, vehicleIds } = c.req.valid('query');
-    const { scope, coverage } = await queryScope(user.id, vehicleIds);
+    const { scope, coverage, preload } = await queryScope(c, vehicleIds);
     const data = await repos().analytics.getSummary(
       user.id,
       { start: startDate, end: endDate },
       ytdStart,
       timeZone,
       vehicleIds,
-      scope
+      scope,
+      preload
     );
     return c.json({
       success: true,
       data: {
-        ...analyticsSummaryToApi(data, await repos().preferences.moneyScale(user.id)),
+        ...analyticsSummaryToApi(data, await moneyScaleAtCheck(c, user.id)),
         coverage,
       },
     });
@@ -364,7 +433,7 @@ routes.get(
 routes.get(
   '/fuel-stats',
   zValidator('query', dateRangeVehicleQuerySchema),
-  authorize(fromVehicleQuery),
+  authorize(fromVehicleQueryOrMine),
   async (c) => {
     const user = c.get('user');
     const { startDate, endDate, vehicleId, vehicleIds, timeZone } = c.req.valid('query');
@@ -375,11 +444,12 @@ routes.get(
       scopeId,
       { start: startDate, end: endDate },
       vehicleId ?? vehicleIds,
-      timeZone
+      timeZone,
+      ownerPreload(c, scopeId)
     );
     return c.json({
       success: true,
-      data: fuelStatsToApi(data, await repos().preferences.moneyScale(scopeId)),
+      data: fuelStatsToApi(data, await moneyScaleAtCheck(c, scopeId, vehicleId)),
     });
   }
 );
@@ -387,22 +457,23 @@ routes.get(
 routes.get(
   '/cross-vehicle',
   zValidator('query', dateRangeQuerySchema),
-  authorize(ownAccount),
+  authorize(ownAccountWithQueryCars),
   async (c) => {
     const user = c.get('user');
     const { startDate, endDate, timeZone, vehicleIds } = c.req.valid('query');
-    const { scope, coverage } = await queryScope(user.id, vehicleIds);
+    const { scope, coverage, preload } = await queryScope(c, vehicleIds);
     const data = await repos().analytics.getCrossVehicle(
       user.id,
       { start: startDate, end: endDate },
       timeZone,
       vehicleIds,
-      scope
+      scope,
+      preload
     );
     return c.json({
       success: true,
       data: {
-        ...crossVehicleToApi(data, await repos().preferences.moneyScale(user.id)),
+        ...crossVehicleToApi(data, await moneyScaleAtCheck(c, user.id)),
         coverage,
       },
     });
@@ -412,16 +483,22 @@ routes.get(
 routes.get(
   '/financing',
   zValidator('query', timeZoneQuerySchema),
-  authorize(ownAccount),
+  authorize(ownAccountWithQueryCars),
   async (c) => {
     const user = c.get('user');
     const { timeZone, vehicleIds } = c.req.valid('query');
-    const { scope, coverage } = await queryScope(user.id, vehicleIds);
-    const data = await repos().analytics.getFinancing(user.id, timeZone, vehicleIds, scope);
+    const { scope, coverage, preload } = await queryScope(c, vehicleIds);
+    const data = await repos().analytics.getFinancing(
+      user.id,
+      timeZone,
+      vehicleIds,
+      scope,
+      preload
+    );
     return c.json({
       success: true,
       data: {
-        ...financingToApi(data, await repos().preferences.moneyScale(user.id)),
+        ...financingToApi(data, await moneyScaleAtCheck(c, user.id)),
         coverage: withFinancials(scope, coverage),
       },
     });
@@ -431,16 +508,22 @@ routes.get(
 routes.get(
   '/insurance',
   zValidator('query', timeZoneQuerySchema),
-  authorize(ownAccount),
+  authorize(ownAccountWithQueryCars),
   async (c) => {
     const user = c.get('user');
     const { timeZone, vehicleIds } = c.req.valid('query');
-    const { scope, coverage } = await queryScope(user.id, vehicleIds);
-    const data = await repos().analytics.getInsurance(user.id, timeZone, vehicleIds, scope);
+    const { scope, coverage, preload } = await queryScope(c, vehicleIds);
+    const data = await repos().analytics.getInsurance(
+      user.id,
+      timeZone,
+      vehicleIds,
+      scope,
+      preload
+    );
     return c.json({
       success: true,
       data: {
-        ...insuranceToApi(data, await repos().preferences.moneyScale(user.id)),
+        ...insuranceToApi(data, await moneyScaleAtCheck(c, user.id)),
         coverage: withFinancials(scope, coverage),
       },
     });

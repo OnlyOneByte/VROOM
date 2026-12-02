@@ -582,7 +582,7 @@ export function snapshotUnion(userId: UserRef, cars: SnapshotCars): SQL {
   ];
   if (anyCars) {
     parts.push(
-      sql`select 'share', ${vehicleShares.vehicleId}, ${NO_TEXT}, ${NO_TEXT}, ${NO_TEXT}, null, ${noVehicleCells} from ${vehicleShares} where ${and(inCars(vehicleShares.vehicleId), eq(vehicleShares.sharedWithId, userId), eq(vehicleShares.status, 'accepted'))}`,
+      sql`select 'share', ${vehicleShares.vehicleId}, ${NO_TEXT}, ${NO_TEXT}, ${NO_TEXT}, ${insertionOrder(vehicleShares, vehicleShares.id)}, ${noVehicleCells} from ${vehicleShares} where ${and(inCars(vehicleShares.vehicleId), eq(vehicleShares.sharedWithId, userId), eq(vehicleShares.status, 'accepted'))}`,
       sql`select 'vrole', ${roleAssignments.scopeId}, ${roles.id}, ${roles.key}, ${builtInFlag}, null, ${noVehicleCells} from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${and(eq(roleAssignments.userId, userId), inCars(roleAssignments.scopeId), eq(roles.scope, 'vehicle'))}`,
       sql`select 'vover', ${permissionOverrides.scopeId}, ${permissionOverrides.permission}, ${permissionOverrides.effect}, ${NO_TEXT}, null, ${noVehicleCells} from ${permissionOverrides} where ${and(eq(permissionOverrides.userId, userId), eq(permissionOverrides.scope, 'vehicle'), inCars(permissionOverrides.scopeId))}`,
       sql`select 'demo', ${roleAssignments.userId}, ${NO_TEXT}, ${NO_TEXT}, ${NO_TEXT}, null, ${noVehicleCells} from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${and(sql`${roleAssignments.userId} in (select ${vehicles.userId} from ${vehicles} where ${inCars(vehicles.id)})`, isNull(roleAssignments.scopeId), eq(roles.builtIn, true), eq(roles.key, DEMO_ROLE_KEY))}`
@@ -941,8 +941,31 @@ export function primeRequestResolver(
     return fetchSnapshot(userId, ids);
   };
   carsAtCheck.set(c, cars);
-  if (requested === 'mine') memberCarsLoaded.set(c, vehicleIds);
+  if (requested === 'mine') memberCarsLoaded.set(c, memberListOrder(rows, cars, actor.userId));
   c.set('resolver', createLoadingResolver(actor, source));
+}
+
+function byOrder(a: number | string, b: number | string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function memberListOrder(
+  rows: readonly SnapshotRow[],
+  cars: ReadonlyMap<string, LoadedCar>,
+  userId: string
+): string[] {
+  const owned = [...cars.values()]
+    .filter((car) => car.vehicle.userId === userId)
+    .sort((a, b) => byOrder(a.insertionOrder, b.insertionOrder))
+    .map((car) => car.vehicle.id);
+  const shared = rows
+    .filter(
+      (row) => row.k === 'share' && row.a !== null && cars.has(row.a) && !owned.includes(row.a)
+    )
+    .map((row) => ({ id: String(row.a), order: typeof row.e === 'number' ? row.e : String(row.e) }))
+    .sort((a, b) => byOrder(a.order, b.order))
+    .map((share) => share.id);
+  return [...new Set([...owned, ...shared])];
 }
 
 const memberCarsLoaded = new WeakMap<Context, string[]>();
