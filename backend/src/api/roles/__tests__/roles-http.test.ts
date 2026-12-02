@@ -542,6 +542,25 @@ describe('server roles', () => {
       expect(resolver.can('server.users.read', server).allow).toBe(false);
     });
 
+    test('gets nothing from a share on someone else’s car', async () => {
+      await ctx.sql.run(
+        "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, invited_email) VALUES ('share-demo', ?, ?, ?, 'co_owner', 'accepted', 'demo@x.test')",
+        [vehicleId, ctx.user.id, DEMO_USER_ID]
+      );
+      await grantShareRole(appContext().asyncDb, {
+        vehicleId,
+        sharedWithId: DEMO_USER_ID,
+        level: 'co_owner',
+        grantedBy: ctx.user.id,
+      });
+      const car = { kind: 'vehicle' as const, vehicleId };
+      const resolver = await resolverFor(DEMO_USER_ID, [car]);
+      expect(resolver.can('vehicle.read', car).allow).toBe(false);
+      expect(resolver.can('vehicle.share.manage', car).allow).toBe(false);
+      const owner = await resolverFor(ctx.user.id, [car]);
+      expect(owner.can('vehicle.share.manage', car).allow).toBe(true);
+    });
+
     test('never counts as a remaining role manager', async () => {
       await assignServerRole(appContext().asyncDb, DEMO_USER_ID, 'admin');
       const own = `userId=${editor.id}&roleId=${builtInRoleId('admin')}`;
