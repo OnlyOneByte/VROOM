@@ -1175,6 +1175,25 @@ describe('vehicle detail page tabs', () => {
 		expect(captured['table']?.['hasActiveFilters']).toBe(false);
 	});
 
+	test("the Filters sheet's Clear reloads the list once, without the category", async () => {
+		await mount();
+		await openTab('Expenses');
+		await fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Maintenance' }));
+		await settle();
+		expect(lastListParams()).toMatchObject({ category: 'maintenance' });
+		const listCalls = getExpensesByVehicle.mock.calls.length;
+		const totalsCalls = getMonthlyTotals.mock.calls.length;
+
+		await fireEvent.click(screen.getByRole('button', { name: /^Clear$/ }));
+		await settle();
+
+		expect(getExpensesByVehicle.mock.calls.length).toBe(listCalls + 1);
+		expect(lastListParams()).not.toHaveProperty('category');
+		expect(getMonthlyTotals.mock.calls.length).toBe(totalsCalls + 1);
+		expect(getMonthlyTotals).toHaveBeenLastCalledWith({ vehicleId: 'v1' });
+	});
+
 	test('a failed CSV export is reported and the button recovers', async () => {
 		const failure = new Error('export failed');
 		downloadExpensesCsv.mockRejectedValue(failure);

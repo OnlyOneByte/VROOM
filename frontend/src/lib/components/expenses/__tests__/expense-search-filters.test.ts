@@ -125,6 +125,16 @@ describe('ExpenseSearchFilters: the Filters sheet', () => {
 		expect(screen.queryByRole('button', { name: 'Remove tag tolls' })).toBeNull();
 	});
 
+	test('Clear clears the date range too', async () => {
+		await renderOpen({ filters: { startDate: '2026-01-01', endDate: '2026-02-01' } });
+		expect(screen.getByRole('button', { name: 'Filters · 1' })).toBeInTheDocument();
+
+		await fireEvent.click(screen.getByRole('button', { name: /^Clear$/ }));
+
+		expect(screen.getByRole('button', { name: 'Filters' })).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: /^Clear$/ })).toBeDisabled();
+	});
+
 	test('Show N results closes the sheet', async () => {
 		await renderOpen();
 		await fireEvent.click(screen.getByRole('button', { name: 'Show 12 results' }));
