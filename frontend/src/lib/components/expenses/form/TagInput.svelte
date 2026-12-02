@@ -162,8 +162,14 @@
 		</div>
 	{/if}
 
-	<p class="text-xs text-muted-foreground">
-		Press Enter to add a tag, or pick a suggestion with the arrow keys or a click. Maximum 10 tags.
+	<p class="text-xs text-muted-foreground" data-testid="tag-hint">
+		<span class="pointer-coarse:hidden">
+			Press Enter to add a tag, or pick a suggestion with the arrow keys or a click.
+		</span>
+		<span class="hidden pointer-coarse:inline">
+			Type a tag and tap return, or tap a suggestion.
+		</span>
+		Maximum 10 tags.
 	</p>
 
 	{#if touched && error}

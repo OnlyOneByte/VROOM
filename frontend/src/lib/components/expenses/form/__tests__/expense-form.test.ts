@@ -610,22 +610,26 @@ describe('ExpenseForm quick add', () => {
 		await vi.waitFor(() => expect(document.activeElement).toBe(field('mileage')));
 	});
 
-	test('editing shows every saved value with no More details toggle', async () => {
+	test('editing opens More details, so every saved value shows', async () => {
 		await renderEdit();
 
-		expect(screen.queryByRole('button', { name: /More details/ })).toBeNull();
+		expect(screen.getByRole('button', { name: /More details/ })).toHaveAttribute(
+			'aria-expanded',
+			'true'
+		);
 		expect(field('description').value).toBe('Oil change');
 	});
 });
 
 describe('ExpenseForm edit mode', () => {
-	test('titles the page with the expense, links back to Expenses and shows no quick-add figure', async () => {
+	test('titles the page with the expense and links back, with the same big amount as Add', async () => {
 		await renderEdit();
 
 		expect(screen.getByRole('heading', { level: 1, name: 'Oil change' })).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Back to Expenses' })).toBeTruthy();
 		expect(screen.queryByRole('heading', { name: 'New expense' })).toBeNull();
-		expect(field('amount')).not.toHaveClass('text-7xl');
+		expect(screen.queryByTestId('quick-add-header')).toBeNull();
+		expect(field('amount').className).toMatch(/text-7xl/);
 	});
 
 	test('the vehicle and date sit above the title, outside its name', async () => {
@@ -644,18 +648,15 @@ describe('ExpenseForm edit mode', () => {
 		expect(screen.getByRole('heading', { level: 1, name: 'Maintenance' })).toBeTruthy();
 	});
 
-	test('lays out the fields in labelled pairs with category and vehicle as selects', async () => {
+	test('lays out the fields like Add: category chips, not the old two-column grid', async () => {
 		await renderEdit();
 
-		const grid = screen.getByTestId('expense-edit-grid');
-		expect(grid).toHaveClass('sm:grid-cols-2');
-		expect(within(grid).getByLabelText('Amount *')).toBe(field('amount'));
-		expect(within(grid).getByText('Date *')).toBeTruthy();
-		expect(within(grid).getByRole('combobox', { name: /Category/ })).toHaveTextContent(
-			'Maintenance'
+		expect(screen.queryByTestId('expense-edit-grid')).toBeNull();
+		expect(screen.getByRole('radio', { name: 'Maintenance' })).toHaveAttribute(
+			'aria-checked',
+			'true'
 		);
-		expect(within(grid).getByRole('combobox', { name: /Vehicle/ })).toBeTruthy();
-		expect(screen.queryByRole('radiogroup', { name: 'Category *' })).toBeNull();
+		expect(screen.queryByRole('combobox', { name: /Category/ })).toBeNull();
 	});
 
 	test('prefills the form from the loaded expense and offers delete and duplicate', async () => {
@@ -663,7 +664,10 @@ describe('ExpenseForm edit mode', () => {
 
 		expect(getExpense).toHaveBeenCalledWith('exp-1');
 		await vi.waitFor(() => expect(screen.getByText(/2020 Toyota Camry/, { selector: 'p' })));
-		expect(screen.getByRole('combobox', { name: /Category/ })).toHaveTextContent('Maintenance');
+		expect(screen.getByRole('radio', { name: 'Maintenance' })).toHaveAttribute(
+			'aria-checked',
+			'true'
+		);
 		expect(field('amount').value).toBe('79.99');
 		expect(field('mileage').value).toBe('31000');
 		expect(field('description').value).toBe('Oil change');

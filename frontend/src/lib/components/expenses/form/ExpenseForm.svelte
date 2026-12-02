@@ -208,7 +208,8 @@
 	let energyMode = $state<EnergyMode>('fuel');
 	let detailsOpen = $state(false);
 
-	const quickAdd = $derived(!form.isEditMode && !form.queuedExpense);
+	const quickAdd = $derived(!form.queuedExpense && !form.isGroupEditMode);
+	const editGrid = $derived(form.isEditMode && !quickAdd);
 	const rowBreak = $derived(quickAdd && form.canSplit && !form.isSplit);
 	const sinceLast = $derived(distanceSinceLast(form.formData.mileage, form.previousFuelHint));
 	const payerEntry = $derived(
@@ -597,7 +598,7 @@
 		title={formTitle}
 		onBack={handleBack}
 		subtitle={showsSubtitle ? formSubtitle : undefined}
-		quick={quickAdd}
+		quick={quickAdd && !form.isEditMode}
 		edit={form.isEditMode}
 		{backLabel}
 		actions={form.isEditMode ? editActions : undefined}
@@ -804,7 +805,7 @@
 						/>
 					{/if}
 
-					{#if form.isEditMode}
+					{#if editGrid}
 						<div class="grid gap-x-3 gap-y-5 sm:grid-cols-2" data-testid="expense-edit-grid">
 							{@render amountField()}
 							<div class="min-w-0 space-y-2">
@@ -822,7 +823,7 @@
 						</div>
 					{/if}
 					<div class="space-y-2 empty:hidden {quickAdd ? '-mt-2 text-center' : ''}">
-						{#if !form.isEditMode}
+						{#if !editGrid}
 							<div class="flex flex-wrap items-center gap-2 {quickAdd ? 'justify-center' : ''}">
 								{#if rowBreak}
 									<div
@@ -928,7 +929,7 @@
 						disabled={form.isGroupEditMode}
 						class="min-w-0 space-y-5 empty:hidden disabled:[&_button]:cursor-not-allowed disabled:[&_button]:opacity-50"
 					>
-						{#if !form.isEditMode}
+						{#if !editGrid}
 							{@render categoryField(false)}
 						{/if}
 
@@ -974,7 +975,7 @@
 						{/if}
 					</fieldset>
 
-					{#if form.isEditMode}
+					{#if editGrid}
 						{@render detailsBody()}
 					{:else}
 						<Collapsible bind:open={detailsOpen}>

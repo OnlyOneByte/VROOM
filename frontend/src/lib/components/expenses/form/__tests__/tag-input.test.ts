@@ -319,3 +319,16 @@ describe('TagInput: chip focus', () => {
 		}
 	});
 });
+
+describe('TagInput: hint', () => {
+	test('keyboard wording shows only for a fine pointer, touch wording only for a coarse one', () => {
+		renderTagInput();
+		const hint = screen.getByTestId('tag-hint');
+		expect(hint).toHaveTextContent('Maximum 10 tags.');
+		expect(screen.getByText(/arrow keys/)).toHaveClass('pointer-coarse:hidden');
+		expect(screen.getByText('Type a tag and tap return, or tap a suggestion.')).toHaveClass(
+			'hidden',
+			'pointer-coarse:inline'
+		);
+	});
+});
