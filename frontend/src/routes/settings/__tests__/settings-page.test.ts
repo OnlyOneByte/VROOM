@@ -272,16 +272,23 @@ describe('Settings page loading', () => {
 		logout.mockRestore();
 	});
 
-	test('only someone who manages sign-up sees the Server link', async () => {
+	test('only someone with an admin page to open sees the Admin link', async () => {
 		await mount();
 		expect(screen.queryByTestId('settings-server-link')).toBeNull();
 		cleanup();
 
+		for (const action of ['server.signup.manage', 'server.users.read', 'server.roles.manage']) {
+			serverRules.mockResolvedValueOnce(packRules([{ action, subject: 'all' }]) as PackedRules);
+			await mount();
+			expect(screen.getByTestId('settings-server-link')).toHaveAttribute('href', '/admin');
+			cleanup();
+		}
+
 		serverRules.mockResolvedValueOnce(
-			packRules([{ action: 'server.signup.manage', subject: 'all' }]) as PackedRules
+			packRules([{ action: 'server.private_network.use', subject: 'all' }]) as PackedRules
 		);
 		await mount();
-		expect(screen.getByTestId('settings-server-link')).toHaveAttribute('href', '/settings/server');
+		expect(screen.queryByTestId('settings-server-link')).toBeNull();
 	});
 
 	test('the Account section falls back to generic text without a user', async () => {

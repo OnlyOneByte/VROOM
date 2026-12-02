@@ -1,7 +1,13 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { scanA11y } from './support/axe';
-import { addSessionCookie, E2E_USER, fulfillData, mockApi } from './support/mock-api';
+import {
+	addSessionCookie,
+	E2E_USER,
+	fulfillData,
+	mockApi,
+	mockServerAdmin
+} from './support/mock-api';
 import { THEME_REGISTRY, DEFAULT_THEME_ID } from '../src/lib/theme/theme-registry';
 
 const PREVIEW = process.env['E2E_TARGET'] === 'preview';
@@ -427,7 +433,17 @@ const A11Y_ROUTES: Record<string, A11yRoute> = {
 		mock: mockOneStorageProvider,
 		ready: page => page.getByText('Family Drive').first()
 	},
-	'/settings/server': { debt: [], ready: page => page.getByText('kim@example.com') },
+	'/admin/settings': { debt: [], ready: page => page.getByText('kim@example.com') },
+	'/admin/users': {
+		debt: [],
+		mock: mockServerAdmin,
+		ready: page => page.getByText('morgan@example.com')
+	},
+	'/admin/roles': {
+		debt: [],
+		mock: mockServerAdmin,
+		ready: page => page.getByRole('button', { name: /^Member/ })
+	},
 	'/settings/storage': {
 		debt: [],
 		mock: mockOneStorageProvider,

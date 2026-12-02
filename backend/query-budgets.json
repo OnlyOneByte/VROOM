@@ -3,6 +3,7 @@
   "margin": 1,
   "routes": {
     "GET /api/v1/auth/me": { "sqlite": 2, "postgres": 2, "detached": 0 },
+    "GET /api/v1/admin/users": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/settings": { "sqlite": 2, "postgres": 2, "detached": 0 },
     "GET /api/v1/vehicles": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/vehicles/:id": { "sqlite": 3, "postgres": 3, "detached": 0 },

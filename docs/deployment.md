@@ -793,7 +793,7 @@ removing `default` turns it off.
 
 ## Who can join
 
-An admin chooses who can create an account. The setting lives in Settings → Server, shown to admins only (API: `/api/v1/admin/signup`). `SIGNUP_MODE` and `SIGNUP_ALLOWED_DOMAINS` override it and lock it.
+An admin chooses who can create an account. The setting lives in More → Admin → Server settings (`/admin/settings`), shown to admins only (API: `/api/v1/admin/signup`). `SIGNUP_MODE` and `SIGNUP_ALLOWED_DOMAINS` override it and lock it.
 
 | Mode | A new sign-in creates an account when |
 |---|---|
@@ -816,6 +816,8 @@ Anyone whose role holds `server.users.manage` (admins, by default) can turn an a
 - **Turning an account off** signs it out everywhere, removes its notification subscriptions and pauses its calendar links until it is turned back on. It can't sign in again until it is turned back on. Its data is kept, and people its vehicles are shared with can still see them.
 - **Limits:** you can't turn off your own account or the demo account. Only someone who can manage roles can turn off an account that can manage roles, and the server always keeps at least one.
 - **Turning it back on** lets it sign in again. The account sees both changes in its recent activity, and both are in the audit log.
+- **Signing an account out everywhere** ends its sessions but leaves it on, so it can sign in again at once. The account sees it in its recent activity and it is in the audit log, both with the number of sessions that were still live. When it had no live sessions, nothing is recorded.
+- **In the app**, these are on **More → Admin → Users** (`/admin/users`): search and filter accounts, approve or reject waiting ones, and open **Manage** to make an account admin or remove it, turn it off or on, or sign it out everywhere. Server roles are on the **Roles** tab and sign-up settings on **Server settings** (`/admin/settings`; the old `/settings/server` link goes there).
 
 ## Recovering admin access
 
@@ -835,7 +837,7 @@ Admin actions are recorded in an audit log. Anyone whose role holds `server.audi
 - changes to sign-up settings;
 - invites created and revoked;
 - waiting accounts approved and rejected;
-- accounts turned off and back on;
+- accounts turned off and back on, and accounts signed out everywhere;
 - server roles created, deleted or given different permissions;
 - server roles and server permission overrides assigned, set and removed;
 - the first admin being chosen;
@@ -932,7 +934,7 @@ or a home server you share:
 
 - **Reach:** Cloudflare Tunnel with no published ports, or a VPS where only 443 is open, and only
   to Cloudflare's published ranges. Never forward 3000 or 3001 directly.
-- **Who can sign in:** set sign-up to invite only, approval or closed in Settings → Server, or
+- **Who can sign in:** set sign-up to invite only, approval or closed in Admin → Server settings, or
   with `SIGNUP_MODE` (see [Who can join](#who-can-join)). A new server starts in invite only, but
   one upgraded from an earlier version keeps open sign-up.
 - **Environment:**

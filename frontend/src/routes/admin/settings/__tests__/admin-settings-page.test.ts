@@ -21,6 +21,7 @@ vi.mock('#lib/services/permission-api.ts', () => ({
 }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
+vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/admin/settings') } }));
 const showSuccess = vi.fn();
 const showError = vi.fn();
 vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore: { showSuccess, showError } }));
@@ -55,6 +56,21 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('Server settings page', () => {
+	test('a link to #server-invites scrolls to the invites once the page has loaded', async () => {
+		const original = Element.prototype.scrollIntoView;
+		const scrolled = vi.fn();
+		Element.prototype.scrollIntoView = scrolled;
+		location.hash = '#server-invites';
+		try {
+			render(ServerPage);
+			await waitFor(() => expect(scrolled).toHaveBeenCalled());
+			expect(scrolled.mock.contexts[0]).toBe(document.getElementById('server-invites'));
+		} finally {
+			location.hash = '';
+			Element.prototype.scrollIntoView = original;
+		}
+	});
+
 	test('someone who does not manage sign-up is told so and nothing else loads', async () => {
 		api.serverRules.mockResolvedValue([]);
 		render(ServerPage);
@@ -90,7 +106,7 @@ describe('Server settings page', () => {
 		expect(within(waiting).getByText('kim@example.com')).toBeInTheDocument();
 	});
 
-	test('Roles comes right after Who can join, above invites and waiting accounts', async () => {
+	test('roles live on their own tab, and the tabs follow what the role may do', async () => {
 		api.getSettings.mockResolvedValue({ ...SETTINGS, mode: 'approval' });
 		api.serverRules.mockResolvedValue(
 			packRules(
@@ -98,28 +114,17 @@ describe('Server settings page', () => {
 			) as PackedRules
 		);
 		render(ServerPage);
-		await screen.findByRole('region', { name: 'Roles' });
 		await screen.findByRole('region', { name: 'Waiting for approval' });
 		const names = screen
 			.getAllByRole('heading', { level: 2 })
 			.map(heading => heading.textContent?.trim());
-		expect(names).toEqual(['Who can join', 'Roles', 'Waiting for approval', 'Invites']);
-	});
-
-	test('the Roles section shows only to someone who manages roles', async () => {
-		render(ServerPage);
-		await screen.findByTestId('signup-mode-approval');
-		expect(screen.queryByRole('region', { name: 'Roles' })).toBeNull();
-		cleanup();
-
-		api.serverRules.mockResolvedValue(
-			packRules(
-				['server.signup.manage', 'server.roles.manage'].map(action => ({ action, subject: 'all' }))
-			) as PackedRules
+		expect(names).toEqual(['Who can join', 'Waiting for approval', 'Invites']);
+		const tabs = within(screen.getByRole('navigation', { name: 'Admin' })).getAllByRole('link');
+		expect(tabs.map(tab => tab.textContent?.trim())).toEqual(['Roles', 'Server settings']);
+		expect(screen.getByRole('link', { name: 'Server settings' })).toHaveAttribute(
+			'aria-current',
+			'page'
 		);
-		render(ServerPage);
-		const roles = await screen.findByRole('region', { name: 'Roles' });
-		expect(roles).toHaveAttribute('data-variant', 'section');
 	});
 
 	test('Save mode shows only once a new mode is chosen, and saves nothing until pressed', async () => {

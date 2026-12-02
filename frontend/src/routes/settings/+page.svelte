@@ -26,7 +26,7 @@
 	import { fetchLastSyncTime } from '#lib/utils/sync/sync-loader.ts';
 	import { providerApi } from '#lib/services/provider-api.ts';
 	import { signupApi } from '#lib/services/signup-api.ts';
-	import { can } from '#lib/utils/permissions.ts';
+	import { hasAdminAccess } from '#lib/utils/admin-access.ts';
 	import type { CommunityStatsUpdate, UserProviderInfo, UserSettings } from '#lib/types/index.ts';
 
 	let user = $derived(authStore.user);
@@ -118,7 +118,7 @@
 
 	onMount(async () => {
 		try {
-			managesServer = can(await signupApi.serverRules(), 'server.signup.manage');
+			managesServer = hasAdminAccess(await signupApi.serverRules());
 		} catch (error) {
 			logLoadFailure(error, "Couldn't check server permissions");
 			managesServer = false;
@@ -319,16 +319,16 @@
 							</div>
 							{#if managesServer}
 								<a
-									href={resolve(routes.settingsServer)}
+									href={resolve(routes.admin)}
 									class="group flex items-center justify-between gap-4 rounded-md py-3 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 									data-testid="settings-server-link"
 								>
 									<span class="min-w-0">
 										<span class="block font-medium underline-offset-4 group-hover:underline">
-											Server
+											Admin
 										</span>
 										<span class="block text-sm text-muted-foreground">
-											Who can join, invites and new accounts
+											Users, roles and who can join this server
 										</span>
 									</span>
 									<ChevronRight class="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />

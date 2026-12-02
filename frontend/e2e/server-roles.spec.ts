@@ -61,7 +61,7 @@ test('an admin duplicates a built-in server role and turns one permission on', a
 		return fulfillData(route, { permissions: ['server.audit.read'] });
 	});
 
-	await page.goto('/settings/server');
+	await page.goto('/admin/roles');
 	const card = page.getByRole('region', { name: 'Roles' });
 	await card.getByRole('button', { name: /^Member/ }).click();
 	await page.getByRole('button', { name: 'Duplicate Member' }).click();

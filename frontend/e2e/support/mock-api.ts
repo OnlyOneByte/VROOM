@@ -241,6 +241,88 @@ export async function fulfillError(route: Route, status: number, message: string
 	});
 }
 
+const ADMIN_ACCOUNT_DEFAULTS = {
+	createdAt: '2024-01-10T12:00:00.000Z',
+	expenseCount: 0,
+	sharedVehicleCount: 0,
+	sessionCount: 1
+};
+
+export const ADMIN_ACCOUNTS = [
+	{
+		...ADMIN_ACCOUNT_DEFAULTS,
+		id: E2E_USER.id,
+		email: E2E_USER.email,
+		displayName: E2E_USER.displayName,
+		roles: ['Admin', 'Member'],
+		status: 'active',
+		lastSeenAt: '2099-01-01T00:00:00.000Z',
+		vehicleCount: 3,
+		expenseCount: 120,
+		signInMethods: ['google']
+	},
+	{
+		...ADMIN_ACCOUNT_DEFAULTS,
+		id: 'user-sam',
+		email: 'sam@example.com',
+		displayName: 'Sam Rivera',
+		roles: ['Member'],
+		status: 'active',
+		lastSeenAt: '2024-03-14T08:00:00.000Z',
+		vehicleCount: 1,
+		sharedVehicleCount: 1,
+		sessionCount: 2,
+		signInMethods: ['github']
+	},
+	{
+		...ADMIN_ACCOUNT_DEFAULTS,
+		id: 'pending-kim',
+		email: 'kim@example.com',
+		displayName: 'Kim Park',
+		roles: ['Member'],
+		status: 'waiting',
+		lastSeenAt: null,
+		vehicleCount: 0,
+		sessionCount: 0,
+		signInMethods: ['oidc']
+	},
+	{
+		...ADMIN_ACCOUNT_DEFAULTS,
+		id: 'user-morgan',
+		email: 'morgan@example.com',
+		displayName: 'Morgan Lee',
+		roles: ['Member'],
+		status: 'disabled',
+		lastSeenAt: '2023-09-03T08:00:00.000Z',
+		vehicleCount: 2,
+		sessionCount: 0,
+		signInMethods: ['google']
+	}
+];
+
+export const SERVER_ROLES = [
+	{ id: 'builtin_admin', key: 'admin', name: 'Admin', builtIn: true, permissions: [], holders: 1 },
+	{ id: 'builtin_member', key: 'member', name: 'Member', builtIn: true, permissions: [], holders: 4 }
+];
+
+export async function mockServerAdmin(page: Page) {
+	await page.route('**/api/v1/auth/capabilities', route =>
+		fulfillData(route, {
+			permissions: [],
+			roles: [],
+			rules: [
+				['server.signup.manage', 'all'],
+				['server.roles.manage', 'all'],
+				['server.users.read', 'all'],
+				['server.users.manage', 'all'],
+				['server.audit.read', 'all']
+			]
+		})
+	);
+	await page.route('**/api/v1/admin/users', route => fulfillData(route, ADMIN_ACCOUNTS));
+	await page.route('**/api/v1/roles?scope=server', route => fulfillData(route, SERVER_ROLES));
+}
+
 export interface MockApiOptions {
 	authenticated?: boolean;
 	vehicles?: unknown[];
