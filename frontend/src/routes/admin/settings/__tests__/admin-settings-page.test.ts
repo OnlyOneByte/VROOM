@@ -96,6 +96,7 @@ describe('Server settings page', () => {
 			'page'
 		);
 		expect(screen.queryByTestId('not-admin')).toBeNull();
+		expect(panel.querySelector('details')).toHaveAttribute('open');
 		expect(screen.queryByRole('heading', { name: 'Who can join' })).toBeNull();
 		expect(api.getSettings).not.toHaveBeenCalled();
 	});

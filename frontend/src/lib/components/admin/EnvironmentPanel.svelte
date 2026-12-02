@@ -30,6 +30,8 @@
 		off: 'Off'
 	};
 
+	let { startOpen = false }: { startOpen?: boolean } = $props();
+
 	const wide = new MediaQuery('min-width: 64rem');
 	let rows = $state<{ name: string; state: EnvState }[] | null>(null);
 	let loadError = $state<string | null>(null);
@@ -67,7 +69,7 @@
 		</div>
 		{@render body()}
 	{:else}
-		<details class="group space-y-2">
+		<details class="group space-y-2" open={startOpen}>
 			<summary
 				class="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"
 			>

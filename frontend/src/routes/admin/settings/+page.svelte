@@ -47,23 +47,29 @@
 	onAllowed={start}
 >
 	<div class="grid gap-x-10 gap-y-8 lg:grid-cols-2">
-		{#if !managesSignup}{:else if loadError}
-			<LoadErrorCard title="Couldn't load the server settings" message={loadError} onRetry={load} />
-		{:else if !settings}
-			<div class="space-y-6" data-testid="server-loading">
-				<Skeleton class="h-[26rem] w-full rounded-xl" />
-				<Skeleton class="h-40 w-full rounded-xl" />
-			</div>
-		{:else}
-			<div class="min-w-0 space-y-6">
-				<SignupModeCard {settings} onChange={next => (settings = next)} />
-				<PendingAccountsCard approval={settings.mode === 'approval'} />
-				<ServerInvitesCard closed={settings.mode === 'closed'} />
-			</div>
+		{#if managesSignup}
+			{#if loadError}
+				<LoadErrorCard
+					title="Couldn't load the server settings"
+					message={loadError}
+					onRetry={load}
+				/>
+			{:else if !settings}
+				<div class="space-y-6" data-testid="server-loading">
+					<Skeleton class="h-[26rem] w-full rounded-xl" />
+					<Skeleton class="h-40 w-full rounded-xl" />
+				</div>
+			{:else}
+				<div class="min-w-0 space-y-6">
+					<SignupModeCard {settings} onChange={next => (settings = next)} />
+					<PendingAccountsCard approval={settings.mode === 'approval'} />
+					<ServerInvitesCard closed={settings.mode === 'closed'} />
+				</div>
+			{/if}
 		{/if}
 		{#if seesEnvironment}
 			<div class="min-w-0">
-				<EnvironmentPanel />
+				<EnvironmentPanel startOpen={!managesSignup} />
 			</div>
 		{/if}
 	</div>
