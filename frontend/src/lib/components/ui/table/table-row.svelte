@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { cn, type WithElementRef } from '#lib/utils.js';
+	import { tableClasses } from './table-classes.ts';
 	import type { HTMLAttributes } from 'svelte/elements';
 
 	let {
@@ -13,10 +14,7 @@
 <tr
 	bind:this={ref}
 	data-slot="table-row"
-	class={cn(
-		'hover:[&,&>svelte-css-wrapper]:[&>th,td]:bg-muted/50 data-[state=selected]:bg-muted border-b transition-colors',
-		className
-	)}
+	class={cn(tableClasses.row, className)}
 	{...restProps}
 >
 	{@render children?.()}

@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { Download } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
-	import * as Table from '#lib/components/ui/table/index.ts';
+	import { tableClasses } from '#lib/components/ui/table/index.ts';
+	import { cn } from '#lib/utils.ts';
 	import { triggerBlobDownload } from '#lib/utils/download.ts';
 	import { numbersCsv, type NumbersTable } from './explore-data';
 
@@ -13,6 +14,12 @@
 	}
 
 	let { table, firstColumn, format, filename }: Props = $props();
+
+	const STICKY = 'sticky left-0 bg-background! z-10';
+	const CORNER = cn(tableClasses.head, STICKY);
+	const COLUMN = cn(tableClasses.head, 'text-right');
+	const ROW_HEAD = cn(tableClasses.head, STICKY, 'font-normal');
+	const CELL = cn(tableClasses.cell, 'text-right tabular-nums');
 
 	function download() {
 		const csv = '\uFEFF' + numbersCsv(table, firstColumn);
@@ -34,34 +41,30 @@
 		aria-label="The numbers table"
 		tabindex="0"
 	>
-		<Table.Root>
-			<Table.Caption class="sr-only">
-				The numbers, one row per {firstColumn.toLowerCase()}
-			</Table.Caption>
-			<Table.Header>
-				<Table.Row>
-					<Table.Head scope="col" class="sticky left-0 bg-background! z-10">
-						{firstColumn}
-					</Table.Head>
-					{#each table.columns as column, c (c)}
-						<Table.Head scope="col" class="text-right">{column}</Table.Head>
-					{/each}
-				</Table.Row>
-			</Table.Header>
-			<Table.Body>
-				{#each table.rows as row, r (r)}
-					<Table.Row>
-						<Table.Head scope="row" class="sticky left-0 bg-background! z-10 font-normal">
-							{row.label}
-						</Table.Head>
-						{#each row.values as value, i (i)}
-							<Table.Cell class="text-right tabular-nums">
-								{value == null ? '–' : format(value)}
-							</Table.Cell>
+		<div data-slot="table-container" class={tableClasses.container}>
+			<table class={tableClasses.table}>
+				<caption class={cn(tableClasses.caption, 'sr-only')}>
+					The numbers, one row per {firstColumn.toLowerCase()}
+				</caption>
+				<thead class={tableClasses.header}>
+					<tr class={tableClasses.row}>
+						<th scope="col" class={CORNER}>{firstColumn}</th>
+						{#each table.columns as column, c (c)}
+							<th scope="col" class={COLUMN}>{column}</th>
 						{/each}
-					</Table.Row>
-				{/each}
-			</Table.Body>
-		</Table.Root>
+					</tr>
+				</thead>
+				<tbody class={tableClasses.body}>
+					{#each table.rows as row, r (r)}
+						<tr class={tableClasses.row}>
+							<th scope="row" class={ROW_HEAD}>{row.label}</th>
+							{#each row.values as value, i (i)}
+								<td class={CELL}>{value == null ? '–' : format(value)}</td>
+							{/each}
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
 	</div>
 </section>
