@@ -27,6 +27,11 @@ import { assignmentRoutes, overrideRoutes, roleRoutes } from './api/roles/routes
 import { routes as settingsRoutes } from './api/settings/routes';
 import { routes as shareRoutes } from './api/shares/routes';
 import { signupRoutes } from './api/signup/routes';
+import {
+  LARGEST_BACKUP_ANY_SERVER_MAKES,
+  RESTORE_MAX_BODY_SIZE,
+  restoreBodyLimit,
+} from './api/sync/restore-body-limit';
 import { routes as syncRoutes } from './api/sync/routes';
 import { routes as tripRoutes } from './api/trips/routes';
 import { routes as vehicleRoutes } from './api/vehicles/routes';
@@ -51,21 +56,21 @@ app.onError(errorHandler);
 export const GLOBAL_MAX_BODY_SIZE = 10 * 1024 * 1024;
 
 // A route-level bodyLimit can only tighten the global cap, which runs first, so exemptions live here.
-const LARGER_BODY_LIMITS: Record<string, number> = {
-  '/api/v1/sync/restore/from-backup': CONFIG.backup.maxUploadSize,
-  '/api/sync/restore/from-backup': CONFIG.backup.maxUploadSize,
-};
+const largerBodyLimits = new Map([
+  ['/api/v1/sync/restore/from-backup', restoreBodyLimit],
+  ['/api/sync/restore/from-backup', restoreBodyLimit],
+]);
+
+export const MAX_REQUEST_BODY_SIZE = Math.max(
+  GLOBAL_MAX_BODY_SIZE,
+  RESTORE_MAX_BODY_SIZE,
+  LARGEST_BACKUP_ANY_SERVER_MAKES
+);
 
 const globalBodyLimit = bodyLimit({
   maxSize: GLOBAL_MAX_BODY_SIZE,
   message: 'Request body too large',
 });
-const largerBodyLimits = new Map(
-  Object.entries(LARGER_BODY_LIMITS).map(([path, maxSize]) => [
-    path,
-    bodyLimit({ maxSize, message: 'Request body too large' }),
-  ])
-);
 
 app.use('/api/*', compress());
 

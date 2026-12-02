@@ -9,13 +9,7 @@ import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import { userProviders } from '../../db/schema';
 import { createErrorResponse, createSuccessResponse, ValidationError } from '../../errors';
-import {
-  bodyLimit,
-  heavyJobLimiter,
-  idempotency,
-  rateLimiter,
-  requireAuth,
-} from '../../middleware';
+import { heavyJobLimiter, idempotency, rateLimiter, requireAuth } from '../../middleware';
 import { authorize, ownAccount } from '../../permissions/authorize';
 import type { BackupConfig, ProviderBackupSettings } from '../../types';
 import { logger } from '../../utils/logger';
@@ -38,6 +32,7 @@ import {
 } from './backup-strategy';
 import './init';
 import { type RestoreResponse, restoreService } from './restore';
+import { restoreBodyLimit } from './restore-body-limit';
 import { latestPhotoRestore } from './restore-photos';
 import { EXPORT_FOLDER_PREFIX } from './temp-folders';
 
@@ -355,7 +350,7 @@ routes.post(
   restoreRateLimiter,
   heavyJobLimiter,
   authorize(ownAccount),
-  bodyLimit({ maxSize: CONFIG.backup.maxUploadSize }),
+  restoreBodyLimit,
   idempotency({ required: true }),
   async (c) => {
     const user = c.get('user');

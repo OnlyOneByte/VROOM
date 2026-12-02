@@ -52,11 +52,46 @@ describe('body-limit middleware — size enforcement', () => {
     expect(runs()).toBe(1);
   });
 
-  test('a request with NO Content-Length header passes through (the header-absent / streaming gap)', async () => {
+  test('a request with no Content-Length and no body passes through', async () => {
     const { app, runs } = makeApp({ maxSize: 10 });
     const res = await app.request('/upload', { method: 'POST' });
     expect(res.status).toBe(200);
     expect(runs()).toBe(1);
+  });
+
+  function streamedApp(maxSize: number) {
+    const app = new Hono();
+    app.use('*', bodyLimit({ maxSize }));
+    app.post('/upload', async (c: Context) => {
+      const text = await c.req.text().catch(() => {
+        throw new Error('handler could not read the body');
+      });
+      return c.json({ length: text.length });
+    });
+    return app;
+  }
+
+  function streamed(app: Hono, bytes: number) {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('x'.repeat(bytes)));
+        controller.close();
+      },
+    });
+    return app.request('/upload', { method: 'POST', body, duplex: 'half' } as RequestInit);
+  }
+
+  test('a streamed body with no Content-Length is counted and refused past the max', async () => {
+    const res = await streamed(streamedApp(1000), 2000);
+    expect(res.status).toBe(413);
+    const body = (await res.json()) as BodyLimitErrorBody;
+    expect(body.error.code).toBe('PAYLOAD_TOO_LARGE');
+  });
+
+  test('a streamed body under the max reaches the handler whole', async () => {
+    const res = await streamed(streamedApp(1000), 600);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { length: number }).length).toBe(600);
   });
 
   test('a malformed (non-numeric) Content-Length passes through (NaN > maxSize is false)', async () => {

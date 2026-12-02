@@ -41,7 +41,7 @@ backend drivable in-process from tests via `app.request()`.
 ### Middleware order
 
 Composed in `src/app.ts`, in this order, after the error handler (`app.onError`): compression
-(`/api/*`) → body limit (10MB; 50MB plus `BACKUP_MAX_PHOTO_MB` for the backup restore upload) → a default
+(`/api/*`) → body limit (10MB; 50MB plus `BACKUP_MAX_PHOTO_MB` plus 1MB for the backup restore upload; checked on `Content-Length`, or counted as the body is read when there is none) → a default
 `Cache-Control: private, no-store` on `/api/*` responses that set none (and
 `Referrer-Policy: no-referrer` on the calendar feed) → secure headers (CSP, HSTS,
 `X-Frame-Options`) → optional auth (`/api/*`) → route guard (`/api/*`) → rate limiter → CORS →

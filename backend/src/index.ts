@@ -2,7 +2,7 @@ import { startSessionPurge, stopSessionPurge } from './api/auth/session-purge';
 import { startCommunityStatsJob, stopCommunityStatsJob } from './api/community/aggregator';
 import { startSyncWorker, stopSyncWorker } from './api/providers/sync-worker';
 import { startReminderScheduler, stopReminderScheduler } from './api/reminders/scheduler';
-import { app } from './app';
+import { serverOptions } from './server-options';
 import './api/sync/init';
 import { prepareDemoGarage } from './api/auth/demo';
 import { discoverSignInProviders, requireSignInProvider } from './api/auth/providers/registry';
@@ -13,7 +13,6 @@ import { validateTrustedProxies } from './utils/client-ip';
 import { extractErrorMessage } from './utils/error-handling';
 import { logger } from './utils/logger';
 import { adminEmailWarnings, parsePrivateEndpointPolicy } from './utils/outbound-url';
-import { SERVER_IDLE_TIMEOUT_SECONDS } from './utils/timeout';
 
 logger.startup(`VROOM Backend starting on ${CONFIG.server.host}:${CONFIG.server.port}`);
 logger.startup(`Environment: ${CONFIG.env}`);
@@ -109,10 +108,5 @@ const shutdown = (signal: string) => {
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 
-export default {
-  port: CONFIG.server.port,
-  // Bun binds every interface when no hostname is given, so HOST must always be passed through.
-  hostname: CONFIG.server.host,
-  idleTimeout: SERVER_IDLE_TIMEOUT_SECONDS,
-  fetch: app.fetch,
-};
+// Bun binds every interface when no hostname is given, so HOST must always be passed through.
+export default serverOptions;

@@ -351,13 +351,13 @@ server {
     gzip_types application/json text/csv text/css application/javascript image/svg+xml;
 
     # Restoring a backup uploads a whole ZIP, which the app allows up to 50MB plus
-    # BACKUP_MAX_PHOTO_MB (1074MB by default; raise this with that setting), so a
+    # BACKUP_MAX_PHOTO_MB plus 1MB for the form (1075MB by default; raise this with that setting), so a
     # backup with photos fits. nginx rejects on Content-Length before the request ever
     # reaches the backend, so this one path needs
     # its own larger cap — raising the server-wide value instead would widen the DoS surface
     # of every other route. The regex covers the unversioned alias, which 308-redirects here.
     location ~ ^/api/(v1/)?sync/restore/from-backup$ {
-        client_max_body_size 1074m;
+        client_max_body_size 1075m;
         proxy_read_timeout 11m;
         proxy_pass http://127.0.0.1:3001;
         proxy_set_header Host $host;
@@ -873,9 +873,10 @@ A CSV import (not a preview) and a restore are heavy jobs: each user runs one at
 
 A backup made with **Include photos** carries the photo files, up to `BACKUP_MAX_PHOTO_MB` (1024 MB by default), and its restore upload may be that much larger than a data-only one.
 
-- **Memory:** a restore holds the backup in memory, about twice its size while it is read, whether it was uploaded or fetched from a storage provider. With two restores allowed at once, plan for roughly four times the largest photo backup you expect to restore, or lower `BACKUP_MAX_PHOTO_MB`.
+- **Upload size:** the backend accepts a restore upload of up to 50 MB plus `BACKUP_MAX_PHOTO_MB`, plus 1 MB for the form around the file (1075 MB by default). Every other route keeps its 10 MB limit, including uploads sent without a `Content-Length`. A restore over the limit gets a 413 with code `BACKUP_TOO_LARGE` and a message naming the limit and the setting, and the restore page says to use a backup made without photos or to raise `BACKUP_MAX_PHOTO_MB`. Bun's own request cap is set to the largest backup any VROOM server can make (50 MB plus the 3072 MB maximum), so the app, not Bun, answers a too-large backup.
+- **Memory:** a restore holds the backup in memory. One fetched from a storage provider takes about twice its size while it is read. An uploaded one takes more while the upload is received and parsed: the backend's memory rose by 2.9 to 3.8 times the upload in three runs with a 135 MB backup. At the default budget, plan for about 4 GB for one full-size photo backup uploaded, and about 8 GB with two restores at once, or lower `BACKUP_MAX_PHOTO_MB`.
 - **Disk:** the export is written to the temp directory before it is sent, and a restore stages its photo files there until they are uploaded, so keep free space for the largest photo backup. A reverse proxy may also buffer the upload to disk.
-- **Proxy limits:** the nginx example allows 1074 MB on the restore path, which is 50 MB plus the default budget. Raise `client_max_body_size` with `BACKUP_MAX_PHOTO_MB`.
+- **Proxy limits:** the nginx example allows 1075 MB on the restore path, which is 50 MB plus the default budget plus 1 MB for the form. Raise `client_max_body_size` with `BACKUP_MAX_PHOTO_MB`. A proxy that refuses a large upload (Cloudflare's free plan stops at 100 MB) answers with its own 413; the restore page then says the file is too large to upload.
 - **Automatic backups:** a storage provider set to **Include photos** gets photos in each automatic backup, up to `BACKUP_MAX_PHOTO_MB`. That backup is written to a temp file, like a download, then uploaded from that file (8 MB parts to S3 and Google Drive, one streamed request to WebDAV), so a run holds only a few MB of it in memory whatever its size; it needs temp disk space for one photo backup per user backing up at once, removed when the run ends; folders left by a crash are removed at the next start. That cleanup assumes one backend per temp directory: give each backend its own `TMPDIR` if you run more than one on a host. With `BACKUP_MAX_PHOTO_MB=0`, the Include photos settings are hidden and backups carry data only.
 
 Limits that apply before sign-in (sign-in itself, calendar feeds, and the global limit for requests without a session) key on the client's address. An IPv6 client is keyed on its /64 network, because one client usually holds a whole /64; an IPv4-mapped IPv6 address counts as its IPv4 address.

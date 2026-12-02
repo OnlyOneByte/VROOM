@@ -104,8 +104,10 @@ export function parseSchedulerInterval(raw: string | undefined): number {
   return wholeNumberSetting('REMINDER_SCHEDULER_INTERVAL_MINUTES', raw, 60, [0, 60]);
 }
 
+export const BACKUP_MAX_PHOTO_MB_CEILING = 3072;
+
 export function parseBackupPhotoBudgetMb(raw: string | undefined): number {
-  return wholeNumberSetting('BACKUP_MAX_PHOTO_MB', raw, 1024, [0, 3072]);
+  return wholeNumberSetting('BACKUP_MAX_PHOTO_MB', raw, 1024, [0, BACKUP_MAX_PHOTO_MB_CEILING]);
 }
 
 export function parseSchedulerStartHour(raw: string | undefined): number {
