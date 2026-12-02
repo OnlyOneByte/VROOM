@@ -223,7 +223,9 @@ describe('settings store — state-management contracts', () => {
 
 		it('the delete waits for the aborted part to settle, and retries once if the upload was busy', async () => {
 			vi.useFakeTimers();
-			onTestFinished(() => vi.useRealTimers());
+			onTestFinished(() => {
+				vi.useRealTimers();
+			});
 			let settle: (reason: Error) => void = () => {};
 			vi.spyOn(settingsApi, 'uploadBackupInParts').mockImplementation(
 				(_file, options) =>
