@@ -298,8 +298,20 @@
 	}
 
 	[data-sonner-toast] [data-cancel] {
-		margin-left: auto !important;
+		order: 2;
 		margin-right: 0.5rem !important;
+	}
+
+	[data-sonner-toast]:has([data-cancel]) [data-button]:not([data-cancel]) {
+		order: 1;
+		margin-left: auto !important;
+	}
+
+	@media (pointer: coarse) {
+		[data-sonner-toast] [data-button] {
+			min-height: 2.5rem !important;
+			padding-inline: 0.75rem !important;
+		}
 	}
 
 	[data-sonner-toast] [data-button]:focus-visible,

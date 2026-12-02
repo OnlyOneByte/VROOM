@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { addSessionCookie, fulfillData, mockApi, VEHICLE_CAMRY } from './support/mock-api';
+import { smallTapTargets } from './support/tap-targets';
 
 async function mockReminders(page: Page): Promise<Record<string, unknown>[]> {
 	const created: Record<string, unknown>[] = [];
@@ -42,6 +43,7 @@ test('a logged oil change offers a reminder, filled in and ready to save', async
 	context
 }) => {
 	await addSessionCookie(context);
+	await page.clock.install({ time: new Date('2026-12-02T12:00:00') });
 	await mockApi(page);
 	const created = await mockReminders(page);
 
@@ -73,6 +75,33 @@ test('a logged oil change offers a reminder, filled in and ready to save', async
 		frequency: 'custom',
 		intervalValue: 6,
 		intervalUnit: 'month',
-		vehicleIds: [VEHICLE_CAMRY.id]
+		vehicleIds: [VEHICLE_CAMRY.id],
+		startDate: expect.stringContaining('2027-06-02')
+	});
+});
+
+test.describe('on a 375px touch screen', () => {
+	test.use({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
+
+	test('both toast actions are 40px tap targets, with Undo first', async ({ page, context }) => {
+		await addSessionCookie(context);
+		await mockApi(page);
+		await page.goto('/expenses/new?category=maintenance&returnTo=/expenses');
+		await page.getByLabel('Amount *').fill('64.20');
+		await page.getByRole('button', { name: /More details/ }).click();
+		await page.getByLabel(/Description/).fill('Oil change');
+		await page.getByRole('button', { name: 'Save expense' }).click();
+		const toast = page.locator('[data-sonner-toast]').filter({ hasText: 'Saved' });
+		await expect(toast.getByRole('button', { name: 'Remind me next time' })).toBeVisible();
+
+		const small = await smallTapTargets(page);
+		expect(small.filter(target => /Undo|Remind me/.test(target.name))).toEqual([]);
+		const labels = await toast.locator('[data-button]').evaluateAll(buttons =>
+			buttons
+				.map(b => ({ text: b.textContent, x: b.getBoundingClientRect().x }))
+				.sort((a, b) => a.x - b.x)
+				.map(b => b.text)
+		);
+		expect(labels).toEqual(['Undo', 'Remind me next time']);
 	});
 });

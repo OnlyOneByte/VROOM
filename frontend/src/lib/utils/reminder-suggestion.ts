@@ -2,46 +2,40 @@ import { categoryShortLabel } from '#lib/constants/expense-categories.ts';
 import type { DistanceUnit, ExpenseCategory } from '#lib/types/index.ts';
 
 interface ServicePreset {
-	matches: (text: string, tags: readonly string[]) => boolean;
+	tag?: string;
+	pattern?: RegExp;
 	months: number;
 	miles?: number;
 	kilometers?: number;
 }
 
-const has =
-	(...words: string[]) =>
-	(text: string) =>
-		words.some(word => text.includes(word));
-
 const SERVICE_PRESETS: ServicePreset[] = [
 	{
-		matches: (text, tags) => tags.includes('oil-change') || /\b(oil|lube)\b/.test(text),
+		pattern: /\b(transmission|gearbox) (fluid|oil|flush|service)\b|\bcoolant\b/,
+		months: 24,
+		miles: 30000,
+		kilometers: 48000
+	},
+	{
+		tag: 'oil-change',
+		pattern: /\boil (change|service)\b|\boil and filter\b|\blube\b/,
 		months: 6,
 		miles: 5000,
 		kilometers: 8000
 	},
 	{
-		matches: text => /\bty?i?res?\b/.test(text) && text.includes('rotat'),
+		tag: 'tire-rotation',
+		pattern: /\b(tire|tyre)s? rotation\b|\brotat\w* (the )?(tire|tyre)s?\b/,
 		months: 6,
 		miles: 6000,
 		kilometers: 10000
 	},
-	{
-		matches: has('air filter', 'cabin filter'),
-		months: 12,
-		miles: 15000,
-		kilometers: 24000
-	},
-	{ matches: has('brake'), months: 12 },
-	{
-		matches: has('coolant', 'transmission'),
-		months: 24,
-		miles: 30000,
-		kilometers: 48000
-	}
+	{ pattern: /\b(air|cabin) filter\b/, months: 12, miles: 15000, kilometers: 24000 },
+	{ pattern: /\bbrakes?\b/, months: 12 }
 ];
 
 const DEFAULT_MONTHS = 12;
+export const REMINDER_NAME_MAX = 100;
 
 export interface LoggedService {
 	vehicleId: string;
@@ -61,25 +55,46 @@ export interface ReminderSuggestion {
 	start: string;
 }
 
+function presetFor(text: string, tags: readonly string[]): ServicePreset | undefined {
+	return (
+		SERVICE_PRESETS.find(p => p.tag !== undefined && tags.includes(p.tag)) ??
+		SERVICE_PRESETS.find(p => p.pattern?.test(text))
+	);
+}
+
+export function daysInMonth(year: number, month: number): number {
+	return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+export function addMonths(isoDate: string, months: number): string {
+	const [year = 0, month = 1, day = 1] = isoDate.slice(0, 10).split('-').map(Number);
+	const index = year * 12 + (month - 1) + months;
+	const toYear = Math.floor(index / 12);
+	const toMonth = (index % 12) + 1;
+	const toDay = Math.min(day, daysInMonth(toYear, toMonth));
+	const pad = (n: number) => String(n).padStart(2, '0');
+	return `${toYear}-${pad(toMonth)}-${pad(toDay)}`;
+}
+
 export function suggestReminder(
 	service: LoggedService,
 	distanceUnit: DistanceUnit
 ): ReminderSuggestion | null {
 	if (service.category !== 'maintenance' && service.category !== 'regulatory') return null;
 	const description = service.description?.trim() ?? '';
-	const text = description.toLowerCase();
 	const preset =
 		service.category === 'maintenance'
-			? SERVICE_PRESETS.find(p => p.matches(text, service.tags ?? []))
+			? presetFor(description.toLowerCase(), service.tags ?? [])
 			: undefined;
+	const months = preset?.months ?? DEFAULT_MONTHS;
 	const distance = distanceUnit === 'kilometers' ? preset?.kilometers : preset?.miles;
 	const byDistance = distance !== undefined && service.mileage !== undefined;
 	return {
 		vehicleId: service.vehicleId,
-		name: description || categoryShortLabel(service.category),
-		months: preset?.months ?? DEFAULT_MONTHS,
+		name: (description || categoryShortLabel(service.category)).slice(0, REMINDER_NAME_MAX),
+		months,
 		...(byDistance && { distance, lastOdometer: service.mileage }),
-		start: service.date.slice(0, 10)
+		start: addMonths(service.date, months)
 	};
 }
 

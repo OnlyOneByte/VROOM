@@ -42,6 +42,9 @@ describe('draftPresetFromQuery', () => {
 		['a zero interval', 'everyMonths=0'],
 		['a distance with no reading to count from', 'everyDistance=5000'],
 		['a malformed start date', 'start=12/02/2026'],
+		['an impossible start date', 'start=2026-99-99'],
+		['an interval past ten years', 'everyMonths=99999999'],
+		['a distance with an absurd reading', 'everyDistance=5000&lastOdometer=999999999'],
 		['a blank name', 'name=++']
 	])('%s is ignored', (_, query) => {
 		expect(preset(query)).toEqual({});

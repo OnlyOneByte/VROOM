@@ -19,8 +19,37 @@ describe('suggestReminder', () => {
 			months: 6,
 			distance: 5000,
 			lastOdometer: 46200,
-			start: '2026-12-02'
+			start: '2027-06-02'
 		});
+	});
+
+	test('the reminder is first due one interval after the service, not on its day', () => {
+		expect(suggestReminder(service({ date: '2026-08-31' }), 'miles')?.start).toBe('2027-02-28');
+		expect(
+			suggestReminder(service({ description: 'Wipers', date: '2024-02-29' }), 'miles')?.start
+		).toBe('2025-02-28');
+	});
+
+	test.each([
+		['Oil leak repair', 12, undefined],
+		['Transmission oil change', 24, 30000],
+		['Transmission repair', 12, undefined],
+		['Oil and filter', 6, 5000]
+	])('%s matches the service it names, not a word in it', (description, months, distance) => {
+		const suggestion = suggestReminder(service({ description }), 'miles');
+		expect(suggestion?.months).toBe(months);
+		expect(suggestion?.distance).toBe(distance);
+	});
+
+	test('the tire-rotation tag picks the rotation interval', () => {
+		expect(
+			suggestReminder(service({ description: 'Shop visit', tags: ['tire-rotation'] }), 'miles')
+		).toMatchObject({ months: 6, distance: 6000 });
+	});
+
+	test('a long description is cut to the reminder name limit', () => {
+		const long = 'x'.repeat(240);
+		expect(suggestReminder(service({ description: long }), 'miles')?.name).toHaveLength(100);
 	});
 
 	test('the oil-change tag is enough, whatever the description says', () => {

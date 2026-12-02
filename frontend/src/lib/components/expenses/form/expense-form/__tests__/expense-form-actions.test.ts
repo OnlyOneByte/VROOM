@@ -181,7 +181,7 @@ describe('submitExpense — online create goes through the queue', () => {
 			vehicleId: 'v1',
 			name: 'Oil change',
 			everyMonths: '6',
-			start: '2025-03-10',
+			start: '2025-09-10',
 			everyDistance: '5000',
 			lastOdometer: '46200'
 		});
