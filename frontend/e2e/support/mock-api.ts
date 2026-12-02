@@ -327,7 +327,8 @@ export async function mockServerAdmin(page: Page) {
 				['server.audit.read', 'all'],
 				['server.health.read', 'all'],
 				['server.settings.read', 'all'],
-				['server.settings.write', 'all']
+				['server.settings.write', 'all'],
+				['server.private_network.use', 'all']
 			]
 		})
 	);
@@ -335,6 +336,21 @@ export async function mockServerAdmin(page: Page) {
 		communityStats: { mode: 'local', locked: true },
 		demoGarage: { enabled: false, locked: false }
 	};
+	let privateNetwork: { locked: boolean; narrowed: boolean; entries?: string[] } = {
+		locked: false,
+		narrowed: false
+	};
+	const view = () => ({
+		environment: [
+			{ name: 'PROVIDER_ENCRYPTION_KEY', state: 'set' },
+			{ name: 'ADMIN_EMAILS', state: 'not_set' },
+			{ name: 'DEMO_MODE', state: 'not_set' },
+			{ name: 'COMMUNITY_STATS', state: 'on' },
+			{ name: 'PRIVATE_PROVIDER_ENDPOINTS', state: 'not_set' }
+		],
+		features,
+		privateNetwork
+	});
 	await page.route('**/api/v1/admin/server-settings', route => {
 		if (route.request().method() === 'PUT') {
 			const change = (route.request().postDataJSON() ?? {}) as { demoGarage?: boolean };
@@ -342,15 +358,14 @@ export async function mockServerAdmin(page: Page) {
 				features = { ...features, demoGarage: { enabled: change.demoGarage, locked: false } };
 			}
 		}
-		return fulfillData(route, {
-			environment: [
-				{ name: 'PROVIDER_ENCRYPTION_KEY', state: 'set' },
-				{ name: 'ADMIN_EMAILS', state: 'not_set' },
-				{ name: 'DEMO_MODE', state: 'not_set' },
-				{ name: 'COMMUNITY_STATS', state: 'on' }
-			],
-			features
-		});
+		return fulfillData(route, view());
+	});
+	await page.route('**/api/v1/admin/server-settings/private-network', route => {
+		const { entries } = (route.request().postDataJSON() ?? {}) as { entries: string[] | null };
+		privateNetwork = entries
+			? { locked: false, narrowed: true, entries }
+			: { locked: false, narrowed: false };
+		return fulfillData(route, view());
 	});
 	await page.route('**/api/v1/admin/health', route =>
 		fulfillData(route, {

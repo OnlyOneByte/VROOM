@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { scanA11y } from './support/axe';
 import { addSessionCookie, fulfillData, mockApi, mockServerAdmin } from './support/mock-api';
 
 test('an admin finds Users under More and signs an account out everywhere', async ({
@@ -71,6 +72,27 @@ test('an admin turns the demo garage on, and a locked feature cannot be changed'
 	await expect(page.getByText('Demo garage turned on. It is ready in a moment.')).toBeVisible();
 	await expect(page.getByRole('switch', { name: 'Community stats' })).toBeDisabled();
 	await expect(page.getByText('Set by COMMUNITY_STATS on the server.')).toBeVisible();
+});
+
+test('an admin limits the private network to a list, then follows the environment again', async ({
+	page,
+	context
+}, testInfo) => {
+	await addSessionCookie(context);
+	await mockApi(page);
+	await mockServerAdmin(page);
+	await page.goto('/admin/settings');
+	const card = page.getByTestId('private-network');
+	await expect(card.getByText('Follows the environment.')).toBeVisible();
+	await card.getByLabel('Allowed addresses').fill('192.168.1.20:9000\nnas.home.lan');
+	await card.getByRole('button', { name: 'Save list' }).click();
+	await expect(page.getByText('Private network list saved')).toBeVisible();
+	await expect(card.getByText('Limited to the list below.')).toBeVisible();
+	await expect(card.getByRole('button', { name: 'Save list' })).toBeDisabled();
+	expect((await scanA11y(page, testInfo, 'admin-private-network')).ids).toEqual([]);
+	await card.getByRole('button', { name: 'Follow the environment' }).click();
+	await expect(card.getByText('Follows the environment.')).toBeVisible();
+	await expect(card.getByLabel('Allowed addresses')).toHaveValue('');
 });
 
 test('the old server settings address opens Server settings', async ({ page, context }) => {
