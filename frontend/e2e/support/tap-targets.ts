@@ -16,11 +16,22 @@ export function clippedPlaceholders(page: Page): Promise<string[]> {
 		for (const input of document.querySelectorAll<HTMLInputElement>('main input[placeholder]')) {
 			if (input.getBoundingClientRect().width < 2) continue;
 			const style = getComputedStyle(input, '::placeholder');
-			for (const key of ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'letterSpacing'] as const)
+			for (const key of [
+				'fontFamily',
+				'fontSize',
+				'fontWeight',
+				'fontStyle',
+				'letterSpacing'
+			] as const)
 				probe.style[key] = style[key];
 			probe.textContent = input.placeholder;
 			const box = getComputedStyle(input);
-			const insets = ['borderLeftWidth', 'paddingLeft', 'paddingRight', 'borderRightWidth'] as const;
+			const insets = [
+				'borderLeftWidth',
+				'paddingLeft',
+				'paddingRight',
+				'borderRightWidth'
+			] as const;
 			const room = insets.reduce(
 				(left, key) => left - parseFloat(box[key]),
 				input.getBoundingClientRect().width
