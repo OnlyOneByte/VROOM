@@ -796,7 +796,7 @@ export class AnalyticsRepository {
       })
       .from(expenses)
       .where(and(indexed, or(...branches.filter((b): b is SQL => Boolean(b)))))
-      .orderBy(asc(expenses.date), asc(expenses.mileage));
+      .orderBy(asc(expenses.date), asc(expenses.mileage), asc(expenses.id));
     const currentRows = rows.filter((r) => Number(r.current) === 1);
     return {
       allExpenses: currentRows.map(asGeneralRow),
@@ -1175,7 +1175,7 @@ export class AnalyticsRepository {
       })
       .from(expenses)
       .where(and(...conditions))
-      .orderBy(asc(expenses.date), asc(expenses.mileage));
+      .orderBy(asc(expenses.date), asc(expenses.mileage), asc(expenses.id));
   }
 
   private async queryAllExpenses(
@@ -1206,7 +1206,7 @@ export class AnalyticsRepository {
       })
       .from(expenses)
       .where(and(...conditions))
-      .orderBy(asc(expenses.date), asc(expenses.mileage));
+      .orderBy(asc(expenses.date), asc(expenses.mileage), asc(expenses.id));
   }
 
   private async queryTotalSpending(
@@ -1718,7 +1718,7 @@ export class AnalyticsRepository {
             eq(expenses.category, 'maintenance')
           )
         )
-        .orderBy(asc(expenses.date), asc(expenses.mileage)));
+        .orderBy(asc(expenses.date), asc(expenses.mileage), asc(expenses.id)));
 
     const maintenanceByVehicle = new Map<
       string,
@@ -2429,7 +2429,7 @@ export class AnalyticsRepository {
           .select({ date: expenses.date, mileage: expenses.mileage })
           .from(expenses)
           .where(and(eq(expenses.vehicleId, vehicleId), eq(expenses.category, 'maintenance')))
-          .orderBy(asc(expenses.date), asc(expenses.mileage)),
+          .orderBy(asc(expenses.date), asc(expenses.mileage), asc(expenses.id)),
       ]);
 
       const vehicleName = vehicleNameMap.get(vehicleId) ?? 'Unknown';
@@ -2500,7 +2500,7 @@ export class AnalyticsRepository {
         .from(expenses)
         .innerJoin(vehicles, eq(expenses.vehicleId, vehicles.id))
         .where(and(...conditions))
-        .orderBy(asc(expenses.date), asc(expenses.mileage));
+        .orderBy(asc(expenses.date), asc(expenses.mileage), asc(expenses.id));
 
       const costs = this.categorizeTCOExpenses(detailedExpenses);
       const { totalCost, countedFinancingInterest } = this.computeTCOTotal(

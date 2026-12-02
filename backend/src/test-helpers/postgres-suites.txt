@@ -15,6 +15,7 @@ src/api/analytics/__tests__/analytics-assistant-authorize.test.ts
 src/api/analytics/__tests__/analytics-insights.test.ts
 src/api/analytics/__tests__/analytics-query.test.ts
 src/api/analytics/__tests__/analytics-reads-parity.test.ts
+src/api/analytics/__tests__/analytics-tie-order.test.ts
 src/api/analytics/__tests__/analytics-routes-http.test.ts
 src/api/analytics/__tests__/analytics-units.property.test.ts
 src/api/analytics/__tests__/analytics-user-timezone.test.ts
