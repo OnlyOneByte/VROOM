@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  mergeBackDrift,
+  checkRoots,
   newlyShipped,
   removedMigrations,
   shippedDrift,
@@ -220,17 +220,58 @@ function migrationsWithout(name: string, dropped: (fromEnd: number) => boolean):
 }
 
 describe('a merge of main into dev', () => {
+  let main: string;
+  let dev: string;
+
+  beforeAll(() => {
+    main = migrationsWithout('mb-main', (fromEnd) => fromEnd === 1);
+    dev = migrationsWithout('mb-dev', (fromEnd) => fromEnd === 2 || fromEnd === 3);
+  });
+
+  function headCopy(name: string, edit: (dir: string, tag: string) => void): string {
+    const target = join(root, name);
+    cpSync(head(), target, { recursive: true });
+    for (const dir of MIGRATION_DIRS) {
+      const tag = readJournal(join(target, dir)).entries.at(-1)?.tag ?? '';
+      edit(join(target, dir), tag);
+    }
+    return target;
+  }
+
   test("passes when dev keeps its own migrations after main's hotfix", async () => {
-    const main = migrationsWithout('mb-main', (fromEnd) => fromEnd === 1);
-    const dev = migrationsWithout('mb-dev', (fromEnd) => fromEnd === 2 || fromEnd === 3);
-    expect(await mergeBackDrift(main, dev, head(), join(root, 'mb-ok'))).toEqual([]);
+    expect(await checkRoots(main, dev, head(), join(root, 'mb-ok'))).toEqual([]);
+  }, 120000);
+
+  test("passes when the merge renumbers dev's own migration", async () => {
+    const renamed = headCopy('mb-renamed', (dir, tag) => {
+      const journal = readJournal(dir);
+      const last = journal.entries.at(-1);
+      if (last) last.tag = `${tag}_renumbered`;
+      writeFileSync(join(dir, 'meta', '_journal.json'), JSON.stringify(journal, null, 2));
+      cpSync(join(dir, `${tag}.sql`), join(dir, `${tag}_renumbered.sql`));
+      rmSync(join(dir, `${tag}.sql`));
+    });
+    expect(await checkRoots(main, dev, renamed, join(root, 'mb-renamed-scratch'))).toEqual([]);
   }, 120000);
 
   test("flags a merge that drops one of dev's own migrations", async () => {
-    const main = migrationsWithout('mb-main-2', (fromEnd) => fromEnd === 1);
-    const dev = migrationsWithout('mb-dev-2', (fromEnd) => fromEnd === 2 || fromEnd === 3);
-    const drift = await mergeBackDrift(main, dev, main, join(root, 'mb-bad'));
-    expect(drift.some((line) => line.startsWith('SQLite lost'))).toBe(true);
-    expect(drift.some((line) => line.startsWith('Postgres lost'))).toBe(true);
+    const problems = await checkRoots(main, dev, main, join(root, 'mb-bad'));
+    expect(problems.some((line) => line.includes('dev migration that this merge dropped'))).toBe(
+      true
+    );
+    expect(problems.some((line) => line.startsWith('SQLite lost'))).toBe(true);
+    expect(problems.some((line) => line.startsWith('Postgres lost'))).toBe(true);
+  }, 120000);
+
+  test("flags a merge that rewrites a dev migration's data statements", async () => {
+    const rewritten = headCopy('mb-rewritten', (dir, tag) => {
+      appendFileSync(
+        join(dir, `${tag}.sql`),
+        '\n--> statement-breakpoint\nUPDATE users SET email = email;'
+      );
+    });
+    const problems = await checkRoots(main, dev, rewritten, join(root, 'mb-rewritten-scratch'));
+    expect(problems).toHaveLength(2);
+    expect(problems.every((line) => line.includes('dropped or changed'))).toBe(true);
   }, 120000);
 });
