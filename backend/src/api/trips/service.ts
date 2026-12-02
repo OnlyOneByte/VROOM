@@ -1,15 +1,20 @@
-import { and, eq } from 'drizzle-orm';
+import { createId } from '@paralleldrive/cuid2';
+import { and, eq, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
-import { type Trip, trips } from '../../db/schema';
+import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
+import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { type Trip, trips, type Vehicle, vehicles } from '../../db/schema';
 import { NotFoundError, ValidationError } from '../../errors';
 import { logger } from '../../utils/logger';
 import { requireVehicleOwner } from '../../utils/vehicle-access';
-import { assertOdometerInOrder } from '../expenses/repository';
+import { assertOdometerInOrder, belowInitialMileage, clearlyInOrder } from '../expenses/repository';
+import type { OdometerCheck } from '../expenses/validation';
 import { readingCheck } from '../odometer/repository';
 import { deletePhotosForEntities } from '../photos/photo-service';
 import { reminderTriggerService } from '../reminders/trigger-service';
+import { overlapping } from './repository';
 import type { createTripSchema, updateTripSchema } from './validation';
 
 export type CreateTripInput = z.infer<typeof createTripSchema>;
@@ -79,11 +84,104 @@ export async function createTrip(
   userId: string,
   data: CreateTripInput,
   createdBy: string | null = null,
-  db: AsyncAppDatabase = appContext().asyncDb
+  db: AsyncAppDatabase = appContext().asyncDb,
+  ownCar?: Vehicle
 ): Promise<Trip> {
-  await requireVehicleOwner(data.vehicleId, userId);
-  const check = await readingCheck(data.vehicleId, data.endOdometer, data.tripDate, data.timeZone);
-  const trip = await db.transaction(async (tx) => {
+  if (!ownCar) await requireVehicleOwner(data.vehicleId, userId);
+  const check = await readingCheck(
+    data.vehicleId,
+    data.endOdometer,
+    data.tripDate,
+    data.timeZone,
+    undefined,
+    ownCar
+  );
+  const trip =
+    (await oneStatementTrip.create(db, userId, data, createdBy, check)) ??
+    (await createTripInTransaction(db, userId, data, createdBy, check));
+
+  await afterOdometerChange(
+    userId,
+    { tripId: trip.id, vehicleId: trip.vehicleId },
+    [],
+    'create',
+    data.timeZone
+  );
+  return trip;
+}
+
+async function createTripInOneStatement(
+  db: AsyncAppDatabase,
+  userId: string,
+  data: CreateTripInput,
+  createdBy: string | null,
+  check: OdometerCheck
+): Promise<Trip | null> {
+  if (ACTIVE_DIALECT !== 'pg' || belowInitialMileage(check)) return null;
+  const tripId = createId();
+  const span = {
+    vehicleId: data.vehicleId,
+    userId,
+    start: data.startOdometer,
+    end: data.endOdometer,
+  };
+  const noOverlap =
+    span.start === span.end
+      ? undefined
+      : sql`not exists (select 1 from ${trips} where ${overlapping(span)})`;
+  const insertTrip = insertSelect(
+    trips,
+    { ...tripValues(userId, data, createdBy), id: tripId },
+    sql`from ${vehicles} where ${and(eq(vehicles.id, data.vehicleId), clearlyInOrder(check), noOverlap)}`
+  );
+  const created = sql`${sql.identifier('created_trip')}`;
+  const entry = repos().odometer.tripEntryStatements(
+    {
+      tripId,
+      vehicleId: data.vehicleId,
+      userId,
+      odometer: data.endOdometer,
+      recordedAt: data.tripDate,
+      timeZone: data.timeZone,
+      driverId: data.driverId ?? null,
+      createdBy,
+    },
+    created
+  );
+  const rows = await rawAll<Record<string, unknown>>(
+    db,
+    sql`with ${created} as (${insertTrip} returning ${aliasedColumns(trips, 't')}), linked_entry as (${entry.link} returning 1), new_entry as (${entry.insert} returning 1) select * from ${created}`
+  );
+  const row = rows[0];
+  return row ? decodeAliased<Trip>(trips, row, 't') : null;
+}
+
+export const oneStatementTrip = { create: createTripInOneStatement };
+
+function tripValues(userId: string, data: CreateTripInput, createdBy: string | null) {
+  return {
+    vehicleId: data.vehicleId,
+    userId,
+    startOdometer: data.startOdometer,
+    endOdometer: data.endOdometer,
+    purpose: data.purpose,
+    tripDate: data.tripDate,
+    startLocation: data.startLocation ?? null,
+    endLocation: data.endLocation ?? null,
+    note: data.note ?? null,
+    driverId: data.driverId ?? null,
+    createdBy,
+  };
+}
+
+async function createTripInTransaction(
+  db: AsyncAppDatabase,
+  userId: string,
+  data: CreateTripInput,
+  createdBy: string | null,
+  check: OdometerCheck
+): Promise<Trip> {
+  return db.transaction(async (tx) => {
     await assertOdometerInOrder(tx, check);
     await assertNoOverlap(tx, {
       vehicleId: data.vehicleId,
@@ -123,15 +221,6 @@ export async function createTrip(
     );
     return created;
   });
-
-  await afterOdometerChange(
-    userId,
-    { tripId: trip.id, vehicleId: trip.vehicleId },
-    [],
-    'create',
-    data.timeZone
-  );
-  return trip;
 }
 
 export async function updateTrip(

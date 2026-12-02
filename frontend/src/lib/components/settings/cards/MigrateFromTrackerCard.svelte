@@ -28,8 +28,8 @@
 			previewFailed: format => `Couldn't read that ${format ? `${format.label} ` : ''}file`,
 			detectFailed: "Couldn't read that file",
 			done: (imported, format) =>
-				`Migrated ${imported} ${imported === 1 ? 'entry' : 'entries'} from ${format?.label ?? 'your old app'}`,
-			failed: format => `Couldn't migrate from ${format?.label ?? 'your old app'}`
+				`Imported ${imported} ${imported === 1 ? 'entry' : 'entries'} from ${format?.label ?? 'your old app'}`,
+			failed: format => `Couldn't import from ${format?.label ?? 'your old app'}`
 		}
 	});
 
@@ -255,11 +255,11 @@
 			>
 				{#if form.isImporting}
 					<LoaderCircle class="mr-2 h-4 w-4 animate-spin" />
-					Migrating…
+					Importing…
 				{:else if form.isPreviewing && form.preview}
 					{PREVIEW_UPDATING_LABEL}
 				{:else}
-					Migrate {form.preview?.readyCount ?? 0}
+					Import {form.preview?.readyCount ?? 0}
 					{(form.preview?.readyCount ?? 0) === 1 ? 'entry' : 'entries'}
 				{/if}
 			</Button>

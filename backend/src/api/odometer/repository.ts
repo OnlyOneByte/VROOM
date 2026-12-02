@@ -1,15 +1,29 @@
-import { and, count, desc, eq, gte, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
+import {
+  and,
+  count,
+  desc,
+  eq,
+  gte,
+  isNotNull,
+  isNull,
+  lt,
+  ne,
+  or,
+  type SQL,
+  sql,
+} from 'drizzle-orm';
 import { repos } from '../../app-context';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
-import { rawAll, sqlFalse } from '../../db/dialect';
+import { insertSelect, insertSelectFields, rawAll, sqlFalse } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
-import type { NewOdometerEntry, OdometerEntry } from '../../db/schema';
-import { odometerEntries } from '../../db/schema';
+import type { NewOdometerEntry, OdometerEntry, Vehicle } from '../../db/schema';
+import { odometerEntries, vehicles } from '../../db/schema';
 import { DatabaseError, NotFoundError } from '../../errors';
 import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
 import { zonedDayWindow } from '../../utils/time-zone';
 import { hiddenFinancialsScope } from '../../utils/vehicle-access';
+import { belowInitialMileage, clearlyInOrder } from '../expenses/repository';
 import type { OdometerCheck } from '../expenses/validation';
 
 interface OdometerHistoryEntry {
@@ -51,9 +65,10 @@ export async function readingCheck(
   odometer: number,
   recordedAt: Date,
   timeZone: string | undefined,
-  excludeId?: string
+  excludeId?: string,
+  known?: Pick<Vehicle, 'initialMileage'>
 ): Promise<OdometerCheck> {
-  const vehicle = await repos().vehicles.findById(vehicleId);
+  const vehicle = known ?? (await repos().vehicles.findById(vehicleId));
   return {
     vehicleId,
     mileage: odometer,
@@ -79,6 +94,24 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
       if (!created) throw new Error('Odometer insert returned no row');
       return created;
     });
+  }
+
+  async createIfClearlyInOrder(
+    data: NewOdometerEntry,
+    check: OdometerCheck
+  ): Promise<OdometerEntry | null> {
+    if (belowInitialMileage(check)) return null;
+    const [created] = await this.db
+      .insert(odometerEntries)
+      .select(
+        (qb) =>
+          qb
+            .select(insertSelectFields(odometerEntries, data))
+            .from(vehicles)
+            .where(and(eq(vehicles.id, data.vehicleId), clearlyInOrder(check))) as never
+      )
+      .returning();
+    return created ?? null;
   }
 
   async updateChecked(
@@ -150,6 +183,40 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
       })
       .returning();
     return created ?? null;
+  }
+
+  tripEntryStatements(
+    entry: LinkedTripEntryKey & {
+      createdBy: string | null;
+      driverId: string | null;
+      note?: string;
+    },
+    created: SQL
+  ): { link: SQL; insert: SQL } {
+    const sameReading = this.sameReadingWhere(entry);
+    const values = {
+      vehicleId: entry.vehicleId,
+      userId: entry.userId,
+      createdBy: entry.createdBy,
+      driverId: entry.driverId,
+      odometer: entry.odometer,
+      recordedAt: entry.recordedAt,
+      note: entry.note ?? OdometerRepository.TRIP_PROVENANCE_NOTE,
+      sourceTripId: entry.tripId,
+    };
+    return {
+      link: sql`update ${odometerEntries} set ${sql.identifier(odometerEntries.sourceTripId.name)} = ${entry.tripId} where ${and(
+        sameReading,
+        isNotNull(odometerEntries.sourceTripId),
+        sql`NOT EXISTS (SELECT 1 FROM trips WHERE trips.id = ${odometerEntries.sourceTripId})`,
+        sql`exists (select 1 from ${created})`
+      )}`,
+      insert: insertSelect(
+        odometerEntries,
+        values,
+        sql`from ${created} where not exists (select 1 from ${odometerEntries} where ${sameReading})`
+      ),
+    };
   }
 
   static readonly TRIP_PROVENANCE_NOTE = 'From trip';

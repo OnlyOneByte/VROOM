@@ -12,6 +12,7 @@ import {
   type ResourceOf,
   vehicleEntry,
 } from '../../permissions/authorize';
+import { carAtCheck } from '../../permissions/grants';
 import { DEFAULT_UNIT_PREFERENCES, parseUnitPreferences } from '../../types';
 import { buildPaginatedResponse, clampPagination } from '../../utils/pagination';
 import { readJsonBody } from '../../utils/request-body';
@@ -104,10 +105,14 @@ routes.post('/', zValidator('json', createTripSchema), authorize(fromBodyVehicle
 
   const ownerId = await ownerOf(c, data.vehicleId);
   const driverId = await attributedDriver(c, data.vehicleId, data.driverId);
+  const car = carAtCheck(c, data.vehicleId)?.vehicle;
+  const ownCar = car && ownerId === user.id && car.userId === user.id ? car : undefined;
   const trip = await createTrip(
     ownerId,
     { ...data, driverId },
-    ownerId === user.id ? null : user.id
+    ownerId === user.id ? null : user.id,
+    undefined,
+    ownCar
   );
 
   return c.json(

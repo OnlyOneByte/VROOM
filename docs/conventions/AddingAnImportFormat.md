@@ -68,7 +68,7 @@ Write a parser file next to `fuelio-import.ts`, export an `ImportFormat`, and ad
 | `id`, `label`, `accept` | Id, dialog name and file types (`CSV_ACCEPT` for a CSV) |
 | `vehicleColumn` | Optional: the column that names the car, for a file with several cars. The dialog then explains that each row goes to the car whose nickname, or year, make and model, matches that column, and the preview lists rows with no match |
 | `detect(sample)` | Return true only for this app's export. `sample` is the start of the file, up to `IMPORT_DETECT_SAMPLE_LENGTH` (8192) characters |
-| `toNativeCsv(text, options)` | Return VROOM's own CSV (`csv`), the category values it couldn't map (`unmappedCategories`) and per-row errors (`rowErrors`). Read `options.mapping.targetVehicle` and `options.targetUnitsFor(vehicle)` for the car and its units, apply `options.mapping.categoryMap` (the person's category choices from the preview) over your own mapping, and read dates in `options.timeZone` |
+| `toNativeCsv(text, options)` | Return VROOM's own CSV (`csv`), the category values it couldn't map (`unmappedCategories`), per-row errors (`rowErrors`) and, optionally, `notices`: plain sentences the preview shows about parts of the file the import leaves out (Fuelio's photos and trip log). Read `options.mapping.targetVehicle` and `options.targetUnitsFor(vehicle)` for the car and its units, apply `options.mapping.categoryMap` (the person's category choices from the preview) over your own mapping, and read dates in `options.timeZone`. `options.scale` is the account currency's minor-unit scale (100 for cents, 1 for whole units), for a format that has to round its amounts |
 
 ### Rules a format must follow
 

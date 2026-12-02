@@ -1,6 +1,11 @@
 <script lang="ts">
 	import { RadioGroup as RadioGroupPrimitive } from 'bits-ui';
-	import { EXPENSE_CATEGORIES, EXPENSE_CATEGORY_INFO } from '#lib/constants/expense-categories.ts';
+	import {
+		EXPENSE_CATEGORIES,
+		EXPENSE_CATEGORY_INFO,
+		categoryShortLabel
+	} from '#lib/constants/expense-categories.ts';
+	import type { VehicleType } from '#lib/types/vehicle.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { RadioGroup } from '#lib/components/ui/radio-group/index.ts';
 	import * as Select from '#lib/components/ui/select/index.ts';
@@ -14,6 +19,7 @@
 		disabledValues?: readonly string[];
 		quick?: boolean;
 		select?: boolean;
+		vehicleType?: VehicleType | undefined;
 		onSelect: (_value: string) => void;
 	}
 
@@ -24,12 +30,19 @@
 		disabledValues = [],
 		quick = false,
 		select = false,
+		vehicleType,
 		onSelect
 	}: Props = $props();
 
 	let showError = $derived(touched && !!error);
 
-	const categories = EXPENSE_CATEGORIES.map(value => ({ value, ...EXPENSE_CATEGORY_INFO[value] }));
+	let categories = $derived(
+		EXPENSE_CATEGORIES.map(value => ({
+			value,
+			...EXPENSE_CATEGORY_INFO[value],
+			shortLabel: categoryShortLabel(value, vehicleType)
+		}))
+	);
 </script>
 
 {#if select}

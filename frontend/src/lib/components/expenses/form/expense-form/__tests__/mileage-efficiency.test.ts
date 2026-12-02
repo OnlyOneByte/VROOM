@@ -126,6 +126,8 @@ describe('efficiency hints', () => {
 		[14, 'miles', 'gallons_us', 'low'],
 		[30, 'miles', 'gallons_us', null],
 		[51, 'miles', 'gallons_us', 'excellent'],
+		[72.5, 'miles', 'gallons_us', 'check'],
+		[30, 'kilometers', 'liters', 'check'],
 		[12.5, 'kilometers', 'liters', null],
 		[25, 'kilometers', 'liters', 'excellent'],
 		[5, 'kilometers', 'liters', 'low']
@@ -137,6 +139,7 @@ describe('efficiency hints', () => {
 		[1.5, 'miles', 'low'],
 		[3, 'miles', null],
 		[4.5, 'miles', 'excellent'],
+		[7, 'miles', 'check'],
 		[5, 'kilometers', null],
 		[3, 'kilometers', 'low']
 	] as const)('%s per kWh in %s rates %s', (value, distance, rating) => {

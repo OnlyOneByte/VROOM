@@ -44,6 +44,7 @@ export interface ExpenseImportResult {
 	rows: ExpenseImportRow[];
 	duplicates?: number;
 	unmappedCategories?: string[];
+	notices?: string[];
 	currencyWarning?: string;
 }
 

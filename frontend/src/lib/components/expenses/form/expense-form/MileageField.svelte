@@ -4,6 +4,7 @@
 	import Label from '#lib/components/ui/label/label.svelte';
 	import { FormFieldError } from '#lib/components/ui/form-field/index.ts';
 	import { QUICK_FIGURE_INPUT } from './quick-classes';
+	import type { VehicleType } from '#lib/types/vehicle.ts';
 
 	interface Props {
 		value?: string;
@@ -11,6 +12,7 @@
 		error?: string;
 		previousFuelMileage: number | null;
 		distanceLabel: string;
+		vehicleType?: VehicleType | undefined;
 		describedBy?: string;
 		onInput: () => void;
 		onBlur: () => void;
@@ -23,6 +25,7 @@
 		error,
 		previousFuelMileage,
 		distanceLabel,
+		vehicleType,
 		describedBy,
 		onInput,
 		onBlur,
@@ -30,6 +33,13 @@
 	}: Props = $props();
 
 	const lastReading = $derived(previousFuelMileage ? formatNumber(previousFuelMileage, 0) : null);
+	const lastEntry = $derived(
+		vehicleType === 'electric'
+			? 'Last charge'
+			: vehicleType === 'hybrid'
+				? 'Last fill-up or charge'
+				: 'Last fill-up'
+	);
 </script>
 
 <div class="min-w-0 space-y-2">
@@ -68,7 +78,7 @@
 				</span>
 			{/if}
 			<span id="mileage-last" class="sr-only">
-				Previous fuel entry: {lastReading}
+				{lastEntry}: {lastReading}
 				{distanceLabel.toLowerCase()}
 			</span>
 		{/if}

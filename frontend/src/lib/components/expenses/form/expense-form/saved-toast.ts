@@ -11,13 +11,14 @@ import {
 import { formatCurrency, formatNumberUpTo } from '#lib/utils/formatters.ts';
 import { getElectricEfficiencyLabel, getFuelEfficiencyLabel } from '#lib/utils/units.ts';
 import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
-import type { Expense } from '#lib/types/index.ts';
+import type { Expense, VehicleType } from '#lib/types/index.ts';
 import type { ExpenseFormState } from './expense-form-state.svelte';
 
 type CreatePayload = Parameters<typeof expenseApi.createExpense>[0];
 
 export interface AddedExpense {
 	clientId: string;
+	vehicleType?: VehicleType | undefined;
 	payload: CreatePayload;
 	created?: Expense;
 }
@@ -62,8 +63,9 @@ async function syncSettled(): Promise<void> {
 
 export async function undoAdd(added: AddedExpense): Promise<void> {
 	try {
+		const remove = (expense: Expense) => scheduleDelete(expense, undefined, added.vehicleType);
 		if (added.created) {
-			scheduleDelete(added.created);
+			remove(added.created);
 			return;
 		}
 		await syncSettled();
@@ -76,10 +78,10 @@ export async function undoAdd(added: AddedExpense): Promise<void> {
 		const synced = syncedExpenseByClientId(added.clientId);
 		if (synced) {
 			forgetSyncedByClientId(added.clientId);
-			scheduleDelete(synced);
+			remove(synced);
 			return;
 		}
-		scheduleDelete(await expenseApi.createExpense(added.payload, added.clientId));
+		remove(await expenseApi.createExpense(added.payload, added.clientId));
 	} catch (error) {
 		appStore.addNotification({
 			type: 'error',

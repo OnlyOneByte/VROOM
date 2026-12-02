@@ -44,7 +44,8 @@ export function preferencesAtCheck(c: Context): UserPreferences | null | undefin
 export function expenseAtCheck(c: Context, id: string): Expense | null | undefined {
   const loaded = loadedAtCheck(c)?.expense;
   if (!loaded || loaded.id !== id) return undefined;
-  return loaded.row?.id === id ? loaded.row : null;
+  if (loaded.row === null) return null;
+  return loaded.row.id === id ? loaded.row : undefined;
 }
 
 export const requireAuth: MiddlewareHandler = markSessionGate(async (c: Context, next: Next) => {

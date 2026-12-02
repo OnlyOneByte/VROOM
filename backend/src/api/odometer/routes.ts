@@ -10,7 +10,7 @@ import {
   vehicleEntry,
   vehicleParam,
 } from '../../permissions/authorize';
-import { requestResolver } from '../../permissions/grants';
+import { carAtCheck, requestResolver } from '../../permissions/grants';
 import { buildPaginatedResponse, clampPagination } from '../../utils/pagination';
 import { isValidTimeZone, zonedDayWindow } from '../../utils/time-zone';
 import {
@@ -150,18 +150,26 @@ routes.post(
     const { ownerId } = await vehicleAccess(c, vehicleId);
     const driverId = await attributedDriver(c, vehicleId, data.driverId);
 
-    const entry = await repos().odometer.createChecked(
-      {
-        vehicleId,
-        userId: ownerId,
-        odometer: data.odometer,
-        recordedAt: data.recordedAt,
-        note: data.note ?? null,
-        driverId,
-        createdBy: ownerId === user.id ? null : user.id,
-      },
-      inOrder(await readingCheck(vehicleId, data.odometer, data.recordedAt, data.timeZone))
+    const newEntry = {
+      vehicleId,
+      userId: ownerId,
+      odometer: data.odometer,
+      recordedAt: data.recordedAt,
+      note: data.note ?? null,
+      driverId,
+      createdBy: ownerId === user.id ? null : user.id,
+    };
+    const check = await readingCheck(
+      vehicleId,
+      data.odometer,
+      data.recordedAt,
+      data.timeZone,
+      undefined,
+      carAtCheck(c, vehicleId)?.vehicle
     );
+    const entry =
+      (await repos().odometer.createIfClearlyInOrder(newEntry, check)) ??
+      (await repos().odometer.createChecked(newEntry, inOrder(check)));
 
     await reminderTriggerService.recheckMileageReminders(ownerId, vehicleId, data.timeZone);
 

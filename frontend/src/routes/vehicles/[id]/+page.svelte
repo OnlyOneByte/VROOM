@@ -1027,7 +1027,7 @@
 			<VehicleInfoCard {vehicle} isOwner={false} />
 		{:else}
 			<Tabs bind:value={activeTab} class="space-y-6">
-				<TabsList class="flex w-full max-w-full justify-start overflow-x-auto sm:w-fit">
+				<TabsList sticky class="flex w-full max-w-full justify-start overflow-x-auto sm:w-fit">
 					<TabsTrigger value="overview" class="shrink-0">Overview</TabsTrigger>
 					<TabsTrigger value="expenses" id="vehicle-tab-expenses" class="shrink-0">
 						Expenses

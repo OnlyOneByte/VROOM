@@ -116,12 +116,15 @@ describe('Explore query in the URL', () => {
 	});
 
 	test('the query reads as a sentence', () => {
-		expect(describeQuery(DEFAULT_EXPLORE)).toBe('Total cost per month by category');
+		expect(describeQuery(DEFAULT_EXPLORE)).toBe('Running cost per month by category');
 		expect(describeQuery(applyPreset({ per: 'none', split: 'vehicle' }))).toBe(
-			'Total cost over the whole range by car'
+			'Running cost over the whole range by car'
 		);
 		expect(describeQuery(applyPreset({ split: 'none', compare: 'prevYear' }))).toBe(
-			'Total cost per month, against the year before'
+			'Running cost per month, against the year before'
+		);
+		expect(describeQuery({ ...DEFAULT_EXPLORE, inc: 'all' })).toBe(
+			'Total cost per month by category'
 		);
 	});
 });
@@ -174,6 +177,17 @@ describe('Explore chart data', () => {
 		expect(series.map(s => s.key)).toEqual(['s0', 's1']);
 		expect(series[0]?.label).toBe('Fuel & charging');
 		expect(series[0]?.color).toMatch(/^var\(--/);
+	});
+
+	test('an unsplit series is named after the metric the view shows', () => {
+		const unsplit = {
+			...response,
+			groupBy: 'none',
+			series: [{ key: 'total', label: 'Total cost', values: [120, 80] }]
+		} as AnalyticsQueryResponse;
+		expect(seriesFor(unsplit, {}, 'Running cost')[0]?.label).toBe('Running cost');
+		expect(seriesFor(unsplit)[0]?.label).toBe('Total cost');
+		expect(seriesFor(response, {}, 'Running cost')[0]?.label).toBe('Fuel & charging');
 	});
 
 	test('a vehicle missing from the colour map falls back to the vehicle palette', () => {
@@ -408,7 +422,9 @@ describe('each car on its own', () => {
 	test('switching to each car clears hidden cars, and the whole range reads plainly', () => {
 		const query = parseExplore(new URLSearchParams('split=vehicle&hide=camry&compare=cars'));
 		expect(query.hide).toEqual([]);
-		expect(describeQuery({ ...query, per: 'none' })).toBe('Total cost over the whole range by car');
+		expect(describeQuery({ ...query, per: 'none' })).toBe(
+			'Running cost over the whole range by car'
+		);
 	});
 });
 

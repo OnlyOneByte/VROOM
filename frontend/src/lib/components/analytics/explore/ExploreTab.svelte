@@ -176,7 +176,11 @@
 	let form = $derived(chartForm(shown));
 	let hidden = $derived(new Set(query.hide));
 
-	let allSeries = $derived(response ? seriesFor(response, vehicleColors) : []);
+	let allSeries = $derived(
+		response
+			? seriesFor(response, vehicleColors, metricLabel(shown.metric, distanceWord, shown.inc))
+			: []
+	);
 	let visibleSeries = $derived(allSeries.filter(s => !hidden.has(s.sourceKey)));
 	let visibleKeys = $derived(new Set(visibleSeries.map(s => s.sourceKey)));
 	let hiddenSeriesKeys = $derived(allSeries.filter(s => hidden.has(s.sourceKey)).map(s => s.key));
@@ -186,6 +190,7 @@
 	let intervalLabel = $derived(
 		EXPLORE_INTERVALS.find(i => i.value === shown.per)?.label.toLowerCase() ?? 'bucket'
 	);
+	let intervalTitle = $derived(intervalLabel.replace(/^./, c => c.toUpperCase()));
 	let kind = $derived(chartKind(shown));
 	let chartLoaded = $derived(kind === 'line' ? !!lineChart : !!barChart);
 
@@ -379,7 +384,9 @@
 		);
 	});
 	let numbersFile = $derived.by(() => {
-		const metric = metricLabel(shown.metric, distanceWord).toLowerCase().replaceAll(' ', '-');
+		const metric = metricLabel(shown.metric, distanceWord, shown.inc)
+			.toLowerCase()
+			.replaceAll(' ', '-');
 		const range = response
 			? `${response.buckets[0] ?? ''}-to-${response.buckets.at(-1) ?? ''}`
 			: `to-${plainDay(dateRange.endDate - 1)}`;
@@ -783,6 +790,7 @@
 									onSelect={row => selectBarPanel(row, panel.series.sourceKey)}
 									data={barRows}
 									x="label"
+									categoryLabel={intervalTitle}
 									series={[panel.series]}
 									config={buildChartConfig([panel.series])}
 									height={200}
@@ -852,6 +860,7 @@
 					title={chartTitle}
 					data={barRows}
 					x="label"
+					categoryLabel={intervalTitle}
 					onSelect={selectBar}
 					annotations={barAnnotations}
 					series={allSeries}
@@ -871,7 +880,7 @@
 			{#if numbers}
 				<NumbersTable
 					table={numbers}
-					firstColumn={intervalLabel.replace(/^./, c => c.toUpperCase())}
+					firstColumn={intervalTitle}
 					format={shown.metric === 'cost' ? format.axis : format.full}
 					filename={numbersFile}
 				/>

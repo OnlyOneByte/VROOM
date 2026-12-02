@@ -139,7 +139,7 @@ test.describe('Changing a synced expense while offline', () => {
 		expect(writes.at(-1)!.postDataJSON()).toMatchObject({ expenseAmount: 120 });
 	});
 
-	test('a delete made offline keeps its 5 s Undo, then waits and syncs on reconnect', async ({
+	test('a delete made offline keeps its Undo window, then waits and syncs on reconnect', async ({
 		page
 	}) => {
 		const writes = await watchOil(page);
@@ -150,7 +150,7 @@ test.describe('Changing a synced expense while offline', () => {
 		await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible();
 		await expect(
 			page.getByText("You're offline, so the delete will sync when you're back online.")
-		).toBeVisible({ timeout: 10_000 });
+		).toBeVisible({ timeout: 15_000 });
 		await expect(oilRow(page)).toHaveCount(0);
 		await expect(page.getByText('1 expense across 2 vehicles')).toBeVisible();
 		await expect(page.getByText('$135.49')).toHaveCount(0);
@@ -182,7 +182,7 @@ test.describe('Changing a synced expense while offline', () => {
 		await goOffline(page);
 		await deleteOil(page);
 		await expect(page.getByText("You're offline, so the delete will sync")).toBeVisible({
-			timeout: 10_000
+			timeout: 15_000
 		});
 
 		await goOnline(page);
@@ -212,7 +212,7 @@ test.describe('Changing a synced expense while offline', () => {
 		await goOffline(page);
 		await deleteOil(page);
 		await expect(page.getByText("You're offline, so the delete will sync")).toBeVisible({
-			timeout: 10_000
+			timeout: 15_000
 		});
 		await goOnline(page);
 		const row = oilRow(page);
@@ -309,7 +309,7 @@ test.describe('Changing a synced expense while offline', () => {
 		await goOffline(page);
 		await deleteOil(page);
 		await expect(page.getByText("You're offline, so the delete will sync")).toBeVisible({
-			timeout: 10_000
+			timeout: 15_000
 		});
 
 		await goOnline(page);

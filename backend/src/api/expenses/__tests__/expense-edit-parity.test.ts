@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { appContext, repos } from '../../../app-context';
 import { expenses, userPreferences, vehicleShares } from '../../../db/schema';
 import * as auth from '../../../middleware/auth';
 import * as grants from '../../../permissions/grants';
+import * as routeGuard from '../../../permissions/route-guard';
 import {
   createTestApp,
   type RequestFn,
@@ -78,6 +79,15 @@ beforeEach(async () => {
 }, SETUP_TIMEOUT_MS);
 afterEach(() => ctx.close());
 
+async function eagerSession<T>(run: () => Promise<T>): Promise<T> {
+  const eager = spyOn(routeGuard, 'defersSession').mockReturnValue(false);
+  try {
+    return await run();
+  } finally {
+    eager.mockRestore();
+  }
+}
+
 async function slowPath<T>(run: () => Promise<T>): Promise<T> {
   const spies = [
     spyOn(auth, 'expenseAtCheck').mockReturnValue(undefined),
@@ -92,12 +102,10 @@ async function slowPath<T>(run: () => Promise<T>): Promise<T> {
 }
 
 function comparable(id: string, status: number, body: unknown) {
-  const text = JSON.stringify(body).replaceAll(id, '<id>');
+  const text = JSON.stringify(body)
+    .replaceAll(id, '<id>')
+    .replace(/group-\d+/g, '<group>');
   const parsed = JSON.parse(text) as { data?: Record<string, unknown> };
-  if (parsed.data) {
-    delete parsed.data.updatedAt;
-    delete parsed.data.createdAt;
-  }
   return { status, body: parsed };
 }
 
@@ -109,13 +117,13 @@ async function edit(request: RequestFn, id: string, body: object) {
 async function storedRow(id: string) {
   const row = await repos().expenses.findById(id);
   if (!row) return null;
-  const { id: _id, updatedAt: _updatedAt, createdAt: _createdAt, ...rest } = row;
+  const { id: _id, groupId: _groupId, ...rest } = row;
   return rest;
 }
 
 type Scenario = {
   name: string;
-  seed?: Partial<typeof expenses.$inferInsert>;
+  seed?: () => Partial<typeof expenses.$inferInsert>;
   body: () => object;
 };
 
@@ -135,12 +143,12 @@ const scenarios: Scenario[] = [
   { name: 'fuel fields cleared off fuel', body: () => ({ category: 'maintenance', volume: 10 }) },
   {
     name: 'financial expense',
-    seed: { category: 'financial' },
+    seed: () => ({ category: 'financial' }),
     body: () => ({ expenseAmount: 300 }),
   },
   {
     name: 'split child',
-    seed: { groupId: 'group-1', groupTotal: 24_000, splitMethod: 'even' },
+    seed: () => ({ groupId: `group-${serial}`, groupTotal: 24_000, splitMethod: 'even' }),
     body: () => ({ description: 'split note' }),
   },
   { name: 'empty body', body: () => ({}) },
@@ -155,19 +163,38 @@ describe('expense edit', () => {
       ['editor without financials', () => hidden.request],
       ['editor who owns another garage', () => stranger.request],
     ];
-    for (const [who, request] of callers) {
-      for (const scenario of scenarios) {
-        const fastId = await seedExpense(scenario.seed);
-        const slowId = await seedExpense(scenario.seed);
-        const fast = await edit(request(), fastId, scenario.body());
-        const slow = await slowPath(() => edit(request(), slowId, scenario.body()));
-        const label = { who, case: scenario.name };
-        expect({ ...label, ...fast }).toEqual({ ...label, ...slow });
-        expect({ ...label, row: await storedRow(fastId) }).toEqual({
-          ...label,
-          row: await storedRow(slowId),
-        });
+    setSystemTime(new Date());
+    try {
+      for (const [who, request] of callers) {
+        for (const scenario of scenarios) {
+          const ids = [
+            await seedExpense(scenario.seed?.()),
+            await seedExpense(scenario.seed?.()),
+            await seedExpense(scenario.seed?.()),
+          ] as const;
+          const answers = [
+            await edit(request(), ids[0], scenario.body()),
+            await eagerSession(() => edit(request(), ids[1], scenario.body())),
+            await slowPath(() => edit(request(), ids[2], scenario.body())),
+          ];
+          const rows = [await storedRow(ids[0]), await storedRow(ids[1]), await storedRow(ids[2])];
+          const label = { who, case: scenario.name };
+          for (const i of [0, 1]) {
+            expect({ ...label, path: i, ...answers[i] }).toEqual({
+              ...label,
+              path: i,
+              ...answers[2],
+            });
+            expect({ ...label, path: i, row: rows[i] }).toEqual({
+              ...label,
+              path: i,
+              row: rows[2],
+            });
+          }
+        }
       }
+    } finally {
+      setSystemTime();
     }
   });
 

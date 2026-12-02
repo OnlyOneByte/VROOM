@@ -128,7 +128,8 @@ test.describe('A new account adds its first storage, then a receipt', () => {
 			mimeType: 'image/jpeg',
 			buffer: Buffer.from('receipt')
 		});
-		await dialog.getByRole('button', { name: /^Upload \(1\)$/ }).click();
+		await dialog.getByRole('button', { name: /^Add \(1\)$/ }).click();
+		await expect(dialog.getByText('Added. It uploads when you save.')).toBeVisible();
 		await dialog.getByRole('button', { name: 'Close' }).last().click();
 		await expect(page.getByText('1 file queued. Will upload on save.')).toBeVisible();
 		await page.getByRole('button', { name: 'Save expense' }).click();
