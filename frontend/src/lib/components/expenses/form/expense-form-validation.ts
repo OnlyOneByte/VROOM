@@ -21,6 +21,7 @@ interface ValidationContext {
 	volumeUnit: VolumeUnit;
 	chargeUnit: ChargeUnit;
 	allVehicleExpenses: Array<{ id: string; date: string; mileage?: number }>;
+	historyFrom?: string | null;
 	expenseId?: string;
 	formData: Record<string, string | string[]>;
 }
@@ -112,31 +113,46 @@ function validateMileage(value: string, ctx: ValidationContext): string | null {
 	}
 
 	const currentDateStr: string = (ctx.formData['date'] as string) || toDateInputValue(new Date());
-	const otherExpenses = ctx.allVehicleExpenses.filter(
-		exp => exp.id !== ctx.expenseId && exp.mileage != null
+	const { before, after } = odometerNeighbours(
+		ctx.allVehicleExpenses.filter(exp => exp.id !== ctx.expenseId),
+		currentDateStr,
+		ctx.historyFrom ?? null
 	);
 
-	const entriesBefore = otherExpenses.filter(exp => {
-		return toDateInputValue(new Date(exp.date)) < currentDateStr;
-	});
-
-	if (entriesBefore.length > 0) {
-		const maxBefore = Math.max(...entriesBefore.map(e => e.mileage!));
-		if (mileage <= maxBefore) {
-			return `Mileage must be greater than ${formatNumber(maxBefore, 0)} (from earlier entry)`;
-		}
+	if (before != null && mileage <= before) {
+		return `Mileage must be greater than ${formatNumber(before, 0)} (from earlier entry)`;
 	}
-
-	const entriesAfter = otherExpenses.filter(exp => {
-		return toDateInputValue(new Date(exp.date)) > currentDateStr;
-	});
-
-	if (entriesAfter.length > 0) {
-		const minAfter = Math.min(...entriesAfter.map(e => e.mileage!));
-		if (mileage >= minAfter) {
-			return `Mileage must be less than ${formatNumber(minAfter, 0)} (from later entry)`;
-		}
+	if (after != null && mileage >= after) {
+		return `Mileage must be less than ${formatNumber(after, 0)} (from later entry)`;
 	}
 
 	return null;
+}
+
+export function odometerNeighbours(
+	entries: Array<{ date: string; mileage?: number | null }>,
+	day: string,
+	historyFrom: string | null
+): { before: number | null; after: number | null } {
+	const readings = entries.flatMap(entry =>
+		entry.mileage == null
+			? []
+			: [{ day: toDateInputValue(new Date(entry.date)), mileage: entry.mileage }]
+	);
+	const earlier = readings.filter(r => r.day < day);
+	const later = readings.filter(r => r.day > day);
+	const earlierDay = earlier.reduce<string | null>((d, r) => (d && d > r.day ? d : r.day), null);
+	const laterDay = later.reduce<string | null>((d, r) => (d && d < r.day ? d : r.day), null);
+	const knowsEarlier = historyFrom == null || day > historyFrom;
+	const knowsLater = historyFrom == null || day >= historyFrom;
+	return {
+		before:
+			knowsEarlier && earlierDay
+				? Math.max(...earlier.filter(r => r.day === earlierDay).map(r => r.mileage))
+				: null,
+		after:
+			knowsLater && laterDay
+				? Math.min(...later.filter(r => r.day === laterDay).map(r => r.mileage))
+				: null
+	};
 }

@@ -49,6 +49,7 @@ export class ExpenseFormState {
 	vehicle = $state<Vehicle | null>(null);
 	lastFuelExpense = $state<Expense | null>(null);
 	allVehicleExpenses = $state<Expense[]>([]);
+	historyFrom = $state<string | null>(null);
 	showMpgCalculation = $state(false);
 	calculatedMpg = $state<number | null>(null);
 	calculatedEfficiency = $state<number | null>(null);
@@ -141,6 +142,7 @@ export class ExpenseFormState {
 			volumeUnit: this.effectiveVolumeUnit,
 			chargeUnit: this.effectiveChargeUnit,
 			allVehicleExpenses: this.allVehicleExpenses,
+			historyFrom: this.historyFrom,
 			expenseId: this.ctx.expenseId ?? this.queuedExpense?.id,
 			formData: this.formData as unknown as Record<string, string | string[]>
 		};

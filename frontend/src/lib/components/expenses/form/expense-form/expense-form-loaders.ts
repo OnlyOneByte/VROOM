@@ -270,16 +270,27 @@ export async function loadLastFuelExpense(state: ExpenseFormState): Promise<void
 	}
 }
 
+const HISTORY_LIMIT = 100;
+
+function historyFrom(entries: Expense[]): string | null {
+	if (entries.length < HISTORY_LIMIT) return null;
+	return entries.reduce<string | null>((oldest, entry) => {
+		const day = toDateInputValue(new Date(entry.date));
+		return oldest && oldest < day ? oldest : day;
+	}, null);
+}
+
 export async function loadAllVehicleExpenses(state: ExpenseFormState): Promise<Error | null> {
 	const isCurrent = state.nextHistoryRequest();
 	state.historyCheckDeferred = false;
 	try {
 		const vehicleId = state.formData.vehicleId;
 		const requestedFor = currentOfflineQueueOwner();
-		const result = await expenseApi.getExpensesByVehicle(vehicleId, { limit: 100 });
+		const result = await expenseApi.getExpensesByVehicle(vehicleId, { limit: HISTORY_LIMIT });
 		cacheVehicleHistory(vehicleId, result.data, requestedFor);
 		if (isCurrent()) {
 			state.allVehicleExpenses = result.data;
+			state.historyFrom = historyFrom(result.data);
 			state.refreshMileageError();
 		}
 		return null;
@@ -287,11 +298,13 @@ export async function loadAllVehicleExpenses(state: ExpenseFormState): Promise<E
 		if (!isCurrent()) return null;
 		if (onlineStatus.current) {
 			state.allVehicleExpenses = [];
+			state.historyFrom = null;
 			state.refreshMileageError();
 			return toError(error);
 		}
 		const cached = loadCachedVehicleHistory(state.formData.vehicleId);
 		state.allVehicleExpenses = [...(cached ?? []), ...queuedExpensesFor(state)];
+		state.historyFrom = historyFrom(cached ?? []);
 		state.historyCheckDeferred = !cached;
 		state.refreshMileageError();
 		return null;

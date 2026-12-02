@@ -112,6 +112,7 @@ src/api/expenses/__tests__/missing-row-status.test.ts
 src/api/expenses/__tests__/monthly-totals.test.ts
 src/api/expenses/__tests__/non-fuel-clears-fuel-fields.test.ts
 src/api/expenses/__tests__/odometer-neighbours-parity.test.ts
+src/api/expenses/__tests__/odometer-order-parity.test.ts
 src/api/expenses/__tests__/odometer-order.test.ts
 src/api/expenses/__tests__/search-minor-units.test.ts
 src/api/expenses/__tests__/search-paginated.test.ts
