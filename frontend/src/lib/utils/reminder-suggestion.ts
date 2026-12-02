@@ -11,27 +11,29 @@ interface ServicePreset {
 }
 
 const SERVICE_VERB = '(flush\\w*|chang\\w*|replac\\w*|servic\\w*)';
-const COOLANT_PART = '(hose|reservoir|cap|tank|pump|sensor|leak|line|pipe)';
+const COOLANT_PART =
+	'(hoses?|reservoirs?|caps?|tanks?|pumps?|sensors?|leak\\w*|temp\\w*|thermostats?|expansion|overflow|bottles?|level|light)';
+const NOT_A_PART = `(?!( \\w+)? ${COOLANT_PART}\\b)`;
 
 const REPAIR_WORDS =
 	/\b(leak\w*|repair\w*|sensor|gasket|housing|pressure|hose|reservoir|cap|pump|light|top(ped|ping)? ?up)\b/;
 
 const SERVICE_PRESETS: ServicePreset[] = [
 	{
-		pattern: new RegExp(
-			`\\b(transmission|gearbox) (fluid|oil|flush|service)\\b|\\bcoolant ${SERVICE_VERB}\\b|\\b${SERVICE_VERB} (the )?coolant\\b(?! ${COOLANT_PART})`
-		),
-		months: 24,
-		miles: 30000,
-		kilometers: 48000
-	},
-	{
 		tag: 'oil-change',
-		pattern: /\boil (change|service)\b|\boil (and|&) filter\b|\blube\b/,
+		pattern: /(?<!(transmission|gearbox) )\boil (change|service)\b|\boil (and|&) filter\b|\blube\b/,
 		weakPattern: /\boil filter\b|\b(engine|synthetic) oil\b/,
 		months: 6,
 		miles: 5000,
 		kilometers: 8000
+	},
+	{
+		pattern: new RegExp(
+			`\\b(transmission|gearbox) (fluid|oil|flush|service)\\b|\\bcoolant ${SERVICE_VERB}\\b${NOT_A_PART}|\\b${SERVICE_VERB} (the )?coolant\\b${NOT_A_PART}`
+		),
+		months: 24,
+		miles: 30000,
+		kilometers: 48000
 	},
 	{
 		tag: 'tire-rotation',

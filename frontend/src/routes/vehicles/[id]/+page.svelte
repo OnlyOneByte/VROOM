@@ -934,6 +934,18 @@
 							Edit
 						</Button>
 					{/if}
+					{#if canAddReminder}
+						<Button
+							variant="outline"
+							size="sm"
+							href={newReminderHref}
+							aria-label="New reminder"
+							class="hidden h-10 shrink-0 lg:inline-flex lg:max-xl:w-10 lg:max-xl:px-0"
+						>
+							<Bell class="h-4 w-4 xl:mr-2" aria-hidden="true" />
+							<span class="hidden xl:inline">New reminder</span>
+						</Button>
+					{/if}
 					{#if offersShare}
 						<Button
 							variant="outline"
@@ -943,17 +955,6 @@
 						>
 							<Users class="h-4 w-4 mr-2" aria-hidden="true" />
 							Share
-						</Button>
-					{/if}
-					{#if canAddReminder}
-						<Button
-							variant="outline"
-							size="sm"
-							href={newReminderHref}
-							class="hidden h-10 shrink-0 lg:inline-flex"
-						>
-							<Bell class="mr-2 h-4 w-4" aria-hidden="true" />
-							New reminder
 						</Button>
 					{/if}
 					<div class="lg:hidden">
