@@ -14,10 +14,10 @@ export interface ServerFeatures {
   demoGarage: { enabled: boolean; locked: boolean };
 }
 
-export interface ServerFeatureChange {
+export type ServerFeatureChange = {
   communityStats?: CommunityStatsMode;
   demoGarage?: boolean;
-}
+};
 
 let stored: { communityStatsMode: CommunityStatsMode | null; demoGarage: boolean | null } = {
   communityStatsMode: null,
