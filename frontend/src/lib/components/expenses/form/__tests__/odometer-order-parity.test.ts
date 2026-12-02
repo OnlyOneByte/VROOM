@@ -25,8 +25,9 @@ const CASES = JSON.parse(
 
 type Ctx = Parameters<typeof validateExpenseField>[1];
 
-function check(readings: Case['readings'], day: string, mileage: number) {
+function check(readings: Case['readings'], day: string, mileage: number, expenseId?: string) {
 	return validateExpenseField('mileage', {
+		expenseId,
 		category: 'misc',
 		vehicle: null,
 		volumeUnit: 'liters',
@@ -69,6 +70,10 @@ describe('when the form has a full page of the latest 100 entries', () => {
 
 	test('a date after the oldest loaded day checks both sides as usual', () => {
 		expect(check(readings, '2025-03-15', 1500)).toBe(message({ side: 'before', value: 2000 }));
+	});
+
+	test('editing an entry of a full page still counts it, so an early date is left to the server', () => {
+		expect(check(readings, '2025-03-05', 5000, 'r1')).toBeNull();
 	});
 
 	test('with fewer than 100 entries, an early date is still checked against the later day', () => {
