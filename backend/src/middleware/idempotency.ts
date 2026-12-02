@@ -14,7 +14,9 @@ interface IdempotencyRecord {
 }
 
 export function prefersRespondAsync(c: Context): boolean {
-  return /\brespond-async\b/i.test(c.req.header('prefer') ?? '');
+  return (c.req.header('prefer') ?? '')
+    .split(',')
+    .some((preference) => preference.split(/[=;]/)[0]?.trim().toLowerCase() === 'respond-async');
 }
 
 class IdempotencyStore {
