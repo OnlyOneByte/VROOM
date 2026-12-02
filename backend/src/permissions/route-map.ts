@@ -169,6 +169,7 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'DELETE /api/v1/sync/restore/uploads/:uploadId': 'account.backup.restore',
   'GET /api/v1/sync/restore/providers': 'account.backup.restore',
   'GET /api/v1/sync/restore/photos': 'account.backup.restore',
+  'GET /api/v1/sync/restore/jobs/:jobId': 'account.backup.restore',
 
   'GET /api/v1/analytics/query': 'vehicle.expense.read',
   'GET /api/v1/analytics/query/items': 'vehicle.expense.read',

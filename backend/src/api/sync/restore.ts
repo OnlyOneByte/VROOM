@@ -157,6 +157,8 @@ const clampShareLevel = (level: unknown): string =>
 
 type RestoreMode = 'replace' | 'merge' | 'preview';
 
+export type RestorePhase = 'downloading' | 'reading' | 'restoring' | 'photos';
+
 type ProviderScopedPrefs = Pick<
   typeof userPreferences.$inferSelect,
   'backupConfig' | 'storageConfig' | 'providerDefaults'
@@ -238,8 +240,10 @@ class RestoreService {
     userId: string,
     file: Buffer,
     mode: RestoreMode,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    onPhase?: (phase: RestorePhase) => void
   ): Promise<RestoreResponse> {
+    onPhase?.('reading');
     const currency = await this.accountCurrency(userId);
     const { data: parsedBackup, skippedPhotos } = this.withoutOrphanPhotos(
       await this.parseOrReject(file, currency)
@@ -250,6 +254,7 @@ class RestoreService {
       throw new ValidationError('Backup validation failed', validation.errors);
     }
 
+    onPhase?.('restoring');
     const result = await this.applyRestore(
       userId,
       parsedBackup,
@@ -260,6 +265,7 @@ class RestoreService {
     );
     const files = parsedBackup.metadata.photoFiles;
     if (mode === 'preview' || !files?.length) return result;
+    onPhase?.('photos');
     const photos = await stagePhotoRestore(userId, file, files).catch((error: unknown) => {
       logger.warn('The restored photos could not be staged for upload', { error });
       return undefined;
