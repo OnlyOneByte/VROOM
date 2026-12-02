@@ -624,6 +624,24 @@ describe('ExpenseForm quick add', () => {
 			expect(categoryButton('Maintenance').getAttribute('aria-checked')).toBe('true');
 		});
 
+		test('an entry logged earlier today counts, even in the morning', async () => {
+			vi.useFakeTimers({ toFake: ['Date'] });
+			vi.setSystemTime(new Date(2026, 5, 15, 8, 0));
+			try {
+				cacheVehicleHistory(
+					'v1',
+					[entry('older', 'fuel', '2026-06-01'), entry('today', 'maintenance', '2026-06-15')],
+					'u1'
+				);
+
+				await renderCreate();
+
+				expect(categoryButton('Maintenance').getAttribute('aria-checked')).toBe('true');
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
 		test('a category remembered on this device wins over the latest entry', async () => {
 			await saveMisc();
 			cacheVehicleHistory('v1', [entry('new', 'maintenance', '2026-06-01')], 'u1');

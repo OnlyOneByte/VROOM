@@ -40,7 +40,9 @@ export function readQuickAddMemory(): QuickAddMemory {
 }
 
 export function lastLoggedCategory(vehicleId: string): string | undefined {
-	const now = new Date().toISOString();
+	const endOfToday = new Date();
+	endOfToday.setHours(23, 59, 59, 999);
+	const now = endOfToday.toISOString();
 	let latest: { date: string; category: string } | undefined;
 	for (const entry of loadCachedVehicleHistory(vehicleId) ?? []) {
 		if (entry.sourceType || entry.tags?.includes('insurance') || entry.date > now) continue;
