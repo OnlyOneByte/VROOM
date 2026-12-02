@@ -123,6 +123,7 @@ async function seedAnotherAccount(otherId: string, otherCar: string): Promise<st
     otherId,
     50_000
   );
+  expect(notification).not.toBeNull();
   await ctx.sql.run(
     "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status) VALUES ('leak-share', ?, ?, ?, 'viewer', 'accepted')",
     [otherCar, otherId, ctx.user.id]
@@ -139,7 +140,7 @@ async function seedAnotherAccount(otherId: string, otherCar: string): Promise<st
     'leak-photo',
     'leak-ref',
     reminder.id,
-    notification?.id ?? 'missing-notification',
+    notification?.id as string,
     'leak-share',
   ];
 }
