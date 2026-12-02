@@ -76,6 +76,7 @@ function mount(
 		uploadErrors: string[];
 		onUploadCapture: (file: File) => Promise<void>;
 		onClose: () => void;
+		deferred: boolean;
 	}> = {}
 ) {
 	const onUploadCapture = props.onUploadCapture ?? vi.fn(async () => {});
@@ -83,7 +84,8 @@ function mount(
 	const view = render(CameraTab, {
 		uploadErrors: props.uploadErrors ?? [],
 		onUploadCapture,
-		onClose
+		onClose,
+		...(props.deferred !== undefined && { deferred: props.deferred })
 	});
 	return { ...view, onUploadCapture, onClose };
 }
@@ -202,6 +204,19 @@ describe('CameraTab: capturing', () => {
 		const file = vi.mocked(onUploadCapture).mock.calls[0]?.[0];
 		expect(file?.type).toBe('image/jpeg');
 		expect(file?.name).toMatch(/^capture-.*\.jpg$/);
+	});
+
+	test.each([
+		[false, 'Uploading...'],
+		[true, 'Adding...']
+	])('while the photo is handed over (deferred: %s) the button reads %s', async (deferred, busy) => {
+		mount({ deferred, onUploadCapture: () => new Promise(() => {}) });
+		await fireEvent.click(await waitForViewfinder());
+
+		await fireEvent.click(await screen.findByRole('button', { name: 'Use photo' }));
+
+		expect(await screen.findByRole('button', { name: busy })).toBeDisabled();
+		if (deferred) expect(screen.queryByText(/Uploading/)).toBeNull();
 	});
 
 	test('retaking discards the preview and reopens the camera', async () => {
