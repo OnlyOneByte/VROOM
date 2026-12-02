@@ -18,6 +18,7 @@
 	import { assistantApi, type AssistantTurn } from '#lib/services/assistant-api.ts';
 	import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { oldestFirst } from '#lib/utils/provider-order.ts';
+	import { readFlag, setFlag } from '#lib/utils/local-flag.ts';
 
 	const DISCLOSURE_KEY = 'vroom.llm.assistant-disclosed';
 	const MAX_HISTORY_TURNS = 12;
@@ -66,16 +67,8 @@
 
 	onMount(loadProviders);
 
-	function isDisclosed(): boolean {
-		return typeof localStorage !== 'undefined' && localStorage.getItem(DISCLOSURE_KEY) === '1';
-	}
-
 	function acknowledgeDisclosure() {
-		try {
-			localStorage.setItem(DISCLOSURE_KEY, '1');
-		} catch {
-			// Storage can be unavailable (private mode); the disclosure is then shown again.
-		}
+		setFlag(DISCLOSURE_KEY);
 		showDisclosure = false;
 		void send();
 	}
@@ -101,7 +94,7 @@
 	async function send() {
 		const text = input.trim();
 		if (!text || isSending) return;
-		if (!isDisclosed()) {
+		if (!readFlag(DISCLOSURE_KEY)) {
 			showDisclosure = true;
 			return;
 		}

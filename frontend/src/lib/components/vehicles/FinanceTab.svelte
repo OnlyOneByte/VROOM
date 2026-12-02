@@ -4,11 +4,11 @@
 	import { routes, paramRoutes } from '#lib/routes.ts';
 	import { onMount } from 'svelte';
 	import { CreditCard, CircleAlert } from '@lucide/svelte';
-	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { Card, CardContent } from '#lib/components/ui/card/index.ts';
 	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.ts';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import PaymentMetricsGrid from '#lib/components/financing/PaymentMetricsGrid.svelte';
 	import FinancingCharts from '#lib/components/financing/FinancingCharts.svelte';
 	import PaymentPlannerDialog from '#lib/components/financing/PaymentPlannerDialog.svelte';
@@ -266,24 +266,15 @@
 			</CardContent>
 		</Card>
 	{:else if paymentHistoryError}
-		<Alert variant="destructive">
-			<CircleAlert class="h-4 w-4" />
-			<AlertTitle>Couldn't load payment history</AlertTitle>
-			<AlertDescription>
-				{paymentHistoryError}
-				<Button
-					variant="outline"
-					size="sm"
-					class="mt-2"
-					onclick={() => {
-						hasAttemptedPaymentLoad = false;
-						loadPaymentHistory();
-					}}
-				>
-					Retry
-				</Button>
-			</AlertDescription>
-		</Alert>
+		<LoadErrorCard
+			compact
+			title="Couldn't load payment history"
+			message={paymentHistoryError}
+			onRetry={() => {
+				hasAttemptedPaymentLoad = false;
+				return loadPaymentHistory();
+			}}
+		/>
 	{:else}
 		<PaymentHistory {payments} financing={vehicle.financing} />
 	{/if}

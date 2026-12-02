@@ -3,6 +3,7 @@
 	import type { DetectedImportFormat } from '#lib/types/import-mapping.ts';
 	import type { Vehicle } from '#lib/types/index.ts';
 	import TargetVehiclePicker from './TargetVehiclePicker.svelte';
+	import { addVehicleFirstTo } from '#lib/components/common/NoVehiclesEmptyState.svelte';
 
 	interface Props {
 		isDetecting: boolean;
@@ -44,7 +45,7 @@
 				{vehicles}
 				selectedId={targetVehicleId}
 				triggerId="import-target-vehicle"
-				emptyText="Add a vehicle first to import a fuel log."
+				emptyText={addVehicleFirstTo('import a fuel log')}
 				onSelect={onVehicleChange}
 			/>
 		</div>

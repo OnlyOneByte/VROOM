@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { PushEnableOutcome } from '#lib/utils/push.ts';
 import type { VapidKeyStatus } from '#lib/services/push-api.ts';
 import {
@@ -129,9 +129,8 @@ describe('PushNotificationsCard status', () => {
 	test('an unexpected error shows the message and retry reloads the status', async () => {
 		getVapidPublicKey.mockRejectedValueOnce(new NetworkError(new TypeError('Failed to fetch')));
 		await mount();
-		expect(screen.getByTestId('push-error')).toHaveTextContent(
-			`Couldn't check notification status. ${NETWORK_FAILURE_MESSAGE}`
-		);
+		expect(screen.getByRole('alert')).toHaveTextContent("Couldn't check notification status");
+		expect(screen.getByRole('alert')).toHaveTextContent(NETWORK_FAILURE_MESSAGE);
 
 		const retry = screen.getByRole('button', { name: 'Retry' });
 		expect(retry.className).toMatch(/(^|\s)h-10(\s|$)/);
@@ -163,16 +162,39 @@ describe('PushNotificationsCard status', () => {
 		await settle();
 
 		expect(screen.getByRole('button', { name: 'Retry' })).toHaveFocus();
-		expect(screen.getByRole('alert')).toHaveTextContent("Couldn't check notification status.");
+		expect(screen.getByRole('alert')).toHaveTextContent("Couldn't check notification status");
 		expect(getVapidPublicKey).toHaveBeenCalledTimes(2);
+	});
+
+	test('next to another failed row on the page, Retry keeps focus in this row', async () => {
+		const main = document.body.appendChild(document.createElement('main'));
+		main.innerHTML =
+			'<div data-slot="load-error-card"><button type="button">Other Retry</button></div>';
+		getVapidPublicKey
+			.mockRejectedValueOnce(new NetworkError(new TypeError('Failed to fetch')))
+			.mockRejectedValueOnce(new NetworkError(new TypeError('Failed to fetch')))
+			.mockResolvedValueOnce({ enabled: true, publicKey: 'k' });
+		try {
+			render(PushNotificationsCard, { target: main });
+			await settle();
+			const own = () => within(screen.getByTestId('push-error')).getByRole('button');
+
+			await fireEvent.click(own());
+			await settle();
+			expect(own()).toHaveFocus();
+
+			await fireEvent.click(own());
+			await settle();
+			expect(screen.getByTestId('push-toggle')).toHaveFocus();
+		} finally {
+			main.remove();
+		}
 	});
 
 	test('a non-Error failure falls back to a generic message', async () => {
 		push.getExistingSubscription.mockRejectedValue('boom');
 		await mount();
-		expect(screen.getByTestId('push-error')).toHaveTextContent(
-			`Couldn't check notification status. ${UNEXPECTED_FAILURE_MESSAGE}`
-		);
+		expect(screen.getByRole('alert')).toHaveTextContent(UNEXPECTED_FAILURE_MESSAGE);
 	});
 });
 
