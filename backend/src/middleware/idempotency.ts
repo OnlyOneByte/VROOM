@@ -10,6 +10,11 @@ interface IdempotencyRecord {
   response: unknown;
   timestamp: number;
   status: number;
+  respondedAsync: boolean;
+}
+
+export function prefersRespondAsync(c: Context): boolean {
+  return /\brespond-async\b/i.test(c.req.header('prefer') ?? '');
 }
 
 class IdempotencyStore {
@@ -17,11 +22,12 @@ class IdempotencyStore {
   private readonly TTL = IDEMPOTENCY_KEPT_MS;
   private readonly MAX_SIZE = 10000;
 
-  set(key: string, fingerprint: string, response: unknown, status: number): void {
+  set(record: Omit<IdempotencyRecord, 'timestamp'> & { key: string }): void {
     if (this.store.size >= this.MAX_SIZE) {
       this.cleanup();
     }
-    this.store.set(key, { fingerprint, response, timestamp: Date.now(), status });
+    const { key, ...rest } = record;
+    this.store.set(key, { ...rest, timestamp: Date.now() });
   }
 
   get(key: string): IdempotencyRecord | undefined {
@@ -44,8 +50,7 @@ class IdempotencyStore {
 const idempotencyStore = new IdempotencyStore();
 
 async function requestFingerprint(c: Context): Promise<string> {
-  const prefer = c.req.header('prefer') ?? '';
-  const hash = createHash('sha256').update(`${c.req.method} ${c.req.path}\n${prefer}\n`);
+  const hash = createHash('sha256').update(`${c.req.method} ${c.req.path}\n`);
   const body = await c.req.arrayBuffer();
   const form = await multipartFields(body, c.req.header('content-type') ?? '');
   if (!form) return hash.update(new Uint8Array(body)).digest('hex');
@@ -87,11 +92,20 @@ function readIdempotencyKey(c: Context, required: boolean): string | null {
   return key;
 }
 
-function cachedReplay(storeKey: string, fingerprint: string): IdempotencyRecord | undefined {
+function cachedReplay(
+  storeKey: string,
+  fingerprint: string,
+  wantsAsync: boolean
+): IdempotencyRecord | undefined {
   const cached = idempotencyStore.get(storeKey);
   if (cached && cached.fingerprint !== fingerprint) {
     throw new UnprocessableEntityError(
       'This Idempotency-Key was already used for a different request'
+    );
+  }
+  if (cached?.respondedAsync && !wantsAsync) {
+    throw new UnprocessableEntityError(
+      'This Idempotency-Key started a background job; repeat it with Prefer: respond-async'
     );
   }
   return cached;
@@ -110,7 +124,8 @@ export function idempotency(options: { required?: boolean } = {}) {
     const storeKey = `${userId}:${idempotencyKey}`;
     const fingerprint = await requestFingerprint(c);
 
-    const cached = cachedReplay(storeKey, fingerprint);
+    const wantsAsync = prefersRespondAsync(c);
+    const cached = cachedReplay(storeKey, fingerprint, wantsAsync);
     if (cached) {
       return c.json(cached.response, cached.status as never);
     }
@@ -122,7 +137,13 @@ export function idempotency(options: { required?: boolean } = {}) {
 
     try {
       const responseBody = await c.res.clone().json();
-      idempotencyStore.set(storeKey, fingerprint, responseBody, status);
+      idempotencyStore.set({
+        key: storeKey,
+        fingerprint,
+        response: responseBody,
+        status,
+        respondedAsync: status === 202 && wantsAsync,
+      });
     } catch {
       // Not JSON: leave the response uncached.
     }

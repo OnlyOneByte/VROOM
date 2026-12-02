@@ -93,6 +93,10 @@ function canRetry(method: string | undefined): boolean {
 
 export function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
 	return new Promise((resolve, reject) => {
+		if (signal?.aborted) {
+			reject(signal.reason);
+			return;
+		}
 		const onAbort = () => {
 			clearTimeout(timer);
 			reject(signal?.reason);

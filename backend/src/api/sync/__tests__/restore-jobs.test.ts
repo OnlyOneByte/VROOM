@@ -153,6 +153,41 @@ describe('restoring as a job the page can poll', () => {
     expect(restoreSpy).toHaveBeenCalledTimes(1);
   });
 
+  test.each(['Respond-Async', 'respond-async, wait=10'])(
+    'a repeat spelling the preference as "%s" gets the same job back',
+    async (prefer) => {
+      const first = await started(`job-spelled-${prefer}`);
+      finish({ success: true } as unknown as RestoreResponse);
+      await Bun.sleep(0);
+      await Bun.sleep(0);
+
+      const again = await startRestore(`job-spelled-${prefer}`, { prefer });
+      expect(again.status).toBe(202);
+      expect(((await again.json()) as Envelope<JobView>).data.jobId).toBe(first);
+      expect(restoreSpy).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  test('a plain repeat that adds an unrelated preference gets the cached result', async () => {
+    restoreSpy.mockResolvedValueOnce({ success: true, marker: 'once' } as never);
+    expect((await startRestore('plain-then-other', {})).status).toBe(200);
+
+    const again = await startRestore('plain-then-other', { prefer: 'return=minimal' });
+    expect(again.status).toBe(200);
+    expect(((await again.json()) as Envelope<{ marker: string }>).data.marker).toBe('once');
+    expect(restoreSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test('a plain request repeated with respond-async gets the cached result, not a second restore', async () => {
+    restoreSpy.mockResolvedValueOnce({ success: true, marker: 'once' } as never);
+    expect((await startRestore('plain-then-async', {})).status).toBe(200);
+
+    const again = await startRestore('plain-then-async');
+    expect(again.status).toBe(200);
+    expect(((await again.json()) as Envelope<{ marker: string }>).data.marker).toBe('once');
+    expect(restoreSpy).toHaveBeenCalledTimes(1);
+  });
+
   test('without the Prefer header the request still waits and answers with the result', async () => {
     restoreSpy.mockResolvedValueOnce({ success: true, marker: 'direct' } as never);
     const res = await startRestore('sync-restore', {});

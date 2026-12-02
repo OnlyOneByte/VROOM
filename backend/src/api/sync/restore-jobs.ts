@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Context } from 'hono';
 import { NotFoundError } from '../../errors';
 import { errorHandler } from '../../middleware/error-handler';
-import { IDEMPOTENCY_KEPT_MS } from '../../middleware/idempotency';
+import { IDEMPOTENCY_KEPT_MS, prefersRespondAsync } from '../../middleware/idempotency';
 import { holdConcurrencySlotsUntil } from '../../middleware/rate-limit';
 import { logger } from '../../utils/logger';
 import type { RestorePhase } from './restore';
@@ -80,7 +80,7 @@ async function errorAsTheRouteWouldAnswer(c: Context, error: unknown): Promise<J
 }
 
 export function wantsRestoreJob(c: Context): boolean {
-  return /\brespond-async\b/i.test(c.req.header('prefer') ?? '');
+  return prefersRespondAsync(c);
 }
 
 export function startRestoreJob(
