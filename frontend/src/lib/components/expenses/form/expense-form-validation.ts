@@ -4,6 +4,7 @@ import type { Vehicle, VolumeUnit, ChargeUnit } from '#lib/types/index.ts';
 import { EXPENSE_LIMITS } from '#lib/constants/limits.ts';
 
 const MINOR_UNIT_TOLERANCE = 1e-6;
+const HISTORY_LIMIT = 100;
 
 function fitsMinorUnit(amount: number, currency?: string): boolean {
 	const minor = amount * minorUnitScale(currency);
@@ -111,31 +112,27 @@ function validateMileage(value: string, ctx: ValidationContext): string | null {
 		return 'Mileage cannot be less than initial mileage';
 	}
 
-	const currentDateStr: string = (ctx.formData['date'] as string) || toDateInputValue(new Date());
-	const otherExpenses = ctx.allVehicleExpenses.filter(
-		exp => exp.id !== ctx.expenseId && exp.mileage != null
+	const day: string = (ctx.formData['date'] as string) || toDateInputValue(new Date());
+	const readings = ctx.allVehicleExpenses.flatMap(e =>
+		e.id === ctx.expenseId || e.mileage == null
+			? []
+			: [{ day: toDateInputValue(new Date(e.date)), mileage: e.mileage }]
 	);
+	const from =
+		ctx.allVehicleExpenses.length >= HISTORY_LIMIT &&
+		readings.reduce((d, r) => (!d || r.day < d ? r.day : d), '');
+	const earlier = from && day <= from ? [] : readings.filter(r => r.day < day);
+	const later = from && day < from ? [] : readings.filter(r => r.day > day);
+	const earlierDay = earlier.reduce((d, r) => (r.day > d ? r.day : d), '');
+	const laterDay = later.reduce((d, r) => (!d || r.day < d ? r.day : d), '');
+	const before = Math.max(...earlier.filter(r => r.day === earlierDay).map(r => r.mileage));
+	const after = Math.min(...later.filter(r => r.day === laterDay).map(r => r.mileage));
 
-	const entriesBefore = otherExpenses.filter(exp => {
-		return toDateInputValue(new Date(exp.date)) < currentDateStr;
-	});
-
-	if (entriesBefore.length > 0) {
-		const maxBefore = Math.max(...entriesBefore.map(e => e.mileage!));
-		if (mileage <= maxBefore) {
-			return `Mileage must be greater than ${formatNumber(maxBefore, 0)} (from earlier entry)`;
-		}
+	if (mileage <= before) {
+		return `Mileage must be greater than ${formatNumber(before, 0)} (from earlier entry)`;
 	}
-
-	const entriesAfter = otherExpenses.filter(exp => {
-		return toDateInputValue(new Date(exp.date)) > currentDateStr;
-	});
-
-	if (entriesAfter.length > 0) {
-		const minAfter = Math.min(...entriesAfter.map(e => e.mileage!));
-		if (mileage >= minAfter) {
-			return `Mileage must be less than ${formatNumber(minAfter, 0)} (from later entry)`;
-		}
+	if (mileage >= after) {
+		return `Mileage must be less than ${formatNumber(after, 0)} (from later entry)`;
 	}
 
 	return null;
