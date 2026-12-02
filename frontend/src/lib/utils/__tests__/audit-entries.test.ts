@@ -24,6 +24,16 @@ function event(action: string, extra: Partial<AuditEvent> = {}): AuditEvent {
 }
 
 describe('audit log wording', () => {
+	test('server feature changes say which feature went on or off', () => {
+		const changed = (details: Record<string, unknown>) =>
+			auditSentence(event('server.features_changed', { targetType: 'server', details }));
+		expect(changed({ demoGarage: true })).toBe('Demo garage turned on');
+		expect(changed({ communityStats: 'off', demoGarage: false })).toBe(
+			'Community stats turned off, demo garage turned off'
+		);
+		expect(changed({})).toBe('Server features changed');
+	});
+
 	test('says what happened to whom in plain words', () => {
 		expect(auditSentence(event('account.disabled'))).toBe('Morgan Lee turned off');
 		expect(auditSentence(event('account.sessions_ended', { details: { count: 1 } }))).toBe(

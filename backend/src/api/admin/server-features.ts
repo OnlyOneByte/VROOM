@@ -1,0 +1,148 @@
+import { eq, getTableColumns, sql } from 'drizzle-orm';
+import { CONFIG } from '../../config';
+import type { AsyncHandle } from '../../db/async-sqlite';
+import { insertSelect, rawAll } from '../../db/dialect';
+import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { firstRow } from '../../db/first-row';
+import { auditEvents, serverSettings } from '../../db/schema';
+import { ConflictError } from '../../errors';
+import { type AuditEntry, auditRow, recordAudit } from '../audit/audit-log';
+
+const SETTINGS_ROW = 1;
+
+export type CommunityStatsMode = 'off' | 'local';
+
+export interface ServerFeatures {
+  communityStats: { mode: CommunityStatsMode; locked: boolean };
+  demoGarage: { enabled: boolean; locked: boolean };
+}
+
+export type ServerFeatureChange = {
+  communityStats?: CommunityStatsMode;
+  demoGarage?: boolean;
+};
+
+let stored: { communityStatsMode: CommunityStatsMode | null; demoGarage: boolean | null } = {
+  communityStatsMode: null,
+  demoGarage: null,
+};
+
+function asMode(value: string | null | undefined): CommunityStatsMode | null {
+  return value === 'off' || value === 'local' ? value : null;
+}
+
+export async function loadServerFeatures(db: AsyncHandle): Promise<void> {
+  const row = await db
+    .select({
+      communityStatsMode: serverSettings.communityStatsMode,
+      demoGarage: serverSettings.demoGarage,
+    })
+    .from(serverSettings)
+    .where(eq(serverSettings.id, SETTINGS_ROW))
+    .then(firstRow);
+  stored = {
+    communityStatsMode: asMode(row?.communityStatsMode),
+    demoGarage: row?.demoGarage ?? null,
+  };
+}
+
+export function forgetServerFeaturesForTests(): void {
+  stored = { communityStatsMode: null, demoGarage: null };
+}
+
+export function communityStatsMode(): CommunityStatsMode {
+  if (CONFIG.communityStats.modeLocked) return CONFIG.communityStats.mode;
+  return stored.communityStatsMode ?? CONFIG.communityStats.mode;
+}
+
+export function communityStatsJobEnabled(): boolean {
+  return communityStatsMode() !== 'off' && CONFIG.env !== 'test';
+}
+
+export function demoGarageEnabled(): boolean {
+  if (CONFIG.demo.locked) return CONFIG.demo.enabled;
+  return stored.demoGarage ?? CONFIG.demo.enabled;
+}
+
+export function serverFeatures(): ServerFeatures {
+  return {
+    communityStats: { mode: communityStatsMode(), locked: CONFIG.communityStats.modeLocked },
+    demoGarage: { enabled: demoGarageEnabled(), locked: CONFIG.demo.locked },
+  };
+}
+
+type SettingsChange = Partial<Omit<typeof serverSettings.$inferInsert, 'id'>>;
+
+async function writeSettingsWithAudit(
+  db: AsyncHandle,
+  change: SettingsChange,
+  audit: AuditEntry
+): Promise<void> {
+  const values: SettingsChange = { ...change, updatedAt: new Date(), updatedBy: audit.actorUserId };
+  if (ACTIVE_DIALECT === 'pg') {
+    const columns = getTableColumns(serverSettings);
+    const updates = sql.join(
+      Object.keys(values).map((key) => {
+        const name = sql.identifier(columns[key as keyof typeof columns].name);
+        return sql`${name} = excluded.${name}`;
+      }),
+      sql`, `
+    );
+    const saved = sql.identifier('saved_settings');
+    const upsert = insertSelect(serverSettings, { ...values, id: SETTINGS_ROW }, sql``);
+    const audited = insertSelect(auditEvents, auditRow(audit), sql`from ${saved}`);
+    await rawAll(
+      db,
+      sql`with ${saved} as (${upsert} on conflict (id) do update set ${updates} returning 1) ${audited}`
+    );
+    return;
+  }
+  await db.transaction(async (tx) => {
+    await tx
+      .insert(serverSettings)
+      .values({ ...values, id: SETTINGS_ROW })
+      .onConflictDoUpdate({ target: serverSettings.id, set: values });
+    await recordAudit(tx, audit);
+  });
+}
+
+export async function saveServerFeatures(
+  db: AsyncHandle,
+  change: ServerFeatureChange,
+  actorId: string
+): Promise<ServerFeatureChange> {
+  if (change.communityStats !== undefined && CONFIG.communityStats.modeLocked) {
+    throw new ConflictError('Community stats are set by COMMUNITY_STATS on the server');
+  }
+  if (change.demoGarage !== undefined && CONFIG.demo.locked) {
+    throw new ConflictError('The demo garage is set by DEMO_MODE on the server');
+  }
+  const applied: ServerFeatureChange = {};
+  if (change.communityStats !== undefined && change.communityStats !== communityStatsMode()) {
+    applied.communityStats = change.communityStats;
+  }
+  if (change.demoGarage !== undefined && change.demoGarage !== demoGarageEnabled()) {
+    applied.demoGarage = change.demoGarage;
+  }
+  if (Object.keys(applied).length === 0) return applied;
+  await writeSettingsWithAudit(
+    db,
+    {
+      ...(applied.communityStats !== undefined && { communityStatsMode: applied.communityStats }),
+      ...(applied.demoGarage !== undefined && { demoGarage: applied.demoGarage }),
+    },
+    {
+      action: 'server.features_changed',
+      actorUserId: actorId,
+      targetType: 'server',
+      targetId: null,
+      details: applied,
+    }
+  );
+  return applied;
+}
+
+export function rememberServerFeatures(applied: ServerFeatureChange): void {
+  if (applied.communityStats !== undefined) stored.communityStatsMode = applied.communityStats;
+  if (applied.demoGarage !== undefined) stored.demoGarage = applied.demoGarage;
+}

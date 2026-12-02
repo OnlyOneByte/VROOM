@@ -936,6 +936,8 @@ export const serverSettings = sqliteTable('server_settings', {
   updatedBy: text('updated_by').references(() => users.id, { onDelete: 'set null' }),
   adminAssignedAt: integer('admin_assigned_at', { mode: 'timestamp' }),
   setupCompletedAt: integer('setup_completed_at', { mode: 'timestamp' }),
+  communityStatsMode: text('community_stats_mode'),
+  demoGarage: integer('demo_garage', { mode: 'boolean' }),
 });
 
 export const serverInvites = sqliteTable(

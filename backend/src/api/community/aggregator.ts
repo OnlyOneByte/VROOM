@@ -13,6 +13,7 @@ import { markJobRun, markJobStarted, markJobStopped } from '../../utils/job-stat
 import { logger } from '../../utils/logger';
 import { minorUnitScale } from '../../utils/money';
 import { canonicalScale, convertDistance, convertVolume } from '../../utils/unit-conversions';
+import { communityStatsJobEnabled } from '../admin/server-features';
 import FUEL_ECONOMY from './fuel-economy-ratings.json';
 import type { CommunityStatsRepository } from './repository';
 import USD_RATE_TABLE from './usd-rates.json';
@@ -497,15 +498,25 @@ export async function refreshSafely(
   }
 }
 
-function scheduleNext(delayMs: number): void {
+let generation = 0;
+let started = false;
+
+function scheduleNext(delayMs: number, run: number): void {
+  if (run !== generation) return;
   timer = setTimeout(() => {
+    timer = null;
     void refreshSafely().finally(() => {
       scheduleNext(
         CONFIG.communityStats.refreshIntervalMs +
-          Math.floor(Math.random() * CONFIG.communityStats.maxJitterMs)
+          Math.floor(Math.random() * CONFIG.communityStats.maxJitterMs),
+        run
       );
     });
   }, delayMs);
+}
+
+export function communityStatsJobScheduled(): boolean {
+  return timer !== null;
 }
 
 export function firstRunDelayMs(newest: Date | null, now: Date): number {
@@ -514,18 +525,23 @@ export function firstRunDelayMs(newest: Date | null, now: Date): number {
 }
 
 export async function startCommunityStatsJob(): Promise<void> {
-  if (!CONFIG.communityStats.enabled || timer) return;
+  if (!communityStatsJobEnabled() || started) return;
+  started = true;
+  const run = ++generation;
   markJobStarted('community_stats');
   try {
     const newest = await repos().communityStats.lastRefreshedAt(LOCAL_SCOPE);
-    scheduleNext(firstRunDelayMs(newest, new Date()));
+    scheduleNext(firstRunDelayMs(newest, new Date()), run);
   } catch (error) {
+    if (run === generation) started = false;
     markJobRun('community_stats', false);
     throw error;
   }
 }
 
 export function stopCommunityStatsJob(): void {
+  generation++;
+  started = false;
   if (timer) clearTimeout(timer);
   timer = null;
   markJobStopped('community_stats');

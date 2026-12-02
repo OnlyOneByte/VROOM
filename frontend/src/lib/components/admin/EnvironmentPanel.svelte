@@ -1,11 +1,9 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { ChevronRight, KeyRound } from '@lucide/svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
-	import { adminApi, type EnvState } from '#lib/services/admin-api.ts';
-	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import type { EnvState } from '#lib/services/admin-api.ts';
 
 	const LABELS: Record<string, string> = {
 		PROVIDER_ENCRYPTION_KEY: 'Encryption key for provider secrets',
@@ -30,22 +28,16 @@
 		off: 'Off'
 	};
 
-	let { startOpen = false }: { startOpen?: boolean } = $props();
-
-	const wide = new MediaQuery('min-width: 64rem');
-	let rows = $state<{ name: string; state: EnvState }[] | null>(null);
-	let loadError = $state<string | null>(null);
-
-	async function load() {
-		loadError = null;
-		try {
-			rows = await adminApi.environment();
-		} catch (e) {
-			loadError = userFacingErrorMessage(e);
-		}
+	interface Props {
+		rows: { name: string; state: EnvState }[] | null;
+		loadError: string | null;
+		onRetry: () => Promise<void> | void;
+		startOpen?: boolean;
 	}
 
-	onMount(load);
+	let { rows, loadError, onRetry, startOpen = false }: Props = $props();
+
+	const wide = new MediaQuery('min-width: 64rem');
 </script>
 
 {#snippet title()}
@@ -93,7 +85,7 @@
 			compact
 			title="Couldn't load the environment settings"
 			message={loadError}
-			onRetry={load}
+			{onRetry}
 		/>
 	{:else if !rows}
 		<Skeleton class="h-72 w-full rounded-xl" data-testid="environment-loading" />

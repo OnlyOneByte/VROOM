@@ -334,6 +334,10 @@ const getDefaultCorsOrigins = (environment: Environment): string[] => {
   ];
 };
 
+function isPresent(value: string | undefined): boolean {
+  return value !== undefined && value.trim() !== '';
+}
+
 export const CONFIG = {
   env: env.NODE_ENV as Environment,
   version: packageJson.version,
@@ -345,7 +349,11 @@ export const CONFIG = {
   },
   adminEmails: env.ADMIN_EMAILS,
   disableRateLimit: env.DISABLE_RATE_LIMIT && (env.NODE_ENV as Environment) !== 'production',
-  demo: { enabled: env.DEMO_MODE, sessionDuration: 60 * 60 * 1000 },
+  demo: {
+    enabled: env.DEMO_MODE,
+    locked: isPresent(process.env.DEMO_MODE),
+    sessionDuration: 60 * 60 * 1000,
+  },
   server: { port: env.PORT, host: env.HOST },
   encryption: {
     providerKey: env.PROVIDER_ENCRYPTION_KEY,
@@ -407,7 +415,7 @@ export const CONFIG = {
   localOcr: { enabled: env.LOCAL_OCR === 'on' },
   communityStats: {
     mode: env.COMMUNITY_STATS,
-    enabled: env.COMMUNITY_STATS !== 'off' && env.NODE_ENV !== 'test',
+    modeLocked: isPresent(process.env.COMMUNITY_STATS),
     minGroup: env.COMMUNITY_STATS_MIN_GROUP,
     refreshIntervalMs: 24 * 60 * 60 * 1000,
     releasePeriodMs: 30 * 24 * 60 * 60 * 1000,

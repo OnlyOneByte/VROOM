@@ -234,6 +234,7 @@ export function writeRouteCalls(vehicleId: string, memberId: string): Record<str
     'GET /api/v1/overrides': {
       path: `/api/v1/overrides?userId=${memberId}&scope=vehicle&scopeId=${vehicleId}`,
     },
+    'PUT /api/v1/admin/server-settings': { body: { communityStats: 'off' } },
     'POST /api/v1/calendar/feed': { body: {} },
     'PUT /api/v1/calendar/feed': { body: { options: {} } },
   };
