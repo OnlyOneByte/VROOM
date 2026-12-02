@@ -163,6 +163,10 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'GET /api/v1/sync/backups/download': 'account.export.run',
   'POST /api/v1/sync/restore/from-provider': 'account.backup.restore',
   'POST /api/v1/sync/restore/from-backup': 'account.backup.restore',
+  'POST /api/v1/sync/restore/uploads': 'account.backup.restore',
+  'PUT /api/v1/sync/restore/uploads/:uploadId/parts/:part': 'account.backup.restore',
+  'POST /api/v1/sync/restore/uploads/:uploadId/restore': 'account.backup.restore',
+  'DELETE /api/v1/sync/restore/uploads/:uploadId': 'account.backup.restore',
   'GET /api/v1/sync/restore/providers': 'account.backup.restore',
   'GET /api/v1/sync/restore/photos': 'account.backup.restore',
 

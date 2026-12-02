@@ -10,6 +10,7 @@ export interface SweepCall {
 }
 
 const DATE = '2024-06-01T00:00:00.000Z';
+export const SWEEP_UPLOAD_ID = '00000000-0000-4000-8000-000000000000';
 const FROM = 1_704_067_200;
 const TO = 1_735_689_600;
 const span = `start=${FROM}&end=${TO}`;
@@ -124,6 +125,19 @@ export function writeRouteCalls(vehicleId: string, memberId: string): Record<str
     'POST /api/v1/sync/restore/from-backup': {
       headers: { 'Idempotency-Key': 'sweep-from-backup' },
       form: upload('file', 'backup.zip', 'application/zip', { mode: 'preview' }),
+    },
+    'POST /api/v1/sync/restore/uploads': { body: { size: 4 } },
+    'PUT /api/v1/sync/restore/uploads/:uploadId/parts/:part': {
+      path: `/api/v1/sync/restore/uploads/${SWEEP_UPLOAD_ID}/parts/0`,
+      body: 'zip',
+    },
+    'DELETE /api/v1/sync/restore/uploads/:uploadId': {
+      path: `/api/v1/sync/restore/uploads/${SWEEP_UPLOAD_ID}`,
+    },
+    'POST /api/v1/sync/restore/uploads/:uploadId/restore': {
+      path: `/api/v1/sync/restore/uploads/${SWEEP_UPLOAD_ID}/restore`,
+      headers: { 'Idempotency-Key': 'sweep-from-upload' },
+      body: { mode: 'preview' },
     },
     'POST /api/v1/reminders': {
       body: {

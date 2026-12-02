@@ -30,7 +30,9 @@ import { signupRoutes } from './api/signup/routes';
 import {
   LARGEST_BACKUP_ANY_SERVER_MAKES,
   RESTORE_MAX_BODY_SIZE,
+  RESTORE_PART_PATH,
   restoreBodyLimit,
+  restorePartBodyLimit,
 } from './api/sync/restore-body-limit';
 import { routes as syncRoutes } from './api/sync/routes';
 import { routes as tripRoutes } from './api/trips/routes';
@@ -74,7 +76,11 @@ const globalBodyLimit = bodyLimit({
 
 app.use('/api/*', compress());
 
-app.use('*', (c, next) => (largerBodyLimits.get(c.req.path) ?? globalBodyLimit)(c, next));
+const bodyLimitFor = (path: string) =>
+  largerBodyLimits.get(path) ??
+  (RESTORE_PART_PATH.test(path) ? restorePartBodyLimit : globalBodyLimit);
+
+app.use('*', (c, next) => bodyLimitFor(c.req.path)(c, next));
 
 app.use('/api/*', async (c, next) => {
   await next();

@@ -1,12 +1,11 @@
-import type { Server } from 'bun';
 import type { Context } from 'hono';
 import { SyncError, SyncErrorCode } from '../errors';
-import { socketRequest } from './socket-request';
+import { bunServer, socketRequest } from './socket-request';
 
 export const SERVER_IDLE_TIMEOUT_SECONDS = 10;
 
 export async function withoutIdleTimeout<T>(c: Context, run: () => Promise<T>): Promise<T> {
-  const server = c.env as Pick<Server<unknown>, 'timeout'> | undefined;
+  const server = bunServer(c);
   const request = socketRequest(c);
   server?.timeout?.(request, 0);
   try {
