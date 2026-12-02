@@ -54,7 +54,11 @@ describe('server settings set by the environment', () => {
     for (const row of rows) expect(['set', 'not_set', 'on', 'off']).toContain(row.state);
     expect(raw).not.toContain(secret);
     expect(raw).not.toContain('invite');
-    expect(Object.keys(JSON.parse(raw).data).sort()).toEqual(['environment', 'features']);
+    expect(Object.keys(JSON.parse(raw).data).sort()).toEqual([
+      'environment',
+      'features',
+      'privateNetwork',
+    ]);
   });
 
   test('a key that is not set, or only blank, reads as not set', async () => {

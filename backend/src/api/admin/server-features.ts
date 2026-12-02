@@ -85,7 +85,9 @@ export async function savePrivateAllowlist(
   actorId: string
 ): Promise<{ changed: boolean }> {
   if (privateAllowlistLocked()) {
-    throw new ConflictError('The private network list is set by PRIVATE_PROVIDER_ENDPOINTS on the server');
+    throw new ConflictError(
+      'The private network list is set by PRIVATE_PROVIDER_ENDPOINTS on the server'
+    );
   }
   if (entries !== null) {
     try {
