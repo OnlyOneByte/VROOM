@@ -3,7 +3,12 @@ import { existsSync, mkdtempSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { EXPORT_FOLDER_PREFIX, removeStaleBackupTemp, STAGING_PREFIX } from '../temp-folders';
+import {
+  EXPORT_FOLDER_PREFIX,
+  removeStaleBackupTemp,
+  STAGING_PREFIX,
+  UPLOAD_PREFIX,
+} from '../temp-folders';
 
 let systemTemp: string | undefined;
 let privateTemp: string;
@@ -25,6 +30,8 @@ describe('the startup sweep of backup temp folders', () => {
     expect(tmpdir()).toBe(privateTemp);
     const exportFolder = await mkdtemp(join(tmpdir(), EXPORT_FOLDER_PREFIX));
     const stagingFolder = await mkdtemp(join(tmpdir(), STAGING_PREFIX));
+    const uploadFolder = await mkdtemp(join(tmpdir(), UPLOAD_PREFIX));
+    await writeFile(join(uploadFolder, 'backup.zip'), 'half an upload');
     await writeFile(join(exportFolder, 'backup.zip'), 'partial');
     const backupFile = join(tmpdir(), `${EXPORT_FOLDER_PREFIX}u1-2026-01-01.zip`);
     const lookalike = join(tmpdir(), `${EXPORT_FOLDER_PREFIX}not-made-by-a-backup`);
@@ -39,6 +46,7 @@ describe('the startup sweep of backup temp folders', () => {
 
     expect(existsSync(exportFolder)).toBe(false);
     expect(existsSync(stagingFolder)).toBe(false);
+    expect(existsSync(uploadFolder)).toBe(false);
     expect(existsSync(backupFile)).toBe(true);
     expect(existsSync(lookalike)).toBe(true);
     expect(existsSync(unrelated)).toBe(true);
