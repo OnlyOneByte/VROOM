@@ -127,8 +127,10 @@
 
 	let isEmpty = $derived(data.length === 0);
 	let context = $state<ChartState<Record<string, unknown>>>();
-	let labelFormat = $derived((v: unknown) =>
-		soFar(tooltipLabelFormat(v), partial !== undefined && sameBucket(v, partial))
+	let labelFormat = $derived(
+		partial === undefined
+			? tooltipLabelFormat
+			: (v: unknown) => soFar(tooltipLabelFormat(v), sameBucket(v, partial))
 	);
 	let a11y = $derived(
 		buildChartA11y({
