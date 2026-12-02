@@ -1,0 +1,2 @@
+CREATE INDEX `share_notifications_vehicle_idx` ON `share_notifications` (`vehicle_id`);--> statement-breakpoint
+CREATE INDEX `vehicle_shares_vehicle_status_idx` ON `vehicle_shares` (`vehicle_id`,`status`);
