@@ -216,6 +216,45 @@ describe('Server settings features', () => {
 			screen.getByText('Your role can see these settings but not change them.')
 		).toBeInTheDocument();
 	});
+
+	test('while a change saves, it says so and both switches wait', async () => {
+		api.serverRules.mockResolvedValue(rulesWith('server.settings.read', 'server.settings.write'));
+		let finish = (_: unknown) => {};
+		changeFeatures.mockImplementation(() => new Promise(resolve => (finish = resolve)));
+		render(ServerPage);
+		const demo = await screen.findByRole('switch', { name: 'Demo garage' });
+		const stats = screen.getByRole('switch', { name: 'Community stats' });
+		demo.focus();
+		await fireEvent.click(demo);
+		expect(await screen.findByRole('status')).toHaveTextContent('Saving…');
+		expect(demo).toHaveAttribute('aria-disabled', 'true');
+		expect(stats).toHaveAttribute('aria-disabled', 'true');
+		expect(demo).toHaveFocus();
+		await fireEvent.click(stats);
+		expect(changeFeatures).toHaveBeenCalledTimes(1);
+		finish({
+			environment: [],
+			features: { ...features.current, demoGarage: { enabled: true, locked: false } },
+			privateNetwork: network.current
+		});
+		await waitFor(() => expect(demo).toHaveAttribute('aria-disabled', 'false'));
+		expect(screen.queryByRole('status')).toBeNull();
+	});
+
+	test('features show a placeholder while loading, and stay when sign-up settings fail', async () => {
+		api.serverRules.mockResolvedValue(
+			rulesWith('server.signup.manage', 'server.settings.read', 'server.settings.write')
+		);
+		api.getSettings.mockRejectedValue(new Error('offline'));
+		let respond = (_: { name: string; state: 'set' }[]) => {};
+		environment.mockImplementation(() => new Promise(resolve => (respond = resolve)));
+		render(ServerPage);
+		expect(await screen.findByTestId('features-loading')).toBeInTheDocument();
+		respond([]);
+		expect(await screen.findByRole('switch', { name: 'Demo garage' })).toBeInTheDocument();
+		expect(screen.getByText("Couldn't load the server settings")).toBeInTheDocument();
+		expect(screen.queryByTestId('features-loading')).toBeNull();
+	});
 });
 
 describe('Server settings page', () => {

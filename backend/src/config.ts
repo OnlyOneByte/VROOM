@@ -419,7 +419,6 @@ export const CONFIG = {
   communityStats: {
     mode: env.COMMUNITY_STATS,
     modeLocked: isPresent(process.env.COMMUNITY_STATS),
-    enabled: env.COMMUNITY_STATS !== 'off' && env.NODE_ENV !== 'test',
     minGroup: env.COMMUNITY_STATS_MIN_GROUP,
     refreshIntervalMs: 24 * 60 * 60 * 1000,
     releasePeriodMs: 30 * 24 * 60 * 60 * 1000,

@@ -64,11 +64,15 @@
 			<p id="{id}-help" class="text-sm text-muted-foreground">
 				{what}{#if locked}<span class="block text-xs">{locked}</span>{/if}
 			</p>
+			{#if busy}
+				<p class="text-sm" role="status" data-testid="{id}-saving">Saving…</p>
+			{/if}
 		</div>
 		<Switch
 			{id}
 			bind:checked={() => checked, next => onToggle(next)}
 			disabled={!canChange || locked !== null}
+			aria-disabled={saving !== null}
 			aria-describedby="{id}-help"
 			aria-busy={busy}
 		/>

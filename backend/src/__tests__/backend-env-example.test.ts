@@ -82,6 +82,17 @@ describe('backend/.env.example matches the backend', () => {
     ).toEqual([]);
   });
 
+  test('it lists every variable in the config schema, set or commented out', () => {
+    const config = readFileSync(join(SRC_ROOT, 'config.ts'), 'utf8');
+    const listed = new Set(
+      [...exampleEnv().matchAll(/^#? ?([A-Z][A-Z0-9_]*)=/gm)].map((match) => match[1])
+    );
+    expect(
+      [...config.matchAll(SCHEMA_KEY)].map((match) => match[1]).filter((name) => !listed.has(name)),
+      `add these to ${BACKEND_ENV_EXAMPLE}, commented out if they are optional`
+    ).toEqual([]);
+  });
+
   describe('startup outside production', () => {
     const encryption = CONFIG.encryption as { providerKey: string | undefined };
     const original = encryption.providerKey;

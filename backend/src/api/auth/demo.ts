@@ -22,7 +22,15 @@ export function isDemoAvailable(): boolean {
   return demoGarageEnabled() && demoReady;
 }
 
-export async function prepareDemoGarage(): Promise<void> {
+let rebuilding: Promise<void> = Promise.resolve();
+
+export function prepareDemoGarage(): Promise<void> {
+  const next = rebuilding.then(rebuildDemoGarage, rebuildDemoGarage);
+  rebuilding = next.catch(() => {});
+  return next;
+}
+
+async function rebuildDemoGarage(): Promise<void> {
   const { asyncDb } = appContext();
   demoReady = false;
   await asyncDb.delete(users).where(eq(users.id, DEMO_USER_ID));

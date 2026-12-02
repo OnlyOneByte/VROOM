@@ -7,6 +7,7 @@ import { appContext, repos } from '../../app-context';
 import type { Vehicle } from '../../db/schema';
 import { users } from '../../db/schema';
 import { countStatements } from '../../db/statement-count';
+import { ScopeNotLoadedError } from '../../errors';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../test-helpers/http-client';
 import { createInvitee, type Invitee } from '../../test-helpers/invitee';
 import { seedVehicle } from '../../test-helpers/seed';
@@ -332,7 +333,7 @@ describe('the one-statement permission snapshot', () => {
     const first = await countStatements(() => resolver.load([car(vehicleId)]));
     expect(first.statements).toBe(1);
     expect(resolver.can('vehicle.read', car(vehicleId)).allow).toBe(true);
-    expect(() => resolver.can('vehicle.read', car(otherVehicleId))).toThrow();
+    expect(() => resolver.can('vehicle.read', car(otherVehicleId))).toThrow(ScopeNotLoadedError);
     const second = await countStatements(() =>
       resolver.load([car(vehicleId), car(otherVehicleId)])
     );

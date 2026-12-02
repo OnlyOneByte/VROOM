@@ -4,8 +4,6 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import AdminShell from '#lib/components/admin/AdminShell.svelte';
 	import EnvironmentPanel from '#lib/components/admin/EnvironmentPanel.svelte';
-	import FeaturesCard from '#lib/components/admin/FeaturesCard.svelte';
-	import PrivateNetworkCard from '#lib/components/admin/PrivateNetworkCard.svelte';
 	import SignupModeCard from '#lib/components/settings/who-can-join/SignupModeCard.svelte';
 	import ServerInvitesCard from '#lib/components/settings/who-can-join/ServerInvitesCard.svelte';
 	import PendingAccountsCard from '#lib/components/settings/who-can-join/PendingAccountsCard.svelte';
@@ -22,6 +20,14 @@
 	let changesSettings = $state(false);
 	let managesSignup = $state(false);
 	let usesPrivateNetwork = $state(false);
+	let cards = $state<ReturnType<typeof loadCards> | null>(null);
+
+	function loadCards() {
+		return Promise.all([
+			import('#lib/components/admin/FeaturesCard.svelte'),
+			import('#lib/components/admin/PrivateNetworkCard.svelte')
+		]);
+	}
 
 	async function load() {
 		loadError = null;
@@ -50,7 +56,10 @@
 		managesSignup = can(rules, 'server.signup.manage');
 		usesPrivateNetwork = can(rules, 'server.private_network.use');
 		if (managesSignup) void load();
-		if (seesEnvironment) void loadView();
+		if (seesEnvironment) {
+			cards = loadCards();
+			void loadView();
+		}
 	}
 </script>
 
@@ -59,18 +68,38 @@
 	<meta name="description" content="Choose who can join this VROOM server" />
 </svelte:head>
 
+{#snippet featuresLoading()}
+	<div data-testid="features-loading">
+		<Skeleton class="h-36 w-full rounded-xl" />
+	</div>
+{/snippet}
+
 {#snippet features()}
-	{#if seesEnvironment && view}
-		<FeaturesCard
-			features={view.features}
-			canChange={changesSettings}
-			onChange={next => view && (view = { ...view, features: next })}
-		/>
-		<PrivateNetworkCard
-			list={view.privateNetwork}
-			canChange={usesPrivateNetwork}
-			onChange={next => view && (view = { ...view, privateNetwork: next })}
-		/>
+	{#if cards}
+		{#await cards}
+			{@render featuresLoading()}
+		{:then [{ default: FeaturesCard }, { default: PrivateNetworkCard }]}
+			{#if view}
+				<FeaturesCard
+					features={view.features}
+					canChange={changesSettings}
+					onChange={next => view && (view = { ...view, features: next })}
+				/>
+				<PrivateNetworkCard
+					list={view.privateNetwork}
+					canChange={usesPrivateNetwork}
+					onChange={next => view && (view = { ...view, privateNetwork: next })}
+				/>
+			{:else if !viewError}
+				{@render featuresLoading()}
+			{/if}
+		{:catch}
+			<LoadErrorCard
+				title="Couldn't load these settings"
+				message="Part of the page didn't download. Check your connection, then reload."
+				onRetry={() => location.reload()}
+			/>
+		{/await}
 	{/if}
 {/snippet}
 
@@ -90,18 +119,19 @@
 						onRetry={load}
 					/>
 				{:else if !settings}
-					<div class="space-y-6" data-testid="server-loading">
+					<div data-testid="server-loading">
 						<Skeleton class="h-[26rem] w-full rounded-xl" />
-						<Skeleton class="h-40 w-full rounded-xl" />
 					</div>
 				{:else}
 					<SignupModeCard {settings} onChange={next => (settings = next)} />
-					{@render features()}
-					<PendingAccountsCard approval={settings.mode === 'approval'} />
-					<ServerInvitesCard closed={settings.mode === 'closed'} />
 				{/if}
-			{:else}
-				{@render features()}
+			{/if}
+			{@render features()}
+			{#if managesSignup && settings}
+				<PendingAccountsCard approval={settings.mode === 'approval'} />
+				<ServerInvitesCard closed={settings.mode === 'closed'} />
+			{:else if managesSignup && !loadError}
+				<Skeleton class="h-40 w-full rounded-xl" />
 			{/if}
 		</div>
 		{#if seesEnvironment}
