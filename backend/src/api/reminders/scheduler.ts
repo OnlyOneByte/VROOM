@@ -44,8 +44,8 @@ let intervalId: ReturnType<typeof setInterval> | null = null;
 let firstRunId: ReturnType<typeof setTimeout> | null = null;
 let running: Promise<void> | null = null;
 
-function tick(): void {
-  if (running) return;
+export function runReminderTick(): Promise<void> {
+  if (running) return running;
   running = runReminderSchedule()
     .then((run) => {
       markJobRun('reminders', run.failed === 0);
@@ -60,6 +60,11 @@ function tick(): void {
     .finally(() => {
       running = null;
     });
+  return running;
+}
+
+function tick(): void {
+  void runReminderTick();
 }
 
 export function startReminderScheduler(): void {
