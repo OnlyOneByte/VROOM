@@ -301,6 +301,12 @@
 		transform: none !important;
 	}
 
+	[data-sonner-toast] [data-close-button]::before {
+		content: '';
+		position: absolute;
+		inset: -11px;
+	}
+
 	[data-sonner-toast] [data-title] {
 		font-size: 0.9375rem !important;
 		font-weight: 650 !important;

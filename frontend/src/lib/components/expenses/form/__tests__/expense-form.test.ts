@@ -640,6 +640,17 @@ describe('ExpenseForm quick add', () => {
 		);
 		expect(field('description').value).toBe('Oil change');
 	});
+
+	test('More details lists the receipt only where the photos sit inside it', async () => {
+		await renderCreate({ preselectedCategory: 'misc' });
+		expect(screen.getByRole('button', { name: /More details/ })).toHaveTextContent(/tags, receipt/);
+		cleanup();
+
+		await renderEdit();
+		const toggle = screen.getByRole('button', { name: /More details/ });
+		expect(toggle).toHaveTextContent(/note, tags$/);
+		expect(toggle).not.toHaveTextContent(/receipt/);
+	});
 });
 
 describe('ExpenseForm edit mode', () => {
@@ -900,6 +911,10 @@ describe('ExpenseForm edit mode', () => {
 		expect(field('amount').closest('fieldset')?.className).toContain(
 			'[&_button[aria-haspopup]:disabled]:opacity-100'
 		);
+		const chip = screen.getByRole('radio', { name: /^Maintenance/ });
+		for (let el: Element | null = chip; el; el = el.parentElement) {
+			expect(el.getAttribute('class') ?? '').not.toMatch(/opacity-50/);
+		}
 		await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
 		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/expenses'));
 		expect(updateExpense).not.toHaveBeenCalled();

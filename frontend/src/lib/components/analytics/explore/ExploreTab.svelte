@@ -163,7 +163,6 @@
 		const frame = requestAnimationFrame(() => setTimeout(() => (chartReady = true)));
 		return () => cancelAnimationFrame(frame);
 	});
-
 	$effect(() => {
 		const asked = untrack(() => query);
 		void load(request, requestKey, asked);
@@ -201,12 +200,20 @@
 	});
 
 	$effect(() => {
-		if (!chartLoaded) return;
-		const timer = setTimeout(() => {
+		const node = root;
+		if (!node || !chartLoaded) return;
+		const preload = () => {
+			stop();
 			importChart('bar').catch(() => {});
 			importChart('line').catch(() => {});
-		}, 2000);
-		return () => clearTimeout(timer);
+		};
+		const stop = () => {
+			node.removeEventListener('pointerdown', preload);
+			node.removeEventListener('focusin', preload);
+		};
+		node.addEventListener('pointerdown', preload);
+		node.addEventListener('focusin', preload);
+		return stop;
 	});
 	let compareLabel = $derived(
 		shown.compare === 'prevYear' ? 'the year before' : 'the period before'

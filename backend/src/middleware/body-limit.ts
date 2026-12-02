@@ -1,5 +1,5 @@
 import type { Context, Next } from 'hono';
-import { createErrorResponse } from '../errors';
+import { createErrorResponse, PayloadTooLargeError } from '../errors';
 import { keepRequestBunCreated } from '../utils/socket-request';
 
 interface BodyLimitConfig {
@@ -34,7 +34,7 @@ function countedBody(
         received += chunk.byteLength;
         if (received > maxSize) {
           onOverflow();
-          controller.error(new Error('Request body too large'));
+          controller.error(new PayloadTooLargeError('Request body too large'));
           return;
         }
         controller.enqueue(chunk);

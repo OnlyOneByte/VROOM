@@ -12,6 +12,13 @@ import { apiClient } from './api-client';
 
 export const RESTORE_TIMEOUT_MS = 25 * 60 * 1000;
 
+export const RESTORE_PART_BYTES = 50 * 1024 * 1024;
+
+interface RestoreUpload {
+	uploadId: string;
+	partMaxBytes: number;
+}
+
 async function withRestoreDeadline<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(new RequestTimeoutError()), RESTORE_TIMEOUT_MS);
@@ -108,6 +115,52 @@ export const settingsApi = {
 				headers: { 'Idempotency-Key': idempotencyKey },
 				signal
 			})
+		);
+	},
+
+	async uploadBackupInParts(
+		file: File,
+		options: {
+			signal?: AbortSignal;
+			onStarted?: (uploadId: string) => void;
+			onSent?: (sentBytes: number) => void;
+		} = {}
+	): Promise<string> {
+		const { signal } = options;
+		const upload = await apiClient.post<RestoreUpload>(
+			'/sync/restore/uploads',
+			{ size: file.size },
+			{ signal }
+		);
+		options.onStarted?.(upload.uploadId);
+		const partBytes = Math.min(upload.partMaxBytes, RESTORE_PART_BYTES);
+		for (let part = 0; part * partBytes < file.size; part++) {
+			const end = Math.min((part + 1) * partBytes, file.size);
+			await apiClient.put(
+				`/sync/restore/uploads/${upload.uploadId}/parts/${part}`,
+				file.slice(part * partBytes, end),
+				{ signal }
+			);
+			options.onSent?.(end);
+		}
+		return upload.uploadId;
+	},
+
+	async cancelUpload(uploadId: string): Promise<void> {
+		await apiClient.delete(`/sync/restore/uploads/${uploadId}`);
+	},
+
+	async restoreFromUpload(
+		uploadId: string,
+		mode: 'preview' | 'replace' | 'merge',
+		idempotencyKey: string
+	): Promise<RestoreResult> {
+		return withRestoreDeadline(signal =>
+			apiClient.post<RestoreResult>(
+				`/sync/restore/uploads/${uploadId}/restore`,
+				{ mode },
+				{ headers: { 'Idempotency-Key': idempotencyKey }, signal }
+			)
 		);
 	}
 };

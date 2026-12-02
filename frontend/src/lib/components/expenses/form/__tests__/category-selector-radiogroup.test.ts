@@ -64,4 +64,16 @@ describe('CategorySelector radio group', () => {
 		await fireEvent.click(radio('Fuel'));
 		expect(onSelect).not.toHaveBeenCalled();
 	});
+
+	test('only a category that cannot be chosen is dimmed, not a read-only form', () => {
+		const { container } = render(CategorySelector, {
+			props: { value: 'fuel', disabledValues: ['misc'], onSelect: vi.fn() },
+			target: document.body.appendChild(
+				Object.assign(document.createElement('fieldset'), { disabled: true })
+			)
+		});
+		expect(container).toBeDisabled();
+		expect(radio('Fuel')).not.toHaveClass('opacity-50');
+		expect(radio('Misc')).toHaveClass('opacity-50');
+	});
 });

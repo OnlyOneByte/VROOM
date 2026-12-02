@@ -4,6 +4,7 @@ import {
   asc,
   desc,
   eq,
+  getTableColumns,
   gte,
   inArray,
   isNotNull,
@@ -19,7 +20,9 @@ import {
 } from 'drizzle-orm';
 import { type AsyncAppDatabase, type AsyncHandle, inAsyncTransaction } from '../../db/async-sqlite';
 import {
+  aliasedColumns,
   countNum,
+  decodeAliased,
   formatYearMonth,
   insertSelectFields,
   jsonArraySome,
@@ -1020,6 +1023,60 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
       if (error instanceof NotFoundError) throw error;
       logger.error('Failed to create split expense', {
         ownerId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw new DatabaseError('Failed to create split expense', error);
+    }
+  }
+
+  async createSplitExpenseIfCurrency(
+    data: Parameters<ExpenseRepository['createSplitExpense']>[0],
+    owner: Parameters<ExpenseRepository['createSplitExpense']>[1],
+    currency: string,
+    fallbackCurrency: string
+  ): Promise<Expense[] | null> {
+    const rows = expenseSplitService.siblingRows({
+      groupId: createId(),
+      userId: owner.ownerId,
+      createdBy: owner.createdBy,
+      splitMethod: data.splitConfig.method,
+      groupTotal: data.totalAmount,
+      allocations: expenseSplitService.computeAllocations(data.splitConfig, data.totalAmount),
+      category: data.category,
+      date: data.date,
+      tags: data.tags,
+      description: data.description,
+      sourceType: data.sourceType,
+      sourceId: data.sourceId,
+      payerFor: owner.payerFor,
+    });
+    if (rows.length === 0) return null;
+    const ownerCurrency = sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${users.id}), ${fallbackCurrency})`;
+    const guard = sql`from ${users} where ${and(eq(users.id, owner.ownerId), sql`${ownerCurrency} = ${currency}`)}`;
+    const columns = sql.join(
+      Object.values(getTableColumns(expenses)).map((column) => sql.identifier(column.name)),
+      sql`, `
+    );
+    const selects = rows.map(
+      (row) =>
+        sql`select ${sql.join(Object.values(insertSelectFields(expenses, row)), sql`, `)} ${guard}`
+    );
+    try {
+      const inserted = await rawAll<Record<string, unknown>>(
+        this.db,
+        sql`insert into ${expenses} (${columns}) ${sql.join(selects, sql` union all `)} returning ${aliasedColumns(expenses, 'e')}`
+      );
+      if (inserted.length === 0) return null;
+      const byId = new Map(
+        inserted.map((row) => {
+          const expense = decodeAliased<Expense>(expenses, row, 'e');
+          return [expense.id, expense] as const;
+        })
+      );
+      return rows.flatMap((row) => byId.get(row.id as string) ?? []);
+    } catch (error) {
+      logger.error('Failed to create split expense', {
+        ownerId: owner.ownerId,
         error: error instanceof Error ? error.message : String(error),
       });
       throw new DatabaseError('Failed to create split expense', error);

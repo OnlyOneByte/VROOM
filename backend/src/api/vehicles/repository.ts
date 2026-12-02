@@ -7,10 +7,15 @@ import { DatabaseError } from '../../errors';
 import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
 import { ownedVehiclesScope } from '../../utils/vehicle-access';
+import { insertIfCurrency } from '../settings/repository';
 
 export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
   constructor(db: AsyncAppDatabase) {
     super(db, vehicles);
+  }
+
+  createIfCurrency(data: NewVehicle, currency: string): Promise<Vehicle | null> {
+    return insertIfCurrency<Vehicle>(this.db, vehicles, data, data.userId, currency);
   }
 
   async findByUserId(userId: string): Promise<VehicleWithFinancing[]> {

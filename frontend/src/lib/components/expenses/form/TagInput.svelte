@@ -118,6 +118,7 @@
 			<input
 				id="tags"
 				type="text"
+				enterkeyhint="enter"
 				bind:value={tagInput}
 				oninput={() => {
 					showSuggestions = true;

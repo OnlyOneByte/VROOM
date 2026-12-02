@@ -19,6 +19,7 @@ import { VEHICLE_KINDS, VEHICLE_TYPES } from '../../db/types';
 import type { ApiResponse } from '../../errors';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
+import { preferencesAtCheck } from '../../middleware/auth';
 import {
   authorize,
   ownAccount,
@@ -68,6 +69,7 @@ import { nextUpdatedAtFor } from '../expenses/updated-at';
 import { withComputedBalance } from '../financing/repository';
 import { deleteWithPhotos } from '../photos/photo-service';
 import { vehiclePeople } from '../roles/routes';
+import { currencyAtCheck } from '../settings/money-scale';
 import { DEFAULT_CURRENCY } from '../settings/repository';
 import { photoRoutes } from './photo-routes';
 
@@ -416,19 +418,17 @@ routes.post('/', zValidator('json', createVehicleSchema), authorize(ownAccount),
 
   let { unitPreferences } = vehicleData;
   if (!unitPreferences) {
-    const userSettings = await repos().preferences.getOrCreate(user.id);
+    const userSettings = preferencesAtCheck(c) ?? (await repos().preferences.getOrCreate(user.id));
     unitPreferences = userSettings.unitPreferences;
   }
 
-  const ownerCurrency = (await repos().preferences.currencies([user.id]))(user.id);
+  const seenCurrency = currencyAtCheck(c, user.id);
+  const ownerCurrency = seenCurrency ?? (await repos().preferences.currencies([user.id]))(user.id);
   const scale = minorUnitScale(ownerCurrency);
-  const createdVehicle = await repos().preferences.writeAtScale(user.id, scale, () =>
-    repos().vehicles.create({
-      ...vehicleFromApi(vehicleData, scale),
-      unitPreferences,
-      userId: user.id,
-    })
-  );
+  const row = { ...vehicleFromApi(vehicleData, scale), unitPreferences, userId: user.id };
+  const createdVehicle =
+    (seenCurrency && (await repos().vehicles.createIfCurrency(row, seenCurrency))) ||
+    (await repos().preferences.writeAtScale(user.id, scale, () => repos().vehicles.create(row)));
 
   const response: ApiResponse<typeof createdVehicle & { ownerCurrency: string }> = {
     success: true,

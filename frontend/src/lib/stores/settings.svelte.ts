@@ -7,10 +7,12 @@ import type {
 	RestoreProviderInfo,
 	RestoreResult
 } from '../types/index.js';
-import { settingsApi } from '#lib/services/settings-api.ts';
+import { RESTORE_PART_BYTES, settingsApi } from '#lib/services/settings-api.ts';
 import { themeStore } from '#lib/stores/theme.svelte.ts';
 import { triggerBlobDownload } from '#lib/utils/download.ts';
-import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+
+export const UPLOAD_DELETE_RETRY_MS = 5000;
 
 const DEFAULT_UNIT_PREFERENCES: UnitPreferences = {
 	distanceUnit: 'miles',
@@ -25,6 +27,10 @@ function createSettingsStore() {
 	let restoreProviders = $state<RestoreProviderInfo[]>([]);
 	let inFlight: Promise<void> | null = null;
 	let loadFailure: unknown = null;
+	let uploadProgress = $state<{ sentBytes: number; totalBytes: number } | null>(null);
+	let uploaded: { file: File; uploadId: string } | null = null;
+	let sending: AbortController | null = null;
+	let sendingDone: Promise<unknown> | null = null;
 
 	async function fetchSettings(): Promise<void> {
 		isLoading = true;
@@ -45,6 +51,84 @@ function createSettingsStore() {
 		if (!settings) await load();
 		if (settings) return settings;
 		throw loadFailure;
+	}
+
+	async function deleteOnceIdle(uploadId: string, stillSending: Promise<unknown> | null) {
+		await stillSending?.catch(() => undefined);
+		try {
+			await settingsApi.cancelUpload(uploadId);
+		} catch (err) {
+			if (!(err instanceof ApiError && err.statusCode === 409)) return;
+			await new Promise(resolve => setTimeout(resolve, UPLOAD_DELETE_RETRY_MS));
+			await settingsApi.cancelUpload(uploadId).catch(() => undefined);
+		}
+	}
+
+	function discardUpload(): void {
+		sending?.abort();
+		const stillSending = sendingDone;
+		sending = null;
+		sendingDone = null;
+		uploadProgress = null;
+		const leftOnServer = uploaded?.uploadId ?? null;
+		uploaded = null;
+		if (leftOnServer) void deleteOnceIdle(leftOnServer, stillSending);
+	}
+
+	async function sendInParts(file: File): Promise<string> {
+		discardUpload();
+		const controller = new AbortController();
+		sending = controller;
+		uploadProgress = { sentBytes: 0, totalBytes: file.size };
+		try {
+			const upload = settingsApi.uploadBackupInParts(file, {
+				signal: controller.signal,
+				onStarted: uploadId => {
+					uploaded = { file, uploadId };
+				},
+				onSent: sentBytes => {
+					uploadProgress = { sentBytes, totalBytes: file.size };
+				}
+			});
+			sendingDone = upload;
+			return await upload;
+		} catch (err) {
+			if (sending === controller) {
+				sendingDone = null;
+				discardUpload();
+			}
+			throw err;
+		} finally {
+			if (sending === controller) {
+				sending = null;
+				sendingDone = null;
+				uploadProgress = null;
+			}
+		}
+	}
+
+	async function restoreInParts(
+		file: File,
+		mode: 'preview' | 'replace' | 'merge',
+		idempotencyKey: string
+	): Promise<RestoreResult> {
+		const reused = uploaded?.file === file ? uploaded.uploadId : null;
+		const uploadId = reused ?? (await sendInParts(file));
+		let result: RestoreResult;
+		try {
+			result = await settingsApi.restoreFromUpload(uploadId, mode, idempotencyKey);
+		} catch (err) {
+			const expired = reused && err instanceof ApiError && err.statusCode === 404;
+			if (!expired) throw err;
+			uploaded = null;
+			result = await settingsApi.restoreFromUpload(
+				await sendInParts(file),
+				mode,
+				`${idempotencyKey}-again`
+			);
+		}
+		if (mode !== 'preview') uploaded = null;
+		return result;
 	}
 
 	async function reloadAfterChange(): Promise<void> {
@@ -108,11 +192,18 @@ function createSettingsStore() {
 			}
 		},
 
+		get uploadProgress() {
+			return uploadProgress;
+		},
+
 		async uploadBackup(file: File, mode: 'preview' | 'replace' | 'merge' = 'preview') {
 			error = null;
 			try {
 				const idempotencyKey = `restore-${mode}-${file.name}-${file.size}-${Date.now()}`;
-				const result = await settingsApi.uploadBackup(file, mode, idempotencyKey);
+				const result =
+					file.size > RESTORE_PART_BYTES
+						? await restoreInParts(file, mode, idempotencyKey)
+						: await settingsApi.uploadBackup(file, mode, idempotencyKey);
 
 				if (mode !== 'preview') {
 					await reloadAfterChange();
@@ -196,7 +287,10 @@ function createSettingsStore() {
 			restoreProviders = [];
 			inFlight = null;
 			loadFailure = null;
-		}
+			discardUpload();
+		},
+
+		discardUpload
 	};
 }
 

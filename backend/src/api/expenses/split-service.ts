@@ -5,6 +5,23 @@ import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
 import { expenses, photos } from '../../db/schema';
 import { percentageToBasisPoints, type SplitConfig } from './validation';
 
+interface SiblingParams {
+  groupId: string;
+  userId: string;
+  splitMethod: SplitMethod;
+  groupTotal: number;
+  allocations: Array<{ vehicleId: string; amount: number }>;
+  category: string;
+  date: Date;
+  tags?: string[];
+  description?: string;
+  sourceType?: string;
+  sourceId?: string;
+  createdBy?: string | null;
+  payerFor?: (vehicleId: string) => string | null;
+  updatedAt?: Date;
+}
+
 export class ExpenseSplitService {
   computeAllocations(
     config: SplitConfig,
@@ -62,48 +79,32 @@ export class ExpenseSplitService {
     return result;
   }
 
-  async createSiblings(
-    tx: AsyncHandle,
-    params: {
-      groupId: string;
-      userId: string;
-      splitMethod: SplitMethod;
-      groupTotal: number;
-      allocations: Array<{ vehicleId: string; amount: number }>;
-      category: string;
-      date: Date;
-      tags?: string[];
-      description?: string;
-      sourceType?: string;
-      sourceId?: string;
-      createdBy?: string | null;
-      payerFor?: (vehicleId: string) => string | null;
-      updatedAt?: Date;
-    }
-  ): Promise<Expense[]> {
+  siblingRows(params: SiblingParams): NewExpense[] {
+    return params.allocations.map((allocation) => ({
+      id: createId(),
+      vehicleId: allocation.vehicleId,
+      expenseAmount: allocation.amount,
+      userId: params.userId,
+      createdBy: params.createdBy ?? null,
+      groupId: params.groupId,
+      groupTotal: params.groupTotal,
+      splitMethod: params.splitMethod,
+      category: params.category,
+      date: params.date,
+      tags: params.tags ?? null,
+      description: params.description ?? null,
+      missedFillup: false,
+      sourceType: params.sourceType ?? null,
+      sourceId: params.sourceId ?? null,
+      paidByDriverId: params.payerFor?.(allocation.vehicleId) ?? null,
+      ...(params.updatedAt ? { updatedAt: params.updatedAt } : {}),
+    }));
+  }
+
+  async createSiblings(tx: AsyncHandle, params: SiblingParams): Promise<Expense[]> {
     const siblings: Expense[] = [];
 
-    for (const allocation of params.allocations) {
-      const newExpense: NewExpense = {
-        id: createId(),
-        vehicleId: allocation.vehicleId,
-        expenseAmount: allocation.amount,
-        userId: params.userId,
-        createdBy: params.createdBy ?? null,
-        groupId: params.groupId,
-        groupTotal: params.groupTotal,
-        splitMethod: params.splitMethod,
-        category: params.category,
-        date: params.date,
-        tags: params.tags ?? null,
-        description: params.description ?? null,
-        missedFillup: false,
-        sourceType: params.sourceType ?? null,
-        sourceId: params.sourceId ?? null,
-        paidByDriverId: params.payerFor?.(allocation.vehicleId) ?? null,
-        ...(params.updatedAt ? { updatedAt: params.updatedAt } : {}),
-      };
-
+    for (const newExpense of this.siblingRows(params)) {
       const [inserted] = await tx.insert(expenses).values(newExpense).returning();
       if (!inserted) throw new Error('Expense insert returned no row');
       siblings.push(inserted);
