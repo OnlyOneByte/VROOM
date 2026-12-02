@@ -227,7 +227,10 @@ export async function loadVehicle(state: ExpenseFormState): Promise<Error | null
 	const isCurrent = state.nextVehicleRequest();
 	try {
 		const vehicle = await vehicleApi.getVehicle(state.formData.vehicleId);
-		if (isCurrent()) state.vehicle = vehicle;
+		if (isCurrent()) {
+			state.vehicle = vehicle;
+			state.refreshMileageError();
+		}
 		return null;
 	} catch (error) {
 		if (!isCurrent()) return null;
@@ -235,6 +238,7 @@ export async function loadVehicle(state: ExpenseFormState): Promise<Error | null
 			? undefined
 			: loadCachedVehicles().find(vehicle => vehicle.id === state.formData.vehicleId);
 		state.vehicle = cached ?? null;
+		state.refreshMileageError();
 		return cached ? null : toError(error);
 	}
 }

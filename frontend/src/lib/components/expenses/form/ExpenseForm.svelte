@@ -527,7 +527,7 @@
 {#snippet dateField(className: string)}
 	<DatePicker
 		id="date"
-		bind:value={form.formData.date}
+		bind:value={() => form.formData.date, form.setDate}
 		placeholder="Select date"
 		label={dateLabel}
 		disabled={form.isGroupEditMode}
@@ -960,7 +960,7 @@
 								errors={form.errors}
 								touched={form.touched}
 								onBlur={form.handleBlur}
-								onMileageChange={form.handleMileageChange}
+								onMileageChange={form.updateEfficiency}
 								quick={quickAdd}
 								distanceSinceLast={sinceLast}
 							>

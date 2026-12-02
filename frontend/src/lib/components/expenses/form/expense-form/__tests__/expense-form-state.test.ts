@@ -207,6 +207,51 @@ describe('ExpenseFormState — validation', () => {
 		expect(state.validateForm()).toBe(true);
 	});
 
+	test('picking a date that makes the reading valid clears the error', () => {
+		const state = createState();
+		fillValidFuel(state);
+		state.allVehicleExpenses = [
+			makeExpense('prev', { date: '2025-03-01T12:00:00.000Z', mileage: 178_116 })
+		];
+		state.formData.mileage = '177000';
+		state.handleBlur('mileage');
+		expect(state.errors['mileage']).toMatch(/greater than 178,116/);
+
+		state.setDate('2025-02-15');
+
+		expect(state.formData.date).toBe('2025-02-15');
+		expect(state.errors['mileage']).toBeUndefined();
+	});
+
+	test('while the reading is retyped, an error is only cleared, never swapped for a new one', () => {
+		const state = createState();
+		fillValidFuel(state);
+		state.allVehicleExpenses = [makeExpense('prev', { date: '2025-03-01', mileage: 178_116 })];
+		state.formData.mileage = '17927';
+		state.handleBlur('mileage');
+		const shown = state.errors['mileage'];
+
+		state.formData.mileage = '';
+		state.handleMileageChange();
+		expect(state.errors['mileage']).toBe(shown);
+
+		state.formData.mileage = '1';
+		state.handleMileageChange();
+		expect(state.errors['mileage']).toBe(shown);
+	});
+
+	test('typing a volume or a charge leaves a server refusal of the reading in place', () => {
+		const state = createState();
+		fillValidFuel(state);
+		state.formData.mileage = '50000';
+		state.refuseMileage('Mileage must be less than 49,000 (from later entry)');
+
+		state.formData.volume = '11';
+		state.updateEfficiency();
+
+		expect(state.errors['mileage']).toBe('Mileage must be less than 49,000 (from later entry)');
+	});
+
 	test('a reading typed before the field was touched shows no error yet', () => {
 		const state = createState();
 		fillValidFuel(state);
