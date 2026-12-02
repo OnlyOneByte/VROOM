@@ -5,6 +5,7 @@ import { csrf } from 'hono/csrf';
 import { logger as honoLogger } from 'hono/logger';
 import { prettyJSON } from 'hono/pretty-json';
 import { secureHeaders } from 'hono/secure-headers';
+import { adminHealthRoutes } from './api/admin/health';
 import { adminUserRoutes } from './api/admin/users';
 import { routes as analyticsRoutes } from './api/analytics/routes';
 import { routes as assistantRoutes } from './api/assistant/routes';
@@ -189,6 +190,7 @@ app.route('/api/v1/calendar', calendarRoutes);
 app.route('/api/v1/admin', signupRoutes);
 app.route('/api/v1/admin', auditRoutes);
 app.route('/api/v1/admin', adminUserRoutes);
+app.route('/api/v1/admin', adminHealthRoutes);
 
 app.use('/api/*', async (c, next) => {
   const path = c.req.path;

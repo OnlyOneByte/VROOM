@@ -3,6 +3,7 @@ import { CONFIG } from '../../config';
 import type { PhotoRef } from '../../db/schema';
 import { isSyncError, PayloadTooLargeError, SyncErrorCode } from '../../errors';
 import { extractErrorMessage } from '../../utils/error-handling';
+import { markJobRun, markJobStarted, markJobStopped } from '../../utils/job-status';
 import { logger } from '../../utils/logger';
 import { OPERATION_TIMEOUTS, withTimeout } from '../../utils/timeout';
 import { MAX_FILE_SIZE } from '../photos/photo-service';
@@ -393,12 +394,16 @@ export function startSyncWorker(): void {
   }
 
   intervalId = setInterval(() => {
-    processBatch().catch((error) => {
-      logger.error('Sync worker: unhandled error in poll cycle', {
-        error: error instanceof Error ? error.message : String(error),
+    processBatch()
+      .then(() => markJobRun('photo_sync', true))
+      .catch((error) => {
+        markJobRun('photo_sync', false);
+        logger.error('Sync worker: unhandled error in poll cycle', {
+          error: error instanceof Error ? error.message : String(error),
+        });
       });
-    });
   }, CONFIG.syncWorker.pollIntervalMs);
+  markJobStarted('photo_sync');
 
   logger.info(`Sync worker started (poll every ${CONFIG.syncWorker.pollIntervalMs}ms)`);
 }
@@ -407,6 +412,7 @@ export function stopSyncWorker(): void {
   if (intervalId) {
     clearInterval(intervalId);
     intervalId = null;
+    markJobStopped('photo_sync');
     logger.info('Sync worker stopped');
   }
 }

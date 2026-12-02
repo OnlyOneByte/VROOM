@@ -9,6 +9,7 @@ import {
   sameEnergyPairs,
   sortByVehicleThenDate,
 } from '../../utils/analytics-charts';
+import { markJobRun, markJobStarted, markJobStopped } from '../../utils/job-status';
 import { logger } from '../../utils/logger';
 import { minorUnitScale } from '../../utils/money';
 import { canonicalScale, convertDistance, convertVolume } from '../../utils/unit-conversions';
@@ -489,7 +490,9 @@ export async function refreshSafely(
 ): Promise<void> {
   try {
     await refreshCommunityStats(repository);
+    markJobRun('community_stats', true);
   } catch (error) {
+    markJobRun('community_stats', false);
     logger.error('community stats refresh failed', { error: refreshFailureSummary(error) });
   }
 }
@@ -514,9 +517,11 @@ export async function startCommunityStatsJob(): Promise<void> {
   if (!CONFIG.communityStats.enabled || timer) return;
   const newest = await repos().communityStats.lastRefreshedAt(LOCAL_SCOPE);
   scheduleNext(firstRunDelayMs(newest, new Date()));
+  markJobStarted('community_stats');
 }
 
 export function stopCommunityStatsJob(): void {
   if (timer) clearTimeout(timer);
   timer = null;
+  markJobStopped('community_stats');
 }
