@@ -6,7 +6,9 @@ import type { PackedRules } from '#lib/utils/permissions.ts';
 vi.mock('#lib/services/signup-api.ts', () => ({
 	signupApi: {
 		serverRules: () =>
-			Promise.resolve(packRules([{ action: 'server.settings.read', subject: 'all' }]) as PackedRules)
+			Promise.resolve(
+				packRules([{ action: 'server.settings.read', subject: 'all' }]) as PackedRules
+			)
 	}
 }));
 vi.mock('#lib/services/permission-api.ts', () => ({
