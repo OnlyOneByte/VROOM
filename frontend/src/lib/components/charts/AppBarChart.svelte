@@ -226,6 +226,20 @@
 	);
 </script>
 
+{#snippet plainMarks({ context: chart }: { context: ChartState<Record<string, unknown>> })}
+	{#each data as row, r (r)}
+		{@const x0 = chart.xScale(row[x]) ?? 0}
+		{@const w = chart.xScale.bandwidth?.() ?? 0}
+		{#each series as s, i (s.key)}
+			{@const below = series.slice(0, i).reduce((t, p) => t + (Number(row[p.key]) || 0), 0)}
+			{@const v = Number(row[s.key]) || 0}
+			{#if v > 0}
+				<rect x={x0} width={w} y={chart.yScale(below + v)} height={chart.yScale(below) - chart.yScale(below + v)} fill={s.color} />
+			{/if}
+		{/each}
+	{/each}
+{/snippet}
+
 {#snippet edgeTickLabel({ props }: { props: TextProps })}
 	<EdgeTickLabel {props} clearGutter />
 {/snippet}
@@ -268,6 +282,7 @@
 					seriesLayout={seriesLayout ?? (series.length > 1 ? 'group' : undefined)}
 					{yDomain}
 					padding={resolvedPadding}
+					marks={stacked ? plainMarks : undefined}
 					props={{
 						bars: {
 							stroke: 'none',

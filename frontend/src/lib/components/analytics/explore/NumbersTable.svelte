@@ -14,6 +14,12 @@
 
 	let { table, firstColumn, format, filename }: Props = $props();
 
+	let rowsReady = $state(false);
+	$effect(() => {
+		const timer = setTimeout(() => (rowsReady = true));
+		return () => clearTimeout(timer);
+	});
+
 	function download() {
 		const csv = '\uFEFF' + numbersCsv(table, firstColumn);
 		triggerBlobDownload(new Blob([csv], { type: 'text/csv;charset=utf-8' }), filename);
@@ -49,7 +55,7 @@
 				</Table.Row>
 			</Table.Header>
 			<Table.Body>
-				{#each table.rows as row, r (r)}
+				{#each rowsReady ? table.rows : [] as row, r (r)}
 					<Table.Row>
 						<Table.Head scope="row" class="sticky left-0 bg-background! z-10 font-normal">
 							{row.label}
