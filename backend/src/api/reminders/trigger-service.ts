@@ -52,10 +52,17 @@ function pushConcurrentTriggerSkip(result: TriggerResult, reminderId: string): v
 function payloadFromReminder(
   reminder: Reminder,
   notification: ReminderNotification,
-  distanceUnit: DistanceUnit
+  distanceUnit: DistanceUnit,
+  periodsDue = 1
 ): PushPayload {
   const base = { title: `${reminder.name} due`, tag: reminder.id, url: '/reminders' };
-  if (notification.dueOdometer === null) return { ...base, body: 'This reminder is now due' };
+  if (notification.dueOdometer === null) {
+    const body =
+      periodsDue > 1
+        ? `This reminder is now due. It came due ${periodsDue} times since it last fired.`
+        : 'This reminder is now due';
+    return { ...base, body };
+  }
   const unit = DISTANCE_UNIT_SHORT_LABELS[distanceUnit];
   return {
     ...base,
@@ -387,64 +394,112 @@ async function processExpensePeriod(
   });
 }
 
-async function processNotificationPeriod(
+type NotifiedPeriods = { created: ReminderNotification[]; members: Map<number, string[]> };
+
+async function processNotificationPeriods(
   reminder: Reminder,
   vehicleIds: string[],
-  nextDue: Date,
-  now: Date,
-  timeZone: string | undefined
-): Promise<{ created: ReminderNotification; members: string[]; advancedDue: Date } | null> {
-  const advancedDue = advanceReminderDueDate(reminder, nextDue, timeZone);
+  dues: Date[],
+  finalDue: Date,
+  now: Date
+): Promise<NotifiedPeriods | null> {
+  const [firstDue] = dues;
+  if (!firstDue) return { created: [], members: new Map() };
   return appContext().asyncDb.transaction(async (tx) => {
-    if (!(await repos().reminders.claimPeriod(tx, reminder.id, nextDue, advancedDue, now))) {
+    if (!(await repos().reminders.claimPeriod(tx, reminder.id, firstDue, finalDue, now))) {
       return null;
     }
     await rearmMileageAfterDate(reminder, vehicleIds);
-    const row = (userId: string) => ({
+    const row = (userId: string, dueDate: Date) => ({
       id: createId(),
       reminderId: reminder.id,
       userId,
-      dueDate: nextDue,
+      dueDate,
       isRead: false,
     });
-    const [created] = await tx
+    const created = await tx
       .insert(reminderNotifications)
-      .values(row(reminder.userId))
+      .values(dues.map((due) => row(reminder.userId, due)))
       .returning();
-    if (!created) throw new Error('Notification insert returned no row');
+    if (created.length !== dues.length) throw new Error('Notification insert returned no row');
+    created.sort((a, b) => (a.dueDate?.getTime() ?? 0) - (b.dueDate?.getTime() ?? 0));
     const recipients = await memberRecipients(tx, reminder, vehicleIds);
     const inserted =
       recipients.length > 0
         ? await tx
             .insert(reminderNotifications)
-            .values(recipients.map(row))
+            .values(dues.flatMap((due) => recipients.map((userId) => row(userId, due))))
             .onConflictDoNothing()
-            .returning({ userId: reminderNotifications.userId })
+            .returning({
+              userId: reminderNotifications.userId,
+              dueDate: reminderNotifications.dueDate,
+            })
         : [];
-    return { created, members: inserted.map((r) => r.userId), advancedDue };
+    const members = new Map<number, string[]>();
+    for (const { userId, dueDate } of inserted) {
+      const time = dueDate?.getTime() ?? 0;
+      members.set(time, [...(members.get(time) ?? []), userId]);
+    }
+    return { created, members };
   });
 }
 
-async function processPeriod(
+function pushNotifiedPeriods(reminder: Reminder, { created, members }: NotifiedPeriods): void {
+  const latest = new Map<string, { notification: ReminderNotification; periods: number }>();
+  for (const notification of created) {
+    const time = notification.dueDate?.getTime() ?? 0;
+    for (const userId of [reminder.userId, ...(members.get(time) ?? [])]) {
+      latest.set(userId, { notification, periods: (latest.get(userId)?.periods ?? 0) + 1 });
+    }
+  }
+  const distanceUnit = DEFAULT_UNIT_PREFERENCES.distanceUnit;
+  for (const [userId, { notification, periods }] of latest) {
+    queuePush(userId, payloadFromReminder(reminder, notification, distanceUnit, periods));
+  }
+}
+
+function duePeriods(
+  reminder: Reminder,
+  firstDue: Date,
+  now: Date,
+  timeZone: string | undefined,
+  maxCatchUp: number
+): { dues: Date[]; nextDue: Date } {
+  const dues: Date[] = [];
+  let nextDue = firstDue;
+  while (
+    isTimeDue(nextDue, now, timeZone) &&
+    dues.length < maxCatchUp &&
+    !hasReminderEndedBy(reminder, nextDue)
+  ) {
+    dues.push(nextDue);
+    nextDue = advanceReminderDueDate(reminder, nextDue, timeZone);
+  }
+  return { dues, nextDue };
+}
+
+async function bookPeriods(
   reminder: Reminder,
   vehicleIds: string[],
+  dues: Date[],
   nextDue: Date,
   now: Date,
   result: TriggerResult,
   timeZone: string | undefined
-): Promise<Date | null> {
+): Promise<boolean> {
   if (reminder.type === 'expense') {
-    const period = await processExpensePeriod(reminder, vehicleIds, nextDue, now, timeZone);
-    if (!period) return null;
-    result.createdExpenses.push(...period.created);
-    return period.advancedDue;
+    for (const due of dues) {
+      const period = await processExpensePeriod(reminder, vehicleIds, due, now, timeZone);
+      if (!period) return false;
+      result.createdExpenses.push(...period.created);
+    }
+    return true;
   }
-
-  const period = await processNotificationPeriod(reminder, vehicleIds, nextDue, now, timeZone);
-  if (!period) return null;
-  result.notifications.push(period.created);
-  firePushForNotification([reminder.userId, ...period.members], reminder, period.created);
-  return period.advancedDue;
+  const notified = await processNotificationPeriods(reminder, vehicleIds, dues, nextDue, now);
+  if (!notified) return false;
+  result.notifications.push(...notified.created);
+  pushNotifiedPeriods(reminder, notified);
+  return true;
 }
 
 async function fastForwardPastNow(
@@ -644,22 +699,11 @@ class ReminderTriggerService {
     }
 
     const maxCatchUp = CONFIG.validation.reminder.maxCatchUpOccurrences;
-    let nextDue: Date = reminder.nextDueDate;
-    let catchUpCount = 0;
+    const { dues, nextDue } = duePeriods(reminder, reminder.nextDueDate, now, timeZone, maxCatchUp);
 
-    while (isTimeDue(nextDue, now, timeZone) && catchUpCount < maxCatchUp) {
-      if (hasReminderEndedBy(reminder, nextDue)) {
-        break;
-      }
-
-      const advancedDue = await processPeriod(reminder, vehicleIds, nextDue, now, result, timeZone);
-      if (advancedDue === null) {
-        pushConcurrentTriggerSkip(result, reminder.id);
-        return;
-      }
-      nextDue = advancedDue;
-
-      catchUpCount++;
+    if (!(await bookPeriods(reminder, vehicleIds, dues, nextDue, now, result, timeZone))) {
+      pushConcurrentTriggerSkip(result, reminder.id);
+      return;
     }
 
     if (hasReminderEndedBy(reminder, nextDue)) {
@@ -667,7 +711,7 @@ class ReminderTriggerService {
       return;
     }
 
-    if (catchUpCount >= maxCatchUp && isTimeDue(nextDue, now, timeZone)) {
+    if (dues.length >= maxCatchUp && isTimeDue(nextDue, now, timeZone)) {
       await fastForwardPastNow(reminder, nextDue, now, timeZone);
       result.skipped.push({ reminderId: reminder.id, reason: 'catch_up_limit_reached' });
     }
