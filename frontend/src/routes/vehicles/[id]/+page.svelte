@@ -1246,6 +1246,7 @@
 								{expenses}
 								category={expenseCategoryFilter}
 								sort={`${expenseSortBy}-${expenseSortDir}`}
+								resultCount={totalCount}
 								onSearchChange={v => (searchTerm = v)}
 								onCategoryChange={handleExpenseCategoryChange}
 								onSortChange={s => {
