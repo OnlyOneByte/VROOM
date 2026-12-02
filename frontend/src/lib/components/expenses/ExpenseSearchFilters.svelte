@@ -82,7 +82,7 @@
 				type="text"
 				value={searchTerm}
 				oninput={e => onSearchChange(e.currentTarget.value)}
-				placeholder="Search “Costco”, “tires” or “42.50”"
+				placeholder="Costco, tires or 42.50"
 				class="h-12 w-full pl-10 sm:h-11"
 				aria-label="Search expenses"
 			/>

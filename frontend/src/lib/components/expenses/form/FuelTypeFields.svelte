@@ -155,9 +155,16 @@
 	class="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border bg-muted/50 p-3"
 	data-testid="missed-fillup-row"
 >
-	<Checkbox id="missedFillup" bind:checked={missedFillup} aria-describedby="missedFillup-note" />
+	<Checkbox
+		id="missedFillup"
+		bind:checked={missedFillup}
+		aria-labelledby="missedFillup-title"
+		aria-describedby="missedFillup-note"
+	/>
 	<span>
-		<span class="block text-sm font-medium leading-none">Missed previous fill-up</span>
+		<span id="missedFillup-title" class="block text-sm font-medium leading-none">
+			Missed previous fill-up
+		</span>
 		<span id="missedFillup-note" class="mt-1 block text-xs text-muted-foreground">
 			Skip this entry in fuel efficiency calculations
 		</span>
