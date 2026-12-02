@@ -44,6 +44,7 @@
 	import { AppLineChart } from '#lib/components/charts/index.ts';
 	import { formatDayLabel, unitTooltip } from '#lib/utils/chart-formatters.ts';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { odometerHistoryApi } from '#lib/services/odometer-history-api.ts';
 	import { formatDate, formatNumber } from '#lib/utils/formatters.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
@@ -195,20 +196,11 @@
 		<LoaderCircle class="h-8 w-8 animate-spin text-muted-foreground" />
 	</div>
 {:else if error && entries.length === 0}
-	<EmptyState>
-		{#snippet icon()}
-			<Gauge class="h-12 w-12 text-muted-foreground mb-4" />
-		{/snippet}
-		{#snippet title()}
-			Couldn't load odometer readings
-		{/snippet}
-		{#snippet description()}
-			{error}
-		{/snippet}
-		{#snippet action()}
-			<Button variant="outline" onclick={() => loadAll(0)}>Retry</Button>
-		{/snippet}
-	</EmptyState>
+	<LoadErrorCard
+		title="Couldn't load odometer readings"
+		message={error}
+		onRetry={() => loadAll(0)}
+	/>
 {:else if totalCount === 0}
 	<EmptyState>
 		{#snippet icon()}

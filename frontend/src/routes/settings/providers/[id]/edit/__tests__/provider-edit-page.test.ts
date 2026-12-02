@@ -85,6 +85,20 @@ describe('storage provider edit page states', () => {
 		expect(getProviders).toHaveBeenCalledTimes(2);
 	});
 
+	test('a Retry that finds the storage gone moves focus to Back to Backups and storage', async () => {
+		getProviders.mockRejectedValueOnce(new ApiError('boom', 500)).mockResolvedValueOnce([]);
+		render(EditPage);
+
+		await fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+
+		expect(await screen.findByText('Storage not found')).toBeInTheDocument();
+		await waitFor(() =>
+			expect(
+				screen.getAllByRole('button', { name: 'Back to Backups and storage' }).at(-1)
+			).toHaveFocus()
+		);
+	});
+
 	test('a Retry that works shows the provider form', async () => {
 		getProviders.mockRejectedValueOnce(new ApiError('boom', 500)).mockResolvedValueOnce([S3]);
 		render(EditPage);

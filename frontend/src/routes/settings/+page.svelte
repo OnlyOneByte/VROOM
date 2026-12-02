@@ -9,7 +9,8 @@
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { routes } from '#lib/routes.ts';
-	import { LoaderCircle, ChevronRight, CircleAlert } from '@lucide/svelte';
+	import { LoaderCircle, ChevronRight } from '@lucide/svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
@@ -111,8 +112,7 @@
 	});
 
 	function retryLoad() {
-		settingsStore.load();
-		loadProviders();
+		return Promise.all([settingsStore.load(), loadProviders()]);
 	}
 
 	async function loadProviders() {
@@ -292,14 +292,7 @@
 	</div>
 
 	{#if loadError}
-		<div class="rounded-lg border bg-card p-6">
-			<div class="mb-4 flex items-center gap-3 text-destructive">
-				<CircleAlert class="h-5 w-5" />
-				<p class="font-medium">Couldn't load settings</p>
-			</div>
-			<p class="mb-4 text-sm text-muted-foreground">{loadError}</p>
-			<Button onclick={retryLoad}>Retry</Button>
-		</div>
+		<LoadErrorCard title="Couldn't load settings" message={loadError} onRetry={retryLoad} />
 	{:else if !settings}
 		<div class="flex items-center justify-center py-12">
 			<LoaderCircle class="h-8 w-8 animate-spin text-primary" />
