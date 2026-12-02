@@ -25,6 +25,6 @@ describe('x labels at the plot edges stay inside the chart', () => {
 	])('%s draws its x tick labels with EdgeTickLabel', (file, tag) => {
 		const src = read(file);
 		expect(src).toContain(tag);
-		expect(src).toContain('tickLabel: edgeTickLabel');
+		expect(src).toMatch(/tickLabel(: |=\{)edgeTickLabel/);
 	});
 });
