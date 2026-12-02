@@ -520,7 +520,7 @@ describe('Settings page preferences', () => {
 
 			expect(updateVehicle.mock.calls.map(([id]) => id)).toEqual(['a', 'b']);
 			expect(updateVehicle).toHaveBeenCalledWith('a', {
-				unitPreferences: { ...KM, distanceUnit: 'miles' },
+				unitPreferences: { distanceUnit: 'miles' },
 				confirmUnitChange: true
 			});
 			expect(showSuccess).toHaveBeenCalledWith('Switched 2 vehicles to miles');
@@ -626,6 +626,30 @@ describe('Settings page preferences', () => {
 			expect(second).toHaveTextContent(
 				'Existing fill-ups are not converted. Their amounts stay the same and are read as gallons (US).'
 			);
+		});
+
+		test('Switch all on a distance and then a fuel prompt switches both, and the second never undoes the first', async () => {
+			getVehicles.mockResolvedValue([car('a', 'Daily', 'kilometers')]);
+			const release = holdSaves();
+			await mount();
+			await change('stub distance', 'miles');
+			await change('stub volume', 'gallons_us');
+			await release();
+
+			for (const unit of ['miles', 'gallons (US)']) {
+				const prompt = await waitFor(() => {
+					const found = dialog();
+					expect(found).toHaveTextContent(`to ${unit}?`);
+					return found as HTMLElement;
+				});
+				await fireEvent.click(within(prompt).getByRole('button', { name: 'Switch all' }));
+				await settle();
+			}
+
+			expect(updateVehicle.mock.calls).toEqual([
+				['a', { unitPreferences: { distanceUnit: 'miles' }, confirmUnitChange: true }],
+				['a', { unitPreferences: { volumeUnit: 'gallons_us' }, confirmUnitChange: true }]
+			]);
 		});
 
 		test('the demo garage is never asked', async () => {

@@ -72,7 +72,7 @@ describe('vehiclesToSwitch', () => {
 });
 
 describe('switchVehicleUnits', () => {
-	test('switches each car with the confirm flag, keeping its other units, and returns the ones that failed', async () => {
+	test('switches each car with the confirm flag, sending only the unit that changed, and returns the ones that failed', async () => {
 		updateVehicle.mockImplementation(async (id: string) => {
 			if (id === 'b') throw new Error('offline');
 			return car(id);
@@ -84,7 +84,7 @@ describe('switchVehicleUnits', () => {
 		});
 
 		expect(updateVehicle).toHaveBeenCalledWith('a', {
-			unitPreferences: { ...MILES, distanceUnit: 'kilometers' },
+			unitPreferences: { distanceUnit: 'kilometers' },
 			confirmUnitChange: true
 		});
 		expect(failed.map(c => c.id)).toEqual(['b']);

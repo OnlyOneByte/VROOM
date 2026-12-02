@@ -51,7 +51,7 @@ export interface UpdateVehicleRequest {
 	initialMileage?: number | null;
 	purchasePrice?: number | null;
 	purchaseDate?: string | null;
-	unitPreferences?: UnitPreferences;
+	unitPreferences?: Partial<UnitPreferences>;
 	confirmUnitChange?: boolean;
 }
 

@@ -68,7 +68,7 @@ export async function switchVehicleUnits(
 	const results = await Promise.allSettled(
 		vehicles.map(vehicle =>
 			vehicleApi.updateVehicle(vehicle.id, {
-				unitPreferences: { ...vehicle.unitPreferences!, [change.key]: change.value },
+				unitPreferences: { [change.key]: change.value },
 				confirmUnitChange: true
 			})
 		)
