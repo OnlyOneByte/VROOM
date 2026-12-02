@@ -2,7 +2,7 @@ import { describe, expect, setSystemTime, test } from 'bun:test';
 import { type Context, Hono } from 'hono';
 import type { AuthUser } from '../../api/auth/lucia';
 import { errorHandler } from '../error-handler';
-import { idempotency } from '../idempotency';
+import { idempotency, prefersRespondAsync } from '../idempotency';
 
 interface CountBody {
   count: number;
@@ -13,7 +13,13 @@ interface ErrorBody {
 }
 
 function makeApp(
-  opts: { required?: boolean; userId?: string; failStatus?: number; nonJsonBody?: boolean } = {}
+  opts: {
+    required?: boolean;
+    userId?: string;
+    failStatus?: number;
+    nonJsonBody?: boolean;
+    status?: number;
+  } = {}
 ) {
   const app = new Hono();
   app.onError(errorHandler);
@@ -39,7 +45,7 @@ function makeApp(
     if (opts.nonJsonBody) {
       return c.body('id,amount\nx,1', 200, { 'content-type': 'text/csv' });
     }
-    return c.json({ count });
+    return c.json({ count }, (opts.status ?? 200) as never);
   };
   app.post('/op', handle);
   app.get('/op', handle);
@@ -208,4 +214,56 @@ describe('idempotency middleware — key reuse and key length', () => {
     expect(((await res.json()) as ErrorBody).error.code).toBe('ValidationError');
     expect(getCount()).toBe(0);
   });
+});
+
+describe('idempotency middleware — repeats of a request that asked to respond async', () => {
+  const ask = (app: Hono, key: string, prefer?: string) =>
+    app.request('/op', {
+      method: 'POST',
+      headers: { ...JSON_HEADERS, 'Idempotency-Key': key, ...(prefer && { prefer }) },
+    });
+
+  test('a key answered 202 to respond-async is refused when repeated without it', async () => {
+    const { app, getCount } = makeApp({ status: 202 });
+    expect((await ask(app, 'k-job', 'respond-async')).status).toBe(202);
+
+    expect((await ask(app, 'k-job')).status).toBe(422);
+    expect(getCount()).toBe(1);
+  });
+
+  test('a route that answered 200 despite respond-async replays to a plain repeat', async () => {
+    const { app, getCount } = makeApp();
+    expect((await ask(app, 'k-direct', 'respond-async')).status).toBe(200);
+
+    const again = await ask(app, 'k-direct');
+    expect(again.status).toBe(200);
+    expect(((await again.json()) as CountBody).count).toBe(1);
+    expect(getCount()).toBe(1);
+  });
+});
+
+describe('prefersRespondAsync', () => {
+  const app = new Hono();
+  app.get('/prefer', (c) => c.json({ async: prefersRespondAsync(c) }));
+  const reads = async (prefer: string) => {
+    const res = await app.request('/prefer', { headers: { prefer } });
+    return ((await res.json()) as { async: boolean }).async;
+  };
+
+  test.each([
+    'respond-async',
+    'Respond-Async',
+    'respond-async, wait=10',
+    'wait=10, RESPOND-ASYNC',
+    'respond-async; foo=bar',
+  ])('reads "%s" as asking for a job', async (prefer) => {
+    expect(await reads(prefer)).toBe(true);
+  });
+
+  test.each(['', 'x-respond-async', '"respond-async"', 'respond_async', 'return=respond-async'])(
+    'does not read "%s" as asking for a job',
+    async (prefer) => {
+      expect(await reads(prefer)).toBe(false);
+    }
+  );
 });
