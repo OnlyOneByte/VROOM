@@ -1,4 +1,5 @@
 import { parse } from 'csv-parse/sync';
+import { CONFIG } from '../../config';
 import type { ExpenseCategory } from '../../db/types';
 import { DistanceUnit, VolumeUnit } from '../../types';
 import { csvDelimiter } from '../../utils/csv-delimiter';
@@ -71,14 +72,16 @@ export function isFuelioExport(text: string): boolean {
 function splitSections(text: string): Record<string, string> {
   const blocks: Record<string, string[]> = {};
   let current: string | null = null;
+  let inQuotes = false;
   for (const line of text.split(/\r?\n/)) {
-    const marker = /^\s*"?##\s*([A-Za-z]+)"?[,;\t]*\s*$/.exec(line);
+    const marker = inQuotes ? null : /^\s*"?##\s*([A-Za-z]+)"?[,;\t]*\s*$/.exec(line);
     if (marker?.[1]) {
       current = marker[1].toLowerCase();
       blocks[current] = [];
       continue;
     }
-    if (current && line.trim() !== '') blocks[current]?.push(line);
+    if (current && (inQuotes || line.trim() !== '')) blocks[current]?.push(line);
+    if ((line.match(/"/g)?.length ?? 0) % 2 === 1) inQuotes = !inQuotes;
   }
   return Object.fromEntries(Object.entries(blocks).map(([k, v]) => [k, v.join('\n')]));
 }
@@ -273,9 +276,49 @@ function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
-function sectionNotices(sections: Record<string, string>): string[] {
+function uniqueIds(records: Record<string, string>[]): Set<string> | null {
+  const key = findKey(records[0], /^uniqueid$/i);
+  return key ? new Set(records.map((rec) => cell(rec, key).trim())) : null;
+}
+
+function pictureCount(sections: Record<string, string>, logRecords: Record<string, string>[]) {
+  const pictures = parseBlock(sections.pictures);
+  const idsByType: Record<string, Set<string> | null> = {
+    '1': uniqueIds(logRecords),
+    '2': uniqueIds(parseBlock(sections.costs)),
+  };
+  const typeKey = findKey(pictures[0], /^type$/i);
+  const targetKey = findKey(pictures[0], /^target_?id$/i);
+  if (!typeKey || !targetKey || (!idsByType['1'] && !idsByType['2'])) return pictures.length;
+  return pictures.filter((pic) =>
+    idsByType[cell(pic, typeKey).trim()]?.has(cell(pic, targetKey).trim())
+  ).length;
+}
+
+function fitDescriptions(rows: NativeRow[]): number {
+  const max = CONFIG.validation.expense.descriptionMaxLength;
+  let shortened = 0;
+  for (const row of rows) {
+    if (row.description.length <= max) continue;
+    row.description = `${row.description.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
+    shortened += 1;
+  }
+  return shortened;
+}
+
+function sectionNotices(
+  sections: Record<string, string>,
+  logRecords: Record<string, string>[],
+  shortened: number
+): string[] {
   const notices: string[] = [];
-  const pictures = parseBlock(sections.pictures).length;
+  if (shortened > 0) {
+    const max = CONFIG.validation.expense.descriptionMaxLength;
+    notices.push(
+      `${plural(shortened, 'entry has', 'entries have')} notes longer than ${max} characters. They were shortened to fit and end in "…".`
+    );
+  }
+  const pictures = pictureCount(sections, logRecords);
   if (pictures > 0) {
     notices.push(
       `This file lists ${plural(pictures, 'photo', 'photos')}. Photos aren't part of a CSV import, so they were left out; attach them to the entries after importing.`
@@ -314,11 +357,14 @@ export function parseFuelioExport(text: string, opts: FuelioParseOptions): Fueli
   const rowErrors = new Map<number, string>();
   for (const [index, reason] of costs.skipped) rowErrors.set(logRows.length + index, reason);
 
+  const rows = [...logRows, ...costs.rows];
+  const shortened = fitDescriptions(rows);
+
   return {
-    csv: stringifyNative([...logRows, ...costs.rows]),
+    csv: stringifyNative(rows),
     unmappedCategories: [...costs.unmapped].sort(),
     rowErrors,
-    notices: sectionNotices(sections),
+    notices: sectionNotices(sections, logRecords, shortened),
   };
 }
 

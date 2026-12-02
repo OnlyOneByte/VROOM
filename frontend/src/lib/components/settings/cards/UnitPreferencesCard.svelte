@@ -115,14 +115,21 @@
 		onCurrencyChange?.();
 	}
 
+	let pendingRounds = $state(false);
+
+	let pendingDescription = $derived.by(() => {
+		if (!pendingCurrency) return '';
+		const kept = `Amounts you've already logged keep their numbers and are shown in ${getCurrencySymbol(pendingCurrency)} from now on. VROOM doesn't convert them.`;
+		return pendingRounds
+			? `${kept} This currency has no cents, so every amount you've recorded is rounded to a whole number. Switching back later won't bring the cents back.`
+			: kept;
+	});
+
 	function chooseCurrency(code: string) {
 		if (!code || code === currencyUnit) return;
-		if (minorUnitScale(code) < minorUnitScale(currencyUnit)) {
-			pendingCurrency = code;
-			confirmOpen = true;
-			return;
-		}
-		applyCurrency(code);
+		pendingCurrency = code;
+		pendingRounds = minorUnitScale(code) < minorUnitScale(currencyUnit);
+		confirmOpen = true;
 	}
 </script>
 
@@ -133,7 +140,7 @@
 	<CardContent>
 		<p class="text-sm text-muted-foreground">
 			Defaults for new vehicles, and the units for totals across vehicles. Changes save right away;
-			a currency without cents asks first.
+			a new currency asks first.
 		</p>
 		<div class="divide-y">
 			<div
@@ -225,8 +232,9 @@
 <ConfirmDialog
 	bind:open={confirmOpen}
 	title={pendingCurrency ? `Switch to ${currencyLabel(pendingCurrency)}?` : ''}
-	description="This currency has no cents, so every amount you've recorded is rounded to a whole number. Switching back later won't bring the cents back."
-	confirmLabel="Switch and round"
+	description={pendingDescription}
+	confirmLabel={pendingRounds ? 'Switch and round' : 'Switch currency'}
+	destructive={pendingRounds}
 	onConfirm={() => {
 		if (pendingCurrency) applyCurrency(pendingCurrency);
 	}}

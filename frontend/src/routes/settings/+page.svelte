@@ -27,7 +27,14 @@
 	import { providerApi } from '#lib/services/provider-api.ts';
 	import { signupApi } from '#lib/services/signup-api.ts';
 	import { hasAdminAccess } from '#lib/utils/admin-access.ts';
-	import type { CommunityStatsUpdate, UserProviderInfo, UserSettings } from '#lib/types/index.ts';
+	import type {
+		CommunityStatsUpdate,
+		UnitPreferences,
+		UserProviderInfo,
+		UserSettings
+	} from '#lib/types/index.ts';
+	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
+	import type { UnitSwitchOffer } from '#lib/utils/vehicle-unit-switch.ts';
 
 	let user = $derived(authStore.user);
 
@@ -86,6 +93,7 @@
 	appCards.catch(() => undefined);
 
 	let isInitialized = $state(false);
+	let lastUnits: UnitPreferences | null = null;
 
 	onMount(() => {
 		if (location.hash === '#settings-connections') {
@@ -132,6 +140,7 @@
 			chargeUnit = settings.unitPreferences.chargeUnit;
 			currencyUnit = settings.currencyUnit;
 			businessMileageRate = settings.businessMileageRate ?? 0;
+			lastUnits = { ...settings.unitPreferences };
 			isInitialized = true;
 		}
 	});
@@ -177,13 +186,58 @@
 			await persist(updates);
 			await fetchLastSyncTime();
 			appStore.showSuccess(savedMessage);
+			return true;
 		} catch (error) {
 			appStore.showError(`Couldn't save settings. ${userFacingErrorMessage(error)}`);
+			return false;
 		}
 	}
 
+	const unitSwitcher = () => import('#lib/utils/vehicle-unit-switch.ts');
+	let unitSwitch = $state<UnitSwitchOffer | null>(null);
+	let unitSwitchOpen = $state(false);
+
+	function stillChosen(offer: UnitSwitchOffer): boolean {
+		const chosen = offer.change.key === 'distanceUnit' ? distanceUnit : volumeUnit;
+		return chosen === offer.change.value;
+	}
+
+	async function offerVehicleSwitch(before: UnitPreferences, after: UnitPreferences) {
+		if (user?.demo) return;
+		const switcher = await unitSwitcher();
+		const change = switcher.changedUnit(before, after);
+		if (!change) return;
+		const offer = await switcher.unitSwitchOffer(change);
+		if (!offer) return;
+		queuedSwitches = [...queuedSwitches.filter(q => q.change.key !== offer.change.key), offer];
+	}
+
+	let queuedSwitches = $state<UnitSwitchOffer[]>([]);
+
+	$effect(() => {
+		if (unitSwitchOpen || queuedSwitches.length === 0) return;
+		const [next, ...rest] = queuedSwitches;
+		queuedSwitches = rest;
+		if (next && stillChosen(next)) {
+			unitSwitch = next;
+			unitSwitchOpen = true;
+		}
+	});
+
+	async function switchAll() {
+		if (!unitSwitch) return;
+		const { success, error } = await (await unitSwitcher()).switchAndReport(unitSwitch);
+		if (error) appStore.showError(error);
+		if (success) appStore.showSuccess(success);
+	}
+
 	function saveUnits() {
-		void saveSettings({ unitPreferences: { distanceUnit, volumeUnit, chargeUnit } }, 'Units saved');
+		const before = lastUnits ?? settings?.unitPreferences;
+		const after = { distanceUnit, volumeUnit, chargeUnit };
+		lastUnits = after;
+		void saveSettings({ unitPreferences: after }, 'Units saved').then(saved => {
+			if (saved && before) void offerVehicleSwitch(before, after);
+		});
 	}
 
 	function saveCurrency() {
@@ -476,3 +530,13 @@
 		</div>
 	{/if}
 </div>
+
+<ConfirmDialog
+	bind:open={unitSwitchOpen}
+	title={unitSwitch?.title ?? ''}
+	description={unitSwitch?.description ?? ''}
+	confirmLabel="Switch all"
+	cancelLabel="Only new vehicles"
+	destructive={false}
+	onConfirm={switchAll}
+/>

@@ -144,8 +144,29 @@ describe('UnitPreferencesCard', () => {
 		expect(onCurrencyChange).not.toHaveBeenCalled();
 
 		await pickCurrency('GBP – British Pound (£)');
+		await fireEvent.click(screen.getByRole('button', { name: 'Switch currency' }));
+		await settle();
 		expect(onCurrencyChange).toHaveBeenCalledOnce();
 		expect(currency()).toHaveTextContent('GBP – British Pound (£)');
+	});
+
+	test('a new currency says first that logged amounts are not converted', async () => {
+		const onCurrencyChange = vi.fn();
+		mount({ onCurrencyChange });
+
+		await pickCurrency('EUR – Euro (€)');
+		const dialog = screen.getByRole('alertdialog');
+		expect(dialog).toHaveTextContent('Switch to EUR – Euro (€)?');
+		expect(dialog).toHaveTextContent(
+			"Amounts you've already logged keep their numbers and are shown in € from now on. VROOM doesn't convert them."
+		);
+		expect(dialog).not.toHaveTextContent('rounded');
+		expect(onCurrencyChange).not.toHaveBeenCalled();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		await settle();
+		expect(onCurrencyChange).not.toHaveBeenCalled();
+		expect(currency()).toHaveTextContent('USD – US Dollar ($)');
 	});
 
 	test('switching to a currency without cents asks first, and Cancel keeps the old one', async () => {
@@ -155,6 +176,7 @@ describe('UnitPreferencesCard', () => {
 		await pickCurrency('JPY – Japanese Yen (¥)');
 		const dialog = screen.getByRole('alertdialog');
 		expect(dialog).toHaveTextContent('Switch to JPY – Japanese Yen (¥)?');
+		expect(dialog).toHaveTextContent('shown in ¥ from now on');
 		expect(dialog).toHaveTextContent('rounded to a whole number');
 		expect(onCurrencyChange).not.toHaveBeenCalled();
 
@@ -185,14 +207,20 @@ describe('UnitPreferencesCard', () => {
 		expect(currency()).toHaveTextContent('JPY – Japanese Yen (¥)');
 	});
 
-	test('moving to a currency with cents, or between two without, needs no confirmation', async () => {
+	test('moving to a currency with cents, or between two without, asks without the rounding warning', async () => {
 		const onCurrencyChange = vi.fn();
 		mount({ currencyUnit: 'JPY', onCurrencyChange });
 
-		await pickCurrency('KRW – South Korean Won (₩)');
-		await pickCurrency('EUR – Euro (€)');
-		expect(screen.queryByRole('alertdialog')).toBeNull();
+		for (const name of ['KRW – South Korean Won (₩)', 'EUR – Euro (€)']) {
+			await pickCurrency(name);
+			const dialog = screen.getByRole('alertdialog');
+			expect(dialog).toHaveTextContent("VROOM doesn't convert them.");
+			expect(dialog).not.toHaveTextContent('rounded');
+			await fireEvent.click(screen.getByRole('button', { name: 'Switch currency' }));
+			await settle();
+		}
 		expect(onCurrencyChange).toHaveBeenCalledTimes(2);
+		expect(currency()).toHaveTextContent('EUR – Euro (€)');
 	});
 
 	describe('business mileage rate', () => {
