@@ -393,6 +393,24 @@ describe('vehicle detail page overview', () => {
 		);
 	});
 
+	test('on desktop, where there is no More menu, the header offers New reminder beside Edit', async () => {
+		await mount();
+
+		const header = screen.getByRole('link', { name: 'New reminder' });
+		expect(header).toHaveAttribute('href', '/reminders/new?vehicleId=v1');
+		expect(header).toHaveClass('hidden', 'lg:inline-flex');
+	});
+
+	test('the desktop header offers no New reminder to a member who may not add reminders', async () => {
+		getVehicle.mockResolvedValue({
+			...EDITOR_VEHICLE,
+			rules: rules(...VIEWER_READS, ...EDITOR_WRITES, 'vehicle.write')
+		} as unknown as Vehicle);
+		await mount();
+
+		expect(screen.queryByRole('link', { name: 'New reminder' })).toBeNull();
+	});
+
 	test('an editor who may add reminders, but not edit the car, gets New reminder alone', async () => {
 		getVehicle.mockResolvedValue({
 			...EDITOR_VEHICLE,
