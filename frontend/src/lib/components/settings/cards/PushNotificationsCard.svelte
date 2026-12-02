@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { focusFirstButton } from '#lib/utils/focus.ts';
-	import { onMount, tick } from 'svelte';
+	import { onMount } from 'svelte';
 	import { LoaderCircle } from '@lucide/svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
+	import { readFlag, setFlag } from '#lib/utils/local-flag.ts';
 	import HowItWorks from '#lib/components/common/how-it-works.svelte';
-	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Switch } from '#lib/components/ui/switch/index.ts';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.ts';
 	import * as pushUtil from '#lib/utils/push.ts';
@@ -40,7 +41,7 @@
 			status = pushUtil.derivePushStatus({ supported, configured, permission, subscribed: !!sub });
 		} catch (e) {
 			status = 'error';
-			loadError = `Couldn't check notification status. ${userFacingErrorMessage(e)}`;
+			loadError = userFacingErrorMessage(e);
 		} finally {
 			isLoading = false;
 		}
@@ -48,22 +49,8 @@
 
 	onMount(loadStatus);
 
-	async function retryStatus() {
-		await loadStatus();
-		await tick();
-		focusFirstButton(content);
-	}
-
-	function isDisclosed(): boolean {
-		return typeof localStorage !== 'undefined' && localStorage.getItem(DISCLOSURE_KEY) === '1';
-	}
-
 	function acknowledgeDisclosure() {
-		try {
-			localStorage.setItem(DISCLOSURE_KEY, '1');
-		} catch {
-			// Storage may be unavailable (private mode); the disclosure is re-asked next time.
-		}
+		setFlag(DISCLOSURE_KEY);
 		showDisclosure = false;
 		void doEnable();
 	}
@@ -71,7 +58,7 @@
 	function onToggle(checked: boolean) {
 		if (isToggling) return;
 		if (checked) {
-			if (!isDisclosed()) {
+			if (!readFlag(DISCLOSURE_KEY)) {
 				showDisclosure = true;
 				return;
 			}
@@ -130,8 +117,13 @@
 	{:else if status === 'error'}
 		<div class="space-y-2" data-testid="push-error">
 			<p class="font-medium">Reminder notifications</p>
-			<p class="text-sm text-destructive" role="alert">{loadError}</p>
-			<Button variant="outline" onclick={retryStatus}>Retry</Button>
+			<LoadErrorCard
+				compact
+				title="Couldn't check notification status"
+				message={loadError ?? UNEXPECTED_FAILURE_MESSAGE}
+				onRetry={loadStatus}
+				onRecovered={() => focusFirstButton(content)}
+			/>
 		</div>
 	{:else}
 		<div class="flex items-center justify-between gap-4" data-testid="push-card">

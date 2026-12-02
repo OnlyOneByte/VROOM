@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
-	import { focusFirstButton } from '#lib/utils/focus.ts';
+	import { onMount } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -36,7 +36,6 @@
 	let isLoading = $state(true);
 	let notFound = $state(false);
 	let error = $state<string | null>(null);
-	let stateCard = $state<HTMLElement | null>(null);
 
 	async function loadProvider() {
 		const id = providerId;
@@ -89,8 +88,6 @@
 		isLoading = true;
 		error = null;
 		await loadProvider();
-		await tick();
-		focusFirstButton(stateCard);
 	}
 
 	function backToSettings() {
@@ -128,29 +125,21 @@
 					<LoaderCircle class="h-8 w-8 animate-spin text-primary" aria-hidden="true" />
 					<span class="sr-only">Loading storage</span>
 				</div>
-			{:else}
-				<div class="rounded-lg border bg-card p-6" bind:this={stateCard}>
-					<div role={notFound ? undefined : 'alert'}>
-						<div class="mb-4 flex items-center gap-3 text-destructive">
-							<CircleAlert class="h-5 w-5" aria-hidden="true" />
-							<p class="font-medium">
-								{notFound ? 'Storage not found' : "Couldn't load this storage"}
-							</p>
-						</div>
-						<p class="mb-4 text-sm text-muted-foreground">
-							{notFound
-								? 'It may have been removed. Go back to Backups and storage to see your storage.'
-								: error}
-						</p>
+			{:else if notFound}
+				<div class="rounded-lg border bg-card p-6">
+					<div class="mb-4 flex items-center gap-3 text-destructive">
+						<CircleAlert class="h-5 w-5" aria-hidden="true" />
+						<p class="font-medium">Storage not found</p>
 					</div>
-					{#if notFound}
-						<Button size="lg" variant="outline" onclick={backToSettings}>
-							Back to Backups and storage
-						</Button>
-					{:else}
-						<Button size="lg" onclick={retryLoad}>Retry</Button>
-					{/if}
+					<p class="mb-4 text-sm text-muted-foreground">
+						It may have been removed. Go back to Backups and storage to see your storage.
+					</p>
+					<Button size="lg" variant="outline" onclick={backToSettings}>
+						Back to Backups and storage
+					</Button>
 				</div>
+			{:else if error}
+				<LoadErrorCard title="Couldn't load this storage" message={error} onRetry={retryLoad} />
 			{/if}
 		</div>
 	</FormLayout>

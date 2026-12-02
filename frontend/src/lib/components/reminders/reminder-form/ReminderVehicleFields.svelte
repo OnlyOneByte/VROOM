@@ -4,6 +4,7 @@
 	import { FormFieldError } from '#lib/components/ui/form-field/index.ts';
 	import SplitConfigEditor from '#lib/components/expenses/split/SplitConfigEditor.svelte';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
+	import { addVehicleFirstTo } from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import type { Vehicle } from '#lib/types/index.ts';
 	import type { ReminderFormState } from './reminder-form-state.svelte';
 	import { parsedExpenseAmount } from './reminder-form-model';
@@ -24,7 +25,7 @@
 <div class="space-y-2">
 	<Label id="reminder-vehicles-label">Vehicles *</Label>
 	{#if vehicles.length === 0}
-		<p class="text-sm text-muted-foreground">Add a vehicle first to create a reminder.</p>
+		<p class="text-sm text-muted-foreground">{addVehicleFirstTo('create a reminder')}</p>
 	{:else}
 		<div
 			role="group"

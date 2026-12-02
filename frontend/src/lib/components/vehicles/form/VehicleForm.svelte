@@ -7,17 +7,9 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
-	import {
-		ArrowLeft,
-		Car,
-		Trash2,
-		LoaderCircle,
-		Fuel,
-		Zap,
-		Leaf,
-		CircleAlert
-	} from '@lucide/svelte';
+	import { ArrowLeft, Car, Trash2, LoaderCircle, Fuel, Zap, Leaf } from '@lucide/svelte';
 	import Button from '#lib/components/ui/button/button.svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import DatePicker from '#lib/components/common/date-picker.svelte';
 	import Input from '#lib/components/ui/input/input.svelte';
 	import MoneyInput from '#lib/components/common/MoneyInput.svelte';
@@ -728,14 +720,7 @@
 	{:else if loadError}
 		<div class="space-y-8">
 			{@render header()}
-			<div class="rounded-lg border bg-card p-6">
-				<div class="mb-4 flex items-center gap-3 text-destructive">
-					<CircleAlert class="h-5 w-5" />
-					<p class="font-medium">Couldn't load this vehicle</p>
-				</div>
-				<p class="mb-4 text-sm text-muted-foreground">{loadError}</p>
-				<Button size="lg" onclick={loadVehicle}>Retry</Button>
-			</div>
+			<LoadErrorCard title="Couldn't load this vehicle" message={loadError} onRetry={loadVehicle} />
 		</div>
 	{:else}
 		<div class="space-y-8">

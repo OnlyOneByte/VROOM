@@ -129,9 +129,8 @@ describe('PushNotificationsCard status', () => {
 	test('an unexpected error shows the message and retry reloads the status', async () => {
 		getVapidPublicKey.mockRejectedValueOnce(new NetworkError(new TypeError('Failed to fetch')));
 		await mount();
-		expect(screen.getByTestId('push-error')).toHaveTextContent(
-			`Couldn't check notification status. ${NETWORK_FAILURE_MESSAGE}`
-		);
+		expect(screen.getByRole('alert')).toHaveTextContent("Couldn't check notification status");
+		expect(screen.getByRole('alert')).toHaveTextContent(NETWORK_FAILURE_MESSAGE);
 
 		const retry = screen.getByRole('button', { name: 'Retry' });
 		expect(retry.className).toMatch(/(^|\s)h-10(\s|$)/);
@@ -163,16 +162,14 @@ describe('PushNotificationsCard status', () => {
 		await settle();
 
 		expect(screen.getByRole('button', { name: 'Retry' })).toHaveFocus();
-		expect(screen.getByRole('alert')).toHaveTextContent("Couldn't check notification status.");
+		expect(screen.getByRole('alert')).toHaveTextContent("Couldn't check notification status");
 		expect(getVapidPublicKey).toHaveBeenCalledTimes(2);
 	});
 
 	test('a non-Error failure falls back to a generic message', async () => {
 		push.getExistingSubscription.mockRejectedValue('boom');
 		await mount();
-		expect(screen.getByTestId('push-error')).toHaveTextContent(
-			`Couldn't check notification status. ${UNEXPECTED_FAILURE_MESSAGE}`
-		);
+		expect(screen.getByRole('alert')).toHaveTextContent(UNEXPECTED_FAILURE_MESSAGE);
 	});
 });
 

@@ -1,5 +1,7 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onMount } from 'svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
+	import { addVehicleFirstTo } from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import { focusFirstButton } from '#lib/utils/focus.ts';
 	import { Upload, LoaderCircle, CircleCheck, CircleAlert } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -52,19 +54,13 @@
 		try {
 			vehicles = await vehicleApi.getVehicles();
 		} catch (e) {
-			loadError = `Couldn't load your vehicles. ${userFacingErrorMessage(e)}`;
+			loadError = userFacingErrorMessage(e);
 		} finally {
 			isLoading = false;
 		}
 	}
 
 	onMount(loadVehicles);
-
-	async function retryVehicles() {
-		await loadVehicles();
-		await tick();
-		focusFirstButton(content);
-	}
 
 	async function handleFileChange(event: Event) {
 		const input = event.target as HTMLInputElement;
@@ -88,37 +84,47 @@
 	}
 </script>
 
-<div class="flex items-center justify-between gap-4 py-3" bind:this={content}>
-	<div class="min-w-0">
+{#if loadError}
+	<div class="space-y-2 py-3" bind:this={content}>
 		<p class="font-medium">Import CSV</p>
-		{#if loadError}
-			<p class="text-sm text-destructive" role="alert" data-testid="migrate-error">{loadError}</p>
-		{:else if !isLoading && vehicles.length === 0}
-			<p class="text-sm text-muted-foreground" data-testid="migrate-no-vehicle">
-				Add a vehicle first — imported entries need a vehicle to belong to.
-			</p>
-		{:else}
-			<p class="text-sm text-muted-foreground">
-				Your history from another app's export. Running it again won't create duplicates. Import CSV
-				on Expenses does the same, and also takes VROOM's own CSV or lets you match any CSV's
-				columns by hand.
-			</p>
+		<LoadErrorCard
+			compact
+			data-testid="migrate-error"
+			title="Couldn't load your vehicles"
+			message={loadError}
+			onRetry={loadVehicles}
+			onRecovered={() => focusFirstButton(content)}
+		/>
+	</div>
+{:else}
+	<div class="flex items-center justify-between gap-4 py-3" bind:this={content}>
+		<div class="min-w-0">
+			<p class="font-medium">Import CSV</p>
+			{#if !isLoading && vehicles.length === 0}
+				<p class="text-sm text-muted-foreground" data-testid="migrate-no-vehicle">
+					{addVehicleFirstTo('import your history')}
+				</p>
+			{:else}
+				<p class="text-sm text-muted-foreground">
+					Your history from another app's export. Running it again won't create duplicates. Import
+					CSV on Expenses does the same, and also takes VROOM's own CSV or lets you match any CSV's
+					columns by hand.
+				</p>
+			{/if}
+		</div>
+		{#if isLoading}
+			<LoaderCircle
+				class="h-5 w-5 animate-spin text-muted-foreground"
+				aria-hidden="true"
+				data-testid="migrate-loading"
+			/>
+		{:else if vehicles.length > 0}
+			<div class="shrink-0" data-testid="migrate-card">
+				<Button variant="outline" onclick={openDialog} data-testid="migrate-open">Import</Button>
+			</div>
 		{/if}
 	</div>
-	{#if isLoading}
-		<LoaderCircle
-			class="h-5 w-5 animate-spin text-muted-foreground"
-			aria-hidden="true"
-			data-testid="migrate-loading"
-		/>
-	{:else if loadError}
-		<Button variant="outline" onclick={retryVehicles}>Retry</Button>
-	{:else if vehicles.length > 0}
-		<div class="shrink-0" data-testid="migrate-card">
-			<Button variant="outline" onclick={openDialog} data-testid="migrate-open">Import</Button>
-		</div>
-	{/if}
-</div>
+{/if}
 
 <Dialog.Root bind:open={dialogOpen}>
 	<Dialog.Content class="sm:max-w-lg">

@@ -149,9 +149,8 @@ describe('MigrateFromTrackerCard card states', () => {
 	test('a vehicle load failure shows the message and Retry reloads', async () => {
 		getVehicles.mockRejectedValueOnce(new ApiError('SQLITE_BUSY: database is locked', 500));
 		await mount();
-		expect(screen.getByTestId('migrate-error')).toHaveTextContent(
-			`Couldn't load your vehicles. ${SERVER_FAILURE_MESSAGE}`
-		);
+		expect(screen.getByRole('alert')).toHaveTextContent("Couldn't load your vehicles");
+		expect(screen.getByRole('alert')).toHaveTextContent(SERVER_FAILURE_MESSAGE);
 		expect(screen.getByTestId('migrate-error')).not.toHaveTextContent('SQLITE_BUSY');
 		const retry = screen.getByRole('button', { name: 'Retry' });
 		expect(retry.className).toMatch(/(^|\s)h-10(\s|$)/);
@@ -171,22 +170,22 @@ describe('MigrateFromTrackerCard card states', () => {
 		await settle();
 
 		expect(screen.getByRole('button', { name: 'Retry' })).toHaveFocus();
-		expect(screen.getByRole('alert')).toHaveTextContent("Couldn't load your vehicles.");
+		expect(screen.getByRole('alert')).toHaveTextContent("Couldn't load your vehicles");
 		expect(getVehicles).toHaveBeenCalledTimes(2);
 	});
 
 	test('a non-Error rejection falls back to a generic load message', async () => {
 		getVehicles.mockRejectedValueOnce('boom');
 		await mount();
-		expect(screen.getByTestId('migrate-error')).toHaveTextContent(
-			`Couldn't load your vehicles. ${UNEXPECTED_FAILURE_MESSAGE}`
-		);
+		expect(screen.getByRole('alert')).toHaveTextContent(UNEXPECTED_FAILURE_MESSAGE);
 	});
 
 	test('with no vehicles it asks the user to add one first', async () => {
 		getVehicles.mockResolvedValue([]);
 		await mount();
-		expect(screen.getByTestId('migrate-no-vehicle')).toHaveTextContent('Add a vehicle first');
+		expect(screen.getByTestId('migrate-no-vehicle')).toHaveTextContent(
+			'Add a vehicle first to import your history.'
+		);
 		expect(screen.queryByTestId('migrate-open')).toBeNull();
 	});
 });
