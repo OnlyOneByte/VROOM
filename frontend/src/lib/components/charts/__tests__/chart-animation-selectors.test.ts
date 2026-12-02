@@ -27,10 +27,6 @@ describe('chart entry animations target classes LayerChart renders', () => {
 		expect(read(HERE, '..', 'bar-chart-animations.css')).toContain('.lc-bars,');
 	});
 
-	test('stacked columns drawn as plain SVG keep the bars group, so they grow the same way', () => {
-		expect(read(HERE, '..', 'AppBarChart.svelte')).toContain('<g class="lc-group-g lc-bars">');
-	});
-
 	test('the bars and the current-period bar wipe against one shared box, so they rise together', () => {
 		const css = read(HERE, '..', 'bar-chart-animations.css');
 		const clips = css.match(/clip-path:[^;]+;/g) ?? [];

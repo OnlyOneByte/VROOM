@@ -250,23 +250,20 @@ describe('C3 bar columns', () => {
 		expect(fit(scale)).toEqual(['Jan ’26', 'Jul ’26']);
 	});
 
-	test('a stack rounds only the top segment that has a value', async () => {
+	test('a stack leaves rounding to its own columns: layerchart gets square bars and plain series', async () => {
+		const series = [
+			{ key: 'fuel', label: 'Fuel', color: 'var(--chart-1)' },
+			{ key: 'upkeep', label: 'Upkeep', color: 'var(--chart-2)' }
+		];
 		await mount({
 			...SINGLE,
 			y: undefined,
 			seriesLayout: 'stack',
 			data: [{ date: new Date(2026, 5, 1), fuel: 700, upkeep: 0 }],
-			series: [
-				{ key: 'fuel', label: 'Fuel', color: 'var(--chart-1)' },
-				{ key: 'upkeep', label: 'Upkeep', color: 'var(--chart-2)' }
-			]
+			series
 		});
 		expect(barsConfig()['rounded']).toBe('none');
-		const series = seen.chart?.['series'] as Array<{ props: { rounded: (row: Props) => string } }>;
-		const row = { fuel: 700, upkeep: 0 };
-		expect(series[0]?.props.rounded(row)).toBe('top');
-		expect(series[1]?.props.rounded(row)).toBe('top');
-		expect(series[0]?.props.rounded({ fuel: 700, upkeep: 40 })).toBe('none');
+		expect(seen.chart?.['series']).toEqual(series);
 	});
 
 	test('several series with no layout are grouped, never drawn over each other', async () => {

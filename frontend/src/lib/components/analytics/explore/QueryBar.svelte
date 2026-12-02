@@ -241,7 +241,7 @@
 <div class="relative max-sm:-mx-4">
 	<div
 		bind:this={bar}
-		class="flex items-center gap-2 max-sm:snap-x max-sm:overflow-x-auto max-sm:px-4 max-sm:py-1 max-sm:[scrollbar-width:none] max-sm:[&_button]:shrink-0 max-sm:[&_button]:snap-start max-sm:[&_button]:scroll-ml-4 sm:flex-wrap"
+		class="flex items-center gap-2 max-sm:snap-x max-sm:overflow-x-auto max-sm:px-4 max-sm:py-1 max-sm:[scrollbar-width:none] max-sm:[&>*>button]:shrink-0 max-sm:[&>*>button]:snap-start max-sm:[&>*>button]:scroll-ml-4 max-sm:[&>button]:shrink-0 max-sm:[&>button]:snap-start max-sm:[&>button]:scroll-ml-4 sm:flex-wrap"
 		role="group"
 		aria-label="Chart options"
 	>
