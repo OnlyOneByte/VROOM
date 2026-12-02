@@ -128,6 +128,25 @@ describe('the Garage', () => {
 		);
 	});
 
+	test('the intro names the distance unit from Settings', async () => {
+		const { settingsStore } = await import('#lib/stores/settings.svelte.ts');
+		const units = vi.spyOn(settingsStore, 'unitPreferences', 'get').mockReturnValue({
+			distanceUnit: 'kilometers',
+			volumeUnit: 'liters',
+			chargeUnit: 'kwh'
+		});
+		try {
+			render(Page);
+			expect(
+				await screen.findByText(
+					'Running costs over the last 30 days. Open a car for its all-in cost per km.'
+				)
+			).toBeInTheDocument();
+		} finally {
+			units.mockRestore();
+		}
+	});
+
 	test('a car with no cost per mile gets one note under the list saying why, for 30 days', async () => {
 		render(Page);
 		expect(await screen.findByTestId('no-per-distance-note')).toHaveTextContent(
