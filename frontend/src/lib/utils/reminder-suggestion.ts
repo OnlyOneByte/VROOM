@@ -8,11 +8,14 @@ interface ServicePreset {
 	kilometers?: number;
 }
 
-const has = (...words: string[]) => (text: string) => words.some(word => text.includes(word));
+const has =
+	(...words: string[]) =>
+	(text: string) =>
+		words.some(word => text.includes(word));
 
 const SERVICE_PRESETS: ServicePreset[] = [
 	{
-		matches: (text, tags) => tags.includes('oil-change') || has('oil', 'lube')(text),
+		matches: (text, tags) => tags.includes('oil-change') || /\b(oil|lube)\b/.test(text),
 		months: 6,
 		miles: 5000,
 		kilometers: 8000

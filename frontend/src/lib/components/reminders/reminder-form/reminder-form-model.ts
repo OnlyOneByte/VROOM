@@ -106,8 +106,7 @@ export function draftPresetFromQuery(
 	const name = params.get('name')?.trim();
 	return {
 		...(name && { name }),
-		...(vehicleId &&
-			vehicles.some(v => v.id === vehicleId) && { selectedVehicleIds: [vehicleId] }),
+		...(vehicleId && vehicles.some(v => v.id === vehicleId) && { selectedVehicleIds: [vehicleId] }),
 		...(months &&
 			(months === '12'
 				? { frequency: 'yearly' as const }

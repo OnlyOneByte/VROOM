@@ -287,6 +287,21 @@
 		margin-right: 1.5rem !important;
 	}
 
+	[data-sonner-toast]:has([data-cancel]) {
+		flex-wrap: wrap !important;
+		row-gap: 0.25rem !important;
+	}
+
+	[data-sonner-toast]:has([data-cancel]) [data-content] {
+		flex: 1 1 calc(100% - 3rem) !important;
+		padding-right: 1.5rem;
+	}
+
+	[data-sonner-toast] [data-cancel] {
+		margin-left: auto !important;
+		margin-right: 0.5rem !important;
+	}
+
 	[data-sonner-toast] [data-button]:focus-visible,
 	[data-sonner-toast] [data-close-button]:focus-visible {
 		outline: 2px solid var(--bar-on) !important;

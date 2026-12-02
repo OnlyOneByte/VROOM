@@ -31,6 +31,12 @@ describe('suggestReminder', () => {
 		).toMatchObject({ months: 12 });
 	});
 
+	test('a word that only contains "oil" is not an oil change', () => {
+		const suggestion = suggestReminder(service({ description: 'Coil pack' }), 'miles');
+		expect(suggestion).toMatchObject({ months: 12 });
+		expect(suggestion).not.toHaveProperty('distance');
+	});
+
 	test.each([
 		['Tire rotation', 6, 6000],
 		['Rotate tyres', 6, 6000],
