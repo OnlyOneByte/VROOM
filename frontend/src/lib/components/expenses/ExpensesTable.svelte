@@ -203,7 +203,13 @@
 	function deleteExpense(): Promise<void> {
 		const expense = expenseToDelete;
 		const refresh = onDelete;
-		if (expense && refresh) scheduleDelete(expense, () => refresh(expense));
+		if (expense && refresh) {
+			scheduleDelete(
+				expense,
+				() => refresh(expense),
+				vehicleMap.get(expense.vehicleId)?.vehicleType
+			);
+		}
 		return Promise.resolve();
 	}
 </script>

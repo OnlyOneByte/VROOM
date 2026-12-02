@@ -42,11 +42,13 @@ describe('Undo on the Saved toast after the add has synced', () => {
 	test('deletes by the server id, with no second create request', async () => {
 		rememberSynced({ ...queued, serverId: 'srv-1' });
 
-		await undoAdd({ clientId: 'client-1', payload });
+		await undoAdd({ clientId: 'client-1', vehicleType: 'electric', payload });
 
 		expect(expenseApi.createExpense).not.toHaveBeenCalled();
 		expect(scheduleDelete).toHaveBeenCalledWith(
-			expect.objectContaining({ id: 'srv-1', amount: 12 })
+			expect.objectContaining({ id: 'srv-1', amount: 12 }),
+			undefined,
+			'electric'
 		);
 		expect(recentlySynced()).toEqual([]);
 	});
@@ -58,6 +60,6 @@ describe('Undo on the Saved toast after the add has synced', () => {
 		await undoAdd({ clientId: 'client-2', payload });
 
 		expect(expenseApi.createExpense).toHaveBeenCalledWith(payload, 'client-2');
-		expect(scheduleDelete).toHaveBeenCalledWith(saved);
+		expect(scheduleDelete).toHaveBeenCalledWith(saved, undefined, undefined);
 	});
 });

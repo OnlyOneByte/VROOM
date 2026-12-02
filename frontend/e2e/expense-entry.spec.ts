@@ -298,7 +298,7 @@ test.describe('Expense list', () => {
 		await first.getByRole('button', { name: 'Delete', exact: true }).click();
 
 		const dialog = page.getByRole('alertdialog', { name: 'Delete expense?' });
-		await expect(dialog.getByText(/You can undo it for 5 seconds\./)).toBeVisible();
+		await expect(dialog.getByText(/You can undo it for 8 seconds\./)).toBeVisible();
 		const described = await dialog.getByText(/Costco fill-up|Oil change/).textContent();
 		await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
 
@@ -318,17 +318,17 @@ test.describe('Expense list', () => {
 		await page.getByRole('button', { name: 'Undo' }).click();
 		await expect(row).toHaveCount(1);
 
-		await page.waitForTimeout(6000);
+		await page.waitForTimeout(9000);
 		expect(deleted).toEqual([]);
 		await expect(row).toHaveCount(1);
 	});
 
-	test('without Undo the DELETE goes out once the 5 s are up', async ({ page }) => {
+	test('without Undo the DELETE goes out once the 8 s are up', async ({ page }) => {
 		const { deleted, row, path } = await deleteFirstExpense(page);
 
 		await expect(row).toHaveCount(0);
 		expect(deleted).toEqual([]);
-		await expect.poll(() => deleted, { timeout: 10_000 }).toEqual([path]);
+		await expect.poll(() => deleted, { timeout: 15_000 }).toEqual([path]);
 		await expect(row).toHaveCount(0);
 	});
 
