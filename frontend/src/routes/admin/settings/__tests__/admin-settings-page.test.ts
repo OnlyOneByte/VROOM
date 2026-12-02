@@ -133,6 +133,39 @@ describe('Server settings features', () => {
 			screen.getByText('Your role can see these settings but not change them.')
 		).toBeInTheDocument();
 	});
+
+	test('while a change saves, it says so and both switches wait', async () => {
+		api.serverRules.mockResolvedValue(rulesWith('server.settings.read', 'server.settings.write'));
+		let finish = (_: unknown) => {};
+		changeFeatures.mockImplementation(() => new Promise(resolve => (finish = resolve)));
+		render(ServerPage);
+		const demo = await screen.findByRole('switch', { name: 'Demo garage' });
+		await fireEvent.click(demo);
+		expect(await screen.findByRole('status')).toHaveTextContent('Saving…');
+		expect(demo).toBeDisabled();
+		expect(screen.getByRole('switch', { name: 'Community stats' })).toBeDisabled();
+		finish({
+			environment: [],
+			features: { ...features.current, demoGarage: { enabled: true, locked: false } }
+		});
+		await waitFor(() => expect(demo).toBeEnabled());
+		expect(screen.queryByRole('status')).toBeNull();
+	});
+
+	test('features show a placeholder while loading, and stay when sign-up settings fail', async () => {
+		api.serverRules.mockResolvedValue(
+			rulesWith('server.signup.manage', 'server.settings.read', 'server.settings.write')
+		);
+		api.getSettings.mockRejectedValue(new Error('offline'));
+		let respond = (_: { name: string; state: 'set' }[]) => {};
+		environment.mockImplementation(() => new Promise(resolve => (respond = resolve)));
+		render(ServerPage);
+		expect(await screen.findByTestId('features-loading')).toBeInTheDocument();
+		respond([]);
+		expect(await screen.findByRole('switch', { name: 'Demo garage' })).toBeInTheDocument();
+		expect(screen.getByText("Couldn't load the server settings")).toBeInTheDocument();
+		expect(screen.queryByTestId('features-loading')).toBeNull();
+	});
 });
 
 describe('Server settings page', () => {

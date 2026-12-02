@@ -6,7 +6,7 @@ import { auditEvents, serverSettings, users } from '../../../db/schema';
 import { assignServerRole } from '../../../permissions/grants';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { createInvitee } from '../../../test-helpers/invitee';
-import { DEMO_USER_ID, isDemoAvailable } from '../../auth/demo';
+import { DEMO_USER_ID, isDemoAvailable, prepareDemoGarage } from '../../auth/demo';
 import {
   demoGarageEnabled,
   forgetServerFeaturesForTests,
@@ -167,6 +167,21 @@ describe('changing server features', () => {
     await featuresOf(await change({ demoGarage: false }));
     await until(async () => (await demoAccount()) === 0);
     expect(isDemoAvailable()).toBe(false);
+  });
+
+  test('switching the demo garage quickly ends in the state last chosen', async () => {
+    demo.enabled = false;
+    demo.locked = false;
+    for (const demoGarage of [true, false, true, false]) {
+      await featuresOf(await change({ demoGarage }));
+    }
+    await prepareDemoGarage();
+    expect(await demoAccount()).toBe(0);
+    expect(isDemoAvailable()).toBe(false);
+    await featuresOf(await change({ demoGarage: true }));
+    await prepareDemoGarage();
+    expect(await demoAccount()).toBe(1);
+    expect(isDemoAvailable()).toBe(true);
   });
 
   test('turning community stats off stops serving comparisons to members', async () => {

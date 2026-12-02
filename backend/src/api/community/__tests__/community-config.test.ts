@@ -63,7 +63,7 @@ describe('community stats server settings', () => {
     expect(config()).toMatchObject({
       mode: 'local',
       minGroup: 30,
-      enabled: false,
+      modeLocked: false,
     });
   });
 });
