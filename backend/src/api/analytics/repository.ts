@@ -1621,7 +1621,12 @@ export class AnalyticsRepository {
         .from(expenses)
         .innerJoin(vehicles, eq(expenses.vehicleId, vehicles.id))
         .where(and(...conditions))
-        .orderBy(asc(expenses.vehicleId), asc(expenses.date), asc(expenses.mileage));
+        .orderBy(
+          asc(expenses.vehicleId),
+          asc(expenses.date),
+          asc(expenses.mileage),
+          asc(expenses.id)
+        );
       if (rows.length < 2) return [];
       const vehicleUnitsMap = await this.getAllVehicleUnits(userId);
       const points: FuelEfficiencyPoint[] = [];
