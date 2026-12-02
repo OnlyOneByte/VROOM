@@ -104,7 +104,8 @@ test.describe('Fleet overview', () => {
 			updatedAt: '2023-01-01T12:00:00.000Z'
 		}));
 		await page.route(
-			url => url.pathname === '/api/v1/expenses' && url.searchParams.get('category') === 'financial',
+			url =>
+				url.pathname === '/api/v1/expenses' && url.searchParams.get('category') === 'financial',
 			route => fulfillPage(route, paid)
 		);
 		await page.route(
