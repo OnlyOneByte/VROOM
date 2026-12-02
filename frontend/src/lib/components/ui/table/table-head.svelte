@@ -11,11 +11,6 @@
 	}: WithElementRef<HTMLThAttributes> = $props();
 </script>
 
-<th
-	bind:this={ref}
-	data-slot="table-head"
-	class={cn(tableClasses.head, className)}
-	{...restProps}
->
+<th bind:this={ref} data-slot="table-head" class={cn(tableClasses.head, className)} {...restProps}>
 	{@render children?.()}
 </th>

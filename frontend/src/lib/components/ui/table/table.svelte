@@ -12,12 +12,7 @@
 </script>
 
 <div data-slot="table-container" class={tableClasses.container}>
-	<table
-		bind:this={ref}
-		data-slot="table"
-		class={cn(tableClasses.table, className)}
-		{...restProps}
-	>
+	<table bind:this={ref} data-slot="table" class={cn(tableClasses.table, className)} {...restProps}>
 		{@render children?.()}
 	</table>
 </div>
