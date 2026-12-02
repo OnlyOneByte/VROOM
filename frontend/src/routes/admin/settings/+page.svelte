@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import AdminShell from '#lib/components/admin/AdminShell.svelte';
@@ -17,7 +18,10 @@
 			settings = await signupApi.getSettings();
 		} catch (e) {
 			loadError = userFacingErrorMessage(e);
+			return;
 		}
+		await tick();
+		if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
 	}
 </script>
 

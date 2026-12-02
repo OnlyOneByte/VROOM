@@ -793,7 +793,7 @@ removing `default` turns it off.
 
 ## Who can join
 
-An admin chooses who can create an account. The setting lives in Settings → Server, shown to admins only (API: `/api/v1/admin/signup`). `SIGNUP_MODE` and `SIGNUP_ALLOWED_DOMAINS` override it and lock it.
+An admin chooses who can create an account. The setting lives in More → Admin → Server settings (`/admin/settings`), shown to admins only (API: `/api/v1/admin/signup`). `SIGNUP_MODE` and `SIGNUP_ALLOWED_DOMAINS` override it and lock it.
 
 | Mode | A new sign-in creates an account when |
 |---|---|
@@ -934,7 +934,7 @@ or a home server you share:
 
 - **Reach:** Cloudflare Tunnel with no published ports, or a VPS where only 443 is open, and only
   to Cloudflare's published ranges. Never forward 3000 or 3001 directly.
-- **Who can sign in:** set sign-up to invite only, approval or closed in Settings → Server, or
+- **Who can sign in:** set sign-up to invite only, approval or closed in Admin → Server settings, or
   with `SIGNUP_MODE` (see [Who can join](#who-can-join)). A new server starts in invite only, but
   one upgraded from an earlier version keeps open sign-up.
 - **Environment:**

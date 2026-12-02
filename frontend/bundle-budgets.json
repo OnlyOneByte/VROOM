@@ -4,7 +4,7 @@
 	"default": 200,
 	"routes": {
 		"/": 126,
-		"/admin": 122,
+		"/admin": 128,
 		"/admin/roles": 164,
 		"/admin/settings": 164,
 		"/admin/users": 166,

@@ -13,11 +13,12 @@
 	interface Props {
 		account: ServerAccount | null;
 		adminRole: { id: string; name: string } | null;
+		canManageRoles: boolean;
 		onClose: () => void;
 		onChanged: () => Promise<void>;
 	}
 
-	let { account, adminRole, onClose, onChanged }: Props = $props();
+	let { account, adminRole, canManageRoles, onClose, onChanged }: Props = $props();
 
 	const wide = new MediaQuery('min-width: 64rem');
 	let confirmDisable = $state(false);
@@ -38,6 +39,7 @@
 			await onChanged();
 		} catch (error) {
 			handleErrorWithNotification(error, failure);
+			throw error;
 		}
 	}
 
@@ -45,7 +47,9 @@
 		if (!account || busy) return;
 		busy = 'enable';
 		const id = account.id;
-		await run(() => adminApi.enable(id), `${name} can sign in again`, "Couldn't turn it on");
+		await run(() => adminApi.enable(id), `${name} can sign in again`, "Couldn't turn it on").catch(
+			() => false
+		);
 		busy = null;
 	}
 
@@ -70,18 +74,21 @@
 		const { id } = account;
 		const roleId = adminRole.id;
 		busy = 'role';
-		await run(
-			() =>
-				makeAdmin ? adminApi.addServerRole(id, roleId) : adminApi.removeServerRole(id, roleId),
-			makeAdmin ? `${name} is now an admin` : `${name} is no longer an admin`,
-			"Couldn't change the role"
-		);
-		busy = null;
+		try {
+			await run(
+				() =>
+					makeAdmin ? adminApi.addServerRole(id, roleId) : adminApi.removeServerRole(id, roleId),
+				makeAdmin ? `${name} is now an admin` : `${name} is no longer an admin`,
+				"Couldn't change the role"
+			);
+		} finally {
+			busy = null;
+		}
 	}
 
 	function onRoleChange(next: 'member' | 'admin') {
 		if (next === 'admin') confirmAdmin = true;
-		else void setAdmin(false);
+		else void setAdmin(false).catch(() => false);
 	}
 </script>
 
@@ -135,7 +142,7 @@
 					aria-labelledby="manage-role-title"
 				>
 					<h3 id="manage-role-title" class="text-sm font-medium">Role on this server</h3>
-					{#if adminRole}
+					{#if adminRole && canManageRoles}
 						<Segmented
 							value={admin ? 'admin' : 'member'}
 							options={[
@@ -147,7 +154,7 @@
 							onValueChange={onRoleChange}
 						/>
 					{:else}
-						<p class="text-sm text-muted-foreground">{roleLabel}</p>
+						<p class="text-sm text-muted-foreground">{admin ? adminRole?.name : roleLabel}</p>
 					{/if}
 				</section>
 

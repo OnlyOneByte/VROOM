@@ -11,6 +11,7 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Input } from '#lib/components/ui/input/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
+	import * as Table from '#lib/components/ui/table/index.ts';
 	import { adminApi, type ServerAccount } from '#lib/services/admin-api.ts';
 	import { permissionApi } from '#lib/services/permission-api.ts';
 	import { signupApi } from '#lib/services/signup-api.ts';
@@ -47,6 +48,7 @@
 	let adminRole = $state<{ id: string; name: string } | null>(null);
 	let canManage = $state(false);
 	let canApprove = $state(false);
+	let canManageRoles = $state(false);
 	let query = $state('');
 	let filter = $state<AccountFilter>('all');
 	let managingId = $state<string | null>(null);
@@ -84,8 +86,9 @@
 	function start(rules: PackedRules) {
 		canManage = can(rules, 'server.users.manage');
 		canApprove = can(rules, 'server.signup.manage');
+		canManageRoles = can(rules, 'server.roles.manage');
 		void loadAccounts();
-		if (can(rules, 'server.roles.manage')) void loadAdminRole();
+		void loadAdminRole();
 	}
 
 	async function approve(account: ServerAccount) {
@@ -110,7 +113,12 @@
 	async function reject() {
 		const account = rejecting;
 		if (!account) return;
-		await signupApi.reject(account.id);
+		try {
+			await signupApi.reject(account.id);
+		} catch (e) {
+			appStore.showError(`Couldn't remove ${account.email}. ${userFacingErrorMessage(e)}`);
+			throw e;
+		}
 		appStore.showSuccess(`Removed ${account.email}`);
 		await loadAccounts();
 	}
@@ -248,36 +256,40 @@
 					{query.trim() ? 'No account matches that search.' : 'No accounts here.'}
 				</p>
 			{:else if wide.current}
-				<table class="w-full text-sm" data-testid="users-table">
-					<thead class="text-left text-xs text-muted-foreground">
-						<tr class="border-b border-border">
-							<th scope="col" class="py-2 font-medium">Person</th>
-							<th scope="col" class="py-2 font-medium">Role</th>
-							<th scope="col" class="py-2 font-medium">Sign-in</th>
-							<th scope="col" class="py-2 pr-4 text-right font-medium">Vehicles</th>
-							<th scope="col" class="py-2 pr-4 text-right font-medium">Last active</th>
-							<th scope="col" class="py-2"><span class="sr-only">Actions</span></th>
-						</tr>
-					</thead>
-					<tbody class="divide-y divide-border">
+				<Table.Root data-testid="users-table">
+					<Table.Header>
+						<Table.Row>
+							<Table.Head scope="col" class="text-muted-foreground">Person</Table.Head>
+							<Table.Head scope="col" class="text-muted-foreground">Role</Table.Head>
+							<Table.Head scope="col" class="text-muted-foreground">Sign-in</Table.Head>
+							<Table.Head scope="col" class="text-right text-muted-foreground">Vehicles</Table.Head>
+							<Table.Head scope="col" class="text-right text-muted-foreground">
+								Last active
+							</Table.Head>
+							<Table.Head scope="col"><span class="sr-only">Actions</span></Table.Head>
+						</Table.Row>
+					</Table.Header>
+					<Table.Body>
 						{#each shown as account (account.id)}
-							<tr>
-								<td class="py-3 pr-4">
+							<Table.Row>
+								<Table.Cell class="py-3">
 									<span class="block font-medium">
 										{accountName(account)}
 										{#if you(account)}<span class="font-normal">(you)</span>{/if}
 									</span>
 									<span class="block text-xs text-muted-foreground">{account.email}</span>
-								</td>
-								<td class="py-3 pr-4">{@render roleBadge(account)}</td>
-								<td class="py-3 pr-4">{signInLabel(account)}</td>
-								<td class="py-3 pr-4 text-right tabular-nums">{vehiclesLabel(account)}</td>
-								<td class="py-3 pr-4 text-right">{lastActive(account)}</td>
-								<td class="py-3 text-right">{@render rowAction(account)}</td>
-							</tr>
+								</Table.Cell>
+								<Table.Cell class="py-3">{@render roleBadge(account)}</Table.Cell>
+								<Table.Cell class="py-3">{signInLabel(account)}</Table.Cell>
+								<Table.Cell class="py-3 text-right tabular-nums">
+									{vehiclesLabel(account)}
+								</Table.Cell>
+								<Table.Cell class="py-3 text-right">{lastActive(account)}</Table.Cell>
+								<Table.Cell class="py-3 text-right">{@render rowAction(account)}</Table.Cell>
+							</Table.Row>
 						{/each}
-					</tbody>
-				</table>
+					</Table.Body>
+				</Table.Root>
 			{:else}
 				<ul class="divide-y divide-border" data-testid="users-list">
 					{#each shown as account (account.id)}
@@ -317,6 +329,7 @@
 <ManageAccountSheet
 	account={managing}
 	{adminRole}
+	{canManageRoles}
 	onClose={() => (managingId = null)}
 	onChanged={loadAccounts}
 />

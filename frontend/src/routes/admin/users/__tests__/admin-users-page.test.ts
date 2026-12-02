@@ -20,11 +20,12 @@ const signup = vi.hoisted(() => ({
 }));
 const roles = vi.hoisted(() => vi.fn());
 const showSuccess = vi.hoisted(() => vi.fn());
+const showError = vi.hoisted(() => vi.fn());
 
 vi.mock('#lib/services/admin-api.ts', () => ({ adminApi: admin }));
 vi.mock('#lib/services/signup-api.ts', () => ({ signupApi: signup }));
 vi.mock('#lib/services/permission-api.ts', () => ({ permissionApi: { roles } }));
-vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore: { showSuccess, showError: vi.fn() } }));
+vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore: { showSuccess, showError } }));
 vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: { user: { id: 'me' } } }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/admin/users') } }));
@@ -192,20 +193,60 @@ describe('Users page', () => {
 		await waitFor(() => expect(admin.removeServerRole).toHaveBeenCalledWith('jordan', 'r-admin'));
 	});
 
-	test('without role management the role is read-only and roles are never fetched', async () => {
+	test('without role management the role is read-only but still uses the renamed admin role', async () => {
 		signup.serverRules.mockResolvedValue(
 			packRules(
 				['server.users.read', 'server.users.manage'].map(action => ({ action, subject: 'all' }))
 			) as PackedRules
 		);
+		roles.mockResolvedValue([
+			{ id: 'r-admin', key: 'admin', name: 'Boss', builtIn: true, permissions: [], holders: 1 }
+		]);
+		admin.listAccounts.mockResolvedValue([
+			account('me', { roles: ['Boss', 'Member'] }),
+			account('lee', { roles: ['Boss', 'Member'] }),
+			account('sam')
+		]);
 		render(UsersPage);
 		await screen.findByTestId('users-table');
+		expect(await screen.findByRole('button', { name: /^Admins 2/ })).toBeInTheDocument();
 		expect(screen.queryByRole('link', { name: /Invite people/ })).toBeNull();
 		expect(screen.queryByRole('button', { name: /^Approve/ })).toBeNull();
-		await fireEvent.click(screen.getByRole('button', { name: 'Manage sam@example.com' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Manage lee@example.com' }));
 		const sheet = await screen.findByTestId('manage-account');
 		expect(within(sheet).queryByRole('radio')).toBeNull();
-		expect(roles).not.toHaveBeenCalled();
+		expect(within(sheet).getAllByText('Boss').length).toBeGreaterThan(0);
+	});
+
+	test('a failed reject says so and keeps the question open', async () => {
+		signup.reject.mockRejectedValue(new Error('offline'));
+		render(UsersPage);
+		await screen.findByTestId('users-table');
+		await fireEvent.click(screen.getByRole('button', { name: 'Reject riley@example.com' }));
+		const confirm = await screen.findByRole('alertdialog');
+		await fireEvent.click(within(confirm).getByRole('button', { name: 'Reject' }));
+		await waitFor(() =>
+			expect(showError).toHaveBeenCalledWith(expect.stringMatching(/^Couldn't remove riley@/))
+		);
+		expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+		expect(showSuccess).not.toHaveBeenCalled();
+	});
+
+	test('a failed turn-off keeps the question open for another try', async () => {
+		admin.disable.mockRejectedValue(new Error('offline'));
+		render(UsersPage);
+		await screen.findByTestId('users-table');
+		await fireEvent.click(screen.getByRole('button', { name: 'Manage sam@example.com' }));
+		const sheet = await screen.findByTestId('manage-account');
+		await fireEvent.click(within(sheet).getByRole('button', { name: 'Turn off' }));
+		const confirm = await screen.findByRole('alertdialog');
+		await fireEvent.click(within(confirm).getByRole('button', { name: 'Turn off' }));
+		await waitFor(() => expect(admin.disable).toHaveBeenCalled());
+		await waitFor(() =>
+			expect(within(confirm).getByRole('button', { name: 'Turn off' })).toBeEnabled()
+		);
+		expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+		expect(showSuccess).not.toHaveBeenCalled();
 	});
 
 	test('someone who may only see accounts gets no actions', async () => {

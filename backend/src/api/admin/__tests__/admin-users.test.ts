@@ -181,10 +181,13 @@ describe('listing accounts', () => {
           status: 'declined',
         },
       ]);
+    await assignServerRole(db(), sharee.id, 'admin');
 
     const res = await admin('GET', '/api/v1/admin/users');
     const listed = ((await res.json()) as { data: Record<string, unknown>[] }).data;
+    expect(listed.filter((row) => row.id === sharee.id)).toHaveLength(1);
     expect(listed.find((row) => row.id === sharee.id)).toMatchObject({
+      roles: ['Admin', 'Member'],
       vehicleCount: 0,
       sharedVehicleCount: 1,
       sessionCount: 1,

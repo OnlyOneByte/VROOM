@@ -56,6 +56,21 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('Server settings page', () => {
+	test('a link to #server-invites scrolls to the invites once the page has loaded', async () => {
+		const original = Element.prototype.scrollIntoView;
+		const scrolled = vi.fn();
+		Element.prototype.scrollIntoView = scrolled;
+		location.hash = '#server-invites';
+		try {
+			render(ServerPage);
+			await waitFor(() => expect(scrolled).toHaveBeenCalled());
+			expect(scrolled.mock.contexts[0]).toBe(document.getElementById('server-invites'));
+		} finally {
+			location.hash = '';
+			Element.prototype.scrollIntoView = original;
+		}
+	});
+
 	test('someone who does not manage sign-up is told so and nothing else loads', async () => {
 		api.serverRules.mockResolvedValue([]);
 		render(ServerPage);
