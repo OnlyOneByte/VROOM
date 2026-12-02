@@ -9,6 +9,7 @@ import {
   sessions,
   userProviders,
   users,
+  vehicleShares,
 } from '../../../db/schema';
 import { assignServerRole, keepingARoleManager } from '../../../permissions/grants';
 import {
@@ -160,6 +161,26 @@ describe('listing accounts', () => {
       ]);
     const expired = await createInvitee(ctx, 'expired');
     await db().update(sessions).set({ expiresAt: 1 }).where(eq(sessions.userId, expired.id));
+    const otherCar = await seedVehicle(ctx);
+    const thirdCar = await seedVehicle(ctx);
+    await db()
+      .insert(vehicleShares)
+      .values([
+        {
+          vehicleId: otherCar,
+          ownerId: ctx.user.id,
+          sharedWithId: sharee.id,
+          level: 'viewer',
+          status: 'pending',
+        },
+        {
+          vehicleId: thirdCar,
+          ownerId: ctx.user.id,
+          sharedWithId: sharee.id,
+          level: 'viewer',
+          status: 'declined',
+        },
+      ]);
 
     const res = await admin('GET', '/api/v1/admin/users');
     const listed = ((await res.json()) as { data: Record<string, unknown>[] }).data;
@@ -170,7 +191,7 @@ describe('listing accounts', () => {
       signInMethods: ['github', 'google'],
     });
     expect(listed.find((row) => row.id === ctx.user.id)).toMatchObject({
-      vehicleCount: 1,
+      vehicleCount: 3,
       sharedVehicleCount: 0,
     });
     expect(listed.find((row) => row.id === expired.id)).toMatchObject({ sessionCount: 0 });
@@ -387,6 +408,39 @@ describe('signing an account out everywhere', () => {
     expect(await eventKinds(member.id)).toEqual(['signed_out_by_admin']);
     const fresh = await requestAs(ctx, member.id);
     expect((await fresh.request('GET', '/api/v1/vehicles')).status).toBe(200);
+  });
+
+  test('counts only sessions that had not expired as ended', async () => {
+    const member = await createInvitee(ctx, 'half-expired');
+    await requestAs(ctx, member.id);
+    const [stale] = await db()
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(eq(sessions.userId, member.id));
+    await db()
+      .update(sessions)
+      .set({ expiresAt: 1 })
+      .where(eq(sessions.id, stale?.id ?? ''));
+
+    const res = await admin('POST', `/api/v1/admin/users/${member.id}/sessions/end`);
+    expect(((await res.json()) as { data: unknown }).data).toEqual({ id: member.id, ended: 1 });
+    expect(await sessionCountOf(member.id)).toBe(0);
+    const [row] = await db()
+      .select({ details: auditEvents.details })
+      .from(auditEvents)
+      .where(eq(auditEvents.targetId, member.id));
+    const details = typeof row?.details === 'string' ? JSON.parse(row.details) : row?.details;
+    expect(details).toEqual({ count: 1 });
+  });
+
+  test('an account whose sessions had all expired records nothing', async () => {
+    const member = await createInvitee(ctx, 'all-expired');
+    await db().update(sessions).set({ expiresAt: 1 }).where(eq(sessions.userId, member.id));
+    const res = await admin('POST', `/api/v1/admin/users/${member.id}/sessions/end`);
+    expect(((await res.json()) as { data: unknown }).data).toEqual({ id: member.id, ended: 0 });
+    expect(await sessionCountOf(member.id)).toBe(0);
+    expect(await auditActions(member.id)).toEqual([]);
+    expect(await eventKinds(member.id)).toEqual([]);
   });
 
   test('an account with no sessions records nothing', async () => {
