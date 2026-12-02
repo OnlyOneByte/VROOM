@@ -9,6 +9,7 @@ import { RESTORE_PART_MAX_BYTES } from '../restore-body-limit';
 import {
   dropAllRestoreUploadsForTests,
   expireIdleUploads,
+  startRestoreUpload,
   UPLOAD_IDLE_EXPIRY_MS,
 } from '../restore-uploads';
 import { UPLOAD_PREFIX } from '../temp-folders';
@@ -192,6 +193,55 @@ describe('restoring a backup uploaded in parts', () => {
     expect((await putPart(first.uploadId, 0, backupBytes(10))).status).toBe(404);
     expect((await putPart(second.uploadId, 0, backupBytes(10))).status).toBe(200);
     expect((await putPart(third.uploadId, 0, backupBytes(10))).status).toBe(200);
+  });
+
+  test('uploads started at the same moment still respect the per-user and server limits', async () => {
+    const results = await Promise.allSettled(
+      Array.from({ length: 10 }, () => startRestoreUpload(ctx.user.id, 10))
+    );
+    const opened = results.filter((r) => r.status === 'fulfilled').length;
+    expect(opened).toBeLessThanOrEqual(2);
+    expect(opened).toBeGreaterThan(0);
+
+    const others = await Promise.all([1, 2, 3, 4].map((n) => createInvitee(ctx, `crowd-${n}`)));
+    const crowd = await Promise.allSettled(
+      others.flatMap((other) => [
+        startRestoreUpload(other.id, 10),
+        startRestoreUpload(other.id, 10),
+      ])
+    );
+    const open = opened + crowd.filter((r) => r.status === 'fulfilled').length;
+    expect(open).toBeLessThanOrEqual(4);
+  });
+
+  test('a part that fails partway can be sent again, and the restore gets the right bytes', async () => {
+    const backup = backupBytes(20);
+    const upload = await start(20);
+    const failing = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(backup.subarray(0, 15));
+        controller.enqueue(new Uint8Array(10));
+        controller.close();
+      },
+    });
+    const refused = await ctx.app.request(`${BASE}/${upload.uploadId}/parts/0`, {
+      method: 'PUT',
+      headers: { cookie: ctx.cookie, origin: TEST_ORIGIN },
+      body: failing,
+      duplex: 'half',
+    } as RequestInit);
+    expect(refused.status).toBe(413);
+
+    expect((await putPart(upload.uploadId, 0, backup.subarray(0, 5))).status).toBe(200);
+    expect((await putPart(upload.uploadId, 1, backup.subarray(5))).status).toBe(200);
+    expect((await restore(upload.uploadId, 'preview')).status).toBe(200);
+    expect(restored[0]?.equals(Buffer.from(backup))).toBe(true);
+  });
+
+  test('a part sent after every byte has arrived is refused', async () => {
+    const upload = await start(10);
+    await putPart(upload.uploadId, 0, backupBytes(10));
+    expect((await putPart(upload.uploadId, 1, backupBytes(1))).status).toBe(409);
   });
 
   test('cancelling removes the upload', async () => {

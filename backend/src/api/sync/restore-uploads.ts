@@ -78,15 +78,23 @@ function progressOf(session: UploadSession): UploadProgress {
   };
 }
 
-async function removeSession(session: UploadSession): Promise<void> {
+function forgetSession(session: UploadSession): void {
   if (sessions.get(session.id) === session) sessions.delete(session.id);
   if (sessions.size === 0 && sweeper) {
     clearInterval(sweeper);
     sweeper = undefined;
   }
+}
+
+async function deleteFiles(session: UploadSession): Promise<void> {
   await rm(session.dir, { recursive: true, force: true }).catch((error: unknown) =>
     logger.warn('A restore upload folder could not be removed', { error })
   );
+}
+
+async function removeSession(session: UploadSession): Promise<void> {
+  forgetSession(session);
+  await deleteFiles(session);
 }
 
 export async function expireIdleUploads(now = Date.now()): Promise<void> {
@@ -121,20 +129,45 @@ export async function startRestoreUpload(
     throw new BackupTooLargeError(restoreTooLargeMessage(totalBytes));
   }
   await expireIdleUploads();
-  await makeRoomForAnotherUpload(userId);
-  return progressOf(await openSession(userId, randomUUID(), totalBytes));
+  const evicted = reserveUploadSlot(userId);
+  try {
+    await Promise.all(evicted.map(deleteFiles));
+    return progressOf(await openSession(userId, randomUUID(), totalBytes));
+  } finally {
+    releaseUploadSlot(userId);
+  }
 }
 
-async function makeRoomForAnotherUpload(userId: string): Promise<void> {
+const openingByUser = new Map<string, number>();
+let openingOnServer = 0;
+
+function reserveUploadSlot(userId: string): UploadSession[] {
   const own = [...sessions.values()]
     .filter((session) => session.userId === userId)
     .sort((a, b) => a.touchedAt - b.touchedAt);
-  while (own.length >= OPEN_UPLOADS_PER_USER) {
-    const oldest = own.shift() as UploadSession;
-    if (oldest.busy) throw new ConflictError('Your other restore uploads are still running');
-    await removeSession(oldest);
+  const opening = openingByUser.get(userId) ?? 0;
+  const evicted: UploadSession[] = [];
+  while (own.length + opening >= OPEN_UPLOADS_PER_USER) {
+    const oldest = own.shift();
+    if (!oldest || oldest.busy) {
+      throw new ConflictError('Your other restore uploads are still running');
+    }
+    evicted.push(oldest);
   }
-  if (sessions.size >= OPEN_UPLOADS_ON_SERVER) throw new UploadsBusyError();
+  if (sessions.size - evicted.length + openingOnServer >= OPEN_UPLOADS_ON_SERVER) {
+    throw new UploadsBusyError();
+  }
+  for (const session of evicted) forgetSession(session);
+  openingByUser.set(userId, opening + 1);
+  openingOnServer++;
+  return evicted;
+}
+
+function releaseUploadSlot(userId: string): void {
+  const left = (openingByUser.get(userId) ?? 1) - 1;
+  if (left > 0) openingByUser.set(userId, left);
+  else openingByUser.delete(userId);
+  openingOnServer--;
 }
 
 async function openSession(userId: string, id: string, totalBytes: number): Promise<UploadSession> {
@@ -204,7 +237,10 @@ export async function addRestoreUploadPart(
   body: ReadableStream<Uint8Array> | null
 ): Promise<UploadProgress> {
   const session = ownedSession(userId, uploadId);
-  if (session.busy) throw new ConflictError('Another part of this upload is still being received');
+  if (session.busy) throw new ConflictError('This upload is in use; wait for it to finish');
+  if (session.receivedBytes === session.totalBytes) {
+    throw new ConflictError('Every part of this upload has already arrived');
+  }
   if (part !== session.nextPart) {
     throw new AppError(
       `Part ${part} is out of order; part ${session.nextPart} is next`,

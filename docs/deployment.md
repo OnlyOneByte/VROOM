@@ -433,7 +433,7 @@ be blocked by a limit tuned for JSON payloads.
 A backup, backup download or restore sends nothing until it finishes, which can take up to 10
 minutes. An assistant reply or a receipt scan waits on the AI provider, and an import from
 Google Photos scans up to 25 receipts in a row. nginx closes an upstream that is silent for 60
-seconds (`proxy_read_timeout`), so the three blocks above raise it to 11 minutes for those
+seconds (`proxy_read_timeout`), so the four blocks above raise it to 11 minutes for those
 paths only. Caddy has no such limit by default. Any other proxy in front (a load balancer,
 Cloudflare's 100-second cap) needs the same allowance.
 
@@ -887,7 +887,7 @@ Every signed-in user has these limits on the routes that cost the server the mos
 | Restore | 10 per 10 minutes |
 | Vehicle-share invitations (`POST /shares`, `POST /shares/:id/resend`) | 20 per hour (`SHARE_INVITES_PER_HOUR`), and at most 10 open invitations per vehicle (`SHARE_OPEN_INVITES_PER_VEHICLE`), restores included. The per-vehicle cap answers 429 without `Retry-After`: it clears when an invitation is answered, cancelled or expires |
 
-A CSV import (not a preview) and a restore are heavy jobs: each user runs one at a time (429 for a second), and the whole server runs at most 2 at once (503 with `Retry-After` over that), which bounds how many large uploads are held at once. The limits are in memory, per backend process. A restore reads its whole upload into memory, so a backup with photos raises that cost; see [Backups with photos](#backups-with-photos).
+A CSV import (not a preview) and a restore are heavy jobs: each user runs one at a time (429 for a second), and the whole server runs at most 2 at once (503 with `Retry-After` over that), which bounds how many large uploads are held at once. The limits are in memory, per backend process. A restore sent in one request reads its whole upload into memory, so a backup with photos raises that cost; see [Backups with photos](#backups-with-photos).
 
 ### Backups with photos
 
@@ -898,7 +898,7 @@ A backup made with **Include photos** carries the photo files, up to `BACKUP_MAX
   - The size given at the start is capped at the restore budget, and parts can't add up to more than it.
   - A part out of order or sent twice is refused with 409, naming the next part.
   - An upload belongs to the user who started it. Anyone else gets 404.
-  - A user keeps at most two uploads; starting a third drops the oldest. The server holds at most four at once (twice the heavy-job limit) and answers 503 with `Retry-After` past that.
+  - A user keeps at most two uploads; starting a third drops the oldest. The server holds at most four at once (twice the heavy-job limit) and answers 503 `SERVER_BUSY` with `retryAfter` in the response past that.
   - An upload is removed 30 minutes after its last part or restore, after a restore that isn't a preview, or when it's cancelled (`DELETE .../uploads/<id>`). A preview keeps it, so the real restore doesn't upload it again.
   - Uploads are kept in memory per backend process, like the other job limits, and their files are removed at the next start after a crash.
 - **Memory:** a restore holds the backup in memory. One fetched from a storage provider takes about twice its size while it is read. A single-request upload takes more while it is received and parsed: the backend's memory rose by 2.9 to 3.8 times the upload in three runs with a 135 MB backup. At the default budget, plan for about 4 GB for one full-size photo backup uploaded that way, and about 8 GB for two at once, or lower `BACKUP_MAX_PHOTO_MB`. An upload in parts is written to disk as it arrives, and the restore reads that file through a memory map: with the same 135 MB backup, memory rose by 1.5 to 1.6 times its size, and about one of those times is the mapped file, which the system can drop under pressure.
