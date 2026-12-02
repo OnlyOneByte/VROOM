@@ -369,8 +369,9 @@
 		if (draft.category) form.selectCategory(draft.category);
 		if (typeof draft.amount === 'number')
 			form.formData.amount = padAmountInput(draft.amount, form.amountCurrency);
-		if (draft.date) form.formData.date = draft.date;
 		if (typeof draft.odometer === 'number') form.formData.mileage = String(draft.odometer);
+		if (draft.date) form.setDate(draft.date);
+		else form.refreshMileageError();
 		if (typeof draft.volume === 'number' && draft.volumeUnit) {
 			form.formData.volume = String(
 				convertVolume(draft.volume, draft.volumeUnit, form.effectiveVolumeUnit)

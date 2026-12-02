@@ -1085,6 +1085,24 @@ describe('ExpenseForm receipt scanning', () => {
 		await vi.waitFor(() => expect(field('mileage').value).toBe('30210'));
 	});
 
+	test.each([
+		['an earlier date', { date: '2026-06-05' }],
+		['a higher odometer reading', { odometer: 60000 }]
+	])('a scanned receipt with %s clears an odometer error it fixes', async (_, draft) => {
+		getExpensesByVehicle.mockResolvedValue({
+			data: [{ ...EXISTING, id: 'prev', date: dateOnlyToISO('2026-06-10'), mileage: 50000 }]
+		});
+		await renderCreate({ preselectedCategory: 'misc', preselectedAmount: '12' });
+		await vi.waitFor(() => expect(getExpensesByVehicle).toHaveBeenCalledWith('v1', { limit: 100 }));
+		await type('mileage', '40000');
+		await fireEvent.blur(field('mileage'));
+		await vi.waitFor(() => expect(errorText('mileage')).toMatch(/greater than 50,000/));
+
+		await scanReceipt(draft);
+
+		await vi.waitFor(() => expect(errorText('mileage')).toBeNull());
+	});
+
 	test('a scanned non-fuel receipt keeps its odometer reading as the mileage', async () => {
 		await renderCreate();
 
