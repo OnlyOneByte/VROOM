@@ -25,7 +25,7 @@ const frames = () => new Promise(resolve => setTimeout(resolve, 40));
 beforeEach(() => {
 	viewport = new FakeViewport();
 	Object.defineProperty(window, 'visualViewport', { value: viewport, configurable: true });
-	Object.defineProperty(window, 'innerHeight', { value: SCREEN, configurable: true });
+	setWindow(1024, SCREEN);
 	vi.stubGlobal('requestAnimationFrame', (cb: (time: number) => void) =>
 		setTimeout(() => cb(0), 0)
 	);
@@ -49,6 +49,11 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 	window.scrollBy = originalScrollBy;
 });
+
+function setWindow(width: number, height: number) {
+	Object.defineProperty(window, 'innerWidth', { value: width, configurable: true });
+	Object.defineProperty(window, 'innerHeight', { value: height, configurable: true });
+}
 
 function openKeyboard() {
 	viewport.height = SCREEN - KEYBOARD;
@@ -103,6 +108,115 @@ describe('keyboardAware', () => {
 
 		expect(bar).not.toHaveAttribute('data-keyboard-open');
 		expect(scrollBy).not.toHaveBeenCalled();
+	});
+
+	test('a page that shrinks with nothing focused lowers the baseline', async () => {
+		setWindow(1024, 500);
+		viewport.height = 500;
+		viewport.dispatchEvent(new Event('resize'));
+		await frames();
+		field.focus();
+		await frames();
+
+		expect(bar).not.toHaveAttribute('data-keyboard-open');
+	});
+
+	test('a resize with nothing focused never changes the footer by itself', async () => {
+		const marks: boolean[] = [];
+		const observer = new MutationObserver(() => marks.push(bar.hasAttribute('data-keyboard-open')));
+		observer.observe(bar, { attributes: true, attributeFilter: ['data-keyboard-open'] });
+		const unfocusedResizes: [number, number][] = [
+			[300, 300],
+			[SCREEN, SCREEN],
+			[SCREEN, SCREEN - KEYBOARD],
+			[500, 200]
+		];
+		for (const [h, visible] of unfocusedResizes) {
+			setWindow(1024, h);
+			viewport.height = visible;
+			viewport.dispatchEvent(new Event('resize'));
+			await frames();
+		}
+		observer.disconnect();
+
+		expect(marks).not.toContain(true);
+		expect(bar).not.toHaveAttribute('data-keyboard-open');
+		expect(scrollBy).not.toHaveBeenCalled();
+	});
+
+	test('a blur while the keyboard is still closing keeps the baseline', async () => {
+		field.focus();
+		setWindow(1024, SCREEN - KEYBOARD);
+		openKeyboard();
+		await frames();
+		field.blur();
+		await frames();
+		field.focus();
+		await frames();
+
+		expect(bar).toHaveAttribute('data-keyboard-open');
+	});
+
+	describe('rotating a phone with a field focused', () => {
+		const PHONE_WIDTH = 375;
+		const PHONE_SCREEN_HEIGHT = 860;
+		const BROWSER_BARS = PHONE_SCREEN_HEIGHT - SCREEN;
+		const LANDSCAPE = PHONE_WIDTH - BROWSER_BARS;
+		const restart = (coarse: boolean) => {
+			action.destroy();
+			vi.stubGlobal('matchMedia', (q: string) => ({
+				matches: coarse && q === '(pointer: coarse)'
+			}));
+			setWindow(PHONE_WIDTH, SCREEN);
+			action = keyboardAware(bar);
+		};
+		const resizeTo = (w: number, h: number, visible = h) => {
+			setWindow(w, h);
+			viewport.height = visible;
+			viewport.dispatchEvent(new Event('resize'));
+		};
+
+		test('the keyboard is still caught in the new orientation, and on rotating back', async () => {
+			restart(true);
+			field.focus();
+			resizeTo(PHONE_WIDTH, SCREEN - KEYBOARD);
+			await frames();
+			expect(bar).toHaveAttribute('data-keyboard-open');
+
+			resizeTo(PHONE_SCREEN_HEIGHT, LANDSCAPE - 200);
+			await frames();
+			expect(bar).toHaveAttribute('data-keyboard-open');
+
+			resizeTo(PHONE_SCREEN_HEIGHT, LANDSCAPE);
+			await frames();
+			expect(bar).not.toHaveAttribute('data-keyboard-open');
+
+			resizeTo(PHONE_WIDTH, SCREEN - KEYBOARD);
+			await frames();
+			expect(bar).toHaveAttribute('data-keyboard-open');
+		});
+
+		test('narrowing a tablet split view is not taken for a rotation', async () => {
+			restart(true);
+			setWindow(1024, 1310);
+			viewport.height = 1310;
+			viewport.dispatchEvent(new Event('resize'));
+			await frames();
+			field.focus();
+			resizeTo(507, 1310);
+			await frames();
+
+			expect(bar).not.toHaveAttribute('data-keyboard-open');
+		});
+
+		test('with a mouse, a window resize is not taken for a rotation', async () => {
+			restart(false);
+			field.focus();
+			resizeTo(PHONE_SCREEN_HEIGHT, LANDSCAPE - 200);
+			await frames();
+
+			expect(bar).not.toHaveAttribute('data-keyboard-open');
+		});
 	});
 
 	test('nothing scrolls once the action is destroyed or the bar is gone', async () => {
