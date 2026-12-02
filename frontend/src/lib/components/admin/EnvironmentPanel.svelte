@@ -10,11 +10,11 @@
 	const LABELS: Record<string, string> = {
 		PROVIDER_ENCRYPTION_KEY: 'Encryption key for provider secrets',
 		ADMIN_EMAILS: 'Admin email addresses',
-		SIGNUP_MODE: 'Sign-up mode, locked',
-		SIGNUP_ALLOWED_DOMAINS: 'Allowed email domains, locked',
+		SIGNUP_MODE: 'Sign-up mode (when set, it is locked here)',
+		SIGNUP_ALLOWED_DOMAINS: 'Allowed email domains (when set, they are locked here)',
 		FRONTEND_URL: 'Public address',
 		TRUSTED_PROXY_IPS: 'Trusted proxies',
-		DISABLE_RATE_LIMIT: 'Rate limiting switched off, for testing',
+		DISABLE_RATE_LIMIT: 'Rate limiting',
 		DEMO_MODE: 'Demo garage',
 		COMMUNITY_STATS: 'Community stats',
 		PRIVATE_PROVIDER_ENDPOINTS: 'Private network addresses allowed',
@@ -46,27 +46,43 @@
 	onMount(load);
 </script>
 
-<section aria-labelledby="server-environment-title">
-	<details class="group space-y-2" open={wide.current}>
-		<summary
-			class="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 lg:cursor-default"
-		>
-			<span class="flex items-center gap-2">
-				<ChevronRight
-					class="h-4 w-4 text-muted-foreground transition-transform duration-200 group-open:rotate-90 motion-reduce:transition-none lg:hidden"
-					aria-hidden="true"
-				/>
-				<h2 id="server-environment-title" class="text-sm font-semibold">
-					Set by the server's environment
-				</h2>
-			</span>
-			<span class="inline-flex items-center gap-1 text-xs text-muted-foreground">
-				<KeyRound class="h-3.5 w-3.5" aria-hidden="true" />
-				Read-only here
-			</span>
-		</summary>
+{#snippet title()}
+	<h2 id="server-environment-title" class="text-lg font-semibold">
+		Set by the server's environment
+	</h2>
+{/snippet}
+
+{#snippet readOnly()}
+	<span class="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+		<KeyRound class="h-3.5 w-3.5" aria-hidden="true" />
+		Read-only here
+	</span>
+{/snippet}
+
+<section aria-labelledby="server-environment-title" class="space-y-2">
+	{#if wide.current}
+		<div class="flex min-h-11 items-center justify-between gap-3">
+			{@render title()}
+			{@render readOnly()}
+		</div>
 		{@render body()}
-	</details>
+	{:else}
+		<details class="group space-y-2">
+			<summary
+				class="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"
+			>
+				<span class="flex items-center gap-2">
+					<ChevronRight
+						class="h-4 w-4 text-muted-foreground transition-transform duration-200 group-open:rotate-90 motion-reduce:transition-none"
+						aria-hidden="true"
+					/>
+					{@render title()}
+				</span>
+				{@render readOnly()}
+			</summary>
+			{@render body()}
+		</details>
+	{/if}
 </section>
 
 {#snippet body()}

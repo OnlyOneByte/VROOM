@@ -5,14 +5,14 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import AdminTabs from './AdminTabs.svelte';
 	import { signupApi } from '#lib/services/signup-api.ts';
-	import { adminTabs } from '#lib/utils/admin-access.ts';
-	import { can, type PackedRules } from '#lib/utils/permissions.ts';
+	import { adminTabs, canAny } from '#lib/utils/admin-access.ts';
+	import type { PackedRules } from '#lib/utils/permissions.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 
 	interface Props {
 		title: string;
 		description?: string | Snippet;
-		permission: string;
+		permission: string | readonly string[];
 		headerAction?: Snippet<[PackedRules]>;
 		onAllowed?: (_rules: PackedRules) => void;
 		children: Snippet<[PackedRules]>;
@@ -23,14 +23,15 @@
 	let rules = $state<PackedRules | null>(null);
 	let loadError = $state<string | null>(null);
 	let tabs = $derived(rules ? adminTabs(rules) : []);
-	let allowed = $derived(rules ? can(rules, permission) : false);
+	let permissions = $derived(typeof permission === 'string' ? [permission] : permission);
+	let allowed = $derived(rules ? canAny(rules, permissions) : false);
 
 	async function load() {
 		loadError = null;
 		try {
 			const loaded = await signupApi.serverRules();
 			rules = loaded;
-			if (can(loaded, permission)) onAllowed?.(loaded);
+			if (canAny(loaded, permissions)) onAllowed?.(loaded);
 		} catch (e) {
 			loadError = userFacingErrorMessage(e);
 		}

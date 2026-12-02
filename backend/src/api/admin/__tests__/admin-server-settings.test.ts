@@ -49,14 +49,37 @@ describe('server settings set by the environment', () => {
     expect(Object.keys(JSON.parse(raw).data)).toEqual(['environment']);
   });
 
-  test('a key that is not set reads as not set', async () => {
-    encryption.providerKey = undefined;
+  test('a key that is not set, or only blank, reads as not set', async () => {
+    encryption.providerKey = '   ';
     encryption.providerKeys = '';
     signup.mode = undefined;
     const { rows } = await environment();
     const states = Object.fromEntries(rows.map((row) => [row.name, row.state]));
     expect(states.PROVIDER_ENCRYPTION_KEY).toBe('not_set');
     expect(states.SIGNUP_MODE).toBe('not_set');
+  });
+
+  test('a key list on its own counts as an encryption key', async () => {
+    encryption.providerKey = undefined;
+    encryption.providerKeys = `k2=${'b'.repeat(64)}`;
+    const { rows, raw } = await environment();
+    expect(rows.find((row) => row.name === 'PROVIDER_ENCRYPTION_KEY')?.state).toBe('set');
+    expect(raw).not.toContain('b'.repeat(64));
+  });
+
+  test('rate limiting reads as in effect unless it is switched off', async () => {
+    const config = CONFIG as { disableRateLimit: boolean };
+    const before = config.disableRateLimit;
+    try {
+      config.disableRateLimit = false;
+      let { rows } = await environment();
+      expect(rows.find((row) => row.name === 'DISABLE_RATE_LIMIT')?.state).toBe('on');
+      config.disableRateLimit = true;
+      ({ rows } = await environment());
+      expect(rows.find((row) => row.name === 'DISABLE_RATE_LIMIT')?.state).toBe('off');
+    } finally {
+      config.disableRateLimit = before;
+    }
   });
 
   test('is only for those who may see server settings', async () => {

@@ -14,6 +14,7 @@
 	let settings = $state<SignupSettings | null>(null);
 	let loadError = $state<string | null>(null);
 	let seesEnvironment = $state(false);
+	let managesSignup = $state(false);
 
 	async function load() {
 		loadError = null;
@@ -29,7 +30,8 @@
 
 	function start(rules: PackedRules) {
 		seesEnvironment = can(rules, 'server.settings.read');
-		void load();
+		managesSignup = can(rules, 'server.signup.manage');
+		if (managesSignup) void load();
 	}
 </script>
 
@@ -41,11 +43,11 @@
 <AdminShell
 	title="Server settings"
 	description="These apply to everyone on this server. Changes are logged."
-	permission="server.signup.manage"
+	permission={['server.signup.manage', 'server.settings.read']}
 	onAllowed={start}
 >
 	<div class="grid gap-x-10 gap-y-8 lg:grid-cols-2">
-		{#if loadError}
+		{#if !managesSignup}{:else if loadError}
 			<LoadErrorCard title="Couldn't load the server settings" message={loadError} onRetry={load} />
 		{:else if !settings}
 			<div class="space-y-6" data-testid="server-loading">

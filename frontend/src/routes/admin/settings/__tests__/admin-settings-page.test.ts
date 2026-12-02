@@ -83,6 +83,23 @@ describe('Server settings page', () => {
 		expect(panel.querySelector('details')).not.toHaveAttribute('open');
 	});
 
+	test('a role that may only see server settings gets the tab and the panel, not sign-up', async () => {
+		api.serverRules.mockResolvedValue(
+			packRules([{ action: 'server.settings.read', subject: 'all' }]) as PackedRules
+		);
+		environment.mockResolvedValue([{ name: 'DEMO_MODE', state: 'on' }]);
+		render(ServerPage);
+		const panel = await screen.findByRole('region', { name: "Set by the server's environment" });
+		expect(await within(panel).findByText('On')).toBeInTheDocument();
+		expect(screen.getByRole('link', { name: 'Server settings' })).toHaveAttribute(
+			'aria-current',
+			'page'
+		);
+		expect(screen.queryByTestId('not-admin')).toBeNull();
+		expect(screen.queryByRole('heading', { name: 'Who can join' })).toBeNull();
+		expect(api.getSettings).not.toHaveBeenCalled();
+	});
+
 	test('the environment panel needs permission to see server settings', async () => {
 		render(ServerPage);
 		await screen.findByTestId('signup-mode-approval');

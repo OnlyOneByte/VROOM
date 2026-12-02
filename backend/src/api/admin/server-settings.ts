@@ -26,7 +26,7 @@ export function environmentStates(): { name: string; state: EnvState }[] {
     { name: 'SIGNUP_ALLOWED_DOMAINS', state: isSet(CONFIG.signup.allowedDomains) },
     { name: 'FRONTEND_URL', state: isSet(process.env.FRONTEND_URL) },
     { name: 'TRUSTED_PROXY_IPS', state: isSet(CONFIG.rateLimit.trustedProxyIps) },
-    { name: 'DISABLE_RATE_LIMIT', state: isOn(CONFIG.disableRateLimit) },
+    { name: 'DISABLE_RATE_LIMIT', state: isOn(!CONFIG.disableRateLimit) },
     { name: 'DEMO_MODE', state: isOn(CONFIG.demo.enabled) },
     { name: 'COMMUNITY_STATS', state: isOn(CONFIG.communityStats.mode !== 'off') },
     { name: 'PRIVATE_PROVIDER_ENDPOINTS', state: isSet(CONFIG.privateProviderEndpoints.allow) },
