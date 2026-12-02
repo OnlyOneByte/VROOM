@@ -460,9 +460,52 @@ describe('a full Fuelio backup with stations, skipped costs, pictures and a trip
     expect(result.notices[1]).toMatch(/^This file has 1 trip in its trip log\./);
   });
 
+  test("a sync file's pictures of other cars' entries are not counted", () => {
+    const sync = FULL_BACKUP.replace(
+      '"## Category"',
+      '"other-car-1.jpg",,"1","999"\n"other-car-2.jpg",,"2","998"\n"## Category"'
+    );
+    const r = parseFuelioExport(sync, { targetVehicle: TARGET_VEHICLE, targetUnits: TARGET_UNITS });
+    expect(r.notices[0]).toMatch(/^This file lists 2 photos\./);
+  });
+
   test('a file with no pictures or trip log has no notices', () => {
     expect(parseFuelioExport(FUELIO_CSV, { targetVehicle: 'x', targetUnits: {} }).notices).toEqual(
       []
     );
+  });
+});
+
+describe('Fuelio notes', () => {
+  const withNote = (note: string) =>
+    FUELIO_CSV.replace('"first fill"', `"${note}"`).replace('"5W-30"', `"${note}"`);
+
+  test('a note too long for a description is shortened, not dropped, with a notice', () => {
+    const r = parseFuelioExport(withNote('x'.repeat(600)), {
+      targetVehicle: TARGET_VEHICLE,
+      targetUnits: TARGET_UNITS,
+    });
+    const plan = buildImportPlan(r.csv, VEHICLES, r.rowErrors);
+    expect(plan.readyCount).toBe(4);
+    const long = plan.rows.flatMap((row) =>
+      (row.expense?.description?.length ?? 0) > 100 ? [row.expense?.description ?? ''] : []
+    );
+    expect(long.map((d) => [d.length, d.endsWith('…')])).toEqual([
+      [500, true],
+      [500, true],
+    ]);
+    expect(r.notices).toEqual([
+      '2 entries have notes longer than 500 characters. They were shortened to fit and end in "…".',
+    ]);
+  });
+
+  test('blank lines inside a multi-line note are kept', () => {
+    const r = parseFuelioExport(withNote('line one\n\nline three'), {
+      targetVehicle: TARGET_VEHICLE,
+      targetUnits: TARGET_UNITS,
+    });
+    const plan = buildImportPlan(r.csv, VEHICLES, r.rowErrors);
+    expect(plan.readyCount).toBe(4);
+    expect(plan.rows[0]?.expense?.description).toBe('line one\n\nline three');
   });
 });
