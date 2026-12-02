@@ -255,6 +255,95 @@ describe('the audit log', () => {
     expect(page.next).toBeNull();
   });
 
+  test('filters by action, by who acted and by an end time, and pages within the filter', async () => {
+    const db = appContext().asyncDb;
+    const other = await createInvitee(ctx, 'audit-actor');
+    const rowsOf = (
+      actorUserId: string,
+      action: 'invite.revoked' | 'account.approved',
+      at: number
+    ) => db.insert(auditEvents).values({ occurredAt: at, actorUserId, actorKind: 'user', action });
+    for (let i = 0; i < AUDIT_PAGE_SIZE + 2; i++)
+      await rowsOf(other.id, 'account.approved', 20_000 + i);
+    await rowsOf(ctx.user.id, 'account.approved', 30_000);
+    await rowsOf(other.id, 'invite.revoked', 30_001);
+
+    const view = async (query: string) =>
+      (
+        (await (await admin('GET', `/api/v1/admin/audit?${query}`)).json()) as {
+          data: { events: AuditView[]; next: string | null };
+        }
+      ).data;
+
+    const byAction = await view('action=invite.revoked');
+    expect(byAction.events.map((e) => [e.action, e.actorUserId])).toEqual([
+      ['invite.revoked', other.id],
+    ]);
+
+    const byActor = await view(`actor=${ctx.user.id}&action=account.approved`);
+    expect(byActor.events.map((e) => e.occurredAt)).toEqual([30_000]);
+
+    const first = await view(`actor=${other.id}&action=account.approved`);
+    expect(first.events).toHaveLength(AUDIT_PAGE_SIZE);
+    const second = await view(`actor=${other.id}&action=account.approved&before=${first.next}`);
+    expect(second.events.map((e) => e.occurredAt)).toEqual([20_001, 20_000]);
+    expect(second.next).toBeNull();
+
+    const until = await view('until=20001');
+    expect(until.events.map((e) => e.occurredAt)).toEqual([20_001, 20_000]);
+  });
+
+  test('names who acted and the account or role acted on, never their email', async () => {
+    const db = appContext().asyncDb;
+    const target = await createInvitee(ctx, 'audit-target');
+    await db.insert(auditEvents).values([
+      {
+        occurredAt: 40_000,
+        actorUserId: ctx.user.id,
+        actorKind: 'user',
+        action: 'account.disabled',
+        targetType: 'user',
+        targetId: target.id,
+      },
+      {
+        occurredAt: 40_001,
+        actorUserId: ctx.user.id,
+        actorKind: 'user',
+        action: 'role.deleted',
+        targetType: 'role',
+        targetId: builtInRoleId('member'),
+      },
+      {
+        occurredAt: 40_002,
+        actorUserId: null,
+        actorKind: 'system',
+        action: 'invite.revoked',
+        targetType: 'invite',
+        targetId: 'inv-1',
+      },
+    ]);
+    const res = await admin('GET', '/api/v1/admin/audit');
+    const body = await res.text();
+    const events = (JSON.parse(body) as { data: { events: Record<string, unknown>[] } }).data
+      .events;
+    const [invite, role, account] = events;
+    expect(account).toMatchObject({
+      actorName: expect.any(String),
+      targetName: expect.any(String),
+    });
+    expect(account?.targetName).not.toBe('');
+    expect(role).toMatchObject({ targetName: 'Member' });
+    expect(invite).toMatchObject({ actorName: null, targetName: null });
+    expect(body).not.toContain(target.email);
+    expect(body).not.toContain(ctx.user.email);
+  });
+
+  test('an unknown action or an unusable person or time is refused', async () => {
+    for (const query of ['action=account.deleted', 'actor=a%27b', 'until=-1', 'until=soon']) {
+      expect((await admin('GET', `/api/v1/admin/audit?${query}`)).status).toBe(400);
+    }
+  });
+
   test('an unusable cursor is refused', async () => {
     for (const before of ['99999999999999999999:x', '1:', "1:a' OR 1=1", '-1:a']) {
       const res = await admin('GET', `/api/v1/admin/audit?before=${encodeURIComponent(before)}`);
