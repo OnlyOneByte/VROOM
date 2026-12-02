@@ -76,7 +76,12 @@ function progressOf(session: UploadSession): UploadProgress {
     receivedBytes: session.receivedBytes,
     nextPart: session.nextPart,
     partMaxBytes: RESTORE_PART_MAX_BYTES,
-    expiresInSeconds: UPLOAD_IDLE_EXPIRY_MS / 1000,
+    expiresInSeconds: Math.floor(
+      Math.max(
+        0,
+        Math.min(UPLOAD_IDLE_EXPIRY_MS, session.startedAt + UPLOAD_MAX_AGE_MS - Date.now())
+      ) / 1000
+    ),
   };
 }
 
