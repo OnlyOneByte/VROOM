@@ -12,6 +12,8 @@ const BELOW_TEXT_XS =
 const FADED_TEXT_TOKEN =
 	/\btext-(?:[a-z]+-)*(?:foreground|primary|destructive|success|warning)\/(?:\d+\b|\[)/;
 
+const SMALL_TAB_TRIGGER = /<(?:Tabs\.Trigger|TabsTrigger)\b[^>]*\btext-xs\b/;
+
 const files = collectSvelteFiles(SRC_ROOT);
 const rel = (file: string) => relative(SRC_ROOT, file).replace(/\\/g, '/');
 
@@ -56,5 +58,27 @@ ratchet({
 			files.length,
 			'the .svelte walk found almost nothing — SRC_ROOT is wrong'
 		).toBeGreaterThan(20);
+	}
+});
+
+const smallTabs = files.flatMap(file =>
+	readFileSync(file, 'utf-8')
+		.split('\n')
+		.flatMap((line, index) => (SMALL_TAB_TRIGGER.test(line) ? [`${rel(file)}:${index + 1}`] : []))
+);
+
+ratchet({
+	name: 'no tab trigger shrinks its label to text-xs',
+	tolerated: [],
+	guidance:
+		'A tab is something the user acts on, and UIQuality.md (Typography) keeps those above text-xs. ' +
+		"Leave the trigger at the kit's text-sm and let the tab list scroll:\n" +
+		`${smallTabs.join('\n')}\nOffending files:`,
+	scan: () => [...new Set(smallTabs.map(site => site.split(':')[0]!))],
+	probe: () => {
+		expect(SMALL_TAB_TRIGGER.test('<Tabs.Trigger value="a" class="shrink-0 text-xs">')).toBe(true);
+		expect(SMALL_TAB_TRIGGER.test('<TabsTrigger value="a" class="px-1.5 text-xs">')).toBe(true);
+		expect(SMALL_TAB_TRIGGER.test('<Tabs.Trigger value="a" class="shrink-0">')).toBe(false);
+		expect(SMALL_TAB_TRIGGER.test('<Badge class="text-xs">')).toBe(false);
 	}
 });
