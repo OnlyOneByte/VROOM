@@ -401,4 +401,41 @@ describe('per-person permissions on a shared car', () => {
 			)
 		);
 	});
+
+	test('on a slow reload, Back moves focus at once and Add role waits for the new list', async () => {
+		api.people.mockResolvedValue([
+			sam(),
+			{ ...sam(), userId: 'u-me', displayName: 'Me', owner: true, roles: [] }
+		]);
+		open();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Make or change your roles' }));
+		await screen.findByRole('heading', { name: 'Your roles' });
+
+		let finish: () => void = () => {};
+		api.vehicleRoles.mockImplementationOnce(
+			() =>
+				new Promise(resolve => {
+					finish = () =>
+						resolve([
+							{ id: 'builtin_editor', key: 'editor', name: 'Editor', builtIn: true, permissions: [] },
+							{ id: 'custom-new', key: null, name: 'Night shift', builtIn: false, permissions: [] }
+						]);
+				})
+		);
+		await fireEvent.click(screen.getByRole('button', { name: 'Back to Sam' }));
+
+		await vi.waitFor(() =>
+			expect(document.activeElement).toBe(
+				screen.getByRole('button', { name: 'Make or change your roles' })
+			)
+		);
+		expect(screen.getByRole('status')).toHaveTextContent('Loading roles…');
+		expect(screen.queryByRole('combobox', { name: 'Add a role for Sam' })).toBeNull();
+
+		finish();
+		await screen.findByRole('combobox', { name: 'Add a role for Sam' });
+		await pickRole('Night shift');
+		expect(api.addRole).toHaveBeenCalledWith('v1', 'u-sam', 'custom-new');
+		expect(screen.queryByText('Loading roles…')).toBeNull();
+	});
 });

@@ -4,7 +4,7 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import Segmented from '#lib/components/common/Segmented.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
-	import { ArrowLeft, ChevronDown, X } from '@lucide/svelte';
+	import { ArrowLeft, ChevronDown, LoaderCircle, X } from '@lucide/svelte';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -48,6 +48,7 @@
 	let roles = $state<VehicleRole[]>([]);
 	let rolesHeading = $state<HTMLElement | null>(null);
 	let view = $state<'person' | 'library'>('person');
+	let reloadingRoles = $state(false);
 	let ownsCar = $state(false);
 	let libraryHeading = $state<HTMLElement | null>(null);
 	let libraryButton = $state<HTMLElement | null>(null);
@@ -143,16 +144,18 @@
 
 	async function showLibrary(next: 'person' | 'library') {
 		view = next;
-		if (next === 'person') {
-			try {
-				roles = await permissionApi.vehicleRoles();
-				person = (await findPerson()) ?? person;
-			} catch (error) {
-				appStore.showError(`Couldn't reload the roles. ${userFacingErrorMessage(error)}`);
-			}
-		}
 		await tick();
 		(next === 'library' ? libraryHeading : libraryButton)?.focus();
+		if (next !== 'person' || reloadingRoles) return;
+		reloadingRoles = true;
+		try {
+			roles = await permissionApi.vehicleRoles();
+			person = (await findPerson()) ?? person;
+		} catch (error) {
+			appStore.showError(`Couldn't reload the roles. ${userFacingErrorMessage(error)}`);
+		} finally {
+			reloadingRoles = false;
+		}
 	}
 
 	function choose(permission: string, choice: Choice) {
@@ -257,7 +260,15 @@
 								{/if}
 							</span>
 						{/each}
-						{#if addable.length > 0}
+						{#if reloadingRoles}
+							<span
+								class="inline-flex h-10 items-center gap-2 px-3 text-sm text-muted-foreground"
+								role="status"
+							>
+								<LoaderCircle class="h-4 w-4 animate-spin" aria-hidden="true" />
+								Loading roles…
+							</span>
+						{:else if addable.length > 0}
 							<Select.Root type="single" bind:value={roleChoice} onValueChange={pickRole}>
 								<Select.Trigger class="w-[140px]" aria-label="Add a role for {name}">
 									Add role

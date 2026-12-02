@@ -27,6 +27,7 @@
 	import FormLayout from '#lib/components/common/form-layout.svelte';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import SessionsCard from '#lib/components/profile/sessions-card.svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import type AccountActivityCard from '#lib/components/profile/account-activity-card.svelte';
 	import { authProviderHasLogo, authProviderIcon } from '#lib/constants/auth-providers.ts';
 
@@ -63,11 +64,18 @@
 	let linkingProvider = $state<string | null>(null);
 	let sessionsCard = $state<ReturnType<typeof SessionsCard>>();
 	let activityCard = $state<ReturnType<typeof AccountActivityCard>>();
+	const importActivityCard = () => import('#lib/components/profile/account-activity-card.svelte');
+	let activityCardRetry = $state<ReturnType<typeof importActivityCard>>();
 	const activityCardModule = $derived(
 		browser && !demo
-			? import('#lib/components/profile/account-activity-card.svelte')
+			? (activityCardRetry ?? importActivityCard())
 			: new Promise<never>(() => {})
 	);
+
+	function retryActivityCard() {
+		activityCardRetry = importActivityCard();
+		return activityCardRetry.catch(() => {});
+	}
 	const methodNames = $derived([
 		...providers,
 		...accounts.map(a => ({ id: a.providerType, displayName: a.displayName }))
@@ -411,6 +419,12 @@
 					bind:this={activityCard}
 					providers={methodNames}
 					onChange={() => sessionsCard?.load()}
+				/>
+			{:catch}
+				<LoadErrorCard
+					title="Couldn't load Recent activity"
+					message="Check your connection, then try again."
+					onRetry={retryActivityCard}
 				/>
 			{/await}
 		{/if}
