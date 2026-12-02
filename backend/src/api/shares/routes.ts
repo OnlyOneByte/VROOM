@@ -10,7 +10,6 @@ import {
   permissionOverrides,
   roleAssignments,
   rolePermissions,
-  users,
   type VehicleShare,
   vehicleShares,
   vehicles,
