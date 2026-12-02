@@ -254,6 +254,18 @@ describe('the one-statement permission snapshot', () => {
     expect(result.vehicles.get('absent-car-0')).toBeNull();
   });
 
+  test('the session statement loads a very large car list in one statement', async () => {
+    const userId = people.editor as string;
+    const sessionId = (await appContext().lucia.createSession(userId, {})).id;
+    const cars = [vehicleId, ...Array.from({ length: 14000 }, (_, i) => `absent-${i}`)];
+    const { result, statements } = await countStatements(() =>
+      sessionWithGrants(db(), sessionId, cars)
+    );
+    expect(statements).toBe(1);
+    expect(result.lookup[1]?.id).toBe(userId);
+    expect(result.grantRows.some((row) => row.k === 'veh' && row.a === vehicleId)).toBe(true);
+  });
+
   test('returns each car row, the own driver and the owner currency as the separate reads do', async () => {
     const share = await ctx.authed('PUT', `/api/v1/vehicles/${otherVehicleId}/car-share`, {
       enabled: true,

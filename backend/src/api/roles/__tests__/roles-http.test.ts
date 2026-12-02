@@ -483,6 +483,23 @@ describe('server roles', () => {
     expect(after[builtInRoleId('demo')]).toBe(0);
   });
 
+  test('the Demo role can be neither given out nor removed', async () => {
+    await ctx.sql.run(
+      "INSERT INTO users (id, email, display_name) VALUES ('demo-holder', 'dh@x.test', 'D')"
+    );
+    await assignServerRole(appContext().asyncDb, 'demo-holder', 'demo');
+    const held = { userId: 'demo-holder', roleId: builtInRoleId('demo') };
+    const remove = await admin('DELETE', `/api/v1/role-assignments?${new URLSearchParams(held)}`);
+    expect(remove.status).toBe(400);
+    const give = await admin('POST', '/api/v1/role-assignments', { ...held, userId: viewer.id });
+    expect(give.status).toBe(400);
+    const left = await ctx.sql.all<{ n: number }>(
+      'SELECT COUNT(*) AS n FROM role_assignments WHERE user_id = ? AND role_id = ?',
+      ['demo-holder', builtInRoleId('demo')]
+    );
+    expect(Number(left[0]?.n)).toBe(1);
+  });
+
   test('the last holder of server.roles.manage cannot lose it', async () => {
     const query = `userId=${editor.id}&roleId=${builtInRoleId('admin')}`;
     expect((await admin('DELETE', `/api/v1/role-assignments?${query}`)).status).toBe(409);

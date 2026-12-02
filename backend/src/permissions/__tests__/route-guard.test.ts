@@ -201,8 +201,8 @@ describe('the route guard', () => {
     expect((await guarded('someone').request('/api/v1/settings', { method: 'PUT' })).status).toBe(
       200
     );
-    const write2 = await guarded(DEMO_USER_ID).request('/api/v1/settings', { method: 'PUT' });
-    expect(write2.status, 'the demo id without the Demo role is not special').toBe(200);
+    const roleless = await guarded(DEMO_USER_ID).request('/api/v1/settings', { method: 'PUT' });
+    expect(roleless.status, 'the demo account stays read-only without its role').toBe(403);
   });
 });
 
