@@ -759,6 +759,24 @@ export class AnalyticsRepository {
         ) as SQL)
       : sqlFalse();
     const flag = (condition: SQL) => sql<number>`case when ${condition} then 1 else 0 end`;
+    const carIds = readable
+      ? [
+          ...new Set([
+            ...readable.map((v) => v.vehicleId),
+            ...(extra.maintenanceOf ?? []).map((v) => v.id),
+          ]),
+        ]
+      : null;
+    const indexed = carIds
+      ? carIds.length > 0
+        ? inArray(expenses.vehicleId, carIds)
+        : sqlFalse()
+      : eq(expenses.userId, userId);
+    const branches = [
+      current,
+      extra.previousFuel && previousFuel,
+      extra.maintenanceOf?.length && maintenance,
+    ];
     const rows: WindowRow[] = await this.db
       .select({
         id: expenses.id,
@@ -777,7 +795,7 @@ export class AnalyticsRepository {
         maintenance: flag(maintenance),
       })
       .from(expenses)
-      .where(or(current, previousFuel, maintenance))
+      .where(and(indexed, or(...branches.filter((b): b is SQL => Boolean(b)))))
       .orderBy(asc(expenses.date), asc(expenses.mileage));
     const currentRows = rows.filter((r) => Number(r.current) === 1);
     return {
