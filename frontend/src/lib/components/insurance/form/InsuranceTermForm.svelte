@@ -318,11 +318,7 @@
 </script>
 
 {#snippet header()}
-	<PageHeader
-		variant="display"
-		title={pageTitle}
-		description={isLoading || loadError ? undefined : policy?.company}
-	>
+	<PageHeader title={pageTitle} description={isLoading || loadError ? undefined : policy?.company}>
 		{#snippet back()}
 			<Button
 				variant="outline"

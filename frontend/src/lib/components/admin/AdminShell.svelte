@@ -10,7 +10,6 @@
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 
 	interface Props {
-		title: string;
 		description?: string | Snippet;
 		permission: string | readonly string[];
 		headerAction?: Snippet<[PackedRules]>;
@@ -18,7 +17,7 @@
 		children: Snippet<[PackedRules]>;
 	}
 
-	let { title, description, permission, headerAction, onAllowed, children }: Props = $props();
+	let { description, permission, headerAction, onAllowed, children }: Props = $props();
 
 	let rules = $state<PackedRules | null>(null);
 	let loadError = $state<string | null>(null);
@@ -47,7 +46,12 @@
 {/snippet}
 
 <div class="mx-auto w-full max-w-5xl space-y-6">
-	<PageHeader {title} {description} eyebrow="Admin" actions={headerAction ? action : undefined} />
+	<PageHeader
+		variant="display"
+		title="Admin"
+		{description}
+		actions={headerAction ? action : undefined}
+	/>
 
 	{#if tabs.length > 0}
 		<AdminTabs {tabs} />

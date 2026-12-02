@@ -21,6 +21,7 @@
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { resolveCurrentOdometer } from '#lib/utils/current-odometer.ts';
+	import { getVehicleDisplayName, getVehicleMetaName } from '#lib/utils/vehicle-helpers.ts';
 	import { latest } from '#lib/utils/latest-request.ts';
 	import type { ReceivedShare, Vehicle } from '#lib/types/index.ts';
 
@@ -47,8 +48,8 @@
 	let perUnitWord = $derived(
 		settingsStore.unitPreferences.distanceUnit === 'kilometers' ? 'km' : 'mile'
 	);
-	let title = $derived(
-		isLoading || loadError ? 'Garage' : `${owned.length} vehicle${owned.length === 1 ? '' : 's'}`
+	let countLine = $derived(
+		isLoading || loadError ? '' : `${owned.length} vehicle${owned.length === 1 ? '' : 's'} · `
 	);
 
 	async function fetchInvitations() {
@@ -122,7 +123,7 @@
 	function meta(v: Vehicle): string {
 		const odometer = odometers.get(v.id);
 		return [
-			v.nickname ? `${v.year} ${v.make} ${v.model}` : null,
+			getVehicleMetaName(v),
 			v.vehicleType === 'electric' ? 'electric' : null,
 			v.licensePlate || null,
 			odometer !== undefined ? `${formatNumber(odometer, 0)} ${odometerUnit(v)}` : null,
@@ -153,9 +154,9 @@
 		<div class="min-w-0 flex-1">
 			<a
 				href={resolve(paramRoutes.vehicle, { id: v.id })}
-				class="block rounded-sm font-(family-name:--font-fig) text-[30px] leading-none font-bold uppercase break-words outline-none after:absolute after:inset-0 after:content-[''] focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				class="block rounded-sm text-lg font-semibold break-words outline-none after:absolute after:inset-0 after:content-[''] focus-visible:ring-[3px] focus-visible:ring-ring/50"
 			>
-				{v.nickname || `${v.year} ${v.make} ${v.model}`}
+				{getVehicleDisplayName(v)}
 			</a>
 			<p class="mt-1 text-sm text-muted-foreground">{meta(v)}</p>
 		</div>
@@ -178,8 +179,9 @@
 
 <div class="mx-auto max-w-5xl space-y-6">
 	<PageHeader
-		{title}
-		description="Running costs over the last 30 days. Open a car for its all-in cost per {perUnitWord}."
+		variant="display"
+		title="Garage"
+		description="{countLine}Running costs over the last 30 days. Open a car for its all-in cost per {perUnitWord}."
 	>
 		{#snippet actions()}
 			{#if !isLoading && !loadError && owned.length > 0}

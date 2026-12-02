@@ -19,7 +19,7 @@ describe('analytics while the summary loads', () => {
 	test('reserves the tab strip with one skeleton, names the page, and holds the tabs', async () => {
 		const { container } = render(Page);
 
-		expect(screen.getByRole('heading', { level: 1, name: 'Explore' })).toBeInTheDocument();
+		expect(screen.getByRole('heading', { level: 1, name: 'Analytics' })).toBeInTheDocument();
 		expect(container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(1);
 		expect(container.querySelector('[data-slot="card"]')).toBeNull();
 		expect(screen.queryByRole('tablist')).toBeNull();

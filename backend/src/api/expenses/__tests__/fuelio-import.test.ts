@@ -514,6 +514,12 @@ describe('Fuelio notes', () => {
     expect(description).not.toMatch(/\s…$/);
   });
 
+  test('a cut that already lands at the end of a word keeps that word', () => {
+    const description = fitted(`${'abcd '.repeat(99)}last ${'more '.repeat(30)}`);
+    expect(description).toBe(`${'abcd '.repeat(99)}last…`);
+    expect(description.length).toBe(500);
+  });
+
   test('a long note is never cut inside an emoji or a letter with an accent', () => {
     const family = '👨‍👩‍👧';
     const family500 = fitted(family.repeat(80));

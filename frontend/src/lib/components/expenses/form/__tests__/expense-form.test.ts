@@ -664,13 +664,13 @@ describe('ExpenseForm edit mode', () => {
 		expect(field('amount').className).toMatch(/text-7xl/);
 	});
 
-	test('the vehicle and date sit above the title, outside its name', async () => {
+	test('the vehicle and date sit under the title, outside its name', async () => {
 		await renderEdit();
 
 		const title = screen.getByRole('heading', { level: 1, name: 'Oil change' });
-		const kicker = await screen.findByText(/2020 Toyota Camry/, { selector: 'p' });
-		expect(kicker.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-		expect(title.contains(kicker)).toBe(false);
+		const subtitle = await screen.findByText(/2020 Toyota Camry/, { selector: 'p' });
+		expect(title.compareDocumentPosition(subtitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(title.contains(subtitle)).toBe(false);
 	});
 
 	test('the back link names where it goes, and the title falls back to the category', async () => {

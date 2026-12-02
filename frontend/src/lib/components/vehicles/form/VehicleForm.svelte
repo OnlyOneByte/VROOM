@@ -20,6 +20,7 @@
 	import { FormFieldDescription, FormFieldError } from '#lib/components/ui/form-field/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { Card, CardContent } from '#lib/components/ui/card/index.ts';
+	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import {
 		AlertDialog,
 		AlertDialogAction,
@@ -201,7 +202,7 @@
 		!isEditMode
 			? 'You can change any of this later.'
 			: vehicleForm.make && vehicleForm.model
-				? vehicleForm.nickname || `${vehicleForm.year} ${vehicleForm.make} ${vehicleForm.model}`
+				? getVehicleDisplayName(vehicleForm)
 				: undefined
 	);
 
@@ -665,11 +666,7 @@
 </script>
 
 {#snippet header()}
-	<PageHeader
-		variant="display"
-		title={isEditMode ? 'Edit vehicle' : 'Add a vehicle'}
-		description={headerDescription}
-	>
+	<PageHeader title={isEditMode ? 'Edit vehicle' : 'Add a vehicle'} description={headerDescription}>
 		{#snippet back()}
 			<Button
 				variant="outline"
@@ -1102,7 +1099,7 @@
 								</div>
 								<div>
 									<p class="font-medium">
-										{vehicle.nickname || `${vehicle.year} ${vehicle.make} ${vehicle.model}`}
+										{getVehicleDisplayName(vehicle)}
 									</p>
 									<p class="text-sm text-muted-foreground">
 										{vehicle.year}

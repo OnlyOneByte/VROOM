@@ -102,7 +102,6 @@
 <FormLayout>
 	<div class="mb-6">
 		<PageHeader
-			variant="display"
 			title={isEdit ? 'Edit reminder' : 'New reminder'}
 			description={isEdit
 				? 'Change what this reminder does and when it’s due.'

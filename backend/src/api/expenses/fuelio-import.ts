@@ -307,6 +307,7 @@ function shorten(text: string, max: number): string {
     end = index + segment.length;
   }
   const head = text.slice(0, end);
+  if (/\s/.test(text.charAt(end))) return `${head.trimEnd()}…`;
   const space = head.search(/\s\S*$/);
   const cut = space > 0 && space >= limit - WORD_BACKTRACK ? head.slice(0, space) : head;
   return `${cut.trimEnd()}…`;

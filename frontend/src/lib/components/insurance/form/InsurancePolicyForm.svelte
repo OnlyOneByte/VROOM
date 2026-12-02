@@ -269,7 +269,6 @@
 
 {#snippet header()}
 	<PageHeader
-		variant="display"
 		title={pageTitle}
 		description={isLoading || loadError
 			? undefined

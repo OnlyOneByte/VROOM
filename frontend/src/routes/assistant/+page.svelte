@@ -172,7 +172,11 @@
 </svelte:head>
 
 <FormLayout>
-	<PageHeader title="Assistant" description="Ask about your vehicles, costs, and reminders." />
+	<PageHeader
+		variant="display"
+		title="Assistant"
+		description="Ask about your vehicles, costs, and reminders."
+	/>
 
 	{#if isLoading}
 		<div class="flex flex-col gap-4" aria-hidden="true">

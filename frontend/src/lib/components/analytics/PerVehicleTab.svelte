@@ -1,6 +1,7 @@
 <script lang="ts">
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import { onMount, untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { routes } from '#lib/routes.ts';
@@ -165,7 +166,7 @@
 	let money = $derived(
 		inOtherCurrency(selectedVehicle) ? selectedVehicle?.ownerCurrency : undefined
 	);
-	const carName = (v: Vehicle) => v.nickname || `${v.year} ${v.make} ${v.model}`;
+	const carName = (v: Vehicle) => getVehicleDisplayName(v);
 
 	let units = $derived(selectedVehicle?.unitPreferences ?? settingsStore.unitPreferences);
 	let distLongLabel = $derived(getDistanceUnitLabel(units.distanceUnit));

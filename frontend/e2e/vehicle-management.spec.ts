@@ -42,7 +42,7 @@ test.describe('Fleet overview', () => {
 			.click();
 
 		await expect(page).toHaveURL(/\/vehicles$/);
-		await expect(page.getByRole('heading', { level: 1, name: /vehicles?$/ })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 1, name: 'Garage' })).toBeVisible();
 		const camry = page.getByRole('link', { name: VEHICLE_CAMRY.nickname });
 		await expect(camry).toHaveAttribute('href', `/vehicles/${VEHICLE_CAMRY.id}`);
 		await camry.click();

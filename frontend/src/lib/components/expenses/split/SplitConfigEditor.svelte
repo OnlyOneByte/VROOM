@@ -6,6 +6,7 @@
 		fromMinor,
 		toMinor
 	} from '#lib/utils/formatters.ts';
+	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 
 	interface Allocation {
 		vehicleId: string;
@@ -72,7 +73,7 @@
 	const currency = $derived(vehicles[0]?.ownerCurrency);
 
 	function vehicleLabel(v: Vehicle): string {
-		return v.nickname || `${v.year} ${v.make} ${v.model}`;
+		return getVehicleDisplayName(v);
 	}
 
 	let evenAmounts = $derived.by(() => {

@@ -90,7 +90,12 @@ describe('the Explore query on page load', () => {
 		await screen.findByLabelText('Loading the chart');
 
 		await fireEvent.click(screen.getByRole('tab', { name: 'Fuel & charging' }));
-		await screen.findByRole('heading', { name: 'Fuel & charging' });
+		await waitFor(() =>
+			expect(screen.getByRole('tab', { name: 'Fuel & charging' })).toHaveAttribute(
+				'aria-selected',
+				'true'
+			)
+		);
 		expect(mocks.query).toHaveBeenCalledTimes(1);
 	});
 

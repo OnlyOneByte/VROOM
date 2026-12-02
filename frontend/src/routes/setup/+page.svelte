@@ -94,7 +94,6 @@
 	<div class="mx-auto mt-10 w-full max-w-[39rem] space-y-6 sm:mt-16" data-testid="first-run-setup">
 		<PageHeader
 			variant="display"
-			eyebrow="New server"
 			title="You’re the admin"
 			description="You’re the first person on this server, so you manage it. You can add more admins later."
 		/>

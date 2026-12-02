@@ -44,20 +44,24 @@ describe('analytics with no vehicles', () => {
 			'/vehicles/new'
 		);
 		expect(screen.queryByRole('tablist')).toBeNull();
-		expect(screen.getByRole('heading', { level: 1, name: 'Explore' })).toBeInTheDocument();
+		expect(screen.getByRole('heading', { level: 1, name: 'Analytics' })).toBeInTheDocument();
 		expect(screen.queryByText('Total Vehicles')).toBeNull();
 		expect(container.querySelectorAll('[data-slot="card"]')).toHaveLength(1);
 	});
 
-	test('with a vehicle the tabs render, and the page title follows the open tab', async () => {
+	test('with a vehicle the tabs render, and the page title stays Analytics on every tab', async () => {
 		vehicleCount.value = 1;
 		render(Page);
 
 		expect(await screen.findByRole('tablist')).toBeTruthy();
 		expect(screen.queryByText('Total Vehicles')).toBeNull();
-		expect(screen.getByRole('heading', { level: 1, name: 'Explore' })).toBeInTheDocument();
+		expect(screen.getByRole('heading', { level: 1, name: 'Analytics' })).toBeInTheDocument();
 		await fireEvent.click(screen.getByRole('tab', { name: 'Year in review' }));
-		expect(screen.getByRole('heading', { level: 1, name: 'Year in review' })).toBeInTheDocument();
+		expect(screen.getByRole('heading', { level: 1, name: 'Analytics' })).toBeInTheDocument();
+		expect(screen.getByRole('tab', { name: 'Year in review' })).toHaveAttribute(
+			'aria-selected',
+			'true'
+		);
 		expect(screen.queryByRole('heading', { name: 'Add a vehicle first' })).toBeNull();
 	});
 });

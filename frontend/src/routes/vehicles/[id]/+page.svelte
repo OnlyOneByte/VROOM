@@ -86,6 +86,7 @@
 	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import { loadCachedVehicles } from '#lib/utils/offline-storage.ts';
 	import { useExpenseListReload } from '../../expenses/expense-list-reload.svelte';
+	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -265,9 +266,7 @@
 		checkActiveFilters(searchTerm, filters) || !!expenseCategoryFilter
 	);
 
-	let vehicleDisplayName = $derived(
-		vehicle ? vehicle.nickname || `${vehicle.year} ${vehicle.make} ${vehicle.model}` : ''
-	);
+	let vehicleDisplayName = $derived(vehicle ? getVehicleDisplayName(vehicle) : '');
 
 	let fuelChartTitle = $derived(
 		vehicle?.vehicleType === 'electric' ? 'Electric efficiency' : 'Fuel efficiency'

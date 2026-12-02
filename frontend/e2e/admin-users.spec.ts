@@ -100,5 +100,9 @@ test('the old server settings address opens Server settings', async ({ page, con
 	await mockApi(page);
 	await page.goto('/settings/server');
 	await expect(page).toHaveURL(/\/admin\/settings$/);
-	await expect(page.getByRole('heading', { level: 1, name: 'Server settings' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: 'Admin' })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Server settings' })).toHaveAttribute(
+		'aria-current',
+		'page'
+	);
 });

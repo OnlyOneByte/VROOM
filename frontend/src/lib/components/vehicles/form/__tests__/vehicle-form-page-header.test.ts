@@ -26,7 +26,8 @@ function expectSharedPageTitle(name: string, backLabel: string): HTMLElement {
 	const headings = screen.getAllByRole('heading', { level: 1 });
 	expect(headings).toHaveLength(1);
 	expect(headings[0]).toHaveTextContent(name);
-	expect(headings[0]).toHaveClass('uppercase', 'font-bold', 'break-words');
+	expect(headings[0]).toHaveClass('text-3xl', 'font-bold', 'break-words');
+	expect(headings[0]).not.toHaveClass('uppercase');
 	const back = screen.getByRole('button', { name: backLabel });
 	expect(
 		back.compareDocumentPosition(headings[0]!) & Node.DOCUMENT_POSITION_FOLLOWING

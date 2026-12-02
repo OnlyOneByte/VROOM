@@ -1,6 +1,7 @@
 <script lang="ts">
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { seesFinancials } from '#lib/utils/vehicle-rules.ts';
+	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { COMMON_MESSAGES } from '#lib/constants/messages.ts';
 	import { onMount, tick } from 'svelte';
@@ -44,14 +45,6 @@
 	let summary = $state<AnalyticsSummaryResponse | null>(null);
 	let isLoading = $state(true);
 	let error = $state<string | null>(null);
-	const TAB_TITLES: Record<string, string> = {
-		explore: 'Explore',
-		'fuel-stats': 'Fuel & charging',
-		'cross-vehicle': 'Cross-vehicle',
-		'per-vehicle': 'Per-vehicle',
-		'year-end': 'Year in review',
-		drivers: 'Drivers'
-	};
 	let activeTab = $state('explore');
 	let vehicles = $state<Vehicle[]>([]);
 	let vehiclesLoaded = $state(false);
@@ -74,7 +67,7 @@
 	let vehicleOptions = $derived(
 		vehicles.map(v => ({
 			id: v.id,
-			name: `${v.year} ${v.make} ${v.model}${v.nickname ? ` (${v.nickname})` : ''}`
+			name: getVehicleDisplayName(v)
 		}))
 	);
 	let filterLabel = $derived(
@@ -254,10 +247,7 @@
 {/snippet}
 
 <div class="min-h-screen space-y-4 md:space-y-6">
-	<div>
-		<p class="text-sm text-muted-foreground">Analytics</p>
-		<PageHeader title={TAB_TITLES[activeTab] ?? 'Explore'} variant="display" />
-	</div>
+	<PageHeader title="Analytics" variant="display" />
 
 	{#if isLoading && !error && !summary}
 		<Skeleton class="h-10 w-full rounded-full" />
