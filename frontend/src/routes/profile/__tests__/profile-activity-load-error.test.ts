@@ -46,20 +46,41 @@ afterEach(() => {
 	authStore.clearUser();
 });
 
-describe('Profile Recent activity', () => {
-	test('a failed card load shows the load-error card, and Retry loads the card', async () => {
-		render(ProfilePage);
+async function pressRetry() {
+	const retry = await screen.findByRole('button', { name: /Retry/ });
+	retry.focus();
+	await fireEvent.click(retry);
+}
 
+describe('Profile Recent activity', () => {
+	test('a Retry that fails again keeps the error card and focus on Retry', async () => {
+		render(ProfilePage);
 		expect(await screen.findByText("Couldn't load Recent activity")).toBeInTheDocument();
 		expect(screen.queryByRole('heading', { name: 'Recent activity' })).toBeNull();
 
-		mocks.fails = false;
-		await fireEvent.click(screen.getByRole('button', { name: /Retry/ }));
+		await pressRetry();
 
-		expect(
-			await screen.findByRole('heading', { name: 'Recent activity' }, { timeout: 3000 })
-		).toBeInTheDocument();
+		await vi.waitFor(() => expect(mocks.requested).toBe(2));
+		await vi.waitFor(() =>
+			expect(document.activeElement).toBe(screen.getByRole('button', { name: /Retry/ }))
+		);
+		expect(screen.getByText("Couldn't load Recent activity")).toBeInTheDocument();
+	});
+
+	test('a Retry that works shows the card and moves focus to its heading', async () => {
+		render(ProfilePage);
+		await screen.findByText("Couldn't load Recent activity");
+
+		mocks.fails = false;
+		await pressRetry();
+
+		const heading = await screen.findByRole(
+			'heading',
+			{ name: 'Recent activity' },
+			{ timeout: 3000 }
+		);
 		expect(screen.queryByText("Couldn't load Recent activity")).toBeNull();
+		await vi.waitFor(() => expect(document.activeElement).toBe(heading));
 		expect(mocks.requested).toBe(2);
 		expect(authApi.getAccountEvents).toHaveBeenCalledTimes(1);
 	});

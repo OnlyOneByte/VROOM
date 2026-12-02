@@ -72,9 +72,12 @@
 			: new Promise<never>(() => {})
 	);
 
-	function retryActivityCard() {
-		activityCardRetry = importActivityCard();
-		return activityCardRetry.catch(() => {});
+	async function retryActivityCard() {
+		try {
+			activityCardRetry = Promise.resolve(await importActivityCard());
+		} catch {
+			return;
+		}
 	}
 	const methodNames = $derived([
 		...providers,
@@ -421,11 +424,14 @@
 					onChange={() => sessionsCard?.load()}
 				/>
 			{:catch}
-				<LoadErrorCard
-					title="Couldn't load Recent activity"
-					message="Check your connection, then try again."
-					onRetry={retryActivityCard}
-				/>
+				<div>
+					<LoadErrorCard
+						title="Couldn't load Recent activity"
+						message="Check your connection, then try again."
+						onRetry={retryActivityCard}
+						onRecovered={() => document.getElementById('recent-activity-title')?.focus()}
+					/>
+				</div>
 			{/await}
 		{/if}
 

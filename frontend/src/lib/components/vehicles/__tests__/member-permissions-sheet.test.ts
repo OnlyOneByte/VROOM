@@ -429,13 +429,42 @@ describe('per-person permissions on a shared car', () => {
 				screen.getByRole('button', { name: 'Make or change your roles' })
 			)
 		);
-		expect(screen.getByRole('status')).toHaveTextContent('Loading roles…');
+		const statuses = () => screen.getAllByRole('status').map(s => s.textContent);
+		expect(statuses()).toContain('Loading roles');
 		expect(screen.queryByRole('combobox', { name: 'Add a role for Sam' })).toBeNull();
 
 		finish();
 		await screen.findByRole('combobox', { name: 'Add a role for Sam' });
+		expect(statuses()).not.toContain('Loading roles');
 		await pickRole('Night shift');
 		expect(api.addRole).toHaveBeenCalledWith('v1', 'u-sam', 'custom-new');
 		expect(screen.queryByText('Loading roles…')).toBeNull();
+	});
+
+	test('a second Back during a slow reload keeps the newer list, not the late older one', async () => {
+		api.people.mockResolvedValue([
+			sam(),
+			{ ...sam(), userId: 'u-me', displayName: 'Me', owner: true, roles: [] }
+		]);
+		open();
+		const editor = { id: 'builtin_editor', key: 'editor', name: 'Editor', builtIn: true, permissions: [] };
+		let finishOld: () => void = () => {};
+		api.vehicleRoles.mockImplementationOnce(
+			() => new Promise(resolve => (finishOld = () => resolve([editor])))
+		);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Make or change your roles' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Back to Sam' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Make or change your roles' }));
+		api.vehicleRoles.mockResolvedValueOnce([
+			editor,
+			{ id: 'custom-new', key: null, name: 'Night shift', builtIn: false, permissions: [] }
+		]);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Back to Sam' }));
+		await screen.findByRole('combobox', { name: 'Add a role for Sam' });
+
+		finishOld();
+		await new Promise(r => setTimeout(r, 0));
+		await pickRole('Night shift');
+		expect(api.addRole).toHaveBeenCalledWith('v1', 'u-sam', 'custom-new');
 	});
 });

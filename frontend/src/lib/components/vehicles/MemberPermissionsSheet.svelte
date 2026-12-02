@@ -49,6 +49,7 @@
 	let rolesHeading = $state<HTMLElement | null>(null);
 	let view = $state<'person' | 'library'>('person');
 	let reloadingRoles = $state(false);
+	let rolesRequest = 0;
 	let ownsCar = $state(false);
 	let libraryHeading = $state<HTMLElement | null>(null);
 	let libraryButton = $state<HTMLElement | null>(null);
@@ -146,15 +147,21 @@
 		view = next;
 		await tick();
 		(next === 'library' ? libraryHeading : libraryButton)?.focus();
-		if (next !== 'person' || reloadingRoles) return;
+		if (next !== 'person') return;
+		const request = ++rolesRequest;
 		reloadingRoles = true;
 		try {
-			roles = await permissionApi.vehicleRoles();
-			person = (await findPerson()) ?? person;
+			const nextRoles = await permissionApi.vehicleRoles();
+			const nextPerson = await findPerson();
+			if (request !== rolesRequest) return;
+			roles = nextRoles;
+			person = nextPerson ?? person;
 		} catch (error) {
-			appStore.showError(`Couldn't reload the roles. ${userFacingErrorMessage(error)}`);
+			if (request === rolesRequest) {
+				appStore.showError(`Couldn't reload the roles. ${userFacingErrorMessage(error)}`);
+			}
 		} finally {
-			reloadingRoles = false;
+			if (request === rolesRequest) reloadingRoles = false;
 		}
 	}
 
@@ -260,12 +267,13 @@
 								{/if}
 							</span>
 						{/each}
+						<span class="sr-only" role="status">{reloadingRoles ? 'Loading roles' : ''}</span>
 						{#if reloadingRoles}
 							<span
 								class="inline-flex h-10 items-center gap-2 px-3 text-sm text-muted-foreground"
-								role="status"
+								aria-hidden="true"
 							>
-								<LoaderCircle class="h-4 w-4 animate-spin" aria-hidden="true" />
+								<LoaderCircle class="h-4 w-4 animate-spin" />
 								Loading roles…
 							</span>
 						{:else if addable.length > 0}
