@@ -4,7 +4,7 @@ import type { Vehicle, VolumeUnit, ChargeUnit } from '#lib/types/index.ts';
 import { EXPENSE_LIMITS } from '#lib/constants/limits.ts';
 
 const MINOR_UNIT_TOLERANCE = 1e-6;
-const HISTORY_LIMIT = 100;
+export const HISTORY_LIMIT = 100;
 
 function fitsMinorUnit(amount: number, currency?: string): boolean {
 	const minor = amount * minorUnitScale(currency);
