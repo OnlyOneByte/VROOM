@@ -7,6 +7,8 @@ import { createInvitee } from '../../../test-helpers/invitee';
 import { type RestoreResponse, restoreService } from '../restore';
 import { RESTORE_PART_MAX_BYTES } from '../restore-body-limit';
 import {
+  addRestoreUploadPart,
+  cancelRestoreUpload,
   dropAllRestoreUploadsForTests,
   expireIdleUploads,
   startRestoreUpload,
@@ -204,6 +206,19 @@ describe('restoring a backup uploaded in parts', () => {
     expect(await uploadFolders()).toBe(before + 1);
   });
 
+  test('a slow first part that failed can still be sent again after two minutes', async () => {
+    const startedAt = Date.now();
+    const upload = await start(20);
+    try {
+      setSystemTime(new Date(startedAt + UPLOAD_FIRST_PART_WAIT_MS + 60_000));
+      expect((await putPart(upload.uploadId, 0, backupBytes(25))).status, 'the part fails').toBe(413);
+      await expireIdleUploads(Date.now() + 10_000);
+    } finally {
+      setSystemTime();
+    }
+    expect((await putPart(upload.uploadId, 0, backupBytes(20))).status).toBe(200);
+  });
+
   test('cancelling while a part is still arriving removes the upload once the part ends', async () => {
     const before = await uploadFolders();
     const upload = await start(20);
@@ -219,20 +234,15 @@ describe('restoring a backup uploaded in parts', () => {
         controller.close();
       },
     });
-    const sending = ctx.app.request(`${BASE}/${upload.uploadId}/parts/0`, {
-      method: 'PUT',
-      headers: { cookie: ctx.cookie, origin: TEST_ORIGIN },
-      body: slowPart,
-      duplex: 'half',
-    } as RequestInit);
-    await Bun.sleep(50);
 
-    expect((await send('DELETE', `/${upload.uploadId}`)).status, 'accepted while in use').toBe(200);
+    const arriving = addRestoreUploadPart(ctx.user.id, upload.uploadId, 0, slowPart);
+    await expect(cancelRestoreUpload(ctx.user.id, upload.uploadId)).resolves.toBeUndefined();
     expect((await putPart(upload.uploadId, 1, backupBytes(1))).status, 'gone at once').toBe(404);
+    expect(await uploadFolders(), 'its folder stays while the part is written').toBe(before + 1);
 
     release();
-    await sending;
-    expect(await uploadFolders(), 'its folder goes when the part ends').toBe(before);
+    await arriving;
+    expect(await uploadFolders(), 'and goes when the part ends').toBe(before);
   });
 
   test('cancelling during a restore removes the upload once the restore ends', async () => {
@@ -240,14 +250,19 @@ describe('restoring a backup uploaded in parts', () => {
     const upload = await start(10);
     await putPart(upload.uploadId, 0, backupBytes(10));
     let finish: () => void = () => {};
+    let running: () => void = () => {};
+    const restoreIsRunning = new Promise<void>((resolve) => {
+      running = resolve;
+    });
     restoreSpy.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           finish = () => resolve({ success: true } as unknown as RestoreResponse);
+          running();
         })
     );
     const restoring = restore(upload.uploadId, 'preview');
-    await Bun.sleep(50);
+    await restoreIsRunning;
 
     expect((await send('DELETE', `/${upload.uploadId}`)).status).toBe(200);
     finish();

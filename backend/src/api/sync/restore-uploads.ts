@@ -106,7 +106,7 @@ export async function expireIdleUploads(now = Date.now()): Promise<void> {
     const idle = now - session.touchedAt > UPLOAD_IDLE_EXPIRY_MS;
     const tooOld = now - session.startedAt > UPLOAD_MAX_AGE_MS;
     const neverSent =
-      session.receivedBytes === 0 && now - session.startedAt > UPLOAD_FIRST_PART_WAIT_MS;
+      session.receivedBytes === 0 && now - session.touchedAt > UPLOAD_FIRST_PART_WAIT_MS;
     if (!session.busy && (idle || tooOld || neverSent)) {
       await removeSession(session);
     }
