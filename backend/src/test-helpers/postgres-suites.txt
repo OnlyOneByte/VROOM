@@ -16,6 +16,7 @@ src/api/analytics/__tests__/analytics-insights.test.ts
 src/api/analytics/__tests__/analytics-query.test.ts
 src/api/analytics/__tests__/analytics-reads-parity.test.ts
 src/api/analytics/__tests__/analytics-routes-http.test.ts
+src/api/analytics/__tests__/analytics-tie-order.test.ts
 src/api/analytics/__tests__/analytics-units.property.test.ts
 src/api/analytics/__tests__/analytics-user-timezone.test.ts
 src/api/analytics/__tests__/analytics-vehicle-filter.test.ts
@@ -366,6 +367,7 @@ src/api/sync/__tests__/vehicle-shares-roundtrip.test.ts
 src/api/trips/__tests__/repository.test.ts
 src/api/trips/__tests__/service.test.ts
 src/api/trips/__tests__/trip-authorize.test.ts
+src/api/trips/__tests__/trip-delete-transaction.test.ts
 src/api/trips/__tests__/trip-error-envelope.test.ts
 src/api/trips/__tests__/trip-odometer-photo-cleanup.test.ts
 src/api/trips/__tests__/trip-photo-cleanup-retry.test.ts
