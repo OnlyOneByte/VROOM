@@ -479,10 +479,7 @@ function decodeJsonRows<T>(table: Table, value: unknown): T[] {
     const row: Record<string, unknown> = {};
     for (const [key, column] of columns) {
       const cell = raw[column.name];
-      if (cell === null || cell === undefined) row[key] = null;
-      else if (column.dataType === 'json')
-        row[key] = typeof cell === 'string' ? JSON.parse(cell) : cell;
-      else row[key] = column.mapFromDriverValue(cell);
+      row[key] = cell === null || cell === undefined ? null : column.mapFromDriverValue(cell);
     }
     return row as T;
   });

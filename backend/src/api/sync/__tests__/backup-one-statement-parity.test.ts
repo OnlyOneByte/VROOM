@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { appContext, repos } from '../../../app-context';
-import { vehicleFinancing, vehicles } from '../../../db/schema';
+import { odometerEntries, vehicleDrivers, vehicleFinancing, vehicles } from '../../../db/schema';
 import { countStatements } from '../../../db/statement-count';
 import {
   createTestApp,
@@ -53,6 +53,96 @@ function fixtureZip(): Promise<Buffer> {
 }
 
 type Backup = Awaited<ReturnType<typeof backupService.createBackup>>;
+
+async function seedAnotherAccount(otherId: string, otherCar: string): Promise<string[]> {
+  const db = appContext().asyncDb;
+  await db.insert(vehicleFinancing).values({
+    id: 'leak-financing',
+    vehicleId: otherCar,
+    provider: 'Bank',
+    originalAmount: 500_000,
+    termMonths: 24,
+    startDate: new Date('2024-01-01T00:00:00Z'),
+    paymentAmount: 20_000,
+  });
+  const policy = await repos().insurancePolicies.create(
+    {
+      company: 'Other carrier',
+      terms: [
+        {
+          startDate: new Date('2024-01-01T00:00:00Z'),
+          endDate: new Date('2025-01-01T00:00:00Z'),
+          totalCost: 90_000,
+          vehicleCoverage: { vehicleIds: [otherCar] },
+        },
+      ],
+    },
+    otherId
+  );
+  const claim = await repos().insuranceClaims.create(policy.id, {
+    claimDate: new Date('2024-07-01T00:00:00Z'),
+    claimType: 'glass',
+  });
+  await db.insert(odometerEntries).values({
+    id: 'leak-odometer',
+    vehicleId: otherCar,
+    userId: otherId,
+    odometer: 40_000,
+    recordedAt: new Date('2024-03-01T00:00:00Z'),
+  });
+  await db.insert(vehicleDrivers).values({
+    id: 'leak-driver',
+    vehicleId: otherCar,
+    name: 'Other driver',
+    createdBy: otherId,
+  });
+  await ctx.sql.run(
+    "INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status) VALUES ('leak-provider', ?, 'storage', 'fake', 'Other storage', 'unused', 'active')",
+    [otherId]
+  );
+  await ctx.sql.run(
+    "INSERT INTO photos (id, user_id, entity_type, entity_id, file_name, mime_type, file_size) VALUES ('leak-photo', ?, 'vehicle', ?, 'other.jpg', 'image/jpeg', 10)",
+    [otherId, otherCar]
+  );
+  await ctx.sql.run(
+    "INSERT INTO photo_refs (id, photo_id, provider_id, storage_ref, status) VALUES ('leak-ref', 'leak-photo', 'leak-provider', 'other/ref', 'active')",
+    []
+  );
+  const { reminder } = await repos().reminders.createWithVehicles(
+    {
+      userId: otherId,
+      name: 'Other reminder',
+      type: 'notification',
+      frequency: 'monthly',
+      startDate: new Date('2024-01-01T00:00:00Z'),
+    },
+    [otherCar]
+  );
+  const notification = await repos().reminders.createMileageNotification(
+    reminder.id,
+    otherId,
+    50_000
+  );
+  await ctx.sql.run(
+    "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status) VALUES ('leak-share', ?, ?, ?, 'viewer', 'accepted')",
+    [otherCar, otherId, ctx.user.id]
+  );
+  return [
+    otherCar,
+    'leak-financing',
+    policy.id,
+    ...policy.terms.map((term) => term.id),
+    claim.id,
+    'leak-odometer',
+    'leak-driver',
+    'leak-provider',
+    'leak-photo',
+    'leak-ref',
+    reminder.id,
+    notification?.id ?? 'missing-notification',
+    'leak-share',
+  ];
+}
 
 function comparable(backup: Backup) {
   const { metadata, ...tables } = backup;
@@ -136,6 +226,10 @@ describe.skipIf(!ON_POSTGRES)('the one-statement backup read', () => {
       year: 2021,
     });
     expect(otherCar.status).toBe(201);
+    const leaks = await seedAnotherAccount(
+      member.id,
+      ((await otherCar.json()) as { data: { id: string } }).data.id
+    );
     const unnamed = await createInvitee(ctx, 'backup-unnamed');
     await ctx.sql.run(
       "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status) VALUES (?, ?, ?, ?, 'viewer', 'accepted')",
@@ -152,6 +246,8 @@ describe.skipIf(!ON_POSTGRES)('the one-statement backup read', () => {
     );
     expect(statements).toBe(1);
     expect(comparable(viaOne)).toEqual(comparable(viaTransaction));
+    const exported = JSON.stringify(viaOne);
+    expect(leaks.filter((marker) => exported.includes(marker))).toEqual([]);
     const filled = Object.entries(viaTransaction).flatMap(([name, rows]) =>
       name !== 'metadata' && (rows as unknown[]).length > 0 ? [name] : []
     );
