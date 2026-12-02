@@ -190,7 +190,8 @@
 					action: undefined
 				}),
 				...(notification.description && { description: notification.description }),
-				...(notification.action && { action: notification.action })
+				...(notification.action && { action: notification.action }),
+				...(notification.secondaryAction && { cancel: notification.secondaryAction })
 			};
 
 			const toastFn = {

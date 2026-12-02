@@ -91,6 +91,38 @@ export function draftFromReminder(reminder: ReminderWithVehicles): ReminderDraft
 	};
 }
 
+const wholeNumber = (value: string | null) =>
+	value && /^\d+$/.test(value) && Number(value) > 0 ? value : null;
+
+export function draftPresetFromQuery(
+	params: URLSearchParams,
+	vehicles: Vehicle[]
+): Partial<ReminderDraft> {
+	const vehicleId = params.get('vehicleId');
+	const months = wholeNumber(params.get('everyMonths'));
+	const distance = wholeNumber(params.get('everyDistance'));
+	const odometer = params.get('lastOdometer');
+	const start = params.get('start');
+	const name = params.get('name')?.trim();
+	return {
+		...(name && { name }),
+		...(vehicleId &&
+			vehicles.some(v => v.id === vehicleId) && { selectedVehicleIds: [vehicleId] }),
+		...(months &&
+			(months === '12'
+				? { frequency: 'yearly' as const }
+				: { frequency: 'custom' as const, intervalValue: months, intervalUnit: 'month' as const })),
+		...(distance &&
+			odometer !== null &&
+			/^\d+$/.test(odometer) && {
+				triggerMode: months ? ('both' as const) : ('mileage' as const),
+				intervalMileage: distance,
+				lastServiceOdometer: odometer
+			}),
+		...(start && /^\d{4}-\d{2}-\d{2}$/.test(start) && { startDate: start })
+	};
+}
+
 export const FUEL_SPLIT_ERROR =
 	'Fuel can’t be split across vehicles. Pick another category, or select one vehicle.';
 
