@@ -117,6 +117,7 @@ src/api/expenses/__tests__/search-minor-units.test.ts
 src/api/expenses/__tests__/search-paginated.test.ts
 src/api/expenses/__tests__/shared-expense-read.test.ts
 src/api/expenses/__tests__/shared-expense-write.test.ts
+src/api/expenses/__tests__/shared-split-detail.test.ts
 src/api/expenses/__tests__/shared-split-write.test.ts
 src/api/expenses/__tests__/sort-paginated.test.ts
 src/api/expenses/__tests__/split-financing-balance-roundtrip.test.ts
