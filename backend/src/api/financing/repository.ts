@@ -6,6 +6,7 @@ import { DatabaseError } from '../../errors';
 import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
 import { calendarDayIn } from '../../utils/time-zone';
+import { insertIfCurrency, ownerCurrencyIs } from '../settings/repository';
 
 export const PAYOFF_BALANCE_THRESHOLD = 100;
 
@@ -115,6 +116,28 @@ export function amortizedBalance(
 export class FinancingRepository extends BaseRepository<VehicleFinancing, NewVehicleFinancing> {
   constructor(db: AsyncAppDatabase) {
     super(db, vehicleFinancing);
+  }
+
+  createIfCurrency(
+    data: NewVehicleFinancing,
+    ownerId: string,
+    currency: string
+  ): Promise<VehicleFinancing | null> {
+    return insertIfCurrency<VehicleFinancing>(this.db, vehicleFinancing, data, ownerId, currency);
+  }
+
+  async updateIfCurrency(
+    id: string,
+    data: Partial<NewVehicleFinancing>,
+    ownerId: string,
+    currency: string
+  ): Promise<VehicleFinancing | null> {
+    const [row] = await this.db
+      .update(vehicleFinancing)
+      .set({ ...data, updatedAt: new Date() })
+      .where(and(eq(vehicleFinancing.id, id), ownerCurrencyIs(ownerId, currency)))
+      .returning();
+    return row ?? null;
   }
 
   async findByVehicleId(vehicleId: string): Promise<VehicleFinancing | null> {

@@ -21,6 +21,7 @@ import type { Resource } from '../../permissions/resolve';
 import { logger } from '../../utils/logger';
 import {
   expenseToApi,
+  minorUnitScale,
   reminderFromApi,
   reminderToApi,
   reminderWithVehiclesToApi,
@@ -37,6 +38,7 @@ import {
 } from '../../utils/vehicle-access';
 import { memberView, withoutOwnerIds } from '../drivers/attribution';
 import { expenseSplitService } from '../expenses/split-service';
+import { currencyAtCheck } from '../settings/money-scale';
 import { withMileageDue } from './mileage-due';
 import { recurringCostSummary } from './reminder-cost';
 import type { ReminderWithVehicles } from './repository';
@@ -444,20 +446,29 @@ routes.post(
       vehicleIds,
     });
     const mileage = await resolveMileageFields(reminderData, vehicleIds, ownerId);
-    const scale = await repos().preferences.moneyScale(ownerId);
-    const result = await repos().preferences.writeAtScale(ownerId, scale, () =>
-      repos().reminders.createWithVehicles(
-        {
-          ...reminderFromApi(reminderData, scale),
-          userId: ownerId,
-          createdBy: ownerId === user.id ? null : user.id,
-          timeZone: timeZone ?? 'UTC',
-          nextDueDate: reminderData.triggerMode === 'mileage' ? null : reminderData.startDate,
-          ...mileage,
-        },
-        vehicleIds
-      )
-    );
+    const currency = currencyAtCheck(c, ownerId, vehicleIds[0]);
+    const scale = currency
+      ? minorUnitScale(currency)
+      : await repos().preferences.moneyScale(ownerId);
+    const row = {
+      ...reminderFromApi(reminderData, scale),
+      userId: ownerId,
+      createdBy: ownerId === user.id ? null : user.id,
+      timeZone: timeZone ?? 'UTC',
+      nextDueDate: reminderData.triggerMode === 'mileage' ? null : reminderData.startDate,
+      ...mileage,
+    };
+    const result =
+      (currency &&
+        (await repos().reminders.createWithVehiclesIfCurrency(
+          row,
+          vehicleIds,
+          ownerId,
+          currency
+        ))) ||
+      (await repos().preferences.writeAtScale(ownerId, scale, () =>
+        repos().reminders.createWithVehicles(row, vehicleIds)
+      ));
 
     return c.json(
       {

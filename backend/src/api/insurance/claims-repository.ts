@@ -4,6 +4,7 @@ import type { InsuranceClaim } from '../../db/schema';
 import { insuranceClaims, insurancePolicies } from '../../db/schema';
 import { DatabaseError, NotFoundError } from '../../errors';
 import { logger } from '../../utils/logger';
+import { insertIfCurrency } from '../settings/repository';
 
 interface CreateClaimInput {
   claimDate: Date;
@@ -25,6 +26,20 @@ interface UpdateClaimInput {
   faultDesignation?: string | null;
   termId?: string | null;
   vehicleId?: string | null;
+}
+
+function claimValues(policyId: string, data: CreateClaimInput) {
+  return {
+    policyId,
+    claimDate: data.claimDate,
+    claimType: data.claimType,
+    description: data.description ?? null,
+    status: data.status ?? 'filed',
+    payoutAmount: data.payoutAmount ?? null,
+    faultDesignation: data.faultDesignation ?? null,
+    termId: data.termId ?? null,
+    vehicleId: data.vehicleId ?? null,
+  };
 }
 
 export class InsuranceClaimRepository {
@@ -80,17 +95,7 @@ export class InsuranceClaimRepository {
     try {
       const [claim] = await this.db
         .insert(insuranceClaims)
-        .values({
-          policyId,
-          claimDate: data.claimDate,
-          claimType: data.claimType,
-          description: data.description ?? null,
-          status: data.status ?? 'filed',
-          payoutAmount: data.payoutAmount ?? null,
-          faultDesignation: data.faultDesignation ?? null,
-          termId: data.termId ?? null,
-          vehicleId: data.vehicleId ?? null,
-        })
+        .values(claimValues(policyId, data))
         .returning();
       if (!claim) {
         throw new DatabaseError('Failed to create insurance claim');
@@ -98,6 +103,26 @@ export class InsuranceClaimRepository {
       return claim;
     } catch (error) {
       if (error instanceof DatabaseError) throw error;
+      logger.error('Error creating insurance claim', { policyId, error });
+      throw new DatabaseError('Failed to create insurance claim', error);
+    }
+  }
+
+  async createIfCurrency(
+    policyId: string,
+    data: CreateClaimInput,
+    ownerId: string,
+    currency: string
+  ): Promise<InsuranceClaim | null> {
+    try {
+      return await insertIfCurrency<InsuranceClaim>(
+        this.db,
+        insuranceClaims,
+        claimValues(policyId, data),
+        ownerId,
+        currency
+      );
+    } catch (error) {
       logger.error('Error creating insurance claim', { policyId, error });
       throw new DatabaseError('Failed to create insurance claim', error);
     }
