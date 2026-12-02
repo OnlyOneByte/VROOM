@@ -33,6 +33,8 @@ function heightAfterRotationKeepingBrowserBars(
 	const fromHeight = keyboardlessHeightByWidth.get(fromWidth);
 	if (!touch || fromHeight === undefined) return window.innerHeight;
 	const browserBars = toWidth - fromHeight;
+	const notARotation = browserBars < 0;
+	if (notARotation) return window.innerHeight;
 	return Math.max(window.innerHeight, fromWidth - browserBars);
 }
 

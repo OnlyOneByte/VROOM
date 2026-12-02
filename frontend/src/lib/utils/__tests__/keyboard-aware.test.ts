@@ -196,6 +196,19 @@ describe('keyboardAware', () => {
 			expect(bar).toHaveAttribute('data-keyboard-open');
 		});
 
+		test('narrowing a tablet split view is not taken for a rotation', async () => {
+			restart(true);
+			setWindow(1024, 1310);
+			viewport.height = 1310;
+			viewport.dispatchEvent(new Event('resize'));
+			await frames();
+			field.focus();
+			resizeTo(507, 1310);
+			await frames();
+
+			expect(bar).not.toHaveAttribute('data-keyboard-open');
+		});
+
 		test('with a mouse, a window resize is not taken for a rotation', async () => {
 			restart(false);
 			field.focus();
