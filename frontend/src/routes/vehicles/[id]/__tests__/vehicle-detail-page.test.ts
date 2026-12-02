@@ -1019,7 +1019,8 @@ describe('vehicle detail page tabs', () => {
 		expect(captured['table']?.['ledger']).toBe(true);
 		expect(screen.queryByText('All expenses')).toBeNull();
 
-		await fireEvent.click(screen.getByRole('button', { name: 'Maintenance' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Maintenance' }));
 		await vi.waitFor(() =>
 			expect(getMonthlyTotals).toHaveBeenLastCalledWith({
 				vehicleId: 'v1',

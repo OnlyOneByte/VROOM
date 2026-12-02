@@ -168,4 +168,19 @@ describe('ImportPreviewSummary', () => {
 
 		expect(screen.queryByTestId('import-currency-warning')).toBeNull();
 	});
+
+	test('lists what the import leaves out of the file, one notice per line', () => {
+		const notices = ['This file lists 2 photos.', 'This file has 1 trip in its trip log.'];
+		render(ImportPreviewSummary, { ...IDLE, preview: { ...preview(9, 0), notices } });
+
+		const alert = screen.getByTestId('import-notices');
+		expect(alert.getAttribute('role')).toBe('status');
+		expect([...alert.querySelectorAll('li')].map(li => li.textContent?.trim())).toEqual(notices);
+	});
+
+	test('shows no notices when the preview has none', () => {
+		render(ImportPreviewSummary, { ...IDLE, preview: { ...preview(9, 0), notices: [] } });
+
+		expect(screen.queryByTestId('import-notices')).toBeNull();
+	});
 });

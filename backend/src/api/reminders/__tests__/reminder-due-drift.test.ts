@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import {
   createTestApp,
   type DataEnvelope,
@@ -12,12 +12,19 @@ let ctx: TestApp;
 let vehicleId: string;
 let isSameSubmittedDay: typeof import('../routes').isSameSubmittedDay;
 
+const BETWEEN_OCCURRENCES = new Date('2026-12-05T12:00:00.000Z');
+const ON_AN_OCCURRENCE = new Date('2026-12-02T12:00:00.000Z');
+
 beforeEach(async () => {
+  setSystemTime(BETWEEN_OCCURRENCES);
   ctx = await createTestApp();
   ({ isSameSubmittedDay } = await import('../routes'));
   vehicleId = await seedVehicle(ctx, { make: 'Mazda', model: 'CX-5', year: 2020 });
 }, SETUP_TIMEOUT_MS);
-afterEach(() => ctx.close());
+afterEach(() => {
+  ctx.close();
+  setSystemTime();
+});
 
 async function createReminder(over: Record<string, unknown>): Promise<string> {
   const res = await ctx.authed('POST', '/api/v1/reminders', {
@@ -86,14 +93,23 @@ describe('resuming a paused reminder', () => {
     const id = await createReminder({ frequency: 'weekly' });
     await put(id, { isActive: false });
 
-    const before = Date.now();
     await put(id, { isActive: true });
-    expect((await nextDueMs(id)) as number).toBeGreaterThanOrEqual(
-      Math.floor(before / 1000) * 1000
-    );
+    expect(await nextDueMs(id)).toBe(Date.parse('2026-12-09T12:00:00.000Z'));
 
     await trigger();
     expect(await notificationCount(id), 'no catch-up notifications for the paused weeks').toBe(0);
+  });
+
+  test('on a day the reminder is due, only that day’s occurrence fires', async () => {
+    setSystemTime(ON_AN_OCCURRENCE);
+    const id = await createReminder({ frequency: 'weekly' });
+    await put(id, { isActive: false });
+
+    await put(id, { isActive: true });
+    expect(await nextDueMs(id)).toBe(ON_AN_OCCURRENCE.getTime());
+
+    await trigger();
+    expect(await notificationCount(id), 'today’s occurrence, not the paused weeks').toBe(1);
   });
 });
 

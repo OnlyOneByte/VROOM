@@ -21,12 +21,14 @@ export interface ImportFormatOptions {
   mapping: ColumnMapping;
   targetUnitsFor: TargetUnitsResolver;
   timeZone?: string;
+  scale?: number;
 }
 
 export interface NativeCsvResult {
   csv: string;
   unmappedCategories: string[];
   rowErrors: Map<number, string>;
+  notices?: string[];
 }
 
 export interface ImportFormat {

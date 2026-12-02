@@ -43,7 +43,7 @@ function lastAction(): { label: string; onClick: () => void } {
 	return call[0].action;
 }
 
-describe('deleting an expense waits 5 s for Undo', () => {
+describe('deleting an expense waits for Undo', () => {
 	beforeEach(() => {
 		vi.useFakeTimers();
 		vi.resetAllMocks();
@@ -69,6 +69,18 @@ describe('deleting an expense waits 5 s for Undo', () => {
 		scheduleDelete(expense({ id: 'e2' }));
 		expect(appStore.addNotification).toHaveBeenLastCalledWith(
 			expect.objectContaining({ message: 'Deleted “Fuel”' })
+		);
+	});
+
+	test('on an EV both toasts name a fuel entry as a charge', async () => {
+		vi.mocked(expenseApi.deleteExpense).mockRejectedValueOnce(new ApiError('down', 500));
+		scheduleDelete(expense(), undefined, 'electric');
+		expect(appStore.addNotification).toHaveBeenLastCalledWith(
+			expect.objectContaining({ message: 'Deleted “Charging”' })
+		);
+		await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS + 100);
+		expect(appStore.addNotification).toHaveBeenLastCalledWith(
+			expect.objectContaining({ message: 'Couldn’t delete “Charging”', type: 'error' })
 		);
 	});
 
@@ -183,7 +195,7 @@ describe('deleting an expense while offline', () => {
 		vi.useRealTimers();
 	});
 
-	test('keeps the 5 s Undo, then queues the delete instead of sending it', async () => {
+	test('keeps the Undo window, then queues the delete instead of sending it', async () => {
 		onlineStatus.current = false;
 		scheduleDelete(expense({ updatedAt: '2026-11-20T12:00:00.000Z' }));
 		expect(lastAction().label).toBe('Undo');

@@ -27,5 +27,5 @@ export function deleteDescription(
 			: kind === 'split'
 				? " It's a split expense, so every vehicle's share is deleted."
 				: '';
-	return `${lead}${scope} Its photos and receipts go too. You can undo it for 5 seconds.`;
+	return `${lead}${scope} Its photos and receipts go too. You can undo it for 8 seconds.`;
 }

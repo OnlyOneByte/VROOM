@@ -28,6 +28,7 @@ import { changeTracker, requireAuth } from '../../middleware';
 import { rateLimiter } from '../../middleware/rate-limit';
 import { authorize, ownAccount, type ResourceOf, vehicleParam } from '../../permissions/authorize';
 import {
+  carAtCheck,
   changeShareRole,
   endVehicleMembership,
   FINANCIAL_READS,
@@ -62,6 +63,7 @@ import {
   isActiveShareStatus,
   isExpiredInvite,
   type ReceivedShare,
+  type SharesWithUsage,
   toOwnerView,
 } from './repository';
 
@@ -398,23 +400,21 @@ async function withFinancials(share: GrantedShare): Promise<GrantedShare> {
   return shown ?? share;
 }
 
-async function withUsage(ownerId: string, shares: GrantedShare[]): Promise<GrantedShare[]> {
-  const members = shares.flatMap((s) => (s.sharedWithId ? [s.sharedWithId] : []));
-  const used = await repos().photos.bytesAddedBy(ownerId, [...new Set(members)]);
-  const withAccess = await withFinancialsAll(shares);
-  return withAccess.map((s) => ({
+async function withUsage(rows: SharesWithUsage): Promise<GrantedShare[]> {
+  const withAccess = await withFinancialsAll(rows.map((row) => row.share));
+  return withAccess.map((s, i) => ({
     ...s,
-    photoBytes: s.sharedWithId ? (used.get(s.sharedWithId) ?? 0) : 0,
+    photoBytes: s.sharedWithId ? (rows[i]?.photoBytes ?? 0) : 0,
     photoCapBytes: CONFIG.shareePhotoCapBytes,
   }));
 }
 
 routes.get('/granted', authorize(ownAccount), async (c) => {
   const user = c.get('user');
-  const shares = await repos().vehicleShares.findByOwner(user.id);
+  const shares = await repos().vehicleShares.findByOwnerWithUsage(user.id);
   const response: ApiResponse<GrantedShare[]> = {
     success: true,
-    data: await withUsage(user.id, shares),
+    data: await withUsage(shares),
     message: `Found ${shares.length} share${shares.length !== 1 ? 's' : ''}`,
   };
   return c.json(response);
@@ -426,14 +426,18 @@ routes.get(
   authorize(vehicleParam('id')),
   async (c) => {
     const { id } = c.req.valid('param');
-    const ownerId = await vehicleOwnerId(appContext().asyncDb, id);
+    const ownerId =
+      carAtCheck(c, id)?.vehicle.userId ?? (await vehicleOwnerId(appContext().asyncDb, id));
     if (!ownerId) throw new NotFoundError('Vehicle');
+    if (c.get('user').id === ownerId) {
+      const rows = (await repos().vehicleShares.findByVehicleWithUsage(id, ownerId)).filter((row) =>
+        isActiveShareStatus(row.share.status)
+      );
+      return c.json({ success: true, data: await withUsage(rows) });
+    }
     const shares = (await repos().vehicleShares.findByVehicle(id)).filter((s) =>
       isActiveShareStatus(s.status)
     );
-    if (c.get('user').id === ownerId) {
-      return c.json({ success: true, data: await withUsage(ownerId, shares) });
-    }
     const listed = await withFinancialsAll(shares);
     return c.json({
       success: true,

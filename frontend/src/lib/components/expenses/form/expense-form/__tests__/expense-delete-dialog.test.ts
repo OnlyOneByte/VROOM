@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 import ExpenseDeleteDialog from '../ExpenseDeleteDialog.svelte';
 import TableDeleteDialog from '../../../expenses-table/ExpenseDeleteDialog.svelte';
 import type { Expense, Vehicle } from '#lib/types/index.ts';
+import { UNDO_WINDOW_MS } from '#lib/utils/pending-deletes.svelte.ts';
 
 const EXPENSE: Expense = {
 	id: 'e1',
@@ -25,7 +26,7 @@ const SPARKY = {
 	nickname: 'Sparky'
 } as Vehicle;
 
-const UNDO = 'Its photos and receipts go too. You can undo it for 5 seconds.';
+const UNDO = `Its photos and receipts go too. You can undo it for ${UNDO_WINDOW_MS / 1000} seconds.`;
 
 interface Options {
 	isInsuranceManaged?: boolean;
