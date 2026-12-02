@@ -6,7 +6,7 @@
     "GET /api/v1/settings": { "sqlite": 2, "postgres": 2, "detached": 0 },
     "GET /api/v1/vehicles": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/vehicles/:id": { "sqlite": 3, "postgres": 3, "detached": 0 },
-    "GET /api/v1/vehicles/:id/people": { "sqlite": 6, "postgres": 4, "detached": 0 },
+    "GET /api/v1/vehicles/:id/people": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/expenses": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/expenses/summary": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/analytics/summary": { "sqlite": 16, "postgres": 16, "detached": 0 },

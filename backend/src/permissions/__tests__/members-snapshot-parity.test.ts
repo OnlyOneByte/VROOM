@@ -12,6 +12,7 @@ import {
 import { traceStatements } from '../../db/statement-count';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../test-helpers/http-client';
 import { createInvitee, type Invitee } from '../../test-helpers/invitee';
+import { traceRequest } from '../../test-helpers/query-trace';
 import { seedVehicle } from '../../test-helpers/seed';
 import { assignServerRole, memberAccessFor, resolverFor, vehicleResources } from '../grants';
 import { PERMISSION_REGISTRY } from '../registry';
@@ -129,6 +130,13 @@ describe('members snapshot', () => {
         });
       }
     }
+  });
+
+  test('the people list reads people and their grants in one statement', async () => {
+    const trace = await traceRequest(() => ctx.authed('GET', `/api/v1/vehicles/${cars[0]}/people`));
+    expect(trace.status).toBe(200);
+    expect(trace.sql).toHaveLength(2);
+    expect(trace.sql.some((q) => /^(begin|savepoint)/i.test(q))).toBe(false);
   });
 
   test('loads every member and car in one statement', async () => {
