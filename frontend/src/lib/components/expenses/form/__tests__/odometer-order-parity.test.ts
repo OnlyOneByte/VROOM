@@ -38,7 +38,7 @@ function check(
 		chargeUnit: 'kwh',
 		allVehicleExpenses: readings.map((r, i) => ({
 			id: `r${i}`,
-			date: `${r.day}T12:00:00.000Z`,
+			date: new Date(`${r.day}T12:00:00`).toISOString(),
 			mileage: r.mileage
 		})),
 		historyFrom,

@@ -484,7 +484,9 @@ describe('vehicle context loaders', () => {
 
 	test('a full page of history records its oldest day; a shorter one records none', async () => {
 		const page = Array.from({ length: 100 }, (_, i) =>
-			makeExpense(`e${i}`, { date: `2025-03-${String((i % 28) + 1).padStart(2, '0')}T12:00:00Z` })
+			makeExpense(`e${i}`, {
+				date: new Date(`2025-03-${String((i % 28) + 1).padStart(2, '0')}T12:00:00`).toISOString()
+			})
 		);
 		expenseApiMock.getExpensesByVehicle.mockResolvedValueOnce({ data: page });
 		const state = createState();
