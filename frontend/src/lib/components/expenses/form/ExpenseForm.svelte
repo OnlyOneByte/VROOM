@@ -260,7 +260,8 @@
 				? 'Odometer'
 				: 'Where';
 		const rest = form.showFuelFields || form.asksForMileage ? ['where'] : [];
-		return [lead, ...rest, 'note', 'tags', 'receipt'].join(', ');
+		const photos = form.isEditMode ? [] : ['receipt'];
+		return [lead, ...rest, 'note', 'tags', ...photos].join(', ');
 	});
 
 	function handleAmountBlur() {

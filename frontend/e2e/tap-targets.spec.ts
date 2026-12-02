@@ -6,7 +6,7 @@ import {
 	mockApi,
 	VEHICLE_CAMRY
 } from './support/mock-api';
-import { smallTapTargets } from './support/tap-targets';
+import { clippedPlaceholders, smallTapTargets } from './support/tap-targets';
 
 const TAGGED = BACKEND_EXPENSES.map(e => ({ ...e, tags: ['commute', 'costco'] }));
 const MANY = Array.from({ length: 50 }, (_, i) => ({
@@ -94,6 +94,7 @@ test.describe('tap targets on a 375px touch screen', () => {
 			if (shown) await expect(page.getByRole(shown.role, { name: shown.name })).toBeVisible();
 
 			expect(await smallTapTargets(page)).toEqual([]);
+			expect(await clippedPlaceholders(page), 'every input hint fits its field').toEqual([]);
 		});
 	}
 });

@@ -619,6 +619,17 @@ describe('ExpenseForm quick add', () => {
 		);
 		expect(field('description').value).toBe('Oil change');
 	});
+
+	test('More details lists the receipt only where the photos sit inside it', async () => {
+		await renderCreate({ preselectedCategory: 'misc' });
+		expect(screen.getByRole('button', { name: /More details/ })).toHaveTextContent(/tags, receipt/);
+		cleanup();
+
+		await renderEdit();
+		const toggle = screen.getByRole('button', { name: /More details/ });
+		expect(toggle).toHaveTextContent(/note, tags$/);
+		expect(toggle).not.toHaveTextContent(/receipt/);
+	});
 });
 
 describe('ExpenseForm edit mode', () => {

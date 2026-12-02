@@ -41,6 +41,10 @@ describe('TagInput: adding tags', () => {
 		expect(input.value).toBe('');
 	});
 
+	test('the phone keyboard offers Enter, which adds the tag, not Go or Search', () => {
+		expect(renderTagInput()).toHaveAttribute('enterkeyhint', 'enter');
+	});
+
 	test('Enter on a blank box adds nothing', async () => {
 		const input = renderTagInput();
 
