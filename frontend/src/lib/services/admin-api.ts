@@ -39,7 +39,20 @@ export interface AuditQuery {
 	before?: string;
 }
 
+export interface ServerHealth {
+	version: string;
+	uptimeSeconds: number;
+	database: 'sqlite' | 'postgres';
+	signIn: { id: string; displayName: string }[];
+	providers: { domain: string; type: string; status: string; n: number }[];
+	jobs: { name: string; running: boolean; lastRunAt: string | null; lastOk: boolean | null }[];
+}
+
 export const adminApi = {
+	health(): Promise<ServerHealth> {
+		return apiClient.get<ServerHealth>('/admin/health');
+	},
+
 	listAccounts(): Promise<ServerAccount[]> {
 		return apiClient.get<ServerAccount[]>('/admin/users');
 	},

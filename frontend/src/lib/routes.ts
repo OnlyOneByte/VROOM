@@ -14,6 +14,7 @@ export const routes = {
 	adminRoles: '/admin/roles',
 	adminSettings: '/admin/settings',
 	adminAudit: '/admin/audit',
+	adminHealth: '/admin/health',
 	setup: '/setup',
 	settingsStorage: '/settings/storage',
 	settingsAi: '/settings/ai',

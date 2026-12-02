@@ -1,4 +1,4 @@
-import { count, ne } from 'drizzle-orm';
+import { and, count, ne } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { appContext } from '../../app-context';
 import { CONFIG } from '../../config';
@@ -21,7 +21,7 @@ async function providerCounts() {
       n: count(),
     })
     .from(userProviders)
-    .where(ne(userProviders.userId, DEMO_USER_ID))
+    .where(and(ne(userProviders.userId, DEMO_USER_ID), ne(userProviders.domain, 'auth')))
     .groupBy(userProviders.domain, userProviders.providerType, userProviders.status)
     .orderBy(userProviders.domain, userProviders.providerType, userProviders.status);
   return rows.map((row) => ({ ...row, n: Number(row.n) }));

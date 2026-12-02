@@ -87,9 +87,10 @@ describe('server health', () => {
         storage(member.id, 'active', 'Office NAS'),
         storage(member.id, 'error', 'Old NAS'),
         storage(DEMO_USER_ID, 'active', 'Demo NAS'),
+        { ...storage(member.id, 'active', 'GitHub NAS'), domain: 'auth', providerType: 'github' },
       ]);
     const { data, raw } = await health();
-    expect(data.providers.filter((row) => row.domain === 'storage')).toEqual([
+    expect(data.providers).toEqual([
       { domain: 'storage', type: 'webdav', status: 'active', n: 2 },
       { domain: 'storage', type: 'webdav', status: 'error', n: 1 },
     ]);
