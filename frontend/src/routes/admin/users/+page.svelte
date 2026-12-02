@@ -50,8 +50,8 @@
 	let query = $state('');
 	let filter = $state<AccountFilter>('all');
 	let managingId = $state<string | null>(null);
-	let declining = $state<ServerAccount | null>(null);
-	let declineOpen = $state(false);
+	let rejecting = $state<ServerAccount | null>(null);
+	let rejectOpen = $state(false);
 	let approvingId = $state<string | null>(null);
 
 	let adminName = $derived(adminRole?.name ?? 'Admin');
@@ -93,7 +93,7 @@
 		approvingId = account.id;
 		try {
 			await signupApi.approve(account.id);
-			appStore.showSuccess(`${accountName(account)} can use VROOM now`);
+			appStore.showSuccess(`${accountName(account)} can now use VROOM`);
 			await loadAccounts();
 		} catch (error) {
 			handleErrorWithNotification(error, "Couldn't approve the account");
@@ -102,16 +102,16 @@
 		}
 	}
 
-	function askDecline(account: ServerAccount) {
-		declining = account;
-		declineOpen = true;
+	function askReject(account: ServerAccount) {
+		rejecting = account;
+		rejectOpen = true;
 	}
 
-	async function decline() {
-		const account = declining;
+	async function reject() {
+		const account = rejecting;
 		if (!account) return;
 		await signupApi.reject(account.id);
-		appStore.showSuccess(`${accountName(account)} was declined`);
+		appStore.showSuccess(`Removed ${account.email}`);
 		await loadAccounts();
 	}
 
@@ -177,10 +177,10 @@
 			<Button
 				variant="link"
 				class="min-h-10 px-1"
-				aria-label="Decline {account.email}"
-				onclick={() => askDecline(account)}
+				aria-label="Reject {account.email}"
+				onclick={() => askReject(account)}
 			>
-				Decline
+				Reject
 			</Button>
 		</span>
 	{:else if account.status !== 'waiting' && canManage}
@@ -222,7 +222,7 @@
 					<Input
 						type="search"
 						bind:value={query}
-						class="h-11 pl-9"
+						class="pl-9"
 						placeholder="Search name or email"
 						aria-label="Search name or email"
 					/>
@@ -254,8 +254,8 @@
 							<th scope="col" class="py-2 font-medium">Person</th>
 							<th scope="col" class="py-2 font-medium">Role</th>
 							<th scope="col" class="py-2 font-medium">Sign-in</th>
-							<th scope="col" class="py-2 text-right font-medium">Vehicles</th>
-							<th scope="col" class="py-2 text-right font-medium">Last active</th>
+							<th scope="col" class="py-2 pr-4 text-right font-medium">Vehicles</th>
+							<th scope="col" class="py-2 pr-4 text-right font-medium">Last active</th>
 							<th scope="col" class="py-2"><span class="sr-only">Actions</span></th>
 						</tr>
 					</thead>
@@ -264,9 +264,8 @@
 							<tr>
 								<td class="py-3 pr-4">
 									<span class="block font-medium">
-										{accountName(account)}{#if you(account)}<span class="font-normal">
-												(you)
-											</span>{/if}
+										{accountName(account)}
+										{#if you(account)}<span class="font-normal">(you)</span>{/if}
 									</span>
 									<span class="block text-xs text-muted-foreground">{account.email}</span>
 								</td>
@@ -286,12 +285,17 @@
 							<InitialsAvatar name={accountName(account)} />
 							<div class="min-w-0 flex-1 space-y-1">
 								<p class="font-medium break-words">
-									{accountName(account)}{#if you(account)}<span class="font-normal">
-											(you)
-										</span>{/if}
+									{accountName(account)}
+									{#if you(account)}<span class="font-normal">(you)</span>{/if}
 								</p>
 								<p class="text-sm break-words text-muted-foreground">
-									{signInLabel(account)} · {vehiclesLabel(account)} · {lastActive(account)}
+									{[
+										signInLabel(account),
+										account.status === 'waiting' ? null : vehiclesLabel(account),
+										lastActive(account)
+									]
+										.filter(Boolean)
+										.join(' · ')}
 								</p>
 								<div class="flex flex-wrap items-center gap-2">
 									{@render roleBadge(account)}
@@ -318,9 +322,10 @@
 />
 
 <ConfirmDialog
-	bind:open={declineOpen}
-	title="Decline {declining ? accountName(declining) : 'this account'}?"
-	description="Their account is deleted and they can't use VROOM unless they sign up again and you approve them."
-	confirmLabel="Decline"
-	onConfirm={decline}
+	bind:open={rejectOpen}
+	title="Reject this sign-up?"
+	description="{rejecting?.email ??
+		'This account'} is deleted. They can try again later if sign-up allows it."
+	confirmLabel="Reject"
+	onConfirm={reject}
 />

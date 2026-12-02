@@ -116,18 +116,20 @@ describe('Users page', () => {
 		expect(screen.getByRole('button', { name: /^Admins 1/ })).toBeInTheDocument();
 	});
 
-	test('a waiting account is approved at once and declined only after asking', async () => {
+	test('a waiting account is approved at once and rejected only after asking', async () => {
 		render(UsersPage);
 		await screen.findByTestId('users-table');
 		await fireEvent.click(screen.getByRole('button', { name: 'Approve riley@example.com' }));
 		await waitFor(() => expect(signup.approve).toHaveBeenCalledWith('riley'));
 		expect(admin.listAccounts).toHaveBeenCalledTimes(2);
+		expect(showSuccess).toHaveBeenCalledWith('Riley can now use VROOM');
 
-		await fireEvent.click(screen.getByRole('button', { name: 'Decline riley@example.com' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Reject riley@example.com' }));
 		const confirm = await screen.findByRole('alertdialog');
 		expect(signup.reject).not.toHaveBeenCalled();
-		await fireEvent.click(within(confirm).getByRole('button', { name: 'Decline' }));
+		await fireEvent.click(within(confirm).getByRole('button', { name: 'Reject' }));
 		await waitFor(() => expect(signup.reject).toHaveBeenCalledWith('riley'));
+		expect(showSuccess).toHaveBeenCalledWith('Removed riley@example.com');
 	});
 
 	test('Manage turns an account off only after confirming', async () => {

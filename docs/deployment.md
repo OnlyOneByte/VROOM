@@ -817,7 +817,7 @@ Anyone whose role holds `server.users.manage` (admins, by default) can turn an a
 - **Limits:** you can't turn off your own account or the demo account. Only someone who can manage roles can turn off an account that can manage roles, and the server always keeps at least one.
 - **Turning it back on** lets it sign in again. The account sees both changes in its recent activity, and both are in the audit log.
 - **Signing an account out everywhere** ends its sessions but leaves it on, so it can sign in again at once. The account sees it in its recent activity and it is in the audit log, both with the number of sessions that were still live. When it had no live sessions, nothing is recorded.
-- **In the app**, these are on **More → Admin → Users** (`/admin/users`): search and filter accounts, approve or decline waiting ones, and open **Manage** to make an account admin or remove it, turn it off or on, or sign it out everywhere. Server roles are on the **Roles** tab and sign-up settings on **Server settings** (`/admin/settings`; the old `/settings/server` link goes there).
+- **In the app**, these are on **More → Admin → Users** (`/admin/users`): search and filter accounts, approve or reject waiting ones, and open **Manage** to make an account admin or remove it, turn it off or on, or sign it out everywhere. Server roles are on the **Roles** tab and sign-up settings on **Server settings** (`/admin/settings`; the old `/settings/server` link goes there).
 
 ## Recovering admin access
 

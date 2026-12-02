@@ -71,7 +71,9 @@ function accountRows(db: AsyncHandle) {
       sessionCount: countOf(
         sql`select count(*) from ${sessions} where ${sessions.userId} = ${users.id} and ${sessions.expiresAt} > ${now}`
       ),
-      lastSeen: sql<number | null>`(select max(${sessions.lastSeenAt}) from ${sessions} where ${sessions.userId} = ${users.id})`,
+      lastSeen: sql<
+        number | null
+      >`(select max(${sessions.lastSeenAt}) from ${sessions} where ${sessions.userId} = ${users.id})`,
     })
     .from(users)
     .leftJoin(
