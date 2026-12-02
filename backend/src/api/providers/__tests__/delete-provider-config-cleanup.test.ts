@@ -132,6 +132,45 @@ describe('DELETE /providers/:id scrubs the provider from storage + backup config
     expect(after.storageConfig.defaults.vehicle_photos).toBe(keep);
     expect(after.storageConfig.defaults.expense_receipts).toBeNull();
   });
+
+  test('a deleted default skips a disabled storage and moves to an active one', async () => {
+    const off = await createS3Provider('Off');
+    const on = await createS3Provider('On');
+    const drop = await createS3Provider('Drop');
+    await ctx.sql.run("UPDATE user_providers SET status = 'disabled' WHERE id = ?", [off]);
+
+    await ctx.authed('PUT', '/api/v1/settings', {
+      storageConfig: {
+        defaults: defaults({ vehicle_photos: drop }),
+        providerCategories: { [off]: categoryMap(), [on]: categoryMap(), [drop]: categoryMap() },
+      },
+    });
+
+    const del = await ctx.authed('DELETE', `/api/v1/providers/${drop}`);
+    expect(del.status).toBe(204);
+
+    const after = await getSettings();
+    expect(after.storageConfig.defaults.vehicle_photos).toBe(on);
+  });
+
+  test('a deleted default falls back to null when the only other storage is disabled', async () => {
+    const off = await createS3Provider('Off');
+    const drop = await createS3Provider('Drop');
+    await ctx.sql.run("UPDATE user_providers SET status = 'disabled' WHERE id = ?", [off]);
+
+    await ctx.authed('PUT', '/api/v1/settings', {
+      storageConfig: {
+        defaults: defaults({ vehicle_photos: drop }),
+        providerCategories: { [off]: categoryMap(), [drop]: categoryMap() },
+      },
+    });
+
+    const del = await ctx.authed('DELETE', `/api/v1/providers/${drop}`);
+    expect(del.status).toBe(204);
+
+    const after = await getSettings();
+    expect(after.storageConfig.defaults.vehicle_photos).toBeNull();
+  });
 });
 
 describe('POST /providers makes the first storage the default photo source', () => {

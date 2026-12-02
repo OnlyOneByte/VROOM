@@ -1,5 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, eq, inArray, notExists, sql } from 'drizzle-orm';
+import { and, eq, inArray, ne, notExists, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
@@ -461,16 +461,30 @@ async function cleanupStorageConfig(userId: string, providerId: string): Promise
   delete storageConfig.providerCategories[providerId];
 
   storageConfig.defaults = { ...storageConfig.defaults };
-  for (const cat of PHOTO_CATEGORIES) {
-    if (storageConfig.defaults[cat] === providerId) {
-      const next = Object.entries(storageConfig.providerCategories).find(
-        ([, categories]) => categories[cat]?.enabled
-      );
-      storageConfig.defaults[cat] = next?.[0] ?? null;
-    }
+  const replaced = PHOTO_CATEGORIES.filter((cat) => storageConfig.defaults[cat] === providerId);
+  const usable = replaced.length > 0 ? await usableStorageIds(userId) : new Set<string>();
+  for (const cat of replaced) {
+    const next = Object.entries(storageConfig.providerCategories).find(
+      ([id, categories]) => usable.has(id) && categories[cat]?.enabled
+    );
+    storageConfig.defaults[cat] = next?.[0] ?? null;
   }
 
   await repos().preferences.update(userId, { storageConfig });
+}
+
+async function usableStorageIds(userId: string): Promise<Set<string>> {
+  const rows = await appContext()
+    .asyncDb.select({ id: userProviders.id })
+    .from(userProviders)
+    .where(
+      and(
+        eq(userProviders.userId, userId),
+        eq(userProviders.domain, 'storage'),
+        ne(userProviders.status, 'disabled')
+      )
+    );
+  return new Set(rows.map((row) => row.id));
 }
 
 // JSON merge patch, not read-modify-write, so concurrent writes to sibling providers are not clobbered.
