@@ -19,7 +19,6 @@ export const SERVER_PERMISSIONS = definePermissions({
   'server.settings.write': {
     label: 'Change server settings',
     scope: 'server',
-    planned: true,
     implies: ['server.settings.read'],
   },
   'server.audit.read': { label: 'See the audit log', scope: 'server' },

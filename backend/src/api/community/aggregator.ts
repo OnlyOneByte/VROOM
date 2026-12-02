@@ -13,6 +13,7 @@ import { markJobRun, markJobStarted, markJobStopped } from '../../utils/job-stat
 import { logger } from '../../utils/logger';
 import { minorUnitScale } from '../../utils/money';
 import { canonicalScale, convertDistance, convertVolume } from '../../utils/unit-conversions';
+import { communityStatsJobEnabled } from '../admin/server-features';
 import FUEL_ECONOMY from './fuel-economy-ratings.json';
 import type { CommunityStatsRepository } from './repository';
 import USD_RATE_TABLE from './usd-rates.json';
@@ -514,7 +515,7 @@ export function firstRunDelayMs(newest: Date | null, now: Date): number {
 }
 
 export async function startCommunityStatsJob(): Promise<void> {
-  if (!CONFIG.communityStats.enabled || timer) return;
+  if (!communityStatsJobEnabled() || timer) return;
   markJobStarted('community_stats');
   try {
     const newest = await repos().communityStats.lastRefreshedAt(LOCAL_SCOPE);

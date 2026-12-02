@@ -29,6 +29,7 @@ import {
   mergeUnitPreferences,
   partialUnitPreferencesSchema,
 } from '../../utils/unit-preferences-schema';
+import { communityStatsMode } from '../admin/server-features';
 import { LOCAL_OCR_PROVIDER_ID, localOcrEnabled } from '../providers/domains/vlm/registry';
 import { CAPABILITY_DOMAIN } from '../providers/resolve';
 import { updatePreferencesWithCurrency } from './repository';
@@ -172,7 +173,7 @@ function consentUpdate(
 function withServerSettings<T extends object>(prefs: T) {
   return {
     ...prefs,
-    communityStatsMode: CONFIG.communityStats.mode,
+    communityStatsMode: communityStatsMode(),
     communityStatsMinGroup: CONFIG.communityStats.minGroup,
     backupPhotosAvailable: CONFIG.backup.maxPhotoBytes > 0,
   };

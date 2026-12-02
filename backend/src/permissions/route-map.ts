@@ -246,6 +246,7 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'GET /api/v1/admin/users': 'server.users.read',
   'GET /api/v1/admin/health': 'server.health.read',
   'GET /api/v1/admin/server-settings': 'server.settings.read',
+  'PUT /api/v1/admin/server-settings': 'server.settings.write',
   'POST /api/v1/admin/users/:id/disable': 'server.users.manage',
   'POST /api/v1/admin/users/:id/enable': 'server.users.manage',
   'POST /api/v1/admin/users/:id/sessions/end': 'server.users.manage',

@@ -1,7 +1,21 @@
 import { Hono } from 'hono';
+import { z } from 'zod';
+import { appContext } from '../../app-context';
 import { CONFIG } from '../../config';
 import { requireAuth } from '../../middleware';
 import { authorize, serverResource } from '../../permissions/authorize';
+import { extractErrorMessage } from '../../utils/error-handling';
+import { logger } from '../../utils/logger';
+import { zValidator } from '../../utils/validation';
+import { recordAudit } from '../audit/audit-log';
+import { prepareDemoGarage } from '../auth/demo';
+import { startCommunityStatsJob, stopCommunityStatsJob } from '../community/aggregator';
+import {
+  rememberServerFeatures,
+  type ServerFeatureChange,
+  saveServerFeatures,
+  serverFeatures,
+} from './server-features';
 
 type EnvState = 'set' | 'not_set' | 'on' | 'off';
 
@@ -27,8 +41,13 @@ export function environmentStates(): { name: string; state: EnvState }[] {
     { name: 'FRONTEND_URL', state: isSet(process.env.FRONTEND_URL) },
     { name: 'TRUSTED_PROXY_IPS', state: isSet(CONFIG.rateLimit.trustedProxyIps) },
     { name: 'DISABLE_RATE_LIMIT', state: isOn(!CONFIG.disableRateLimit) },
-    { name: 'DEMO_MODE', state: isOn(CONFIG.demo.enabled) },
-    { name: 'COMMUNITY_STATS', state: isOn(CONFIG.communityStats.mode !== 'off') },
+    { name: 'DEMO_MODE', state: CONFIG.demo.locked ? isOn(CONFIG.demo.enabled) : 'not_set' },
+    {
+      name: 'COMMUNITY_STATS',
+      state: CONFIG.communityStats.modeLocked
+        ? isOn(CONFIG.communityStats.mode !== 'off')
+        : 'not_set',
+    },
     { name: 'PRIVATE_PROVIDER_ENDPOINTS', state: isSet(CONFIG.privateProviderEndpoints.allow) },
     {
       name: 'BLOCK_PRIVATE_PROVIDER_ENDPOINTS',
@@ -39,9 +58,62 @@ export function environmentStates(): { name: string; state: EnvState }[] {
   ];
 }
 
+const changeSchema = z
+  .object({
+    communityStats: z.enum(['off', 'local']).optional(),
+    demoGarage: z.boolean().optional(),
+  })
+  .strict()
+  .refine((change) => Object.keys(change).length > 0, 'Send at least one setting to change');
+
+function settingsView() {
+  return { environment: environmentStates(), features: serverFeatures() };
+}
+
+function applyAtRuntime(applied: ServerFeatureChange): void {
+  if (applied.communityStats === 'off') stopCommunityStatsJob();
+  if (applied.communityStats === 'local') {
+    startCommunityStatsJob().catch((error) => {
+      logger.error('Failed to start the community stats job', {
+        message: extractErrorMessage(error),
+      });
+    });
+  }
+  if (applied.demoGarage !== undefined) {
+    prepareDemoGarage().catch((error) => {
+      logger.error('Failed to prepare the demo garage', { message: extractErrorMessage(error) });
+    });
+  }
+}
+
 export const adminServerSettingsRoutes = new Hono();
 adminServerSettingsRoutes.use('*', requireAuth);
 
 adminServerSettingsRoutes.get('/server-settings', authorize(serverResource), (c) =>
-  c.json({ success: true, data: { environment: environmentStates() } })
+  c.json({ success: true, data: settingsView() })
+);
+
+adminServerSettingsRoutes.put(
+  '/server-settings',
+  authorize(serverResource),
+  zValidator('json', changeSchema),
+  async (c) => {
+    const actorId = c.get('user').id;
+    const applied = await appContext().asyncDb.transaction(async (tx) => {
+      const saved = await saveServerFeatures(tx, c.req.valid('json'), actorId);
+      if (Object.keys(saved).length > 0) {
+        await recordAudit(tx, {
+          action: 'server.features_changed',
+          actorUserId: actorId,
+          targetType: 'server',
+          targetId: null,
+          details: saved,
+        });
+      }
+      return saved;
+    });
+    rememberServerFeatures(applied);
+    applyAtRuntime(applied);
+    return c.json({ success: true, data: settingsView() });
+  }
 );

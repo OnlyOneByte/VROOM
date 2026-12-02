@@ -10,6 +10,7 @@ import { DistanceUnit, type UnitPreferences, VolumeUnit } from '../../types';
 import { convertDistance, convertEfficiency } from '../../utils/unit-conversions';
 import { zValidator } from '../../utils/validation';
 import { vehicleAccess } from '../../utils/vehicle-access';
+import { communityStatsMode } from '../admin/server-features';
 import {
   bandFor,
   COMMUNITY_WINDOW_MS,
@@ -121,7 +122,7 @@ routes.get(
     const { vehicleId } = c.req.valid('query');
     const { ownerId } = await vehicleAccess(c, vehicleId);
 
-    if (CONFIG.communityStats.mode === 'off') {
+    if (communityStatsMode() === 'off') {
       return c.json({
         success: true,
         data: { currency: null, metrics: emptyMetrics('feature_off') },
