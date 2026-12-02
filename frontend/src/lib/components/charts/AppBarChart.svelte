@@ -278,6 +278,8 @@
 	{/each}
 {/snippet}
 
+{#snippet noMarks()}{/snippet}
+
 {#snippet valueGrid({ context: chart }: { context: ChartState<Record<string, unknown>> })}
 	<g class="lc-group-g lc-grid">
 		<g class="lc-group-g lc-grid-y">
@@ -353,7 +355,7 @@
 					grid={frameStep < 1 ? false : vertical ? valueGrid : true}
 					axis={frameStep < 2 ? false : vertical ? valueAxes : frameStep >= 3 ? true : 'y'}
 					rule={false}
-					marks={plainStack ? stackedMarks : undefined}
+					marks={frameStep < 1 ? noMarks : plainStack ? stackedMarks : undefined}
 					props={{
 						bars: {
 							stroke: 'none',

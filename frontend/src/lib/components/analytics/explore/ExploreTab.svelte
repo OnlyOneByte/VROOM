@@ -163,7 +163,6 @@
 		const frame = requestAnimationFrame(() => setTimeout(() => (chartReady = true)));
 		return () => cancelAnimationFrame(frame);
 	});
-
 	$effect(() => {
 		const asked = untrack(() => query);
 		void load(request, requestKey, asked);
