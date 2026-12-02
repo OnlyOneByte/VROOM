@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { RESTORE_PART_MAX_BYTES } from '../api/sync/restore-body-limit';
 import { GLOBAL_MAX_BODY_SIZE } from '../app';
 import { CONFIG } from '../config';
 import { dialectFromUrl } from '../db/dialect/active';
@@ -96,11 +97,18 @@ function locationBlocks(): { header: string; body: string }[] {
   return [...nginxExample().matchAll(NGINX_LOCATION)].map(([, header, body]) => ({ header, body }));
 }
 
-function restoreLocation(): { header: string; body: string } | undefined {
+const RESTORE_PART_SAMPLE_PATH =
+  '/api/v1/sync/restore/uploads/00000000-0000-4000-8000-000000000000/parts/0';
+
+function locationFor(path: string): { header: string; body: string } | undefined {
   return locationBlocks().find(({ header }) => {
     const pattern = header.replace(/^~\s*/, '');
-    return header.startsWith('~') && new RegExp(pattern).test(RESTORE_PATH);
+    return header.startsWith('~') && new RegExp(pattern).test(path);
   });
+}
+
+function restoreLocation(): { header: string; body: string } | undefined {
+  return locationFor(RESTORE_PATH);
 }
 
 function documentedCallbackPaths(): { source: string; url: string; path: string }[] {
@@ -216,6 +224,11 @@ describe('documented deployment examples match the backend', () => {
       expect(await statusFor('/api/v1/auth/callback/google')).not.toBe(404);
     });
 
+    test('the restore part path the nginx example widens is a route the backend serves', async () => {
+      const res = await ctx.app.request(RESTORE_PART_SAMPLE_PATH, { method: 'PUT' });
+      expect(res.status).not.toBe(404);
+    });
+
     test('the restore path the nginx example widens is a route the backend serves', async () => {
       const res = await ctx.app.request(RESTORE_PATH, { method: 'POST' });
       expect(
@@ -235,6 +248,17 @@ describe('documented deployment examples match the backend', () => {
       ).toBeTruthy();
       const allowed = (capMb(restore?.body ?? '') ?? 0) * MEGABYTE;
       expect(allowed).toBeGreaterThanOrEqual(CONFIG.backup.maxUploadSize);
+    });
+
+    test('allows a full-size part of a restore uploaded in parts', () => {
+      const part = locationFor(RESTORE_PART_SAMPLE_PATH);
+      expect(
+        part,
+        `the nginx example has no location block for ${RESTORE_PART_SAMPLE_PATH}`
+      ).toBeTruthy();
+      expect((capMb(part?.body ?? '') ?? 0) * MEGABYTE).toBeGreaterThanOrEqual(
+        RESTORE_PART_MAX_BYTES
+      );
     });
 
     test('does not raise the cap for every other route', () => {

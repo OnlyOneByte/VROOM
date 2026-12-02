@@ -24,6 +24,16 @@ export function restoreTooLargeMessage(receivedBytes: number | null): string {
   );
 }
 
+export const RESTORE_PART_MAX_BYTES = 50 * MB;
+
+export const RESTORE_PART_PATH = /^\/api(?:\/v1)?\/sync\/restore\/uploads\/[^/]+\/parts\/[^/]+$/;
+
+export const restorePartBodyLimit = bodyLimit({
+  maxSize: RESTORE_PART_MAX_BYTES,
+  code: 'BACKUP_TOO_LARGE',
+  message: `A part of a restore upload can be at most ${RESTORE_PART_MAX_BYTES / MB} MB.`,
+});
+
 export const restoreBodyLimit = bodyLimit({
   maxSize: RESTORE_MAX_BODY_SIZE,
   code: 'BACKUP_TOO_LARGE',

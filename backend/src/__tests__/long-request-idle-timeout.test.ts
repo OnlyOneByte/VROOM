@@ -83,6 +83,61 @@ describe('long requests outlive the idle timeout', () => {
   );
 
   test(
+    'a restore sent without a Content-Length lifts the idle timeout on its own connection',
+    async () => {
+      const bunCreated: boolean[] = [];
+      await server.stop(true);
+      server = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        idleTimeout: TEST_IDLE_SECONDS,
+        fetch: (req, srv) =>
+          ctx.app.fetch(req, {
+            timeout: (r: Request, seconds: number) => {
+              bunCreated.push(srv.requestIP(r) !== null);
+              timeoutCalls.push(seconds);
+              srv.timeout(r, seconds === SERVER_IDLE_TIMEOUT_SECONDS ? TEST_IDLE_SECONDS : seconds);
+            },
+          }),
+      });
+      const spy = spyOn(restoreService, 'restoreFromBackup').mockImplementation(async () => {
+        await Bun.sleep(SLOW_MS);
+        return { success: true } as unknown as RestoreResponse;
+      });
+      try {
+        const form = new TextEncoder().encode(
+          '--chunked\r\nContent-Disposition: form-data; name="mode"\r\n\r\npreview\r\n' +
+            '--chunked\r\nContent-Disposition: form-data; name="file"; filename="backup.zip"\r\n' +
+            'Content-Type: application/zip\r\n\r\nzip-bytes\r\n--chunked--\r\n'
+        );
+        const chunked = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(form);
+            controller.close();
+          },
+        });
+        const res = await fetch(url('/sync/restore/from-backup'), {
+          method: 'POST',
+          headers: {
+            cookie: ctx.cookie,
+            origin: TEST_ORIGIN,
+            'idempotency-key': 'slow-chunked-restore',
+            'content-type': 'multipart/form-data; boundary=chunked',
+          },
+          body: chunked,
+          duplex: 'half',
+        } as RequestInit);
+        expect(res.status, await res.clone().text()).toBe(200);
+        expect(timeoutCalls).toEqual([0, SERVER_IDLE_TIMEOUT_SECONDS]);
+        expect(bunCreated, 'the idle timeout is set on the request Bun owns').toEqual([true, true]);
+      } finally {
+        spy.mockRestore();
+      }
+    },
+    SLOW_TEST_TIMEOUT_MS
+  );
+
+  test(
     'a backup run that takes longer than the idle timeout still answers',
     async () => {
       const spy = spyOn(backupOrchestrator, 'execute').mockImplementation(async () => {
