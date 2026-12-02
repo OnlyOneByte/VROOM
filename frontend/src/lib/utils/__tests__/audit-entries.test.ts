@@ -34,6 +34,21 @@ describe('audit log wording', () => {
 		expect(changed({})).toBe('Server features changed');
 	});
 
+	test('private network changes say how many addresses, never which', () => {
+		const changed = (details: Record<string, unknown>) =>
+			auditSentence(event('server.private_network_changed', { targetType: 'server', details }));
+		expect(changed({ entryCount: 1, followsEnvironment: false })).toBe(
+			'Private network limited to 1 address'
+		);
+		expect(changed({ entryCount: 3, followsEnvironment: false })).toBe(
+			'Private network limited to 3 addresses'
+		);
+		expect(changed({ entryCount: 0, followsEnvironment: true })).toBe(
+			'Private network set to follow the environment'
+		);
+		expect(changed({})).toBe('Private network list changed');
+	});
+
 	test('says what happened to whom in plain words', () => {
 		expect(auditSentence(event('account.disabled'))).toBe('Morgan Lee turned off');
 		expect(auditSentence(event('account.sessions_ended', { details: { count: 1 } }))).toBe(

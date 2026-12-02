@@ -29,10 +29,23 @@ const features = vi.hoisted(() => ({
 	}
 }));
 const changeFeatures = vi.hoisted(() => vi.fn());
+const network = vi.hoisted(() => ({
+	current: { locked: false, narrowed: false } as {
+		locked: boolean;
+		narrowed: boolean;
+		entries?: string[];
+	}
+}));
+const changePrivateNetwork = vi.hoisted(() => vi.fn());
 vi.mock('#lib/services/admin-api.ts', () => ({
 	adminApi: {
-		serverSettings: async () => ({ environment: await environment(), features: features.current }),
-		changeFeatures
+		serverSettings: async () => ({
+			environment: await environment(),
+			features: features.current,
+			privateNetwork: network.current
+		}),
+		changeFeatures,
+		changePrivateNetwork
 	}
 }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
@@ -76,8 +89,77 @@ beforeEach(() => {
 		communityStats: { mode: 'local', locked: false },
 		demoGarage: { enabled: false, locked: false }
 	};
+	network.current = { locked: false, narrowed: false };
 });
 afterEach(cleanup);
+
+describe('Server settings private network list', () => {
+	const rulesWith = (...actions: string[]) =>
+		packRules(actions.map(action => ({ action, subject: 'all' }))) as PackedRules;
+
+	test('saving a list sends one entry per line and says so', async () => {
+		api.serverRules.mockResolvedValue(
+			rulesWith('server.settings.read', 'server.private_network.use')
+		);
+		changePrivateNetwork.mockResolvedValue({
+			environment: [],
+			features: features.current,
+			privateNetwork: { locked: false, narrowed: true, entries: ['10.0.0.5', 'nas.lan:5000'] }
+		});
+		render(ServerPage);
+		const field = await screen.findByLabelText('Allowed addresses');
+		const save = screen.getByRole('button', { name: 'Save list' });
+		expect(save).toBeDisabled();
+		await fireEvent.input(field, { target: { value: ' 10.0.0.5\n\nnas.lan:5000 ' } });
+		await fireEvent.click(save);
+		await waitFor(() =>
+			expect(changePrivateNetwork).toHaveBeenCalledWith(['10.0.0.5', 'nas.lan:5000'])
+		);
+		expect(showSuccess).toHaveBeenCalledWith('Private network list saved');
+		expect(await screen.findByText('Limited to the list below.')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Save list' })).toBeDisabled();
+	});
+
+	test('a saved list can go back to following the environment', async () => {
+		api.serverRules.mockResolvedValue(
+			rulesWith('server.settings.read', 'server.private_network.use')
+		);
+		network.current = { locked: false, narrowed: true, entries: ['10.0.0.5'] };
+		changePrivateNetwork.mockResolvedValue({
+			environment: [],
+			features: features.current,
+			privateNetwork: { locked: false, narrowed: false }
+		});
+		render(ServerPage);
+		expect(await screen.findByLabelText('Allowed addresses')).toHaveValue('10.0.0.5');
+		await fireEvent.click(screen.getByRole('button', { name: 'Follow the environment' }));
+		await waitFor(() => expect(changePrivateNetwork).toHaveBeenCalledWith(null));
+		expect(await screen.findByText('Follows the environment.')).toBeInTheDocument();
+	});
+
+	test('a list the environment sets is locked and says where', async () => {
+		api.serverRules.mockResolvedValue(
+			rulesWith('server.settings.read', 'server.private_network.use')
+		);
+		network.current = { locked: true, narrowed: false };
+		render(ServerPage);
+		const card = await screen.findByTestId('private-network');
+		expect(
+			within(card).getByText('Set by PRIVATE_PROVIDER_ENDPOINTS on the server.')
+		).toBeInTheDocument();
+		expect(within(card).queryByRole('textbox')).toBeNull();
+	});
+
+	test('a role without the private network permission sees it read-only', async () => {
+		api.serverRules.mockResolvedValue(rulesWith('server.settings.read', 'server.settings.write'));
+		network.current = { locked: false, narrowed: true };
+		render(ServerPage);
+		const card = await screen.findByTestId('private-network');
+		expect(within(card).getByText('Limited to a saved list.')).toBeInTheDocument();
+		expect(within(card).queryByRole('textbox')).toBeNull();
+		expect(within(card).queryByRole('button')).toBeNull();
+	});
+});
 
 describe('Server settings features', () => {
 	const rulesWith = (...actions: string[]) =>
@@ -89,7 +171,8 @@ describe('Server settings features', () => {
 		);
 		changeFeatures.mockResolvedValue({
 			environment: [],
-			features: { ...features.current, demoGarage: { enabled: true, locked: false } }
+			features: { ...features.current, demoGarage: { enabled: true, locked: false } },
+			privateNetwork: network.current
 		});
 		render(ServerPage);
 		const demo = await screen.findByRole('switch', { name: 'Demo garage' });

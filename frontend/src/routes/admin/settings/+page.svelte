@@ -5,6 +5,7 @@
 	import AdminShell from '#lib/components/admin/AdminShell.svelte';
 	import EnvironmentPanel from '#lib/components/admin/EnvironmentPanel.svelte';
 	import FeaturesCard from '#lib/components/admin/FeaturesCard.svelte';
+	import PrivateNetworkCard from '#lib/components/admin/PrivateNetworkCard.svelte';
 	import SignupModeCard from '#lib/components/settings/who-can-join/SignupModeCard.svelte';
 	import ServerInvitesCard from '#lib/components/settings/who-can-join/ServerInvitesCard.svelte';
 	import PendingAccountsCard from '#lib/components/settings/who-can-join/PendingAccountsCard.svelte';
@@ -20,6 +21,7 @@
 	let seesEnvironment = $state(false);
 	let changesSettings = $state(false);
 	let managesSignup = $state(false);
+	let usesPrivateNetwork = $state(false);
 
 	async function load() {
 		loadError = null;
@@ -46,6 +48,7 @@
 		seesEnvironment = can(rules, 'server.settings.read');
 		changesSettings = can(rules, 'server.settings.write');
 		managesSignup = can(rules, 'server.signup.manage');
+		usesPrivateNetwork = can(rules, 'server.private_network.use');
 		if (managesSignup) void load();
 		if (seesEnvironment) void loadView();
 	}
@@ -62,6 +65,11 @@
 			features={view.features}
 			canChange={changesSettings}
 			onChange={next => view && (view = { ...view, features: next })}
+		/>
+		<PrivateNetworkCard
+			list={view.privateNetwork}
+			canChange={usesPrivateNetwork}
+			onChange={next => view && (view = { ...view, privateNetwork: next })}
 		/>
 	{/if}
 {/snippet}
