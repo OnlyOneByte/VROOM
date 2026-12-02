@@ -21,7 +21,10 @@ beforeEach(async () => {
 }, SETUP_TIMEOUT_MS);
 afterEach(() => ctx.close());
 
-type Row = { id: string; ownEntry?: boolean } & Record<string, unknown>;
+type Row = { id: string; canDelete?: boolean } & Record<string, unknown>;
+
+const hidesAuthors = (rows: Row[]) =>
+  rows.every((r) => !('userId' in r || 'createdBy' in r || 'ownEntry' in r));
 
 const addExpense = async (request: RequestFn, amount: number) => {
   const res = await request('POST', '/api/v1/expenses', {
@@ -44,26 +47,29 @@ const addReading = async (request: RequestFn, odometer: number) => {
 };
 
 describe("a member's view of entries on a shared car", () => {
-  test("says which expenses the member added, without anyone's ids", async () => {
+  test("flags the expenses the member may remove, without anyone's ids", async () => {
     const owners = await addExpense(ctx.authed, 40);
     const mine = await addExpense(m.editor.request, 25);
-    expect(mine.ownEntry).toBe(true);
+    expect(mine.canDelete).toBe(true);
+    expect(hidesAuthors([mine])).toBe(true);
 
     const res = await m.editor.request('GET', `/api/v1/expenses?vehicleId=${CAR}`);
     const rows = (await json<DataEnvelope<Row[]>>(res)).data;
-    expect(rows.find((r) => r.id === mine.id)?.ownEntry).toBe(true);
-    expect(rows.find((r) => r.id === owners.id)?.ownEntry).toBe(false);
-    expect(rows.some((r) => 'userId' in r || 'createdBy' in r)).toBe(false);
+    expect(rows.find((r) => r.id === mine.id)?.canDelete).toBe(true);
+    expect(rows.find((r) => r.id === owners.id)?.canDelete).toBe(false);
+    expect(hidesAuthors(rows)).toBe(true);
   });
 
-  test('says which odometer readings the member added', async () => {
+  test("flags the odometer readings the member may remove, without anyone's ids", async () => {
     const owners = await addReading(ctx.authed, 1000);
     const mine = await addReading(m.editor.request, 1200);
-    expect(mine.ownEntry).toBe(true);
+    expect(mine.canDelete).toBe(true);
+    expect(hidesAuthors([mine])).toBe(true);
 
     const res = await m.editor.request('GET', `/api/v1/odometer/${CAR}`);
     const rows = (await json<DataEnvelope<Row[]>>(res)).data;
-    expect(rows.find((r) => r.id === mine.id)?.ownEntry).toBe(true);
-    expect(rows.find((r) => r.id === owners.id)?.ownEntry).toBe(false);
+    expect(rows.find((r) => r.id === mine.id)?.canDelete).toBe(true);
+    expect(rows.find((r) => r.id === owners.id)?.canDelete).toBe(false);
+    expect(hidesAuthors(rows)).toBe(true);
   });
 });

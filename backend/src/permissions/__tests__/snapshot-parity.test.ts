@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
+import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
 import type { Context } from 'hono';
 import { sessionWithGrants } from '../../api/auth/lucia';
 import { ownDriverId } from '../../api/drivers/repository';
@@ -22,6 +23,7 @@ import {
   primeRequestResolver,
   resolverFor,
   shareRoleId,
+  snapshotUnion,
   vehicleResources,
 } from '../grants';
 import { PERMISSION_REGISTRY } from '../registry';
@@ -232,6 +234,24 @@ describe('the one-statement permission snapshot', () => {
     expect(result.vehicles.get('no-such-car')).toBeNull();
     expect(result.vehicles.get(vehicleId)?.member).toBe(true);
     expect(result.server.roles.length).toBeGreaterThan(0);
+  });
+
+  test('binds each requested car id once', () => {
+    const { params } = new SQLiteSyncDialect().sqlToQuery(
+      snapshotUnion('someone', ['car-a', 'car-b'])
+    );
+    expect(params.filter((p) => p === 'car-a')).toHaveLength(1);
+    expect(params.filter((p) => p === 'car-b')).toHaveLength(1);
+  });
+
+  test('a very large car list still loads in one statement', async () => {
+    const absent = Array.from({ length: 14000 }, (_, i) => `absent-car-${i}`);
+    const { result, statements } = await countStatements(() =>
+      grantSnapshot(db(), people.editor as string, [vehicleId, ...absent, otherVehicleId])
+    );
+    expect(statements).toBe(1);
+    expect(result.vehicles.get(vehicleId)?.member).toBe(true);
+    expect(result.vehicles.get('absent-car-0')).toBeNull();
   });
 
   test('returns each car row, the own driver and the owner currency as the separate reads do', async () => {
