@@ -4,7 +4,6 @@ import { ANALYTICS_SUMMARY, addSessionCookie, mockApi } from './support/mock-api
 import { AUGUST, MOCK_YEAR, mockAnalytics } from './support/mock-analytics';
 import { scanA11y } from './support/axe';
 
-
 async function openGroup(page: Page, title: string) {
 	const summary = page
 		.locator('summary')
@@ -81,6 +80,28 @@ test.describe('Analytics', () => {
 		expect(new Set(heights)).toEqual(new Set([40]));
 		const bottoms = boxes.map(box => Math.round((box?.y ?? 0) + (box?.height ?? 0)));
 		expect(new Set(bottoms).size).toBe(1);
+	});
+
+	test('on a phone, Explore keeps its chart options to one row above the chart', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 375, height: 812 });
+		await mockAnalytics(page);
+		await page.goto('/analytics');
+		const chart = page.getByRole('heading', { name: 'Running cost per month by category' });
+		await expect(chart).toBeVisible();
+
+		const options = await page.getByRole('group', { name: 'Chart options' }).boundingBox();
+		expect(options?.height ?? 0).toBeLessThanOrEqual(48);
+		expect((await chart.boundingBox())?.y ?? 812).toBeLessThan(700);
+		await expect(page.getByRole('button', { name: 'Copy link' })).toBeVisible();
+
+		await page.getByRole('button', { name: /^Compare/ }).click();
+		const menu = await page.locator('#explore-menu-compare').boundingBox();
+		expect(menu?.x ?? 0).toBeGreaterThanOrEqual(16);
+		expect((menu?.x ?? 0) + (menu?.width ?? 0)).toBeLessThanOrEqual(359);
+		await page.getByRole('button', { name: 'The period before' }).click();
+		await expect(page).toHaveURL(/compare=prevPeriod/);
 	});
 
 	test('in forced colors, the Where it went bars keep their track and length', async ({ page }) => {
