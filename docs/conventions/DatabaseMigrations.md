@@ -40,8 +40,9 @@ running SQL) and restart.
   `__drizzle_migrations`, so the database and the migration folder silently disagree; with
   `strict: true` in `drizzle.config.ts` it also prompts to drop whatever it believes you removed.
 - Never hand-edit a *generated* migration. Fix the schema and regenerate.
-- Migrations are append-only. Never delete or renumber a committed migration; reverse it with a
-  new one.
+- Migrations are append-only. Never delete or renumber a migration that is on `main`; reverse
+  it with a new one. The only exception is the release squash below, and it touches `dev`-only
+  migrations alone.
 - **Every constraint must live in `schema.ts`.** A hand-written `CREATE UNIQUE INDEX` appended to a
   migration file is invisible to drizzle-kit: it is absent from the snapshot, so the next
   regenerate neither preserves nor drops it — it simply never knows it existed. Partial indexes are expressible: `uniqueIndex(...).on(...).where(sql\`…\`)`.
@@ -55,6 +56,49 @@ running SQL) and restart.
   SQLite's loose typing hides the mismatch with `schema.ts`.
 - Do not modify `__drizzle_migrations` by hand except to recover a DB bootstrapped by `drizzle-kit push`
   (see Production).
+
+## Release squash
+
+`main` is what production has applied. The migrations added on `dev` since the last release
+are folded into one milestone migration per database before the release PR, so a release ships
+one migration per database instead of one per PR.
+
+1. On a branch from fresh `origin/dev`, with `origin/main` fetched, run from `backend/`:
+
+   ```
+   bun run db:squash <milestone_name>
+   ```
+
+   For each of `drizzle/` and `drizzle-pg/` it takes the journal entries after `origin/main`'s
+   (stopping if `main`'s entries are not an exact prefix), and replaces them with one entry:
+   - `NNNN_<milestone_name>.sql`, NNNN being the first squashed index, holding the squashed
+     files' SQL in order, joined by `--> statement-breakpoint`. Backfills and hand-written DDL
+     survive as written; nothing is regenerated.
+   - The newest squashed snapshot, renamed to `NNNN_snapshot.json`, with `prevId` pointing at
+     `main`'s newest snapshot. The other squashed snapshots are deleted.
+   - The journal `when` is the highest squashed `when`, and always newer than `main`'s last
+     migration. Production, which stopped at `main`'s last migration, applies it; a database
+     that already ran the whole cycle skips it.
+
+   A cycle of fewer than two migrations is left alone.
+2. Fold the squashed migrations' `migration-NNNN.test.ts` files into one test for the
+   milestone: apply up to `main`'s last migration, seed, apply the milestone.
+3. Run the backend suite on SQLite and Postgres, and open the PR against `dev`. It must change
+   no schema; CI's guard rebuilds both databases from the base and from the head and fails on
+   any difference.
+4. A local database that ran only part of the cycle tries to apply the whole milestone and
+   fails on the DDL it already has, so delete and recreate it.
+
+The guard runs in Backend Tests on every PR, push and merge-queue run (`bun run
+db:check-migrations --shipped <ref> [--base <ref>]`; the shipped ref is `origin/main`, or the
+previous `main` on a push to `main`):
+
+- every journal entry, SQL file and snapshot on `main` must be byte-identical on the branch;
+- every migration newer than `main` must have a journal `when` newer than `main`'s last one,
+  or production would skip it;
+- a PR that removes migrations must rebuild the same tables, columns, indexes, constraints,
+  triggers, functions and views as its base on both databases. A merge of `main` into `dev`
+  that brings in a hotfix migration is exempt, since its schema changes by design.
 
 ## Testing migrations
 

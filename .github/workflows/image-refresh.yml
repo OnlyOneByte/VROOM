@@ -16,9 +16,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A schedule runs on the default branch (dev), but the cache scope that matters is main's,
+  # so the scheduled run dispatches this workflow on main.
+  dispatch-on-main:
+    name: Run the refresh on main
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch on main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run image-refresh.yml -R "$GITHUB_REPOSITORY" --ref main
+
   refresh:
     name: Refresh backend image (${{ matrix.arch }})
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
