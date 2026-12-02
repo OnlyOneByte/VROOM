@@ -233,6 +233,28 @@ describe('submitExpense — online create goes through the queue', () => {
 		}
 	});
 
+	test('when the queue is unavailable, a direct save also leaves before the lookup answers', async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		try {
+			addOfflineExpense.mockReturnValue(false);
+			expenseApiMock.createExpense.mockResolvedValue(makeExpense('new', { vehicleId: 'v1' }));
+			listReminders.mockImplementationOnce(() => new Promise(() => {}));
+			const state = createState();
+			state.formData.description = 'Oil change';
+			const saving = submitExpense(state);
+
+			await vi.waitFor(() => expect(gotoDynamic).toHaveBeenCalledWith('/expenses'));
+			expect(expenseApiMock.createExpense).toHaveBeenCalled();
+			expect(remindAction()).toBeUndefined();
+
+			await vi.advanceTimersByTimeAsync(1500);
+			await saving;
+			expect(remindAction()?.label).toBe('Remind me next time');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	test('a reminders lookup that fails still offers the reminder', async () => {
 		listReminders.mockRejectedValueOnce(new Error('offline'));
 		const state = createState();

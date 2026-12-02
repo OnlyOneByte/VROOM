@@ -53,7 +53,13 @@ describe('suggestReminder', () => {
 		['Topped up engine oil', 12, undefined],
 		['Engine oil pressure sensor', 12, undefined],
 		['Oil filter housing gasket', 12, undefined],
-		['Tire rotation and pressure check', 6, 6000]
+		['Tire rotation and pressure check', 6, 6000],
+		['Oil change, new drain plug gasket', 6, 5000],
+		['Oil change + tire pressure check', 6, 5000],
+		['Oil change, topped up coolant', 6, 5000],
+		['Oil change, reset oil life light', 6, 5000],
+		['Transmission service with pan gasket', 24, 30000],
+		['Transmission fluid change, new filter and gasket', 24, 30000]
 	])('%s matches the service it names, not a word in it', (description, months, distance) => {
 		const suggestion = suggestReminder(service({ description }), 'miles');
 		expect(suggestion?.months).toBe(months);
