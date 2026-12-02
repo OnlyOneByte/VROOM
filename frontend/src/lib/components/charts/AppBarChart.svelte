@@ -167,10 +167,12 @@
 	let plainStack = $derived(stacked && vertical);
 
 	let plot = $state<HTMLElement | null>(null);
-	let axesReady = $state(false);
+	const FRAME_STEPS = 3;
+	let frameStep = $state(0);
 	$effect(() => {
-		if (!plot || axesReady) return;
-		const timer = setTimeout(() => (axesReady = true));
+		const next = frameStep + 1;
+		if (!plot || next > FRAME_STEPS) return;
+		const timer = setTimeout(() => (frameStep = next));
 		return () => clearTimeout(timer);
 	});
 
@@ -318,7 +320,8 @@
 					seriesLayout={seriesLayout ?? (series.length > 1 ? 'group' : undefined)}
 					{yDomain}
 					padding={resolvedPadding}
-					axis={axesReady}
+					grid={frameStep >= 1}
+					axis={frameStep >= 3 ? true : frameStep === 2 ? 'y' : false}
 					marks={plainStack ? stackedMarks : undefined}
 					props={{
 						bars: {
