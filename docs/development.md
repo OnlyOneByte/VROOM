@@ -143,7 +143,9 @@ Seed a fresh database each time: on a database that was seeded before, `db:seed`
 web-vitals seed both stop with a uniqueness error. `VITALS_RUNS` sets
 the number of loads per route and `VITALS_CHROMIUM` a different Chromium binary. A load whose API
 requests fail is an error, not a measurement. The job fails when a route is over its budget in
-`frontend/web-vitals-budgets.json` (LCP ≤ 1.5 s, TBT ≤ 500 ms, CLS ≤ 0.01 for every route). When a
+`frontend/web-vitals-budgets.json` (LCP ≤ 1.5 s, TBT ≤ 500 ms, CLS ≤ 0.01 for every route), or
+when the last loading placeholder on the first screen leaves later than the LCP budget
+("SKELETONS"; placeholders below the fold don't count). When a
 change has to go over, raise that route's budget in the same PR and say in the PR description why.
 The CI runner is faster than a mid-range phone, so local runs on a slower machine read higher.
 

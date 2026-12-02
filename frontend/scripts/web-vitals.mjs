@@ -61,19 +61,33 @@ function observe() {
 			if (entry.element) window.__vitals.lcpElement = describe(entry.element);
 		}
 	}).observe({ type: 'largest-contentful-paint', buffered: true });
+	const SKELETON = '[data-slot="skeleton"]';
+	const skeletonsIn = node =>
+		node.nodeType === 1
+			? [...(node.matches(SKELETON) ? [node] : []), ...node.querySelectorAll(SKELETON)]
+			: [];
+	const onScreen = new Set();
+	const seen = new IntersectionObserver(entries => {
+		for (const entry of entries) {
+			const box = entry.intersectionRect;
+			if (entry.isIntersecting && box.width > 0 && box.height > 0) onScreen.add(entry.target);
+			else onScreen.delete(entry.target);
+		}
+	});
 	new MutationObserver(records => {
-		const removed = records.some(record =>
-			[...record.removedNodes].some(
-				node =>
-					node.nodeType === 1 &&
-					(node.matches('[data-slot="skeleton"]') || node.querySelector('[data-slot="skeleton"]'))
-			)
-		);
-		if (removed && window.__skeletonsOnScreen() === 0)
-			window.__vitals.skeletonsGone = performance.now();
+		let leftScreen = false;
+		for (const record of records) {
+			for (const node of record.addedNodes) for (const el of skeletonsIn(node)) seen.observe(el);
+			for (const node of record.removedNodes)
+				for (const el of skeletonsIn(node)) {
+					if (onScreen.delete(el)) leftScreen = true;
+					seen.unobserve(el);
+				}
+		}
+		if (leftScreen && onScreen.size === 0) window.__vitals.skeletonsGone = performance.now();
 	}).observe(document, { childList: true, subtree: true });
 	window.__skeletonsOnScreen = () =>
-		[...document.querySelectorAll('[data-slot="skeleton"]')].filter(el => {
+		[...document.querySelectorAll(SKELETON)].filter(el => {
 			const box = el.getBoundingClientRect();
 			return box.width > 0 && box.height > 0 && box.bottom > 0 && box.top < innerHeight;
 		}).length;
