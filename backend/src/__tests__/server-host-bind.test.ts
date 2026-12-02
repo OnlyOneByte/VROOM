@@ -20,6 +20,12 @@ describe('Bun server options honor the configured HOST', () => {
   });
 
   test('hostname is passed from CONFIG.server.host', () => {
+    const optionsSrc = readFileSync(join(HERE, '..', 'server-options.ts'), 'utf8');
+    expect(
+      /hostname\s*:\s*CONFIG\.server\.host\b/.test(optionsSrc),
+      'server-options.ts must read the hostname from CONFIG.server.host, not a literal that ' +
+        'happens to equal the default HOST.'
+    ).toBe(true);
     expect(
       serverOptions.hostname,
       'The server options must pass `hostname: CONFIG.server.host` to Bun. Without it HOST is ' +

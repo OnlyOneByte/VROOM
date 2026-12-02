@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { connect } from 'node:net';
 import type { Server } from 'bun';
+import { Hono } from 'hono';
 import { type RestoreResponse, restoreService } from '../api/sync/restore';
 import { RESTORE_MAX_BODY_SIZE } from '../api/sync/restore-body-limit';
 import { GLOBAL_MAX_BODY_SIZE } from '../app';
+import { bodyLimit } from '../middleware/body-limit';
 import { serverOptions } from '../server-options';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../test-helpers/http-client';
+import { getClientIp } from '../utils/client-ip';
+import { withoutIdleTimeout } from '../utils/timeout';
 
 const MB = 1024 * 1024;
 const BUN_DEFAULT_BODY_CAP = 128 * MB;
@@ -74,6 +78,38 @@ function firstAnswer(port: number, request: string): Promise<string> {
     socket.write(request);
   });
 }
+
+describe('a counted body keeps the request Bun knows the client of', () => {
+  let server: Server<unknown>;
+
+  beforeEach(() => {
+    const probe = new Hono();
+    probe.use('*', bodyLimit({ maxSize: GLOBAL_MAX_BODY_SIZE }));
+    probe.post('/ip', async (c) => {
+      const ip = getClientIp(c, []);
+      await withoutIdleTimeout(c, async () => undefined);
+      return c.json({ ip, bytes: (await c.req.arrayBuffer()).byteLength });
+    });
+    server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: probe.fetch });
+  });
+
+  afterEach(async () => {
+    await server.stop(true);
+  });
+
+  test('a chunked upload still resolves the client address and idle timeout', async () => {
+    const encoder = new TextEncoder();
+    const res = await fetch(`http://127.0.0.1:${server.port}/ip`, {
+      method: 'POST',
+      body: zeroChunks(3 * MB, encoder.encode('['), encoder.encode(']')),
+      duplex: 'half',
+    } as RequestInit);
+    const body = (await res.json()) as { ip: string; bytes: number };
+    expect(res.status).toBe(200);
+    expect(body.ip).toBe('127.0.0.1');
+    expect(body.bytes).toBe(3 * MB + 2);
+  });
+});
 
 describe('request body caps', () => {
   let ctx: TestApp;

@@ -1,5 +1,6 @@
 import type { Context, Next } from 'hono';
 import { createErrorResponse } from '../errors';
+import { keepRequestBunCreated } from '../utils/socket-request';
 
 interface BodyLimitConfig {
   maxSize: number;
@@ -54,6 +55,7 @@ export function bodyLimit(config: BodyLimitConfig) {
     }
     if (!raw.body) return next();
 
+    keepRequestBunCreated(c);
     let overflowed = false;
     const streamedBodyIsCountedUntilRead = countedBody(raw.body, config.maxSize, () => {
       overflowed = true;
