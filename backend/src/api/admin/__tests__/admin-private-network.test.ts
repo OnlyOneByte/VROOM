@@ -137,6 +137,31 @@ describe('the private network list', () => {
     expect(await auditDetails()).toEqual([]);
   });
 
+  test('saving leaves the other server settings as they were', async () => {
+    await appContext()
+      .asyncDb.insert(serverSettings)
+      .values({ id: 1, signupMode: 'invite', communityStatsMode: 'off' })
+      .onConflictDoUpdate({
+        target: serverSettings.id,
+        set: { signupMode: 'invite', communityStatsMode: 'off' },
+      });
+    await viewOf(await save(['10.0.0.5']));
+    const [row] = await appContext()
+      .asyncDb.select({
+        signupMode: serverSettings.signupMode,
+        communityStatsMode: serverSettings.communityStatsMode,
+        list: serverSettings.privateNetworkAllowlist,
+        updatedBy: serverSettings.updatedBy,
+      })
+      .from(serverSettings);
+    expect(row).toEqual({
+      signupMode: 'invite',
+      communityStatsMode: 'off',
+      list: '10.0.0.5',
+      updatedBy: ctx.user.id,
+    });
+  });
+
   test('a saved list that no longer reads as valid allows no private address', async () => {
     await appContext().asyncDb.insert(serverSettings).values({ id: 1 }).onConflictDoNothing();
     await appContext()

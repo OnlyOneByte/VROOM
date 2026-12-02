@@ -1,8 +1,10 @@
-import { eq } from 'drizzle-orm';
+import { eq, getTableColumns, sql } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import type { AsyncHandle } from '../../db/async-sqlite';
+import { insertSelect, rawAll } from '../../db/dialect';
+import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import { firstRow } from '../../db/first-row';
-import { serverSettings } from '../../db/schema';
+import { auditEvents, serverSettings } from '../../db/schema';
 import { ConflictError, ValidationError } from '../../errors';
 import { extractErrorMessage } from '../../utils/error-handling';
 import {
@@ -11,6 +13,7 @@ import {
   storedPrivateAllowlist,
   useStoredPrivateAllowlist,
 } from '../../utils/outbound-url';
+import { type AuditEntry, auditRow, recordAudit } from '../audit/audit-log';
 
 const SETTINGS_ROW = 1;
 
@@ -80,7 +83,7 @@ function sameEntries(a: readonly string[] | null, b: readonly string[] | null): 
 }
 
 export async function savePrivateAllowlist(
-  tx: AsyncHandle,
+  db: AsyncHandle,
   entries: readonly string[] | null,
   actorId: string
 ): Promise<{ changed: boolean }> {
@@ -97,16 +100,53 @@ export async function savePrivateAllowlist(
     }
   }
   if (sameEntries(entries, storedPrivateAllowlist())) return { changed: false };
-  await tx.insert(serverSettings).values({ id: SETTINGS_ROW }).onConflictDoNothing();
-  await tx
-    .update(serverSettings)
-    .set({
-      privateNetworkAllowlist: entries === null ? null : entries.join(','),
-      updatedAt: new Date(),
-      updatedBy: actorId,
-    })
-    .where(eq(serverSettings.id, SETTINGS_ROW));
+  await writeSettingsWithAudit(
+    db,
+    { privateNetworkAllowlist: entries === null ? null : entries.join(',') },
+    {
+      action: 'server.private_network_changed',
+      actorUserId: actorId,
+      targetType: 'server',
+      targetId: null,
+      details: { entryCount: entries?.length ?? 0, followsEnvironment: entries === null },
+    }
+  );
   return { changed: true };
+}
+
+type SettingsChange = Partial<Omit<typeof serverSettings.$inferInsert, 'id'>>;
+
+async function writeSettingsWithAudit(
+  db: AsyncHandle,
+  change: SettingsChange,
+  audit: AuditEntry
+): Promise<void> {
+  const values: SettingsChange = { ...change, updatedAt: new Date(), updatedBy: audit.actorUserId };
+  if (ACTIVE_DIALECT === 'pg') {
+    const columns = getTableColumns(serverSettings);
+    const updates = sql.join(
+      Object.keys(values).map((key) => {
+        const name = sql.identifier(columns[key as keyof typeof columns].name);
+        return sql`${name} = excluded.${name}`;
+      }),
+      sql`, `
+    );
+    const saved = sql.identifier('saved_settings');
+    const upsert = insertSelect(serverSettings, { ...values, id: SETTINGS_ROW }, sql``);
+    const audited = insertSelect(auditEvents, auditRow(audit), sql`from ${saved}`);
+    await rawAll(
+      db,
+      sql`with ${saved} as (${upsert} on conflict (id) do update set ${updates} returning 1) ${audited}`
+    );
+    return;
+  }
+  await db.transaction(async (tx) => {
+    await tx
+      .insert(serverSettings)
+      .values({ ...values, id: SETTINGS_ROW })
+      .onConflictDoUpdate({ target: serverSettings.id, set: values });
+    await recordAudit(tx, audit);
+  });
 }
 
 export function communityStatsMode(): CommunityStatsMode {
@@ -131,7 +171,7 @@ export function serverFeatures(): ServerFeatures {
 }
 
 export async function saveServerFeatures(
-  tx: AsyncHandle,
+  db: AsyncHandle,
   change: ServerFeatureChange,
   actorId: string
 ): Promise<ServerFeatureChange> {
@@ -149,16 +189,20 @@ export async function saveServerFeatures(
     applied.demoGarage = change.demoGarage;
   }
   if (Object.keys(applied).length === 0) return applied;
-  await tx.insert(serverSettings).values({ id: SETTINGS_ROW }).onConflictDoNothing();
-  await tx
-    .update(serverSettings)
-    .set({
+  await writeSettingsWithAudit(
+    db,
+    {
       ...(applied.communityStats !== undefined && { communityStatsMode: applied.communityStats }),
       ...(applied.demoGarage !== undefined && { demoGarage: applied.demoGarage }),
-      updatedAt: new Date(),
-      updatedBy: actorId,
-    })
-    .where(eq(serverSettings.id, SETTINGS_ROW));
+    },
+    {
+      action: 'server.features_changed',
+      actorUserId: actorId,
+      targetType: 'server',
+      targetId: null,
+      details: applied,
+    }
+  );
   return applied;
 }
 

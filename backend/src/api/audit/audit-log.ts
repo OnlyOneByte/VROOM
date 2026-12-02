@@ -82,8 +82,8 @@ function allowedDetails(entry: AuditEntry): string | null {
   return Object.keys(kept).length > 0 ? JSON.stringify(kept) : null;
 }
 
-export async function recordAudit(tx: AsyncHandle, entry: AuditEntry): Promise<void> {
-  await tx.insert(auditEvents).values({
+export function auditRow(entry: AuditEntry) {
+  return {
     occurredAt: Date.now(),
     actorUserId: entry.actorUserId,
     actorKind: entry.actorKind ?? (entry.actorUserId ? 'user' : 'system'),
@@ -91,5 +91,9 @@ export async function recordAudit(tx: AsyncHandle, entry: AuditEntry): Promise<v
     targetType: entry.targetType ?? null,
     targetId: entry.targetId ?? null,
     details: allowedDetails(entry),
-  });
+  };
+}
+
+export async function recordAudit(tx: AsyncHandle, entry: AuditEntry): Promise<void> {
+  await tx.insert(auditEvents).values(auditRow(entry));
 }
