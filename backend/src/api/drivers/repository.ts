@@ -1,7 +1,7 @@
 import { createId } from '@paralleldrive/cuid2';
 import { and, count, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
-import { aliasedColumns, decodeAliased, nullColumns, rawAll } from '../../db/dialect';
+import { aliasedColumns, decodeAliased, nullColumns, rawAll, typedParam } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import { firstRow } from '../../db/first-row';
 import {
@@ -282,12 +282,14 @@ export async function enableCarShareInTwoStatements(
     ? sql`, revived as (update ${vehicleDrivers} set archived_at = null where ${inArray(vehicleDrivers.id, revived)} returning 1)`
     : sql``;
   const insert = added.length
-    ? sql`, added as (${db.insert(vehicleDrivers).values(added).getSQL()} returning 1)`
+    ? sql`, added as (${db.insert(vehicleDrivers).values(added).onConflictDoNothing().getSQL()} returning 1)`
     : sql``;
-  await rawAll(
+  const inserted = added.length ? sql`(select count(*) from added)` : typedParam(0, 'bigint');
+  const [written] = await rawAll<{ inserted: number | string }>(
     db,
-    sql`with car as (${db.update(vehicles).set({ carShareEnabled: true, updatedAt: createdAt }).where(eq(vehicles.id, vehicleId)).getSQL()} returning 1)${revive}${insert} select 1`
+    sql`with car as (${db.update(vehicles).set({ carShareEnabled: true, updatedAt: createdAt }).where(eq(vehicles.id, vehicleId)).getSQL()} returning 1)${revive}${insert} select ${inserted} as inserted`
   );
+  if (Number(written?.inserted ?? 0) !== added.length) return null;
   const reviving = new Set(revived);
   return [
     ...drivers.map(({ driver, displayName }) =>

@@ -161,6 +161,62 @@ describe.skipIf(!ON_POSTGRES)('turning car sharing on', () => {
     const [car] = await db.select().from(vehicles).where(eq(vehicles.id, fast));
     expect(car?.carShareEnabled).toBe(true);
   });
+
+  test('two requests at once both succeed and leave one driver per person', async () => {
+    const car = await carWithPeople();
+    const turnOn = () => ctx.authed('PUT', `/api/v1/vehicles/${car}/car-share`, { enabled: true });
+    const responses = await Promise.all([turnOn(), turnOn()]);
+    expect(responses.map((res) => res.status)).toEqual([200, 200]);
+    const people = (await listDrivers(appContext().asyncDb, car)).flatMap((d) =>
+      d.userId ? [d.userId] : []
+    );
+    expect(people).toHaveLength(new Set(people).size);
+    expect(people).toHaveLength(2);
+  });
+});
+
+describe('guarded writes refuse a currency the owner no longer has', () => {
+  test('financing update and claim creation', async () => {
+    const car = await seedVehicle(ctx);
+    const financing = await repos().financing.create({
+      vehicleId: car,
+      provider: 'Bank',
+      originalAmount: 1_000_000,
+      termMonths: 36,
+      startDate: new Date('2026-01-01T00:00:00Z'),
+      paymentAmount: 30_000,
+    });
+    expect(
+      await repos().financing.updateIfCurrency(
+        financing.id,
+        { provider: 'Other' },
+        ctx.user.id,
+        'EUR'
+      )
+    ).toBeNull();
+    const updated = await repos().financing.updateIfCurrency(
+      financing.id,
+      { provider: 'Other' },
+      ctx.user.id,
+      'USD'
+    );
+    expect(updated?.provider).toBe('Other');
+    const policy = await repos().insurancePolicies.create(
+      { company: 'Carrier', terms: [] },
+      ctx.user.id
+    );
+    const claim = { claimDate: new Date('2026-02-01T00:00:00Z'), claimType: 'collision' };
+    expect(
+      await repos().insuranceClaims.createIfCurrency(policy.id, claim, ctx.user.id, 'EUR')
+    ).toBeNull();
+    const created = await repos().insuranceClaims.createIfCurrency(
+      policy.id,
+      claim,
+      ctx.user.id,
+      'USD'
+    );
+    expect(created?.claimType).toBe('collision');
+  });
 });
 
 describe('the invite context read', () => {
