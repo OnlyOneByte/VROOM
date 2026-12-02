@@ -386,10 +386,20 @@ const fromExpense: ResourceOf = deferrable(
   })
 );
 
-const fromSplitBody: ResourceOf = async (c) => {
-  const { splitConfig } = await readJsonBody<{ splitConfig: SplitConfig }>(c);
-  return splitConfigVehicleIds(splitConfig).map((vehicleId) => vehicleResource(vehicleId));
-};
+const fromSplitBody: ResourceOf = deferrable(
+  async (c) => {
+    const { splitConfig } = await readJsonBody<{ splitConfig: SplitConfig }>(c);
+    return splitConfigVehicleIds(splitConfig).map((vehicleId) => vehicleResource(vehicleId));
+  },
+  async (c) => {
+    try {
+      const { splitConfig } = await readJsonBody<{ splitConfig: SplitConfig }>(c);
+      return splitConfigVehicleIds(splitConfig);
+    } catch {
+      return [];
+    }
+  }
+);
 
 const fromSplitGroup: ResourceOf = async (c) => {
   const group = await repos().expenses.getSplitGroupAccessInfo(
@@ -503,15 +513,26 @@ routes.post(
       payers.set(vehicleId, (await attributedDriver(c, vehicleId, undefined)) ?? null);
     }
     const payerFor = (vehicleId: string) => payers.get(vehicleId) ?? null;
-    const { result: siblings, scale } = await repos().preferences.writeAtCurrentScale(
-      ownerId,
-      (atScale) =>
-        repos().expenses.createSplitExpense(splitFromApi(data, atScale), {
-          ownerId,
-          createdBy,
-          payerFor,
-        })
-    );
+    const firstCar = splitConfigVehicleIds(data.splitConfig)[0];
+    const seenCurrency = firstCar ? currencyAtCheck(c, ownerId, firstCar) : null;
+    const seenScale = seenCurrency ? minorUnitScale(seenCurrency) : 0;
+    const direct = seenCurrency
+      ? await repos().expenses.createSplitExpenseIfCurrency(
+          splitFromApi(data, seenScale),
+          { ownerId, createdBy, payerFor },
+          seenCurrency,
+          DEFAULT_CURRENCY
+        )
+      : null;
+    const { result: siblings, scale } = direct
+      ? { result: direct, scale: seenScale }
+      : await repos().preferences.writeAtCurrentScale(ownerId, (atScale) =>
+          repos().expenses.createSplitExpense(splitFromApi(data, atScale), {
+            ownerId,
+            createdBy,
+            payerFor,
+          })
+        );
     const first = siblings[0];
     if (!first?.groupId || first.groupTotal == null || !first.splitMethod) {
       throw new ValidationError('Split expense creation returned invalid data');
