@@ -807,7 +807,7 @@
 					<Input
 						type="text"
 						bind:value={searchTerm}
-						placeholder="Search “Costco”, “tires” or “42.50”"
+						placeholder="Costco, tires or 42.50"
 						class="pl-10 w-full h-12 sm:h-11"
 						aria-label="Search expenses and vehicles"
 					/>

@@ -17,6 +17,7 @@ const restoreFromProvider = vi.fn((_request: unknown) =>
 const loadSettings = vi.fn(() => Promise.resolve());
 vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	settingsStore: {
+		discardUpload: () => {},
 		loadRestoreProviders: () => loadRestoreProviders(),
 		restoreFromProvider: (request: unknown) => restoreFromProvider(request),
 		load: () => loadSettings()

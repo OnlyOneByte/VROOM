@@ -72,13 +72,17 @@ const sessions = new Map<string, UploadSession>();
 let sweeper: ReturnType<typeof setInterval> | undefined;
 
 function progressOf(session: UploadSession): UploadProgress {
+  const idleWindow =
+    session.receivedBytes === 0 ? UPLOAD_FIRST_PART_WAIT_MS : UPLOAD_IDLE_EXPIRY_MS;
   return {
     uploadId: session.id,
     totalBytes: session.totalBytes,
     receivedBytes: session.receivedBytes,
     nextPart: session.nextPart,
     partMaxBytes: RESTORE_PART_MAX_BYTES,
-    expiresInSeconds: UPLOAD_IDLE_EXPIRY_MS / 1000,
+    expiresInSeconds: Math.floor(
+      Math.max(0, Math.min(idleWindow, session.startedAt + UPLOAD_MAX_AGE_MS - Date.now())) / 1000
+    ),
   };
 }
 

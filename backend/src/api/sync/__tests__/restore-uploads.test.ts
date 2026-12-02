@@ -31,6 +31,7 @@ interface Upload {
   receivedBytes: number;
   nextPart: number;
   partMaxBytes: number;
+  expiresInSeconds: number;
 }
 
 const backupBytes = (size: number) => Uint8Array.from({ length: size }, (_, i) => i % 251);
@@ -101,6 +102,7 @@ describe('restoring a backup uploaded in parts', () => {
     expect(((await last.json()) as Envelope<Upload>).data).toMatchObject({
       receivedBytes: 3000,
       nextPart: 2,
+      expiresInSeconds: UPLOAD_IDLE_EXPIRY_MS / 1000,
     });
 
     expect((await restore(upload.uploadId, 'preview')).status).toBe(200);
@@ -277,8 +279,15 @@ describe('restoring a backup uploaded in parts', () => {
     const startedAt = Date.now();
     const upload = await start(30);
     try {
+      expect(
+        upload.expiresInSeconds,
+        'a new upload with nothing sent has the first-part window'
+      ).toBe(UPLOAD_FIRST_PART_WAIT_MS / 1000);
       setSystemTime(new Date(startedAt + UPLOAD_MAX_AGE_MS - 60_000));
-      expect((await putPart(upload.uploadId, 0, backupBytes(10))).status).toBe(200);
+      const late = await putPart(upload.uploadId, 0, backupBytes(10));
+      expect(late.status).toBe(200);
+      const { expiresInSeconds } = ((await late.json()) as Envelope<Upload>).data;
+      expect(expiresInSeconds, 'near the age limit it reports that limit').toBeLessThanOrEqual(60);
       await expireIdleUploads(startedAt + UPLOAD_MAX_AGE_MS + 5000);
     } finally {
       setSystemTime();

@@ -98,7 +98,7 @@
 		{#snippet action()}
 			<a
 				href={resolve(routes.trips)}
-				class="text-sm font-semibold text-accent-ink underline-offset-4 hover:underline"
+				class="inline-flex min-h-10 items-center text-sm font-semibold text-accent-ink underline-offset-4 hover:underline"
 			>
 				Go to Trips
 			</a>
@@ -115,7 +115,7 @@
 			</Card.Title>
 			<a
 				href={resolve(routes.trips)}
-				class="-my-1 -mr-2 inline-flex min-h-7 items-center rounded-sm px-2 text-sm font-semibold text-accent-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				class="-my-2 -mr-2 inline-flex min-h-10 items-center rounded-sm px-2 text-sm font-semibold text-accent-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 			>
 				All trips
 			</a>

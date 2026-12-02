@@ -19,6 +19,7 @@ import {
   addGuestDriver,
   DRIVER_COLORS,
   type DriverView,
+  enableCarShareInTwoStatements,
   findDriver,
   listDrivers,
   ownDriverId,
@@ -346,6 +347,13 @@ carShareRoutes.put(
     const { vehicleId } = c.req.valid('param');
     const { enabled } = c.req.valid('json');
     const { asyncDb } = appContext();
+    const enabledDrivers = enabled ? await enableCarShareInTwoStatements(asyncDb, vehicleId) : null;
+    if (enabledDrivers) {
+      return c.json({
+        success: true,
+        data: { enabled, drivers: enabledDrivers.map((d) => forCaller(c, d)) },
+      });
+    }
     await setCarShare(asyncDb, vehicleId, enabled);
     return c.json({
       success: true,
