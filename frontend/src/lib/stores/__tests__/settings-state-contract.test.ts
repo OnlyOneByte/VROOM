@@ -1,5 +1,5 @@
-import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
-import { settingsStore } from '../settings.svelte';
+import { afterEach, describe, it, expect, onTestFinished, vi, beforeEach } from 'vitest';
+import { settingsStore, UPLOAD_DELETE_RETRY_MS } from '../settings.svelte';
 import { themeStore } from '../theme.svelte';
 import { ApiError, SERVER_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
 import { RESTORE_PART_BYTES, settingsApi } from '#lib/services/settings-api.ts';
@@ -193,10 +193,10 @@ describe('settings store — state-management contracts', () => {
 
 			await settingsStore.uploadBackup(bigFile(), 'preview');
 			await settingsStore.uploadBackup(bigFile(), 'preview');
-			expect(cancel.mock.calls).toEqual([['up-1']]);
+			await vi.waitFor(() => expect(cancel.mock.calls).toEqual([['up-1']]));
 
 			settingsStore.discardUpload();
-			expect(cancel.mock.calls).toEqual([['up-1'], ['up-2']]);
+			await vi.waitFor(() => expect(cancel.mock.calls).toEqual([['up-1'], ['up-2']]));
 		});
 
 		it('discarding while the parts upload stops sending them', async () => {
@@ -217,8 +217,39 @@ describe('settings store — state-management contracts', () => {
 
 			expect(signal?.aborted).toBe(true);
 			expect(await running).toBeInstanceOf(Error);
-			expect(cancel.mock.calls).toEqual([['up-1']]);
+			await vi.waitFor(() => expect(cancel.mock.calls).toEqual([['up-1']]));
 			expect(settingsStore.uploadProgress).toBeNull();
+		});
+
+		it('the delete waits for the aborted part to settle, and retries once if the upload was busy', async () => {
+			vi.useFakeTimers();
+			onTestFinished(() => vi.useRealTimers());
+			let settle: (reason: Error) => void = () => {};
+			vi.spyOn(settingsApi, 'uploadBackupInParts').mockImplementation(
+				(_file, options) =>
+					new Promise((_resolve, reject) => {
+						options?.onStarted?.('up-1');
+						settle = reject;
+					})
+			);
+			const cancel = vi
+				.spyOn(settingsApi, 'cancelUpload')
+				.mockRejectedValueOnce(new ApiError('This upload is in use', 409))
+				.mockResolvedValueOnce();
+
+			const running = settingsStore.uploadBackup(bigFile(), 'preview').catch(e => e);
+			await vi.advanceTimersByTimeAsync(0);
+			settingsStore.discardUpload();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(cancel, 'not while the part is still being sent').not.toHaveBeenCalled();
+
+			settle(new Error('aborted'));
+			await running;
+			await vi.advanceTimersByTimeAsync(0);
+			expect(cancel).toHaveBeenCalledTimes(1);
+
+			await vi.advanceTimersByTimeAsync(UPLOAD_DELETE_RETRY_MS);
+			expect(cancel).toHaveBeenCalledTimes(2);
 		});
 
 		it('is sent again when the kept upload has expired', async () => {

@@ -455,6 +455,7 @@
 	bind:open
 	onOpenChange={isOpen => {
 		if (!isOpen) {
+			settingsStore.discardUpload();
 			resetState();
 			onClose();
 		}

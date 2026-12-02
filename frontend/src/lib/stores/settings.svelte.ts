@@ -12,6 +12,8 @@ import { themeStore } from '#lib/stores/theme.svelte.ts';
 import { triggerBlobDownload } from '#lib/utils/download.ts';
 import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 
+export const UPLOAD_DELETE_RETRY_MS = 5000;
+
 const DEFAULT_UNIT_PREFERENCES: UnitPreferences = {
 	distanceUnit: 'miles',
 	volumeUnit: 'gallons_us',
@@ -28,6 +30,7 @@ function createSettingsStore() {
 	let uploadProgress = $state<{ sentBytes: number; totalBytes: number } | null>(null);
 	let uploaded: { file: File; uploadId: string } | null = null;
 	let sending: AbortController | null = null;
+	let sendingDone: Promise<unknown> | null = null;
 
 	async function fetchSettings(): Promise<void> {
 		isLoading = true;
@@ -50,13 +53,26 @@ function createSettingsStore() {
 		throw loadFailure;
 	}
 
+	async function deleteOnceIdle(uploadId: string, stillSending: Promise<unknown> | null) {
+		await stillSending?.catch(() => undefined);
+		try {
+			await settingsApi.cancelUpload(uploadId);
+		} catch (err) {
+			if (!(err instanceof ApiError && err.statusCode === 409)) return;
+			await new Promise(resolve => setTimeout(resolve, UPLOAD_DELETE_RETRY_MS));
+			await settingsApi.cancelUpload(uploadId).catch(() => undefined);
+		}
+	}
+
 	function discardUpload(): void {
 		sending?.abort();
+		const stillSending = sendingDone;
 		sending = null;
+		sendingDone = null;
 		uploadProgress = null;
 		const leftOnServer = uploaded?.uploadId ?? null;
 		uploaded = null;
-		if (leftOnServer) void settingsApi.cancelUpload(leftOnServer).catch(() => undefined);
+		if (leftOnServer) void deleteOnceIdle(leftOnServer, stillSending);
 	}
 
 	async function sendInParts(file: File): Promise<string> {
@@ -65,7 +81,7 @@ function createSettingsStore() {
 		sending = controller;
 		uploadProgress = { sentBytes: 0, totalBytes: file.size };
 		try {
-			return await settingsApi.uploadBackupInParts(file, {
+			const upload = settingsApi.uploadBackupInParts(file, {
 				signal: controller.signal,
 				onStarted: uploadId => {
 					uploaded = { file, uploadId };
@@ -74,12 +90,18 @@ function createSettingsStore() {
 					uploadProgress = { sentBytes, totalBytes: file.size };
 				}
 			});
+			sendingDone = upload;
+			return await upload;
 		} catch (err) {
-			if (sending === controller) discardUpload();
+			if (sending === controller) {
+				sendingDone = null;
+				discardUpload();
+			}
 			throw err;
 		} finally {
 			if (sending === controller) {
 				sending = null;
+				sendingDone = null;
 				uploadProgress = null;
 			}
 		}

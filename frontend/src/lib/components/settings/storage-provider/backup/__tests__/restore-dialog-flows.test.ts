@@ -342,6 +342,18 @@ describe('restoring a ZIP backup from storage', () => {
 		}
 	});
 
+	test('pressing Escape while a file uploads lets go of the upload', async () => {
+		uploadBackup.mockImplementation(() => new Promise(() => {}));
+		mount([]);
+		await chooseFile('vroom-backup-photos.zip', false);
+		const before = store.discards;
+
+		await fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+
+		await waitFor(() => expect(store.discards).toBe(before + 1));
+		expect(onClose).toHaveBeenCalled();
+	});
+
 	test('closing the dialog, or going back from the preview, lets go of the upload', async () => {
 		uploadBackup.mockResolvedValue(PREVIEW);
 		mount([]);
