@@ -4,21 +4,29 @@ import type { DistanceUnit, ExpenseCategory } from '#lib/types/index.ts';
 interface ServicePreset {
 	tag?: string;
 	pattern?: RegExp;
+	weakPattern?: RegExp;
 	months: number;
 	miles?: number;
 	kilometers?: number;
 }
 
+const SERVICE_VERB = '(flush\\w*|chang\\w*|replac\\w*|servic\\w*)';
+
+const REPAIR_WORDS =
+	/\b(leak\w*|repair\w*|sensor|gasket|housing|pressure|hose|reservoir|cap|pump|light|top(ped|ping)? ?up)\b/;
+
 const SERVICE_PRESETS: ServicePreset[] = [
 	{
-		pattern: /\b(transmission|gearbox) (fluid|oil|flush|service)\b|\bcoolant\b/,
+		pattern: /\b(transmission|gearbox) (fluid|oil|flush|service)\b/,
+		weakPattern: new RegExp(`\\bcoolant ${SERVICE_VERB}\\b|\\b${SERVICE_VERB} (the )?coolant\\b`),
 		months: 24,
 		miles: 30000,
 		kilometers: 48000
 	},
 	{
 		tag: 'oil-change',
-		pattern: /\boil (change|service)\b|\boil and filter\b|\blube\b/,
+		pattern: /\boil (change|service)\b|\boil (and|&) filter\b|\blube\b/,
+		weakPattern: /\boil filter\b|\b(engine|synthetic) oil\b/,
 		months: 6,
 		miles: 5000,
 		kilometers: 8000
@@ -58,7 +66,8 @@ export interface ReminderSuggestion {
 function presetFor(text: string, tags: readonly string[]): ServicePreset | undefined {
 	return (
 		SERVICE_PRESETS.find(p => p.tag !== undefined && tags.includes(p.tag)) ??
-		SERVICE_PRESETS.find(p => p.pattern?.test(text))
+		SERVICE_PRESETS.find(p => p.pattern?.test(text)) ??
+		(REPAIR_WORDS.test(text) ? undefined : SERVICE_PRESETS.find(p => p.weakPattern?.test(text)))
 	);
 }
 

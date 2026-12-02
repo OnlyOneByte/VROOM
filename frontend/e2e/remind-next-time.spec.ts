@@ -80,8 +80,42 @@ test('a logged oil change offers a reminder, filled in and ready to save', async
 	});
 });
 
+test('no offer when the car already has a reminder with that name', async ({ page, context }) => {
+	await addSessionCookie(context);
+	await mockApi(page);
+	await page.route('**/api/v1/reminders?*', route =>
+		fulfillData(route, [
+			{ reminder: { id: 'r0', name: 'Oil change', isActive: true }, vehicleIds: [VEHICLE_CAMRY.id] }
+		])
+	);
+	await page.goto('/expenses/new?category=maintenance&returnTo=/expenses');
+	await page.getByLabel('Amount *').fill('64.20');
+	await page.getByRole('button', { name: /More details/ }).click();
+	await page.getByLabel(/Description/).fill('oil change');
+	await page.getByRole('button', { name: 'Save expense' }).click();
+
+	await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Remind me next time' })).toHaveCount(0);
+});
+
 test.describe('on a 375px touch screen', () => {
 	test.use({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
+
+	test('the car page More menu opens New reminder with the car chosen', async ({
+		page,
+		context
+	}) => {
+		await addSessionCookie(context);
+		await mockApi(page);
+		await page.route('**/api/v1/vehicles/*/stats?*', route => fulfillData(route, {}));
+		await page.goto(`/vehicles/${VEHICLE_CAMRY.id}`);
+		await page.getByRole('button', { name: 'More actions' }).click();
+		await page.getByRole('link', { name: 'New reminder' }).click();
+
+		await expect(page).toHaveURL(/\/reminders\/new\?vehicleId=/);
+		await expect(page.getByRole('checkbox', { name: /Daily Driver/ })).toBeChecked();
+		await expect(page.getByRole('checkbox', { name: /Civic/ })).not.toBeChecked();
+	});
 
 	test('both toast actions are 40px tap targets, with Undo first', async ({ page, context }) => {
 		await addSessionCookie(context);
