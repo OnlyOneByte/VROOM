@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { appContext } from '../../../app-context';
 import { CONFIG } from '../../../config';
-import { auditEvents, users } from '../../../db/schema';
+import { auditEvents, serverSettings, users } from '../../../db/schema';
 import { assignServerRole } from '../../../permissions/grants';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { createInvitee } from '../../../test-helpers/invitee';
@@ -183,6 +183,33 @@ describe('changing server features', () => {
       ((await settings.json()) as { data: { communityStatsMode: string } }).data
     ).toMatchObject({ communityStatsMode: 'off' });
     expect(await auditRows()).toHaveLength(1);
+  });
+
+  test('saving a feature leaves the other server settings as they were', async () => {
+    community.modeLocked = false;
+    community.mode = 'local';
+    await appContext()
+      .asyncDb.insert(serverSettings)
+      .values({ id: 1, signupMode: 'invite', demoGarage: false })
+      .onConflictDoUpdate({
+        target: serverSettings.id,
+        set: { signupMode: 'invite', demoGarage: false },
+      });
+    await featuresOf(await change({ communityStats: 'off' }));
+    const [row] = await appContext()
+      .asyncDb.select({
+        signupMode: serverSettings.signupMode,
+        demoGarage: serverSettings.demoGarage,
+        communityStatsMode: serverSettings.communityStatsMode,
+        updatedBy: serverSettings.updatedBy,
+      })
+      .from(serverSettings);
+    expect(row).toEqual({
+      signupMode: 'invite',
+      demoGarage: false,
+      communityStatsMode: 'off',
+      updatedBy: ctx.user.id,
+    });
   });
 
   test('a value that is already in effect changes and records nothing', async () => {
