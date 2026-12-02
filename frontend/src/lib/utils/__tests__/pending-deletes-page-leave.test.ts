@@ -27,9 +27,11 @@ const expense = (over: Partial<Expense> = {}) =>
 		...over
 	}) as Expense;
 
-let visibility: DocumentVisibilityState = 'visible';
+type Visibility = Document['visibilityState'];
 
-function hideTab(state: DocumentVisibilityState): void {
+let visibility: Visibility = 'visible';
+
+function hideTab(state: Visibility): void {
 	visibility = state;
 	document.dispatchEvent(new Event('visibilitychange'));
 }
