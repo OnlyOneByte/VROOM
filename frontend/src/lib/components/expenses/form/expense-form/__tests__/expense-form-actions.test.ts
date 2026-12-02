@@ -29,6 +29,12 @@ vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore: { addNotification } }));
 const gotoWithQuery = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 vi.mock('#lib/utils/navigation.ts', () => ({ gotoDynamic, gotoWithQuery }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
+const { listReminders, vehicleStats } = vi.hoisted(() => ({
+	listReminders: vi.fn(async (): Promise<unknown[]> => []),
+	vehicleStats: vi.fn(async (): Promise<unknown> => ({}))
+}));
+vi.mock('#lib/services/reminder-api.ts', () => ({ reminderApi: { list: listReminders } }));
+vi.mock('#lib/services/vehicle-api.ts', () => ({ vehicleApi: { getVehicleStats: vehicleStats } }));
 const auth = vi.hoisted(() => ({ user: null as { demo?: boolean } | null }));
 vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: auth }));
 const scheduleDelete = vi.hoisted(() => vi.fn());
@@ -185,6 +191,108 @@ describe('submitExpense — online create goes through the queue', () => {
 			everyDistance: '5000',
 			lastOdometer: '46200'
 		});
+	});
+
+	function remindAction() {
+		return addNotification.mock.calls
+			.map(([n]) => n as { secondaryAction?: { label: string; onClick: () => void } })
+			.find(n => n.secondaryAction)?.secondaryAction;
+	}
+
+	test('no offer when the car already has a reminder with that name, whatever its case', async () => {
+		listReminders.mockResolvedValueOnce([
+			{ reminder: { name: ' oil   CHANGE ' }, vehicleIds: ['v1'] }
+		] as never);
+		const state = createState();
+		state.formData.description = 'Oil change';
+		await submitExpense(state);
+
+		expect(listReminders).toHaveBeenCalledWith({ vehicleId: 'v1', isActive: true });
+		savedWithUndo('Saved $120.50');
+		expect(remindAction()).toBeUndefined();
+	});
+
+	test('a lookup that never answers holds back neither the save nor, past the cap, the toast', async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		try {
+			listReminders.mockImplementationOnce(() => new Promise(() => {}));
+			const state = createState();
+			state.formData.description = 'Oil change';
+			const saving = submitExpense(state);
+
+			await vi.waitFor(() => expect(gotoDynamic).toHaveBeenCalledWith('/expenses'));
+			expect(syncSoon).toHaveBeenCalled();
+			expect(addOfflineExpense).toHaveBeenCalled();
+			expect(remindAction()).toBeUndefined();
+
+			await vi.advanceTimersByTimeAsync(1500);
+			await saving;
+			expect(remindAction()?.label).toBe('Remind me next time');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test('when the queue is unavailable, a direct save also leaves before the lookup answers', async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		try {
+			addOfflineExpense.mockReturnValue(false);
+			expenseApiMock.createExpense.mockResolvedValue(makeExpense('new', { vehicleId: 'v1' }));
+			listReminders.mockImplementationOnce(() => new Promise(() => {}));
+			const state = createState();
+			state.formData.description = 'Oil change';
+			const saving = submitExpense(state);
+
+			await vi.waitFor(() => expect(gotoDynamic).toHaveBeenCalledWith('/expenses'));
+			expect(expenseApiMock.createExpense).toHaveBeenCalled();
+			expect(remindAction()).toBeUndefined();
+
+			await vi.advanceTimersByTimeAsync(1500);
+			await saving;
+			expect(remindAction()?.label).toBe('Remind me next time');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test('a reminders lookup that fails still offers the reminder', async () => {
+		listReminders.mockRejectedValueOnce(new Error('offline'));
+		const state = createState();
+		state.formData.description = 'Oil change';
+		await submitExpense(state);
+
+		expect(remindAction()?.label).toBe('Remind me next time');
+	});
+
+	test('without a reading on the expense, the distance counts from the car’s latest odometer', async () => {
+		vehicleStats.mockResolvedValueOnce({
+			currentOdometer: 47100,
+			currentMileage: 47000
+		} as never);
+		const state = createState();
+		state.formData.description = 'Oil change';
+		await submitExpense(state);
+
+		remindAction()?.onClick();
+		await vi.waitFor(() => expect(gotoWithQuery).toHaveBeenCalled());
+		expect(vehicleStats).toHaveBeenCalledWith('v1', 'all');
+		expect(gotoWithQuery).toHaveBeenCalledWith(
+			'/reminders/new',
+			expect.objectContaining({ everyDistance: '5000', lastOdometer: '47100' })
+		);
+	});
+
+	test('without any known reading, the reminder falls back to time only', async () => {
+		vehicleStats.mockRejectedValueOnce(new Error('offline'));
+		const state = createState();
+		state.formData.description = 'Oil change';
+		await submitExpense(state);
+
+		remindAction()?.onClick();
+		await vi.waitFor(() => expect(gotoWithQuery).toHaveBeenCalled());
+		const [, params] = gotoWithQuery.mock.calls[0] as unknown as [string, Record<string, string>];
+		expect(params).toMatchObject({ everyMonths: '6' });
+		expect(params).not.toHaveProperty('everyDistance');
 	});
 
 	test('a fill-up gets no reminder offer', async () => {
