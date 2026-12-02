@@ -1,0 +1,97 @@
+import type { Page } from '@playwright/test';
+
+export const MIN_TAP_TARGET = 40;
+
+export interface SmallTarget {
+	name: string;
+	width: number;
+	height: number;
+}
+
+export function smallTapTargets(page: Page, min = MIN_TAP_TARGET): Promise<SmallTarget[]> {
+	return page.evaluate(min => {
+		const CONTROLS =
+			'a[href], button, summary, select, input:not([type="hidden"]), [role="button"], [role="tab"], [role="radio"], [role="checkbox"], [role="switch"], [role="link"]';
+
+		function px(value: string): number {
+			const n = parseFloat(value);
+			return Number.isFinite(n) ? n : 0;
+		}
+
+		function grow(el: Element, rect: DOMRect, pseudo: '::before' | '::after') {
+			const style = getComputedStyle(el, pseudo);
+			if (style.content === 'none' || style.position !== 'absolute') return null;
+			let block: Element | null = el;
+			while (block && getComputedStyle(block).position === 'static') block = block.parentElement;
+			if (!block) return null;
+			const box = block === el ? rect : block.getBoundingClientRect();
+			const fromInsets = {
+				width: box.width - px(style.left) - px(style.right),
+				height: box.height - px(style.top) - px(style.bottom)
+			};
+			return {
+				width: style.width.endsWith('px') ? px(style.width) : fromInsets.width,
+				height: style.height.endsWith('px') ? px(style.height) : fromInsets.height
+			};
+		}
+
+		function hitBox(el: Element) {
+			const rect = el.getBoundingClientRect();
+			let width = rect.width;
+			let height = rect.height;
+			for (const pseudo of ['::before', '::after'] as const) {
+				const box = grow(el, rect, pseudo);
+				if (box) {
+					width = Math.max(width, box.width);
+					height = Math.max(height, box.height);
+				}
+			}
+			const labels = (el as HTMLInputElement).labels ?? [];
+			const wrapping = el.closest('label');
+			for (const label of [...labels, ...(wrapping ? [wrapping] : [])]) {
+				const box = label.getBoundingClientRect();
+				width = Math.max(width, Math.max(rect.right, box.right) - Math.min(rect.left, box.left));
+				height = Math.max(height, Math.max(rect.bottom, box.bottom) - Math.min(rect.top, box.top));
+			}
+			return { width, height };
+		}
+
+		function visible(el: Element): boolean {
+			const rect = el.getBoundingClientRect();
+			if (rect.width < 2 || rect.height < 2) return false;
+			if (el.closest('[aria-hidden="true"], [inert], .sr-only')) return false;
+			const style = getComputedStyle(el);
+			return style.visibility !== 'hidden' && style.opacity !== '0';
+		}
+
+		function inRunningText(el: Element): boolean {
+			if (el.tagName !== 'A') return false;
+			const parent = el.parentElement;
+			if (!parent || !['P', 'LI', 'SPAN', 'SMALL'].includes(parent.tagName)) return false;
+			return [...parent.childNodes].some(
+				node => node !== el && node.nodeType === Node.TEXT_NODE && node.textContent?.trim()
+			);
+		}
+
+		function nameOf(el: Element): string {
+			const text =
+				el.getAttribute('aria-label') ??
+				(el as HTMLInputElement).labels?.[0]?.textContent ??
+				el.textContent ??
+				'';
+			const name = text.replace(/\s+/g, ' ').trim().slice(0, 40);
+			return `${el.tagName.toLowerCase()} "${name}"`;
+		}
+
+		const found: { name: string; width: number; height: number }[] = [];
+		for (const el of document.querySelectorAll(CONTROLS)) {
+			if (!visible(el) || inRunningText(el)) continue;
+			if (el.parentElement?.closest(CONTROLS)) continue;
+			const { width, height } = hitBox(el);
+			if (width + 0.5 < min || height + 0.5 < min) {
+				found.push({ name: nameOf(el), width: Math.round(width), height: Math.round(height) });
+			}
+		}
+		return found;
+	}, min);
+}
