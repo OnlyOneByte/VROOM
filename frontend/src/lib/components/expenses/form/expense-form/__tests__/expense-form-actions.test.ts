@@ -201,15 +201,36 @@ describe('submitExpense — online create goes through the queue', () => {
 
 	test('no offer when the car already has a reminder with that name, whatever its case', async () => {
 		listReminders.mockResolvedValueOnce([
-			{ reminder: { name: ' oil CHANGE ' }, vehicleIds: ['v1'] }
+			{ reminder: { name: ' oil   CHANGE ' }, vehicleIds: ['v1'] }
 		] as never);
 		const state = createState();
 		state.formData.description = 'Oil change';
 		await submitExpense(state);
 
-		expect(listReminders).toHaveBeenCalledWith({ vehicleId: 'v1' });
+		expect(listReminders).toHaveBeenCalledWith({ vehicleId: 'v1', isActive: true });
 		savedWithUndo('Saved $120.50');
 		expect(remindAction()).toBeUndefined();
+	});
+
+	test('a lookup that never answers holds back neither the save nor, past the cap, the toast', async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		try {
+			listReminders.mockImplementationOnce(() => new Promise(() => {}));
+			const state = createState();
+			state.formData.description = 'Oil change';
+			const saving = submitExpense(state);
+
+			await vi.waitFor(() => expect(gotoDynamic).toHaveBeenCalledWith('/expenses'));
+			expect(syncSoon).toHaveBeenCalled();
+			expect(addOfflineExpense).toHaveBeenCalled();
+			expect(remindAction()).toBeUndefined();
+
+			await vi.advanceTimersByTimeAsync(1500);
+			await saving;
+			expect(remindAction()?.label).toBe('Remind me next time');
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	test('a reminders lookup that fails still offers the reminder', async () => {

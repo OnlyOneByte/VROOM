@@ -50,22 +50,33 @@ export interface SavedToast {
 export const REMIND_NEXT_TIME = 'Remind me next time';
 export const DUPLICATE_CHECK_MS = 1500;
 
-const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const normalName = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
 
 async function carHasReminder(vehicleId: string, name: string): Promise<boolean> {
 	try {
-		const reminders = await reminderApi.list({ vehicleId });
-		return reminders.some(r => r.vehicleIds.includes(vehicleId) && sameName(r.reminder.name, name));
+		const reminders = await reminderApi.list({ vehicleId, isActive: true });
+		return reminders.some(
+			r => r.vehicleIds.includes(vehicleId) && normalName(r.reminder.name) === normalName(name)
+		);
 	} catch {
 		return false;
 	}
 }
 
+async function within<T>(lookup: Promise<T>, fallback: T): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timedOut = new Promise<T>(done => {
+		timer = setTimeout(() => done(fallback), DUPLICATE_CHECK_MS);
+	});
+	const result = await Promise.race([lookup, timedOut]);
+	clearTimeout(timer);
+	return result;
+}
+
 export async function withoutDuplicateOffer(toast: SavedToast): Promise<SavedToast> {
 	const offer = toast.remind;
 	if (!offer) return toast;
-	const timedOut = new Promise<boolean>(done => setTimeout(() => done(false), DUPLICATE_CHECK_MS));
-	const taken = await Promise.race([carHasReminder(offer.service.vehicleId, offer.name), timedOut]);
+	const taken = await within(carHasReminder(offer.service.vehicleId, offer.name), false);
 	return taken ? { ...toast, remind: undefined } : toast;
 }
 
@@ -79,7 +90,8 @@ async function latestReading(vehicleId: string): Promise<number | undefined> {
 }
 
 export async function openReminderOffer(offer: ReminderOffer): Promise<void> {
-	const mileage = offer.service.mileage ?? (await latestReading(offer.service.vehicleId));
+	const mileage =
+		offer.service.mileage ?? (await within(latestReading(offer.service.vehicleId), undefined));
 	const suggestion = suggestReminder({ ...offer.service, mileage }, offer.distanceUnit);
 	if (!suggestion) return;
 	await gotoWithQuery(resolve(routes.reminderNew), reminderSuggestionParams(suggestion));

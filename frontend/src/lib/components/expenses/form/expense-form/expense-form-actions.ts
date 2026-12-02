@@ -179,19 +179,21 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 			))
 		) {
 			rememberEntry();
-			announceAdded(await withoutDuplicateOffer(savedToast(state)), {
+			const toast = withoutDuplicateOffer(savedToast(state));
+			await withSyncManager(manager => manager.syncSoon());
+			gotoDynamic(returnTo);
+			announceAdded(await toast, {
 				clientId,
 				vehicleType: state.vehicle?.vehicleType,
 				payload: createPayload
 			});
-			await withSyncManager(manager => manager.syncSoon());
-			gotoDynamic(returnTo);
 		} else if (onlineStatus.current) {
 			const toast = withoutDuplicateOffer(savedToast(state));
 			const created = await expenseApi.createExpense(createPayload, clientId);
 
 			await uploadPendingPhotos(state, created.id);
 			rememberEntry();
+			gotoDynamic(returnTo);
 
 			announceAdded(await toast, {
 				clientId,
@@ -199,7 +201,6 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 				payload: createPayload,
 				created
 			});
-			gotoDynamic(returnTo);
 		} else {
 			const queued = await addOfflineExpense(
 				toOfflineExpense(expenseData),

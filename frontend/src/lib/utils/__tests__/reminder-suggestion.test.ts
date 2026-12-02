@@ -41,7 +41,19 @@ describe('suggestReminder', () => {
 		['Coolant leak', 12, undefined],
 		['Coolant flush', 24, 30000],
 		['Replaced coolant', 24, 30000],
-		['Coolant change', 24, 30000]
+		['Coolant change', 24, 30000],
+		['Coolant flushed', 24, 30000],
+		['Flushed coolant', 24, 30000],
+		['Changed coolant', 24, 30000],
+		['Coolant service', 24, 30000],
+		['Replace coolant hose', 12, undefined],
+		['Replaced coolant reservoir', 12, undefined],
+		['Synthetic oil', 6, 5000],
+		['Engine oil leak (repair)', 12, undefined],
+		['Topped up engine oil', 12, undefined],
+		['Engine oil pressure sensor', 12, undefined],
+		['Oil filter housing gasket', 12, undefined],
+		['Tire rotation and pressure check', 6, 6000]
 	])('%s matches the service it names, not a word in it', (description, months, distance) => {
 		const suggestion = suggestReminder(service({ description }), 'miles');
 		expect(suggestion?.months).toBe(months);
