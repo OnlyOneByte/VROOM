@@ -110,8 +110,14 @@ describe('every admin action writes one audit row', () => {
         .status
     ).toBe(200);
 
-    expect(await only('role.assigned')).toMatchObject({ targetId: member.id, details: { roleId } });
-    expect(await only('role.removed')).toMatchObject({ targetId: member.id, details: { roleId } });
+    expect(await only('role.assigned')).toMatchObject({
+      targetId: member.id,
+      details: { roleId, roleName: 'Admin' },
+    });
+    expect(await only('role.removed')).toMatchObject({
+      targetId: member.id,
+      details: { roleId, roleName: 'Admin' },
+    });
   });
 
   test('setting and clearing a server permission override', async () => {
@@ -154,15 +160,20 @@ describe('every admin action writes one audit row', () => {
     expect(await only('role.created')).toMatchObject({
       targetType: 'role',
       targetId: role.id,
-      details: { permissionCount: 2 },
+      details: { permissionCount: 2, roleName: 'Support' },
     });
     const changed = await only('role.permissions_changed');
     expect(changed.targetId).toBe(role.id);
     expect(changed.details).toEqual({
       added: 'server.signup.manage,server.roles.manage',
       removed: 'server.users.read',
+      roleName: 'Support',
     });
-    expect(await only('role.deleted')).toMatchObject({ targetType: 'role', targetId: role.id });
+    expect(await only('role.deleted')).toMatchObject({
+      targetType: 'role',
+      targetId: role.id,
+      details: { roleName: 'Support' },
+    });
   });
 
   test('sharing a vehicle is not a server action and writes nothing', async () => {

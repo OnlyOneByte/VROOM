@@ -324,7 +324,7 @@ roleRoutes.post('/', zValidator('json', createRoleSchema), async (c) => {
       actorUserId: c.get('user').id,
       targetType: 'role',
       targetId: created.id,
-      details: { permissionCount: permissions.length },
+      details: { permissionCount: permissions.length, roleName: created.name },
     });
     return roleView(tx, created);
   });
@@ -360,6 +360,7 @@ roleRoutes.delete('/:id', zValidator('param', commonSchemas.idParam), async (c) 
       actorUserId: c.get('user').id,
       targetType: 'role',
       targetId: role.id,
+      details: { roleName: role.name },
     });
   });
   return c.json({ success: true, message: 'Role deleted' });
@@ -398,7 +399,7 @@ roleRoutes.put(
         actorUserId: c.get('user').id,
         targetType: 'role',
         targetId: role.id,
-        details: { added: added.join(','), removed: removed.join(',') },
+        details: { added: added.join(','), removed: removed.join(','), roleName: role.name },
       });
     });
     return c.json({ success: true, data: { permissions } });
@@ -454,7 +455,7 @@ assignmentRoutes.post(
           actorUserId: c.get('user').id,
           targetType: 'user',
           targetId: input.userId,
-          details: { roleId: role.id },
+          details: { roleId: role.id, roleName: role.name },
         });
         return row;
       });
@@ -488,7 +489,7 @@ assignmentRoutes.delete(
         actorUserId: c.get('user').id,
         targetType: 'user',
         targetId: input.userId,
-        details: { roleId: role.id },
+        details: { roleId: role.id, roleName: role.name },
       });
     });
     return c.json({ success: true, message: 'Role removed' });
