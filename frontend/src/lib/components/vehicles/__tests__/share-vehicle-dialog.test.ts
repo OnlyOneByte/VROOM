@@ -82,6 +82,38 @@ afterEach(() => {
 	cleanup();
 });
 
+describe('ShareVehicleDialog focus on open', () => {
+	function pointer(coarse: boolean) {
+		vi.mocked(window.matchMedia).mockImplementation(
+			query =>
+				({
+					matches: coarse && query === '(pointer: coarse)',
+					addEventListener: vi.fn(),
+					removeEventListener: vi.fn()
+				}) as unknown as MediaQueryList
+		);
+	}
+
+	afterEach(() => pointer(false));
+
+	test('with a mouse, the email field takes focus so typing can start', async () => {
+		pointer(false);
+		mount();
+		await settle();
+
+		expect(emailInput()).toHaveFocus();
+	});
+
+	test('on a touch screen, the dialog takes focus so no keyboard covers the choices', async () => {
+		pointer(true);
+		mount();
+		await settle();
+
+		expect(emailInput()).not.toHaveFocus();
+		expect(screen.getByRole('dialog')).toHaveFocus();
+	});
+});
+
 describe('ShareVehicleDialog is for inviting only', () => {
 	test('names the vehicle in the description', async () => {
 		mount();

@@ -53,6 +53,13 @@
 	let inviting = $state(false);
 	let emailError = $state<string | null>(null);
 	let emailInput = $state<HTMLInputElement | null>(null);
+	let content = $state<HTMLElement | null>(null);
+
+	function focusOnOpen(event: Event) {
+		if (!window.matchMedia?.('(pointer: coarse)').matches) return;
+		event.preventDefault();
+		content?.focus();
+	}
 	const EMAIL_SHAPE =
 		/^(?:[A-Za-z0-9_'+-]+\.)*[A-Za-z0-9_'+-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$/;
 
@@ -108,7 +115,12 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="sm:max-w-lg" onCloseAutoFocus={focusAfterManage}>
+	<Dialog.Content
+		bind:ref={content}
+		class="sm:max-w-lg"
+		onOpenAutoFocus={focusOnOpen}
+		onCloseAutoFocus={focusAfterManage}
+	>
 		<Dialog.Header>
 			<Dialog.Title class="flex items-center gap-2">
 				<Users class="h-5 w-5" aria-hidden="true" />
