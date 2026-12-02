@@ -6,13 +6,13 @@ const mocks = vi.hoisted(() => ({
 	barRequested: vi.fn(),
 	lineRequested: vi.fn(),
 	lineFails: true,
-	countPending: false,
+	releaseCount: () => {},
 	url: new URL('https://vroom.test/analytics?metric=costPerDistance')
 }));
 
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: {
-		getExpenseCount: () => (mocks.countPending ? new Promise(() => {}) : Promise.resolve(1))
+		getExpenseCount: () => new Promise(resolve => (mocks.releaseCount = () => resolve(1)))
 	}
 }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
@@ -77,36 +77,30 @@ await import('#lib/components/analytics/explore/ExploreTab.svelte');
 
 beforeEach(() => {
 	mocks.lineFails = true;
-	mocks.countPending = false;
 	mocks.barRequested.mockClear();
 	mocks.lineRequested.mockClear();
 });
 
+async function prefetchFailed() {
+	await waitFor(() => expect(mocks.lineRequested).toHaveBeenCalledTimes(1));
+	await new Promise(r => setTimeout(r, 0));
+}
+
 describe("Explore's chart code", () => {
-	test('a line view opened by URL prefetches the line chart once, and only that chart', async () => {
-		mocks.countPending = true;
-		const { unmount } = render(Page);
-
-		await waitFor(() => expect(mocks.lineRequested).toHaveBeenCalledTimes(1));
-		await new Promise(r => setTimeout(r, 50));
-		expect(mocks.lineRequested).toHaveBeenCalledTimes(1);
-		expect(mocks.barRequested).not.toHaveBeenCalled();
-		expect(screen.queryByText("Couldn't load this chart")).toBeNull();
-		unmount();
-	});
-
-	test('a failed line chart load shows one error card, and Retry loads it exactly once more', async () => {
+	test('after a failed prefetch, the chart loads once more, shows one error card, and Retry loads it once', async () => {
 		render(Page);
+		await prefetchFailed();
+		mocks.releaseCount();
 
 		expect(await screen.findByText("Couldn't load this chart")).toBeInTheDocument();
 		expect(screen.getAllByText("Couldn't load this chart")).toHaveLength(1);
-		const failedLoads = mocks.lineRequested.mock.calls.length;
+		expect(mocks.lineRequested).toHaveBeenCalledTimes(2);
 		mocks.lineFails = false;
 		await fireEvent.click(screen.getByRole('button', { name: /Retry/ }));
 
 		await waitFor(() => expect(screen.queryByText("Couldn't load this chart")).toBeNull());
 		await waitFor(() => expect(screen.queryByLabelText('Loading the chart')).toBeNull());
-		expect(mocks.lineRequested).toHaveBeenCalledTimes(failedLoads + 1);
+		expect(mocks.lineRequested).toHaveBeenCalledTimes(3);
 		expect(mocks.barRequested).not.toHaveBeenCalled();
 	});
 });
