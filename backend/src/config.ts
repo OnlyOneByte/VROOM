@@ -338,6 +338,14 @@ function isPresent(value: string | undefined): boolean {
   return value !== undefined && value.trim() !== '';
 }
 
+export function privateListLockedBy(
+  vars: Record<string, string | undefined>
+): 'BLOCK_PRIVATE_PROVIDER_ENDPOINTS' | 'PRIVATE_PROVIDER_ENDPOINTS' | null {
+  if (isPresent(vars.BLOCK_PRIVATE_PROVIDER_ENDPOINTS)) return 'BLOCK_PRIVATE_PROVIDER_ENDPOINTS';
+  if (isPresent(vars.PRIVATE_PROVIDER_ENDPOINTS)) return 'PRIVATE_PROVIDER_ENDPOINTS';
+  return null;
+}
+
 export const CONFIG = {
   env: env.NODE_ENV as Environment,
   version: packageJson.version,
@@ -346,9 +354,7 @@ export const CONFIG = {
   privateProviderEndpoints: {
     block: env.BLOCK_PRIVATE_PROVIDER_ENDPOINTS,
     allow: env.PRIVATE_PROVIDER_ENDPOINTS ?? '',
-    locked:
-      isPresent(process.env.PRIVATE_PROVIDER_ENDPOINTS) ||
-      isPresent(process.env.BLOCK_PRIVATE_PROVIDER_ENDPOINTS),
+    lockedBy: privateListLockedBy(process.env),
   },
   adminEmails: env.ADMIN_EMAILS,
   disableRateLimit: env.DISABLE_RATE_LIMIT && (env.NODE_ENV as Environment) !== 'production',

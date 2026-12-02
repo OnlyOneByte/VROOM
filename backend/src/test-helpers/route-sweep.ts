@@ -37,12 +37,12 @@ const configWas = {
   disableRateLimit: config.disableRateLimit,
   allowFakeStorageProvider: config.allowFakeStorageProvider,
 };
-const privateEndpoints = CONFIG.privateProviderEndpoints as { locked: boolean };
-const lockedWas = privateEndpoints.locked;
+const privateEndpoints = CONFIG.privateProviderEndpoints as { lockedBy: string | null };
+const lockedWas = privateEndpoints.lockedBy;
 export const sweepConfig = (on: boolean) => {
   config.disableRateLimit = on || configWas.disableRateLimit;
   config.allowFakeStorageProvider = on || configWas.allowFakeStorageProvider;
-  privateEndpoints.locked = on ? false : lockedWas;
+  privateEndpoints.lockedBy = on ? null : lockedWas;
 };
 
 export function sweepRequests(

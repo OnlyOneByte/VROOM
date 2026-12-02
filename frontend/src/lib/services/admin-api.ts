@@ -57,6 +57,7 @@ export interface ServerFeatures {
 
 export interface PrivateNetworkList {
 	locked: boolean;
+	lockedBy?: string | null;
 	narrowed: boolean;
 	entries?: string[];
 }

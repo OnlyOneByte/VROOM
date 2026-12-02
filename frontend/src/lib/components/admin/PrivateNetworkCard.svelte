@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Textarea } from '#lib/components/ui/textarea/index.ts';
 	import { adminApi, type PrivateNetworkList } from '#lib/services/admin-api.ts';
@@ -18,6 +19,7 @@
 	const saved = $derived((list.entries ?? []).join('\n'));
 	let draft = $state<string | null>(null);
 	let saving = $state(false);
+	let field = $state<HTMLTextAreaElement | null>(null);
 
 	const text = $derived(draft ?? saved);
 	const entries = $derived(
@@ -36,6 +38,8 @@
 			draft = null;
 			onChange(view.privateNetwork);
 			appStore.showSuccess(success);
+			await tick();
+			field?.focus();
 		} catch (error) {
 			handleErrorWithNotification(error, "Couldn't change the private network list");
 		} finally {
@@ -51,7 +55,9 @@
 		environment allows, and cloud metadata addresses are always refused.
 	</p>
 	{#if list.locked}
-		<p class="text-sm text-muted-foreground">Set by PRIVATE_PROVIDER_ENDPOINTS on the server.</p>
+		<p class="text-sm text-muted-foreground">
+			Set by {list.lockedBy ?? 'PRIVATE_PROVIDER_ENDPOINTS'} on the server.
+		</p>
 	{:else if !canChange}
 		<p class="text-sm">
 			{list.narrowed ? 'Limited to a saved list.' : 'Follows the environment.'}
@@ -66,6 +72,7 @@
 				Allowed addresses
 			</label>
 			<Textarea
+				bind:ref={field}
 				id="private-network-entries"
 				rows={4}
 				value={text}
@@ -79,9 +86,10 @@
 				One per line: a host, an IP address or a range, each with an optional :port.
 			</p>
 		</div>
-		<div class="flex flex-wrap gap-2">
+		<div class="flex flex-wrap items-center gap-2" aria-busy={saving}>
 			<Button
-				disabled={saving || entries.length === 0 || unchanged}
+				disabled={entries.length === 0 || unchanged}
+				aria-disabled={saving}
 				onclick={() => save(entries, 'Private network list saved')}
 			>
 				Save list
@@ -89,11 +97,14 @@
 			{#if list.narrowed}
 				<Button
 					variant="outline"
-					disabled={saving}
+					aria-disabled={saving}
 					onclick={() => save(null, 'Private network follows the environment')}
 				>
 					Follow the environment
 				</Button>
+			{/if}
+			{#if saving}
+				<p class="text-sm" role="status">Saving…</p>
 			{/if}
 		</div>
 	{/if}
