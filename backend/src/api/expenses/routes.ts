@@ -97,6 +97,7 @@ import {
   findImportFormat,
   IMPORT_DETECT_SAMPLE_LENGTH,
   importFormatList,
+  type NativeCsvResult,
 } from './import-mapping-presets';
 import {
   clearFuelFieldsIfNotFuel,
@@ -880,20 +881,23 @@ routes.post(
       throw new ValidationError('Add a vehicle before importing expenses');
     }
     const { currencyUnit: accountCurrency } = await repos().preferences.getOrCreate(user.id);
+    const scale = minorUnitScale(accountCurrency);
 
     let importCsv = csv;
     let unmappedCategories: string[] = [];
     let rowErrors = new Map<number, string>();
+    let notices: string[] = [];
     if (mapping) {
       const targetUnitsFor = targetUnitsResolver(vehicles);
       try {
         const format = findImportFormat(mapping.source);
-        const result = format
-          ? format.toNativeCsv(csv, { mapping, targetUnitsFor, timeZone })
+        const result: NativeCsvResult = format
+          ? format.toNativeCsv(csv, { mapping, targetUnitsFor, timeZone, scale })
           : applyMapping(csv, mapping, targetUnitsFor, timeZone);
         importCsv = result.csv;
         unmappedCategories = result.unmappedCategories;
         rowErrors = result.rowErrors;
+        notices = result.notices ?? [];
       } catch (err) {
         if (err instanceof CsvMappingError) {
           throw new ValidationError(err.message);
@@ -902,7 +906,6 @@ routes.post(
       }
     }
 
-    const scale = minorUnitScale(accountCurrency);
     let plan: ReturnType<typeof buildImportPlan>;
     try {
       plan = buildImportPlan(importCsv, vehicles, rowErrors, timeZone, scale);
@@ -918,6 +921,7 @@ routes.post(
           dryRun: true,
           imported: 0,
           unmappedCategories,
+          notices,
           ...summarizeImportPlan(plan, accountCurrency),
         },
       });
@@ -939,6 +943,7 @@ routes.post(
         imported,
         duplicates,
         unmappedCategories,
+        notices,
         ...summarizeImportPlan(plan, accountCurrency),
       },
     });

@@ -234,8 +234,14 @@
 		return providerCatalog.storageEntry(providerType)?.features.defaultPhotoRootPath ?? 'photos';
 	}
 
+	let defaultName = $derived(
+		`My ${providerTypes.find(p => p.id === selectedType)?.label ?? 'storage'}`
+	);
+	let storedName = $derived(existingProvider?.displayName || defaultName);
+	let saveName = $derived(displayName.trim() || (isEditMode ? storedName : defaultName));
+
 	let canSave = $derived.by(() => {
-		if (!selectedType || !displayName.trim()) return false;
+		if (!selectedType) return false;
 		if (hasBackupErrors && anyBackupEnabled) return false;
 		if (selectedForm) return connection.ready;
 		if (usesFields && selectedEntry) {
@@ -253,7 +259,6 @@
 
 	let saveBlocker = $derived.by(() => {
 		if (canSave || !selectedType) return null;
-		if (!displayName.trim()) return 'Give this storage a name to save it.';
 		if (hasBackupErrors && anyBackupEnabled) return 'Fix the backup settings to save.';
 		if (selectedEntry?.connect === 'oauth') return 'Connect your Google account to save.';
 		return 'Finish the connection details to save.';
@@ -291,7 +296,7 @@
 					config: Record<string, unknown>;
 					credentials?: Record<string, unknown>;
 				} = {
-					displayName: displayName.trim(),
+					displayName: saveName,
 					config
 				};
 				const changed =
@@ -309,7 +314,7 @@
 				const created = await providerApi.createProvider({
 					domain: 'storage',
 					providerType: selectedType,
-					displayName: displayName.trim(),
+					displayName: saveName,
 					credentials,
 					config,
 					...(nonce ? { nonce } : {})
@@ -364,7 +369,7 @@
 				}
 			}
 
-			const name = displayName.trim();
+			const name = saveName;
 			const verb = isEditMode ? 'updated' : 'added';
 			if (unsaved.length > 0) {
 				appStore.showWarning(
@@ -394,7 +399,7 @@
 		isDeleting = true;
 		try {
 			await providerApi.deleteProvider(providerId, { force });
-			appStore.showSuccess(`${displayName.trim()} removed`);
+			appStore.showSuccess(`${storedName} removed`);
 			navigateBack();
 		} catch (error) {
 			if (photosOnlyOnProvider(error) !== null && error instanceof Error) {
@@ -489,11 +494,7 @@
 		{#if selectedType && providerCatalog.loaded}
 			<div class="space-y-2">
 				<Label for="provider-name">Name</Label>
-				<Input
-					id="provider-name"
-					bind:value={displayName}
-					placeholder="My {providerTypes.find(p => p.id === selectedType)?.label ?? 'storage'}"
-				/>
+				<Input id="provider-name" bind:value={displayName} placeholder={defaultName} />
 			</div>
 
 			<Card variant="section" role="region" aria-labelledby="provider-connection-title">
@@ -639,14 +640,14 @@
 
 <ConfirmDialog
 	bind:open={deleteConfirmOpen}
-	title="Delete {displayName.trim() || 'storage'}?"
+	title="Delete {storedName}?"
 	description="VROOM stops backing up here and removes this storage's settings. Your files stay in the storage itself."
 	onConfirm={() => handleDelete()}
 />
 
 <ConfirmDialog
 	bind:open={photoLossConfirmOpen}
-	title="Delete {displayName.trim() || 'storage'}?"
+	title="Delete {storedName}?"
 	description={photoLossMessage}
 	confirmLabel="Delete anyway"
 	onConfirm={() => handleDelete(true)}

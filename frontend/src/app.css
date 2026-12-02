@@ -236,6 +236,16 @@
 		}
 	}
 
+	html:has([data-slot='tabs-bar']) {
+		@variant max-lg {
+			scroll-padding-top: calc(8rem + env(safe-area-inset-top));
+		}
+
+		@variant short {
+			scroll-padding-top: 0;
+		}
+	}
+
 	.safe-top {
 		padding-top: env(safe-area-inset-top);
 	}

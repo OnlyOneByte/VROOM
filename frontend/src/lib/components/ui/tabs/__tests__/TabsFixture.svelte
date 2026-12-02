@@ -3,12 +3,13 @@
 
 	let {
 		value = 'one',
+		sticky = false,
 		onValueChange
-	}: { value?: string; onValueChange?: (_value: string) => void } = $props();
+	}: { value?: string; sticky?: boolean; onValueChange?: (_value: string) => void } = $props();
 </script>
 
 <Tabs.Root bind:value {onValueChange}>
-	<Tabs.List aria-label="Sections">
+	<Tabs.List aria-label="Sections" {sticky}>
 		<Tabs.Trigger value="one">One</Tabs.Trigger>
 		<Tabs.Trigger value="two" disabled>Two</Tabs.Trigger>
 		<Tabs.Trigger value="three" id="custom-three">Three</Tabs.Trigger>

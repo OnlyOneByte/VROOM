@@ -30,8 +30,10 @@ const MIN_VALID_MI_KWH = 1;
 const MAX_VALID_MI_KWH = 10;
 const LOW_MPG = 15;
 const EXCELLENT_MPG = 50;
+const CHECK_MPG = 65;
 const LOW_MI_KWH = 2;
 const EXCELLENT_MI_KWH = 4;
+const CHECK_MI_KWH = 6;
 
 export const MILES_PER_UNIT: Record<DistanceUnit, number> = {
 	miles: 1,
@@ -79,7 +81,7 @@ export function calculateMileageEfficiency(
 	return HIDDEN;
 }
 
-export type EfficiencyRating = 'low' | 'excellent' | null;
+export type EfficiencyRating = 'low' | 'excellent' | 'check' | null;
 
 export function rateFuelEfficiency(
 	distancePerVolume: number,
@@ -87,14 +89,19 @@ export function rateFuelEfficiency(
 	volumeUnit: VolumeUnit
 ): EfficiencyRating {
 	const mpg = (distancePerVolume * MILES_PER_UNIT[distanceUnit]) / US_GALLONS_PER_UNIT[volumeUnit];
-	return rate(mpg, LOW_MPG, EXCELLENT_MPG);
+	return rate(mpg, LOW_MPG, EXCELLENT_MPG, CHECK_MPG);
 }
 
 export function rateChargeEfficiency(
 	distancePerKwh: number,
 	distanceUnit: DistanceUnit
 ): EfficiencyRating {
-	return rate(distancePerKwh * MILES_PER_UNIT[distanceUnit], LOW_MI_KWH, EXCELLENT_MI_KWH);
+	return rate(
+		distancePerKwh * MILES_PER_UNIT[distanceUnit],
+		LOW_MI_KWH,
+		EXCELLENT_MI_KWH,
+		CHECK_MI_KWH
+	);
 }
 
 export function distanceSinceLast(reading: string, last: number | null): number | null {
@@ -102,8 +109,9 @@ export function distanceSinceLast(reading: string, last: number | null): number 
 	return last && value > last ? value - last : null;
 }
 
-function rate(value: number, low: number, excellent: number): EfficiencyRating {
+function rate(value: number, low: number, excellent: number, check: number): EfficiencyRating {
 	if (value < low) return 'low';
+	if (value > check) return 'check';
 	if (value > excellent) return 'excellent';
 	return null;
 }

@@ -176,7 +176,11 @@
 	let form = $derived(chartForm(shown));
 	let hidden = $derived(new Set(query.hide));
 
-	let allSeries = $derived(response ? seriesFor(response, vehicleColors) : []);
+	let allSeries = $derived(
+		response
+			? seriesFor(response, vehicleColors, metricLabel(shown.metric, distanceWord, shown.inc))
+			: []
+	);
 	let visibleSeries = $derived(allSeries.filter(s => !hidden.has(s.sourceKey)));
 	let visibleKeys = $derived(new Set(visibleSeries.map(s => s.sourceKey)));
 	let hiddenSeriesKeys = $derived(allSeries.filter(s => hidden.has(s.sourceKey)).map(s => s.key));

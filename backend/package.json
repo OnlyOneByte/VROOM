@@ -17,6 +17,8 @@
     "start": "bun dist/index.js",
     "db:generate": "drizzle-kit generate",
     "db:generate:pg": "drizzle-kit generate --config drizzle.pg.config.ts",
+    "db:squash": "bun src/test-helpers/migration-squash.ts",
+    "db:check-migrations": "bun src/test-helpers/migration-guard.ts",
     "db:studio": "drizzle-kit studio",
     "db:init": "bun src/db/init.ts",
     "db:seed": "bun src/db/init.ts --seed",

@@ -94,10 +94,13 @@ A green build is the floor, not "done".
 
 ## Hard rules
 
-- Never commit or push to `main`, and never force-push a shared branch. Work on a branch and
-  open a PR that links its issue (`Fixes #N`). An agent may merge its own PR once every check
-  `main` requires passes and a reviewer other than the author has approved the latest commit
-  with no unresolved blocking findings; a UI change carries before/after screenshots or a GIF
-  in the PR.
+- Never commit or push to `dev` or `main`, and never force-push a shared branch. Branch from
+  `dev` and open a PR against `dev` that links its issue (`Fixes #N`). `main` is release-only:
+  it moves by a release PR from `dev` or a hotfix (see `CONTRIBUTING.md`). An agent may merge
+  its own PR once every required check passes and a reviewer other than the author has
+  approved the latest commit with no unresolved blocking findings; a UI change carries
+  before/after screenshots or a GIF in the PR.
+- Never edit, renumber or delete a migration that is on `main`: production has applied it.
+  CI's migration guard fails on any change.
 - Never read or commit credential files. `.env` stays local.
 - Prefer editing an existing file over adding one; delete dead code rather than parking it.

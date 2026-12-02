@@ -179,6 +179,17 @@ describe('Explore chart data', () => {
 		expect(series[0]?.color).toMatch(/^var\(--/);
 	});
 
+	test('an unsplit series is named after the metric the view shows', () => {
+		const unsplit = {
+			...response,
+			groupBy: 'none',
+			series: [{ key: 'total', label: 'Total cost', values: [120, 80] }]
+		} as AnalyticsQueryResponse;
+		expect(seriesFor(unsplit, {}, 'Running cost')[0]?.label).toBe('Running cost');
+		expect(seriesFor(unsplit)[0]?.label).toBe('Total cost');
+		expect(seriesFor(response, {}, 'Running cost')[0]?.label).toBe('Fuel & charging');
+	});
+
 	test('a vehicle missing from the colour map falls back to the vehicle palette', () => {
 		const byVehicle = { ...response, groupBy: 'vehicle' } as AnalyticsQueryResponse;
 		const series = seriesFor(byVehicle, { fuel: 'var(--chart-1)' });

@@ -4,6 +4,7 @@
 	import DemoSaveNote, { DEMO_SAVE_NOTE_ID } from '#lib/components/common/demo-save-note.svelte';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { clearToasts } from '#lib/utils/toast-clearance.ts';
+	import { keyboardAware } from '#lib/utils/keyboard-aware.ts';
 
 	interface Props {
 		isSubmitting: boolean;
@@ -47,7 +48,8 @@
 {:else if quick}
 	<div
 		use:clearToasts
-		class="sticky bottom-0 z-10 -mx-4 flex flex-col items-center gap-1 bg-background px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:static sm:mx-0 sm:bg-transparent sm:p-0"
+		use:keyboardAware
+		class="group sticky bottom-0 z-10 -mx-4 flex flex-col items-center gap-1 bg-background px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] data-[keyboard-open]:pb-2 sm:static sm:mx-0 sm:bg-transparent sm:p-0"
 	>
 		{#if demo}
 			<DemoSaveNote class="text-center" />
@@ -68,7 +70,7 @@
 			onmousedown={keepFieldFocus}
 			onclick={onCancel}
 			disabled={isSubmitting}
-			class="mt-1 h-11 w-full rounded-full text-base"
+			class="mt-1 h-11 w-full rounded-full text-base max-sm:group-data-[keyboard-open]:hidden"
 		>
 			Cancel
 		</Button>
@@ -76,6 +78,7 @@
 {:else}
 	<div
 		use:clearToasts
+		use:keyboardAware
 		class="sticky bottom-0 z-10 -mx-4 flex flex-col-reverse gap-3 bg-background px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:static sm:mx-0 sm:flex-row sm:justify-end sm:bg-transparent sm:p-0"
 	>
 		<Button
