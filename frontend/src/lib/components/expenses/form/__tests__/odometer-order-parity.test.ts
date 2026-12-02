@@ -25,12 +25,7 @@ const CASES = JSON.parse(
 
 type Ctx = Parameters<typeof validateExpenseField>[1];
 
-function check(
-	readings: Case['readings'],
-	day: string,
-	mileage: number,
-	historyFrom: string | null = null
-) {
+function check(readings: Case['readings'], day: string, mileage: number) {
 	return validateExpenseField('mileage', {
 		category: 'misc',
 		vehicle: null,
@@ -41,7 +36,6 @@ function check(
 			date: new Date(`${r.day}T12:00:00`).toISOString(),
 			mileage: r.mileage
 		})),
-		historyFrom,
 		formData: { mileage: String(mileage), date: day }
 	} as Ctx);
 }
@@ -59,25 +53,27 @@ describe('the expense form odometer check matches the server (shared cases)', ()
 	});
 });
 
-describe('when the form only has the latest entries', () => {
+describe('when the form has a full page of the latest 100 entries', () => {
 	const readings = [
 		{ day: '2025-03-10', mileage: 2000 },
-		{ day: '2025-03-20', mileage: 3000 }
+		...Array.from({ length: 99 }, () => ({ day: '2025-03-20', mileage: 3000 }))
 	];
 
 	test('a date before the oldest loaded day leaves both checks to the server', () => {
-		expect(check(readings, '2025-03-05', 5000, '2025-03-10')).toBeNull();
+		expect(check(readings, '2025-03-05', 5000)).toBeNull();
 	});
 
 	test('a date on the oldest loaded day still checks the later day', () => {
-		expect(check(readings, '2025-03-10', 3500, '2025-03-10')).toBe(
-			message({ side: 'after', value: 3000 })
-		);
+		expect(check(readings, '2025-03-10', 3500)).toBe(message({ side: 'after', value: 3000 }));
 	});
 
 	test('a date after the oldest loaded day checks both sides as usual', () => {
-		expect(check(readings, '2025-03-15', 1500, '2025-03-10')).toBe(
-			message({ side: 'before', value: 2000 })
+		expect(check(readings, '2025-03-15', 1500)).toBe(message({ side: 'before', value: 2000 }));
+	});
+
+	test('with fewer than 100 entries, an early date is still checked against the later day', () => {
+		expect(check(readings.slice(0, 2), '2025-03-05', 5000)).toBe(
+			message({ side: 'after', value: 2000 })
 		);
 	});
 });
