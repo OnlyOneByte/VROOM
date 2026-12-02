@@ -23,7 +23,7 @@ export const SERVER_PERMISSIONS = definePermissions({
     implies: ['server.settings.read'],
   },
   'server.audit.read': { label: 'See the audit log', scope: 'server' },
-  'server.health.read': { label: 'See server health', scope: 'server', planned: true },
+  'server.health.read': { label: 'See server health', scope: 'server' },
   'server.ai.use': { label: "Use the server's shared AI key", scope: 'server', planned: true },
   'server.private_network.use': {
     label: 'Connect providers to addresses on the private network',

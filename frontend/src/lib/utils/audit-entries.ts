@@ -28,14 +28,24 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
 	'admin.recovered': 'Admin recovered from the host'
 };
 
+function detail(event: AuditEvent, key: string): unknown {
+	return event.details?.[key];
+}
+
+function recordedRoleName(event: AuditEvent): string | null {
+	const name = detail(event, 'roleName');
+	return typeof name === 'string' && name.trim() ? name.trim() : null;
+}
+
 function targetOf(event: AuditEvent): string {
 	if (event.targetName?.trim()) return event.targetName.trim();
-	if (event.targetType === 'role') return 'a deleted role';
+	if (event.targetType === 'role') return recordedRoleName(event) ?? 'a deleted role';
 	return 'an account';
 }
 
-function detail(event: AuditEvent, key: string): unknown {
-	return event.details?.[key];
+function roleWord(event: AuditEvent): string {
+	const name = recordedRoleName(event);
+	return name ? `Role ${name}` : 'Role';
 }
 
 function capitalized(text: string): string {
@@ -68,9 +78,9 @@ export function auditSentence(event: AuditEvent): string {
 		case 'role.permissions_changed':
 			return `${AUDIT_ACTION_LABELS[event.action]}: ${target}`;
 		case 'role.assigned':
-			return `Role given to ${target}`;
+			return `${roleWord(event)} given to ${target}`;
 		case 'role.removed':
-			return `Role taken away from ${target}`;
+			return `${roleWord(event)} taken away from ${target}`;
 		case 'override.set': {
 			const effect = detail(event, 'effect') === 'deny' ? 'denied' : 'allowed';
 			return `${String(detail(event, 'permission') ?? 'A permission')} ${effect} for ${target}`;

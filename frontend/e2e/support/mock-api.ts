@@ -324,7 +324,27 @@ export async function mockServerAdmin(page: Page) {
 				['server.roles.manage', 'all'],
 				['server.users.read', 'all'],
 				['server.users.manage', 'all'],
-				['server.audit.read', 'all']
+				['server.audit.read', 'all'],
+				['server.health.read', 'all']
+			]
+		})
+	);
+	await page.route('**/api/v1/admin/health', route =>
+		fulfillData(route, {
+			version: '1.0.0',
+			uptimeSeconds: 7_500,
+			database: 'sqlite',
+			signIn: [{ id: 'google', displayName: 'Google' }],
+			providers: [
+				{ domain: 'storage', type: 'webdav', label: 'WebDAV', status: 'active', n: 2 },
+				{ domain: 'storage', type: 'webdav', label: 'WebDAV', status: 'needs_reauth', n: 1 },
+				{ domain: 'llm', type: 'openai', label: 'OpenAI', status: 'disabled', n: 1 }
+			],
+			jobs: [
+				{ name: 'reminders', running: true, lastRunAt: '2024-03-14T08:00:00.000Z', lastOk: true },
+				{ name: 'session_cleanup', running: true, lastRunAt: null, lastOk: null },
+				{ name: 'photo_sync', running: true, lastRunAt: '2024-03-14T08:00:00.000Z', lastOk: false },
+				{ name: 'community_stats', running: false, lastRunAt: null, lastOk: null }
 			]
 		})
 	);

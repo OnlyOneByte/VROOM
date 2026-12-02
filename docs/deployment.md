@@ -847,7 +847,18 @@ Each row has the time, who acted (or "system"), what they did and to whom. It ne
 
 In the app it is on **More → Admin → Audit log** (`/admin/audit`), with filters for what happened, who did it (shown to those who can also see accounts) and a last day. The API takes the same filters as `action`, `actor` (an account id) and `until` (a Unix time in seconds), and names the role acted on. The current display names of who acted and of the account acted on are included only for readers who can also see accounts (`server.users.read`), since a display name can be an email address when a sign-in provider sends no name.
 
-Rows are append-only: the app cannot change or remove them, and the database refuses to. They are **kept forever**. If an admin's account is deleted, their rows stay and show no actor. The audit log is not part of anyone's backup, and a restore never writes to it.
+Rows are append-only: the app cannot change or remove them, and the database refuses to. They are **kept forever**. If an admin's account is deleted, their rows stay and show no actor. The audit log is not part of anyone's backup, and a restore never writes to it. Role rows written from this version on keep the role's name at the time, so a deleted role is still named.
+
+## Server health
+
+Anyone whose role holds `server.health.read` (admins, by default) can see **More → Admin → Health** (`/admin/health`; API: `GET /api/v1/admin/health`). It shows:
+
+- the version, the database kind (SQLite or PostgreSQL) and how long the server has been running;
+- the sign-in apps that are set up;
+- the background jobs (reminders, session cleanup, photo sync, community stats): whether each is on, when it last ran and whether that run worked. These times are kept in memory, so they start empty after a restart;
+- connected providers (storage, AI and the like; sign-in links are not counted) as counts by kind, type and status (working or needing attention).
+
+It never shows anyone's data: no names, accounts, provider settings or secrets.
 
 ## Calendar links
 

@@ -40,6 +40,25 @@ describe('audit log wording', () => {
 		);
 	});
 
+	test('role rows name the role, from the name recorded when it happened', () => {
+		expect(auditSentence(event('role.assigned', { details: { roleName: 'Support' } }))).toBe(
+			'Role Support given to Morgan Lee'
+		);
+		expect(auditSentence(event('role.removed', { details: { roleName: 'Support' } }))).toBe(
+			'Role Support taken away from Morgan Lee'
+		);
+		expect(
+			auditSentence(
+				event('role.deleted', {
+					targetType: 'role',
+					targetName: null,
+					details: { roleName: 'Support' }
+				})
+			)
+		).toBe('Role deleted: Support');
+		expect(auditSentence(event('role.assigned'))).toBe('Role given to Morgan Lee');
+	});
+
 	test('a gone account or role still reads as a sentence', () => {
 		expect(auditSentence(event('account.enabled', { targetName: null }))).toBe(
 			'An account turned back on'
