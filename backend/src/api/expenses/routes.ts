@@ -436,10 +436,10 @@ function splitView(c: Context, siblings: readonly Expense[], scale: number) {
 }
 
 function rowView(c: Context, expense: Expense, scale: number) {
-  return withActions(
-    memberView(c, expense.vehicleId, expenseToApi(expense, scale)),
-    rowActions(c, expense)
-  );
+  const row = expenseToApi(expense, scale);
+  const shown =
+    expense.userId === c.get('user').id ? row : { ...row, groupTotal: null, splitMethod: null };
+  return withActions(memberView(c, expense.vehicleId, shown), rowActions(c, expense));
 }
 
 const PLAIN_DAY = /^\d{4}-\d{2}-\d{2}$/;
