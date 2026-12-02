@@ -26,7 +26,13 @@ import {
 } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { rateLimiter } from '../../middleware/rate-limit';
-import { authorize, ownAccount, type ResourceOf, vehicleParam } from '../../permissions/authorize';
+import {
+  authorize,
+  deferrable,
+  ownAccount,
+  type ResourceOf,
+  vehicleParam,
+} from '../../permissions/authorize';
 import {
   carAtCheck,
   changeShareRole,
@@ -57,7 +63,6 @@ import {
 } from './notifications';
 import {
   ACTIVE_SHARE_STATUSES,
-  findInviteeId,
   type GrantedShare,
   inviteExpiry,
   isActiveShareStatus,
@@ -81,8 +86,7 @@ const inviteLimiter = rateLimiter({
   keyGenerator: (c) => `share-invites:${c.get('user').id}`,
 });
 
-async function refuseOverOpenInvites(vehicleId: string): Promise<void> {
-  const open = await repos().vehicleShares.countOpenInvites(vehicleId);
+function refuseOverOpenInvites(open: number): void {
   if (open >= CONFIG.sharing.openInvitesPerVehicle) {
     throw new OpenInvitesFullError(
       `This vehicle already has ${open} open invitations. Cancel one, or wait until one is answered or expires.`
@@ -179,10 +183,13 @@ const inviteSchema = z.object({
 
 const levelSchema = z.object({ level: z.enum(LEVELS) });
 
-const fromInviteVehicle: ResourceOf = (c) => ({
-  kind: 'vehicle',
-  vehicleId: (c.req.valid('json' as never) as { vehicleId: string }).vehicleId,
-});
+const fromInviteVehicle: ResourceOf = deferrable(
+  (c) => ({
+    kind: 'vehicle',
+    vehicleId: (c.req.valid('json' as never) as { vehicleId: string }).vehicleId,
+  }),
+  (c) => [(c.req.valid('json' as never) as { vehicleId: string }).vehicleId]
+);
 
 const fromShare: ResourceOf = async (c) => {
   const share = await repos().vehicleShares.findById(c.req.param('id') ?? '');
@@ -299,26 +306,23 @@ async function refuseOverSharee(
 
 routes.post(
   '/',
-  inviteLimiter,
   zValidator('json', inviteSchema),
   authorize(fromInviteVehicle),
+  inviteLimiter,
   async (c) => {
     const user = c.get('user');
     const { vehicleId, level } = c.req.valid('json');
     const email = c.req.valid('json').email.trim().toLowerCase();
 
-    const vehicle = await repos().vehicles.findById(vehicleId);
+    const vehicle =
+      carAtCheck(c, vehicleId)?.vehicle ?? (await repos().vehicles.findById(vehicleId));
     if (!vehicle) throw new NotFoundError('Vehicle');
-    const owner = await appContext()
-      .asyncDb.select({ email: users.email })
-      .from(users)
-      .where(eq(users.id, vehicle.userId))
-      .then(firstRow);
+    const invite = await repos().vehicleShares.inviteContext(vehicleId, vehicle.userId, email);
 
     if (email === user.email.toLowerCase()) {
       throw new ValidationError('You cannot share a vehicle with yourself');
     }
-    if (email === owner?.email.toLowerCase()) {
+    if (email === invite.ownerEmail?.toLowerCase()) {
       throw new ValidationError('The owner already has access to this vehicle');
     }
     refuseUnheldLevel(c, vehicleId, level);
@@ -327,12 +331,11 @@ routes.post(
       c.req.valid('json').showFinancials && level !== 'co_owner' ? user.id : null;
     if (financialsShownBy) refuseUnheld([...FINANCIAL_READS], holdsOn(c, vehicleId));
 
-    const inviteeId = await findInviteeId(appContext().asyncDb, email);
+    const { inviteeId, existing } = invite;
 
     const alreadyShared = new ConflictError('This vehicle is already shared with that email');
-    const existing = await repos().vehicleShares.findActiveInvite(vehicleId, email, inviteeId);
     if (existing && !isExpiredInvite(existing)) throw alreadyShared;
-    await refuseOverOpenInvites(vehicleId);
+    refuseOverOpenInvites(invite.openInvites);
 
     const pushes: PendingPush[] = [];
     const created = await (existing
@@ -661,7 +664,9 @@ routes.post(
     refuseCoOwnerUnlessOwner(c, await vehicleOwnerId(appContext().asyncDb, share.vehicleId), [
       share.level,
     ]);
-    if (isExpiredInvite(share)) await refuseOverOpenInvites(share.vehicleId);
+    if (isExpiredInvite(share)) {
+      refuseOverOpenInvites(await repos().vehicleShares.countOpenInvites(share.vehicleId));
+    }
     const pushes: PendingPush[] = [];
     const renewed = await renewInvite(id, {}, pushes);
     sendPushes(pushes);
