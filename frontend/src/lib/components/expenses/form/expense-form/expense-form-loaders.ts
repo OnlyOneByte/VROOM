@@ -227,7 +227,10 @@ export async function loadVehicle(state: ExpenseFormState): Promise<Error | null
 	const isCurrent = state.nextVehicleRequest();
 	try {
 		const vehicle = await vehicleApi.getVehicle(state.formData.vehicleId);
-		if (isCurrent()) state.vehicle = vehicle;
+		if (isCurrent()) {
+			state.vehicle = vehicle;
+			state.refreshMileageError();
+		}
 		return null;
 	} catch (error) {
 		if (!isCurrent()) return null;
@@ -235,6 +238,7 @@ export async function loadVehicle(state: ExpenseFormState): Promise<Error | null
 			? undefined
 			: loadCachedVehicles().find(vehicle => vehicle.id === state.formData.vehicleId);
 		state.vehicle = cached ?? null;
+		state.refreshMileageError();
 		return cached ? null : toError(error);
 	}
 }
@@ -274,17 +278,22 @@ export async function loadAllVehicleExpenses(state: ExpenseFormState): Promise<E
 		const requestedFor = currentOfflineQueueOwner();
 		const result = await expenseApi.getExpensesByVehicle(vehicleId, { limit: 100 });
 		cacheVehicleHistory(vehicleId, result.data, requestedFor);
-		if (isCurrent()) state.allVehicleExpenses = result.data;
+		if (isCurrent()) {
+			state.allVehicleExpenses = result.data;
+			state.refreshMileageError();
+		}
 		return null;
 	} catch (error) {
 		if (!isCurrent()) return null;
 		if (onlineStatus.current) {
 			state.allVehicleExpenses = [];
+			state.refreshMileageError();
 			return toError(error);
 		}
 		const cached = loadCachedVehicleHistory(state.formData.vehicleId);
 		state.allVehicleExpenses = [...(cached ?? []), ...queuedExpensesFor(state)];
 		state.historyCheckDeferred = !cached;
+		state.refreshMileageError();
 		return null;
 	}
 }

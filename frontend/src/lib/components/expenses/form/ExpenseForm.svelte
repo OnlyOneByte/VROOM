@@ -371,8 +371,9 @@
 		if (draft.category) form.selectCategory(draft.category);
 		if (typeof draft.amount === 'number')
 			form.formData.amount = padAmountInput(draft.amount, form.amountCurrency);
-		if (draft.date) form.formData.date = draft.date;
 		if (typeof draft.odometer === 'number') form.formData.mileage = String(draft.odometer);
+		if (draft.date) form.setDate(draft.date);
+		else form.refreshMileageError();
 		if (typeof draft.volume === 'number' && draft.volumeUnit) {
 			form.formData.volume = String(
 				convertVolume(draft.volume, draft.volumeUnit, form.effectiveVolumeUnit)
@@ -529,7 +530,7 @@
 {#snippet dateField(className: string)}
 	<DatePicker
 		id="date"
-		bind:value={form.formData.date}
+		bind:value={() => form.formData.date, form.setDate}
 		placeholder="Select date"
 		label={dateLabel}
 		disabled={form.isGroupEditMode}
@@ -962,7 +963,7 @@
 								errors={form.errors}
 								touched={form.touched}
 								onBlur={form.handleBlur}
-								onMileageChange={form.handleMileageChange}
+								onMileageChange={form.updateEfficiency}
 								quick={quickAdd}
 								distanceSinceLast={sinceLast}
 							>

@@ -375,6 +375,27 @@ describe('ExpenseForm create mode', () => {
 		expect(createExpense).not.toHaveBeenCalled();
 	});
 
+	test('picking an earlier date in the calendar clears an odometer error it no longer applies to', async () => {
+		getExpensesByVehicle.mockResolvedValue({
+			data: [{ ...EXISTING, id: 'prev', date: dateOnlyToISO('2026-06-10'), mileage: 50000 }]
+		});
+		await renderCreate({ preselectedCategory: 'misc', preselectedAmount: '12' });
+		await vi.waitFor(() => expect(getExpensesByVehicle).toHaveBeenCalledWith('v1', { limit: 100 }));
+		await type('mileage', '40000');
+		await fireEvent.blur(field('mileage'));
+		await vi.waitFor(() => expect(errorText('mileage')).toMatch(/greater than 50,000/));
+
+		await fireEvent.click(document.getElementById('date') as Element);
+		const day = await vi.waitFor(() => {
+			const el = document.querySelector('[data-bits-day][data-value="2026-06-05"]');
+			if (!(el instanceof HTMLElement)) throw new Error('no day 2026-06-05');
+			return el;
+		});
+		await fireEvent.click(day);
+
+		await vi.waitFor(() => expect(errorText('mileage')).toBeNull());
+	});
+
 	test('the mileage field keeps what the user types instead of rewriting it', async () => {
 		await renderCreate({ preselectedCategory: 'misc' });
 		const input = field('mileage');
@@ -1077,6 +1098,24 @@ describe('ExpenseForm receipt scanning', () => {
 		await scanReceipt({ odometer: 30210 });
 
 		await vi.waitFor(() => expect(field('mileage').value).toBe('30210'));
+	});
+
+	test.each([
+		['an earlier date', { date: '2026-06-05' }],
+		['a higher odometer reading', { odometer: 60000 }]
+	])('a scanned receipt with %s clears an odometer error it fixes', async (_, draft) => {
+		getExpensesByVehicle.mockResolvedValue({
+			data: [{ ...EXISTING, id: 'prev', date: dateOnlyToISO('2026-06-10'), mileage: 50000 }]
+		});
+		await renderCreate({ preselectedCategory: 'misc', preselectedAmount: '12' });
+		await vi.waitFor(() => expect(getExpensesByVehicle).toHaveBeenCalledWith('v1', { limit: 100 }));
+		await type('mileage', '40000');
+		await fireEvent.blur(field('mileage'));
+		await vi.waitFor(() => expect(errorText('mileage')).toMatch(/greater than 50,000/));
+
+		await scanReceipt(draft);
+
+		await vi.waitFor(() => expect(errorText('mileage')).toBeNull());
 	});
 
 	test('a scanned non-fuel receipt keeps its odometer reading as the mileage', async () => {

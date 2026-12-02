@@ -222,7 +222,26 @@ export class ExpenseFormState {
 		}
 	}
 
+	refreshMileageError = ({ clearOnly = false } = {}) => {
+		if (!this.touched['mileage'] && !this.errors['mileage']) return;
+		const error = validateExpenseField('mileage', this.validationContext());
+		if (clearOnly && error) return;
+		if (error === (this.errors['mileage'] ?? null)) return;
+		const { mileage: _stale, ...rest } = this.errors;
+		this.errors = error ? { ...rest, mileage: error } : rest;
+	};
+
+	setDate = (value: string | undefined) => {
+		this.formData.date = value ?? '';
+		this.handleBlur('date');
+	};
+
 	handleMileageChange = () => {
+		this.refreshMileageError({ clearOnly: true });
+		this.updateEfficiency();
+	};
+
+	updateEfficiency = () => {
 		const result = calculateMileageEfficiency({
 			category: this.formData.category,
 			mileage: this.formData.mileage,
