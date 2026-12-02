@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { settingsStore } from '../settings.svelte';
 import { themeStore } from '../theme.svelte';
-import { SERVER_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
+import { ApiError, SERVER_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
+import { RESTORE_PART_BYTES, settingsApi } from '#lib/services/settings-api.ts';
 
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
@@ -115,6 +116,72 @@ describe('settings store — state-management contracts', () => {
 
 		expect(mockFetch).toHaveBeenCalledTimes(1);
 		expect(settingsStore.settings).toBeNull();
+	});
+
+	describe('a backup over the part size', () => {
+		const bigFile = () => {
+			const file = new File(['zip'], 'big-backup.zip', { type: 'application/zip' });
+			Object.defineProperty(file, 'size', { value: RESTORE_PART_BYTES + 1 });
+			return file;
+		};
+
+		it('is sent in parts once, and the preview and the restore both use that upload', async () => {
+			const upload = vi.spyOn(settingsApi, 'uploadBackupInParts').mockResolvedValue('up-1');
+			const restore = vi.spyOn(settingsApi, 'restoreFromUpload').mockResolvedValue({
+				success: true
+			} as never);
+			const single = vi.spyOn(settingsApi, 'uploadBackup');
+			mockFetch.mockResolvedValue(okJson(SETTINGS));
+			const file = bigFile();
+
+			await settingsStore.uploadBackup(file, 'preview');
+			await settingsStore.uploadBackup(file, 'replace');
+
+			expect(upload).toHaveBeenCalledTimes(1);
+			expect(restore.mock.calls.map(([id, mode]) => [id, mode])).toEqual([
+				['up-1', 'preview'],
+				['up-1', 'replace']
+			]);
+			expect(single).not.toHaveBeenCalled();
+			vi.restoreAllMocks();
+		});
+
+		it('is sent again when the kept upload has expired', async () => {
+			const upload = vi
+				.spyOn(settingsApi, 'uploadBackupInParts')
+				.mockResolvedValueOnce('up-1')
+				.mockResolvedValueOnce('up-2');
+			const restore = vi
+				.spyOn(settingsApi, 'restoreFromUpload')
+				.mockResolvedValueOnce({ success: true } as never)
+				.mockRejectedValueOnce(new ApiError('Restore upload not found', 404))
+				.mockResolvedValueOnce({ success: true } as never);
+			mockFetch.mockResolvedValue(okJson(SETTINGS));
+			const file = bigFile();
+
+			await settingsStore.uploadBackup(file, 'preview');
+			await settingsStore.uploadBackup(file, 'merge');
+
+			expect(upload).toHaveBeenCalledTimes(2);
+			expect(restore.mock.calls.map(([id]) => id)).toEqual(['up-1', 'up-1', 'up-2']);
+			vi.restoreAllMocks();
+		});
+
+		it('shows how much has been sent while the parts upload', async () => {
+			const seen: unknown[] = [];
+			vi.spyOn(settingsApi, 'uploadBackupInParts').mockImplementation(async (_file, onSent) => {
+				onSent?.(RESTORE_PART_BYTES);
+				seen.push(settingsStore.uploadProgress);
+				return 'up-1';
+			});
+			vi.spyOn(settingsApi, 'restoreFromUpload').mockResolvedValue({ success: true } as never);
+
+			await settingsStore.uploadBackup(bigFile(), 'preview');
+
+			expect(seen).toEqual([{ sentBytes: RESTORE_PART_BYTES, totalBytes: RESTORE_PART_BYTES + 1 }]);
+			expect(settingsStore.uploadProgress).toBeNull();
+			vi.restoreAllMocks();
+		});
 	});
 
 	it('reset() clears settings, error, and loading state (the logout path)', async () => {

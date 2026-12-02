@@ -8,6 +8,7 @@
 	import { Alert, AlertDescription } from '#lib/components/ui/alert/index.ts';
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.ts';
+	import { Progress } from '#lib/components/ui/progress/index.ts';
 	import {
 		LoaderCircle,
 		Upload,
@@ -38,6 +39,8 @@
 		BackupFileInfo,
 		RestoreDroppedReason
 	} from '#lib/types/index.ts';
+
+	const wholeMb = (bytes: number) => Math.round(bytes / (1024 * 1024));
 
 	const sum = (counts: Record<string, number>) =>
 		Object.values(counts).reduce((total, count) => total + count, 0);
@@ -524,7 +527,23 @@
 						accept=".zip"
 						onchange={handleFileUpload}
 					/>
-					{#if isProcessing}
+					{#if isProcessing && settingsStore.uploadProgress}
+						{@const upload = settingsStore.uploadProgress}
+						<div class="space-y-2">
+							<div class="flex items-center gap-2 text-sm text-muted-foreground">
+								<LoaderCircle class="h-4 w-4 animate-spin" aria-hidden="true" />
+								<span>
+									Uploading {wholeMb(upload.sentBytes)} of {wholeMb(upload.totalBytes)} MB…
+								</span>
+							</div>
+							<Progress
+								value={upload.sentBytes}
+								max={upload.totalBytes}
+								class="h-1.5"
+								aria-label="Backup upload"
+							/>
+						</div>
+					{:else if isProcessing}
 						<div class="flex items-center gap-2 text-sm text-muted-foreground">
 							<LoaderCircle class="h-4 w-4 animate-spin" /><span>Generating preview...</span>
 						</div>

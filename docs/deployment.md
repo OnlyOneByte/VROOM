@@ -472,9 +472,9 @@ Cloudflare's free plan. You need a domain on Cloudflare and a free
 5. `docker compose up -d`. The connection is outbound-only; Cloudflare terminates TLS.
 
 A backup without photos tops out at 50MB, inside the 100MB per-request limit of Cloudflare's
-free plan. A backup with photos can be larger: restoring one over 100MB through the tunnel fails
-at Cloudflare, so restore it over your local network instead, or keep `BACKUP_MAX_PHOTO_MB`
-under 50.
+free plan. A backup with photos can be larger, so the restore page uploads any file over 50MB in
+parts of 50MB, and each request stays under that limit. See
+[Backups with photos](#backups-with-photos) for how the parts are handled.
 
 ## Database
 
@@ -894,7 +894,7 @@ A CSV import (not a preview) and a restore are heavy jobs: each user runs one at
 A backup made with **Include photos** carries the photo files, up to `BACKUP_MAX_PHOTO_MB` (1024 MB by default), and its restore upload may be that much larger than a data-only one.
 
 - **Upload size:** the backend accepts a restore upload of up to 50 MB plus `BACKUP_MAX_PHOTO_MB`, plus 1 MB for the form around the file (1075 MB by default). Every other route keeps its 10 MB limit, including uploads sent without a `Content-Length`. A restore over the limit gets a 413 with code `BACKUP_TOO_LARGE` and a message naming the limit and the setting, and the restore page says to use a backup made without photos or to raise `BACKUP_MAX_PHOTO_MB`. Bun's own request cap is set to the largest backup any VROOM server can make (50 MB plus the 3072 MB maximum), so the app, not Bun, answers a too-large backup.
-- **Upload in parts:** a restore can also be sent as parts of up to 50 MB each, so no single request is larger than a proxy like Cloudflare allows. The client starts an upload with the backup's size (`POST /api/v1/sync/restore/uploads`), sends the parts in order (`PUT .../uploads/<id>/parts/<n>`, starting at 0), then restores from it (`POST .../uploads/<id>/restore` with `{"mode": ...}`). The rules:
+- **Upload in parts:** the restore page sends any backup file over 50 MB as parts of up to 50 MB each, so no single request is larger than a proxy like Cloudflare allows, and shows how much has been uploaded. It uploads once for the preview and restores from that same upload; if the upload has expired by then, it sends the file again. The client starts an upload with the backup's size (`POST /api/v1/sync/restore/uploads`), sends the parts in order (`PUT .../uploads/<id>/parts/<n>`, starting at 0), then restores from it (`POST .../uploads/<id>/restore` with `{"mode": ...}`). The rules:
   - The size given at the start is capped at the restore budget, and parts can't add up to more than it.
   - A part out of order or sent twice is refused with 409, naming the next part.
   - An upload belongs to the user who started it. Anyone else gets 404.

@@ -51,8 +51,14 @@ const loadRestoreProviders = vi.fn<() => Promise<RestoreProviderInfo[]>>();
 const listBackupsFromProvider = vi.fn<(providerId: string) => Promise<BackupFileInfo[]>>();
 const restoreFromProvider = vi.fn<(request: Record<string, unknown>) => Promise<RestoreResult>>();
 const uploadBackup = vi.fn<(file: File, mode: string) => Promise<RestoreResult>>();
+const store = vi.hoisted(() => ({
+	uploadProgress: null as { sentBytes: number; totalBytes: number } | null
+}));
 vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	settingsStore: {
+		get uploadProgress() {
+			return store.uploadProgress;
+		},
 		loadRestoreProviders: () => loadRestoreProviders(),
 		listBackupsFromProvider: (providerId: string) => listBackupsFromProvider(providerId),
 		restoreFromProvider: (request: Record<string, unknown>) => restoreFromProvider(request),
@@ -290,6 +296,23 @@ describe('restoring a ZIP backup from storage', () => {
 			providerId,
 			providerId
 		]);
+	});
+
+	test('a large file shows how much of it has been uploaded', async () => {
+		const MB = 1024 * 1024;
+		store.uploadProgress = { sentBytes: 120 * MB, totalBytes: 480 * MB };
+		uploadBackup.mockImplementation(() => new Promise(() => {}));
+		try {
+			mount([]);
+			await chooseFile('vroom-backup-photos.zip', false);
+
+			expect(await within(dialog()).findByText('Uploading 120 of 480 MB…')).toBeInTheDocument();
+			const bar = within(dialog()).getByRole('progressbar', { name: 'Backup upload' });
+			expect(bar).toHaveAttribute('aria-valuenow', String(120 * MB));
+			expect(within(dialog()).queryByText('Generating preview...')).toBeNull();
+		} finally {
+			store.uploadProgress = null;
+		}
 	});
 
 	test('while a backup is being previewed, the other backups and Back cannot be pressed', async () => {

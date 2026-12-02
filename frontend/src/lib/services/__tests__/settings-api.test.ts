@@ -144,6 +144,37 @@ describe('settingsApi.uploadBackup — FormData + idempotency', () => {
 	});
 });
 
+describe('settingsApi — a backup uploaded in parts', () => {
+	test('starts an upload with the size, then sends the parts in order', async () => {
+		post.mockResolvedValueOnce({ uploadId: 'up-1', partMaxBytes: 4 });
+		put.mockResolvedValue({});
+		const sent: number[] = [];
+		const file = new File(['0123456789'], 'backup.zip', { type: 'application/zip' });
+
+		expect(await settingsApi.uploadBackupInParts(file, bytes => sent.push(bytes))).toBe('up-1');
+
+		expect(post.mock.calls[0]).toEqual(['/sync/restore/uploads', { size: 10 }]);
+		const parts = put.mock.calls as [string, Blob][];
+		expect(parts.map(([url]) => url)).toEqual([
+			'/sync/restore/uploads/up-1/parts/0',
+			'/sync/restore/uploads/up-1/parts/1',
+			'/sync/restore/uploads/up-1/parts/2'
+		]);
+		expect(await Promise.all(parts.map(([, blob]) => blob.text()))).toEqual(['0123', '4567', '89']);
+		expect(sent).toEqual([4, 8, 10]);
+	});
+
+	test('restores from the upload with the mode and an Idempotency-Key', async () => {
+		post.mockResolvedValueOnce({ success: true });
+		await settingsApi.restoreFromUpload('up-1', 'merge', 'idem-parts');
+		expect(post.mock.calls[0]).toEqual([
+			'/sync/restore/uploads/up-1/restore',
+			{ mode: 'merge' },
+			{ headers: { 'Idempotency-Key': 'idem-parts' }, signal: expect.any(AbortSignal) }
+		]);
+	});
+});
+
 describe('settingsApi restores give up after the restore deadline', () => {
 	afterEach(() => vi.useRealTimers());
 
