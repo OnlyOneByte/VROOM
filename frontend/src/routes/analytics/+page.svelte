@@ -53,7 +53,6 @@
 		drivers: 'Drivers'
 	};
 	let activeTab = $state('explore');
-	let tabList = $state<HTMLElement | null>(null);
 	let vehicles = $state<Vehicle[]>([]);
 	let vehiclesLoaded = $state(false);
 	let vehiclesError = $state<string | null>(null);
@@ -158,44 +157,6 @@
 			ownExpenseCount = null;
 		}
 	}
-
-	function revealActiveTab() {
-		const active = tabList?.querySelector('[data-state="active"]');
-		if (!tabList || !active) return;
-		const list = tabList.getBoundingClientRect();
-		const tab = active.getBoundingClientRect();
-		if (tab.left < list.left) tabList.scrollLeft -= list.left - tab.left;
-		else if (tab.right > list.right) tabList.scrollLeft += tab.right - list.right;
-	}
-
-	let tabFade = $state({ left: false, right: false });
-	let tabMask = $derived(
-		tabFade.left || tabFade.right
-			? `mask-image: linear-gradient(to right, ${tabFade.left ? 'transparent, black 24px' : 'black'}, ${tabFade.right ? 'black calc(100% - 32px), transparent' : 'black'})`
-			: undefined
-	);
-
-	$effect(() => {
-		if (!tabList) return;
-		const observer = new ResizeObserver(updateTabFade);
-		observer.observe(tabList);
-		for (const tab of tabList.children) observer.observe(tab);
-		return () => observer.disconnect();
-	});
-
-	function updateTabFade() {
-		if (!tabList) return;
-		const { scrollLeft, scrollWidth, clientWidth } = tabList;
-		tabFade = { left: scrollLeft > 4, right: scrollLeft + clientWidth < scrollWidth - 4 };
-	}
-
-	$effect(() => {
-		void activeTab;
-		void tick().then(() => {
-			revealActiveTab();
-			updateTabFade();
-		});
-	});
 
 	async function loadSummary() {
 		const request = ++summaryRequest;
@@ -307,12 +268,9 @@
 	{#if showTabs}
 		<Tabs.Root bind:value={activeTab} class="space-y-4 md:space-y-6">
 			<Tabs.List
-				bind:ref={tabList}
 				class="w-full justify-start overflow-x-auto lg:grid {sharedCars.length > 0
 					? 'lg:grid-cols-6'
 					: 'lg:grid-cols-5'}"
-				style={tabMask}
-				onscroll={updateTabFade}
 			>
 				<Tabs.Trigger value="explore" class="shrink-0 px-1.5 text-xs sm:px-3 sm:text-sm">
 					Explore
