@@ -7,13 +7,12 @@ import { authorize, serverResource } from '../../permissions/authorize';
 import { requestResolver } from '../../permissions/grants';
 import { extractErrorMessage } from '../../utils/error-handling';
 import { logger } from '../../utils/logger';
-import { PRIVATE_NETWORK_PERMISSION, useStoredPrivateAllowlist } from '../../utils/outbound-url';
+import { PRIVATE_NETWORK_PERMISSION } from '../../utils/outbound-url';
 import { zValidator } from '../../utils/validation';
 import { prepareDemoGarage } from '../auth/demo';
 import { startCommunityStatsJob, stopCommunityStatsJob } from '../community/aggregator';
 import {
   privateNetworkView,
-  rememberServerFeatures,
   type ServerFeatureChange,
   savePrivateAllowlist,
   saveServerFeatures,
@@ -74,7 +73,14 @@ const PRIVATE_ENTRY = /^[^\s,]{1,253}$/;
 const privateNetworkSchema = z
   .object({
     entries: z
-      .array(z.string().trim().toLowerCase().regex(PRIVATE_ENTRY, 'Write one address per entry'))
+      .array(
+        z
+          .string()
+          .trim()
+          .toLowerCase()
+          .regex(PRIVATE_ENTRY, 'Write one address per entry')
+          .refine((entry) => entry !== 'allow', 'List addresses, or follow the environment instead')
+      )
       .min(1, 'Add at least one address, or follow the environment instead')
       .max(100)
       .nullable(),
@@ -120,8 +126,7 @@ adminServerSettingsRoutes.put(
   async (c) => {
     const actorId = c.get('user').id;
     const { entries } = c.req.valid('json');
-    const { changed } = await savePrivateAllowlist(appContext().asyncDb, entries, actorId);
-    if (changed) useStoredPrivateAllowlist(entries);
+    await savePrivateAllowlist(appContext().asyncDb, entries, actorId);
     return c.json({ success: true, data: settingsView(c) });
   }
 );
@@ -133,7 +138,6 @@ adminServerSettingsRoutes.put(
   async (c) => {
     const actorId = c.get('user').id;
     const applied = await saveServerFeatures(appContext().asyncDb, c.req.valid('json'), actorId);
-    rememberServerFeatures(applied);
     applyAtRuntime(applied);
     return c.json({ success: true, data: settingsView(c) });
   }

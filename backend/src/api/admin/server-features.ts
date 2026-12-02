@@ -10,6 +10,7 @@ import { extractErrorMessage } from '../../utils/error-handling';
 import {
   parsePrivateAllowlist,
   privateAllowlistLocked,
+  privateAllowlistLockedBy,
   storedPrivateAllowlist,
   useStoredPrivateAllowlist,
 } from '../../utils/outbound-url';
@@ -63,6 +64,7 @@ export function forgetServerFeaturesForTests(): void {
 
 export interface PrivateNetworkView {
   locked: boolean;
+  lockedBy: string | null;
   narrowed: boolean;
   entries?: readonly string[];
 }
@@ -72,6 +74,7 @@ export function privateNetworkView(showEntries: boolean): PrivateNetworkView {
   const narrowed = !privateAllowlistLocked() && entries !== null;
   return {
     locked: privateAllowlistLocked(),
+    lockedBy: privateAllowlistLockedBy(),
     narrowed,
     ...(showEntries && narrowed && entries && { entries }),
   };
@@ -87,10 +90,9 @@ export async function savePrivateAllowlist(
   entries: readonly string[] | null,
   actorId: string
 ): Promise<{ changed: boolean }> {
-  if (privateAllowlistLocked()) {
-    throw new ConflictError(
-      'The private network list is set by PRIVATE_PROVIDER_ENDPOINTS on the server'
-    );
+  const lockedBy = privateAllowlistLockedBy();
+  if (lockedBy) {
+    throw new ConflictError(`The private network list is set by ${lockedBy} on the server`);
   }
   if (entries !== null) {
     try {
@@ -99,19 +101,30 @@ export async function savePrivateAllowlist(
       throw new ValidationError(extractErrorMessage(error));
     }
   }
-  if (sameEntries(entries, storedPrivateAllowlist())) return { changed: false };
-  await writeSettingsWithAudit(
-    db,
-    { privateNetworkAllowlist: entries === null ? null : entries.join(',') },
-    {
-      action: 'server.private_network_changed',
-      actorUserId: actorId,
-      targetType: 'server',
-      targetId: null,
-      details: { entryCount: entries?.length ?? 0, followsEnvironment: entries === null },
-    }
-  );
-  return { changed: true };
+  return oneAtATime(async () => {
+    if (sameEntries(entries, storedPrivateAllowlist())) return { changed: false };
+    await writeSettingsWithAudit(
+      db,
+      { privateNetworkAllowlist: entries === null ? null : entries.join(',') },
+      {
+        action: 'server.private_network_changed',
+        actorUserId: actorId,
+        targetType: 'server',
+        targetId: null,
+        details: { entryCount: entries?.length ?? 0, followsEnvironment: entries === null },
+      }
+    );
+    useStoredPrivateAllowlist(entries);
+    return { changed: true };
+  });
+}
+
+let settingsWrites: Promise<unknown> = Promise.resolve();
+
+function oneAtATime<T>(work: () => Promise<T>): Promise<T> {
+  const next = settingsWrites.then(work, work);
+  settingsWrites = next.catch(() => {});
+  return next;
 }
 
 type SettingsChange = Partial<Omit<typeof serverSettings.$inferInsert, 'id'>>;
@@ -181,32 +194,37 @@ export async function saveServerFeatures(
   if (change.demoGarage !== undefined && CONFIG.demo.locked) {
     throw new ConflictError('The demo garage is set by DEMO_MODE on the server');
   }
-  const applied: ServerFeatureChange = {};
-  if (change.communityStats !== undefined && change.communityStats !== communityStatsMode()) {
-    applied.communityStats = change.communityStats;
-  }
-  if (change.demoGarage !== undefined && change.demoGarage !== demoGarageEnabled()) {
-    applied.demoGarage = change.demoGarage;
-  }
-  if (Object.keys(applied).length === 0) return applied;
-  await writeSettingsWithAudit(
-    db,
-    {
-      ...(applied.communityStats !== undefined && { communityStatsMode: applied.communityStats }),
-      ...(applied.demoGarage !== undefined && { demoGarage: applied.demoGarage }),
-    },
-    {
-      action: 'server.features_changed',
-      actorUserId: actorId,
-      targetType: 'server',
-      targetId: null,
-      details: applied,
+  return oneAtATime(async () => {
+    const applied: ServerFeatureChange = {};
+    if (change.communityStats !== undefined && change.communityStats !== communityStatsMode()) {
+      applied.communityStats = change.communityStats;
     }
-  );
-  return applied;
+    if (change.demoGarage !== undefined && change.demoGarage !== demoGarageEnabled()) {
+      applied.demoGarage = change.demoGarage;
+    }
+    if (Object.keys(applied).length === 0) return applied;
+    await writeSettingsWithAudit(
+      db,
+      {
+        ...(applied.communityStats !== undefined && {
+          communityStatsMode: applied.communityStats,
+        }),
+        ...(applied.demoGarage !== undefined && { demoGarage: applied.demoGarage }),
+      },
+      {
+        action: 'server.features_changed',
+        actorUserId: actorId,
+        targetType: 'server',
+        targetId: null,
+        details: applied,
+      }
+    );
+    rememberServerFeatures(applied);
+    return applied;
+  });
 }
 
-export function rememberServerFeatures(applied: ServerFeatureChange): void {
+function rememberServerFeatures(applied: ServerFeatureChange): void {
   if (applied.communityStats !== undefined) stored.communityStatsMode = applied.communityStats;
   if (applied.demoGarage !== undefined) stored.demoGarage = applied.demoGarage;
 }

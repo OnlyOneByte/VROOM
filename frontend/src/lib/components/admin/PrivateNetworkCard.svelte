@@ -51,7 +51,9 @@
 		environment allows, and cloud metadata addresses are always refused.
 	</p>
 	{#if list.locked}
-		<p class="text-sm text-muted-foreground">Set by PRIVATE_PROVIDER_ENDPOINTS on the server.</p>
+		<p class="text-sm text-muted-foreground">
+			Set by {list.lockedBy ?? 'PRIVATE_PROVIDER_ENDPOINTS'} on the server.
+		</p>
 	{:else if !canChange}
 		<p class="text-sm">
 			{list.narrowed ? 'Limited to a saved list.' : 'Follows the environment.'}
@@ -81,7 +83,8 @@
 		</div>
 		<div class="flex flex-wrap gap-2">
 			<Button
-				disabled={saving || entries.length === 0 || unchanged}
+				disabled={entries.length === 0 || unchanged}
+				aria-disabled={saving}
 				onclick={() => save(entries, 'Private network list saved')}
 			>
 				Save list
@@ -89,7 +92,7 @@
 			{#if list.narrowed}
 				<Button
 					variant="outline"
-					disabled={saving}
+					aria-disabled={saving}
 					onclick={() => save(null, 'Private network follows the environment')}
 				>
 					Follow the environment
