@@ -5,6 +5,7 @@ import type { AnalyticsQueryResponse } from '#lib/types/index.ts';
 const mocks = vi.hoisted(() => ({
 	barRequested: vi.fn(),
 	lineRequested: vi.fn(),
+	barFails: true,
 	url: new URL('https://vroom.test/analytics')
 }));
 
@@ -23,7 +24,7 @@ vi.mock('$app/state', () => ({
 vi.mock('#lib/components/analytics/fuel/FuelStatsTab.svelte', () => ({ default: () => {} }));
 vi.mock('#lib/components/analytics/explore/explore-bar-chart.ts', () => {
 	mocks.barRequested();
-	if (mocks.barRequested.mock.calls.length <= 2) throw new Error('chunk failed to load');
+	if (mocks.barFails) throw new Error('chunk failed to load');
 	return { AppBarChart: () => {} };
 });
 vi.mock('#lib/components/analytics/explore/explore-line-chart.ts', () => {
@@ -76,10 +77,13 @@ describe("Explore's chart code", () => {
 		render(Page);
 
 		expect(await screen.findByText("Couldn't load this chart")).toBeInTheDocument();
+		const failedLoads = mocks.barRequested.mock.calls.length;
+		mocks.barFails = false;
 		await fireEvent.click(screen.getByRole('button', { name: /Retry/ }));
 
 		await waitFor(() => expect(screen.queryByText("Couldn't load this chart")).toBeNull());
 		await waitFor(() => expect(screen.queryByLabelText('Loading the chart')).toBeNull());
-		expect(mocks.barRequested).toHaveBeenCalledTimes(3);
+		expect(mocks.barRequested).toHaveBeenCalledTimes(failedLoads + 1);
+		expect(mocks.lineRequested).not.toHaveBeenCalled();
 	});
 });

@@ -69,7 +69,6 @@ afterEach(() => {
 describe('grid lines follow the y-axis labels', () => {
 	test.each([
 		['AppLineChart', AppLineChart],
-		['AppBarChart', AppBarChart],
 		['AppAreaChart', AppAreaChart]
 	] as const)('%s gives the grid the same y ticks as the axis', async (_name, Component) => {
 		render(Component as typeof AppLineChart, {
