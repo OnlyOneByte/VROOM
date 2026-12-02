@@ -433,7 +433,11 @@ const A11Y_ROUTES: Record<string, A11yRoute> = {
 		mock: mockOneStorageProvider,
 		ready: page => page.getByText('Family Drive').first()
 	},
-	'/admin/settings': { debt: [], ready: page => page.getByText('kim@example.com') },
+	'/admin/settings': {
+		debt: [],
+		mock: mockServerAdmin,
+		ready: page => page.getByText('Encryption key for provider secrets')
+	},
 	'/admin/users': {
 		debt: [],
 		mock: mockServerAdmin,

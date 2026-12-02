@@ -19,6 +19,10 @@ vi.mock('#lib/services/signup-api.ts', () => ({ signupApi: api }));
 vi.mock('#lib/services/permission-api.ts', () => ({
 	permissionApi: { roles: () => Promise.resolve([]), descriptors: () => Promise.resolve([]) }
 }));
+const environment = vi.hoisted(() =>
+	vi.fn<() => Promise<{ name: string; state: 'set' | 'not_set' | 'on' | 'off' }[]>>()
+);
+vi.mock('#lib/services/admin-api.ts', () => ({ adminApi: { environment } }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/admin/settings') } }));
@@ -56,6 +60,66 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('Server settings page', () => {
+	const withSettingsRead = () =>
+		packRules(
+			['server.signup.manage', 'server.settings.read'].map(action => ({ action, subject: 'all' }))
+		) as PackedRules;
+
+	test('shows which settings the environment sets, as set or on, never their values', async () => {
+		api.serverRules.mockResolvedValue(withSettingsRead());
+		environment.mockResolvedValue([
+			{ name: 'PROVIDER_ENCRYPTION_KEY', state: 'set' },
+			{ name: 'DEMO_MODE', state: 'off' },
+			{ name: 'SOMETHING_NEW', state: 'not_set' }
+		]);
+		render(ServerPage);
+		const panel = await screen.findByRole('region', { name: "Set by the server's environment" });
+		const list = await within(panel).findByTestId('environment-list');
+		expect(within(list).getByText('Encryption key for provider secrets')).toBeInTheDocument();
+		expect(within(list).getByText('PROVIDER_ENCRYPTION_KEY')).toBeInTheDocument();
+		expect(within(list).getByText('Set')).toBeInTheDocument();
+		expect(within(list).getByText('Off')).toBeInTheDocument();
+		expect(within(list).getAllByText('SOMETHING_NEW')).toHaveLength(2);
+		expect(panel.querySelector('details')).not.toHaveAttribute('open');
+	});
+
+	test('a role that may only see server settings gets the tab and the panel, not sign-up', async () => {
+		api.serverRules.mockResolvedValue(
+			packRules([{ action: 'server.settings.read', subject: 'all' }]) as PackedRules
+		);
+		environment.mockResolvedValue([{ name: 'DEMO_MODE', state: 'on' }]);
+		render(ServerPage);
+		const panel = await screen.findByRole('region', { name: "Set by the server's environment" });
+		expect(await within(panel).findByText('On')).toBeInTheDocument();
+		expect(screen.getByRole('link', { name: 'Server settings' })).toHaveAttribute(
+			'aria-current',
+			'page'
+		);
+		expect(screen.queryByTestId('not-admin')).toBeNull();
+		expect(panel.querySelector('details')).toHaveAttribute('open');
+		expect(screen.queryByRole('heading', { name: 'Who can join' })).toBeNull();
+		expect(api.getSettings).not.toHaveBeenCalled();
+	});
+
+	test('the environment panel needs permission to see server settings', async () => {
+		render(ServerPage);
+		await screen.findByTestId('signup-mode-approval');
+		expect(screen.queryByRole('region', { name: "Set by the server's environment" })).toBeNull();
+		expect(environment).not.toHaveBeenCalled();
+	});
+
+	test('an environment list that fails to load offers Retry in its own panel', async () => {
+		api.serverRules.mockResolvedValue(withSettingsRead());
+		environment
+			.mockRejectedValueOnce(new Error('offline'))
+			.mockResolvedValueOnce([{ name: 'DEMO_MODE', state: 'on' }]);
+		render(ServerPage);
+		const panel = await screen.findByRole('region', { name: "Set by the server's environment" });
+		await fireEvent.click(await within(panel).findByRole('button', { name: 'Retry' }));
+		expect(await within(panel).findByText('On')).toBeInTheDocument();
+		expect(screen.getByTestId('signup-mode-approval')).toBeInTheDocument();
+	});
+
 	test('a link to #server-invites scrolls to the invites once the page has loaded', async () => {
 		const original = Element.prototype.scrollIntoView;
 		const scrolled = vi.fn();
