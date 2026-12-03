@@ -10,7 +10,7 @@
 	import { formatNumber } from '#lib/utils/formatters.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
-	import { vehicleKindIcon, vehicleKindNote } from '#lib/utils/vehicle-kind.ts';
+	import { vehicleKindNote } from '#lib/utils/vehicle-kind.ts';
 	import { getVehicleModelName } from '#lib/utils/vehicle-helpers.ts';
 
 	interface Props {
@@ -31,7 +31,6 @@
 		distanceUnit = 'miles'
 	}: Props = $props();
 
-	let KindIcon = $derived(vehicleKindIcon(vehicle.vehicleKind));
 	let kindNote = $derived(vehicleKindNote(vehicle.vehicleKind));
 </script>
 
@@ -83,12 +82,6 @@
 				alt={getVehicleModelName(vehicle)}
 				class="hidden h-12 w-12 shrink-0 rounded-lg object-cover sm:block"
 			/>
-		{:else}
-			<div
-				class="hidden h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-muted sm:flex"
-			>
-				<KindIcon class="h-6 w-6 text-muted-foreground" />
-			</div>
 		{/if}
 	{/snippet}
 </PageHeader>

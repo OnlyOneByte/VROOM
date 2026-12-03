@@ -371,6 +371,34 @@ test.describe('Analytics', () => {
 		expect(csv).toMatch(/\r\n\d{4}-\d{2},/);
 	});
 
+	test('on a small phone, a faded wide table still shows its focus ring when tabbed to', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 320, height: 700 });
+		await mockAnalytics(page);
+		await page.goto('/analytics');
+		const numbers = page.getByRole('region', { name: 'The numbers', exact: true });
+		await numbers.scrollIntoViewIfNeeded();
+		await numbers.getByRole('button', { name: 'Download CSV' }).focus();
+		await page.keyboard.press('Tab');
+		const scroller = page.getByRole('region', { name: 'The numbers table', exact: true });
+		await expect(scroller).toBeFocused();
+		const style = () =>
+			scroller.evaluate(node => ({
+				mask: getComputedStyle(node).maskImage,
+				outline: getComputedStyle(node).outlineStyle,
+				ring: getComputedStyle(node.parentElement as HTMLElement).boxShadow
+			}));
+		const normal = await style();
+		expect(normal.mask).toContain('linear-gradient');
+		expect(normal.ring).toContain('0px 0px 0px 3px');
+
+		await page.emulateMedia({ forcedColors: 'active' });
+		const forced = await style();
+		expect(forced.mask).toBe('none');
+		expect(forced.outline).not.toBe('none');
+	});
+
 	test('under a Cars filter, the panel drill offers all selected cars', async ({ page }) => {
 		await mockAnalytics(page);
 		await page.goto('/analytics?split=vehicle&cars=vehicle-camry,vehicle-civic');
