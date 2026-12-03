@@ -87,6 +87,7 @@
 	let loadError = $state<string | null>(null);
 	let expenses = $state<Expense[]>([]);
 	let vehicles = $state<Vehicle[]>([]);
+	let activeVehicles = $derived(vehicles.filter(v => !v.archivedAt));
 	let expenseCount = $state(0);
 	let listRequestedAt = $state<number | undefined>();
 	let listOrder = $state<Pick<ListedPage, 'sortBy' | 'sortDir'>>({
@@ -323,7 +324,7 @@
 		isLoading = loadError === null;
 		offlineLoad = false;
 		try {
-			const vehiclesRequest = vehicleApi.getVehicles();
+			const vehiclesRequest = vehicleApi.getVehicles({ includeArchived: true });
 			if (selectedVehicleId) {
 				const known = await vehiclesRequest;
 				if (!known.some(v => v.id === selectedVehicleId)) selectedVehicleId = undefined;
@@ -944,12 +945,20 @@
 
 	{#await importDialog then module}
 		{#if module}
-			<module.default bind:open={importOpen} {vehicles} onImported={handleImported} />
+			<module.default
+				bind:open={importOpen}
+				vehicles={activeVehicles}
+				onImported={handleImported}
+			/>
 		{/if}
 	{/await}
 	{#await photosDialog then module}
 		{#if module}
-			<module.default bind:open={photosImportOpen} {vehicles} onImported={handleImported} />
+			<module.default
+				bind:open={photosImportOpen}
+				vehicles={activeVehicles}
+				onImported={handleImported}
+			/>
 		{/if}
 	{/await}
 {/if}

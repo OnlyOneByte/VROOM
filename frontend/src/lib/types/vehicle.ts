@@ -25,6 +25,10 @@ export interface Vehicle {
 	initialMileage?: number;
 	purchasePrice?: number;
 	purchaseDate?: string;
+	archivedAt?: string | null;
+	soldAt?: string | null;
+	salePrice?: number | null;
+	archiveNote?: string | null;
 	financing?: VehicleFinancing;
 	unitPreferences?: UnitPreferences;
 	sharedAccess?: SharedAccess;
@@ -53,6 +57,12 @@ export interface UpdateVehicleRequest {
 	purchaseDate?: string | null;
 	unitPreferences?: Partial<UnitPreferences>;
 	confirmUnitChange?: boolean;
+}
+
+export interface ArchiveVehicleRequest {
+	soldAt?: string | null;
+	salePrice?: number | null;
+	note?: string | null;
 }
 
 export interface VehicleFinancing {

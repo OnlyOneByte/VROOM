@@ -67,7 +67,9 @@ const { default: Page } = await import('../+page.svelte');
 describe('the analytics page with cars shared with you', () => {
 	test('loads shared cars and tells each tab which of them hide their financial figures', async () => {
 		render(Page);
-		await waitFor(() => expect(getVehicles).toHaveBeenCalledWith({ includeShared: true }));
+		await waitFor(() =>
+			expect(getVehicles).toHaveBeenCalledWith({ includeShared: true, includeArchived: true })
+		);
 
 		for (const [tab, props] of [
 			['Per-vehicle', seen.perVehicle],
@@ -82,7 +84,9 @@ describe('the analytics page with cars shared with you', () => {
 
 	test('tells Year in review which cars are your own, so a shared year image never names the others', async () => {
 		render(Page);
-		await waitFor(() => expect(getVehicles).toHaveBeenCalledWith({ includeShared: true }));
+		await waitFor(() =>
+			expect(getVehicles).toHaveBeenCalledWith({ includeShared: true, includeArchived: true })
+		);
 
 		await fireEvent.click(await screen.findByRole('tab', { name: 'Year in review' }));
 

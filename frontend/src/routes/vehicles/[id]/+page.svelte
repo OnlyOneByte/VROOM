@@ -18,7 +18,8 @@
 		ChevronRight,
 		Pencil,
 		Bell,
-		ArrowLeft
+		ArrowLeft,
+		Archive
 	} from '@lucide/svelte';
 	import PageHeader from '#lib/components/common/page-header.svelte';
 	import { Tabs, TabsContent, TabsList, TabsTrigger } from '#lib/components/ui/tabs/index.ts';
@@ -39,7 +40,7 @@
 	} from '#lib/components/ui/collapsible/index.ts';
 	import FuelEfficiencyStatsCard from '#lib/components/vehicles/FuelEfficiencyStatsCard.svelte';
 	import type { AttentionItem } from '#lib/components/dashboard/dashboard-data.ts';
-	import { formatDate, formatNumber } from '#lib/utils/formatters.ts';
+	import { formatCurrency, formatDate, formatNumber } from '#lib/utils/formatters.ts';
 	import {
 		fitsFirstPage,
 		matchesFilters,
@@ -85,6 +86,7 @@
 		ReminderWithVehicles
 	} from '#lib/types/index.ts';
 	import { latest } from '#lib/utils/latest-request.ts';
+	import { focusInView, focusMainHeading } from '#lib/utils/focus.ts';
 	import { loadWhenIdle } from '#lib/utils/idle.ts';
 	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import { loadCachedVehicles } from '#lib/utils/offline-storage.ts';
@@ -161,6 +163,46 @@
 	function openShare() {
 		hasOpenedShare = true;
 		shareOpen = true;
+	}
+
+	let archiveOpen = $state(false);
+	let hasOpenedArchive = $state(false);
+	let isUnarchiving = $state(false);
+	const loadArchiveDialog = () => import('#lib/components/vehicles/ArchiveVehicleDialog.svelte');
+
+	function openArchive() {
+		hasOpenedArchive = true;
+		archiveOpen = true;
+	}
+
+	const ARCHIVED_NOTICE_ID = 'vehicle-archived-notice';
+
+	async function afterArchived() {
+		await loadVehicle();
+		await tick();
+		focusInView(document.getElementById(ARCHIVED_NOTICE_ID));
+	}
+
+	async function unarchive() {
+		if (isUnarchiving) return;
+		isUnarchiving = true;
+		try {
+			await vehicleApi.unarchiveVehicle(vehicleId);
+			await loadVehicle();
+			await tick();
+			focusMainHeading();
+			appStore.addNotification({
+				type: 'success',
+				message: `${vehicleDisplayName} is back in your garage.`
+			});
+		} catch (error) {
+			appStore.addNotification({
+				type: 'error',
+				message: `Couldn't unarchive ${vehicleDisplayName}. ${userFacingErrorMessage(error)}`
+			});
+		} finally {
+			isUnarchiving = false;
+		}
 	}
 	let moreMenuOpen = $state(false);
 	let hasOpenedMoreMenu = $state(false);
@@ -297,6 +339,19 @@
 	let canLogMileage = $derived(canOnVehicle(vehicle, 'vehicle.odometer.write'));
 	let canEditVehicle = $derived(canOnVehicle(vehicle, 'vehicle.write'));
 	let canAddReminder = $derived(canOnVehicle(vehicle, 'vehicle.reminder.write'));
+	let isArchived = $derived(Boolean(vehicle?.archivedAt));
+	let canArchive = $derived(canOnVehicle(vehicle, 'vehicle.archive'));
+	let offersArchive = $derived(canArchive && !isArchived);
+	let archivedSummary = $derived.by(() => {
+		if (!vehicle?.archivedAt) return '';
+		const price =
+			vehicle.salePrice != null
+				? ` for ${formatCurrency(vehicle.salePrice, vehicle.ownerCurrency)}`
+				: '';
+		const sale = vehicle.soldAt ? `Sold on ${formatDate(vehicle.soldAt)}${price}. ` : '';
+		const next = canArchive ? ' Unarchive it to log expenses or make changes.' : '';
+		return `${sale}Its history stays here, read-only.${next}`;
+	});
 	let newReminderHref = $derived(
 		`${resolve(routes.reminderNew)}?${new URLSearchParams({ vehicleId })}`
 	);
@@ -957,7 +1012,7 @@
 				/>
 			</div>
 			<div class="flex shrink-0 items-center gap-2">
-				{#if (canEditVehicle || offersShare || canAddReminder) && !showingCachedVehicle}
+				{#if (canEditVehicle || offersShare || canAddReminder || offersArchive) && !showingCachedVehicle}
 					{#if canEditVehicle}
 						<Button
 							variant="outline"
@@ -991,6 +1046,19 @@
 						>
 							<Users class="h-4 w-4 mr-2" aria-hidden="true" />
 							Share
+						</Button>
+					{/if}
+					{#if offersArchive}
+						<Button
+							variant="outline"
+							size="sm"
+							onclick={openArchive}
+							aria-label="Archive"
+							title="Sold it? Archive it"
+							class="hidden h-10 shrink-0 lg:inline-flex lg:max-xl:w-10 lg:max-xl:px-0"
+						>
+							<Archive class="h-4 w-4 xl:mr-2" aria-hidden="true" />
+							<span class="hidden xl:inline">Archive</span>
 						</Button>
 					{/if}
 					<div class="lg:hidden">
@@ -1047,6 +1115,19 @@
 											Share
 										</Button>
 									{/if}
+									{#if offersArchive}
+										<Button
+											variant="ghost"
+											class="h-10 w-full justify-start"
+											onclick={() => {
+												moreMenuOpen = false;
+												openArchive();
+											}}
+										>
+											<Archive class="mr-2 h-4 w-4" aria-hidden="true" />
+											Archive
+										</Button>
+									{/if}
 								</VehicleActionsMenu>
 							{/await}
 						{/if}
@@ -1076,6 +1157,51 @@
 					onManage={activeTab === 'people' ? undefined : manageAccess}
 				/>
 			{/await}
+		{/if}
+
+		{#if hasOpenedArchive && canArchive}
+			{#await loadArchiveDialog() then { default: ArchiveVehicleDialog }}
+				<ArchiveVehicleDialog
+					bind:open={archiveOpen}
+					{vehicleId}
+					vehicleName={vehicleDisplayName}
+					currency={vehicle.ownerCurrency}
+					onArchived={() => void afterArchived()}
+				/>
+			{/await}
+		{/if}
+
+		{#if vehicle.archivedAt}
+			<Alert
+				role="note"
+				id={ARCHIVED_NOTICE_ID}
+				tabindex={-1}
+				class="outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				data-testid="vehicle-archived-notice"
+			>
+				<Archive class="h-4 w-4" />
+				<AlertTitle>Archived on {formatDate(vehicle.archivedAt)}</AlertTitle>
+				<AlertDescription class="space-y-3">
+					<p>{archivedSummary}</p>
+					{#if vehicle.archiveNote}
+						<p class="whitespace-pre-line">{vehicle.archiveNote}</p>
+					{/if}
+					{#if canArchive}
+						<Button
+							variant="outline"
+							size="sm"
+							class="h-10"
+							onclick={unarchive}
+							disabled={isUnarchiving}
+						>
+							{#if isUnarchiving}
+								<LoaderCircle class="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
+							{/if}
+							Unarchive
+						</Button>
+					{/if}
+				</AlertDescription>
+			</Alert>
 		{/if}
 
 		{#if showingCachedVehicle}
