@@ -323,7 +323,7 @@
 		isLoading = loadError === null;
 		offlineLoad = false;
 		try {
-			const vehiclesRequest = vehicleApi.getVehicles();
+			const vehiclesRequest = vehicleApi.getVehicles({ includeArchived: true });
 			if (selectedVehicleId) {
 				const known = await vehiclesRequest;
 				if (!known.some(v => v.id === selectedVehicleId)) selectedVehicleId = undefined;

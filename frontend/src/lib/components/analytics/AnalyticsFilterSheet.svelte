@@ -2,6 +2,7 @@
 	import { untrack } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
+	import { Switch } from '#lib/components/ui/switch/index.ts';
 	import { parseDate, type DateValue } from '@internationalized/date';
 	import { CalendarRange } from '@lucide/svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
@@ -14,6 +15,7 @@
 		RANGE_PRESETS,
 		filterDateRange,
 		toDayString,
+		withArchived,
 		type AnalyticsFilters,
 		type AnalyticsRange,
 		type FilterMenu
@@ -27,6 +29,7 @@
 		onChange: (_filters: AnalyticsFilters) => void;
 		vehiclesError?: string | null;
 		onRetryVehicles?: () => unknown;
+		archivedCount?: number;
 	}
 
 	let {
@@ -36,7 +39,8 @@
 		vehicles,
 		onChange,
 		vehiclesError,
-		onRetryVehicles
+		onRetryVehicles,
+		archivedCount = 0
 	}: Props = $props();
 
 	let names = $derived(new Set(vehicles.map(v => v.id)));
@@ -66,13 +70,23 @@
 	});
 
 	function pickRange(value: string) {
-		onChange({ cars: filters.cars, range: (value as AnalyticsRange) ?? DEFAULT_RANGE });
+		onChange(
+			withArchived(filters, {
+				cars: filters.cars,
+				range: (value as AnalyticsRange) ?? DEFAULT_RANGE
+			})
+		);
 		menu = null;
 	}
 
 	function applyCustom(from: string, to: string) {
-		onChange({ cars: filters.cars, range: 'custom', from, to });
+		onChange(withArchived(filters, { cars: filters.cars, range: 'custom', from, to }));
 		menu = null;
+	}
+
+	function setArchived(on: boolean) {
+		const { archived: _archived, ...rest } = filters;
+		onChange(on ? { ...rest, archived: true } : rest);
 	}
 
 	function toggleCar(id: string, checked: boolean) {
@@ -138,6 +152,18 @@
 						</Label>
 					{/each}
 				</div>
+				{#if archivedCount > 0}
+					<div class="mt-3 flex min-h-10 items-center justify-between gap-3 border-t px-2 pt-3">
+						<Label for="analytics-include-archived" class="font-normal">
+							Include archived cars ({archivedCount})
+						</Label>
+						<Switch
+							id="analytics-include-archived"
+							checked={filters.archived === true}
+							onCheckedChange={setArchived}
+						/>
+					</div>
+				{/if}
 			{:else}
 				<RadioGroup.Root
 					value={filters.range}

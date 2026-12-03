@@ -56,8 +56,14 @@
 
 	let filters = $derived(parseAnalyticsFilters(page.url.searchParams));
 	let dateRange = $derived(filterDateRange(filters));
+	let archivedCount = $derived(vehicles.filter(v => v.archivedAt).length);
+	let listedVehicles = $derived(
+		filters.archived ? vehicles : vehicles.filter(v => !v.archivedAt)
+	);
 	let vehicleIds = $derived.by(() => {
-		if (filters.cars.length === 0) return undefined;
+		if (filters.cars.length === 0) {
+			return filters.archived && archivedCount > 0 ? vehicles.map(v => v.id) : undefined;
+		}
 		if (vehicles.length === 0) return filters.cars;
 		const known = filters.cars.filter(id => vehicles.some(v => v.id === id));
 		return known.length > 0 ? known : undefined;
@@ -67,7 +73,7 @@
 	let filtered = $derived(!isDefaultFilters(filters));
 	let nonDefaultRange = $derived(filters.range !== DEFAULT_RANGE);
 	let vehicleOptions = $derived(
-		vehicles.map(v => ({
+		listedVehicles.map(v => ({
 			id: v.id,
 			name: getVehicleDisplayName(v),
 			meta: vehicleOptionMeta(v)
@@ -132,7 +138,7 @@
 	async function loadVehicles() {
 		try {
 			const { vehicleApi } = await import('#lib/services/vehicle-api.ts');
-			vehicles = await vehicleApi.getVehicles({ includeShared: true });
+			vehicles = await vehicleApi.getVehicles({ includeShared: true, includeArchived: true });
 			vehiclesError = null;
 		} catch (e) {
 			vehicles = [];
@@ -177,7 +183,7 @@
 		void dateRange.startDate;
 		void dateRange.endDate;
 		void vehicleIds;
-		if (filters.cars.length > 0 && !vehiclesLoaded) return;
+		if ((filters.cars.length > 0 || filters.archived) && !vehiclesLoaded) return;
 		void loadSummary();
 	});
 
@@ -226,6 +232,7 @@
 		onRetryVehicles={loadVehicles}
 		{inline}
 		showRange={activeTab !== 'year-end'}
+		{archivedCount}
 	/>
 {/snippet}
 

@@ -1,4 +1,5 @@
 import type {
+	ArchiveVehicleRequest,
 	PaginatedResponse,
 	PaymentScheduleEntry,
 	Photo,
@@ -32,18 +33,36 @@ export const vehicleApi = {
 		return vehicle;
 	},
 
-	async getVehicles(opts?: { includeShared?: boolean }): Promise<Vehicle[]> {
+	async getVehicles(opts?: {
+		includeShared?: boolean;
+		includeArchived?: boolean;
+	}): Promise<Vehicle[]> {
 		const qs = buildQueryString({
 			include: opts?.includeShared ? 'shared' : undefined,
+			archived: opts?.includeArchived ? 'include' : undefined,
 			timeZone: userTimeZone()
 		});
 		const requestedFor = currentOfflineQueueOwner();
 		const vehicles = await apiClient.get<Vehicle[]>(`/vehicles${qs}`);
 		cacheVehicles(
-			vehicles.filter(v => !v.sharedAccess),
+			vehicles.filter(v => !v.sharedAccess && !v.archivedAt),
 			requestedFor
 		);
 		return vehicles;
+	},
+
+	async archiveVehicle(vehicleId: string, data: ArchiveVehicleRequest): Promise<Vehicle> {
+		const requestedFor = currentOfflineQueueOwner();
+		const vehicle = await apiClient.put<Vehicle>(`/vehicles/${vehicleId}/archive`, data);
+		removeCachedVehicle(vehicleId, requestedFor);
+		return vehicle;
+	},
+
+	async unarchiveVehicle(vehicleId: string): Promise<Vehicle> {
+		const requestedFor = currentOfflineQueueOwner();
+		const vehicle = await apiClient.delete<Vehicle>(`/vehicles/${vehicleId}/archive`);
+		addCachedVehicle(vehicle, requestedFor);
+		return vehicle;
 	},
 
 	async createVehicle(data: Partial<Vehicle>): Promise<Vehicle> {

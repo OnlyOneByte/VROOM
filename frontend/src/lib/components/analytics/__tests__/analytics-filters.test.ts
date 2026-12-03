@@ -8,6 +8,7 @@ import {
 	previousPeriodLabel,
 	rangeLabel,
 	vehicleOptionMeta,
+	withArchived,
 	writeAnalyticsFilters
 } from '../analytics-filters';
 
@@ -28,6 +29,20 @@ describe('analytics filters in the URL', () => {
 		const url = writeAnalyticsFilters(new URL('https://x.test/analytics?tab=1&cars=z'), filters);
 		expect(url.search).toBe('?tab=1&range=24m&cars=a%2Cb%2Cc');
 		expect(parseAnalyticsFilters(url.searchParams)).toEqual(filters);
+	});
+
+	test('including archived cars round-trips through the URL and is not the default', () => {
+		const filters = parseAnalyticsFilters(params('archived=1'));
+		expect(filters).toEqual({ range: '12m', cars: [], archived: true });
+		expect(isDefaultFilters(filters)).toBe(false);
+		const url = writeAnalyticsFilters(new URL('https://x.test/analytics'), filters);
+		expect(url.search).toBe('?archived=1');
+		expect(parseAnalyticsFilters(params('archived=yes'))).toEqual({ range: '12m', cars: [] });
+		expect(withArchived(filters, { range: '3m', cars: [] })).toEqual({
+			range: '3m',
+			cars: [],
+			archived: true
+		});
 	});
 
 	test('the default range is left out of the URL', () => {

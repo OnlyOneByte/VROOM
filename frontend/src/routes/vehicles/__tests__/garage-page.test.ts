@@ -264,6 +264,34 @@ describe('the Garage', () => {
 		expect(screen.queryByRole('list', { name: 'Your vehicles' })).toBeNull();
 	});
 
+	test('archived cars leave the list for a collapsed Archived section at the bottom', async () => {
+		const SOLD = {
+			...base,
+			id: 'v4',
+			make: 'Ford',
+			model: 'Focus',
+			year: 2012,
+			archivedAt: '2026-09-02T12:00:00.000Z',
+			soldAt: '2026-09-01T12:00:00.000Z'
+		} as Vehicle;
+		getVehicles.mockResolvedValue([CAMRY, SOLD]);
+		render(Page);
+
+		expect(await screen.findByText(/^1 vehicle · /)).toBeInTheDocument();
+		const owned = screen.getByRole('list', { name: 'Your vehicles' });
+		expect(within(owned).getAllByRole('listitem')).toHaveLength(1);
+		const section = screen.getByTestId('garage-archived');
+		expect(section).not.toHaveAttribute('open');
+		expect(within(section).getByText('Archived (1)')).toBeInTheDocument();
+		const archived = within(section).getByRole('list', { name: 'Archived vehicles' });
+		expect(within(archived).getByRole('link', { name: '2012 Ford Focus' })).toHaveAttribute(
+			'href',
+			'/vehicles/v4'
+		);
+		expect(within(archived).getByText(/Sold Sep 1, 2026/)).toBeInTheDocument();
+		expect(getVehicleStats).not.toHaveBeenCalledWith('v4');
+	});
+
 	test('a failed load offers Retry, which loads again', async () => {
 		getVehicles.mockRejectedValueOnce(new ApiError('boom', 500));
 		render(Page);

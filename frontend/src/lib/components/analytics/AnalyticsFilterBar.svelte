@@ -22,6 +22,7 @@
 		onRetryVehicles?: () => void;
 		inline?: boolean;
 		showRange?: boolean;
+		archivedCount?: number;
 	}
 
 	let {
@@ -31,7 +32,8 @@
 		vehiclesError,
 		onRetryVehicles,
 		inline = false,
-		showRange = true
+		showRange = true,
+		archivedCount = 0
 	}: Props = $props();
 	let group = $state<HTMLElement | null>(null);
 
@@ -42,7 +44,11 @@
 
 	let names = $derived(carChipNames(vehicles));
 	let currentRangeLabel = $derived(rangeLabel(filters, d => formatDate(d), isMobile.current));
-	let currentCarsLabel = $derived(carsLabel(filters.cars, names));
+	let currentCarsLabel = $derived(
+		filters.archived && filters.cars.length === 0
+			? 'All, with archived'
+			: carsLabel(filters.cars, names)
+	);
 
 	function openMenu(next: FilterMenu) {
 		sheetRequested = true;
@@ -121,6 +127,7 @@
 			{onChange}
 			{vehiclesError}
 			{onRetryVehicles}
+			{archivedCount}
 		/>
 	{/await}
 {/if}

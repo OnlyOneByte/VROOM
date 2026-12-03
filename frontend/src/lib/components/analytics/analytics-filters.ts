@@ -17,6 +17,7 @@ export interface AnalyticsFilters {
 	from?: string;
 	to?: string;
 	cars: string[];
+	archived?: boolean;
 }
 
 export interface AnalyticsDateRange {
@@ -29,7 +30,7 @@ export const DEFAULT_RANGE: RangePreset = '12m';
 
 const PRESET_MONTHS: Record<'3m' | '12m' | '24m', number> = { '3m': 3, '12m': 12, '24m': 24 };
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
-const FILTER_PARAMS = ['range', 'from', 'to', 'cars'] as const;
+const FILTER_PARAMS = ['range', 'from', 'to', 'cars', 'archived'] as const;
 
 function isPreset(value: string | null): value is RangePreset {
 	return RANGE_PRESETS.some(p => p.value === value);
@@ -59,10 +60,15 @@ export function parseAnalyticsFilters(params: Pick<URLSearchParams, 'get'>): Ana
 	const to = params.get('to');
 	const fromDay = parseDay(from);
 	const toDay = parseDay(to);
+	const archived = params.get('archived') === '1' ? { archived: true } : {};
 	if (range === 'custom' && fromDay && toDay && fromDay <= toDay) {
-		return { range: 'custom', from: from ?? undefined, to: to ?? undefined, cars };
+		return { range: 'custom', from: from ?? undefined, to: to ?? undefined, cars, ...archived };
 	}
-	return { range: isPreset(range) ? range : DEFAULT_RANGE, cars };
+	return { range: isPreset(range) ? range : DEFAULT_RANGE, cars, ...archived };
+}
+
+export function withArchived(filters: AnalyticsFilters, next: AnalyticsFilters): AnalyticsFilters {
+	return filters.archived ? { ...next, archived: true } : next;
 }
 
 export function writeAnalyticsFilters(url: { href: string }, filters: AnalyticsFilters): URL {
@@ -76,6 +82,7 @@ export function writeAnalyticsFilters(url: { href: string }, filters: AnalyticsF
 		next.searchParams.set('range', filters.range);
 	}
 	if (filters.cars.length > 0) next.searchParams.set('cars', filters.cars.join(','));
+	if (filters.archived) next.searchParams.set('archived', '1');
 	return next;
 }
 
@@ -107,7 +114,7 @@ export function filterDateRange(
 }
 
 export function isDefaultFilters(filters: AnalyticsFilters): boolean {
-	return filters.range === DEFAULT_RANGE && filters.cars.length === 0;
+	return filters.range === DEFAULT_RANGE && filters.cars.length === 0 && !filters.archived;
 }
 
 export function rangeLabel(
