@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { render, screen } from '@testing-library/svelte';
 import type { FuelAdvancedResponse, FuelStatsResponse, MonthlyPrice } from '#lib/types/index.ts';
 import FuelOverview from '../FuelOverview.svelte';
@@ -36,6 +36,8 @@ const fill = (
 	...over
 });
 
+const AFTER_ALL = new Date(2030, 0, 1);
+
 type Radar = FuelAdvancedResponse['vehicleRadar'][number];
 const car = (vehicleId: string, vehicleName: string, value: number | null): Radar => ({
 	vehicleId,
@@ -50,12 +52,15 @@ const car = (vehicleId: string, vehicleName: string, value: number | null): Rada
 
 describe('fuel overview figures', () => {
 	test('the hero averages the main fuel type only; range and cheapest month use monthly averages', () => {
-		const summary = priceSummary([
-			fill('2026-10', 3.65, 'Regular', { count: 2, volume: 20, minPrice: 3.6, maxPrice: 3.7 }),
-			fill('2026-11', 3.5),
-			fill('2026-12', 3.8),
-			fill('2026-11', 5.9, 'Diesel')
-		]);
+		const summary = priceSummary(
+			[
+				fill('2026-10', 3.65, 'Regular', { count: 2, volume: 20, minPrice: 3.6, maxPrice: 3.7 }),
+				fill('2026-11', 3.5),
+				fill('2026-12', 3.8),
+				fill('2026-11', 5.9, 'Diesel')
+			],
+			AFTER_ALL
+		);
 		expect(summary).toMatchObject({
 			fuelType: 'Regular',
 			low: 3.5,
@@ -65,6 +70,23 @@ describe('fuel overview figures', () => {
 		});
 		expect(summary?.average).toBeCloseTo(3.65);
 		expect(priceSummary([])).toBeNull();
+	});
+
+	test('the month in progress counts toward the average but is never called the cheapest', () => {
+		const history = [fill('2026-10', 3.6), fill('2026-11', 3.5), fill('2026-12', 3.1)];
+		const summary = priceSummary(history, new Date(2026, 11, 2));
+		expect(summary).toMatchObject({
+			low: 3.5,
+			high: 3.6,
+			cheapestMonth: '2026-11',
+			months: 2,
+			leftOutMonth: true
+		});
+		expect(summary?.average).toBeCloseTo(3.4);
+		expect(priceSummary([fill('2026-12', 3.1)], new Date(2026, 11, 2))).toMatchObject({
+			cheapestMonth: '2026-12',
+			months: 1
+		});
 	});
 
 	test('a tie in fill-up count goes to the fuel type used most recently', () => {
@@ -177,6 +199,27 @@ describe('FuelOverview', () => {
 		expect(list.textContent).toMatch(/Daily\s*31\.0\s*mpg/);
 		expect(screen.getByRole('heading', { name: 'Regular, last 12 months' })).toBeTruthy();
 		expect(screen.getByText(/November 2026 was the cheapest month/)).toBeTruthy();
+	});
+
+	test('with the month in progress left out, the range says it covers finished months', () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date(2026, 11, 2, 12));
+		try {
+			render(FuelOverview, {
+				...base,
+				fuelStats: stats({
+					gasPriceHistory: [fill('2026-10', 3.6), fill('2026-11', 3.5), fill('2026-12', 3.1)]
+				}),
+				showCharging: false
+			});
+			const sentence = screen.getByText(/cheapest month/);
+			expect(sentence.textContent).toMatch(
+				/Finished months averaged between\s*\$3\.50\s*and\s*\$3\.60/
+			);
+			expect(sentence.textContent).toMatch(/November 2026 was the cheapest month/);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	test('one month of fill-ups gives the average without a range, and a custom range keeps its case', () => {
