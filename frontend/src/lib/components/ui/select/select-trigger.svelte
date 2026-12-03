@@ -3,11 +3,16 @@
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import { cn, type WithoutChild } from '#lib/utils.js';
 
+	import { selectPopup } from './select-content.svelte';
+
 	let {
 		ref = $bindable(null),
 		class: className,
 		children,
 		size = 'default',
+		onfocus,
+		onpointerenter,
+		onpointerdown,
 		...restProps
 	}: WithoutChild<SelectPrimitive.TriggerProps> & {
 		size?: 'sm' | 'default';
@@ -23,6 +28,18 @@
 		className
 	)}
 	{...restProps}
+	onfocus={event => {
+		selectPopup.load();
+		onfocus?.(event);
+	}}
+	onpointerenter={event => {
+		selectPopup.load();
+		onpointerenter?.(event);
+	}}
+	onpointerdown={event => {
+		selectPopup.load();
+		onpointerdown?.(event);
+	}}
 >
 	{@render children?.()}
 	<ChevronDownIcon class="size-4 opacity-50" />
