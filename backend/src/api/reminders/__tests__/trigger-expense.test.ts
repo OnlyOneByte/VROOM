@@ -203,7 +203,8 @@ describe('expense-reminder trigger — split materialization', () => {
     expect((await ctx.authed('POST', '/api/v1/reminders/trigger')).status).toBe(200);
 
     const rows = await splitRowsForReminder(reminderId);
-    expect(rows.length).toBeGreaterThanOrEqual(1);
+    expect(rows.length).toBeGreaterThan(1);
+    expect(new Set(rows.map((r) => r.group_id)).size).toBe(rows.length);
     for (const r of rows) {
       expect(r.vehicle_id).toBe(live);
       expect(r.expense_amount).toBe(5000);
