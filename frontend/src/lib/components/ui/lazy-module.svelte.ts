@@ -17,3 +17,19 @@ export function lazyModule<T>(load: () => Promise<T>) {
 		}
 	};
 }
+
+const INTENT_EVENTS = ['onfocus', 'onpointerenter', 'onpointerdown', 'onclick', 'onkeydown'] as const;
+
+type Handler = ((event: Event) => void) | null | undefined;
+
+export function loadOnIntent<P extends object>(props: P, load: () => void): P {
+	const merged: Record<string, unknown> = { ...props };
+	for (const name of INTENT_EVENTS) {
+		const own = (props as Record<string, unknown>)[name] as Handler;
+		merged[name] = (event: Event) => {
+			load();
+			own?.(event);
+		};
+	}
+	return merged as P;
+}
