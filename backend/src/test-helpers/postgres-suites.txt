@@ -182,7 +182,6 @@ src/api/photos/__tests__/photo-serve-conditional-get.test.ts
 src/api/photos/__tests__/photo-serve-headers.test.ts
 src/api/photos/__tests__/photo-service.property.test.ts
 src/api/photos/__tests__/photo-user-scoped.property.test.ts
-src/api/photos/__tests__/photos-http.test.ts
 src/api/photos/__tests__/photos-import-roundtrip.test.ts
 src/api/photos/__tests__/receipt-drafts-route.test.ts
 src/api/photos/__tests__/set-cover-entity-scope.test.ts

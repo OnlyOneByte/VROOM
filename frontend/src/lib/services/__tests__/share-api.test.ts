@@ -45,13 +45,6 @@ describe('shareApi owner-side calls', () => {
 		expect(res).toEqual(share);
 	});
 
-	it('listGranted GETs /shares/granted', async () => {
-		mockGet.mockResolvedValue([share]);
-		const res = await shareApi.listGranted();
-		expect(mockGet).toHaveBeenCalledWith('/shares/granted');
-		expect(res).toEqual([share]);
-	});
-
 	it('changeLevel PUTs the level to /shares/:id', async () => {
 		mockPut.mockResolvedValue({ ...share, level: 'editor' });
 		const res = await shareApi.changeLevel('s1', 'editor');

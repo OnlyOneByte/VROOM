@@ -9,7 +9,6 @@ import type {
 	VehicleHealthResponse,
 	VehicleTCOResponse,
 	VehicleExpensesResponse,
-	YearEndResponse,
 	AnalyticsSummaryResponse,
 	AnalyticsInsight,
 	AnalyticsQueryParams,
@@ -135,12 +134,6 @@ export const analyticsApi = {
 	): Promise<VehicleExpensesResponse> {
 		return apiClient.get<VehicleExpensesResponse>(
 			`/analytics/vehicle-expenses${buildQueryString({ vehicleId, startDate: params.startDate, endDate: params.endDate, timeZone: userTimeZone() })}`
-		);
-	},
-
-	async getYearEnd(params?: { year?: number }): Promise<YearEndResponse> {
-		return apiClient.get<YearEndResponse>(
-			`/analytics/year-end${buildQueryString({ year: params?.year, timeZone: userTimeZone() })}`
 		);
 	},
 
