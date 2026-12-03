@@ -19,7 +19,6 @@
 	let seesEnvironment = $state(false);
 	let changesSettings = $state(false);
 	let managesSignup = $state(false);
-	let usesPrivateNetwork = $state(false);
 	let cards = $state<ReturnType<typeof loadCards> | null>(null);
 
 	function loadCards() {
@@ -54,7 +53,6 @@
 		seesEnvironment = can(rules, 'server.settings.read');
 		changesSettings = can(rules, 'server.settings.write');
 		managesSignup = can(rules, 'server.signup.manage');
-		usesPrivateNetwork = can(rules, 'server.private_network.use');
 		if (managesSignup) void load();
 		if (seesEnvironment) {
 			cards = loadCards();
@@ -87,7 +85,7 @@
 				/>
 				<PrivateNetworkCard
 					list={view.privateNetwork}
-					canChange={usesPrivateNetwork}
+					canChange={changesSettings}
 					onChange={next => view && (view = { ...view, privateNetwork: next })}
 				/>
 			{:else if !viewError}

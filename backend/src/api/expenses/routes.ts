@@ -57,6 +57,7 @@ import {
 import {
   assertMaySeeExpense,
   assertMayTouchFinancialExpense,
+  exceptOwnArchived,
   resolveExpenseReadScope,
   seesFinancials,
   type VehicleAccess,
@@ -408,6 +409,9 @@ const fromSplitGroup: ResourceOf = async (c) => {
   return group.vehicleIds.map((vehicleId) => vehicleResource(vehicleId, author));
 };
 
+const fromSplitGroupDeletable: ResourceOf = async (c) =>
+  exceptOwnArchived(c, (await fromSplitGroup(c)) as Resource[]);
+
 const fromSplitGroupAndBody: ResourceOf = async (c) => [
   ...((await fromSplitGroup(c)) as Resource[]),
   ...((await fromSplitBody(c)) as Resource[]),
@@ -657,7 +661,7 @@ routes.get(
 routes.delete(
   '/split/:id',
   zValidator('param', commonSchemas.idParam),
-  authorize(fromSplitGroup),
+  authorize(fromSplitGroupDeletable),
   async (c) => {
     const user = c.get('user');
     const { id } = c.req.valid('param');
