@@ -27,7 +27,7 @@ afterEach(() => {
 });
 
 describe('CostPerMileHero', () => {
-	test('reads the true cost per mile as one sentence, with the dial, the legend and three drums', () => {
+	test('the dial gives the total once, the sentence the split once, and the legend is a colour key', () => {
 		render(CostPerMileHero, {
 			summary: summary(),
 			distance: 22360,
@@ -37,13 +37,16 @@ describe('CostPerMileHero', () => {
 
 		expect(screen.getByText('What a mile really costs, all in')).toBeInTheDocument();
 		expect(screen.getByTestId('cost-sentence')).toHaveTextContent(
-			'Daily Driver costs 58¢ a mile over 22,360 miles: 13¢ to run it and 45¢ to own it.'
+			'Over 22,360 miles, Daily Driver costs 13¢ a mile to run and 45¢ to own.'
 		);
-		expect(screen.getByRole('list')).toHaveTextContent(/Running 13¢\s*Ownership 45¢/);
+		expect(screen.getByTestId('cost-sentence')).not.toHaveTextContent('58¢');
+		const key = screen.getByRole('list', { name: 'Dial key' });
+		expect(key).toHaveTextContent(/^Running\s*Ownership$/);
 		const dial = screen.getByRole('img', {
 			name: 'True cost per mile, all in: 58¢; running 13¢, ownership 45¢; on a 0 to 80¢ scale'
 		});
-		expect(dial).toHaveTextContent('ALL-IN ¢ / MI');
+		expect(dial).toHaveTextContent('ALL-IN ¢/MI');
+		expect(dial).toHaveTextContent('58¢');
 		expect(screen.getByRole('img', { name: '$501' })).toBeInTheDocument();
 		expect(screen.getByRole('img', { name: '$544' })).toBeInTheDocument();
 		expect(screen.getByRole('img', { name: '$13,061' })).toBeInTheDocument();
@@ -67,13 +70,13 @@ describe('CostPerMileHero', () => {
 		});
 
 		expect(screen.getByTestId('cost-sentence')).toHaveTextContent(
-			'This car costs €0.20 a km to run over 1,500 km. No ownership costs logged yet.'
+			"Over 1,500 km, it's all running cost: no ownership costs logged yet."
 		);
 		const dial = screen.getByRole('img', {
 			name: 'True cost per km: €0.20, all running; on a 0 to €0.80 scale'
 		});
-		expect(dial).toHaveTextContent('ALL-IN EUR / KM');
-		expect(screen.getByRole('list')).not.toHaveTextContent('Ownership');
+		expect(dial).toHaveTextContent('ALL-IN €/KM');
+		expect(screen.getByRole('list', { name: 'Dial key' })).not.toHaveTextContent('Ownership');
 	});
 
 	test('a cost past 80¢ widens the dial instead of pegging it', () => {
@@ -98,12 +101,9 @@ describe('CostPerMileHero', () => {
 			distance: 10000,
 			distanceUnit: 'miles'
 		});
-		expect(screen.getByTestId('cost-sentence')).toHaveTextContent(
-			'This car costs $1.00 a mile to run over 10,000 miles.'
-		);
-		expect(screen.getByRole('img', { name: /\$1\.00, all running/ })).toHaveTextContent(
-			'ALL-IN USD / MI'
-		);
+		const dial = screen.getByRole('img', { name: /\$1\.00, all running/ });
+		expect(dial).toHaveTextContent('ALL-IN $/MI');
+		expect(dial).toHaveTextContent('$1.00');
 		expect(document.body.textContent).not.toContain('100¢');
 	});
 
@@ -118,13 +118,12 @@ describe('CostPerMileHero', () => {
 		});
 
 		expect(screen.getByTestId('cost-sentence')).toHaveTextContent(
-			'Daily Driver costs $2.96 a mile over 10,000 miles: $2.13 to run it and 83¢ to own it.'
+			'Over 10,000 miles, Daily Driver costs $2.13 a mile to run and 83¢ to own.'
 		);
-		expect(screen.getByRole('list')).toHaveTextContent(/Running \$2\.13\s*Ownership 83¢/);
 		const dial = screen.getByRole('img', {
 			name: 'True cost per mile, all in: $2.96; running $2.13, ownership 83¢; on a 0 to $4.00 scale'
 		});
-		expect(dial).toHaveTextContent('ALL-IN USD / MI');
+		expect(dial).toHaveTextContent('ALL-IN $/MI');
 		expect(dial).not.toHaveTextContent('296');
 	});
 
@@ -157,10 +156,10 @@ describe('CostPerMileHero', () => {
 		});
 
 		expect(screen.getByTestId('cost-sentence')).toHaveTextContent(
-			'This car costs 30¢ a mile to run over 10,000 miles. No ownership costs logged yet.'
+			"Over 10,000 miles, it's all running cost: no ownership costs logged yet."
 		);
 		expect(screen.getByRole('img', { name: /: 30¢, all running/ })).toHaveTextContent('30¢');
-		expect(screen.getByRole('list')).not.toHaveTextContent('Ownership');
+		expect(screen.getByRole('list', { name: 'Dial key' })).not.toHaveTextContent('Ownership');
 	});
 
 	test('reserves the dial and drums while loading, with the labels already in place', () => {

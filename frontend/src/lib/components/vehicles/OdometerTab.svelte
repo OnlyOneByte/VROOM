@@ -3,18 +3,12 @@
 	import {
 		fittedTimeTicks,
 		formatDateTick,
-		monthlyXAxisProps
+		monthlyXAxisProps,
+		paddedYDomain
 	} from '#lib/utils/chart-formatters.ts';
 
 	const DAY_TICKS_MAX_SPAN_MS = 90 * 24 * 60 * 60 * 1000;
 	const MAX_X_TICKS = 4;
-
-	export function mileageYDomain(values: number[]): [number, number] {
-		const min = Math.min(...values);
-		const max = Math.max(...values);
-		const pad = max > min ? (max - min) * 0.1 : Math.max(max * 0.01, 1);
-		return [Math.max(0, min - pad), max + pad];
-	}
 
 	export function mileageXAxisProps(dates: Date[]) {
 		const times = dates.map(d => d.getTime());
@@ -256,7 +250,7 @@
 				height={280}
 				error={chartError}
 				onRetry={loadChartEntries}
-				yDomain={mileageYDomain(chartData.map(d => d.odometer))}
+				yDomain={paddedYDomain(chartData.map(d => d.odometer))}
 				xAxisProps={mileageXAxisProps(chartData.map(d => d.date))}
 				yAxisFormat={v => formatNumber(v, 0)}
 				tooltipFormat={unitTooltip(distLabel, 0)}
