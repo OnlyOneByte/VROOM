@@ -871,7 +871,7 @@
 {/snippet}
 
 <svelte:head>
-	<title>{vehicleDisplayName} - VROOM Car Tracker</title>
+	<title>{vehicleDisplayName || 'Vehicle'} - VROOM Car Tracker</title>
 	<meta name="description" content="Vehicle details and expense tracking" />
 </svelte:head>
 
@@ -915,11 +915,11 @@
 				<Button
 					variant="outline"
 					size="icon-lg"
-					class="shrink-0 rounded-full"
+					class="shrink-0"
 					aria-label="Back to garage"
 					href={resolve(routes.vehicles)}
 				>
-					<ArrowLeft class="size-5" />
+					<ArrowLeft class="h-4 w-4" />
 				</Button>
 			{/snippet}
 		</PageHeader>

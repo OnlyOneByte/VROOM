@@ -78,7 +78,7 @@
 				{heading.title}
 			</p>
 			<p class="mt-0.5 flex flex-wrap items-center gap-x-1 text-sm text-muted-foreground">
-				<SplitExpenseBadge />
+				<SplitExpenseBadge class="py-0 leading-4" />
 				{#each meta as part, i (i)}
 					<span class="max-w-full overflow-hidden text-ellipsis whitespace-nowrap">
 						{i < meta.length - 1 ? `${part} ·` : part}
