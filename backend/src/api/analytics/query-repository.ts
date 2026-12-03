@@ -1206,11 +1206,14 @@ export class AnalyticsQueryRepository {
     const additive = ['cost', 'count', 'volume', 'distance'].includes(ctx.query.metric);
     const moneyMetric = ctx.query.metric === 'cost' || ctx.query.metric === 'costPerDistance';
     const last = buckets.length - 1;
+    const now = Math.floor(Date.now() / 1000);
     const bucketShares = buckets.map((b, i) =>
-      bucketShare(b, ctx.query.interval, ctx.timeZone, {
-        start: i === 0 && ctx.startRequested,
-        end: i === last,
-      })
+      bucketShare(
+        { ...b, end: Math.max(b.start, Math.min(b.end, now)) },
+        ctx.query.interval,
+        ctx.timeZone,
+        { start: i === 0 && ctx.startRequested, end: i === last || b.end > now }
+      )
     );
     const filled = buckets.reduce(
       (sum, _, i) =>
