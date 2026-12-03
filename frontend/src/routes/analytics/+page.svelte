@@ -271,6 +271,8 @@
 		<LoadErrorCard title="Couldn't load analytics" message={error} onRetry={loadSummary} />
 	{:else if noVehicles && !vehiclesLoaded}
 		<Skeleton class="h-10 w-full rounded-full" />
+	{:else if noVehicles && vehiclesError}
+		<LoadErrorCard title="Couldn't load your cars" message={vehiclesError} onRetry={loadVehicles} />
 	{:else if noVehicles && archivedCount > 0}
 		<EmptyState level={2}>
 			{#snippet icon()}
@@ -279,10 +281,8 @@
 			{#snippet title()}Every car is archived{/snippet}
 			{#snippet description()}
 				Analytics show active cars. Include your {archivedCount === 1
-					? 'archived car'
-					: `${archivedCount} archived cars`} to look back at what {archivedCount === 1
-					? 'it'
-					: 'they'} cost.
+					? 'archived car to look back at what it'
+					: 'archived cars to look back at what they'} cost.
 			{/snippet}
 			{#snippet action()}
 				<Button size="lg" onclick={() => setFilters({ ...filters, archived: true })}>

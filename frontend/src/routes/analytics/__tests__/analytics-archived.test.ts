@@ -5,7 +5,8 @@ const mocks = vi.hoisted(() => ({
 	url: new URL('https://vroom.test/analytics'),
 	goto: vi.fn(),
 	getSummary: vi.fn(),
-	vehicles: [] as Array<Record<string, unknown>>
+	vehicles: [] as Array<Record<string, unknown>>,
+	vehiclesError: false
 }));
 
 const CIVIC = { id: 'civic', year: 2019, make: 'Honda', model: 'Civic' };
@@ -35,7 +36,10 @@ vi.mock('#lib/components/analytics/explore/ExploreTab.svelte', async () => ({
 }));
 vi.mock('#lib/services/vehicle-api.ts', () => ({
 	vehicleApi: {
-		getVehicles: () => Promise.resolve(mocks.vehicles)
+		getVehicles: () =>
+			mocks.vehiclesError
+				? Promise.reject(new Error('Network down'))
+				: Promise.resolve(mocks.vehicles)
 	}
 }));
 vi.mock('#lib/services/analytics-api.ts', () => ({
@@ -65,6 +69,7 @@ beforeEach(() => {
 	mocks.getSummary.mockReset();
 	mocks.getSummary.mockResolvedValue(SUMMARY);
 	mocks.vehicles = [CIVIC, SOLD];
+	mocks.vehiclesError = false;
 });
 
 describe('archived cars in analytics', () => {
@@ -107,6 +112,20 @@ describe('archived cars in analytics', () => {
 		expect(screen.queryByRole('heading', { name: 'Add a vehicle first' })).toBeNull();
 		(await screen.findByRole('button', { name: 'Include archived cars' })).click();
 		await waitFor(() => expect(String(mocks.goto.mock.calls.at(-1)?.[0])).toContain('archived=1'));
+	});
+
+	test('when the car list fails to load, it offers Retry instead of guessing', async () => {
+		mocks.vehiclesError = true;
+		mocks.url = new URL('https://vroom.test/analytics');
+		mocks.getSummary.mockResolvedValue({
+			...SUMMARY,
+			quickStats: { ...SUMMARY.quickStats, vehicleCount: 0 }
+		});
+		render(Page);
+
+		expect(await screen.findByText("Couldn't load your cars")).toBeTruthy();
+		expect(screen.getByRole('button', { name: /Retry/ })).toBeTruthy();
+		expect(screen.queryByRole('heading', { name: 'Add a vehicle first' })).toBeNull();
 	});
 
 	test('with no cars at all, the add-a-vehicle empty state stays', async () => {
