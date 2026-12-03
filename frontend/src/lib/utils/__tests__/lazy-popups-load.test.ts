@@ -8,7 +8,11 @@ const SRC_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const UI_ROOT = join(SRC_ROOT, 'lib', 'components', 'ui');
 
 const KINDS = [
-	{ name: 'Select', root: /<Select\.(Root|Select)\b/, starts: /<Select\.Trigger\b|selectPopup\.load\(/ },
+	{
+		name: 'Select',
+		root: /<Select\.(Root|Select)\b/,
+		starts: /<Select\.Trigger\b|selectPopup\.load\(/
+	},
 	{
 		name: 'Popover',
 		root: /<Popover\.(Root|Popover)\b/,
