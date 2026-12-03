@@ -1,5 +1,6 @@
 import type { FuelAdvancedResponse, FuelStatsResponse, MonthlyPrice } from '#lib/types/index.ts';
 import { CHARGER_TYPE_LABELS } from '#lib/types/index.ts';
+import { isInProgressPeriod, parseMonthToDate } from '#lib/utils/chart-formatters.ts';
 
 export interface PriceSummary {
 	fuelType: string;
@@ -8,6 +9,7 @@ export interface PriceSummary {
 	high: number;
 	cheapestMonth: string;
 	months: number;
+	leftOutMonth: boolean;
 }
 
 function mainFuelType(history: MonthlyPrice[]): string | null {
@@ -27,20 +29,25 @@ function mainFuelType(history: MonthlyPrice[]): string | null {
 	return best?.type ?? null;
 }
 
-export function priceSummary(history: MonthlyPrice[]): PriceSummary | null {
+export function priceSummary(history: MonthlyPrice[], now = new Date()): PriceSummary | null {
 	const fuelType = mainFuelType(history);
 	if (fuelType == null) return null;
 	const monthly = history.filter(item => item.fuelType === fuelType);
-	const cheapest = monthly.reduce((a, b) => (b.weightedPrice < a.weightedPrice ? b : a));
+	const complete = monthly.filter(
+		m => !isInProgressPeriod(parseMonthToDate(m.month), 'month', now)
+	);
+	const ranked = complete.length > 0 ? complete : monthly;
+	const cheapest = ranked.reduce((a, b) => (b.weightedPrice < a.weightedPrice ? b : a));
 	const volume = monthly.reduce((sum, m) => sum + m.volume, 0);
 	const cost = monthly.reduce((sum, m) => sum + m.weightedPrice * m.volume, 0);
 	return {
 		fuelType,
 		average: cost / volume,
 		low: cheapest.weightedPrice,
-		high: Math.max(...monthly.map(m => m.weightedPrice)),
+		high: Math.max(...ranked.map(m => m.weightedPrice)),
 		cheapestMonth: cheapest.month,
-		months: monthly.length
+		months: ranked.length,
+		leftOutMonth: ranked.length < monthly.length
 	};
 }
 

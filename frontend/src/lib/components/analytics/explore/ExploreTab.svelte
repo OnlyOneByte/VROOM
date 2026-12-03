@@ -53,6 +53,7 @@
 		valueFormatter,
 		weeksNeedYear
 	} from './explore-data';
+	import { isInProgressPeriod, soFar } from '#lib/utils/chart-formatters.ts';
 
 	interface Props {
 		query: ExploreQuery;
@@ -249,6 +250,11 @@
 		return bucketLabel(key, shown.per, withYear);
 	}
 	let labels = $derived(response ? response.buckets.map(labelOf) : []);
+	let partialIndex = $derived.by(() => {
+		const per = shown.per;
+		if (!response || per === 'none') return -1;
+		return response.buckets.findIndex(key => isInProgressPeriod(bucketDate(key), per));
+	});
 	const isMobile = new IsMobile();
 	let maxTicks = $derived(isMobile.current ? 4 : 6);
 	let tickStep = $derived(Math.max(1, Math.ceil(labels.length / maxTicks)));
@@ -383,7 +389,10 @@
 		if (!response || !['bars', 'stacked', 'grouped', 'line', 'panels'].includes(form)) return null;
 		const gaps = emptyBuckets(visibleSeries, labels.length, isAdditive(shown));
 		return numbersTable(
-			response.buckets.map((key, i) => ({ key, label: labels[i] ?? key })),
+			response.buckets.map((key, i) => ({
+				key,
+				label: soFar(labels[i] ?? key, i === partialIndex)
+			})),
 			visibleSeries.map(s => ({
 				label: s.label,
 				values: s.values.map((v, i) => (gaps[i] ? null : v))
@@ -876,6 +885,7 @@
 					onToggleSeries={toggleSeries}
 					config={buildChartConfig(allSeries)}
 					seriesLayout={form === 'stacked' ? 'stack' : form === 'grouped' ? 'group' : undefined}
+					partial={labels[partialIndex]}
 					fitTicks
 					xAxisProps={{ ticks: bandTicks }}
 					yAxisFormat={format.axis}
