@@ -15,7 +15,7 @@ function scrollTo(node: HTMLElement, left: number) {
 
 describe('edgeFade', () => {
 	test('the mask fades only the edges that have more content past them', () => {
-		expect(fadeMask(false, false)).toBe('');
+		expect(fadeMask(false, false)).toBe('none');
 		expect(fadeMask(false, true)).toBe(
 			'linear-gradient(to right, black, black calc(100% - 24px), transparent)'
 		);
@@ -28,11 +28,11 @@ describe('edgeFade', () => {
 		const node = scroller(600, 300);
 		const action = edgeFade(node);
 		scrollTo(node, 0);
-		expect(node.style.maskImage).toBe(fadeMask(false, true));
+		expect(node.style.getPropertyValue('--edge-fade')).toBe(fadeMask(false, true));
 		scrollTo(node, 150);
-		expect(node.style.maskImage).toBe(fadeMask(true, true));
+		expect(node.style.getPropertyValue('--edge-fade')).toBe(fadeMask(true, true));
 		scrollTo(node, 300);
-		expect(node.style.maskImage).toBe(fadeMask(true, false));
+		expect(node.style.getPropertyValue('--edge-fade')).toBe(fadeMask(true, false));
 		action.destroy();
 	});
 
@@ -40,10 +40,20 @@ describe('edgeFade', () => {
 		const node = scroller(300, 300);
 		const action = edgeFade(node);
 		scrollTo(node, 0);
-		expect(node.style.maskImage).toBe('');
+		expect(node.style.getPropertyValue('--edge-fade')).toBe('none');
 		action.destroy();
 		Object.defineProperty(node, 'scrollWidth', { configurable: true, value: 900 });
 		scrollTo(node, 0);
-		expect(node.style.maskImage).toBe('');
+		expect(node.style.getPropertyValue('--edge-fade')).toBe('none');
+	});
+
+	test('with start off, a scroller with a pinned first column fades only its right edge', () => {
+		const node = scroller(600, 300);
+		const action = edgeFade(node, { start: false });
+		scrollTo(node, 150);
+		expect(node.style.getPropertyValue('--edge-fade')).toBe(fadeMask(false, true));
+		scrollTo(node, 300);
+		expect(node.style.getPropertyValue('--edge-fade')).toBe('none');
+		action.destroy();
 	});
 });
