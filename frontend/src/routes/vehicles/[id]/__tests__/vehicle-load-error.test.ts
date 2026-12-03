@@ -105,6 +105,11 @@ describe('vehicle page — a failed vehicle load', () => {
 		expect(screen.getByText(hint)).toBeInTheDocument();
 		expect(screen.queryByText('Internal server error')).not.toBeInTheDocument();
 		expect(goto).not.toHaveBeenCalled();
+		expect(screen.getByRole('heading', { level: 1, name: 'Vehicle' })).toBeInTheDocument();
+		expect(screen.getByRole('link', { name: 'Back to garage' })).toHaveAttribute(
+			'href',
+			'/vehicles'
+		);
 
 		await fireEvent.click(retry);
 

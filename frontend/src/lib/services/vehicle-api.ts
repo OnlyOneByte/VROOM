@@ -107,10 +107,6 @@ export const vehicleApi = {
 		return vehiclePhotos(vehicleId).list(params);
 	},
 
-	async getAllVehiclePhotos(): Promise<Record<string, Photo[]>> {
-		return apiClient.get<Record<string, Photo[]>>('/photos?entityType=vehicle');
-	},
-
 	uploadPhoto(vehicleId: string, file: File): Promise<Photo> {
 		return vehiclePhotos(vehicleId).upload(file);
 	},

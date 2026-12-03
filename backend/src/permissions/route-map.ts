@@ -132,7 +132,6 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'DELETE /api/v1/odometer/:id': 'vehicle.odometer.delete',
 
   'GET /api/v1/photos/receipt-drafts': 'account.assistant.use',
-  'GET /api/v1/photos': 'vehicle.photo.read',
   'GET /api/v1/photos/orphans': 'vehicle.photo.read',
   'DELETE /api/v1/photos/orphans': 'vehicle.photo.delete',
   'GET /api/v1/photos/:entityType/:entityId': photoRule('read'),
@@ -184,7 +183,6 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'GET /api/v1/analytics/vehicle-health': 'vehicle.read',
   'GET /api/v1/analytics/vehicle-tco': 'vehicle.expense.read',
   'GET /api/v1/analytics/vehicle-expenses': 'vehicle.expense.read',
-  'GET /api/v1/analytics/year-end': 'vehicle.expense.read',
   'GET /api/v1/analytics/fuel-efficiency': 'vehicle.expense.read',
 
   'GET /api/v1/community/compare': 'vehicle.community.read',
@@ -207,7 +205,6 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'DELETE /api/v1/trips/:id': 'vehicle.trip.delete',
 
   'POST /api/v1/shares': 'vehicle.share.manage',
-  'GET /api/v1/shares/granted': 'vehicle.share.read',
   'GET /api/v1/shares/vehicle/:id': 'vehicle.share.manage',
   'PUT /api/v1/shares/:id': 'vehicle.share.manage',
   'DELETE /api/v1/shares/:id': 'vehicle.share.manage',

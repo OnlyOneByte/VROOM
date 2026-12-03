@@ -25,7 +25,6 @@ const UNIT_READING_ENDPOINTS = [
   `/api/v1/analytics/summary${RANGE}`,
   `/api/v1/analytics/quick-stats${RANGE}`,
   `/api/v1/analytics/cross-vehicle${RANGE}`,
-  '/api/v1/analytics/year-end?year=2024',
   `/api/v1/analytics/fuel-stats${RANGE}`,
   `/api/v1/analytics/fuel-advanced${RANGE}`,
 ];

@@ -84,18 +84,24 @@ describe('POST /api/v1/shares: owner invites an existing user', () => {
   });
 });
 
-describe('GET /api/v1/shares/granted', () => {
-  test('lists only shares I granted', async () => {
+describe('GET /api/v1/shares/vehicle/:id', () => {
+  test("lists only that car's shares", async () => {
     const v1 = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
     const v2 = await seedVehicle(ctx, { make: 'Toyota', model: 'Corolla', year: 2020 });
     await invite(v1, bEmail, 'viewer');
     await invite(v2, bEmail, 'editor');
 
-    const res = await ctx.authed('GET', '/api/v1/shares/granted');
-    const body = await json<DataEnvelope<Share[]>>(res);
-    expect(res.status, JSON.stringify(body)).toBe(200);
-    expect(body.data.length).toBe(2);
-    expect(body.data.every((s) => s.ownerId === ctx.user.id)).toBe(true);
+    for (const [vehicleId, level] of [
+      [v1, 'viewer'],
+      [v2, 'editor'],
+    ]) {
+      const res = await ctx.authed('GET', `/api/v1/shares/vehicle/${vehicleId}`);
+      const body = await json<DataEnvelope<Share[]>>(res);
+      expect(res.status, JSON.stringify(body)).toBe(200);
+      expect(body.data.map((s) => [s.vehicleId, s.level, s.ownerId])).toEqual([
+        [vehicleId, level, ctx.user.id],
+      ]);
+    }
   });
 });
 

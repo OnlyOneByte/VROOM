@@ -13,10 +13,6 @@ export const shareApi = {
 		return apiClient.post<VehicleShare>('/shares', data);
 	},
 
-	async listGranted(): Promise<GrantedShare[]> {
-		return apiClient.get<GrantedShare[]>('/shares/granted');
-	},
-
 	async listForVehicle(vehicleId: string): Promise<GrantedShare[]> {
 		return apiClient.get<GrantedShare[]>(`/shares/vehicle/${vehicleId}`);
 	},

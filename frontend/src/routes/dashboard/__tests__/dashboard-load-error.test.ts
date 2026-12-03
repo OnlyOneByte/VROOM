@@ -12,7 +12,6 @@ const getVehicles = vi.fn();
 vi.mock('#lib/services/vehicle-api.ts', () => ({
 	vehicleApi: {
 		getVehicles: (...args: unknown[]) => getVehicles(...args),
-		getAllVehiclePhotos: () => Promise.resolve({}),
 		getPhotoThumbnailUrl: () => ''
 	}
 }));

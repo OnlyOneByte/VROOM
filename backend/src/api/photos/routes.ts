@@ -1,5 +1,4 @@
 import { Hono } from 'hono';
-import { z } from 'zod';
 import { NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, ownAccount } from '../../permissions/authorize';
@@ -20,7 +19,6 @@ import {
   getPhotoServeMetadataForEntity,
   getPhotoThumbnailForEntity,
   ifNoneMatchSatisfies,
-  listPhotosByEntityType,
   listPhotosForEntity,
   removeOrphanedPhotos,
   uploadPhotoForEntity,
@@ -30,18 +28,6 @@ const routes = new Hono();
 
 routes.use('*', requireAuth);
 routes.use('*', changeTracker);
-
-routes.get(
-  '/',
-  zValidator('query', z.object({ entityType: z.string().min(1).max(64) })),
-  authorize(ownAccount),
-  async (c) => {
-    const { entityType } = c.req.valid('query');
-    const user = c.get('user');
-    const grouped = await listPhotosByEntityType(entityType, user.id);
-    return c.json({ success: true, data: grouped });
-  }
-);
 
 routes.get('/orphans', authorize(ownAccount), async (c) => {
   const user = c.get('user');
