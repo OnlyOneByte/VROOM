@@ -51,7 +51,7 @@ import {
 import type { Resource } from '../../permissions/resolve';
 import { ROLE_TEMPLATES } from '../../permissions/roles';
 import { commonSchemas, zValidator } from '../../utils/validation';
-import { DEMO_USER_EMAIL, DEMO_USER_ID } from '../auth/demo-account';
+import { isReservedAccount } from '../auth/demo-account';
 import { carShareEnabled, ensureMemberDriver } from '../drivers/repository';
 import {
   listShareNotifications,
@@ -325,7 +325,7 @@ routes.post(
     if (email === invite.ownerEmail?.toLowerCase()) {
       throw new ValidationError('The owner already has access to this vehicle');
     }
-    if (email === DEMO_USER_EMAIL || invite.inviteeId === DEMO_USER_ID) {
+    if (isReservedAccount(email, invite.inviteeId)) {
       throw new ValidationError('This account cannot be invited');
     }
     refuseUnheldLevel(c, vehicleId, level);
