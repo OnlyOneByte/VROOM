@@ -30,6 +30,33 @@ function roundedTop(x: number, y: number, width: number, height: number, radius:
 	return `M${x},${y + height}v${r - height}a${r},${r} 0 0 1 ${r},${-r}h${width - 2 * r}a${r},${r} 0 0 1 ${r},${r}v${height - r}z`;
 }
 
+export function edgeRoundedBar(
+	x: number,
+	y: number,
+	width: number,
+	height: number,
+	radius: number,
+	negative = false
+): string {
+	const max = Math.min(width, height) / 2;
+	const r = Math.min(Math.max(0, radius), max);
+	const [tl, tr, br, bl] = negative ? [0, 0, r, r] : [r, r, 0, 0];
+	return [
+		`M${x + tl},${y}`,
+		`h${width - tl - tr}`,
+		tr > 0 ? `a${tr},${tr} 0 0 1 ${tr},${tr}` : '',
+		`v${height - tr - br}`,
+		br > 0 ? `a${br},${br} 0 0 1 ${-br},${br}` : '',
+		`h${-(width - br - bl)}`,
+		bl > 0 ? `a${bl},${bl} 0 0 1 ${-bl},${-bl}` : '',
+		`v${-(height - bl - tl)}`,
+		tl > 0 ? `a${tl},${tl} 0 0 1 ${tl},${-tl}` : '',
+		'z'
+	]
+		.filter(Boolean)
+		.join(' ');
+}
+
 export function stackSegments(g: StackGeometry): StackSegment[][] {
 	const inset = (g.bandwidth - g.width) / 2;
 	const totals = g.data.map(() => 0);

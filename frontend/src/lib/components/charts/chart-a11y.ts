@@ -1,4 +1,5 @@
 import { formatMonthLabel, type TooltipValueFormat } from '#lib/utils/chart-formatters.ts';
+import type { ChartAnnotations } from './types.ts';
 
 export type ChartSelectHandler = (_row: Record<string, unknown>, _seriesKey: string | null) => void;
 
@@ -134,4 +135,15 @@ export function nextIndex(
 	if (key === 'End') return count - 1;
 	if (key === 'Escape' && current !== null) return null;
 	return undefined;
+}
+
+export function annotationKey(annotations: ChartAnnotations | undefined): string {
+	if (!annotations) return '';
+	return [
+		(annotations.markers?.length ?? 0) > 0 &&
+			'Rings above the chart mark services. Where rings would overlap, they merge into one showing the number of services.',
+		annotations.density?.some(d => d.value > 0) && 'Grey ticks show trips.'
+	]
+		.filter(Boolean)
+		.join(' ');
 }

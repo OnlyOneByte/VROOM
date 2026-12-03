@@ -20,7 +20,7 @@
 	import type { Snippet } from 'svelte';
 	import type { ChartState, TextProps } from 'layerchart';
 	import EdgeTickLabel from './EdgeTickLabel.svelte';
-	import { buildChartA11y, type ChartSelectHandler } from './chart-a11y.ts';
+	import { annotationKey, buildChartA11y, type ChartSelectHandler } from './chart-a11y.ts';
 	import type { ChartAnnotations } from './types.ts';
 	import { guideTicks } from './guides.ts';
 	import { curveLinear } from 'd3-shape';
@@ -119,6 +119,7 @@
 	});
 
 	let isEmpty = $derived(data.length === 0);
+	let laneKey = $derived(annotationKey(annotations));
 	let context = $state<ChartState<Record<string, unknown>>>();
 	let a11y = $derived(
 		buildChartA11y({
@@ -273,6 +274,9 @@
 				onToggle={onToggleSeries}
 				class="mt-3 justify-center"
 			/>
+		{/if}
+		{#if laneKey}
+			<p class="mt-3 text-xs text-muted-foreground" data-annotation-key>{laneKey}</p>
 		{/if}
 	{/snippet}
 </ChartCard>

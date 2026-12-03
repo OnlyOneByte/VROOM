@@ -12,6 +12,9 @@ vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/state', () => ({ page: { url: new URL('https://vroom.test/analytics') } }));
 vi.mock('../explore-bar-chart.ts', async () => ({
+	PlainBarChart: (await import('./stubs/BarChartStub.svelte')).default
+}));
+vi.mock('../explore-ranking-chart.ts', async () => ({
 	AppBarChart: (await import('./stubs/BarChartStub.svelte')).default
 }));
 vi.mock('../explore-line-chart.ts', async () => ({

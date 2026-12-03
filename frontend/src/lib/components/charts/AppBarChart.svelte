@@ -19,7 +19,7 @@
 	import type { Snippet } from 'svelte';
 	import type { ChartState, TextProps } from 'layerchart';
 	import EdgeTickLabel from './EdgeTickLabel.svelte';
-	import { buildChartA11y, type ChartSelectHandler } from './chart-a11y.ts';
+	import { annotationKey, buildChartA11y, type ChartSelectHandler } from './chart-a11y.ts';
 	import type { ChartAnnotations } from './types.ts';
 	import { columnWidth, stackSegments } from './bar-columns.ts';
 
@@ -128,6 +128,7 @@
 	let stacked = $derived(seriesLayout === 'stack' && series.length > 1);
 
 	let isEmpty = $derived(data.length === 0);
+	let laneKey = $derived(annotationKey(annotations));
 	let context = $state<ChartState<Record<string, unknown>>>();
 	let labelFormat = $derived(
 		partial === undefined
@@ -479,6 +480,9 @@
 				{partialName ?? tooltipLabelFormat(partialRow[categoryKey])} is still in progress, so its bar
 				is lighter and shows the total so far.
 			</p>
+		{/if}
+		{#if laneKey}
+			<p class="mt-3 text-xs text-muted-foreground" data-annotation-key>{laneKey}</p>
 		{/if}
 		{@render footer?.()}
 	{/snippet}
