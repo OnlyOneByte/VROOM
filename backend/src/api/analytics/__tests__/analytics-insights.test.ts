@@ -146,6 +146,22 @@ describe('record month', () => {
     });
   });
 
+  test('leaves out an archived car unless it is picked', async () => {
+    await seedMonths();
+    await testDb.sql.run('UPDATE vehicles SET archived_at = ? WHERE id = ?', [
+      seconds('2025-07-01T00:00:00Z'),
+      LEAF.id,
+    ]);
+    expect(find(await insights(), 'recordMonth')?.value).toBe(300);
+    const picked = await repo.insights(OWNER.id, {
+      ...RANGE,
+      vehicleIds: [CAMRY.id, LEAF.id],
+      timeZone: 'UTC',
+      locale: 'en-US',
+    });
+    expect(find(picked, 'recordMonth')?.value).toBe(350);
+  });
+
   test('counts running costs, as the chart does by default', async () => {
     await seedMonths();
     await expense(CAMRY.id, 'financial', '2025-03-01T12:00:00Z', 120_000, {
