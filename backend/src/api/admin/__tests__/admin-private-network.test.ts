@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { appContext } from '../../../app-context';
-import { CONFIG, privateListLockedBy } from '../../../config';
+import { CONFIG, parseBlockPrivateEndpoints, privateListLockedBy } from '../../../config';
 import { auditEvents, serverSettings } from '../../../db/schema';
 import { assignServerRole } from '../../../permissions/grants';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
@@ -196,6 +196,15 @@ describe('the private network list', () => {
     ).toBe('BLOCK_PRIVATE_PROVIDER_ENDPOINTS');
   });
 
+  test('the block switch reads any spelling of on, and an unclear value as on', () => {
+    for (const raw of ['1', 'true', 'TRUE', ' Yes ', 'on', 'blocked']) {
+      expect(parseBlockPrivateEndpoints(raw)).toBe(true);
+    }
+    for (const raw of [undefined, '', ' ', '0', 'false', 'False', 'no', 'OFF']) {
+      expect(parseBlockPrivateEndpoints(raw)).toBe(false);
+    }
+  });
+
   test('saves sent at the same moment leave memory and the database in step', async () => {
     const lists = [['10.0.0.1'], ['10.0.0.2'], null, ['10.0.0.3']];
     await Promise.all(lists.map((entries) => save(entries)));
@@ -243,18 +252,18 @@ describe('the private network list', () => {
     expect(await reaches('http://10.0.0.5/')).toBe(false);
   });
 
-  test('only the private network permission may change it or see its entries', async () => {
+  test('only those who may change server settings may change it', async () => {
     await viewOf(await save(['10.0.0.5']));
     const role = async (name: string, permissions: string[]) => {
       const res = await ctx.authed('POST', '/api/v1/roles', { scope: 'server', name, permissions });
       return ((await res.json()) as { data: { id: string } }).data.id;
     };
-    const writer = await createInvitee(ctx, 'settings-writer');
-    const writerRole = await role('Settings writer', ['server.settings.write']);
-    await ctx.authed('POST', '/api/v1/role-assignments', { userId: writer.id, roleId: writerRole });
-    const seen = await viewOf(await writer.request('GET', '/api/v1/admin/server-settings'));
+    const reader = await createInvitee(ctx, 'settings-reader');
+    const readerRole = await role('Settings reader', ['server.settings.read']);
+    await ctx.authed('POST', '/api/v1/role-assignments', { userId: reader.id, roleId: readerRole });
+    const seen = await viewOf(await reader.request('GET', '/api/v1/admin/server-settings'));
     expect(seen).toEqual({ locked: false, lockedBy: null, narrowed: true });
-    expect((await writer.request('PUT', PATH, { entries: null })).status).toBe(403);
+    expect((await reader.request('PUT', PATH, { entries: null })).status).toBe(403);
 
     const network = await createInvitee(ctx, 'network-user');
     const networkRole = await role('Network', ['server.private_network.use']);
@@ -262,7 +271,19 @@ describe('the private network list', () => {
       userId: network.id,
       roleId: networkRole,
     });
-    expect((await network.request('PUT', PATH, { entries: ['10.0.0.6'] })).status).toBe(200);
+    expect((await network.request('PUT', PATH, { entries: null })).status).toBe(403);
+
+    const writer = await createInvitee(ctx, 'settings-writer');
+    const writerRole = await role('Settings writer', ['server.settings.write']);
+    await ctx.authed('POST', '/api/v1/role-assignments', { userId: writer.id, roleId: writerRole });
+    const saved = await writer.request('PUT', PATH, { entries: ['10.0.0.6'] });
+    expect(saved.status).toBe(200);
+    expect(await viewOf(saved)).toEqual({
+      locked: false,
+      lockedBy: null,
+      narrowed: true,
+      entries: ['10.0.0.6'],
+    });
 
     const member = await createInvitee(ctx, 'network-member');
     expect((await member.request('PUT', PATH, { entries: null })).status).toBe(403);
