@@ -146,9 +146,8 @@ describe('merge restore and an archived car', () => {
     const { backupService } = await import('../backup');
     const { restoreService } = await import('../restore');
     const zip = await backupService.exportAsZip(ctx.user.id);
-    expect(
-      (await ctx.authed('DELETE', `/api/v1/reminders/${body.data.reminder.id}`)).status
-    ).toBe(200);
+    const removed = await ctx.authed('DELETE', `/api/v1/reminders/${body.data.reminder.id}`);
+    expect(removed.status).toBe(200);
     expect((await ctx.authed('PUT', `/api/v1/vehicles/${sold}/archive`, {})).status).toBe(200);
 
     const result = await restoreService.restoreFromBackup(ctx.user.id, zip, 'merge');
