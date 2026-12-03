@@ -159,6 +159,7 @@ describe('Explore chart data', () => {
 		groupBy: 'category',
 		range: { start: 0, end: 1 },
 		buckets: ['2025-01', '2025-02'],
+		bucketShares: [1, 1],
 		series: [
 			{ key: 'fuel', label: 'Fuel', values: [100, 50] },
 			{ key: 'misc', label: 'Misc', values: [20, 30] }
@@ -167,6 +168,7 @@ describe('Explore chart data', () => {
 		compare: {
 			range: { start: 0, end: 1 },
 			buckets: ['2024-11', '2024-12'],
+			bucketShares: [1, 1],
 			series: [{ key: 'fuel', label: 'Fuel', values: [40, 40] }],
 			totals: { value: 80, perBucket: 40, perDistance: null, distance: 0 }
 		}
@@ -214,6 +216,7 @@ describe('Explore chart data', () => {
 		const gappy = {
 			...response,
 			buckets: ['2025-01', '2025-02', '2025-03'],
+			bucketShares: [1, 1, 1],
 			series: [
 				{ key: 'fuel', label: 'Fuel', values: [100, 0, 50] },
 				{ key: 'misc', label: 'Misc', values: [20, null, 0] }
@@ -221,6 +224,7 @@ describe('Explore chart data', () => {
 			compare: {
 				...response.compare,
 				buckets: ['2024-01', '2024-02', '2024-03'],
+				bucketShares: [1, 1, 1],
 				series: [{ key: 'fuel', label: 'Fuel', values: [0, 0, 60] }]
 			}
 		} as AnalyticsQueryResponse;
