@@ -140,12 +140,12 @@
 		}
 	}
 
-	let barChart = $state<(typeof import('./explore-bar-chart.ts'))['AppBarChart']>();
+	let barChart = $state<typeof import('./explore-bar-chart.ts')>();
 	let lineChart = $state<(typeof import('./explore-line-chart.ts'))['AppLineChart']>();
 	let chartsError = $state<{ kind: 'bar' | 'line'; message: string } | null>(null);
 
 	async function importChart(kind: 'bar' | 'line'): Promise<void> {
-		if (kind === 'bar') barChart = (await import('./explore-bar-chart.ts')).AppBarChart;
+		if (kind === 'bar') barChart = await import('./explore-bar-chart.ts');
 		else lineChart = (await import('./explore-line-chart.ts')).AppLineChart;
 		if (chartsError?.kind === kind) chartsError = null;
 	}
@@ -687,7 +687,7 @@
 			{/snippet}
 		</EmptyState>
 	{:else}
-		{@const AppBarChart = barChart!}
+		{@const { AppBarChart, PlainBarChart } = barChart ?? ({} as NonNullable<typeof barChart>)}
 		{@const AppLineChart = lineChart!}
 		{#if error}
 			<LoadErrorCard
@@ -799,7 +799,7 @@
 					>
 						{#each panels.panels as panel (panel.series.key)}
 							{#if isAdditive(shown)}
-								<AppBarChart
+								<PlainBarChart
 									class="min-w-0"
 									level={3}
 									title={panel.series.label}
@@ -872,7 +872,7 @@
 					tooltipLabelFormat={v => (v instanceof Date ? labelOf(keyFor(v)) : '')}
 				/>
 			{:else}
-				<AppBarChart
+				<PlainBarChart
 					level={2}
 					title={chartTitle}
 					data={barRows}
@@ -893,7 +893,7 @@
 					tooltipLabelFormat={v => String(v)}
 				>
 					{#snippet icon()}<ChartColumn class="h-5 w-5 text-primary" />{/snippet}
-				</AppBarChart>
+				</PlainBarChart>
 			{/if}
 			{#if numbers}
 				<NumbersTable

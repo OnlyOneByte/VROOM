@@ -30,6 +30,22 @@ function roundedTop(x: number, y: number, width: number, height: number, radius:
 	return `M${x},${y + height}v${r - height}a${r},${r} 0 0 1 ${r},${-r}h${width - 2 * r}a${r},${r} 0 0 1 ${r},${r}v${height - r}z`;
 }
 
+export function edgeTop(
+	x: number,
+	y: number,
+	width: number,
+	height: number,
+	radius: number
+): string {
+	const r = Math.min(Math.max(0, radius), Math.min(width, height) / 2);
+	const parts = [`M${x + r},${y}`, `h${width - 2 * r}`];
+	if (r > 0) parts.push(`a${r},${r} 0 0 1 ${r},${r}`);
+	parts.push(`v${height - r}`, `h${-width}`, `v${-(height - r)}`);
+	if (r > 0) parts.push(`a${r},${r} 0 0 1 ${r},${-r}`);
+	parts.push('z');
+	return parts.join(' ');
+}
+
 export function stackSegments(g: StackGeometry): StackSegment[][] {
 	const inset = (g.bandwidth - g.width) / 2;
 	const totals = g.data.map(() => 0);
