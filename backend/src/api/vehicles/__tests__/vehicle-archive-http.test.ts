@@ -105,6 +105,40 @@ describe('archiving a car', () => {
     expect((await claim(live)).status).toBe(201);
   });
 
+  test('a term that covers an archived car is refused for edits and keeps its premiums', async () => {
+    const live = await seedVehicle(ctx, { make: 'Live', model: 'Car', year: 2021 });
+    const sold = await seedVehicle(ctx, { make: 'Sold', model: 'Car', year: 2012 });
+    const created = await ctx.authed('POST', '/api/v1/insurance', {
+      company: 'Acme',
+      terms: [
+        {
+          startDate: '2024-01-01',
+          endDate: '2024-12-31',
+          totalCost: 1200,
+          vehicleCoverage: { vehicleIds: [live, sold] },
+        },
+      ],
+    });
+    const { data } = await json<DataEnvelope<{ id: string; terms: { id: string }[] }>>(created);
+    expect(created.status).toBe(201);
+    const termId = data.terms[0]?.id;
+    await markSold(sold, { soldAt: '2024-09-01' });
+    const premiums = () =>
+      ctx.sql.all('SELECT vehicle_id, expense_amount FROM expenses ORDER BY vehicle_id');
+    const before = await premiums();
+
+    const path = `/api/v1/insurance/${data.id}/terms/${termId}`;
+    for (const body of [
+      { totalCost: 1800, vehicleCoverage: { vehicleIds: [live, sold] } },
+      { totalCost: 1800 },
+    ]) {
+      const res = await ctx.authed('PUT', path, body);
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain('This car is archived');
+    }
+    expect(await premiums()).toEqual(before);
+  });
+
   test('unarchiving a car that is not archived is refused', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Active', model: 'Car', year: 2020 });
     expect((await ctx.authed('DELETE', `/api/v1/vehicles/${vehicleId}/archive`)).status).toBe(409);
