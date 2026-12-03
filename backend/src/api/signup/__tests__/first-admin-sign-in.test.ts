@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { appContext } from '../../../app-context';
 import { userProviders, users } from '../../../db/schema';
+import { assignServerRole } from '../../../permissions/grants';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
+import { DEMO_USER_EMAIL, DEMO_USER_ID } from '../../auth/demo-account';
 import type { OAuthProviderConfig } from '../../auth/providers/types';
+import { hasServerAdmin } from '../store';
 
 let ctx: TestApp;
 let githubAuthProvider: OAuthProviderConfig;
@@ -88,6 +91,19 @@ async function isAdmin(id: string): Promise<boolean> {
 }
 
 describe('a listed admin account on a server with no admin yet', () => {
+  test('a reserved account holding the admin role does not count as an admin', async () => {
+    await appContext()
+      .asyncDb.insert(users)
+      .values({ id: DEMO_USER_ID, email: DEMO_USER_EMAIL, displayName: 'Demo' });
+    await assignServerRole(appContext().asyncDb, DEMO_USER_ID, 'admin');
+    expect(await hasServerAdmin(appContext().asyncDb)).toBe(false);
+    config.adminEmails = ['boss@example.com'];
+    await addAccount('boss', 'boss@example.com');
+    await signInAs('boss', 'boss@example.com');
+    expect(await isAdmin('boss')).toBe(true);
+    expect(await hasServerAdmin(appContext().asyncDb)).toBe(true);
+  });
+
   test('becomes admin when it signs in with that verified email', async () => {
     config.adminEmails = ['boss@example.com'];
     await addAccount('boss', 'boss@example.com');

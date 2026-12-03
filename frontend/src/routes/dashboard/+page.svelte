@@ -47,7 +47,11 @@
 	import { IsMobile } from '#lib/hooks/is-mobile.svelte.ts';
 	import { costBucketColor } from '#lib/utils/cost-bucket.ts';
 	import { buildChartConfig } from '#lib/utils/chart-colors.ts';
-	import { formatCurrencyAxis, parseMonthToDate } from '#lib/utils/chart-formatters.ts';
+	import {
+		formatCurrencyAxis,
+		isInProgressPeriod,
+		parseMonthToDate
+	} from '#lib/utils/chart-formatters.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { expenseApi } from '#lib/services/expense-api.ts';
@@ -172,6 +176,9 @@
 			month: formatDateWith(m.date, { month: 'short' }),
 			amount: m.amount
 		}))
+	);
+	let trendPartial = $derived(
+		trendData[monthlyRunning.findIndex(m => isInProgressPeriod(m.date, 'month'))]?.month
 	);
 	let trendTicks = $derived(
 		trendData.map(m => m.month).filter((_, i) => (trendData.length - 1 - i) % 2 === 0)
@@ -462,6 +469,7 @@
 			y="amount"
 			series={trendSeries}
 			config={trendConfig}
+			partial={trendPartial}
 			yAxisFormat={formatCurrencyAxis}
 			xAxisProps={{ ticks: trendTicks, format: (v: string) => v }}
 			error={trendFailed ? "Couldn't load the monthly running costs." : null}

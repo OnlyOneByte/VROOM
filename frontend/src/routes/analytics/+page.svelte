@@ -263,30 +263,14 @@
 
 	{#if showTabs}
 		<Tabs.Root bind:value={activeTab} class="space-y-4 md:space-y-6">
-			<Tabs.List
-				class="w-full justify-start overflow-x-auto lg:grid {sharedCars.length > 0
-					? 'lg:grid-cols-6'
-					: 'lg:grid-cols-5'}"
-			>
-				<Tabs.Trigger value="explore" class="shrink-0 px-1.5 text-xs sm:px-3 sm:text-sm">
-					Explore
-				</Tabs.Trigger>
-				<Tabs.Trigger value="fuel-stats" class="shrink-0 px-1.5 text-xs sm:px-3 sm:text-sm">
-					Fuel & charging
-				</Tabs.Trigger>
-				<Tabs.Trigger value="cross-vehicle" class="shrink-0 px-1.5 text-xs sm:px-3 sm:text-sm">
-					Cross-vehicle
-				</Tabs.Trigger>
-				<Tabs.Trigger value="per-vehicle" class="shrink-0 px-1.5 text-xs sm:px-3 sm:text-sm">
-					Per-vehicle
-				</Tabs.Trigger>
-				<Tabs.Trigger value="year-end" class="shrink-0 px-1.5 text-xs sm:px-3 sm:text-sm">
-					Year in review
-				</Tabs.Trigger>
+			<Tabs.List class="flex w-full max-w-full justify-start overflow-x-auto sm:w-fit">
+				<Tabs.Trigger value="explore" class="shrink-0">Explore</Tabs.Trigger>
+				<Tabs.Trigger value="fuel-stats" class="shrink-0">Fuel & charging</Tabs.Trigger>
+				<Tabs.Trigger value="cross-vehicle" class="shrink-0">Cross-vehicle</Tabs.Trigger>
+				<Tabs.Trigger value="per-vehicle" class="shrink-0">Per-vehicle</Tabs.Trigger>
+				<Tabs.Trigger value="year-end" class="shrink-0">Year in review</Tabs.Trigger>
 				{#if sharedCars.length > 0}
-					<Tabs.Trigger value="drivers" class="shrink-0 px-1.5 text-xs sm:px-3 sm:text-sm">
-						Drivers
-					</Tabs.Trigger>
+					<Tabs.Trigger value="drivers" class="shrink-0">Drivers</Tabs.Trigger>
 				{/if}
 			</Tabs.List>
 

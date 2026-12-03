@@ -128,7 +128,13 @@ export async function hasServerAdmin(db: AsyncHandle): Promise<boolean> {
   const row = await db
     .select({ id: roleAssignments.id })
     .from(roleAssignments)
-    .where(and(eq(roleAssignments.roleId, builtInRoleId('admin')), isNull(roleAssignments.scopeId)))
+    .where(
+      and(
+        eq(roleAssignments.roleId, builtInRoleId('admin')),
+        isNull(roleAssignments.scopeId),
+        ne(roleAssignments.userId, DEMO_USER_ID)
+      )
+    )
     .limit(1)
     .then(firstRow);
   return row !== undefined;

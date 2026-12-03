@@ -11,6 +11,8 @@
 
 	let { open = $bindable(false), trigger, id, children }: Props = $props();
 
+	Popover.popoverPopup.load();
+
 	function focusTrigger(event: Event) {
 		if (!trigger?.isConnected) return;
 		event.preventDefault();

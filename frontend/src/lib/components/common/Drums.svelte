@@ -44,13 +44,14 @@
 		}).formatToParts(value);
 		const out: Cell[] = [];
 		for (const part of parts) {
-			if (part.type === 'group' || part.type === 'literal') continue;
+			if (part.type === 'literal') continue;
 			if (part.type === 'integer' || part.type === 'fraction') {
 				const kind = part.type === 'integer' ? 'digit' : 'cent';
 				for (const char of part.value) out.push({ key: '', char, kind, width: DIGIT_EM });
 			} else {
 				const text = part.value.trim();
 				if (text) out.push(sepCell(text));
+				else if (part.type === 'group') out.push(sepCell(' '));
 			}
 		}
 		return out.map((cell, i) => ({ ...cell, key: `${out.length - i}` }));
