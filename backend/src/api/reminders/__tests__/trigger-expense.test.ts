@@ -191,6 +191,28 @@ describe('expense-reminder trigger — split materialization', () => {
     }
   });
 
+  test('a split over an archived car books only the live car its own share', async () => {
+    const [live, sold] = await seedTwoVehicles();
+    const reminderId = await createOverdueExpenseReminder(live, {
+      vehicleIds: [live, sold],
+      expenseAmount: 100,
+      expenseSplitConfig: { method: 'even', vehicleIds: [live, sold] },
+    });
+    expect((await ctx.authed('PUT', `/api/v1/vehicles/${sold}/archive`, {})).status).toBe(200);
+
+    expect((await ctx.authed('POST', '/api/v1/reminders/trigger')).status).toBe(200);
+
+    const rows = await splitRowsForReminder(reminderId);
+    expect(rows.length).toBeGreaterThan(1);
+    expect(new Set(rows.map((r) => r.group_id)).size).toBe(rows.length);
+    for (const r of rows) {
+      expect(r.vehicle_id).toBe(live);
+      expect(r.expense_amount).toBe(5000);
+      expect(r.group_total).toBe(5000);
+      expect(r.split_method).toBe('even');
+    }
+  });
+
   test('a percentage-split expense reminder materializes shares by percentage, summing to the amount', async () => {
     const [v1, v2] = await seedTwoVehicles();
     const reminderId = await createOverdueExpenseReminder(v1, {

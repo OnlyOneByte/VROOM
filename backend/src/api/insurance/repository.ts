@@ -1,5 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, count, desc, eq, gt, inArray, lt, ne } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { insertionOrder } from '../../db/dialect';
@@ -10,12 +10,13 @@ import {
   insuranceTermVehicleSelectionOrder,
   insuranceTermVehicles,
   nextInsuranceTermVehiclePosition,
+  vehicles,
 } from '../../db/schema';
 import { DatabaseError, NotFoundError, ValidationError } from '../../errors';
 import { termBillingMonths } from '../../utils/calculations';
 import { chunk } from '../../utils/chunk';
 import { logger } from '../../utils/logger';
-import { requireVehiclesOwner } from '../../utils/vehicle-access';
+import { ARCHIVED_CAR_MESSAGE, requireVehiclesOwner } from '../../utils/vehicle-access';
 
 interface CreateTermInput {
   startDate: Date;
@@ -521,6 +522,13 @@ export class InsurancePolicyRepository {
         if (!storedTerm) {
           throw new NotFoundError('Term');
         }
+        const archivedCovered = await tx
+          .select({ id: vehicles.id })
+          .from(insuranceTermVehicles)
+          .innerJoin(vehicles, eq(vehicles.id, insuranceTermVehicles.vehicleId))
+          .where(and(eq(insuranceTermVehicles.termId, termId), isNotNull(vehicles.archivedAt)))
+          .limit(1);
+        if (archivedCovered.length > 0) throw new ValidationError(ARCHIVED_CAR_MESSAGE);
 
         const nextStartDate = termFields.startDate ?? storedTerm.startDate;
         const nextEndDate = termFields.endDate ?? storedTerm.endDate;
