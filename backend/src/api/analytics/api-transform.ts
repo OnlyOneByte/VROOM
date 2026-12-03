@@ -12,7 +12,6 @@ import type {
   QuickStatsData,
   VehicleExpensesData,
   VehicleTCOData,
-  YearEndData,
 } from './repository';
 
 export function quickStatsToApi(d: QuickStatsData, scale: number): QuickStatsData {
@@ -175,22 +174,6 @@ export function vehicleExpensesToApi(d: VehicleExpensesData, scale: number): Veh
     maintenanceCosts: d.maintenanceCosts.map((m) => ({ ...m, cost: c(m.cost) })),
     fuelEfficiencyAndCost: d.fuelEfficiencyAndCost.map((f) => ({ ...f, cost: c(f.cost) })),
     expenseBreakdown: d.expenseBreakdown.map((e) => ({ ...e, amount: c(e.amount) })),
-  };
-}
-
-export function yearEndToApi(d: YearEndData, scale: number): YearEndData {
-  const { major: c, majorOrNull: cn } = toMajor(scale);
-  return {
-    ...d,
-    totalSpent: c(d.totalSpent),
-    categoryBreakdown: d.categoryBreakdown.map((e) => ({ ...e, amount: c(e.amount) })),
-    biggestExpense: d.biggestExpense
-      ? { ...d.biggestExpense, amount: c(d.biggestExpense.amount) }
-      : null,
-    previousYearComparison: d.previousYearComparison
-      ? { ...d.previousYearComparison, totalSpent: c(d.previousYearComparison.totalSpent) }
-      : null,
-    costPerDistance: cn(d.costPerDistance),
   };
 }
 

@@ -212,10 +212,6 @@ export class VehicleShareRepository extends BaseRepository<VehicleShare, NewVehi
     return this.findGranted(eq(vehicleShares.vehicleId, vehicleId));
   }
 
-  findByOwnerWithUsage(ownerId: string): Promise<SharesWithUsage> {
-    return this.findGrantedWithUsage(eq(vehicleShares.ownerId, ownerId), ownerId);
-  }
-
   findByVehicleWithUsage(vehicleId: string, ownerId: string): Promise<SharesWithUsage> {
     return this.findGrantedWithUsage(eq(vehicleShares.vehicleId, vehicleId), ownerId);
   }

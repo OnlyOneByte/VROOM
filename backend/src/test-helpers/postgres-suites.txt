@@ -43,7 +43,6 @@ src/api/analytics/__tests__/summary-route.test.ts
 src/api/analytics/__tests__/summary.property.test.ts
 src/api/analytics/__tests__/unit-preference-validation-status.test.ts
 src/api/analytics/__tests__/vehicle-tco-zero-state.test.ts
-src/api/analytics/__tests__/year-end.property.test.ts
 src/api/assistant/__tests__/assistant-chat-route.test.ts
 src/api/assistant/__tests__/assistant-tool-roundtrip.test.ts
 src/api/audit/__tests__/audit-log.test.ts
@@ -183,7 +182,6 @@ src/api/photos/__tests__/photo-serve-conditional-get.test.ts
 src/api/photos/__tests__/photo-serve-headers.test.ts
 src/api/photos/__tests__/photo-service.property.test.ts
 src/api/photos/__tests__/photo-user-scoped.property.test.ts
-src/api/photos/__tests__/photos-http.test.ts
 src/api/photos/__tests__/photos-import-roundtrip.test.ts
 src/api/photos/__tests__/receipt-drafts-route.test.ts
 src/api/photos/__tests__/set-cover-entity-scope.test.ts

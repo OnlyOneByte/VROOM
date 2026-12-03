@@ -105,7 +105,7 @@ describe('POST /api/v1/shares answers the same way for every email', () => {
     await invite(vehicleId, 'nobody-here@example.com');
     await invite(vehicleId, 'known@example.com');
 
-    const res = await ctx.authed('GET', '/api/v1/shares/granted');
+    const res = await ctx.authed('GET', `/api/v1/shares/vehicle/${vehicleId}`);
     const granted = (await json<{ data: Record<string, unknown>[] }>(res)).data;
 
     const rows = granted.map((s) => [
@@ -144,7 +144,8 @@ describe('a pending invite attaches when that email signs up', () => {
   test('the new account receives the invite and the owner sees no change', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
     const { body } = await invite(vehicleId, 'later@example.com');
-    const grantedBefore = await (await ctx.authed('GET', '/api/v1/shares/granted')).text();
+    const ownerList = `/api/v1/shares/vehicle/${vehicleId}`;
+    const grantedBefore = await (await ctx.authed('GET', ownerList)).text();
 
     const { resolveNewUser } = await import('../../auth/routes');
     const result = await resolveNewUser('google', {
@@ -155,7 +156,7 @@ describe('a pending invite attaches when that email signs up', () => {
     if (!('userId' in result)) throw new Error('expected a new user');
 
     expect((await shareRow(body.data.id)).shared_with_id).toBe(result.userId);
-    expect(await (await ctx.authed('GET', '/api/v1/shares/granted')).text()).toBe(grantedBefore);
+    expect(await (await ctx.authed('GET', ownerList)).text()).toBe(grantedBefore);
   });
 });
 
