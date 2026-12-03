@@ -1207,14 +1207,13 @@ export class AnalyticsQueryRepository {
     const moneyMetric = ctx.query.metric === 'cost' || ctx.query.metric === 'costPerDistance';
     const last = buckets.length - 1;
     const now = Math.floor(Date.now() / 1000);
-    const bucketShares = buckets.map((b, i) =>
-      bucketShare(
-        { ...b, end: Math.max(b.start, Math.min(b.end, now)) },
-        ctx.query.interval,
-        ctx.timeZone,
-        { start: i === 0 && ctx.startRequested, end: i === last || b.end > now }
-      )
-    );
+    const bucketShares = buckets.map((b, i) => {
+      const inProgress = b.start <= now && now < b.end;
+      return bucketShare(inProgress ? { ...b, end: now } : b, ctx.query.interval, ctx.timeZone, {
+        start: i === 0 && ctx.startRequested,
+        end: i === last || inProgress,
+      });
+    });
     const filled = buckets.reduce(
       (sum, _, i) =>
         series.some((s) => (s.values[i] ?? 0) !== 0) ? sum + (bucketShares[i] ?? 1) : sum,

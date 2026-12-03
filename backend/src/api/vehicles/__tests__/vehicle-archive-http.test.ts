@@ -222,16 +222,20 @@ describe('archiving a car', () => {
   test('insurance analytics leave out an archived car unless it is asked for', async () => {
     const live = await seedVehicle(ctx, { make: 'Live', model: 'Car', year: 2021 });
     const sold = await seedVehicle(ctx, { make: 'Sold', model: 'Car', year: 2012 });
+    const gone = await seedVehicle(ctx, { make: 'Gone', model: 'Car', year: 2010 });
+    const day = (offset: number) =>
+      new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
     for (const [vehicleId, totalCost] of [
       [live, 1200],
       [sold, 2400],
+      [gone, 600],
     ] as const) {
       const policy = await ctx.authed('POST', '/api/v1/insurance', {
         company: `Acme ${totalCost}`,
         terms: [
           {
-            startDate: '2026-01-01',
-            endDate: '2027-12-31',
+            startDate: day(-200),
+            endDate: day(200),
             totalCost,
             vehicleCoverage: { vehicleIds: [vehicleId] },
           },
@@ -239,17 +243,24 @@ describe('archiving a car', () => {
       });
       expect(policy.status).toBe(201);
     }
-    await markSold(sold, { soldAt: '2026-06-01' });
+    expect((await ctx.authed('DELETE', `/api/v1/vehicles/${gone}`)).status).toBe(200);
+    await markSold(sold, { soldAt: day(-10) });
 
-    type Insurance = { vehicleDetails: { vehicleId: string; vehicleName: string }[] };
+    type Insurance = {
+      summary: { activePoliciesCount: number };
+      vehicleDetails: { vehicleId: string }[];
+    };
     const read = async (query = '') =>
       (
         await json<DataEnvelope<Insurance>>(
           await ctx.authed('GET', `/api/v1/analytics/insurance${query}`)
         )
-      ).data.vehicleDetails.map((d) => d.vehicleId);
-    expect(await read()).toEqual([live]);
-    expect(await read(`?vehicleIds=${sold}`)).toEqual([sold]);
+      ).data;
+    const all = await read();
+    expect(all.vehicleDetails.map((d) => d.vehicleId)).toEqual([live]);
+    expect(all.summary.activePoliciesCount).toBe(2);
+    const picked = await read(`?vehicleIds=${sold}`);
+    expect(picked.vehicleDetails.map((d) => d.vehicleId)).toEqual([sold]);
   });
 });
 

@@ -127,10 +127,22 @@ function termVehicleIds(
   return [...new Set(junctionRows.filter((j) => j.termId === termId).map((j) => j.vehicleId))];
 }
 
-function selectedShare(covered: string[], selected: ReadonlySet<string> | undefined): number {
-  if (!selected) return 1;
-  if (covered.length === 0) return 0;
-  return covered.filter((id) => selected.has(id)).length / covered.length;
+function keptVehicleIds(
+  covered: string[],
+  selected: ReadonlySet<string> | undefined,
+  excluded: ReadonlySet<string> | undefined
+): string[] {
+  return covered.filter((id) => (!selected || selected.has(id)) && !excluded?.has(id));
+}
+
+function selectedShare(
+  covered: string[],
+  selected: ReadonlySet<string> | undefined,
+  excluded?: ReadonlySet<string>
+): number {
+  if (!selected && !excluded?.size) return 1;
+  if (covered.length === 0) return selected ? 0 : 1;
+  return keptVehicleIds(covered, selected, excluded).length / covered.length;
 }
 
 function vehicleFilterCondition(
@@ -1399,7 +1411,8 @@ export class AnalyticsRepository {
     vehicleNameMap: Map<string, string>,
     calendar: Calendar,
     timeZone: string | undefined,
-    selected?: ReadonlySet<string>
+    selected?: ReadonlySet<string>,
+    excluded?: ReadonlySet<string>
   ): {
     vehicleDetails: InsuranceData['vehicleDetails'];
     totalMonthlyPremiums: number;
@@ -1429,7 +1442,11 @@ export class AnalyticsRepository {
         });
       const latestTerm = policyTerms[0];
       if (!latestTerm) continue;
-      const latestShare = selectedShare(termVehicleIds(junctionRows, latestTerm.id), selected);
+      const latestShare = selectedShare(
+        termVehicleIds(junctionRows, latestTerm.id),
+        selected,
+        excluded
+      );
       if (latestShare > 0) {
         this.accumulateMonthlyPremiums(
           monthlyMap,
@@ -1442,13 +1459,13 @@ export class AnalyticsRepository {
       const currentTerm = policyTerms.find((t) => isTermInForce(t, now, timeZone));
       if (!currentTerm) continue;
       const allCovered = termVehicleIds(junctionRows, currentTerm.id);
-      const share = selectedShare(allCovered, selected);
+      const share = selectedShare(allCovered, selected, excluded);
       if (share === 0) continue;
       currentPolicyIds.add(policy.id);
 
       const monthlyPremium = effectiveMonthlyPremium(currentTerm) * share;
       const annualPremium = monthlyPremium * 12;
-      const coveredVehicleIds = selected ? allCovered.filter((id) => selected.has(id)) : allCovered;
+      const coveredVehicleIds = keptVehicleIds(allCovered, selected, excluded);
 
       totalMonthlyPremiums += monthlyPremium;
       totalAnnualPremiums += annualPremium;
@@ -2238,13 +2255,18 @@ export class AnalyticsRepository {
         this.queryInsuranceRows(owners.map(([ownerId]) => ownerId)),
         ...owners.map(([ownerId]) => this.ownerVehicleNames(ownerId, preload)),
       ]);
-      if (!filter) {
-        const own = new Set(readable.filter((v) => v.ownerId === userId).map((v) => v.vehicleId));
-        const archived = held.get(userId)?.archivedVehicleIds ?? new Set<string>();
-        if ([...archived].some((id) => !own.has(id))) owners[0] = [userId, [...own]];
-      }
+      const own = new Set(readable.filter((v) => v.ownerId === userId).map((v) => v.vehicleId));
+      const archived = [...(held.get(userId)?.archivedVehicleIds ?? [])];
+      const outOfScope = filter ? undefined : new Set(archived.filter((id) => !own.has(id)));
       const parts = owners.map(([ownerId, ownerFilter], i) =>
-        this.insuranceFrom(ownerId, timeZone, ownerFilter, held.get(ownerId), names[i] ?? new Map())
+        this.insuranceFrom(
+          ownerId,
+          timeZone,
+          ownerFilter,
+          held.get(ownerId),
+          names[i] ?? new Map(),
+          ownerId === userId ? outOfScope : undefined
+        )
       );
       return mergeInsurance(parts);
     } catch (error) {
@@ -2351,7 +2373,8 @@ export class AnalyticsRepository {
     timeZone: string | undefined,
     filter: VehicleFilter,
     held: HeldInsurance | undefined,
-    vehicleNameMap: Map<string, string>
+    vehicleNameMap: Map<string, string>,
+    excluded?: ReadonlySet<string>
   ): InsuranceData {
     const calendar = zonedCalendar(timeZone);
     try {
@@ -2380,7 +2403,8 @@ export class AnalyticsRepository {
         vehicleNameMap,
         calendar,
         timeZone,
-        filter ? new Set(filter) : undefined
+        filter ? new Set(filter) : undefined,
+        excluded
       );
 
       return {
