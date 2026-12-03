@@ -1091,6 +1091,7 @@
 				</AlertDialogHeader>
 
 				{#if vehicle}
+					{@const metaName = getVehicleMetaName(vehicle)}
 					<Card class="bg-muted/50">
 						<CardContent class="p-4">
 							<div class="flex items-center gap-3">
@@ -1101,8 +1102,8 @@
 									<p class="font-medium">
 										{getVehicleDisplayName(vehicle)}
 									</p>
-									{#if getVehicleMetaName(vehicle)}
-										<p class="text-sm text-muted-foreground">{getVehicleMetaName(vehicle)}</p>
+									{#if metaName}
+										<p class="text-sm text-muted-foreground">{metaName}</p>
 									{/if}
 								</div>
 							</div>

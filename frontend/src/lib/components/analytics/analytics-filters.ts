@@ -129,6 +129,19 @@ export function carsLabel(cars: string[], names: Map<string, string>): string {
 	return `${picked.length} cars`;
 }
 
+export function carChipNames(
+	vehicles: Array<{ id: string; name: string; meta?: string }>
+): Map<string, string> {
+	const counts = new Map<string, number>();
+	for (const v of vehicles) counts.set(v.name, (counts.get(v.name) ?? 0) + 1);
+	return new Map(
+		vehicles.map(v => [
+			v.id,
+			v.meta && (counts.get(v.name) ?? 0) > 1 ? `${v.name} (${v.meta})` : v.name
+		])
+	);
+}
+
 export function previousPeriodLabel(filters: AnalyticsFilters): string {
 	if (filters.range === '3m' || filters.range === '12m' || filters.range === '24m') {
 		return `vs the ${PRESET_MONTHS[filters.range]} months before`;

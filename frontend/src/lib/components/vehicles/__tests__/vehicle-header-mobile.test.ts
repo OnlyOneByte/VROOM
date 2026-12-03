@@ -9,11 +9,10 @@ vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 const vehicle = { id: 'v1', year: 2020, make: 'Toyota', model: 'Camry' } as Vehicle;
 
 describe('VehicleHeader on phones', () => {
-	test('the placeholder tile is hidden below sm so the title keeps its width', () => {
+	test('with no cover photo there is no placeholder tile beside the title', () => {
 		const { container } = render(VehicleHeader, { vehicle, displayName: 'Daily Driver' });
 
-		const tile = container.querySelector('.bg-muted');
-		expect(tile).toHaveClass('hidden', 'sm:flex');
+		expect(container.querySelector('.bg-muted')).toBeNull();
 		expect(screen.getByRole('heading', { level: 1, name: 'Daily Driver' })).toBeInTheDocument();
 	});
 

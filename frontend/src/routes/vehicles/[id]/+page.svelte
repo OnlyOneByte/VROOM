@@ -60,6 +60,7 @@
 		getElectricEfficiencyLabel
 	} from '#lib/utils/units.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
+	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { hasActiveFilters as checkActiveFilters } from '#lib/utils/expense-filters.ts';
 	import { COMMON_MESSAGES, VEHICLE_MESSAGES } from '#lib/constants/messages.ts';
 	import { type TimePeriod } from '#lib/constants/time-periods.ts';
@@ -102,9 +103,16 @@
 	let vehicle = $state<Vehicle | null>(null);
 	let showingCachedVehicle = $state(false);
 	const TABS = ['overview', 'expenses', 'loan', 'odometer', 'insurance', 'trips', 'people'];
-	let activeTab = $state(
-		untrack(() => (data.tab && TABS.includes(data.tab) ? data.tab : 'overview'))
-	);
+	const tabFrom = (tab: string | null | undefined) =>
+		tab && TABS.includes(tab) ? tab : 'overview';
+	let activeTab = $state(untrack(() => tabFrom(data.tab)));
+	let tabInUrl = untrack(() => data.tab);
+	$effect.pre(() => {
+		const tab = data.tab;
+		if (tab === tabInUrl) return;
+		tabInUrl = tab;
+		untrack(() => (activeTab = tabFrom(tab)));
+	});
 	let visitedTabs = $state<Record<string, boolean>>({ overview: true });
 	let vehicleStatsData = $state<VehicleStats | null>(null);
 	const selectedStatsPeriod: TimePeriod = 'all';
@@ -451,6 +459,13 @@
 
 	$effect(() => {
 		visitedTabs[activeTab] = true;
+	});
+
+	$effect(() => {
+		appStore.setAddExpenseQuery(
+			showAddExpenseAction ? addExpenseHref.slice(addExpenseHref.indexOf('?')) : ''
+		);
+		return () => appStore.setAddExpenseQuery('');
 	});
 
 	let belowFold = $state(false);
@@ -1040,7 +1055,7 @@
 				{#if showAddExpenseAction}
 					<Button
 						size="lg"
-						class="max-sm:w-10 max-sm:has-[>svg]:px-0"
+						class="max-sm:w-10 max-sm:has-[>svg]:px-0 lg:hidden"
 						href={addExpenseHref}
 						aria-label="Add expense"
 					>
