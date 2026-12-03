@@ -636,6 +636,22 @@ describe('InsuranceTermForm renew mode', () => {
 		expect(showSuccess).toHaveBeenCalledWith('Term renewed successfully');
 	});
 
+	test('renewing leaves out a covered car that is no longer in the garage', async () => {
+		getPolicy.mockResolvedValue({
+			...POLICY,
+			termVehicleCoverage: [
+				{ termId: 't1', vehicleId: 'v2' },
+				{ termId: 't1', vehicleId: 'sold-car' }
+			]
+		});
+		await mount({ renewFrom: 't1' });
+		await type('start-date', '2026-06-01');
+		await type('end-date', '2027-06-01');
+		await clickSave();
+		const [, body] = addTerm.mock.calls[0] ?? [];
+		expect(body?.vehicleCoverage.vehicleIds).toEqual(['v2']);
+	});
+
 	test('an unknown renewFrom id falls back to an empty add form', async () => {
 		await mount({ renewFrom: 'missing' });
 		expect(screen.getByRole('heading', { name: 'Renew term' })).toBeInTheDocument();
