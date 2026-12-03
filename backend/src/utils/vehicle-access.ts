@@ -281,5 +281,11 @@ export function assertMayTouchFinancialExpense(
 
 export function sharedVehicleView<T extends Record<string, unknown>>(vehicle: T): T {
   const { financing: _financing, userId: _userId, ...rest } = vehicle;
-  return { ...rest, purchasePrice: null, salePrice: null, vin: null } as unknown as T;
+  return {
+    ...rest,
+    purchasePrice: null,
+    salePrice: null,
+    archiveNote: null,
+    vin: null,
+  } as unknown as T;
 }
