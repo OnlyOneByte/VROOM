@@ -91,4 +91,39 @@ describe('merge restore and an archived car', () => {
     expect(await count(sold)).toBe(0);
     expect(await count(live)).toBe(1);
   });
+
+  test('keeps a reminder that also covers an archived car, and its live car expenses', async () => {
+    const live = await seedVehicle(ctx, { make: 'Active', model: 'Car', year: 2020 });
+    const sold = await seedVehicle(ctx, { make: 'Sold', model: 'Car', year: 2015 });
+    const created = await ctx.authed('POST', '/api/v1/reminders', {
+      name: 'Monthly',
+      frequency: 'monthly',
+      startDate: '2024-01-15T00:00:00.000Z',
+      type: 'expense',
+      vehicleIds: [live, sold],
+      expenseCategory: 'financial',
+      expenseAmount: 100,
+    });
+    expect(created.status).toBe(201);
+    expect((await ctx.authed('POST', '/api/v1/reminders/trigger')).status).toBe(200);
+    const fromReminder = async () =>
+      (
+        (await ctx.sql.get(
+          "SELECT COUNT(*) AS n FROM expenses WHERE vehicle_id = ? AND source_type = 'reminder'",
+          [live]
+        )) as { n: number }
+      ).n;
+    const before = await fromReminder();
+    expect(before).toBeGreaterThan(0);
+
+    const { backupService } = await import('../backup');
+    const { restoreService } = await import('../restore');
+    const zip = await backupService.exportAsZip(ctx.user.id);
+    await ctx.sql.run('DELETE FROM expenses WHERE vehicle_id = ?', [live]);
+    expect((await ctx.authed('PUT', `/api/v1/vehicles/${sold}/archive`, {})).status).toBe(200);
+
+    const result = await restoreService.restoreFromBackup(ctx.user.id, zip, 'merge');
+    expect(result.success, JSON.stringify(result)).toBe(true);
+    expect(await fromReminder()).toBe(before);
+  });
 });

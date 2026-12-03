@@ -718,12 +718,8 @@ class RestoreService {
     }));
     const addedVehicles = await insert(vehicles, vehicleRows);
     const newCars = idsOf(addedVehicles);
-    const carOk = await this.withoutArchived(
-      tx,
-      await mine(vehicles, vehicles.id, vehicles.userId, vehicleRows, isOwner),
-      newCars,
-      merge
-    );
+    const carOwned = await mine(vehicles, vehicles.id, vehicles.userId, vehicleRows, isOwner);
+    const carOk = await this.withoutArchived(tx, new Set(carOwned), newCars, merge);
     const onCar = (row: Row): boolean => carOk.has(String(row.vehicleId));
     const ownCar = (owner: string): boolean => carOk.has(owner);
 
@@ -806,7 +802,7 @@ class RestoreService {
     }
     const reminderRows = this.keepMemberAuthors(
       gate(this.stampUserId(data.reminders, userId), (row) =>
-        (reminderVehicleIds.get(String(row.id)) ?? []).every((id) => carOk.has(id))
+        (reminderVehicleIds.get(String(row.id)) ?? []).every((id) => carOwned.has(id))
       ),
       consentedShares,
       (row) => reminderVehicleIds.get(String(row.id)) ?? ['']
