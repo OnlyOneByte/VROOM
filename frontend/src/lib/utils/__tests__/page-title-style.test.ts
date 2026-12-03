@@ -12,6 +12,7 @@ const TOP_LEVEL_PAGES = [
 	'routes/expenses/+page.svelte',
 	'routes/vehicles/+page.svelte',
 	'lib/components/vehicles/VehicleHeader.svelte',
+	'routes/vehicles/[id]/+page.svelte',
 	'routes/analytics/+page.svelte',
 	'routes/reminders/+page.svelte',
 	'routes/insurance/+page.svelte',
