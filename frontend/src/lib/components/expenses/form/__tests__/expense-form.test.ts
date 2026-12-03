@@ -123,6 +123,11 @@ async function type(id: string, value: string): Promise<void> {
 	await fireEvent.input(field(id), { target: { value } });
 }
 
+async function openDetails(): Promise<void> {
+	const toggle = screen.getByRole('button', { name: /More details/ });
+	if (toggle.getAttribute('aria-expanded') !== 'true') await fireEvent.click(toggle);
+}
+
 function errorText(id: string): string | null {
 	return document.getElementById(`${id}-error`)?.textContent?.trim() ?? null;
 }
@@ -347,6 +352,7 @@ describe('ExpenseForm create mode', () => {
 	test('a fuel expense keeps its heading levels in order', async () => {
 		await renderCreate();
 		await fireEvent.click(categoryButton('Fuel'));
+		await openDetails();
 
 		const levels = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6'), h =>
 			Number(h.tagName[1])
@@ -363,11 +369,13 @@ describe('ExpenseForm create mode', () => {
 		await fireEvent.click(categoryButton('Regulatory'));
 
 		expect(document.getElementById('volume')).toBeNull();
+		await openDetails();
 		expect(field('mileage').value).toBe('12000');
 	});
 
 	test('a mileage of 0 on a non-fuel expense is refused, not dropped', async () => {
 		await renderCreate({ preselectedCategory: 'misc', preselectedAmount: '12' });
+		await openDetails();
 		await type('mileage', '0');
 
 		await save();
@@ -382,6 +390,7 @@ describe('ExpenseForm create mode', () => {
 		});
 		await renderCreate({ preselectedCategory: 'misc', preselectedAmount: '12' });
 		await vi.waitFor(() => expect(getExpensesByVehicle).toHaveBeenCalledWith('v1', { limit: 100 }));
+		await openDetails();
 		await type('mileage', '40000');
 		await fireEvent.blur(field('mileage'));
 		await vi.waitFor(() => expect(errorText('mileage')).toMatch(/greater than 50,000/));
@@ -399,6 +408,7 @@ describe('ExpenseForm create mode', () => {
 
 	test('the mileage field keeps what the user types instead of rewriting it', async () => {
 		await renderCreate({ preselectedCategory: 'misc' });
+		await openDetails();
 		const input = field('mileage');
 		const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
 		const writes: string[] = [];
@@ -419,6 +429,7 @@ describe('ExpenseForm create mode', () => {
 
 	test('a split across vehicles asks for no mileage, since a split saves none', async () => {
 		await renderCreate({ preselectedCategory: 'maintenance' });
+		await openDetails();
 		expect(document.getElementById('mileage')).not.toBeNull();
 
 		await fireEvent.click(screen.getByLabelText('Split cost across vehicles'));
@@ -451,6 +462,7 @@ describe('ExpenseForm create mode', () => {
 		await renderCreate({ returnTo: '/vehicles/v1' });
 		await fireEvent.click(categoryButton('Maintenance'));
 		await type('amount', '120.50');
+		await openDetails();
 		await type('description', 'Brake pads');
 		await type('location', 'Main St Garage');
 		await type('mileage', '30500');
@@ -1221,6 +1233,7 @@ describe('ExpenseForm receipt scanning', () => {
 		});
 		await renderCreate({ preselectedCategory: 'misc', preselectedAmount: '12' });
 		await vi.waitFor(() => expect(getExpensesByVehicle).toHaveBeenCalledWith('v1', { limit: 100 }));
+		await openDetails();
 		await type('mileage', '40000');
 		await fireEvent.blur(field('mileage'));
 		await vi.waitFor(() => expect(errorText('mileage')).toMatch(/greater than 50,000/));
