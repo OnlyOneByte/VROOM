@@ -169,7 +169,6 @@ src/api/odometer/__tests__/recorded-at-today.test.ts
 src/api/odometer/__tests__/repository.property.test.ts
 src/api/odometer/__tests__/shared-odometer.test.ts
 src/api/odometer/__tests__/update-route.test.ts
-src/api/photos/__tests__/batch-by-entity-type.test.ts
 src/api/photos/__tests__/delete-files-after-rows.test.ts
 src/api/photos/__tests__/editor-upload-ownership.test.ts
 src/api/photos/__tests__/entity-ownership-gate.test.ts

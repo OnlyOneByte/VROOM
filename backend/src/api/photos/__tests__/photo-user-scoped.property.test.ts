@@ -101,20 +101,6 @@ describe('photo create stores userId and user-scoped queries work', () => {
       { numRuns: 20 }
     );
   });
-
-  test('findByUser with entityType filter works correctly', async () => {
-    await repo.create(makePhotoData(USER_A, 'vehicle', VEHICLE_A));
-    await repo.create(makePhotoData(USER_A, 'vehicle', VEHICLE_A));
-    await repo.create(makePhotoData(USER_A, 'expense', 'exp-1'));
-
-    const vehiclePhotos = await repo.findByUser(USER_A, 'vehicle');
-    const expensePhotos = await repo.findByUser(USER_A, 'expense');
-    const allPhotos = await repo.findByUser(USER_A);
-
-    expect(vehiclePhotos.length).toBe(2);
-    expect(expensePhotos.length).toBe(1);
-    expect(allPhotos.length).toBe(3);
-  });
 });
 
 describe('findByEntityPaginated is userId-scoped', () => {

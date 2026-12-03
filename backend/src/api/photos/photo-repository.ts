@@ -26,15 +26,11 @@ export const PHOTO_ENTITY_TABLES = {
 export class PhotoRepository {
   constructor(private db: AsyncAppDatabase) {}
 
-  async findByUser(userId: string, entityType?: string): Promise<Photo[]> {
-    const conditions = [eq(photos.userId, userId)];
-    if (entityType) {
-      conditions.push(eq(photos.entityType, entityType));
-    }
+  async findByUser(userId: string): Promise<Photo[]> {
     return this.db
       .select()
       .from(photos)
-      .where(and(...conditions))
+      .where(eq(photos.userId, userId))
       .orderBy(asc(photos.createdAt));
   }
 

@@ -556,7 +556,7 @@ describe('one vehicle with a short top-up: every average is total distance over 
     missedFillup: false,
   });
 
-  test('gas: quick stats, fuel stats, monthly consumption and year-end agree on 320 / 10.5', async () => {
+  test('gas: quick stats, fuel stats and monthly consumption agree on 320 / 10.5', async () => {
     await seedUser(testDb.sql, USER);
     await seedVehicle(testDb.sql, VEH_A);
     await seedExpense(testDb.sql, fill('a1', VEH_A.id, 10_000, 10, 5));
