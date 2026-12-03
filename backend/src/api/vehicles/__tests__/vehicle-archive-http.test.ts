@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import {
   createTestApp,
   type DataEnvelope,
@@ -186,6 +186,81 @@ describe('archiving a car', () => {
     );
     expect(after.data.salePrice).toBeNull();
     expect(after.data.totalCost).toBe(10000 + 40);
+  });
+
+  test('a sale price only offsets a purchase price the total counts', async () => {
+    const vehicleId = await seedVehicle(ctx, { make: 'Unpriced', model: 'Car', year: 2015 });
+    await ctx.authed('POST', '/api/v1/expenses', { ...FUEL, vehicleId });
+    await markSold(vehicleId, { soldAt: '2024-09-01', salePrice: 5000 });
+
+    const body = await json<DataEnvelope<{ totalCost: number; salePrice: number }>>(
+      await ctx.authed('GET', `/api/v1/analytics/vehicle-tco?vehicleId=${vehicleId}`)
+    );
+    expect(body.data.salePrice).toBe(5000);
+    expect(body.data.totalCost).toBe(40);
+  });
+
+  test('an archived car with no sale date stops its ownership at the archive date', async () => {
+    const vehicleId = await seedVehicle(ctx, {
+      make: 'Retired',
+      model: 'Car',
+      year: 2015,
+      extra: { purchasePrice: 10000, purchaseDate: '2023-01-01' },
+    });
+    setSystemTime(new Date('2024-01-01T12:00:00Z'));
+    try {
+      await markSold(vehicleId, {});
+    } finally {
+      setSystemTime();
+    }
+    const body = await json<DataEnvelope<{ ownershipMonths: number }>>(
+      await ctx.authed('GET', `/api/v1/analytics/vehicle-tco?vehicleId=${vehicleId}`)
+    );
+    expect(body.data.ownershipMonths).toBe(12);
+  });
+
+  test('insurance analytics leave out an archived car unless it is asked for', async () => {
+    const live = await seedVehicle(ctx, { make: 'Live', model: 'Car', year: 2021 });
+    const sold = await seedVehicle(ctx, { make: 'Sold', model: 'Car', year: 2012 });
+    const gone = await seedVehicle(ctx, { make: 'Gone', model: 'Car', year: 2010 });
+    const day = (offset: number) =>
+      new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+    for (const [vehicleId, totalCost] of [
+      [live, 1200],
+      [sold, 2400],
+      [gone, 600],
+    ] as const) {
+      const policy = await ctx.authed('POST', '/api/v1/insurance', {
+        company: `Acme ${totalCost}`,
+        terms: [
+          {
+            startDate: day(-200),
+            endDate: day(200),
+            totalCost,
+            vehicleCoverage: { vehicleIds: [vehicleId] },
+          },
+        ],
+      });
+      expect(policy.status).toBe(201);
+    }
+    expect((await ctx.authed('DELETE', `/api/v1/vehicles/${gone}`)).status).toBe(200);
+    await markSold(sold, { soldAt: day(-10) });
+
+    type Insurance = {
+      summary: { activePoliciesCount: number };
+      vehicleDetails: { vehicleId: string }[];
+    };
+    const read = async (query = '') =>
+      (
+        await json<DataEnvelope<Insurance>>(
+          await ctx.authed('GET', `/api/v1/analytics/insurance${query}`)
+        )
+      ).data;
+    const all = await read();
+    expect(all.vehicleDetails.map((d) => d.vehicleId)).toEqual([live]);
+    expect(all.summary.activePoliciesCount).toBe(2);
+    const picked = await read(`?vehicleIds=${sold}`);
+    expect(picked.vehicleDetails.map((d) => d.vehicleId)).toEqual([sold]);
   });
 });
 

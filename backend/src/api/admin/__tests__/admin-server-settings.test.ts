@@ -269,4 +269,26 @@ describe('changing server features', () => {
     ).toBe(403);
     expect(await auditRows()).toHaveLength(0);
   });
+
+  test('the sign-up rows show only to those who manage sign-up', async () => {
+    const reader = await createInvitee(ctx, 'settings-reader-signup');
+    const created = await ctx.authed('POST', '/api/v1/roles', {
+      scope: 'server',
+      name: 'Settings reader',
+      permissions: ['server.settings.read'],
+    });
+    const role = ((await created.json()) as { data: { id: string } }).data;
+    await ctx.authed('POST', '/api/v1/role-assignments', { userId: reader.id, roleId: role.id });
+    const names = async (res: Response) =>
+      ((await res.json()) as { data: { environment: { name: string }[] } }).data.environment.map(
+        (row) => row.name
+      );
+    const asReader = await names(await reader.request('GET', '/api/v1/admin/server-settings'));
+    expect(asReader).not.toContain('SIGNUP_MODE');
+    expect(asReader).not.toContain('SIGNUP_ALLOWED_DOMAINS');
+    expect(asReader).toContain('FRONTEND_URL');
+    const asAdmin = await names(await ctx.authed('GET', '/api/v1/admin/server-settings'));
+    expect(asAdmin).toContain('SIGNUP_MODE');
+    expect(asAdmin).toContain('SIGNUP_ALLOWED_DOMAINS');
+  });
 });
