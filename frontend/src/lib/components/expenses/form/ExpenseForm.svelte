@@ -208,6 +208,10 @@
 	const notesFields = import('./expense-form/ExpenseNotesFields.svelte');
 	let energyMode = $state<EnergyMode>('fuel');
 	let detailsOpen = $state(false);
+	let detailsMounted = $state(false);
+	$effect(() => {
+		if (detailsOpen) detailsMounted = true;
+	});
 
 	const quickAdd = $derived(!form.queuedExpense && !form.isGroupEditMode);
 	const editGrid = $derived(form.isEditMode && !quickAdd);
@@ -1017,7 +1021,9 @@
 								</span>
 							</CollapsibleTrigger>
 							<CollapsibleContent class="space-y-5 pt-5">
-								{@render detailsBody()}
+								{#if detailsOpen || detailsMounted}
+									{@render detailsBody()}
+								{/if}
 							</CollapsibleContent>
 						</Collapsible>
 					{/if}
