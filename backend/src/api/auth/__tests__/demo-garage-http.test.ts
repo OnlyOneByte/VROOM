@@ -279,9 +279,8 @@ describe('demo garage, on', () => {
     ]) {
       expect(`${path} ${(await send(cookie, 'GET', path)).status}`).toBe(`${path} 403`);
     }
-    for (const path of ['/api/v1/shares/received', '/api/v1/shares/granted']) {
-      expect(`${path} ${(await send(cookie, 'GET', path)).status}`).toBe(`${path} 200`);
-    }
+    const received = '/api/v1/shares/received';
+    expect(`${received} ${(await send(cookie, 'GET', received)).status}`).toBe(`${received} 200`);
     for (const path of [
       '/api/providers',
       '/API/V1/Providers',

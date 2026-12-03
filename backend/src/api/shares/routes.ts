@@ -415,17 +415,6 @@ async function withUsage(rows: SharesWithUsage): Promise<GrantedShare[]> {
   }));
 }
 
-routes.get('/granted', authorize(ownAccount), async (c) => {
-  const user = c.get('user');
-  const shares = await repos().vehicleShares.findByOwnerWithUsage(user.id);
-  const response: ApiResponse<GrantedShare[]> = {
-    success: true,
-    data: await withUsage(shares),
-    message: `Found ${shares.length} share${shares.length !== 1 ? 's' : ''}`,
-  };
-  return c.json(response);
-});
-
 routes.get(
   '/vehicle/:id',
   zValidator('param', commonSchemas.idParam),

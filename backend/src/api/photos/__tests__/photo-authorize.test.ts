@@ -118,8 +118,7 @@ describe('photos resolve through can() for every role', () => {
   test("another person's photos stay theirs", async () => {
     await seedCar(ctx, 'their-car', m.stranger.id);
     expect((await ctx.authed('GET', '/api/v1/vehicles/their-car/photos')).status).toBe(404);
-    const grouped = await m.stranger.request('GET', '/api/v1/photos?entityType=vehicle');
-    const body = (await grouped.json()) as { data: Record<string, unknown> };
-    expect(Object.keys(body.data)).not.toContain(CAR);
+    expect((await m.stranger.request('GET', `/api/v1/vehicles/${CAR}/photos`)).status).toBe(404);
+    expect((await m.stranger.request('GET', `/api/v1/photos/vehicle/${CAR}`)).status).toBe(404);
   });
 });
