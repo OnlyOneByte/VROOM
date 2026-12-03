@@ -112,7 +112,9 @@ describe('a stacked column chart, drawn for real', () => {
 				Number(full?.getAttribute('opacity'))
 			);
 		}
-		expect(container.textContent).toMatch(/Mar is still in progress, so its bar is\s+lighter/);
+		expect(container.textContent?.replace(/\s+/g, ' ')).toContain(
+			'Mar is still in progress, so its bar is lighter'
+		);
 	});
 
 	test('with no column in progress no segment is washed and there is no note', async () => {
