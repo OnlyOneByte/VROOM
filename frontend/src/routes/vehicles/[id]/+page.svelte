@@ -194,7 +194,13 @@
 	const loadPhotoCarousel = () => import('#lib/components/vehicles/VehiclePhotoCarousel.svelte');
 	const loadUploadDialog = () => import('#lib/components/common/MediaCaptureDialog.svelte');
 	const loadShareDialog = () => import('#lib/components/vehicles/ShareVehicleDialog.svelte');
-	const loadActionsMenu = () => import('#lib/components/vehicles/VehicleActionsMenu.svelte');
+	const loadActionsMenu = () => {
+		void import('#lib/components/ui/popover/popover-content.svelte').then(
+			({ popoverPopup }) => popoverPopup.load(),
+			() => {}
+		);
+		return import('#lib/components/vehicles/VehicleActionsMenu.svelte');
+	};
 	const loadOverviewModules = () =>
 		Promise.all([
 			import('#lib/components/dashboard/NeedsAttentionCard.svelte'),
