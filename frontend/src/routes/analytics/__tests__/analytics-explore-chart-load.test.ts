@@ -28,7 +28,7 @@ vi.mock('#lib/components/analytics/fuel/FuelStatsTab.svelte', () => ({ default: 
 vi.mock('#lib/components/analytics/explore/explore-bar-chart.ts', () => {
 	mocks.barRequested();
 	if (mocks.barFails) throw new Error('chunk failed to load');
-	return { AppBarChart: () => {} };
+	return { PlainBarChart: () => {} };
 });
 vi.mock('#lib/components/analytics/explore/explore-line-chart.ts', () => {
 	mocks.lineRequested();
