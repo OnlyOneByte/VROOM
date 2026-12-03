@@ -5,7 +5,7 @@ import {
 	VEHICLE_CAMRY,
 	VEHICLE_CIVIC,
 	addSessionCookie,
-	fulfillData,
+	fulfillVehicles,
 	mockApi
 } from './support/mock-api';
 import { AUGUST, MOCK_YEAR, mockAnalytics } from './support/mock-analytics';
@@ -426,7 +426,7 @@ test.describe('Analytics', () => {
 		).toBeVisible();
 	});
 
-	test('Include archived cars adds a sold car to the filter and the figures', async ({ page }) => {
+	test('Include archived cars lists a sold car and asks for its figures', async ({ page }) => {
 		await mockAnalytics(page);
 		const archived = {
 			...VEHICLE_CIVIC,
@@ -435,7 +435,7 @@ test.describe('Analytics', () => {
 		};
 		await page.route(
 			url => url.pathname === '/api/v1/vehicles',
-			route => fulfillData(route, [VEHICLE_CAMRY, archived])
+			route => fulfillVehicles(route, [VEHICLE_CAMRY, archived])
 		);
 		const asked: Array<string | null> = [];
 		await page.route(

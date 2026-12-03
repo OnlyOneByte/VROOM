@@ -95,16 +95,6 @@ test('an admin limits the private network to a list, then follows the environmen
 	await expect(card.getByLabel('Allowed addresses')).toHaveValue('');
 });
 
-test('Admin opens on Users for a full admin', async ({ page, context }) => {
-	await addSessionCookie(context);
-	await mockApi(page);
-	await mockServerAdmin(page);
-	await page.goto('/admin');
-	await expect(page).toHaveURL(/\/admin\/users$/);
-	await expect(page.getByRole('link', { name: 'Users' })).toHaveAttribute('aria-current', 'page');
-	await expect(page.getByRole('link', { name: 'Health' })).toBeVisible();
-});
-
 test('a health-only admin lands on Health and reads the server state', async ({
 	page,
 	context

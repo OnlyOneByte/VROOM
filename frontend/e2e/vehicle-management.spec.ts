@@ -6,6 +6,7 @@ import {
 	addSessionCookie,
 	fulfillData,
 	fulfillPage,
+	fulfillVehicles,
 	mockApi,
 	vehicleRules
 } from './support/mock-api';
@@ -207,7 +208,17 @@ test.describe('Adding a vehicle', () => {
 
 const ARCHIVED_RULES = vehicleRules(
 	'vehicle.read',
+	'vehicle.community.read',
+	'vehicle.driver_stats.read',
+	'vehicle.driver_stats.read_own',
 	'vehicle.expense.read',
+	'vehicle.financing.read',
+	'vehicle.insurance.read',
+	'vehicle.odometer.read',
+	'vehicle.photo.read',
+	'vehicle.reminder.read',
+	'vehicle.share.read',
+	'vehicle.trip.read',
 	'vehicle.archive',
 	'vehicle.delete',
 	'vehicle.share.manage'
@@ -216,21 +227,18 @@ const ARCHIVED_RULES = vehicleRules(
 async function mockArchiving(page: Page) {
 	const sent: unknown[] = [];
 	let sale: Record<string, unknown> | null = null;
-	const camry = () =>
-		sale
-			? {
-					...VEHICLE_CAMRY,
-					...sale,
-					archivedAt: '2026-11-20T12:00:00.000Z',
-					ownerCurrency: 'USD',
-					rules: ARCHIVED_RULES
-				}
-			: VEHICLE_CAMRY;
+	const archivedCamry = () => ({
+		...VEHICLE_CAMRY,
+		...sale,
+		archivedAt: '2026-11-20T12:00:00.000Z',
+		ownerCurrency: 'USD'
+	});
+	const camry = () => (sale ? { ...archivedCamry(), rules: ARCHIVED_RULES } : VEHICLE_CAMRY);
 	await page.route(
 		url => url.pathname === '/api/v1/vehicles',
 		route =>
 			route.request().method() === 'GET'
-				? fulfillData(route, [camry(), VEHICLE_CIVIC])
+				? fulfillVehicles(route, [camry(), VEHICLE_CIVIC])
 				: route.fallback()
 	);
 	await page.route(
@@ -244,10 +252,10 @@ async function mockArchiving(page: Page) {
 				const body = route.request().postDataJSON() as Record<string, unknown>;
 				sent.push(body);
 				sale = { soldAt: body['soldAt'], salePrice: body['salePrice'], archiveNote: body['note'] };
-			} else {
-				sale = null;
+				return fulfillData(route, archivedCamry());
 			}
-			return fulfillData(route, camry());
+			sale = null;
+			return fulfillData(route, { ...VEHICLE_CAMRY, ownerCurrency: 'USD' });
 		}
 	);
 	return sent;
