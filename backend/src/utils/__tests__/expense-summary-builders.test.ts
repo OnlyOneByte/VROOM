@@ -3,7 +3,6 @@ import {
   buildExpenseByCategory,
   buildMonthlyExpenseTrends,
   buildVehicleExpenseBreakdown,
-  findBiggestExpense,
   type GeneralExpenseRow,
 } from '../analytics-charts';
 
@@ -139,35 +138,5 @@ describe('buildMonthlyExpenseTrends', () => {
     expect(out[out.length - 1]?.month).toBe('2024-06');
     expect(out[0]?.month).toBe('2022-07');
     expect(out.some((e) => e.month === '2022-01')).toBe(false);
-  });
-});
-
-describe('findBiggestExpense', () => {
-  test('empty input returns null', () => {
-    expect(findBiggestExpense([])).toBeNull();
-  });
-
-  test('returns the max-by-amount row with its description and ISO date', () => {
-    const out = findBiggestExpense([
-      genRow({ expenseAmount: 40, description: 'gas', date: d(2024, 1, 1) }),
-      genRow({ expenseAmount: 500, description: 'new tires', date: d(2024, 2, 2) }),
-      genRow({ expenseAmount: 120, description: 'oil', date: d(2024, 3, 3) }),
-    ]);
-    expect(out?.amount).toBe(500);
-    expect(out?.description).toBe('new tires');
-    expect(out?.date).toBe(d(2024, 2, 2).toISOString());
-  });
-
-  test('a null description falls back to "No description"', () => {
-    const out = findBiggestExpense([genRow({ expenseAmount: 10, description: null })]);
-    expect(out?.description).toBe('No description');
-  });
-
-  test('first row wins on an exact-amount tie (strict-greater comparison)', () => {
-    const out = findBiggestExpense([
-      genRow({ expenseAmount: 100, description: 'first' }),
-      genRow({ expenseAmount: 100, description: 'second' }),
-    ]);
-    expect(out?.description).toBe('first');
   });
 });

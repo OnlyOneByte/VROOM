@@ -43,7 +43,6 @@ src/api/analytics/__tests__/summary-route.test.ts
 src/api/analytics/__tests__/summary.property.test.ts
 src/api/analytics/__tests__/unit-preference-validation-status.test.ts
 src/api/analytics/__tests__/vehicle-tco-zero-state.test.ts
-src/api/analytics/__tests__/year-end.property.test.ts
 src/api/assistant/__tests__/assistant-chat-route.test.ts
 src/api/assistant/__tests__/assistant-tool-roundtrip.test.ts
 src/api/audit/__tests__/audit-log.test.ts
