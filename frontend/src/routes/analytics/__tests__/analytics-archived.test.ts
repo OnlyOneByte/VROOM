@@ -4,8 +4,18 @@ import { render, screen, waitFor } from '@testing-library/svelte';
 const mocks = vi.hoisted(() => ({
 	url: new URL('https://vroom.test/analytics'),
 	goto: vi.fn(),
-	getSummary: vi.fn()
+	getSummary: vi.fn(),
+	vehicles: [] as Array<Record<string, unknown>>
 }));
+
+const CIVIC = { id: 'civic', year: 2019, make: 'Honda', model: 'Civic' };
+const SOLD = {
+	id: 'sold',
+	year: 2012,
+	make: 'Ford',
+	model: 'Focus',
+	archivedAt: '2026-09-02T12:00:00.000Z'
+};
 
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: { getExpenseCount: () => Promise.resolve(1) }
@@ -25,17 +35,7 @@ vi.mock('#lib/components/analytics/explore/ExploreTab.svelte', async () => ({
 }));
 vi.mock('#lib/services/vehicle-api.ts', () => ({
 	vehicleApi: {
-		getVehicles: () =>
-			Promise.resolve([
-				{ id: 'civic', year: 2019, make: 'Honda', model: 'Civic' },
-				{
-					id: 'sold',
-					year: 2012,
-					make: 'Ford',
-					model: 'Focus',
-					archivedAt: '2026-09-02T12:00:00.000Z'
-				}
-			])
+		getVehicles: () => Promise.resolve(mocks.vehicles)
 	}
 }));
 vi.mock('#lib/services/analytics-api.ts', () => ({
@@ -64,6 +64,7 @@ beforeEach(() => {
 	mocks.goto.mockReset();
 	mocks.getSummary.mockReset();
 	mocks.getSummary.mockResolvedValue(SUMMARY);
+	mocks.vehicles = [CIVIC, SOLD];
 });
 
 describe('archived cars in analytics', () => {
@@ -90,5 +91,32 @@ describe('archived cars in analytics', () => {
 
 		await waitFor(() => expect(lastSummaryCars()).toEqual(['sold']));
 		expect(mocks.goto).not.toHaveBeenCalled();
+	});
+
+	test('when every car is archived, the empty state offers to include them', async () => {
+		mocks.vehicles = [SOLD];
+		mocks.url = new URL('https://vroom.test/analytics');
+		mocks.getSummary.mockResolvedValue({
+			...SUMMARY,
+			quickStats: { ...SUMMARY.quickStats, vehicleCount: 0 }
+		});
+		render(Page);
+
+		expect(await screen.findByRole('heading', { name: 'Every car is archived' })).toBeTruthy();
+		expect(screen.queryByRole('heading', { name: 'Add a vehicle first' })).toBeNull();
+		(await screen.findByRole('button', { name: 'Include archived cars' })).click();
+		await waitFor(() => expect(String(mocks.goto.mock.calls.at(-1)?.[0])).toContain('archived=1'));
+	});
+
+	test('with no cars at all, the add-a-vehicle empty state stays', async () => {
+		mocks.vehicles = [];
+		mocks.url = new URL('https://vroom.test/analytics');
+		mocks.getSummary.mockResolvedValue({
+			...SUMMARY,
+			quickStats: { ...SUMMARY.quickStats, vehicleCount: 0 }
+		});
+		render(Page);
+
+		expect(await screen.findByRole('heading', { name: 'Add a vehicle first' })).toBeTruthy();
 	});
 });

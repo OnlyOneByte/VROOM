@@ -46,11 +46,13 @@
 		vehicleColors?: Record<string, string>;
 		hiddenFinancials?: ReadonlySet<string>;
 		rangeText?: string;
+		includeArchived?: boolean;
 	}
 
 	let {
 		dateRange = getDefaultDateRange(),
 		preferredVehicleId,
+		includeArchived = false,
 		filterLabel,
 		onClearFilters,
 		vehicleColors,
@@ -58,7 +60,8 @@
 		rangeText = 'Last 12 months'
 	}: Props = $props();
 
-	let vehicles = $state<Vehicle[]>([]);
+	let allVehicles = $state<Vehicle[]>([]);
+	let vehicles = $derived(includeArchived ? allVehicles : allVehicles.filter(v => !v.archivedAt));
 	let selectedVehicleId = $state<string>('');
 	let health = $state<VehicleHealthResponse | null>(null);
 	let tco = $state<VehicleTCOResponse | null>(null);
@@ -76,7 +79,7 @@
 	async function loadVehicles() {
 		try {
 			isLoadingVehicles = true;
-			vehicles = await vehicleApi.getVehicles({ includeShared: true });
+			allVehicles = await vehicleApi.getVehicles({ includeShared: true, includeArchived: true });
 			vehiclesLoadError = null;
 		} catch (e) {
 			vehiclesLoadError = userFacingErrorMessage(e);
@@ -288,6 +291,9 @@
 						style:background-color={vehicleColors?.[vehicle.id] ?? 'var(--chart-1)'}
 					></span>
 					{carName(vehicle)}
+					{#if vehicle.archivedAt}
+						<span class="font-normal {selected ? '' : 'text-muted-foreground'}">· archived</span>
+					{/if}
 				</button>
 			{/each}
 		</div>
