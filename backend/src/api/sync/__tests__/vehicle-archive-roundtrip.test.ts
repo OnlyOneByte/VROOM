@@ -103,6 +103,7 @@ describe('merge restore and an archived car', () => {
       vehicleIds: [live, sold],
       expenseCategory: 'financial',
       expenseAmount: 100,
+      expenseSplitConfig: { method: 'even', vehicleIds: [live, sold] },
     });
     expect(created.status).toBe(201);
     expect((await ctx.authed('POST', '/api/v1/reminders/trigger')).status).toBe(200);
@@ -119,11 +120,40 @@ describe('merge restore and an archived car', () => {
     const { backupService } = await import('../backup');
     const { restoreService } = await import('../restore');
     const zip = await backupService.exportAsZip(ctx.user.id);
-    await ctx.sql.run('DELETE FROM expenses WHERE vehicle_id = ?', [live]);
+    await ctx.sql.run('DELETE FROM expenses');
     expect((await ctx.authed('PUT', `/api/v1/vehicles/${sold}/archive`, {})).status).toBe(200);
 
     const result = await restoreService.restoreFromBackup(ctx.user.id, zip, 'merge');
     expect(result.success, JSON.stringify(result)).toBe(true);
     expect(await fromReminder()).toBe(before);
+    const onSold = (await ctx.sql.get('SELECT COUNT(*) AS n FROM expenses WHERE vehicle_id = ?', [
+      sold,
+    ])) as { n: number };
+    expect(onSold.n).toBe(0);
+  });
+
+  test('does not bring back a reminder whose only car is now archived', async () => {
+    const sold = await seedVehicle(ctx, { make: 'Sold', model: 'Car', year: 2015 });
+    const created = await ctx.authed('POST', '/api/v1/reminders', {
+      name: 'Only sold',
+      frequency: 'monthly',
+      startDate: '2030-01-15T00:00:00.000Z',
+      type: 'notification',
+      vehicleIds: [sold],
+    });
+    const body = await json<DataEnvelope<{ reminder: { id: string } }>>(created);
+    expect(created.status).toBe(201);
+    const { backupService } = await import('../backup');
+    const { restoreService } = await import('../restore');
+    const zip = await backupService.exportAsZip(ctx.user.id);
+    expect(
+      (await ctx.authed('DELETE', `/api/v1/reminders/${body.data.reminder.id}`)).status
+    ).toBe(200);
+    expect((await ctx.authed('PUT', `/api/v1/vehicles/${sold}/archive`, {})).status).toBe(200);
+
+    const result = await restoreService.restoreFromBackup(ctx.user.id, zip, 'merge');
+    expect(result.success, JSON.stringify(result)).toBe(true);
+    const rows = (await ctx.sql.get('SELECT COUNT(*) AS n FROM reminders', [])) as { n: number };
+    expect(rows.n).toBe(0);
   });
 });

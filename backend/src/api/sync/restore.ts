@@ -801,9 +801,10 @@ class RestoreService {
       reminderVehicleIds.set(id, [...(reminderVehicleIds.get(id) ?? []), String(link.vehicleId)]);
     }
     const reminderRows = this.keepMemberAuthors(
-      gate(this.stampUserId(data.reminders, userId), (row) =>
-        (reminderVehicleIds.get(String(row.id)) ?? []).every((id) => carOwned.has(id))
-      ),
+      gate(this.stampUserId(data.reminders, userId), (row) => {
+        const ids = reminderVehicleIds.get(String(row.id)) ?? [];
+        return ids.every((id) => carOwned.has(id)) && (ids.length === 0 || ids.some(ownCar));
+      }),
       consentedShares,
       (row) => reminderVehicleIds.get(String(row.id)) ?? ['']
     );
