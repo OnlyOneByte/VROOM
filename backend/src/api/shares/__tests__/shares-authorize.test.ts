@@ -38,7 +38,7 @@ describe('share management resolves through can() for every role', () => {
     const res = await invite(m.coOwner.request, 'friend@example.com');
     expect(res.status).toBe(201);
     const granted = await json<DataEnvelope<{ invitedEmail: string }[]>>(
-      await ctx.authed('GET', '/api/v1/shares/granted')
+      await ctx.authed('GET', `/api/v1/shares/vehicle/${CAR}`)
     );
     expect(granted.data.map((s) => s.invitedEmail)).toContain('friend@example.com');
 

@@ -1,6 +1,6 @@
 import { and, asc, eq, gte, inArray, isNotNull, lt, or, type SQL, sql } from 'drizzle-orm';
 import type { AsyncAppDatabase } from '../../db/async-sqlite';
-import { insertionOrder, sqlFalse, sumNum } from '../../db/dialect';
+import { insertionOrder, sqlFalse } from '../../db/dialect';
 import {
   expenses,
   type InsurancePolicy,
@@ -41,7 +41,6 @@ import {
   computeMileageScore,
   computeMonthlySpend,
   computeMpgAndCostPerMile,
-  computePreviousYearComparison,
   computeRegularityScore,
   DAY_NAMES,
   effectiveMonthlyPremium,
@@ -49,7 +48,6 @@ import {
   type FuelEfficiencyPoint,
   type FuelExpenseRow,
   type FuelRow,
-  findBiggestExpense,
   type GeneralExpenseRow,
   isChargeSession,
   isFillup,
@@ -574,20 +572,6 @@ export interface VehicleExpensesData {
   expenseBreakdown: Array<{ category: string; amount: number }>;
 }
 
-export interface YearEndData {
-  year: number;
-  totalSpent: number;
-  categoryBreakdown: Array<{ category: string; amount: number; percentage: number }>;
-  efficiencyTrend: Array<{ month: string; efficiency: number }>;
-  biggestExpense: { description: string; amount: number; date: string } | null;
-  previousYearComparison: { totalSpent: number; percentageChange: number } | null;
-  vehicleCount: number;
-  totalDistance: number;
-  avgEfficiency: number | null;
-  costPerDistance: number | null;
-  units: { distanceUnit: string; volumeUnit: string; chargeUnit: string };
-}
-
 interface DateRange {
   start: number;
   end: number;
@@ -1040,28 +1024,6 @@ export class AnalyticsRepository {
     });
   }
 
-  private buildEfficiencyTrend(
-    fuelRows: FuelExpenseRow[],
-    convert: FleetUnitConverter
-  ): Array<{ month: string; efficiency: number }> {
-    const monthMap = new Map<string, EfficiencyTotals>();
-
-    for (const interval of this.efficiencyIntervals(fuelRows, convert)) {
-      const month = toMonthKey(new Date(interval.date), convert.calendar);
-      const totals = monthMap.get(month) ?? emptyTotals();
-      addInterval(totals, interval);
-      monthMap.set(month, totals);
-    }
-
-    return Array.from(monthMap.entries())
-      .sort(([a], [b]) => a.localeCompare(b))
-      .slice(-12)
-      .map(([month, totals]) => ({
-        month,
-        efficiency: pooledEfficiency(totals) ?? 0,
-      }));
-  }
-
   private buildFuelEfficiencyComparison(
     fuelRows: FuelExpenseRow[],
     vehicleNameMap: Map<string, string>,
@@ -1207,21 +1169,6 @@ export class AnalyticsRepository {
       .from(expenses)
       .where(and(...conditions))
       .orderBy(asc(expenses.date), asc(expenses.mileage), asc(expenses.id));
-  }
-
-  private async queryTotalSpending(
-    userId: string,
-    year: number,
-    calendar: Calendar
-  ): Promise<number> {
-    const { start: yearStart, end: yearEnd } = calendarYearRange(year, calendar);
-    const result = await this.db
-      .select({ total: sumNum(expenses.expenseAmount) })
-      .from(expenses)
-      .where(
-        and(eq(expenses.userId, userId), gte(expenses.date, yearStart), lt(expenses.date, yearEnd))
-      );
-    return result[0]?.total ?? 0;
   }
 
   private buildOdometerProgression(
@@ -2575,54 +2522,6 @@ export class AnalyticsRepository {
         error: error instanceof Error ? error.message : String(error),
       });
       throw new DatabaseError('Failed to compute vehicle expenses', error);
-    }
-  }
-
-  async getYearEnd(userId: string, year: number, timeZone?: string): Promise<YearEndData> {
-    const calendar = zonedCalendar(timeZone);
-    try {
-      const { start: yearStart, end: yearEnd } = calendarYearRange(year, calendar);
-      const yearRange: DateRange = {
-        start: Math.floor(yearStart.getTime() / 1000),
-        end: Math.floor(yearEnd.getTime() / 1000),
-      };
-      const [vehicleNameMap, allExpenses, fuelRows, prevTotalSpent, userUnits, vehicleUnitsMap] =
-        await Promise.all([
-          this.queryVehicleNameMap(userId),
-          this.queryAllExpenses(userId, yearRange),
-          this.queryFuelExpenses(userId, yearRange),
-          this.queryTotalSpending(userId, year - 1, calendar),
-          this.getUserUnits(userId),
-          this.getAllVehicleUnits(userId),
-        ]);
-
-      const totalSpent = allExpenses.reduce((s, e) => s + e.expenseAmount, 0);
-      const convert = this.fleetUnitConverter(vehicleUnitsMap, userUnits, zonedCalendar(timeZone));
-      const totalDistance = this.computeTotalDistance(fuelRows, convert);
-      const avgEfficiency = this.computeAverageEfficiency(fuelRows, convert);
-      const efficiencyTrend = this.buildEfficiencyTrend(fuelRows, convert);
-
-      return {
-        year,
-        totalSpent,
-        categoryBreakdown: buildExpenseByCategory(allExpenses),
-        efficiencyTrend,
-        biggestExpense: findBiggestExpense(allExpenses),
-        previousYearComparison: computePreviousYearComparison(totalSpent, prevTotalSpent),
-        vehicleCount: vehicleNameMap.size,
-        totalDistance,
-        avgEfficiency,
-        costPerDistance: this.costPerDistance(allExpenses, convert, fuelRows),
-        units: { ...userUnits },
-      };
-    } catch (error) {
-      if (error instanceof ValidationError) throw error;
-      logger.error('Failed to compute year-end summary', {
-        userId,
-        year,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      throw new DatabaseError('Failed to compute year-end summary', error);
     }
   }
 

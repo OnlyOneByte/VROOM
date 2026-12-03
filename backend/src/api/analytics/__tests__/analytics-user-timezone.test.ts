@@ -88,13 +88,6 @@ describe('analytics bucket a UTC+13 user by their own calendar when timeZone is 
     expect(utc.monthlyExpenseTrends.map((m) => m.month)).toEqual(['2024-12']);
   });
 
-  test('the year-end report for 2025 includes the Jan 1 fill-up', async () => {
-    const local = await repo.getYearEnd(USER.id, 2025, AUCKLAND);
-    expect(local.totalSpent).toBe(6000);
-    const utc = await repo.getYearEnd(USER.id, 2025);
-    expect(utc.totalSpent).toBe(0);
-  });
-
   test('an insurance term starting on local Jan 1 charts from January', async () => {
     await seedInsurancePolicy(testDb.sql, {
       id: 'pol-nz',

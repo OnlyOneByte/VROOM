@@ -87,7 +87,6 @@ async function captureGarage(ctx: TestApp): Promise<Record<string, unknown>> {
     `/analytics/cross-vehicle?${range}`,
     '/analytics/financing?timeZone=UTC',
     '/analytics/insurance?timeZone=UTC',
-    '/analytics/year-end?year=2025&timeZone=UTC',
     `/analytics/insights?start=${start}&end=${end}&timeZone=UTC`,
     ...['cost', 'costPerDistance'].flatMap((metric) =>
       ['none', 'vehicle', 'category'].map(

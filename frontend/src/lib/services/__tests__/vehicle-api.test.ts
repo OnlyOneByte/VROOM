@@ -141,12 +141,9 @@ describe('vehicleApi request shapes', () => {
 		});
 	});
 
-	test('getAllVehiclePhotos and setCoverPhoto hit their endpoints', async () => {
-		get.mockResolvedValueOnce({ v1: [] });
+	test('setCoverPhoto hits its endpoint', async () => {
 		put.mockResolvedValueOnce({ id: 'p1' });
-		await expect(vehicleApi.getAllVehiclePhotos()).resolves.toEqual({ v1: [] });
 		await vehicleApi.setCoverPhoto('v1', 'p1');
-		expect(get).toHaveBeenCalledWith('/photos?entityType=vehicle');
 		expect(put).toHaveBeenCalledWith('/vehicles/v1/photos/p1/cover');
 	});
 

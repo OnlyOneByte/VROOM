@@ -14,7 +14,6 @@ import {
   vehicleOrOwnAccount,
 } from '../../permissions/authorize';
 import { carAtCheck, memberCarsAtCheck } from '../../permissions/grants';
-import { calendarParts, zonedCalendar } from '../../utils/analytics-charts';
 import { DEFAULT_LOCALE, isValidLocale } from '../../utils/money';
 import { isValidTimeZone } from '../../utils/time-zone';
 import { zValidator } from '../../utils/validation';
@@ -39,7 +38,6 @@ import {
   quickStatsToApi,
   vehicleExpensesToApi,
   vehicleTcoToApi,
-  yearEndToApi,
 } from './api-transform';
 import {
   isValidQueryCombination,
@@ -111,11 +109,6 @@ function startBeforeEnd(range: { startDate: number; endDate: number }): boolean 
 }
 
 const RANGE_ORDER_ERROR = { message: 'startDate must be before endDate', path: ['endDate'] };
-
-const yearQuerySchema = z.object({
-  year,
-  timeZone,
-});
 
 const vehicleIdQuerySchema = z.object({
   vehicleId: z.string(),
@@ -608,17 +601,6 @@ routes.get(
     });
   }
 );
-
-routes.get('/year-end', zValidator('query', yearQuerySchema), authorize(ownAccount), async (c) => {
-  const user = c.get('user');
-  const { year, timeZone } = c.req.valid('query');
-  const currentYear = year ?? calendarParts(new Date(), zonedCalendar(timeZone)).year;
-  const data = await repos().analytics.getYearEnd(user.id, currentYear, timeZone);
-  return c.json({
-    success: true,
-    data: yearEndToApi(data, await repos().preferences.moneyScale(user.id)),
-  });
-});
 
 routes.get(
   '/fuel-efficiency',
