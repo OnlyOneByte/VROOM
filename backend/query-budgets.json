@@ -38,6 +38,8 @@
     "POST /api/v1/financing/vehicles/:vehicleId/financing": { "sqlite": 4, "postgres": 4, "detached": 4 },
     "POST /api/v1/shares": { "sqlite": 4, "postgres": 4, "detached": 4 },
     "POST /api/v1/sync": { "sqlite": 4, "postgres": 4, "detached": 3 },
+    "PUT /api/v1/vehicles/:id/archive": { "sqlite": 2, "postgres": 2, "detached": 3 },
+    "DELETE /api/v1/vehicles/:id/archive": { "sqlite": 3, "postgres": 3, "detached": 3 },
     "DELETE /api/v1/vehicles/:id": { "sqlite": 25, "postgres": 5, "detached": 4 }
   }
 }

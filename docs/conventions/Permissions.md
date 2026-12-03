@@ -41,7 +41,7 @@ Each descriptor carries:
 |---|---|---|
 | `label` | required | The sentence the role table and the share dialog show. Write it for a person, not a developer |
 | `scope` | required | Must match the first segment of the id |
-| `grantable` | `true` | `false` for permissions only the vehicle owner holds (`vehicle.delete`, `vehicle.transfer`). No role or override can grant them |
+| `grantable` | `true` | `false` for permissions only the vehicle owner holds (`vehicle.delete`, `vehicle.archive`, `vehicle.transfer`). No role or override can grant them |
 | `implies` | `[]` | Permissions this one includes. Every `write` implies the `read` on the same resource |
 | `sensitive` | `false` | `true` for data people expect to stay private (`vehicle.financing.read`, `vehicle.insurance.read`, `vehicle.driver_stats.read`) |
 
@@ -98,7 +98,9 @@ edited or deleted; the built-in keys are reserved, and a role's scope never chan
 2. The scope chain: server and the actor's own account resolve at server scope; a vehicle only at
    that vehicle. Another person's account → not found.
 3. The vehicle owner holds every vehicle permission, overrides ignored. Without an accepted share
-   → not found. A non-grantable permission → forbidden.
+   → not found. A non-grantable permission → forbidden. An archived (sold) car is read-only for
+   everyone: only `read` and `read_own` permissions remain, plus `vehicle.archive`,
+   `vehicle.delete` and `vehicle.share.manage` for its owner.
 4. CASL, with later rules winning: one `can` per role permission, then one per allow override,
    then one `cannot` per deny override on the denied permission and every permission that implies
    it. Roles and overrides are closed under `implies`, so a deny on `read` also blocks `write`,

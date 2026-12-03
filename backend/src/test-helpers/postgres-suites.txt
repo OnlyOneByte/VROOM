@@ -365,6 +365,7 @@ src/api/sync/__tests__/sync-status-provider-attention.test.ts
 src/api/sync/__tests__/theme-preference-roundtrip.test.ts
 src/api/sync/__tests__/trips-roundtrip.test.ts
 src/api/sync/__tests__/unified-restore.test.ts
+src/api/sync/__tests__/vehicle-archive-roundtrip.test.ts
 src/api/sync/__tests__/vehicle-kind-roundtrip.test.ts
 src/api/sync/__tests__/vehicle-shares-roundtrip.test.ts
 src/api/trips/__tests__/entry-actions-parity.test.ts
@@ -384,6 +385,7 @@ src/api/vehicles/__tests__/delete-vehicle-split-group.test.ts
 src/api/vehicles/__tests__/shared-fleet-list.test.ts
 src/api/vehicles/__tests__/shared-list-financial-flag.test.ts
 src/api/vehicles/__tests__/unit-change-confirm.test.ts
+src/api/vehicles/__tests__/vehicle-archive-http.test.ts
 src/api/vehicles/__tests__/vehicle-delete-cascade.test.ts
 src/api/vehicles/__tests__/vehicle-kind-http.test.ts
 src/api/vehicles/__tests__/vehicle-photo-routes-http.test.ts

@@ -371,7 +371,11 @@ routes.get(
   async (c) => {
     const user = c.get('user');
     const query = c.req.valid('query');
-    const { scope, coverage, preload } = await queryScope(c, query.vehicleIds, query.includeArchived);
+    const { scope, coverage, preload } = await queryScope(
+      c,
+      query.vehicleIds,
+      query.includeArchived
+    );
     const data = await repos().analyticsQuery.query(user.id, query, scope, preload);
     return c.json({
       success: true,

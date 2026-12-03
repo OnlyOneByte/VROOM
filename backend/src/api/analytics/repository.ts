@@ -567,6 +567,24 @@ export interface VehicleTCOData {
   costPerMonth: number;
 }
 
+interface OwnershipRow {
+  purchasePrice: number | null;
+  purchaseDate: Date | null;
+  salePrice: number | null;
+  soldAt: Date | null;
+}
+
+function tcoOwnership(row: OwnershipRow | undefined, hideFinancials: boolean) {
+  const shown = (value: number | null | undefined) => (hideFinancials ? null : (value ?? null));
+  const ownershipEnd = row?.soldAt ? toDate(row.soldAt) : new Date();
+  return {
+    purchasePrice: shown(row?.purchasePrice),
+    salePrice: shown(row?.salePrice),
+    ownershipStart: row?.purchaseDate ? toDate(row.purchaseDate) : ownershipEnd,
+    ownershipEnd,
+  };
+}
+
 export interface VehicleExpensesData {
   maintenanceCosts: Array<{ month: string; cost: number }>;
   fuelEfficiencyAndCost: Array<{ month: string; efficiency: number | null; cost: number }>;
@@ -2440,10 +2458,10 @@ export class AnalyticsRepository {
           .limit(1),
       ]);
       const vehicleName = vehicleNameMap.get(vehicleId) ?? 'Unknown';
-      const vehicle = vehicleRows[0];
-      const purchasePrice = hideFinancials ? null : (vehicle?.purchasePrice ?? null);
-      const salePrice = hideFinancials ? null : (vehicle?.salePrice ?? null);
-      const purchaseDate = vehicle?.purchaseDate ?? null;
+      const { purchasePrice, salePrice, ownershipStart, ownershipEnd } = tcoOwnership(
+        vehicleRows[0],
+        hideFinancials
+      );
 
       const conditions = [eq(expenses.vehicleId, vehicleId), ownedVehiclesScope(userId)];
       if (hideFinancials) conditions.push(hiddenFinancialsScope());
@@ -2472,8 +2490,6 @@ export class AnalyticsRepository {
         salePrice
       );
 
-      const ownershipEnd = vehicle?.soldAt ? toDate(vehicle.soldAt) : new Date();
-      const ownershipStart = purchaseDate ? toDate(purchaseDate) : ownershipEnd;
       const ownershipMonths = year
         ? Math.max(1, monthsOwnedInYear(ownershipStart, ownershipEnd, year, calendar))
         : Math.max(1, monthsBetween(ownershipStart, ownershipEnd, calendar));
