@@ -126,6 +126,12 @@ export function parseShareOpenInvitesPerVehicle(raw: string | undefined): number
   return wholeNumberSetting('SHARE_OPEN_INVITES_PER_VEHICLE', raw, 10, [1, 10_000]);
 }
 
+const OFF_VALUES = new Set(['', '0', 'false', 'no', 'off']);
+
+export function parseBlockPrivateEndpoints(raw: string | undefined): boolean {
+  return !OFF_VALUES.has((raw ?? '').trim().toLowerCase());
+}
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z
@@ -181,10 +187,7 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((val) => val === '1' || val === 'true'),
-  BLOCK_PRIVATE_PROVIDER_ENDPOINTS: z
-    .string()
-    .optional()
-    .transform((val) => val === '1' || val === 'true'),
+  BLOCK_PRIVATE_PROVIDER_ENDPOINTS: z.string().optional().transform(parseBlockPrivateEndpoints),
   PRIVATE_PROVIDER_ENDPOINTS: z.string().optional(),
   ADMIN_EMAILS: z
     .string()
