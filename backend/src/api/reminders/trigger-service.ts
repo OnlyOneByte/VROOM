@@ -1,9 +1,10 @@
 import { createId } from '@paralleldrive/cuid2';
+import { and, inArray, isNotNull } from 'drizzle-orm';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import type { AsyncHandle } from '../../db/async-sqlite';
 import type { Expense, Reminder, ReminderNotification } from '../../db/schema';
-import { expenses, reminderNotifications } from '../../db/schema';
+import { expenses, reminderNotifications, vehicles } from '../../db/schema';
 import type { SplitConfig } from '../../db/types';
 import { ValidationError } from '../../errors';
 import { DEFAULT_UNIT_PREFERENCES, type DistanceUnit, parseUnitPreferences } from '../../types';
@@ -260,6 +261,15 @@ export function previousDueBefore(
   return previous;
 }
 
+async function archivedAmong(tx: AsyncHandle, vehicleIds: string[]): Promise<Set<string>> {
+  if (vehicleIds.length < 2) return new Set();
+  const rows = await tx
+    .select({ id: vehicles.id })
+    .from(vehicles)
+    .where(and(inArray(vehicles.id, vehicleIds), isNotNull(vehicles.archivedAt)));
+  return new Set(rows.map((row) => row.id));
+}
+
 async function createExpenseFromReminder(
   tx: AsyncHandle,
   { reminder, vehicleIds }: ReminderWithVehicles,
@@ -268,9 +278,10 @@ async function createExpenseFromReminder(
   const splitConfig = reminder.expenseSplitConfig as SplitConfig | null;
   const amount = reminder.expenseAmount ?? 0;
   const category = reminder.expenseCategory ?? 'misc';
+  const archived = await archivedAmong(tx, vehicleIds);
 
   if (!splitConfig) {
-    const vehicleId = vehicleIds[0];
+    const vehicleId = vehicleIds.find((id) => !archived.has(id));
     if (!vehicleId) {
       throw new ValidationError('Reminder has no linked vehicle to create an expense for');
     }
@@ -297,14 +308,17 @@ async function createExpenseFromReminder(
     return [expense];
   }
 
-  const allocations = expenseSplitService.computeAllocations(splitConfig, amount);
+  const allocations = expenseSplitService
+    .computeAllocations(splitConfig, amount)
+    .filter((allocation) => !archived.has(allocation.vehicleId));
+  if (allocations.length === 0) return [];
   const groupId = createId();
 
   return expenseSplitService.createSiblings(tx, {
     groupId,
     userId: reminder.userId,
     splitMethod: splitConfig.method,
-    groupTotal: amount,
+    groupTotal: allocations.reduce((sum, allocation) => sum + allocation.amount, 0),
     allocations,
     category,
     date: dueDate,
