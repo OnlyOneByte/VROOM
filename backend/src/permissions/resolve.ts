@@ -48,6 +48,7 @@ export interface VehicleFacts {
   owner: boolean;
   member: boolean;
   demoGarage: boolean;
+  archived?: boolean;
   grants: ScopeGrants;
 }
 
@@ -62,7 +63,7 @@ type Rule = RawRuleOf<Ability>;
 
 type ScopeState =
   | { kind: 'hidden' }
-  | { kind: 'owner'; rules: Rule[] }
+  | { kind: 'owner'; rules: Rule[]; allowed: ReadonlySet<string> }
   | { kind: 'rules'; rules: Rule[]; ability: Ability; roles: readonly HeldRole[] };
 
 function transitiveClosure(edges: (id: string) => readonly string[], start: string): Set<string> {
@@ -129,6 +130,30 @@ export function buildRules(grants: ScopeGrants, reach: readonly PermissionScope[
 const OWNER_RULES: Rule[] = PERMISSION_REGISTRY.list
   .filter((d) => d.scope === 'vehicle')
   .map((d) => rule(d.id, 'owner'));
+
+const ARCHIVED_READ_ACTIONS = new Set<string>(['read', 'read_own']);
+
+export function allowedOnArchived(permission: string): boolean {
+  const action = parsePermissionId(permission)?.action;
+  return action !== undefined && ARCHIVED_READ_ACTIONS.has(action);
+}
+
+const ARCHIVED_OWNER_EXTRAS = new Set(['vehicle.archive', 'vehicle.delete', 'vehicle.share.manage']);
+
+const ARCHIVED_OWNER_RULES: Rule[] = OWNER_RULES.filter(
+  (r) => allowedOnArchived(String(r.action)) || ARCHIVED_OWNER_EXTRAS.has(String(r.action))
+);
+
+function ownerState(rules: Rule[]): Extract<ScopeState, { kind: 'owner' }> {
+  return { kind: 'owner', rules, allowed: new Set(rules.map((r) => String(r.action))) };
+}
+
+const OWNER_STATE = ownerState(OWNER_RULES);
+const ARCHIVED_OWNER_STATE = ownerState(ARCHIVED_OWNER_RULES);
+
+function archivedRules(rules: Rule[]): Rule[] {
+  return rules.filter((r) => r.inverted || allowedOnArchived(String(r.action)));
+}
 
 const OWN_ACCOUNT_RULES: Rule[] = PERMISSION_REGISTRY.list
   .filter((d) => d.scope === 'vehicle' && d.grantable)
@@ -220,9 +245,10 @@ export function createResolver(actor: Actor, source: GrantSource): Resolver {
   const vehicleState = (vehicleId: string): ScopeState => {
     const facts = source.vehicleFacts(actor.userId, vehicleId);
     if (!facts) return { kind: 'hidden' };
-    if (facts.owner && !demo) return { kind: 'owner', rules: OWNER_RULES };
+    if (facts.owner && !demo) return facts.archived ? ARCHIVED_OWNER_STATE : OWNER_STATE;
     if (facts.member && !demo) {
-      return rulesState(buildRules(facts.grants, ROLE_REACH.vehicle), facts.grants.roles);
+      const rules = buildRules(facts.grants, ROLE_REACH.vehicle);
+      return rulesState(facts.archived ? archivedRules(rules) : rules, facts.grants.roles);
     }
     const demoRoles =
       facts.demoGarage || facts.owner
@@ -255,7 +281,12 @@ export function createResolver(actor: Actor, source: GrantSource): Resolver {
     if (actor.disabled) return { allow: false, reason: 'disabled' };
     const state = stateFor(resource);
     if (state.kind === 'hidden') return { allow: false, reason: 'not_found' };
-    if (state.kind === 'owner' || ownVehicleDataFor(actor, permission, resource)) {
+    if (state.kind === 'owner') {
+      return state.allowed.has(permission)
+        ? { allow: true, via: 'owner', roleIds: [] }
+        : { allow: false, reason: 'forbidden' };
+    }
+    if (ownVehicleDataFor(actor, permission, resource)) {
       return { allow: true, via: 'owner', roleIds: [] };
     }
     if (!PERMISSION_REGISTRY.get(permission)?.grantable) {
@@ -293,6 +324,7 @@ export interface GrantSnapshot {
 export interface LoadingResolver extends Resolver {
   load(resources: readonly Resource[]): Promise<void>;
   ownerOf(vehicleId: string): string | null;
+  archivedOf(vehicleId: string): boolean;
 }
 
 export function createLoadingResolver(actor: Actor, source: AsyncGrantSource): LoadingResolver {
@@ -339,5 +371,6 @@ export function createLoadingResolver(actor: Actor, source: AsyncGrantSource): L
     if (!vehicles.has(vehicleId)) throw new ScopeNotLoadedError(`vehicle ${vehicleId}`);
     return vehicles.get(vehicleId)?.ownerId ?? null;
   };
-  return { ...resolver, load, ownerOf };
+  const archivedOf = (vehicleId: string): boolean => vehicles.get(vehicleId)?.archived === true;
+  return { ...resolver, load, ownerOf, archivedOf };
 }

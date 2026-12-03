@@ -554,6 +554,7 @@ export interface VehicleTCOData {
   vehicleId: string;
   vehicleName: string;
   purchasePrice: number | null;
+  salePrice: number | null;
   financingInterest: number;
   insuranceCost: number;
   fuelCost: number;
@@ -1532,12 +1533,15 @@ export class AnalyticsRepository {
       otherCosts: number;
     },
     purchasePrice: number | null,
-    year?: number
+    year?: number,
+    salePrice: number | null = null
   ): { totalCost: number; countedFinancingInterest: number } {
     const purchaseInTotal = year ? 0 : (purchasePrice ?? 0);
+    const resaleInTotal = year ? 0 : (salePrice ?? 0);
     const countedFinancingInterest = purchaseInTotal > 0 ? 0 : costs.financingInterest;
     const totalCost =
-      purchaseInTotal +
+      purchaseInTotal -
+      resaleInTotal +
       countedFinancingInterest +
       costs.insuranceCost +
       costs.fuelCost +
@@ -2425,7 +2429,12 @@ export class AnalyticsRepository {
       const [vehicleNameMap, vehicleRows] = await Promise.all([
         this.queryVehicleNameMap(userId, [vehicleId]),
         this.db
-          .select({ purchasePrice: vehicles.purchasePrice, purchaseDate: vehicles.purchaseDate })
+          .select({
+            purchasePrice: vehicles.purchasePrice,
+            purchaseDate: vehicles.purchaseDate,
+            salePrice: vehicles.salePrice,
+            soldAt: vehicles.soldAt,
+          })
           .from(vehicles)
           .where(and(eq(vehicles.id, vehicleId), ownedVehiclesScope(userId)))
           .limit(1),
@@ -2433,6 +2442,7 @@ export class AnalyticsRepository {
       const vehicleName = vehicleNameMap.get(vehicleId) ?? 'Unknown';
       const vehicle = vehicleRows[0];
       const purchasePrice = hideFinancials ? null : (vehicle?.purchasePrice ?? null);
+      const salePrice = hideFinancials ? null : (vehicle?.salePrice ?? null);
       const purchaseDate = vehicle?.purchaseDate ?? null;
 
       const conditions = [eq(expenses.vehicleId, vehicleId), ownedVehiclesScope(userId)];
@@ -2458,14 +2468,15 @@ export class AnalyticsRepository {
       const { totalCost, countedFinancingInterest } = this.computeTCOTotal(
         costs,
         purchasePrice,
-        year
+        year,
+        salePrice
       );
 
-      const now = new Date();
-      const ownershipStart = purchaseDate ? toDate(purchaseDate) : now;
+      const ownershipEnd = vehicle?.soldAt ? toDate(vehicle.soldAt) : new Date();
+      const ownershipStart = purchaseDate ? toDate(purchaseDate) : ownershipEnd;
       const ownershipMonths = year
-        ? Math.max(1, monthsOwnedInYear(ownershipStart, now, year, calendar))
-        : Math.max(1, monthsBetween(ownershipStart, now, calendar));
+        ? Math.max(1, monthsOwnedInYear(ownershipStart, ownershipEnd, year, calendar))
+        : Math.max(1, monthsBetween(ownershipStart, ownershipEnd, calendar));
       const mileages = detailedExpenses
         .filter((r) => r.mileage != null)
         .map((r) => r.mileage as number);
@@ -2475,6 +2486,7 @@ export class AnalyticsRepository {
         vehicleId,
         vehicleName,
         purchasePrice,
+        salePrice,
         ...costs,
         financingInterest: countedFinancingInterest,
         totalCost,

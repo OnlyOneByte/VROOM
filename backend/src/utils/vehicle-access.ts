@@ -123,6 +123,7 @@ export interface ReadableVehicle {
   hideFinancials: boolean;
   seesTrips: boolean;
   seesDrivers: boolean;
+  archived: boolean;
 }
 
 async function memberVehicleIds(userId: string, db: AsyncHandle): Promise<string[]> {
@@ -160,14 +161,18 @@ export async function readableVehiclesAtCheck(c: Context): Promise<ReadableVehic
 
 export async function readableVehiclesFor(
   c: Context,
-  vehicleIds?: readonly string[]
+  vehicleIds?: readonly string[],
+  includeArchived = false
 ): Promise<ReadableVehicle[]> {
   const userId = c.get('user').id;
-  const candidates = vehicleIds?.length ? [...new Set(vehicleIds)] : memberCarsAtCheck(c);
-  if (!candidates) return readableVehicles(userId);
+  const explicit = Boolean(vehicleIds?.length);
+  const candidates = explicit ? [...new Set(vehicleIds)] : memberCarsAtCheck(c);
+  const listed = (readable: ReadableVehicle[]) =>
+    explicit || includeArchived ? readable : readable.filter((v) => !v.archived);
+  if (!candidates) return listed(await readableVehicles(userId));
   if (candidates.length === 0) return [];
   const resolver = await loadResolver(c, vehicleResources(candidates));
-  return readableFrom(resolver, candidates, userId);
+  return listed(readableFrom(resolver, candidates, userId));
 }
 
 function readableFrom(
@@ -189,6 +194,7 @@ function readableFrom(
       hideFinancials: !access.financials.read,
       seesTrips: can('vehicle.trip.read'),
       seesDrivers: can('vehicle.driver.record') || can('vehicle.driver_stats.read'),
+      archived: resolver.archivedOf(vehicleId),
     });
   }
   return readable;
@@ -272,5 +278,5 @@ export function assertMayTouchFinancialExpense(
 
 export function sharedVehicleView<T extends Record<string, unknown>>(vehicle: T): T {
   const { financing: _financing, userId: _userId, ...rest } = vehicle;
-  return { ...rest, purchasePrice: null, vin: null } as unknown as T;
+  return { ...rest, purchasePrice: null, salePrice: null, vin: null } as unknown as T;
 }

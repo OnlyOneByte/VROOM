@@ -5,7 +5,13 @@ import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { aliasedColumns, decodeAliased, insertSelect, rawAll, typedParam } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import type { NewReminder, Reminder, ReminderNotification } from '../../db/schema';
-import { reminderNotifications, reminders, reminderVehicles, users } from '../../db/schema';
+import {
+  reminderNotifications,
+  reminders,
+  reminderVehicles,
+  users,
+  vehicles,
+} from '../../db/schema';
 import { DatabaseError, NotFoundError } from '../../errors';
 import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
@@ -22,6 +28,13 @@ interface ReminderFilters {
   type?: string;
   isActive?: boolean;
 }
+
+const linkedCar = (archived: boolean) =>
+  sql`exists (select 1 from ${reminderVehicles} inner join ${vehicles} on ${eq(vehicles.id, reminderVehicles.vehicleId)} where ${and(eq(reminderVehicles.reminderId, reminders.id), archived ? isNotNull(vehicles.archivedAt) : isNull(vehicles.archivedAt))})`;
+
+const onlyArchivedCars = sql`(${linkedCar(true)} and not ${linkedCar(false)})`;
+
+const notPausedByArchive = sql`not ${onlyArchivedCars}`;
 
 export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
   constructor(db: AsyncAppDatabase) {
@@ -136,6 +149,23 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     return { reminder, vehicleIds };
   }
 
+  async findDueOnlyOn(vehicleId: string, dueBy: Date): Promise<Reminder[]> {
+    const otherLiveCar = sql`exists (select 1 from ${reminderVehicles} inner join ${vehicles} on ${eq(vehicles.id, reminderVehicles.vehicleId)} where ${and(eq(reminderVehicles.reminderId, reminders.id), ne(vehicles.id, vehicleId), isNull(vehicles.archivedAt))})`;
+    const rows = await this.db
+      .select({ reminder: reminders })
+      .from(reminders)
+      .innerJoin(reminderVehicles, eq(reminders.id, reminderVehicles.reminderId))
+      .where(
+        and(
+          eq(reminderVehicles.vehicleId, vehicleId),
+          eq(reminders.isActive, true),
+          lte(reminders.nextDueDate, dueBy),
+          sql`not ${otherLiveCar}`
+        )
+      );
+    return rows.map((row) => row.reminder);
+  }
+
   async findOverdue(userId: string, now: Date): Promise<ReminderWithVehicles[]> {
     try {
       const reminderList = await this.db
@@ -145,7 +175,8 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
           and(
             eq(reminders.userId, userId),
             eq(reminders.isActive, true),
-            lte(reminders.nextDueDate, now)
+            lte(reminders.nextDueDate, now),
+            notPausedByArchive
           )
         );
 
@@ -168,7 +199,8 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
         and(
           eq(reminders.isActive, true),
           lte(reminders.nextDueDate, dueBy),
-          isNull(users.disabledAt)
+          isNull(users.disabledAt),
+          notPausedByArchive
         )
       )
       .orderBy(reminders.userId);
@@ -191,7 +223,8 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
             eq(reminders.userId, userId),
             eq(reminders.isActive, true),
             ne(reminders.triggerMode, 'time'),
-            isNotNull(reminders.nextDueOdometer)
+            isNotNull(reminders.nextDueOdometer),
+            notPausedByArchive
           )
         );
 

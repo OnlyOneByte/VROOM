@@ -68,6 +68,7 @@ import { carShareRoutes, driverRoutes } from '../drivers/routes';
 import { nextUpdatedAtFor } from '../expenses/updated-at';
 import { withComputedBalance } from '../financing/repository';
 import { deleteStoredPhotoObjects, deleteWithPhotos } from '../photos/photo-service';
+import { reminderTriggerService } from '../reminders/trigger-service';
 import { vehiclePeople } from '../roles/routes';
 import { currencyAtCheck } from '../settings/money-scale';
 import { DEFAULT_CURRENCY } from '../settings/repository';
@@ -158,6 +159,30 @@ const baseVehicleSchema = createInsertSchema(vehiclesTable, {
   catalogModelId: z.string().refine(isCatalogModel, 'Unknown catalogue model').nullish(),
 });
 
+const ARCHIVE_FIELDS = {
+  archivedAt: true,
+  soldAt: true,
+  salePrice: true,
+  archiveNote: true,
+} as const;
+
+export const archiveVehicleSchema = z.object({
+  soldAt: dateInput.nullish(),
+  salePrice: boundedDollarsToCents(
+    'Sale price',
+    CONFIG.validation.vehicle.maxPurchasePrice,
+    (n) => n.min(0, 'Sale price cannot be negative')
+  ).nullish(),
+  note: z
+    .string()
+    .trim()
+    .max(
+      CONFIG.validation.vehicle.archiveNoteMaxLength,
+      `Note must be ${CONFIG.validation.vehicle.archiveNoteMaxLength} characters or less`
+    )
+    .nullish(),
+});
+
 const createVehicleSchema = baseVehicleSchema
   .omit({
     id: true,
@@ -165,6 +190,7 @@ const createVehicleSchema = baseVehicleSchema
     createdAt: true,
     updatedAt: true,
     unitPreferences: true,
+    ...ARCHIVE_FIELDS,
   })
   .extend({
     unitPreferences: unitPreferencesSchema.optional(),
@@ -177,6 +203,7 @@ export const updateVehicleSchema = baseVehicleSchema
     createdAt: true,
     updatedAt: true,
     unitPreferences: true,
+    ...ARCHIVE_FIELDS,
   })
   .extend({
     unitPreferences: partialUnitPreferencesSchema.optional(),
@@ -294,6 +321,7 @@ const timeZoneSchema = z.string().max(64).refine(isValidTimeZone, 'Unknown time 
 
 const listVehiclesQuerySchema = z.object({
   include: z.enum(['shared']).optional(),
+  archived: z.enum(['include']).optional(),
   timeZone: timeZoneSchema,
 });
 const byCreatedThenInserted = (a: LoadedCar, b: LoadedCar): number =>
@@ -306,9 +334,10 @@ routes.get(
   authorize(ownAccountWithCars),
   async (c) => {
     const user = c.get('user');
-    const { include, timeZone } = c.req.valid('query');
+    const { include, archived, timeZone } = c.req.valid('query');
 
-    const checked = readableCarsAtCheck(c);
+    const listed = (v: Vehicle) => archived === 'include' || v.archivedAt == null;
+    const checked = readableCarsAtCheck(c)?.filter((car) => listed(car.vehicle));
     const financed = checked
       ? await repos().financing.findForVehiclesWithBalance(
           checked.map((car) => car.vehicle.id),
@@ -327,7 +356,7 @@ routes.get(
         .map(withFinancing);
     const userVehicles = checked
       ? checkedCars((v) => v.userId === user.id)
-      : await repos().vehicles.findByUserId(user.id);
+      : (await repos().vehicles.findByUserId(user.id)).filter(listed);
     const ownerOf = new Map(userVehicles.map((v) => [v.id, v.userId]));
 
     let sharedRows: Array<
@@ -342,7 +371,7 @@ routes.get(
         const resolver = await loadResolver(c, vehicleResources(byVehicleId.keys()));
         const candidates = checked
           ? checkedCars((v) => v.userId !== user.id && byVehicleId.has(v.id))
-          : await repos().vehicles.findByIds([...byVehicleId.keys()]);
+          : (await repos().vehicles.findByIds([...byVehicleId.keys()])).filter(listed);
         const sharedVehicles = candidates.filter(
           (v) => resolver.can('vehicle.read', { kind: 'vehicle', vehicleId: v.id }).allow
         );
@@ -687,6 +716,58 @@ function periodBaselineMileage(
 const statsQuerySchema = z.object({
   period: z.enum(['7d', '30d', '90d', '1y', 'all']).optional().default('all'),
 });
+
+function archivedResponse(c: Context, vehicle: Vehicle | null, ownerCurrency: string) {
+  if (!vehicle) throw new NotFoundError('Vehicle');
+  return c.json({
+    success: true,
+    data: { ...vehicleRowToApi(vehicle, minorUnitScale(ownerCurrency)), ownerCurrency },
+  });
+}
+
+routes.put(
+  '/:id/archive',
+  zValidator('param', commonSchemas.idParam),
+  zValidator('json', archiveVehicleSchema),
+  authorize(vehicleParam('id')),
+  async (c) => {
+    const user = c.get('user');
+    const { id } = c.req.valid('param');
+    const { soldAt, salePrice, note } = c.req.valid('json');
+    const currency =
+      currencyAtCheck(c, user.id) ?? (await repos().preferences.currencies([user.id]))(user.id);
+    const sold = soldAt != null;
+    const sale = vehicleFromApi(
+      { soldAt: soldAt ?? null, salePrice: sold ? (salePrice ?? null) : null },
+      minorUnitScale(currency)
+    );
+    const archived = await repos().vehicles.archiveIfCurrency(
+      id,
+      user.id,
+      { ...sale, archiveNote: note || null },
+      currency
+    );
+    if (!archived && carAtCheck(c, id)) {
+      throw new ConflictError('The currency changed while this was being saved. Reload and try again');
+    }
+    return archivedResponse(c, archived, currency);
+  }
+);
+
+routes.delete(
+  '/:id/archive',
+  zValidator('param', commonSchemas.idParam),
+  authorize(vehicleParam('id')),
+  async (c) => {
+    const user = c.get('user');
+    const { id } = c.req.valid('param');
+    const restored = await repos().vehicles.unarchive(id, user.id);
+    if (restored) await reminderTriggerService.skipMissedWhileArchived(id);
+    const currency =
+      currencyAtCheck(c, user.id) ?? (await repos().preferences.currencies([user.id]))(user.id);
+    return archivedResponse(c, restored, currency);
+  }
+);
 
 routes.get(
   '/:id/stats',
