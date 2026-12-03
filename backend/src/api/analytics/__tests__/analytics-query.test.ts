@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite';
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import type { SQL } from 'drizzle-orm';
 import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
 import { applyMigrationsUpTo, loadMigrations } from '../../../db/__tests__/migration-helpers';
@@ -910,6 +910,70 @@ describe('splits, compare and shape', () => {
     expect(result.totals.perBucket).toBeCloseTo(33_000 / (1 + 2 / 31), 6);
     expect(result.bucketShares[0]).toBe(1);
     expect(result.bucketShares[2]).toBeCloseTo(2 / 31, 6);
+  });
+
+  test('a range ending after today counts the month in progress only up to today', async () => {
+    for (const [id, iso, amount] of [
+      ['jan', '2025-01-10T12:00:00Z', 31_000],
+      ['mar', '2025-03-02T12:00:00Z', 2_000],
+    ] as const) {
+      await seedExpense(testDb.sql, {
+        id,
+        vehicleId: CAMRY.id,
+        category: 'maintenance',
+        expenseAmount: amount,
+        date: new Date(iso),
+        mileage: null,
+        volume: null,
+        fuelType: null,
+        missedFillup: false,
+      });
+    }
+    setSystemTime(new Date('2025-03-03T00:00:00Z'));
+    try {
+      const result = await repo.query(
+        OWNER.id,
+        baseQuery({ start: seconds('2025-01-01T00:00:00Z'), end: seconds('2025-04-01T00:00:00Z') })
+      );
+      expect(result.buckets).toEqual(['2025-01', '2025-02', '2025-03']);
+      expect(result.bucketShares[2]).toBeCloseTo(2 / 31, 6);
+      expect(result.totals.perBucket).toBeCloseTo(33_000 / (1 + 2 / 31), 6);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test('a bucket wholly after today keeps its whole share for spending dated ahead', async () => {
+    for (const [id, iso, amount] of [
+      ['jan', '2025-01-10T12:00:00Z', 31_000],
+      ['mar', '2025-03-02T12:00:00Z', 2_000],
+      ['apr', '2025-04-15T12:00:00Z', 12_000],
+    ] as const) {
+      await seedExpense(testDb.sql, {
+        id,
+        vehicleId: CAMRY.id,
+        category: 'maintenance',
+        expenseAmount: amount,
+        date: new Date(iso),
+        mileage: null,
+        volume: null,
+        fuelType: null,
+        missedFillup: false,
+      });
+    }
+    setSystemTime(new Date('2025-03-03T00:00:00Z'));
+    try {
+      const result = await repo.query(
+        OWNER.id,
+        baseQuery({ start: seconds('2025-01-01T00:00:00Z'), end: seconds('2025-05-01T00:00:00Z') })
+      );
+      expect(result.buckets).toEqual(['2025-01', '2025-02', '2025-03', '2025-04']);
+      expect(result.bucketShares[2]).toBeCloseTo(2 / 31, 6);
+      expect(result.bucketShares[3]).toBe(1);
+      expect(result.totals.perBucket).toBeCloseTo(45_000 / (2 + 2 / 31), 6);
+    } finally {
+      setSystemTime();
+    }
   });
 
   test('a single bucket still in progress never divides by less than one whole bucket', async () => {
