@@ -143,7 +143,7 @@
 					{name} costs <strong>{rate(perDistance.running)}</strong> a {unitName} to run and
 					<strong>{rate(perDistance.ownership)}</strong> to own, {over}.
 				{:else}
-					{name} has only running costs so far, {over}, with no ownership costs logged.
+					{name} has only running costs so far {over}, with no ownership costs logged.
 				{/if}
 			</p>
 			<ul class="flex h-5 flex-wrap gap-x-5 text-sm text-muted-foreground" aria-label="Dial key">
@@ -195,7 +195,7 @@
 			class="grid grid-cols-2 gap-x-6 gap-y-4 [container-type:inline-size] sm:flex sm:flex-wrap [&>div:last-child]:col-span-2"
 		>
 			{#each FIGURE_LABELS as label, i (label)}
-				<div class="min-w-0 max-sm:[container-type:inline-size] max-sm:[--drum-inset:0px]">
+				<div class="min-w-0 max-sm:[container-type:inline-size] max-sm:[--drum-inset:2px]">
 					<dt class="mb-1.5 text-sm text-muted-foreground">{label}</dt>
 					<dd>
 						{#if loading}

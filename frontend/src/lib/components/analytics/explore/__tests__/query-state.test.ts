@@ -234,6 +234,30 @@ describe('Explore chart data', () => {
 		expect(kpis(DEFAULT_EXPLORE, gappy, new Set(['misc'])).perBucket).toBe(20);
 	});
 
+	test('with a series hidden, a bucket in progress counts by the share the server sent, never below one bucket', () => {
+		const partial = {
+			...response,
+			buckets: ['2025-01', '2025-02', '2025-03'],
+			bucketShares: [1, 1, 0.1],
+			series: [
+				{ key: 'fuel', label: 'Fuel', values: [100, 100, 10] },
+				{ key: 'misc', label: 'Misc', values: [5, 5, 1] }
+			],
+			compare: null
+		} as AnalyticsQueryResponse;
+		expect(kpis(DEFAULT_EXPLORE, partial, new Set(['fuel'])).perBucket).toBeCloseTo(210 / 2.1, 6);
+		const fresh = {
+			...partial,
+			buckets: ['2025-03'],
+			bucketShares: [0.06],
+			series: [
+				{ key: 'fuel', label: 'Fuel', values: [300] },
+				{ key: 'misc', label: 'Misc', values: [0] }
+			]
+		} as AnalyticsQueryResponse;
+		expect(kpis(DEFAULT_EXPLORE, fresh, new Set(['fuel'])).perBucket).toBe(300);
+	});
+
 	test('percent change needs a non-zero previous value', () => {
 		expect(percentChange(75, 50)).toBe(50);
 		expect(percentChange(25, 50)).toBe(-50);

@@ -908,6 +908,56 @@ describe('splits, compare and shape', () => {
     expect(result.buckets).toEqual(['2025-01', '2025-02', '2025-03']);
     expect(result.totals.value).toBe(33_000);
     expect(result.totals.perBucket).toBeCloseTo(33_000 / (1 + 2 / 31), 6);
+    expect(result.bucketShares[0]).toBe(1);
+    expect(result.bucketShares[2]).toBeCloseTo(2 / 31, 6);
+  });
+
+  test('a single bucket still in progress never divides by less than one whole bucket', async () => {
+    await seedExpense(testDb.sql, {
+      id: 'only',
+      vehicleId: CAMRY.id,
+      category: 'maintenance',
+      expenseAmount: 30_000,
+      date: new Date('2025-03-02T12:00:00Z'),
+      mileage: null,
+      volume: null,
+      fuelType: null,
+      missedFillup: false,
+    });
+    const result = await repo.query(
+      OWNER.id,
+      baseQuery({ start: undefined, end: seconds('2025-03-03T00:00:00Z') })
+    );
+    expect(result.buckets).toEqual(['2025-03']);
+    expect(result.totals.perBucket).toBe(30_000);
+  });
+
+  test('a start the user picked mid-month counts that first bucket by its share too', async () => {
+    for (const [id, iso, amount] of [
+      ['early', '2025-01-02T12:00:00Z', 1_000],
+      ['jan', '2025-01-20T12:00:00Z', 16_000],
+      ['feb', '2025-02-10T12:00:00Z', 28_000],
+    ] as const) {
+      await seedExpense(testDb.sql, {
+        id,
+        vehicleId: CAMRY.id,
+        category: 'maintenance',
+        expenseAmount: amount,
+        date: new Date(iso),
+        mileage: null,
+        volume: null,
+        fuelType: null,
+        missedFillup: false,
+      });
+    }
+    const result = await repo.query(
+      OWNER.id,
+      baseQuery({ start: seconds('2025-01-16T00:00:00Z'), end: seconds('2025-03-01T00:00:00Z') })
+    );
+    expect(result.buckets).toEqual(['2025-01', '2025-02']);
+    expect(result.bucketShares[0]).toBeCloseTo(16 / 31, 6);
+    expect(result.bucketShares[1]).toBe(1);
+    expect(result.totals.perBucket).toBeCloseTo(44_000 / (1 + 16 / 31), 6);
   });
 
   test('an empty account answers with zero totals and no series', async () => {
