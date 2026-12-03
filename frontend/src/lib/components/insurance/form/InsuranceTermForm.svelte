@@ -147,8 +147,8 @@
 					selectedVehicleIds = prevCoverage
 						.map(tc => tc.vehicleId)
 						.filter(id => vehicles.some(v => v.id === id));
-					const sameCars = selectedVehicleIds.length === prevCoverage.length;
-					if (sameCars && prev.premiumSplit?.method === 'percentage') loadSplit(prev.premiumSplit);
+					const keptEveryCar = selectedVehicleIds.length === prevCoverage.length;
+					if (keptEveryCar && prev.premiumSplit?.method === 'percentage') loadSplit(prev.premiumSplit);
 				}
 			}
 		} catch (err) {
