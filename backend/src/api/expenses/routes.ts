@@ -891,9 +891,8 @@ routes.post(
     const user = c.get('user');
     const { csv, dryRun, mapping, timeZone } = c.req.valid('json');
 
-    const vehicles = (await repos().vehicles.findByUserId(user.id)).filter(
-      (v) => v.archivedAt == null
-    );
+    const ownCars = await repos().vehicles.findByUserId(user.id);
+    const vehicles = ownCars.filter((v) => v.archivedAt == null);
     if (vehicles.length === 0) {
       throw new ValidationError('Add a vehicle before importing expenses');
     }
@@ -925,7 +924,7 @@ routes.post(
 
     let plan: ReturnType<typeof buildImportPlan>;
     try {
-      plan = buildImportPlan(importCsv, vehicles, rowErrors, timeZone, scale);
+      plan = buildImportPlan(importCsv, ownCars, rowErrors, timeZone, scale);
     } catch (err) {
       if (err instanceof CsvImportError) throw new ValidationError(err.message);
       throw err;

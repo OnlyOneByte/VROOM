@@ -110,6 +110,30 @@ describe('archiving a car', () => {
     expect((await ctx.authed('DELETE', `/api/v1/vehicles/${vehicleId}/archive`)).status).toBe(409);
   });
 
+  test('a CSV row that names an archived car says so, and never lands on a same-named live car', async () => {
+    const sold = await seedVehicle(ctx, {
+      make: 'Honda',
+      model: 'Civic',
+      year: 2018,
+      nickname: 'Old Civic',
+    });
+    await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2018 });
+    await markSold(sold, { soldAt: '2024-09-01' });
+
+    const csv = [
+      'date,vehicle,category,amount',
+      '2024-06-01T00:00:00.000Z,Old Civic,misc,52.40',
+      '2024-06-02T00:00:00.000Z,2018 Honda Civic,misc,40.00',
+    ].join('\n');
+    type Plan = { readyCount: number; rows: { status: string; message?: string }[] };
+    const res = await ctx.authed('POST', '/api/v1/expenses/import', { csv, dryRun: true });
+    const plan = await json<DataEnvelope<Plan>>(res);
+    expect(res.status, JSON.stringify(plan)).toBe(200);
+    expect(plan.data.readyCount).toBe(0);
+    expect(plan.data.rows[0]?.message).toContain('This car is archived');
+    expect(plan.data.rows[1]?.status).toBe('error');
+  });
+
   test('importing or insuring an archived car is refused', async () => {
     const vehicleId = await seedVehicle(ctx, {
       make: 'Honda',
