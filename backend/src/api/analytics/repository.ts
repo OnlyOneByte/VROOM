@@ -572,14 +572,16 @@ interface OwnershipRow {
   purchaseDate: Date | null;
   salePrice: number | null;
   soldAt: Date | null;
+  archivedAt: Date | null;
 }
 
 function tcoOwnership(row: OwnershipRow | undefined, hideFinancials: boolean) {
   const shown = (value: number | null | undefined) => (hideFinancials ? null : (value ?? null));
-  const ownershipEnd = row?.soldAt ? toDate(row.soldAt) : new Date();
+  const soldAt = row?.archivedAt ? row.soldAt : null;
+  const ownershipEnd = soldAt ? toDate(soldAt) : new Date();
   return {
     purchasePrice: shown(row?.purchasePrice),
-    salePrice: shown(row?.salePrice),
+    salePrice: soldAt ? shown(row?.salePrice) : null,
     ownershipStart: row?.purchaseDate ? toDate(row.purchaseDate) : ownershipEnd,
     ownershipEnd,
   };
@@ -2452,6 +2454,7 @@ export class AnalyticsRepository {
             purchaseDate: vehicles.purchaseDate,
             salePrice: vehicles.salePrice,
             soldAt: vehicles.soldAt,
+            archivedAt: vehicles.archivedAt,
           })
           .from(vehicles)
           .where(and(eq(vehicles.id, vehicleId), ownedVehiclesScope(userId)))

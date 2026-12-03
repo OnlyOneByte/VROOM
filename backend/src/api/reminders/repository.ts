@@ -34,7 +34,7 @@ const linkedCar = (archived: boolean) =>
 
 const onlyArchivedCars = sql`(${linkedCar(true)} and not ${linkedCar(false)})`;
 
-const notPausedByArchive = sql`not ${onlyArchivedCars}`;
+export const notPausedByArchive = sql`not ${onlyArchivedCars}`;
 
 export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
   constructor(db: AsyncAppDatabase) {

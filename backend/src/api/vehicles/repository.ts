@@ -170,7 +170,13 @@ export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
     const rows = await this.db
       .update(vehicles)
       .set({ archivedAt: null, updatedAt: new Date() })
-      .where(and(eq(vehicles.id, vehicleId), eq(vehicles.userId, ownerId)))
+      .where(
+        and(
+          eq(vehicles.id, vehicleId),
+          eq(vehicles.userId, ownerId),
+          isNotNull(vehicles.archivedAt)
+        )
+      )
       .returning();
     return rows[0] ?? null;
   }

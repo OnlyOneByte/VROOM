@@ -166,22 +166,27 @@ const ARCHIVE_FIELDS = {
   archiveNote: true,
 } as const;
 
-export const archiveVehicleSchema = z.object({
-  soldAt: dateInput.nullish(),
-  salePrice: boundedDollarsToCents(
-    'Sale price',
-    CONFIG.validation.vehicle.maxPurchasePrice,
-    (n) => n.min(0, 'Sale price cannot be negative')
-  ).nullish(),
-  note: z
-    .string()
-    .trim()
-    .max(
-      CONFIG.validation.vehicle.archiveNoteMaxLength,
-      `Note must be ${CONFIG.validation.vehicle.archiveNoteMaxLength} characters or less`
-    )
-    .nullish(),
-});
+export const archiveVehicleSchema = z
+  .object({
+    soldAt: dateInput.nullish(),
+    salePrice: boundedDollarsToCents(
+      'Sale price',
+      CONFIG.validation.vehicle.maxPurchasePrice,
+      (n) => n.min(0, 'Sale price cannot be negative')
+    ).nullish(),
+    note: z
+      .string()
+      .trim()
+      .max(
+        CONFIG.validation.vehicle.archiveNoteMaxLength,
+        `Note must be ${CONFIG.validation.vehicle.archiveNoteMaxLength} characters or less`
+      )
+      .nullish(),
+  })
+  .refine((sale) => sale.salePrice == null || sale.soldAt != null, {
+    message: 'Add the sale date to record a sale price',
+    path: ['soldAt'],
+  });
 
 const createVehicleSchema = baseVehicleSchema
   .omit({
@@ -736,9 +741,8 @@ routes.put(
     const { soldAt, salePrice, note } = c.req.valid('json');
     const currency =
       currencyAtCheck(c, user.id) ?? (await repos().preferences.currencies([user.id]))(user.id);
-    const sold = soldAt != null;
     const sale = vehicleFromApi(
-      { soldAt: soldAt ?? null, salePrice: sold ? (salePrice ?? null) : null },
+      { soldAt: soldAt ?? null, salePrice: salePrice ?? null },
       minorUnitScale(currency)
     );
     const archived = await repos().vehicles.archiveIfCurrency(
@@ -748,7 +752,9 @@ routes.put(
       currency
     );
     if (!archived && carAtCheck(c, id)) {
-      throw new ConflictError('The currency changed while this was being saved. Reload and try again');
+      throw new ConflictError(
+        'The currency changed while this was being saved. Reload and try again'
+      );
     }
     return archivedResponse(c, archived, currency);
   }
@@ -762,6 +768,7 @@ routes.delete(
     const user = c.get('user');
     const { id } = c.req.valid('param');
     const restored = await repos().vehicles.unarchive(id, user.id);
+    if (!restored && carAtCheck(c, id)) throw new ConflictError('This car is not archived');
     if (restored) await reminderTriggerService.skipMissedWhileArchived(id);
     const currency =
       currencyAtCheck(c, user.id) ?? (await repos().preferences.currencies([user.id]))(user.id);

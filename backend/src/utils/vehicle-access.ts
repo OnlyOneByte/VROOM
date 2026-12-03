@@ -4,7 +4,7 @@ import { appContext } from '../app-context';
 import type { AsyncHandle } from '../db/async-sqlite';
 import { sqlFalse } from '../db/dialect';
 import { expenses, users, vehicleShares, vehicles } from '../db/schema';
-import { NotFoundError } from '../errors';
+import { NotFoundError, ValidationError } from '../errors';
 import {
   FINANCIAL_READS,
   loadingResolverFor,
@@ -13,6 +13,8 @@ import {
   vehicleResources,
 } from '../permissions/grants';
 import type { LoadingResolver, Resource } from '../permissions/resolve';
+
+export const ARCHIVED_CAR_MESSAGE = 'This car is archived. Unarchive it to make changes';
 
 export type VehicleRole = 'owner' | 'member';
 
@@ -96,13 +98,14 @@ export async function requireVehiclesOwner(
   const unique = [...new Set(vehicleIds)];
   if (unique.length === 0) return;
   const rows = await db
-    .select({ id: vehicles.id })
+    .select({ id: vehicles.id, archivedAt: vehicles.archivedAt })
     .from(vehicles)
     .innerJoin(users, eq(users.id, vehicles.userId))
     .where(
       and(inArray(vehicles.id, unique), eq(vehicles.userId, userId), isNull(users.disabledAt))
     );
   if (rows.length !== unique.length) throw new NotFoundError('Vehicle');
+  if (rows.some((row) => row.archivedAt != null)) throw new ValidationError(ARCHIVED_CAR_MESSAGE);
 }
 
 export function requireVehicleOwner(

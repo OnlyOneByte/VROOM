@@ -66,12 +66,53 @@ describe('archiving a car', () => {
     expect((await ctx.authed('GET', `/api/v1/vehicles/${vehicleId}`)).status).toBe(200);
   });
 
-  test('archiving without selling keeps no sale price', async () => {
+  test('archiving without selling keeps no sale, and a price needs a sale date', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Scrap', model: 'Car', year: 2005 });
-    const archived = await markSold(vehicleId, { salePrice: 100 });
+    const priced = await ctx.authed('PUT', `/api/v1/vehicles/${vehicleId}/archive`, {
+      salePrice: 100,
+    });
+    expect(priced.status).toBe(400);
+    const archived = await markSold(vehicleId, {});
     expect(archived.archivedAt).not.toBeNull();
     expect(archived.soldAt).toBeNull();
     expect(archived.salePrice).toBeNull();
+  });
+
+  test('unarchiving a car that is not archived is refused', async () => {
+    const vehicleId = await seedVehicle(ctx, { make: 'Active', model: 'Car', year: 2020 });
+    expect((await ctx.authed('DELETE', `/api/v1/vehicles/${vehicleId}/archive`)).status).toBe(409);
+  });
+
+  test('importing or insuring an archived car is refused', async () => {
+    const vehicleId = await seedVehicle(ctx, {
+      make: 'Honda',
+      model: 'Civic',
+      year: 2018,
+      nickname: 'Old Civic',
+    });
+    await markSold(vehicleId, { soldAt: '2024-09-01' });
+
+    const csv = 'date,vehicle,category,amount\n2024-06-01T00:00:00.000Z,Old Civic,fuel,52.40';
+    const imported = await ctx.authed('POST', '/api/v1/expenses/import', { csv });
+    const importBody = await json<DataEnvelope<{ imported?: number }>>(imported);
+    expect(importBody.data?.imported ?? 0).toBe(0);
+
+    const insured = await ctx.authed('POST', '/api/v1/insurance', {
+      company: 'Acme',
+      terms: [
+        {
+          startDate: '2024-01-01',
+          endDate: '2024-12-31',
+          totalCost: 600,
+          vehicleCoverage: { vehicleIds: [vehicleId] },
+        },
+      ],
+    });
+    expect(insured.status).toBe(400);
+    const rows = (await ctx.sql.get('SELECT COUNT(*) AS n FROM expenses WHERE vehicle_id = ?', [
+      vehicleId,
+    ])) as { n: number };
+    expect(rows.n).toBe(0);
   });
 
   test('an archived car is read-only until it is unarchived', async () => {
@@ -111,6 +152,13 @@ describe('archiving a car', () => {
     expect(body.data.salePrice).toBe(6000);
     expect(body.data.totalCost).toBe(10000 - 6000 + 40);
     expect(body.data.ownershipMonths).toBe(12);
+
+    await ctx.authed('DELETE', `/api/v1/vehicles/${vehicleId}/archive`);
+    const after = await json<DataEnvelope<{ totalCost: number; salePrice: number | null }>>(
+      await ctx.authed('GET', `/api/v1/analytics/vehicle-tco?vehicleId=${vehicleId}`)
+    );
+    expect(after.data.salePrice).toBeNull();
+    expect(after.data.totalCost).toBe(10000 + 40);
   });
 });
 
