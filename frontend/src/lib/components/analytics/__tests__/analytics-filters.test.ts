@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import {
+	carChipNames,
 	carsLabel,
 	filterDateRange,
 	isDefaultFilters,
@@ -101,6 +102,19 @@ describe('analytics filters in the URL', () => {
 		expect(previousPeriodLabel({ range: 'ytd', cars: [] })).toBe(
 			'vs the same length of time before'
 		);
+	});
+});
+
+describe('carChipNames', () => {
+	test('adds the second line only when two cars share a name', () => {
+		const names = carChipNames([
+			{ id: 'a', name: 'Daily', meta: '2020 Toyota Camry' },
+			{ id: 'b', name: 'Daily', meta: '2018 Honda Fit · Shared by Sam' },
+			{ id: 'c', name: 'Weekend', meta: '1999 Mazda MX-5' }
+		]);
+		expect(carsLabel(['b'], names)).toBe('Daily (2018 Honda Fit · Shared by Sam)');
+		expect(carsLabel(['a'], names)).toBe('Daily (2020 Toyota Camry)');
+		expect(carsLabel(['c'], names)).toBe('Weekend');
 	});
 });
 

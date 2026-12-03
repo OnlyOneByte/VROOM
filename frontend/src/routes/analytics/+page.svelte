@@ -19,6 +19,7 @@
 	import AnalyticsFilterBar from '#lib/components/analytics/AnalyticsFilterBar.svelte';
 	import {
 		DEFAULT_RANGE,
+		carChipNames,
 		carsLabel,
 		filterDateRange,
 		isDefaultFilters,
@@ -72,11 +73,9 @@
 			meta: vehicleOptionMeta(v)
 		}))
 	);
+	let carNames = $derived(carChipNames(vehicleOptions));
 	let filterLabel = $derived(
-		`${rangeLabel(filters, d => formatDate(d))}, ${carsLabel(
-			filters.cars,
-			new Map(vehicleOptions.map(v => [v.id, v.name]))
-		).toLowerCase()}`
+		`${rangeLabel(filters, d => formatDate(d))}, ${carsLabel(filters.cars, carNames).toLowerCase()}`
 	);
 	let vehicleColors = $derived(buildVehicleColorMap(vehicles.map(v => v.id)));
 
@@ -306,7 +305,7 @@
 								query={explore}
 								onQueryChange={setExplore}
 								rangeText={rangeLabel(filters, d => formatDate(d))}
-								carsText={carsLabel(filters.cars, new Map(vehicleOptions.map(v => [v.id, v.name])))}
+								carsText={carsLabel(filters.cars, carNames)}
 								onOnlyCar={onlyCar}
 								onAllCars={() => setFilters({ ...filters, cars: [] })}
 								{dateRange}
