@@ -56,6 +56,7 @@
 		onSelect?: ChartSelectHandler;
 		annotations?: ChartAnnotations;
 		partial?: unknown;
+		partialName?: string;
 		referenceLines?: ReferenceLine[];
 		valueLabels?: boolean;
 		fitTicks?: boolean;
@@ -84,6 +85,7 @@
 		onSelect,
 		annotations,
 		partial,
+		partialName,
 		referenceLines = [],
 		valueLabels = true,
 		fitTicks = false,
@@ -550,8 +552,8 @@
 		{/if}
 		{#if partialRow && (single || stacked)}
 			<p class="mt-3 text-xs text-muted-foreground" data-partial-note>
-				{tooltipLabelFormat(partialRow[x])} is still in progress, so its bar is lighter and shows the
-				total so far.
+				{partialName ?? tooltipLabelFormat(partialRow[x])} is still in progress, so its bar is lighter
+				and shows the total so far.
 			</p>
 		{/if}
 	{/snippet}
