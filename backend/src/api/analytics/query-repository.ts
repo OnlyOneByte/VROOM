@@ -295,6 +295,14 @@ export function buildBuckets(
   return buckets;
 }
 
+export function bucketShare(bucket: Bucket, interval: QueryInterval, timeZone: string): number {
+  if (interval === 'none') return 1;
+  const midnightOf = midnightFinder(timeZone);
+  const wall = bucketStart(localDate(bucket.start, timeZone), interval);
+  const full = midnightOf(nextBucket(wall, interval)) - midnightOf(wall);
+  return full > 0 ? Math.min(1, (bucket.end - bucket.start) / full) : 1;
+}
+
 function shiftLocal(seconds: number, months: number, days: number, timeZone: string): number {
   const { year, month, day } = localDate(seconds, timeZone);
   const sinceMidnight = seconds - midnight(year, month, day, timeZone);
@@ -1183,7 +1191,11 @@ export class AnalyticsQueryRepository {
     const value = this.totalValue(ctx.query.metric, total, distance, perDistance);
     const additive = ['cost', 'count', 'volume', 'distance'].includes(ctx.query.metric);
     const moneyMetric = ctx.query.metric === 'cost' || ctx.query.metric === 'costPerDistance';
-    const filled = buckets.filter((_, i) => series.some((s) => (s.values[i] ?? 0) !== 0)).length;
+    const last = buckets.length - 1;
+    const filled = buckets.reduce((sum, b, i) => {
+      if (!series.some((s) => (s.values[i] ?? 0) !== 0)) return sum;
+      return sum + (i === last ? bucketShare(b, ctx.query.interval, ctx.timeZone) : 1);
+    }, 0);
 
     return {
       range,

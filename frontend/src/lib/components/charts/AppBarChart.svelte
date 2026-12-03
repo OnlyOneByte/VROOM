@@ -60,6 +60,7 @@
 		annotations?: ChartAnnotations;
 		current?: unknown;
 		partial?: unknown;
+		partialName?: string;
 		referenceLines?: ReferenceLine[];
 		valueLabels?: boolean;
 		fitTicks?: boolean;
@@ -103,6 +104,7 @@
 		annotations,
 		current,
 		partial,
+		partialName,
 		referenceLines = [],
 		valueLabels = true,
 		fitTicks = false,
@@ -138,7 +140,11 @@
 			description,
 			data,
 			categoryKey: orientation === 'horizontal' && typeof y === 'string' ? y : x,
-			categoryLabel,
+			categoryLabel:
+				categoryLabel ??
+				(partial !== undefined && tooltipLabelFormat === formatMonthLabel && partial instanceof Date
+					? 'Month'
+					: undefined),
 			series,
 			labelFormat,
 			valueFormat: tooltipFormat,
@@ -470,8 +476,8 @@
 		{/if}
 		{#if partialRow && (singleSeries || plainStack)}
 			<p class="mt-3 text-xs text-muted-foreground" data-partial-note>
-				{tooltipLabelFormat(partialRow[categoryKey])} is still in progress, so its bar is lighter and
-				shows the total so far.
+				{partialName ?? tooltipLabelFormat(partialRow[categoryKey])} is still in progress, so its bar
+				is lighter and shows the total so far.
 			</p>
 		{/if}
 		{@render footer?.()}

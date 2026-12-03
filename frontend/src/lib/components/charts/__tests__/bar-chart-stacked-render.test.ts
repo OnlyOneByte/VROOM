@@ -64,7 +64,7 @@ afterEach(() => {
 });
 
 describe('a stacked column chart, drawn for real', () => {
-	async function drawn() {
+	async function drawn(extra: Record<string, unknown> = {}) {
 		const { container } = render(AppBarChart, {
 			props: {
 				title: 'Loan payments',
@@ -73,7 +73,8 @@ describe('a stacked column chart, drawn for real', () => {
 				y: ['principal', 'interest'],
 				seriesLayout: 'stack',
 				series: SERIES,
-				config: CONFIG
+				config: CONFIG,
+				...extra
 			}
 		});
 		await settle();
@@ -99,5 +100,24 @@ describe('a stacked column chart, drawn for real', () => {
 		expect(principal?.querySelectorAll('rect.lc-bar')).toHaveLength(2);
 		expect(interest?.querySelectorAll('path.lc-bar')).toHaveLength(2);
 		expect(interest?.querySelectorAll('rect.lc-bar')).toHaveLength(0);
+	});
+
+	test('a column still in progress is lighter in every segment, and says so under the chart', async () => {
+		const container = await drawn({ partial: 'Mar' });
+		const washed = [...container.querySelectorAll<SVGElement>('[data-partial-period]')];
+		expect(washed).toHaveLength(2);
+		const full = container.querySelector<SVGElement>('.lc-bar:not([data-partial-period])');
+		for (const seg of washed) {
+			expect(Number(seg.getAttribute('opacity'))).toBeLessThan(
+				Number(full?.getAttribute('opacity'))
+			);
+		}
+		expect(container.textContent).toMatch(/Mar is still in progress, so its bar is\s+lighter/);
+	});
+
+	test('with no column in progress no segment is washed and there is no note', async () => {
+		const container = await drawn();
+		expect(container.querySelectorAll('[data-partial-period]')).toHaveLength(0);
+		expect(container.textContent).not.toContain('still in progress');
 	});
 });
