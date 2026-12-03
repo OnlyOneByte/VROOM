@@ -140,7 +140,7 @@ describe('Drums', () => {
 		for (const name of ['inline-flex', 'flex-nowrap', 'whitespace-nowrap', 'w-max', 'max-w-full']) {
 			expect(drums).toHaveClass(name);
 		}
-		expect(SOURCE).toContain('calc((100cqi - 2.5rem) / var(--drum-width))');
+		expect(SOURCE).toContain('calc((100cqi - var(--drum-inset, 2.5rem)) / var(--drum-width))');
 	});
 
 	test('nothing rolls on first paint', () => {

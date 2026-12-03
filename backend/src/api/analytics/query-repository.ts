@@ -114,6 +114,7 @@ export interface QueryTotals {
 export interface QueryPeriod {
   range: { start: number; end: number };
   buckets: string[];
+  bucketShares: number[];
   series: QuerySeries[];
   totals: QueryTotals;
 }
@@ -197,6 +198,7 @@ interface QueryContext {
   vehicleInfo: Map<string, VehicleInfo>;
   userUnits: UnitPreferences;
   periods: Bucket[][];
+  startRequested: boolean;
   driverNames: Map<string, string>;
 }
 
@@ -293,6 +295,25 @@ export function buildBuckets(
     start = end;
   }
   return buckets;
+}
+
+export function bucketShare(
+  bucket: Bucket,
+  interval: QueryInterval,
+  timeZone: string,
+  cut: { start: boolean; end: boolean }
+): number {
+  if (interval === 'none') return 1;
+  const midnightOf = midnightFinder(timeZone);
+  const wall = bucketStart(localDate(bucket.start, timeZone), interval);
+  const periodStart = midnightOf(wall);
+  const periodEnd = midnightOf(nextBucket(wall, interval));
+  const full = periodEnd - periodStart;
+  if (full <= 0) return 1;
+  const missing =
+    (cut.start ? Math.max(0, bucket.start - periodStart) : 0) +
+    (cut.end ? Math.max(0, periodEnd - bucket.end) : 0);
+  return Math.min(1, Math.max(0, 1 - missing / full));
 }
 
 function shiftLocal(seconds: number, months: number, days: number, timeZone: string): number {
@@ -754,6 +775,7 @@ export class AnalyticsQueryRepository {
       vehicleInfo,
       userUnits,
       periods,
+      startRequested: query.start !== undefined && start === query.start,
       driverNames:
         query.groupBy === 'driver'
           ? await this.driverNames(
@@ -1183,15 +1205,27 @@ export class AnalyticsQueryRepository {
     const value = this.totalValue(ctx.query.metric, total, distance, perDistance);
     const additive = ['cost', 'count', 'volume', 'distance'].includes(ctx.query.metric);
     const moneyMetric = ctx.query.metric === 'cost' || ctx.query.metric === 'costPerDistance';
-    const filled = buckets.filter((_, i) => series.some((s) => (s.values[i] ?? 0) !== 0)).length;
+    const last = buckets.length - 1;
+    const bucketShares = buckets.map((b, i) =>
+      bucketShare(b, ctx.query.interval, ctx.timeZone, {
+        start: i === 0 && ctx.startRequested,
+        end: i === last,
+      })
+    );
+    const filled = buckets.reduce(
+      (sum, _, i) =>
+        series.some((s) => (s.values[i] ?? 0) !== 0) ? sum + (bucketShares[i] ?? 1) : sum,
+      0
+    );
 
     return {
       range,
       buckets: buckets.map((b) => b.key),
+      bucketShares,
       series: series.map(({ rank: _rank, ...s }) => s),
       totals: {
         value,
-        perBucket: additive && value != null && filled > 0 ? value / filled : null,
+        perBucket: additive && value != null && filled > 0 ? value / Math.max(1, filled) : null,
         perDistance: moneyMetric ? perDistance : null,
         distance,
       },

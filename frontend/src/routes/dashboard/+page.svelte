@@ -171,18 +171,12 @@
 		}))
 	);
 	let peakMonth = $derived(highestMonth(monthlyRunning));
-	let trendData = $derived(
-		monthlyRunning.map(m => ({
-			month: formatDateWith(m.date, { month: 'short' }),
-			amount: m.amount
-		}))
-	);
-	let trendPartial = $derived(
-		trendData[monthlyRunning.findIndex(m => isInProgressPeriod(m.date, 'month'))]?.month
-	);
+	let trendData = $derived(monthlyRunning.map(m => ({ month: m.date, amount: m.amount })));
+	let trendPartial = $derived(monthlyRunning.find(m => isInProgressPeriod(m.date, 'month'))?.date);
 	let trendTicks = $derived(
 		trendData.map(m => m.month).filter((_, i) => (trendData.length - 1 - i) % 2 === 0)
 	);
+	const shortMonth = (v: Date) => formatDateWith(v, { month: 'short' });
 	const trendSeries = [{ key: 'amount', label: 'Running costs', color: costBucketColor('energy') }];
 	const trendConfig = buildChartConfig(trendSeries);
 	let trendInsight = $derived(
@@ -471,7 +465,7 @@
 			config={trendConfig}
 			partial={trendPartial}
 			yAxisFormat={formatCurrencyAxis}
-			xAxisProps={{ ticks: trendTicks, format: (v: string) => v }}
+			xAxisProps={{ ticks: trendTicks, format: shortMonth }}
 			error={trendFailed ? "Couldn't load the monthly running costs." : null}
 		>
 			{#snippet footer()}

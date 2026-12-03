@@ -11,7 +11,7 @@
 		formatCurrency,
 		formatNumber,
 		formatNumberUpTo,
-		numberFormat
+		getCurrencySymbol
 	} from '#lib/utils/formatters.ts';
 	import { costBucketColor } from '#lib/utils/cost-bucket.ts';
 	import { costPerDistance } from '#lib/utils/cost-per-distance.ts';
@@ -68,11 +68,7 @@
 		return step * magnitude;
 	}
 
-	let symbol = $derived(
-		numberFormat({ style: 'currency', currency })
-			.formatToParts(0)
-			.find(part => part.type === 'currency')?.value ?? currency
-	);
+	let symbol = $derived(getCurrencySymbol(currency));
 
 	let dial = $derived.by(() => {
 		if (!perDistance) return null;
@@ -147,7 +143,7 @@
 					{name} costs <strong>{rate(perDistance.running)}</strong> a {unitName} to run and
 					<strong>{rate(perDistance.ownership)}</strong> to own, {over}.
 				{:else}
-					Every cost logged {over} is a running cost. No ownership costs logged yet.
+					{name} has only running costs so far {over}, with no ownership costs logged.
 				{/if}
 			</p>
 			<ul class="flex h-5 flex-wrap gap-x-5 text-sm text-muted-foreground" aria-label="Dial key">
@@ -199,7 +195,7 @@
 			class="grid grid-cols-2 gap-x-6 gap-y-4 [container-type:inline-size] sm:flex sm:flex-wrap [&>div:last-child]:col-span-2"
 		>
 			{#each FIGURE_LABELS as label, i (label)}
-				<div class="min-w-0 max-sm:[container-type:inline-size]">
+				<div class="min-w-0 max-sm:[container-type:inline-size] max-sm:[--drum-inset:2px]">
 					<dt class="mb-1.5 text-sm text-muted-foreground">{label}</dt>
 					<dd>
 						{#if loading}

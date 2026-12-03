@@ -886,6 +886,9 @@
 					config={buildChartConfig(allSeries)}
 					seriesLayout={form === 'stacked' ? 'stack' : form === 'grouped' ? 'group' : undefined}
 					partial={labels[partialIndex]}
+					partialName={shown.per === 'week' && partialIndex >= 0
+						? `The week of ${labels[partialIndex]}`
+						: undefined}
 					fitTicks
 					xAxisProps={{ ticks: bandTicks }}
 					yAxisFormat={format.axis}
