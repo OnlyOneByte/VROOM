@@ -103,9 +103,16 @@
 	let vehicle = $state<Vehicle | null>(null);
 	let showingCachedVehicle = $state(false);
 	const TABS = ['overview', 'expenses', 'loan', 'odometer', 'insurance', 'trips', 'people'];
-	let activeTab = $state(
-		untrack(() => (data.tab && TABS.includes(data.tab) ? data.tab : 'overview'))
-	);
+	const tabFrom = (tab: string | null | undefined) =>
+		tab && TABS.includes(tab) ? tab : 'overview';
+	let activeTab = $state(untrack(() => tabFrom(data.tab)));
+	let tabInUrl = untrack(() => data.tab);
+	$effect.pre(() => {
+		const tab = data.tab;
+		if (tab === tabInUrl) return;
+		tabInUrl = tab;
+		untrack(() => (activeTab = tabFrom(tab)));
+	});
 	let visitedTabs = $state<Record<string, boolean>>({ overview: true });
 	let vehicleStatsData = $state<VehicleStats | null>(null);
 	const selectedStatsPeriod: TimePeriod = 'all';
