@@ -284,31 +284,6 @@ export interface VehicleExpensesResponse {
 	expenseBreakdown: Array<{ category: string; amount: number }>;
 }
 
-export interface YearEndResponse {
-	year: number;
-	totalSpent: number;
-	categoryBreakdown: Array<{
-		category: string;
-		amount: number;
-		percentage: number;
-	}>;
-	efficiencyTrend: Array<{ month: string; efficiency: number }>;
-	biggestExpense: {
-		description: string;
-		amount: number;
-		date: string;
-	} | null;
-	previousYearComparison: {
-		totalSpent: number;
-		percentageChange: number;
-	} | null;
-	vehicleCount: number;
-	totalDistance: number;
-	avgEfficiency: number | null;
-	costPerDistance: number | null;
-	units: UnitsMetadata;
-}
-
 export type AnalyticsQueryMetric =
 	'cost' | 'costPerDistance' | 'distance' | 'volume' | 'efficiency' | 'count';
 export type AnalyticsQueryInterval = 'week' | 'month' | 'quarter' | 'year' | 'none';

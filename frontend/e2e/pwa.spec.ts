@@ -422,7 +422,7 @@ const A11Y_ROUTES: Record<string, A11yRoute> = {
 			await expect(expiredPolicy(page)).toBeVisible();
 		}
 	},
-	'/analytics': { debt: [], ready: pageHeading('Explore') },
+	'/analytics': { debt: [], ready: pageHeading('Analytics') },
 	'/insurance': { debt: [], ready: expiredPolicy },
 	'/insurance/new': { debt: [], ready: page => page.getByLabel('Insurance company *') },
 	'/reminders': { debt: [], ready: pageHeading('Reminders') },

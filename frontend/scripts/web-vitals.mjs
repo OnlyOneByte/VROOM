@@ -49,7 +49,14 @@ const bundle = JSON.parse(readFileSync(bundleJson, 'utf8'));
 const jsKb = routeId => bundle.find(row => row.route === routeId)?.size;
 
 function observe() {
-	window.__vitals = { lcp: 0, lcpElement: '(none)', skeletonsGone: 0, cls: 0, longTasks: [] };
+	window.__vitals = {
+		lcp: 0,
+		lcpElement: '(none)',
+		skeletonsGone: 0,
+		sawPlaceholder: false,
+		cls: 0,
+		longTasks: []
+	};
 	const describe = el => {
 		const slot = el.closest('[data-slot]')?.getAttribute('data-slot');
 		const text = (el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 24);
@@ -61,19 +68,49 @@ function observe() {
 			if (entry.element) window.__vitals.lcpElement = describe(entry.element);
 		}
 	}).observe({ type: 'largest-contentful-paint', buffered: true });
+	const SKELETON = '[data-slot="skeleton"]';
+	const skeletonsIn = node =>
+		node.nodeType === 1
+			? [...(node.matches(SKELETON) ? [node] : []), ...node.querySelectorAll(SKELETON)]
+			: [];
+	const onScreen = new Set();
+	const unreported = new Set();
+	const leftAt = at => {
+		window.__vitals.skeletonsGone = Math.max(window.__vitals.skeletonsGone, at);
+	};
+	const seen = new IntersectionObserver(entries => {
+		let scrolledOff = 0;
+		for (const entry of entries) {
+			unreported.delete(entry.target);
+			const box = entry.intersectionRect;
+			if (entry.isIntersecting && box.width > 0 && box.height > 0) {
+				onScreen.add(entry.target);
+				window.__vitals.sawPlaceholder = true;
+			} else if (onScreen.delete(entry.target)) scrolledOff = Math.max(scrolledOff, entry.time);
+		}
+		if (scrolledOff && onScreen.size === 0) leftAt(scrolledOff);
+	});
 	new MutationObserver(records => {
-		const removed = records.some(record =>
-			[...record.removedNodes].some(
-				node =>
-					node.nodeType === 1 &&
-					(node.matches('[data-slot="skeleton"]') || node.querySelector('[data-slot="skeleton"]'))
-			)
-		);
-		if (removed && window.__skeletonsOnScreen() === 0)
-			window.__vitals.skeletonsGone = performance.now();
+		let removedFromScreen = false;
+		for (const record of records) {
+			for (const node of record.addedNodes)
+				for (const el of skeletonsIn(node)) {
+					unreported.add(el);
+					seen.observe(el);
+				}
+			for (const node of record.removedNodes)
+				for (const el of skeletonsIn(node)) {
+					if (onScreen.delete(el) || unreported.delete(el)) removedFromScreen = true;
+					seen.unobserve(el);
+				}
+		}
+		if (removedFromScreen && onScreen.size === 0) {
+			window.__vitals.sawPlaceholder = true;
+			leftAt(performance.now());
+		}
 	}).observe(document, { childList: true, subtree: true });
 	window.__skeletonsOnScreen = () =>
-		[...document.querySelectorAll('[data-slot="skeleton"]')].filter(el => {
+		[...document.querySelectorAll(SKELETON)].filter(el => {
 			const box = el.getBoundingClientRect();
 			return box.width > 0 && box.height > 0 && box.bottom > 0 && box.top < innerHeight;
 		}).length;
@@ -93,10 +130,10 @@ function readVitals() {
 		(sum, [start, duration]) => sum + Math.max(0, start + duration - Math.max(start + 50, fcp)),
 		0
 	);
-	const { lcp, lcpElement, cls } = window.__vitals;
+	const { lcp, lcpElement, cls, sawPlaceholder } = window.__vitals;
 	const loading = window.__skeletonsOnScreen() > 0;
 	const ready = loading ? performance.now() : Math.max(lcp, window.__vitals.skeletonsGone);
-	return { lcp, lcpElement, ready, loading, cls, tbt, path: location.pathname };
+	return { lcp, lcpElement, ready, loading, sawPlaceholder, cls, tbt, path: location.pathname };
 }
 
 const median = values => values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)];
@@ -152,6 +189,7 @@ for (const [name, path, routeId] of routes) {
 		lcpElement: byLcp[Math.floor(byLcp.length / 2)].lcpElement,
 		ready: Math.round(median(samples.map(sample => sample.ready))),
 		stillLoading: samples.filter(sample => sample.loading).length,
+		noPlaceholder: samples.filter(sample => !sample.sawPlaceholder && !sample.loading).length,
 		tbt: Math.round(median(samples.map(sample => sample.tbt))),
 		cls: Number(median(samples.map(sample => sample.cls)).toFixed(3)),
 		js: jsKb(routeId),
@@ -161,7 +199,7 @@ for (const [name, path, routeId] of routes) {
 	if (row.ready > budget.lcp) row.over.push('skeletons');
 	results.push(row);
 	console.log(
-		`${name}: LCP ${row.lcp} ms on ${row.lcpElement}, skeletons gone ${row.ready} ms (still loading in ${row.stillLoading} of ${runs}), TBT ${row.tbt} ms, CLS ${row.cls}, JS ${row.js?.toFixed(1)} KB`
+		`${name}: LCP ${row.lcp} ms on ${row.lcpElement}, skeletons gone ${row.ready} ms (still loading in ${row.stillLoading} of ${runs}, no on-screen placeholder so LCP in ${row.noPlaceholder} of ${runs}), TBT ${row.tbt} ms, CLS ${row.cls}, JS ${row.js?.toFixed(1)} KB`
 	);
 }
 await browser.close();

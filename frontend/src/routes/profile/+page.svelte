@@ -71,9 +71,7 @@
 		});
 	let activityCardRetry = $state<ReturnType<typeof importActivityCard>>();
 	const activityCardModule = $derived(
-		browser && !demo
-			? (activityCardRetry ?? importActivityCard())
-			: new Promise<never>(() => {})
+		browser && !demo ? (activityCardRetry ?? importActivityCard()) : new Promise<never>(() => {})
 	);
 
 	async function retryActivityCard() {
@@ -227,6 +225,7 @@
 <FormLayout>
 	<div class="space-y-8">
 		<PageHeader
+			variant="display"
 			title="Profile"
 			description={demo ? 'Your name and your data.' : 'Your name, how you sign in, and your data.'}
 		/>

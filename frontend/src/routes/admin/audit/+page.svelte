@@ -132,7 +132,6 @@
 </svelte:head>
 
 <AdminShell
-	title="Audit log"
 	description="Every admin change on this server, newest first. Rows are kept forever."
 	permission="server.audit.read"
 	onAllowed={start}

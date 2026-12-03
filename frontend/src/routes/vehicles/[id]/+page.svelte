@@ -17,8 +17,10 @@
 		Ellipsis,
 		ChevronRight,
 		Pencil,
-		Bell
+		Bell,
+		ArrowLeft
 	} from '@lucide/svelte';
+	import PageHeader from '#lib/components/common/page-header.svelte';
 	import { Tabs, TabsContent, TabsList, TabsTrigger } from '#lib/components/ui/tabs/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
@@ -86,6 +88,7 @@
 	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import { loadCachedVehicles } from '#lib/utils/offline-storage.ts';
 	import { useExpenseListReload } from '../../expenses/expense-list-reload.svelte';
+	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -265,9 +268,7 @@
 		checkActiveFilters(searchTerm, filters) || !!expenseCategoryFilter
 	);
 
-	let vehicleDisplayName = $derived(
-		vehicle ? vehicle.nickname || `${vehicle.year} ${vehicle.make} ${vehicle.model}` : ''
-	);
+	let vehicleDisplayName = $derived(vehicle ? getVehicleDisplayName(vehicle) : '');
 
 	let fuelChartTitle = $derived(
 		vehicle?.vehicleType === 'electric' ? 'Electric efficiency' : 'Fuel efficiency'
@@ -869,7 +870,7 @@
 {/snippet}
 
 <svelte:head>
-	<title>{vehicleDisplayName} - VROOM Car Tracker</title>
+	<title>{vehicleDisplayName || 'Vehicle'} - VROOM Car Tracker</title>
 	<meta name="description" content="Vehicle details and expense tracking" />
 </svelte:head>
 
@@ -907,7 +908,26 @@
 		</div>
 	</div>
 {:else if vehicleLoadError}
-	<LoadErrorCard title="Couldn't load this vehicle" message={vehicleLoadError} onRetry={loadPage} />
+	<div class="space-y-6">
+		<PageHeader variant="display" title="Vehicle">
+			{#snippet back()}
+				<Button
+					variant="outline"
+					size="icon-lg"
+					class="shrink-0"
+					aria-label="Back to garage"
+					href={resolve(routes.vehicles)}
+				>
+					<ArrowLeft class="h-4 w-4" />
+				</Button>
+			{/snippet}
+		</PageHeader>
+		<LoadErrorCard
+			title="Couldn't load this vehicle"
+			message={vehicleLoadError}
+			onRetry={loadPage}
+		/>
+	</div>
 {:else if vehicle}
 	<div class="space-y-6">
 		<div class="flex items-start justify-between gap-4 sm:flex-wrap">

@@ -136,14 +136,17 @@ describe("a shared member's photos are capped in the owner's storage", () => {
   test("the owner's share list shows each member's usage against the cap", async () => {
     await uploadPhotoForEntity('vehicle', CAR, m.editor.id, image(70));
 
-    const res = await ctx.authed('GET', '/api/v1/shares/granted');
     type Row = {
       sharedWithId: string;
       vehicleId: string;
       photoBytes: number;
       photoCapBytes: number;
     };
-    const rows = (await json<DataEnvelope<Row[]>>(res)).data;
+    const rows: Row[] = [];
+    for (const car of [CAR, OTHER_CAR]) {
+      const res = await ctx.authed('GET', `/api/v1/shares/vehicle/${car}`);
+      rows.push(...(await json<DataEnvelope<Row[]>>(res)).data);
+    }
     const usage = rows
       .filter((r) => r.sharedWithId === m.editor.id || r.sharedWithId === m.viewer.id)
       .map((r) => [r.sharedWithId, r.vehicleId, r.photoBytes, r.photoCapBytes]);

@@ -52,7 +52,6 @@
   "backend/src/api/odometer/repository.ts: Every raw-SQL leg must keep the user_id predicate or rows leak across users.",
   "backend/src/api/odometer/repository.ts: Shared with trips: changing this window breaks trip/odometer dedup.",
   "backend/src/api/photos/__tests__/photo-service.property.test.ts: created_at has 1s resolution, so pin the creation order for deterministic promotion.",
-  "backend/src/api/photos/__tests__/photos-http.test.ts: Bun's mock.module is process-global and never restored, so no other file may mock photo-repository.",
   "backend/src/api/photos/helpers.ts: mimeType is client-asserted; nosniff stops the browser from executing uploaded content.",
   "backend/src/api/photos/photo-repository.ts: SQLite caps bound parameters at 32766; batch large IN lists.",
   "backend/src/api/photos/photo-repository.ts: Scoped by userId in SQL, so a caller that skips the ownership check cannot page others' photos.",

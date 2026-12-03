@@ -225,9 +225,8 @@ describe('getDefaultDateRange', () => {
 		await analyticsApi.getInsurance();
 		await analyticsApi.getVehicleTCO('v1');
 		await analyticsApi.getVehicleExpenses('v1', range);
-		await analyticsApi.getYearEnd();
 		await analyticsApi.getVehicleHealth('v1');
-		for (const [url] of mockGet.mock.calls.slice(-10)) {
+		for (const [url] of mockGet.mock.calls.slice(-9)) {
 			expect(url).toContain(`timeZone=${ZONE}`);
 		}
 	});
@@ -391,16 +390,6 @@ describe('analyticsApi — method→endpoint wiring', () => {
 		expect(url).toContain('/analytics/vehicle-expenses?');
 		expect(url).toContain('vehicleId=veh-4');
 		expect(url).toContain('startDate=1700000000');
-	});
-
-	it('getYearEnd: no year → only the time zone', async () => {
-		await analyticsApi.getYearEnd();
-		expect(calledUrl()).toBe(`/analytics/year-end?timeZone=${ZONE}`);
-	});
-
-	it('getYearEnd: includes a provided year', async () => {
-		await analyticsApi.getYearEnd({ year: 2023 });
-		expect(calledUrl()).toBe(`/analytics/year-end?year=2023&timeZone=${ZONE}`);
 	});
 
 	it('a wrapper returns the apiClient result verbatim (envelope already unwrapped)', async () => {

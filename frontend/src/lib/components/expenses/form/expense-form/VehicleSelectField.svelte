@@ -1,7 +1,7 @@
 <script lang="ts">
 	import * as Select from '#lib/components/ui/select/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
-	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
+	import { getVehicleDisplayName, getVehicleMetaName } from '#lib/utils/vehicle-helpers.ts';
 	import type { Vehicle } from '#lib/types/index.ts';
 
 	interface Props {
@@ -44,11 +44,9 @@
 	</Select.Trigger>
 	<Select.Content>
 		{#each vehicles as v (v.id)}
-			<Select.Item value={v.id} label="{v.year} {v.make} {v.model}">
-				{v.year}
-				{v.make}
-				{v.model}
-				{#if v.nickname}({v.nickname}){/if}
+			<Select.Item value={v.id} label={getVehicleDisplayName(v)}>
+				{getVehicleDisplayName(v)}
+				{#if getVehicleMetaName(v)}({getVehicleMetaName(v)}){/if}
 			</Select.Item>
 		{/each}
 	</Select.Content>

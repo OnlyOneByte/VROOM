@@ -9,7 +9,6 @@
 </svelte:head>
 
 <AdminShell
-	title="Roles"
 	description="What each role on this server can do. Changes are logged."
 	permission="server.roles.manage"
 >

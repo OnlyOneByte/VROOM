@@ -89,7 +89,8 @@ or colours.
 | Role | Classes |
 |---|---|
 | Hero figure (one per screen, via `HeroFigure`) | `text-4xl font-bold tracking-tight tabular-nums`, `lg:text-5xl` |
-| Page title (`<h1>`, via `PageHeader`) | `text-3xl font-bold tracking-tight` |
+| Page title, top-level page (`PageHeader variant="display"`) | display face, `text-4xl font-bold leading-none uppercase`, `lg:text-5xl` |
+| Page title, form or sub-page (`PageHeader`, default) | `text-3xl font-bold tracking-tight` |
 | Page description | `text-muted-foreground` (base size) |
 | Card title | `Card.Title` as-is (base size, `font-semibold`) |
 | Section title outside a card | `text-lg font-semibold` |
@@ -100,6 +101,18 @@ or colours.
 
 - One `<h1>` per page, rendered by `PageHeader`. Don't hand-roll one, and don't put an icon in
   it — icons belong on cards and nav, not the page title.
+- **Which title style.** A top-level page, one you reach from the nav (Dashboard, Expenses,
+  Garage, a car, Analytics, Reminders, Insurance, Trips, Assistant, Settings, Profile, Admin),
+  uses `variant="display"`: it carries the brand. A form or a sub-page (add or edit anything,
+  Settings › AI helpers, Settings › Backups and storage) uses the default.
+  `page-title-style.test.ts` checks both lists.
+- **Title by noun.** The title names the page ("Garage", "Analytics"). Counts and the current tab
+  go in the description or the tabs, never in the `h1`.
+- **No label above the title.** `PageHeader` has no eyebrow. Put what an eyebrow would say
+  ("Last updated…", the car and date of an entry) in the description.
+- **One name per car.** Use `getVehicleDisplayName` (the nickname, or year, make and model) for
+  the name and `getVehicleMetaName` for the year/make/model line under a nicknamed car. Don't
+  build either by hand.
 - Headings go in order (`h1` → `h2` → `h3`); pick the level by structure, the size by the table.
 - Nothing smaller than `text-xs`, and nothing a user must act on at `text-xs`.
 - Numbers in columns use `tabular-nums` so they line up.

@@ -1,3 +1,5 @@
+import { getVehicleMetaName } from '#lib/utils/vehicle-helpers.ts';
+
 export const RANGE_PRESETS = [
 	{ value: '3m', label: 'Last 3 months', short: '3 months' },
 	{ value: '12m', label: 'Last 12 months', short: '12 months' },
@@ -132,4 +134,18 @@ export function previousPeriodLabel(filters: AnalyticsFilters): string {
 		return `vs the ${PRESET_MONTHS[filters.range]} months before`;
 	}
 	return 'vs the same length of time before';
+}
+
+export function vehicleOptionMeta(vehicle: {
+	year: number | string;
+	make: string;
+	model: string;
+	nickname?: string | null;
+	sharedAccess?: { sharedBy: string } | null;
+}): string | undefined {
+	const parts = [
+		getVehicleMetaName(vehicle),
+		vehicle.sharedAccess ? `Shared by ${vehicle.sharedAccess.sharedBy}` : null
+	].filter(Boolean);
+	return parts.length > 0 ? parts.join(' · ') : undefined;
 }

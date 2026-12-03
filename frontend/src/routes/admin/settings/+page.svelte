@@ -104,7 +104,6 @@
 {/snippet}
 
 <AdminShell
-	title="Server settings"
 	description="These apply to everyone on this server. Changes are logged."
 	permission={['server.signup.manage', 'server.settings.read']}
 	onAllowed={start}
