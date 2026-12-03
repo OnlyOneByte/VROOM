@@ -23,7 +23,7 @@ import {
   absoluteTotalAfterPrune,
   pruneVehicleFromSplitConfig,
 } from '../reminders/split-config-helpers';
-import { insertIfCurrency } from '../settings/repository';
+import { insertIfCurrency, ownerCurrencyIs } from '../settings/repository';
 
 export interface DeletedVehicle {
   refs: PhotoRef[];
@@ -139,6 +139,46 @@ export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
       (write, i) => sql`${sql.identifier(`w${i}`)} as (${write} returning 1)`
     );
     await rawAll(this.db, sql`with ${sql.join(ctes, sql`, `)} select 1`);
+  }
+
+  async archiveIfCurrency(
+    vehicleId: string,
+    ownerId: string,
+    sale: Pick<NewVehicle, 'soldAt' | 'salePrice' | 'archiveNote'>,
+    currency: string
+  ): Promise<Vehicle | null> {
+    const now = new Date();
+    const rows = await this.db
+      .update(vehicles)
+      .set({
+        ...sale,
+        archivedAt: sql`coalesce(${vehicles.archivedAt}, ${vehicles.archivedAt.mapToDriverValue(now)})`,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(vehicles.id, vehicleId),
+          eq(vehicles.userId, ownerId),
+          ownerCurrencyIs(ownerId, currency)
+        )
+      )
+      .returning();
+    return rows[0] ?? null;
+  }
+
+  async unarchive(vehicleId: string, ownerId: string): Promise<Vehicle | null> {
+    const rows = await this.db
+      .update(vehicles)
+      .set({ archivedAt: null, updatedAt: new Date() })
+      .where(
+        and(
+          eq(vehicles.id, vehicleId),
+          eq(vehicles.userId, ownerId),
+          isNotNull(vehicles.archivedAt)
+        )
+      )
+      .returning();
+    return rows[0] ?? null;
   }
 
   createIfCurrency(data: NewVehicle, currency: string): Promise<Vehicle | null> {

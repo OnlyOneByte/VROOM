@@ -486,7 +486,7 @@ async function usersVehiclesFacts(
   );
   if (userIds.length === 0 || vehicleIds.length === 0) return facts;
   const rows = await db
-    .select({ id: vehicles.id, ownerId: vehicles.userId })
+    .select({ id: vehicles.id, ownerId: vehicles.userId, archivedAt: vehicles.archivedAt })
     .from(vehicles)
     .where(inArray(vehicles.id, [...vehicleIds]));
   const pairs = userIds.flatMap((userId) => rows.map((row) => ({ userId, row })));
@@ -518,6 +518,7 @@ async function usersVehiclesFacts(
       owner,
       member,
       demoGarage: !owner && !member && demoOwners.has(row.ownerId),
+      archived: row.archivedAt != null,
       grants: grants.get(keyOf(userId, row.id)) ?? { roles: [], overrides: [] },
     });
   }
@@ -646,6 +647,11 @@ function decodeSnapshot(
     overrides: kind('sover').map((row) => asOverride(row.a, row.b)),
   };
   const owners = new Map(kind('veh').map((row) => [String(row.a), String(row.b)]));
+  const archived = new Set(
+    kind('veh')
+      .filter((row) => vehicleRowFrom(row).archivedAt != null)
+      .map((row) => String(row.a))
+  );
   const shared = new Set(kind('share').map((row) => row.a));
   const demoOwners = new Set(kind('demo').map((row) => row.a));
   const vehicleRoles = groupBy(kind('vrole'), (row) => row.a);
@@ -668,6 +674,7 @@ function decodeSnapshot(
       owner,
       member,
       demoGarage: !owner && !member && demoOwners.has(ownerId),
+      archived: archived.has(vehicleId),
       grants: member ? grantsOn(vehicleId) : { roles: [], overrides: [] },
     });
   }
@@ -740,7 +747,7 @@ export function memberAccessQuery(
   ];
   if (vehicleIds.length > 0) {
     parts.push(
-      sql`select 'veh', ${vehicles.id}, ${vehicles.userId}, ${none}, ${none}, ${none} from ${vehicles} where ${inArray(vehicles.id, [...vehicleIds])}`,
+      sql`select 'veh', ${vehicles.id}, ${vehicles.userId}, ${flag(sql`${vehicles.archivedAt} is not null`)}, ${none}, ${none} from ${vehicles} where ${inArray(vehicles.id, [...vehicleIds])}`,
       sql`select 'share', ${vehicleShares.vehicleId}, ${vehicleShares.sharedWithId}, ${none}, ${none}, ${none} from ${vehicleShares} where ${and(inArray(vehicleShares.vehicleId, [...vehicleIds]), userIds.in(vehicleShares.sharedWithId), eq(vehicleShares.status, 'accepted'))}`,
       sql`select 'vrole', ${roleAssignments.userId}, ${roleAssignments.scopeId}, ${roles.id}, ${roles.key}, cast(row_number() over (order by ${roleAssignments.roleId}) as text) from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${and(userIds.in(roleAssignments.userId), inArray(roleAssignments.scopeId, [...vehicleIds]), eq(roles.scope, 'vehicle'))}`,
       sql`select 'rflag', ${roles.id}, ${builtInFlag}, ${none}, ${none}, ${none} from ${roles} where ${roles.id} in (select ${roleAssignments.roleId} from ${roleAssignments} where ${and(userIds.in(roleAssignments.userId), inArray(roleAssignments.scopeId, [...vehicleIds]))})`,
@@ -792,7 +799,11 @@ function decodeMembersSnapshot(
     ])
   );
   const keyOf = (userId: string, vehicleId: string) => `${userId}\u0000${vehicleId}`;
-  const cars = kind('veh').map((row) => ({ id: String(row.a), ownerId: String(row.b) }));
+  const cars = kind('veh').map((row) => ({
+    id: String(row.a),
+    ownerId: String(row.b),
+    archived: row.c === '1',
+  }));
   const pairs = userIds.flatMap((userId) => cars.map((row) => ({ userId, row })));
   const notOwned = pairs.filter(({ userId, row }) => row.ownerId !== userId);
   const askedUsers = new Set(notOwned.map((pair) => pair.userId));
@@ -830,6 +841,7 @@ function decodeMembersSnapshot(
       owner,
       member,
       demoGarage: !owner && !member && demoOwners.has(row.ownerId),
+      archived: row.archived,
       grants: member
         ? {
             roles: (vroles.get(key) ?? []).map((r) =>

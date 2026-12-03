@@ -498,6 +498,7 @@ export const CONFIG = {
       vinMaxLength: SHARED_LIMITS.vehicle.vinMaxLength,
       maxOdometerReading: 10_000_000,
       maxPurchasePrice: 10_000_000,
+      archiveNoteMaxLength: 500,
     },
     expense: {
       descriptionMaxLength: 500,

@@ -551,7 +551,19 @@ async function rearmMileageAfterDate(reminder: Reminder, vehicleIds: string[]): 
   );
 }
 
+const DAY_MS = 86_400_000;
+
 class ReminderTriggerService {
+  async skipMissedWhileArchived(vehicleId: string, now: Date = new Date()): Promise<void> {
+    const due = await repos().reminders.findDueOnlyOn(vehicleId, new Date(now.getTime() + DAY_MS));
+    for (const reminder of due) {
+      const timeZone = reminder.timeZone ?? undefined;
+      if (reminder.nextDueDate && isTimeDue(reminder.nextDueDate, now, timeZone)) {
+        await fastForwardPastNow(reminder, reminder.nextDueDate, now, timeZone);
+      }
+    }
+  }
+
   async processOverdueReminders(
     userId: string,
     timeZone?: string,

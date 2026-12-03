@@ -65,7 +65,11 @@ const vehicleIds = z
   )
   .pipe(z.array(z.string().min(1).max(64)).max(50))
   .optional();
-const timeZoneQuerySchema = z.object({ timeZone, vehicleIds });
+const includeArchived = z
+  .enum(['1'])
+  .optional()
+  .transform((value) => value === '1');
+const timeZoneQuerySchema = z.object({ timeZone, vehicleIds, includeArchived });
 
 const fuelEfficiencyQuerySchema = z.object({
   vehicleId: z.string().optional(),
@@ -122,7 +126,7 @@ const dateRangeFields = {
 };
 
 const dateRangeQuerySchema = z
-  .object({ ...dateRangeFields, vehicleIds })
+  .object({ ...dateRangeFields, vehicleIds, includeArchived })
   .refine(startBeforeEnd, RANGE_ORDER_ERROR);
 
 const yearToDateFields = { ...dateRangeFields, ytdStart: epochSeconds.optional() };
@@ -130,7 +134,7 @@ const yearToDateFields = { ...dateRangeFields, ytdStart: epochSeconds.optional()
 const yearToDateQuerySchema = z.object(yearToDateFields).refine(startBeforeEnd, RANGE_ORDER_ERROR);
 
 const summaryQuerySchema = z
-  .object({ ...yearToDateFields, vehicleIds })
+  .object({ ...yearToDateFields, vehicleIds, includeArchived })
   .refine(startBeforeEnd, RANGE_ORDER_ERROR);
 
 const dateRangeVehicleQuerySchema = z
@@ -194,6 +198,7 @@ const analyticsQuerySchema = z
     energy: z.enum(QUERY_ENERGIES).default('fuel'),
     timeZone,
     annotations: csv.pipe(z.array(z.enum(QUERY_ANNOTATIONS)).min(1)).optional(),
+    includeArchived,
   })
   .refine((q) => q.start == null || q.end == null || q.start < q.end, {
     message: 'start must be before end',
@@ -215,6 +220,7 @@ const bucketItemsSchema = z
     energy: z.enum(QUERY_ENERGIES).default('fuel'),
     groupBy: z.enum(QUERY_GROUP_BYS).default('none'),
     keys: jsonList.optional(),
+    includeArchived,
   })
   .refine((q) => q.start < q.end, { message: 'start must be before end', path: ['end'] })
   .refine((q) => isValidQueryCombination(q.metric, q.groupBy), {
@@ -279,7 +285,8 @@ function preloadOf(c: Context, scope: readonly ReadableVehicle[]): AnalyticsPrel
 
 async function queryScope(
   c: Context,
-  vehicleIds?: string[]
+  vehicleIds: string[] | undefined,
+  includeArchived: boolean
 ): Promise<{ scope: ReadableVehicle[]; coverage: QueryCoverage; preload: AnalyticsPreload }> {
   if (vehicleIds && vehicleIds.length === 0) {
     return {
@@ -289,7 +296,7 @@ async function queryScope(
     };
   }
   const userId = c.get('user').id;
-  const readable = await readableVehiclesFor(c, vehicleIds);
+  const readable = await readableVehiclesFor(c, vehicleIds, includeArchived);
   const currencyOf = await currenciesFor(c, readable);
   const scope = readable.filter((v) => currencyOf(v.ownerId) === currencyOf(userId));
   const otherCurrency = readable
@@ -327,7 +334,7 @@ routes.get(
   async (c) => {
     const user = c.get('user');
     const query = c.req.valid('query');
-    const { scope, coverage } = await queryScope(c, query.vehicleIds);
+    const { scope, coverage } = await queryScope(c, query.vehicleIds, query.includeArchived);
     const data = await repos().analyticsQuery.items(user.id, query, scope);
     return c.json({
       success: true,
@@ -364,7 +371,11 @@ routes.get(
   async (c) => {
     const user = c.get('user');
     const query = c.req.valid('query');
-    const { scope, coverage, preload } = await queryScope(c, query.vehicleIds);
+    const { scope, coverage, preload } = await queryScope(
+      c,
+      query.vehicleIds,
+      query.includeArchived
+    );
     const data = await repos().analyticsQuery.query(user.id, query, scope, preload);
     return c.json({
       success: true,
@@ -382,8 +393,9 @@ routes.get(
   authorize(ownAccountWithQueryCars),
   async (c) => {
     const user = c.get('user');
-    const { startDate, endDate, ytdStart, timeZone, vehicleIds } = c.req.valid('query');
-    const { scope, coverage, preload } = await queryScope(c, vehicleIds);
+    const { startDate, endDate, ytdStart, timeZone, vehicleIds, includeArchived } =
+      c.req.valid('query');
+    const { scope, coverage, preload } = await queryScope(c, vehicleIds, includeArchived);
     const data = await repos().analytics.getSummary(
       user.id,
       { start: startDate, end: endDate },
@@ -453,8 +465,8 @@ routes.get(
   authorize(ownAccountWithQueryCars),
   async (c) => {
     const user = c.get('user');
-    const { startDate, endDate, timeZone, vehicleIds } = c.req.valid('query');
-    const { scope, coverage, preload } = await queryScope(c, vehicleIds);
+    const { startDate, endDate, timeZone, vehicleIds, includeArchived } = c.req.valid('query');
+    const { scope, coverage, preload } = await queryScope(c, vehicleIds, includeArchived);
     const data = await repos().analytics.getCrossVehicle(
       user.id,
       { start: startDate, end: endDate },
@@ -479,8 +491,8 @@ routes.get(
   authorize(ownAccountWithQueryCars),
   async (c) => {
     const user = c.get('user');
-    const { timeZone, vehicleIds } = c.req.valid('query');
-    const { scope, coverage, preload } = await queryScope(c, vehicleIds);
+    const { timeZone, vehicleIds, includeArchived } = c.req.valid('query');
+    const { scope, coverage, preload } = await queryScope(c, vehicleIds, includeArchived);
     const data = await repos().analytics.getFinancing(
       user.id,
       timeZone,
@@ -504,8 +516,8 @@ routes.get(
   authorize(ownAccountWithQueryCars),
   async (c) => {
     const user = c.get('user');
-    const { timeZone, vehicleIds } = c.req.valid('query');
-    const { scope, coverage, preload } = await queryScope(c, vehicleIds);
+    const { timeZone, vehicleIds, includeArchived } = c.req.valid('query');
+    const { scope, coverage, preload } = await queryScope(c, vehicleIds, includeArchived);
     const data = await repos().analytics.getInsurance(
       user.id,
       timeZone,

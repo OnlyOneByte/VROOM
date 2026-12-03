@@ -21,7 +21,11 @@ import {
   splitConfigToApi,
 } from '../../utils/money';
 import { validateInsuranceOwnership, zValidator } from '../../utils/validation';
-import { requireVehicleOwner, vehicleAccess } from '../../utils/vehicle-access';
+import {
+  ARCHIVED_CAR_MESSAGE,
+  requireVehicleOwner,
+  vehicleAccess,
+} from '../../utils/vehicle-access';
 import { deleteWithPhotos } from '../photos/photo-service';
 import { currencyAtCheck } from '../settings/money-scale';
 import {
@@ -163,9 +167,11 @@ async function validateClaimRefs(
   userId: string,
   c: Context
 ): Promise<void> {
-  if (data.vehicleId && carAtCheck(c, data.vehicleId)?.vehicle.userId !== userId) {
+  const loaded = data.vehicleId ? carAtCheck(c, data.vehicleId)?.vehicle : undefined;
+  if (data.vehicleId && loaded?.userId !== userId) {
     await requireVehicleOwner(data.vehicleId, userId);
   }
+  if (loaded?.archivedAt != null) throw new ValidationError(ARCHIVED_CAR_MESSAGE);
   if (!data.vehicleId && !data.termId) return;
   if (data.termId && !policy?.terms.some((t) => t.id === data.termId)) {
     throw new ValidationError('That term is not on this policy');

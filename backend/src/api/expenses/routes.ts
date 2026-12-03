@@ -891,7 +891,9 @@ routes.post(
     const user = c.get('user');
     const { csv, dryRun, mapping, timeZone } = c.req.valid('json');
 
-    const vehicles = await repos().vehicles.findByUserId(user.id);
+    const vehicles = (await repos().vehicles.findByUserId(user.id)).filter(
+      (v) => v.archivedAt == null
+    );
     if (vehicles.length === 0) {
       throw new ValidationError('Add a vehicle before importing expenses');
     }

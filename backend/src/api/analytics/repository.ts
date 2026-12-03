@@ -554,6 +554,7 @@ export interface VehicleTCOData {
   vehicleId: string;
   vehicleName: string;
   purchasePrice: number | null;
+  salePrice: number | null;
   financingInterest: number;
   insuranceCost: number;
   fuelCost: number;
@@ -564,6 +565,26 @@ export interface VehicleTCOData {
   totalDistance: number;
   costPerDistance: number | null;
   costPerMonth: number;
+}
+
+interface OwnershipRow {
+  purchasePrice: number | null;
+  purchaseDate: Date | null;
+  salePrice: number | null;
+  soldAt: Date | null;
+  archivedAt: Date | null;
+}
+
+function tcoOwnership(row: OwnershipRow | undefined, hideFinancials: boolean) {
+  const shown = (value: number | null | undefined) => (hideFinancials ? null : (value ?? null));
+  const soldAt = row?.archivedAt ? row.soldAt : null;
+  const ownershipEnd = soldAt ? toDate(soldAt) : new Date();
+  return {
+    purchasePrice: shown(row?.purchasePrice),
+    salePrice: soldAt ? shown(row?.salePrice) : null,
+    ownershipStart: row?.purchaseDate ? toDate(row.purchaseDate) : ownershipEnd,
+    ownershipEnd,
+  };
 }
 
 export interface VehicleExpensesData {
@@ -1532,12 +1553,15 @@ export class AnalyticsRepository {
       otherCosts: number;
     },
     purchasePrice: number | null,
-    year?: number
+    year?: number,
+    salePrice: number | null = null
   ): { totalCost: number; countedFinancingInterest: number } {
     const purchaseInTotal = year ? 0 : (purchasePrice ?? 0);
+    const resaleInTotal = year ? 0 : (salePrice ?? 0);
     const countedFinancingInterest = purchaseInTotal > 0 ? 0 : costs.financingInterest;
     const totalCost =
-      purchaseInTotal +
+      purchaseInTotal -
+      resaleInTotal +
       countedFinancingInterest +
       costs.insuranceCost +
       costs.fuelCost +
@@ -2425,15 +2449,22 @@ export class AnalyticsRepository {
       const [vehicleNameMap, vehicleRows] = await Promise.all([
         this.queryVehicleNameMap(userId, [vehicleId]),
         this.db
-          .select({ purchasePrice: vehicles.purchasePrice, purchaseDate: vehicles.purchaseDate })
+          .select({
+            purchasePrice: vehicles.purchasePrice,
+            purchaseDate: vehicles.purchaseDate,
+            salePrice: vehicles.salePrice,
+            soldAt: vehicles.soldAt,
+            archivedAt: vehicles.archivedAt,
+          })
           .from(vehicles)
           .where(and(eq(vehicles.id, vehicleId), ownedVehiclesScope(userId)))
           .limit(1),
       ]);
       const vehicleName = vehicleNameMap.get(vehicleId) ?? 'Unknown';
-      const vehicle = vehicleRows[0];
-      const purchasePrice = hideFinancials ? null : (vehicle?.purchasePrice ?? null);
-      const purchaseDate = vehicle?.purchaseDate ?? null;
+      const { purchasePrice, salePrice, ownershipStart, ownershipEnd } = tcoOwnership(
+        vehicleRows[0],
+        hideFinancials
+      );
 
       const conditions = [eq(expenses.vehicleId, vehicleId), ownedVehiclesScope(userId)];
       if (hideFinancials) conditions.push(hiddenFinancialsScope());
@@ -2458,14 +2489,13 @@ export class AnalyticsRepository {
       const { totalCost, countedFinancingInterest } = this.computeTCOTotal(
         costs,
         purchasePrice,
-        year
+        year,
+        salePrice
       );
 
-      const now = new Date();
-      const ownershipStart = purchaseDate ? toDate(purchaseDate) : now;
       const ownershipMonths = year
-        ? Math.max(1, monthsOwnedInYear(ownershipStart, now, year, calendar))
-        : Math.max(1, monthsBetween(ownershipStart, now, calendar));
+        ? Math.max(1, monthsOwnedInYear(ownershipStart, ownershipEnd, year, calendar))
+        : Math.max(1, monthsBetween(ownershipStart, ownershipEnd, calendar));
       const mileages = detailedExpenses
         .filter((r) => r.mileage != null)
         .map((r) => r.mileage as number);
@@ -2475,6 +2505,7 @@ export class AnalyticsRepository {
         vehicleId,
         vehicleName,
         purchasePrice,
+        salePrice,
         ...costs,
         financingInterest: countedFinancingInterest,
         totalCost,
