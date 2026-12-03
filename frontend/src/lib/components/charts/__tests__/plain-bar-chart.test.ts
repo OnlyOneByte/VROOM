@@ -22,6 +22,7 @@ class VisibleIntersectionObserver {
 
 const WIDTH = 320;
 const HEIGHT = 300;
+let plotWidth = WIDTH;
 const DATA = [
 	{ label: 'Jan', a: 400, b: 120 },
 	{ label: 'Feb', a: 2350, b: 610 },
@@ -43,7 +44,7 @@ beforeEach(() => {
 	vi.stubGlobal('IntersectionObserver', VisibleIntersectionObserver);
 	for (const [name, value] of [
 		['offsetParent', () => document.body],
-		['clientWidth', () => WIDTH],
+		['clientWidth', () => plotWidth],
 		['clientHeight', () => HEIGHT]
 	] as const) {
 		restore.push([name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name)]);
@@ -54,6 +55,7 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
+	plotWidth = WIDTH;
 	for (const [name, descriptor] of restore.splice(0))
 		if (descriptor) Object.defineProperty(HTMLElement.prototype, name, descriptor);
 });
@@ -74,30 +76,71 @@ function marks(root: Element) {
 			)
 		};
 	};
+	const all = (selector: string) => [...(svg?.querySelectorAll(selector) ?? [])];
 	return {
-		bars: [...(svg?.querySelectorAll('.lc-bars-bar') ?? [])].map(p => p.getAttribute('d')),
-		grid: [...(svg?.querySelectorAll('.lc-grid-y-line') ?? [])].map(l => l.getAttribute('y1')),
-		left: [...(svg?.querySelectorAll('.placement-left .lc-axis-tick-label') ?? [])].map(labelAt),
-		bottom: [...(svg?.querySelectorAll('.placement-bottom .lc-axis-tick-label') ?? [])].map(labelAt)
+		bars: all('.lc-bars-bar').map(p => p.getAttribute('d')),
+		partial: all('path[data-partial-period]:not(.lc-bars-bar)').map(p => p.getAttribute('d')),
+		grid: all('.lc-grid-y-line').map(l => l.getAttribute('y1')),
+		rules: all('[data-reference-line]').map(l => l.getAttribute('y1')),
+		ruleLabels: all('text[data-reference-label], [data-reference-label] text').map(labelAt),
+		values: all('text[data-value-label], [data-value-label] text').map(labelAt),
+		left: all('.placement-left .lc-axis-tick-label').map(labelAt),
+		bottom: all('.placement-bottom .lc-axis-tick-label').map(labelAt)
 	};
 }
 
+const NEGATIVE = [
+	{ label: 'Jan', a: 400, b: -120 },
+	{ label: 'Feb', a: -350, b: 610 },
+	{ label: 'Mar', a: 1200, b: -200 },
+	{ label: 'Apr', a: -900, b: 300 }
+];
+
+interface Case {
+	series: typeof TWO;
+	seriesLayout?: 'group' | 'stack';
+	data?: typeof DATA;
+	width?: number;
+	yDomain?: [number, number];
+	partial?: string;
+	hiddenKeys?: string[];
+	valueLabels?: boolean;
+	referenceLines?: { value: number; label: string }[];
+}
+
 describe('PlainBarChart draws what the layerchart bar chart drew', () => {
-	test.each([
-		['one series', ONE, undefined],
-		['grouped series', TWO, 'group' as const],
-		['stacked series', TWO, 'stack' as const]
-	])('%s: same bars, grid and axis labels', async (_name, series, seriesLayout) => {
+	test.each<[string, Case]>([
+		['one series', { series: ONE }],
+		['grouped series', { series: TWO, seriesLayout: 'group' as const }],
+		['stacked series', { series: TWO, seriesLayout: 'stack' as const }],
+		['an explicit y domain', { series: ONE, yDomain: [0, 5000] as [number, number] }],
+		['a partial last bar', { series: ONE, partial: 'Apr' }],
+		['a partial stacked bar', { series: TWO, seriesLayout: 'stack' as const, partial: 'Apr' }],
+		['a hidden series', { series: TWO, seriesLayout: 'stack' as const, hiddenKeys: ['b'] }],
+		['value labels off', { series: ONE, valueLabels: false }],
+		['negative single values', { series: ONE, data: NEGATIVE }],
+		['negative grouped values', { series: TWO, seriesLayout: 'group' as const, data: NEGATIVE }],
+		['negative stacked values', { series: TWO, seriesLayout: 'stack' as const, data: NEGATIVE }],
+		[
+			'reference lines on a wide chart',
+			{ series: ONE, width: 600, referenceLines: [{ value: 1500, label: 'Average' }] }
+		],
+		[
+			'reference lines on a narrow chart',
+			{ series: ONE, referenceLines: [{ value: 1500, label: 'Average' }] }
+		]
+	])('%s: same bars, lines and labels', async (_name, { width, data, ...rest }) => {
+		plotWidth = width ?? WIDTH;
+		const rows = data ?? DATA;
 		const props = {
 			title: 'Cost',
-			data: DATA,
+			data: rows,
 			x: 'label',
-			series,
-			config: config(series),
-			seriesLayout,
+			config: config(rest.series),
 			fitTicks: true,
-			xAxisProps: { ticks: DATA.map(d => d.label) },
-			tooltipLabelFormat: (v: unknown) => String(v)
+			xAxisProps: { ticks: rows.map(d => d.label) },
+			tooltipLabelFormat: (v: unknown) => String(v),
+			...rest
 		};
 		const before = render(AppBarChart, { props });
 		const after = render(PlainBarChart, { props });
@@ -107,6 +150,27 @@ describe('PlainBarChart draws what the layerchart bar chart drew', () => {
 		expect(expected.bars.length).toBeGreaterThan(3);
 		expect(expected.bottom.length).toBeGreaterThan(1);
 		expect(marks(after.container)).toEqual(expected);
+	});
+
+	test('the cases above draw the marks they are meant to compare', async () => {
+		plotWidth = 600;
+		const { container } = render(PlainBarChart, {
+			props: {
+				title: 'Cost',
+				data: DATA,
+				x: 'label',
+				series: ONE,
+				config: config(ONE),
+				partial: 'Apr',
+				referenceLines: [{ value: 1500, label: 'Average' }]
+			}
+		});
+		await settle();
+		const found = marks(container);
+		expect(found.partial).toHaveLength(1);
+		expect(found.rules).toHaveLength(1);
+		expect(found.ruleLabels).toHaveLength(1);
+		expect(found.values).toHaveLength(1);
 	});
 });
 
@@ -154,5 +218,26 @@ describe('PlainBarChart data points', () => {
 		expect(container.querySelector('[data-highlight-area]')).not.toBeNull();
 		await fireEvent.click(targets[2]!);
 		expect(onSelect).toHaveBeenCalledWith(DATA[2], null);
+	});
+
+	test('sliding a finger across the bars moves the tooltip with it', async () => {
+		const { container } = render(PlainBarChart, { props: props() });
+		await settle();
+
+		const svg = container.querySelector('svg.plain-svg') as SVGSVGElement;
+		expect(svg.style.touchAction).toBe('pan-y');
+		const targets = [...container.querySelectorAll('.lc-tooltip-rect')];
+		const released = vi.fn();
+		Object.assign(targets[0]!, {
+			hasPointerCapture: () => true,
+			releasePointerCapture: released
+		});
+
+		await fireEvent.pointerDown(targets[0]!, { pointerId: 7, pointerType: 'touch' });
+		expect(released).toHaveBeenCalledWith(7);
+		expect(document.querySelector('[data-chart-tooltip]')?.textContent).toContain('Month Jan');
+
+		await fireEvent.pointerEnter(targets[1]!, { pointerId: 7, pointerType: 'touch' });
+		expect(document.querySelector('[data-chart-tooltip]')?.textContent).toContain('Month Feb');
 	});
 });

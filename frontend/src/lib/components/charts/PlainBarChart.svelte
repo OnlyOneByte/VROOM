@@ -21,7 +21,7 @@
 	} from '#lib/utils/chart-formatters.ts';
 	import { buildChartA11y, type ChartSelectHandler } from './chart-a11y.ts';
 	import type { ChartAnnotations } from './types.ts';
-	import { columnWidth, edgeTop, stackSegments } from './bar-columns.ts';
+	import { columnWidth, edgeRoundedBar, stackSegments } from './bar-columns.ts';
 
 	interface LegendItem {
 		key: string;
@@ -155,21 +155,14 @@
 		let low = 0;
 		let high = 0;
 		for (const row of data) {
-			let up = 0;
-			let down = 0;
+			let running = 0;
 			for (const key of keys) {
 				const v = numeric(row[key]);
 				if (v === null) continue;
-				if (stacked) {
-					if (v >= 0) up += v;
-					else down += v;
-				} else {
-					up = Math.max(up, v);
-					down = Math.min(down, v);
-				}
+				running = stacked ? running + v : v;
+				high = Math.max(high, running);
+				low = Math.min(low, running);
 			}
-			high = Math.max(high, up);
-			low = Math.min(low, down);
 		}
 		return [low, high];
 	});
@@ -218,7 +211,8 @@
 						const left = (place(row[x]) ?? 0) + (groupScale(key) ?? 0);
 						const top = Math.min(a, b);
 						const h = Math.abs(a - b);
-						return [{ row: r, path: edgeTop(left, top, groupScale.bandwidth(), h, COLUMN_RADIUS) }];
+						const w = groupScale.bandwidth();
+						return [{ row: r, path: edgeRoundedBar(left, top, w, h, COLUMN_RADIUS, v < 0) }];
 					})
 				)
 			: []
@@ -235,6 +229,10 @@
 	let singlePartial = $derived(
 		single && partialIndex >= 0 ? segments[0]?.find(seg => seg.row === partialIndex) : undefined
 	);
+	function singlePath(seg: { row: number; x: number; y: number; width: number; height: number }) {
+		const negative = Number(data[seg.row]?.[valueKey ?? '']) < 0;
+		return edgeRoundedBar(seg.x, seg.y, seg.width, seg.height, COLUMN_RADIUS, negative);
+	}
 
 	let labelRows = $derived.by(() => {
 		if (!valueLabels || !single || !valueKey) return [];
@@ -312,6 +310,12 @@
 		pointer = box ? { x: event.clientX - box.left, y: event.clientY - box.top } : null;
 	}
 
+	function release(index: number, event: PointerEvent) {
+		const target = event.target as Element;
+		if (target.hasPointerCapture?.(event.pointerId)) target.releasePointerCapture(event.pointerId);
+		hover(index, event);
+	}
+
 	let laneContext = $derived({ xScale, padding: pad } as unknown as ChartState<
 		Record<string, unknown>
 	>);
@@ -347,6 +351,7 @@
 							width={plotWidth}
 							{height}
 							class="lc-layout-svg plain-svg"
+							style:touch-action="pan-y"
 							role="figure"
 							onpointerleave={() => (active = null)}
 						>
@@ -390,9 +395,7 @@
 														stroke="none"
 														opacity={fade ? PARTIAL_OPACITY : 1}
 														data-partial-period={fade ? '' : undefined}
-														d={single
-															? edgeTop(seg.x, seg.y, seg.width, seg.height, COLUMN_RADIUS)
-															: seg.path}
+														d={single ? singlePath(seg) : seg.path}
 													/>
 												{:else}
 													<rect
@@ -417,13 +420,7 @@
 										fill="var(--card)"
 										fill-opacity={1 - PARTIAL_OPACITY}
 										stroke="none"
-										d={edgeTop(
-											singlePartial.x,
-											singlePartial.y,
-											singlePartial.width,
-											singlePartial.height,
-											COLUMN_RADIUS
-										)}
+										d={singlePath(singlePartial)}
 										data-partial-period
 									/>
 								{/if}
@@ -488,7 +485,9 @@
 											width={step}
 											height={innerHeight}
 											role="presentation"
+											onpointerenter={event => hover(i, event)}
 											onpointermove={event => hover(i, event)}
+											onpointerdown={event => release(i, event)}
 											onclick={onSelect ? () => onSelect(row, null) : undefined}
 										/>
 									{/each}

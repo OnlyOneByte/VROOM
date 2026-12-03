@@ -10,7 +10,7 @@
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import type { AnalyticsQueryResponse } from '#lib/types/index.ts';
 	import { buildChartConfig } from '#lib/utils/chart-colors.ts';
-	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { formatCurrency } from '#lib/utils/formatters.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
 	import type { AnalyticsDateRange } from '../analytics-filters';
@@ -154,7 +154,25 @@
 		try {
 			await importChart(kind);
 		} catch (e) {
+			logLoadFailure(e, `load the ${kind} chart`);
 			chartsError = { kind, message: userFacingErrorMessage(e) };
+		}
+	}
+
+	let rankingChart = $state<(typeof import('./explore-ranking-chart.ts'))['AppBarChart']>();
+	let rankingError = $state<string | null>(null);
+
+	async function importRanking(): Promise<void> {
+		rankingChart = (await import('./explore-ranking-chart.ts')).AppBarChart;
+		rankingError = null;
+	}
+
+	async function loadRanking(): Promise<void> {
+		try {
+			await importRanking();
+		} catch (e) {
+			logLoadFailure(e, 'load the ranking chart');
+			rankingError = userFacingErrorMessage(e);
 		}
 	}
 
@@ -202,12 +220,17 @@
 	});
 
 	$effect(() => {
+		if (form === 'ranking' && !rankingChart && !rankingError) untrack(() => loadRanking());
+	});
+
+	$effect(() => {
 		const node = root;
 		if (!node || !chartLoaded) return;
 		const preload = () => {
 			stop();
 			importChart('bar').catch(() => {});
 			importChart('line').catch(() => {});
+			importRanking().catch(() => {});
 		};
 		const stop = () => {
 			node.removeEventListener('pointerdown', preload);
@@ -733,11 +756,18 @@
 			</nav>
 
 			{#if form === 'ranking'}
-				{#await import('./explore-ranking-chart.ts')}
+				{#if rankingError}
+					<LoadErrorCard
+						title="Couldn't load this chart"
+						message={rankingError}
+						onRetry={loadRanking}
+					/>
+				{:else if !rankingChart}
 					<div aria-busy="true" aria-label="Loading the chart">
 						<Skeleton class="h-[300px] w-full" />
 					</div>
-				{:then { AppBarChart }}
+				{:else}
+					{@const AppBarChart = rankingChart}
 					<AppBarChart
 						level={2}
 						title={chartTitle}
@@ -757,13 +787,7 @@
 					>
 						{#snippet icon()}<ChartColumn class="h-5 w-5 text-primary" />{/snippet}
 					</AppBarChart>
-				{:catch}
-					<LoadErrorCard
-						title="Couldn't load this chart"
-						message="Check your connection, then reload the page."
-						onRetry={() => location.reload()}
-					/>
-				{/await}
+				{/if}
 			{:else if form === 'compare'}
 				{#if !hasPrevious}
 					<p class="text-sm text-muted-foreground">
