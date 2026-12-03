@@ -341,7 +341,7 @@
 								query={explore}
 								onQueryChange={setExplore}
 								rangeText={rangeLabel(filters, d => formatDate(d))}
-								{carsText}
+								carsText={carsLabel(filters.cars, carNames)}
 								onOnlyCar={onlyCar}
 								onAllCars={() => setFilters({ ...filters, cars: [] })}
 								{dateRange}

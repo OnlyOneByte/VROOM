@@ -83,6 +83,7 @@ describe('archived cars in analytics', () => {
 
 		await waitFor(() => expect(lastSummaryCars()).toEqual(['civic', 'sold']));
 		expect(await screen.findByRole('button', { name: /Cars\s*All, with archived/ })).toBeTruthy();
+		await waitFor(() => expect(screen.getByTestId('explore-scope').textContent).toBe('All cars|2'));
 	});
 
 	test('with the switch on, an archived car can be picked on its own', async () => {
