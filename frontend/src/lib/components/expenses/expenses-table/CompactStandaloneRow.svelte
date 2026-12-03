@@ -70,7 +70,7 @@
 		<p class="mt-0.5 flex flex-wrap gap-x-1 text-sm text-muted-foreground">
 			{#each meta as part, i (i)}
 				<span class="max-w-full overflow-hidden text-ellipsis whitespace-nowrap">
-					{i > 0 ? `· ${part}` : part}
+					{i < meta.length - 1 ? `${part} ·` : part}
 				</span>
 			{/each}
 		</p>
