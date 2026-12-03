@@ -18,6 +18,10 @@ describe('ReminderBasicsFields', () => {
 		render(ReminderBasicsFields, { props: { form } });
 		expect(screen.getByText('Reminds you when it’s due.').id).toBe('reminder-type-help');
 		expect(screen.getByText('Due on a repeating date.').id).toBe('reminder-trigger-help');
+		expect(document.getElementById('reminder-type')).toHaveAttribute(
+			'aria-describedby',
+			'reminder-type-help'
+		);
 		expect(document.getElementById('reminder-trigger-mode')).toHaveAttribute(
 			'aria-describedby',
 			'reminder-trigger-help'

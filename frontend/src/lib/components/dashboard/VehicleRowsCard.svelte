@@ -41,7 +41,7 @@
 		</a>
 	</Card.Header>
 	<Card.Content>
-		<ul class="divide-y divide-border" role="list">
+		<ul class="divide-y divide-border" role="list" aria-busy={loading || undefined}>
 			{#if loading}
 				{#each [0, 1, 2] as i (i)}
 					<li class="flex items-center gap-4 py-3" aria-hidden="true">

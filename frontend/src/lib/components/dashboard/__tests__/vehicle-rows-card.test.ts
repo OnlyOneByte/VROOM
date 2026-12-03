@@ -30,6 +30,7 @@ describe('VehicleRowsCard', () => {
 			props: { rows: [], loading: true, periodLabel: '30 days', distanceLabel: 'mi' }
 		});
 		expect(screen.getByRole('heading', { name: 'Your garage' })).toBeInTheDocument();
+		expect(screen.getByRole('list')).toHaveAttribute('aria-busy', 'true');
 		expect(container.querySelectorAll('li[aria-hidden="true"]')).toHaveLength(3);
 		expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThanOrEqual(15);
 		expect(screen.queryAllByRole('link', { name: /Daily Driver/ })).toHaveLength(0);

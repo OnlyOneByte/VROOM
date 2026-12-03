@@ -60,6 +60,7 @@
 		getElectricEfficiencyLabel
 	} from '#lib/utils/units.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
+	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { hasActiveFilters as checkActiveFilters } from '#lib/utils/expense-filters.ts';
 	import { COMMON_MESSAGES, VEHICLE_MESSAGES } from '#lib/constants/messages.ts';
 	import { type TimePeriod } from '#lib/constants/time-periods.ts';
@@ -451,6 +452,13 @@
 
 	$effect(() => {
 		visitedTabs[activeTab] = true;
+	});
+
+	$effect(() => {
+		appStore.setAddExpenseQuery(
+			showAddExpenseAction ? addExpenseHref.slice(addExpenseHref.indexOf('?')) : ''
+		);
+		return () => appStore.setAddExpenseQuery('');
 	});
 
 	let belowFold = $state(false);
