@@ -19,6 +19,7 @@ const TODAY_MODE: Record<string, ShareLevelMode> = {
   'vehicle.read': 'read',
   'vehicle.write': 'owner',
   'vehicle.delete': 'owner',
+  'vehicle.archive': 'owner',
   'vehicle.transfer': 'owner',
   'vehicle.expense.read': 'read',
   'vehicle.expense.write': 'write',

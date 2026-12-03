@@ -77,6 +77,7 @@ interface ValidationResult {
 
 export const MONEY_CENTS_FIELDS = new Set<string>([
   'purchasePrice',
+  'salePrice',
   'originalAmount',
   'paymentAmount',
   'residualValue',

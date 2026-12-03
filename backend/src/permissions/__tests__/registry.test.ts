@@ -108,7 +108,7 @@ describe('the app registry', () => {
       .sort();
 
   test('only the owner-only and planned permissions are not grantable', () => {
-    expect(ids((d) => !d.grantable && !d.planned)).toEqual(['vehicle.delete']);
+    expect(ids((d) => !d.grantable && !d.planned)).toEqual(['vehicle.archive', 'vehicle.delete']);
   });
 
   test('exactly the permissions no route uses yet are planned', () => {

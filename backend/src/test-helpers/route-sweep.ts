@@ -13,8 +13,11 @@ const METHOD_ORDER = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 
 const VEHICLE_DELETE = 'DELETE /api/v1/vehicles/:id';
 
+const ARCHIVE_PATH = '/api/v1/vehicles/:id/archive';
+
 const sweepRank = (key: string): [number, number, number] => {
   const [method = '', path = ''] = key.split(' ');
+  if (path === ARCHIVE_PATH) return [METHOD_ORDER.indexOf('DELETE'), 0.5, 0];
   const methodRank = METHOD_ORDER.indexOf(method);
   if (method !== 'DELETE') return [methodRank, 0, 0];
   return [methodRank, key === VEHICLE_DELETE ? 1 : 0, -path.split('/').length];

@@ -67,6 +67,8 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'GET /api/v1/vehicles/:id': 'vehicle.read',
   'PUT /api/v1/vehicles/:id': 'vehicle.write',
   'DELETE /api/v1/vehicles/:id': 'vehicle.delete',
+  'PUT /api/v1/vehicles/:id/archive': 'vehicle.archive',
+  'DELETE /api/v1/vehicles/:id/archive': 'vehicle.archive',
   'GET /api/v1/vehicles/:id/stats': 'vehicle.expense.read',
   'GET /api/v1/vehicles/:vehicleId/photos': 'vehicle.photo.read',
   'POST /api/v1/vehicles/:vehicleId/photos': 'vehicle.photo.write',

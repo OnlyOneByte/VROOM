@@ -157,6 +157,7 @@ export function vehicleTcoToApi(d: VehicleTCOData, scale: number): VehicleTCODat
   return {
     ...d,
     purchasePrice: cn(d.purchasePrice),
+    salePrice: cn(d.salePrice),
     financingInterest: c(d.financingInterest),
     insuranceCost: c(d.insuranceCost),
     fuelCost: c(d.fuelCost),

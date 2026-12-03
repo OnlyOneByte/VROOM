@@ -6,6 +6,7 @@ import { coerceRow, MONEY_CENTS_FIELDS, upgradeBackupTables } from '../backup';
 
 const EXPECTED_MONEY_FIELDS = new Set<string>([
   'purchasePrice',
+  'salePrice',
   'originalAmount',
   'paymentAmount',
   'residualValue',

@@ -20,6 +20,7 @@ export interface ResolutionCase {
   member?: boolean;
   disabled?: boolean;
   demoGarage?: boolean;
+  archived?: boolean;
   entry?: 'own' | 'other';
   roles?: HeldRole[];
   serverRoles?: HeldRole[];
@@ -47,6 +48,7 @@ function sourceOf(row: ResolutionCase): GrantSource {
       owner: row.owner ?? false,
       member: row.member ?? !row.owner,
       demoGarage: row.demoGarage ?? false,
+      archived: row.archived ?? false,
       grants,
     }),
   };
