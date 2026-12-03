@@ -8,7 +8,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
-	import { ChartColumn, LoaderCircle, Plus } from '@lucide/svelte';
+	import { Archive, ChartColumn, LoaderCircle, Plus } from '@lucide/svelte';
 	import NoVehiclesEmptyState from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -269,6 +269,27 @@
 		<Skeleton class="h-10 w-full rounded-full" />
 	{:else if error}
 		<LoadErrorCard title="Couldn't load analytics" message={error} onRetry={loadSummary} />
+	{:else if noVehicles && !vehiclesLoaded}
+		<Skeleton class="h-10 w-full rounded-full" />
+	{:else if noVehicles && vehiclesError}
+		<LoadErrorCard title="Couldn't load your cars" message={vehiclesError} onRetry={loadVehicles} />
+	{:else if noVehicles && archivedCount > 0}
+		<EmptyState level={2}>
+			{#snippet icon()}
+				<Archive class="mb-4 h-12 w-12 text-muted-foreground" aria-hidden="true" />
+			{/snippet}
+			{#snippet title()}Every car is archived{/snippet}
+			{#snippet description()}
+				Analytics show active cars. Include your {archivedCount === 1
+					? 'archived car to look back at what it'
+					: 'archived cars to look back at what they'} cost.
+			{/snippet}
+			{#snippet action()}
+				<Button size="lg" onclick={() => setFilters({ ...filters, archived: true })}>
+					Include archived cars
+				</Button>
+			{/snippet}
+		</EmptyState>
 	{:else if noVehicles}
 		<NoVehiclesEmptyState
 			description="Analytics compare what your vehicles cost over time. Add one and log a few expenses to see them."
@@ -320,7 +341,7 @@
 								query={explore}
 								onQueryChange={setExplore}
 								rangeText={rangeLabel(filters, d => formatDate(d))}
-								{carsText}
+								carsText={carsLabel(filters.cars, carNames)}
 								onOnlyCar={onlyCar}
 								onAllCars={() => setFilters({ ...filters, cars: [] })}
 								{dateRange}
@@ -392,6 +413,7 @@
 						<PerVehicleTab
 							{dateRange}
 							preferredVehicleId={vehicleIds?.[0]}
+							includeArchived={filters.archived === true}
 							{vehicleColors}
 							{hiddenFinancials}
 							rangeText={rangeLabel(filters, d => formatDate(d))}
