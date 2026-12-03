@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { appContext } from '../../../app-context';
-import { CONFIG, privateListLockedBy } from '../../../config';
+import { CONFIG, parseBlockPrivateEndpoints, privateListLockedBy } from '../../../config';
 import { auditEvents, serverSettings } from '../../../db/schema';
 import { assignServerRole } from '../../../permissions/grants';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
@@ -194,6 +194,15 @@ describe('the private network list', () => {
         BLOCK_PRIVATE_PROVIDER_ENDPOINTS: '1',
       })
     ).toBe('BLOCK_PRIVATE_PROVIDER_ENDPOINTS');
+  });
+
+  test('the block switch reads any spelling of on, and an unclear value as on', () => {
+    for (const raw of ['1', 'true', 'TRUE', ' Yes ', 'on', 'blocked']) {
+      expect(parseBlockPrivateEndpoints(raw)).toBe(true);
+    }
+    for (const raw of [undefined, '', ' ', '0', 'false', 'False', 'no', 'OFF']) {
+      expect(parseBlockPrivateEndpoints(raw)).toBe(false);
+    }
   });
 
   test('saves sent at the same moment leave memory and the database in step', async () => {
