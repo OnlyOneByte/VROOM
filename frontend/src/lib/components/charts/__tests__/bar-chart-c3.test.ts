@@ -294,6 +294,23 @@ describe('C3 bar columns', () => {
 		expect(seen.chart?.['seriesLayout']).toBe('group');
 	});
 
+	test('grouped bars are not washed out, so they carry no "lighter" note', async () => {
+		const june = new Date(2026, 5, 1);
+		await mount({
+			...SINGLE,
+			y: ['fuel', 'upkeep'],
+			data: [{ date: june, fuel: 700, upkeep: 40 }],
+			series: [
+				{ key: 'fuel', label: 'Fuel', color: 'var(--chart-1)' },
+				{ key: 'upkeep', label: 'Upkeep', color: 'var(--chart-2)' }
+			],
+			partial: june
+		});
+		expect(seen.bars).toHaveLength(0);
+		expect(screen.queryByText(/still in progress/)).toBeNull();
+		expect(screen.getByRole('img', { name: /Jun 2026 \(so far\)/ })).toBeInTheDocument();
+	});
+
 	test('a chosen layout is passed through, and one series keeps the default', async () => {
 		await mount({
 			...SINGLE,

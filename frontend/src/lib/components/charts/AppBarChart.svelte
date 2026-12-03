@@ -468,7 +468,7 @@
 				class="mt-3 justify-center"
 			/>
 		{/if}
-		{#if partialRow}
+		{#if partialRow && (singleSeries || plainStack)}
 			<p class="mt-3 text-xs text-muted-foreground" data-partial-note>
 				{tooltipLabelFormat(partialRow[categoryKey])} is still in progress, so its bar is lighter and
 				shows the total so far.

@@ -9,6 +9,7 @@ export interface PriceSummary {
 	high: number;
 	cheapestMonth: string;
 	months: number;
+	leftOutMonth: boolean;
 }
 
 function mainFuelType(history: MonthlyPrice[]): string | null {
@@ -45,7 +46,8 @@ export function priceSummary(history: MonthlyPrice[], now = new Date()): PriceSu
 		low: cheapest.weightedPrice,
 		high: Math.max(...ranked.map(m => m.weightedPrice)),
 		cheapestMonth: cheapest.month,
-		months: ranked.length
+		months: ranked.length,
+		leftOutMonth: ranked.length < monthly.length
 	};
 }
 
