@@ -100,7 +100,7 @@ describe('Server settings private network list', () => {
 
 	test('saving a list sends one entry per line and says so', async () => {
 		api.serverRules.mockResolvedValue(
-			rulesWith('server.settings.read', 'server.private_network.use')
+			rulesWith('server.settings.read', 'server.settings.write')
 		);
 		changePrivateNetwork.mockResolvedValue({
 			environment: [],
@@ -123,7 +123,7 @@ describe('Server settings private network list', () => {
 
 	test('a saved list can go back to following the environment', async () => {
 		api.serverRules.mockResolvedValue(
-			rulesWith('server.settings.read', 'server.private_network.use')
+			rulesWith('server.settings.read', 'server.settings.write')
 		);
 		network.current = { locked: false, narrowed: true, entries: ['10.0.0.5'] };
 		changePrivateNetwork.mockResolvedValue({
@@ -140,7 +140,7 @@ describe('Server settings private network list', () => {
 
 	test('a list the environment sets is locked and says where', async () => {
 		api.serverRules.mockResolvedValue(
-			rulesWith('server.settings.read', 'server.private_network.use')
+			rulesWith('server.settings.read', 'server.settings.write')
 		);
 		network.current = {
 			locked: true,
@@ -157,7 +157,7 @@ describe('Server settings private network list', () => {
 
 	test('while the list saves, its buttons keep focus and wait', async () => {
 		api.serverRules.mockResolvedValue(
-			rulesWith('server.settings.read', 'server.private_network.use')
+			rulesWith('server.settings.read', 'server.settings.write')
 		);
 		network.current = { locked: false, narrowed: true, entries: ['10.0.0.5'] };
 		let finish = (_: unknown) => {};
@@ -181,8 +181,10 @@ describe('Server settings private network list', () => {
 		expect(screen.queryByRole('status')).toBeNull();
 	});
 
-	test('a role without the private network permission sees it read-only', async () => {
-		api.serverRules.mockResolvedValue(rulesWith('server.settings.read', 'server.settings.write'));
+	test('a role that cannot change server settings sees it read-only', async () => {
+		api.serverRules.mockResolvedValue(
+			rulesWith('server.settings.read', 'server.private_network.use')
+		);
 		network.current = { locked: false, narrowed: true };
 		render(ServerPage);
 		const card = await screen.findByTestId('private-network');

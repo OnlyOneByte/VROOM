@@ -88,7 +88,10 @@ const privateNetworkSchema = z
   .strict();
 
 function settingsView(c: Context) {
-  const showEntries = requestResolver(c).can(PRIVATE_NETWORK_PERMISSION, { kind: 'server' }).allow;
+  const resolver = requestResolver(c);
+  const showEntries = [PRIVATE_NETWORK_PERMISSION, 'server.settings.write'].some(
+    (permission) => resolver.can(permission, { kind: 'server' }).allow
+  );
   return {
     environment: environmentStates(),
     features: serverFeatures(),

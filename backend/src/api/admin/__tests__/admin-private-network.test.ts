@@ -243,18 +243,18 @@ describe('the private network list', () => {
     expect(await reaches('http://10.0.0.5/')).toBe(false);
   });
 
-  test('only the private network permission may change it or see its entries', async () => {
+  test('only those who may change server settings may change it', async () => {
     await viewOf(await save(['10.0.0.5']));
     const role = async (name: string, permissions: string[]) => {
       const res = await ctx.authed('POST', '/api/v1/roles', { scope: 'server', name, permissions });
       return ((await res.json()) as { data: { id: string } }).data.id;
     };
-    const writer = await createInvitee(ctx, 'settings-writer');
-    const writerRole = await role('Settings writer', ['server.settings.write']);
-    await ctx.authed('POST', '/api/v1/role-assignments', { userId: writer.id, roleId: writerRole });
-    const seen = await viewOf(await writer.request('GET', '/api/v1/admin/server-settings'));
+    const reader = await createInvitee(ctx, 'settings-reader');
+    const readerRole = await role('Settings reader', ['server.settings.read']);
+    await ctx.authed('POST', '/api/v1/role-assignments', { userId: reader.id, roleId: readerRole });
+    const seen = await viewOf(await reader.request('GET', '/api/v1/admin/server-settings'));
     expect(seen).toEqual({ locked: false, lockedBy: null, narrowed: true });
-    expect((await writer.request('PUT', PATH, { entries: null })).status).toBe(403);
+    expect((await reader.request('PUT', PATH, { entries: null })).status).toBe(403);
 
     const network = await createInvitee(ctx, 'network-user');
     const networkRole = await role('Network', ['server.private_network.use']);
@@ -262,7 +262,19 @@ describe('the private network list', () => {
       userId: network.id,
       roleId: networkRole,
     });
-    expect((await network.request('PUT', PATH, { entries: ['10.0.0.6'] })).status).toBe(200);
+    expect((await network.request('PUT', PATH, { entries: null })).status).toBe(403);
+
+    const writer = await createInvitee(ctx, 'settings-writer');
+    const writerRole = await role('Settings writer', ['server.settings.write']);
+    await ctx.authed('POST', '/api/v1/role-assignments', { userId: writer.id, roleId: writerRole });
+    const saved = await writer.request('PUT', PATH, { entries: ['10.0.0.6'] });
+    expect(saved.status).toBe(200);
+    expect(await viewOf(saved)).toEqual({
+      locked: false,
+      lockedBy: null,
+      narrowed: true,
+      entries: ['10.0.0.6'],
+    });
 
     const member = await createInvitee(ctx, 'network-member');
     expect((await member.request('PUT', PATH, { entries: null })).status).toBe(403);
