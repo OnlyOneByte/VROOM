@@ -68,6 +68,12 @@
 		return step * magnitude;
 	}
 
+	let symbol = $derived(
+		numberFormat({ style: 'currency', currency })
+			.formatToParts(0)
+			.find(part => part.type === 'currency')?.value ?? currency
+	);
+
 	let dial = $derived.by(() => {
 		if (!perDistance) return null;
 		const all = owns ? perDistance.total : perDistance.running;
@@ -90,12 +96,6 @@
 	});
 
 	let over = $derived(`over ${formatNumber(distance ?? 0, 0)} ${unitPlural}`);
-	let capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-	let symbol = $derived(
-		numberFormat({ style: 'currency', currency, currencyDisplay: 'narrowSymbol' })
-			.formatToParts(0)
-			.find(part => part.type === 'currency')?.value ?? currency
-	);
 
 	let amounts = $derived(
 		summary ? [summary.recentAmount, summary.monthlyAverage, summary.totalAmount] : []
@@ -144,10 +144,10 @@
 				data-testid="cost-sentence"
 			>
 				{#if owns}
-					{capitalized(over)}, {name} costs <strong>{rate(perDistance.running)}</strong> a
-					{unitName} to run and <strong>{rate(perDistance.ownership)}</strong> to own.
+					{name} costs <strong>{rate(perDistance.running)}</strong> a {unitName} to run and
+					<strong>{rate(perDistance.ownership)}</strong> to own, {over}.
 				{:else}
-					{capitalized(over)}, it's all running cost: no ownership costs logged yet.
+					Every cost logged {over} is a running cost. No ownership costs logged yet.
 				{/if}
 			</p>
 			<ul class="flex h-5 flex-wrap gap-x-5 text-sm text-muted-foreground" aria-label="Dial key">
@@ -199,7 +199,7 @@
 			class="grid grid-cols-2 gap-x-6 gap-y-4 [container-type:inline-size] sm:flex sm:flex-wrap [&>div:last-child]:col-span-2"
 		>
 			{#each FIGURE_LABELS as label, i (label)}
-				<div class="min-w-0">
+				<div class="min-w-0 max-sm:[container-type:inline-size]">
 					<dt class="mb-1.5 text-sm text-muted-foreground">{label}</dt>
 					<dd>
 						{#if loading}

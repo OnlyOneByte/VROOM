@@ -51,6 +51,7 @@
 			} else {
 				const text = part.value.trim();
 				if (text) out.push(sepCell(text));
+				else if (part.type === 'group') out.push(sepCell(' '));
 			}
 		}
 		return out.map((cell, i) => ({ ...cell, key: `${out.length - i}` }));

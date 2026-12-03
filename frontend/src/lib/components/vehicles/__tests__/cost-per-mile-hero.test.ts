@@ -37,7 +37,7 @@ describe('CostPerMileHero', () => {
 
 		expect(screen.getByText('What a mile really costs, all in')).toBeInTheDocument();
 		expect(screen.getByTestId('cost-sentence')).toHaveTextContent(
-			'Over 22,360 miles, Daily Driver costs 13¢ a mile to run and 45¢ to own.'
+			'Daily Driver costs 13¢ a mile to run and 45¢ to own, over 22,360 miles.'
 		);
 		expect(screen.getByTestId('cost-sentence')).not.toHaveTextContent('58¢');
 		const key = screen.getByRole('list', { name: 'Dial key' });
@@ -70,13 +70,28 @@ describe('CostPerMileHero', () => {
 		});
 
 		expect(screen.getByTestId('cost-sentence')).toHaveTextContent(
-			"Over 1,500 km, it's all running cost: no ownership costs logged yet."
+			'Every cost logged over 1,500 km is a running cost. No ownership costs logged yet.'
 		);
 		const dial = screen.getByRole('img', {
 			name: 'True cost per km: €0.20, all running; on a 0 to €0.80 scale'
 		});
 		expect(dial).toHaveTextContent('ALL-IN €/KM');
 		expect(screen.getByRole('list', { name: 'Dial key' })).not.toHaveTextContent('Ownership');
+	});
+
+	test('the dial caption names the currency the same way its value does', () => {
+		vi.spyOn(settingsStore, 'settings', 'get').mockReturnValue({
+			currencyUnit: 'CAD'
+		} as NonNullable<typeof settingsStore.settings>);
+		render(CostPerMileHero, {
+			summary: summary({
+				costBuckets: { ownershipTotal: 0, runningTotal: 21300, previous: null, byVehicle: [] }
+			}),
+			distance: 10000,
+			distanceUnit: 'miles'
+		});
+		const dial = screen.getByRole('img', { name: /CA\$2\.13, all running/ });
+		expect(dial).toHaveTextContent('ALL-IN CA$/MI');
 	});
 
 	test('a cost past 80¢ widens the dial instead of pegging it', () => {
@@ -118,7 +133,7 @@ describe('CostPerMileHero', () => {
 		});
 
 		expect(screen.getByTestId('cost-sentence')).toHaveTextContent(
-			'Over 10,000 miles, Daily Driver costs $2.13 a mile to run and 83¢ to own.'
+			'Daily Driver costs $2.13 a mile to run and 83¢ to own, over 10,000 miles.'
 		);
 		const dial = screen.getByRole('img', {
 			name: 'True cost per mile, all in: $2.96; running $2.13, ownership 83¢; on a 0 to $4.00 scale'
@@ -156,7 +171,7 @@ describe('CostPerMileHero', () => {
 		});
 
 		expect(screen.getByTestId('cost-sentence')).toHaveTextContent(
-			"Over 10,000 miles, it's all running cost: no ownership costs logged yet."
+			'Every cost logged over 10,000 miles is a running cost. No ownership costs logged yet.'
 		);
 		expect(screen.getByRole('img', { name: /: 30¢, all running/ })).toHaveTextContent('30¢');
 		expect(screen.getByRole('list', { name: 'Dial key' })).not.toHaveTextContent('Ownership');
