@@ -152,6 +152,30 @@ describe('PlainBarChart draws what the layerchart bar chart drew', () => {
 		expect(marks(after.container)).toEqual(expected);
 	});
 
+	test.each([undefined, 'The week of Apr'])(
+		'the in-progress note reads as before with partialName %s',
+		async partialName => {
+			const props = {
+				title: 'Cost',
+				data: DATA,
+				x: 'label',
+				series: ONE,
+				config: config(ONE),
+				partial: 'Apr',
+				partialName,
+				tooltipLabelFormat: (v: unknown) => `Month ${String(v)}`
+			};
+			const before = render(AppBarChart, { props });
+			const after = render(PlainBarChart, { props });
+			await settle();
+
+			const note = (root: Element) =>
+				root.querySelector('[data-partial-note]')?.textContent?.replace(/\s+/g, ' ').trim();
+			expect(note(after.container)).toBe(note(before.container));
+			expect(note(after.container)).toMatch(new RegExp(`^${partialName ?? 'Month Apr'} is still`));
+		}
+	);
+
 	test('the cases above draw the marks they are meant to compare', async () => {
 		plotWidth = 600;
 		const { container } = render(PlainBarChart, {
