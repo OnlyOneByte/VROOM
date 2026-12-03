@@ -315,6 +315,7 @@ export interface AnalyticsQuerySeries {
 export interface AnalyticsQueryPeriod {
 	range: { start: number; end: number };
 	buckets: string[];
+	bucketShares: number[];
 	series: AnalyticsQuerySeries[];
 	totals: {
 		value: number | null;
