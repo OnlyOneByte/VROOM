@@ -267,7 +267,7 @@
 						class="h-4 w-4 motion-safe:transition-transform motion-safe:duration-200 group-open:rotate-90"
 						aria-hidden="true"
 					/>
-					Archived ({archived.length})
+					<h2>Archived ({archived.length})</h2>
 				</summary>
 				<ul class="divide-y divide-border" aria-label="Archived vehicles">
 					{#each archived as v (v.id)}

@@ -63,7 +63,7 @@
 			return filters.archived && archivedCount > 0 ? vehicles.map(v => v.id) : undefined;
 		}
 		if (vehicles.length === 0) return filters.cars;
-		const known = filters.cars.filter(id => vehicles.some(v => v.id === id));
+		const known = filters.cars.filter(id => listedVehicles.some(v => v.id === id));
 		return known.length > 0 ? known : undefined;
 	});
 	let sharedCars = $derived(vehicles.filter(v => v.carShare?.enabled));
@@ -78,12 +78,22 @@
 		}))
 	);
 	let carNames = $derived(carChipNames(vehicleOptions));
+	let carsText = $derived(
+		filters.archived && filters.cars.length === 0
+			? 'All, with archived'
+			: carsLabel(filters.cars, carNames)
+	);
 	let filterLabel = $derived(
-		`${rangeLabel(filters, d => formatDate(d))}, ${carsLabel(filters.cars, carNames).toLowerCase()}`
+		`${rangeLabel(filters, d => formatDate(d))}, ${carsText.toLowerCase()}`
 	);
 	let vehicleColors = $derived(buildVehicleColorMap(vehicles.map(v => v.id)));
 
-	function setFilters(next: AnalyticsFilters) {
+	function setFilters(requested: AnalyticsFilters) {
+		const listed = new Set(vehicles.filter(v => !v.archivedAt).map(v => v.id));
+		const next =
+			requested.archived || vehicles.length === 0
+				? requested
+				: { ...requested, cars: requested.cars.filter(id => listed.has(id)) };
 		const url = writeExplore(writeAnalyticsFilters(page.url, next), {
 			...explore,
 			sel: undefined,
@@ -95,7 +105,7 @@
 
 	$effect(() => {
 		if (!vehiclesLoaded || vehicles.length === 0 || filters.cars.length === 0) return;
-		if (filters.cars.some(id => vehicles.some(v => v.id === id))) return;
+		if (filters.cars.some(id => listedVehicles.some(v => v.id === id))) return;
 		const url = writeAnalyticsFilters(page.url, { ...filters, cars: [] });
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- same route, only the query changes
 		void goto(`${url.pathname}${url.search}`, { replace: true, reset: false });
@@ -310,7 +320,7 @@
 								query={explore}
 								onQueryChange={setExplore}
 								rangeText={rangeLabel(filters, d => formatDate(d))}
-								carsText={carsLabel(filters.cars, carNames)}
+								{carsText}
 								onOnlyCar={onlyCar}
 								onAllCars={() => setFilters({ ...filters, cars: [] })}
 								{dateRange}
@@ -321,7 +331,7 @@
 								onApplyInsight={applyInsight}
 								driverSplit={sharedCars.some(v => !v.sharedAccess)}
 								filters={exploreFilterChips}
-								carCount={vehiclesLoaded && !vehiclesError ? vehicles.length : undefined}
+								carCount={vehiclesLoaded && !vehiclesError ? listedVehicles.length : undefined}
 							/>
 						{:catch}
 							{@render filterChips(false)}

@@ -86,6 +86,7 @@
 		ReminderWithVehicles
 	} from '#lib/types/index.ts';
 	import { latest } from '#lib/utils/latest-request.ts';
+	import { focusInView, focusMainHeading } from '#lib/utils/focus.ts';
 	import { loadWhenIdle } from '#lib/utils/idle.ts';
 	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import { loadCachedVehicles } from '#lib/utils/offline-storage.ts';
@@ -174,12 +175,22 @@
 		archiveOpen = true;
 	}
 
+	const ARCHIVED_NOTICE_ID = 'vehicle-archived-notice';
+
+	async function afterArchived() {
+		await loadVehicle();
+		await tick();
+		focusInView(document.getElementById(ARCHIVED_NOTICE_ID));
+	}
+
 	async function unarchive() {
 		if (isUnarchiving) return;
 		isUnarchiving = true;
 		try {
 			await vehicleApi.unarchiveVehicle(vehicleId);
 			await loadVehicle();
+			await tick();
+			focusMainHeading();
 			appStore.addNotification({
 				type: 'success',
 				message: `${vehicleDisplayName} is back in your garage.`
@@ -1155,13 +1166,19 @@
 					{vehicleId}
 					vehicleName={vehicleDisplayName}
 					currency={vehicle.ownerCurrency}
-					onArchived={() => void loadVehicle()}
+					onArchived={() => void afterArchived()}
 				/>
 			{/await}
 		{/if}
 
 		{#if vehicle.archivedAt}
-			<Alert role="status" data-testid="vehicle-archived-notice">
+			<Alert
+				role="note"
+				id={ARCHIVED_NOTICE_ID}
+				tabindex={-1}
+				class="outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				data-testid="vehicle-archived-notice"
+			>
 				<Archive class="h-4 w-4" />
 				<AlertTitle>Archived on {formatDate(vehicle.archivedAt)}</AlertTitle>
 				<AlertDescription class="space-y-3">

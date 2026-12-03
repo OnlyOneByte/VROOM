@@ -71,6 +71,20 @@ describe('the archive dialog', () => {
 		);
 	});
 
+	test('reopening the dialog starts from a clean form', async () => {
+		const view = render(ArchiveVehicleDialog, {
+			open: true,
+			vehicleId: 'v1',
+			vehicleName: 'Old Civic',
+			currency: 'USD',
+			onArchived: vi.fn()
+		});
+		await fireEvent.input(screen.getByLabelText(/Note/), { target: { value: 'Draft' } });
+		await view.rerender({ open: false });
+		await view.rerender({ open: true });
+		expect(await screen.findByLabelText(/Note/)).toHaveValue('');
+	});
+
 	test('a failed save keeps the dialog open and says what went wrong', async () => {
 		archiveVehicle.mockRejectedValueOnce(new ApiError('Network down', 500));
 		const onArchived = open();

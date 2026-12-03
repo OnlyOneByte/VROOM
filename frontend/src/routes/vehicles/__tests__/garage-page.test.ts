@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/svelte';
 import type { ExpenseSummary, ReceivedShare, Vehicle, VehicleStats } from '#lib/types/index.ts';
 import type { AnalyticsQueryResponse } from '#lib/types/analytics.ts';
 import { ApiError } from '#lib/utils/error-handling.ts';
+import { dateOnlyToISO } from '#lib/utils/formatters.ts';
 
 vi.mock('$app/paths', () => ({
 	resolve: (path: string, params?: { id: string }) => path.replace('[id]', params?.id ?? '')
@@ -271,8 +272,8 @@ describe('the Garage', () => {
 			make: 'Ford',
 			model: 'Focus',
 			year: 2012,
-			archivedAt: '2026-09-02T12:00:00.000Z',
-			soldAt: '2026-09-01T12:00:00.000Z'
+			archivedAt: dateOnlyToISO('2026-09-02'),
+			soldAt: dateOnlyToISO('2026-09-01')
 		} as Vehicle;
 		getVehicles.mockResolvedValue([CAMRY, SOLD]);
 		render(Page);

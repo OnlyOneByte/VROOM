@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { tick } from 'svelte';
+	import { untrack } from 'svelte';
+	import { focusFirstProblem } from '#lib/utils/focus.ts';
 	import { LoaderCircle } from '@lucide/svelte';
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -38,6 +39,18 @@
 	let note = $state('');
 	let dateError = $state<string | null>(null);
 	let isSaving = $state(false);
+	let form = $state<HTMLFormElement | null>(null);
+
+	$effect(() => {
+		if (!open) return;
+		untrack(() => {
+			outcome = 'sold';
+			soldOn = toDateInputValue(new Date());
+			salePrice = null;
+			note = '';
+			dateError = null;
+		});
+	});
 
 	let sold = $derived(outcome === 'sold');
 	let price = $derived(
@@ -50,8 +63,7 @@
 		if (isSaving) return;
 		dateError = sold && !soldOn ? 'Pick the date you sold it' : null;
 		if (dateError) {
-			await tick();
-			document.getElementById('archive-sold-on')?.focus();
+			await focusFirstProblem(form);
 			return;
 		}
 		isSaving = true;
@@ -88,6 +100,7 @@
 			</Dialog.Description>
 		</Dialog.Header>
 		<form
+			bind:this={form}
 			class="space-y-4"
 			onsubmit={e => {
 				e.preventDefault();
