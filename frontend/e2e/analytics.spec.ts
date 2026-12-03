@@ -1,6 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import { type Page, expect, test } from '@playwright/test';
-import { ANALYTICS_SUMMARY, addSessionCookie, mockApi } from './support/mock-api';
+import {
+	ANALYTICS_SUMMARY,
+	VEHICLE_CAMRY,
+	VEHICLE_CIVIC,
+	addSessionCookie,
+	fulfillVehicles,
+	mockApi
+} from './support/mock-api';
 import { AUGUST, MOCK_YEAR, mockAnalytics } from './support/mock-analytics';
 import { scanA11y } from './support/axe';
 
@@ -417,6 +424,47 @@ test.describe('Analytics', () => {
 		await expect(
 			page.getByRole('dialog').getByRole('button', { name: /^All selected cars in / })
 		).toBeVisible();
+	});
+
+	test('Include archived cars lists a sold car and asks for its figures', async ({ page }) => {
+		await mockAnalytics(page);
+		const archived = {
+			...VEHICLE_CIVIC,
+			archivedAt: '2026-10-01T12:00:00.000Z',
+			soldAt: '2026-10-01T12:00:00.000Z'
+		};
+		await page.route(
+			url => url.pathname === '/api/v1/vehicles',
+			route => fulfillVehicles(route, [VEHICLE_CAMRY, archived])
+		);
+		const asked: Array<string | null> = [];
+		await page.route(
+			url => url.pathname === '/api/v1/analytics/summary',
+			route => {
+				asked.push(new URL(route.request().url()).searchParams.get('vehicleIds'));
+				return route.fallback();
+			}
+		);
+
+		await page.goto('/analytics');
+		await page.getByRole('button', { name: /^Cars/ }).click();
+		const sheet = page.getByRole('dialog');
+		await expect(sheet.getByLabel(/Toyota Camry|Daily Driver/)).toBeVisible();
+		await expect(sheet.getByText('Honda Civic')).toHaveCount(0);
+
+		const include = sheet.getByRole('switch', { name: 'Include archived cars (1)' });
+		await include.click();
+		await expect(page).toHaveURL(/[?&]archived=1/);
+		await expect(include).toHaveAttribute('aria-checked', 'true');
+		await expect(sheet.getByText('Honda Civic')).toBeVisible();
+		await expect.poll(() => asked.at(-1)).toBe('vehicle-camry,vehicle-civic');
+		await page.keyboard.press('Escape');
+		await expect(page.getByRole('button', { name: /^Cars/ })).toContainText('All, with archived');
+
+		await page.getByRole('button', { name: /^Cars/ }).click();
+		await sheet.getByRole('switch', { name: 'Include archived cars (1)' }).click();
+		await expect(page).not.toHaveURL(/archived=1/);
+		await expect.poll(() => asked.at(-1)).toBeNull();
 	});
 
 	test('a comparison lists each bucket’s change in Table view', async ({ page }) => {

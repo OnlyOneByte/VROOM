@@ -233,6 +233,14 @@ export async function fulfillPage(route: Route, rows: unknown[]) {
 	});
 }
 
+export async function fulfillVehicles(route: Route, vehicles: unknown[]) {
+	const withArchived = new URL(route.request().url()).searchParams.get('archived') === 'include';
+	const listed = (vehicles as Array<{ archivedAt?: string | null }>).filter(
+		v => withArchived || !v.archivedAt
+	);
+	await fulfillData(route, listed);
+}
+
 export async function fulfillError(route: Route, status: number, message: string) {
 	await route.fulfill({
 		status,
@@ -542,7 +550,7 @@ export async function mockApi(page: Page, options: MockApiOptions = {}) {
 					201
 				);
 			}
-			return fulfillData(route, vehicles);
+			return fulfillVehicles(route, vehicles);
 		}
 		const vehicleId = /^\/vehicles\/([^/]+)$/.exec(path)?.[1];
 		if (vehicleId) {
