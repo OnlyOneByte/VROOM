@@ -105,3 +105,7 @@ vi.mock('$app/env', () => ({
 }));
 
 (global as unknown as { browser: boolean }).browser = true;
+
+const { selectPopup } = await import('#lib/components/ui/select/select-content.svelte');
+const { popoverPopup } = await import('#lib/components/ui/popover/popover-content.svelte');
+await Promise.all([selectPopup.load(), popoverPopup.load()]);
