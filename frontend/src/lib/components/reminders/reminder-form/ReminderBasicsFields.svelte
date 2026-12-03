@@ -13,24 +13,6 @@
 </script>
 
 <div class="space-y-2">
-	<Label for="reminder-type">Type *</Label>
-	<Select.Root type="single" bind:value={form.values.kind}>
-		<Select.Trigger id="reminder-type" class="w-full">
-			{form.values.kind === 'expense' ? 'Recurring expense' : 'Notification'}
-		</Select.Trigger>
-		<Select.Content>
-			<Select.Item value="notification" label="Notification">Notification</Select.Item>
-			<Select.Item value="expense" label="Recurring expense">Recurring expense</Select.Item>
-		</Select.Content>
-	</Select.Root>
-	<p class="text-xs text-muted-foreground">
-		{form.values.kind === 'expense'
-			? 'Auto-creates an expense on each due date (e.g. insurance premium, loan payment).'
-			: 'Just notifies you when due (e.g. rotate tires, renew registration).'}
-	</p>
-</div>
-
-<div class="space-y-2">
 	<Label for="reminder-name">Name *</Label>
 	<Input
 		id="reminder-name"
@@ -47,9 +29,31 @@
 </div>
 
 <div class="space-y-2">
-	<Label for="reminder-trigger-mode">Trigger when</Label>
+	<Label for="reminder-type">Type *</Label>
+	<Select.Root type="single" bind:value={form.values.kind}>
+		<Select.Trigger id="reminder-type" class="w-full" aria-describedby="reminder-type-help">
+			{form.values.kind === 'expense' ? 'Recurring expense' : 'Notification'}
+		</Select.Trigger>
+		<Select.Content>
+			<Select.Item value="notification" label="Notification">Notification</Select.Item>
+			<Select.Item value="expense" label="Recurring expense">Recurring expense</Select.Item>
+		</Select.Content>
+	</Select.Root>
+	<p id="reminder-type-help" class="text-xs text-muted-foreground">
+		{form.values.kind === 'expense'
+			? 'Logs the expense for you on each due date.'
+			: 'Reminds you when it’s due.'}
+	</p>
+</div>
+
+<div class="space-y-2">
+	<Label for="reminder-trigger-mode">Trigger when *</Label>
 	<Select.Root type="single" bind:value={form.values.triggerMode}>
-		<Select.Trigger id="reminder-trigger-mode" class="w-full">
+		<Select.Trigger
+			id="reminder-trigger-mode"
+			class="w-full"
+			aria-describedby="reminder-trigger-help"
+		>
 			{form.values.triggerMode === 'mileage'
 				? 'At a mileage interval'
 				: form.values.triggerMode === 'both'
@@ -64,11 +68,11 @@
 			</Select.Item>
 		</Select.Content>
 	</Select.Root>
-	<p class="text-xs text-muted-foreground">
+	<p id="reminder-trigger-help" class="text-xs text-muted-foreground">
 		{form.values.triggerMode === 'mileage'
-			? 'Due when the odometer reaches the next service milestone.'
+			? 'Due at the next odometer milestone.'
 			: form.values.triggerMode === 'both'
-				? 'Due on the date OR the mileage milestone, whichever arrives first.'
-				: 'Due on a recurring date schedule.'}
+				? 'Due on the date or at the milestone, whichever comes first.'
+				: 'Due on a repeating date.'}
 	</p>
 </div>

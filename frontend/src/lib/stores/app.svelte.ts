@@ -9,9 +9,18 @@ const initialState: AppState = {
 function createAppStore() {
 	let state = $state<AppState>({ ...initialState });
 	let toastDismissals = $state<string[]>([]);
+	let addExpenseQuery = $state('');
 	let errorsMutedUntil = 0;
 
 	return {
+		get addExpenseQuery() {
+			return addExpenseQuery;
+		},
+
+		setAddExpenseQuery(query: string) {
+			addExpenseQuery = query;
+		},
+
 		get vehicles() {
 			return state.vehicles;
 		},
