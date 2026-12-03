@@ -94,6 +94,20 @@ describe('Drums', () => {
 		expect(cells(four.container).map(([, char]) => char)).toEqual(['1', '3', '0', '6', '€']);
 	});
 
+	test('in French the thousands separator is a space, and it still gets its narrow cell', () => {
+		inLocale('fr-FR');
+		const { container } = render(Drums, { props: { amount: 67289, currency: 'EUR' } });
+		expect(cells(container).map(([kind]) => kind)).toEqual([
+			'digit',
+			'digit',
+			'sep',
+			'digit',
+			'digit',
+			'digit',
+			'sep'
+		]);
+	});
+
 	test('Eastern Arabic digits each get their own cell', () => {
 		inLocale('ar-EG');
 		const { container } = render(Drums, { props: { amount: 1234, currency: 'EGP' } });
