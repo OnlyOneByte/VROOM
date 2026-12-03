@@ -396,4 +396,69 @@ describe('reminders on an archived car', () => {
     expect((await ctx.authed('POST', '/api/v1/reminders/trigger')).status).toBe(200);
     expect(await notificationsFor('paused1')).toBe(0);
   });
+
+  test('the owner can still delete a reminder and a split that touch an archived car', async () => {
+    const live = await seedVehicle(ctx, { make: 'Live', model: 'Car', year: 2021 });
+    const sold = await seedVehicle(ctx, { make: 'Sold', model: 'Car', year: 2012 });
+    const reminder = await ctx.authed('POST', '/api/v1/reminders', {
+      name: 'Shared wash',
+      type: 'expense',
+      frequency: 'monthly',
+      startDate: '2024-01-15T00:00:00.000Z',
+      vehicleIds: [live, sold],
+      expenseCategory: 'misc',
+      expenseAmount: 20,
+      expenseSplitConfig: { method: 'even', vehicleIds: [live, sold] },
+    });
+    const reminderBody = await json<DataEnvelope<{ reminder: { id: string } }>>(reminder);
+    expect(reminder.status, JSON.stringify(reminderBody)).toBe(201);
+    const split = await ctx.authed('POST', '/api/v1/expenses/split', {
+      splitConfig: { method: 'even', vehicleIds: [live, sold] },
+      category: 'maintenance',
+      date: '2024-02-01',
+      totalAmount: 50,
+    });
+    const splitBody = await json<DataEnvelope<{ groupId: string }>>(split);
+    expect(split.status, JSON.stringify(splitBody)).toBe(201);
+    await markSold(sold, { soldAt: '2024-09-01' });
+
+    const removeReminder = await ctx.authed(
+      'DELETE',
+      `/api/v1/reminders/${reminderBody.data.reminder.id}`
+    );
+    expect(removeReminder.status, await removeReminder.text()).toBe(200);
+    const removeSplit = await ctx.authed(
+      'DELETE',
+      `/api/v1/expenses/split/${splitBody.data.groupId}`
+    );
+    expect(removeSplit.status, await removeSplit.text()).toBe(200);
+  });
+});
+
+describe('deleting on an archived car someone else owns', () => {
+  test('a member still cannot delete a split that touches it', async () => {
+    const b = await createInvitee(ctx, 'archive-member-delete', 'Member D');
+    const live = await seedVehicle(ctx, { make: 'Live', model: 'Car', year: 2021 });
+    const sold = await seedVehicle(ctx, { make: 'Sold', model: 'Car', year: 2012 });
+    for (const vehicleId of [live, sold]) {
+      const share = await ctx.authed('POST', '/api/v1/shares', {
+        vehicleId,
+        email: b.email,
+        level: 'editor',
+      });
+      const { data } = await json<DataEnvelope<{ id: string }>>(share);
+      expect((await b.request('POST', `/api/v1/shares/${data.id}/accept`)).status).toBe(200);
+    }
+    const split = await ctx.authed('POST', '/api/v1/expenses/split', {
+      splitConfig: { method: 'even', vehicleIds: [live, sold] },
+      category: 'maintenance',
+      date: '2024-02-01',
+      totalAmount: 50,
+    });
+    const splitBody = await json<DataEnvelope<{ groupId: string }>>(split);
+    await markSold(sold, { soldAt: '2024-09-01' });
+
+    const res = await b.request('DELETE', `/api/v1/expenses/split/${splitBody.data.groupId}`);
+    expect([403, 404]).toContain(res.status);
+  });
 });
