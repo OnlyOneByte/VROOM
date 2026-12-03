@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({ lineRequested: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/state', () => ({ page: { url: new URL('https://vroom.test/analytics') } }));
-vi.mock('../explore-bar-chart.ts', () => ({ AppBarChart: () => {}, PlainBarChart: () => {} }));
+vi.mock('../explore-bar-chart.ts', () => ({ PlainBarChart: () => {} }));
 vi.mock('../explore-line-chart.ts', () => {
 	mocks.lineRequested();
 	if (mocks.lineRequested.mock.calls.length === 1) throw new Error('chunk failed to load');

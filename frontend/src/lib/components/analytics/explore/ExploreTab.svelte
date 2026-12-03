@@ -687,7 +687,7 @@
 			{/snippet}
 		</EmptyState>
 	{:else}
-		{@const { AppBarChart, PlainBarChart } = barChart ?? ({} as NonNullable<typeof barChart>)}
+		{@const { PlainBarChart } = barChart ?? ({} as NonNullable<typeof barChart>)}
 		{@const AppLineChart = lineChart!}
 		{#if error}
 			<LoadErrorCard
@@ -733,25 +733,37 @@
 			</nav>
 
 			{#if form === 'ranking'}
-				<AppBarChart
-					level={2}
-					title={chartTitle}
-					data={rankingRows}
-					x="value"
-					y="label"
-					orientation="horizontal"
-					onSelect={selectRanking}
-					series={rankingSeries}
-					config={buildChartConfig(rankingSeries)}
-					height={Math.max(160, rankingRows.length * 44)}
-					padding={{ top: 4, left: rankingGutter, bottom: 24, right: 16 }}
-					xAxisProps={{ format: format.axis, ticks: 4 }}
-					yAxisFormat={v => fitLabel(String(v))}
-					tooltipFormat={format.full}
-					tooltipLabelFormat={v => String(v)}
-				>
-					{#snippet icon()}<ChartColumn class="h-5 w-5 text-primary" />{/snippet}
-				</AppBarChart>
+				{#await import('./explore-ranking-chart.ts')}
+					<div aria-busy="true" aria-label="Loading the chart">
+						<Skeleton class="h-[300px] w-full" />
+					</div>
+				{:then { AppBarChart }}
+					<AppBarChart
+						level={2}
+						title={chartTitle}
+						data={rankingRows}
+						x="value"
+						y="label"
+						orientation="horizontal"
+						onSelect={selectRanking}
+						series={rankingSeries}
+						config={buildChartConfig(rankingSeries)}
+						height={Math.max(160, rankingRows.length * 44)}
+						padding={{ top: 4, left: rankingGutter, bottom: 24, right: 16 }}
+						xAxisProps={{ format: format.axis, ticks: 4 }}
+						yAxisFormat={v => fitLabel(String(v))}
+						tooltipFormat={format.full}
+						tooltipLabelFormat={v => String(v)}
+					>
+						{#snippet icon()}<ChartColumn class="h-5 w-5 text-primary" />{/snippet}
+					</AppBarChart>
+				{:catch}
+					<LoadErrorCard
+						title="Couldn't load this chart"
+						message="Check your connection, then reload the page."
+						onRetry={() => location.reload()}
+					/>
+				{/await}
 			{:else if form === 'compare'}
 				{#if !hasPrevious}
 					<p class="text-sm text-muted-foreground">

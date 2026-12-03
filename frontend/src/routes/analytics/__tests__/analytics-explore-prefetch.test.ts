@@ -21,7 +21,6 @@ vi.mock('$app/state', () => ({
 }));
 vi.mock('#lib/components/analytics/fuel/FuelStatsTab.svelte', () => ({ default: () => {} }));
 vi.mock('#lib/components/analytics/explore/explore-bar-chart.ts', () => ({
-	AppBarChart: () => {},
 	PlainBarChart: () => {}
 }));
 vi.mock('#lib/components/analytics/explore/explore-line-chart.ts', () => ({
