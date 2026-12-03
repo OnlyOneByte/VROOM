@@ -6,6 +6,7 @@
 	import { formatDate } from '#lib/utils/formatters.ts';
 	import {
 		DEFAULT_RANGE,
+		carChipNames,
 		carsLabel,
 		isDefaultFilters,
 		rangeLabel,
@@ -39,7 +40,7 @@
 	let menu = $state<FilterMenu | null>(null);
 	let sheetRequested = $state(false);
 
-	let names = $derived(new Map(vehicles.map(v => [v.id, v.name])));
+	let names = $derived(carChipNames(vehicles));
 	let currentRangeLabel = $derived(rangeLabel(filters, d => formatDate(d), isMobile.current));
 	let currentCarsLabel = $derived(carsLabel(filters.cars, names));
 

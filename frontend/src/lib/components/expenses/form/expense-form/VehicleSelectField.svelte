@@ -44,9 +44,11 @@
 	</Select.Trigger>
 	<Select.Content>
 		{#each vehicles as v (v.id)}
-			<Select.Item value={v.id} label={getVehicleDisplayName(v)}>
-				{getVehicleDisplayName(v)}
-				{#if getVehicleMetaName(v)}({getVehicleMetaName(v)}){/if}
+			{@const name = getVehicleDisplayName(v)}
+			{@const metaName = getVehicleMetaName(v)}
+			<Select.Item value={v.id} label={name}>
+				{name}
+				{#if metaName}({metaName}){/if}
 			</Select.Item>
 		{/each}
 	</Select.Content>
