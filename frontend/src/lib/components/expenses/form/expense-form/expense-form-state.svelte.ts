@@ -9,7 +9,7 @@ import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
 import { hasMileageEntry, validateExpenseField } from '../expense-form-validation';
 import { calculateMileageEfficiency } from './mileage-efficiency';
 import { createEmptyFormData, type ExpenseFormData } from './expense-form-data';
-import { readQuickAddMemory } from './quick-add-memory';
+import { lastLoggedCategory, readQuickAddMemory } from './quick-add-memory';
 import {
 	disableSplit,
 	enableSplit,
@@ -208,7 +208,9 @@ export class ExpenseFormState {
 	applyRememberedCategory = () => {
 		if (this.isEditMode || this.queuedExpense || this.isSplit) return;
 		if (this.formData.category && !this.categoryFromMemory) return;
-		const remembered = readQuickAddMemory().categoryByVehicle[this.formData.vehicleId];
+		const remembered =
+			readQuickAddMemory().categoryByVehicle[this.formData.vehicleId] ??
+			lastLoggedCategory(this.formData.vehicleId);
 		if (!remembered || remembered === this.formData.category) return;
 		this.applyCategory(remembered);
 		this.categoryFromMemory = true;
