@@ -240,8 +240,12 @@ export function storedPrivateAllowlist(): readonly string[] | null {
   return storedAllowlist?.entries ?? null;
 }
 
+export function privateAllowlistLockedBy(): string | null {
+  return CONFIG.privateProviderEndpoints.lockedBy ?? null;
+}
+
 export function privateAllowlistLocked(): boolean {
-  return CONFIG.privateProviderEndpoints.locked === true;
+  return privateAllowlistLockedBy() !== null;
 }
 
 function defaultAllowPolicy(): PrivateEndpointPolicy {

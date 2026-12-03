@@ -1,5 +1,6 @@
 import { createMongoAbility, type MongoAbility, type RawRuleOf } from '@casl/ability';
 import { type PackRule, packRules } from '@casl/ability/extra';
+import { DEMO_USER_ID } from '../api/auth/demo-account';
 import { ScopeNotLoadedError } from '../errors';
 import { PERMISSION_REGISTRY } from './registry';
 import { ROLE_REACH } from './roles';
@@ -9,6 +10,10 @@ export interface Actor {
   userId: string;
   disabled: boolean;
   demo?: boolean;
+}
+
+export function isDemoActor(actor: Actor): boolean {
+  return actor.demo === true || actor.userId === DEMO_USER_ID;
 }
 
 export type Resource =
@@ -152,7 +157,7 @@ function isOwnVehicleData(permission: string, resource: Resource): boolean {
 
 function ownVehicleDataFor(actor: Actor, permission: string, resource: Resource): boolean {
   if (!isOwnVehicleData(permission, resource)) return false;
-  return !actor.demo || parsePermissionId(permission)?.action === 'read';
+  return !isDemoActor(actor) || parsePermissionId(permission)?.action === 'read';
 }
 
 function ownDeleteOf(permission: string): string | null {
@@ -202,16 +207,21 @@ export interface Resolver {
 export function createResolver(actor: Actor, source: GrantSource): Resolver {
   const states = new Map<string, ScopeState>();
 
+  const demo = isDemoActor(actor);
+
   const serverState = (): ScopeState => {
-    const grants = source.serverGrants(actor.userId);
+    const held = source.serverGrants(actor.userId);
+    const grants = demo
+      ? { roles: held.roles.filter((role) => role.builtInDemo), overrides: [] }
+      : held;
     return rulesState(buildRules(grants, ROLE_REACH.server), grants.roles);
   };
 
   const vehicleState = (vehicleId: string): ScopeState => {
     const facts = source.vehicleFacts(actor.userId, vehicleId);
     if (!facts) return { kind: 'hidden' };
-    if (facts.owner && !actor.demo) return { kind: 'owner', rules: OWNER_RULES };
-    if (facts.member) {
+    if (facts.owner && !demo) return { kind: 'owner', rules: OWNER_RULES };
+    if (facts.member && !demo) {
       return rulesState(buildRules(facts.grants, ROLE_REACH.vehicle), facts.grants.roles);
     }
     const demoRoles =
@@ -260,7 +270,7 @@ export function createResolver(actor: Actor, source: GrantSource): Resolver {
     const state = stateFor(resource);
     if (state.kind === 'hidden') return [];
     if (resource.kind !== 'account') return state.rules;
-    return [...state.rules, ...(actor.demo ? DEMO_OWN_ACCOUNT_RULES : OWN_ACCOUNT_RULES)];
+    return [...state.rules, ...(demo ? DEMO_OWN_ACCOUNT_RULES : OWN_ACCOUNT_RULES)];
   };
 
   return { can, rulesFor, packedRulesFor: (resource) => packRules(rulesFor(resource)) };

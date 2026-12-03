@@ -6,6 +6,7 @@ import {
   assignServerRole,
   builtInRoleId,
   grantShareRole,
+  resolverFor,
   syncBuiltInRoles,
 } from '../../../permissions/grants';
 import {
@@ -18,6 +19,7 @@ import {
 } from '../../../test-helpers/http-client';
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { DEMO_USER_ID } from '../../auth/demo-account';
 
 interface Person {
   userId: string;
@@ -481,6 +483,89 @@ describe('server roles', () => {
     const after = await holders();
     expect(after[builtInRoleId('admin')]).toBe((before[builtInRoleId('admin')] ?? 0) + 1);
     expect(after[builtInRoleId('demo')]).toBe(0);
+  });
+
+  test('the Demo role can be neither given out nor removed', async () => {
+    await ctx.sql.run(
+      "INSERT INTO users (id, email, display_name) VALUES ('demo-holder', 'dh@x.test', 'D')"
+    );
+    await assignServerRole(appContext().asyncDb, 'demo-holder', 'demo');
+    const held = { userId: 'demo-holder', roleId: builtInRoleId('demo') };
+    const remove = await admin('DELETE', `/api/v1/role-assignments?${new URLSearchParams(held)}`);
+    expect(remove.status).toBe(400);
+    const give = await admin('POST', '/api/v1/role-assignments', { ...held, userId: viewer.id });
+    expect(give.status).toBe(400);
+    const left = await ctx.sql.all<{ n: number }>(
+      'SELECT COUNT(*) AS n FROM role_assignments WHERE user_id = ? AND role_id = ?',
+      ['demo-holder', builtInRoleId('demo')]
+    );
+    expect(Number(left[0]?.n)).toBe(1);
+  });
+
+  describe('the demo garage account', () => {
+    beforeEach(async () => {
+      await ctx.sql.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
+        DEMO_USER_ID,
+        'demo@x.test',
+        'Demo Garage',
+      ]);
+      await assignServerRole(appContext().asyncDb, DEMO_USER_ID, 'demo');
+    });
+
+    test('cannot be given roles or overrides, or have them cleared', async () => {
+      const role = { userId: DEMO_USER_ID, roleId: builtInRoleId('admin') };
+      expect((await admin('POST', '/api/v1/role-assignments', role)).status).toBe(400);
+      const removal = `/api/v1/role-assignments?${new URLSearchParams(role)}`;
+      expect((await admin('DELETE', removal)).status).toBe(400);
+      const grant = { userId: DEMO_USER_ID, scope: 'server', permission: 'server.users.read' };
+      expect((await admin('PUT', '/api/v1/overrides', { ...grant, effect: 'allow' })).status).toBe(
+        400
+      );
+      const clear = `/api/v1/overrides?${new URLSearchParams(grant)}`;
+      expect((await admin('DELETE', clear)).status).toBe(400);
+      const held = await ctx.sql.all<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM role_assignments WHERE user_id = ?',
+        [DEMO_USER_ID]
+      );
+      expect(Number(held[0]?.n)).toBe(1);
+    });
+
+    test('keeps only what its Demo role allows on the server', async () => {
+      await assignServerRole(appContext().asyncDb, DEMO_USER_ID, 'admin');
+      await ctx.sql.run(
+        "INSERT INTO permission_overrides (id, user_id, scope, scope_id, permission, effect) VALUES ('po-demo', ?, 'server', NULL, 'server.users.read', 'allow')",
+        [DEMO_USER_ID]
+      );
+      const server = { kind: 'server' as const };
+      const resolver = await resolverFor(DEMO_USER_ID, [server]);
+      expect(resolver.can('server.roles.manage', server).allow).toBe(false);
+      expect(resolver.can('server.users.read', server).allow).toBe(false);
+    });
+
+    test('gets nothing from a share on someone else’s car', async () => {
+      await ctx.sql.run(
+        "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, invited_email) VALUES ('share-demo', ?, ?, ?, 'co_owner', 'accepted', 'demo@x.test')",
+        [vehicleId, ctx.user.id, DEMO_USER_ID]
+      );
+      await grantShareRole(appContext().asyncDb, {
+        vehicleId,
+        sharedWithId: DEMO_USER_ID,
+        level: 'co_owner',
+        grantedBy: ctx.user.id,
+      });
+      const car = { kind: 'vehicle' as const, vehicleId };
+      const resolver = await resolverFor(DEMO_USER_ID, [car]);
+      expect(resolver.can('vehicle.read', car).allow).toBe(false);
+      expect(resolver.can('vehicle.share.manage', car).allow).toBe(false);
+      const owner = await resolverFor(ctx.user.id, [car]);
+      expect(owner.can('vehicle.share.manage', car).allow).toBe(true);
+    });
+
+    test('never counts as a remaining role manager', async () => {
+      await assignServerRole(appContext().asyncDb, DEMO_USER_ID, 'admin');
+      const own = `userId=${editor.id}&roleId=${builtInRoleId('admin')}`;
+      expect((await admin('DELETE', `/api/v1/role-assignments?${own}`)).status).toBe(409);
+    });
   });
 
   test('the last holder of server.roles.manage cannot lose it', async () => {

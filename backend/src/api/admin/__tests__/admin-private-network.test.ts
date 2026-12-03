@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { appContext } from '../../../app-context';
-import { CONFIG } from '../../../config';
+import { CONFIG, privateListLockedBy } from '../../../config';
 import { auditEvents, serverSettings } from '../../../db/schema';
 import { assignServerRole } from '../../../permissions/grants';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
@@ -11,6 +11,7 @@ import {
   assertSafeOutboundUrl,
   privateEndpointPolicy,
   privateEndpointPolicyFor,
+  storedPrivateAllowlist,
   useStoredPrivateAllowlist,
 } from '../../../utils/outbound-url';
 import { forgetServerFeaturesForTests, loadServerFeatures } from '../server-features';
@@ -18,10 +19,10 @@ import { forgetServerFeaturesForTests, loadServerFeatures } from '../server-feat
 let ctx: TestApp;
 
 const endpoints = CONFIG as {
-  privateProviderEndpoints: { block: boolean; allow: string; locked?: boolean };
+  privateProviderEndpoints: { block: boolean; allow: string; lockedBy?: string | null };
 };
 
-usePrivateProviderEndpoints({ block: false, allow: '', locked: false });
+usePrivateProviderEndpoints({ block: false, allow: '', lockedBy: null });
 
 beforeEach(async () => {
   ctx = await createTestApp();
@@ -29,11 +30,16 @@ beforeEach(async () => {
 }, SETUP_TIMEOUT_MS);
 
 afterEach(() => {
-  endpoints.privateProviderEndpoints = { block: false, allow: '', locked: false };
+  endpoints.privateProviderEndpoints = { block: false, allow: '', lockedBy: null };
   return ctx.close();
 });
 
-type PrivateNetwork = { locked: boolean; narrowed: boolean; entries?: string[] };
+type PrivateNetwork = {
+  locked: boolean;
+  lockedBy: string | null;
+  narrowed: boolean;
+  entries?: string[];
+};
 
 const PATH = '/api/v1/admin/server-settings/private-network';
 
@@ -69,7 +75,12 @@ describe('the private network list', () => {
   test('narrows which private addresses providers may reach, is recorded, and survives a restart', async () => {
     expect(await reaches('http://10.0.0.5/')).toBe(true);
     const view = await viewOf(await save(['192.168.1.20:9000']));
-    expect(view).toEqual({ locked: false, narrowed: true, entries: ['192.168.1.20:9000'] });
+    expect(view).toEqual({
+      locked: false,
+      lockedBy: null,
+      narrowed: true,
+      entries: ['192.168.1.20:9000'],
+    });
     expect(await reaches('http://192.168.1.20:9000/')).toBe(true);
     expect(await reaches('http://192.168.1.20:9001/')).toBe(false);
     expect(await reaches('http://10.0.0.5/')).toBe(false);
@@ -107,7 +118,16 @@ describe('the private network list', () => {
   });
 
   test('an entry the environment variable would refuse is refused, and nothing is saved', async () => {
-    const bad = [['0.0.0.0/0'], ['10.0.0.0/0'], ['::/0'], ['not_a_host!'], ['10.0.0.1:99999'], []];
+    const bad = [
+      ['0.0.0.0/0'],
+      ['10.0.0.0/0'],
+      ['::/0'],
+      ['not_a_host!'],
+      ['10.0.0.1:99999'],
+      ['allow'],
+      ['ALLOW'],
+      [],
+    ];
     for (const entries of bad) expect((await save(entries)).status).toBe(400);
     for (const body of [{}, { entries: 'a,b' }, { entries: ['a b'] }, { entries: null, x: 1 }]) {
       expect((await ctx.authed('PUT', PATH, body)).status).toBe(400);
@@ -119,7 +139,11 @@ describe('the private network list', () => {
   test('following the environment again is recorded; saving the same list records nothing', async () => {
     await viewOf(await save(['10.0.0.5']));
     await viewOf(await save(['10.0.0.5']));
-    expect(await viewOf(await save(null))).toEqual({ locked: false, narrowed: false });
+    expect(await viewOf(await save(null))).toEqual({
+      locked: false,
+      lockedBy: null,
+      narrowed: false,
+    });
     expect(await reaches('http://10.9.9.9/')).toBe(true);
     expect(await auditDetails()).toEqual([
       { entryCount: 1, followsEnvironment: false },
@@ -129,12 +153,59 @@ describe('the private network list', () => {
 
   test('the environment locks it, and a saved list has no effect while it does', async () => {
     useStoredPrivateAllowlist(['10.0.0.5']);
-    endpoints.privateProviderEndpoints = { block: false, allow: 'allow', locked: true };
-    expect((await save(['192.168.1.1'])).status).toBe(409);
+    endpoints.privateProviderEndpoints = {
+      block: false,
+      allow: 'allow',
+      lockedBy: 'PRIVATE_PROVIDER_ENDPOINTS',
+    };
+    const refused = await save(['192.168.1.1']);
+    expect(refused.status).toBe(409);
+    expect(await refused.text()).toContain('PRIVATE_PROVIDER_ENDPOINTS');
     const view = await viewOf(await ctx.authed('GET', '/api/v1/admin/server-settings'));
-    expect(view).toEqual({ locked: true, narrowed: false });
+    expect(view).toEqual({ locked: true, lockedBy: 'PRIVATE_PROVIDER_ENDPOINTS', narrowed: false });
     expect(await reaches('http://10.9.9.9/')).toBe(true);
     expect(await auditDetails()).toEqual([]);
+  });
+
+  test('a lock from the block variable names that variable', async () => {
+    endpoints.privateProviderEndpoints = {
+      block: true,
+      allow: '',
+      lockedBy: 'BLOCK_PRIVATE_PROVIDER_ENDPOINTS',
+    };
+    const refused = await save(['192.168.1.1']);
+    expect(refused.status).toBe(409);
+    expect(await refused.text()).toContain('BLOCK_PRIVATE_PROVIDER_ENDPOINTS');
+  });
+
+  test('which variable locks the list is read from the environment', () => {
+    expect(privateListLockedBy({})).toBeNull();
+    expect(privateListLockedBy({ PRIVATE_PROVIDER_ENDPOINTS: '  ' })).toBeNull();
+    expect(privateListLockedBy({ BLOCK_PRIVATE_PROVIDER_ENDPOINTS: '' })).toBeNull();
+    expect(privateListLockedBy({ PRIVATE_PROVIDER_ENDPOINTS: 'allow' })).toBe(
+      'PRIVATE_PROVIDER_ENDPOINTS'
+    );
+    expect(privateListLockedBy({ BLOCK_PRIVATE_PROVIDER_ENDPOINTS: '0' })).toBe(
+      'BLOCK_PRIVATE_PROVIDER_ENDPOINTS'
+    );
+    expect(
+      privateListLockedBy({
+        PRIVATE_PROVIDER_ENDPOINTS: '10.0.0.5',
+        BLOCK_PRIVATE_PROVIDER_ENDPOINTS: '1',
+      })
+    ).toBe('BLOCK_PRIVATE_PROVIDER_ENDPOINTS');
+  });
+
+  test('saves sent at the same moment leave memory and the database in step', async () => {
+    const lists = [['10.0.0.1'], ['10.0.0.2'], null, ['10.0.0.3']];
+    await Promise.all(lists.map((entries) => save(entries)));
+    const [row] = await appContext()
+      .asyncDb.select({ list: serverSettings.privateNetworkAllowlist })
+      .from(serverSettings);
+    const stored = row?.list ?? null;
+    const inMemory = storedPrivateAllowlist();
+    expect(stored === null ? null : stored.split(',')).toEqual(inMemory ? [...inMemory] : null);
+    expect(await auditDetails()).toHaveLength(4);
   });
 
   test('saving leaves the other server settings as they were', async () => {
@@ -182,7 +253,7 @@ describe('the private network list', () => {
     const writerRole = await role('Settings writer', ['server.settings.write']);
     await ctx.authed('POST', '/api/v1/role-assignments', { userId: writer.id, roleId: writerRole });
     const seen = await viewOf(await writer.request('GET', '/api/v1/admin/server-settings'));
-    expect(seen).toEqual({ locked: false, narrowed: true });
+    expect(seen).toEqual({ locked: false, lockedBy: null, narrowed: true });
     expect((await writer.request('PUT', PATH, { entries: null })).status).toBe(403);
 
     const network = await createInvitee(ctx, 'network-user');

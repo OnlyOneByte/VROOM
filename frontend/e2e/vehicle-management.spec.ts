@@ -1,5 +1,14 @@
 import { test, expect } from '@playwright/test';
-import { VEHICLE_CAMRY, VEHICLE_CIVIC, addSessionCookie, mockApi } from './support/mock-api';
+import {
+	E2E_USER,
+	VEHICLE_CAMRY,
+	VEHICLE_CIVIC,
+	addSessionCookie,
+	fulfillData,
+	fulfillPage,
+	mockApi
+} from './support/mock-api';
+import { mockChartData, mockFinancedVehicle } from './support/chart-fixtures';
 
 test.describe('Fleet overview', () => {
 	test.beforeEach(async ({ context }) => {
@@ -76,6 +85,60 @@ test.describe('Fleet overview', () => {
 		await page.goto('/dashboard');
 
 		await expect(page.getByText('Financed')).toBeVisible();
+	});
+
+	test('the Finance tab fits a 375px phone without scrolling sideways', async ({ page }) => {
+		await mockApi(page);
+		await mockChartData(page);
+		await mockFinancedVehicle(page);
+		const paid = Array.from({ length: 23 }, (_, i) => ({
+			id: `loan-payment-${i + 1}`,
+			vehicleId: VEHICLE_CAMRY.id,
+			userId: E2E_USER.id,
+			category: 'financial',
+			expenseAmount: 745.5,
+			date: new Date(Date.UTC(2023, i, 15, 12)).toISOString(),
+			description: 'Loan payment',
+			tags: ['financing'],
+			createdAt: '2023-01-01T12:00:00.000Z',
+			updatedAt: '2023-01-01T12:00:00.000Z'
+		}));
+		await page.route(
+			url =>
+				url.pathname === '/api/v1/expenses' && url.searchParams.get('category') === 'financial',
+			route => fulfillPage(route, paid)
+		);
+		await page.route(
+			url => url.pathname === '/api/v1/financing/financing-1/payments',
+			route =>
+				fulfillData(
+					route,
+					paid.map((expense, i) => ({
+						paymentNumber: i + 1,
+						expenseId: expense.id,
+						principalAmount: 600,
+						interestAmount: 145.5,
+						remainingBalance: 40000 - 600 * (i + 1)
+					}))
+				)
+		);
+		await page.setViewportSize({ width: 375, height: 812 });
+
+		await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=loan`);
+		await expect(page.getByText('Payment schedule')).toBeVisible();
+		await expect(page.getByRole('region', { name: 'Next payment' })).toBeVisible();
+		await page.getByText('Payment schedule').scrollIntoViewIfNeeded();
+		await expect(page.getByRole('img', { name: /payment schedule/i })).toBeVisible();
+
+		await page.setViewportSize({ width: 375, height: 700 });
+		await page.setViewportSize({ width: 375, height: 812 });
+		await page.evaluate(
+			() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+		);
+		const overflow = await page.evaluate(
+			() => document.documentElement.scrollWidth - window.innerWidth
+		);
+		expect(overflow).toBeLessThanOrEqual(1);
 	});
 });
 

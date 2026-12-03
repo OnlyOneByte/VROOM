@@ -32,6 +32,7 @@ const changeFeatures = vi.hoisted(() => vi.fn());
 const network = vi.hoisted(() => ({
 	current: { locked: false, narrowed: false } as {
 		locked: boolean;
+		lockedBy?: string | null;
 		narrowed: boolean;
 		entries?: string[];
 	}
@@ -141,13 +142,43 @@ describe('Server settings private network list', () => {
 		api.serverRules.mockResolvedValue(
 			rulesWith('server.settings.read', 'server.private_network.use')
 		);
-		network.current = { locked: true, narrowed: false };
+		network.current = {
+			locked: true,
+			lockedBy: 'BLOCK_PRIVATE_PROVIDER_ENDPOINTS',
+			narrowed: false
+		};
 		render(ServerPage);
 		const card = await screen.findByTestId('private-network');
 		expect(
-			within(card).getByText('Set by PRIVATE_PROVIDER_ENDPOINTS on the server.')
+			within(card).getByText('Set by BLOCK_PRIVATE_PROVIDER_ENDPOINTS on the server.')
 		).toBeInTheDocument();
 		expect(within(card).queryByRole('textbox')).toBeNull();
+	});
+
+	test('while the list saves, its buttons keep focus and wait', async () => {
+		api.serverRules.mockResolvedValue(
+			rulesWith('server.settings.read', 'server.private_network.use')
+		);
+		network.current = { locked: false, narrowed: true, entries: ['10.0.0.5'] };
+		let finish = (_: unknown) => {};
+		changePrivateNetwork.mockImplementation(() => new Promise(resolve => (finish = resolve)));
+		render(ServerPage);
+		const follow = await screen.findByRole('button', { name: 'Follow the environment' });
+		follow.focus();
+		await fireEvent.click(follow);
+		expect(follow).toHaveAttribute('aria-disabled', 'true');
+		expect(follow).toHaveFocus();
+		expect(screen.getByRole('status')).toHaveTextContent('Saving…');
+		await fireEvent.click(follow);
+		expect(changePrivateNetwork).toHaveBeenCalledTimes(1);
+		finish({
+			environment: [],
+			features: features.current,
+			privateNetwork: { locked: false, narrowed: false }
+		});
+		expect(await screen.findByText('Follows the environment.')).toBeInTheDocument();
+		await waitFor(() => expect(screen.getByLabelText('Allowed addresses')).toHaveFocus());
+		expect(screen.queryByRole('status')).toBeNull();
 	});
 
 	test('a role without the private network permission sees it read-only', async () => {

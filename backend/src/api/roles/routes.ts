@@ -43,6 +43,7 @@ import { DEMO_ROLE_KEY, type RoleScope } from '../../permissions/roles';
 import { readJsonBody } from '../../utils/request-body';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { type AuditEntry, recordAudit } from '../audit/audit-log';
+import { DEMO_USER_ID } from '../auth/demo-account';
 
 const SCOPES = ['server', 'vehicle'] as const;
 const SERVER: Resource = { kind: 'server' };
@@ -169,7 +170,14 @@ function refuseOverOwner(c: Context, authority: Authority, setBy: string | null 
   }
 }
 
+function refuseDemoTarget(userId: string): void {
+  if (userId === DEMO_USER_ID) {
+    throw new ValidationError("The demo garage account's roles and overrides cannot be changed");
+  }
+}
+
 async function requireTarget(db: AsyncHandle, authority: Authority, userId: string) {
+  refuseDemoTarget(userId);
   if (authority.scopeId) {
     if (!(await isVehicleMember(db, authority.scopeId, userId))) throw new NotFoundError('Member');
     return;
@@ -296,7 +304,7 @@ roleRoutes.post('/', zValidator('json', createRoleSchema), async (c) => {
   const ownerUserId = scope === 'vehicle' ? requireLibrary(c) : requireRoleManager(c);
   const data = await inTransaction(async (tx) => {
     const copied = copyFrom ? await roleFor(c, tx, copyFrom, false) : null;
-    if (copied) refuseDemoRole(copied);
+    if (copied) refuseDemoRole(copied, 'given out');
     if (copied && copied.scope !== scope) {
       throw new ValidationError('A role can only be copied into a role of the same scope');
     }
@@ -412,14 +420,22 @@ const assignmentSchema = z.object({
   scopeId: z.string().min(1).nullish(),
 });
 
-function refuseDemoRole(role: Role): void {
+type AssignmentChange = 'given out' | 'removed';
+
+function refuseDemoRole(role: Role, change: AssignmentChange): void {
   if (role.builtIn && role.key === DEMO_ROLE_KEY) {
-    throw new ValidationError('The Demo role belongs to the demo garage and cannot be given out');
+    throw new ValidationError(`The Demo role belongs to the demo garage and cannot be ${change}`);
   }
 }
 
-async function assignable(c: Context, tx: AsyncHandle, input: z.infer<typeof assignmentSchema>) {
+async function assignable(
+  c: Context,
+  tx: AsyncHandle,
+  input: z.infer<typeof assignmentSchema>,
+  change: AssignmentChange
+) {
   const role = await findRole(tx, input.roleId);
+  refuseDemoRole(role, change);
   const authority = await authorityAt(c, tx, role.scope, input.scopeId);
   if (role.scope === 'vehicle' && !role.builtIn && role.ownerUserId !== authority.ownerId) {
     throw new NotFoundError('Role');
@@ -444,8 +460,7 @@ assignmentRoutes.post(
     const input = c.req.valid('json');
     try {
       const created = await inTransaction(async (tx) => {
-        refuseDemoRole(await findRole(tx, input.roleId));
-        const { role, scopeId } = await assignable(c, tx, input);
+        const { role, scopeId } = await assignable(c, tx, input, 'given out');
         const [row] = await tx
           .insert(roleAssignments)
           .values({ userId: input.userId, roleId: role.id, scopeId, grantedBy: c.get('user').id })
@@ -474,7 +489,7 @@ assignmentRoutes.delete(
   async (c) => {
     const input = c.req.valid('query');
     await inTransaction(async (tx) => {
-      const { role, scopeId, authority } = await assignable(c, tx, input);
+      const { role, scopeId, authority } = await assignable(c, tx, input, 'removed');
       const where = and(
         eq(roleAssignments.userId, input.userId),
         eq(roleAssignments.roleId, role.id),
@@ -590,6 +605,7 @@ overrideRoutes.delete(
   authorize(overrideResource),
   async (c) => {
     const { userId, scope, scopeId, permission } = c.req.valid('query');
+    refuseDemoTarget(userId);
     await inTransaction(async (tx) => {
       const authority = await authorityAt(c, tx, scope, scopeId);
       refuseUnheld([permission], authority.holds);

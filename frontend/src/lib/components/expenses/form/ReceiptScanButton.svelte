@@ -89,7 +89,7 @@
 
 	<Button
 		type="button"
-		variant="outline"
+		variant="ghost"
 		class="h-10 rounded-full px-3"
 		onclick={onScanClick}
 		disabled={isScanning}

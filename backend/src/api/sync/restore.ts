@@ -50,6 +50,7 @@ import { logger } from '../../utils/logger';
 import { minorUnitScale } from '../../utils/money';
 import { ownedVehiclesScope } from '../../utils/vehicle-access';
 import { catalogModelMatchesMake } from '../../utils/vehicle-catalog';
+import { isReservedAccount } from '../auth/demo-account';
 import { DRIVER_COLORS } from '../drivers/repository';
 import { LOCAL_OCR_PROVIDER_ID } from '../providers/domains/vlm/registry';
 import { CAPABILITY_DOMAIN } from '../providers/resolve';
@@ -1093,6 +1094,7 @@ class RestoreService {
     };
     const email = inviteEmailOf(share);
     const inviteeId = email ? (inviteeByEmail.get(email) ?? null) : null;
+    if (isReservedAccount(email, inviteeId, share.sharedWithId)) return [];
     if (consented.has(shareConsentKey(String(share.vehicleId), String(share.sharedWithId)))) {
       const ownEmail = inviteeId !== null && inviteeId === share.sharedWithId;
       return [

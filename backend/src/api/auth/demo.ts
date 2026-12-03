@@ -8,13 +8,11 @@ import { assignServerRole } from '../../permissions/grants';
 import { DEMO_ROLE_KEY } from '../../permissions/roles';
 import { logger } from '../../utils/logger';
 import { demoGarageEnabled } from '../admin/server-features';
-import { DEMO_USER_ID } from './demo-account';
+import { DEMO_USER_EMAIL, DEMO_USER_ID } from './demo-account';
 import { sessionDetailsOf } from './session-details';
 import { DEMO_SESSION_PREFIX, demoSessionExpiresAt, setSessionCookie } from './utils';
 
 export { DEMO_USER_ID };
-
-const DEMO_USER_EMAIL = 'demo-garage@vroom.invalid';
 
 let demoReady = false;
 

@@ -30,6 +30,7 @@
 		TriangleAlert,
 		ChevronDown,
 		Copy,
+		Split,
 		Trash2
 	} from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -211,7 +212,7 @@
 	const quickAdd = $derived(!form.queuedExpense && !form.isGroupEditMode);
 	const editGrid = $derived(form.isEditMode && !quickAdd);
 	const GROUP_LOCKED = '[&_button]:cursor-not-allowed [&_button]:opacity-50';
-	const rowBreak = $derived(quickAdd && form.canSplit && !form.isSplit);
+	const showsSplit = $derived(form.canSplit && !form.isSplit);
 	const sinceLast = $derived(distanceSinceLast(form.formData.mileage, form.previousFuelHint));
 	const payerEntry = $derived(
 		form.originalExpense
@@ -520,11 +521,22 @@
 		value={form.formData.vehicleId}
 		error={vehicleError}
 		describedBy={form.showFuelSplitHint ? 'fuel-split-hint' : undefined}
-		canSplit={form.canSplit}
 		{field}
 		onSelect={form.handleVehicleSelect}
-		onSplit={() => form.handleSplitToggle(true)}
 	/>
+{/snippet}
+
+{#snippet splitButton()}
+	<Button
+		type="button"
+		variant="ghost"
+		class="h-10 shrink-0 rounded-full px-3"
+		onclick={() => form.handleSplitToggle(true)}
+		aria-label="Split cost across vehicles"
+	>
+		<Split class="h-4 w-4" aria-hidden="true" />
+		Split
+	</Button>
 {/snippet}
 
 {#snippet dateField(className: string)}
@@ -821,29 +833,22 @@
 							{#if !form.isSplit}
 								<div class="min-w-0 space-y-2">
 									{@render vehicleField(true)}
+									{#if showsSplit}
+										{@render splitButton()}
+									{/if}
 								</div>
 							{/if}
 						</div>
 					{/if}
-					<div class="space-y-2 empty:hidden {quickAdd ? '-mt-2 text-center' : ''}">
+					<div class="space-y-2 empty:hidden {quickAdd ? '-mt-2' : ''}">
 						{#if !editGrid}
-							<div class="flex flex-wrap items-center gap-2 {quickAdd ? 'justify-center' : ''}">
-								{#if rowBreak}
-									<div
-										class="flex basis-full items-center justify-center gap-2 sm:contents"
-										data-testid="quick-vehicle-row"
-									>
-										{@render vehicleField(false)}
-									</div>
-								{:else if !form.isSplit}
+							<div class="flex flex-wrap items-center gap-2" data-testid="expense-context-row">
+								{#if !form.isSplit}
 									{@render vehicleField(false)}
 								{/if}
 								<Label for="date" class="sr-only">Date *</Label>
 								{@render dateField('h-10 w-auto rounded-full px-3.5')}
 								{@render driverChip()}
-								{#if canScanReceipt}
-									<ReceiptScanButton onDraft={handleReceiptDraft} />
-								{/if}
 							</div>
 						{:else if showsPayer}
 							<div class="flex empty:hidden">{@render driverChip()}</div>
@@ -934,6 +939,19 @@
 					>
 						{#if !editGrid}
 							{@render categoryField(false)}
+							{#if showsSplit || canScanReceipt}
+								<div
+									class="-ml-3 flex flex-wrap items-center gap-2"
+									data-testid="expense-tools-row"
+								>
+									{#if showsSplit}
+										{@render splitButton()}
+									{/if}
+									{#if canScanReceipt}
+										<ReceiptScanButton onDraft={handleReceiptDraft} />
+									{/if}
+								</div>
+							{/if}
 						{/if}
 
 						{#if form.isFinancingPayment}
