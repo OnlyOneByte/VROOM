@@ -67,6 +67,7 @@
 	<Button
 		variant="outline"
 		class="h-10 max-w-xs gap-1.5 rounded-full px-4"
+		title="{prefix} {label}"
 		aria-haspopup="dialog"
 		aria-expanded={menu === target}
 		onclick={() => openMenu(target)}
