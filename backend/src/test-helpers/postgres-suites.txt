@@ -74,6 +74,7 @@ src/api/auth/__tests__/sign-in-method-changes.test.ts
 src/api/auth/__tests__/unlink-account-http.test.ts
 src/api/auth/__tests__/unlink-last-account-race.test.ts
 src/api/calendar/__tests__/calendar-feed-http.test.ts
+src/api/calendar/__tests__/feed-archived-cars.test.ts
 src/api/calendar/__tests__/feed-recurrence.test.ts
 src/api/community/__tests__/community-config.test.ts
 src/api/community/__tests__/compare-http.test.ts

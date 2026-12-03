@@ -78,6 +78,33 @@ describe('archiving a car', () => {
     expect(archived.salePrice).toBeNull();
   });
 
+  test('a claim on an archived car is refused even when the policy covers a live car', async () => {
+    const live = await seedVehicle(ctx, { make: 'Live', model: 'Car', year: 2021 });
+    const sold = await seedVehicle(ctx, { make: 'Sold', model: 'Car', year: 2012 });
+    const policy = await ctx.authed('POST', '/api/v1/insurance', {
+      company: 'Acme',
+      terms: [
+        {
+          startDate: '2024-01-01',
+          endDate: '2024-12-31',
+          vehicleCoverage: { vehicleIds: [live, sold] },
+        },
+      ],
+    });
+    const { data } = await json<DataEnvelope<{ id: string }>>(policy);
+    expect(policy.status).toBe(201);
+    await markSold(sold, { soldAt: '2024-09-01' });
+
+    const claim = (vehicleId: string) =>
+      ctx.authed('POST', `/api/v1/insurance/${data.id}/claims`, {
+        claimDate: '2024-05-01',
+        claimType: 'collision',
+        vehicleId,
+      });
+    expect((await claim(sold)).status).toBe(400);
+    expect((await claim(live)).status).toBe(201);
+  });
+
   test('unarchiving a car that is not archived is refused', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Active', model: 'Car', year: 2020 });
     expect((await ctx.authed('DELETE', `/api/v1/vehicles/${vehicleId}/archive`)).status).toBe(409);
