@@ -15,7 +15,7 @@
 
 	interface Props {
 		filters: AnalyticsFilters;
-		vehicles: Array<{ id: string; name: string }>;
+		vehicles: Array<{ id: string; name: string; meta?: string }>;
 		onChange: (_filters: AnalyticsFilters) => void;
 		vehiclesError?: string | null;
 		onRetryVehicles?: () => void;

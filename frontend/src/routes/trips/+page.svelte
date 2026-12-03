@@ -256,7 +256,11 @@
 {/snippet}
 
 <div class="mx-auto max-w-5xl space-y-6">
-	<PageHeader title="Trips" description="Track mileage and trips across your vehicles">
+	<PageHeader
+		variant="display"
+		title="Trips"
+		description="Track mileage and trips across your vehicles"
+	>
 		{#snippet actions()}
 			{#if !isLoading && !loadError && trips.length > 0 && loggable.length > 0}
 				<Button size="lg" onclick={openCreate}>

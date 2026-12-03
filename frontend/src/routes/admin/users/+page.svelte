@@ -202,13 +202,7 @@
 	{/if}
 {/snippet}
 
-<AdminShell
-	title="Users"
-	{description}
-	permission="server.users.read"
-	headerAction={invite}
-	onAllowed={start}
->
+<AdminShell {description} permission="server.users.read" headerAction={invite} onAllowed={start}>
 	{#if loadError}
 		<LoadErrorCard title="Couldn't load the accounts" message={loadError} onRetry={loadAccounts} />
 	{:else if !accounts || !counts}

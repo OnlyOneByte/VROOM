@@ -42,7 +42,7 @@
 	import { latest } from '#lib/utils/latest-request.ts';
 	import { formatCurrency, formatDate, formatDateWith } from '#lib/utils/formatters.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
-	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
+	import { getVehicleDisplayName, getVehicleMetaName } from '#lib/utils/vehicle-helpers.ts';
 	import { vehicleKindNote } from '#lib/utils/vehicle-kind.ts';
 	import { IsMobile } from '#lib/hooks/is-mobile.svelte.ts';
 	import { costBucketColor } from '#lib/utils/cost-bucket.ts';
@@ -147,17 +147,16 @@
 			(periodData.perDistance?.series ?? []).map(series => [series.key, series.values[0] ?? null])
 		);
 		return vehicles.map(v => {
-			const model = `${v.year} ${v.make} ${v.model}`;
 			const notes = [
 				vehicleKindNote(v.vehicleKind),
-				v.nickname ? model : null,
+				getVehicleMetaName(v),
 				v.vehicleType === 'electric' ? 'Electric' : v.vehicleType === 'hybrid' ? 'Hybrid' : null,
 				v.financing?.isActive ? 'Financed' : null,
 				v.sharedAccess ? `Shared by ${v.sharedAccess.sharedBy}` : null
 			].filter(Boolean);
 			return {
 				id: v.id,
-				name: v.nickname || model,
+				name: getVehicleDisplayName(v),
 				detail: notes.join(' · '),
 				spend: spend.byVehicle.get(v.id) ?? 0,
 				runningPerDistance: perVehicle.get(v.id) ?? null
@@ -580,7 +579,9 @@
 </svelte:head>
 
 <div class="mx-auto max-w-6xl space-y-10">
-	<div class="sr-only"><PageHeader title="Dashboard" /></div>
+	<div class="mb-2!" data-testid="dashboard-header">
+		<PageHeader variant="display" title="Dashboard" />
+	</div>
 
 	{#if loadError && !isLoading}
 		<LoadErrorCard

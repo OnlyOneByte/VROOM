@@ -4,6 +4,7 @@
 	import { resolve } from '$app/paths';
 	import { paramRoutes } from '#lib/routes.ts';
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
+	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import {
 		ChevronDown,
 		ChevronUp,
@@ -94,7 +95,7 @@
 		if (covered.length === 0 || vehicles.length === 0) return vehicleNames;
 		return covered.map(tc => {
 			const v = vehicles.find(vh => vh.id === tc.vehicleId);
-			return v ? v.nickname || `${v.year} ${v.make} ${v.model}` : tc.vehicleId;
+			return v ? getVehicleDisplayName(v) : tc.vehicleId;
 		});
 	});
 

@@ -288,7 +288,7 @@
 
 <div class="mx-auto w-full max-w-2xl lg:max-w-5xl">
 	<div class="mb-6">
-		<PageHeader title="Settings" description="Manage your preferences and data" />
+		<PageHeader variant="display" title="Settings" description="Manage your preferences and data" />
 	</div>
 
 	{#if loadError}

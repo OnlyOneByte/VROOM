@@ -35,7 +35,7 @@ test.describe('Analytics', () => {
 		await page.goto('/analytics');
 
 		await expect(page).toHaveTitle(/Analytics/);
-		await expect(page.getByRole('heading', { level: 1, name: 'Explore' })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 1, name: 'Analytics' })).toBeVisible();
 		await expect(page.getByText('Total Vehicles')).toHaveCount(0);
 
 		for (const tab of [
@@ -250,10 +250,13 @@ test.describe('Analytics', () => {
 			'href',
 			'/expenses/new'
 		);
-		await expect(page.getByRole('heading', { level: 1, name: 'Explore' })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 1, name: 'Analytics' })).toBeVisible();
 
 		await page.getByRole('tab', { name: 'Cross-vehicle' }).click();
-		await expect(page.getByRole('heading', { level: 1, name: 'Cross-vehicle' })).toBeVisible();
+		await expect(page.getByRole('tab', { name: 'Cross-vehicle' })).toHaveAttribute(
+			'aria-selected',
+			'true'
+		);
 		await expect(page.getByRole('heading', { name: 'Nothing to explore yet' })).toBeHidden();
 	});
 

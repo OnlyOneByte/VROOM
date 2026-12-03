@@ -65,7 +65,7 @@ describe('analytics with a car but nothing logged', () => {
 			'href',
 			'/expenses/new'
 		);
-		expect(screen.getByRole('heading', { level: 1, name: 'Explore' })).toBeInTheDocument();
+		expect(screen.getByRole('heading', { level: 1, name: 'Analytics' })).toBeInTheDocument();
 		expect(getExpenseCount).toHaveBeenCalledTimes(1);
 		expect(getExpenseSummary).not.toHaveBeenCalled();
 	});
@@ -93,7 +93,10 @@ describe('analytics with a car but nothing logged', () => {
 		await screen.findByRole('heading', { name: 'Nothing to explore yet' });
 
 		await fireEvent.click(screen.getByRole('tab', { name: 'Year in review' }));
-		expect(screen.getByRole('heading', { level: 1, name: 'Year in review' })).toBeInTheDocument();
+		expect(screen.getByRole('tab', { name: 'Year in review' })).toHaveAttribute(
+			'aria-selected',
+			'true'
+		);
 		expect(screen.queryByRole('heading', { name: 'Nothing to explore yet' })).toBeNull();
 	});
 

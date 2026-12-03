@@ -70,7 +70,7 @@ describe('analytics filter bar', () => {
 		const threeMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate());
 		expect(params.startDate).toBe(Math.floor(threeMonthsAgo.getTime() / 1000));
 		expect(await screen.findByRole('button', { name: /Last 3 months/ })).toBeTruthy();
-		expect(screen.getByRole('button', { name: /2022 Toyota RAV4 \(Family\)/ })).toBeTruthy();
+		expect(screen.getByRole('button', { name: /Cars\s*Family/ })).toBeTruthy();
 	});
 
 	test('Clear filters goes back to the bare URL', async () => {

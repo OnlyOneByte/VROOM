@@ -6,6 +6,7 @@ import {
 	parseAnalyticsFilters,
 	previousPeriodLabel,
 	rangeLabel,
+	vehicleOptionMeta,
 	writeAnalyticsFilters
 } from '../analytics-filters';
 
@@ -100,5 +101,24 @@ describe('analytics filters in the URL', () => {
 		expect(previousPeriodLabel({ range: 'ytd', cars: [] })).toBe(
 			'vs the same length of time before'
 		);
+	});
+});
+
+describe('vehicleOptionMeta', () => {
+	test('two cars both called "Daily" get different second lines', () => {
+		const mine = { year: 2020, make: 'Toyota', model: 'Camry', nickname: 'Daily' };
+		const shared = {
+			year: 2020,
+			make: 'Toyota',
+			model: 'Camry',
+			nickname: 'Daily',
+			sharedAccess: { sharedBy: 'Sam' }
+		};
+		expect(vehicleOptionMeta(mine)).toBe('2020 Toyota Camry');
+		expect(vehicleOptionMeta(shared)).toBe('2020 Toyota Camry · Shared by Sam');
+	});
+
+	test('a car named by its model, not shared, needs no second line', () => {
+		expect(vehicleOptionMeta({ year: 2019, make: 'Honda', model: 'Civic' })).toBeUndefined();
 	});
 });

@@ -53,7 +53,6 @@
 {/snippet}
 
 <AdminShell
-	title="Health"
 	description="How this server is doing right now. Nothing here shows anyone's data."
 	permission="server.health.read"
 	onAllowed={load}

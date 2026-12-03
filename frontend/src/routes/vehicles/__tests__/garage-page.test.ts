@@ -96,12 +96,11 @@ beforeEach(() => {
 });
 
 describe('the Garage', () => {
-	test('titles itself with the count and lists each owned car with its 30-day figures', async () => {
+	test('is titled Garage, puts the count in the description, and lists each owned car', async () => {
 		render(Page);
 
-		expect(
-			await screen.findByRole('heading', { level: 1, name: '2 vehicles' })
-		).toBeInTheDocument();
+		expect(await screen.findByText(/^2 vehicles · Running costs/)).toBeInTheDocument();
+		expect(screen.getByRole('heading', { level: 1, name: 'Garage' })).toBeInTheDocument();
 		const rows = within(screen.getByRole('list', { name: 'Your vehicles' })).getAllByRole(
 			'listitem'
 		);
@@ -162,14 +161,14 @@ describe('the Garage', () => {
 			]
 		} as unknown as AnalyticsQueryResponse);
 		render(Page);
-		await screen.findByRole('heading', { level: 1, name: '2 vehicles' });
+		await screen.findByText(/^2 vehicles · /);
 		expect(screen.queryByTestId('no-per-distance-note')).toBeNull();
 	});
 
 	test('no note when the cost per mile could not load, since the "—" then means something else', async () => {
 		query.mockRejectedValue(new ApiError('boom', 500));
 		render(Page);
-		await screen.findByRole('heading', { level: 1, name: '2 vehicles' });
+		await screen.findByText(/^2 vehicles · /);
 		expect(screen.queryByTestId('no-per-distance-note')).toBeNull();
 	});
 
@@ -260,9 +259,7 @@ describe('the Garage', () => {
 		getVehicles.mockResolvedValue([]);
 		render(Page);
 
-		expect(
-			await screen.findByRole('heading', { level: 1, name: '0 vehicles' })
-		).toBeInTheDocument();
+		expect(await screen.findByText(/^0 vehicles · /)).toBeInTheDocument();
 		expect(screen.getByRole('heading', { name: 'Add a vehicle first' })).toBeInTheDocument();
 		expect(screen.queryByRole('list', { name: 'Your vehicles' })).toBeNull();
 	});
@@ -274,8 +271,6 @@ describe('the Garage', () => {
 		const retry = await screen.findByRole('button', { name: /Retry/ });
 		expect(screen.getByRole('heading', { level: 1, name: 'Garage' })).toBeInTheDocument();
 		retry.click();
-		expect(
-			await screen.findByRole('heading', { level: 1, name: '2 vehicles' })
-		).toBeInTheDocument();
+		expect(await screen.findByText(/^2 vehicles · /)).toBeInTheDocument();
 	});
 });

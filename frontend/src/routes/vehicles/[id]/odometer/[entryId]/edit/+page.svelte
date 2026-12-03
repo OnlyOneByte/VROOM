@@ -170,7 +170,7 @@
 
 <FormLayout>
 	<div class="mb-6">
-		<PageHeader variant="display" title="Edit odometer reading">
+		<PageHeader title="Edit odometer reading">
 			{#snippet back()}
 				<Button
 					variant="outline"
