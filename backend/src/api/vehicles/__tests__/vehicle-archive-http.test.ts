@@ -309,6 +309,16 @@ describe('archiving a shared car', () => {
     expect(owner.data.archiveNote).toBe('Private note');
   });
 
+  test('an editor invite to an archived car says the car is archived; a viewer invite works', async () => {
+    await markSold(vehicleId, {});
+    const invite = (email: string, level: string) =>
+      ctx.authed('POST', '/api/v1/shares', { vehicleId, email, level });
+    const editor = await invite('archived-editor@example.com', 'editor');
+    expect(editor.status).toBe(400);
+    expect(await editor.text()).toContain('This car is archived');
+    expect((await invite('archived-viewer@example.com', 'viewer')).status).toBe(201);
+  });
+
   test('only the owner can archive', async () => {
     const res = await asB('PUT', `/api/v1/vehicles/${vehicleId}/archive`, {});
     expect([403, 404]).toContain(res.status);
