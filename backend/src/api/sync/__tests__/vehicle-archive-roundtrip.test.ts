@@ -59,3 +59,36 @@ describe('backup → restore round-trip of a sold car', () => {
     expect(await archiveRows()).toEqual(before);
   });
 });
+
+describe('merge restore and an archived car', () => {
+  test('adds nothing to a car archived since the backup, and still fills a live one', async () => {
+    const sold = await seedVehicle(ctx, { make: 'Sold', model: 'Car', year: 2015 });
+    const live = await seedVehicle(ctx, { make: 'Active', model: 'Car', year: 2020 });
+    for (const vehicleId of [sold, live]) {
+      const created = await ctx.authed('POST', '/api/v1/expenses', {
+        vehicleId,
+        category: 'misc',
+        expenseAmount: 10,
+        date: '2024-06-01T00:00:00.000Z',
+      });
+      expect(created.status).toBe(201);
+    }
+    const { backupService } = await import('../backup');
+    const { restoreService } = await import('../restore');
+    const zip = await backupService.exportAsZip(ctx.user.id);
+    await ctx.sql.run('DELETE FROM expenses');
+    expect((await ctx.authed('PUT', `/api/v1/vehicles/${sold}/archive`, {})).status).toBe(200);
+
+    const result = await restoreService.restoreFromBackup(ctx.user.id, zip, 'merge');
+    expect(result.success, JSON.stringify(result)).toBe(true);
+
+    const count = async (vehicleId: string) =>
+      (
+        (await ctx.sql.get('SELECT COUNT(*) AS n FROM expenses WHERE vehicle_id = ?', [
+          vehicleId,
+        ])) as { n: number }
+      ).n;
+    expect(await count(sold)).toBe(0);
+    expect(await count(live)).toBe(1);
+  });
+});

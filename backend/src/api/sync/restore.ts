@@ -1,4 +1,14 @@
-import { and, count, eq, getTableColumns, inArray, max, ne, type Table } from 'drizzle-orm';
+import {
+  and,
+  count,
+  eq,
+  getTableColumns,
+  inArray,
+  isNotNull,
+  max,
+  ne,
+  type Table,
+} from 'drizzle-orm';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
@@ -637,6 +647,24 @@ class RestoreService {
     return found;
   }
 
+  private async withoutArchived(
+    tx: AsyncHandle,
+    cars: Set<string>,
+    newCars: Set<string>,
+    merge: boolean
+  ): Promise<Set<string>> {
+    if (!merge) return cars;
+    const existing = [...cars].filter((id) => !newCars.has(id));
+    for (const batch of chunk(existing)) {
+      const rows = await tx
+        .select({ id: vehicles.id })
+        .from(vehicles)
+        .where(and(inArray(vehicles.id, batch), isNotNull(vehicles.archivedAt)));
+      for (const row of rows) cars.delete(row.id);
+    }
+    return cars;
+  }
+
   private async mineAmong(
     ...args: Parameters<RestoreService['ownersAmong']>
   ): Promise<Set<string>> {
@@ -689,10 +717,15 @@ class RestoreService {
       vehicleKind: isVehicleKind(row.vehicleKind) ? row.vehicleKind : 'car',
     }));
     const addedVehicles = await insert(vehicles, vehicleRows);
-    const carOk = await mine(vehicles, vehicles.id, vehicles.userId, vehicleRows, isOwner);
+    const newCars = idsOf(addedVehicles);
+    const carOk = await this.withoutArchived(
+      tx,
+      await mine(vehicles, vehicles.id, vehicles.userId, vehicleRows, isOwner),
+      newCars,
+      merge
+    );
     const onCar = (row: Row): boolean => carOk.has(String(row.vehicleId));
     const ownCar = (owner: string): boolean => carOk.has(owner);
-    const newCars = idsOf(addedVehicles);
 
     const driverRows = gate(data.vehicleDrivers ?? [], onCar).map((driver) => ({
       ...driver,
