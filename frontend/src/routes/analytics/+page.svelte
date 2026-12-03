@@ -25,6 +25,7 @@
 		parseAnalyticsFilters,
 		previousPeriodLabel,
 		rangeLabel,
+		vehicleOptionMeta,
 		writeAnalyticsFilters,
 		type AnalyticsFilters
 	} from '#lib/components/analytics/analytics-filters.ts';
@@ -67,7 +68,8 @@
 	let vehicleOptions = $derived(
 		vehicles.map(v => ({
 			id: v.id,
-			name: getVehicleDisplayName(v)
+			name: getVehicleDisplayName(v),
+			meta: vehicleOptionMeta(v)
 		}))
 	);
 	let filterLabel = $derived(

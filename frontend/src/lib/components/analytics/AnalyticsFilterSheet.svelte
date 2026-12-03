@@ -23,7 +23,7 @@
 		menu: FilterMenu | null;
 		side: 'bottom' | 'right';
 		filters: AnalyticsFilters;
-		vehicles: Array<{ id: string; name: string }>;
+		vehicles: Array<{ id: string; name: string; meta?: string }>;
 		onChange: (_filters: AnalyticsFilters) => void;
 		vehiclesError?: string | null;
 		onRetryVehicles?: () => unknown;
@@ -129,7 +129,12 @@
 								checked={selectedCars.includes(vehicle.id)}
 								onCheckedChange={checked => toggleCar(vehicle.id, checked === true)}
 							/>
-							<span class="min-w-0 break-words leading-snug">{vehicle.name}</span>
+							<span class="min-w-0 break-words leading-snug">
+							{vehicle.name}
+							{#if vehicle.meta}
+								<span class="block text-xs text-muted-foreground">{vehicle.meta}</span>
+							{/if}
+						</span>
 						</Label>
 					{/each}
 				</div>

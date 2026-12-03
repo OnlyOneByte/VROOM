@@ -19,7 +19,8 @@ const TOP_LEVEL_PAGES = [
 	'routes/assistant/+page.svelte',
 	'routes/settings/+page.svelte',
 	'routes/profile/+page.svelte',
-	'lib/components/admin/AdminShell.svelte'
+	'lib/components/admin/AdminShell.svelte',
+	'routes/setup/+page.svelte'
 ];
 
 const FORMS_AND_SUB_PAGES = [
@@ -32,7 +33,11 @@ const FORMS_AND_SUB_PAGES = [
 	'routes/vehicles/[id]/odometer/[entryId]/edit/+page.svelte',
 	'routes/settings/ai/+page.svelte',
 	'routes/settings/storage/+page.svelte',
-	'routes/settings/providers/[id]/edit/+page.svelte'
+	'routes/settings/providers/[id]/edit/+page.svelte',
+	'lib/components/settings/storage-provider/form/ProviderForm.svelte',
+	'lib/components/common/LegalPage.svelte',
+	'lib/components/layout/AccountPending.svelte',
+	'routes/dev/gallery/+page.svelte'
 ];
 
 const pageHeaders = (source: string) => source.match(/<PageHeader\b[^>]*>/g) ?? [];
@@ -50,6 +55,16 @@ describe('one page-title style', () => {
 		for (const header of headers) expect(header).not.toContain('variant="display"');
 	});
 
+	test('every page that renders PageHeader is on one of the two lists', () => {
+		const listed = new Set([...TOP_LEVEL_PAGES, ...FORMS_AND_SUB_PAGES]);
+		const unlisted = collectSvelteFiles(SRC_ROOT)
+			.map(file => relative(SRC_ROOT, file).split('\\').join('/'))
+			.filter(rel => !rel.includes('__tests__') && rel !== 'lib/components/common/page-header.svelte')
+			.filter(rel => /<PageHeader\b/.test(read(rel)))
+			.filter(rel => !listed.has(rel));
+		expect(unlisted).toEqual([]);
+	});
+
 	test('no page puts a label above its title', () => {
 		const withEyebrow = collectSvelteFiles(SRC_ROOT)
 			.filter(file => /<PageHeader\b[^>]*\beyebrow=/.test(readFileSync(file, 'utf8')))
@@ -58,14 +73,24 @@ describe('one page-title style', () => {
 	});
 });
 
+const NAME_DEBT = ['lib/components/expenses/form/expense-form/VehicleSelectField.svelte'];
+
 describe('one vehicle name', () => {
 	test('only vehicle-helpers spells out "year make model"', () => {
-		const handBuilt = /\$\{[\w.?]*year\} \$\{[\w.?]*make\} \$\{[\w.?]*model\}/;
+		const inTemplate = /\$\{[\w.?]*year\} \$\{[\w.?]*make\} \$\{[\w.?]*model\}/;
+		const inMarkup = /\{[\w.?]*\.year\}\s*\{[\w.?]*\.make\}\s*\{[\w.?]*\.model\}/;
+		const handBuilt = (source: string) => inTemplate.test(source) || inMarkup.test(source);
 		const offenders = collectSvelteFiles(SRC_ROOT)
 			.filter(file => !file.includes('__tests__'))
-			.filter(file => handBuilt.test(readFileSync(file, 'utf8')))
-			.map(file => relative(SRC_ROOT, file));
-		expect(offenders).toEqual([]);
-		expect(handBuilt.test('`${v.year} ${v.make} ${v.model}`')).toBe(true);
+			.filter(file => handBuilt(readFileSync(file, 'utf8')))
+			.map(file => relative(SRC_ROOT, file).split('\\').join('/'));
+		expect(offenders.filter(rel => !NAME_DEBT.includes(rel))).toEqual([]);
+		expect(
+			NAME_DEBT.filter(rel => !offenders.includes(rel)),
+			'a debt entry was fixed: remove it from NAME_DEBT'
+		).toEqual([]);
+		expect(handBuilt('`${v.year} ${v.make} ${v.model}`')).toBe(true);
+		expect(handBuilt('{v.year}\n\t\t{v.make}\n\t\t{v.model}')).toBe(true);
+		expect(handBuilt('alt="{vehicle.year} {vehicle.make} {vehicle.model}"')).toBe(true);
 	});
 });

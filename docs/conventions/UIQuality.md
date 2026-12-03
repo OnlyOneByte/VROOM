@@ -89,7 +89,7 @@ or colours.
 | Role | Classes |
 |---|---|
 | Hero figure (one per screen, via `HeroFigure`) | `text-4xl font-bold tracking-tight tabular-nums`, `lg:text-5xl` |
-| Page title, top-level page (`PageHeader variant="display"`) | display face, `text-4xl leading-none uppercase`, `lg:text-5xl` |
+| Page title, top-level page (`PageHeader variant="display"`) | display face, `text-4xl font-bold leading-none uppercase`, `lg:text-5xl` |
 | Page title, form or sub-page (`PageHeader`, default) | `text-3xl font-bold tracking-tight` |
 | Page description | `text-muted-foreground` (base size) |
 | Card title | `Card.Title` as-is (base size, `font-semibold`) |

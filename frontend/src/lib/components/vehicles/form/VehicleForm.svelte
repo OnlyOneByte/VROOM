@@ -20,7 +20,7 @@
 	import { FormFieldDescription, FormFieldError } from '#lib/components/ui/form-field/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { Card, CardContent } from '#lib/components/ui/card/index.ts';
-	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
+	import { getVehicleDisplayName, getVehicleMetaName } from '#lib/utils/vehicle-helpers.ts';
 	import {
 		AlertDialog,
 		AlertDialogAction,
@@ -1101,11 +1101,9 @@
 									<p class="font-medium">
 										{getVehicleDisplayName(vehicle)}
 									</p>
-									<p class="text-sm text-muted-foreground">
-										{vehicle.year}
-										{vehicle.make}
-										{vehicle.model}
-									</p>
+									{#if getVehicleMetaName(vehicle)}
+										<p class="text-sm text-muted-foreground">{getVehicleMetaName(vehicle)}</p>
+									{/if}
 								</div>
 							</div>
 						</CardContent>

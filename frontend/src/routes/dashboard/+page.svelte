@@ -571,7 +571,9 @@
 </svelte:head>
 
 <div class="mx-auto max-w-6xl space-y-10">
-	<PageHeader variant="display" title="Dashboard" />
+	<div class="mb-2!" data-testid="dashboard-header">
+		<PageHeader variant="display" title="Dashboard" />
+	</div>
 
 	{#if loadError && !isLoading}
 		<LoadErrorCard
