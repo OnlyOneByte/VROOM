@@ -636,6 +636,66 @@ describe('InsuranceTermForm renew mode', () => {
 		expect(showSuccess).toHaveBeenCalledWith('Term renewed successfully');
 	});
 
+	test('renewing leaves out a covered car that is no longer in the garage', async () => {
+		getPolicy.mockResolvedValue({
+			...POLICY,
+			termVehicleCoverage: [
+				{ termId: 't1', vehicleId: 'v2' },
+				{ termId: 't1', vehicleId: 'sold-car' }
+			]
+		});
+		await mount({ renewFrom: 't1' });
+		await type('start-date', '2026-06-01');
+		await type('end-date', '2027-06-01');
+		await clickSave();
+		const [, body] = addTerm.mock.calls[0] ?? [];
+		expect(body?.vehicleCoverage.vehicleIds).toEqual(['v2']);
+	});
+
+	const percentTerm = (vehicleIds: string[], percentages: number[]) => ({
+		...POLICY,
+		terms: [
+			{
+				...FULL_TERM,
+				premiumSplit: {
+					method: 'percentage' as const,
+					allocations: vehicleIds.map((vehicleId, i) => ({
+						vehicleId,
+						percentage: percentages[i] ?? 0
+					}))
+				}
+			}
+		],
+		termVehicleCoverage: vehicleIds.map(vehicleId => ({ termId: 't1', vehicleId }))
+	});
+
+	async function renewAndSave() {
+		await mount({ renewFrom: 't1' });
+		await type('start-date', '2026-06-01');
+		await type('end-date', '2027-06-01');
+		await clickSave();
+		return addTerm.mock.calls[0]?.[1];
+	}
+
+	test('renewing keeps the % split when every covered car is still in the garage', async () => {
+		getPolicy.mockResolvedValue(percentTerm(['v1', 'v2'], [70, 30]));
+		const body = await renewAndSave();
+		expect(body?.splitConfig).toStrictEqual({
+			method: 'percentage',
+			allocations: [
+				{ vehicleId: 'v1', percentage: 70 },
+				{ vehicleId: 'v2', percentage: 30 }
+			]
+		});
+	});
+
+	test('renewing without an archived car splits the rest evenly, not by the old %', async () => {
+		getPolicy.mockResolvedValue(percentTerm(['v1', 'v2', 'sold-car'], [50, 30, 20]));
+		const body = await renewAndSave();
+		expect(body?.vehicleCoverage.vehicleIds).toEqual(['v1', 'v2']);
+		expect(body?.splitConfig?.method).not.toBe('percentage');
+	});
+
 	test('an unknown renewFrom id falls back to an empty add form', async () => {
 		await mount({ renewFrom: 'missing' });
 		expect(screen.getByRole('heading', { name: 'Renew term' })).toBeInTheDocument();
