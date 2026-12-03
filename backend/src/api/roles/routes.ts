@@ -43,6 +43,7 @@ import { DEMO_ROLE_KEY, type RoleScope } from '../../permissions/roles';
 import { readJsonBody } from '../../utils/request-body';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { type AuditEntry, recordAudit } from '../audit/audit-log';
+import { DEMO_USER_ID } from '../auth/demo-account';
 
 const SCOPES = ['server', 'vehicle'] as const;
 const SERVER: Resource = { kind: 'server' };
@@ -169,7 +170,14 @@ function refuseOverOwner(c: Context, authority: Authority, setBy: string | null 
   }
 }
 
+function refuseDemoTarget(userId: string): void {
+  if (userId === DEMO_USER_ID) {
+    throw new ValidationError("The demo garage account's roles and overrides cannot be changed");
+  }
+}
+
 async function requireTarget(db: AsyncHandle, authority: Authority, userId: string) {
+  refuseDemoTarget(userId);
   if (authority.scopeId) {
     if (!(await isVehicleMember(db, authority.scopeId, userId))) throw new NotFoundError('Member');
     return;
@@ -597,6 +605,7 @@ overrideRoutes.delete(
   authorize(overrideResource),
   async (c) => {
     const { userId, scope, scopeId, permission } = c.req.valid('query');
+    refuseDemoTarget(userId);
     await inTransaction(async (tx) => {
       const authority = await authorityAt(c, tx, scope, scopeId);
       refuseUnheld([permission], authority.holds);

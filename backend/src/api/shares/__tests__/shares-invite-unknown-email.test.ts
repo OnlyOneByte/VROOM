@@ -7,6 +7,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { DEMO_USER_EMAIL, DEMO_USER_ID } from '../../auth/demo-account';
 
 let ctx: TestApp;
 
@@ -242,5 +243,22 @@ describe('an invite only reaches the account with exactly its email', () => {
       id: userId,
     });
     expect((await shareRow(body.data.id)).shared_with_id).toBeNull();
+  });
+});
+
+describe('reserved accounts', () => {
+  const shareCount = async () =>
+    Number(((await ctx.sql.get('SELECT COUNT(*) AS n FROM vehicle_shares')) as { n: number }).n);
+
+  test.each([
+    ['while it has no account', false],
+    ['while it has an account', true],
+  ])('the demo garage address cannot be invited %s', async (_, exists) => {
+    if (exists) await seedUser(DEMO_USER_ID, DEMO_USER_EMAIL);
+    const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
+    const before = await shareCount();
+    const { status } = await invite(vehicleId, DEMO_USER_EMAIL.toUpperCase());
+    expect(status).toBe(400);
+    expect(await shareCount()).toBe(before);
   });
 });

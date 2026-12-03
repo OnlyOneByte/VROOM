@@ -43,6 +43,7 @@ import {
   type GrantSnapshot,
   type HeldOverride,
   type HeldRole,
+  isDemoActor,
   type LoadingResolver,
   type Resolver,
   type Resource,
@@ -1038,7 +1039,9 @@ async function roleManagerCount(tx: AsyncHandle): Promise<number> {
         eq(permissionOverrides.effect, 'allow')
       )
     );
-  const candidates = [...new Set([...viaRoles, ...viaOverrides].map((row) => row.userId))];
+  const candidates = [...new Set([...viaRoles, ...viaOverrides].map((row) => row.userId))].filter(
+    (userId) => !isDemoActor({ userId, disabled: false })
+  );
   if (candidates.length === 0) return 0;
   const waiting = await tx
     .select({ id: users.id })

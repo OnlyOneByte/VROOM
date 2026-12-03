@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { DEMO_USER_EMAIL, DEMO_USER_ID } from '../../auth/demo-account';
 
 let ctx: TestApp;
 
@@ -132,5 +133,27 @@ describe('backup → restore round-trip preserves vehicle_shares', () => {
       ['s-absent', 'pending', null],
       ['s-present', 'accepted', present],
     ]);
+  });
+
+  test.each([
+    ['while it has no account', false],
+    ['while it has an account', true],
+  ])('a share to a reserved account address is not restored %s', async (_, exists) => {
+    const vehicleId = await seedVehicle(ctx, { make: 'Kia', model: 'Niro', year: 2022 });
+    const kept = await seedUser('inv-kept', 'kept@test.com');
+    const other = await seedUser('inv-reserved', DEMO_USER_EMAIL.toUpperCase());
+    await seedShare('s-kept', vehicleId, kept, 'accepted');
+    await seedShare('s-reserved', vehicleId, other, 'accepted');
+
+    const { backupService } = await import('../backup');
+    const { restoreService } = await import('../restore');
+    const zip = await backupService.exportAsZip(ctx.user.id);
+
+    await ctx.sql.run('DELETE FROM users WHERE id = ?', [other]);
+    if (exists) await seedUser(DEMO_USER_ID, DEMO_USER_EMAIL);
+
+    const result = await restoreService.restoreFromBackup(ctx.user.id, zip, 'replace');
+    expect(result.success, JSON.stringify(result)).toBe(true);
+    expect((await shareRows()).map((r) => r.id)).toEqual(['s-kept']);
   });
 });
