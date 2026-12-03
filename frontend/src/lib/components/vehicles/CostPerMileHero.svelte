@@ -143,7 +143,7 @@
 					{name} costs <strong>{rate(perDistance.running)}</strong> a {unitName} to run and
 					<strong>{rate(perDistance.ownership)}</strong> to own, {over}.
 				{:else}
-					{name} has only running costs so far {over}, with no ownership costs logged.
+					{name} has only running costs {over} so far, and no ownership costs logged.
 				{/if}
 			</p>
 			<ul class="flex h-5 flex-wrap gap-x-5 text-sm text-muted-foreground" aria-label="Dial key">
