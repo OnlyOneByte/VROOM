@@ -20,7 +20,7 @@
 	import type { Snippet } from 'svelte';
 	import type { ChartState, TextProps } from 'layerchart';
 	import EdgeTickLabel from './EdgeTickLabel.svelte';
-	import { buildChartA11y, type ChartSelectHandler } from './chart-a11y.ts';
+	import { annotationKey, buildChartA11y, type ChartSelectHandler } from './chart-a11y.ts';
 	import type { ChartAnnotations } from './types.ts';
 	import { guideTicks } from './guides.ts';
 	import { curveLinear } from 'd3-shape';
@@ -273,6 +273,11 @@
 				onToggle={onToggleSeries}
 				class="mt-3 justify-center"
 			/>
+		{/if}
+		{#if annotationKey(annotations)}
+			<p class="mt-3 text-xs text-muted-foreground" data-annotation-key>
+				{annotationKey(annotations)}
+			</p>
 		{/if}
 	{/snippet}
 </ChartCard>

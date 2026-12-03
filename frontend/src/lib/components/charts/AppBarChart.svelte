@@ -19,7 +19,7 @@
 	import type { Snippet } from 'svelte';
 	import type { ChartState, TextProps } from 'layerchart';
 	import EdgeTickLabel from './EdgeTickLabel.svelte';
-	import { buildChartA11y, type ChartSelectHandler } from './chart-a11y.ts';
+	import { annotationKey, buildChartA11y, type ChartSelectHandler } from './chart-a11y.ts';
 	import type { ChartAnnotations } from './types.ts';
 	import { columnWidth, stackSegments } from './bar-columns.ts';
 
@@ -472,6 +472,11 @@
 			<p class="mt-3 text-xs text-muted-foreground" data-partial-note>
 				{tooltipLabelFormat(partialRow[categoryKey])} is still in progress, so its bar is lighter and
 				shows the total so far.
+			</p>
+		{/if}
+		{#if annotationKey(annotations)}
+			<p class="mt-3 text-xs text-muted-foreground" data-annotation-key>
+				{annotationKey(annotations)}
 			</p>
 		{/if}
 		{@render footer?.()}

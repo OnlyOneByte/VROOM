@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import type { ChartState } from 'layerchart';
 import type { ChartAnnotations } from '../types.ts';
+import { annotationKey } from '../chart-a11y.ts';
 
 vi.mock('layerchart', () => ({
 	LineChart: () => {},
@@ -315,6 +316,11 @@ describe('a chart with annotations', () => {
 		});
 		await settle();
 		expect(await screen.findByRole('group', { name: /Services: 2 markers/ })).toBeInTheDocument();
+		expect(
+			screen.getByText(
+				'Rings above the chart mark services; a number counts several in one period. Grey ticks show trips.'
+			)
+		).toBeInTheDocument();
 		await fireEvent.click(screen.getByRole('button', { name: 'Table' }));
 		await settle();
 		const events = await screen.findByRole('region', { name: 'Cost per month: Services' });
@@ -325,5 +331,16 @@ describe('a chart with annotations', () => {
 			'Jan 2026 1 trip, 20 mi',
 			'Feb 2026 2 services: Brakes $300.00, Tires $640.00'
 		]);
+	});
+
+	test('the key names only what the lane draws', () => {
+		expect(annotationKey(undefined)).toBe('');
+		expect(annotationKey({ ...ANNOTATIONS, density: [] })).toBe(
+			'Rings above the chart mark services; a number counts several in one period.'
+		);
+		expect(annotationKey({ ...ANNOTATIONS, markers: [] })).toBe('Grey ticks show trips.');
+		expect(
+			annotationKey({ ...ANNOTATIONS, markers: [], density: [{ at: JAN, value: 0, label: '' }] })
+		).toBe('');
 	});
 });

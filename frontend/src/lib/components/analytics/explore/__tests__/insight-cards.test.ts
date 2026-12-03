@@ -56,6 +56,19 @@ describe('InsightCards', () => {
 		expect(onApply).toHaveBeenCalledWith({ metric: 'cost', per: 'month', sel: '2025-06' });
 	});
 
+	test('three cards fill three wide columns, so no empty slot is left on desktop', async () => {
+		api.insights.mockResolvedValue([
+			insight({}),
+			insight({ id: 'repairFree', title: 'Repair-free streak' }),
+			insight({ id: 'costPerTrip', title: 'Cost per trip' })
+		]);
+		render(InsightCards, { dateRange: RANGE, onApply: vi.fn() });
+		const list = await screen.findByRole('list');
+		await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(3));
+		expect(list).toHaveClass('xl:grid-cols-3');
+		expect(list).not.toHaveClass('xl:grid-cols-4');
+	});
+
 	test('asks again only when the range or the cars change', async () => {
 		api.insights.mockResolvedValue([insight({})]);
 		const props = { dateRange: RANGE, vehicleIds: ['camry'], onApply: vi.fn() };
