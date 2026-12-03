@@ -17,8 +17,10 @@
 		Ellipsis,
 		ChevronRight,
 		Pencil,
-		Bell
+		Bell,
+		ArrowLeft
 	} from '@lucide/svelte';
+	import PageHeader from '#lib/components/common/page-header.svelte';
 	import { Tabs, TabsContent, TabsList, TabsTrigger } from '#lib/components/ui/tabs/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
@@ -907,7 +909,26 @@
 		</div>
 	</div>
 {:else if vehicleLoadError}
-	<LoadErrorCard title="Couldn't load this vehicle" message={vehicleLoadError} onRetry={loadPage} />
+	<div class="space-y-6">
+		<PageHeader variant="display" title="Vehicle">
+			{#snippet back()}
+				<Button
+					variant="outline"
+					size="icon-lg"
+					class="shrink-0 rounded-full"
+					aria-label="Back to garage"
+					href={resolve(routes.vehicles)}
+				>
+					<ArrowLeft class="size-5" />
+				</Button>
+			{/snippet}
+		</PageHeader>
+		<LoadErrorCard
+			title="Couldn't load this vehicle"
+			message={vehicleLoadError}
+			onRetry={loadPage}
+		/>
+	</div>
 {:else if vehicle}
 	<div class="space-y-6">
 		<div class="flex items-start justify-between gap-4 sm:flex-wrap">
