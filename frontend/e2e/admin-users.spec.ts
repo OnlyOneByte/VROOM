@@ -95,6 +95,49 @@ test('an admin limits the private network to a list, then follows the environmen
 	await expect(card.getByLabel('Allowed addresses')).toHaveValue('');
 });
 
+test('Admin opens on Users for a full admin', async ({ page, context }) => {
+	await addSessionCookie(context);
+	await mockApi(page);
+	await mockServerAdmin(page);
+	await page.goto('/admin');
+	await expect(page).toHaveURL(/\/admin\/users$/);
+	await expect(page.getByRole('link', { name: 'Users' })).toHaveAttribute('aria-current', 'page');
+	await expect(page.getByRole('link', { name: 'Health' })).toBeVisible();
+});
+
+test('a health-only admin lands on Health and reads the server state', async ({
+	page,
+	context
+}) => {
+	await addSessionCookie(context);
+	await mockApi(page);
+	await mockServerAdmin(page);
+	await page.route('**/api/v1/auth/capabilities', route =>
+		fulfillData(route, { permissions: [], roles: [], rules: [['server.health.read', 'all']] })
+	);
+	await page.goto('/admin');
+	await expect(page).toHaveURL(/\/admin\/health$/);
+	await expect(page.getByRole('link', { name: 'Users' })).toHaveCount(0);
+
+	const server = page.getByRole('region', { name: 'Server' });
+	await expect(server).toContainText('1.0.0');
+	await expect(server).toContainText('SQLite');
+	await expect(server).toContainText('2 h 5 min');
+	await expect(server).toContainText('Google');
+	const jobs = page.getByTestId('health-jobs');
+	await expect(jobs.getByRole('listitem').filter({ hasText: 'Photo sync' })).toContainText(
+		'Check the server log.'
+	);
+	await expect(jobs.getByRole('listitem').filter({ hasText: 'Community stats' })).toContainText(
+		'Off on this server'
+	);
+	const providers = page.getByTestId('health-providers');
+	const storage = providers.getByRole('listitem').filter({ hasText: 'Storage · WebDAV' });
+	await expect(storage).toContainText(/2 working\s*·\s*1\s+needs attention/);
+	const ai = providers.getByRole('listitem').filter({ hasText: 'AI assistant · OpenAI' });
+	await expect(ai).toContainText('0 working · 1 turned off');
+});
+
 test('the old server settings address opens Server settings', async ({ page, context }) => {
 	await addSessionCookie(context);
 	await mockApi(page);
