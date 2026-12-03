@@ -206,6 +206,34 @@ describe('archiving a shared car', () => {
     expect((await asB('POST', `/api/v1/shares/${data.id}/accept`)).status).toBe(200);
   });
 
+  test('a member without financials sees no private archive details', async () => {
+    const c = await createInvitee(ctx, 'archive-viewer', 'Viewer C');
+    const share = await ctx.authed('POST', '/api/v1/shares', {
+      vehicleId,
+      email: c.email,
+      level: 'viewer',
+    });
+    const { data } = await json<DataEnvelope<{ id: string }>>(share);
+    expect((await c.request('POST', `/api/v1/shares/${data.id}/accept`)).status).toBe(200);
+    await markSold(vehicleId, { soldAt: '2024-09-01', salePrice: 4000, note: 'Private note' });
+
+    const one = await json<DataEnvelope<VehicleRow>>(
+      await c.request('GET', `/api/v1/vehicles/${vehicleId}`)
+    );
+    const listed = await json<DataEnvelope<VehicleRow[]>>(
+      await c.request('GET', '/api/v1/vehicles?include=shared&archived=include')
+    );
+    for (const row of [one.data, listed.data.find((v) => v.id === vehicleId)]) {
+      expect(row?.archivedAt).not.toBeNull();
+      expect(row?.salePrice).toBeNull();
+      expect(row?.archiveNote).toBeNull();
+    }
+    const owner = await json<DataEnvelope<VehicleRow>>(
+      await ctx.authed('GET', `/api/v1/vehicles/${vehicleId}`)
+    );
+    expect(owner.data.archiveNote).toBe('Private note');
+  });
+
   test('only the owner can archive', async () => {
     const res = await asB('PUT', `/api/v1/vehicles/${vehicleId}/archive`, {});
     expect([403, 404]).toContain(res.status);
