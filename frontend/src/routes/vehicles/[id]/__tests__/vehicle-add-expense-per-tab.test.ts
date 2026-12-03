@@ -113,6 +113,27 @@ describe('vehicle page Add Expense action per tab', () => {
 		expect(appStore.addExpenseQuery).toBe('');
 	});
 
+	test('a new ?tab= on the same car opens that tab; an unchanged one leaves the chosen tab', async () => {
+		const { rerender, unmount } = render(Page, { props: { data: { vehicleId: 'v1' } } });
+		const selected = () =>
+			screen.getAllByRole('tab').find(tab => tab.getAttribute('aria-selected') === 'true')
+				?.textContent;
+		await screen.findByRole('tab', { name: 'Odometer' });
+		expect(selected()).toContain('Overview');
+
+		await rerender({ data: { vehicleId: 'v1', tab: 'odometer' } });
+		await waitFor(() => expect(selected()).toContain('Odometer'));
+
+		await fireEvent.click(screen.getByRole('tab', { name: 'Finance' }));
+		await waitFor(() => expect(selected()).toContain('Finance'));
+		await rerender({ data: { vehicleId: 'v1', tab: 'odometer' } });
+		expect(selected()).toContain('Finance');
+
+		await rerender({ data: { vehicleId: 'v1' } });
+		await waitFor(() => expect(selected()).toContain('Overview'));
+		unmount();
+	});
+
 	test("on a car the user can only view, there's no Add expense and the nav's stays plain", async () => {
 		served.vehicle = {
 			...VEHICLE,
