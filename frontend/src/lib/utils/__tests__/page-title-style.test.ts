@@ -59,7 +59,9 @@ describe('one page-title style', () => {
 		const listed = new Set([...TOP_LEVEL_PAGES, ...FORMS_AND_SUB_PAGES]);
 		const unlisted = collectSvelteFiles(SRC_ROOT)
 			.map(file => relative(SRC_ROOT, file).split('\\').join('/'))
-			.filter(rel => !rel.includes('__tests__') && rel !== 'lib/components/common/page-header.svelte')
+			.filter(
+				rel => !rel.includes('__tests__') && rel !== 'lib/components/common/page-header.svelte'
+			)
 			.filter(rel => /<PageHeader\b/.test(read(rel)))
 			.filter(rel => !listed.has(rel));
 		expect(unlisted).toEqual([]);
@@ -73,8 +75,6 @@ describe('one page-title style', () => {
 	});
 });
 
-const NAME_DEBT = ['lib/components/expenses/form/expense-form/VehicleSelectField.svelte'];
-
 describe('one vehicle name', () => {
 	test('only vehicle-helpers spells out "year make model"', () => {
 		const inTemplate = /\$\{[\w.?]*year\} \$\{[\w.?]*make\} \$\{[\w.?]*model\}/;
@@ -84,11 +84,7 @@ describe('one vehicle name', () => {
 			.filter(file => !file.includes('__tests__'))
 			.filter(file => handBuilt(readFileSync(file, 'utf8')))
 			.map(file => relative(SRC_ROOT, file).split('\\').join('/'));
-		expect(offenders.filter(rel => !NAME_DEBT.includes(rel))).toEqual([]);
-		expect(
-			NAME_DEBT.filter(rel => !offenders.includes(rel)),
-			'a debt entry was fixed: remove it from NAME_DEBT'
-		).toEqual([]);
+		expect(offenders).toEqual([]);
 		expect(handBuilt('`${v.year} ${v.make} ${v.model}`')).toBe(true);
 		expect(handBuilt('{v.year}\n\t\t{v.make}\n\t\t{v.model}')).toBe(true);
 		expect(handBuilt('alt="{vehicle.year} {vehicle.make} {vehicle.model}"')).toBe(true);
