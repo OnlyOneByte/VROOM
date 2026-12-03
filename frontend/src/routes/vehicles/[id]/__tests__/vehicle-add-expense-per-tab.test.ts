@@ -75,6 +75,7 @@ describe('vehicle page Add Expense action per tab', () => {
 
 		expect(pageAddExpenseActions()).toBe(1);
 		expect(headerAddExpense()[0]).not.toHaveClass('fixed', 'hidden');
+		expect(headerAddExpense()[0]).toHaveClass('lg:hidden');
 
 		for (const tab of ['Expenses', 'Finance']) {
 			await fireEvent.click(screen.getByRole('tab', { name: tab }));

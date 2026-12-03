@@ -1040,7 +1040,7 @@
 				{#if showAddExpenseAction}
 					<Button
 						size="lg"
-						class="max-sm:w-10 max-sm:has-[>svg]:px-0"
+						class="max-sm:w-10 max-sm:has-[>svg]:px-0 lg:hidden"
 						href={addExpenseHref}
 						aria-label="Add expense"
 					>
