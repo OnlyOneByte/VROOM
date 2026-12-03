@@ -318,7 +318,7 @@ describe('a chart with annotations', () => {
 		expect(await screen.findByRole('group', { name: /Services: 2 markers/ })).toBeInTheDocument();
 		expect(
 			screen.getByText(
-				'Rings above the chart mark services; a number counts several in one period. Grey ticks show trips.'
+				'Rings above the chart mark services. Where rings would overlap, they merge into one showing the number of services. Grey ticks show trips.'
 			)
 		).toBeInTheDocument();
 		await fireEvent.click(screen.getByRole('button', { name: 'Table' }));
@@ -336,7 +336,7 @@ describe('a chart with annotations', () => {
 	test('the key names only what the lane draws', () => {
 		expect(annotationKey(undefined)).toBe('');
 		expect(annotationKey({ ...ANNOTATIONS, density: [] })).toBe(
-			'Rings above the chart mark services; a number counts several in one period.'
+			'Rings above the chart mark services. Where rings would overlap, they merge into one showing the number of services.'
 		);
 		expect(annotationKey({ ...ANNOTATIONS, markers: [] })).toBe('Grey ticks show trips.');
 		expect(

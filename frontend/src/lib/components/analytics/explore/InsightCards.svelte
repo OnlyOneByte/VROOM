@@ -62,7 +62,6 @@
 				: insights.length >= 4
 					? 'xl:grid-cols-4'
 					: ''}"
-			data-cards={insights.length}
 		>
 			{#each insights as insight (insight.id)}
 				<li>

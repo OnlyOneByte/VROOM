@@ -4,6 +4,7 @@
 	import { tableClasses } from '#lib/components/ui/table/index.ts';
 	import { cn } from '#lib/utils.ts';
 	import { triggerBlobDownload } from '#lib/utils/download.ts';
+	import { edgeFade } from '#lib/utils/edge-fade.ts';
 	import { numbersCsv, type NumbersTable } from './explore-data';
 
 	interface Props {
@@ -36,7 +37,8 @@
 		</Button>
 	</div>
 	<div
-		class="overflow-x-auto rounded-md focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none [&>[data-slot=table-container]]:overflow-visible"
+		class="scroll-px-6 overflow-x-auto rounded-md focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none [&>[data-slot=table-container]]:overflow-visible"
+		use:edgeFade
 		role="region"
 		aria-label="The numbers table"
 		tabindex="0"

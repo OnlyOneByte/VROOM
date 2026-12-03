@@ -126,6 +126,7 @@
 	let stacked = $derived(seriesLayout === 'stack' && series.length > 1);
 
 	let isEmpty = $derived(data.length === 0);
+	let laneKey = $derived(annotationKey(annotations));
 	let context = $state<ChartState<Record<string, unknown>>>();
 	let labelFormat = $derived(
 		partial === undefined
@@ -474,10 +475,8 @@
 				shows the total so far.
 			</p>
 		{/if}
-		{#if annotationKey(annotations)}
-			<p class="mt-3 text-xs text-muted-foreground" data-annotation-key>
-				{annotationKey(annotations)}
-			</p>
+		{#if laneKey}
+			<p class="mt-3 text-xs text-muted-foreground" data-annotation-key>{laneKey}</p>
 		{/if}
 		{@render footer?.()}
 	{/snippet}

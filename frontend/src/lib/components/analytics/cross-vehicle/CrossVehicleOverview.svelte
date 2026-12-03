@@ -8,6 +8,7 @@
 		TableRow
 	} from '#lib/components/ui/table/index.ts';
 	import { formatCurrency } from '#lib/utils/formatters.ts';
+	import { edgeFade } from '#lib/utils/edge-fade.ts';
 	import type { CarValue, CategoryMatrix, CrossHero } from './cross-overview';
 
 	interface Props {
@@ -94,7 +95,8 @@
 		<div class="space-y-2">
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 			<div
-				class="relative w-full overflow-x-auto rounded-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				class="relative w-full scroll-px-6 overflow-x-auto rounded-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				use:edgeFade
 				role="region"
 				aria-label="Where the money went, all time"
 				tabindex="0"
