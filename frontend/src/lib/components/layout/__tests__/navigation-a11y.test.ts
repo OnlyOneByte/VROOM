@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/svelte';
 import { offlineExpenseQueue, onlineStatus, syncState } from '#lib/stores/offline.svelte.ts';
+import { appStore } from '#lib/stores/app.svelte.ts';
 import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
 import { onWideScreen } from './wide-screen.ts';
 
@@ -105,6 +106,20 @@ describe('one navigation landmark, every item labelled in text', () => {
 				'href',
 				'/expenses/new'
 			);
+		});
+	});
+
+	describe('a page that offers its own Add expense target', () => {
+		onWideScreen();
+
+		it('Add expense opens that target, and goes back to a plain new expense once cleared', async () => {
+			const target = '/expenses/new?vehicleId=v1&returnTo=/vehicles/v1';
+			appStore.setAddExpenseQuery('?vehicleId=v1&returnTo=/vehicles/v1');
+			render(Navigation);
+			const add = screen.getByRole('link', { name: 'Add expense' });
+			expect(add).toHaveAttribute('href', target);
+			appStore.setAddExpenseQuery('');
+			await waitFor(() => expect(add).toHaveAttribute('href', '/expenses/new'));
 		});
 	});
 

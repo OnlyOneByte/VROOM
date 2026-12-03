@@ -448,6 +448,15 @@
 	/>
 {/snippet}
 
+{#snippet vehiclesLoading()}
+	<VehicleRowsCard
+		loading
+		rows={[]}
+		periodLabel={PERIOD_PHRASES[period].chip}
+		{distanceLabel}
+	/>
+{/snippet}
+
 {#snippet chartSection()}
 	{#await chartModules}
 		<ChartCard title={TREND_TITLE} level={2} description={TREND_DESCRIPTION} isLoading>
@@ -611,6 +620,8 @@
 					{@render recentSection()}
 					{@render chartSection()}
 					{@render recurringSection()}
+				{:else}
+					{@render vehiclesLoading()}
 				{/if}
 			</div>
 		{:else}
@@ -627,6 +638,8 @@
 						{@render recurringSection()}
 					</div>
 				</div>
+			{:else}
+				<div class="grid grid-cols-2 gap-x-12">{@render vehiclesLoading()}</div>
 			{/if}
 		{/if}
 	{/if}

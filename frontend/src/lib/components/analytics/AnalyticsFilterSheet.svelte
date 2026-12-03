@@ -130,11 +130,11 @@
 								onCheckedChange={checked => toggleCar(vehicle.id, checked === true)}
 							/>
 							<span class="min-w-0 break-words leading-snug">
-							{vehicle.name}
-							{#if vehicle.meta}
-								<span class="block text-xs text-muted-foreground">{vehicle.meta}</span>
-							{/if}
-						</span>
+								{vehicle.name}
+								{#if vehicle.meta}
+									<span class="block text-xs text-muted-foreground">{vehicle.meta}</span>
+								{/if}
+							</span>
 						</Label>
 					{/each}
 				</div>

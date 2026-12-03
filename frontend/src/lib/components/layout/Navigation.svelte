@@ -4,6 +4,7 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import { resolve } from '$app/paths';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
+	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { routes, isFormRoute } from '#lib/routes.ts';
 	import {
 		House,
@@ -352,8 +353,9 @@
 		<div class="flex items-center justify-self-end gap-2.5">
 			<OfflineIndicator floating={false} />
 			{@render syncStatus()}
+			<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved path plus the open car page's query -->
 			<a
-				href={resolve(routes.expenseNew)}
+				href={`${resolve(routes.expenseNew)}${appStore.addExpenseQuery}`}
 				class="inline-flex min-h-10 items-center gap-2 whitespace-nowrap rounded-full bg-accent-fill py-0 pl-1.5 pr-4 text-sm font-semibold text-accent-fill-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
 			>
 				<span
@@ -364,6 +366,7 @@
 				</span>
 				Add expense
 			</a>
+			<!-- eslint-enable svelte/no-navigation-without-resolve -->
 			{@render avatar()}
 		</div>
 	</header>
@@ -404,8 +407,9 @@
 			{/snippet}
 			{@render tab(home)}
 			{@render tab(log)}
+			<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved path plus the open car page's query -->
 			<a
-				href={resolve(routes.expenseNew)}
+				href={`${resolve(routes.expenseNew)}${appStore.addExpenseQuery}`}
 				class="group flex min-h-12 flex-col items-center justify-end gap-0.5 rounded-md font-(family-name:--font-fig) text-xs font-bold uppercase tracking-[0.12em] focus-visible:outline-none"
 				aria-label="Add expense"
 			>
@@ -417,6 +421,7 @@
 				</span>
 				<span aria-hidden="true">Add</span>
 			</a>
+			<!-- eslint-enable svelte/no-navigation-without-resolve -->
 			{@render tab(garage)}
 			<button
 				type="button"
