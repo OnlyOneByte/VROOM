@@ -87,10 +87,14 @@ const privateNetworkSchema = z
   })
   .strict();
 
+const SIGNUP_SETTINGS = new Set(['SIGNUP_MODE', 'SIGNUP_ALLOWED_DOMAINS']);
+
 function settingsView(c: Context) {
-  const showEntries = requestResolver(c).can(PRIVATE_NETWORK_PERMISSION, { kind: 'server' }).allow;
+  const resolver = requestResolver(c);
+  const showEntries = resolver.can(PRIVATE_NETWORK_PERMISSION, { kind: 'server' }).allow;
+  const showSignup = resolver.can('server.signup.manage', { kind: 'server' }).allow;
   return {
-    environment: environmentStates(),
+    environment: environmentStates().filter((row) => showSignup || !SIGNUP_SETTINGS.has(row.name)),
     features: serverFeatures(),
     privateNetwork: privateNetworkView(showEntries),
   };
