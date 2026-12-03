@@ -1170,7 +1170,13 @@
 						<p class="whitespace-pre-line">{vehicle.archiveNote}</p>
 					{/if}
 					{#if canArchive}
-						<Button variant="outline" size="sm" class="h-10" onclick={unarchive} disabled={isUnarchiving}>
+						<Button
+							variant="outline"
+							size="sm"
+							class="h-10"
+							onclick={unarchive}
+							disabled={isUnarchiving}
+						>
 							{#if isUnarchiving}
 								<LoaderCircle class="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
 							{/if}

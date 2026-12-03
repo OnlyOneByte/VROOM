@@ -41,7 +41,9 @@ describe('the archive dialog', () => {
 		const onArchived = open();
 		expect(screen.getByRole('heading', { name: 'Archive Old Civic?' })).toBeInTheDocument();
 		await fireEvent.input(screen.getByLabelText(/Sale price/), { target: { value: '4500.50' } });
-		await fireEvent.input(screen.getByLabelText(/Note/), { target: { value: '  To a neighbour ' } });
+		await fireEvent.input(screen.getByLabelText(/Note/), {
+			target: { value: '  To a neighbour ' }
+		});
 		const form = screen.getByRole('button', { name: 'Archive vehicle' }).closest('form');
 		await fireEvent.submit(form!);
 

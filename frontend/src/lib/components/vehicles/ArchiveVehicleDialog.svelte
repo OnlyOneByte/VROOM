@@ -83,8 +83,8 @@
 		<Dialog.Header>
 			<Dialog.Title>Archive {vehicleName}?</Dialog.Title>
 			<Dialog.Description>
-				It leaves your garage, dashboard and reminders. Its history stays, and you can unarchive
-				it at any time.
+				It leaves your garage, dashboard and reminders. Its history stays, and you can unarchive it
+				at any time.
 			</Dialog.Description>
 		</Dialog.Header>
 		<form

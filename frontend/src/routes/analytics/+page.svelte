@@ -57,9 +57,7 @@
 	let filters = $derived(parseAnalyticsFilters(page.url.searchParams));
 	let dateRange = $derived(filterDateRange(filters));
 	let archivedCount = $derived(vehicles.filter(v => v.archivedAt).length);
-	let listedVehicles = $derived(
-		filters.archived ? vehicles : vehicles.filter(v => !v.archivedAt)
-	);
+	let listedVehicles = $derived(filters.archived ? vehicles : vehicles.filter(v => !v.archivedAt));
 	let vehicleIds = $derived.by(() => {
 		if (filters.cars.length === 0) {
 			return filters.archived && archivedCount > 0 ? vehicles.map(v => v.id) : undefined;
