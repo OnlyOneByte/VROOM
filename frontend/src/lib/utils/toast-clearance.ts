@@ -10,7 +10,6 @@ export function clearToasts(node: HTMLElement): { destroy: () => void } {
 	};
 	const observer = new ResizeObserver(update);
 	observer.observe(node);
-	update();
 	return {
 		destroy() {
 			observer.disconnect();

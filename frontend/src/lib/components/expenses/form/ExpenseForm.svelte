@@ -160,7 +160,10 @@
 		)
 	);
 
-	onMount(() => preloadDynamic(returnTo));
+	onMount(() => {
+		const timer = setTimeout(() => preloadDynamic(returnTo));
+		return () => clearTimeout(timer);
+	});
 
 	onMount(async () => {
 		await settingsStore.load();
