@@ -44,9 +44,11 @@ const VEHICLE = {
 	updatedAt: '2024-01-01T00:00:00.000Z'
 } as unknown as Vehicle;
 
+const served = { vehicle: VEHICLE };
+
 vi.mock('#lib/services/vehicle-api.ts', () => ({
 	vehicleApi: {
-		getVehicle: () => Promise.resolve(VEHICLE),
+		getVehicle: () => Promise.resolve(served.vehicle),
 		getVehicleStats: () => Promise.resolve(null),
 		getPhotos: () => Promise.resolve({ data: [] }),
 		getPhotoThumbnailUrl: () => ''
@@ -109,5 +111,22 @@ describe('vehicle page Add Expense action per tab', () => {
 		await waitFor(() => expect(appStore.addExpenseQuery).toContain('vehicleId=v1'));
 		unmount();
 		expect(appStore.addExpenseQuery).toBe('');
+	});
+
+	test("on a car the user can only view, there's no Add expense and the nav's stays plain", async () => {
+		served.vehicle = {
+			...VEHICLE,
+			sharedAccess: { level: 'viewer' },
+			rules: [['vehicle.read', 'Vehicle']]
+		} as unknown as Vehicle;
+		try {
+			const { unmount } = render(Page, { props: { data: { vehicleId: 'v1' } } });
+			await screen.findByRole('heading', { level: 1, name: 'Daily Driver' });
+			expect(pageAddExpenseActions()).toBe(0);
+			expect(appStore.addExpenseQuery).toBe('');
+			unmount();
+		} finally {
+			served.vehicle = VEHICLE;
+		}
 	});
 });
