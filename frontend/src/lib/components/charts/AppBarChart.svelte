@@ -19,7 +19,7 @@
 	import type { Snippet } from 'svelte';
 	import type { ChartState, TextProps } from 'layerchart';
 	import EdgeTickLabel from './EdgeTickLabel.svelte';
-	import { buildChartA11y, type ChartSelectHandler } from './chart-a11y.ts';
+	import { annotationKey, buildChartA11y, type ChartSelectHandler } from './chart-a11y.ts';
 	import type { ChartAnnotations } from './types.ts';
 	import { columnWidth, stackSegments } from './bar-columns.ts';
 
@@ -60,6 +60,7 @@
 		annotations?: ChartAnnotations;
 		current?: unknown;
 		partial?: unknown;
+		partialName?: string;
 		referenceLines?: ReferenceLine[];
 		valueLabels?: boolean;
 		fitTicks?: boolean;
@@ -103,6 +104,7 @@
 		annotations,
 		current,
 		partial,
+		partialName,
 		referenceLines = [],
 		valueLabels = true,
 		fitTicks = false,
@@ -126,6 +128,7 @@
 	let stacked = $derived(seriesLayout === 'stack' && series.length > 1);
 
 	let isEmpty = $derived(data.length === 0);
+	let laneKey = $derived(annotationKey(annotations));
 	let context = $state<ChartState<Record<string, unknown>>>();
 	let labelFormat = $derived(
 		partial === undefined
@@ -138,7 +141,11 @@
 			description,
 			data,
 			categoryKey: orientation === 'horizontal' && typeof y === 'string' ? y : x,
-			categoryLabel,
+			categoryLabel:
+				categoryLabel ??
+				(partial !== undefined && tooltipLabelFormat === formatMonthLabel && partial instanceof Date
+					? 'Month'
+					: undefined),
 			series,
 			labelFormat,
 			valueFormat: tooltipFormat,
@@ -470,9 +477,12 @@
 		{/if}
 		{#if partialRow && (singleSeries || plainStack)}
 			<p class="mt-3 text-xs text-muted-foreground" data-partial-note>
-				{tooltipLabelFormat(partialRow[categoryKey])} is still in progress, so its bar is lighter and
-				shows the total so far.
+				{partialName ?? tooltipLabelFormat(partialRow[categoryKey])} is still in progress, so its bar
+				is lighter and shows the total so far.
 			</p>
+		{/if}
+		{#if laneKey}
+			<p class="mt-3 text-xs text-muted-foreground" data-annotation-key>{laneKey}</p>
 		{/if}
 		{@render footer?.()}
 	{/snippet}

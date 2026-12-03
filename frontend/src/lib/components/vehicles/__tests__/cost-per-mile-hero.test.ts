@@ -70,7 +70,7 @@ describe('CostPerMileHero', () => {
 		});
 
 		expect(screen.getByTestId('cost-sentence')).toHaveTextContent(
-			'Every cost logged over 1,500 km is a running cost. No ownership costs logged yet.'
+			'This car has only running costs so far over 1,500 km, with no ownership costs logged.'
 		);
 		const dial = screen.getByRole('img', {
 			name: 'True cost per km: €0.20, all running; on a 0 to €0.80 scale'
@@ -171,7 +171,7 @@ describe('CostPerMileHero', () => {
 		});
 
 		expect(screen.getByTestId('cost-sentence')).toHaveTextContent(
-			'Every cost logged over 10,000 miles is a running cost. No ownership costs logged yet.'
+			'This car has only running costs so far over 10,000 miles, with no ownership costs logged.'
 		);
 		expect(screen.getByRole('img', { name: /: 30¢, all running/ })).toHaveTextContent('30¢');
 		expect(screen.getByRole('list', { name: 'Dial key' })).not.toHaveTextContent('Ownership');

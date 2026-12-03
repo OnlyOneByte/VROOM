@@ -159,6 +159,13 @@ describe('C3 bar columns', () => {
 		expect(screen.getByRole('img', { name: /Aug 2026 \(so far\)/ })).toBeInTheDocument();
 	});
 
+	test('the note can name the period, such as a week, and a monthly table keeps its Month header', async () => {
+		await mount({ ...SINGLE, partial: new Date(2026, 7, 1), partialName: 'The week of Aug 1' });
+		expect(screen.getByText(/The week of Aug 1 is still in progress/)).toBeInTheDocument();
+		screen.getByRole('button', { name: 'Table' }).click();
+		expect(await screen.findByRole('columnheader', { name: 'Month' })).toBeInTheDocument();
+	});
+
 	test('with no in-progress period nothing is washed out and there is no note', async () => {
 		await mount(SINGLE);
 		expect(seen.bars).toHaveLength(0);
