@@ -74,16 +74,14 @@
 	>
 		<IconComponent class="h-5 w-5 shrink-0 self-center text-muted-foreground" aria-hidden="true" />
 		<div class="flex-1 min-w-0">
-			<div class="flex min-w-0 items-center gap-1.5">
-				<p class="truncate font-medium text-foreground">
-					{heading.title}
-				</p>
-				<SplitExpenseBadge />
-			</div>
-			<p class="mt-0.5 flex flex-wrap gap-x-1 text-sm text-muted-foreground">
+			<p class="truncate font-medium text-foreground">
+				{heading.title}
+			</p>
+			<p class="mt-0.5 flex flex-wrap items-center gap-x-1 text-sm text-muted-foreground">
+				<SplitExpenseBadge class="py-0 leading-4" />
 				{#each meta as part, i (i)}
 					<span class="max-w-full overflow-hidden text-ellipsis whitespace-nowrap">
-						{i > 0 ? `· ${part}` : part}
+						{i < meta.length - 1 ? `${part} ·` : part}
 					</span>
 				{/each}
 			</p>
