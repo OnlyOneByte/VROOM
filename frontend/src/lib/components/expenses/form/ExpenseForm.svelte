@@ -208,7 +208,11 @@
 	let retryButton = $state<HTMLButtonElement | null>(null);
 	let formEl = $state<HTMLFormElement | null>(null);
 	let amountInput = $state<HTMLInputElement | null>(null);
-	const loadNotesFields = () => import('./expense-form/ExpenseNotesFields.svelte');
+	function loadNotesFields() {
+		const chunk = import('./expense-form/ExpenseNotesFields.svelte');
+		chunk.catch(() => {});
+		return chunk;
+	}
 	let notesFields = $state.raw(loadNotesFields());
 	function retryNotesFields() {
 		notesFields = loadNotesFields();

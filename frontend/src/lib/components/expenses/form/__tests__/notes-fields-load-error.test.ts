@@ -1,7 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
-import { dateOnlyToISO } from '#lib/utils/formatters.ts';
-import type { Expense, Vehicle } from '#lib/types/index.ts';
+import type { Vehicle } from '#lib/types/index.ts';
 
 const { notesChunk } = vi.hoisted(() => ({ notesChunk: { fails: true, loads: 0 } }));
 
@@ -24,19 +23,6 @@ const vehicle: Vehicle = {
 	updatedAt: '2024-01-01T00:00:00.000Z'
 };
 
-const expense: Expense = {
-	id: 'e1',
-	vehicleId: 'v1',
-	userId: 'u1',
-	tags: ['parking'],
-	category: 'misc',
-	amount: 50,
-	date: dateOnlyToISO('2026-05-10'),
-	description: 'Garage pass',
-	createdAt: '2026-05-10T12:00:00.000Z',
-	updatedAt: '2026-05-10T12:00:00.000Z'
-};
-
 vi.mock('#lib/services/vehicle-api.ts', () => ({
 	vehicleApi: {
 		getVehicles: vi.fn(() => Promise.resolve([vehicle])),
@@ -46,10 +32,7 @@ vi.mock('#lib/services/vehicle-api.ts', () => ({
 
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: {
-		getExpense: vi.fn(() => Promise.resolve(expense)),
-		getExpensesByVehicle: vi.fn(() => Promise.resolve({ data: [] })),
-		getPhotos: vi.fn(() => Promise.resolve({ data: [] })),
-		getPhotoThumbnailUrl: vi.fn(() => '')
+		getExpensesByVehicle: vi.fn(() => Promise.resolve({ data: [] }))
 	}
 }));
 
@@ -64,9 +47,14 @@ vi.mock(
 
 const ExpenseForm = (await import('../ExpenseForm.svelte')).default;
 
-test('when the notes and tags fields fail to load, a card says so and Retry loads them in place', async () => {
-	render(ExpenseForm, { props: { expenseId: 'e1', returnTo: '/expenses' } });
+test('a failed notes and tags load stays quiet while collapsed, then shows a card whose Retry loads them in place', async () => {
+	render(ExpenseForm, { props: { preselectedCategory: 'misc' } });
+	const amount = await screen.findByLabelText(/Amount/);
+	await vi.waitFor(() => expect(notesChunk.loads).toBe(1));
+	await new Promise(resolve => setTimeout(resolve, 50));
+	await fireEvent.input(amount, { target: { value: '12' } });
 
+	await fireEvent.click(screen.getByRole('button', { name: /More details/ }));
 	const card = await screen.findByTestId('notes-fields-load-error');
 	expect(card).toHaveTextContent("Couldn't load notes and tags");
 	expect(card).toHaveTextContent('Check your connection and try again.');
@@ -76,4 +64,5 @@ test('when the notes and tags fields fail to load, a card says so and Retry load
 	expect(await screen.findByLabelText(/Description/)).toBeInTheDocument();
 	expect(screen.queryByTestId('notes-fields-load-error')).toBeNull();
 	expect(notesChunk.loads).toBe(2);
+	expect(amount).toHaveValue(12);
 });
