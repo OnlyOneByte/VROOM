@@ -33,7 +33,7 @@ export function replaceUrl(url: URL): ReturnType<typeof goto> {
 
 export function replaceQuery(
 	params: Record<string, string | null | undefined>,
-	from: URL = new URL(location.href)
+	from: { href: string } = location
 ): ReturnType<typeof goto> {
 	const url = new URL(from.href);
 	for (const [key, value] of Object.entries(params)) {
