@@ -28,6 +28,13 @@ const showSuccess = vi.fn();
 const showError = vi.fn();
 vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore: { showSuccess, showError } }));
 
+const nav = vi.hoisted(() => ({
+	snapshot: null as null | { capture: () => boolean; restore: (open: boolean) => void }
+}));
+vi.mock('$app/navigation', () => ({
+	snapshot: (options: NonNullable<typeof nav.snapshot>) => (nav.snapshot = options)
+}));
+
 const CalendarFeedCard = (await import('../CalendarFeedCard.svelte')).default;
 
 const FEED: CalendarFeedInfo = {
@@ -79,6 +86,22 @@ describe('CalendarFeedCard', () => {
 			"What's in the calendar Reminders · Insurance renewals · Loan and lease payments"
 		);
 		expect(options).toContainElement(screen.getByTestId('calendar-amounts'));
+	});
+
+	test('the disclosure stays open through Back, like the other open sections', async () => {
+		getFeed.mockResolvedValue(null);
+		render(CalendarFeedCard);
+		const options = (await screen.findByTestId('calendar-options')) as HTMLDetailsElement;
+		expect(nav.snapshot?.capture()).toBe(false);
+
+		options.open = true;
+		await fireEvent(options, new Event('toggle'));
+		expect(nav.snapshot?.capture()).toBe(true);
+
+		cleanup();
+		render(CalendarFeedCard);
+		nav.snapshot?.restore(true);
+		await waitFor(() => expect(screen.getByTestId('calendar-options')).toHaveAttribute('open'));
 	});
 
 	test('an existing link shows its dates but never the link itself', async () => {

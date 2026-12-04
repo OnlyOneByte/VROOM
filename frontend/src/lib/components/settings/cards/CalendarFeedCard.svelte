@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import { ChevronDown, Copy, LoaderCircle } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Input } from '#lib/components/ui/input/index.ts';
@@ -40,6 +41,14 @@
 	let busy = $state(false);
 	let confirmOff = $state(false);
 	let confirmRotate = $state(false);
+
+	let optionsOpen = $state(false);
+
+	snapshot({
+		id: 'calendar-options',
+		capture: () => optionsOpen,
+		restore: wasOpen => (optionsOpen = wasOpen)
+	});
 
 	let optionsSummary = $derived.by(() => {
 		const on = SWITCHES.filter(item => options[item.key]).map(item => item.label);
@@ -142,7 +151,7 @@
 	{:else if loadError}
 		<p class="text-sm text-destructive" role="alert">{loadError}</p>
 	{:else}
-		<details class="group" data-testid="calendar-options">
+		<details class="group" data-testid="calendar-options" bind:open={optionsOpen}>
 			<summary
 				class="flex min-h-10 cursor-pointer list-none items-center justify-between gap-3 rounded-md text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"
 			>
