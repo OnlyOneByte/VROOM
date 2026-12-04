@@ -1,4 +1,4 @@
-import { HIT_SCRIPT, type RedisCommands } from '../middleware/redis-limit-store';
+import { HIT_SCRIPT, HIT_SCRIPT_SHA, type RedisCommands } from '../middleware/redis-limit-store';
 
 interface Entry {
   value: string;
@@ -11,14 +11,19 @@ export class FakeRedis implements RedisCommands {
   hang = false;
   private readonly entries = new Map<string, Entry>();
 
+  private scriptLoaded = false;
+
   private readonly handlers: Record<string, (args: string[]) => unknown> = {
-    EVAL: ([script, , key = '', windowMs]) => {
+    EVAL: ([script, , key = '', windowMs = '']) => {
       if (script !== HIT_SCRIPT) throw new Error('FakeRedis only runs the hit script');
-      const entry = this.live(key);
-      const count = Number(entry?.value ?? 0) + 1;
-      const expiresAt = entry?.expiresAt ?? Date.now() + Number(windowMs);
-      this.entries.set(key, { value: String(count), expiresAt });
-      return [count, expiresAt - Date.now()];
+      this.scriptLoaded = true;
+      return this.runHit(key, windowMs);
+    },
+    EVALSHA: ([sha, , key = '', windowMs = '']) => {
+      if (!this.scriptLoaded || sha !== HIT_SCRIPT_SHA) {
+        throw new Error('NOSCRIPT No matching script. Please use EVAL.');
+      }
+      return this.runHit(key, windowMs);
     },
     GET: ([key = '']) => this.live(key)?.value ?? null,
     SET: ([key = '', value = '', mode, ttlMs]) => {
@@ -39,6 +44,18 @@ export class FakeRedis implements RedisCommands {
 
   keys(): string[] {
     return [...this.entries.keys()];
+  }
+
+  flushScripts(): void {
+    this.scriptLoaded = false;
+  }
+
+  private runHit(key: string, windowMs: string): [number, number] {
+    const entry = this.live(key);
+    const count = Number(entry?.value ?? 0) + 1;
+    const expiresAt = entry?.expiresAt ?? Date.now() + Number(windowMs);
+    this.entries.set(key, { value: String(count), expiresAt });
+    return [count, expiresAt - Date.now()];
   }
 
   private live(key: string): Entry | undefined {

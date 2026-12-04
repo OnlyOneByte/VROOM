@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: { getExpenseCount: () => Promise.resolve(1) }
 }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('#lib/components/analytics/YearEndTab.svelte', () => new Promise(() => {}));
 vi.mock('#lib/services/analytics-api.ts', () => ({
 	analyticsApi: {

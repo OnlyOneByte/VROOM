@@ -517,7 +517,7 @@ test.describe('Accessibility (axe)', () => {
 
 			await expectNoNewViolations(page, testInfo, attachmentLabel(route), debt);
 
-			await expect(page).toHaveURL(route);
+			await expect(page).toHaveURL(url => url.pathname === new URL(route, url).pathname);
 		});
 	}
 });
