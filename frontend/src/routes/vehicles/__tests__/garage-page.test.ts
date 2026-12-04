@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/svelte';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { ExpenseSummary, ReceivedShare, Vehicle, VehicleStats } from '#lib/types/index.ts';
 import type { AnalyticsQueryResponse } from '#lib/types/analytics.ts';
 import { ApiError } from '#lib/utils/error-handling.ts';
@@ -198,6 +198,7 @@ describe('the Garage', () => {
 			await screen.findByText('No one has shared a vehicle with you yet.')
 		).toBeInTheDocument();
 
+		cleanup();
 		getVehicles.mockResolvedValue([CAMRY, LENT]);
 		render(Page);
 		const sharedList = await screen.findByRole('list', { name: 'Vehicles shared with you' });

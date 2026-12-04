@@ -4,6 +4,7 @@ import { authStore } from '#lib/stores/auth.svelte.ts';
 import { loadOfflineExpenses } from '#lib/utils/offline-storage.ts';
 
 vi.mock('$app/navigation', () => ({
+	snapshot: vi.fn(),
 	goto: vi.fn(() => Promise.resolve()),
 	beforeNavigate: vi.fn(),
 	afterNavigate: vi.fn(),

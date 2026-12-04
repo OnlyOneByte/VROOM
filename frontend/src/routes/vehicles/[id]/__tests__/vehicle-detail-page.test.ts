@@ -9,6 +9,7 @@ import {
 
 const goto = vi.fn((_url: string, _options?: object) => Promise.resolve());
 vi.mock('$app/navigation', () => ({
+	snapshot: vi.fn(),
 	goto: (url: string, options?: object) => (options ? goto(url, options) : goto(url))
 }));
 vi.mock('$app/paths', () => ({
