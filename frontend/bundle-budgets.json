@@ -10,14 +10,14 @@
 		"/admin/roles": 164,
 		"/admin/settings": 165,
 		"/admin/users": 166,
-		"/analytics": 224,
-		"/assistant": 146,
+		"/analytics": 225,
+		"/assistant": 147,
 		"/auth": 124,
 		"/dashboard": 186,
-		"/dev/gallery": 330,
+		"/dev/gallery": 331,
 		"/expenses": 214,
-		"/expenses/new": 220,
-		"/expenses/[id]/edit": 220,
+		"/expenses/new": 221,
+		"/expenses/[id]/edit": 221,
 		"/insurance": 191,
 		"/insurance/new": 177,
 		"/insurance/[id]/edit": 177,
@@ -25,7 +25,7 @@
 		"/insurance/[id]/terms/[termId]/edit": 170,
 		"/privacypolicy": 124,
 		"/profile": 151,
-		"/reminders": 165,
+		"/reminders": 166,
 		"/settings": 179,
 		"/settings/ai": 176,
 		"/settings/providers/new": 179,
@@ -41,7 +41,7 @@
 		"/vehicles/[id]/edit": 188,
 		"/vehicles/[id]/odometer/new": 148,
 		"/vehicles/[id]/odometer/[entryId]/edit": 166,
-		"/analytics (line view)": 312
+		"/analytics (line view)": 313
 	},
 	"firstView": {
 		"/analytics": [
