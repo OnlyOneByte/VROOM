@@ -20,7 +20,7 @@
 >
 	<CalendarPrimitive.MonthSelect bind:ref class="absolute inset-0 opacity-0" {...restProps}>
 		{#snippet child({ props, monthItems, selectedMonthItem })}
-			<select aria-label="Month" {...props} {value} {onchange}>
+			<select {...props} {value} {onchange}>
 				{#each monthItems as monthItem (monthItem.value)}
 					<option
 						value={monthItem.value}

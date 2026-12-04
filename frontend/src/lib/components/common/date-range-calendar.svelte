@@ -57,7 +57,7 @@
 	bind:value={rangeValue}
 	numberOfMonths={single || phone.current ? 1 : 2}
 	captionLayout="dropdown"
-	years={pickerYears(rangeValue?.start.year)}
+	years={pickerYears(rangeValue?.start?.year)}
 	fixedWeeks
 	class="max-sm:[--cell-size:min(--spacing(11),calc((100vw-3.5rem)/7))] [&_td:has([data-outside-month])]:p-0 [&_td:has([data-outside-month])]:bg-transparent [&_[data-outside-month]]:invisible"
 />

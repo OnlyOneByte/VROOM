@@ -9,7 +9,11 @@ export function pickerYears(selectedYear?: number, today = new Date()): number[]
 }
 
 export function dateOrder(locale: string): Part[] {
-	const order = new Intl.DateTimeFormat(locale, { year: 'numeric', month: '2-digit', day: '2-digit' })
+	const order = new Intl.DateTimeFormat(locale, {
+		year: 'numeric',
+		month: '2-digit',
+		day: '2-digit'
+	})
 		.formatToParts(new Date(2001, 10, 22))
 		.map(part => part.type)
 		.filter((type): type is Part => type === 'day' || type === 'month' || type === 'year');
@@ -32,13 +36,12 @@ function fullYear(text: string, today: Date): number {
 
 export type DateEntryResult = { value: string } | { error: string };
 
-export function parseDateEntry(
-	text: string,
-	locale: string,
-	today = new Date()
-): DateEntryResult {
+export function parseDateEntry(text: string, locale: string, today = new Date()): DateEntryResult {
 	const hint = dateEntryHint(locale);
-	const pieces = text.trim().split(/[^\d]+/).filter(Boolean);
+	const pieces = text
+		.trim()
+		.split(/[^\d]+/)
+		.filter(Boolean);
 	const shape = `Enter a date as ${hint}.`;
 	if (pieces.length !== 3 || pieces.some(piece => piece.length > 4)) return { error: shape };
 	const order: Part[] = pieces[0]!.length === 4 ? ['year', 'month', 'day'] : dateOrder(locale);
