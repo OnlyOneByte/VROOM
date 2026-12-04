@@ -29,6 +29,7 @@
 	function recoveredBetween(preceding: Node[], following: Node[], container: Element | null) {
 		if (!container?.isConnected) return [];
 		const start = preceding.find(node => node.isConnected) ?? null;
+		if (!start && preceding.length > 0) return [];
 		const end = following.find(node => node.isConnected) ?? null;
 		const recovered: Element[] = [];
 		let node = start ? start.nextSibling : container.firstChild;

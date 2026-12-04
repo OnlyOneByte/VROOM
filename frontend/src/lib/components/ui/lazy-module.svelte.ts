@@ -1,16 +1,20 @@
-import { appStore } from '#lib/stores/app.svelte.ts';
+const errorHandling = () => import('#lib/utils/error-handling.ts');
 
-export function lazyModule<T>(load: () => Promise<T>) {
+export function lazyModule<T>(load: () => Promise<T>, context: string) {
 	const state = $state<{ module: T | null; failures: number }>({ module: null, failures: 0 });
 	let loading: Promise<void> | null = null;
+	let lastError: unknown = null;
 	return {
+		context,
 		load(): Promise<void> {
 			return (loading ??= load().then(
 				module => {
 					state.module = module;
 				},
-				() => {
+				error => {
 					loading = null;
+					lastError = error;
+					void errorHandling().then(m => m.logLoadFailure(error, context));
 					state.failures += 1;
 				}
 			));
@@ -20,14 +24,15 @@ export function lazyModule<T>(load: () => Promise<T>) {
 		},
 		get failures(): number {
 			return state.failures;
+		},
+		get lastError(): unknown {
+			return lastError;
 		}
 	};
 }
 
-export const POPUP_LOAD_ERROR = "Couldn't open this. Check your connection and try again.";
-
 export function closeWhenLoadFails(
-	lazy: { readonly failures: number },
+	lazy: { readonly failures: number; readonly lastError: unknown; readonly context: string },
 	isOpen: () => boolean,
 	close: () => void
 ): void {
@@ -38,7 +43,8 @@ export function closeWhenLoadFails(
 		seen = failures;
 		if (!isOpen()) return;
 		close();
-		appStore.showError(POPUP_LOAD_ERROR);
+		const error = lazy.lastError;
+		void errorHandling().then(m => m.handleErrorWithNotification(error, lazy.context));
 	});
 }
 
