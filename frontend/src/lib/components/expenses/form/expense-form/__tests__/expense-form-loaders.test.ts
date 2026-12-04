@@ -452,6 +452,22 @@ describe('vehicle context loaders', () => {
 		});
 	});
 
+	test('a new date clears the old previous fill-up while it loads', async () => {
+		expenseApiMock.getExpensesByVehicle.mockResolvedValueOnce({
+			data: [makeExpense('old', { date: '2026-11-01T12:00:00.000Z', mileage: 45000 })]
+		});
+		const state = createState();
+		state.formData.vehicleId = 'v1';
+		state.formData.category = 'fuel';
+		state.formData.date = '2026-11-15';
+		await loadLastFuelExpense(state);
+		expect(state.lastFuelExpense?.id).toBe('old');
+		expenseApiMock.getExpensesByVehicle.mockReturnValueOnce(new Promise(() => {}));
+		state.setDate('2026-10-02');
+		expect(state.lastFuelExpense).toBeNull();
+		expect(state.noEarlierFill).toBe(false);
+	});
+
 	test('loadLastFuelExpense marks that no earlier fill-up exists, but not after a failure', async () => {
 		expenseApiMock.getExpensesByVehicle.mockResolvedValue({ data: [] });
 		const state = createState();

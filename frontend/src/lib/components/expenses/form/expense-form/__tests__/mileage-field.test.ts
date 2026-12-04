@@ -6,7 +6,7 @@ function mount(
 	quick: boolean,
 	previousFuelMileage: number | null = 45000,
 	vehicleType?: 'gas' | 'electric' | 'hybrid',
-	extra: { previousFuelDay?: string; noEarlierFill?: boolean } = {}
+	extra: { previousFuelDate?: string; formDate?: string; noEarlierFill?: boolean } = {}
 ) {
 	return render(MileageField, {
 		required: true,
@@ -30,12 +30,27 @@ describe('MileageField last reading', () => {
 		);
 	});
 
-	test('the previous reading names its date', () => {
-		mount(true, 45000, 'gas', { previousFuelDay: 'Feb 1' });
+	test('the previous reading names its day, and only the month and year from another year', () => {
+		const date = '2024-02-01T12:00:00.000Z';
+		const { unmount } = mount(true, 45000, 'gas', {
+			previousFuelDate: date,
+			formDate: '2024-02-15'
+		});
 		expect(screen.getByText('Previous: 45,000 · Feb 1')).toBeInTheDocument();
 		expect(screen.getByLabelText('Odometer *')).toHaveAccessibleDescription(
-			'Previous fill-up: 45,000 miles, Feb 1'
+			'Previous fill-up: 45,000 miles, Feb 1, 2024'
 		);
+		unmount();
+		mount(true, 45000, 'gas', { previousFuelDate: date, formDate: '2026-12-04' });
+		expect(screen.getByText('Previous: 45,000 · Feb 2024')).toBeInTheDocument();
+	});
+
+	test('quick add keeps the hint row while the previous reading loads', () => {
+		mount(true, null);
+		const label = screen.getByText('Odometer *');
+		const row = label.parentElement?.querySelector('p.min-h-4');
+		expect(row).not.toBeNull();
+		expect(row?.textContent?.trim()).toBe('');
 	});
 
 	test('on an EV the earlier reading is the previous charge', () => {
@@ -67,5 +82,6 @@ describe('MileageField last reading', () => {
 	test('says so when there is no earlier fill-up', () => {
 		mount(true, null, 'electric', { noEarlierFill: true });
 		expect(screen.getByTestId('no-earlier-fill')).toHaveTextContent('No earlier charge');
+		expect(screen.getByLabelText('Odometer *')).toHaveAccessibleDescription('No earlier charge');
 	});
 });

@@ -165,7 +165,7 @@
 					form.sourceType = null;
 					form.sourceId = null;
 				}
-				loadVehicleContext(form);
+				untrack(() => loadVehicleContext(form));
 			}
 		}
 	});
@@ -250,18 +250,6 @@
 	const GROUP_LOCKED = '[&_button]:cursor-not-allowed [&_button]:opacity-50';
 	const showsSplit = $derived(form.canSplit && !form.isSplit);
 	const sinceLast = $derived(distanceSinceLast(form.formData.mileage, form.previousFuelHint));
-	const previousFuelDay = $derived.by(() => {
-		const date = form.previousFuelHint ? form.lastFuelExpense?.date : undefined;
-		if (!date) return undefined;
-		const day = new Date(date);
-		const formYear = (form.formData.date || toDateInputValue(new Date())).slice(0, 4);
-		const sameYear = String(day.getFullYear()) === formYear;
-		return formatDateWith(day, {
-			month: 'short',
-			day: 'numeric',
-			...(sameYear ? {} : { year: 'numeric' })
-		});
-	});
 	const payerEntry = $derived(
 		form.originalExpense
 			? {
@@ -552,7 +540,8 @@
 		required={form.showFuelFields}
 		error={form.touched['mileage'] ? form.errors['mileage'] : undefined}
 		previousFuelMileage={form.previousFuelHint}
-		{previousFuelDay}
+		previousFuelDate={form.previousFuelHint ? form.lastFuelExpense?.date : undefined}
+		formDate={form.formData.date || toDateInputValue(new Date())}
 		noEarlierFill={form.showFuelFields && form.noEarlierFill}
 		distanceLabel={form.distLabel}
 		vehicleType={form.vehicle?.vehicleType}
