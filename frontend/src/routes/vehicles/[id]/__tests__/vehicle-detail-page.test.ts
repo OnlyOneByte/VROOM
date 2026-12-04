@@ -7,8 +7,10 @@ import {
 	UNEXPECTED_FAILURE_MESSAGE
 } from '#lib/utils/error-handling.ts';
 
-const goto = vi.fn((_url: string) => Promise.resolve());
-vi.mock('$app/navigation', () => ({ goto: (url: string) => goto(url) }));
+const goto = vi.fn((_url: string, _options?: object) => Promise.resolve());
+vi.mock('$app/navigation', () => ({
+	goto: (url: string, options?: object) => (options ? goto(url, options) : goto(url))
+}));
 vi.mock('$app/paths', () => ({
 	resolve: (path: string, params: Record<string, string> = {}) =>
 		path.replace(/\[(\w+)\]/g, (_m, key: string) => params[key] ?? '')
@@ -600,7 +602,7 @@ describe('vehicle detail page overview', () => {
 		await settle();
 		expect(screen.getAllByRole('link', { name: /Add expense/ })[0]).toHaveAttribute(
 			'href',
-			'/expenses/new?vehicleId=v1&category=financial&returnTo=/vehicles/v1'
+			'/expenses/new?vehicleId=v1&category=financial&returnTo=/vehicles/v1%3Ftab%3Dloan'
 		);
 		cleanup();
 
@@ -609,7 +611,7 @@ describe('vehicle detail page overview', () => {
 		await settle();
 		expect(screen.getAllByRole('link', { name: /Add expense/ })[0]).toHaveAttribute(
 			'href',
-			'/expenses/new?vehicleId=v1&category=financial&financingId=fin-1&returnTo=/vehicles/v1'
+			'/expenses/new?vehicleId=v1&category=financial&financingId=fin-1&returnTo=/vehicles/v1%3Ftab%3Dloan'
 		);
 		cleanup();
 
@@ -618,7 +620,7 @@ describe('vehicle detail page overview', () => {
 		await settle();
 		expect(screen.getAllByRole('link', { name: /Add expense/ })[0]).toHaveAttribute(
 			'href',
-			'/expenses/new?vehicleId=v1&category=financial&returnTo=/vehicles/v1'
+			'/expenses/new?vehicleId=v1&category=financial&returnTo=/vehicles/v1%3Ftab%3Dloan'
 		);
 	});
 
@@ -833,6 +835,27 @@ describe('vehicle detail page overview', () => {
 });
 
 describe('vehicle detail page tabs', () => {
+	test('switching tabs writes the tab into the URL without adding a history entry', async () => {
+		await mount();
+		goto.mockClear();
+
+		await openTab('Odometer');
+
+		await waitFor(() =>
+			expect(goto).toHaveBeenCalledWith(expect.stringMatching(/\?tab=odometer$/), {
+				replace: true,
+				reset: false
+			})
+		);
+	});
+
+	test('rows on the Expenses tab return to the Expenses tab after an edit', async () => {
+		await mount();
+		await openTab('Expenses');
+
+		await waitFor(() => expect(captured['table']?.['returnTo']).toBe('/vehicles/v1?tab=expenses'));
+	});
+
 	test('the Odometer tab renders the odometer list with the vehicle units and write access', async () => {
 		await mount();
 
