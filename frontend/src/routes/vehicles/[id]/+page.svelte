@@ -2,7 +2,13 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { canOnVehicle, seesFinancials } from '#lib/utils/vehicle-rules.ts';
 	import { goto } from '$app/navigation';
-	import { replaceQuery, returnToValue } from '#lib/utils/url-state.ts';
+	import { replaceQuery, replaceUrl, returnToValue } from '#lib/utils/url-state.ts';
+	import { page } from '$app/state';
+	import {
+		expenseUrlFiltersQuery,
+		parseExpenseUrlFilters,
+		type ExpenseUrlFilters
+	} from '../../expenses/expense-url-filters.ts';
 	import { resolve } from '$app/paths';
 	import { routes, paramRoutes } from '#lib/routes.ts';
 	import { onMount, tick, untrack } from 'svelte';
@@ -126,7 +132,13 @@
 		void replaceQuery({ tab: tab === 'overview' ? null : tab });
 	});
 	let carHref = $derived(resolve(paramRoutes.vehicle, { id: vehicleId }));
-	let returnHere = $derived(activeTab === 'overview' ? carHref : `${carHref}?tab=${activeTab}`);
+	let returnHere = $derived(
+		activeTab === 'overview'
+			? carHref
+			: activeTab === 'expenses'
+				? `${carHref}${expenseUrlFiltersQuery(listUrlFilters(), new URLSearchParams({ tab: 'expenses' }))}`
+				: `${carHref}?tab=${activeTab}`
+	);
 	let visitedTabs = $state<Record<string, boolean>>({ overview: true });
 	let vehicleStatsData = $state<VehicleStats | null>(null);
 	const selectedStatsPeriod: TimePeriod = 'all';
@@ -154,16 +166,21 @@
 	let overviewCardsFailed = $state(false);
 
 	let expenses = $state<Expense[]>([]);
-	let currentOffset = $state(0);
+	const openedList = parseExpenseUrlFilters(untrack(() => page.url.searchParams));
+	const [openedSortBy, openedSortDir] = (openedList.sort ?? 'date-desc').split('-') as [
+		'date' | 'amount',
+		'asc' | 'desc'
+	];
 	let pageSize = $state(20);
+	let currentOffset = $state(((openedList.page ?? 1) - 1) * 20);
 	let totalCount = $state(0);
 	let isLoadingPage = $state(false);
 	let expensesFetched = $state(false);
 	let expensesLoaded = $state(false);
 	let hasLoadedExpensesTab = $state(false);
 	let expensesLoadError = $state<string | null>(null);
-	let expenseSortBy = $state<'date' | 'amount'>('date');
-	let expenseSortDir = $state<'asc' | 'desc'>('desc');
+	let expenseSortBy = $state<'date' | 'amount'>(openedSortBy);
+	let expenseSortDir = $state<'asc' | 'desc'>(openedSortDir);
 
 	let vehiclePhotos = $state<Photo[]>([]);
 	let isLoadingPhotos = $state(false);
@@ -303,9 +320,31 @@
 			import('#lib/services/insurance-api.ts')
 		]);
 
-	let searchTerm = $state('');
-	let filters = $state<ExpenseFilters>({});
-	let expenseCategoryFilter = $state<string>('');
+	let searchTerm = $state(openedList.q);
+	let filters = $state<ExpenseFilters>({
+		...(openedList.startDate && { startDate: openedList.startDate }),
+		...(openedList.endDate && { endDate: openedList.endDate }),
+		...(openedList.tags.length > 0 && { tags: openedList.tags })
+	});
+	let expenseCategoryFilter = $state<string>(openedList.category ?? '');
+	const listUrlFilters = (): ExpenseUrlFilters => ({
+		category: expenseCategoryFilter || undefined,
+		startDate: filters.startDate,
+		endDate: filters.endDate,
+		tags: [...(filters.tags ?? [])],
+		q: searchTerm,
+		sort: `${expenseSortBy}-${expenseSortDir}`,
+		page: Math.floor(currentOffset / pageSize) + 1
+	});
+	$effect(() => {
+		const wanted = listUrlFilters();
+		if (!hasLoadedExpensesTab) return;
+		const timer = setTimeout(() => {
+			const query = expenseUrlFiltersQuery(wanted, new URLSearchParams(location.search));
+			if (query !== location.search) void replaceUrl(new URL(query || '?', location.href));
+		}, 300);
+		return () => clearTimeout(timer);
+	});
 
 	const onThisCar = (row: Expense) => row.vehicleId === vehicleId;
 	const backOnThisCar = (row: Expense) => !isDeleteHidden(row) && onThisCar(row);
@@ -595,7 +634,8 @@
 	$effect(() => {
 		if (activeTab === 'expenses' && !hasLoadedExpensesTab && !isLoading) {
 			hasLoadedExpensesTab = true;
-			void fetchExpensesPage(0);
+			void fetchExpensesPage(currentOffset);
+			if (currentOffset > 0) void loadMonthTotals();
 		}
 	});
 
@@ -823,6 +863,11 @@
 		if (offset === 0) void loadMonthTotals(keepMonthTotals);
 		try {
 			const result = await expenseApi.getExpensesByVehicle(vehicleId, params);
+			const lastOffset =
+				(Math.max(1, Math.ceil(result.pagination.totalCount / pageSize)) - 1) * pageSize;
+			if (result.data.length === 0 && lastOffset < offset) {
+				return await fetchExpensesPage(lastOffset, { keepMonthTotals });
+			}
 			expenses = result.data;
 			listRequestedAt = requestedAt;
 			listOrder = { sortBy: params.sortBy, sortDir: params.sortDir };

@@ -71,7 +71,9 @@
 		ShareNotification,
 		Vehicle
 	} from '#lib/types/index.ts';
-	import type { TimePeriod } from '#lib/constants/time-periods.ts';
+	import { isValidPeriod, type TimePeriod } from '#lib/constants/time-periods.ts';
+	import { page } from '$app/state';
+	import { replaceQuery } from '#lib/utils/url-state.ts';
 
 	const TREND_TITLE = 'Running cost by month';
 	const TREND_DESCRIPTION = 'Last 12 months';
@@ -83,7 +85,8 @@
 	let isLoading = $state(true);
 	let isUpdatingPeriod = $state(false);
 	let loadError = $state<string | null>(null);
-	let period = $state<TimePeriod>('30d');
+	const periodParam = page.url.searchParams.get('period') ?? '';
+	let period = $state<TimePeriod>(isValidPeriod(periodParam) ? periodParam : '30d');
 	let shownPeriod: TimePeriod = '30d';
 
 	let vehicles = $state<Vehicle[]>([]);
@@ -363,6 +366,7 @@
 
 	async function handlePeriodChange(next: TimePeriod) {
 		period = next;
+		void replaceQuery({ period: next === '30d' ? null : next });
 		isUpdatingPeriod = true;
 		const isCurrent = nextPeriodRequest();
 		try {
