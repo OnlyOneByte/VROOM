@@ -20,6 +20,7 @@
 	import { driverColor } from '#lib/utils/driver-helpers.ts';
 	import SplittingSection from './SplittingSection.svelte';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import {
 		currentOfflineQueueOwner,
 		loadCachedVehicles,
@@ -41,6 +42,7 @@
 	let guestName = $state('');
 	let renaming = $state<{ id: string; name: string } | null>(null);
 	let backfillOpen = $state(false);
+	const backfill = lazyChunk(() => import('./BackfillDialog.svelte'), "Couldn't open past entries");
 
 	let active = $derived(drivers.filter(d => !d.archived));
 	let archivedGuests = $derived(drivers.filter(d => d.archived && d.guest));
@@ -260,7 +262,11 @@
 						Nothing before car sharing has a driver yet. Fill it in, and undo it if needed.
 					</p>
 				</div>
-				<Button variant="outline" size="lg" onclick={() => (backfillOpen = true)}>
+				<Button
+					variant="outline"
+					size="lg"
+					onclick={() => backfill.open(() => (backfillOpen = true))}
+				>
 					Fill in drivers
 				</Button>
 			</div>
@@ -269,7 +275,7 @@
 </Card>
 
 {#if backfillOpen}
-	{#await import('./BackfillDialog.svelte') then { default: BackfillDialog }}
+	{#await backfill.promise then { default: BackfillDialog }}
 		<BackfillDialog bind:open={backfillOpen} {vehicleId} drivers={active} />
-	{/await}
+	{:catch}{/await}
 {/if}

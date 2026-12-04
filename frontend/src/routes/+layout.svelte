@@ -272,7 +272,7 @@
 		{#if authStore.user?.demo}
 			{#await import('#lib/components/layout/DemoBanner.svelte') then { default: DemoBanner }}
 				<DemoBanner />
-			{/await}
+			{:catch}{/await}
 		{/if}
 
 		<main

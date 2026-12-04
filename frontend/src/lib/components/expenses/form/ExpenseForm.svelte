@@ -45,6 +45,7 @@
 	import { showsDriverChip } from '#lib/utils/driver-helpers.ts';
 	import NoVehiclesEmptyState from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { FormFieldError } from '#lib/components/ui/form-field/index.ts';
 	import CategorySelector from './CategorySelector.svelte';
@@ -208,16 +209,11 @@
 	let retryButton = $state<HTMLButtonElement | null>(null);
 	let formEl = $state<HTMLFormElement | null>(null);
 	let amountInput = $state<HTMLInputElement | null>(null);
-	function loadNotesFields() {
-		const chunk = import('./expense-form/ExpenseNotesFields.svelte');
-		chunk.catch(() => {});
-		return chunk;
-	}
-	let notesFields = $state.raw(loadNotesFields());
-	function retryNotesFields() {
-		notesFields = loadNotesFields();
-		return notesFields.catch(() => {});
-	}
+	const notesFields = lazyChunk(
+		() => import('./expense-form/ExpenseNotesFields.svelte'),
+		"Couldn't load notes and tags"
+	);
+	void notesFields.promise;
 	let energyMode = $state<EnergyMode>('fuel');
 	let detailsOpen = $state(false);
 	let detailsMounted = $state(false);
@@ -458,7 +454,7 @@
 			{/key}
 		{/if}
 
-		{#await notesFields then { default: ExpenseNotesFields }}
+		{#await notesFields.promise then { default: ExpenseNotesFields }}
 			<ExpenseNotesFields
 				bind:description={form.formData.description}
 				bind:location={form.formData.location}
@@ -473,7 +469,8 @@
 				data-testid="notes-fields-load-error"
 				title="Couldn't load notes and tags"
 				message="Check your connection and try again."
-				onRetry={retryNotesFields}
+				onRetry={notesFields.retry}
+				onRecovered={() => document.getElementById('description')?.focus()}
 			/>
 		{/await}
 	</fieldset>
