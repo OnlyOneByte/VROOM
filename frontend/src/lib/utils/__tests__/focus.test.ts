@@ -7,12 +7,42 @@ describe('focusTitleIn', () => {
 		document.body.innerHTML =
 			'<main><h1>Camry</h1><section><div data-slot="card-title">Balances</div></section></main>';
 		const title = document.querySelector<HTMLElement>('[data-slot="card-title"]');
-		focusTitleIn(document.querySelector('section'));
+		focusTitleIn([document.querySelector('section') as Element]);
 		expect(document.activeElement).toBe(title);
 		expect(title?.tabIndex).toBe(-1);
 
-		focusTitleIn(null);
-		expect(document.activeElement?.textContent).toBe('Camry');
+		focusTitleIn([]);
+		expect(document.activeElement).toBe(document.querySelector('h1'));
+	});
+
+	test('finds the title in any of several recovered elements', () => {
+		document.body.innerHTML =
+			'<main><h1>Camry</h1><p id="note">Updated</p><section><h3>Drivers</h3></section></main>';
+		focusTitleIn([...document.querySelectorAll('#note, section')]);
+		expect(document.activeElement?.textContent).toBe('Drivers');
+	});
+
+	test('when the focused card later hides itself, focus goes to the page heading', async () => {
+		document.body.innerHTML =
+			'<main><h1>Camry</h1><section><div data-slot="card-title">Balances</div></section></main>';
+		focusTitleIn([document.querySelector('section') as Element]);
+
+		document.querySelector('section')?.remove();
+
+		await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector('h1')));
+	});
+
+	test('once focus has moved on, a card that hides itself leaves focus alone', async () => {
+		document.body.innerHTML =
+			'<main><h1>Camry</h1><section><h3>Balances</h3></section><button>Next</button></main>';
+		focusTitleIn([document.querySelector('section') as Element]);
+		const next = document.querySelector('button') as HTMLButtonElement;
+		next.focus();
+
+		document.querySelector('section')?.remove();
+		await Promise.resolve();
+
+		expect(document.activeElement).toBe(next);
 	});
 });
 

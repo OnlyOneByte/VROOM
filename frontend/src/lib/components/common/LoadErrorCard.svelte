@@ -9,7 +9,7 @@
 		message: string;
 		onRetry: () => unknown;
 		compact?: boolean;
-		onRecovered?: (_recovered: Element | null) => void;
+		onRecovered?: (_recovered: Element[]) => void;
 		'data-testid'?: string;
 	}
 
@@ -26,12 +26,16 @@
 	let isRetrying = $state(false);
 	let failures = $state(0);
 
-	function recoveredBefore(following: Node[], container: Element | null): Element | null {
-		const anchor = following.find(node => node.isConnected);
-		if (!anchor) return container?.isConnected ? container.lastElementChild : null;
-		let previous = anchor.previousSibling;
-		while (previous && !(previous instanceof Element)) previous = previous.previousSibling;
-		return previous;
+	function recoveredBetween(preceding: Node[], following: Node[], container: Element | null) {
+		if (!container?.isConnected) return [];
+		const start = preceding.find(node => node.isConnected) ?? null;
+		const end = following.find(node => node.isConnected) ?? null;
+		const recovered: Element[] = [];
+		let node = start ? start.nextSibling : container.firstChild;
+		for (; node && node !== end; node = node.nextSibling) {
+			if (node instanceof Element) recovered.push(node);
+		}
+		return recovered;
 	}
 
 	async function retry() {
@@ -41,6 +45,8 @@
 		const dialog = card?.closest<HTMLElement>('[role="dialog"]') ?? null;
 		const following: Node[] = [];
 		for (let node = card?.nextSibling; node; node = node.nextSibling) following.push(node);
+		const preceding: Node[] = [];
+		for (let node = card?.previousSibling; node; node = node.previousSibling) preceding.push(node);
 		isRetrying = true;
 		try {
 			await onRetry();
@@ -56,7 +62,7 @@
 		const scope = container?.isConnected ? container : (dialog ?? document.querySelector('main'));
 		const retryAgain = scope?.querySelector<HTMLElement>('[data-slot="load-error-card"] button');
 		if (retryAgain) retryAgain.focus();
-		else if (onRecovered) onRecovered(recoveredBefore(following, container));
+		else if (onRecovered) onRecovered(recoveredBetween(preceding, following, container));
 		else if (dialog) focusFirstButton(dialog);
 		else focusMainHeading();
 	}
