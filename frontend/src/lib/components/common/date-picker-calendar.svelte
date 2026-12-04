@@ -2,6 +2,7 @@
 	import { type DateValue, parseDate } from '@internationalized/date';
 	import { Calendar } from '#lib/components/ui/calendar/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { FormFieldError } from '#lib/components/ui/form-field/index.ts';
 	import { currentLocale } from '#lib/utils/formatters.ts';
@@ -64,6 +65,10 @@
 		if (event.key !== 'Enter') return;
 		event.preventDefault();
 		event.stopPropagation();
+		setTyped();
+	}
+
+	function setTyped() {
 		const next = checkTyped();
 		if (!next) return;
 		typed = '';
@@ -74,17 +79,23 @@
 
 <div class="w-0 min-w-full space-y-2 border-b p-3">
 	<Label for={inputId}>Type a date</Label>
-	<Input
-		id={inputId}
-		bind:value={typed}
-		placeholder={hint}
-		inputmode="numeric"
-		autocomplete="off"
-		aria-invalid={entryError ? true : undefined}
-		aria-describedby={entryError ? `${inputId}-error` : undefined}
-		onkeydown={onEntryKeydown}
-		onblur={checkTyped}
-	/>
+	<div class="flex gap-2">
+		<Input
+			id={inputId}
+			bind:value={typed}
+			placeholder={hint}
+			enterkeyhint="done"
+			autocomplete="off"
+			aria-invalid={entryError ? true : undefined}
+			aria-describedby={entryError ? `${inputId}-error` : undefined}
+			onkeydown={onEntryKeydown}
+			oninput={() => (entryError = null)}
+			onblur={checkTyped}
+		/>
+		<Button variant="outline" class="h-11.5 shrink-0" disabled={!typed.trim()} onclick={setTyped}>
+			Set
+		</Button>
+	</div>
 	{#if entryError}
 		<FormFieldError id={`${inputId}-error`}>{entryError}</FormFieldError>
 	{/if}

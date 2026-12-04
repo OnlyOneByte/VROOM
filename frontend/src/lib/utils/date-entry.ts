@@ -32,7 +32,7 @@ export function dateEntryHint(locale: string): string {
 	const separator =
 		sampleParts(locale)
 			.find(part => part.type === 'literal')
-			?.value.trim()
+			?.value.replace(/[\s\p{Cf}]/gu, '')
 			.slice(0, 1) || '/';
 	return dateOrder(locale)
 		.map(part => letters[part])

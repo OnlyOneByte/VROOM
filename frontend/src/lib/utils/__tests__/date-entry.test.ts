@@ -23,7 +23,8 @@ describe('dateEntryHint', () => {
 		['en-US', 'mm/dd/yyyy'],
 		['en-GB', 'dd/mm/yyyy'],
 		['de-DE', 'dd.mm.yyyy'],
-		['ja-JP', 'yyyy/mm/dd']
+		['ja-JP', 'yyyy/mm/dd'],
+		['ar-EG', 'dd/mm/yyyy']
 	])('%s reads %s', (locale, hint) => {
 		expect(dateEntryHint(locale)).toBe(hint);
 	});

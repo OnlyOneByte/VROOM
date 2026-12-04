@@ -89,6 +89,28 @@ describe('DatePicker typed entry', () => {
 		expect(field.getAttribute('aria-describedby')).toBe(error.id);
 		expect(model.state.value).toBe('2026-02-10');
 		expect(screen.getByRole('grid')).toBeInTheDocument();
+		await fireEvent.input(field, { target: { value: '3/14/201' } });
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(field).not.toHaveAttribute('aria-invalid');
+	});
+
+	test('the field opens a phone keyboard with separators and a Done key', async () => {
+		await openPicker(undefined);
+		const field = screen.getByLabelText('Type a date');
+		expect(field).not.toHaveAttribute('inputmode');
+		expect(field).toHaveAttribute('enterkeyhint', 'done');
+	});
+
+	test('the Set button saves a typed date, for keyboards without Enter', async () => {
+		const model = await openPicker('2026-02-10');
+		const set = screen.getByRole('button', { name: 'Set' });
+		expect(set).toBeDisabled();
+		await fireEvent.input(screen.getByLabelText('Type a date'), {
+			target: { value: '3/14/2015' }
+		});
+		expect(set).toBeEnabled();
+		await fireEvent.click(set);
+		expect(model.state.value).toBe('2015-03-14');
 	});
 
 	test('Escape cancels a typed date and saves nothing', async () => {
