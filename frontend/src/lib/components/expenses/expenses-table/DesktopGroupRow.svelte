@@ -116,6 +116,7 @@
 			{/each}
 		</div>
 	</TableCell>
+	<TableCell></TableCell>
 	<TableCell class="text-right font-semibold whitespace-nowrap">
 		<div class="flex items-center justify-end gap-1.5">
 			{formatCurrency(row.totalAmount)}
@@ -183,6 +184,7 @@
 					</div>
 				</TableCell>
 			{/if}
+			<TableCell></TableCell>
 			<TableCell></TableCell>
 			<TableCell></TableCell>
 			<TableCell class="text-right text-sm text-muted-foreground whitespace-nowrap">

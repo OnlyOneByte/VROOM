@@ -64,7 +64,7 @@
 		pendingStates
 	}: Props = $props();
 
-	let columnCount = $derived(showVehicleColumn ? 7 : 6);
+	let columnCount = $derived(showVehicleColumn ? 8 : 7);
 	let sections = $derived(
 		sortBy === 'date' && monthTotals ? monthSections(rows) : [{ month: '', rows }]
 	);
@@ -100,6 +100,7 @@
 						/>
 					</TableHead>
 					<TableHead>Tags</TableHead>
+					<TableHead class="text-right whitespace-nowrap">Odometer</TableHead>
 					<TableHead class="text-right whitespace-nowrap">
 						<ExpenseSortButton
 							label="Amount"

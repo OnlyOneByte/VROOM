@@ -13,7 +13,8 @@
 	} from '#lib/utils/expense-helpers.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import { expenseEditHref } from './expense-table-actions';
-	import { rowTitle, tagsBesideCategory } from './expense-table-rows';
+	import { settingsStore } from '#lib/stores/settings.svelte.ts';
+	import { odometerLabel, rowTitle, tagsBesideCategory } from './expense-table-rows';
 	import PendingSyncNote from './PendingSyncNote.svelte';
 	import type { PendingRowState } from '#lib/utils/sync/pending-rows.ts';
 
@@ -99,6 +100,9 @@
 				<Badge variant="secondary" class="font-normal">{tag}</Badge>
 			{/each}
 		</div>
+	</TableCell>
+	<TableCell class="text-right whitespace-nowrap text-muted-foreground tabular-nums">
+		{odometerLabel(expense, vehicle?.unitPreferences ?? settingsStore.unitPreferences) ?? ''}
 	</TableCell>
 	<TableCell class="text-right font-semibold whitespace-nowrap">
 		{formatCurrency(expense.amount)}
