@@ -57,6 +57,7 @@ import {
 import {
   assertMaySeeExpense,
   assertMayTouchFinancialExpense,
+  exceptOwnArchived,
   resolveExpenseReadScope,
   seesFinancials,
   type VehicleAccess,
@@ -408,6 +409,9 @@ const fromSplitGroup: ResourceOf = async (c) => {
   return group.vehicleIds.map((vehicleId) => vehicleResource(vehicleId, author));
 };
 
+const fromSplitGroupDeletable: ResourceOf = async (c) =>
+  exceptOwnArchived(c, (await fromSplitGroup(c)) as Resource[]);
+
 const fromSplitGroupAndBody: ResourceOf = async (c) => [
   ...((await fromSplitGroup(c)) as Resource[]),
   ...((await fromSplitBody(c)) as Resource[]),
@@ -657,7 +661,7 @@ routes.get(
 routes.delete(
   '/split/:id',
   zValidator('param', commonSchemas.idParam),
-  authorize(fromSplitGroup),
+  authorize(fromSplitGroupDeletable),
   async (c) => {
     const user = c.get('user');
     const { id } = c.req.valid('param');
@@ -891,9 +895,8 @@ routes.post(
     const user = c.get('user');
     const { csv, dryRun, mapping, timeZone } = c.req.valid('json');
 
-    const vehicles = (await repos().vehicles.findByUserId(user.id)).filter(
-      (v) => v.archivedAt == null
-    );
+    const ownCars = await repos().vehicles.findByUserId(user.id);
+    const vehicles = ownCars.filter((v) => v.archivedAt == null);
     if (vehicles.length === 0) {
       throw new ValidationError('Add a vehicle before importing expenses');
     }
@@ -925,7 +928,7 @@ routes.post(
 
     let plan: ReturnType<typeof buildImportPlan>;
     try {
-      plan = buildImportPlan(importCsv, vehicles, rowErrors, timeZone, scale);
+      plan = buildImportPlan(importCsv, ownCars, rowErrors, timeZone, scale);
     } catch (err) {
       if (err instanceof CsvImportError) throw new ValidationError(err.message);
       throw err;

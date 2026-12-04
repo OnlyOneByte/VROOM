@@ -1,4 +1,4 @@
-import { and, eq, inArray, type SQL, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import { rawAll, rawJsonValue } from '../../db/dialect';
 import { userPreferences, vehicles } from '../../db/schema';
@@ -248,7 +248,11 @@ export class AnalyticsInsightsRepository {
 
   private async context(userId: string, query: InsightsQuery): Promise<Context> {
     const conditions: SQL[] = [ownedVehiclesScope(userId)];
-    if (query.vehicleIds?.length) conditions.push(inArray(vehicles.id, query.vehicleIds));
+    conditions.push(
+      query.vehicleIds?.length
+        ? inArray(vehicles.id, query.vehicleIds)
+        : isNull(vehicles.archivedAt)
+    );
     const [prefs, rows] = await Promise.all([
       this.db
         .select({ units: userPreferences.unitPreferences, currency: userPreferences.currencyUnit })

@@ -51,6 +51,7 @@ import {
 import type { Resource } from '../../permissions/resolve';
 import { ROLE_TEMPLATES } from '../../permissions/roles';
 import { commonSchemas, zValidator } from '../../utils/validation';
+import { ARCHIVED_CAR_MESSAGE } from '../../utils/vehicle-access';
 import { isReservedAccount } from '../auth/demo-account';
 import { carShareEnabled, ensureMemberDriver } from '../drivers/repository';
 import {
@@ -238,7 +239,11 @@ async function stillShowsFinancials(
 
 function refuseUnheldLevel(c: Context, vehicleId: string, level: string): void {
   const granted = ROLE_TEMPLATES.find((template) => template.key === level)?.permissions ?? [];
-  refuseUnheld(granted, holdsOn(c, vehicleId));
+  const holds = holdsOn(c, vehicleId);
+  if (c.get('resolver')?.archivedOf(vehicleId) && !granted.every(holds)) {
+    throw new ValidationError(ARCHIVED_CAR_MESSAGE);
+  }
+  refuseUnheld(granted, holds);
 }
 
 async function refuseOverSharee(

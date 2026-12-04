@@ -208,7 +208,16 @@
 	let retryButton = $state<HTMLButtonElement | null>(null);
 	let formEl = $state<HTMLFormElement | null>(null);
 	let amountInput = $state<HTMLInputElement | null>(null);
-	const notesFields = import('./expense-form/ExpenseNotesFields.svelte');
+	function loadNotesFields() {
+		const chunk = import('./expense-form/ExpenseNotesFields.svelte');
+		chunk.catch(() => {});
+		return chunk;
+	}
+	let notesFields = $state.raw(loadNotesFields());
+	function retryNotesFields() {
+		notesFields = loadNotesFields();
+		return notesFields.catch(() => {});
+	}
 	let energyMode = $state<EnergyMode>('fuel');
 	let detailsOpen = $state(false);
 	let detailsMounted = $state(false);
@@ -457,6 +466,14 @@
 				tagError={form.errors['tags']}
 				tagTouched={form.touched['tags']}
 				tagSuggestions={form.tagSuggestions}
+			/>
+		{:catch}
+			<LoadErrorCard
+				compact
+				data-testid="notes-fields-load-error"
+				title="Couldn't load notes and tags"
+				message="Check your connection and try again."
+				onRetry={retryNotesFields}
 			/>
 		{/await}
 	</fieldset>
