@@ -74,6 +74,7 @@
 		expenseCategoryList,
 		expenseUrlFiltersQuery,
 		parseExpenseUrlFilters,
+		type ExpenseSort,
 		type ExpenseUrlFilters
 	} from './expense-url-filters.ts';
 	import {
@@ -111,8 +112,12 @@
 
 	let selectedTags = $state<string[]>(urlFilters.tags);
 
-	let sortBy = $state<'date' | 'amount'>('date');
-	let sortDir = $state<'asc' | 'desc'>('desc');
+	const sortParts = (sort: ExpenseSort | undefined) =>
+		(sort ?? 'date-desc').split('-') as ['date' | 'amount', 'asc' | 'desc'];
+	const offsetOf = (pageNumber: number | undefined) => ((pageNumber ?? 1) - 1) * pageSize;
+	let sortBy = $state<'date' | 'amount'>(sortParts(urlFilters.sort)[0]);
+	let sortDir = $state<'asc' | 'desc'>(sortParts(urlFilters.sort)[1]);
+	currentOffset = offsetOf(urlFilters.page);
 
 	let categoryFilter = $state<string>(urlFilters.category ?? '');
 
@@ -272,9 +277,14 @@
 			startDate,
 			endDate,
 			tags: [...selectedTags],
-			q: searchTerm
+			q: searchTerm,
+			sort: `${sortBy}-${sortDir}`,
+			page: Math.floor(currentOffset / pageSize) + 1
 		};
 	}
+	let returnHere = $derived(
+		`${resolve(routes.expenses)}${expenseUrlFiltersQuery(currentUrlFilters())}`
+	);
 
 	$effect(() => {
 		const filters = currentUrlFilters();
@@ -310,8 +320,14 @@
 		endDate = next.endDate;
 		selectedTags = next.tags;
 		categoryFilter = next.category ?? '';
+		[sortBy, sortDir] = sortParts(next.sort);
+		currentOffset = offsetOf(next.page);
 		if (isLoading) void loadInitial();
-		else expenseListReload.reloadNow();
+		else if (currentOffset === 0) expenseListReload.reloadNow();
+		else {
+			expenseListReload.settle();
+			fetchPageAndTotals(currentOffset);
+		}
 	});
 
 	onMount(loadInitial);
@@ -332,7 +348,7 @@
 			const [, loadedVehicles] = await Promise.all([
 				settingsStore.load(),
 				vehiclesRequest,
-				fetchPageAndTotals(0, { throwOnFailure: true }),
+				fetchPageAndTotals(currentOffset, { throwOnFailure: true }),
 				expenseApi.getExpenseCount().then(count => (expenseCount = count))
 			]);
 			vehicles = loadedVehicles;
@@ -344,7 +360,7 @@
 			} else {
 				loadError = null;
 				offlineLoad = true;
-				const listed = listedPage(JSON.stringify(buildListParams(0)));
+				const listed = listedPage(JSON.stringify(buildListParams(currentOffset)));
 				if (listed) {
 					expenses = listed.rows;
 					totalCount = listed.totalCount;
@@ -448,7 +464,13 @@
 		isLoadingPage = true;
 		try {
 			const pageResult = await expenseApi.getAllExpenses(params);
-			if (isCurrent()) applyPage(pageResult, params, requestedAt, filtered);
+			if (!isCurrent()) return;
+			const pages = Math.max(1, Math.ceil(pageResult.pagination.totalCount / pageSize));
+			const lastOffset = offsetOf(pages);
+			if (pageResult.data.length === 0 && lastOffset < offset) {
+				return await fetchPage(lastOffset, throwOnFailure);
+			}
+			applyPage(pageResult, params, requestedAt, filtered);
 		} catch (error) {
 			if (throwOnFailure) throw error;
 			if (isCurrent()) failPage(error, offset);
@@ -695,7 +717,7 @@
 					scrollHeight="auto"
 					canWrite={false}
 					ledger
-					returnTo={resolve(routes.expenses)}
+					returnTo={returnHere}
 					pendingStates={pending.states}
 				/>
 			</div>
@@ -751,7 +773,7 @@
 				{vehicles}
 				showVehicleColumn={true}
 				scrollHeight="auto"
-				returnTo={resolve(routes.expenses)}
+				returnTo={returnHere}
 				onDelete={handleDeleteExpense}
 				ledger
 			/>
@@ -864,7 +886,7 @@
 					expenses={displayExpenses}
 					{vehicles}
 					showVehicleColumn={true}
-					returnTo={resolve(routes.expenses)}
+					returnTo={returnHere}
 					onDelete={handleDeleteExpense}
 					emptyTitle={COMMON_MESSAGES.NO_EXPENSES}
 					emptyDescription={EXPENSE_MESSAGES.NO_EXPENSES_DESC}

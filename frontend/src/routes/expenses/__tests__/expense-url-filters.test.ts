@@ -97,4 +97,22 @@ describe('expenseUrlFiltersQuery', () => {
 		const query = expenseUrlFiltersQuery(filters);
 		expect(parseExpenseUrlFilters(new URLSearchParams(query.slice(1)))).toEqual(filters);
 	});
+
+	test('reads a known sort and a page above 1, and drops anything else', () => {
+		expect(parseExpenseUrlFilters(new URLSearchParams('sort=amount-asc&page=4'))).toMatchObject({
+			sort: 'amount-asc',
+			page: 4
+		});
+		for (const query of ['sort=price&page=0', 'sort=date-desc&page=1', 'page=-2', 'page=2.5']) {
+			const filters = parseExpenseUrlFilters(new URLSearchParams(query));
+			expect([filters.sort, filters.page]).toEqual([undefined, undefined]);
+		}
+	});
+
+	test('writes the sort and page only when they differ from the defaults', () => {
+		expect(expenseUrlFiltersQuery({ tags: [], q: '', sort: 'date-desc', page: 1 })).toBe('');
+		expect(expenseUrlFiltersQuery({ tags: [], q: '', sort: 'amount-desc', page: 3 })).toBe(
+			'?sort=amount-desc&page=3'
+		);
+	});
 });

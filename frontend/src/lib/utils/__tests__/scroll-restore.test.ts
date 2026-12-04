@@ -10,11 +10,17 @@ beforeEach(() => {
 	vi.stubGlobal(
 		'ResizeObserver',
 		class {
+			private connected = true;
 			constructor(callback: () => void) {
-				resize = callback;
+				resize = () => {
+					if (this.connected) callback();
+				};
 			}
 			observe() {}
-			disconnect = disconnect;
+			disconnect = () => {
+				this.connected = false;
+				disconnect();
+			};
 		}
 	);
 	Object.defineProperty(window, 'scrollY', { value: 0, configurable: true, writable: true });
@@ -52,6 +58,8 @@ describe('chaseScroll', () => {
 
 		vi.mocked(window.scrollTo).mockClear();
 		resize();
+		vi.advanceTimersByTime(RESTORE_WINDOW_MS);
+		expect(window.scrollTo).not.toHaveBeenCalled();
 		expect(disconnect).toHaveBeenCalledTimes(1);
 	});
 

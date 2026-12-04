@@ -28,7 +28,18 @@ vi.mock('#lib/services/permission-api.ts', () => ({ permissionApi: { roles } }))
 vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore: { showSuccess, showError } }));
 vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: { user: { id: 'me' } } }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
-vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/admin/users') } }));
+const nav = vi.hoisted(() => ({
+	url: new URL('http://localhost/admin/users'),
+	goto: vi.fn((_url: string, _options?: object) => Promise.resolve())
+}));
+vi.mock('$app/state', () => ({
+	page: {
+		get url() {
+			return nav.url;
+		}
+	}
+}));
+vi.mock('$app/navigation', () => ({ goto: nav.goto }));
 
 const UsersPage = (await import('../+page.svelte')).default;
 
@@ -66,6 +77,8 @@ const ACCOUNTS = [
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	nav.url = new URL('http://localhost/admin/users');
+	history.replaceState(null, '', '/admin/users');
 	signup.serverRules.mockResolvedValue(ALL);
 	admin.listAccounts.mockResolvedValue(ACCOUNTS);
 	roles.mockResolvedValue([
@@ -116,6 +129,29 @@ describe('Users page', () => {
 		});
 		expect(screen.getByTestId('users-none')).toHaveTextContent('No account matches that search.');
 		expect(screen.getByRole('button', { name: /^Admins 1/ })).toBeInTheDocument();
+	});
+
+	test('the filter and search go into the URL without a history entry, and come back from it', async () => {
+		render(UsersPage);
+		await screen.findByTestId('users-table');
+		await fireEvent.click(screen.getByRole('button', { name: /^Waiting 1/ }));
+		await fireEvent.input(screen.getByLabelText('Search name or email'), {
+			target: { value: 'riley' }
+		});
+		await waitFor(() =>
+			expect(nav.goto).toHaveBeenLastCalledWith('/admin/users?q=riley&show=waiting', {
+				replace: true,
+				reset: false
+			})
+		);
+		cleanup();
+
+		nav.url = new URL('http://localhost/admin/users?q=sam&show=all');
+		render(UsersPage);
+		await screen.findByTestId('users-table');
+		expect(screen.getByLabelText('Search name or email')).toHaveValue('sam');
+		expect(screen.getByText('sam@example.com')).toBeInTheDocument();
+		expect(screen.queryByText('riley@example.com')).toBeNull();
 	});
 
 	test('a waiting account is approved at once and rejected only after asking', async () => {
