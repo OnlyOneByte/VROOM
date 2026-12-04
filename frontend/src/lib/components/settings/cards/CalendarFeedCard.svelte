@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { Copy, LoaderCircle } from '@lucide/svelte';
+	import { ChevronDown, Copy, LoaderCircle } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Input } from '#lib/components/ui/input/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
@@ -40,6 +40,11 @@
 	let busy = $state(false);
 	let confirmOff = $state(false);
 	let confirmRotate = $state(false);
+
+	let optionsSummary = $derived.by(() => {
+		const on = SWITCHES.filter(item => options[item.key]).map(item => item.label);
+		return on.length === 0 ? 'Nothing yet' : on.join(' · ');
+	});
 
 	let webcal = $derived(link?.replace(/^https?:/, 'webcal:') ?? null);
 	const onApple =
@@ -123,7 +128,7 @@
 	}
 </script>
 
-<div id="calendar-feed" class="space-y-4 py-3">
+<div id="calendar-feed" tabindex="-1" class="scroll-mt-24 space-y-4 py-3 outline-none">
 	<div>
 		<h3 class="font-medium">Calendar</h3>
 		<p class="text-sm text-muted-foreground">
@@ -137,23 +142,37 @@
 	{:else if loadError}
 		<p class="text-sm text-destructive" role="alert">{loadError}</p>
 	{:else}
-		<div class="space-y-1">
-			{#each SWITCHES as item (item.key)}
-				<div class="flex min-h-10 items-center justify-between gap-4">
-					<Label for="calendar-{item.key}" class="text-sm font-medium">{item.label}</Label>
-					<Switch
-						id="calendar-{item.key}"
-						checked={options[item.key]}
-						onCheckedChange={v => void setOption(item.key, v)}
-						data-testid="calendar-{item.key}"
-					/>
-				</div>
-			{/each}
-			<p class="text-xs text-muted-foreground">
-				Anyone with the link can see what's in it, and calendar apps keep a copy on their own
-				servers. Vehicle names and amounts stay out unless you turn them on.
-			</p>
-		</div>
+		<details class="group" data-testid="calendar-options">
+			<summary
+				class="flex min-h-10 cursor-pointer list-none items-center justify-between gap-3 rounded-md text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"
+			>
+				<span>
+					What's in the calendar
+					<span class="block font-normal text-muted-foreground">{optionsSummary}</span>
+				</span>
+				<ChevronDown
+					class="h-5 w-5 shrink-0 text-muted-foreground transition-transform duration-200 group-open:rotate-180"
+					aria-hidden="true"
+				/>
+			</summary>
+			<div class="mt-2 space-y-1">
+				{#each SWITCHES as item (item.key)}
+					<div class="flex min-h-10 items-center justify-between gap-4">
+						<Label for="calendar-{item.key}" class="text-sm font-medium">{item.label}</Label>
+						<Switch
+							id="calendar-{item.key}"
+							checked={options[item.key]}
+							onCheckedChange={v => void setOption(item.key, v)}
+							data-testid="calendar-{item.key}"
+						/>
+					</div>
+				{/each}
+				<p class="text-xs text-muted-foreground">
+					Anyone with the link can see what's in it, and calendar apps keep a copy on their own
+					servers. Vehicle names and amounts stay out unless you turn them on.
+				</p>
+			</div>
+		</details>
 
 		{#if link}
 			<div class="space-y-2" data-testid="calendar-link">

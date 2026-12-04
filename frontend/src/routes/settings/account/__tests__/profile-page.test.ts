@@ -110,7 +110,7 @@ describe('Profile data', () => {
 		expect(screen.queryByRole('button', { name: 'Export' })).toBeNull();
 		expect(screen.getByRole('link', { name: /Export everything/ })).toHaveAttribute(
 			'href',
-			'/settings#settings-data'
+			'/settings/data#export'
 		);
 	});
 });

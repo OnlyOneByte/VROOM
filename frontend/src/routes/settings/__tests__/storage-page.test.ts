@@ -121,7 +121,7 @@ describe('Backups and storage page', () => {
 		);
 		expect(
 			screen.getByRole('link', { name: 'Export all your data from Settings' })
-		).toHaveAttribute('href', '/settings#settings-data');
+		).toHaveAttribute('href', '/settings/data#export');
 		expect(screen.queryByRole('button', { name: /Download|Export/ })).toBeNull();
 	});
 

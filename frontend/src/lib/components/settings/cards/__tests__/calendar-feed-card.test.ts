@@ -69,6 +69,18 @@ describe('CalendarFeedCard', () => {
 		expect(assign).toHaveBeenCalledWith(url.value.replace(/^https?:/, 'webcal:'));
 	});
 
+	test('what goes in the calendar sits behind a closed disclosure that sums up the choices', async () => {
+		getFeed.mockResolvedValue(null);
+		render(CalendarFeedCard);
+		const options = await screen.findByTestId('calendar-options');
+		expect(options.tagName).toBe('DETAILS');
+		expect(options).not.toHaveAttribute('open');
+		expect(options.querySelector('summary')).toHaveTextContent(
+			"What's in the calendar Reminders · Insurance renewals · Loan and lease payments"
+		);
+		expect(options).toContainElement(screen.getByTestId('calendar-amounts'));
+	});
+
 	test('an existing link shows its dates but never the link itself', async () => {
 		getFeed.mockResolvedValue({ ...FEED, lastUsedAt: '2026-11-22T08:00:00.000Z' });
 		render(CalendarFeedCard);

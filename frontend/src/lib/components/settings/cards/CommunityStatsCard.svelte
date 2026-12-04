@@ -63,7 +63,7 @@
 	}
 </script>
 
-<Card variant="section" id="community-comparisons">
+<Card variant="section" id="community-comparisons" tabindex={-1} class="scroll-mt-24 outline-none">
 	<CardHeader>
 		<CardTitle level={2} class="text-base">Community comparisons</CardTitle>
 		<CardDescription>
@@ -82,7 +82,7 @@
 					What's used: make, model and model year, powertrain, vehicle kind, vehicle age, your
 					currency, and from the last 12 months your fuel, maintenance and insurance costs, your
 					fuel or charge amounts and the distance driven, worked out from your odometer readings.
-					Your region is used only if you set one below.
+					Your region is used only if you set one, once sharing is on.
 				</li>
 				<li>
 					Dates and odometer readings are used to work these out, for example the 12 months, how
@@ -120,62 +120,64 @@
 			</div>
 		</div>
 
-		<div class="space-y-2">
-			<div class="flex min-h-4 items-center gap-2" data-testid="community-region-label-row">
-				<Label for="community-region-country">Region (optional)</Label>
-				{#if pendingRegion !== null}
-					<LoaderCircle
-						class="h-4 w-4 animate-spin text-muted-foreground"
-						data-testid="community-region-saving"
-					/>
-				{/if}
-			</div>
-			<Select.Root
-				type="single"
-				value={country ?? NOT_SET}
-				disabled={saving}
-				onValueChange={v => void saveRegion(!v || v === NOT_SET ? null : v)}
-			>
-				<Select.Trigger
-					id="community-region-country"
-					class="w-full min-w-0"
-					data-testid="community-region-country"
-				>
-					<span class="truncate">{nameOf(country, countries)}</span>
-				</Select.Trigger>
-				<Select.Content>
-					<Select.Item value={NOT_SET} label="Not set">Not set</Select.Item>
-					{#each countries as option (option.code)}
-						<Select.Item value={option.code} label={option.name}>{option.name}</Select.Item>
-					{/each}
-				</Select.Content>
-			</Select.Root>
-		</div>
-
-		{#if subdivisions.length > 0}
+		{#if shownOptIn}
 			<div class="space-y-2">
-				<Label for="community-region-subdivision">State or province (optional)</Label>
+				<div class="flex min-h-4 items-center gap-2" data-testid="community-region-label-row">
+					<Label for="community-region-country">Region (optional)</Label>
+					{#if pendingRegion !== null}
+						<LoaderCircle
+							class="h-4 w-4 animate-spin text-muted-foreground"
+							data-testid="community-region-saving"
+						/>
+					{/if}
+				</div>
 				<Select.Root
 					type="single"
-					value={subdivision ?? NOT_SET}
+					value={country ?? NOT_SET}
 					disabled={saving}
-					onValueChange={v => void saveRegion(!v || v === NOT_SET ? country : v)}
+					onValueChange={v => void saveRegion(!v || v === NOT_SET ? null : v)}
 				>
 					<Select.Trigger
-						id="community-region-subdivision"
+						id="community-region-country"
 						class="w-full min-w-0"
-						data-testid="community-region-subdivision"
+						data-testid="community-region-country"
 					>
-						<span class="truncate">{nameOf(subdivision, subdivisions)}</span>
+						<span class="truncate">{nameOf(country, countries)}</span>
 					</Select.Trigger>
 					<Select.Content>
 						<Select.Item value={NOT_SET} label="Not set">Not set</Select.Item>
-						{#each subdivisions as option (option.code)}
+						{#each countries as option (option.code)}
 							<Select.Item value={option.code} label={option.name}>{option.name}</Select.Item>
 						{/each}
 					</Select.Content>
 				</Select.Root>
 			</div>
+
+			{#if subdivisions.length > 0}
+				<div class="space-y-2">
+					<Label for="community-region-subdivision">State or province (optional)</Label>
+					<Select.Root
+						type="single"
+						value={subdivision ?? NOT_SET}
+						disabled={saving}
+						onValueChange={v => void saveRegion(!v || v === NOT_SET ? country : v)}
+					>
+						<Select.Trigger
+							id="community-region-subdivision"
+							class="w-full min-w-0"
+							data-testid="community-region-subdivision"
+						>
+							<span class="truncate">{nameOf(subdivision, subdivisions)}</span>
+						</Select.Trigger>
+						<Select.Content>
+							<Select.Item value={NOT_SET} label="Not set">Not set</Select.Item>
+							{#each subdivisions as option (option.code)}
+								<Select.Item value={option.code} label={option.name}>{option.name}</Select.Item>
+							{/each}
+						</Select.Content>
+					</Select.Root>
+				</div>
+			{/if}
 		{/if}
 	</CardContent>
 </Card>

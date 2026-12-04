@@ -18,8 +18,7 @@ const TOP_LEVEL_PAGES = [
 	'routes/insurance/+page.svelte',
 	'routes/trips/+page.svelte',
 	'routes/assistant/+page.svelte',
-	'routes/settings/+page.svelte',
-	'routes/profile/+page.svelte',
+	'routes/settings/+layout.svelte',
 	'lib/components/admin/AdminShell.svelte',
 	'routes/setup/+page.svelte'
 ];
@@ -32,8 +31,7 @@ const FORMS_AND_SUB_PAGES = [
 	'lib/components/insurance/form/InsuranceTermForm.svelte',
 	'routes/vehicles/[id]/odometer/new/+page.svelte',
 	'routes/vehicles/[id]/odometer/[entryId]/edit/+page.svelte',
-	'routes/settings/ai/+page.svelte',
-	'routes/settings/storage/+page.svelte',
+	'lib/components/settings/SettingsPageHeader.svelte',
 	'routes/settings/providers/[id]/edit/+page.svelte',
 	'lib/components/settings/storage-provider/form/ProviderForm.svelte',
 	'lib/components/common/LegalPage.svelte',

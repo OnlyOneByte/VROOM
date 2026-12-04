@@ -156,7 +156,7 @@ describe('CommunityCompareCard', () => {
 		).toBeInTheDocument();
 		expect(screen.getByRole('link', { name: 'Turn on community stats' })).toHaveAttribute(
 			'href',
-			'/settings#community-comparisons'
+			'/settings/community#community-comparisons'
 		);
 		expect(screen.queryByText(/owners ·|about \d+ owners/)).toBeNull();
 	});
