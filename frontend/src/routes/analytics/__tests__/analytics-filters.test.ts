@@ -78,7 +78,7 @@ describe('analytics filter bar', () => {
 		render(Page);
 
 		await fireEvent.click(await screen.findByRole('button', { name: 'Clear filters' }));
-		expect(mocks.goto).toHaveBeenCalledWith('/analytics', { reset: false });
+		expect(mocks.goto).toHaveBeenCalledWith('/analytics', { replace: true, reset: false });
 	});
 
 	test('the default view sends no car filter and offers no Clear filters', async () => {
@@ -99,7 +99,39 @@ describe('analytics filter bar', () => {
 		await fireEvent.click(
 			await screen.findByRole('radio', { name: 'Last 24 months' }, { timeout: 10_000 })
 		);
-		expect(mocks.goto).toHaveBeenCalledWith('/analytics?range=24m&cars=civic', { reset: false });
+		expect(mocks.goto).toHaveBeenCalledWith('/analytics?range=24m&cars=civic', {
+			replace: true,
+			reset: false
+		});
+	});
+});
+
+describe('analytics tabs', () => {
+	test('opens the tab named in the URL', async () => {
+		mocks.url = new URL('https://vroom.test/analytics?tab=fuel-stats');
+		render(Page);
+
+		const tab = await screen.findByRole('tab', { name: 'Fuel & charging' });
+		expect(tab).toHaveAttribute('aria-selected', 'true');
+	});
+
+	test('switching tabs replaces the URL instead of adding a history entry', async () => {
+		mocks.url = new URL('https://vroom.test/analytics?range=ytd');
+		render(Page);
+
+		await fireEvent.click(await screen.findByRole('tab', { name: 'Fuel & charging' }));
+		expect(mocks.goto).toHaveBeenCalledWith('/analytics?range=ytd&tab=fuel-stats', {
+			replace: true,
+			reset: false
+		});
+	});
+
+	test('an unknown tab in the URL opens Explore', async () => {
+		mocks.url = new URL('https://vroom.test/analytics?tab=nope');
+		render(Page);
+
+		const tab = await screen.findByRole('tab', { name: 'Explore' });
+		expect(tab).toHaveAttribute('aria-selected', 'true');
 	});
 });
 

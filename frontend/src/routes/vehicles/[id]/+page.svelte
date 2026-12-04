@@ -2,6 +2,7 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { canOnVehicle, seesFinancials } from '#lib/utils/vehicle-rules.ts';
 	import { goto } from '$app/navigation';
+	import { replaceQuery, returnToValue } from '#lib/utils/url-state.ts';
 	import { resolve } from '$app/paths';
 	import { routes, paramRoutes } from '#lib/routes.ts';
 	import { onMount, tick, untrack } from 'svelte';
@@ -117,6 +118,15 @@
 		tabInUrl = tab;
 		untrack(() => (activeTab = tabFrom(tab)));
 	});
+	let tabWritten = untrack(() => activeTab);
+	$effect(() => {
+		const tab = activeTab;
+		if (tab === tabWritten) return;
+		tabWritten = tab;
+		void replaceQuery({ tab: tab === 'overview' ? null : tab });
+	});
+	let carHref = $derived(resolve(paramRoutes.vehicle, { id: vehicleId }));
+	let returnHere = $derived(activeTab === 'overview' ? carHref : `${carHref}?tab=${activeTab}`);
 	let visitedTabs = $state<Record<string, boolean>>({ overview: true });
 	let vehicleStatsData = $state<VehicleStats | null>(null);
 	const selectedStatsPeriod: TimePeriod = 'all';
@@ -393,7 +403,7 @@
 	);
 	let showAddExpenseAction = $derived(canWrite && activeTab !== 'odometer');
 	let addExpenseHref = $derived(
-		`${resolve(routes.expenseNew)}?vehicleId=${vehicleId}${activeTab === 'loan' ? `&category=financial${vehicle?.financing?.isActive ? `&financingId=${vehicle.financing.id}` : ''}` : ''}&returnTo=${resolve(paramRoutes.vehicle, { id: vehicleId })}`
+		`${resolve(routes.expenseNew)}?vehicleId=${vehicleId}${activeTab === 'loan' ? `&category=financial${vehicle?.financing?.isActive ? `&financingId=${vehicle.financing.id}` : ''}` : ''}&returnTo=${returnToValue(returnHere)}`
 	);
 
 	let nextUp = $derived(
@@ -1551,7 +1561,7 @@
 											pendingStates={pending.states}
 											showVehicleColumn={false}
 											{canWrite}
-											returnTo={resolve(paramRoutes.vehicle, { id: vehicleId })}
+											returnTo={returnHere}
 											onDelete={handleDeleteExpense}
 											emptyTitle={COMMON_MESSAGES.NO_EXPENSES}
 											emptyDescription="Start tracking expenses for this vehicle"
