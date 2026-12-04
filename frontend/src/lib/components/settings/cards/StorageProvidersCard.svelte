@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { formatDateWith } from '#lib/utils/formatters.ts';
-	import { focusFirstButton } from '#lib/utils/focus.ts';
+	import { focusFirstButton, landOn } from '#lib/utils/focus.ts';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -144,6 +144,15 @@
 		}
 		loadData();
 		loadOrphanCount();
+	});
+
+	let restoreCard = $state<HTMLElement | null>(null);
+	let landedOnRestore = false;
+
+	$effect(() => {
+		if (!restoreCard || landedOnRestore || location.hash !== '#storage-restore') return;
+		landedOnRestore = true;
+		return landOn(restoreCard);
 	});
 
 	async function handleConfigUpdate(config: StorageConfig) {
@@ -306,13 +315,16 @@
 			{/snippet}
 		</EmptyState>
 	{:else if error}
-		<LoadErrorCard
-			compact
-			title="Couldn't load your storage"
-			message={error}
-			onRetry={retryLoad}
-			onRecovered={() => focusFirstButton(content)}
-		/>
+		<div class="space-y-6">
+			<LoadErrorCard
+				compact
+				title="Couldn't load your storage"
+				message={error}
+				onRetry={retryLoad}
+				onRecovered={() => focusFirstButton(content)}
+			/>
+			{@render restoreSection()}
+		</div>
 	{:else}
 		<div class="grid grid-cols-1 gap-x-12 gap-y-6 lg:grid-cols-2 lg:items-start">
 			<div class="space-y-6">
@@ -395,103 +407,130 @@
 				{/if}
 			</div>
 
-			<Card variant="section" role="region" aria-labelledby="storage-backups">
-				<CardHeader>
-					<CardTitle level={2} id="storage-backups" class="text-base">
-						Back up now and restore
-					</CardTitle>
-				</CardHeader>
-				<CardContent class="divide-y">
-					{#if unhealthyBackupProviders.length > 0}
-						<Alert role="status" variant="warning" class="mb-3">
-							<CircleAlert aria-hidden="true" />
-							<AlertTitle class="line-clamp-none">
-								{unhealthyBackupProviders.length === 1
-									? '1 backup needs attention.'
-									: `${unhealthyBackupProviders.length} backups need attention.`}
-							</AlertTitle>
-							<AlertDescription class="text-foreground!">
-								Your backups may not reach {new Intl.ListFormat('en', {
-									type: 'conjunction'
-								}).format(unhealthyBackupProviders.map(p => p.displayName))} until you fix {unhealthyBackupProviders.length ===
-								1
-									? 'it'
-									: 'them'} under Your storage.
-							</AlertDescription>
-						</Alert>
-					{/if}
+			<div class="space-y-6">
+				<Card variant="section" role="region" aria-labelledby="storage-backups">
+					<CardHeader>
+						<CardTitle level={2} id="storage-backups" class="text-base">Backups</CardTitle>
+					</CardHeader>
+					<CardContent class="divide-y">
+						{#if unhealthyBackupProviders.length > 0}
+							<Alert role="status" variant="warning" class="mb-3">
+								<CircleAlert aria-hidden="true" />
+								<AlertTitle class="line-clamp-none">
+									{unhealthyBackupProviders.length === 1
+										? '1 backup needs attention.'
+										: `${unhealthyBackupProviders.length} backups need attention.`}
+								</AlertTitle>
+								<AlertDescription class="text-foreground!">
+									Your backups may not reach {new Intl.ListFormat('en', {
+										type: 'conjunction'
+									}).format(unhealthyBackupProviders.map(p => p.displayName))} until you fix {unhealthyBackupProviders.length ===
+									1
+										? 'it'
+										: 'them'} under Your storage.
+								</AlertDescription>
+							</Alert>
+						{/if}
 
-					<div class="flex items-center justify-between gap-4 py-3 first:pt-0">
-						<div class="min-w-0">
-							<p class="font-medium">Back up now</p>
-							<p id="backup-now-hint" class="text-sm text-muted-foreground">
-								{#if backupProviderCount > 0}
-									Sends a copy to all storage with backups on. Last backup: {lastBackupText}
-								{:else if canBackUpNow}
-									Backups are off for all storage. You can still send one backup now.
-								{:else if providers.length > 0}
-									Turn on backups for one of your storage providers first.
-								{:else}
-									Add storage first, then turn on its backups.
-								{/if}
-							</p>
-						</div>
-						<Button
-							onclick={() => onBackupNow?.()}
-							disabled={!(backupProviderCount > 0 || canBackUpNow)}
-							aria-describedby="backup-now-hint"
-						>
-							<RefreshCw aria-hidden="true" />
-							Back up now
-						</Button>
-					</div>
-
-					{#if backupProviderCount > 0}
-						<div class="flex items-center justify-between gap-4 py-3">
+						<div class="flex items-center justify-between gap-4 py-3 first:pt-0">
 							<div class="min-w-0">
-								<label for="inactivity-minutes" class="font-medium">Back up automatically</label>
-								<p class="text-sm text-muted-foreground">After this long without changes</p>
+								<p class="font-medium">Back up now</p>
+								<p id="backup-now-hint" class="text-sm text-muted-foreground">
+									{#if backupProviderCount > 0}
+										Sends a copy to all storage with backups on. Last backup: {lastBackupText}
+									{:else if canBackUpNow}
+										Backups are off for all storage. You can still send one backup now.
+									{:else if providers.length > 0}
+										Turn on backups for one of your storage providers first.
+									{:else}
+										Add storage first, then turn on its backups.
+									{/if}
+								</p>
 							</div>
-							<Select.Root
-								type="single"
-								value={syncInactivityMinutes.toString()}
-								onValueChange={v => {
-									if (!v || parseInt(v) === syncInactivityMinutes) return;
-									syncInactivityMinutes = parseInt(v);
-									onSyncInactivityChange?.();
-								}}
+							<Button
+								onclick={() => onBackupNow?.()}
+								disabled={!(backupProviderCount > 0 || canBackUpNow)}
+								aria-describedby="backup-now-hint"
 							>
-								<Select.Trigger id="inactivity-minutes" class="w-auto shrink-0">
-									{syncInactivityMinutes}
-									{syncInactivityMinutes === 1 ? 'minute' : 'minutes'}
-								</Select.Trigger>
-								<Select.Content>
-									<Select.Item value="1" label="1 minute">1 minute</Select.Item>
-									<Select.Item value="2" label="2 minutes">2 minutes</Select.Item>
-									<Select.Item value="5" label="5 minutes">5 minutes</Select.Item>
-									<Select.Item value="10" label="10 minutes">10 minutes</Select.Item>
-									<Select.Item value="15" label="15 minutes">15 minutes</Select.Item>
-									<Select.Item value="30" label="30 minutes">30 minutes</Select.Item>
-								</Select.Content>
-							</Select.Root>
+								<RefreshCw aria-hidden="true" />
+								Back up now
+							</Button>
 						</div>
-					{/if}
 
-					<div class="flex items-center justify-between gap-4 pt-3">
-						<div class="min-w-0">
-							<p class="font-medium">Restore</p>
-							<p class="text-sm text-muted-foreground">Bring your data back from a backup file</p>
-						</div>
-						<Button variant="outline" onclick={() => onRestore?.()}>
-							<Upload aria-hidden="true" />
-							Restore…
-						</Button>
-					</div>
-				</CardContent>
-			</Card>
+						{#if backupProviderCount > 0}
+							<div class="flex items-center justify-between gap-4 py-3">
+								<div class="min-w-0">
+									<label for="inactivity-minutes" class="font-medium">Back up automatically</label>
+									<p class="text-sm text-muted-foreground">After this long without changes</p>
+								</div>
+								<Select.Root
+									type="single"
+									value={syncInactivityMinutes.toString()}
+									onValueChange={v => {
+										if (!v || parseInt(v) === syncInactivityMinutes) return;
+										syncInactivityMinutes = parseInt(v);
+										onSyncInactivityChange?.();
+									}}
+								>
+									<Select.Trigger id="inactivity-minutes" class="w-auto shrink-0">
+										{syncInactivityMinutes}
+										{syncInactivityMinutes === 1 ? 'minute' : 'minutes'}
+									</Select.Trigger>
+									<Select.Content>
+										<Select.Item value="1" label="1 minute">1 minute</Select.Item>
+										<Select.Item value="2" label="2 minutes">2 minutes</Select.Item>
+										<Select.Item value="5" label="5 minutes">5 minutes</Select.Item>
+										<Select.Item value="10" label="10 minutes">10 minutes</Select.Item>
+										<Select.Item value="15" label="15 minutes">15 minutes</Select.Item>
+										<Select.Item value="30" label="30 minutes">30 minutes</Select.Item>
+									</Select.Content>
+								</Select.Root>
+							</div>
+						{/if}
+					</CardContent>
+				</Card>
+
+				{@render restoreSection()}
+			</div>
 		</div>
 	{/if}
 </div>
+
+{#snippet restoreSection()}
+	<Card
+		variant="section"
+		role="region"
+		aria-labelledby="storage-restore-title"
+		id="storage-restore"
+		bind:ref={restoreCard}
+		tabindex={-1}
+		class="scroll-mt-24 outline-none"
+	>
+		<CardHeader>
+			<CardTitle level={2} id="storage-restore-title" class="text-base">Restore</CardTitle>
+		</CardHeader>
+		<CardContent>
+			<div class="flex items-center justify-between gap-4">
+				<div class="min-w-0">
+					<p class="font-medium">Restore from a backup</p>
+					<p id="restore-hint" class="text-sm text-muted-foreground">
+						From an exported ZIP or your storage. Restoring can replace the data you have now; you
+						choose merge or replace before anything changes.
+					</p>
+				</div>
+				<Button
+					variant="outline"
+					class="text-destructive"
+					onclick={() => onRestore?.()}
+					aria-describedby="restore-hint"
+				>
+					<Upload aria-hidden="true" />
+					Restore…
+				</Button>
+			</div>
+		</CardContent>
+	</Card>
+{/snippet}
 
 <ConfirmDialog
 	bind:open={deleteConfirmOpen}

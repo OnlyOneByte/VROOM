@@ -641,8 +641,7 @@ docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d
 What moves is each account's own data, through the in-app backup:
 
 1. On the SQLite instance, each person exports their data: Settings → **Your data** →
-   **Export everything** → **Export** (or the same card on the Profile page). That saves a ZIP of
-   CSV files.
+   **Export everything** → **Export**. That saves a ZIP of CSV files.
 2. Start the backend on Postgres and have each person sign in, creating their account again.
 3. Each person reconnects the same storage accounts they used before, in Settings → **Backups and
    storage** (the same Google account, or the same S3 endpoint and bucket).

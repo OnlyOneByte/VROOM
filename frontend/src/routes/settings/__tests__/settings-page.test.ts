@@ -71,9 +71,6 @@ vi.mock('#lib/components/settings/cards/CalendarFeedCard.svelte', async () => ({
 }));
 vi.mock('#lib/components/settings/cards/StorageProvidersCard.svelte', stub);
 vi.mock('#lib/components/settings/cards/ModelProvidersCard.svelte', stub);
-vi.mock('#lib/components/settings/cards/MigrateFromTrackerCard.svelte', async () => ({
-	default: (await import('./MigrateStub.svelte')).default
-}));
 vi.mock('#lib/components/settings/storage-provider/backup/BackupDialog.svelte', stub);
 vi.mock('#lib/components/settings/storage-provider/backup/RestoreDialog.svelte', stub);
 
@@ -318,23 +315,21 @@ describe('Settings page loading', () => {
 		expect(grid?.className).toMatch(/(^|\s)grid-cols-1(\s|$)/);
 	});
 
-	test('Your data holds the import tool and the one Export button', async () => {
-		await mount();
-		const data = screen.getByRole('region', { name: 'Your data' });
-		expect(data).toContainElement(screen.getByTestId('stub-migrate'));
-		expect(within(data).getByRole('button', { name: 'Export' })).toBeInTheDocument();
-	});
-
-	test('Restore from a file sits beside Export and opens the restore dialog', async () => {
+	test('Your data holds the one Export button, with no import tool or Restore of its own', async () => {
 		await mount();
 		const data = within(screen.getByRole('region', { name: 'Your data' }));
-		expect(data.getByText('Restore from a file')).toBeInTheDocument();
-		expect(screen.queryByTestId('stub-open')).toBeNull();
+		expect(data.getAllByRole('button')).toEqual([data.getByRole('button', { name: 'Export' })]);
+		expect(data.queryByText('Import CSV')).toBeNull();
+		expect(data.queryByRole('button', { name: 'Restore…' })).toBeNull();
+	});
 
-		await fireEvent.click(data.getByRole('button', { name: 'Restore…' }));
-		await settle();
-
-		expect(screen.getByTestId('stub-open')).toBeInTheDocument();
+	test('Your data points to Restore in Backups and storage', async () => {
+		await mount();
+		const data = within(screen.getByRole('region', { name: 'Your data' }));
+		expect(data.getByRole('link', { name: 'Restore in Backups and storage' })).toHaveAttribute(
+			'href',
+			'/settings/storage#storage-restore'
+		);
 	});
 
 	test('the Include photos note says what leaving photos out means', async () => {
@@ -352,11 +347,34 @@ describe('Settings page loading', () => {
 		).toBeInTheDocument();
 	});
 
-	test('the demo garage has no Restore row', async () => {
+	test('the #settings-data link lands on Your data once settings have loaded', async () => {
+		const scrollIntoView = vi.fn();
+		const realScroll = Element.prototype.scrollIntoView;
+		Element.prototype.scrollIntoView = scrollIntoView;
+		vi.stubGlobal(
+			'ResizeObserver',
+			class {
+				observe() {}
+				disconnect() {}
+			}
+		);
+		history.replaceState(null, '', '#settings-data');
+		try {
+			await mount();
+			const data = screen.getByRole('region', { name: 'Your data' });
+			expect(data).toHaveFocus();
+			expect(scrollIntoView.mock.contexts[0]).toBe(data);
+		} finally {
+			history.replaceState(null, '', location.pathname);
+			vi.unstubAllGlobals();
+			Element.prototype.scrollIntoView = realScroll;
+		}
+	});
+
+	test('the demo garage has no pointer to Restore', async () => {
 		authStore.setUser({ ...USER, demo: true, email: 'demo-garage@vroom.invalid' });
 		await mount();
-		const data = within(screen.getByRole('region', { name: 'Your data' }));
-		expect(data.queryByText('Restore from a file')).toBeNull();
+		expect(screen.queryByTestId('settings-restore-pointer')).toBeNull();
 	});
 
 	test('the app, notifications and calendar have a section of their own, apart from Your data', async () => {

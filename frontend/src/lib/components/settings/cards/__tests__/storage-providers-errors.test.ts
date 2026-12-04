@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { UserProviderInfo } from '#lib/types/index.ts';
 import { ApiError } from '#lib/utils/error-handling.ts';
@@ -113,6 +113,17 @@ describe('Storage Providers card errors read as plain sentences', () => {
 		expect(await screen.findByText(/No storage yet/)).toBeInTheDocument();
 		expect(screen.queryByText("Couldn't load your storage")).toBeNull();
 		await waitFor(() => expect(screen.getAllByRole('button')[0]).toHaveFocus());
+	});
+
+	test('a failed load still offers Restore, so an exported ZIP can come back', async () => {
+		getSettings.mockRejectedValue(new ApiError('boom', 500));
+		const onRestore = vi.fn();
+		render(StorageProvidersCard, { props: { onRestore } });
+
+		expect(await screen.findByText("Couldn't load your storage")).toBeInTheDocument();
+		const restoreCard = screen.getByRole('region', { name: 'Restore' });
+		await fireEvent.click(within(restoreCard).getByRole('button', { name: 'Restore…' }));
+		expect(onRestore).toHaveBeenCalledOnce();
 	});
 
 	test('a failed Retry keeps focus on the new Retry', async () => {

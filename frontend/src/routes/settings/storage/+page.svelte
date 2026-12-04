@@ -291,7 +291,7 @@
 			Want a copy on your own computer?
 			<a
 				href="{resolve(routes.settings)}#settings-data"
-				class="font-semibold text-accent-ink underline-offset-4 hover:underline"
+				class="font-semibold text-foreground underline underline-offset-4"
 			>
 				Export all your data from Settings
 			</a>

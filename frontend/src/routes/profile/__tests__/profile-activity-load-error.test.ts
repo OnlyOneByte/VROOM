@@ -17,9 +17,7 @@ vi.mock('#lib/services/api-client.ts', () => ({
 	apiClient: { get: vi.fn() },
 	getApiBaseUrl: () => 'https://api.example/api/v1'
 }));
-vi.mock('#lib/stores/settings.svelte.ts', () => ({
-	settingsStore: { settings: null, downloadBackup: vi.fn() }
-}));
+vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('#lib/components/profile/account-activity-card.svelte', async importOriginal => {
 	mocks.requested += 1;
 	if (mocks.fails) throw new Error('chunk failed to load');

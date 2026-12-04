@@ -22,7 +22,6 @@ vi.mock('#lib/components/settings/cards/PwaInstallCard.svelte', stub);
 vi.mock('#lib/components/settings/cards/CalendarFeedCard.svelte', stub);
 vi.mock('#lib/components/settings/cards/StorageProvidersCard.svelte', stub);
 vi.mock('#lib/components/settings/cards/ModelProvidersCard.svelte', stub);
-vi.mock('#lib/components/settings/cards/MigrateFromTrackerCard.svelte', stub);
 vi.mock('#lib/components/settings/cards/CommunityStatsCard.svelte', () => {
 	throw new TypeError('Failed to fetch dynamically imported module');
 });
