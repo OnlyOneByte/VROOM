@@ -21,9 +21,6 @@
 
 	import { LoaderCircle } from '@lucide/svelte';
 
-	import { reminderApi } from '#lib/services/reminder-api.ts';
-	import { userTimeZone } from '#lib/services/analytics-api.ts';
-	import { maybeTriggerRecurringExpenses } from '#lib/utils/reminder-helpers.ts';
 	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import { themeStore } from '#lib/stores/theme.svelte.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
@@ -65,6 +62,10 @@
 		const userId = authState.user?.id;
 		if (!userId || recurringTriggeredFor === userId) return;
 		recurringTriggeredFor = userId;
+		const [{ maybeTriggerRecurringExpenses }, { reminderApi }] = await Promise.all([
+			import('#lib/utils/reminder-helpers.ts'),
+			import('#lib/services/reminder-api.ts')
+		]);
 		await maybeTriggerRecurringExpenses({
 			isAuthed: authState.isAuthenticated,
 			isOnline: onlineStatus.current,
@@ -83,7 +84,12 @@
 	let webManifestLink = $derived(pwaInfo ? pwaInfo.webManifest.linkTag : '');
 
 	onMount(() => {
-		const timeZoneTimer = setTimeout(userTimeZone);
+		const timeZoneTimer = setTimeout(() =>
+			import('#lib/services/analytics-api.ts').then(
+				module => module.userTimeZone(),
+				() => {}
+			)
+		);
 		return () => clearTimeout(timeZoneTimer);
 	});
 

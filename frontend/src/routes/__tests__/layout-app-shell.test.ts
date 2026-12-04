@@ -17,6 +17,8 @@ vi.mock('$app/state', () => ({
 }));
 vi.mock('$app/navigation', () => ({ goto, afterNavigate: vi.fn(), beforeNavigate: vi.fn() }));
 vi.mock('virtual:pwa-info', () => ({ pwaInfo: undefined }));
+const maybeTriggerRecurringExpenses = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock('#lib/utils/reminder-helpers.ts', () => ({ maybeTriggerRecurringExpenses }));
 vi.mock('#lib/utils/sync/sync-manager.ts', () => {
 	const store = <T>(value: T) => ({
 		get current() {
@@ -186,6 +188,23 @@ describe('the root layout paints the app shell without waiting on /auth/me', () 
 		await waitFor(() => expect(screen.getByText('Page content')).toBeInTheDocument());
 		expect(screen.getByRole('link', { name: 'Skip to content' })).toBeInTheDocument();
 		expect(screen.queryByText('Loading VROOM...')).toBeNull();
+	});
+
+	it('still runs the recurring-expense check once for the signed-in user, loaded after the shell', async () => {
+		const carol: User = { ...alice, id: 'carol', email: 'carol@example.com', displayName: 'Carol' };
+		localStorage.setItem('vroom_last_user', JSON.stringify(carol));
+		mockFetch.mockImplementation(() => Promise.resolve(meOk(carol)));
+		const forCarol = () =>
+			maybeTriggerRecurringExpenses.mock.calls.filter(
+				call => (call as unknown as [{ userId: string }])[0].userId === 'carol'
+			);
+
+		render(Layout, { children: pageContent });
+
+		await waitFor(() => expect(forCarol()).toHaveLength(1));
+		expect(forCarol()[0]?.[0]).toEqual(
+			expect.objectContaining({ isAuthed: true, trigger: expect.any(Function) })
+		);
 	});
 
 	it('ends on /auth when the remembered session has expired', async () => {
