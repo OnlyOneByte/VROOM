@@ -12,7 +12,18 @@ const serverRules = vi.hoisted(() => vi.fn<() => Promise<PackedRules>>());
 vi.mock('#lib/services/admin-api.ts', () => ({ adminApi: admin }));
 vi.mock('#lib/services/signup-api.ts', () => ({ signupApi: { serverRules } }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
-vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/admin/audit') } }));
+const nav = vi.hoisted(() => ({
+	url: new URL('http://localhost/admin/audit'),
+	goto: vi.fn((_url: string, _options?: object) => Promise.resolve())
+}));
+vi.mock('$app/state', () => ({
+	page: {
+		get url() {
+			return nav.url;
+		}
+	}
+}));
+vi.mock('$app/navigation', () => ({ goto: nav.goto }));
 
 const AuditPage = (await import('../+page.svelte')).default;
 
@@ -43,6 +54,8 @@ const PERSON = {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	nav.url = new URL('http://localhost/admin/audit');
+	history.replaceState(null, '', '/admin/audit');
 	serverRules.mockResolvedValue(rules('server.audit.read', 'server.users.read'));
 	admin.listAccounts.mockResolvedValue([PERSON]);
 	admin.listAudit.mockResolvedValue({ events: [event('e1')], next: null });
@@ -103,6 +116,32 @@ describe('Audit log page', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
 		expect(admin.listAudit).toHaveBeenLastCalledWith(
 			expect.objectContaining({ action: 'account.disabled', before: 'f:1' })
+		);
+		expect(nav.goto).toHaveBeenLastCalledWith('/admin/audit?action=account.disabled', {
+			replace: true,
+			reset: false
+		});
+	});
+
+	test('opens with the filters the URL names, and ignores ones it does not know', async () => {
+		nav.url = new URL(
+			'http://localhost/admin/audit?action=account.disabled&actor=alex&until=2026-03-01'
+		);
+		render(AuditPage);
+		await screen.findByTestId('audit-list');
+		expect(admin.listAudit).toHaveBeenCalledWith(
+			expect.objectContaining({ action: 'account.disabled', actor: 'alex' })
+		);
+		expect(admin.listAudit.mock.calls[0]?.[0].until).toBeTypeOf('number');
+		expect(nav.goto).not.toHaveBeenCalled();
+		cleanup();
+
+		admin.listAudit.mockClear();
+		nav.url = new URL('http://localhost/admin/audit?action=nope&until=soon');
+		render(AuditPage);
+		await screen.findByTestId('audit-list');
+		expect(admin.listAudit).toHaveBeenCalledWith(
+			expect.objectContaining({ action: undefined, until: undefined })
 		);
 	});
 

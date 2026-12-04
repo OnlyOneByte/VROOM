@@ -1,6 +1,9 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
+	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
+	import { replaceQuery } from '#lib/utils/url-state.ts';
 	import { Plus, Search } from '@lucide/svelte';
 	import AdminShell from '#lib/components/admin/AdminShell.svelte';
 	import ManageAccountSheet from '#lib/components/admin/ManageAccountSheet.svelte';
@@ -48,8 +51,24 @@
 	let canManage = $state(false);
 	let canApprove = $state(false);
 	let canManageRoles = $state(false);
-	let query = $state('');
-	let filter = $state<AccountFilter>('all');
+	const opened = page.url.searchParams;
+	let query = $state(opened.get('q')?.trim() ?? '');
+	let filter = $state<AccountFilter>(
+		FILTERS.find(option => option.value === opened.get('show'))?.value ?? 'all'
+	);
+	const URL_WRITE_DELAY_MS = 300;
+	const listParams = () => ({ q: query.trim() || null, show: filter === 'all' ? null : filter });
+	let paramsWritten = JSON.stringify(untrack(listParams));
+	$effect(() => {
+		const params = listParams();
+		const key = JSON.stringify(params);
+		if (key === paramsWritten) return;
+		const timer = setTimeout(() => {
+			paramsWritten = key;
+			void replaceQuery(params);
+		}, URL_WRITE_DELAY_MS);
+		return () => clearTimeout(timer);
+	});
 	let managingId = $state<string | null>(null);
 	let rejecting = $state<ServerAccount | null>(null);
 	let rejectOpen = $state(false);

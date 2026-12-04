@@ -1,6 +1,9 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
+	import { page } from '$app/state';
 	import { ListFilter, LoaderCircle } from '@lucide/svelte';
+	import { replaceQuery } from '#lib/utils/url-state.ts';
 	import AdminShell from '#lib/components/admin/AdminShell.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import DatePicker from '#lib/components/common/date-picker.svelte';
@@ -35,10 +38,29 @@
 	let loadError = $state<string | null>(null);
 	let loadingMore = $state(false);
 	let people = $state<ServerAccount[]>([]);
-	let action = $state(ANY);
-	let actor = $state(ANY);
-	let until = $state<string | undefined>(undefined);
+	const opened = page.url.searchParams;
+	const openedAction = opened.get('action') ?? '';
+	const openedUntil = opened.get('until') ?? '';
+	let action = $state(Object.hasOwn(AUDIT_ACTION_LABELS, openedAction) ? openedAction : ANY);
+	let actor = $state(opened.get('actor')?.trim() || ANY);
+	let until = $state<string | undefined>(
+		/^\d{4}-\d{2}-\d{2}$/.test(openedUntil) ? openedUntil : undefined
+	);
 	let started = $state(false);
+
+	const filterParams = () => ({
+		action: action === ANY ? null : action,
+		actor: actor === ANY ? null : actor,
+		until: until ?? null
+	});
+	let paramsWritten = JSON.stringify(untrack(filterParams));
+	$effect(() => {
+		const params = filterParams();
+		const key = JSON.stringify(params);
+		if (key === paramsWritten) return;
+		paramsWritten = key;
+		void replaceQuery(params);
+	});
 
 	let query = $derived<AuditQuery>({
 		action: action === ANY ? undefined : action,
