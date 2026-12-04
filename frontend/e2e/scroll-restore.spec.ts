@@ -90,4 +90,23 @@ test.describe('Scroll on Back', () => {
 		await expect(page.getByTestId('trip-card-trip-100')).toHaveCount(0);
 		expect(await page.evaluate(() => window.scrollY)).toBe(0);
 	});
+
+	test("Back to a car's Trips tab brings back the loaded trips and the place", async ({ page }) => {
+		await page.goto('/vehicles');
+		await followInAppLink(page, `/vehicles/${VEHICLE_CAMRY.id}?tab=trips`);
+		const trips = page.getByTestId('vehicle-trips');
+		await expect(trips.getByText('Office 0 → Client 0')).toBeVisible();
+		await trips.getByRole('button', { name: 'Load more trips' }).click();
+		const row = trips.getByText('Office 140 → Client 140');
+		await row.scrollIntoViewIfNeeded();
+		const where = await page.evaluate(() => window.scrollY);
+
+		await followInAppLink(page, '/vehicles');
+		await expect(page.getByRole('heading', { level: 1, name: 'Garage' })).toBeVisible();
+
+		await page.goBack();
+		await expect(trips.getByText('Office 149 → Client 149')).toBeAttached();
+		await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(where - 40);
+		await expect(row).toBeInViewport();
+	});
 });
