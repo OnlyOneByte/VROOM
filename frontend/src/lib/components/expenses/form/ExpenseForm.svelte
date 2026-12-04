@@ -468,7 +468,7 @@
 				compact
 				data-testid="notes-fields-load-error"
 				title="Couldn't load notes and tags"
-				message="Check your connection and try again."
+				message={notesFields.message}
 				onRetry={notesFields.retry}
 				onRecovered={() => document.getElementById('description')?.focus()}
 			/>

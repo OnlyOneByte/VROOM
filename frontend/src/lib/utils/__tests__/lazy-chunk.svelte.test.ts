@@ -50,6 +50,25 @@ describe('lazyChunk', () => {
 		expect(load).toHaveBeenCalledTimes(3);
 	});
 
+	test('after two failed retries the message suggests a reload, and a load resets it', async () => {
+		const load = vi
+			.fn<() => Promise<{ default: string }>>()
+			.mockImplementationOnce(missing)
+			.mockImplementationOnce(missing)
+			.mockImplementationOnce(missing)
+			.mockResolvedValue({ default: 'card' });
+		const chunk = lazyChunk(load, "Couldn't load the card");
+		await expect(chunk.promise).rejects.toThrow();
+		expect(chunk.message).toBe('Check your connection and try again.');
+
+		await chunk.retry();
+		expect(chunk.message).toBe('Check your connection and try again.');
+		await chunk.retry();
+		expect(chunk.message).toMatch(/Reload the page/);
+		await chunk.retry();
+		expect(chunk.message).toBe('Check your connection and try again.');
+	});
+
 	test('open runs the callback once loaded, or shows a toast and leaves it closed', async () => {
 		const opened = vi.fn();
 		const failing = lazyChunk(missing, "Couldn't open the dialog");
