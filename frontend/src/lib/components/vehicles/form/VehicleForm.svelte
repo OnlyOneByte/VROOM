@@ -2,7 +2,7 @@
 	import { focusFirstProblem } from '#lib/utils/focus.ts';
 	import { onMount, untrack } from 'svelte';
 	import { goto, refreshAll } from '$app/navigation';
-	import { keepDraftOnBack } from '#lib/utils/back-draft.ts';
+	import { keepDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import { resolve } from '$app/paths';
 	import { routes, paramRoutes } from '#lib/routes.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';

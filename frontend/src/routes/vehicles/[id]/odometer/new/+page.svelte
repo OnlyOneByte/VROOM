@@ -5,7 +5,7 @@
 	import { page } from '$app/state';
 	import PageHeader from '#lib/components/common/page-header.svelte';
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
-	import { keepDraftOnBack } from '#lib/utils/back-draft.ts';
+	import { keepDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import { onMount } from 'svelte';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import {
