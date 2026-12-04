@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { IdempotencyRecord, LimitStore, RateWindow } from './limit-store';
 
 export interface RedisCommands {
@@ -31,6 +32,8 @@ export const HIT_SCRIPT = [
   'return {count, left}',
 ].join('\n');
 
+export const HIT_SCRIPT_SHA = createHash('sha1').update(HIT_SCRIPT).digest('hex');
+
 export class RedisLimitStore implements LimitStore {
   constructor(
     private readonly redis: RedisCommands,
@@ -38,12 +41,11 @@ export class RedisLimitStore implements LimitStore {
   ) {}
 
   async hit(key: string, windowMs: number, now: number): Promise<RateWindow> {
-    const reply = await this.redis.send('EVAL', [
-      HIT_SCRIPT,
-      '1',
-      `${this.prefix}rate:${key}`,
-      String(windowMs),
-    ]);
+    const args = ['1', `${this.prefix}rate:${key}`, String(windowMs)];
+    const reply = await this.redis.send('EVALSHA', [HIT_SCRIPT_SHA, ...args]).catch((error) => {
+      if (!String(error instanceof Error ? error.message : error).includes('NOSCRIPT')) throw error;
+      return this.redis.send('EVAL', [HIT_SCRIPT, ...args]);
+    });
     const [count, left] = reply as [number, number];
     return { count: Number(count), resetTime: now + Number(left) };
   }

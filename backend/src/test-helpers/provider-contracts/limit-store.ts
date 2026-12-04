@@ -1,8 +1,9 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import type { IdempotencyRecord, LimitStore } from '../../middleware/limit-store';
 
-const SHORT_MS = 1_000;
-const PAST_SHORT_MS = 1_300;
+export type ContractClock = 'controlled' | 'real';
+
+const START = new Date('2024-01-01T00:00:00.000Z');
 const CLOCK_SLACK_MS = 250;
 
 function record(fingerprint = 'fingerprint'): IdempotencyRecord {
@@ -15,9 +16,29 @@ function record(fingerprint = 'fingerprint'): IdempotencyRecord {
   };
 }
 
-export function describeLimitStoreContract(name: string, create: () => LimitStore): void {
+export function describeLimitStoreContract(
+  name: string,
+  create: () => LimitStore,
+  clock: ContractClock = 'controlled'
+): void {
+  const shortMs = clock === 'real' ? 3_000 : 1_000;
+  const advance =
+    clock === 'real'
+      ? (ms: number) => Bun.sleep(ms)
+      : async (ms: number) => {
+          setSystemTime(new Date(Date.now() + ms));
+        };
+
   describe(`${name} limit store contract`, () => {
     const key = (label: string) => `${label}-${crypto.randomUUID()}`;
+    if (clock === 'controlled') {
+      beforeEach(() => {
+        setSystemTime(START);
+      });
+      afterEach(() => {
+        setSystemTime();
+      });
+    }
 
     test('the first hit opens a window of the given length', async () => {
       const now = Date.now();
@@ -30,6 +51,7 @@ export function describeLimitStoreContract(name: string, create: () => LimitStor
       const store = create();
       const k = key('count');
       const first = await store.hit(k, 60_000, Date.now());
+      await advance(100);
       await store.hit(k, 60_000, Date.now());
       const third = await store.hit(k, 60_000, Date.now());
       expect(third.count).toBe(3);
@@ -58,10 +80,10 @@ export function describeLimitStoreContract(name: string, create: () => LimitStor
     test('once the window has passed, the next hit opens a new one', async () => {
       const store = create();
       const k = key('expire');
-      await store.hit(k, SHORT_MS, Date.now());
-      await store.hit(k, SHORT_MS, Date.now());
-      await Bun.sleep(PAST_SHORT_MS);
-      expect((await store.hit(k, SHORT_MS, Date.now())).count).toBe(1);
+      await store.hit(k, shortMs, Date.now());
+      await store.hit(k, shortMs, Date.now());
+      await advance(shortMs + 300);
+      expect((await store.hit(k, shortMs, Date.now())).count).toBe(1);
     });
 
     test('an idempotency key nobody stored reads as missing', async () => {
@@ -88,9 +110,9 @@ export function describeLimitStoreContract(name: string, create: () => LimitStor
     test('an idempotency record is gone once its time to live has passed', async () => {
       const store = create();
       const k = key('ttl');
-      await store.setIdempotency(k, record(), SHORT_MS);
+      await store.setIdempotency(k, record(), shortMs);
       expect(await store.getIdempotency(k, Date.now())).toBeDefined();
-      await Bun.sleep(PAST_SHORT_MS);
+      await advance(shortMs + 300);
       expect(await store.getIdempotency(k, Date.now())).toBeUndefined();
     });
   });
