@@ -307,7 +307,7 @@
 					onSync={handleBackupExecute}
 				/>
 			{/if}
-		{/await}
+		{:catch}{/await}
 	{/if}
 
 	{#if restoreDialog}
@@ -321,6 +321,6 @@
 					onClose={() => {}}
 				/>
 			{/if}
-		{/await}
+		{:catch}{/await}
 	{/if}
 </div>

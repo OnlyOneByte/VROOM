@@ -60,5 +60,5 @@
 				onClose={() => {}}
 			/>
 		{/if}
-	{/await}
+	{:catch}{/await}
 {/if}
