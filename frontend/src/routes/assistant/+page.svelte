@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
+	import { keepDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import { Bot, Send, LoaderCircle, TriangleAlert } from '@lucide/svelte';
 	import { routes } from '#lib/routes.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -37,6 +38,12 @@
 
 	let messages = $state<ChatMessage[]>([]);
 	let input = $state('');
+	keepDraftOnBack({
+		id: 'assistant-message',
+		capture: () => input,
+		restore: typed => (input = typed),
+		saving: () => false
+	});
 	let isSending = $state(false);
 	let sendError = $state<string | null>(null);
 	let scrollEl = $state<HTMLDivElement | null>(null);
