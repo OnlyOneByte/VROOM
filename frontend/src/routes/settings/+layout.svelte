@@ -50,7 +50,7 @@
 >
 	<aside class={cn('space-y-4 lg:sticky lg:top-24', !isHub && 'mb-6 lg:mb-0')}>
 		{#await aside}
-			<div class="h-11" aria-hidden="true" data-testid="settings-aside-loading"></div>
+			<div class="h-11.5" aria-hidden="true" data-testid="settings-aside-loading"></div>
 		{:then { default: SettingsAside }}
 			<SettingsAside {isHub} />
 		{:catch}

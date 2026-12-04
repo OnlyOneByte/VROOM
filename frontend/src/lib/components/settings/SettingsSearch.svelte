@@ -65,7 +65,7 @@
 			role="combobox"
 			autocomplete="off"
 			placeholder="Search settings"
-			class="h-11 pl-9"
+			class="pl-9"
 			aria-expanded={expanded}
 			aria-controls="{uid}-results"
 			aria-autocomplete="list"
