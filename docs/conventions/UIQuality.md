@@ -102,10 +102,16 @@ or colours.
 - One `<h1>` per page, rendered by `PageHeader`. Don't hand-roll one, and don't put an icon in
   it — icons belong on cards and nav, not the page title.
 - **Which title style.** A top-level page, one you reach from the nav (Dashboard, Expenses,
-  Garage, a car, Analytics, Reminders, Insurance, Trips, Assistant, Settings, Profile, Admin),
+  Garage, a car, Analytics, Reminders, Insurance, Trips, Assistant, Settings, Admin),
   uses `variant="display"`: it carries the brand. A form or a sub-page (add or edit anything,
-  Settings › AI helpers, Settings › Backups and storage) uses the default.
+  and every Settings section: Account, Look and units, Your data, Connections, AI helpers,
+  Backups and storage) uses the default, through `SettingsPageHeader`.
   `page-title-style.test.ts` checks both lists.
+- **Settings is a hub.** `/settings` lists the sections with a one-line summary of each, and
+  every section is its own route under `/settings/<section>`. From `lg` the list stays on the
+  left beside the open section; below `lg` the hub is the list and a section has a back button.
+  The search above the list finds any setting by name or synonym
+  (`settings-search-index.ts`); a new setting gets an entry there and an `id` to land on.
 - **Title by noun.** The title names the page ("Garage", "Analytics"). Counts and the current tab
   go in the description or the tabs, never in the `h1`.
 - **No label above the title.** `PageHeader` has no eyebrow. Put what an eyebrow would say

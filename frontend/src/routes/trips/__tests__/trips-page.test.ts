@@ -227,7 +227,7 @@ describe('trips page list', () => {
 		expect(card.textContent).not.toContain('$');
 		expect(
 			within(card).getByRole('link', { name: 'Set a mileage rate to see what it’s worth' })
-		).toHaveAttribute('href', '/settings#business-mileage-rate');
+		).toHaveAttribute('href', '/settings/display#business-mileage-rate');
 	});
 
 	test('with a mileage rate there is no prompt to set one', async () => {

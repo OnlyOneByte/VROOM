@@ -121,7 +121,7 @@
 		{ name: 'Trips', href: routes.trips, icon: MapPin },
 		{ name: 'Assistant', href: routes.assistant, icon: Bot },
 		{ name: 'Settings', href: routes.settings, icon: Settings },
-		{ name: 'Profile', href: routes.profile, icon: User }
+		{ name: 'Account', href: routes.settingsAccount, icon: User }
 	] as const;
 	const adminItem = { name: 'Admin', href: routes.admin, icon: UserCog } as const;
 
@@ -251,15 +251,15 @@
 
 {#snippet avatar()}
 	<a
-		href={resolve(routes.profile)}
+		href={resolve(routes.settingsAccount)}
 		class="grid size-10 place-items-center rounded-full bg-surface text-[13px] font-semibold text-foreground ring-1 ring-inset ring-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-		title="Profile"
+		title="Account"
 	>
 		{#if initials}
-			{initials}<span class="sr-only"> Profile</span>
+			{initials}<span class="sr-only"> Account</span>
 		{:else}
 			<User class="h-4 w-4" aria-hidden="true" />
-			<span class="sr-only">Profile</span>
+			<span class="sr-only">Account</span>
 		{/if}
 	</a>
 {/snippet}

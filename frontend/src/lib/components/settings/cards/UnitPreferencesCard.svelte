@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
 	import * as Select from '#lib/components/ui/select/index.ts';
 	import Segmented from '#lib/components/common/Segmented.svelte';
 	import { Input } from '#lib/components/ui/input/index.ts';
@@ -11,7 +10,6 @@
 		minorUnitScale,
 		plainDecimal
 	} from '#lib/utils/formatters.ts';
-	import { landOn } from '#lib/utils/focus.ts';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card/index.ts';
 
@@ -41,7 +39,6 @@
 	}: Props = $props();
 
 	const RATE_ANCHOR = 'business-mileage-rate';
-	let rateInput = $state<HTMLInputElement | null>(null);
 	let rateDraft = $state('');
 	let rateEditing = $state(false);
 	let rateError = $state<string | null>(null);
@@ -79,12 +76,6 @@
 		businessMileageRate = value;
 		onRateChange?.();
 	}
-
-	let stopLanding: (() => void) | undefined;
-	onDestroy(() => stopLanding?.());
-	onMount(() => {
-		if (location.hash === `#${RATE_ANCHOR}` && rateInput) stopLanding = landOn(rateInput);
-	});
 
 	const DISTANCES: { value: Distance; label: string }[] = [
 		{ value: 'miles', label: 'Miles' },
@@ -209,7 +200,6 @@
 				<div class="w-full space-y-1 sm:w-32 sm:shrink-0">
 					<Input
 						id={RATE_ANCHOR}
-						bind:ref={rateInput}
 						bind:value={rateDraft}
 						inputmode="decimal"
 						autocomplete="off"

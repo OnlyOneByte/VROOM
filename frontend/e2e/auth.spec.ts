@@ -83,10 +83,13 @@ test.describe('Signed in', () => {
 		await expect(page).toHaveURL(/\/dashboard$/);
 	});
 
-	test('the profile page shows the signed-in identity', async ({ page }) => {
+	test('the old /profile link opens Settings › Account with the signed-in identity', async ({
+		page
+	}) => {
 		await page.goto('/profile');
 
-		await expect(page.getByRole('heading', { name: 'Profile' })).toBeVisible();
+		await expect(page).toHaveURL(/\/settings\/account$/);
+		await expect(page.getByRole('heading', { level: 1, name: 'Account' })).toBeVisible();
 		await expect(page.getByText(E2E_USER.displayName).first()).toBeVisible();
 		await expect(page.getByText(E2E_USER.email).first()).toBeVisible();
 	});

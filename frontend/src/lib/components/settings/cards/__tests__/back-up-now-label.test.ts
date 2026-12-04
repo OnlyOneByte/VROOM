@@ -99,26 +99,18 @@ describe('Back up now is one verb-form name for the cloud backup action', () => 
 		expect(onRestore).toHaveBeenCalledOnce();
 	});
 
-	test('the #storage-restore link lands on the Restore card once storage has loaded', async () => {
+	test('the Restore card is the #storage-restore target, and leaves landing to the settings layout so Back never jumps', async () => {
 		const scrollIntoView = vi.fn();
 		const realScroll = Element.prototype.scrollIntoView;
 		Element.prototype.scrollIntoView = scrollIntoView;
-		vi.stubGlobal(
-			'ResizeObserver',
-			class {
-				observe() {}
-				disconnect() {}
-			}
-		);
 		history.replaceState(null, '', '#storage-restore');
 		try {
 			render(StorageProvidersCard, { props: {} });
 			const restoreCard = await screen.findByRole('region', { name: 'Restore' });
-			expect(restoreCard).toHaveFocus();
-			expect(scrollIntoView.mock.contexts[0]).toBe(restoreCard);
+			expect(restoreCard).toHaveAttribute('tabindex', '-1');
+			expect(scrollIntoView).not.toHaveBeenCalled();
 		} finally {
 			history.replaceState(null, '', location.pathname);
-			vi.unstubAllGlobals();
 			Element.prototype.scrollIntoView = realScroll;
 		}
 	});

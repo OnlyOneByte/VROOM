@@ -263,7 +263,7 @@
   "frontend/src/lib/utils/units.ts: Must match backend/src/db/types.ts, which routes charge vs volume by it; a parity test guards drift.",
   "frontend/src/routes/+layout.svelte: Theme overrides must load after app.css, or non-default themes flash the default palette.",
   "frontend/src/routes/+layout.svelte: Viewport and theme-color belong in app.html: a copy here lands later and overrides it.",
-  "frontend/src/routes/profile/+page.svelte: Accounts section falls back to empty.",
+  "frontend/src/routes/settings/account/+page.svelte: Accounts section falls back to empty.",
   "frontend/src/routes/vehicles/[id]/odometer/new/+page.svelte: The soft warning is optional; ignore failures.",
   "frontend/vite.config.ts: shortcut: LayerChart calls d3-geo only when a chart has a map projection, which VROOM never sets, and takes one colour list from d3-scale-chromatic, so these stand-ins keep about 15 KB off the charts; drop an alias before using geo charts or another scheme.",
   "frontend/vite.config.ts: Vitest's default conditions omit 'browser'; without it inlined svelte loads its server entry, where mount() throws.",
