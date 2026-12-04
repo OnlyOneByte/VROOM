@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { describe, expect, test, vi } from 'vitest';
 import type { UserProviderInfo } from '#lib/types/index.ts';
 
@@ -74,13 +74,53 @@ const StorageProvidersCard = (await import('../StorageProvidersCard.svelte')).de
 const BackupDialog = (await import('../../storage-provider/backup/BackupDialog.svelte')).default;
 
 describe('Back up now is one verb-form name for the cloud backup action', () => {
-	test('the Back up now and restore button is Back up now', async () => {
+	test('the Back up now card button is Back up now', async () => {
 		const onBackupNow = vi.fn();
 		render(StorageProvidersCard, { props: { onBackupNow } });
 
 		await fireEvent.click(await screen.findByRole('button', { name: 'Back up now' }));
 		expect(onBackupNow).toHaveBeenCalledOnce();
 		expect(screen.queryByText(/Backup to Cloud|Backup Now|Back Up Now/)).toBeNull();
+	});
+
+	test('Restore has its own card apart from Back up now, says it can replace data, and opens restore', async () => {
+		const onRestore = vi.fn();
+		render(StorageProvidersCard, { props: { onRestore } });
+
+		const restoreCard = await screen.findByRole('region', { name: 'Restore' });
+		const backupCard = screen.getByRole('region', { name: 'Backups' });
+		expect(within(backupCard).queryByRole('button', { name: 'Restore…' })).toBeNull();
+		const restore = within(restoreCard).getByRole('button', { name: 'Restore…' });
+		expect(restore).toHaveAccessibleDescription(/can replace the data you have now/);
+		expect(restore.className).toMatch(/(^|\s)text-destructive(\s|$)/);
+		expect(restoreCard).toHaveAttribute('id', 'storage-restore');
+
+		await fireEvent.click(restore);
+		expect(onRestore).toHaveBeenCalledOnce();
+	});
+
+	test('the #storage-restore link lands on the Restore card once storage has loaded', async () => {
+		const scrollIntoView = vi.fn();
+		const realScroll = Element.prototype.scrollIntoView;
+		Element.prototype.scrollIntoView = scrollIntoView;
+		vi.stubGlobal(
+			'ResizeObserver',
+			class {
+				observe() {}
+				disconnect() {}
+			}
+		);
+		history.replaceState(null, '', '#storage-restore');
+		try {
+			render(StorageProvidersCard, { props: {} });
+			const restoreCard = await screen.findByRole('region', { name: 'Restore' });
+			expect(restoreCard).toHaveFocus();
+			expect(scrollIntoView.mock.contexts[0]).toBe(restoreCard);
+		} finally {
+			history.replaceState(null, '', location.pathname);
+			vi.unstubAllGlobals();
+			Element.prototype.scrollIntoView = realScroll;
+		}
 	});
 
 	test('the dialog title is Back up now and its confirm button names how many providers it reaches', async () => {

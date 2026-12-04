@@ -10,7 +10,7 @@
 	import { authApi } from '#lib/services/auth-api.ts';
 	import { getApiBaseUrl } from '#lib/services/api-client.ts';
 	import type { LinkedAuthProvider } from '#lib/types/index.ts';
-	import { LoaderCircle, TriangleAlert, CircleCheck, Check, X } from '@lucide/svelte';
+	import { LoaderCircle, TriangleAlert, CircleCheck, Check, X, ChevronRight } from '@lucide/svelte';
 	import {
 		Card,
 		CardContent,
@@ -23,7 +23,8 @@
 	import Input from '#lib/components/ui/input/input.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
-	import { settingsStore } from '#lib/stores/settings.svelte.ts';
+	import { resolve } from '$app/paths';
+	import { routes } from '#lib/routes.ts';
 	import FormLayout from '#lib/components/common/form-layout.svelte';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import SessionsCard from '#lib/components/profile/sessions-card.svelte';
@@ -198,21 +199,6 @@
 		if (browser) {
 			linkingProvider = providerId;
 			window.location.href = `${getApiBaseUrl()}/auth/link/${providerId}`;
-		}
-	}
-
-	let isExporting = $state(false);
-
-	async function handleExportData() {
-		isExporting = true;
-		try {
-			await settingsStore.downloadBackup();
-			appStore.showSuccess('Data export downloaded');
-		} catch (err) {
-			if (import.meta.env.DEV) console.error('Failed to export data:', err);
-			appStore.showError(`Couldn't export your data. ${userFacingErrorMessage(err)}`);
-		} finally {
-			isExporting = false;
 		}
 	}
 </script>
@@ -444,21 +430,20 @@
 			</CardHeader>
 			<CardContent>
 				<ul class="divide-y">
-					<li class="flex min-h-14 items-center justify-between gap-3 py-2">
-						<div class="min-w-0">
-							<p class="text-sm font-medium">Export everything</p>
-							<p class="text-sm text-muted-foreground">
-								A ZIP of your data as CSV. Photos aren't included.
-							</p>
-						</div>
-						<Button variant="outline" onclick={handleExportData} disabled={isExporting}>
-							{#if isExporting}
-								<LoaderCircle class="size-4 animate-spin" />
-								Exporting…
-							{:else}
-								Export
-							{/if}
-						</Button>
+					<li>
+						<a
+							href="{resolve(routes.settings)}#settings-data"
+							class="group flex min-h-14 items-center justify-between gap-3 rounded-md py-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+							data-testid="profile-export-link"
+						>
+							<span class="min-w-0">
+								<span class="block text-sm font-medium group-hover:underline">
+									Export everything
+								</span>
+								<span class="block text-sm text-muted-foreground">In Settings › Your data</span>
+							</span>
+							<ChevronRight class="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+						</a>
 					</li>
 					<li class="flex min-h-14 items-center justify-between gap-3 py-2">
 						<p class="text-sm font-medium">Delete account</p>
