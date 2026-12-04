@@ -219,7 +219,7 @@ Images are built when a release is first published, not when it is edited. Turni
 pre-release into a full release later leaves `X.Y` and `latest` where they were; to move
 them, publish the next version as a full release.
 
-`docker-compose.yml` pins `0.1.0`, so it changes only when you edit the tag (see
+`docker-compose.yml` pins `0.2.0`, so it changes only when you edit the tag (see
 [Updates](#updates)). `portainer-stack.yml` uses `latest`, because its bundled auto-updater
 pulls a new image only when the tag it runs moves, so it follows each release by itself.
 
@@ -230,8 +230,8 @@ Build both images from the repo root under the names the compose file uses, then
 stack. Compose pulls only images that are missing locally, so it runs the ones you built:
 
 ```bash
-docker build -t ghcr.io/onlyonebyte/vroom/backend:0.1.0 backend
-docker build -t ghcr.io/onlyonebyte/vroom/frontend:0.1.0 frontend
+docker build -t ghcr.io/onlyonebyte/vroom/backend:0.2.0 backend
+docker build -t ghcr.io/onlyonebyte/vroom/frontend:0.2.0 frontend
 docker compose up -d
 ```
 
@@ -585,7 +585,7 @@ credentials, and losing it means everyone reconnects their providers.
 Do this once when you set Litestream up, and then monthly. It never touches the running instance.
 
 ```bash
-TAG=0.1.0    # the backend tag your stack runs
+TAG=0.2.0    # the backend tag your stack runs
 mkdir -p drill
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/litestream.yml:/etc/litestream.yml:ro" \
   -v "$PWD/drill:/out" --env-file .env litestream/litestream:0.3.13 \
@@ -746,6 +746,22 @@ The Portainer stack bundles Tugtainer, which does the same hourly for labelled c
   in again as the listed account to restore them.
 - **Turned-off accounts are refused everywhere.** An account an admin has turned off can no
   longer use its existing sessions, sign in, or use its calendar feed link.
+- **nginx needs the new restore blocks.** Copy the restore locations from
+  [Reverse Proxy + SSL](#reverse-proxy--ssl): the single-request restore path now allows 1075 MB
+  with an 11 minute read timeout, and two new blocks cover a restore uploaded in parts (51 MB per
+  part, and an 11 minute read timeout for starting it). Without them a backup over 50 MB fails at
+  the proxy with a 413. Caddy and the tunnel need no change.
+- **New optional settings.** `RATE_LIMIT_STORE_URL` and `RATE_LIMIT_STORE_PREFIX` share rate limits
+  and `Idempotency-Key` replays through Redis or Valkey when you run more than one backend
+  instance; `BACKUP_MAX_PHOTO_MB`, `SHAREE_PHOTO_CAP_MB`, `SHARE_INVITES_PER_HOUR`,
+  `SHARE_OPEN_INVITES_PER_VEHICLE` and `BLOCK_PRIVATE_PROVIDER_ENDPOINTS` are listed in
+  `.env.example`. Leaving them unset keeps the defaults.
+- **Server settings moved to More → Admin.** `/settings/server` redirects to `/admin/settings`.
+- **Three unused API routes are gone:** `GET /api/v1/analytics/year-end`,
+  `GET /api/v1/photos?entityType=…` and `GET /api/v1/shares/granted`. Only scripts of your own
+  that called them are affected.
+- **Startup migrations run once.** The first start applies this release's database migrations;
+  take a backup first, as for any upgrade.
 
 ### Rotating the encryption key
 
