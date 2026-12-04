@@ -356,7 +356,7 @@ test.describe('Analytics', () => {
 		await expect(page.getByRole('button', { name: /Year to date/ })).toBeVisible();
 
 		await page.goBack();
-		await expect(page).not.toHaveURL(/hide=vehicle-camry/);
+		await expect(page).not.toHaveURL(/\/analytics/);
 	});
 
 	test('The numbers lists each month and downloads as CSV', async ({ page }) => {
