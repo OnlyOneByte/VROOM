@@ -19,7 +19,7 @@
 >
 	<CalendarPrimitive.YearSelect bind:ref class="absolute inset-0 opacity-0" {...restProps}>
 		{#snippet child({ props, yearItems, selectedYearItem })}
-			<select {...props} {value}>
+			<select aria-label="Year" {...props} {value}>
 				{#each yearItems as yearItem (yearItem.value)}
 					<option
 						value={yearItem.value}

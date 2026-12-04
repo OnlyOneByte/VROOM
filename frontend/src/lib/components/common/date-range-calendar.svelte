@@ -3,6 +3,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { RangeCalendar } from '#lib/components/ui/range-calendar/index.js';
 	import { MediaQuery } from 'svelte/reactivity';
+	import { pickerYears } from '#lib/utils/date-entry.ts';
 
 	interface Props {
 		startValue?: string | undefined;
@@ -56,6 +57,8 @@
 	bind:value={rangeValue}
 	numberOfMonths={single || phone.current ? 1 : 2}
 	captionLayout="dropdown"
+	years={pickerYears(rangeValue?.start.year)}
+	fixedWeeks
 	class="max-sm:[--cell-size:min(--spacing(11),calc((100vw-3.5rem)/7))] [&_td:has([data-outside-month])]:p-0 [&_td:has([data-outside-month])]:bg-transparent [&_[data-outside-month]]:invisible"
 />
 {#if rangeValue}

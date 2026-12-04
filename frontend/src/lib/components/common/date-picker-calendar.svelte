@@ -1,6 +1,11 @@
 <script lang="ts">
 	import { type DateValue, parseDate } from '@internationalized/date';
 	import { Calendar } from '#lib/components/ui/calendar/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { FormFieldError } from '#lib/components/ui/form-field/index.ts';
+	import { currentLocale } from '#lib/utils/formatters.ts';
+	import { dateEntryHint, parseDateEntry, pickerYears } from '#lib/utils/date-entry.ts';
 
 	interface Props {
 		value?: string | undefined;
@@ -19,6 +24,7 @@
 	}
 
 	let calendarValue = $derived(toDateValue(value));
+	let years = $derived(pickerYears(calendarValue?.year));
 
 	$effect(() => {
 		if (calendarValue) {
@@ -31,6 +37,59 @@
 			value = undefined;
 		}
 	});
+
+	const locale = currentLocale();
+	const hint = dateEntryHint(locale);
+	const uid = $props.id();
+	const inputId = `date-entry-${uid}`;
+	let typed = $state('');
+	let entryError = $state<string | null>(null);
+
+	function commitTyped() {
+		if (!typed.trim()) {
+			entryError = null;
+			return;
+		}
+		const result = parseDateEntry(typed, locale);
+		if ('error' in result) {
+			entryError = result.error;
+			return;
+		}
+		entryError = null;
+		typed = '';
+		value = result.value;
+		onpick();
+	}
+
+	function onEntryKeydown(event: KeyboardEvent) {
+		if (event.key !== 'Enter') return;
+		event.preventDefault();
+		event.stopPropagation();
+		commitTyped();
+	}
 </script>
 
-<Calendar type="single" bind:value={calendarValue as never} />
+<div class="w-0 min-w-full space-y-2 border-b p-3">
+	<Label for={inputId}>Type a date</Label>
+	<Input
+		id={inputId}
+		bind:value={typed}
+		placeholder={hint}
+		inputmode="numeric"
+		autocomplete="off"
+		aria-invalid={entryError ? true : undefined}
+		aria-describedby={entryError ? `${inputId}-error` : undefined}
+		onkeydown={onEntryKeydown}
+		onblur={commitTyped}
+	/>
+	{#if entryError}
+		<FormFieldError id={`${inputId}-error`}>{entryError}</FormFieldError>
+	{/if}
+</div>
+<Calendar
+	type="single"
+	bind:value={calendarValue as never}
+	captionLayout="dropdown"
+	{years}
+	fixedWeeks
+/>
