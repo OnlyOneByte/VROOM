@@ -347,6 +347,30 @@ describe('Settings page loading', () => {
 		).toBeInTheDocument();
 	});
 
+	test('the #settings-data link lands on Your data once settings have loaded', async () => {
+		const scrollIntoView = vi.fn();
+		const realScroll = Element.prototype.scrollIntoView;
+		Element.prototype.scrollIntoView = scrollIntoView;
+		vi.stubGlobal(
+			'ResizeObserver',
+			class {
+				observe() {}
+				disconnect() {}
+			}
+		);
+		history.replaceState(null, '', '#settings-data');
+		try {
+			await mount();
+			const data = screen.getByRole('region', { name: 'Your data' });
+			expect(data).toHaveFocus();
+			expect(scrollIntoView.mock.contexts[0]).toBe(data);
+		} finally {
+			history.replaceState(null, '', location.pathname);
+			vi.unstubAllGlobals();
+			Element.prototype.scrollIntoView = realScroll;
+		}
+	});
+
 	test('the demo garage has no pointer to Restore', async () => {
 		authStore.setUser({ ...USER, demo: true, email: 'demo-garage@vroom.invalid' });
 		await mount();

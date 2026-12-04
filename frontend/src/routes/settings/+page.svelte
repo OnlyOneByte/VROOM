@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { landOn } from '#lib/utils/focus.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import PageHeader from '#lib/components/common/page-header.svelte';
 	import { resolve } from '$app/paths';
@@ -54,6 +55,15 @@
 	}
 
 	let settings = $derived(settingsStore.settings);
+
+	let dataCard = $state<HTMLElement | null>(null);
+	let landedOnData = false;
+
+	$effect(() => {
+		if (!dataCard || landedOnData || location.hash !== '#settings-data') return;
+		landedOnData = true;
+		return landOn(dataCard);
+	});
 	let loadError = $derived(settingsStore.error && !settings ? settingsStore.error : null);
 
 	let savesInFlight = $state(0);
@@ -421,7 +431,14 @@
 						</CardContent>
 					</Card>
 
-					<Card variant="section" role="region" aria-labelledby="settings-data">
+					<Card
+						variant="section"
+						role="region"
+						aria-labelledby="settings-data"
+						bind:ref={dataCard}
+						tabindex={-1}
+						class="scroll-mt-24 outline-none"
+					>
 						<CardHeader>
 							<CardTitle level={2} id="settings-data" class="text-base">Your data</CardTitle>
 						</CardHeader>

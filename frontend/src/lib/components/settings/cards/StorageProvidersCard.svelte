@@ -315,13 +315,16 @@
 			{/snippet}
 		</EmptyState>
 	{:else if error}
-		<LoadErrorCard
-			compact
-			title="Couldn't load your storage"
-			message={error}
-			onRetry={retryLoad}
-			onRecovered={() => focusFirstButton(content)}
-		/>
+		<div class="space-y-6">
+			<LoadErrorCard
+				compact
+				title="Couldn't load your storage"
+				message={error}
+				onRetry={retryLoad}
+				onRecovered={() => focusFirstButton(content)}
+			/>
+			{@render restoreSection()}
+		</div>
 	{:else}
 		<div class="grid grid-cols-1 gap-x-12 gap-y-6 lg:grid-cols-2 lg:items-start">
 			<div class="space-y-6">
@@ -487,43 +490,47 @@
 					</CardContent>
 				</Card>
 
-				<Card
-					variant="section"
-					role="region"
-					aria-labelledby="storage-restore-title"
-					id="storage-restore"
-					bind:ref={restoreCard}
-					tabindex={-1}
-					class="scroll-mt-24 outline-none"
-				>
-					<CardHeader>
-						<CardTitle level={2} id="storage-restore-title" class="text-base">Restore</CardTitle>
-					</CardHeader>
-					<CardContent>
-						<div class="flex items-center justify-between gap-4">
-							<div class="min-w-0">
-								<p class="font-medium">Restore from a backup</p>
-								<p id="restore-hint" class="text-sm text-muted-foreground">
-									From an exported ZIP or your storage. Restoring can replace the data you have now;
-									you choose merge or replace before anything changes.
-								</p>
-							</div>
-							<Button
-								variant="outline"
-								class="text-destructive"
-								onclick={() => onRestore?.()}
-								aria-describedby="restore-hint"
-							>
-								<Upload aria-hidden="true" />
-								Restore…
-							</Button>
-						</div>
-					</CardContent>
-				</Card>
+				{@render restoreSection()}
 			</div>
 		</div>
 	{/if}
 </div>
+
+{#snippet restoreSection()}
+	<Card
+		variant="section"
+		role="region"
+		aria-labelledby="storage-restore-title"
+		id="storage-restore"
+		bind:ref={restoreCard}
+		tabindex={-1}
+		class="scroll-mt-24 outline-none"
+	>
+		<CardHeader>
+			<CardTitle level={2} id="storage-restore-title" class="text-base">Restore</CardTitle>
+		</CardHeader>
+		<CardContent>
+			<div class="flex items-center justify-between gap-4">
+				<div class="min-w-0">
+					<p class="font-medium">Restore from a backup</p>
+					<p id="restore-hint" class="text-sm text-muted-foreground">
+						From an exported ZIP or your storage. Restoring can replace the data you have now; you
+						choose merge or replace before anything changes.
+					</p>
+				</div>
+				<Button
+					variant="outline"
+					class="text-destructive"
+					onclick={() => onRestore?.()}
+					aria-describedby="restore-hint"
+				>
+					<Upload aria-hidden="true" />
+					Restore…
+				</Button>
+			</div>
+		</CardContent>
+	</Card>
+{/snippet}
 
 <ConfirmDialog
 	bind:open={deleteConfirmOpen}
