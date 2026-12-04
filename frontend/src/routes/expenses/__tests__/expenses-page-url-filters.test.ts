@@ -178,6 +178,37 @@ describe('/expenses filters in the URL', () => {
 		expect(lastListParams()).toMatchObject({ category: 'maintenance' });
 	});
 
+	test('opens at the sort and page the URL names', async () => {
+		openAt('?sort=amount-asc&page=3');
+
+		await waitFor(() => expect(getAllExpenses).toHaveBeenCalledTimes(1));
+		expect(lastListParams()).toMatchObject({ sortBy: 'amount', sortDir: 'asc', offset: 40 });
+		expect(nav.replaceState).not.toHaveBeenCalled();
+	});
+
+	test('changing the sort or the page replaces the URL, so Back leaves the page', async () => {
+		openAt('');
+		await waitFor(() => expect(tableProps['onSortChange']).toBeTypeOf('function'));
+
+		(tableProps['onSortChange'] as (by: string, dir: string) => void)('amount', 'desc');
+		await waitFor(() =>
+			expect(nav.replaceState).toHaveBeenLastCalledWith('/expenses?sort=amount-desc', {})
+		);
+
+		(tableProps['onPageChange'] as (offset: number) => void)(20);
+		await waitFor(() =>
+			expect(nav.replaceState).toHaveBeenLastCalledWith('/expenses?sort=amount-desc&page=2', {})
+		);
+	});
+
+	test('an edit returns to the same filters, sort and page', async () => {
+		openAt('?category=fuel&sort=date-asc&page=2');
+
+		await waitFor(() =>
+			expect(tableProps['returnTo']).toBe('/expenses?category=fuel&sort=date-asc&page=2')
+		);
+	});
+
 	test('the search term is written as q and Clear removes every filter from the URL', async () => {
 		openAt('?tags=work');
 		const input = await screen.findByRole('textbox', { name: 'Search expenses and vehicles' });
