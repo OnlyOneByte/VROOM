@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { flushSync } from 'svelte';
 
 type Snapshot = { id: string; capture: () => string | null; restore: (key: string | null) => void };
 
@@ -14,7 +15,7 @@ vi.mock('$app/navigation', () => ({
 	snapshot: (options: Snapshot) => (nav.snapshot = options)
 }));
 
-const { keepDraftOnBack } = await import('../back-draft');
+const { keepDraftOnBack } = await import('../back-draft.svelte');
 const { authStore } = await import('#lib/stores/auth.svelte.ts');
 const { clearOfflineCaches } = await import('../offline-storage');
 
@@ -26,21 +27,29 @@ const user = (id: string) => ({
 	updatedAt: '2026-01-01T00:00:00Z'
 });
 
-let restored: string[] = [];
-let saving = false;
+let restored: unknown[] = [];
+let typed: unknown = 'typed';
+const form = $state({ saving: false });
+let stop = () => {};
 
 beforeEach(() => {
 	restored = [];
-	saving = false;
+	typed = 'typed';
+	form.saving = false;
 	sessionStorage.clear();
 	authStore.setUser(user('ana'));
-	keepDraftOnBack({
-		id: 'form',
-		capture: () => 'typed',
-		restore: draft => restored.push(draft),
-		saving: () => saving
+	stop = $effect.root(() => {
+		keepDraftOnBack({
+			id: 'form',
+			capture: () => typed,
+			restore: draft => restored.push(draft),
+			saving: () => form.saving
+		});
 	});
+	flushSync();
 });
+
+afterEach(() => stop());
 
 function leaveAndComeBack(type: string): void {
 	const key = type === 'popstate' ? nav.snapshot.capture() : null;
@@ -61,11 +70,25 @@ describe('keepDraftOnBack', () => {
 		expect(restored).toEqual([]);
 	});
 
-	test('keeps nothing while a save is still in flight, even if the person taps away', () => {
-		saving = true;
+	test('keeps nothing while a save is in flight, even if the person taps away', () => {
+		form.saving = true;
+		flushSync();
 		leaveAndComeBack('link');
 		leaveAndComeBack('popstate');
 		expect(restored).toEqual([]);
+	});
+
+	test('once submitted, the same entry is never kept, even when the save goto skips the hook', () => {
+		form.saving = true;
+		flushSync();
+		form.saving = false;
+		flushSync();
+		leaveAndComeBack('link');
+		expect(restored).toEqual([]);
+
+		typed = 'typed, then fixed after a failed save';
+		leaveAndComeBack('link');
+		expect(restored).toEqual(['typed, then fixed after a failed save']);
 	});
 
 	test('a goto that stayed on the page does not cost the next Back its draft', () => {
@@ -89,5 +112,24 @@ describe('keepDraftOnBack', () => {
 		nav.snapshot.restore(kept);
 		expect(restored).toEqual([]);
 		expect(sessionStorage.getItem('vroom:back-drafts') ?? '{}').toBe('{}');
+	});
+
+	test('nothing is stored once signed out, so a sign-out that reloads leaves no draft behind', () => {
+		authStore.clearUser();
+		nav.before({ type: 'link' });
+		expect(nav.snapshot.capture()).toBeNull();
+		expect(sessionStorage.getItem('vroom:back-drafts')).toBeNull();
+	});
+
+	test('a draft that is not plain data, such as a Date, is not kept rather than kept wrong', () => {
+		typed = { when: new Date('2026-03-01T00:00:00Z') };
+		nav.before({ type: 'link' });
+		expect(nav.snapshot.capture()).toBeNull();
+	});
+
+	test('a plain draft keeps its values exactly', () => {
+		typed = { amount: '42.17', tags: ['oil'], missedFillup: false, mileage: 0 };
+		leaveAndComeBack('link');
+		expect(restored).toEqual([{ amount: '42.17', tags: ['oil'], missedFillup: false, mileage: 0 }]);
 	});
 });

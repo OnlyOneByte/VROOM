@@ -9,7 +9,7 @@
 	import { resolve } from '$app/paths';
 	import { routes } from '#lib/routes.ts';
 	import { gotoDynamic, gotoWithQuery, preloadDynamic } from '#lib/utils/navigation.ts';
-	import { keepDraftOnBack } from '#lib/utils/back-draft.ts';
+	import { keepDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import type { ExpenseFormData } from './expense-form/expense-form-data';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
