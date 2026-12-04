@@ -1,5 +1,5 @@
 import { type Page, expect, test } from '@playwright/test';
-import { VEHICLE_CAMRY, addSessionCookie, mockApi } from './support/mock-api';
+import { BACKEND_EXPENSES, VEHICLE_CAMRY, addSessionCookie, mockApi } from './support/mock-api';
 import { mockAnalytics } from './support/mock-analytics';
 
 async function followInAppLink(page: Page, href: string) {
@@ -18,6 +18,36 @@ test.describe('Back and Forward', () => {
 
 	test.beforeEach(async ({ context }) => {
 		await addSessionCookie(context);
+	});
+
+	test('Expenses: the page and filters survive leaving and coming back', async ({ page }) => {
+		const expenses = Array.from({ length: 30 }, (_, i) => ({
+			...BACKEND_EXPENSES[0],
+			id: `expense-${i}`,
+			description: `Fill-up ${i}`
+		}));
+		await mockApi(page, { expenses });
+		const offsets: string[] = [];
+		page.on('request', request => {
+			const url = new URL(request.url());
+			if (url.pathname === '/api/v1/expenses') offsets.push(url.searchParams.get('offset') ?? '');
+		});
+		await page.goto('/vehicles');
+		await expect(page.getByRole('heading', { level: 1, name: 'Garage' })).toBeVisible();
+
+		await followInAppLink(page, '/expenses?category=fuel');
+		await page.getByRole('button', { name: 'Next' }).click();
+		await expect(page).toHaveURL(/\/expenses\?category=fuel&page=2$/);
+
+		await followInAppLink(page, `/vehicles/${VEHICLE_CAMRY.id}`);
+		await expect(page.getByRole('tab', { name: 'Overview' })).toBeVisible();
+		offsets.length = 0;
+
+		await page.goBack();
+		await expect(page).toHaveURL(/\/expenses\?category=fuel&page=2$/);
+		await expect.poll(() => offsets).toContain('20');
+		await page.goBack();
+		await expect(page).toHaveURL(/\/vehicles$/);
 	});
 
 	test('the car page: Back leaves the page instead of stepping through tabs, Forward reopens the tab', async ({

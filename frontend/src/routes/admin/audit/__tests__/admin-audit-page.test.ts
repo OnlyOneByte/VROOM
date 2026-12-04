@@ -14,7 +14,9 @@ vi.mock('#lib/services/signup-api.ts', () => ({ signupApi: { serverRules } }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 const nav = vi.hoisted(() => ({
 	url: new URL('http://localhost/admin/audit'),
-	goto: vi.fn((_url: string, _options?: object) => Promise.resolve())
+	goto: vi.fn((_url: string, _options?: object) => Promise.resolve()),
+	restored: 0,
+	captured: () => 0
 }));
 vi.mock('$app/state', () => ({
 	page: {
@@ -23,7 +25,13 @@ vi.mock('$app/state', () => ({
 		}
 	}
 }));
-vi.mock('$app/navigation', () => ({ goto: nav.goto }));
+vi.mock('$app/navigation', () => ({
+	goto: nav.goto,
+	snapshot: (options: { capture: () => number; restore: (count: number) => void }) => {
+		nav.captured = options.capture;
+		if (nav.restored) options.restore(nav.restored);
+	}
+}));
 
 const AuditPage = (await import('../+page.svelte')).default;
 
@@ -55,6 +63,7 @@ const PERSON = {
 beforeEach(() => {
 	vi.clearAllMocks();
 	nav.url = new URL('http://localhost/admin/audit');
+	nav.restored = 0;
 	history.replaceState(null, '', '/admin/audit');
 	serverRules.mockResolvedValue(rules('server.audit.read', 'server.users.read'));
 	admin.listAccounts.mockResolvedValue([PERSON]);
@@ -121,6 +130,21 @@ describe('Audit log page', () => {
 			replace: true,
 			reset: false
 		});
+	});
+
+	test('Back to the log brings back the older pages that were open', async () => {
+		admin.listAudit
+			.mockResolvedValueOnce({ events: [event('e2')], next: '2:e2' })
+			.mockResolvedValueOnce({ events: [event('e1')], next: '1:e1' })
+			.mockResolvedValueOnce({ events: [event('e0')], next: null });
+		nav.restored = 3;
+		render(AuditPage);
+
+		await waitFor(() =>
+			expect(within(screen.getByTestId('audit-list')).getAllByRole('listitem')).toHaveLength(3)
+		);
+		expect(admin.listAudit).toHaveBeenCalledTimes(3);
+		expect(nav.captured()).toBe(3);
 	});
 
 	test('opens with the filters the URL names, and ignores ones it does not know', async () => {

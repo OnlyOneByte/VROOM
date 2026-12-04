@@ -4,6 +4,8 @@
 	import { page } from '$app/state';
 	import { ListFilter, LoaderCircle } from '@lucide/svelte';
 	import { replaceQuery } from '#lib/utils/url-state.ts';
+	import { snapshot } from '$app/navigation';
+	import { loadBackTo } from '#lib/utils/scroll-restore.ts';
 	import AdminShell from '#lib/components/admin/AdminShell.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import DatePicker from '#lib/components/common/date-picker.svelte';
@@ -71,6 +73,14 @@
 	let showFilters = $derived(filtered || events === null || events.length > 0);
 
 	let generation = 0;
+	let loadedBefore = 0;
+	snapshot({ capture: () => events?.length ?? 0, restore: count => (loadedBefore = count) });
+	const shownEvents = {
+		get loaded() {
+			return events?.length ?? 0;
+		},
+		total: Number.POSITIVE_INFINITY
+	};
 
 	async function load() {
 		const mine = ++generation;
@@ -79,13 +89,17 @@
 		next = null;
 		loadingMore = false;
 		try {
-			const page = await adminApi.listAudit(query);
+			const firstPage = await adminApi.listAudit(query);
 			if (mine !== generation) return;
-			events = page.events;
-			next = page.next;
+			events = firstPage.events;
+			next = firstPage.next;
 		} catch (e) {
 			if (mine === generation) loadError = userFacingErrorMessage(e);
+			return;
 		}
+		const count = loadedBefore;
+		loadedBefore = 0;
+		await loadBackTo(count, shownEvents, loadMore);
 	}
 
 	async function loadMore() {
