@@ -3,7 +3,9 @@
 	import { canOnVehicle } from '#lib/utils/vehicle-rules.ts';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { onMount } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { loadBackTo } from '#lib/utils/scroll-restore.ts';
 	import { MapPin, Pencil, Plus, Trash2 } from '@lucide/svelte';
 	import { routes } from '#lib/routes.ts';
 	import { tripApi } from '#lib/services/trip-api.ts';
@@ -41,6 +43,8 @@
 	let vehicles = $state<Vehicle[]>([]);
 	let summary = $state<TripSummary | null>(null);
 	let totalCount = $state(0);
+	let loadedBefore = 0;
+	snapshot({ capture: () => trips.length, restore: count => (loadedBefore = count) });
 
 	let distLabel = $derived(getDistanceUnitLabel(settingsStore.unitPreferences.distanceUnit, true));
 	let loggable = $derived(vehicles.filter(v => canOnVehicle(v, 'vehicle.trip.write')));
@@ -144,7 +148,18 @@
 		}
 	}
 
-	onMount(load);
+	onMount(async () => {
+		await load();
+		const list = {
+			get loaded() {
+				return trips.length;
+			},
+			get total() {
+				return totalCount;
+			}
+		};
+		await loadBackTo(loadedBefore, list, loadMore);
+	});
 </script>
 
 <svelte:head>
