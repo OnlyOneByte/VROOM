@@ -9,7 +9,7 @@ import {
   test,
 } from 'bun:test';
 import { Hono } from 'hono';
-import { isLimitStoreUrl } from '../../config';
+import { isLimitStorePrefix, isLimitStoreUrl } from '../../config';
 import { FakeRedis } from '../../test-helpers/fake-redis';
 import { describeLimitStoreContract } from '../../test-helpers/provider-contracts/limit-store';
 import { logger } from '../../utils/logger';
@@ -44,7 +44,7 @@ describe.if(Boolean(LIVE_REDIS_URL))(
   () => {
     const live = LIVE_REDIS_URL ? connectRedis(LIVE_REDIS_URL) : new FakeRedis();
     const prefix = `vroom-contract-${crypto.randomUUID()}:`;
-    describeLimitStoreContract('redis (live)', () => new RedisLimitStore(live, prefix));
+    describeLimitStoreContract('redis (live)', () => new RedisLimitStore(live, prefix), 'real');
   }
 );
 
@@ -59,6 +59,40 @@ test('every Redis key starts with the configured prefix', async () => {
   );
   expect(redis.keys().sort()).toEqual(['garage-2:idempotency:user-1:k', 'garage-2:rate:user-1']);
 });
+
+describe('the Redis hit script', () => {
+  afterEach(() => {
+    setSystemTime();
+  });
+
+  test('is sent in full once, then by its hash', async () => {
+    const redis = new FakeRedis();
+    const store = redisStore(redis);
+    await store.hit('sha', 60_000, Date.now());
+    await store.hit('sha', 60_000, Date.now());
+    expect(redis.commands).toEqual(['EVALSHA', 'EVAL', 'EVALSHA']);
+  });
+
+  test('is sent in full again after Redis forgets it', async () => {
+    const redis = new FakeRedis();
+    const store = redisStore(redis);
+    await store.hit('flushed', 60_000, Date.now());
+    redis.flushScripts();
+    expect((await store.hit('flushed', 60_000, Date.now())).count).toBe(2);
+    expect(redis.commands).toEqual(['EVALSHA', 'EVAL', 'EVALSHA', 'EVAL']);
+  });
+
+  test('gives a counter that has no expiry one, from the current hit', async () => {
+    setSystemTime(new Date('2024-01-01T00:00:00.000Z'));
+    const redis = new FakeRedis();
+    await redis.send('SET', ['vroom:rate:no-ttl', '5']);
+    const window = await redisStore(redis).hit('no-ttl', 60_000, Date.now());
+    expect(window).toEqual({ count: 6, resetTime: Date.now() + 60_000 });
+    setSystemTime(new Date('2024-01-01T00:01:01.000Z'));
+    expect((await redisStore(redis).hit('no-ttl', 60_000, Date.now())).count).toBe(1);
+  });
+});
+
 describe('while Redis is unreachable', () => {
   let quiet: { mockRestore: () => void } | null = null;
   beforeAll(() => {
@@ -84,6 +118,22 @@ describe('RATE_LIMIT_STORE_URL', () => {
     'refuses %s',
     (url) => {
       expect(isLimitStoreUrl(url)).toBe(false);
+    }
+  );
+});
+
+describe('RATE_LIMIT_STORE_PREFIX', () => {
+  test.each(['vroom:', 'garage-2:', 'a', 'team.vroom_prod:', 'x'.repeat(64)])(
+    'accepts %s',
+    (prefix) => {
+      expect(isLimitStorePrefix(prefix)).toBe(true);
+    }
+  );
+
+  test.each(['', 'has space:', 'star*:', 'new\nline', 'braces{1}:', 'x'.repeat(65)])(
+    'refuses %p',
+    (prefix) => {
+      expect(isLimitStorePrefix(prefix)).toBe(false);
     }
   );
 });
