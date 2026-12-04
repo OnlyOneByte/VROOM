@@ -96,6 +96,7 @@ export class MemoryLimitStore implements LimitStore {
 }
 
 const FALLBACK_WARNING_EVERY_MS = 60_000;
+const PRIMARY_RETRY_AFTER_MS = 5_000;
 
 function withTimeout<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -107,6 +108,7 @@ function withTimeout<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
 
 export class FallbackLimitStore implements LimitStore {
   private lastWarningAt = Number.NEGATIVE_INFINITY;
+  private skipPrimaryUntil = 0;
 
   constructor(
     private readonly primary: LimitStore,
@@ -127,9 +129,11 @@ export class FallbackLimitStore implements LimitStore {
   }
 
   private async attempt<T>(run: (store: LimitStore) => Promise<T>): Promise<T> {
+    if (Date.now() < this.skipPrimaryUntil) return run(this.fallback);
     try {
       return await withTimeout(run(this.primary), this.timeoutMs);
     } catch (error) {
+      this.skipPrimaryUntil = Date.now() + PRIMARY_RETRY_AFTER_MS;
       this.warn(error);
       return run(this.fallback);
     }

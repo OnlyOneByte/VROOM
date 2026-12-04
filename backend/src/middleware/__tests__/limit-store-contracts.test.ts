@@ -1,5 +1,15 @@
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  setSystemTime,
+  spyOn,
+  test,
+} from 'bun:test';
 import { Hono } from 'hono';
+import { isLimitStoreUrl } from '../../config';
 import { FakeRedis } from '../../test-helpers/fake-redis';
 import { describeLimitStoreContract } from '../../test-helpers/provider-contracts/limit-store';
 import { logger } from '../../utils/logger';
@@ -23,10 +33,35 @@ function unreachableRedis(): FakeRedis {
 
 describeLimitStoreContract('memory', () => new MemoryLimitStore());
 describeLimitStoreContract('redis', () => new RedisLimitStore(new FakeRedis()));
-describeLimitStoreContract(
-  'redis, unreachable, falling back to memory',
-  () => new FallbackLimitStore(new RedisLimitStore(unreachableRedis()), new MemoryLimitStore(), 50)
-);
+describe('while Redis is unreachable', () => {
+  let quiet: { mockRestore: () => void } | null = null;
+  beforeAll(() => {
+    quiet = spyOn(logger, 'warn').mockImplementation(() => undefined);
+  });
+  afterAll(() => quiet?.mockRestore());
+  describeLimitStoreContract(
+    'redis, unreachable, falling back to memory',
+    () =>
+      new FallbackLimitStore(new RedisLimitStore(unreachableRedis()), new MemoryLimitStore(), 50)
+  );
+});
+
+describe('RATE_LIMIT_STORE_URL', () => {
+  test.each([
+    'redis://redis:6379',
+    'rediss://:p%2Fw@cache.example.com:6380/2',
+    'valkey://127.0.0.1',
+  ])('accepts %s', (url) => {
+    expect(isLimitStoreUrl(url)).toBe(true);
+  });
+
+  test.each(['http://redis:6379', 'redis://', 'redis://:ab/cd@redis:6379', 'redis:/redis'])(
+    'refuses %s',
+    (url) => {
+      expect(isLimitStoreUrl(url)).toBe(false);
+    }
+  );
+});
 
 describe('choosing the limit store', () => {
   const warnings: { mockRestore: () => void }[] = [];
@@ -57,6 +92,25 @@ describe('choosing the limit store', () => {
     for (let i = 0; i < 5; i++) await store.hit('outage', 60_000, Date.now());
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0]?.[1]?.error)).toContain('connection refused');
+  });
+
+  test('after a failure, Redis is left alone for a few seconds, then tried again', async () => {
+    warnings.push(spyOn(logger, 'warn').mockImplementation(() => undefined));
+    const redis = unreachableRedis();
+    const store = new FallbackLimitStore(new RedisLimitStore(redis), new MemoryLimitStore(), 50);
+    try {
+      setSystemTime(new Date('2024-01-01T00:00:00.000Z'));
+      await store.hit('skip', 60_000, Date.now());
+      const tried = redis.commands.length;
+      await store.getIdempotency('skip', Date.now());
+      expect(redis.commands.length).toBe(tried);
+      redis.failure = null;
+      setSystemTime(new Date('2024-01-01T00:00:06.000Z'));
+      await store.hit('skip', 60_000, Date.now());
+      expect(redis.commands.length).toBeGreaterThan(tried);
+    } finally {
+      setSystemTime();
+    }
   });
 
   test('a configured Redis that is down still lets requests through, within limits', async () => {

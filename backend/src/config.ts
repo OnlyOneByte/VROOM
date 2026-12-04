@@ -132,6 +132,17 @@ export function parseBlockPrivateEndpoints(raw: string | undefined): boolean {
   return !OFF_VALUES.has((raw ?? '').trim().toLowerCase());
 }
 
+const LIMIT_STORE_SCHEMES = new Set(['redis:', 'rediss:', 'valkey:', 'valkeys:']);
+
+export function isLimitStoreUrl(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return LIMIT_STORE_SCHEMES.has(url.protocol) && url.hostname !== '';
+  } catch {
+    return false;
+  }
+}
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z
@@ -206,8 +217,9 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((val) => val?.trim() || undefined)
-    .refine((val) => val === undefined || /^(redis|rediss|valkey|valkeys):\/\/[^/\s]/.test(val), {
-      message: 'RATE_LIMIT_STORE_URL must be a redis://, rediss://, valkey:// or valkeys:// URL',
+    .refine((val) => val === undefined || isLimitStoreUrl(val), {
+      message:
+        'RATE_LIMIT_STORE_URL must be a redis://, rediss://, valkey:// or valkeys:// URL with a host; percent-encode special characters in the password',
     }),
   DEMO_MODE: z
     .string()

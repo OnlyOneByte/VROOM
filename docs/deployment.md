@@ -927,7 +927,8 @@ A CSV import (not a preview) and a restore are heavy jobs: each user runs one at
 One backend process keeps its rate-limit counts and its `Idempotency-Key` replays (kept 24 hours) in memory, so behind a load balancer each instance would count on its own and a retried request could run twice on another instance. Set `RATE_LIMIT_STORE_URL` on every instance to the same Redis 7+ or Valkey server to share both. The backend uses Bun's built-in Redis client, so there is no extra package to install, and a server without the setting runs exactly as before.
 
 - **Keep it private.** The store holds cached API responses, so treat it like the database: reachable only on the backend's private network (no published port, or one bound to `127.0.0.1`), with a password (`redis://:password@host:6379`) and TLS (`rediss://`) when it is on another host. Keys start with `vroom:`.
-- **When it stops answering**, a request waits at most 500 ms for it, then the instance enforces the same limits from its own memory and logs one warning a minute until the store answers again, when it switches back by itself. During that time limits are per instance again and a retry that lands on another instance can run twice; nobody is locked out.
+- **Special characters in the password** must be percent-encoded (`/` as `%2F`, `@` as `%40`); a URL that does not parse stops the backend at startup without printing it.
+- **When it stops answering**, the call that notices waits at most 500 ms, then the instance enforces the same limits from its own memory, leaves the store alone for 5 seconds before trying it again, and logs one warning a minute until the store answers, when it switches back by itself. During that time limits are per instance again and a retry that lands on another instance can run twice; nobody is locked out.
 - The "at once" limits on heavy jobs stay per instance.
 
 ### Backups with photos
