@@ -10,7 +10,7 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { onMount, untrack } from 'svelte';
-	import { keepDraftOnBack } from '#lib/utils/back-draft.ts';
+	import { keepDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { gotoDynamic } from '#lib/utils/navigation.ts';

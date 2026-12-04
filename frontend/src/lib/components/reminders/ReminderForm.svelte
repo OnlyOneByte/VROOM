@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
 	import { ArrowLeft, LoaderCircle } from '@lucide/svelte';
-	import { keepDraftOnBack } from '#lib/utils/back-draft.ts';
+	import { keepDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { Textarea } from '#lib/components/ui/textarea/index.ts';

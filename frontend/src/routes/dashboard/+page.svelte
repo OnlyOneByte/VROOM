@@ -72,6 +72,8 @@
 		Vehicle
 	} from '#lib/types/index.ts';
 	import type { TimePeriod } from '#lib/constants/time-periods.ts';
+	import { page } from '$app/state';
+	import { replaceQuery } from '#lib/utils/url-state.ts';
 
 	const TREND_TITLE = 'Running cost by month';
 	const TREND_DESCRIPTION = 'Last 12 months';
@@ -83,7 +85,10 @@
 	let isLoading = $state(true);
 	let isUpdatingPeriod = $state(false);
 	let loadError = $state<string | null>(null);
-	let period = $state<TimePeriod>('30d');
+	const periodParam = page.url.searchParams.get('period') as TimePeriod | null;
+	let period = $state<TimePeriod>(
+		periodParam && Object.hasOwn(PERIOD_PHRASES, periodParam) ? periodParam : '30d'
+	);
 	let shownPeriod: TimePeriod = '30d';
 
 	let vehicles = $state<Vehicle[]>([]);
@@ -361,8 +366,12 @@
 
 	const handleLogFillup = () => logExpense('fuel');
 
+	const writePeriod = (shown: TimePeriod) =>
+		void replaceQuery({ period: shown === '30d' ? null : shown });
+
 	async function handlePeriodChange(next: TimePeriod) {
 		period = next;
+		writePeriod(next);
 		isUpdatingPeriod = true;
 		const isCurrent = nextPeriodRequest();
 		try {
@@ -374,6 +383,7 @@
 		} catch (error) {
 			if (!isCurrent()) return;
 			period = shownPeriod;
+			writePeriod(shownPeriod);
 			handleErrorWithNotification(error, "Couldn't load the expense summary");
 		} finally {
 			if (isCurrent()) isUpdatingPeriod = false;
@@ -449,12 +459,7 @@
 {/snippet}
 
 {#snippet vehiclesLoading()}
-	<VehicleRowsCard
-		loading
-		rows={[]}
-		periodLabel={PERIOD_PHRASES[period].chip}
-		{distanceLabel}
-	/>
+	<VehicleRowsCard loading rows={[]} periodLabel={PERIOD_PHRASES[period].chip} {distanceLabel} />
 {/snippet}
 
 {#snippet chartSection()}
