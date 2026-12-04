@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/svelte';
 import { makePolicy, makeTerm, photoPage, settle } from './insurance-fixtures.ts';
 
-vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+vi.mock('$app/navigation', () => ({ snapshot: vi.fn(), goto: vi.fn() }));
 vi.mock('$app/paths', async () => ({
 	resolve: (await import('./insurance-fixtures.ts')).resolveRoute
 }));
