@@ -27,6 +27,7 @@
 	} from '#lib/utils/financing-calculations.ts';
 	import type { Expense, Vehicle, VehicleStats, DerivedPaymentEntry } from '#lib/types/index.ts';
 	import { canOnVehicle } from '#lib/utils/vehicle-rules.ts';
+	import { returnToValue } from '#lib/utils/navigation.ts';
 
 	const EXPENSE_PAGE_SIZE = 100;
 
@@ -173,7 +174,7 @@
 						lastPayment={payments.at(-1)}
 						{paymentsLoaded}
 						{isOwner}
-						recordPaymentHref={`${resolve(routes.expenseNew)}?vehicleId=${vehicleId}&category=financial&financingId=${vehicle.financing.id}&amount=${vehicle.financing.paymentAmount}&returnTo=${resolve(paramRoutes.vehicle, { id: vehicleId })}`}
+						recordPaymentHref={`${resolve(routes.expenseNew)}?vehicleId=${vehicleId}&category=financial&financingId=${vehicle.financing.id}&amount=${vehicle.financing.paymentAmount}&returnTo=${returnToValue(`${resolve(paramRoutes.vehicle, { id: vehicleId })}?tab=loan`)}`}
 						showProgress={vehicle.financing.financingType !== 'loan'}
 						onChangePayment={() => (showPaymentPlanner = true)}
 					/>

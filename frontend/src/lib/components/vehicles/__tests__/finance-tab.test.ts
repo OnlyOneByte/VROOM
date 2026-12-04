@@ -285,7 +285,7 @@ describe('FinanceTab loan summary', () => {
 			category: 'financial',
 			financingId: 'fin-1',
 			amount: '400',
-			returnTo: '/vehicles/v1'
+			returnTo: '/vehicles/v1?tab=loan'
 		});
 	});
 

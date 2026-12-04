@@ -5,7 +5,7 @@
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { COMMON_MESSAGES } from '#lib/constants/messages.ts';
 	import { onMount, tick } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { replaceQuery, replaceUrl } from '#lib/utils/navigation.ts';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { Archive, ChartColumn, LoaderCircle, Plus } from '@lucide/svelte';
@@ -47,7 +47,13 @@
 	let summary = $state<AnalyticsSummaryResponse | null>(null);
 	let isLoading = $state(true);
 	let error = $state<string | null>(null);
-	let activeTab = $state('explore');
+	const TABS = ['explore', 'fuel-stats', 'cross-vehicle', 'per-vehicle', 'year-end', 'drivers'];
+	const tabParam = page.url.searchParams.get('tab');
+	let activeTab = $state(tabParam && TABS.includes(tabParam) ? tabParam : 'explore');
+
+	function setTab(tab: string) {
+		void replaceQuery({ tab: tab === 'explore' ? null : tab }, page.url);
+	}
 	let vehicles = $state<Vehicle[]>([]);
 	let vehiclesLoaded = $state(false);
 	let vehiclesError = $state<string | null>(null);
@@ -99,16 +105,14 @@
 			sel: undefined,
 			seg: undefined
 		});
-		// eslint-disable-next-line svelte/no-navigation-without-resolve -- same route, only the query changes
-		void goto(`${url.pathname}${url.search}`, { reset: false });
+		void replaceUrl(url);
 	}
 
 	$effect(() => {
 		if (!vehiclesLoaded || vehicles.length === 0 || filters.cars.length === 0) return;
 		if (filters.cars.some(id => listedVehicles.some(v => v.id === id))) return;
 		const url = writeAnalyticsFilters(page.url, { ...filters, cars: [] });
-		// eslint-disable-next-line svelte/no-navigation-without-resolve -- same route, only the query changes
-		void goto(`${url.pathname}${url.search}`, { replace: true, reset: false });
+		void replaceUrl(url);
 	});
 
 	let explore = $derived(parseExplore(page.url.searchParams));
@@ -120,21 +124,18 @@
 			cars: insightQuery['cars'] ? [insightQuery['cars']] : filters.cars
 		});
 		const url = writeExplore(withFilters, parseExplore(new URLSearchParams(insightQuery)));
-		// eslint-disable-next-line svelte/no-navigation-without-resolve -- same route, only the query changes
-		void goto(`${url.pathname}${url.search}`, { reset: false });
+		void replaceUrl(url);
 	}
 
 	function setExplore(next: ExploreQuery) {
 		const url = writeExplore(page.url, next);
-		// eslint-disable-next-line svelte/no-navigation-without-resolve -- same route, only the query changes
-		void goto(`${url.pathname}${url.search}`, { reset: false });
+		void replaceUrl(url);
 	}
 
 	function onlyCar(id: string) {
 		const withCar = writeAnalyticsFilters(page.url, { ...filters, cars: [id] });
 		const url = writeExplore(withCar, { ...explore, sel: undefined, seg: undefined, hide: [] });
-		// eslint-disable-next-line svelte/no-navigation-without-resolve -- same route, only the query changes
-		void goto(`${url.pathname}${url.search}`, { reset: false });
+		void replaceUrl(url);
 	}
 
 	async function clearFilters() {
@@ -297,7 +298,7 @@
 	{/if}
 
 	{#if showTabs}
-		<Tabs.Root bind:value={activeTab} class="space-y-4 md:space-y-6">
+		<Tabs.Root bind:value={activeTab} onValueChange={setTab} class="space-y-4 md:space-y-6">
 			<Tabs.List class="flex w-full max-w-full justify-start overflow-x-auto sm:w-fit">
 				<Tabs.Trigger value="explore" class="shrink-0">Explore</Tabs.Trigger>
 				<Tabs.Trigger value="fuel-stats" class="shrink-0">Fuel & charging</Tabs.Trigger>

@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 
 const vehicleCount = vi.hoisted(() => ({ value: 0 }));
 
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: { getExpenseCount: () => Promise.resolve(1) }
 }));
