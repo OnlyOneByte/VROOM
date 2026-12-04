@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { onMount, type Snippet } from 'svelte';
+	import { onMount, untrack, type Snippet } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import { ChevronDown } from '@lucide/svelte';
 
 	interface Props {
@@ -12,9 +13,19 @@
 	let { title, description, level = 2, children }: Props = $props();
 
 	let open = $state(false);
+	let restored = false;
+
+	snapshot({
+		id: untrack(() => `chart-group:${title}`),
+		capture: () => open,
+		restore: wasOpen => {
+			restored = true;
+			open = wasOpen;
+		}
+	});
 
 	onMount(() => {
-		open = window.matchMedia('(min-width: 1024px)').matches;
+		if (!restored) open = window.matchMedia('(min-width: 1024px)').matches;
 	});
 </script>
 

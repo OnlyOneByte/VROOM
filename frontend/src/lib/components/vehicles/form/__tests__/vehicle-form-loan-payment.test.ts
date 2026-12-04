@@ -4,6 +4,7 @@ import type { Vehicle, VehicleFinancing } from '#lib/types/index.ts';
 import VehicleForm from '../VehicleForm.svelte';
 
 vi.mock('$app/navigation', () => ({
+	snapshot: vi.fn(),
 	goto: vi.fn(() => Promise.resolve()),
 	refreshAll: vi.fn(() => Promise.resolve())
 }));

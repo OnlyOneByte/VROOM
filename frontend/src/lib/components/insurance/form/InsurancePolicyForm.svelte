@@ -9,7 +9,8 @@
 	import NoVehiclesEmptyState from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
+	import { keepDraftOnBack } from '#lib/utils/back-draft.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
@@ -103,6 +104,56 @@
 	let loadError = $state<string | null>(null);
 	let pageTitle = $derived(isEditMode ? 'Edit policy' : 'New insurance policy');
 
+	let restoredDraft = false;
+	const draftFields = () => ({
+		company,
+		selectedVehicleIds: [...selectedVehicleIds],
+		notes,
+		isActive,
+		startDate,
+		endDate,
+		policyNumber,
+		coverageDescription,
+		deductibleAmount,
+		coverageLimit,
+		agentName,
+		agentPhone,
+		agentEmail,
+		totalCost,
+		premiumFrequency,
+		monthlyCost,
+		paymentAmount
+	});
+	if (untrack(() => !policyId)) {
+		keepDraftOnBack({
+			id: 'policy-form',
+			capture: draftFields,
+			saving: () => isSubmitting,
+			restore: draft => {
+				restoredDraft = true;
+				({
+					company,
+					selectedVehicleIds,
+					notes,
+					isActive,
+					startDate,
+					endDate,
+					policyNumber,
+					coverageDescription,
+					deductibleAmount,
+					coverageLimit,
+					agentName,
+					agentPhone,
+					agentEmail,
+					totalCost,
+					premiumFrequency,
+					monthlyCost,
+					paymentAmount
+				} = draft);
+			}
+		});
+	}
+
 	onMount(loadData);
 
 	async function loadData() {
@@ -112,6 +163,9 @@
 			vehicles = await vehicleApi.getVehicles();
 			if (isEditMode && policyId) {
 				await loadPolicy();
+			} else if (restoredDraft) {
+				const known = new Set(vehicles.map(v => v.id));
+				selectedVehicleIds = selectedVehicleIds.filter(id => known.has(id));
 			} else if (preselectedVehicleId) {
 				selectedVehicleIds = [preselectedVehicleId];
 			}

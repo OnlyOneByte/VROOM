@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 
 vi.mock('$app/navigation', () => ({
+	snapshot: vi.fn(),
 	goto: vi.fn(() => Promise.resolve()),
 	beforeNavigate: vi.fn(),
 	afterNavigate: vi.fn(),

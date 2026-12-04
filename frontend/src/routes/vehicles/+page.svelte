@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { ChevronRight, Plus } from '@lucide/svelte';
 	import { routes, paramRoutes } from '#lib/routes.ts';
@@ -26,6 +27,12 @@
 	import type { ReceivedShare, Vehicle } from '#lib/types/index.ts';
 
 	let vehicles = $state<Vehicle[]>([]);
+	let archivedOpen = $state(false);
+	snapshot({
+		id: 'garage-archived',
+		capture: () => archivedOpen,
+		restore: wasOpen => (archivedOpen = wasOpen)
+	});
 	let periodData = $state<PeriodData>({ summaries: [], perDistance: null });
 	let odometers = $state(new Map<string, number>());
 	let invitations = $state<ReceivedShare[]>([]);
@@ -259,7 +266,7 @@
 		</section>
 
 		{#if archived.length > 0}
-			<details class="group" data-testid="garage-archived">
+			<details class="group" data-testid="garage-archived" bind:open={archivedOpen}>
 				<summary
 					class="flex h-10 cursor-pointer list-none items-center gap-2 rounded-md font-semibold outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"
 				>

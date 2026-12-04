@@ -9,6 +9,8 @@
 	import { resolve } from '$app/paths';
 	import { routes } from '#lib/routes.ts';
 	import { gotoDynamic, gotoWithQuery, preloadDynamic } from '#lib/utils/navigation.ts';
+	import { keepDraftOnBack } from '#lib/utils/back-draft.ts';
+	import type { ExpenseFormData } from './expense-form/expense-form-data';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
@@ -83,7 +85,6 @@
 	import ExpenseFormHeader from './expense-form/ExpenseFormHeader.svelte';
 	import ExpenseSaveRow from './expense-form/ExpenseSaveRow.svelte';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
-	import ExpenseDeleteDialog from './expense-form/ExpenseDeleteDialog.svelte';
 	import ExpenseAmountField from './expense-form/ExpenseAmountField.svelte';
 	import ExpenseFormSubtitle from './expense-form/ExpenseFormSubtitle.svelte';
 
@@ -124,6 +125,22 @@
 		ctx,
 		untrack(() => !!expenseId || !!queuedExpenseId)
 	);
+
+	const deleteDialog = lazyChunk(
+		() => import('./expense-form/ExpenseDeleteDialog.svelte'),
+		"Couldn't open the delete confirmation"
+	);
+	let deleteDialogLoaded = $state(false);
+
+	let draft: ExpenseFormData | null = null;
+	if (untrack(() => !expenseId && !queuedExpenseId)) {
+		keepDraftOnBack({
+			id: 'expense-form',
+			capture: () => $state.snapshot(form.formData),
+			restore: saved => (draft = saved),
+			saving: () => form.isSubmitting
+		});
+	}
 
 	let vehiclesLoaded = $state(false);
 	const needsVehicle = $derived(
@@ -184,6 +201,13 @@
 				description: preselectedDescription,
 				tags: preselectedTags
 			});
+			if (draft) {
+				const carStillThere = form.vehicles.some(v => v.id === draft?.vehicleId);
+				Object.assign(form.formData, {
+					...draft,
+					vehicleId: carStillThere ? draft.vehicleId : form.formData.vehicleId
+				});
+			}
 		}
 
 		const loadsContext = !!form.formData.vehicleId && !form.vehiclesError;
@@ -413,7 +437,10 @@
 	}
 
 	function confirmDelete() {
-		form.showDeleteConfirm = true;
+		deleteDialog.open(() => {
+			deleteDialogLoaded = true;
+			form.showDeleteConfirm = true;
+		});
 	}
 
 	const photoEntityIdForInsurance = $derived(
@@ -1073,13 +1100,17 @@
 		</div>
 	{/if}
 
-	<ExpenseDeleteDialog
-		bind:open={form.showDeleteConfirm}
-		isInsuranceManaged={form.isInsuranceManaged}
-		isGroupEditMode={form.isGroupEditMode}
-		groupId={form.groupId}
-		originalExpense={form.originalExpense}
-		vehicle={form.vehicles.find(v => v.id === form.originalExpense?.vehicleId) ?? null}
-		onConfirm={() => deleteExpense(form)}
-	/>
+	{#if deleteDialogLoaded}
+		{#await deleteDialog.promise then { default: ExpenseDeleteDialog }}
+			<ExpenseDeleteDialog
+				bind:open={form.showDeleteConfirm}
+				isInsuranceManaged={form.isInsuranceManaged}
+				isGroupEditMode={form.isGroupEditMode}
+				groupId={form.groupId}
+				originalExpense={form.originalExpense}
+				vehicle={form.vehicles.find(v => v.id === form.originalExpense?.vehicleId) ?? null}
+				onConfirm={() => deleteExpense(form)}
+			/>
+		{:catch}{/await}
+	{/if}
 </FormLayout>

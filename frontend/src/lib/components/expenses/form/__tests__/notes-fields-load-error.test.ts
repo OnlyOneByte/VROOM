@@ -5,6 +5,7 @@ import type { Vehicle } from '#lib/types/index.ts';
 const { notesChunk } = vi.hoisted(() => ({ notesChunk: { fails: true, loads: 0 } }));
 
 vi.mock('$app/navigation', () => ({
+	snapshot: vi.fn(),
 	goto: vi.fn(() => Promise.resolve()),
 	beforeNavigate: vi.fn(),
 	afterNavigate: vi.fn(),

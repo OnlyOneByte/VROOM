@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { authStore } from '#lib/stores/auth.svelte.ts';
-	import { goto } from '$app/navigation';
+	import { goto, snapshot } from '$app/navigation';
+	import { untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { paramRoutes } from '#lib/routes.ts';
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
@@ -52,6 +53,11 @@
 	let childLevel: 4 | 5 = $derived(level === 3 ? 4 : 5);
 
 	let expanded = $state(false);
+	snapshot({
+		id: untrack(() => `policy-card:${policy.id}`),
+		capture: () => expanded,
+		restore: wasExpanded => (expanded = wasExpanded)
+	});
 	let documentCount = $state<number | null>(null);
 	let claimCount = $state<number | null>(null);
 	let uploadOpen = $state(false);

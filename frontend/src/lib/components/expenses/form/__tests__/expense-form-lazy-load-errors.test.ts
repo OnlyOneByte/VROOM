@@ -11,6 +11,7 @@ const { legTags, missingChunk } = vi.hoisted(() => ({
 }));
 
 vi.mock('$app/navigation', () => ({
+	snapshot: vi.fn(),
 	goto: vi.fn(() => Promise.resolve()),
 	beforeNavigate: vi.fn(),
 	afterNavigate: vi.fn(),

@@ -6,6 +6,7 @@ import { ApiError, SERVER_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
 
 const goto = vi.fn(() => Promise.resolve());
 vi.mock('$app/navigation', () => ({
+	snapshot: vi.fn(),
 	goto,
 	refreshAll: vi.fn(() => Promise.resolve()),
 	beforeNavigate: vi.fn(),
