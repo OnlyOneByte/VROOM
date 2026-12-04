@@ -50,6 +50,44 @@ test.describe('Back and Forward', () => {
 		await expect(page).toHaveURL(/\/vehicles$/);
 	});
 
+	test("a car's Odometer tab keeps its page after leaving and coming back", async ({ page }) => {
+		await mockApi(page);
+		const readings = Array.from({ length: 30 }, (_, i) => ({
+			odometer: 44_000 - i * 300,
+			recordedAt: new Date(Date.UTC(2026, 10, 30 - i)).toISOString(),
+			source: 'manual',
+			sourceId: `odo-${i}`,
+			note: null
+		}));
+		await page.route(
+			url => /^\/api\/v1\/odometer\/[^/]+\/history$/.test(url.pathname),
+			async route => {
+				const params = new URL(route.request().url()).searchParams;
+				const limit = Number(params.get('limit') ?? 20);
+				const offset = Number(params.get('offset') ?? 0);
+				await route.fulfill({
+					status: 200,
+					contentType: 'application/json',
+					body: JSON.stringify({
+						success: true,
+						data: readings.slice(offset, offset + limit),
+						pagination: { totalCount: readings.length, limit, offset, hasMore: false }
+					})
+				});
+			}
+		);
+		await page.goto('/vehicles');
+		await followInAppLink(page, `/vehicles/${VEHICLE_CAMRY.id}?tab=odometer`);
+		await page.getByRole('button', { name: 'Next' }).click();
+		await expect(page.getByText('Page 2 of 2')).toBeVisible();
+
+		await followInAppLink(page, '/vehicles');
+		await expect(page.getByRole('heading', { level: 1, name: 'Garage' })).toBeVisible();
+		await page.goBack();
+
+		await expect(page.getByText('Page 2 of 2')).toBeVisible();
+	});
+
 	test("a car's Expenses tab keeps its page after leaving and coming back", async ({ page }) => {
 		const expenses = Array.from({ length: 30 }, (_, i) => ({
 			...BACKEND_EXPENSES[0],
