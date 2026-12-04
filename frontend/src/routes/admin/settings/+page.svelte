@@ -86,6 +86,9 @@
 				<PrivateNetworkCard
 					list={view.privateNetwork}
 					canChange={changesSettings}
+					adminEmailsSet={view.environment.some(
+						row => row.name === 'ADMIN_EMAILS' && row.state === 'set'
+					)}
 					onChange={next => view && (view = { ...view, privateNetwork: next })}
 				/>
 			{:else if !viewError}

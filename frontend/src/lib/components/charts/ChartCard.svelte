@@ -220,7 +220,7 @@
 						annotations={events}
 						{title}
 						maxHeight={placeholderHeight}
-					/>{/await}{/if}{#if legend}
+					/>{:catch}{/await}{/if}{#if legend}
 				{@render legend()}
 			{/if}
 		{:else}

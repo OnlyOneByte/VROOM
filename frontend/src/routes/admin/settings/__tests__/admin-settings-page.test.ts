@@ -192,6 +192,21 @@ describe('Server settings private network list', () => {
 		expect(within(card).queryByRole('textbox')).toBeNull();
 		expect(within(card).queryByRole('button')).toBeNull();
 	});
+
+	test('a saved list says when it cannot apply until ADMIN_EMAILS is set', async () => {
+		api.serverRules.mockResolvedValue(rulesWith('server.settings.read', 'server.settings.write'));
+		network.current = { locked: false, narrowed: true, entries: ['10.0.0.5'] };
+		render(ServerPage);
+		const card = await screen.findByTestId('private-network');
+		expect(within(card).getByTestId('private-network-blocked')).toHaveTextContent(
+			'takes effect only once ADMIN_EMAILS is set'
+		);
+		cleanup();
+		environment.mockResolvedValue([{ name: 'ADMIN_EMAILS', state: 'set' }]);
+		render(ServerPage);
+		const withAdmins = await screen.findByTestId('private-network');
+		expect(within(withAdmins).queryByTestId('private-network-blocked')).toBeNull();
+	});
 });
 
 describe('Server settings features', () => {

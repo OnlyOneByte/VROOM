@@ -196,7 +196,7 @@
 
 		{#await import('#lib/components/drivers/DriverChip.svelte') then { default: DriverChip }}
 			<DriverChip id="odometer-driver" {vehicleId} bind:value={driverId} />
-		{/await}
+		{:catch}{/await}
 
 		<div class="space-y-2">
 			<Label for="note">
