@@ -67,4 +67,22 @@ test.describe('Back and Forward', () => {
 		await page.goBack();
 		await expect(page).toHaveURL(/\/vehicles$/);
 	});
+
+	test('Analytics: a link to plain /analytics opens Explore, matching the URL', async ({
+		page
+	}) => {
+		await mockAnalytics(page);
+		await page.goto('/analytics?tab=cross-vehicle');
+		await expect(page.getByRole('tab', { name: 'Cross-vehicle', exact: true })).toHaveAttribute(
+			'aria-selected',
+			'true'
+		);
+
+		await followInAppLink(page, '/analytics');
+		await expect(page).toHaveURL(/\/analytics$/);
+		await expect(page.getByRole('tab', { name: 'Explore', exact: true })).toHaveAttribute(
+			'aria-selected',
+			'true'
+		);
+	});
 });

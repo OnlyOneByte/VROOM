@@ -4,7 +4,7 @@
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { COMMON_MESSAGES } from '#lib/constants/messages.ts';
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { replaceQuery, replaceUrl } from '#lib/utils/url-state.ts';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
@@ -48,8 +48,15 @@
 	let isLoading = $state(true);
 	let error = $state<string | null>(null);
 	const TABS = ['explore', 'fuel-stats', 'cross-vehicle', 'per-vehicle', 'year-end', 'drivers'];
-	const tabParam = page.url.searchParams.get('tab');
-	let activeTab = $state(tabParam && TABS.includes(tabParam) ? tabParam : 'explore');
+	const tabFrom = (tab: string | null) => (tab && TABS.includes(tab) ? tab : 'explore');
+	let tabInUrl = untrack(() => page.url.searchParams.get('tab'));
+	let activeTab = $state(tabFrom(tabInUrl));
+	$effect.pre(() => {
+		const tab = page.url.searchParams.get('tab');
+		if (tab === tabInUrl) return;
+		tabInUrl = tab;
+		untrack(() => (activeTab = tabFrom(tab)));
+	});
 
 	function setTab(tab: string) {
 		void replaceQuery({ tab: tab === 'explore' ? null : tab }, page.url);
