@@ -248,4 +248,33 @@ describe('LoadErrorCard', () => {
 		]);
 		host.remove();
 	});
+
+	test('onRecovered gets nothing when every neighbour before the card was replaced too', async () => {
+		const host = document.createElement('div');
+		document.body.append(host);
+		let card: Element | null = null;
+		const onRecovered = vi.fn();
+		render(LoadErrorCard, {
+			target: host,
+			props: {
+				title: "Couldn't load balances",
+				message: 'Check your connection and try again.',
+				onRecovered,
+				onRetry: async () => {
+					host.querySelector('header')?.replaceWith(document.createElement('nav'));
+					card?.replaceWith(document.createElement('section'));
+				}
+			}
+		});
+		card = host.querySelector('[data-slot="load-error-card"]');
+		host.prepend(document.createElement('header'));
+		host.append(document.createComment(''));
+		screen.getByRole('button', { name: 'Retry' }).focus();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+		await vi.waitFor(() => expect(onRecovered).toHaveBeenCalledOnce());
+		expect(onRecovered.mock.calls[0]?.[0]).toEqual([]);
+		host.remove();
+	});
 });
