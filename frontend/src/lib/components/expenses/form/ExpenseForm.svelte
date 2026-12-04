@@ -52,7 +52,6 @@
 	import { FormFieldError } from '#lib/components/ui/form-field/index.ts';
 	import CategorySelector from './CategorySelector.svelte';
 	import FuelFieldsSection, { type EnergyMode } from './FuelFieldsSection.svelte';
-	import FuelTypeFields from './FuelTypeFields.svelte';
 	import PendingPhotoPreview from './PendingPhotoPreview.svelte';
 	import ReceiptScanButton from './ReceiptScanButton.svelte';
 	import { convertVolume, distanceSinceLast } from './expense-form/mileage-efficiency';
@@ -165,7 +164,7 @@
 					form.sourceType = null;
 					form.sourceId = null;
 				}
-				loadVehicleContext(form);
+				untrack(() => loadVehicleContext(form));
 			}
 		}
 	});
@@ -238,6 +237,11 @@
 		"Couldn't load notes and tags"
 	);
 	void notesFields.promise;
+	const fuelTypeFields = lazyChunk(
+		() => import('./FuelTypeFields.svelte'),
+		"Couldn't load the fuel type"
+	);
+	void fuelTypeFields.promise;
 	let energyMode = $state<EnergyMode>('fuel');
 	let detailsOpen = $state(false);
 	let detailsMounted = $state(false);
@@ -470,15 +474,25 @@
 		{/if}
 
 		{#if form.showFuelFields && form.vehicle}
-			{#key energyMode}
-				<FuelTypeFields
-					{energyMode}
-					bind:fuelType={form.formData.fuelType}
-					bind:chargerType={form.formData.chargerType}
-					bind:missedFillup={form.formData.missedFillup}
-					onBlur={form.handleBlur}
+			{#await fuelTypeFields.promise then { default: FuelTypeFields }}
+				{#key energyMode}
+					<FuelTypeFields
+						{energyMode}
+						bind:fuelType={form.formData.fuelType}
+						bind:chargerType={form.formData.chargerType}
+						bind:missedFillup={form.formData.missedFillup}
+						onBlur={form.handleBlur}
+					/>
+				{/key}
+			{:catch}
+				<LoadErrorCard
+					compact
+					data-testid="fuel-type-fields-load-error"
+					title="Couldn't load the fuel type"
+					message={fuelTypeFields.message}
+					onRetry={fuelTypeFields.retry}
 				/>
-			{/key}
+			{/await}
 		{/if}
 
 		{#await notesFields.promise then { default: ExpenseNotesFields }}
@@ -540,6 +554,9 @@
 		required={form.showFuelFields}
 		error={form.touched['mileage'] ? form.errors['mileage'] : undefined}
 		previousFuelMileage={form.previousFuelHint}
+		previousFuelDate={form.previousFuelHint ? form.lastFuelExpense?.date : undefined}
+		formDate={form.formData.date || toDateInputValue(new Date())}
+		noEarlierFill={form.showFuelFields && form.noEarlierFill}
 		distanceLabel={form.distLabel}
 		vehicleType={form.vehicle?.vehicleType}
 		quick={quickAdd && form.showFuelFields}
