@@ -297,6 +297,14 @@ export function buildBuckets(
   return buckets;
 }
 
+function periodStartOf(
+  seconds: number,
+  interval: Exclude<QueryInterval, 'none'>,
+  timeZone: string
+): number {
+  return midnightFinder(timeZone)(bucketStart(localDate(seconds, timeZone), interval));
+}
+
 export function bucketShare(
   bucket: Bucket,
   interval: QueryInterval,
@@ -775,7 +783,7 @@ export class AnalyticsQueryRepository {
       vehicleInfo,
       userUnits,
       periods,
-      startRequested: query.start !== undefined && start === query.start,
+      startRequested: query.start !== undefined,
       driverNames:
         query.groupBy === 'driver'
           ? await this.driverNames(
@@ -1207,9 +1215,18 @@ export class AnalyticsQueryRepository {
     const moneyMetric = ctx.query.metric === 'cost' || ctx.query.metric === 'costPerDistance';
     const last = buckets.length - 1;
     const now = Math.floor(Date.now() / 1000);
+    const picked = ctx.query.start;
     const bucketShares = buckets.map((b, i) => {
       const inProgress = b.start <= now && now < b.end;
-      return bucketShare(inProgress ? { ...b, end: now } : b, ctx.query.interval, ctx.timeZone, {
+      const start =
+        i === 0 && picked !== undefined && ctx.query.interval !== 'none'
+          ? Math.max(
+              periodStartOf(b.start, ctx.query.interval, ctx.timeZone),
+              Math.min(b.start, picked)
+            )
+          : b.start;
+      const measured = { ...b, start, end: inProgress ? now : b.end };
+      return bucketShare(measured, ctx.query.interval, ctx.timeZone, {
         start: i === 0 && ctx.startRequested,
         end: i === last || inProgress,
       });
