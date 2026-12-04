@@ -1,4 +1,4 @@
-import type { RedisCommands } from '../middleware/redis-limit-store';
+import { HIT_SCRIPT, type RedisCommands } from '../middleware/redis-limit-store';
 
 interface Entry {
   value: string;
@@ -11,28 +11,19 @@ export class FakeRedis implements RedisCommands {
   hang = false;
   private readonly entries = new Map<string, Entry>();
 
-  private readonly handlers: Record<string, (key: string, args: string[]) => unknown> = {
-    INCR: (key) => {
+  private readonly handlers: Record<string, (args: string[]) => unknown> = {
+    EVAL: ([script, , key = '', windowMs]) => {
+      if (script !== HIT_SCRIPT) throw new Error('FakeRedis only runs the hit script');
       const entry = this.live(key);
       const count = Number(entry?.value ?? 0) + 1;
-      this.entries.set(key, { value: String(count), expiresAt: entry?.expiresAt ?? null });
-      return count;
+      const expiresAt = entry?.expiresAt ?? Date.now() + Number(windowMs);
+      this.entries.set(key, { value: String(count), expiresAt });
+      return [count, expiresAt - Date.now()];
     },
-    PEXPIRE: (key, args) => {
-      const entry = this.live(key);
-      if (!entry || (args[2] === 'NX' && entry.expiresAt !== null)) return 0;
-      entry.expiresAt = Date.now() + Number(args[1]);
-      return 1;
-    },
-    PTTL: (key) => {
-      const entry = this.live(key);
-      if (!entry) return -2;
-      return entry.expiresAt === null ? -1 : entry.expiresAt - Date.now();
-    },
-    GET: (key) => this.live(key)?.value ?? null,
-    SET: (key, args) => {
-      const expiresAt = args[2] === 'PX' ? Date.now() + Number(args[3]) : null;
-      this.entries.set(key, { value: args[1] ?? '', expiresAt });
+    GET: ([key = '']) => this.live(key)?.value ?? null,
+    SET: ([key = '', value = '', mode, ttlMs]) => {
+      const expiresAt = mode === 'PX' ? Date.now() + Number(ttlMs) : null;
+      this.entries.set(key, { value, expiresAt });
       return 'OK';
     },
   };
@@ -43,7 +34,11 @@ export class FakeRedis implements RedisCommands {
     if (this.failure) throw this.failure;
     const handler = this.handlers[command];
     if (!handler) throw new Error(`FakeRedis does not support ${command}`);
-    return handler(args[0] ?? '', args);
+    return handler(args);
+  }
+
+  keys(): string[] {
+    return [...this.entries.keys()];
   }
 
   private live(key: string): Entry | undefined {
