@@ -265,7 +265,7 @@
 						bind:value={driverId}
 						entry={{ vehicleId, driverId: entryDriverId ?? null }}
 					/>
-				{/await}
+				{:catch}{/await}
 			{/if}
 
 			<div class="space-y-2">

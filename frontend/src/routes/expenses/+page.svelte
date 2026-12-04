@@ -951,7 +951,7 @@
 				onImported={handleImported}
 			/>
 		{/if}
-	{/await}
+	{:catch}{/await}
 	{#await photosDialog then module}
 		{#if module}
 			<module.default
@@ -960,5 +960,5 @@
 				onImported={handleImported}
 			/>
 		{/if}
-	{/await}
+	{:catch}{/await}
 {/if}

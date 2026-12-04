@@ -244,7 +244,7 @@
 						/>
 					{/await}
 				</NavPopover>
-			{/await}
+			{:catch}{/await}
 		{/if}
 	</div>
 {/snippet}
@@ -345,7 +345,7 @@
 								)}
 							</div>
 						</NavPopover>
-					{/await}
+					{:catch}{/await}
 				{/if}
 			</div>
 		</nav>
@@ -468,6 +468,6 @@
 					</li>
 				</ul>
 			</NavSheet>
-		{/await}
+		{:catch}{/await}
 	{/if}
 {/if}

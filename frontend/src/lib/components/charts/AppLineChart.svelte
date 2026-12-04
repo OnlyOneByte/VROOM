@@ -198,7 +198,7 @@
 			></div>{:then { default: AnnotationLane }}<AnnotationLane
 				{annotations}
 				{context}
-			/>{/await}{/if}<ChartPlot
+			/>{:catch}{/await}{/if}<ChartPlot
 		{a11y}
 		onStep={showRow}
 		onSelect={onSelect ? i => onSelect(data[i]!, null) : undefined}

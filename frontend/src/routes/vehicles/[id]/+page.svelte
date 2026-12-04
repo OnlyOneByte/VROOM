@@ -88,6 +88,7 @@
 	import { latest } from '#lib/utils/latest-request.ts';
 	import { focusInView, focusMainHeading } from '#lib/utils/focus.ts';
 	import { loadWhenIdle } from '#lib/utils/idle.ts';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import { loadCachedVehicles } from '#lib/utils/offline-storage.ts';
 	import { useExpenseListReload } from '../../expenses/expense-list-reload.svelte';
@@ -160,9 +161,15 @@
 	let shareOpen = $state(false);
 	let hasOpenedShare = $state(false);
 
+	function openWhenLoaded(load: () => Promise<unknown>, context: string, onLoaded: () => void) {
+		load().then(onLoaded, error => handleErrorWithNotification(error, context));
+	}
+
 	function openShare() {
-		hasOpenedShare = true;
-		shareOpen = true;
+		openWhenLoaded(loadShareDialog, "Couldn't open sharing", () => {
+			hasOpenedShare = true;
+			shareOpen = true;
+		});
 	}
 
 	let archiveOpen = $state(false);
@@ -171,8 +178,30 @@
 	const loadArchiveDialog = () => import('#lib/components/vehicles/ArchiveVehicleDialog.svelte');
 
 	function openArchive() {
-		hasOpenedArchive = true;
-		archiveOpen = true;
+		openWhenLoaded(loadArchiveDialog, "Couldn't open archiving", () => {
+			hasOpenedArchive = true;
+			archiveOpen = true;
+		});
+	}
+
+	const driversCard = lazyChunk(
+		() => import('#lib/components/drivers/DriversCard.svelte'),
+		"Couldn't load drivers"
+	);
+	const balancesCard = lazyChunk(
+		() => import('#lib/components/drivers/BalancesCard.svelte'),
+		"Couldn't load balances"
+	);
+	const carSharingCard = lazyChunk(
+		() => import('#lib/components/drivers/CarSharingCard.svelte'),
+		"Couldn't load car sharing"
+	);
+
+	function openUpload() {
+		openWhenLoaded(loadUploadDialog, "Couldn't open photo upload", () => {
+			hasOpenedUpload = true;
+			showUploadDialog = true;
+		});
 	}
 
 	const ARCHIVED_NOTICE_ID = 'vehicle-archived-notice';
@@ -1129,7 +1158,7 @@
 										</Button>
 									{/if}
 								</VehicleActionsMenu>
-							{/await}
+							{:catch}{/await}
 						{/if}
 					</div>
 				{/if}
@@ -1156,7 +1185,7 @@
 					canAddCoOwner={isOwner}
 					onManage={activeTab === 'people' ? undefined : manageAccess}
 				/>
-			{/await}
+			{:catch}{/await}
 		{/if}
 
 		{#if hasOpenedArchive && canArchive}
@@ -1168,7 +1197,7 @@
 					currency={vehicle.ownerCurrency}
 					onArchived={() => void afterArchived()}
 				/>
-			{/await}
+			{:catch}{/await}
 		{/if}
 
 		{#if vehicle.archivedAt}
@@ -1364,18 +1393,39 @@
 						{/if}
 
 						{#if vehicle.carShare?.enabled}
-							{#await import('#lib/components/drivers/DriversCard.svelte') then { default: DriversCard }}
+							{#await driversCard.promise then { default: DriversCard }}
 								<DriversCard {vehicleId} {distanceUnit} from={lastMonth.from} to={lastMonth.to} />
+							{:catch}
+								<LoadErrorCard
+									compact
+									title="Couldn't load drivers"
+									message="Check your connection and try again."
+									onRetry={driversCard.retry}
+								/>
 							{/await}
-							{#await import('#lib/components/drivers/BalancesCard.svelte') then { default: BalancesCard }}
+							{#await balancesCard.promise then { default: BalancesCard }}
 								<BalancesCard {vehicleId} from={lastMonth.from} to={lastMonth.to} />
+							{:catch}
+								<LoadErrorCard
+									compact
+									title="Couldn't load balances"
+									message="Check your connection and try again."
+									onRetry={balancesCard.retry}
+								/>
 							{/await}
 						{/if}
 
 						{#if vehicle.carShare?.manage}
 							{@const enabled = vehicle.carShare.enabled}
-							{#await import('#lib/components/drivers/CarSharingCard.svelte') then { default: CarSharingCard }}
+							{#await carSharingCard.promise then { default: CarSharingCard }}
 								<CarSharingCard {vehicleId} {enabled} />
+							{:catch}
+								<LoadErrorCard
+									compact
+									title="Couldn't load car sharing"
+									message="Check your connection and try again."
+									onRetry={carSharingCard.retry}
+								/>
 							{/await}
 						{/if}
 
@@ -1406,10 +1456,7 @@
 											photos={vehiclePhotos}
 											{isOwner}
 											isLoading={isLoadingPhotos}
-											onUpload={() => {
-												hasOpenedUpload = true;
-												showUploadDialog = true;
-											}}
+											onUpload={openUpload}
 											onDelete={handleDeletePhoto}
 											onSetCover={handleSetCover}
 										/>
@@ -1633,7 +1680,7 @@
 					onUploadComplete={result => handlePhotoUploadComplete(result as Photo)}
 					onClose={() => (showUploadDialog = false)}
 				/>
-			{/await}
+			{:catch}{/await}
 		{/if}
 	</div>
 {:else}

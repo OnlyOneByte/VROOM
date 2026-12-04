@@ -47,7 +47,7 @@ vi.mock(
 
 const ExpenseForm = (await import('../ExpenseForm.svelte')).default;
 
-test('a failed notes and tags load stays quiet while collapsed, then shows a card whose Retry loads them in place', async () => {
+test('a failed notes and tags load stays quiet while collapsed, tries once more on open, then Retry loads them and focuses Description', async () => {
 	render(ExpenseForm, { props: { preselectedCategory: 'misc' } });
 	const amount = await screen.findByLabelText(/Amount/);
 	await vi.waitFor(() => expect(notesChunk.loads).toBe(1));
@@ -61,8 +61,9 @@ test('a failed notes and tags load stays quiet while collapsed, then shows a car
 
 	notesChunk.fails = false;
 	await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-	expect(await screen.findByLabelText(/Description/)).toBeInTheDocument();
+	const description = await screen.findByLabelText(/Description/);
+	await vi.waitFor(() => expect(document.activeElement).toBe(description));
 	expect(screen.queryByTestId('notes-fields-load-error')).toBeNull();
-	expect(notesChunk.loads).toBe(2);
+	expect(notesChunk.loads).toBe(3);
 	expect(amount).toHaveValue(12);
 });
