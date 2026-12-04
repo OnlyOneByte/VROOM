@@ -21,9 +21,14 @@
 	import { isOdometerOrderError, odometerApi } from '#lib/services/odometer-api.ts';
 	import { dateOnlyToISO, formatNumber, toDateInputValue } from '#lib/utils/formatters.ts';
 	import FormLayout from '#lib/components/common/form-layout.svelte';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
+	const driverChip = lazyChunk(
+		() => import('#lib/components/drivers/DriverChip.svelte'),
+		"Couldn't load the driver picker"
+	);
 	let vehicleId = $derived(data.vehicleId);
 	let returnTo = $derived(
 		page.url.searchParams.get('returnTo') || `/vehicles/${vehicleId}?tab=odometer`
@@ -194,9 +199,9 @@
 			{/if}
 		</div>
 
-		{#await import('#lib/components/drivers/DriverChip.svelte') then { default: DriverChip }}
+		{#await driverChip.promise then { default: DriverChip }}
 			<DriverChip id="odometer-driver" {vehicleId} bind:value={driverId} />
-		{/await}
+		{:catch}{/await}
 
 		<div class="space-y-2">
 			<Label for="note">

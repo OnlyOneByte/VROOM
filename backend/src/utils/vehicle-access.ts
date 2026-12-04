@@ -279,6 +279,20 @@ export function assertMayTouchFinancialExpense(
   }
 }
 
+export async function exceptOwnArchived(c: Context, all: Resource[]): Promise<Resource[]> {
+  const resolver = await loadResolver(c, all);
+  const actorId = c.get('user').id;
+  const rest = all.filter(
+    (r) =>
+      !(
+        r.kind === 'vehicle' &&
+        resolver.archivedOf(r.vehicleId) &&
+        resolver.ownerOf(r.vehicleId) === actorId
+      )
+  );
+  return rest.length > 0 ? rest : [{ kind: 'account', userId: actorId }];
+}
+
 export function sharedVehicleView<T extends Record<string, unknown>>(vehicle: T): T {
   const { financing: _financing, userId: _userId, ...rest } = vehicle;
   return {

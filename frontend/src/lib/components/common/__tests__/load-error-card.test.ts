@@ -213,4 +213,34 @@ describe('LoadErrorCard', () => {
 
 		await vi.waitFor(() => expect(document.activeElement).toBe(listHeading));
 	});
+
+	test('onRecovered gets the content that took the card’s place', async () => {
+		const host = document.createElement('div');
+		const anchor = document.createComment('');
+		document.body.append(host);
+		let card: Element | null = null;
+		const onRecovered = vi.fn();
+		render(LoadErrorCard, {
+			target: host,
+			props: {
+				title: "Couldn't load balances",
+				message: 'Check your connection and try again.',
+				onRecovered,
+				onRetry: async () => {
+					const section = document.createElement('section');
+					section.innerHTML = '<h3>Balances</h3>';
+					card?.replaceWith(section);
+				}
+			}
+		});
+		card = host.querySelector('[data-slot="load-error-card"]');
+		host.append(anchor);
+		screen.getByRole('button', { name: 'Retry' }).focus();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+		await vi.waitFor(() => expect(onRecovered).toHaveBeenCalledOnce());
+		expect(onRecovered.mock.calls[0]?.[0]).toBe(host.querySelector('section'));
+		host.remove();
+	});
 });

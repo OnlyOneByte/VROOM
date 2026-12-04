@@ -9,10 +9,11 @@
 	interface Props {
 		list: PrivateNetworkList;
 		canChange: boolean;
+		adminEmailsSet?: boolean;
 		onChange: (_list: PrivateNetworkList) => void;
 	}
 
-	let { list, canChange, onChange }: Props = $props();
+	let { list, canChange, adminEmailsSet = true, onChange }: Props = $props();
 
 	const EXAMPLE = ['192.168.1.20:9000', 'nas.home.lan', '10.0.5.0/24'].join('\n');
 
@@ -54,6 +55,14 @@
 		Choose which private addresses providers may reach. This can only narrow what the server's
 		environment allows, and cloud metadata addresses are always refused.
 	</p>
+	{#snippet blockedNote()}
+		{#if list.narrowed && !adminEmailsSet}
+			<p class="text-sm text-muted-foreground" data-testid="private-network-blocked">
+				While this server has more than one account and no ADMIN_EMAILS, providers can't reach any
+				private address, so the list takes effect only once ADMIN_EMAILS is set.
+			</p>
+		{/if}
+	{/snippet}
 	{#if list.locked}
 		<p class="text-sm text-muted-foreground">
 			Set by {list.lockedBy ?? 'PRIVATE_PROVIDER_ENDPOINTS'} on the server.
@@ -62,11 +71,13 @@
 		<p class="text-sm">
 			{list.narrowed ? 'Limited to a saved list.' : 'Follows the environment.'}
 		</p>
+		{@render blockedNote()}
 		<p class="text-sm text-muted-foreground">Your role can see this setting but not change it.</p>
 	{:else}
 		<p class="text-sm">
 			{list.narrowed ? 'Limited to the list below.' : 'Follows the environment.'}
 		</p>
+		{@render blockedNote()}
 		<div class="space-y-2">
 			<label for="private-network-entries" class="block text-sm font-medium">
 				Allowed addresses

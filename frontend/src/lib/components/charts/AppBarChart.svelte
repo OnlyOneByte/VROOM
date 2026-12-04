@@ -22,6 +22,7 @@
 	import { annotationKey, buildChartA11y, type ChartSelectHandler } from './chart-a11y.ts';
 	import type { ChartAnnotations } from './types.ts';
 	import { columnWidth, stackSegments } from './bar-columns.ts';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 
 	interface LegendItem {
 		key: string;
@@ -111,6 +112,11 @@
 		insight,
 		class: className
 	}: Props = $props();
+
+	const annotationLane = lazyChunk(
+		() => import('./AnnotationLane.svelte'),
+		"Couldn't load chart annotations"
+	);
 
 	const COLUMN_RADIUS = 6;
 	const PARTIAL_OPACITY = 0.45;
@@ -343,12 +349,14 @@
 	{insight}
 	class={className}
 >
-	{#if annotations}{#await import('./AnnotationLane.svelte')}<div
+	{#if annotations}{#await annotationLane.promise}<div
 				class="mb-1 h-6"
 			></div>{:then { default: AnnotationLane }}<AnnotationLane
 				{annotations}
 				{context}
-			/>{/await}{/if}<ChartPlot
+			/>{:catch}<div
+				class="mb-1 h-6"
+			></div>{/await}{/if}<ChartPlot
 		{a11y}
 		onStep={showRow}
 		onSelect={onSelect ? i => onSelect(data[i]!, null) : undefined}

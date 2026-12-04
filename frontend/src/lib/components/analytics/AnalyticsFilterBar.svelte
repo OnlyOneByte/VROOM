@@ -4,6 +4,7 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { IsMobile } from '#lib/hooks/is-mobile.svelte.ts';
 	import { formatDate } from '#lib/utils/formatters.ts';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import {
 		DEFAULT_RANGE,
 		carChipNames,
@@ -38,7 +39,7 @@
 	let group = $state<HTMLElement | null>(null);
 
 	const isMobile = new IsMobile();
-	const loadSheet = () => import('./AnalyticsFilterSheet.svelte');
+	const sheet = lazyChunk(() => import('./AnalyticsFilterSheet.svelte'), "Couldn't open the filters");
 	let menu = $state<FilterMenu | null>(null);
 	let sheetRequested = $state(false);
 
@@ -51,12 +52,14 @@
 	);
 
 	function openMenu(next: FilterMenu) {
-		sheetRequested = true;
-		menu = next;
+		sheet.open(() => {
+			sheetRequested = true;
+			menu = next;
+		});
 	}
 
 	function prefetch() {
-		void loadSheet();
+		void sheet.promise;
 	}
 
 	let clearLabel = $derived(showRange ? 'Clear filters' : 'Clear cars');
@@ -118,7 +121,7 @@
 </div>
 
 {#if sheetRequested}
-	{#await loadSheet() then { default: AnalyticsFilterSheet }}
+	{#await sheet.promise then { default: AnalyticsFilterSheet }}
 		<AnalyticsFilterSheet
 			bind:menu
 			side={isMobile.current ? 'bottom' : 'right'}
@@ -129,5 +132,5 @@
 			{onRetryVehicles}
 			{archivedCount}
 		/>
-	{/await}
+	{:catch}{/await}
 {/if}

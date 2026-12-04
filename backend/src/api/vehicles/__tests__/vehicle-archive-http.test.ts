@@ -144,6 +144,30 @@ describe('archiving a car', () => {
     expect((await ctx.authed('DELETE', `/api/v1/vehicles/${vehicleId}/archive`)).status).toBe(409);
   });
 
+  test('a CSV row that names an archived car says so, and never lands on a same-named live car', async () => {
+    const sold = await seedVehicle(ctx, {
+      make: 'Honda',
+      model: 'Civic',
+      year: 2018,
+      nickname: 'Old Civic',
+    });
+    await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2018 });
+    await markSold(sold, { soldAt: '2024-09-01' });
+
+    const csv = [
+      'date,vehicle,category,amount',
+      '2024-06-01T00:00:00.000Z,Old Civic,misc,52.40',
+      '2024-06-02T00:00:00.000Z,2018 Honda Civic,misc,40.00',
+    ].join('\n');
+    type Plan = { readyCount: number; rows: { status: string; message?: string }[] };
+    const res = await ctx.authed('POST', '/api/v1/expenses/import', { csv, dryRun: true });
+    const plan = await json<DataEnvelope<Plan>>(res);
+    expect(res.status, JSON.stringify(plan)).toBe(200);
+    expect(plan.data.readyCount).toBe(0);
+    expect(plan.data.rows[0]?.message).toContain('This car is archived');
+    expect(plan.data.rows[1]?.status).toBe('error');
+  });
+
   test('importing or insuring an archived car is refused', async () => {
     const vehicleId = await seedVehicle(ctx, {
       make: 'Honda',
@@ -343,6 +367,16 @@ describe('archiving a shared car', () => {
     expect(owner.data.archiveNote).toBe('Private note');
   });
 
+  test('an editor invite to an archived car says the car is archived; a viewer invite works', async () => {
+    await markSold(vehicleId, {});
+    const invite = (email: string, level: string) =>
+      ctx.authed('POST', '/api/v1/shares', { vehicleId, email, level });
+    const editor = await invite('archived-editor@example.com', 'editor');
+    expect(editor.status).toBe(400);
+    expect(await editor.text()).toContain('This car is archived');
+    expect((await invite('archived-viewer@example.com', 'viewer')).status).toBe(201);
+  });
+
   test('only the owner can archive', async () => {
     const res = await asB('PUT', `/api/v1/vehicles/${vehicleId}/archive`, {});
     expect([403, 404]).toContain(res.status);
@@ -395,5 +429,70 @@ describe('reminders on an archived car', () => {
 
     expect((await ctx.authed('POST', '/api/v1/reminders/trigger')).status).toBe(200);
     expect(await notificationsFor('paused1')).toBe(0);
+  });
+
+  test('the owner can still delete a reminder and a split that touch an archived car', async () => {
+    const live = await seedVehicle(ctx, { make: 'Live', model: 'Car', year: 2021 });
+    const sold = await seedVehicle(ctx, { make: 'Sold', model: 'Car', year: 2012 });
+    const reminder = await ctx.authed('POST', '/api/v1/reminders', {
+      name: 'Shared wash',
+      type: 'expense',
+      frequency: 'monthly',
+      startDate: '2024-01-15T00:00:00.000Z',
+      vehicleIds: [live, sold],
+      expenseCategory: 'misc',
+      expenseAmount: 20,
+      expenseSplitConfig: { method: 'even', vehicleIds: [live, sold] },
+    });
+    const reminderBody = await json<DataEnvelope<{ reminder: { id: string } }>>(reminder);
+    expect(reminder.status, JSON.stringify(reminderBody)).toBe(201);
+    const split = await ctx.authed('POST', '/api/v1/expenses/split', {
+      splitConfig: { method: 'even', vehicleIds: [live, sold] },
+      category: 'maintenance',
+      date: '2024-02-01',
+      totalAmount: 50,
+    });
+    const splitBody = await json<DataEnvelope<{ groupId: string }>>(split);
+    expect(split.status, JSON.stringify(splitBody)).toBe(201);
+    await markSold(sold, { soldAt: '2024-09-01' });
+
+    const removeReminder = await ctx.authed(
+      'DELETE',
+      `/api/v1/reminders/${reminderBody.data.reminder.id}`
+    );
+    expect(removeReminder.status, await removeReminder.text()).toBe(200);
+    const removeSplit = await ctx.authed(
+      'DELETE',
+      `/api/v1/expenses/split/${splitBody.data.groupId}`
+    );
+    expect(removeSplit.status, await removeSplit.text()).toBe(200);
+  });
+});
+
+describe('deleting on an archived car someone else owns', () => {
+  test('a member still cannot delete a split that touches it', async () => {
+    const b = await createInvitee(ctx, 'archive-member-delete', 'Member D');
+    const live = await seedVehicle(ctx, { make: 'Live', model: 'Car', year: 2021 });
+    const sold = await seedVehicle(ctx, { make: 'Sold', model: 'Car', year: 2012 });
+    for (const vehicleId of [live, sold]) {
+      const share = await ctx.authed('POST', '/api/v1/shares', {
+        vehicleId,
+        email: b.email,
+        level: 'editor',
+      });
+      const { data } = await json<DataEnvelope<{ id: string }>>(share);
+      expect((await b.request('POST', `/api/v1/shares/${data.id}/accept`)).status).toBe(200);
+    }
+    const split = await ctx.authed('POST', '/api/v1/expenses/split', {
+      splitConfig: { method: 'even', vehicleIds: [live, sold] },
+      category: 'maintenance',
+      date: '2024-02-01',
+      totalAmount: 50,
+    });
+    const splitBody = await json<DataEnvelope<{ groupId: string }>>(split);
+    await markSold(sold, { soldAt: '2024-09-01' });
+
+    const res = await b.request('DELETE', `/api/v1/expenses/split/${splitBody.data.groupId}`);
+    expect([403, 404]).toContain(res.status);
   });
 });

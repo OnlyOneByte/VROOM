@@ -132,6 +132,17 @@ export function parseBlockPrivateEndpoints(raw: string | undefined): boolean {
   return !OFF_VALUES.has((raw ?? '').trim().toLowerCase());
 }
 
+const LIMIT_STORE_SCHEMES = new Set(['redis:', 'rediss:', 'valkey:', 'valkeys:']);
+
+export function isLimitStoreUrl(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return LIMIT_STORE_SCHEMES.has(url.protocol) && url.hostname !== '';
+  } catch {
+    return false;
+  }
+}
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z
@@ -202,6 +213,22 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((val) => val === '1' || val === 'true'),
+  RATE_LIMIT_STORE_URL: z
+    .string()
+    .optional()
+    .transform((val) => val?.trim() || undefined)
+    .refine((val) => val === undefined || isLimitStoreUrl(val), {
+      message:
+        'RATE_LIMIT_STORE_URL must be a redis://, rediss://, valkey:// or valkeys:// URL with a host; percent-encode special characters in the password',
+    }),
+  RATE_LIMIT_STORE_PREFIX: z
+    .string()
+    .optional()
+    .transform((val) => val?.trim() || 'vroom:')
+    .refine((val) => /^[A-Za-z0-9:._-]{1,64}$/.test(val), {
+      message:
+        'RATE_LIMIT_STORE_PREFIX must be 1-64 letters, digits, colons, dots, dashes or underscores',
+    }),
   DEMO_MODE: z
     .string()
     .optional()
@@ -452,6 +479,9 @@ export const CONFIG = {
   },
   rateLimit: {
     cleanupInterval: 60_000,
+    storeUrl: env.RATE_LIMIT_STORE_URL,
+    storePrefix: env.RATE_LIMIT_STORE_PREFIX,
+    storeTimeoutMs: 500,
     trustedProxyIps: env.TRUSTED_PROXY_IPS,
     trustedClientIpHeader: env.TRUSTED_CLIENT_IP_HEADER,
     maxTrackedKeys: 100_000,
