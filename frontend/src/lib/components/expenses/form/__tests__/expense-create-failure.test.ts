@@ -6,6 +6,7 @@ import { appStore } from '#lib/stores/app.svelte.ts';
 
 const goto = vi.fn(() => Promise.resolve());
 vi.mock('$app/navigation', () => ({
+	snapshot: vi.fn(),
 	goto,
 	beforeNavigate: vi.fn(),
 	afterNavigate: vi.fn(),

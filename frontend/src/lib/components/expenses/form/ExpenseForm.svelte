@@ -9,6 +9,8 @@
 	import { resolve } from '$app/paths';
 	import { routes } from '#lib/routes.ts';
 	import { gotoDynamic, gotoWithQuery, preloadDynamic } from '#lib/utils/navigation.ts';
+	import { keepDraftOnBack } from '#lib/utils/back-draft.ts';
+	import type { ExpenseFormData } from './expense-form/expense-form-data';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
@@ -125,6 +127,15 @@
 		untrack(() => !!expenseId || !!queuedExpenseId)
 	);
 
+	let draft: ExpenseFormData | null = null;
+	if (untrack(() => !expenseId && !queuedExpenseId)) {
+		keepDraftOnBack({
+			id: 'expense-form',
+			capture: () => $state.snapshot(form.formData),
+			restore: saved => (draft = saved)
+		});
+	}
+
 	let vehiclesLoaded = $state(false);
 	const needsVehicle = $derived(
 		vehiclesLoaded && form.vehicles.length === 0 && !form.isEditMode && !form.queuedExpense
@@ -176,6 +187,8 @@
 		} else if (queuedExpenseId) {
 			await loadQueuedExpense(form, queuedExpenseId);
 			form.isLoading = false;
+		} else if (draft) {
+			Object.assign(form.formData, draft);
 		} else {
 			applyPreselections(form, {
 				vehicleId: preselectedVehicleId,
