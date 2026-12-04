@@ -16,6 +16,7 @@ import {
 const goto = vi.fn(() => Promise.resolve());
 const refreshAll = vi.fn(() => Promise.resolve());
 vi.mock('$app/navigation', () => ({
+	snapshot: vi.fn(),
 	goto,
 	refreshAll,
 	beforeNavigate: vi.fn(),

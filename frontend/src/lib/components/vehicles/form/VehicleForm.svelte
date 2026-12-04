@@ -2,6 +2,7 @@
 	import { focusFirstProblem } from '#lib/utils/focus.ts';
 	import { onMount, untrack } from 'svelte';
 	import { goto, refreshAll } from '$app/navigation';
+	import { keepDraftOnBack } from '#lib/utils/back-draft.ts';
 	import { resolve } from '$app/paths';
 	import { routes, paramRoutes } from '#lib/routes.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
@@ -238,6 +239,31 @@
 	});
 
 	let errors = $state<VehicleFormErrors & FinancingFormErrors>({});
+
+	if (untrack(() => !vehicleId)) {
+		keepDraftOnBack({
+			id: 'vehicle-form',
+			capture: () => ({
+				vehicle: $state.snapshot(vehicleForm),
+				financing: $state.snapshot(financingForm),
+				ownershipType,
+				trackFuel,
+				trackCharging,
+				units: unitsTouched ? { distanceUnit, volumeUnit, chargeUnit } : null
+			}),
+			restore: draft => {
+				vehicleForm = draft.vehicle;
+				financingForm = draft.financing;
+				ownershipType = draft.ownershipType;
+				trackFuel = draft.trackFuel;
+				trackCharging = draft.trackCharging;
+				if (draft.units) {
+					unitsTouched = true;
+					({ distanceUnit, volumeUnit, chargeUnit } = draft.units);
+				}
+			}
+		});
+	}
 
 	let amortizationPreview = $state<{
 		monthlyPayment: number;

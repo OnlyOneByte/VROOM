@@ -5,6 +5,7 @@
 	import { page } from '$app/state';
 	import PageHeader from '#lib/components/common/page-header.svelte';
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
+	import { keepDraftOnBack } from '#lib/utils/back-draft.ts';
 	import { onMount } from 'svelte';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import {
@@ -41,6 +42,12 @@
 	let pendingFiles = $state<File[]>([]);
 
 	let isSubmitting = $state(false);
+
+	keepDraftOnBack({
+		id: 'odometer-form',
+		capture: () => ({ odometer, date, note, driverId }),
+		restore: draft => ({ odometer, date, note, driverId } = draft)
+	});
 
 	onMount(() => trackPendingSave(() => isSubmitting));
 	let latest = $state<{ odometer: number; date: string } | null>(null);

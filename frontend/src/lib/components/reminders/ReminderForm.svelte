@@ -1,6 +1,7 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { ArrowLeft, LoaderCircle } from '@lucide/svelte';
+	import { keepDraftOnBack } from '#lib/utils/back-draft.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { Textarea } from '#lib/components/ui/textarea/index.ts';
@@ -55,6 +56,20 @@
 			reminder ? {} : draftPresetFromQuery(new URLSearchParams(presetQuery), vehicles)
 		);
 	});
+
+	if (untrack(() => !reminder)) {
+		keepDraftOnBack({
+			id: 'reminder-form',
+			capture: () => $state.snapshot(form.values),
+			restore: draft => {
+				const known = new Set(vehicles.map(v => v.id));
+				form.values = {
+					...draft,
+					selectedVehicleIds: draft.selectedVehicleIds.filter(id => known.has(id))
+				};
+			}
+		});
+	}
 
 	function leave() {
 		void gotoDynamic(returnTo);
