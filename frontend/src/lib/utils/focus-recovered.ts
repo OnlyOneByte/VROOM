@@ -1,14 +1,20 @@
 import { focusMainHeading } from '#lib/utils/focus.ts';
 
 const TITLE = '[data-slot="card-title"], h2, h3, h4';
+const WATCH_MS = 5000;
 
 function keepFocusWhenRemoved(title: HTMLElement): void {
+	const stop = () => {
+		observer.disconnect();
+		clearTimeout(timer);
+	};
 	const observer = new MutationObserver(() => {
 		const lost = document.activeElement === document.body || document.activeElement === null;
 		if (title.isConnected && document.activeElement === title) return;
-		observer.disconnect();
+		stop();
 		if (!title.isConnected && lost) focusMainHeading();
 	});
+	const timer = setTimeout(stop, WATCH_MS);
 	observer.observe(document.body, { childList: true, subtree: true });
 }
 
