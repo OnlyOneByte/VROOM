@@ -56,6 +56,15 @@ describe('scroll on Back', () => {
 		expect(chaseScroll).not.toHaveBeenCalled();
 	});
 
+	it('still chases when late content shrinks the page and pulls the scroll up', async () => {
+		(window as { scrollY: number }).scrollY = 30;
+		for (const hook of hooks.before) hook(popstate);
+		for (const hook of hooks.after) hook(popstate);
+		(window as { scrollY: number }).scrollY = 0;
+		await vi.dynamicImportSettled();
+		expect(chaseScroll).toHaveBeenCalledWith(TARGET);
+	});
+
 	it('does not override a scroll the person made while the code loaded', async () => {
 		for (const hook of hooks.before) hook(popstate);
 		for (const hook of hooks.after) hook(popstate);

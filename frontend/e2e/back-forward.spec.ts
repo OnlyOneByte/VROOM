@@ -80,12 +80,17 @@ test.describe('Back and Forward', () => {
 		await followInAppLink(page, `/vehicles/${VEHICLE_CAMRY.id}?tab=odometer`);
 		await page.getByRole('button', { name: 'Next' }).click();
 		await expect(page.getByText('Page 2 of 2')).toBeVisible();
+		await page.getByText('Page 2 of 2').scrollIntoViewIfNeeded();
+		const where = await page.evaluate(() => window.scrollY);
+		expect(where).toBeGreaterThan(200);
 
 		await followInAppLink(page, '/vehicles');
 		await expect(page.getByRole('heading', { level: 1, name: 'Garage' })).toBeVisible();
 		await page.goBack();
 
 		await expect(page.getByText('Page 2 of 2')).toBeVisible();
+		await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(where - 40);
+		await expect(page.getByText('Page 2 of 2')).toBeInViewport();
 	});
 
 	test("a car's Expenses tab keeps its page after leaving and coming back", async ({ page }) => {
