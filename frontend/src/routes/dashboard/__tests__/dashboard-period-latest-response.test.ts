@@ -115,6 +115,20 @@ describe('dashboard period switch', () => {
 		expect(nav.goto).toHaveBeenLastCalledWith('/dashboard', { replace: true, reset: false });
 	});
 
+	test('a period that fails to load puts the URL back with the picker', async () => {
+		getExpenseSummary.mockImplementation(({ period }: { period: TimePeriod }) =>
+			period === '1y' ? Promise.reject(new Error('offline')) : Promise.resolve(summaryOf(30))
+		);
+		render(Page);
+		await waitFor(() => expect(heroProps['total']).toBe(30));
+
+		history.replaceState(null, '', '/dashboard?period=1y');
+		changePeriod('1y');
+
+		await waitFor(() => expect(heroProps['period']).toBe('30d'));
+		expect(nav.goto).toHaveBeenLastCalledWith('/dashboard', { replace: true, reset: false });
+	});
+
 	test('the hero opens on the last 30 days', async () => {
 		getExpenseSummary.mockImplementation(({ period }: { period: TimePeriod }) =>
 			Promise.resolve(summaryOf(TOTALS[period]))

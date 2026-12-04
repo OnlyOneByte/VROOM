@@ -78,17 +78,29 @@ describe('keepDraftOnBack', () => {
 		expect(restored).toEqual([]);
 	});
 
-	test('once submitted, the same entry is never kept, even when the save goto skips the hook', () => {
+	test('a link tapped mid-save never keeps the saved entry, even when the save goto skips the hook', () => {
+		form.saving = true;
+		flushSync();
+		nav.before({ type: 'link' });
+		expect(nav.snapshot.capture()).toBeNull();
+		form.saving = false;
+		flushSync();
+		const key = nav.snapshot.capture();
+		nav.snapshot.restore(key);
+		expect(restored).toEqual([]);
+	});
+
+	test('a save that failed with no navigation keeps the entry for Back, unchanged or edited', () => {
 		form.saving = true;
 		flushSync();
 		form.saving = false;
 		flushSync();
-		leaveAndComeBack('link');
-		expect(restored).toEqual([]);
+		leaveAndComeBack('popstate');
+		expect(restored).toEqual(['typed']);
 
 		typed = 'typed, then fixed after a failed save';
 		leaveAndComeBack('link');
-		expect(restored).toEqual(['typed, then fixed after a failed save']);
+		expect(restored).toEqual(['typed', 'typed, then fixed after a failed save']);
 	});
 
 	test('a goto that stayed on the page does not cost the next Back its draft', () => {

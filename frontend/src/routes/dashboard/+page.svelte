@@ -366,9 +366,12 @@
 
 	const handleLogFillup = () => logExpense('fuel');
 
+	const writePeriod = (shown: TimePeriod) =>
+		void replaceQuery({ period: shown === '30d' ? null : shown });
+
 	async function handlePeriodChange(next: TimePeriod) {
 		period = next;
-		void replaceQuery({ period: next === '30d' ? null : next });
+		writePeriod(next);
 		isUpdatingPeriod = true;
 		const isCurrent = nextPeriodRequest();
 		try {
@@ -380,6 +383,7 @@
 		} catch (error) {
 			if (!isCurrent()) return;
 			period = shownPeriod;
+			writePeriod(shownPeriod);
 			handleErrorWithNotification(error, "Couldn't load the expense summary");
 		} finally {
 			if (isCurrent()) isUpdatingPeriod = false;

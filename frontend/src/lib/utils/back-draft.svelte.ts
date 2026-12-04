@@ -29,16 +29,29 @@ export function keepDraftOnBack<T>(options: {
 	saving: () => boolean;
 }): void {
 	let leavingByGoto = false;
+	let navigating = false;
 	let submitted: string | null = null;
-	beforeNavigate(navigation => (leavingByGoto = navigation.type === 'goto'));
-	afterNavigate(() => (leavingByGoto = false));
+	beforeNavigate(navigation => {
+		leavingByGoto = navigation.type === 'goto';
+		navigating = true;
+	});
+	afterNavigate(() => {
+		leavingByGoto = false;
+		navigating = false;
+	});
 	$effect.pre(() => {
-		if (!options.saving()) return;
-		try {
-			submitted = draftJson(untrack(options.capture));
-		} catch {
-			submitted = null;
-		}
+		const isSaving = options.saving();
+		untrack(() => {
+			if (!isSaving) {
+				if (!navigating) submitted = null;
+				return;
+			}
+			try {
+				submitted = draftJson(options.capture());
+			} catch {
+				submitted = null;
+			}
+		});
 	});
 	snapshot<string | null>({
 		id: options.id,
