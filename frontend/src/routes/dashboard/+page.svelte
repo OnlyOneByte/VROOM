@@ -71,7 +71,7 @@
 		ShareNotification,
 		Vehicle
 	} from '#lib/types/index.ts';
-	import { isValidPeriod, type TimePeriod } from '#lib/constants/time-periods.ts';
+	import type { TimePeriod } from '#lib/constants/time-periods.ts';
 	import { page } from '$app/state';
 	import { replaceQuery } from '#lib/utils/url-state.ts';
 
@@ -85,8 +85,10 @@
 	let isLoading = $state(true);
 	let isUpdatingPeriod = $state(false);
 	let loadError = $state<string | null>(null);
-	const periodParam = page.url.searchParams.get('period') ?? '';
-	let period = $state<TimePeriod>(isValidPeriod(periodParam) ? periodParam : '30d');
+	const periodParam = page.url.searchParams.get('period') as TimePeriod | null;
+	let period = $state<TimePeriod>(
+		periodParam && Object.hasOwn(PERIOD_PHRASES, periodParam) ? periodParam : '30d'
+	);
 	let shownPeriod: TimePeriod = '30d';
 
 	let vehicles = $state<Vehicle[]>([]);
@@ -453,12 +455,7 @@
 {/snippet}
 
 {#snippet vehiclesLoading()}
-	<VehicleRowsCard
-		loading
-		rows={[]}
-		periodLabel={PERIOD_PHRASES[period].chip}
-		{distanceLabel}
-	/>
+	<VehicleRowsCard loading rows={[]} periodLabel={PERIOD_PHRASES[period].chip} {distanceLabel} />
 {/snippet}
 
 {#snippet chartSection()}

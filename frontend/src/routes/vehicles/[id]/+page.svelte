@@ -327,15 +327,17 @@
 		...(openedList.tags.length > 0 && { tags: openedList.tags })
 	});
 	let expenseCategoryFilter = $state<string>(openedList.category ?? '');
-	const listUrlFilters = (): ExpenseUrlFilters => ({
-		category: expenseCategoryFilter || undefined,
-		startDate: filters.startDate,
-		endDate: filters.endDate,
-		tags: [...(filters.tags ?? [])],
-		q: searchTerm,
-		sort: `${expenseSortBy}-${expenseSortDir}`,
-		page: Math.floor(currentOffset / pageSize) + 1
-	});
+	function listUrlFilters(): ExpenseUrlFilters {
+		return {
+			category: expenseCategoryFilter || undefined,
+			startDate: filters.startDate,
+			endDate: filters.endDate,
+			tags: [...(filters.tags ?? [])],
+			q: searchTerm,
+			sort: `${expenseSortBy}-${expenseSortDir}`,
+			page: Math.floor(currentOffset / pageSize) + 1
+		};
+	}
 	$effect(() => {
 		const wanted = listUrlFilters();
 		if (!hasLoadedExpensesTab) return;
