@@ -1,6 +1,6 @@
 import { resolve } from '$app/paths';
 import { paramRoutes } from '#lib/routes.ts';
-import { returnToValue } from '#lib/utils/navigation.ts';
+import { returnToValue } from '#lib/utils/url-state.ts';
 import { expenseApi } from '#lib/services/expense-api.ts';
 import type { Expense } from '#lib/types/index.ts';
 

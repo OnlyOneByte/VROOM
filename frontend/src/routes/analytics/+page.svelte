@@ -5,7 +5,7 @@
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { COMMON_MESSAGES } from '#lib/constants/messages.ts';
 	import { onMount, tick } from 'svelte';
-	import { replaceQuery, replaceUrl } from '#lib/utils/navigation.ts';
+	import { replaceQuery, replaceUrl } from '#lib/utils/url-state.ts';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { Archive, ChartColumn, LoaderCircle, Plus } from '@lucide/svelte';

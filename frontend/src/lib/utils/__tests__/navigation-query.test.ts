@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { gotoWithQuery, replaceQuery, returnToValue } from '../navigation';
+import { gotoWithQuery } from '../navigation';
+import { replaceQuery, returnToValue } from '../url-state';
 
 const { goto } = vi.hoisted(() => ({ goto: vi.fn() }));
 

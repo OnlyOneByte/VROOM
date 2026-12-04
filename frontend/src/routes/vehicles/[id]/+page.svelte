@@ -2,7 +2,7 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { canOnVehicle, seesFinancials } from '#lib/utils/vehicle-rules.ts';
 	import { goto } from '$app/navigation';
-	import { replaceQuery, returnToValue } from '#lib/utils/navigation.ts';
+	import { replaceQuery, returnToValue } from '#lib/utils/url-state.ts';
 	import { resolve } from '$app/paths';
 	import { routes, paramRoutes } from '#lib/routes.ts';
 	import { onMount, tick, untrack } from 'svelte';

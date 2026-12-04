@@ -27,7 +27,7 @@
 	} from '#lib/utils/financing-calculations.ts';
 	import type { Expense, Vehicle, VehicleStats, DerivedPaymentEntry } from '#lib/types/index.ts';
 	import { canOnVehicle } from '#lib/utils/vehicle-rules.ts';
-	import { returnToValue } from '#lib/utils/navigation.ts';
+	import { returnToValue } from '#lib/utils/url-state.ts';
 
 	const EXPENSE_PAGE_SIZE = 100;
 
