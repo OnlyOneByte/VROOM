@@ -50,6 +50,57 @@ test.describe('Back and Forward', () => {
 		await expect(page).toHaveURL(/\/vehicles$/);
 	});
 
+	test("a car's Expenses tab keeps its page after leaving and coming back", async ({ page }) => {
+		const expenses = Array.from({ length: 30 }, (_, i) => ({
+			...BACKEND_EXPENSES[0],
+			id: `expense-${i}`,
+			description: `Fill-up ${i}`
+		}));
+		await mockApi(page, { expenses });
+		const offsets: string[] = [];
+		page.on('request', request => {
+			const url = new URL(request.url());
+			if (url.pathname === '/api/v1/expenses') offsets.push(url.searchParams.get('offset') ?? '');
+		});
+		await page.goto('/vehicles');
+		await followInAppLink(page, `/vehicles/${VEHICLE_CAMRY.id}?tab=expenses`);
+		await page.getByRole('button', { name: 'Next' }).click();
+		await expect(page).toHaveURL(/\?tab=expenses&page=2$/);
+
+		await followInAppLink(page, '/vehicles');
+		await expect(page.getByRole('heading', { level: 1, name: 'Garage' })).toBeVisible();
+		offsets.length = 0;
+
+		await page.goBack();
+		await expect(page).toHaveURL(/\?tab=expenses&page=2$/);
+		await expect(page.getByRole('tab', { name: /Expenses/ })).toHaveAttribute(
+			'aria-selected',
+			'true'
+		);
+		await expect.poll(() => offsets).toContain('20');
+	});
+
+	test('the Dashboard keeps its period after leaving and coming back', async ({ page }) => {
+		await mockApi(page);
+		await page.goto('/vehicles');
+		await followInAppLink(page, '/dashboard');
+		const trigger = page.getByRole('combobox', { name: /^Period:/ });
+		await trigger.click();
+		await page.getByRole('option').nth(2).click();
+		await expect(page).toHaveURL(/\/dashboard\?period=90d$/);
+		const chosen = await trigger.getAttribute('aria-label');
+
+		await followInAppLink(page, '/vehicles');
+		await expect(page.getByRole('heading', { level: 1, name: 'Garage' })).toBeVisible();
+		await page.goBack();
+
+		await expect(page).toHaveURL(/\/dashboard\?period=90d$/);
+		await expect(page.getByRole('combobox', { name: /^Period:/ })).toHaveAttribute(
+			'aria-label',
+			chosen ?? ''
+		);
+	});
+
 	test('the car page: Back leaves the page instead of stepping through tabs, Forward reopens the tab', async ({
 		page
 	}) => {
