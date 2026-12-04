@@ -24,21 +24,28 @@ export function connectRedis(url: string): RedisCommands {
   };
 }
 
+export const HIT_SCRIPT = [
+  "local count = redis.call('INCR', KEYS[1])",
+  "local left = redis.call('PTTL', KEYS[1])",
+  "if left < 0 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) left = tonumber(ARGV[1]) end",
+  'return {count, left}',
+].join('\n');
+
 export class RedisLimitStore implements LimitStore {
   constructor(
     private readonly redis: RedisCommands,
-    private readonly prefix = 'vroom:'
+    private readonly prefix: string
   ) {}
 
   async hit(key: string, windowMs: number, now: number): Promise<RateWindow> {
-    const stored = `${this.prefix}rate:${key}`;
-    const [count, , ttl] = await Promise.all([
-      this.redis.send('INCR', [stored]),
-      this.redis.send('PEXPIRE', [stored, String(windowMs), 'NX']),
-      this.redis.send('PTTL', [stored]),
+    const reply = await this.redis.send('EVAL', [
+      HIT_SCRIPT,
+      '1',
+      `${this.prefix}rate:${key}`,
+      String(windowMs),
     ]);
-    const left = Number(ttl);
-    return { count: Number(count), resetTime: now + (left > 0 ? left : windowMs) };
+    const [count, left] = reply as [number, number];
+    return { count: Number(count), resetTime: now + Number(left) };
   }
 
   async getIdempotency(key: string): Promise<IdempotencyRecord | undefined> {
