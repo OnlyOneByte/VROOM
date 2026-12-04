@@ -246,29 +246,52 @@ export async function loadVehicle(state: ExpenseFormState): Promise<Error | null
 
 const LAST_FILLUP_WINDOW = 10;
 
-function latestFillup(newestFirst: Expense[]): Expense | null {
-	const newest = newestFirst[0];
-	if (!newest) return null;
-	return newestFirst
-		.filter(fillup => fillup.date === newest.date)
-		.reduce((best, fillup) =>
-			(fillup.mileage ?? -Infinity) > (best.mileage ?? -Infinity) ? fillup : best
-		);
+function laterFillup(a: Expense, b: Expense): Expense {
+	const byOdometer = (b.mileage ?? -Infinity) - (a.mileage ?? -Infinity);
+	if (byOdometer !== 0) return byOdometer > 0 ? b : a;
+	return b.createdAt > a.createdAt ? b : a;
+}
+
+function previousFillup(fillups: Expense[], before: string): Expense | null {
+	const earlier = fillups.filter(fillup => toDateInputValue(fillup.date) < before);
+	const day = earlier.reduce((d, fillup) => {
+		const fillupDay = toDateInputValue(fillup.date);
+		return fillupDay > d ? fillupDay : d;
+	}, '');
+	const sameDay = earlier.filter(fillup => toDateInputValue(fillup.date) === day);
+	return sameDay.length ? sameDay.reduce(laterFillup) : null;
+}
+
+function dayBefore(day: string): string {
+	const date = new Date(`${day}T00:00`);
+	date.setDate(date.getDate() - 1);
+	return toDateInputValue(date);
+}
+
+export function previousFillDay(state: ExpenseFormState): string {
+	return state.formData.date || toDateInputValue(new Date());
 }
 
 export async function loadLastFuelExpense(state: ExpenseFormState): Promise<void> {
 	const isCurrent = state.nextLastFuelRequest();
+	const before = previousFillDay(state);
+	state.lastFuelDate = before;
 	try {
 		const result = await expenseApi.getExpensesByVehicle(state.formData.vehicleId, {
 			limit: LAST_FILLUP_WINDOW,
-			category: 'fuel'
+			category: 'fuel',
+			endDate: dayBefore(before)
 		});
 		if (!isCurrent()) return;
 		const fuelExpenses = result.data.filter(e => e.id !== state.ctx.expenseId);
-		state.lastFuelExpense = latestFillup(fuelExpenses);
+		state.lastFuelExpense = previousFillup(fuelExpenses, before);
+		state.noEarlierFill = state.lastFuelExpense === null;
 	} catch {
-		if (isCurrent()) state.lastFuelExpense = null;
+		if (!isCurrent()) return;
+		state.lastFuelExpense = null;
+		state.noEarlierFill = false;
 	}
+	state.updateEfficiency();
 }
 
 export async function loadAllVehicleExpenses(state: ExpenseFormState): Promise<Error | null> {

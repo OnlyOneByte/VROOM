@@ -11,6 +11,8 @@
 		required: boolean;
 		error?: string;
 		previousFuelMileage: number | null;
+		previousFuelDay?: string | undefined;
+		noEarlierFill?: boolean;
 		distanceLabel: string;
 		vehicleType?: VehicleType | undefined;
 		describedBy?: string;
@@ -24,6 +26,8 @@
 		required,
 		error,
 		previousFuelMileage,
+		previousFuelDay,
+		noEarlierFill = false,
 		distanceLabel,
 		vehicleType,
 		describedBy,
@@ -33,12 +37,12 @@
 	}: Props = $props();
 
 	const lastReading = $derived(previousFuelMileage ? formatNumber(previousFuelMileage, 0) : null);
-	const lastEntry = $derived(
+	const entryKind = $derived(
 		vehicleType === 'electric'
-			? 'Last charge'
+			? 'charge'
 			: vehicleType === 'hybrid'
-				? 'Last fill-up or charge'
-				: 'Last fill-up'
+				? 'fill-up or charge'
+				: 'fill-up'
 	);
 </script>
 
@@ -78,14 +82,18 @@
 				</span>
 			{/if}
 			<span id="mileage-last" class="sr-only">
-				{lastEntry}: {lastReading}
-				{distanceLabel.toLowerCase()}
+				Previous {entryKind}: {lastReading}
+				{distanceLabel.toLowerCase()}{previousFuelDay ? `, ${previousFuelDay}` : ''}
 			</span>
 		{/if}
 	</div>
 	{#if quick && lastReading}
 		<p class="text-xs text-muted-foreground tabular-nums" aria-hidden="true">
-			Last time: {lastReading}
+			Previous: {lastReading}{previousFuelDay ? ` · ${previousFuelDay}` : ''}
+		</p>
+	{:else if noEarlierFill}
+		<p class="text-xs text-muted-foreground" data-testid="no-earlier-fill">
+			No earlier {entryKind}
 		</p>
 	{/if}
 	{#if error}
