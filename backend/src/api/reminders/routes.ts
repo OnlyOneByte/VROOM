@@ -30,6 +30,7 @@ import { readJsonBody } from '../../utils/request-body';
 import { calendarDayIn, isValidTimeZone } from '../../utils/time-zone';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import {
+  exceptOwnArchived,
   financialAccessOf,
   isFinancialCategory,
   isFinancialExpense,
@@ -145,6 +146,9 @@ const fromReminderReadable: ResourceOf = async (c) => {
   const readable = all.filter((r) => resolver.can('vehicle.reminder.read', r).allow);
   return readable.length > 0 ? readable : all.slice(0, 1);
 };
+
+const fromReminderDeletable: ResourceOf = async (c) =>
+  exceptOwnArchived(c, await reminderResources(c));
 
 type ReminderScope = {
   reminder: { userId: string; expenseCategory?: string | null };
@@ -649,7 +653,7 @@ routes.put(
 routes.delete(
   '/:id',
   zValidator('param', commonSchemas.idParam),
-  authorize(fromReminder),
+  authorize(fromReminderDeletable),
   async (c) => {
     const { id } = c.req.valid('param');
 

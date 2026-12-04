@@ -1024,6 +1024,36 @@ describe('splits, compare and shape', () => {
     expect(result.totals.perBucket).toBeCloseTo(44_000 / (1 + 16 / 31), 6);
   });
 
+  test('the picked start sets the first share even when the first expense comes later', async () => {
+    for (const [id, iso, amount] of [
+      ['jan', '2025-01-20T12:00:00Z', 16_000],
+      ['feb', '2025-02-10T12:00:00Z', 28_000],
+    ] as const) {
+      await seedExpense(testDb.sql, {
+        id,
+        vehicleId: CAMRY.id,
+        category: 'maintenance',
+        expenseAmount: amount,
+        date: new Date(iso),
+        mileage: null,
+        volume: null,
+        fuelType: null,
+        missedFillup: false,
+      });
+    }
+    const picked = await repo.query(
+      OWNER.id,
+      baseQuery({ start: seconds('2025-01-16T00:00:00Z'), end: seconds('2025-03-01T00:00:00Z') })
+    );
+    expect(picked.bucketShares[0]).toBeCloseTo(16 / 31, 6);
+    const longBefore = await repo.query(
+      OWNER.id,
+      baseQuery({ start: seconds('2020-01-01T00:00:00Z'), end: seconds('2025-03-01T00:00:00Z') })
+    );
+    expect(longBefore.buckets[0]).toBe('2025-01');
+    expect(longBefore.bucketShares[0]).toBe(1);
+  });
+
   test('an empty account answers with zero totals and no series', async () => {
     const result = await repo.query(STRANGER.id, baseQuery({ groupBy: 'category' }));
     expect(result.series).toEqual([]);
