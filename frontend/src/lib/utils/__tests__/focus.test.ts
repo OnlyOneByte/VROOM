@@ -1,5 +1,20 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { focusFirstButton, focusFirstProblem, focusLeftOn, landOn } from '../focus.ts';
+import { focusTitleIn } from '../focus-recovered.ts';
+
+describe('focusTitleIn', () => {
+	test("focuses the recovered card's title, or the page heading when it has none", () => {
+		document.body.innerHTML =
+			'<main><h1>Camry</h1><section><div data-slot="card-title">Balances</div></section></main>';
+		const title = document.querySelector<HTMLElement>('[data-slot="card-title"]');
+		focusTitleIn(document.querySelector('section'));
+		expect(document.activeElement).toBe(title);
+		expect(title?.tabIndex).toBe(-1);
+
+		focusTitleIn(null);
+		expect(document.activeElement?.textContent).toBe('Camry');
+	});
+});
 
 afterEach(() => {
 	document.body.innerHTML = '';

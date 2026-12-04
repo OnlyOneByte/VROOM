@@ -30,9 +30,14 @@
 	} from '#lib/utils/formatters.ts';
 	import FormLayout from '#lib/components/common/form-layout.svelte';
 	import ExpensePhotoSection from '#lib/components/expenses/form/ExpensePhotoSection.svelte';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
+	const driverChip = lazyChunk(
+		() => import('#lib/components/drivers/DriverChip.svelte'),
+		"Couldn't load the driver picker"
+	);
 	let vehicleId = $derived(data.vehicleId);
 	let entryId = $derived(data.entryId);
 	let returnTo = $derived(
@@ -258,7 +263,7 @@
 			</div>
 
 			{#if entryDriverId !== undefined}
-				{#await import('#lib/components/drivers/DriverChip.svelte') then { default: DriverChip }}
+				{#await driverChip.promise then { default: DriverChip }}
 					<DriverChip
 						id="odometer-driver"
 						{vehicleId}

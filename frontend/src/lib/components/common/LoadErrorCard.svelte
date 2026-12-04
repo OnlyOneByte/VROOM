@@ -9,7 +9,7 @@
 		message: string;
 		onRetry: () => unknown;
 		compact?: boolean;
-		onRecovered?: () => void;
+		onRecovered?: (_recovered: Element | null) => void;
 		'data-testid'?: string;
 	}
 
@@ -26,11 +26,21 @@
 	let isRetrying = $state(false);
 	let failures = $state(0);
 
+	function recoveredBefore(following: Node[], container: Element | null): Element | null {
+		const anchor = following.find(node => node.isConnected);
+		if (!anchor) return container?.isConnected ? container.lastElementChild : null;
+		let previous = anchor.previousSibling;
+		while (previous && !(previous instanceof Element)) previous = previous.previousSibling;
+		return previous;
+	}
+
 	async function retry() {
 		if (isRetrying) return;
 		const origin = document.activeElement;
 		const container = card?.parentElement ?? null;
 		const dialog = card?.closest<HTMLElement>('[role="dialog"]') ?? null;
+		const following: Node[] = [];
+		for (let node = card?.nextSibling; node; node = node.nextSibling) following.push(node);
 		isRetrying = true;
 		try {
 			await onRetry();
@@ -46,7 +56,7 @@
 		const scope = container?.isConnected ? container : (dialog ?? document.querySelector('main'));
 		const retryAgain = scope?.querySelector<HTMLElement>('[data-slot="load-error-card"] button');
 		if (retryAgain) retryAgain.focus();
-		else if (onRecovered) onRecovered();
+		else if (onRecovered) onRecovered(recoveredBefore(following, container));
 		else if (dialog) focusFirstButton(dialog);
 		else focusMainHeading();
 	}

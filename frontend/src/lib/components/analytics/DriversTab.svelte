@@ -2,6 +2,7 @@
 	import DriversCard from '#lib/components/drivers/DriversCard.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
+	import { focusTitleIn } from '#lib/utils/focus-recovered.ts';
 	import * as Select from '#lib/components/ui/select/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
@@ -65,8 +66,9 @@
 			<LoadErrorCard
 				compact
 				title="Couldn't load balances"
-				message="Check your connection and try again."
+				message={balancesCard.message}
 				onRetry={balancesCard.retry}
+				onRecovered={focusTitleIn}
 			/>
 		{/await}
 	{/if}

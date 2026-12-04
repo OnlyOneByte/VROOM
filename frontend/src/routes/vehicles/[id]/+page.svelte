@@ -87,6 +87,7 @@
 	} from '#lib/types/index.ts';
 	import { latest } from '#lib/utils/latest-request.ts';
 	import { focusInView, focusMainHeading } from '#lib/utils/focus.ts';
+	import { focusTitleIn } from '#lib/utils/focus-recovered.ts';
 	import { loadWhenIdle } from '#lib/utils/idle.ts';
 	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
@@ -161,12 +162,21 @@
 	let shareOpen = $state(false);
 	let hasOpenedShare = $state(false);
 
-	function openWhenLoaded(load: () => Promise<unknown>, context: string, onLoaded: () => void) {
-		load().then(onLoaded, error => handleErrorWithNotification(error, context));
-	}
+	const shareDialog = lazyChunk(
+		() => import('#lib/components/vehicles/ShareVehicleDialog.svelte'),
+		"Couldn't open sharing"
+	);
+	const archiveDialog = lazyChunk(
+		() => import('#lib/components/vehicles/ArchiveVehicleDialog.svelte'),
+		"Couldn't open archiving"
+	);
+	const uploadDialog = lazyChunk(
+		() => import('#lib/components/common/MediaCaptureDialog.svelte'),
+		"Couldn't open photo upload"
+	);
 
 	function openShare() {
-		openWhenLoaded(loadShareDialog, "Couldn't open sharing", () => {
+		shareDialog.open(() => {
 			hasOpenedShare = true;
 			shareOpen = true;
 		});
@@ -175,10 +185,9 @@
 	let archiveOpen = $state(false);
 	let hasOpenedArchive = $state(false);
 	let isUnarchiving = $state(false);
-	const loadArchiveDialog = () => import('#lib/components/vehicles/ArchiveVehicleDialog.svelte');
 
 	function openArchive() {
-		openWhenLoaded(loadArchiveDialog, "Couldn't open archiving", () => {
+		archiveDialog.open(() => {
 			hasOpenedArchive = true;
 			archiveOpen = true;
 		});
@@ -198,7 +207,7 @@
 	);
 
 	function openUpload() {
-		openWhenLoaded(loadUploadDialog, "Couldn't open photo upload", () => {
+		uploadDialog.open(() => {
 			hasOpenedUpload = true;
 			showUploadDialog = true;
 		});
@@ -274,8 +283,6 @@
 	const loadPeopleTab = () => import('#lib/components/vehicles/PeopleTab.svelte');
 	const loadCompareCard = () => import('#lib/components/vehicles/CommunityCompareCard.svelte');
 	const loadPhotoCarousel = () => import('#lib/components/vehicles/VehiclePhotoCarousel.svelte');
-	const loadUploadDialog = () => import('#lib/components/common/MediaCaptureDialog.svelte');
-	const loadShareDialog = () => import('#lib/components/vehicles/ShareVehicleDialog.svelte');
 	const loadActionsMenu = () => import('#lib/components/vehicles/VehicleActionsMenu.svelte');
 	const loadOverviewModules = () =>
 		Promise.all([
@@ -569,8 +576,8 @@
 			loadOdometerTab,
 			loadFinanceTab,
 			loadInsuranceTab,
-			...(isOwner ? [loadUploadDialog] : []),
-			...(managesSharing ? [loadShareDialog] : []),
+			...(isOwner ? [() => uploadDialog.promise] : []),
+			...(managesSharing ? [() => shareDialog.promise] : []),
 			...((canEditVehicle || managesSharing) && !moreMenuHidden.current ? [loadActionsMenu] : [])
 		]);
 	});
@@ -1176,7 +1183,7 @@
 			</div>
 		</div>
 		{#if managesSharing && !showingCachedVehicle && hasOpenedShare}
-			{#await loadShareDialog() then { default: ShareVehicleDialog }}
+			{#await shareDialog.promise then { default: ShareVehicleDialog }}
 				<ShareVehicleDialog
 					bind:open={shareOpen}
 					{vehicleId}
@@ -1189,7 +1196,7 @@
 		{/if}
 
 		{#if hasOpenedArchive && canArchive}
-			{#await loadArchiveDialog() then { default: ArchiveVehicleDialog }}
+			{#await archiveDialog.promise then { default: ArchiveVehicleDialog }}
 				<ArchiveVehicleDialog
 					bind:open={archiveOpen}
 					{vehicleId}
@@ -1399,8 +1406,9 @@
 								<LoadErrorCard
 									compact
 									title="Couldn't load drivers"
-									message="Check your connection and try again."
+									message={driversCard.message}
 									onRetry={driversCard.retry}
+									onRecovered={focusTitleIn}
 								/>
 							{/await}
 							{#await balancesCard.promise then { default: BalancesCard }}
@@ -1409,8 +1417,9 @@
 								<LoadErrorCard
 									compact
 									title="Couldn't load balances"
-									message="Check your connection and try again."
+									message={balancesCard.message}
 									onRetry={balancesCard.retry}
+									onRecovered={focusTitleIn}
 								/>
 							{/await}
 						{/if}
@@ -1423,8 +1432,9 @@
 								<LoadErrorCard
 									compact
 									title="Couldn't load car sharing"
-									message="Check your connection and try again."
+									message={carSharingCard.message}
 									onRetry={carSharingCard.retry}
+									onRecovered={focusTitleIn}
 								/>
 							{/await}
 						{/if}
@@ -1670,7 +1680,7 @@
 		{/if}
 
 		{#if hasOpenedUpload}
-			{#await loadUploadDialog() then { default: MediaCaptureDialog }}
+			{#await uploadDialog.promise then { default: MediaCaptureDialog }}
 				<MediaCaptureDialog
 					bind:open={showUploadDialog}
 					title="Upload vehicle photos"
