@@ -114,6 +114,7 @@ These have defaults, but the defaults only suit localhost.
 | `WAL_CHECKPOINTS` | `on` | `off` stops the backend's own WAL checkpoints (every 15 minutes, at start and at shutdown), so a replication tool such as Litestream can own them. Leave it `on` without one. SQLite only; ignored on Postgres |
 | `LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug` |
 | `TRUSTED_PROXY_IPS` | empty | Comma-separated proxy IPs or CIDR ranges whose `X-Forwarded-For` is honored. It is read from the right: the nearest address that is not a trusted proxy is the client, so an entry a client added itself is ignored. Left unset behind a reverse proxy, every anonymous request shares one rate-limit bucket keyed on the proxy's IP. An invalid entry stops the backend at startup |
+| `RATE_LIMIT_STORE_URL` | empty (each process's memory) | A `redis://`, `rediss://`, `valkey://` or `valkeys://` URL, such as `redis://:password@redis:6379`, for running more than one backend instance. Rate limits and `Idempotency-Key` replays are then shared through it. Needs Redis 7 or later, or Valkey; nothing extra to install. See [Several backend instances](#several-backend-instances). Any other scheme stops the backend at startup |
 | `TRUSTED_CLIENT_IP_HEADER` | empty | A header a trusted proxy sets to the client IP, such as `CF-Connecting-IP`. Read only when the request comes from a `TRUSTED_PROXY_IPS` address, and before `X-Forwarded-For` |
 | `SIGNUP_MODE` | empty (set by an admin) | Who can create an account: `open`, `approval`, `invite` or `closed`. When set, it wins over the admin setting and locks it. See [Who can join](#who-can-join) |
 | `SIGNUP_ALLOWED_DOMAINS` | empty (set by an admin) | Comma-separated email domains allowed to sign up, such as `example.com,example.org`. When set, it wins over the admin setting and locks it. Set but blank counts as unset |
@@ -919,7 +920,16 @@ Every signed-in user has these limits on the routes that cost the server the mos
 | Restore | 10 per 10 minutes |
 | Vehicle-share invitations (`POST /shares`, `POST /shares/:id/resend`) | 20 per hour (`SHARE_INVITES_PER_HOUR`), and at most 10 open invitations per vehicle (`SHARE_OPEN_INVITES_PER_VEHICLE`), restores included. The per-vehicle cap answers 429 without `Retry-After`: it clears when an invitation is answered, cancelled or expires |
 
-A CSV import (not a preview) and a restore are heavy jobs: each user runs one at a time (429 for a second), and the whole server runs at most 2 at once (503 with `Retry-After` over that), which bounds how many large uploads are held at once. The limits are in memory, per backend process. A restore sent in one request reads its whole upload into memory, so a backup with photos raises that cost; see [Backups with photos](#backups-with-photos).
+A CSV import (not a preview) and a restore are heavy jobs: each user runs one at a time (429 for a second), and the whole server runs at most 2 at once (503 with `Retry-After` over that), which bounds how many large uploads are held at once. The limits are kept in each backend process's memory unless `RATE_LIMIT_STORE_URL` is set (see [Several backend instances](#several-backend-instances)); the "at once" counts always stay per process. A restore sent in one request reads its whole upload into memory, so a backup with photos raises that cost; see [Backups with photos](#backups-with-photos).
+
+### Several backend instances
+
+One backend process keeps its rate-limit counts and its `Idempotency-Key` replays (kept 24 hours) in memory, so behind a load balancer each instance would count on its own and a retried request could run twice on another instance. Set `RATE_LIMIT_STORE_URL` on every instance to the same Redis 7+ or Valkey server to share both. The backend uses Bun's built-in Redis client, so there is no extra package to install, and a server without the setting runs exactly as before.
+
+- **Keep it private.** The store holds cached API responses, so treat it like the database: reachable only on the backend's private network (no published port, or one bound to `127.0.0.1`), with a password (`redis://:password@host:6379`) and TLS (`rediss://`) when it is on another host. Keys start with `vroom:`.
+- **Special characters in the password** must be percent-encoded (`/` as `%2F`, `@` as `%40`); a URL that does not parse stops the backend at startup without printing it.
+- **When it stops answering**, the call that notices waits at most 500 ms, then the instance enforces the same limits from its own memory, leaves the store alone for 5 seconds before trying it again, and logs one warning a minute until the store answers, when it switches back by itself. During that time limits are per instance again and a retry that lands on another instance can run twice; nobody is locked out.
+- The "at once" limits on heavy jobs stay per instance.
 
 ### Backups with photos
 
