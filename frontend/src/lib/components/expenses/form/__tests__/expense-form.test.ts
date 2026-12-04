@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
+import { warmDatePickerCalendar } from '../../../../../test-utils/date-picker';
 import { tick } from 'svelte';
 import type { Expense, SplitExpenseGroup, Vehicle } from '#lib/types/index.ts';
 import type { ReceiptDraft } from '#lib/services/vlm-api.ts';
@@ -169,6 +170,8 @@ async function renderEdit(expense: Expense = EXISTING, returnTo = '/expenses'): 
 function save(): Promise<boolean> {
 	return fireEvent.click(screen.getByRole('button', { name: /save (expense|changes)/i }));
 }
+
+beforeAll(warmDatePickerCalendar);
 
 beforeEach(() => {
 	vi.useFakeTimers({ toFake: ['Date'] });
