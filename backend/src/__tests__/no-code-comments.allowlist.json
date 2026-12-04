@@ -180,7 +180,6 @@
   "backend/src/index.ts: Bun reports an address this machine does not own as a port conflict, not as a bad address.",
   "backend/src/middleware/auth.ts: Use validateAndRefreshSession: lucia.validateSession refreshes the sliding expiry only once per request.",
   "backend/src/middleware/idempotency.ts: Not JSON: leave the response uncached.",
-  "backend/src/middleware/rate-limit.ts: In-memory and per process: with several instances, each one enforces its own limit.",
   "backend/src/scripts/gen-vapid-keys.ts: Rotating the keypair invalidates every existing push subscription.",
   "backend/src/test-helpers/preload.ts: Bun loads .env before any test imports config, so the test environment is pinned here or a real database can be opened.",
   "backend/src/utils/calculations.ts: Spreading into Math.max overflows the call stack on large arrays, so these loop.",

@@ -202,6 +202,13 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((val) => val === '1' || val === 'true'),
+  RATE_LIMIT_STORE_URL: z
+    .string()
+    .optional()
+    .transform((val) => val?.trim() || undefined)
+    .refine((val) => val === undefined || /^(redis|rediss|valkey|valkeys):\/\/[^/\s]/.test(val), {
+      message: 'RATE_LIMIT_STORE_URL must be a redis://, rediss://, valkey:// or valkeys:// URL',
+    }),
   DEMO_MODE: z
     .string()
     .optional()
@@ -452,6 +459,8 @@ export const CONFIG = {
   },
   rateLimit: {
     cleanupInterval: 60_000,
+    storeUrl: env.RATE_LIMIT_STORE_URL,
+    storeTimeoutMs: 500,
     trustedProxyIps: env.TRUSTED_PROXY_IPS,
     trustedClientIpHeader: env.TRUSTED_CLIENT_IP_HEADER,
     maxTrackedKeys: 100_000,
