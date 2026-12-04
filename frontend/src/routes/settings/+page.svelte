@@ -80,10 +80,6 @@
 
 	const AI_ANCHORS = new Set(['#settings-ai', '#receipt-scanning', '#assistant-providers']);
 
-	const migrateCard = import('#lib/components/settings/cards/MigrateFromTrackerCard.svelte');
-	migrateCard.catch(() => undefined);
-	const restoreRow = import('#lib/components/settings/cards/RestoreFromFileRow.svelte');
-	restoreRow.catch(() => undefined);
 	const communityStatsCard = import('#lib/components/settings/cards/CommunityStatsCard.svelte');
 	communityStatsCard.catch(() => undefined);
 	const appCards = Promise.all([
@@ -263,11 +259,6 @@
 		return updates.communityStatsOptIn ? 'Community stats turned on' : 'Community stats turned off';
 	}
 
-	function handleRestored() {
-		settingsStore.load();
-		isInitialized = false;
-	}
-
 	async function handleBackup() {
 		isBackingUp = true;
 		try {
@@ -435,17 +426,6 @@
 							<CardTitle level={2} id="settings-data" class="text-base">Your data</CardTitle>
 						</CardHeader>
 						<CardContent class="divide-y [&>*:first-child]:pt-0">
-							{#await migrateCard then { default: MigrateFromTrackerCard }}
-								<MigrateFromTrackerCard />
-							{:catch}
-								<p
-									class="py-3 text-sm text-destructive"
-									role="alert"
-									data-testid="migrate-load-error"
-								>
-									Couldn't load the migration tool. Check your connection and reload.
-								</p>
-							{/await}
 							<div class="flex items-center justify-between gap-4 py-3">
 								<div class="min-w-0">
 									<p class="font-medium">Export everything</p>
@@ -481,17 +461,18 @@
 								</Button>
 							</div>
 							{#if !user?.demo}
-								{#await restoreRow then { default: RestoreFromFileRow }}
-									<RestoreFromFileRow onRestored={handleRestored} />
-								{:catch}
-									<p
-										class="py-3 text-sm text-destructive"
-										role="alert"
-										data-testid="restore-load-error"
+								<p
+									class="py-3 text-sm text-muted-foreground"
+									data-testid="settings-restore-pointer"
+								>
+									To bring a backup back, use
+									<a
+										href="{resolve(routes.settingsStorage)}#storage-restore"
+										class="font-semibold text-foreground underline underline-offset-4"
 									>
-										Couldn't load Restore. Check your connection and reload.
-									</p>
-								{/await}
+										Restore in Backups and storage
+									</a>
+								</p>
 							{/if}
 						</CardContent>
 					</Card>

@@ -32,9 +32,7 @@ vi.mock('#lib/stores/app.svelte.ts', () => ({
 		showSuccess: (message: string) => showSuccess(message)
 	}
 }));
-vi.mock('#lib/stores/settings.svelte.ts', () => ({
-	settingsStore: { settings: null, downloadBackup: vi.fn() }
-}));
+vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 
 const { authStore } = await import('#lib/stores/auth.svelte.ts');
 const ProfilePage = (await import('../+page.svelte')).default;
@@ -104,6 +102,17 @@ afterEach(() => {
 	cleanup();
 	authStore.clearUser();
 	Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
+});
+
+describe('Profile data', () => {
+	test('has no Export of its own and links to the one on Settings', async () => {
+		await mount();
+		expect(screen.queryByRole('button', { name: 'Export' })).toBeNull();
+		expect(screen.getByRole('link', { name: /Export everything/ })).toHaveAttribute(
+			'href',
+			'/settings#settings-data'
+		);
+	});
 });
 
 describe('Profile identity', () => {
