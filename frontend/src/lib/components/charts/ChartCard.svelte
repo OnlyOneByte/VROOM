@@ -9,6 +9,7 @@
 	import { LoaderCircle } from '@lucide/svelte';
 	import { tick, type Snippet } from 'svelte';
 	import { focusLeftOn } from '#lib/utils/focus.ts';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import * as Table from '#lib/components/ui/table/index.ts';
 	import type { ChartA11y } from './chart-a11y.ts';
 	import type { ChartAnnotations } from './types.ts';
@@ -60,6 +61,8 @@
 		class: className,
 		children
 	}: Props = $props();
+
+	const eventsTable = lazyChunk(() => import('./EventsTable.svelte'), "Couldn't load chart events");
 
 	let placeholderHeight = $derived(height ?? 300);
 	let placeholderLabel = $derived(textAlternative ?? table?.summary);
@@ -216,7 +219,7 @@
 					</Table.Body>
 				</table>
 			</div>
-			{#if events}{#await import('./EventsTable.svelte') then { default: EventsTable }}<EventsTable
+			{#if events}{#await eventsTable.promise then { default: EventsTable }}<EventsTable
 						annotations={events}
 						{title}
 						maxHeight={placeholderHeight}

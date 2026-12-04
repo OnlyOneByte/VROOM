@@ -172,6 +172,7 @@ function save(): Promise<boolean> {
 }
 
 beforeAll(warmCalendars);
+beforeAll(() => import('../expense-form/ExpenseNotesFields.svelte'));
 
 beforeEach(() => {
 	vi.useFakeTimers({ toFake: ['Date'] });

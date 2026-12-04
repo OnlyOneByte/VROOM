@@ -107,6 +107,20 @@ Full pattern in `DatabaseMigrations.md`. Key points:
   `getTables`, `getColumnNames`, `getIndexNames`, `countRows`, `seedCoreData`
 - Assert that seed data survives the migration
 
+### Limit store against a real Redis (opt-in)
+
+The limit-store contract runs in every suite against the memory store and an in-process fake
+Redis. To also run it against a real server, point `LIMIT_STORE_CONTRACT_REDIS_URL` at a
+throwaway Redis or Valkey and run the contract file; without the variable that part is skipped.
+Required CI does not run it. The run writes only keys under a random `vroom-contract-…:` prefix,
+which expire within a minute.
+
+```bash
+docker run -d --rm --name limit-store-redis -p 127.0.0.1:16379:6379 redis:7-alpine
+LIMIT_STORE_CONTRACT_REDIS_URL=redis://127.0.0.1:16379 bun test ./src/middleware/__tests__/limit-store-contracts.test.ts
+docker stop limit-store-redis
+```
+
 ## Frontend
 
 - `src/test-setup.ts` runs for every Vitest file under the `happy-dom` environment and

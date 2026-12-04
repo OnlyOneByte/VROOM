@@ -158,7 +158,7 @@ export function limitStoreFor(url: string | undefined): LimitStore {
     host: new URL(url).host,
   });
   return new FallbackLimitStore(
-    new RedisLimitStore(connectRedis(url)),
+    new RedisLimitStore(connectRedis(url), CONFIG.rateLimit.storePrefix),
     memoryLimitStore,
     CONFIG.rateLimit.storeTimeoutMs
   );

@@ -9,10 +9,13 @@ const SRC_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 function uncaughtAwaits(source: string): number[] {
 	const open: { line: number; caught: boolean }[] = [];
 	const missing: number[] = [];
-	source.split('\n').forEach((text, index) => {
-		for (const [tag] of text.matchAll(/\{#await|\{:catch|\{\/await\}/g)) {
-			if (tag === '{#await') open.push({ line: index + 1, caught: false });
-			else if (tag === '{:catch') {
+	const withoutComments = source.replace(/<!--[\s\S]*?-->/g, comment =>
+		comment.replace(/[^\n]/g, '')
+	);
+	withoutComments.split('\n').forEach((text, index) => {
+		for (const [tag] of text.matchAll(/\{\s*#await\b|\{\s*:catch\b|\{\s*\/await\s*\}/g)) {
+			if (/#await/.test(tag)) open.push({ line: index + 1, caught: false });
+			else if (/:catch/.test(tag)) {
 				const last = open.at(-1);
 				if (last) last.caught = true;
 			} else {
@@ -31,6 +34,11 @@ describe('await blocks', () => {
 		expect(
 			uncaughtAwaits('{#await a then x}\n{#await b then y}{/await}\n{:catch}\n{/await}')
 		).toEqual([2]);
+		expect(uncaughtAwaits('{#await p then m}<m.default />{/await }')).toEqual([1]);
+		expect(
+			uncaughtAwaits('{#await p then m}\n<!-- {:catch} -->\n<m.default />\n{/await}')
+		).toEqual([1]);
+		expect(uncaughtAwaits('<!--\n{#await p}\n-->\n{#await q then m}{/await}')).toEqual([4]);
 	});
 
 	test('every await block has a catch branch, so a failed load never crashes the page', () => {
