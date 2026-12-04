@@ -38,11 +38,16 @@ export function useExpenseListReload(options: ExpenseListReloadOptions) {
 		untrack(options.reload);
 	});
 
+	function settle() {
+		clearTimeout(searchDebounce);
+		lastSearch = options.search();
+		lastFilterKey = options.filterKey();
+	}
+
 	return {
+		settle,
 		reloadNow() {
-			clearTimeout(searchDebounce);
-			lastSearch = options.search();
-			lastFilterKey = options.filterKey();
+			settle();
 			if (options.ready()) options.reload();
 		}
 	};

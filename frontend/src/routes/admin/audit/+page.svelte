@@ -99,7 +99,9 @@
 		}
 		const count = loadedBefore;
 		loadedBefore = 0;
-		await loadBackTo(count, shownEvents, loadMore);
+		await loadBackTo(count, shownEvents, async () => {
+			if (mine === generation) await loadMore();
+		});
 	}
 
 	async function loadMore() {

@@ -324,7 +324,10 @@
 		currentOffset = offsetOf(next.page);
 		if (isLoading) void loadInitial();
 		else if (currentOffset === 0) expenseListReload.reloadNow();
-		else fetchPageAndTotals(currentOffset);
+		else {
+			expenseListReload.settle();
+			fetchPageAndTotals(currentOffset);
+		}
 	});
 
 	onMount(loadInitial);
@@ -461,7 +464,13 @@
 		isLoadingPage = true;
 		try {
 			const pageResult = await expenseApi.getAllExpenses(params);
-			if (isCurrent()) applyPage(pageResult, params, requestedAt, filtered);
+			if (!isCurrent()) return;
+			const pages = Math.max(1, Math.ceil(pageResult.pagination.totalCount / pageSize));
+			const lastOffset = offsetOf(pages);
+			if (pageResult.data.length === 0 && lastOffset < offset) {
+				return await fetchPage(lastOffset, throwOnFailure);
+			}
+			applyPage(pageResult, params, requestedAt, filtered);
 		} catch (error) {
 			if (throwOnFailure) throw error;
 			if (isCurrent()) failPage(error, offset);
