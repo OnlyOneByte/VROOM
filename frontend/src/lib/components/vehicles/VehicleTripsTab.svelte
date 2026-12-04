@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { loadBackTo } from '#lib/utils/scroll-restore.ts';
 	import { MapPin } from '@lucide/svelte';
 	import { routes } from '#lib/routes.ts';
 	import * as Card from '#lib/components/ui/card/index.ts';
@@ -67,7 +69,21 @@
 		}
 	}
 
-	onMount(load);
+	let loadedBefore = 0;
+	snapshot({ capture: () => trips.length, restore: count => (loadedBefore = count) });
+
+	onMount(async () => {
+		await load();
+		const list = {
+			get loaded() {
+				return trips.length;
+			},
+			get total() {
+				return totalCount;
+			}
+		};
+		await loadBackTo(loadedBefore, list, loadMore);
+	});
 
 	function route(trip: Trip): string {
 		if (trip.startLocation && trip.endLocation)

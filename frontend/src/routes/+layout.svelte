@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, type Component } from 'svelte';
 	import { page, updated } from '$app/state';
+	import { afterNavigate, beforeNavigate } from '$app/navigation';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { handleRouteProtection, isPublicRoute } from '#lib/utils/auth.js';
@@ -31,6 +32,27 @@
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 
 	let { children } = $props();
+
+	let backTarget: { x: number; y: number } | null = null;
+	let stopScrollChase: (() => void) | undefined;
+	let navigations = 0;
+	beforeNavigate(navigation => {
+		navigations++;
+		stopScrollChase?.();
+		backTarget = navigation.type === 'popstate' ? (navigation.to?.scroll ?? null) : null;
+	});
+	afterNavigate(() => {
+		const target = backTarget;
+		const current = navigations;
+		backTarget = null;
+		if (!target || target.y <= window.scrollY + 1) return;
+		void import('#lib/utils/scroll-restore.ts').then(
+			({ chaseScroll }) => {
+				if (current === navigations) stopScrollChase = chaseScroll(target);
+			},
+			() => {}
+		);
+	});
 
 	let signingOutWaiting = $state(false);
 
