@@ -416,9 +416,12 @@ export function loadCachedVehicleHistory(vehicleId: string): Expense[] | null {
 	return readOwnerCache<Expense>(`${VEHICLE_HISTORY_CACHE_KEY}:${vehicleId}`);
 }
 
+export const BACK_DRAFTS_KEY = 'vroom:back-drafts';
+
 export function clearOfflineCaches(owner: string | null = queueOwner): void {
 	if (!browser || !owner) return;
 	try {
+		sessionStorage.removeItem(BACK_DRAFTS_KEY);
 		const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i));
 		for (const key of keys) {
 			if (!key?.endsWith(`:${owner}`)) continue;

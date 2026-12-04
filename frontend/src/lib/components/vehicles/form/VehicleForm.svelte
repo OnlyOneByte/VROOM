@@ -249,10 +249,14 @@
 				ownershipType,
 				trackFuel,
 				trackCharging,
-				units: unitsTouched ? { distanceUnit, volumeUnit, chargeUnit } : null
+				units: unitsTouched ? { distanceUnit, volumeUnit, chargeUnit } : null,
+				catalogModelId
 			}),
+			saving: () => isSubmitting,
 			restore: draft => {
 				vehicleForm = draft.vehicle;
+				catalogModelId = draft.catalogModelId;
+				catalogAnchor = { make: draft.vehicle.make, model: draft.vehicle.model };
 				financingForm = draft.financing;
 				ownershipType = draft.ownershipType;
 				trackFuel = draft.trackFuel;

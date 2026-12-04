@@ -8,6 +8,7 @@ import { VEHICLES, makePolicy, settle } from './insurance-fixtures.ts';
 vi.mock('$app/navigation', () => ({
 	goto: () => Promise.resolve(),
 	beforeNavigate: vi.fn(),
+	afterNavigate: vi.fn(),
 	snapshot: vi.fn()
 }));
 vi.mock('$app/paths', async () => ({

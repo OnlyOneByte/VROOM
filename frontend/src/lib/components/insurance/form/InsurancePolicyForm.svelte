@@ -128,6 +128,7 @@
 		keepDraftOnBack({
 			id: 'policy-form',
 			capture: draftFields,
+			saving: () => isSubmitting,
 			restore: draft => {
 				restoredDraft = true;
 				({

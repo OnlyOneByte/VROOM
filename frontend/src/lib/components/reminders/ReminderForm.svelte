@@ -61,11 +61,13 @@
 		keepDraftOnBack({
 			id: 'reminder-form',
 			capture: () => $state.snapshot(form.values),
+			saving: () => form.isSubmitting,
 			restore: draft => {
 				const known = new Set(vehicles.map(v => v.id));
 				form.values = {
 					...draft,
-					selectedVehicleIds: draft.selectedVehicleIds.filter(id => known.has(id))
+					selectedVehicleIds: draft.selectedVehicleIds.filter(id => known.has(id)),
+					splitAllocations: draft.splitAllocations.filter(split => known.has(split.vehicleId))
 				};
 			}
 		});

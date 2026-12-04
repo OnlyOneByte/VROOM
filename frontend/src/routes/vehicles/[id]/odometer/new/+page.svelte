@@ -45,8 +45,9 @@
 
 	keepDraftOnBack({
 		id: 'odometer-form',
-		capture: () => ({ odometer, date, note, driverId }),
-		restore: draft => ({ odometer, date, note, driverId } = draft)
+		capture: () => ({ odometer, date, note }),
+		restore: draft => ({ odometer, date, note } = draft),
+		saving: () => isSubmitting
 	});
 
 	onMount(() => trackPendingSave(() => isSubmitting));
