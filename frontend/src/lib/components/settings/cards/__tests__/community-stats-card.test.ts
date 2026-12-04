@@ -83,7 +83,7 @@ describe('CommunityStatsCard', () => {
 			'the details come before the switch, so people can read them before opting in'
 		).toBeTruthy();
 		expect(toggle()).toHaveAttribute('aria-checked', 'false');
-		expect(trigger('community-region-country')).toHaveTextContent('Not set');
+		expect(document.getElementById('community-region-country')).toBeNull();
 		expect(document.getElementById('community-region-subdivision')).toBeNull();
 	});
 
@@ -92,6 +92,11 @@ describe('CommunityStatsCard', () => {
 		await fireEvent.click(toggle());
 		await settle();
 		expect(onSave).toHaveBeenCalledWith({ communityStatsOptIn: true });
+	});
+
+	test('the region is offered once sharing is on', () => {
+		mount({ optIn: true });
+		expect(trigger('community-region-country')).toHaveTextContent('Not set');
 	});
 
 	test('turning it off saves straight away with no confirmation', async () => {
@@ -118,7 +123,7 @@ describe('CommunityStatsCard', () => {
 
 	test('a region save shows progress beside the region and disables the pickers', async () => {
 		let finish: () => void = () => {};
-		mount({ onSave: () => new Promise<void>(resolve => (finish = resolve)) });
+		mount({ optIn: true, onSave: () => new Promise<void>(resolve => (finish = resolve)) });
 		await pickOption('community-region-country', 'Germany');
 		expect(screen.getByTestId('community-region-saving')).toBeInTheDocument();
 		expect(trigger('community-region-country')).toBeDisabled();
@@ -129,12 +134,12 @@ describe('CommunityStatsCard', () => {
 	});
 
 	test('the region label row reserves the spinner height so the pickers never shift', () => {
-		mount();
+		mount({ optIn: true });
 		expect(screen.getByTestId('community-region-label-row')).toHaveClass('min-h-4');
 	});
 
 	test('a long country name is truncated inside its trigger', () => {
-		mount({ region: 'GS' });
+		mount({ optIn: true, region: 'GS' });
 		const label = trigger('community-region-country').querySelector('span.truncate');
 		expect(label).toHaveTextContent('South Georgia & South Sandwich Islands');
 	});
@@ -148,13 +153,13 @@ describe('CommunityStatsCard', () => {
 	});
 
 	test('picking a country saves it as the region', async () => {
-		const { onSave } = mount();
+		const { onSave } = mount({ optIn: true });
 		await pickOption('community-region-country', 'Germany');
 		expect(onSave).toHaveBeenCalledWith({ communityRegion: 'DE' });
 	});
 
 	test('a country with states offers them, and picking one saves the subdivision', async () => {
-		const { onSave } = mount({ region: 'US' });
+		const { onSave } = mount({ optIn: true, region: 'US' });
 		expect(trigger('community-region-country')).toHaveTextContent('United States');
 		expect(trigger('community-region-subdivision')).toHaveTextContent('Not set');
 		await pickOption('community-region-subdivision', 'California');
@@ -162,23 +167,23 @@ describe('CommunityStatsCard', () => {
 	});
 
 	test('a saved subdivision shows both its country and its name', () => {
-		mount({ region: 'CA-ON' });
+		mount({ optIn: true, region: 'CA-ON' });
 		expect(trigger('community-region-country')).toHaveTextContent('Canada');
 		expect(trigger('community-region-subdivision')).toHaveTextContent('Ontario');
 	});
 
 	test('clearing the state keeps the country, and Not set clears the region', async () => {
-		const { onSave } = mount({ region: 'US-CA' });
+		const { onSave } = mount({ optIn: true, region: 'US-CA' });
 		await pickOption('community-region-subdivision', 'Not set');
 		expect(onSave).toHaveBeenLastCalledWith({ communityRegion: 'US' });
 		cleanup();
-		const second = mount({ region: 'DE' });
+		const second = mount({ optIn: true, region: 'DE' });
 		await pickOption('community-region-country', 'Not set');
 		expect(second.onSave).toHaveBeenLastCalledWith({ communityRegion: null });
 	});
 
 	test('re-picking the saved region does not save again', async () => {
-		const { onSave } = mount({ region: 'DE' });
+		const { onSave } = mount({ optIn: true, region: 'DE' });
 		await pickOption('community-region-country', 'Germany');
 		expect(onSave).not.toHaveBeenCalled();
 	});
