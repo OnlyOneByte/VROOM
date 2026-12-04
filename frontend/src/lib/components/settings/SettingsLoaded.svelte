@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { onMount, type Snippet } from 'svelte';
 	import { LoaderCircle } from '@lucide/svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
@@ -12,6 +12,10 @@
 
 	let settings = $derived(settingsStore.settings);
 	let loadError = $derived(settingsStore.error && !settings ? settingsStore.error : null);
+
+	onMount(() => {
+		if (!settingsStore.settings && !settingsStore.error) void settingsStore.load();
+	});
 </script>
 
 {#if loadError}

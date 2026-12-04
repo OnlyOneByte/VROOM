@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { ChevronRight, LoaderCircle } from '@lucide/svelte';
@@ -8,12 +9,37 @@
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { themeStore } from '#lib/stores/theme.svelte.ts';
 	import { THEME_REGISTRY } from '#lib/theme/theme-registry.ts';
-	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { providerApi } from '#lib/services/provider-api.ts';
+	import { signupApi } from '#lib/services/signup-api.ts';
+	import { hasAdminAccess } from '#lib/utils/admin-access.ts';
 	import { routes } from '#lib/routes.ts';
 	import { cn } from '#lib/utils.ts';
+	import type { UserProviderInfo } from '#lib/types/index.ts';
 
-	let { storageSummary, managesServer }: { storageSummary: string; managesServer: boolean } =
-		$props();
+	let storageProviders = $state<UserProviderInfo[] | null>(null);
+	let managesServer = $state(false);
+
+	let storageSummary = $derived.by(() => {
+		if (authStore.user?.demo) return 'not part of the demo';
+		if (storageProviders === null) return 'couldn’t check';
+		if (storageProviders.length === 0) return 'not set up';
+		return storageProviders.map(p => p.displayName).join(' · ');
+	});
+
+	onMount(() => {
+		void settingsStore.load();
+		if (!authStore.user?.demo) {
+			void providerApi
+				.getProviders('storage')
+				.then(list => (storageProviders = list))
+				.catch(() => (storageProviders = null));
+		}
+		void signupApi
+			.serverRules()
+			.then(rules => (managesServer = hasAdminAccess(rules)))
+			.catch(error => logLoadFailure(error, "Couldn't check server permissions"));
+	});
 
 	const MODE_LABEL = { light: 'Light', dark: 'Dark', system: 'Auto' } as const;
 

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createRawSnippet } from 'svelte';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { packRules } from '@casl/ability/extra';
@@ -44,6 +44,8 @@ const { authStore } = await import('#lib/stores/auth.svelte.ts');
 const SettingsLayout = (await import('../+layout.svelte')).default;
 const HubPage = (await import('../+page.svelte')).default;
 
+vi.setConfig({ testTimeout: 30_000 });
+
 const USER: User = {
 	id: 'u1',
 	email: 'ada@example.com',
@@ -67,6 +69,9 @@ async function settle() {
 async function mount(path = '/settings') {
 	page.url = new URL(`https://app.example${path}`);
 	const result = render(SettingsLayout, { props: { children: child } });
+	const lazy = { timeout: 15_000 };
+	await waitFor(() => expect(screen.queryByTestId('settings-aside-loading')).toBeNull(), lazy);
+	await waitFor(() => expect(screen.queryByTestId('settings-list-loading')).toBeNull(), lazy);
 	await settle();
 	return result;
 }
@@ -86,10 +91,26 @@ beforeEach(() => {
 	getProviders.mockResolvedValue([]);
 });
 
+beforeAll(async () => {
+	await Promise.all([
+		import('#lib/components/settings/SettingsAside.svelte'),
+		import('#lib/components/settings/SettingsNav.svelte'),
+		import('#lib/components/settings/SettingsSearchResults.svelte')
+	]);
+}, 60_000);
+
 afterEach(() => {
 	cleanup();
 	authStore.clearUser();
 	history.replaceState(null, '', '/');
+	vi.mocked(window.matchMedia).mockImplementation(
+		() =>
+			({
+				matches: false,
+				addEventListener: vi.fn(),
+				removeEventListener: vi.fn()
+			}) as unknown as MediaQueryList
+	);
 });
 
 describe('Settings hub', () => {
@@ -194,12 +215,25 @@ describe('Settings hub', () => {
 		logout.mockRestore();
 	});
 
-	test('on a section page the list is only beside it from lg, and the section marks itself current', async () => {
+	test('on a phone a section page loads no list; it shows only the search and the section', async () => {
 		await mount('/settings/data');
 		expect(screen.queryByRole('heading', { level: 1, name: 'Settings' })).toBeNull();
 		expect(screen.getByTestId('section')).toBeInTheDocument();
-		const list = screen.getByRole('navigation', { name: 'Settings sections' }).parentElement;
-		expect(list).toHaveClass('hidden', 'lg:block');
+		expect(search()).toBeInTheDocument();
+		expect(screen.queryByRole('navigation', { name: 'Settings sections' })).toBeNull();
+		expect(getProviders).not.toHaveBeenCalled();
+	});
+
+	test('from lg a section page shows the list beside it and marks itself current', async () => {
+		vi.mocked(window.matchMedia).mockImplementation(
+			query =>
+				({
+					matches: query.includes('1024px'),
+					addEventListener: vi.fn(),
+					removeEventListener: vi.fn()
+				}) as unknown as MediaQueryList
+		);
+		await mount('/settings/data');
 		expect(nav().getByRole('link', { name: /^Your data/ })).toHaveAttribute('aria-current', 'page');
 		expect(nav().getByRole('link', { name: /^Look and units/ })).not.toHaveAttribute(
 			'aria-current'
@@ -211,22 +245,24 @@ describe('Settings search', () => {
 	test('finds a setting by a word it does not show, and hides the list meanwhile', async () => {
 		await mount();
 		await fireEvent.input(search(), { target: { value: 'gallons' } });
-		const results = screen.getByRole('listbox', { name: 'Matching settings' });
+		const results = await screen.findByRole(
+			'listbox',
+			{ name: 'Matching settings' },
+			{ timeout: 15_000 }
+		);
 		expect(
 			within(results)
 				.getAllByRole('option')
 				.map(o => o.textContent?.trim())
 		).toEqual(['Distance and fuel units Look and units']);
 		expect(search()).toHaveAttribute('aria-expanded', 'true');
-		expect(screen.getByRole('navigation', { name: 'Settings sections' }).parentElement).toHaveClass(
-			'hidden'
-		);
+		expect(screen.queryByRole('navigation', { name: 'Settings sections' })).toBeNull();
 	});
 
 	test('arrow keys move through results, Enter opens one at its setting, and Escape clears', async () => {
 		await mount();
 		await fireEvent.input(search(), { target: { value: 'backup' } });
-		const options = screen.getAllByRole('option');
+		const options = await screen.findAllByRole('option', {}, { timeout: 15_000 });
 		expect(options.length).toBeGreaterThan(1);
 		expect(options[0]).toHaveAttribute('aria-selected', 'true');
 		expect(search()).toHaveAttribute('aria-activedescendant', options[0]?.id);
@@ -246,7 +282,9 @@ describe('Settings search', () => {
 	test('a click opens the result, and the search stays in the URL so Back finds it again', async () => {
 		await mount();
 		await fireEvent.input(search(), { target: { value: 'calendar' } });
-		await fireEvent.click(screen.getByRole('option', { name: /Calendar link/ }));
+		await fireEvent.click(
+			await screen.findByRole('option', { name: /Calendar link/ }, { timeout: 15_000 })
+		);
 		await settle();
 		expect(replaceQuery).toHaveBeenCalledWith({ q: 'calendar' }, page.url);
 		expect(goto).toHaveBeenCalledWith('/settings/connections#calendar-feed');
@@ -269,13 +307,17 @@ describe('Settings search', () => {
 	test('coming back to ?q= shows the same results', async () => {
 		await mount('/settings?q=currency');
 		expect(search()).toHaveValue('currency');
-		expect(screen.getByRole('option', { name: /Currency/ })).toBeInTheDocument();
+		expect(
+			await screen.findByRole('option', { name: /Currency/ }, { timeout: 15_000 })
+		).toBeInTheDocument();
 	});
 
 	test('says what to try when nothing matches, and offers Admin only to admins', async () => {
 		await mount();
 		await fireEvent.input(search(), { target: { value: 'zzz' } });
-		expect(screen.getByRole('status')).toHaveTextContent('No settings match “zzz”.');
+		expect(await screen.findByRole('status', {}, { timeout: 15_000 })).toHaveTextContent(
+			'No settings match “zzz”.'
+		);
 		await fireEvent.input(search(), { target: { value: 'roles' } });
 		expect(screen.getByRole('status')).toHaveTextContent('No settings match “roles”.');
 	});
