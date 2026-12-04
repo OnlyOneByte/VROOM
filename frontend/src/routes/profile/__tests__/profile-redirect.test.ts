@@ -18,7 +18,7 @@ describe('/profile', () => {
 		history.replaceState(null, '', '/profile?linked=github#sign-in');
 		render(ProfileRedirect);
 		expect(goto).toHaveBeenCalledWith('/settings/account?linked=github#sign-in', {
-			replaceState: true
+			replace: true
 		});
 	});
 });

@@ -14,7 +14,11 @@
 		'#settings-data': `${resolve(routes.settingsData)}#export`,
 		'#business-mileage-rate': `${resolve(routes.settingsDisplay)}#business-mileage-rate`,
 		'#community-comparisons': `${resolve(routes.settingsCommunity)}#community-comparisons`,
-		'#calendar-feed': `${resolve(routes.settingsConnections)}#calendar-feed`
+		'#calendar-feed': `${resolve(routes.settingsConnections)}#calendar-feed`,
+		'#settings-account': resolve(routes.settingsAccount),
+		'#settings-storage': resolve(routes.settingsStorage),
+		'#settings-app': resolve(routes.settingsConnections),
+		'#settings-ai-helpers': resolve(routes.settingsAi)
 	};
 
 	const wide = new MediaQuery('min-width: 1024px');
@@ -22,7 +26,7 @@
 	onMount(() => {
 		const moved = MOVED[location.hash];
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- every target is resolved above
-		if (moved) void goto(moved, { replaceState: true });
+		if (moved) void goto(moved, { replace: true });
 	});
 </script>
 

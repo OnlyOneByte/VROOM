@@ -7,7 +7,7 @@
 	onMount(() => {
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- the path is resolved; the sign-in link result in the query is kept
 		void goto(`${resolve(routes.settingsAccount)}${location.search}${location.hash}`, {
-			replaceState: true
+			replace: true
 		});
 	});
 </script>

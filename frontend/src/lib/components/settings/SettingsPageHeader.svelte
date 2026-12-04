@@ -6,23 +6,32 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { routes } from '#lib/routes.ts';
 
-	let { title, description }: { title: string; description?: string } = $props();
+	type Parent = {
+		route: typeof routes.settings | typeof routes.settingsData | typeof routes.settingsConnections;
+		label: string;
+	};
+
+	let {
+		title,
+		description,
+		parent = { route: routes.settings, label: 'Settings' }
+	}: { title: string; description?: string; parent?: Parent } = $props();
 
 	const wide = new MediaQuery('min-width: 1024px');
 </script>
 
-{#snippet backToHub()}
+{#snippet backToParent()}
 	<Button
 		variant="ghost"
 		size="icon-lg"
 		class="shrink-0"
-		aria-label="Back to Settings"
-		href={resolve(routes.settings)}
+		aria-label="Back to {parent.label}"
+		href={resolve(parent.route)}
 	>
 		<ArrowLeft class="size-5" aria-hidden="true" />
 	</Button>
 {/snippet}
 
 <div class="mb-6">
-	<PageHeader {title} {description} back={wide.current ? undefined : backToHub} />
+	<PageHeader {title} {description} back={wide.current ? undefined : backToParent} />
 </div>

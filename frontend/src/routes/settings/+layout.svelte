@@ -18,7 +18,9 @@
 	let stopLanding: (() => void) | undefined;
 	let navigation = 0;
 
-	afterNavigate(({ type }) => {
+	afterNavigate(({ type, from, to }) => {
+		const sameSpot = from?.url.pathname === to?.url.pathname && from?.url.hash === to?.url.hash;
+		if (from && sameSpot) return;
 		stopLanding?.();
 		stopLanding = undefined;
 		const current = ++navigation;

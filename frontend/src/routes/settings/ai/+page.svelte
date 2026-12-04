@@ -1,6 +1,7 @@
 <script lang="ts">
 	import SettingsPageHeader from '#lib/components/settings/SettingsPageHeader.svelte';
 	import ModelProvidersCard from '#lib/components/settings/cards/ModelProvidersCard.svelte';
+	import { routes } from '#lib/routes.ts';
 </script>
 
 <svelte:head>
@@ -15,6 +16,7 @@
 	<SettingsPageHeader
 		title="AI helpers"
 		description="Optional. Use your own provider to scan receipts and answer questions about your costs."
+		parent={{ route: routes.settingsConnections, label: 'Connections' }}
 	/>
 
 	<div class="grid grid-cols-1 gap-y-6">

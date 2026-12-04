@@ -249,6 +249,7 @@
 	<SettingsPageHeader
 		title="Backups and storage"
 		description="Your data lives in VROOM's database. Backups go to storage you own."
+		parent={{ route: routes.settingsData, label: 'Your data' }}
 	/>
 
 	{#if authStore.user && !authStore.user.demo}
@@ -278,7 +279,7 @@
 				href="{resolve(routes.settingsData)}#export"
 				class="font-semibold text-foreground underline underline-offset-4"
 			>
-				Export all your data from Settings
+				Export everything in Your data
 			</a>
 		</p>
 	{/if}

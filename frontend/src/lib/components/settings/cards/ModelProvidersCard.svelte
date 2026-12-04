@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { onDestroy, onMount, tick } from 'svelte';
-	import { focusFirstButton, focusFirstProblem, landOn } from '#lib/utils/focus.ts';
+	import { onMount } from 'svelte';
+	import { focusFirstButton, focusFirstProblem } from '#lib/utils/focus.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { Bot, Sparkles, Plus, LoaderCircle, Pencil, Trash2 } from '@lucide/svelte';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
@@ -174,15 +174,7 @@
 		}
 	}
 
-	let stopLanding: (() => void) | undefined;
-	onDestroy(() => stopLanding?.());
-	onMount(async () => {
-		await loadData();
-		if (location.hash !== `#${copy.anchor}`) return;
-		await tick();
-		const card = document.getElementById(copy.anchor);
-		if (card) stopLanding = landOn(card);
-	});
+	onMount(loadData);
 
 	function openCreate() {
 		editingId = null;

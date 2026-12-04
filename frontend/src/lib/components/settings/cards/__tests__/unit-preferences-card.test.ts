@@ -348,26 +348,19 @@ describe('UnitPreferencesCard', () => {
 			expect(screen.queryByRole('alert')).toBeNull();
 		});
 
-		test('the #business-mileage-rate link lands on the field and focuses it', () => {
+		test('the rate field is the #business-mileage-rate target, and leaves landing to the settings layout so Back never jumps', () => {
 			const scrollIntoView = vi.fn();
 			const realScroll = Element.prototype.scrollIntoView;
 			Element.prototype.scrollIntoView = scrollIntoView;
-			vi.stubGlobal(
-				'ResizeObserver',
-				class {
-					observe() {}
-					disconnect() {}
-				}
-			);
 			history.replaceState(null, '', '#business-mileage-rate');
 			try {
 				mount();
-				expect(rate()).toHaveFocus();
-				expect(scrollIntoView.mock.contexts[0]).toBe(rate());
+				expect(rate()).toHaveAttribute('id', 'business-mileage-rate');
+				expect(rate()).not.toHaveFocus();
+				expect(scrollIntoView).not.toHaveBeenCalled();
 			} finally {
 				cleanup();
 				history.replaceState(null, '', location.pathname);
-				vi.unstubAllGlobals();
 				Element.prototype.scrollIntoView = realScroll;
 			}
 		});

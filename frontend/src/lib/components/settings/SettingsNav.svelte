@@ -17,11 +17,12 @@
 	import { cn } from '#lib/utils.ts';
 	import type { UserProviderInfo } from '#lib/types/index.ts';
 
-	let storageProviders = $state<UserProviderInfo[] | null>(null);
+	let storageProviders = $state<UserProviderInfo[] | null | undefined>(undefined);
 	let managesServer = $state(false);
 
 	let storageSummary = $derived.by(() => {
 		if (authStore.user?.demo) return 'not part of the demo';
+		if (storageProviders === undefined) return 'checking…';
 		if (storageProviders === null) return 'couldn’t check';
 		if (storageProviders.length === 0) return 'not set up';
 		return storageProviders.map(p => p.displayName).join(' · ');
@@ -51,8 +52,8 @@
 		const accent = THEME_REGISTRY[themeStore.themeId]?.label ?? 'Amber';
 		const parts: string[] = [MODE_LABEL[themeStore.current], accent];
 		if (settings) {
-			parts.push(settings.unitPreferences.distanceUnit === 'kilometers' ? 'Kilometers' : 'Miles');
-			parts.push(settings.currencyUnit);
+			parts.push(settings.unitPreferences?.distanceUnit === 'kilometers' ? 'Kilometers' : 'Miles');
+			if (settings.currencyUnit) parts.push(settings.currencyUnit);
 		}
 		return parts.join(' · ');
 	});

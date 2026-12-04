@@ -7,6 +7,8 @@ import type { PackedRules } from '#lib/utils/permissions.ts';
 import { ApiError } from '#lib/utils/error-handling.ts';
 import { fakeSettingsState, settingsStoreFake } from './settings-store-fake.svelte.ts';
 
+type Nav = { type: string; from?: { url: URL } | null; to?: { url: URL } | null };
+
 const { page, goto, replaceQuery, showError, getProviders, serverRules, navigated } = vi.hoisted(
 	() => ({
 		page: { url: new URL('https://app.example/settings') },
@@ -15,7 +17,7 @@ const { page, goto, replaceQuery, showError, getProviders, serverRules, navigate
 		showError: vi.fn<(message: string) => void>(),
 		getProviders: vi.fn<(domain?: string) => Promise<UserProviderInfo[]>>(),
 		serverRules: vi.fn<() => Promise<PackedRules>>(async () => []),
-		navigated: { callbacks: [] as ((nav: { type: string }) => void)[] }
+		navigated: { callbacks: [] as ((nav: Nav) => void)[] }
 	})
 );
 
@@ -23,7 +25,7 @@ vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('$app/state', () => ({ page }));
 vi.mock('$app/navigation', () => ({
 	goto,
-	afterNavigate: (callback: (nav: { type: string }) => void) => navigated.callbacks.push(callback)
+	afterNavigate: (callback: (nav: Nav) => void) => navigated.callbacks.push(callback)
 }));
 vi.mock('#lib/utils/url-state.ts', () => ({ replaceQuery }));
 vi.mock('#lib/stores/settings.svelte.ts', async () => ({
@@ -371,6 +373,40 @@ describe('Settings anchors', () => {
 		}
 	});
 
+	test('typing in the search (only ?q= changes) never pulls focus back to the page anchor', async () => {
+		const scrollIntoView = vi.fn();
+		const realScroll = Element.prototype.scrollIntoView;
+		Element.prototype.scrollIntoView = scrollIntoView;
+		history.replaceState(null, '', '/settings/display?q=curr#currency');
+		const target = document.createElement('input');
+		target.id = 'currency';
+		document.body.append(target);
+		try {
+			await mount('/settings/display');
+			const from = { url: new URL('https://app.example/settings/display#currency') };
+			const to = { url: new URL('https://app.example/settings/display?q=curr#currency') };
+			for (const callback of navigated.callbacks) callback({ type: 'goto', from, to });
+			await settle();
+			expect(scrollIntoView).not.toHaveBeenCalled();
+			expect(target).not.toHaveFocus();
+		} finally {
+			target.remove();
+			Element.prototype.scrollIntoView = realScroll;
+		}
+	});
+
+	test.each([
+		['#settings-account', '/settings/account'],
+		['#settings-storage', '/settings/storage'],
+		['#settings-app', '/settings/connections'],
+		['#settings-ai-helpers', '/settings/ai']
+	])('an old section link /settings%s forwards to its page', async (hash, target) => {
+		history.replaceState(null, '', `/settings${hash}`);
+		render(HubPage);
+		await settle();
+		expect(goto).toHaveBeenCalledWith(target, { replace: true });
+	});
+
 	test.each([
 		['#settings-connections', '/settings/storage'],
 		['#settings-ai', '/settings/ai'],
@@ -383,6 +419,6 @@ describe('Settings anchors', () => {
 		history.replaceState(null, '', `/settings${hash}`);
 		render(HubPage);
 		await settle();
-		expect(goto).toHaveBeenCalledWith(target, { replaceState: true });
+		expect(goto).toHaveBeenCalledWith(target, { replace: true });
 	});
 });
