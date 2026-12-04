@@ -90,6 +90,24 @@ const VEHICLE = {
 	updatedAt: '2024-01-01T00:00:00.000Z'
 } as unknown as Vehicle;
 
+const EXPENSE_ROW = {
+	id: 'e1',
+	vehicleId: 'v1',
+	category: 'maintenance',
+	amount: 40,
+	date: '2026-01-10T12:00:00.000Z',
+	tags: [],
+	createdAt: '2026-01-10T12:00:00.000Z',
+	updatedAt: '2026-01-10T12:00:00.000Z'
+};
+
+function listOf(totalCount: number) {
+	getAllExpenses.mockImplementation(async ({ offset }: { offset: number }) => ({
+		data: [EXPENSE_ROW],
+		pagination: { totalCount, limit: 20, offset, hasMore: offset + 20 < totalCount }
+	}));
+}
+
 function openAt(query: string) {
 	nav.page.url = new URL(`http://localhost/expenses${query}`);
 	history.replaceState(null, '', `/expenses${query}`);
@@ -176,6 +194,76 @@ describe('/expenses filters in the URL', () => {
 			expect(nav.replaceState).toHaveBeenLastCalledWith('/expenses?category=maintenance', {})
 		);
 		expect(lastListParams()).toMatchObject({ category: 'maintenance' });
+	});
+
+	test('opens at the sort and page the URL names', async () => {
+		getAllExpenses.mockResolvedValue({
+			data: [EXPENSE_ROW],
+			pagination: { totalCount: 41, limit: 20, offset: 40, hasMore: false }
+		});
+		openAt('?sort=amount-asc&page=3');
+
+		await waitFor(() => expect(getAllExpenses).toHaveBeenCalledTimes(1));
+		expect(lastListParams()).toMatchObject({ sortBy: 'amount', sortDir: 'asc', offset: 40 });
+		expect(nav.replaceState).not.toHaveBeenCalled();
+	});
+
+	test('a page past the end, say after deleting its last row, opens the last page instead', async () => {
+		getAllExpenses.mockImplementation(async ({ offset }: { offset: number }) => ({
+			data: offset === 20 ? [EXPENSE_ROW] : [],
+			pagination: { totalCount: 21, limit: 20, offset, hasMore: false }
+		}));
+		openAt('?page=4');
+
+		await waitFor(() => expect(lastListParams()).toMatchObject({ offset: 20 }));
+		await waitFor(() => expect(nav.replaceState).toHaveBeenLastCalledWith('/expenses?page=2', {}));
+		expect(getAllExpenses.mock.calls.map(([params]) => params.offset)).toEqual([60, 20]);
+	});
+
+	test('coming back to a later page of a search keeps that page', async () => {
+		getAllExpenses.mockImplementation(async ({ offset }: { offset: number }) => ({
+			data: [EXPENSE_ROW],
+			pagination: { totalCount: 45, limit: 20, offset, hasMore: true }
+		}));
+		openAt('?q=oil');
+		await waitFor(() => expect(tableProps['onPageChange']).toBeTypeOf('function'));
+		(tableProps['onPageChange'] as (offset: number) => void)(20);
+		await waitFor(() => expect(lastListParams()).toMatchObject({ offset: 20 }));
+		navigateTo('');
+		await waitFor(() => expect(lastListParams()).toMatchObject({ offset: 0 }));
+		await new Promise(resolve => setTimeout(resolve, 400));
+		getAllExpenses.mockClear();
+
+		navigateTo('?q=oil&page=2');
+
+		await waitFor(() => expect(lastListParams()).toMatchObject({ search: 'oil', offset: 20 }));
+		await new Promise(resolve => setTimeout(resolve, 700));
+		expect(getAllExpenses.mock.calls.map(([params]) => params.offset)).toEqual([20]);
+	});
+
+	test('changing the sort or the page replaces the URL, so Back leaves the page', async () => {
+		listOf(45);
+		openAt('');
+		await waitFor(() => expect(tableProps['onSortChange']).toBeTypeOf('function'));
+
+		(tableProps['onSortChange'] as (by: string, dir: string) => void)('amount', 'desc');
+		await waitFor(() =>
+			expect(nav.replaceState).toHaveBeenLastCalledWith('/expenses?sort=amount-desc', {})
+		);
+
+		(tableProps['onPageChange'] as (offset: number) => void)(20);
+		await waitFor(() =>
+			expect(nav.replaceState).toHaveBeenLastCalledWith('/expenses?sort=amount-desc&page=2', {})
+		);
+	});
+
+	test('an edit returns to the same filters, sort and page', async () => {
+		listOf(45);
+		openAt('?category=fuel&sort=date-asc&page=2');
+
+		await waitFor(() =>
+			expect(tableProps['returnTo']).toBe('/expenses?category=fuel&sort=date-asc&page=2')
+		);
 	});
 
 	test('the search term is written as q and Clear removes every filter from the URL', async () => {

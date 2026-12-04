@@ -41,14 +41,17 @@
 		stopScrollChase?.();
 		backTarget = navigation.type === 'popstate' ? (navigation.to?.scroll ?? null) : null;
 	});
-	afterNavigate(() => {
+	afterNavigate(navigation => {
+		const current = ++navigations;
+		stopScrollChase?.();
 		const target = backTarget;
-		const current = navigations;
 		backTarget = null;
-		if (!target || target.y <= window.scrollY + 1) return;
+		if (navigation.type !== 'popstate' || !target || target.y <= window.scrollY + 1) return;
+		const startY = window.scrollY;
 		void import('#lib/utils/scroll-restore.ts').then(
 			({ chaseScroll }) => {
-				if (current === navigations) stopScrollChase = chaseScroll(target);
+				if (current !== navigations || Math.abs(window.scrollY - startY) > 1) return;
+				stopScrollChase = chaseScroll(target);
 			},
 			() => {}
 		);
