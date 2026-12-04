@@ -8,6 +8,7 @@ import { latest } from '#lib/utils/latest-request.ts';
 import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
 import { hasMileageEntry, validateExpenseField } from '../expense-form-validation';
 import { calculateMileageEfficiency } from './mileage-efficiency';
+import { loadLastFuelExpense, previousFillDay } from './expense-form-loaders';
 import { createEmptyFormData, type ExpenseFormData } from './expense-form-data';
 import { lastLoggedCategory, readQuickAddMemory } from './quick-add-memory';
 import {
@@ -48,6 +49,8 @@ export class ExpenseFormState {
 	paidByDriverId = $state<string | null | undefined>(undefined);
 	vehicle = $state<Vehicle | null>(null);
 	lastFuelExpense = $state<Expense | null>(null);
+	lastFuelDate = $state<string | null>(null);
+	noEarlierFill = $state(false);
 	allVehicleExpenses = $state<Expense[]>([]);
 	showMpgCalculation = $state(false);
 	calculatedMpg = $state<number | null>(null);
@@ -218,6 +221,7 @@ export class ExpenseFormState {
 
 	private applyCategory(categoryValue: string) {
 		this.formData.category = categoryValue;
+		this.refreshPreviousFill();
 
 		if (categoryValue === 'fuel' && this.isSplit && !this.isGroupEditMode) {
 			this.handleSplitToggle(false);
@@ -236,7 +240,14 @@ export class ExpenseFormState {
 	setDate = (value: string | undefined) => {
 		this.formData.date = value ?? '';
 		this.handleBlur('date');
+		this.refreshPreviousFill();
 	};
+
+	private refreshPreviousFill() {
+		if (!this.showFuelFields || !this.formData.vehicleId) return;
+		if (this.lastFuelDate === null || this.lastFuelDate === previousFillDay(this)) return;
+		void loadLastFuelExpense(this);
+	}
 
 	handleMileageChange = () => {
 		this.refreshMileageError({ clearOnly: true });
@@ -254,7 +265,10 @@ export class ExpenseFormState {
 			distanceUnit: this.effectiveDistanceUnit,
 			volumeUnit: this.effectiveVolumeUnit
 		});
-		if (!result) return;
+		if (!result) {
+			if (!this.lastFuelExpense?.mileage) this.showMpgCalculation = false;
+			return;
+		}
 		this.calculatedMpg = result.calculatedMpg;
 		this.calculatedEfficiency = result.calculatedEfficiency;
 		this.showMpgCalculation = result.showMpgCalculation;
