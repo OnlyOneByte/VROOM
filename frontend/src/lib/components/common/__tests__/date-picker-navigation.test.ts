@@ -91,6 +91,25 @@ describe('DatePicker typed entry', () => {
 		expect(screen.getByRole('grid')).toBeInTheDocument();
 	});
 
+	test('Escape cancels a typed date and saves nothing', async () => {
+		const model = await openPicker('2026-02-10');
+		const field = screen.getByLabelText('Type a date') as HTMLInputElement;
+		await fireEvent.input(field, { target: { value: '3/14/2015' } });
+		await fireEvent.keyDown(field, { key: 'Escape' });
+		await fireEvent.blur(field);
+		expect(model.state.value).toBe('2026-02-10');
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	test('leaving the field with a valid date saves nothing until Enter', async () => {
+		const model = await openPicker('2026-02-10');
+		const field = screen.getByLabelText('Type a date');
+		await fireEvent.input(field, { target: { value: '3/14/2015' } });
+		await fireEvent.blur(field);
+		expect(model.state.value).toBe('2026-02-10');
+		expect(screen.getByRole('grid')).toBeInTheDocument();
+	});
+
 	test('an invalid date left on blur shows the error and keeps the value', async () => {
 		const model = await openPicker(undefined);
 		const field = screen.getByLabelText('Type a date');

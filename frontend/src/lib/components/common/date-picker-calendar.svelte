@@ -24,7 +24,7 @@
 	}
 
 	let calendarValue = $derived(toDateValue(value));
-	let years = $derived(pickerYears(calendarValue?.year));
+	let years = $derived(pickerYears([calendarValue?.year]));
 
 	$effect(() => {
 		if (calendarValue) {
@@ -45,27 +45,30 @@
 	let typed = $state('');
 	let entryError = $state<string | null>(null);
 
-	function commitTyped() {
+	function checkTyped() {
 		if (!typed.trim()) {
 			entryError = null;
-			return;
+			return undefined;
 		}
 		const result = parseDateEntry(typed, locale);
-		if ('error' in result) {
-			entryError = result.error;
-			return;
-		}
-		entryError = null;
-		typed = '';
-		value = result.value;
-		onpick();
+		entryError = 'error' in result ? result.error : null;
+		return 'value' in result ? result.value : undefined;
 	}
 
 	function onEntryKeydown(event: KeyboardEvent) {
+		if (event.key === 'Escape') {
+			typed = '';
+			entryError = null;
+			return;
+		}
 		if (event.key !== 'Enter') return;
 		event.preventDefault();
 		event.stopPropagation();
-		commitTyped();
+		const next = checkTyped();
+		if (!next) return;
+		typed = '';
+		value = next;
+		onpick();
 	}
 </script>
 
@@ -80,7 +83,7 @@
 		aria-invalid={entryError ? true : undefined}
 		aria-describedby={entryError ? `${inputId}-error` : undefined}
 		onkeydown={onEntryKeydown}
-		onblur={commitTyped}
+		onblur={checkTyped}
 	/>
 	{#if entryError}
 		<FormFieldError id={`${inputId}-error`}>{entryError}</FormFieldError>

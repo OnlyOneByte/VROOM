@@ -2,19 +2,26 @@ export const FIRST_PICKER_YEAR = 1980;
 
 type Part = 'day' | 'month' | 'year';
 
-export function pickerYears(selectedYear?: number, today = new Date()): number[] {
-	const first = Math.min(FIRST_PICKER_YEAR, selectedYear ?? FIRST_PICKER_YEAR);
-	const last = Math.max(today.getFullYear() + 1, selectedYear ?? 0);
+export function pickerYears(
+	selected: Array<number | undefined> = [],
+	today = new Date()
+): number[] {
+	const years = selected.filter((year): year is number => year !== undefined);
+	const first = Math.min(FIRST_PICKER_YEAR, ...years);
+	const last = Math.max(today.getFullYear() + 1, ...years);
 	return Array.from({ length: last - first + 1 }, (_, index) => first + index);
 }
 
-export function dateOrder(locale: string): Part[] {
-	const order = new Intl.DateTimeFormat(locale, {
+function sampleParts(locale: string): Intl.DateTimeFormatPart[] {
+	return new Intl.DateTimeFormat(locale, {
 		year: 'numeric',
 		month: '2-digit',
 		day: '2-digit'
-	})
-		.formatToParts(new Date(2001, 10, 22))
+	}).formatToParts(new Date(2001, 10, 22));
+}
+
+export function dateOrder(locale: string): Part[] {
+	const order = sampleParts(locale)
 		.map(part => part.type)
 		.filter((type): type is Part => type === 'day' || type === 'month' || type === 'year');
 	return order.length === 3 ? order : ['month', 'day', 'year'];
@@ -22,9 +29,14 @@ export function dateOrder(locale: string): Part[] {
 
 export function dateEntryHint(locale: string): string {
 	const letters: Record<Part, string> = { day: 'dd', month: 'mm', year: 'yyyy' };
+	const separator =
+		sampleParts(locale)
+			.find(part => part.type === 'literal')
+			?.value.trim()
+			.slice(0, 1) || '/';
 	return dateOrder(locale)
 		.map(part => letters[part])
-		.join('/');
+		.join(separator);
 }
 
 function fullYear(text: string, today: Date): number {
@@ -53,7 +65,7 @@ export function parseDateEntry(text: string, locale: string, today = new Date())
 	const year = fullYear(parts.year, today);
 	const month = Number(parts.month);
 	const day = Number(parts.day);
-	const years = pickerYears(undefined, today);
+	const years = pickerYears([], today);
 	if (year < years[0]! || year > years.at(-1)!) {
 		return { error: `Enter a year from ${years[0]} to ${years.at(-1)}.` };
 	}

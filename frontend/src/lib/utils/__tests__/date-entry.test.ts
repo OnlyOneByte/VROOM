@@ -5,15 +5,16 @@ const today = new Date(2026, 11, 4);
 
 describe('pickerYears', () => {
 	test('runs from 1980 to next year', () => {
-		const years = pickerYears(undefined, today);
+		const years = pickerYears([], today);
 		expect(years[0]).toBe(1980);
 		expect(years.at(-1)).toBe(2027);
 		expect(years).toHaveLength(48);
 	});
 
-	test('widens to include a selected year outside the range', () => {
-		expect(pickerYears(1975, today)[0]).toBe(1975);
-		expect(pickerYears(2031, today).at(-1)).toBe(2031);
+	test('widens to include every selected year outside the range', () => {
+		expect(pickerYears([1975, undefined], today)[0]).toBe(1975);
+		expect(pickerYears([2020, 2031], today).at(-1)).toBe(2031);
+		expect(pickerYears([1975, 2031], today)).toHaveLength(57);
 	});
 });
 
@@ -21,7 +22,7 @@ describe('dateEntryHint', () => {
 	test.each([
 		['en-US', 'mm/dd/yyyy'],
 		['en-GB', 'dd/mm/yyyy'],
-		['de-DE', 'dd/mm/yyyy'],
+		['de-DE', 'dd.mm.yyyy'],
 		['ja-JP', 'yyyy/mm/dd']
 	])('%s reads %s', (locale, hint) => {
 		expect(dateEntryHint(locale)).toBe(hint);
