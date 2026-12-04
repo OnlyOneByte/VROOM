@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/svelte';
 import { createRawSnippet } from 'svelte';
 
-type Hook = (navigation: { type: string; to: { scroll: { x: number; y: number } | null } }) => void;
+type Navigation = { type: string; to: { scroll: { x: number; y: number } | null } };
+type Hook = (navigation: Navigation) => void;
 
 const hooks = vi.hoisted(() => ({ before: [] as Hook[], after: [] as Hook[] }));
 const chaseScroll = vi.hoisted(() => vi.fn(() => () => {}));
@@ -27,10 +28,10 @@ const Layout = (await import('../+layout.svelte')).default;
 const children = createRawSnippet(() => ({ render: () => '<p>Page</p>' }));
 
 const TARGET = { x: 0, y: 900 };
-const popstate = { type: 'popstate', to: { scroll: TARGET } };
-const link = { type: 'link', to: { scroll: null } };
+const popstate: Navigation = { type: 'popstate', to: { scroll: TARGET } };
+const link: Navigation = { type: 'link', to: { scroll: null } };
 
-function navigate(before: typeof popstate | null, after: typeof popstate) {
+function navigate(before: Navigation | null, after: Navigation) {
 	if (before) for (const hook of hooks.before) hook(before);
 	for (const hook of hooks.after) hook(after);
 	return vi.dynamicImportSettled();

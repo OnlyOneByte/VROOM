@@ -16,7 +16,7 @@ const nav = vi.hoisted(() => ({
 	url: new URL('http://localhost/admin/audit'),
 	goto: vi.fn((_url: string, _options?: object) => Promise.resolve()),
 	restored: 0,
-	captured: () => 0
+	captured: (): number => 0
 }));
 vi.mock('$app/state', () => ({
 	page: {
