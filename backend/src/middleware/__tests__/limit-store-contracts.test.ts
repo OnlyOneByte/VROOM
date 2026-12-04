@@ -23,7 +23,13 @@ import {
   useLimitStore,
 } from '../limit-store';
 import { rateLimiter } from '../rate-limit';
-import { RedisLimitStore } from '../redis-limit-store';
+import { connectRedis, type RedisCommands, RedisLimitStore } from '../redis-limit-store';
+
+const LIVE_REDIS_URL = process.env.LIMIT_STORE_CONTRACT_REDIS_URL;
+
+function redisStore(redis: RedisCommands): RedisLimitStore {
+  return new RedisLimitStore(redis, 'vroom:');
+}
 
 function unreachableRedis(): FakeRedis {
   const redis = new FakeRedis();
@@ -32,7 +38,27 @@ function unreachableRedis(): FakeRedis {
 }
 
 describeLimitStoreContract('memory', () => new MemoryLimitStore());
-describeLimitStoreContract('redis', () => new RedisLimitStore(new FakeRedis()));
+describeLimitStoreContract('redis', () => redisStore(new FakeRedis()));
+describe.if(Boolean(LIVE_REDIS_URL))(
+  'against the live Redis in LIMIT_STORE_CONTRACT_REDIS_URL',
+  () => {
+    const live = LIVE_REDIS_URL ? connectRedis(LIVE_REDIS_URL) : new FakeRedis();
+    const prefix = `vroom-contract-${crypto.randomUUID()}:`;
+    describeLimitStoreContract('redis (live)', () => new RedisLimitStore(live, prefix));
+  }
+);
+
+test('every Redis key starts with the configured prefix', async () => {
+  const redis = new FakeRedis();
+  const store = new RedisLimitStore(redis, 'garage-2:');
+  await store.hit('user-1', 60_000, Date.now());
+  await store.setIdempotency(
+    'user-1:k',
+    { fingerprint: 'f', response: {}, timestamp: Date.now(), status: 201, respondedAsync: false },
+    60_000
+  );
+  expect(redis.keys().sort()).toEqual(['garage-2:idempotency:user-1:k', 'garage-2:rate:user-1']);
+});
 describe('while Redis is unreachable', () => {
   let quiet: { mockRestore: () => void } | null = null;
   beforeAll(() => {
@@ -41,8 +67,7 @@ describe('while Redis is unreachable', () => {
   afterAll(() => quiet?.mockRestore());
   describeLimitStoreContract(
     'redis, unreachable, falling back to memory',
-    () =>
-      new FallbackLimitStore(new RedisLimitStore(unreachableRedis()), new MemoryLimitStore(), 50)
+    () => new FallbackLimitStore(redisStore(unreachableRedis()), new MemoryLimitStore(), 50)
   );
 });
 
@@ -76,7 +101,7 @@ describe('choosing the limit store', () => {
   test('a Redis that never answers is given up on after the timeout', async () => {
     const redis = new FakeRedis();
     redis.hang = true;
-    const store = new FallbackLimitStore(new RedisLimitStore(redis), new MemoryLimitStore(), 20);
+    const store = new FallbackLimitStore(redisStore(redis), new MemoryLimitStore(), 20);
     warnings.push(spyOn(logger, 'warn').mockImplementation(() => undefined));
     expect((await store.hit('hanging', 60_000, Date.now())).count).toBe(1);
   });
@@ -85,7 +110,7 @@ describe('choosing the limit store', () => {
     const warn = spyOn(logger, 'warn').mockImplementation(() => undefined);
     warnings.push(warn);
     const store = new FallbackLimitStore(
-      new RedisLimitStore(unreachableRedis()),
+      redisStore(unreachableRedis()),
       new MemoryLimitStore(),
       50
     );
@@ -97,7 +122,7 @@ describe('choosing the limit store', () => {
   test('after a failure, Redis is left alone for a few seconds, then tried again', async () => {
     warnings.push(spyOn(logger, 'warn').mockImplementation(() => undefined));
     const redis = unreachableRedis();
-    const store = new FallbackLimitStore(new RedisLimitStore(redis), new MemoryLimitStore(), 50);
+    const store = new FallbackLimitStore(redisStore(redis), new MemoryLimitStore(), 50);
     try {
       setSystemTime(new Date('2024-01-01T00:00:00.000Z'));
       await store.hit('skip', 60_000, Date.now());
@@ -133,7 +158,7 @@ describe('rate limits shared through Redis', () => {
 
   test('two server instances on one Redis enforce one limit between them', async () => {
     const redis = new FakeRedis();
-    const instances = [new RedisLimitStore(redis), new RedisLimitStore(redis)];
+    const instances = [redisStore(redis), redisStore(redis)];
     const app = new Hono();
     app.use('*', rateLimiter({ windowMs: 60_000, limit: 2, keyGenerator: () => 'shared-user' }));
     app.get('/ping', (c) => c.json({ ok: true }));
@@ -162,8 +187,8 @@ describe('rate limits shared through Redis', () => {
       });
       return { status: res.status, body: await res.json() };
     };
-    const first = await send(new RedisLimitStore(redis));
-    const again = await send(new RedisLimitStore(redis));
+    const first = await send(redisStore(redis));
+    const again = await send(redisStore(redis));
     expect(again).toEqual(first);
     expect(runs).toBe(1);
   });
