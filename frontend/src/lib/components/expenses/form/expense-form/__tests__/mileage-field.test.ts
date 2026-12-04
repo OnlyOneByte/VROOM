@@ -31,7 +31,7 @@ describe('MileageField last reading', () => {
 	});
 
 	test('the previous reading names its day, and only the month and year from another year', () => {
-		const date = '2024-02-01T12:00:00.000Z';
+		const date = new Date(2024, 1, 1, 12).toISOString();
 		const { unmount } = mount(true, 45000, 'gas', {
 			previousFuelDate: date,
 			formDate: '2024-02-15'
