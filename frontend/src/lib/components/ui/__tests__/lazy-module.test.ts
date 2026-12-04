@@ -4,7 +4,7 @@ import { lazyModule, loadOnIntent } from '../lazy-module.svelte.ts';
 describe('lazyModule', () => {
 	test('loads once, however often it is asked', async () => {
 		const load = vi.fn(async () => ({ value: 1 }));
-		const lazy = lazyModule(load);
+		const lazy = lazyModule(load, "Couldn't open this");
 		expect(lazy.current).toBeNull();
 		lazy.load();
 		lazy.load();
@@ -18,7 +18,7 @@ describe('lazyModule', () => {
 			.fn<() => Promise<{ value: number }>>()
 			.mockRejectedValueOnce(new Error('offline'))
 			.mockResolvedValueOnce({ value: 2 });
-		const lazy = lazyModule(load);
+		const lazy = lazyModule(load, "Couldn't open this");
 		lazy.load();
 		await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
 		await Promise.resolve();

@@ -1,7 +1,10 @@
 <script lang="ts" module>
 	import { lazyModule } from '../lazy-module.svelte.ts';
 
-	export const popoverPopup = lazyModule(() => import('./popover-content-popup.svelte'));
+	export const popoverPopup = lazyModule(
+		() => import('./popover-content-popup.svelte'),
+		"Couldn't open this"
+	);
 </script>
 
 <script lang="ts">
