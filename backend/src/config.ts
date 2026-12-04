@@ -143,6 +143,10 @@ export function isLimitStoreUrl(raw: string): boolean {
   }
 }
 
+export function isLimitStorePrefix(raw: string): boolean {
+  return /^[A-Za-z0-9:._-]{1,64}$/.test(raw);
+}
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z
@@ -225,7 +229,7 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((val) => val?.trim() || 'vroom:')
-    .refine((val) => /^[A-Za-z0-9:._-]{1,64}$/.test(val), {
+    .refine(isLimitStorePrefix, {
       message:
         'RATE_LIMIT_STORE_PREFIX must be 1-64 letters, digits, colons, dots, dashes or underscores',
     }),

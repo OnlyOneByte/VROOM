@@ -227,20 +227,25 @@ describe('LoadErrorCard', () => {
 				message: 'Check your connection and try again.',
 				onRecovered,
 				onRetry: async () => {
+					const note = document.createElement('p');
 					const section = document.createElement('section');
 					section.innerHTML = '<h3>Balances</h3>';
-					card?.replaceWith(section);
+					card?.replaceWith(note, section);
 				}
 			}
 		});
 		card = host.querySelector('[data-slot="load-error-card"]');
-		host.append(anchor);
+		host.prepend(document.createElement('header'));
+		host.append(anchor, document.createElement('footer'));
 		screen.getByRole('button', { name: 'Retry' }).focus();
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
 		await vi.waitFor(() => expect(onRecovered).toHaveBeenCalledOnce());
-		expect(onRecovered.mock.calls[0]?.[0]).toBe(host.querySelector('section'));
+		expect(onRecovered.mock.calls[0]?.[0]).toEqual([
+			host.querySelector('p'),
+			host.querySelector('section')
+		]);
 		host.remove();
 	});
 });

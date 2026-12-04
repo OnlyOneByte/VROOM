@@ -113,7 +113,9 @@ The limit-store contract runs in every suite against the memory store and an in-
 Redis. To also run it against a real server, point `LIMIT_STORE_CONTRACT_REDIS_URL` at a
 throwaway Redis or Valkey and run the contract file; without the variable that part is skipped.
 Required CI does not run it. The run writes only keys under a random `vroom-contract-…:` prefix,
-which expire within a minute.
+which expire within a minute. The in-process stores run the contract on a controlled clock
+(`setSystemTime`), so a stalled host can't change their verdict; only the live run waits in
+real time, with 3 s windows, because the server keeps its own clock.
 
 ```bash
 docker run -d --rm --name limit-store-redis -p 127.0.0.1:16379:6379 redis:7-alpine
