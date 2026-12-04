@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { formatDateWith } from '#lib/utils/formatters.ts';
-	import { focusFirstButton, landOn } from '#lib/utils/focus.ts';
+	import { focusFirstButton } from '#lib/utils/focus.ts';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -144,15 +144,6 @@
 		}
 		loadData();
 		loadOrphanCount();
-	});
-
-	let restoreCard = $state<HTMLElement | null>(null);
-	let landedOnRestore = false;
-
-	$effect(() => {
-		if (!restoreCard || landedOnRestore || location.hash !== '#storage-restore') return;
-		landedOnRestore = true;
-		return landOn(restoreCard);
 	});
 
 	async function handleConfigUpdate(config: StorageConfig) {
@@ -326,7 +317,7 @@
 			{@render restoreSection()}
 		</div>
 	{:else}
-		<div class="grid grid-cols-1 gap-x-12 gap-y-6 lg:grid-cols-2 lg:items-start">
+		<div class="grid grid-cols-1 gap-y-6">
 			<div class="space-y-6">
 				<Card variant="section" role="region" aria-labelledby="storage-connected">
 					<CardHeader>
@@ -502,7 +493,6 @@
 		role="region"
 		aria-labelledby="storage-restore-title"
 		id="storage-restore"
-		bind:ref={restoreCard}
 		tabindex={-1}
 		class="scroll-mt-24 outline-none"
 	>

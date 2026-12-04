@@ -159,7 +159,7 @@ describe('one navigation landmark, every item labelled in text', () => {
 		const { container } = render(Navigation);
 
 		expect(container.querySelector('nav')).toBeNull();
-		expect(screen.getByRole('link', { name: /Profile$/ })).toBeInTheDocument();
+		expect(screen.getByRole('link', { name: /Account$/ })).toBeInTheDocument();
 	});
 });
 
@@ -167,14 +167,14 @@ describe('More opens a focus-trapping layer that Escape closes', () => {
 	describe('at lg and up', () => {
 		onWideScreen();
 
-		it('at lg and up, a menu of Insurance, Trips, Assistant, Settings, Profile and Sign out', async () => {
+		it('at lg and up, a menu of Insurance, Trips, Assistant, Settings, Account and Sign out', async () => {
 			render(Navigation);
 			const trigger = screen.getByRole('button', { name: 'More' });
 
 			await fireEvent.click(trigger);
 			const menu = await screen.findByRole('dialog', { name: 'More' });
 			expect([...menu.querySelectorAll('a, button')].map(item => item.textContent?.trim())).toEqual(
-				['Insurance', 'Trips', 'Assistant', 'Settings', 'Profile', 'Sign out']
+				['Insurance', 'Trips', 'Assistant', 'Settings', 'Account', 'Sign out']
 			);
 			await waitFor(() => expect(menu.contains(document.activeElement)).toBe(true));
 
@@ -198,7 +198,7 @@ describe('More opens a focus-trapping layer that Escape closes', () => {
 			'Trips',
 			'Assistant',
 			'Settings',
-			'Profile',
+			'Account',
 			'Sign out'
 		]);
 		await waitFor(() => expect(sheet.contains(document.activeElement)).toBe(true));
@@ -271,7 +271,7 @@ describe('tap targets', () => {
 	it('the header account avatar is a 40px target', () => {
 		render(Navigation);
 
-		const avatar = screen.getByRole('link', { name: /Profile$/ });
+		const avatar = screen.getByRole('link', { name: /Account$/ });
 		expect(avatar).toHaveClass('size-10');
 		expect(avatar).not.toHaveClass('size-9');
 	});
