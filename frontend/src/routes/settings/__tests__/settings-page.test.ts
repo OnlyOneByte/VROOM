@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { Component } from 'svelte';
 import { hasPendingSave } from '#lib/utils/pending-saves.ts';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { User, UserProviderInfo, UserSettings, Vehicle } from '#lib/types/index.ts';
 import { fakeSettingsState, settingsStoreFake } from './settings-store-fake.svelte.ts';
 import { ApiError, SERVER_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
-import { packRules } from '@casl/ability/extra';
 import type { PackedRules } from '#lib/utils/permissions.ts';
 
 const { showError, showSuccess, getProviders, fetchLastSyncTime, goto } = vi.hoisted(() => ({
@@ -77,8 +77,9 @@ vi.mock('#lib/components/settings/storage-provider/backup/RestoreDialog.svelte',
 const { authStore } = await import('#lib/stores/auth.svelte.ts');
 const LookAndUnits = (await import('#lib/components/settings/sections/LookAndUnitsSection.svelte'))
 	.default;
-const DataPage = (await import('../data/+page.svelte')).default;
-const CommunityPage = (await import('../community/+page.svelte')).default;
+const DataPage = (await import('#lib/components/settings/sections/DataSection.svelte')).default;
+const CommunityPage = (await import('#lib/components/settings/sections/CommunitySection.svelte'))
+	.default;
 
 const USER: User = {
 	id: 'u1',
@@ -115,7 +116,7 @@ function loadsWith(settings: UserSettings) {
 	});
 }
 
-async function mount(component: typeof LookAndUnits = LookAndUnits) {
+async function mount(component: Component = LookAndUnits) {
 	await settingsStoreFake.load();
 	const result = render(component);
 	await settle();

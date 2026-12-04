@@ -20,8 +20,11 @@ vi.mock('#lib/components/settings/cards/PushNotificationsCard.svelte', () => {
 	throw new TypeError('Failed to fetch dynamically imported module');
 });
 
-const ConnectionsPage = (await import('../connections/+page.svelte')).default;
-const CommunityPage = (await import('../community/+page.svelte')).default;
+const ConnectionsPage = (
+	await import('#lib/components/settings/sections/ConnectionsSection.svelte')
+).default;
+const CommunityPage = (await import('#lib/components/settings/sections/CommunitySection.svelte'))
+	.default;
 
 describe('Settings sections when their late-loading cards cannot load', () => {
 	test('Connections shows a message in place of the app cards', async () => {

@@ -32,7 +32,11 @@
 	});
 
 	type Section = {
-		href: string;
+		route:
+			| typeof routes.settingsDisplay
+			| typeof routes.settingsData
+			| typeof routes.settingsConnections
+			| typeof routes.settingsCommunity;
 		title: string;
 		summary: string;
 		current: boolean;
@@ -42,20 +46,20 @@
 	let sections = $derived.by(() => {
 		const list: Section[] = [
 			{
-				href: resolve(routes.settingsDisplay),
+				route: routes.settingsDisplay,
 				title: 'Look and units',
 				summary: lookSummary,
 				current: path === resolve(routes.settingsDisplay),
 				hubDefault: path === resolve(routes.settings)
 			},
 			{
-				href: resolve(routes.settingsData),
+				route: routes.settingsData,
 				title: 'Your data',
 				summary: `Export · Backups: ${storageSummary}`,
 				current: path === resolve(routes.settingsData) || path === resolve(routes.settingsStorage)
 			},
 			{
-				href: resolve(routes.settingsConnections),
+				route: routes.settingsConnections,
 				title: 'Connections',
 				summary: 'Calendar, reminders, app, AI',
 				current: path === resolve(routes.settingsConnections) || path === resolve(routes.settingsAi)
@@ -63,7 +67,7 @@
 		];
 		if (settings && settings.communityStatsMode !== 'off') {
 			list.push({
-				href: resolve(routes.settingsCommunity),
+				route: routes.settingsCommunity,
 				title: 'Community comparisons',
 				summary: settings.communityStatsOptIn ? 'Sharing anonymous averages' : 'Off',
 				current: path === resolve(routes.settingsCommunity)
@@ -111,10 +115,10 @@
 	</a>
 
 	<ul class="divide-y rounded-lg border bg-card">
-		{#each sections as section (section.href)}
+		{#each sections as section (section.route)}
 			<li>
 				<a
-					href={section.href}
+					href={resolve(section.route)}
 					aria-current={section.current ? 'page' : undefined}
 					class={cn(rowClass, (section.current || section.hubDefault) && 'lg:bg-sunk')}
 				>

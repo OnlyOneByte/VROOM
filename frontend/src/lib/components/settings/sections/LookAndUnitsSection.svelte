@@ -101,28 +101,26 @@
 </script>
 
 <SettingsLoaded>
-	{#snippet children()}
-		<div class="space-y-6">
-			<div id="appearance" tabindex="-1" class="scroll-mt-24 outline-none">
-				<ThemeCard />
-			</div>
-			<div id="accent" tabindex="-1" class="scroll-mt-24 outline-none">
-				<ThemePickerCard />
-			</div>
-			<div id="units" tabindex="-1" class="scroll-mt-24 outline-none">
-				<UnitPreferencesCard
-					bind:distanceUnit
-					bind:volumeUnit
-					bind:chargeUnit
-					bind:currencyUnit
-					bind:businessMileageRate
-					onUnitsChange={saveUnits}
-					onCurrencyChange={() => void saveSettings({ currencyUnit }, 'Currency saved')}
-					onRateChange={() => void saveSettings({ businessMileageRate }, 'Mileage rate saved')}
-				/>
-			</div>
+	<div class="space-y-6">
+		<div id="appearance" tabindex="-1" class="scroll-mt-24 outline-none">
+			<ThemeCard />
 		</div>
-	{/snippet}
+		<div id="accent" tabindex="-1" class="scroll-mt-24 outline-none">
+			<ThemePickerCard />
+		</div>
+		<div id="units" tabindex="-1" class="scroll-mt-24 outline-none">
+			<UnitPreferencesCard
+				bind:distanceUnit
+				bind:volumeUnit
+				bind:chargeUnit
+				bind:currencyUnit
+				bind:businessMileageRate
+				onUnitsChange={saveUnits}
+				onCurrencyChange={() => void saveSettings({ currencyUnit }, 'Currency saved')}
+				onRateChange={() => void saveSettings({ businessMileageRate }, 'Mileage rate saved')}
+			/>
+		</div>
+	</div>
 </SettingsLoaded>
 
 <ConfirmDialog

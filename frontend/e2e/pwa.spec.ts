@@ -470,9 +470,17 @@ const A11Y_ROUTES: Record<string, A11yRoute> = {
 		ready: page => page.getByRole('radio', { name: /Invite only/ })
 	},
 	'/settings/providers/new': { debt: [], ready: pageHeading('Add storage') },
-	'/profile': {
+	'/settings/account': {
 		debt: [],
 		ready: page => page.getByRole('button', { name: /^More for / }).first()
+	},
+	'/settings/display': { debt: [], ready: pageHeading('Look and units') },
+	'/settings/data': { debt: [], ready: pageHeading('Your data') },
+	'/settings/connections': { debt: [], ready: pageHeading('Connections') },
+	'/settings/community': { debt: [], ready: pageHeading('Community comparisons') },
+	'/settings?q=backup': {
+		debt: [],
+		ready: page => page.getByRole('option', { name: /Backups and storage/ })
 	},
 	'/no-such-page': { debt: [], ready: pageHeading('Wrong turn') }
 };
@@ -584,10 +592,13 @@ const REDESIGNED_ROUTES = [
 	'/reminders',
 	'/reminders/new',
 	'/settings',
+	'/settings/display',
+	'/settings/data',
+	'/settings/connections',
 	'/settings/storage',
 	'/settings/ai',
 	'/settings/providers/new',
-	'/profile'
+	'/settings/account'
 ];
 
 const PALETTES = (['light', 'dark'] as const).flatMap(mode =>
