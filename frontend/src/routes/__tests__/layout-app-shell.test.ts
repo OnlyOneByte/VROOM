@@ -17,7 +17,9 @@ vi.mock('$app/state', () => ({
 }));
 vi.mock('$app/navigation', () => ({ goto, afterNavigate: vi.fn(), beforeNavigate: vi.fn() }));
 vi.mock('virtual:pwa-info', () => ({ pwaInfo: undefined }));
-const maybeTriggerRecurringExpenses = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+const maybeTriggerRecurringExpenses = vi.hoisted(() =>
+	vi.fn((_options: { userId: string }) => Promise.resolve())
+);
 vi.mock('#lib/utils/reminder-helpers.ts', () => ({ maybeTriggerRecurringExpenses }));
 vi.mock('#lib/utils/sync/sync-manager.ts', () => {
 	const store = <T>(value: T) => ({
@@ -195,9 +197,7 @@ describe('the root layout paints the app shell without waiting on /auth/me', () 
 		localStorage.setItem('vroom_last_user', JSON.stringify(carol));
 		mockFetch.mockImplementation(() => Promise.resolve(meOk(carol)));
 		const forCarol = () =>
-			maybeTriggerRecurringExpenses.mock.calls.filter(
-				call => (call as unknown as [{ userId: string }])[0].userId === 'carol'
-			);
+			maybeTriggerRecurringExpenses.mock.calls.filter(([options]) => options.userId === 'carol');
 
 		render(Layout, { children: pageContent });
 

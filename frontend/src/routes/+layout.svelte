@@ -28,7 +28,7 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { resolve } from '$app/paths';
-	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 
 	let { children } = $props();
 
@@ -62,10 +62,15 @@
 		const userId = authState.user?.id;
 		if (!userId || recurringTriggeredFor === userId) return;
 		recurringTriggeredFor = userId;
-		const [{ maybeTriggerRecurringExpenses }, { reminderApi }] = await Promise.all([
+		const modules = await Promise.all([
 			import('#lib/utils/reminder-helpers.ts'),
 			import('#lib/services/reminder-api.ts')
-		]);
+		]).catch(error => {
+			logLoadFailure(error, "Couldn't load the recurring-expense check");
+			return null;
+		});
+		if (!modules) return;
+		const [{ maybeTriggerRecurringExpenses }, { reminderApi }] = modules;
 		await maybeTriggerRecurringExpenses({
 			isAuthed: authState.isAuthenticated,
 			isOnline: onlineStatus.current,
