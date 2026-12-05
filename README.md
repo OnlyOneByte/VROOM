@@ -91,6 +91,11 @@ docker compose up -d
 # Backend:  http://localhost:3001
 ```
 
+The example stack passes only the variables in its backend `environment:` block, which covers
+Google sign-in. To use GitHub or OIDC sign-in, `DEMO_MODE` or any other optional setting, add it
+to that block as well as to `.env` (see the
+[Deployment Guide](docs/deployment.md#environment-variables)).
+
 If your host user is not uid 1000, `chown` the `DATA_PATH` directory as above. Do not rely on
 a `user: "${UID:-1000}:${GID:-1000}"` override in `docker-compose.yml`: Compose reads `UID` and
 `GID` from exported environment variables or `.env`, and a normal shell does not export them,

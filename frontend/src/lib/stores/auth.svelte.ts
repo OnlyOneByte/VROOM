@@ -5,6 +5,7 @@ import { clearOfflineCaches, setOfflineQueueOwner } from '#lib/utils/offline-sto
 import { forgetRecentlySynced } from '#lib/utils/sync/recently-synced.svelte.ts';
 import { isInstalledApp } from '#lib/utils/pwa.ts';
 import { browser } from '$app/env';
+import { appStore } from '#lib/stores/app.svelte.ts';
 
 const LAST_USER_KEY = 'vroom_last_user';
 
@@ -202,8 +203,6 @@ function createAuthStore() {
 			signOut();
 			clearOfflineCaches(signedOutUserId);
 
-			// Import appStore dynamically to avoid circular dependency
-			const { appStore } = await import('./app.svelte');
 			appStore.reset();
 		} catch (err) {
 			error = extractErrorMessage(err, 'Logout failed');

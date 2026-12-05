@@ -32,6 +32,7 @@
 
 	interface Props {
 		title: string;
+		stateKey?: string;
 		level?: 2 | 3 | 4;
 		description?: string;
 		data: Record<string, unknown>[];
@@ -76,6 +77,7 @@
 
 	let {
 		title,
+		stateKey,
 		level,
 		description,
 		data,
@@ -336,6 +338,7 @@
 
 <ChartCard
 	{title}
+	{stateKey}
 	{level}
 	{description}
 	{isLoading}

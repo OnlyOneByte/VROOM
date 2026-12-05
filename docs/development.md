@@ -28,7 +28,8 @@ npm run dev             # http://localhost:5173, proxies /api to :3001
 ```
 
 Use `db:init`, never `drizzle-kit push`. Init applies the committed migrations in
-`backend/drizzle/`, matching what the server does on startup; push diffs the
+`backend/drizzle/` (`backend/drizzle-pg/` when `DATABASE_URL` points at Postgres), matching
+what the server does on startup; push diffs the
 schema onto the database directly and will offer to drop columns.
 
 Install the frontend with `npm ci`, not `npm install`. Re-resolving the lockfile changes
@@ -44,13 +45,13 @@ the app:
 - **GitHub:** create an OAuth app at https://github.com/settings/developers with the callback
   URL `http://localhost:3001/api/v1/auth/callback`, then fill in `GITHUB_CLIENT_ID` and
   `GITHUB_CLIENT_SECRET`. GitHub accepts any redirect under that URL, so it covers both sign-in
-  (`.../callback/github`) and linking a second account on Profile (`.../callback/link/github`).
+  (`.../callback/github`) and linking a second account in Settings → Account (`.../callback/link/github`).
 - **Google:** create an OAuth client in the Google Cloud Console with the redirect URI
   `http://localhost:3001/api/v1/auth/callback/google`, then fill in `GOOGLE_CLIENT_ID` and
   `GOOGLE_CLIENT_SECRET`. To use Google Drive storage too, add
   `http://localhost:3001/api/v1/auth/callback/provider/google` as a second redirect URI, and
   add `http://localhost:3001/api/v1/auth/callback/link/google` to link a second Google account
-  on Profile.
+  in Settings → Account.
 
 A provider shows on the sign-in page once both its client ID and secret are set, so blank the
 Google placeholder values if you use GitHub only. The first sign-in creates your account.
@@ -59,7 +60,8 @@ will do; see [Required in production](deployment.md#required-in-production).
 
 `--seed` (or `bun run db:seed`) adds a sample user, `demo@example.com`, with vehicles and
 expenses. Its Google ID is made up, so nobody can sign in as it. To look at its data, run
-`bun run db:studio` in `backend/` (Drizzle Studio on the database in `DATABASE_URL`), or open
+`bun run db:studio` in `backend/` (Drizzle Studio on the SQLite database in `DATABASE_URL`; it doesn't open
+Postgres), or open
 `backend/data/vroom.db` in any SQLite client.
 
 `bun run db:checkpoint` in `backend/` runs one SQLite WAL checkpoint by hand (`TRUNCATE`;
