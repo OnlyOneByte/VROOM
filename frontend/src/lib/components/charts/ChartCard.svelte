@@ -3,10 +3,10 @@
 
 	const liveViewIds = new SvelteSet<string>();
 
-	function claimViewId(title: string): string {
+	function claimViewId(key: string): string {
 		let n = 0;
-		while (liveViewIds.has(`chart-card:${title}:${n}`)) n += 1;
-		const id = `chart-card:${title}:${n}`;
+		while (liveViewIds.has(`chart-card:${key}:${n}`)) n += 1;
+		const id = `chart-card:${key}:${n}`;
 		liveViewIds.add(id);
 		return id;
 	}
@@ -32,6 +32,7 @@
 
 	interface Props {
 		title: string;
+		stateKey?: string | undefined;
 		level?: 2 | 3 | 4;
 		description?: string;
 		isLoading?: boolean;
@@ -56,6 +57,7 @@
 
 	let {
 		title,
+		stateKey,
 		level = 2,
 		description,
 		isLoading = false,
@@ -98,7 +100,10 @@
 		['table', 'Table']
 	] as const;
 	let view = $state<'chart' | 'table'>('chart');
-	const viewId = untrack(() => (browser ? claimViewId(title) : `chart-card:${title}`));
+	const viewId = untrack(() => {
+		const key = stateKey ?? title;
+		return browser ? claimViewId(key) : `chart-card:${key}`;
+	});
 	onDestroy(() => liveViewIds.delete(viewId));
 	snapshot({
 		id: viewId,

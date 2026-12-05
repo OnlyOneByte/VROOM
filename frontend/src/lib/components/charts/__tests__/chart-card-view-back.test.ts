@@ -59,6 +59,26 @@ describe('ChartCard chart/table view on Back', () => {
 		expect(new Set(ids).size).toBe(2);
 	});
 
+	test('a state key keeps the saved view when the title changes before leaving', async () => {
+		const first = render(ChartCard, {
+			title: 'Cost per month',
+			stateKey: 'explore:bar',
+			table,
+			children: chart
+		});
+		await first.rerender({ title: 'Cost per month by category' });
+		const id = saved.at(-1)?.id;
+		first.unmount();
+		render(ChartCard, {
+			title: 'Cost per month by category',
+			stateKey: 'explore:bar',
+			table,
+			children: chart
+		});
+		expect(id).toBe('chart-card:explore:bar:0');
+		expect(saved.at(-1)?.id).toBe(id);
+	});
+
 	test('a card mounted after another left reuses its id', () => {
 		const first = render(ChartCard, { title: 'Spend', table, children: chart });
 		const id = chartCards('Spend')[0]?.id;

@@ -796,6 +796,7 @@
 					<AppBarChart
 						level={2}
 						title={chartTitle}
+						stateKey="explore:ranking"
 						data={rankingRows}
 						x="value"
 						y="label"
@@ -822,6 +823,7 @@
 				<AppLineChart
 					level={2}
 					title={chartTitle}
+					stateKey="explore:compare"
 					data={compareRows}
 					x="date"
 					y={compareSeries.map(c => c.key)}
@@ -864,6 +866,7 @@
 									class="min-w-0"
 									level={3}
 									title={panel.series.label}
+									stateKey="explore:panel:{panel.series.sourceKey}"
 									description={panelTotalText(panel.series)}
 									onSelect={row => selectBarPanel(row, panel.series.sourceKey)}
 									data={barRows}
@@ -887,6 +890,7 @@
 									class="min-w-0"
 									level={3}
 									title={panel.series.label}
+									stateKey="explore:panel:{panel.series.sourceKey}"
 									description={panel.mean != null
 										? `Average ${format.full(panel.mean)}${panelPer}`
 										: carTotalsError
@@ -918,6 +922,7 @@
 				<AppLineChart
 					level={2}
 					title={chartTitle}
+					stateKey="explore:line"
 					data={lineRows}
 					annotations={lineAnnotations}
 					x="date"
@@ -936,6 +941,7 @@
 				<PlainBarChart
 					level={2}
 					title={chartTitle}
+					stateKey="explore:bar"
 					data={barRows}
 					x="label"
 					categoryLabel={intervalTitle}
