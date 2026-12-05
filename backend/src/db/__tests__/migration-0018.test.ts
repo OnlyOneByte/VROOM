@@ -26,9 +26,9 @@ describe('Migration 0018: built-in roles and assignments for existing members', 
     seedCoreData(db);
     for (const [id, email] of [
       ['demo-garage', 'demo@vroom.invalid'],
-      ['u2', 'editor@test.com'],
-      ['u3', 'viewer@test.com'],
-      ['u4', 'pending@test.com'],
+      ['u2', 'editor@test.invalid'],
+      ['u3', 'viewer@test.invalid'],
+      ['u4', 'pending@test.invalid'],
     ]) {
       db.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [id, email, id]);
     }

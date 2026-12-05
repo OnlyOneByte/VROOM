@@ -311,8 +311,8 @@ describe('Migration 0000: baseline schema', () => {
   });
 
   test('up_auth_identity_idx enforces uniqueness for auth rows', () => {
-    db.run("INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@test.com', 'User A')");
-    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'b@test.com', 'User B')");
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@test.invalid', 'User A')");
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'b@test.invalid', 'User B')");
 
     db.run(
       "INSERT INTO user_providers (id, user_id, domain, provider_type, provider_account_id, display_name, credentials, status) VALUES ('p1', 'u1', 'auth', 'google', 'goog-123', 'User A', '', 'active')"
@@ -326,7 +326,7 @@ describe('Migration 0000: baseline schema', () => {
   });
 
   test('the same external account may be linked twice outside the auth domain', () => {
-    db.run("INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@test.com', 'User A')");
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@test.invalid', 'User A')");
     db.run(
       "INSERT INTO user_providers (id, user_id, domain, provider_type, provider_account_id, display_name, credentials, status) VALUES ('s1', 'u1', 'storage', 'google-drive', 'goog-123', 'Drive A', 'enc1', 'active')"
     );
@@ -337,7 +337,7 @@ describe('Migration 0000: baseline schema', () => {
   });
 
   test('storage rows with NULL providerAccountId do not conflict', () => {
-    db.run("INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@test.com', 'User A')");
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@test.invalid', 'User A')");
 
     db.run(
       "INSERT INTO user_providers (id, user_id, domain, provider_type, provider_account_id, display_name, credentials, status) VALUES ('s1', 'u1', 'storage', 'google-drive', NULL, 'Drive 1', 'enc1', 'active')"
@@ -371,7 +371,7 @@ describe('Migration 0000: baseline schema', () => {
   });
 
   test('insurance term FK cascade: deleting term cascades junction, leaves the expense', () => {
-    db.run("INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@test.com', 'User')");
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@test.invalid', 'User')");
     db.run(
       "INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('v1', 'u1', 'Toyota', 'Camry', 2022)"
     );
@@ -406,7 +406,9 @@ describe('Property: license plate partial unique index enforcement', () => {
     const local = new Database(':memory:');
     local.run('PRAGMA foreign_keys = ON');
     applyMigration(local, migrations[0]);
-    local.run("INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@test.com', 'User')");
+    local.run(
+      "INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@test.invalid', 'User')"
+    );
     return local;
   }
 
@@ -487,7 +489,7 @@ describe('Property: license plate partial unique index enforcement', () => {
   });
 
   test('the plate index is scoped PER USER — two users may hold the same plate', () => {
-    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'b@test.com', 'User B')");
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'b@test.invalid', 'User B')");
     db.run(
       "INSERT INTO vehicles (id, user_id, make, model, year, license_plate) VALUES ('v1', 'u1', 'Toyota', 'Camry', 2022, 'ABC123')"
     );
@@ -506,7 +508,9 @@ describe('Property: active financing partial unique index enforcement', () => {
     const local = new Database(':memory:');
     local.run('PRAGMA foreign_keys = ON');
     applyMigration(local, migrations[0]);
-    local.run("INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@test.com', 'User')");
+    local.run(
+      "INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@test.invalid', 'User')"
+    );
     local.run(
       "INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('v1', 'u1', 'Toyota', 'Camry', 2022)"
     );

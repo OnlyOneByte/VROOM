@@ -308,7 +308,7 @@ describe('global settings change does not affect vehicles', () => {
           const userId = 'user-prop17';
           await seedUser(sqliteTestSql(testDb.sqlite), {
             id: userId,
-            email: 'prop17@test.com',
+            email: 'prop17@test.invalid',
             displayName: 'Prop17 User',
           });
           seedUserPreferences(testDb.sqlite, userId, initialUnits);

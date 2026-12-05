@@ -19,7 +19,7 @@ const VEHICLE_ID = 'v-fin-1';
 async function seedTestData(): Promise<void> {
   await testDb.sql.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
     USER_ID,
-    'fin@test.com',
+    'fin@test.invalid',
     'Fin User',
   ]);
   await testDb.sql.run(

@@ -24,7 +24,7 @@ function setup() {
   return { sqlite, ...openAsyncDatabase(sqlite) };
 }
 
-const user = (id: string) => ({ id, email: `${id}@test.com`, displayName: id });
+const user = (id: string) => ({ id, email: `${id}@test.invalid`, displayName: id });
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 function gate() {
@@ -249,7 +249,7 @@ describe('async transactions over bun:sqlite', () => {
     const error = await transaction(async (tx) => {
       await tx.insert(users).values(user('t1'));
       await tx.run(
-        sql`insert or rollback into users (id, email, display_name) values ('dup', 'x@test.com', 'x')`
+        sql`insert or rollback into users (id, email, display_name) values ('dup', 'x@test.invalid', 'x')`
       );
     }).then(
       () => new Error('resolved') as Error & { cause?: Error },
@@ -266,7 +266,7 @@ describe('async transactions over bun:sqlite', () => {
       await tx.insert(users).values(user('t1'));
       await tx
         .run(
-          sql`insert or rollback into users (id, email, display_name) values ('dup', 'x@test.com', 'x')`
+          sql`insert or rollback into users (id, email, display_name) values ('dup', 'x@test.invalid', 'x')`
         )
         .catch(() => undefined);
       await tx.insert(users).values(user('t2'));
@@ -495,7 +495,7 @@ begin`,
       expect(rows[0]?.vehicles.year).toBe(2020);
       expect(rows[0]?.vehicles.trackFuel).toBe(true);
       expect(rows[0]?.users.id).toBe('u1');
-      expect(rows[0]?.users.email).toBe('u1@test.com');
+      expect(rows[0]?.users.email).toBe('u1@test.invalid');
     };
     expectJoined(await joined());
     expectJoined(await transaction(async () => joined()));
@@ -539,7 +539,9 @@ begin`,
       await tx.insert(users).values(user('a'));
       late.push(db.insert(users).values(user('late')));
       late.push(
-        db.run(sql`insert into users (id, email, display_name) values ('raw', 'r@test.com', 'r')`)
+        db.run(
+          sql`insert into users (id, email, display_name) values ('raw', 'r@test.invalid', 'r')`
+        )
       );
     });
     for (const query of late) {

@@ -43,7 +43,7 @@ export interface TestInsurancePolicy {
 export function userArb(index: number): fc.Arbitrary<TestUser> {
   return fc.constant({
     id: `user-${index}`,
-    email: `user${index}@test.com`,
+    email: `user${index}@test.invalid`,
     displayName: `Test User ${index}`,
   });
 }

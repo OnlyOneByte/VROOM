@@ -34,7 +34,7 @@ describe('restore of a backup whose created_by names a user absent from this ins
     const editorId = 'editor-on-the-old-instance';
     await db
       .insert(schema.users)
-      .values({ id: editorId, email: 'editor-gone@test.com', displayName: 'Editor Gone' });
+      .values({ id: editorId, email: 'editor-gone@test.invalid', displayName: 'Editor Gone' });
 
     const vehicleId = await seedVehicle(ctx, { make: 'Mazda', model: 'CX-5', year: 2019 });
     await ctx.sql.run(
@@ -81,7 +81,7 @@ describe('restore of a backup whose created_by names a user absent from this ins
     const editorId = 'editor-still-here';
     await db
       .insert(schema.users)
-      .values({ id: editorId, email: 'editor-here@test.com', displayName: 'Editor Here' });
+      .values({ id: editorId, email: 'editor-here@test.invalid', displayName: 'Editor Here' });
 
     const vehicleId = await seedVehicle(ctx, { make: 'Kia', model: 'Niro', year: 2023 });
     await ctx.sql.run(

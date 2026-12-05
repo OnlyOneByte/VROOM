@@ -12,7 +12,7 @@ import { type TestExpense, yearToRange } from './analytics-test-generators';
 let testDb: AnalyticsTestDb;
 let repo: AnalyticsRepository;
 
-const USER = { id: 'user-gas', email: 'gas@test.com', displayName: 'Gas' };
+const USER = { id: 'user-gas', email: 'gas@test.invalid', displayName: 'Gas' };
 const VEHICLE = { id: 'veh-1', userId: USER.id, make: 'Toyota', model: 'Prime', year: 2022 };
 
 beforeEach(async () => {

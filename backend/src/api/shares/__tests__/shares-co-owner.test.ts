@@ -56,7 +56,7 @@ describe('the co-owner share level', () => {
   test('only the owner adds, changes or removes a co-owner', async () => {
     const invite = await coOwner.request('POST', '/api/v1/shares', {
       vehicleId,
-      email: 'another@test.com',
+      email: 'another@test.invalid',
       level: 'co_owner',
     });
     expect(invite.status).toBe(403);
@@ -84,7 +84,7 @@ describe('the co-owner share level', () => {
   test('a co-owner still invites and removes viewers and editors', async () => {
     const invite = await coOwner.request('POST', '/api/v1/shares', {
       vehicleId,
-      email: 'friend@test.com',
+      email: 'friend@test.invalid',
       level: 'editor',
     });
     expect(invite.status).toBe(201);
@@ -107,7 +107,7 @@ describe('the co-owner share level', () => {
   test('only the owner sends a co-owner invitation again', async () => {
     const invite = await ctx.authed('POST', '/api/v1/shares', {
       vehicleId,
-      email: 'later@test.com',
+      email: 'later@test.invalid',
       level: 'co_owner',
     });
     const { id } = (await json<DataEnvelope<{ id: string }>>(invite)).data;

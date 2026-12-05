@@ -118,10 +118,10 @@ describe('sign-up modes', () => {
   test('allowed domains admit listed domains only', async () => {
     await setMode('open', 'example.com');
     expect(await signUp('ok@example.com')).toHaveProperty('userId');
-    expect(await signUp('no@elsewhere.org')).toEqual({
+    expect(await signUp('no@elsewhere.invalid')).toEqual({
       redirect: `${frontend}/auth?auth_error=signup_domain_not_allowed`,
     });
-    expect(await userByEmail('no@elsewhere.org')).toBeNull();
+    expect(await userByEmail('no@elsewhere.invalid')).toBeNull();
   });
 
   test('a pending vehicle-share invite from an active owner admits its email in invite only', async () => {
@@ -354,19 +354,19 @@ describe('server invites', () => {
 
   test('an invite admits its email once, in invite only, past the domain list', async () => {
     await setMode('invite', 'example.com');
-    expect((await invite('Guest@Other.org')).status).toBe(201);
-    expect((await invite('guest@other.org')).status).toBe(409);
-    expect(await signUp('guest@other.org')).toHaveProperty('userId');
+    expect((await invite('Guest@Other.invalid')).status).toBe(201);
+    expect((await invite('guest@other.invalid')).status).toBe(409);
+    expect(await signUp('guest@other.invalid')).toHaveProperty('userId');
 
     const list = await json<DataEnvelope<{ email: string; status: string }[]>>(
       await admin('GET', '/api/v1/admin/invites')
     );
     expect(list.data).toEqual([
-      expect.objectContaining({ email: 'guest@other.org', status: 'used' }),
+      expect.objectContaining({ email: 'guest@other.invalid', status: 'used' }),
     ]);
 
-    await ctx.sql.run("DELETE FROM users WHERE email = 'guest@other.org'");
-    expect(await signUp('guest@other.org')).toHaveProperty('redirect');
+    await ctx.sql.run("DELETE FROM users WHERE email = 'guest@other.invalid'");
+    expect(await signUp('guest@other.invalid')).toHaveProperty('redirect');
   });
 
   test('a revoked or expired invite admits nobody', async () => {
@@ -417,13 +417,13 @@ describe('admin routes', () => {
   test('an admin changes the mode and the domain list', async () => {
     const res = await admin('PUT', '/api/v1/admin/signup', {
       mode: 'approval',
-      allowedDomains: ['@Example.com', 'other.org'],
+      allowedDomains: ['@Example.com', 'other.invalid'],
     });
     expect(res.status).toBe(200);
     expect((await json<DataEnvelope<unknown>>(res)).data).toEqual({
       mode: 'approval',
       modeLocked: false,
-      allowedDomains: ['example.com', 'other.org'],
+      allowedDomains: ['example.com', 'other.invalid'],
       domainsLocked: false,
     });
     expect((await admin('PUT', '/api/v1/admin/signup', { mode: 'everyone' })).status).toBe(400);

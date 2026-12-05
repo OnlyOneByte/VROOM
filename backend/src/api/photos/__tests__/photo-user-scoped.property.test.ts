@@ -15,10 +15,10 @@ let photoCounter = 0;
 
 async function seedTestData(): Promise<void> {
   await testDb.sql.run(
-    `INSERT INTO users (id, email, display_name) VALUES ('${USER_A}', 'a@test.com', 'User A')`
+    `INSERT INTO users (id, email, display_name) VALUES ('${USER_A}', 'a@test.invalid', 'User A')`
   );
   await testDb.sql.run(
-    `INSERT INTO users (id, email, display_name) VALUES ('${USER_B}', 'b@test.com', 'User B')`
+    `INSERT INTO users (id, email, display_name) VALUES ('${USER_B}', 'b@test.invalid', 'User B')`
   );
   await testDb.sql.run(
     `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('${VEHICLE_A}', '${USER_A}', 'Toyota', 'Camry', 2022)`

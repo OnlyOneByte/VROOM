@@ -279,7 +279,7 @@ describe('sharing notifications', () => {
   test('an invitation to an email with no account yet notifies nobody', async () => {
     const invite = await ctx.authed('POST', '/api/v1/shares', {
       vehicleId,
-      email: 'not-yet-signed-up@test.com',
+      email: 'not-yet-signed-up@test.invalid',
       level: 'viewer',
     });
     expect(invite.status).toBe(201);

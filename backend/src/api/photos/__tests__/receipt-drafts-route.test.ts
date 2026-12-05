@@ -187,7 +187,7 @@ describe('GET /api/v1/photos/receipt-drafts', () => {
     const ids = store.seedSearchablePhotos([{ filename: 'a.jpg' }]);
     stubVlm('{"amount": 10}');
     await ctx.sql.run(
-      "INSERT INTO users (id, email, display_name) VALUES ('other-user', 'o@test.com', 'Other')"
+      "INSERT INTO users (id, email, display_name) VALUES ('other-user', 'o@test.invalid', 'Other')"
     );
     await ctx.sql.run(
       "INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('veh-o', 'other-user', 'Kia', 'Rio', 2019)"

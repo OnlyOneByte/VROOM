@@ -17,7 +17,7 @@ beforeEach(async () => {
   ctx = await createTestApp();
   tools = await import('../tools');
   await ctx.sql.run(
-    `INSERT INTO users (id, email, display_name) VALUES (?, 'other-llm@test.com', 'Other Owner')`,
+    `INSERT INTO users (id, email, display_name) VALUES (?, 'other-llm@test.invalid', 'Other Owner')`,
     [OTHER_USER]
   );
 }, SETUP_TIMEOUT_MS);

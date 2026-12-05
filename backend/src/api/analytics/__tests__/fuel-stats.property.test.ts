@@ -47,7 +47,7 @@ describe('Fuel volume ordering invariant', () => {
         testDb = await openAnalyticsTestDb();
         repo = new AnalyticsRepository(testDb.asyncDb);
 
-        const user = { id: 'user-1', email: 'test@test.com', displayName: 'Test' };
+        const user = { id: 'user-1', email: 'test@test.invalid', displayName: 'Test' };
         await seedUser(testDb.sql, user);
 
         const vehicle: TestVehicle = {
@@ -110,7 +110,7 @@ describe('MPG computation from consecutive expenses', () => {
           testDb = await openAnalyticsTestDb();
           repo = new AnalyticsRepository(testDb.asyncDb);
 
-          const user = { id: 'user-1', email: 'test@test.com', displayName: 'Test' };
+          const user = { id: 'user-1', email: 'test@test.invalid', displayName: 'Test' };
           await seedUser(testDb.sql, user);
 
           const vehicle: TestVehicle = {
@@ -175,7 +175,7 @@ describe('Monthly arrays bounded to 12 entries', () => {
         testDb = await openAnalyticsTestDb();
         repo = new AnalyticsRepository(testDb.asyncDb);
 
-        const user = { id: 'user-1', email: 'test@test.com', displayName: 'Test' };
+        const user = { id: 'user-1', email: 'test@test.invalid', displayName: 'Test' };
         await seedUser(testDb.sql, user);
 
         const vehicle: TestVehicle = {
@@ -214,7 +214,7 @@ describe('Monthly arrays bounded to 12 entries', () => {
 
 describe('total distance is summed per vehicle across multiple vehicles', () => {
   test('two vehicles in disjoint odometer ranges sum per-car distance, not pooled max-min', async () => {
-    const user = { id: 'user-1', email: 'test@test.com', displayName: 'Test' };
+    const user = { id: 'user-1', email: 'test@test.invalid', displayName: 'Test' };
     await seedUser(testDb.sql, user);
 
     const carA: TestVehicle = {
@@ -290,7 +290,7 @@ describe('total distance is summed per vehicle across multiple vehicles', () => 
 
 describe('cross-fleet fillup count excludes split siblings', () => {
   test('a split fuel expense (volume-null siblings) counts as zero fillups, not N', async () => {
-    const user = { id: 'user-1', email: 'test@test.com', displayName: 'Test' };
+    const user = { id: 'user-1', email: 'test@test.invalid', displayName: 'Test' };
     await seedUser(testDb.sql, user);
 
     const carA: TestVehicle = {
@@ -377,7 +377,7 @@ describe('Gas price always positive', () => {
         testDb = await openAnalyticsTestDb();
         repo = new AnalyticsRepository(testDb.asyncDb);
 
-        const user = { id: 'user-1', email: 'test@test.com', displayName: 'Test' };
+        const user = { id: 'user-1', email: 'test@test.invalid', displayName: 'Test' };
         await seedUser(testDb.sql, user);
 
         const vehicle: TestVehicle = {
@@ -421,7 +421,7 @@ describe('Gas price always positive', () => {
 
 describe('monthlyConsumption keeps the most recent 12 months', () => {
   test('with 14 months of fill-ups, returns 2023-03 .. 2024-02', async () => {
-    await seedUser(testDb.sql, { id: 'user-1', email: 'test@test.com', displayName: 'Test' });
+    await seedUser(testDb.sql, { id: 'user-1', email: 'test@test.invalid', displayName: 'Test' });
     await seedVehicle(testDb.sql, {
       id: 'vehicle-1',
       userId: 'user-1',
@@ -456,7 +456,7 @@ describe('monthlyConsumption keeps the most recent 12 months', () => {
 
 describe('monthlyConsumption efficiency without an interval', () => {
   test('a month with a fill-up but no efficiency interval reports null, not 0', async () => {
-    await seedUser(testDb.sql, { id: 'user-1', email: 'test@test.com', displayName: 'Test' });
+    await seedUser(testDb.sql, { id: 'user-1', email: 'test@test.invalid', displayName: 'Test' });
     await seedVehicle(testDb.sql, {
       id: 'vehicle-1',
       userId: 'user-1',

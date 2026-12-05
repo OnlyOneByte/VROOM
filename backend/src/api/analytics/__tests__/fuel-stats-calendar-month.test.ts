@@ -21,7 +21,7 @@ afterEach(() => {
   testDb.close();
 });
 
-const USER = { id: 'user-1', email: 'cal@test.com', displayName: 'Cal' };
+const USER = { id: 'user-1', email: 'cal@test.invalid', displayName: 'Cal' };
 const VEHICLE = { id: 'veh-1', userId: 'user-1', make: 'Toyota', model: 'Camry', year: 2022 };
 
 function fillup(id: string, year: number, month: number, volume: number): TestExpense {

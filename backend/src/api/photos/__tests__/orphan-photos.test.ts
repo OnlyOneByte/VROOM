@@ -82,7 +82,7 @@ describe('GET /api/v1/photos/orphans', () => {
       await seedPhoto(`gone-${entityType}`, ctx.user.id, entityType, `missing-${entityType}`);
     }
     await ctx.sql.run(
-      "INSERT INTO users (id, email, display_name) VALUES ('other', 'o@test.com', 'O')"
+      "INSERT INTO users (id, email, display_name) VALUES ('other', 'o@test.invalid', 'O')"
     );
     await seedPhoto('other-gone', 'other', 'odometer_entry', 'missing-other');
 
@@ -152,7 +152,7 @@ describe('DELETE /api/v1/photos/orphans', () => {
     await seedPhoto('gone', ctx.user.id, 'odometer_entry', 'missing-entry');
     const goneKey = await storeFile('gone');
     await ctx.sql.run(
-      "INSERT INTO users (id, email, display_name) VALUES ('other', 'o@test.com', 'O')"
+      "INSERT INTO users (id, email, display_name) VALUES ('other', 'o@test.invalid', 'O')"
     );
     await seedPhoto('other-gone', 'other', 'odometer_entry', 'missing-other');
 

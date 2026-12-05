@@ -12,7 +12,7 @@ beforeEach(async () => {
   testDb = await openTestDatabase();
   repo = new ExpenseRepository(testDb.asyncDb);
   await testDb.sql.run(
-    "INSERT INTO users (id, email, display_name) VALUES ('owner', 'o@test.com', 'O'), ('member', 'm@test.com', 'M')"
+    "INSERT INTO users (id, email, display_name) VALUES ('owner', 'o@test.invalid', 'O'), ('member', 'm@test.invalid', 'M')"
   );
   await testDb.sql.run(
     "INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('car', 'owner', 'Toyota', 'Camry', 2022)"

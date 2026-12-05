@@ -28,7 +28,7 @@ beforeEach(async () => {
   testDb = await openTestDatabase();
   repo = new PhotoRepository(testDb.asyncDb);
   await testDb.sql.run(
-    `INSERT INTO users (id, email, display_name) VALUES ('${USER}', 'a@test.com', 'A')`
+    `INSERT INTO users (id, email, display_name) VALUES ('${USER}', 'a@test.invalid', 'A')`
   );
   await testDb.sql.run(
     `INSERT INTO vehicles (id, user_id, make, model, year) VALUES

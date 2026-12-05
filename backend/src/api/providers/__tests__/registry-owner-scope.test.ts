@@ -16,7 +16,7 @@ beforeEach(async () => {
   for (const id of [OWNER, OTHER]) {
     await testDb.sql.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
       id,
-      `${id}@test.com`,
+      `${id}@test.invalid`,
       id,
     ]);
   }

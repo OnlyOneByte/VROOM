@@ -13,10 +13,10 @@ beforeEach(async () => {
   testDb = await openTestDatabase();
   repo = new AuthProviderRepository(testDb.asyncDb);
   await testDb.sql.run(
-    `INSERT INTO users (id, email, display_name) VALUES ('${USER_A}', 'a@test.com', 'A')`
+    `INSERT INTO users (id, email, display_name) VALUES ('${USER_A}', 'a@test.invalid', 'A')`
   );
   await testDb.sql.run(
-    `INSERT INTO users (id, email, display_name) VALUES ('${USER_B}', 'b@test.com', 'B')`
+    `INSERT INTO users (id, email, display_name) VALUES ('${USER_B}', 'b@test.invalid', 'B')`
   );
 });
 
@@ -35,7 +35,7 @@ describe('checkLinkConflicts — account-takeover boundary', () => {
       userId: USER_A,
       authProvider: 'github',
       providerAccountId: 'gh-account-123',
-      email: 'a@test.com',
+      email: 'a@test.invalid',
     });
     const result = await checkLinkConflicts('github', 'gh-account-123', USER_A, repo);
     expect(result).toBe('already_linked');
@@ -46,7 +46,7 @@ describe('checkLinkConflicts — account-takeover boundary', () => {
       userId: USER_A,
       authProvider: 'github',
       providerAccountId: 'gh-account-123',
-      email: 'a@test.com',
+      email: 'a@test.invalid',
     });
     const result = await checkLinkConflicts('github', 'gh-account-123', USER_B, repo);
     expect(result).toBe('account_conflict');
@@ -57,7 +57,7 @@ describe('checkLinkConflicts — account-takeover boundary', () => {
       userId: USER_A,
       authProvider: 'github',
       providerAccountId: 'shared-id',
-      email: 'a@test.com',
+      email: 'a@test.invalid',
     });
     const result = await checkLinkConflicts('google', 'shared-id', USER_B, repo);
     expect(result).toBeNull();
@@ -68,7 +68,7 @@ describe('checkLinkConflicts — account-takeover boundary', () => {
       userId: USER_A,
       authProvider: 'github',
       providerAccountId: 'gh-1',
-      email: 'a@test.com',
+      email: 'a@test.invalid',
     });
     const result = await checkLinkConflicts('google', 'goog-1', USER_A, repo);
     expect(result).toBeNull();

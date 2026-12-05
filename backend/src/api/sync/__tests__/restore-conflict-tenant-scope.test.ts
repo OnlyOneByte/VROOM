@@ -48,7 +48,7 @@ describe('restore merge stays inside the importing account', () => {
     const otherVehicleId = 'other-vehicle-1';
     await db
       .insert(schema.users)
-      .values({ id: otherId, email: 'other@test.com', displayName: 'O' });
+      .values({ id: otherId, email: 'other@test.invalid', displayName: 'O' });
     await db.insert(schema.vehicles).values({
       id: otherVehicleId,
       userId: otherId,

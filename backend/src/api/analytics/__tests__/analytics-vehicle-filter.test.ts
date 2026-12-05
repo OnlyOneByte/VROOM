@@ -11,8 +11,8 @@ import {
   seedVehicleFinancing,
 } from './analytics-test-db';
 
-const OWNER = { id: 'owner', email: 'o@test.com', displayName: 'O' };
-const STRANGER = { id: 'stranger', email: 's@test.com', displayName: 'S' };
+const OWNER = { id: 'owner', email: 'o@test.invalid', displayName: 'O' };
+const STRANGER = { id: 'stranger', email: 's@test.invalid', displayName: 'S' };
 const CIVIC = { id: 'civic', userId: OWNER.id, make: 'Honda', model: 'Civic', year: 2019 };
 const RAV4 = { id: 'rav4', userId: OWNER.id, make: 'Toyota', model: 'RAV4', year: 2022 };
 const FORD = { id: 'ford', userId: STRANGER.id, make: 'Ford', model: 'F-150', year: 2020 };

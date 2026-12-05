@@ -283,7 +283,7 @@ describe('cross-tenant authorization: user A cannot touch user B resources', () 
       expectDenied(
         await ctx.authed('POST', '/api/v1/shares', {
           vehicleId: vid,
-          email: 'someone-else@test.com',
+          email: 'someone-else@test.invalid',
           level: 'viewer',
         }),
         'editor manage shares (re-share)'
@@ -977,7 +977,7 @@ describe('cross-tenant authorization: user A cannot touch user B resources', () 
       expectDenied(
         await ctx.authed('POST', '/api/v1/shares', {
           vehicleId: vid,
-          email: 'whoever@test.com',
+          email: 'whoever@test.invalid',
           level: 'viewer',
         }),
         'POST share to B vehicle'

@@ -38,7 +38,7 @@ describe('backup → restore round-trip preserves expenses.created_by', () => {
     const editorId = 'editor-author-rt';
     await db
       .insert(schema.users)
-      .values({ id: editorId, email: 'editor-rt@test.com', displayName: 'Editor RT' });
+      .values({ id: editorId, email: 'editor-rt@test.invalid', displayName: 'Editor RT' });
 
     const vehicleId = await seedVehicle(ctx, { make: 'Subaru', model: 'Outback', year: 2022 });
     await ctx.sql.run(
