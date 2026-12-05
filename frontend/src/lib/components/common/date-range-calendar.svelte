@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { type DateValue, parseDate } from '@internationalized/date';
+	import { CalendarDate, type DateValue, parseDate } from '@internationalized/date';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { RangeCalendar } from '#lib/components/ui/range-calendar/index.js';
 	import { MediaQuery } from 'svelte/reactivity';
@@ -46,6 +46,11 @@
 		}
 	});
 
+	let shown = $state<DateValue>();
+	let years = $derived(pickerYears([rangeValue?.start?.year, rangeValue?.end?.year, shown?.year]));
+	let minValue = $derived(new CalendarDate(years[0]!, 1, 1));
+	let maxValue = $derived(new CalendarDate(years.at(-1)!, 12, 31));
+
 	function clearRange() {
 		rangeValue = undefined;
 		startValue = undefined;
@@ -55,9 +60,12 @@
 
 <RangeCalendar
 	bind:value={rangeValue}
+	bind:placeholder={shown}
 	numberOfMonths={single || phone.current ? 1 : 2}
 	captionLayout="dropdown"
-	years={pickerYears([rangeValue?.start?.year, rangeValue?.end?.year])}
+	{years}
+	{minValue}
+	{maxValue}
 	fixedWeeks
 	class="max-sm:[--cell-size:min(--spacing(11),calc((100vw-3.5rem)/7))] [&_td:has([data-outside-month])]:p-0 [&_td:has([data-outside-month])]:bg-transparent [&_[data-outside-month]]:invisible"
 />
