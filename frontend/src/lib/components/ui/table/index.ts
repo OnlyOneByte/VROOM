@@ -6,8 +6,10 @@ import Footer from './table-footer.svelte';
 import Head from './table-head.svelte';
 import Header from './table-header.svelte';
 import Row from './table-row.svelte';
+import { tableClasses } from './table-classes.ts';
 
 export {
+	tableClasses,
 	Root,
 	Body,
 	Caption,

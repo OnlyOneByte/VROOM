@@ -212,7 +212,15 @@ describe('split + delete endpoint wiring', () => {
 	test('deleteExpense DELETEs the id path', async () => {
 		del.mockResolvedValueOnce(undefined);
 		await expenseApi.deleteExpense('e1');
-		expect(del).toHaveBeenCalledWith('/expenses/e1');
+		expect(del).toHaveBeenCalledWith('/expenses/e1', undefined);
+	});
+
+	test('a delete can ask for a request that outlives the page', async () => {
+		del.mockResolvedValue(undefined);
+		await expenseApi.deleteExpense('e1', { keepalive: true });
+		await expenseApi.deleteSplitExpense('g1', { keepalive: true });
+		expect(del).toHaveBeenCalledWith('/expenses/e1', { keepalive: true });
+		expect(del).toHaveBeenCalledWith('/expenses/split/g1', { keepalive: true });
 	});
 
 	test('createSplitExpense POSTs to the split endpoint with the config', async () => {
@@ -236,7 +244,7 @@ describe('split + delete endpoint wiring', () => {
 	test('deleteSplitExpense DELETEs the split group path', async () => {
 		del.mockResolvedValueOnce(undefined);
 		await expenseApi.deleteSplitExpense('g1');
-		expect(del).toHaveBeenCalledWith('/expenses/split/g1');
+		expect(del).toHaveBeenCalledWith('/expenses/split/g1', undefined);
 	});
 });
 

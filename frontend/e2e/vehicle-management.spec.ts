@@ -1,5 +1,16 @@
-import { test, expect } from '@playwright/test';
-import { VEHICLE_CAMRY, VEHICLE_CIVIC, addSessionCookie, mockApi } from './support/mock-api';
+import { test, expect, type Page } from '@playwright/test';
+import {
+	E2E_USER,
+	VEHICLE_CAMRY,
+	VEHICLE_CIVIC,
+	addSessionCookie,
+	fulfillData,
+	fulfillPage,
+	fulfillVehicles,
+	mockApi,
+	vehicleRules
+} from './support/mock-api';
+import { mockChartData, mockFinancedVehicle } from './support/chart-fixtures';
 
 test.describe('Fleet overview', () => {
 	test.beforeEach(async ({ context }) => {
@@ -42,7 +53,7 @@ test.describe('Fleet overview', () => {
 			.click();
 
 		await expect(page).toHaveURL(/\/vehicles$/);
-		await expect(page.getByRole('heading', { level: 1, name: /vehicles?$/ })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 1, name: 'Garage' })).toBeVisible();
 		const camry = page.getByRole('link', { name: VEHICLE_CAMRY.nickname });
 		await expect(camry).toHaveAttribute('href', `/vehicles/${VEHICLE_CAMRY.id}`);
 		await camry.click();
@@ -76,6 +87,60 @@ test.describe('Fleet overview', () => {
 		await page.goto('/dashboard');
 
 		await expect(page.getByText('Financed')).toBeVisible();
+	});
+
+	test('the Finance tab fits a 375px phone without scrolling sideways', async ({ page }) => {
+		await mockApi(page);
+		await mockChartData(page);
+		await mockFinancedVehicle(page);
+		const paid = Array.from({ length: 23 }, (_, i) => ({
+			id: `loan-payment-${i + 1}`,
+			vehicleId: VEHICLE_CAMRY.id,
+			userId: E2E_USER.id,
+			category: 'financial',
+			expenseAmount: 745.5,
+			date: new Date(Date.UTC(2023, i, 15, 12)).toISOString(),
+			description: 'Loan payment',
+			tags: ['financing'],
+			createdAt: '2023-01-01T12:00:00.000Z',
+			updatedAt: '2023-01-01T12:00:00.000Z'
+		}));
+		await page.route(
+			url =>
+				url.pathname === '/api/v1/expenses' && url.searchParams.get('category') === 'financial',
+			route => fulfillPage(route, paid)
+		);
+		await page.route(
+			url => url.pathname === '/api/v1/financing/financing-1/payments',
+			route =>
+				fulfillData(
+					route,
+					paid.map((expense, i) => ({
+						paymentNumber: i + 1,
+						expenseId: expense.id,
+						principalAmount: 600,
+						interestAmount: 145.5,
+						remainingBalance: 40000 - 600 * (i + 1)
+					}))
+				)
+		);
+		await page.setViewportSize({ width: 375, height: 812 });
+
+		await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=loan`);
+		await expect(page.getByText('Payment schedule')).toBeVisible();
+		await expect(page.getByRole('region', { name: 'Next payment' })).toBeVisible();
+		await page.getByText('Payment schedule').scrollIntoViewIfNeeded();
+		await expect(page.getByRole('img', { name: /payment schedule/i })).toBeVisible();
+
+		await page.setViewportSize({ width: 375, height: 700 });
+		await page.setViewportSize({ width: 375, height: 812 });
+		await page.evaluate(
+			() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+		);
+		const overflow = await page.evaluate(
+			() => document.documentElement.scrollWidth - window.innerWidth
+		);
+		expect(overflow).toBeLessThanOrEqual(1);
 	});
 });
 
@@ -138,5 +203,183 @@ test.describe('Adding a vehicle', () => {
 
 		await expect(page.getByText('Vehicle added successfully!')).toBeVisible();
 		await expect(page).toHaveURL(/\/vehicles\/vehicle-created$/);
+	});
+});
+
+const ARCHIVED_RULES = vehicleRules(
+	'vehicle.read',
+	'vehicle.community.read',
+	'vehicle.driver_stats.read',
+	'vehicle.driver_stats.read_own',
+	'vehicle.expense.read',
+	'vehicle.financing.read',
+	'vehicle.insurance.read',
+	'vehicle.odometer.read',
+	'vehicle.photo.read',
+	'vehicle.reminder.read',
+	'vehicle.share.read',
+	'vehicle.trip.read',
+	'vehicle.archive',
+	'vehicle.delete',
+	'vehicle.share.manage'
+);
+
+async function mockArchiving(page: Page) {
+	const sent: unknown[] = [];
+	let sale: Record<string, unknown> | null = null;
+	const archivedCamry = () => ({
+		...VEHICLE_CAMRY,
+		...sale,
+		archivedAt: '2026-11-20T12:00:00.000Z',
+		ownerCurrency: 'USD'
+	});
+	const camry = () => (sale ? { ...archivedCamry(), rules: ARCHIVED_RULES } : VEHICLE_CAMRY);
+	await page.route(
+		url => url.pathname === '/api/v1/vehicles',
+		route =>
+			route.request().method() === 'GET'
+				? fulfillVehicles(route, [camry(), VEHICLE_CIVIC])
+				: route.fallback()
+	);
+	await page.route(
+		url => url.pathname === `/api/v1/vehicles/${VEHICLE_CAMRY.id}`,
+		route => fulfillData(route, camry())
+	);
+	await page.route(
+		url => url.pathname === `/api/v1/vehicles/${VEHICLE_CAMRY.id}/archive`,
+		route => {
+			if (route.request().method() === 'PUT') {
+				const body = route.request().postDataJSON() as Record<string, unknown>;
+				sent.push(body);
+				sale = { soldAt: body['soldAt'], salePrice: body['salePrice'], archiveNote: body['note'] };
+				return fulfillData(route, archivedCamry());
+			}
+			sale = null;
+			return fulfillData(route, { ...VEHICLE_CAMRY, ownerCurrency: 'USD' });
+		}
+	);
+	return sent;
+}
+
+async function followInAppLink(page: Page, href: string) {
+	await page.evaluate(target => {
+		const link = document.createElement('a');
+		link.href = target;
+		link.textContent = 'In-app link';
+		link.addEventListener('click', () => queueMicrotask(() => link.remove()));
+		document.body.append(link);
+	}, href);
+	await page.getByRole('link', { name: 'In-app link' }).dispatchEvent('click');
+}
+
+test.describe('Archiving a sold car', () => {
+	test.use({ viewport: { width: 1280, height: 900 } });
+
+	test('archived as sold it leaves the garage, reads only, and unarchive brings it back', async ({
+		page,
+		context
+	}) => {
+		await addSessionCookie(context);
+		await page.clock.setFixedTime(new Date(2026, 10, 20, 12));
+		await mockApi(page);
+		const sent = await mockArchiving(page);
+		const main = page.getByRole('main');
+		const addExpense = page.getByRole('link', { name: 'Add expense' });
+
+		await page.goto(`/vehicles/${VEHICLE_CAMRY.id}`);
+		await expect(main.getByRole('link', { name: 'Edit' })).toBeVisible();
+		await expect(addExpense).toHaveAttribute('href', /vehicleId=vehicle-camry/);
+		await page.getByRole('button', { name: 'Archive', exact: true }).click();
+
+		const dialog = page.getByRole('dialog', { name: 'Archive Daily Driver?' });
+		await expect(dialog.getByLabel('Sale date *')).toContainText('November 20, 2026');
+		await dialog.getByLabel('Sale price (optional)').fill('12500');
+		await dialog.getByLabel('Note (optional)').fill('Sold to a neighbour');
+		await dialog.getByRole('button', { name: 'Archive vehicle' }).click();
+
+		await expect.poll(() => sent).toHaveLength(1);
+		expect(sent[0]).toMatchObject({ salePrice: 12500, note: 'Sold to a neighbour' });
+		expect(String((sent[0] as { soldAt: string }).soldAt)).toMatch(/^2026-11-20/);
+		const notice = page.getByTestId('vehicle-archived-notice');
+		await expect(notice).toContainText('Archived on Nov 20, 2026');
+		await expect(notice).toContainText('Sold on Nov 20, 2026 for $12,500.00');
+		await expect(notice).toContainText('Sold to a neighbour');
+		await expect(main.getByRole('link', { name: 'Edit' })).toHaveCount(0);
+		await expect(page.getByRole('button', { name: 'Archive', exact: true })).toHaveCount(0);
+		await expect(addExpense).toHaveAttribute('href', '/expenses/new');
+
+		await page
+			.getByRole('navigation', { name: 'Main' })
+			.getByRole('link', { name: 'Garage' })
+			.click();
+		await expect(page.getByRole('list', { name: 'Your vehicles' })).toContainText('Honda Civic');
+		await expect(page.getByRole('list', { name: 'Your vehicles' })).not.toContainText(
+			'Daily Driver'
+		);
+		await page.getByRole('heading', { name: 'Archived (1)' }).click();
+		const archived = page.getByRole('list', { name: 'Archived vehicles' });
+		await expect(archived).toContainText('Sold Nov 20, 2026');
+		await archived.getByRole('link', { name: 'Daily Driver' }).click();
+
+		await notice.getByRole('button', { name: 'Unarchive' }).click();
+		await expect(page.getByText('Daily Driver is back in your garage.')).toBeVisible();
+		await expect(notice).toHaveCount(0);
+		await expect(main.getByRole('link', { name: 'Edit' })).toBeVisible();
+		await expect(addExpense).toHaveAttribute('href', /vehicleId=vehicle-camry/);
+
+		await page
+			.getByRole('navigation', { name: 'Main' })
+			.getByRole('link', { name: 'Garage' })
+			.click();
+		await expect(page.getByRole('list', { name: 'Your vehicles' })).toContainText('Daily Driver');
+		await expect(page.getByTestId('garage-archived')).toHaveCount(0);
+	});
+});
+
+test.describe('Moving around the car page', () => {
+	test.use({ viewport: { width: 1280, height: 900 } });
+
+	test.beforeEach(async ({ page, context }) => {
+		await addSessionCookie(context);
+		await mockApi(page);
+	});
+
+	test('a ?tab= link opens that tab, and a link to another car shows that car', async ({
+		page
+	}) => {
+		await page.goto(`/vehicles/${VEHICLE_CAMRY.id}`);
+		await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute(
+			'aria-selected',
+			'true'
+		);
+		await expect(page).toHaveTitle(/^Daily Driver/);
+		await page.evaluate(() => Object.assign(window, { e2eSamePage: true }));
+
+		await followInAppLink(page, `/vehicles/${VEHICLE_CAMRY.id}?tab=trips`);
+		await expect(page).toHaveURL(/\?tab=trips$/);
+		await expect(page.getByRole('tab', { name: 'Trips' })).toHaveAttribute('aria-selected', 'true');
+
+		await followInAppLink(page, `/vehicles/${VEHICLE_CIVIC.id}`);
+		await expect(page).toHaveTitle(/Honda Civic/);
+		await expect(page.getByRole('heading', { level: 1 })).toContainText('Honda Civic');
+		await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute(
+			'aria-selected',
+			'true'
+		);
+		await expect(page.getByRole('link', { name: 'Add expense' })).toHaveAttribute(
+			'href',
+			/vehicleId=vehicle-civic/
+		);
+		expect(await page.evaluate(() => 'e2eSamePage' in window)).toBe(true);
+	});
+
+	test("Add expense on a car's page opens the form with that car picked", async ({ page }) => {
+		await page.goto(`/vehicles/${VEHICLE_CIVIC.id}`);
+		const addExpense = page.getByRole('link', { name: 'Add expense' });
+		await expect(addExpense).toHaveAttribute('href', /vehicleId=vehicle-civic/);
+		await addExpense.click();
+
+		await expect(page).toHaveURL(/\/expenses\/new\?vehicleId=vehicle-civic&returnTo=/);
+		await expect(page.getByLabel('Vehicle *')).toContainText('Honda Civic');
 	});
 });

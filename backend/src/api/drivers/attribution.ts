@@ -119,11 +119,14 @@ export function memberView<T extends object>(
   return withoutOwnerIds(c, hideDriverFields(c, vehicleId, value, fields));
 }
 
+export function withoutSplitTotals<T extends object>(c: Context, ownerId: string, value: T): T {
+  return ownerId === c.get('user').id ? value : { ...value, groupTotal: null, splitMethod: null };
+}
+
 export function withoutOwnerIds<T extends object>(c: Context, value: T): T {
   const shown = value as Record<string, unknown>;
   if (shown['userId'] === c.get('user').id) return value;
   if (!('userId' in shown) && !('createdBy' in shown)) return value;
-  const { userId: _userId, createdBy, ...rest } = shown;
-  if (!('createdBy' in shown)) return rest as T;
-  return { ...rest, ownEntry: createdBy === c.get('user').id } as T;
+  const { userId: _userId, createdBy: _createdBy, ...rest } = shown;
+  return rest as T;
 }

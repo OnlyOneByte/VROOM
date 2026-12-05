@@ -117,7 +117,7 @@ describe('deleting an expense waits for Undo', () => {
 		expect(expenseApi.deleteExpense).not.toHaveBeenCalled();
 
 		await vi.advanceTimersByTimeAsync(200);
-		expect(expenseApi.deleteExpense).toHaveBeenCalledWith('e1');
+		expect(expenseApi.deleteExpense).toHaveBeenCalledWith('e1', { keepalive: true });
 		expect(refresh).toHaveBeenCalledTimes(1);
 		expect(isDeleteHidden(expense())).toBe(true);
 		expect(appStore.addNotification).toHaveBeenCalledTimes(1);
@@ -151,7 +151,7 @@ describe('deleting an expense waits for Undo', () => {
 		scheduleDelete(expense({ id: 'a', groupId: 'g' }));
 		expect(isDeleteHidden(expense({ id: 'b', groupId: 'g' }))).toBe(true);
 		await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
-		expect(expenseApi.deleteSplitExpense).toHaveBeenCalledWith('g');
+		expect(expenseApi.deleteSplitExpense).toHaveBeenCalledWith('g', { keepalive: true });
 	});
 
 	test('a failed DELETE brings the row back with its error and one Retry toast, and Retry sends again', async () => {

@@ -1,9 +1,15 @@
 import { readFile } from 'node:fs/promises';
 import { type Page, expect, test } from '@playwright/test';
-import { ANALYTICS_SUMMARY, addSessionCookie, mockApi } from './support/mock-api';
+import {
+	ANALYTICS_SUMMARY,
+	VEHICLE_CAMRY,
+	VEHICLE_CIVIC,
+	addSessionCookie,
+	fulfillVehicles,
+	mockApi
+} from './support/mock-api';
 import { AUGUST, MOCK_YEAR, mockAnalytics } from './support/mock-analytics';
 import { scanA11y } from './support/axe';
-
 
 async function openGroup(page: Page, title: string) {
 	const summary = page
@@ -36,7 +42,7 @@ test.describe('Analytics', () => {
 		await page.goto('/analytics');
 
 		await expect(page).toHaveTitle(/Analytics/);
-		await expect(page.getByRole('heading', { level: 1, name: 'Explore' })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 1, name: 'Analytics' })).toBeVisible();
 		await expect(page.getByText('Total Vehicles')).toHaveCount(0);
 
 		for (const tab of [
@@ -81,6 +87,38 @@ test.describe('Analytics', () => {
 		expect(new Set(heights)).toEqual(new Set([40]));
 		const bottoms = boxes.map(box => Math.round((box?.y ?? 0) + (box?.height ?? 0)));
 		expect(new Set(bottoms).size).toBe(1);
+	});
+
+	test('on a phone, Explore keeps its chart options to one row above the chart', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 375, height: 812 });
+		await mockAnalytics(page);
+		await page.goto('/analytics');
+		const chart = page.getByRole('heading', { name: 'Running cost per month by category' });
+		await expect(chart).toBeVisible();
+
+		const options = await page.getByRole('group', { name: 'Chart options' }).boundingBox();
+		expect(options?.height ?? 0).toBeLessThanOrEqual(48);
+		expect((await chart.boundingBox())?.y ?? 812).toBeLessThan(700);
+		await expect(page.getByRole('button', { name: 'Copy link' })).toBeVisible();
+
+		const snapOf = (locator: ReturnType<typeof page.locator>) =>
+			locator.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).scrollSnapAlign));
+		const pills = page.getByRole('group', { name: 'Chart options' }).getByRole('button', {
+			name: /^(Metric|By|Split by|Compare|Range|Cars)|Copy link/
+		});
+		expect(new Set(await snapOf(pills))).toEqual(new Set(['start']));
+
+		await page.getByRole('button', { name: /^Compare/ }).click();
+		expect(new Set(await snapOf(page.locator('#explore-menu-compare button')))).toEqual(
+			new Set(['none'])
+		);
+		const menu = await page.locator('#explore-menu-compare').boundingBox();
+		expect(menu?.x ?? 0).toBeGreaterThanOrEqual(16);
+		expect((menu?.x ?? 0) + (menu?.width ?? 0)).toBeLessThanOrEqual(359);
+		await page.getByRole('button', { name: 'The period before' }).click();
+		await expect(page).toHaveURL(/compare=prevPeriod/);
 	});
 
 	test('in forced colors, the Where it went bars keep their track and length', async ({ page }) => {
@@ -219,10 +257,13 @@ test.describe('Analytics', () => {
 			'href',
 			'/expenses/new'
 		);
-		await expect(page.getByRole('heading', { level: 1, name: 'Explore' })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 1, name: 'Analytics' })).toBeVisible();
 
 		await page.getByRole('tab', { name: 'Cross-vehicle' }).click();
-		await expect(page.getByRole('heading', { level: 1, name: 'Cross-vehicle' })).toBeVisible();
+		await expect(page.getByRole('tab', { name: 'Cross-vehicle' })).toHaveAttribute(
+			'aria-selected',
+			'true'
+		);
 		await expect(page.getByRole('heading', { name: 'Nothing to explore yet' })).toBeHidden();
 	});
 
@@ -315,7 +356,7 @@ test.describe('Analytics', () => {
 		await expect(page.getByRole('button', { name: /Year to date/ })).toBeVisible();
 
 		await page.goBack();
-		await expect(page).not.toHaveURL(/hide=vehicle-camry/);
+		await expect(page).not.toHaveURL(/\/analytics/);
 	});
 
 	test('The numbers lists each month and downloads as CSV', async ({ page }) => {
@@ -337,6 +378,34 @@ test.describe('Analytics', () => {
 		expect(csv).toMatch(/\r\n\d{4}-\d{2},/);
 	});
 
+	test('on a small phone, a faded wide table still shows its focus ring when tabbed to', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 320, height: 700 });
+		await mockAnalytics(page);
+		await page.goto('/analytics');
+		const numbers = page.getByRole('region', { name: 'The numbers', exact: true });
+		await numbers.scrollIntoViewIfNeeded();
+		await numbers.getByRole('button', { name: 'Download CSV' }).focus();
+		await page.keyboard.press('Tab');
+		const scroller = page.getByRole('region', { name: 'The numbers table', exact: true });
+		await expect(scroller).toBeFocused();
+		const style = () =>
+			scroller.evaluate(node => ({
+				mask: getComputedStyle(node).maskImage,
+				outline: getComputedStyle(node).outlineStyle,
+				ring: getComputedStyle(node.parentElement as HTMLElement).boxShadow
+			}));
+		const normal = await style();
+		expect(normal.mask).toContain('linear-gradient');
+		expect(normal.ring).toContain('0px 0px 0px 3px');
+
+		await page.emulateMedia({ forcedColors: 'active' });
+		const forced = await style();
+		expect(forced.mask).toBe('none');
+		expect(forced.outline).not.toBe('none');
+	});
+
 	test('under a Cars filter, the panel drill offers all selected cars', async ({ page }) => {
 		await mockAnalytics(page);
 		await page.goto('/analytics?split=vehicle&cars=vehicle-camry,vehicle-civic');
@@ -355,6 +424,47 @@ test.describe('Analytics', () => {
 		await expect(
 			page.getByRole('dialog').getByRole('button', { name: /^All selected cars in / })
 		).toBeVisible();
+	});
+
+	test('Include archived cars lists a sold car and asks for its figures', async ({ page }) => {
+		await mockAnalytics(page);
+		const archived = {
+			...VEHICLE_CIVIC,
+			archivedAt: '2026-10-01T12:00:00.000Z',
+			soldAt: '2026-10-01T12:00:00.000Z'
+		};
+		await page.route(
+			url => url.pathname === '/api/v1/vehicles',
+			route => fulfillVehicles(route, [VEHICLE_CAMRY, archived])
+		);
+		const asked: Array<string | null> = [];
+		await page.route(
+			url => url.pathname === '/api/v1/analytics/summary',
+			route => {
+				asked.push(new URL(route.request().url()).searchParams.get('vehicleIds'));
+				return route.fallback();
+			}
+		);
+
+		await page.goto('/analytics');
+		await page.getByRole('button', { name: /^Cars/ }).click();
+		const sheet = page.getByRole('dialog');
+		await expect(sheet.getByLabel(/Toyota Camry|Daily Driver/)).toBeVisible();
+		await expect(sheet.getByText('Honda Civic')).toHaveCount(0);
+
+		const include = sheet.getByRole('switch', { name: 'Include archived cars (1)' });
+		await include.click();
+		await expect(page).toHaveURL(/[?&]archived=1/);
+		await expect(include).toHaveAttribute('aria-checked', 'true');
+		await expect(sheet.getByText('Honda Civic')).toBeVisible();
+		await expect.poll(() => asked.at(-1)).toBe('vehicle-camry,vehicle-civic');
+		await page.keyboard.press('Escape');
+		await expect(page.getByRole('button', { name: /^Cars/ })).toContainText('All, with archived');
+
+		await page.getByRole('button', { name: /^Cars/ }).click();
+		await sheet.getByRole('switch', { name: 'Include archived cars (1)' }).click();
+		await expect(page).not.toHaveURL(/archived=1/);
+		await expect.poll(() => asked.at(-1)).toBeNull();
 	});
 
 	test('a comparison lists each bucket’s change in Table view', async ({ page }) => {

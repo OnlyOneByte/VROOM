@@ -1,46 +1,16 @@
 import { createHash } from 'node:crypto';
 import type { Context, Next } from 'hono';
 import { UnprocessableEntityError, ValidationError } from '../errors';
+import { type IdempotencyRecord, limitStore } from './limit-store';
 
 const MAX_KEY_LENGTH = 255;
+export const IDEMPOTENCY_KEPT_MS = 24 * 60 * 60 * 1000;
 
-interface IdempotencyRecord {
-  fingerprint: string;
-  response: unknown;
-  timestamp: number;
-  status: number;
+export function prefersRespondAsync(c: Context): boolean {
+  return (c.req.header('prefer') ?? '')
+    .split(',')
+    .some((preference) => preference.split(/[=;]/)[0]?.trim().toLowerCase() === 'respond-async');
 }
-
-class IdempotencyStore {
-  private store = new Map<string, IdempotencyRecord>();
-  private readonly TTL = 24 * 60 * 60 * 1000;
-  private readonly MAX_SIZE = 10000;
-
-  set(key: string, fingerprint: string, response: unknown, status: number): void {
-    if (this.store.size >= this.MAX_SIZE) {
-      this.cleanup();
-    }
-    this.store.set(key, { fingerprint, response, timestamp: Date.now(), status });
-  }
-
-  get(key: string): IdempotencyRecord | undefined {
-    const record = this.store.get(key);
-    if (!record || Date.now() - record.timestamp > this.TTL) {
-      this.store.delete(key);
-      return undefined;
-    }
-    return record;
-  }
-
-  private cleanup(): void {
-    const now = Date.now();
-    for (const [key, record] of this.store.entries()) {
-      if (now - record.timestamp > this.TTL) this.store.delete(key);
-    }
-  }
-}
-
-const idempotencyStore = new IdempotencyStore();
 
 async function requestFingerprint(c: Context): Promise<string> {
   const hash = createHash('sha256').update(`${c.req.method} ${c.req.path}\n`);
@@ -85,11 +55,20 @@ function readIdempotencyKey(c: Context, required: boolean): string | null {
   return key;
 }
 
-function cachedReplay(storeKey: string, fingerprint: string): IdempotencyRecord | undefined {
-  const cached = idempotencyStore.get(storeKey);
+async function cachedReplay(
+  storeKey: string,
+  fingerprint: string,
+  wantsAsync: boolean
+): Promise<IdempotencyRecord | undefined> {
+  const cached = await limitStore().getIdempotency(storeKey, Date.now());
   if (cached && cached.fingerprint !== fingerprint) {
     throw new UnprocessableEntityError(
       'This Idempotency-Key was already used for a different request'
+    );
+  }
+  if (cached?.respondedAsync && !wantsAsync) {
+    throw new UnprocessableEntityError(
+      'This Idempotency-Key started a background job; repeat it with Prefer: respond-async'
     );
   }
   return cached;
@@ -108,7 +87,8 @@ export function idempotency(options: { required?: boolean } = {}) {
     const storeKey = `${userId}:${idempotencyKey}`;
     const fingerprint = await requestFingerprint(c);
 
-    const cached = cachedReplay(storeKey, fingerprint);
+    const wantsAsync = prefersRespondAsync(c);
+    const cached = await cachedReplay(storeKey, fingerprint, wantsAsync);
     if (cached) {
       return c.json(cached.response, cached.status as never);
     }
@@ -118,11 +98,23 @@ export function idempotency(options: { required?: boolean } = {}) {
     const status = c.res.status;
     if (status < 200 || status >= 300) return;
 
+    let responseBody: unknown;
     try {
-      const responseBody = await c.res.clone().json();
-      idempotencyStore.set(storeKey, fingerprint, responseBody, status);
+      responseBody = await c.res.clone().json();
     } catch {
       // Not JSON: leave the response uncached.
+      return;
     }
+    await limitStore().setIdempotency(
+      storeKey,
+      {
+        fingerprint,
+        response: responseBody,
+        status,
+        timestamp: Date.now(),
+        respondedAsync: status === 202 && wantsAsync,
+      },
+      IDEMPOTENCY_KEPT_MS
+    );
   };
 }

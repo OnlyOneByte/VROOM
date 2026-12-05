@@ -22,24 +22,17 @@ afterEach(() => {
 });
 
 describe('DefaultPhotoSources', () => {
-	test('the #default-photo-source link lands on the section once it renders', () => {
+	test('the section is the #default-photo-source target, and leaves landing to the settings layout so Back never jumps', () => {
 		const scrollIntoView = vi.fn();
 		const realScroll = Element.prototype.scrollIntoView;
 		Element.prototype.scrollIntoView = scrollIntoView;
-		vi.stubGlobal(
-			'ResizeObserver',
-			class {
-				observe() {}
-				disconnect() {}
-			}
-		);
 		history.replaceState(null, '', '#default-photo-source');
 		try {
 			render(DefaultPhotoSources, { props: { storageConfig, providers: [], onUpdate: vi.fn() } });
 
 			const section = screen.getByText('Default photo source').closest('#default-photo-source');
-			expect(section).toHaveFocus();
-			expect(scrollIntoView.mock.contexts[0]).toBe(section);
+			expect(section).toHaveAttribute('tabindex', '-1');
+			expect(scrollIntoView).not.toHaveBeenCalled();
 		} finally {
 			Element.prototype.scrollIntoView = realScroll;
 		}

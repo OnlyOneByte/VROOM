@@ -3,7 +3,9 @@
 	import { canOnVehicle } from '#lib/utils/vehicle-rules.ts';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { onMount } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { loadBackTo } from '#lib/utils/scroll-restore.ts';
 	import { MapPin, Pencil, Plus, Trash2 } from '@lucide/svelte';
 	import { routes } from '#lib/routes.ts';
 	import { tripApi } from '#lib/services/trip-api.ts';
@@ -41,12 +43,11 @@
 	let vehicles = $state<Vehicle[]>([]);
 	let summary = $state<TripSummary | null>(null);
 	let totalCount = $state(0);
+	let loadedBefore = 0;
+	snapshot({ capture: () => trips.length, restore: count => (loadedBefore = count) });
 
 	let distLabel = $derived(getDistanceUnitLabel(settingsStore.unitPreferences.distanceUnit, true));
 	let loggable = $derived(vehicles.filter(v => canOnVehicle(v, 'vehicle.trip.write')));
-	let vehicleById = $derived(new Map(vehicles.map(v => [v.id, v])));
-	const tripCan = (trip: Trip, permission: string) =>
-		canOnVehicle(vehicleById.get(trip.vehicleId), permission, trip.ownEntry ? 'own' : 'other');
 	let vehicleNames = $derived(new Map(vehicles.map(v => [v.id, getVehicleDisplayName(v)])));
 	let vehicleDistLabels = $derived(
 		new Map(
@@ -147,7 +148,18 @@
 		}
 	}
 
-	onMount(load);
+	onMount(async () => {
+		await load();
+		const list = {
+			get loaded() {
+				return trips.length;
+			},
+			get total() {
+				return totalCount;
+			}
+		};
+		await loadBackTo(loadedBefore, list, loadMore);
+	});
 </script>
 
 <svelte:head>
@@ -177,7 +189,7 @@
 				>
 					{#snippet meta()}
 						<a
-							href="{resolve(routes.settings)}#business-mileage-rate"
+							href="{resolve(routes.settingsDisplay)}#business-mileage-rate"
 							class="inline-flex min-h-10 items-center rounded-sm font-medium text-accent-ink underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:min-h-0"
 						>
 							Set a mileage rate to see what it’s worth
@@ -238,12 +250,12 @@
 			</p>
 		</div>
 		<div class="flex shrink-0 items-center gap-2">
-			{#if tripCan(trip, 'vehicle.trip.write')}
+			{#if trip.canEdit === true}
 				<Button variant="ghost" size="icon" aria-label="Edit trip" onclick={() => openEdit(trip)}>
 					<Pencil class="h-4 w-4" />
 				</Button>
 			{/if}
-			{#if authStore.user?.demo !== true && tripCan(trip, 'vehicle.trip.delete')}
+			{#if authStore.user?.demo !== true && trip.canDelete === true}
 				<Button
 					variant="ghost"
 					size="icon"
@@ -259,7 +271,11 @@
 {/snippet}
 
 <div class="mx-auto max-w-5xl space-y-6">
-	<PageHeader title="Trips" description="Track mileage and trips across your vehicles">
+	<PageHeader
+		variant="display"
+		title="Trips"
+		description="Track mileage and trips across your vehicles"
+	>
 		{#snippet actions()}
 			{#if !isLoading && !loadError && trips.length > 0 && loggable.length > 0}
 				<Button size="lg" onclick={openCreate}>

@@ -12,7 +12,7 @@
 
 <div class="mx-auto w-full max-w-3xl px-5 py-8 sm:px-8 sm:py-12">
 	<div class="mb-8">
-		<PageHeader {title} eyebrow="Last updated: {updated}">
+		<PageHeader {title}>
 			{#snippet back()}
 				<Button
 					variant="ghost"
@@ -25,6 +25,7 @@
 				</Button>
 			{/snippet}
 		</PageHeader>
+		<p class="mt-2 text-sm text-muted-foreground">Last updated: {updated}</p>
 	</div>
 
 	<div class="max-w-[68ch] space-y-8 leading-relaxed text-foreground">

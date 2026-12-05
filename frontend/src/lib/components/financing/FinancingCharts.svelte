@@ -72,23 +72,23 @@
 		{
 			key: 'principal',
 			label: 'Principal',
-			color: 'var(--chart-2)'
+			color: 'var(--chart-1)'
 		},
 		{
 			key: 'interest',
 			label: 'Interest',
-			color: 'var(--chart-3)'
+			color: 'var(--chart-2)'
 		}
 	]);
 
 	const amortizationChartConfig: ChartConfig = {
 		principal: {
 			label: 'Principal',
-			color: 'var(--chart-2)'
+			color: 'var(--chart-1)'
 		},
 		interest: {
 			label: 'Interest',
-			color: 'var(--chart-3)'
+			color: 'var(--chart-2)'
 		}
 	};
 </script>

@@ -91,10 +91,13 @@ describe('trigger push hook', () => {
     await trigger();
     await settlePushDeliveries();
 
-    expect(sender.payloads.length).toBeGreaterThanOrEqual(1);
+    expect(sender.payloads).toHaveLength(1);
     const p = sender.payloads[0];
+    const missed = CONFIG.validation.reminder.maxCatchUpOccurrences;
     expect(p?.title).toBe('Registration renewal due');
-    expect(p?.body).toBe('This reminder is now due');
+    expect(p?.body).toBe(
+      `This reminder is now due. It came due ${missed} times since it last fired.`
+    );
     expect(p?.tag).toBe('rp-time');
     expect(p?.url).toBe('/reminders');
   });

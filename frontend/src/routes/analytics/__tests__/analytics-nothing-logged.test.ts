@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('#lib/components/analytics/explore/ExploreTab.svelte', async () => ({
 	default: (await import('./ExploreStub.svelte')).default
@@ -65,7 +66,7 @@ describe('analytics with a car but nothing logged', () => {
 			'href',
 			'/expenses/new'
 		);
-		expect(screen.getByRole('heading', { level: 1, name: 'Explore' })).toBeInTheDocument();
+		expect(screen.getByRole('heading', { level: 1, name: 'Analytics' })).toBeInTheDocument();
 		expect(getExpenseCount).toHaveBeenCalledTimes(1);
 		expect(getExpenseSummary).not.toHaveBeenCalled();
 	});
@@ -93,7 +94,10 @@ describe('analytics with a car but nothing logged', () => {
 		await screen.findByRole('heading', { name: 'Nothing to explore yet' });
 
 		await fireEvent.click(screen.getByRole('tab', { name: 'Year in review' }));
-		expect(screen.getByRole('heading', { level: 1, name: 'Year in review' })).toBeInTheDocument();
+		expect(screen.getByRole('tab', { name: 'Year in review' })).toHaveAttribute(
+			'aria-selected',
+			'true'
+		);
 		expect(screen.queryByRole('heading', { name: 'Nothing to explore yet' })).toBeNull();
 	});
 

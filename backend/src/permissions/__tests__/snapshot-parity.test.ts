@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
+import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
 import type { Context } from 'hono';
 import { sessionWithGrants } from '../../api/auth/lucia';
 import { ownDriverId } from '../../api/drivers/repository';
@@ -7,6 +8,7 @@ import { appContext, repos } from '../../app-context';
 import type { Vehicle } from '../../db/schema';
 import { users } from '../../db/schema';
 import { countStatements } from '../../db/statement-count';
+import { ScopeNotLoadedError } from '../../errors';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../test-helpers/http-client';
 import { createInvitee, type Invitee } from '../../test-helpers/invitee';
 import { seedVehicle } from '../../test-helpers/seed';
@@ -21,6 +23,7 @@ import {
   primeRequestResolver,
   resolverFor,
   shareRoleId,
+  snapshotUnion,
   vehicleResources,
 } from '../grants';
 import { PERMISSION_REGISTRY } from '../registry';
@@ -233,6 +236,36 @@ describe('the one-statement permission snapshot', () => {
     expect(result.server.roles.length).toBeGreaterThan(0);
   });
 
+  test('binds each requested car id once', () => {
+    const { params } = new SQLiteSyncDialect().sqlToQuery(
+      snapshotUnion('someone', ['car-a', 'car-b'])
+    );
+    expect(params.filter((p) => p === 'car-a')).toHaveLength(1);
+    expect(params.filter((p) => p === 'car-b')).toHaveLength(1);
+  });
+
+  test('a very large car list still loads in one statement', async () => {
+    const absent = Array.from({ length: 14000 }, (_, i) => `absent-car-${i}`);
+    const { result, statements } = await countStatements(() =>
+      grantSnapshot(db(), people.editor as string, [vehicleId, ...absent, otherVehicleId])
+    );
+    expect(statements).toBe(1);
+    expect(result.vehicles.get(vehicleId)?.member).toBe(true);
+    expect(result.vehicles.get('absent-car-0')).toBeNull();
+  });
+
+  test('the session statement loads a very large car list in one statement', async () => {
+    const userId = people.editor as string;
+    const sessionId = (await appContext().lucia.createSession(userId, {})).id;
+    const cars = [vehicleId, ...Array.from({ length: 14000 }, (_, i) => `absent-${i}`)];
+    const { result, statements } = await countStatements(() =>
+      sessionWithGrants(db(), sessionId, cars)
+    );
+    expect(statements).toBe(1);
+    expect(result.lookup[1]?.id).toBe(userId);
+    expect(result.grantRows.some((row) => row.k === 'veh' && row.a === vehicleId)).toBe(true);
+  });
+
   test('returns each car row, the own driver and the owner currency as the separate reads do', async () => {
     const share = await ctx.authed('PUT', `/api/v1/vehicles/${otherVehicleId}/car-share`, {
       enabled: true,
@@ -332,7 +365,7 @@ describe('the one-statement permission snapshot', () => {
     const first = await countStatements(() => resolver.load([car(vehicleId)]));
     expect(first.statements).toBe(1);
     expect(resolver.can('vehicle.read', car(vehicleId)).allow).toBe(true);
-    expect(() => resolver.can('vehicle.read', car(otherVehicleId))).toThrow();
+    expect(() => resolver.can('vehicle.read', car(otherVehicleId))).toThrow(ScopeNotLoadedError);
     const second = await countStatements(() =>
       resolver.load([car(vehicleId), car(otherVehicleId)])
     );

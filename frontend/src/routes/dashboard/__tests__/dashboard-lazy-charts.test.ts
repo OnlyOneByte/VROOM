@@ -28,7 +28,6 @@ vi.mock('#lib/components/dashboard/SharedWithMeCard.svelte', () => ({ default: (
 vi.mock('#lib/services/vehicle-api.ts', () => ({
 	vehicleApi: {
 		getVehicles: () => vehiclesResponse,
-		getAllVehiclePhotos: () => Promise.resolve({}),
 		getPhotoThumbnailUrl: () => ''
 	}
 }));

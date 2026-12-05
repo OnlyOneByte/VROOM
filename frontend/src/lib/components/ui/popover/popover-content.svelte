@@ -1,39 +1,21 @@
-<script lang="ts">
-	import { Popover as PopoverPrimitive } from 'bits-ui';
-	import { cn } from '#lib/utils.js';
-	import type { Snippet } from 'svelte';
+<script lang="ts" module>
+	import { lazyModule } from '../lazy-module.svelte.ts';
 
-	interface Props {
-		id?: string;
-		class?: string;
-		align?: 'start' | 'center' | 'end';
-		sideOffset?: number;
-		collisionPadding?: number;
-		collisionBoundary?: Element | null;
-		children?: Snippet;
-		onOpenAutoFocus?: (_event: Event) => void;
-		onCloseAutoFocus?: (_event: Event) => void;
-		customAnchor?: HTMLElement | null;
-		'aria-label'?: string;
-	}
-
-	let {
-		class: className,
-		align = 'center',
-		sideOffset = 4,
-		children,
-		...restProps
-	}: Props = $props();
+	export const popoverPopup = lazyModule(
+		() => import('./popover-content-popup.svelte'),
+		"Couldn't open this"
+	);
 </script>
 
-<PopoverPrimitive.Content
-	{align}
-	{sideOffset}
-	class={cn(
-		'z-50 w-72 rounded-[var(--r-lg)] border bg-popover p-4 text-popover-foreground shadow-[var(--shadow-pop)] outline-none',
-		className
-	)}
-	{...restProps}
->
-	{@render children?.()}
-</PopoverPrimitive.Content>
+<script lang="ts">
+	import type { ComponentProps } from 'svelte';
+	import type PopoverContentPopup from './popover-content-popup.svelte';
+
+	let props: ComponentProps<typeof PopoverContentPopup> = $props();
+
+	const Popup = $derived(popoverPopup.current?.default);
+</script>
+
+{#if Popup}
+	<Popup {...props} />
+{/if}

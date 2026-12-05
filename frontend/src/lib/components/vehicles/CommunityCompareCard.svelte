@@ -254,7 +254,7 @@
 						Community comparisons aren’t part of the demo.
 					</p>
 				{:else}
-					<Button href={`${resolve(routes.settings)}#community-comparisons`} variant="outline">
+					<Button href={`${resolve(routes.settingsCommunity)}#community-comparisons`} variant="outline">
 						Turn on community stats
 					</Button>
 				{/if}

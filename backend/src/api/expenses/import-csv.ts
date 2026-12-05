@@ -26,6 +26,7 @@ import {
   ODOMETER_TOO_HIGH_MESSAGE,
   VOLUME_TOO_HIGH_MESSAGE,
 } from '../../utils/validation';
+import { ARCHIVED_CAR_MESSAGE } from '../../utils/vehicle-access';
 import { buildCalendarDate, buildImportDate } from './local-date';
 import { clearFuelFieldsIfNotFuel, MILEAGE_NOT_POSITIVE_MESSAGE } from './validation';
 
@@ -35,6 +36,7 @@ export interface ImportVehicle {
   model: string;
   year: number;
   nickname?: string | null;
+  archivedAt?: Date | null;
 }
 
 export interface ImportableExpense {
@@ -343,6 +345,15 @@ export const importCsvSchema = z.object({
   timeZone: z.string().max(64).refine(isValidTimeZone, 'Unknown time zone').optional(),
 });
 
+function refuseArchived(
+  parsed: { expense: ImportableExpense } | RowError,
+  archived: ReadonlySet<string>
+): { expense: ImportableExpense } | RowError {
+  return 'expense' in parsed && archived.has(parsed.expense.vehicleId)
+    ? { error: ARCHIVED_CAR_MESSAGE }
+    : parsed;
+}
+
 export function buildImportPlan(
   csv: string,
   vehicles: ImportVehicle[],
@@ -388,6 +399,7 @@ export function buildImportPlan(
     register(`${v.year} ${v.make} ${v.model}`, v.id);
   }
   for (const v of vehicles) vehicleByName.set(vehicleNameKey(v.id), v.id);
+  const archived = new Set(vehicles.filter((v) => v.archivedAt != null).map((v) => v.id));
 
   const occurrences = new Map<string, number>();
 
@@ -401,7 +413,7 @@ export function buildImportPlan(
     const preError = rowErrors.get(i);
     const result: { expense: ImportableExpense } | RowError = preError
       ? { error: preError }
-      : parseRow(record, vehicleByName, scale, timeZone, decimalComma);
+      : refuseArchived(parseRow(record, vehicleByName, scale, timeZone, decimalComma), archived);
     const rowNum = i + 2;
     if ('error' in result) {
       const coded = result.messageCode

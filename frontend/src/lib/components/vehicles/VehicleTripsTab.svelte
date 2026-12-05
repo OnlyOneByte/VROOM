@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { loadBackTo } from '#lib/utils/scroll-restore.ts';
 	import { MapPin } from '@lucide/svelte';
 	import { routes } from '#lib/routes.ts';
 	import * as Card from '#lib/components/ui/card/index.ts';
@@ -67,7 +69,21 @@
 		}
 	}
 
-	onMount(load);
+	let loadedBefore = 0;
+	snapshot({ capture: () => trips.length, restore: count => (loadedBefore = count) });
+
+	onMount(async () => {
+		await load();
+		const list = {
+			get loaded() {
+				return trips.length;
+			},
+			get total() {
+				return totalCount;
+			}
+		};
+		await loadBackTo(loadedBefore, list, loadMore);
+	});
 
 	function route(trip: Trip): string {
 		if (trip.startLocation && trip.endLocation)
@@ -98,7 +114,7 @@
 		{#snippet action()}
 			<a
 				href={resolve(routes.trips)}
-				class="text-sm font-semibold text-accent-ink underline-offset-4 hover:underline"
+				class="inline-flex min-h-10 items-center text-sm font-semibold text-accent-ink underline-offset-4 hover:underline"
 			>
 				Go to Trips
 			</a>
@@ -115,7 +131,7 @@
 			</Card.Title>
 			<a
 				href={resolve(routes.trips)}
-				class="-my-1 -mr-2 inline-flex min-h-7 items-center rounded-sm px-2 text-sm font-semibold text-accent-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				class="-my-2 -mr-2 inline-flex min-h-10 items-center rounded-sm px-2 text-sm font-semibold text-accent-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 			>
 				All trips
 			</a>

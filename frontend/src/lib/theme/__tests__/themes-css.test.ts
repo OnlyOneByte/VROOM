@@ -102,16 +102,19 @@ describe('themes.css is wired into the app via the root layout', () => {
 	});
 });
 
-describe('ThemePickerCard is mounted on the settings route', () => {
-	const SETTINGS = readFileSync(`${process.cwd()}/src/routes/settings/+page.svelte`, 'utf8');
+describe('ThemePickerCard is mounted in Settings › Look and units', () => {
+	const SETTINGS = readFileSync(
+		`${process.cwd()}/src/lib/components/settings/sections/LookAndUnitsSection.svelte`,
+		'utf8'
+	);
 
-	test('settings/+page.svelte imports ThemePickerCard', () => {
+	test('LookAndUnitsSection imports ThemePickerCard', () => {
 		expect(SETTINGS).toMatch(
 			/import\s+ThemePickerCard\s+from\s+['"]#lib\/components\/settings\/cards\/ThemePickerCard\.svelte['"]/
 		);
 	});
 
-	test('settings/+page.svelte renders the <ThemePickerCard /> tag', () => {
+	test('LookAndUnitsSection renders the <ThemePickerCard /> tag', () => {
 		expect(SETTINGS).toMatch(/<ThemePickerCard\s*\/>/);
 	});
 });

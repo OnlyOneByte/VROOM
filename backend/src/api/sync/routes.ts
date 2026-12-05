@@ -3,19 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { and, eq, ne } from 'drizzle-orm';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import { userProviders } from '../../db/schema';
 import { createErrorResponse, createSuccessResponse, ValidationError } from '../../errors';
-import {
-  bodyLimit,
-  heavyJobLimiter,
-  idempotency,
-  rateLimiter,
-  requireAuth,
-} from '../../middleware';
+import { heavyJobLimiter, idempotency, rateLimiter, requireAuth } from '../../middleware';
+import { preferencesAtCheck } from '../../middleware/auth';
 import { authorize, ownAccount } from '../../permissions/authorize';
 import type { BackupConfig, ProviderBackupSettings } from '../../types';
 import { logger } from '../../utils/logger';
@@ -37,8 +32,16 @@ import {
   isSyncEnabled,
 } from './backup-strategy';
 import './init';
-import { type RestoreResponse, restoreService } from './restore';
+import { type RestorePhase, type RestoreResponse, restoreService } from './restore';
+import { restoreBodyLimit, restorePartBodyLimit } from './restore-body-limit';
+import { restoreJobStatus, startRestoreJob, wantsRestoreJob } from './restore-jobs';
 import { latestPhotoRestore } from './restore-photos';
+import {
+  addRestoreUploadPart,
+  cancelRestoreUpload,
+  startRestoreUpload,
+  withCompletedRestoreUpload,
+} from './restore-uploads';
 import { EXPORT_FOLDER_PREFIX } from './temp-folders';
 
 const routes = new Hono();
@@ -117,8 +120,8 @@ async function validateProviderIds(userId: string, raw: unknown): Promise<string
 
 routes.post(
   '/',
-  syncRateLimiter,
   authorize(ownAccount),
+  syncRateLimiter,
   idempotency({ required: false }),
   async (c) => {
     const user = c.get('user');
@@ -135,7 +138,13 @@ routes.post(
     const providerIds = await validateProviderIds(userId, body?.providerIds);
 
     const result = await withoutIdleTimeout(c, () =>
-      backupOrchestrator.execute(userId, user.displayName, force, providerIds)
+      backupOrchestrator.execute(
+        userId,
+        user.displayName,
+        force,
+        providerIds,
+        preferencesAtCheck(c)
+      )
     );
 
     if (result.status === 'in_progress') {
@@ -244,8 +253,8 @@ routes.get('/backups/providers', authorize(ownAccount), async (c) => {
 
 routes.get(
   '/backups/download',
-  backupRateLimiter,
   authorize(ownAccount),
+  backupRateLimiter,
   zValidator('query', z.object({ photos: z.enum(['0', '1']).optional() })),
   async (c) => {
     const user = c.get('user');
@@ -298,6 +307,25 @@ routes.get(
   }
 );
 
+async function answerRestore(
+  c: Context,
+  run: (onPhase?: (phase: RestorePhase) => void) => Promise<unknown>
+) {
+  if (wantsRestoreJob(c)) {
+    return c.json(createSuccessResponse(startRestoreJob(c, run), 'Restore started'), 202);
+  }
+  const result = await withoutIdleTimeout(c, () => run());
+  return c.json(createSuccessResponse(result, 'Restore operation completed'));
+}
+
+routes.get(
+  '/restore/jobs/:jobId',
+  authorize(ownAccount),
+  zValidator('param', z.object({ jobId: z.string().uuid() })),
+  (c) =>
+    c.json(createSuccessResponse(restoreJobStatus(c.get('user').id, c.req.valid('param').jobId)))
+);
+
 routes.post(
   '/restore/from-provider',
   restoreRateLimiter,
@@ -325,27 +353,28 @@ routes.post(
       throw new ValidationError('Provider not found or inactive');
     }
 
-    const result = await withoutIdleTimeout(c, async (): Promise<RestoreResponse> => {
+    return answerRestore(c, async (onPhase): Promise<RestoreResponse> => {
       if (body.sourceType === 'zip') {
+        onPhase?.('downloading');
         const zipBuffer = await withTimeout(
           backupService.downloadBackup(user.id, body.providerId, body.fileRef),
           OPERATION_TIMEOUTS.RESTORE,
           'Download backup from provider'
         );
         return withDeadline(
-          (signal) => restoreService.restoreFromBackup(user.id, zipBuffer, body.mode, signal),
+          (signal) =>
+            restoreService.restoreFromBackup(user.id, zipBuffer, body.mode, signal, onPhase),
           OPERATION_TIMEOUTS.RESTORE,
           'Restore from provider backup'
         );
       }
+      onPhase?.('restoring');
       return withDeadline(
         (signal) => restoreService.restoreFromSheets(user.id, body.providerId, body.mode, signal),
         OPERATION_TIMEOUTS.RESTORE,
         'Restore from provider sheets'
       );
     });
-
-    return c.json(createSuccessResponse(result, 'Restore operation completed'));
   }
 );
 
@@ -355,7 +384,7 @@ routes.post(
   restoreRateLimiter,
   heavyJobLimiter,
   authorize(ownAccount),
-  bodyLimit({ maxSize: CONFIG.backup.maxUploadSize }),
+  restoreBodyLimit,
   idempotency({ required: true }),
   async (c) => {
     const user = c.get('user');
@@ -382,20 +411,84 @@ routes.post(
       throw new ValidationError(sizeValidation.errors[0]);
     }
 
-    const result = await withoutIdleTimeout(c, () =>
+    return answerRestore(c, (onPhase) =>
       withDeadline(
         (signal) =>
           restoreService.restoreFromBackup(
             user.id,
             fileBuffer,
             mode as 'preview' | 'merge' | 'replace',
-            signal
+            signal,
+            onPhase
           ),
         OPERATION_TIMEOUTS.RESTORE,
         'Restore from backup'
       )
     );
-    return c.json(createSuccessResponse(result, 'Restore operation completed'));
+  }
+);
+
+const uploadParamSchema = z.object({ uploadId: z.string().uuid() });
+const partParamSchema = uploadParamSchema.extend({
+  part: z.coerce.number().int().min(0).max(10_000),
+});
+
+routes.post(
+  '/restore/uploads',
+  restoreRateLimiter,
+  authorize(ownAccount),
+  zValidator('json', z.object({ size: z.number().int().positive() })),
+  async (c) => {
+    const upload = await startRestoreUpload(c.get('user').id, c.req.valid('json').size);
+    return c.json(createSuccessResponse(upload, 'Restore upload started'), 201);
+  }
+);
+
+routes.put(
+  '/restore/uploads/:uploadId/parts/:part',
+  authorize(ownAccount),
+  zValidator('param', partParamSchema),
+  restorePartBodyLimit,
+  async (c) => {
+    const { uploadId, part } = c.req.valid('param');
+    const upload = await addRestoreUploadPart(c.get('user').id, uploadId, part, c.req.raw.body);
+    return c.json(createSuccessResponse(upload, 'Part received'));
+  }
+);
+
+routes.post(
+  '/restore/uploads/:uploadId/restore',
+  restoreRateLimiter,
+  heavyJobLimiter,
+  authorize(ownAccount),
+  zValidator('param', uploadParamSchema),
+  idempotency({ required: true }),
+  zValidator('json', z.object({ mode: z.enum(CONFIG.backup.supportedModes) })),
+  async (c) => {
+    const user = c.get('user');
+    const { mode } = c.req.valid('json');
+    const { uploadId } = c.req.valid('param');
+    return answerRestore(c, async (onPhase) => {
+      const { result, done } = await withCompletedRestoreUpload(user.id, uploadId, (archive) =>
+        withDeadline(
+          (signal) => restoreService.restoreFromBackup(user.id, archive, mode, signal, onPhase),
+          OPERATION_TIMEOUTS.RESTORE,
+          'Restore from backup'
+        )
+      );
+      if (mode !== 'preview') await done();
+      return result;
+    });
+  }
+);
+
+routes.delete(
+  '/restore/uploads/:uploadId',
+  authorize(ownAccount),
+  zValidator('param', uploadParamSchema),
+  async (c) => {
+    await cancelRestoreUpload(c.get('user').id, c.req.valid('param').uploadId);
+    return c.json(createSuccessResponse(undefined, 'Restore upload cancelled'));
   }
 );
 

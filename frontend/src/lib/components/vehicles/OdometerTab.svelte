@@ -3,18 +3,12 @@
 	import {
 		fittedTimeTicks,
 		formatDateTick,
-		monthlyXAxisProps
+		monthlyXAxisProps,
+		paddedYDomain
 	} from '#lib/utils/chart-formatters.ts';
 
 	const DAY_TICKS_MAX_SPAN_MS = 90 * 24 * 60 * 60 * 1000;
 	const MAX_X_TICKS = 4;
-
-	export function mileageYDomain(values: number[]): [number, number] {
-		const min = Math.min(...values);
-		const max = Math.max(...values);
-		const pad = max > min ? (max - min) * 0.1 : Math.max(max * 0.01, 1);
-		return [Math.max(0, min - pad), max + pad];
-	}
 
 	export function mileageXAxisProps(dates: Date[]) {
 		const times = dates.map(d => d.getTime());
@@ -36,6 +30,7 @@
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { cn } from '#lib/utils.js';
 	import { onMount } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { paramRoutes } from '#lib/routes.ts';
 	import { Plus, LoaderCircle, Gauge, ChevronLeft, ChevronRight } from '@lucide/svelte';
@@ -44,6 +39,7 @@
 	import { AppLineChart } from '#lib/components/charts/index.ts';
 	import { formatDayLabel, unitTooltip } from '#lib/utils/chart-formatters.ts';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { odometerHistoryApi } from '#lib/services/odometer-history-api.ts';
 	import { formatDate, formatNumber } from '#lib/utils/formatters.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
@@ -108,8 +104,12 @@
 		}
 	];
 
+	let offsetBefore = 0;
+	snapshot({ capture: () => offset, restore: saved => (offsetBefore = saved) });
+
 	onMount(async () => {
-		await loadAll(0);
+		await loadAll(offsetBefore);
+		if (entries.length === 0 && offset > 0) await loadEntries(0);
 		isLoading = false;
 	});
 
@@ -195,20 +195,11 @@
 		<LoaderCircle class="h-8 w-8 animate-spin text-muted-foreground" />
 	</div>
 {:else if error && entries.length === 0}
-	<EmptyState>
-		{#snippet icon()}
-			<Gauge class="h-12 w-12 text-muted-foreground mb-4" />
-		{/snippet}
-		{#snippet title()}
-			Couldn't load odometer readings
-		{/snippet}
-		{#snippet description()}
-			{error}
-		{/snippet}
-		{#snippet action()}
-			<Button variant="outline" onclick={() => loadAll(0)}>Retry</Button>
-		{/snippet}
-	</EmptyState>
+	<LoadErrorCard
+		title="Couldn't load odometer readings"
+		message={error}
+		onRetry={() => loadAll(0)}
+	/>
 {:else if totalCount === 0}
 	<EmptyState>
 		{#snippet icon()}
@@ -264,7 +255,7 @@
 				height={280}
 				error={chartError}
 				onRetry={loadChartEntries}
-				yDomain={mileageYDomain(chartData.map(d => d.odometer))}
+				yDomain={paddedYDomain(chartData.map(d => d.odometer))}
 				xAxisProps={mileageXAxisProps(chartData.map(d => d.date))}
 				yAxisFormat={v => formatNumber(v, 0)}
 				tooltipFormat={unitTooltip(distLabel, 0)}

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { cn, type WithElementRef } from '#lib/utils.js';
+	import { tableClasses } from './table-classes.ts';
 	import type { HTMLAttributes } from 'svelte/elements';
 
 	let {
@@ -13,7 +14,7 @@
 <caption
 	bind:this={ref}
 	data-slot="table-caption"
-	class={cn('text-muted-foreground mt-4 text-sm', className)}
+	class={cn(tableClasses.caption, className)}
 	{...restProps}
 >
 	{@render children?.()}

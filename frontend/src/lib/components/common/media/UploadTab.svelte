@@ -182,7 +182,7 @@
 	</div>
 {/if}
 
-{#if uploading}
+{#if uploading && !deferred}
 	<div class="flex flex-col items-center gap-3 py-4">
 		<LoaderCircle class="h-8 w-8 animate-spin text-primary" />
 		<p class="text-sm font-medium text-foreground">
@@ -207,7 +207,7 @@
 	<Button onclick={handleUploadClick} disabled={selectedFiles.length === 0 || uploading}>
 		{#if uploading}
 			<LoaderCircle class="mr-2 h-4 w-4 animate-spin" />
-			Uploading...
+			{deferred ? 'Adding...' : 'Uploading...'}
 		{:else}
 			{#if deferred}
 				<ImagePlus class="mr-2 h-4 w-4" />

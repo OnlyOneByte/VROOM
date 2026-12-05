@@ -1,10 +1,12 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import type { Session } from 'lucia';
 import { appContext } from '../../../app-context';
 import { CONFIG } from '../../../config';
 import { sessions, users } from '../../../db/schema';
+import { loadingResolverFor } from '../../../permissions/grants';
+import { DEFERRED_SESSION_ROUTES } from '../../../permissions/route-guard';
 import { failWrites } from '../../../test-helpers/fail-writes';
 import {
   createTestApp,
@@ -202,6 +204,48 @@ describe('demo garage, on', () => {
     expect(await rowCounts()).toEqual(before);
   });
 
+  test('the demo account stays read-only even without its Demo role', async () => {
+    const cookie = await demoCookie();
+    const [car] = await ctx.sql.all<{ id: string }>('SELECT id FROM vehicles WHERE user_id = ?', [
+      DEMO_USER_ID,
+    ]);
+    if (!car) throw new Error('expected a demo car');
+    await ctx.sql.run('DELETE FROM role_assignments WHERE user_id = ?', [DEMO_USER_ID]);
+    const before = await rowCounts();
+    const write = await send(cookie, 'POST', '/api/v1/expenses', {
+      vehicleId: car.id,
+      category: 'maintenance',
+      expenseAmount: 12,
+      date: '2026-01-15',
+    });
+    expect(write.status).toBe(403);
+    expect((await json<{ error: { code: string } }>(write)).error.code).toBe('DEMO_READ_ONLY');
+    const resolver = await loadingResolverFor(DEMO_USER_ID);
+    await resolver.load([{ kind: 'vehicle', vehicleId: car.id }]);
+    const resource = { kind: 'vehicle' as const, vehicleId: car.id };
+    expect(resolver.can('vehicle.expense.write', resource).allow).toBe(false);
+    expect(resolver.can('vehicle.write', resource).allow).toBe(false);
+    expect(await rowCounts()).toEqual(before);
+  });
+
+  test('the demo guard holds when the first session lookup fails', async () => {
+    expect(DEFERRED_SESSION_ROUTES.has('PATCH /api/v1/auth/me')).toBe(false);
+    const cookie = await demoCookie();
+    const before = await rowCounts();
+    const lookup = spyOn(appContext().lucia, 'validateSession').mockImplementationOnce(() => {
+      throw new Error('transient');
+    });
+    try {
+      const res = await send(cookie, 'PATCH', '/api/v1/auth/me', { displayName: 'Renamed' });
+      expect(res.status).toBe(403);
+      expect((await json<{ error: { code: string } }>(res)).error.code).toBe('DEMO_READ_ONLY');
+      expect(lookup).toHaveBeenCalled();
+    } finally {
+      lookup.mockRestore();
+    }
+    expect(await rowCounts()).toEqual(before);
+  });
+
   test('a well-formed expense on a demo car is refused and the car stays readable', async () => {
     const cookie = await demoCookie();
     const [car] = await ctx.sql.all<{ id: string }>('SELECT id FROM vehicles WHERE user_id = ?', [
@@ -235,9 +279,8 @@ describe('demo garage, on', () => {
     ]) {
       expect(`${path} ${(await send(cookie, 'GET', path)).status}`).toBe(`${path} 403`);
     }
-    for (const path of ['/api/v1/shares/received', '/api/v1/shares/granted']) {
-      expect(`${path} ${(await send(cookie, 'GET', path)).status}`).toBe(`${path} 200`);
-    }
+    const received = '/api/v1/shares/received';
+    expect(`${received} ${(await send(cookie, 'GET', received)).status}`).toBe(`${received} 200`);
     for (const path of [
       '/api/providers',
       '/API/V1/Providers',

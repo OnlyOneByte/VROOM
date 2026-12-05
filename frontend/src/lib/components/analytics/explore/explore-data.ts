@@ -124,8 +124,9 @@ export function kpis(
 		emptyBuckets(
 			period.series.filter(s => visible.has(s.key)),
 			period.buckets.length
-		).filter(empty => !empty).length;
-	const perFilled = (value: number, count: number) => (count > 0 ? value / count : null);
+		).reduce((sum, empty, i) => (empty ? sum : sum + (period.bucketShares[i] ?? 1)), 0);
+	const perFilled = (value: number, count: number) =>
+		count > 0 ? value / Math.max(1, count) : null;
 	const total = visibleTotal(response);
 	return {
 		total,

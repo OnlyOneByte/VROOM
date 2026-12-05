@@ -12,9 +12,10 @@
 	interface Props {
 		reminderId?: string;
 		returnTo: string;
+		presetQuery?: string;
 	}
 
-	let { reminderId, returnTo }: Props = $props();
+	let { reminderId, returnTo, presetQuery = '' }: Props = $props();
 
 	let vehicles = $state<Vehicle[] | null>(null);
 	let reminder = $state<ReminderWithVehicles | null>(null);
@@ -62,5 +63,5 @@
 		</div>
 	</FormLayout>
 {:else}
-	<ReminderForm {reminder} {vehicles} {returnTo} />
+	<ReminderForm {reminder} {vehicles} {returnTo} {presetQuery} />
 {/if}

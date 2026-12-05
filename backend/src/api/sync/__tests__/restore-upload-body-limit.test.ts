@@ -85,8 +85,8 @@ describe('restore upload body limit', () => {
   });
 
   test("a backup larger than the ROUTE's own cap is still rejected with 413", async () => {
-    const { CONFIG } = await import('../../../config');
-    const declared = CONFIG.backup.maxUploadSize + 1;
+    const { RESTORE_MAX_BODY_SIZE } = await import('../restore-body-limit');
+    const declared = RESTORE_MAX_BODY_SIZE + 1;
     const res = await ctx.app.request(RESTORE_PATH, {
       method: 'POST',
       headers: {
@@ -100,7 +100,24 @@ describe('restore upload body limit', () => {
 
     expect(res.status).toBe(413);
     const body = (await res.json()) as ErrorBody;
-    expect(body.error?.code).toBe('PAYLOAD_TOO_LARGE');
+    expect(body.error?.code).toBe('BACKUP_TOO_LARGE');
+    expect(body.error?.message).toContain('BACKUP_MAX_PHOTO_MB');
+  });
+
+  test('a backup with photos at the full budget, inside its form, is not refused', async () => {
+    const { CONFIG } = await import('../../../config');
+    const res = await ctx.app.request(RESTORE_PATH, {
+      method: 'POST',
+      headers: {
+        'content-type': 'multipart/form-data; boundary=x',
+        'content-length': String(CONFIG.backup.maxUploadSize + 64 * 1024),
+        origin: TEST_ORIGIN,
+        cookie: ctx.cookie,
+        'idempotency-key': 'restore-at-budget',
+      },
+    });
+
+    expect(res.status).not.toBe(413);
   });
 
   test('the unversioned alias can still 308-redirect a large upload to the versioned path', async () => {
@@ -154,8 +171,8 @@ describe('restore upload body limit', () => {
       declaring,
       'A route declared its own bodyLimit. If its maxSize is LARGER than GLOBAL_MAX_BODY_SIZE in ' +
         'app.ts, the global guard rejects the request on Content-Length before the route runs and ' +
-        'the larger allowance is dead code — add the mounted path to LARGER_BODY_LIMITS there. ' +
+        'the larger allowance is dead code — add the mounted path to largerBodyLimits there. ' +
         'Then record the file here.'
-    ).toEqual(['api/providers/vlm-routes.ts', 'api/sync/routes.ts']);
+    ).toEqual(['api/providers/vlm-routes.ts', 'api/sync/restore-body-limit.ts']);
   });
 });

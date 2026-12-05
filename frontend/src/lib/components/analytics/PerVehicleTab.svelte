@@ -1,7 +1,9 @@
 <script lang="ts">
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import { onMount, untrack } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { routes } from '#lib/routes.ts';
 	import { LoaderCircle, SearchX } from '@lucide/svelte';
@@ -45,11 +47,13 @@
 		vehicleColors?: Record<string, string>;
 		hiddenFinancials?: ReadonlySet<string>;
 		rangeText?: string;
+		includeArchived?: boolean;
 	}
 
 	let {
 		dateRange = getDefaultDateRange(),
 		preferredVehicleId,
+		includeArchived = false,
 		filterLabel,
 		onClearFilters,
 		vehicleColors,
@@ -57,8 +61,15 @@
 		rangeText = 'Last 12 months'
 	}: Props = $props();
 
-	let vehicles = $state<Vehicle[]>([]);
+	let allVehicles = $state<Vehicle[]>([]);
+	let vehicles = $derived(includeArchived ? allVehicles : allVehicles.filter(v => !v.archivedAt));
 	let selectedVehicleId = $state<string>('');
+	let restoredId = $state('');
+	let restoreUsed = false;
+	snapshot({
+		capture: () => selectedVehicleId || restoredId,
+		restore: id => (restoredId = id)
+	});
 	let health = $state<VehicleHealthResponse | null>(null);
 	let tco = $state<VehicleTCOResponse | null>(null);
 	let expenses = $state<VehicleExpensesResponse | null>(null);
@@ -75,7 +86,7 @@
 	async function loadVehicles() {
 		try {
 			isLoadingVehicles = true;
-			vehicles = await vehicleApi.getVehicles({ includeShared: true });
+			allVehicles = await vehicleApi.getVehicles({ includeShared: true, includeArchived: true });
 			vehiclesLoadError = null;
 		} catch (e) {
 			vehiclesLoadError = userFacingErrorMessage(e);
@@ -147,9 +158,12 @@
 
 	$effect(() => {
 		if (isLoadingVehicles || vehicles.length === 0) return;
+		const restored = restoreUsed ? undefined : vehicles.find(v => v.id === restoredId)?.id;
+		if (restoredId) restoreUsed = true;
 		const preferred = vehicles.find(v => v.id === preferredVehicleId)?.id;
 		selectedVehicleId = untrack(
 			() =>
+				restored ??
 				preferred ??
 				(vehicles.some(v => v.id === selectedVehicleId) ? selectedVehicleId : vehicles[0]!.id)
 		);
@@ -165,7 +179,7 @@
 	let money = $derived(
 		inOtherCurrency(selectedVehicle) ? selectedVehicle?.ownerCurrency : undefined
 	);
-	const carName = (v: Vehicle) => v.nickname || `${v.year} ${v.make} ${v.model}`;
+	const carName = (v: Vehicle) => getVehicleDisplayName(v);
 
 	let units = $derived(selectedVehicle?.unitPreferences ?? settingsStore.unitPreferences);
 	let distLongLabel = $derived(getDistanceUnitLabel(units.distanceUnit));
@@ -287,6 +301,9 @@
 						style:background-color={vehicleColors?.[vehicle.id] ?? 'var(--chart-1)'}
 					></span>
 					{carName(vehicle)}
+					{#if vehicle.archivedAt}
+						<span class="font-normal {selected ? '' : 'text-muted-foreground'}">· archived</span>
+					{/if}
 				</button>
 			{/each}
 		</div>

@@ -1041,33 +1041,3 @@ export function buildExpenseByCategory(
     percentage: (amount / total) * 100,
   }));
 }
-
-export function findBiggestExpense(
-  rows: GeneralExpenseRow[]
-): { description: string; amount: number; date: string } | null {
-  if (rows.length === 0) return null;
-
-  let biggest: GeneralExpenseRow | null = null;
-  for (const row of rows) {
-    if (!biggest || row.expenseAmount > biggest.expenseAmount) {
-      biggest = row;
-    }
-  }
-  if (!biggest) return null;
-
-  const d = normalizeDate(biggest.date);
-  return {
-    description: biggest.description ?? 'No description',
-    amount: biggest.expenseAmount,
-    date: d ? d.toISOString() : '',
-  };
-}
-
-export function computePreviousYearComparison(
-  currentTotal: number,
-  previousTotal: number
-): { totalSpent: number; percentageChange: number } | null {
-  if (previousTotal <= 0) return null;
-  const percentageChange = ((currentTotal - previousTotal) / previousTotal) * 100;
-  return { totalSpent: previousTotal, percentageChange };
-}

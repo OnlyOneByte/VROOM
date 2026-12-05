@@ -27,6 +27,7 @@ import {
   queryVehicleOrOwnAccount,
   type ResourceOf,
   requireCan,
+  withActions,
 } from '../../permissions/authorize';
 import { carAtCheck, loadResolver, vehicleResources } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
@@ -56,6 +57,7 @@ import {
 import {
   assertMaySeeExpense,
   assertMayTouchFinancialExpense,
+  exceptOwnArchived,
   resolveExpenseReadScope,
   seesFinancials,
   type VehicleAccess,
@@ -67,18 +69,13 @@ import {
   attributedDriver,
   attributedDriverFor,
   memberView,
+  withoutSplitTotals,
 } from '../drivers/attribution';
 import { deleteWithPhotos } from '../photos/photo-service';
 import { reminderTriggerService } from '../reminders/trigger-service';
 import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
 import { DEFAULT_CURRENCY } from '../settings/repository';
-import {
-  ownRowActions,
-  rowActions,
-  type SplitGroupInfo,
-  splitActions,
-  withActions,
-} from './entry-actions';
+import { ownRowActions, rowActions, type SplitGroupInfo, splitActions } from './entry-actions';
 import {
   buildImportPlan,
   CsvImportError,
@@ -386,10 +383,20 @@ const fromExpense: ResourceOf = deferrable(
   })
 );
 
-const fromSplitBody: ResourceOf = async (c) => {
-  const { splitConfig } = await readJsonBody<{ splitConfig: SplitConfig }>(c);
-  return splitConfigVehicleIds(splitConfig).map((vehicleId) => vehicleResource(vehicleId));
-};
+const fromSplitBody: ResourceOf = deferrable(
+  async (c) => {
+    const { splitConfig } = await readJsonBody<{ splitConfig: SplitConfig }>(c);
+    return splitConfigVehicleIds(splitConfig).map((vehicleId) => vehicleResource(vehicleId));
+  },
+  async (c) => {
+    try {
+      const { splitConfig } = await readJsonBody<{ splitConfig: SplitConfig }>(c);
+      return splitConfigVehicleIds(splitConfig);
+    } catch {
+      return [];
+    }
+  }
+);
 
 const fromSplitGroup: ResourceOf = async (c) => {
   const group = await repos().expenses.getSplitGroupAccessInfo(
@@ -401,6 +408,9 @@ const fromSplitGroup: ResourceOf = async (c) => {
   const author = others.length === 0 ? (only ?? group.ownerId) : null;
   return group.vehicleIds.map((vehicleId) => vehicleResource(vehicleId, author));
 };
+
+const fromSplitGroupDeletable: ResourceOf = async (c) =>
+  exceptOwnArchived(c, (await fromSplitGroup(c)) as Resource[]);
 
 const fromSplitGroupAndBody: ResourceOf = async (c) => [
   ...((await fromSplitGroup(c)) as Resource[]),
@@ -426,10 +436,8 @@ function splitView(c: Context, siblings: readonly Expense[], scale: number) {
 }
 
 function rowView(c: Context, expense: Expense, scale: number) {
-  return withActions(
-    memberView(c, expense.vehicleId, expenseToApi(expense, scale)),
-    rowActions(c, expense)
-  );
+  const shown = withoutSplitTotals(c, expense.userId, expenseToApi(expense, scale));
+  return withActions(memberView(c, expense.vehicleId, shown), rowActions(c, expense));
 }
 
 const PLAIN_DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -503,15 +511,26 @@ routes.post(
       payers.set(vehicleId, (await attributedDriver(c, vehicleId, undefined)) ?? null);
     }
     const payerFor = (vehicleId: string) => payers.get(vehicleId) ?? null;
-    const { result: siblings, scale } = await repos().preferences.writeAtCurrentScale(
-      ownerId,
-      (atScale) =>
-        repos().expenses.createSplitExpense(splitFromApi(data, atScale), {
-          ownerId,
-          createdBy,
-          payerFor,
-        })
-    );
+    const firstCar = splitConfigVehicleIds(data.splitConfig)[0];
+    const seenCurrency = firstCar ? currencyAtCheck(c, ownerId, firstCar) : null;
+    const seenScale = seenCurrency ? minorUnitScale(seenCurrency) : 0;
+    const direct = seenCurrency
+      ? await repos().expenses.createSplitExpenseIfCurrency(
+          splitFromApi(data, seenScale),
+          { ownerId, createdBy, payerFor },
+          seenCurrency,
+          DEFAULT_CURRENCY
+        )
+      : null;
+    const { result: siblings, scale } = direct
+      ? { result: direct, scale: seenScale }
+      : await repos().preferences.writeAtCurrentScale(ownerId, (atScale) =>
+          repos().expenses.createSplitExpense(splitFromApi(data, atScale), {
+            ownerId,
+            createdBy,
+            payerFor,
+          })
+        );
     const first = siblings[0];
     if (!first?.groupId || first.groupTotal == null || !first.splitMethod) {
       throw new ValidationError('Split expense creation returned invalid data');
@@ -642,7 +661,7 @@ routes.get(
 routes.delete(
   '/split/:id',
   zValidator('param', commonSchemas.idParam),
-  authorize(fromSplitGroup),
+  authorize(fromSplitGroupDeletable),
   async (c) => {
     const user = c.get('user');
     const { id } = c.req.valid('param');
@@ -876,7 +895,8 @@ routes.post(
     const user = c.get('user');
     const { csv, dryRun, mapping, timeZone } = c.req.valid('json');
 
-    const vehicles = await repos().vehicles.findByUserId(user.id);
+    const ownCars = await repos().vehicles.findByUserId(user.id);
+    const vehicles = ownCars.filter((v) => v.archivedAt == null);
     if (vehicles.length === 0) {
       throw new ValidationError('Add a vehicle before importing expenses');
     }
@@ -908,7 +928,7 @@ routes.post(
 
     let plan: ReturnType<typeof buildImportPlan>;
     try {
-      plan = buildImportPlan(importCsv, vehicles, rowErrors, timeZone, scale);
+      plan = buildImportPlan(importCsv, ownCars, rowErrors, timeZone, scale);
     } catch (err) {
       if (err instanceof CsvImportError) throw new ValidationError(err.message);
       throw err;

@@ -1,4 +1,4 @@
-import { and, count, eq, gt, isNull, max, ne } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, type SQL, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { appContext } from '../../app-context';
 import type { AsyncHandle } from '../../db/async-sqlite';
@@ -27,6 +27,7 @@ import { DEMO_USER_ID } from '../auth/demo-account';
 const SERVER_RESOURCE: Resource = { kind: 'server' };
 const SERVER = serverResource;
 const USERS_MANAGE_PERMISSION = 'server.users.manage';
+const ADMIN_ROLE_KEY = 'admin';
 
 type AccountStatus = 'active' | 'disabled' | 'waiting';
 
@@ -39,12 +40,17 @@ function statusOf(user: {
   return 'active';
 }
 
-function countsBy<T extends { userId: string }>(rows: T[], pick: (row: T) => number | null) {
-  return new Map(rows.map((row) => [row.userId, pick(row)]));
+function nowSeconds(): number {
+  return Math.floor(Date.now() / 1000);
 }
 
-export async function listAccounts(db: AsyncHandle) {
-  const accounts = await db
+function countOf(query: SQL): SQL<number> {
+  return sql<number>`(${query})`.mapWith(Number);
+}
+
+function accountRows(db: AsyncHandle) {
+  const now = nowSeconds();
+  return db
     .select({
       id: users.id,
       email: users.email,
@@ -52,67 +58,89 @@ export async function listAccounts(db: AsyncHandle) {
       disabledAt: users.disabledAt,
       pendingApprovalAt: users.pendingApprovalAt,
       createdAt: users.createdAt,
+      role: roles.name,
+      roleKey: roles.key,
+      method: userProviders.providerType,
+      vehicleCount: countOf(
+        sql`select count(*) from ${vehicles} where ${vehicles.userId} = ${users.id}`
+      ),
+      expenseCount: countOf(
+        sql`select count(*) from ${expenses} inner join ${vehicles} on ${vehicles.id} = ${expenses.vehicleId} where ${vehicles.userId} = ${users.id}`
+      ),
+      sharedVehicleCount: countOf(
+        sql`select count(*) from ${vehicleShares} where ${vehicleShares.sharedWithId} = ${users.id} and ${vehicleShares.status} = 'accepted'`
+      ),
+      sessionCount: countOf(
+        sql`select count(*) from ${sessions} where ${sessions.userId} = ${users.id} and ${sessions.expiresAt} > ${now}`
+      ),
+      lastSeen: sql<
+        number | null
+      >`(select max(${sessions.lastSeenAt}) from ${sessions} where ${sessions.userId} = ${users.id})`,
     })
     .from(users)
+    .leftJoin(
+      roleAssignments,
+      and(
+        eq(roleAssignments.userId, users.id),
+        isNull(roleAssignments.scopeId),
+        inArray(
+          roleAssignments.roleId,
+          db.select({ id: roles.id }).from(roles).where(eq(roles.scope, 'server'))
+        )
+      )
+    )
+    .leftJoin(roles, eq(roles.id, roleAssignments.roleId))
+    .leftJoin(
+      userProviders,
+      and(eq(userProviders.userId, users.id), eq(userProviders.domain, 'auth'))
+    )
     .where(ne(users.id, DEMO_USER_ID))
-    .orderBy(users.createdAt, users.id);
-  const serverRoles = await db
-    .select({ userId: roleAssignments.userId, name: roles.name })
-    .from(roleAssignments)
-    .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
-    .where(and(isNull(roleAssignments.scopeId), eq(roles.scope, 'server')))
-    .orderBy(roles.name);
-  const vehicleCounts = await db
-    .select({ userId: vehicles.userId, n: count() })
-    .from(vehicles)
-    .groupBy(vehicles.userId);
-  const expenseCounts = await db
-    .select({ userId: vehicles.userId, n: count() })
-    .from(expenses)
-    .innerJoin(vehicles, eq(vehicles.id, expenses.vehicleId))
-    .groupBy(vehicles.userId);
-  const lastSeen = await db
-    .select({ userId: sessions.userId, at: max(sessions.lastSeenAt) })
-    .from(sessions)
-    .groupBy(sessions.userId);
-  const sharedCounts = await db
-    .select({ userId: vehicleShares.sharedWithId, n: count() })
-    .from(vehicleShares)
-    .where(eq(vehicleShares.status, 'accepted'))
-    .groupBy(vehicleShares.sharedWithId);
-  const liveSessions = await db
-    .select({ userId: sessions.userId, n: count() })
-    .from(sessions)
-    .where(gt(sessions.expiresAt, Math.floor(Date.now() / 1000)))
-    .groupBy(sessions.userId);
-  const methods = await db
-    .selectDistinct({ userId: userProviders.userId, type: userProviders.providerType })
-    .from(userProviders)
-    .where(eq(userProviders.domain, 'auth'))
-    .orderBy(userProviders.providerType);
+    .orderBy(users.createdAt, users.id, roles.name, userProviders.providerType);
+}
 
-  const vehiclesOf = countsBy(vehicleCounts, (row) => row.n);
-  const expensesOf = countsBy(expenseCounts, (row) => row.n);
-  const seenOf = countsBy(lastSeen, (row) => row.at);
-  const sharedOf = new Map(sharedCounts.map((row) => [row.userId, row.n]));
-  const sessionsOf = countsBy(liveSessions, (row) => row.n);
-  return accounts.map((account) => {
-    const seen = seenOf.get(account.id);
-    return {
-      id: account.id,
-      email: account.email,
-      displayName: account.displayName,
-      roles: serverRoles.filter((row) => row.userId === account.id).map((row) => row.name),
-      status: statusOf(account),
-      createdAt: account.createdAt?.toISOString() ?? null,
-      lastSeenAt: seen ? new Date(Number(seen) * 1000).toISOString() : null,
-      vehicleCount: Number(vehiclesOf.get(account.id) ?? 0),
-      expenseCount: Number(expensesOf.get(account.id) ?? 0),
-      sharedVehicleCount: Number(sharedOf.get(account.id) ?? 0),
-      sessionCount: Number(sessionsOf.get(account.id) ?? 0),
-      signInMethods: methods.filter((row) => row.userId === account.id).map((row) => row.type),
-    };
-  });
+type AccountRow = Awaited<ReturnType<typeof accountRows>>[number];
+
+function toAccount(row: AccountRow) {
+  return {
+    id: row.id,
+    email: row.email,
+    displayName: row.displayName,
+    roles: [] as string[],
+    admin: false,
+    status: statusOf(row),
+    createdAt: row.createdAt?.toISOString() ?? null,
+    lastSeenAt: row.lastSeen ? new Date(Number(row.lastSeen) * 1000).toISOString() : null,
+    vehicleCount: row.vehicleCount,
+    expenseCount: row.expenseCount,
+    sharedVehicleCount: row.sharedVehicleCount,
+    sessionCount: row.sessionCount,
+    signInMethods: [] as string[],
+  };
+}
+
+function addOnce(list: string[], value: string | null) {
+  if (value !== null && !list.includes(value)) list.push(value);
+}
+
+export async function listAccounts(db: AsyncHandle) {
+  const accounts = new Map<string, ReturnType<typeof toAccount>>();
+  for (const row of await accountRows(db)) {
+    const account = accounts.get(row.id) ?? toAccount(row);
+    accounts.set(row.id, account);
+    addOnce(account.roles, row.role);
+    addOnce(account.signInMethods, row.method);
+    if (row.roleKey === ADMIN_ROLE_KEY) account.admin = true;
+  }
+  return [...accounts.values()];
+}
+
+async function endSessions(tx: AsyncHandle, userId: string): Promise<number> {
+  const now = nowSeconds();
+  const ended = await tx
+    .delete(sessions)
+    .where(eq(sessions.userId, userId))
+    .returning({ expiresAt: sessions.expiresAt });
+  return ended.filter((session) => Number(session.expiresAt) > now).length;
 }
 
 async function targetAccount(tx: AsyncHandle, id: string) {
@@ -175,10 +203,7 @@ adminUserRoutes.post(
           .update(users)
           .set({ disabledAt: new Date(), updatedAt: new Date() })
           .where(eq(users.id, user.id));
-        const endedSessions = await tx
-          .delete(sessions)
-          .where(eq(sessions.userId, user.id))
-          .returning({ id: sessions.id });
+        const endedSessions = await endSessions(tx, user.id);
         await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, user.id));
         await recordAudit(tx, {
           action: 'account.disabled',
@@ -186,7 +211,7 @@ adminUserRoutes.post(
           targetType: 'user',
           targetId: user.id,
         });
-        return endedSessions.length;
+        return endedSessions;
       },
       "You can't turn off the last account that can manage roles"
     );
@@ -246,19 +271,16 @@ adminUserRoutes.post(
         user.id,
         'Only someone who can manage roles can sign this account out'
       );
-      const endedSessions = await tx
-        .delete(sessions)
-        .where(eq(sessions.userId, user.id))
-        .returning({ id: sessions.id });
-      if (endedSessions.length === 0) return 0;
+      const endedSessions = await endSessions(tx, user.id);
+      if (endedSessions === 0) return 0;
       await recordAudit(tx, {
         action: 'account.sessions_ended',
         actorUserId: actorId,
         targetType: 'user',
         targetId: user.id,
-        details: { count: endedSessions.length },
+        details: { count: endedSessions },
       });
-      return endedSessions.length;
+      return endedSessions;
     });
     if (ended > 0) await recordAccountEvent(id, 'signed_out_by_admin', { count: ended });
     return c.json({ success: true, data: { id, ended } });

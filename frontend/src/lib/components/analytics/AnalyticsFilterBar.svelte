@@ -4,8 +4,10 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { IsMobile } from '#lib/hooks/is-mobile.svelte.ts';
 	import { formatDate } from '#lib/utils/formatters.ts';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import {
 		DEFAULT_RANGE,
+		carChipNames,
 		carsLabel,
 		isDefaultFilters,
 		rangeLabel,
@@ -15,12 +17,13 @@
 
 	interface Props {
 		filters: AnalyticsFilters;
-		vehicles: Array<{ id: string; name: string }>;
+		vehicles: Array<{ id: string; name: string; meta?: string }>;
 		onChange: (_filters: AnalyticsFilters) => void;
 		vehiclesError?: string | null;
 		onRetryVehicles?: () => void;
 		inline?: boolean;
 		showRange?: boolean;
+		archivedCount?: number;
 	}
 
 	let {
@@ -30,26 +33,33 @@
 		vehiclesError,
 		onRetryVehicles,
 		inline = false,
-		showRange = true
+		showRange = true,
+		archivedCount = 0
 	}: Props = $props();
 	let group = $state<HTMLElement | null>(null);
 
 	const isMobile = new IsMobile();
-	const loadSheet = () => import('./AnalyticsFilterSheet.svelte');
+	const sheet = lazyChunk(() => import('./AnalyticsFilterSheet.svelte'), "Couldn't open the filters");
 	let menu = $state<FilterMenu | null>(null);
 	let sheetRequested = $state(false);
 
-	let names = $derived(new Map(vehicles.map(v => [v.id, v.name])));
+	let names = $derived(carChipNames(vehicles));
 	let currentRangeLabel = $derived(rangeLabel(filters, d => formatDate(d), isMobile.current));
-	let currentCarsLabel = $derived(carsLabel(filters.cars, names));
+	let currentCarsLabel = $derived(
+		filters.archived && filters.cars.length === 0
+			? 'All, with archived'
+			: carsLabel(filters.cars, names)
+	);
 
 	function openMenu(next: FilterMenu) {
-		sheetRequested = true;
-		menu = next;
+		sheet.open(() => {
+			sheetRequested = true;
+			menu = next;
+		});
 	}
 
 	function prefetch() {
-		void loadSheet();
+		void sheet.promise;
 	}
 
 	let clearLabel = $derived(showRange ? 'Clear filters' : 'Clear cars');
@@ -66,6 +76,7 @@
 	<Button
 		variant="outline"
 		class="h-10 max-w-xs gap-1.5 rounded-full px-4"
+		title="{prefix} {label}"
 		aria-haspopup="dialog"
 		aria-expanded={menu === target}
 		onclick={() => openMenu(target)}
@@ -110,7 +121,7 @@
 </div>
 
 {#if sheetRequested}
-	{#await loadSheet() then { default: AnalyticsFilterSheet }}
+	{#await sheet.promise then { default: AnalyticsFilterSheet }}
 		<AnalyticsFilterSheet
 			bind:menu
 			side={isMobile.current ? 'bottom' : 'right'}
@@ -119,6 +130,7 @@
 			{onChange}
 			{vehiclesError}
 			{onRetryVehicles}
+			{archivedCount}
 		/>
-	{/await}
+	{:catch}{/await}
 {/if}

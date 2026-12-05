@@ -1,9 +1,11 @@
 <script lang="ts">
 	import { authStore } from '#lib/stores/auth.svelte.ts';
-	import { goto } from '$app/navigation';
+	import { goto, snapshot } from '$app/navigation';
+	import { untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { paramRoutes } from '#lib/routes.ts';
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
+	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import {
 		ChevronDown,
 		ChevronUp,
@@ -51,6 +53,11 @@
 	let childLevel: 4 | 5 = $derived(level === 3 ? 4 : 5);
 
 	let expanded = $state(false);
+	snapshot({
+		id: untrack(() => `policy-card:${policy.id}`),
+		capture: () => expanded,
+		restore: wasExpanded => (expanded = wasExpanded)
+	});
 	let documentCount = $state<number | null>(null);
 	let claimCount = $state<number | null>(null);
 	let uploadOpen = $state(false);
@@ -94,7 +101,7 @@
 		if (covered.length === 0 || vehicles.length === 0) return vehicleNames;
 		return covered.map(tc => {
 			const v = vehicles.find(vh => vh.id === tc.vehicleId);
-			return v ? v.nickname || `${v.year} ${v.make} ${v.model}` : tc.vehicleId;
+			return v ? getVehicleDisplayName(v) : tc.vehicleId;
 		});
 	});
 

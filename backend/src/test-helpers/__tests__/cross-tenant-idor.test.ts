@@ -999,7 +999,7 @@ describe('cross-tenant authorization: user A cannot touch user B resources', () 
         'DELETE share as non-owner'
       );
 
-      const granted = await asB('GET', '/api/v1/shares/granted');
+      const granted = await asB('GET', `/api/v1/shares/vehicle/${vid}`);
       const body =
         await json<DataEnvelope<Array<{ id: string; level: string; status: string }>>>(granted);
       expect(granted.status).toBe(200);

@@ -74,6 +74,7 @@ export const requireAuth: MiddlewareHandler = markSessionGate(async (c: Context,
   c.set('session', result.session);
   c.set('user', result.user);
   if (result.actor) c.set('actor', result.actor);
+  assertDemoMayUse(c);
   if (result.user.pendingApprovalAt && !PENDING_ALLOWED.has(`${c.req.method} ${c.req.path}`)) {
     throw new AccountPendingError();
   }

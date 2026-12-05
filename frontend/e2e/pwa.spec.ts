@@ -1,7 +1,13 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { scanA11y } from './support/axe';
-import { addSessionCookie, E2E_USER, fulfillData, mockApi } from './support/mock-api';
+import {
+	addSessionCookie,
+	E2E_USER,
+	fulfillData,
+	mockApi,
+	mockServerAdmin
+} from './support/mock-api';
 import { THEME_REGISTRY, DEFAULT_THEME_ID } from '../src/lib/theme/theme-registry';
 
 const PREVIEW = process.env['E2E_TARGET'] === 'preview';
@@ -416,7 +422,7 @@ const A11Y_ROUTES: Record<string, A11yRoute> = {
 			await expect(expiredPolicy(page)).toBeVisible();
 		}
 	},
-	'/analytics': { debt: [], ready: pageHeading('Explore') },
+	'/analytics': { debt: [], ready: pageHeading('Analytics') },
 	'/insurance': { debt: [], ready: expiredPolicy },
 	'/insurance/new': { debt: [], ready: page => page.getByLabel('Insurance company *') },
 	'/reminders': { debt: [], ready: pageHeading('Reminders') },
@@ -427,7 +433,31 @@ const A11Y_ROUTES: Record<string, A11yRoute> = {
 		mock: mockOneStorageProvider,
 		ready: page => page.getByText('Family Drive').first()
 	},
-	'/settings/server': { debt: [], ready: page => page.getByText('kim@example.com') },
+	'/admin/settings': {
+		debt: [],
+		mock: mockServerAdmin,
+		ready: page => page.getByText('Encryption key for provider secrets')
+	},
+	'/admin/users': {
+		debt: [],
+		mock: mockServerAdmin,
+		ready: page => page.getByText('morgan@example.com')
+	},
+	'/admin/roles': {
+		debt: [],
+		mock: mockServerAdmin,
+		ready: page => page.getByRole('button', { name: /^Member/ })
+	},
+	'/admin/audit': {
+		debt: [],
+		mock: mockServerAdmin,
+		ready: page => page.getByText('Morgan Lee turned off')
+	},
+	'/admin/health': {
+		debt: [],
+		mock: mockServerAdmin,
+		ready: page => page.getByText('Photo sync')
+	},
 	'/settings/storage': {
 		debt: [],
 		mock: mockOneStorageProvider,
@@ -440,9 +470,17 @@ const A11Y_ROUTES: Record<string, A11yRoute> = {
 		ready: page => page.getByRole('radio', { name: /Invite only/ })
 	},
 	'/settings/providers/new': { debt: [], ready: pageHeading('Add storage') },
-	'/profile': {
+	'/settings/account': {
 		debt: [],
 		ready: page => page.getByRole('button', { name: /^More for / }).first()
+	},
+	'/settings/display': { debt: [], ready: pageHeading('Look and units') },
+	'/settings/data': { debt: [], ready: pageHeading('Your data') },
+	'/settings/connections': { debt: [], ready: pageHeading('Connections') },
+	'/settings/community': { debt: [], ready: pageHeading('Community comparisons') },
+	'/settings?q=backup': {
+		debt: [],
+		ready: page => page.getByRole('option', { name: /Backups and storage/ })
 	},
 	'/no-such-page': { debt: [], ready: pageHeading('Wrong turn') }
 };
@@ -487,7 +525,7 @@ test.describe('Accessibility (axe)', () => {
 
 			await expectNoNewViolations(page, testInfo, attachmentLabel(route), debt);
 
-			await expect(page).toHaveURL(route);
+			await expect(page).toHaveURL(url => url.pathname === new URL(route, url).pathname);
 		});
 	}
 });
@@ -554,10 +592,13 @@ const REDESIGNED_ROUTES = [
 	'/reminders',
 	'/reminders/new',
 	'/settings',
+	'/settings/display',
+	'/settings/data',
+	'/settings/connections',
 	'/settings/storage',
 	'/settings/ai',
 	'/settings/providers/new',
-	'/profile'
+	'/settings/account'
 ];
 
 const PALETTES = (['light', 'dark'] as const).flatMap(mode =>

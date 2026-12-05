@@ -157,6 +157,7 @@ describe('the copy for each code the backend sends', () => {
 		['AuthenticationError', 401],
 		['RATE_LIMIT_EXCEEDED', 429],
 		['PAYLOAD_TOO_LARGE', 413],
+		['BACKUP_TOO_LARGE', 413],
 		['BACKUP_IN_PROGRESS', 409],
 		['BACKUP_FAILED', 502],
 		['AUTH_INVALID', 401],
@@ -171,6 +172,22 @@ describe('the copy for each code the backend sends', () => {
 		expect(message).toMatch(/[.!?]$/);
 		expect(message).not.toMatch(/connection/i);
 		expect([SERVER_FAILURE_MESSAGE, UNEXPECTED_FAILURE_MESSAGE]).not.toContain(message);
+	});
+});
+
+describe('an upload that is too large', () => {
+	test('a backup over the restore budget says how to restore it anyway', () => {
+		const message = userFacingErrorMessage(
+			new ApiError('raw backend text', 413, undefined, 'BACKUP_TOO_LARGE')
+		);
+		expect(message).toContain('without photos');
+		expect(message).toContain('BACKUP_MAX_PHOTO_MB');
+	});
+
+	test('a bare 413 from a proxy says the file is too large, not that something went wrong', () => {
+		expect(userFacingErrorMessage(new ApiError('Request failed with status 413', 413))).toBe(
+			"That's too large to upload. Try a smaller file."
+		);
 	});
 });
 

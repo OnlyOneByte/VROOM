@@ -32,7 +32,8 @@ type TripRow = {
   id: string;
   vehicleId: string;
   driverId?: string | null;
-  ownEntry?: boolean;
+  canEdit?: boolean;
+  canDelete?: boolean;
 };
 
 async function listedBy(member: Members['viewer']): Promise<TripRow[]> {
@@ -81,7 +82,7 @@ describe('trip rows for members of a shared car', () => {
     expect(own?.['userId']).toBe(ctx.user.id);
   });
 
-  test('say which trips the member logged, without naming anyone', async () => {
+  test('say what the member may do with each trip, without naming anyone', async () => {
     const res = await m.editor.request('POST', '/api/v1/trips', {
       vehicleId: CAR,
       startOdometer: 160,
@@ -91,11 +92,12 @@ describe('trip rows for members of a shared car', () => {
     });
     expect(res.status).toBe(201);
     const created = (await json<DataEnvelope<TripRow>>(res)).data;
-    expect(created.ownEntry).toBe(true);
+    expect(created.canDelete).toBe(true);
 
     const rows = await listedBy(m.editor);
-    expect(rows.find((row) => row.id !== created.id)?.ownEntry).toBe(false);
-    expect((await listedBy(m.viewer)).every((row) => row.ownEntry === false)).toBe(true);
+    expect(rows.find((row) => row.id !== created.id)?.canDelete).toBe(false);
+    expect(rows.every((row) => !('ownEntry' in row))).toBe(true);
+    expect((await listedBy(m.viewer)).every((row) => row.canEdit === false)).toBe(true);
   });
 
   test("shared cars carry the member's rules for logging and removing trips", async () => {

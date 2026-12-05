@@ -10,7 +10,13 @@
 	import { EXPENSE_CATEGORY_INFO } from '#lib/constants/expense-categories.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { expenseEditHref } from './expense-table-actions';
-	import { fillLabel, rowDate, rowTitle, tagsBesideCategory } from './expense-table-rows';
+	import {
+		fillLabel,
+		odometerLabel,
+		rowDate,
+		rowTitle,
+		tagsBesideCategory
+	} from './expense-table-rows';
 	import {
 		MOBILE_ROW_ACTION_CLASS,
 		MOBILE_ROW_ACTIONS_CONTAINER_CLASS,
@@ -51,12 +57,14 @@
 	let vehicle: Vehicle | undefined = $derived(vehicleMap.get(expense.vehicleId));
 	let IconComponent = $derived(getCategoryIcon(expense.category));
 	let heading = $derived(rowTitle(expense.description, expense.category));
+	let units = $derived(vehicle?.unitPreferences ?? settingsStore.unitPreferences);
 	let meta = $derived(
 		[
 			heading.categoryInMeta ? EXPENSE_CATEGORY_INFO[expense.category].label : null,
 			showVehicleColumn && vehicle ? getVehicleDisplayName(vehicle) : null,
 			rowDate(expense.date, underMonth),
-			fillLabel(expense, vehicle?.unitPreferences ?? settingsStore.unitPreferences)
+			fillLabel(expense, units),
+			odometerLabel(expense, units)
 		].filter(part => part !== null)
 	);
 </script>
@@ -70,7 +78,7 @@
 		<p class="mt-0.5 flex flex-wrap gap-x-1 text-sm text-muted-foreground">
 			{#each meta as part, i (i)}
 				<span class="max-w-full overflow-hidden text-ellipsis whitespace-nowrap">
-					{i > 0 ? `· ${part}` : part}
+					{i < meta.length - 1 ? `${part} ·` : part}
 				</span>
 			{/each}
 		</p>

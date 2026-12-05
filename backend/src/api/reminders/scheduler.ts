@@ -1,5 +1,6 @@
 import { repos } from '../../app-context';
 import { CONFIG } from '../../config';
+import { markJobRun, markJobStarted, markJobStopped } from '../../utils/job-status';
 import { logger } from '../../utils/logger';
 import { isValidTimeZone, zonedParts } from '../../utils/time-zone';
 import { reminderTriggerService } from './trigger-service';
@@ -43,13 +44,15 @@ let intervalId: ReturnType<typeof setInterval> | null = null;
 let firstRunId: ReturnType<typeof setTimeout> | null = null;
 let running: Promise<void> | null = null;
 
-function tick(): void {
-  if (running) return;
+export function runReminderTick(): Promise<void> {
+  if (running) return running;
   running = runReminderSchedule()
     .then((run) => {
+      markJobRun('reminders', run.failed === 0);
       if (run.processed + run.failed > 0) logger.info('Reminder scheduler run', { ...run });
     })
     .catch((error) => {
+      markJobRun('reminders', false);
       logger.error('Reminder scheduler: run failed', {
         error: error instanceof Error ? error.message : String(error),
       });
@@ -57,6 +60,11 @@ function tick(): void {
     .finally(() => {
       running = null;
     });
+  return running;
+}
+
+function tick(): void {
+  void runReminderTick();
 }
 
 export function startReminderScheduler(): void {
@@ -68,6 +76,7 @@ export function startReminderScheduler(): void {
   if (intervalId) return;
   firstRunId = setTimeout(tick, firstRunDelayMs);
   intervalId = setInterval(tick, intervalMs);
+  markJobStarted('reminders');
   logger.info(`Reminder scheduler started (every ${intervalMs / 60_000} min)`);
 }
 
@@ -76,4 +85,5 @@ export function stopReminderScheduler(): void {
   if (intervalId) clearInterval(intervalId);
   firstRunId = null;
   intervalId = null;
+  markJobStopped('reminders');
 }

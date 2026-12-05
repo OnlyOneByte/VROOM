@@ -337,6 +337,13 @@
       "when": 1796102200958,
       "tag": "0047_server_setup_done",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1796271760763,
+      "tag": "0048_v0_2_0",
+      "breakpoints": true
     }
   ]
 }

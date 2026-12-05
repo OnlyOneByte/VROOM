@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
-import { warmDatePickerCalendar } from '../../../test-utils/date-picker';
+import { warmCalendars } from '../../../test-utils/date-picker';
 import { UNEXPECTED_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { Expense, UserSettings, Vehicle } from '#lib/types/index.ts';
@@ -169,7 +169,7 @@ function callTable<T extends unknown[]>(name: string, ...args: T): unknown {
 	return (captured.table[name] as (...a: T) => unknown)(...args);
 }
 
-beforeAll(warmDatePickerCalendar);
+beforeAll(warmCalendars);
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -384,6 +384,7 @@ describe('/expenses loading states', () => {
 
 		await mountLoaded();
 
+		await waitFor(() => expect(captured.offlineCards['syncedExpenses']).toEqual([done]));
 		expect(captured.offlineCards['pendingExpenses']).toEqual([]);
 		const rows = captured.table['expenses'] as Array<{ id: string }>;
 		expect(rows.map(row => row.id).slice(0, 2)).toEqual(['p', 'n']);
@@ -463,7 +464,7 @@ describe('/expenses filters', () => {
 			await fireEvent.click(within(sheet).getByRole('button', { name: /Date range/ }));
 			const day = (value: string) =>
 				document.querySelector(`[data-bits-day][data-value="${value}"]`) as HTMLElement;
-			await waitFor(() => expect(day('2026-06-01')).not.toBeNull(), { timeout: 5000 });
+			await waitFor(() => expect(day('2026-06-01')).not.toBeNull());
 			await fireEvent.click(day('2026-06-01'));
 			await fireEvent.click(day('2026-06-10'));
 

@@ -10,7 +10,7 @@
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import type { AnalyticsQueryResponse } from '#lib/types/index.ts';
 	import { buildChartConfig } from '#lib/utils/chart-colors.ts';
-	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { formatCurrency } from '#lib/utils/formatters.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
 	import type { AnalyticsDateRange } from '../analytics-filters';
@@ -53,6 +53,7 @@
 		valueFormatter,
 		weeksNeedYear
 	} from './explore-data';
+	import { isInProgressPeriod, soFar } from '#lib/utils/chart-formatters.ts';
 
 	interface Props {
 		query: ExploreQuery;
@@ -139,12 +140,12 @@
 		}
 	}
 
-	let barChart = $state<(typeof import('./explore-bar-chart.ts'))['AppBarChart']>();
+	let barChart = $state<typeof import('./explore-bar-chart.ts')>();
 	let lineChart = $state<(typeof import('./explore-line-chart.ts'))['AppLineChart']>();
 	let chartsError = $state<{ kind: 'bar' | 'line'; message: string } | null>(null);
 
 	async function importChart(kind: 'bar' | 'line'): Promise<void> {
-		if (kind === 'bar') barChart = (await import('./explore-bar-chart.ts')).AppBarChart;
+		if (kind === 'bar') barChart = await import('./explore-bar-chart.ts');
 		else lineChart = (await import('./explore-line-chart.ts')).AppLineChart;
 		if (chartsError?.kind === kind) chartsError = null;
 	}
@@ -153,7 +154,25 @@
 		try {
 			await importChart(kind);
 		} catch (e) {
+			logLoadFailure(e, `load the ${kind} chart`);
 			chartsError = { kind, message: userFacingErrorMessage(e) };
+		}
+	}
+
+	let rankingChart = $state<(typeof import('./explore-ranking-chart.ts'))['AppBarChart']>();
+	let rankingError = $state<string | null>(null);
+
+	async function importRanking(): Promise<void> {
+		rankingChart = (await import('./explore-ranking-chart.ts')).AppBarChart;
+		rankingError = null;
+	}
+
+	async function loadRanking(): Promise<void> {
+		try {
+			await importRanking();
+		} catch (e) {
+			logLoadFailure(e, 'load the ranking chart');
+			rankingError = userFacingErrorMessage(e);
 		}
 	}
 
@@ -201,12 +220,25 @@
 	});
 
 	$effect(() => {
-		if (!chartLoaded) return;
-		const timer = setTimeout(() => {
+		if (form === 'ranking' && !rankingChart && !rankingError) untrack(() => loadRanking());
+	});
+
+	$effect(() => {
+		const node = root;
+		if (!node || !chartLoaded) return;
+		const preload = () => {
+			stop();
 			importChart('bar').catch(() => {});
 			importChart('line').catch(() => {});
-		}, 2000);
-		return () => clearTimeout(timer);
+			importRanking().catch(() => {});
+		};
+		const stop = () => {
+			node.removeEventListener('pointerdown', preload);
+			node.removeEventListener('focusin', preload);
+		};
+		node.addEventListener('pointerdown', preload);
+		node.addEventListener('focusin', preload);
+		return stop;
 	});
 	let compareLabel = $derived(
 		shown.compare === 'prevYear' ? 'the year before' : 'the period before'
@@ -241,6 +273,11 @@
 		return bucketLabel(key, shown.per, withYear);
 	}
 	let labels = $derived(response ? response.buckets.map(labelOf) : []);
+	let partialIndex = $derived.by(() => {
+		const per = shown.per;
+		if (!response || per === 'none') return -1;
+		return response.buckets.findIndex(key => isInProgressPeriod(bucketDate(key), per));
+	});
 	const isMobile = new IsMobile();
 	let maxTicks = $derived(isMobile.current ? 4 : 6);
 	let tickStep = $derived(Math.max(1, Math.ceil(labels.length / maxTicks)));
@@ -375,7 +412,10 @@
 		if (!response || !['bars', 'stacked', 'grouped', 'line', 'panels'].includes(form)) return null;
 		const gaps = emptyBuckets(visibleSeries, labels.length, isAdditive(shown));
 		return numbersTable(
-			response.buckets.map((key, i) => ({ key, label: labels[i] ?? key })),
+			response.buckets.map((key, i) => ({
+				key,
+				label: soFar(labels[i] ?? key, i === partialIndex)
+			})),
 			visibleSeries.map(s => ({
 				label: s.label,
 				values: s.values.map((v, i) => (gaps[i] ? null : v))
@@ -670,7 +710,7 @@
 			{/snippet}
 		</EmptyState>
 	{:else}
-		{@const AppBarChart = barChart!}
+		{@const { PlainBarChart } = barChart ?? ({} as NonNullable<typeof barChart>)}
 		{@const AppLineChart = lineChart!}
 		{#if error}
 			<LoadErrorCard
@@ -716,25 +756,38 @@
 			</nav>
 
 			{#if form === 'ranking'}
-				<AppBarChart
-					level={2}
-					title={chartTitle}
-					data={rankingRows}
-					x="value"
-					y="label"
-					orientation="horizontal"
-					onSelect={selectRanking}
-					series={rankingSeries}
-					config={buildChartConfig(rankingSeries)}
-					height={Math.max(160, rankingRows.length * 44)}
-					padding={{ top: 4, left: rankingGutter, bottom: 24, right: 16 }}
-					xAxisProps={{ format: format.axis, ticks: 4 }}
-					yAxisFormat={v => fitLabel(String(v))}
-					tooltipFormat={format.full}
-					tooltipLabelFormat={v => String(v)}
-				>
-					{#snippet icon()}<ChartColumn class="h-5 w-5 text-primary" />{/snippet}
-				</AppBarChart>
+				{#if rankingError}
+					<LoadErrorCard
+						title="Couldn't load this chart"
+						message={rankingError}
+						onRetry={loadRanking}
+					/>
+				{:else if !rankingChart}
+					<div aria-busy="true" aria-label="Loading the chart">
+						<Skeleton class="h-[300px] w-full" />
+					</div>
+				{:else}
+					{@const AppBarChart = rankingChart}
+					<AppBarChart
+						level={2}
+						title={chartTitle}
+						data={rankingRows}
+						x="value"
+						y="label"
+						orientation="horizontal"
+						onSelect={selectRanking}
+						series={rankingSeries}
+						config={buildChartConfig(rankingSeries)}
+						height={Math.max(160, rankingRows.length * 44)}
+						padding={{ top: 4, left: rankingGutter, bottom: 24, right: 16 }}
+						xAxisProps={{ format: format.axis, ticks: 4 }}
+						yAxisFormat={v => fitLabel(String(v))}
+						tooltipFormat={format.full}
+						tooltipLabelFormat={v => String(v)}
+					>
+						{#snippet icon()}<ChartColumn class="h-5 w-5 text-primary" />{/snippet}
+					</AppBarChart>
+				{/if}
 			{:else if form === 'compare'}
 				{#if !hasPrevious}
 					<p class="text-sm text-muted-foreground">
@@ -782,7 +835,7 @@
 					>
 						{#each panels.panels as panel (panel.series.key)}
 							{#if isAdditive(shown)}
-								<AppBarChart
+								<PlainBarChart
 									class="min-w-0"
 									level={3}
 									title={panel.series.label}
@@ -855,7 +908,7 @@
 					tooltipLabelFormat={v => (v instanceof Date ? labelOf(keyFor(v)) : '')}
 				/>
 			{:else}
-				<AppBarChart
+				<PlainBarChart
 					level={2}
 					title={chartTitle}
 					data={barRows}
@@ -868,6 +921,10 @@
 					onToggleSeries={toggleSeries}
 					config={buildChartConfig(allSeries)}
 					seriesLayout={form === 'stacked' ? 'stack' : form === 'grouped' ? 'group' : undefined}
+					partial={labels[partialIndex]}
+					partialName={shown.per === 'week' && partialIndex >= 0
+						? `The week of ${labels[partialIndex]}`
+						: undefined}
 					fitTicks
 					xAxisProps={{ ticks: bandTicks }}
 					yAxisFormat={format.axis}
@@ -875,7 +932,7 @@
 					tooltipLabelFormat={v => String(v)}
 				>
 					{#snippet icon()}<ChartColumn class="h-5 w-5 text-primary" />{/snippet}
-				</AppBarChart>
+				</PlainBarChart>
 			{/if}
 			{#if numbers}
 				<NumbersTable

@@ -21,6 +21,7 @@ import type { Resource } from '../../permissions/resolve';
 import { logger } from '../../utils/logger';
 import {
   expenseToApi,
+  minorUnitScale,
   reminderFromApi,
   reminderToApi,
   reminderWithVehiclesToApi,
@@ -29,14 +30,16 @@ import { readJsonBody } from '../../utils/request-body';
 import { calendarDayIn, isValidTimeZone } from '../../utils/time-zone';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import {
+  exceptOwnArchived,
   financialAccessOf,
   isFinancialCategory,
   isFinancialExpense,
   vehicleAccess,
   vehiclesAccess,
 } from '../../utils/vehicle-access';
-import { memberView, withoutOwnerIds } from '../drivers/attribution';
+import { memberView, withoutOwnerIds, withoutSplitTotals } from '../drivers/attribution';
 import { expenseSplitService } from '../expenses/split-service';
+import { currencyAtCheck } from '../settings/money-scale';
 import { withMileageDue } from './mileage-due';
 import { recurringCostSummary } from './reminder-cost';
 import type { ReminderWithVehicles } from './repository';
@@ -143,6 +146,9 @@ const fromReminderReadable: ResourceOf = async (c) => {
   const readable = all.filter((r) => resolver.can('vehicle.reminder.read', r).allow);
   return readable.length > 0 ? readable : all.slice(0, 1);
 };
+
+const fromReminderDeletable: ResourceOf = async (c) =>
+  exceptOwnArchived(c, await reminderResources(c));
 
 type ReminderScope = {
   reminder: { userId: string; expenseCategory?: string | null };
@@ -444,20 +450,29 @@ routes.post(
       vehicleIds,
     });
     const mileage = await resolveMileageFields(reminderData, vehicleIds, ownerId);
-    const scale = await repos().preferences.moneyScale(ownerId);
-    const result = await repos().preferences.writeAtScale(ownerId, scale, () =>
-      repos().reminders.createWithVehicles(
-        {
-          ...reminderFromApi(reminderData, scale),
-          userId: ownerId,
-          createdBy: ownerId === user.id ? null : user.id,
-          timeZone: timeZone ?? 'UTC',
-          nextDueDate: reminderData.triggerMode === 'mileage' ? null : reminderData.startDate,
-          ...mileage,
-        },
-        vehicleIds
-      )
-    );
+    const currency = currencyAtCheck(c, ownerId, vehicleIds[0]);
+    const scale = currency
+      ? minorUnitScale(currency)
+      : await repos().preferences.moneyScale(ownerId);
+    const row = {
+      ...reminderFromApi(reminderData, scale),
+      userId: ownerId,
+      createdBy: ownerId === user.id ? null : user.id,
+      timeZone: timeZone ?? 'UTC',
+      nextDueDate: reminderData.triggerMode === 'mileage' ? null : reminderData.startDate,
+      ...mileage,
+    };
+    const result =
+      (currency &&
+        (await repos().reminders.createWithVehiclesIfCurrency(
+          row,
+          vehicleIds,
+          ownerId,
+          currency
+        ))) ||
+      (await repos().preferences.writeAtScale(ownerId, scale, () =>
+        repos().reminders.createWithVehicles(row, vehicleIds)
+      ));
 
     return c.json(
       {
@@ -536,13 +551,15 @@ routes.get(
       return financialAccessOf(resolver, expense.vehicleId).read || !isFinancialExpense(expense);
     });
     const scale = await repos().preferences.moneyScale(existing.reminder.userId);
-    const isOwner = c.get('user').id === existing.reminder.userId;
     return c.json({
       success: true,
-      data: readable.map((expense) => {
-        const row = memberView(c, expense.vehicleId, expenseToApi(expense, scale));
-        return isOwner ? row : { ...row, groupTotal: null, splitMethod: null };
-      }),
+      data: readable.map((expense) =>
+        withoutSplitTotals(
+          c,
+          existing.reminder.userId,
+          memberView(c, expense.vehicleId, expenseToApi(expense, scale))
+        )
+      ),
     });
   }
 );
@@ -636,7 +653,7 @@ routes.put(
 routes.delete(
   '/:id',
   zValidator('param', commonSchemas.idParam),
-  authorize(fromReminder),
+  authorize(fromReminderDeletable),
   async (c) => {
     const { id } = c.req.valid('param');
 

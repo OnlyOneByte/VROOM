@@ -170,6 +170,9 @@ async function createPostgresTestApp(seedUser: Partial<TestUser>): Promise<TestA
 export async function createTestApp(seedUser: Partial<TestUser> = {}): Promise<TestApp> {
   await settleActivityChecks();
   (await import('../middleware/rate-limit')).clearRateLimits();
+  await (await import('../api/sync/restore-uploads')).dropAllRestoreUploadsForTests();
+  (await import('../api/sync/restore-jobs')).dropAllRestoreJobsForTests();
+  (await import('../api/admin/server-features')).forgetServerFeaturesForTests();
   if (ON_POSTGRES) return createPostgresTestApp(seedUser);
   const { getDb, runMigrations } = await import('../db/connection');
   const { openAsyncDatabase } = await import('../db/async-sqlite');

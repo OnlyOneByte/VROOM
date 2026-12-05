@@ -21,7 +21,7 @@ vi.mock('$app/state', () => ({
 }));
 vi.mock('#lib/components/analytics/fuel/FuelStatsTab.svelte', () => ({ default: () => {} }));
 vi.mock('#lib/components/analytics/explore/explore-bar-chart.ts', () => ({
-	AppBarChart: () => {}
+	PlainBarChart: () => {}
 }));
 vi.mock('#lib/components/analytics/explore/explore-line-chart.ts', () => ({
 	AppLineChart: () => {}
@@ -90,7 +90,12 @@ describe('the Explore query on page load', () => {
 		await screen.findByLabelText('Loading the chart');
 
 		await fireEvent.click(screen.getByRole('tab', { name: 'Fuel & charging' }));
-		await screen.findByRole('heading', { name: 'Fuel & charging' });
+		await waitFor(() =>
+			expect(screen.getByRole('tab', { name: 'Fuel & charging' })).toHaveAttribute(
+				'aria-selected',
+				'true'
+			)
+		);
 		expect(mocks.query).toHaveBeenCalledTimes(1);
 	});
 

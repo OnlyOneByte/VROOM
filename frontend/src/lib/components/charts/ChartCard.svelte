@@ -2,12 +2,14 @@
 	import { animateOnView } from '#lib/utils/animate-on-view.ts';
 	import { createVisibilityWatch } from '#lib/utils/visibility-watch.svelte.ts';
 	import * as Card from '#lib/components/ui/card/index.ts';
+	import { cn } from '#lib/utils.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { LoaderCircle } from '@lucide/svelte';
 	import { tick, type Snippet } from 'svelte';
 	import { focusLeftOn } from '#lib/utils/focus.ts';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import * as Table from '#lib/components/ui/table/index.ts';
 	import type { ChartA11y } from './chart-a11y.ts';
 	import type { ChartAnnotations } from './types.ts';
@@ -59,6 +61,8 @@
 		class: className,
 		children
 	}: Props = $props();
+
+	const eventsTable = lazyChunk(() => import('./EventsTable.svelte'), "Couldn't load chart events");
 
 	let placeholderHeight = $derived(height ?? 300);
 	let placeholderLabel = $derived(textAlternative ?? table?.summary);
@@ -117,7 +121,7 @@
 	</Button>
 {/snippet}
 
-<Card.Root class={className} data-chart-card={title} onfocusin={() => gate.reveal()}>
+<Card.Root class={cn('min-w-0', className)} data-chart-card={title} onfocusin={() => gate.reveal()}>
 	<Card.Header>
 		<div class="flex items-center justify-between gap-2">
 			<div class="min-w-0">
@@ -215,11 +219,11 @@
 					</Table.Body>
 				</table>
 			</div>
-			{#if events}{#await import('./EventsTable.svelte') then { default: EventsTable }}<EventsTable
+			{#if events}{#await eventsTable.promise then { default: EventsTable }}<EventsTable
 						annotations={events}
 						{title}
 						maxHeight={placeholderHeight}
-					/>{/await}{/if}{#if legend}
+					/>{:catch}{/await}{/if}{#if legend}
 				{@render legend()}
 			{/if}
 		{:else}

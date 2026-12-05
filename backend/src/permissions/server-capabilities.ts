@@ -15,15 +15,14 @@ export const SERVER_PERMISSIONS = definePermissions({
   },
   'server.roles.manage': { label: 'Create roles and assign them', scope: 'server' },
   'server.signup.manage': { label: 'Choose who can sign up', scope: 'server' },
-  'server.settings.read': { label: 'See server settings', scope: 'server', planned: true },
+  'server.settings.read': { label: 'See server settings', scope: 'server' },
   'server.settings.write': {
     label: 'Change server settings',
     scope: 'server',
-    planned: true,
     implies: ['server.settings.read'],
   },
   'server.audit.read': { label: 'See the audit log', scope: 'server' },
-  'server.health.read': { label: 'See server health', scope: 'server', planned: true },
+  'server.health.read': { label: 'See server health', scope: 'server' },
   'server.ai.use': { label: "Use the server's shared AI key", scope: 'server', planned: true },
   'server.private_network.use': {
     label: 'Connect providers to addresses on the private network',

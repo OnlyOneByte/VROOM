@@ -1,7 +1,7 @@
 import type { Context } from 'hono';
 import { repos } from '../../app-context';
 import { NotFoundError } from '../../errors';
-import type { ResourceOf } from '../../permissions/authorize';
+import { bodyCarIds, deferrable, type ResourceOf } from '../../permissions/authorize';
 import { loadResolver } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
 
@@ -26,10 +26,26 @@ export async function policyDocumentResources(
   return vehicles.length > 0 ? vehicles : owner;
 }
 
+const policiesAtCheck = new WeakMap<Context, Awaited<ReturnType<typeof findPolicy>>>();
+
 export const fromPolicyOwner: ResourceOf = async (c) => {
   const policy = await findPolicy(c.req.param('id') ?? '');
   return { kind: 'account', userId: policy.userId };
 };
+
+export const fromPolicyOwnerWithBodyCar: ResourceOf = deferrable(
+  async (c) => {
+    const policy = await findPolicy(c.req.param('id') ?? '');
+    policiesAtCheck.set(c, policy);
+    return { kind: 'account', userId: policy.userId };
+  },
+  (c) => bodyCarIds(c, 'vehicleId')
+);
+
+export async function policyAtCheck(c: Context, policyId: string) {
+  const policy = policiesAtCheck.get(c);
+  return policy?.id === policyId ? policy : findPolicy(policyId);
+}
 
 export const fromPolicyReaders: ResourceOf = async (c) => {
   const policy = await findPolicy(c.req.param('id') ?? '');

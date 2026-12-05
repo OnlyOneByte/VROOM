@@ -8,6 +8,7 @@
 	import { Alert, AlertDescription } from '#lib/components/ui/alert/index.ts';
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.ts';
+	import { Progress } from '#lib/components/ui/progress/index.ts';
 	import {
 		LoaderCircle,
 		Upload,
@@ -23,6 +24,7 @@
 		CollapsibleTrigger
 	} from '#lib/components/ui/collapsible/index.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
+	import type { RestorePhase } from '#lib/services/settings-api.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
@@ -38,6 +40,20 @@
 		BackupFileInfo,
 		RestoreDroppedReason
 	} from '#lib/types/index.ts';
+
+	const wholeMb = (bytes: number) => Math.round(bytes / (1024 * 1024));
+
+	const RESTORE_PHASE_TEXT: Record<RestorePhase, string> = {
+		downloading: 'Downloading the backup from storage…',
+		reading: 'Reading the backup…',
+		restoring: 'Restoring your records…',
+		photos: 'Preparing your photos…'
+	};
+
+	function previewText(phase: RestorePhase | null): string {
+		if (phase === 'downloading' || phase === 'reading') return RESTORE_PHASE_TEXT[phase];
+		return 'Generating preview...';
+	}
 
 	const sum = (counts: Record<string, number>) =>
 		Object.values(counts).reduce((total, count) => total + count, 0);
@@ -235,16 +251,18 @@
 		selectedFile = file;
 		isProcessing = true;
 		error = null;
+		const stillChosen = () => open && selectedFile === file;
 		try {
 			const result = await settingsStore.uploadBackup(file, 'preview');
+			if (!stillChosen()) return;
 			restorePreview = result.preview ?? null;
 			skippedPhotos = result.skipped?.photos ?? 0;
 			mergePreview = result.merge ?? null;
 			step = 3;
 		} catch (err) {
-			error = `Couldn't preview the file. ${userFacingErrorMessage(err)}`;
+			if (stillChosen()) error = `Couldn't preview the file. ${userFacingErrorMessage(err)}`;
 		} finally {
-			isProcessing = false;
+			if (stillChosen()) isProcessing = false;
 		}
 	}
 
@@ -313,6 +331,7 @@
 
 	function close() {
 		open = false;
+		settingsStore.discardUpload();
 		resetState();
 		onClose();
 	}
@@ -371,6 +390,7 @@
 				selectedSourceType = null;
 				step = 2;
 			} else {
+				settingsStore.discardUpload();
 				selectedFile = null;
 				step = 1;
 			}
@@ -427,10 +447,28 @@
 	});
 </script>
 
+{#snippet uploadProgressLine(upload: { sentBytes: number; totalBytes: number })}
+	{@const label = `Uploading ${wholeMb(upload.sentBytes)} of ${wholeMb(upload.totalBytes)} MB…`}
+	<div class="space-y-2">
+		<div class="flex items-center gap-2 text-sm text-muted-foreground">
+			<LoaderCircle class="h-4 w-4 animate-spin" aria-hidden="true" />
+			<span>{label}</span>
+		</div>
+		<Progress
+			value={upload.sentBytes}
+			max={upload.totalBytes}
+			class="h-1.5"
+			aria-label="Backup upload"
+			aria-valuetext={label}
+		/>
+	</div>
+{/snippet}
+
 <Dialog.Root
 	bind:open
 	onOpenChange={isOpen => {
 		if (!isOpen) {
+			settingsStore.discardUpload();
 			resetState();
 			onClose();
 		}
@@ -522,11 +560,16 @@
 						id="backup-file"
 						type="file"
 						accept=".zip"
+						disabled={isProcessing}
 						onchange={handleFileUpload}
 					/>
-					{#if isProcessing}
+					{#if isProcessing && settingsStore.uploadProgress}
+						{@render uploadProgressLine(settingsStore.uploadProgress)}
+					{:else if isProcessing}
 						<div class="flex items-center gap-2 text-sm text-muted-foreground">
-							<LoaderCircle class="h-4 w-4 animate-spin" /><span>Generating preview...</span>
+							<LoaderCircle class="h-4 w-4 animate-spin" /><span>
+								{previewText(settingsStore.restorePhase)}
+							</span>
 						</div>
 					{/if}
 				</div>
@@ -582,7 +625,9 @@
 				{/if}
 				{#if isProcessing}
 					<div class="flex items-center gap-2 text-sm text-muted-foreground">
-						<LoaderCircle class="h-4 w-4 animate-spin" /><span>Generating preview...</span>
+						<LoaderCircle class="h-4 w-4 animate-spin" /><span>
+							{previewText(settingsStore.restorePhase)}
+						</span>
 					</div>
 				{/if}
 			{/if}
@@ -590,6 +635,15 @@
 			{#if step === 2 && flowType === 'provider' && providerSubStep === 'loading-sheets'}
 				<div class="flex items-center gap-2 py-4 text-sm text-muted-foreground">
 					<LoaderCircle class="h-4 w-4 animate-spin" /><span>Loading from Google Sheets...</span>
+				</div>
+			{/if}
+
+			{#if step === 3 && settingsStore.uploadProgress}
+				{@render uploadProgressLine(settingsStore.uploadProgress)}
+			{:else if step === 3 && restoring && settingsStore.restorePhase}
+				<div class="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+					<LoaderCircle class="h-4 w-4 animate-spin" aria-hidden="true" />
+					<span>{RESTORE_PHASE_TEXT[settingsStore.restorePhase]}</span>
 				</div>
 			{/if}
 

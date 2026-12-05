@@ -1,12 +1,8 @@
 import type { Context } from 'hono';
 import { ScopeNotLoadedError } from '../../errors';
+import type { EntryActions } from '../../permissions/authorize';
 import type { LoadingResolver } from '../../permissions/resolve';
 import { accessFrom, isFinancialExpense } from '../../utils/vehicle-access';
-
-export interface EntryActions {
-  canEdit: boolean;
-  canDelete: boolean;
-}
 
 interface Classified {
   sourceType: string | null;
@@ -88,8 +84,4 @@ export function ownRowActions(c: Context): EntryActions {
   const account = { kind: 'account' as const, userId: c.get('user').id };
   const can = (permission: string) => resolver.can(permission, account).allow;
   return { canEdit: can(WRITE), canDelete: can(DELETE) };
-}
-
-export function withActions<T extends object>(row: T, actions: EntryActions | null): T {
-  return actions ? { ...row, ...actions } : row;
 }

@@ -1,5 +1,17 @@
 import { describe, expect, test } from 'vitest';
-import { getVehicleDisplayName } from '../vehicle-helpers';
+import { getVehicleDisplayName, getVehicleMetaName } from '../vehicle-helpers';
+
+describe('getVehicleMetaName', () => {
+	test('a car with a nickname shows its year, make and model in the meta line', () => {
+		expect(
+			getVehicleMetaName({ year: 2020, make: 'Toyota', model: 'Camry', nickname: 'Daily Driver' })
+		).toBe('2020 Toyota Camry');
+	});
+
+	test('a car without a nickname has no meta name, since its name already says it', () => {
+		expect(getVehicleMetaName({ year: 2020, make: 'Toyota', model: 'Camry' })).toBeNull();
+	});
+});
 
 describe('getVehicleDisplayName', () => {
 	test('nickname wins when set (the user-chosen label)', () => {

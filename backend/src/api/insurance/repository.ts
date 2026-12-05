@@ -1,7 +1,8 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, count, desc, eq, gt, inArray, lt, ne } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
+import { insertionOrder } from '../../db/dialect';
 import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
 import {
   insurancePolicies,
@@ -9,12 +10,13 @@ import {
   insuranceTermVehicleSelectionOrder,
   insuranceTermVehicles,
   nextInsuranceTermVehiclePosition,
+  vehicles,
 } from '../../db/schema';
 import { DatabaseError, NotFoundError, ValidationError } from '../../errors';
 import { termBillingMonths } from '../../utils/calculations';
 import { chunk } from '../../utils/chunk';
 import { logger } from '../../utils/logger';
-import { requireVehiclesOwner } from '../../utils/vehicle-access';
+import { ARCHIVED_CAR_MESSAGE, requireVehiclesOwner } from '../../utils/vehicle-access';
 
 interface CreateTermInput {
   startDate: Date;
@@ -288,17 +290,31 @@ export class InsurancePolicyRepository {
   }
 
   async findById(id: string): Promise<InsurancePolicyWithVehicles | null> {
-    const result = await this.db
-      .select()
+    const rows = await this.db
+      .select({
+        policy: insurancePolicies,
+        term: insuranceTerms,
+        link: { termId: insuranceTermVehicles.termId, vehicleId: insuranceTermVehicles.vehicleId },
+      })
       .from(insurancePolicies)
+      .leftJoin(insuranceTerms, eq(insuranceTerms.policyId, insurancePolicies.id))
+      .leftJoin(insuranceTermVehicles, eq(insuranceTermVehicles.termId, insuranceTerms.id))
       .where(eq(insurancePolicies.id, id))
-      .limit(1);
-
-    const policy = result[0];
+      .orderBy(
+        desc(insuranceTerms.endDate),
+        desc(insertionOrder(insuranceTerms, insuranceTerms.id)),
+        insuranceTermVehicleSelectionOrder
+      );
+    const policy = rows[0]?.policy;
     if (!policy) return null;
-
-    const coverage = await this.fetchTermsAndCoverage(this.db, policy.id);
-    return { ...policy, ...coverage };
+    const terms = new Map<string, InsuranceTerm>();
+    const termVehicleCoverage: TermCoverageRow[] = [];
+    for (const { term, link } of rows) {
+      if (term && !terms.has(term.id)) terms.set(term.id, term);
+      if (link) termVehicleCoverage.push(link);
+    }
+    const vehicleIds = [...new Set(termVehicleCoverage.map((tc) => tc.vehicleId))];
+    return { ...policy, terms: [...terms.values()], termVehicleCoverage, vehicleIds };
   }
 
   async findByUserId(userId: string): Promise<InsurancePolicyWithVehicles[]> {
@@ -506,6 +522,13 @@ export class InsurancePolicyRepository {
         if (!storedTerm) {
           throw new NotFoundError('Term');
         }
+        const archivedCovered = await tx
+          .select({ id: vehicles.id })
+          .from(insuranceTermVehicles)
+          .innerJoin(vehicles, eq(vehicles.id, insuranceTermVehicles.vehicleId))
+          .where(and(eq(insuranceTermVehicles.termId, termId), isNotNull(vehicles.archivedAt)))
+          .limit(1);
+        if (archivedCovered.length > 0) throw new ValidationError(ARCHIVED_CAR_MESSAGE);
 
         const nextStartDate = termFields.startDate ?? storedTerm.startDate;
         const nextEndDate = termFields.endDate ?? storedTerm.endDate;

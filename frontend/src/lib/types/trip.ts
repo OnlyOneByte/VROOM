@@ -13,7 +13,8 @@ export interface Trip {
 	endLocation?: string | null;
 	note?: string | null;
 	driverId?: string | null;
-	ownEntry?: boolean;
+	canEdit?: boolean;
+	canDelete?: boolean;
 	createdAt: string;
 	updatedAt: string;
 }

@@ -3,10 +3,14 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 
 const vehicleCount = vi.hoisted(() => ({ value: 0 }));
 
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: { getExpenseCount: () => Promise.resolve(1) }
 }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
+vi.mock('#lib/services/vehicle-api.ts', () => ({
+	vehicleApi: { getVehicles: () => Promise.resolve([]) }
+}));
 vi.mock('#lib/components/analytics/fuel/FuelStatsTab.svelte', () => ({ default: () => {} }));
 vi.mock('#lib/components/analytics/explore/ExploreTab.svelte', async () => ({
 	default: (await import('./ExploreStub.svelte')).default
@@ -44,20 +48,24 @@ describe('analytics with no vehicles', () => {
 			'/vehicles/new'
 		);
 		expect(screen.queryByRole('tablist')).toBeNull();
-		expect(screen.getByRole('heading', { level: 1, name: 'Explore' })).toBeInTheDocument();
+		expect(screen.getByRole('heading', { level: 1, name: 'Analytics' })).toBeInTheDocument();
 		expect(screen.queryByText('Total Vehicles')).toBeNull();
 		expect(container.querySelectorAll('[data-slot="card"]')).toHaveLength(1);
 	});
 
-	test('with a vehicle the tabs render, and the page title follows the open tab', async () => {
+	test('with a vehicle the tabs render, and the page title stays Analytics on every tab', async () => {
 		vehicleCount.value = 1;
 		render(Page);
 
 		expect(await screen.findByRole('tablist')).toBeTruthy();
 		expect(screen.queryByText('Total Vehicles')).toBeNull();
-		expect(screen.getByRole('heading', { level: 1, name: 'Explore' })).toBeInTheDocument();
+		expect(screen.getByRole('heading', { level: 1, name: 'Analytics' })).toBeInTheDocument();
 		await fireEvent.click(screen.getByRole('tab', { name: 'Year in review' }));
-		expect(screen.getByRole('heading', { level: 1, name: 'Year in review' })).toBeInTheDocument();
+		expect(screen.getByRole('heading', { level: 1, name: 'Analytics' })).toBeInTheDocument();
+		expect(screen.getByRole('tab', { name: 'Year in review' })).toHaveAttribute(
+			'aria-selected',
+			'true'
+		);
 		expect(screen.queryByRole('heading', { name: 'Add a vehicle first' })).toBeNull();
 	});
 });

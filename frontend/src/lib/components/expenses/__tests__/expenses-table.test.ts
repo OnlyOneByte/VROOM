@@ -565,17 +565,15 @@ describe('ExpensesTable rows lead with what the user would call the expense', ()
 
 		const named = screen.getByText('Arco').closest('button') as HTMLElement;
 		expect(named.querySelector('p')).toHaveTextContent('Arco');
-		expect(named).toHaveTextContent(/Fuel & charging\s*· Daily Driver\s*· Mar 21, 2024/);
+		expect(named).toHaveTextContent(/Fuel & charging ·\s*Daily Driver ·\s*Mar 21, 2024/);
 
 		const unnamed = screen.getByText('Maintenance').closest('button') as HTMLElement;
 		expect(unnamed.querySelector('p')).toHaveTextContent('Maintenance');
 		expect(unnamed).not.toHaveTextContent(/Maintenance ·/);
 
 		const split = screen.getByText('Car wash').closest('button') as HTMLElement;
-		expect(within(split).getByText('Car wash').parentElement).toHaveTextContent(
-			/^Car wash\s*Split$/
-		);
-		expect(split).toHaveTextContent(/Fuel & charging\s*· /);
+		expect(split.querySelector('p')).toHaveTextContent(/^Car wash$/);
+		expect(split.querySelectorAll('p')[1]).toHaveTextContent(/^Split\s*Fuel & charging ·/);
 	});
 
 	test("a fill shows the vehicle's unit, or the user's own unit when the vehicle isn't passed", () => {
@@ -592,14 +590,35 @@ describe('ExpensesTable rows lead with what the user would call the expense', ()
 		};
 		try {
 			const { unmount } = mountTable({ expenses: [fill], vehicles: [] });
-			expect(screen.getByText('· 40 L')).toBeTruthy();
+			expect(screen.getByText('40 L')).toBeTruthy();
 			unmount();
 
 			mountTable({ expenses: [fill], vehicles: [gallonCar] });
-			expect(screen.getByText('· 40 gal')).toBeTruthy();
+			expect(screen.getByText('40 gal')).toBeTruthy();
 		} finally {
 			units.mockRestore();
 		}
+	});
+
+	test("each row with an odometer reading shows it in the car's unit, and rows without one show none", () => {
+		useLayout('compact');
+		const kmCar: Vehicle = {
+			...VEHICLE,
+			unitPreferences: { distanceUnit: 'kilometers', volumeUnit: 'liters', chargeUnit: 'kwh' }
+		};
+		const service = expense({
+			id: 'svc',
+			category: 'maintenance',
+			description: 'Tyres',
+			mileage: 72000
+		});
+		const payment = expense({ id: 'pay', category: 'financial', description: 'Loan' });
+		mountTable({ expenses: [service, payment], vehicles: [kmCar], ledger: true });
+
+		const meta = (name: string) =>
+			(screen.getByText(name).closest('button') as HTMLElement).querySelectorAll('p')[1];
+		expect(meta('Tyres')).toHaveTextContent(/72,000 km$/);
+		expect(meta('Loan')).not.toHaveTextContent(/\bkm\b|\bmi\b/);
 	});
 
 	test('the desktop table opens each row with the description, falling back to the category', () => {
@@ -660,13 +679,14 @@ describe('ExpensesTable month groups', () => {
 		useLayout('wide');
 		const { container } = mountTable({ monthTotals: TOTALS, ledger: true });
 		const line = container.querySelector('[data-testid="expense-row"] p.text-sm');
-		expect(line?.textContent?.replace(/\s+/g, ' ').trim()).toMatch(/· Mar 20$/);
-		const parts = [...(line?.querySelectorAll('span.whitespace-nowrap') ?? [])].map(
-			s => s.textContent
+		expect(line?.textContent?.replace(/\s+/g, ' ').trim()).toMatch(/·\s*Mar 20$/);
+		const parts = [...(line?.querySelectorAll('span.whitespace-nowrap') ?? [])].map(s =>
+			s.textContent?.trim()
 		);
-		expect(parts).toContain('· Mar 20');
+		expect(parts.at(-1)).toBe('Mar 20');
 		expect(parts.some(p => /(Mar|Feb) \d+, \d{4}/.test(p ?? ''))).toBe(false);
-		expect(parts.filter(p => p?.includes('·')).length).toBe(parts.length - 1);
+		expect(parts.filter(p => p?.endsWith(' ·')).length).toBe(parts.length - 1);
+		expect(parts.some(p => p?.startsWith('·'))).toBe(false);
 	});
 
 	test('ledger: sorted by amount, the rows run in one list with no month headings', () => {

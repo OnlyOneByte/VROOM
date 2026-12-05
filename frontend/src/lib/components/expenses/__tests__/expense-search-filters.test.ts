@@ -41,6 +41,7 @@ function renderFilters(options: RenderOptions = {}) {
 		expenses: EXPENSES,
 		category: options.category ?? '',
 		sort: options.sort ?? 'date-desc',
+		resultCount: 12,
 		onSearchChange,
 		onCategoryChange,
 		onSortChange,
@@ -49,20 +50,19 @@ function renderFilters(options: RenderOptions = {}) {
 	return { onSearchChange, onCategoryChange, onSortChange, onClearFilters };
 }
 
+async function renderOpen(options: RenderOptions = {}) {
+	const handlers = renderFilters(options);
+	await fireEvent.click(screen.getByRole('button', { name: /^Filters/ }));
+	await screen.findByRole('dialog', { name: 'Filters' });
+	return handlers;
+}
+
 function tagInput(): HTMLInputElement {
 	return screen.getByLabelText('Search tags') as HTMLInputElement;
 }
 
 function suggestionButtons(): string[] {
 	return screen.queryAllByRole('option').map(b => b.textContent?.trim() ?? '');
-}
-
-async function pickOption(trigger: HTMLElement, name: string): Promise<void> {
-	await fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
-	await fireEvent.pointerUp(trigger, { button: 0, pointerType: 'mouse' });
-	const option = await screen.findByRole('option', { name });
-	await fireEvent.pointerUp(option, { button: 0, pointerType: 'mouse' });
-	await fireEvent.click(option);
 }
 
 describe('ExpenseSearchFilters: search and clearing', () => {
@@ -96,9 +96,55 @@ describe('ExpenseSearchFilters: search and clearing', () => {
 	});
 });
 
+describe('ExpenseSearchFilters: the Filters sheet', () => {
+	test('before it opens, only the search box and the Filters button show', () => {
+		renderFilters();
+		expect(screen.getByRole('button', { name: 'Filters' })).toBeInTheDocument();
+		expect(screen.queryByRole('group', { name: 'Category' })).toBeNull();
+		expect(screen.queryByLabelText('Search tags')).toBeNull();
+	});
+
+	test('the button counts the category, the dates and each tag', () => {
+		renderFilters({
+			category: 'fuel',
+			filters: { startDate: '2026-01-01', tags: ['tolls', 'parking'] }
+		});
+		expect(screen.getByRole('button', { name: 'Filters · 4' })).toBeInTheDocument();
+	});
+
+	test('Clear resets the sheet filters but keeps the search', async () => {
+		const { onCategoryChange, onClearFilters } = await renderOpen({
+			searchTerm: 'oil',
+			category: 'fuel',
+			filters: { tags: ['tolls'] }
+		});
+		expect(screen.getByRole('button', { name: 'Remove tag tolls' })).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole('button', { name: /^Clear$/ }));
+		expect(onCategoryChange).toHaveBeenCalledWith('');
+		expect(onClearFilters).not.toHaveBeenCalled();
+		expect(screen.queryByRole('button', { name: 'Remove tag tolls' })).toBeNull();
+	});
+
+	test('Clear clears the date range too', async () => {
+		await renderOpen({ filters: { startDate: '2026-01-01', endDate: '2026-02-01' } });
+		expect(screen.getByRole('button', { name: 'Filters · 1' })).toBeInTheDocument();
+
+		await fireEvent.click(screen.getByRole('button', { name: /^Clear$/ }));
+
+		expect(screen.getByRole('button', { name: 'Filters' })).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: /^Clear$/ })).toBeDisabled();
+	});
+
+	test('Show N results closes the sheet', async () => {
+		await renderOpen();
+		await fireEvent.click(screen.getByRole('button', { name: 'Show 12 results' }));
+		await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: 'Filters' })).toBeNull());
+	});
+});
+
 describe('ExpenseSearchFilters: tag picking', () => {
 	test('focusing the tag box lists every unique tag from the expenses, sorted', async () => {
-		renderFilters();
+		await renderOpen();
 
 		await fireEvent.focus(tagInput());
 
@@ -106,7 +152,7 @@ describe('ExpenseSearchFilters: tag picking', () => {
 	});
 
 	test('typing narrows suggestions case-insensitively', async () => {
-		renderFilters();
+		await renderOpen();
 
 		await fireEvent.focus(tagInput());
 		await fireEvent.input(tagInput(), { target: { value: 'COMM' } });
@@ -115,7 +161,7 @@ describe('ExpenseSearchFilters: tag picking', () => {
 	});
 
 	test('clicking a suggestion selects it, removes it from suggestions and activates clearing', async () => {
-		renderFilters();
+		await renderOpen();
 
 		await fireEvent.focus(tagInput());
 		await fireEvent.click(screen.getByRole('option', { name: 'tolls' }));
@@ -127,7 +173,7 @@ describe('ExpenseSearchFilters: tag picking', () => {
 	});
 
 	test('Enter selects an exact case-insensitive match over the first suggestion', async () => {
-		renderFilters();
+		await renderOpen();
 
 		await fireEvent.focus(tagInput());
 		await fireEvent.input(tagInput(), { target: { value: 'TOLLS' } });
@@ -138,7 +184,7 @@ describe('ExpenseSearchFilters: tag picking', () => {
 	});
 
 	test('Enter on a partial term selects the first matching suggestion', async () => {
-		renderFilters();
+		await renderOpen();
 
 		await fireEvent.focus(tagInput());
 		await fireEvent.input(tagInput(), { target: { value: 'r' } });
@@ -148,7 +194,7 @@ describe('ExpenseSearchFilters: tag picking', () => {
 	});
 
 	test('Enter with no matching tag selects nothing', async () => {
-		renderFilters();
+		await renderOpen();
 
 		await fireEvent.input(tagInput(), { target: { value: 'nope' } });
 		await fireEvent.keyDown(tagInput(), { key: 'Enter' });
@@ -158,7 +204,7 @@ describe('ExpenseSearchFilters: tag picking', () => {
 	});
 
 	test('Backspace in an empty box removes the most recently selected tag', async () => {
-		renderFilters();
+		await renderOpen();
 
 		await fireEvent.focus(tagInput());
 		await fireEvent.click(screen.getByRole('option', { name: 'tolls' }));
@@ -170,7 +216,7 @@ describe('ExpenseSearchFilters: tag picking', () => {
 	});
 
 	test('Backspace with text in the box keeps the selected tags', async () => {
-		renderFilters();
+		await renderOpen();
 
 		await fireEvent.focus(tagInput());
 		await fireEvent.click(screen.getByRole('option', { name: 'tolls' }));
@@ -181,7 +227,7 @@ describe('ExpenseSearchFilters: tag picking', () => {
 	});
 
 	test('Escape hides the suggestion list', async () => {
-		renderFilters();
+		await renderOpen();
 
 		await fireEvent.focus(tagInput());
 		expect(suggestionButtons()).not.toHaveLength(0);
@@ -192,7 +238,7 @@ describe('ExpenseSearchFilters: tag picking', () => {
 	});
 
 	test('removing the only tag clears the active-filter state', async () => {
-		renderFilters();
+		await renderOpen();
 
 		await fireEvent.focus(tagInput());
 		await fireEvent.click(screen.getByRole('option', { name: 'tolls' }));
@@ -203,7 +249,7 @@ describe('ExpenseSearchFilters: tag picking', () => {
 	});
 
 	test('offers no Any/All switch and says every selected tag must match', async () => {
-		renderFilters();
+		await renderOpen();
 
 		await fireEvent.focus(tagInput());
 		await fireEvent.click(screen.getByRole('option', { name: 'tolls' }));
@@ -217,8 +263,8 @@ describe('ExpenseSearchFilters: tag picking', () => {
 });
 
 describe('ExpenseSearchFilters: category chips and sort', () => {
-	test('one chip per category plus All, with the current one pressed', () => {
-		renderFilters({ category: 'maintenance' });
+	test('one chip per category plus All, with the current one pressed', async () => {
+		await renderOpen({ category: 'maintenance' });
 		const chips = within(screen.getByRole('group', { name: 'Category' })).getAllByRole('button');
 		expect(chips.map(c => c.textContent?.trim())).toEqual([
 			'All',
@@ -235,23 +281,25 @@ describe('ExpenseSearchFilters: category chips and sort', () => {
 	});
 
 	test('a chip reports its category, and All reports none', async () => {
-		const { onCategoryChange } = renderFilters({ category: 'fuel' });
+		const { onCategoryChange } = await renderOpen({ category: 'fuel' });
 		await fireEvent.click(screen.getByRole('button', { name: 'Misc' }));
 		expect(onCategoryChange).toHaveBeenLastCalledWith('misc');
 		await fireEvent.click(screen.getByRole('button', { name: 'All' }));
 		expect(onCategoryChange).toHaveBeenLastCalledWith('');
 	});
 
-	test('each category chip is a 40px tap target', () => {
-		renderFilters({ category: '' });
+	test('each category chip is a 40px tap target', async () => {
+		await renderOpen({ category: '' });
 		expect(screen.getByRole('button', { name: 'All' })).toHaveClass('h-10');
 	});
 
-	test('the sort menu names the current order and reports a new one', async () => {
-		const { onSortChange } = renderFilters({ sort: 'date-desc' });
-		const trigger = screen.getByLabelText('Newest first, sort order');
-		expect(trigger).toHaveTextContent('Newest first');
-		await pickOption(trigger, 'Largest first');
+	test('the sort pills show the current order and report a new one', async () => {
+		const { onSortChange } = await renderOpen({ sort: 'date-desc' });
+		expect(screen.getByRole('button', { name: 'Newest first' })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
+		await fireEvent.click(screen.getByRole('button', { name: 'Largest first' }));
 		expect(onSortChange).toHaveBeenCalledWith('amount-desc');
 	});
 
@@ -262,6 +310,7 @@ describe('ExpenseSearchFilters: category chips and sort', () => {
 			expenses: EXPENSES,
 			category: '',
 			sort: 'date-desc',
+			resultCount: 0,
 			onSearchChange: vi.fn(),
 			onCategoryChange: vi.fn(),
 			onSortChange: vi.fn(),

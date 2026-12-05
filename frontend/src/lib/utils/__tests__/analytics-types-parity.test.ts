@@ -177,8 +177,7 @@ describe('analytics types parity with the backend', () => {
 		['AnalyticsQueryResult', 'AnalyticsQueryResponse', ROUTE_ADDED],
 		['BucketItems', 'AnalyticsBucketItems', ROUTE_ADDED],
 		['QueryCoverage', 'AnalyticsQueryCoverage', []],
-		['QuickStatsData', 'QuickStatsResponse', []],
-		['YearEndData', 'YearEndResponse', []]
+		['QuickStatsData', 'QuickStatsResponse', []]
 	])('the backend %s has the same shape as the frontend %s', (backendName, frontendName, extra) => {
 		const backend = interfaceFields(BACKEND, backendName);
 		const frontend = interfaceFields(FRONTEND, frontendName);

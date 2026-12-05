@@ -1,4 +1,14 @@
-import { and, count, eq, getTableColumns, inArray, max, ne, type Table } from 'drizzle-orm';
+import {
+  and,
+  count,
+  eq,
+  getTableColumns,
+  inArray,
+  isNotNull,
+  max,
+  ne,
+  type Table,
+} from 'drizzle-orm';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
@@ -50,6 +60,7 @@ import { logger } from '../../utils/logger';
 import { minorUnitScale } from '../../utils/money';
 import { ownedVehiclesScope } from '../../utils/vehicle-access';
 import { catalogModelMatchesMake } from '../../utils/vehicle-catalog';
+import { isReservedAccount } from '../auth/demo-account';
 import { DRIVER_COLORS } from '../drivers/repository';
 import { LOCAL_OCR_PROVIDER_ID } from '../providers/domains/vlm/registry';
 import { CAPABILITY_DOMAIN } from '../providers/resolve';
@@ -157,6 +168,8 @@ const clampShareLevel = (level: unknown): string =>
 
 type RestoreMode = 'replace' | 'merge' | 'preview';
 
+export type RestorePhase = 'downloading' | 'reading' | 'restoring' | 'photos';
+
 type ProviderScopedPrefs = Pick<
   typeof userPreferences.$inferSelect,
   'backupConfig' | 'storageConfig' | 'providerDefaults'
@@ -238,8 +251,10 @@ class RestoreService {
     userId: string,
     file: Buffer,
     mode: RestoreMode,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    onPhase?: (phase: RestorePhase) => void
   ): Promise<RestoreResponse> {
+    onPhase?.('reading');
     const currency = await this.accountCurrency(userId);
     const { data: parsedBackup, skippedPhotos } = this.withoutOrphanPhotos(
       await this.parseOrReject(file, currency)
@@ -250,6 +265,7 @@ class RestoreService {
       throw new ValidationError('Backup validation failed', validation.errors);
     }
 
+    onPhase?.('restoring');
     const result = await this.applyRestore(
       userId,
       parsedBackup,
@@ -260,6 +276,7 @@ class RestoreService {
     );
     const files = parsedBackup.metadata.photoFiles;
     if (mode === 'preview' || !files?.length) return result;
+    onPhase?.('photos');
     const photos = await stagePhotoRestore(userId, file, files).catch((error: unknown) => {
       logger.warn('The restored photos could not be staged for upload', { error });
       return undefined;
@@ -630,6 +647,24 @@ class RestoreService {
     return found;
   }
 
+  private async withoutArchived(
+    tx: AsyncHandle,
+    cars: Set<string>,
+    newCars: Set<string>,
+    merge: boolean
+  ): Promise<Set<string>> {
+    if (!merge) return cars;
+    const existing = [...cars].filter((id) => !newCars.has(id));
+    for (const batch of chunk(existing)) {
+      const rows = await tx
+        .select({ id: vehicles.id })
+        .from(vehicles)
+        .where(and(inArray(vehicles.id, batch), isNotNull(vehicles.archivedAt)));
+      for (const row of rows) cars.delete(row.id);
+    }
+    return cars;
+  }
+
   private async mineAmong(
     ...args: Parameters<RestoreService['ownersAmong']>
   ): Promise<Set<string>> {
@@ -682,10 +717,11 @@ class RestoreService {
       vehicleKind: isVehicleKind(row.vehicleKind) ? row.vehicleKind : 'car',
     }));
     const addedVehicles = await insert(vehicles, vehicleRows);
-    const carOk = await mine(vehicles, vehicles.id, vehicles.userId, vehicleRows, isOwner);
+    const newCars = idsOf(addedVehicles);
+    const carOwned = await mine(vehicles, vehicles.id, vehicles.userId, vehicleRows, isOwner);
+    const carOk = await this.withoutArchived(tx, new Set(carOwned), newCars, merge);
     const onCar = (row: Row): boolean => carOk.has(String(row.vehicleId));
     const ownCar = (owner: string): boolean => carOk.has(owner);
-    const newCars = idsOf(addedVehicles);
 
     const driverRows = gate(data.vehicleDrivers ?? [], onCar).map((driver) => ({
       ...driver,
@@ -765,9 +801,10 @@ class RestoreService {
       reminderVehicleIds.set(id, [...(reminderVehicleIds.get(id) ?? []), String(link.vehicleId)]);
     }
     const reminderRows = this.keepMemberAuthors(
-      gate(this.stampUserId(data.reminders, userId), (row) =>
-        (reminderVehicleIds.get(String(row.id)) ?? []).every((id) => carOk.has(id))
-      ),
+      gate(this.stampUserId(data.reminders, userId), (row) => {
+        const ids = reminderVehicleIds.get(String(row.id)) ?? [];
+        return ids.every((id) => carOwned.has(id)) && (ids.length === 0 || ids.some(ownCar));
+      }),
       consentedShares,
       (row) => reminderVehicleIds.get(String(row.id)) ?? ['']
     );
@@ -1087,6 +1124,7 @@ class RestoreService {
     };
     const email = inviteEmailOf(share);
     const inviteeId = email ? (inviteeByEmail.get(email) ?? null) : null;
+    if (isReservedAccount(email, inviteeId, share.sharedWithId)) return [];
     if (consented.has(shareConsentKey(String(share.vehicleId), String(share.sharedWithId)))) {
       const ownEmail = inviteeId !== null && inviteeId === share.sharedWithId;
       return [

@@ -8,7 +8,6 @@ import {
   computeEfficiencyPoint,
   computeMileageScore,
   computeMpgAndCostPerMile,
-  computePreviousYearComparison,
   computeRegularityScore,
   efficiencyRange,
   type FuelExpenseRow,
@@ -109,20 +108,6 @@ describe('computeMileageScore', () => {
   test('a healthy 3000–7000 mi interval scores 100; a tiny interval scores 0', () => {
     expect(computeMileageScore([{ mileage: 1000 }, { mileage: 6000 }])).toBe(100);
     expect(computeMileageScore([{ mileage: 1000 }, { mileage: 1100 }])).toBe(0);
-  });
-});
-
-describe('computePreviousYearComparison', () => {
-  test('a zero or negative prior-year total returns null (no divide-by-zero)', () => {
-    expect(computePreviousYearComparison(500, 0)).toBeNull();
-    expect(computePreviousYearComparison(500, -1)).toBeNull();
-  });
-
-  test('computes the year-over-year percentage change', () => {
-    expect(computePreviousYearComparison(1500, 1000)).toEqual({
-      totalSpent: 1000,
-      percentageChange: 50,
-    });
   });
 });
 

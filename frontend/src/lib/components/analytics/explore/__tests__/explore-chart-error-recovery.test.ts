@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import type { AnalyticsQueryResponse } from '#lib/types/index.ts';
 import { DEFAULT_EXPLORE, type ExploreQuery } from '../query-state';
 
@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({ lineRequested: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/state', () => ({ page: { url: new URL('https://vroom.test/analytics') } }));
-vi.mock('../explore-bar-chart.ts', () => ({ AppBarChart: () => {} }));
+vi.mock('../explore-bar-chart.ts', () => ({ PlainBarChart: () => {} }));
 vi.mock('../explore-line-chart.ts', () => {
 	mocks.lineRequested();
 	if (mocks.lineRequested.mock.calls.length === 1) throw new Error('chunk failed to load');
@@ -47,13 +47,16 @@ const props = (query: ExploreQuery) => ({
 });
 
 describe('a chart load error', () => {
-	test('clears once the background warm-up loads that chart', async () => {
+	test('clears once the warm-up started by using the tab loads that chart', async () => {
 		const { rerender } = render(ExploreTab, props(LINE));
 		expect(await screen.findByText("Couldn't load this chart")).toBeInTheDocument();
 
 		await rerender(props(DEFAULT_EXPLORE));
 		await waitFor(() => expect(screen.queryByText("Couldn't load this chart")).toBeNull());
-		await waitFor(() => expect(mocks.lineRequested).toHaveBeenCalledTimes(2), { timeout: 5000 });
+		await new Promise(r => setTimeout(r, 50));
+		expect(mocks.lineRequested).toHaveBeenCalledTimes(1);
+		await fireEvent.pointerDown(screen.getByRole('group', { name: 'Chart options' }));
+		await waitFor(() => expect(mocks.lineRequested).toHaveBeenCalledTimes(2));
 
 		await rerender(props(LINE));
 		await waitFor(() => expect(screen.queryByLabelText('Loading the chart')).toBeNull());

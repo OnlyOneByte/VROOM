@@ -1,6 +1,7 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { ArrowLeft, LoaderCircle } from '@lucide/svelte';
+	import { keepDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { Textarea } from '#lib/components/ui/textarea/index.ts';
@@ -17,6 +18,7 @@
 	import type { ReminderWithVehicles, Vehicle } from '#lib/types/index.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { ReminderFormState } from './reminder-form/reminder-form-state.svelte';
+	import { draftPresetFromQuery } from './reminder-form/reminder-form-model';
 	import {
 		SERVER_FIELD_ERRORS_TOAST,
 		serverFieldErrors
@@ -31,9 +33,10 @@
 		reminder?: ReminderWithVehicles | null;
 		vehicles: Vehicle[];
 		returnTo: string;
+		presetQuery?: string;
 	}
 
-	let { reminder = null, vehicles, returnTo }: Props = $props();
+	let { reminder = null, vehicles, returnTo, presetQuery = '' }: Props = $props();
 
 	const form = new ReminderFormState();
 	let formEl = $state<HTMLFormElement | null>(null);
@@ -47,8 +50,28 @@
 		const key = reminder?.reminder.id ?? 'new';
 		if (key === lastKey) return;
 		lastKey = key;
-		form.load(reminder, vehicles);
+		form.load(
+			reminder,
+			vehicles,
+			reminder ? {} : draftPresetFromQuery(new URLSearchParams(presetQuery), vehicles)
+		);
 	});
+
+	if (untrack(() => !reminder)) {
+		keepDraftOnBack({
+			id: 'reminder-form',
+			capture: () => $state.snapshot(form.values),
+			saving: () => form.isSubmitting,
+			restore: draft => {
+				const known = new Set(vehicles.map(v => v.id));
+				form.values = {
+					...draft,
+					selectedVehicleIds: draft.selectedVehicleIds.filter(id => known.has(id)),
+					splitAllocations: draft.splitAllocations.filter(split => known.has(split.vehicleId))
+				};
+			}
+		});
+	}
 
 	function leave() {
 		void gotoDynamic(returnTo);
@@ -96,7 +119,6 @@
 <FormLayout>
 	<div class="mb-6">
 		<PageHeader
-			variant="display"
 			title={isEdit ? 'Edit reminder' : 'New reminder'}
 			description={isEdit
 				? 'Change what this reminder does and when it’s due.'

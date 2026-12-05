@@ -3,8 +3,19 @@ import { render, waitFor } from '@testing-library/svelte';
 import type { ExpenseSummary, Vehicle } from '#lib/types/index.ts';
 import type { TimePeriod } from '#lib/constants/time-periods.ts';
 
-vi.mock('$app/navigation', () => ({ goto: vi.fn(() => Promise.resolve()) }));
+const nav = vi.hoisted(() => ({
+	url: new URL('http://localhost/dashboard'),
+	goto: vi.fn((_url: string, _options?: object) => Promise.resolve())
+}));
+vi.mock('$app/navigation', () => ({ goto: nav.goto }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
+vi.mock('$app/state', () => ({
+	page: {
+		get url() {
+			return nav.url;
+		}
+	}
+}));
 
 let heroProps: Record<string, unknown> = {};
 vi.mock('#lib/components/charts/index.ts', () => ({ AppBarChart: () => {} }));
@@ -79,9 +90,45 @@ function changePeriod(period: TimePeriod) {
 beforeEach(() => {
 	heroProps = {};
 	getExpenseSummary.mockReset();
+	nav.goto.mockClear();
+	nav.url = new URL('http://localhost/dashboard');
+	history.replaceState(null, '', '/dashboard');
 });
 
 describe('dashboard period switch', () => {
+	test('opens on the period the URL names, and a change replaces the URL', async () => {
+		getExpenseSummary.mockImplementation(({ period }: { period: TimePeriod }) =>
+			Promise.resolve(summaryOf(TOTALS[period]))
+		);
+		nav.url = new URL('http://localhost/dashboard?period=90d');
+		history.replaceState(null, '', '/dashboard?period=90d');
+		render(Page);
+
+		await waitFor(() => expect(heroProps['total']).toBe(90));
+		expect(heroProps['period']).toBe('90d');
+		changePeriod('1y');
+		expect(nav.goto).toHaveBeenLastCalledWith('/dashboard?period=1y', {
+			replace: true,
+			reset: false
+		});
+		changePeriod('30d');
+		expect(nav.goto).toHaveBeenLastCalledWith('/dashboard', { replace: true, reset: false });
+	});
+
+	test('a period that fails to load puts the URL back with the picker', async () => {
+		getExpenseSummary.mockImplementation(({ period }: { period: TimePeriod }) =>
+			period === '1y' ? Promise.reject(new Error('offline')) : Promise.resolve(summaryOf(30))
+		);
+		render(Page);
+		await waitFor(() => expect(heroProps['total']).toBe(30));
+
+		history.replaceState(null, '', '/dashboard?period=1y');
+		changePeriod('1y');
+
+		await waitFor(() => expect(heroProps['period']).toBe('30d'));
+		expect(nav.goto).toHaveBeenLastCalledWith('/dashboard', { replace: true, reset: false });
+	});
+
 	test('the hero opens on the last 30 days', async () => {
 		getExpenseSummary.mockImplementation(({ period }: { period: TimePeriod }) =>
 			Promise.resolve(summaryOf(TOTALS[period]))

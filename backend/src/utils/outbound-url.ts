@@ -8,6 +8,8 @@ import { firstRow } from '../db/first-row';
 import { users } from '../db/schema';
 import { ValidationError } from '../errors';
 import { resolverFor } from '../permissions/grants';
+import { extractErrorMessage } from './error-handling';
+import { logger } from './logger';
 
 type AddressClass = 'public' | 'private' | 'forbidden';
 
@@ -182,9 +184,9 @@ function splitPort(entry: string): { target: string; port?: string } | null {
   return { target, port };
 }
 
-function parseRule(entry: string): PrivateTargetRule {
+function parseRule(entry: string, source: string): PrivateTargetRule {
   const invalid = new Error(
-    `PRIVATE_PROVIDER_ENDPOINTS entry "${entry}" must be a host, IP address or CIDR range with an optional :port, or "allow" on its own`
+    `${source} "${entry}" must be a host, IP address or CIDR range with an optional :port, or "allow" on its own`
   );
   const split = splitPort(entry.toLowerCase());
   if (!split) throw invalid;
@@ -199,14 +201,56 @@ function parseRule(entry: string): PrivateTargetRule {
   return { host: split.target, port };
 }
 
-export function parsePrivateEndpointPolicy(allow: string, block: boolean): PrivateEndpointPolicy {
+export function parsePrivateEndpointPolicy(
+  allow: string,
+  block: boolean,
+  source = 'PRIVATE_PROVIDER_ENDPOINTS entry'
+): PrivateEndpointPolicy {
   if (block) return BLOCK_PRIVATE;
   const entries = allow
     .split(',')
     .map((entry) => entry.trim())
     .filter(Boolean);
   if (entries.length === 1 && entries[0]?.toLowerCase() === 'allow') return ALLOW_PRIVATE;
-  return { allowAll: false, rules: entries.map(parseRule) };
+  return { allowAll: false, rules: entries.map((entry) => parseRule(entry, source)) };
+}
+
+export function parsePrivateAllowlist(entries: readonly string[]): PrivateEndpointPolicy {
+  return parsePrivateEndpointPolicy(entries.join(','), false, 'Private network entry');
+}
+
+let storedAllowlist: { entries: readonly string[]; policy: PrivateEndpointPolicy } | null = null;
+
+export function useStoredPrivateAllowlist(entries: readonly string[] | null): void {
+  if (entries === null) {
+    storedAllowlist = null;
+    return;
+  }
+  try {
+    storedAllowlist = { entries, policy: parsePrivateAllowlist(entries) };
+  } catch (error) {
+    logger.warn('The saved private network list is not valid, so no private address is allowed', {
+      message: extractErrorMessage(error),
+    });
+    storedAllowlist = { entries, policy: BLOCK_PRIVATE };
+  }
+}
+
+export function storedPrivateAllowlist(): readonly string[] | null {
+  return storedAllowlist?.entries ?? null;
+}
+
+export function privateAllowlistLockedBy(): string | null {
+  return CONFIG.privateProviderEndpoints.lockedBy ?? null;
+}
+
+export function privateAllowlistLocked(): boolean {
+  return privateAllowlistLockedBy() !== null;
+}
+
+function defaultAllowPolicy(): PrivateEndpointPolicy {
+  if (privateAllowlistLocked() || !storedAllowlist) return ALLOW_PRIVATE;
+  return storedAllowlist.policy;
 }
 
 let cachedPolicy: { key: string; policy: PrivateEndpointPolicy } | null = null;
@@ -223,7 +267,7 @@ async function hasSecondAccount(): Promise<boolean> {
 export async function privateEndpointPolicy(): Promise<PrivateEndpointPolicy> {
   const { allow, block } = CONFIG.privateProviderEndpoints;
   if (!block && allow.trim() === '') {
-    return (await hasSecondAccount()) ? BLOCK_PRIVATE : ALLOW_PRIVATE;
+    return (await hasSecondAccount()) ? BLOCK_PRIVATE : defaultAllowPolicy();
   }
   const key = `${block}|${allow}`;
   if (cachedPolicy?.key !== key) {
@@ -272,7 +316,7 @@ export async function privateEndpointPolicyFor(ownerId: string): Promise<Private
   if (block) return BLOCK_PRIVATE;
   if (CONFIG.adminEmails.length === 0) return privateEndpointPolicy();
   if (!(await isNetworkAdmin(ownerId))) return ADMIN_ONLY_PRIVATE;
-  return allow.trim() === '' ? ALLOW_PRIVATE : privateEndpointPolicy();
+  return allow.trim() === '' ? defaultAllowPolicy() : privateEndpointPolicy();
 }
 
 function normalizedHost(hostname: string): string {

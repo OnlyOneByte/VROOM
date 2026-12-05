@@ -48,5 +48,6 @@ export function ownedScope(userId: string, vehicleIds: readonly string[]): Reada
     hideFinancials: false,
     seesTrips: true,
     seesDrivers: true,
+    archived: false,
   }));
 }

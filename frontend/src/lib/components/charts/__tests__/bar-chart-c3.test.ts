@@ -150,6 +150,28 @@ describe('C3 bar columns', () => {
 		expect(seen.labels.map(label => label['value'])).toEqual(['$751']);
 	});
 
+	test('an in-progress period is washed out and says it is a total so far', async () => {
+		await mount({ ...SINGLE, partial: new Date(2026, 7, 1) });
+		expect(seen.bars).toHaveLength(1);
+		expect(seen.bars[0]).toMatchObject({ data: MONTHS[2], y: 'amount', fill: 'var(--card)' });
+		expect(seen.bars[0]?.['fillOpacity']).toBeGreaterThan(0);
+		expect(screen.getByText(/Aug 2026 is still in progress/)).toBeInTheDocument();
+		expect(screen.getByRole('img', { name: /Aug 2026 \(so far\)/ })).toBeInTheDocument();
+	});
+
+	test('the note can name the period, such as a week, and a monthly table keeps its Month header', async () => {
+		await mount({ ...SINGLE, partial: new Date(2026, 7, 1), partialName: 'The week of Aug 1' });
+		expect(screen.getByText(/The week of Aug 1 is still in progress/)).toBeInTheDocument();
+		screen.getByRole('button', { name: 'Table' }).click();
+		expect(await screen.findByRole('columnheader', { name: 'Month' })).toBeInTheDocument();
+	});
+
+	test('with no in-progress period nothing is washed out and there is no note', async () => {
+		await mount(SINGLE);
+		expect(seen.bars).toHaveLength(0);
+		expect(screen.queryByText(/still in progress/)).toBeNull();
+	});
+
 	test('a current month with no value gets no label', async () => {
 		const data = [...MONTHS, { date: new Date(2026, 8, 1), amount: null }];
 		await mount({ ...SINGLE, data, current: new Date(2026, 8, 1) });
@@ -250,23 +272,20 @@ describe('C3 bar columns', () => {
 		expect(fit(scale)).toEqual(['Jan ’26', 'Jul ’26']);
 	});
 
-	test('a stack rounds only the top segment that has a value', async () => {
+	test('a stack leaves rounding to its own columns: layerchart gets square bars and plain series', async () => {
+		const series = [
+			{ key: 'fuel', label: 'Fuel', color: 'var(--chart-1)' },
+			{ key: 'upkeep', label: 'Upkeep', color: 'var(--chart-2)' }
+		];
 		await mount({
 			...SINGLE,
 			y: undefined,
 			seriesLayout: 'stack',
 			data: [{ date: new Date(2026, 5, 1), fuel: 700, upkeep: 0 }],
-			series: [
-				{ key: 'fuel', label: 'Fuel', color: 'var(--chart-1)' },
-				{ key: 'upkeep', label: 'Upkeep', color: 'var(--chart-2)' }
-			]
+			series
 		});
 		expect(barsConfig()['rounded']).toBe('none');
-		const series = seen.chart?.['series'] as Array<{ props: { rounded: (row: Props) => string } }>;
-		const row = { fuel: 700, upkeep: 0 };
-		expect(series[0]?.props.rounded(row)).toBe('top');
-		expect(series[1]?.props.rounded(row)).toBe('top');
-		expect(series[0]?.props.rounded({ fuel: 700, upkeep: 40 })).toBe('none');
+		expect(seen.chart?.['series']).toEqual(series);
 	});
 
 	test('several series with no layout are grouped, never drawn over each other', async () => {
@@ -280,6 +299,23 @@ describe('C3 bar columns', () => {
 			]
 		});
 		expect(seen.chart?.['seriesLayout']).toBe('group');
+	});
+
+	test('grouped bars are not washed out, so they carry no "lighter" note', async () => {
+		const june = new Date(2026, 5, 1);
+		await mount({
+			...SINGLE,
+			y: ['fuel', 'upkeep'],
+			data: [{ date: june, fuel: 700, upkeep: 40 }],
+			series: [
+				{ key: 'fuel', label: 'Fuel', color: 'var(--chart-1)' },
+				{ key: 'upkeep', label: 'Upkeep', color: 'var(--chart-2)' }
+			],
+			partial: june
+		});
+		expect(seen.bars).toHaveLength(0);
+		expect(screen.queryByText(/still in progress/)).toBeNull();
+		expect(screen.getByRole('img', { name: /Jun 2026 \(so far\)/ })).toBeInTheDocument();
 	});
 
 	test('a chosen layout is passed through, and one series keeps the default', async () => {

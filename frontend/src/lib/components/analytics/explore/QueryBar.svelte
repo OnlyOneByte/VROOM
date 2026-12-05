@@ -158,7 +158,7 @@
 {#snippet chip(menu: Menu, prefix: string, text: string, body: Snippet)}
 	<!-- shortcut: a plain disclosure, not the kit Popover, whose floating-ui adds ~13 KB to the /analytics first view; switch once that cost leaves the route. -->
 	<div
-		class="relative max-w-full"
+		class="max-w-full shrink-0 sm:relative"
 		data-chip-menu
 		role="presentation"
 		onkeydown={e => e.key === 'Escape' && open === menu && closeMenu(e.currentTarget)}
@@ -181,7 +181,7 @@
 			<div
 				id="explore-menu-{menu}"
 				style:max-height="{menuMax}px"
-				class="absolute top-full z-50 mt-1 w-64 max-w-[calc(100vw-2rem)] space-y-4 overflow-y-auto rounded-[var(--r-lg)] border bg-popover p-3 text-popover-foreground shadow-[var(--shadow-pop)] {alignEnd
+				class="absolute top-full z-50 mt-1 w-64 max-w-[calc(100vw-2rem)] space-y-4 max-sm:inset-x-4 max-sm:w-auto max-sm:max-w-none overflow-y-auto rounded-[var(--r-lg)] border bg-popover p-3 text-popover-foreground shadow-[var(--shadow-pop)] {alignEnd
 					? 'right-0'
 					: 'left-0'}"
 			>
@@ -238,36 +238,44 @@
 	}}
 />
 
-<div
-	bind:this={bar}
-	class="flex flex-wrap items-center gap-2"
-	role="group"
-	aria-label="Chart options"
->
-	{@render chip('metric', 'Metric', metricText, metricMenu)}
-	{@render chip('per', 'By', labelOf(EXPLORE_INTERVALS, query.per), perMenu)}
-	{@render chip('split', 'Split by', labelOf(EXPLORE_SPLITS, query.split), splitMenu)}
-	{@render chip(
-		'compare',
-		'Compare',
-		query.compare === 'none' ? 'None' : labelOf(EXPLORE_COMPARES, query.compare),
-		compareMenu
-	)}
-	{@render filters?.()}
-	<Button variant="outline" class="h-10 gap-1.5 rounded-full px-4" onclick={copyLink}>
-		{#if copied === 'done'}
-			<Check class="h-4 w-4" aria-hidden="true" />
-		{:else}
-			<Share2 class="h-4 w-4" aria-hidden="true" />
-		{/if}
-		{copied === 'done' ? 'Link copied' : copied === 'failed' ? "Couldn't copy" : 'Copy link'}
-	</Button>
-	{#if !isDefault}
-		<Button variant="ghost" class="h-10 rounded-full" onclick={reset}>
-			<RotateCcw class="mr-1 h-4 w-4" aria-hidden="true" />
-			Reset
+<div class="relative max-sm:-mx-4">
+	<div
+		bind:this={bar}
+		class="flex items-center gap-2 max-sm:snap-x max-sm:overflow-x-auto max-sm:px-4 max-sm:py-1 max-sm:[scrollbar-width:none] max-sm:[&>*>button]:shrink-0 max-sm:[&>*>button]:snap-start max-sm:[&>*>button]:scroll-ml-4 max-sm:[&>button]:shrink-0 max-sm:[&>button]:snap-start max-sm:[&>button]:scroll-ml-4 sm:flex-wrap"
+		role="group"
+		aria-label="Chart options"
+	>
+		{@render chip('metric', 'Metric', metricText, metricMenu)}
+		{@render chip('per', 'By', labelOf(EXPLORE_INTERVALS, query.per), perMenu)}
+		{@render chip('split', 'Split by', labelOf(EXPLORE_SPLITS, query.split), splitMenu)}
+		{@render chip(
+			'compare',
+			'Compare',
+			query.compare === 'none' ? 'None' : labelOf(EXPLORE_COMPARES, query.compare),
+			compareMenu
+		)}
+		{@render filters?.()}
+		<Button
+			variant="outline"
+			class="relative h-10 gap-1.5 rounded-full px-4 {copied ? '' : 'max-sm:w-10 max-sm:px-0'}"
+			onclick={copyLink}
+		>
+			{#if copied === 'done'}
+				<Check class="h-4 w-4" aria-hidden="true" />
+			{:else}
+				<Share2 class="h-4 w-4" aria-hidden="true" />
+			{/if}
+			<span class={copied ? '' : 'max-sm:sr-only'}>
+				{copied === 'done' ? 'Link copied' : copied === 'failed' ? "Couldn't copy" : 'Copy link'}
+			</span>
 		</Button>
-	{/if}
+		{#if !isDefault}
+			<Button variant="ghost" class="h-10 rounded-full" onclick={reset}>
+				<RotateCcw class="mr-1 h-4 w-4" aria-hidden="true" />
+				Reset
+			</Button>
+		{/if}
+	</div>
 	<span class="sr-only" aria-live="polite">
 		{copied === 'done' ? 'Link copied' : copied === 'failed' ? "Couldn't copy the link" : ''}
 	</span>

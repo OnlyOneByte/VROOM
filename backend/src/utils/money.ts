@@ -100,7 +100,7 @@ const INSURANCE_TERM_MONEY_FIELDS = [
   'paymentAmount',
 ] as const;
 const INSURANCE_CLAIM_MONEY_FIELDS = ['payoutAmount'] as const;
-const VEHICLE_MONEY_FIELDS = ['purchasePrice'] as const;
+const VEHICLE_MONEY_FIELDS = ['purchasePrice', 'salePrice'] as const;
 const REMINDER_MONEY_FIELDS = ['expenseAmount'] as const;
 
 export const expenseFromApi = <T extends object>(row: T, scale: number) =>

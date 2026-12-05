@@ -4,6 +4,7 @@
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.ts';
 	import { vlmApi, type ReceiptDraft } from '#lib/services/vlm-api.ts';
 	import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { readFlag, setFlag } from '#lib/utils/local-flag.ts';
 
 	interface Props {
 		onDraft: (_draft: ReceiptDraft, _image: File) => void;
@@ -20,9 +21,7 @@
 
 	function onScanClick() {
 		errorMessage = null;
-		const disclosed =
-			typeof localStorage !== 'undefined' && localStorage.getItem(DISCLOSURE_KEY) === '1';
-		if (!disclosed) {
+		if (!readFlag(DISCLOSURE_KEY)) {
 			showDisclosure = true;
 			return;
 		}
@@ -30,11 +29,7 @@
 	}
 
 	function acknowledgeDisclosure() {
-		try {
-			localStorage.setItem(DISCLOSURE_KEY, '1');
-		} catch {
-			// localStorage throws when storage is unavailable (private mode, blocked site data).
-		}
+		setFlag(DISCLOSURE_KEY);
 		showDisclosure = false;
 		fileInput?.click();
 	}
@@ -94,7 +89,7 @@
 
 	<Button
 		type="button"
-		variant="outline"
+		variant="ghost"
 		class="h-10 rounded-full px-3"
 		onclick={onScanClick}
 		disabled={isScanning}

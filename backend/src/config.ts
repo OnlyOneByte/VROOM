@@ -104,8 +104,10 @@ export function parseSchedulerInterval(raw: string | undefined): number {
   return wholeNumberSetting('REMINDER_SCHEDULER_INTERVAL_MINUTES', raw, 60, [0, 60]);
 }
 
+export const BACKUP_MAX_PHOTO_MB_CEILING = 3072;
+
 export function parseBackupPhotoBudgetMb(raw: string | undefined): number {
-  return wholeNumberSetting('BACKUP_MAX_PHOTO_MB', raw, 1024, [0, 3072]);
+  return wholeNumberSetting('BACKUP_MAX_PHOTO_MB', raw, 1024, [0, BACKUP_MAX_PHOTO_MB_CEILING]);
 }
 
 export function parseSchedulerStartHour(raw: string | undefined): number {
@@ -122,6 +124,27 @@ export function parseShareInvitesPerHour(raw: string | undefined): number {
 
 export function parseShareOpenInvitesPerVehicle(raw: string | undefined): number {
   return wholeNumberSetting('SHARE_OPEN_INVITES_PER_VEHICLE', raw, 10, [1, 10_000]);
+}
+
+const OFF_VALUES = new Set(['', '0', 'false', 'no', 'off']);
+
+export function parseBlockPrivateEndpoints(raw: string | undefined): boolean {
+  return !OFF_VALUES.has((raw ?? '').trim().toLowerCase());
+}
+
+const LIMIT_STORE_SCHEMES = new Set(['redis:', 'rediss:', 'valkey:', 'valkeys:']);
+
+export function isLimitStoreUrl(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return LIMIT_STORE_SCHEMES.has(url.protocol) && url.hostname !== '';
+  } catch {
+    return false;
+  }
+}
+
+export function isLimitStorePrefix(raw: string): boolean {
+  return /^[A-Za-z0-9:._-]{1,64}$/.test(raw);
 }
 
 const envSchema = z.object({
@@ -179,10 +202,7 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((val) => val === '1' || val === 'true'),
-  BLOCK_PRIVATE_PROVIDER_ENDPOINTS: z
-    .string()
-    .optional()
-    .transform((val) => val === '1' || val === 'true'),
+  BLOCK_PRIVATE_PROVIDER_ENDPOINTS: z.string().optional().transform(parseBlockPrivateEndpoints),
   PRIVATE_PROVIDER_ENDPOINTS: z.string().optional(),
   ADMIN_EMAILS: z
     .string()
@@ -197,6 +217,22 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((val) => val === '1' || val === 'true'),
+  RATE_LIMIT_STORE_URL: z
+    .string()
+    .optional()
+    .transform((val) => val?.trim() || undefined)
+    .refine((val) => val === undefined || isLimitStoreUrl(val), {
+      message:
+        'RATE_LIMIT_STORE_URL must be a redis://, rediss://, valkey:// or valkeys:// URL with a host; percent-encode special characters in the password',
+    }),
+  RATE_LIMIT_STORE_PREFIX: z
+    .string()
+    .optional()
+    .transform((val) => val?.trim() || 'vroom:')
+    .refine(isLimitStorePrefix, {
+      message:
+        'RATE_LIMIT_STORE_PREFIX must be 1-64 letters, digits, colons, dots, dashes or underscores',
+    }),
   DEMO_MODE: z
     .string()
     .optional()
@@ -332,6 +368,18 @@ const getDefaultCorsOrigins = (environment: Environment): string[] => {
   ];
 };
 
+function isPresent(value: string | undefined): boolean {
+  return value !== undefined && value.trim() !== '';
+}
+
+export function privateListLockedBy(
+  vars: Record<string, string | undefined>
+): 'BLOCK_PRIVATE_PROVIDER_ENDPOINTS' | 'PRIVATE_PROVIDER_ENDPOINTS' | null {
+  if (isPresent(vars.BLOCK_PRIVATE_PROVIDER_ENDPOINTS)) return 'BLOCK_PRIVATE_PROVIDER_ENDPOINTS';
+  if (isPresent(vars.PRIVATE_PROVIDER_ENDPOINTS)) return 'PRIVATE_PROVIDER_ENDPOINTS';
+  return null;
+}
+
 export const CONFIG = {
   env: env.NODE_ENV as Environment,
   version: packageJson.version,
@@ -340,10 +388,15 @@ export const CONFIG = {
   privateProviderEndpoints: {
     block: env.BLOCK_PRIVATE_PROVIDER_ENDPOINTS,
     allow: env.PRIVATE_PROVIDER_ENDPOINTS ?? '',
+    lockedBy: privateListLockedBy(process.env),
   },
   adminEmails: env.ADMIN_EMAILS,
   disableRateLimit: env.DISABLE_RATE_LIMIT && (env.NODE_ENV as Environment) !== 'production',
-  demo: { enabled: env.DEMO_MODE, sessionDuration: 60 * 60 * 1000 },
+  demo: {
+    enabled: env.DEMO_MODE,
+    locked: isPresent(process.env.DEMO_MODE),
+    sessionDuration: 60 * 60 * 1000,
+  },
   server: { port: env.PORT, host: env.HOST },
   encryption: {
     providerKey: env.PROVIDER_ENCRYPTION_KEY,
@@ -405,7 +458,7 @@ export const CONFIG = {
   localOcr: { enabled: env.LOCAL_OCR === 'on' },
   communityStats: {
     mode: env.COMMUNITY_STATS,
-    enabled: env.COMMUNITY_STATS !== 'off' && env.NODE_ENV !== 'test',
+    modeLocked: isPresent(process.env.COMMUNITY_STATS),
     minGroup: env.COMMUNITY_STATS_MIN_GROUP,
     refreshIntervalMs: 24 * 60 * 60 * 1000,
     releasePeriodMs: 30 * 24 * 60 * 60 * 1000,
@@ -430,6 +483,9 @@ export const CONFIG = {
   },
   rateLimit: {
     cleanupInterval: 60_000,
+    storeUrl: env.RATE_LIMIT_STORE_URL,
+    storePrefix: env.RATE_LIMIT_STORE_PREFIX,
+    storeTimeoutMs: 500,
     trustedProxyIps: env.TRUSTED_PROXY_IPS,
     trustedClientIpHeader: env.TRUSTED_CLIENT_IP_HEADER,
     maxTrackedKeys: 100_000,
@@ -479,6 +535,7 @@ export const CONFIG = {
       vinMaxLength: SHARED_LIMITS.vehicle.vinMaxLength,
       maxOdometerReading: 10_000_000,
       maxPurchasePrice: 10_000_000,
+      archiveNoteMaxLength: 500,
     },
     expense: {
       descriptionMaxLength: 500,

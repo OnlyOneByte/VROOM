@@ -1,7 +1,24 @@
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { clearToasts, TOAST_CLEARANCE } from '../toast-clearance';
 
 const HEIGHT = '--sticky-actions-height';
+const observed: Array<() => void> = [];
+
+class InitialObservation {
+	constructor(private readonly callback: () => void) {}
+	observe() {
+		observed.push(this.callback);
+	}
+	disconnect() {}
+}
+
+function deliverObservations() {
+	for (const callback of observed.splice(0)) callback();
+}
+
+beforeEach(() => {
+	vi.stubGlobal('ResizeObserver', InitialObservation);
+});
 
 function bar(position: string, height: number): HTMLElement {
 	const node = document.createElement('div');
@@ -13,11 +30,14 @@ function bar(position: string, height: number): HTMLElement {
 
 afterEach(() => {
 	document.body.innerHTML = '';
+	vi.unstubAllGlobals();
 });
 
 describe('clearToasts', () => {
 	test('a sticky action bar lifts toasts above its height, and its removal drops them back', () => {
 		const action = clearToasts(bar('sticky', 128));
+		expect(document.documentElement.style.getPropertyValue(HEIGHT)).toBe('');
+		deliverObservations();
 		expect(document.documentElement.style.getPropertyValue(HEIGHT)).toBe('128px');
 		action.destroy();
 		expect(document.documentElement.style.getPropertyValue(HEIGHT)).toBe('');
@@ -25,6 +45,7 @@ describe('clearToasts', () => {
 
 	test('a bar that is not sticky at this width adds no clearance', () => {
 		const action = clearToasts(bar('static', 128));
+		deliverObservations();
 		expect(document.documentElement.style.getPropertyValue(HEIGHT)).toBe('0px');
 		action.destroy();
 	});

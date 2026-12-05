@@ -115,23 +115,13 @@ describe('ModelProvidersCard', () => {
 			history.replaceState(null, '', location.pathname);
 		});
 
-		test('scrolls to and focuses the assistant card only after its providers load', async () => {
-			let finish: (list: UserProviderInfo[]) => void = () => {};
-			getProviders.mockImplementation(domain =>
-				domain === 'llm' ? new Promise(r => (finish = r)) : Promise.resolve([])
-			);
+		test('the assistant card is the #assistant-providers target, and leaves landing to the settings layout so Back never jumps', async () => {
 			history.replaceState(null, '', '#assistant-providers');
-			render(ModelProvidersCard, { props: { domain: 'vlm' } });
 			render(ModelProvidersCard, { props: { domain: 'llm' } });
+			await screen.findByText('No assistant provider yet');
 			await settle();
+			expect(document.getElementById('assistant-providers')).not.toBeNull();
 			expect(scrollIntoView).not.toHaveBeenCalled();
-
-			finish([]);
-
-			await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
-			const card = document.getElementById('assistant-providers');
-			expect(scrollIntoView.mock.contexts[0]).toBe(card);
-			expect(card).toHaveFocus();
 		});
 
 		test('without the hash, nothing scrolls', async () => {
@@ -256,11 +246,9 @@ describe('ModelProvidersCard', () => {
 		getProviders.mockRejectedValue('boom');
 		render(ModelProvidersCard, { props: { domain: 'vlm' } });
 
-		expect(
-			await screen.findByText(
-				`Couldn't load your receipt-scanning providers. ${UNEXPECTED_FAILURE_MESSAGE}`
-			)
-		).toBeInTheDocument();
+		const alert = await screen.findByRole('alert');
+		expect(alert).toHaveTextContent("Couldn't load your receipt-scanning providers");
+		expect(alert).toHaveTextContent(UNEXPECTED_FAILURE_MESSAGE);
 	});
 
 	test('a load failure offers a 40px Retry that reloads the list', async () => {
@@ -286,7 +274,7 @@ describe('ModelProvidersCard', () => {
 		await fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
 
 		await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toHaveFocus());
-		expect(screen.getByRole('alert')).toHaveTextContent("Couldn't load your assistant providers.");
+		expect(screen.getByRole('alert')).toHaveTextContent("Couldn't load your assistant providers");
 		expect(getProviders).toHaveBeenCalledTimes(2);
 	});
 
@@ -294,9 +282,7 @@ describe('ModelProvidersCard', () => {
 		getProviders.mockRejectedValue(new ApiError('boom', 500));
 		render(ModelProvidersCard, { props: { domain: 'llm' } });
 
-		expect(
-			await screen.findByText(`Couldn't load your assistant providers. ${SERVER_FAILURE_MESSAGE}`)
-		).toBeInTheDocument();
+		expect(await screen.findByText(SERVER_FAILURE_MESSAGE)).toBeInTheDocument();
 		expect(screen.queryByText(/boom/)).toBeNull();
 	});
 });

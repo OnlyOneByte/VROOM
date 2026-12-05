@@ -84,16 +84,14 @@
 	</div>
 {:else}
 	<div class="space-y-2">
-		<Label id="category-label" class={quick ? 'sr-only' : ''}>Category *</Label>
+		<Label id="category-label">Category *</Label>
 		<RadioGroup
 			{value}
 			onValueChange={next => {
 				if (next && next !== value) onSelect(next);
 			}}
 			orientation="horizontal"
-			class="flex flex-wrap gap-2 rounded-lg outline-none {quick
-				? 'justify-center'
-				: ''} focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-offset-2 ring-offset-background"
+			class="flex flex-wrap gap-2 rounded-lg outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-offset-2 ring-offset-background"
 			tabindex={-1}
 			aria-labelledby="category-label"
 			aria-invalid={showError ? 'true' : undefined}
@@ -106,10 +104,12 @@
 					value={category.value}
 					disabled={disabledValues.includes(category.value)}
 					aria-describedby="category-{category.value}-description"
-					class="inline-flex h-10 items-center gap-1.5 rounded-full border px-3.5 text-sm font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 {quick
-						? 'sm:h-11'
-						: ''} {checked
-						? 'border-primary bg-primary text-primary-foreground'
+					class="inline-flex h-10 items-center gap-1.5 rounded-full border px-3.5 text-sm font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed {disabledValues.includes(
+						category.value
+					)
+						? 'opacity-50'
+						: ''} {quick ? 'sm:h-11' : ''} {checked
+						? 'border-accent-ink bg-accent-fill/15 text-foreground ring-1 ring-accent-ink'
 						: 'border-input bg-background text-foreground hover:bg-accent hover:text-accent-foreground'} {showError
 						? 'border-destructive'
 						: ''}"

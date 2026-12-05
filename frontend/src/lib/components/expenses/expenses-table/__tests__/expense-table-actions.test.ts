@@ -60,17 +60,17 @@ describe('deleteExpenseRecord', () => {
 		vi.mocked(expenseApi.deleteSplitExpense).mockReset().mockResolvedValue(undefined);
 	});
 
-	test('deletes a standalone expense by its own id', async () => {
+	test('deletes a standalone expense by its own id, in a request that outlives the page', async () => {
 		await deleteExpenseRecord(expense({ id: 'solo' }));
 
-		expect(expenseApi.deleteExpense).toHaveBeenCalledWith('solo');
+		expect(expenseApi.deleteExpense).toHaveBeenCalledWith('solo', { keepalive: true });
 		expect(expenseApi.deleteSplitExpense).not.toHaveBeenCalled();
 	});
 
 	test('deletes the whole split through its group id, never a single sibling', async () => {
 		await deleteExpenseRecord(expense({ id: 'sibling', groupId: 'grp' }));
 
-		expect(expenseApi.deleteSplitExpense).toHaveBeenCalledWith('grp');
+		expect(expenseApi.deleteSplitExpense).toHaveBeenCalledWith('grp', { keepalive: true });
 		expect(expenseApi.deleteExpense).not.toHaveBeenCalled();
 	});
 

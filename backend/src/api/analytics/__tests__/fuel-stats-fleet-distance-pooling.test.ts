@@ -391,40 +391,6 @@ describe('fleet-wide fuel-stats pools per-vehicle distance by raw summation', ()
     expect(a?.fuelEfficiency).not.toBe(100);
   });
 
-  test('year-end efficiencyTrend, avgEfficiency and totalDistance convert each vehicle before pooling on a MIXED mi/gal+km/L fleet', async () => {
-    await seedUser(testDb.sql, USER);
-    await seedVehicle(testDb.sql, VEH_A);
-    await seedVehicle(testDb.sql, VEH_B);
-    await testDb.sql.run('UPDATE vehicles SET unit_preferences = ? WHERE id = ?', [
-      JSON.stringify({ distanceUnit: 'kilometers', volumeUnit: 'liters', chargeUnit: 'kwh' }),
-      VEH_B.id,
-    ]);
-    const jan = (day: number) => new Date(Date.UTC(2024, 0, day));
-    const fuelOn = (id: string, vid: string, mileage: number, vol: number, day: number) => ({
-      id,
-      vehicleId: vid,
-      category: 'fuel',
-      expenseAmount: 50,
-      date: jan(day),
-      mileage,
-      volume: vol,
-      fuelType: 'Regular',
-      missedFillup: false,
-    });
-    await seedExpense(testDb.sql, fuelOn('a1', VEH_A.id, 10_000, 10, 5));
-    await seedExpense(testDb.sql, fuelOn('a2', VEH_A.id, 10_300, 10, 10));
-    await seedExpense(testDb.sql, fuelOn('b1', VEH_B.id, 50_000, 8, 6));
-    await seedExpense(testDb.sql, fuelOn('b2', VEH_B.id, 50_320, 8, 11));
-
-    const ye = await repo.getYearEnd(USER.id, 2024);
-    const expectedAvg = (300 + 320 / 1.609344) / (10 + 8 / 3.785411784);
-
-    expect(ye.avgEfficiency).toBeCloseTo(expectedAvg, 1);
-    expect(ye.efficiencyTrend).toHaveLength(1);
-    expect(ye.efficiencyTrend[0]?.efficiency).toBeCloseTo(expectedAvg, 1);
-    expect(ye.totalDistance).toBeCloseTo(300 + 320 / 1.609344, 1);
-  });
-
   test('summary converts the same as the standalone getters on a MIXED fleet', async () => {
     await seedUser(testDb.sql, USER);
     await seedVehicle(testDb.sql, VEH_A);
@@ -504,37 +470,6 @@ describe('fleet-wide fuel-stats pools per-vehicle distance by raw summation', ()
     expect(summary.quickStats.costPerDistance).toBeCloseTo(300 / 1000, 9);
     expect(stats.averageCost.costPerDistance).toBeCloseTo(300 / 1000, 9);
     expect(summary.fuelStats.averageCost.costPerDistance).toBeCloseTo(300 / 1000, 9);
-  });
-
-  test('year-end cost per distance leaves out the spending of a vehicle with no distance', async () => {
-    await seedUser(testDb.sql, USER);
-    await seedVehicle(testDb.sql, VEH_A);
-    await seedVehicle(testDb.sql, VEH_B);
-    const at = (
-      id: string,
-      vehicleId: string,
-      mileage: number | null,
-      amount: number,
-      day: number
-    ) => ({
-      ...fillup(id, vehicleId, mileage ?? 0, amount, 0, 10),
-      date: new Date(Date.UTC(2024, 3, day, 12)),
-      mileage,
-    });
-    await seedExpense(testDb.sql, at('a1', VEH_A.id, 10_000, 150, 1));
-    await seedExpense(testDb.sql, at('a2', VEH_A.id, 11_000, 150, 20));
-    await seedExpense(testDb.sql, at('b1', VEH_B.id, 50_000, 200, 10));
-    await seedExpense(testDb.sql, {
-      ...at('f1', VEH_B.id, null, 500, 15),
-      category: 'financial',
-      volume: null,
-      fuelType: null,
-    });
-
-    const yearEnd = await repo.getYearEnd(USER.id, 2024);
-
-    expect(yearEnd.totalSpent).toBe(1000);
-    expect(yearEnd.costPerDistance).toBeCloseTo(300 / 1000, 9);
   });
 
   test('quick stats have no cost per distance without two odometer readings', async () => {
@@ -621,7 +556,7 @@ describe('one vehicle with a short top-up: every average is total distance over 
     missedFillup: false,
   });
 
-  test('gas: quick stats, fuel stats, monthly consumption and year-end agree on 320 / 10.5', async () => {
+  test('gas: quick stats, fuel stats and monthly consumption agree on 320 / 10.5', async () => {
     await seedUser(testDb.sql, USER);
     await seedVehicle(testDb.sql, VEH_A);
     await seedExpense(testDb.sql, fill('a1', VEH_A.id, 10_000, 10, 5));
@@ -629,10 +564,9 @@ describe('one vehicle with a short top-up: every average is total distance over 
     await seedExpense(testDb.sql, fill('a3', VEH_A.id, 10_320, 0.5, 12));
 
     const pooled = 320 / 10.5;
-    const [quick, stats, yearEnd] = await Promise.all([
+    const [quick, stats] = await Promise.all([
       repo.getQuickStats(USER.id, rangeAll()),
       repo.getFuelStats(USER.id, rangeAll()),
-      repo.getYearEnd(USER.id, 2024),
     ]);
 
     expect(quick.avgEfficiency).toBeCloseTo(pooled, 6);
@@ -641,8 +575,6 @@ describe('one vehicle with a short top-up: every average is total distance over 
       pooled,
       6
     );
-    expect(yearEnd.avgEfficiency).toBeCloseTo(pooled, 6);
-    expect(yearEnd.efficiencyTrend[0]?.efficiency).toBeCloseTo(pooled, 6);
   });
 
   test('charging: the mi/kWh average pools distance over energy', async () => {

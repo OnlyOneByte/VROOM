@@ -42,12 +42,16 @@
 	import { latest } from '#lib/utils/latest-request.ts';
 	import { formatCurrency, formatDate, formatDateWith } from '#lib/utils/formatters.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
-	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
+	import { getVehicleDisplayName, getVehicleMetaName } from '#lib/utils/vehicle-helpers.ts';
 	import { vehicleKindNote } from '#lib/utils/vehicle-kind.ts';
 	import { IsMobile } from '#lib/hooks/is-mobile.svelte.ts';
 	import { costBucketColor } from '#lib/utils/cost-bucket.ts';
 	import { buildChartConfig } from '#lib/utils/chart-colors.ts';
-	import { formatCurrencyAxis, parseMonthToDate } from '#lib/utils/chart-formatters.ts';
+	import {
+		formatCurrencyAxis,
+		isInProgressPeriod,
+		parseMonthToDate
+	} from '#lib/utils/chart-formatters.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { expenseApi } from '#lib/services/expense-api.ts';
@@ -68,6 +72,8 @@
 		Vehicle
 	} from '#lib/types/index.ts';
 	import type { TimePeriod } from '#lib/constants/time-periods.ts';
+	import { page } from '$app/state';
+	import { replaceQuery } from '#lib/utils/url-state.ts';
 
 	const TREND_TITLE = 'Running cost by month';
 	const TREND_DESCRIPTION = 'Last 12 months';
@@ -79,7 +85,10 @@
 	let isLoading = $state(true);
 	let isUpdatingPeriod = $state(false);
 	let loadError = $state<string | null>(null);
-	let period = $state<TimePeriod>('30d');
+	const periodParam = page.url.searchParams.get('period') as TimePeriod | null;
+	let period = $state<TimePeriod>(
+		periodParam && Object.hasOwn(PERIOD_PHRASES, periodParam) ? periodParam : '30d'
+	);
 	let shownPeriod: TimePeriod = '30d';
 
 	let vehicles = $state<Vehicle[]>([]);
@@ -143,17 +152,16 @@
 			(periodData.perDistance?.series ?? []).map(series => [series.key, series.values[0] ?? null])
 		);
 		return vehicles.map(v => {
-			const model = `${v.year} ${v.make} ${v.model}`;
 			const notes = [
 				vehicleKindNote(v.vehicleKind),
-				v.nickname ? model : null,
+				getVehicleMetaName(v),
 				v.vehicleType === 'electric' ? 'Electric' : v.vehicleType === 'hybrid' ? 'Hybrid' : null,
 				v.financing?.isActive ? 'Financed' : null,
 				v.sharedAccess ? `Shared by ${v.sharedAccess.sharedBy}` : null
 			].filter(Boolean);
 			return {
 				id: v.id,
-				name: v.nickname || model,
+				name: getVehicleDisplayName(v),
 				detail: notes.join(' · '),
 				spend: spend.byVehicle.get(v.id) ?? 0,
 				runningPerDistance: perVehicle.get(v.id) ?? null
@@ -168,15 +176,12 @@
 		}))
 	);
 	let peakMonth = $derived(highestMonth(monthlyRunning));
-	let trendData = $derived(
-		monthlyRunning.map(m => ({
-			month: formatDateWith(m.date, { month: 'short' }),
-			amount: m.amount
-		}))
-	);
+	let trendData = $derived(monthlyRunning.map(m => ({ month: m.date, amount: m.amount })));
+	let trendPartial = $derived(monthlyRunning.find(m => isInProgressPeriod(m.date, 'month'))?.date);
 	let trendTicks = $derived(
 		trendData.map(m => m.month).filter((_, i) => (trendData.length - 1 - i) % 2 === 0)
 	);
+	const shortMonth = (v: Date) => formatDateWith(v, { month: 'short' });
 	const trendSeries = [{ key: 'amount', label: 'Running costs', color: costBucketColor('energy') }];
 	const trendConfig = buildChartConfig(trendSeries);
 	let trendInsight = $derived(
@@ -361,8 +366,12 @@
 
 	const handleLogFillup = () => logExpense('fuel');
 
+	const writePeriod = (shown: TimePeriod) =>
+		void replaceQuery({ period: shown === '30d' ? null : shown });
+
 	async function handlePeriodChange(next: TimePeriod) {
 		period = next;
+		writePeriod(next);
 		isUpdatingPeriod = true;
 		const isCurrent = nextPeriodRequest();
 		try {
@@ -374,6 +383,7 @@
 		} catch (error) {
 			if (!isCurrent()) return;
 			period = shownPeriod;
+			writePeriod(shownPeriod);
 			handleErrorWithNotification(error, "Couldn't load the expense summary");
 		} finally {
 			if (isCurrent()) isUpdatingPeriod = false;
@@ -448,6 +458,10 @@
 	/>
 {/snippet}
 
+{#snippet vehiclesLoading()}
+	<VehicleRowsCard loading rows={[]} periodLabel={PERIOD_PHRASES[period].chip} {distanceLabel} />
+{/snippet}
+
 {#snippet chartSection()}
 	{#await chartModules}
 		<ChartCard title={TREND_TITLE} level={2} description={TREND_DESCRIPTION} isLoading>
@@ -463,8 +477,9 @@
 			y="amount"
 			series={trendSeries}
 			config={trendConfig}
+			partial={trendPartial}
 			yAxisFormat={formatCurrencyAxis}
-			xAxisProps={{ ticks: trendTicks, format: (v: string) => v }}
+			xAxisProps={{ ticks: trendTicks, format: shortMonth }}
 			error={trendFailed ? "Couldn't load the monthly running costs." : null}
 		>
 			{#snippet footer()}
@@ -572,7 +587,9 @@
 </svelte:head>
 
 <div class="mx-auto max-w-6xl space-y-10">
-	<div class="sr-only"><PageHeader title="Dashboard" /></div>
+	<div class="mb-2!" data-testid="dashboard-header">
+		<PageHeader variant="display" title="Dashboard" />
+	</div>
 
 	{#if loadError && !isLoading}
 		<LoadErrorCard
@@ -608,6 +625,8 @@
 					{@render recentSection()}
 					{@render chartSection()}
 					{@render recurringSection()}
+				{:else}
+					{@render vehiclesLoading()}
 				{/if}
 			</div>
 		{:else}
@@ -624,6 +643,8 @@
 						{@render recurringSection()}
 					</div>
 				</div>
+			{:else}
+				<div class="grid grid-cols-2 gap-x-12">{@render vehiclesLoading()}</div>
 			{/if}
 		{/if}
 	{/if}

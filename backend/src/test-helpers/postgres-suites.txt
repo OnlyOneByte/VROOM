@@ -10,11 +10,16 @@ src/__tests__/not-found-envelope.test.ts
 src/__tests__/query-budgets.test.ts
 src/__tests__/shared-limits.test.ts
 src/__tests__/vehicle-access-routes.test.ts
+src/api/__tests__/one-statement-writes-parity.test.ts
+src/api/admin/__tests__/admin-private-network.test.ts
+src/api/admin/__tests__/admin-server-settings.test.ts
 src/api/admin/__tests__/admin-users.test.ts
 src/api/analytics/__tests__/analytics-assistant-authorize.test.ts
 src/api/analytics/__tests__/analytics-insights.test.ts
 src/api/analytics/__tests__/analytics-query.test.ts
+src/api/analytics/__tests__/analytics-reads-parity.test.ts
 src/api/analytics/__tests__/analytics-routes-http.test.ts
+src/api/analytics/__tests__/analytics-tie-order.test.ts
 src/api/analytics/__tests__/analytics-units.property.test.ts
 src/api/analytics/__tests__/analytics-user-timezone.test.ts
 src/api/analytics/__tests__/analytics-vehicle-filter.test.ts
@@ -38,7 +43,6 @@ src/api/analytics/__tests__/summary-route.test.ts
 src/api/analytics/__tests__/summary.property.test.ts
 src/api/analytics/__tests__/unit-preference-validation-status.test.ts
 src/api/analytics/__tests__/vehicle-tco-zero-state.test.ts
-src/api/analytics/__tests__/year-end.property.test.ts
 src/api/assistant/__tests__/assistant-chat-route.test.ts
 src/api/assistant/__tests__/assistant-tool-roundtrip.test.ts
 src/api/audit/__tests__/audit-log.test.ts
@@ -70,6 +74,7 @@ src/api/auth/__tests__/sign-in-method-changes.test.ts
 src/api/auth/__tests__/unlink-account-http.test.ts
 src/api/auth/__tests__/unlink-last-account-race.test.ts
 src/api/calendar/__tests__/calendar-feed-http.test.ts
+src/api/calendar/__tests__/feed-archived-cars.test.ts
 src/api/calendar/__tests__/feed-recurrence.test.ts
 src/api/community/__tests__/community-config.test.ts
 src/api/community/__tests__/compare-http.test.ts
@@ -109,11 +114,13 @@ src/api/expenses/__tests__/missing-row-status.test.ts
 src/api/expenses/__tests__/monthly-totals.test.ts
 src/api/expenses/__tests__/non-fuel-clears-fuel-fields.test.ts
 src/api/expenses/__tests__/odometer-neighbours-parity.test.ts
+src/api/expenses/__tests__/odometer-order-parity.test.ts
 src/api/expenses/__tests__/odometer-order.test.ts
 src/api/expenses/__tests__/search-minor-units.test.ts
 src/api/expenses/__tests__/search-paginated.test.ts
 src/api/expenses/__tests__/shared-expense-read.test.ts
 src/api/expenses/__tests__/shared-expense-write.test.ts
+src/api/expenses/__tests__/shared-split-detail.test.ts
 src/api/expenses/__tests__/shared-split-write.test.ts
 src/api/expenses/__tests__/sort-paginated.test.ts
 src/api/expenses/__tests__/split-financing-balance-roundtrip.test.ts
@@ -163,7 +170,6 @@ src/api/odometer/__tests__/recorded-at-today.test.ts
 src/api/odometer/__tests__/repository.property.test.ts
 src/api/odometer/__tests__/shared-odometer.test.ts
 src/api/odometer/__tests__/update-route.test.ts
-src/api/photos/__tests__/batch-by-entity-type.test.ts
 src/api/photos/__tests__/delete-files-after-rows.test.ts
 src/api/photos/__tests__/editor-upload-ownership.test.ts
 src/api/photos/__tests__/entity-ownership-gate.test.ts
@@ -176,7 +182,6 @@ src/api/photos/__tests__/photo-serve-conditional-get.test.ts
 src/api/photos/__tests__/photo-serve-headers.test.ts
 src/api/photos/__tests__/photo-service.property.test.ts
 src/api/photos/__tests__/photo-user-scoped.property.test.ts
-src/api/photos/__tests__/photos-http.test.ts
 src/api/photos/__tests__/photos-import-roundtrip.test.ts
 src/api/photos/__tests__/receipt-drafts-route.test.ts
 src/api/photos/__tests__/set-cover-entity-scope.test.ts
@@ -293,6 +298,7 @@ src/api/sync/__tests__/backup-chosen-providers.test.ts
 src/api/sync/__tests__/backup-createbackup-keys.test.ts
 src/api/sync/__tests__/backup-format-fixture.test.ts
 src/api/sync/__tests__/backup-minor-units.test.ts
+src/api/sync/__tests__/backup-one-statement-parity.test.ts
 src/api/sync/__tests__/backup-orchestrator-config-merge.test.ts
 src/api/sync/__tests__/backup-orchestrator-execute.test.ts
 src/api/sync/__tests__/backup-orchestrator-lock.test.ts
@@ -360,11 +366,14 @@ src/api/sync/__tests__/sync-status-provider-attention.test.ts
 src/api/sync/__tests__/theme-preference-roundtrip.test.ts
 src/api/sync/__tests__/trips-roundtrip.test.ts
 src/api/sync/__tests__/unified-restore.test.ts
+src/api/sync/__tests__/vehicle-archive-roundtrip.test.ts
 src/api/sync/__tests__/vehicle-kind-roundtrip.test.ts
 src/api/sync/__tests__/vehicle-shares-roundtrip.test.ts
+src/api/trips/__tests__/entry-actions-parity.test.ts
 src/api/trips/__tests__/repository.test.ts
 src/api/trips/__tests__/service.test.ts
 src/api/trips/__tests__/trip-authorize.test.ts
+src/api/trips/__tests__/trip-delete-transaction.test.ts
 src/api/trips/__tests__/trip-error-envelope.test.ts
 src/api/trips/__tests__/trip-odometer-photo-cleanup.test.ts
 src/api/trips/__tests__/trip-photo-cleanup-retry.test.ts
@@ -377,6 +386,7 @@ src/api/vehicles/__tests__/delete-vehicle-split-group.test.ts
 src/api/vehicles/__tests__/shared-fleet-list.test.ts
 src/api/vehicles/__tests__/shared-list-financial-flag.test.ts
 src/api/vehicles/__tests__/unit-change-confirm.test.ts
+src/api/vehicles/__tests__/vehicle-archive-http.test.ts
 src/api/vehicles/__tests__/vehicle-delete-cascade.test.ts
 src/api/vehicles/__tests__/vehicle-kind-http.test.ts
 src/api/vehicles/__tests__/vehicle-photo-routes-http.test.ts
@@ -394,6 +404,7 @@ src/middleware/__tests__/auth-session-reuse.test.ts
 src/middleware/__tests__/deferred-session.test.ts
 src/permissions/__tests__/authorize.test.ts
 src/permissions/__tests__/member-id-sweep.test.ts
+src/permissions/__tests__/members-snapshot-parity.test.ts
 src/permissions/__tests__/route-guard.test.ts
 src/permissions/__tests__/scope-loading.test.ts
 src/permissions/__tests__/shadow-vehicle-access.test.ts

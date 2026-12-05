@@ -22,8 +22,6 @@
 	import { Textarea } from '#lib/components/ui/textarea/index.ts';
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import { isOdometerOrderError, odometerApi } from '#lib/services/odometer-api.ts';
-	import { vehicleApi } from '#lib/services/vehicle-api.ts';
-	import { canOnVehicle } from '#lib/utils/vehicle-rules.ts';
 	import {
 		dateOnlyToISO,
 		formatDate,
@@ -32,9 +30,14 @@
 	} from '#lib/utils/formatters.ts';
 	import FormLayout from '#lib/components/common/form-layout.svelte';
 	import ExpensePhotoSection from '#lib/components/expenses/form/ExpensePhotoSection.svelte';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
+	const driverChip = lazyChunk(
+		() => import('#lib/components/drivers/DriverChip.svelte'),
+		"Couldn't load the driver picker"
+	);
 	let vehicleId = $derived(data.vehicleId);
 	let entryId = $derived(data.entryId);
 	let returnTo = $derived(
@@ -89,10 +92,9 @@
 		loadError = null;
 		offlineLoad = false;
 		try {
-			const [entry, latestResponse, vehicle] = await Promise.all([
+			const [entry, latestResponse] = await Promise.all([
 				odometerApi.getEntry(entryId),
-				odometerApi.getEntries(vehicleId, { limit: 1, offset: 0 }),
-				vehicleApi.getVehicle(vehicleId).catch(() => null)
+				odometerApi.getEntries(vehicleId, { limit: 1, offset: 0 })
 			]);
 
 			if (!entry) {
@@ -100,9 +102,7 @@
 				return;
 			}
 
-			deletable =
-				vehicle === null ||
-				canOnVehicle(vehicle, 'vehicle.odometer.delete', entry.ownEntry ? 'own' : 'other');
+			deletable = entry.canDelete === true;
 
 			saved = { odometer: entry.odometer, recordedAt: entry.recordedAt };
 			odometer = String(entry.odometer);
@@ -175,7 +175,7 @@
 
 <FormLayout>
 	<div class="mb-6">
-		<PageHeader variant="display" title="Edit odometer reading">
+		<PageHeader title="Edit odometer reading">
 			{#snippet back()}
 				<Button
 					variant="outline"
@@ -263,14 +263,14 @@
 			</div>
 
 			{#if entryDriverId !== undefined}
-				{#await import('#lib/components/drivers/DriverChip.svelte') then { default: DriverChip }}
+				{#await driverChip.promise then { default: DriverChip }}
 					<DriverChip
 						id="odometer-driver"
 						{vehicleId}
 						bind:value={driverId}
 						entry={{ vehicleId, driverId: entryDriverId ?? null }}
 					/>
-				{/await}
+				{:catch}{/await}
 			{/if}
 
 			<div class="space-y-2">

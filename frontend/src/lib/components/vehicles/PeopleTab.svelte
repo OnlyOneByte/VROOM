@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import * as Card from '#lib/components/ui/card/index.ts';
 	import * as Collapsible from '#lib/components/ui/collapsible/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -105,6 +106,7 @@
 	const nameOf = (person: Person) => person.displayName?.trim() || 'Someone';
 
 	let tableOpen = $state(false);
+	snapshot({ capture: () => tableOpen, restore: open => (tableOpen = open) });
 	let leaveOpen = $state(false);
 	async function leave() {
 		if (!sharedAccess?.shareId) return;

@@ -94,6 +94,7 @@ const WRITE_PRECONDITIONS: Preconditions = {
   'POST /api/v1/assistant/chat': 'No assistant (LLM) provider is configured',
   'POST /api/v1/sync/restore/from-provider': 'Provider not found or inactive',
   'POST /api/v1/sync/restore/from-backup': 'not a readable VROOM backup ZIP',
+  'POST /api/v1/sync/restore/uploads/:uploadId/restore': 'not a readable VROOM backup ZIP',
 };
 
 const READ_PRECONDITIONS: Preconditions = {

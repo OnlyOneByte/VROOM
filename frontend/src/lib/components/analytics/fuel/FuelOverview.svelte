@@ -70,7 +70,8 @@
 			<p class="max-w-md text-base text-muted-foreground md:text-lg">
 				per {volumeUnit} on average.
 				{#if price.months > 1}
-					Monthly averages stayed between <strong class="text-foreground">
+					{price.leftOutMonth ? 'Finished months averaged' : 'Monthly averages stayed'} between
+					<strong class="text-foreground">
 						{money(price.low)}
 					</strong>
 					and <strong class="text-foreground">{money(price.high)}</strong>; {monthName(

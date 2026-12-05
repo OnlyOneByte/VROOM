@@ -155,3 +155,25 @@ export function vehicleEntry(
 ): Resource {
   return { kind: 'vehicle', vehicleId, entryCreatedBy: createdBy ?? ownerId };
 }
+
+export interface EntryActions {
+  canEdit: boolean;
+  canDelete: boolean;
+}
+
+export function vehicleEntryActions(
+  c: Context,
+  area: 'trip' | 'odometer',
+  entry: { vehicleId: string; userId: string; createdBy: string | null }
+): EntryActions {
+  const resolver = requestResolver(c);
+  const resource = vehicleEntry(entry.vehicleId, entry.userId, entry.createdBy);
+  return {
+    canEdit: resolver.can(`vehicle.${area}.write`, resource).allow,
+    canDelete: resolver.can(`vehicle.${area}.delete`, resource).allow,
+  };
+}
+
+export function withActions<T extends object>(row: T, actions: EntryActions | null): T {
+  return actions ? { ...row, ...actions } : row;
+}

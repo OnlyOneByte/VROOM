@@ -26,11 +26,11 @@ describe('AI helpers page', () => {
 		).toBeTruthy();
 	});
 
-	test('leads back to Settings', () => {
+	test('on a phone, leads back to Connections, where AI helpers lives', () => {
 		render(AiPage);
-		expect(screen.getByRole('link', { name: 'Back to Settings' })).toHaveAttribute(
+		expect(screen.getByRole('link', { name: 'Back to Connections' })).toHaveAttribute(
 			'href',
-			'/settings'
+			'/settings/connections'
 		);
 	});
 });

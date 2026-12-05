@@ -1,3 +1,5 @@
+import { getVehicleMetaName } from '#lib/utils/vehicle-helpers.ts';
+
 export const RANGE_PRESETS = [
 	{ value: '3m', label: 'Last 3 months', short: '3 months' },
 	{ value: '12m', label: 'Last 12 months', short: '12 months' },
@@ -15,6 +17,7 @@ export interface AnalyticsFilters {
 	from?: string;
 	to?: string;
 	cars: string[];
+	archived?: boolean;
 }
 
 export interface AnalyticsDateRange {
@@ -27,7 +30,7 @@ export const DEFAULT_RANGE: RangePreset = '12m';
 
 const PRESET_MONTHS: Record<'3m' | '12m' | '24m', number> = { '3m': 3, '12m': 12, '24m': 24 };
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
-const FILTER_PARAMS = ['range', 'from', 'to', 'cars'] as const;
+const FILTER_PARAMS = ['range', 'from', 'to', 'cars', 'archived'] as const;
 
 function isPreset(value: string | null): value is RangePreset {
 	return RANGE_PRESETS.some(p => p.value === value);
@@ -57,10 +60,15 @@ export function parseAnalyticsFilters(params: Pick<URLSearchParams, 'get'>): Ana
 	const to = params.get('to');
 	const fromDay = parseDay(from);
 	const toDay = parseDay(to);
+	const archived = params.get('archived') === '1' ? { archived: true } : {};
 	if (range === 'custom' && fromDay && toDay && fromDay <= toDay) {
-		return { range: 'custom', from: from ?? undefined, to: to ?? undefined, cars };
+		return { range: 'custom', from: from ?? undefined, to: to ?? undefined, cars, ...archived };
 	}
-	return { range: isPreset(range) ? range : DEFAULT_RANGE, cars };
+	return { range: isPreset(range) ? range : DEFAULT_RANGE, cars, ...archived };
+}
+
+export function withArchived(filters: AnalyticsFilters, next: AnalyticsFilters): AnalyticsFilters {
+	return filters.archived ? { ...next, archived: true } : next;
 }
 
 export function writeAnalyticsFilters(url: { href: string }, filters: AnalyticsFilters): URL {
@@ -74,6 +82,7 @@ export function writeAnalyticsFilters(url: { href: string }, filters: AnalyticsF
 		next.searchParams.set('range', filters.range);
 	}
 	if (filters.cars.length > 0) next.searchParams.set('cars', filters.cars.join(','));
+	if (filters.archived) next.searchParams.set('archived', '1');
 	return next;
 }
 
@@ -105,7 +114,7 @@ export function filterDateRange(
 }
 
 export function isDefaultFilters(filters: AnalyticsFilters): boolean {
-	return filters.range === DEFAULT_RANGE && filters.cars.length === 0;
+	return filters.range === DEFAULT_RANGE && filters.cars.length === 0 && !filters.archived;
 }
 
 export function rangeLabel(
@@ -127,9 +136,36 @@ export function carsLabel(cars: string[], names: Map<string, string>): string {
 	return `${picked.length} cars`;
 }
 
+export function carChipNames(
+	vehicles: Array<{ id: string; name: string; meta?: string }>
+): Map<string, string> {
+	const counts = new Map<string, number>();
+	for (const v of vehicles) counts.set(v.name, (counts.get(v.name) ?? 0) + 1);
+	return new Map(
+		vehicles.map(v => [
+			v.id,
+			v.meta && (counts.get(v.name) ?? 0) > 1 ? `${v.name} (${v.meta})` : v.name
+		])
+	);
+}
+
 export function previousPeriodLabel(filters: AnalyticsFilters): string {
 	if (filters.range === '3m' || filters.range === '12m' || filters.range === '24m') {
 		return `vs the ${PRESET_MONTHS[filters.range]} months before`;
 	}
 	return 'vs the same length of time before';
+}
+
+export function vehicleOptionMeta(vehicle: {
+	year: number | string;
+	make: string;
+	model: string;
+	nickname?: string | null;
+	sharedAccess?: { sharedBy: string } | null;
+}): string | undefined {
+	const parts = [
+		getVehicleMetaName(vehicle),
+		vehicle.sharedAccess ? `Shared by ${vehicle.sharedAccess.sharedBy}` : null
+	].filter(Boolean);
+	return parts.length > 0 ? parts.join(' · ') : undefined;
 }

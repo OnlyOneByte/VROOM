@@ -73,8 +73,8 @@ test.describe('Expense form', () => {
 		await expect(group.getByRole('radio')).toHaveCount(6);
 
 		await page.getByLabel('Amount *').fill('30');
-		await page.getByTestId('receipt-scan-button').focus();
-		await page.keyboard.press('Tab');
+		await page.getByTestId('expense-tools-row').getByRole('button').first().focus();
+		await page.keyboard.press('Shift+Tab');
 		await expect(group.getByRole('radio', { name: 'Fuel' })).toBeFocused();
 
 		await page.keyboard.press('ArrowRight');
@@ -330,6 +330,31 @@ test.describe('Expense list', () => {
 		expect(deleted).toEqual([]);
 		await expect.poll(() => deleted, { timeout: 15_000 }).toEqual([path]);
 		await expect(row).toHaveCount(0);
+	});
+
+	test('a page hide inside the 8 s sends the DELETE at once, as a request that outlives the page', async ({
+		page
+	}) => {
+		const { deleted, row, path } = await deleteFirstExpense(page);
+		await expect(row).toHaveCount(0);
+		expect(deleted).toEqual([]);
+		await page.evaluate(() => {
+			const send = window.fetch.bind(window);
+			const flags: boolean[] = [];
+			Object.assign(window, { keepaliveFlags: flags });
+			window.fetch = (input, init) => {
+				if (init?.method === 'DELETE') flags.push(init.keepalive === true);
+				return send(input, init);
+			};
+		});
+
+		await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+
+		await expect.poll(() => deleted, { timeout: 3000 }).toEqual([path]);
+		const flags = await page.evaluate(
+			() => (window as unknown as { keepaliveFlags: boolean[] }).keepaliveFlags
+		);
+		expect(flags).toEqual([true]);
 	});
 
 	test('a failed DELETE brings the row back with its error and Retry', async ({ page }) => {

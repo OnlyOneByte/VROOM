@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, type Component } from 'svelte';
 	import { page, updated } from '$app/state';
+	import { afterNavigate, beforeNavigate } from '$app/navigation';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { handleRouteProtection, isPublicRoute } from '#lib/utils/auth.js';
@@ -21,9 +22,6 @@
 
 	import { LoaderCircle } from '@lucide/svelte';
 
-	import { reminderApi } from '#lib/services/reminder-api.ts';
-	import { userTimeZone } from '#lib/services/analytics-api.ts';
-	import { maybeTriggerRecurringExpenses } from '#lib/utils/reminder-helpers.ts';
 	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import { themeStore } from '#lib/stores/theme.svelte.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
@@ -31,9 +29,33 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { resolve } from '$app/paths';
-	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 
 	let { children } = $props();
+
+	let backTarget: { x: number; y: number } | null = null;
+	let stopScrollChase: (() => void) | undefined;
+	let navigations = 0;
+	beforeNavigate(navigation => {
+		navigations++;
+		stopScrollChase?.();
+		backTarget = navigation.type === 'popstate' ? (navigation.to?.scroll ?? null) : null;
+	});
+	afterNavigate(navigation => {
+		const current = ++navigations;
+		stopScrollChase?.();
+		const target = backTarget;
+		backTarget = null;
+		if (navigation.type !== 'popstate' || !target || target.y <= window.scrollY + 1) return;
+		const startY = window.scrollY;
+		void import('#lib/utils/scroll-restore.ts').then(
+			({ chaseScroll }) => {
+				if (current !== navigations || window.scrollY > startY + 1) return;
+				stopScrollChase = chaseScroll(target);
+			},
+			() => {}
+		);
+	});
 
 	let signingOutWaiting = $state(false);
 
@@ -65,6 +87,15 @@
 		const userId = authState.user?.id;
 		if (!userId || recurringTriggeredFor === userId) return;
 		recurringTriggeredFor = userId;
+		const modules = await Promise.all([
+			import('#lib/utils/reminder-helpers.ts'),
+			import('#lib/services/reminder-api.ts')
+		]).catch(error => {
+			logLoadFailure(error, "Couldn't load the recurring-expense check");
+			return null;
+		});
+		if (!modules) return;
+		const [{ maybeTriggerRecurringExpenses }, { reminderApi }] = modules;
 		await maybeTriggerRecurringExpenses({
 			isAuthed: authState.isAuthenticated,
 			isOnline: onlineStatus.current,
@@ -83,7 +114,12 @@
 	let webManifestLink = $derived(pwaInfo ? pwaInfo.webManifest.linkTag : '');
 
 	onMount(() => {
-		const timeZoneTimer = setTimeout(userTimeZone);
+		const timeZoneTimer = setTimeout(() =>
+			import('#lib/services/analytics-api.ts').then(
+				module => module.userTimeZone(),
+				() => {}
+			)
+		);
 		return () => clearTimeout(timeZoneTimer);
 	});
 
@@ -190,7 +226,8 @@
 					action: undefined
 				}),
 				...(notification.description && { description: notification.description }),
-				...(notification.action && { action: notification.action })
+				...(notification.action && { action: notification.action }),
+				...(notification.secondaryAction && { cancel: notification.secondaryAction })
 			};
 
 			const toastFn = {
@@ -271,7 +308,7 @@
 		{#if authStore.user?.demo}
 			{#await import('#lib/components/layout/DemoBanner.svelte') then { default: DemoBanner }}
 				<DemoBanner />
-			{/await}
+			{:catch}{/await}
 		{/if}
 
 		<main

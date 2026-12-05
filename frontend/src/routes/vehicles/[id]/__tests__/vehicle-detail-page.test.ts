@@ -7,8 +7,11 @@ import {
 	UNEXPECTED_FAILURE_MESSAGE
 } from '#lib/utils/error-handling.ts';
 
-const goto = vi.fn((_url: string) => Promise.resolve());
-vi.mock('$app/navigation', () => ({ goto: (url: string) => goto(url) }));
+const goto = vi.fn((_url: string, _options?: object) => Promise.resolve());
+vi.mock('$app/navigation', () => ({
+	snapshot: vi.fn(),
+	goto: (url: string, options?: object) => (options ? goto(url, options) : goto(url))
+}));
 vi.mock('$app/paths', () => ({
 	resolve: (path: string, params: Record<string, string> = {}) =>
 		path.replace(/\[(\w+)\]/g, (_m, key: string) => params[key] ?? '')
@@ -382,6 +385,61 @@ describe('vehicle detail page overview', () => {
 		expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
 	});
 
+	test('the More menu offers New reminder for this car', async () => {
+		await mount();
+		await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+		const menu = await screen.findByRole('dialog', { name: 'Vehicle actions' });
+
+		expect(within(menu).getByRole('link', { name: 'New reminder' })).toHaveAttribute(
+			'href',
+			'/reminders/new?vehicleId=v1'
+		);
+	});
+
+	test('on desktop, where there is no More menu, the header offers New reminder beside Edit', async () => {
+		await mount();
+
+		const header = screen.getByRole('link', { name: 'New reminder' });
+		expect(header).toHaveAttribute('href', '/reminders/new?vehicleId=v1');
+		expect(header).toHaveClass('hidden', 'lg:inline-flex');
+	});
+
+	test('the desktop header offers no New reminder to a member who may not add reminders', async () => {
+		getVehicle.mockResolvedValue({
+			...EDITOR_VEHICLE,
+			rules: rules(...VIEWER_READS, ...EDITOR_WRITES, 'vehicle.write')
+		} as unknown as Vehicle);
+		await mount();
+
+		expect(screen.queryByRole('link', { name: 'New reminder' })).toBeNull();
+	});
+
+	test('an editor who may add reminders, but not edit the car, gets New reminder alone', async () => {
+		getVehicle.mockResolvedValue({
+			...EDITOR_VEHICLE,
+			rules: rules(...VIEWER_READS, ...EDITOR_WRITES, 'vehicle.reminder.write')
+		} as unknown as Vehicle);
+		await mount();
+		await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+		const menu = await screen.findByRole('dialog', { name: 'Vehicle actions' });
+
+		expect(within(menu).getByRole('link', { name: 'New reminder' })).toBeInTheDocument();
+		expect(within(menu).queryByRole('link', { name: 'Edit' })).toBeNull();
+	});
+
+	test('a member who may not add reminders is not offered New reminder', async () => {
+		getVehicle.mockResolvedValue({
+			...EDITOR_VEHICLE,
+			rules: rules(...VIEWER_READS, ...EDITOR_WRITES, 'vehicle.write')
+		} as unknown as Vehicle);
+		await mount();
+		await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+		const menu = await screen.findByRole('dialog', { name: 'Vehicle actions' });
+
+		expect(within(menu).getByRole('link', { name: 'Edit' })).toBeInTheDocument();
+		expect(within(menu).queryByRole('link', { name: 'New reminder' })).toBeNull();
+	});
+
 	test('on the People tab a member who can only manage access gets no More actions at all', async () => {
 		getVehicle.mockResolvedValue({
 			...EDITOR_VEHICLE,
@@ -538,6 +596,33 @@ describe('vehicle detail page overview', () => {
 		render(Page, { props: { data: { vehicleId: 'v1', tab: 'nope' } } as never });
 		await settle();
 		expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+	});
+
+	test('Add expense on the Loan tab starts the entry as a Financial payment on that loan', async () => {
+		render(Page, { props: { data: { vehicleId: 'v1', tab: 'loan' } } as never });
+		await settle();
+		expect(screen.getAllByRole('link', { name: /Add expense/ })[0]).toHaveAttribute(
+			'href',
+			'/expenses/new?vehicleId=v1&category=financial&returnTo=/vehicles/v1%3Ftab%3Dloan'
+		);
+		cleanup();
+
+		getVehicle.mockResolvedValue({ ...VEHICLE, financing: { id: 'fin-1', isActive: true } });
+		render(Page, { props: { data: { vehicleId: 'v1', tab: 'loan' } } as never });
+		await settle();
+		expect(screen.getAllByRole('link', { name: /Add expense/ })[0]).toHaveAttribute(
+			'href',
+			'/expenses/new?vehicleId=v1&category=financial&financingId=fin-1&returnTo=/vehicles/v1%3Ftab%3Dloan'
+		);
+		cleanup();
+
+		getVehicle.mockResolvedValue({ ...VEHICLE, financing: { id: 'fin-1', isActive: false } });
+		render(Page, { props: { data: { vehicleId: 'v1', tab: 'loan' } } as never });
+		await settle();
+		expect(screen.getAllByRole('link', { name: /Add expense/ })[0]).toHaveAttribute(
+			'href',
+			'/expenses/new?vehicleId=v1&category=financial&returnTo=/vehicles/v1%3Ftab%3Dloan'
+		);
 	});
 
 	test('insurance is its own tab, loaded only when opened', async () => {
@@ -751,6 +836,27 @@ describe('vehicle detail page overview', () => {
 });
 
 describe('vehicle detail page tabs', () => {
+	test('switching tabs writes the tab into the URL without adding a history entry', async () => {
+		await mount();
+		goto.mockClear();
+
+		await openTab('Odometer');
+
+		await waitFor(() =>
+			expect(goto).toHaveBeenCalledWith(expect.stringMatching(/\?tab=odometer$/), {
+				replace: true,
+				reset: false
+			})
+		);
+	});
+
+	test('rows on the Expenses tab return to the Expenses tab after an edit', async () => {
+		await mount();
+		await openTab('Expenses');
+
+		await waitFor(() => expect(captured['table']?.['returnTo']).toBe('/vehicles/v1?tab=expenses'));
+	});
+
 	test('the Odometer tab renders the odometer list with the vehicle units and write access', async () => {
 		await mount();
 
@@ -1019,7 +1125,8 @@ describe('vehicle detail page tabs', () => {
 		expect(captured['table']?.['ledger']).toBe(true);
 		expect(screen.queryByText('All expenses')).toBeNull();
 
-		await fireEvent.click(screen.getByRole('button', { name: 'Maintenance' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Maintenance' }));
 		await vi.waitFor(() =>
 			expect(getMonthlyTotals).toHaveBeenLastCalledWith({
 				vehicleId: 'v1',
@@ -1172,6 +1279,25 @@ describe('vehicle detail page tabs', () => {
 
 		expect(lastListParams()).not.toHaveProperty('category');
 		expect(captured['table']?.['hasActiveFilters']).toBe(false);
+	});
+
+	test("the Filters sheet's Clear reloads the list once, without the category", async () => {
+		await mount();
+		await openTab('Expenses');
+		await fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Maintenance' }));
+		await settle();
+		expect(lastListParams()).toMatchObject({ category: 'maintenance' });
+		const listCalls = getExpensesByVehicle.mock.calls.length;
+		const totalsCalls = getMonthlyTotals.mock.calls.length;
+
+		await fireEvent.click(screen.getByRole('button', { name: /^Clear$/ }));
+		await settle();
+
+		expect(getExpensesByVehicle.mock.calls.length).toBe(listCalls + 1);
+		expect(lastListParams()).not.toHaveProperty('category');
+		expect(getMonthlyTotals.mock.calls.length).toBe(totalsCalls + 1);
+		expect(getMonthlyTotals).toHaveBeenLastCalledWith({ vehicleId: 'v1' });
 	});
 
 	test('a failed CSV export is reported and the button recovers', async () => {

@@ -2,6 +2,11 @@ import { EXPENSE_CATEGORIES } from '#lib/constants/expense-categories.ts';
 
 const PLAIN_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const SEARCH_MAX_LENGTH = 100;
+const PAGE_NUMBER = /^[1-9]\d{0,5}$/;
+
+export const EXPENSE_SORTS = ['date-desc', 'date-asc', 'amount-desc', 'amount-asc'] as const;
+export type ExpenseSort = (typeof EXPENSE_SORTS)[number];
+const DEFAULT_SORT: ExpenseSort = 'date-desc';
 
 export interface ExpenseUrlFilters {
 	vehicleId?: string;
@@ -10,6 +15,19 @@ export interface ExpenseUrlFilters {
 	endDate?: string;
 	tags: string[];
 	q: string;
+	sort?: ExpenseSort;
+	page?: number;
+}
+
+function sortFrom(value: string | null): ExpenseSort | undefined {
+	const sort = EXPENSE_SORTS.find(option => option === value);
+	return sort === DEFAULT_SORT ? undefined : sort;
+}
+
+function pageFrom(value: string | null): number | undefined {
+	if (!value || !PAGE_NUMBER.test(value)) return undefined;
+	const page = Number(value);
+	return page > 1 ? page : undefined;
 }
 
 function plainDay(value: string | null): string | undefined {
@@ -47,11 +65,13 @@ export function parseExpenseUrlFilters(params: Pick<URLSearchParams, 'get'>): Ex
 		startDate,
 		endDate,
 		tags,
-		q: (params.get('q') ?? '').trim().slice(0, SEARCH_MAX_LENGTH)
+		q: (params.get('q') ?? '').trim().slice(0, SEARCH_MAX_LENGTH),
+		sort: sortFrom(params.get('sort')),
+		page: pageFrom(params.get('page'))
 	};
 }
 
-const FILTER_KEYS = ['vehicleId', 'category', 'startDate', 'endDate', 'tags', 'q'];
+const FILTER_KEYS = ['vehicleId', 'category', 'startDate', 'endDate', 'tags', 'q', 'sort', 'page'];
 
 export function expenseUrlFiltersQuery(
 	filters: ExpenseUrlFilters,
@@ -66,6 +86,9 @@ export function expenseUrlFiltersQuery(
 	if (filters.tags.length > 0) params.set('tags', filters.tags.join(','));
 	const q = filters.q.trim().slice(0, SEARCH_MAX_LENGTH);
 	if (q) params.set('q', q);
+	const sort = filters.sort === DEFAULT_SORT ? undefined : filters.sort;
+	if (sort) params.set('sort', sort);
+	if (filters.page && filters.page > 1) params.set('page', String(filters.page));
 	const query = params.toString();
 	return query ? `?${query}` : '';
 }

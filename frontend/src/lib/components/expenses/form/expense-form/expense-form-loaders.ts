@@ -20,6 +20,7 @@ import {
 	userFacingErrorMessage
 } from '#lib/utils/error-handling.ts';
 import { padAmountInput, toDateInputValue } from '#lib/utils/formatters.ts';
+import { HISTORY_LIMIT } from '../expense-form-validation';
 import { parsePreselectedTags } from './expense-navigation';
 import { splitStateFromGroup } from './split-config';
 import { readQuickAddMemory } from './quick-add-memory';
@@ -227,7 +228,10 @@ export async function loadVehicle(state: ExpenseFormState): Promise<Error | null
 	const isCurrent = state.nextVehicleRequest();
 	try {
 		const vehicle = await vehicleApi.getVehicle(state.formData.vehicleId);
-		if (isCurrent()) state.vehicle = vehicle;
+		if (isCurrent()) {
+			state.vehicle = vehicle;
+			state.refreshMileageError();
+		}
 		return null;
 	} catch (error) {
 		if (!isCurrent()) return null;
@@ -235,35 +239,67 @@ export async function loadVehicle(state: ExpenseFormState): Promise<Error | null
 			? undefined
 			: loadCachedVehicles().find(vehicle => vehicle.id === state.formData.vehicleId);
 		state.vehicle = cached ?? null;
+		state.refreshMileageError();
 		return cached ? null : toError(error);
 	}
 }
 
 const LAST_FILLUP_WINDOW = 10;
 
-function latestFillup(newestFirst: Expense[]): Expense | null {
-	const newest = newestFirst[0];
-	if (!newest) return null;
-	return newestFirst
-		.filter(fillup => fillup.date === newest.date)
-		.reduce((best, fillup) =>
-			(fillup.mileage ?? -Infinity) > (best.mileage ?? -Infinity) ? fillup : best
-		);
+function laterFillup(a: Expense, b: Expense): Expense {
+	const byOdometer = (b.mileage ?? -Infinity) - (a.mileage ?? -Infinity);
+	if (byOdometer !== 0) return byOdometer > 0 ? b : a;
+	return b.createdAt > a.createdAt ? b : a;
+}
+
+function previousFillup(fillups: Expense[], before: string): Expense | null {
+	const earlier = fillups.filter(fillup => toDateInputValue(fillup.date) < before);
+	const day = earlier.reduce((d, fillup) => {
+		const fillupDay = toDateInputValue(fillup.date);
+		return fillupDay > d ? fillupDay : d;
+	}, '');
+	const sameDay = earlier.filter(fillup => toDateInputValue(fillup.date) === day);
+	return sameDay.length ? sameDay.reduce(laterFillup) : null;
+}
+
+function dayBefore(day: string): string {
+	const date = new Date(`${day}T00:00`);
+	date.setDate(date.getDate() - 1);
+	return toDateInputValue(date);
+}
+
+export function previousFillDay(state: ExpenseFormState): string {
+	return state.formData.date || toDateInputValue(new Date());
 }
 
 export async function loadLastFuelExpense(state: ExpenseFormState): Promise<void> {
 	const isCurrent = state.nextLastFuelRequest();
+	const before = previousFillDay(state);
+	state.previousFillLoading = state.lastFuelDate !== null;
+	if (state.lastFuelVehicleId !== state.formData.vehicleId) {
+		state.lastFuelExpense = null;
+		state.noEarlierFill = false;
+		state.updateEfficiency();
+	}
+	state.lastFuelVehicleId = state.formData.vehicleId;
+	state.lastFuelDate = before;
 	try {
 		const result = await expenseApi.getExpensesByVehicle(state.formData.vehicleId, {
 			limit: LAST_FILLUP_WINDOW,
-			category: 'fuel'
+			category: 'fuel',
+			endDate: dayBefore(before)
 		});
 		if (!isCurrent()) return;
 		const fuelExpenses = result.data.filter(e => e.id !== state.ctx.expenseId);
-		state.lastFuelExpense = latestFillup(fuelExpenses);
+		state.lastFuelExpense = previousFillup(fuelExpenses, before);
+		state.noEarlierFill = state.lastFuelExpense === null;
 	} catch {
-		if (isCurrent()) state.lastFuelExpense = null;
+		if (!isCurrent()) return;
+		state.lastFuelExpense = null;
+		state.noEarlierFill = false;
 	}
+	state.previousFillLoading = false;
+	state.updateEfficiency();
 }
 
 export async function loadAllVehicleExpenses(state: ExpenseFormState): Promise<Error | null> {
@@ -272,19 +308,24 @@ export async function loadAllVehicleExpenses(state: ExpenseFormState): Promise<E
 	try {
 		const vehicleId = state.formData.vehicleId;
 		const requestedFor = currentOfflineQueueOwner();
-		const result = await expenseApi.getExpensesByVehicle(vehicleId, { limit: 100 });
+		const result = await expenseApi.getExpensesByVehicle(vehicleId, { limit: HISTORY_LIMIT });
 		cacheVehicleHistory(vehicleId, result.data, requestedFor);
-		if (isCurrent()) state.allVehicleExpenses = result.data;
+		if (isCurrent()) {
+			state.allVehicleExpenses = result.data;
+			state.refreshMileageError();
+		}
 		return null;
 	} catch (error) {
 		if (!isCurrent()) return null;
 		if (onlineStatus.current) {
 			state.allVehicleExpenses = [];
+			state.refreshMileageError();
 			return toError(error);
 		}
 		const cached = loadCachedVehicleHistory(state.formData.vehicleId);
 		state.allVehicleExpenses = [...(cached ?? []), ...queuedExpensesFor(state)];
 		state.historyCheckDeferred = !cached;
+		state.refreshMileageError();
 		return null;
 	}
 }

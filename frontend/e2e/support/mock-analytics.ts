@@ -29,6 +29,7 @@ function queryPayload(params: URLSearchParams) {
 	const period = {
 		range: { start: Number(params.get('start') ?? 1), end: Number(params.get('end') ?? 2) },
 		buckets,
+		bucketShares: buckets.map(() => 1),
 		series,
 		totals: { value: total, perBucket: total / buckets.length, perDistance: 0.25, distance: 4000 }
 	};

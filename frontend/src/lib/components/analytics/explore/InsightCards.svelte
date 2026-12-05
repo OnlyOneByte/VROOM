@@ -56,7 +56,13 @@
 {#if insights.length > 0}
 	<section aria-labelledby="insights-heading" class="space-y-3">
 		<h2 id="insights-heading" class="text-lg font-semibold">Things we noticed</h2>
-		<ul class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+		<ul
+			class="grid gap-3 sm:grid-cols-2 {insights.length === 3
+				? 'xl:grid-cols-3'
+				: insights.length >= 4
+					? 'xl:grid-cols-4'
+					: ''}"
+		>
 			{#each insights as insight (insight.id)}
 				<li>
 					<Card.Root class="h-full gap-2 py-4">

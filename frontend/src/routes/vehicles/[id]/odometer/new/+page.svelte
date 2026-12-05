@@ -5,6 +5,7 @@
 	import { page } from '$app/state';
 	import PageHeader from '#lib/components/common/page-header.svelte';
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
+	import { keepDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import { onMount } from 'svelte';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import {
@@ -21,9 +22,14 @@
 	import { isOdometerOrderError, odometerApi } from '#lib/services/odometer-api.ts';
 	import { dateOnlyToISO, formatNumber, toDateInputValue } from '#lib/utils/formatters.ts';
 	import FormLayout from '#lib/components/common/form-layout.svelte';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
+	const driverChip = lazyChunk(
+		() => import('#lib/components/drivers/DriverChip.svelte'),
+		"Couldn't load the driver picker"
+	);
 	let vehicleId = $derived(data.vehicleId);
 	let returnTo = $derived(
 		page.url.searchParams.get('returnTo') || `/vehicles/${vehicleId}?tab=odometer`
@@ -36,6 +42,13 @@
 	let pendingFiles = $state<File[]>([]);
 
 	let isSubmitting = $state(false);
+
+	keepDraftOnBack({
+		id: 'odometer-form',
+		capture: () => ({ odometer, date, note }),
+		restore: draft => ({ odometer, date, note } = draft),
+		saving: () => isSubmitting
+	});
 
 	onMount(() => trackPendingSave(() => isSubmitting));
 	let latest = $state<{ odometer: number; date: string } | null>(null);
@@ -124,7 +137,7 @@
 
 <FormLayout>
 	<div class="mb-6">
-		<PageHeader variant="display" title="Add odometer reading">
+		<PageHeader title="Add odometer reading">
 			{#snippet back()}
 				<Button
 					variant="outline"
@@ -194,9 +207,9 @@
 			{/if}
 		</div>
 
-		{#await import('#lib/components/drivers/DriverChip.svelte') then { default: DriverChip }}
+		{#await driverChip.promise then { default: DriverChip }}
 			<DriverChip id="odometer-driver" {vehicleId} bind:value={driverId} />
-		{/await}
+		{:catch}{/await}
 
 		<div class="space-y-2">
 			<Label for="note">

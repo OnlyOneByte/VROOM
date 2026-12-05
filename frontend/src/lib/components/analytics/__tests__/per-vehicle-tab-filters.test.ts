@@ -176,7 +176,7 @@ describe('PerVehicleTab', () => {
 	test('loads cars shared with you along with your own', async () => {
 		render(PerVehicleTab, { preferredVehicleId: 'rav4' });
 		expect(await screen.findByRole('button', { name: '2021 Ford F-150' })).toBeTruthy();
-		expect(getVehicles).toHaveBeenCalledWith({ includeShared: true });
+		expect(getVehicles).toHaveBeenCalledWith({ includeShared: true, includeArchived: true });
 	});
 
 	test('a car shared with you gets the full overview, without the financial figures it hides', async () => {

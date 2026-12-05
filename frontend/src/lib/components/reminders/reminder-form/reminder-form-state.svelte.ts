@@ -27,13 +27,17 @@ export class ReminderFormState {
 	hasMileageAxis = $derived(hasMileageTrigger(this.values.triggerMode));
 	showSplitEditor = $derived(shouldShowSplitEditor(this.values));
 
-	load(reminder: ReminderWithVehicles | null, vehicles: Vehicle[]) {
+	load(
+		reminder: ReminderWithVehicles | null,
+		vehicles: Vehicle[],
+		preset: Partial<ReminderDraft> = {}
+	) {
 		this.errors = {};
 		this.isNew = reminder === null;
 		this.vehicles = vehicles;
 		this.values = reminder
 			? draftFromReminder(reminder)
-			: emptyReminderDraft(vehicles, new SvelteDate());
+			: { ...emptyReminderDraft(vehicles, new SvelteDate()), ...preset };
 	}
 
 	toggleVehicle(vehicleId: string) {

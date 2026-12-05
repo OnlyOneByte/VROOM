@@ -34,7 +34,6 @@ describe('member lists cost the same whatever the number of members', () => {
   test.each([
     ['the people on a car', () => `/api/v1/vehicles/${carId}/people`],
     ['the shares of a car', () => `/api/v1/shares/vehicle/${carId}`],
-    ['the shares the owner granted', () => '/api/v1/shares/granted'],
   ])('%s', async (_name, path) => {
     await addMembers(2, 'few');
     const few = await statementsFor(path());

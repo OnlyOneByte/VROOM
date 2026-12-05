@@ -2,6 +2,13 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { canOnVehicle, seesFinancials } from '#lib/utils/vehicle-rules.ts';
 	import { goto } from '$app/navigation';
+	import { replaceQuery, replaceUrl, returnToValue } from '#lib/utils/url-state.ts';
+	import { page } from '$app/state';
+	import {
+		expenseUrlFiltersQuery,
+		parseExpenseUrlFilters,
+		type ExpenseUrlFilters
+	} from '../../expenses/expense-url-filters.ts';
 	import { resolve } from '$app/paths';
 	import { routes, paramRoutes } from '#lib/routes.ts';
 	import { onMount, tick, untrack } from 'svelte';
@@ -16,8 +23,12 @@
 		WifiOff,
 		Ellipsis,
 		ChevronRight,
-		Pencil
+		Pencil,
+		Bell,
+		ArrowLeft,
+		Archive
 	} from '@lucide/svelte';
+	import PageHeader from '#lib/components/common/page-header.svelte';
 	import { Tabs, TabsContent, TabsList, TabsTrigger } from '#lib/components/ui/tabs/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
@@ -36,7 +47,7 @@
 	} from '#lib/components/ui/collapsible/index.ts';
 	import FuelEfficiencyStatsCard from '#lib/components/vehicles/FuelEfficiencyStatsCard.svelte';
 	import type { AttentionItem } from '#lib/components/dashboard/dashboard-data.ts';
-	import { formatDate, formatNumber } from '#lib/utils/formatters.ts';
+	import { formatCurrency, formatDate, formatNumber } from '#lib/utils/formatters.ts';
 	import {
 		fitsFirstPage,
 		matchesFilters,
@@ -57,6 +68,7 @@
 		getElectricEfficiencyLabel
 	} from '#lib/utils/units.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
+	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { hasActiveFilters as checkActiveFilters } from '#lib/utils/expense-filters.ts';
 	import { COMMON_MESSAGES, VEHICLE_MESSAGES } from '#lib/constants/messages.ts';
 	import { type TimePeriod } from '#lib/constants/time-periods.ts';
@@ -81,10 +93,14 @@
 		ReminderWithVehicles
 	} from '#lib/types/index.ts';
 	import { latest } from '#lib/utils/latest-request.ts';
+	import { focusInView, focusMainHeading } from '#lib/utils/focus.ts';
+	import { focusTitleIn } from '#lib/utils/focus-recovered.ts';
 	import { loadWhenIdle } from '#lib/utils/idle.ts';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import { loadCachedVehicles } from '#lib/utils/offline-storage.ts';
 	import { useExpenseListReload } from '../../expenses/expense-list-reload.svelte';
+	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -98,8 +114,30 @@
 	let vehicle = $state<Vehicle | null>(null);
 	let showingCachedVehicle = $state(false);
 	const TABS = ['overview', 'expenses', 'loan', 'odometer', 'insurance', 'trips', 'people'];
-	let activeTab = $state(
-		untrack(() => (data.tab && TABS.includes(data.tab) ? data.tab : 'overview'))
+	const tabFrom = (tab: string | null | undefined) =>
+		tab && TABS.includes(tab) ? tab : 'overview';
+	let activeTab = $state(untrack(() => tabFrom(data.tab)));
+	let tabInUrl = untrack(() => data.tab);
+	$effect.pre(() => {
+		const tab = data.tab;
+		if (tab === tabInUrl) return;
+		tabInUrl = tab;
+		untrack(() => (activeTab = tabFrom(tab)));
+	});
+	let tabWritten = untrack(() => activeTab);
+	$effect(() => {
+		const tab = activeTab;
+		if (tab === tabWritten) return;
+		tabWritten = tab;
+		void replaceQuery({ tab: tab === 'overview' ? null : tab });
+	});
+	let carHref = $derived(resolve(paramRoutes.vehicle, { id: vehicleId }));
+	let returnHere = $derived(
+		activeTab === 'overview'
+			? carHref
+			: activeTab === 'expenses'
+				? `${carHref}${expenseUrlFiltersQuery(listUrlFilters(), new URLSearchParams({ tab: 'expenses' }))}`
+				: `${carHref}?tab=${activeTab}`
 	);
 	let visitedTabs = $state<Record<string, boolean>>({ overview: true });
 	let vehicleStatsData = $state<VehicleStats | null>(null);
@@ -128,16 +166,21 @@
 	let overviewCardsFailed = $state(false);
 
 	let expenses = $state<Expense[]>([]);
-	let currentOffset = $state(0);
+	const openedList = parseExpenseUrlFilters(untrack(() => page.url.searchParams));
+	const [openedSortBy, openedSortDir] = (openedList.sort ?? 'date-desc').split('-') as [
+		'date' | 'amount',
+		'asc' | 'desc'
+	];
 	let pageSize = $state(20);
+	let currentOffset = $state(((openedList.page ?? 1) - 1) * 20);
 	let totalCount = $state(0);
 	let isLoadingPage = $state(false);
 	let expensesFetched = $state(false);
 	let expensesLoaded = $state(false);
 	let hasLoadedExpensesTab = $state(false);
 	let expensesLoadError = $state<string | null>(null);
-	let expenseSortBy = $state<'date' | 'amount'>('date');
-	let expenseSortDir = $state<'asc' | 'desc'>('desc');
+	let expenseSortBy = $state<'date' | 'amount'>(openedSortBy);
+	let expenseSortDir = $state<'asc' | 'desc'>(openedSortDir);
 
 	let vehiclePhotos = $state<Photo[]>([]);
 	let isLoadingPhotos = $state(false);
@@ -146,9 +189,85 @@
 	let shareOpen = $state(false);
 	let hasOpenedShare = $state(false);
 
+	const shareDialog = lazyChunk(
+		() => import('#lib/components/vehicles/ShareVehicleDialog.svelte'),
+		"Couldn't open sharing"
+	);
+	const archiveDialog = lazyChunk(
+		() => import('#lib/components/vehicles/ArchiveVehicleDialog.svelte'),
+		"Couldn't open archiving"
+	);
+	const uploadDialog = lazyChunk(
+		() => import('#lib/components/common/MediaCaptureDialog.svelte'),
+		"Couldn't open photo upload"
+	);
+
 	function openShare() {
-		hasOpenedShare = true;
-		shareOpen = true;
+		shareDialog.open(() => {
+			hasOpenedShare = true;
+			shareOpen = true;
+		});
+	}
+
+	let archiveOpen = $state(false);
+	let hasOpenedArchive = $state(false);
+	let isUnarchiving = $state(false);
+
+	function openArchive() {
+		archiveDialog.open(() => {
+			hasOpenedArchive = true;
+			archiveOpen = true;
+		});
+	}
+
+	const driversCard = lazyChunk(
+		() => import('#lib/components/drivers/DriversCard.svelte'),
+		"Couldn't load drivers"
+	);
+	const balancesCard = lazyChunk(
+		() => import('#lib/components/drivers/BalancesCard.svelte'),
+		"Couldn't load balances"
+	);
+	const carSharingCard = lazyChunk(
+		() => import('#lib/components/drivers/CarSharingCard.svelte'),
+		"Couldn't load car sharing"
+	);
+
+	function openUpload() {
+		uploadDialog.open(() => {
+			hasOpenedUpload = true;
+			showUploadDialog = true;
+		});
+	}
+
+	const ARCHIVED_NOTICE_ID = 'vehicle-archived-notice';
+
+	async function afterArchived() {
+		await loadVehicle();
+		await tick();
+		focusInView(document.getElementById(ARCHIVED_NOTICE_ID));
+	}
+
+	async function unarchive() {
+		if (isUnarchiving) return;
+		isUnarchiving = true;
+		try {
+			await vehicleApi.unarchiveVehicle(vehicleId);
+			await loadVehicle();
+			await tick();
+			focusMainHeading();
+			appStore.addNotification({
+				type: 'success',
+				message: `${vehicleDisplayName} is back in your garage.`
+			});
+		} catch (error) {
+			appStore.addNotification({
+				type: 'error',
+				message: `Couldn't unarchive ${vehicleDisplayName}. ${userFacingErrorMessage(error)}`
+			});
+		} finally {
+			isUnarchiving = false;
+		}
 	}
 	let moreMenuOpen = $state(false);
 	let hasOpenedMoreMenu = $state(false);
@@ -191,8 +310,6 @@
 	const loadPeopleTab = () => import('#lib/components/vehicles/PeopleTab.svelte');
 	const loadCompareCard = () => import('#lib/components/vehicles/CommunityCompareCard.svelte');
 	const loadPhotoCarousel = () => import('#lib/components/vehicles/VehiclePhotoCarousel.svelte');
-	const loadUploadDialog = () => import('#lib/components/common/MediaCaptureDialog.svelte');
-	const loadShareDialog = () => import('#lib/components/vehicles/ShareVehicleDialog.svelte');
 	const loadActionsMenu = () => import('#lib/components/vehicles/VehicleActionsMenu.svelte');
 	const loadOverviewModules = () =>
 		Promise.all([
@@ -203,9 +320,33 @@
 			import('#lib/services/insurance-api.ts')
 		]);
 
-	let searchTerm = $state('');
-	let filters = $state<ExpenseFilters>({});
-	let expenseCategoryFilter = $state<string>('');
+	let searchTerm = $state(openedList.q);
+	let filters = $state<ExpenseFilters>({
+		...(openedList.startDate && { startDate: openedList.startDate }),
+		...(openedList.endDate && { endDate: openedList.endDate }),
+		...(openedList.tags.length > 0 && { tags: openedList.tags })
+	});
+	let expenseCategoryFilter = $state<string>(openedList.category ?? '');
+	function listUrlFilters(): ExpenseUrlFilters {
+		return {
+			category: expenseCategoryFilter || undefined,
+			startDate: filters.startDate,
+			endDate: filters.endDate,
+			tags: [...(filters.tags ?? [])],
+			q: searchTerm,
+			sort: `${expenseSortBy}-${expenseSortDir}`,
+			page: Math.floor(currentOffset / pageSize) + 1
+		};
+	}
+	$effect(() => {
+		const wanted = listUrlFilters();
+		if (!hasLoadedExpensesTab) return;
+		const timer = setTimeout(() => {
+			const query = expenseUrlFiltersQuery(wanted, new URLSearchParams(location.search));
+			if (query !== location.search) void replaceUrl(new URL(query || '?', location.href));
+		}, 300);
+		return () => clearTimeout(timer);
+	});
 
 	const onThisCar = (row: Expense) => row.vehicleId === vehicleId;
 	const backOnThisCar = (row: Expense) => !isDeleteHidden(row) && onThisCar(row);
@@ -264,9 +405,7 @@
 		checkActiveFilters(searchTerm, filters) || !!expenseCategoryFilter
 	);
 
-	let vehicleDisplayName = $derived(
-		vehicle ? vehicle.nickname || `${vehicle.year} ${vehicle.make} ${vehicle.model}` : ''
-	);
+	let vehicleDisplayName = $derived(vehicle ? getVehicleDisplayName(vehicle) : '');
 
 	let fuelChartTitle = $derived(
 		vehicle?.vehicleType === 'electric' ? 'Electric efficiency' : 'Fuel efficiency'
@@ -286,9 +425,26 @@
 	let canWrite = $derived(canOnVehicle(vehicle, 'vehicle.expense.write'));
 	let canLogMileage = $derived(canOnVehicle(vehicle, 'vehicle.odometer.write'));
 	let canEditVehicle = $derived(canOnVehicle(vehicle, 'vehicle.write'));
+	let canAddReminder = $derived(canOnVehicle(vehicle, 'vehicle.reminder.write'));
+	let isArchived = $derived(Boolean(vehicle?.archivedAt));
+	let canArchive = $derived(canOnVehicle(vehicle, 'vehicle.archive'));
+	let offersArchive = $derived(canArchive && !isArchived);
+	let archivedSummary = $derived.by(() => {
+		if (!vehicle?.archivedAt) return '';
+		const price =
+			vehicle.salePrice != null
+				? ` for ${formatCurrency(vehicle.salePrice, vehicle.ownerCurrency)}`
+				: '';
+		const sale = vehicle.soldAt ? `Sold on ${formatDate(vehicle.soldAt)}${price}. ` : '';
+		const next = canArchive ? ' Unarchive it to log expenses or make changes.' : '';
+		return `${sale}Its history stays here, read-only.${next}`;
+	});
+	let newReminderHref = $derived(
+		`${resolve(routes.reminderNew)}?${new URLSearchParams({ vehicleId })}`
+	);
 	let showAddExpenseAction = $derived(canWrite && activeTab !== 'odometer');
 	let addExpenseHref = $derived(
-		`${resolve(routes.expenseNew)}?vehicleId=${vehicleId}&returnTo=${resolve(paramRoutes.vehicle, { id: vehicleId })}`
+		`${resolve(routes.expenseNew)}?vehicleId=${vehicleId}${activeTab === 'loan' ? `&category=financial${vehicle?.financing?.isActive ? `&financingId=${vehicle.financing.id}` : ''}` : ''}&returnTo=${returnToValue(returnHere)}`
 	);
 
 	let nextUp = $derived(
@@ -447,6 +603,13 @@
 		visitedTabs[activeTab] = true;
 	});
 
+	$effect(() => {
+		appStore.setAddExpenseQuery(
+			showAddExpenseAction ? addExpenseHref.slice(addExpenseHref.indexOf('?')) : ''
+		);
+		return () => appStore.setAddExpenseQuery('');
+	});
+
 	let belowFold = $state(false);
 	$effect(() => {
 		if (isLoading || belowFold) return;
@@ -464,8 +627,8 @@
 			loadOdometerTab,
 			loadFinanceTab,
 			loadInsuranceTab,
-			...(isOwner ? [loadUploadDialog] : []),
-			...(managesSharing ? [loadShareDialog] : []),
+			...(isOwner ? [() => uploadDialog.promise] : []),
+			...(managesSharing ? [() => shareDialog.promise] : []),
 			...((canEditVehicle || managesSharing) && !moreMenuHidden.current ? [loadActionsMenu] : [])
 		]);
 	});
@@ -473,7 +636,8 @@
 	$effect(() => {
 		if (activeTab === 'expenses' && !hasLoadedExpensesTab && !isLoading) {
 			hasLoadedExpensesTab = true;
-			void fetchExpensesPage(0);
+			void fetchExpensesPage(currentOffset);
+			if (currentOffset > 0) void loadMonthTotals();
 		}
 	});
 
@@ -701,6 +865,11 @@
 		if (offset === 0) void loadMonthTotals(keepMonthTotals);
 		try {
 			const result = await expenseApi.getExpensesByVehicle(vehicleId, params);
+			const lastOffset =
+				(Math.max(1, Math.ceil(result.pagination.totalCount / pageSize)) - 1) * pageSize;
+			if (result.data.length === 0 && lastOffset < offset) {
+				return await fetchExpensesPage(lastOffset, { keepMonthTotals });
+			}
 			expenses = result.data;
 			listRequestedAt = requestedAt;
 			listOrder = { sortBy: params.sortBy, sortDir: params.sortDir };
@@ -864,7 +1033,7 @@
 {/snippet}
 
 <svelte:head>
-	<title>{vehicleDisplayName} - VROOM Car Tracker</title>
+	<title>{vehicleDisplayName || 'Vehicle'} - VROOM Car Tracker</title>
 	<meta name="description" content="Vehicle details and expense tracking" />
 </svelte:head>
 
@@ -902,7 +1071,26 @@
 		</div>
 	</div>
 {:else if vehicleLoadError}
-	<LoadErrorCard title="Couldn't load this vehicle" message={vehicleLoadError} onRetry={loadPage} />
+	<div class="space-y-6">
+		<PageHeader variant="display" title="Vehicle">
+			{#snippet back()}
+				<Button
+					variant="outline"
+					size="icon-lg"
+					class="shrink-0"
+					aria-label="Back to garage"
+					href={resolve(routes.vehicles)}
+				>
+					<ArrowLeft class="h-4 w-4" />
+				</Button>
+			{/snippet}
+		</PageHeader>
+		<LoadErrorCard
+			title="Couldn't load this vehicle"
+			message={vehicleLoadError}
+			onRetry={loadPage}
+		/>
+	</div>
 {:else if vehicle}
 	<div class="space-y-6">
 		<div class="flex items-start justify-between gap-4 sm:flex-wrap">
@@ -917,7 +1105,7 @@
 				/>
 			</div>
 			<div class="flex shrink-0 items-center gap-2">
-				{#if (canEditVehicle || offersShare) && !showingCachedVehicle}
+				{#if (canEditVehicle || offersShare || canAddReminder || offersArchive) && !showingCachedVehicle}
 					{#if canEditVehicle}
 						<Button
 							variant="outline"
@@ -929,6 +1117,19 @@
 							Edit
 						</Button>
 					{/if}
+					{#if canAddReminder}
+						<Button
+							variant="outline"
+							size="sm"
+							href={newReminderHref}
+							aria-label="New reminder"
+							title="New reminder"
+							class="hidden h-10 shrink-0 lg:inline-flex lg:max-xl:w-10 lg:max-xl:px-0"
+						>
+							<Bell class="h-4 w-4 xl:mr-2" aria-hidden="true" />
+							<span class="hidden xl:inline">New reminder</span>
+						</Button>
+					{/if}
 					{#if offersShare}
 						<Button
 							variant="outline"
@@ -938,6 +1139,19 @@
 						>
 							<Users class="h-4 w-4 mr-2" aria-hidden="true" />
 							Share
+						</Button>
+					{/if}
+					{#if offersArchive}
+						<Button
+							variant="outline"
+							size="sm"
+							onclick={openArchive}
+							aria-label="Archive"
+							title="Sold it? Archive it"
+							class="hidden h-10 shrink-0 lg:inline-flex lg:max-xl:w-10 lg:max-xl:px-0"
+						>
+							<Archive class="h-4 w-4 xl:mr-2" aria-hidden="true" />
+							<span class="hidden xl:inline">Archive</span>
 						</Button>
 					{/if}
 					<div class="lg:hidden">
@@ -971,6 +1185,16 @@
 											Edit
 										</Button>
 									{/if}
+									{#if canAddReminder}
+										<Button
+											variant="ghost"
+											class="h-10 w-full justify-start"
+											href={newReminderHref}
+										>
+											<Bell class="mr-2 h-4 w-4" aria-hidden="true" />
+											New reminder
+										</Button>
+									{/if}
 									{#if offersShare}
 										<Button
 											variant="ghost"
@@ -984,15 +1208,28 @@
 											Share
 										</Button>
 									{/if}
+									{#if offersArchive}
+										<Button
+											variant="ghost"
+											class="h-10 w-full justify-start"
+											onclick={() => {
+												moreMenuOpen = false;
+												openArchive();
+											}}
+										>
+											<Archive class="mr-2 h-4 w-4" aria-hidden="true" />
+											Archive
+										</Button>
+									{/if}
 								</VehicleActionsMenu>
-							{/await}
+							{:catch}{/await}
 						{/if}
 					</div>
 				{/if}
 				{#if showAddExpenseAction}
 					<Button
 						size="lg"
-						class="max-sm:w-10 max-sm:has-[>svg]:px-0"
+						class="max-sm:w-10 max-sm:has-[>svg]:px-0 lg:hidden"
 						href={addExpenseHref}
 						aria-label="Add expense"
 					>
@@ -1003,7 +1240,7 @@
 			</div>
 		</div>
 		{#if managesSharing && !showingCachedVehicle && hasOpenedShare}
-			{#await loadShareDialog() then { default: ShareVehicleDialog }}
+			{#await shareDialog.promise then { default: ShareVehicleDialog }}
 				<ShareVehicleDialog
 					bind:open={shareOpen}
 					{vehicleId}
@@ -1012,7 +1249,52 @@
 					canAddCoOwner={isOwner}
 					onManage={activeTab === 'people' ? undefined : manageAccess}
 				/>
-			{/await}
+			{:catch}{/await}
+		{/if}
+
+		{#if hasOpenedArchive && canArchive}
+			{#await archiveDialog.promise then { default: ArchiveVehicleDialog }}
+				<ArchiveVehicleDialog
+					bind:open={archiveOpen}
+					{vehicleId}
+					vehicleName={vehicleDisplayName}
+					currency={vehicle.ownerCurrency}
+					onArchived={() => void afterArchived()}
+				/>
+			{:catch}{/await}
+		{/if}
+
+		{#if vehicle.archivedAt}
+			<Alert
+				role="note"
+				id={ARCHIVED_NOTICE_ID}
+				tabindex={-1}
+				class="outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				data-testid="vehicle-archived-notice"
+			>
+				<Archive class="h-4 w-4" />
+				<AlertTitle>Archived on {formatDate(vehicle.archivedAt)}</AlertTitle>
+				<AlertDescription class="space-y-3">
+					<p>{archivedSummary}</p>
+					{#if vehicle.archiveNote}
+						<p class="whitespace-pre-line">{vehicle.archiveNote}</p>
+					{/if}
+					{#if canArchive}
+						<Button
+							variant="outline"
+							size="sm"
+							class="h-10"
+							onclick={unarchive}
+							disabled={isUnarchiving}
+						>
+							{#if isUnarchiving}
+								<LoaderCircle class="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
+							{/if}
+							Unarchive
+						</Button>
+					{/if}
+				</AlertDescription>
+			</Alert>
 		{/if}
 
 		{#if showingCachedVehicle}
@@ -1175,18 +1457,42 @@
 						{/if}
 
 						{#if vehicle.carShare?.enabled}
-							{#await import('#lib/components/drivers/DriversCard.svelte') then { default: DriversCard }}
+							{#await driversCard.promise then { default: DriversCard }}
 								<DriversCard {vehicleId} {distanceUnit} from={lastMonth.from} to={lastMonth.to} />
+							{:catch}
+								<LoadErrorCard
+									compact
+									title="Couldn't load drivers"
+									message={driversCard.message}
+									onRetry={driversCard.retry}
+									onRecovered={focusTitleIn}
+								/>
 							{/await}
-							{#await import('#lib/components/drivers/BalancesCard.svelte') then { default: BalancesCard }}
+							{#await balancesCard.promise then { default: BalancesCard }}
 								<BalancesCard {vehicleId} from={lastMonth.from} to={lastMonth.to} />
+							{:catch}
+								<LoadErrorCard
+									compact
+									title="Couldn't load balances"
+									message={balancesCard.message}
+									onRetry={balancesCard.retry}
+									onRecovered={focusTitleIn}
+								/>
 							{/await}
 						{/if}
 
 						{#if vehicle.carShare?.manage}
 							{@const enabled = vehicle.carShare.enabled}
-							{#await import('#lib/components/drivers/CarSharingCard.svelte') then { default: CarSharingCard }}
+							{#await carSharingCard.promise then { default: CarSharingCard }}
 								<CarSharingCard {vehicleId} {enabled} />
+							{:catch}
+								<LoadErrorCard
+									compact
+									title="Couldn't load car sharing"
+									message={carSharingCard.message}
+									onRetry={carSharingCard.retry}
+									onRecovered={focusTitleIn}
+								/>
 							{/await}
 						{/if}
 
@@ -1217,10 +1523,7 @@
 											photos={vehiclePhotos}
 											{isOwner}
 											isLoading={isLoadingPhotos}
-											onUpload={() => {
-												hasOpenedUpload = true;
-												showUploadDialog = true;
-											}}
+											onUpload={openUpload}
 											onDelete={handleDeletePhoto}
 											onSetCover={handleSetCover}
 										/>
@@ -1246,6 +1549,7 @@
 								{expenses}
 								category={expenseCategoryFilter}
 								sort={`${expenseSortBy}-${expenseSortDir}`}
+								resultCount={totalCount}
 								onSearchChange={v => (searchTerm = v)}
 								onCategoryChange={handleExpenseCategoryChange}
 								onSortChange={s => {
@@ -1299,12 +1603,13 @@
 										</div>
 									{:else}
 										<ExpensesTable
+											openGroupsId="car-expenses-open-groups"
 											expenses={tabExpenses}
 											vehicles={vehicle ? [vehicle] : []}
 											pendingStates={pending.states}
 											showVehicleColumn={false}
 											{canWrite}
-											returnTo={resolve(paramRoutes.vehicle, { id: vehicleId })}
+											returnTo={returnHere}
 											onDelete={handleDeleteExpense}
 											emptyTitle={COMMON_MESSAGES.NO_EXPENSES}
 											emptyDescription="Start tracking expenses for this vehicle"
@@ -1433,7 +1738,7 @@
 		{/if}
 
 		{#if hasOpenedUpload}
-			{#await loadUploadDialog() then { default: MediaCaptureDialog }}
+			{#await uploadDialog.promise then { default: MediaCaptureDialog }}
 				<MediaCaptureDialog
 					bind:open={showUploadDialog}
 					title="Upload vehicle photos"
@@ -1443,7 +1748,7 @@
 					onUploadComplete={result => handlePhotoUploadComplete(result as Photo)}
 					onClose={() => (showUploadDialog = false)}
 				/>
-			{/await}
+			{:catch}{/await}
 		{/if}
 	</div>
 {:else}

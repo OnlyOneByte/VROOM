@@ -49,7 +49,6 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import PageHeader from '#lib/components/common/page-header.svelte';
 	import ExpenseTagFilter from '#lib/components/expenses/ExpenseTagFilter.svelte';
-	import OfflineExpenseCards from '#lib/components/expenses/OfflineExpenseCards.svelte';
 	import {
 		fitsFirstPage,
 		matchesFilters,
@@ -74,6 +73,7 @@
 		expenseCategoryList,
 		expenseUrlFiltersQuery,
 		parseExpenseUrlFilters,
+		type ExpenseSort,
 		type ExpenseUrlFilters
 	} from './expense-url-filters.ts';
 	import {
@@ -87,6 +87,7 @@
 	let loadError = $state<string | null>(null);
 	let expenses = $state<Expense[]>([]);
 	let vehicles = $state<Vehicle[]>([]);
+	let activeVehicles = $derived(vehicles.filter(v => !v.archivedAt));
 	let expenseCount = $state(0);
 	let listRequestedAt = $state<number | undefined>();
 	let listOrder = $state<Pick<ListedPage, 'sortBy' | 'sortDir'>>({
@@ -110,8 +111,12 @@
 
 	let selectedTags = $state<string[]>(urlFilters.tags);
 
-	let sortBy = $state<'date' | 'amount'>('date');
-	let sortDir = $state<'asc' | 'desc'>('desc');
+	const sortParts = (sort: ExpenseSort | undefined) =>
+		(sort ?? 'date-desc').split('-') as ['date' | 'amount', 'asc' | 'desc'];
+	const offsetOf = (pageNumber: number | undefined) => ((pageNumber ?? 1) - 1) * pageSize;
+	let sortBy = $state<'date' | 'amount'>(sortParts(urlFilters.sort)[0]);
+	let sortDir = $state<'asc' | 'desc'>(sortParts(urlFilters.sort)[1]);
+	currentOffset = offsetOf(urlFilters.page);
 
 	let categoryFilter = $state<string>(urlFilters.category ?? '');
 
@@ -122,6 +127,9 @@
 		offlineExpenseQueue.current.filter(expense => !expense.synced && expense.needsAttention)
 	);
 	let syncedExpenses = $derived(offlineExpenseQueue.current.filter(expense => expense.synced));
+	let offlineCards: Promise<typeof import('#lib/components/expenses/OfflineExpenseCards.svelte')>;
+	const loadOfflineCards = () =>
+		(offlineCards ??= import('#lib/components/expenses/OfflineExpenseCards.svelte'));
 
 	let allTags = $derived(extractUniqueTags(expenses));
 
@@ -271,9 +279,14 @@
 			startDate,
 			endDate,
 			tags: [...selectedTags],
-			q: searchTerm
+			q: searchTerm,
+			sort: `${sortBy}-${sortDir}`,
+			page: Math.floor(currentOffset / pageSize) + 1
 		};
 	}
+	let returnHere = $derived(
+		`${resolve(routes.expenses)}${expenseUrlFiltersQuery(currentUrlFilters())}`
+	);
 
 	$effect(() => {
 		const filters = currentUrlFilters();
@@ -309,8 +322,14 @@
 		endDate = next.endDate;
 		selectedTags = next.tags;
 		categoryFilter = next.category ?? '';
+		[sortBy, sortDir] = sortParts(next.sort);
+		currentOffset = offsetOf(next.page);
 		if (isLoading) void loadInitial();
-		else expenseListReload.reloadNow();
+		else if (currentOffset === 0) expenseListReload.reloadNow();
+		else {
+			expenseListReload.settle();
+			fetchPageAndTotals(currentOffset);
+		}
 	});
 
 	onMount(loadInitial);
@@ -323,7 +342,7 @@
 		isLoading = loadError === null;
 		offlineLoad = false;
 		try {
-			const vehiclesRequest = vehicleApi.getVehicles();
+			const vehiclesRequest = vehicleApi.getVehicles({ includeArchived: true });
 			if (selectedVehicleId) {
 				const known = await vehiclesRequest;
 				if (!known.some(v => v.id === selectedVehicleId)) selectedVehicleId = undefined;
@@ -331,7 +350,7 @@
 			const [, loadedVehicles] = await Promise.all([
 				settingsStore.load(),
 				vehiclesRequest,
-				fetchPageAndTotals(0, { throwOnFailure: true }),
+				fetchPageAndTotals(currentOffset, { throwOnFailure: true }),
 				expenseApi.getExpenseCount().then(count => (expenseCount = count))
 			]);
 			vehicles = loadedVehicles;
@@ -343,7 +362,7 @@
 			} else {
 				loadError = null;
 				offlineLoad = true;
-				const listed = listedPage(JSON.stringify(buildListParams(0)));
+				const listed = listedPage(JSON.stringify(buildListParams(currentOffset)));
 				if (listed) {
 					expenses = listed.rows;
 					totalCount = listed.totalCount;
@@ -447,7 +466,13 @@
 		isLoadingPage = true;
 		try {
 			const pageResult = await expenseApi.getAllExpenses(params);
-			if (isCurrent()) applyPage(pageResult, params, requestedAt, filtered);
+			if (!isCurrent()) return;
+			const pages = Math.max(1, Math.ceil(pageResult.pagination.totalCount / pageSize));
+			const lastOffset = offsetOf(pages);
+			if (pageResult.data.length === 0 && lastOffset < offset) {
+				return await fetchPage(lastOffset, throwOnFailure);
+			}
+			applyPage(pageResult, params, requestedAt, filtered);
 		} catch (error) {
 			if (throwOnFailure) throw error;
 			if (isCurrent()) failPage(error, offset);
@@ -694,7 +719,7 @@
 					scrollHeight="auto"
 					canWrite={false}
 					ledger
-					returnTo={resolve(routes.expenses)}
+					returnTo={returnHere}
 					pendingStates={pending.states}
 				/>
 			</div>
@@ -706,7 +731,6 @@
 	<div class="space-y-6">
 		<PageHeader
 			variant="display"
-			eyebrow="Log"
 			title="Expenses"
 			description="Track and categorize expenses across all vehicles"
 		/>
@@ -722,7 +746,6 @@
 	<div class="space-y-6">
 		<PageHeader
 			variant="display"
-			eyebrow="Log"
 			title="Expenses"
 			description="Track and categorize expenses across all vehicles"
 		>
@@ -739,20 +762,24 @@
 					: 'Your expense history loads when you reconnect. Expenses you add now are saved on this device and sync automatically.'}
 			</AlertDescription>
 		</Alert>
-		<OfflineExpenseCards
-			pendingExpenses={queuedExpenses}
-			{needsAttentionExpenses}
-			{syncedExpenses}
-			onRemovePending={removeOfflineExpense}
-			onRemoveNeedsAttention={removeOfflineExpense}
-		/>
+		{#if queuedExpenses.length + needsAttentionExpenses.length + syncedExpenses.length > 0}
+			{#await loadOfflineCards() then { default: OfflineExpenseCards }}
+				<OfflineExpenseCards
+					pendingExpenses={queuedExpenses}
+					{needsAttentionExpenses}
+					{syncedExpenses}
+					onRemovePending={removeOfflineExpense}
+					onRemoveNeedsAttention={removeOfflineExpense}
+				/>
+			{:catch}{/await}
+		{/if}
 		{#if expenses.length > 0}
 			<ExpensesTable
 				{expenses}
 				{vehicles}
 				showVehicleColumn={true}
 				scrollHeight="auto"
-				returnTo={resolve(routes.expenses)}
+				returnTo={returnHere}
 				onDelete={handleDeleteExpense}
 				ledger
 			/>
@@ -762,7 +789,6 @@
 	<div class="space-y-6">
 		<PageHeader
 			variant="display"
-			eyebrow="Log"
 			title="Expenses"
 			description="Track and categorize expenses across all vehicles"
 		/>
@@ -774,7 +800,7 @@
 	<div class="space-y-6">
 		<div class="flex items-start justify-between gap-3">
 			<div class="min-w-0 flex-1">
-				<PageHeader variant="display" eyebrow="Log" title="Expenses" description={countLine}>
+				<PageHeader variant="display" title="Expenses" description={countLine}>
 					{#snippet actions()}
 						<div class="hidden sm:flex sm:items-center sm:gap-2 short:hidden">
 							{@render importExportActions('outline', '')}
@@ -807,7 +833,7 @@
 					<Input
 						type="text"
 						bind:value={searchTerm}
-						placeholder="Search “Costco”, “tires” or “42.50”"
+						placeholder="Costco, tires or 42.50"
 						class="pl-10 w-full h-12 sm:h-11"
 						aria-label="Search expenses and vehicles"
 					/>
@@ -837,13 +863,17 @@
 			{/if}
 		</div>
 
-		<OfflineExpenseCards
-			pendingExpenses={[]}
-			needsAttentionExpenses={[]}
-			{syncedExpenses}
-			onRemovePending={removeOfflineExpense}
-			onRemoveNeedsAttention={removeOfflineExpense}
-		/>
+		{#if syncedExpenses.length > 0}
+			{#await loadOfflineCards() then { default: OfflineExpenseCards }}
+				<OfflineExpenseCards
+					pendingExpenses={[]}
+					needsAttentionExpenses={[]}
+					{syncedExpenses}
+					onRemovePending={removeOfflineExpense}
+					onRemoveNeedsAttention={removeOfflineExpense}
+				/>
+			{:catch}{/await}
+		{/if}
 
 		<div
 			bind:this={expensesList}
@@ -863,10 +893,11 @@
 				/>
 			{:else}
 				<ExpensesTable
+					openGroupsId="expenses-open-groups"
 					expenses={displayExpenses}
 					{vehicles}
 					showVehicleColumn={true}
-					returnTo={resolve(routes.expenses)}
+					returnTo={returnHere}
 					onDelete={handleDeleteExpense}
 					emptyTitle={COMMON_MESSAGES.NO_EXPENSES}
 					emptyDescription={EXPENSE_MESSAGES.NO_EXPENSES_DESC}
@@ -947,12 +978,20 @@
 
 	{#await importDialog then module}
 		{#if module}
-			<module.default bind:open={importOpen} {vehicles} onImported={handleImported} />
+			<module.default
+				bind:open={importOpen}
+				vehicles={activeVehicles}
+				onImported={handleImported}
+			/>
 		{/if}
-	{/await}
+	{:catch}{/await}
 	{#await photosDialog then module}
 		{#if module}
-			<module.default bind:open={photosImportOpen} {vehicles} onImported={handleImported} />
+			<module.default
+				bind:open={photosImportOpen}
+				vehicles={activeVehicles}
+				onImported={handleImported}
+			/>
 		{/if}
-	{/await}
+	{:catch}{/await}
 {/if}

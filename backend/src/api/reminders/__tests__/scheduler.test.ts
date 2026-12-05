@@ -1,14 +1,21 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { repos } from '../../../app-context';
-import { parseSchedulerInterval, parseSchedulerStartHour } from '../../../config';
+import { CONFIG, parseSchedulerInterval, parseSchedulerStartHour } from '../../../config';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { createInvitee } from '../../../test-helpers/invitee';
+import { jobStatuses, resetJobStatusesForTest } from '../../../utils/job-status';
+import { logger } from '../../../utils/logger';
 import {
   type PushPayload,
   setPushSenderForTest,
   settlePushDeliveries,
 } from '../../push/push-service';
-import { runReminderSchedule } from '../scheduler';
+import {
+  runReminderSchedule,
+  runReminderTick,
+  startReminderScheduler,
+  stopReminderScheduler,
+} from '../scheduler';
 import { reminderTriggerService } from '../trigger-service';
 
 let ctx: TestApp;
@@ -200,5 +207,62 @@ describe('scheduler settings', () => {
       expect(() => parseSchedulerInterval(raw)).toThrow();
     }
     for (const raw of ['24', '-1', '7.5']) expect(() => parseSchedulerStartHour(raw)).toThrow();
+  });
+});
+
+describe('the reminders job on the Health page', () => {
+  const settings = CONFIG.reminderScheduler as { enabled: boolean; startHour: number };
+  const was = { enabled: settings.enabled, startHour: settings.startHour };
+  const reminders = () => jobStatuses().find((job) => job.name === 'reminders');
+
+  beforeEach(() => resetJobStatusesForTest());
+  afterEach(() => {
+    stopReminderScheduler();
+    settings.enabled = was.enabled;
+    settings.startHour = was.startHour;
+    resetJobStatusesForTest();
+  });
+
+  test('starting and stopping the scheduler marks the job on and off', () => {
+    settings.enabled = true;
+    startReminderScheduler();
+    expect(reminders()).toMatchObject({ running: true, lastRunAt: null });
+    stopReminderScheduler();
+    expect(reminders()).toMatchObject({ running: false });
+  });
+
+  test('a run marks the job as worked, and an account failing marks it as failed', async () => {
+    settings.startHour = 0;
+    await runReminderTick();
+    expect(reminders()).toMatchObject({ lastOk: true });
+    expect(reminders()?.lastRunAt).not.toBeNull();
+
+    const owners = spyOn(repos().reminders, 'findDueOwners').mockResolvedValue([
+      { userId: ctx.user.id, timeZone: 'UTC' },
+    ] as never);
+    const spy = spyOn(reminderTriggerService, 'processOverdueReminders').mockRejectedValue(
+      new Error('boom')
+    );
+    const quiet = spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      await runReminderTick();
+    } finally {
+      owners.mockRestore();
+      spy.mockRestore();
+      quiet.mockRestore();
+    }
+    expect(reminders()).toMatchObject({ lastOk: false });
+  });
+
+  test('a run that fails outright marks the job as failed', async () => {
+    const owners = spyOn(repos().reminders, 'findDueOwners').mockRejectedValue(new Error('locked'));
+    const quiet = spyOn(logger, 'error').mockImplementation(() => {});
+    try {
+      await runReminderTick();
+    } finally {
+      owners.mockRestore();
+      quiet.mockRestore();
+    }
+    expect(reminders()).toMatchObject({ lastOk: false });
   });
 });

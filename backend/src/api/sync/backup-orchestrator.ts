@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { and, eq } from 'drizzle-orm';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import { userProviders } from '../../db/schema';
+import { type UserPreferences, userProviders } from '../../db/schema';
 import type { BackupConfig, ProviderBackupSettings } from '../../types';
 import { decrypt, secretContextOf } from '../../utils/encryption';
 import { logger } from '../../utils/logger';
@@ -180,7 +180,8 @@ export class BackupOrchestrator {
     userId: string,
     displayName: string,
     force = false,
-    providerIds?: readonly string[]
+    providerIds?: readonly string[],
+    knownSettings?: UserPreferences | null
   ): Promise<BackupOrchestratorResult> {
     const timestamp = new Date().toISOString();
 
@@ -206,7 +207,7 @@ export class BackupOrchestrator {
         }
       }
 
-      const settings = await repos().preferences.getOrCreate(userId);
+      const settings = knownSettings ?? (await repos().preferences.getOrCreate(userId));
       const config: BackupConfig = (settings.backupConfig as BackupConfig | null) ?? {
         providers: {},
       };

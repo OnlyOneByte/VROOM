@@ -76,9 +76,11 @@ one migration per database instead of one per PR.
      survive as written; nothing is regenerated.
    - The newest squashed snapshot, renamed to `NNNN_snapshot.json`, with `prevId` pointing at
      `main`'s newest snapshot. The other squashed snapshots are deleted.
-   - The journal `when` is the highest squashed `when`, and always newer than `main`'s last
-     migration. Production, which stopped at `main`'s last migration, applies it; a database
-     that already ran the whole cycle skips it.
+   - The journal `when` is the highest squashed `when`. Production, which stopped at `main`'s
+     last migration, applies it; a database that already ran the whole cycle skips it. The
+     guard keeps every `dev` migration's `when` above `main`'s last one, so this holds. If it
+     ever did not, the script raises the milestone's `when` to one above `main`'s, and a
+     database that ran the whole cycle would then apply the milestone again and fail.
 
    A cycle of fewer than two migrations is left alone.
 2. Fold the squashed migrations' `migration-NNNN.test.ts` files into one test for the
@@ -97,8 +99,12 @@ previous `main` on a push to `main`):
 - every migration newer than `main` must have a journal `when` newer than `main`'s last one,
   or production would skip it;
 - a PR that removes migrations must rebuild the same tables, columns, indexes, constraints,
-  triggers, functions and views as its base on both databases. A merge of `main` into `dev`
-  that brings in a hotfix migration is exempt, since its schema changes by design.
+  triggers, functions and views as its base on both databases;
+- a merge of `main` into `dev` that brings in a hotfix migration must keep the SQL of every
+  `dev`-only migration of its base byte-for-byte (under any name, so renumbering is fine), and
+  must build the same schema as `main`'s migrations followed by those `dev` migrations.
+  Renumbering gives each `dev` migration a new `when` above the hotfix's, so a local
+  database that already ran them applies them again and fails: recreate it.
 
 ## Testing migrations
 

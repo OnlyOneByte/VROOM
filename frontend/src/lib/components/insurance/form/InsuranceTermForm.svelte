@@ -144,8 +144,11 @@
 					startDate = '';
 					endDate = '';
 					const prevCoverage = policy.termVehicleCoverage.filter(tc => tc.termId === renewFrom);
-					selectedVehicleIds = prevCoverage.map(tc => tc.vehicleId);
-					if (prev.premiumSplit?.method === 'percentage') loadSplit(prev.premiumSplit);
+					selectedVehicleIds = prevCoverage
+						.map(tc => tc.vehicleId)
+						.filter(id => vehicles.some(v => v.id === id));
+					const keptEveryCar = selectedVehicleIds.length === prevCoverage.length;
+					if (keptEveryCar && prev.premiumSplit?.method === 'percentage') loadSplit(prev.premiumSplit);
 				}
 			}
 		} catch (err) {
@@ -318,11 +321,7 @@
 </script>
 
 {#snippet header()}
-	<PageHeader
-		variant="display"
-		title={pageTitle}
-		description={isLoading || loadError ? undefined : policy?.company}
-	>
+	<PageHeader title={pageTitle} description={isLoading || loadError ? undefined : policy?.company}>
 		{#snippet back()}
 			<Button
 				variant="outline"

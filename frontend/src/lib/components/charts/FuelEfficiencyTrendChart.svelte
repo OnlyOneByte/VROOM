@@ -1,7 +1,12 @@
 <script lang="ts">
 	import type * as Chart from '#lib/components/ui/chart/index.ts';
 	import AppLineChart from './AppLineChart.svelte';
-	import { formatDecimalAxis, formatDayLabel, unitTooltip } from '#lib/utils/chart-formatters.ts';
+	import {
+		formatDecimalAxis,
+		formatDayLabel,
+		paddedYDomain,
+		unitTooltip
+	} from '#lib/utils/chart-formatters.ts';
 	import {
 		getChargeUnitLabel,
 		getFuelEfficiencyLabel,
@@ -81,4 +86,7 @@
 	{emptyTitle}
 	{emptyDescription}
 	{referenceLines}
+	yDomain={data.length > 0
+		? paddedYDomain([...data.map(d => d.efficiency), ...referenceLines.map(l => l.value)])
+		: undefined}
 />

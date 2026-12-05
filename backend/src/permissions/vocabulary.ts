@@ -13,7 +13,7 @@ export const CORE_ACTIONS = [
   'use',
 ] as const;
 
-export const NAMED_ACTIONS = ['transfer', 'restore', 'record'] as const;
+export const NAMED_ACTIONS = ['transfer', 'restore', 'record', 'archive'] as const;
 
 export const PERMISSION_ACTIONS = [...CORE_ACTIONS, ...NAMED_ACTIONS] as const;
 

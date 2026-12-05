@@ -9,6 +9,8 @@
 	import { resolve } from '$app/paths';
 	import { routes } from '#lib/routes.ts';
 	import { gotoDynamic, gotoWithQuery, preloadDynamic } from '#lib/utils/navigation.ts';
+	import { keepDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
+	import type { ExpenseFormData } from './expense-form/expense-form-data';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
@@ -30,6 +32,7 @@
 		TriangleAlert,
 		ChevronDown,
 		Copy,
+		Split,
 		Trash2
 	} from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -44,11 +47,14 @@
 	import { showsDriverChip } from '#lib/utils/driver-helpers.ts';
 	import NoVehiclesEmptyState from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { FormFieldError } from '#lib/components/ui/form-field/index.ts';
 	import CategorySelector from './CategorySelector.svelte';
-	import FuelFieldsSection, { type EnergyMode } from './FuelFieldsSection.svelte';
-	import FuelTypeFields from './FuelTypeFields.svelte';
+	import FuelFieldsSection, {
+		DEFAULT_CHARGING_FUEL_TYPE,
+		type EnergyMode
+	} from './FuelFieldsSection.svelte';
 	import PendingPhotoPreview from './PendingPhotoPreview.svelte';
 	import ReceiptScanButton from './ReceiptScanButton.svelte';
 	import { convertVolume, distanceSinceLast } from './expense-form/mileage-efficiency';
@@ -81,7 +87,6 @@
 	import ExpenseFormHeader from './expense-form/ExpenseFormHeader.svelte';
 	import ExpenseSaveRow from './expense-form/ExpenseSaveRow.svelte';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
-	import ExpenseDeleteDialog from './expense-form/ExpenseDeleteDialog.svelte';
 	import ExpenseAmountField from './expense-form/ExpenseAmountField.svelte';
 	import ExpenseFormSubtitle from './expense-form/ExpenseFormSubtitle.svelte';
 
@@ -123,6 +128,22 @@
 		untrack(() => !!expenseId || !!queuedExpenseId)
 	);
 
+	const deleteDialog = lazyChunk(
+		() => import('./expense-form/ExpenseDeleteDialog.svelte'),
+		"Couldn't open the delete confirmation"
+	);
+	let deleteDialogLoaded = $state(false);
+
+	let draft: ExpenseFormData | null = null;
+	if (untrack(() => !expenseId && !queuedExpenseId)) {
+		keepDraftOnBack({
+			id: 'expense-form',
+			capture: () => $state.snapshot(form.formData),
+			restore: saved => (draft = saved),
+			saving: () => form.isSubmitting
+		});
+	}
+
 	let vehiclesLoaded = $state(false);
 	const needsVehicle = $derived(
 		vehiclesLoaded && form.vehicles.length === 0 && !form.isEditMode && !form.queuedExpense
@@ -146,7 +167,7 @@
 					form.sourceType = null;
 					form.sourceId = null;
 				}
-				loadVehicleContext(form);
+				untrack(() => loadVehicleContext(form));
 			}
 		}
 	});
@@ -159,7 +180,10 @@
 		)
 	);
 
-	onMount(() => preloadDynamic(returnTo));
+	onMount(() => {
+		const timer = setTimeout(() => preloadDynamic(returnTo));
+		return () => clearTimeout(timer);
+	});
 
 	onMount(async () => {
 		await settingsStore.load();
@@ -179,12 +203,19 @@
 				description: preselectedDescription,
 				tags: preselectedTags
 			});
+			if (draft) {
+				const carStillThere = form.vehicles.some(v => v.id === draft?.vehicleId);
+				Object.assign(form.formData, {
+					...draft,
+					vehicleId: carStillThere ? draft.vehicleId : form.formData.vehicleId
+				});
+			}
 		}
 
 		const loadsContext = !!form.formData.vehicleId && !form.vehiclesError;
 		if (loadsContext) previousVehicleId = form.formData.vehicleId;
 		mounted = true;
-		detailsOpen = form.isEditMode || !!form.queuedExpense || hasDetailValues();
+		detailsOpen = !!form.queuedExpense || hasDetailValues();
 		if (!form.isEditMode && !form.queuedExpense) {
 			await tick();
 			amountInput?.focus();
@@ -204,12 +235,27 @@
 	let retryButton = $state<HTMLButtonElement | null>(null);
 	let formEl = $state<HTMLFormElement | null>(null);
 	let amountInput = $state<HTMLInputElement | null>(null);
-	const notesFields = import('./expense-form/ExpenseNotesFields.svelte');
+	const notesFields = lazyChunk(
+		() => import('./expense-form/ExpenseNotesFields.svelte'),
+		"Couldn't load notes and tags"
+	);
+	void notesFields.promise;
+	const fuelTypeFields = lazyChunk(
+		() => import('./FuelTypeFields.svelte'),
+		"Couldn't load the fuel type"
+	);
+	void fuelTypeFields.promise;
 	let energyMode = $state<EnergyMode>('fuel');
 	let detailsOpen = $state(false);
+	let detailsMounted = $state(false);
+	$effect(() => {
+		if (detailsOpen) detailsMounted = true;
+	});
 
-	const quickAdd = $derived(!form.isEditMode && !form.queuedExpense);
-	const rowBreak = $derived(quickAdd && form.canSplit && !form.isSplit);
+	const quickAdd = $derived(!form.queuedExpense && !form.isGroupEditMode);
+	const editGrid = $derived(form.isEditMode && !quickAdd);
+	const GROUP_LOCKED = '[&_button]:cursor-not-allowed [&_button]:opacity-50';
+	const showsSplit = $derived(form.canSplit && !form.isSplit);
 	const sinceLast = $derived(distanceSinceLast(form.formData.mileage, form.previousFuelHint));
 	const payerEntry = $derived(
 		form.originalExpense
@@ -259,7 +305,8 @@
 				? 'Odometer'
 				: 'Where';
 		const rest = form.showFuelFields || form.asksForMileage ? ['where'] : [];
-		return [lead, ...rest, 'note', 'tags', 'receipt'].join(', ');
+		const photos = form.isEditMode ? [] : ['receipt'];
+		return [lead, ...rest, 'note', 'tags', ...photos].join(', ');
 	});
 
 	function handleAmountBlur() {
@@ -268,8 +315,11 @@
 	}
 
 	function hasDetailValues(): boolean {
-		const { description, location, tags, mileage, missedFillup } = form.formData;
+		const { description, location, tags, mileage, missedFillup, fuelType, chargerType } =
+			form.formData;
 		return (
+			(form.showFuelFields &&
+				((!!fuelType && fuelType !== DEFAULT_CHARGING_FUEL_TYPE) || !!chargerType)) ||
 			!!description ||
 			!!location ||
 			tags.length > 0 ||
@@ -368,8 +418,9 @@
 		if (draft.category) form.selectCategory(draft.category);
 		if (typeof draft.amount === 'number')
 			form.formData.amount = padAmountInput(draft.amount, form.amountCurrency);
-		if (draft.date) form.formData.date = draft.date;
 		if (typeof draft.odometer === 'number') form.formData.mileage = String(draft.odometer);
+		if (draft.date) form.setDate(draft.date);
+		else form.refreshMileageError();
 		if (typeof draft.volume === 'number' && draft.volumeUnit) {
 			form.formData.volume = String(
 				convertVolume(draft.volume, draft.volumeUnit, form.effectiveVolumeUnit)
@@ -396,7 +447,10 @@
 	}
 
 	function confirmDelete() {
-		form.showDeleteConfirm = true;
+		deleteDialog.open(() => {
+			deleteDialogLoaded = true;
+			form.showDeleteConfirm = true;
+		});
 	}
 
 	const photoEntityIdForInsurance = $derived(
@@ -419,25 +473,35 @@
 {#snippet detailsBody()}
 	<fieldset
 		disabled={form.isGroupEditMode}
-		class="min-w-0 space-y-5 disabled:[&_button]:cursor-not-allowed disabled:[&_button]:opacity-50"
+		class="min-w-0 space-y-5 {form.isGroupEditMode ? GROUP_LOCKED : ''}"
 	>
 		{#if !form.showFuelFields && form.asksForMileage}
 			{@render mileageField()}
 		{/if}
 
 		{#if form.showFuelFields && form.vehicle}
-			{#key energyMode}
-				<FuelTypeFields
-					{energyMode}
-					bind:fuelType={form.formData.fuelType}
-					bind:chargerType={form.formData.chargerType}
-					bind:missedFillup={form.formData.missedFillup}
-					onBlur={form.handleBlur}
+			{#await fuelTypeFields.promise then { default: FuelTypeFields }}
+				{#key energyMode}
+					<FuelTypeFields
+						{energyMode}
+						bind:fuelType={form.formData.fuelType}
+						bind:chargerType={form.formData.chargerType}
+						bind:missedFillup={form.formData.missedFillup}
+						onBlur={form.handleBlur}
+					/>
+				{/key}
+			{:catch}
+				<LoadErrorCard
+					compact
+					data-testid="fuel-type-fields-load-error"
+					title="Couldn't load the fuel type"
+					message={fuelTypeFields.message}
+					onRetry={fuelTypeFields.retry}
 				/>
-			{/key}
+			{/await}
 		{/if}
 
-		{#await notesFields then { default: ExpenseNotesFields }}
+		{#await notesFields.promise then { default: ExpenseNotesFields }}
 			<ExpenseNotesFields
 				bind:description={form.formData.description}
 				bind:location={form.formData.location}
@@ -445,6 +509,15 @@
 				tagError={form.errors['tags']}
 				tagTouched={form.touched['tags']}
 				tagSuggestions={form.tagSuggestions}
+			/>
+		{:catch}
+			<LoadErrorCard
+				compact
+				data-testid="notes-fields-load-error"
+				title="Couldn't load notes and tags"
+				message={notesFields.message}
+				onRetry={notesFields.retry}
+				onRecovered={() => document.getElementById('description')?.focus()}
 			/>
 		{/await}
 	</fieldset>
@@ -486,7 +559,10 @@
 		bind:value={form.formData.mileage}
 		required={form.showFuelFields}
 		error={form.touched['mileage'] ? form.errors['mileage'] : undefined}
-		previousFuelMileage={form.previousFuelHint}
+		previousFuelMileage={form.previousFillLoading ? null : form.previousFuelHint}
+		previousFuelDate={form.previousFuelHint ? form.lastFuelExpense?.date : undefined}
+		formDate={form.formData.date || toDateInputValue(new Date())}
+		noEarlierFill={form.showFuelFields && form.noEarlierFill && !form.previousFillLoading}
 		distanceLabel={form.distLabel}
 		vehicleType={form.vehicle?.vehicleType}
 		quick={quickAdd && form.showFuelFields}
@@ -516,17 +592,28 @@
 		value={form.formData.vehicleId}
 		error={vehicleError}
 		describedBy={form.showFuelSplitHint ? 'fuel-split-hint' : undefined}
-		canSplit={form.canSplit}
 		{field}
 		onSelect={form.handleVehicleSelect}
-		onSplit={() => form.handleSplitToggle(true)}
 	/>
+{/snippet}
+
+{#snippet splitButton()}
+	<Button
+		type="button"
+		variant="ghost"
+		class="h-10 shrink-0 rounded-full px-3"
+		onclick={() => form.handleSplitToggle(true)}
+		aria-label="Split cost across vehicles"
+	>
+		<Split class="h-4 w-4" aria-hidden="true" />
+		Split
+	</Button>
 {/snippet}
 
 {#snippet dateField(className: string)}
 	<DatePicker
 		id="date"
-		bind:value={form.formData.date}
+		bind:value={() => form.formData.date, form.setDate}
 		placeholder="Select date"
 		label={dateLabel}
 		disabled={form.isGroupEditMode}
@@ -594,7 +681,7 @@
 
 {#snippet createHeader()}
 	<ExpenseFormHeader
-		title={formTitle}
+		title={quickAdd ? plainTitle : formTitle}
 		onBack={handleBack}
 		subtitle={showsSubtitle ? formSubtitle : undefined}
 		quick={quickAdd}
@@ -620,7 +707,7 @@
 		<div class="flex items-center justify-center py-12">
 			<LoaderCircle class="h-8 w-8 animate-spin text-primary" />
 		</div>
-	{:else if !vehiclesLoaded && !expenseId && !queuedExpenseId}
+	{:else if !vehiclesLoaded && !queuedExpenseId}
 		<div
 			class="mx-auto max-w-[34rem] space-y-2 sm:space-y-6"
 			aria-busy="true"
@@ -804,7 +891,7 @@
 						/>
 					{/if}
 
-					{#if form.isEditMode}
+					{#if editGrid}
 						<div class="grid gap-x-3 gap-y-5 sm:grid-cols-2" data-testid="expense-edit-grid">
 							{@render amountField()}
 							<div class="min-w-0 space-y-2">
@@ -817,29 +904,22 @@
 							{#if !form.isSplit}
 								<div class="min-w-0 space-y-2">
 									{@render vehicleField(true)}
+									{#if showsSplit}
+										{@render splitButton()}
+									{/if}
 								</div>
 							{/if}
 						</div>
 					{/if}
-					<div class="space-y-2 empty:hidden {quickAdd ? '-mt-2 text-center' : ''}">
-						{#if !form.isEditMode}
-							<div class="flex flex-wrap items-center gap-2 {quickAdd ? 'justify-center' : ''}">
-								{#if rowBreak}
-									<div
-										class="flex basis-full items-center justify-center gap-2 sm:contents"
-										data-testid="quick-vehicle-row"
-									>
-										{@render vehicleField(false)}
-									</div>
-								{:else if !form.isSplit}
+					<div class="space-y-2 empty:hidden {quickAdd ? '-mt-2' : ''}">
+						{#if !editGrid}
+							<div class="flex flex-wrap items-center gap-2" data-testid="expense-context-row">
+								{#if !form.isSplit}
 									{@render vehicleField(false)}
 								{/if}
 								<Label for="date" class="sr-only">Date *</Label>
 								{@render dateField('h-10 w-auto rounded-full px-3.5')}
 								{@render driverChip()}
-								{#if canScanReceipt}
-									<ReceiptScanButton onDraft={handleReceiptDraft} />
-								{/if}
 							</div>
 						{:else if showsPayer}
 							<div class="flex empty:hidden">{@render driverChip()}</div>
@@ -926,10 +1006,23 @@
 
 					<fieldset
 						disabled={form.isGroupEditMode}
-						class="min-w-0 space-y-5 empty:hidden disabled:[&_button]:cursor-not-allowed disabled:[&_button]:opacity-50"
+						class="min-w-0 space-y-5 empty:hidden {form.isGroupEditMode ? GROUP_LOCKED : ''}"
 					>
-						{#if !form.isEditMode}
+						{#if !editGrid}
 							{@render categoryField(false)}
+							{#if showsSplit || canScanReceipt}
+								<div
+									class="-ml-3 flex flex-wrap items-center gap-2"
+									data-testid="expense-tools-row"
+								>
+									{#if showsSplit}
+										{@render splitButton()}
+									{/if}
+									{#if canScanReceipt}
+										<ReceiptScanButton onDraft={handleReceiptDraft} />
+									{/if}
+								</div>
+							{/if}
 						{/if}
 
 						{#if form.isFinancingPayment}
@@ -959,7 +1052,7 @@
 								errors={form.errors}
 								touched={form.touched}
 								onBlur={form.handleBlur}
-								onMileageChange={form.handleMileageChange}
+								onMileageChange={form.updateEfficiency}
 								quick={quickAdd}
 								distanceSinceLast={sinceLast}
 							>
@@ -974,7 +1067,7 @@
 						{/if}
 					</fieldset>
 
-					{#if form.isEditMode}
+					{#if editGrid}
 						{@render detailsBody()}
 					{:else}
 						<Collapsible bind:open={detailsOpen}>
@@ -995,7 +1088,9 @@
 								</span>
 							</CollapsibleTrigger>
 							<CollapsibleContent class="space-y-5 pt-5">
-								{@render detailsBody()}
+								{#if detailsOpen || detailsMounted}
+									{@render detailsBody()}
+								{/if}
 							</CollapsibleContent>
 						</Collapsible>
 					{/if}
@@ -1028,13 +1123,17 @@
 		</div>
 	{/if}
 
-	<ExpenseDeleteDialog
-		bind:open={form.showDeleteConfirm}
-		isInsuranceManaged={form.isInsuranceManaged}
-		isGroupEditMode={form.isGroupEditMode}
-		groupId={form.groupId}
-		originalExpense={form.originalExpense}
-		vehicle={form.vehicles.find(v => v.id === form.originalExpense?.vehicleId) ?? null}
-		onConfirm={() => deleteExpense(form)}
-	/>
+	{#if deleteDialogLoaded}
+		{#await deleteDialog.promise then { default: ExpenseDeleteDialog }}
+			<ExpenseDeleteDialog
+				bind:open={form.showDeleteConfirm}
+				isInsuranceManaged={form.isInsuranceManaged}
+				isGroupEditMode={form.isGroupEditMode}
+				groupId={form.groupId}
+				originalExpense={form.originalExpense}
+				vehicle={form.vehicles.find(v => v.id === form.originalExpense?.vehicleId) ?? null}
+				onConfirm={() => deleteExpense(form)}
+			/>
+		{:catch}{/await}
+	{/if}
 </FormLayout>

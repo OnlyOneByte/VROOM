@@ -1,13 +1,19 @@
 import { createMongoAbility, type MongoAbility, type RawRuleOf } from '@casl/ability';
 import { type PackRule, packRules } from '@casl/ability/extra';
+import { DEMO_USER_ID } from '../api/auth/demo-account';
 import { ScopeNotLoadedError } from '../errors';
 import { PERMISSION_REGISTRY } from './registry';
+import { ROLE_REACH } from './roles';
 import { type PermissionScope, parsePermissionId } from './vocabulary';
 
 export interface Actor {
   userId: string;
   disabled: boolean;
   demo?: boolean;
+}
+
+export function isDemoActor(actor: Actor): boolean {
+  return actor.demo === true || actor.userId === DEMO_USER_ID;
 }
 
 export type Resource =
@@ -42,6 +48,7 @@ export interface VehicleFacts {
   owner: boolean;
   member: boolean;
   demoGarage: boolean;
+  archived?: boolean;
   grants: ScopeGrants;
 }
 
@@ -56,11 +63,8 @@ type Rule = RawRuleOf<Ability>;
 
 type ScopeState =
   | { kind: 'hidden' }
-  | { kind: 'owner'; rules: Rule[] }
+  | { kind: 'owner'; rules: Rule[]; allowed: ReadonlySet<string> }
   | { kind: 'rules'; rules: Rule[]; ability: Ability; roles: readonly HeldRole[] };
-
-const SERVER_REACH: readonly PermissionScope[] = ['server', 'account'];
-const VEHICLE_REACH: readonly PermissionScope[] = ['vehicle'];
 
 function transitiveClosure(edges: (id: string) => readonly string[], start: string): Set<string> {
   const seen = new Set<string>([start]);
@@ -127,6 +131,34 @@ const OWNER_RULES: Rule[] = PERMISSION_REGISTRY.list
   .filter((d) => d.scope === 'vehicle')
   .map((d) => rule(d.id, 'owner'));
 
+const ARCHIVED_READ_ACTIONS = new Set<string>(['read', 'read_own']);
+
+function allowedOnArchived(permission: string): boolean {
+  const action = parsePermissionId(permission)?.action;
+  return action !== undefined && ARCHIVED_READ_ACTIONS.has(action);
+}
+
+const ARCHIVED_OWNER_EXTRAS = new Set([
+  'vehicle.archive',
+  'vehicle.delete',
+  'vehicle.share.manage',
+]);
+
+const ARCHIVED_OWNER_RULES: Rule[] = OWNER_RULES.filter(
+  (r) => allowedOnArchived(String(r.action)) || ARCHIVED_OWNER_EXTRAS.has(String(r.action))
+);
+
+function ownerState(rules: Rule[]): Extract<ScopeState, { kind: 'owner' }> {
+  return { kind: 'owner', rules, allowed: new Set(rules.map((r) => String(r.action))) };
+}
+
+const OWNER_STATE = ownerState(OWNER_RULES);
+const ARCHIVED_OWNER_STATE = ownerState(ARCHIVED_OWNER_RULES);
+
+function archivedRules(rules: Rule[]): Rule[] {
+  return rules.filter((r) => r.inverted || allowedOnArchived(String(r.action)));
+}
+
 const OWN_ACCOUNT_RULES: Rule[] = PERMISSION_REGISTRY.list
   .filter((d) => d.scope === 'vehicle' && d.grantable)
   .map((d) => rule(d.id, 'owner'));
@@ -154,7 +186,7 @@ function isOwnVehicleData(permission: string, resource: Resource): boolean {
 
 function ownVehicleDataFor(actor: Actor, permission: string, resource: Resource): boolean {
   if (!isOwnVehicleData(permission, resource)) return false;
-  return !actor.demo || parsePermissionId(permission)?.action === 'read';
+  return !isDemoActor(actor) || parsePermissionId(permission)?.action === 'read';
 }
 
 function ownDeleteOf(permission: string): string | null {
@@ -165,6 +197,22 @@ function ownDeleteOf(permission: string): string | null {
 
 function rulesState(rules: Rule[], roles: readonly HeldRole[]): ScopeState {
   return { kind: 'rules', rules, ability: createMongoAbility<Ability>(rules), roles };
+}
+
+function ownerOrMemberState(facts: VehicleFacts): ScopeState | null {
+  if (facts.owner) return facts.archived ? ARCHIVED_OWNER_STATE : OWNER_STATE;
+  if (!facts.member) return null;
+  const rules = buildRules(facts.grants, ROLE_REACH.vehicle);
+  return rulesState(facts.archived ? archivedRules(rules) : rules, facts.grants.roles);
+}
+
+function ownerDecision(
+  state: Extract<ScopeState, { kind: 'owner' }>,
+  permission: string
+): Decision {
+  return state.allowed.has(permission)
+    ? { allow: true, via: 'owner', roleIds: [] }
+    : { allow: false, reason: 'forbidden' };
 }
 
 function evaluate(state: Extract<ScopeState, { kind: 'rules' }>, permission: string): Decision {
@@ -204,18 +252,21 @@ export interface Resolver {
 export function createResolver(actor: Actor, source: GrantSource): Resolver {
   const states = new Map<string, ScopeState>();
 
+  const demo = isDemoActor(actor);
+
   const serverState = (): ScopeState => {
-    const grants = source.serverGrants(actor.userId);
-    return rulesState(buildRules(grants, SERVER_REACH), grants.roles);
+    const held = source.serverGrants(actor.userId);
+    const grants = demo
+      ? { roles: held.roles.filter((role) => role.builtInDemo), overrides: [] }
+      : held;
+    return rulesState(buildRules(grants, ROLE_REACH.server), grants.roles);
   };
 
   const vehicleState = (vehicleId: string): ScopeState => {
     const facts = source.vehicleFacts(actor.userId, vehicleId);
     if (!facts) return { kind: 'hidden' };
-    if (facts.owner && !actor.demo) return { kind: 'owner', rules: OWNER_RULES };
-    if (facts.member) {
-      return rulesState(buildRules(facts.grants, VEHICLE_REACH), facts.grants.roles);
-    }
+    const direct = demo ? null : ownerOrMemberState(facts);
+    if (direct) return direct;
     const demoRoles =
       facts.demoGarage || facts.owner
         ? source.serverGrants(actor.userId).roles.filter((role) => role.builtInDemo)
@@ -225,7 +276,10 @@ export function createResolver(actor: Actor, source: GrantSource): Resolver {
       ...role,
       permissions: role.permissions.filter((p) => parsePermissionId(p)?.action === 'read'),
     }));
-    return rulesState(buildRules({ roles: demoReads, overrides: [] }, VEHICLE_REACH), demoReads);
+    return rulesState(
+      buildRules({ roles: demoReads, overrides: [] }, ROLE_REACH.vehicle),
+      demoReads
+    );
   };
 
   const stateFor = (resource: Resource): ScopeState => {
@@ -244,7 +298,8 @@ export function createResolver(actor: Actor, source: GrantSource): Resolver {
     if (actor.disabled) return { allow: false, reason: 'disabled' };
     const state = stateFor(resource);
     if (state.kind === 'hidden') return { allow: false, reason: 'not_found' };
-    if (state.kind === 'owner' || ownVehicleDataFor(actor, permission, resource)) {
+    if (state.kind === 'owner') return ownerDecision(state, permission);
+    if (ownVehicleDataFor(actor, permission, resource)) {
       return { allow: true, via: 'owner', roleIds: [] };
     }
     if (!PERMISSION_REGISTRY.get(permission)?.grantable) {
@@ -259,7 +314,7 @@ export function createResolver(actor: Actor, source: GrantSource): Resolver {
     const state = stateFor(resource);
     if (state.kind === 'hidden') return [];
     if (resource.kind !== 'account') return state.rules;
-    return [...state.rules, ...(actor.demo ? DEMO_OWN_ACCOUNT_RULES : OWN_ACCOUNT_RULES)];
+    return [...state.rules, ...(demo ? DEMO_OWN_ACCOUNT_RULES : OWN_ACCOUNT_RULES)];
   };
 
   return { can, rulesFor, packedRulesFor: (resource) => packRules(rulesFor(resource)) };
@@ -282,6 +337,7 @@ export interface GrantSnapshot {
 export interface LoadingResolver extends Resolver {
   load(resources: readonly Resource[]): Promise<void>;
   ownerOf(vehicleId: string): string | null;
+  archivedOf(vehicleId: string): boolean;
 }
 
 export function createLoadingResolver(actor: Actor, source: AsyncGrantSource): LoadingResolver {
@@ -328,5 +384,6 @@ export function createLoadingResolver(actor: Actor, source: AsyncGrantSource): L
     if (!vehicles.has(vehicleId)) throw new ScopeNotLoadedError(`vehicle ${vehicleId}`);
     return vehicles.get(vehicleId)?.ownerId ?? null;
   };
-  return { ...resolver, load, ownerOf };
+  const archivedOf = (vehicleId: string): boolean => vehicles.get(vehicleId)?.archived === true;
+  return { ...resolver, load, ownerOf, archivedOf };
 }

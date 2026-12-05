@@ -19,18 +19,22 @@ function expense(id: string, tags: string[]): Expense {
 
 const EXPENSES = [expense('e1', ['road-trip', 'tolls']), expense('e2', ['parking', 'tolls'])];
 
-function renderFilters() {
-	return render(ExpenseSearchFilters, {
+async function renderFilters() {
+	const view = render(ExpenseSearchFilters, {
 		searchTerm: '',
 		filters: {},
 		expenses: EXPENSES,
 		category: '',
 		sort: 'date-desc',
+		resultCount: 2,
 		onSearchChange: vi.fn(),
 		onCategoryChange: vi.fn(),
 		onSortChange: vi.fn(),
 		onClearFilters: vi.fn()
 	});
+	await fireEvent.click(screen.getByRole('button', { name: /^Filters/ }));
+	await screen.findByRole('dialog', { name: 'Filters' });
+	return view;
 }
 
 async function selectTag(tag: string) {
@@ -40,7 +44,7 @@ async function selectTag(tag: string) {
 
 describe('ExpenseSearchFilters: tags follow the filters the page applies', () => {
 	test('clearing the filters from the page also clears the tag chips and the hint', async () => {
-		const { rerender } = renderFilters();
+		const { rerender } = await renderFilters();
 		await selectTag('tolls');
 		await selectTag('parking');
 		expect(screen.getByRole('button', { name: 'Remove tag tolls' })).toBeInTheDocument();
@@ -55,7 +59,7 @@ describe('ExpenseSearchFilters: tags follow the filters the page applies', () =>
 	});
 
 	test('tags the page sets are shown as chips', async () => {
-		const { rerender } = renderFilters();
+		const { rerender } = await renderFilters();
 
 		await rerender({ filters: { tags: ['road-trip'] } });
 

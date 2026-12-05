@@ -136,6 +136,11 @@ need; don't reshape a repository to qualify.
   is a bug.
 - `idempotency({ required })` replays a cached 2xx JSON body per `Idempotency-Key`
   (`sync/routes.ts`); a non-JSON 2xx is intentionally left uncached.
+- Both keep their state in a `LimitStore` (`middleware/limit-store.ts`): process memory by
+  default, Redis when `RATE_LIMIT_STORE_URL` is set (`middleware/redis-limit-store.ts`), behind
+  a fallback to memory when it stops answering. A new store implements the three methods and
+  passes `describeLimitStoreContract` (`test-helpers/provider-contracts/limit-store.ts`), run
+  from `middleware/__tests__/limit-store-contracts.test.ts`.
 
 ### Stale-write check (expenses)
 - `PUT /api/v1/expenses/:id` and `PUT /api/v1/expenses/split/:id` take an optional

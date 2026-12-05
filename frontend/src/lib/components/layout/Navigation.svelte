@@ -4,6 +4,7 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import { resolve } from '$app/paths';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
+	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { routes, isFormRoute } from '#lib/routes.ts';
 	import {
 		House,
@@ -16,6 +17,7 @@
 		Bot,
 		Settings,
 		User,
+		UserCog,
 		Ellipsis,
 		ChevronDown,
 		ChevronRight,
@@ -43,6 +45,15 @@
 
 	let overlays = $state<Promise<typeof import('./nav-overlays.ts')>>();
 
+	let showAdmin = $state(false);
+	let adminChecked = false;
+
+	function checkAdmin(module: typeof import('./nav-overlays.ts')) {
+		if (adminChecked || authStore.user?.demo) return;
+		adminChecked = true;
+		void module.adminAccess().then(allowed => (showAdmin = allowed));
+	}
+
 	function loadOverlays() {
 		overlays ??= import('./nav-overlays.ts').catch(error => {
 			overlays = undefined;
@@ -51,6 +62,7 @@
 			syncOpen = false;
 			throw error;
 		});
+		overlays.then(checkAdmin, () => {});
 		return overlays;
 	}
 
@@ -104,15 +116,17 @@
 	const reminders = { name: 'Reminders', href: routes.reminders, icon: Bell } as const;
 	const primary = [home, log, garage, explore, reminders] as const;
 
-	const more = [
+	const baseMore = [
 		{ name: 'Insurance', href: routes.insurance, icon: Shield },
 		{ name: 'Trips', href: routes.trips, icon: MapPin },
 		{ name: 'Assistant', href: routes.assistant, icon: Bot },
 		{ name: 'Settings', href: routes.settings, icon: Settings },
-		{ name: 'Profile', href: routes.profile, icon: User }
+		{ name: 'Account', href: routes.settingsAccount, icon: User }
 	] as const;
+	const adminItem = { name: 'Admin', href: routes.admin, icon: UserCog } as const;
 
-	const sheetItems = [explore, reminders, ...more];
+	let more = $derived(showAdmin ? [...baseMore, adminItem] : baseMore);
+	let sheetItems = $derived([explore, reminders, ...more]);
 
 	function isActive(href: string): boolean {
 		if (href === routes.dashboard) {
@@ -185,7 +199,7 @@
 		<button
 			bind:this={syncTrigger}
 			type="button"
-			class="inline-flex min-h-10 items-center gap-1.5 rounded-full px-2 text-[13px] font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			class="inline-flex min-h-10 min-w-10 items-center justify-center gap-1.5 rounded-full px-2 text-[13px] font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			aria-label="Sync status: {syncStatusInfo.text}"
 			aria-haspopup="dialog"
 			aria-expanded={syncOpen}
@@ -230,22 +244,22 @@
 						/>
 					{/await}
 				</NavPopover>
-			{/await}
+			{:catch}{/await}
 		{/if}
 	</div>
 {/snippet}
 
 {#snippet avatar()}
 	<a
-		href={resolve(routes.profile)}
+		href={resolve(routes.settingsAccount)}
 		class="grid size-10 place-items-center rounded-full bg-surface text-[13px] font-semibold text-foreground ring-1 ring-inset ring-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-		title="Profile"
+		title="Account"
 	>
 		{#if initials}
-			{initials}<span class="sr-only"> Profile</span>
+			{initials}<span class="sr-only"> Account</span>
 		{:else}
 			<User class="h-4 w-4" aria-hidden="true" />
-			<span class="sr-only">Profile</span>
+			<span class="sr-only">Account</span>
 		{/if}
 	</a>
 {/snippet}
@@ -331,7 +345,7 @@
 								)}
 							</div>
 						</NavPopover>
-					{/await}
+					{:catch}{/await}
 				{/if}
 			</div>
 		</nav>
@@ -339,8 +353,9 @@
 		<div class="flex items-center justify-self-end gap-2.5">
 			<OfflineIndicator floating={false} />
 			{@render syncStatus()}
+			<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved path plus the open car page's query -->
 			<a
-				href={resolve(routes.expenseNew)}
+				href={`${resolve(routes.expenseNew)}${appStore.addExpenseQuery}`}
 				class="inline-flex min-h-10 items-center gap-2 whitespace-nowrap rounded-full bg-accent-fill py-0 pl-1.5 pr-4 text-sm font-semibold text-accent-fill-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
 			>
 				<span
@@ -351,6 +366,7 @@
 				</span>
 				Add expense
 			</a>
+			<!-- eslint-enable svelte/no-navigation-without-resolve -->
 			{@render avatar()}
 		</div>
 	</header>
@@ -391,8 +407,9 @@
 			{/snippet}
 			{@render tab(home)}
 			{@render tab(log)}
+			<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved path plus the open car page's query -->
 			<a
-				href={resolve(routes.expenseNew)}
+				href={`${resolve(routes.expenseNew)}${appStore.addExpenseQuery}`}
 				class="group flex min-h-12 flex-col items-center justify-end gap-0.5 rounded-md font-(family-name:--font-fig) text-xs font-bold uppercase tracking-[0.12em] focus-visible:outline-none"
 				aria-label="Add expense"
 			>
@@ -404,6 +421,7 @@
 				</span>
 				<span aria-hidden="true">Add</span>
 			</a>
+			<!-- eslint-enable svelte/no-navigation-without-resolve -->
 			{@render tab(garage)}
 			<button
 				type="button"
@@ -450,6 +468,6 @@
 					</li>
 				</ul>
 			</NavSheet>
-		{/await}
+		{:catch}{/await}
 	{/if}
 {/if}

@@ -6,6 +6,7 @@ import { appStore } from '#lib/stores/app.svelte.ts';
 
 const goto = vi.fn(() => Promise.resolve());
 vi.mock('$app/navigation', () => ({
+	snapshot: vi.fn(),
 	goto,
 	beforeNavigate: vi.fn(),
 	afterNavigate: vi.fn(),
@@ -58,6 +59,7 @@ async function fillWithMileageAndSave(mileage: string): Promise<HTMLInputElement
 		}
 	});
 	await vi.waitFor(() => expect(screen.getByDisplayValue('42.50')).toBeTruthy());
+	await fireEvent.click(screen.getByRole('button', { name: /More details/ }));
 	const input = screen.getByLabelText(/Odometer/) as HTMLInputElement;
 	await fireEvent.input(input, { target: { value: mileage } });
 	await fireEvent.click(screen.getByRole('button', { name: /save expense/i }));

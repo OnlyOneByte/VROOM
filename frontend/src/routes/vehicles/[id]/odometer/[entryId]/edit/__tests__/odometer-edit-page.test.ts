@@ -42,11 +42,6 @@ vi.mock('#lib/services/odometer-api.ts', async importOriginal => ({
 	}
 }));
 
-const getVehicle = vi.fn<(vehicleId: string) => Promise<unknown>>();
-vi.mock('#lib/services/vehicle-api.ts', () => ({
-	vehicleApi: { getVehicle: (vehicleId: string) => getVehicle(vehicleId) }
-}));
-
 const photoMocks = vi.hoisted(() => ({
 	getPhotos: vi.fn<(entityType: string, entityId: string) => Promise<PaginatedResponse<Photo>>>(),
 	deletePhoto: vi.fn<(entityType: string, entityId: string, photoId: string) => Promise<void>>()
@@ -77,6 +72,8 @@ function entry(overrides: Partial<OdometerEntry> = {}): OdometerEntry {
 		odometer: 45000,
 		recordedAt: new Date(2026, 2, 15, 12, 0, 0).toISOString(),
 		note: 'Oil change visit',
+		canEdit: true,
+		canDelete: true,
 		createdAt: '2026-03-15T12:00:00.000Z',
 		updatedAt: '2026-03-15T12:00:00.000Z',
 		...overrides
@@ -148,7 +145,6 @@ beforeEach(() => {
 	getEntries.mockResolvedValue(latest([entry()]));
 	update.mockResolvedValue(entry());
 	deleteEntry.mockResolvedValue();
-	getVehicle.mockRejectedValue(new Error('not loaded'));
 	photoMocks.getPhotos.mockResolvedValue(photoPage([]));
 	photoMocks.deletePhoto.mockResolvedValue();
 });
@@ -158,24 +154,16 @@ afterEach(() => {
 });
 
 describe('edit odometer reading: who sees Delete', () => {
-	const member = (...permissions: string[]) => ({
-		id: 'v1',
-		sharedAccess: { level: 'editor', sharedBy: 'Alex' },
-		rules: permissions.map(p => [p, 'all'])
-	});
-
-	test('a member who may only delete their own readings gets Delete on one they added', async () => {
-		getVehicle.mockResolvedValue(member('vehicle.odometer.write', 'vehicle.odometer.delete_own'));
-		getEntry.mockResolvedValue(entry({ ownEntry: true }));
+	test('Delete shows when the server says the reading may be deleted', async () => {
+		getEntry.mockResolvedValue(entry({ canDelete: true }));
 		mount();
 		await settle();
 
 		expect(await screen.findByRole('button', { name: 'Delete' })).toBeInTheDocument();
 	});
 
-	test("the same member gets no Delete on someone else's reading", async () => {
-		getVehicle.mockResolvedValue(member('vehicle.odometer.write', 'vehicle.odometer.delete_own'));
-		getEntry.mockResolvedValue(entry({ ownEntry: false }));
+	test('no Delete when the server says the reading may not be deleted', async () => {
+		getEntry.mockResolvedValue(entry({ canDelete: false }));
 		mount();
 		await settle();
 

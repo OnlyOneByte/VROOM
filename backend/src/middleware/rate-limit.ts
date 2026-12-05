@@ -3,6 +3,7 @@ import { DEMO_USER_ID } from '../api/auth/demo-account';
 import { CONFIG } from '../config';
 import { createErrorResponse } from '../errors';
 import { getClientRateKey } from '../utils/client-ip';
+import { limitStore, memoryLimitStore } from './limit-store';
 
 interface RateLimitConfig {
   windowMs: number;
@@ -11,57 +12,22 @@ interface RateLimitConfig {
   message?: string;
 }
 
-interface RateLimitEntry {
-  count: number;
-  resetTime: number;
-}
-
-// In-memory and per process: with several instances, each one enforces its own limit.
-const rateLimitStore = new Map<string, RateLimitEntry>();
-
 let cleanupTimer: ReturnType<typeof setInterval> | null = null;
 
-function dropExpired(now: number): void {
-  for (const [key, entry] of rateLimitStore.entries()) {
-    if (entry.resetTime < now) rateLimitStore.delete(key);
-  }
-}
-
-let evictionCursor: Iterator<string> | null = null;
-
-function evictOldest(): boolean {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    evictionCursor ??= rateLimitStore.keys();
-    const next = evictionCursor.next();
-    if (!next.done) {
-      rateLimitStore.delete(next.value);
-      return true;
-    }
-    evictionCursor = null;
-  }
-  return false;
-}
-
-function startWindow(key: string, now: number, windowMs: number): void {
-  rateLimitStore.delete(key);
-  while (rateLimitStore.size >= CONFIG.rateLimit.maxTrackedKeys) {
-    if (!evictOldest()) break;
-  }
-  rateLimitStore.set(key, { count: 1, resetTime: now + windowMs });
-}
-
 export function clearRateLimits(): void {
-  rateLimitStore.clear();
-  evictionCursor = null;
+  memoryLimitStore.clear();
 }
 
 export function trackedRateLimitKeys(): number {
-  return rateLimitStore.size;
+  return memoryLimitStore.trackedWindows();
 }
 
 function ensureCleanupTimer(): void {
   if (cleanupTimer) return;
-  cleanupTimer = setInterval(() => dropExpired(Date.now()), CONFIG.rateLimit.cleanupInterval);
+  cleanupTimer = setInterval(
+    () => memoryLimitStore.dropExpiredWindows(Date.now()),
+    CONFIG.rateLimit.cleanupInterval
+  );
   if (cleanupTimer && typeof cleanupTimer === 'object' && 'unref' in cleanupTimer) {
     cleanupTimer.unref();
   }
@@ -74,14 +40,9 @@ export function rateLimiter(config: RateLimitConfig) {
 
     const key = config.keyGenerator(c);
     const now = Date.now();
-    const entry = rateLimitStore.get(key);
+    const entry = await limitStore().hit(key, config.windowMs, now);
 
-    if (!entry || entry.resetTime < now) {
-      startWindow(key, now, config.windowMs);
-      return next();
-    }
-
-    if (entry.count >= config.limit) {
+    if (entry.count > config.limit) {
       const retryAfter = Math.ceil((entry.resetTime - now) / 1000);
       return c.json(
         createErrorResponse('RATE_LIMIT_EXCEEDED', config.message || 'Too many requests', {
@@ -97,7 +58,6 @@ export function rateLimiter(config: RateLimitConfig) {
       );
     }
 
-    entry.count++;
     return next();
   };
 }
@@ -129,14 +89,28 @@ export function concurrencyLimiter(config: ConcurrencyLimitConfig) {
       );
     }
     inFlight.set(key, running + 1);
-    try {
-      await next();
-    } finally {
+    const release = () => {
       const left = (inFlight.get(key) ?? 1) - 1;
       if (left > 0) inFlight.set(key, left);
       else inFlight.delete(key);
+    };
+    try {
+      await next();
+    } finally {
+      const jobStillRunning = slotsHeldUntil.get(c);
+      if (jobStillRunning) void jobStillRunning.finally(release);
+      else release();
     }
   };
+}
+
+const slotsHeldUntil = new WeakMap<Context, Promise<unknown>>();
+
+export function holdConcurrencySlotsUntil(c: Context, job: Promise<unknown>): void {
+  slotsHeldUntil.set(
+    c,
+    job.catch(() => undefined)
+  );
 }
 
 const heavyJobsPerUser = concurrencyLimiter({

@@ -32,6 +32,7 @@ import {
   type TripLane,
   tripLane,
 } from './annotations';
+import type { AnalyticsPreload } from './repository';
 import { ownedScope, readableDriver, readableRowsOf } from './vehicle-scope';
 
 export const QUERY_METRICS = [
@@ -113,6 +114,7 @@ export interface QueryTotals {
 export interface QueryPeriod {
   range: { start: number; end: number };
   buckets: string[];
+  bucketShares: number[];
   series: QuerySeries[];
   totals: QueryTotals;
 }
@@ -196,6 +198,7 @@ interface QueryContext {
   vehicleInfo: Map<string, VehicleInfo>;
   userUnits: UnitPreferences;
   periods: Bucket[][];
+  startRequested: boolean;
   driverNames: Map<string, string>;
 }
 
@@ -292,6 +295,33 @@ export function buildBuckets(
     start = end;
   }
   return buckets;
+}
+
+function periodStartOf(
+  seconds: number,
+  interval: Exclude<QueryInterval, 'none'>,
+  timeZone: string
+): number {
+  return midnightFinder(timeZone)(bucketStart(localDate(seconds, timeZone), interval));
+}
+
+export function bucketShare(
+  bucket: Bucket,
+  interval: QueryInterval,
+  timeZone: string,
+  cut: { start: boolean; end: boolean }
+): number {
+  if (interval === 'none') return 1;
+  const midnightOf = midnightFinder(timeZone);
+  const wall = bucketStart(localDate(bucket.start, timeZone), interval);
+  const periodStart = midnightOf(wall);
+  const periodEnd = midnightOf(nextBucket(wall, interval));
+  const full = periodEnd - periodStart;
+  if (full <= 0) return 1;
+  const missing =
+    (cut.start ? Math.max(0, bucket.start - periodStart) : 0) +
+    (cut.end ? Math.max(0, periodEnd - bucket.end) : 0);
+  return Math.min(1, Math.max(0, 1 - missing / full));
 }
 
 function shiftLocal(seconds: number, months: number, days: number, timeZone: string): number {
@@ -463,6 +493,11 @@ interface AggregateRow {
   eff_energy: number | null;
 }
 
+interface QueryParts {
+  ctes: SQL[];
+  body: SQL;
+}
+
 interface DistanceRow {
   period: number;
   idx: number;
@@ -590,10 +625,16 @@ export class AnalyticsQueryRepository {
   async query(
     userId: string,
     query: AnalyticsQuery,
-    readable?: ReadableVehicle[]
+    readable?: ReadableVehicle[],
+    preload?: AnalyticsPreload
   ): Promise<AnalyticsQueryResult> {
     try {
-      return await this.run(userId, query, readable ?? (await this.ownedOnly(userId, query)));
+      return await this.run(
+        userId,
+        query,
+        readable ?? (await this.ownedOnly(userId, query)),
+        preload
+      );
     } catch (error) {
       if (error instanceof ValidationError) throw error;
       logger.error('Failed to run analytics query', {
@@ -624,12 +665,18 @@ export class AnalyticsQueryRepository {
   private async run(
     userId: string,
     query: AnalyticsQuery,
-    readable: ReadableVehicle[]
+    readable: ReadableVehicle[],
+    preload?: AnalyticsPreload
   ): Promise<AnalyticsQueryResult> {
     if (!isValidQueryCombination(query.metric, query.groupBy)) {
       throw new ValidationError(`metric=${query.metric} cannot be grouped by ${query.groupBy}`);
     }
-    const { ctx, currency, range, prior } = await this.loadContext(userId, query, readable);
+    const { ctx, currency, range, prior } = await this.loadContext(
+      userId,
+      query,
+      readable,
+      preload
+    );
     const rows = await this.aggregate(ctx);
     const primary = this.shapePeriod(ctx, 0, range, rows[0]);
     const comparePeriod = prior && rows[1] ? this.shapePeriod(ctx, 1, prior, rows[1]) : null;
@@ -670,20 +717,38 @@ export class AnalyticsQueryRepository {
     };
   }
 
-  private async loadContext(userId: string, query: AnalyticsQuery, wanted: ReadableVehicle[]) {
+  private async preferencesOf(
+    userId: string,
+    preload?: AnalyticsPreload
+  ): Promise<{ unitPreferences: unknown; currency: string } | undefined> {
+    if (preload?.preferences !== undefined) {
+      const known = preload.preferences;
+      return known
+        ? { unitPreferences: known.unitPreferences, currency: known.currencyUnit }
+        : undefined;
+    }
+    const rows = await this.db
+      .select({
+        unitPreferences: userPreferences.unitPreferences,
+        currency: userPreferences.currencyUnit,
+      })
+      .from(userPreferences)
+      .where(eq(userPreferences.userId, userId))
+      .limit(1);
+    return rows[0];
+  }
+
+  private async loadContext(
+    userId: string,
+    query: AnalyticsQuery,
+    wanted: ReadableVehicle[],
+    preload?: AnalyticsPreload
+  ) {
     const timeZone = query.timeZone ?? 'UTC';
-    const [prefsRows, vehicleRows] = await Promise.all([
-      this.db
-        .select({
-          unitPreferences: userPreferences.unitPreferences,
-          currency: userPreferences.currencyUnit,
-        })
-        .from(userPreferences)
-        .where(eq(userPreferences.userId, userId))
-        .limit(1),
+    const [prefs, vehicleRows] = await Promise.all([
+      this.preferencesOf(userId, preload),
       this.selectVehicles(wanted),
     ]);
-    const prefs = prefsRows[0];
     const userUnits = parseUnitPreferences(prefs?.unitPreferences) ?? {
       ...DEFAULT_UNIT_PREFERENCES,
     };
@@ -718,6 +783,7 @@ export class AnalyticsQueryRepository {
       vehicleInfo,
       userUnits,
       periods,
+      startRequested: query.start !== undefined,
       driverNames:
         query.groupBy === 'driver'
           ? await this.driverNames(
@@ -775,15 +841,46 @@ export class AnalyticsQueryRepository {
       rangeDistance: 0,
     }));
     if (ctx.vehicleIds.length === 0) return result;
-    collectAggregates(ctx, result, await this.aggregateRows(ctx));
+    const { aggregates, distances } = await this.aggregateAndDistances(ctx);
+    collectAggregates(ctx, result, aggregates);
     if (ctx.query.groupBy !== 'tag') sumBucketTotals(result);
-    collectDistances(ctx, result, await this.distanceAggregate(ctx));
+    collectDistances(ctx, result, distances);
     return result;
   }
 
-  private async aggregateRows(ctx: QueryContext): Promise<AggregateRow[]> {
-    if (ctx.categories.length === 0) return [];
+  private aggregateParts(ctx: QueryContext): QueryParts | null {
+    if (ctx.categories.length === 0) return null;
     return usesFuelRows(ctx.query) ? this.fuelAggregate(ctx) : this.expenseAggregate(ctx);
+  }
+
+  private async aggregateAndDistances(
+    ctx: QueryContext
+  ): Promise<{ aggregates: AggregateRow[]; distances: DistanceRow[] }> {
+    const aggregate = this.aggregateParts(ctx);
+    const distance = this.distanceAggregate(ctx);
+    const ctes = [
+      bucketsCte(ctx.periods),
+      unitsCte(ctx),
+      ...(aggregate?.ctes ?? []),
+      ...distance.ctes,
+    ];
+    const aggregateSelect = aggregate
+      ? sql`SELECT 0 AS part, a.period, a.idx, a.is_total, a.key, a.cost, a.n, a.volume, a.eff_distance, a.eff_energy, NULL AS vehicle_id, NULL AS distance
+        FROM (${aggregate.body}) a
+        UNION ALL `
+      : sql``;
+    const rows = await rawAll<AggregateRow & DistanceRow & { part: number }>(
+      this.db,
+      sql`
+      WITH ${sql.join(ctes, sql`, `)}
+      ${aggregateSelect}SELECT 1 AS part, d.period, d.idx, NULL, NULL, NULL, NULL, NULL, NULL, NULL, d.vehicle_id, d.distance
+      FROM (${distance.body}) d
+    `
+    );
+    return {
+      aggregates: rows.filter((row) => Number(row.part) === 0),
+      distances: rows.filter((row) => Number(row.part) === 1),
+    };
   }
 
   async items(
@@ -892,34 +989,33 @@ export class AnalyticsQueryRepository {
     return sql`${readableRowsOf('e', ctx.readable, { expenses: true })} AND e.category IN (${inList(ctx.categories)})`;
   }
 
-  private expenseAggregate(ctx: QueryContext): Promise<AggregateRow[]> {
+  private expenseAggregate(ctx: QueryContext): QueryParts {
     if (ctx.query.groupBy === 'tag') return this.tagAggregate(ctx);
     const key = keyExpression(ctx.query.groupBy, ctx.readable);
-    return rawAll<AggregateRow>(
-      this.db,
-      sql`
-      WITH ${bucketsCte(ctx.periods)}
+    return {
+      ctes: [],
+      body: sql`
       SELECT b.period, b.idx, 0 AS is_total, ${key} AS key, SUM(e.expense_amount) AS cost, COUNT(*) AS n,
         NULL AS volume, NULL AS eff_distance, NULL AS eff_energy
       FROM b CROSS JOIN expenses e
       WHERE e.date >= b.t0 AND e.date < b.t1 AND ${this.scope(ctx)}
       GROUP BY b.period, b.idx, key
-    `
-    );
+    `,
+    };
   }
 
-  private tagAggregate(ctx: QueryContext): Promise<AggregateRow[]> {
+  private tagAggregate(ctx: QueryContext): QueryParts {
     const tag = leftJoinJsonArrayElements(sql`e.tags`, 't');
-    return rawAll<AggregateRow>(
-      this.db,
-      sql`
-      WITH ${bucketsCte(ctx.periods)},
-      tagged AS (
+    return {
+      ctes: [
+        sql`tagged AS (
         SELECT DISTINCT b.period, b.idx, e.id, e.expense_amount, COALESCE(${tag.element}, '') AS key
         FROM b CROSS JOIN expenses e
         ${tag.join}
         WHERE e.date >= b.t0 AND e.date < b.t1 AND ${this.scope(ctx)}
-      )
+      )`,
+      ],
+      body: sql`
       SELECT period, idx, 0 AS is_total, key, SUM(expense_amount) AS cost, COUNT(*) AS n,
         NULL AS volume, NULL AS eff_distance, NULL AS eff_energy
       FROM tagged
@@ -930,11 +1026,11 @@ export class AnalyticsQueryRepository {
       FROM b CROSS JOIN expenses e
       WHERE e.date >= b.t0 AND e.date < b.t1 AND ${this.scope(ctx)}
       GROUP BY b.period, b.idx
-    `
-    );
+    `,
+    };
   }
 
-  private fuelAggregate(ctx: QueryContext): Promise<AggregateRow[]> {
+  private fuelAggregate(ctx: QueryContext): QueryParts {
     const electric = ctx.query.energy === 'electric';
     const key =
       ctx.query.groupBy === 'fuelType'
@@ -951,34 +1047,32 @@ export class AnalyticsQueryRepository {
     const valid = sql`(f.missed_fillup = ${sqlFalse()} AND f.mileage > 0 AND f.prev_mileage > 0 AND ${driven} > 0
       AND ${driven} * vu.dist_canon <= ${MAX_REASONABLE_MILES_BETWEEN_FILLUPS} AND f.volume > 0
       AND ${driven} * vu.dist_canon / (${energyCanon}) BETWEEN ${min} AND ${max})`;
-    return rawAll<AggregateRow>(
-      this.db,
-      sql`
-      WITH ${bucketsCte(ctx.periods)}, ${unitsCte(ctx)},
-      f AS (
+    return {
+      ctes: [
+        sql`f AS (
         SELECT b.period, b.idx, e.vehicle_id, e.fuel_type, e.mileage, e.volume, e.missed_fillup,
           e.expense_amount,
           LAG(e.mileage) OVER (PARTITION BY b.period, e.vehicle_id ORDER BY e.date, e.mileage, e.id) AS prev_mileage
         FROM b CROSS JOIN expenses e
         WHERE e.date >= b.t0 AND e.date < b.t1 AND ${this.scope(ctx)} ${measuresEnergy(ctx.query) ? sql`AND ${electricFilter(ctx.query.energy)}` : sql``}
-      )
+      )`,
+      ],
+      body: sql`
       SELECT f.period, f.idx, 0 AS is_total, ${key} AS key, SUM(f.expense_amount) AS cost, COUNT(*) AS n,
         SUM(CASE WHEN f.volume > 0 THEN ${energyUser} END) AS volume,
         SUM(CASE WHEN ${valid} THEN ${driven} * vu.dist_user END) AS eff_distance,
         SUM(CASE WHEN ${valid} THEN ${energyUser} END) AS eff_energy
       FROM f JOIN vu ON vu.vehicle_id = f.vehicle_id
       GROUP BY f.period, f.idx, key
-    `
-    );
+    `,
+    };
   }
 
-  private distanceAggregate(ctx: QueryContext): Promise<DistanceRow[]> {
-    return rawAll<DistanceRow>(
-      this.db,
-      sql`
-      WITH ${bucketsCte(ctx.periods)}, ${unitsCte(ctx)},
-      p AS (SELECT period, MIN(t0) AS t0 FROM b GROUP BY period),
-      raw AS (
+  private distanceAggregate(ctx: QueryContext): QueryParts {
+    return {
+      ctes: [
+        sql`p AS (SELECT period, MIN(t0) AS t0 FROM b GROUP BY period)`,
+        sql`raw AS (
         SELECT b.period, b.idx, e.vehicle_id, e.date, e.id, e.mileage
         FROM b CROSS JOIN expenses e
         WHERE e.date >= b.t0 AND e.date < b.t1 AND ${readableRowsOf('e', ctx.readable, { expenses: true })}
@@ -990,11 +1084,13 @@ export class AnalyticsQueryRepository {
               AND x.mileage IS NOT NULL AND x.date < p.t0
             ORDER BY x.date DESC, x.mileage DESC, x.id DESC LIMIT 1) AS mileage
         FROM p CROSS JOIN vu
-      ),
-      m AS (
+      )`,
+        sql`m AS (
         SELECT raw.*, LAG(raw.mileage) OVER (PARTITION BY raw.period, raw.vehicle_id ORDER BY raw.date, raw.mileage, raw.id) AS prev_mileage
         FROM raw WHERE raw.mileage IS NOT NULL
-      )
+      )`,
+      ],
+      body: sql`
       SELECT m.period, m.idx, m.vehicle_id,
         SUM(CASE WHEN m.mileage > m.prev_mileage THEN (m.mileage - m.prev_mileage) * vu.dist_user ELSE 0 END) AS distance
       FROM m JOIN vu ON vu.vehicle_id = m.vehicle_id
@@ -1005,8 +1101,8 @@ export class AnalyticsQueryRepository {
       FROM m JOIN vu ON vu.vehicle_id = m.vehicle_id
       WHERE m.idx >= 0
       GROUP BY m.period, m.vehicle_id, vu.dist_user
-    `
-    );
+    `,
+    };
   }
 
   private unitFor(query: AnalyticsQuery, units: UnitPreferences, currency: string): string {
@@ -1117,15 +1213,38 @@ export class AnalyticsQueryRepository {
     const value = this.totalValue(ctx.query.metric, total, distance, perDistance);
     const additive = ['cost', 'count', 'volume', 'distance'].includes(ctx.query.metric);
     const moneyMetric = ctx.query.metric === 'cost' || ctx.query.metric === 'costPerDistance';
-    const filled = buckets.filter((_, i) => series.some((s) => (s.values[i] ?? 0) !== 0)).length;
+    const last = buckets.length - 1;
+    const now = Math.floor(Date.now() / 1000);
+    const picked = ctx.query.start;
+    const bucketShares = buckets.map((b, i) => {
+      const inProgress = b.start <= now && now < b.end;
+      const start =
+        i === 0 && picked !== undefined && ctx.query.interval !== 'none'
+          ? Math.max(
+              periodStartOf(b.start, ctx.query.interval, ctx.timeZone),
+              Math.min(b.start, picked)
+            )
+          : b.start;
+      const measured = { ...b, start, end: inProgress ? now : b.end };
+      return bucketShare(measured, ctx.query.interval, ctx.timeZone, {
+        start: i === 0 && ctx.startRequested,
+        end: i === last || inProgress,
+      });
+    });
+    const filled = buckets.reduce(
+      (sum, _, i) =>
+        series.some((s) => (s.values[i] ?? 0) !== 0) ? sum + (bucketShares[i] ?? 1) : sum,
+      0
+    );
 
     return {
       range,
       buckets: buckets.map((b) => b.key),
+      bucketShares,
       series: series.map(({ rank: _rank, ...s }) => s),
       totals: {
         value,
-        perBucket: additive && value != null && filled > 0 ? value / filled : null,
+        perBucket: additive && value != null && filled > 0 ? value / Math.max(1, filled) : null,
         perDistance: moneyMetric ? perDistance : null,
         distance,
       },

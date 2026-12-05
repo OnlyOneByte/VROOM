@@ -2,31 +2,37 @@ import { and, eq, lte } from 'drizzle-orm';
 import type { Context } from 'hono';
 import { generateIdFromEntropySize } from 'lucia';
 import { appContext } from '../../app-context';
-import { CONFIG } from '../../config';
 import { sessions, users } from '../../db/schema';
 import { seedGarage } from '../../db/seed';
 import { assignServerRole } from '../../permissions/grants';
 import { DEMO_ROLE_KEY } from '../../permissions/roles';
 import { logger } from '../../utils/logger';
-import { DEMO_USER_ID } from './demo-account';
+import { demoGarageEnabled } from '../admin/server-features';
+import { DEMO_USER_EMAIL, DEMO_USER_ID } from './demo-account';
 import { sessionDetailsOf } from './session-details';
 import { DEMO_SESSION_PREFIX, demoSessionExpiresAt, setSessionCookie } from './utils';
 
 export { DEMO_USER_ID };
 
-const DEMO_USER_EMAIL = 'demo-garage@vroom.invalid';
-
 let demoReady = false;
 
 export function isDemoAvailable(): boolean {
-  return CONFIG.demo.enabled && demoReady;
+  return demoGarageEnabled() && demoReady;
 }
 
-export async function prepareDemoGarage(): Promise<void> {
+let rebuilding: Promise<void> = Promise.resolve();
+
+export function prepareDemoGarage(): Promise<void> {
+  const next = rebuilding.then(rebuildDemoGarage, rebuildDemoGarage);
+  rebuilding = next.catch(() => {});
+  return next;
+}
+
+async function rebuildDemoGarage(): Promise<void> {
   const { asyncDb } = appContext();
   demoReady = false;
   await asyncDb.delete(users).where(eq(users.id, DEMO_USER_ID));
-  if (!CONFIG.demo.enabled) return;
+  if (!demoGarageEnabled()) return;
   await asyncDb.transaction(async (tx) => {
     await tx
       .insert(users)

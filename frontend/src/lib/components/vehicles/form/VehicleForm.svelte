@@ -2,22 +2,15 @@
 	import { focusFirstProblem } from '#lib/utils/focus.ts';
 	import { onMount, untrack } from 'svelte';
 	import { goto, refreshAll } from '$app/navigation';
+	import { keepDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import { resolve } from '$app/paths';
 	import { routes, paramRoutes } from '#lib/routes.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
-	import {
-		ArrowLeft,
-		Car,
-		Trash2,
-		LoaderCircle,
-		Fuel,
-		Zap,
-		Leaf,
-		CircleAlert
-	} from '@lucide/svelte';
+	import { ArrowLeft, Car, Trash2, LoaderCircle, Fuel, Zap, Leaf } from '@lucide/svelte';
 	import Button from '#lib/components/ui/button/button.svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import DatePicker from '#lib/components/common/date-picker.svelte';
 	import Input from '#lib/components/ui/input/input.svelte';
 	import MoneyInput from '#lib/components/common/MoneyInput.svelte';
@@ -28,6 +21,7 @@
 	import { FormFieldDescription, FormFieldError } from '#lib/components/ui/form-field/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { Card, CardContent } from '#lib/components/ui/card/index.ts';
+	import { getVehicleDisplayName, getVehicleMetaName } from '#lib/utils/vehicle-helpers.ts';
 	import {
 		AlertDialog,
 		AlertDialogAction,
@@ -209,7 +203,7 @@
 		!isEditMode
 			? 'You can change any of this later.'
 			: vehicleForm.make && vehicleForm.model
-				? vehicleForm.nickname || `${vehicleForm.year} ${vehicleForm.make} ${vehicleForm.model}`
+				? getVehicleDisplayName(vehicleForm)
 				: undefined
 	);
 
@@ -245,6 +239,35 @@
 	});
 
 	let errors = $state<VehicleFormErrors & FinancingFormErrors>({});
+
+	if (untrack(() => !vehicleId)) {
+		keepDraftOnBack({
+			id: 'vehicle-form',
+			capture: () => ({
+				vehicle: $state.snapshot(vehicleForm),
+				financing: $state.snapshot(financingForm),
+				ownershipType,
+				trackFuel,
+				trackCharging,
+				units: unitsTouched ? { distanceUnit, volumeUnit, chargeUnit } : null,
+				catalogModelId
+			}),
+			saving: () => isSubmitting,
+			restore: draft => {
+				vehicleForm = draft.vehicle;
+				catalogModelId = draft.catalogModelId;
+				catalogAnchor = { make: draft.vehicle.make, model: draft.vehicle.model };
+				financingForm = draft.financing;
+				ownershipType = draft.ownershipType;
+				trackFuel = draft.trackFuel;
+				trackCharging = draft.trackCharging;
+				if (draft.units) {
+					unitsTouched = true;
+					({ distanceUnit, volumeUnit, chargeUnit } = draft.units);
+				}
+			}
+		});
+	}
 
 	let amortizationPreview = $state<{
 		monthlyPayment: number;
@@ -673,11 +696,7 @@
 </script>
 
 {#snippet header()}
-	<PageHeader
-		variant="display"
-		title={isEditMode ? 'Edit vehicle' : 'Add a vehicle'}
-		description={headerDescription}
-	>
+	<PageHeader title={isEditMode ? 'Edit vehicle' : 'Add a vehicle'} description={headerDescription}>
 		{#snippet back()}
 			<Button
 				variant="outline"
@@ -728,14 +747,7 @@
 	{:else if loadError}
 		<div class="space-y-8">
 			{@render header()}
-			<div class="rounded-lg border bg-card p-6">
-				<div class="mb-4 flex items-center gap-3 text-destructive">
-					<CircleAlert class="h-5 w-5" />
-					<p class="font-medium">Couldn't load this vehicle</p>
-				</div>
-				<p class="mb-4 text-sm text-muted-foreground">{loadError}</p>
-				<Button size="lg" onclick={loadVehicle}>Retry</Button>
-			</div>
+			<LoadErrorCard title="Couldn't load this vehicle" message={loadError} onRetry={loadVehicle} />
 		</div>
 	{:else}
 		<div class="space-y-8">
@@ -1109,6 +1121,7 @@
 				</AlertDialogHeader>
 
 				{#if vehicle}
+					{@const metaName = getVehicleMetaName(vehicle)}
 					<Card class="bg-muted/50">
 						<CardContent class="p-4">
 							<div class="flex items-center gap-3">
@@ -1117,13 +1130,11 @@
 								</div>
 								<div>
 									<p class="font-medium">
-										{vehicle.nickname || `${vehicle.year} ${vehicle.make} ${vehicle.model}`}
+										{getVehicleDisplayName(vehicle)}
 									</p>
-									<p class="text-sm text-muted-foreground">
-										{vehicle.year}
-										{vehicle.make}
-										{vehicle.model}
-									</p>
+									{#if metaName}
+										<p class="text-sm text-muted-foreground">{metaName}</p>
+									{/if}
 								</div>
 							</div>
 						</CardContent>
