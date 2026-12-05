@@ -73,7 +73,7 @@ describe.skipIf(!ON_POSTGRES)('restore on Postgres', () => {
     const zip = await backupWithExpenses(3);
     await ctx.sql.run('TRUNCATE expenses, odometer_entries, trips CASCADE');
     await ctx.sql.run(
-      "INSERT INTO users (id, email, display_name) VALUES ('them', 't@test.com', 'T')"
+      "INSERT INTO users (id, email, display_name) VALUES ('them', 't@test.invalid', 'T')"
     );
     await ctx.sql.run(
       "INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('their-car', 'them', 'Kia', 'Rio', 2020)"

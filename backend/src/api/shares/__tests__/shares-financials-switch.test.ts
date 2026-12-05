@@ -109,7 +109,7 @@ describe('the "Show loan and insurance details" switch', () => {
     expect((await setSwitch(manager.request, share.id, true)).status).toBe(403);
     const asked = await manager.request('POST', '/api/v1/shares', {
       vehicleId,
-      email: 'someone-new@test.com',
+      email: 'someone-new@test.invalid',
       level: 'viewer',
       showFinancials: true,
     });

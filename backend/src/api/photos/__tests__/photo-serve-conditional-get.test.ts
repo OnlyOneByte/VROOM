@@ -154,7 +154,7 @@ describe('photo serve: conditional GET', () => {
 
   test("a conditional GET for another user's photo is still 404, never 304", async () => {
     await ctx.sql.run(
-      `INSERT INTO users (id, email, display_name) VALUES ('other-user', 'other@test.com', 'Other')`
+      `INSERT INTO users (id, email, display_name) VALUES ('other-user', 'other@test.invalid', 'Other')`
     );
     await ctx.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('veh-2', 'other-user', 'Honda', 'Fit', 2020)`

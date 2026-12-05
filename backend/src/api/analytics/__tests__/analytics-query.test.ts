@@ -28,8 +28,8 @@ import {
 } from './analytics-test-db';
 
 const seconds = (iso: string) => Math.floor(new Date(iso).getTime() / 1000);
-const OWNER = { id: 'owner', email: 'owner@test.com', displayName: 'Owner' };
-const STRANGER = { id: 'stranger', email: 'stranger@test.com', displayName: 'Stranger' };
+const OWNER = { id: 'owner', email: 'owner@test.invalid', displayName: 'Owner' };
+const STRANGER = { id: 'stranger', email: 'stranger@test.invalid', displayName: 'Stranger' };
 const CAMRY = { id: 'camry', userId: OWNER.id, make: 'Toyota', model: 'Camry', year: 2020 };
 const LEAF = { id: 'leaf', userId: OWNER.id, make: 'Nissan', model: 'Leaf', year: 2022 };
 const OTHER = { id: 'other-car', userId: STRANGER.id, make: 'Ford', model: 'F-150', year: 2019 };
@@ -1117,7 +1117,7 @@ function perfRow(vehicle: number, i: number): Array<string | number | null> {
 }
 
 function seedPerfFleet(sqlite: Database): void {
-  sqlite.run("INSERT INTO users (id, email, display_name) VALUES ('perf', 'p@test.com', 'P')");
+  sqlite.run("INSERT INTO users (id, email, display_name) VALUES ('perf', 'p@test.invalid', 'P')");
   const insert = sqlite.prepare(
     "INSERT INTO expenses (id, vehicle_id, user_id, category, expense_amount, date, mileage, volume, fuel_type, missed_fillup) VALUES (?, ?, 'perf', ?, ?, ?, ?, ?, ?, FALSE)"
   );

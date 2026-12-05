@@ -40,7 +40,7 @@ async function resetDb(): Promise<void> {
 async function setupUserAndVehicles(
   vehicleCount: number
 ): Promise<{ userId: string; vehicles: TestVehicle[] }> {
-  const user = { id: 'user-1', email: 'test@test.com', displayName: 'Test' };
+  const user = { id: 'user-1', email: 'test@test.invalid', displayName: 'Test' };
   await seedUser(testDb.sql, user);
 
   const vList: TestVehicle[] = [];

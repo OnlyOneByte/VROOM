@@ -322,7 +322,7 @@ const VEHICLE_IDS = ['v-1', 'v-2', 'v-3', 'v-4', 'v-5'];
 
 async function seedDbTestData(): Promise<void> {
   await testDb.sql.run(
-    `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'user1@test.com', 'User One')`
+    `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'user1@test.invalid', 'User One')`
   );
   for (const vid of VEHICLE_IDS) {
     await testDb.sql.run(

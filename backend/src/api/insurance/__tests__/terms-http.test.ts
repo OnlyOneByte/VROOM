@@ -115,7 +115,7 @@ describe('insurance term update clears optional fields', () => {
 describe('insurance term writes reject a foreign vehicleId', () => {
   async function seedForeignVehicle(id: string): Promise<void> {
     await ctx.sql.run(
-      `INSERT INTO users (id, email, display_name) VALUES ('u-foreign-84', 'f84@test.com', 'Foreign 84')`
+      `INSERT INTO users (id, email, display_name) VALUES ('u-foreign-84', 'f84@test.invalid', 'Foreign 84')`
     );
     await ctx.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES (?, 'u-foreign-84', 'Mazda', '3', 2020)`,

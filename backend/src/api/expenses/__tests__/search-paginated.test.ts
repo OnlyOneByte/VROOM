@@ -13,7 +13,7 @@ const VEHICLE_B = 'veh-b';
 
 async function seed(): Promise<void> {
   await testDb.sql.run(
-    `INSERT INTO users (id, email, display_name) VALUES ('${USER_A}', 'a@test.com', 'A'), ('${USER_B}', 'b@test.com', 'B')`
+    `INSERT INTO users (id, email, display_name) VALUES ('${USER_A}', 'a@test.invalid', 'A'), ('${USER_B}', 'b@test.invalid', 'B')`
   );
   await testDb.sql.run(
     `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('${VEHICLE_A}', '${USER_A}', 'Toyota', 'Camry', 2022), ('${VEHICLE_B}', '${USER_B}', 'Honda', 'Civic', 2021)`

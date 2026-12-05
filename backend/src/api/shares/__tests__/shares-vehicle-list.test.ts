@@ -52,7 +52,7 @@ describe("a vehicle's list of people with access", () => {
     });
     const invited = await ctx.authed('POST', '/api/v1/shares', {
       vehicleId,
-      email: 'list-pending@test.com',
+      email: 'list-pending@test.invalid',
       level: 'viewer',
     });
     expect(invited.status).toBe(201);
@@ -66,7 +66,7 @@ describe("a vehicle's list of people with access", () => {
     ]);
     expect(asManager.map((s) => s.id)).toEqual(asOwner.map((s) => s.id));
     const pending = asManager.find((s) => s.status === 'pending');
-    expect(pending).toMatchObject({ sharedWithEmail: 'list-pending@test.com' });
+    expect(pending).toMatchObject({ sharedWithEmail: 'list-pending@test.invalid' });
     expect(pending?.expiresAt).toBeTruthy();
     expect(asManager.every((s) => s.ownerId === undefined)).toBe(true);
     expect(asOwner.find((s) => s.status === 'accepted')).toMatchObject({

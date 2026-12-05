@@ -119,7 +119,7 @@ describe('an orphaned photo row does not make backups unrestorable', () => {
     const editorId = 'editor-user';
     await ctx.sql.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
       editorId,
-      'editor@test.com',
+      'editor@test.invalid',
       'Editor',
     ]);
     await ctx.sql.run(

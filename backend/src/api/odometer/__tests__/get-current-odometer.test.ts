@@ -36,7 +36,7 @@ describe('OdometerRepository.getCurrentOdometer', () => {
   beforeEach(async () => {
     testDb = await openTestDatabase();
     await testDb.sql.run(
-      `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'cur@test.com', 'Cur User')`
+      `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'cur@test.invalid', 'Cur User')`
     );
     await testDb.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('${VEHICLE_ID}', '${USER_ID}', 'Honda', 'Civic', 2023)`
@@ -104,7 +104,7 @@ describe('OdometerRepository.getCurrentOdometer', () => {
   test('is userId-scoped — a reading owned by another user never leaks', async () => {
     const OTHER_USER = 'u-other-tenant';
     await testDb.sql.run(
-      `INSERT INTO users (id, email, display_name) VALUES ('${OTHER_USER}', 'other@test.com', 'Other')`
+      `INSERT INTO users (id, email, display_name) VALUES ('${OTHER_USER}', 'other@test.invalid', 'Other')`
     );
     await testDb.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('v-other-tenant', '${OTHER_USER}', 'Mazda', '3', 2020)`
@@ -121,7 +121,7 @@ describe('OdometerRepository.getCurrentOdometer', () => {
   test("history and current reading never include another user's rows on the same vehicle", async () => {
     const OTHER_USER = 'u-same-car';
     await testDb.sql.run(
-      `INSERT INTO users (id, email, display_name) VALUES ('${OTHER_USER}', 'same@test.com', 'Same')`
+      `INSERT INTO users (id, email, display_name) VALUES ('${OTHER_USER}', 'same@test.invalid', 'Same')`
     );
     await insertExpenseWithMileage(10000);
     await insertOdometerEntry(11000);

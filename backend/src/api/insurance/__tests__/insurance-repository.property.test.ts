@@ -34,10 +34,10 @@ const OTHER_VEHICLE_IDS = ['v-other-1', 'v-other-2'];
 
 async function seedTestData(): Promise<void> {
   await testDb.sql.run(
-    `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'user1@test.com', 'User One')`
+    `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'user1@test.invalid', 'User One')`
   );
   await testDb.sql.run(
-    `INSERT INTO users (id, email, display_name) VALUES ('${OTHER_USER_ID}', 'user2@test.com', 'User Two')`
+    `INSERT INTO users (id, email, display_name) VALUES ('${OTHER_USER_ID}', 'user2@test.invalid', 'User Two')`
   );
   for (const vid of VEHICLE_IDS) {
     await testDb.sql.run(

@@ -23,7 +23,7 @@ import {
 } from './analytics-test-db';
 
 const seconds = (iso: string) => Math.floor(new Date(iso).getTime() / 1000);
-const OWNER = { id: 'owner', email: 'owner@test.com', displayName: 'Owner' };
+const OWNER = { id: 'owner', email: 'owner@test.invalid', displayName: 'Owner' };
 const CAMRY = { id: 'camry', userId: OWNER.id, make: 'Toyota', model: 'Camry', year: 2020 };
 const LEAF = { id: 'leaf', userId: OWNER.id, make: 'Nissan', model: 'Leaf', year: 2022 };
 const RANGE = { start: seconds('2025-01-01T00:00:00Z'), end: seconds('2026-01-01T00:00:00Z') };
@@ -440,7 +440,7 @@ describe('cheapest station', () => {
 
 describe('insights scope', () => {
   test("another user's cars give nothing", async () => {
-    await seedUser(testDb.sql, { id: 'stranger', email: 's@test.com', displayName: 'S' });
+    await seedUser(testDb.sql, { id: 'stranger', email: 's@test.invalid', displayName: 'S' });
     await expense(CAMRY.id, 'maintenance', '2025-02-10T12:00:00Z', 10_000);
     await expense(CAMRY.id, 'maintenance', '2025-03-10T12:00:00Z', 20_000);
     await expense(CAMRY.id, 'maintenance', '2025-06-03T12:00:00Z', 30_000);
@@ -477,7 +477,7 @@ function perfRow(v: number, i: number): Array<string | number | null> {
 }
 
 function seedPerfFleet(sqlite: Database): void {
-  sqlite.run("INSERT INTO users (id, email, display_name) VALUES ('perf', 'p@test.com', 'P')");
+  sqlite.run("INSERT INTO users (id, email, display_name) VALUES ('perf', 'p@test.invalid', 'P')");
   const insert = sqlite.prepare(
     "INSERT INTO expenses (id, vehicle_id, user_id, category, expense_amount, date, mileage, volume, fuel_type, location, missed_fillup) VALUES (?, ?, 'perf', ?, ?, ?, ?, ?, ?, ?, FALSE)"
   );

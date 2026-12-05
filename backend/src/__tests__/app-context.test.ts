@@ -16,7 +16,7 @@ function isolatedDb() {
   const migrations = loadMigrations();
   applyMigrationsUpTo(sqlite, migrations, migrations.length - 1);
   sqlite.run(
-    "INSERT INTO users (id, email, display_name) VALUES ('ctx-user', 'ctx@test.com', 'Ctx')"
+    "INSERT INTO users (id, email, display_name) VALUES ('ctx-user', 'ctx@test.invalid', 'Ctx')"
   );
   sqlite.run(
     "INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('ctx-vehicle', 'ctx-user', 'Honda', 'Civic', 2023)"

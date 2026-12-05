@@ -38,7 +38,7 @@ beforeEach(async () => {
   testDb = createTestDb();
   await seedUser(sqliteTestSql(testDb.sqlite), {
     id: USER_ID,
-    email: 'test@test.com',
+    email: 'test@test.invalid',
     displayName: 'Test',
   });
   await seedVehicle(sqliteTestSql(testDb.sqlite), {

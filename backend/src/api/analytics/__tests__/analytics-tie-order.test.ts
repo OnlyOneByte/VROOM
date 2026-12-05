@@ -9,7 +9,7 @@ import {
 } from './analytics-test-db';
 import { yearToRange } from './analytics-test-generators';
 
-const USER = { id: 'tie-user', email: 'tie@test.com', displayName: 'Tie' };
+const USER = { id: 'tie-user', email: 'tie@test.invalid', displayName: 'Tie' };
 const CAR = { id: 'tie-car', userId: USER.id, make: 'Make', model: 'Model', year: 2020 };
 const SAME_DAY = new Date('2022-01-02T00:00:00.000Z');
 

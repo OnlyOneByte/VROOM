@@ -15,10 +15,10 @@ const USER_ID_2 = 'test-user-2';
 
 async function seedUsers(): Promise<void> {
   await testDb.sql.run(
-    `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'user1@test.com', 'User One')`
+    `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'user1@test.invalid', 'User One')`
   );
   await testDb.sql.run(
-    `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID_2}', 'user2@test.com', 'User Two')`
+    `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID_2}', 'user2@test.invalid', 'User Two')`
   );
 }
 

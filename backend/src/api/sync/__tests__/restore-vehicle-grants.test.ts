@@ -32,7 +32,7 @@ afterEach(() => ctx.close());
 async function addMember(id: string): Promise<void> {
   await ctx.sql.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
     id,
-    `${id}@test.com`,
+    `${id}@test.invalid`,
     id,
   ]);
   await assignServerRole(appContext().asyncDb, id, 'member');
@@ -230,7 +230,7 @@ describe('a full restore keeps the per-person grants of current members, from li
     await addMember('gone-grantor');
     await addMember('disabled-1');
     await ctx.sql.run(
-      "INSERT INTO users (id, email, display_name) VALUES ('other-owner', 'o@test.com', 'o')"
+      "INSERT INTO users (id, email, display_name) VALUES ('other-owner', 'o@test.invalid', 'o')"
     );
     await ctx.sql.run(
       "INSERT INTO roles (id, scope, name, built_in, owner_user_id) VALUES ('foreign-role', 'vehicle', 'Theirs', FALSE, 'other-owner')"

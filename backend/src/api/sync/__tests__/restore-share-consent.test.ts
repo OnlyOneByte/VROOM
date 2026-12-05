@@ -29,7 +29,7 @@ async function shareById(id: string): Promise<ShareRowDb | undefined> {
 async function seedUser(id: string): Promise<string> {
   await ctx.sql.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
     id,
-    `${id}@test.com`,
+    `${id}@test.invalid`,
     id,
   ]);
   return id;
@@ -81,7 +81,7 @@ describe('restore re-derives vehicle_share consent instead of trusting the backu
       vehicleId,
       ownerId: ctx.user.id,
       sharedWithId: stranger,
-      invitedEmail: `${stranger}@test.com`,
+      invitedEmail: `${stranger}@test.invalid`,
       level: 'editor',
       status: 'accepted',
       createdAt: new Date(0).toISOString(),
@@ -136,7 +136,7 @@ describe('restore re-derives vehicle_share consent instead of trusting the backu
         vehicleId,
         ownerId: ctx.user.id,
         sharedWithId: forgedInvitee,
-        invitedEmail: `${forgedInvitee}@test.com`,
+        invitedEmail: `${forgedInvitee}@test.invalid`,
         level: 'editor',
         status: 'accepted',
         createdAt: new Date(0).toISOString(),
@@ -176,7 +176,7 @@ describe('restore re-derives vehicle_share consent instead of trusting the backu
     zip = await appendCsvRow(
       zip,
       'vehicle_shares.csv',
-      row('by-email', { sharedWithId: named, invitedEmail: `${emailed}@test.com` })
+      row('by-email', { sharedWithId: named, invitedEmail: `${emailed}@test.invalid` })
     );
     zip = await appendCsvRow(
       zip,
@@ -186,7 +186,7 @@ describe('restore re-derives vehicle_share consent instead of trusting the backu
     zip = await appendCsvRow(
       zip,
       'vehicle_shares.csv',
-      row('new-person', { sharedWithId: 'ghost-3', invitedEmail: 'Someone.New@Test.com ' })
+      row('new-person', { sharedWithId: 'ghost-3', invitedEmail: 'Someone.New@Test.invalid ' })
     );
 
     const result = await restoreService.restoreFromBackup(ctx.user.id, zip, 'replace');
@@ -194,13 +194,13 @@ describe('restore re-derives vehicle_share consent instead of trusting the backu
 
     expect(await shareById('by-email')).toMatchObject({
       shared_with_id: emailed,
-      invited_email: `${emailed}@test.com`,
+      invited_email: `${emailed}@test.invalid`,
       status: 'pending',
     });
     expect(await shareById('no-email')).toBeUndefined();
     expect(await shareById('new-person')).toMatchObject({
       shared_with_id: null,
-      invited_email: 'someone.new@test.com',
+      invited_email: 'someone.new@test.invalid',
       status: 'pending',
     });
   });

@@ -12,7 +12,7 @@ import { type TestExpense, yearToRange } from './analytics-test-generators';
 let testDb: AnalyticsTestDb;
 let repo: AnalyticsRepository;
 
-const USER = { id: 'user-spend', email: 'spend@test.com', displayName: 'Spend' };
+const USER = { id: 'user-spend', email: 'spend@test.invalid', displayName: 'Spend' };
 const GAS = { id: 'veh-gas', userId: USER.id, make: 'Honda', model: 'Civic', year: 2020 };
 const EV = { id: 'veh-ev', userId: USER.id, make: 'Kia', model: 'Niro EV', year: 2022 };
 

@@ -15,7 +15,7 @@ import {
 let testDb: AnalyticsTestDb;
 let repo: AnalyticsRepository;
 
-const USER = { id: 'user-nz', email: 'nz@test.com', displayName: 'NZ' };
+const USER = { id: 'user-nz', email: 'nz@test.invalid', displayName: 'NZ' };
 const VEHICLE = { id: 'veh-nz', userId: USER.id, make: 'Toyota', model: 'Aqua', year: 2021 };
 const AUCKLAND = 'Pacific/Auckland';
 const JAN_1_NOON_AUCKLAND = new Date('2024-12-31T23:00:00.000Z');

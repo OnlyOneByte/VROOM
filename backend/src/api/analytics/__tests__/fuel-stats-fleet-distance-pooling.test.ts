@@ -21,7 +21,7 @@ afterEach(() => {
   testDb.close();
 });
 
-const USER = { id: 'user-fleet', email: 'fleet@test.com', displayName: 'Fleet' };
+const USER = { id: 'user-fleet', email: 'fleet@test.invalid', displayName: 'Fleet' };
 const VEH_A = { id: 'veh-a', userId: 'user-fleet', make: 'Toyota', model: 'A', year: 2022 };
 const VEH_B = { id: 'veh-b', userId: 'user-fleet', make: 'Honda', model: 'B', year: 2022 };
 

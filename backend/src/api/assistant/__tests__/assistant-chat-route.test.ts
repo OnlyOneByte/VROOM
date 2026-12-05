@@ -169,7 +169,7 @@ describe('POST /api/v1/assistant/chat', () => {
     await seedLlmProvider(ctx);
     const mine = await seedVehicle(ctx, { make: 'Mine', model: 'Car', year: 2022 });
     await ctx.sql.run(
-      `INSERT INTO users (id, email, display_name) VALUES ('other-llm-route', 'o@test.com', 'Other')`
+      `INSERT INTO users (id, email, display_name) VALUES ('other-llm-route', 'o@test.invalid', 'Other')`
     );
     await ctx.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('veh-foreign', 'other-llm-route', 'Foreign', 'Car', 2022)`

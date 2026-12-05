@@ -70,7 +70,7 @@ describe('vehicle update HTTP route — clear-optional-field semantics', () => {
 describe('vehicle license-plate uniqueness is per-user, not global', () => {
   async function seedForeignVehicleWithPlate(plate: string): Promise<void> {
     await ctx.sql.run(
-      `INSERT INTO users (id, email, display_name) VALUES ('other-user', 'other@test.com', 'Other')`
+      `INSERT INTO users (id, email, display_name) VALUES ('other-user', 'other@test.invalid', 'Other')`
     );
     await ctx.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year, license_plate)

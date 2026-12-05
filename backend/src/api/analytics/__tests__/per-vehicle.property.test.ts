@@ -40,7 +40,7 @@ async function setupUserAndVehicle(opts?: {
   purchasePrice?: number | null;
   purchaseDate?: Date | null;
 }): Promise<{ userId: string; vehicle: TestVehicle }> {
-  const user = { id: 'user-1', email: 'test@test.com', displayName: 'Test' };
+  const user = { id: 'user-1', email: 'test@test.invalid', displayName: 'Test' };
   await testDb.sql.run(
     'INSERT INTO users (id, email, display_name) VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
     [user.id, user.email, user.displayName]
@@ -128,7 +128,7 @@ describe('Health score formula', () => {
             policyId = 'policy-1';
             await seedUser(testDb.sql, {
               id: 'user-1',
-              email: 'test@test.com',
+              email: 'test@test.invalid',
               displayName: 'Test',
             });
             const policy: TestInsurancePolicy = {

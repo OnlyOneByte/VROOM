@@ -49,7 +49,7 @@ describe('restore scopes the photo_ref provider probe to the importer', () => {
 
     await ctx.sql.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
       'other-user',
-      'other@test.com',
+      'other@test.invalid',
       'Other',
     ]);
     const ownProvider = await seedProvider('own-provider', ctx.user.id);

@@ -29,7 +29,7 @@ describe('who may create an account', () => {
   test('the first account is admin in every mode, whatever its domain', () => {
     for (const mode of ['open', 'approval', 'invite', 'closed'] as const) {
       expect(
-        decideSignup({ ...base, mode, firstAdmin: true, allowedDomains: ['other.org'] })
+        decideSignup({ ...base, mode, firstAdmin: true, allowedDomains: ['other.invalid'] })
       ).toEqual({ allow: true, role: 'admin', via: 'first_admin' });
     }
   });
@@ -66,9 +66,9 @@ describe('who may create an account', () => {
   });
 
   test('domain lists are trimmed, lower-cased, de-duplicated and accept a leading @', () => {
-    expect(parseDomains(' Example.com, @example.com ,,other.org ')).toEqual([
+    expect(parseDomains(' Example.com, @example.com ,,other.invalid ')).toEqual([
       'example.com',
-      'other.org',
+      'other.invalid',
     ]);
   });
 });
