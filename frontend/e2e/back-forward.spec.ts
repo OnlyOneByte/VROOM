@@ -20,6 +20,26 @@ test.describe('Back and Forward', () => {
 		await addSessionCookie(context);
 	});
 
+	test('Analytics Per-vehicle keeps the picked car after leaving and coming back', async ({
+		page
+	}) => {
+		await mockAnalytics(page);
+		await page.goto('/vehicles');
+		await followInAppLink(page, '/analytics?tab=per-vehicle');
+		const cars = page.getByRole('group', { name: 'Car' });
+		const second = cars.getByRole('button').nth(1);
+		await second.click();
+		await expect(second).toHaveAttribute('aria-pressed', 'true');
+		const pickedName = await second.textContent();
+
+		await followInAppLink(page, '/vehicles');
+		await expect(page.getByRole('heading', { level: 1, name: 'Garage' })).toBeVisible();
+		await page.goBack();
+
+		const back = page.getByRole('group', { name: 'Car' }).getByRole('button', { pressed: true });
+		await expect(back).toHaveText(pickedName ?? '');
+	});
+
 	test('Expenses: the page and filters survive leaving and coming back', async ({ page }) => {
 		const expenses = Array.from({ length: 30 }, (_, i) => ({
 			...BACKEND_EXPENSES[0],

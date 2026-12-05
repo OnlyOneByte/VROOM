@@ -3,6 +3,7 @@
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import { onMount, untrack } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { routes } from '#lib/routes.ts';
 	import { LoaderCircle, SearchX } from '@lucide/svelte';
@@ -63,6 +64,7 @@
 	let allVehicles = $state<Vehicle[]>([]);
 	let vehicles = $derived(includeArchived ? allVehicles : allVehicles.filter(v => !v.archivedAt));
 	let selectedVehicleId = $state<string>('');
+	snapshot({ capture: () => selectedVehicleId, restore: id => (selectedVehicleId = id) });
 	let health = $state<VehicleHealthResponse | null>(null);
 	let tco = $state<VehicleTCOResponse | null>(null);
 	let expenses = $state<VehicleExpensesResponse | null>(null);
