@@ -219,7 +219,7 @@ Images are built when a release is first published, not when it is edited. Turni
 pre-release into a full release later leaves `X.Y` and `latest` where they were; to move
 them, publish the next version as a full release.
 
-`docker-compose.yml` pins `0.1.0`, so it changes only when you edit the tag (see
+`docker-compose.yml` pins `0.2.0`, so it changes only when you edit the tag (see
 [Updates](#updates)). `portainer-stack.yml` uses `latest`, because its bundled auto-updater
 pulls a new image only when the tag it runs moves, so it follows each release by itself.
 
@@ -230,8 +230,8 @@ Build both images from the repo root under the names the compose file uses, then
 stack. Compose pulls only images that are missing locally, so it runs the ones you built:
 
 ```bash
-docker build -t ghcr.io/onlyonebyte/vroom/backend:0.1.0 backend
-docker build -t ghcr.io/onlyonebyte/vroom/frontend:0.1.0 frontend
+docker build -t ghcr.io/onlyonebyte/vroom/backend:0.2.0 backend
+docker build -t ghcr.io/onlyonebyte/vroom/frontend:0.2.0 frontend
 docker compose up -d
 ```
 
@@ -585,7 +585,7 @@ credentials, and losing it means everyone reconnects their providers.
 Do this once when you set Litestream up, and then monthly. It never touches the running instance.
 
 ```bash
-TAG=0.1.0    # the backend tag your stack runs
+TAG=0.2.0    # the backend tag your stack runs
 mkdir -p drill
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/litestream.yml:/etc/litestream.yml:ro" \
   -v "$PWD/drill:/out" --env-file .env litestream/litestream:0.3.13 \
@@ -746,6 +746,22 @@ The Portainer stack bundles Tugtainer, which does the same hourly for labelled c
   in again as the listed account to restore them.
 - **Turned-off accounts are refused everywhere.** An account an admin has turned off can no
   longer use its existing sessions, sign in, or use its calendar feed link.
+- **nginx needs the new restore blocks.** Copy the restore locations from
+  [Reverse Proxy + SSL](#reverse-proxy--ssl): the single-request restore path now allows 1075 MB
+  (was 50 MB) and keeps its 11 minute read timeout, and two new blocks cover a restore uploaded in
+  parts (51 MB per part, and an 11 minute read timeout for starting it). Without them a backup
+  over 50 MB fails at the proxy with a 413. Caddy and the tunnel need no change.
+- **New optional settings.** `RATE_LIMIT_STORE_URL` and `RATE_LIMIT_STORE_PREFIX` share rate limits
+  and `Idempotency-Key` replays through Redis or Valkey when you run more than one backend
+  instance; `BACKUP_MAX_PHOTO_MB`, `SHAREE_PHOTO_CAP_MB`, `SHARE_INVITES_PER_HOUR`,
+  `SHARE_OPEN_INVITES_PER_VEHICLE` and `BLOCK_PRIVATE_PROVIDER_ENDPOINTS` are listed in
+  `.env.example`. Leaving them unset keeps the defaults.
+- **Server settings moved to More → Admin.** `/settings/server` redirects to `/admin/settings`.
+- **Three unused API routes are gone:** `GET /api/v1/analytics/year-end`,
+  `GET /api/v1/photos?entityType=…` and `GET /api/v1/shares/granted`. Only scripts of your own
+  that called them are affected.
+- **Startup migrations run once.** The first start applies this release's database migrations;
+  take a backup first, as for any upgrade.
 
 ### Rotating the encryption key
 
@@ -955,7 +971,7 @@ A backup made with **Include photos** carries the photo files, up to `BACKUP_MAX
   - Without the header, the request waits and answers with the result, as before.
 - **Memory:** a restore holds the backup in memory. One fetched from a storage provider takes about twice its size while it is read. A single-request upload takes more while it is received and parsed: the backend's memory rose by 2.9 to 3.8 times the upload in three runs with a 135 MB backup. At the default budget, plan for about 4 GB for one full-size photo backup uploaded that way, and about 8 GB for two at once, or lower `BACKUP_MAX_PHOTO_MB`. An upload in parts is written to disk as it arrives, and the restore reads that file through a memory map: with the same 135 MB backup, memory rose by 1.5 to 1.6 times its size, and about one of those times is the mapped file, which the system can drop under pressure.
 - **Disk:** the export is written to the temp directory before it is sent, and a restore stages its photo files there until they are uploaded, so keep free space for the largest photo backup. An upload in parts also needs the backup's size in the temp directory until it is removed, up to four uploads at once; after a restore the space is freed once the backend releases its memory map of the file. A reverse proxy may also buffer the upload to disk.
-- **Proxy limits:** the nginx example allows 1075 MB on the single-request restore path, which is 50 MB plus the default budget plus 1 MB for the form, and 50 MB on each part of an upload in parts. Raise `client_max_body_size` on the single-request path with `BACKUP_MAX_PHOTO_MB`. A proxy that refuses a large upload (Cloudflare's free plan stops at 100 MB) answers with its own 413; the restore page then says the file is too large to upload.
+- **Proxy limits:** the nginx example allows 1075 MB on the single-request restore path, which is 50 MB plus the default budget plus 1 MB for the form, and 51 MB on each part of an upload in parts, 1 MB above the 50 MB part the backend accepts. Raise `client_max_body_size` on the single-request path with `BACKUP_MAX_PHOTO_MB`. A proxy that refuses a large upload (Cloudflare's free plan stops at 100 MB) answers with its own 413; the restore page then says the file is too large to upload.
 - **Automatic backups:** a storage provider set to **Include photos** gets photos in each automatic backup, up to `BACKUP_MAX_PHOTO_MB`. That backup is written to a temp file, like a download, then uploaded from that file (8 MB parts to S3 and Google Drive, one streamed request to WebDAV), so a run holds only a few MB of it in memory whatever its size; it needs temp disk space for one photo backup per user backing up at once, removed when the run ends; folders left by a crash are removed at the next start. That cleanup assumes one backend per temp directory: give each backend its own `TMPDIR` if you run more than one on a host. With `BACKUP_MAX_PHOTO_MB=0`, the Include photos settings are hidden and backups carry data only.
 
 Limits that apply before sign-in (sign-in itself, calendar feeds, and the global limit for requests without a session) key on the client's address. An IPv6 client is keyed on its /64 network, because one client usually holds a whole /64; an IPv4-mapped IPv6 address counts as its IPv4 address.

@@ -1,7 +1,7 @@
 {
   "name": "vroom-backend",
   "private": true,
-  "version": "1.0.0",
+  "version": "0.2.0",
   "description": "Backend API for VROOM, a self-hosted vehicle cost and maintenance tracker",
   "license": "AGPL-3.0-or-later",
   "repository": {
