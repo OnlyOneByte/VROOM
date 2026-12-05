@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { snapshot } from '$app/navigation';
 	import DriversCard from '#lib/components/drivers/DriversCard.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
@@ -25,8 +26,12 @@
 	);
 
 	let picked = $state('');
+	snapshot({ capture: () => picked, restore: id => (picked = id) });
 	let vehicleId = $derived(
-		picked || vehicles.find(v => v.id === preferredVehicleId)?.id || vehicles[0]?.id || ''
+		vehicles.find(v => v.id === picked)?.id ||
+			vehicles.find(v => v.id === preferredVehicleId)?.id ||
+			vehicles[0]?.id ||
+			''
 	);
 	let vehicle = $derived(vehicles.find(v => v.id === vehicleId));
 	let from = $derived(new Date(dateRange.startDate * 1000));

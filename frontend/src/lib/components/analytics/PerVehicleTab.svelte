@@ -3,6 +3,7 @@
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import { onMount, untrack } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { routes } from '#lib/routes.ts';
 	import { LoaderCircle, SearchX } from '@lucide/svelte';
@@ -63,6 +64,12 @@
 	let allVehicles = $state<Vehicle[]>([]);
 	let vehicles = $derived(includeArchived ? allVehicles : allVehicles.filter(v => !v.archivedAt));
 	let selectedVehicleId = $state<string>('');
+	let restoredId = $state('');
+	let restoreUsed = false;
+	snapshot({
+		capture: () => selectedVehicleId || restoredId,
+		restore: id => (restoredId = id)
+	});
 	let health = $state<VehicleHealthResponse | null>(null);
 	let tco = $state<VehicleTCOResponse | null>(null);
 	let expenses = $state<VehicleExpensesResponse | null>(null);
@@ -151,9 +158,12 @@
 
 	$effect(() => {
 		if (isLoadingVehicles || vehicles.length === 0) return;
+		const restored = restoreUsed ? undefined : vehicles.find(v => v.id === restoredId)?.id;
+		if (restoredId) restoreUsed = true;
 		const preferred = vehicles.find(v => v.id === preferredVehicleId)?.id;
 		selectedVehicleId = untrack(
 			() =>
+				restored ??
 				preferred ??
 				(vehicles.some(v => v.id === selectedVehicleId) ? selectedVehicleId : vehicles[0]!.id)
 		);
