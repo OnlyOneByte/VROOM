@@ -2,7 +2,7 @@
 
 services:
   backend:
-    image: ghcr.io/onlyonebyte/vroom/backend:0.1.0
+    image: ghcr.io/onlyonebyte/vroom/backend:0.2.0
     container_name: vroom-backend
     ports:
       # Loopback only: reach it from other machines through a reverse proxy or the tunnel (docs/deployment.md)
@@ -42,7 +42,7 @@ services:
       - vroom-network
 
   frontend:
-    image: ghcr.io/onlyonebyte/vroom/frontend:0.1.0
+    image: ghcr.io/onlyonebyte/vroom/frontend:0.2.0
     container_name: vroom-frontend
     ports:
       # Behind a reverse proxy on this host, publish on loopback only: "127.0.0.1:${FRONTEND_PORT:-3000}:3000"

@@ -9,11 +9,17 @@ import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 import {
 	formatDate,
 	formatDateWith,
+	formatNumber,
 	formatNumberUpTo,
 	fromMinor,
 	toMinor
 } from '#lib/utils/formatters.ts';
-import { getChargeUnitLabel, getVolumeUnitLabel, isElectricFuelType } from '#lib/utils/units.ts';
+import {
+	getChargeUnitLabel,
+	getDistanceUnitLabel,
+	getVolumeUnitLabel,
+	isElectricFuelType
+} from '#lib/utils/units.ts';
 
 export function rowDate(date: string | Date, underMonth: boolean): string {
 	const day = new Date(date);
@@ -29,6 +35,11 @@ export function fillLabel(expense: Expense, units: UnitPreferences): string | nu
 		return `${formatNumberUpTo(expense.volume, 2)} ${getVolumeUnitLabel(units.volumeUnit, true)}`;
 	}
 	return null;
+}
+
+export function odometerLabel(expense: Expense, units: UnitPreferences): string | null {
+	if (expense.mileage == null) return null;
+	return `${formatNumber(expense.mileage, 0)} ${getDistanceUnitLabel(units.distanceUnit, true)}`;
 }
 
 export interface ExpenseRow {
