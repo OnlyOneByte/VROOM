@@ -35,6 +35,10 @@ async function showsDay(iso: string) {
 	);
 }
 
+function dayCell(iso: string) {
+	return document.querySelector(`[data-bits-day][data-value="${iso}"]`) as Element;
+}
+
 function weekRows(grid: HTMLElement) {
 	return within(grid).getAllByRole('row').length - 1;
 }
@@ -153,9 +157,28 @@ describe('DatePicker typed entry', () => {
 		expect(await screen.findByRole('alert')).toHaveTextContent(/Enter a date as/);
 		expect(model.state.value).toBeUndefined();
 	});
+	test('clearing a date before 1980 keeps its year in the list', async () => {
+		const { state } = await openPicker('1975-03-05');
+		await fireEvent.click(dayCell('1975-03-05'));
+		await vi.waitFor(() => expect(state.value).toBeUndefined());
+		await showsDay('1975-03-05');
+		expect((yearSelect() as HTMLSelectElement).value).toBe('1975');
+	});
 });
 
 describe('DateRangePicker month and year', () => {
+	test('restarting a range that began before 1980 keeps its year in the list', async () => {
+		render(DateRangePicker, {
+			props: { startValue: '1975-03-01', endValue: '1975-03-10', id: 'old' }
+		});
+		await fireEvent.click(document.getElementById('old') as Element);
+		await screen.findAllByRole('grid', {}, { timeout: 5000 });
+		await fireEvent.click(dayCell('1975-03-04'));
+		await fireEvent.click(dayCell('1975-03-04'));
+		await showsDay('1975-03-04');
+		expect((yearSelect() as HTMLSelectElement).value).toBe('1975');
+	});
+
 	test('has named, bounded selects and keeps six weeks across months', async () => {
 		render(DateRangePicker, {
 			props: { startValue: '2026-02-03', endValue: '2026-02-09', id: 'span' }

@@ -25,7 +25,8 @@
 	}
 
 	let calendarValue = $derived(toDateValue(value));
-	let years = $derived(pickerYears([calendarValue?.year]));
+	let shown = $state<DateValue>();
+	let years = $derived(pickerYears([calendarValue?.year, shown?.year]));
 	let minValue = $derived(new CalendarDate(years[0]!, 1, 1));
 	let maxValue = $derived(new CalendarDate(years.at(-1)!, 12, 31));
 
@@ -105,6 +106,7 @@
 <Calendar
 	type="single"
 	bind:value={calendarValue as never}
+	bind:placeholder={shown}
 	captionLayout="dropdown"
 	{years}
 	{minValue}

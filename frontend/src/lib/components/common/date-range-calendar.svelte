@@ -46,7 +46,8 @@
 		}
 	});
 
-	let years = $derived(pickerYears([rangeValue?.start?.year, rangeValue?.end?.year]));
+	let shown = $state<DateValue>();
+	let years = $derived(pickerYears([rangeValue?.start?.year, rangeValue?.end?.year, shown?.year]));
 	let minValue = $derived(new CalendarDate(years[0]!, 1, 1));
 	let maxValue = $derived(new CalendarDate(years.at(-1)!, 12, 31));
 
@@ -59,6 +60,7 @@
 
 <RangeCalendar
 	bind:value={rangeValue}
+	bind:placeholder={shown}
 	numberOfMonths={single || phone.current ? 1 : 2}
 	captionLayout="dropdown"
 	{years}
