@@ -1,1 +1,0 @@
-ALTER TABLE "server_settings" ADD COLUMN "private_network_allowlist" text;

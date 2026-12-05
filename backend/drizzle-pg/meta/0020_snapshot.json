@@ -1,5 +1,5 @@
 {
-  "id": "8cec885a-67e9-46fa-bc05-b3f0e9dc7d34",
+  "id": "d7b0950a-6190-4ec9-b74d-c63702692011",
   "prevId": "62c0df7c-9017-434e-ad46-886f3237d5dc",
   "version": "7",
   "dialect": "postgresql",
@@ -187,6 +187,60 @@
             },
             {
               "expression": "target_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "audit_events_action_idx": {
+          "name": "audit_events_action_idx",
+          "columns": [
+            {
+              "expression": "action",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "occurred_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "audit_events_actor_idx": {
+          "name": "audit_events_actor_idx",
+          "columns": [
+            {
+              "expression": "actor_user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "occurred_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -3332,6 +3386,24 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": false
+        },
+        "community_stats_mode": {
+          "name": "community_stats_mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "demo_garage": {
+          "name": "demo_garage",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "private_network_allowlist": {
+          "name": "private_network_allowlist",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
@@ -4890,6 +4962,30 @@
         "car_share_rules": {
           "name": "car_share_rules",
           "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sold_at": {
+          "name": "sold_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sale_price": {
+          "name": "sale_price",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "archive_note": {
+          "name": "archive_note",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },

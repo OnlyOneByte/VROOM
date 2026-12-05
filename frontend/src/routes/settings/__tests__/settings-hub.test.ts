@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createRawSnippet } from 'svelte';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { packRules } from '@casl/ability/extra';
@@ -45,6 +45,12 @@ vi.mock('#lib/components/settings/sections/LookAndUnitsSection.svelte', async ()
 const { authStore } = await import('#lib/stores/auth.svelte.ts');
 const SettingsLayout = (await import('../+layout.svelte')).default;
 const HubPage = (await import('../+page.svelte')).default;
+await Promise.all([
+	import('#lib/components/settings/SettingsAside.svelte'),
+	import('#lib/components/settings/SettingsNav.svelte'),
+	import('#lib/components/settings/SettingsSearchResults.svelte'),
+	import('#lib/components/settings/settings-anchor.ts')
+]);
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -92,14 +98,6 @@ beforeEach(() => {
 	authStore.setUser({ ...USER });
 	getProviders.mockResolvedValue([]);
 });
-
-beforeAll(async () => {
-	await Promise.all([
-		import('#lib/components/settings/SettingsAside.svelte'),
-		import('#lib/components/settings/SettingsNav.svelte'),
-		import('#lib/components/settings/SettingsSearchResults.svelte')
-	]);
-}, 60_000);
 
 afterEach(() => {
 	cleanup();
@@ -279,6 +277,69 @@ describe('Settings search', () => {
 		await fireEvent.keyDown(search(), { key: 'Escape' });
 		expect(search()).toHaveValue('');
 		expect(screen.queryByRole('listbox')).toBeNull();
+	});
+
+	test('Enter on the setting the page is already at still moves focus to it', async () => {
+		const realScroll = Element.prototype.scrollIntoView;
+		Element.prototype.scrollIntoView = vi.fn();
+		vi.stubGlobal(
+			'ResizeObserver',
+			class {
+				observe() {}
+				disconnect() {}
+			}
+		);
+		history.replaceState(null, '', '/settings/display#currency');
+		const target = document.createElement('input');
+		target.id = 'currency';
+		document.body.append(target);
+		try {
+			await mount('/settings/display');
+			await fireEvent.input(search(), { target: { value: 'currency' } });
+			await screen.findByRole('option', { name: /Currency/ }, { timeout: 15_000 });
+			await fireEvent.keyDown(search(), { key: 'Enter' });
+			await waitFor(() => expect(target).toHaveFocus());
+			expect(goto).toHaveBeenCalledWith('/settings/display#currency');
+		} finally {
+			target.remove();
+			vi.unstubAllGlobals();
+			Element.prototype.scrollIntoView = realScroll;
+		}
+	});
+
+	test('Enter on another setting of the same page leaves landing to the layout', async () => {
+		const scrollIntoView = vi.fn();
+		const realScroll = Element.prototype.scrollIntoView;
+		Element.prototype.scrollIntoView = scrollIntoView;
+		history.replaceState(null, '', '/settings/display#currency');
+		const target = document.createElement('div');
+		target.id = 'units';
+		target.tabIndex = -1;
+		document.body.append(target);
+		try {
+			await mount('/settings/display');
+			await fireEvent.input(search(), { target: { value: 'gallons' } });
+			await screen.findByRole('option', { name: /Distance and fuel units/ }, { timeout: 15_000 });
+			await fireEvent.keyDown(search(), { key: 'Enter' });
+			await settle();
+			expect(goto).toHaveBeenCalledWith('/settings/display#units');
+			expect(target).not.toHaveFocus();
+			expect(scrollIntoView).not.toHaveBeenCalled();
+		} finally {
+			target.remove();
+			Element.prototype.scrollIntoView = realScroll;
+		}
+	});
+
+	test('a malformed anchor in the URL does not stop a result from opening', async () => {
+		history.replaceState(null, '', '/settings/display#%');
+		await mount('/settings/display');
+		for (const callback of navigated.callbacks) callback({ type: 'link' });
+		await fireEvent.input(search(), { target: { value: 'currency' } });
+		await screen.findByRole('option', { name: /Currency/ }, { timeout: 15_000 });
+		await fireEvent.keyDown(search(), { key: 'Enter' });
+		await settle();
+		expect(goto).toHaveBeenCalledWith('/settings/display#currency');
 	});
 
 	test('a click opens the result, and the search stays in the URL so Back finds it again', async () => {

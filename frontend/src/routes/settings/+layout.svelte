@@ -4,6 +4,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import PageHeader from '#lib/components/common/page-header.svelte';
+	import { currentAnchorId } from '#lib/components/settings/anchor-id.ts';
 	import { logLoadFailure } from '#lib/utils/error-handling.ts';
 	import { routes } from '#lib/routes.ts';
 	import { cn } from '#lib/utils.ts';
@@ -24,7 +25,7 @@
 		stopLanding?.();
 		stopLanding = undefined;
 		const current = ++navigation;
-		const id = decodeURIComponent(location.hash.slice(1));
+		const id = currentAnchorId();
 		if (!id || type === 'popstate') return;
 		import('#lib/components/settings/settings-anchor.ts').then(
 			({ landOnAnchor }) => {

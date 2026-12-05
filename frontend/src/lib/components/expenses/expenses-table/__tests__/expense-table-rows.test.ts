@@ -5,6 +5,7 @@ import {
 	fillLabel,
 	monthLabel,
 	monthSections,
+	odometerLabel,
 	rowKey,
 	rowTitle,
 	tagsBesideCategory,
@@ -306,5 +307,23 @@ describe('fillLabel', () => {
 		expect(fillLabel(charge, litres)).toBe('51.6 kWh');
 		expect(fillLabel(expense({ id: 'd' }), gallons)).toBeNull();
 		expect(fillLabel(expense({ id: 'e', category: 'misc', volume: 3 }), gallons)).toBeNull();
+	});
+});
+
+describe('odometerLabel', () => {
+	const miles: UnitPreferences = {
+		distanceUnit: 'miles',
+		volumeUnit: 'gallons_us',
+		chargeUnit: 'kwh'
+	};
+
+	test('any entry with a reading shows it in the distance unit', () => {
+		expect(odometerLabel(expense({ id: 'a', mileage: 45300 }), miles)).toBe('45,300 mi');
+		const service = expense({ id: 'b', category: 'maintenance', mileage: 72000 });
+		expect(odometerLabel(service, { ...miles, distanceUnit: 'kilometers' })).toBe('72,000 km');
+	});
+
+	test('an entry without a reading shows nothing', () => {
+		expect(odometerLabel(expense({ id: 'c' }), miles)).toBeNull();
 	});
 });
