@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import type { VehicleFinancing } from '#lib/types/index.ts';
@@ -89,9 +90,20 @@
 		updateDebounced(current);
 	});
 
+	let restoredInput: string | null = null;
+	snapshot<string | null>({
+		capture: () => (open ? inputValue : null),
+		restore: typed => {
+			if (typed === null) return;
+			restoredInput = typed;
+			open = true;
+		}
+	});
+
 	$effect(() => {
 		if (open) {
-			inputValue = toAmountInput(financing.paymentAmount);
+			inputValue = restoredInput ?? toAmountInput(financing.paymentAmount);
+			restoredInput = null;
 			savedAmount = financing.paymentAmount;
 			saveError = '';
 			debouncedInput = financing.paymentAmount;

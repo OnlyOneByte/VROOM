@@ -50,7 +50,7 @@
 		const startY = window.scrollY;
 		void import('#lib/utils/scroll-restore.ts').then(
 			({ chaseScroll }) => {
-				if (current !== navigations || Math.abs(window.scrollY - startY) > 1) return;
+				if (current !== navigations || window.scrollY > startY + 1) return;
 				stopScrollChase = chaseScroll(target);
 			},
 			() => {}

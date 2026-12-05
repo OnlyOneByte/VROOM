@@ -1,13 +1,14 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
+	import { keepDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import { Bot, Send, LoaderCircle, TriangleAlert } from '@lucide/svelte';
 	import { routes } from '#lib/routes.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Textarea } from '#lib/components/ui/textarea/index.ts';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
-	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.ts';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { focusMainHeading } from '#lib/utils/focus.ts';
@@ -37,12 +38,23 @@
 
 	let messages = $state<ChatMessage[]>([]);
 	let input = $state('');
+	keepDraftOnBack({
+		id: 'assistant-message',
+		capture: () => input,
+		restore: typed => (input = typed),
+		saving: () => false
+	});
 	let isSending = $state(false);
 	let sendError = $state<string | null>(null);
 	let scrollEl = $state<HTMLDivElement | null>(null);
 	let inputEl = $state<HTMLTextAreaElement | null>(null);
 
 	let showDisclosure = $state(false);
+	let disclosureLoaded = $state(false);
+	const disclosureDialog = lazyChunk(
+		() => import('./AssistantDisclosure.svelte'),
+		"Couldn't open the privacy notice"
+	);
 
 	async function loadProviders() {
 		isLoading = true;
@@ -95,7 +107,10 @@
 		const text = input.trim();
 		if (!text || isSending) return;
 		if (!readFlag(DISCLOSURE_KEY)) {
-			showDisclosure = true;
+			disclosureDialog.open(() => {
+				disclosureLoaded = true;
+				showDisclosure = true;
+			});
 			return;
 		}
 
@@ -339,22 +354,8 @@
 	{/if}
 </FormLayout>
 
-<AlertDialog.Root bind:open={showDisclosure}>
-	<AlertDialog.Content>
-		<AlertDialog.Header>
-			<AlertDialog.Title>Chat with the AI assistant</AlertDialog.Title>
-			<AlertDialog.Description>
-				Your question and the car data needed to answer it (vehicles, expenses, and summaries) are
-				sent to the AI provider you configured. Questions about a car shared with you are off until
-				its owner allows them for you (co-owners can ask by default). Its data then still goes to
-				your provider, never the owner's. The assistant is read-only and can never change your data,
-				and VROOM stores nothing from the conversation. For maximum privacy, configure a self-hosted
-				(Ollama) provider so nothing leaves your machine.
-			</AlertDialog.Description>
-		</AlertDialog.Header>
-		<AlertDialog.Footer>
-			<AlertDialog.Cancel onclick={() => (showDisclosure = false)}>Cancel</AlertDialog.Cancel>
-			<AlertDialog.Action onclick={acknowledgeDisclosure}>Continue</AlertDialog.Action>
-		</AlertDialog.Footer>
-	</AlertDialog.Content>
-</AlertDialog.Root>
+{#if disclosureLoaded}
+	{#await disclosureDialog.promise then { default: AssistantDisclosure }}
+		<AssistantDisclosure bind:open={showDisclosure} onContinue={acknowledgeDisclosure} />
+	{:catch}{/await}
+{/if}

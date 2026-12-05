@@ -1,5 +1,11 @@
 import { type Page, expect, test } from '@playwright/test';
-import { BACKEND_EXPENSES, VEHICLE_CAMRY, addSessionCookie, mockApi } from './support/mock-api';
+import {
+	BACKEND_EXPENSES,
+	VEHICLE_CAMRY,
+	VEHICLE_CIVIC,
+	addSessionCookie,
+	mockApi
+} from './support/mock-api';
 import { mockAnalytics } from './support/mock-analytics';
 
 async function followInAppLink(page: Page, href: string) {
@@ -18,6 +24,50 @@ test.describe('Back and Forward', () => {
 
 	test.beforeEach(async ({ context }) => {
 		await addSessionCookie(context);
+	});
+
+	test('Analytics Per-vehicle keeps the picked car after leaving and coming back', async ({
+		page
+	}) => {
+		await mockAnalytics(page);
+		await page.goto('/vehicles');
+		await followInAppLink(page, '/analytics?tab=per-vehicle');
+		const cars = page.getByRole('group', { name: 'Car' });
+		const second = cars.getByRole('button').nth(1);
+		await second.click();
+		await expect(second).toHaveAttribute('aria-pressed', 'true');
+		const pickedName = await second.textContent();
+
+		await followInAppLink(page, '/vehicles');
+		await expect(page.getByRole('heading', { level: 1, name: 'Garage' })).toBeVisible();
+		await page.goBack();
+
+		const back = page.getByRole('group', { name: 'Car' }).getByRole('button', { pressed: true });
+		await expect(back).toHaveText(pickedName ?? '');
+	});
+
+	test('Analytics Per-vehicle keeps the picked car over the Cars filter on Back', async ({
+		page
+	}) => {
+		await mockAnalytics(page);
+		await page.goto('/vehicles');
+		await followInAppLink(
+			page,
+			`/analytics?tab=per-vehicle&cars=${VEHICLE_CAMRY.id},${VEHICLE_CIVIC.id}`
+		);
+		const cars = page.getByRole('group', { name: 'Car' });
+		await expect(cars.getByRole('button', { pressed: true })).toHaveCount(1);
+		const other = cars.getByRole('button', { pressed: false }).first();
+		const pickedName = await other.textContent();
+		await other.click();
+		await expect(cars.getByRole('button', { pressed: true })).toHaveText(pickedName ?? '');
+
+		await followInAppLink(page, '/vehicles');
+		await expect(page.getByRole('heading', { level: 1, name: 'Garage' })).toBeVisible();
+		await page.goBack();
+
+		const back = page.getByRole('group', { name: 'Car' }).getByRole('button', { pressed: true });
+		await expect(back).toHaveText(pickedName ?? '');
 	});
 
 	test('Expenses: the page and filters survive leaving and coming back', async ({ page }) => {
@@ -48,6 +98,49 @@ test.describe('Back and Forward', () => {
 		await expect.poll(() => offsets).toContain('20');
 		await page.goBack();
 		await expect(page).toHaveURL(/\/vehicles$/);
+	});
+
+	test("a car's Odometer tab keeps its page after leaving and coming back", async ({ page }) => {
+		await mockApi(page);
+		const readings = Array.from({ length: 30 }, (_, i) => ({
+			odometer: 44_000 - i * 300,
+			recordedAt: new Date(Date.UTC(2026, 10, 30 - i)).toISOString(),
+			source: 'manual',
+			sourceId: `odo-${i}`,
+			note: null
+		}));
+		await page.route(
+			url => /^\/api\/v1\/odometer\/[^/]+\/history$/.test(url.pathname),
+			async route => {
+				const params = new URL(route.request().url()).searchParams;
+				const limit = Number(params.get('limit') ?? 20);
+				const offset = Number(params.get('offset') ?? 0);
+				await route.fulfill({
+					status: 200,
+					contentType: 'application/json',
+					body: JSON.stringify({
+						success: true,
+						data: readings.slice(offset, offset + limit),
+						pagination: { totalCount: readings.length, limit, offset, hasMore: false }
+					})
+				});
+			}
+		);
+		await page.goto('/vehicles');
+		await followInAppLink(page, `/vehicles/${VEHICLE_CAMRY.id}?tab=odometer`);
+		await page.getByRole('button', { name: 'Next' }).click();
+		await expect(page.getByText('Page 2 of 2')).toBeVisible();
+		await page.getByText('Page 2 of 2').scrollIntoViewIfNeeded();
+		const where = await page.evaluate(() => window.scrollY);
+		expect(where).toBeGreaterThan(200);
+
+		await followInAppLink(page, '/vehicles');
+		await expect(page.getByRole('heading', { level: 1, name: 'Garage' })).toBeVisible();
+		await page.goBack();
+
+		await expect(page.getByText('Page 2 of 2')).toBeVisible();
+		await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(where - 40);
+		await expect(page.getByText('Page 2 of 2')).toBeInViewport();
 	});
 
 	test("a car's Expenses tab keeps its page after leaving and coming back", async ({ page }) => {

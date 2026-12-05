@@ -893,6 +893,7 @@
 				/>
 			{:else}
 				<ExpensesTable
+					openGroupsId="expenses-open-groups"
 					expenses={displayExpenses}
 					{vehicles}
 					showVehicleColumn={true}
