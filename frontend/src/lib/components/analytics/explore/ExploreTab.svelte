@@ -10,14 +10,17 @@
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import type { AnalyticsQueryResponse } from '#lib/types/index.ts';
 	import { buildChartConfig } from '#lib/utils/chart-colors.ts';
-	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import {
+		handleErrorWithNotification,
+		logLoadFailure,
+		userFacingErrorMessage
+	} from '#lib/utils/error-handling.ts';
 	import { formatCurrency } from '#lib/utils/formatters.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
 	import type { AnalyticsDateRange } from '../analytics-filters';
 	import InsightCards from './InsightCards.svelte';
 	import NumbersTable from './NumbersTable.svelte';
 	import QueryBar from './QueryBar.svelte';
-	import DrillPanel from './DrillPanel.svelte';
 	import SharedCurrencyNote from '../SharedCurrencyNote.svelte';
 	import {
 		DEFAULT_EXPLORE,
@@ -176,6 +179,21 @@
 		}
 	}
 
+	let drillPanel = $state<(typeof import('./DrillPanel.svelte'))['default']>();
+
+	async function importDrillPanel(): Promise<void> {
+		drillPanel = (await import('./DrillPanel.svelte')).default;
+	}
+
+	async function loadDrillPanel(): Promise<void> {
+		try {
+			await importDrillPanel();
+		} catch (e) {
+			handleErrorWithNotification(e, "Couldn't open the details");
+			closeSelection();
+		}
+	}
+
 	let chartReady = $state(false);
 	$effect(() => {
 		if (!response || chartReady) return;
@@ -231,6 +249,7 @@
 			importChart('bar').catch(() => {});
 			importChart('line').catch(() => {});
 			importRanking().catch(() => {});
+			importDrillPanel().catch(() => {});
 		};
 		const stop = () => {
 			node.removeEventListener('pointerdown', preload);
@@ -634,6 +653,12 @@
 		onQueryChange({ ...query, sel: undefined, seg: undefined });
 	}
 
+	let drillOpen = $derived(!!query.sel && selectedIndex >= 0);
+
+	$effect(() => {
+		if (drillOpen && !drillPanel) untrack(() => loadDrillPanel());
+	});
+
 	function toggleSeries(seriesKey: string) {
 		const key = allSeries.find(s => s.key === seriesKey)?.sourceKey;
 		if (!key) return;
@@ -944,27 +969,30 @@
 			{/if}
 		</div>
 	{/if}
-	<DrillPanel
-		open={!!query.sel && selectedIndex >= 0}
-		title={selectionTitle}
-		value={selectionValue != null ? format.full(selectionValue) : undefined}
-		comparison={selectionComparison}
-		params={selectionParams}
-		expenses={selectionExpenses}
-		costLabel={selectionCostLabel}
-		valueFromItems={selectionValueFromItems}
-		expensesNote={selectionExpensesNote}
-		car={selectionCar}
-		parts={selectionParts}
-		{onOnlyCar}
-		allCars={selectedSeries && form === 'panels' && query.sel && query.sel !== 'total'
-			? {
-					label: `${vehicleIds?.length ? 'All selected cars' : 'All cars'} in ${labelOf(query.sel)}`,
-					run: () => onQueryChange({ ...query, seg: undefined })
-				}
-			: null}
-		onClose={closeSelection}
-	/>
+	{#if drillPanel}
+		{@const DrillPanel = drillPanel}
+		<DrillPanel
+			open={drillOpen}
+			title={selectionTitle}
+			value={selectionValue != null ? format.full(selectionValue) : undefined}
+			comparison={selectionComparison}
+			params={selectionParams}
+			expenses={selectionExpenses}
+			costLabel={selectionCostLabel}
+			valueFromItems={selectionValueFromItems}
+			expensesNote={selectionExpensesNote}
+			car={selectionCar}
+			parts={selectionParts}
+			{onOnlyCar}
+			allCars={selectedSeries && form === 'panels' && query.sel && query.sel !== 'total'
+				? {
+						label: `${vehicleIds?.length ? 'All selected cars' : 'All cars'} in ${labelOf(query.sel)}`,
+						run: () => onQueryChange({ ...query, seg: undefined })
+					}
+				: null}
+			onClose={closeSelection}
+		/>
+	{/if}
 
 	<InsightCards {dateRange} {vehicleIds} onApply={applyInsight} />
 </div>
