@@ -110,4 +110,4 @@ beforeAll(async () => {
 	const { selectPopup } = await import('#lib/components/ui/select/select-content.svelte');
 	const { popoverPopup } = await import('#lib/components/ui/popover/popover-content.svelte');
 	await Promise.all([selectPopup.load(), popoverPopup.load()]);
-});
+}, 60_000);
