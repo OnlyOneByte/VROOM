@@ -51,7 +51,10 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { FormFieldError } from '#lib/components/ui/form-field/index.ts';
 	import CategorySelector from './CategorySelector.svelte';
-	import FuelFieldsSection, { type EnergyMode } from './FuelFieldsSection.svelte';
+	import FuelFieldsSection, {
+		DEFAULT_CHARGING_FUEL_TYPE,
+		type EnergyMode
+	} from './FuelFieldsSection.svelte';
 	import PendingPhotoPreview from './PendingPhotoPreview.svelte';
 	import ReceiptScanButton from './ReceiptScanButton.svelte';
 	import { convertVolume, distanceSinceLast } from './expense-form/mileage-efficiency';
@@ -212,7 +215,7 @@
 		const loadsContext = !!form.formData.vehicleId && !form.vehiclesError;
 		if (loadsContext) previousVehicleId = form.formData.vehicleId;
 		mounted = true;
-		detailsOpen = form.isEditMode || !!form.queuedExpense || hasDetailValues();
+		detailsOpen = !!form.queuedExpense || hasDetailValues();
 		if (!form.isEditMode && !form.queuedExpense) {
 			await tick();
 			amountInput?.focus();
@@ -312,8 +315,11 @@
 	}
 
 	function hasDetailValues(): boolean {
-		const { description, location, tags, mileage, missedFillup } = form.formData;
+		const { description, location, tags, mileage, missedFillup, fuelType, chargerType } =
+			form.formData;
 		return (
+			(form.showFuelFields &&
+				((!!fuelType && fuelType !== DEFAULT_CHARGING_FUEL_TYPE) || !!chargerType)) ||
 			!!description ||
 			!!location ||
 			tags.length > 0 ||
@@ -553,10 +559,10 @@
 		bind:value={form.formData.mileage}
 		required={form.showFuelFields}
 		error={form.touched['mileage'] ? form.errors['mileage'] : undefined}
-		previousFuelMileage={form.previousFuelHint}
+		previousFuelMileage={form.previousFillLoading ? null : form.previousFuelHint}
 		previousFuelDate={form.previousFuelHint ? form.lastFuelExpense?.date : undefined}
 		formDate={form.formData.date || toDateInputValue(new Date())}
-		noEarlierFill={form.showFuelFields && form.noEarlierFill}
+		noEarlierFill={form.showFuelFields && form.noEarlierFill && !form.previousFillLoading}
 		distanceLabel={form.distLabel}
 		vehicleType={form.vehicle?.vehicleType}
 		quick={quickAdd && form.showFuelFields}
@@ -675,10 +681,10 @@
 
 {#snippet createHeader()}
 	<ExpenseFormHeader
-		title={formTitle}
+		title={quickAdd ? plainTitle : formTitle}
 		onBack={handleBack}
 		subtitle={showsSubtitle ? formSubtitle : undefined}
-		quick={quickAdd && !form.isEditMode}
+		quick={quickAdd}
 		edit={form.isEditMode}
 		{backLabel}
 		actions={form.isEditMode ? editActions : undefined}
@@ -701,7 +707,7 @@
 		<div class="flex items-center justify-center py-12">
 			<LoaderCircle class="h-8 w-8 animate-spin text-primary" />
 		</div>
-	{:else if !vehiclesLoaded && !expenseId && !queuedExpenseId}
+	{:else if !vehiclesLoaded && !queuedExpenseId}
 		<div
 			class="mx-auto max-w-[34rem] space-y-2 sm:space-y-6"
 			aria-busy="true"

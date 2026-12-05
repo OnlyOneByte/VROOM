@@ -28,9 +28,12 @@
 {#if quick}
 	<div
 		class="text-center [&_h1]:text-sm [&_h1]:font-medium [&_h1]:tracking-normal [&_h1]:text-muted-foreground [&_[data-slot=page-header-title-row]]:justify-items-center [&_p]:text-sm"
-		data-testid="quick-add-header"
+		data-testid={edit ? 'expense-edit-header' : 'quick-add-header'}
 	>
 		<PageHeader {title} description={subtitle} />
+		{#if actions}
+			<div class="mt-2 flex justify-center">{@render actions()}</div>
+		{/if}
 	</div>
 {:else if edit}
 	<div class="space-y-1" data-testid="expense-edit-header">

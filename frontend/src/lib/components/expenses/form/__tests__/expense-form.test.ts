@@ -764,7 +764,7 @@ describe('ExpenseForm quick add', () => {
 		await vi.waitFor(() => expect(document.activeElement).toBe(field('mileage')));
 	});
 
-	test('editing opens More details, so every saved value shows', async () => {
+	test('editing opens More details like Add: open when it holds saved values, closed when not', async () => {
 		await renderEdit();
 
 		expect(screen.getByRole('button', { name: /More details/ })).toHaveAttribute(
@@ -772,6 +772,21 @@ describe('ExpenseForm quick add', () => {
 			'true'
 		);
 		expect(field('description').value).toBe('Oil change');
+		cleanup();
+
+		const bare = { ...EXISTING, description: '', location: '', tags: [], mileage: undefined };
+		await renderEdit(bare);
+		expect(screen.getByRole('button', { name: /More details/ })).toHaveAttribute(
+			'aria-expanded',
+			'false'
+		);
+		cleanup();
+
+		await renderEdit({ ...bare, category: 'fuel', fuelType: 'Premium', mileage: 31000 });
+		expect(screen.getByRole('button', { name: /More details/ })).toHaveAttribute(
+			'aria-expanded',
+			'true'
+		);
 	});
 
 	test('More details lists the receipt only where the photos sit inside it', async () => {
@@ -787,30 +802,35 @@ describe('ExpenseForm quick add', () => {
 });
 
 describe('ExpenseForm edit mode', () => {
-	test('titles the page with the expense and links back, with the same big amount as Add', async () => {
+	test("uses Add's centred header, titled Edit expense, with the same big amount", async () => {
 		await renderEdit();
 
-		expect(screen.getByRole('heading', { level: 1, name: 'Oil change' })).toBeTruthy();
-		expect(screen.getByRole('button', { name: 'Back to Expenses' })).toBeTruthy();
+		const header = screen.getByTestId('expense-edit-header');
+		expect(header.className).toMatch(/text-center/);
+		expect(screen.getByRole('heading', { level: 1, name: 'Edit expense' })).toBeTruthy();
 		expect(screen.queryByRole('heading', { name: 'New expense' })).toBeNull();
-		expect(screen.queryByTestId('quick-add-header')).toBeNull();
+		expect(screen.queryByRole('button', { name: /^Back/ })).toBeNull();
 		expect(field('amount').className).toMatch(/text-7xl/);
 	});
 
-	test('the vehicle and date sit under the title, outside its name', async () => {
+	test('the vehicle and date sit under the title, and Duplicate and Delete under them', async () => {
 		await renderEdit();
 
-		const title = screen.getByRole('heading', { level: 1, name: 'Oil change' });
+		const title = screen.getByRole('heading', { level: 1, name: 'Edit expense' });
 		const subtitle = await screen.findByText(/2020 Toyota Camry/, { selector: 'p' });
+		const remove = screen.getByRole('button', { name: 'Delete' });
 		expect(title.compareDocumentPosition(subtitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-		expect(title.contains(subtitle)).toBe(false);
+		expect(
+			subtitle.compareDocumentPosition(remove) & Node.DOCUMENT_POSITION_FOLLOWING
+		).toBeTruthy();
+		expect(screen.getByTestId('expense-edit-header').contains(remove)).toBe(true);
 	});
 
-	test('the back link names where it goes, and the title falls back to the category', async () => {
+	test('Cancel goes back to where the edit was opened from', async () => {
 		await renderEdit({ ...EXISTING, description: '' }, '/vehicles/v1');
 
-		expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy();
-		expect(screen.getByRole('heading', { level: 1, name: 'Maintenance' })).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
+		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/vehicles/v1'));
 	});
 
 	test('lays out the fields like Add: category chips, not the old two-column grid', async () => {
