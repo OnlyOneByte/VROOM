@@ -163,7 +163,7 @@
 			accounts = fetchedAccounts;
 			providers = fetchedProviders;
 		} catch {
-			// Accounts section falls back to empty.
+			// The sign-in accounts list stays empty and no Link buttons show.
 		} finally {
 			isLoadingAccounts = false;
 		}

@@ -1,6 +1,5 @@
 # Dependencies
 node_modules/
-bun.lockb
 
 # Development files
 *.log
@@ -10,7 +9,6 @@ bun.lockb
 !.env.example
 
 # Test files
-src/test/
 *.test.ts
 *.spec.ts
 test-*.db
