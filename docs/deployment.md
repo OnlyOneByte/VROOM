@@ -64,9 +64,8 @@ Examples in [`docs/examples/`](examples/):
 `backend/src/config.ts` is the authoritative list.
 
 The example stacks pass through only the variables in their backend `environment:` block. An
-optional variable from the tables below (GitHub or OIDC login, web push, `TRUSTED_PROXY_IPS`,
-`PRIVATE_PROVIDER_ENDPOINTS`) takes effect
-only after you add it to that block as well as to `.env`.
+optional variable from the tables below (GitHub or OIDC login, web push,
+`PRIVATE_PROVIDER_ENDPOINTS`) takes effect only after you add it to that block as well as to `.env`.
 
 ### Required in production
 

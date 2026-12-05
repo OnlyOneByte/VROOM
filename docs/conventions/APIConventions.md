@@ -16,7 +16,8 @@ Domains with real logic add named services (`split-service.ts`, `trigger-service
 domains export `routes` from `routes.ts` and are mounted in `app.ts` at `/api/v1/<domain>`.
 The exceptions: `admin/` has no `routes.ts` (one file per area, such as `users.ts` and
 `health.ts`), `audit/` uses `audit-routes.ts`, and both, with `signup/`, mount under
-`/api/v1/admin`; `drivers/` is nested under `/api/v1/vehicles/:vehicleId/drivers`;
+`/api/v1/admin`; `drivers/routes.ts` is nested under `/api/v1/vehicles/:vehicleId/drivers` and
+`.../car-share`;
 `/api/v1/receipts` comes from `providers/vlm-routes.ts`; and `roles/routes.ts` also mounts
 `/api/v1/role-assignments` and `/api/v1/overrides`.
 

@@ -24,8 +24,8 @@ names and file names are the index, and they change more often than prose does.
 the domain has, one or more `*repository.ts` — usually `repository.ts`, sometimes split
 (`insurance/claims-repository.ts`, `photos/photo-ref-repository.ts`) and sometimes owning no
 table at all (`analytics/repository.ts` only aggregates). Most domains mount at
-`/api/v1/<domain>` in `src/app.ts`; the admin, audit and signup routes share `/api/v1/admin`,
-and `APIConventions.md` lists the other exceptions.
+`/api/v1/<domain>` in `src/app.ts`; [API conventions](conventions/APIConventions.md#domain-structure)
+lists the exceptions.
 
 Every repository takes the async Drizzle session in its constructor, and none is exported as an
 instance. `contextOn` (`src/app-context.ts`), which `createAppContext` and `createPostgresAppContext`
@@ -355,7 +355,8 @@ asker's own cars.
 Adding an OpenAI-compatible AI provider takes one entry in each of the two model registries; [Adding an AI provider](conventions/AddingAnAIProvider.md) walks through it.
 
 Each domain defines a provider interface and a registry; adding a vendor means adding the
-provider and its registry entry, not touching call sites. Backups go through the `BackupStrategy` interface and registry
+provider and its registry entry, not touching call sites. Backups go through the
+`BackupStrategy` interface and registry
 in `src/api/sync/`, implemented under `src/api/providers/backup-strategies/`: a generic ZIP
 strategy for any storage provider (S3-compatible, WebDAV, fake), and a Google Drive strategy that adds
 the Sheets mirror. `src/api/sync/init.ts` registers each storage type's strategy from its
