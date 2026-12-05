@@ -1,4 +1,21 @@
+<script module lang="ts">
+	import { SvelteSet } from 'svelte/reactivity';
+
+	const liveViewIds = new SvelteSet<string>();
+
+	function claimViewId(key: string): string {
+		let n = 0;
+		while (liveViewIds.has(`chart-card:${key}:${n}`)) n += 1;
+		const id = `chart-card:${key}:${n}`;
+		liveViewIds.add(id);
+		return id;
+	}
+</script>
+
 <script lang="ts">
+	import { onDestroy, tick, untrack, type Snippet } from 'svelte';
+	import { browser } from '$app/env';
+	import { snapshot } from '$app/navigation';
 	import { animateOnView } from '#lib/utils/animate-on-view.ts';
 	import { createVisibilityWatch } from '#lib/utils/visibility-watch.svelte.ts';
 	import * as Card from '#lib/components/ui/card/index.ts';
@@ -7,7 +24,6 @@
 	import EmptyState from '#lib/components/common/empty-state.svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { LoaderCircle } from '@lucide/svelte';
-	import { tick, type Snippet } from 'svelte';
 	import { focusLeftOn } from '#lib/utils/focus.ts';
 	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import * as Table from '#lib/components/ui/table/index.ts';
@@ -16,6 +32,7 @@
 
 	interface Props {
 		title: string;
+		stateKey?: string | undefined;
 		level?: 2 | 3 | 4;
 		description?: string;
 		isLoading?: boolean;
@@ -40,6 +57,7 @@
 
 	let {
 		title,
+		stateKey,
 		level = 2,
 		description,
 		isLoading = false,
@@ -82,6 +100,18 @@
 		['table', 'Table']
 	] as const;
 	let view = $state<'chart' | 'table'>('chart');
+	const viewId = untrack(() => {
+		const key = stateKey ?? title;
+		return browser ? claimViewId(key) : `chart-card:${key}`;
+	});
+	onDestroy(() => liveViewIds.delete(viewId));
+	snapshot({
+		id: viewId,
+		capture: () => view,
+		restore: saved => {
+			if (saved === 'chart' || saved === 'table') view = saved;
+		}
+	});
 	let canToggle = $derived(!isLoading && !error && !isEmpty && !!table);
 
 	async function handOffFocus() {

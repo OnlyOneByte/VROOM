@@ -70,6 +70,29 @@ test.describe('Back and Forward', () => {
 		await expect(back).toHaveText(pickedName ?? '');
 	});
 
+	test('Analytics: a chart switched to its table stays a table on Back', async ({ page }) => {
+		await mockAnalytics(page);
+		await page.goto('/vehicles');
+		await followInAppLink(page, '/analytics?split=none');
+		const toggle = page.getByRole('group', { name: /^Show .+ as$/ }).first();
+		const name = await toggle.getAttribute('aria-label');
+		await toggle.getByRole('button', { name: 'Table' }).click();
+		await expect(toggle.getByRole('button', { name: 'Table' })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
+
+		await followInAppLink(page, '/vehicles');
+		await expect(page.getByRole('heading', { level: 1, name: 'Garage' })).toBeVisible();
+		await page.goBack();
+
+		const back = page.getByRole('group', { name: name ?? '' });
+		await expect(back.getByRole('button', { name: 'Table' })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
+	});
+
 	test('Expenses: the page and filters survive leaving and coming back', async ({ page }) => {
 		const expenses = Array.from({ length: 30 }, (_, i) => ({
 			...BACKEND_EXPENSES[0],
