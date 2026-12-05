@@ -60,9 +60,15 @@
 	}
 
 	async function open(entry: SettingsEntry) {
+		const hash = entry.hash;
+		const here =
+			location.pathname === resolve(entry.path) &&
+			decodeURIComponent(location.hash.slice(1)) === hash;
 		await beforeOpen();
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- the path is resolved; only the setting's anchor is added
 		await goto(hrefOf(entry));
+		if (here && hash)
+			(await import('#lib/components/settings/settings-anchor.ts')).landOnAnchor(hash);
 	}
 
 	onkeydown = (event: KeyboardEvent) => {
