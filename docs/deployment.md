@@ -763,8 +763,13 @@ The Portainer stack bundles Tugtainer, which does the same hourly for labelled c
   `TRUSTED_CLIENT_IP_HEADER` through, gives the tunnel a fixed address, pins `vroom-network` to
   `172.30.0.0/24` and drops the Portainer labels. If you replace your copy with the new file, run
   `docker compose down` before `docker compose up -d` so the network is recreated with the new
-  subnet; if that subnet clashes with another network ("Pool overlaps"), follow the note in the
-  file. Keeping your old file and changing only the tags also works.
+  subnet. Leave out `-v`, which would delete the data volume; the app is down until `up -d`
+  finishes. If that subnet clashes with another network ("Pool overlaps"), follow the note in the
+  file. Because the new file passes `TRUSTED_PROXY_IPS` and `TRUSTED_CLIENT_IP_HEADER` to the
+  backend, check that any values already in `.env` name the new addresses: `172.30.0.10` for the
+  tunnel, or `172.30.0.1` for a proxy on the host (see
+  [Reverse Proxy + SSL](#reverse-proxy--ssl)). Keeping your old file and changing only the tags
+  also works; it still trusts no proxy unless you add those two lines.
 - **Server settings moved to More → Admin.** `/settings/server` redirects to `/admin/settings`.
 - **Three unused API routes are gone:** `GET /api/v1/analytics/year-end`,
   `GET /api/v1/photos?entityType=…` and `GET /api/v1/shares/granted`. Only scripts of your own
