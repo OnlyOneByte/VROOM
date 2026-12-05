@@ -600,6 +600,27 @@ describe('ExpensesTable rows lead with what the user would call the expense', ()
 		}
 	});
 
+	test("each row with an odometer reading shows it in the car's unit, and rows without one show none", () => {
+		useLayout('compact');
+		const kmCar: Vehicle = {
+			...VEHICLE,
+			unitPreferences: { distanceUnit: 'kilometers', volumeUnit: 'liters', chargeUnit: 'kwh' }
+		};
+		const service = expense({
+			id: 'svc',
+			category: 'maintenance',
+			description: 'Tyres',
+			mileage: 72000
+		});
+		const payment = expense({ id: 'pay', category: 'financial', description: 'Loan' });
+		mountTable({ expenses: [service, payment], vehicles: [kmCar], ledger: true });
+
+		const meta = (name: string) =>
+			(screen.getByText(name).closest('button') as HTMLElement).querySelectorAll('p')[1];
+		expect(meta('Tyres')).toHaveTextContent(/72,000 km$/);
+		expect(meta('Loan')).not.toHaveTextContent(/\bkm\b|\bmi\b/);
+	});
+
 	test('the desktop table opens each row with the description, falling back to the category', () => {
 		useLayout('wide');
 		const { container } = mountTable({ expenses: [NAMED, UNNAMED, ...NAMED_SPLIT] });

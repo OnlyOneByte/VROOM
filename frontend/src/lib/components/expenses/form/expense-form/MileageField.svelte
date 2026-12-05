@@ -105,17 +105,13 @@
 			<span id="mileage-last" class="sr-only">No earlier {entryKind}</span>
 		{/if}
 	</div>
-	{#if quick && (required || lastReading || noEarlierFill)}
+	{#if required || lastReading || noEarlierFill}
 		<p class="min-h-4 truncate text-xs text-muted-foreground tabular-nums" aria-hidden="true">
-			{#if lastReading}
+			{#if quick && lastReading}
 				Previous: {lastReading}{shortDay ? ` · ${shortDay}` : ''}
-			{:else if noEarlierFill}
+			{:else if noEarlierFill && !lastReading}
 				<span data-testid="no-earlier-fill">No earlier {entryKind}</span>
 			{/if}
-		</p>
-	{:else if noEarlierFill}
-		<p class="text-xs text-muted-foreground" aria-hidden="true" data-testid="no-earlier-fill">
-			No earlier {entryKind}
 		</p>
 	{/if}
 	{#if error}
