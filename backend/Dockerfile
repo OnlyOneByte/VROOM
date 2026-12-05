@@ -19,10 +19,7 @@ RUN bun install --production --frozen-lockfile && \
     rm -f node_modules/tesseract.js-core/*.wasm.js && \
     rm -rf node_modules/@tesseract.js-data/eng/4.0.0
 
-# dist/index.js bundles every module except bun:sqlite, node builtins and the OCR engine (which
-# runs its own worker script and model files from node_modules), and startup migrations read
-# ./drizzle (./drizzle-pg on Postgres), so these and node_modules are the whole runtime. dist/scripts/rotate-provider-keys.js and
-# dist/scripts/recover-admin.js are the key rotation and admin recovery commands, bundled the same way. Don't copy src/: it can't run without devDependencies.
+# The bundles in dist/, the migrations and node_modules are the whole runtime; src/ needs devDependencies.
 COPY --chown=bun:bun --from=builder /app/dist ./dist
 COPY --chown=bun:bun --from=builder /app/drizzle ./drizzle
 COPY --chown=bun:bun --from=builder /app/drizzle-pg ./drizzle-pg
