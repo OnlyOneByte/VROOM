@@ -50,7 +50,10 @@
 	let customOpen = $state(false);
 	let customValue = $state<{ start: DateValue | undefined; end: DateValue | undefined }>();
 	let seeded = '';
-	let years = $derived(pickerYears([customValue?.start?.year, customValue?.end?.year]));
+	let shown = $state<DateValue>();
+	let years = $derived(
+		pickerYears([customValue?.start?.year, customValue?.end?.year, shown?.year])
+	);
 	let minValue = $derived(new CalendarDate(years[0]!, 1, 1));
 	let maxValue = $derived(new CalendarDate(years.at(-1)!, 12, 31));
 
@@ -61,6 +64,7 @@
 			const from = filters.from ?? toDayString(new Date(range.startDate * 1000));
 			const to = filters.to ?? toDayString(new Date((range.endDate - 1) * 1000));
 			customValue = { start: parseDate(from), end: parseDate(to) };
+			shown = parseDate(from);
 			customOpen = filters.range === 'custom';
 			seeded = `${from}|${to}`;
 		});
@@ -201,6 +205,7 @@
 							<p class="text-sm text-muted-foreground">Choose the first day, then the last day.</p>
 							<RangeCalendar
 								bind:value={customValue}
+								bind:placeholder={shown}
 								numberOfMonths={1}
 								captionLayout="dropdown"
 								{years}

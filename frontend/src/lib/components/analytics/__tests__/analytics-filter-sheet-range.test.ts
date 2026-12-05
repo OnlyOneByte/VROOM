@@ -1,20 +1,31 @@
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import AnalyticsFilterSheet from '../AnalyticsFilterSheet.svelte';
+import type { AnalyticsFilters } from '../analytics-filters';
 import { warmCalendars } from '../../../../test-utils/date-picker';
 
 beforeAll(warmCalendars);
 
-async function openCustomRange() {
+const FEBRUARY: AnalyticsFilters = {
+	range: 'custom',
+	from: '2026-02-01',
+	to: '2026-02-10',
+	cars: []
+};
+
+async function openCustomRange(filters = FEBRUARY) {
 	render(AnalyticsFilterSheet, {
 		props: {
 			menu: 'range',
 			side: 'bottom',
-			filters: { range: 'custom', from: '2026-02-01', to: '2026-02-10', cars: [] },
+			filters,
 			vehicles: [],
 			onChange: vi.fn()
 		}
 	});
+	if (filters.range !== 'custom') {
+		await fireEvent.click(screen.getByRole('button', { name: 'Pick custom dates' }));
+	}
 	await screen.findByRole('grid', {}, { timeout: 5000 });
 	return { year: screen.getByRole('combobox', { name: 'Select a year' }) };
 }
@@ -55,5 +66,15 @@ describe('the custom date range', () => {
 		await pick(lastYear, '12');
 		await showsDay(`${lastYear}-12-15`);
 		expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
+	});
+
+	test('clearing a day picked before 1980 keeps that year in the list', async () => {
+		const { year } = await openCustomRange({ range: 'all', cars: [] });
+		await showsDay('1970-01-15');
+		const day = () => document.querySelector('[data-bits-day][data-value="1970-01-15"]')!;
+		await fireEvent.click(day());
+		await fireEvent.click(day());
+		await showsDay('1970-01-15');
+		expect((year as HTMLSelectElement).value).toBe('1970');
 	});
 });
