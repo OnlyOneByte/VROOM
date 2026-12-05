@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { authStore } from '../auth.svelte';
 import { recentlySynced, rememberSynced } from '#lib/utils/sync/recently-synced.svelte.ts';
-import type { User } from '../../types/index.js';
+import { rememberSeenExpenses, seenExpense } from '#lib/utils/sync/queued-changes.ts';
+import type { Expense, User } from '../../types/index.js';
 
 const releasePushForSignOut = vi.hoisted(() => vi.fn(() => Promise.resolve<string | null>(null)));
 vi.mock('#lib/utils/push.ts', () => ({ releasePushForSignOut }));
@@ -92,6 +93,13 @@ describe('Auth Store', () => {
 			expect(authStore.isLoading).toBe(false);
 			expect(authStore.error).toBe(null);
 			expect(authStore.token).toBe(null);
+		});
+
+		it('forgets the expenses kept in memory for offline use', () => {
+			authStore.setUser(mockUser, 'test-token');
+			rememberSeenExpenses([{ id: 'e1' } as Expense]);
+			authStore.clearUser();
+			expect(seenExpense('e1')).toBeUndefined();
 		});
 	});
 

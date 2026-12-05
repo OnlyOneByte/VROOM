@@ -26,7 +26,12 @@ import { splitStateFromGroup } from './split-config';
 import { readQuickAddMemory } from './quick-add-memory';
 import type { ExpenseFormState } from './expense-form-state.svelte';
 import { shownExpense } from '#lib/utils/pending-edits.svelte.ts';
-import { isQueuedForDelete, seenExpense, withQueuedEdit } from '#lib/utils/sync/queued-changes.ts';
+import {
+	isQueuedForDelete,
+	rememberSeenExpenses,
+	seenExpense,
+	withQueuedEdit
+} from '#lib/utils/sync/queued-changes.ts';
 
 interface PreselectedValues {
 	vehicleId: string | null;
@@ -138,11 +143,17 @@ export async function loadExpense(state: ExpenseFormState): Promise<void> {
 	state.isLoading = true;
 	state.expenseError = null;
 	try {
-		const loaded = await expenseApi.getExpense(expenseId!).catch((error: unknown) => {
-			const seen = onlineStatus.current ? undefined : seenExpense(expenseId!);
-			if (!seen) throw error;
-			return seen;
-		});
+		const loaded = await expenseApi.getExpense(expenseId!).then(
+			fetched => {
+				rememberSeenExpenses([fetched]);
+				return fetched;
+			},
+			(error: unknown) => {
+				const seen = onlineStatus.current ? undefined : seenExpense(expenseId!);
+				if (!seen) throw error;
+				return seen;
+			}
+		);
 		const expense = loaded && !isQueuedForDelete(loaded) && withQueuedEdit(shownExpense(loaded));
 		if (!expense) {
 			leaveGoneRecord(state, 'expense');
@@ -252,20 +263,21 @@ function laterFillup(a: Expense, b: Expense): Expense {
 	return b.createdAt > a.createdAt ? b : a;
 }
 
-function previousFillup(fillups: Expense[], before: string): Expense | null {
-	const earlier = fillups.filter(fillup => toDateInputValue(fillup.date) < before);
+function comesBefore(fillup: Expense, day: string, editing: Expense | null): boolean {
+	const fillupDay = toDateInputValue(fillup.date);
+	if (fillupDay !== day) return fillupDay < day;
+	if (!editing) return true;
+	return fillup.id !== editing.id && laterFillup(fillup, editing) === editing;
+}
+
+function previousFillup(fillups: Expense[], before: string, editing: Expense | null): Expense | null {
+	const earlier = fillups.filter(fillup => comesBefore(fillup, before, editing));
 	const day = earlier.reduce((d, fillup) => {
 		const fillupDay = toDateInputValue(fillup.date);
 		return fillupDay > d ? fillupDay : d;
 	}, '');
 	const sameDay = earlier.filter(fillup => toDateInputValue(fillup.date) === day);
 	return sameDay.length ? sameDay.reduce(laterFillup) : null;
-}
-
-function dayBefore(day: string): string {
-	const date = new Date(`${day}T00:00`);
-	date.setDate(date.getDate() - 1);
-	return toDateInputValue(date);
 }
 
 export function previousFillDay(state: ExpenseFormState): string {
@@ -287,11 +299,12 @@ export async function loadLastFuelExpense(state: ExpenseFormState): Promise<void
 		const result = await expenseApi.getExpensesByVehicle(state.formData.vehicleId, {
 			limit: LAST_FILLUP_WINDOW,
 			category: 'fuel',
-			endDate: dayBefore(before)
+			endDate: before
 		});
 		if (!isCurrent()) return;
 		const fuelExpenses = result.data.filter(e => e.id !== state.ctx.expenseId);
-		state.lastFuelExpense = previousFillup(fuelExpenses, before);
+		const editing = state.ctx.expenseId ? state.originalExpense : null;
+		state.lastFuelExpense = previousFillup(fuelExpenses, before, editing);
 		state.noEarlierFill = state.lastFuelExpense === null;
 	} catch {
 		if (!isCurrent()) return;
@@ -336,6 +349,10 @@ function queuedExpensesFor(state: ExpenseFormState): Expense[] {
 		.map(queued => ({ ...queued, tags: queued.tags ?? [] }) as unknown as Expense);
 }
 
+function isGone(error: Error | null): boolean {
+	return error instanceof ApiError && error.statusCode === 404;
+}
+
 export async function loadVehicleContext(state: ExpenseFormState): Promise<void> {
 	const isCurrent = state.nextContextRequest();
 	const [vehicleFailure, , historyFailure] = await Promise.all([
@@ -344,6 +361,15 @@ export async function loadVehicleContext(state: ExpenseFormState): Promise<void>
 		loadAllVehicleExpenses(state)
 	]);
 	if (!isCurrent()) return;
+	if (isGone(vehicleFailure) && !state.isEditMode && !state.queuedExpense) {
+		state.formData.vehicleId = '';
+		state.vehicleError = null;
+		appStore.addNotification({
+			type: 'error',
+			message: 'That vehicle no longer exists. Pick another one.'
+		});
+		return;
+	}
 	const failure = vehicleFailure ?? historyFailure;
 	state.vehicleError = failure ? userFacingErrorMessage(failure) : null;
 	if (failure) logLoadFailure(failure, "Couldn't load this vehicle's details");
