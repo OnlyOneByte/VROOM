@@ -14,7 +14,7 @@
 
 <script lang="ts">
 	import { onDestroy, tick, untrack, type Snippet } from 'svelte';
-	import { browser } from '$app/environment';
+	import { browser } from '$app/env';
 	import { snapshot } from '$app/navigation';
 	import { animateOnView } from '#lib/utils/animate-on-view.ts';
 	import { createVisibilityWatch } from '#lib/utils/visibility-watch.svelte.ts';
