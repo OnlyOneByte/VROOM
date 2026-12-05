@@ -307,6 +307,41 @@ describe('Settings search', () => {
 		}
 	});
 
+	test('Enter on another setting of the same page leaves landing to the layout', async () => {
+		const scrollIntoView = vi.fn();
+		const realScroll = Element.prototype.scrollIntoView;
+		Element.prototype.scrollIntoView = scrollIntoView;
+		history.replaceState(null, '', '/settings/display#currency');
+		const target = document.createElement('div');
+		target.id = 'units';
+		target.tabIndex = -1;
+		document.body.append(target);
+		try {
+			await mount('/settings/display');
+			await fireEvent.input(search(), { target: { value: 'gallons' } });
+			await screen.findByRole('option', { name: /Distance and fuel units/ }, { timeout: 15_000 });
+			await fireEvent.keyDown(search(), { key: 'Enter' });
+			await settle();
+			expect(goto).toHaveBeenCalledWith('/settings/display#units');
+			expect(target).not.toHaveFocus();
+			expect(scrollIntoView).not.toHaveBeenCalled();
+		} finally {
+			target.remove();
+			Element.prototype.scrollIntoView = realScroll;
+		}
+	});
+
+	test('a malformed anchor in the URL does not stop a result from opening', async () => {
+		history.replaceState(null, '', '/settings/display#%');
+		await mount('/settings/display');
+		for (const callback of navigated.callbacks) callback({ type: 'link' });
+		await fireEvent.input(search(), { target: { value: 'currency' } });
+		await screen.findByRole('option', { name: /Currency/ }, { timeout: 15_000 });
+		await fireEvent.keyDown(search(), { key: 'Enter' });
+		await settle();
+		expect(goto).toHaveBeenCalledWith('/settings/display#currency');
+	});
+
 	test('a click opens the result, and the search stays in the URL so Back finds it again', async () => {
 		await mount();
 		await fireEvent.input(search(), { target: { value: 'calendar' } });
