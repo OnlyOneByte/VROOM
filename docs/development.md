@@ -64,11 +64,13 @@ expenses. Its Google ID is made up, so nobody can sign in as it. To look at its 
 Postgres), or open
 `backend/data/vroom.db` in any SQLite client.
 
-`bun run db:checkpoint` in `backend/` runs one SQLite WAL checkpoint by hand (`TRUNCATE`;
-`db:checkpoint:force` uses `RESTART`). You rarely need it: the server checkpoints on its own
-unless `WAL_CHECKPOINTS=off` (see [Environment variables](deployment.md#environment-variables)).
-Both scripts run from a checkout only; the Docker image doesn't include them, and on Postgres
-they do nothing.
+`bun run db:checkpoint:truncate` in `backend/` runs one SQLite WAL checkpoint by hand, and
+`db:checkpoint:restart` runs the lighter `RESTART` mode. You rarely need either: the server
+checkpoints on its own unless `WAL_CHECKPOINTS=off` (see
+[Environment variables](deployment.md#environment-variables)). They run from a checkout only;
+the Docker image doesn't include them, and on Postgres they do nothing. The old names,
+`db:checkpoint` (`TRUNCATE`) and `db:checkpoint:force` (`RESTART`), still work but are
+deprecated.
 
 ## Validation
 
