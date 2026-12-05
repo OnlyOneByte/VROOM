@@ -190,7 +190,7 @@
 				}
 			}
 		} catch {
-			// Backup settings are optional.
+			// The backup fields keep their defaults, and a new provider doesn't set storage defaults.
 		}
 	}
 

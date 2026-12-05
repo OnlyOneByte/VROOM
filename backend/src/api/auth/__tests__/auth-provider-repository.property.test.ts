@@ -33,7 +33,7 @@ const providerTypeArb = fc.constantFrom('google', 'github');
 const providerAccountIdArb = fc.stringMatching(/^[a-z0-9]{5,20}$/);
 
 const emailArb = fc
-  .tuple(fc.stringMatching(/^[a-z0-9]{3,10}$/), fc.constantFrom('gmail.com', 'example.com'))
+  .tuple(fc.stringMatching(/^[a-z0-9]{3,10}$/), fc.constantFrom('gmail.invalid', 'example.com'))
   .map(([local, domain]) => `${local}@${domain}`);
 
 const displayNameArb = fc.stringMatching(/^[A-Za-z ]{3,20}$/);

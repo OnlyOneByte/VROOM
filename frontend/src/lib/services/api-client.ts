@@ -43,7 +43,7 @@ function handleSessionExpiry(url: string): Promise<void> {
 async function endSession(): Promise<void> {
 	const changesLost = hasPendingSave();
 	try {
-		// Dynamic import: the stores import this module, so a static import is circular.
+		// Dynamic import: auth.svelte.ts imports this module, so a static import of it is circular.
 		const [{ authStore }, { appStore }] = await Promise.all([
 			import('#lib/stores/auth.svelte.ts'),
 			import('#lib/stores/app.svelte.ts')

@@ -41,15 +41,27 @@ describe('who may create an account', () => {
       allow: false,
       reason: 'domain_not_allowed',
     });
-    expect(decideSignup({ ...base, ...domains, email: 'a@evil.com' })).toEqual({
+    expect(decideSignup({ ...base, ...domains, email: 'a@evil.invalid' })).toEqual({
       allow: false,
       reason: 'domain_not_allowed',
     });
     expect(
-      decideSignup({ ...base, ...domains, mode: 'invite', email: 'a@evil.com', shareInvite: true })
+      decideSignup({
+        ...base,
+        ...domains,
+        mode: 'invite',
+        email: 'a@evil.invalid',
+        shareInvite: true,
+      })
     ).toEqual({ allow: false, reason: 'domain_not_allowed' });
     expect(
-      decideSignup({ ...base, ...domains, mode: 'invite', email: 'a@evil.com', serverInvite: true })
+      decideSignup({
+        ...base,
+        ...domains,
+        mode: 'invite',
+        email: 'a@evil.invalid',
+        serverInvite: true,
+      })
     ).toMatchObject({ allow: true, via: 'server_invite' });
   });
 

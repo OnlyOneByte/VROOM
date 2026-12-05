@@ -23,10 +23,10 @@ describe('OdometerRepository.createFromTrip', () => {
   beforeEach(async () => {
     testDb = await openTestDatabase();
     await testDb.sql.run(
-      `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'c@x.com', 'C')`
+      `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'c@x.invalid', 'C')`
     );
     await testDb.sql.run(
-      `INSERT INTO users (id, email, display_name) VALUES ('${OTHER_USER}', 'o@x.com', 'O')`
+      `INSERT INTO users (id, email, display_name) VALUES ('${OTHER_USER}', 'o@x.invalid', 'O')`
     );
     await testDb.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('${VEHICLE_ID}', '${USER_ID}', 'Toyota', 'Camry', 2022)`

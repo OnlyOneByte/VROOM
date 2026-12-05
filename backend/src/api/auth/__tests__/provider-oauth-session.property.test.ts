@@ -6,7 +6,7 @@ import { storedSessionId } from '../session-id';
 let testDb: TestDatabase;
 
 const USER_A_ID = 'google_user-a-sub';
-const USER_A_EMAIL = 'alice@gmail.com';
+const USER_A_EMAIL = 'alice@gmail.invalid';
 const USER_A_SUB = 'user-a-sub';
 
 beforeEach(async () => {
@@ -33,7 +33,7 @@ const googleSubArb = fc.stringMatching(/^[0-9]{10,21}$/).filter((s) => s !== USE
 const googleEmailArb = fc
   .tuple(
     fc.stringMatching(/^[a-z0-9]{3,15}$/),
-    fc.constantFrom('gmail.com', 'googlemail.com', 'example.com')
+    fc.constantFrom('gmail.invalid', 'googlemail.invalid', 'example.com')
   )
   .map(([local, domain]) => `${local}@${domain}`)
   .filter((e) => e !== USER_A_EMAIL);
@@ -171,7 +171,7 @@ describe('provider OAuth callback never modifies the session', () => {
     fc.assert(
       fc.property(nonceArb, (nonce) => {
         const refreshToken = `1/test-refresh-token-${nonce.slice(0, 8)}`;
-        const email = 'provider@gmail.com';
+        const email = 'provider@gmail.invalid';
 
         storePending(USER_A_ID, nonce, refreshToken, email, 'google-drive');
         const consumed = consumePending(USER_A_ID, nonce);

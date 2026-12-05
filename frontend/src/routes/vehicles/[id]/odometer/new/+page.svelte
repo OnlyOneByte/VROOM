@@ -79,7 +79,7 @@
 				latest = { odometer: first.odometer, date: toDateInputValue(first.recordedAt) };
 			}
 		} catch {
-			// The soft warning is optional; ignore failures.
+			// Without the latest reading, the "Your latest reading is" hint stays hidden.
 		}
 	});
 
