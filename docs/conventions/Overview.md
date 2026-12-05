@@ -108,7 +108,7 @@ Routes live in `frontend/src/routes/` under SvelteKit file-based routing; `#lib/
 
 ### Rules
 
-- Every domain under `api/` has a `routes.ts` with its Hono route definitions. Most also have a `repository.ts` (or a domain-named one such as `insurance/claims-repository.ts`) holding the data access — follow the split the domain you're touching already uses.
+- Most domains under `api/` have a `routes.ts` with their Hono route definitions (`admin/` and `audit/` don't; see `APIConventions.md`). Most also have a `repository.ts` (or a domain-named one such as `insurance/claims-repository.ts`) holding the data access — follow the split the domain you're touching already uses.
 - Every route maps to a permission, or is marked public with a reason. Declare a feature's permissions in a `capabilities.ts` next to its `routes.ts`; see `Permissions.md`.
 - Use Biome for linting and formatting (not ESLint/Prettier). `bun run all:fix` chains `lint:fix`, `format:fix`, and `check:fix`.
 - Schema changes go through generated migrations in `backend/drizzle/` and `backend/drizzle-pg/`: edit `db/sqlite/schema.ts`, then `bun run db:generate` and `bun run db:generate:pg`. Migrations apply automatically at startup via `runMigrations()`. Never use `drizzle-kit push` for a schema change — see `DatabaseMigrations.md`.

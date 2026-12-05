@@ -905,7 +905,7 @@ When neither `PRIVATE_PROVIDER_ENDPOINTS` nor `BLOCK_PRIVATE_PROVIDER_ENDPOINTS`
 
 ## Calendar links
 
-Each user can create a private calendar link in Settings → Calendar, which Google, Apple and Outlook Calendar subscribe to. The link carries a long random secret in its path (`/api/v1/calendar/feed/<secret>.ics`); anyone holding it can read that user's feed until they replace or turn it off. VROOM stores only a hash of the secret and prints the path with the secret replaced by `[redacted]` in its own request log.
+Each user can create a private calendar link in Settings → Connections, which Google, Apple and Outlook Calendar subscribe to. The link carries a long random secret in its path (`/api/v1/calendar/feed/<secret>.ics`); anyone holding it can read that user's feed until they replace or turn it off. VROOM stores only a hash of the secret and prints the path with the secret replaced by `[redacted]` in its own request log.
 
 The feed covers the next 365 days: every occurrence of each date reminder (at most 60 per reminder, ending at its end date; an overdue one also keeps its due date), every insurance renewal and every loan or lease payment.
 

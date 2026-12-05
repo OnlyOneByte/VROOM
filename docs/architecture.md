@@ -23,8 +23,9 @@ names and file names are the index, and they change more often than prose does.
 `src/api/<domain>/` holding `routes.ts` (HTTP + Zod validation) and, for whatever data access
 the domain has, one or more `*repository.ts` — usually `repository.ts`, sometimes split
 (`insurance/claims-repository.ts`, `photos/photo-ref-repository.ts`) and sometimes owning no
-table at all (`analytics/repository.ts` only aggregates). Domains mount at
-`/api/v1/<domain>` in `src/app.ts`.
+table at all (`analytics/repository.ts` only aggregates). Most domains mount at
+`/api/v1/<domain>` in `src/app.ts`; the admin, audit and signup routes share `/api/v1/admin`,
+and `APIConventions.md` lists the other exceptions.
 
 Every repository takes the async Drizzle session in its constructor, and none is exported as an
 instance. `contextOn` (`src/app-context.ts`), which `createAppContext` and `createPostgresAppContext`
@@ -353,8 +354,8 @@ asker's own cars.
 
 Adding an OpenAI-compatible AI provider takes one entry in each of the two model registries; [Adding an AI provider](conventions/AddingAnAIProvider.md) walks through it.
 
-Each domain defines a provider interface and a registry; adding a vendor means adding one
-file, not touching call sites. Backups go through the `BackupStrategy` interface and registry
+Each domain defines a provider interface and a registry; adding a vendor means adding the
+provider and its registry entry, not touching call sites. Backups go through the `BackupStrategy` interface and registry
 in `src/api/sync/`, implemented under `src/api/providers/backup-strategies/`: a generic ZIP
 strategy for any storage provider (S3-compatible, WebDAV, fake), and a Google Drive strategy that adds
 the Sheets mirror. `src/api/sync/init.ts` registers each storage type's strategy from its
@@ -475,7 +476,7 @@ original row instead of creating a duplicate.
 | Repositories per app context, no DI    | Less indirection to trace; constructor-injected DB handle is all testing needs                      |
 | Side-effect-free `app.ts`              | Lets the real app run in-process against an in-memory DB, so route tests exercise real middleware   |
 | Polymorphic `source_type`/`source_id`  | New expense-generating features add no columns and no query paths                                   |
-| Provider registries per capability     | A new storage or model vendor is one file; call sites stay untouched                                |
+| Provider registries per capability     | A new storage or model vendor is a provider plus a registry entry; call sites stay untouched        |
 | Svelte 5 runes                         | Finer-grained reactivity and less ceremony than stores-everywhere                                   |
 | shadcn-svelte                          | Accessible primitives you own in-tree, no component-library lock-in                                 |
 | layerchart over raw D3                 | Svelte-native, so charts are components rather than imperative DOM code                             |
