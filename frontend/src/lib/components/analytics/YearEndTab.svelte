@@ -4,6 +4,7 @@
 	import HeroFigure from '#lib/components/common/hero-figure.svelte';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { untrack, type Snippet } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import { CalendarX, Fuel, LoaderCircle, Receipt, Share2, Star } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import ShareYearDialog from './year-review/ShareYearDialog.svelte';
@@ -57,6 +58,12 @@
 	const years = Array.from({ length: 5 }, (_, i) => currentYear - i);
 
 	let selectedYear = $state(currentYear);
+	snapshot({
+		capture: () => selectedYear,
+		restore: year => {
+			if (years.includes(year)) selectedYear = year;
+		}
+	});
 	let largest = $state<AnalyticsBucketItems | null>(null);
 	let results = $state<Record<YearQuery, AnalyticsQueryResponse> | null>(null);
 	let isLoading = $state(true);
