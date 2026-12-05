@@ -15,13 +15,11 @@ async function manualCheckpoint() {
   try {
     logger.checkpoint('Running manual WAL checkpoint...');
 
-    const force = process.argv.includes('--force');
-
-    if (force) {
-      logger.checkpoint('Using FORCE mode (RESTART)...');
+    if (process.argv.includes('--restart')) {
+      logger.checkpoint('Using RESTART mode...');
       forceCheckpointWAL();
     } else {
-      logger.checkpoint('Using normal mode (TRUNCATE)...');
+      logger.checkpoint('Using TRUNCATE mode...');
       checkpointWAL();
     }
 
