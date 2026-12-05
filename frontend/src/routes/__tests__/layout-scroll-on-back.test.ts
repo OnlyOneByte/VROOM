@@ -7,6 +7,7 @@ type Hook = (navigation: Navigation) => void;
 
 const hooks = vi.hoisted(() => ({ before: [] as Hook[], after: [] as Hook[] }));
 const chaseScroll = vi.hoisted(() => vi.fn(() => () => {}));
+const scrollCode = vi.hoisted(() => ({ loaded: false }));
 
 vi.mock('$app/state', () => ({
 	get page() {
@@ -20,7 +21,10 @@ vi.mock('$app/navigation', () => ({
 	afterNavigate: (hook: Hook) => hooks.after.push(hook)
 }));
 vi.mock('virtual:pwa-info', () => ({ pwaInfo: undefined }));
-vi.mock('#lib/utils/scroll-restore.ts', () => ({ chaseScroll }));
+vi.mock('#lib/utils/scroll-restore.ts', () => {
+	scrollCode.loaded = true;
+	return { chaseScroll };
+});
 
 global.fetch = vi.fn(() => Promise.resolve(new Response('{}', { status: 401 })));
 
@@ -46,6 +50,13 @@ beforeEach(() => {
 });
 
 describe('scroll on Back', () => {
+	it('loads the scroll code soon after start, so the first Back does not wait on it', async () => {
+		await new Promise(resolve => setTimeout(resolve, 0));
+		await vi.dynamicImportSettled();
+		expect(scrollCode.loaded).toBe(true);
+		expect(chaseScroll).not.toHaveBeenCalled();
+	});
+
 	it('chases the saved position after Back when the page is still too short', async () => {
 		await navigate(popstate, popstate);
 		expect(chaseScroll).toHaveBeenCalledWith(TARGET);
@@ -69,16 +80,6 @@ describe('scroll on Back', () => {
 		for (const hook of hooks.before) hook(popstate);
 		for (const hook of hooks.after) hook(popstate);
 		(window as { scrollY: number }).scrollY = 120;
-		await vi.dynamicImportSettled();
-		expect(chaseScroll).not.toHaveBeenCalled();
-	});
-
-	it('does not chase after the person scrolls up while the code loaded', async () => {
-		for (const hook of hooks.before) hook(popstate);
-		for (const hook of hooks.after) hook(popstate);
-		const calls = vi.mocked(window.addEventListener).mock.calls;
-		const onWheel = calls.findLast(([type]) => type === 'wheel')?.[1] as () => void;
-		onWheel();
 		await vi.dynamicImportSettled();
 		expect(chaseScroll).not.toHaveBeenCalled();
 	});

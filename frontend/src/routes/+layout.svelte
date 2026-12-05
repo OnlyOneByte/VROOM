@@ -48,18 +48,12 @@
 		backTarget = null;
 		if (navigation.type !== 'popstate' || !target || target.y <= window.scrollY + 1) return;
 		const startY = window.scrollY;
-		const input = new AbortController();
-		let moved = false;
-		for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown']) {
-			window.addEventListener(type, () => (moved = true), { passive: true, signal: input.signal });
-		}
 		void import('#lib/utils/scroll-restore.ts').then(
 			({ chaseScroll }) => {
-				input.abort();
-				if (moved || current !== navigations || window.scrollY > startY + 1) return;
+				if (current !== navigations || window.scrollY > startY + 1) return;
 				stopScrollChase = chaseScroll(target);
 			},
-			() => input.abort()
+			() => {}
 		);
 	});
 
@@ -120,12 +114,13 @@
 	let webManifestLink = $derived(pwaInfo ? pwaInfo.webManifest.linkTag : '');
 
 	onMount(() => {
-		const timeZoneTimer = setTimeout(() =>
+		const timeZoneTimer = setTimeout(() => {
+			import('#lib/utils/scroll-restore.ts').catch(() => {});
 			import('#lib/services/analytics-api.ts').then(
 				module => module.userTimeZone(),
 				() => {}
-			)
-		);
+			);
+		});
 		return () => clearTimeout(timeZoneTimer);
 	});
 
