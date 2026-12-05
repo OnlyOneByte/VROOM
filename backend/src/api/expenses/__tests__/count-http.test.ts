@@ -110,7 +110,7 @@ describe('GET /expenses/count', () => {
 
   test('a vehicle the caller cannot read is 404', async () => {
     await ctx.sql.run(
-      `INSERT INTO users (id, email, display_name) VALUES ('u2cnt', 'cnt@x.com', 'Other')`
+      `INSERT INTO users (id, email, display_name) VALUES ('u2cnt', 'cnt@x.invalid', 'Other')`
     );
     await ctx.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('v2cnt', 'u2cnt', 'Honda', 'Civic', 2020)`

@@ -60,7 +60,7 @@ describe('POST /api/v1/shares: owner invites an existing user', () => {
 
   test('inviting an unknown email → 201 pending invite, like any other email', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
-    const res = await invite(vehicleId, 'nobody@nowhere.com', 'viewer');
+    const res = await invite(vehicleId, 'nobody@nowhere.invalid', 'viewer');
     expect(res.status).toBe(201);
   });
 

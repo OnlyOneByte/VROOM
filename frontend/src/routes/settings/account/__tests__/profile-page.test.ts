@@ -50,7 +50,7 @@ function account(overrides: Partial<LinkedAuthProvider> = {}): LinkedAuthProvide
 		id: 'a1',
 		providerType: 'google',
 		displayName: 'Google',
-		email: 'ada@gmail.com',
+		email: 'ada@gmail.invalid',
 		createdAt: '2024-03-15T12:00:00.000Z',
 		...overrides
 	};
@@ -293,7 +293,7 @@ describe('Profile display-name editing', () => {
 describe('Profile connected accounts', () => {
 	test('lists linked accounts and offers only the providers not yet linked', async () => {
 		await mount();
-		expect(screen.getByText('ada@gmail.com')).toBeInTheDocument();
+		expect(screen.getByText('ada@gmail.invalid')).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: /Link GitHub/ })).toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: /Link Google/ })).toBeNull();
 	});

@@ -39,7 +39,7 @@ describe('updateExistingUserProfile', () => {
     const authRowId = await seedAuthUser('u-keep', 'original@example.com');
 
     await updateExistingUserProfile('u-keep', authRowId, {
-      email: 'changed@gmail.com',
+      email: 'changed@gmail.invalid',
       displayName: 'Updated Name',
     });
 
@@ -53,12 +53,12 @@ describe('updateExistingUserProfile', () => {
     const authRowId = await seedAuthUser('u-empty', '');
 
     await updateExistingUserProfile('u-empty', authRowId, {
-      email: 'backfilled@gmail.com',
+      email: 'backfilled@gmail.invalid',
       displayName: 'Now Named',
     });
 
     expect(await userRow('u-empty')).toEqual({
-      email: 'backfilled@gmail.com',
+      email: 'backfilled@gmail.invalid',
       display_name: 'Now Named',
     });
   });

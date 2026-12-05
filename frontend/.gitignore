@@ -28,6 +28,9 @@ playwright-report/
 blob-report/
 .playwright-artifacts-*/
 
+# Vitest blob reports (CI shards)
+.vitest/
+
 # Local-only e2e specs, screenshots and config
 e2e/*.e2e.ts
 e2e/*.e2e.ts-snapshots/

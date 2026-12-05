@@ -90,7 +90,7 @@ describe('trips service writes only the caller’s own trips', () => {
   test('a stranger cannot create on, edit or delete another user’s trip', async () => {
     const created = await trip(5000, '2024-06-20T20:30:00.000Z');
     await ctx.sql.run(
-      "INSERT INTO users (id, email, display_name) VALUES ('u-other', 'o@x.com', 'O')"
+      "INSERT INTO users (id, email, display_name) VALUES ('u-other', 'o@x.invalid', 'O')"
     );
 
     await expect(

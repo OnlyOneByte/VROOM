@@ -62,6 +62,12 @@ expenses. Its Google ID is made up, so nobody can sign in as it. To look at its 
 `bun run db:studio` in `backend/` (Drizzle Studio on the database in `DATABASE_URL`), or open
 `backend/data/vroom.db` in any SQLite client.
 
+`bun run db:checkpoint` in `backend/` runs one SQLite WAL checkpoint by hand (`TRUNCATE`;
+`db:checkpoint:force` uses `RESTART`). You rarely need it: the server checkpoints on its own
+unless `WAL_CHECKPOINTS=off` (see [Environment variables](deployment.md#environment-variables)).
+Both scripts run from a checkout only; the Docker image doesn't include them, and on Postgres
+they do nothing.
+
 ## Validation
 
 Run in each subfolder you modified, and fix everything it reports:

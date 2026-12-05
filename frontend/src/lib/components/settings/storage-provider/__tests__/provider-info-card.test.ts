@@ -37,7 +37,7 @@ function provider(overrides: Partial<UserProviderInfo> = {}): UserProviderInfo {
 		providerType: 'google-drive',
 		displayName: 'My Drive',
 		status: 'active',
-		config: { accountEmail: 'ada@gmail.com' },
+		config: { accountEmail: 'ada@gmail.invalid' },
 		createdAt: '2026-01-01T00:00:00.000Z',
 		...overrides
 	};
@@ -146,7 +146,7 @@ describe('ProviderInfoCard header', () => {
 
 	test('shows the connected account email next to the type', async () => {
 		await mount();
-		expect(screen.getByText(/ada@gmail\.com ·/)).toBeInTheDocument();
+		expect(screen.getByText(/ada@gmail\.invalid ·/)).toBeInTheDocument();
 		expect(screen.getByText('My Drive')).toBeInTheDocument();
 	});
 
