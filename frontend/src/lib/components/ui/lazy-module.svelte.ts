@@ -1,4 +1,4 @@
-const errorHandling = () => import('#lib/utils/error-handling.ts');
+import { handleErrorWithNotification, logLoadFailure } from '#lib/utils/error-handling.ts';
 
 export function lazyModule<T>(load: () => Promise<T>, context: string) {
 	const state = $state<{ module: T | null; failures: number }>({ module: null, failures: 0 });
@@ -10,11 +10,12 @@ export function lazyModule<T>(load: () => Promise<T>, context: string) {
 			return (loading ??= load().then(
 				module => {
 					state.module = module;
+					lastError = null;
 				},
 				error => {
 					loading = null;
 					lastError = error;
-					void errorHandling().then(m => m.logLoadFailure(error, context));
+					logLoadFailure(error, context);
 					state.failures += 1;
 				}
 			));
@@ -43,8 +44,7 @@ export function closeWhenLoadFails(
 		seen = failures;
 		if (!isOpen()) return;
 		close();
-		const error = lazy.lastError;
-		void errorHandling().then(m => m.handleErrorWithNotification(error, lazy.context));
+		handleErrorWithNotification(lazy.lastError, lazy.context);
 	});
 }
 

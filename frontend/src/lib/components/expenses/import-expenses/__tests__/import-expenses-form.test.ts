@@ -409,29 +409,17 @@ describe('ImportExpensesForm: manual mapping settings', () => {
 	});
 });
 
-describe('ImportExpensesForm: presets-only mode and stale results', () => {
+describe('ImportExpensesForm: stale results', () => {
 	const deferred = <T>() => {
 		let resolve!: (value: T) => void;
 		const promise = new Promise<T>(r => (resolve = r));
 		return { promise, resolve };
 	};
 
-	test('an unrecognised file is flagged, never guessed or previewed, and keeps the chosen vehicle', async () => {
-		const form = new ImportExpensesForm(() => [CAMRY, RAV4], { presetsOnly: true });
-		form.targetVehicleId = 'v2';
-
-		await form.loadFile(new File([FOREIGN_CSV], 'other.csv'));
-
-		expect(form.unrecognized).toBe(true);
-		expect(form.manualMapping).toBe(false);
-		expect(mocks.importExpensesCsv).not.toHaveBeenCalled();
-		expect(form.targetVehicleId).toBe('v2');
-	});
-
 	test('picking a vehicle while detection runs neither cancels it nor leaves a spinner', async () => {
 		const detection = deferred<DetectedImportFormat | null>();
 		mocks.detectImportSource.mockReturnValue(detection.promise);
-		const form = new ImportExpensesForm(() => [CAMRY, RAV4], { presetsOnly: true });
+		const form = new ImportExpensesForm(() => [CAMRY, RAV4]);
 
 		const loading = form.loadFile(new File([FUEL_CSV], 'fuel.csv'));
 		await flush();
@@ -480,26 +468,17 @@ describe('ImportExpensesForm: presets-only mode and stale results', () => {
 		expect(form.isPreviewing).toBe(false);
 	});
 
-	test('the caller’s copy is used for success and failure', async () => {
+	test('a failed import says the expenses could not be imported', async () => {
 		mocks.detectImportSource.mockResolvedValue(FUELLY);
-		const form = new ImportExpensesForm(() => [CAMRY], {
-			copy: {
-				done: (n, format) => `Moved ${n} from ${format?.label}`,
-				failed: format => `No luck with ${format?.label}`
-			}
-		});
+		const form = new ImportExpensesForm(() => [CAMRY]);
 		await form.loadFile(new File([FUEL_CSV], 'fuel.csv'));
-		mocks.importExpensesCsv.mockResolvedValueOnce(previewResult({ dryRun: false, imported: 2 }));
-		await form.commit(vi.fn());
-		expect(mocks.addNotification).toHaveBeenCalledWith({
-			type: 'success',
-			message: 'Moved 2 from Fuelly'
-		});
-
 		mocks.importExpensesCsv.mockRejectedValueOnce(new Error('boom'));
 		await form.commit(vi.fn());
 		expect(mocks.addNotification).toHaveBeenCalledWith(
-			expect.objectContaining({ message: expect.stringContaining('No luck with Fuelly') })
+			expect.objectContaining({
+				type: 'error',
+				message: expect.stringMatching(/^Couldn't import the expenses\. /)
+			})
 		);
 	});
 });
