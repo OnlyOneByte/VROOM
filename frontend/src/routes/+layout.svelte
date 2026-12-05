@@ -48,12 +48,18 @@
 		backTarget = null;
 		if (navigation.type !== 'popstate' || !target || target.y <= window.scrollY + 1) return;
 		const startY = window.scrollY;
+		const input = new AbortController();
+		let moved = false;
+		for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown']) {
+			window.addEventListener(type, () => (moved = true), { passive: true, signal: input.signal });
+		}
 		void import('#lib/utils/scroll-restore.ts').then(
 			({ chaseScroll }) => {
-				if (current !== navigations || window.scrollY > startY + 1) return;
+				input.abort();
+				if (moved || current !== navigations || window.scrollY > startY + 1) return;
 				stopScrollChase = chaseScroll(target);
 			},
-			() => {}
+			() => input.abort()
 		);
 	});
 

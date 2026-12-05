@@ -17,6 +17,14 @@ vi.mock('#lib/components/charts/index.ts', () => ({
 	}
 }));
 vi.mock('#lib/services/analytics-api.ts', () => ({ analyticsApi: api }));
+type Snapshot = { capture: () => number; restore: (year: number) => void };
+const saved = vi.hoisted(() => ({ snapshot: null as unknown as Snapshot }));
+vi.mock('$app/navigation', async original => ({
+	...(await original<typeof import('$app/navigation')>()),
+	snapshot: (options: Snapshot & { id?: string }) => {
+		if (!options.id) saved.snapshot = options;
+	}
+}));
 vi.mock('#lib/services/vehicle-api.ts', () => ({ vehicleApi: { getVehicles } }));
 const renderShareCard = vi.hoisted(() => vi.fn());
 vi.mock('../year-review/share-card', async original => ({
@@ -137,6 +145,16 @@ describe('YearEndTab', () => {
 		const months = chart(/All-in spend by month/)?.data as Array<{ value: number }>;
 		expect(months.reduce((sum, m) => sum + m.value, 0)).toBe(4555);
 		expect(text()).not.toMatch(/shared with you/);
+	});
+
+	test('Back brings back the picked year, but never one outside the list', async () => {
+		render(YearEndTab);
+		saved.snapshot.restore(2024);
+		expect(await screen.findByRole('list', { name: 'Where it went, 2024' })).toBeTruthy();
+		expect(saved.snapshot.capture()).toBe(2024);
+
+		saved.snapshot.restore(2019);
+		expect(saved.snapshot.capture()).toBe(2024);
 	});
 
 	test('the page filters, Share year and the year sit in one toolbar row', async () => {

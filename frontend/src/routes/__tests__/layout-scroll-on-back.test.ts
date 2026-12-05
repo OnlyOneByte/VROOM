@@ -72,4 +72,14 @@ describe('scroll on Back', () => {
 		await vi.dynamicImportSettled();
 		expect(chaseScroll).not.toHaveBeenCalled();
 	});
+
+	it('does not chase after the person scrolls up while the code loaded', async () => {
+		for (const hook of hooks.before) hook(popstate);
+		for (const hook of hooks.after) hook(popstate);
+		const calls = vi.mocked(window.addEventListener).mock.calls;
+		const onWheel = calls.findLast(([type]) => type === 'wheel')?.[1] as () => void;
+		onWheel();
+		await vi.dynamicImportSettled();
+		expect(chaseScroll).not.toHaveBeenCalled();
+	});
 });

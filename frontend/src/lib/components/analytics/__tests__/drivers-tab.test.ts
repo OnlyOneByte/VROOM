@@ -8,6 +8,13 @@ vi.mock('#lib/services/driver-api.ts', () => ({
 	driverApi: { stats: (vehicleId: string) => stats(vehicleId) }
 }));
 
+type Snapshot = { capture: () => string; restore: (id: string) => void };
+const saved = vi.hoisted(() => ({ snapshot: null as unknown as Snapshot }));
+vi.mock('$app/navigation', async original => ({
+	...(await original<typeof import('$app/navigation')>()),
+	snapshot: (options: Snapshot) => (saved.snapshot = options)
+}));
+
 import DriversTab from '../DriversTab.svelte';
 
 const settle = async () => {
@@ -49,6 +56,22 @@ describe('DriversTab', () => {
 		await settle();
 		expect(screen.getByText(/can't see driver figures for this car/)).toBeTruthy();
 		expect(screen.queryByLabelText('Vehicle')).toBeNull();
+	});
+
+	test('Back brings back the picked car over the preferred one, unless it is gone', async () => {
+		stats.mockResolvedValue(null);
+		mount({ preferredVehicleId: 'b' });
+		saved.snapshot.restore('a');
+		await settle();
+		expect(stats).toHaveBeenLastCalledWith('a');
+		expect(saved.snapshot.capture()).toBe('a');
+
+		cleanup();
+		stats.mockClear();
+		mount({ preferredVehicleId: 'b' });
+		saved.snapshot.restore('gone');
+		await settle();
+		expect(stats).toHaveBeenLastCalledWith('b');
 	});
 
 	test('a new date range object with the same dates asks for nothing again', async () => {

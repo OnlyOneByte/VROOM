@@ -60,7 +60,9 @@ export function keepDraftOnBack<T>(options: {
 			if (leavingByGoto || options.saving() || !owner) return null;
 			const key = Math.random().toString(36).slice(2);
 			try {
-				const json = draftJson(options.capture());
+				const value = options.capture();
+				if (typeof value === 'string' && !value.trim()) return null;
+				const json = draftJson(value);
 				if (json === submitted) return null;
 				const kept = Object.entries(drafts()).slice(-19);
 				drafts({ ...Object.fromEntries(kept), [key]: [owner, json] });
