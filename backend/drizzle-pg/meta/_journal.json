@@ -145,36 +145,8 @@
     {
       "idx": 20,
       "version": "7",
-      "when": 1796212351306,
-      "tag": "0020_share_lookup_indexes",
-      "breakpoints": true
-    },
-    {
-      "idx": 21,
-      "version": "7",
-      "when": 1796216678562,
-      "tag": "0021_audit_filter_indexes",
-      "breakpoints": true
-    },
-    {
-      "idx": 22,
-      "version": "7",
-      "when": 1796233171763,
-      "tag": "0022_server_feature_settings",
-      "breakpoints": true
-    },
-    {
-      "idx": 23,
-      "version": "7",
-      "when": 1796236117443,
-      "tag": "0023_private_network_allowlist",
-      "breakpoints": true
-    },
-    {
-      "idx": 24,
-      "version": "7",
       "when": 1796271765457,
-      "tag": "0024_vehicle_archive",
+      "tag": "0020_v0_2_0",
       "breakpoints": true
     }
   ]

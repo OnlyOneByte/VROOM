@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "fad63d7c-fbb4-4208-9889-bec113b46d9b",
+  "id": "5e2d94d3-9e9f-4739-ad80-0309be93e080",
   "prevId": "b76ec069-81c8-4b4d-906a-46c8097b97ee",
   "tables": {
     "account_events": {
@@ -173,6 +173,24 @@
           "columns": [
             "target_type",
             "target_id"
+          ],
+          "isUnique": false
+        },
+        "audit_events_action_idx": {
+          "name": "audit_events_action_idx",
+          "columns": [
+            "action",
+            "occurred_at",
+            "id"
+          ],
+          "isUnique": false
+        },
+        "audit_events_actor_idx": {
+          "name": "audit_events_actor_idx",
+          "columns": [
+            "actor_user_id",
+            "occurred_at",
+            "id"
           ],
           "isUnique": false
         }
@@ -2889,6 +2907,27 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "community_stats_mode": {
+          "name": "community_stats_mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "demo_garage": {
+          "name": "demo_garage",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "private_network_allowlist": {
+          "name": "private_network_allowlist",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {},
@@ -4358,6 +4397,34 @@
         },
         "car_share_rules": {
           "name": "car_share_rules",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "sold_at": {
+          "name": "sold_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "sale_price": {
+          "name": "sale_price",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "archive_note": {
+          "name": "archive_note",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
