@@ -384,6 +384,7 @@ describe('/expenses loading states', () => {
 
 		await mountLoaded();
 
+		await waitFor(() => expect(captured.offlineCards['syncedExpenses']).toEqual([done]));
 		expect(captured.offlineCards['pendingExpenses']).toEqual([]);
 		const rows = captured.table['expenses'] as Array<{ id: string }>;
 		expect(rows.map(row => row.id).slice(0, 2)).toEqual(['p', 'n']);
