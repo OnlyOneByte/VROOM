@@ -1,5 +1,7 @@
 <script module lang="ts">
-	const liveViewIds = new Set<string>();
+	import { SvelteSet } from 'svelte/reactivity';
+
+	const liveViewIds = new SvelteSet<string>();
 
 	function claimViewId(title: string): string {
 		let n = 0;
