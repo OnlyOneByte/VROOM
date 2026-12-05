@@ -495,6 +495,12 @@ the server backup is your Postgres host's own (`pg_dump`, or a managed provider'
 point-in-time recovery). The in-app backup ZIP is not a server backup on either database: it
 exports one account's own data, without other accounts, sessions or roles.
 
+From a checkout, `bun run db:checkpoint:truncate` and `db:checkpoint:restart` in `backend/` run
+one checkpoint in that mode by hand. The old names still work but are deprecated:
+`db:checkpoint` is `db:checkpoint:truncate`, and `db:checkpoint:force` is
+`db:checkpoint:restart`, the lighter of the two despite its name. Switch any cron job that
+calls them to the new names.
+
 **Databases created before `0000_baseline` cannot be upgraded in place.** Their migration history
 no longer matches the journal. To move one forward:
 

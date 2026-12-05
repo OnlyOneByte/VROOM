@@ -15,7 +15,7 @@ async function manualCheckpoint() {
   try {
     logger.checkpoint('Running manual WAL checkpoint...');
 
-    if (process.argv.includes('--restart')) {
+    if (process.argv.includes('--restart') || process.argv.includes('--force')) {
       logger.checkpoint('Using RESTART mode...');
       forceCheckpointWAL();
     } else {
