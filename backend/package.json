@@ -22,6 +22,8 @@
     "db:studio": "drizzle-kit studio",
     "db:init": "bun src/db/init.ts",
     "db:seed": "bun src/db/init.ts --seed",
+    "db:checkpoint:truncate": "bun src/db/checkpoint.ts",
+    "db:checkpoint:restart": "bun src/db/checkpoint.ts --restart",
     "db:checkpoint": "bun src/db/checkpoint.ts",
     "db:checkpoint:force": "bun src/db/checkpoint.ts --force",
     "vapid:gen": "bun src/scripts/gen-vapid-keys.ts",
