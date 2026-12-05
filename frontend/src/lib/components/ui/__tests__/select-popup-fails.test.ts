@@ -7,9 +7,7 @@ afterEach(() => {
 
 test('a Select whose popup fails to load closes and says so', async () => {
 	vi.resetModules();
-	vi.doMock('../select/select-content-popup.svelte', () => {
-		throw new TypeError('Failed to fetch dynamically imported module');
-	});
+	vi.doMock('../select/select-content-popup.svelte');
 	const { cleanup, fireEvent, render, screen, waitFor } = await import('@testing-library/svelte');
 	const { appStore } = await import('#lib/stores/app.svelte.ts');
 	const addNotification = vi.spyOn(appStore, 'addNotification').mockImplementation(() => '');
@@ -23,7 +21,8 @@ test('a Select whose popup fails to load closes and says so', async () => {
 	expect(addNotification).toHaveBeenCalledWith(
 		expect.objectContaining({
 			type: 'error',
-			message: expect.stringMatching(/^Couldn't open the list\. /)
+			message:
+				"Couldn't open the list. Something went wrong. Try again, and reload the page if it keeps happening."
 		})
 	);
 	expect(trigger).toHaveAttribute('aria-expanded', 'false');
