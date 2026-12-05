@@ -774,16 +774,18 @@ describe('ExpenseForm quick add', () => {
 		expect(field('description').value).toBe('Oil change');
 		cleanup();
 
-		await renderEdit({
-			...EXISTING,
-			description: '',
-			location: '',
-			tags: [],
-			mileage: undefined
-		});
+		const bare = { ...EXISTING, description: '', location: '', tags: [], mileage: undefined };
+		await renderEdit(bare);
 		expect(screen.getByRole('button', { name: /More details/ })).toHaveAttribute(
 			'aria-expanded',
 			'false'
+		);
+		cleanup();
+
+		await renderEdit({ ...bare, category: 'fuel', fuelType: 'Premium', mileage: 31000 });
+		expect(screen.getByRole('button', { name: /More details/ })).toHaveAttribute(
+			'aria-expanded',
+			'true'
 		);
 	});
 

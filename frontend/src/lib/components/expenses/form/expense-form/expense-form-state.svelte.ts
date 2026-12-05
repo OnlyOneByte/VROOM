@@ -52,6 +52,7 @@ export class ExpenseFormState {
 	lastFuelDate = $state<string | null>(null);
 	noEarlierFill = $state(false);
 	previousFillLoading = $state(false);
+	lastFuelVehicleId: string | null = null;
 	allVehicleExpenses = $state<Expense[]>([]);
 	showMpgCalculation = $state(false);
 	calculatedMpg = $state<number | null>(null);

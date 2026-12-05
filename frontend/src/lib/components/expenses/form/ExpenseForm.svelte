@@ -51,7 +51,10 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { FormFieldError } from '#lib/components/ui/form-field/index.ts';
 	import CategorySelector from './CategorySelector.svelte';
-	import FuelFieldsSection, { type EnergyMode } from './FuelFieldsSection.svelte';
+	import FuelFieldsSection, {
+		DEFAULT_CHARGING_FUEL_TYPE,
+		type EnergyMode
+	} from './FuelFieldsSection.svelte';
 	import PendingPhotoPreview from './PendingPhotoPreview.svelte';
 	import ReceiptScanButton from './ReceiptScanButton.svelte';
 	import { convertVolume, distanceSinceLast } from './expense-form/mileage-efficiency';
@@ -312,8 +315,11 @@
 	}
 
 	function hasDetailValues(): boolean {
-		const { description, location, tags, mileage, missedFillup } = form.formData;
+		const { description, location, tags, mileage, missedFillup, fuelType, chargerType } =
+			form.formData;
 		return (
+			(form.showFuelFields &&
+				((!!fuelType && fuelType !== DEFAULT_CHARGING_FUEL_TYPE) || !!chargerType)) ||
 			!!description ||
 			!!location ||
 			tags.length > 0 ||
@@ -701,7 +707,7 @@
 		<div class="flex items-center justify-center py-12">
 			<LoaderCircle class="h-8 w-8 animate-spin text-primary" />
 		</div>
-	{:else if !vehiclesLoaded && !expenseId && !queuedExpenseId}
+	{:else if !vehiclesLoaded && !queuedExpenseId}
 		<div
 			class="mx-auto max-w-[34rem] space-y-2 sm:space-y-6"
 			aria-busy="true"

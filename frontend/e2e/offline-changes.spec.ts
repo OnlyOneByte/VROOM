@@ -74,7 +74,7 @@ async function openOilRow(page: Page) {
 async function editOilOffline(page: Page, amount: string) {
 	await openOilRow(page);
 	await oilRow(page).getByRole('link', { name: 'Edit', exact: true }).click();
-	await expect(page.getByRole('heading', { name: 'Oil change', level: 1 })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Edit expense', level: 1 })).toBeVisible();
 	await expect(page.getByLabel('Amount *')).toHaveValue('89.99');
 	await page.getByLabel('Amount *').fill(amount);
 	await page.getByRole('button', { name: 'Save changes' }).click();
@@ -365,7 +365,7 @@ test.describe('With the service worker and no network at all', () => {
 
 		await openOilRow(page);
 		await oilRow(page).getByRole('link', { name: 'Edit', exact: true }).click();
-		await expect(page.getByRole('heading', { name: 'Oil change', level: 1 })).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Edit expense', level: 1 })).toBeVisible();
 		await expect(page.getByLabel('Amount *')).toHaveValue('89.99');
 	});
 	test('an expense saved right after an offline reload is sent once the device is back online', async ({

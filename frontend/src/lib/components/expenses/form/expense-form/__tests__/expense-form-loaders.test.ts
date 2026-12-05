@@ -403,6 +403,21 @@ describe('vehicle context loaders', () => {
 		expect(state.lastFuelExpense?.id).toBe('e0');
 	});
 
+	test("switching car drops the other car's previous fill-up straight away", async () => {
+		expenseApiMock.getExpensesByVehicle.mockResolvedValueOnce({
+			data: [makeExpense('camry', { date: '2026-11-01T12:00:00.000Z', mileage: 45000 })]
+		});
+		const state = createState();
+		state.formData.vehicleId = 'v1';
+		state.formData.date = '2026-11-15';
+		await loadLastFuelExpense(state);
+		expect(state.lastFuelExpense?.id).toBe('camry');
+		expenseApiMock.getExpensesByVehicle.mockReturnValueOnce(new Promise(() => {}));
+		state.formData.vehicleId = 'v2';
+		void loadLastFuelExpense(state);
+		expect(state.lastFuelExpense).toBeNull();
+	});
+
 	test('loadLastFuelExpense picks the fill-up before a back-dated form date, not the newest', async () => {
 		expenseApiMock.getExpensesByVehicle.mockResolvedValue({
 			data: [

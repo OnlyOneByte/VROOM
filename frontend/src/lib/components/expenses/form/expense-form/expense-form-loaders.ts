@@ -276,6 +276,12 @@ export async function loadLastFuelExpense(state: ExpenseFormState): Promise<void
 	const isCurrent = state.nextLastFuelRequest();
 	const before = previousFillDay(state);
 	state.previousFillLoading = state.lastFuelDate !== null;
+	if (state.lastFuelVehicleId !== state.formData.vehicleId) {
+		state.lastFuelExpense = null;
+		state.noEarlierFill = false;
+		state.updateEfficiency();
+	}
+	state.lastFuelVehicleId = state.formData.vehicleId;
 	state.lastFuelDate = before;
 	try {
 		const result = await expenseApi.getExpensesByVehicle(state.formData.vehicleId, {
