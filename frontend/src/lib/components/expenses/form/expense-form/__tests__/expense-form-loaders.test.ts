@@ -243,6 +243,19 @@ describe('loadExpense — offline', () => {
 		expect(state.formData.amount).toBe('25.00');
 	});
 
+	test('an expense opened online can be opened again offline', async () => {
+		expenseApiMock.getExpense.mockResolvedValueOnce(makeExpense('e-direct', { amount: 10 }));
+		await loadExpense(createState('e-direct'));
+		onlineStatus.current = false;
+		expenseApiMock.getExpense.mockRejectedValue(new NetworkError(new TypeError('offline')));
+		const state = createState('e-direct');
+
+		await loadExpense(state);
+
+		expect(state.expenseError).toBeNull();
+		expect(state.originalExpense?.id).toBe('e-direct');
+	});
+
 	test('an expense not on this device says it needs a connection', async () => {
 		onlineStatus.current = false;
 		expenseApiMock.getExpense.mockRejectedValue(new NetworkError(new TypeError('offline')));
@@ -398,7 +411,7 @@ describe('vehicle context loaders', () => {
 		expect(expenseApiMock.getExpensesByVehicle).toHaveBeenCalledWith('v1', {
 			limit: 10,
 			category: 'fuel',
-			endDate: '2026-11-30'
+			endDate: '2026-12-01'
 		});
 		expect(state.lastFuelExpense?.id).toBe('e0');
 	});
@@ -418,11 +431,10 @@ describe('vehicle context loaders', () => {
 		expect(state.lastFuelExpense).toBeNull();
 	});
 
-	test('loadLastFuelExpense picks the fill-up before a back-dated form date, not the newest', async () => {
+	test('loadLastFuelExpense picks the fill-up up to a back-dated form date, not the newest', async () => {
 		expenseApiMock.getExpensesByVehicle.mockResolvedValue({
 			data: [
 				makeExpense('newest', { date: '2026-11-25T12:00:00.000Z', mileage: 45900 }),
-				makeExpense('same-day', { date: '2026-11-15T12:00:00.000Z', mileage: 45300 }),
 				makeExpense('before', { date: '2026-11-01T12:00:00.000Z', mileage: 45000 })
 			]
 		});
@@ -433,6 +445,45 @@ describe('vehicle context loaders', () => {
 		expect(state.lastFuelExpense?.id).toBe('before');
 		expect(state.noEarlierFill).toBe(false);
 		expect(state.lastFuelDate).toBe('2026-11-15');
+	});
+
+	test('a new fill-up counts one already logged on the same day as the previous one', async () => {
+		expenseApiMock.getExpensesByVehicle.mockResolvedValue({
+			data: [
+				makeExpense('morning', { date: '2026-12-05T08:00:00.000Z', mileage: 130300 }),
+				makeExpense('yesterday', { date: '2026-12-04T12:00:00.000Z', mileage: 130000 })
+			]
+		});
+		const state = createState();
+		state.formData.vehicleId = 'v1';
+		state.formData.date = '2026-12-05';
+		await loadLastFuelExpense(state);
+		expect(expenseApiMock.getExpensesByVehicle).toHaveBeenCalledWith('v1', {
+			limit: 10,
+			category: 'fuel',
+			endDate: '2026-12-05'
+		});
+		expect(state.lastFuelExpense?.id).toBe('morning');
+	});
+
+	test('editing a same-day fill-up compares it with the others that day by odometer', async () => {
+		const day = '2026-12-05T12:00:00.000Z';
+		const morning = makeExpense('morning', { date: day, mileage: 130300 });
+		const evening = makeExpense('evening', { date: day, mileage: 130650 });
+		const yesterday = makeExpense('yesterday', { date: '2026-12-04T12:00:00.000Z', mileage: 130000 });
+		expenseApiMock.getExpensesByVehicle.mockResolvedValue({ data: [evening, morning, yesterday] });
+
+		const editingEvening = createState('evening');
+		editingEvening.originalExpense = evening;
+		editingEvening.formData.date = '2026-12-05';
+		await loadLastFuelExpense(editingEvening);
+		expect(editingEvening.lastFuelExpense?.id).toBe('morning');
+
+		const editingMorning = createState('morning');
+		editingMorning.originalExpense = morning;
+		editingMorning.formData.date = '2026-12-05';
+		await loadLastFuelExpense(editingMorning);
+		expect(editingMorning.lastFuelExpense?.id).toBe('yesterday');
 	});
 
 	test('loadLastFuelExpense breaks a same-day odometer tie by the later created entry', async () => {
@@ -463,7 +514,7 @@ describe('vehicle context loaders', () => {
 		expect(expenseApiMock.getExpensesByVehicle).toHaveBeenLastCalledWith('v1', {
 			limit: 10,
 			category: 'fuel',
-			endDate: '2026-10-01'
+			endDate: '2026-10-02'
 		});
 	});
 
@@ -578,5 +629,19 @@ describe('vehicle context loaders', () => {
 		expect(state.vehicle?.id).toBe('v1');
 		expect(state.lastFuelExpense?.id).toBe('f1');
 		expect(state.allVehicleExpenses).toHaveLength(2);
+	});
+
+	test('a new expense for a deleted vehicle clears the vehicle and says so, with no Retry', async () => {
+		vehicleApiMock.getVehicle.mockRejectedValue(new ApiError('Vehicle not found.', 404));
+		expenseApiMock.getExpensesByVehicle.mockRejectedValue(new ApiError('Vehicle not found.', 404));
+		const state = createState();
+		state.formData.vehicleId = 'gone';
+		await loadVehicleContext(state);
+		expect(state.formData.vehicleId).toBe('');
+		expect(state.vehicleError).toBeNull();
+		expect(addNotification).toHaveBeenCalledWith({
+			type: 'error',
+			message: 'That vehicle no longer exists. Pick another one.'
+		});
 	});
 });
