@@ -113,6 +113,12 @@ export function listedPage(key: string): ListedPage | null {
 	return lastListedPage?.key === key ? lastListedPage : null;
 }
 
+export function forgetSeenExpenses(): void {
+	seenExpenses.clear();
+	delivered.clear();
+	lastListedPage = null;
+}
+
 export function syncedExpenseRef(expense: Expense): SyncedExpenseRef {
 	return { serverId: expense.id, vehicleId: expense.vehicleId, updatedAt: expense.updatedAt };
 }
