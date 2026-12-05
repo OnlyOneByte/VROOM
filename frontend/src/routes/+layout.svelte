@@ -114,12 +114,13 @@
 	let webManifestLink = $derived(pwaInfo ? pwaInfo.webManifest.linkTag : '');
 
 	onMount(() => {
-		const timeZoneTimer = setTimeout(() =>
+		const timeZoneTimer = setTimeout(() => {
+			import('#lib/utils/scroll-restore.ts').catch(() => {});
 			import('#lib/services/analytics-api.ts').then(
 				module => module.userTimeZone(),
 				() => {}
-			)
-		);
+			);
+		});
 		return () => clearTimeout(timeZoneTimer);
 	});
 

@@ -139,6 +139,15 @@ describe('keepDraftOnBack', () => {
 		expect(nav.snapshot.capture()).toBeNull();
 	});
 
+	test('an empty or blank text draft stores nothing', () => {
+		for (const blank of ['', '   ']) {
+			typed = blank;
+			nav.before({ type: 'link' });
+			expect(nav.snapshot.capture()).toBeNull();
+		}
+		expect(sessionStorage.getItem('vroom:back-drafts')).toBeNull();
+	});
+
 	test('a plain draft keeps its values exactly', () => {
 		typed = { amount: '42.17', tags: ['oil'], missedFillup: false, mileage: 0 };
 		leaveAndComeBack('link');

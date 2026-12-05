@@ -17,6 +17,13 @@ vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	}
 }));
 
+type Snapshot = { capture: () => string | null; restore: (typed: string | null) => void };
+const saved = vi.hoisted(() => ({ snapshot: null as unknown as Snapshot }));
+vi.mock('$app/navigation', async original => ({
+	...(await original<typeof import('$app/navigation')>()),
+	snapshot: (options: Snapshot) => (saved.snapshot = options)
+}));
+
 import PaymentPlannerDialog from '../PaymentPlannerDialog.svelte';
 
 const LOAN = makeLoan({
@@ -231,5 +238,23 @@ describe('PaymentPlannerDialog saving', () => {
 		expect(hasPendingSave()).toBe(true);
 		unmount();
 		expect(hasPendingSave()).toBe(false);
+	});
+});
+
+describe('PaymentPlannerDialog on Back', () => {
+	test('reopens with the typed amount, and closing it puts focus on the planner button', async () => {
+		const trigger = document.createElement('button');
+		trigger.dataset['paymentPlannerTrigger'] = '';
+		document.body.append(trigger);
+		render(PaymentPlannerDialog, {
+			props: { financing: LOAN, open: false, onPaymentAmountSaved: vi.fn() }
+		});
+		saved.snapshot.restore('450');
+		await screen.findByRole('dialog');
+		expect(paymentInput().value).toBe('450');
+
+		await fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+		await waitFor(() => expect(document.activeElement).toBe(trigger));
+		trigger.remove();
 	});
 });

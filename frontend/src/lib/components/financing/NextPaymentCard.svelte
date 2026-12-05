@@ -187,7 +187,12 @@
 						See how a bigger payment changes the payoff date
 					</p>
 				</div>
-				<Button variant="outline" class="shrink-0" onclick={onChangePayment}>
+				<Button
+					variant="outline"
+					class="shrink-0"
+					data-payment-planner-trigger
+					onclick={onChangePayment}
+				>
 					Payment planner
 				</Button>
 			</li>
