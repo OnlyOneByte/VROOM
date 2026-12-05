@@ -64,7 +64,6 @@
 	let allVehicles = $state<Vehicle[]>([]);
 	let vehicles = $derived(includeArchived ? allVehicles : allVehicles.filter(v => !v.archivedAt));
 	let selectedVehicleId = $state<string>('');
-	// Back restores the car once the list loads; it wins over the Cars filter's first car, as in Drivers.
 	let restoredId = $state('');
 	let restoreUsed = false;
 	snapshot({
