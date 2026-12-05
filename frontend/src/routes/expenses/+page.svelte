@@ -49,7 +49,6 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import PageHeader from '#lib/components/common/page-header.svelte';
 	import ExpenseTagFilter from '#lib/components/expenses/ExpenseTagFilter.svelte';
-	import OfflineExpenseCards from '#lib/components/expenses/OfflineExpenseCards.svelte';
 	import {
 		fitsFirstPage,
 		matchesFilters,
@@ -128,6 +127,9 @@
 		offlineExpenseQueue.current.filter(expense => !expense.synced && expense.needsAttention)
 	);
 	let syncedExpenses = $derived(offlineExpenseQueue.current.filter(expense => expense.synced));
+	let offlineCards: Promise<typeof import('#lib/components/expenses/OfflineExpenseCards.svelte')>;
+	const loadOfflineCards = () =>
+		(offlineCards ??= import('#lib/components/expenses/OfflineExpenseCards.svelte'));
 
 	let allTags = $derived(extractUniqueTags(expenses));
 
@@ -760,13 +762,17 @@
 					: 'Your expense history loads when you reconnect. Expenses you add now are saved on this device and sync automatically.'}
 			</AlertDescription>
 		</Alert>
-		<OfflineExpenseCards
-			pendingExpenses={queuedExpenses}
-			{needsAttentionExpenses}
-			{syncedExpenses}
-			onRemovePending={removeOfflineExpense}
-			onRemoveNeedsAttention={removeOfflineExpense}
-		/>
+		{#if queuedExpenses.length + needsAttentionExpenses.length + syncedExpenses.length > 0}
+			{#await loadOfflineCards() then { default: OfflineExpenseCards }}
+				<OfflineExpenseCards
+					pendingExpenses={queuedExpenses}
+					{needsAttentionExpenses}
+					{syncedExpenses}
+					onRemovePending={removeOfflineExpense}
+					onRemoveNeedsAttention={removeOfflineExpense}
+				/>
+			{:catch}{/await}
+		{/if}
 		{#if expenses.length > 0}
 			<ExpensesTable
 				{expenses}
@@ -857,13 +863,17 @@
 			{/if}
 		</div>
 
-		<OfflineExpenseCards
-			pendingExpenses={[]}
-			needsAttentionExpenses={[]}
-			{syncedExpenses}
-			onRemovePending={removeOfflineExpense}
-			onRemoveNeedsAttention={removeOfflineExpense}
-		/>
+		{#if syncedExpenses.length > 0}
+			{#await loadOfflineCards() then { default: OfflineExpenseCards }}
+				<OfflineExpenseCards
+					pendingExpenses={[]}
+					needsAttentionExpenses={[]}
+					{syncedExpenses}
+					onRemovePending={removeOfflineExpense}
+					onRemoveNeedsAttention={removeOfflineExpense}
+				/>
+			{:catch}{/await}
+		{/if}
 
 		<div
 			bind:this={expensesList}
