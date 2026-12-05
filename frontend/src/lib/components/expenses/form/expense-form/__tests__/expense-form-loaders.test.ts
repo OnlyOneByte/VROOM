@@ -450,8 +450,8 @@ describe('vehicle context loaders', () => {
 	test('a new fill-up counts one already logged on the same day as the previous one', async () => {
 		expenseApiMock.getExpensesByVehicle.mockResolvedValue({
 			data: [
-				makeExpense('morning', { date: '2026-12-05T08:00:00.000Z', mileage: 130300 }),
-				makeExpense('yesterday', { date: '2026-12-04T12:00:00.000Z', mileage: 130000 })
+				makeExpense('morning', { date: '2026-12-05T08:00:00', mileage: 130300 }),
+				makeExpense('yesterday', { date: '2026-12-04T12:00:00', mileage: 130000 })
 			]
 		});
 		const state = createState();
@@ -467,10 +467,10 @@ describe('vehicle context loaders', () => {
 	});
 
 	test('editing a same-day fill-up compares it with the others that day by odometer', async () => {
-		const day = '2026-12-05T12:00:00.000Z';
+		const day = '2026-12-05T12:00:00';
 		const morning = makeExpense('morning', { date: day, mileage: 130300 });
 		const evening = makeExpense('evening', { date: day, mileage: 130650 });
-		const yesterday = makeExpense('yesterday', { date: '2026-12-04T12:00:00.000Z', mileage: 130000 });
+		const yesterday = makeExpense('yesterday', { date: '2026-12-04T12:00:00', mileage: 130000 });
 		expenseApiMock.getExpensesByVehicle.mockResolvedValue({ data: [evening, morning, yesterday] });
 
 		const editingEvening = createState('evening');
