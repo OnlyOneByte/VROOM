@@ -54,10 +54,6 @@ jobs:
         working-directory: ./backend
         run: bun install --frozen-lockfile
 
-      - name: Generate Drizzle types
-        working-directory: ./backend
-        run: bun run db:generate
-
       - name: Run backend tests with coverage
         working-directory: ./backend
         # `shell: bash` for its `pipefail`, which the default `bash -e` does not set: the step's

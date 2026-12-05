@@ -40,7 +40,7 @@ const DRIVE: UserProviderInfo = {
 	providerType: 'google-drive',
 	displayName: 'My Drive',
 	status: 'active',
-	config: { accountEmail: 'ada@gmail.com' },
+	config: { accountEmail: 'ada@gmail.invalid' },
 	createdAt: '2026-01-01T00:00:00.000Z'
 };
 

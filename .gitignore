@@ -11,6 +11,8 @@ backend/package-lock.json
 
 # Database
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
 data/
 !frontend/src/routes/settings/data/
@@ -26,6 +28,7 @@ build/
 # Test coverage and reports
 coverage/
 *.lcov
+backend/coverage-output.txt
 playwright-report/
 
 # TypeScript cache

@@ -29,10 +29,10 @@ describe('TripRepository', () => {
   beforeEach(async () => {
     testDb = await openTestDatabase();
     await testDb.sql.run(
-      `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 't@x.com', 'Trip User')`
+      `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 't@x.invalid', 'Trip User')`
     );
     await testDb.sql.run(
-      `INSERT INTO users (id, email, display_name) VALUES ('${OTHER_USER}', 'o@x.com', 'Other User')`
+      `INSERT INTO users (id, email, display_name) VALUES ('${OTHER_USER}', 'o@x.invalid', 'Other User')`
     );
     await testDb.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('${VEHICLE_ID}', '${USER_ID}', 'Toyota', 'Camry', 2022)`

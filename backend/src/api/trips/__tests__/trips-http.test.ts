@@ -31,7 +31,7 @@ const VALID = (vehicleId: string, over: Record<string, unknown> = {}) => ({
 
 async function seedForeignTrip(): Promise<{ tripId: string; vehicleId: string }> {
   await ctx.sql.run(
-    `INSERT INTO users (id, email, display_name) VALUES ('u2', 'other@x.com', 'Other')`
+    `INSERT INTO users (id, email, display_name) VALUES ('u2', 'other@x.invalid', 'Other')`
   );
   await ctx.sql.run(
     `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('v2', 'u2', 'Honda', 'Civic', 2021)`

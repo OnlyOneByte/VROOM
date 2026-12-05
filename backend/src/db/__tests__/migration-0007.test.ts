@@ -14,8 +14,8 @@ describe('Migration 0007: trip readings are linked to their trips', () => {
     db = new Database(':memory:');
     db.run('PRAGMA foreign_keys = ON');
     applyMigrationsUpTo(db, migrations, 6);
-    db.run("INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@x.com', 'A')");
-    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'b@x.com', 'B')");
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@x.invalid', 'A')");
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'b@x.invalid', 'B')");
     db.run(
       "INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('v1', 'u1', 'Toyota', 'Camry', 2022)"
     );

@@ -993,28 +993,31 @@ jobs:
 
     steps:
       - name: Trigger deployment webhook
+        env:
+          DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
+          REPOSITORY: ${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+          ACTOR: ${{ github.actor }}
         run: |
-          if [ -n "${{ secrets.DEPLOY_WEBHOOK_URL }}" ]; then
-            curl -X POST "${{ secrets.DEPLOY_WEBHOOK_URL }}" \
-              -H "Content-Type: application/json" \
-              -d '{
-                "event": "deployment",
-                "repository": "${{ github.repository }}",
-                "branch": "${{ github.ref_name }}",
-                "commit": "${{ github.sha }}",
-                "actor": "${{ github.actor }}"
-              }'
+          if [ -n "$DEPLOY_WEBHOOK_URL" ]; then
+            jq -n --arg repository "$REPOSITORY" --arg branch "$REF_NAME" \
+              --arg commit "$COMMIT" --arg actor "$ACTOR" \
+              '{event: "deployment", repository: $repository, branch: $branch, commit: $commit, actor: $actor}' |
+              curl -X POST "$DEPLOY_WEBHOOK_URL" -H "Content-Type: application/json" --data-binary @-
           else
             echo "ℹ️  DEPLOY_WEBHOOK_URL not configured, skipping webhook"
           fi
 
       - name: Deployment notification
+        env:
+          DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
         run: |
           echo "✅ Docker images built and pushed successfully"
-          echo "Backend: ${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE_NAME }}:latest"
-          echo "Frontend: ${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE_NAME }}:latest"
+          echo "Backend: $REGISTRY/$BACKEND_IMAGE_NAME:latest"
+          echo "Frontend: $REGISTRY/$FRONTEND_IMAGE_NAME:latest"
           echo ""
-          if [ -n "${{ secrets.DEPLOY_WEBHOOK_URL }}" ]; then
+          if [ -n "$DEPLOY_WEBHOOK_URL" ]; then
             echo "🚀 Deployment webhook triggered"
           else
             echo "ℹ️  No deployment webhook configured (DEPLOY_WEBHOOK_URL secret not set)"
