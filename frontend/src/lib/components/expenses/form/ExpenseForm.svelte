@@ -212,7 +212,7 @@
 		const loadsContext = !!form.formData.vehicleId && !form.vehiclesError;
 		if (loadsContext) previousVehicleId = form.formData.vehicleId;
 		mounted = true;
-		detailsOpen = form.isEditMode || !!form.queuedExpense || hasDetailValues();
+		detailsOpen = !!form.queuedExpense || hasDetailValues();
 		if (!form.isEditMode && !form.queuedExpense) {
 			await tick();
 			amountInput?.focus();
@@ -553,10 +553,10 @@
 		bind:value={form.formData.mileage}
 		required={form.showFuelFields}
 		error={form.touched['mileage'] ? form.errors['mileage'] : undefined}
-		previousFuelMileage={form.previousFuelHint}
+		previousFuelMileage={form.previousFillLoading ? null : form.previousFuelHint}
 		previousFuelDate={form.previousFuelHint ? form.lastFuelExpense?.date : undefined}
 		formDate={form.formData.date || toDateInputValue(new Date())}
-		noEarlierFill={form.showFuelFields && form.noEarlierFill}
+		noEarlierFill={form.showFuelFields && form.noEarlierFill && !form.previousFillLoading}
 		distanceLabel={form.distLabel}
 		vehicleType={form.vehicle?.vehicleType}
 		quick={quickAdd && form.showFuelFields}
@@ -675,10 +675,10 @@
 
 {#snippet createHeader()}
 	<ExpenseFormHeader
-		title={formTitle}
+		title={quickAdd ? plainTitle : formTitle}
 		onBack={handleBack}
 		subtitle={showsSubtitle ? formSubtitle : undefined}
-		quick={quickAdd && !form.isEditMode}
+		quick={quickAdd}
 		edit={form.isEditMode}
 		{backLabel}
 		actions={form.isEditMode ? editActions : undefined}

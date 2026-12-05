@@ -452,7 +452,7 @@ describe('vehicle context loaders', () => {
 		});
 	});
 
-	test('a new date clears the old previous fill-up while it loads', async () => {
+	test('a new date keeps the old figures but marks the previous fill-up as loading', async () => {
 		expenseApiMock.getExpensesByVehicle.mockResolvedValueOnce({
 			data: [makeExpense('old', { date: '2026-11-01T12:00:00.000Z', mileage: 45000 })]
 		});
@@ -462,10 +462,16 @@ describe('vehicle context loaders', () => {
 		state.formData.date = '2026-11-15';
 		await loadLastFuelExpense(state);
 		expect(state.lastFuelExpense?.id).toBe('old');
-		expenseApiMock.getExpensesByVehicle.mockReturnValueOnce(new Promise(() => {}));
+		expect(state.previousFillLoading).toBe(false);
+		let finish: (value: { data: Expense[] }) => void = () => {};
+		expenseApiMock.getExpensesByVehicle.mockReturnValueOnce(new Promise(r => (finish = r)));
 		state.setDate('2026-10-02');
+		expect(state.previousFillLoading).toBe(true);
+		expect(state.lastFuelExpense?.id).toBe('old');
+		finish({ data: [] });
+		await vi.waitFor(() => expect(state.previousFillLoading).toBe(false));
 		expect(state.lastFuelExpense).toBeNull();
-		expect(state.noEarlierFill).toBe(false);
+		expect(state.noEarlierFill).toBe(true);
 	});
 
 	test('loadLastFuelExpense marks that no earlier fill-up exists, but not after a failure', async () => {

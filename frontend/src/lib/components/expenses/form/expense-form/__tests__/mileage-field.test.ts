@@ -79,6 +79,12 @@ describe('MileageField last reading', () => {
 		expect(screen.queryByTestId('no-earlier-fill')).toBeNull();
 	});
 
+	test('the full form also keeps a row for "No earlier", so nothing moves when it appears', () => {
+		mount(false, null);
+		const label = screen.getByText('Odometer *');
+		expect(label.parentElement?.querySelector('p.min-h-4')?.textContent?.trim()).toBe('');
+	});
+
 	test('says so when there is no earlier fill-up', () => {
 		mount(true, null, 'electric', { noEarlierFill: true });
 		expect(screen.getByTestId('no-earlier-fill')).toHaveTextContent('No earlier charge');
