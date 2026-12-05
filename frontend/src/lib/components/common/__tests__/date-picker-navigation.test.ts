@@ -59,6 +59,19 @@ describe('DatePicker month and year', () => {
 		await showsDay('2019-06-15');
 	});
 
+	test('Previous and Next stop at the first and last years in the list', async () => {
+		await openPicker('2026-02-10');
+		const lastYear = String(new Date().getFullYear() + 1);
+		await fireEvent.change(yearSelect(), { target: { value: '1980' } });
+		await fireEvent.change(monthSelect(), { target: { value: '1' } });
+		await showsDay('1980-01-15');
+		expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled();
+		await fireEvent.change(yearSelect(), { target: { value: lastYear } });
+		await fireEvent.change(monthSelect(), { target: { value: '12' } });
+		await showsDay(`${lastYear}-12-15`);
+		expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
+	});
+
 	test('the grid shows six weeks in February and March alike', async () => {
 		await openPicker('2026-02-10');
 		expect(weekRows(screen.getByRole('grid'))).toBe(6);
@@ -158,6 +171,16 @@ describe('DateRangePicker month and year', () => {
 		await fireEvent.change(yearSelect(), { target: { value: '2012' } });
 		await showsDay('2012-02-01');
 		for (const grid of screen.getAllByRole('grid')) expect(weekRows(grid)).toBe(6);
+	});
+
+	test('Previous stops at January of the first year in the list', async () => {
+		render(DateRangePicker, { props: { id: 'edge' } });
+		await fireEvent.click(document.getElementById('edge') as Element);
+		await screen.findAllByRole('grid', {}, { timeout: 5000 });
+		await fireEvent.change(yearSelect(), { target: { value: '1980' } });
+		await fireEvent.change(monthSelect(), { target: { value: '1' } });
+		await showsDay('1980-01-15');
+		expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled();
 	});
 
 	test('picking only a start day keeps the calendar and its year select working', async () => {
