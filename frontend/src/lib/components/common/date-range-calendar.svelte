@@ -50,6 +50,12 @@
 	let years = $derived(pickerYears([rangeValue?.start?.year, rangeValue?.end?.year, shown?.year]));
 	let minValue = $derived(new CalendarDate(years[0]!, 1, 1));
 	let maxValue = $derived(new CalendarDate(years.at(-1)!, 12, 31));
+	let months = $derived(single || phone.current ? 1 : 2);
+	let lastFirstMonth = $derived(maxValue.set({ day: 1 }).subtract({ months: months - 1 }));
+
+	$effect(() => {
+		if (shown && shown.compare(lastFirstMonth) > 0) shown = lastFirstMonth;
+	});
 
 	function clearRange() {
 		rangeValue = undefined;
@@ -61,7 +67,7 @@
 <RangeCalendar
 	bind:value={rangeValue}
 	bind:placeholder={shown}
-	numberOfMonths={single || phone.current ? 1 : 2}
+	numberOfMonths={months}
 	captionLayout="dropdown"
 	{years}
 	{minValue}
