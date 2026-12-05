@@ -168,6 +168,13 @@ So **do not run the typecheck or unit suites alongside `npm run test:e2e`.** If 
 | `vehicle-actions-menu.spec.ts`   | the vehicle page's actions menu: opening, closing, Escape returning focus, and Share opening the share dialog                                                                                                                                                                                                          |
 | `vehicle-instant-row.spec.ts`    | a new expense shows in the vehicle's Recent card and Expenses tab while their fetches are held, and replaces "no expenses yet"                                                                                                                                                                                         |
 | `vehicle-photo-carousel.spec.ts` | the vehicle page's photo carousel: a placeholder while its code loads, and a message when the chunk fails to load                                                                                                                                                                                                      |
+| `back-drafts.spec.ts`            | a half-filled new expense survives leaving and Back, Cancel discards the draft, and an opened chart group stays open on a phone                                                                                                                                                                                        |
+| `back-forward.spec.ts`           | Back and Forward keep the tab, filters, page, picked car and Dashboard period on Analytics, Expenses, the car page and the Dashboard                                                                                                                                                                                   |
+| `date-picker.spec.ts`            | jumping to a past month and typing a date, the range picker keeping its size across months, both axe clean                                                                                                                                                                                                             |
+| `remind-next-time.spec.ts`       | a logged oil change offers a filled-in reminder, no offer when one exists, the car page's New reminder, and the toast's 40px actions                                                                                                                                                                                   |
+| `scroll-restore.spec.ts`         | Back to a list that loaded late or after Load more returns to the same rows and place; a fresh visit opens at the top                                                                                                                                                                                                  |
+| `settings-hub.spec.ts`           | the Settings hub's section pages, search landing on a setting, and Back restoring the search                                                                                                                                                                                                                           |
+| `tap-targets.spec.ts`            | no control under 40×40px on the main routes and an empty car's Trips tab                                                                                                                                                                                                                                               |
 
 ### Known gaps
 
@@ -193,8 +200,10 @@ Three layers, each covering what the others cannot reach:
 
 - **`pwa.spec.ts`, `A11Y_ROUTES`.** `/`, `/auth`, `/privacypolicy`, `/termsofservice`, `/dashboard`, `/expenses`, `/expenses/new`,
   `/vehicles`, `/vehicles/new`, a vehicle's detail page, `/analytics`, `/insurance`, `/insurance/new`,
-  `/reminders`, `/reminders/new`, `/trips`, `/settings`, `/admin/users`, `/admin/roles`, `/admin/settings`, `/settings/storage`,
-  `/settings/ai`, `/setup`, `/settings/providers/new`, `/profile` and the not-found page, as they first render. Each entry carries its debt list, whether it is a signed-out surface, and a
+  `/reminders`, `/reminders/new`, `/trips`, `/settings`, `/settings?q=backup`, `/admin/users`, `/admin/roles`,
+  `/admin/settings`, `/admin/audit`, `/admin/health`, `/settings/storage`, `/settings/ai`, `/settings/account`,
+  `/settings/display`, `/settings/data`, `/settings/connections`, `/settings/community`, `/setup`,
+  `/settings/providers/new` and the not-found page, as they first render. Each entry carries its debt list, whether it is a signed-out surface, and a
   locator that proves its own content rendered.
 - **`pwa.spec.ts`, the theme sweep.** `/dashboard` in dark mode under each non-default registry
   theme. A theme swaps the custom properties the whole app paints from, so a low-contrast palette

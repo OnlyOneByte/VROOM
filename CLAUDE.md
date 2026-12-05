@@ -40,7 +40,8 @@ drop columns.
 
 Backend request path: `middleware → routes → repository → Drizzle → SQLite or Postgres`. One
 folder per domain under `src/api/<domain>/` (`routes.ts`, plus a `*repository.ts` for whatever
-data access it has), mounted at `/api/v1/<domain>` in `src/app.ts`. Every repository takes the
+data access it has), usually mounted at `/api/v1/<domain>` in `src/app.ts` (exceptions in
+[`APIConventions.md`](docs/conventions/APIConventions.md#domain-structure)). Every repository takes the
 async Drizzle session in its constructor and is never exported as an instance: register it in
 `contextOn` (`src/app-context.ts`, shared by `createAppContext` and `createPostgresAppContext`)
 and call it through `repos()` — no DI;
