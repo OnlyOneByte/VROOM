@@ -1,5 +1,11 @@
 import { type Page, expect, test } from '@playwright/test';
-import { BACKEND_EXPENSES, VEHICLE_CAMRY, addSessionCookie, mockApi } from './support/mock-api';
+import {
+	BACKEND_EXPENSES,
+	VEHICLE_CAMRY,
+	VEHICLE_CIVIC,
+	addSessionCookie,
+	mockApi
+} from './support/mock-api';
 import { mockAnalytics } from './support/mock-analytics';
 
 async function followInAppLink(page: Page, href: string) {
@@ -31,6 +37,30 @@ test.describe('Back and Forward', () => {
 		await second.click();
 		await expect(second).toHaveAttribute('aria-pressed', 'true');
 		const pickedName = await second.textContent();
+
+		await followInAppLink(page, '/vehicles');
+		await expect(page.getByRole('heading', { level: 1, name: 'Garage' })).toBeVisible();
+		await page.goBack();
+
+		const back = page.getByRole('group', { name: 'Car' }).getByRole('button', { pressed: true });
+		await expect(back).toHaveText(pickedName ?? '');
+	});
+
+	test('Analytics Per-vehicle keeps the picked car over the Cars filter on Back', async ({
+		page
+	}) => {
+		await mockAnalytics(page);
+		await page.goto('/vehicles');
+		await followInAppLink(
+			page,
+			`/analytics?tab=per-vehicle&cars=${VEHICLE_CAMRY.id},${VEHICLE_CIVIC.id}`
+		);
+		const cars = page.getByRole('group', { name: 'Car' });
+		await expect(cars.getByRole('button', { pressed: true })).toHaveCount(1);
+		const other = cars.getByRole('button', { pressed: false }).first();
+		const pickedName = await other.textContent();
+		await other.click();
+		await expect(cars.getByRole('button', { pressed: true })).toHaveText(pickedName ?? '');
 
 		await followInAppLink(page, '/vehicles');
 		await expect(page.getByRole('heading', { level: 1, name: 'Garage' })).toBeVisible();

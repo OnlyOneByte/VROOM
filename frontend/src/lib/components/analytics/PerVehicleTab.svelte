@@ -64,7 +64,13 @@
 	let allVehicles = $state<Vehicle[]>([]);
 	let vehicles = $derived(includeArchived ? allVehicles : allVehicles.filter(v => !v.archivedAt));
 	let selectedVehicleId = $state<string>('');
-	snapshot({ capture: () => selectedVehicleId, restore: id => (selectedVehicleId = id) });
+	// Back restores the car once the list loads; it wins over the Cars filter's first car, as in Drivers.
+	let restoredId = $state('');
+	let restoreUsed = false;
+	snapshot({
+		capture: () => selectedVehicleId || restoredId,
+		restore: id => (restoredId = id)
+	});
 	let health = $state<VehicleHealthResponse | null>(null);
 	let tco = $state<VehicleTCOResponse | null>(null);
 	let expenses = $state<VehicleExpensesResponse | null>(null);
@@ -153,9 +159,12 @@
 
 	$effect(() => {
 		if (isLoadingVehicles || vehicles.length === 0) return;
+		const restored = restoreUsed ? undefined : vehicles.find(v => v.id === restoredId)?.id;
+		if (restoredId) restoreUsed = true;
 		const preferred = vehicles.find(v => v.id === preferredVehicleId)?.id;
 		selectedVehicleId = untrack(
 			() =>
+				restored ??
 				preferred ??
 				(vehicles.some(v => v.id === selectedVehicleId) ? selectedVehicleId : vehicles[0]!.id)
 		);
