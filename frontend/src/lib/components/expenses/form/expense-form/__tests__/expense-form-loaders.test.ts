@@ -393,12 +393,89 @@ describe('vehicle context loaders', () => {
 		});
 		const state = createState('e1');
 		state.formData.vehicleId = 'v1';
+		state.formData.date = '2026-12-01';
 		await loadLastFuelExpense(state);
 		expect(expenseApiMock.getExpensesByVehicle).toHaveBeenCalledWith('v1', {
 			limit: 10,
-			category: 'fuel'
+			category: 'fuel',
+			endDate: '2026-11-30'
 		});
 		expect(state.lastFuelExpense?.id).toBe('e0');
+	});
+
+	test('loadLastFuelExpense picks the fill-up before a back-dated form date, not the newest', async () => {
+		expenseApiMock.getExpensesByVehicle.mockResolvedValue({
+			data: [
+				makeExpense('newest', { date: '2026-11-25T12:00:00.000Z', mileage: 45900 }),
+				makeExpense('same-day', { date: '2026-11-15T12:00:00.000Z', mileage: 45300 }),
+				makeExpense('before', { date: '2026-11-01T12:00:00.000Z', mileage: 45000 })
+			]
+		});
+		const state = createState();
+		state.formData.vehicleId = 'v1';
+		state.formData.date = '2026-11-15';
+		await loadLastFuelExpense(state);
+		expect(state.lastFuelExpense?.id).toBe('before');
+		expect(state.noEarlierFill).toBe(false);
+		expect(state.lastFuelDate).toBe('2026-11-15');
+	});
+
+	test('loadLastFuelExpense breaks a same-day odometer tie by the later created entry', async () => {
+		const date = '2026-11-10T12:00:00.000Z';
+		expenseApiMock.getExpensesByVehicle.mockResolvedValue({
+			data: [
+				makeExpense('first', { date, mileage: 41000, createdAt: '2026-11-10T08:00:00.000Z' }),
+				makeExpense('second', { date, mileage: 41000, createdAt: '2026-11-10T18:00:00.000Z' })
+			]
+		});
+		const state = createState();
+		state.formData.date = '2026-11-20';
+		await loadLastFuelExpense(state);
+		expect(state.lastFuelExpense?.id).toBe('second');
+	});
+
+	test('changing the date of a fill-up reloads the previous one, once per new date', async () => {
+		expenseApiMock.getExpensesByVehicle.mockResolvedValue({ data: [] });
+		const state = createState();
+		state.formData.vehicleId = 'v1';
+		state.formData.category = 'fuel';
+		state.setDate('2026-11-15');
+		expect(expenseApiMock.getExpensesByVehicle).not.toHaveBeenCalled();
+		await loadLastFuelExpense(state);
+		state.setDate('2026-11-15');
+		state.setDate('2026-10-02');
+		expect(expenseApiMock.getExpensesByVehicle).toHaveBeenCalledTimes(2);
+		expect(expenseApiMock.getExpensesByVehicle).toHaveBeenLastCalledWith('v1', {
+			limit: 10,
+			category: 'fuel',
+			endDate: '2026-10-01'
+		});
+	});
+
+	test('a new date clears the old previous fill-up while it loads', async () => {
+		expenseApiMock.getExpensesByVehicle.mockResolvedValueOnce({
+			data: [makeExpense('old', { date: '2026-11-01T12:00:00.000Z', mileage: 45000 })]
+		});
+		const state = createState();
+		state.formData.vehicleId = 'v1';
+		state.formData.category = 'fuel';
+		state.formData.date = '2026-11-15';
+		await loadLastFuelExpense(state);
+		expect(state.lastFuelExpense?.id).toBe('old');
+		expenseApiMock.getExpensesByVehicle.mockReturnValueOnce(new Promise(() => {}));
+		state.setDate('2026-10-02');
+		expect(state.lastFuelExpense).toBeNull();
+		expect(state.noEarlierFill).toBe(false);
+	});
+
+	test('loadLastFuelExpense marks that no earlier fill-up exists, but not after a failure', async () => {
+		expenseApiMock.getExpensesByVehicle.mockResolvedValue({ data: [] });
+		const state = createState();
+		await loadLastFuelExpense(state);
+		expect(state.noEarlierFill).toBe(true);
+		expenseApiMock.getExpensesByVehicle.mockRejectedValue(new Error('x'));
+		await loadLastFuelExpense(state);
+		expect(state.noEarlierFill).toBe(false);
 	});
 
 	test('loadLastFuelExpense picks the highest odometer among same-day fill-ups, whatever the list order', async () => {

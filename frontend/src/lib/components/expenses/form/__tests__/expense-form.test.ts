@@ -517,7 +517,11 @@ describe('ExpenseForm create mode', () => {
 
 		expect(getVehicle).toHaveBeenCalledTimes(1);
 		expect(getVehicle).toHaveBeenCalledWith(loaded);
-		expect(getExpensesByVehicle).toHaveBeenCalledWith(loaded, { limit: 10, category: 'fuel' });
+		expect(getExpensesByVehicle).toHaveBeenCalledWith(loaded, {
+			limit: 10,
+			category: 'fuel',
+			endDate: expect.any(String)
+		});
 		expect(getExpensesByVehicle).toHaveBeenCalledWith(loaded, { limit: 100 });
 	});
 

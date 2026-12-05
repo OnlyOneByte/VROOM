@@ -6,6 +6,8 @@
 	import { signupApi } from '#lib/services/signup-api.ts';
 	import { hasAdminAccess } from '#lib/utils/admin-access.ts';
 	import { cn } from '#lib/utils.ts';
+	import { logLoadFailure } from '#lib/utils/error-handling.ts';
+	import { currentAnchorId } from '#lib/components/settings/anchor-id.ts';
 	import {
 		searchSettings,
 		type SettingsEntry
@@ -60,9 +62,16 @@
 	}
 
 	async function open(entry: SettingsEntry) {
+		const hash = entry.hash;
+		const here = location.pathname === resolve(entry.path) && currentAnchorId() === hash;
 		await beforeOpen();
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- the path is resolved; only the setting's anchor is added
 		await goto(hrefOf(entry));
+		if (!here || !hash) return;
+		import('#lib/components/settings/settings-anchor.ts').then(
+			({ landOnAnchor }) => landOnAnchor(hash),
+			error => logLoadFailure(error, "Couldn't move to the setting")
+		);
 	}
 
 	onkeydown = (event: KeyboardEvent) => {
