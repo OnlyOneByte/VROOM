@@ -26,6 +26,20 @@ describe('lazyModule', () => {
 		lazy.load();
 		await vi.waitFor(() => expect(lazy.current).toEqual({ value: 2 }));
 	});
+
+	test('a later successful load clears the stored error', async () => {
+		const offline = new Error('offline');
+		const load = vi
+			.fn<() => Promise<{ value: number }>>()
+			.mockRejectedValueOnce(offline)
+			.mockResolvedValueOnce({ value: 3 });
+		const lazy = lazyModule(load, "Couldn't open this");
+		await lazy.load();
+		expect(lazy.lastError).toBe(offline);
+		await lazy.load();
+		expect(lazy.current).toEqual({ value: 3 });
+		expect(lazy.lastError).toBeNull();
+	});
 });
 
 describe('loadOnIntent', () => {
