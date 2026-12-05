@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { formatNumber } from '#lib/utils/formatters.ts';
+	import { formatDateWith, formatNumber } from '#lib/utils/formatters.ts';
 	import Input from '#lib/components/ui/input/input.svelte';
 	import Label from '#lib/components/ui/label/label.svelte';
 	import { FormFieldError } from '#lib/components/ui/form-field/index.ts';
@@ -11,6 +11,9 @@
 		required: boolean;
 		error?: string;
 		previousFuelMileage: number | null;
+		previousFuelDate?: string | undefined;
+		formDate?: string;
+		noEarlierFill?: boolean;
 		distanceLabel: string;
 		vehicleType?: VehicleType | undefined;
 		describedBy?: string;
@@ -24,6 +27,9 @@
 		required,
 		error,
 		previousFuelMileage,
+		previousFuelDate,
+		formDate,
+		noEarlierFill = false,
 		distanceLabel,
 		vehicleType,
 		describedBy,
@@ -33,12 +39,26 @@
 	}: Props = $props();
 
 	const lastReading = $derived(previousFuelMileage ? formatNumber(previousFuelMileage, 0) : null);
-	const lastEntry = $derived(
+	const previous = $derived(previousFuelDate ? new Date(previousFuelDate) : null);
+	const sameYear = $derived(
+		!!previous && String(previous.getFullYear()) === (formDate ?? '').slice(0, 4)
+	);
+	const fullDay = $derived(
+		previous && formatDateWith(previous, { year: 'numeric', month: 'short', day: 'numeric' })
+	);
+	const shortDay = $derived(
+		previous &&
+			formatDateWith(
+				previous,
+				sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', year: 'numeric' }
+			)
+	);
+	const entryKind = $derived(
 		vehicleType === 'electric'
-			? 'Last charge'
+			? 'charge'
 			: vehicleType === 'hybrid'
-				? 'Last fill-up or charge'
-				: 'Last fill-up'
+				? 'fill-up or charge'
+				: 'fill-up'
 	);
 </script>
 
@@ -62,7 +82,7 @@
 			aria-invalid={!!error}
 			aria-describedby={[
 				error ? 'mileage-error' : null,
-				lastReading ? 'mileage-last' : null,
+				lastReading || noEarlierFill ? 'mileage-last' : null,
 				describedBy
 			]
 				.filter(Boolean)
@@ -78,14 +98,24 @@
 				</span>
 			{/if}
 			<span id="mileage-last" class="sr-only">
-				{lastEntry}: {lastReading}
-				{distanceLabel.toLowerCase()}
+				Previous {entryKind}: {lastReading}
+				{distanceLabel.toLowerCase()}{fullDay ? `, ${fullDay}` : ''}
 			</span>
+		{:else if noEarlierFill}
+			<span id="mileage-last" class="sr-only">No earlier {entryKind}</span>
 		{/if}
 	</div>
-	{#if quick && lastReading}
-		<p class="text-xs text-muted-foreground tabular-nums" aria-hidden="true">
-			Last time: {lastReading}
+	{#if quick && (required || lastReading || noEarlierFill)}
+		<p class="min-h-4 truncate text-xs text-muted-foreground tabular-nums" aria-hidden="true">
+			{#if lastReading}
+				Previous: {lastReading}{shortDay ? ` · ${shortDay}` : ''}
+			{:else if noEarlierFill}
+				<span data-testid="no-earlier-fill">No earlier {entryKind}</span>
+			{/if}
+		</p>
+	{:else if noEarlierFill}
+		<p class="text-xs text-muted-foreground" aria-hidden="true" data-testid="no-earlier-fill">
+			No earlier {entryKind}
 		</p>
 	{/if}
 	{#if error}
