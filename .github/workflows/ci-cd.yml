@@ -1015,8 +1015,8 @@ jobs:
           DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
         run: |
           echo "✅ Docker images built and pushed successfully"
-          echo "Backend: ${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE_NAME }}:latest"
-          echo "Frontend: ${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE_NAME }}:latest"
+          echo "Backend: $REGISTRY/$BACKEND_IMAGE_NAME:latest"
+          echo "Frontend: $REGISTRY/$FRONTEND_IMAGE_NAME:latest"
           echo ""
           if [ -n "$DEPLOY_WEBHOOK_URL" ]; then
             echo "🚀 Deployment webhook triggered"
