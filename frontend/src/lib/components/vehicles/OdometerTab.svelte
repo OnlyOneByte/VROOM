@@ -30,6 +30,7 @@
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { cn } from '#lib/utils.js';
 	import { onMount } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { paramRoutes } from '#lib/routes.ts';
 	import { Plus, LoaderCircle, Gauge, ChevronLeft, ChevronRight } from '@lucide/svelte';
@@ -103,8 +104,12 @@
 		}
 	];
 
+	let offsetBefore = 0;
+	snapshot({ capture: () => offset, restore: saved => (offsetBefore = saved) });
+
 	onMount(async () => {
-		await loadAll(0);
+		await loadAll(offsetBefore);
+		if (entries.length === 0 && offset > 0) await loadEntries(0);
 		isLoading = false;
 	});
 

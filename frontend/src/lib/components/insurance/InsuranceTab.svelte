@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { routes, paramRoutes } from '#lib/routes.ts';
 	import { gotoWithQuery } from '#lib/utils/navigation.ts';
@@ -35,6 +36,7 @@
 	let claimsError = $state<string | null>(null);
 	let claimsLoading = $state(true);
 	let showOtherTerms = $state(false);
+	snapshot({ capture: () => showOtherTerms, restore: shown => (showOtherTerms = shown) });
 
 	let returnTo = $derived(`${resolve(paramRoutes.vehicle, { id: vehicleId })}?tab=insurance`);
 	let ordered = $derived.by(() => {

@@ -1603,6 +1603,7 @@
 										</div>
 									{:else}
 										<ExpensesTable
+											openGroupsId="car-expenses-open-groups"
 											expenses={tabExpenses}
 											vehicles={vehicle ? [vehicle] : []}
 											pendingStates={pending.states}

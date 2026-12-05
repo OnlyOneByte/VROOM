@@ -1,6 +1,8 @@
 <script lang="ts">
 	import type { PendingRowState } from '#lib/utils/sync/pending-rows.ts';
 	import { SvelteSet } from 'svelte/reactivity';
+	import { untrack } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import type { Expense, Vehicle } from '#lib/types/index.ts';
@@ -34,6 +36,7 @@
 	} from './expenses-table/expense-table-rows';
 
 	interface Props {
+		openGroupsId?: string;
 		expenses: Expense[];
 		vehicles?: Vehicle[];
 		showVehicleColumn?: boolean;
@@ -64,6 +67,7 @@
 	}
 
 	let {
+		openGroupsId,
 		expenses: allExpenses = [],
 		vehicles = [],
 		showVehicleColumn = true,
@@ -152,6 +156,14 @@
 	let tableRows = $derived(buildDisplayRows(sortedExpenses, vehicleMap, { sortBy, sortOrder }));
 
 	let expandedGroups = new SvelteSet<string>();
+	const openGroupsKey = untrack(() => openGroupsId);
+	if (openGroupsKey) {
+		snapshot({
+			id: openGroupsKey,
+			capture: () => [...expandedGroups],
+			restore: open => open.forEach(groupId => expandedGroups.add(groupId))
+		});
+	}
 
 	let selectedRowId = $state<string | null>(null);
 
