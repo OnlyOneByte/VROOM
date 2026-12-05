@@ -753,9 +753,18 @@ The Portainer stack bundles Tugtainer, which does the same hourly for labelled c
   over 50 MB fails at the proxy with a 413. Caddy and the tunnel need no change.
 - **New optional settings.** `RATE_LIMIT_STORE_URL` and `RATE_LIMIT_STORE_PREFIX` share rate limits
   and `Idempotency-Key` replays through Redis or Valkey when you run more than one backend
-  instance; `BACKUP_MAX_PHOTO_MB`, `SHAREE_PHOTO_CAP_MB`, `SHARE_INVITES_PER_HOUR`,
-  `SHARE_OPEN_INVITES_PER_VEHICLE` and `BLOCK_PRIVATE_PROVIDER_ENDPOINTS` are listed in
-  `.env.example`. Leaving them unset keeps the defaults.
+  instance; `BACKUP_MAX_PHOTO_MB`, `SHAREE_PHOTO_CAP_MB`, `SHARE_INVITES_PER_HOUR` and
+  `SHARE_OPEN_INVITES_PER_VEHICLE` are listed in `.env.example`. Leaving them unset keeps the
+  defaults.
+- **`BLOCK_PRIVATE_PROVIDER_ENDPOINTS` reads more values as on.** 0.1.0 turned it on only for
+  `1` or `true`; now any value other than empty, `0`, `false`, `no` or `off` (any case) turns it
+  on. If you set it to something like `yes` or `on` and expected it to stay off, unset it.
+- **The example compose file changed beyond its image tags.** It passes `TRUSTED_PROXY_IPS` and
+  `TRUSTED_CLIENT_IP_HEADER` through, gives the tunnel a fixed address, pins `vroom-network` to
+  `172.30.0.0/24` and drops the Portainer labels. If you replace your copy with the new file, run
+  `docker compose down` before `docker compose up -d` so the network is recreated with the new
+  subnet; if that subnet clashes with another network ("Pool overlaps"), follow the note in the
+  file. Keeping your old file and changing only the tags also works.
 - **Server settings moved to More → Admin.** `/settings/server` redirects to `/admin/settings`.
 - **Three unused API routes are gone:** `GET /api/v1/analytics/year-end`,
   `GET /api/v1/photos?entityType=…` and `GET /api/v1/shares/granted`. Only scripts of your own
