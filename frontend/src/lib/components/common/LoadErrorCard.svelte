@@ -3,6 +3,7 @@
 	import { CircleAlert, LoaderCircle } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { focusFirstButton, focusLeftOn, focusMainHeading } from '#lib/utils/focus.ts';
+	import { loadErrorScope } from './load-error-scope.ts';
 
 	interface Props {
 		title: string;
@@ -25,6 +26,12 @@
 	let card = $state<HTMLDivElement | null>(null);
 	let isRetrying = $state(false);
 	let failures = $state(0);
+
+	const scope = loadErrorScope();
+	$effect(() => {
+		scope?.add();
+		return () => scope?.remove();
+	});
 
 	function recoveredBetween(preceding: Node[], following: Node[], container: Element | null) {
 		if (!container?.isConnected) return [];

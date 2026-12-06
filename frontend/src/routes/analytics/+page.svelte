@@ -1,5 +1,6 @@
 <script lang="ts">
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
+	import LoadErrorScope from '#lib/components/common/LoadErrorScope.svelte';
 	import { seesFinancials } from '#lib/utils/vehicle-rules.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
@@ -215,6 +216,13 @@
 			(ownExpenseCount === undefined || (ownExpenseCount === 0 && !vehiclesLoaded))
 	);
 	let showTabs = $derived(quickStats ? quickStats.vehicleCount > 0 || !!vehicleIds : !!error);
+	let tabErrors = $state(0);
+	let outage = $derived(!!error && tabErrors > 0);
+	let retries = $state(0);
+	async function retryAll() {
+		retries += 1;
+		await loadSummary();
+	}
 	let fuelStats = $derived(summary?.fuelStats ?? null);
 	let fuelAdvanced = $derived(summary?.fuelAdvanced ?? null);
 
@@ -270,13 +278,28 @@
 	/>
 {/snippet}
 
-<div class="min-h-screen space-y-4 md:space-y-6">
+{#snippet pageSkeleton()}
+	<div class="space-y-4 md:space-y-6" aria-busy="true" data-testid="analytics-loading">
+		<Skeleton class="h-10 w-full rounded-full sm:w-[640px]" />
+		<div class="flex gap-3">
+			<Skeleton class="h-10 w-36 rounded-full" />
+			<Skeleton class="h-10 w-32 rounded-full" />
+		</div>
+		<div class="space-y-2">
+			<Skeleton class="h-5 w-full max-w-xl" />
+			<Skeleton class="h-5 w-2/3 max-w-sm" />
+		</div>
+		<Skeleton class="h-[420px] w-full rounded-lg" />
+	</div>
+{/snippet}
+
+<div class="space-y-4 md:space-y-6">
 	<PageHeader title="Analytics" variant="display" />
 
 	{#if isLoading && !error && !summary}
-		<Skeleton class="h-10 w-full rounded-full" />
+		{@render pageSkeleton()}
 	{:else if error}
-		<LoadErrorCard title="Couldn't load analytics" message={error} onRetry={loadSummary} />
+		<LoadErrorCard title="Couldn't load analytics" message={error} onRetry={retryAll} />
 	{:else if noVehicles && !vehiclesLoaded}
 		<Skeleton class="h-10 w-full rounded-full" />
 	{:else if noVehicles && vehiclesError}
@@ -317,157 +340,169 @@
 				{/if}
 			</Tabs.List>
 
-			{#if !noVehicles && activeTab !== 'explore' && activeTab !== 'year-end'}
-				{@render filterChips(false)}
-			{/if}
-
-			{#if activeTab === 'explore'}
-				<Tabs.Content value="explore">
-					{#if nothingLogged}
-						<EmptyState level={2}>
-							{#snippet icon()}
-								<ChartColumn class="mb-4 h-12 w-12 text-muted-foreground" aria-hidden="true" />
-							{/snippet}
-							{#snippet title()}Nothing to explore yet{/snippet}
-							{#snippet description()}
-								Log a fill-up or an expense and your costs show up here, by month, category and car.
-							{/snippet}
-							{#snippet action()}
-								<Button size="lg" href={resolve(routes.expenseNew)}>
-									<Plus class="mr-2 h-4 w-4" aria-hidden="true" />
-									{COMMON_MESSAGES.ADD_FIRST_EXPENSE}
-								</Button>
-							{/snippet}
-						</EmptyState>
-					{:else if checkingForExpenses}
-						{@render explorePlaceholder()}
-					{:else}
-						{#await import('#lib/components/analytics/explore/ExploreTab.svelte')}
-							{@render explorePlaceholder()}
-						{:then { default: ExploreTab }}
-							<ExploreTab
-								query={explore}
-								onQueryChange={setExplore}
-								rangeText={rangeLabel(filters, d => formatDate(d))}
-								carsText={carsLabel(filters.cars, carNames)}
-								onOnlyCar={onlyCar}
-								onAllCars={() => setFilters({ ...filters, cars: [] })}
-								{dateRange}
-								{vehicleIds}
-								{vehicleColors}
-								filterLabel={filtered ? filterLabel : undefined}
-								onClearFilters={filtered ? clearFilters : undefined}
-								onApplyInsight={applyInsight}
-								driverSplit={sharedCars.some(v => !v.sharedAccess)}
-								filters={exploreFilterChips}
-								carCount={vehiclesLoaded && !vehiclesError ? listedVehicles.length : undefined}
-							/>
-						{:catch}
+			<LoadErrorScope bind:count={tabErrors}>
+				<div class="space-y-4 md:space-y-6" hidden={outage} data-testid="analytics-tab-area">
+					{#key retries}
+						{#if !noVehicles && activeTab !== 'explore' && activeTab !== 'year-end'}
 							{@render filterChips(false)}
-							{@render tabLoadError('Explore')}
-						{/await}
-					{/if}
-				</Tabs.Content>
-			{:else if activeTab === 'fuel-stats'}
-				<Tabs.Content value="fuel-stats">
-					{#await import('#lib/components/analytics/fuel/FuelStatsTab.svelte')}
-						<div class="flex justify-center p-8">
-							<LoaderCircle class="h-8 w-8 animate-spin text-muted-foreground" />
-						</div>
-					{:then { default: FuelStatsTab }}
-						<FuelStatsTab
-							{fuelStats}
-							{fuelAdvanced}
-							coverage={summary?.coverage}
-							{vehicleColors}
-							previousPeriodLabel={previousPeriodLabel(filters)}
-							rangeText={rangeLabel(filters, d => formatDate(d))}
-							{dateRange}
-							{vehicleIds}
-							filterLabel={filtered ? filterLabel : undefined}
-							onClearFilters={filtered ? clearFilters : undefined}
-						/>
-					{:catch}
-						{@render tabLoadError('Fuel & charging')}
-					{/await}
-				</Tabs.Content>
-			{:else if activeTab === 'cross-vehicle'}
-				<Tabs.Content value="cross-vehicle">
-					{#await import('#lib/components/analytics/CrossVehicleTab.svelte')}
-						<div class="flex justify-center p-8">
-							<LoaderCircle class="h-8 w-8 animate-spin text-muted-foreground" />
-						</div>
-					{:then { default: CrossVehicleTab }}
-						<CrossVehicleTab
-							{dateRange}
-							{vehicleIds}
-							{vehicleColors}
-							{hiddenFinancials}
-							rangeText={rangeLabel(filters, d => formatDate(d))}
-							filterLabel={filtered ? filterLabel : undefined}
-							onClearFilters={filtered ? clearFilters : undefined}
-						/>
-					{:catch}
-						{@render tabLoadError('Cross-vehicle')}
-					{/await}
-				</Tabs.Content>
-			{:else if activeTab === 'per-vehicle'}
-				<Tabs.Content value="per-vehicle">
-					{#await import('#lib/components/analytics/PerVehicleTab.svelte')}
-						<div class="flex justify-center p-8">
-							<LoaderCircle class="h-8 w-8 animate-spin text-muted-foreground" />
-						</div>
-					{:then { default: PerVehicleTab }}
-						<PerVehicleTab
-							{dateRange}
-							preferredVehicleId={vehicleIds?.[0]}
-							includeArchived={filters.archived === true}
-							{vehicleColors}
-							{hiddenFinancials}
-							rangeText={rangeLabel(filters, d => formatDate(d))}
-							filterLabel={filtered ? filterLabel : undefined}
-							onClearFilters={filtered ? clearFilters : undefined}
-						/>
-					{:catch}
-						{@render tabLoadError('Per-vehicle')}
-					{/await}
-				</Tabs.Content>
-			{:else if activeTab === 'year-end'}
-				<Tabs.Content value="year-end">
-					{#await import('#lib/components/analytics/YearEndTab.svelte')}
-						{#if !noVehicles}{@render filterChips(false)}{/if}
-						<div class="flex justify-center p-8">
-							<LoaderCircle class="h-8 w-8 animate-spin text-muted-foreground" />
-						</div>
-					{:then { default: YearEndTab }}
-						<YearEndTab
-							filters={noVehicles ? undefined : exploreFilterChips}
-							{vehicleIds}
-							ownVehicleIds={vehicles.filter(v => !v.sharedAccess).map(v => v.id)}
-						/>
-					{:catch}
-						{#if !noVehicles}{@render filterChips(false)}{/if}
-						{@render tabLoadError('Year in review')}
-					{/await}
-				</Tabs.Content>
-			{:else if activeTab === 'drivers'}
-				<Tabs.Content value="drivers">
-					{#await import('#lib/components/analytics/DriversTab.svelte')}
-						<div class="flex justify-center p-8">
-							<LoaderCircle class="h-8 w-8 animate-spin text-muted-foreground" />
-						</div>
-					{:then { default: DriversTab }}
-						<DriversTab
-							vehicles={sharedCars}
-							{dateRange}
-							rangeText={rangeLabel(filters, d => formatDate(d))}
-							preferredVehicleId={vehicleIds?.[0]}
-						/>
-					{:catch}
-						{@render tabLoadError('Drivers')}
-					{/await}
-				</Tabs.Content>
-			{/if}
+						{/if}
+
+						{#if activeTab === 'explore'}
+							<Tabs.Content value="explore">
+								{#if nothingLogged}
+									<EmptyState level={2}>
+										{#snippet icon()}
+											<ChartColumn
+												class="mb-4 h-12 w-12 text-muted-foreground"
+												aria-hidden="true"
+											/>
+										{/snippet}
+										{#snippet title()}Nothing to explore yet{/snippet}
+										{#snippet description()}
+											Log a fill-up or an expense and your costs show up here, by month, category
+											and car.
+										{/snippet}
+										{#snippet action()}
+											<Button size="lg" href={resolve(routes.expenseNew)}>
+												<Plus class="mr-2 h-4 w-4" aria-hidden="true" />
+												{COMMON_MESSAGES.ADD_FIRST_EXPENSE}
+											</Button>
+										{/snippet}
+									</EmptyState>
+								{:else if checkingForExpenses}
+									{@render explorePlaceholder()}
+								{:else}
+									{#await import('#lib/components/analytics/explore/ExploreTab.svelte')}
+										{@render explorePlaceholder()}
+									{:then { default: ExploreTab }}
+										<ExploreTab
+											query={explore}
+											onQueryChange={setExplore}
+											rangeText={rangeLabel(filters, d => formatDate(d))}
+											carsText={carsLabel(filters.cars, carNames)}
+											onOnlyCar={onlyCar}
+											onAllCars={() => setFilters({ ...filters, cars: [] })}
+											{dateRange}
+											{vehicleIds}
+											{vehicleColors}
+											filterLabel={filtered ? filterLabel : undefined}
+											onClearFilters={filtered ? clearFilters : undefined}
+											onApplyInsight={applyInsight}
+											driverSplit={sharedCars.some(v => !v.sharedAccess)}
+											filters={exploreFilterChips}
+											carCount={vehiclesLoaded && !vehiclesError
+												? listedVehicles.length
+												: undefined}
+										/>
+									{:catch}
+										{@render filterChips(false)}
+										{@render tabLoadError('Explore')}
+									{/await}
+								{/if}
+							</Tabs.Content>
+						{:else if activeTab === 'fuel-stats'}
+							<Tabs.Content value="fuel-stats">
+								{#await import('#lib/components/analytics/fuel/FuelStatsTab.svelte')}
+									<div class="flex justify-center p-8">
+										<LoaderCircle class="h-8 w-8 animate-spin text-muted-foreground" />
+									</div>
+								{:then { default: FuelStatsTab }}
+									<FuelStatsTab
+										{fuelStats}
+										{fuelAdvanced}
+										coverage={summary?.coverage}
+										{vehicleColors}
+										previousPeriodLabel={previousPeriodLabel(filters)}
+										rangeText={rangeLabel(filters, d => formatDate(d))}
+										{dateRange}
+										{vehicleIds}
+										filterLabel={filtered ? filterLabel : undefined}
+										onClearFilters={filtered ? clearFilters : undefined}
+									/>
+								{:catch}
+									{@render tabLoadError('Fuel & charging')}
+								{/await}
+							</Tabs.Content>
+						{:else if activeTab === 'cross-vehicle'}
+							<Tabs.Content value="cross-vehicle">
+								{#await import('#lib/components/analytics/CrossVehicleTab.svelte')}
+									<div class="flex justify-center p-8">
+										<LoaderCircle class="h-8 w-8 animate-spin text-muted-foreground" />
+									</div>
+								{:then { default: CrossVehicleTab }}
+									<CrossVehicleTab
+										{dateRange}
+										{vehicleIds}
+										{vehicleColors}
+										{hiddenFinancials}
+										rangeText={rangeLabel(filters, d => formatDate(d))}
+										filterLabel={filtered ? filterLabel : undefined}
+										onClearFilters={filtered ? clearFilters : undefined}
+									/>
+								{:catch}
+									{@render tabLoadError('Cross-vehicle')}
+								{/await}
+							</Tabs.Content>
+						{:else if activeTab === 'per-vehicle'}
+							<Tabs.Content value="per-vehicle">
+								{#await import('#lib/components/analytics/PerVehicleTab.svelte')}
+									<div class="flex justify-center p-8">
+										<LoaderCircle class="h-8 w-8 animate-spin text-muted-foreground" />
+									</div>
+								{:then { default: PerVehicleTab }}
+									<PerVehicleTab
+										{dateRange}
+										preferredVehicleId={vehicleIds?.[0]}
+										includeArchived={filters.archived === true}
+										{vehicleColors}
+										{hiddenFinancials}
+										rangeText={rangeLabel(filters, d => formatDate(d))}
+										filterLabel={filtered ? filterLabel : undefined}
+										onClearFilters={filtered ? clearFilters : undefined}
+									/>
+								{:catch}
+									{@render tabLoadError('Per-vehicle')}
+								{/await}
+							</Tabs.Content>
+						{:else if activeTab === 'year-end'}
+							<Tabs.Content value="year-end">
+								{#await import('#lib/components/analytics/YearEndTab.svelte')}
+									{#if !noVehicles}{@render filterChips(false)}{/if}
+									<div class="flex justify-center p-8">
+										<LoaderCircle class="h-8 w-8 animate-spin text-muted-foreground" />
+									</div>
+								{:then { default: YearEndTab }}
+									<YearEndTab
+										filters={noVehicles ? undefined : exploreFilterChips}
+										{vehicleIds}
+										ownVehicleIds={vehicles.filter(v => !v.sharedAccess).map(v => v.id)}
+									/>
+								{:catch}
+									{#if !noVehicles}{@render filterChips(false)}{/if}
+									{@render tabLoadError('Year in review')}
+								{/await}
+							</Tabs.Content>
+						{:else if activeTab === 'drivers'}
+							<Tabs.Content value="drivers">
+								{#await import('#lib/components/analytics/DriversTab.svelte')}
+									<div class="flex justify-center p-8">
+										<LoaderCircle class="h-8 w-8 animate-spin text-muted-foreground" />
+									</div>
+								{:then { default: DriversTab }}
+									<DriversTab
+										vehicles={sharedCars}
+										{dateRange}
+										rangeText={rangeLabel(filters, d => formatDate(d))}
+										preferredVehicleId={vehicleIds?.[0]}
+									/>
+								{:catch}
+									{@render tabLoadError('Drivers')}
+								{/await}
+							</Tabs.Content>
+						{/if}
+					{/key}
+				</div>
+			</LoadErrorScope>
 		</Tabs.Root>
 	{/if}
 </div>
