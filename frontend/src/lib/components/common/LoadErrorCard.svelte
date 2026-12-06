@@ -10,6 +10,7 @@
 		message: string;
 		onRetry: () => unknown;
 		compact?: boolean;
+		wholeTab?: boolean;
 		onRecovered?: (_recovered: Element[]) => void;
 		'data-testid'?: string;
 	}
@@ -19,6 +20,7 @@
 		message,
 		onRetry,
 		compact = false,
+		wholeTab = false,
 		onRecovered,
 		'data-testid': testId
 	}: Props = $props();
@@ -29,6 +31,7 @@
 
 	const scope = loadErrorScope();
 	$effect(() => {
+		if (!wholeTab) return;
 		scope?.add();
 		return () => scope?.remove();
 	});

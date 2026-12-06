@@ -278,6 +278,7 @@
 	</div>
 {:else if vehiclesLoadError}
 	<LoadErrorCard
+		wholeTab
 		title="Couldn't load your vehicles"
 		message={vehiclesLoadError}
 		onRetry={loadVehicles}
@@ -319,6 +320,7 @@
 			</div>
 		{:else if error}
 			<LoadErrorCard
+				wholeTab
 				title="Couldn't load vehicle analytics"
 				message={error}
 				onRetry={() => selectedVehicleId && loadVehicleData(selectedVehicleId)}

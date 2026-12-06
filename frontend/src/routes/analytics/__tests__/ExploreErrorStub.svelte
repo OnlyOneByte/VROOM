@@ -10,4 +10,9 @@
 </script>
 
 <span data-testid="explore-mount" hidden>{mount}</span>
-<LoadErrorCard title="Couldn't load this chart" message="Server unavailable." onRetry={() => {}} />
+<LoadErrorCard
+	wholeTab
+	title="Couldn't load this chart"
+	message="Server unavailable."
+	onRetry={() => {}}
+/>

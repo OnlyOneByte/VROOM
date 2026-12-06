@@ -696,6 +696,7 @@
 
 	{#if error && !response}
 		<LoadErrorCard
+			wholeTab
 			title="Couldn't load this chart"
 			message={error}
 			onRetry={() => load(request, requestKey, query)}

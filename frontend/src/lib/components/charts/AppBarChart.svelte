@@ -197,7 +197,6 @@
 		return value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
 	}
 
-	/** The colour a `colorKey` row names for its own bar, if it names one. */
 	function rowColor(row: Record<string, unknown> | undefined): string | undefined {
 		const value = colorKey && singleSeries ? row?.[colorKey] : undefined;
 		return typeof value === 'string' && value ? value : undefined;
@@ -246,17 +245,16 @@
 		padding ?? (seriesLayout === 'stack' ? { ...CHART_PADDING, top: 16 } : CHART_PADDING)
 	);
 	const NARROW_PLOT = 480;
-	/** Room one value label needs on a horizontal chart's value axis, e.g. "$10,000". */
 	const VALUE_TICK_SPACING = 72;
 	let narrow = $derived(plotWidth > 0 && plotWidth < NARROW_PLOT);
 	let resolvedXAxisProps = $derived.by(() => {
 		const props: Record<string, unknown> = xAxisProps ?? monthlyXAxisProps(data.length);
 		const ticks = props['ticks'];
 		const format = props['format'] ?? String;
-		if (!vertical && !Array.isArray(ticks) && plotWidth > 0) {
+		if (!vertical && typeof ticks === 'number' && plotWidth > 0) {
 			const room = plotWidth - resolvedPadding.left - resolvedPadding.right;
 			const fit = Math.max(2, Math.floor(room / VALUE_TICK_SPACING));
-			return { ...props, ticks: Math.min(typeof ticks === 'number' ? ticks : fit, fit) };
+			return { ...props, ticks: Math.min(ticks, fit) };
 		}
 		if (!fitTicks || !vertical || !Array.isArray(ticks) || typeof format !== 'function') {
 			return props;

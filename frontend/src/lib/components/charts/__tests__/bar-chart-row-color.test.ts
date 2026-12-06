@@ -97,7 +97,6 @@ describe('AppBarChart colorKey', () => {
 		['the hovered row', 'color', ROWS[2]!.color],
 		['the series', undefined, SERIES[0]!.color]
 	])('the tooltip dot takes the colour of %s', async (_name, colorKey, expected) => {
-		// happy-dom rejects a cancelled animation's promise when the tooltip unmounts mid-fade.
 		vi.spyOn(Element.prototype, 'animate').mockImplementation(
 			() => ({ cancel() {}, currentTime: 0 }) as unknown as Animation
 		);

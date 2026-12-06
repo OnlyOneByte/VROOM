@@ -274,6 +274,7 @@
 		</div>
 	{:else if error}
 		<LoadErrorCard
+			wholeTab
 			title="Couldn't load year-end summary"
 			message={error}
 			onRetry={() => loadData(selectedYear, vehicleIds)}

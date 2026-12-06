@@ -272,6 +272,7 @@
 
 {#snippet tabLoadError(name: string)}
 	<LoadErrorCard
+		wholeTab
 		title="Couldn't load {name}"
 		message="Check your connection, then reload the page."
 		onRetry={() => location.reload()}
