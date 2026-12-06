@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import type { AnalyticsQueryParams } from '#lib/types/index.ts';
+import { getCategoryChartColor } from '#lib/utils/chart-colors.ts';
 
 const api = vi.hoisted(() => ({
 	getVehicleHealth: vi.fn(),
@@ -171,6 +172,29 @@ describe('PerVehicleTab', () => {
 		};
 		expect(axis.ticks).toEqual(['Jan ’26', 'Feb ’26']);
 		expect(axis.format('Jan ’26')).toBe('Jan ’26');
+	});
+
+	test('the monthly chart marks the month still in progress', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date(2026, 1, 10, 12));
+		try {
+			render(PerVehicleTab, { preferredVehicleId: 'rav4' });
+			await findHero('Daily Driver');
+			const months = chart('Spend by month, running only') as ChartProps & { partial?: string };
+			expect(months.partial).toBe('Feb ’26');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test('each category bar takes that category’s colour', async () => {
+		render(PerVehicleTab, { preferredVehicleId: 'rav4' });
+		await findHero('Daily Driver');
+		const list = screen.getByRole('list', { name: 'Where the money went, all time' });
+		const fills = [...list.querySelectorAll<HTMLElement>('[data-slot="bar-fill"]')];
+		expect(fills.map(f => f.style.backgroundColor)).toEqual(
+			['financial', 'fuel', 'maintenance'].map(getCategoryChartColor)
+		);
 	});
 
 	test('loads cars shared with you along with your own', async () => {

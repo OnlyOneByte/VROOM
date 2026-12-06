@@ -26,7 +26,11 @@
 		formatNumber,
 		formatNumberUpTo
 	} from '#lib/utils/formatters.ts';
-	import { formatDecimalAxis, unitTooltip } from '#lib/utils/chart-formatters.ts';
+	import {
+		formatDecimalAxis,
+		isInProgressPeriod,
+		unitTooltip
+	} from '#lib/utils/chart-formatters.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { getFuelEfficiencyLabel, getDistanceUnitLabel } from '#lib/utils/units.ts';
 	import { IsMobile } from '#lib/hooks/is-mobile.svelte.ts';
@@ -159,6 +163,9 @@
 	);
 	let monthTicks = $derived(
 		monthRows.filter((_, i) => i % (isMobile.current ? 3 : 1) === 0).map(r => r.label)
+	);
+	let partialMonth = $derived(
+		monthly?.buckets.find(bucket => isInProgressPeriod(bucketDate(bucket), 'month'))
 	);
 	let monthAverage = $derived(monthly?.totals.perBucket ?? null);
 	const monthSeries = [{ key: 'value', label: 'Spent', color: 'var(--chart-1)' }];
@@ -363,6 +370,8 @@
 						yAxisFormat={v => formatCurrency(v, undefined, 0)}
 						tooltipFormat={v => formatCurrency(Number(v))}
 						tooltipLabelFormat={v => String(v)}
+						partial={partialMonth && monthName(partialMonth)}
+						partialName={partialMonth && monthName(partialMonth, 'long')}
 					/>
 				{/if}
 				<div class="space-y-3">
