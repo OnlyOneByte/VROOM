@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { tick } from 'svelte';
 import { fireEvent, render } from '@testing-library/svelte';
 import ExpensesTable from '../ExpensesTable.svelte';
 import { appStore } from '#lib/stores/app.svelte.ts';
@@ -84,13 +85,16 @@ function scopeTo(ancestor: string) {
 		.join(', ');
 }
 
-function mountTable(props: Record<string, unknown> = {}) {
-	return render(ExpensesTable, {
+async function mountTable(props: Record<string, unknown> = {}) {
+	const view = render(ExpensesTable, {
 		expenses: EXPENSES,
 		vehicles: [VEHICLE],
 		onDelete: async () => {},
 		...props
 	});
+	await vi.dynamicImportSettled();
+	await tick();
+	return view;
 }
 
 function useLayout(layout: 'compact' | 'wide') {
@@ -170,8 +174,8 @@ beforeEach(() => {
 });
 
 describe('wide layout: a split group opens by keyboard, not only by mouse', () => {
-	test('the disclosure is a real, named control that reports the expanded state', () => {
-		const { container } = mountTable();
+	test('the disclosure is a real, named control that reports the expanded state', async () => {
+		const { container } = await mountTable();
 		const toggle = disclosure(groupRow(container, 'Maintenance'));
 
 		expect(toggle.tagName).toBe('BUTTON');
@@ -180,7 +184,7 @@ describe('wide layout: a split group opens by keyboard, not only by mouse', () =
 	});
 
 	test('Enter reveals the per-vehicle portions and collapses them again', async () => {
-		const { container } = mountTable();
+		const { container } = await mountTable();
 		const collapsed = bodyRowCount(container);
 		const toggle = disclosure(groupRow(container, 'Maintenance'));
 
@@ -201,7 +205,7 @@ describe('wide layout: a split group opens by keyboard, not only by mouse', () =
 	});
 
 	test('Space reveals them too', async () => {
-		const { container } = mountTable();
+		const { container } = await mountTable();
 		const collapsed = bodyRowCount(container);
 
 		await pressKey(disclosure(groupRow(container, 'Maintenance')), ' ');
@@ -210,7 +214,7 @@ describe('wide layout: a split group opens by keyboard, not only by mouse', () =
 	});
 
 	test('one click on the disclosure expands once — the row handler must not fire too', async () => {
-		const { container } = mountTable();
+		const { container } = await mountTable();
 		const collapsed = bodyRowCount(container);
 
 		await fireEvent.click(disclosure(groupRow(container, 'Maintenance')));
@@ -219,7 +223,7 @@ describe('wide layout: a split group opens by keyboard, not only by mouse', () =
 	});
 
 	test('a click anywhere on the row still toggles, as it does today', async () => {
-		const { container } = mountTable();
+		const { container } = await mountTable();
 		const collapsed = bodyRowCount(container);
 
 		await fireEvent.click(groupRow(container, 'Maintenance'));
@@ -229,8 +233,8 @@ describe('wide layout: a split group opens by keyboard, not only by mouse', () =
 });
 
 describe('wide layout: row controls are visible when focused and named when icon-only', () => {
-	test('every cluster hidden at opacity 0 reveals itself on focus, not on hover alone', () => {
-		const { container } = mountTable();
+	test('every cluster hidden at opacity 0 reveals itself on focus, not on hover alone', async () => {
+		const { container } = await mountTable();
 		const hidden = [...container.querySelectorAll('[class*="opacity-0"]')];
 
 		expect(hidden.length).toBeGreaterThan(0);
@@ -246,8 +250,8 @@ describe('wide layout: row controls are visible when focused and named when icon
 		}
 	});
 
-	test('no row control is nameless', () => {
-		const { container } = mountTable();
+	test('no row control is nameless', async () => {
+		const { container } = await mountTable();
 		const controls = [...container.querySelectorAll(scopeTo('tbody'))];
 
 		expect(controls.length).toBeGreaterThan(0);
@@ -263,14 +267,14 @@ describe('wide layout: row controls are visible when focused and named when icon
 describe('compact layout: a row never nests one control inside another', () => {
 	beforeEach(() => useLayout('compact'));
 
-	test('collapsed rows nest nothing', () => {
-		const { container } = mountTable();
+	test('collapsed rows nest nothing', async () => {
+		const { container } = await mountTable();
 
 		expect(nestedInteractive(container)).toEqual([]);
 	});
 
 	test('a standalone row with its actions revealed nests nothing', async () => {
-		const { container } = mountTable();
+		const { container } = await mountTable();
 		const summary = byText<HTMLElement>(container, 'button', 'Fuel & charging');
 
 		await fireEvent.click(summary);
@@ -282,7 +286,7 @@ describe('compact layout: a row never nests one control inside another', () => {
 	});
 
 	test('a split row with its actions revealed nests nothing', async () => {
-		const { container } = mountTable();
+		const { container } = await mountTable();
 		const summary = byText<HTMLElement>(container, 'button', 'Maintenance');
 
 		await fireEvent.click(summary);
@@ -292,8 +296,8 @@ describe('compact layout: a row never nests one control inside another', () => {
 		expect(accessibleName(summary)).not.toMatch(/Edit|Delete/);
 	});
 
-	test('a read-only row is not a control, because it has nothing to reveal', () => {
-		const { container } = mountTable({
+	test('a read-only row is not a control, because it has nothing to reveal', async () => {
+		const { container } = await mountTable({
 			canWrite: false,
 			expenses: EXPENSES.map(row => ({ ...row, canEdit: false, canDelete: false }))
 		});
@@ -308,7 +312,7 @@ describe('compact layout: rows and their actions are operable by keyboard', () =
 	beforeEach(() => useLayout('compact'));
 
 	test('Enter on a row reveals its actions and reports the state', async () => {
-		const { container } = mountTable();
+		const { container } = await mountTable();
 		const summary = byText<HTMLElement>(container, 'button', 'Fuel & charging');
 
 		expect(summary.getAttribute('aria-expanded')).toBe('false');
@@ -320,7 +324,7 @@ describe('compact layout: rows and their actions are operable by keyboard', () =
 	});
 
 	test('Enter on a split row reveals its per-vehicle portions', async () => {
-		const { container } = mountTable();
+		const { container } = await mountTable();
 
 		await pressKey(byText<HTMLElement>(container, 'button', 'Maintenance'), 'Enter');
 
@@ -330,7 +334,7 @@ describe('compact layout: rows and their actions are operable by keyboard', () =
 
 	for (const key of ['Enter', ' '] as const) {
 		test(`${key === ' ' ? 'Space' : 'Enter'} on a split row's Delete opens the confirmation`, async () => {
-			const { container } = mountTable();
+			const { container } = await mountTable();
 			await fireEvent.click(byText<HTMLElement>(container, 'button', 'Maintenance'));
 			const del = byText<HTMLElement>(container, 'button', 'Delete');
 
@@ -343,7 +347,7 @@ describe('compact layout: rows and their actions are operable by keyboard', () =
 
 	test("a split with only one car's share on screen still confirms the whole split's total", async () => {
 		const share = { ...EXPENSES[1]!, amount: 50, groupTotal: 100 };
-		const { container } = mountTable({ expenses: [share] });
+		const { container } = await mountTable({ expenses: [share] });
 		await fireEvent.click(byText<HTMLElement>(container, 'button', 'Maintenance'));
 
 		await pressKey(byText<HTMLElement>(container, 'button', 'Delete'), 'Enter');
@@ -353,7 +357,7 @@ describe('compact layout: rows and their actions are operable by keyboard', () =
 	});
 
 	test("Enter on a standalone row's Delete opens the confirmation", async () => {
-		const { container } = mountTable();
+		const { container } = await mountTable();
 		await fireEvent.click(byText<HTMLElement>(container, 'button', 'Fuel & charging'));
 		const del = byText<HTMLElement>(container, 'button', 'Delete');
 
@@ -364,8 +368,8 @@ describe('compact layout: rows and their actions are operable by keyboard', () =
 });
 
 describe('a Delete owned by an insurance policy explains itself', () => {
-	test('wide layout: focusable, announced as disabled, and described by its reason', () => {
-		const { container } = mountTable();
+	test('wide layout: focusable, announced as disabled, and described by its reason', async () => {
+		const { container } = await mountTable();
 		const del = groupRow(container, 'Financial').querySelector<HTMLButtonElement>(
 			'button[aria-disabled]'
 		)!;
@@ -386,7 +390,7 @@ describe('a Delete owned by an insurance policy explains itself', () => {
 	});
 
 	test('wide layout: activating it explains instead of doing nothing visible', async () => {
-		const { container } = mountTable();
+		const { container } = await mountTable();
 		const del = groupRow(container, 'Financial').querySelector<HTMLElement>(
 			'button[aria-disabled]'
 		)!;
@@ -399,7 +403,7 @@ describe('a Delete owned by an insurance policy explains itself', () => {
 
 	test('compact layout: same control, same explanation', async () => {
 		useLayout('compact');
-		const { container } = mountTable();
+		const { container } = await mountTable();
 		await fireEvent.click(byText<HTMLElement>(container, 'button', 'Financial'));
 		const del = container.querySelector<HTMLButtonElement>('button[aria-disabled]')!;
 
@@ -417,7 +421,7 @@ describe('a Delete owned by an insurance policy explains itself', () => {
 	});
 
 	test('a split group with no insurance tag is still deletable', async () => {
-		const { container } = mountTable();
+		const { container } = await mountTable();
 		const del = [
 			...groupRow(container, 'Maintenance').querySelectorAll<HTMLElement>('button')
 		].find(b => b.getAttribute('aria-label') === 'Delete expense')!;

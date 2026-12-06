@@ -10,7 +10,9 @@
 	import { IsMobile } from '#lib/hooks/is-mobile.svelte.ts';
 	import ExpensesTableEmptyState from './expenses-table/ExpensesTableEmptyState.svelte';
 	import ExpensesCompactList from './expenses-table/ExpensesCompactList.svelte';
-	import ExpensesDesktopTable from './expenses-table/ExpensesDesktopTable.svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import ExpenseDeleteDialog from './expenses-table/ExpenseDeleteDialog.svelte';
 	import {
 		INSURANCE_DELETE_BLOCKED,
@@ -125,6 +127,13 @@
 	);
 
 	const isMobile = new IsMobile();
+	const desktopTable = lazyChunk(
+		() => import('./expenses-table/ExpensesDesktopTable.svelte'),
+		"Couldn't load the expenses table"
+	);
+	$effect(() => {
+		if (!ledger && !isMobile.current) void desktopTable.promise;
+	});
 
 	let localSortBy = $state<SortField>('date');
 	let localSortOrder = $state<'asc' | 'desc'>('desc');
@@ -257,25 +266,36 @@
 		{pendingStates}
 	/>
 {:else}
-	<ExpensesDesktopTable
-		rows={tableRows}
-		{vehicleMap}
-		{showVehicleColumn}
-		{canEdit}
-		{canDelete}
-		{returnTo}
-		{scrollHeight}
-		{categoryFilter}
-		{sortBy}
-		{expandedGroups}
-		onToggleGroup={toggleGroup}
-		onSort={handleSort}
-		onCategoryChange={handleCategoryChange}
-		onDeleteExpense={confirmDelete}
-		onDeleteGroup={requestGroupDelete}
-		{monthTotals}
-		{pendingStates}
-	/>
+	{#await desktopTable.promise}
+		<Skeleton class="w-full" style="height: {scrollHeight}" />
+	{:then { default: ExpensesDesktopTable }}
+		<ExpensesDesktopTable
+			rows={tableRows}
+			{vehicleMap}
+			{showVehicleColumn}
+			{canEdit}
+			{canDelete}
+			{returnTo}
+			{scrollHeight}
+			{categoryFilter}
+			{sortBy}
+			{expandedGroups}
+			onToggleGroup={toggleGroup}
+			onSort={handleSort}
+			onCategoryChange={handleCategoryChange}
+			onDeleteExpense={confirmDelete}
+			onDeleteGroup={requestGroupDelete}
+			{monthTotals}
+			{pendingStates}
+		/>
+	{:catch}
+		<LoadErrorCard
+			compact
+			title="Couldn't load the expenses table"
+			message={desktopTable.message}
+			onRetry={desktopTable.retry}
+		/>
+	{/await}
 {/if}
 
 {#if showPagination && totalCount !== undefined && onPageChange !== undefined}
