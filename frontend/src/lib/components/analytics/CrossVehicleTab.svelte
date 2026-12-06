@@ -306,6 +306,7 @@
 								orientation="horizontal"
 								series={categorySeries}
 								config={categoryConfig}
+								colorKey="color"
 								height={Math.max(160, categoryRows.length * 44)}
 								padding={{ top: 4, left: 112, bottom: 24, right: 16 }}
 								xAxisProps={{ format: (v: number) => formatCurrency(v, undefined, 0), ticks: 4 }}
