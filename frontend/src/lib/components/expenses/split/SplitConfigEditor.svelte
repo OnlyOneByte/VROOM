@@ -56,10 +56,8 @@
 	let percentageSumBasisPoints = $derived(splitPercentageBasisPoints(allocations));
 	let percentageSumLabel = $derived(`${formatNumber(percentageSumBasisPoints / 100, 2)}%`);
 
-	let absoluteError = $derived(
+	let absoluteMismatch = $derived(
 		splitMethod === 'absolute' && !splitAmountsMatchTotal(allocations, totalAmount, currency)
-			? `Sum (${formatCurrency(absoluteSum, currency)}) must equal total (${formatCurrency(totalAmount, currency)})`
-			: undefined
 	);
 
 	let percentageError = $derived(
@@ -126,7 +124,7 @@
 								const target = e.currentTarget as HTMLInputElement;
 								updateAllocation(vehicle.id, 'amount', parseFloat(target.value) || 0);
 							}}
-							class="text-sm {absoluteError ? 'border-destructive' : ''}"
+							class="text-sm {absoluteMismatch ? 'border-destructive' : ''}"
 							aria-label="Amount for {vehicleLabel(vehicle)}"
 						/>
 					</div>
@@ -159,7 +157,7 @@
 		{#if splitMethod === 'even'}
 			<span class="font-medium text-foreground">{formatCurrency(totalAmount, currency)}</span>
 		{:else if splitMethod === 'absolute'}
-			<span class="font-medium {absoluteError ? 'text-destructive' : 'text-foreground'}">
+			<span class="font-medium text-foreground">
 				{formatCurrency(absoluteSum, currency)} / {formatCurrency(totalAmount, currency)}
 			</span>
 		{:else}
@@ -171,17 +169,15 @@
 
 	{#if splitMethod === 'absolute'}
 		<div class="flex items-center justify-between text-sm" data-testid="split-remaining">
-			<span class="text-muted-foreground">{remaining < 0 ? 'Over by' : 'Remaining'}</span>
+			<span class={absoluteMismatch ? 'text-destructive' : 'text-muted-foreground'}>
+				{remaining < 0 ? 'Over by' : 'Remaining'}
+			</span>
 			<span
-				class="font-medium tabular-nums {remaining === 0 ? 'text-foreground' : 'text-destructive'}"
+				class="font-medium tabular-nums {absoluteMismatch ? 'text-destructive' : 'text-foreground'}"
 			>
 				{formatCurrency(Math.abs(remaining), currency)}
 			</span>
 		</div>
-	{/if}
-
-	{#if absoluteError}
-		<p class="text-xs text-destructive">{absoluteError}</p>
 	{/if}
 	{#if percentageError}
 		<p class="text-xs text-destructive">{percentageError}</p>

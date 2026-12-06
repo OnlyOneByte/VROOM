@@ -17,6 +17,7 @@ export interface InsuranceTerm {
 	premiumFrequency?: string;
 	paymentAmount?: number;
 	premiumSplit?: SplitConfig | null;
+	premiumShares?: Array<{ vehicleId: string; amount: number }>;
 	createdAt: string;
 	updatedAt: string;
 }

@@ -6,6 +6,7 @@ import fc from 'fast-check';
 import type { InsuranceTerm, InsurancePolicy } from '#lib/types/index.ts';
 import {
 	effectiveTermCost,
+	getCurrentTerm,
 	getDaysRemaining,
 	getLatestTerm,
 	groupPoliciesByActive,
@@ -350,6 +351,24 @@ describe('splitTermsByToday', () => {
 	});
 });
 
+describe('getCurrentTerm', () => {
+	const now = new Date('2026-06-01T12:00:00.000Z');
+	const term = (id: string, startDate: string, endDate: string) =>
+		({ id, startDate, endDate }) as InsuranceTerm;
+	const past = term('past', '2025-01-01T12:00:00.000Z', '2026-01-01T12:00:00.000Z');
+	const inForce = term('now', '2026-01-01T12:00:00.000Z', '2026-12-01T12:00:00.000Z');
+	const renewal = term('next', '2026-12-01T12:00:00.000Z', '2027-06-01T12:00:00.000Z');
+
+	test('picks the term in force today over a later renewal', () => {
+		expect(getCurrentTerm([past, renewal, inForce], now)?.id).toBe('now');
+	});
+
+	test('falls back to the latest term when none is in force', () => {
+		expect(getCurrentTerm([past, renewal], now)?.id).toBe('next');
+		expect(getCurrentTerm([], now)).toBeUndefined();
+	});
+});
+
 describe('termPremiumShares', () => {
 	const base: InsuranceTerm = {
 		id: 't',
@@ -368,23 +387,22 @@ describe('termPremiumShares', () => {
 		expect(termPremiumShares({ ...base, premiumSplit: null }, ['a', 'b'])?.custom).toBe(false);
 	});
 
-	test('fixed and percentage splits give each vehicle its own share', () => {
-		const fixed = {
-			method: 'absolute' as const,
-			allocations: [
-				{ vehicleId: 'b', amount: 360 },
-				{ vehicleId: 'a', amount: 640 }
-			]
-		};
-		expect(amounts({ ...base, premiumSplit: fixed })).toEqual([640, 360]);
+	test('a custom split shows exactly what each vehicle was charged', () => {
 		const pct = {
 			method: 'percentage' as const,
 			allocations: [
-				{ vehicleId: 'a', percentage: 25 },
-				{ vehicleId: 'b', percentage: 75 }
+				{ vehicleId: 'a', percentage: 50 },
+				{ vehicleId: 'b', percentage: 50 }
 			]
 		};
-		expect(amounts({ ...base, premiumSplit: pct })).toEqual([250, 750]);
+		const premiumShares = [
+			{ vehicleId: 'b', amount: 500.01 },
+			{ vehicleId: 'a', amount: 500 }
+		];
+		const term = { ...base, totalCost: 1000.01, premiumSplit: pct, premiumShares };
+		expect(amounts(term)).toEqual([500, 500.01]);
+		expect(termPremiumShares(term, ['a', 'b'])?.custom).toBe(true);
+		expect(amounts({ ...base, premiumSplit: pct })).toBeUndefined();
 	});
 
 	test('nothing to show for one vehicle, no premium, or a viewer without split data', () => {

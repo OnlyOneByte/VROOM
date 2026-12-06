@@ -301,5 +301,27 @@ describe('an insurance term premium split by Fixed $ or %', () => {
     expect(res.status, JSON.stringify(body)).toBe(200);
     expect(body.data[0]?.terms[0]).toBeDefined();
     expect(body.data[0]?.terms[0]).not.toHaveProperty('premiumSplit');
+    expect(body.data[0]?.terms[0]).not.toHaveProperty('premiumShares');
+  });
+
+  test('each car reads back the exact premium it was charged, cent for cent', async () => {
+    const { body } = await createPolicy({
+      totalCost: 1000.01,
+      splitConfig: {
+        method: 'percentage',
+        allocations: [
+          { vehicleId: carA, percentage: 50 },
+          { vehicleId: carB, percentage: 50 },
+        ],
+      },
+    });
+    const term = body.data.terms[0] as Term & { premiumShares: unknown };
+    const stored = Object.entries(await amounts(term.id)).map(([vehicleId, minor]) => ({
+      vehicleId,
+      amount: minor / 100,
+    }));
+
+    expect(stored.reduce((sum, s) => sum + s.amount * 100, 0)).toBe(100_001);
+    expect(term.premiumShares).toEqual(stored);
   });
 });

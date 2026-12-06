@@ -85,20 +85,15 @@ export function termPremiumShares(
 ): { custom: boolean; shares: { vehicleId: string; amount: number }[] } | undefined {
 	const total = termFigures(term).total;
 	if (term.premiumSplit === undefined || vehicleIds.length < 2 || !total) return undefined;
-	const split = term.premiumSplit;
-	if (split?.method === 'absolute') {
-		const byId = new Map(split.allocations.map(a => [a.vehicleId, a.amount]));
+	const custom = term.premiumSplit != null && term.premiumSplit.method !== 'even';
+	const stored = new Map(term.premiumShares?.map(s => [s.vehicleId, s.amount]));
+	if (vehicleIds.every(id => stored.has(id))) {
 		return {
-			custom: true,
-			shares: vehicleIds.map(id => ({ vehicleId: id, amount: byId.get(id) ?? 0 }))
+			custom,
+			shares: vehicleIds.map(id => ({ vehicleId: id, amount: stored.get(id) ?? 0 }))
 		};
 	}
-	if (split?.method === 'percentage') {
-		const byId = new Map(split.allocations.map(a => [a.vehicleId, a.percentage]));
-		const amount = (id: string) =>
-			fromMinor(Math.round((toMinor(total) * (byId.get(id) ?? 0)) / 100));
-		return { custom: true, shares: vehicleIds.map(id => ({ vehicleId: id, amount: amount(id) })) };
-	}
+	if (custom) return undefined;
 	const even = evenSplitAmounts(total, vehicleIds.length);
 	return {
 		custom: false,
@@ -152,6 +147,22 @@ export function getLatestTerm(terms: InsuranceTerm[]): InsuranceTerm | undefined
 	return latest;
 }
 
+const hasTermStarted = (term: InsuranceTerm, now: Date) =>
+	getDaysRemaining(term.startDate, now) <= 0;
+
+function termInForce(terms: InsuranceTerm[], now: Date): InsuranceTerm | undefined {
+	return sortTermsByEndDateDesc(
+		terms.filter(t => hasTermStarted(t, now) && !hasTermEnded(t, now))
+	)[0];
+}
+
+export function getCurrentTerm(
+	terms: InsuranceTerm[],
+	now: Date = new Date()
+): InsuranceTerm | undefined {
+	return termInForce(terms, now) ?? getLatestTerm(terms);
+}
+
 export function splitTermsByToday(
 	terms: InsuranceTerm[],
 	now: Date = new Date()
@@ -161,9 +172,9 @@ export function splitTermsByToday(
 	upcoming: InsuranceTerm | undefined;
 	others: InsuranceTerm[];
 } {
-	const started = (t: InsuranceTerm) => getDaysRemaining(t.startDate, now) <= 0;
+	const started = (t: InsuranceTerm) => hasTermStarted(t, now);
 	const byStart = (a: InsuranceTerm, b: InsuranceTerm) => a.startDate.localeCompare(b.startDate);
-	const inForce = sortTermsByEndDateDesc(terms.filter(t => started(t) && !hasTermEnded(t, now)))[0];
+	const inForce = termInForce(terms, now);
 	const future = terms.filter(t => !started(t)).sort(byStart);
 	const shown = inForce ?? future[0] ?? getLatestTerm(terms);
 	return {
