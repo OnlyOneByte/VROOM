@@ -139,11 +139,12 @@ describe('the app registry', () => {
     expect(idle, 'Use these in a route or a can() check, or mark them planned').toEqual([]);
   });
 
-  test('exactly the loan, insurance and all-driver reads are sensitive', () => {
+  test('exactly the loan, insurance, all-driver and location reads are sensitive', () => {
     expect(ids((d) => d.sensitive).sort()).toEqual([
       'vehicle.driver_stats.read',
       'vehicle.financing.read',
       'vehicle.insurance.read',
+      'vehicle.location.read',
     ]);
   });
 

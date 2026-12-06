@@ -25,6 +25,7 @@ import { zonedDayWindow } from '../../utils/time-zone';
 import { hiddenFinancialsScope } from '../../utils/vehicle-access';
 import { belowInitialMileage, clearlyInOrder } from '../expenses/repository';
 import type { OdometerCheck } from '../expenses/validation';
+import type { WithStoredLocation } from '../location/point';
 
 interface OdometerHistoryEntry {
   odometer: number;
@@ -85,7 +86,7 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
   }
 
   async createChecked(
-    data: NewOdometerEntry,
+    data: WithStoredLocation<NewOdometerEntry>,
     check: (tx: AsyncHandle) => Promise<void>
   ): Promise<OdometerEntry> {
     return this.db.transaction(async (tx) => {
@@ -97,7 +98,7 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
   }
 
   async createIfClearlyInOrder(
-    data: NewOdometerEntry,
+    data: WithStoredLocation<NewOdometerEntry>,
     check: OdometerCheck
   ): Promise<OdometerEntry | null> {
     if (belowInitialMileage(check)) return null;
@@ -116,7 +117,7 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
 
   async updateChecked(
     id: string,
-    data: Partial<NewOdometerEntry>,
+    data: Partial<WithStoredLocation<NewOdometerEntry>>,
     check: (tx: AsyncHandle) => Promise<void>
   ): Promise<OdometerEntry> {
     return this.db.transaction(async (tx) => {

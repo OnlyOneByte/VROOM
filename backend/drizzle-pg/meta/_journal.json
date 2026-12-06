@@ -148,6 +148,13 @@
       "when": 1796271765457,
       "tag": "0020_v0_2_0",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796576518222,
+      "tag": "0021_location_tags",
+      "breakpoints": true
     }
   ]
 }

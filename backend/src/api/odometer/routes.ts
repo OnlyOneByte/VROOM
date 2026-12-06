@@ -29,6 +29,16 @@ import { seesFinancials, vehicleAccess } from '../../utils/vehicle-access';
 import { attributedDriver, memberView } from '../drivers/attribution';
 import { assertOdometerInOrder } from '../expenses/repository';
 import type { OdometerCheck } from '../expenses/validation';
+import {
+  authoredCoordinates,
+  latE6Schema,
+  lngE6Schema,
+  PAIR_MESSAGE,
+  POINT_KEYS,
+  pairIsComplete,
+  splitCoordinates,
+  storedCoordinates,
+} from '../location/point';
 import { deleteWithPhotos } from '../photos/photo-service';
 import { reminderTriggerService } from '../reminders/trigger-service';
 import { readingCheck } from './repository';
@@ -49,12 +59,21 @@ export const odometerCreateSchema = z.object({
 
 const timeZoneSchema = z.string().max(64).refine(isValidTimeZone, 'Unknown time zone').optional();
 
-const createBodySchema = odometerCreateSchema.extend({
+const bodyFields = odometerCreateSchema.extend({
   timeZone: timeZoneSchema,
   driverId: z.string().min(1).max(64).nullish(),
+  location: z.string().max(200).nullish(),
+  latE6: latE6Schema.nullish(),
+  lngE6: lngE6Schema.nullish(),
 });
 
-const updateSchema = createBodySchema.partial();
+const pointRefine = (data: { latE6?: number | null; lngE6?: number | null }) =>
+  pairIsComplete({ lat: data.latE6, lng: data.lngE6 });
+const POINT_MSG = { message: PAIR_MESSAGE, path: ['latE6'] };
+
+const createBodySchema = bodyFields.refine(pointRefine, POINT_MSG);
+
+const updateSchema = bodyFields.partial().refine(pointRefine, POINT_MSG);
 
 function entryView(c: Context, entry: OdometerEntry) {
   return withActions(
@@ -166,6 +185,8 @@ routes.post(
       odometer: data.odometer,
       recordedAt: data.recordedAt,
       note: data.note ?? null,
+      location: data.location ?? null,
+      ...storedCoordinates(user.id, { latE6: data.latE6, lngE6: data.lngE6 }),
       driverId,
       createdBy: ownerId === user.id ? null : user.id,
     };
@@ -206,7 +227,11 @@ routes.put(
     const existing = await repos().odometer.findById(id);
     if (!existing) throw new NotFoundError('Odometer entry');
 
-    const { timeZone, driverId: requested, ...rest } = data;
+    const { timeZone, driverId: requested, ...edits } = data;
+    const { coordinates, rest: fields } = splitCoordinates(edits, POINT_KEYS);
+    const actorId = c.get('user').id;
+    const authored = authoredCoordinates(existing, actorId, coordinates);
+    const rest = { ...fields, ...storedCoordinates(actorId, authored) };
     const driverId = await attributedDriver(c, existing.vehicleId, requested, existing.driverId);
     const changes = driverId === undefined ? rest : { ...rest, driverId };
     const odometer = changes.odometer ?? existing.odometer;
