@@ -179,6 +179,21 @@ describe('DateRangePicker month and year', () => {
 		expect((yearSelect() as HTMLSelectElement).value).toBe('1975');
 	});
 
+	test('with two months shown, December of the last year shows November and December', async () => {
+		render(DateRangePicker, { props: { id: 'late' } });
+		await fireEvent.click(document.getElementById('late') as Element);
+		const grids = await screen.findAllByRole('grid', {}, { timeout: 5000 });
+		expect(grids).toHaveLength(2);
+		const lastYear = new Date().getFullYear() + 1;
+		await fireEvent.change(yearSelect(), { target: { value: String(lastYear) } });
+		await fireEvent.change(monthSelect(), { target: { value: '12' } });
+		await showsDay(`${lastYear}-11-15`);
+		await showsDay(`${lastYear}-12-15`);
+		expect(
+			document.querySelector(`[data-bits-day][data-value="${lastYear + 1}-01-15"]`)
+		).toBeNull();
+	});
+
 	test('has named, bounded selects and keeps six weeks across months', async () => {
 		render(DateRangePicker, {
 			props: { startValue: '2026-02-03', endValue: '2026-02-09', id: 'span' }
