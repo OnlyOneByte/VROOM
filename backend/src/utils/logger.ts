@@ -24,9 +24,22 @@ interface SerializedError {
 }
 
 // message and stack are non-enumerable, so JSON.stringify would otherwise render an Error as {}.
+function queryOnlyMessage(error: Error): string {
+  const { query } = error as { query?: unknown };
+  return typeof query === 'string' && 'params' in error ? `Failed query: ${query}` : error.message;
+}
+
+function stackWithMessage(error: Error, message: string): string | undefined {
+  if (!error.stack || message === error.message) return error.stack;
+  const frames = error.stack.indexOf('\n    at ');
+  return frames < 0 ? undefined : `${error.name}: ${message}${error.stack.slice(frames)}`;
+}
+
 function serializeError(error: Error, depth: number): SerializedError {
-  const serialized: SerializedError = { name: error.name, message: error.message };
-  if (error.stack) serialized.stack = error.stack;
+  const message = queryOnlyMessage(error);
+  const serialized: SerializedError = { name: error.name, message };
+  const stack = stackWithMessage(error, message);
+  if (stack) serialized.stack = stack;
   if (error.cause !== undefined) serialized.cause = serializeCause(error.cause, depth);
   return serialized;
 }
@@ -55,7 +68,7 @@ function serializeLogValue(key: string, value: unknown): unknown {
   return value;
 }
 
-const BOUND_QUERY_VALUES = /params: (?:[^\n"\\]|\\[^n])*/g;
+const BOUND_QUERY_VALUES = /params: [\s\S]*?(?=\\n {4}at |\n {4}at |(?<!\\)"|$)/g;
 
 function withoutBoundValues(line: string): string {
   return line.replace(BOUND_QUERY_VALUES, 'params: [redacted]');

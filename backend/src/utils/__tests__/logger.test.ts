@@ -146,6 +146,23 @@ describe('logger context serialization', () => {
     expect(line).toContain('logger.test.ts');
   });
 
+  test('a multi-line value bound before a point does not end the redaction', () => {
+    const query = 'update expenses set description = $1, lat_e6 = $2';
+    const values = ['Oil change\nat the dealer', 47_606_213];
+    const failed = Object.assign(new Error(`Failed query: ${query}\nparams: ${values}`), {
+      query,
+      params: values,
+    });
+    const raw = new Error(`Failed query: ${query}\nparams: ${values}`);
+    const line = captureLine('error', () => logger.error('Request failed', { error: failed }));
+    const plain = captureLine('error', () => logger.error(`Request failed: ${raw.message}`));
+    for (const written of [line, plain]) {
+      expect(written).not.toMatch(/47606213|dealer/);
+      expect(written).toContain('update expenses set description');
+    }
+    expect(line).toContain('logger.test.ts');
+  });
+
   test('a context-free call logs just the message', () => {
     const line = captureLine('info', () => logger.info('Sync worker started'));
     expect(line).toEndWith('Sync worker started');
