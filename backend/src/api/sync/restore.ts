@@ -838,7 +838,7 @@ class RestoreService {
       reminder: reminderOk,
       insurance_term: termOk,
     };
-    const precision = currentPrefs?.locationPrecision ?? 'exact';
+    const precision = currentPrefs?.locationEnabled ? currentPrefs.locationPrecision : null;
     const located = <T extends Record<string, unknown>>(
       rows: T[],
       pairs: readonly (readonly [string, string])[]

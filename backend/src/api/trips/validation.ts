@@ -41,6 +41,18 @@ const pointsRefine = (data: TripPoints): boolean =>
 
 const POINTS_MSG = { message: PAIR_MESSAGE, path: ['startLatE6'] };
 
+const bothEndsRefine = (data: TripPoints): boolean => {
+  const sent = Object.keys(tripPointFields).filter(
+    (key) => data[key as keyof TripPoints] !== undefined
+  );
+  return sent.length === 0 || sent.length === 4;
+};
+
+const BOTH_ENDS_MSG = {
+  message: 'Send the start and end points together when changing either',
+  path: ['startLatE6'],
+};
+
 const tripOdometer = (field: string) =>
   z
     .number()
@@ -86,4 +98,5 @@ export const updateTripSchema = z
     ...tripPointFields,
   })
   .refine(startEndRefine, REFINE_MSG)
-  .refine(pointsRefine, POINTS_MSG);
+  .refine(pointsRefine, POINTS_MSG)
+  .refine(bothEndsRefine, BOTH_ENDS_MSG);

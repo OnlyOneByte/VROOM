@@ -30,6 +30,7 @@ import { attributedDriver, memberView } from '../drivers/attribution';
 import { assertOdometerInOrder } from '../expenses/repository';
 import type { OdometerCheck } from '../expenses/validation';
 import {
+  authoredCoordinates,
   latE6Schema,
   lngE6Schema,
   PAIR_MESSAGE,
@@ -228,7 +229,9 @@ routes.put(
 
     const { timeZone, driverId: requested, ...edits } = data;
     const { coordinates, rest: fields } = splitCoordinates(edits, POINT_KEYS);
-    const rest = { ...fields, ...storedCoordinates(c.get('user').id, coordinates) };
+    const actorId = c.get('user').id;
+    const authored = authoredCoordinates(existing, actorId, coordinates);
+    const rest = { ...fields, ...storedCoordinates(actorId, authored) };
     const driverId = await attributedDriver(c, existing.vehicleId, requested, existing.driverId);
     const changes = driverId === undefined ? rest : { ...rest, driverId };
     const odometer = changes.odometer ?? existing.odometer;

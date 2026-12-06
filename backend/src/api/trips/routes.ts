@@ -22,7 +22,12 @@ import { convertDistance } from '../../utils/unit-conversions';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { readableVehiclesAtCheck, vehicleAccess } from '../../utils/vehicle-access';
 import { attributedDriver, hideDriverFields } from '../drivers/attribution';
-import { splitCoordinates, storedCoordinates, TRIP_POINT_KEYS } from '../location/point';
+import {
+  authoredCoordinates,
+  splitCoordinates,
+  storedCoordinates,
+  TRIP_POINT_KEYS,
+} from '../location/point';
 import { withoutHiddenLocation } from '../location/visibility';
 import { createTrip, deleteTrip, updateTrip } from './service';
 import {
@@ -203,7 +208,9 @@ routes.put(
     const existing = await tripOf(id);
     const { driverId: requested, ...edits } = data;
     const { coordinates, rest } = splitCoordinates(edits, TRIP_POINT_KEYS);
-    const changes = { ...rest, ...storedCoordinates(c.get('user').id, coordinates) };
+    const actorId = c.get('user').id;
+    const authored = authoredCoordinates(existing, actorId, coordinates);
+    const changes = { ...rest, ...storedCoordinates(actorId, authored) };
     const driverId = await attributedDriver(c, existing.vehicleId, requested, existing.driverId);
 
     const updated = await updateTrip(

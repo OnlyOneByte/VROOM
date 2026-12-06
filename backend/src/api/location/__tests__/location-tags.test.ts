@@ -164,6 +164,43 @@ describe('location tags are stored only on opt-in, at the account precision', ()
   });
 });
 
+describe('trip points', () => {
+  test('an edit sends both ends together, and the precision follows the points', async () => {
+    await settings(ctx.authed, { locationEnabled: true, locationPrecision: 'city' });
+    const trip = await ok<{ id: string }>(
+      ctx.authed('POST', '/api/v1/trips', {
+        vehicleId,
+        startOdometer: 1000,
+        endOdometer: 1010,
+        purpose: 'personal',
+        tripDate: DATE,
+        startLatE6: POINT.latE6,
+        startLngE6: POINT.lngE6,
+        endLatE6: POINT.latE6,
+        endLngE6: POINT.lngE6,
+      }),
+      201
+    );
+    const path = `/api/v1/trips/${trip.id}`;
+    const oneEnd = await ctx.authed('PUT', path, { startLatE6: null, startLngE6: null });
+    expect(oneEnd.status).toBe(400);
+
+    const edited = await ok<Record<string, unknown>>(
+      ctx.authed('PUT', path, {
+        startLatE6: null,
+        startLngE6: null,
+        endLatE6: POINT.latE6,
+        endLngE6: POINT.lngE6,
+      })
+    );
+    expect(edited).toMatchObject({
+      startLatE6: null,
+      endLatE6: 47_600_000,
+      locPrecision: 'city',
+    });
+  });
+});
+
 describe('people a car is shared with', () => {
   let member: Invitee;
 
@@ -195,6 +232,25 @@ describe('people a car is shared with', () => {
     const other = await createInvitee(ctx, 'loc-other');
     await other.acceptShare(vehicleId, 'viewer');
     expect((await readExpense(other.request, mine.id)).latE6).toBeNull();
+  });
+
+  test("can't set or clear a point on an entry someone else added", async () => {
+    const owners = await addExpense(ctx.authed);
+    const plain = await addExpense(ctx.authed, {});
+    const edit = (id: string, body: Record<string, unknown>) =>
+      ok<Located>(member.request('PUT', `/api/v1/expenses/${id}`, body));
+
+    await edit(owners.id, { latE6: null, lngE6: null, description: 'Edited' });
+    await edit(plain.id, { ...POINT, description: 'Edited' });
+
+    expect(pointOf(await readExpense(ctx.authed, owners.id))).toEqual({
+      ...POINT,
+      locPrecision: 'exact',
+    });
+    expect((await readExpense(ctx.authed, plain.id)).latE6).toBeNull();
+    expect((await readExpense(ctx.authed, plain.id)) as unknown).toMatchObject({
+      description: 'Edited',
+    });
   });
 
   test('see points once the owner grants it, in lists, readings and trips too', async () => {

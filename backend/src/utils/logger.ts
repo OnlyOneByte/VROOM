@@ -55,6 +55,12 @@ function serializeLogValue(key: string, value: unknown): unknown {
   return value;
 }
 
+const BOUND_QUERY_VALUES = /params: (?:[^\n"\\]|\\[^n])*/g;
+
+function withoutBoundValues(line: string): string {
+  return line.replace(BOUND_QUERY_VALUES, 'params: [redacted]');
+}
+
 function stringifyContext(context: LogContext): string {
   try {
     return JSON.stringify(context, serializeLogValue);
@@ -87,7 +93,7 @@ class Logger {
   private formatMessage(level: string, message: string, context?: LogContext): string {
     const timestamp = new Date().toISOString();
     const contextStr = context ? ` ${stringifyContext(context)}` : '';
-    return `[${timestamp}] [${level.toUpperCase()}] ${message}${contextStr}`;
+    return withoutBoundValues(`[${timestamp}] [${level.toUpperCase()}] ${message}${contextStr}`);
   }
 
   error(message: string, context?: LogContext): void {

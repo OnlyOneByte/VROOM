@@ -135,6 +135,17 @@ describe('logger context serialization', () => {
     expect(context.trip[0]).toEqual({ startLatE6: '[redacted]', endLngE6: '[redacted]' });
   });
 
+  test('values bound to a failed query are never written', () => {
+    const failed = new Error(
+      'Failed query: update expenses set lat_e6 = $1 where id = $2\nparams: 47606213,"a \\" b"'
+    );
+    const line = captureLine('error', () => logger.error('Request failed', { error: failed }));
+    expect(line).not.toMatch(/47606213|a \\" b/);
+    expect(line).toContain('params: [redacted]');
+    expect(line).toContain('update expenses set lat_e6');
+    expect(line).toContain('logger.test.ts');
+  });
+
   test('a context-free call logs just the message', () => {
     const line = captureLine('info', () => logger.info('Sync worker started'));
     expect(line).toEndWith('Sync worker started');

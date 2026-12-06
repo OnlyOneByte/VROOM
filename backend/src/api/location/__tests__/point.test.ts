@@ -40,6 +40,19 @@ describe('restoredLocation', () => {
     }
   });
 
+  test('drops every point while the account has location off', () => {
+    const row: Record<string, unknown> = {
+      latE6: 47_606_249,
+      lngE6: -122_332_071,
+      locPrecision: 'exact',
+    };
+    expect(restoredLocation(row, ENTRY_POINT_PAIRS, null)).toEqual({
+      latE6: null,
+      lngE6: null,
+      locPrecision: null,
+    });
+  });
+
   test('a trip keeps whichever end is well formed', () => {
     const trip: Record<string, unknown> = {
       startLatE6: 1_000_000,

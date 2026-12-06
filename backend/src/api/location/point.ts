@@ -69,6 +69,14 @@ export function storedCoordinates<K extends string>(
   return out;
 }
 
+export function authoredCoordinates<K extends string>(
+  row: { userId: string; createdBy?: string | null },
+  actorId: string,
+  coordinates: Partial<Record<K, number | null>>
+): Partial<Record<K, number | null>> {
+  return row.userId === actorId || row.createdBy === actorId ? coordinates : {};
+}
+
 export function splitCoordinates<T extends object, K extends keyof T & string>(
   input: T,
   keys: readonly K[]
@@ -96,15 +104,15 @@ const inRange = (value: unknown, max: number): value is number =>
 export function restoredLocation<T extends Record<string, unknown>>(
   row: T,
   pairs: readonly (readonly [string, string])[],
-  precision: LocationPrecision
+  precision: LocationPrecision | null
 ): T {
   const out: Record<string, unknown> = { ...row };
-  const applied = coarser(precision, row.locPrecision);
+  const applied = coarser(precision ?? 'exact', row.locPrecision);
   let kept = false;
   for (const [latKey, lngKey] of pairs) {
     const lat = row[latKey];
     const lng = row[lngKey];
-    const valid = inRange(lat, LAT_E6_MAX) && inRange(lng, LNG_E6_MAX);
+    const valid = precision !== null && inRange(lat, LAT_E6_MAX) && inRange(lng, LNG_E6_MAX);
     out[latKey] = valid ? coarsenE6(lat, applied) : null;
     out[lngKey] = valid ? coarsenE6(lng, applied) : null;
     kept ||= valid;

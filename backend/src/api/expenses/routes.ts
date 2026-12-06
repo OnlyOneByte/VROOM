@@ -72,6 +72,7 @@ import {
   withoutSplitTotals,
 } from '../drivers/attribution';
 import {
+  authoredCoordinates,
   latE6Schema,
   lngE6Schema,
   PAIR_MESSAGE,
@@ -1292,7 +1293,10 @@ routes.put(
     const payer = await payerChange(c, existingExpense, updateData.vehicleId, requestedPayer);
     const normalizedUpdate = {
       ...clearFuelFieldsIfNotFuel({ ...withoutPayer, ...payer }, finalCategory, finalFuelType),
-      ...storedCoordinates(c.get('user').id, coordinates),
+      ...storedCoordinates(
+        c.get('user').id,
+        authoredCoordinates(existingExpense, c.get('user').id, coordinates)
+      ),
     };
     const odometer = await editedOdometerCheck(existingExpense, {
       vehicleId: updateData.vehicleId ?? existingExpense.vehicleId,
