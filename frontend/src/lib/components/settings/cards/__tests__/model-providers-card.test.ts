@@ -428,6 +428,27 @@ describe('ModelProvidersCard add provider', () => {
 });
 
 describe('ModelProvidersCard edit and delete', () => {
+	test('after editing and cancelling, Add opens a blank form', async () => {
+		getProviders.mockResolvedValue([provider('llm', 'Work Claude')]);
+		render(ModelProvidersCard, { props: { domain: 'llm' } });
+		await settle();
+		await clickEdit('Work Claude');
+		await settle();
+		await type('llm-name', 'Changed');
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		await settle();
+
+		await fireEvent.click(screen.getByTestId('llm-add-provider'));
+		await screen.findByRole('heading', { name: 'Add assistant provider' });
+		await settle();
+
+		expect(input('llm-name')).toHaveValue('');
+		expect(screen.getByTestId('llm-type-trigger')).toHaveTextContent('OpenAI-compatible');
+		expect(screen.getByTestId('llm-type-trigger')).not.toBeDisabled();
+		expect(input('llm-model')).toHaveValue('gpt-4o-mini');
+		expect(input('llm-apiKey')).toHaveAttribute('placeholder', 'Enter API key');
+	});
+
 	test('editing prefills the provider and saves without requiring a new key', async () => {
 		getProviders.mockResolvedValue([provider('llm', 'Work Claude')]);
 		render(ModelProvidersCard, { props: { domain: 'llm' } });
