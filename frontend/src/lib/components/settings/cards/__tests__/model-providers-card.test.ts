@@ -81,7 +81,13 @@ async function openCreate(domain: 'vlm' | 'llm') {
 	const add = document.querySelector<HTMLButtonElement>(`[data-testid="${domain}-add-provider"]`);
 	if (!add) throw new Error('add button missing');
 	await fireEvent.click(add);
+	await screen.findByRole('dialog');
 	await settle();
+}
+
+async function clickEdit(name: string) {
+	await fireEvent.click(screen.getByRole('button', { name: `Edit ${name}` }));
+	await screen.findByRole('dialog');
 }
 
 beforeEach(() => {
@@ -426,7 +432,7 @@ describe('ModelProvidersCard edit and delete', () => {
 		getProviders.mockResolvedValue([provider('llm', 'Work Claude')]);
 		render(ModelProvidersCard, { props: { domain: 'llm' } });
 		await settle();
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit Work Claude' }));
+		await clickEdit('Work Claude');
 		await settle();
 
 		expect(screen.getByText('Edit assistant provider')).toBeInTheDocument();
@@ -451,7 +457,7 @@ describe('ModelProvidersCard edit and delete', () => {
 		getProviders.mockResolvedValue([provider('llm', 'Work Claude')]);
 		render(ModelProvidersCard, { props: { domain: 'llm' } });
 		await settle();
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit Work Claude' }));
+		await clickEdit('Work Claude');
 		await settle();
 		await type('llm-apiKey', ' sk-new ');
 		await fireEvent.click(saveButton('llm'));
@@ -473,7 +479,7 @@ describe('ModelProvidersCard edit and delete', () => {
 		]);
 		render(ModelProvidersCard, { props: { domain: 'llm' } });
 		await settle();
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit Home LM' }));
+		await clickEdit('Home LM');
 		await settle();
 		const remove = screen.getByRole('checkbox', { name: 'Remove the saved API key' });
 		await fireEvent.click(remove);
@@ -500,7 +506,7 @@ describe('ModelProvidersCard edit and delete', () => {
 		]);
 		render(ModelProvidersCard, { props: { domain: 'llm' } });
 		await settle();
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit Home LM' }));
+		await clickEdit('Home LM');
 		await settle();
 		expect(saveButton('llm')).not.toBeDisabled();
 		await type('llm-baseUrl', 'http://nas:8000/v1');
@@ -540,7 +546,7 @@ describe('ModelProvidersCard edit and delete', () => {
 		]);
 		render(ModelProvidersCard, { props: { domain: 'vlm' } });
 		await settle();
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit Local Llava' }));
+		await clickEdit('Local Llava');
 		await settle();
 		expect(input('vlm-baseUrl')).toHaveValue('http://nas:11434/v1');
 		expect(document.getElementById('vlm-apiKey')).toBeNull();
@@ -558,7 +564,7 @@ describe('ModelProvidersCard edit and delete', () => {
 		]);
 		render(ModelProvidersCard, { props: { domain: 'llm' } });
 		await settle();
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit Odd' }));
+		await clickEdit('Odd');
 		await settle();
 		expect(input('llm-model')).toHaveValue('');
 		expect(input('llm-baseUrl')).toHaveValue('');

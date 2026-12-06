@@ -17,7 +17,7 @@
 	import BackupSection from './BackupSection.svelte';
 	import { useGoogleOAuth } from '../use-google-oauth.svelte';
 	import { photosOnlyOnProvider, providerApi } from '#lib/services/provider-api.ts';
-	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
@@ -390,9 +390,23 @@
 		}
 	}
 
+	const confirmDialog = lazyChunk(
+		() => import('#lib/components/common/ConfirmDialog.svelte'),
+		"Couldn't open the delete confirmation"
+	);
+	let confirmLoaded = $state(false);
 	let deleteConfirmOpen = $state(false);
 	let photoLossMessage = $state('');
 	let photoLossConfirmOpen = $state(false);
+
+	const prefetchConfirm = () => void confirmDialog.promise;
+
+	function openConfirm(show: () => void) {
+		confirmDialog.open(() => {
+			confirmLoaded = true;
+			show();
+		});
+	}
 
 	async function handleDelete(force = false) {
 		if (!providerId) return;
@@ -404,7 +418,7 @@
 		} catch (error) {
 			if (photosOnlyOnProvider(error) !== null && error instanceof Error) {
 				photoLossMessage = error.message;
-				photoLossConfirmOpen = true;
+				openConfirm(() => (photoLossConfirmOpen = true));
 				return;
 			}
 			appStore.showError(`Couldn't remove the storage. ${userFacingErrorMessage(error)}`);
@@ -620,7 +634,9 @@
 					<CardContent>
 						<Button
 							variant="outline"
-							onclick={() => (deleteConfirmOpen = true)}
+							onclick={() => openConfirm(() => (deleteConfirmOpen = true))}
+							onpointerenter={prefetchConfirm}
+							onfocus={prefetchConfirm}
 							disabled={isDeleting}
 						>
 							{#if isDeleting}
@@ -638,17 +654,21 @@
 	</div>
 </FormLayout>
 
-<ConfirmDialog
-	bind:open={deleteConfirmOpen}
-	title="Delete {storedName}?"
-	description="VROOM stops backing up here and removes this storage's settings. Your files stay in the storage itself."
-	onConfirm={() => handleDelete()}
-/>
+{#if confirmLoaded}
+	{#await confirmDialog.promise then { default: ConfirmDialog }}
+		<ConfirmDialog
+			bind:open={deleteConfirmOpen}
+			title="Delete {storedName}?"
+			description="VROOM stops backing up here and removes this storage's settings. Your files stay in the storage itself."
+			onConfirm={() => handleDelete()}
+		/>
 
-<ConfirmDialog
-	bind:open={photoLossConfirmOpen}
-	title="Delete {storedName}?"
-	description={photoLossMessage}
-	confirmLabel="Delete anyway"
-	onConfirm={() => handleDelete(true)}
-/>
+		<ConfirmDialog
+			bind:open={photoLossConfirmOpen}
+			title="Delete {storedName}?"
+			description={photoLossMessage}
+			confirmLabel="Delete anyway"
+			onConfirm={() => handleDelete(true)}
+		/>
+	{:catch}{/await}
+{/if}

@@ -1,18 +1,13 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { focusFirstButton, focusFirstProblem } from '#lib/utils/focus.ts';
-	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
+	import { focusFirstButton } from '#lib/utils/focus.ts';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import { Bot, Sparkles, Plus, LoaderCircle, Pencil, Trash2 } from '@lucide/svelte';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import HowItWorks from '#lib/components/common/how-it-works.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Input } from '#lib/components/ui/input/index.ts';
-	import { Label } from '#lib/components/ui/label/index.ts';
-	import * as Select from '#lib/components/ui/select/index.ts';
-	import * as Dialog from '#lib/components/ui/dialog/index.ts';
-	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import {
 		Card,
 		CardAction,
@@ -28,14 +23,6 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { oldestFirst } from '#lib/utils/provider-order.ts';
-	import ProviderFields, {
-		credentialsUpdate,
-		fieldConfig,
-		fieldErrorsFrom,
-		fieldSecrets,
-		fieldsReady,
-		initialFieldValues
-	} from '../ProviderFields.svelte';
 	import { providerCatalog } from '#lib/stores/provider-catalog.svelte.ts';
 	import type { UserProviderInfo } from '#lib/types/index.ts';
 
@@ -100,20 +87,16 @@
 	let error = $state<string | null>(null);
 	let content = $state<HTMLElement | null>(null);
 
-	let dialogOpen = $state(false);
-	let editingId = $state<string | null>(null);
-	let editingConfig = $state<Record<string, unknown> | undefined>(undefined);
-	let editingSecrets = $state<string[] | undefined>(undefined);
-	let formType = $state('');
-	let formDisplayName = $state('');
-	let fieldValues = $state<Record<string, string>>({});
-	let secretValues = $state<Record<string, string>>({});
-	let clearedSecrets = $state<string[]>([]);
-	let fieldErrors = $state<Record<string, string>>({});
-	let dialogFields = $state<HTMLElement | null>(null);
-	let isSaving = $state(false);
-
-	onMount(() => trackPendingSave(() => isSaving));
+	const providerDialog = lazyChunk(
+		() => import('./ModelProviderDialog.svelte'),
+		"Couldn't open the provider form"
+	);
+	const confirmDialog = lazyChunk(
+		() => import('#lib/components/common/ConfirmDialog.svelte'),
+		"Couldn't open the delete confirmation"
+	);
+	let dialogRequest = $state<{ provider: UserProviderInfo | null } | null>(null);
+	let confirmLoaded = $state(false);
 	let deleteConfirmOpen = $state(false);
 	let deletingProvider = $state<UserProviderInfo | null>(null);
 	let deletingProviderLosesKey = $derived(
@@ -152,9 +135,6 @@
 		providers = providers.map(p => (p.id === updated.id ? updated : p));
 	}
 
-	let selectedEntry = $derived(providerTypes.find(t => t.id === formType) ?? providerTypes[0]);
-	let typeLabel = $derived(selectedEntry?.label ?? '');
-
 	async function loadData() {
 		isLoading = true;
 		try {
@@ -176,92 +156,23 @@
 
 	onMount(loadData);
 
-	function openCreate() {
-		editingId = null;
-		editingConfig = undefined;
-		editingSecrets = undefined;
-		formType = providerTypes[0]?.id ?? '';
-		resetFields();
-		formDisplayName = '';
-		dialogOpen = true;
+	function openDialog(provider: UserProviderInfo | null) {
+		providerDialog.open(() => {
+			dialogRequest = { provider };
+		});
 	}
 
-	function openEdit(p: UserProviderInfo) {
-		editingId = p.id;
-		editingConfig = p.config;
-		editingSecrets = p.secretsSet;
-		formType = p.providerType;
-		formDisplayName = p.displayName;
-		resetFields();
-		dialogOpen = true;
-	}
-
-	function resetFields() {
-		fieldValues = selectedEntry ? initialFieldValues(selectedEntry, editingConfig) : {};
-		secretValues = {};
-		clearedSecrets = [];
-		fieldErrors = {};
-	}
-
-	function onTypeChange(v: string | undefined) {
-		if (!v) return;
-		formType = v;
-		if (editingId === null) resetFields();
-	}
-
-	let canSave = $derived(
-		formDisplayName.trim().length > 0 &&
-			!!selectedEntry &&
-			fieldsReady(
-				selectedEntry,
-				fieldValues,
-				secretValues,
-				editingConfig,
-				editingSecrets,
-				clearedSecrets
-			)
-	);
-
-	async function handleSave() {
-		if (!canSave || isSaving || !selectedEntry) return;
-		const entry = selectedEntry;
-		isSaving = true;
-		try {
-			const config = fieldConfig(entry, fieldValues);
-			const credentials = fieldSecrets(entry, secretValues);
-			const changedCredentials = credentialsUpdate(entry, secretValues, clearedSecrets);
-
-			if (editingId === null) {
-				await providerApi.createProvider({
-					domain,
-					providerType: formType,
-					displayName: formDisplayName.trim(),
-					credentials,
-					config
-				});
-				appStore.showSuccess(`${formDisplayName.trim()} added`);
-			} else {
-				await providerApi.updateProvider(editingId, {
-					displayName: formDisplayName.trim(),
-					config,
-					...(changedCredentials && { credentials: changedCredentials })
-				});
-				appStore.showSuccess(`${formDisplayName.trim()} updated`);
-			}
-			dialogOpen = false;
-			await loadData();
-		} catch (e) {
-			fieldErrors = fieldErrorsFrom(e, entry);
-			if (Object.keys(fieldErrors).length > 0) void focusFirstProblem(dialogFields);
-			appStore.showError(`Couldn't save the provider. ${userFacingErrorMessage(e)}`);
-		} finally {
-			isSaving = false;
-		}
-	}
+	const prefetchDialog = () => void providerDialog.promise;
+	const prefetchConfirm = () => void confirmDialog.promise;
+	const openCreate = () => openDialog(null);
+	const openEdit = (p: UserProviderInfo) => openDialog(p);
 
 	function confirmDelete(p: UserProviderInfo) {
-		deletingProvider = p;
-		deleteConfirmOpen = true;
+		confirmDialog.open(() => {
+			confirmLoaded = true;
+			deletingProvider = p;
+			deleteConfirmOpen = true;
+		});
 	}
 
 	async function handleDelete() {
@@ -313,7 +224,13 @@
 	<CardHeader class="max-sm:flex max-sm:flex-col max-sm:items-stretch">
 		<CardTitle level={2} id="{copy.anchor}-title" class="text-base">{copy.title}</CardTitle>
 		<CardAction class="max-sm:order-2 max-sm:mt-1 max-sm:self-start">
-			<Button variant="outline" onclick={openCreate} data-testid="{domain}-add-provider">
+			<Button
+				variant="outline"
+				onclick={openCreate}
+				onpointerenter={prefetchDialog}
+				onfocus={prefetchDialog}
+				data-testid="{domain}-add-provider"
+			>
 				<Plus aria-hidden="true" />
 				{copy.addLabel}
 			</Button>
@@ -415,6 +332,8 @@
 									class="size-10"
 									aria-label="Edit {provider.displayName}"
 									onclick={() => openEdit(provider)}
+									onpointerenter={prefetchDialog}
+									onfocus={prefetchDialog}
 								>
 									<Pencil class="h-4 w-4" aria-hidden="true" />
 								</Button>
@@ -424,6 +343,8 @@
 									class="size-10"
 									aria-label="Delete {provider.displayName}"
 									onclick={() => confirmDelete(provider)}
+									onpointerenter={prefetchConfirm}
+									onfocus={prefetchConfirm}
 								>
 									<Trash2 class="h-4 w-4 text-destructive" aria-hidden="true" />
 								</Button>
@@ -442,85 +363,29 @@
 	</CardContent>
 </Card>
 
-<Dialog.Root bind:open={dialogOpen}>
-	<Dialog.Content class="sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title>{editingId === null ? 'Add' : 'Edit'} {copy.noun}</Dialog.Title>
-			<Dialog.Description>{copy.dialogNote}</Dialog.Description>
-		</Dialog.Header>
+{#if dialogRequest}
+	{#await providerDialog.promise then { default: ModelProviderDialog }}
+		<ModelProviderDialog
+			request={dialogRequest}
+			{domain}
+			noun={copy.noun}
+			note={copy.dialogNote}
+			namePlaceholder={copy.namePlaceholder}
+			{providerTypes}
+			onSaved={loadData}
+		/>
+	{:catch}{/await}
+{/if}
 
-		<div class="space-y-4 py-2" bind:this={dialogFields}>
-			<div class="space-y-2">
-				<Label for="{domain}-type">Provider</Label>
-				<Select.Root
-					type="single"
-					value={formType}
-					onValueChange={onTypeChange}
-					disabled={editingId !== null}
-				>
-					<Select.Trigger id="{domain}-type" class="w-full" data-testid="{domain}-type-trigger">
-						{typeLabel}
-					</Select.Trigger>
-					<Select.Content>
-						{#each providerTypes as t (t.id)}
-							<Select.Item value={t.id} label={t.label}>{t.label}</Select.Item>
-						{/each}
-					</Select.Content>
-				</Select.Root>
-			</div>
-
-			<div class="space-y-2">
-				<div class="flex items-baseline gap-1">
-					<Label for="{domain}-name">Display name</Label>
-					<span class="text-sm text-muted-foreground" aria-hidden="true">*</span>
-				</div>
-				<Input
-					id="{domain}-name"
-					bind:value={formDisplayName}
-					placeholder={copy.namePlaceholder}
-					required
-				/>
-			</div>
-
-			{#if selectedEntry}
-				<ProviderFields
-					idPrefix={domain}
-					spec={selectedEntry}
-					stored={editingConfig}
-					savedSecrets={editingSecrets}
-					bind:values={fieldValues}
-					bind:secretValues
-					bind:clearedSecrets
-					errors={fieldErrors}
-				/>
-			{/if}
-		</div>
-
-		<Dialog.Footer>
-			<Button variant="outline" onclick={() => (dialogOpen = false)} disabled={isSaving}>
-				Cancel
-			</Button>
-			<Button
-				onclick={handleSave}
-				disabled={!canSave || isSaving}
-				data-testid="{domain}-save-provider"
-			>
-				{#if isSaving}
-					<LoaderCircle class="animate-spin" aria-hidden="true" />
-					Saving…
-				{:else}
-					{editingId === null ? 'Add provider' : 'Save'}
-				{/if}
-			</Button>
-		</Dialog.Footer>
-	</Dialog.Content>
-</Dialog.Root>
-
-<ConfirmDialog
-	bind:open={deleteConfirmOpen}
-	title="Delete {copy.noun}?"
-	description={deletingProvider
-		? `"${deletingProvider.displayName}"${deletingProviderLosesKey ? ' and its saved API key' : ''} will be permanently deleted. ${copy.feature} stops using it. This cannot be undone.`
-		: ''}
-	onConfirm={handleDelete}
-/>
+{#if confirmLoaded}
+	{#await confirmDialog.promise then { default: ConfirmDialog }}
+		<ConfirmDialog
+			bind:open={deleteConfirmOpen}
+			title="Delete {copy.noun}?"
+			description={deletingProvider
+				? `"${deletingProvider.displayName}"${deletingProviderLosesKey ? ' and its saved API key' : ''} will be permanently deleted. ${copy.feature} stops using it. This cannot be undone.`
+				: ''}
+			onConfirm={handleDelete}
+		/>
+	{:catch}{/await}
+{/if}
