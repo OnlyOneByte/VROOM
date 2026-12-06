@@ -160,7 +160,7 @@ export function getCurrentTerm(
 	terms: InsuranceTerm[],
 	now: Date = new Date()
 ): InsuranceTerm | undefined {
-	return termInForce(terms, now) ?? getLatestTerm(terms);
+	return splitTermsByToday(terms, now).shown;
 }
 
 export function splitTermsByToday(

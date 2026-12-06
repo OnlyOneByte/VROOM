@@ -39,6 +39,8 @@
 	}: Props = $props();
 
 	const currency = $derived(vehicles[0]?.ownerCurrency);
+	const uid = $props.id();
+	const remainingId = `${uid}-remaining`;
 
 	function vehicleLabel(v: Vehicle): string {
 		return getVehicleDisplayName(v);
@@ -124,8 +126,10 @@
 								const target = e.currentTarget as HTMLInputElement;
 								updateAllocation(vehicle.id, 'amount', parseFloat(target.value) || 0);
 							}}
-							class="text-sm {absoluteMismatch ? 'border-destructive' : ''}"
+							class="text-sm"
 							aria-label="Amount for {vehicleLabel(vehicle)}"
+							aria-invalid={absoluteMismatch || undefined}
+							aria-describedby={absoluteMismatch ? remainingId : undefined}
 						/>
 					</div>
 				{:else if splitMethod === 'percentage'}
@@ -168,7 +172,11 @@
 	</div>
 
 	{#if splitMethod === 'absolute'}
-		<div class="flex items-center justify-between text-sm" data-testid="split-remaining">
+		<div
+			id={remainingId}
+			class="flex items-center justify-between text-sm"
+			data-testid="split-remaining"
+		>
 			<span class={absoluteMismatch ? 'text-destructive' : 'text-muted-foreground'}>
 				{remaining < 0 ? 'Over by' : 'Remaining'}
 			</span>
