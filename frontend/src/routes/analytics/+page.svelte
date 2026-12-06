@@ -217,11 +217,17 @@
 	);
 	let showTabs = $derived(quickStats ? quickStats.vehicleCount > 0 || !!vehicleIds : !!error);
 	let tabErrors = $state(0);
-	let outage = $derived(!!error && tabErrors > 0);
+	let retrying = $state(false);
+	let outage = $derived(!!error && (tabErrors > 0 || retrying));
 	let retries = $state(0);
 	async function retryAll() {
+		retrying = true;
 		retries += 1;
-		await loadSummary();
+		try {
+			await loadSummary();
+		} finally {
+			retrying = false;
+		}
 	}
 	let fuelStats = $derived(summary?.fuelStats ?? null);
 	let fuelAdvanced = $derived(summary?.fuelAdvanced ?? null);
