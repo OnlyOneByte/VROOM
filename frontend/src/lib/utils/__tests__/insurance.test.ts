@@ -363,8 +363,12 @@ describe('getCurrentTerm', () => {
 		expect(getCurrentTerm([past, renewal, inForce], now)?.id).toBe('now');
 	});
 
-	test('falls back to the latest term when none is in force', () => {
-		expect(getCurrentTerm([past, renewal], now)?.id).toBe('next');
+	test('with none in force, picks the term the term list highlights', () => {
+		const later = term('later', '2027-06-01T12:00:00.000Z', '2027-12-01T12:00:00.000Z');
+		const terms = [past, later, renewal];
+		expect(getCurrentTerm(terms, now)?.id).toBe('next');
+		expect(getCurrentTerm(terms, now)).toBe(splitTermsByToday(terms, now).shown);
+		expect(getCurrentTerm([past], now)?.id).toBe('past');
 		expect(getCurrentTerm([], now)).toBeUndefined();
 	});
 });
