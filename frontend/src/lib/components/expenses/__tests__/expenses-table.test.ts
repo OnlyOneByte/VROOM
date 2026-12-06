@@ -77,14 +77,6 @@ const SPLIT = [
 	expense({ id: 'split-b', amount: 40, category: 'maintenance', groupId: 'g1' })
 ];
 
-function useLayout(layout: 'compact' | 'wide') {
-	vi.mocked(window.matchMedia).mockReturnValue({
-		matches: layout === 'compact',
-		addEventListener: vi.fn(),
-		removeEventListener: vi.fn()
-	} as unknown as MediaQueryList);
-}
-
 function mountTable(props: Record<string, unknown> = {}) {
 	return render(ExpensesTable, {
 		expenses: STANDALONE,
@@ -94,10 +86,32 @@ function mountTable(props: Record<string, unknown> = {}) {
 	});
 }
 
-function desktopAmounts(container: HTMLElement): string[] {
-	return [...container.querySelectorAll('tbody tr')].map(
-		tr => tr.textContent?.match(/\$[\d,]+\.\d\d/)?.[0] ?? ''
-	);
+function expenseRows(container: HTMLElement): HTMLElement[] {
+	return [...container.querySelectorAll<HTMLElement>('[data-testid="expense-row"]')];
+}
+
+function rowAmounts(container: HTMLElement): string[] {
+	return expenseRows(container).map(row => row.textContent?.match(/\$[\d,]+\.\d\d/)?.[0] ?? '');
+}
+
+async function rowActions(container: HTMLElement) {
+	const actions: { edit: boolean; delete: boolean }[] = [];
+	for (const row of expenseRows(container)) {
+		const toggle = row.querySelector<HTMLElement>('button[aria-expanded]');
+		if (toggle) await fireEvent.click(toggle);
+		actions.push({
+			edit: within(row).queryByRole('link', { name: /^Edit$/ }) !== null,
+			delete: within(row).queryByRole('button', { name: /^Delete$/ }) !== null
+		});
+		if (toggle) await fireEvent.click(toggle);
+	}
+	return actions;
+}
+
+async function deleteRow(container: HTMLElement, index: number) {
+	const row = expenseRows(container).at(index)!;
+	await fireEvent.click(row.querySelector<HTMLElement>('button[aria-expanded]')!);
+	await fireEvent.click(within(row).getByRole('button', { name: /^Delete$/ }));
 }
 
 async function clickSort(name: 'Date' | 'Amount') {
@@ -136,7 +150,6 @@ beforeEach(() => {
 	appStore.clearToastDismissals();
 	deleteExpense.mockResolvedValue();
 	deleteSplitExpense.mockResolvedValue();
-	useLayout('wide');
 });
 
 describe('ExpensesTable empty state', () => {
@@ -179,17 +192,17 @@ describe('ExpensesTable local sorting', () => {
 	test('defaults to newest first', () => {
 		const { container } = mountTable();
 
-		expect(desktopAmounts(container)).toEqual(['$75.00', '$300.00', '$15.00']);
+		expect(rowAmounts(container)).toEqual(['$75.00', '$300.00', '$15.00']);
 	});
 
 	test('sorting by amount goes largest first, then flips on a second click', async () => {
 		const { container } = mountTable();
 
 		await clickSort('Amount');
-		expect(desktopAmounts(container)).toEqual(['$300.00', '$75.00', '$15.00']);
+		expect(rowAmounts(container)).toEqual(['$300.00', '$75.00', '$15.00']);
 
 		await clickSort('Amount');
-		expect(desktopAmounts(container)).toEqual(['$15.00', '$75.00', '$300.00']);
+		expect(rowAmounts(container)).toEqual(['$15.00', '$75.00', '$300.00']);
 	});
 
 	test('clicking Date while sorted by date flips to oldest first', async () => {
@@ -197,11 +210,10 @@ describe('ExpensesTable local sorting', () => {
 
 		await clickSort('Date');
 
-		expect(desktopAmounts(container)).toEqual(['$15.00', '$300.00', '$75.00']);
+		expect(rowAmounts(container)).toEqual(['$15.00', '$300.00', '$75.00']);
 	});
 
 	test('the compact list sorts the same way', async () => {
-		useLayout('compact');
 		mountTable();
 
 		await clickSort('Amount');
@@ -215,12 +227,12 @@ describe('ExpensesTable server-controlled sorting', () => {
 	test('reports the next sort instead of reordering rows itself', async () => {
 		const onSortChange = vi.fn();
 		const { container } = mountTable({ onSortChange });
-		const before = desktopAmounts(container);
+		const before = rowAmounts(container);
 
 		await clickSort('Amount');
 
 		expect(onSortChange).toHaveBeenCalledWith('amount', 'desc');
-		expect(desktopAmounts(container)).toEqual(before);
+		expect(rowAmounts(container)).toEqual(before);
 	});
 
 	test('with no active sort given it treats the list as newest first', async () => {
@@ -251,7 +263,7 @@ describe('ExpensesTable category filter', () => {
 
 		await chooseCategory('Maintenance');
 
-		expect(desktopAmounts(container)).toEqual(['$300.00']);
+		expect(rowAmounts(container)).toEqual(['$300.00']);
 	});
 
 	test('reports the choice and keeps every row when the parent owns the filter', async () => {
@@ -264,7 +276,7 @@ describe('ExpensesTable category filter', () => {
 		await chooseCategory('Maintenance');
 
 		expect(onCategoryChange).toHaveBeenCalledWith('maintenance');
-		expect(desktopAmounts(container)).toHaveLength(3);
+		expect(rowAmounts(container)).toHaveLength(3);
 	});
 });
 
@@ -295,49 +307,67 @@ describe('ExpensesTable deleting', () => {
 	const flagged = <T extends { id: string }>(rows: T[], canDelete: (id: string) => boolean) =>
 		rows.map(row => ({ ...row, canDelete: canDelete(row.id) }));
 
-	test("Delete follows each row's canDelete from the server, whatever write access says", () => {
-		mountTable({ canWrite: false, expenses: flagged(STANDALONE, id => id === 'mid') });
+	test("Delete follows each row's canDelete from the server, whatever write access says", async () => {
+		const { container } = mountTable({
+			canWrite: false,
+			expenses: flagged(STANDALONE, id => id === 'mid')
+		});
 
-		expect(screen.getAllByRole('button', { name: 'Delete expense' })).toHaveLength(1);
+		const actions = await rowActions(container);
+		expect(actions.map(a => a.delete)).toEqual([false, true, false]);
 	});
 
-	test('a split group offers Delete only when every leg says it may be deleted', () => {
-		mountTable({ expenses: [...STANDALONE, ...flagged(SPLIT, id => id !== 'split-b')] });
+	test('a split group offers Delete only when every leg says it may be deleted', async () => {
+		const { container } = mountTable({
+			expenses: [...STANDALONE, ...flagged(SPLIT, id => id !== 'split-b')]
+		});
 
-		expect(screen.getAllByRole('button', { name: 'Delete expense' })).toHaveLength(3);
+		const actions = await rowActions(container);
+		expect(actions.filter(a => a.delete)).toHaveLength(3);
 	});
 
-	test('a split group whose legs may all be deleted offers Delete', () => {
-		mountTable({ expenses: [...STANDALONE, ...flagged(SPLIT, () => true)] });
+	test('a split group whose legs may all be deleted offers Delete', async () => {
+		const { container } = mountTable({ expenses: [...STANDALONE, ...flagged(SPLIT, () => true)] });
 
-		expect(screen.getAllByRole('button', { name: 'Delete expense' })).toHaveLength(4);
+		const actions = await rowActions(container);
+		expect(actions.filter(a => a.delete)).toHaveLength(4);
 	});
 
-	test('a split leg the server sent no flags for keeps Edit, which opens the split with exact flags, but offers no Delete', () => {
+	test('a split leg the server sent no flags for keeps Edit, which opens the split with exact flags, but offers no Delete', async () => {
 		const unflagged = SPLIT.map(({ canEdit: _edit, canDelete: _delete, ...leg }) => leg);
-		mountTable({ expenses: [...STANDALONE, ...unflagged] });
+		const { container } = mountTable({ expenses: [...STANDALONE, ...unflagged] });
 
-		expect(screen.getAllByRole('button', { name: 'Delete expense' })).toHaveLength(3);
-		expect(screen.getByRole('link', { name: 'Edit split expense' })).toBeInTheDocument();
+		const actions = await rowActions(container);
+		expect(actions.filter(a => a.delete)).toHaveLength(3);
+		expect(actions.filter(a => a.edit)).toHaveLength(4);
+
+		const split = expenseRows(container).find(row => row.textContent?.includes('Split'))!;
+		await fireEvent.click(split.querySelector<HTMLElement>('button[aria-expanded]')!);
+		expect(
+			within(split)
+				.getByRole('link', { name: /^Edit$/ })
+				.getAttribute('href')
+		).toMatch(/^\/expenses\/split-[ab]\/edit/);
 	});
 
-	test("Edit follows each row's canEdit from the server", () => {
-		mountTable({
+	test("Edit follows each row's canEdit from the server", async () => {
+		const { container } = mountTable({
 			canWrite: false,
 			expenses: STANDALONE.map(row => ({ ...row, canEdit: row.id === 'mid' }))
 		});
 
-		expect(screen.getAllByRole('link', { name: 'Edit expense' })).toHaveLength(1);
+		const actions = await rowActions(container);
+		expect(actions.map(a => a.edit)).toEqual([false, true, false]);
 	});
 
 	test('a confirmed delete hides the row at once and offers Undo, with no DELETE sent yet', async () => {
 		const onDelete = vi.fn(async () => {});
 		const { container } = mountTable({ onDelete });
 
-		await fireEvent.click(screen.getAllByRole('button', { name: 'Delete expense' })[0]!);
+		await deleteRow(container, 0);
 		await confirmDeleteIn();
 
-		await waitFor(() => expect(desktopAmounts(container)).toEqual(['$300.00', '$15.00']));
+		await waitFor(() => expect(rowAmounts(container)).toEqual(['$300.00', '$15.00']));
 		expect(notificationMessages()).toEqual([expect.stringMatching(/^Deleted “.+”$/)]);
 		expect(deleteExpense).not.toHaveBeenCalled();
 		expect(onDelete).not.toHaveBeenCalled();
@@ -346,23 +376,23 @@ describe('ExpensesTable deleting', () => {
 
 	test('Undo puts the row back and no DELETE is ever sent', async () => {
 		const { container } = mountTable();
-		await fireEvent.click(screen.getAllByRole('button', { name: 'Delete expense' })[0]!);
+		await deleteRow(container, 0);
 		await confirmDeleteIn();
-		await waitFor(() => expect(desktopAmounts(container)).toHaveLength(2));
+		await waitFor(() => expect(rowAmounts(container)).toHaveLength(2));
 
 		appStore.notifications.at(-1)?.action?.onClick();
 
-		await waitFor(() => expect(desktopAmounts(container)).toHaveLength(3));
+		await waitFor(() => expect(rowAmounts(container)).toHaveLength(3));
 		expect(deleteExpense).not.toHaveBeenCalled();
 	});
 
 	test('deleting a split group hides every portion of it', async () => {
 		const { container } = mountTable({ expenses: [...SPLIT, NEW_MEDIUM] });
 
-		await fireEvent.click(screen.getAllByRole('button', { name: 'Delete expense' }).at(-1)!);
+		await deleteRow(container, -1);
 		await confirmDeleteIn();
 
-		await waitFor(() => expect(desktopAmounts(container)).toEqual(['$75.00']));
+		await waitFor(() => expect(rowAmounts(container)).toEqual(['$75.00']));
 	});
 
 	test('a failed split delete shows the group row again with its reason and Retry', async () => {
@@ -386,7 +416,7 @@ describe('ExpensesTable deleting', () => {
 
 		const { container } = mountTable();
 
-		expect(desktopAmounts(container)).toEqual(['$99.00', '$300.00', '$15.00']);
+		expect(rowAmounts(container)).toEqual(['$99.00', '$300.00', '$15.00']);
 	});
 
 	test('a failed edit shows the saved values with its reason, Retry and Edit', async () => {
@@ -396,7 +426,7 @@ describe('ExpensesTable deleting', () => {
 
 		const { container } = mountTable();
 
-		expect(desktopAmounts(container)).toEqual(['$75.00', '$300.00', '$15.00']);
+		expect(rowAmounts(container)).toEqual(['$75.00', '$300.00', '$15.00']);
 		expect(
 			screen.getByText(`Changes not saved: ${UNEXPECTED_FAILURE_MESSAGE}`)
 		).toBeInTheDocument();
@@ -405,7 +435,7 @@ describe('ExpensesTable deleting', () => {
 			'/expenses/new/edit?returnTo=/expenses'
 		);
 		await fireEvent.click(screen.getByRole('button', { name: /^Retry saving changes/ }));
-		await waitFor(() => expect(desktopAmounts(container)[0]).toBe('$99.00'));
+		await waitFor(() => expect(rowAmounts(container)[0]).toBe('$99.00'));
 		expect(updateExpense).toHaveBeenCalledTimes(2);
 	});
 
@@ -435,7 +465,7 @@ describe('ExpensesTable deleting', () => {
 
 		const { container } = mountTable();
 
-		expect(desktopAmounts(container)).toHaveLength(3);
+		expect(rowAmounts(container)).toHaveLength(3);
 		expect(screen.getByText(`Not deleted: ${UNEXPECTED_FAILURE_MESSAGE}`)).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: /^Retry deleting/ })).toBeInTheDocument();
 	});
@@ -458,10 +488,10 @@ describe('ExpensesTable deleting', () => {
 		expect(refused?.toastId).toBe(updated?.toastId);
 		expect(liveRegions(container)).toHaveLength(0);
 
-		await fireEvent.click(screen.getAllByRole('button', { name: 'Delete expense' })[0]!);
+		await deleteRow(container, 0);
 		await confirmDeleteIn();
 
-		await waitFor(() => expect(desktopAmounts(container)).toEqual(['$300.00', '$15.00']));
+		await waitFor(() => expect(rowAmounts(container)).toEqual(['$300.00', '$15.00']));
 		expect(appStore.notifications).toHaveLength(3);
 		expect(appStore.notifications[2]?.message).toMatch(/^Deleted “.+”$/);
 		expect(appStore.notifications[2]?.toastId).not.toBe(updated?.toastId);
@@ -487,17 +517,17 @@ describe('ExpensesTable deleting', () => {
 		expect(liveRegions(container)).toHaveLength(0);
 	});
 
-	test('read-only viewers get no delete controls even when a handler is passed', () => {
-		mountTable({
+	test('read-only viewers get no delete controls even when a handler is passed', async () => {
+		const { container } = mountTable({
 			canWrite: false,
 			expenses: STANDALONE.map(row => ({ ...row, canEdit: false, canDelete: false }))
 		});
 
-		expect(screen.queryByRole('button', { name: 'Delete expense' })).toBeNull();
-		expect(screen.queryByRole('link', { name: 'Edit expense' })).toBeNull();
+		const actions = await rowActions(container);
+		expect(actions.some(a => a.delete || a.edit)).toBe(false);
 	});
 
-	test('in the demo garage rows keep Edit but have no Delete, so no row can vanish', () => {
+	test('in the demo garage rows keep Edit but have no Delete, so no row can vanish', async () => {
 		authStore.setUser({
 			id: 'demo-garage',
 			email: 'demo@example.com',
@@ -509,18 +539,16 @@ describe('ExpensesTable deleting', () => {
 		try {
 			const { container } = mountTable();
 
-			expect(screen.queryByRole('button', { name: 'Delete expense' })).toBeNull();
-			expect(screen.getAllByRole('link', { name: 'Edit expense' })).toHaveLength(3);
-			expect(desktopAmounts(container)).toHaveLength(3);
+			const actions = await rowActions(container);
+			expect(actions).toEqual(Array(3).fill({ edit: true, delete: false }));
+			expect(rowAmounts(container)).toHaveLength(3);
 		} finally {
 			authStore.clearUser();
 		}
 	});
 });
 
-describe('ExpensesTable compact rows', () => {
-	beforeEach(() => useLayout('compact'));
-
+describe('ExpensesTable rows', () => {
 	test('tapping a row reveals its actions and tapping it again hides them', async () => {
 		mountTable();
 		const row = screen.getByRole('button', { name: /Maintenance/ });
@@ -560,7 +588,6 @@ describe('ExpensesTable rows lead with what the user would call the expense', ()
 	];
 
 	test('compact rows put the description first and the category in the meta line', () => {
-		useLayout('compact');
 		mountTable({ expenses: [NAMED, UNNAMED, ...NAMED_SPLIT], showVehicleColumn: true });
 
 		const named = screen.getByText('Arco').closest('button') as HTMLElement;
@@ -577,7 +604,6 @@ describe('ExpensesTable rows lead with what the user would call the expense', ()
 	});
 
 	test("a fill shows the vehicle's unit, or the user's own unit when the vehicle isn't passed", () => {
-		useLayout('compact');
 		const units = vi.spyOn(settingsStore, 'unitPreferences', 'get').mockReturnValue({
 			distanceUnit: 'kilometers',
 			volumeUnit: 'liters',
@@ -601,7 +627,6 @@ describe('ExpensesTable rows lead with what the user would call the expense', ()
 	});
 
 	test("each row with an odometer reading shows it in the car's unit, and rows without one show none", () => {
-		useLayout('compact');
 		const kmCar: Vehicle = {
 			...VEHICLE,
 			unitPreferences: { distanceUnit: 'kilometers', volumeUnit: 'liters', chargeUnit: 'kwh' }
@@ -620,17 +645,6 @@ describe('ExpensesTable rows lead with what the user would call the expense', ()
 		expect(meta('Tyres')).toHaveTextContent(/72,000 km$/);
 		expect(meta('Loan')).not.toHaveTextContent(/\bkm\b|\bmi\b/);
 	});
-
-	test('the desktop table opens each row with the description, falling back to the category', () => {
-		useLayout('wide');
-		const { container } = mountTable({ expenses: [NAMED, UNNAMED, ...NAMED_SPLIT] });
-
-		expect(container.querySelector('thead th')).toHaveTextContent('Description');
-		const firstCells = [...container.querySelectorAll('tbody tr')].map(
-			tr => tr.querySelector('td')?.textContent?.replace(/\s+/g, ' ').trim() ?? ''
-		);
-		expect(firstCells).toEqual(['Arco Main St', 'Maintenance', 'Car wash']);
-	});
 });
 
 describe('ExpensesTable month groups', () => {
@@ -639,23 +653,18 @@ describe('ExpensesTable month groups', () => {
 		['2024-02', 300]
 	]);
 
-	test.each(['compact', 'wide'] as const)(
-		'%s: a date-sorted list gets one month heading per month, with the total for the whole filter',
-		layout => {
-			useLayout(layout);
-			mountTable({ monthTotals: TOTALS });
+	test('a date-sorted list gets one month heading per month, with the total for the whole filter', () => {
+		mountTable({ monthTotals: TOTALS });
 
-			const headings = screen.getAllByRole('heading', { level: 2 });
-			expect(headings.map(h => h.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
-				'March 2024 total $1,234.50',
-				'February 2024 total $300.00',
-				'January 2024'
-			]);
-		}
-	);
+		const headings = screen.getAllByRole('heading', { level: 2 });
+		expect(headings.map(h => h.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+			'March 2024 total $1,234.50',
+			'February 2024 total $300.00',
+			'January 2024'
+		]);
+	});
 
 	test('ledger: a wide screen gets the row list and month headings, with no table or toolbar', () => {
-		useLayout('wide');
 		mountTable({ monthTotals: TOTALS, ledger: true });
 
 		expect(screen.queryByRole('table')).toBeNull();
@@ -669,14 +678,12 @@ describe('ExpensesTable month groups', () => {
 	});
 
 	test('ledger: month headings take the level the page asks for', () => {
-		useLayout('wide');
 		mountTable({ monthTotals: TOTALS, ledger: true, monthHeadingLevel: 4 });
 		expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0);
 		expect(screen.getAllByRole('heading', { level: 4 })[0]?.textContent).toMatch(/March 2024/);
 	});
 
 	test('under a month heading a row drops the year, and no detail breaks across lines', () => {
-		useLayout('wide');
 		const { container } = mountTable({ monthTotals: TOTALS, ledger: true });
 		const line = container.querySelector('[data-testid="expense-row"] p.text-sm');
 		expect(line?.textContent?.replace(/\s+/g, ' ').trim()).toMatch(/·\s*Mar 20$/);
@@ -690,7 +697,6 @@ describe('ExpensesTable month groups', () => {
 	});
 
 	test('ledger: sorted by amount, the rows run in one list with no month headings', () => {
-		useLayout('wide');
 		mountTable({
 			monthTotals: TOTALS,
 			ledger: true,
@@ -703,20 +709,15 @@ describe('ExpensesTable month groups', () => {
 		expect(screen.getAllByTestId('expense-row')).toHaveLength(STANDALONE.length);
 	});
 
-	test.each(['compact', 'wide'] as const)(
-		'%s: sorting by amount drops the month headings',
-		async layout => {
-			useLayout(layout);
-			mountTable({ monthTotals: TOTALS });
+	test('sorting by amount drops the month headings', async () => {
+		mountTable({ monthTotals: TOTALS });
 
-			await clickSort('Amount');
+		await clickSort('Amount');
 
-			expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0);
-		}
-	);
+		expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0);
+	});
 
 	test('without month totals the list stays ungrouped', () => {
-		useLayout('compact');
 		mountTable();
 
 		expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0);

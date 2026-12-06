@@ -716,7 +716,6 @@
 					expenses={loadingRows}
 					{vehicles}
 					showVehicleColumn={false}
-					scrollHeight="auto"
 					canWrite={false}
 					ledger
 					returnTo={returnHere}
@@ -778,7 +777,6 @@
 				{expenses}
 				{vehicles}
 				showVehicleColumn={true}
-				scrollHeight="auto"
 				returnTo={returnHere}
 				onDelete={handleDeleteExpense}
 				ledger
@@ -893,7 +891,6 @@
 				/>
 			{:else}
 				<ExpensesTable
-					openGroupsId="expenses-open-groups"
 					expenses={displayExpenses}
 					{vehicles}
 					showVehicleColumn={true}
@@ -903,7 +900,6 @@
 					emptyDescription={EXPENSE_MESSAGES.NO_EXPENSES_DESC}
 					emptyActionLabel={COMMON_MESSAGES.ADD_FIRST_EXPENSE}
 					emptyActionHref={resolve(routes.expenseNew)}
-					scrollHeight="600px"
 					onClearFilters={clearFilters}
 					hasActiveFilters={totalCountFiltered}
 					{totalCount}
