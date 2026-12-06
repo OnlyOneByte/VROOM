@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { type DateValue, parseDate } from '@internationalized/date';
+	import { CalendarDate, type DateValue, parseDate } from '@internationalized/date';
 	import { Calendar } from '#lib/components/ui/calendar/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -25,7 +25,10 @@
 	}
 
 	let calendarValue = $derived(toDateValue(value));
-	let years = $derived(pickerYears([calendarValue?.year]));
+	let shown = $state<DateValue>();
+	let years = $derived(pickerYears([calendarValue?.year, shown?.year]));
+	let minValue = $derived(new CalendarDate(years[0]!, 1, 1));
+	let maxValue = $derived(new CalendarDate(years.at(-1)!, 12, 31));
 
 	$effect(() => {
 		if (calendarValue) {
@@ -103,7 +106,10 @@
 <Calendar
 	type="single"
 	bind:value={calendarValue as never}
+	bind:placeholder={shown}
 	captionLayout="dropdown"
 	{years}
+	{minValue}
+	{maxValue}
 	fixedWeeks
 />

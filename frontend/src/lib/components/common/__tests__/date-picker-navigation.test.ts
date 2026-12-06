@@ -35,6 +35,10 @@ async function showsDay(iso: string) {
 	);
 }
 
+function dayCell(iso: string) {
+	return document.querySelector(`[data-bits-day][data-value="${iso}"]`) as Element;
+}
+
 function weekRows(grid: HTMLElement) {
 	return within(grid).getAllByRole('row').length - 1;
 }
@@ -57,6 +61,19 @@ describe('DatePicker month and year', () => {
 		await fireEvent.change(yearSelect(), { target: { value: '2019' } });
 		await fireEvent.change(monthSelect(), { target: { value: '6' } });
 		await showsDay('2019-06-15');
+	});
+
+	test('Previous and Next stop at the first and last years in the list', async () => {
+		await openPicker('2026-02-10');
+		const lastYear = String(new Date().getFullYear() + 1);
+		await fireEvent.change(yearSelect(), { target: { value: '1980' } });
+		await fireEvent.change(monthSelect(), { target: { value: '1' } });
+		await showsDay('1980-01-15');
+		expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled();
+		await fireEvent.change(yearSelect(), { target: { value: lastYear } });
+		await fireEvent.change(monthSelect(), { target: { value: '12' } });
+		await showsDay(`${lastYear}-12-15`);
+		expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
 	});
 
 	test('the grid shows six weeks in February and March alike', async () => {
@@ -140,9 +157,28 @@ describe('DatePicker typed entry', () => {
 		expect(await screen.findByRole('alert')).toHaveTextContent(/Enter a date as/);
 		expect(model.state.value).toBeUndefined();
 	});
+	test('clearing a date before 1980 keeps its year in the list', async () => {
+		const { state } = await openPicker('1975-03-05');
+		await fireEvent.click(dayCell('1975-03-05'));
+		await vi.waitFor(() => expect(state.value).toBeUndefined());
+		await showsDay('1975-03-05');
+		expect((yearSelect() as HTMLSelectElement).value).toBe('1975');
+	});
 });
 
 describe('DateRangePicker month and year', () => {
+	test('restarting a range that began before 1980 keeps its year in the list', async () => {
+		render(DateRangePicker, {
+			props: { startValue: '1975-03-01', endValue: '1975-03-10', id: 'old' }
+		});
+		await fireEvent.click(document.getElementById('old') as Element);
+		await screen.findAllByRole('grid', {}, { timeout: 5000 });
+		await fireEvent.click(dayCell('1975-03-04'));
+		await fireEvent.click(dayCell('1975-03-04'));
+		await showsDay('1975-03-04');
+		expect((yearSelect() as HTMLSelectElement).value).toBe('1975');
+	});
+
 	test('has named, bounded selects and keeps six weeks across months', async () => {
 		render(DateRangePicker, {
 			props: { startValue: '2026-02-03', endValue: '2026-02-09', id: 'span' }
@@ -158,6 +194,16 @@ describe('DateRangePicker month and year', () => {
 		await fireEvent.change(yearSelect(), { target: { value: '2012' } });
 		await showsDay('2012-02-01');
 		for (const grid of screen.getAllByRole('grid')) expect(weekRows(grid)).toBe(6);
+	});
+
+	test('Previous stops at January of the first year in the list', async () => {
+		render(DateRangePicker, { props: { id: 'edge' } });
+		await fireEvent.click(document.getElementById('edge') as Element);
+		await screen.findAllByRole('grid', {}, { timeout: 5000 });
+		await fireEvent.change(yearSelect(), { target: { value: '1980' } });
+		await fireEvent.change(monthSelect(), { target: { value: '1' } });
+		await showsDay('1980-01-15');
+		expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled();
 	});
 
 	test('picking only a start day keeps the calendar and its year select working', async () => {
