@@ -261,3 +261,8 @@ export function paddedYDomain(values: number[]): [number, number] {
 	const pad = max > min ? (max - min) * 0.1 : Math.max(max * 0.01, 1);
 	return [Math.max(0, min - pad), max + pad];
 }
+
+export function fittedYDomain(values: (number | null | undefined)[]): [number, number] | undefined {
+	const known = values.filter((v): v is number => v != null);
+	return known.length > 0 ? paddedYDomain(known) : undefined;
+}

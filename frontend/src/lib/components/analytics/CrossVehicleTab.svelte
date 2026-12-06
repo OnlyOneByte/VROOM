@@ -22,7 +22,12 @@
 		InsuranceResponse
 	} from '#lib/types/index.ts';
 	import { formatCurrency, formatNumber } from '#lib/utils/formatters.ts';
-	import { fitBandTickLabel, parseMonthToDate, unitTooltip } from '#lib/utils/chart-formatters.ts';
+	import {
+		fitBandTickLabel,
+		fittedYDomain,
+		parseMonthToDate,
+		unitTooltip
+	} from '#lib/utils/chart-formatters.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { getFuelEfficiencyLabel, getDistanceUnitLabel } from '#lib/utils/units.ts';
 	import FinancingAnalytics from './cross-vehicle/FinancingAnalytics.svelte';
@@ -187,6 +192,11 @@
 			return row;
 		});
 	});
+	let fuelEffDomain = $derived(
+		fittedYDomain(
+			(crossVehicle?.fuelEfficiencyComparison ?? []).flatMap(d => d.vehicles.map(v => v.efficiency))
+		)
+	);
 
 	let fuelEffFallbackColors = $derived(buildVehicleColorMap(fuelEffVehicleIds));
 
@@ -349,6 +359,7 @@
 							y={fuelEffVehicleIds}
 							series={fuelEffSeries}
 							config={fuelEffConfig}
+							yDomain={fuelEffDomain}
 							yAxisFormat={v => `${formatNumber(v, 0)} ${efficiencyLabel}`}
 							tooltipFormat={unitTooltip(efficiencyLabel)}
 						/>

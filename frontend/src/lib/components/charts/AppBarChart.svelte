@@ -53,6 +53,7 @@
 		tooltipFormat?: TooltipValueFormat;
 		tooltipLabelFormat?: (_v: unknown) => string;
 		barProps?: Record<string, unknown>;
+		colorKey?: string;
 		yDomain?: [number, number];
 		padding?: { top: number; left: number; bottom: number; right: number };
 		plotWidth?: number;
@@ -98,6 +99,7 @@
 		tooltipFormat = formatCurrencyTooltip,
 		tooltipLabelFormat = formatMonthLabel,
 		barProps,
+		colorKey,
 		yDomain,
 		padding,
 		plotWidth = $bindable(0),
@@ -302,6 +304,21 @@
 
 {#snippet noMarks()}{/snippet}
 
+{#snippet rowColorMarks()}
+	{#each data as row, i (i)}
+		<Bar
+			data={row}
+			{...vertical ? { y: valueKey } : { x: valueKey }}
+			fill={String(row[colorKey!])}
+			stroke="none"
+			rounded="edge"
+			radius={vertical ? COLUMN_RADIUS : 5}
+			{...barSize}
+			data-row-color
+		/>
+	{/each}
+{/snippet}
+
 {#snippet valueGrid({ context: chart }: { context: ChartState<Record<string, unknown>> })}
 	<g class="lc-group-g lc-grid">
 		<g class="lc-group-g lc-grid-y">
@@ -357,9 +374,7 @@
 			></div>{:then { default: AnnotationLane }}<AnnotationLane
 				{annotations}
 				{context}
-			/>{:catch}<div
-				class="mb-1 h-6"
-			></div>{/await}{/if}<ChartPlot
+			/>{:catch}<div class="mb-1 h-6"></div>{/await}{/if}<ChartPlot
 		{a11y}
 		onStep={showRow}
 		onSelect={onSelect ? i => onSelect(data[i]!, null) : undefined}
@@ -380,7 +395,13 @@
 					grid={frameStep < 1 ? false : vertical ? valueGrid : true}
 					axis={frameStep < 2 ? false : vertical ? valueAxes : frameStep >= 3 ? true : 'y'}
 					rule={false}
-					marks={frameStep < 1 ? noMarks : plainStack ? stackedMarks : undefined}
+					marks={frameStep < 1
+						? noMarks
+						: plainStack
+							? stackedMarks
+							: colorKey && singleSeries
+								? rowColorMarks
+								: undefined}
 					props={{
 						bars: {
 							stroke: 'none',
