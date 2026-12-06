@@ -8,7 +8,7 @@ import type {
 	Vehicle
 } from '#lib/types/index.ts';
 import { dateOnlyToISO } from '#lib/utils/formatters.ts';
-import { VEHICLES, makePolicy, settle } from './insurance-fixtures.ts';
+import { VEHICLES, makePolicy, makeTerm, settle } from './insurance-fixtures.ts';
 import {
 	ApiError,
 	SERVER_FAILURE_MESSAGE,
@@ -422,6 +422,25 @@ describe('InsurancePolicyForm edit mode', () => {
 		);
 		expect(screen.queryByText('Initial term')).toBeNull();
 		expect(document.getElementById('start-date')).toBeNull();
+	});
+
+	test('Edit current term opens the term in force today, not a future renewal', async () => {
+		const day = 86_400_000;
+		const iso = (offset: number) => new Date(Date.now() + offset * day).toISOString();
+		getPolicy.mockResolvedValue({
+			...existing,
+			terms: [
+				makeTerm({ id: 'now', startDate: iso(-100), endDate: iso(80) }),
+				makeTerm({ id: 'renewal', startDate: iso(80), endDate: iso(260) })
+			]
+		});
+		await mount({ policyId: 'p9' });
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit current term' }));
+
+		expect(gotoDynamic).toHaveBeenCalledWith(
+			expect.stringMatching(/^\/insurance\/p9\/terms\/now\/edit\?returnTo=/)
+		);
 	});
 
 	test('still shows the form when the account has no vehicles left', async () => {

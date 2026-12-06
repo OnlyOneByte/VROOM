@@ -44,7 +44,7 @@
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import { amountStep, dateOnlyToISO, getCurrencySymbol } from '#lib/utils/formatters.ts';
-	import { effectiveTermCost, enteredAmount, getLatestTerm } from '#lib/utils/insurance.ts';
+	import { effectiveTermCost, enteredAmount, getCurrentTerm } from '#lib/utils/insurance.ts';
 	import { resolve } from '$app/paths';
 	import { paramRoutes } from '#lib/routes.ts';
 	import type { InsurancePolicy, Vehicle, CreateTermRequest } from '#lib/types/index.ts';
@@ -354,11 +354,11 @@
 		gotoDynamic(returnTo);
 	}
 
-	let latestTerm = $derived(policy ? getLatestTerm(policy.terms) : undefined);
+	let currentTerm = $derived(policy ? getCurrentTerm(policy.terms) : undefined);
 
-	function editLatestTerm() {
-		if (!policy || !latestTerm) return;
-		const edit = resolve(paramRoutes.insuranceTermEdit, { id: policy.id, termId: latestTerm.id });
+	function editCurrentTerm() {
+		if (!policy || !currentTerm) return;
+		const edit = resolve(paramRoutes.insuranceTermEdit, { id: policy.id, termId: currentTerm.id });
 		gotoDynamic(`${edit}?returnTo=${encodeURIComponent(returnTo)}`);
 	}
 </script>
@@ -471,7 +471,7 @@
 					</CardContent>
 				</Card>
 
-				{#if isEditMode && latestTerm}
+				{#if isEditMode && currentTerm}
 					<Card variant="section">
 						<CardHeader>
 							<CardTitle level={2}>Premium and vehicles</CardTitle>
@@ -485,7 +485,7 @@
 								variant="outline"
 								size="lg"
 								class="rounded-full"
-								onclick={editLatestTerm}
+								onclick={editCurrentTerm}
 							>
 								Edit current term
 							</Button>

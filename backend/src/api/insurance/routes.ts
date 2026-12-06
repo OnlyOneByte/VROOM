@@ -43,7 +43,13 @@ import {
   updateTermExpenses,
   vehicleIdsForTerm,
 } from './hooks';
-import { keptTermSplit, requestedTermSplit, storedTermSplit, type TermSplit } from './term-split';
+import {
+  keptTermSplit,
+  requestedTermSplit,
+  storedTermPremium,
+  storedTermSplit,
+  type TermSplit,
+} from './term-split';
 import {
   addTermSchema,
   createPolicySchema,
@@ -71,8 +77,12 @@ async function withPremiumSplits<T extends { terms: Array<{ id: string }> }>(
 ): Promise<T> {
   const terms = await Promise.all(
     policy.terms.map(async (term) => {
-      const split = await storedTermSplit(term.id, userId);
-      return { ...term, premiumSplit: split ? splitConfigToApi(split, scale) : null };
+      const { split, shares } = await storedTermPremium(term.id, userId);
+      return {
+        ...term,
+        premiumSplit: split ? splitConfigToApi(split, scale) : null,
+        premiumShares: shares.map((s) => ({ ...s, amount: s.amount / scale })),
+      };
     })
   );
   return { ...policy, terms };

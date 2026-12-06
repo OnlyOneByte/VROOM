@@ -152,7 +152,9 @@ describe('SplitConfigEditor: fixed amounts', () => {
 			{ vehicleId: 'v2', amount: 30 }
 		]);
 
-		expect(screen.getByText('Sum ($80.00) must equal total ($100.00)')).toBeInTheDocument();
+		expect(screen.getByTestId('split-remaining')).toHaveTextContent('Remaining $20.00');
+		expect(screen.getByTestId('split-remaining').querySelector('.text-destructive')).not.toBeNull();
+		expect(screen.queryByText(/must equal/)).toBeNull();
 		expect(screen.getByLabelText('Amount for 2020 Honda Civic')).toHaveValue(null);
 		expect(screen.getByLabelText('Amount for Hauler').className).toContain('border-destructive');
 	});
@@ -164,7 +166,7 @@ describe('SplitConfigEditor: fixed amounts', () => {
 			{ vehicleId: 'v3', amount: 33.34 }
 		]);
 
-		expect(screen.queryByText(/must equal/)).toBeNull();
+		expect(screen.getByTestId('split-remaining').querySelector('.text-destructive')).toBeNull();
 	});
 
 	test('flags amounts one cent off the total, as the API does', () => {
@@ -174,7 +176,7 @@ describe('SplitConfigEditor: fixed amounts', () => {
 			{ vehicleId: 'v3', amount: 19.99 }
 		]);
 
-		expect(screen.getByText('Sum ($99.99) must equal total ($100.00)')).toBeInTheDocument();
+		expect(screen.getByTestId('split-remaining')).toHaveTextContent('Remaining $0.01');
 	});
 
 	test('editing an amount reports the updated allocations', async () => {
