@@ -1,5 +1,5 @@
 {
-	"shared": 119,
+	"shared": 116,
 	"fonts": 60,
 	"default": 200,
 	"routes": {
@@ -15,9 +15,9 @@
 		"/auth": 124,
 		"/dashboard": 186,
 		"/dev/gallery": 331,
-		"/expenses": 214,
-		"/expenses/new": 221,
-		"/expenses/[id]/edit": 221,
+		"/expenses": 209,
+		"/expenses/new": 217,
+		"/expenses/[id]/edit": 217,
 		"/insurance": 191,
 		"/insurance/new": 178,
 		"/insurance/[id]/edit": 178,
@@ -27,9 +27,9 @@
 		"/profile": 151,
 		"/reminders": 166,
 		"/settings": 179,
-		"/settings/ai": 176,
+		"/settings/ai": 173,
 		"/settings/providers/new": 179,
-		"/settings/providers/[id]/edit": 180,
+		"/settings/providers/[id]/edit": 177,
 		"/settings/server": 122,
 		"/settings/storage": 185,
 		"/setup": 135,
@@ -41,7 +41,7 @@
 		"/vehicles/[id]/edit": 188,
 		"/vehicles/[id]/odometer/new": 149,
 		"/vehicles/[id]/odometer/[entryId]/edit": 166,
-		"/analytics (line view)": 313
+		"/analytics (line view)": 289
 	},
 	"firstView": {
 		"/analytics": [
