@@ -355,6 +355,7 @@ describe('/expenses loading states', () => {
 		await waitFor(() => expect(getAllExpenses).toHaveBeenCalled());
 		expect(screen.getByRole('heading', { level: 1, name: 'Expenses' })).toBeTruthy();
 		expect(screen.getByTestId('expenses-loading-rows').children).toHaveLength(5);
+		expect(document.querySelector('p div')).toBeNull();
 	});
 
 	test('a failed first load shows the reason, and Retry loads the page', async () => {

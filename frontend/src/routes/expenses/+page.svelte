@@ -707,7 +707,10 @@
 {#if isLoading}
 	<div class="space-y-6" aria-busy="true">
 		<PageHeader variant="display" title="Expenses">
-			{#snippet description()}<Skeleton class="inline-block h-4 w-60 align-middle" />{/snippet}
+			{#snippet description()}<span
+					data-slot="skeleton"
+					class="inline-block h-4 w-60 max-w-full rounded-[var(--r-sm)] bg-sunk align-middle motion-safe:animate-pulse dark:bg-foreground/10"
+				></span>{/snippet}
 		</PageHeader>
 		{#if loadingRows.length > 0}
 			<div data-testid="pending-rows-while-loading">
@@ -721,7 +724,10 @@
 				/>
 			</div>
 		{/if}
-		<Skeleton class="h-11 w-full rounded-md" />
+		<div class="flex gap-3 sm:max-w-2xl">
+			<Skeleton class="h-12 flex-1 rounded-md sm:h-11" />
+			<Skeleton class="h-12 w-28 shrink-0 rounded-full sm:h-11" />
+		</div>
 		<div class="divide-y" data-testid="expenses-loading-rows">
 			{#each Array(5) as _, i (i)}
 				<div class="flex items-center gap-3 py-3">
