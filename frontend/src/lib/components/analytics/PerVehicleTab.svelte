@@ -16,7 +16,7 @@
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { AppBarChart } from '#lib/components/charts/index.ts';
 	import StatCardGrid from '#lib/components/charts/StatCardGrid.svelte';
-	import { buildCategoryPieData } from '#lib/utils/chart-colors.ts';
+	import { buildCategoryPieData, getCategoryChartColor } from '#lib/utils/chart-colors.ts';
 	import type {
 		AnalyticsQueryResponse,
 		Vehicle,
@@ -31,7 +31,8 @@
 	import HeroFigure from '#lib/components/common/hero-figure.svelte';
 	import type { AnalyticsDateRange } from './analytics-filters';
 	import ChartGroup from './fuel/ChartGroup.svelte';
-	import { bucketLabel } from './explore/explore-data';
+	import { bucketDate, bucketLabel } from './explore/explore-data';
+	import { isInProgressPeriod } from '#lib/utils/chart-formatters.ts';
 	import {
 		categoryRows,
 		perHero,
@@ -209,6 +210,10 @@
 		const step = Math.max(1, Math.ceil(monthRows.length / (isMobile.current ? 4 : 12)));
 		return monthRows.filter((_, i) => i % step === 0).map(r => r.label);
 	});
+	let partialMonth = $derived.by(() => {
+		const bucket = monthly?.buckets.find(b => isInProgressPeriod(bucketDate(b), 'month'));
+		return bucket && bucketLabel(bucket, 'month');
+	});
 	let monthAverage = $derived(monthly?.totals.perBucket ?? null);
 	const monthSeries = [{ key: 'value', label: 'Running costs', color: 'var(--chart-1)' }];
 	const monthConfig: Chart.ChartConfig = {
@@ -365,8 +370,9 @@
 										>
 											<span
 												data-slot="bar-fill"
-												class="block h-full rounded-full bg-chart-1"
+												class="block h-full rounded-full"
 												style:width="{Math.max(2, row.share * 100)}%"
+												style:background-color={getCategoryChartColor(row.category)}
 											></span>
 										</span>
 										<span class="font-semibold tabular-nums">
@@ -407,6 +413,7 @@
 							yAxisFormat={v => formatCurrency(v, money, 0)}
 							tooltipFormat={v => formatCurrency(Number(v), money)}
 							tooltipLabelFormat={v => String(v)}
+							partial={partialMonth}
 						/>
 					{/if}
 					<div class="space-y-3">

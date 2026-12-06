@@ -305,6 +305,27 @@ describe('YearEndTab', () => {
 		expect(eff.map(d => d.efficiency)).toEqual([30, 32]);
 	});
 
+	test('the monthly chart marks the month still in progress, and only that month', async () => {
+		vi.setSystemTime(new Date(2026, 2, 15, 12));
+		render(YearEndTab);
+		await screen.findByText('2026 so far · 3 vehicles');
+		const months = chart(/All-in spend by month/) as ChartProps & {
+			partial?: string;
+			partialName?: string;
+		};
+		expect(months.partial).toBe('Mar');
+		expect(months.partialName).toBe('March');
+
+		vi.setSystemTime(new Date(2026, 10, 27, 12));
+		charts.length = 0;
+		document.body.innerHTML = '';
+		render(YearEndTab);
+		await screen.findByText('2026 so far · 3 vehicles');
+		expect(
+			(chart(/All-in spend by month/) as ChartProps & { partial?: string }).partial
+		).toBeUndefined();
+	});
+
 	test('a year with no spending says so, and still shows the currency note', async () => {
 		api.query.mockImplementation((p: AnalyticsQueryParams) =>
 			Promise.resolve({
