@@ -120,11 +120,25 @@ export function tcoBucket(category: string, sourceType: string | null): TcoBucke
     : 'otherCosts';
 }
 
-function termVehicleIds(
-  junctionRows: Array<{ termId: string; vehicleId: string }>,
-  termId: string
-): string[] {
-  return [...new Set(junctionRows.filter((j) => j.termId === termId).map((j) => j.vehicleId))];
+interface TermLink {
+  termId: string;
+  vehicleId: string;
+  premiumAmount?: number | null;
+}
+
+function termVehicleWeights(junctionRows: readonly TermLink[], termId: string) {
+  const links = junctionRows.filter((j) => j.termId === termId);
+  const covered = [...new Set(links.map((j) => j.vehicleId))];
+  const amounts = new Map<string, number>();
+  for (const link of links) {
+    if (link.premiumAmount == null) continue;
+    amounts.set(link.vehicleId, (amounts.get(link.vehicleId) ?? 0) + link.premiumAmount);
+  }
+  const sum = [...amounts.values()].reduce((acc, amount) => acc + amount, 0);
+  const fromAmounts = amounts.size === covered.length && sum > 0;
+  return new Map(
+    covered.map((id) => [id, fromAmounts ? (amounts.get(id) ?? 0) / sum : 1 / covered.length])
+  );
 }
 
 function keptVehicleIds(
@@ -136,13 +150,16 @@ function keptVehicleIds(
 }
 
 function selectedShare(
-  covered: string[],
+  weights: ReadonlyMap<string, number>,
   selected: ReadonlySet<string> | undefined,
   excluded?: ReadonlySet<string>
 ): number {
   if (!selected && !excluded?.size) return 1;
-  if (covered.length === 0) return selected ? 0 : 1;
-  return keptVehicleIds(covered, selected, excluded).length / covered.length;
+  if (weights.size === 0) return selected ? 0 : 1;
+  return keptVehicleIds([...weights.keys()], selected, excluded).reduce(
+    (sum, id) => sum + (weights.get(id) ?? 0),
+    0
+  );
 }
 
 function vehicleFilterCondition(
@@ -177,7 +194,7 @@ interface HeldInsurance {
     deductibleAmount: number | null;
     coverageDescription: string | null;
   }>;
-  junctionRows: Array<{ termId: string; vehicleId: string }>;
+  junctionRows: TermLink[];
   archivedVehicleIds: Set<string>;
 }
 
@@ -1407,7 +1424,7 @@ export class AnalyticsRepository {
       deductibleAmount: number | null;
       coverageDescription: string | null;
     }>,
-    junctionRows: Array<{ termId: string; vehicleId: string }>,
+    junctionRows: readonly TermLink[],
     vehicleNameMap: Map<string, string>,
     calendar: Calendar,
     timeZone: string | undefined,
@@ -1443,7 +1460,7 @@ export class AnalyticsRepository {
       const latestTerm = policyTerms[0];
       if (!latestTerm) continue;
       const latestShare = selectedShare(
-        termVehicleIds(junctionRows, latestTerm.id),
+        termVehicleWeights(junctionRows, latestTerm.id),
         selected,
         excluded
       );
@@ -1458,14 +1475,15 @@ export class AnalyticsRepository {
 
       const currentTerm = policyTerms.find((t) => isTermInForce(t, now, timeZone));
       if (!currentTerm) continue;
-      const allCovered = termVehicleIds(junctionRows, currentTerm.id);
-      const share = selectedShare(allCovered, selected, excluded);
+      const weights = termVehicleWeights(junctionRows, currentTerm.id);
+      const share = selectedShare(weights, selected, excluded);
       if (share === 0) continue;
       currentPolicyIds.add(policy.id);
 
-      const monthlyPremium = effectiveMonthlyPremium(currentTerm) * share;
+      const termMonthly = effectiveMonthlyPremium(currentTerm);
+      const monthlyPremium = termMonthly * share;
       const annualPremium = monthlyPremium * 12;
-      const coveredVehicleIds = keptVehicleIds(allCovered, selected, excluded);
+      const coveredVehicleIds = keptVehicleIds([...weights.keys()], selected, excluded);
 
       totalMonthlyPremiums += monthlyPremium;
       totalAnnualPremiums += annualPremium;
@@ -1474,10 +1492,10 @@ export class AnalyticsRepository {
       this.buildInsuranceVehicleEntries(
         vehicleDetails,
         coveredVehicleIds,
+        weights,
         vehicleNameMap,
         policy.company,
-        monthlyPremium,
-        annualPremium,
+        termMonthly,
         currentTerm
       );
     }
@@ -1507,23 +1525,20 @@ export class AnalyticsRepository {
   private buildInsuranceVehicleEntries(
     vehicleDetails: InsuranceData['vehicleDetails'],
     coveredVehicleIds: string[],
+    weights: ReadonlyMap<string, number>,
     vehicleNameMap: Map<string, string>,
     carrier: string,
-    monthlyPremium: number,
-    annualPremium: number,
+    termMonthly: number,
     term: { deductibleAmount: number | null; coverageDescription: string | null }
   ): void {
-    const perVehicleMonthly =
-      coveredVehicleIds.length > 0 ? monthlyPremium / coveredVehicleIds.length : 0;
-    const perVehicleAnnual =
-      coveredVehicleIds.length > 0 ? annualPremium / coveredVehicleIds.length : 0;
     for (const vId of coveredVehicleIds) {
+      const monthly = termMonthly * (weights.get(vId) ?? 0);
       vehicleDetails.push({
         vehicleId: vId,
         vehicleName: vehicleNameMap.get(vId) ?? 'Unknown',
         carrier,
-        monthlyPremium: perVehicleMonthly,
-        annualPremium: perVehicleAnnual,
+        monthlyPremium: monthly,
+        annualPremium: monthly * 12,
         deductible: term.deductibleAmount ?? null,
         coverageType: term.coverageDescription ?? null,
       });
@@ -2308,12 +2323,22 @@ export class AnalyticsRepository {
           coverageDescription: insuranceTerms.coverageDescription,
         },
         link: { termId: insuranceTermVehicles.termId, vehicleId: insuranceTermVehicles.vehicleId },
+        premiumAmount: expenses.expenseAmount,
         linkArchivedAt: vehicles.archivedAt,
       })
       .from(insurancePolicies)
       .leftJoin(insuranceTerms, eq(insuranceTerms.policyId, insurancePolicies.id))
       .leftJoin(insuranceTermVehicles, eq(insuranceTermVehicles.termId, insuranceTerms.id))
       .leftJoin(vehicles, eq(vehicles.id, insuranceTermVehicles.vehicleId))
+      .leftJoin(
+        expenses,
+        and(
+          eq(expenses.sourceType, 'insurance_term'),
+          eq(expenses.sourceId, insuranceTermVehicles.termId),
+          eq(expenses.vehicleId, insuranceTermVehicles.vehicleId),
+          eq(expenses.userId, insurancePolicies.userId)
+        )
+      )
       .where(inArray(insurancePolicies.userId, [...new Set(ownerIds)]))
       .orderBy(
         insertionOrder(insurancePolicies, insurancePolicies.id),
@@ -2323,7 +2348,7 @@ export class AnalyticsRepository {
     const held = new Map<string, HeldInsurance>();
     const seenPolicies = new Set<string>();
     const seenTerms = new Set<string>();
-    for (const { policy, term, link, linkArchivedAt } of rows) {
+    for (const { policy, term, link, premiumAmount, linkArchivedAt } of rows) {
       const entry = held.get(policy.userId) ?? {
         policyRows: [],
         termRows: [],
@@ -2339,7 +2364,7 @@ export class AnalyticsRepository {
         seenTerms.add(term.id);
         entry.termRows.push(term);
       }
-      if (link) entry.junctionRows.push(link);
+      if (link) entry.junctionRows.push({ ...link, premiumAmount });
       if (link && linkArchivedAt != null) entry.archivedVehicleIds.add(link.vehicleId);
     }
     return held;

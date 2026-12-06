@@ -224,6 +224,58 @@ describe('getInsurance — per-vehicle attribution scopes to the LATEST term, no
     for (const d of result.vehicleDetails) expect(d.monthlyPremium).toBeCloseTo(60, 2);
     expect(result.costByCarrier[0]?.vehicleCount).toBe(2);
   });
+
+  test('a custom premium split weights each vehicle and the vehicle filter by its share', async () => {
+    await seedVehicle(testDb.sql, {
+      id: 'veh-2',
+      userId: USER,
+      make: 'Toyota',
+      model: 'Corolla',
+      year: 2021,
+    });
+    await policy('p1', 'GEICO');
+    await term({
+      id: 'split',
+      policyId: 'p1',
+      startMs: now - 30 * MS_DAY,
+      endMs: now + 335 * MS_DAY,
+      monthlyCost: 120,
+    });
+    for (const [vehicleId, amount] of [
+      ['veh-1', 360],
+      ['veh-2', 1080],
+    ] as const) {
+      await seedInsuranceTermVehicle(testDb.sql, { termId: 'split', vehicleId });
+      await testDb.sql.run(
+        'INSERT INTO expenses (id, vehicle_id, user_id, category, expense_amount, date, missed_fillup, group_id, group_total, split_method, source_type, source_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [
+          `prem-${vehicleId}`,
+          vehicleId,
+          USER,
+          'financial',
+          amount,
+          Math.floor((now - 30 * MS_DAY) / 1000),
+          false,
+          'grp-split',
+          1440,
+          'absolute',
+          'insurance_term',
+          'split',
+        ]
+      );
+    }
+
+    const result = await repo.getInsurance(USER);
+    expect(result.summary.totalMonthlyPremiums).toBeCloseTo(120, 2);
+    const byVehicle = new Map(result.vehicleDetails.map((d) => [d.vehicleId, d]));
+    expect(byVehicle.get('veh-1')?.monthlyPremium).toBeCloseTo(30, 2);
+    expect(byVehicle.get('veh-2')?.monthlyPremium).toBeCloseTo(90, 2);
+    expect(byVehicle.get('veh-2')?.annualPremium).toBeCloseTo(1080, 2);
+
+    const filtered = await repo.getInsurance(USER, undefined, ['veh-2']);
+    expect(filtered.summary.totalMonthlyPremiums).toBeCloseTo(90, 2);
+    expect(filtered.costByCarrier[0]?.annualPremium).toBeCloseTo(1080, 2);
+  });
 });
 
 describe('getInsurance — only a term in force today counts toward the totals', () => {
