@@ -34,8 +34,6 @@ const VEHICLES = new Map<string, Vehicle>([
 ]);
 
 const VIEW: VisibleExpenseOptions = {
-	categoryFilter: '',
-	filterByCategory: true,
 	sortLocally: true,
 	sortBy: 'date',
 	sortOrder: 'desc'
@@ -48,33 +46,8 @@ describe('visibleExpenses', () => {
 		expense({ id: 'c', category: 'fuel', amount: 20, date: '2024-02-01T00:00:00.000Z' })
 	];
 
-	test('narrows to the active category when the filter is applied locally', () => {
-		const ids = visibleExpenses(list, { ...VIEW, categoryFilter: 'fuel' }).map(e => e.id);
-
-		expect(ids).toEqual(['c', 'a']);
-	});
-
-	test('narrows to any of several categories', () => {
-		const ids = visibleExpenses(
-			[...list, expense({ id: 'd', category: 'financial', date: '2024-04-01T00:00:00.000Z' })],
-			{ ...VIEW, categoryFilter: 'fuel,maintenance' }
-		).map(e => e.id);
-
-		expect(ids).toEqual(['b', 'c', 'a']);
-	});
-
-	test('keeps every row when no category is selected', () => {
-		expect(visibleExpenses(list, VIEW)).toHaveLength(3);
-	});
-
-	test('leaves the category alone when the parent already applied it', () => {
-		const ids = visibleExpenses(list, {
-			...VIEW,
-			categoryFilter: 'fuel',
-			filterByCategory: false
-		}).map(e => e.id);
-
-		expect(ids).toEqual(['b', 'c', 'a']);
+	test('keeps every row, newest first by default', () => {
+		expect(visibleExpenses(list, VIEW).map(e => e.id)).toEqual(['b', 'c', 'a']);
 	});
 
 	test('sorts by the active field and direction when sorting locally', () => {

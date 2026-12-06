@@ -55,7 +55,6 @@
 		DEFAULT_CHARGING_FUEL_TYPE,
 		type EnergyMode
 	} from './FuelFieldsSection.svelte';
-	import PendingPhotoPreview from './PendingPhotoPreview.svelte';
 	import ReceiptScanButton from './ReceiptScanButton.svelte';
 	import { convertVolume, distanceSinceLast } from './expense-form/mileage-efficiency';
 	import type { ReceiptDraft } from '#lib/services/vlm-api.ts';
@@ -245,6 +244,11 @@
 		"Couldn't load the fuel type"
 	);
 	void fuelTypeFields.promise;
+	const photoPreview = lazyChunk(
+		() => import('./PendingPhotoPreview.svelte'),
+		"Couldn't load photos and receipts"
+	);
+	if (!form.isEditMode) void photoPreview.promise;
 	let energyMode = $state<EnergyMode>('fuel');
 	let detailsOpen = $state(false);
 	let detailsMounted = $state(false);
@@ -545,11 +549,22 @@
 		</div>
 	{:else if !form.isEditMode}
 		<div bind:this={photoPicker}>
-			<PendingPhotoPreview
-				files={form.pendingFiles}
-				onAdd={file => (form.pendingFiles = [...form.pendingFiles, file])}
-				onRemove={i => (form.pendingFiles = form.pendingFiles.filter((_, idx) => idx !== i))}
-			/>
+			{#await photoPreview.promise then { default: PendingPhotoPreview }}
+				<PendingPhotoPreview
+					files={form.pendingFiles}
+					onAdd={file => (form.pendingFiles = [...form.pendingFiles, file])}
+					onRemove={i => (form.pendingFiles = form.pendingFiles.filter((_, idx) => idx !== i))}
+				/>
+			{:catch}
+				<LoadErrorCard
+					compact
+					data-testid="photo-preview-load-error"
+					title="Couldn't load photos and receipts"
+					message={photoPreview.message}
+					onRetry={photoPreview.retry}
+					onRecovered={() => focusFirstButton(photoPicker)}
+				/>
+			{/await}
 		</div>
 	{/if}
 {/snippet}

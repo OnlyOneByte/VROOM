@@ -219,6 +219,14 @@ async function openTab(name: string) {
 	await settle();
 }
 
+async function pickFilter(name: string) {
+	if (!screen.queryByRole('dialog')) {
+		await fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+	}
+	await fireEvent.click(await screen.findByRole('button', { name }));
+	await settle();
+}
+
 function lastListParams(): Record<string, unknown> {
 	return getExpensesByVehicle.mock.calls.at(-1)?.[1] as Record<string, unknown>;
 }
@@ -995,8 +1003,9 @@ describe('vehicle detail page tabs', () => {
 				data: newer,
 				pagination: { totalCount: 21, limit: 20, offset: 0, hasMore: true }
 			});
-			(captured['table']?.['onSortChange'] as (by: string, dir: string) => void)('date', 'desc');
-			await settle();
+			await pickFilter('Oldest first');
+			await pickFilter('Newest first');
+			expect(lastListParams()).toMatchObject({ offset: 0, sortBy: 'date', sortDir: 'desc' });
 			const newerIds = newer.map(expense => expense.id);
 			expect(listedIds()).toEqual(newerIds);
 
@@ -1122,7 +1131,6 @@ describe('vehicle detail page tabs', () => {
 		await vi.waitFor(() =>
 			expect(captured['table']?.['monthTotals']).toEqual(new Map([['2026-03', 85.4]]))
 		);
-		expect(captured['table']?.['ledger']).toBe(true);
 		expect(screen.queryByText('All expenses')).toBeNull();
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
@@ -1235,7 +1243,7 @@ describe('vehicle detail page tabs', () => {
 		expect(screen.getByText(UNEXPECTED_FAILURE_MESSAGE)).toBeInTheDocument();
 	});
 
-	test('paging and sorting from the table refetch with the new parameters', async () => {
+	test('paging from the table and sorting from the Filters sheet refetch with the new parameters', async () => {
 		await mount();
 		await openTab('Expenses');
 
@@ -1243,8 +1251,7 @@ describe('vehicle detail page tabs', () => {
 		await settle();
 		expect(lastListParams()).toMatchObject({ offset: 20 });
 
-		(captured['table']?.['onSortChange'] as (by: string, dir: string) => void)('amount', 'asc');
-		await settle();
+		await pickFilter('Smallest first');
 		expect(lastListParams()).toMatchObject({ offset: 0, sortBy: 'amount', sortDir: 'asc' });
 		expect(captured['table']?.['activeSortBy']).toBe('amount');
 	});
@@ -1270,8 +1277,7 @@ describe('vehicle detail page tabs', () => {
 	test('clearing filters resets the category and reloads from the first page', async () => {
 		await mount();
 		await openTab('Expenses');
-		(captured['table']?.['onCategoryChange'] as (c: string) => void)('fuel');
-		await settle();
+		await pickFilter('Fuel');
 		expect(lastListParams()).toMatchObject({ category: 'fuel' });
 
 		(captured['table']?.['onClearFilters'] as () => void)();

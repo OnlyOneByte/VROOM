@@ -248,16 +248,13 @@ describe('vehicle Expenses tab — filters are applied by the server, across all
 	});
 
 	test('the category axis is CONTROLLED by the page and sent to the API from offset 0', async () => {
-		await renderExpensesTab();
+		const screen = await renderExpensesTab();
 
-		const onCategoryChange = tableProps['onCategoryChange'] as ((_c: string) => void) | undefined;
-		expect(onCategoryChange, 'the table is given a category handler').toBeTypeOf('function');
-
-		onCategoryChange!('maintenance');
+		await fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Maintenance' }));
 
 		await waitFor(() => expect(lastListParams()).toMatchObject({ category: 'maintenance' }));
 		expect(lastListParams()).toMatchObject({ offset: 0 });
-		expect(tableProps['activeCategory']).toBe('maintenance');
 		expect(tableProps['hasActiveFilters']).toBe(true);
 	});
 

@@ -165,6 +165,17 @@ async function addTagFilter(tag: string) {
 	await fireEvent.keyDown(input, { key: 'Enter' });
 }
 
+async function chooseCategory(name: string) {
+	const sheet = await filtersSheet();
+	await fireEvent.click(within(sheet).getByRole('button', { name }));
+}
+
+async function closeFilters() {
+	const sheet = await filtersSheet();
+	await fireEvent.click(within(sheet).getByRole('button', { name: 'Close' }));
+	await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Filters' })).toBeNull());
+}
+
 function callTable<T extends unknown[]>(name: string, ...args: T): unknown {
 	return (captured.table[name] as (...a: T) => unknown)(...args);
 }
@@ -490,25 +501,22 @@ describe('/expenses filters', () => {
 		expect(screen.getByRole('button', { name: 'Remove tag roadtrip' })).toBeTruthy();
 	});
 
-	test('the table category filter reloads only the list, from the first page', async () => {
+	test('a category pill reloads only the list, from the first page', async () => {
 		await mountLoaded();
-		callTable('onCategoryChange', 'maintenance');
+		await chooseCategory('Maintenance');
 
 		await waitFor(() =>
 			expect(lastListParams()).toMatchObject({ category: 'maintenance', offset: 0 })
 		);
-		await waitFor(() => expect(captured.table['activeCategory']).toBe('maintenance'));
 		expect(captured.table['hasActiveFilters']).toBe(true);
 	});
 
-	test('the table sort reloads the list with the new order', async () => {
+	test('a Sort pill hands the table the order the page now owns', async () => {
 		await mountLoaded();
+		const sheet = await filtersSheet();
 
-		callTable('onSortChange', 'amount', 'asc');
+		await fireEvent.click(within(sheet).getByRole('button', { name: 'Lowest' }));
 
-		await waitFor(() =>
-			expect(lastListParams()).toMatchObject({ sortBy: 'amount', sortDir: 'asc' })
-		);
 		await waitFor(() => expect(captured.table['activeSortBy']).toBe('amount'));
 		expect(captured.table['activeSortDir']).toBe('asc');
 	});
@@ -645,7 +653,7 @@ describe('/expenses filters', () => {
 	test('clearing filters resets every filter and reloads once', async () => {
 		await mountLoaded();
 		await chooseVehicle('Daily Driver');
-		callTable('onCategoryChange', 'fuel');
+		await chooseCategory('Fuel');
 		await addTagFilter('commute');
 		await waitFor(() =>
 			expect(lastListParams()).toMatchObject({
@@ -745,7 +753,8 @@ describe('/expenses import and export', () => {
 
 	test('exporting with a category and search passes them along', async () => {
 		await mountLoaded();
-		callTable('onCategoryChange', 'fuel');
+		await chooseCategory('Fuel');
+		await closeFilters();
 		await fireEvent.input(screen.getByRole('textbox', { name: 'Search expenses and vehicles' }), {
 			target: { value: ' shell ' }
 		});
