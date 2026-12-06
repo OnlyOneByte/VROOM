@@ -3,7 +3,8 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
 	import { Switch } from '#lib/components/ui/switch/index.ts';
-	import { parseDate, type DateValue } from '@internationalized/date';
+	import { CalendarDate, parseDate, type DateValue } from '@internationalized/date';
+	import { pickerYears } from '#lib/utils/date-entry.ts';
 	import { CalendarRange } from '@lucide/svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { RangeCalendar } from '#lib/components/ui/range-calendar/index.ts';
@@ -49,6 +50,12 @@
 	let customOpen = $state(false);
 	let customValue = $state<{ start: DateValue | undefined; end: DateValue | undefined }>();
 	let seeded = '';
+	let shown = $state<DateValue>();
+	let years = $derived(
+		pickerYears([customValue?.start?.year, customValue?.end?.year, shown?.year])
+	);
+	let minValue = $derived(new CalendarDate(years[0]!, 1, 1));
+	let maxValue = $derived(new CalendarDate(years.at(-1)!, 12, 31));
 
 	$effect(() => {
 		if (menu !== 'range') return;
@@ -57,6 +64,7 @@
 			const from = filters.from ?? toDayString(new Date(range.startDate * 1000));
 			const to = filters.to ?? toDayString(new Date((range.endDate - 1) * 1000));
 			customValue = { start: parseDate(from), end: parseDate(to) };
+			shown = parseDate(from);
 			customOpen = filters.range === 'custom';
 			seeded = `${from}|${to}`;
 		});
@@ -197,8 +205,12 @@
 							<p class="text-sm text-muted-foreground">Choose the first day, then the last day.</p>
 							<RangeCalendar
 								bind:value={customValue}
+								bind:placeholder={shown}
 								numberOfMonths={1}
 								captionLayout="dropdown"
+								{years}
+								{minValue}
+								{maxValue}
 								class="rounded-md border"
 							/>
 						</div>
