@@ -63,8 +63,9 @@ const USER = {
 	updatedAt: '2026-01-01T00:00:00Z'
 };
 
-const getCurrentPosition = vi.fn((ok: PositionCallback) =>
-	ok({ coords: { latitude: 47.6062, longitude: -122.3321, accuracy: 9 } } as GeolocationPosition)
+const getCurrentPosition = vi.fn(
+	(ok: (position: { coords: { latitude: number; longitude: number; accuracy: number } }) => void) =>
+		ok({ coords: { latitude: 47.6062, longitude: -122.3321, accuracy: 9 } })
 );
 
 function withSettings(location: Partial<UserSettings>) {
@@ -124,7 +125,7 @@ describe('expense form location chip', () => {
 		await renderCreate();
 		await screen.findByText('Pinned location');
 		expect(getCurrentPosition).toHaveBeenCalledOnce();
-		expect(screen.getByTestId('expense-location-point')).toHaveTextContent('47.6100, -122.3300');
+		expect(screen.getByTestId('expense-location-point')).toHaveTextContent('47.6100° N, 122.3300° W');
 	});
 
 	test('editing without touching the chip leaves the point alone; removing it clears both', async () => {

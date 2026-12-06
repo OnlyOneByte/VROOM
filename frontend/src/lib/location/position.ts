@@ -1,4 +1,5 @@
 import type { LocationPrecision } from '#lib/types/settings.ts';
+import { formatNumber } from '#lib/utils/formatters.ts';
 
 export interface LocationFix {
 	latE6: number;
@@ -66,6 +67,11 @@ export function currentFix(options: { demo: boolean }): Promise<LocationFix> {
 	});
 }
 
+function degrees(valueE6: number, positive: string, negative: string): string {
+	const hemisphere = valueE6 < 0 ? negative : positive;
+	return `${formatNumber(Math.abs(valueE6) / 1_000_000, 4)}° ${hemisphere}`;
+}
+
 export function formatPoint(latE6: number, lngE6: number): string {
-	return `${(latE6 / 1_000_000).toFixed(4)}, ${(lngE6 / 1_000_000).toFixed(4)}`;
+	return `${degrees(latE6, 'N', 'S')}, ${degrees(lngE6, 'E', 'W')}`;
 }

@@ -7,7 +7,7 @@ import { DEMO_FIX, type LocationFix } from '../position.ts';
 type Success = (position: { coords: { latitude: number; longitude: number; accuracy: number } }) => void;
 type Failure = (error: { code: number; PERMISSION_DENIED: 1; TIMEOUT: 3 }) => void;
 
-const getCurrentPosition = vi.fn<(ok: Success, fail: Failure, options: PositionOptions) => void>();
+const getCurrentPosition = vi.fn<(ok: Success, fail: Failure, options: object) => void>();
 
 beforeEach(() => {
 	getCurrentPosition.mockReset();
@@ -97,7 +97,7 @@ describe('LocationChip', () => {
 	test('a pinned point shows its coordinates, accuracy, the place-finder hint and remove', async () => {
 		const { onChange } = mount({ value: { latE6: 45123456, lngE6: -100654321, accuracyM: 8 } });
 		expect(screen.getByText('Pinned location')).toBeInTheDocument();
-		expect(screen.getByTestId('test-point')).toHaveTextContent('45.1235, -100.6543');
+		expect(screen.getByTestId('test-point')).toHaveTextContent('45.1235° N, 100.6543° W');
 		expect(screen.getByText(/±8 m/)).toBeInTheDocument();
 		expect(screen.getByTestId('test-provider-hint')).toHaveTextContent(
 			'Add a place finder in Settings › Providers for names'
