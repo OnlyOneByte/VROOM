@@ -11,6 +11,12 @@ import { logger } from '../../utils/logger';
 import { requireVehicleOwner } from '../../utils/vehicle-access';
 import { assertOdometerInOrder, belowInitialMileage, clearlyInOrder } from '../expenses/repository';
 import type { OdometerCheck } from '../expenses/validation';
+import {
+  type StoredCoordinates,
+  splitCoordinates,
+  storedCoordinates,
+  TRIP_POINT_KEYS,
+} from '../location/point';
 import { readingCheck } from '../odometer/repository';
 import { deletePhotosForEntities } from '../photos/photo-service';
 import { reminderTriggerService } from '../reminders/trigger-service';
@@ -18,7 +24,9 @@ import { overlapping } from './repository';
 import type { createTripSchema, updateTripSchema } from './validation';
 
 export type CreateTripInput = z.infer<typeof createTripSchema>;
-export type UpdateTripInput = Omit<z.infer<typeof updateTripSchema>, 'timeZone'>;
+type TripPointKey = (typeof TRIP_POINT_KEYS)[number];
+export type UpdateTripInput = Omit<z.infer<typeof updateTripSchema>, 'timeZone' | TripPointKey> &
+  StoredCoordinates<TripPointKey>;
 
 const PHOTO_CLEANUP_ATTEMPTS = 3;
 
@@ -159,7 +167,9 @@ async function createTripInOneStatement(
 export const oneStatementTrip = { create: createTripInOneStatement };
 
 function tripValues(userId: string, data: CreateTripInput, createdBy: string | null) {
+  const { coordinates } = splitCoordinates(data, TRIP_POINT_KEYS);
   return {
+    ...storedCoordinates(createdBy ?? userId, coordinates),
     vehicleId: data.vehicleId,
     userId,
     startOdometer: data.startOdometer,
@@ -191,19 +201,7 @@ async function createTripInTransaction(
     });
     const [created] = await tx
       .insert(trips)
-      .values({
-        vehicleId: data.vehicleId,
-        userId,
-        startOdometer: data.startOdometer,
-        endOdometer: data.endOdometer,
-        purpose: data.purpose,
-        tripDate: data.tripDate,
-        startLocation: data.startLocation ?? null,
-        endLocation: data.endLocation ?? null,
-        note: data.note ?? null,
-        driverId: data.driverId ?? null,
-        createdBy,
-      })
+      .values(tripValues(userId, data, createdBy))
       .returning();
     if (!created) throw new Error('Trip insert returned no row');
     await repos().odometer.createFromTrip(

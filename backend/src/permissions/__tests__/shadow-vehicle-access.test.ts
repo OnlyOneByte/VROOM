@@ -45,6 +45,7 @@ const TODAY_MODE: Record<string, ShareLevelMode> = {
   'vehicle.financing.write': 'owner',
   'vehicle.insurance.read': 'read',
   'vehicle.insurance.write': 'owner',
+  'vehicle.location.read': 'owner',
   'vehicle.share.read': 'owner',
   'vehicle.share.manage': 'owner',
   'vehicle.community.read': 'read',

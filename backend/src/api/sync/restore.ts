@@ -62,6 +62,7 @@ import { ownedVehiclesScope } from '../../utils/vehicle-access';
 import { catalogModelMatchesMake } from '../../utils/vehicle-catalog';
 import { isReservedAccount } from '../auth/demo-account';
 import { DRIVER_COLORS } from '../drivers/repository';
+import { ENTRY_POINT_PAIRS, restoredLocation, TRIP_POINT_PAIRS } from '../location/point';
 import { LOCAL_OCR_PROVIDER_ID } from '../providers/domains/vlm/registry';
 import { CAPABILITY_DOMAIN } from '../providers/resolve';
 import { DEFAULT_CURRENCY } from '../settings/repository';
@@ -172,7 +173,13 @@ export type RestorePhase = 'downloading' | 'reading' | 'restoring' | 'photos';
 
 type ProviderScopedPrefs = Pick<
   typeof userPreferences.$inferSelect,
-  'backupConfig' | 'storageConfig' | 'providerDefaults'
+  | 'backupConfig'
+  | 'storageConfig'
+  | 'providerDefaults'
+  | 'locationEnabled'
+  | 'locationConsentedAt'
+  | 'locationPrecision'
+  | 'locationAutoTag'
 >;
 
 function summarizeBackup(data: ParsedBackupData): ImportSummary {
@@ -831,6 +838,11 @@ class RestoreService {
       reminder: reminderOk,
       insurance_term: termOk,
     };
+    const precision = currentPrefs?.locationPrecision ?? 'exact';
+    const located = <T extends Record<string, unknown>>(
+      rows: T[],
+      pairs: readonly (readonly [string, string])[]
+    ) => rows.map((row) => restoredLocation(row, pairs, precision));
     const groupsTaken = await this.expenseGroupsTaken(tx, data.expenses ?? []);
     const expenseRows = this.keepMemberAuthors(
       gate(
@@ -843,7 +855,7 @@ class RestoreService {
       consentedShares,
       (row) => [String(row.vehicleId)]
     );
-    const addedExpenses = await insert(expenses, expenseRows);
+    const addedExpenses = await insert(expenses, located(expenseRows, ENTRY_POINT_PAIRS));
     const expenseOk = await mine(expenses, expenses.id, expenses.userId, expenseRows, isOwner);
     const driven = (row: Row): boolean => onCar(row) && optional(driverOk, row.driverId);
     const odometerRows = this.keepMemberAuthors(
@@ -851,7 +863,7 @@ class RestoreService {
       consentedShares,
       (row) => [String(row.vehicleId)]
     );
-    const addedOdometer = await insert(odometerEntries, odometerRows);
+    const addedOdometer = await insert(odometerEntries, located(odometerRows, ENTRY_POINT_PAIRS));
     const odometerOk = await mine(
       odometerEntries,
       odometerEntries.id,
@@ -861,10 +873,13 @@ class RestoreService {
     );
     const addedTrips = await insert(
       trips,
-      this.keepMemberAuthors(
-        gate(this.stampUserId(data.trips, userId), driven),
-        consentedShares,
-        (row) => [String(row.vehicleId)]
+      located(
+        this.keepMemberAuthors(
+          gate(this.stampUserId(data.trips, userId), driven),
+          consentedShares,
+          (row) => [String(row.vehicleId)]
+        ),
+        TRIP_POINT_PAIRS
       )
     );
     const shareRows = gate(data.vehicleShares ?? [], onCar);
@@ -887,8 +902,11 @@ class RestoreService {
     const addedPreferences = await insert(
       userPreferences,
       this.stampUserId(data.userPreferences, userId).map((row) =>
-        this.withoutCommunityConsent(
-          this.keepOwnedProviderSettings(row, currentPrefs, ownedProviders)
+        this.withCurrentLocationSettings(
+          this.withoutCommunityConsent(
+            this.keepOwnedProviderSettings(row, currentPrefs, ownedProviders)
+          ),
+          currentPrefs
         )
       )
     );
@@ -997,6 +1015,19 @@ class RestoreService {
     return { addedPhotos, addedPhotoRefs };
   }
 
+  private withCurrentLocationSettings<T extends Record<string, unknown>>(
+    row: T,
+    current: ProviderScopedPrefs | undefined
+  ): T {
+    return {
+      ...row,
+      locationEnabled: current?.locationEnabled ?? false,
+      locationConsentedAt: current?.locationConsentedAt ?? null,
+      locationPrecision: current?.locationPrecision ?? 'exact',
+      locationAutoTag: current?.locationAutoTag ?? false,
+    };
+  }
+
   private withoutCommunityConsent<T extends Record<string, unknown>>(row: T): T {
     const region = row.communityRegion;
     return {
@@ -1016,6 +1047,10 @@ class RestoreService {
         backupConfig: userPreferences.backupConfig,
         storageConfig: userPreferences.storageConfig,
         providerDefaults: userPreferences.providerDefaults,
+        locationEnabled: userPreferences.locationEnabled,
+        locationConsentedAt: userPreferences.locationConsentedAt,
+        locationPrecision: userPreferences.locationPrecision,
+        locationAutoTag: userPreferences.locationAutoTag,
       })
       .from(userPreferences)
       .where(eq(userPreferences.userId, userId))

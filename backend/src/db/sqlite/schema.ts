@@ -15,7 +15,7 @@ import {
   DEFAULT_STORAGE_CONFIG,
   DEFAULT_UNIT_PREFERENCES,
 } from '../../types';
-import { CHARGER_TYPES, type SplitConfig } from '../types';
+import { CHARGER_TYPES, LOCATION_PRECISIONS, type SplitConfig } from '../types';
 
 export const users = sqliteTable(
   'users',
@@ -299,6 +299,9 @@ export const expenses = sqliteTable(
     sourceType: text('source_type'),
     sourceId: text('source_id'),
     clientId: text('client_id'),
+    latE6: integer('lat_e6'),
+    lngE6: integer('lng_e6'),
+    locPrecision: text('loc_precision', { enum: LOCATION_PRECISIONS }),
   },
   (table) => ({
     vehicleDateIdx: index('expenses_vehicle_date_idx').on(table.vehicleId, table.date),
@@ -383,6 +386,12 @@ export const userPreferences = sqliteTable('user_preferences', {
     .default(false),
   communityStatsConsentedAt: integer('community_stats_consented_at', { mode: 'timestamp' }),
   communityRegion: text('community_region'),
+  locationEnabled: integer('location_enabled', { mode: 'boolean' }).notNull().default(false),
+  locationConsentedAt: integer('location_consented_at', { mode: 'timestamp' }),
+  locationPrecision: text('location_precision', { enum: LOCATION_PRECISIONS })
+    .notNull()
+    .default('exact'),
+  locationAutoTag: integer('location_auto_tag', { mode: 'boolean' }).notNull().default(false),
   createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
 });
@@ -478,6 +487,10 @@ export const odometerEntries = sqliteTable(
     sourceTripId: text('source_trip_id'),
     driverId: text('driver_id').references(() => vehicleDrivers.id, { onDelete: 'set null' }),
     createdBy: text('created_by'),
+    location: text('location'),
+    latE6: integer('lat_e6'),
+    lngE6: integer('lng_e6'),
+    locPrecision: text('loc_precision', { enum: LOCATION_PRECISIONS }),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
@@ -508,6 +521,11 @@ export const trips = sqliteTable(
     note: text('note'),
     driverId: text('driver_id').references(() => vehicleDrivers.id, { onDelete: 'set null' }),
     createdBy: text('created_by'),
+    startLatE6: integer('start_lat_e6'),
+    startLngE6: integer('start_lng_e6'),
+    endLatE6: integer('end_lat_e6'),
+    endLngE6: integer('end_lng_e6'),
+    locPrecision: text('loc_precision', { enum: LOCATION_PRECISIONS }),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },

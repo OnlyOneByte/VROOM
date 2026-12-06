@@ -71,6 +71,15 @@ import {
   memberView,
   withoutSplitTotals,
 } from '../drivers/attribution';
+import {
+  latE6Schema,
+  lngE6Schema,
+  PAIR_MESSAGE,
+  POINT_KEYS,
+  pairIsComplete,
+  splitCoordinates,
+  storedCoordinates,
+} from '../location/point';
 import { deleteWithPhotos } from '../photos/photo-service';
 import { reminderTriggerService } from '../reminders/trigger-service';
 import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
@@ -205,6 +214,8 @@ const baseExpenseSchema = createInsertSchema(expensesTable, {
   sourceType: z.literal('financing').optional(),
   sourceId: z.string().min(1).optional(),
   clientId: z.string().min(1).max(64).optional(),
+  latE6: latE6Schema.nullish(),
+  lngE6: lngE6Schema.nullish(),
 });
 
 const createExpenseSchemaBase = baseExpenseSchema.omit({
@@ -217,10 +228,16 @@ const createExpenseSchemaBase = baseExpenseSchema.omit({
   groupId: true,
   groupTotal: true,
   splitMethod: true,
+  locPrecision: true,
 });
+
+const pointRefine = (data: { latE6?: number | null; lngE6?: number | null }) =>
+  pairIsComplete({ lat: data.latE6, lng: data.lngE6 });
+const POINT_MSG = { message: PAIR_MESSAGE, path: ['latE6'] };
 
 const createExpenseSchema = createExpenseSchemaBase
   .extend({ forceOverwrite: z.boolean().optional(), timeZone: timeZoneSchema })
+  .refine(pointRefine, POINT_MSG)
   .refine(
     (data) => {
       const hasType = !!data.sourceType;
@@ -245,6 +262,7 @@ const updateExpenseSchema = createExpenseSchemaBase
     expectedUpdatedAt: expectedUpdatedAtSchema,
   })
   // Zod refinements do not survive .partial().
+  .refine(pointRefine, POINT_MSG)
   .refine(
     (data) =>
       (data.sourceType === undefined) === (data.sourceId === undefined) &&
@@ -999,12 +1017,13 @@ routes.post(
 
 routes.post('/', zValidator('json', createExpenseSchema), authorize(fromBodyVehicle), async (c) => {
   const user = c.get('user');
-  const { forceOverwrite, timeZone, ...body } = c.req.valid('json');
+  const { forceOverwrite, timeZone, ...input } = c.req.valid('json');
   if (forceOverwrite) {
     throw new ValidationError(
       'forceOverwrite is no longer supported. Overwrite the expense with PUT /api/v1/expenses/:id.'
     );
   }
+  const { coordinates, rest: body } = splitCoordinates(input, POINT_KEYS);
   const expenseData = clearFuelFieldsIfNotFuel(body);
 
   const access = await vehicleAccess(c, expenseData.vehicleId);
@@ -1039,6 +1058,7 @@ routes.post('/', zValidator('json', createExpenseSchema), authorize(fromBodyVehi
     const odometer = await odometerCheck({ ...expenseData, timeZone }, undefined, vehicle);
     const row = (atScale: number) => ({
       ...expenseFromApi(expenseData, atScale),
+      ...storedCoordinates(user.id, coordinates),
       paidByDriverId,
       userId: ownerId,
       createdBy,
@@ -1267,13 +1287,13 @@ routes.put(
 
     validateFuelExpenseData(finalCategory, finalMileage, finalVolume, finalFuelType);
 
-    const { paidByDriverId: requestedPayer, ...withoutPayer } = updateData;
+    const { paidByDriverId: requestedPayer, ...withPoint } = updateData;
+    const { coordinates, rest: withoutPayer } = splitCoordinates(withPoint, POINT_KEYS);
     const payer = await payerChange(c, existingExpense, updateData.vehicleId, requestedPayer);
-    const normalizedUpdate = clearFuelFieldsIfNotFuel(
-      { ...withoutPayer, ...payer },
-      finalCategory,
-      finalFuelType
-    );
+    const normalizedUpdate = {
+      ...clearFuelFieldsIfNotFuel({ ...withoutPayer, ...payer }, finalCategory, finalFuelType),
+      ...storedCoordinates(c.get('user').id, coordinates),
+    };
     const odometer = await editedOdometerCheck(existingExpense, {
       vehicleId: updateData.vehicleId ?? existingExpense.vehicleId,
       date: updateData.date ?? existingExpense.date,

@@ -43,6 +43,9 @@ function makePaginatedExpense(overrides: {
     sourceType: null,
     sourceId: null,
     clientId: null,
+    latE6: null,
+    lngE6: null,
+    locPrecision: null,
     createdAt: new Date(),
     updatedAt: new Date(),
   };
@@ -121,6 +124,9 @@ function makeExpense(overrides: {
     sourceType: overrides.sourceType,
     sourceId: overrides.sourceId,
     clientId: null,
+    latE6: null,
+    lngE6: null,
+    locPrecision: null,
     createdAt: new Date(),
     updatedAt: new Date(),
   };
@@ -484,6 +490,9 @@ function makeSummaryExpense(input: SummaryExpenseInput): Expense {
     sourceType: null,
     sourceId: null,
     clientId: null,
+    latE6: null,
+    lngE6: null,
+    locPrecision: null,
     createdAt: new Date(),
     updatedAt: new Date(),
   };

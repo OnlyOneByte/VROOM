@@ -170,6 +170,14 @@ function consentUpdate(
   return { communityStatsOptIn: optIn, communityStatsConsentedAt: optIn ? new Date() : null };
 }
 
+function locationConsentUpdate(
+  existing: Pick<UserPreferences, 'locationEnabled'>,
+  enabled: boolean | undefined
+): Pick<NewUserPreferences, 'locationEnabled' | 'locationConsentedAt'> {
+  if (enabled === undefined || enabled === existing.locationEnabled) return {};
+  return { locationEnabled: enabled, locationConsentedAt: enabled ? new Date() : null };
+}
+
 function withServerSettings<T extends object>(prefs: T) {
   return {
     ...prefs,
@@ -209,6 +217,7 @@ const updateSettingsSchema = baseSettingsSchema
     backupConfig: true,
     providerDefaults: true,
     communityStatsConsentedAt: true,
+    locationConsentedAt: true,
   })
   .extend({
     unitPreferences: partialUnitPreferencesSchema.optional(),
@@ -262,6 +271,7 @@ routes.put('/', authorize(ownAccount), async (c) => {
     backupConfig,
     providerDefaults,
     communityStatsOptIn,
+    locationEnabled,
     ...restUpdates
   } = updates;
   const mergedUnitPreferences = mergeUnitPreferences(
@@ -292,6 +302,7 @@ routes.put('/', authorize(ownAccount), async (c) => {
     ...(mergedUnitPreferences && { unitPreferences: mergedUnitPreferences }),
     ...(mergedStorageConfig && { storageConfig: mergedStorageConfig }),
     ...consentUpdate(existingSettings, communityStatsOptIn),
+    ...locationConsentUpdate(existingSettings, locationEnabled),
   };
   const { currencyUnit } = preferenceUpdates;
   let updatedSettings = currencyUnit

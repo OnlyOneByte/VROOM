@@ -8,6 +8,7 @@ import {
   ODOMETER_TOO_HIGH_MESSAGE,
   WHOLE_DISTANCE_MESSAGE,
 } from '../../utils/validation';
+import { latE6Schema, lngE6Schema, PAIR_MESSAGE, pairIsComplete } from '../location/point';
 
 // The trip summary buckets distance by these values: a new purpose needs a bucket there too.
 export const TRIP_PURPOSES = ['business', 'personal', 'commute', 'other'] as const;
@@ -24,6 +25,21 @@ const REFINE_MSG = {
 };
 
 const FUTURE_MSG = { message: 'tripDate cannot be in the future' };
+
+const tripPointFields = {
+  startLatE6: latE6Schema.nullish(),
+  startLngE6: lngE6Schema.nullish(),
+  endLatE6: latE6Schema.nullish(),
+  endLngE6: lngE6Schema.nullish(),
+};
+
+type TripPoints = { [K in keyof typeof tripPointFields]?: number | null };
+
+const pointsRefine = (data: TripPoints): boolean =>
+  pairIsComplete({ lat: data.startLatE6, lng: data.startLngE6 }) &&
+  pairIsComplete({ lat: data.endLatE6, lng: data.endLngE6 });
+
+const POINTS_MSG = { message: PAIR_MESSAGE, path: ['startLatE6'] };
 
 const tripOdometer = (field: string) =>
   z
@@ -51,8 +67,10 @@ export const createTripSchema = z
     note: z.string().max(CONFIG.validation.trip.noteMaxLength).optional(),
     driverId: z.string().min(1).max(64).nullish(),
     timeZone: tripTimeZoneSchema,
+    ...tripPointFields,
   })
-  .refine(startEndRefine, REFINE_MSG);
+  .refine(startEndRefine, REFINE_MSG)
+  .refine(pointsRefine, POINTS_MSG);
 
 export const updateTripSchema = z
   .object({
@@ -65,5 +83,7 @@ export const updateTripSchema = z
     note: z.string().max(CONFIG.validation.trip.noteMaxLength).nullish(),
     driverId: z.string().min(1).max(64).nullish(),
     timeZone: tripTimeZoneSchema,
+    ...tripPointFields,
   })
-  .refine(startEndRefine, REFINE_MSG);
+  .refine(startEndRefine, REFINE_MSG)
+  .refine(pointsRefine, POINTS_MSG);

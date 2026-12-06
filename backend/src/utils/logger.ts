@@ -37,7 +37,19 @@ function serializeCause(cause: unknown, depth: number): unknown {
   return serializeError(cause, depth + 1);
 }
 
-function serializeLogValue(_key: string, value: unknown): unknown {
+const LOCATION_KEYS = new Set([
+  'lat',
+  'lng',
+  'latE6',
+  'lngE6',
+  'startLatE6',
+  'startLngE6',
+  'endLatE6',
+  'endLngE6',
+]);
+
+function serializeLogValue(key: string, value: unknown): unknown {
+  if (LOCATION_KEYS.has(key) && value != null) return '[redacted]';
   if (value instanceof Error) return serializeError(value, 0);
   if (typeof value === 'bigint') return String(value);
   return value;

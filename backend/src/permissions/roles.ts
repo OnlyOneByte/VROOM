@@ -69,7 +69,10 @@ export function validateRoleTemplates<Id extends string>(
   return templates;
 }
 
+export const GRANTED_PER_PERSON_ONLY: readonly PermissionId[] = ['vehicle.location.read'];
+
 const VIEWER_HIDDEN: readonly PermissionId[] = [
+  ...GRANTED_PER_PERSON_ONLY,
   'vehicle.financing.read',
   'vehicle.insurance.read',
   'vehicle.driver_stats.read',
@@ -114,7 +117,9 @@ function buildRoleTemplates(
       key: 'co_owner',
       name: 'Co-owner',
       scope: 'vehicle',
-      permissions: select((d) => d.scope === 'vehicle' && d.grantable),
+      permissions: select(
+        (d) => d.scope === 'vehicle' && d.grantable && !GRANTED_PER_PERSON_ONLY.includes(d.id)
+      ),
     },
     {
       key: 'editor',

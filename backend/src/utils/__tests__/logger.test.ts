@@ -115,6 +115,26 @@ describe('logger context serialization', () => {
     expect(context.big).toBe('9007199254740993');
   });
 
+  test('coordinates are never written, at any depth', () => {
+    const line = captureLine('warn', () =>
+      logger.warn('Save failed', {
+        lat: 51.5,
+        body: { latE6: 51_500_000, lngE6: -120_000, note: 'kept' },
+        trip: [{ startLatE6: 1, endLngE6: 2 }],
+      })
+    );
+
+    expect(line).not.toMatch(/51\.5|51500000|-120000/);
+    const context = parseContext(line) as {
+      lat: unknown;
+      body: Record<string, unknown>;
+      trip: Record<string, unknown>[];
+    };
+    expect(context.lat).toBe('[redacted]');
+    expect(context.body).toEqual({ latE6: '[redacted]', lngE6: '[redacted]', note: 'kept' });
+    expect(context.trip[0]).toEqual({ startLatE6: '[redacted]', endLngE6: '[redacted]' });
+  });
+
   test('a context-free call logs just the message', () => {
     const line = captureLine('info', () => logger.info('Sync worker started'));
     expect(line).toEndWith('Sync worker started');

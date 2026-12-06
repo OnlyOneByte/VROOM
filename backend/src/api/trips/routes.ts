@@ -22,6 +22,8 @@ import { convertDistance } from '../../utils/unit-conversions';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { readableVehiclesAtCheck, vehicleAccess } from '../../utils/vehicle-access';
 import { attributedDriver, hideDriverFields } from '../drivers/attribution';
+import { splitCoordinates, storedCoordinates, TRIP_POINT_KEYS } from '../location/point';
+import { withoutHiddenLocation } from '../location/visibility';
 import { createTrip, deleteTrip, updateTrip } from './service';
 import {
   createTripSchema,
@@ -86,7 +88,11 @@ async function present(c: Context, rows: Trip[]) {
   return rows.map((trip) => {
     const actions = vehicleEntryActions(c, 'trip', trip);
     if (trip.userId === userId) return { ...trip, ...actions };
-    const { userId: _userId, createdBy: _createdBy, ...shared } = trip;
+    const {
+      userId: _userId,
+      createdBy: _createdBy,
+      ...shared
+    } = withoutHiddenLocation(c, trip.vehicleId, trip);
     return { ...shared, ...actions };
   });
 }
@@ -195,7 +201,9 @@ routes.put(
     const { timeZone, ...data } = c.req.valid('json');
 
     const existing = await tripOf(id);
-    const { driverId: requested, ...changes } = data;
+    const { driverId: requested, ...edits } = data;
+    const { coordinates, rest } = splitCoordinates(edits, TRIP_POINT_KEYS);
+    const changes = { ...rest, ...storedCoordinates(c.get('user').id, coordinates) };
     const driverId = await attributedDriver(c, existing.vehicleId, requested, existing.driverId);
 
     const updated = await updateTrip(
