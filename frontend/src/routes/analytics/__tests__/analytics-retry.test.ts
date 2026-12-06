@@ -20,9 +20,24 @@ vi.mock('#lib/services/analytics-api.ts', () => ({
 
 import Page from '../+page.svelte';
 
+const SUMMARY = {
+	quickStats: {
+		vehicleCount: 1,
+		ytdSpending: 10,
+		avgEfficiency: null,
+		costPerDistance: null,
+		fleetHealthScore: 50,
+		units: { distanceUnit: 'miles', volumeUnit: 'gallons_us', chargeUnit: 'kwh' }
+	},
+	fuelStats: null,
+	fuelAdvanced: null
+};
+
+const failed = () => Promise.reject(new ApiError('boom', 500));
+
 describe('retrying analytics after everything failed', () => {
-	test('keeps the reloading tab hidden behind the page error until the summary answers', async () => {
-		summaryCall.mockImplementation(() => Promise.reject(new ApiError('boom', 500)));
+	test('a Retry that fails again never shows the tab under the page error', async () => {
+		summaryCall.mockImplementation(failed);
 		render(Page);
 		await screen.findByText("Couldn't load analytics");
 		await waitFor(() => expect(screen.getByTestId('analytics-tab-area')).not.toBeVisible());
@@ -30,12 +45,18 @@ describe('retrying analytics after everything failed', () => {
 		let fail!: (_e: unknown) => void;
 		summaryCall.mockImplementation(() => new Promise((_resolve, reject) => (fail = reject)));
 		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-
-		expect(await screen.findByText('Loading the chart')).not.toBeVisible();
 		expect(screen.getByTestId('analytics-tab-area')).not.toBeVisible();
 
 		fail(new ApiError('boom', 500));
-		await waitFor(() => expect(screen.getByTestId('analytics-tab-area')).toBeVisible());
+		await waitFor(() => expect(summaryCall).toHaveBeenCalledTimes(2));
+		await new Promise(r => setTimeout(r, 50));
 		expect(screen.getByText("Couldn't load analytics")).toBeVisible();
+		expect(screen.getByTestId('analytics-tab-area')).not.toBeVisible();
+		expect(screen.queryByText('Loading the chart')).toBeNull();
+
+		summaryCall.mockImplementation(() => Promise.resolve(SUMMARY));
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		expect(await screen.findByText('Loading the chart')).toBeVisible();
+		expect(screen.queryByText("Couldn't load analytics")).toBeNull();
 	});
 });
