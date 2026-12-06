@@ -30,15 +30,12 @@
 		CardTitle
 	} from '#lib/components/ui/card/index.ts';
 	import FormLayout from '#lib/components/common/form-layout.svelte';
-	import SplitConfigEditor, {
-		splitAmountsMatchTotal,
-		splitPercentagesTotal100
-	} from '#lib/components/expenses/split/SplitConfigEditor.svelte';
 	import {
 		buildSplitConfig,
 		resetSplitAllocations,
+		splitProblem as allocationProblem,
 		type SplitAllocationDraft
-	} from '#lib/utils/expense-helpers.ts';
+	} from '#lib/utils/split-allocations.ts';
 	import { insuranceApi } from '#lib/services/insurance-api.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
@@ -148,7 +145,8 @@
 						.map(tc => tc.vehicleId)
 						.filter(id => vehicles.some(v => v.id === id));
 					const keptEveryCar = selectedVehicleIds.length === prevCoverage.length;
-					if (keptEveryCar && prev.premiumSplit?.method === 'percentage') loadSplit(prev.premiumSplit);
+					if (keptEveryCar && prev.premiumSplit?.method === 'percentage')
+						loadSplit(prev.premiumSplit);
 				}
 			}
 		} catch (err) {
@@ -209,16 +207,7 @@
 	function splitProblem(): string | undefined {
 		if (!showSplitEditor) return undefined;
 		const currency = splitVehicles[0]?.ownerCurrency;
-		if (splitMethod === 'percentage' && !splitPercentagesTotal100(splitAllocations)) {
-			return 'Split percentages must total 100%';
-		}
-		if (
-			splitMethod === 'absolute' &&
-			!splitAmountsMatchTotal(splitAllocations, premiumTotal, currency)
-		) {
-			return 'Split amounts must total the premium';
-		}
-		return undefined;
+		return allocationProblem(splitMethod, splitAllocations, premiumTotal, currency);
 	}
 
 	function premiumSplitConfig() {
@@ -509,27 +498,35 @@
 						{/if}
 
 						{#if showSplitEditor}
-							<div class="space-y-2">
-								<p class="text-xs text-muted-foreground">
-									{premiumFromMonthlyCost
-										? 'The premium is the monthly cost for each billed month of the term. Choose how it is split between the covered vehicles.'
-										: 'Choose how the premium is split between the covered vehicles.'}
-								</p>
-								<SplitConfigEditor
+							{#await import('./PremiumSplitField.svelte')}
+								<Skeleton class="h-56 w-full" />
+							{:then { default: PremiumSplitField }}
+								<PremiumSplitField
 									vehicles={splitVehicles}
-									totalAmount={premiumTotal}
+									{premiumTotal}
+									fromMonthlyCost={premiumFromMonthlyCost}
 									{splitMethod}
 									allocations={splitAllocations}
+									error={errors.split}
+									replacesExisting={isEditMode}
 									onMethodChange={setSplitMethod}
 									onAllocationsChange={allocations => {
 										splitAllocations = allocations;
 										errors.split = undefined;
 									}}
 								/>
-								{#if errors.split}
-									<FormFieldError id="split-error">{errors.split}</FormFieldError>
-								{/if}
-							</div>
+							{:catch}
+								<LoadErrorCard
+									compact
+									title="Couldn't load the premium split"
+									message="Check your connection, then reload the page."
+									onRetry={() => location.reload()}
+								/>
+							{/await}
+						{:else if selectedVehicleIds.length >= 2}
+							<p class="text-xs text-muted-foreground">
+								Enter a total or monthly cost to split the premium between these vehicles.
+							</p>
 						{/if}
 					</CardContent>
 				</Card>

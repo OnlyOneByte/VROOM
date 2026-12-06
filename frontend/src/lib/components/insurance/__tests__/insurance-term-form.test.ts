@@ -199,7 +199,7 @@ describe('InsuranceTermForm add mode', () => {
 		await fireEvent.click(screen.getByRole('checkbox', { name: '2019 Honda Civic' }));
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'Daily' }));
 		await type('total-cost', '10.01');
-		await settle();
+		await splitFieldLoaded();
 
 		const rowText = (name: string) =>
 			screen.getAllByText(name).at(-1)?.parentElement?.textContent?.replace(/\s+/g, ' ').trim();
@@ -215,10 +215,12 @@ describe('InsuranceTermForm add mode', () => {
 		await fillDatesAndVehicle();
 		await fireEvent.click(screen.getByRole('checkbox', { name: '2019 Honda Civic' }));
 		await type('total-cost', '1000');
-		await settle();
+		await splitFieldLoaded();
 
 		expect(
-			screen.getByText('Choose how the premium is split between the covered vehicles.')
+			screen.getByText(
+				'If your insurer quotes each vehicle separately, choose Fixed $ and enter each amount.'
+			)
 		).toBeInTheDocument();
 		const rowText = (name: string) =>
 			screen.getAllByText(name).at(-1)?.parentElement?.textContent?.replace(/\s+/g, ' ').trim();
@@ -238,7 +240,7 @@ describe('InsuranceTermForm add mode', () => {
 		await fillDatesAndVehicle();
 		await fireEvent.click(screen.getByRole('checkbox', { name: '2019 Honda Civic' }));
 		await type('total-cost', '1000');
-		await settle();
+		await splitFieldLoaded();
 		await fireEvent.click(screen.getByRole('button', { name: 'Fixed $' }));
 		await fireEvent.input(screen.getByRole('spinbutton', { name: 'Amount for Daily' }), {
 			target: { value: '700' }
@@ -269,7 +271,7 @@ describe('InsuranceTermForm add mode', () => {
 		await fillDatesAndVehicle();
 		await fireEvent.click(screen.getByRole('checkbox', { name: '2019 Honda Civic' }));
 		await type('total-cost', '1000');
-		await settle();
+		await splitFieldLoaded();
 		await fireEvent.click(screen.getByRole('button', { name: '%' }));
 		await fireEvent.input(screen.getByRole('spinbutton', { name: 'Percentage for Daily' }), {
 			target: { value: '80' }
@@ -295,11 +297,11 @@ describe('InsuranceTermForm add mode', () => {
 		await fireEvent.click(screen.getByRole('checkbox', { name: '2019 Honda Civic' }));
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'Daily' }));
 		await type('monthly-cost', '100.01');
-		await settle();
+		await splitFieldLoaded();
 
 		expect(
 			screen.getByText(
-				'The premium is the monthly cost for each billed month of the term. Choose how it is split between the covered vehicles.'
+				"The premium is the monthly cost for each billed month of the term. Choose Fixed $ or % to set each vehicle's share."
 			)
 		).toBeInTheDocument();
 		const rowText = (name: string) =>
@@ -703,3 +705,8 @@ describe('InsuranceTermForm renew mode', () => {
 		expect(showError).not.toHaveBeenCalled();
 	});
 });
+
+async function splitFieldLoaded() {
+	await settle();
+	await screen.findByRole('heading', { name: 'Premium per vehicle' });
+}

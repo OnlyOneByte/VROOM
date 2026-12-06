@@ -1,9 +1,6 @@
 import { ApiError } from '#lib/utils/error-handling.ts';
 import { minorUnitScale } from '#lib/utils/formatters.ts';
-import {
-	splitAmountsMatchTotal,
-	splitPercentagesTotal100
-} from '#lib/components/expenses/split/SplitConfigEditor.svelte';
+import { splitAmountsMatchTotal, splitPercentagesTotal100 } from '#lib/utils/split-allocations.ts';
 import {
 	FUEL_SPLIT_ERROR,
 	hasMileageTrigger,

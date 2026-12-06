@@ -13,7 +13,8 @@ import {
 	prefillFromPreviousTerm,
 	sortTermsByEndDateDesc,
 	splitTermsByToday,
-	termBillingMonths
+	termBillingMonths,
+	termPremiumShares
 } from '#lib/utils/insurance.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -346,5 +347,49 @@ describe('splitTermsByToday', () => {
 		expect(split.shown?.id).toBe('now');
 		expect(split.upcoming?.id).toBe('next');
 		expect(ids(split.others)).toEqual(['after', 'next', 'past']);
+	});
+});
+
+describe('termPremiumShares', () => {
+	const base: InsuranceTerm = {
+		id: 't',
+		policyId: 'p',
+		startDate: '2026-01-01T12:00:00.000Z',
+		endDate: '2027-01-01T12:00:00.000Z',
+		totalCost: 1000,
+		createdAt: '2026-01-01T00:00:00.000Z',
+		updatedAt: '2026-01-01T00:00:00.000Z'
+	};
+	const amounts = (term: InsuranceTerm) =>
+		termPremiumShares(term, ['a', 'b'])?.shares.map(s => s.amount);
+
+	test('an even split shares the premium to the cent', () => {
+		expect(amounts({ ...base, totalCost: 100.01, premiumSplit: null })).toEqual([50.01, 50]);
+		expect(termPremiumShares({ ...base, premiumSplit: null }, ['a', 'b'])?.custom).toBe(false);
+	});
+
+	test('fixed and percentage splits give each vehicle its own share', () => {
+		const fixed = {
+			method: 'absolute' as const,
+			allocations: [
+				{ vehicleId: 'b', amount: 360 },
+				{ vehicleId: 'a', amount: 640 }
+			]
+		};
+		expect(amounts({ ...base, premiumSplit: fixed })).toEqual([640, 360]);
+		const pct = {
+			method: 'percentage' as const,
+			allocations: [
+				{ vehicleId: 'a', percentage: 25 },
+				{ vehicleId: 'b', percentage: 75 }
+			]
+		};
+		expect(amounts({ ...base, premiumSplit: pct })).toEqual([250, 750]);
+	});
+
+	test('nothing to show for one vehicle, no premium, or a viewer without split data', () => {
+		expect(termPremiumShares({ ...base, premiumSplit: null }, ['a'])).toBeUndefined();
+		expect(amounts({ ...base, totalCost: null, premiumSplit: null })).toBeUndefined();
+		expect(amounts(base)).toBeUndefined();
 	});
 });
