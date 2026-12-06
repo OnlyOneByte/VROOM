@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Ellipsis, Pencil, Split as SplitIcon, Trash2 } from '@lucide/svelte';
+	import { Ellipsis, Pencil, Trash2 } from '@lucide/svelte';
 	import * as Popover from '#lib/components/ui/popover/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
@@ -130,7 +130,7 @@
 						</ul>
 						{#if onEdit}
 							<Button variant="ghost" class="-ml-3 h-10" onclick={() => onEdit(term)}>
-								<SplitIcon />
+								<Pencil />
 								Change split
 							</Button>
 						{/if}

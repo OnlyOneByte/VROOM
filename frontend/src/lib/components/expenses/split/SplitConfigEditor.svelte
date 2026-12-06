@@ -11,9 +11,9 @@
 		evenSplitAmounts,
 		splitAmountsMatchTotal,
 		splitPercentageBasisPoints,
-		splitPercentagesTotal100
+		splitPercentagesTotal100,
+		type SplitAllocationDraft as Allocation
 	} from '#lib/utils/split-allocations.ts';
-	import type { SplitAllocationDraft as Allocation } from '#lib/utils/expense-helpers.ts';
 	import { Input } from '#lib/components/ui/input/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import type { Vehicle } from '#lib/types/index.ts';

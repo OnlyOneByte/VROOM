@@ -1,9 +1,35 @@
+import type { SplitConfig } from '#lib/types/index.ts';
 import { fromMinor, toMinor } from '#lib/utils/formatters.ts';
 
-interface Allocation {
-	vehicleId: string;
-	amount?: number;
-	percentage?: number;
+export type SplitAllocationDraft = { vehicleId: string; amount?: number; percentage?: number };
+type Allocation = SplitAllocationDraft;
+
+export function resetSplitAllocations(
+	method: 'even' | 'absolute' | 'percentage',
+	vehicleIds: string[]
+): SplitAllocationDraft[] {
+	if (method === 'even') return [];
+	if (method === 'absolute') return vehicleIds.map(id => ({ vehicleId: id, amount: 0 }));
+	const pct = vehicleIds.length > 0 ? 100 / vehicleIds.length : 0;
+	return vehicleIds.map(id => ({ vehicleId: id, percentage: Math.round(pct * 10) / 10 }));
+}
+
+export function buildSplitConfig(
+	method: 'even' | 'absolute' | 'percentage',
+	vehicleIds: string[],
+	allocations: SplitAllocationDraft[]
+): SplitConfig {
+	if (method === 'even') return { method: 'even', vehicleIds };
+	if (method === 'absolute') {
+		return {
+			method: 'absolute',
+			allocations: allocations.map(a => ({ vehicleId: a.vehicleId, amount: a.amount ?? 0 }))
+		};
+	}
+	return {
+		method: 'percentage',
+		allocations: allocations.map(a => ({ vehicleId: a.vehicleId, percentage: a.percentage ?? 0 }))
+	};
 }
 
 export function splitPercentageBasisPoints(allocations: Allocation[]): number {

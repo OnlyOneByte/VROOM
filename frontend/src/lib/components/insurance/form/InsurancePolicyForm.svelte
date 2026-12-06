@@ -49,13 +49,12 @@
 	import { paramRoutes } from '#lib/routes.ts';
 	import type { InsurancePolicy, Vehicle, CreateTermRequest } from '#lib/types/index.ts';
 	import FormLayout from '#lib/components/common/form-layout.svelte';
-	import PremiumSplitField from './PremiumSplitField.svelte';
-	import { splitProblem } from '#lib/utils/split-allocations.ts';
 	import {
 		buildSplitConfig,
 		resetSplitAllocations,
+		splitProblem,
 		type SplitAllocationDraft
-	} from '#lib/utils/expense-helpers.ts';
+	} from '#lib/utils/split-allocations.ts';
 
 	const currencySymbol = $derived(getCurrencySymbol());
 
@@ -698,19 +697,30 @@
 								</div>
 
 								{#if showSplitEditor}
-									<PremiumSplitField
-										vehicles={splitVehicles}
-										{premiumTotal}
-										fromMonthlyCost={(enteredAmount(totalCost) ?? 0) <= 0}
-										{splitMethod}
-										allocations={splitAllocations}
-										error={errors.split}
-										onMethodChange={setSplitMethod}
-										onAllocationsChange={allocations => {
-											splitAllocations = allocations;
-											errors.split = undefined;
-										}}
-									/>
+									{#await import('./PremiumSplitField.svelte')}
+										<Skeleton class="h-56 w-full" />
+									{:then { default: PremiumSplitField }}
+										<PremiumSplitField
+											vehicles={splitVehicles}
+											{premiumTotal}
+											fromMonthlyCost={(enteredAmount(totalCost) ?? 0) <= 0}
+											{splitMethod}
+											allocations={splitAllocations}
+											error={errors.split}
+											onMethodChange={setSplitMethod}
+											onAllocationsChange={allocations => {
+												splitAllocations = allocations;
+												errors.split = undefined;
+											}}
+										/>
+									{:catch}
+										<LoadErrorCard
+											compact
+											title="Couldn't load the premium split"
+											message="Check your connection, then reload the page."
+											onRetry={() => location.reload()}
+										/>
+									{/await}
 								{:else if selectedVehicleIds.length >= 2}
 									<p class="text-xs text-muted-foreground">
 										Enter a total or monthly cost to split the premium between the covered vehicles.

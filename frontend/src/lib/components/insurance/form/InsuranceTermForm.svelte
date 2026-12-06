@@ -30,13 +30,12 @@
 		CardTitle
 	} from '#lib/components/ui/card/index.ts';
 	import FormLayout from '#lib/components/common/form-layout.svelte';
-	import PremiumSplitField from './PremiumSplitField.svelte';
-	import { splitProblem as allocationProblem } from '#lib/utils/split-allocations.ts';
 	import {
 		buildSplitConfig,
 		resetSplitAllocations,
+		splitProblem as allocationProblem,
 		type SplitAllocationDraft
-	} from '#lib/utils/expense-helpers.ts';
+	} from '#lib/utils/split-allocations.ts';
 	import { insuranceApi } from '#lib/services/insurance-api.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
@@ -499,20 +498,31 @@
 						{/if}
 
 						{#if showSplitEditor}
-							<PremiumSplitField
-								vehicles={splitVehicles}
-								{premiumTotal}
-								fromMonthlyCost={premiumFromMonthlyCost}
-								{splitMethod}
-								allocations={splitAllocations}
-								error={errors.split}
-								replacesExisting={isEditMode}
-								onMethodChange={setSplitMethod}
-								onAllocationsChange={allocations => {
-									splitAllocations = allocations;
-									errors.split = undefined;
-								}}
-							/>
+							{#await import('./PremiumSplitField.svelte')}
+								<Skeleton class="h-56 w-full" />
+							{:then { default: PremiumSplitField }}
+								<PremiumSplitField
+									vehicles={splitVehicles}
+									{premiumTotal}
+									fromMonthlyCost={premiumFromMonthlyCost}
+									{splitMethod}
+									allocations={splitAllocations}
+									error={errors.split}
+									replacesExisting={isEditMode}
+									onMethodChange={setSplitMethod}
+									onAllocationsChange={allocations => {
+										splitAllocations = allocations;
+										errors.split = undefined;
+									}}
+								/>
+							{:catch}
+								<LoadErrorCard
+									compact
+									title="Couldn't load the premium split"
+									message="Check your connection, then reload the page."
+									onRetry={() => location.reload()}
+								/>
+							{/await}
 						{:else if selectedVehicleIds.length >= 2}
 							<p class="text-xs text-muted-foreground">
 								Enter a total or monthly cost to split the premium between these vehicles.

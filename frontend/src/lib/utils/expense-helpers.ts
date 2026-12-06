@@ -1,4 +1,4 @@
-import type { ExpenseCategory, SplitConfig } from '#lib/types/index.ts';
+import type { ExpenseCategory } from '#lib/types/index.ts';
 import DollarSign from '@lucide/svelte/icons/dollar-sign';
 import { mapExpenseCategories } from '#lib/constants/expense-categories.ts';
 import {
@@ -36,35 +36,11 @@ export function compareExpenseRows(
 	return sortOrder === 'asc' ? comparison : -comparison;
 }
 
-export type SplitAllocationDraft = { vehicleId: string; amount?: number; percentage?: number };
-
-export function resetSplitAllocations(
-	method: 'even' | 'absolute' | 'percentage',
-	vehicleIds: string[]
-): SplitAllocationDraft[] {
-	if (method === 'even') return [];
-	if (method === 'absolute') return vehicleIds.map(id => ({ vehicleId: id, amount: 0 }));
-	const pct = vehicleIds.length > 0 ? 100 / vehicleIds.length : 0;
-	return vehicleIds.map(id => ({ vehicleId: id, percentage: Math.round(pct * 10) / 10 }));
-}
-
-export function buildSplitConfig(
-	method: 'even' | 'absolute' | 'percentage',
-	vehicleIds: string[],
-	allocations: SplitAllocationDraft[]
-): SplitConfig {
-	if (method === 'even') return { method: 'even', vehicleIds };
-	if (method === 'absolute') {
-		return {
-			method: 'absolute',
-			allocations: allocations.map(a => ({ vehicleId: a.vehicleId, amount: a.amount ?? 0 }))
-		};
-	}
-	return {
-		method: 'percentage',
-		allocations: allocations.map(a => ({ vehicleId: a.vehicleId, percentage: a.percentage ?? 0 }))
-	};
-}
+export {
+	buildSplitConfig,
+	resetSplitAllocations,
+	type SplitAllocationDraft
+} from '#lib/utils/split-allocations.ts';
 
 export const categoryLabels: Record<ExpenseCategory, string> = CATEGORY_LABELS;
 
