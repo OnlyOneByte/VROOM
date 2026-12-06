@@ -3,6 +3,7 @@ import { apiClient, getApiBaseUrl } from '#lib/services/api-client.ts';
 import { ApiError, extractErrorMessage } from '#lib/utils/error-handling.ts';
 import { clearOfflineCaches, setOfflineQueueOwner } from '#lib/utils/offline-storage.ts';
 import { forgetRecentlySynced } from '#lib/utils/sync/recently-synced.svelte.ts';
+import { forgetSeenExpenses } from '#lib/utils/sync/queued-changes.ts';
 import { isInstalledApp } from '#lib/utils/pwa.ts';
 import { browser } from '$app/env';
 import { appStore } from '#lib/stores/app.svelte.ts';
@@ -63,6 +64,7 @@ function createAuthStore() {
 		rememberUser(null);
 		setOfflineQueueOwner(null);
 		forgetRecentlySynced();
+		forgetSeenExpenses();
 	}
 
 	return {
