@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { ScanText, LoaderCircle } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
-	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.ts';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import { vlmApi, type ReceiptDraft } from '#lib/services/vlm-api.ts';
 	import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { readFlag, setFlag } from '#lib/utils/local-flag.ts';
@@ -17,12 +17,23 @@
 	let isScanning = $state(false);
 	let errorMessage = $state<string | null>(null);
 	let showDisclosure = $state(false);
+	let disclosureLoaded = $state(false);
+	const disclosure = lazyChunk(
+		() => import('./ReceiptScanDisclosure.svelte'),
+		"Couldn't open receipt scanning"
+	);
+	const prefetchDisclosure = () => {
+		if (!readFlag(DISCLOSURE_KEY)) void disclosure.promise;
+	};
 	let pendingFile = $state<File | null>(null);
 
 	function onScanClick() {
 		errorMessage = null;
 		if (!readFlag(DISCLOSURE_KEY)) {
-			showDisclosure = true;
+			disclosure.open(() => {
+				disclosureLoaded = true;
+				showDisclosure = true;
+			});
 			return;
 		}
 		fileInput?.click();
@@ -92,6 +103,8 @@
 		variant="ghost"
 		class="h-10 rounded-full px-3"
 		onclick={onScanClick}
+		onpointerenter={prefetchDisclosure}
+		onfocus={prefetchDisclosure}
 		disabled={isScanning}
 		data-testid="receipt-scan-button"
 	>
@@ -123,20 +136,8 @@
 	{/if}
 </div>
 
-<AlertDialog.Root bind:open={showDisclosure}>
-	<AlertDialog.Content>
-		<AlertDialog.Header>
-			<AlertDialog.Title>Scan a receipt</AlertDialog.Title>
-			<AlertDialog.Description>
-				Your receipt photo is read by the provider chosen in Settings → AI helpers: the built-in
-				text reader on your VROOM server, or an AI provider you added, which then receives the
-				image. It fills in the amount, date and fuel details, and you review them before anything is
-				saved. Nothing is stored by VROOM until you save the expense.
-			</AlertDialog.Description>
-		</AlertDialog.Header>
-		<AlertDialog.Footer>
-			<AlertDialog.Cancel onclick={() => (showDisclosure = false)}>Cancel</AlertDialog.Cancel>
-			<AlertDialog.Action onclick={acknowledgeDisclosure}>Continue</AlertDialog.Action>
-		</AlertDialog.Footer>
-	</AlertDialog.Content>
-</AlertDialog.Root>
+{#if disclosureLoaded}
+	{#await disclosure.promise then { default: ReceiptScanDisclosure }}
+		<ReceiptScanDisclosure bind:open={showDisclosure} onContinue={acknowledgeDisclosure} />
+	{:catch}{/await}
+{/if}
