@@ -548,7 +548,13 @@
 			</p>
 		</div>
 	{:else if !form.isEditMode}
-		<div bind:this={photoPicker}>
+		<div
+			bind:this={photoPicker}
+			role="group"
+			aria-label="Photos & receipts"
+			tabindex="-1"
+			class="rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+		>
 			{#await photoPreview.promise then { default: PendingPhotoPreview }}
 				<PendingPhotoPreview
 					files={form.pendingFiles}
