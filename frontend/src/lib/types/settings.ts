@@ -141,9 +141,19 @@ export interface UserSettings {
 	communityStatsMode?: CommunityStatsMode;
 	communityStatsMinGroup?: number;
 	backupPhotosAvailable?: boolean;
+	locationEnabled?: boolean;
+	locationConsentedAt?: string | null;
+	locationPrecision?: LocationPrecision;
+	locationAutoTag?: boolean;
 	createdAt: string;
 	updatedAt: string;
 }
+
+export type LocationPrecision = 'exact' | 'approx' | 'city';
+
+export type LocationSettingsUpdate = Partial<
+	Pick<UserSettings, 'locationEnabled' | 'locationPrecision' | 'locationAutoTag'>
+>;
 
 export type CommunityStatsMode = 'off' | 'local';
 

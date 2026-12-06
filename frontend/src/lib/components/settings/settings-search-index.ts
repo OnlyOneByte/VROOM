@@ -5,6 +5,7 @@ export type SettingsPath =
 	| typeof routes.settingsData
 	| typeof routes.settingsConnections
 	| typeof routes.settingsCommunity
+	| typeof routes.settingsLocation
 	| typeof routes.settingsAccount
 	| typeof routes.settingsStorage
 	| typeof routes.settingsAi
@@ -128,6 +129,14 @@ export const SETTINGS_INDEX: readonly SettingsEntry[] = [
 		hash: 'community-comparisons',
 		keywords: 'community compare comparisons stats anonymous share region privacy',
 		needs: 'community'
+	},
+	{
+		id: 'location',
+		label: 'Location tags',
+		section: 'Location',
+		path: routes.settingsLocation,
+		hash: 'location-tags',
+		keywords: 'location gps place where map coordinates privacy precision tag delete'
 	},
 	{
 		id: 'display-name',

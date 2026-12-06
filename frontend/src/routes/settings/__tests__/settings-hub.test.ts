@@ -131,6 +131,23 @@ describe('Settings hub', () => {
 			'/settings/connections'
 		);
 		expect(nav().getByRole('link', { name: /^Community comparisons/ })).toHaveTextContent('Off');
+		const place = nav().getByRole('link', { name: /^Location/ });
+		expect(place).toHaveAttribute('href', '/settings/location');
+		expect(place).toHaveTextContent('Off');
+	});
+
+	test('the Location row names the precision once tagging is on', async () => {
+		settingsStoreFake.load.mockImplementation(async () => {
+			fakeSettingsState.settings = {
+				...SETTINGS,
+				locationEnabled: true,
+				locationPrecision: 'approx'
+			};
+		});
+		await mount();
+		expect(nav().getByRole('link', { name: /^Location/ })).toHaveTextContent(
+			'Tagging on · About 1 km'
+		);
 	});
 
 	test('the account row leads to Account with the name and email', async () => {

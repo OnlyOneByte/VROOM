@@ -56,4 +56,31 @@ describe('api-transformer location mapping', () => {
 		});
 		expect(fe.location).toBeUndefined();
 	});
+
+	test('toBackendExpense sends a point as a pair, or nulls for a removed one, and never on its own', () => {
+		expect(toBackendExpense({ ...base, latE6: 1, lngE6: 2 })).toMatchObject({ latE6: 1, lngE6: 2 });
+		expect(toBackendExpense({ ...base, latE6: null, lngE6: null }, { isEdit: true })).toMatchObject(
+			{ latE6: null, lngE6: null }
+		);
+		const untouched = toBackendExpense({ ...base }, { isEdit: true });
+		expect('latE6' in untouched || 'lngE6' in untouched).toBe(false);
+	});
+
+	test('fromBackendExpense keeps the point and its precision', () => {
+		const fe = fromBackendExpense({
+			id: 'e3',
+			vehicleId: 'v1',
+			userId: 'u1',
+			tags: [],
+			category: 'misc',
+			expenseAmount: 10,
+			date: '2026-03-12T12:00:00.000Z',
+			latE6: 45_000_000,
+			lngE6: -100_000_000,
+			locPrecision: 'city',
+			createdAt: '2026-03-12T12:00:00.000Z',
+			updatedAt: '2026-03-12T12:00:00.000Z'
+		});
+		expect(fe).toMatchObject({ latE6: 45_000_000, lngE6: -100_000_000, locPrecision: 'city' });
+	});
 });

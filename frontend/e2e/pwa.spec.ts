@@ -478,6 +478,7 @@ const A11Y_ROUTES: Record<string, A11yRoute> = {
 	'/settings/data': { debt: [], ready: pageHeading('Your data') },
 	'/settings/connections': { debt: [], ready: pageHeading('Connections') },
 	'/settings/community': { debt: [], ready: pageHeading('Community comparisons') },
+	'/settings/location': { debt: [], ready: pageHeading('Location') },
 	'/settings?q=backup': {
 		debt: [],
 		ready: page => page.getByRole('option', { name: /Backups and storage/ })

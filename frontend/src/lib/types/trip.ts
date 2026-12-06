@@ -13,6 +13,11 @@ export interface Trip {
 	endLocation?: string | null;
 	note?: string | null;
 	driverId?: string | null;
+	userId?: string;
+	startLatE6?: number | null;
+	startLngE6?: number | null;
+	endLatE6?: number | null;
+	endLngE6?: number | null;
 	canEdit?: boolean;
 	canDelete?: boolean;
 	createdAt: string;

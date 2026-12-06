@@ -72,6 +72,9 @@ export interface OdometerEntry {
 	recordedAt: string;
 	note?: string;
 	driverId?: string | null;
+	userId?: string;
+	latE6?: number | null;
+	lngE6?: number | null;
 	canEdit?: boolean;
 	canDelete?: boolean;
 	createdAt: string;

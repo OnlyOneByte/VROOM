@@ -49,6 +49,8 @@ vi.mock('#lib/services/odometer-api.ts', async importOriginal => ({
 }));
 
 import Page from '../+page.svelte';
+import { settingsStore } from '#lib/stores/settings.svelte.ts';
+import { authStore } from '#lib/stores/auth.svelte.ts';
 import { loadServerMessages } from '#lib/utils/error-handling.ts';
 
 await loadServerMessages();
@@ -557,5 +559,44 @@ describe('new odometer reading navigation', () => {
 		await save();
 
 		expect(hasPendingSave()).toBe(true);
+	});
+});
+
+describe('new odometer reading location', () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+		authStore.clearUser();
+	});
+
+	test('with location tags off there is no chip and no point is sent', async () => {
+		mount();
+		await settle();
+		await fireEvent.input(odometerInput(), { target: { value: '51000' } });
+		await save();
+
+		expect(screen.queryByRole('button', { name: 'Add location' })).toBeNull();
+		expect(create.mock.calls[0]?.[1]).not.toHaveProperty('latE6');
+	});
+
+	test('a pinned point is sent with the reading', async () => {
+		vi.spyOn(settingsStore, 'settings', 'get').mockReturnValue({
+			locationEnabled: true,
+			locationPrecision: 'exact'
+		} as never);
+		authStore.setUser({
+			id: 'demo',
+			email: 'demo@example.com',
+			displayName: 'Demo',
+			demo: true,
+			createdAt: '2026-01-01T00:00:00.000Z',
+			updatedAt: '2026-01-01T00:00:00.000Z'
+		});
+		mount();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Add location' }));
+		await screen.findByText('Pinned location');
+		await fireEvent.input(odometerInput(), { target: { value: '51000' } });
+		await save();
+
+		expect(create.mock.calls[0]?.[1]).toMatchObject({ latE6: 45_000_000, lngE6: -100_000_000 });
 	});
 });

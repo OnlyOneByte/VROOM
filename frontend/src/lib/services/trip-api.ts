@@ -20,6 +20,10 @@ interface CreateTripRequest {
 	endLocation?: string;
 	note?: string;
 	driverId?: string | null;
+	startLatE6?: number | null;
+	startLngE6?: number | null;
+	endLatE6?: number | null;
+	endLngE6?: number | null;
 }
 
 type UpdateTripRequest = Partial<

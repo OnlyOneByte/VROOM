@@ -1,0 +1,197 @@
+<script lang="ts">
+	import { LoaderCircle } from '@lucide/svelte';
+	import HowItWorks from '#lib/components/common/how-it-works.svelte';
+	import Segmented from '#lib/components/common/Segmented.svelte';
+	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
+	import { Button } from '#lib/components/ui/button/index.ts';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
+	import { Label } from '#lib/components/ui/label/index.ts';
+	import { Switch } from '#lib/components/ui/switch/index.ts';
+	import {
+		Card,
+		CardContent,
+		CardDescription,
+		CardHeader,
+		CardTitle
+	} from '#lib/components/ui/card/index.ts';
+	import type { LocationPrecision, LocationSettingsUpdate } from '#lib/types/index.ts';
+
+	interface Props {
+		enabled: boolean;
+		precision: LocationPrecision;
+		autoTag: boolean;
+		readonly?: boolean;
+		onSave: (_updates: LocationSettingsUpdate) => Promise<void>;
+		onDeleteAll: (_options: { labels: boolean }) => Promise<void>;
+	}
+
+	let { enabled, precision, autoTag, readonly = false, onSave, onDeleteAll }: Props = $props();
+
+	const PRECISIONS: readonly { value: LocationPrecision; label: string }[] = [
+		{ value: 'exact', label: 'Exact' },
+		{ value: 'approx', label: 'About 1 km' },
+		{ value: 'city', label: 'City' }
+	];
+
+	let pending = $state<LocationSettingsUpdate | null>(null);
+	let confirmOpen = $state(false);
+	let deleteLabels = $state(false);
+
+	let shownEnabled = $derived(pending?.locationEnabled ?? enabled);
+	let shownPrecision = $derived(pending?.locationPrecision ?? precision);
+	let shownAutoTag = $derived(pending?.locationAutoTag ?? autoTag);
+	let locked = $derived(readonly || pending !== null);
+
+	async function save(updates: LocationSettingsUpdate) {
+		if (locked) return;
+		pending = updates;
+		await onSave(updates).catch(() => undefined);
+		pending = null;
+	}
+
+	function openDelete() {
+		deleteLabels = false;
+		confirmOpen = true;
+	}
+</script>
+
+<Card variant="section" id="location-tags" tabindex={-1} class="scroll-mt-24 outline-none">
+	<CardHeader>
+		<CardTitle level={2} class="text-base">Location tags</CardTitle>
+		<CardDescription>
+			Pin where an expense, odometer reading or trip happened, so you can see it later.
+		</CardDescription>
+	</CardHeader>
+	<CardContent class="space-y-5">
+		<HowItWorks>
+			<ul class="mt-1 list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+				<li>
+					Nothing is read until you tap “Add location” on an entry, or until you turn on automatic
+					tagging below. Your browser asks for permission the first time.
+				</li>
+				<li>
+					What's stored: a map point on that entry, rounded to the precision you pick, and the
+					place name if you type or choose one.
+				</li>
+				<li>
+					Who sees it: you, and whoever added the entry. People you share a vehicle with don't see
+					points unless you let that person see locations. Points are never used in community
+					comparisons or shown to AI helpers.
+				</li>
+				<li>
+					Remove a point from any entry, or delete them all below. Turning this off stops new
+					points but keeps the ones you have.
+				</li>
+			</ul>
+		</HowItWorks>
+
+		{#if readonly}
+			<p class="text-sm text-muted-foreground" data-testid="location-demo-note">
+				Location tags can't be changed in the demo. The demo uses a made-up position.
+			</p>
+		{/if}
+
+		<div class="flex items-center justify-between gap-4">
+			<div class="min-w-0">
+				<Label for="location-enabled" class="text-sm font-medium">Tag entries with a location</Label>
+				<p class="text-sm text-muted-foreground">Off by default.</p>
+			</div>
+			<div class="flex shrink-0 items-center gap-2">
+				{#if pending?.locationEnabled !== undefined}
+					<LoaderCircle
+						class="h-4 w-4 animate-spin text-muted-foreground"
+						data-testid="location-saving"
+					/>
+				{/if}
+				<Switch
+					id="location-enabled"
+					checked={shownEnabled}
+					onCheckedChange={checked => void save({ locationEnabled: checked })}
+					disabled={locked}
+					data-testid="location-enabled"
+				/>
+			</div>
+		</div>
+
+		{#if shownEnabled}
+			<div class="space-y-2" data-testid="location-precision">
+				<div class="flex min-h-4 items-center gap-2">
+					<p class="text-sm font-medium" id="location-precision-label">Precision</p>
+					{#if pending?.locationPrecision !== undefined}
+						<LoaderCircle class="h-4 w-4 animate-spin text-muted-foreground" aria-hidden="true" />
+					{/if}
+				</div>
+				<Segmented
+					value={shownPrecision}
+					options={PRECISIONS}
+					label="Precision"
+					readonly={locked}
+					describedby="location-precision-help"
+					onValueChange={next => {
+						if (next !== shownPrecision) void save({ locationPrecision: next });
+					}}
+				/>
+				<p class="text-sm text-muted-foreground" id="location-precision-help">
+					Points are rounded before they're saved. “About 1 km” and “City” can't be made exact
+					later.
+				</p>
+			</div>
+
+			<div class="flex items-center justify-between gap-4">
+				<div class="min-w-0">
+					<Label for="location-auto-tag" class="text-sm font-medium">
+						Tag new entries automatically
+					</Label>
+					<p class="text-sm text-muted-foreground">
+						Reads your location when you open a new expense, reading or trip.
+					</p>
+				</div>
+				<div class="flex shrink-0 items-center gap-2">
+					{#if pending?.locationAutoTag !== undefined}
+						<LoaderCircle class="h-4 w-4 animate-spin text-muted-foreground" aria-hidden="true" />
+					{/if}
+					<Switch
+						id="location-auto-tag"
+						checked={shownAutoTag}
+						onCheckedChange={checked => void save({ locationAutoTag: checked })}
+						disabled={locked}
+						data-testid="location-auto-tag"
+					/>
+				</div>
+			</div>
+		{/if}
+
+		{#if !readonly}
+			<div class="border-t pt-4">
+				<Button
+					variant="outline"
+					class="text-destructive"
+					onclick={openDelete}
+					data-testid="location-delete-all"
+				>
+					Delete all location data
+				</Button>
+			</div>
+		{/if}
+	</CardContent>
+</Card>
+
+<ConfirmDialog
+	bind:open={confirmOpen}
+	title="Delete all location data?"
+	description="Every map point on your expenses, odometer readings and trips is removed. This can't be undone."
+	confirmLabel="Delete points"
+	onConfirm={() => onDeleteAll({ labels: deleteLabels })}
+>
+	<div class="flex items-start gap-3">
+		<Checkbox
+			id="location-delete-labels"
+			bind:checked={deleteLabels}
+			class="mt-0.5"
+			data-testid="location-delete-labels"
+		/>
+		<Label for="location-delete-labels" class="text-sm font-normal">
+			Also clear place names you typed
+		</Label>
+	</div>
+</ConfirmDialog>

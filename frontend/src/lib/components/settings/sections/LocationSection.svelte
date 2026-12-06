@@ -1,0 +1,75 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
+	import { appStore } from '#lib/stores/app.svelte.ts';
+	import { authStore } from '#lib/stores/auth.svelte.ts';
+	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { locationApi } from '#lib/services/location-api.ts';
+	import SettingsPageHeader from '#lib/components/settings/SettingsPageHeader.svelte';
+	import SettingsLoaded from '#lib/components/settings/SettingsLoaded.svelte';
+	import LocationCard from '#lib/components/settings/cards/LocationCard.svelte';
+	import { createSettingsSaver } from '#lib/components/settings/settings-saver.svelte.ts';
+	import type { LocationSettingsUpdate } from '#lib/types/index.ts';
+
+	const saver = createSettingsSaver(() => undefined);
+
+	onMount(() => trackPendingSave(() => saver.busy));
+
+	async function saveLocation(updates: LocationSettingsUpdate) {
+		try {
+			await saver.persist(updates);
+		} catch (error) {
+			appStore.showError(`Couldn't save location settings. ${userFacingErrorMessage(error)}`);
+			throw error;
+		}
+		appStore.showSuccess(savedMessage(updates));
+	}
+
+	function savedMessage(updates: LocationSettingsUpdate): string {
+		if (updates.locationEnabled !== undefined) {
+			return updates.locationEnabled ? 'Location tags turned on' : 'Location tags turned off';
+		}
+		if (updates.locationAutoTag !== undefined) {
+			return updates.locationAutoTag ? 'Automatic tagging turned on' : 'Automatic tagging turned off';
+		}
+		return 'Precision saved';
+	}
+
+	async function deleteAll(options: { labels: boolean }) {
+		try {
+			const deleted = await locationApi.deleteAll(options);
+			const total = deleted.expenses + deleted.odometer + deleted.trips;
+			appStore.showSuccess(
+				total === 0
+					? 'No location data to delete'
+					: `Location data removed from ${total} ${total === 1 ? 'entry' : 'entries'}`
+			);
+		} catch (error) {
+			appStore.showError(`Couldn't delete location data. ${userFacingErrorMessage(error)}`);
+			throw error;
+		}
+	}
+</script>
+
+<svelte:head>
+	<title>Location - VROOM Car Tracker</title>
+	<meta name="description" content="Choose whether entries can be tagged with where they happened" />
+</svelte:head>
+
+<SettingsPageHeader
+	title="Location"
+	description="Choose whether your entries can remember where they happened."
+/>
+
+<SettingsLoaded>
+	{#snippet children(settings)}
+		<LocationCard
+			enabled={settings.locationEnabled ?? false}
+			precision={settings.locationPrecision ?? 'exact'}
+			autoTag={settings.locationAutoTag ?? false}
+			readonly={authStore.user?.demo === true}
+			onSave={saveLocation}
+			onDeleteAll={deleteAll}
+		/>
+	{/snippet}
+</SettingsLoaded>
