@@ -1,6 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
 import { scaleBand, scaleLinear, scaleTime } from 'd3-scale';
 import {
+	fittedYDomain,
 	isInProgressPeriod,
 	soFar,
 	distinctYTicks,
@@ -472,5 +473,15 @@ describe('isInProgressPeriod', () => {
 	test('soFar marks only the period in progress', () => {
 		expect(soFar('Dec ’26', true)).toBe('Dec ’26 (so far)');
 		expect(soFar('Nov ’26', false)).toBe('Nov ’26');
+	});
+
+	test('fittedYDomain fits the axis to the values it has, not to zero', () => {
+		const [low, high] = fittedYDomain([28.4, null, 31.2, undefined, 29.9])!;
+		expect(low).toBeGreaterThan(27);
+		expect(low).toBeLessThan(28.4);
+		expect(high).toBeGreaterThan(31.2);
+		expect(high).toBeLessThan(32);
+		expect(fittedYDomain([null, undefined])).toBeUndefined();
+		expect(fittedYDomain([])).toBeUndefined();
 	});
 });

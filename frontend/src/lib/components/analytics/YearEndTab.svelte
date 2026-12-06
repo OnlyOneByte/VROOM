@@ -29,6 +29,7 @@
 	import {
 		formatDecimalAxis,
 		isInProgressPeriod,
+		fittedYDomain,
 		unitTooltip
 	} from '#lib/utils/chart-formatters.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
@@ -436,6 +437,7 @@
 						y="efficiency"
 						series={effTrendSeries}
 						config={effTrendConfig}
+						yDomain={fittedYDomain(effTrendData.map(d => d.efficiency))}
 						yAxisFormat={formatDecimalAxis}
 						tooltipFormat={unitTooltip(efficiencyLabel)}
 					/>
