@@ -1,18 +1,11 @@
 <script lang="ts">
 	import type { PendingRowState } from '#lib/utils/sync/pending-rows.ts';
-	import { SvelteSet } from 'svelte/reactivity';
-	import { untrack } from 'svelte';
-	import { snapshot } from '$app/navigation';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import type { Expense, Vehicle } from '#lib/types/index.ts';
 	import PaginationControls from '#lib/components/common/pagination-controls.svelte';
-	import { IsMobile } from '#lib/hooks/is-mobile.svelte.ts';
 	import ExpensesTableEmptyState from './expenses-table/ExpensesTableEmptyState.svelte';
 	import ExpensesCompactList from './expenses-table/ExpensesCompactList.svelte';
-	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
-	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
-	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import ExpenseDeleteDialog from './expenses-table/ExpenseDeleteDialog.svelte';
 	import {
 		INSURANCE_DELETE_BLOCKED,
@@ -38,7 +31,6 @@
 	} from './expenses-table/expense-table-rows';
 
 	interface Props {
-		openGroupsId?: string;
 		expenses: Expense[];
 		vehicles?: Vehicle[];
 		showVehicleColumn?: boolean;
@@ -49,7 +41,6 @@
 		emptyDescription?: string;
 		emptyActionLabel?: string;
 		emptyActionHref?: string;
-		scrollHeight?: string;
 		onClearFilters?: () => void;
 		hasActiveFilters?: boolean;
 		totalCount?: number;
@@ -69,7 +60,6 @@
 	}
 
 	let {
-		openGroupsId,
 		expenses: allExpenses = [],
 		vehicles = [],
 		showVehicleColumn = true,
@@ -80,7 +70,6 @@
 		emptyDescription = 'Start tracking your vehicle expenses to see insights and analytics.',
 		emptyActionLabel = 'Add first expense',
 		emptyActionHref = '/expenses/new',
-		scrollHeight = '600px',
 		onClearFilters,
 		hasActiveFilters = false,
 		totalCount,
@@ -126,15 +115,6 @@
 		totalCount !== undefined && totalCount > 0 && onPageChange !== undefined
 	);
 
-	const isMobile = new IsMobile();
-	const desktopTable = lazyChunk(
-		() => import('./expenses-table/ExpensesDesktopTable.svelte'),
-		"Couldn't load the expenses table"
-	);
-	$effect(() => {
-		if (!ledger && !isMobile.current) void desktopTable.promise;
-	});
-
 	let localSortBy = $state<SortField>('date');
 	let localSortOrder = $state<'asc' | 'desc'>('desc');
 	const controlled = $derived(onSortChange !== undefined);
@@ -164,16 +144,6 @@
 
 	let tableRows = $derived(buildDisplayRows(sortedExpenses, vehicleMap, { sortBy, sortOrder }));
 
-	let expandedGroups = new SvelteSet<string>();
-	const openGroupsKey = untrack(() => openGroupsId);
-	if (openGroupsKey) {
-		snapshot({
-			id: openGroupsKey,
-			capture: () => [...expandedGroups],
-			restore: open => open.forEach(groupId => expandedGroups.add(groupId))
-		});
-	}
-
 	let selectedRowId = $state<string | null>(null);
 
 	function requestGroupDelete(row: GroupRow) {
@@ -187,14 +157,6 @@
 
 	function selectRow(id: string) {
 		selectedRowId = selectedRowId === id ? null : id;
-	}
-
-	function toggleGroup(groupId: string) {
-		if (expandedGroups.has(groupId)) {
-			expandedGroups.delete(groupId);
-		} else {
-			expandedGroups.add(groupId);
-		}
 	}
 
 	function handleSort(newSortBy: SortField) {
@@ -244,7 +206,7 @@
 		{emptyActionHref}
 		{onClearFilters}
 	/>
-{:else if ledger || isMobile.current}
+{:else}
 	<ExpensesCompactList
 		{ledger}
 		{monthHeadingLevel}
@@ -265,37 +227,6 @@
 		{monthTotals}
 		{pendingStates}
 	/>
-{:else}
-	{#await desktopTable.promise}
-		<Skeleton class="w-full" style="height: {scrollHeight}" />
-	{:then { default: ExpensesDesktopTable }}
-		<ExpensesDesktopTable
-			rows={tableRows}
-			{vehicleMap}
-			{showVehicleColumn}
-			{canEdit}
-			{canDelete}
-			{returnTo}
-			{scrollHeight}
-			{categoryFilter}
-			{sortBy}
-			{expandedGroups}
-			onToggleGroup={toggleGroup}
-			onSort={handleSort}
-			onCategoryChange={handleCategoryChange}
-			onDeleteExpense={confirmDelete}
-			onDeleteGroup={requestGroupDelete}
-			{monthTotals}
-			{pendingStates}
-		/>
-	{:catch}
-		<LoadErrorCard
-			compact
-			title="Couldn't load the expenses table"
-			message={desktopTable.message}
-			onRetry={desktopTable.retry}
-		/>
-	{/await}
 {/if}
 
 {#if showPagination && totalCount !== undefined && onPageChange !== undefined}

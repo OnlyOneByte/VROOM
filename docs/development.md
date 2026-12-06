@@ -118,10 +118,11 @@ measures another first view of a route (`/analytics (line view)`) and can have i
 script fails when a route or view is over its budget in `frontend/bundle-budgets.json` (routes not
 listed there get `default`). Counting the whole first load means moving code between the shared
 bundle and a route can't hide growth; a separate `shared` budget caps what every page pays. CI runs
-it in Frontend Tests. Each budget, `shared` included, is its size when last set plus about 2 KB,
-rounded up. When a change has to go over, raise that route's budget in the same PR and say in the
-PR description why the extra weight is worth it; when a route shrinks for good, lower its budget
-to its new size plus about 2 KB in the same PR, so the room it freed stays guarded.
+it in Frontend Tests. Each JS budget, `shared` included, is its size when last set plus about 2 KB,
+rounded up; `fonts` and `default` are caps, not sizes. When a change has to go over, raise that
+route's budget in the same PR and say in the PR description why the extra weight is worth it; when
+a route shrinks for good, lower its budget to its new size plus about 2 KB in the same PR, so the
+room it freed stays guarded.
 
 E2E tests are separate, and need neither a backend nor a database. Playwright starts the
 frontend dev server itself and mocks every `/api/v1` call in the browser. One-time setup is

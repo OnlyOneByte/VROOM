@@ -72,7 +72,6 @@
 	import { hasActiveFilters as checkActiveFilters } from '#lib/utils/expense-filters.ts';
 	import { COMMON_MESSAGES, VEHICLE_MESSAGES } from '#lib/constants/messages.ts';
 	import { type TimePeriod } from '#lib/constants/time-periods.ts';
-	import { SCROLL_HEIGHTS } from '#lib/constants/ui.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { expenseApi } from '#lib/services/expense-api.ts';
 	import { analyticsApi } from '#lib/services/analytics-api.ts';
@@ -1603,7 +1602,6 @@
 										</div>
 									{:else}
 										<ExpensesTable
-											openGroupsId="car-expenses-open-groups"
 											expenses={tabExpenses}
 											vehicles={vehicle ? [vehicle] : []}
 											pendingStates={pending.states}
@@ -1615,7 +1613,6 @@
 											emptyDescription="Start tracking expenses for this vehicle"
 											emptyActionLabel="Add expense"
 											emptyActionHref={addExpenseHref}
-											scrollHeight={SCROLL_HEIGHTS.TABLE_DEFAULT}
 											onClearFilters={clearFilters}
 											{hasActiveFilters}
 											{totalCount}
