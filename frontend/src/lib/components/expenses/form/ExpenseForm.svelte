@@ -259,7 +259,10 @@
 			(!form.isEditMode || form.originalExpense?.userId === authStore.user?.id)
 	);
 	const autoLocates = $derived(
-		settingsStore.settings?.locationAutoTag === true && !form.isEditMode && !form.queuedExpense
+		settingsStore.settings?.locationAutoTag === true &&
+			!form.isEditMode &&
+			!form.queuedExpense &&
+			!form.formData.pointEdited
 	);
 
 	function setPoint(point: LocationFix | null) {

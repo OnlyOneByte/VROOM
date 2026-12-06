@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import type { LocationPrecision } from '#lib/types/index.ts';
 import LocationChip from '../LocationChip.svelte';
-import { DEMO_FIX, type LocationFix } from '../position.ts';
+import { DEMO_FIX, formatAccuracy, type LocationFix } from '../position.ts';
 
 type Success = (position: { coords: { latitude: number; longitude: number; accuracy: number } }) => void;
 type Failure = (error: { code: number; PERMISSION_DENIED: 1; TIMEOUT: 3 }) => void;
@@ -43,6 +43,13 @@ function mount(
 
 const succeed = (latitude: number, longitude: number, accuracy = 12) =>
 	getCurrentPosition.mockImplementation(ok => ok({ coords: { latitude, longitude, accuracy } }));
+
+describe('formatAccuracy', () => {
+	test('follows the distance unit', () => {
+		expect(formatAccuracy(8, 'miles')).toBe('±26 ft');
+		expect(formatAccuracy(8, 'kilometers')).toBe('±8 m');
+	});
+});
 
 describe('LocationChip', () => {
 	test('reads nothing until tapped, then pins the point in microdegrees', async () => {
@@ -98,7 +105,7 @@ describe('LocationChip', () => {
 		const { onChange } = mount({ value: { latE6: 45123456, lngE6: -100654321, accuracyM: 8 } });
 		expect(screen.getByText('Pinned location')).toBeInTheDocument();
 		expect(screen.getByTestId('test-point')).toHaveTextContent('45.1235° N, 100.6543° W');
-		expect(screen.getByText(/±8 m/)).toBeInTheDocument();
+		expect(screen.getByText(/±26 ft/)).toBeInTheDocument();
 		expect(screen.getByTestId('test-provider-hint')).toHaveTextContent(
 			'Add a place finder in Settings › Providers for names'
 		);

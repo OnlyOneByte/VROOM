@@ -1,4 +1,4 @@
-import type { LocationPrecision } from '#lib/types/settings.ts';
+import type { DistanceUnit, LocationPrecision } from '#lib/types/settings.ts';
 import { formatNumber } from '#lib/utils/formatters.ts';
 
 export interface LocationFix {
@@ -70,6 +70,14 @@ export function currentFix(options: { demo: boolean }): Promise<LocationFix> {
 function degrees(valueE6: number, positive: string, negative: string): string {
 	const hemisphere = valueE6 < 0 ? negative : positive;
 	return `${formatNumber(Math.abs(valueE6) / 1_000_000, 4)}° ${hemisphere}`;
+}
+
+const FEET_PER_METRE = 3.28084;
+
+export function formatAccuracy(metres: number, distanceUnit: DistanceUnit): string {
+	return distanceUnit === 'miles'
+		? `±${formatNumber(Math.round(metres * FEET_PER_METRE), 0)} ft`
+		: `±${formatNumber(metres, 0)} m`;
 }
 
 export function formatPoint(latE6: number, lngE6: number): string {

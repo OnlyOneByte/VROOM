@@ -2,11 +2,13 @@
 	import { onMount } from 'svelte';
 	import { LoaderCircle, MapPin, RefreshCw, X } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
+	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import type { LocationPrecision } from '#lib/types/index.ts';
 	import {
 		coarsenFix,
 		currentFix,
 		FIX_MESSAGES,
+		formatAccuracy,
 		formatPoint,
 		LocationFixFailed,
 		type LocationFix
@@ -69,7 +71,9 @@
 			<p class="min-w-0 text-sm" id="{id}-summary">
 				<span class="font-medium">{pinnedLabel}</span>
 				{#if value.accuracyM !== null && precision === 'exact'}
-					<span class="text-muted-foreground"> · ±{value.accuracyM} m</span>
+					<span class="text-muted-foreground">
+						· {formatAccuracy(value.accuracyM, settingsStore.unitPreferences.distanceUnit)}</span
+					>
 				{/if}
 				<span class="block text-muted-foreground tabular-nums" data-testid="{id}-point">
 					{formatPoint(value.latE6, value.lngE6)}

@@ -74,8 +74,9 @@
 					place name if you type or choose one.
 				</li>
 				<li>
-					Who sees it: you, and people you share the vehicle with. Points are never used in
-					community comparisons or shown to AI helpers.
+					Who sees it: you, and whoever added the entry. People you share a vehicle with don't see
+					points unless you let that person see locations. Points are never used in community
+					comparisons or shown to AI helpers.
 				</li>
 				<li>
 					Remove a point from any entry, or delete them all below. Turning this off stops new
