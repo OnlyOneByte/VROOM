@@ -23,6 +23,8 @@ interface CreateOdometerRequest {
 	recordedAt: string;
 	note?: string;
 	driverId?: string | null;
+	latE6?: number | null;
+	lngE6?: number | null;
 }
 
 type UpdateOdometerRequest = Partial<CreateOdometerRequest>;

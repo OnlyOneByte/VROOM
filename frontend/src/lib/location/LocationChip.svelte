@@ -1,0 +1,131 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { LoaderCircle, MapPin, RefreshCw, X } from '@lucide/svelte';
+	import { Button } from '#lib/components/ui/button/index.ts';
+	import type { LocationPrecision } from '#lib/types/index.ts';
+	import {
+		coarsenFix,
+		currentFix,
+		FIX_MESSAGES,
+		formatPoint,
+		LocationFixFailed,
+		type LocationFix
+	} from './position.ts';
+
+	interface Props {
+		id: string;
+		addLabel?: string;
+		pinnedLabel?: string;
+		removeLabel?: string;
+		value: LocationFix | null;
+		precision: LocationPrecision;
+		demo: boolean;
+		auto?: boolean;
+		onChange: (_value: LocationFix | null) => void;
+	}
+
+	let {
+		id,
+		addLabel = 'Add location',
+		pinnedLabel = 'Pinned location',
+		removeLabel = 'Remove location',
+		value,
+		precision,
+		demo,
+		auto = false,
+		onChange
+	}: Props = $props();
+
+	let locating = $state(false);
+	let problem = $state<string | null>(null);
+
+	async function locate() {
+		if (locating) return;
+		locating = true;
+		problem = null;
+		try {
+			onChange(coarsenFix(await currentFix({ demo }), precision));
+		} catch (error) {
+			problem = error instanceof LocationFixFailed ? error.message : FIX_MESSAGES.unavailable;
+		} finally {
+			locating = false;
+		}
+	}
+
+	function remove() {
+		problem = null;
+		onChange(null);
+	}
+
+	onMount(() => {
+		if (auto && value === null) void locate();
+	});
+</script>
+
+<div class="space-y-1" data-testid="{id}-chip">
+	{#if value}
+		<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+			<MapPin class="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+			<p class="min-w-0 text-sm" id="{id}-summary">
+				<span class="font-medium">{pinnedLabel}</span>
+				{#if value.accuracyM !== null && precision === 'exact'}
+					<span class="text-muted-foreground"> · ±{value.accuracyM} m</span>
+				{/if}
+				<span class="block text-muted-foreground tabular-nums" data-testid="{id}-point">
+					{formatPoint(value.latE6, value.lngE6)}
+				</span>
+			</p>
+			<div class="ml-auto flex shrink-0 gap-1">
+				<Button
+					type="button"
+					variant="ghost"
+					class="h-10 rounded-full px-3"
+					onclick={locate}
+					disabled={locating}
+					aria-describedby="{id}-summary"
+				>
+					{#if locating}
+						<LoaderCircle class="h-4 w-4 animate-spin" aria-hidden="true" />
+					{:else}
+						<RefreshCw class="h-4 w-4" aria-hidden="true" />
+					{/if}
+					Change
+				</Button>
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon"
+					class="h-10 w-10 rounded-full"
+					onclick={remove}
+					disabled={locating}
+					aria-label={removeLabel}
+				>
+					<X class="h-4 w-4" aria-hidden="true" />
+				</Button>
+			</div>
+		</div>
+		<p class="text-sm text-muted-foreground" data-testid="{id}-provider-hint">
+			Add a place finder in Settings › Providers for names
+		</p>
+	{:else}
+		<Button
+			type="button"
+			variant="ghost"
+			class="h-10 rounded-full px-3"
+			onclick={locate}
+			disabled={locating}
+			data-testid="{id}-add"
+		>
+			{#if locating}
+				<LoaderCircle class="h-4 w-4 animate-spin" aria-hidden="true" />
+				Finding your location…
+			{:else}
+				<MapPin class="h-4 w-4" aria-hidden="true" />
+				{addLabel}
+			{/if}
+		</Button>
+	{/if}
+	{#if problem}
+		<p class="text-sm text-destructive" role="alert" data-testid="{id}-problem">{problem}</p>
+	{/if}
+</div>

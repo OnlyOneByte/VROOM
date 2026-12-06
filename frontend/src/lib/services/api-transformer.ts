@@ -18,6 +18,8 @@ interface BackendExpenseRequest {
 	chargerType?: ChargerType | null;
 	description?: string | null;
 	location?: string | null;
+	latE6?: number | null;
+	lngE6?: number | null;
 	missedFillup?: boolean;
 	sourceType?: string | null;
 	sourceId?: string | null;
@@ -82,6 +84,11 @@ export function toBackendExpense(
 	} else if (options.isEdit) {
 		backendExpense.location = null;
 	}
+	if (frontendExpense.latE6 !== undefined && frontendExpense.lngE6 !== undefined) {
+		const cleared = frontendExpense.latE6 === null || frontendExpense.lngE6 === null;
+		backendExpense.latE6 = cleared ? null : frontendExpense.latE6;
+		backendExpense.lngE6 = cleared ? null : frontendExpense.lngE6;
+	}
 	if (frontendExpense.sourceType && frontendExpense.sourceId) {
 		backendExpense.sourceType = frontendExpense.sourceType;
 		backendExpense.sourceId = frontendExpense.sourceId;
@@ -137,6 +144,11 @@ export function fromBackendExpense(backendExpense: BackendExpenseResponse): Expe
 	}
 	if (backendExpense.location) {
 		frontendExpense.location = backendExpense.location;
+	}
+	if (typeof backendExpense.latE6 === 'number' && typeof backendExpense.lngE6 === 'number') {
+		frontendExpense.latE6 = backendExpense.latE6;
+		frontendExpense.lngE6 = backendExpense.lngE6;
+		frontendExpense.locPrecision = backendExpense.locPrecision ?? null;
 	}
 	if (backendExpense.groupId) {
 		frontendExpense.groupId = backendExpense.groupId;

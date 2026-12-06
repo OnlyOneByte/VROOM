@@ -1,0 +1,151 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { authStore } from '#lib/stores/auth.svelte.ts';
+import { settingsStore } from '#lib/stores/settings.svelte.ts';
+import { loadOfflineExpenses } from '#lib/utils/offline-storage.ts';
+import type { UserSettings } from '#lib/types/index.ts';
+
+vi.mock('$app/navigation', () => ({
+	snapshot: vi.fn(),
+	goto: vi.fn(() => Promise.resolve()),
+	beforeNavigate: vi.fn(),
+	afterNavigate: vi.fn(),
+	refreshAll: vi.fn()
+}));
+
+const VEHICLE = { id: 'v1', make: 'Toyota', model: 'Camry', year: 2020 };
+vi.mock('#lib/services/vehicle-api.ts', () => ({
+	vehicleApi: {
+		getVehicles: vi.fn(() => Promise.resolve([VEHICLE])),
+		getVehicle: vi.fn(() => Promise.resolve(VEHICLE))
+	}
+}));
+
+const EXISTING = {
+	id: 'x1',
+	canEdit: true,
+	canDelete: true,
+	vehicleId: 'v1',
+	userId: 'user-1',
+	tags: [],
+	category: 'misc',
+	amount: 12,
+	date: '2026-01-02T12:00:00.000Z',
+	description: 'Car wash',
+	latE6: 10_000_000,
+	lngE6: 20_000_000,
+	locPrecision: 'exact',
+	createdAt: '2026-01-02T12:00:00.000Z',
+	updatedAt: '2026-01-02T12:00:00.000Z'
+};
+const updateExpense = vi.fn(() => Promise.resolve(EXISTING));
+const getExpense = vi.fn(() => Promise.resolve(EXISTING));
+vi.mock('#lib/services/expense-api.ts', () => ({
+	expenseApi: {
+		createExpense: vi.fn(() => Promise.resolve({ id: 'e1' })),
+		updateExpense,
+		getExpense,
+		getExpensesByVehicle: vi.fn(() => Promise.resolve({ data: [] })),
+		getPhotos: vi.fn(() => Promise.resolve({ data: [] })),
+		getPhotoThumbnailUrl: vi.fn(() => ''),
+		uploadPhoto: vi.fn(),
+		deletePhoto: vi.fn()
+	}
+}));
+
+const ExpenseForm = (await import('../ExpenseForm.svelte')).default;
+
+const USER = {
+	id: 'user-1',
+	email: 'a@example.com',
+	displayName: 'A',
+	createdAt: '2026-01-01T00:00:00Z',
+	updatedAt: '2026-01-01T00:00:00Z'
+};
+
+const getCurrentPosition = vi.fn((ok: PositionCallback) =>
+	ok({ coords: { latitude: 47.6062, longitude: -122.3321, accuracy: 9 } } as GeolocationPosition)
+);
+
+function withSettings(location: Partial<UserSettings>) {
+	vi.spyOn(settingsStore, 'settings', 'get').mockReturnValue({
+		currencyUnit: 'USD',
+		...location
+	} as never);
+}
+
+async function renderCreate() {
+	render(ExpenseForm, {
+		props: { preselectedVehicleId: 'v1', preselectedCategory: 'misc', preselectedAmount: '42.50' }
+	});
+	await vi.waitFor(() => expect(screen.getByDisplayValue('42.50')).toBeTruthy());
+}
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	window.localStorage.clear();
+	authStore.setUser(USER);
+	vi.stubGlobal('navigator', { ...navigator, geolocation: { getCurrentPosition } });
+});
+
+afterEach(() => {
+	cleanup();
+	authStore.clearUser();
+	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
+});
+
+describe('expense form location chip', () => {
+	test('is absent while location tags are off, and nothing is read', async () => {
+		withSettings({ locationEnabled: false, locationAutoTag: true });
+		await renderCreate();
+		await new Promise(resolve => setTimeout(resolve, 50));
+		expect(screen.queryByRole('button', { name: 'Add location' })).toBeNull();
+		expect(getCurrentPosition).not.toHaveBeenCalled();
+	});
+
+	test('a tapped point is saved with the queued expense', async () => {
+		withSettings({ locationEnabled: true, locationPrecision: 'exact' });
+		await renderCreate();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Add location' }));
+		await screen.findByText('Pinned location');
+		expect(screen.getByTestId('expense-location-provider-hint')).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole('button', { name: /save expense/i }));
+		await vi.waitFor(() => expect(loadOfflineExpenses()).toHaveLength(1));
+		expect(loadOfflineExpenses()[0]).toMatchObject({
+			latE6: 47_606_200,
+			lngE6: -122_332_100,
+			locPrecision: 'exact'
+		});
+	});
+
+	test('auto-tag pins a new expense on open', async () => {
+		withSettings({ locationEnabled: true, locationAutoTag: true, locationPrecision: 'approx' });
+		await renderCreate();
+		await screen.findByText('Pinned location');
+		expect(getCurrentPosition).toHaveBeenCalledOnce();
+		expect(screen.getByTestId('expense-location-point')).toHaveTextContent('47.6100, -122.3300');
+	});
+
+	test('editing without touching the chip leaves the point alone; removing it clears both', async () => {
+		withSettings({ locationEnabled: true, locationAutoTag: true });
+		render(ExpenseForm, { props: { expenseId: 'x1', returnTo: '/expenses' } });
+		await screen.findByText('Pinned location');
+		expect(getCurrentPosition).not.toHaveBeenCalled();
+		await fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+		await vi.waitFor(() => expect(updateExpense).toHaveBeenCalledOnce());
+		expect(updateExpense.mock.calls[0]).not.toBeUndefined();
+		expect((updateExpense.mock.calls[0] as unknown[])[1]).not.toHaveProperty('latE6');
+
+		cleanup();
+		updateExpense.mockClear();
+		render(ExpenseForm, { props: { expenseId: 'x1', returnTo: '/expenses' } });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Remove location' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+		await vi.waitFor(() => expect(updateExpense).toHaveBeenCalledOnce());
+		expect((updateExpense.mock.calls[0] as unknown[])[1]).toMatchObject({
+			latE6: null,
+			lngE6: null
+		});
+	});
+});

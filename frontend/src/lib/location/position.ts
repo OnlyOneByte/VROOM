@@ -1,3 +1,5 @@
+import type { LocationPrecision } from '#lib/types/settings.ts';
+
 export interface LocationFix {
 	latE6: number;
 	lngE6: number;
@@ -27,6 +29,18 @@ const FIX_TIMEOUT_MS = 15_000;
 const REUSE_FIX_MS = 60_000;
 
 export const toE6 = (degrees: number): number => Math.round(degrees * 1_000_000);
+
+const MICRODEGREE_GRID: Record<LocationPrecision, number> = { exact: 1, approx: 10_000, city: 100_000 };
+
+export function coarsenE6(value: number, precision: LocationPrecision): number {
+	const step = MICRODEGREE_GRID[precision];
+	return Math.round(value / step) * step || 0;
+}
+
+export function coarsenFix(fix: LocationFix, precision: LocationPrecision): LocationFix {
+	if (precision === 'exact') return fix;
+	return { ...fix, latE6: coarsenE6(fix.latE6, precision), lngE6: coarsenE6(fix.lngE6, precision) };
+}
 
 function reasonOf(error: GeolocationPositionError): LocationFixError {
 	if (error.code === error.PERMISSION_DENIED) return 'blocked';

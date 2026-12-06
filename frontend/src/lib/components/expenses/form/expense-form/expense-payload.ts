@@ -26,6 +26,11 @@ export function buildExpenseData(form: ExpenseFormData, ctx: ExpensePayloadConte
 		chargerType: (isFuel && isElectricFuelType(form.fuelType) && form.chargerType) || null,
 		description: form.description || undefined,
 		location: form.location || undefined,
+		...(form.pointEdited && {
+			latE6: form.point?.latE6 ?? null,
+			lngE6: form.point?.lngE6 ?? null,
+			...(form.point && form.pointPrecision && { locPrecision: form.pointPrecision })
+		}),
 		currency: ctx.currency,
 		sourceType: dropsFinancingLink ? undefined : (ctx.sourceType ?? undefined),
 		sourceId: dropsFinancingLink ? undefined : (ctx.sourceId ?? undefined),
