@@ -305,6 +305,37 @@ describe('people a car is shared with', () => {
 });
 
 describe('DELETE /api/v1/location', () => {
+  test('leaves entries without a location untouched', async () => {
+    await settings(ctx.authed, { locationEnabled: true });
+    const plain = await addExpense(ctx.authed, { location: 'Kept label' });
+    const located = await addExpense(ctx.authed);
+    await ctx.authed('POST', `/api/v1/odometer/${vehicleId}`, { odometer: 900, recordedAt: DATE });
+    await ctx.authed('POST', '/api/v1/trips', {
+      vehicleId,
+      startOdometer: 1000,
+      endOdometer: 1010,
+      purpose: 'personal',
+      tripDate: DATE,
+    });
+    const stamps = async () =>
+      ctx.sql.all<{ id: string; updated_at: unknown }>(
+        `SELECT id, updated_at FROM expenses WHERE id <> ?
+         UNION ALL SELECT id, updated_at FROM odometer_entries
+         UNION ALL SELECT id, updated_at FROM trips ORDER BY id`,
+        [located.id]
+      );
+    const before = await stamps();
+    expect(before.map((row) => row.id)).toContain(plain.id);
+
+    const deleted = await ok<{ expenses: number; odometer: number; trips: number }>(
+      ctx.authed('DELETE', '/api/v1/location', { labels: false })
+    );
+
+    expect(deleted).toEqual({ expenses: 1, odometer: 0, trips: 0 });
+    expect(await stamps()).toEqual(before);
+    expect((await readExpense(ctx.authed, located.id)).latE6).toBeNull();
+  });
+
   test('clears every point the account owns or added, and labels only when asked', async () => {
     const member = await createInvitee(ctx, 'loc-delete');
     await member.acceptShare(vehicleId, 'editor');

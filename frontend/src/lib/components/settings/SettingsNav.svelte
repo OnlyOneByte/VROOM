@@ -43,6 +43,7 @@
 	});
 
 	const MODE_LABEL = { light: 'Light', dark: 'Dark', system: 'Auto' } as const;
+	const PRECISION_LABEL = { exact: 'Exact', approx: 'About 1 km', city: 'City' } as const;
 
 	let user = $derived(authStore.user);
 	let settings = $derived(settingsStore.settings);
@@ -63,7 +64,8 @@
 			| typeof routes.settingsDisplay
 			| typeof routes.settingsData
 			| typeof routes.settingsConnections
-			| typeof routes.settingsCommunity;
+			| typeof routes.settingsCommunity
+			| typeof routes.settingsLocation;
 		title: string;
 		summary: string;
 		current: boolean;
@@ -92,6 +94,14 @@
 				current: path === resolve(routes.settingsConnections) || path === resolve(routes.settingsAi)
 			}
 		];
+		list.push({
+			route: routes.settingsLocation,
+			title: 'Location',
+			summary: settings?.locationEnabled
+				? `Tagging on · ${PRECISION_LABEL[settings.locationPrecision ?? 'exact']}`
+				: 'Off',
+			current: path === resolve(routes.settingsLocation)
+		});
 		if (settings && settings.communityStatsMode !== 'off') {
 			list.push({
 				route: routes.settingsCommunity,
