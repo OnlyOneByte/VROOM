@@ -348,13 +348,14 @@ describe('/expenses first screen', () => {
 });
 
 describe('/expenses loading states', () => {
-	test('shows skeletons and no header until the first load finishes', async () => {
+	test('keeps the title and shows row-shaped skeletons until the first load finishes', async () => {
 		getAllExpenses.mockReturnValue(new Promise(() => {}));
-		const { container } = render(Page);
+		render(Page);
 
 		await waitFor(() => expect(getAllExpenses).toHaveBeenCalled());
-		expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
-		expect(screen.queryByRole('heading', { name: 'Expenses' })).toBeNull();
+		expect(screen.getByRole('heading', { level: 1, name: 'Expenses' })).toBeTruthy();
+		expect(screen.getByTestId('expenses-loading-rows').children).toHaveLength(5);
+		expect(document.querySelector('p div')).toBeNull();
 	});
 
 	test('a failed first load shows the reason, and Retry loads the page', async () => {

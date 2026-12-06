@@ -705,11 +705,13 @@
 </svelte:head>
 
 {#if isLoading}
-	<div class="space-y-6">
-		<div>
-			<Skeleton class="h-8 w-48 mb-2" />
-			<Skeleton class="h-5 w-72" />
-		</div>
+	<div class="space-y-6" aria-busy="true">
+		<PageHeader variant="display" title="Expenses">
+			{#snippet description()}<span
+					data-slot="skeleton"
+					class="inline-block h-4 w-60 max-w-full rounded-[var(--r-sm)] bg-sunk align-middle motion-safe:animate-pulse dark:bg-foreground/10"
+				></span>{/snippet}
+		</PageHeader>
 		{#if loadingRows.length > 0}
 			<div data-testid="pending-rows-while-loading">
 				<ExpensesTable
@@ -722,8 +724,22 @@
 				/>
 			</div>
 		{/if}
-		<Skeleton class="h-40 w-full" />
-		<Skeleton class="h-64 w-full" />
+		<div class="flex gap-3 sm:max-w-2xl">
+			<Skeleton class="h-12 flex-1 rounded-md sm:h-11" />
+			<Skeleton class="h-12 w-28 shrink-0 rounded-full sm:h-11" />
+		</div>
+		<div class="divide-y" data-testid="expenses-loading-rows">
+			{#each Array(5) as _, i (i)}
+				<div class="flex items-center gap-3 py-3">
+					<Skeleton class="size-8 shrink-0 rounded-md" />
+					<div class="min-w-0 flex-1 space-y-2">
+						<Skeleton class="h-4 w-40 max-w-full" />
+						<Skeleton class="h-3 w-56 max-w-full" />
+					</div>
+					<Skeleton class="h-4 w-14 shrink-0" />
+				</div>
+			{/each}
+		</div>
 	</div>
 {:else if loadError}
 	<div class="space-y-6">

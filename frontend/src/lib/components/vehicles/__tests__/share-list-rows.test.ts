@@ -159,7 +159,10 @@ describe('ShareList "People with access"', () => {
 				.getAllByRole('listitem')
 				.map(item => item.querySelector('p')?.textContent?.trim());
 		expect(rowsOf(members)[0]).toBe('Alex Owner (you)');
-		expect(within(members).getAllByRole('listitem')[0]).toHaveTextContent('Owner');
+		const ownerRow = within(members).getAllByRole('listitem')[0] as HTMLElement;
+		expect(ownerRow).toHaveTextContent('Owner');
+		expect(ownerRow.querySelector('p')).toHaveClass('min-w-0');
+		expect(ownerRow.querySelector('p')).not.toHaveClass('min-w-40');
 		expect(rowsOf(members)).toContain('Sam Rivera');
 		expect(rowsOf(members)).not.toContain('pending@example.com');
 		expect(rowsOf(invitations)).toEqual(
