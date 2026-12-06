@@ -7,6 +7,7 @@
 		ref = $bindable(null),
 		class: className,
 		value,
+		onchange,
 		...restProps
 	}: WithoutChildrenOrChild<RangeCalendarPrimitive.YearSelectProps> = $props();
 </script>
@@ -19,7 +20,7 @@
 >
 	<RangeCalendarPrimitive.YearSelect bind:ref class="absolute inset-0 opacity-0" {...restProps}>
 		{#snippet child({ props, yearItems, selectedYearItem })}
-			<select {...props} {value}>
+			<select {...props} {value} {onchange}>
 				{#each yearItems as yearItem (yearItem.value)}
 					<option
 						value={yearItem.value}
