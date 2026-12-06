@@ -220,8 +220,8 @@
 	let outage = $derived(!!error && tabErrors > 0);
 	let retries = $state(0);
 	async function retryAll() {
-		retries += 1;
 		await loadSummary();
+		if (!error) retries += 1;
 	}
 	let fuelStats = $derived(summary?.fuelStats ?? null);
 	let fuelAdvanced = $derived(summary?.fuelAdvanced ?? null);
