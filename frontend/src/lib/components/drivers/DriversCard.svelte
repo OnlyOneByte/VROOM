@@ -96,6 +96,7 @@
 			{:else if phase === 'error'}
 				<LoadErrorCard
 					compact
+					wholeTab
 					title="Couldn't load the driver figures"
 					message={loadError}
 					onRetry={() => load(vehicleId, fromTime, toTime)}
