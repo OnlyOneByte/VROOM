@@ -40,6 +40,7 @@ const TRIP: Trip = {
 	id: 't1',
 	vehicleId: 'v1',
 	userId: 'u1',
+	canEditLocation: true,
 	startOdometer: 1000,
 	endOdometer: 1042,
 	purpose: 'commute',
@@ -124,8 +125,13 @@ describe('TripForm location points', () => {
 		});
 	});
 
-	test('someone editing another owner’s trip cannot change its points', async () => {
-		mount({ ...TRIP, userId: 'someone-else' });
+	test('the points follow the server’s canEditLocation, not the trip’s owner', async () => {
+		const { userId: _userId, ...shared } = TRIP;
+		mount(shared);
+		await screen.findByText('Start pinned');
+
+		cleanup();
+		mount({ ...TRIP, canEditLocation: false });
 		await new Promise(resolve => setTimeout(resolve, 50));
 		expect(screen.queryByTestId('trip-points')).toBeNull();
 	});

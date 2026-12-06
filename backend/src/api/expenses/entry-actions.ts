@@ -1,6 +1,6 @@
 import type { Context } from 'hono';
 import { ScopeNotLoadedError } from '../../errors';
-import type { EntryActions } from '../../permissions/authorize';
+import { authoredBy, type EntryActions } from '../../permissions/authorize';
 import type { LoadingResolver } from '../../permissions/resolve';
 import { accessFrom, isFinancialExpense } from '../../utils/vehicle-access';
 
@@ -63,19 +63,22 @@ export function splitActions(c: Context, group: SplitGroupInfo): (leg: ExpenseRo
     return (leg) => ({
       canEdit: allowedOn(c, WRITE, [leg.vehicleId], leg.createdBy ?? leg.userId, leg),
       canDelete,
+      canEditLocation: false,
     });
   }
   const canEdit = allowedOn(c, WRITE, group.vehicleIds, author, group);
-  return () => ({ canEdit, canDelete });
+  return () => ({ canEdit, canDelete, canEditLocation: false });
 }
 
 export function rowActions(c: Context, row: ExpenseRow): EntryActions | null {
   const owner = row.userId === c.get('user').id;
   if (row.groupId && !owner) return null;
   const author = row.createdBy ?? row.userId;
+  const canEdit = allowedOn(c, WRITE, [row.vehicleId], author, row);
   return {
-    canEdit: allowedOn(c, WRITE, [row.vehicleId], author, row),
+    canEdit,
     canDelete: allowedOn(c, DELETE, [row.vehicleId], author, row),
+    canEditLocation: canEdit && authoredBy(row, c.get('user').id),
   };
 }
 
@@ -83,5 +86,5 @@ export function ownRowActions(c: Context): EntryActions {
   const resolver = loadedResolver(c);
   const account = { kind: 'account' as const, userId: c.get('user').id };
   const can = (permission: string) => resolver.can(permission, account).allow;
-  return { canEdit: can(WRITE), canDelete: can(DELETE) };
+  return { canEdit: can(WRITE), canDelete: can(DELETE), canEditLocation: can(WRITE) };
 }

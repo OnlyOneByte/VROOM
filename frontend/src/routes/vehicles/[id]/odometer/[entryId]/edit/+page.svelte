@@ -47,7 +47,7 @@
 	);
 	let point = $state<LocationFix | null>(null);
 	let pointEdited = $state(false);
-	let ownsEntry = $state(false);
+	let editsLocation = $state(false);
 	let vehicleId = $derived(data.vehicleId);
 	let entryId = $derived(data.entryId);
 	let returnTo = $derived(
@@ -119,7 +119,7 @@
 			date = toDateInputValue(entry.recordedAt);
 			note = entry.note ?? '';
 			entryDriverId = driverId = entry.driverId ?? null;
-			ownsEntry = entry.userId !== undefined && entry.userId === authStore.user?.id;
+			editsLocation = entry.canEditLocation === true;
 			point =
 				typeof entry.latE6 === 'number' && typeof entry.lngE6 === 'number'
 					? { latE6: entry.latE6, lngE6: entry.lngE6, accuracyM: null }
@@ -290,7 +290,7 @@
 				{:catch}{/await}
 			{/if}
 
-			{#if settingsStore.settings?.locationEnabled && ownsEntry}
+			{#if settingsStore.settings?.locationEnabled && editsLocation}
 				{#await locationChip.promise then { default: LocationChip }}
 					<LocationChip
 						id="odometer-location"

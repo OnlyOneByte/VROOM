@@ -48,6 +48,7 @@ export interface Expense {
 	tags: string[];
 	canEdit?: boolean;
 	canDelete?: boolean;
+	canEditLocation?: boolean;
 	category: ExpenseCategory;
 	amount: number;
 	currency?: string;
@@ -107,6 +108,7 @@ export interface BackendExpenseResponse {
 	tags: string[];
 	canEdit?: boolean;
 	canDelete?: boolean;
+	canEditLocation?: boolean;
 	category: string;
 	expenseAmount: number;
 	date: string;

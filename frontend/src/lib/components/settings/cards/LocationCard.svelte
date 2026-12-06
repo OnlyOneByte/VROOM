@@ -79,15 +79,15 @@
 					comparisons or shown to AI helpers.
 				</li>
 				<li>
-					Remove a point from any entry, or delete them all below. Turning this off stops new
-					points but keeps the ones you have.
+					Remove a point from an entry you own or added, or delete them all below. Turning this off
+					stops new points but keeps the ones you have.
 				</li>
 			</ul>
 		</HowItWorks>
 
 		{#if readonly}
 			<p class="text-sm text-muted-foreground" data-testid="location-demo-note">
-				Location tags can't be changed in the demo. The demo uses a made-up position.
+				Location tags can't be turned on in the demo.
 			</p>
 		{/if}
 

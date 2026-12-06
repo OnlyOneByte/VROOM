@@ -16,7 +16,9 @@ vi.mock('$app/navigation', () => ({
 const VEHICLE = { id: 'v1', make: 'Toyota', model: 'Camry', year: 2020 };
 vi.mock('#lib/services/vehicle-api.ts', () => ({
 	vehicleApi: {
-		getVehicles: vi.fn(() => Promise.resolve([VEHICLE])),
+		getVehicles: vi.fn(() =>
+			Promise.resolve([VEHICLE, { id: 'v2', make: 'Honda', model: 'Fit', year: 2018 }])
+		),
 		getVehicle: vi.fn(() => Promise.resolve(VEHICLE))
 	}
 }));
@@ -25,6 +27,7 @@ const EXISTING = {
 	id: 'x1',
 	canEdit: true,
 	canDelete: true,
+	canEditLocation: true,
 	vehicleId: 'v1',
 	userId: 'user-1',
 	tags: [],
@@ -84,6 +87,7 @@ async function renderCreate() {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	getExpense.mockResolvedValue(EXISTING);
 	window.localStorage.clear();
 	authStore.setUser(USER);
 	vi.stubGlobal('navigator', { ...navigator, geolocation: { getCurrentPosition } });
@@ -148,5 +152,35 @@ describe('expense form location chip', () => {
 			latE6: null,
 			lngE6: null
 		});
+	});
+
+	test('follows the server on who may change an existing entry’s location', async () => {
+		withSettings({ locationEnabled: true });
+		const { userId: _userId, ...shared } = EXISTING;
+		getExpense.mockResolvedValue(shared as typeof EXISTING);
+		render(ExpenseForm, { props: { expenseId: 'x1', returnTo: '/expenses' } });
+		await screen.findByTestId('expense-location-chip');
+
+		cleanup();
+		getExpense.mockResolvedValue({
+			...EXISTING,
+			canEditLocation: false,
+			updatedAt: '2026-01-03T12:00:00.000Z'
+		});
+		render(ExpenseForm, { props: { expenseId: 'x1', returnTo: '/expenses' } });
+		await screen.findByRole('button', { name: 'Save changes' });
+		await new Promise(resolve => setTimeout(resolve, 50));
+		expect(screen.queryByTestId('expense-location-chip')).toBeNull();
+	});
+
+	test('switching a pinned expense to a split says the pin won’t be saved', async () => {
+		withSettings({ locationEnabled: true, locationPrecision: 'exact' });
+		await renderCreate();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Add location' }));
+		await screen.findByText('Pinned location');
+		await fireEvent.click(screen.getByRole('button', { name: 'Split cost across vehicles' }));
+		expect(await screen.findByTestId('split-drops-location')).toHaveTextContent(
+			"Split expenses don't keep a location, so your pin won't be saved."
+		);
 	});
 });

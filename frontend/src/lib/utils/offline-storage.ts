@@ -971,6 +971,30 @@ export function markExpenseAsSynced(
 	return updateEntry(id, entry => settleSentCreate(entry, serverId, sent));
 }
 
+const POINT_FIELDS = ['latE6', 'lngE6', 'locPrecision'] as const;
+
+function withoutFields<T extends object>(value: T, fields: readonly string[]): T {
+	const copy = { ...value } as Record<string, unknown>;
+	for (const field of fields) delete copy[field];
+	return copy as T;
+}
+
+export function clearQueuedLocations(labels: boolean): Promise<boolean> {
+	const fields: readonly string[] = labels ? [...POINT_FIELDS, 'location'] : POINT_FIELDS;
+	const touches = (value: object) => fields.some(field => field in value);
+	return changeQueue(entries => {
+		if (!entries.some(entry => touches(isQueuedChange(entry) ? (entry.changes ?? {}) : entry))) {
+			return null;
+		}
+		return entries.flatMap((entry): OutboxEntry[] => {
+			if (!isQueuedChange(entry)) return [withoutFields(entry, fields)];
+			if (!entry.changes || !touches(entry.changes)) return [entry];
+			const changes = withoutFields(entry.changes, fields);
+			return Object.keys(changes).length === 0 ? [] : [{ ...entry, changes }];
+		});
+	});
+}
+
 export function clearSyncedExpenses(): Promise<boolean> {
 	return changeQueue(entries => entries.filter(entry => isQueuedChange(entry) || !entry.synced));
 }

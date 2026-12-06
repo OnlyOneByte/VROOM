@@ -2,6 +2,7 @@ import { and, eq, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { userPreferences } from '../../db/schema';
 import type { LocationPrecision } from '../../db/types';
+import { authoredBy } from '../../permissions/authorize';
 
 export const LAT_E6_MAX = 90_000_000;
 export const LNG_E6_MAX = 180_000_000;
@@ -74,7 +75,7 @@ export function authoredCoordinates<K extends string>(
   actorId: string,
   coordinates: Partial<Record<K, number | null>>
 ): Partial<Record<K, number | null>> {
-  return row.userId === actorId || row.createdBy === actorId ? coordinates : {};
+  return authoredBy(row, actorId) ? coordinates : {};
 }
 
 export function splitCoordinates<T extends object, K extends keyof T & string>(
