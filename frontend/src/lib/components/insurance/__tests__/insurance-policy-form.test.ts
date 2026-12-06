@@ -282,6 +282,36 @@ describe('InsurancePolicyForm create mode', () => {
 		});
 	});
 
+	test('the initial term saves a Fixed $ premium per vehicle and refuses one that misses the total', async () => {
+		await mount();
+		await fillRequiredCreateFields();
+		await fireEvent.click(screen.getByRole('checkbox', { name: '2019 Honda Civic' }));
+		await type('total-cost', '1000');
+		await settle();
+		await vi.waitFor(() => screen.getByRole('button', { name: 'Fixed $' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Fixed $' }));
+		await fireEvent.input(screen.getByRole('spinbutton', { name: 'Amount for Daily' }), {
+			target: { value: '640' }
+		});
+		expect(screen.getByTestId('split-remaining')).toHaveTextContent('Remaining $360.00');
+
+		await clickCreate();
+		expect(screen.getByText('Split amounts must total the premium')).toBeInTheDocument();
+		expect(createPolicy).not.toHaveBeenCalled();
+
+		await fireEvent.input(screen.getByRole('spinbutton', { name: 'Amount for 2019 Honda Civic' }), {
+			target: { value: '360' }
+		});
+		await clickCreate();
+		expect(createPolicy.mock.calls[0]?.[0].terms[0]?.splitConfig).toStrictEqual({
+			method: 'absolute',
+			allocations: [
+				{ vehicleId: 'v1', amount: 640 },
+				{ vehicleId: 'v2', amount: 360 }
+			]
+		});
+	});
+
 	test('unchecking a selected vehicle removes it from coverage', async () => {
 		await mount({ preselectedVehicleId: 'v1' });
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'Daily' }));

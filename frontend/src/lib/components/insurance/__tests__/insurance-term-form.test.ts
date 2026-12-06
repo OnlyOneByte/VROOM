@@ -218,7 +218,9 @@ describe('InsuranceTermForm add mode', () => {
 		await settle();
 
 		expect(
-			screen.getByText('Choose how the premium is split between the covered vehicles.')
+			screen.getByText(
+				'If your insurer quotes each vehicle separately, choose Fixed $ and enter each amount.'
+			)
 		).toBeInTheDocument();
 		const rowText = (name: string) =>
 			screen.getAllByText(name).at(-1)?.parentElement?.textContent?.replace(/\s+/g, ' ').trim();
@@ -299,7 +301,7 @@ describe('InsuranceTermForm add mode', () => {
 
 		expect(
 			screen.getByText(
-				'The premium is the monthly cost for each billed month of the term. Choose how it is split between the covered vehicles.'
+				"The premium is the monthly cost for each billed month of the term. Choose Fixed $ or % to set each vehicle's share."
 			)
 		).toBeInTheDocument();
 		const rowText = (name: string) =>

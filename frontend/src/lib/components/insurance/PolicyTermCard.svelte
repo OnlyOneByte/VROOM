@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Ellipsis, Pencil, Trash2 } from '@lucide/svelte';
+	import { Ellipsis, Pencil, Split as SplitIcon, Trash2 } from '@lucide/svelte';
 	import * as Popover from '#lib/components/ui/popover/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
@@ -12,11 +12,19 @@
 		term: InsuranceTerm;
 		isCurrent?: boolean;
 		vehicleNames?: string[];
+		premiumShares?: { custom: boolean; rows: { name: string; amount: number }[] };
 		onEdit?: (_term: InsuranceTerm) => void;
 		onDelete?: (_term: InsuranceTerm) => void;
 	}
 
-	let { term, isCurrent = false, vehicleNames = [], onEdit, onDelete }: Props = $props();
+	let {
+		term,
+		isCurrent = false,
+		vehicleNames = [],
+		premiumShares,
+		onEdit,
+		onDelete
+	}: Props = $props();
 
 	let confirmOpen = $state(false);
 	let menuOpen = $state(false);
@@ -104,7 +112,31 @@
 					<dd class={figure}>{formatCurrency(figures.monthly)}/mo</dd>
 				</div>
 			{/if}
-			{#if vehicleNames.length > 0}
+			{#if premiumShares}
+				<div class="col-span-full">
+					<dt class="text-xs text-muted-foreground">
+						Premium per vehicle · {premiumShares.custom ? 'custom split' : 'split evenly'}
+					</dt>
+					<dd class="space-y-1 pt-1">
+						<ul class="space-y-1">
+							{#each premiumShares.rows as row, i (i)}
+								<li class="flex items-baseline justify-between gap-3 text-sm">
+									<span class="min-w-0 break-words font-medium text-foreground">{row.name}</span>
+									<span class="shrink-0 font-semibold text-foreground tabular-nums">
+										{formatCurrency(row.amount)}
+									</span>
+								</li>
+							{/each}
+						</ul>
+						{#if onEdit}
+							<Button variant="ghost" class="-ml-3 h-10" onclick={() => onEdit(term)}>
+								<SplitIcon />
+								Change split
+							</Button>
+						{/if}
+					</dd>
+				</div>
+			{:else if vehicleNames.length > 0}
 				<div class="col-span-full">
 					<dt class="text-xs text-muted-foreground">Vehicles</dt>
 					<dd class="text-sm font-medium break-words text-foreground">

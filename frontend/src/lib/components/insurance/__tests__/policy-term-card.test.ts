@@ -114,6 +114,30 @@ describe('PolicyTermCard actions', () => {
 		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
 	});
 
+	test('a current term lists each vehicle premium and Change split opens the term', async () => {
+		const onEdit = vi.fn<(t: InsuranceTerm) => void>();
+		const t = term({ totalCost: 1000 });
+		render(PolicyTermCard, {
+			props: {
+				term: t,
+				isCurrent: true,
+				onEdit,
+				premiumShares: {
+					custom: true,
+					rows: [
+						{ name: 'Daily', amount: 640 },
+						{ name: '2019 Honda Civic', amount: 360 }
+					]
+				}
+			}
+		});
+		expect(screen.getByText('Premium per vehicle · custom split')).toBeInTheDocument();
+		expect(screen.getByText('$640.00')).toBeInTheDocument();
+		expect(screen.getByText('$360.00')).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole('button', { name: 'Change split' }));
+		expect(onEdit).toHaveBeenCalledWith(t);
+	});
+
 	test('cancelling the confirmation leaves the term untouched', async () => {
 		const onDelete = vi.fn<(t: InsuranceTerm) => void>();
 		render(PolicyTermCard, { props: { term: term(), onDelete } });

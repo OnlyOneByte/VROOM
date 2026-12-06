@@ -1,5 +1,6 @@
 import type { ClaimStatus, InsurancePolicy, InsuranceTerm } from '#lib/types/index.ts';
 import { dateOnlyToISO, fromMinor, toMinor } from '#lib/utils/formatters.ts';
+import { evenSplitAmounts } from '#lib/utils/split-allocations.ts';
 
 export const CLAIM_STATUS_LABELS: Record<ClaimStatus, string> = {
 	filed: 'Filed',
@@ -75,6 +76,33 @@ export function termFigures(term: InsuranceTerm): { total: number | null; monthl
 	return {
 		total: term.totalCost === 0 ? 0 : null,
 		monthly: term.monthlyCost === 0 ? 0 : null
+	};
+}
+
+export function termPremiumShares(
+	term: InsuranceTerm,
+	vehicleIds: string[]
+): { custom: boolean; shares: { vehicleId: string; amount: number }[] } | undefined {
+	const total = termFigures(term).total;
+	if (term.premiumSplit === undefined || vehicleIds.length < 2 || !total) return undefined;
+	const split = term.premiumSplit;
+	if (split?.method === 'absolute') {
+		const byId = new Map(split.allocations.map(a => [a.vehicleId, a.amount]));
+		return {
+			custom: true,
+			shares: vehicleIds.map(id => ({ vehicleId: id, amount: byId.get(id) ?? 0 }))
+		};
+	}
+	if (split?.method === 'percentage') {
+		const byId = new Map(split.allocations.map(a => [a.vehicleId, a.percentage]));
+		const amount = (id: string) =>
+			fromMinor(Math.round((toMinor(total) * (byId.get(id) ?? 0)) / 100));
+		return { custom: true, shares: vehicleIds.map(id => ({ vehicleId: id, amount: amount(id) })) };
+	}
+	const even = evenSplitAmounts(total, vehicleIds.length);
+	return {
+		custom: false,
+		shares: vehicleIds.map((id, i) => ({ vehicleId: id, amount: even[i] ?? 0 }))
 	};
 }
 

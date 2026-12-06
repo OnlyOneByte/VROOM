@@ -1,4 +1,4 @@
-<script module lang="ts">
+<script lang="ts">
 	import {
 		amountStep,
 		formatCurrency,
@@ -7,45 +7,13 @@
 		toMinor
 	} from '#lib/utils/formatters.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
-
-	interface Allocation {
-		vehicleId: string;
-		amount?: number;
-		percentage?: number;
-	}
-
-	export function splitPercentageBasisPoints(allocations: Allocation[]): number {
-		return Math.round(allocations.reduce((sum, a) => sum + (a.percentage ?? 0), 0) * 100);
-	}
-
-	export function splitPercentagesTotal100(allocations: Allocation[]): boolean {
-		return splitPercentageBasisPoints(allocations) === 10_000;
-	}
-
-	export function splitAmountsMatchTotal(
-		allocations: Allocation[],
-		totalAmount: number,
-		currency?: string
-	): boolean {
-		const sum = allocations.reduce((s, a) => s + (a.amount ?? 0), 0);
-		return toMinor(sum, currency) === toMinor(totalAmount, currency);
-	}
-
-	export function evenSplitAmounts(
-		totalAmount: number,
-		count: number,
-		currency?: string
-	): number[] {
-		const total = toMinor(totalAmount, currency);
-		const base = Math.floor(total / count);
-		const remainder = total - base * count;
-		return Array.from({ length: count }, (_, i) =>
-			fromMinor(base + (i < remainder ? 1 : 0), currency)
-		);
-	}
-</script>
-
-<script lang="ts">
+	import {
+		evenSplitAmounts,
+		splitAmountsMatchTotal,
+		splitPercentageBasisPoints,
+		splitPercentagesTotal100
+	} from '#lib/utils/split-allocations.ts';
+	import type { SplitAllocationDraft as Allocation } from '#lib/utils/expense-helpers.ts';
 	import { Input } from '#lib/components/ui/input/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import type { Vehicle } from '#lib/types/index.ts';
@@ -82,6 +50,9 @@
 	});
 
 	let absoluteSum = $derived(allocations.reduce((sum, a) => sum + (a.amount ?? 0), 0));
+	let remaining = $derived(
+		fromMinor(toMinor(totalAmount, currency) - toMinor(absoluteSum, currency), currency)
+	);
 	let percentageSumBasisPoints = $derived(splitPercentageBasisPoints(allocations));
 	let percentageSumLabel = $derived(`${formatNumber(percentageSumBasisPoints / 100, 2)}%`);
 
@@ -147,6 +118,7 @@
 					<div class="w-24">
 						<Input
 							type="number"
+							inputmode="decimal"
 							step={amountStep(currency)}
 							min="0"
 							value={alloc?.amount?.toString() ?? ''}
@@ -163,6 +135,7 @@
 					<div class="flex w-24 items-center gap-1">
 						<Input
 							type="number"
+							inputmode="decimal"
 							step={0.01}
 							min="0"
 							max="100"
@@ -195,6 +168,17 @@
 			</span>
 		{/if}
 	</div>
+
+	{#if splitMethod === 'absolute'}
+		<div class="flex items-center justify-between text-sm" data-testid="split-remaining">
+			<span class="text-muted-foreground">{remaining < 0 ? 'Over by' : 'Remaining'}</span>
+			<span
+				class="font-medium tabular-nums {remaining === 0 ? 'text-foreground' : 'text-destructive'}"
+			>
+				{formatCurrency(Math.abs(remaining), currency)}
+			</span>
+		</div>
+	{/if}
 
 	{#if absoluteError}
 		<p class="text-xs text-destructive">{absoluteError}</p>
