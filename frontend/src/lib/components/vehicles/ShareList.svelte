@@ -5,17 +5,8 @@
 	import * as Popover from '#lib/components/ui/popover/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
-	import EmptyState from '#lib/components/common/empty-state.svelte';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
-	import {
-		Ellipsis,
-		Eye,
-		EyeOff,
-		LoaderCircle,
-		Users,
-		Trash2,
-		SlidersHorizontal
-	} from '@lucide/svelte';
+	import { Ellipsis, Eye, EyeOff, LoaderCircle, Trash2, SlidersHorizontal } from '@lucide/svelte';
 	import InitialsAvatar from '#lib/components/common/InitialsAvatar.svelte';
 	import MemberPermissionsSheet from './MemberPermissionsSheet.svelte';
 	import { toast } from 'svelte-sonner';
@@ -247,10 +238,10 @@
 		</div>
 		<div class="ml-auto flex items-center gap-2">
 			{#if outOfReach(share)}
-				<span class="w-[110px] px-3 text-sm text-muted-foreground">
+				<span class="px-3 text-sm text-muted-foreground sm:w-[110px]">
 					{shareLevelLabel(share.level)}
 				</span>
-				<span class="size-10" aria-hidden="true"></span>
+				<span class="size-10 max-sm:hidden" aria-hidden="true"></span>
 			{:else}
 				{#if share.expired}
 					<Button
@@ -381,12 +372,12 @@
 					{#if owner}
 						<li class="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
 							<InitialsAvatar name={owner.name} />
-							<p class="min-w-40 flex-1 truncate text-sm font-medium">
+							<p class="min-w-0 flex-1 truncate text-sm font-medium">
 								{owner.name ?? 'Someone'}{owner.you ? ' (you)' : ''}
 							</p>
 							<div class="ml-auto flex items-center gap-2">
-								<span class="w-[110px] px-3 text-sm text-muted-foreground">Owner</span>
-								<span class="size-10" aria-hidden="true"></span>
+								<span class="px-3 text-sm text-muted-foreground sm:w-[110px]">Owner</span>
+								<span class="size-10 max-sm:hidden" aria-hidden="true"></span>
 							</div>
 						</li>
 					{/if}
@@ -407,17 +398,9 @@
 			</section>
 		{/if}
 		{#if members.length === 0 && invitations.length === 0}
-			<EmptyState>
-				{#snippet icon()}
-					<Users class="h-12 w-12 text-muted-foreground" />
-				{/snippet}
-				{#snippet title()}
-					Not shared yet
-				{/snippet}
-				{#snippet description()}
-					{emptyHint}
-				{/snippet}
-			</EmptyState>
+			<p class="text-sm text-muted-foreground">
+				Not shared yet. {emptyHint}
+			</p>
 		{/if}
 	</div>
 {/if}

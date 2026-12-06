@@ -145,11 +145,14 @@ describe('ShareList loading the share list', () => {
 		expect(screen.getByText('Accepted · friend@example.com')).toBeInTheDocument();
 	});
 
-	test('shows the not-shared empty state when nobody has access', async () => {
+	test('says it is not shared yet in one muted line, not a nested empty-state card', async () => {
 		mount();
 		await settle();
 
-		expect(screen.getByText('Not shared yet')).toBeInTheDocument();
+		const line = screen.getByText(/^Not shared yet\./);
+		expect(line.tagName).toBe('P');
+		expect(line).toHaveClass('text-muted-foreground');
+		expect(screen.queryByRole('heading', { name: 'Not shared yet' })).toBeNull();
 	});
 
 	test('a load failure shows the error and Retry refetches', async () => {
@@ -368,7 +371,7 @@ describe('ShareList managing existing shares', () => {
 
 			expect(revoke).toHaveBeenCalledWith('s1');
 			expect(toastSuccess).toHaveBeenCalledWith(done);
-			await waitFor(() => expect(screen.getByText('Not shared yet')).toBeInTheDocument());
+			await waitFor(() => expect(screen.getByText(/^Not shared yet\./)).toBeInTheDocument());
 		}
 	);
 
