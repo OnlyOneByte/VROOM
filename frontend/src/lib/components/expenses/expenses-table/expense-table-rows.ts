@@ -69,8 +69,6 @@ interface SortOptions {
 }
 
 export interface VisibleExpenseOptions extends SortOptions {
-	categoryFilter: string;
-	filterByCategory: boolean;
 	sortLocally: boolean;
 }
 
@@ -78,17 +76,11 @@ export function visibleExpenses(
 	expenses: readonly Expense[],
 	options: VisibleExpenseOptions
 ): Expense[] {
-	let filtered = [...expenses];
+	const shown = [...expenses];
+	if (!options.sortLocally) return shown;
 
-	if (options.filterByCategory && options.categoryFilter) {
-		const categories = options.categoryFilter.split(',');
-		filtered = filtered.filter(e => categories.includes(e.category));
-	}
-
-	if (!options.sortLocally) return filtered;
-
-	filtered.sort((a, b) => compareExpenseRows(a, b, options.sortBy, options.sortOrder));
-	return filtered;
+	shown.sort((a, b) => compareExpenseRows(a, b, options.sortBy, options.sortOrder));
+	return shown;
 }
 
 export function buildDisplayRows(

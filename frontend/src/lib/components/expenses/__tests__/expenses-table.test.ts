@@ -114,19 +114,6 @@ async function deleteRow(container: HTMLElement, index: number) {
 	await fireEvent.click(within(row).getByRole('button', { name: /^Delete$/ }));
 }
 
-async function clickSort(name: 'Date' | 'Amount') {
-	await fireEvent.click(screen.getByRole('button', { name }));
-}
-
-async function chooseCategory(name: string) {
-	const trigger = screen.getByRole('combobox', { name: 'Category filter' });
-	await fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
-	await fireEvent.pointerUp(trigger, { button: 0, pointerType: 'mouse' });
-	const option = await screen.findByRole('option', { name });
-	await fireEvent.pointerUp(option, { button: 0, pointerType: 'mouse' });
-	await fireEvent.click(option);
-}
-
 async function confirmDeleteIn() {
 	const dialog = await screen.findByRole('alertdialog');
 	await fireEvent.click(within(dialog).getByRole('button', { name: /^Delete$/ }));
@@ -188,95 +175,24 @@ describe('ExpensesTable empty state', () => {
 	});
 });
 
-describe('ExpensesTable local sorting', () => {
+describe('ExpensesTable sorting', () => {
 	test('defaults to newest first', () => {
 		const { container } = mountTable();
 
 		expect(rowAmounts(container)).toEqual(['$75.00', '$300.00', '$15.00']);
 	});
 
-	test('sorting by amount goes largest first, then flips on a second click', async () => {
-		const { container } = mountTable();
+	test('rows follow the sort the page owns', () => {
+		const { container } = mountTable({ activeSortBy: 'amount', activeSortDir: 'asc' });
 
-		await clickSort('Amount');
-		expect(rowAmounts(container)).toEqual(['$300.00', '$75.00', '$15.00']);
-
-		await clickSort('Amount');
 		expect(rowAmounts(container)).toEqual(['$15.00', '$75.00', '$300.00']);
 	});
 
-	test('clicking Date while sorted by date flips to oldest first', async () => {
-		const { container } = mountTable();
-
-		await clickSort('Date');
-
-		expect(rowAmounts(container)).toEqual(['$15.00', '$300.00', '$75.00']);
-	});
-
-	test('the compact list sorts the same way', async () => {
+	test('shows no sort or category controls of its own', () => {
 		mountTable();
 
-		await clickSort('Amount');
-
-		const amounts = screen.getAllByText(/^\$[\d,]+\.\d\d$/).map(el => el.textContent);
-		expect(amounts).toEqual(['$300.00', '$75.00', '$15.00']);
-	});
-});
-
-describe('ExpensesTable server-controlled sorting', () => {
-	test('reports the next sort instead of reordering rows itself', async () => {
-		const onSortChange = vi.fn();
-		const { container } = mountTable({ onSortChange });
-		const before = rowAmounts(container);
-
-		await clickSort('Amount');
-
-		expect(onSortChange).toHaveBeenCalledWith('amount', 'desc');
-		expect(rowAmounts(container)).toEqual(before);
-	});
-
-	test('with no active sort given it treats the list as newest first', async () => {
-		const onSortChange = vi.fn();
-		mountTable({ onSortChange });
-
-		await clickSort('Date');
-
-		expect(onSortChange).toHaveBeenCalledWith('date', 'asc');
-	});
-
-	test.each([
-		['desc', 'asc'],
-		['asc', 'desc']
-	] as const)('clicking the active %s column asks for %s', async (activeSortDir, expected) => {
-		const onSortChange = vi.fn();
-		mountTable({ onSortChange, activeSortBy: 'amount', activeSortDir });
-
-		await clickSort('Amount');
-
-		expect(onSortChange).toHaveBeenCalledWith('amount', expected);
-	});
-});
-
-describe('ExpensesTable category filter', () => {
-	test('filters rows locally when the parent does not own the filter', async () => {
-		const { container } = mountTable();
-
-		await chooseCategory('Maintenance');
-
-		expect(rowAmounts(container)).toEqual(['$300.00']);
-	});
-
-	test('reports the choice and keeps every row when the parent owns the filter', async () => {
-		const onCategoryChange = vi.fn();
-		const { container } = mountTable({ onCategoryChange, activeCategory: 'fuel' });
-
-		expect(screen.getByRole('combobox', { name: 'Category filter' }).textContent?.trim()).toContain(
-			'Fuel'
-		);
-		await chooseCategory('Maintenance');
-
-		expect(onCategoryChange).toHaveBeenCalledWith('maintenance');
-		expect(rowAmounts(container)).toHaveLength(3);
+		expect(screen.queryByRole('combobox')).toBeNull();
+		expect(screen.queryByRole('button', { name: /^(Date|Amount)/ })).toBeNull();
 	});
 });
 
@@ -638,7 +554,7 @@ describe('ExpensesTable rows lead with what the user would call the expense', ()
 			mileage: 72000
 		});
 		const payment = expense({ id: 'pay', category: 'financial', description: 'Loan' });
-		mountTable({ expenses: [service, payment], vehicles: [kmCar], ledger: true });
+		mountTable({ expenses: [service, payment], vehicles: [kmCar] });
 
 		const meta = (name: string) =>
 			(screen.getByText(name).closest('button') as HTMLElement).querySelectorAll('p')[1];
@@ -664,27 +580,14 @@ describe('ExpensesTable month groups', () => {
 		]);
 	});
 
-	test('ledger: a wide screen gets the row list and month headings, with no table or toolbar', () => {
-		mountTable({ monthTotals: TOTALS, ledger: true });
-
-		expect(screen.queryByRole('table')).toBeNull();
-		expect(screen.queryByRole('combobox', { name: /Category/ })).toBeNull();
-		expect(screen.queryByRole('button', { name: /^Amount/ })).toBeNull();
-		expect(screen.getByTestId('expense-ledger')).toBeTruthy();
-		const headings = screen.getAllByRole('heading', { level: 2 });
-		expect(headings[0]?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
-			'March 2024 total $1,234.50'
-		);
-	});
-
-	test('ledger: month headings take the level the page asks for', () => {
-		mountTable({ monthTotals: TOTALS, ledger: true, monthHeadingLevel: 4 });
+	test('month headings take the level the page asks for', () => {
+		mountTable({ monthTotals: TOTALS, monthHeadingLevel: 4 });
 		expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0);
 		expect(screen.getAllByRole('heading', { level: 4 })[0]?.textContent).toMatch(/March 2024/);
 	});
 
 	test('under a month heading a row drops the year, and no detail breaks across lines', () => {
-		const { container } = mountTable({ monthTotals: TOTALS, ledger: true });
+		const { container } = mountTable({ monthTotals: TOTALS });
 		const line = container.querySelector('[data-testid="expense-row"] p.text-sm');
 		expect(line?.textContent?.replace(/\s+/g, ' ').trim()).toMatch(/·\s*Mar 20$/);
 		const parts = [...(line?.querySelectorAll('span.whitespace-nowrap') ?? [])].map(s =>
@@ -696,25 +599,11 @@ describe('ExpensesTable month groups', () => {
 		expect(parts.some(p => p?.startsWith('·'))).toBe(false);
 	});
 
-	test('ledger: sorted by amount, the rows run in one list with no month headings', () => {
-		mountTable({
-			monthTotals: TOTALS,
-			ledger: true,
-			activeSortBy: 'amount',
-			activeSortDir: 'desc',
-			onSortChange: vi.fn()
-		});
+	test('sorted by amount, the rows run in one list with no month headings', () => {
+		mountTable({ monthTotals: TOTALS, activeSortBy: 'amount', activeSortDir: 'desc' });
 
 		expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0);
 		expect(screen.getAllByTestId('expense-row')).toHaveLength(STANDALONE.length);
-	});
-
-	test('sorting by amount drops the month headings', async () => {
-		mountTable({ monthTotals: TOTALS });
-
-		await clickSort('Amount');
-
-		expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0);
 	});
 
 	test('without month totals the list stays ungrouped', () => {

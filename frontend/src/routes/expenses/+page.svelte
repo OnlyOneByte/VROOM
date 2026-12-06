@@ -717,7 +717,6 @@
 					{vehicles}
 					showVehicleColumn={false}
 					canWrite={false}
-					ledger
 					returnTo={returnHere}
 					pendingStates={pending.states}
 				/>
@@ -779,7 +778,6 @@
 				showVehicleColumn={true}
 				returnTo={returnHere}
 				onDelete={handleDeleteExpense}
-				ledger
 			/>
 		{/if}
 	</div>
@@ -909,12 +907,8 @@
 					onPageChange={handlePageChange}
 					activeSortBy={sortBy}
 					activeSortDir={sortDir}
-					onSortChange={handleSortChange}
-					activeCategory={categoryFilter}
-					onCategoryChange={handleCategoryChange}
 					monthTotals={shownMonthTotals}
 					pendingStates={pending.states}
-					ledger
 				/>
 			{/if}
 		</div>

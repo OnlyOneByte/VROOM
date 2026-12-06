@@ -1622,12 +1622,8 @@
 											onPageChange={handlePageChange}
 											activeSortBy={expenseSortBy}
 											activeSortDir={expenseSortDir}
-											onSortChange={handleExpenseSortChange}
-											activeCategory={expenseCategoryFilter}
-											onCategoryChange={handleExpenseCategoryChange}
 											monthTotals={shownMonthTotals}
 											monthHeadingLevel={4}
-											ledger
 										/>
 									{/if}
 								</div>

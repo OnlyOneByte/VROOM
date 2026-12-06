@@ -50,12 +50,8 @@
 		onPageChange?: (_offset: number) => void;
 		activeSortBy?: SortField;
 		activeSortDir?: 'asc' | 'desc';
-		onSortChange?: (_by: SortField, _dir: 'asc' | 'desc') => void;
-		activeCategory?: string;
-		onCategoryChange?: (_category: string) => void;
 		monthTotals?: ReadonlyMap<string, number>;
 		pendingStates?: ReadonlyMap<string, PendingRowState> | undefined;
-		ledger?: boolean;
 		monthHeadingLevel?: 2 | 3 | 4;
 	}
 
@@ -79,12 +75,8 @@
 		onPageChange,
 		activeSortBy,
 		activeSortDir,
-		onSortChange,
-		activeCategory,
-		onCategoryChange,
 		monthTotals,
 		pendingStates: queuedStates,
-		ledger = false,
 		monthHeadingLevel = 2
 	}: Props = $props();
 
@@ -115,31 +107,14 @@
 		totalCount !== undefined && totalCount > 0 && onPageChange !== undefined
 	);
 
-	let localSortBy = $state<SortField>('date');
-	let localSortOrder = $state<'asc' | 'desc'>('desc');
-	const controlled = $derived(onSortChange !== undefined);
-	const sortBy = $derived<SortField>(controlled ? (activeSortBy ?? 'date') : localSortBy);
-	const sortOrder = $derived<'asc' | 'desc'>(
-		controlled ? (activeSortDir ?? 'desc') : localSortOrder
-	);
-
-	let localCategoryFilter = $state<string>('');
-	const categoryControlled = $derived(onCategoryChange !== undefined);
-	const categoryFilter = $derived<string>(
-		categoryControlled ? (activeCategory ?? '') : localCategoryFilter
-	);
+	const sortBy = $derived<SortField>(activeSortBy ?? 'date');
+	const sortOrder = $derived<'asc' | 'desc'>(activeSortDir ?? 'desc');
 
 	let showDeleteModal = $state(false);
 	let expenseToDelete = $state<Expense | null>(null);
 
 	let sortedExpenses = $derived(
-		visibleExpenses(expenses, {
-			categoryFilter,
-			filterByCategory: !categoryControlled,
-			sortLocally: !controlled,
-			sortBy,
-			sortOrder
-		})
+		visibleExpenses(expenses, { sortLocally: activeSortBy === undefined, sortBy, sortOrder })
 	);
 
 	let tableRows = $derived(buildDisplayRows(sortedExpenses, vehicleMap, { sortBy, sortOrder }));
@@ -157,25 +132,6 @@
 
 	function selectRow(id: string) {
 		selectedRowId = selectedRowId === id ? null : id;
-	}
-
-	function handleSort(newSortBy: SortField) {
-		const nextDir: 'asc' | 'desc' =
-			sortBy === newSortBy ? (sortOrder === 'asc' ? 'desc' : 'asc') : 'desc';
-		if (controlled) {
-			onSortChange?.(newSortBy, nextDir);
-		} else {
-			localSortBy = newSortBy;
-			localSortOrder = nextDir;
-		}
-	}
-
-	function handleCategoryChange(value: string) {
-		if (categoryControlled) {
-			onCategoryChange?.(value);
-		} else {
-			localCategoryFilter = value;
-		}
 	}
 
 	function confirmDelete(expense: Expense) {
@@ -208,7 +164,6 @@
 	/>
 {:else}
 	<ExpensesCompactList
-		{ledger}
 		{monthHeadingLevel}
 		rows={tableRows}
 		{vehicleMap}
@@ -216,12 +171,9 @@
 		{canEdit}
 		{canDelete}
 		{returnTo}
-		{categoryFilter}
 		{sortBy}
 		{selectedRowId}
 		onSelect={selectRow}
-		onSort={handleSort}
-		onCategoryChange={handleCategoryChange}
 		onDeleteExpense={confirmDelete}
 		onDeleteGroup={requestGroupDelete}
 		{monthTotals}
