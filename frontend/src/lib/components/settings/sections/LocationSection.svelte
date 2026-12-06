@@ -5,6 +5,7 @@
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { locationApi } from '#lib/services/location-api.ts';
+	import { clearQueuedLocations } from '#lib/utils/offline-storage.ts';
 	import SettingsPageHeader from '#lib/components/settings/SettingsPageHeader.svelte';
 	import SettingsLoaded from '#lib/components/settings/SettingsLoaded.svelte';
 	import LocationCard from '#lib/components/settings/cards/LocationCard.svelte';
@@ -37,8 +38,15 @@
 
 	async function deleteAll(options: { labels: boolean }) {
 		try {
+			const queueCleared = await clearQueuedLocations(options.labels);
 			const deleted = await locationApi.deleteAll(options);
 			const total = deleted.expenses + deleted.odometer + deleted.trips;
+			if (!queueCleared) {
+				appStore.showError(
+					"Location data was deleted, but entries waiting to sync on this device still have it. Try again."
+				);
+				return;
+			}
 			appStore.showSuccess(
 				total === 0
 					? 'No location data to delete'

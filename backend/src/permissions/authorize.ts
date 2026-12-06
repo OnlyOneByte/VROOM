@@ -159,6 +159,14 @@ export function vehicleEntry(
 export interface EntryActions {
   canEdit: boolean;
   canDelete: boolean;
+  canEditLocation: boolean;
+}
+
+export function authoredBy(
+  entry: { userId: string; createdBy?: string | null },
+  actorId: string
+): boolean {
+  return entry.userId === actorId || entry.createdBy === actorId;
 }
 
 export function vehicleEntryActions(
@@ -168,9 +176,11 @@ export function vehicleEntryActions(
 ): EntryActions {
   const resolver = requestResolver(c);
   const resource = vehicleEntry(entry.vehicleId, entry.userId, entry.createdBy);
+  const canEdit = resolver.can(`vehicle.${area}.write`, resource).allow;
   return {
-    canEdit: resolver.can(`vehicle.${area}.write`, resource).allow,
+    canEdit,
     canDelete: resolver.can(`vehicle.${area}.delete`, resource).allow,
+    canEditLocation: canEdit && authoredBy(entry, c.get('user').id),
   };
 }
 

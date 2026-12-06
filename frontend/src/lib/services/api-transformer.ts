@@ -133,6 +133,9 @@ export function fromBackendExpense(backendExpense: BackendExpenseResponse): Expe
 	}
 	if (backendExpense.canEdit !== undefined) frontendExpense.canEdit = backendExpense.canEdit;
 	if (backendExpense.canDelete !== undefined) frontendExpense.canDelete = backendExpense.canDelete;
+	if (backendExpense.canEditLocation !== undefined) {
+		frontendExpense.canEditLocation = backendExpense.canEditLocation;
+	}
 	if (backendExpense.fuelType) {
 		frontendExpense.fuelType = backendExpense.fuelType;
 	}
