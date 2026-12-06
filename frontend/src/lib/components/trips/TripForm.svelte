@@ -65,7 +65,7 @@
 	let pointsEdited = $state(false);
 	let showsPoints = $derived(
 		settingsStore.settings?.locationEnabled === true &&
-			(!trip || (trip.userId !== undefined && trip.userId === authStore.user?.id))
+			(!trip || trip.canEditLocation === true)
 	);
 
 	function pointOf(lat: number | null | undefined, lng: number | null | undefined) {

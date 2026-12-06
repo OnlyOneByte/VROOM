@@ -88,7 +88,7 @@ describe('LocationCard', () => {
 
 	test('the demo shows a note, locked controls and no delete', () => {
 		mount({ readonly: true });
-		expect(screen.getByTestId('location-demo-note')).toHaveTextContent('made-up position');
+		expect(screen.getByTestId('location-demo-note')).toHaveTextContent("Location tags can't be turned on in the demo.");
 		expect(master()).toBeDisabled();
 		expect(screen.queryByRole('button', { name: 'Delete all location data' })).toBeNull();
 	});

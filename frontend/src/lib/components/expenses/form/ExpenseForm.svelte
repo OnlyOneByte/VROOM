@@ -256,7 +256,7 @@
 			!form.isSplit &&
 			!form.isGroupEditMode &&
 			!form.isInsuranceManaged &&
-			(!form.isEditMode || form.originalExpense?.userId === authStore.user?.id)
+			(!form.isEditMode || form.originalExpense?.canEditLocation === true)
 	);
 	const autoLocates = $derived(
 		settingsStore.settings?.locationAutoTag === true &&
@@ -1133,6 +1133,10 @@
 								onRetry={locationChip.retry}
 							/>
 						{/await}
+					{:else if form.isSplit && form.formData.point}
+						<p class="text-sm text-muted-foreground" data-testid="split-drops-location">
+							Split expenses don't keep a location, so your pin won't be saved.
+						</p>
 					{/if}
 
 					{#if editGrid}

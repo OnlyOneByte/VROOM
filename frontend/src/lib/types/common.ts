@@ -77,6 +77,7 @@ export interface OdometerEntry {
 	lngE6?: number | null;
 	canEdit?: boolean;
 	canDelete?: boolean;
+	canEditLocation?: boolean;
 	createdAt: string;
 	updatedAt: string;
 }
