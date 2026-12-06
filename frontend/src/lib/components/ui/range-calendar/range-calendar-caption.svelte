@@ -48,8 +48,7 @@
 		onchange={e => {
 			if (!placeholder) return;
 			const v = Number.parseInt(e.currentTarget.value);
-			const newPlaceholder = placeholder.set({ month: v });
-			placeholder = newPlaceholder.subtract({ months: monthIndex });
+			placeholder = month.set({ month: v }).subtract({ months: monthIndex });
 		}}
 	/>
 {/snippet}
