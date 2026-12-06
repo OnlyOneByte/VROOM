@@ -33,7 +33,7 @@ import {
   tripLane,
 } from './annotations';
 import type { AnalyticsPreload } from './repository';
-import { ownedScope, readableDriver, readableRowsOf } from './vehicle-scope';
+import { ownedScope, readableDriver, readableRowsOf, vehicleName } from './vehicle-scope';
 
 export const QUERY_METRICS = [
   'cost',
@@ -384,16 +384,6 @@ function rangeStart(requested: number | undefined, firsts: number[], end: number
   const fallback = end - DEFAULT_RANGE_SECONDS;
   if (requested === undefined) return first ?? fallback;
   return Math.max(requested, first ?? fallback);
-}
-
-function vehicleName(v: {
-  year: number;
-  make: string;
-  model: string;
-  nickname: string | null;
-}): string {
-  const base = `${v.year} ${v.make} ${v.model}`;
-  return v.nickname ? `${base} (${v.nickname})` : base;
 }
 
 function capitalize(value: string): string {

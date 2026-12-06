@@ -16,6 +16,7 @@ import {
   type QueryEnergy,
   RUNNING_CATEGORIES,
 } from './query-repository';
+import { vehicleName } from './vehicle-scope';
 
 export type InsightId =
   | 'recordMonth'
@@ -211,10 +212,6 @@ function dayName(seconds: number, timeZone: string, locale: string): string {
   });
 }
 
-function carName(v: { year: number; make: string; model: string; nickname: string | null }) {
-  return v.nickname || `${v.year} ${v.make} ${v.model}`;
-}
-
 export class AnalyticsInsightsRepository {
   private db: AsyncAppDatabase;
 
@@ -279,7 +276,7 @@ export class AnalyticsInsightsRepository {
       userUnits: parseUnitPreferences(prefs[0]?.units) ?? { ...DEFAULT_UNIT_PREFERENCES },
       cars: rows.map((r) => ({
         id: r.id,
-        name: carName(r),
+        name: vehicleName(r),
         type: r.type,
         units: parseUnitPreferences(r.units) ?? { ...DEFAULT_UNIT_PREFERENCES },
       })),

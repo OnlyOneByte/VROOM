@@ -5,6 +5,15 @@ import { OWNERSHIP_CATEGORIES } from '../expenses/repository';
 
 type Alias = 'e' | 'x' | 't';
 
+export function vehicleName(v: {
+  year: number;
+  make: string;
+  model: string;
+  nickname: string | null;
+}): string {
+  return v.nickname || `${v.year} ${v.make} ${v.model}`;
+}
+
 function list(values: readonly string[]): SQL {
   return sql.join(
     values.map((v) => sql`${v}`),
