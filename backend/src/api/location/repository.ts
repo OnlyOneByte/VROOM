@@ -1,4 +1,4 @@
-import { and, between, eq, isNotNull, isNull, or, type SQL, sql } from 'drizzle-orm';
+import { and, between, eq, gte, isNotNull, isNull, lte, or, type SQL, sql } from 'drizzle-orm';
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { rawAll } from '../../db/dialect';
@@ -102,6 +102,17 @@ function metresBetween(latE6: number, lngE6: number, otherLatE6: number, otherLn
   return 2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+const FULL_TURN_E6 = 360_000_000;
+const HALF_TURN_E6 = 180_000_000;
+
+function lngWithin(lng: SQLiteColumn, lngE6: number, span: number): SQL | undefined {
+  const low = lngE6 - span;
+  const high = lngE6 + span;
+  if (low < -HALF_TURN_E6) return or(gte(lng, low + FULL_TURN_E6), lte(lng, high));
+  if (high > HALF_TURN_E6) return or(gte(lng, low), lte(lng, high - FULL_TURN_E6));
+  return between(lng, low, high);
+}
+
 function nearbyLabels(userId: string, latE6: number, lngE6: number): SQL {
   const latSpan = Math.ceil((PLACE_RADIUS_M / METRES_PER_DEGREE) * 1_000_000);
   const cosLat = Math.max(Math.cos((latE6 / 1_000_000) * (Math.PI / 180)), 0.01);
@@ -113,7 +124,7 @@ function nearbyLabels(userId: string, latE6: number, lngE6: number): SQL {
         isNotNull(label),
         sql`trim(${label}) <> ''`,
         between(lat, latE6 - latSpan, latE6 + latSpan),
-        between(lng, lngE6 - lngSpan, lngE6 + lngSpan)
+        lngWithin(lng, lngE6, lngSpan)
       )}`
   );
   const enabled = and(

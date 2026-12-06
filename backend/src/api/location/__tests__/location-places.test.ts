@@ -110,6 +110,16 @@ describe('POST /api/v1/location/places', () => {
     expect((await placesFor(m.editor.request)).map((p) => p.label)).toEqual(['Editor place']);
   });
 
+  test('finds places on the other side of the 180th meridian', async () => {
+    await turnOn(ctx.authed);
+    await tagExpense(ctx.authed, 'East side', { latE6: -17_000_000, lngE6: -179_999_700 });
+    await tagExpense(ctx.authed, 'Far east', { latE6: -17_000_000, lngE6: -179_990_000 });
+
+    const west = await placesFor(ctx.authed, { latE6: -17_000_000, lngE6: 179_999_700 });
+    expect(west.map((p) => p.label)).toEqual(['East side']);
+    expect(west[0]?.distanceM).toBeLessThan(80);
+  });
+
   test('rejects points out of range', async () => {
     const res = await ctx.authed('POST', '/api/v1/location/places', {
       latE6: 91_000_000,

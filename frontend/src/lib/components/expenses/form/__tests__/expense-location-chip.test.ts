@@ -56,6 +56,9 @@ vi.mock('#lib/services/expense-api.ts', () => ({
 	}
 }));
 
+const places = vi.fn(() => Promise.resolve([] as unknown[]));
+vi.mock('#lib/services/location-api.ts', () => ({ locationApi: { places } }));
+
 const ExpenseForm = (await import('../ExpenseForm.svelte')).default;
 
 const USER = {
@@ -88,6 +91,7 @@ async function renderCreate() {
 beforeEach(() => {
 	vi.clearAllMocks();
 	getExpense.mockResolvedValue(EXISTING);
+	places.mockResolvedValue([]);
 	window.localStorage.clear();
 	authStore.setUser(USER);
 	vi.stubGlobal('navigator', { ...navigator, geolocation: { getCurrentPosition } });
@@ -122,6 +126,18 @@ describe('expense form location chip', () => {
 			lngE6: -122_332_100,
 			locPrecision: 'exact'
 		});
+	});
+
+	test('picking one of your nearby places fills the place name', async () => {
+		withSettings({ locationEnabled: true, locationPrecision: 'exact' });
+		places.mockResolvedValue([{ label: 'Corner Fuel', distanceM: 12, uses: 2 }]);
+		await renderCreate();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Add location' }));
+		await fireEvent.click(await screen.findByRole('button', { name: /Corner Fuel/ }));
+		expect(screen.getByRole('button', { name: /Corner Fuel/ })).toHaveAttribute('aria-pressed', 'true');
+		await fireEvent.click(screen.getByRole('button', { name: /save expense/i }));
+		await vi.waitFor(() => expect(loadOfflineExpenses()).toHaveLength(1));
+		expect(loadOfflineExpenses()[0]).toMatchObject({ location: 'Corner Fuel', latE6: 47_606_200 });
 	});
 
 	test('auto-tag pins a new expense on open', async () => {
