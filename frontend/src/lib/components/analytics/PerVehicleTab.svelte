@@ -521,6 +521,7 @@
 				orientation="horizontal"
 				series={breakdownSeries}
 				config={breakdownConfig}
+				colorKey="color"
 				height={Math.max(160, breakdownRows.length * 44)}
 				padding={{ top: 4, left: 112, bottom: 24, right: 16 }}
 				xAxisProps={{ format: (v: number) => formatCurrency(v, money, 0), ticks: 4 }}

@@ -65,6 +65,7 @@
 				padding={CATEGORY_PADDING}
 				series={CATEGORY_SERIES}
 				config={CATEGORY_CONFIG}
+				colorKey="color"
 				yAxisFormat={v => String(v)}
 				xAxisProps={{ format: formatCurrencyAxis }}
 				tooltipFormat={formatCurrencyTooltip}
