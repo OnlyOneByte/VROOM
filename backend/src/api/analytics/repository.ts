@@ -81,6 +81,7 @@ import {
 } from '../../utils/vehicle-access';
 import { FinancingRepository } from '../financing/repository';
 import { isTermInForce, termInForceAt } from '../insurance/in-force';
+import { vehicleName } from './vehicle-scope';
 
 export type { FuelEfficiencyPoint } from '../../utils/analytics-charts';
 
@@ -259,11 +260,6 @@ function fuelAggregatesOf(rows: readonly FuelExpenseRow[]): FuelAggregates {
   for (const [vehicleId, total] of gasVolume)
     if (total > 0) agg.volumeByVehicle.set(vehicleId, total);
   return agg;
-}
-
-function vehicleLabel(r: Pick<Vehicle, 'year' | 'make' | 'model' | 'nickname'>): string {
-  const base = `${r.year} ${r.make} ${r.model}`;
-  return r.nickname ? `${base} (${r.nickname})` : base;
 }
 
 function mergeInsurance(parts: InsuranceData[]): InsuranceData {
@@ -762,7 +758,7 @@ export class AnalyticsRepository {
     const names = new Map<string, string>();
     for (const id of ids) {
       const vehicle = known.get(id);
-      if (vehicle) names.set(id, vehicleLabel(vehicle));
+      if (vehicle) names.set(id, vehicleName(vehicle));
     }
     return Promise.resolve(names);
   }
@@ -1134,8 +1130,7 @@ export class AnalyticsRepository {
     for (const { vehicleId } of readable) {
       const r = byId.get(vehicleId);
       if (!r) continue;
-      const base = `${r.year} ${r.make} ${r.model}`;
-      map.set(r.id, r.nickname ? `${base} (${r.nickname})` : base);
+      map.set(r.id, vehicleName(r));
     }
     return map;
   }
@@ -1157,8 +1152,7 @@ export class AnalyticsRepository {
       .where(ownedVehiclesScope(userId));
     const map = new Map<string, string>();
     for (const r of rows) {
-      const base = `${r.year} ${r.make} ${r.model}`;
-      map.set(r.id, r.nickname ? `${base} (${r.nickname})` : base);
+      map.set(r.id, vehicleName(r));
     }
 
     this.storeVehicleNameCache(userId, map, now);
@@ -2301,7 +2295,7 @@ export class AnalyticsRepository {
     if (!preload?.vehicles) return this.queryVehicleNameMap(ownerId);
     const names = new Map<string, string>();
     for (const vehicle of preload.vehicles.values()) {
-      if (vehicle.userId === ownerId) names.set(vehicle.id, vehicleLabel(vehicle));
+      if (vehicle.userId === ownerId) names.set(vehicle.id, vehicleName(vehicle));
     }
     return Promise.resolve(names);
   }
