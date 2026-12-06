@@ -243,7 +243,12 @@
 		<LoaderCircle class="h-8 w-8 animate-spin text-muted-foreground" />
 	</div>
 {:else if error}
-	<LoadErrorCard title="Couldn't load cross-vehicle analytics" message={error} onRetry={loadData} />
+	<LoadErrorCard
+		wholeTab
+		title="Couldn't load cross-vehicle analytics"
+		message={error}
+		onRetry={loadData}
+	/>
 {:else if crossVehicle && financing && insurance}
 	<div class="space-y-4 md:space-y-6">
 		<SharedCurrencyNote coverage={crossVehicle.coverage} />

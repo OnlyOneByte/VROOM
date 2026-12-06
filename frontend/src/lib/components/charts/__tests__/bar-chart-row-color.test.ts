@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, render } from '@testing-library/svelte';
+import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import AppBarChart from '../AppBarChart.svelte';
 
 class VisibleIntersectionObserver {
@@ -48,6 +48,7 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 	for (const [name, descriptor] of restore.splice(0))
 		if (descriptor) Object.defineProperty(HTMLElement.prototype, name, descriptor);
 });
@@ -73,11 +74,40 @@ describe('AppBarChart colorKey', () => {
 		expect(bars.map(bar => bar.getAttribute('fill'))).toEqual(ROWS.map(row => row.color));
 	});
 
+	test('a row that names no colour falls back to the series colour', async () => {
+		const data = [...ROWS.slice(0, 2), { label: 'Other', value: 100 }];
+		const { container } = render(AppBarChart, { props: { ...props('color'), data } });
+		await settle();
+
+		const fills = [...container.querySelectorAll('[data-row-color]')].map(bar =>
+			bar.getAttribute('fill')
+		);
+		expect(fills).toEqual([ROWS[0]!.color, ROWS[1]!.color, SERIES[0]!.color]);
+	});
+
 	test('without colorKey the bars keep the series colour', async () => {
 		const { container } = render(AppBarChart, { props: props() });
 		await settle();
 
 		expect(container.querySelectorAll('[data-row-color]')).toHaveLength(0);
 		expect(container.querySelectorAll('.lc-bars-bar').length).toBe(ROWS.length);
+	});
+
+	test.each([
+		['the hovered row', 'color', ROWS[2]!.color],
+		['the series', undefined, SERIES[0]!.color]
+	])('the tooltip dot takes the colour of %s', async (_name, colorKey, expected) => {
+		vi.spyOn(Element.prototype, 'animate').mockImplementation(
+			() => ({ cancel() {}, currentTime: 0 }) as unknown as Animation
+		);
+		const { container } = render(AppBarChart, { props: props(colorKey) });
+		await settle();
+
+		const plot = container.querySelector('[tabindex="0"]') as HTMLElement;
+		await fireEvent.keyDown(plot, { key: 'End' });
+		await settle();
+
+		const dot = document.querySelector('[style*="--color-bg"]') as HTMLElement;
+		expect(dot.getAttribute('style')).toContain(`--color-bg: ${expected};`);
 	});
 });

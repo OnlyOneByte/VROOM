@@ -17,7 +17,19 @@ vi.mock('#lib/components/analytics/YearEndTab.svelte', failedChunk);
 vi.mock('#lib/services/analytics-api.ts', () => ({
 	analyticsApi: {
 		query: () => new Promise(() => {}),
-		getSummary: () => Promise.reject(new Error('offline'))
+		getSummary: () =>
+			Promise.resolve({
+				quickStats: {
+					vehicleCount: 1,
+					ytdSpending: 10,
+					avgEfficiency: null,
+					costPerDistance: null,
+					fleetHealthScore: 50,
+					units: { distanceUnit: 'miles', volumeUnit: 'gallons_us', chargeUnit: 'kwh' }
+				},
+				fuelStats: null,
+				fuelAdvanced: null
+			})
 	},
 	getDefaultDateRange: () => ({})
 }));
