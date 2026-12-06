@@ -83,6 +83,7 @@ test('a working photos Retry focuses the photo picker while its preview is still
 
 	const picker = await screen.findByRole('group', { name: 'Photos & receipts' });
 	await vi.waitFor(() => expect(document.activeElement).toBe(picker));
+	expect(picker).toHaveClass('focus-visible:ring-[3px]');
 	expect(previewChunk.loads).toBe(2);
 
 	previewChunk.release();
