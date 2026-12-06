@@ -340,6 +340,14 @@ describe('ExpensesTable deleting', () => {
 		const actions = await rowActions(container);
 		expect(actions.filter(a => a.delete)).toHaveLength(3);
 		expect(actions.filter(a => a.edit)).toHaveLength(4);
+
+		const split = expenseRows(container).find(row => row.textContent?.includes('Split'))!;
+		await fireEvent.click(split.querySelector<HTMLElement>('button[aria-expanded]')!);
+		expect(
+			within(split)
+				.getByRole('link', { name: /^Edit$/ })
+				.getAttribute('href')
+		).toMatch(/^\/expenses\/split-[ab]\/edit/);
 	});
 
 	test("Edit follows each row's canEdit from the server", async () => {

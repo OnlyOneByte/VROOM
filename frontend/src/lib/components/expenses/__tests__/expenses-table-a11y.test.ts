@@ -251,6 +251,7 @@ describe('a Delete owned by an insurance policy explains itself', () => {
 		expect(del.getAttribute('title')).toBe(INSURANCE_REASON);
 		const classes = (del.getAttribute('class') ?? '').split(/\s+/);
 		expect(classes).not.toContain('aria-disabled:pointer-events-none');
+		expect(classes).toContain('aria-disabled:pointer-events-auto');
 
 		await pressKey(del, 'Enter');
 
