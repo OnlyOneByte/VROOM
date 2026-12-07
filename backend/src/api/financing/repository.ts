@@ -54,11 +54,14 @@ export function elapsedMonths(startDate: Date, date: Date, timeZone?: string): n
   return whole + Math.round((end - anchor) / MS_PER_DAY) / Math.round((next - anchor) / MS_PER_DAY);
 }
 
+export const INTEREST_METHODS = ['monthly', 'daily_simple'] as const;
+
 interface AmortizationTerms {
   originalAmount: number;
   apr: number | null;
   startDate: Date;
   financingType: string;
+  interestMethod?: string;
 }
 
 export interface DatedPayment {
@@ -79,6 +82,7 @@ export function amortizedSchedule<P extends DatedPayment>(
   payments: P[],
   timeZone?: string
 ): ScheduledPayment<P>[] {
+  if (usesDailySimpleInterest(terms)) return dailySimpleSchedule(terms, payments, timeZone);
   const monthlyRate =
     terms.financingType === 'loan' && terms.apr && terms.apr > 0 ? terms.apr / 100 / 12 : 0;
   const ordered = [...payments].sort((a, b) => a.date.getTime() - b.date.getTime());
@@ -99,6 +103,40 @@ export function amortizedSchedule<P extends DatedPayment>(
       principalAmount: payment.amount - interestPaid,
       interestAmount: interestPaid,
       remainingBalance: balance,
+    };
+  });
+}
+
+const DAYS_PER_YEAR = 365;
+
+function usesDailySimpleInterest(terms: AmortizationTerms): boolean {
+  return terms.interestMethod === 'daily_simple' && terms.financingType === 'loan';
+}
+
+function dailySimpleSchedule<P extends DatedPayment>(
+  terms: AmortizationTerms,
+  payments: P[],
+  timeZone?: string
+): ScheduledPayment<P>[] {
+  const dailyRate = terms.apr && terms.apr > 0 ? terms.apr / 100 / DAYS_PER_YEAR : 0;
+  const ordered = [...payments].sort((a, b) => a.date.getTime() - b.date.getTime());
+  let principal = terms.originalAmount;
+  let unpaidInterest = 0;
+  let lastDay = dayStart(terms.startDate, timeZone);
+  return ordered.map((payment, index) => {
+    const day = Math.max(lastDay, dayStart(payment.date, timeZone));
+    const days = Math.round((day - lastDay) / MS_PER_DAY);
+    lastDay = day;
+    const interestDue = unpaidInterest + Math.round(principal * dailyRate * days);
+    const interestPaid = Math.min(payment.amount, interestDue);
+    unpaidInterest = interestDue - interestPaid;
+    principal = Math.max(0, principal - (payment.amount - interestPaid));
+    return {
+      payment,
+      paymentNumber: index + 1,
+      principalAmount: payment.amount - interestPaid,
+      interestAmount: interestPaid,
+      remainingBalance: principal + unpaidInterest,
     };
   });
 }

@@ -1,0 +1,111 @@
+import { describe, expect, test } from 'vitest';
+import {
+	calculateMinimumPayment,
+	loanPayment,
+	payoffToday
+} from '#lib/utils/financing-calculations.ts';
+import { validateFinancingFields } from '#lib/components/vehicles/form/vehicle-form-validation.ts';
+import { makeLoan } from '#lib/components/financing/__tests__/financing-fixtures.ts';
+
+const TERMS = { principal: 30_000, apr: 6, termMonths: 60 };
+
+describe('loanPayment', () => {
+	test('monthly interest is the textbook annuity payment', () => {
+		expect(loanPayment(TERMS)).toBe(579.98);
+		expect(loanPayment({ ...TERMS, interestMethod: 'monthly', startDate: '2026-01-03' })).toBe(
+			579.98
+		);
+	});
+
+	test('daily interest solves the level payment over the real due dates, rounded up to the cent', () => {
+		const daily = { ...TERMS, interestMethod: 'daily_simple' as const };
+		expect(loanPayment({ ...daily, startDate: '2026-01-03', firstPaymentDate: '2026-02-01' })).toBe(
+			579.78
+		);
+		expect(loanPayment({ ...daily, startDate: '2025-12-20', firstPaymentDate: '2026-02-01' })).toBe(
+			581.1
+		);
+	});
+
+	test('interest left unpaid by a long first period carries forward without earning interest', () => {
+		expect(
+			loanPayment({
+				principal: 10_000,
+				apr: 36.5,
+				termMonths: 12,
+				interestMethod: 'daily_simple',
+				startDate: '2025-01-01',
+				firstPaymentDate: '2026-02-05'
+			})
+		).toBe(1353.55);
+	});
+
+	test('daily interest without a first due date falls back to the annuity payment', () => {
+		expect(loanPayment({ ...TERMS, interestMethod: 'daily_simple', startDate: '2026-01-03' })).toBe(
+			579.98
+		);
+	});
+
+	test('the minimum payment follows the loan’s interest method', () => {
+		const loan = makeLoan({ originalAmount: 30_000, apr: 6, termMonths: 60 });
+		expect(calculateMinimumPayment(loan)).toBe(579.98);
+		expect(
+			calculateMinimumPayment({
+				...loan,
+				interestMethod: 'daily_simple',
+				startDate: '2026-01-03T12:00:00',
+				firstPaymentDate: '2026-02-01T12:00:00'
+			})
+		).toBe(579.78);
+	});
+});
+
+describe('payoffToday', () => {
+	const daily = makeLoan({ computedBalance: 10_000, apr: 7.3, interestMethod: 'daily_simple' });
+
+	test('adds daily interest from the last payment to today', () => {
+		expect(payoffToday(daily, '2024-06-01T12:00:00', new Date(2024, 5, 11, 9))).toBe(10_020);
+	});
+
+	test('counts from the funding date before the first payment', () => {
+		const funded = { ...daily, startDate: '2024-06-06T12:00:00' };
+		expect(payoffToday(funded, undefined, new Date(2024, 5, 11, 9))).toBe(10_010);
+	});
+
+	test('is not shown for monthly loans, leases or a paid-off loan', () => {
+		const today = new Date(2024, 5, 11);
+		expect(payoffToday({ ...daily, interestMethod: 'monthly' }, undefined, today)).toBeNull();
+		expect(payoffToday({ ...daily, financingType: 'lease' }, undefined, today)).toBeNull();
+		expect(payoffToday({ ...daily, computedBalance: 0 }, undefined, today)).toBeNull();
+	});
+});
+
+describe('daily interest form validation', () => {
+	const form = {
+		financingType: 'loan' as const,
+		provider: 'Credit Union',
+		originalAmount: 30_000,
+		apr: 6,
+		termMonths: 60,
+		startDate: '2026-01-03',
+		paymentAmount: 579.78,
+		interestMethod: 'daily_simple' as const
+	};
+
+	test('asks for a first payment date after the funding date', () => {
+		expect(validateFinancingFields(form, 'finance').firstPaymentDate).toBe(
+			'First payment date is required for daily interest'
+		);
+		expect(
+			validateFinancingFields({ ...form, firstPaymentDate: '2026-01-03' }, 'finance')
+				.firstPaymentDate
+		).toBe('First payment must be after the funding date');
+		expect(validateFinancingFields({ ...form, firstPaymentDate: '2026-02-01' }, 'finance')).toEqual(
+			{}
+		);
+	});
+
+	test('monthly loans need no first payment date', () => {
+		expect(validateFinancingFields({ ...form, interestMethod: 'monthly' }, 'finance')).toEqual({});
+	});
+});

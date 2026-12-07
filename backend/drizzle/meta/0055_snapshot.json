@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "ef134c31-9b34-4ad5-a8dc-3a29eb46911d",
-  "prevId": "dd5f3f2b-06f6-4b4a-82b1-672797cf860d",
+  "id": "aff94996-bfd1-4f65-b96c-5130484af2cf",
+  "prevId": "4f4266ef-5e51-47dc-abb9-1872881ff1c0",
   "tables": {
     "account_events": {
       "name": "account_events",
@@ -382,53 +382,10 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "added_by": {
-          "name": "added_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "register_failures": {
-          "name": "register_failures",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "queued_at": {
-          "name": "queued_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "last_attempt_at": {
-          "name": "last_attempt_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         }
       },
       "indexes": {},
-      "foreignKeys": {
-        "community_collector_added_by_users_id_fk": {
-          "name": "community_collector_added_by_users_id_fk",
-          "tableFrom": "community_collector",
-          "tableTo": "users",
-          "columnsFrom": [
-            "added_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
@@ -3129,13 +3086,6 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "community_collector_url_by": {
-          "name": "community_collector_url_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         }
       },
       "indexes": {},
@@ -3146,19 +3096,6 @@
           "tableTo": "users",
           "columnsFrom": [
             "updated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "server_settings_community_collector_url_by_users_id_fk": {
-          "name": "server_settings_community_collector_url_by_users_id_fk",
-          "tableFrom": "server_settings",
-          "tableTo": "users",
-          "columnsFrom": [
-            "community_collector_url_by"
           ],
           "columnsTo": [
             "id"
@@ -4660,6 +4597,21 @@
         },
         "excess_mileage_fee": {
           "name": "excess_mileage_fee",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "interest_method": {
+          "name": "interest_method",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'monthly'"
+        },
+        "first_payment_date": {
+          "name": "first_payment_date",
           "type": "integer",
           "primaryKey": false,
           "notNull": false,

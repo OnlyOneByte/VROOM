@@ -1,6 +1,6 @@
 {
-  "id": "1e71559c-8f67-4a5a-9ce2-59e0ae609809",
-  "prevId": "1e0fb83d-b48b-4bb6-9707-1c9202195000",
+  "id": "296ec4a1-afc7-4699-bf33-fbd63a334f04",
+  "prevId": "a994e11b-00f5-451c-896a-5b665cd03983",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -454,49 +454,10 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": false
-        },
-        "added_by": {
-          "name": "added_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "register_failures": {
-          "name": "register_failures",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "queued_at": {
-          "name": "queued_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_attempt_at": {
-          "name": "last_attempt_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {},
-      "foreignKeys": {
-        "community_collector_added_by_users_id_fk": {
-          "name": "community_collector_added_by_users_id_fk",
-          "tableFrom": "community_collector",
-          "tableTo": "users",
-          "columnsFrom": [
-            "added_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -3594,12 +3555,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "community_collector_url_by": {
-          "name": "community_collector_url_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {},
@@ -3610,19 +3565,6 @@
           "tableTo": "users",
           "columnsFrom": [
             "updated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "server_settings_community_collector_url_by_users_id_fk": {
-          "name": "server_settings_community_collector_url_by_users_id_fk",
-          "tableFrom": "server_settings",
-          "tableTo": "users",
-          "columnsFrom": [
-            "community_collector_url_by"
           ],
           "columnsTo": [
             "id"
@@ -5159,6 +5101,19 @@
         },
         "excess_mileage_fee": {
           "name": "excess_mileage_fee",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "interest_method": {
+          "name": "interest_method",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'monthly'"
+        },
+        "first_payment_date": {
+          "name": "first_payment_date",
           "type": "bigint",
           "primaryKey": false,
           "notNull": false

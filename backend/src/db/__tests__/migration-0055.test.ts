@@ -3,11 +3,14 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
   applyMigration,
   applyMigrationsUpTo,
+  countRows,
+  getColumnNames,
+  getTables,
   loadMigrations,
   seedCoreData,
 } from './migration-helpers';
 
-describe('Migration 0055: who set the community collector address', () => {
+describe('Migration 0055: community collector', () => {
   let db: Database;
   const migrations = loadMigrations();
 
@@ -16,12 +19,7 @@ describe('Migration 0055: who set the community collector address', () => {
     db.run('PRAGMA foreign_keys = ON');
     applyMigrationsUpTo(db, migrations, 54);
     seedCoreData(db);
-    db.run(
-      "INSERT INTO server_settings (id, community_collector_url) VALUES (1, 'https://stats.example.org')"
-    );
-    db.run(
-      "INSERT INTO community_collector (id, url, private_key, key_id) VALUES (1, 'https://stats.example.org', 'k', 'id')"
-    );
+    db.run("INSERT INTO server_settings (id, community_stats_mode) VALUES (1, 'local')");
     applyMigration(db, migrations[55]);
   });
 
@@ -29,33 +27,37 @@ describe('Migration 0055: who set the community collector address', () => {
     db.close();
   });
 
-  test('existing rows keep their address with nobody recorded and no failed registrations', () => {
-    expect(
-      db
-        .query('SELECT community_collector_url, community_collector_url_by FROM server_settings')
-        .get()
-    ).toEqual({
-      community_collector_url: 'https://stats.example.org',
-      community_collector_url_by: null,
-    });
+  test('server settings keep their row and gain the collector switch and address, both unset', () => {
+    expect(getColumnNames(db, 'server_settings')).toEqual(
+      expect.arrayContaining(['community_collector_enabled', 'community_collector_url'])
+    );
     expect(
       db
         .query(
-          'SELECT added_by, register_failures, queued_at, last_attempt_at FROM community_collector'
+          'SELECT community_stats_mode, community_collector_enabled, community_collector_url FROM server_settings'
         )
-        .get()
-    ).toEqual({ added_by: null, register_failures: 0, queued_at: null, last_attempt_at: null });
+        .all()
+    ).toEqual([
+      {
+        community_stats_mode: 'local',
+        community_collector_enabled: null,
+        community_collector_url: null,
+      },
+    ]);
   });
 
-  test('deleting the person who set the address clears it instead of blocking the delete', () => {
-    db.run("UPDATE server_settings SET community_collector_url_by = 'u1'");
-    db.run("UPDATE community_collector SET added_by = 'u1'");
-    db.run("DELETE FROM expenses WHERE user_id = 'u1'");
-    db.run("DELETE FROM vehicles WHERE user_id = 'u1'");
-    db.run("DELETE FROM users WHERE id = 'u1'");
-    expect(db.query('SELECT community_collector_url_by FROM server_settings').get()).toEqual({
-      community_collector_url_by: null,
+  test('the collector state table starts empty and its counter defaults to zero', () => {
+    expect(getTables(db)).toContain('community_collector');
+    expect(countRows(db, 'community_collector')).toBe(0);
+    db.run(
+      "INSERT INTO community_collector (id, url, private_key, key_id) VALUES (1, 'https://stats.example.org', 'k', 'id')"
+    );
+    expect(db.query('SELECT last_created FROM community_collector').get()).toEqual({
+      last_created: 0,
     });
-    expect(db.query('SELECT added_by FROM community_collector').get()).toEqual({ added_by: null });
+  });
+
+  test('seeded data survives', () => {
+    expect(countRows(db, 'vehicles')).toBeGreaterThan(0);
   });
 });

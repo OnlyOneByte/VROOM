@@ -65,6 +65,8 @@ export interface ArchiveVehicleRequest {
 	note?: string | null;
 }
 
+export type InterestMethod = 'monthly' | 'daily_simple';
+
 export interface VehicleFinancing {
 	id: string;
 	vehicleId: string;
@@ -81,6 +83,8 @@ export interface VehicleFinancing {
 	residualValue?: number;
 	mileageLimit?: number;
 	excessMileageFee?: number;
+	interestMethod?: InterestMethod;
+	firstPaymentDate?: string | null;
 	isActive: boolean;
 	endDate?: string;
 	computedBalance?: number;

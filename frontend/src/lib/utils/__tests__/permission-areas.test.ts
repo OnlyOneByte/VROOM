@@ -8,6 +8,15 @@ describe('permission areas', () => {
 		expect(areaOf({ id: 'vehicle.read' })).toBe('Car');
 	});
 
+	test('Show locations has its own area, right after Trips', () => {
+		const rows = [
+			{ id: 'vehicle.read' },
+			{ id: 'vehicle.location.read' },
+			{ id: 'vehicle.trip.read' }
+		];
+		expect(groupByArea(rows).map(g => g.area)).toEqual(['Trips', 'Locations', 'Car']);
+	});
+
 	test('groups keep the area order, drop empty areas and keep row order inside each', () => {
 		const rows = [
 			{ id: 'vehicle.read' },

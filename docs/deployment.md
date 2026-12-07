@@ -793,6 +793,13 @@ The Portainer stack bundles Tugtainer, which does the same hourly for labelled c
 - **Startup migrations run once.** The first start applies this release's database migrations;
   take a backup first, as for any upgrade.
 
+#### Upgrading from 0.2.0
+
+- **Loans can use daily simple interest.** A new loan defaults to daily interest counted from
+  its funding date, and asks for the first payment due date. Existing loans stay on monthly
+  interest, so their balances and payments do not change; switch one in its edit form if your
+  lender charges daily. The API still treats a loan saved without `interestMethod` as monthly.
+
 ### Rotating the encryption key
 
 `PROVIDER_ENCRYPTION_KEYS` holds a comma-separated list of `id=hex` keys. The first one

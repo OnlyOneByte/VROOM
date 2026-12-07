@@ -59,7 +59,18 @@
 		)}
 	>
 		<div class="min-w-0 flex-1">
-			<p class="truncate font-semibold">{trip.vehicleName}</p>
+			<p class="flex items-center gap-2 font-semibold">
+				<span class="truncate">{trip.vehicleName}</span>
+				{#if activeTrip.autoCheckin === 'live'}
+					<span
+						class="h-2 w-2 shrink-0 rounded-full bg-success"
+						data-testid="active-trip-auto"
+						title="Checking in automatically"
+					>
+						<span class="sr-only">Checking in automatically</span>
+					</span>
+				{/if}
+			</p>
 			<p class="text-sm text-muted-foreground tabular-nums" data-testid="active-trip-stats">
 				{#if ending}
 					{trip.discarded ? 'Discarding' : 'Trip ended'} · waiting to sync
@@ -76,6 +87,10 @@
 				<p class="flex items-center gap-1 text-xs text-warning">
 					<CloudOff class="h-3.5 w-3.5" aria-hidden="true" />
 					Saved on this device until you're online
+				</p>
+			{:else if activeTrip.autoCheckin === 'blocked'}
+				<p class="text-xs text-muted-foreground" data-testid="active-trip-auto-blocked">
+					Automatic check-ins stopped: this browser isn't sharing your location.
 				</p>
 			{/if}
 		</div>

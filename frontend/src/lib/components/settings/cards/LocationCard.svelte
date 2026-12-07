@@ -14,24 +14,45 @@
 		CardHeader,
 		CardTitle
 	} from '#lib/components/ui/card/index.ts';
-	import type { LocationPrecision, LocationSettingsUpdate } from '#lib/types/index.ts';
+	import type {
+		CheckinSettings,
+		DistanceUnit,
+		LocationPrecision,
+		LocationSettingsUpdate
+	} from '#lib/types/index.ts';
+	import { formatNumberUpTo } from '#lib/utils/formatters.ts';
+	import { metresIn } from '#lib/active-trip/geo.ts';
 
 	interface Props {
 		enabled: boolean;
 		precision: LocationPrecision;
 		autoTag: boolean;
+		cadence: CheckinSettings;
+		distanceUnit: DistanceUnit;
 		readonly?: boolean;
 		onSave: (_updates: LocationSettingsUpdate) => Promise<void>;
 		onDeleteAll: (_options: { labels: boolean }) => Promise<void>;
 	}
 
-	let { enabled, precision, autoTag, readonly = false, onSave, onDeleteAll }: Props = $props();
+	let {
+		enabled,
+		precision,
+		autoTag,
+		cadence,
+		distanceUnit,
+		readonly = false,
+		onSave,
+		onDeleteAll
+	}: Props = $props();
 
 	const PRECISIONS: readonly { value: LocationPrecision; label: string }[] = [
 		{ value: 'exact', label: 'Exact' },
 		{ value: 'approx', label: 'About 1 km' },
 		{ value: 'city', label: 'City' }
 	];
+
+	const withSaved = (presets: number[], saved: number) =>
+		[...new Set([...presets, saved])].sort((a, b) => a - b);
 
 	let pending = $state<LocationSettingsUpdate | null>(null);
 	let confirmOpen = $state(false);
@@ -40,13 +61,42 @@
 	let shownEnabled = $derived(pending?.locationEnabled ?? enabled);
 	let shownPrecision = $derived(pending?.locationPrecision ?? precision);
 	let shownAutoTag = $derived(pending?.locationAutoTag ?? autoTag);
+	let shownCadence = $derived(pending?.checkinSettings ?? cadence);
 	let locked = $derived(readonly || pending !== null);
+
+	let intervals = $derived(
+		withSaved([2, 5, 10, 15], shownCadence.intervalMin).map(minutes => ({
+			value: String(minutes),
+			label: `${minutes} min`
+		}))
+	);
+
+	const DISTANCE_PRESETS = [500, 1000, 2000, 5000];
+
+	function distanceLabel(metres: number): string {
+		if (distanceUnit === 'miles') return `${formatNumberUpTo(metresIn(metres, 'miles'), 1)} mi`;
+		return metres < 1000 ? `${metres} m` : `${formatNumberUpTo(metres / 1000, 1)} km`;
+	}
+
+	let distances = $derived(
+		withSaved(DISTANCE_PRESETS, shownCadence.distanceM).map(metres => {
+			const label = distanceLabel(metres);
+			const clash =
+				!DISTANCE_PRESETS.includes(metres) &&
+				DISTANCE_PRESETS.some(preset => distanceLabel(preset) === label);
+			return { value: String(metres), label: clash ? `${label} (${metres} m)` : label };
+		})
+	);
 
 	async function save(updates: LocationSettingsUpdate) {
 		if (locked) return;
 		pending = updates;
 		await onSave(updates).catch(() => undefined);
 		pending = null;
+	}
+
+	function saveCadence(change: Partial<CheckinSettings>) {
+		void save({ checkinSettings: { ...shownCadence, ...change } });
 	}
 
 	function openDelete() {
@@ -70,8 +120,8 @@
 					tagging below. Your browser asks for permission the first time.
 				</li>
 				<li>
-					What's stored: a map point on that entry, rounded to the precision you pick, and the
-					place name if you type or choose one.
+					What's stored: a map point on that entry, rounded to the precision you pick, and the place
+					name if you type or choose one.
 				</li>
 				<li>
 					Who sees it: you, and whoever added the entry. People you share a vehicle with don't see
@@ -97,7 +147,9 @@
 
 		<div class="flex items-center justify-between gap-4">
 			<div class="min-w-0">
-				<Label for="location-enabled" class="text-sm font-medium">Tag entries with a location</Label>
+				<Label for="location-enabled" class="text-sm font-medium">
+					Tag entries with a location
+				</Label>
 				<p class="text-sm text-muted-foreground">Off by default.</p>
 			</div>
 			<div class="flex shrink-0 items-center gap-2">
@@ -160,6 +212,58 @@
 						onCheckedChange={checked => void save({ locationAutoTag: checked })}
 						disabled={locked}
 						data-testid="location-auto-tag"
+					/>
+				</div>
+			</div>
+
+			<div class="space-y-4 border-t pt-4" data-testid="location-auto-checkin">
+				<div class="flex min-h-4 items-center gap-2">
+					<p class="text-sm font-medium">Automatic check-ins during a trip</p>
+					{#if pending?.checkinSettings !== undefined}
+						<LoaderCircle class="h-4 w-4 animate-spin text-muted-foreground" aria-hidden="true" />
+					{/if}
+				</div>
+				<p class="text-sm text-muted-foreground" id="checkin-cadence-help">
+					While a trip is running and VROOM is open on screen, a point is kept when either of these
+					has passed since the last one. Nothing is recorded while VROOM is closed or hidden.
+				</p>
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<p class="text-sm">Every</p>
+					<Segmented
+						value={String(shownCadence.intervalMin)}
+						options={intervals}
+						label="Check in every"
+						readonly={locked}
+						describedby="checkin-cadence-help"
+						onValueChange={next => saveCadence({ intervalMin: Number(next) })}
+					/>
+				</div>
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<p class="text-sm">Or after</p>
+					<Segmented
+						value={String(shownCadence.distanceM)}
+						options={distances}
+						label="Or check in after"
+						readonly={locked}
+						describedby="checkin-cadence-help"
+						onValueChange={next => saveCadence({ distanceM: Number(next) })}
+					/>
+				</div>
+				<div class="flex items-center justify-between gap-4">
+					<div class="min-w-0">
+						<Label for="checkin-wake-lock" class="text-sm font-medium">
+							Keep the screen on during trips
+						</Label>
+						<p class="text-sm text-muted-foreground">
+							Uses more battery. You can still turn it off from the trip banner.
+						</p>
+					</div>
+					<Switch
+						id="checkin-wake-lock"
+						checked={shownCadence.wakeLock}
+						onCheckedChange={checked => saveCadence({ wakeLock: checked })}
+						disabled={locked}
+						data-testid="checkin-wake-lock"
 					/>
 				</div>
 			</div>
