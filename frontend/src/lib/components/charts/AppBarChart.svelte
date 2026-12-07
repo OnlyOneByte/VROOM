@@ -64,6 +64,7 @@
 		current?: unknown;
 		partial?: unknown;
 		partialName?: string;
+		projectedFrom?: number;
 		referenceLines?: ReferenceLine[];
 		valueLabels?: boolean;
 		fitTicks?: boolean;
@@ -110,6 +111,7 @@
 		current,
 		partial,
 		partialName,
+		projectedFrom,
 		referenceLines = [],
 		valueLabels = true,
 		fitTicks = false,
@@ -124,6 +126,8 @@
 
 	const COLUMN_RADIUS = 6;
 	const PARTIAL_OPACITY = 0.45;
+	const PROJECTED_GAP = 2;
+	const PROJECTED_LABEL_Y = -4;
 	const Y_TICK_LABEL = {
 		x: -4,
 		dy: 3.5,
@@ -214,6 +218,13 @@
 		partial === undefined ? -1 : data.findIndex(row => sameBucket(row[categoryKey], partial))
 	);
 	let partialRow = $derived(partialIndex >= 0 ? data[partialIndex] : undefined);
+	let projectedRow = $derived(
+		projectedFrom !== undefined && projectedFrom > 0 ? data[projectedFrom] : undefined
+	);
+
+	function lighter(row: number): boolean {
+		return row === partialIndex || (projectedFrom !== undefined && row >= projectedFrom);
+	}
 
 	let peakRow = $derived.by(() => {
 		if (!singleSeries || !valueKey) return undefined;
@@ -291,8 +302,11 @@
 						class="lc-rect lc-bar lc-bars-bar"
 						fill={s.color}
 						stroke="none"
-						opacity={partialSeg ? opacity * PARTIAL_OPACITY : opacity}
+						opacity={lighter(seg.row) ? opacity * PARTIAL_OPACITY : opacity}
 						data-partial-period={partialSeg ? '' : undefined}
+						data-projected={projectedFrom !== undefined && seg.row >= projectedFrom
+							? ''
+							: undefined}
 						d={seg.path}
 					/>
 				{:else}
@@ -300,8 +314,11 @@
 						class="lc-rect lc-bar lc-bars-bar"
 						fill={s.color}
 						stroke="none"
-						opacity={partialSeg ? opacity * PARTIAL_OPACITY : opacity}
+						opacity={lighter(seg.row) ? opacity * PARTIAL_OPACITY : opacity}
 						data-partial-period={partialSeg ? '' : undefined}
+						data-projected={projectedFrom !== undefined && seg.row >= projectedFrom
+							? ''
+							: undefined}
 						x={seg.x}
 						y={seg.y}
 						width={seg.width}
@@ -427,6 +444,32 @@
 				>
 					{#snippet aboveMarks({ context: chart })}
 						{#if frameStep >= 1}
+							{#if projectedRow}
+								{@const at = (chart.xScale(projectedRow[x]) ?? 0) - PROJECTED_GAP}
+								<line
+									x1={at}
+									x2={at}
+									y1={0}
+									y2={chart.height}
+									stroke="var(--muted-foreground)"
+									stroke-dasharray="4 4"
+									data-projected-start
+								/>
+								<Text
+									x={at - PROJECTED_GAP}
+									y={PROJECTED_LABEL_Y}
+									value="Paid"
+									textAnchor="end"
+									class="fill-muted-foreground text-xs"
+								/>
+								<Text
+									x={at + PROJECTED_GAP}
+									y={PROJECTED_LABEL_Y}
+									value="Projected"
+									textAnchor="start"
+									class="fill-muted-foreground text-xs"
+								/>
+							{/if}
 							{#if partialRow && singleSeries && valueKey}
 								<Bar
 									data={partialRow}
@@ -523,6 +566,10 @@
 			<p class="mt-3 text-xs text-muted-foreground" data-partial-note>
 				{partialName ?? tooltipLabelFormat(partialRow[categoryKey])} is still in progress, so its bar
 				is lighter and shows the total so far.
+			</p>
+		{/if}{#if projectedRow}
+			<p class="mt-3 text-xs text-muted-foreground" data-projected-note>
+				Bars after the dashed line are projected, so they are lighter.
 			</p>
 		{/if}
 		{#if laneKey}
