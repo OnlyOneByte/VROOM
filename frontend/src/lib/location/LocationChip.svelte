@@ -59,12 +59,12 @@
 	const distanceUnit = $derived(settingsStore.unitPreferences.distanceUnit);
 	const chosen = $derived(label?.trim().toLocaleLowerCase() ?? '');
 	const nearby = $derived.by(() => {
-		const seen = new Set(places.map(place => place.label.toLocaleLowerCase()));
-		return (finder?.candidates ?? []).filter(c => {
+		const own = places.map(place => place.label.toLocaleLowerCase());
+		const found = finder?.candidates ?? [];
+		const keys = found.map(c => c.label.toLocaleLowerCase());
+		return found.filter((c, i) => {
 			const key = c.label.toLocaleLowerCase();
-			if (seen.has(key)) return false;
-			seen.add(key);
-			return true;
+			return !own.includes(key) && keys.indexOf(key) === i;
 		});
 	});
 

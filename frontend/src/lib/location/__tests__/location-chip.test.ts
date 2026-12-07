@@ -140,7 +140,8 @@ describe('LocationChip', () => {
 			candidates: [
 				{ label: 'Pike Fuel', kind: 'fuel_station', address: 'Pike St', distanceM: 40 },
 				{ label: 'Corner Fuel', kind: 'place', address: 'Main St', distanceM: 5 },
-				{ label: 'Plug Point', kind: 'charger', address: 'Pine St', distanceM: 60 }
+				{ label: 'Plug Point', kind: 'charger', address: 'Pine St', distanceM: 60 },
+				{ label: 'pike fuel', kind: 'fuel_station', address: 'Pike St', distanceM: 90 }
 			],
 			attribution: 'Data © OpenStreetMap contributors',
 			configured: true
