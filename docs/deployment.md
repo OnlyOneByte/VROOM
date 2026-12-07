@@ -675,7 +675,7 @@ Moving back from Postgres to SQLite works the same way, one account at a time.
 
 ## Community stats
 
-With `COMMUNITY_STATS=local`, which is the default, a background job runs once a day. At most once every 30 days it turns the data of users who opted in into a new release of anonymous group averages and stores them in the `community_stats` table, where opted-in users can compare their own vehicles against them. Nothing leaves the server and no outbound request is made.
+With `COMMUNITY_STATS=local`, which is the default, a background job runs once a day. At most once every 30 days it turns the data of users who opted in into a new release of anonymous group averages and stores them in the `community_stats` table, where opted-in users can compare their own vehicles against them. Nothing leaves the server and no outbound request is made, unless an admin turns on [sharing with a community collector](#sharing-with-a-community-collector).
 
 - **What it reads:** for opted-in owners only:
   - the vehicle's catalogue model (the one the owner picked or confirmed), model year, powertrain, kind (car, motorcycle, van and so on) and units. Running-cost and maintenance groups are split by kind, so a motorcycle is only compared with motorcycles;
@@ -693,6 +693,17 @@ With `COMMUNITY_STATS=local`, which is the default, a background job runs once a
 - **Backups:** `community_stats`, `community_refreshes` (the time of the last release), `community_noise_keys` (the key that keeps the noise stable) and `community_release_members` (the owner tags of each published group) are left out of backups and the Sheets mirror. They are derived, cover the whole server and are rebuilt at each release, and restoring them on another server would bring in another server's population. Restoring a backup never turns a user's opt-in on: a backup that holds preferences restores them with opt-in off, because consent belongs to a person on a server and doesn't travel in a backup file.
 - **Who sees comparisons:** only users whose opt-in came before the last release, so their data has already been through the job. This holds even when that release published no groups, in which case they see "not enough owners yet". Until then they see a short note that figures are updated about once a month.
 - **Opting out:** a user who turns it off stops seeing comparisons at once and is left out from the next daily run: every group they were in is withdrawn then, and comes back without them at the next release. Deleting an account does the same. Setting `COMMUNITY_STATS=off` stops the job and stops serving comparisons. Rows already in `community_stats` stay in the table until a later release replaces them.
+
+### Sharing with a community collector
+
+A community collector combines the published groups of many VROOM servers into one set of figures from all servers. It is a separate service ([vroom-community](https://github.com/OnlyOneByte/vroom-community)); VROOM ships with no collector address, so nothing is shared until an admin sets one.
+
+- **Turning it on:** under **Features** on **More → Admin → Server settings**, enter the collector's address (an `https://` origin such as `https://stats.example.org`, with no path) and turn on **Share with a community collector** (API: `PUT /api/v1/admin/server-settings` with `communityCollectorUrl` and `communityCollector: true`). Community stats must be on. The address goes through the same outbound checks as provider addresses: private network addresses only as the private network list allows, and never cloud metadata addresses. Each change is in the audit log.
+- **What it sends:** once a week, at a random time, the groups this server already publishes locally (bucket key, unit, published count and average, only for groups of at least 10), this server's VROOM version and a band for the number of opted-in owners (`1-9`, `10-49`, `50-249`, `250-999` or `1000+`). Only opted-in owners count, exactly as for the local figures. It never sends user ids, vehicle ids, raw records or anything else from the database.
+- **How it identifies itself:** with an anonymous Ed25519 key the server generates for that collector. Every write is signed (HTTP Message Signatures, RFC 9421), and registering the key once costs a few seconds of proof of work. The key, the last signature counter and the cached figures live in `community_collector`, which is left out of backups and the Sheets mirror: restoring it on another server would let that server speak for this one.
+- **What it receives:** the collector's daily stats file, fetched at most once a day with `If-None-Match` and kept only when every entry is valid. Opted-in users then see an "All servers" figure under each comparison that has one, in their own units.
+- **Turning it off:** turning the switch off, changing the address or turning community stats off sends the collector a signed request to delete this server's data at once, then forgets the key and the cached figures. If the collector can't be reached, the server still forgets them, and the collector drops the old data at its own retention limit.
+- **What you see as an admin:** the Health page lists the community collector job, and the log has one line per change of state (`Community collector check finished {"status":"shared"}` and similar), with no figures, keys or addresses.
 
 ## Maintenance
 
@@ -891,7 +902,7 @@ Anyone whose role holds `server.health.read` (admins, by default) can see **More
 
 - the version, the database kind (SQLite or PostgreSQL) and how long the server has been running;
 - the sign-in apps that are set up;
-- the background jobs (reminders, session cleanup, photo sync, community stats): whether each is on, when it last ran and whether that run worked. These times are kept in memory, so they start empty after a restart;
+- the background jobs (reminders, session cleanup, photo sync, community stats, community collector): whether each is on, when it last ran and whether that run worked. These times are kept in memory, so they start empty after a restart;
 - connected providers (storage, AI and the like; sign-in links are not counted) as counts by kind, type and status (working or needing attention).
 
 It never shows anyone's data: no names, accounts, provider settings or secrets.
@@ -902,7 +913,7 @@ Anyone whose role holds `server.settings.read` (admins, by default) sees, on **M
 
 ### Features you can switch on the page
 
-Community stats and the demo garage can also be switched on or off under **Features** on the same page, by anyone whose role holds `server.settings.write` (admins, by default; API: `PUT /api/v1/admin/server-settings` with `communityStats` (`off` or `local`) and/or `demoGarage` (true or false)). The change takes effect at once and is kept across restarts: turning community stats off stops the daily job and the comparisons, and turning the demo garage on rebuilds it with sample data, or removes the demo account when turned off. Each change is in the audit log. When `COMMUNITY_STATS` or `DEMO_MODE` is set in the environment, that setting is locked on the page and the environment wins. A server where neither was ever switched on the page keeps following the environment defaults.
+Community stats and the demo garage can also be switched on or off under **Features** on the same page, by anyone whose role holds `server.settings.write` (admins, by default; API: `PUT /api/v1/admin/server-settings` with `communityStats` (`off` or `local`) and/or `demoGarage` (true or false)). The change takes effect at once and is kept across restarts: turning community stats off stops the daily job and the comparisons, and turning the demo garage on rebuilds it with sample data, or removes the demo account when turned off. Each change is in the audit log. When `COMMUNITY_STATS` or `DEMO_MODE` is set in the environment, that setting is locked on the page and the environment wins. A server where neither was ever switched on the page keeps following the environment defaults. Sharing with a community collector is switched on the same card and has no environment setting; see [Sharing with a community collector](#sharing-with-a-community-collector).
 
 ### Private network list on the page
 

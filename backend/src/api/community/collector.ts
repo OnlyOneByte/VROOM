@@ -166,9 +166,7 @@ async function record(
     ...change,
     lastUploadStatus: status,
   });
-  if (status !== 'shared' && status !== 'registered') {
-    logger.info('Community collector check finished', { status });
-  }
+  logger.info('Community collector check finished', { status });
   return status;
 }
 
