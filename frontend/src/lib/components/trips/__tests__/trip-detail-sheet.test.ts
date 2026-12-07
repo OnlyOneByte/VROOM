@@ -32,8 +32,8 @@ const TRIP: Trip = {
 	endLatE6: 47_620_000,
 	endLngE6: -122_350_000,
 	gpsDistanceM: 64_374,
-	startedAt: '2026-11-10T09:00:00.000Z',
-	endedAt: '2026-11-10T10:30:00.000Z',
+	startedAt: new Date(2026, 10, 10, 9).toISOString(),
+	endedAt: new Date(2026, 10, 10, 10, 30).toISOString(),
 	createdAt: '2026-11-10T10:30:00.000Z',
 	updatedAt: '2026-11-10T10:30:00.000Z'
 };
