@@ -7,6 +7,7 @@
 	import { locationApi } from '#lib/services/location-api.ts';
 	import { clearQueuedLocations } from '#lib/utils/offline-storage.ts';
 	import { loadActiveTrip } from '#lib/active-trip/events.ts';
+	import { cadenceOf } from '#lib/active-trip/auto-checkin.ts';
 	import SettingsPageHeader from '#lib/components/settings/SettingsPageHeader.svelte';
 	import SettingsLoaded from '#lib/components/settings/SettingsLoaded.svelte';
 	import LocationCard from '#lib/components/settings/cards/LocationCard.svelte';
@@ -37,6 +38,7 @@
 				? 'Automatic tagging turned on'
 				: 'Automatic tagging turned off';
 		}
+		if (updates.checkinSettings !== undefined) return 'Automatic check-ins saved';
 		return 'Precision saved';
 	}
 
@@ -101,6 +103,8 @@
 				enabled={settings.locationEnabled ?? false}
 				precision={settings.locationPrecision ?? 'exact'}
 				autoTag={settings.locationAutoTag ?? false}
+				cadence={cadenceOf(settings.checkinSettings)}
+				distanceUnit={settings.unitPreferences.distanceUnit}
 				readonly={authStore.user?.demo === true}
 				onSave={saveLocation}
 				onDeleteAll={deleteAll}

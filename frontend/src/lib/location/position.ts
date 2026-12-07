@@ -31,7 +31,11 @@ const REUSE_FIX_MS = 60_000;
 
 export const toE6 = (degrees: number): number => Math.round(degrees * 1_000_000);
 
-const MICRODEGREE_GRID: Record<LocationPrecision, number> = { exact: 1, approx: 10_000, city: 100_000 };
+const MICRODEGREE_GRID: Record<LocationPrecision, number> = {
+	exact: 1,
+	approx: 10_000,
+	city: 100_000
+};
 
 export function coarsenE6(value: number, precision: LocationPrecision): number {
 	const step = MICRODEGREE_GRID[precision];
@@ -49,18 +53,45 @@ function reasonOf(error: GeolocationPositionError): LocationFixError {
 	return 'unavailable';
 }
 
+const fixOf = (coords: GeolocationCoordinates): LocationFix => ({
+	latE6: toE6(coords.latitude),
+	lngE6: toE6(coords.longitude),
+	accuracyM: Number.isFinite(coords.accuracy) ? Math.round(coords.accuracy) : null
+});
+
+export function watchFixes(
+	onFix: (fix: LocationFix) => void,
+	onError: (reason: LocationFixError) => void
+): () => void {
+	const geolocation = globalThis.navigator?.geolocation;
+	if (!geolocation?.watchPosition) {
+		onError('unsupported');
+		return () => undefined;
+	}
+	const id = geolocation.watchPosition(
+		({ coords }) => onFix(fixOf(coords)),
+		error => onError(reasonOf(error)),
+		{ enableHighAccuracy: true, maximumAge: 0 }
+	);
+	return () => geolocation.clearWatch(id);
+}
+
+export async function locationGranted(): Promise<boolean> {
+	try {
+		const status = await globalThis.navigator?.permissions?.query({ name: 'geolocation' });
+		return status?.state === 'granted';
+	} catch {
+		return false;
+	}
+}
+
 export function currentFix(options: { demo: boolean; maxAgeMs?: number }): Promise<LocationFix> {
 	if (options.demo) return Promise.resolve(DEMO_FIX);
 	const geolocation = globalThis.navigator?.geolocation;
 	if (!geolocation) return Promise.reject(new LocationFixFailed('unsupported'));
 	return new Promise((resolve, reject) => {
 		geolocation.getCurrentPosition(
-			({ coords }) =>
-				resolve({
-					latE6: toE6(coords.latitude),
-					lngE6: toE6(coords.longitude),
-					accuracyM: Number.isFinite(coords.accuracy) ? Math.round(coords.accuracy) : null
-				}),
+			({ coords }) => resolve(fixOf(coords)),
 			error => reject(new LocationFixFailed(reasonOf(error))),
 			{
 				enableHighAccuracy: true,
