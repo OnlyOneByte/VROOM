@@ -218,11 +218,8 @@ function createActiveTrip() {
 		}
 	}
 
-	function withEndPreview(points: CheckinPoint[], point: LocationFix, fix?: LocationFix | null) {
-		const end = pointOf(point, 'end', new Date().toISOString());
-		const next = withEndPoint(points, end);
-		const known = fix && next.includes(end) ? new Map(exact).set(end.clientId, fix) : exact;
-		return { points: next, known };
+	function knownWith(end: CheckinPoint, fix: LocationFix | null | undefined) {
+		return fix ? { get: (id: string) => (id === end.clientId ? fix : exact.get(id)) } : exact;
 	}
 
 	function pointOf(fix: LocationFix, kind: CheckinKind, at: string) {
@@ -309,8 +306,8 @@ function createActiveTrip() {
 		gpsDistanceTo(point?: LocationFix | null, fix?: LocationFix | null): number {
 			if (!trip) return 0;
 			if (!point) return gpsDistanceOf(trip, exact);
-			const preview = withEndPreview(trip.points, point, fix);
-			return gpsDistanceOf(preview, preview.known);
+			const end = pointOf(point, 'end', new Date().toISOString());
+			return gpsDistanceOf({ points: withEndPoint(trip.points, end) }, knownWith(end, fix));
 		},
 		get waiting() {
 			return waiting;
@@ -459,10 +456,7 @@ function createActiveTrip() {
 			await write(stored => {
 				if (stored?.clientId !== clientId) return undefined;
 				const points = last ? withEndPoint(stored.points, last) : stored.points;
-				const known =
-					last && input.endExact && points.includes(last)
-						? new Map(exact).set(last.clientId, input.endExact)
-						: exact;
+				const known = last ? knownWith(last, input.endExact) : exact;
 				const end: EndTripRequest = {
 					endOdometer: input.endOdometer,
 					tripDate: dateOnlyToISO(toDateInputValue(new Date(endedAt))),

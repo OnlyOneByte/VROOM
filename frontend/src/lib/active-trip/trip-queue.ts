@@ -81,7 +81,7 @@ export function withEndPoint(points: CheckinPoint[], end: CheckinPoint): Checkin
 
 export function gpsDistanceOf(
 	trip: Pick<LocalTrip, 'points'>,
-	exact?: ReadonlyMap<string, GeoPoint>
+	exact?: Pick<ReadonlyMap<string, GeoPoint>, 'get'>
 ): number {
 	const ordered = [...trip.points].sort((a, b) => a.recordedAt.localeCompare(b.recordedAt));
 	return pathLengthM(exact ? ordered.map(p => exact.get(p.clientId) ?? p) : ordered);
