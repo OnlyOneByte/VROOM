@@ -40,7 +40,7 @@ import {
   vehicleShares,
   vehicles,
 } from '../../db/schema';
-import { isVehicleKind } from '../../db/types';
+import { DEFAULT_CHECKIN_SETTINGS, isVehicleKind } from '../../db/types';
 import {
   AppError,
   ConflictError,
@@ -185,6 +185,7 @@ type ProviderScopedPrefs = Pick<
   | 'locationPrecision'
   | 'locationAutoTag'
   | 'locationRetentionDays'
+  | 'checkinSettings'
 >;
 
 function summarizeBackup(data: ParsedBackupData): ImportSummary {
@@ -1087,6 +1088,7 @@ class RestoreService {
       locationPrecision: current?.locationPrecision ?? 'exact',
       locationAutoTag: current?.locationAutoTag ?? false,
       locationRetentionDays: current ? current.locationRetentionDays : DEFAULT_RETENTION_DAYS,
+      checkinSettings: current?.checkinSettings ?? DEFAULT_CHECKIN_SETTINGS,
     };
   }
 
@@ -1114,6 +1116,7 @@ class RestoreService {
         locationPrecision: userPreferences.locationPrecision,
         locationAutoTag: userPreferences.locationAutoTag,
         locationRetentionDays: userPreferences.locationRetentionDays,
+        checkinSettings: userPreferences.checkinSettings,
       })
       .from(userPreferences)
       .where(eq(userPreferences.userId, userId))

@@ -372,6 +372,13 @@
       "when": 1796633980124,
       "tag": "0052_trip_client_ids",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "6",
+      "when": 1796663343853,
+      "tag": "0053_checkin_settings",
+      "breakpoints": true
     }
   ]
 }

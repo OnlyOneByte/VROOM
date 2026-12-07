@@ -1,0 +1,1 @@
+ALTER TABLE "user_preferences" ADD COLUMN "checkin_settings" jsonb DEFAULT '{"intervalMin":5,"distanceM":1000,"wakeLock":false}'::jsonb NOT NULL;
