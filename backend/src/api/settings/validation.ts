@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CHECKIN_LIMITS, type CheckinSettings, DEFAULT_CHECKIN_SETTINGS } from '../../db/types';
 import SHARED_REGIONS from '../../shared-regions.json';
 import { storagePathSchema } from '../../utils/paths';
 
@@ -64,6 +65,26 @@ export function isKnownRegion(code: string): boolean {
 }
 
 export const communityRegionSchema = z.string().refine(isKnownRegion, 'Unknown region code');
+
+export const checkinSettingsSchema = z
+  .object({
+    intervalMin: z
+      .number()
+      .int()
+      .min(CHECKIN_LIMITS.intervalMin.min)
+      .max(CHECKIN_LIMITS.intervalMin.max),
+    distanceM: z.number().int().min(CHECKIN_LIMITS.distanceM.min).max(CHECKIN_LIMITS.distanceM.max),
+    wakeLock: z.boolean(),
+  })
+  .partial()
+  .strict();
+
+export function mergeCheckinSettings(
+  existing: Partial<CheckinSettings> | null | undefined,
+  incoming: z.infer<typeof checkinSettingsSchema>
+): CheckinSettings {
+  return { ...DEFAULT_CHECKIN_SETTINGS, ...existing, ...incoming };
+}
 
 export type StorageConfigUpdate = z.infer<typeof storageConfigSchema>;
 export type BackupConfigUpdate = z.infer<typeof backupConfigSchema>;
