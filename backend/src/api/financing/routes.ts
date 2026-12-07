@@ -109,6 +109,8 @@ const createFinancingSchema = baseFinancingSchema.omit({
   updatedAt: true,
 });
 
+const vehicleFinancingBodySchema = createFinancingSchema.omit({ vehicleId: true });
+
 const timeZoneQuerySchema = z.object({
   timeZone: z.string().max(64).refine(isValidTimeZone, 'Unknown time zone').optional(),
 });
@@ -133,6 +135,23 @@ async function financingOwner(financingId: string): Promise<string> {
 
 routes.use('*', requireAuth);
 routes.use('*', changeTracker);
+
+function replacementFields(financingData: z.infer<typeof vehicleFinancingBodySchema>) {
+  // update() skips undefined keys, so every reset field must be set to null explicitly.
+  return {
+    ...financingData,
+    apr: financingData.apr ?? null,
+    paymentDayOfMonth: financingData.paymentDayOfMonth ?? null,
+    paymentDayOfWeek: financingData.paymentDayOfWeek ?? null,
+    residualValue: financingData.residualValue ?? null,
+    mileageLimit: financingData.mileageLimit ?? null,
+    excessMileageFee: financingData.excessMileageFee ?? null,
+    interestMethod: financingData.interestMethod ?? 'monthly',
+    firstPaymentDate: financingData.firstPaymentDate ?? null,
+    isActive: true,
+    endDate: null,
+  };
+}
 
 async function enrichWithBalance(
   financing: NonNullable<Awaited<ReturnType<AppContext['repos']['financing']['findByVehicleId']>>>,
@@ -174,7 +193,7 @@ routes.get(
 routes.post(
   '/vehicles/:vehicleId/financing',
   zValidator('param', commonSchemas.vehicleIdParam),
-  zValidator('json', createFinancingSchema.omit({ vehicleId: true })),
+  zValidator('json', vehicleFinancingBodySchema),
   authorize(vehicleParam('vehicleId')),
   async (c) => {
     const { vehicleId } = c.req.valid('param');
@@ -191,20 +210,7 @@ routes.post(
     const existingFinancing = await repos().financing.findByVehicleId(vehicleId);
 
     if (existingFinancing) {
-      // update() skips undefined keys, so every reset field must be set to null explicitly.
-      const reset = {
-        ...financingData,
-        apr: financingData.apr ?? null,
-        paymentDayOfMonth: financingData.paymentDayOfMonth ?? null,
-        paymentDayOfWeek: financingData.paymentDayOfWeek ?? null,
-        residualValue: financingData.residualValue ?? null,
-        mileageLimit: financingData.mileageLimit ?? null,
-        excessMileageFee: financingData.excessMileageFee ?? null,
-        interestMethod: financingData.interestMethod ?? 'monthly',
-        firstPaymentDate: financingData.firstPaymentDate ?? null,
-        isActive: true,
-        endDate: null,
-      };
+      const reset = replacementFields(financingData);
       const updatedFinancing =
         (currency &&
           (await repos().financing.updateIfCurrency(
@@ -325,7 +331,10 @@ routes.delete(
 
     await deactivateFinancing(financingId, await financingOwner(financingId));
 
-    return c.json({ success: true, message: 'Financing marked as completed successfully' });
+    return c.json({
+      success: true,
+      message: 'Financing marked as completed successfully',
+    });
   }
 );
 

@@ -3,7 +3,7 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import type { DerivedPaymentEntry, VehicleFinancing } from '#lib/types/index.ts';
 	import { currentLocale, formatCurrency } from '#lib/utils/formatters.ts';
-	import { remainingBalance } from '#lib/utils/financing-calculations.ts';
+	import { payoffToday, remainingBalance } from '#lib/utils/financing-calculations.ts';
 
 	interface Props {
 		financing: VehicleFinancing;
@@ -52,6 +52,9 @@
 			? monthlyInterestLeft(balance, financing.apr ?? 0, financing.paymentAmount)
 			: null
 	);
+	let payoffNow = $derived(
+		paymentsLoaded ? payoffToday(financing, payments.at(-1)?.expense.date) : null
+	);
 	let payoff = $derived(
 		new Intl.DateTimeFormat(currentLocale(), { month: 'short', year: 'numeric' }).format(payoffDate)
 	);
@@ -90,6 +93,13 @@
 						</strong> of interest still to go{/if}.
 				{/if}
 			</p>
+			{#if payoffNow !== null}
+				<p class="text-sm text-muted-foreground" data-testid="loan-payoff-today">
+					Payoff today <strong class="text-base font-semibold text-foreground tabular-nums">
+						{formatCurrency(payoffNow)}
+					</strong>, including daily interest since your last payment
+				</p>
+			{/if}
 		{:else}
 			<div class="space-y-2" aria-hidden="true">
 				<Skeleton class="h-5 w-full max-w-md" />

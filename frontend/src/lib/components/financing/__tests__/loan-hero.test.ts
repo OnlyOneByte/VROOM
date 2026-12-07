@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/svelte';
 import LoanHero from '../LoanHero.svelte';
 import { makeEntry, makeLoan } from './financing-fixtures.ts';
@@ -122,5 +122,29 @@ describe('LoanHero', () => {
 		expect(screen.queryByTestId('loan-sentence')).toBeNull();
 		expect(container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(2);
 		expect(screen.getByText('$15,000')).toBeInTheDocument();
+	});
+
+	test('a daily interest loan shows the payoff today, with interest since the last payment', () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date(2025, 5, 11, 12));
+		try {
+			render(LoanHero, {
+				financing: makeLoan({ apr: 7.3, interestMethod: 'daily_simple' }),
+				payments: [makeEntry({ expense: { date: '2025-06-01T12:00:00' } })],
+				paymentsLoaded: true,
+				payoffDate: PAYOFF
+			});
+			expect(screen.getByTestId('loan-payoff-today')).toHaveTextContent(
+				'Payoff today $15,030.00, including daily interest since your last payment'
+			);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test('a monthly interest loan has no payoff today line', () => {
+		mount({ interestMethod: 'monthly' });
+
+		expect(screen.queryByTestId('loan-payoff-today')).toBeNull();
 	});
 });

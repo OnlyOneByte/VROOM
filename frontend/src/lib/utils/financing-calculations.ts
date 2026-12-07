@@ -1,6 +1,7 @@
 import type {
 	DerivedPaymentEntry,
 	Expense,
+	InterestMethod,
 	PaymentScheduleEntry,
 	VehicleFinancing
 } from '#lib/types/index.ts';
@@ -536,13 +537,109 @@ export function calculateMinimumPayment(financing: VehicleFinancing): number | n
 		return null;
 	}
 
-	const minimumPayment = annuityPayment(
-		financing.originalAmount,
-		financing.apr,
-		financing.termMonths
-	);
+	return loanPayment({
+		principal: financing.originalAmount,
+		apr: financing.apr,
+		termMonths: financing.termMonths,
+		interestMethod: financing.interestMethod,
+		startDate: financing.startDate,
+		firstPaymentDate: financing.firstPaymentDate
+	});
+}
 
-	return fromMinor(toMinor(minimumPayment));
+export interface LoanPaymentTerms {
+	principal: number;
+	apr: number;
+	termMonths: number;
+	interestMethod?: InterestMethod;
+	startDate?: string;
+	firstPaymentDate?: string | null;
+}
+
+export function loanPayment(terms: LoanPaymentTerms): number {
+	const start = terms.startDate ? civilDay(terms.startDate) : null;
+	const firstDue = terms.firstPaymentDate ? civilDay(terms.firstPaymentDate) : null;
+	if (terms.interestMethod === 'daily_simple' && start !== null && firstDue !== null) {
+		const exact = dailySimplePayment(terms.principal, terms.apr, terms.termMonths, start, firstDue);
+		return fromMinor(Math.ceil(exact * toMinor(1) - ROUNDING_TOLERANCE));
+	}
+	return fromMinor(toMinor(annuityPayment(terms.principal, terms.apr, terms.termMonths)));
+}
+
+const DAYS_PER_YEAR = 365;
+const PAYMENT_SEARCH_STEPS = 100;
+const ROUNDING_TOLERANCE = 1e-6;
+
+interface CivilDay {
+	year: number;
+	month: number;
+	day: number;
+}
+
+function civilDay(value: string | Date): CivilDay {
+	const bare = typeof value === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value) : null;
+	if (bare) return { year: Number(bare[1]), month: Number(bare[2]) - 1, day: Number(bare[3]) };
+	const date = new Date(value);
+	return { year: date.getFullYear(), month: date.getMonth(), day: date.getDate() };
+}
+
+function dayNumber({ year, month, day }: CivilDay): number {
+	return Date.UTC(year, month, day) / MS_PER_DAY;
+}
+
+function monthsAfter({ year, month, day }: CivilDay, months: number): number {
+	const lastDay = new Date(Date.UTC(year, month + months + 1, 0)).getUTCDate();
+	return Date.UTC(year, month + months, Math.min(day, lastDay)) / MS_PER_DAY;
+}
+
+export function dailySimplePayment(
+	principal: number,
+	apr: number,
+	termMonths: number,
+	startDate: CivilDay,
+	firstPaymentDate: CivilDay
+): number {
+	const dailyRate = apr / 100 / DAYS_PER_YEAR;
+	const start = dayNumber(startDate);
+	const dueDays = Array.from({ length: termMonths }, (_, k) => monthsAfter(firstPaymentDate, k));
+	const balanceAfter = (payment: number) => {
+		let balance = principal;
+		let previous = start;
+		for (const due of dueDays) {
+			balance += balance * dailyRate * Math.max(0, due - previous) - payment;
+			previous = Math.max(previous, due);
+		}
+		return balance;
+	};
+	let low = 0;
+	let high = principal * (1 + dailyRate * DAYS_PER_YEAR) * 2;
+	for (let step = 0; step < PAYMENT_SEARCH_STEPS; step++) {
+		const mid = (low + high) / 2;
+		if (balanceAfter(mid) > 0) low = mid;
+		else high = mid;
+	}
+	return high;
+}
+
+export function payoffToday(
+	financing: VehicleFinancing,
+	lastPaymentDate?: string,
+	today: Date = new Date()
+): number | null {
+	if (
+		financing.financingType !== 'loan' ||
+		financing.interestMethod !== 'daily_simple' ||
+		!financing.apr ||
+		financing.apr <= 0
+	) {
+		return null;
+	}
+	const balance = remainingBalance(financing);
+	if (balance <= 0) return null;
+	const from = dayNumber(civilDay(lastPaymentDate ?? financing.startDate));
+	const days = Math.max(0, dayNumber(civilDay(today)) - from);
+	const accrued = toMinor((balance * financing.apr * days) / 100 / DAYS_PER_YEAR);
+	return fromMinor(toMinor(balance) + accrued);
 }
 
 export function annuityPayment(principal: number, apr: number, termMonths: number): number {

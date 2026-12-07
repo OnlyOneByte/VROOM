@@ -132,17 +132,13 @@ describe('daily simple interest loans over HTTP', () => {
       DataEnvelope<{ interestMethod: string; firstPaymentDate: string; computedBalance: number }>
     >(await ctx.authed('GET', `/api/v1/financing/vehicles/${CAR}/financing?timeZone=UTC`));
     expect(financing.data.interestMethod).toBe('daily_simple');
-    expect(new Date(financing.data.firstPaymentDate).toISOString().slice(0, 10)).toBe(
-      '2024-04-01'
-    );
+    expect(new Date(financing.data.firstPaymentDate).toISOString().slice(0, 10)).toBe('2024-04-01');
     expect(financing.data.computedBalance).toBe(18146.7);
 
     const schedule = await json<DataEnvelope<{ interestAmount: number }[]>>(
       await ctx.authed('GET', `/api/v1/financing/${financingId}/payments?timeZone=UTC`)
     );
-    expect(schedule.data.map((entry) => entry.interestAmount)).toEqual([
-      112, 118.27, 38.86, 77.57,
-    ]);
+    expect(schedule.data.map((entry) => entry.interestAmount)).toEqual([112, 118.27, 38.86, 77.57]);
 
     const vehicles = await json<
       DataEnvelope<{ id: string; financing?: { computedBalance: number } }[]>
