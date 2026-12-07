@@ -25,6 +25,7 @@ const environment = vi.hoisted(() =>
 const features = vi.hoisted(() => ({
 	current: {
 		communityStats: { mode: 'local' as 'off' | 'local', locked: false },
+		communityCollector: { enabled: false, url: null as string | null },
 		demoGarage: { enabled: false, locked: false }
 	}
 }));
@@ -88,6 +89,7 @@ beforeEach(() => {
 	environment.mockResolvedValue([]);
 	features.current = {
 		communityStats: { mode: 'local', locked: false },
+		communityCollector: { enabled: false, url: null },
 		demoGarage: { enabled: false, locked: false }
 	};
 	network.current = { locked: false, narrowed: false };
@@ -99,9 +101,7 @@ describe('Server settings private network list', () => {
 		packRules(actions.map(action => ({ action, subject: 'all' }))) as PackedRules;
 
 	test('saving a list sends one entry per line and says so', async () => {
-		api.serverRules.mockResolvedValue(
-			rulesWith('server.settings.read', 'server.settings.write')
-		);
+		api.serverRules.mockResolvedValue(rulesWith('server.settings.read', 'server.settings.write'));
 		changePrivateNetwork.mockResolvedValue({
 			environment: [],
 			features: features.current,
@@ -122,9 +122,7 @@ describe('Server settings private network list', () => {
 	});
 
 	test('a saved list can go back to following the environment', async () => {
-		api.serverRules.mockResolvedValue(
-			rulesWith('server.settings.read', 'server.settings.write')
-		);
+		api.serverRules.mockResolvedValue(rulesWith('server.settings.read', 'server.settings.write'));
 		network.current = { locked: false, narrowed: true, entries: ['10.0.0.5'] };
 		changePrivateNetwork.mockResolvedValue({
 			environment: [],
@@ -139,9 +137,7 @@ describe('Server settings private network list', () => {
 	});
 
 	test('a list the environment sets is locked and says where', async () => {
-		api.serverRules.mockResolvedValue(
-			rulesWith('server.settings.read', 'server.settings.write')
-		);
+		api.serverRules.mockResolvedValue(rulesWith('server.settings.read', 'server.settings.write'));
 		network.current = {
 			locked: true,
 			lockedBy: 'BLOCK_PRIVATE_PROVIDER_ENDPOINTS',
@@ -156,9 +152,7 @@ describe('Server settings private network list', () => {
 	});
 
 	test('while the list saves, its buttons keep focus and wait', async () => {
-		api.serverRules.mockResolvedValue(
-			rulesWith('server.settings.read', 'server.settings.write')
-		);
+		api.serverRules.mockResolvedValue(rulesWith('server.settings.read', 'server.settings.write'));
 		network.current = { locked: false, narrowed: true, entries: ['10.0.0.5'] };
 		let finish = (_: unknown) => {};
 		changePrivateNetwork.mockImplementation(() => new Promise(resolve => (finish = resolve)));
@@ -247,6 +241,7 @@ describe('Server settings features', () => {
 		api.serverRules.mockResolvedValue(rulesWith('server.settings.read', 'server.settings.write'));
 		features.current = {
 			communityStats: { mode: 'off', locked: true },
+			communityCollector: { enabled: false, url: null },
 			demoGarage: { enabled: false, locked: false }
 		};
 		render(ServerPage);
@@ -302,6 +297,108 @@ describe('Server settings features', () => {
 		expect(await screen.findByRole('switch', { name: 'Demo garage' })).toBeInTheDocument();
 		expect(screen.getByText("Couldn't load the server settings")).toBeInTheDocument();
 		expect(screen.queryByTestId('features-loading')).toBeNull();
+	});
+
+	const sharingSwitch = () =>
+		screen.findByRole('switch', { name: 'Share with a community collector' });
+
+	test('sharing with a collector is off, with no address, and waits for one', async () => {
+		api.serverRules.mockResolvedValue(rulesWith('server.settings.read', 'server.settings.write'));
+		render(ServerPage);
+		const sharing = await sharingSwitch();
+		expect(sharing).toHaveAttribute('aria-checked', 'false');
+		expect(sharing).toBeDisabled();
+		const field = screen.getByLabelText('Collector address');
+		expect(field).toHaveValue('');
+		await fireEvent.input(field, { target: { value: 'https://stats.example.org' } });
+		expect(sharing).toBeEnabled();
+	});
+
+	test('turning sharing on sends the typed address with it and says so', async () => {
+		api.serverRules.mockResolvedValue(rulesWith('server.settings.read', 'server.settings.write'));
+		changeFeatures.mockResolvedValue({
+			environment: [],
+			features: {
+				...features.current,
+				communityCollector: { enabled: true, url: 'https://stats.example.org' }
+			},
+			privateNetwork: network.current
+		});
+		render(ServerPage);
+		const sharing = await sharingSwitch();
+		await fireEvent.input(screen.getByLabelText('Collector address'), {
+			target: { value: ' https://stats.example.org ' }
+		});
+		await fireEvent.click(sharing);
+		await waitFor(() =>
+			expect(changeFeatures).toHaveBeenCalledWith({
+				communityCollector: true,
+				communityCollectorUrl: 'https://stats.example.org'
+			})
+		);
+		await waitFor(() => expect(sharing).toHaveAttribute('aria-checked', 'true'));
+		expect(showSuccess).toHaveBeenCalledWith(
+			'Sharing with the community collector. The first upload goes out within 2 hours.'
+		);
+	});
+
+	test('an address the server refuses is explained under the field', async () => {
+		api.serverRules.mockResolvedValue(rulesWith('server.settings.read', 'server.settings.write'));
+		changeFeatures.mockRejectedValue(new Error('Community collector address must use https'));
+		render(ServerPage);
+		await sharingSwitch();
+		const field = screen.getByLabelText('Collector address');
+		await fireEvent.input(field, { target: { value: 'http://stats.example.org' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+		expect(await screen.findByRole('alert')).toHaveTextContent(
+			'Community collector address must use https'
+		);
+		expect(field).toHaveAttribute('aria-invalid', 'true');
+		expect(showSuccess).not.toHaveBeenCalled();
+	});
+
+	test('turning sharing off says the collector was asked to delete the data', async () => {
+		api.serverRules.mockResolvedValue(rulesWith('server.settings.read', 'server.settings.write'));
+		features.current = {
+			...features.current,
+			communityCollector: { enabled: true, url: 'https://stats.example.org' }
+		};
+		changeFeatures.mockResolvedValue({
+			environment: [],
+			features: {
+				...features.current,
+				communityCollector: { enabled: false, url: 'https://stats.example.org' }
+			},
+			privateNetwork: network.current
+		});
+		render(ServerPage);
+		const sharing = await sharingSwitch();
+		expect(sharing).toHaveAttribute('aria-checked', 'true');
+		await fireEvent.click(sharing);
+		await waitFor(() => expect(changeFeatures).toHaveBeenCalledWith({ communityCollector: false }));
+		expect(showSuccess).toHaveBeenCalledWith(
+			'Stopped sharing. This server asked the collector to delete its data.'
+		);
+	});
+
+	test('sharing needs community stats on, and is read-only without write access', async () => {
+		api.serverRules.mockResolvedValue(rulesWith('server.settings.read', 'server.settings.write'));
+		features.current = { ...features.current, communityStats: { mode: 'off', locked: false } };
+		render(ServerPage);
+		expect(await sharingSwitch()).toBeDisabled();
+		expect(screen.getByTestId('community-collector-needs-stats')).toHaveTextContent(
+			'Turn on community stats first.'
+		);
+		cleanup();
+		api.serverRules.mockResolvedValue(rulesWith('server.settings.read'));
+		features.current = {
+			...features.current,
+			communityStats: { mode: 'local', locked: false },
+			communityCollector: { enabled: false, url: 'https://stats.example.org' }
+		};
+		render(ServerPage);
+		expect(await sharingSwitch()).toBeDisabled();
+		expect(screen.getByLabelText('Collector address')).toBeDisabled();
 	});
 });
 

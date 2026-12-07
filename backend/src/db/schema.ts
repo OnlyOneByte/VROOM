@@ -13,6 +13,7 @@ export type {
   BackfilledEntry,
   CalendarFeed,
   CalendarFeedOptions,
+  CommunityCollectorState,
   CommunityStat,
   Expense,
   InsuranceClaim,
@@ -98,6 +99,7 @@ export const communityReleaseMembers = active(
   sqlite.communityReleaseMembers,
   pg.communityReleaseMembers
 );
+export const communityCollector = active(sqlite.communityCollector, pg.communityCollector);
 export const moneyUnitMigrations = active(sqlite.moneyUnitMigrations, pg.moneyUnitMigrations);
 export const serverSettings = active(sqlite.serverSettings, pg.serverSettings);
 export const serverInvites = active(sqlite.serverInvites, pg.serverInvites);

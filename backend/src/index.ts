@@ -1,6 +1,11 @@
 import { loadServerFeatures } from './api/admin/server-features';
 import { startSessionPurge, stopSessionPurge } from './api/auth/session-purge';
 import { startCommunityStatsJob, stopCommunityStatsJob } from './api/community/aggregator';
+import {
+  reconcileCollector,
+  startCommunityCollectorJob,
+  stopCommunityCollectorJob,
+} from './api/community/collector';
 import { startSyncWorker, stopSyncWorker } from './api/providers/sync-worker';
 import { startReminderScheduler, stopReminderScheduler } from './api/reminders/scheduler';
 import { appContext } from './app-context';
@@ -96,6 +101,14 @@ startCommunityStatsJob().catch((error) => {
   });
 });
 
+reconcileCollector()
+  .then(() => startCommunityCollectorJob())
+  .catch((error) => {
+    logger.error('Failed to start the community collector job', {
+      message: extractErrorMessage(error),
+    });
+  });
+
 const shutdown = (signal: string) => {
   logger.shutdown(`Received ${signal}, shutting down gracefully...`);
 
@@ -103,6 +116,7 @@ const shutdown = (signal: string) => {
   stopReminderScheduler();
   stopSessionPurge();
   stopCommunityStatsJob();
+  stopCommunityCollectorJob();
 
   stopWalCheckpoints?.();
 
