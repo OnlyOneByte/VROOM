@@ -1,0 +1,222 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import {
+  createTestApp,
+  type DataEnvelope,
+  json,
+  type RequestFn,
+  SETUP_TIMEOUT_MS,
+  type TestApp,
+} from '../../../test-helpers/http-client';
+import { type Members, seedCar, seedMembers } from '../../../test-helpers/members';
+
+const CAR = 'checkin-car';
+const POINT = { latE6: 47_606_234, lngE6: -122_332_178 };
+const NOON = '2024-06-01T12:00:00.000Z';
+const STARTED = '2024-06-01T09:00:00.000Z';
+const ENDED = '2024-06-01T10:30:00.000Z';
+
+let ctx: TestApp;
+let m: Members;
+
+beforeEach(async () => {
+  ctx = await createTestApp();
+  await seedCar(ctx, CAR);
+  m = await seedMembers(ctx, CAR, 'checkins');
+}, SETUP_TIMEOUT_MS);
+afterEach(() => ctx.close());
+
+interface Draft {
+  id: string;
+  startLocation: string | null;
+  startLatE6: number | null;
+}
+
+interface SavedTrip {
+  id: string;
+  startLatE6: number | null;
+  endLatE6: number | null;
+  locPrecision: string | null;
+  startLocation: string | null;
+}
+
+async function ok<T>(pending: Promise<Response>, status = 200): Promise<T> {
+  const res = await pending;
+  expect(res.status, await res.clone().text()).toBe(status);
+  return (await json<DataEnvelope<T>>(res)).data;
+}
+
+async function status(pending: Promise<Response>): Promise<number> {
+  return (await pending).status;
+}
+
+const locationOn = (by: RequestFn, extra: object = {}) =>
+  ok(by('PUT', '/api/v1/settings', { locationEnabled: true, ...extra }));
+
+const start = (by: RequestFn, body: object = {}) =>
+  by('POST', '/api/v1/trips/active', {
+    vehicleId: CAR,
+    startOdometer: 1000,
+    purpose: 'business',
+    startedAt: STARTED,
+    startLatE6: POINT.latE6,
+    startLngE6: POINT.lngE6,
+    ...body,
+  });
+
+const end = (by: RequestFn, id: string, body: object = {}) =>
+  by('POST', `/api/v1/trips/active/${id}/end`, {
+    vehicleId: CAR,
+    endOdometer: 1042,
+    tripDate: NOON,
+    endedAt: ENDED,
+    endLatE6: POINT.latE6 + 5000,
+    endLngE6: POINT.lngE6,
+    ...body,
+  });
+
+const point = (minutes: number, extra: object = {}) => ({
+  recordedAt: new Date(Date.parse(STARTED) + minutes * 60_000).toISOString(),
+  ...POINT,
+  kind: 'auto',
+  ...extra,
+});
+
+const checkIn = (by: RequestFn, id: string, points: object[]) =>
+  by('POST', `/api/v1/trips/active/${id}/checkins`, { vehicleId: CAR, points });
+
+const saved = async (pending: Promise<Response>) => (await ok<{ saved: number }>(pending)).saved;
+
+const stored = () =>
+  ctx.sql.all<{ trip_id: string; lat_e6: unknown; loc_precision: string; created_by: unknown }>(
+    'SELECT trip_id, lat_e6, loc_precision, created_by FROM trip_checkins ORDER BY recorded_at'
+  );
+
+describe('check-ins on a trip in progress', () => {
+  test('saves points at the account precision, once per client id', async () => {
+    await locationOn(ctx.authed, { locationPrecision: 'approx' });
+    const draft = await ok<Draft>(start(ctx.authed), 201);
+    const points = [point(5, { clientId: 'p1', accuracyM: 8 }), point(10, { kind: 'manual' })];
+    expect(await saved(checkIn(ctx.authed, draft.id, points))).toBe(2);
+    expect(await saved(checkIn(ctx.authed, draft.id, [points[0] as object]))).toBe(0);
+    const rows = await stored();
+    expect(rows.map((row) => [row.trip_id, Number(row.lat_e6), row.loc_precision])).toEqual([
+      [draft.id, 47_610_000, 'approx'],
+      [draft.id, 47_610_000, 'approx'],
+    ]);
+  });
+
+  test('keeps nothing while location is off or before the trip started', async () => {
+    const draft = await ok<Draft>(start(ctx.authed), 201);
+    expect(await saved(checkIn(ctx.authed, draft.id, [point(5)]))).toBe(0);
+    await locationOn(ctx.authed);
+    expect(await saved(checkIn(ctx.authed, draft.id, [point(-5), point(5)]))).toBe(1);
+    expect(await stored()).toHaveLength(1);
+  });
+
+  test('checks the body', async () => {
+    const draft = await ok<Draft>(start(ctx.authed), 201);
+    expect(await status(checkIn(ctx.authed, draft.id, []))).toBe(400);
+    expect(await status(checkIn(ctx.authed, draft.id, [point(5, { kind: 'teleport' })]))).toBe(400);
+    expect(await status(checkIn(ctx.authed, draft.id, [point(5, { accuracyM: 10_001 })]))).toBe(
+      400
+    );
+    const late = { ...point(0), recordedAt: new Date(Date.now() + 3_600_000).toISOString() };
+    expect(await status(checkIn(ctx.authed, draft.id, [late]))).toBe(400);
+    const many = Array.from({ length: 201 }, (_, i) => point(i));
+    expect(await status(checkIn(ctx.authed, draft.id, many))).toBe(400);
+  });
+
+  test('only the driver who started the trip adds check-ins', async () => {
+    await locationOn(m.editor.request);
+    await locationOn(ctx.authed);
+    const draft = await ok<Draft>(start(m.editor.request), 201);
+    expect(await saved(checkIn(m.editor.request, draft.id, [point(5)]))).toBe(1);
+    expect(await status(checkIn(ctx.authed, draft.id, [point(6)]))).toBe(403);
+    expect(await status(checkIn(m.viewer.request, draft.id, [point(6)]))).toBe(403);
+    expect(await status(checkIn(m.stranger.request, draft.id, [point(6)]))).toBe(404);
+    expect(await status(checkIn(m.editor.request, 'no-such-trip', [point(6)]))).toBe(404);
+    const [row] = await stored();
+    expect(row?.created_by).toBe(m.editor.id);
+  });
+});
+
+describe('check-ins follow their trip', () => {
+  test('ending keeps them on the saved trip, deleting the trip removes them', async () => {
+    await locationOn(ctx.authed);
+    const draft = await ok<Draft>(start(ctx.authed), 201);
+    await saved(checkIn(ctx.authed, draft.id, [point(5), point(10)]));
+    const trip = await ok<SavedTrip>(end(ctx.authed, draft.id), 201);
+    expect((await stored()).map((row) => row.trip_id)).toEqual([trip.id, trip.id]);
+    await ok(ctx.authed('DELETE', `/api/v1/trips/${trip.id}`));
+    expect(await stored()).toEqual([]);
+  });
+
+  test('discarding the trip removes them', async () => {
+    await locationOn(ctx.authed);
+    const draft = await ok<Draft>(start(ctx.authed), 201);
+    await saved(checkIn(ctx.authed, draft.id, [point(5)]));
+    await ok(ctx.authed('DELETE', `/api/v1/trips/active/${draft.id}?vehicleId=${CAR}`));
+    expect(await stored()).toEqual([]);
+  });
+
+  test('Delete all location data removes them and says how many', async () => {
+    await locationOn(ctx.authed);
+    const draft = await ok<Draft>(start(ctx.authed), 201);
+    await saved(checkIn(ctx.authed, draft.id, [point(5), point(10)]));
+    const deleted = await ok<{ checkins: number }>(
+      ctx.authed('DELETE', '/api/v1/location', { labels: false })
+    );
+    expect(deleted.checkins).toBe(2);
+    expect(await stored()).toEqual([]);
+  });
+});
+
+describe('ending and restarting a trip in progress', () => {
+  test('a finer precision chosen mid-trip does not relabel the coarse start', async () => {
+    await locationOn(ctx.authed, { locationPrecision: 'city' });
+    const draft = await ok<Draft>(start(ctx.authed), 201);
+    await locationOn(ctx.authed, { locationPrecision: 'exact' });
+    const trip = await ok<SavedTrip>(end(ctx.authed, draft.id), 201);
+    expect(trip).toMatchObject({
+      startLatE6: 47_600_000,
+      endLatE6: 47_600_000,
+      locPrecision: 'city',
+    });
+  });
+
+  test('a start sent again after its trip ended does not open a new trip', async () => {
+    const draft = await ok<Draft>(start(ctx.authed, { clientId: 'phone-1' }), 201);
+    await ok(end(ctx.authed, draft.id), 201);
+    const res = await start(ctx.authed, { clientId: 'phone-1' });
+    expect(res.status).toBe(409);
+    expect(await res.text()).toContain('already ended');
+    expect(await ok<Draft[]>(ctx.authed('GET', '/api/v1/trips/active'))).toEqual([]);
+  });
+
+  test('two ends sent together both get the saved trip', async () => {
+    const draft = await ok<Draft>(start(ctx.authed), 201);
+    const results = await Promise.all([end(ctx.authed, draft.id), end(ctx.authed, draft.id)]);
+    const statuses = results.map((res) => res.status).sort();
+    expect(statuses).toEqual([200, 201]);
+    for (const res of results) {
+      expect((await json<DataEnvelope<SavedTrip>>(res)).data.id).toBe(draft.id);
+    }
+  });
+});
+
+describe('place names of a trip in progress', () => {
+  test('are hidden from members without Show locations until the trip ends', async () => {
+    await locationOn(ctx.authed);
+    const draft = await ok<Draft>(start(ctx.authed, { startLocation: 'Home' }), 201);
+    const [seen] = await ok<Draft[]>(
+      m.editor.request('GET', `/api/v1/trips/active?vehicleId=${CAR}`)
+    );
+    expect(seen).toMatchObject({ id: draft.id, startLocation: null, startLatE6: null });
+    const [own] = await ok<Draft[]>(ctx.authed('GET', '/api/v1/trips/active'));
+    expect(own?.startLocation).toBe('Home');
+
+    await ok(end(ctx.authed, draft.id, { endLocation: 'Office' }), 201);
+    const trips = await ok<SavedTrip[]>(m.editor.request('GET', `/api/v1/trips?vehicleId=${CAR}`));
+    expect(trips[0]?.startLocation).toBe('Home');
+  });
+});

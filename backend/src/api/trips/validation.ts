@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CONFIG } from '../../config';
+import { CHECKIN_KINDS } from '../../db/types';
 import { isValidTimeZone } from '../../utils/time-zone';
 import {
   dateInput,
@@ -127,6 +128,28 @@ export const endDraftSchema = z
   });
 
 export const draftVehicleQuerySchema = z.object({ vehicleId: z.string().min(1) });
+
+export const MAX_CHECKINS_PER_REQUEST = 200;
+
+const checkinPointSchema = z
+  .object({
+    recordedAt: momentSchema,
+    latE6: latE6Schema,
+    lngE6: lngE6Schema,
+    accuracyM: z.number().int().min(0).max(10_000).optional(),
+    kind: z.enum(CHECKIN_KINDS),
+    label: z.string().max(200).optional(),
+    note: z.string().max(CONFIG.validation.trip.noteMaxLength).optional(),
+    clientId: z.string().min(1).max(64).optional(),
+  })
+  .strict();
+
+export const addCheckinsSchema = z
+  .object({
+    vehicleId: z.string().min(1, 'vehicleId is required'),
+    points: z.array(checkinPointSchema).min(1).max(MAX_CHECKINS_PER_REQUEST),
+  })
+  .strict();
 
 export const updateTripSchema = z
   .object({

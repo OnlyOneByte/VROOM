@@ -184,6 +184,7 @@ export const SHEET_HEADERS = {
     'locationConsentedAt',
     'locationPrecision',
     'locationAutoTag',
+    'locationRetentionDays',
     'createdAt',
     'updatedAt',
   ],

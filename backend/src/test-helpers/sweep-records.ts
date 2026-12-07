@@ -124,6 +124,10 @@ export async function seedSweepRecords(ctx: TestApp, id: string, inviterId: stri
     "INSERT INTO vehicles (id, user_id, make, model, year) VALUES (?, ?, 'Mazda', '3', 2021)",
     [sweepTripCarOf(id), owner]
   );
+  await run(
+    'INSERT INTO user_preferences (user_id, location_enabled) VALUES (?, true) ON CONFLICT (user_id) DO UPDATE SET location_enabled = true',
+    [owner]
+  );
   for (const car of [id, sweepTripCarOf(id)]) {
     await run(
       "INSERT INTO trip_drafts (id, vehicle_id, user_id, start_odometer, purpose, started_at) VALUES (?, ?, ?, 2000, 'business', ?)",

@@ -68,6 +68,7 @@ import { CAPABILITY_DOMAIN } from '../providers/resolve';
 import { DEFAULT_CURRENCY } from '../settings/repository';
 import { isKnownRegion } from '../settings/validation';
 import { inviteExpiry, notExpired } from '../shares/repository';
+import { DEFAULT_RETENTION_DAYS } from '../trips/retention';
 import {
   backupService,
   coerceRow,
@@ -180,6 +181,7 @@ type ProviderScopedPrefs = Pick<
   | 'locationConsentedAt'
   | 'locationPrecision'
   | 'locationAutoTag'
+  | 'locationRetentionDays'
 >;
 
 function summarizeBackup(data: ParsedBackupData): ImportSummary {
@@ -1025,6 +1027,7 @@ class RestoreService {
       locationConsentedAt: current?.locationConsentedAt ?? null,
       locationPrecision: current?.locationPrecision ?? 'exact',
       locationAutoTag: current?.locationAutoTag ?? false,
+      locationRetentionDays: current ? current.locationRetentionDays : DEFAULT_RETENTION_DAYS,
     };
   }
 
@@ -1051,6 +1054,7 @@ class RestoreService {
         locationConsentedAt: userPreferences.locationConsentedAt,
         locationPrecision: userPreferences.locationPrecision,
         locationAutoTag: userPreferences.locationAutoTag,
+        locationRetentionDays: userPreferences.locationRetentionDays,
       })
       .from(userPreferences)
       .where(eq(userPreferences.userId, userId))

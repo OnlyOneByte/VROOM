@@ -22,11 +22,13 @@ import { readJsonBody } from '../../utils/request-body';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { readableVehiclesAtCheck, vehicleAccess } from '../../utils/vehicle-access';
 import { attributedDriver, hideDriverFields } from '../drivers/attribution';
-import { withoutHiddenLocation } from '../location/visibility';
+import { withoutHiddenTripInProgress } from '../location/visibility';
+import { addCheckins, startedDraft } from './checkins';
 import { discardDraft, findDraft, readableDrafts, startDraft } from './drafts';
 import { presentTrips } from './routes';
 import { createTrip } from './service';
 import {
+  addCheckinsSchema,
   draftVehicleQuerySchema,
   endDraftSchema,
   startDraftSchema,
@@ -57,7 +59,7 @@ async function present(c: Context, rows: TripDraft[]) {
     const entry = vehicleEntry(draft.vehicleId, draft.userId, draft.createdBy);
     const canEnd =
       authoredBy(draft, me) && requestResolver(c).can('vehicle.trip.write', entry).allow;
-    const shown = withoutHiddenLocation(
+    const shown = withoutHiddenTripInProgress(
       c,
       draft.vehicleId,
       hideDriverFields(c, draft.vehicleId, draft)
@@ -98,10 +100,15 @@ routes.post('/', zValidator('json', startDraftSchema), authorize(fromBodyVehicle
   return c.json({ success: true, data: shown, message: 'Trip started' }, 201);
 });
 
-async function alreadyEnded(c: Context, id: string, vehicleId: string) {
+async function alreadyEnded(
+  c: Context,
+  id: string,
+  vehicleId: string,
+  missing: unknown = new NotFoundError('Trip in progress')
+): Promise<Response> {
   const trip = await repos().trips.findById(id);
   if (!trip || trip.vehicleId !== vehicleId || !authoredBy(trip, c.get('user').id)) {
-    throw new NotFoundError('Trip in progress');
+    throw missing;
   }
   const [shown] = await presentTrips(c, [hideDriverFields(c, trip.vehicleId, trip)]);
   return c.json({ success: true, data: shown, message: 'Trip saved' });
@@ -151,10 +158,32 @@ routes.post(
         startedAt: draft.startedAt,
         endedAt: finishedAt,
         gpsDistanceM: gpsDistanceM ?? null,
+        locPrecision: draft.locPrecision,
       }
-    );
+    ).catch((error: unknown) => alreadyEnded(c, id, vehicleId, error));
+    if (trip instanceof Response) return trip;
     const [shown] = await presentTrips(c, [hideDriverFields(c, trip.vehicleId, trip)]);
     return c.json({ success: true, data: shown, message: 'Trip saved' }, 201);
+  }
+);
+
+routes.post(
+  '/:id/checkins',
+  zValidator('param', commonSchemas.idParam),
+  zValidator('json', addCheckinsSchema),
+  authorize(fromBodyVehicle),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const { vehicleId, points } = c.req.valid('json');
+    const actorId = c.get('user').id;
+    const db = appContext().asyncDb;
+    const saved = await addCheckins(db, id, vehicleId, actorId, points);
+    if (saved === 0) {
+      const draft = await findDraft(db, id, vehicleId);
+      if (!draft) throw new NotFoundError('Trip in progress');
+      if (!startedDraft(draft, actorId)) throw new ForbiddenError();
+    }
+    return c.json({ success: true, data: { saved } });
   }
 );
 

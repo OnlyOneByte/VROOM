@@ -1,6 +1,10 @@
-import { and, desc, eq, or } from 'drizzle-orm';
-import type { AsyncHandle } from '../../db/async-sqlite';
-import { type TripDraft, tripDrafts } from '../../db/schema';
+import { createId } from '@paralleldrive/cuid2';
+import { and, desc, eq, or, sql } from 'drizzle-orm';
+import { repos } from '../../app-context';
+import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
+import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
+import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import { type TripDraft, tripCheckins, tripDrafts, trips } from '../../db/schema';
 import { ConflictError } from '../../errors';
 import { authoredBy } from '../../permissions/authorize';
 import type { ReadableVehicle } from '../../utils/vehicle-access';
@@ -25,6 +29,7 @@ export interface DraftStart {
 type NewDraft = WithStoredLocation<typeof tripDrafts.$inferInsert>;
 
 export const TRIP_RUNNING_MESSAGE = 'A trip is already in progress on this vehicle';
+export const TRIP_ENDED_MESSAGE = 'This trip has already ended';
 
 export async function startDraft(db: AsyncHandle, start: DraftStart): Promise<TripDraft> {
   const values: NewDraft = {
@@ -43,12 +48,17 @@ export async function startDraft(db: AsyncHandle, start: DraftStart): Promise<Tr
       startLngE6: start.startLngE6,
     }),
   };
-  const [created] = await db
-    .insert(tripDrafts)
-    .values(values as typeof tripDrafts.$inferInsert)
-    .onConflictDoNothing()
-    .returning();
-  if (created) return created;
+  const id = start.clientId ? replayedDraftId(start.ownerId, start.clientId) : createId();
+  const insert = insertSelect(
+    tripDrafts,
+    { ...values, id },
+    sql`where not exists (select 1 from ${trips} where ${eq(trips.id, id)})`
+  );
+  const [row] = await rawAll<Record<string, unknown>>(
+    db,
+    sql`${insert} on conflict do nothing returning ${aliasedColumns(tripDrafts, 'd')}`
+  );
+  if (row) return decodeAliased<TripDraft>(tripDrafts, row, 'd');
   const running = await draftOnVehicle(db, start.vehicleId);
   const retried =
     running &&
@@ -56,7 +66,15 @@ export async function startDraft(db: AsyncHandle, start: DraftStart): Promise<Tr
     running.clientId === start.clientId &&
     authoredBy(running, start.actorId);
   if (retried) return running;
+  if (start.clientId && !running && (await repos().trips.findById(id))) {
+    throw new ConflictError(TRIP_ENDED_MESSAGE);
+  }
   throw new ConflictError(TRIP_RUNNING_MESSAGE);
+}
+
+function replayedDraftId(ownerId: string, clientId: string): string {
+  const digest = new Bun.CryptoHasher('sha256').update(`${ownerId}\n${clientId}`).digest('hex');
+  return `d${digest.slice(0, 23)}`;
 }
 
 async function draftOnVehicle(db: AsyncHandle, vehicleId: string): Promise<TripDraft | null> {
@@ -95,20 +113,28 @@ export async function readableDrafts(
 }
 
 export async function discardDraft(
-  db: AsyncHandle,
+  db: AsyncAppDatabase,
   id: string,
   vehicleId: string,
   actorId: string
 ): Promise<boolean> {
-  const removed = await db
-    .delete(tripDrafts)
-    .where(
-      and(
-        eq(tripDrafts.id, id),
-        eq(tripDrafts.vehicleId, vehicleId),
-        or(eq(tripDrafts.userId, actorId), eq(tripDrafts.createdBy, actorId))
-      )
-    )
-    .returning({ id: tripDrafts.id });
-  return removed.length > 0;
+  const mine = and(
+    eq(tripDrafts.id, id),
+    eq(tripDrafts.vehicleId, vehicleId),
+    or(eq(tripDrafts.userId, actorId), eq(tripDrafts.createdBy, actorId))
+  );
+  if (ACTIVE_DIALECT === 'pg') {
+    const gone = sql.identifier('gone');
+    const rows = await rawAll<{ id: string }>(
+      db,
+      sql`with ${gone} as (delete from ${tripDrafts} where ${mine} returning ${sql.identifier('id')}), dropped as (delete from ${tripCheckins} where ${tripCheckins.tripId} in (select id from ${gone}) returning 1) select id from ${gone}`
+    );
+    return rows.length > 0;
+  }
+  return db.transaction(async (tx) => {
+    const removed = await tx.delete(tripDrafts).where(mine).returning({ id: tripDrafts.id });
+    if (removed.length === 0) return false;
+    await tx.delete(tripCheckins).where(eq(tripCheckins.tripId, id));
+    return true;
+  });
 }
