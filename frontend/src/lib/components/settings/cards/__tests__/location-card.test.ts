@@ -1,10 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import type {
-	DistanceUnit,
-	LocationPrecision,
-	LocationSettingsUpdate
-} from '#lib/types/index.ts';
+import type { DistanceUnit, LocationPrecision, LocationSettingsUpdate } from '#lib/types/index.ts';
 import { DEFAULT_CHECKIN_SETTINGS } from '#lib/active-trip/auto-checkin.ts';
 import LocationCard from '../LocationCard.svelte';
 
@@ -119,14 +115,18 @@ describe('LocationCard', () => {
 		const dialog = await screen.findByRole('alertdialog');
 		expect(dialog).toHaveTextContent("This can't be undone.");
 		expect(onDeleteAll).not.toHaveBeenCalled();
-		await fireEvent.click(screen.getByRole('checkbox', { name: 'Also clear place names you typed' }));
+		await fireEvent.click(
+			screen.getByRole('checkbox', { name: 'Also clear place names you typed' })
+		);
 		await fireEvent.click(screen.getByRole('button', { name: 'Delete points' }));
 		await waitFor(() => expect(onDeleteAll).toHaveBeenCalledWith({ labels: true }));
 	});
 
 	test('the demo shows a note, locked controls and no delete', () => {
 		mount({ readonly: true });
-		expect(screen.getByTestId('location-demo-note')).toHaveTextContent("Location tags can't be turned on in the demo.");
+		expect(screen.getByTestId('location-demo-note')).toHaveTextContent(
+			"Location tags can't be turned on in the demo."
+		);
 		expect(master()).toBeDisabled();
 		expect(screen.queryByRole('button', { name: 'Delete all location data' })).toBeNull();
 	});

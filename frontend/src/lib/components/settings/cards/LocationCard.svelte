@@ -110,8 +110,8 @@
 					tagging below. Your browser asks for permission the first time.
 				</li>
 				<li>
-					What's stored: a map point on that entry, rounded to the precision you pick, and the
-					place name if you type or choose one.
+					What's stored: a map point on that entry, rounded to the precision you pick, and the place
+					name if you type or choose one.
 				</li>
 				<li>
 					Who sees it: you, and whoever added the entry. People you share a vehicle with don't see
@@ -137,7 +137,9 @@
 
 		<div class="flex items-center justify-between gap-4">
 			<div class="min-w-0">
-				<Label for="location-enabled" class="text-sm font-medium">Tag entries with a location</Label>
+				<Label for="location-enabled" class="text-sm font-medium">
+					Tag entries with a location
+				</Label>
 				<p class="text-sm text-muted-foreground">Off by default.</p>
 			</div>
 			<div class="flex shrink-0 items-center gap-2">

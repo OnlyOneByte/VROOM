@@ -31,7 +31,11 @@ const REUSE_FIX_MS = 60_000;
 
 export const toE6 = (degrees: number): number => Math.round(degrees * 1_000_000);
 
-const MICRODEGREE_GRID: Record<LocationPrecision, number> = { exact: 1, approx: 10_000, city: 100_000 };
+const MICRODEGREE_GRID: Record<LocationPrecision, number> = {
+	exact: 1,
+	approx: 10_000,
+	city: 100_000
+};
 
 export function coarsenE6(value: number, precision: LocationPrecision): number {
 	const step = MICRODEGREE_GRID[precision];

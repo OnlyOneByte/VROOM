@@ -5,7 +5,7 @@ import type { CheckinPoint } from '#lib/services/active-trip-api.ts';
 import type { LocalTrip, TripQueueStore } from '../trip-queue.ts';
 import { auth } from './auth-fixture.svelte.ts';
 
-const { api, box, watch, granted, settings, wakeLock } = vi.hoisted(() => ({
+const { api, box, watch, granted, wakeLock } = vi.hoisted(() => ({
 	api: {
 		list: vi.fn(),
 		start: vi.fn(),
@@ -20,7 +20,6 @@ const { api, box, watch, granted, settings, wakeLock } = vi.hoisted(() => ({
 		live: 0
 	},
 	granted: vi.fn(async () => true),
-	settings: {} as Record<string, unknown>,
 	wakeLock: vi.fn()
 }));
 
@@ -104,7 +103,9 @@ const running = (): LocalTrip => ({
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 const kinds = () => box.current?.points.map(p => p.kind);
 
-let visibility: DocumentVisibilityState = 'visible';
+type Visibility = Document['visibilityState'];
+
+let visibility: Visibility = 'visible';
 
 let instance: (typeof import('../active-trip.svelte.ts'))['activeTrip'] | undefined;
 
@@ -130,7 +131,7 @@ async function sendFix(fix: LocationFix, minute: number) {
 	await settle();
 }
 
-function setVisible(state: DocumentVisibilityState) {
+function setVisible(state: Visibility) {
 	visibility = state;
 	document.dispatchEvent(new Event('visibilitychange'));
 	flushSync();
@@ -148,8 +149,8 @@ beforeEach(() => {
 	box.current = running();
 	granted.mockResolvedValue(true);
 	api.list.mockResolvedValue([{ id: 'd1', clientId: 'c1', canEnd: true }]);
-	api.checkIn.mockImplementation(async (_id: string, _car: string, points: unknown[]) =>
-		points.length
+	api.checkIn.mockImplementation(
+		async (_id: string, _car: string, points: unknown[]) => points.length
 	);
 	Object.defineProperty(navigator, 'wakeLock', {
 		value: { request: wakeLock.mockResolvedValue({ released: false, release: async () => {} }) },
