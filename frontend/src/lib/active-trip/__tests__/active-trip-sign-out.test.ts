@@ -3,7 +3,10 @@ import { flushSync } from 'svelte';
 import type { LocalTrip } from '../trip-queue.ts';
 import { auth } from './auth-fixture.svelte.ts';
 
-const { stored } = vi.hoisted(() => ({ stored: { current: null as LocalTrip | null } }));
+const { stored, hold } = vi.hoisted(() => ({
+	stored: { current: null as LocalTrip | null },
+	hold: { current: null as Promise<void> | null }
+}));
 
 vi.mock('#lib/services/active-trip-api.ts', () => ({
 	activeTripApi: { list: vi.fn(async () => [{ id: 'd1', clientId: 'c1', canEnd: true }]) }
@@ -14,6 +17,7 @@ vi.mock('../trip-queue-db.ts', () => ({
 	tripQueueStore: () => ({
 		read: async () => stored.current,
 		update: async (change: (s: LocalTrip | null) => LocalTrip | null | undefined) => {
+			await hold.current;
 			const next = change(stored.current);
 			if (next !== undefined) stored.current = next;
 			return stored.current;
@@ -35,22 +39,26 @@ vi.mock('#lib/stores/settings.svelte.ts', () => ({
 
 import { activeTrip } from '../active-trip.svelte.ts';
 
+function savedTrip(): LocalTrip {
+	return {
+		clientId: 'c1',
+		serverId: 'd1',
+		vehicleId: 'car-1',
+		vehicleName: 'Civic',
+		distanceUnit: 'miles',
+		startOdometer: 1000,
+		purpose: 'business',
+		startedAt: '2026-12-01T09:00:00.000Z',
+		points: [],
+		sentPoints: 0,
+		end: null,
+		discarded: false
+	};
+}
+
 describe('activeTrip and the signed-in account', () => {
 	test('keeps the trip while signed in, and forgets it and stops listening on sign-out', async () => {
-		stored.current = {
-			clientId: 'c1',
-			serverId: 'd1',
-			vehicleId: 'car-1',
-			vehicleName: 'Civic',
-			distanceUnit: 'miles',
-			startOdometer: 1000,
-			purpose: 'business',
-			startedAt: '2026-12-01T09:00:00.000Z',
-			points: [],
-			sentPoints: 0,
-			end: null,
-			discarded: false
-		};
+		stored.current = savedTrip();
 		await activeTrip.init('u1');
 		flushSync();
 		expect(activeTrip.trip).not.toBeNull();
@@ -64,5 +72,24 @@ describe('activeTrip and the signed-in account', () => {
 			'online',
 			expect.any(Function)
 		);
+	});
+
+	test('a save still running at sign-out does not bring the trip back', async () => {
+		auth.user = { id: 'u1' };
+		stored.current = savedTrip();
+		await activeTrip.init('u1');
+		flushSync();
+		expect(activeTrip.trip).not.toBeNull();
+
+		let release = () => {};
+		hold.current = new Promise<void>(resolve => (release = resolve));
+		const saving = activeTrip.retry();
+		auth.user = null;
+		flushSync();
+		release();
+		await saving;
+		hold.current = null;
+
+		expect(activeTrip.trip).toBeNull();
 	});
 });
