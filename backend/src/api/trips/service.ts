@@ -5,7 +5,7 @@ import { appContext, repos } from '../../app-context';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
-import { type Trip, trips, type Vehicle, vehicles } from '../../db/schema';
+import { type Trip, tripDrafts, trips, type Vehicle, vehicles } from '../../db/schema';
 import { NotFoundError, ValidationError } from '../../errors';
 import { logger } from '../../utils/logger';
 import { requireVehicleOwner } from '../../utils/vehicle-access';
@@ -88,12 +88,20 @@ async function afterOdometerChange(
   }
 }
 
+export interface EndedDraft {
+  id: string;
+  startedAt: Date;
+  endedAt: Date;
+  gpsDistanceM: number | null;
+}
+
 export async function createTrip(
   userId: string,
   data: CreateTripInput,
   createdBy: string | null = null,
   db: AsyncAppDatabase = appContext().asyncDb,
-  ownCar?: Vehicle
+  ownCar?: Vehicle,
+  draft?: EndedDraft
 ): Promise<Trip> {
   if (!ownCar) await requireVehicleOwner(data.vehicleId, userId);
   const check = await readingCheck(
@@ -105,8 +113,8 @@ export async function createTrip(
     ownCar
   );
   const trip =
-    (await oneStatementTrip.create(db, userId, data, createdBy, check)) ??
-    (await createTripInTransaction(db, userId, data, createdBy, check));
+    (await oneStatementTrip.create(db, userId, data, createdBy, check, draft)) ??
+    (await createTripInTransaction(db, userId, data, createdBy, check, draft));
 
   await afterOdometerChange(
     userId,
@@ -123,10 +131,11 @@ async function createTripInOneStatement(
   userId: string,
   data: CreateTripInput,
   createdBy: string | null,
-  check: OdometerCheck
+  check: OdometerCheck,
+  draft?: EndedDraft
 ): Promise<Trip | null> {
   if (ACTIVE_DIALECT !== 'pg' || belowInitialMileage(check)) return null;
-  const tripId = createId();
+  const tripId = draft?.id ?? createId();
   const span = {
     vehicleId: data.vehicleId,
     userId,
@@ -137,10 +146,13 @@ async function createTripInOneStatement(
     span.start === span.end
       ? undefined
       : sql`not exists (select 1 from ${trips} where ${overlapping(span)})`;
+  const draftOpen = draft
+    ? sql`exists (select 1 from ${tripDrafts} where ${eq(tripDrafts.id, draft.id)})`
+    : undefined;
   const insertTrip = insertSelect(
     trips,
-    { ...tripValues(userId, data, createdBy), id: tripId },
-    sql`from ${vehicles} where ${and(eq(vehicles.id, data.vehicleId), clearlyInOrder(check), noOverlap)}`
+    { ...tripValues(userId, data, createdBy, draft), id: tripId },
+    sql`from ${vehicles} where ${and(eq(vehicles.id, data.vehicleId), clearlyInOrder(check), noOverlap, draftOpen)}`
   );
   const created = sql`${sql.identifier('created_trip')}`;
   const entry = repos().odometer.tripEntryStatements(
@@ -156,9 +168,12 @@ async function createTripInOneStatement(
     },
     created
   );
+  const ended = draft
+    ? sql`, ended_draft as (delete from ${tripDrafts} where ${eq(tripDrafts.id, draft.id)} and exists (select 1 from ${created}) returning 1)`
+    : sql``;
   const rows = await rawAll<Record<string, unknown>>(
     db,
-    sql`with ${created} as (${insertTrip} returning ${aliasedColumns(trips, 't')}), linked_entry as (${entry.link} returning 1), new_entry as (${entry.insert} returning 1) select * from ${created}`
+    sql`with ${created} as (${insertTrip} returning ${aliasedColumns(trips, 't')}), linked_entry as (${entry.link} returning 1), new_entry as (${entry.insert} returning 1)${ended} select * from ${created}`
   );
   const row = rows[0];
   return row ? decodeAliased<Trip>(trips, row, 't') : null;
@@ -166,10 +181,20 @@ async function createTripInOneStatement(
 
 export const oneStatementTrip = { create: createTripInOneStatement };
 
-function tripValues(userId: string, data: CreateTripInput, createdBy: string | null) {
+function tripValues(
+  userId: string,
+  data: CreateTripInput,
+  createdBy: string | null,
+  draft?: EndedDraft
+) {
   const { coordinates } = splitCoordinates(data, TRIP_POINT_KEYS);
   return {
     ...storedCoordinates(createdBy ?? userId, coordinates),
+    ...(draft && {
+      startedAt: draft.startedAt,
+      endedAt: draft.endedAt,
+      gpsDistanceM: draft.gpsDistanceM,
+    }),
     vehicleId: data.vehicleId,
     userId,
     startOdometer: data.startOdometer,
@@ -189,7 +214,8 @@ async function createTripInTransaction(
   userId: string,
   data: CreateTripInput,
   createdBy: string | null,
-  check: OdometerCheck
+  check: OdometerCheck,
+  draft?: EndedDraft
 ): Promise<Trip> {
   return db.transaction(async (tx) => {
     await assertOdometerInOrder(tx, check);
@@ -199,9 +225,16 @@ async function createTripInTransaction(
       start: data.startOdometer,
       end: data.endOdometer,
     });
+    if (draft) {
+      const ended = await tx
+        .delete(tripDrafts)
+        .where(eq(tripDrafts.id, draft.id))
+        .returning({ id: tripDrafts.id });
+      if (ended.length === 0) throw new NotFoundError('Trip in progress');
+    }
     const [created] = await tx
       .insert(trips)
-      .values(tripValues(userId, data, createdBy))
+      .values({ ...tripValues(userId, data, createdBy, draft), ...(draft && { id: draft.id }) })
       .returning();
     if (!created) throw new Error('Trip insert returned no row');
     await repos().odometer.createFromTrip(

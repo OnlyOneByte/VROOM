@@ -84,6 +84,50 @@ export const createTripSchema = z
   .refine(startEndRefine, REFINE_MSG)
   .refine(pointsRefine, POINTS_MSG);
 
+const CLOCK_SKEW_MS = 5 * 60 * 1000;
+export const MAX_GPS_DISTANCE_M = 100_000_000;
+
+const momentSchema = dateInput.refine((date) => date.getTime() <= Date.now() + CLOCK_SKEW_MS, {
+  message: 'Time cannot be in the future',
+});
+
+export const startDraftSchema = z
+  .object({
+    vehicleId: z.string().min(1, 'vehicleId is required'),
+    startOdometer: tripOdometer('startOdometer'),
+    purpose: z.enum(TRIP_PURPOSES),
+    driverId: z.string().min(1).max(64).nullish(),
+    note: z.string().max(CONFIG.validation.trip.noteMaxLength).optional(),
+    startLocation: z.string().max(200).optional(),
+    startLatE6: latE6Schema.optional(),
+    startLngE6: lngE6Schema.optional(),
+    startedAt: momentSchema.optional(),
+    clientId: z.string().min(1).max(64).optional(),
+  })
+  .strict()
+  .refine((data) => pairIsComplete({ lat: data.startLatE6, lng: data.startLngE6 }), POINTS_MSG);
+
+export const endDraftSchema = z
+  .object({
+    vehicleId: z.string().min(1, 'vehicleId is required'),
+    endOdometer: tripOdometer('endOdometer'),
+    tripDate: dateInput.refine(noonAnchoredDateIsNotInTheFuture, FUTURE_MSG),
+    endLocation: z.string().max(200).optional(),
+    note: z.string().max(CONFIG.validation.trip.noteMaxLength).optional(),
+    endLatE6: latE6Schema.optional(),
+    endLngE6: lngE6Schema.optional(),
+    endedAt: momentSchema.optional(),
+    gpsDistanceM: z.number().int().min(0).max(MAX_GPS_DISTANCE_M).optional(),
+    timeZone: tripTimeZoneSchema,
+  })
+  .strict()
+  .refine((data) => pairIsComplete({ lat: data.endLatE6, lng: data.endLngE6 }), {
+    message: PAIR_MESSAGE,
+    path: ['endLatE6'],
+  });
+
+export const draftVehicleQuerySchema = z.object({ vehicleId: z.string().min(1) });
+
 export const updateTripSchema = z
   .object({
     startOdometer: tripOdometer('startOdometer').optional(),

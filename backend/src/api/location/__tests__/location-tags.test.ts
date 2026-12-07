@@ -331,7 +331,7 @@ describe('DELETE /api/v1/location', () => {
       ctx.authed('DELETE', '/api/v1/location', { labels: false })
     );
 
-    expect(deleted).toEqual({ expenses: 1, odometer: 0, trips: 0 });
+    expect(deleted).toEqual({ expenses: 1, odometer: 0, trips: 0, drafts: 0 });
     expect(await stamps()).toEqual(before);
     expect((await readExpense(ctx.authed, located.id)).latE6).toBeNull();
   });

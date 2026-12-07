@@ -378,6 +378,7 @@ src/api/trips/__tests__/repository.test.ts
 src/api/trips/__tests__/service.test.ts
 src/api/trips/__tests__/trip-authorize.test.ts
 src/api/trips/__tests__/trip-delete-transaction.test.ts
+src/api/trips/__tests__/trip-drafts-http.test.ts
 src/api/trips/__tests__/trip-error-envelope.test.ts
 src/api/trips/__tests__/trip-odometer-photo-cleanup.test.ts
 src/api/trips/__tests__/trip-photo-cleanup-retry.test.ts

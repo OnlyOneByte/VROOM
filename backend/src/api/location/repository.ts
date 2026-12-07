@@ -3,14 +3,17 @@ import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
-import { expenses, odometerEntries, trips, userPreferences } from '../../db/schema';
+import { expenses, odometerEntries, tripDrafts, trips, userPreferences } from '../../db/schema';
 import { carsOfUser } from '../../permissions/grants';
 
 export interface DeletedLocations {
   expenses: number;
   odometer: number;
   trips: number;
+  drafts: number;
 }
+
+const NO_DRAFT_POINT = { startLatE6: null, startLngE6: null, locPrecision: null };
 
 const NO_POINT = { latE6: null, lngE6: null, locPrecision: null };
 const NO_TRIP_POINTS = {
@@ -21,7 +24,7 @@ const NO_TRIP_POINTS = {
   locPrecision: null,
 };
 
-type Located = typeof expenses | typeof odometerEntries | typeof trips;
+type Located = typeof expenses | typeof odometerEntries | typeof trips | typeof tripDrafts;
 
 function reachable(table: Located, userId: string): SQL {
   return sql`${table.vehicleId} in ${carsOfUser(userId)}`;
@@ -71,6 +74,18 @@ function clearing(db: AsyncHandle, userId: string, labels: boolean) {
       .set({ ...NO_TRIP_POINTS, ...tripLabels, updatedAt: laterThan(trips.updatedAt, now) })
       .where(and(ownOrAuthored(trips, userId), anySet(tripColumns)))
       .returning({ id: trips.id }),
+    drafts: db
+      .update(tripDrafts)
+      .set({ ...NO_DRAFT_POINT, ...(labels && { startLocation: null }) })
+      .where(
+        and(
+          ownOrAuthored(tripDrafts, userId),
+          anySet(
+            labels ? [tripDrafts.startLatE6, tripDrafts.startLocation] : [tripDrafts.startLatE6]
+          )
+        )
+      )
+      .returning({ id: tripDrafts.id }),
   };
 }
 
@@ -165,12 +180,13 @@ export async function deleteLocations(
     const run = clearing(db, userId, labels);
     const [row] = await rawAll<Record<keyof DeletedLocations, unknown>>(
       db,
-      sql`with e as (${run.expenses.getSQL()}), o as (${run.odometer.getSQL()}), t as (${run.trips.getSQL()}) select (select count(*) from e) as expenses, (select count(*) from o) as odometer, (select count(*) from t) as trips`
+      sql`with e as (${run.expenses.getSQL()}), o as (${run.odometer.getSQL()}), t as (${run.trips.getSQL()}), d as (${run.drafts.getSQL()}) select (select count(*) from e) as expenses, (select count(*) from o) as odometer, (select count(*) from t) as trips, (select count(*) from d) as drafts`
     );
     return {
       expenses: Number(row?.expenses ?? 0),
       odometer: Number(row?.odometer ?? 0),
       trips: Number(row?.trips ?? 0),
+      drafts: Number(row?.drafts ?? 0),
     };
   }
   return db.transaction(async (tx) => {
@@ -179,6 +195,7 @@ export async function deleteLocations(
       expenses: (await run.expenses).length,
       odometer: (await run.odometer).length,
       trips: (await run.trips).length,
+      drafts: (await run.drafts).length,
     };
   });
 }

@@ -1,6 +1,6 @@
 import type { Hono } from 'hono';
 import { sessionHandleOf, storedSessionId } from '../api/auth/session-id';
-import { sweepSessionOf } from './sweep-records';
+import { sweepSessionOf, sweepTripCarOf } from './sweep-records';
 
 export interface SweepCall {
   path?: string;
@@ -159,6 +159,27 @@ export function writeRouteCalls(vehicleId: string, memberId: string): Record<str
         tripDate: DATE,
         startLatE6: POINT.latE6,
         startLngE6: POINT.lngE6,
+      },
+    },
+    'POST /api/v1/trips/active/:id/end': {
+      path: `/api/v1/trips/active/${sweepTripCarOf(vehicleId)}/end`,
+      body: {
+        vehicleId: sweepTripCarOf(vehicleId),
+        endOdometer: 2050,
+        tripDate: DATE,
+        gpsDistanceM: 48_000,
+        endLatE6: POINT.latE6,
+        endLngE6: POINT.lngE6,
+      },
+    },
+    'POST /api/v1/trips/active': {
+      body: {
+        vehicleId: sweepTripCarOf(vehicleId),
+        startOdometer: 2050,
+        purpose: 'business',
+        startLatE6: POINT.latE6,
+        startLngE6: POINT.lngE6,
+        clientId: 'sweep-start',
       },
     },
     'DELETE /api/v1/location': { body: { labels: false } },

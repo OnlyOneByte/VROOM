@@ -38,6 +38,7 @@ import {
   restorePartBodyLimit,
 } from './api/sync/restore-body-limit';
 import { routes as syncRoutes } from './api/sync/routes';
+import { tripDraftRoutes } from './api/trips/draft-routes';
 import { routes as tripRoutes } from './api/trips/routes';
 import { routes as vehicleRoutes } from './api/vehicles/routes';
 import { CONFIG } from './config';
@@ -182,6 +183,7 @@ app.route('/api/v1/sync', syncRoutes);
 app.route('/api/v1/analytics', analyticsRoutes);
 app.route('/api/v1/community', communityRoutes);
 app.route('/api/v1/reminders', reminderRoutes);
+app.route('/api/v1/trips/active', tripDraftRoutes);
 app.route('/api/v1/trips', tripRoutes);
 app.route('/api/v1/location', locationRoutes);
 app.route('/api/v1/shares', shareRoutes);
