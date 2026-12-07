@@ -77,6 +77,7 @@ vi.mock('#lib/stores/settings.svelte.ts', async () => {
 });
 
 import { currentFix } from '#lib/location/position.ts';
+import { appStore } from '#lib/stores/app.svelte.ts';
 import { settingsFixture } from './settings-fixture.svelte.ts';
 
 const T0 = Date.UTC(2026, 11, 1, 9, 0);
@@ -195,6 +196,19 @@ describe('start sheet', () => {
 		expect(activeTrip.startVehicles).toHaveLength(1);
 		await activeTrip.init('u1');
 		expect(activeTrip.running).toBe(true);
+		expect(activeTrip.startVehicles).toBeNull();
+		expect(appStore.addNotification).toHaveBeenCalledWith(
+			expect.objectContaining({ message: expect.stringMatching(/already in progress/) })
+		);
+	});
+
+	test('closes when another account takes over before the first load', async () => {
+		box.current = null;
+		const activeTrip = await controller();
+		activeTrip.openStart([{ id: 'car-1', name: 'Civic' } as never]);
+		auth.user = { id: 'u2' };
+		flushSync();
+		await activeTrip.init('u2');
 		expect(activeTrip.startVehicles).toBeNull();
 	});
 
