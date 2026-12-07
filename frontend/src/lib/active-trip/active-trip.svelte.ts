@@ -17,12 +17,22 @@ import {
 	currentFix,
 	FIX_MESSAGES,
 	LocationFixFailed,
-	type LocationFix
+	locationGranted,
+	watchFixes,
+	type LocationFix,
+	type LocationFixError
 } from '#lib/location/position.ts';
 import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
+import {
+	accurateEnough,
+	cadenceOf,
+	dueForCheckin,
+	lastKept,
+	RESUME_AFTER_HIDDEN_MS
+} from './auto-checkin.ts';
 import { TRIP_SAVED_EVENT } from './events.ts';
-import { FRESH_FIX_MAX_AGE_MS, metresIn, type GeoPoint } from './geo.ts';
+import { FRESH_FIX_MAX_AGE_MS, haversineM, metresIn, pathLengthM, type GeoPoint } from './geo.ts';
 import { hasTripQueueDb, tripQueueStore } from './trip-queue-db.ts';
 import {
 	adoptDraft,
@@ -62,6 +72,8 @@ function withQueueLock<T>(run: () => Promise<T>): Promise<T> {
 	return locks ? locks.request(LOCK_NAME, run) : run();
 }
 
+export type AutoCheckinState = 'off' | 'live' | 'blocked';
+
 const distanceUnitOf = (vehicle: Vehicle) =>
 	(vehicle.unitPreferences ?? settingsStore.unitPreferences).distanceUnit;
 
@@ -83,15 +95,42 @@ function createActiveTrip() {
 	let tickTimer: ReturnType<typeof setInterval> | undefined;
 	let wakeLock: WakeLockSentinel | null = null;
 	let listening = false;
+	let visible = $state(typeof document === 'undefined' || document.visibilityState === 'visible');
+	let granted = $state(false);
+	let autoState = $state<AutoCheckinState>('off');
+	let stopWatch: (() => void) | null = null;
+	let autoSaving = false;
+	let hiddenAt: number | null = null;
+	let resumePending = false;
+	let probed = false;
+	let adding: Promise<unknown> = Promise.resolve();
 	const exact = new SvelteMap<string, GeoPoint>();
+	let trail = $state<GeoPoint[]>([]);
+	let detourM = $state(0);
 
 	const locationOn = () => settingsStore.settings?.locationEnabled === true;
 	const precision = () => settingsStore.settings?.locationPrecision ?? 'exact';
+	const cadence = () => cadenceOf(settingsStore.settings?.checkinSettings);
 	const demo = () => authStore.user?.demo === true;
+	const autoWanted = $derived(
+		trip !== null &&
+			!trip.end &&
+			!trip.discarded &&
+			owner !== null &&
+			visible &&
+			granted &&
+			locationOn() &&
+			!demo()
+	);
 
 	function setTrip(next: LocalTrip | null) {
 		trip = next;
-		if (!next?.points.length || next.discarded) exact.clear();
+		if (!next?.points.length || next.discarded) {
+			exact.clear();
+			trail = [];
+			detourM = 0;
+		}
+		if (!next || next.end || next.discarded) resumePending = false;
 		clearInterval(tickTimer);
 		tickTimer = undefined;
 		if (next && !next.end && typeof window !== 'undefined') {
@@ -234,7 +273,7 @@ function createActiveTrip() {
 		};
 	}
 
-	async function setKeepAwake(on: boolean) {
+	async function setKeepAwake(on: boolean, quiet = false) {
 		keepAwake = on;
 		if (!on) {
 			const held = wakeLock;
@@ -247,13 +286,126 @@ function createActiveTrip() {
 			if (!wakeLock) throw new Error('unsupported');
 		} catch {
 			keepAwake = false;
-			appStore.showError("This browser can't keep the screen on.");
+			if (!quiet) appStore.showError("This browser can't keep the screen on.");
 		}
+	}
+
+	const lastPoint = () => (trip ? lastKept(trip.points, exact)?.point : undefined);
+
+	function trailTailM(): number {
+		const from = lastPoint();
+		return from && trail.length ? pathLengthM([from, ...trail]) : 0;
+	}
+
+	function detourTo(to: GeoPoint): number {
+		const from = lastPoint();
+		if (!from || !trail.length) return 0;
+		return Math.max(0, pathLengthM([from, ...trail, to]) - pathLengthM([from, to]));
+	}
+
+	function follow(fix: LocationFix) {
+		const from = trail.at(-1) ?? lastPoint();
+		if (!from || !accurateEnough(fix)) return;
+		if (haversineM(from, fix) < Math.max(fix.accuracyM ?? 0, 10)) return;
+		trail.push({ latE6: fix.latE6, lngE6: fix.lngE6 });
+	}
+
+	interface PointTarget {
+		queue: TripQueueStore;
+		clientId: string;
+	}
+
+	const targetNow = (): PointTarget | null =>
+		store && trip ? { queue: store, clientId: trip.clientId } : null;
+
+	const stillTarget = (target: PointTarget) =>
+		target.queue === store && trip?.clientId === target.clientId;
+
+	function addPoint(
+		target: PointTarget | null,
+		fix: LocationFix,
+		kind: CheckinKind,
+		at: number
+	): Promise<boolean> {
+		if (!target) return Promise.resolve(false);
+		const run = adding.then(() => addPointNow(target, fix, kind, at));
+		adding = run.catch(() => undefined);
+		return run;
+	}
+
+	async function addPointNow(
+		target: PointTarget,
+		fix: LocationFix,
+		kind: CheckinKind,
+		at: number
+	): Promise<boolean> {
+		const { queue, clientId } = target;
+		if (!stillTarget(target)) return false;
+		const detour = detourTo(fix);
+		const point = pointOf(coarsenFix(fix, precision()), kind, new Date(at).toISOString());
+		const stored = await queue.update(current =>
+			current?.clientId === clientId && !current.end && !current.discarded
+				? { ...current, points: [...current.points, point] }
+				: undefined
+		);
+		if (queue !== store) return false;
+		setTrip(stored);
+		if (!stored?.points.some(p => p.clientId === point.clientId)) return false;
+		remember(point.clientId, fix);
+		detourM += detour;
+		trail = [];
+		void flush();
+		return true;
+	}
+
+	async function onAutoFix(fix: LocationFix) {
+		if (!trip || autoSaving || !autoWanted) return;
+		const at = Date.now();
+		const resume = resumePending && accurateEnough(fix);
+		const due = resume || dueForCheckin(fix, at, lastKept(trip.points, exact), cadence());
+		if (!due || checkingIn) {
+			follow(fix);
+			return;
+		}
+		resumePending = false;
+		autoSaving = true;
+		try {
+			await addPoint(targetNow(), fix, resume ? 'resume' : 'auto', at);
+		} catch {
+			return;
+		} finally {
+			autoSaving = false;
+		}
+	}
+
+	function onAutoError(reason: LocationFixError) {
+		if (reason === 'timeout' || reason === 'unavailable') return;
+		stopAuto();
+		autoState = reason === 'blocked' ? 'blocked' : 'off';
+		granted = false;
+	}
+
+	function startAuto() {
+		if (stopWatch) return;
+		autoState = 'live';
+		const stop = watchFixes(fix => void onAutoFix(fix), onAutoError);
+		if (autoState === 'live') stopWatch = stop;
+		else stop();
+	}
+
+	function stopAuto() {
+		stopWatch?.();
+		stopWatch = null;
 	}
 
 	function reset() {
 		store = null;
 		owner = null;
+		granted = false;
+		autoState = 'off';
+		resumePending = false;
+		hiddenAt = null;
+		probed = false;
 		clearTimeout(retryTimer);
 		setTrip(null);
 		waiting = false;
@@ -275,6 +427,33 @@ function createActiveTrip() {
 				if (owner !== null && account !== owner) reset();
 			});
 		});
+		$effect(() => {
+			const want = autoWanted;
+			const on = locationOn();
+			untrack(() => {
+				if (want) {
+					startAuto();
+					return;
+				}
+				stopAuto();
+				if (autoState === 'live' || !on) autoState = 'off';
+			});
+		});
+		$effect(() => {
+			const want = owner !== null && locationOn() && !demo();
+			untrack(() => {
+				if (!want) {
+					probed = false;
+					return;
+				}
+				if (probed || granted) return;
+				probed = true;
+				const queue = store;
+				void locationGranted().then(ok => {
+					if (ok && queue === store) granted = true;
+				});
+			});
+		});
 	});
 
 	function onOnline() {
@@ -282,7 +461,21 @@ function createActiveTrip() {
 	}
 
 	function onVisible() {
-		if (document.visibilityState !== 'visible') return;
+		visible = document.visibilityState === 'visible';
+		if (!visible) {
+			hiddenAt ??= Date.now();
+			return;
+		}
+		const tripRunning = trip !== null && !trip.end && !trip.discarded;
+		if (
+			tripRunning &&
+			granted &&
+			hiddenAt !== null &&
+			Date.now() - hiddenAt >= RESUME_AFTER_HIDDEN_MS
+		) {
+			resumePending = true;
+		}
+		hiddenAt = null;
 		if (keepAwake && (!wakeLock || wakeLock.released)) void setKeepAwake(true);
 		const queue = store;
 		if (!queue) return;
@@ -304,13 +497,15 @@ function createActiveTrip() {
 			return trip ? Math.max(0, now - Date.parse(trip.startedAt)) : 0;
 		},
 		get gpsDistanceM() {
-			return trip ? gpsDistanceOf(trip, exact) : 0;
+			return trip ? gpsDistanceOf(trip, exact) + detourM + trailTailM() : 0;
 		},
 		gpsDistanceTo(point?: LocationFix | null, fix?: LocationFix | null): number {
 			if (!trip) return 0;
-			if (!point) return gpsDistanceOf(trip, exact);
+			if (!point) return this.gpsDistanceM;
 			const end = pointOf(point, 'end', new Date().toISOString());
-			return gpsDistanceOf({ points: withEndPoint(trip.points, end) }, knownWith(end, fix));
+			const known = knownWith(end, fix);
+			const path = gpsDistanceOf({ points: withEndPoint(trip.points, end) }, known);
+			return path + detourM + detourTo(fix ?? point);
 		},
 		get waiting() {
 			return waiting;
@@ -343,7 +538,10 @@ function createActiveTrip() {
 		get keepAwake() {
 			return keepAwake;
 		},
-		setKeepAwake,
+		get autoCheckin(): AutoCheckinState {
+			return trip && !trip.end && !trip.discarded ? autoState : 'off';
+		},
+		setKeepAwake: (on: boolean) => setKeepAwake(on),
 
 		async init(account: string) {
 			if (owner === account || !hasTripQueueDb()) return;
@@ -406,34 +604,29 @@ function createActiveTrip() {
 				throw new Error('A trip is already in progress on this device.');
 			}
 			if (first) remember(first.clientId, input.startExact);
+			if (point && !demo()) granted = true;
+			if (autoState === 'blocked') autoState = 'off';
+			if (cadence().wakeLock && !keepAwake) void setKeepAwake(true, true);
 			startVehicles = null;
 			appStore.addNotification({ type: 'success', message: 'Trip started' });
 			await flush();
 		},
 
 		async checkIn() {
-			if (!trip || checkingIn) return;
+			const target = targetNow();
+			if (!target || checkingIn) return;
 			checkingIn = true;
 			try {
 				const fix = await takeFix();
-				if (!fix) return;
-				const at = new Date().toISOString();
-				const clientId = trip.clientId;
-				const point = pointOf(coarsenFix(fix, precision()), 'manual', at);
-				const stored = await write(current =>
-					current?.clientId === clientId && !current.end && !current.discarded
-						? { ...current, points: [...current.points, point] }
-						: undefined
-				);
-				if (!stored?.points.some(p => p.clientId === point.clientId)) return;
-				remember(point.clientId, fix);
+				if (!fix || !stillTarget(target)) return;
+				if (!demo()) granted = true;
+				if (!(await addPoint(target, fix, 'manual', Date.now()))) return;
 				appStore.addNotification({
 					type: 'success',
 					message: 'Checked in',
 					description:
 						navigator.onLine === false ? 'Saved on this device until you’re online.' : undefined
 				});
-				void flush();
 			} catch (error) {
 				appStore.showError(
 					error instanceof LocationFixFailed ? error.message : FIX_MESSAGES.unavailable
@@ -455,6 +648,7 @@ function createActiveTrip() {
 			const point = input.endPoint ?? null;
 			const last = point ? pointOf(point, 'end', endedAt) : null;
 			const clientId = trip.clientId;
+			const extraM = detourM + (point ? detourTo(input.endExact ?? point) : trailTailM());
 			endProblem = null;
 			await write(stored => {
 				if (stored?.clientId !== clientId) return undefined;
@@ -464,7 +658,7 @@ function createActiveTrip() {
 					endOdometer: input.endOdometer,
 					tripDate: dateOnlyToISO(toDateInputValue(new Date(endedAt))),
 					endedAt,
-					gpsDistanceM: gpsDistanceOf({ points }, known),
+					gpsDistanceM: gpsDistanceOf({ points }, known) + extraM,
 					...(input.endLocation && { endLocation: input.endLocation }),
 					...(point && { endLatE6: point.latE6, endLngE6: point.lngE6 }),
 					...(input.note && { note: input.note })

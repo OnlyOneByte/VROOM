@@ -10,6 +10,7 @@ const { activeTrip } = vi.hoisted(() => ({
 		checkingIn: false,
 		canCheckIn: true,
 		keepAwake: false,
+		autoCheckin: 'off' as string,
 		endOpen: false,
 		discardOpen: false,
 		retry: vi.fn(),
@@ -36,9 +37,26 @@ const TRIP = {
 afterEach(() => {
 	cleanup();
 	vi.clearAllMocks();
+	activeTrip.autoCheckin = 'off';
 });
 
 describe('ActiveTripBanner', () => {
+	test('says when automatic check-ins are live, and when they stopped', () => {
+		activeTrip.trip = { ...TRIP };
+		activeTrip.autoCheckin = 'live';
+		const { unmount } = render(ActiveTripBanner);
+		expect(screen.getByTestId('active-trip-auto')).toHaveTextContent('Checking in automatically');
+		expect(screen.queryByTestId('active-trip-auto-blocked')).toBeNull();
+		unmount();
+
+		activeTrip.autoCheckin = 'blocked';
+		render(ActiveTripBanner);
+		expect(screen.queryByTestId('active-trip-auto')).toBeNull();
+		expect(screen.getByTestId('active-trip-auto-blocked')).toHaveTextContent(
+			"Automatic check-ins stopped: this browser isn't sharing your location."
+		);
+	});
+
 	test('a trip the server refused says why and offers Try again and Discard', async () => {
 		activeTrip.trip = {
 			...TRIP,

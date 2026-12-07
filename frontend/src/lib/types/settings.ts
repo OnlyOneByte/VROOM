@@ -145,14 +145,24 @@ export interface UserSettings {
 	locationConsentedAt?: string | null;
 	locationPrecision?: LocationPrecision;
 	locationAutoTag?: boolean;
+	checkinSettings?: CheckinSettings;
 	createdAt: string;
 	updatedAt: string;
 }
 
 export type LocationPrecision = 'exact' | 'approx' | 'city';
 
+export interface CheckinSettings {
+	intervalMin: number;
+	distanceM: number;
+	wakeLock: boolean;
+}
+
 export type LocationSettingsUpdate = Partial<
-	Pick<UserSettings, 'locationEnabled' | 'locationPrecision' | 'locationAutoTag'>
+	Pick<
+		UserSettings,
+		'locationEnabled' | 'locationPrecision' | 'locationAutoTag' | 'checkinSettings'
+	>
 >;
 
 export type CommunityStatsMode = 'off' | 'local';
