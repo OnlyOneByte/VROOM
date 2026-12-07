@@ -163,6 +163,7 @@ export function writeRouteCalls(vehicleId: string, memberId: string): Record<str
     },
     'DELETE /api/v1/location': { body: { labels: false } },
     'POST /api/v1/location/places': { body: { latE6: 47_606_200, lngE6: -122_332_100 } },
+    'POST /api/v1/location/reverse': { body: { latE6: 47_606_200, lngE6: -122_332_100 } },
     'POST /api/v1/shares': { body: { vehicleId, email: 'sweep@x.test', level: 'viewer' } },
     'PUT /api/v1/shares/:id': { body: { level: 'viewer' } },
     'PUT /api/v1/shares/:id/financials': { body: { show: false } },

@@ -9,11 +9,13 @@ import { builtinVisionRow, LOCAL_OCR_PROVIDER_ID, localOcrEnabled } from './doma
 export const CAPABILITY_DOMAIN: Record<DefaultProviderCapability, string> = {
   'ai.llm': 'llm',
   'ai.vision': 'vlm',
+  geo: 'geo',
 };
 
 const NO_PROVIDER_MESSAGE: Record<DefaultProviderCapability, string> = {
   'ai.llm': 'No assistant (LLM) provider is configured. Add one in Settings to use the assistant.',
   'ai.vision': 'No receipt-scanning provider is configured. Add one in Settings to scan receipts.',
+  geo: 'No place finder is configured. Add one in Settings › Location to name places.',
 };
 
 export async function resolveProvider(

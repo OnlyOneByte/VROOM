@@ -4,6 +4,7 @@ import { type UserProvider, userProviders } from '../../db/schema';
 import { isSyncError, SyncErrorCode, ValidationError } from '../../errors';
 import { decrypt, secretContextOf } from '../../utils/encryption';
 import { AdminOnlyTargetError, EndpointNotAllowedError } from '../../utils/outbound-url';
+import { getGeoProvider } from './domains/geo/registry';
 import { LLM_PROVIDERS } from './domains/llm/registry';
 import { resolveModelSettings } from './domains/model/model-registry';
 import { getStorageProviderRegistry } from './domains/storage/registry';
@@ -97,12 +98,19 @@ export function healthCodeOf(error: unknown): HealthCode {
   return 'unreachable';
 }
 
+const HEALTH_CHECK_POINT = { latE6: 51_477_900, lngE6: -1_500 };
+
 async function runCheck(row: UserProvider): Promise<HealthResult> {
   if (row.domain === 'storage') {
     const healthy = await (
       await getStorageProviderRegistry().createProviderInstance(row)
     ).healthCheck();
     return healthy ? { ok: true, message: 'Connected' } : healthFailure('unreachable');
+  }
+  if (row.domain === 'geo') {
+    const { provider } = await getGeoProvider(row);
+    await provider.reverse({ ...HEALTH_CHECK_POINT, lang: 'en', limit: 1 });
+    return { ok: true, message: 'Connected' };
   }
   const settings = await resolveModelSettings(row, row.domain === 'llm' ? 'LLM' : 'VLM');
   const descriptor = Object.hasOwn(LLM_PROVIDERS, row.providerType)
