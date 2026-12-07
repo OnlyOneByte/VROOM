@@ -109,6 +109,9 @@
 	const shownNotifications = new Set<string>();
 
 	let SyncConflictResolver = $state<Component | null>(null);
+	let ActiveTripHost =
+		$state<(typeof import('#lib/active-trip/ActiveTripHost.svelte'))['default']>();
+	let tripBannerShown = $state(false);
 	let Toaster = $state<(typeof import('#lib/components/ui/sonner/index.ts'))['Toaster']>();
 
 	let webManifestLink = $derived(pwaInfo ? pwaInfo.webManifest.linkTag : '');
@@ -187,6 +190,17 @@
 
 	$effect(() => {
 		if (updated.current) promptNewVersion();
+	});
+
+	$effect(() => {
+		if (ActiveTripHost || !showNavigation || !authState.user || authState.user.demo) return;
+		const timer = setTimeout(() => {
+			import('#lib/active-trip/ActiveTripHost.svelte').then(
+				module => (ActiveTripHost = module.default),
+				error => logLoadFailure(error, "Couldn't load the trip in progress")
+			);
+		});
+		return () => clearTimeout(timer);
 	});
 
 	$effect(() => {
@@ -319,10 +333,20 @@
 			class={cn(
 				'outline-none',
 				!isFormRoute(currentPath) &&
-					'pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-0 short:pb-0'
+					'pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-0 short:pb-0',
+				tripBannerShown && 'max-lg:pb-[calc(12rem+env(safe-area-inset-bottom))] short:pb-0'
 			)}
 		>
 			<div class="px-4 sm:px-6 lg:px-10 py-6">
+				{#if ActiveTripHost && authState.user && !authState.user.demo}
+					<div class="mx-auto max-w-5xl">
+						<ActiveTripHost
+							owner={authState.user.id}
+							formRoute={isFormRoute(currentPath)}
+							onShown={shown => (tripBannerShown = shown)}
+						/>
+					</div>
+				{/if}
 				{@render children?.()}
 			</div>
 		</main>

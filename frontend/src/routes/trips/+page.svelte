@@ -6,7 +6,8 @@
 	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { loadBackTo } from '#lib/utils/scroll-restore.ts';
-	import { MapPin, Pencil, Plus, Trash2 } from '@lucide/svelte';
+	import { MapPin, Navigation, Pencil, Plus, Trash2 } from '@lucide/svelte';
+	import { loadActiveTrip, TRIP_SAVED_EVENT } from '#lib/active-trip/events.ts';
 	import { routes } from '#lib/routes.ts';
 	import { tripApi } from '#lib/services/trip-api.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
@@ -70,6 +71,21 @@
 
 	let formOpen = $state(false);
 	let editingTrip = $state<Trip | null>(null);
+	let canStartTrip = $derived(loggable.length > 0 && authStore.user?.demo !== true);
+	let opening = $state(false);
+
+	async function openStartTrip() {
+		if (opening) return;
+		opening = true;
+		try {
+			const { activeTrip } = await loadActiveTrip();
+			activeTrip.openStart(loggable);
+		} catch (error) {
+			appStore.showError(`Couldn't start a trip. ${userFacingErrorMessage(error)}`);
+		} finally {
+			opening = false;
+		}
+	}
 
 	function openCreate() {
 		editingTrip = null;
@@ -148,6 +164,12 @@
 		}
 	}
 
+	onMount(() => {
+		const reload = () => void load();
+		window.addEventListener(TRIP_SAVED_EVENT, reload);
+		return () => window.removeEventListener(TRIP_SAVED_EVENT, reload);
+	});
+
 	onMount(async () => {
 		await load();
 		const list = {
@@ -223,6 +245,19 @@
 	</Card.Root>
 {/snippet}
 
+{#snippet startTripButton()}
+	<Button
+		size="lg"
+		variant="outline"
+		aria-disabled={opening}
+		onpointerenter={() => void loadActiveTrip().catch(() => {})}
+		onclick={openStartTrip}
+	>
+		<Navigation class="mr-2 h-4 w-4" aria-hidden="true" />
+		Start trip
+	</Button>
+{/snippet}
+
 {#snippet tripRow(trip: Trip)}
 	<li class="flex items-center gap-3 py-3 sm:gap-4" data-testid="trip-card-{trip.id}">
 		<div class="min-w-0 flex-1 space-y-1">
@@ -278,6 +313,9 @@
 	>
 		{#snippet actions()}
 			{#if !isLoading && !loadError && trips.length > 0 && loggable.length > 0}
+				{#if canStartTrip}
+					{@render startTripButton()}
+				{/if}
 				<Button size="lg" onclick={openCreate}>
 					<Plus class="mr-2 h-4 w-4" />
 					Log trip
@@ -315,10 +353,15 @@
 			{/snippet}
 			{#snippet action()}
 				{#if loggable.length > 0}
-					<Button size="lg" onclick={openCreate}>
-						<Plus class="mr-2 h-4 w-4" />
-						Log trip
-					</Button>
+					<div class="flex flex-wrap justify-center gap-2">
+						{#if canStartTrip}
+							{@render startTripButton()}
+						{/if}
+						<Button size="lg" onclick={openCreate}>
+							<Plus class="mr-2 h-4 w-4" />
+							Log trip
+						</Button>
+					</div>
 				{/if}
 			{/snippet}
 		</EmptyState>
