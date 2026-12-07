@@ -28,6 +28,7 @@
     "GET /api/v1/odometer/:vehicleId/history": { "sqlite": 4, "postgres": 4, "detached": 0 },
     "GET /api/v1/reminders": { "sqlite": 5, "postgres": 5, "detached": 0 },
     "GET /api/v1/trips": { "sqlite": 3, "postgres": 3, "detached": 0 },
+    "GET /api/v1/trips/summary": { "sqlite": 3, "postgres": 3, "detached": 0 },
     "GET /api/v1/shares/vehicle/:id": { "sqlite": 4, "postgres": 4, "detached": 0 },
     "GET /api/v1/sync/backups/download": { "sqlite": 23, "postgres": 3, "detached": 0 },
     "POST /api/v1/expenses": { "sqlite": 3, "postgres": 3, "detached": 4 },

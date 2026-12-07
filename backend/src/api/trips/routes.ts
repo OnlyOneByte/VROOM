@@ -174,23 +174,19 @@ routes.get(
 
     const ownerId = await ownerOf(c, vehicleId);
     const readable = vehicleId ? null : await tripReadableVehicles(c);
-    const trips = readable
-      ? await repos().trips.findReadable(readable)
-      : await repos().trips.findByVehicle(vehicleId ?? '', ownerId);
-
-    const prefs = await repos().preferences.getOrCreate(user.id);
+    const [totals, prefs] = await Promise.all([
+      readable
+        ? repos().trips.totalsReadable(readable)
+        : repos().trips.totalsByVehicle(vehicleId ?? '', ownerId),
+      repos().preferences.getOrCreate(user.id),
+    ]);
     const userUnit = (parseUnitPreferences(prefs.unitPreferences) ?? DEFAULT_UNIT_PREFERENCES)
       .distanceUnit;
-    const vehicleUnits = await repos().trips.findVehicleDistanceUnits(
-      ownerId,
-      readable ? readable.map((v) => v.vehicleId) : undefined
-    );
 
     const summary = buildTripSummary(
-      trips,
+      totals,
       rate ?? prefs.businessMileageRate ?? 0,
-      (distance, tripVehicleId) =>
-        convertDistance(distance, vehicleUnits.get(tripVehicleId) ?? userUnit, userUnit)
+      (distance, total) => convertDistance(distance, total.distanceUnit, userUnit)
     );
     return c.json({ success: true, data: summary });
   }
