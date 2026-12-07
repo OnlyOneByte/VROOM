@@ -1,6 +1,6 @@
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
-import { repos } from '../../app-context';
+import { appContext, repos } from '../../app-context';
 import type { Trip } from '../../db/schema';
 import { NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
@@ -28,10 +28,12 @@ import {
   storedCoordinates,
   TRIP_POINT_KEYS,
 } from '../location/point';
-import { withoutHiddenLocation } from '../location/visibility';
+import { seesLocation, withoutHiddenLocation } from '../location/visibility';
+import { savedCheckins } from './checkins';
 import { createTrip, deleteTrip, updateTrip } from './service';
 import {
   createTripSchema,
+  draftVehicleQuerySchema,
   TRIP_PURPOSES,
   tripTimeZoneSchema,
   updateTripSchema,
@@ -71,6 +73,8 @@ const fromBodyVehicle: ResourceOf = deferrable(
 );
 
 const fromQueryVehicle = queryVehicleOrOwnAccount('vehicleId', 'mine');
+
+const fromRequiredQueryVehicle = queryVehicleOrOwnAccount('vehicleId');
 
 const fromTrip: ResourceOf = async (c) => {
   const trip = await repos().trips.findById(c.req.param('id') ?? '');
@@ -219,6 +223,24 @@ routes.put(
       success: true,
       data: (await present(c, [hideDriverFields(c, updated.vehicleId, updated)]))[0],
       message: 'Trip updated',
+    });
+  }
+);
+
+routes.get(
+  '/:id/checkins',
+  zValidator('param', commonSchemas.idParam),
+  zValidator('query', draftVehicleQuerySchema),
+  authorize(fromRequiredQueryVehicle),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const { vehicleId } = c.req.valid('query');
+    const route = await savedCheckins(appContext().asyncDb, id, vehicleId);
+    if (!route) throw new NotFoundError('Trip');
+    const shown = seesLocation(c, vehicleId, route);
+    return c.json({
+      success: true,
+      data: { points: shown ? route.points : [], hidden: !shown },
     });
   }
 );
