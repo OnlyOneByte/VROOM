@@ -27,7 +27,8 @@ import {
 	gpsDistanceOf,
 	type FlushOutcome,
 	type LocalTrip,
-	type TripQueueStore
+	type TripQueueStore,
+	withoutLocations
 } from './trip-queue.ts';
 
 const RETRY_MS = 30_000;
@@ -392,6 +393,19 @@ function createActiveTrip() {
 			discardOpen = false;
 			endOpen = false;
 			await flush();
+		},
+
+		async clearLocations(account: string, labels: boolean): Promise<boolean> {
+			if (!hasTripQueueDb()) return true;
+			try {
+				await flushing?.catch(() => undefined);
+				const queue = store && owner === account ? store : tripQueueStore(account);
+				const next = await queue.update(stored => stored && withoutLocations(stored, labels));
+				if (queue === store) setTrip(next);
+				return true;
+			} catch {
+				return false;
+			}
 		},
 
 		flush

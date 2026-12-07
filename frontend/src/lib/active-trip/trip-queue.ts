@@ -169,6 +169,22 @@ export async function flushTrip(store: TripQueueStore, api: TripQueueApi): Promi
 	}
 }
 
+export function withoutLocations(trip: LocalTrip, labels: boolean): LocalTrip {
+	const { startPoint: _startPoint, startLocation, end, ...rest } = trip;
+	let kept: EndTripRequest | null = null;
+	if (end) {
+		const { endLatE6: _lat, endLngE6: _lng, gpsDistanceM: _gps, endLocation, ...base } = end;
+		kept = { ...base, ...(!labels && endLocation && { endLocation }) };
+	}
+	return {
+		...rest,
+		...(!labels && startLocation && { startLocation }),
+		points: [],
+		sentPoints: 0,
+		end: kept
+	};
+}
+
 export function adoptDraft(
 	draft: TripDraft,
 	vehicle: { name: string; distanceUnit: DistanceUnit }

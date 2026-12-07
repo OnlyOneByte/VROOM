@@ -7,7 +7,8 @@ import {
 	MAX_POINTS_PER_BATCH,
 	type LocalTrip,
 	type TripQueueApi,
-	type TripQueueStore
+	type TripQueueStore,
+	withoutLocations
 } from '../trip-queue.ts';
 
 function memoryStore(initial: LocalTrip | null): TripQueueStore & { current: LocalTrip | null } {
@@ -87,6 +88,30 @@ function recordingApi(failures: Partial<Record<keyof TripQueueApi, unknown[]>> =
 
 const offline = () => new NetworkError(new TypeError('Failed to fetch'));
 
+describe('withoutLocations', () => {
+	const located = localTrip({
+		startLocation: 'Home',
+		startPoint: { latE6: 1, lngE6: 2 },
+		points: [point(1), point(2)],
+		sentPoints: 1,
+		end: { ...END, endLocation: 'Office', endLatE6: 3, endLngE6: 4, gpsDistanceM: 900 }
+	});
+
+	it('drops every point and keeps place names when labels stay', () => {
+		const cleared = withoutLocations(located, false);
+		expect(cleared).toMatchObject({ startLocation: 'Home', points: [], sentPoints: 0 });
+		expect(cleared.startPoint).toBeUndefined();
+		expect(cleared.end).toEqual({ ...END, endLocation: 'Office' });
+	});
+
+	it('drops place names too when labels go', () => {
+		const cleared = withoutLocations(located, true);
+		expect(cleared.startLocation).toBeUndefined();
+		expect(cleared.end).toEqual(END);
+		expect(cleared).toMatchObject({ clientId: 'client-1', startOdometer: 1000 });
+	});
+});
+
 describe('flushTrip', () => {
 	it('sends the start, then the check-ins, then the end, one request at a time', async () => {
 		const store = memoryStore(localTrip({ points: [point(1), point(2)], end: END }));
@@ -133,14 +158,21 @@ describe('flushTrip', () => {
 
 	it('keeps points added while a batch is in flight', async () => {
 		const store = memoryStore(localTrip({ serverId: 'draft-1', points: [point(1)] }));
+		const batches: number[] = [];
 		const api: TripQueueApi = {
 			...recordingApi().api,
 			async checkIn(_id, _vehicleId, sent) {
-				await store.update(stored => stored && { ...stored, points: [...stored.points, point(2)] });
+				batches.push(sent.length);
+				if (batches.length === 1) {
+					await store.update(
+						stored => stored && { ...stored, points: [...stored.points, point(2)] }
+					);
+				}
 				return sent.length;
 			}
 		};
 		await flushTrip(store, api);
+		expect(batches).toEqual([1, 1]);
 		expect(store.current?.points).toHaveLength(2);
 		expect(store.current?.sentPoints).toBe(2);
 	});
