@@ -338,7 +338,7 @@ describe('Server settings features', () => {
 		);
 		await waitFor(() => expect(sharing).toHaveAttribute('aria-checked', 'true'));
 		expect(showSuccess).toHaveBeenCalledWith(
-			'Sharing with the community collector. The first upload goes out within the hour.'
+			'Sharing with the community collector. The first upload goes out within 2 hours.'
 		);
 	});
 

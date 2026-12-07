@@ -49,7 +49,7 @@
 		void save(
 			withAddress({ communityCollector: on }),
 			on
-				? 'Sharing with the community collector. The first upload goes out within the hour.'
+				? 'Sharing with the community collector. The first upload goes out within 2 hours.'
 				: 'Stopped sharing. This server asked the collector to delete its data.'
 		);
 	}
