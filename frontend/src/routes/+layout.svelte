@@ -195,10 +195,12 @@
 	$effect(() => {
 		if (ActiveTripHost || !showNavigation || !authState.user || authState.user.demo) return;
 		const timer = setTimeout(() => {
-			import('#lib/active-trip/ActiveTripHost.svelte').then(
-				module => (ActiveTripHost = module.default),
-				error => logLoadFailure(error, "Couldn't load the trip in progress")
-			);
+			import('#lib/active-trip/host.ts')
+				.then(module => module.loadHost())
+				.then(
+					module => (ActiveTripHost = module.default),
+					error => logLoadFailure(error, "Couldn't load the trip in progress")
+				);
 		});
 		return () => clearTimeout(timer);
 	});
