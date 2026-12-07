@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { CloudOff, Ellipsis, Flag, LoaderCircle, MapPin, Trash2 } from '@lucide/svelte';
+	import { CloudOff, Ellipsis, Flag, LoaderCircle, MapPin, RotateCw, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { Switch } from '#lib/components/ui/switch/index.ts';
@@ -67,7 +67,11 @@
 					{elapsed} · {gps} GPS
 				{/if}
 			</p>
-			{#if activeTrip.waiting && !ending}
+			{#if trip.refused && !trip.discarded}
+				<p class="text-xs text-destructive" data-testid="active-trip-refused">
+					Not synced. {trip.refused}
+				</p>
+			{:else if activeTrip.waiting && !ending}
 				<p class="flex items-center gap-1 text-xs text-warning">
 					<CloudOff class="h-3.5 w-3.5" aria-hidden="true" />
 					Saved on this device until you're online
@@ -141,6 +145,20 @@
 					</p>
 				</Popover.Content>
 			</Popover.Root>
+		{:else if trip.refused && !trip.discarded}
+			<Button size="lg" class="shrink-0" onclick={() => void activeTrip.retry()}>
+				<RotateCw class="mr-2 h-4 w-4" aria-hidden="true" />
+				Try again
+			</Button>
+			<Button
+				variant="outline"
+				size="icon-lg"
+				class="shrink-0"
+				aria-label="Discard trip"
+				onclick={openDiscard}
+			>
+				<Trash2 class="h-4 w-4" aria-hidden="true" />
+			</Button>
 		{/if}
 	</section>
 {/if}

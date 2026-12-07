@@ -72,6 +72,7 @@ function createActiveTrip() {
 	let keepAwake = $state(false);
 	let store: TripQueueStore | null = null;
 	let flushing: Promise<FlushOutcome> | null = null;
+	let flushAgain = false;
 	let retryTimer: ReturnType<typeof setTimeout> | undefined;
 	let tickTimer: ReturnType<typeof setInterval> | undefined;
 	let wakeLock: WakeLockSentinel | null = null;
@@ -116,6 +117,10 @@ function createActiveTrip() {
 		}
 		if (outcome.kind !== 'rejected') return;
 		const message = userFacingErrorMessage(outcome.error);
+		if (outcome.kept && outcome.step === 'start') {
+			appStore.showError(`Couldn't start the trip. ${message} It's kept on this device.`);
+			return;
+		}
 		if (outcome.kept) {
 			endProblem = message;
 			endOpen = true;
@@ -141,7 +146,18 @@ function createActiveTrip() {
 
 	function flush(): Promise<FlushOutcome> {
 		clearTimeout(retryTimer);
-		flushing ??= runFlush().finally(() => (flushing = null));
+		if (flushing) {
+			flushAgain = true;
+			return flushing;
+		}
+		flushing = (async () => {
+			let outcome: FlushOutcome;
+			do {
+				flushAgain = false;
+				outcome = await runFlush();
+			} while (flushAgain && outcome.kind !== 'waiting');
+			return outcome;
+		})().finally(() => (flushing = null));
 		return flushing;
 	}
 
@@ -325,11 +341,13 @@ function createActiveTrip() {
 				if (!fix) return;
 				const at = new Date().toISOString();
 				const clientId = trip.clientId;
-				await write(stored =>
-					stored?.clientId === clientId
-						? { ...stored, points: [...stored.points, pointOf(fix, 'manual', at)] }
+				const point = pointOf(fix, 'manual', at);
+				const stored = await write(current =>
+					current?.clientId === clientId && !current.end && !current.discarded
+						? { ...current, points: [...current.points, point] }
 						: undefined
 				);
+				if (!stored?.points.some(p => p.clientId === point.clientId)) return;
 				appStore.addNotification({
 					type: 'success',
 					message: 'Checked in',
@@ -398,12 +416,23 @@ function createActiveTrip() {
 			await flush();
 		},
 
+		async retry() {
+			if (!trip) return;
+			const clientId = trip.clientId;
+			await write(stored =>
+				stored?.clientId === clientId ? { ...stored, refused: null } : undefined
+			);
+			await flush();
+		},
+
 		async clearLocations(account: string, labels: boolean): Promise<boolean> {
 			if (!hasTripQueueDb()) return true;
 			try {
 				await flushing?.catch(() => undefined);
 				const queue = store && owner === account ? store : tripQueueStore(account);
-				const next = await queue.update(stored => stored && withoutLocations(stored, labels));
+				const next = await withQueueLock(() =>
+					queue.update(stored => stored && withoutLocations(stored, labels))
+				);
 				if (queue === store) setTrip(next);
 				return true;
 			} catch {

@@ -6,7 +6,7 @@ import type {
 } from '#lib/services/active-trip-api.ts';
 import type { Trip, TripPurpose } from '#lib/types/index.ts';
 import type { DistanceUnit } from '#lib/types/settings.ts';
-import { ApiError } from '#lib/utils/error-handling.ts';
+import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 import { classifySyncFailure } from '#lib/utils/sync/classify-failure.ts';
 import { pathLengthM, type GeoPoint } from './geo.ts';
 
@@ -28,6 +28,8 @@ export interface LocalTrip {
 	sentPoints: number;
 	end: EndTripRequest | null;
 	discarded: boolean;
+	startTried?: boolean;
+	refused?: string | null;
 }
 
 export interface TripQueueStore {
@@ -83,6 +85,7 @@ const sameTrip = (stored: LocalTrip | null, trip: LocalTrip): stored is LocalTri
 
 export function nextStep(trip: LocalTrip): FlushStep | null {
 	if (trip.discarded) return 'discard';
+	if (trip.refused) return null;
 	if (!trip.serverId) return 'start';
 	if (trip.sentPoints < trip.points.length) return 'checkins';
 	if (trip.end) return 'end';
@@ -97,8 +100,9 @@ async function send(
 ): Promise<FlushOutcome | null> {
 	const serverId = trip.serverId as string;
 	if (step === 'discard') {
-		if (trip.serverId) {
-			await api.discard(serverId, trip.vehicleId).catch(error => {
+		const id = trip.serverId ?? (trip.startTried ? await draftIdOf(trip, api) : null);
+		if (id) {
+			await api.discard(id, trip.vehicleId).catch(error => {
 				if (!isStatus(error, 404)) throw error;
 			});
 		}
@@ -106,6 +110,11 @@ async function send(
 		return { kind: 'discarded' };
 	}
 	if (step === 'start') {
+		if (!trip.startTried) {
+			await store.update(stored =>
+				sameTrip(stored, trip) ? { ...stored, startTried: true } : undefined
+			);
+		}
 		const draft = await api.start(startRequestOf(trip));
 		await store.update(stored =>
 			sameTrip(stored, trip) ? { ...stored, serverId: draft.id } : undefined
@@ -117,7 +126,13 @@ async function send(
 		await api.checkIn(serverId, trip.vehicleId, batch);
 		await store.update(stored =>
 			sameTrip(stored, trip)
-				? { ...stored, sentPoints: Math.max(stored.sentPoints, trip.sentPoints + batch.length) }
+				? {
+						...stored,
+						sentPoints: Math.min(
+							stored.points.length,
+							Math.max(stored.sentPoints, trip.sentPoints + batch.length)
+						)
+					}
 				: undefined
 		);
 		return null;
@@ -126,6 +141,15 @@ async function send(
 	const saved = await api.end(serverId, trip.vehicleId, end);
 	await store.update(stored => (sameTrip(stored, trip) ? null : undefined));
 	return { kind: 'saved', trip: saved };
+}
+
+async function draftIdOf(trip: LocalTrip, api: TripQueueApi): Promise<string | null> {
+	try {
+		return (await api.start(startRequestOf(trip))).id;
+	} catch (error) {
+		if (classifySyncFailure(error) === 'terminal') return null;
+		throw error;
+	}
 }
 
 const tripGone = (error: unknown) => isStatus(error, 404) || isStatus(error, 403);
@@ -139,9 +163,16 @@ async function settleRejection(
 	if (step === 'checkins' && !tripGone(error)) {
 		const skipped = Math.min(trip.points.length, trip.sentPoints + MAX_POINTS_PER_BATCH);
 		await store.update(stored =>
-			sameTrip(stored, trip) ? { ...stored, sentPoints: skipped } : undefined
+			sameTrip(stored, trip)
+				? { ...stored, sentPoints: Math.min(stored.points.length, skipped) }
+				: undefined
 		);
 		return null;
+	}
+	if (step === 'start') {
+		const refused = userFacingErrorMessage(error);
+		await store.update(stored => (sameTrip(stored, trip) ? { ...stored, refused } : undefined));
+		return { kind: 'rejected', step, error, kept: true };
 	}
 	if (step === 'end' && !tripGone(error)) {
 		await store.update(stored => (sameTrip(stored, trip) ? { ...stored, end: null } : undefined));

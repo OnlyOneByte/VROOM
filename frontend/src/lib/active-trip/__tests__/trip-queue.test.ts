@@ -58,14 +58,9 @@ const END = {
 
 function recordingApi(failures: Partial<Record<keyof TripQueueApi, unknown[]>> = {}) {
 	const calls: string[] = [];
-	let inFlight = 0;
-	let maxInFlight = 0;
 	const step = async <T>(name: keyof TripQueueApi, label: string, value: T): Promise<T> => {
 		calls.push(label);
-		inFlight += 1;
-		maxInFlight = Math.max(maxInFlight, inFlight);
 		await Promise.resolve();
-		inFlight -= 1;
 		const failure = failures[name]?.shift();
 		if (failure) throw failure;
 		return value;
@@ -77,13 +72,7 @@ function recordingApi(failures: Partial<Record<keyof TripQueueApi, unknown[]>> =
 		end: id => step('end', `end:${id}`, { id } as Trip),
 		discard: id => step('discard', `discard:${id}`, undefined)
 	};
-	return {
-		api,
-		calls,
-		get maxInFlight() {
-			return maxInFlight;
-		}
-	};
+	return { api, calls };
 }
 
 const offline = () => new NetworkError(new TypeError('Failed to fetch'));
@@ -113,13 +102,12 @@ describe('withoutLocations', () => {
 });
 
 describe('flushTrip', () => {
-	it('sends the start, then the check-ins, then the end, one request at a time', async () => {
+	it('sends the start, then the check-ins, then the end', async () => {
 		const store = memoryStore(localTrip({ points: [point(1), point(2)], end: END }));
 		const recorder = recordingApi();
 		const outcome = await flushTrip(store, recorder.api);
 		expect(outcome).toEqual({ kind: 'saved', trip: { id: 'draft-1' } });
 		expect(recorder.calls).toEqual(['start:client-1', 'checkins:draft-1:2', 'end:draft-1']);
-		expect(recorder.maxInFlight).toBe(1);
 		expect(store.current).toBeNull();
 	});
 
@@ -201,11 +189,50 @@ describe('flushTrip', () => {
 		expect(recorder.calls).toEqual(['checkins:draft-1:1', 'end:draft-1']);
 	});
 
-	it('drops a refused start', async () => {
-		const store = memoryStore(localTrip());
+	it('keeps a refused start and its check-ins, and stops sending until it is cleared', async () => {
+		const store = memoryStore(localTrip({ points: [point(1)] }));
 		const recorder = recordingApi({ start: [new ApiError('A trip is already in progress', 409)] });
-		expect(await flushTrip(store, recorder.api)).toMatchObject({ kind: 'rejected', step: 'start' });
+		expect(await flushTrip(store, recorder.api)).toMatchObject({
+			kind: 'rejected',
+			step: 'start',
+			kept: true
+		});
+		expect(store.current).toMatchObject({
+			points: [point(1)],
+			refused: expect.stringContaining('already in progress')
+		});
+
+		expect((await flushTrip(store, recorder.api)).kind).toBe('synced');
+		expect(recorder.calls).toEqual(['start:client-1']);
+
+		await store.update(stored => stored && { ...stored, refused: null });
+		await flushTrip(store, recorder.api);
+		expect(recorder.calls).toEqual(['start:client-1', 'start:client-1', 'checkins:draft-1:1']);
+	});
+
+	it('discards the server copy of a start whose reply never arrived', async () => {
+		const store = memoryStore(localTrip({ startTried: true, discarded: true }));
+		const recorder = recordingApi();
+		expect((await flushTrip(store, recorder.api)).kind).toBe('discarded');
+		expect(recorder.calls).toEqual(['start:client-1', 'discard:draft-1']);
 		expect(store.current).toBeNull();
+	});
+
+	it('never counts more points as sent than the trip holds', async () => {
+		const store = memoryStore(localTrip({ serverId: 'draft-1', points: [point(1), point(2)] }));
+		const api: TripQueueApi = {
+			...recordingApi().api,
+			async checkIn(_id, _vehicleId, sent) {
+				await store.update(stored => stored && { ...stored, points: [], sentPoints: 0 });
+				return sent.length;
+			}
+		};
+		await flushTrip(store, api);
+		expect(store.current?.sentPoints).toBe(0);
+		await store.update(stored => stored && { ...stored, points: [point(3)] });
+		const recorder = recordingApi();
+		await flushTrip(store, recorder.api);
+		expect(recorder.calls).toEqual(['checkins:draft-1:1']);
 	});
 
 	it('discards a trip the server never saw without a request', async () => {

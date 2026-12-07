@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import { activeTrip } from './active-trip.svelte.ts';
@@ -18,12 +19,15 @@
 	let side = $derived<'bottom' | 'right'>(wide.current ? 'right' : 'bottom');
 
 	$effect(() => {
-		void activeTrip.init(owner);
+		const account = owner;
+		untrack(() => void activeTrip.init(account));
 	});
 
 	$effect(() => {
 		onShown?.(activeTrip.trip !== null && !formRoute);
 	});
+
+	onMount(() => () => onShown?.(false));
 </script>
 
 <ActiveTripBanner {formRoute} />

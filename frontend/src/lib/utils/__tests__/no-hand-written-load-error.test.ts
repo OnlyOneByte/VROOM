@@ -14,6 +14,7 @@ const INLINE_FIELD_ERRORS = [
 ];
 
 const NOT_LOAD_ERRORS = [
+	'lib/active-trip/ActiveTripBanner.svelte#1',
 	'lib/components/analytics/year-review/ShareYearDialog.svelte#1',
 	'lib/components/charts/ChartCard.svelte#1',
 	'lib/components/common/media/CameraTab.svelte#1',

@@ -50,6 +50,7 @@
 	$effect(() => {
 		if (!open) return;
 		untrack(() => {
+			if (activeTrip.endProblem) return;
 			endLocation = '';
 			endPoint = null;
 			note = '';
