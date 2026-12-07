@@ -32,7 +32,7 @@ import {
 	RESUME_AFTER_HIDDEN_MS
 } from './auto-checkin.ts';
 import { TRIP_SAVED_EVENT } from './events.ts';
-import { FRESH_FIX_MAX_AGE_MS, metresIn, type GeoPoint } from './geo.ts';
+import { FRESH_FIX_MAX_AGE_MS, haversineM, metresIn, pathLengthM, type GeoPoint } from './geo.ts';
 import { hasTripQueueDb, tripQueueStore } from './trip-queue-db.ts';
 import {
 	adoptDraft,
@@ -103,6 +103,8 @@ function createActiveTrip() {
 	let hiddenAt: number | null = null;
 	let resumePending = false;
 	const exact = new SvelteMap<string, GeoPoint>();
+	let trail = $state<GeoPoint[]>([]);
+	let detourM = $state(0);
 
 	const locationOn = () => settingsStore.settings?.locationEnabled === true;
 	const precision = () => settingsStore.settings?.locationPrecision ?? 'exact';
@@ -121,7 +123,11 @@ function createActiveTrip() {
 
 	function setTrip(next: LocalTrip | null) {
 		trip = next;
-		if (!next?.points.length || next.discarded) exact.clear();
+		if (!next?.points.length || next.discarded) {
+			exact.clear();
+			trail = [];
+			detourM = 0;
+		}
 		clearInterval(tickTimer);
 		tickTimer = undefined;
 		if (next && !next.end && typeof window !== 'undefined') {
@@ -281,9 +287,30 @@ function createActiveTrip() {
 		}
 	}
 
+	const lastPoint = () => (trip ? lastKept(trip.points, exact)?.point : undefined);
+
+	function trailTailM(): number {
+		const from = lastPoint();
+		return from && trail.length ? pathLengthM([from, ...trail]) : 0;
+	}
+
+	function detourTo(to: GeoPoint): number {
+		const from = lastPoint();
+		if (!from || !trail.length) return 0;
+		return Math.max(0, pathLengthM([from, ...trail, to]) - pathLengthM([from, to]));
+	}
+
+	function follow(fix: LocationFix) {
+		const from = trail.at(-1) ?? lastPoint();
+		if (!from || !accurateEnough(fix)) return;
+		if (haversineM(from, fix) < Math.max(fix.accuracyM ?? 0, 10)) return;
+		trail.push({ latE6: fix.latE6, lngE6: fix.lngE6 });
+	}
+
 	async function addPoint(fix: LocationFix, kind: CheckinKind, at: number): Promise<boolean> {
 		if (!trip) return false;
 		const clientId = trip.clientId;
+		const detour = detourTo(fix);
 		const point = pointOf(coarsenFix(fix, precision()), kind, new Date(at).toISOString());
 		const stored = await write(current =>
 			current?.clientId === clientId && !current.end && !current.discarded
@@ -292,6 +319,8 @@ function createActiveTrip() {
 		);
 		if (!stored?.points.some(p => p.clientId === point.clientId)) return false;
 		remember(point.clientId, fix);
+		detourM += detour;
+		trail = [];
 		void flush();
 		return true;
 	}
@@ -300,7 +329,10 @@ function createActiveTrip() {
 		if (!trip || autoSaving || !autoWanted) return;
 		const at = Date.now();
 		const resume = resumePending && accurateEnough(fix);
-		if (!resume && !dueForCheckin(fix, at, lastKept(trip.points, exact), cadence())) return;
+		if (!resume && !dueForCheckin(fix, at, lastKept(trip.points, exact), cadence())) {
+			follow(fix);
+			return;
+		}
 		resumePending = false;
 		autoSaving = true;
 		try {
@@ -408,13 +440,15 @@ function createActiveTrip() {
 			return trip ? Math.max(0, now - Date.parse(trip.startedAt)) : 0;
 		},
 		get gpsDistanceM() {
-			return trip ? gpsDistanceOf(trip, exact) : 0;
+			return trip ? gpsDistanceOf(trip, exact) + detourM + trailTailM() : 0;
 		},
 		gpsDistanceTo(point?: LocationFix | null, fix?: LocationFix | null): number {
 			if (!trip) return 0;
-			if (!point) return gpsDistanceOf(trip, exact);
+			if (!point) return this.gpsDistanceM;
 			const end = pointOf(point, 'end', new Date().toISOString());
-			return gpsDistanceOf({ points: withEndPoint(trip.points, end) }, knownWith(end, fix));
+			const known = knownWith(end, fix);
+			const path = gpsDistanceOf({ points: withEndPoint(trip.points, end) }, known);
+			return path + detourM + detourTo(fix ?? point);
 		},
 		get waiting() {
 			return waiting;
@@ -560,6 +594,7 @@ function createActiveTrip() {
 			const point = input.endPoint ?? null;
 			const last = point ? pointOf(point, 'end', endedAt) : null;
 			const clientId = trip.clientId;
+			const extraM = detourM + (point ? detourTo(input.endExact ?? point) : trailTailM());
 			endProblem = null;
 			await write(stored => {
 				if (stored?.clientId !== clientId) return undefined;
@@ -569,7 +604,7 @@ function createActiveTrip() {
 					endOdometer: input.endOdometer,
 					tripDate: dateOnlyToISO(toDateInputValue(new Date(endedAt))),
 					endedAt,
-					gpsDistanceM: gpsDistanceOf({ points }, known),
+					gpsDistanceM: gpsDistanceOf({ points }, known) + extraM,
 					...(input.endLocation && { endLocation: input.endLocation }),
 					...(point && { endLatE6: point.latE6, endLngE6: point.lngE6 }),
 					...(input.note && { note: input.note })

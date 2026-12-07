@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import type { LocationFix, LocationFixError } from '#lib/location/position.ts';
 import type { CheckinPoint } from '#lib/services/active-trip-api.ts';
+import { pathLengthM } from '../geo.ts';
 import type { LocalTrip, TripQueueStore } from '../trip-queue.ts';
 import { auth } from './auth-fixture.svelte.ts';
 
@@ -70,6 +71,8 @@ vi.mock('#lib/stores/settings.svelte.ts', async () => {
 import { settingsFixture } from './settings-fixture.svelte.ts';
 
 const T0 = Date.UTC(2026, 11, 1, 9, 0);
+const BASE = { latE6: 10_000_000, lngE6: 20_000_000 };
+const at6 = (dLatE6: number) => ({ latE6: BASE.latE6 + dLatE6, lngE6: BASE.lngE6 });
 const at = (minute: number) => T0 + minute * 60_000;
 const near = (dLatE6: number, accuracyM = 10): LocationFix => ({
 	latE6: 10_000_000 + dLatE6,
@@ -205,6 +208,50 @@ describe('automatic check-ins', () => {
 		await sendFix(near(4_600), 5);
 		expect(box.current?.points[1]?.latE6).toBe(10_000_000);
 		expect(activeTrip.gpsDistanceM).toBe(511);
+	});
+
+	test('discarding the trip drops the unrounded fixes and the route between points', async () => {
+		settingsFixture.current = { locationEnabled: true, locationPrecision: 'approx' };
+		const activeTrip = await started();
+		await sendFix(near(4_600), 5);
+		await sendFix(near(7_000), 6);
+		expect(activeTrip.gpsDistanceM).toBe(pathLengthM([BASE, at6(4_600), at6(7_000)]));
+
+		let release = () => {};
+		api.discard.mockReturnValue(new Promise<void>(resolve => (release = resolve)));
+		const discarding = activeTrip.discard();
+		try {
+			await settle();
+			expect(activeTrip.trip?.discarded).toBe(true);
+			expect(activeTrip.gpsDistanceM).toBe(0);
+		} finally {
+			release();
+			await discarding;
+		}
+	});
+
+	test('fixes between kept points count toward the distance, but not small jitter', async () => {
+		const activeTrip = await started();
+		await sendFix(near(50), 0.5);
+		expect(activeTrip.gpsDistanceM).toBe(0);
+		await sendFix(near(3_000), 1);
+		await sendFix(near(6_000), 2);
+		expect(kinds()).toEqual(['start']);
+		const out = pathLengthM([BASE, at6(3_000), at6(6_000)]);
+		expect(activeTrip.gpsDistanceM).toBe(out);
+
+		await sendFix(near(0), 5);
+		expect(kinds()).toEqual(['start', 'auto']);
+		const loop = pathLengthM([BASE, at6(3_000), at6(6_000), BASE]);
+		expect(activeTrip.gpsDistanceM).toBe(loop);
+
+		await sendFix(near(3_000), 6);
+		const back = pathLengthM([BASE, at6(3_000), BASE]);
+		expect(activeTrip.gpsDistanceTo(near(0), near(0))).toBe(loop + back);
+		api.end.mockResolvedValue({ id: 'd1' });
+		await activeTrip.end({ endOdometer: 1001 });
+		const tail = pathLengthM([BASE, at6(3_000)]);
+		expect(api.end.mock.calls[0]?.[2]).toMatchObject({ gpsDistanceM: loop + tail });
 	});
 
 	test('never ask for permission on their own', async () => {
