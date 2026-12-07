@@ -1,18 +1,4 @@
-import {
-  and,
-  asc,
-  count,
-  desc,
-  eq,
-  gt,
-  gte,
-  inArray,
-  lt,
-  ne,
-  or,
-  type SQL,
-  sql,
-} from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, gte, lt, ne, or, type SQL, sql } from 'drizzle-orm';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { sqlFalse } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
@@ -20,7 +6,7 @@ import type { NewTrip, Trip } from '../../db/schema';
 import { trips, vehicles } from '../../db/schema';
 import { DEFAULT_UNIT_PREFERENCES, type DistanceUnit, parseUnitPreferences } from '../../types';
 import { BaseRepository } from '../../utils/repository';
-import { ownedVehiclesScope, type ReadableVehicle } from '../../utils/vehicle-access';
+import type { ReadableVehicle } from '../../utils/vehicle-access';
 import { localDayWindow } from '../odometer/repository';
 
 export function tripDistance(trip: Pick<Trip, 'startOdometer' | 'endOdometer'>): number {
@@ -51,6 +37,14 @@ export function overlapping(span: TripSpan): SQL | undefined {
     gt(trips.endOdometer, span.start),
     span.excludeTripId ? ne(trips.id, span.excludeTripId) : undefined
   );
+}
+
+export interface TripTotal {
+  vehicleId: string;
+  purpose: string;
+  trips: number;
+  distance: number;
+  distanceUnit: DistanceUnit;
 }
 
 interface TripFilters {
@@ -128,12 +122,35 @@ export class TripRepository extends BaseRepository<Trip, NewTrip> {
       .orderBy(desc(trips.tripDate), desc(trips.createdAt), desc(trips.id));
   }
 
-  async findReadable(readable: readonly ReadableVehicle[]): Promise<Trip[]> {
-    return this.db
-      .select()
+  totalsReadable(readable: readonly ReadableVehicle[]): Promise<TripTotal[]> {
+    return this.totals(readableTripsScope(readable));
+  }
+
+  totalsByVehicle(vehicleId: string, userId: string): Promise<TripTotal[]> {
+    return this.totals(and(eq(trips.vehicleId, vehicleId), eq(trips.userId, userId)) as SQL);
+  }
+
+  private async totals(scope: SQL): Promise<TripTotal[]> {
+    const rows = await this.db
+      .select({
+        vehicleId: trips.vehicleId,
+        purpose: trips.purpose,
+        unitPreferences: vehicles.unitPreferences,
+        trips: count(),
+        distance: sql<number>`coalesce(sum(case when ${trips.endOdometer} > ${trips.startOdometer} then ${trips.endOdometer} - ${trips.startOdometer} else 0 end), 0)`,
+      })
       .from(trips)
-      .where(readableTripsScope(readable))
-      .orderBy(desc(trips.tripDate), desc(trips.createdAt), desc(trips.id));
+      .innerJoin(vehicles, eq(vehicles.id, trips.vehicleId))
+      .where(scope)
+      .groupBy(trips.vehicleId, trips.purpose, vehicles.id);
+    return rows.map((row) => ({
+      vehicleId: row.vehicleId,
+      purpose: row.purpose,
+      trips: Number(row.trips),
+      distance: Number(row.distance),
+      distanceUnit: (parseUnitPreferences(row.unitPreferences) ?? DEFAULT_UNIT_PREFERENCES)
+        .distanceUnit,
+    }));
   }
 
   async findReadablePaginated(
@@ -166,36 +183,6 @@ export class TripRepository extends BaseRepository<Trip, NewTrip> {
     if (offset === 0) return { data: [], totalCount: 0 };
     const [result] = await this.db.select({ count: count() }).from(trips).where(where);
     return { data: [], totalCount: result?.count ?? 0 };
-  }
-
-  async findVehicleDistanceUnits(
-    userId: string,
-    vehicleIds?: readonly string[]
-  ): Promise<Map<string, DistanceUnit>> {
-    const rows = await this.db
-      .select({ id: vehicles.id, unitPreferences: vehicles.unitPreferences })
-      .from(vehicles)
-      .where(
-        vehicleIds
-          ? vehicleIds.length
-            ? inArray(vehicles.id, [...vehicleIds])
-            : sqlFalse()
-          : ownedVehiclesScope(userId)
-      );
-    return new Map(
-      rows.map((row) => [
-        row.id,
-        (parseUnitPreferences(row.unitPreferences) ?? DEFAULT_UNIT_PREFERENCES).distanceUnit,
-      ])
-    );
-  }
-
-  async findByVehicle(vehicleId: string, userId: string): Promise<Trip[]> {
-    return this.db
-      .select()
-      .from(trips)
-      .where(and(eq(trips.vehicleId, vehicleId), eq(trips.userId, userId)))
-      .orderBy(desc(trips.tripDate), desc(trips.createdAt), desc(trips.id));
   }
 
   async findByUserIdPaginated(

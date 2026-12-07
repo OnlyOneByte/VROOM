@@ -113,7 +113,9 @@ describe('check-ins on a trip in progress', () => {
     await locationOn(ctx.authed, { locationPrecision: 'city' });
     const draft = await ok<Draft>(start(ctx.authed), 201);
     const lats = Array.from({ length: 200 }, (_, i) => -33_850_000 - i * 25_000);
-    const points = lats.map((latE6, i) => point(i + 1, { clientId: `b${i}`, latE6, lngE6: 50_000 }));
+    const points = lats.map((latE6, i) =>
+      point(i + 1, { clientId: `b${i}`, latE6, lngE6: 50_000 })
+    );
     expect(await saved(checkIn(ctx.authed, draft.id, points))).toBe(200);
     const rows = await stored();
     expect(rows.map((row) => Number(row.lat_e6))).toEqual(lats.map((v) => coarsenE6(v, 'city')));
