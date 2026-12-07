@@ -212,6 +212,24 @@ describe('start sheet', () => {
 		expect(activeTrip.startVehicles).toBeNull();
 	});
 
+	test('closes on an account change even when the trip store never loads for the new account', async () => {
+		box.current = null;
+		const activeTrip = await controller();
+		activeTrip.openStart([{ id: 'car-1', name: 'Civic' } as never]);
+		auth.user = { id: 'u2' };
+		flushSync();
+		expect(activeTrip.startVehicles).toBeNull();
+	});
+
+	test('stays open while the account that opened it stays signed in', async () => {
+		box.current = null;
+		const activeTrip = await controller();
+		activeTrip.openStart([{ id: 'car-1', name: 'Civic' } as never]);
+		auth.user = { id: 'u1' };
+		flushSync();
+		expect(activeTrip.startVehicles).toHaveLength(1);
+	});
+
 	test('closes on sign-out before the first load, so the next account never sees it', async () => {
 		box.current = null;
 		const activeTrip = await controller();

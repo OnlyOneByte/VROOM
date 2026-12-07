@@ -432,7 +432,7 @@ function createActiveTrip() {
 			const account = authStore.user?.id ?? null;
 			untrack(() => {
 				if (owner !== null && account !== owner) reset();
-				else if (account === null) startVehicles = null;
+				else if (account !== startOpenedBy) startVehicles = null;
 			});
 		});
 		$effect(() => {
