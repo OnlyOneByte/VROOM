@@ -12,7 +12,7 @@ export type UserBand = (typeof USER_BANDS)[number];
 
 const COVERED = '("@method" "@authority" "@path" "content-digest")';
 const POW_CHUNK = 5_000;
-const MAX_POW_BITS = 30;
+export const MAX_POW_BITS = 24;
 
 export interface CollectorKey {
   keyId: string;

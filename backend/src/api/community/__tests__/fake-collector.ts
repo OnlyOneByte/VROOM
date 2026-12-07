@@ -12,6 +12,7 @@ export interface ReceivedCall {
   origin: string;
   path: string;
   keyId: string | null;
+  owner: string | null;
   body: unknown;
 }
 
@@ -26,6 +27,9 @@ export class FakeCollector {
   readonly keys = new Map<string, number>();
   readonly submissions = new Map<string, unknown>();
   submitAnswer: number | null = null;
+  submitError = 'scripted';
+  deleteAnswer: number | null = null;
+  powBits = POW_BITS;
   statsBody: string | null = null;
   statsEtag = '"stats-1"';
 
@@ -66,6 +70,7 @@ export class FakeCollector {
       origin: url.origin,
       path: url.pathname,
       keyId: null,
+      owner: init.owner,
       body: text ? JSON.parse(text) : null,
     };
     this.calls.push(call);
@@ -79,7 +84,7 @@ export class FakeCollector {
   private read(url: URL, init: CollectorRequest): Response {
     if (url.pathname === '/v1/challenge') {
       return reply(200, {
-        challenge: `${POW_BITS}.9999999999.${'a'.repeat(22)}.${'b'.repeat(43)}`,
+        challenge: `${this.powBits}.9999999999.${'a'.repeat(22)}.${'b'.repeat(43)}`,
       });
     }
     if (url.pathname === '/v1/stats.json' && this.statsBody) {
@@ -96,17 +101,18 @@ export class FakeCollector {
       if (this.keys.has(keyId)) return reply(409, { error: 'already_registered' });
       const { challenge, nonce } = payload as { challenge: string; nonce: string };
       const digest = createHash('sha256').update(`${challenge}.${keyId}.${nonce}`).digest();
-      if (leadingZeroBits(digest) < POW_BITS) return reply(403, { error: 'pow_unsolved' });
+      if (leadingZeroBits(digest) < this.powBits) return reply(403, { error: 'pow_unsolved' });
       this.keys.set(keyId, created);
       return reply(201, { keyId });
     }
     if (!this.keys.has(keyId)) return reply(404, { error: 'unknown_key' });
     if (url.pathname === '/v1/submission') {
-      if (this.submitAnswer) return reply(this.submitAnswer, { error: 'scripted' });
+      if (this.submitAnswer) return reply(this.submitAnswer, { error: this.submitError });
       this.submissions.set(keyId, payload);
       return new Response(null, { status: 204 });
     }
     if (url.pathname === '/v1/instance' && init.method === 'DELETE') {
+      if (this.deleteAnswer) return reply(this.deleteAnswer, { error: 'scripted' });
       this.keys.delete(keyId);
       this.submissions.delete(keyId);
       return new Response(null, { status: 204 });

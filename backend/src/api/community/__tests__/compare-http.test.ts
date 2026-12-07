@@ -370,6 +370,7 @@ describe('GET /api/v1/community/compare', () => {
 
 describe('GET /api/v1/community/compare with a community collector', () => {
   let collector: FakeCollector;
+  const generatedAt = new Date(Date.now() - 3_600_000).toISOString();
 
   beforeEach(async () => {
     await assignServerRole(appContext().asyncDb, ctx.user.id, 'admin');
@@ -377,7 +378,7 @@ describe('GET /api/v1/community/compare with a community collector', () => {
     collector.statsBody = JSON.stringify({
       v: 1,
       schemaVersion: COMMUNITY_SCHEMA_VERSION,
-      generatedAt: '2026-12-07T03:00:00.000Z',
+      generatedAt,
       instances: 6,
       buckets: [{ k: CIVIC_KEY, u: 'km_per_l', m: 14, n: 340, i: 6 }],
     });
@@ -406,7 +407,7 @@ describe('GET /api/v1/community/compare with a community collector', () => {
       n: 340,
       mean: expect.closeTo(14 * MPG_PER_KM_PER_L, 6),
       instances: 6,
-      generatedAt: '2026-12-07T03:00:00.000Z',
+      generatedAt,
     });
     expect(metric((await compare(vehicleId)).body, 'running_cost')?.global).toBeUndefined();
   });

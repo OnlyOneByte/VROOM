@@ -6,11 +6,13 @@ import { COMMUNITY_SCHEMA_VERSION } from '../aggregator';
 import {
   buildSubmission,
   collectorOrigin,
+  freshStats,
   MAX_UPLOAD_BUCKETS,
   parseStatsFile,
   sharableBucketKey,
 } from '../collector-payload';
 import {
+  challengeBits,
   contentDigest,
   exportCollectorKey,
   generateCollectorKey,
@@ -86,12 +88,15 @@ describe('proof of work', () => {
 
   test('refuses a challenge that asks for an unreasonable amount of work', async () => {
     await expect(solveChallenge('40.1.x.y', 'key-a')).rejects.toThrow();
+    await expect(solveChallenge('25.1.x.y', 'key-a')).rejects.toThrow();
     await expect(solveChallenge('nonsense', 'key-a')).rejects.toThrow();
+    expect(challengeBits('24.1.x.y')).toBe(24);
+    expect(challengeBits('25.1.x.y')).toBeNull();
   });
 
   test('stops when asked to', async () => {
     const signal = AbortSignal.abort();
-    await expect(solveChallenge('30.1.x.y', 'key-a', signal)).rejects.toThrow();
+    await expect(solveChallenge('24.1.x.y', 'key-a', signal)).rejects.toThrow();
   });
 });
 
@@ -134,7 +139,8 @@ describe('the weekly submission', () => {
         { ...row('insurance|GBP|GB|6-9', 'cents_per_year'), schemaVersion: 1 },
       ],
       12,
-      '0.2.0'
+      '0.2.0',
+      10
     );
     expect(submission).toEqual({
       v: 1,
@@ -148,16 +154,49 @@ describe('the weekly submission', () => {
     });
   });
 
-  test('has nothing to send without a shareable bucket', () => {
-    expect(buildSubmission([], 50, '0.2.0')).toBeNull();
-    expect(buildSubmission([row('bad|key', 'km_per_l')], 50, '0.2.0')).toBeNull();
+  test('without a shareable bucket it sends an empty list, so the old one stops counting', () => {
+    expect(buildSubmission([], 50, '0.2.0', 10)?.buckets).toEqual([]);
+    expect(buildSubmission([row('bad|key', 'km_per_l')], 50, '0.2.0', 10)?.buckets).toEqual([]);
+    expect(buildSubmission([], 50, 'dev', 10)).toBeNull();
+  });
+
+  test("leaves out groups smaller than this server's published minimum", () => {
+    const rows = [
+      row('efficiency|honda-civic|2019|gas', 'km_per_l', 20),
+      row('efficiency|honda-fit|2019|gas', 'km_per_l', 30),
+    ];
+    expect(buildSubmission(rows, 50, '0.2.0', 30)?.buckets.map((b) => b.k)).toEqual([
+      'efficiency|honda-fit|2019|gas',
+    ]);
+    expect(buildSubmission(rows, 50, '0.2.0', 5)?.buckets).toHaveLength(2);
+    expect(
+      buildSubmission([row('efficiency|honda-civic|2019|gas', 'km_per_l', 5)], 50, '0.2.0', 5)
+        ?.buckets
+    ).toEqual([]);
+  });
+
+  test('drops a bucket the collector would refuse and keeps the rest', () => {
+    const nextYear = new Date().getUTCFullYear() + 2;
+    const rows = [
+      row('efficiency|honda-civic|2099|gas', 'km_per_l'),
+      row('efficiency|honda-civic|1899|gas', 'km_per_l'),
+      row(`efficiency|honda-civic|${nextYear + 1}|gas`, 'km_per_l'),
+      row(`efficiency|honda-civic|${nextYear}|gas`, 'km_per_l'),
+      row('efficiency|honda-fit|1900|gas', 'km_per_l'),
+      row('efficiency|honda-jazz|2019|gas', 'km_per_l', 30, 601),
+      row('efficiency|honda-crv|2019|gas', 'km_per_l', 1_000_005),
+    ];
+    expect(buildSubmission(rows, 50, '0.2.0', 10)?.buckets.map((b) => b.k)).toEqual([
+      `efficiency|honda-civic|${nextYear}|gas`,
+      'efficiency|honda-fit|1900|gas',
+    ]);
   });
 
   test('stops at the collector bucket limit', () => {
     const rows = Array.from({ length: MAX_UPLOAD_BUCKETS + 10 }, (_, i) =>
       row(`efficiency|model-${i}|2019|gas`, 'km_per_l')
     );
-    expect(buildSubmission(rows, 50, '0.2.0')?.buckets).toHaveLength(MAX_UPLOAD_BUCKETS);
+    expect(buildSubmission(rows, 50, '0.2.0', 10)?.buckets).toHaveLength(MAX_UPLOAD_BUCKETS);
   });
 
   test('bucket keys follow the shared schema', () => {
@@ -192,15 +231,42 @@ describe('the global stats file', () => {
     });
   });
 
-  test('is refused whole when anything in it is off', () => {
+  test('is refused whole when its shape is off', () => {
     expect(parseStatsFile('not json')).toBeNull();
     expect(parseStatsFile(statsFile([civic], { v: 2 }))).toBeNull();
     expect(parseStatsFile(statsFile([civic], { schemaVersion: 1 }))).toBeNull();
     expect(parseStatsFile(statsFile([civic], { generatedAt: 'yesterday' }))).toBeNull();
-    expect(parseStatsFile(statsFile([{ ...civic, k: 'efficiency|<b>|2019|gas' }]))).toBeNull();
-    expect(parseStatsFile(statsFile([{ ...civic, m: -1 }]))).toBeNull();
+    expect(parseStatsFile(statsFile([{ ...civic, m: 'x' }]))).toBeNull();
     expect(parseStatsFile(statsFile([{ ...civic, i: 0 }]))).toBeNull();
     expect(parseStatsFile(statsFile([civic], { buckets: 'many' }))).toBeNull();
+  });
+
+  test('leaves out a bucket with too few servers, an odd key or an implausible average', () => {
+    const fit = { ...civic, k: 'efficiency|honda-fit|2019|gas' };
+    const parsed = parseStatsFile(
+      statsFile([
+        civic,
+        { ...fit, i: 2 },
+        { ...civic, k: 'efficiency|<b>|2019|gas' },
+        { ...civic, k: 'efficiency|honda-jazz|2019|gas', m: 1.9 },
+        { ...civic, k: 'efficiency|honda-crv|2019|gas', m: 61 },
+        { ...civic, k: 'running_cost|gas|car|USD|-', u: 'cents_per_km', m: -1 },
+        { ...civic, k: 'efficiency|honda-hrv|2019|gas', i: 3, m: 60 },
+      ])
+    );
+    expect([...(parsed?.buckets.keys() ?? [])]).toEqual([civic.k, 'efficiency|honda-hrv|2019|gas']);
+  });
+
+  test('is only shown while it is recent', () => {
+    const now = new Date('2026-12-10T00:00:00.000Z');
+    const at = (generatedAt: string) => {
+      const parsed = parseStatsFile(statsFile([civic], { generatedAt }));
+      return parsed ? freshStats(parsed, now) : null;
+    };
+    expect(at('2026-12-07T03:00:00.000Z')).toBe(true);
+    expect(at('2026-12-06T23:00:00.000Z')).toBe(false);
+    expect(at('2026-12-10T00:03:00.000Z')).toBe(true);
+    expect(at('2026-12-10T01:00:00.000Z')).toBe(false);
   });
 });
 

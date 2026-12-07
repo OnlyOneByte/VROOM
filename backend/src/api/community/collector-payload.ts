@@ -1,12 +1,30 @@
 import type { CommunityStat } from '../../db/schema';
 import { ValidationError } from '../../errors';
-import { assertSafeOutboundUrl, type PrivateEndpointPolicy } from '../../utils/outbound-url';
+import {
+  assertSafeOutboundUrl,
+  BLOCK_PRIVATE,
+  explainRefusal,
+  type PrivateEndpointPolicy,
+  privateEndpointPolicyFor,
+  resolveSafeOutboundTarget,
+} from '../../utils/outbound-url';
 import { COMMUNITY_SCHEMA_VERSION, type CommunityUnit } from './aggregator';
 import { COLLECTOR_PROTOCOL_VERSION, type UserBand, userBand } from './collector-protocol';
 
 export const MAX_UPLOAD_BUCKETS = 4000;
 export const MAX_STATS_BUCKETS = 20_000;
-const MIN_UPLOAD_N = 10;
+export const COLLECTOR_MIN_N = 10;
+const MAX_UPLOAD_N = 1_000_000;
+const MIN_STATS_INSTANCES = 3;
+const STATS_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
+const STATS_CLOCK_SKEW_MS = 5 * 60 * 1000;
+
+export const PLAUSIBLE: Record<CommunityUnit, [number, number]> = {
+  km_per_l: [2, 60],
+  km_per_kwh: [1.5, 13],
+  cents_per_km: [0, 1e7],
+  cents_per_year: [0, 1e11],
+};
 
 const UNITS: readonly CommunityUnit[] = [
   'km_per_l',
@@ -37,10 +55,28 @@ export function collectorOrigin(raw: string, policy: PrivateEndpointPolicy): str
   return url.origin;
 }
 
+export function collectorPolicy(owner: string | null): Promise<PrivateEndpointPolicy> {
+  return owner ? privateEndpointPolicyFor(owner) : Promise.resolve(BLOCK_PRIVATE);
+}
+
+export async function checkCollectorTarget(raw: string, owner: string | null): Promise<string> {
+  const policy = await collectorPolicy(owner);
+  try {
+    const origin = collectorOrigin(raw, policy);
+    await resolveSafeOutboundTarget(origin, COLLECTOR_URL_LABEL, policy);
+    return origin;
+  } catch (error) {
+    throw await explainRefusal(error);
+  }
+}
+
 type Part = (value: string) => boolean;
 
 const model: Part = (value) => value.length <= 64 && MODEL_RE.test(value);
-const year: Part = (value) => /^(19|20)\d{2}$/.test(value);
+const year: Part = (value) => {
+  const parsed = Number(value);
+  return /^\d{4}$/.test(value) && parsed >= 1900 && parsed <= new Date().getUTCFullYear() + 2;
+};
 const type: Part = (value) => VEHICLE_TYPES.has(value);
 const kind: Part = (value) => VEHICLE_KINDS.has(value);
 const currency: Part = (value) => CURRENCY_RE.test(value);
@@ -86,29 +122,34 @@ export interface CollectorSubmission {
 type PublishedRow = Pick<CommunityStat, 'bucketKey' | 'unit' | 'nPublished' | 'mean'> &
   Partial<Pick<CommunityStat, 'schemaVersion'>>;
 
-function uploadable(row: PublishedRow): boolean {
+function uploadable(row: PublishedRow, minN: number): boolean {
   if (row.schemaVersion !== undefined && row.schemaVersion !== COMMUNITY_SCHEMA_VERSION) {
     return false;
   }
+  if (!sharableBucketKey(row.bucketKey, row.unit)) return false;
+  const [, hi] = PLAUSIBLE[row.unit as CommunityUnit];
   return (
-    sharableBucketKey(row.bucketKey, row.unit) &&
-    row.nPublished >= MIN_UPLOAD_N &&
+    Number.isInteger(row.nPublished) &&
+    row.nPublished >= Math.max(minN, COLLECTOR_MIN_N) &&
+    row.nPublished <= MAX_UPLOAD_N &&
     row.nPublished % 5 === 0 &&
     Number.isFinite(row.mean) &&
-    row.mean >= 0
+    row.mean >= 0 &&
+    row.mean <= hi * 10
   );
 }
 
 export function buildSubmission(
   rows: readonly PublishedRow[],
   optedInOwners: number,
-  software: string
+  software: string,
+  minN: number
 ): CollectorSubmission | null {
   if (!SOFTWARE_RE.test(software)) return null;
   const seen = new Set<string>();
   const buckets: UploadBucket[] = [];
   for (const row of rows) {
-    if (seen.has(row.bucketKey) || !uploadable(row)) continue;
+    if (seen.has(row.bucketKey) || !uploadable(row, minN)) continue;
     seen.add(row.bucketKey);
     buckets.push({
       k: row.bucketKey,
@@ -118,7 +159,6 @@ export function buildSubmission(
     });
     if (buckets.length === MAX_UPLOAD_BUCKETS) break;
   }
-  if (buckets.length === 0) return null;
   return {
     v: COLLECTOR_PROTOCOL_VERSION,
     schemaVersion: COMMUNITY_SCHEMA_VERSION,
@@ -147,13 +187,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const positiveInteger = (value: unknown, max: number): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= max;
 
-function parseGlobalBucket(raw: unknown): [string, GlobalBucket] | null {
+type ParsedBucket = [string, GlobalBucket] | 'skip' | null;
+
+function parseGlobalBucket(raw: unknown): ParsedBucket {
   if (!isRecord(raw)) return null;
   const { k, u, m, n, i } = raw;
-  if (typeof k !== 'string' || typeof u !== 'string' || !sharableBucketKey(k, u)) return null;
-  if (typeof m !== 'number' || !Number.isFinite(m) || m < 0) return null;
+  if (typeof k !== 'string' || typeof u !== 'string') return null;
+  if (typeof m !== 'number' || !Number.isFinite(m)) return null;
   if (!positiveInteger(n, 100_000_000) || !positiveInteger(i, 1_000_000)) return null;
+  if (!sharableBucketKey(k, u) || i < MIN_STATS_INSTANCES) return 'skip';
+  const [lo, hi] = PLAUSIBLE[u as CommunityUnit];
+  if (m < lo || m > hi) return 'skip';
   return [k, { unit: u as CommunityUnit, mean: m, n, instances: i }];
+}
+
+export function freshStats(stats: GlobalStats, now: Date): boolean {
+  const age = now.getTime() - Date.parse(stats.generatedAt);
+  return age <= STATS_MAX_AGE_MS && age >= -STATS_CLOCK_SKEW_MS;
 }
 
 export function parseStatsFile(text: string): GlobalStats | null {
@@ -172,7 +222,7 @@ export function parseStatsFile(text: string): GlobalStats | null {
   for (const item of buckets) {
     const entry = parseGlobalBucket(item);
     if (!entry) return null;
-    parsed.set(entry[0], entry[1]);
+    if (entry !== 'skip') parsed.set(entry[0], entry[1]);
   }
   return { generatedAt: new Date(generatedAt).toISOString(), buckets: parsed };
 }

@@ -1027,6 +1027,8 @@ export const communityCollector = sqliteTable('community_collector', {
   statsEtag: text('stats_etag'),
   statsBody: text('stats_body'),
   statsFetchedAt: integer('stats_fetched_at', { mode: 'timestamp' }),
+  addedBy: text('added_by'),
+  registerFailures: integer('register_failures').notNull().default(0),
 });
 
 export const moneyUnitMigrations = sqliteTable('money_unit_migrations', {
@@ -1046,6 +1048,9 @@ export const serverSettings = sqliteTable('server_settings', {
   privateNetworkAllowlist: text('private_network_allowlist'),
   communityCollectorEnabled: integer('community_collector_enabled', { mode: 'boolean' }),
   communityCollectorUrl: text('community_collector_url'),
+  communityCollectorUrlBy: text('community_collector_url_by').references(() => users.id, {
+    onDelete: 'set null',
+  }),
 });
 
 export const serverInvites = sqliteTable(

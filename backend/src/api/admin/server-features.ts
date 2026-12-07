@@ -11,12 +11,11 @@ import {
   parsePrivateAllowlist,
   privateAllowlistLocked,
   privateAllowlistLockedBy,
-  privateEndpointPolicyFor,
   storedPrivateAllowlist,
   useStoredPrivateAllowlist,
 } from '../../utils/outbound-url';
 import { type AuditEntry, auditRow, recordAudit } from '../audit/audit-log';
-import { collectorOrigin } from '../community/collector-payload';
+import { checkCollectorTarget } from '../community/collector-payload';
 
 const SETTINGS_ROW = 1;
 
@@ -39,6 +38,7 @@ interface StoredFeatures {
   communityStatsMode: CommunityStatsMode | null;
   communityCollectorEnabled: boolean;
   communityCollectorUrl: string | null;
+  communityCollectorUrlBy: string | null;
   demoGarage: boolean | null;
 }
 
@@ -46,6 +46,7 @@ const NOTHING_STORED: StoredFeatures = {
   communityStatsMode: null,
   communityCollectorEnabled: false,
   communityCollectorUrl: null,
+  communityCollectorUrlBy: null,
   demoGarage: null,
 };
 
@@ -63,6 +64,7 @@ export async function loadServerFeatures(db: AsyncHandle): Promise<void> {
       privateNetworkAllowlist: serverSettings.privateNetworkAllowlist,
       communityCollectorEnabled: serverSettings.communityCollectorEnabled,
       communityCollectorUrl: serverSettings.communityCollectorUrl,
+      communityCollectorUrlBy: serverSettings.communityCollectorUrlBy,
     })
     .from(serverSettings)
     .where(eq(serverSettings.id, SETTINGS_ROW))
@@ -71,6 +73,7 @@ export async function loadServerFeatures(db: AsyncHandle): Promise<void> {
     communityStatsMode: asMode(row?.communityStatsMode),
     communityCollectorEnabled: row?.communityCollectorEnabled === true,
     communityCollectorUrl: row?.communityCollectorUrl ?? null,
+    communityCollectorUrlBy: row?.communityCollectorUrlBy ?? null,
     demoGarage: row?.demoGarage ?? null,
   };
   const allowlist = row?.privateNetworkAllowlist;
@@ -212,6 +215,10 @@ export function serverFeatures(): ServerFeatures {
   };
 }
 
+export function communityCollectorOwner(): string | null {
+  return stored.communityCollectorUrlBy;
+}
+
 async function normalizedCollectorChange(
   change: ServerFeatureChange,
   actorId: string
@@ -219,10 +226,9 @@ async function normalizedCollectorChange(
   if (change.communityCollectorUrl === undefined || change.communityCollectorUrl === null) {
     return change;
   }
-  const policy = await privateEndpointPolicyFor(actorId);
   return {
     ...change,
-    communityCollectorUrl: collectorOrigin(change.communityCollectorUrl, policy),
+    communityCollectorUrl: await checkCollectorTarget(change.communityCollectorUrl, actorId),
   };
 }
 
@@ -281,7 +287,7 @@ export async function saveServerFeatures(
       applied.demoGarage = change.demoGarage;
     }
     if (Object.keys(applied).length === 0) return applied;
-    await writeSettingsWithAudit(db, settingsColumns(applied), {
+    await writeSettingsWithAudit(db, settingsColumns(applied, actorId), {
       action: 'server.features_changed',
       actorUserId: actorId,
       targetType: 'server',
@@ -293,12 +299,12 @@ export async function saveServerFeatures(
         communityCollectorUrlChanged: applied.communityCollectorUrl !== undefined || undefined,
       },
     });
-    rememberServerFeatures(applied);
+    rememberServerFeatures(applied, actorId);
     return applied;
   });
 }
 
-function settingsColumns(applied: ServerFeatureChange): SettingsChange {
+function settingsColumns(applied: ServerFeatureChange, actorId: string): SettingsChange {
   return {
     ...(applied.communityStats !== undefined && { communityStatsMode: applied.communityStats }),
     ...(applied.demoGarage !== undefined && { demoGarage: applied.demoGarage }),
@@ -307,11 +313,12 @@ function settingsColumns(applied: ServerFeatureChange): SettingsChange {
     }),
     ...(applied.communityCollectorUrl !== undefined && {
       communityCollectorUrl: applied.communityCollectorUrl,
+      communityCollectorUrlBy: applied.communityCollectorUrl === null ? null : actorId,
     }),
   };
 }
 
-function rememberServerFeatures(applied: ServerFeatureChange): void {
+function rememberServerFeatures(applied: ServerFeatureChange, actorId: string): void {
   if (applied.communityStats !== undefined) stored.communityStatsMode = applied.communityStats;
   if (applied.demoGarage !== undefined) stored.demoGarage = applied.demoGarage;
   if (applied.communityCollector !== undefined) {
@@ -319,5 +326,6 @@ function rememberServerFeatures(applied: ServerFeatureChange): void {
   }
   if (applied.communityCollectorUrl !== undefined) {
     stored.communityCollectorUrl = applied.communityCollectorUrl;
+    stored.communityCollectorUrlBy = applied.communityCollectorUrl === null ? null : actorId;
   }
 }

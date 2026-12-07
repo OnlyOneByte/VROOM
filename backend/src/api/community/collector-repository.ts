@@ -1,4 +1,4 @@
-import { and, asc, count, eq } from 'drizzle-orm';
+import { and, asc, count, eq, ne } from 'drizzle-orm';
 import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
 import {
@@ -11,6 +11,7 @@ import { COMMUNITY_SCHEMA_VERSION, LOCAL_SCOPE } from './aggregator';
 import { MAX_UPLOAD_BUCKETS } from './collector-payload';
 
 const STATE_ROW = 1;
+const MAX_PENDING_LEAVES = 20;
 
 export type CollectorStateChange = Partial<Omit<CommunityCollectorState, 'id'>>;
 
@@ -26,9 +27,15 @@ export class CommunityCollectorRepository {
     return row ?? null;
   }
 
-  async start(url: string, keyId: string, privateKey: string): Promise<CommunityCollectorState> {
+  async start(
+    url: string,
+    addedBy: string | null,
+    keyId: string,
+    privateKey: string
+  ): Promise<CommunityCollectorState> {
     const fresh = {
       url,
+      addedBy,
       keyId,
       privateKey,
       lastCreated: 0,
@@ -39,6 +46,7 @@ export class CommunityCollectorRepository {
       statsEtag: null,
       statsBody: null,
       statsFetchedAt: null,
+      registerFailures: 0,
     };
     const [row] = await this.db
       .insert(communityCollector)
@@ -49,17 +57,53 @@ export class CommunityCollectorRepository {
     return row;
   }
 
-  async update(keyId: string, change: CollectorStateChange): Promise<boolean> {
+  update(keyId: string, change: CollectorStateChange): Promise<boolean> {
+    return this.updateRow(STATE_ROW, keyId, change);
+  }
+
+  async updateRow(id: number, keyId: string, change: CollectorStateChange): Promise<boolean> {
     const rows = await this.db
       .update(communityCollector)
       .set(change)
-      .where(and(eq(communityCollector.id, STATE_ROW), eq(communityCollector.keyId, keyId)))
+      .where(and(eq(communityCollector.id, id), eq(communityCollector.keyId, keyId)))
       .returning({ id: communityCollector.id });
     return rows.length > 0;
   }
 
   async forget(): Promise<void> {
-    await this.db.delete(communityCollector).where(eq(communityCollector.id, STATE_ROW));
+    await this.forgetRow(STATE_ROW);
+  }
+
+  async forgetRow(id: number): Promise<void> {
+    await this.db.delete(communityCollector).where(eq(communityCollector.id, id));
+  }
+
+  async leaving(): Promise<CommunityCollectorState[]> {
+    return this.db
+      .select()
+      .from(communityCollector)
+      .where(ne(communityCollector.id, STATE_ROW))
+      .orderBy(asc(communityCollector.id))
+      .limit(MAX_PENDING_LEAVES);
+  }
+
+  async queueLeave(state: CommunityCollectorState): Promise<void> {
+    const rows = await this.db
+      .select({ id: communityCollector.id, keyId: communityCollector.keyId })
+      .from(communityCollector);
+    if (!rows.some((row) => row.id !== STATE_ROW && row.keyId === state.keyId)) {
+      const id = Math.max(STATE_ROW, ...rows.map((row) => row.id)) + 1;
+      await this.db.insert(communityCollector).values({
+        id,
+        url: state.url,
+        addedBy: state.addedBy,
+        keyId: state.keyId,
+        privateKey: state.privateKey,
+        lastCreated: state.lastCreated,
+        registeredAt: state.registeredAt,
+      });
+    }
+    await this.forget();
   }
 
   async statsEtag(): Promise<string | null> {

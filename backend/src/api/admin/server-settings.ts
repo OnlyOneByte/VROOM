@@ -140,7 +140,7 @@ function applyAtRuntime(applied: ServerFeatureChange): void {
 function applyCollectorChange(): void {
   if (!communityCollectorTarget()) stopCommunityCollectorJob();
   reconcileCollector()
-    .then(() => startCommunityCollectorJob())
+    .then(startCommunityCollectorJob)
     .catch((error) => {
       logger.error('Failed to update the community collector', {
         message: extractErrorMessage(error),

@@ -473,6 +473,7 @@ export const CONFIG = {
       uploadIntervalMs: 7 * 24 * 60 * 60 * 1000,
       uploadJitterMs: 24 * 60 * 60 * 1000,
       retryAfterMs: 6 * 60 * 60 * 1000,
+      maxBackoffMs: 3 * 24 * 60 * 60 * 1000,
       statsIntervalMs: 24 * 60 * 60 * 1000,
       checkIntervalMs: 60 * 60 * 1000,
       firstCheckDelayMs: 5 * 60 * 1000,
