@@ -206,6 +206,7 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'GET /api/v1/trips': 'vehicle.trip.read',
   'POST /api/v1/trips': 'vehicle.trip.write',
   'GET /api/v1/trips/summary': 'vehicle.trip.read',
+  'GET /api/v1/trips/:id/checkins': 'vehicle.trip.read',
   'PUT /api/v1/trips/:id': 'vehicle.trip.write',
   'DELETE /api/v1/trips/:id': 'vehicle.trip.delete',
   'GET /api/v1/trips/active': 'vehicle.trip.read',

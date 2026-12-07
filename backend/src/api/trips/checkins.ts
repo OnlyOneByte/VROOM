@@ -1,8 +1,8 @@
-import { and, eq, getTableColumns, type SQL, sql } from 'drizzle-orm';
+import { and, asc, eq, getTableColumns, type SQL, sql } from 'drizzle-orm';
 import type { AsyncHandle } from '../../db/async-sqlite';
 import { insertSelectFields, rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
-import { tripCheckins, tripDrafts, userPreferences } from '../../db/schema';
+import { tripCheckins, tripDrafts, trips, userPreferences } from '../../db/schema';
 import type { CheckinKind } from '../../db/types';
 import { coarsenE6 } from '../location/point';
 
@@ -142,6 +142,58 @@ export async function addCheckins(
 export interface CheckinResult {
   saved: number;
   draft?: 'missing' | 'started' | 'other';
+}
+
+export interface SavedCheckin {
+  id: string;
+  recordedAt: Date;
+  latE6: number;
+  lngE6: number;
+  accuracyM: number | null;
+  locPrecision: string;
+  kind: CheckinKind;
+  label: string | null;
+  note: string | null;
+}
+
+export interface TripRoute {
+  userId: string;
+  createdBy: string | null;
+  points: SavedCheckin[];
+}
+
+export async function savedCheckins(
+  db: AsyncHandle,
+  tripId: string,
+  vehicleId: string
+): Promise<TripRoute | null> {
+  const rows = await db
+    .select({
+      userId: trips.userId,
+      createdBy: trips.createdBy,
+      id: tripCheckins.id,
+      recordedAt: tripCheckins.recordedAt,
+      latE6: tripCheckins.latE6,
+      lngE6: tripCheckins.lngE6,
+      accuracyM: tripCheckins.accuracyM,
+      locPrecision: tripCheckins.locPrecision,
+      kind: tripCheckins.kind,
+      label: tripCheckins.label,
+      note: tripCheckins.note,
+    })
+    .from(trips)
+    .leftJoin(
+      tripCheckins,
+      and(eq(tripCheckins.tripId, trips.id), eq(tripCheckins.vehicleId, trips.vehicleId))
+    )
+    .where(and(eq(trips.id, tripId), eq(trips.vehicleId, vehicleId)))
+    .orderBy(asc(tripCheckins.recordedAt), asc(tripCheckins.id));
+  const [first] = rows;
+  if (!first) return null;
+  const points = rows.flatMap(({ userId: _u, createdBy: _c, ...point }) =>
+    point.id === null ? [] : [point as SavedCheckin]
+  );
+  return { userId: first.userId, createdBy: first.createdBy, points };
 }
 
 export function startedDraft(draft: { userId: string; createdBy: string | null }, actorId: string) {
