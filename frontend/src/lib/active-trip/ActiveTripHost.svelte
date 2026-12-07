@@ -27,10 +27,7 @@
 		onShown?.(activeTrip.trip !== null && !formRoute);
 	});
 
-	onMount(() => () => {
-		activeTrip.reset();
-		onShown?.(false);
-	});
+	onMount(() => () => onShown?.(false));
 </script>
 
 <ActiveTripBanner {formRoute} />

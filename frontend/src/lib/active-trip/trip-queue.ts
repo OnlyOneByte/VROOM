@@ -73,13 +73,18 @@ export function startRequestOf(trip: LocalTrip): StartTripRequest {
 }
 
 export function withEndPoint(points: CheckinPoint[], end: CheckinPoint): CheckinPoint[] {
-	const last = [...points].reverse().find(p => p.kind === 'end');
-	return last && last.latE6 === end.latE6 && last.lngE6 === end.lngE6 ? points : [...points, end];
+	const last = points.at(-1);
+	return last?.kind === 'end' && last.latE6 === end.latE6 && last.lngE6 === end.lngE6
+		? points
+		: [...points, end];
 }
 
-export function gpsDistanceOf(trip: Pick<LocalTrip, 'points'>): number {
+export function gpsDistanceOf(
+	trip: Pick<LocalTrip, 'points'>,
+	exact?: ReadonlyMap<string, GeoPoint>
+): number {
 	const ordered = [...trip.points].sort((a, b) => a.recordedAt.localeCompare(b.recordedAt));
-	return pathLengthM(ordered);
+	return pathLengthM(exact ? ordered.map(p => exact.get(p.clientId) ?? p) : ordered);
 }
 
 const isStatus = (error: unknown, status: number) =>
