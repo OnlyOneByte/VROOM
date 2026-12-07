@@ -136,6 +136,7 @@ src/api/expenses/__tests__/update-clear-description.test.ts
 src/api/expenses/__tests__/update-preserves-tags.test.ts
 src/api/expenses/__tests__/update-unlink-financing.test.ts
 src/api/financing/__tests__/financing-balance.property.test.ts
+src/api/financing/__tests__/financing-daily-interest.test.ts
 src/api/financing/__tests__/financing-deactivate-hook.test.ts
 src/api/financing/__tests__/financing-get-contract.test.ts
 src/api/financing/__tests__/financing-payment-schedule.test.ts

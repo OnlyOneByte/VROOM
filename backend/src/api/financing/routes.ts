@@ -26,7 +26,7 @@ import {
 } from '../../utils/validation';
 import { currencyAtCheck } from '../settings/money-scale';
 import { deactivateFinancing } from './hooks';
-import { withComputedBalance } from './repository';
+import { INTEREST_METHODS, withComputedBalance } from './repository';
 
 const routes = new Hono();
 
@@ -99,6 +99,8 @@ const baseFinancingSchema = createInsertSchema(vehicleFinancing, {
   excessMileageFee: boundedDollarsToCents('Excess mileage fee', fin.maxExcessMileageFee, (n) =>
     n.min(0)
   ).optional(),
+  interestMethod: z.enum(INTEREST_METHODS).optional(),
+  firstPaymentDate: dateInput.optional(),
 });
 
 const createFinancingSchema = baseFinancingSchema.omit({
@@ -198,6 +200,8 @@ routes.post(
         residualValue: financingData.residualValue ?? null,
         mileageLimit: financingData.mileageLimit ?? null,
         excessMileageFee: financingData.excessMileageFee ?? null,
+        interestMethod: financingData.interestMethod ?? 'monthly',
+        firstPaymentDate: financingData.firstPaymentDate ?? null,
         isActive: true,
         endDate: null,
       };

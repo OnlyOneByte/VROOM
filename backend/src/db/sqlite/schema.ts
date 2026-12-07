@@ -152,6 +152,8 @@ export const vehicleFinancing = sqliteTable(
     residualValue: integer('residual_value'),
     mileageLimit: integer('mileage_limit'),
     excessMileageFee: integer('excess_mileage_fee'),
+    interestMethod: text('interest_method').notNull().default('monthly'),
+    firstPaymentDate: integer('first_payment_date', { mode: 'timestamp' }),
     isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
     endDate: integer('end_date', { mode: 'timestamp' }),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
