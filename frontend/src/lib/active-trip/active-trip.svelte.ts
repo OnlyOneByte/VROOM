@@ -88,7 +88,14 @@ function createActiveTrip() {
 	let discardOpen = $state(false);
 	let endProblem = $state<string | null>(null);
 	let keepAwake = $state(false);
+	let startOpenedBy: string | null = null;
 	let store: TripQueueStore | null = null;
+
+	const alreadyRunning = () =>
+		appStore.addNotification({
+			type: 'info',
+			message: 'A trip is already in progress. End it before starting another.'
+		});
 	let flushing: Promise<FlushOutcome> | null = null;
 	let flushAgain = false;
 	let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -425,6 +432,7 @@ function createActiveTrip() {
 			const account = authStore.user?.id ?? null;
 			untrack(() => {
 				if (owner !== null && account !== owner) reset();
+				else if (account === null) startVehicles = null;
 			});
 		});
 		$effect(() => {
@@ -545,13 +553,19 @@ function createActiveTrip() {
 
 		async init(account: string) {
 			if (owner === account || !hasTripQueueDb()) return;
+			const opening = owner === null && startOpenedBy === account ? startVehicles : null;
 			reset();
+			startVehicles = opening;
 			owner = account;
 			const queue = tripQueueStore(account);
 			store = queue;
 			const stored = await queue.read();
 			if (queue !== store) return;
 			setTrip(stored);
+			if (this.running && startVehicles) {
+				startVehicles = null;
+				alreadyRunning();
+			}
 			if (typeof window !== 'undefined' && !listening) {
 				listening = true;
 				window.addEventListener('online', onOnline);
@@ -565,13 +579,11 @@ function createActiveTrip() {
 
 		openStart(vehicles: Vehicle[]) {
 			if (this.running) {
-				appStore.addNotification({
-					type: 'info',
-					message: 'A trip is already in progress. End it before starting another.'
-				});
+				alreadyRunning();
 				return;
 			}
 			startVehicles = vehicles;
+			startOpenedBy = authStore.user?.id ?? null;
 		},
 
 		closeStart() {
