@@ -110,6 +110,17 @@ describe('POST /api/v1/location/places', () => {
     expect((await placesFor(m.editor.request)).map((p) => p.label)).toEqual(['Editor place']);
   });
 
+  test('a name used many times nearby does not crowd out a nearer place', async () => {
+    await turnOn(ctx.authed);
+    for (let i = 0; i < 205; i++) await tagExpense(ctx.authed, 'Home', near(111));
+    await tagExpense(ctx.authed, 'Corner Fuel', near(0));
+
+    expect(await placesFor(ctx.authed)).toEqual([
+      { label: 'Corner Fuel', distanceM: 0, uses: 1 },
+      { label: 'Home', distanceM: 111, uses: 205 },
+    ]);
+  }, 60_000);
+
   test('finds places on the other side of the 180th meridian', async () => {
     await turnOn(ctx.authed);
     await tagExpense(ctx.authed, 'East side', { latE6: -17_000_000, lngE6: -179_999_700 });

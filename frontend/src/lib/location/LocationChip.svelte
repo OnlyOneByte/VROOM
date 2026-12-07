@@ -141,14 +141,14 @@
 					<Button
 						type="button"
 						variant="outline"
-						class="h-10 rounded-full px-3"
+						class="h-10 max-w-full rounded-full px-3"
 						aria-pressed={picked}
 						onclick={() => onLabel?.(place.label)}
 					>
 						{#if picked}
 							<Check class="h-4 w-4" aria-hidden="true" />
 						{/if}
-						{place.label}
+						<span class="min-w-0 truncate">{place.label}</span>
 						<span class="text-muted-foreground tabular-nums">
 							{formatShortDistance(place.distanceM, distanceUnit)}</span
 						>
