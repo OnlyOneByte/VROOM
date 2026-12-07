@@ -22,12 +22,20 @@ export interface CompareBucket {
 	computedAt: string;
 }
 
+export interface CompareGlobalBucket {
+	n: number;
+	mean: number;
+	instances: number;
+	generatedAt: string;
+}
+
 export interface CompareMetric {
 	metric: CommunityMetric;
 	status: CompareStatus;
 	unit: CompareUnit | null;
 	yours: number | null;
 	bucket: CompareBucket | null;
+	global?: CompareGlobalBucket;
 }
 
 export interface CompareResult {

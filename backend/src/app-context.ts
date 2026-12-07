@@ -4,6 +4,7 @@ import { AnalyticsQueryRepository } from './api/analytics/query-repository';
 import { AnalyticsRepository } from './api/analytics/repository';
 import { AuthProviderRepository } from './api/auth/auth-provider-repository';
 import { createLucia } from './api/auth/lucia';
+import { CommunityCollectorRepository } from './api/community/collector-repository';
 import { CommunityStatsRepository } from './api/community/repository';
 import { ExpenseRepository } from './api/expenses/repository';
 import { FinancingRepository } from './api/financing/repository';
@@ -43,6 +44,7 @@ function contextOn(asyncDb: AsyncAppDatabase, lucia: ReturnType<typeof createLuc
       analyticsInsights: new AnalyticsInsightsRepository(asyncDb, analyticsQuery),
       analyticsQuery,
       authProviders: new AuthProviderRepository(asyncDb),
+      communityCollector: new CommunityCollectorRepository(asyncDb),
       communityStats: new CommunityStatsRepository(asyncDb),
       expenses: new ExpenseRepository(asyncDb),
       financing: new FinancingRepository(asyncDb),

@@ -1027,6 +1027,25 @@ export const communityReleaseMembers = sqliteTable(
   })
 );
 
+export const communityCollector = sqliteTable('community_collector', {
+  id: integer('id').primaryKey(),
+  url: text('url').notNull(),
+  privateKey: text('private_key').notNull(),
+  keyId: text('key_id').notNull(),
+  lastCreated: integer('last_created').notNull().default(0),
+  registeredAt: integer('registered_at', { mode: 'timestamp' }),
+  nextUploadAt: integer('next_upload_at', { mode: 'timestamp' }),
+  lastUploadAt: integer('last_upload_at', { mode: 'timestamp' }),
+  lastUploadStatus: text('last_upload_status'),
+  statsEtag: text('stats_etag'),
+  statsBody: text('stats_body'),
+  statsFetchedAt: integer('stats_fetched_at', { mode: 'timestamp' }),
+  addedBy: text('added_by').references(() => users.id, { onDelete: 'set null' }),
+  registerFailures: integer('register_failures').notNull().default(0),
+  queuedAt: integer('queued_at', { mode: 'timestamp' }),
+  lastAttemptAt: integer('last_attempt_at', { mode: 'timestamp' }),
+});
+
 export const moneyUnitMigrations = sqliteTable('money_unit_migrations', {
   name: text('name').primaryKey(),
 });
@@ -1042,6 +1061,11 @@ export const serverSettings = sqliteTable('server_settings', {
   communityStatsMode: text('community_stats_mode'),
   demoGarage: integer('demo_garage', { mode: 'boolean' }),
   privateNetworkAllowlist: text('private_network_allowlist'),
+  communityCollectorEnabled: integer('community_collector_enabled', { mode: 'boolean' }),
+  communityCollectorUrl: text('community_collector_url'),
+  communityCollectorUrlBy: text('community_collector_url_by').references(() => users.id, {
+    onDelete: 'set null',
+  }),
 });
 
 export const serverInvites = sqliteTable(
@@ -1128,6 +1152,7 @@ export type NewPushSubscription = typeof pushSubscriptions.$inferInsert;
 
 export type CommunityStat = typeof communityStats.$inferSelect;
 export type NewCommunityStat = typeof communityStats.$inferInsert;
+export type CommunityCollectorState = typeof communityCollector.$inferSelect;
 
 export type CalendarFeed = typeof calendarFeeds.$inferSelect;
 

@@ -32,6 +32,12 @@ describe('audit log wording', () => {
 			'Community stats turned off, demo garage turned off'
 		);
 		expect(changed({})).toBe('Server features changed');
+		expect(changed({ communityCollector: true, communityCollectorUrlChanged: true })).toBe(
+			'Sharing with a community collector turned on, community collector address changed'
+		);
+		expect(changed({ communityCollector: false })).toBe(
+			'Sharing with a community collector turned off'
+		);
 	});
 
 	test('private network changes say how many addresses, never which', () => {

@@ -23,7 +23,12 @@ vi.mock('#lib/services/provider-api.ts', () => ({
 }));
 vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	settingsStore: {
-		settings: { locationEnabled: true, locationPrecision: 'exact', locationAutoTag: false },
+		settings: {
+			locationEnabled: true,
+			locationPrecision: 'exact',
+			locationAutoTag: false,
+			unitPreferences: { distanceUnit: 'kilometers' }
+		},
 		error: null,
 		load: vi.fn(() => Promise.resolve()),
 		ensureLoaded: vi.fn(() => Promise.resolve({ providerDefaults: {} })),

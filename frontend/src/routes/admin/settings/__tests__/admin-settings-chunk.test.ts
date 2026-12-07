@@ -21,6 +21,7 @@ vi.mock('#lib/services/admin-api.ts', () => ({
 				environment: [],
 				features: {
 					communityStats: { mode: 'local', locked: false },
+					communityCollector: { enabled: false, url: null },
 					demoGarage: { enabled: false, locked: false }
 				},
 				privateNetwork: { locked: false, narrowed: false }
