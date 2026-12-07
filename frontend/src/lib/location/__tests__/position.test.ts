@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { currentFix } from '../position.ts';
 
-const getCurrentPosition = vi.fn(
-	(ok: (position: { coords: Partial<GeolocationCoordinates> }) => void) =>
-		ok({ coords: { latitude: 1.5, longitude: 2.5, accuracy: 8 } })
+type Success = (position: { coords: Partial<GeolocationCoordinates> }) => void;
+
+const getCurrentPosition = vi.fn((ok: Success, _fail: () => void, _options: object) =>
+	ok({ coords: { latitude: 1.5, longitude: 2.5, accuracy: 8 } })
 );
 
 beforeEach(() => {
