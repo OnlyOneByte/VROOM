@@ -9,7 +9,12 @@
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card/index.ts';
 	import MoneyInput from '#lib/components/common/MoneyInput.svelte';
 	import { amountStep, formatCurrency, formatDateWith } from '#lib/utils/formatters.ts';
-	import type { Vehicle, FinancingFormErrors, FinancingPaymentConfig } from '#lib/types/index.ts';
+	import type {
+		Vehicle,
+		FinancingFormErrors,
+		FinancingPaymentConfig,
+		InterestMethod
+	} from '#lib/types/index.ts';
 	import type { DistanceUnit } from '#lib/types/settings.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
 
@@ -28,6 +33,9 @@
 			residualValue: number | undefined;
 			mileageLimit: number | undefined;
 			excessMileageFee: number | undefined;
+			interestMethod?: InterestMethod;
+			firstPaymentDate?: string;
+			lenderPayment?: number;
 		};
 		errors: FinancingFormErrors;
 		isEditMode: boolean;
@@ -57,6 +65,18 @@
 		{ value: 'finance', label: 'Loan' },
 		{ value: 'lease', label: 'Lease' }
 	] as const;
+
+	const INTEREST_METHODS = [
+		{ value: 'daily_simple', label: 'Daily (most auto loans)' },
+		{ value: 'monthly', label: 'Monthly' }
+	] as const;
+
+	const PILL_CLASS =
+		'inline-flex h-10 cursor-pointer items-center rounded-full border border-border-strong bg-surface px-4 text-sm font-semibold transition-colors has-checked:border-foreground has-checked:bg-foreground has-checked:text-background has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50';
+
+	let daily = $derived(
+		ownershipType === 'finance' && financingForm.interestMethod === 'daily_simple'
+	);
 
 	let lastKind = $state<'finance' | 'lease'>(ownershipType === 'lease' ? 'lease' : 'finance');
 	let financed = $derived(ownershipType !== 'own');
@@ -103,9 +123,7 @@
 				<legend class="mb-2 text-sm font-medium">Which one?</legend>
 				<div class="flex flex-wrap gap-2">
 					{#each KINDS as kind (kind.value)}
-						<label
-							class="inline-flex h-10 cursor-pointer items-center rounded-full border border-border-strong bg-surface px-4 text-sm font-semibold transition-colors has-checked:border-foreground has-checked:bg-foreground has-checked:text-background has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50"
-						>
+						<label class={PILL_CLASS}>
 							<input
 								type="radio"
 								name="financingKind"
@@ -181,6 +199,30 @@
 								<FormFieldError id="apr-error">{errors['apr']}</FormFieldError>
 							{/if}
 						</div>
+
+						<fieldset class="space-y-2 md:col-span-2" aria-describedby="interestMethod-hint">
+							<legend class="text-sm font-medium">How the lender charges interest</legend>
+							<div class="flex flex-wrap gap-2">
+								{#each INTEREST_METHODS as method (method.value)}
+									<label class={PILL_CLASS}>
+										<input
+											type="radio"
+											name="interestMethod"
+											class="sr-only"
+											value={method.value}
+											checked={financingForm.interestMethod === method.value}
+											onchange={() => (financingForm.interestMethod = method.value)}
+										/>
+										{method.label}
+									</label>
+								{/each}
+							</div>
+							<p id="interestMethod-hint" class="text-sm text-muted-foreground">
+								{daily
+									? 'Interest builds up each day from the funding date, so paying early saves interest.'
+									: 'One month of interest per payment. Check your loan contract if you are not sure.'}
+							</p>
+						</fieldset>
 					{/if}
 
 					<div class="space-y-2">
@@ -214,7 +256,7 @@
 					</div>
 
 					<div class="space-y-2">
-						<Label for="startDate">Start date</Label>
+						<Label for="startDate">{daily ? 'Funding date' : 'Start date'}</Label>
 						<DatePicker
 							id="startDate"
 							bind:value={financingForm.startDate}
@@ -226,6 +268,24 @@
 							<FormFieldError id="startDate-error">{errors['startDate']}</FormFieldError>
 						{/if}
 					</div>
+
+					{#if daily}
+						<div class="space-y-2">
+							<Label for="firstPaymentDate">First payment due</Label>
+							<DatePicker
+								id="firstPaymentDate"
+								bind:value={financingForm.firstPaymentDate}
+								placeholder="Select first due date"
+								aria-invalid={!!errors['firstPaymentDate']}
+								aria-describedby={errors['firstPaymentDate'] ? 'firstPaymentDate-error' : undefined}
+							/>
+							{#if errors['firstPaymentDate']}
+								<FormFieldError id="firstPaymentDate-error">
+									{errors['firstPaymentDate']}
+								</FormFieldError>
+							{/if}
+						</div>
+					{/if}
 
 					<div class="space-y-2">
 						<Label for="dayOfMonth">Payment day of the month</Label>
@@ -246,6 +306,24 @@
 							</Select.Content>
 						</Select.Root>
 					</div>
+
+					{#if ownershipType === 'finance'}
+						<div class="space-y-2">
+							<Label for="lenderPayment">
+								Payment from your lender <span class="font-normal text-muted-foreground">
+									(optional)
+								</span>
+							</Label>
+							<MoneyInput
+								id="lenderPayment"
+								bind:value={financingForm.lenderPayment}
+								aria-describedby="lenderPayment-hint"
+							/>
+							<p id="lenderPayment-hint" class="text-sm text-muted-foreground">
+								Use the amount on your lender's statement if it differs from the calculated one
+							</p>
+						</div>
+					{/if}
 
 					{#if ownershipType === 'lease'}
 						<div class="space-y-2">

@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import type { Vehicle, VehicleFinancing } from '#lib/types/index.ts';
+import { loanPayment } from '#lib/utils/financing-calculations.ts';
+import { toDateInputValue } from '#lib/utils/formatters.ts';
 import VehicleForm from '../VehicleForm.svelte';
 
 vi.mock('$app/navigation', () => ({
@@ -41,12 +43,14 @@ const VEHICLE = {
 	updatedAt: '2024-01-01T00:00:00.000Z'
 } as unknown as Vehicle;
 
+let loaded: VehicleFinancing = FINANCING;
+
 const createFinancing = vi.fn((..._args: unknown[]) => Promise.resolve({}));
 
 vi.mock('#lib/services/vehicle-api.ts', () => ({
 	vehicleApi: {
 		getVehicle: () => Promise.resolve({ ...VEHICLE }),
-		getFinancing: () => Promise.resolve({ ...FINANCING }),
+		getFinancing: () => Promise.resolve({ ...loaded }),
 		updateVehicle: () => Promise.resolve({ ...VEHICLE }),
 		createVehicle: () => Promise.resolve({ ...VEHICLE }),
 		createFinancing: (...args: unknown[]) => createFinancing(...args)
@@ -98,5 +102,57 @@ describe('VehicleForm loan payment on edit', () => {
 			await screen.findByText('Updated loan calculation preview');
 		});
 		expect(saved.paymentAmount).toBe(333.33);
+	});
+
+	test('a payment from the lender is saved instead of the calculated one', async () => {
+		const saved = await saveEditedVehicle(async () => {
+			await fireEvent.input(screen.getByLabelText(/Original loan amount/), {
+				target: { value: '30000' }
+			});
+			await fireEvent.input(screen.getByLabelText(/Payment from your lender/), {
+				target: { value: '555.55' }
+			});
+		});
+		expect(saved.paymentAmount).toBe(555.55);
+	});
+
+	test('an existing loan saved without a method stays monthly', async () => {
+		render(VehicleForm, { props: { vehicleId: 'v1' } });
+		await screen.findByDisplayValue('Bank of America');
+		expect(screen.getByRole('radio', { name: 'Monthly' })).toBeChecked();
+		expect(screen.queryByText('First payment due')).toBeNull();
+	});
+
+	test('a daily interest loan keeps its method and first due date and uses the daily payment', async () => {
+		loaded = {
+			...FINANCING,
+			interestMethod: 'daily_simple',
+			firstPaymentDate: '2020-04-15T12:00:00.000Z'
+		};
+		try {
+			const saved = await saveEditedVehicle(async () => {
+				expect(screen.getByText('Funding date')).toBeInTheDocument();
+				expect(screen.getByText('First payment due')).toBeInTheDocument();
+				await fireEvent.input(screen.getByLabelText(/Original loan amount/), {
+					target: { value: '30000' }
+				});
+				await screen.findByText('Updated loan calculation preview');
+			});
+			expect(saved.interestMethod).toBe('daily_simple');
+			const firstDue = toDateInputValue(loaded.firstPaymentDate ?? '');
+			expect(toDateInputValue(saved.firstPaymentDate ?? '')).toBe(firstDue);
+			expect(saved.paymentAmount).toBe(
+				loanPayment({
+					principal: 30_000,
+					apr: 4.5,
+					termMonths: 60,
+					interestMethod: 'daily_simple',
+					startDate: toDateInputValue(loaded.startDate),
+					firstPaymentDate: firstDue
+				})
+			);
+		} finally {
+			loaded = FINANCING;
+		}
 	});
 });

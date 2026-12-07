@@ -1,5 +1,10 @@
 import { maxVehicleYear, VEHICLE_LIMITS } from '#lib/constants/limits.ts';
-import type { VehicleFormData, VehicleFormErrors, FinancingFormErrors } from '#lib/types/index.ts';
+import type {
+	VehicleFormData,
+	VehicleFormErrors,
+	FinancingFormErrors,
+	InterestMethod
+} from '#lib/types/index.ts';
 
 interface FinancingFormData {
 	financingType: 'loan' | 'lease' | 'own';
@@ -9,6 +14,8 @@ interface FinancingFormData {
 	termMonths: number;
 	startDate: string | undefined;
 	paymentAmount: number;
+	interestMethod?: InterestMethod;
+	firstPaymentDate?: string;
 }
 
 export function validateVehicleFields(vehicleForm: VehicleFormData): VehicleFormErrors {
@@ -71,6 +78,16 @@ export function validateFinancingFields(
 			errors['apr'] = 'APR is required';
 		} else if (financingForm.apr < 0 || financingForm.apr > 50) {
 			errors['apr'] = 'APR must be between 0% and 50%';
+		}
+		if (financingForm.interestMethod === 'daily_simple') {
+			if (!financingForm.firstPaymentDate) {
+				errors['firstPaymentDate'] = 'First payment date is required for daily interest';
+			} else if (
+				financingForm.startDate &&
+				financingForm.firstPaymentDate <= financingForm.startDate
+			) {
+				errors['firstPaymentDate'] = 'First payment must be after the funding date';
+			}
 		}
 	}
 
