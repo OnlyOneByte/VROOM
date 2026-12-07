@@ -67,7 +67,9 @@ A green build is the floor, not "done".
    `src/api/sync/__tests__/backup-table-coverage.test.ts` (account identity, sessions,
    encrypted provider credentials, per-device push subscriptions, and the server-wide
    community stats aggregate and its refresh time, which are rebuilt daily and would import
-   a foreign population if restored on another server, and the roles, role assignments and
+   a foreign population if restored on another server, the community collector key and its
+   cached stats file, which identify this server to the collector and would let a restored copy
+   on another server speak for it, and the roles, role assignments and
    overrides, since a restore must never grant access: restored shares re-create theirs, the
    sharing notifications, which describe other people's shares on this server, and
    the driver fill-in batches, which only serve undo while entries keep their drivers, and the

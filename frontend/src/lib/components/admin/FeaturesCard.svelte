@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Switch } from '#lib/components/ui/switch/index.ts';
+	import CommunityCollectorSetting from '#lib/components/admin/CommunityCollectorSetting.svelte';
 	import { adminApi, type ServerFeatures } from '#lib/services/admin-api.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
@@ -91,6 +92,7 @@
 			saving === 'communityStats',
 			setCommunity
 		)}
+		<CommunityCollectorSetting {features} {canChange} {onChange} />
 		{@render row(
 			'feature-demo-garage',
 			'Demo garage',

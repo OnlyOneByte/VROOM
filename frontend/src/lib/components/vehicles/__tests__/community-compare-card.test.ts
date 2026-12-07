@@ -430,3 +430,40 @@ describe('CommunityCompareCard', () => {
 		expect(await screen.findByText('Is this a Honda Civic?')).toBeInTheDocument();
 	});
 });
+
+describe('CommunityCompareCard with figures from all servers', () => {
+	const GLOBAL = { n: 340, mean: 32.4, instances: 6, generatedAt: '2026-12-07T03:00:00.000Z' };
+
+	test('shows the all-servers figure in the same units next to the local one', async () => {
+		compare.mockResolvedValue(data({ ...OK_EFFICIENCY, global: GLOBAL }));
+		await mount();
+		const line = screen.getByTestId('community-compare-efficiency-global');
+		expect(line).toHaveTextContent('All servers 32.4 mi/gal · 6 servers, about 340 owners');
+		expect(screen.getByTestId('community-compare-global-note')).toBeInTheDocument();
+	});
+
+	test('still shows it when this server has too few owners for the group', async () => {
+		compare.mockResolvedValue(
+			data(
+				metric('efficiency', {
+					status: 'too_few',
+					unit: 'distance_per_volume',
+					yours: 34,
+					global: { ...GLOBAL, instances: 3 }
+				})
+			)
+		);
+		await mount();
+		expect(screen.getByText('Not enough owners yet.')).toBeInTheDocument();
+		expect(screen.getByTestId('community-compare-efficiency-global')).toHaveTextContent(
+			'3 servers, about 340 owners'
+		);
+	});
+
+	test('says nothing about other servers when there is no shared figure', async () => {
+		compare.mockResolvedValue(data(OK_EFFICIENCY));
+		await mount();
+		expect(screen.queryByTestId('community-compare-efficiency-global')).toBeNull();
+		expect(screen.queryByTestId('community-compare-global-note')).toBeNull();
+	});
+});

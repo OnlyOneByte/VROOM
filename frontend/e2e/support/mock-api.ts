@@ -342,6 +342,7 @@ export async function mockServerAdmin(page: Page) {
 	);
 	let features = {
 		communityStats: { mode: 'local', locked: true },
+		communityCollector: { enabled: false, url: null as string | null },
 		demoGarage: { enabled: false, locked: false }
 	};
 	let privateNetwork: { locked: boolean; narrowed: boolean; entries?: string[] } = {
