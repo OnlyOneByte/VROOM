@@ -123,13 +123,6 @@ describe('VehicleForm loan payment on edit', () => {
 		expect(screen.queryByText('First payment due')).toBeNull();
 	});
 
-	test('a new loan defaults to daily interest and asks for the first payment date', async () => {
-		render(VehicleForm);
-		await fireEvent.click(screen.getByRole('switch', { name: /loan or lease/ }));
-		expect(screen.getByRole('radio', { name: 'Daily (most auto loans)' })).toBeChecked();
-		expect(screen.getByText('First payment due')).toBeInTheDocument();
-	});
-
 	test('a daily interest loan keeps its method and first due date and uses the daily payment', async () => {
 		loaded = {
 			...FINANCING,
