@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "4e487dde-3488-465f-bcfd-d68cc94c9167",
+  "id": "9d4862cf-7ed3-4953-8673-cce6541a3ae0",
   "prevId": "7cc0cdb8-6199-49ea-8ac1-478da7627fd7",
   "tables": {
     "account_events": {
@@ -291,101 +291,6 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "community_collector": {
-      "name": "community_collector",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "integer",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "url": {
-          "name": "url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "private_key": {
-          "name": "private_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "key_id": {
-          "name": "key_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "last_created": {
-          "name": "last_created",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "registered_at": {
-          "name": "registered_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "next_upload_at": {
-          "name": "next_upload_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "last_upload_at": {
-          "name": "last_upload_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "last_upload_status": {
-          "name": "last_upload_status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "stats_etag": {
-          "name": "stats_etag",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "stats_body": {
-          "name": "stats_body",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "stats_fetched_at": {
-          "name": "stats_fetched_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
@@ -3072,20 +2977,6 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "community_collector_enabled": {
-          "name": "community_collector_enabled",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "community_collector_url": {
-          "name": "community_collector_url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         }
       },
       "indexes": {},
@@ -4095,6 +3986,14 @@
           "notNull": false,
           "autoincrement": false,
           "default": 90
+        },
+        "checkin_settings": {
+          "name": "checkin_settings",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'{\"intervalMin\":5,\"distanceM\":1000,\"wakeLock\":false}'"
         },
         "created_at": {
           "name": "created_at",

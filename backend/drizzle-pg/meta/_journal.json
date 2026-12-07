@@ -180,15 +180,22 @@
     {
       "idx": 25,
       "version": "7",
-      "when": 1796665326223,
-      "tag": "0025_community_collector",
+      "when": 1796663353908,
+      "tag": "0025_checkin_settings",
       "breakpoints": true
     },
     {
       "idx": 26,
       "version": "7",
-      "when": 1796671240329,
-      "tag": "0026_community_collector_owner",
+      "when": 1796673826753,
+      "tag": "0026_community_collector",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796673838646,
+      "tag": "0027_community_collector_owner",
       "breakpoints": true
     }
   ]

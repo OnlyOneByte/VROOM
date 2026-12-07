@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "4b095c94-d37e-4878-b4b2-e89552b8d7ea",
-  "prevId": "4e487dde-3488-465f-bcfd-d68cc94c9167",
+  "id": "dd5f3f2b-06f6-4b4a-82b1-672797cf860d",
+  "prevId": "9d4862cf-7ed3-4953-8673-cce6541a3ae0",
   "tables": {
     "account_events": {
       "name": "account_events",
@@ -382,53 +382,10 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "added_by": {
-          "name": "added_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "register_failures": {
-          "name": "register_failures",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "queued_at": {
-          "name": "queued_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "last_attempt_at": {
-          "name": "last_attempt_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         }
       },
       "indexes": {},
-      "foreignKeys": {
-        "community_collector_added_by_users_id_fk": {
-          "name": "community_collector_added_by_users_id_fk",
-          "tableFrom": "community_collector",
-          "tableTo": "users",
-          "columnsFrom": [
-            "added_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
@@ -3129,13 +3086,6 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "community_collector_url_by": {
-          "name": "community_collector_url_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         }
       },
       "indexes": {},
@@ -3146,19 +3096,6 @@
           "tableTo": "users",
           "columnsFrom": [
             "updated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "server_settings_community_collector_url_by_users_id_fk": {
-          "name": "server_settings_community_collector_url_by_users_id_fk",
-          "tableFrom": "server_settings",
-          "tableTo": "users",
-          "columnsFrom": [
-            "community_collector_url_by"
           ],
           "columnsTo": [
             "id"
@@ -4158,6 +4095,14 @@
           "notNull": false,
           "autoincrement": false,
           "default": 90
+        },
+        "checkin_settings": {
+          "name": "checkin_settings",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'{\"intervalMin\":5,\"distanceM\":1000,\"wakeLock\":false}'"
         },
         "created_at": {
           "name": "created_at",

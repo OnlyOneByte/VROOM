@@ -91,7 +91,7 @@ function createActiveTrip() {
 
 	function setTrip(next: LocalTrip | null) {
 		trip = next;
-		if (!next?.points.length) exact.clear();
+		if (!next?.points.length || next.discarded) exact.clear();
 		clearInterval(tickTimer);
 		tickTimer = undefined;
 		if (next && !next.end && typeof window !== 'undefined') {
@@ -102,9 +102,10 @@ function createActiveTrip() {
 	}
 
 	async function write(change: (stored: LocalTrip | null) => LocalTrip | null | undefined) {
-		if (!store) throw new Error('No signed-in account');
-		const next = await store.update(change);
-		setTrip(next);
+		const queue = store;
+		if (!queue) throw new Error('No signed-in account');
+		const next = await queue.update(change);
+		if (queue === store) setTrip(next);
 		return next;
 	}
 
@@ -283,11 +284,13 @@ function createActiveTrip() {
 	function onVisible() {
 		if (document.visibilityState !== 'visible') return;
 		if (keepAwake && (!wakeLock || wakeLock.released)) void setKeepAwake(true);
-		if (store)
-			void store
-				.read()
-				.then(setTrip)
-				.then(() => flush());
+		const queue = store;
+		if (!queue) return;
+		void queue.read().then(next => {
+			if (queue !== store) return;
+			setTrip(next);
+			return flush();
+		});
 	}
 
 	return {
