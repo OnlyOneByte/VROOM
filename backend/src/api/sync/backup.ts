@@ -448,7 +448,10 @@ export function backupFilePrefix(userId: string): string {
 }
 
 function savedTripCheckins(userId: string): SQL {
-  return sql`${tripCheckins.tripId} in (select ${trips.id} from ${trips} where ${eq(trips.userId, userId)})`;
+  return and(
+    eq(tripCheckins.userId, userId),
+    sql`exists (select 1 from ${trips} where ${trips.id} = ${tripCheckins.tripId} and ${trips.vehicleId} = ${tripCheckins.vehicleId} and ${eq(trips.userId, userId)})`
+  ) as SQL;
 }
 
 function isOwnBackup(name: string, userId: string): boolean {

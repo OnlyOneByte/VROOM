@@ -30,6 +30,7 @@ import {
   reminderVehicles,
   syncState,
   tripCheckins,
+  tripDrafts,
   trips,
   userPreferences,
   userProviders,
@@ -877,11 +878,21 @@ class RestoreService {
       odometerRows,
       ownCar
     );
+    const draftIds = await this.mineAmong(
+      tx,
+      tripDrafts,
+      tripDrafts.id,
+      tripDrafts.userId,
+      (data.trips ?? []).map((row) => String(row.id)),
+      () => true
+    );
     const addedTrips = await insert(
       trips,
       located(
         this.keepMemberAuthors(
-          gate(this.stampUserId(data.trips, userId), driven),
+          gate(this.stampUserId(data.trips, userId), driven).filter(
+            (row) => !draftIds.has(String(row.id))
+          ),
           consentedShares,
           (row) => [String(row.vehicleId)]
         ),
@@ -893,9 +904,8 @@ class RestoreService {
       tripCheckins,
       located(
         this.keepMemberAuthors(
-          gate(
-            this.stampUserId(data.tripCheckins, userId),
-            (row) => onCar(row) && restoredTrips.has(String(row.tripId))
+          gate(this.stampUserId(data.tripCheckins, userId), onCar).filter((row) =>
+            restoredTrips.has(String(row.tripId))
           ),
           consentedShares,
           (row) => [String(row.vehicleId)]

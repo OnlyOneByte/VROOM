@@ -75,9 +75,9 @@ export async function startDraft(db: AsyncHandle, start: DraftStart): Promise<Tr
 }
 
 function replayedDraftId(ownerId: string, actorId: string, clientId: string): string {
-  const digest = new Bun.CryptoHasher('sha256')
-    .update(`${ownerId}\n${actorId}\n${clientId}`)
-    .digest('hex');
+  const input =
+    actorId === ownerId ? `${ownerId}\n${clientId}` : JSON.stringify([ownerId, actorId, clientId]);
+  const digest = new Bun.CryptoHasher('sha256').update(input).digest('hex');
   return `d${digest.slice(0, 23)}`;
 }
 

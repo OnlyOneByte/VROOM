@@ -110,7 +110,10 @@ still in progress are left out, as the trip in progress is. Older backups lack t
 
 - Validation refuses a check-in whose trip isn't in the backup on the same car, and a repeated
   `clientId` within one trip.
-- Restore adds check-ins only for trips the same restore added, on cars the restore kept.
+- The export takes a check-in only when it belongs to the account and its trip is one of the
+  account's trips on the same car. Matching the trip id alone is not enough.
+- Restore adds check-ins only for trips the same restore added, on cars the restore kept, in both
+  modes. A backup trip whose id is a trip in progress is not restored.
 - Points are rounded to the account's current location precision. While the account's location
   is off, no check-ins are restored, and the trips come back without their points.
 - The frozen `fixtures/backup-3.3.0-checkins/` fixture pins this format

@@ -262,10 +262,12 @@ describe.skipIf(!ON_POSTGRES)('the one-statement backup read', () => {
       year: 2021,
     });
     expect(otherCar.status).toBe(201);
-    const leaks = await seedAnotherAccount(
-      member.id,
-      ((await otherCar.json()) as { data: { id: string } }).data.id
-    );
+    const otherCarId = ((await otherCar.json()) as { data: { id: string } }).data.id;
+    const leaks = await seedAnotherAccount(member.id, otherCarId);
+    await db
+      .insert(tripCheckins)
+      .values(checkinOn(tripId, otherCarId, member.id, 'leak-same-trip-id'));
+    leaks.push('leak-same-trip-id');
     const unnamed = await createInvitee(ctx, 'backup-unnamed');
     await ctx.sql.run(
       "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status) VALUES (?, ?, ?, ?, 'viewer', 'accepted')",

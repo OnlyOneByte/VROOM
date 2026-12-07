@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { appContext } from '../../../app-context';
+import { tripCheckins } from '../../../db/schema';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
+import { createInvitee } from '../../../test-helpers/invitee';
 import { ZipArchive } from '../../../test-helpers/zip-archive';
 import { backupService } from '../backup';
 import { restoreService } from '../restore';
@@ -82,6 +85,64 @@ describe('the frozen 3.3.0 backup fixture with trip check-ins', () => {
     expect(new ZipArchive(exported).readAsText('trip_checkins.csv')).toContain('chk-2');
     await restore(exported);
     expect((await checkins()).map((row) => row.id)).toEqual(['chk-1', 'chk-2']);
+  });
+
+  test('an export leaves out another account’s check-ins that carry one of its trip ids', async () => {
+    expect((await settings({ locationEnabled: true })).status).toBe(200);
+    await restore(fixtureZip());
+    const other = await createInvitee(ctx, 'checkins-other');
+    const car = await other.request('POST', '/api/v1/vehicles', {
+      make: 'Other',
+      model: 'Car',
+      year: 2020,
+    });
+    const carId = ((await car.json()) as { data: { id: string } }).data.id;
+    await appContext()
+      .asyncDb.insert(tripCheckins)
+      .values({
+        id: 'chk-other',
+        tripId: 'trip-1',
+        vehicleId: carId,
+        userId: other.id,
+        recordedAt: new Date('2024-06-01T12:00:00Z'),
+        latE6: 1,
+        lngE6: 1,
+        locPrecision: 'exact',
+        kind: 'auto',
+      });
+    const exported = await backupService.exportAsZip(ctx.user.id);
+    expect(new ZipArchive(exported).readAsText('trip_checkins.csv')).not.toContain('chk-other');
+  });
+
+  test('a backup trip with the id of a trip in progress is not restored, nor are its check-ins', async () => {
+    expect((await settings({ locationEnabled: true })).status).toBe(200);
+    const other = await createInvitee(ctx, 'checkins-driver');
+    const car = await other.request('POST', '/api/v1/vehicles', {
+      make: 'Other',
+      model: 'Car',
+      year: 2020,
+    });
+    const carId = ((await car.json()) as { data: { id: string } }).data.id;
+    const started = await other.request('POST', '/api/v1/trips/active', {
+      vehicleId: carId,
+      startOdometer: 10,
+      purpose: 'business',
+      startedAt: '2024-06-01T09:00:00.000Z',
+    });
+    expect(started.status).toBe(201);
+    const draftId = ((await started.json()) as { data: { id: string } }).data.id;
+    const result = await restore(
+      fixtureZip((_, content) => content.replaceAll('"trip-1"', `"${draftId}"`))
+    );
+    expect(result.imported?.trips).toBe(0);
+    expect(result.imported?.tripCheckins).toBe(0);
+    const ended = await other.request('POST', `/api/v1/trips/active/${draftId}/end`, {
+      vehicleId: carId,
+      endOdometer: 20,
+      tripDate: '2024-06-01T12:00:00.000Z',
+      endedAt: '2024-06-01T10:00:00.000Z',
+    });
+    expect(ended.status).toBe(201);
   });
 
   test('a check-in on a trip that is not in the backup is refused before anything is wiped', async () => {
