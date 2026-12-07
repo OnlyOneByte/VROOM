@@ -36,7 +36,7 @@
 	import HeroFigure from '#lib/components/common/hero-figure.svelte';
 	import NoVehiclesEmptyState from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import PageHeader from '#lib/components/common/page-header.svelte';
-	import TripForm from '#lib/components/trips/TripForm.svelte';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 
 	let isLoading = $state(true);
 	let loadError = $state<string | null>(null);
@@ -87,15 +87,22 @@
 		}
 	}
 
-	function openCreate() {
-		editingTrip = null;
-		formOpen = true;
+	const tripForm = lazyChunk(
+		() => import('#lib/components/trips/TripForm.svelte'),
+		"Couldn't open the trip form"
+	);
+	let formLoaded = $state(false);
+
+	function openForm(trip: Trip | null) {
+		tripForm.open(() => {
+			editingTrip = trip;
+			formLoaded = true;
+			formOpen = true;
+		});
 	}
 
-	function openEdit(trip: Trip) {
-		editingTrip = trip;
-		formOpen = true;
-	}
+	const openCreate = () => openForm(null);
+	const openEdit = (trip: Trip) => openForm(trip);
 
 	let deleteTarget = $state<Trip | null>(null);
 	let deleteOpen = $state(false);
@@ -399,7 +406,11 @@
 		</Card.Root>
 	{/if}
 
-	<TripForm bind:open={formOpen} vehicles={loggable} trip={editingTrip} onSaved={load} />
+	{#if formLoaded}
+		{#await tripForm.promise then { default: TripForm }}
+			<TripForm bind:open={formOpen} vehicles={loggable} trip={editingTrip} onSaved={load} />
+		{:catch}{/await}
+	{/if}
 
 	<ConfirmDialog
 		bind:open={deleteOpen}
