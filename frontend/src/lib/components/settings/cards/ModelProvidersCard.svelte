@@ -17,7 +17,7 @@
 		CardTitle
 	} from '#lib/components/ui/card/index.ts';
 	import { providerApi } from '#lib/services/provider-api.ts';
-	import { settingsApi } from '#lib/services/settings-api.ts';
+	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import ProviderHealth from '#lib/components/settings/ProviderHealth.svelte';
 	import ProviderStatusBadge from '#lib/components/settings/ProviderStatusBadge.svelte';
 	import { appStore } from '#lib/stores/app.svelte.ts';
@@ -137,7 +137,7 @@
 		savingDefaultId = p.id;
 		const row = trigger.closest<HTMLElement>('[data-choice-row]');
 		try {
-			await settingsApi.updateSettings({ providerDefaults: { [copy.capability]: p.id } });
+			await settingsStore.update({ providerDefaults: { [copy.capability]: p.id } });
 			savedDefaultId = p.id;
 			defaultsUnknown = false;
 			const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -160,7 +160,7 @@
 			const [list, , settings] = await Promise.all([
 				providerApi.getProviders(domain),
 				providerCatalog.ensureLoaded(),
-				settingsApi.getSettings().catch(() => null)
+				settingsStore.ensureLoaded().catch(() => null)
 			]);
 			providers = list;
 			defaultsUnknown = settings === null;
