@@ -603,13 +603,16 @@ export function dailySimplePayment(
 	const start = dayNumber(startDate);
 	const dueDays = Array.from({ length: termMonths }, (_, k) => monthsAfter(firstPaymentDate, k));
 	const balanceAfter = (payment: number) => {
-		let balance = principal;
+		let owed = principal;
+		let unpaid = 0;
 		let previous = start;
 		for (const due of dueDays) {
-			balance += balance * dailyRate * Math.max(0, due - previous) - payment;
+			const interest = unpaid + owed * dailyRate * Math.max(0, due - previous);
+			unpaid = Math.max(0, interest - payment);
+			owed -= Math.max(0, payment - interest);
 			previous = Math.max(previous, due);
 		}
-		return balance;
+		return owed + unpaid;
 	};
 	let low = 0;
 	let high = principal * (1 + dailyRate * DAYS_PER_YEAR) * 2;

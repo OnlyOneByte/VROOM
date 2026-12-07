@@ -27,6 +27,19 @@ describe('loanPayment', () => {
 		);
 	});
 
+	test('interest left unpaid by a long first period carries forward without earning interest', () => {
+		expect(
+			loanPayment({
+				principal: 10_000,
+				apr: 36.5,
+				termMonths: 12,
+				interestMethod: 'daily_simple',
+				startDate: '2025-01-01',
+				firstPaymentDate: '2026-02-05'
+			})
+		).toBe(1353.55);
+	});
+
 	test('daily interest without a first due date falls back to the annuity payment', () => {
 		expect(loanPayment({ ...TERMS, interestMethod: 'daily_simple', startDate: '2026-01-03' })).toBe(
 			579.98

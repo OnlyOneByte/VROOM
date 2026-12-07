@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import type { Vehicle, VehicleFinancing } from '#lib/types/index.ts';
 import { loanPayment } from '#lib/utils/financing-calculations.ts';
+import { toDateInputValue } from '#lib/utils/formatters.ts';
 import VehicleForm from '../VehicleForm.svelte';
 
 vi.mock('$app/navigation', () => ({
@@ -131,15 +132,16 @@ describe('VehicleForm loan payment on edit', () => {
 				await screen.findByText('Updated loan calculation preview');
 			});
 			expect(saved.interestMethod).toBe('daily_simple');
-			expect(saved.firstPaymentDate?.slice(0, 10)).toBe('2020-04-15');
+			const firstDue = toDateInputValue(loaded.firstPaymentDate ?? '');
+			expect(toDateInputValue(saved.firstPaymentDate ?? '')).toBe(firstDue);
 			expect(saved.paymentAmount).toBe(
 				loanPayment({
 					principal: 30_000,
 					apr: 4.5,
 					termMonths: 60,
 					interestMethod: 'daily_simple',
-					startDate: '2020-03-15',
-					firstPaymentDate: '2020-04-15'
+					startDate: toDateInputValue(loaded.startDate),
+					firstPaymentDate: firstDue
 				})
 			);
 		} finally {
