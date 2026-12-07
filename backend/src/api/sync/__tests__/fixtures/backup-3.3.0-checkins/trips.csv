@@ -1,0 +1,2 @@
+"id","vehicleId","userId","startOdometer","endOdometer","purpose","tripDate","startLocation","endLocation","note","driverId","createdBy","startLatE6","startLngE6","endLatE6","endLngE6","locPrecision","gpsDistanceM","startedAt","endedAt","createdAt","updatedAt"
+"trip-1","veh-1","test-user-1","1000","1042","business","2026-12-06T12:00:00.000Z","Home","Office",,,,"47606234","-122332178","47611234","-122332178","exact","40500","2026-12-06T09:00:00.000Z","2026-12-06T10:30:00.000Z",,

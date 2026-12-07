@@ -3,7 +3,7 @@ import { appContext, repos } from '../../app-context';
 import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import type { TripDraft } from '../../db/schema';
 import { ForbiddenError, NotFoundError, ValidationError } from '../../errors';
-import { changeTracker, requireAuth } from '../../middleware';
+import { changeTracker, markNothingChanged, requireAuth } from '../../middleware';
 import {
   authoredBy,
   authorize,
@@ -123,7 +123,7 @@ async function endedByAnotherRequest(
   error: unknown
 ): Promise<Response> {
   const response = await alreadyEnded(c, id, vehicleId, error);
-  logger.info('Trip end lost a race with another end of the same trip', {
+  logger.warn('Trip end lost a race with another end of the same trip', {
     tripId: id,
     error: error instanceof Error ? error.message : String(error),
   });
@@ -209,6 +209,7 @@ routes.post(
       const found = draft ?? (await sqliteDraftState(db, id, vehicleId, actorId));
       if (found === 'missing') throw new NotFoundError('Trip in progress');
       if (found === 'other') throw new ForbiddenError();
+      markNothingChanged(c);
     }
     return c.json({ success: true, data: { saved } });
   }

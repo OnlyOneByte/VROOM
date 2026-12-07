@@ -48,7 +48,9 @@ export async function startDraft(db: AsyncHandle, start: DraftStart): Promise<Tr
       startLngE6: start.startLngE6,
     }),
   };
-  const id = start.clientId ? replayedDraftId(start.ownerId, start.clientId) : createId();
+  const id = start.clientId
+    ? replayedDraftId(start.ownerId, start.actorId, start.clientId)
+    : createId();
   const insert = insertSelect(
     tripDrafts,
     { ...values, id },
@@ -72,8 +74,10 @@ export async function startDraft(db: AsyncHandle, start: DraftStart): Promise<Tr
   throw new ConflictError(TRIP_RUNNING_MESSAGE);
 }
 
-function replayedDraftId(ownerId: string, clientId: string): string {
-  const digest = new Bun.CryptoHasher('sha256').update(`${ownerId}\n${clientId}`).digest('hex');
+function replayedDraftId(ownerId: string, actorId: string, clientId: string): string {
+  const input =
+    actorId === ownerId ? `${ownerId}\n${clientId}` : JSON.stringify([ownerId, actorId, clientId]);
+  const digest = new Bun.CryptoHasher('sha256').update(input).digest('hex');
   return `d${digest.slice(0, 23)}`;
 }
 

@@ -92,7 +92,7 @@ describe('backup download with photos', () => {
     }
 
     const metadata = JSON.parse(Buffer.from(files.get('metadata.json') ?? []).toString('utf-8'));
-    expect(metadata.version).toBe('3.2.0');
+    expect(metadata.version).toBe('3.3.0');
     expect(metadata.photosLeftOut).toEqual({ overBudget: 0, unreadable: 0 });
     const manifest = new Map((metadata.photoFiles as BackupPhotoFile[]).map((f) => [f.photoId, f]));
     expect(manifest.get('photo-receipt')).toEqual({
@@ -122,7 +122,7 @@ describe('backup download with photos', () => {
     expect([...files.keys()].some((name) => name.startsWith('photos/'))).toBe(false);
     const metadata = JSON.parse(Buffer.from(files.get('metadata.json') ?? []).toString('utf-8'));
     expect(metadata.photoFiles).toBeUndefined();
-    expect(metadata.version).toBe('3.2.0');
+    expect(metadata.version).toBe('3.3.0');
   });
 
   test('no export file is left on disk, whether the body is read or the request never wants one', async () => {

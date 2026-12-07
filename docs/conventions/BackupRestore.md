@@ -25,7 +25,7 @@ Branches key on Drizzle's runtime `columnType`, each set listing both SQLite and
 ## Backup Versions
 
 `metadata.version` records the format a backup was written in (`CONFIG.backup.currentVersion`,
-`3.2.0` today), and restore keeps it as written. `backupVersionError` in `backup.ts` accepts any
+`3.3.0` today), and restore keeps it as written. `backupVersionError` in `backup.ts` accepts any
 older version, and the current major with a minor at or below the current one. It refuses a newer
 major or minor with a message telling the user to update VROOM, and a version that isn't a number.
 
@@ -102,6 +102,23 @@ restored photos that have no `photo_refs` row and uploads them in the background
 default provider for each category (`GET /sync/restore/photos` reports progress). The frozen
 `fixtures/backup-3.2.0-photos/` fixture pins this format and its photo restore.
 
+## Trip Check-ins in a Backup
+
+`3.3.0` adds `trip_checkins.csv`: the check-ins of the user's saved trips. Check-ins of a trip
+still in progress are left out, as the trip in progress is. Older backups lack the file, and a
+`3.3.0` backup restores on its own, so `BACKUP_UPGRADE_STEPS` gains no step.
+
+- Validation refuses a check-in whose trip isn't in the backup on the same car, and a repeated
+  `clientId` within one trip.
+- The export takes a check-in only when it belongs to the account and its trip is one of the
+  account's trips on the same car. Matching the trip id alone is not enough.
+- Restore adds check-ins only for trips the same restore added, on cars the restore kept, in both
+  modes. A backup trip whose id is a trip in progress is not restored.
+- Points are rounded to the account's current location precision. While the account's location
+  is off, no check-ins are restored, and the trips come back without their points.
+- The frozen `fixtures/backup-3.3.0-checkins/` fixture pins this format
+  (`backup-checkins-fixture.test.ts`).
+
 ## Validation Pipeline
 
 1. `parseZipBackup` — compression-ratio and uncompressed-size guards over the entries it inflates
@@ -150,7 +167,8 @@ deliberately bare `createInsertSchema(table)`, so both restore paths share one c
 2. `ParsedBackupData` in `backend/src/types.ts`, and an `ImportSummary` count in `restore.ts`.
 3. `createBackup` query, `insertBackupData` insert (FK parents first), `deleteUserData` delete.
 4. `SHEET_HEADERS` in `google-sheets-service.ts` — hand-maintained, unlike the schema-derived CSV
-   columns; a missing header silently drops the column from a Sheets backup.
+   columns; a missing header silently drops the column from a Sheets backup. Add its tab to the
+   end of `SHEET_TABS`: the backup swap indexes tabs by position.
 5. `validateReferentialIntegrity` / `validateUniqueConstraints` if the table has foreign keys or a
    unique index, and a `detectConflicts` probe unless it is a child of an already-probed parent.
 

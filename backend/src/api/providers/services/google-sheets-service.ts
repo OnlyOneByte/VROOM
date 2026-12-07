@@ -276,6 +276,23 @@ export const SHEET_HEADERS = {
     'createdBy',
     'createdAt',
   ],
+  tripCheckins: [
+    'id',
+    'vehicleId',
+    'userId',
+    'createdBy',
+    'tripId',
+    'recordedAt',
+    'latE6',
+    'lngE6',
+    'accuracyM',
+    'locPrecision',
+    'kind',
+    'label',
+    'note',
+    'clientId',
+    'createdAt',
+  ],
 } as const satisfies Record<string, readonly string[]>;
 
 export const SHEET_TABS = {
@@ -297,6 +314,7 @@ export const SHEET_TABS = {
   trips: 'Trips',
   vehicleShares: 'Vehicle Shares',
   vehicleDrivers: 'Vehicle Drivers',
+  tripCheckins: 'Trip Checkins',
 } as const satisfies Record<keyof typeof SHEET_HEADERS, string>;
 
 type SheetTableKey = keyof typeof SHEET_TABS;

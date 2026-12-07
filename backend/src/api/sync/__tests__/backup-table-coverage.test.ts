@@ -27,7 +27,6 @@ const EXCLUDED_BY_DESIGN = [
   'driver_backfills',
   'money_unit_migrations',
   'trip_drafts',
-  'trip_checkins',
 ] as const;
 
 function allSchemaTableNames(): string[] {

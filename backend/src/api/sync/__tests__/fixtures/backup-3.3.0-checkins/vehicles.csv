@@ -1,0 +1,2 @@
+"id","userId","make","model","year","vehicleType","vehicleKind","trackFuel","trackCharging","licensePlate","nickname","vin","initialMileage","purchasePrice","purchaseDate","unitPreferences","catalogModelId","carShareEnabled","carShareRules","createdAt","updatedAt"
+"veh-1","test-user-1","Toyota","Camry","2022","gas","car","1",,,,,,,,"{""distanceUnit"":""miles"",""volumeUnit"":""gallons_us"",""chargeUnit"":""kwh""}",,,,,

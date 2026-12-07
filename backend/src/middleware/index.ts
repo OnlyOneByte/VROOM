@@ -1,4 +1,4 @@
-export { activityTracker, changeTracker } from './activity';
+export { activityTracker, changeTracker, markNothingChanged } from './activity';
 export {
   expenseAtCheck,
   optionalAuth,

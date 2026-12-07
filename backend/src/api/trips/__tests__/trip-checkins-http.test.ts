@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import {
   createTestApp,
   type DataEnvelope,
@@ -8,6 +8,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { type Members, seedCar, seedMembers } from '../../../test-helpers/members';
+import { activityTracker } from '../../sync/activity-tracker';
 
 const CAR = 'checkin-car';
 const POINT = { latE6: 47_606_234, lngE6: -122_332_178 };
@@ -114,6 +115,22 @@ describe('check-ins on a trip in progress', () => {
     expect(await saved(checkIn(ctx.authed, second.id, [point(5, { clientId: 'p1' })]))).toBe(1);
   });
 
+  test('a batch that saves nothing does not mark the account as changed', async () => {
+    const marks = spyOn(activityTracker, 'markDataChanged');
+    try {
+      const draft = await ok<Draft>(start(ctx.authed), 201);
+      marks.mockClear();
+      expect(await saved(checkIn(ctx.authed, draft.id, [point(5)]))).toBe(0);
+      expect(marks).not.toHaveBeenCalled();
+      await locationOn(ctx.authed);
+      marks.mockClear();
+      expect(await saved(checkIn(ctx.authed, draft.id, [point(5)]))).toBe(1);
+      expect(marks).toHaveBeenCalledTimes(1);
+    } finally {
+      marks.mockRestore();
+    }
+  });
+
   test('keeps nothing while location is off or before the trip started', async () => {
     const draft = await ok<Draft>(start(ctx.authed), 201);
     expect(await saved(checkIn(ctx.authed, draft.id, [point(5)]))).toBe(0);
@@ -200,6 +217,16 @@ describe('ending and restarting a trip in progress', () => {
     expect(res.status).toBe(409);
     expect(await res.text()).toContain('already ended');
     expect(await ok<Draft[]>(ctx.authed('GET', '/api/v1/trips/active'))).toEqual([]);
+  });
+
+  test('a client id another driver used for an ended trip starts a new trip', async () => {
+    const draft = await ok<Draft>(start(ctx.authed, { clientId: 'phone-1' }), 201);
+    await ok(end(ctx.authed, draft.id), 201);
+    const other = await ok<Draft>(
+      start(m.editor.request, { clientId: 'phone-1', startOdometer: 1042 }),
+      201
+    );
+    expect(other.id).not.toBe(draft.id);
   });
 
   test('two ends sent together both get the saved trip', async () => {
