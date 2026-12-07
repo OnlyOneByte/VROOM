@@ -379,6 +379,13 @@
       "when": 1796663343853,
       "tag": "0053_checkin_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "6",
+      "when": 1796671707035,
+      "tag": "0054_loan_interest_method",
+      "breakpoints": true
     }
   ]
 }

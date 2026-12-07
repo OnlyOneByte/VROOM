@@ -77,6 +77,7 @@ vi.mock('#lib/stores/settings.svelte.ts', async () => {
 });
 
 import { currentFix } from '#lib/location/position.ts';
+import { appStore } from '#lib/stores/app.svelte.ts';
 import { settingsFixture } from './settings-fixture.svelte.ts';
 
 const T0 = Date.UTC(2026, 11, 1, 9, 0);
@@ -178,6 +179,59 @@ afterEach(() => {
 	vi.useRealTimers();
 	vi.restoreAllMocks();
 	Reflect.deleteProperty(navigator, 'wakeLock');
+});
+
+describe('start sheet', () => {
+	test('stays open when it was opened before the first load finished', async () => {
+		box.current = null;
+		const activeTrip = await controller();
+		activeTrip.openStart([{ id: 'car-1', name: 'Civic' } as never]);
+		await activeTrip.init('u1');
+		expect(activeTrip.startVehicles).toHaveLength(1);
+	});
+
+	test('closes when the first load finds a trip already running on this device', async () => {
+		const activeTrip = await controller();
+		activeTrip.openStart([{ id: 'car-1', name: 'Civic' } as never]);
+		expect(activeTrip.startVehicles).toHaveLength(1);
+		await activeTrip.init('u1');
+		expect(activeTrip.running).toBe(true);
+		expect(activeTrip.startVehicles).toBeNull();
+		expect(appStore.addNotification).toHaveBeenCalledWith(
+			expect.objectContaining({ message: expect.stringMatching(/already in progress/) })
+		);
+	});
+
+	test('closes when another account takes over before the first load', async () => {
+		box.current = null;
+		const activeTrip = await controller();
+		activeTrip.openStart([{ id: 'car-1', name: 'Civic' } as never]);
+		auth.user = { id: 'u2' };
+		flushSync();
+		await activeTrip.init('u2');
+		expect(activeTrip.startVehicles).toBeNull();
+	});
+
+	test('closes on sign-out before the first load, so the next account never sees it', async () => {
+		box.current = null;
+		const activeTrip = await controller();
+		activeTrip.openStart([{ id: 'car-1', name: 'Civic' } as never]);
+		auth.user = null;
+		flushSync();
+		expect(activeTrip.startVehicles).toBeNull();
+		auth.user = { id: 'u2' };
+		flushSync();
+		await activeTrip.init('u2');
+		expect(activeTrip.startVehicles).toBeNull();
+	});
+
+	test('closes when another account signs in', async () => {
+		box.current = null;
+		const activeTrip = await started();
+		activeTrip.openStart([{ id: 'car-1', name: 'Civic' } as never]);
+		await activeTrip.init('u2');
+		expect(activeTrip.startVehicles).toBeNull();
+	});
 });
 
 describe('automatic check-ins', () => {
