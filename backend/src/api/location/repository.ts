@@ -4,6 +4,7 @@ import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import { expenses, odometerEntries, trips, userPreferences } from '../../db/schema';
+import { carsOfUser } from '../../permissions/grants';
 
 export interface DeletedLocations {
   expenses: number;
@@ -22,12 +23,19 @@ const NO_TRIP_POINTS = {
 
 type Located = typeof expenses | typeof odometerEntries | typeof trips;
 
+function reachable(table: Located, userId: string): SQL {
+  return sql`${table.vehicleId} in ${carsOfUser(userId)}`;
+}
+
 function ownOrAuthored(table: Located, userId: string): SQL | undefined {
-  return or(eq(table.userId, userId), eq(table.createdBy, userId));
+  return and(or(eq(table.userId, userId), eq(table.createdBy, userId)), reachable(table, userId));
 }
 
 function addedBy(table: Located, userId: string): SQL | undefined {
-  return or(eq(table.createdBy, userId), and(eq(table.userId, userId), isNull(table.createdBy)));
+  return and(
+    or(eq(table.createdBy, userId), and(eq(table.userId, userId), isNull(table.createdBy))),
+    reachable(table, userId)
+  );
 }
 
 function anySet(columns: SQLiteColumn[]): SQL | undefined {
@@ -108,7 +116,7 @@ function nearbyLabels(userId: string, latE6: number, lngE6: number): SQL {
   const lngSpan = Math.ceil(latSpan / cosLat);
   const selects = LABELLED_POINTS.map(
     ({ table, label, lat, lng }) =>
-      sql`select ${label} as label, ${lat} as lat, ${lng} as lng from ${table} where ${and(
+      sql`select ${label} as label, ${lat} as lat, ${lng} as lng, ${table.createdAt} as created from ${table} where ${and(
         addedBy(table, userId),
         isNotNull(label),
         sql`trim(${label}) <> ''`,
@@ -123,8 +131,10 @@ function nearbyLabels(userId: string, latE6: number, lngE6: number): SQL {
   const dLat = sql`cast(lat - ${latE6} as double precision)`;
   const rawLng = sql`cast(lng - ${lngE6} as double precision)`;
   const dLng = sql`(case when ${rawLng} > ${HALF_TURN_E6} then ${rawLng} - ${FULL_TURN_E6} when ${rawLng} < ${-HALF_TURN_E6} then ${rawLng} + ${FULL_TURN_E6} else ${rawLng} end) * ${cosLat}`;
-  const measured = sql`select trim(label) as label, ${dLat} * ${dLat} + ${dLng} * ${dLng} as d2 from (${sql.join(selects, sql` union all `)}) points`;
-  return sql`select min(label) as label, count(*) as uses, min(d2) as d2 from (${measured}) places where d2 <= ${RADIUS_E6 ** 2} and exists (select 1 from ${userPreferences} where ${enabled}) group by lower(label) order by min(d2), count(*) desc, min(label) limit ${PLACE_LIMIT}`;
+  const measured = sql`select trim(label) as label, created, ${dLat} * ${dLat} + ${dLng} * ${dLng} as d2 from (${sql.join(selects, sql` union all `)}) points`;
+  const spellings = sql`select lower(label) as k, label, count(*) as n, min(created) as first, min(d2) as d2 from (${measured}) near where d2 <= ${RADIUS_E6 ** 2} and exists (select 1 from ${userPreferences} where ${enabled}) group by lower(label), label`;
+  const ranked = sql`select label, sum(n) over (partition by k) as uses, min(d2) over (partition by k) as d2, row_number() over (partition by k order by n desc, first, label) as pick from (${spellings}) spelled`;
+  return sql`select label, uses, d2 from (${ranked}) places where pick = 1 order by d2, uses desc, label limit ${PLACE_LIMIT}`;
 }
 
 export async function nearbyPlaces(
