@@ -104,33 +104,47 @@ function withoutSplit<T extends { splitConfig?: SplitConfig }>(
   return { term: rest, split: splitConfig && splitConfigFromApi(splitConfig, scale) };
 }
 
-function sharedPolicyView<
-  T extends {
-    terms: Array<{
-      id: string;
-      totalCost: number | null;
-      monthlyCost: number | null;
-      paymentAmount: number | null;
-    }>;
-    termVehicleCoverage: Array<{ termId: string; vehicleId: string }>;
-    vehicleIds: string[];
-  },
->(policy: T, vehicleId: string, seesCosts: boolean) {
+interface SharedPolicyInput {
+  id: string;
+  userId?: string;
+  company: string;
+  isActive: boolean;
+  createdAt: Date | null;
+  updatedAt: Date | null;
+  terms: Array<{ id: string; policyId: string; startDate: Date; endDate: Date }>;
+  termVehicleCoverage: Array<{ termId: string; vehicleId: string }>;
+  vehicleIds: string[];
+}
+
+function sharedPolicyView<T extends SharedPolicyInput>(
+  policy: T,
+  vehicleId: string,
+  seesDetails: boolean
+) {
   const coveredTermIds = new Set(
     policy.termVehicleCoverage.filter((c) => c.vehicleId === vehicleId).map((c) => c.termId)
   );
-  const { userId: _userId, ...shared } = policy as T & { userId?: string };
+  const terms = policy.terms.filter((t) => coveredTermIds.has(t.id));
+  const termVehicleCoverage = policy.termVehicleCoverage.filter((c) => c.vehicleId === vehicleId);
+  const vehicleIds = policy.vehicleIds.filter((v) => v === vehicleId);
+  if (seesDetails) {
+    const { userId: _userId, ...shared } = policy;
+    return { ...shared, terms, termVehicleCoverage, vehicleIds };
+  }
   return {
-    ...shared,
-    terms: policy.terms
-      .filter((t) => coveredTermIds.has(t.id))
-      .map((t) => {
-        if (seesCosts) return t;
-        const { totalCost: _total, monthlyCost: _monthly, paymentAmount: _payment, ...term } = t;
-        return term;
-      }),
-    termVehicleCoverage: policy.termVehicleCoverage.filter((c) => c.vehicleId === vehicleId),
-    vehicleIds: policy.vehicleIds.filter((v) => v === vehicleId),
+    id: policy.id,
+    company: policy.company,
+    isActive: policy.isActive,
+    createdAt: policy.createdAt,
+    updatedAt: policy.updatedAt,
+    terms: terms.map((t) => ({
+      id: t.id,
+      policyId: t.policyId,
+      startDate: t.startDate,
+      endDate: t.endDate,
+    })),
+    termVehicleCoverage,
+    vehicleIds,
   };
 }
 
@@ -225,7 +239,7 @@ routes.get(
     const user = c.get('user');
     const { vehicleId } = c.req.valid('param');
     const access = await vehicleAccess(c, vehicleId);
-    const seesCosts = requestResolver(c).can('vehicle.insurance.read', {
+    const seesDetails = requestResolver(c).can('vehicle.insurance.read', {
       kind: 'vehicle',
       vehicleId,
     }).allow;
@@ -233,7 +247,7 @@ routes.get(
     const scoped =
       access.role === 'owner'
         ? policies
-        : policies.map((p) => sharedPolicyView(p, vehicleId, seesCosts));
+        : policies.map((p) => sharedPolicyView(p, vehicleId, seesDetails));
     const scale = await repos().preferences.moneyScale(access.ownerId);
     const data =
       access.role === 'owner'
