@@ -15,7 +15,10 @@ vi.mock('#lib/services/vehicle-api.ts', () => ({ vehicleApi: { getVehicles: vi.f
 vi.mock('../trip-queue-db.ts', () => ({
 	hasTripQueueDb: () => true,
 	tripQueueStore: () => ({
-		read: async () => stored.current,
+		read: async () => {
+			await hold.current;
+			return stored.current;
+		},
 		update: async (change: (s: LocalTrip | null) => LocalTrip | null | undefined) => {
 			await hold.current;
 			const next = change(stored.current);
@@ -89,6 +92,28 @@ describe('activeTrip and the signed-in account', () => {
 		release();
 		await saving;
 		hold.current = null;
+
+		expect(activeTrip.trip).toBeNull();
+	});
+
+	test('a refresh still reading at sign-out does not bring the trip back', async () => {
+		auth.user = { id: 'u1' };
+		stored.current = savedTrip();
+		await activeTrip.init('u1');
+		flushSync();
+		expect(activeTrip.trip).not.toBeNull();
+
+		let release = () => {};
+		hold.current = new Promise<void>(resolve => (release = resolve));
+		const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+		document.dispatchEvent(new Event('visibilitychange'));
+		auth.user = null;
+		flushSync();
+		release();
+		await hold.current;
+		await Promise.resolve();
+		hold.current = null;
+		visible.mockRestore();
 
 		expect(activeTrip.trip).toBeNull();
 	});

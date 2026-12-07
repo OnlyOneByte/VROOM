@@ -284,11 +284,13 @@ function createActiveTrip() {
 	function onVisible() {
 		if (document.visibilityState !== 'visible') return;
 		if (keepAwake && (!wakeLock || wakeLock.released)) void setKeepAwake(true);
-		if (store)
-			void store
-				.read()
-				.then(setTrip)
-				.then(() => flush());
+		const queue = store;
+		if (!queue) return;
+		void queue.read().then(next => {
+			if (queue !== store) return;
+			setTrip(next);
+			return flush();
+		});
 	}
 
 	return {
