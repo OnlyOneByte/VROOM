@@ -231,6 +231,15 @@ describe('ending and restarting a trip in progress', () => {
     expect(other.id).not.toBe(draft.id);
   });
 
+  test('a member’s start sent again after their trip ended does not open a new trip', async () => {
+    const draft = await ok<Draft>(start(m.editor.request, { clientId: 'phone-2' }), 201);
+    await ok(end(m.editor.request, draft.id), 201);
+    const res = await start(m.editor.request, { clientId: 'phone-2' });
+    expect(res.status).toBe(409);
+    expect(await res.text()).toContain('already ended');
+    expect(await ok<Draft[]>(ctx.authed('GET', '/api/v1/trips/active'))).toEqual([]);
+  });
+
   test('two drivers on one account can use the same client id on different cars', async () => {
     await seedCar(ctx, 'second-car');
     await ok<Draft>(start(ctx.authed, { clientId: 'phone-1', vehicleId: 'second-car' }), 201);
