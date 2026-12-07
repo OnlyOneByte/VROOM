@@ -1,6 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, desc, eq, or, sql } from 'drizzle-orm';
-import { repos } from '../../app-context';
+import { and, desc, eq, isNull, or, sql } from 'drizzle-orm';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
@@ -48,13 +47,11 @@ export async function startDraft(db: AsyncHandle, start: DraftStart): Promise<Tr
       startLngE6: start.startLngE6,
     }),
   };
-  const id = start.clientId
-    ? replayedDraftId(start.ownerId, start.actorId, start.clientId)
-    : createId();
+  const ended = start.clientId ? endedWithClientId(values, start.clientId) : undefined;
   const insert = insertSelect(
     tripDrafts,
-    { ...values, id },
-    sql`where not exists (select 1 from ${trips} where ${eq(trips.id, id)})`
+    { ...values, id: createId() },
+    ended ? sql`where not exists (select 1 from ${trips} where ${ended})` : sql``
   );
   const [row] = await rawAll<Record<string, unknown>>(
     db,
@@ -68,17 +65,19 @@ export async function startDraft(db: AsyncHandle, start: DraftStart): Promise<Tr
     running.clientId === start.clientId &&
     authoredBy(running, start.actorId);
   if (retried) return running;
-  if (start.clientId && !running && (await repos().trips.findById(id))) {
+  if (ended && !running && (await db.select({ id: trips.id }).from(trips).where(ended)).length) {
     throw new ConflictError(TRIP_ENDED_MESSAGE);
   }
   throw new ConflictError(TRIP_RUNNING_MESSAGE);
 }
 
-function replayedDraftId(ownerId: string, actorId: string, clientId: string): string {
-  const input =
-    actorId === ownerId ? `${ownerId}\n${clientId}` : JSON.stringify([ownerId, actorId, clientId]);
-  const digest = new Bun.CryptoHasher('sha256').update(input).digest('hex');
-  return `d${digest.slice(0, 23)}`;
+function endedWithClientId(draft: NewDraft, clientId: string) {
+  return and(
+    eq(trips.vehicleId, draft.vehicleId),
+    eq(trips.userId, draft.userId),
+    draft.createdBy ? eq(trips.createdBy, draft.createdBy) : isNull(trips.createdBy),
+    eq(trips.clientId, clientId)
+  );
 }
 
 async function draftOnVehicle(db: AsyncHandle, vehicleId: string): Promise<TripDraft | null> {

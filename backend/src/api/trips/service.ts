@@ -102,6 +102,7 @@ export interface EndedDraft {
   endedAt: Date;
   gpsDistanceM: number | null;
   locPrecision: LocationPrecision | null;
+  clientId: string | null;
 }
 
 export async function createTrip(
@@ -203,6 +204,7 @@ function tripValues(
       startedAt: draft.startedAt,
       endedAt: draft.endedAt,
       gpsDistanceM: draft.gpsDistanceM,
+      clientId: draft.clientId,
     }),
     vehicleId: data.vehicleId,
     userId,

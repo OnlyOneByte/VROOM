@@ -530,6 +530,7 @@ export const trips = sqliteTable(
     gpsDistanceM: integer('gps_distance_m'),
     startedAt: integer('started_at', { mode: 'timestamp' }),
     endedAt: integer('ended_at', { mode: 'timestamp' }),
+    clientId: text('client_id'),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
@@ -566,9 +567,6 @@ export const tripDrafts = sqliteTable(
   },
   (table) => ({
     vehicleIdx: uniqueIndex('trip_drafts_vehicle_idx').on(table.vehicleId),
-    userClientIdx: uniqueIndex('trip_drafts_user_client_idx')
-      .on(table.userId, table.clientId)
-      .where(sql`${table.clientId} IS NOT NULL`),
   })
 );
 

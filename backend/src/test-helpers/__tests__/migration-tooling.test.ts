@@ -255,7 +255,16 @@ describe('a merge of main into dev', () => {
   }, 120000);
 
   test("flags a merge that drops one of dev's own migrations", async () => {
-    const problems = await checkRoots(main, dev, main, join(root, 'mb-bad'));
+    const devWithTable = join(root, 'mb-dev-table');
+    cpSync(dev, devWithTable, { recursive: true });
+    for (const dir of MIGRATION_DIRS) {
+      const tag = readJournal(join(devWithTable, dir)).entries.at(-1)?.tag ?? '';
+      appendFileSync(
+        join(devWithTable, dir, `${tag}.sql`),
+        '\n--> statement-breakpoint\nCREATE TABLE mb_probe (id text);'
+      );
+    }
+    const problems = await checkRoots(main, devWithTable, main, join(root, 'mb-bad'));
     expect(problems.some((line) => line.includes('dev migration that this merge dropped'))).toBe(
       true
     );

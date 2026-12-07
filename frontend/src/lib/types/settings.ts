@@ -92,7 +92,7 @@ export interface RestoreResult {
 	merge?: { imported: Record<string, number>; kept: Record<string, number> };
 	imported?: Record<string, number>;
 	kept?: Record<string, number>;
-	skipped?: { photos: number };
+	skipped?: { photos?: number; trips?: number };
 	grants?: {
 		reapplied: number;
 		dropped: Array<{

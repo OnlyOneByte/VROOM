@@ -169,6 +169,13 @@
       "when": 1796621786311,
       "tag": "0023_trip_checkins",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796633982223,
+      "tag": "0024_trip_client_ids",
+      "breakpoints": true
     }
   ]
 }

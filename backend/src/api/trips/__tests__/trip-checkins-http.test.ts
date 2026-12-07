@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { appContext } from '../../../app-context';
+import { trips } from '../../../db/schema';
 import {
   createTestApp,
   type DataEnvelope,
@@ -227,6 +229,33 @@ describe('ending and restarting a trip in progress', () => {
       201
     );
     expect(other.id).not.toBe(draft.id);
+  });
+
+  test('two drivers on one account can use the same client id on different cars', async () => {
+    await seedCar(ctx, 'second-car');
+    await ok<Draft>(start(ctx.authed, { clientId: 'phone-1', vehicleId: 'second-car' }), 201);
+    await ok<Draft>(start(m.editor.request, { clientId: 'phone-1' }), 201);
+  });
+
+  test('another account’s trips never change how a start is answered', async () => {
+    await seedCar(ctx, 'stranger-car', m.stranger.id);
+    await appContext()
+      .asyncDb.insert(trips)
+      .values({
+        vehicleId: 'stranger-car',
+        userId: m.stranger.id,
+        startOdometer: 1,
+        endOdometer: 2,
+        purpose: 'business',
+        tripDate: new Date(NOON),
+        clientId: 'phone-9',
+      });
+    const draft = await ok<Draft>(start(ctx.authed, { clientId: 'phone-9' }), 201);
+    expect((await ok<Draft>(start(ctx.authed, { clientId: 'phone-9' }), 201)).id).toBe(draft.id);
+    await ok(end(ctx.authed, draft.id), 201);
+    const replayed = await start(ctx.authed, { clientId: 'phone-9' });
+    expect(replayed.status).toBe(409);
+    expect(await replayed.text()).toContain('already ended');
   });
 
   test('two ends sent together both get the saved trip', async () => {

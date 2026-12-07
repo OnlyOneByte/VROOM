@@ -114,7 +114,7 @@ export interface RestoreResponse {
   merge?: MergeCounts;
   imported?: ImportSummary;
   kept?: ImportSummary;
-  skipped?: { photos: number };
+  skipped?: { photos?: number; trips?: number };
   grants?: RegrantReport;
   photos?: PhotoRestoreStatus;
 }
@@ -317,7 +317,11 @@ class RestoreService {
     signal?: AbortSignal
   ): Promise<RestoreResponse> {
     const summary = summarizeBackup(data);
-    const skipped = skippedPhotos > 0 ? { skipped: { photos: skippedPhotos } } : {};
+    const skips = { photos: skippedPhotos, trips: 0 };
+    const skippedRows = () => {
+      const counts = Object.fromEntries(Object.entries(skips).filter(([, count]) => count > 0));
+      return Object.keys(counts).length > 0 ? { skipped: counts } : {};
+    };
 
     this.assertReplaceNotEmpty(summary, mode);
 
@@ -343,7 +347,15 @@ class RestoreService {
           await this.deleteUserData(tx, userId, { keepPreferences: !data.userPreferences?.length });
         }
         const merge = mode !== 'replace';
-        imported = await this.insertBackupData(tx, data, userId, consented, currentPrefs, merge);
+        imported = await this.insertBackupData(
+          tx,
+          data,
+          userId,
+          consented,
+          currentPrefs,
+          merge,
+          skips
+        );
         if (mode === 'preview') {
           throw new MergePreviewRollback(mergeCounts(summary, imported));
         }
@@ -352,11 +364,11 @@ class RestoreService {
       });
     } catch (error) {
       if (error instanceof MergePreviewRollback) {
-        return { success: true, preview: summary, merge: error.counts, ...skipped };
+        return { success: true, preview: summary, merge: error.counts, ...skippedRows() };
       }
       if (mode === 'preview' && !signal?.aborted) {
         logger.warn('Merge preview failed; returning the plain preview', { error });
-        return { success: true, preview: summary, ...skipped };
+        return { success: true, preview: summary, ...skippedRows() };
       }
       if (!isUniqueConstraintError(error)) throw error;
       logger.warn('Restore rolled back on a record conflict', { error });
@@ -370,9 +382,9 @@ class RestoreService {
     });
 
     if (mode === 'merge') {
-      return { success: true, ...mergeCounts(summary, imported), ...skipped };
+      return { success: true, ...mergeCounts(summary, imported), ...skippedRows() };
     }
-    return { success: true, imported, ...skipped, ...(grants && { grants }) };
+    return { success: true, imported, ...skippedRows(), ...(grants && { grants }) };
   }
 
   private async accountCurrency(
@@ -685,13 +697,36 @@ class RestoreService {
     return new Set((await this.ownersAmong(...args)).keys());
   }
 
+  private async tripsInProgressAmong(
+    tx: AsyncHandle,
+    rows: Record<string, unknown>[] = [],
+    skips: { trips: number }
+  ): Promise<Set<string>> {
+    const ids = await this.mineAmong(
+      tx,
+      tripDrafts,
+      tripDrafts.id,
+      tripDrafts.userId,
+      rows.map((row) => String(row.id)),
+      () => true
+    );
+    skips.trips = ids.size;
+    if (ids.size > 0) {
+      logger.debug('Restore skipped trips that share an id with a trip in progress', {
+        count: ids.size,
+      });
+    }
+    return ids;
+  }
+
   private async insertBackupData(
     tx: AsyncHandle,
     data: ParsedBackupData,
     userId: string,
     consentedShares: Set<string>,
     currentPrefs: ProviderScopedPrefs | undefined,
-    merge: boolean
+    merge: boolean,
+    skips: { trips: number } = { trips: 0 }
   ): Promise<ImportSummary> {
     type Row = Record<string, unknown>;
     const gate = <T extends Row>(rows: T[], keep: (row: T) => boolean): T[] =>
@@ -865,8 +900,12 @@ class RestoreService {
     const addedExpenses = await insert(expenses, located(expenseRows, ENTRY_POINT_PAIRS));
     const expenseOk = await mine(expenses, expenses.id, expenses.userId, expenseRows, isOwner);
     const driven = (row: Row): boolean => onCar(row) && optional(driverOk, row.driverId);
+    const tripRows = gate(this.stampUserId(data.trips, userId), driven);
+    const draftIds = await this.tripsInProgressAmong(tx, tripRows, skips);
     const odometerRows = this.keepMemberAuthors(
-      gate(this.stampUserId(data.odometer, userId), driven),
+      gate(this.stampUserId(data.odometer, userId), driven).filter(
+        (row) => !draftIds.has(String(row.sourceTripId ?? ''))
+      ),
       consentedShares,
       (row) => [String(row.vehicleId)]
     );
@@ -878,21 +917,11 @@ class RestoreService {
       odometerRows,
       ownCar
     );
-    const draftIds = await this.mineAmong(
-      tx,
-      tripDrafts,
-      tripDrafts.id,
-      tripDrafts.userId,
-      (data.trips ?? []).map((row) => String(row.id)),
-      () => true
-    );
     const addedTrips = await insert(
       trips,
       located(
         this.keepMemberAuthors(
-          gate(this.stampUserId(data.trips, userId), driven).filter(
-            (row) => !draftIds.has(String(row.id))
-          ),
+          tripRows.filter((row) => !draftIds.has(String(row.id))),
           consentedShares,
           (row) => [String(row.vehicleId)]
         ),

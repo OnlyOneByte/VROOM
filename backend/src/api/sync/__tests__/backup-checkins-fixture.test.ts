@@ -24,14 +24,27 @@ function fixtureFiles(): string[] {
   return readdirSync(FIXTURE_DIR).sort();
 }
 
-function fixtureZip(edit: (name: string, content: string) => string = (_, c) => c): Buffer {
+function fixtureZip(
+  edit: (name: string, content: string) => string = (_, c) => c,
+  extra: Record<string, string> = {}
+): Buffer {
   const zip = new ZipArchive();
   for (const name of fixtureFiles()) {
     const content = edit(name, readFileSync(join(FIXTURE_DIR, name), 'utf-8'));
     zip.addFile(name, Buffer.from(content, 'utf-8'));
   }
+  for (const [name, content] of Object.entries(extra)) {
+    zip.addFile(name, Buffer.from(content, 'utf-8'));
+  }
   return zip.toBuffer();
 }
+
+const tripReading = (tripId: string) =>
+  [
+    'id,vehicleId,userId,odometer,recordedAt,sourceTripId',
+    `"odo-trip","veh-1","test-user-1","1042","2026-12-06T10:30:00.000Z","${tripId}"`,
+    '"odo-plain","veh-1","test-user-1","900","2026-12-01T10:00:00.000Z",',
+  ].join('\n');
 
 const settings = (body: object) => ctx.authed('PUT', '/api/v1/settings', body);
 
@@ -132,10 +145,17 @@ describe('the frozen 3.3.0 backup fixture with trip check-ins', () => {
     expect(started.status).toBe(201);
     const draftId = ((await started.json()) as { data: { id: string } }).data.id;
     const result = await restore(
-      fixtureZip((_, content) => content.replaceAll('"trip-1"', `"${draftId}"`))
+      fixtureZip((_, content) => content.replaceAll('"trip-1"', `"${draftId}"`), {
+        'odometer_entries.csv': tripReading(draftId),
+      })
     );
     expect(result.imported?.trips).toBe(0);
     expect(result.imported?.tripCheckins).toBe(0);
+    expect(result.skipped).toEqual({ trips: 1 });
+    const readings = await ctx.sql.all<{ id: string }>(
+      "SELECT id FROM odometer_entries WHERE vehicle_id = 'veh-1'"
+    );
+    expect(readings.map((row) => row.id)).toEqual(['odo-plain']);
     const ended = await other.request('POST', `/api/v1/trips/active/${draftId}/end`, {
       vehicleId: carId,
       endOdometer: 20,

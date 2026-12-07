@@ -250,6 +250,7 @@ export const SHEET_HEADERS = {
     'gpsDistanceM',
     'startedAt',
     'endedAt',
+    'clientId',
     'createdAt',
     'updatedAt',
   ],

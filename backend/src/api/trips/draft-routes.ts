@@ -175,6 +175,7 @@ routes.post(
         endedAt: finishedAt,
         gpsDistanceM: gpsDistanceM ?? null,
         locPrecision: draft.locPrecision,
+        clientId: draft.clientId,
       }
     ).catch((error: unknown) => endedByAnotherRequest(c, id, vehicleId, error));
     if (trip instanceof Response) return trip;
