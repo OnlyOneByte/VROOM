@@ -350,8 +350,9 @@
 										{labelFor(provider.providerType)}
 										{#if typeof provider.config['model'] === 'string'}
 											· {provider.config['model']}
-										{:else if domain === 'geo' && typeof provider.config['baseUrl'] === 'string'}
-											· {hostOf(provider.config['baseUrl'])}
+										{/if}
+										{#if domain === 'geo' && typeof provider.config['baseUrl'] === 'string'}
+											<span class="block truncate">{hostOf(provider.config['baseUrl'])}</span>
 										{/if}
 									</p>
 								</div>
