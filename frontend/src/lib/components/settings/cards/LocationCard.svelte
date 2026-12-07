@@ -74,17 +74,18 @@
 	const DISTANCE_PRESETS = [500, 1000, 2000, 5000];
 
 	function distanceLabel(metres: number): string {
-		const digits = DISTANCE_PRESETS.includes(metres) ? 1 : 2;
-		if (distanceUnit === 'miles')
-			return `${formatNumberUpTo(metresIn(metres, 'miles'), digits)} mi`;
-		return metres < 1000 ? `${metres} m` : `${formatNumberUpTo(metres / 1000, digits)} km`;
+		if (distanceUnit === 'miles') return `${formatNumberUpTo(metresIn(metres, 'miles'), 1)} mi`;
+		return metres < 1000 ? `${metres} m` : `${formatNumberUpTo(metres / 1000, 1)} km`;
 	}
 
 	let distances = $derived(
-		withSaved(DISTANCE_PRESETS, shownCadence.distanceM).map(metres => ({
-			value: String(metres),
-			label: distanceLabel(metres)
-		}))
+		withSaved(DISTANCE_PRESETS, shownCadence.distanceM).map(metres => {
+			const label = distanceLabel(metres);
+			const clash =
+				!DISTANCE_PRESETS.includes(metres) &&
+				DISTANCE_PRESETS.some(preset => distanceLabel(preset) === label);
+			return { value: String(metres), label: clash ? `${label} (${metres} m)` : label };
+		})
 	);
 
 	async function save(updates: LocationSettingsUpdate) {

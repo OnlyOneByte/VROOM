@@ -545,7 +545,9 @@ function createActiveTrip() {
 
 		async init(account: string) {
 			if (owner === account || !hasTripQueueDb()) return;
+			const opening = owner === null ? startVehicles : null;
 			reset();
+			startVehicles = opening;
 			owner = account;
 			const queue = tripQueueStore(account);
 			store = queue;

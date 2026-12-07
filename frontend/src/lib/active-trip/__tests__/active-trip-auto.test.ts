@@ -180,6 +180,24 @@ afterEach(() => {
 	Reflect.deleteProperty(navigator, 'wakeLock');
 });
 
+describe('start sheet', () => {
+	test('stays open when it was opened before the first load finished', async () => {
+		box.current = null;
+		const activeTrip = await controller();
+		activeTrip.openStart([{ id: 'car-1', name: 'Civic' } as never]);
+		await activeTrip.init('u1');
+		expect(activeTrip.startVehicles).toHaveLength(1);
+	});
+
+	test('closes when another account signs in', async () => {
+		box.current = null;
+		const activeTrip = await started();
+		activeTrip.openStart([{ id: 'car-1', name: 'Civic' } as never]);
+		await activeTrip.init('u2');
+		expect(activeTrip.startVehicles).toBeNull();
+	});
+});
+
 describe('automatic check-ins', () => {
 	test('keep a point every 5 minutes or 1 km, only when the fix is accurate', async () => {
 		const activeTrip = await started();

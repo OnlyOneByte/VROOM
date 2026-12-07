@@ -122,18 +122,28 @@ describe('LocationCard', () => {
 		);
 	});
 
-	test('a saved distance close to a preset gets its own label', () => {
-		mount({ enabled: true, cadence: { intervalMin: 5, distanceM: 1040, wakeLock: false } });
-		const after = screen.getByRole('radiogroup', { name: 'Or check in after' });
-		const labels = within(after)
-			.getAllByRole('radio')
-			.map(radio => radio.textContent?.trim());
-		expect(new Set(labels).size).toBe(labels.length);
-		expect(within(after).getByRole('radio', { name: '1.04 km' })).toHaveAttribute(
-			'aria-checked',
-			'true'
-		);
-	});
+	test.each([
+		{ distanceM: 1003, distanceUnit: 'kilometers' as const, label: '1 km (1003 m)' },
+		{ distanceM: 965, distanceUnit: 'miles' as const, label: '0.6 mi (965 m)' }
+	])(
+		'a saved $distanceM m close to a preset gets its own label',
+		({ distanceM, distanceUnit, label }) => {
+			mount({
+				enabled: true,
+				distanceUnit,
+				cadence: { intervalMin: 5, distanceM, wakeLock: false }
+			});
+			const after = screen.getByRole('radiogroup', { name: 'Or check in after' });
+			const labels = within(after)
+				.getAllByRole('radio')
+				.map(radio => radio.textContent?.trim());
+			expect(new Set(labels).size).toBe(labels.length);
+			expect(within(after).getByRole('radio', { name: label })).toHaveAttribute(
+				'aria-checked',
+				'true'
+			);
+		}
+	);
 
 	test('a failed save puts the switch back', async () => {
 		mount({ onSave: () => Promise.reject(new Error('offline')) });
