@@ -425,6 +425,7 @@ function createActiveTrip() {
 			const account = authStore.user?.id ?? null;
 			untrack(() => {
 				if (owner !== null && account !== owner) reset();
+				else if (account === null) startVehicles = null;
 			});
 		});
 		$effect(() => {
@@ -554,6 +555,7 @@ function createActiveTrip() {
 			const stored = await queue.read();
 			if (queue !== store) return;
 			setTrip(stored);
+			if (this.running) startVehicles = null;
 			if (typeof window !== 'undefined' && !listening) {
 				listening = true;
 				window.addEventListener('online', onOnline);

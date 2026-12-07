@@ -189,6 +189,28 @@ describe('start sheet', () => {
 		expect(activeTrip.startVehicles).toHaveLength(1);
 	});
 
+	test('closes when the first load finds a trip already running on this device', async () => {
+		const activeTrip = await controller();
+		activeTrip.openStart([{ id: 'car-1', name: 'Civic' } as never]);
+		expect(activeTrip.startVehicles).toHaveLength(1);
+		await activeTrip.init('u1');
+		expect(activeTrip.running).toBe(true);
+		expect(activeTrip.startVehicles).toBeNull();
+	});
+
+	test('closes on sign-out before the first load, so the next account never sees it', async () => {
+		box.current = null;
+		const activeTrip = await controller();
+		activeTrip.openStart([{ id: 'car-1', name: 'Civic' } as never]);
+		auth.user = null;
+		flushSync();
+		expect(activeTrip.startVehicles).toBeNull();
+		auth.user = { id: 'u2' };
+		flushSync();
+		await activeTrip.init('u2');
+		expect(activeTrip.startVehicles).toBeNull();
+	});
+
 	test('closes when another account signs in', async () => {
 		box.current = null;
 		const activeTrip = await started();
