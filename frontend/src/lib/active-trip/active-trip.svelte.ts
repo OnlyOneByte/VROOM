@@ -1,6 +1,7 @@
 import {
 	activeTripApi,
 	type CheckinKind,
+	type CheckinPoint,
 	type EndTripRequest
 } from '#lib/services/active-trip-api.ts';
 import { vehicleApi } from '#lib/services/vehicle-api.ts';
@@ -18,8 +19,10 @@ import {
 	LocationFixFailed,
 	type LocationFix
 } from '#lib/location/position.ts';
+import { untrack } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
 import { TRIP_SAVED_EVENT } from './events.ts';
-import { FRESH_FIX_MAX_AGE_MS, metresIn } from './geo.ts';
+import { FRESH_FIX_MAX_AGE_MS, metresIn, type GeoPoint } from './geo.ts';
 import { hasTripQueueDb, tripQueueStore } from './trip-queue-db.ts';
 import {
 	adoptDraft,
@@ -43,12 +46,14 @@ export interface StartInput {
 	driverId?: string | null;
 	startLocation?: string;
 	startPoint?: LocationFix | null;
+	startExact?: LocationFix | null;
 }
 
 export interface EndInput {
 	endOdometer: number;
 	endLocation?: string;
 	endPoint?: LocationFix | null;
+	endExact?: LocationFix | null;
 	note?: string;
 }
 
@@ -78,6 +83,7 @@ function createActiveTrip() {
 	let tickTimer: ReturnType<typeof setInterval> | undefined;
 	let wakeLock: WakeLockSentinel | null = null;
 	let listening = false;
+	const exact = new SvelteMap<string, GeoPoint>();
 
 	const locationOn = () => settingsStore.settings?.locationEnabled === true;
 	const precision = () => settingsStore.settings?.locationPrecision ?? 'exact';
@@ -85,6 +91,7 @@ function createActiveTrip() {
 
 	function setTrip(next: LocalTrip | null) {
 		trip = next;
+		if (!next?.points.length) exact.clear();
 		clearInterval(tickTimer);
 		tickTimer = undefined;
 		if (next && !next.end && typeof window !== 'undefined') {
@@ -202,10 +209,17 @@ function createActiveTrip() {
 
 	async function takeFix(): Promise<LocationFix | null> {
 		if (!locationOn()) return null;
-		return coarsenFix(
-			await currentFix({ demo: demo(), maxAgeMs: FRESH_FIX_MAX_AGE_MS }),
-			precision()
-		);
+		return currentFix({ demo: demo(), maxAgeMs: FRESH_FIX_MAX_AGE_MS });
+	}
+
+	function remember(clientId: string, fix: LocationFix | null | undefined) {
+		if (fix && trip?.points.some(p => p.clientId === clientId)) {
+			exact.set(clientId, { latE6: fix.latE6, lngE6: fix.lngE6 });
+		}
+	}
+
+	function knownWith(end: CheckinPoint, fix: LocationFix | null | undefined) {
+		return fix ? { get: (id: string) => (id === end.clientId ? fix : exact.get(id)) } : exact;
 	}
 
 	function pointOf(fix: LocationFix, kind: CheckinKind, at: string) {
@@ -236,6 +250,32 @@ function createActiveTrip() {
 		}
 	}
 
+	function reset() {
+		store = null;
+		owner = null;
+		clearTimeout(retryTimer);
+		setTrip(null);
+		waiting = false;
+		startVehicles = null;
+		endOpen = false;
+		discardOpen = false;
+		endProblem = null;
+		if (listening) {
+			listening = false;
+			window.removeEventListener('online', onOnline);
+			document.removeEventListener('visibilitychange', onVisible);
+		}
+	}
+
+	$effect.root(() => {
+		$effect(() => {
+			const account = authStore.user?.id ?? null;
+			untrack(() => {
+				if (owner !== null && account !== owner) reset();
+			});
+		});
+	});
+
 	function onOnline() {
 		if (store) void flush();
 	}
@@ -261,7 +301,13 @@ function createActiveTrip() {
 			return trip ? Math.max(0, now - Date.parse(trip.startedAt)) : 0;
 		},
 		get gpsDistanceM() {
-			return trip ? gpsDistanceOf(trip) : 0;
+			return trip ? gpsDistanceOf(trip, exact) : 0;
+		},
+		gpsDistanceTo(point?: LocationFix | null, fix?: LocationFix | null): number {
+			if (!trip) return 0;
+			if (!point) return gpsDistanceOf(trip, exact);
+			const end = pointOf(point, 'end', new Date().toISOString());
+			return gpsDistanceOf({ points: withEndPoint(trip.points, end) }, knownWith(end, fix));
 		},
 		get waiting() {
 			return waiting;
@@ -298,7 +344,7 @@ function createActiveTrip() {
 
 		async init(account: string) {
 			if (owner === account || !hasTripQueueDb()) return;
-			this.reset();
+			reset();
 			owner = account;
 			const queue = tripQueueStore(account);
 			store = queue;
@@ -314,22 +360,7 @@ function createActiveTrip() {
 			if (navigator.onLine !== false) await reconcile().catch(() => undefined);
 		},
 
-		reset() {
-			store = null;
-			owner = null;
-			clearTimeout(retryTimer);
-			setTrip(null);
-			waiting = false;
-			startVehicles = null;
-			endOpen = false;
-			discardOpen = false;
-			endProblem = null;
-			if (listening) {
-				listening = false;
-				window.removeEventListener('online', onOnline);
-				document.removeEventListener('visibilitychange', onVisible);
-			}
-		},
+		reset,
 
 		openStart(vehicles: Vehicle[]) {
 			if (this.running) {
@@ -349,6 +380,7 @@ function createActiveTrip() {
 		async start(input: StartInput) {
 			const startedAt = new Date().toISOString();
 			const point = input.startPoint ?? null;
+			const first = point ? pointOf(point, 'start', startedAt) : null;
 			const fresh: LocalTrip = {
 				clientId: crypto.randomUUID(),
 				serverId: null,
@@ -361,7 +393,7 @@ function createActiveTrip() {
 				startedAt,
 				...(input.startLocation && { startLocation: input.startLocation }),
 				...(point && { startPoint: { latE6: point.latE6, lngE6: point.lngE6 } }),
-				points: point ? [pointOf(point, 'start', startedAt)] : [],
+				points: first ? [first] : [],
 				sentPoints: 0,
 				end: null,
 				discarded: false
@@ -370,6 +402,7 @@ function createActiveTrip() {
 			if (stored?.clientId !== fresh.clientId) {
 				throw new Error('A trip is already in progress on this device.');
 			}
+			if (first) remember(first.clientId, input.startExact);
 			startVehicles = null;
 			appStore.addNotification({ type: 'success', message: 'Trip started' });
 			await flush();
@@ -383,13 +416,14 @@ function createActiveTrip() {
 				if (!fix) return;
 				const at = new Date().toISOString();
 				const clientId = trip.clientId;
-				const point = pointOf(fix, 'manual', at);
+				const point = pointOf(coarsenFix(fix, precision()), 'manual', at);
 				const stored = await write(current =>
 					current?.clientId === clientId && !current.end && !current.discarded
 						? { ...current, points: [...current.points, point] }
 						: undefined
 				);
 				if (!stored?.points.some(p => p.clientId === point.clientId)) return;
+				remember(point.clientId, fix);
 				appStore.addNotification({
 					type: 'success',
 					message: 'Checked in',
@@ -406,38 +440,35 @@ function createActiveTrip() {
 			}
 		},
 
-		proposedEndOdometer(extraPoint?: LocationFix | null): number {
+		proposedEndOdometer(extraPoint?: LocationFix | null, extraFix?: LocationFix | null): number {
 			if (!trip) return 0;
-			const points = extraPoint
-				? withEndPoint(trip.points, pointOf(extraPoint, 'end', new Date().toISOString()))
-				: trip.points;
-			return (
-				trip.startOdometer + Math.round(metresIn(gpsDistanceOf({ points }), trip.distanceUnit))
-			);
+			const metres = this.gpsDistanceTo(extraPoint, extraFix);
+			return trip.startOdometer + Math.round(metresIn(metres, trip.distanceUnit));
 		},
 
 		async end(input: EndInput) {
 			if (!trip) return;
 			const endedAt = new Date().toISOString();
 			const point = input.endPoint ?? null;
+			const last = point ? pointOf(point, 'end', endedAt) : null;
 			const clientId = trip.clientId;
 			endProblem = null;
 			await write(stored => {
 				if (stored?.clientId !== clientId) return undefined;
-				const points = point
-					? withEndPoint(stored.points, pointOf(point, 'end', endedAt))
-					: stored.points;
+				const points = last ? withEndPoint(stored.points, last) : stored.points;
+				const known = last ? knownWith(last, input.endExact) : exact;
 				const end: EndTripRequest = {
 					endOdometer: input.endOdometer,
 					tripDate: dateOnlyToISO(toDateInputValue(new Date(endedAt))),
 					endedAt,
-					gpsDistanceM: gpsDistanceOf({ points }),
+					gpsDistanceM: gpsDistanceOf({ points }, known),
 					...(input.endLocation && { endLocation: input.endLocation }),
 					...(point && { endLatE6: point.latE6, endLngE6: point.lngE6 }),
 					...(input.note && { note: input.note })
 				};
 				return { ...stored, points, end };
 			});
+			if (last) remember(last.clientId, input.endExact);
 			endOpen = false;
 			const outcome = await flush();
 			if (outcome.kind === 'waiting') {
