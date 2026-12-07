@@ -1,6 +1,5 @@
-import { tripDistance } from '../api/trips/repository';
+import type { TripTotal } from '../api/trips/repository';
 import { TRIP_PURPOSES, type TripPurpose } from '../api/trips/validation';
-import type { Trip } from '../db/schema';
 
 export type DistanceByPurpose = Record<TripPurpose, number>;
 
@@ -14,32 +13,31 @@ export interface TripSummary {
   rate: number;
 }
 
+export type SummaryTotal = Pick<TripTotal, 'purpose' | 'trips' | 'distance'>;
+
 function zeroDistanceByPurpose(): DistanceByPurpose {
   return Object.fromEntries(TRIP_PURPOSES.map((p) => [p, 0])) as DistanceByPurpose;
 }
 
-type TripDistanceConverter = (distance: number, vehicleId: string) => number;
-
-const sameUnit: TripDistanceConverter = (distance) => distance;
-
-export function buildTripSummary(
-  trips: Trip[],
+export function buildTripSummary<T extends SummaryTotal>(
+  totals: readonly T[],
   rate = 0,
-  toUserDistance: TripDistanceConverter = sameUnit
+  toUserDistance: (distance: number, total: T) => number = (distance) => distance
 ): TripSummary {
   const distanceByPurpose = zeroDistanceByPurpose();
   let totalDistance = 0;
+  let tripCount = 0;
 
-  for (const trip of trips) {
-    const distance = toUserDistance(tripDistance(trip), trip.vehicleId);
+  for (const total of totals) {
+    const distance = toUserDistance(total.distance, total);
     totalDistance += distance;
-    const purpose: TripPurpose = (TRIP_PURPOSES as readonly string[]).includes(trip.purpose)
-      ? (trip.purpose as TripPurpose)
+    tripCount += total.trips;
+    const purpose: TripPurpose = (TRIP_PURPOSES as readonly string[]).includes(total.purpose)
+      ? (total.purpose as TripPurpose)
       : 'other';
     distanceByPurpose[purpose] += distance;
   }
 
-  const tripCount = trips.length;
   const businessDistance = distanceByPurpose.business;
 
   return {
