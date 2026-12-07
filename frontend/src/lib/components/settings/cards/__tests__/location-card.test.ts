@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import type { LocationPrecision, LocationSettingsUpdate } from '#lib/types/index.ts';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import type {
+	DistanceUnit,
+	LocationPrecision,
+	LocationSettingsUpdate
+} from '#lib/types/index.ts';
+import { DEFAULT_CHECKIN_SETTINGS } from '#lib/active-trip/auto-checkin.ts';
 import LocationCard from '../LocationCard.svelte';
 
 type Save = (updates: LocationSettingsUpdate) => Promise<void>;
@@ -11,6 +16,7 @@ function mount(
 		enabled?: boolean;
 		precision?: LocationPrecision;
 		autoTag?: boolean;
+		distanceUnit?: DistanceUnit;
 		readonly?: boolean;
 		onSave?: Save;
 	} = {}
@@ -22,6 +28,8 @@ function mount(
 			enabled: props.enabled ?? false,
 			precision: props.precision ?? 'exact',
 			autoTag: props.autoTag ?? false,
+			cadence: DEFAULT_CHECKIN_SETTINGS,
+			distanceUnit: props.distanceUnit ?? 'kilometers',
 			readonly: props.readonly,
 			onSave,
 			onDeleteAll
@@ -66,6 +74,36 @@ describe('LocationCard', () => {
 		);
 		await fireEvent.click(screen.getByRole('switch', { name: 'Tag new entries automatically' }));
 		expect(onSave).toHaveBeenLastCalledWith({ locationAutoTag: true });
+	});
+
+	test('auto check-in settings save the whole cadence, in the user’s distance unit', async () => {
+		const { onSave } = mount({ enabled: true, distanceUnit: 'miles' });
+		const every = screen.getByRole('radiogroup', { name: 'Check in every' });
+		expect(within(every).getByRole('radio', { name: '5 min' })).toHaveAttribute(
+			'aria-checked',
+			'true'
+		);
+		await fireEvent.click(within(every).getByRole('radio', { name: '10 min' }));
+		expect(onSave).toHaveBeenLastCalledWith({
+			checkinSettings: { intervalMin: 10, distanceM: 1000, wakeLock: false }
+		});
+		const after = screen.getByRole('radiogroup', { name: 'Or check in after' });
+		await waitFor(() =>
+			expect(within(after).getByRole('radio', { name: '3.1 mi' })).not.toHaveAttribute(
+				'data-disabled'
+			)
+		);
+		await fireEvent.click(within(after).getByRole('radio', { name: '3.1 mi' }));
+		expect(onSave).toHaveBeenLastCalledWith({
+			checkinSettings: { intervalMin: 5, distanceM: 5000, wakeLock: false }
+		});
+		await waitFor(() =>
+			expect(screen.getByRole('switch', { name: 'Keep the screen on during trips' })).toBeEnabled()
+		);
+		await fireEvent.click(screen.getByRole('switch', { name: 'Keep the screen on during trips' }));
+		expect(onSave).toHaveBeenLastCalledWith({
+			checkinSettings: { intervalMin: 5, distanceM: 1000, wakeLock: true }
+		});
 	});
 
 	test('a failed save puts the switch back', async () => {

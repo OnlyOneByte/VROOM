@@ -17,10 +17,20 @@ import {
 	currentFix,
 	FIX_MESSAGES,
 	LocationFixFailed,
-	type LocationFix
+	locationGranted,
+	watchFixes,
+	type LocationFix,
+	type LocationFixError
 } from '#lib/location/position.ts';
 import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
+import {
+	accurateEnough,
+	cadenceOf,
+	dueForCheckin,
+	lastKept,
+	RESUME_AFTER_HIDDEN_MS
+} from './auto-checkin.ts';
 import { TRIP_SAVED_EVENT } from './events.ts';
 import { FRESH_FIX_MAX_AGE_MS, metresIn, type GeoPoint } from './geo.ts';
 import { hasTripQueueDb, tripQueueStore } from './trip-queue-db.ts';
@@ -62,6 +72,8 @@ function withQueueLock<T>(run: () => Promise<T>): Promise<T> {
 	return locks ? locks.request(LOCK_NAME, run) : run();
 }
 
+export type AutoCheckinState = 'off' | 'live' | 'blocked';
+
 const distanceUnitOf = (vehicle: Vehicle) =>
 	(vehicle.unitPreferences ?? settingsStore.unitPreferences).distanceUnit;
 
@@ -83,11 +95,29 @@ function createActiveTrip() {
 	let tickTimer: ReturnType<typeof setInterval> | undefined;
 	let wakeLock: WakeLockSentinel | null = null;
 	let listening = false;
+	let visible = $state(typeof document === 'undefined' || document.visibilityState === 'visible');
+	let granted = $state(false);
+	let autoState = $state<AutoCheckinState>('off');
+	let stopWatch: (() => void) | null = null;
+	let autoSaving = false;
+	let hiddenAt: number | null = null;
+	let resumePending = false;
 	const exact = new SvelteMap<string, GeoPoint>();
 
 	const locationOn = () => settingsStore.settings?.locationEnabled === true;
 	const precision = () => settingsStore.settings?.locationPrecision ?? 'exact';
+	const cadence = () => cadenceOf(settingsStore.settings?.checkinSettings);
 	const demo = () => authStore.user?.demo === true;
+	const autoWanted = $derived(
+		trip !== null &&
+			!trip.end &&
+			!trip.discarded &&
+			owner !== null &&
+			visible &&
+			granted &&
+			locationOn() &&
+			!demo()
+	);
 
 	function setTrip(next: LocalTrip | null) {
 		trip = next;
@@ -234,7 +264,7 @@ function createActiveTrip() {
 		};
 	}
 
-	async function setKeepAwake(on: boolean) {
+	async function setKeepAwake(on: boolean, quiet = false) {
 		keepAwake = on;
 		if (!on) {
 			const held = wakeLock;
@@ -247,13 +277,68 @@ function createActiveTrip() {
 			if (!wakeLock) throw new Error('unsupported');
 		} catch {
 			keepAwake = false;
-			appStore.showError("This browser can't keep the screen on.");
+			if (!quiet) appStore.showError("This browser can't keep the screen on.");
 		}
+	}
+
+	async function addPoint(fix: LocationFix, kind: CheckinKind, at: number): Promise<boolean> {
+		if (!trip) return false;
+		const clientId = trip.clientId;
+		const point = pointOf(coarsenFix(fix, precision()), kind, new Date(at).toISOString());
+		const stored = await write(current =>
+			current?.clientId === clientId && !current.end && !current.discarded
+				? { ...current, points: [...current.points, point] }
+				: undefined
+		);
+		if (!stored?.points.some(p => p.clientId === point.clientId)) return false;
+		remember(point.clientId, fix);
+		void flush();
+		return true;
+	}
+
+	async function onAutoFix(fix: LocationFix) {
+		if (!trip || autoSaving || !autoWanted) return;
+		const at = Date.now();
+		const resume = resumePending && accurateEnough(fix);
+		if (!resume && !dueForCheckin(fix, at, lastKept(trip.points, exact), cadence())) return;
+		resumePending = false;
+		autoSaving = true;
+		try {
+			await addPoint(fix, resume ? 'resume' : 'auto', at);
+		} catch {
+			return;
+		} finally {
+			autoSaving = false;
+		}
+	}
+
+	function onAutoError(reason: LocationFixError) {
+		if (reason === 'timeout' || reason === 'unavailable') return;
+		stopAuto();
+		autoState = 'blocked';
+		if (reason === 'blocked') granted = false;
+	}
+
+	function startAuto() {
+		if (stopWatch) return;
+		autoState = 'live';
+		const stop = watchFixes(fix => void onAutoFix(fix), onAutoError);
+		if (autoState === 'live') stopWatch = stop;
+		else stop();
+	}
+
+	function stopAuto() {
+		stopWatch?.();
+		stopWatch = null;
 	}
 
 	function reset() {
 		store = null;
 		owner = null;
+		granted = false;
+		autoState = 'off';
+		resumePending = false;
+		hiddenAt = null;
 		clearTimeout(retryTimer);
 		setTrip(null);
 		waiting = false;
@@ -275,6 +360,17 @@ function createActiveTrip() {
 				if (owner !== null && account !== owner) reset();
 			});
 		});
+		$effect(() => {
+			const want = autoWanted;
+			untrack(() => {
+				if (want) {
+					startAuto();
+					return;
+				}
+				stopAuto();
+				if (autoState === 'live') autoState = 'off';
+			});
+		});
 	});
 
 	function onOnline() {
@@ -282,7 +378,15 @@ function createActiveTrip() {
 	}
 
 	function onVisible() {
-		if (document.visibilityState !== 'visible') return;
+		visible = document.visibilityState === 'visible';
+		if (!visible) {
+			hiddenAt ??= Date.now();
+			return;
+		}
+		if (granted && hiddenAt !== null && Date.now() - hiddenAt >= RESUME_AFTER_HIDDEN_MS) {
+			resumePending = true;
+		}
+		hiddenAt = null;
 		if (keepAwake && (!wakeLock || wakeLock.released)) void setKeepAwake(true);
 		const queue = store;
 		if (!queue) return;
@@ -343,7 +447,10 @@ function createActiveTrip() {
 		get keepAwake() {
 			return keepAwake;
 		},
-		setKeepAwake,
+		get autoCheckin(): AutoCheckinState {
+			return trip && !trip.end && !trip.discarded ? autoState : 'off';
+		},
+		setKeepAwake: (on: boolean) => setKeepAwake(on),
 
 		async init(account: string) {
 			if (owner === account || !hasTripQueueDb()) return;
@@ -358,6 +465,11 @@ function createActiveTrip() {
 				listening = true;
 				window.addEventListener('online', onOnline);
 				document.addEventListener('visibilitychange', onVisible);
+			}
+			if (locationOn() && !demo()) {
+				void locationGranted().then(ok => {
+					if (ok && queue === store) granted = true;
+				});
 			}
 			await flush();
 			if (navigator.onLine !== false) await reconcile().catch(() => undefined);
@@ -406,6 +518,8 @@ function createActiveTrip() {
 				throw new Error('A trip is already in progress on this device.');
 			}
 			if (first) remember(first.clientId, input.startExact);
+			if (point && !demo()) granted = true;
+			if (cadence().wakeLock && !keepAwake) void setKeepAwake(true, true);
 			startVehicles = null;
 			appStore.addNotification({ type: 'success', message: 'Trip started' });
 			await flush();
@@ -417,23 +531,14 @@ function createActiveTrip() {
 			try {
 				const fix = await takeFix();
 				if (!fix) return;
-				const at = new Date().toISOString();
-				const clientId = trip.clientId;
-				const point = pointOf(coarsenFix(fix, precision()), 'manual', at);
-				const stored = await write(current =>
-					current?.clientId === clientId && !current.end && !current.discarded
-						? { ...current, points: [...current.points, point] }
-						: undefined
-				);
-				if (!stored?.points.some(p => p.clientId === point.clientId)) return;
-				remember(point.clientId, fix);
+				if (!demo()) granted = true;
+				if (!(await addPoint(fix, 'manual', Date.now()))) return;
 				appStore.addNotification({
 					type: 'success',
 					message: 'Checked in',
 					description:
 						navigator.onLine === false ? 'Saved on this device until you’re online.' : undefined
 				});
-				void flush();
 			} catch (error) {
 				appStore.showError(
 					error instanceof LocationFixFailed ? error.message : FIX_MESSAGES.unavailable
