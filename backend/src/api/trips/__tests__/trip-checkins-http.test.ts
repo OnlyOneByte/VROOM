@@ -10,6 +10,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { type Members, seedCar, seedMembers } from '../../../test-helpers/members';
+import { coarsenE6 } from '../../location/point';
 import { activityTracker } from '../../sync/activity-tracker';
 
 const CAR = 'checkin-car';
@@ -106,6 +107,19 @@ describe('check-ins on a trip in progress', () => {
       [draft.id, 47_610_000, 'approx'],
       [draft.id, 47_610_000, 'approx'],
     ]);
+  });
+
+  test('a full batch is saved in one request, rounded like the rest of the app', async () => {
+    await locationOn(ctx.authed, { locationPrecision: 'city' });
+    const draft = await ok<Draft>(start(ctx.authed), 201);
+    const lats = Array.from({ length: 200 }, (_, i) => -33_850_000 - i * 25_000);
+    const points = lats.map((latE6, i) =>
+      point(i + 1, { clientId: `b${i}`, latE6, lngE6: 50_000 })
+    );
+    expect(await saved(checkIn(ctx.authed, draft.id, points))).toBe(200);
+    const rows = await stored();
+    expect(rows.map((row) => Number(row.lat_e6))).toEqual(lats.map((v) => coarsenE6(v, 'city')));
+    expect(rows.every((row) => row.loc_precision === 'city')).toBe(true);
   });
 
   test('a client id is checked within its own trip', async () => {

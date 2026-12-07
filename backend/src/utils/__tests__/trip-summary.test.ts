@@ -1,8 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 import fc from 'fast-check';
+import { tripDistance } from '../../api/trips/repository';
 import { TRIP_PURPOSES } from '../../api/trips/validation';
 import type { Trip } from '../../db/schema';
-import { buildTripSummary } from '../trip-summary';
+import { buildTripSummary as fromTotals } from '../trip-summary';
+
+const buildTripSummary = (trips: Trip[], rate?: number) =>
+  fromTotals(
+    trips.map((t) => ({ purpose: t.purpose, trips: 1, distance: tripDistance(t) })),
+    rate
+  );
 
 let idc = 0;
 function trip(over: Partial<Trip> = {}): Trip {
@@ -75,6 +82,13 @@ describe('buildTripSummary', () => {
     ]);
     expect(s.totalDistance).toBe(42);
     expect(s.distanceByPurpose.other).toBe(42);
+  });
+
+  test('a total for several trips counts each of them', () => {
+    const s = fromTotals([{ purpose: 'business', trips: 3, distance: 90 }], 0.5);
+    expect(s.tripCount).toBe(3);
+    expect(s.averageTripDistance).toBe(30);
+    expect(s.businessMileageValue).toBe(45);
   });
 
   test('rate defaults to 0, so businessMileageValue is 0', () => {
