@@ -74,10 +74,14 @@ function degrees(valueE6: number, positive: string, negative: string): string {
 
 const FEET_PER_METRE = 3.28084;
 
-export function formatAccuracy(metres: number, distanceUnit: DistanceUnit): string {
+export function formatShortDistance(metres: number, distanceUnit: DistanceUnit): string {
 	return distanceUnit === 'miles'
-		? `±${formatNumber(Math.round(metres * FEET_PER_METRE), 0)} ft`
-		: `±${formatNumber(metres, 0)} m`;
+		? `${formatNumber(Math.round(metres * FEET_PER_METRE), 0)} ft`
+		: `${formatNumber(metres, 0)} m`;
+}
+
+export function formatAccuracy(metres: number, distanceUnit: DistanceUnit): string {
+	return `±${formatShortDistance(metres, distanceUnit)}`;
 }
 
 export function formatPoint(latE6: number, lngE6: number): string {

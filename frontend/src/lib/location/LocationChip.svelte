@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { LoaderCircle, MapPin, RefreshCw, X } from '@lucide/svelte';
+	import { Check, LoaderCircle, MapPin, RefreshCw, X } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
+	import { locationApi, type PlaceSuggestion } from '#lib/services/location-api.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import type { LocationPrecision } from '#lib/types/index.ts';
 	import {
@@ -10,6 +11,7 @@
 		FIX_MESSAGES,
 		formatAccuracy,
 		formatPoint,
+		formatShortDistance,
 		LocationFixFailed,
 		type LocationFix
 	} from './position.ts';
@@ -23,7 +25,9 @@
 		precision: LocationPrecision;
 		demo: boolean;
 		auto?: boolean;
+		label?: string | null;
 		onChange: (_value: LocationFix | null) => void;
+		onLabel?: (_label: string) => void;
 	}
 
 	let {
@@ -35,11 +39,33 @@
 		precision,
 		demo,
 		auto = false,
-		onChange
+		label = null,
+		onChange,
+		onLabel
 	}: Props = $props();
 
 	let locating = $state(false);
 	let problem = $state<string | null>(null);
+	let places = $state<PlaceSuggestion[]>([]);
+
+	const distanceUnit = $derived(settingsStore.unitPreferences.distanceUnit);
+	const chosen = $derived(label?.trim().toLocaleLowerCase() ?? '');
+
+	$effect(() => {
+		const point = value;
+		places = [];
+		if (!point || !onLabel || demo) return;
+		let current = true;
+		locationApi.places(point).then(
+			found => {
+				if (current) places = found;
+			},
+			() => undefined
+		);
+		return () => {
+			current = false;
+		};
+	});
 
 	async function locate() {
 		if (locating) return;
@@ -69,10 +95,10 @@
 		<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
 			<MapPin class="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
 			<p class="min-w-0 text-sm" id="{id}-summary">
-				<span class="font-medium">{pinnedLabel}</span>
+				<span class="font-medium">{label?.trim() || pinnedLabel}</span>
 				{#if value.accuracyM !== null && precision === 'exact'}
 					<span class="text-muted-foreground">
-						· {formatAccuracy(value.accuracyM, settingsStore.unitPreferences.distanceUnit)}</span
+						· {formatAccuracy(value.accuracyM, distanceUnit)}</span
 					>
 				{/if}
 				<span class="block text-muted-foreground tabular-nums" data-testid="{id}-point">
@@ -108,9 +134,32 @@
 				</Button>
 			</div>
 		</div>
-		<p class="text-sm text-muted-foreground" data-testid="{id}-provider-hint">
-			Add a place finder in Settings › Providers for names
-		</p>
+		{#if places.length > 0 && onLabel}
+			<div role="group" aria-label="Your places nearby" class="flex flex-wrap gap-2" data-testid="{id}-places">
+				{#each places as place (place.label)}
+					{@const picked = place.label.toLocaleLowerCase() === chosen}
+					<Button
+						type="button"
+						variant="outline"
+						class="h-10 max-w-full rounded-full px-3"
+						aria-pressed={picked}
+						onclick={() => onLabel?.(place.label)}
+					>
+						{#if picked}
+							<Check class="h-4 w-4" aria-hidden="true" />
+						{/if}
+						<span class="min-w-0 truncate">{place.label}</span>
+						<span class="text-muted-foreground tabular-nums">
+							{formatShortDistance(place.distanceM, distanceUnit)}</span
+						>
+					</Button>
+				{/each}
+			</div>
+		{:else}
+			<p class="text-sm text-muted-foreground" data-testid="{id}-provider-hint">
+				Add a place finder in Settings › Providers for names
+			</p>
+		{/if}
 	{:else}
 		<Button
 			type="button"

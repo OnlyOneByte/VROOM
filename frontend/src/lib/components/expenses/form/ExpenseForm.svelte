@@ -1122,7 +1122,9 @@
 								precision={locationPrecision}
 								demo={authStore.user?.demo === true}
 								auto={autoLocates}
+								label={form.formData.location}
 								onChange={setPoint}
+								onLabel={picked => (form.formData.location = picked)}
 							/>
 						{:catch}
 							<LoadErrorCard

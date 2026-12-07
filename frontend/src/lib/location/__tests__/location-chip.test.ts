@@ -8,9 +8,16 @@ type Success = (position: { coords: { latitude: number; longitude: number; accur
 type Failure = (error: { code: number; PERMISSION_DENIED: 1; TIMEOUT: 3 }) => void;
 
 const getCurrentPosition = vi.fn<(ok: Success, fail: Failure, options: object) => void>();
+const { places } = vi.hoisted(() => ({
+	places: vi.fn<(point: { latE6: number; lngE6: number }) => Promise<unknown[]>>()
+}));
+
+vi.mock('#lib/services/location-api.ts', () => ({ locationApi: { places } }));
 
 beforeEach(() => {
 	getCurrentPosition.mockReset();
+	places.mockReset();
+	places.mockResolvedValue([]);
 	vi.stubGlobal('navigator', { ...navigator, geolocation: { getCurrentPosition } });
 });
 
@@ -25,9 +32,12 @@ function mount(
 		precision?: LocationPrecision;
 		demo?: boolean;
 		auto?: boolean;
+		label?: string | null;
+		withPlaces?: boolean;
 	} = {}
 ) {
 	const onChange = vi.fn<(value: LocationFix | null) => void>();
+	const onLabel = vi.fn<(label: string) => void>();
 	render(LocationChip, {
 		props: {
 			id: 'test',
@@ -35,10 +45,12 @@ function mount(
 			precision: props.precision ?? 'exact',
 			demo: props.demo ?? false,
 			auto: props.auto,
-			onChange
+			label: props.label ?? null,
+			onChange,
+			...(props.withPlaces && { onLabel })
 		}
 	});
-	return { onChange };
+	return { onChange, onLabel };
 }
 
 const succeed = (latitude: number, longitude: number, accuracy = 12) =>
@@ -111,5 +123,32 @@ describe('LocationChip', () => {
 		);
 		await fireEvent.click(screen.getByRole('button', { name: 'Remove location' }));
 		expect(onChange).toHaveBeenCalledWith(null);
+	});
+
+	test('suggests your own nearby places for the pinned point and picks one', async () => {
+		places.mockResolvedValue([
+			{ label: 'Corner Fuel', distanceM: 20, uses: 3 },
+			{ label: 'Car Wash', distanceM: 90, uses: 1 }
+		]);
+		const point = { latE6: 45123456, lngE6: -100654321, accuracyM: 8 };
+		const { onLabel } = mount({ value: point, label: 'corner fuel', withPlaces: true });
+		const group = await screen.findByRole('group', { name: 'Your places nearby' });
+		expect(places).toHaveBeenCalledWith(point);
+		expect(group).toHaveTextContent('Corner Fuel 66 ft Car Wash 295 ft');
+		expect(screen.getByRole('button', { name: /Corner Fuel/ })).toHaveAttribute('aria-pressed', 'true');
+		expect(screen.getByText('corner fuel')).toBeInTheDocument();
+		expect(screen.queryByTestId('test-provider-hint')).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: /Car Wash/ }));
+		expect(onLabel).toHaveBeenCalledWith('Car Wash');
+	});
+
+	test('asks for nothing without a label handler, and keeps the hint when nothing is near', async () => {
+		const point = { latE6: 1, lngE6: 2, accuracyM: null };
+		mount({ value: point });
+		expect(places).not.toHaveBeenCalled();
+		cleanup();
+		mount({ value: point, withPlaces: true });
+		await waitFor(() => expect(places).toHaveBeenCalledOnce());
+		expect(screen.getByTestId('test-provider-hint')).toBeInTheDocument();
 	});
 });

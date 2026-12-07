@@ -37,8 +37,8 @@
 	}
 
 	async function deleteAll(options: { labels: boolean }) {
+		const queueCleared = await clearQueuedLocations(options.labels);
 		try {
-			const queueCleared = await clearQueuedLocations(options.labels);
 			const deleted = await locationApi.deleteAll(options);
 			const total = deleted.expenses + deleted.odometer + deleted.trips;
 			if (!queueCleared) {
@@ -53,7 +53,10 @@
 					: `Location data removed from ${total} ${total === 1 ? 'entry' : 'entries'}`
 			);
 		} catch (error) {
-			appStore.showError(`Couldn't delete location data. ${userFacingErrorMessage(error)}`);
+			const prefix = queueCleared
+				? "Entries waiting to sync on this device no longer have location data, but it couldn't be deleted from your account."
+				: "Couldn't delete location data.";
+			appStore.showError(`${prefix} ${userFacingErrorMessage(error)}`);
 			throw error;
 		}
 	}

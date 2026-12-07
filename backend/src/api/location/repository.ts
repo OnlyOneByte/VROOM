@@ -1,9 +1,9 @@
-import { and, eq, isNotNull, or, type SQL, sql } from 'drizzle-orm';
+import { and, between, eq, gte, isNotNull, isNull, lte, or, type SQL, sql } from 'drizzle-orm';
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
-import { expenses, odometerEntries, trips } from '../../db/schema';
+import { expenses, odometerEntries, trips, userPreferences } from '../../db/schema';
 
 export interface DeletedLocations {
   expenses: number;
@@ -24,6 +24,10 @@ type Located = typeof expenses | typeof odometerEntries | typeof trips;
 
 function ownOrAuthored(table: Located, userId: string): SQL | undefined {
   return or(eq(table.userId, userId), eq(table.createdBy, userId));
+}
+
+function addedBy(table: Located, userId: string): SQL | undefined {
+  return or(eq(table.createdBy, userId), and(eq(table.userId, userId), isNull(table.createdBy)));
 }
 
 function anySet(columns: SQLiteColumn[]): SQL | undefined {
@@ -60,6 +64,86 @@ function clearing(db: AsyncHandle, userId: string, labels: boolean) {
       .where(and(ownOrAuthored(trips, userId), anySet(tripColumns)))
       .returning({ id: trips.id }),
   };
+}
+
+export interface PlaceSuggestion {
+  label: string;
+  distanceM: number;
+  uses: number;
+}
+
+const PLACE_RADIUS_M = 150;
+const PLACE_LIMIT = 5;
+const METRES_PER_DEGREE = 111_320;
+const RADIUS_E6 = (PLACE_RADIUS_M / METRES_PER_DEGREE) * 1_000_000;
+
+type LabelledPoint = { table: Located; label: SQLiteColumn; lat: SQLiteColumn; lng: SQLiteColumn };
+
+const LABELLED_POINTS: LabelledPoint[] = [
+  { table: expenses, label: expenses.location, lat: expenses.latE6, lng: expenses.lngE6 },
+  {
+    table: odometerEntries,
+    label: odometerEntries.location,
+    lat: odometerEntries.latE6,
+    lng: odometerEntries.lngE6,
+  },
+  { table: trips, label: trips.startLocation, lat: trips.startLatE6, lng: trips.startLngE6 },
+  { table: trips, label: trips.endLocation, lat: trips.endLatE6, lng: trips.endLngE6 },
+];
+
+const FULL_TURN_E6 = 360_000_000;
+const HALF_TURN_E6 = 180_000_000;
+
+function lngWithin(lng: SQLiteColumn, lngE6: number, span: number): SQL | undefined {
+  const low = lngE6 - span;
+  const high = lngE6 + span;
+  if (low < -HALF_TURN_E6) return or(gte(lng, low + FULL_TURN_E6), lte(lng, high));
+  if (high > HALF_TURN_E6) return or(gte(lng, low), lte(lng, high - FULL_TURN_E6));
+  return between(lng, low, high);
+}
+
+function nearbyLabels(userId: string, latE6: number, lngE6: number): SQL {
+  const latSpan = Math.ceil((PLACE_RADIUS_M / METRES_PER_DEGREE) * 1_000_000);
+  const cosLat = Math.max(Math.cos((latE6 / 1_000_000) * (Math.PI / 180)), 0.01);
+  const lngSpan = Math.ceil(latSpan / cosLat);
+  const selects = LABELLED_POINTS.map(
+    ({ table, label, lat, lng }) =>
+      sql`select ${label} as label, ${lat} as lat, ${lng} as lng from ${table} where ${and(
+        addedBy(table, userId),
+        isNotNull(label),
+        sql`trim(${label}) <> ''`,
+        between(lat, latE6 - latSpan, latE6 + latSpan),
+        lngWithin(lng, lngE6, lngSpan)
+      )}`
+  );
+  const enabled = and(
+    eq(userPreferences.userId, userId),
+    eq(userPreferences.locationEnabled, true)
+  );
+  const dLat = sql`cast(lat - ${latE6} as double precision)`;
+  const rawLng = sql`cast(lng - ${lngE6} as double precision)`;
+  const dLng = sql`(case when ${rawLng} > ${HALF_TURN_E6} then ${rawLng} - ${FULL_TURN_E6} when ${rawLng} < ${-HALF_TURN_E6} then ${rawLng} + ${FULL_TURN_E6} else ${rawLng} end) * ${cosLat}`;
+  const measured = sql`select trim(label) as label, ${dLat} * ${dLat} + ${dLng} * ${dLng} as d2 from (${sql.join(selects, sql` union all `)}) points`;
+  return sql`select min(label) as label, count(*) as uses, min(d2) as d2 from (${measured}) places where d2 <= ${RADIUS_E6 ** 2} and exists (select 1 from ${userPreferences} where ${enabled}) group by lower(label) order by min(d2), count(*) desc, min(label) limit ${PLACE_LIMIT}`;
+}
+
+export async function nearbyPlaces(
+  db: AsyncHandle,
+  userId: string,
+  latE6: number,
+  lngE6: number
+): Promise<PlaceSuggestion[]> {
+  const rows = await rawAll<{ label: string; uses: unknown; d2: unknown }>(
+    db,
+    nearbyLabels(userId, latE6, lngE6)
+  );
+  return rows
+    .map((row) => ({
+      label: row.label,
+      distanceM: Math.round((Math.sqrt(Number(row.d2)) * METRES_PER_DEGREE) / 1_000_000),
+      uses: Number(row.uses),
+    }))
+    .sort((a, b) => a.distanceM - b.distanceM || b.uses - a.uses || a.label.localeCompare(b.label));
 }
 
 export async function deleteLocations(

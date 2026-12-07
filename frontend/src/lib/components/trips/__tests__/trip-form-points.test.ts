@@ -19,6 +19,7 @@ vi.mock('#lib/services/trip-api.ts', () => ({
 	}
 }));
 vi.mock('#lib/services/driver-api.ts', () => ({ driverApi: { list: async () => null } }));
+vi.mock('#lib/services/location-api.ts', () => ({ locationApi: { places: async () => [] } }));
 vi.mock('#lib/stores/settings.svelte.ts', () => ({ settingsStore: store }));
 
 const { authStore } = await import('#lib/stores/auth.svelte.ts');

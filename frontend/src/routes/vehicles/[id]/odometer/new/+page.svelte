@@ -39,6 +39,7 @@
 		"Couldn't load the location picker"
 	);
 	let point = $state<LocationFix | null>(null);
+	let place = $state('');
 	let vehicleId = $derived(data.vehicleId);
 	let returnTo = $derived(
 		page.url.searchParams.get('returnTo') || `/vehicles/${vehicleId}?tab=odometer`
@@ -111,7 +112,8 @@
 				recordedAt: dateOnlyToISO(date),
 				note: note || undefined,
 				...(driverId !== undefined && { driverId }),
-				...(point && { latE6: point.latE6, lngE6: point.lngE6 })
+				...(point && { latE6: point.latE6, lngE6: point.lngE6 }),
+				...(place && { location: place })
 			});
 
 			if (pendingFiles.length > 0) {
@@ -229,7 +231,12 @@
 					precision={settingsStore.settings.locationPrecision ?? 'exact'}
 					demo={authStore.user?.demo === true}
 					auto={settingsStore.settings.locationAutoTag === true}
-					onChange={next => (point = next)}
+					label={place}
+					onChange={next => {
+						point = next;
+						if (!next) place = '';
+					}}
+					onLabel={picked => (place = picked)}
 				/>
 			{:catch}
 				<LoadErrorCard

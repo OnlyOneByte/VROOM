@@ -352,10 +352,12 @@
 							value={startPoint}
 							{precision}
 							{demo}
+							label={startLocation}
 							onChange={next => {
 								startPoint = next;
 								pointsEdited = true;
 							}}
+							onLabel={picked => (startLocation = picked)}
 						/>
 						<LocationChip
 							id="trip-end-point"
@@ -366,10 +368,12 @@
 							{precision}
 							{demo}
 							auto={!trip && settingsStore.settings.locationAutoTag === true}
+							label={endLocation}
 							onChange={next => {
 								endPoint = next;
 								pointsEdited = true;
 							}}
+							onLabel={picked => (endLocation = picked)}
 						/>
 					</div>
 				{:catch}
