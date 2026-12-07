@@ -1027,8 +1027,10 @@ export const communityCollector = sqliteTable('community_collector', {
   statsEtag: text('stats_etag'),
   statsBody: text('stats_body'),
   statsFetchedAt: integer('stats_fetched_at', { mode: 'timestamp' }),
-  addedBy: text('added_by'),
+  addedBy: text('added_by').references(() => users.id, { onDelete: 'set null' }),
   registerFailures: integer('register_failures').notNull().default(0),
+  queuedAt: integer('queued_at', { mode: 'timestamp' }),
+  lastAttemptAt: integer('last_attempt_at', { mode: 'timestamp' }),
 });
 
 export const moneyUnitMigrations = sqliteTable('money_unit_migrations', {

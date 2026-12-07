@@ -1,5 +1,5 @@
 {
-  "id": "e22eebc5-46f4-422d-84b7-51f78c8f35a9",
+  "id": "b5015326-edd5-4b99-b5cb-8cbeda3667b5",
   "prevId": "7e50105c-8ae0-4b78-98ee-f874def71834",
   "version": "7",
   "dialect": "postgresql",
@@ -467,10 +467,36 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
+        },
+        "queued_at": {
+          "name": "queued_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_attempt_at": {
+          "name": "last_attempt_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
-      "foreignKeys": {},
+      "foreignKeys": {
+        "community_collector_added_by_users_id_fk": {
+          "name": "community_collector_added_by_users_id_fk",
+          "tableFrom": "community_collector",
+          "tableTo": "users",
+          "columnsFrom": [
+            "added_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},

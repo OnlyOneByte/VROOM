@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { appContext, repos } from '../../../app-context';
 import { CONFIG } from '../../../config';
-import { auditEvents } from '../../../db/schema';
+import { auditEvents, communityCollector, users } from '../../../db/schema';
 import { assignServerRole } from '../../../permissions/grants';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { createInvitee } from '../../../test-helpers/invitee';
@@ -18,6 +18,7 @@ import {
   syncWithCollector,
   useCollectorTransportForTests,
 } from '../collector';
+import { exportCollectorKey, generateCollectorKey } from '../collector-protocol';
 import { FakeCollector } from './fake-collector';
 
 const DAY = 86_400_000;
@@ -531,5 +532,88 @@ describe('the global stats file', () => {
     await change({ communityCollector: false });
     await settled();
     expect(await globalStats()).toBeNull();
+  });
+});
+
+describe('pending leaves', () => {
+  async function queueLeaves(count: number, queuedAt: Date): Promise<string[]> {
+    const keyIds: string[] = [];
+    for (let index = 0; index < count; index++) {
+      const key = generateCollectorKey();
+      collector.keys.set(key.keyId, 0);
+      keyIds.push(key.keyId);
+      await appContext()
+        .asyncDb.insert(communityCollector)
+        .values({
+          id: 2 + index,
+          url: ORIGIN,
+          keyId: key.keyId,
+          privateKey: exportCollectorKey(key),
+          registeredAt: queuedAt,
+          queuedAt,
+          lastAttemptAt: queuedAt,
+        });
+    }
+    return keyIds;
+  }
+
+  const deletedKeys = () => collector.callsTo('/v1/instance').map((call) => call.keyId);
+
+  test('are each tried in turn, least recently tried first', async () => {
+    const keyIds = await queueLeaves(21, new Date(Date.now() - DAY));
+    collector.deleteAnswer = 503;
+    await syncWithCollector();
+    expect(deletedKeys()).toEqual(keyIds.slice(0, 20));
+    await syncWithCollector(new Date(Date.now() + 3_600_000));
+    expect(deletedKeys().slice(20, 22)).toEqual([keyIds[20], keyIds[0]]);
+    expect(await repos().communityCollector.leaving()).toHaveLength(20);
+  });
+
+  test("are dropped once older than the collector's 8 week retention", async () => {
+    await queueLeaves(1, new Date(Date.now() - 57 * DAY));
+    collector.deleteAnswer = 503;
+    await syncWithCollector();
+    expect(deletedKeys()).toEqual([]);
+    expect(await repos().communityCollector.leaving()).toHaveLength(0);
+  });
+
+  test('a recent one is still tried', async () => {
+    const [recent] = await queueLeaves(1, new Date(Date.now() - 55 * DAY));
+    await syncWithCollector();
+    expect(deletedKeys()).toEqual([recent]);
+    expect(await repos().communityCollector.leaving()).toHaveLength(0);
+  });
+});
+
+describe('when the person who set the address is deleted', () => {
+  async function adminInvitee() {
+    const admin = await createInvitee(ctx, 'collector-admin');
+    await assignServerRole(appContext().asyncDb, admin.id, 'admin');
+    const res = await admin.request('PUT', '/api/v1/admin/server-settings', {
+      communityCollectorUrl: ORIGIN,
+      communityCollector: true,
+    });
+    expect(res.status).toBe(200);
+    return admin;
+  }
+
+  const removeUser = (id: string) => appContext().asyncDb.delete(users).where(eq(users.id, id));
+
+  test('requests already joined fall back to the no-owner rule', async () => {
+    const admin = await adminInvitee();
+    await syncWithCollector();
+    expect(collector.calls.at(-1)?.owner).toBe(admin.id);
+    await removeUser(admin.id);
+    expect((await repos().communityCollector.state())?.addedBy).toBeNull();
+    await syncWithCollector();
+    expect(collector.calls.at(-1)?.owner).toBeNull();
+  });
+
+  test('a collector joined afterwards uses the no-owner rule from the start', async () => {
+    const admin = await adminInvitee();
+    await removeUser(admin.id);
+    await syncWithCollector();
+    expect(collector.calls.length).toBeGreaterThan(0);
+    expect(collector.calls.every((call) => call.owner === null)).toBe(true);
   });
 });

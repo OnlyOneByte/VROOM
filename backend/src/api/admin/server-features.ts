@@ -38,7 +38,6 @@ interface StoredFeatures {
   communityStatsMode: CommunityStatsMode | null;
   communityCollectorEnabled: boolean;
   communityCollectorUrl: string | null;
-  communityCollectorUrlBy: string | null;
   demoGarage: boolean | null;
 }
 
@@ -46,7 +45,6 @@ const NOTHING_STORED: StoredFeatures = {
   communityStatsMode: null,
   communityCollectorEnabled: false,
   communityCollectorUrl: null,
-  communityCollectorUrlBy: null,
   demoGarage: null,
 };
 
@@ -64,7 +62,6 @@ export async function loadServerFeatures(db: AsyncHandle): Promise<void> {
       privateNetworkAllowlist: serverSettings.privateNetworkAllowlist,
       communityCollectorEnabled: serverSettings.communityCollectorEnabled,
       communityCollectorUrl: serverSettings.communityCollectorUrl,
-      communityCollectorUrlBy: serverSettings.communityCollectorUrlBy,
     })
     .from(serverSettings)
     .where(eq(serverSettings.id, SETTINGS_ROW))
@@ -73,7 +70,6 @@ export async function loadServerFeatures(db: AsyncHandle): Promise<void> {
     communityStatsMode: asMode(row?.communityStatsMode),
     communityCollectorEnabled: row?.communityCollectorEnabled === true,
     communityCollectorUrl: row?.communityCollectorUrl ?? null,
-    communityCollectorUrlBy: row?.communityCollectorUrlBy ?? null,
     demoGarage: row?.demoGarage ?? null,
   };
   const allowlist = row?.privateNetworkAllowlist;
@@ -215,10 +211,6 @@ export function serverFeatures(): ServerFeatures {
   };
 }
 
-export function communityCollectorOwner(): string | null {
-  return stored.communityCollectorUrlBy;
-}
-
 async function normalizedCollectorChange(
   change: ServerFeatureChange,
   actorId: string
@@ -299,7 +291,7 @@ export async function saveServerFeatures(
         communityCollectorUrlChanged: applied.communityCollectorUrl !== undefined || undefined,
       },
     });
-    rememberServerFeatures(applied, actorId);
+    rememberServerFeatures(applied);
     return applied;
   });
 }
@@ -318,7 +310,7 @@ function settingsColumns(applied: ServerFeatureChange, actorId: string): Setting
   };
 }
 
-function rememberServerFeatures(applied: ServerFeatureChange, actorId: string): void {
+function rememberServerFeatures(applied: ServerFeatureChange): void {
   if (applied.communityStats !== undefined) stored.communityStatsMode = applied.communityStats;
   if (applied.demoGarage !== undefined) stored.demoGarage = applied.demoGarage;
   if (applied.communityCollector !== undefined) {
@@ -326,6 +318,5 @@ function rememberServerFeatures(applied: ServerFeatureChange, actorId: string): 
   }
   if (applied.communityCollectorUrl !== undefined) {
     stored.communityCollectorUrl = applied.communityCollectorUrl;
-    stored.communityCollectorUrlBy = applied.communityCollectorUrl === null ? null : actorId;
   }
 }

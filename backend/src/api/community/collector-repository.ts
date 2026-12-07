@@ -1,17 +1,20 @@
-import { and, asc, count, eq, ne } from 'drizzle-orm';
+import { and, asc, count, eq, isNull, lt, ne, or } from 'drizzle-orm';
 import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
 import {
   type CommunityCollectorState,
   communityCollector,
   communityStats,
+  serverSettings,
   userPreferences,
 } from '../../db/schema';
 import { COMMUNITY_SCHEMA_VERSION, LOCAL_SCOPE } from './aggregator';
 import { MAX_UPLOAD_BUCKETS } from './collector-payload';
 
 const STATE_ROW = 1;
+const SETTINGS_ROW = 1;
 const MAX_PENDING_LEAVES = 20;
+const LEAVE_RETENTION_MS = 8 * 7 * 24 * 60 * 60 * 1000;
 
 export type CollectorStateChange = Partial<Omit<CommunityCollectorState, 'id'>>;
 
@@ -78,16 +81,41 @@ export class CommunityCollectorRepository {
     await this.db.delete(communityCollector).where(eq(communityCollector.id, id));
   }
 
-  async leaving(): Promise<CommunityCollectorState[]> {
+  async leaving(now: Date = new Date()): Promise<CommunityCollectorState[]> {
+    const expired = new Date(now.getTime() - LEAVE_RETENTION_MS);
+    await this.db
+      .delete(communityCollector)
+      .where(
+        and(
+          ne(communityCollector.id, STATE_ROW),
+          or(isNull(communityCollector.queuedAt), lt(communityCollector.queuedAt, expired))
+        )
+      );
     return this.db
       .select()
       .from(communityCollector)
       .where(ne(communityCollector.id, STATE_ROW))
-      .orderBy(asc(communityCollector.id))
+      .orderBy(asc(communityCollector.lastAttemptAt), asc(communityCollector.id))
       .limit(MAX_PENDING_LEAVES);
   }
 
-  async queueLeave(state: CommunityCollectorState): Promise<void> {
+  async attemptedLeave(id: number, at: Date): Promise<void> {
+    await this.db
+      .update(communityCollector)
+      .set({ lastAttemptAt: at })
+      .where(and(ne(communityCollector.id, STATE_ROW), eq(communityCollector.id, id)));
+  }
+
+  async settingsOwner(): Promise<string | null> {
+    const row = await this.db
+      .select({ owner: serverSettings.communityCollectorUrlBy })
+      .from(serverSettings)
+      .where(eq(serverSettings.id, SETTINGS_ROW))
+      .then(firstRow);
+    return row?.owner ?? null;
+  }
+
+  async queueLeave(state: CommunityCollectorState, now: Date = new Date()): Promise<void> {
     const rows = await this.db
       .select({ id: communityCollector.id, keyId: communityCollector.keyId })
       .from(communityCollector);
@@ -101,6 +129,8 @@ export class CommunityCollectorRepository {
         privateKey: state.privateKey,
         lastCreated: state.lastCreated,
         registeredAt: state.registeredAt,
+        queuedAt: now,
+        lastAttemptAt: now,
       });
     }
     await this.forget();

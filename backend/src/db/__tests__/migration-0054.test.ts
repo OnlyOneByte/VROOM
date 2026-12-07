@@ -38,19 +38,24 @@ describe('Migration 0054: who set the community collector address', () => {
       community_collector_url: 'https://stats.example.org',
       community_collector_url_by: null,
     });
-    expect(db.query('SELECT added_by, register_failures FROM community_collector').get()).toEqual({
-      added_by: null,
-      register_failures: 0,
-    });
+    expect(
+      db
+        .query(
+          'SELECT added_by, register_failures, queued_at, last_attempt_at FROM community_collector'
+        )
+        .get()
+    ).toEqual({ added_by: null, register_failures: 0, queued_at: null, last_attempt_at: null });
   });
 
   test('deleting the person who set the address clears it instead of blocking the delete', () => {
     db.run("UPDATE server_settings SET community_collector_url_by = 'u1'");
+    db.run("UPDATE community_collector SET added_by = 'u1'");
     db.run("DELETE FROM expenses WHERE user_id = 'u1'");
     db.run("DELETE FROM vehicles WHERE user_id = 'u1'");
     db.run("DELETE FROM users WHERE id = 'u1'");
     expect(db.query('SELECT community_collector_url_by FROM server_settings').get()).toEqual({
       community_collector_url_by: null,
     });
+    expect(db.query('SELECT added_by FROM community_collector').get()).toEqual({ added_by: null });
   });
 });

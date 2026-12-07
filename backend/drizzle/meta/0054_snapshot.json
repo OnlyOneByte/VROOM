@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "df6945ab-b055-4375-8de9-350624f086a2",
+  "id": "4b095c94-d37e-4878-b4b2-e89552b8d7ea",
   "prevId": "4e487dde-3488-465f-bcfd-d68cc94c9167",
   "tables": {
     "account_events": {
@@ -397,10 +397,38 @@
           "notNull": true,
           "autoincrement": false,
           "default": 0
+        },
+        "queued_at": {
+          "name": "queued_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "last_attempt_at": {
+          "name": "last_attempt_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {},
-      "foreignKeys": {},
+      "foreignKeys": {
+        "community_collector_added_by_users_id_fk": {
+          "name": "community_collector_added_by_users_id_fk",
+          "tableFrom": "community_collector",
+          "tableTo": "users",
+          "columnsFrom": [
+            "added_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}

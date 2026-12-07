@@ -5,7 +5,7 @@ import type { CommunityCollectorState } from '../../db/schema';
 import { markJobRun, markJobStarted, markJobStopped } from '../../utils/job-status';
 import { logger } from '../../utils/logger';
 import { fetchOutbound } from '../../utils/outbound-url';
-import { communityCollectorOwner, communityCollectorTarget } from '../admin/server-features';
+import { communityCollectorTarget } from '../admin/server-features';
 import { publishedCount } from './aggregator';
 import {
   buildSubmission,
@@ -389,9 +389,10 @@ async function withdrawState(state: CommunityCollectorState): Promise<void> {
   await repository.forget();
 }
 
-async function retryLeaves(): Promise<void> {
+async function retryLeaves(now: Date): Promise<void> {
   const repository = repos().communityCollector;
-  for (const state of await repository.leaving()) {
+  for (const state of await repository.leaving(now)) {
+    await repository.attemptedLeave(state.id, now);
     if (await leave(sessionFor(state))) await repository.forgetRow(state.id);
   }
 }
@@ -405,19 +406,15 @@ async function openSession(target: string): Promise<Session> {
   }
   if (!state) {
     const key = generateCollectorKey();
-    state = await repository.start(
-      target,
-      communityCollectorOwner(),
-      key.keyId,
-      exportCollectorKey(key)
-    );
+    const owner = await repository.settingsOwner();
+    state = await repository.start(target, owner, key.keyId, exportCollectorKey(key));
   }
   return sessionFor(state);
 }
 
 export function syncWithCollector(now: Date = new Date()): Promise<CollectorStatus | null> {
   return exclusive(async () => {
-    await retryLeaves();
+    await retryLeaves(now);
     const target = communityCollectorTarget();
     if (!target) return null;
     const session = await openSession(target);

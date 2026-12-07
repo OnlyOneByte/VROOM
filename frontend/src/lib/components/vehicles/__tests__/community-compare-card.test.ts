@@ -449,14 +449,14 @@ describe('CommunityCompareCard with figures from all servers', () => {
 					status: 'too_few',
 					unit: 'distance_per_volume',
 					yours: 34,
-					global: { ...GLOBAL, instances: 1 }
+					global: { ...GLOBAL, instances: 3 }
 				})
 			)
 		);
 		await mount();
 		expect(screen.getByText('Not enough owners yet.')).toBeInTheDocument();
 		expect(screen.getByTestId('community-compare-efficiency-global')).toHaveTextContent(
-			'1 server, about 340 owners'
+			'3 servers, about 340 owners'
 		);
 	});
 

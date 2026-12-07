@@ -175,7 +175,7 @@
 	}
 
 	function serverCount(instances: number): string {
-		return instances === 1 ? '1 server' : `${formatNumber(instances, 0)} servers`;
+		return `${formatNumber(instances, 0)} servers`;
 	}
 
 	function noDataHint(metric: CompareMetric): string {
