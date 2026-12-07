@@ -176,6 +176,13 @@
       "when": 1796633982223,
       "tag": "0024_trip_client_ids",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796665326223,
+      "tag": "0025_community_collector",
+      "breakpoints": true
     }
   ]
 }

@@ -465,6 +465,18 @@ export const CONFIG = {
     releasePeriodMs: 30 * 24 * 60 * 60 * 1000,
     maxJitterMs: 60 * 60 * 1000,
     slowRunWarnMs: 30_000,
+    collector: {
+      urlMaxLength: 300,
+      requestTimeoutMs: 20_000,
+      registerTimeoutMs: 10 * 60 * 1000,
+      maxResponseBytes: 4 * 1_048_576,
+      uploadIntervalMs: 7 * 24 * 60 * 60 * 1000,
+      uploadJitterMs: 24 * 60 * 60 * 1000,
+      retryAfterMs: 6 * 60 * 60 * 1000,
+      statsIntervalMs: 24 * 60 * 60 * 1000,
+      checkIntervalMs: 60 * 60 * 1000,
+      firstCheckDelayMs: 5 * 60 * 1000,
+    },
   },
   shareePhotoCapBytes: env.SHAREE_PHOTO_CAP_MB * 1_048_576,
   sharing: {

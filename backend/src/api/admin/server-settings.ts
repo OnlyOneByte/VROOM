@@ -12,6 +12,12 @@ import { zValidator } from '../../utils/validation';
 import { prepareDemoGarage } from '../auth/demo';
 import { startCommunityStatsJob, stopCommunityStatsJob } from '../community/aggregator';
 import {
+  reconcileCollector,
+  startCommunityCollectorJob,
+  stopCommunityCollectorJob,
+} from '../community/collector';
+import {
+  communityCollectorTarget,
   privateNetworkView,
   type ServerFeatureChange,
   savePrivateAllowlist,
@@ -63,6 +69,14 @@ export function environmentStates(): { name: string; state: EnvState }[] {
 const changeSchema = z
   .object({
     communityStats: z.enum(['off', 'local']).optional(),
+    communityCollector: z.boolean().optional(),
+    communityCollectorUrl: z
+      .string()
+      .trim()
+      .min(1)
+      .max(CONFIG.communityStats.collector.urlMaxLength)
+      .nullable()
+      .optional(),
     demoGarage: z.boolean().optional(),
   })
   .strict()
@@ -116,6 +130,22 @@ function applyAtRuntime(applied: ServerFeatureChange): void {
       logger.error('Failed to prepare the demo garage', { message: extractErrorMessage(error) });
     });
   }
+  const collectorChanged =
+    applied.communityStats !== undefined ||
+    applied.communityCollector !== undefined ||
+    applied.communityCollectorUrl !== undefined;
+  if (collectorChanged) applyCollectorChange();
+}
+
+function applyCollectorChange(): void {
+  if (!communityCollectorTarget()) stopCommunityCollectorJob();
+  reconcileCollector()
+    .then(() => startCommunityCollectorJob())
+    .catch((error) => {
+      logger.error('Failed to update the community collector', {
+        message: extractErrorMessage(error),
+      });
+    });
 }
 
 export const adminServerSettingsRoutes = new Hono();

@@ -1,4 +1,10 @@
-export const JOB_NAMES = ['reminders', 'session_cleanup', 'photo_sync', 'community_stats'] as const;
+export const JOB_NAMES = [
+  'reminders',
+  'session_cleanup',
+  'photo_sync',
+  'community_stats',
+  'community_collector',
+] as const;
 
 export type JobName = (typeof JOB_NAMES)[number];
 

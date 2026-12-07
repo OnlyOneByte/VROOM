@@ -21,6 +21,7 @@ import {
   publishedCount,
   vehicleSamples,
 } from './aggregator';
+import { globalStats } from './collector';
 
 export const GIVE_TO_GET = true;
 export const MAX_NOISE_SHARE = 0.25;
@@ -66,6 +67,12 @@ export interface CompareMetric {
     mean: number;
     computedAt: string;
   } | null;
+  global?: {
+    n: number;
+    mean: number;
+    instances: number;
+    generatedAt: string;
+  };
 }
 
 const DISPLAY_UNIT: Record<CommunityUnit, DisplayUnit> = {
@@ -159,6 +166,20 @@ routes.get(
     const rowByKey = new Map(
       rows.filter((row) => row.nPublished >= smallestPublished).map((row) => [row.bucketKey, row])
     );
+    const shared = await globalStats();
+    const withGlobal = (result: CompareMetric, sample: (typeof samples)[number]): CompareMetric => {
+      const global = shared?.buckets.get(sample.bucketKey);
+      if (!shared || !global || global.unit !== sample.unit) return result;
+      return {
+        ...result,
+        global: {
+          n: global.n,
+          mean: toDisplayUnits(global.mean, sample.unit, vehicle.unitPreferences),
+          instances: global.instances,
+          generatedAt: shared.generatedAt,
+        },
+      };
+    };
 
     const metrics = METRICS.map((metric): CompareMetric => {
       if (ownerId !== user.id && OWNER_REGION_METRICS.has(metric)) {
@@ -174,17 +195,20 @@ routes.get(
       const unit = DISPLAY_UNIT[sample.unit];
       const yours = toDisplayUnits(sample.value, sample.unit, vehicle.unitPreferences);
       const row = rowByKey.get(sample.bucketKey);
-      if (!row) return { metric, status: 'too_few', unit, yours, bucket: null };
+      if (!row) return withGlobal({ metric, status: 'too_few', unit, yours, bucket: null }, sample);
       if (!usefulEnough(row, sample.metric, sample.unit)) {
-        return { metric, status: 'not_enough_data', unit, yours, bucket: null };
+        return withGlobal({ metric, status: 'not_enough_data', unit, yours, bucket: null }, sample);
       }
-      return {
-        metric,
-        status: 'ok',
-        unit,
-        yours,
-        bucket: bucketView(row, sample.unit, vehicle.unitPreferences),
-      };
+      return withGlobal(
+        {
+          metric,
+          status: 'ok',
+          unit,
+          yours,
+          bucket: bucketView(row, sample.unit, vehicle.unitPreferences),
+        },
+        sample
+      );
     });
 
     return c.json({
