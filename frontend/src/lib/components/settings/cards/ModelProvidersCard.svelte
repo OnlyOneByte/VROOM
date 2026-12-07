@@ -71,12 +71,12 @@
 			icon: MapPinned,
 			title: 'Place finder',
 			description:
-				'A place finder suggests names for the points you pin, like the fuel station you stopped at. When you pin a point, it gets that point rounded to about 11 m (or coarser, at your precision) and your language. Nothing else is sent, and nothing at all while location tags are off. Nominatim and Photon use OpenStreetMap data; run your own server to keep lookups private.',
+				'A place finder suggests names for the points you pin, like the fuel station you stopped at. Whenever an entry you are adding or editing has a pinned point, it gets that point rounded to about 11 m (or coarser, at your precision) and your language. Nothing else is sent, and nothing at all while location tags are off. Nominatim and Photon use OpenStreetMap data; run your own server to keep lookups private.',
 			noun: 'place finder',
 			addLabel: 'Add place finder',
 			summary: 'Suggest names for places you pin.',
 			dialogNote:
-				'Only a rounded map point and your language are sent, and only when you pin a location.',
+				'Only a rounded map point and your language are sent, and only while an entry you are adding or editing has a pinned location.',
 			namePlaceholder: 'My place finder',
 			feature: 'Place names',
 			useFor: 'place names',

@@ -25,6 +25,8 @@ resolver that enforces the private-network policy.
    URL from `settings.baseUrl`, call `getGeoJson`, and map each result to
    `{ label, kind, address, distanceM }`. Use `osmKind` for OpenStreetMap tags and
    `distanceMetres` for the distance from the query point. Drop results with no usable name.
+   Return several candidates when the service can: Nominatim's `/reverse` gives only the one
+   nearest object, so the fuel-first ordering only has an effect with providers like Photon.
 2. **The registry entry** in `backend/src/api/providers/domains/geo/registry.ts`: one
    `geoDescriptor({...})` call with the label, description, default base URL, a short help line
    for the URL field, `features.attribution` (shown under the suggestions, required by most data
