@@ -327,7 +327,7 @@ describe('DELETE /api/v1/location', () => {
     const before = await stamps();
     expect(before.map((row) => row.id)).toContain(plain.id);
 
-    const deleted = await ok<{ expenses: number; odometer: number; trips: number }>(
+    const deleted = await ok<{ expenses: number; odometer: number; trips: number; drafts: number }>(
       ctx.authed('DELETE', '/api/v1/location', { labels: false })
     );
 
