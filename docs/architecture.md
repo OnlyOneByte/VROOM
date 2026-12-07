@@ -354,6 +354,8 @@ asker's own cars.
 
 Adding an OpenAI-compatible AI provider takes one entry in each of the two model registries; [Adding an AI provider](conventions/AddingAnAIProvider.md) walks through it.
 
+Place names for pinned points come from the `geo` provider kind (Nominatim and Photon built in). `POST /api/v1/location/reverse` sends the place finder a point rounded to 4 decimals, or coarser at the account's precision, and nothing while location tags are off. [Adding a geocoding provider](conventions/AddingAGeocodingProvider.md) walks through a new one.
+
 Each domain defines a provider interface and a registry; adding a vendor means adding the
 provider and its registry entry, not touching call sites. Backups go through the
 `BackupStrategy` interface and registry

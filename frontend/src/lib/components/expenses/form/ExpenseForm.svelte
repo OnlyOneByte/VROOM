@@ -1123,6 +1123,7 @@
 								demo={authStore.user?.demo === true}
 								auto={autoLocates}
 								label={form.formData.location}
+								prefer={form.showFuelFields ? 'fuel' : undefined}
 								onChange={setPoint}
 								onLabel={picked => (form.formData.location = picked)}
 							/>

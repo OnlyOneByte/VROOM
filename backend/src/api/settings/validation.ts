@@ -49,6 +49,7 @@ export const providerDefaultsSchema = z
   .object({
     'ai.llm': z.string().max(64).nullable(),
     'ai.vision': z.string().max(64).nullable(),
+    geo: z.string().max(64).nullable(),
   })
   .partial()
   .strict();

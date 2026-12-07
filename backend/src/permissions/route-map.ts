@@ -158,6 +158,7 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'PUT /api/v1/settings': 'account.settings.write',
   'DELETE /api/v1/location': 'account.settings.write',
   'POST /api/v1/location/places': 'account.settings.write',
+  'POST /api/v1/location/reverse': 'account.settings.write',
 
   'POST /api/v1/sync': 'account.backup.run',
   'POST /api/v1/sync/sheets/:providerId/resume': 'account.backup.run',

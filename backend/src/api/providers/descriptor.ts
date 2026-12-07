@@ -1,7 +1,7 @@
 import type { z } from 'zod';
 import { ValidationError } from '../../errors';
 
-export type Capability = 'storage' | 'auth' | 'ai.llm' | 'ai.vision' | 'import';
+export type Capability = 'storage' | 'auth' | 'ai.llm' | 'ai.vision' | 'import' | 'geo';
 
 export interface FieldSpec {
   key: string;

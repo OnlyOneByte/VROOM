@@ -11,6 +11,12 @@ const { clearQueuedLocations, deleteAll, showError, showSuccess } = vi.hoisted((
 vi.mock('#lib/utils/offline-storage.ts', () => ({ clearQueuedLocations }));
 vi.mock('#lib/services/location-api.ts', () => ({ locationApi: { deleteAll } }));
 vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore: { showError, showSuccess } }));
+vi.mock('#lib/services/provider-api.ts', () => ({
+	providerApi: { getProviders: async () => [], getCatalog: async () => [] }
+}));
+vi.mock('#lib/services/settings-api.ts', () => ({
+	settingsApi: { getSettings: async () => ({ providerDefaults: {} }) }
+}));
 vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	settingsStore: {
 		settings: { locationEnabled: true, locationPrecision: 'exact', locationAutoTag: false },
@@ -37,6 +43,25 @@ async function deleteEverything() {
 	await fireEvent.click(screen.getByRole('checkbox', { name: 'Also clear place names you typed' }));
 	await fireEvent.click(screen.getByRole('button', { name: 'Delete points' }));
 }
+
+describe('LocationSection', () => {
+	test('offers a place finder next to the location settings', async () => {
+		render(LocationSection);
+		const card = await screen.findByRole('region', { name: 'Place finder' });
+		await waitFor(() =>
+			expect(card).toHaveTextContent('Add one to see names for places you pin.')
+		);
+		expect(screen.getByRole('button', { name: 'Add place finder' })).toBeInTheDocument();
+	});
+
+	test('says that points on vehicles you lost access to stay with their owner', async () => {
+		render(LocationSection);
+		await fireEvent.click(screen.getByRole('button', { name: 'Delete all location data' }));
+		expect(await screen.findByRole('alertdialog')).toHaveTextContent(
+			"Points you added to vehicles you no longer have access to stay with each vehicle's owner."
+		);
+	});
+});
 
 describe('LocationSection delete all', () => {
 	test('clears queued entries on this device before the account', async () => {

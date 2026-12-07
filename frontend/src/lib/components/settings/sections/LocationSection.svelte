@@ -9,6 +9,7 @@
 	import SettingsPageHeader from '#lib/components/settings/SettingsPageHeader.svelte';
 	import SettingsLoaded from '#lib/components/settings/SettingsLoaded.svelte';
 	import LocationCard from '#lib/components/settings/cards/LocationCard.svelte';
+	import ModelProvidersCard from '#lib/components/settings/cards/ModelProvidersCard.svelte';
 	import { createSettingsSaver } from '#lib/components/settings/settings-saver.svelte.ts';
 	import type { LocationSettingsUpdate } from '#lib/types/index.ts';
 
@@ -74,13 +75,18 @@
 
 <SettingsLoaded>
 	{#snippet children(settings)}
-		<LocationCard
-			enabled={settings.locationEnabled ?? false}
-			precision={settings.locationPrecision ?? 'exact'}
-			autoTag={settings.locationAutoTag ?? false}
-			readonly={authStore.user?.demo === true}
-			onSave={saveLocation}
-			onDeleteAll={deleteAll}
-		/>
+		<div class="grid grid-cols-1 gap-y-6">
+			<LocationCard
+				enabled={settings.locationEnabled ?? false}
+				precision={settings.locationPrecision ?? 'exact'}
+				autoTag={settings.locationAutoTag ?? false}
+				readonly={authStore.user?.demo === true}
+				onSave={saveLocation}
+				onDeleteAll={deleteAll}
+			/>
+			{#if authStore.user?.demo !== true}
+				<ModelProvidersCard domain="geo" />
+			{/if}
+		</div>
 	{/snippet}
 </SettingsLoaded>

@@ -133,7 +133,7 @@ function nearbyLabels(userId: string, latE6: number, lngE6: number): SQL {
   const dLng = sql`(case when ${rawLng} > ${HALF_TURN_E6} then ${rawLng} - ${FULL_TURN_E6} when ${rawLng} < ${-HALF_TURN_E6} then ${rawLng} + ${FULL_TURN_E6} else ${rawLng} end) * ${cosLat}`;
   const measured = sql`select trim(label) as label, created, ${dLat} * ${dLat} + ${dLng} * ${dLng} as d2 from (${sql.join(selects, sql` union all `)}) points`;
   const spellings = sql`select lower(label) as k, label, count(*) as n, min(created) as first, min(d2) as d2 from (${measured}) near where d2 <= ${RADIUS_E6 ** 2} and exists (select 1 from ${userPreferences} where ${enabled}) group by lower(label), label`;
-  const ranked = sql`select label, sum(n) over (partition by k) as uses, min(d2) over (partition by k) as d2, row_number() over (partition by k order by n desc, first, label) as pick from (${spellings}) spelled`;
+  const ranked = sql`select label, sum(n) over (partition by k) as uses, min(d2) over (partition by k) as d2, row_number() over (partition by k order by n desc, case when first is null then 1 else 0 end, first, label) as pick from (${spellings}) spelled`;
   return sql`select label, uses, d2 from (${ranked}) places where pick = 1 order by d2, uses desc, label limit ${PLACE_LIMIT}`;
 }
 

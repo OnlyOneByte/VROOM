@@ -507,6 +507,7 @@ export const CONFIG = {
     importPreview: { windowMs: 15 * 60 * 1000, limit: 300, message: 'Too many import previews' },
     photoUpload: { windowMs: 15 * 60 * 1000, limit: 120, message: 'Too many photo uploads' },
     providerTest: { windowMs: 15 * 60 * 1000, limit: 30, message: 'Too many provider tests' },
+    placeLookup: { windowMs: 15 * 60 * 1000, limit: 120, message: 'Too many place lookups' },
     receiptScansAtOnce: 2,
     heavyJobsAtOnce: 2,
   },

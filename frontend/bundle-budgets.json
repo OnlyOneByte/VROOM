@@ -35,6 +35,7 @@
 		"/settings/connections": 122,
 		"/settings/data": 132,
 		"/settings/display": 163,
+		"/settings/location": 166,
 		"/settings/providers/new": 163,
 		"/settings/providers/[id]/edit": 164,
 		"/settings/server": 119,
