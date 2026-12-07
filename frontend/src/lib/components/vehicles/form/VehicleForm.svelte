@@ -410,17 +410,18 @@
 
 		const principal = financingForm.originalAmount;
 		const numPayments = financingForm.termMonths;
+		const { apr, interestMethod, startDate, firstPaymentDate } = financingForm;
 		const monthlyPayment =
-			financingForm.interestMethod === 'daily_simple'
+			interestMethod === 'daily_simple'
 				? loanPayment({
 						principal,
-						apr: financingForm.apr,
+						apr,
 						termMonths: numPayments,
-						interestMethod: financingForm.interestMethod,
-						startDate: financingForm.startDate,
-						firstPaymentDate: financingForm.firstPaymentDate
+						interestMethod,
+						startDate,
+						firstPaymentDate
 					})
-				: annuityPayment(principal, financingForm.apr, numPayments);
+				: annuityPayment(principal, apr, numPayments);
 
 		const totalPayments = monthlyPayment * numPayments;
 		const totalInterest = totalPayments - principal;
