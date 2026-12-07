@@ -310,24 +310,47 @@ function createActiveTrip() {
 		trail.push({ latE6: fix.latE6, lngE6: fix.lngE6 });
 	}
 
-	function addPoint(fix: LocationFix, kind: CheckinKind, at: number): Promise<boolean> {
-		const run = adding.then(() => addPointNow(fix, kind, at));
+	interface PointTarget {
+		queue: TripQueueStore;
+		clientId: string;
+	}
+
+	const targetNow = (): PointTarget | null =>
+		store && trip ? { queue: store, clientId: trip.clientId } : null;
+
+	const stillTarget = (target: PointTarget) =>
+		target.queue === store && trip?.clientId === target.clientId;
+
+	function addPoint(
+		target: PointTarget | null,
+		fix: LocationFix,
+		kind: CheckinKind,
+		at: number
+	): Promise<boolean> {
+		if (!target) return Promise.resolve(false);
+		const run = adding.then(() => addPointNow(target, fix, kind, at));
 		adding = run.catch(() => undefined);
 		return run;
 	}
 
-	async function addPointNow(fix: LocationFix, kind: CheckinKind, at: number): Promise<boolean> {
-		if (!trip) return false;
-		const queue = store;
-		const clientId = trip.clientId;
+	async function addPointNow(
+		target: PointTarget,
+		fix: LocationFix,
+		kind: CheckinKind,
+		at: number
+	): Promise<boolean> {
+		const { queue, clientId } = target;
+		if (!stillTarget(target)) return false;
 		const detour = detourTo(fix);
 		const point = pointOf(coarsenFix(fix, precision()), kind, new Date(at).toISOString());
-		const stored = await write(current =>
+		const stored = await queue.update(current =>
 			current?.clientId === clientId && !current.end && !current.discarded
 				? { ...current, points: [...current.points, point] }
 				: undefined
 		);
-		if (queue !== store || !stored?.points.some(p => p.clientId === point.clientId)) return false;
+		if (queue !== store) return false;
+		setTrip(stored);
+		if (!stored?.points.some(p => p.clientId === point.clientId)) return false;
 		remember(point.clientId, fix);
 		detourM += detour;
 		trail = [];
@@ -336,17 +359,18 @@ function createActiveTrip() {
 	}
 
 	async function onAutoFix(fix: LocationFix) {
-		if (!trip || autoSaving || checkingIn || !autoWanted) return;
+		if (!trip || autoSaving || !autoWanted) return;
 		const at = Date.now();
 		const resume = resumePending && accurateEnough(fix);
-		if (!resume && !dueForCheckin(fix, at, lastKept(trip.points, exact), cadence())) {
+		const due = resume || dueForCheckin(fix, at, lastKept(trip.points, exact), cadence());
+		if (!due || checkingIn) {
 			follow(fix);
 			return;
 		}
 		resumePending = false;
 		autoSaving = true;
 		try {
-			await addPoint(fix, resume ? 'resume' : 'auto', at);
+			await addPoint(targetNow(), fix, resume ? 'resume' : 'auto', at);
 		} catch {
 			return;
 		} finally {
@@ -589,13 +613,14 @@ function createActiveTrip() {
 		},
 
 		async checkIn() {
-			if (!trip || checkingIn) return;
+			const target = targetNow();
+			if (!target || checkingIn) return;
 			checkingIn = true;
 			try {
 				const fix = await takeFix();
-				if (!fix) return;
+				if (!fix || !stillTarget(target)) return;
 				if (!demo()) granted = true;
-				if (!(await addPoint(fix, 'manual', Date.now()))) return;
+				if (!(await addPoint(target, fix, 'manual', Date.now()))) return;
 				appStore.addNotification({
 					type: 'success',
 					message: 'Checked in',

@@ -71,15 +71,19 @@
 		}))
 	);
 
+	const DISTANCE_PRESETS = [500, 1000, 2000, 5000];
+
+	function distanceLabel(metres: number): string {
+		const digits = DISTANCE_PRESETS.includes(metres) ? 1 : 2;
+		if (distanceUnit === 'miles')
+			return `${formatNumberUpTo(metresIn(metres, 'miles'), digits)} mi`;
+		return metres < 1000 ? `${metres} m` : `${formatNumberUpTo(metres / 1000, digits)} km`;
+	}
+
 	let distances = $derived(
-		withSaved([500, 1000, 2000, 5000], shownCadence.distanceM).map(metres => ({
+		withSaved(DISTANCE_PRESETS, shownCadence.distanceM).map(metres => ({
 			value: String(metres),
-			label:
-				distanceUnit === 'miles'
-					? `${formatNumberUpTo(metresIn(metres, 'miles'), 1)} mi`
-					: metres < 1000
-						? `${metres} m`
-						: `${formatNumberUpTo(metres / 1000, 1)} km`
+			label: distanceLabel(metres)
 		}))
 	);
 

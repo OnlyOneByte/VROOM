@@ -76,6 +76,7 @@ vi.mock('#lib/stores/settings.svelte.ts', async () => {
 	};
 });
 
+import { currentFix } from '#lib/location/position.ts';
 import { settingsFixture } from './settings-fixture.svelte.ts';
 
 const T0 = Date.UTC(2026, 11, 1, 9, 0);
@@ -410,6 +411,47 @@ describe('automatic check-ins', () => {
 		flushSync();
 		expect(activeTrip.trip?.clientId).toBe('c2');
 		expect(activeTrip.gpsDistanceM).toBe(0);
+	});
+
+	test('a manual check-in queued behind an automatic one stays with its own account', async () => {
+		const activeTrip = await started();
+		await sendFix(near(3_000), 1);
+		let open = () => {};
+		box.gate = new Promise<void>(resolve => (open = resolve));
+		vi.setSystemTime(at(5));
+		watch.onFix?.(near(6_000));
+		await settle();
+		const manual = activeTrip.checkIn();
+		await settle();
+		await settle();
+		auth.user = { id: 'u2' };
+		flushSync();
+		box.gate = null;
+		box.other = { ...running(), clientId: 'c2' };
+		await activeTrip.init('u2');
+		await settle();
+		open();
+		await manual;
+		await settle();
+		expect(box.other?.points.map(p => p.kind)).toEqual(['start']);
+	});
+
+	test('a location that arrives after an account switch is not checked in', async () => {
+		const activeTrip = await started();
+		let answer = (_fix: LocationFix) => {};
+		vi.mocked(currentFix).mockReturnValueOnce(new Promise(resolve => (answer = resolve)));
+		const manual = activeTrip.checkIn();
+		await settle();
+		auth.user = { id: 'u2' };
+		flushSync();
+		box.other = { ...running(), clientId: 'c2' };
+		await activeTrip.init('u2');
+		await settle();
+		answer(near(6_000));
+		await manual;
+		await settle();
+		expect(box.other?.points.map(p => p.kind)).toEqual(['start']);
+		expect(kinds()).toEqual(['start']);
 	});
 
 	test('stop when the account becomes a demo account mid-trip', async () => {

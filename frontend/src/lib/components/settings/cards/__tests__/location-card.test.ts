@@ -122,6 +122,19 @@ describe('LocationCard', () => {
 		);
 	});
 
+	test('a saved distance close to a preset gets its own label', () => {
+		mount({ enabled: true, cadence: { intervalMin: 5, distanceM: 1040, wakeLock: false } });
+		const after = screen.getByRole('radiogroup', { name: 'Or check in after' });
+		const labels = within(after)
+			.getAllByRole('radio')
+			.map(radio => radio.textContent?.trim());
+		expect(new Set(labels).size).toBe(labels.length);
+		expect(within(after).getByRole('radio', { name: '1.04 km' })).toHaveAttribute(
+			'aria-checked',
+			'true'
+		);
+	});
+
 	test('a failed save puts the switch back', async () => {
 		mount({ onSave: () => Promise.reject(new Error('offline')) });
 		await fireEvent.click(master());
