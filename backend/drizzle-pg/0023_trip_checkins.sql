@@ -20,4 +20,4 @@ ALTER TABLE "user_preferences" ADD COLUMN "location_retention_days" bigint DEFAU
 ALTER TABLE "trip_checkins" ADD CONSTRAINT "trip_checkins_vehicle_id_vehicles_id_fk" FOREIGN KEY ("vehicle_id") REFERENCES "public"."vehicles"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "trip_checkins" ADD CONSTRAINT "trip_checkins_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "trip_checkins_trip_time_idx" ON "trip_checkins" USING btree ("trip_id","recorded_at");--> statement-breakpoint
-CREATE UNIQUE INDEX "trip_checkins_user_client_idx" ON "trip_checkins" USING btree ("user_id","client_id") WHERE "trip_checkins"."client_id" IS NOT NULL;
+CREATE UNIQUE INDEX "trip_checkins_trip_client_idx" ON "trip_checkins" USING btree ("trip_id","client_id") WHERE "trip_checkins"."client_id" IS NOT NULL;

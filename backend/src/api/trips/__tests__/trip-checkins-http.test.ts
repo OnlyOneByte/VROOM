@@ -105,6 +105,15 @@ describe('check-ins on a trip in progress', () => {
     ]);
   });
 
+  test('a client id is checked within its own trip', async () => {
+    await locationOn(ctx.authed);
+    const first = await ok<Draft>(start(ctx.authed), 201);
+    expect(await saved(checkIn(ctx.authed, first.id, [point(5, { clientId: 'p1' })]))).toBe(1);
+    await ok(end(ctx.authed, first.id), 201);
+    const second = await ok<Draft>(start(ctx.authed, { startOdometer: 1042 }), 201);
+    expect(await saved(checkIn(ctx.authed, second.id, [point(5, { clientId: 'p1' })]))).toBe(1);
+  });
+
   test('keeps nothing while location is off or before the trip started', async () => {
     const draft = await ok<Draft>(start(ctx.authed), 201);
     expect(await saved(checkIn(ctx.authed, draft.id, [point(5)]))).toBe(0);

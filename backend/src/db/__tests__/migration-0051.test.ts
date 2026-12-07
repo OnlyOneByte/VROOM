@@ -8,8 +8,8 @@ import {
   seedCoreData,
 } from './migration-helpers';
 
-const checkin = (id: string, clientId: string | null) =>
-  `INSERT INTO trip_checkins (id, vehicle_id, user_id, trip_id, recorded_at, lat_e6, lng_e6, loc_precision, kind, client_id) VALUES ('${id}', 'v1', 'u1', 'd1', 1700000000, 1, 2, 'exact', 'manual', ${clientId ? `'${clientId}'` : 'NULL'})`;
+const checkin = (id: string, clientId: string | null, tripId = 'd1') =>
+  `INSERT INTO trip_checkins (id, vehicle_id, user_id, trip_id, recorded_at, lat_e6, lng_e6, loc_precision, kind, client_id) VALUES ('${id}', 'v1', 'u1', '${tripId}', 1700000000, 1, 2, 'exact', 'manual', ${clientId ? `'${clientId}'` : 'NULL'})`;
 
 describe('Migration 0051: trip check-ins', () => {
   let db: Database;
@@ -42,8 +42,9 @@ describe('Migration 0051: trip check-ins', () => {
     expect(db.query('SELECT id FROM trip_checkins').all()).toEqual([]);
   });
 
-  test('a client id is used once per account', () => {
+  test('a client id is used once per trip', () => {
     db.run(checkin('c1', 'phone-1'));
     expect(() => db.run(checkin('c2', 'phone-1'))).toThrow();
+    db.run(checkin('c3', 'phone-1', 'd2'));
   });
 });

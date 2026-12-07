@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "0836c458-2c0f-4d8b-8777-f09fed60e65f",
+  "id": "11b52610-cabe-4b36-bee1-1d83f703d396",
   "prevId": "4e0dd36b-9305-4d3f-8585-2efca91de0d2",
   "tables": {
     "account_events": {
@@ -3395,10 +3395,10 @@
           ],
           "isUnique": false
         },
-        "trip_checkins_user_client_idx": {
-          "name": "trip_checkins_user_client_idx",
+        "trip_checkins_trip_client_idx": {
+          "name": "trip_checkins_trip_client_idx",
           "columns": [
-            "user_id",
+            "trip_id",
             "client_id"
           ],
           "isUnique": true,

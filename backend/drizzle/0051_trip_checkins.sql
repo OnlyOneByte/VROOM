@@ -19,5 +19,5 @@ CREATE TABLE `trip_checkins` (
 );
 --> statement-breakpoint
 CREATE INDEX `trip_checkins_trip_time_idx` ON `trip_checkins` (`trip_id`,`recorded_at`);--> statement-breakpoint
-CREATE UNIQUE INDEX `trip_checkins_user_client_idx` ON `trip_checkins` (`user_id`,`client_id`) WHERE "trip_checkins"."client_id" IS NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX `trip_checkins_trip_client_idx` ON `trip_checkins` (`trip_id`,`client_id`) WHERE "trip_checkins"."client_id" IS NOT NULL;--> statement-breakpoint
 ALTER TABLE `user_preferences` ADD `location_retention_days` integer DEFAULT 90;

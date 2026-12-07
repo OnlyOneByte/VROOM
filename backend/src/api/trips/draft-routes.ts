@@ -1,5 +1,6 @@
 import { type Context, Hono } from 'hono';
 import { appContext, repos } from '../../app-context';
+import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import type { TripDraft } from '../../db/schema';
 import { ForbiddenError, NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
@@ -18,6 +19,7 @@ import {
   requestResolver,
   vehicleResources,
 } from '../../permissions/grants';
+import { logger } from '../../utils/logger';
 import { readJsonBody } from '../../utils/request-body';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { readableVehiclesAtCheck, vehicleAccess } from '../../utils/vehicle-access';
@@ -114,6 +116,20 @@ async function alreadyEnded(
   return c.json({ success: true, data: shown, message: 'Trip saved' });
 }
 
+async function endedByAnotherRequest(
+  c: Context,
+  id: string,
+  vehicleId: string,
+  error: unknown
+): Promise<Response> {
+  const response = await alreadyEnded(c, id, vehicleId, error);
+  logger.info('Trip end lost a race with another end of the same trip', {
+    tripId: id,
+    error: error instanceof Error ? error.message : String(error),
+  });
+  return response;
+}
+
 routes.post(
   '/:id/end',
   zValidator('param', commonSchemas.idParam),
@@ -160,12 +176,23 @@ routes.post(
         gpsDistanceM: gpsDistanceM ?? null,
         locPrecision: draft.locPrecision,
       }
-    ).catch((error: unknown) => alreadyEnded(c, id, vehicleId, error));
+    ).catch((error: unknown) => endedByAnotherRequest(c, id, vehicleId, error));
     if (trip instanceof Response) return trip;
     const [shown] = await presentTrips(c, [hideDriverFields(c, trip.vehicleId, trip)]);
     return c.json({ success: true, data: shown, message: 'Trip saved' }, 201);
   }
 );
+
+async function sqliteDraftState(
+  db: AsyncAppDatabase,
+  id: string,
+  vehicleId: string,
+  actorId: string
+): Promise<'missing' | 'started' | 'other'> {
+  const draft = await findDraft(db, id, vehicleId);
+  if (!draft) return 'missing';
+  return startedDraft(draft, actorId) ? 'started' : 'other';
+}
 
 routes.post(
   '/:id/checkins',
@@ -177,11 +204,11 @@ routes.post(
     const { vehicleId, points } = c.req.valid('json');
     const actorId = c.get('user').id;
     const db = appContext().asyncDb;
-    const saved = await addCheckins(db, id, vehicleId, actorId, points);
+    const { saved, draft } = await addCheckins(db, id, vehicleId, actorId, points);
     if (saved === 0) {
-      const draft = await findDraft(db, id, vehicleId);
-      if (!draft) throw new NotFoundError('Trip in progress');
-      if (!startedDraft(draft, actorId)) throw new ForbiddenError();
+      const found = draft ?? (await sqliteDraftState(db, id, vehicleId, actorId));
+      if (found === 'missing') throw new NotFoundError('Trip in progress');
+      if (found === 'other') throw new ForbiddenError();
     }
     return c.json({ success: true, data: { saved } });
   }

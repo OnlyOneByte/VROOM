@@ -599,8 +599,8 @@ export const tripCheckins = sqliteTable(
   },
   (table) => ({
     tripTimeIdx: index('trip_checkins_trip_time_idx').on(table.tripId, table.recordedAt),
-    userClientIdx: uniqueIndex('trip_checkins_user_client_idx')
-      .on(table.userId, table.clientId)
+    tripClientIdx: uniqueIndex('trip_checkins_trip_client_idx')
+      .on(table.tripId, table.clientId)
       .where(sql`${table.clientId} IS NOT NULL`),
   })
 );

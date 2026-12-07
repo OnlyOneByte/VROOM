@@ -17,8 +17,8 @@ function keptFor(days: number): SQL {
   return days === DEFAULT_RETENTION_DAYS ? sql`(not exists (${prefs}) or ${chosen})` : chosen;
 }
 
-function endedBefore(cutoff: Date): SQL {
-  return sql`exists (select 1 from ${trips} where ${and(eq(trips.id, tripCheckins.tripId), lt(trips.endedAt, cutoff))})`;
+function savedBefore(cutoff: Date): SQL {
+  return sql`exists (select 1 from ${trips} where ${and(eq(trips.id, tripCheckins.tripId), lt(trips.createdAt, cutoff))})`;
 }
 
 const orphaned = () =>
@@ -43,7 +43,7 @@ export async function purgeExpiredTripLocations(
     const cutoff = new Date(now.getTime() - days * DAY_MS);
     const gone = await db
       .delete(tripCheckins)
-      .where(and(keptFor(days), endedBefore(cutoff)))
+      .where(and(keptFor(days), savedBefore(cutoff)))
       .returning({ id: tripCheckins.id });
     checkins += gone.length;
   }
@@ -52,13 +52,13 @@ export async function purgeExpiredTripLocations(
   const leftRunning = await db
     .delete(tripCheckins)
     .where(
-      sql`${tripCheckins.tripId} in (select ${tripDrafts.id} from ${tripDrafts} where ${lt(tripDrafts.startedAt, abandonedBefore)})`
+      sql`${tripCheckins.tripId} in (select ${tripDrafts.id} from ${tripDrafts} where ${lt(tripDrafts.createdAt, abandonedBefore)})`
     )
     .returning({ id: tripCheckins.id });
   checkins += leftRunning.length;
   const abandoned = await db
     .delete(tripDrafts)
-    .where(lt(tripDrafts.startedAt, abandonedBefore))
+    .where(lt(tripDrafts.createdAt, abandonedBefore))
     .returning({ id: tripDrafts.id });
   const strays = await db
     .delete(tripCheckins)

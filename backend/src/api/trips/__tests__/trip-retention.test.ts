@@ -67,7 +67,7 @@ const kept = async () =>
     await ctx.sql.all<{ trip_id: string }>('SELECT trip_id FROM trip_checkins ORDER BY trip_id')
   ).map((row) => row.trip_id);
 
-const after = (days: number) => new Date(Date.parse(ENDED) + days * DAY);
+const after = (days: number) => new Date(Date.now() + days * DAY);
 
 describe('trip check-in retention', () => {
   test('each driver’s check-ins go after their own retention period', async () => {
@@ -76,6 +76,8 @@ describe('trip check-in retention', () => {
     const owners = await tripWithCheckins(ctx.authed, 1000);
     const editors = await tripWithCheckins(m.editor.request, 2000);
     expect((await kept()).sort()).toEqual([owners, editors].sort());
+
+    expect(await purgeExpiredTripLocations(after(0))).toEqual({ checkins: 0, abandonedTrips: 0 });
 
     expect(await purgeExpiredTripLocations(after(29))).toEqual({ checkins: 0, abandonedTrips: 0 });
     expect((await purgeExpiredTripLocations(after(31))).checkins).toBe(1);
@@ -94,6 +96,7 @@ describe('trip check-in retention', () => {
   test('a trip left running for 30 days goes with its check-ins', async () => {
     await ok(settings(ctx.authed, { locationEnabled: true, locationRetentionDays: null }));
     await tripWithCheckins(ctx.authed, 1000, false);
+    expect(await purgeExpiredTripLocations(after(0))).toEqual({ checkins: 0, abandonedTrips: 0 });
     expect(await purgeExpiredTripLocations(after(29))).toEqual({ checkins: 0, abandonedTrips: 0 });
     expect(await purgeExpiredTripLocations(after(31))).toEqual({ checkins: 1, abandonedTrips: 1 });
     expect(await ok<unknown[]>(ctx.authed('GET', '/api/v1/trips/active'))).toEqual([]);

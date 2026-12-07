@@ -1,6 +1,7 @@
 import { and, eq, getTableColumns, lte, type SQL, sql } from 'drizzle-orm';
 import type { AsyncHandle } from '../../db/async-sqlite';
 import { insertSelectFields, rawAll } from '../../db/dialect';
+import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import { tripCheckins, tripDrafts, userPreferences } from '../../db/schema';
 import type { CheckinKind } from '../../db/types';
 import { storedCoordinates } from '../location/point';
@@ -52,16 +53,29 @@ export async function addCheckins(
   vehicleId: string,
   actorId: string,
   points: readonly CheckinPoint[]
-): Promise<number> {
+): Promise<CheckinResult> {
   const columns = Object.values(getTableColumns(tripCheckins)).map((column) =>
     sql.identifier(column.name)
   );
   const selects = points.map((point) => pointSelect(draftId, vehicleId, actorId, point));
-  const rows = await rawAll<{ id: string }>(
-    db,
-    sql`insert into ${tripCheckins} (${sql.join(columns, sql`, `)}) ${sql.join(selects, sql` union all `)} on conflict do nothing returning ${sql.identifier('id')}`
-  );
-  return rows.length;
+  const insert = sql`insert into ${tripCheckins} (${sql.join(columns, sql`, `)}) ${sql.join(selects, sql` union all `)} on conflict do nothing`;
+  if (ACTIVE_DIALECT === 'pg') {
+    const [row] = await rawAll<{ saved: unknown; starter: string | null; found: unknown }>(
+      db,
+      sql`with d as (select coalesce(${tripDrafts.createdBy}, ${tripDrafts.userId}) as starter from ${tripDrafts} where ${and(eq(tripDrafts.id, draftId), eq(tripDrafts.vehicleId, vehicleId))}), ins as (${insert} returning 1) select (select count(*) from ins) as saved, (select starter from d) as starter, (select count(*) from d) as found`
+    );
+    const saved = Number(row?.saved ?? 0);
+    if (saved > 0) return { saved };
+    if (Number(row?.found ?? 0) === 0) return { saved, draft: 'missing' };
+    return { saved, draft: row?.starter === actorId ? 'started' : 'other' };
+  }
+  const rows = await rawAll<{ id: string }>(db, sql`${insert} returning ${sql.identifier('id')}`);
+  return { saved: rows.length };
+}
+
+export interface CheckinResult {
+  saved: number;
+  draft?: 'missing' | 'started' | 'other';
 }
 
 export function startedDraft(draft: { userId: string; createdBy: string | null }, actorId: string) {

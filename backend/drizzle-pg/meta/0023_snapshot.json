@@ -1,5 +1,5 @@
 {
-  "id": "b2b2fcb1-6232-4be9-ab99-4067aca6c112",
+  "id": "2e757fa2-021a-4840-910d-9111f0b9dc2e",
   "prevId": "b366e92e-03d5-4e7d-8b59-a8c05453ec15",
   "version": "7",
   "dialect": "postgresql",
@@ -3881,11 +3881,11 @@
           "method": "btree",
           "with": {}
         },
-        "trip_checkins_user_client_idx": {
-          "name": "trip_checkins_user_client_idx",
+        "trip_checkins_trip_client_idx": {
+          "name": "trip_checkins_trip_client_idx",
           "columns": [
             {
-              "expression": "user_id",
+              "expression": "trip_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
