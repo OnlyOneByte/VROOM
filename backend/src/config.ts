@@ -14,6 +14,7 @@ import {
   reminders,
   reminderVehicles,
   syncState,
+  tripCheckins,
   trips,
   userPreferences,
   vehicleDrivers,
@@ -516,7 +517,7 @@ export const CONFIG = {
     maxUncompressedSize: 200 * 1024 * 1024,
     // Measured from the real compressed size: the ZIP directory's declared size is attacker-controlled.
     maxCompressionRatio: 1000,
-    currentVersion: '3.2.0',
+    currentVersion: '3.3.0',
     maxPhotoBytes: env.BACKUP_MAX_PHOTO_MB * 1024 * 1024,
     maxUploadSize: 50 * 1024 * 1024 + env.BACKUP_MAX_PHOTO_MB * 1024 * 1024,
     supportedModes: ['preview', 'replace', 'merge'] as const,
@@ -614,6 +615,7 @@ export const TABLE_SCHEMA_MAP: Record<string, Table> = {
   reminderVehicles: reminderVehicles,
   reminderNotifications: reminderNotifications,
   trips: trips,
+  tripCheckins: tripCheckins,
   vehicleShares: vehicleShares,
   vehicleDrivers: vehicleDrivers,
 };
@@ -635,6 +637,7 @@ export const TABLE_FILENAME_MAP: Record<string, string> = {
   reminderVehicles: 'reminder_vehicles.csv',
   reminderNotifications: 'reminder_notifications.csv',
   trips: 'trips.csv',
+  tripCheckins: 'trip_checkins.csv',
   vehicleShares: 'vehicle_shares.csv',
   vehicleDrivers: 'vehicle_drivers.csv',
 };
@@ -656,6 +659,7 @@ export const OPTIONAL_BACKUP_FILES = new Set([
   'reminder_vehicles.csv',
   'reminder_notifications.csv',
   'trips.csv',
+  'trip_checkins.csv',
   'vehicle_shares.csv',
   'vehicle_drivers.csv',
 ]);

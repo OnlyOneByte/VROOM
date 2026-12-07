@@ -45,7 +45,7 @@ describe('backup 3.1.0 stores minor units of the backup currency', () => {
 
     const exported = await backupService.exportAsZip(app().user.id);
     const metadata = JSON.parse(new ZipArchive(exported).readAsText('metadata.json'));
-    expect(metadata.version).toBe('3.2.0');
+    expect(metadata.version).toBe('3.3.0');
 
     const second = await restoreService.restoreFromBackup(app().user.id, exported, 'replace');
     expect(second.success, JSON.stringify(second)).toBe(true);

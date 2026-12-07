@@ -33,6 +33,7 @@ import {
   reminders,
   reminderVehicles,
   syncState,
+  tripCheckins,
   trips,
   userPreferences,
   userProviders,
@@ -446,6 +447,10 @@ export function backupFilePrefix(userId: string): string {
   return `vroom-backup-${account}-`;
 }
 
+function savedTripCheckins(userId: string): SQL {
+  return sql`${tripCheckins.tripId} in (select ${trips.id} from ${trips} where ${eq(trips.userId, userId)})`;
+}
+
 function isOwnBackup(name: string, userId: string): boolean {
   return name.startsWith(backupFilePrefix(userId)) && name.endsWith('.zip');
 }
@@ -664,6 +669,10 @@ class BackupService {
         db.select().from(odometerEntries).where(ownedCar(odometerEntries.vehicleId))
       ),
       trips: owned(trips, db.select().from(trips).where(eq(trips.userId, userId))),
+      tripCheckins: owned(
+        tripCheckins,
+        db.select().from(tripCheckins).where(savedTripCheckins(userId))
+      ),
       vehicleDrivers: owned(
         vehicleDrivers,
         db.select().from(vehicleDrivers).where(ownedCar(vehicleDrivers.vehicleId))
@@ -777,6 +786,7 @@ class BackupService {
       reminderVehicles: take(reminderVehicles, 'reminderVehicles'),
       reminderNotifications: take(reminderNotifications, 'reminderNotifications'),
       trips: take(trips, 'trips'),
+      tripCheckins: take(tripCheckins, 'tripCheckins'),
       vehicleShares: shares.map((share, i) => ({
         ...share,
         invitedEmail: share.invitedEmail ?? inviteeEmails[i] ?? null,
@@ -793,6 +803,7 @@ class BackupService {
       userInsurance,
       userOdometer,
       userTrips,
+      userCheckins,
       userDrivers,
     ] = await Promise.all([
       db.select().from(vehicles).where(ownedVehiclesScope(userId)),
@@ -811,6 +822,7 @@ class BackupService {
         .where(ownedVehiclesScope(userId))
         .then((r) => r.map((x) => x.odometer_entries)),
       db.select().from(trips).where(eq(trips.userId, userId)),
+      db.select().from(tripCheckins).where(savedTripCheckins(userId)),
       db
         .select()
         .from(vehicleDrivers)
@@ -922,6 +934,7 @@ class BackupService {
       reminderVehicles: userReminderVehicles,
       reminderNotifications: userReminderNotifications,
       trips: userTrips,
+      tripCheckins: userCheckins,
       vehicleShares: userVehicleShares,
       vehicleDrivers: userDrivers,
     };
@@ -1233,6 +1246,7 @@ class BackupService {
       ...this.validateClaimRefs(backup.insuranceClaims ?? [], policyIds, termIds, vehicleIds),
       ...this.validateVehicleFkRefs(backup.odometer ?? [], vehicleIds, 'Odometer entry'),
       ...this.validateVehicleFkRefs(backup.trips ?? [], vehicleIds, 'Trip'),
+      ...this.validateCheckinRefs(backup.tripCheckins, backup.trips),
       ...this.validateShareRefs(backup.vehicleShares ?? [], vehicleIds, userIds),
       ...this.validateVehicleFkRefs(backup.vehicleDrivers ?? [], vehicleIds, 'Driver'),
       ...this.validateDriverRefs(backup),
@@ -1290,6 +1304,7 @@ class BackupService {
     );
     dupCheck(backup.vehicleShares, ['vehicleId', 'sharedWithId'], 'vehicleShare vehicle+invitee');
     dupCheck(backup.vehicleDrivers, ['vehicleId', 'userId'], 'driver vehicle+user');
+    dupCheck(backup.tripCheckins, ['tripId', 'clientId'], 'trip check-in trip+clientId');
     dupCheck(
       backup.vehicleShares,
       ['vehicleId', 'invitedEmail'],
@@ -1317,6 +1332,16 @@ class BackupService {
       }
     }
     return errors;
+  }
+
+  private validateCheckinRefs(
+    checkins: Record<string, unknown>[] = [],
+    tripRows: Record<string, unknown>[] = []
+  ): string[] {
+    const tripVehicle = new Map(tripRows.map((trip) => [String(trip.id), String(trip.vehicleId)]));
+    return checkins
+      .filter((row) => tripVehicle.get(String(row.tripId)) !== String(row.vehicleId))
+      .map((row) => `Trip check-in ${row.id} references a trip that isn't in the backup`);
   }
 
   private validateDriverRefs(backup: ParsedBackupData): string[] {

@@ -41,6 +41,12 @@ export const activityTracker: MiddlewareHandler = async (c, next) => {
   void check.finally(() => inFlight.delete(check));
 };
 
+const unchangedRequests = new WeakSet<Context>();
+
+export function markNothingChanged(c: Context): void {
+  unchangedRequests.add(c);
+}
+
 export async function changeTracker(c: Context, next: Next) {
   if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.req.method)) {
     return next();
@@ -48,7 +54,7 @@ export async function changeTracker(c: Context, next: Next) {
 
   await next();
 
-  if (c.res.status >= 200 && c.res.status < 300) {
+  if (c.res.status >= 200 && c.res.status < 300 && !unchangedRequests.has(c)) {
     const user = c.get('user');
     if (user?.id) {
       userActivityTracker.markDataChanged(user.id).catch((error) => {

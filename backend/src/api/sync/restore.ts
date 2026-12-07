@@ -29,6 +29,7 @@ import {
   reminders,
   reminderVehicles,
   syncState,
+  tripCheckins,
   trips,
   userPreferences,
   userProviders,
@@ -96,6 +97,7 @@ export interface ImportSummary {
   userPreferences: number;
   syncState: number;
   trips: number;
+  tripCheckins: number;
   vehicleShares: number;
   vehicleDrivers: number;
 }
@@ -202,6 +204,7 @@ function summarizeBackup(data: ParsedBackupData): ImportSummary {
     userPreferences: data.userPreferences?.length ?? 0,
     syncState: data.syncState?.length ?? 0,
     trips: data.trips?.length ?? 0,
+    tripCheckins: data.tripCheckins?.length ?? 0,
     vehicleShares: data.vehicleShares?.length ?? 0,
     vehicleDrivers: data.vehicleDrivers?.length ?? 0,
   };
@@ -477,6 +480,7 @@ class RestoreService {
         TABLE_SCHEMA_MAP.reminderNotifications
       ),
       trips: coerceRows(sheet.trips, TABLE_SCHEMA_MAP.trips),
+      tripCheckins: coerceRows(sheet.tripCheckins, TABLE_SCHEMA_MAP.tripCheckins),
       vehicleShares: coerceRows(sheet.vehicleShares, TABLE_SCHEMA_MAP.vehicleShares),
       vehicleDrivers: coerceRows(sheet.vehicleDrivers, TABLE_SCHEMA_MAP.vehicleDrivers),
     });
@@ -884,6 +888,21 @@ class RestoreService {
         TRIP_POINT_PAIRS
       )
     );
+    const restoredTrips = idsOf(addedTrips);
+    const addedCheckins = await insert(
+      tripCheckins,
+      located(
+        this.keepMemberAuthors(
+          gate(
+            this.stampUserId(data.tripCheckins, userId),
+            (row) => onCar(row) && restoredTrips.has(String(row.tripId))
+          ),
+          consentedShares,
+          (row) => [String(row.vehicleId)]
+        ),
+        ENTRY_POINT_PAIRS
+      ).filter((row) => row.latE6 != null)
+    );
     const shareRows = gate(data.vehicleShares ?? [], onCar);
     const inviteeByEmail = await this.accountsByEmail(tx, shareRows.map(inviteEmailOf));
     const restorableShares = oneSharePerPerson(
@@ -951,6 +970,7 @@ class RestoreService {
       userPreferences: addedPreferences.length,
       syncState: addedSyncState.length,
       trips: addedTrips.length,
+      tripCheckins: addedCheckins.length,
       vehicleShares: addedShares.length,
       vehicleDrivers: addedDrivers.length,
     };

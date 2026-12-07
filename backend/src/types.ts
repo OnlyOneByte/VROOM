@@ -152,6 +152,7 @@ export interface BackupData {
   reminderVehicles?: import('./db/schema').ReminderVehicle[];
   reminderNotifications?: import('./db/schema').ReminderNotification[];
   trips?: import('./db/schema').Trip[];
+  tripCheckins?: import('./db/schema').TripCheckin[];
   vehicleShares?: import('./db/schema').VehicleShare[];
   vehicleDrivers?: import('./db/schema').VehicleDriver[];
 }
@@ -174,6 +175,7 @@ export interface ParsedBackupData {
   reminderVehicles?: Record<string, unknown>[];
   reminderNotifications?: Record<string, unknown>[];
   trips?: Record<string, unknown>[];
+  tripCheckins?: Record<string, unknown>[];
   vehicleShares?: Record<string, unknown>[];
   vehicleDrivers?: Record<string, unknown>[];
 }

@@ -3,7 +3,14 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { appContext, repos } from '../../../app-context';
-import { odometerEntries, vehicleDrivers, vehicleFinancing, vehicles } from '../../../db/schema';
+import {
+  odometerEntries,
+  tripCheckins,
+  trips,
+  vehicleDrivers,
+  vehicleFinancing,
+  vehicles,
+} from '../../../db/schema';
 import { countStatements } from '../../../db/statement-count';
 import {
   createTestApp,
@@ -54,6 +61,20 @@ function fixtureZip(): Promise<Buffer> {
 
 type Backup = Awaited<ReturnType<typeof backupService.createBackup>>;
 
+function checkinOn(tripId: string, vehicleId: string, userId: string, id: string) {
+  return {
+    id,
+    tripId,
+    vehicleId,
+    userId,
+    recordedAt: new Date('2024-05-01T12:00:00Z'),
+    latE6: 47_606_234,
+    lngE6: -122_332_178,
+    locPrecision: 'exact' as const,
+    kind: 'auto' as const,
+  };
+}
+
 async function seedAnotherAccount(otherId: string, otherCar: string): Promise<string[]> {
   const db = appContext().asyncDb;
   await db.insert(vehicleFinancing).values({
@@ -90,6 +111,16 @@ async function seedAnotherAccount(otherId: string, otherCar: string): Promise<st
     odometer: 40_000,
     recordedAt: new Date('2024-03-01T00:00:00Z'),
   });
+  await db.insert(trips).values({
+    id: 'leak-trip',
+    vehicleId: otherCar,
+    userId: otherId,
+    startOdometer: 40_000,
+    endOdometer: 40_010,
+    purpose: 'business',
+    tripDate: new Date('2024-03-01T12:00:00Z'),
+  });
+  await db.insert(tripCheckins).values(checkinOn('leak-trip', otherCar, otherId, 'leak-checkin'));
   await db.insert(vehicleDrivers).values({
     id: 'leak-driver',
     vehicleId: otherCar,
@@ -135,6 +166,8 @@ async function seedAnotherAccount(otherId: string, otherCar: string): Promise<st
     ...policy.terms.map((term) => term.id),
     claim.id,
     'leak-odometer',
+    'leak-trip',
+    'leak-checkin',
     'leak-driver',
     'leak-provider',
     'leak-photo',
@@ -218,6 +251,8 @@ describe.skipIf(!ON_POSTGRES)('the one-statement backup read', () => {
       tripDate: '2024-05-01T12:00:00.000Z',
     });
     expect(trip.status).toBe(201);
+    const tripId = ((await trip.json()) as { data: { id: string } }).data.id;
+    await db.insert(tripCheckins).values(checkinOn(tripId, carId, ctx.user.id, 'own-checkin'));
     await addGuestDriver(db, carId, { name: 'Guest' }, ctx.user.id);
     const member = await createInvitee(ctx, 'backup-member');
     await shareCar(ctx, carId, member, 'viewer');
