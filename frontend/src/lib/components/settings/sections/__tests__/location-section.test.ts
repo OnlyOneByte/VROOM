@@ -21,14 +21,12 @@ vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore: { showError, showSuccess
 vi.mock('#lib/services/provider-api.ts', () => ({
 	providerApi: { getProviders: async () => [], getCatalog: async () => [] }
 }));
-vi.mock('#lib/services/settings-api.ts', () => ({
-	settingsApi: { getSettings: async () => ({ providerDefaults: {} }) }
-}));
 vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	settingsStore: {
 		settings: { locationEnabled: true, locationPrecision: 'exact', locationAutoTag: false },
 		error: null,
 		load: vi.fn(() => Promise.resolve()),
+		ensureLoaded: vi.fn(() => Promise.resolve({ providerDefaults: {} })),
 		update: vi.fn(() => Promise.resolve())
 	}
 }));
