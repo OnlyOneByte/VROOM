@@ -238,7 +238,7 @@
 		residualValue: undefined as number | undefined,
 		mileageLimit: undefined as number | undefined,
 		excessMileageFee: undefined as number | undefined,
-		interestMethod: 'monthly' as InterestMethod,
+		interestMethod: 'daily_simple' as InterestMethod,
 		firstPaymentDate: undefined as string | undefined,
 		lenderPayment: undefined as number | undefined
 	});

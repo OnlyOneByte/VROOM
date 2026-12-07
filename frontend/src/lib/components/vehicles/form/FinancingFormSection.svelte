@@ -67,8 +67,8 @@
 	] as const;
 
 	const INTEREST_METHODS = [
-		{ value: 'monthly', label: 'Monthly (most lenders)' },
-		{ value: 'daily_simple', label: 'Daily (many credit unions)' }
+		{ value: 'daily_simple', label: 'Daily (most auto loans)' },
+		{ value: 'monthly', label: 'Monthly' }
 	] as const;
 
 	const PILL_CLASS =
