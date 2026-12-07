@@ -255,6 +255,9 @@ describe('ending and restarting a trip in progress', () => {
     expect(draft.id).not.toBe(`d${digest.slice(0, 23)}`);
     expect((await ok<Draft>(start(ctx.authed, { clientId: 'phone-9' }), 201)).id).toBe(draft.id);
     await ok(end(ctx.authed, draft.id), 201);
+    const replayed = await start(ctx.authed, { clientId: 'phone-9' });
+    expect(replayed.status).toBe(409);
+    expect(await replayed.text()).toContain('already ended');
   });
 
   test('two ends sent together both get the saved trip', async () => {

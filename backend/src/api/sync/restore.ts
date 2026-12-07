@@ -900,7 +900,8 @@ class RestoreService {
     const addedExpenses = await insert(expenses, located(expenseRows, ENTRY_POINT_PAIRS));
     const expenseOk = await mine(expenses, expenses.id, expenses.userId, expenseRows, isOwner);
     const driven = (row: Row): boolean => onCar(row) && optional(driverOk, row.driverId);
-    const draftIds = await this.tripsInProgressAmong(tx, data.trips, skips);
+    const tripRows = gate(this.stampUserId(data.trips, userId), driven);
+    const draftIds = await this.tripsInProgressAmong(tx, tripRows, skips);
     const odometerRows = this.keepMemberAuthors(
       gate(this.stampUserId(data.odometer, userId), driven).filter(
         (row) => !draftIds.has(String(row.sourceTripId ?? ''))
@@ -920,9 +921,7 @@ class RestoreService {
       trips,
       located(
         this.keepMemberAuthors(
-          gate(this.stampUserId(data.trips, userId), driven).filter(
-            (row) => !draftIds.has(String(row.id))
-          ),
+          tripRows.filter((row) => !draftIds.has(String(row.id))),
           consentedShares,
           (row) => [String(row.vehicleId)]
         ),

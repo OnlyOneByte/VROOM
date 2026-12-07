@@ -1,5 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, desc, eq, ne, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
@@ -47,14 +47,18 @@ export async function startDraft(db: AsyncHandle, start: DraftStart): Promise<Tr
       startLngE6: start.startLngE6,
     }),
   };
-  const id = start.clientId
-    ? replayedDraftId(start.ownerId, start.actorId, start.clientId)
-    : createId();
+  const [id, fallbackId] = start.clientId
+    ? [
+        replayedDraftId(start.ownerId, start.actorId, start.clientId),
+        replayedDraftId(start.ownerId, start.actorId, `${start.clientId}\nfallback`),
+      ]
+    : [createId(), createId()];
+  const ids = [id, fallbackId];
   const takenElsewhere = sql`exists (select 1 from ${trips} where ${and(eq(trips.id, id), ne(trips.userId, start.ownerId))})`;
   const insert = insertSelect(
     tripDrafts,
-    { ...values, id: sql`case when ${takenElsewhere} then ${createId()} else ${id} end` },
-    sql`where not exists (select 1 from ${trips} where ${ownTrip(id, start.ownerId)})`
+    { ...values, id: sql`case when ${takenElsewhere} then ${fallbackId} else ${id} end` },
+    sql`where not exists (select 1 from ${trips} where ${ownTrip(ids, start.ownerId)})`
   );
   const [row] = await rawAll<Record<string, unknown>>(
     db,
@@ -68,18 +72,18 @@ export async function startDraft(db: AsyncHandle, start: DraftStart): Promise<Tr
     running.clientId === start.clientId &&
     authoredBy(running, start.actorId);
   if (retried) return running;
-  if (start.clientId && !running && (await ownTripExists(db, id, start.ownerId))) {
+  if (start.clientId && !running && (await ownTripExists(db, ids, start.ownerId))) {
     throw new ConflictError(TRIP_ENDED_MESSAGE);
   }
   throw new ConflictError(TRIP_RUNNING_MESSAGE);
 }
 
-function ownTrip(id: string, ownerId: string) {
-  return and(eq(trips.id, id), eq(trips.userId, ownerId));
+function ownTrip(ids: string[], ownerId: string) {
+  return and(inArray(trips.id, ids), eq(trips.userId, ownerId));
 }
 
-async function ownTripExists(db: AsyncHandle, id: string, ownerId: string): Promise<boolean> {
-  const rows = await db.select({ id: trips.id }).from(trips).where(ownTrip(id, ownerId));
+async function ownTripExists(db: AsyncHandle, ids: string[], ownerId: string): Promise<boolean> {
+  const rows = await db.select({ id: trips.id }).from(trips).where(ownTrip(ids, ownerId));
   return rows.length > 0;
 }
 
