@@ -1,10 +1,10 @@
-import { and, eq, getTableColumns, lte, type SQL, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, type SQL, sql } from 'drizzle-orm';
 import type { AsyncHandle } from '../../db/async-sqlite';
 import { insertSelectFields, rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import { tripCheckins, tripDrafts, userPreferences } from '../../db/schema';
 import type { CheckinKind } from '../../db/types';
-import { storedCoordinates } from '../location/point';
+import { coarsenE6 } from '../location/point';
 
 export interface CheckinPoint {
   recordedAt: Date;
@@ -17,34 +17,101 @@ export interface CheckinPoint {
   clientId?: string;
 }
 
-function pointSelect(
-  draftId: string,
-  vehicleId: string,
-  actorId: string,
-  point: CheckinPoint
-): SQL {
-  const values = insertSelectFields(tripCheckins, {
-    vehicleId,
-    userId: sql`${tripDrafts.userId}`,
-    createdBy: sql`${tripDrafts.createdBy}`,
-    tripId: sql`${tripDrafts.id}`,
+const PER_POINT = [
+  'id',
+  'recorded_at',
+  'lat_exact',
+  'lat_approx',
+  'lat_city',
+  'lng_exact',
+  'lng_approx',
+  'lng_city',
+  'accuracy_m',
+  'kind',
+  'label',
+  'note',
+  'client_id',
+] as const;
+
+const PRECISIONS = ['exact', 'approx', 'city'] as const;
+
+const fromPoint = (name: (typeof PER_POINT)[number]) => sql`v.${sql.identifier(name)}`;
+
+const atPrecision = (axis: 'lat' | 'lng') =>
+  sql`case ${userPreferences.locationPrecision} when 'approx' then ${fromPoint(`${axis}_approx`)} when 'city' then ${fromPoint(`${axis}_city`)} else ${fromPoint(`${axis}_exact`)} end`;
+
+function pointRow(point: CheckinPoint): SQL {
+  const fields = insertSelectFields(tripCheckins, {
     recordedAt: point.recordedAt,
     accuracyM: point.accuracyM ?? null,
     kind: point.kind,
     label: point.label ?? null,
     note: point.note ?? null,
     clientId: point.clientId ?? null,
-    ...storedCoordinates(actorId, { latE6: point.latE6, lngE6: point.lngE6 }),
   });
-  const locationOn = sql`exists (select 1 from ${userPreferences} where ${and(eq(userPreferences.userId, actorId), eq(userPreferences.locationEnabled, true))})`;
-  const gate = and(
+  const grid = (value: number) =>
+    PRECISIONS.map((precision) => sql`cast(${coarsenE6(value, precision)} as integer)`);
+  const row = [
+    fields.id,
+    fields.recordedAt,
+    ...grid(point.latE6),
+    ...grid(point.lngE6),
+    fields.accuracyM,
+    fields.kind,
+    fields.label,
+    fields.note,
+    fields.clientId,
+  ];
+  return sql`(${sql.join(row as SQL[], sql`, `)})`;
+}
+
+function insertPoints(
+  draftId: string,
+  vehicleId: string,
+  actorId: string,
+  points: readonly CheckinPoint[]
+) {
+  const shared = insertSelectFields(tripCheckins, { vehicleId });
+  const chosen: Record<string, SQL> = {
+    id: fromPoint('id'),
+    vehicleId: shared.vehicleId as SQL,
+    userId: sql`${tripDrafts.userId}`,
+    createdBy: sql`${tripDrafts.createdBy}`,
+    tripId: sql`${tripDrafts.id}`,
+    recordedAt: fromPoint('recorded_at'),
+    latE6: atPrecision('lat'),
+    lngE6: atPrecision('lng'),
+    accuracyM: fromPoint('accuracy_m'),
+    locPrecision: sql`${userPreferences.locationPrecision}`,
+    kind: fromPoint('kind'),
+    label: fromPoint('label'),
+    note: fromPoint('note'),
+    clientId: fromPoint('client_id'),
+    createdAt: shared.createdAt as SQL,
+  };
+  const columns = Object.entries(getTableColumns(tripCheckins));
+  const values = columns.map(([key]) => {
+    const value = chosen[key];
+    if (!value) throw new Error(`No check-in value for ${key}`);
+    return value;
+  });
+  const draft = and(
     eq(tripDrafts.id, draftId),
     eq(tripDrafts.vehicleId, vehicleId),
-    sql`coalesce(${tripDrafts.createdBy}, ${tripDrafts.userId}) = ${actorId}`,
-    lte(tripDrafts.startedAt, point.recordedAt),
-    locationOn
+    sql`coalesce(${tripDrafts.createdBy}, ${tripDrafts.userId}) = ${actorId}`
   );
-  return sql`select ${sql.join(Object.values(values), sql`, `)} from ${tripDrafts} where ${gate}`;
+  const prefs = and(eq(userPreferences.userId, actorId), eq(userPreferences.locationEnabled, true));
+  const names = sql.join(
+    PER_POINT.map((name) => sql.identifier(name)),
+    sql`, `
+  );
+  return {
+    rows: sql`v(${names}) as (values ${sql.join(points.map(pointRow), sql`, `)})`,
+    insert: sql`insert into ${tripCheckins} (${sql.join(
+      columns.map(([, column]) => sql.identifier(column.name)),
+      sql`, `
+    )}) select ${sql.join(values, sql`, `)} from v join ${tripDrafts} on ${draft} join ${userPreferences} on ${prefs} where ${tripDrafts.startedAt} <= ${fromPoint('recorded_at')} on conflict do nothing`,
+  };
 }
 
 export async function addCheckins(
@@ -54,23 +121,22 @@ export async function addCheckins(
   actorId: string,
   points: readonly CheckinPoint[]
 ): Promise<CheckinResult> {
-  const columns = Object.values(getTableColumns(tripCheckins)).map((column) =>
-    sql.identifier(column.name)
-  );
-  const selects = points.map((point) => pointSelect(draftId, vehicleId, actorId, point));
-  const insert = sql`insert into ${tripCheckins} (${sql.join(columns, sql`, `)}) ${sql.join(selects, sql` union all `)} on conflict do nothing`;
+  const { rows, insert } = insertPoints(draftId, vehicleId, actorId, points);
   if (ACTIVE_DIALECT === 'pg') {
     const [row] = await rawAll<{ saved: unknown; starter: string | null; found: unknown }>(
       db,
-      sql`with d as (select coalesce(${tripDrafts.createdBy}, ${tripDrafts.userId}) as starter from ${tripDrafts} where ${and(eq(tripDrafts.id, draftId), eq(tripDrafts.vehicleId, vehicleId))}), ins as (${insert} returning 1) select (select count(*) from ins) as saved, (select starter from d) as starter, (select count(*) from d) as found`
+      sql`with ${rows}, d as (select coalesce(${tripDrafts.createdBy}, ${tripDrafts.userId}) as starter from ${tripDrafts} where ${and(eq(tripDrafts.id, draftId), eq(tripDrafts.vehicleId, vehicleId))}), ins as (${insert} returning 1) select (select count(*) from ins) as saved, (select starter from d) as starter, (select count(*) from d) as found`
     );
     const saved = Number(row?.saved ?? 0);
     if (saved > 0) return { saved };
     if (Number(row?.found ?? 0) === 0) return { saved, draft: 'missing' };
     return { saved, draft: row?.starter === actorId ? 'started' : 'other' };
   }
-  const rows = await rawAll<{ id: string }>(db, sql`${insert} returning ${sql.identifier('id')}`);
-  return { saved: rows.length };
+  const saved = await rawAll<{ id: string }>(
+    db,
+    sql`with ${rows} ${insert} returning ${sql.identifier('id')}`
+  );
+  return { saved: saved.length };
 }
 
 export interface CheckinResult {
