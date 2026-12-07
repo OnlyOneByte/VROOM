@@ -3,6 +3,8 @@ import type { DistanceUnit } from '#lib/types/settings.ts';
 const EARTH_RADIUS_M = 6_371_008.8;
 const METRES_PER_MILE = 1609.344;
 
+export const FRESH_FIX_MAX_AGE_MS = 10_000;
+
 const radians = (valueE6: number) => (valueE6 / 1_000_000) * (Math.PI / 180);
 
 export interface GeoPoint {

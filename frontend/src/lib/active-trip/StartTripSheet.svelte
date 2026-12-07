@@ -11,7 +11,8 @@
 	import DriverChip from '#lib/components/drivers/DriverChip.svelte';
 	import LocationChip from '#lib/location/LocationChip.svelte';
 	import type { LocationFix } from '#lib/location/position.ts';
-	import { odometerApi } from '#lib/services/odometer-api.ts';
+	import { vehicleApi } from '#lib/services/vehicle-api.ts';
+	import { resolveCurrentOdometer } from '#lib/utils/current-odometer.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { TRIP_PURPOSES, type TripPurpose, type Vehicle } from '#lib/types/index.ts';
@@ -74,10 +75,10 @@
 		let current = true;
 		const fallback = vehicles.find(v => v.id === car)?.initialMileage;
 		untrack(() => (startOdometer = fallback ?? ''));
-		odometerApi.getEntries(car, { limit: 1 }).then(
-			page => {
-				const latest = page.data[0]?.odometer;
-				if (current && typeof latest === 'number') startOdometer = latest;
+		vehicleApi.getVehicleStats(car, 'all').then(
+			stats => {
+				const latest = resolveCurrentOdometer(stats.currentOdometer, stats.currentMileage, null);
+				if (current && latest !== null) startOdometer = latest;
 			},
 			() => undefined
 		);

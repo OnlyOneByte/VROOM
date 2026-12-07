@@ -32,6 +32,7 @@
 		auto?: boolean;
 		label?: string | null;
 		prefer?: 'fuel';
+		maxAgeMs?: number;
 		onChange: (_value: LocationFix | null) => void;
 		onLabel?: (_label: string) => void;
 	}
@@ -47,6 +48,7 @@
 		auto = false,
 		label = null,
 		prefer,
+		maxAgeMs,
 		onChange,
 		onLabel
 	}: Props = $props();
@@ -97,7 +99,7 @@
 		locating = true;
 		problem = null;
 		try {
-			onChange(coarsenFix(await currentFix({ demo }), precision));
+			onChange(coarsenFix(await currentFix({ demo, maxAgeMs }), precision));
 		} catch (error) {
 			problem = error instanceof LocationFixFailed ? error.message : FIX_MESSAGES.unavailable;
 		} finally {

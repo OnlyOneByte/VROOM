@@ -39,6 +39,7 @@ function mount(
 		auto?: boolean;
 		label?: string | null;
 		withPlaces?: boolean;
+		maxAgeMs?: number;
 	} = {}
 ) {
 	const onChange = vi.fn<(value: LocationFix | null) => void>();
@@ -51,6 +52,7 @@ function mount(
 			demo: props.demo ?? false,
 			auto: props.auto,
 			label: props.label ?? null,
+			maxAgeMs: props.maxAgeMs,
 			onChange,
 			...(props.withPlaces && { onLabel })
 		}
@@ -78,6 +80,14 @@ describe('LocationChip', () => {
 			expect(onChange).toHaveBeenCalledWith({ latE6: 51500729, lngE6: -124625, accuracyM: 12 })
 		);
 		expect(getCurrentPosition).toHaveBeenCalledOnce();
+	});
+
+	test('can ask the browser for a fresher point', async () => {
+		succeed(51.5007292, -0.1246254);
+		mount({ maxAgeMs: 10_000 });
+		await fireEvent.click(screen.getByRole('button', { name: 'Add location' }));
+		await waitFor(() => expect(getCurrentPosition).toHaveBeenCalledOnce());
+		expect(getCurrentPosition.mock.calls[0]?.[2]).toMatchObject({ maximumAge: 10_000 });
 	});
 
 	test('rounds the point to the chosen precision before handing it back', async () => {

@@ -17,7 +17,7 @@
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
 	import { parseOdometer } from '#lib/components/trips/trip-form-validation.ts';
 	import { activeTrip } from './active-trip.svelte.ts';
-	import { metresIn, pathLengthM } from './geo.ts';
+	import { FRESH_FIX_MAX_AGE_MS, metresIn, pathLengthM } from './geo.ts';
 
 	let { side }: { side: 'bottom' | 'right' } = $props();
 
@@ -189,6 +189,7 @@
 						precision={settingsStore.settings.locationPrecision ?? 'exact'}
 						demo={authStore.user?.demo === true}
 						auto
+						maxAgeMs={FRESH_FIX_MAX_AGE_MS}
 						label={endLocation}
 						onChange={next => (endPoint = next)}
 						onLabel={picked => (endLocation = picked)}

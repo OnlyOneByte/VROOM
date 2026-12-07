@@ -19,7 +19,7 @@ import {
 	type LocationFix
 } from '#lib/location/position.ts';
 import { TRIP_SAVED_EVENT } from './events.ts';
-import { metresIn } from './geo.ts';
+import { FRESH_FIX_MAX_AGE_MS, metresIn } from './geo.ts';
 import { hasTripQueueDb, tripQueueStore } from './trip-queue-db.ts';
 import {
 	adoptDraft,
@@ -33,7 +33,6 @@ import {
 
 const RETRY_MS = 30_000;
 const TICK_MS = 15_000;
-const CHECKIN_FIX_MAX_AGE_MS = 10_000;
 const LOCK_NAME = 'vroom-trip-queue';
 
 export interface StartInput {
@@ -171,7 +170,7 @@ function createActiveTrip() {
 	async function takeFix(): Promise<LocationFix | null> {
 		if (!locationOn()) return null;
 		return coarsenFix(
-			await currentFix({ demo: demo(), maxAgeMs: CHECKIN_FIX_MAX_AGE_MS }),
+			await currentFix({ demo: demo(), maxAgeMs: FRESH_FIX_MAX_AGE_MS }),
 			precision()
 		);
 	}

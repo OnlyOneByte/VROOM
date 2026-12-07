@@ -59,10 +59,7 @@
 	>
 		<div class="min-w-0 flex-1">
 			<p class="truncate font-semibold">{trip.vehicleName}</p>
-			<p
-				class="text-sm text-muted-foreground tabular-nums"
-				data-testid="active-trip-stats"
-			>
+			<p class="text-sm text-muted-foreground tabular-nums" data-testid="active-trip-stats">
 				{#if ending}
 					{trip.discarded ? 'Discarding' : 'Trip ended'} · waiting to sync
 				{:else}
