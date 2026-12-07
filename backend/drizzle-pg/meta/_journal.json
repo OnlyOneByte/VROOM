@@ -162,6 +162,13 @@
       "when": 1796615424716,
       "tag": "0022_trip_drafts",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796621786311,
+      "tag": "0023_trip_checkins",
+      "breakpoints": true
     }
   ]
 }

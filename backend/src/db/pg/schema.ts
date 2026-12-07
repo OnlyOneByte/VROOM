@@ -170,6 +170,7 @@ export const auditEvents = pgTwin(sqlite.auditEvents);
 export const odometerEntries = pgTwin(sqlite.odometerEntries);
 export const trips = pgTwin(sqlite.trips);
 export const tripDrafts = pgTwin(sqlite.tripDrafts);
+export const tripCheckins = pgTwin(sqlite.tripCheckins);
 export const photos = pgTwin(sqlite.photos);
 export const photoRefs = pgTwin(sqlite.photoRefs);
 export const reminders = pgTwin(sqlite.reminders);

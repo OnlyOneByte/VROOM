@@ -3,7 +3,14 @@ import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
-import { expenses, odometerEntries, tripDrafts, trips, userPreferences } from '../../db/schema';
+import {
+  expenses,
+  odometerEntries,
+  tripCheckins,
+  tripDrafts,
+  trips,
+  userPreferences,
+} from '../../db/schema';
 import { carsOfUser } from '../../permissions/grants';
 
 export interface DeletedLocations {
@@ -11,6 +18,7 @@ export interface DeletedLocations {
   odometer: number;
   trips: number;
   drafts: number;
+  checkins: number;
 }
 
 const NO_DRAFT_POINT = { startLatE6: null, startLngE6: null, locPrecision: null };
@@ -24,7 +32,12 @@ const NO_TRIP_POINTS = {
   locPrecision: null,
 };
 
-type Located = typeof expenses | typeof odometerEntries | typeof trips | typeof tripDrafts;
+type Located =
+  | typeof expenses
+  | typeof odometerEntries
+  | typeof trips
+  | typeof tripDrafts
+  | typeof tripCheckins;
 
 function reachable(table: Located, userId: string): SQL {
   return sql`${table.vehicleId} in ${carsOfUser(userId)}`;
@@ -86,6 +99,10 @@ function clearing(db: AsyncHandle, userId: string, labels: boolean) {
         )
       )
       .returning({ id: tripDrafts.id }),
+    checkins: db
+      .delete(tripCheckins)
+      .where(ownOrAuthored(tripCheckins, userId))
+      .returning({ id: tripCheckins.id }),
   };
 }
 
@@ -180,13 +197,14 @@ export async function deleteLocations(
     const run = clearing(db, userId, labels);
     const [row] = await rawAll<Record<keyof DeletedLocations, unknown>>(
       db,
-      sql`with e as (${run.expenses.getSQL()}), o as (${run.odometer.getSQL()}), t as (${run.trips.getSQL()}), d as (${run.drafts.getSQL()}) select (select count(*) from e) as expenses, (select count(*) from o) as odometer, (select count(*) from t) as trips, (select count(*) from d) as drafts`
+      sql`with e as (${run.expenses.getSQL()}), o as (${run.odometer.getSQL()}), t as (${run.trips.getSQL()}), d as (${run.drafts.getSQL()}), c as (${run.checkins.getSQL()}) select (select count(*) from e) as expenses, (select count(*) from o) as odometer, (select count(*) from t) as trips, (select count(*) from d) as drafts, (select count(*) from c) as checkins`
     );
     return {
       expenses: Number(row?.expenses ?? 0),
       odometer: Number(row?.odometer ?? 0),
       trips: Number(row?.trips ?? 0),
       drafts: Number(row?.drafts ?? 0),
+      checkins: Number(row?.checkins ?? 0),
     };
   }
   return db.transaction(async (tx) => {
@@ -196,6 +214,7 @@ export async function deleteLocations(
       odometer: (await run.odometer).length,
       trips: (await run.trips).length,
       drafts: (await run.drafts).length,
+      checkins: (await run.checkins).length,
     };
   });
 }

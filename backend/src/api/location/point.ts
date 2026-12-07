@@ -33,13 +33,21 @@ function enabledFor(actorId: string): SQL | undefined {
   return and(eq(userPreferences.userId, actorId), eq(userPreferences.locationEnabled, true));
 }
 
-function coordinate(actorId: string, value: number): SQL {
-  const at = (precision: LocationPrecision) => sql`cast(${coarsenE6(value, precision)} as integer)`;
+type Floor = LocationPrecision | null | undefined;
+
+function coordinate(actorId: string, value: number, floor: Floor): SQL {
+  const at = (precision: LocationPrecision) =>
+    sql`cast(${coarsenE6(value, coarser(precision, floor))} as integer)`;
   return sql`(select case ${userPreferences.locationPrecision} when 'approx' then ${at('approx')} when 'city' then ${at('city')} else ${at('exact')} end from ${userPreferences} where ${enabledFor(actorId)})`;
 }
 
-function precisionOf(actorId: string): SQL {
-  return sql`(select ${userPreferences.locationPrecision} from ${userPreferences} where ${enabledFor(actorId)})`;
+function precisionOf(actorId: string, floor: Floor): SQL {
+  const label = (precision: LocationPrecision) => sql`cast(${coarser(precision, floor)} as text)`;
+  const applied =
+    floor && floor !== 'exact'
+      ? sql`case ${userPreferences.locationPrecision} when 'approx' then ${label('approx')} when 'city' then ${label('city')} else ${label('exact')} end`
+      : sql`${userPreferences.locationPrecision}`;
+  return sql`(select ${applied} from ${userPreferences} where ${enabledFor(actorId)})`;
 }
 
 export type StoredCoordinates<K extends string> = Partial<Record<K | 'locPrecision', SQL | null>>;
@@ -55,15 +63,16 @@ export type WithStoredLocation<T> = {
 
 export function storedCoordinates<K extends string>(
   actorId: string,
-  input: Partial<Record<K, number | null>>
+  input: Partial<Record<K, number | null>>,
+  floor?: LocationPrecision | null
 ): StoredCoordinates<K> {
   const out: StoredCoordinates<K> = {};
   const values = Object.entries(input) as [K, number | null | undefined][];
   for (const [key, value] of values) {
-    if (value !== undefined) out[key] = value === null ? null : coordinate(actorId, value);
+    if (value !== undefined) out[key] = value === null ? null : coordinate(actorId, value, floor);
   }
   if (values.some(([, value]) => typeof value === 'number')) {
-    out.locPrecision = precisionOf(actorId);
+    out.locPrecision = precisionOf(actorId, floor);
   } else if (values.length > 0 && values.every(([, value]) => value === null)) {
     out.locPrecision = null;
   }

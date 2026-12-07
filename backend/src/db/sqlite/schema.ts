@@ -15,7 +15,7 @@ import {
   DEFAULT_STORAGE_CONFIG,
   DEFAULT_UNIT_PREFERENCES,
 } from '../../types';
-import { CHARGER_TYPES, LOCATION_PRECISIONS, type SplitConfig } from '../types';
+import { CHARGER_TYPES, CHECKIN_KINDS, LOCATION_PRECISIONS, type SplitConfig } from '../types';
 
 export const users = sqliteTable(
   'users',
@@ -392,6 +392,7 @@ export const userPreferences = sqliteTable('user_preferences', {
     .notNull()
     .default('exact'),
   locationAutoTag: integer('location_auto_tag', { mode: 'boolean' }).notNull().default(false),
+  locationRetentionDays: integer('location_retention_days').default(90),
   createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
 });
@@ -567,6 +568,39 @@ export const tripDrafts = sqliteTable(
     vehicleIdx: uniqueIndex('trip_drafts_vehicle_idx').on(table.vehicleId),
     userClientIdx: uniqueIndex('trip_drafts_user_client_idx')
       .on(table.userId, table.clientId)
+      .where(sql`${table.clientId} IS NOT NULL`),
+  })
+);
+
+export const tripCheckins = sqliteTable(
+  'trip_checkins',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    vehicleId: text('vehicle_id')
+      .notNull()
+      .references(() => vehicles.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    createdBy: text('created_by'),
+    tripId: text('trip_id').notNull(),
+    recordedAt: integer('recorded_at', { mode: 'timestamp' }).notNull(),
+    latE6: integer('lat_e6').notNull(),
+    lngE6: integer('lng_e6').notNull(),
+    accuracyM: integer('accuracy_m'),
+    locPrecision: text('loc_precision', { enum: LOCATION_PRECISIONS }).notNull(),
+    kind: text('kind', { enum: CHECKIN_KINDS }).notNull(),
+    label: text('label'),
+    note: text('note'),
+    clientId: text('client_id'),
+    createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
+  },
+  (table) => ({
+    tripTimeIdx: index('trip_checkins_trip_time_idx').on(table.tripId, table.recordedAt),
+    tripClientIdx: uniqueIndex('trip_checkins_trip_client_idx')
+      .on(table.tripId, table.clientId)
       .where(sql`${table.clientId} IS NOT NULL`),
   })
 );
@@ -1056,6 +1090,7 @@ export type NewOdometerEntry = typeof odometerEntries.$inferInsert;
 export type Trip = typeof trips.$inferSelect;
 export type NewTrip = typeof trips.$inferInsert;
 export type TripDraft = typeof tripDrafts.$inferSelect;
+export type TripCheckin = typeof tripCheckins.$inferSelect;
 
 export type Photo = typeof photos.$inferSelect;
 export type NewPhoto = typeof photos.$inferInsert;

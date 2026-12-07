@@ -1,6 +1,7 @@
 import { appContext } from '../../app-context';
 import { markJobRun, markJobStarted, markJobStopped } from '../../utils/job-status';
 import { logger } from '../../utils/logger';
+import { purgeExpiredTripLocations } from '../trips/retention';
 import { purgeOldAccountEvents } from './account-events';
 
 const PURGE_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -24,6 +25,14 @@ export async function purgeExpiredSessions(): Promise<void> {
   } catch (error) {
     ok = false;
     logger.error('Old account event cleanup failed', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  try {
+    await purgeExpiredTripLocations();
+  } catch (error) {
+    ok = false;
+    logger.error('Expired trip check-in cleanup failed', {
       error: error instanceof Error ? error.message : String(error),
     });
   }

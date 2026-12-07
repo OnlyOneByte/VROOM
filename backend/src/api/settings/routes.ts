@@ -32,6 +32,7 @@ import {
 import { communityStatsMode } from '../admin/server-features';
 import { LOCAL_OCR_PROVIDER_ID, localOcrEnabled } from '../providers/domains/vlm/registry';
 import { CAPABILITY_DOMAIN } from '../providers/resolve';
+import { RETENTION_CHOICES } from '../trips/retention';
 import { updatePreferencesWithCurrency } from './repository';
 import {
   type BackupConfigUpdate,
@@ -228,6 +229,9 @@ const updateSettingsSchema = baseSettingsSchema
     businessMileageRate: z.number().min(0).max(MAX_BUSINESS_MILEAGE_RATE).optional(),
     communityStatsOptIn: z.boolean().optional(),
     communityRegion: communityRegionSchema.nullable().optional(),
+    locationRetentionDays: z
+      .union([...RETENTION_CHOICES.map((days) => z.literal(days)), z.null()] as const)
+      .optional(),
   })
   .partial();
 

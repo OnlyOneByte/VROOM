@@ -161,6 +161,16 @@ export function writeRouteCalls(vehicleId: string, memberId: string): Record<str
         startLngE6: POINT.lngE6,
       },
     },
+    'POST /api/v1/trips/active/:id/checkins': {
+      path: `/api/v1/trips/active/${sweepTripCarOf(vehicleId)}/checkins`,
+      body: {
+        vehicleId: sweepTripCarOf(vehicleId),
+        points: [
+          { recordedAt: '2024-06-02T00:00:00.000Z', ...POINT, accuracyM: 12, kind: 'manual' },
+          { recordedAt: '2024-06-02T00:10:00.000Z', ...POINT, kind: 'auto', clientId: 'sweep-c' },
+        ],
+      },
+    },
     'POST /api/v1/trips/active/:id/end': {
       path: `/api/v1/trips/active/${sweepTripCarOf(vehicleId)}/end`,
       body: {

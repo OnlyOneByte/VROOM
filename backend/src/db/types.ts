@@ -39,6 +39,9 @@ export type ChargerType = (typeof CHARGER_TYPES)[number];
 export const LOCATION_PRECISIONS = ['exact', 'approx', 'city'] as const;
 export type LocationPrecision = (typeof LOCATION_PRECISIONS)[number];
 
+export const CHECKIN_KINDS = ['manual', 'auto', 'resume', 'end'] as const;
+export type CheckinKind = (typeof CHECKIN_KINDS)[number];
+
 export function isElectricFuelType(fuelType: string | null): boolean {
   return (
     fuelType !== null &&

@@ -5,7 +5,15 @@ import { appContext, repos } from '../../app-context';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
-import { type Trip, tripDrafts, trips, type Vehicle, vehicles } from '../../db/schema';
+import {
+  type Trip,
+  tripCheckins,
+  tripDrafts,
+  trips,
+  type Vehicle,
+  vehicles,
+} from '../../db/schema';
+import type { LocationPrecision } from '../../db/types';
 import { NotFoundError, ValidationError } from '../../errors';
 import { logger } from '../../utils/logger';
 import { requireVehicleOwner } from '../../utils/vehicle-access';
@@ -93,6 +101,7 @@ export interface EndedDraft {
   startedAt: Date;
   endedAt: Date;
   gpsDistanceM: number | null;
+  locPrecision: LocationPrecision | null;
 }
 
 export async function createTrip(
@@ -189,7 +198,7 @@ function tripValues(
 ) {
   const { coordinates } = splitCoordinates(data, TRIP_POINT_KEYS);
   return {
-    ...storedCoordinates(createdBy ?? userId, coordinates),
+    ...storedCoordinates(createdBy ?? userId, coordinates, draft?.locPrecision),
     ...(draft && {
       startedAt: draft.startedAt,
       endedAt: draft.endedAt,
@@ -388,6 +397,7 @@ export async function deleteTrip(
       .where(and(eq(trips.id, id), eq(trips.userId, userId)))
       .returning({ id: trips.id });
     if (!row) throw new NotFoundError('Trip');
+    await tx.delete(tripCheckins).where(eq(tripCheckins.tripId, id));
     const other = await repos().trips.findOtherAtOdometerKey(
       {
         excludeTripId: id,
