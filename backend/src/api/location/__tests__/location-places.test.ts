@@ -121,6 +121,33 @@ describe('POST /api/v1/location/places', () => {
     ]);
   }, 60_000);
 
+  test('shows the most used spelling of a name, then the earliest', async () => {
+    await turnOn(ctx.authed);
+    await tagExpense(ctx.authed, 'Corner Fuel', near(10));
+    await tagExpense(ctx.authed, 'corner fuel', near(20));
+    await tagExpense(ctx.authed, 'corner fuel', near(30));
+
+    expect(await placesFor(ctx.authed)).toEqual([{ label: 'corner fuel', distanceM: 10, uses: 3 }]);
+  });
+
+  test('suggestions and deletes follow current vehicle access', async () => {
+    await turnOn(ctx.authed);
+    await turnOn(m.editor.request);
+    await tagExpense(m.editor.request, 'Editor place', near(20));
+    await ctx.sql.run('DELETE FROM vehicle_shares WHERE shared_with_id = ?', [m.editor.id]);
+
+    expect(await placesFor(m.editor.request)).toEqual([]);
+    const cleared = await ok<{ expenses: number }>(
+      m.editor.request('DELETE', '/api/v1/location', { labels: false })
+    );
+    expect(cleared.expenses).toBe(0);
+    const [row] = await ctx.sql.all<{ lat: unknown }>(
+      'SELECT lat_e6 AS lat FROM expenses WHERE location = ?',
+      ['Editor place']
+    );
+    expect(row?.lat).not.toBeNull();
+  });
+
   test('finds places on the other side of the 180th meridian', async () => {
     await turnOn(ctx.authed);
     await tagExpense(ctx.authed, 'East side', { latE6: -17_000_000, lngE6: -179_999_700 });

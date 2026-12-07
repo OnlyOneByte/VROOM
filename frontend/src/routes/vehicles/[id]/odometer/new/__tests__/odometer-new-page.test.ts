@@ -642,6 +642,20 @@ describe('new odometer reading location', () => {
 		await save();
 		expect(create.mock.calls[0]?.[1]).not.toHaveProperty('location');
 		expect(create.mock.calls[0]?.[1]).not.toHaveProperty('latE6');
+
+		cleanup();
+		create.mockClear();
+		mount();
+		await fireEvent.click(
+			await screen.findByRole('button', { name: 'Add location' }, { timeout: 5000 })
+		);
+		await fireEvent.click(await screen.findByRole('button', { name: /Home/ }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+		await screen.findByText('Pinned location');
+		await fireEvent.input(odometerInput(), { target: { value: '51000' } });
+		await save();
+		expect(create.mock.calls[0]?.[1]).not.toHaveProperty('location');
+		expect(create.mock.calls[0]?.[1]).toMatchObject({ latE6: 47_606_200 });
 		vi.unstubAllGlobals();
 	});
 });

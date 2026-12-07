@@ -234,7 +234,7 @@
 					label={place}
 					onChange={next => {
 						point = next;
-						if (!next) place = '';
+						place = '';
 					}}
 					onLabel={picked => (place = picked)}
 				/>
