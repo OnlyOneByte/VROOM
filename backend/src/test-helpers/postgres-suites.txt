@@ -15,6 +15,7 @@ src/api/admin/__tests__/admin-private-network.test.ts
 src/api/admin/__tests__/admin-server-settings.test.ts
 src/api/admin/__tests__/admin-users.test.ts
 src/api/analytics/__tests__/analytics-assistant-authorize.test.ts
+src/api/analytics/__tests__/analytics-insights-parity.test.ts
 src/api/analytics/__tests__/analytics-insights.test.ts
 src/api/analytics/__tests__/analytics-query.test.ts
 src/api/analytics/__tests__/analytics-reads-parity.test.ts

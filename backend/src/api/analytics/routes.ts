@@ -9,6 +9,7 @@ import {
   authorize,
   deferrable,
   ownAccount,
+  ownAccountWithCars,
   queryVehicleOrOwnAccount,
   type ResourceOf,
   vehicleOrOwnAccount,
@@ -349,17 +350,18 @@ routes.get(
 routes.get(
   '/insights',
   zValidator('query', insightsQuerySchema),
-  authorize(ownAccount),
+  authorize(ownAccountWithCars),
   async (c) => {
     const user = c.get('user');
     const { start, end, vehicleIds: ids, timeZone: zone, locale: lang } = c.req.valid('query');
-    const data = await repos().analyticsInsights.insights(user.id, {
+    const query = {
       start,
       end,
       vehicleIds: ids,
       timeZone: zone ?? 'UTC',
       locale: lang ?? DEFAULT_LOCALE,
-    });
+    };
+    const data = await repos().analyticsInsights.insights(user.id, query, ownerPreload(c, user.id));
     return c.json({ success: true, data });
   }
 );

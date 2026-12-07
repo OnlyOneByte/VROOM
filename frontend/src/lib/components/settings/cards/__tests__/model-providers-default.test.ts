@@ -29,6 +29,7 @@ vi.mock('#lib/stores/app.svelte.ts', () => ({
 }));
 
 const ModelProvidersCard = (await import('../ModelProvidersCard.svelte')).default;
+const { settingsStore } = await import('#lib/stores/settings.svelte.ts');
 
 function provider(id: string, displayName: string, createdAt: string, status = 'active') {
 	return {
@@ -58,12 +59,19 @@ async function rowWith(name: string, testId = 'llm-provider-row') {
 }
 
 beforeEach(() => {
+	settingsStore.reset();
 	vi.clearAllMocks();
 	getSettings.mockResolvedValue({} as UserSettings);
 });
 afterEach(() => cleanup());
 
 describe('choosing which assistant provider is used', () => {
+	test('cards on one page share one settings request', async () => {
+		await mount('llm');
+		await mount('vlm');
+		expect(getSettings).toHaveBeenCalledTimes(1);
+	});
+
 	test('one provider shows no picker', async () => {
 		getProviders.mockResolvedValue([OLDER]);
 		await mount();
@@ -145,7 +153,9 @@ describe('choosing which assistant provider is used', () => {
 		getProviders.mockResolvedValue([OLDER, NEWER]);
 		getSettings.mockRejectedValue(new Error('offline'));
 		await mount();
-		expect(screen.getAllByText("Couldn't load which provider the assistant uses.")).toHaveLength(2);
+		expect(
+			await screen.findAllByText("Couldn't load which provider the assistant uses.")
+		).toHaveLength(2);
 		expect(screen.queryByText(/Used for the assistant/)).toBeNull();
 	});
 
@@ -167,7 +177,7 @@ describe('the built-in text reader in receipt scanning', () => {
 	test('with no AI provider it is listed and used, with nothing to pick', async () => {
 		getProviders.mockResolvedValue([]);
 		await mountVision();
-		expect(screen.getByTestId('vlm-builtin-row')).toHaveTextContent('Built-in text reader');
+		expect(await screen.findByTestId('vlm-builtin-row')).toHaveTextContent('Built-in text reader');
 		expect(screen.queryByRole('button', { name: /^Use for/ })).toBeNull();
 		expect(screen.queryByRole('button', { name: /Delete Built-in/ })).toBeNull();
 	});
@@ -175,7 +185,9 @@ describe('the built-in text reader in receipt scanning', () => {
 	test('an AI provider stays the default, and the built-in reader can be picked instead', async () => {
 		getProviders.mockResolvedValue([VISION]);
 		await mountVision();
-		expect(screen.getByTestId('vlm-provider-row')).toHaveTextContent('Used for receipt scanning');
+		expect(await screen.findByTestId('vlm-provider-row')).toHaveTextContent(
+			'Used for receipt scanning'
+		);
 		await fireEvent.click(screen.getByRole('button', { name: 'Use for receipt scanning' }));
 		await waitFor(() =>
 			expect(screen.getByTestId('vlm-builtin-row')).toHaveTextContent('Used for receipt scanning')
@@ -191,7 +203,9 @@ describe('the built-in text reader in receipt scanning', () => {
 			providerDefaults: { 'ai.vision': 'builtin:local-ocr' }
 		} as UserSettings);
 		await mountVision();
-		expect(screen.getByTestId('vlm-builtin-row')).toHaveTextContent('Used for receipt scanning');
+		expect(await screen.findByTestId('vlm-builtin-row')).toHaveTextContent(
+			'Used for receipt scanning'
+		);
 		expect(screen.getByTestId('vlm-provider-row')).toHaveTextContent('Use for receipt scanning');
 	});
 
