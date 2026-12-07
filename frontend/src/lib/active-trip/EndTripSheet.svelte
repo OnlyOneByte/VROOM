@@ -18,7 +18,7 @@
 	import { parseOdometer } from '#lib/components/trips/trip-form-validation.ts';
 	import { activeTrip } from './active-trip.svelte.ts';
 	import { FRESH_FIX_MAX_AGE_MS, metresIn } from './geo.ts';
-	import { gpsDistanceOf, withEndPoint } from './trip-queue.ts';
+	import { withEndPoint } from './trip-queue.ts';
 
 	let { side }: { side: 'bottom' | 'right' } = $props();
 
@@ -27,6 +27,7 @@
 	let endOdometer = $state<string | number | null>('');
 	let endLocation = $state('');
 	let endPoint = $state<LocationFix | null>(null);
+	let endExact = $state<LocationFix | null>(null);
 	let note = $state('');
 	let edited = $state(false);
 	let odometerError = $state<string | null>(null);
@@ -48,7 +49,7 @@
 		};
 		return withEndPoint(trip.points, preview);
 	});
-	let gpsMetres = $derived(gpsDistanceOf({ points }));
+	let gpsMetres = $derived(trip ? activeTrip.gpsDistanceTo(endPoint, endExact) : 0);
 	let duration = $derived.by(() => {
 		const minutes = Math.floor(activeTrip.elapsedMs / 60_000);
 		const hours = Math.floor(minutes / 60);
@@ -61,6 +62,7 @@
 			if (activeTrip.endProblem) return;
 			endLocation = '';
 			endPoint = null;
+			endExact = null;
 			note = '';
 			edited = false;
 			odometerError = null;
@@ -71,8 +73,9 @@
 
 	$effect(() => {
 		const point = endPoint;
+		const fix = endExact;
 		if (!open || untrack(() => edited)) return;
-		untrack(() => (endOdometer = activeTrip.proposedEndOdometer(point)));
+		untrack(() => (endOdometer = activeTrip.proposedEndOdometer(point, fix)));
 	});
 
 	async function submit(event: SubmitEvent) {
@@ -96,6 +99,7 @@
 				endOdometer: reading,
 				...(endLocation.trim() && { endLocation: endLocation.trim() }),
 				endPoint,
+				endExact,
 				...(note.trim() && { note: note.trim() })
 			});
 		} catch (error) {
@@ -201,6 +205,7 @@
 						maxAgeMs={FRESH_FIX_MAX_AGE_MS}
 						label={endLocation}
 						onChange={next => (endPoint = next)}
+						onExact={fix => (endExact = fix)}
 						onLabel={picked => (endLocation = picked)}
 					/>
 				{/if}

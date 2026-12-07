@@ -4,6 +4,7 @@ import type { Trip } from '#lib/types/index.ts';
 import { ApiError, NetworkError } from '#lib/utils/error-handling.ts';
 import {
 	flushTrip,
+	gpsDistanceOf,
 	MAX_POINTS_PER_BATCH,
 	type LocalTrip,
 	type TripQueueApi,
@@ -89,6 +90,23 @@ describe('withEndPoint', () => {
 
 	it('adds a new end point when the car has moved since', () => {
 		expect(withEndPoint([point(1), end(2, 5)], end(3, 9))).toHaveLength(3);
+	});
+
+	it('adds the end point again after a check-in, even at the first end spot', () => {
+		const back = withEndPoint([point(1), end(2, 5), point(3)], end(4, 5));
+		expect(back.map(p => p.clientId)).toEqual(['p1', 'p2', 'p3', 'p4']);
+	});
+});
+
+describe('gpsDistanceOf', () => {
+	it('measures with the unrounded fixes it is given, and the stored points otherwise', () => {
+		const rounded = [
+			{ ...point(1), latE6: 47_600_000 },
+			{ ...point(2), latE6: 47_600_000 }
+		];
+		expect(gpsDistanceOf({ points: rounded })).toBe(0);
+		const exact = new Map([['p2', { latE6: 47_601_000, lngE6: -122_300_000 }]]);
+		expect(gpsDistanceOf({ points: rounded }, exact)).toBe(111);
 	});
 });
 

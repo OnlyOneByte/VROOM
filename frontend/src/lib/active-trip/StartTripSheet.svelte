@@ -37,6 +37,7 @@
 	let startOdometer = $state<string | number | null>('');
 	let startLocation = $state('');
 	let startPoint = $state<LocationFix | null>(null);
+	let startExact: LocationFix | null = null;
 	let odometerError = $state<string | null>(null);
 	let problem = $state<string | null>(null);
 	let starting = $state(false);
@@ -64,6 +65,7 @@
 			driverId = undefined;
 			startLocation = '';
 			startPoint = null;
+			startExact = null;
 			odometerError = null;
 			problem = null;
 		});
@@ -104,7 +106,8 @@
 				purpose,
 				...(driverId !== undefined && { driverId }),
 				...(startLocation.trim() && { startLocation: startLocation.trim() }),
-				startPoint
+				startPoint,
+				startExact
 			});
 			globalThis.localStorage?.setItem(LAST_VEHICLE_KEY, vehicle.id);
 		} catch (error) {
@@ -206,6 +209,7 @@
 					auto
 					label={startLocation}
 					onChange={next => (startPoint = next)}
+					onExact={fix => (startExact = fix)}
 					onLabel={picked => (startLocation = picked)}
 				/>
 			{/if}

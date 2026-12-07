@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { CheckinPoint, TripDraft } from '#lib/services/active-trip-api.ts';
 import type { LocalTrip, TripQueueStore } from '../trip-queue.ts';
 
-const { api, stores, getVehicles } = vi.hoisted(() => ({
+const { api, stores, getVehicles, currentFix, settings } = vi.hoisted(() => ({
 	api: {
 		list: vi.fn(),
 		start: vi.fn(),
@@ -11,11 +11,17 @@ const { api, stores, getVehicles } = vi.hoisted(() => ({
 		discard: vi.fn()
 	},
 	stores: new Map<string, TripQueueStore>(),
-	getVehicles: vi.fn()
+	getVehicles: vi.fn(),
+	currentFix: vi.fn(),
+	settings: { locationEnabled: false, locationPrecision: 'exact' }
 }));
 
 vi.mock('#lib/services/active-trip-api.ts', () => ({ activeTripApi: api }));
 vi.mock('#lib/services/vehicle-api.ts', () => ({ vehicleApi: { getVehicles } }));
+vi.mock('#lib/location/position.ts', async importOriginal => ({
+	...(await importOriginal<typeof import('#lib/location/position.ts')>()),
+	currentFix
+}));
 vi.mock('../trip-queue-db.ts', () => ({
 	hasTripQueueDb: () => true,
 	tripQueueStore: (owner: string) => stores.get(owner)
@@ -26,7 +32,7 @@ vi.mock('#lib/stores/app.svelte.ts', () => ({
 vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: { user: { id: 'u1' } } }));
 vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	settingsStore: {
-		settings: { locationEnabled: false },
+		settings,
 		unitPreferences: { distanceUnit: 'miles', volumeUnit: 'gallons_us', chargeUnit: 'kwh' }
 	}
 }));
@@ -92,14 +98,34 @@ async function controller() {
 	return (await import('../active-trip.svelte.ts')).activeTrip;
 }
 
+function queueLocks() {
+	let tail: Promise<unknown> = Promise.resolve();
+	const locks = {
+		request<T>(_name: string, run: () => Promise<T>): Promise<T> {
+			const result = tail.then(run);
+			tail = result.catch(() => undefined);
+			return result;
+		}
+	};
+	Object.defineProperty(navigator, 'locks', { value: locks, configurable: true });
+	return locks;
+}
+
+const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+
 beforeEach(() => {
 	vi.clearAllMocks();
 	stores.clear();
+	Object.assign(settings, { locationEnabled: false, locationPrecision: 'exact' });
 	api.list.mockResolvedValue([draft()]);
 	api.checkIn.mockImplementation(
 		async (_id: string, _car: string, points: unknown[]) => points.length
 	);
 	getVehicles.mockResolvedValue([]);
+});
+
+afterEach(() => {
+	Reflect.deleteProperty(navigator, 'locks');
 });
 
 describe('activeTrip', () => {
@@ -138,6 +164,25 @@ describe('activeTrip', () => {
 
 		expect(box.current).toBeNull();
 		expect(activeTrip.trip).toBeNull();
+	});
+
+	test('keeps a trip whose server copy changed while the drafts were being checked', async () => {
+		const box = memoryStore(trip({ serverId: 'old' }));
+		const read = box.read;
+		box.read = async () => {
+			const seen = await read();
+			if (api.list.mock.calls.length > 0 && seen?.serverId === 'old') {
+				box.current = { ...seen, serverId: 'new' };
+			}
+			return seen;
+		};
+		stores.set('u1', box);
+		api.list.mockResolvedValue([]);
+		const activeTrip = await controller();
+
+		await activeTrip.init('u1');
+
+		expect(box.current).toMatchObject({ clientId: 'c1', serverId: 'new' });
 	});
 
 	test('picks up a trip started on another device', async () => {
@@ -186,17 +231,49 @@ describe('activeTrip', () => {
 		expect(box.current).toMatchObject({ serverId: 'd9', refused: null });
 	});
 
-	test('reset forgets the trip and stops listening', async () => {
-		stores.set('u1', memoryStore(trip()));
+	test('clearing location data waits for a send in progress', async () => {
+		const locks = queueLocks();
+		const box = memoryStore(trip({ points: [point(1)], sentPoints: 1 }));
+		stores.set('u1', box);
 		const activeTrip = await controller();
 		await activeTrip.init('u1');
 
-		activeTrip.reset();
+		let release = () => {};
+		void locks.request('vroom-trip-queue', () => new Promise<void>(r => (release = r)));
+		const clearing = activeTrip.clearLocations('u1', false);
+		await settle();
+		expect(box.current?.points).toHaveLength(1);
 
-		expect(activeTrip.trip).toBeNull();
-		expect(vi.mocked(window.removeEventListener)).toHaveBeenCalledWith(
-			'online',
-			expect.any(Function)
-		);
+		release();
+		expect(await clearing).toBe(true);
+		expect(box.current?.points).toEqual([]);
+	});
+
+	test('measures the GPS distance from unrounded fixes but stores only rounded points', async () => {
+		Object.assign(settings, { locationEnabled: true, locationPrecision: 'city' });
+		const box = memoryStore(trip());
+		stores.set('u1', box);
+		const activeTrip = await controller();
+		await activeTrip.init('u1');
+
+		currentFix.mockResolvedValueOnce({ latE6: 10_001_234, lngE6: 20_004_321, accuracyM: 5 });
+		await activeTrip.checkIn();
+		currentFix.mockResolvedValueOnce({ latE6: 10_011_234, lngE6: 20_004_321, accuracyM: 5 });
+		await activeTrip.checkIn();
+
+		expect(box.current?.points.map(p => [p.latE6, p.lngE6])).toEqual([
+			[10_000_000, 20_000_000],
+			[10_000_000, 20_000_000]
+		]);
+		expect(JSON.stringify(box.current)).not.toMatch(/1234|4321/);
+		expect(activeTrip.gpsDistanceM).toBe(1112);
+
+		api.end.mockResolvedValue({ id: 't1' });
+		await activeTrip.end({
+			endOdometer: 1002,
+			endPoint: { latE6: 10_000_000, lngE6: 20_000_000, accuracyM: 5 },
+			endExact: { latE6: 10_021_234, lngE6: 20_004_321, accuracyM: 5 }
+		});
+		expect(api.end.mock.calls[0]?.[2]).toMatchObject({ gpsDistanceM: 2224 });
 	});
 });

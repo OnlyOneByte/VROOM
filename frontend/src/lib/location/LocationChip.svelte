@@ -34,6 +34,7 @@
 		prefer?: 'fuel';
 		maxAgeMs?: number;
 		onChange: (_value: LocationFix | null) => void;
+		onExact?: (_fix: LocationFix | null) => void;
 		onLabel?: (_label: string) => void;
 	}
 
@@ -50,6 +51,7 @@
 		prefer,
 		maxAgeMs,
 		onChange,
+		onExact,
 		onLabel
 	}: Props = $props();
 
@@ -99,7 +101,9 @@
 		locating = true;
 		problem = null;
 		try {
-			onChange(coarsenFix(await currentFix({ demo, maxAgeMs }), precision));
+			const fix = await currentFix({ demo, maxAgeMs });
+			onExact?.(fix);
+			onChange(coarsenFix(fix, precision));
 		} catch (error) {
 			problem = error instanceof LocationFixFailed ? error.message : FIX_MESSAGES.unavailable;
 		} finally {
@@ -109,6 +113,7 @@
 
 	function remove() {
 		problem = null;
+		onExact?.(null);
 		onChange(null);
 	}
 
