@@ -13,7 +13,7 @@ const LOCATION_FIELDS = [
 
 const PLACE_FIELDS = ['startLocation', 'endLocation'] as const;
 
-function seesLocation(c: Context, vehicleId: string, row: Record<string, unknown>): boolean {
+export function seesLocation(c: Context, vehicleId: string, row: Record<string, unknown>): boolean {
   const me = c.get('user').id;
   if (row.userId === me || row.createdBy === me) return true;
   const vehicle = { kind: 'vehicle' as const, vehicleId };
