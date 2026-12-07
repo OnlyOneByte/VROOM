@@ -6,6 +6,7 @@
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { locationApi } from '#lib/services/location-api.ts';
 	import { clearQueuedLocations } from '#lib/utils/offline-storage.ts';
+	import { loadActiveTrip } from '#lib/active-trip/events.ts';
 	import SettingsPageHeader from '#lib/components/settings/SettingsPageHeader.svelte';
 	import SettingsLoaded from '#lib/components/settings/SettingsLoaded.svelte';
 	import LocationCard from '#lib/components/settings/cards/LocationCard.svelte';
@@ -32,19 +33,36 @@
 			return updates.locationEnabled ? 'Location tags turned on' : 'Location tags turned off';
 		}
 		if (updates.locationAutoTag !== undefined) {
-			return updates.locationAutoTag ? 'Automatic tagging turned on' : 'Automatic tagging turned off';
+			return updates.locationAutoTag
+				? 'Automatic tagging turned on'
+				: 'Automatic tagging turned off';
 		}
 		return 'Precision saved';
 	}
 
+	async function clearTripQueue(labels: boolean): Promise<boolean> {
+		const account = authStore.user?.id;
+		if (!account) return true;
+		try {
+			const { activeTrip } = await loadActiveTrip();
+			return await activeTrip.clearLocations(account, labels);
+		} catch {
+			return false;
+		}
+	}
+
 	async function deleteAll(options: { labels: boolean }) {
-		const queueCleared = await clearQueuedLocations(options.labels);
+		const [outboxCleared, tripCleared] = await Promise.all([
+			clearQueuedLocations(options.labels),
+			clearTripQueue(options.labels)
+		]);
+		const queueCleared = outboxCleared && tripCleared;
 		try {
 			const deleted = await locationApi.deleteAll(options);
 			const total = deleted.expenses + deleted.odometer + deleted.trips;
 			if (!queueCleared) {
 				appStore.showError(
-					"Location data was deleted, but entries waiting to sync on this device still have it. Try again."
+					'Location data was deleted, but entries waiting to sync on this device still have it. Try again.'
 				);
 				return;
 			}
@@ -65,7 +83,10 @@
 
 <svelte:head>
 	<title>Location - VROOM Car Tracker</title>
-	<meta name="description" content="Choose whether entries can be tagged with where they happened" />
+	<meta
+		name="description"
+		content="Choose whether entries can be tagged with where they happened"
+	/>
 </svelte:head>
 
 <SettingsPageHeader

@@ -6,7 +6,8 @@
 	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { loadBackTo } from '#lib/utils/scroll-restore.ts';
-	import { MapPin, Pencil, Plus, Trash2 } from '@lucide/svelte';
+	import { MapPin, Navigation, Pencil, Plus, Trash2 } from '@lucide/svelte';
+	import { loadActiveTrip, TRIP_SAVED_EVENT } from '#lib/active-trip/events.ts';
 	import { routes } from '#lib/routes.ts';
 	import { tripApi } from '#lib/services/trip-api.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
@@ -35,7 +36,7 @@
 	import HeroFigure from '#lib/components/common/hero-figure.svelte';
 	import NoVehiclesEmptyState from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import PageHeader from '#lib/components/common/page-header.svelte';
-	import TripForm from '#lib/components/trips/TripForm.svelte';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 
 	let isLoading = $state(true);
 	let loadError = $state<string | null>(null);
@@ -70,16 +71,38 @@
 
 	let formOpen = $state(false);
 	let editingTrip = $state<Trip | null>(null);
+	let canStartTrip = $derived(loggable.length > 0 && authStore.user?.demo !== true);
+	let opening = $state(false);
 
-	function openCreate() {
-		editingTrip = null;
-		formOpen = true;
+	async function openStartTrip() {
+		if (opening) return;
+		opening = true;
+		try {
+			const { activeTrip } = await loadActiveTrip();
+			activeTrip.openStart(loggable);
+		} catch (error) {
+			appStore.showError(`Couldn't start a trip. ${userFacingErrorMessage(error)}`);
+		} finally {
+			opening = false;
+		}
 	}
 
-	function openEdit(trip: Trip) {
-		editingTrip = trip;
-		formOpen = true;
+	const tripForm = lazyChunk(
+		() => import('#lib/components/trips/TripForm.svelte'),
+		"Couldn't open the trip form"
+	);
+	let formLoaded = $state(false);
+
+	function openForm(trip: Trip | null) {
+		tripForm.open(() => {
+			editingTrip = trip;
+			formLoaded = true;
+			formOpen = true;
+		});
 	}
+
+	const openCreate = () => openForm(null);
+	const openEdit = (trip: Trip) => openForm(trip);
 
 	let deleteTarget = $state<Trip | null>(null);
 	let deleteOpen = $state(false);
@@ -147,6 +170,12 @@
 			isLoading = false;
 		}
 	}
+
+	onMount(() => {
+		const reload = () => void load();
+		window.addEventListener(TRIP_SAVED_EVENT, reload);
+		return () => window.removeEventListener(TRIP_SAVED_EVENT, reload);
+	});
 
 	onMount(async () => {
 		await load();
@@ -223,6 +252,19 @@
 	</Card.Root>
 {/snippet}
 
+{#snippet startTripButton()}
+	<Button
+		size="lg"
+		variant="outline"
+		aria-disabled={opening}
+		onpointerenter={() => void loadActiveTrip().catch(() => {})}
+		onclick={openStartTrip}
+	>
+		<Navigation class="mr-2 h-4 w-4" aria-hidden="true" />
+		Start trip
+	</Button>
+{/snippet}
+
 {#snippet tripRow(trip: Trip)}
 	<li class="flex items-center gap-3 py-3 sm:gap-4" data-testid="trip-card-{trip.id}">
 		<div class="min-w-0 flex-1 space-y-1">
@@ -278,6 +320,9 @@
 	>
 		{#snippet actions()}
 			{#if !isLoading && !loadError && trips.length > 0 && loggable.length > 0}
+				{#if canStartTrip}
+					{@render startTripButton()}
+				{/if}
 				<Button size="lg" onclick={openCreate}>
 					<Plus class="mr-2 h-4 w-4" />
 					Log trip
@@ -315,10 +360,15 @@
 			{/snippet}
 			{#snippet action()}
 				{#if loggable.length > 0}
-					<Button size="lg" onclick={openCreate}>
-						<Plus class="mr-2 h-4 w-4" />
-						Log trip
-					</Button>
+					<div class="flex flex-wrap justify-center gap-2">
+						{#if canStartTrip}
+							{@render startTripButton()}
+						{/if}
+						<Button size="lg" onclick={openCreate}>
+							<Plus class="mr-2 h-4 w-4" />
+							Log trip
+						</Button>
+					</div>
 				{/if}
 			{/snippet}
 		</EmptyState>
@@ -356,7 +406,11 @@
 		</Card.Root>
 	{/if}
 
-	<TripForm bind:open={formOpen} vehicles={loggable} trip={editingTrip} onSaved={load} />
+	{#if formLoaded}
+		{#await tripForm.promise then { default: TripForm }}
+			<TripForm bind:open={formOpen} vehicles={loggable} trip={editingTrip} onSaved={load} />
+		{:catch}{/await}
+	{/if}
 
 	<ConfirmDialog
 		bind:open={deleteOpen}

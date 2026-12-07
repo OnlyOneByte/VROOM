@@ -1,15 +1,22 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 
-const { clearQueuedLocations, deleteAll, showError, showSuccess } = vi.hoisted(() => ({
-	clearQueuedLocations: vi.fn<(labels: boolean) => Promise<boolean>>(),
-	deleteAll: vi.fn<(options: { labels: boolean }) => Promise<unknown>>(),
-	showError: vi.fn<(message: string) => void>(),
-	showSuccess: vi.fn<(message: string) => void>()
-}));
+const { clearQueuedLocations, clearLocations, deleteAll, showError, showSuccess } = vi.hoisted(
+	() => ({
+		clearQueuedLocations: vi.fn<(labels: boolean) => Promise<boolean>>(),
+		clearLocations: vi.fn<(account: string, labels: boolean) => Promise<boolean>>(),
+		deleteAll: vi.fn<(options: { labels: boolean }) => Promise<unknown>>(),
+		showError: vi.fn<(message: string) => void>(),
+		showSuccess: vi.fn<(message: string) => void>()
+	})
+);
 
 vi.mock('#lib/utils/offline-storage.ts', () => ({ clearQueuedLocations }));
 vi.mock('#lib/services/location-api.ts', () => ({ locationApi: { deleteAll } }));
+vi.mock('#lib/active-trip/events.ts', () => ({
+	loadActiveTrip: async () => ({ activeTrip: { clearLocations } })
+}));
+vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: { user: { id: 'user-1' } } }));
 vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore: { showError, showSuccess } }));
 vi.mock('#lib/services/provider-api.ts', () => ({
 	providerApi: { getProviders: async () => [], getCatalog: async () => [] }
@@ -28,6 +35,8 @@ import LocationSection from '../LocationSection.svelte';
 
 beforeEach(() => {
 	clearQueuedLocations.mockReset();
+	clearLocations.mockReset();
+	clearLocations.mockResolvedValue(true);
 	deleteAll.mockReset();
 	showError.mockReset();
 	showSuccess.mockReset();
@@ -46,9 +55,7 @@ describe('LocationSection', () => {
 	test('offers a place finder next to the location settings', async () => {
 		render(LocationSection);
 		const card = await screen.findByRole('region', { name: 'Place finder' });
-		await waitFor(() =>
-			expect(card).toHaveTextContent('Add one to see names for places you pin.')
-		);
+		await waitFor(() => expect(card).toHaveTextContent('Add one to see names for places you pin.'));
 		expect(screen.getByRole('button', { name: 'Add place finder' })).toBeInTheDocument();
 	});
 
@@ -79,6 +86,29 @@ describe('LocationSection delete all', () => {
 		expect(clearQueuedLocations).toHaveBeenCalledWith(true);
 		expect(deleteAll).toHaveBeenCalledWith({ labels: true });
 		expect(order).toEqual(['queue', 'server']);
+	});
+
+	test('clears the trip in progress on this device too', async () => {
+		clearQueuedLocations.mockResolvedValue(true);
+		deleteAll.mockResolvedValue({ expenses: 0, odometer: 0, trips: 1 });
+		await deleteEverything();
+		await waitFor(() => expect(showSuccess).toHaveBeenCalled());
+		expect(clearLocations).toHaveBeenCalledWith('user-1', true);
+		expect(clearLocations.mock.invocationCallOrder[0]).toBeLessThan(
+			deleteAll.mock.invocationCallOrder[0] ?? 0
+		);
+	});
+
+	test('warns when the trip in progress could not be cleared', async () => {
+		clearQueuedLocations.mockResolvedValue(true);
+		clearLocations.mockResolvedValue(false);
+		deleteAll.mockResolvedValue({ expenses: 1, odometer: 0, trips: 0 });
+		await deleteEverything();
+		await waitFor(() =>
+			expect(showError).toHaveBeenCalledWith(
+				'Location data was deleted, but entries waiting to sync on this device still have it. Try again.'
+			)
+		);
 	});
 
 	test('says the device queue was cleared when the account delete fails', async () => {
