@@ -128,6 +128,7 @@
 	const PARTIAL_OPACITY = 0.45;
 	const PROJECTED_GAP = 2;
 	const PROJECTED_LABEL_Y = -4;
+	const PROJECTED_LABEL_GAP = 6;
 	const Y_TICK_LABEL = {
 		x: -4,
 		dy: 3.5,
@@ -456,16 +457,16 @@
 									data-projected-start
 								/>
 								<Text
-									x={at - PROJECTED_GAP}
+									x={at - PROJECTED_LABEL_GAP}
 									y={PROJECTED_LABEL_Y}
-									value="Paid"
+									value="← Paid"
 									textAnchor="end"
 									class="fill-muted-foreground text-xs"
 								/>
 								<Text
-									x={at + PROJECTED_GAP}
+									x={at + PROJECTED_LABEL_GAP}
 									y={PROJECTED_LABEL_Y}
-									value="Projected"
+									value="Projected →"
 									textAnchor="start"
 									class="fill-muted-foreground text-xs"
 								/>

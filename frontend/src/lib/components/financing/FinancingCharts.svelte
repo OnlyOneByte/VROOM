@@ -97,6 +97,7 @@
 		{projectedFrom}
 		categoryLabel="Payment"
 		xAxisProps={{ ticks, format: tickFor }}
+		fitTicks
 		tooltipLabelFormat={labelFor}
 	>
 		{#snippet footer()}
