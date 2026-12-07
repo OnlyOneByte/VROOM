@@ -37,7 +37,7 @@
     "POST /api/v1/trips/active/:id/checkins": { "sqlite": 2, "postgres": 2, "detached": 3 },
     "POST /api/v1/trips/active/:id/end": { "sqlite": 11, "postgres": 4, "detached": 4 },
     "DELETE /api/v1/trips/active/:id": { "sqlite": 5, "postgres": 2, "detached": 3 },
-    "DELETE /api/v1/location": { "sqlite": 7, "postgres": 2, "detached": 4 },
+    "DELETE /api/v1/location": { "sqlite": 8, "postgres": 2, "detached": 4 },
     "POST /api/v1/location/places": { "sqlite": 2, "postgres": 2, "detached": 2 },
     "POST /api/v1/location/reverse": { "sqlite": 2, "postgres": 2, "detached": 2 },
     "POST /api/v1/reminders": { "sqlite": 9, "postgres": 3, "detached": 4 },
