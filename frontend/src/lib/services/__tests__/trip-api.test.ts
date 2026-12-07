@@ -35,6 +35,14 @@ beforeEach(() => {
 });
 afterEach(() => vi.clearAllMocks());
 
+describe('tripApi.route', () => {
+	test('asks for the check-ins of a trip on its car', async () => {
+		get.mockResolvedValueOnce({ points: [], hidden: true });
+		expect(await tripApi.route('t1', 'v1')).toEqual({ points: [], hidden: true });
+		expect(get).toHaveBeenCalledWith('/trips/t1/checkins?vehicleId=v1');
+	});
+});
+
 describe('tripApi.list (paginated + filter-drop)', () => {
 	test('no filters → bare /api/v1/trips, getPaginated passthrough', async () => {
 		getPaginated.mockResolvedValueOnce({ data: [TRIP], pagination: { totalCount: 1 } });
