@@ -49,7 +49,7 @@ function reasonOf(error: GeolocationPositionError): LocationFixError {
 	return 'unavailable';
 }
 
-export function currentFix(options: { demo: boolean }): Promise<LocationFix> {
+export function currentFix(options: { demo: boolean; maxAgeMs?: number }): Promise<LocationFix> {
 	if (options.demo) return Promise.resolve(DEMO_FIX);
 	const geolocation = globalThis.navigator?.geolocation;
 	if (!geolocation) return Promise.reject(new LocationFixFailed('unsupported'));
@@ -62,7 +62,11 @@ export function currentFix(options: { demo: boolean }): Promise<LocationFix> {
 					accuracyM: Number.isFinite(coords.accuracy) ? Math.round(coords.accuracy) : null
 				}),
 			error => reject(new LocationFixFailed(reasonOf(error))),
-			{ enableHighAccuracy: true, timeout: FIX_TIMEOUT_MS, maximumAge: REUSE_FIX_MS }
+			{
+				enableHighAccuracy: true,
+				timeout: FIX_TIMEOUT_MS,
+				maximumAge: options.maxAgeMs ?? REUSE_FIX_MS
+			}
 		);
 	});
 }

@@ -33,6 +33,7 @@ import {
 
 const RETRY_MS = 30_000;
 const TICK_MS = 15_000;
+const CHECKIN_FIX_MAX_AGE_MS = 10_000;
 const LOCK_NAME = 'vroom-trip-queue';
 
 export interface StartInput {
@@ -169,7 +170,10 @@ function createActiveTrip() {
 
 	async function takeFix(): Promise<LocationFix | null> {
 		if (!locationOn()) return null;
-		return coarsenFix(await currentFix({ demo: demo() }), precision());
+		return coarsenFix(
+			await currentFix({ demo: demo(), maxAgeMs: CHECKIN_FIX_MAX_AGE_MS }),
+			precision()
+		);
 	}
 
 	function pointOf(fix: LocationFix, kind: CheckinKind, at: string) {
