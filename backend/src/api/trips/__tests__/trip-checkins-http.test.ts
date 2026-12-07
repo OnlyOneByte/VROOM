@@ -237,22 +237,20 @@ describe('ending and restarting a trip in progress', () => {
     await ok<Draft>(start(m.editor.request, { clientId: 'phone-1' }), 201);
   });
 
-  test('a trip id held by another account neither changes nor blocks a start', async () => {
+  test('another account’s trips never change how a start is answered', async () => {
     await seedCar(ctx, 'stranger-car', m.stranger.id);
-    const digest = new Bun.CryptoHasher('sha256').update(`${ctx.user.id}\nphone-9`).digest('hex');
     await appContext()
       .asyncDb.insert(trips)
       .values({
-        id: `d${digest.slice(0, 23)}`,
         vehicleId: 'stranger-car',
         userId: m.stranger.id,
         startOdometer: 1,
         endOdometer: 2,
         purpose: 'business',
         tripDate: new Date(NOON),
+        clientId: 'phone-9',
       });
     const draft = await ok<Draft>(start(ctx.authed, { clientId: 'phone-9' }), 201);
-    expect(draft.id).not.toBe(`d${digest.slice(0, 23)}`);
     expect((await ok<Draft>(start(ctx.authed, { clientId: 'phone-9' }), 201)).id).toBe(draft.id);
     await ok(end(ctx.authed, draft.id), 201);
     const replayed = await start(ctx.authed, { clientId: 'phone-9' });

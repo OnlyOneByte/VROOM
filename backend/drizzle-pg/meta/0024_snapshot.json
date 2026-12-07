@@ -1,5 +1,5 @@
 {
-  "id": "35f010c2-0388-40f2-8b81-9aace330aef5",
+  "id": "a1f6d1e2-5d7c-48d4-a4f8-73697294da73",
   "prevId": "2e757fa2-021a-4840-910d-9111f0b9dc2e",
   "version": "7",
   "dialect": "postgresql",
@@ -4218,6 +4218,12 @@
         "ended_at": {
           "name": "ended_at",
           "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "client_id": {
+          "name": "client_id",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
