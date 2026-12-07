@@ -98,8 +98,9 @@ test.describe('Trip detail', () => {
 		await expect(items.nth(1)).toContainText('Fuel stop');
 		await expect(items.nth(1)).toContainText('Paid at pump');
 		await expect(page.getByTestId('trip-expenses')).toContainText('Costco fill-up');
-		expect(queries[0]?.get('startDate')).toBe(TRIP.startedAt);
-		expect(queries[0]?.get('endDate')).toBe(TRIP.endedAt);
+		expect(queries[0]?.get('startDate')).toMatch(/^2024-03-1[45]$/);
+		expect(queries[0]?.get('endDate')).toBe(queries[0]?.get('startDate'));
+		expect(queries[0]?.get('timeZone')).toBeTruthy();
 		expect(queries[0]?.get('vehicleId')).toBe(VEHICLE_CAMRY.id);
 	});
 

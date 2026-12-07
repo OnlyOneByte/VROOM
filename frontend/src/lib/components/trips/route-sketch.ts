@@ -23,10 +23,15 @@ export function routeSketch(
 	height: number,
 	pad = 12
 ): RouteSketch | null {
-	const path = points.filter(
-		(point, i) =>
-			i === 0 || point.latE6 !== points[i - 1]?.latE6 || point.lngE6 !== points[i - 1]?.lngE6
-	);
+	const path: SketchPoint[] = [];
+	let resumed = false;
+	for (const point of points) {
+		const previous = path.at(-1);
+		resumed ||= point.kind === 'resume';
+		if (previous && previous.latE6 === point.latE6 && previous.lngE6 === point.lngE6) continue;
+		path.push(previous && resumed ? { ...point, kind: 'resume' } : point);
+		resumed = false;
+	}
 	const [first] = path;
 	const last = path.at(-1);
 	if (!first || !last || path.length < 2) return null;

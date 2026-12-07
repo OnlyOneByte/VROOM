@@ -289,15 +289,13 @@
 {#snippet tripRow(trip: Trip)}
 	<li class="flex items-center gap-3 py-3 sm:gap-4" data-testid="trip-card-{trip.id}">
 		<div class="min-w-0 flex-1 space-y-1">
-			<p class="line-clamp-2 font-semibold break-words">
-				<button
-					type="button"
-					class="rounded-sm text-left underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
-					onclick={() => openDetail(trip)}
-				>
-					{route(trip)}
-				</button>
-			</p>
+			<button
+				type="button"
+				class="-my-1 flex min-h-10 w-full items-center rounded-sm text-left font-semibold underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				onclick={() => openDetail(trip)}
+			>
+				<span class="line-clamp-2 break-words">{route(trip)}</span>
+			</button>
 			<p class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
 				<Badge variant={trip.purpose === 'business' ? 'info' : 'secondary'}>
 					{capitalize(trip.purpose)}

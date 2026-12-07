@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { Expense, PaginatedResponse, Trip, TripRoute } from '#lib/types/index.ts';
+import { dateOnlyToISO, formatDate, toDateInputValue } from '#lib/utils/formatters.ts';
 
 const route = vi.fn<(id: string, vehicleId: string) => Promise<TripRoute>>();
 const expenses =
@@ -57,10 +58,10 @@ const FUEL = {
 	category: 'fuel',
 	amount: 42.5,
 	currency: 'USD',
-	date: '2026-11-10T09:40:00.000Z',
+	date: dateOnlyToISO('2026-11-10'),
 	description: 'Shell on 5th',
-	createdAt: '2026-11-10T09:40:00.000Z',
-	updatedAt: '2026-11-10T09:40:00.000Z'
+	createdAt: '2026-11-10T12:00:00.000Z',
+	updatedAt: '2026-11-10T12:00:00.000Z'
 } as Expense;
 
 const page = (data: Expense[], totalCount = data.length): PaginatedResponse<Expense> => ({
@@ -109,22 +110,30 @@ describe('trip detail', () => {
 		expect(route).toHaveBeenCalledWith('t1', 'v1');
 	});
 
-	test('lists the car’s expenses between the start and end of the trip', async () => {
+	test('lists the car’s expenses on the days the trip ran, by date', async () => {
 		show();
 		const list = await screen.findByTestId('trip-expenses');
 		expect(within(list).getByText('Shell on 5th')).toBeInTheDocument();
+		expect(list.textContent).toContain(formatDate(FUEL.date));
 		expect(expenses).toHaveBeenCalledWith('v1', {
-			startDate: TRIP.startedAt,
-			endDate: TRIP.endedAt,
+			startDate: toDateInputValue(TRIP.startedAt as string),
+			endDate: toDateInputValue(TRIP.endedAt as string),
 			limit: 50,
 			sortBy: 'date',
 			sortDir: 'asc'
 		});
 	});
 
+	test('an overnight trip covers both days', async () => {
+		show({ trip: { ...TRIP, endedAt: '2026-11-12T10:30:00.000Z' } });
+		await screen.findByTestId('trip-expenses');
+		const params = expenses.mock.calls[0]?.[1] as { startDate: string; endDate: string };
+		expect(params.endDate > params.startDate).toBe(true);
+	});
+
 	test('a trip logged by hand looks up expenses on its day', async () => {
 		show({ trip: { ...TRIP, startedAt: null, endedAt: null, gpsDistanceM: null } });
-		await screen.findByText('Expenses during this trip');
+		await screen.findByText('Expenses on the day of this trip');
 		const params = expenses.mock.calls[0]?.[1] as { startDate: string; endDate: string };
 		expect(params.startDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 		expect(params.endDate).toBe(params.startDate);
@@ -149,7 +158,7 @@ describe('trip detail', () => {
 		show({ seesExpenses: false });
 		await screen.findByTestId('trip-checkins');
 		expect(expenses).not.toHaveBeenCalled();
-		expect(screen.queryByText('Expenses during this trip')).toBeNull();
+		expect(screen.queryByText('Expenses on the day of this trip')).toBeNull();
 	});
 
 	test('a failed load offers Retry', async () => {

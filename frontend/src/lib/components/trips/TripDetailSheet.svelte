@@ -72,9 +72,10 @@
 		formatDateWith(new Date(iso), { hour: 'numeric', minute: '2-digit' });
 
 	function tripWindow(): { startDate: string; endDate: string } {
-		if (trip.startedAt && trip.endedAt) return { startDate: trip.startedAt, endDate: trip.endedAt };
-		const day = toDateInputValue(trip.tripDate);
-		return { startDate: day, endDate: day };
+		return {
+			startDate: toDateInputValue(trip.startedAt ?? trip.tripDate),
+			endDate: toDateInputValue(trip.endedAt ?? trip.tripDate)
+		};
 	}
 
 	async function load() {
@@ -183,7 +184,9 @@
 									Sketch of the route through {route.points.length} check-in{route.points.length ===
 									1
 										? ''
-										: 's'}, listed below. Dashed lines mark a gap in recording.
+										: 's'}, listed below.{sketch.segments.some(s => s.dashed)
+										? ' Dashed lines mark a gap in recording.'
+										: ''}
 								</title>
 								{#each sketch.segments as segment, i (i)}
 									<path
@@ -234,14 +237,10 @@
 				{#if seesExpenses}
 					<section class="space-y-3" aria-labelledby="trip-expenses-heading">
 						<h3 id="trip-expenses-heading" class="text-sm font-semibold">
-							Expenses during this trip
+							Expenses on the day of this trip
 						</h3>
 						{#if expenses.length === 0}
-							<p class="text-sm text-muted-foreground">
-								No expenses on this car {trip.startedAt && trip.endedAt
-									? 'while the trip ran'
-									: 'that day'}.
-							</p>
+							<p class="text-sm text-muted-foreground">No expenses on this car that day.</p>
 						{:else}
 							<ul class="divide-y divide-border" role="list" data-testid="trip-expenses">
 								{#each expenses as expense (expense.id)}
@@ -251,7 +250,7 @@
 												{expense.description || getCategoryLabel(expense.category)}
 											</span>
 											<span class="block text-muted-foreground">
-												{getCategoryLabel(expense.category)} · {clock(expense.date)}
+												{getCategoryLabel(expense.category)} · {formatDate(expense.date)}
 											</span>
 										</span>
 										<span class="shrink-0 font-semibold tabular-nums">
