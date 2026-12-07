@@ -71,12 +71,11 @@
 	const clock = (iso: string) =>
 		formatDateWith(new Date(iso), { hour: 'numeric', minute: '2-digit' });
 
-	function tripWindow(): { startDate: string; endDate: string } {
-		return {
-			startDate: toDateInputValue(trip.startedAt ?? trip.tripDate),
-			endDate: toDateInputValue(trip.endedAt ?? trip.tripDate)
-		};
-	}
+	let tripWindow = $derived({
+		startDate: toDateInputValue(trip.startedAt ?? trip.tripDate),
+		endDate: toDateInputValue(trip.endedAt ?? trip.tripDate)
+	});
+	let overnight = $derived(tripWindow.endDate !== tripWindow.startDate);
 
 	async function load() {
 		const mine = ++request;
@@ -89,7 +88,7 @@
 				tripApi.route(trip.id, trip.vehicleId),
 				seesExpenses
 					? expenseApi.getExpensesByVehicle(trip.vehicleId, {
-							...tripWindow(),
+							...tripWindow,
 							limit: EXPENSE_LIMIT,
 							sortBy: 'date',
 							sortDir: 'asc'
@@ -237,10 +236,12 @@
 				{#if seesExpenses}
 					<section class="space-y-3" aria-labelledby="trip-expenses-heading">
 						<h3 id="trip-expenses-heading" class="text-sm font-semibold">
-							Expenses on the day of this trip
+							{overnight ? 'Expenses on the days of this trip' : 'Expenses on the day of this trip'}
 						</h3>
 						{#if expenses.length === 0}
-							<p class="text-sm text-muted-foreground">No expenses on this car that day.</p>
+							<p class="text-sm text-muted-foreground">
+								No expenses on this car {overnight ? 'on those days' : 'that day'}.
+							</p>
 						{:else}
 							<ul class="divide-y divide-border" role="list" data-testid="trip-expenses">
 								{#each expenses as expense (expense.id)}
