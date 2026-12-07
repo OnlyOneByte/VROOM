@@ -117,6 +117,8 @@ export const SHEET_HEADERS = {
     'residualValue',
     'mileageLimit',
     'excessMileageFee',
+    'interestMethod',
+    'firstPaymentDate',
     'isActive',
     'endDate',
     'createdAt',
