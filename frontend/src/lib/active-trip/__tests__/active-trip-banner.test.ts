@@ -56,6 +56,18 @@ describe('ActiveTripBanner', () => {
 		expect(activeTrip.discardOpen).toBe(true);
 	});
 
+	test('a refused trip still running offers Try again in place of Check in, and End in the menu', async () => {
+		activeTrip.trip = { ...TRIP, refused: 'A trip is already in progress.' };
+		render(ActiveTripBanner);
+
+		expect(screen.getByTestId('active-trip-refused')).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Check in' })).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+		expect(activeTrip.retry).toHaveBeenCalledOnce();
+		await fireEvent.click(screen.getByRole('button', { name: 'Trip actions' }));
+		expect(await screen.findByRole('button', { name: 'End trip' })).toBeInTheDocument();
+	});
+
 	test('a running trip offers Check in and no Try again', () => {
 		activeTrip.trip = { ...TRIP };
 		render(ActiveTripBanner);

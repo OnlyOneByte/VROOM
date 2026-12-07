@@ -17,7 +17,8 @@
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
 	import { parseOdometer } from '#lib/components/trips/trip-form-validation.ts';
 	import { activeTrip } from './active-trip.svelte.ts';
-	import { FRESH_FIX_MAX_AGE_MS, metresIn, pathLengthM } from './geo.ts';
+	import { FRESH_FIX_MAX_AGE_MS, metresIn } from './geo.ts';
+	import { gpsDistanceOf, withEndPoint } from './trip-queue.ts';
 
 	let { side }: { side: 'bottom' | 'right' } = $props();
 
@@ -35,12 +36,19 @@
 
 	let unitLabel = $derived(trip ? getDistanceUnitLabel(trip.distanceUnit, true) : '');
 	let locationOn = $derived(settingsStore.settings?.locationEnabled === true);
-	let points = $derived(trip ? [...trip.points, ...(endPoint ? [endPoint] : [])] : []);
-	let gpsMetres = $derived.by(() => {
-		if (!trip) return 0;
-		const ordered = [...trip.points].sort((a, b) => a.recordedAt.localeCompare(b.recordedAt));
-		return pathLengthM(endPoint ? [...ordered, endPoint] : ordered);
+	let points = $derived.by(() => {
+		if (!trip) return [];
+		if (!endPoint) return trip.points;
+		const preview = {
+			clientId: 'end-preview',
+			recordedAt: new Date().toISOString(),
+			latE6: endPoint.latE6,
+			lngE6: endPoint.lngE6,
+			kind: 'end' as const
+		};
+		return withEndPoint(trip.points, preview);
 	});
+	let gpsMetres = $derived(gpsDistanceOf({ points }));
 	let duration = $derived.by(() => {
 		const minutes = Math.floor(activeTrip.elapsedMs / 60_000);
 		const hours = Math.floor(minutes / 60);

@@ -19,6 +19,7 @@
 	Popover.popoverPopup.load();
 
 	let trip = $derived(activeTrip.trip);
+	let refused = $derived(!!trip?.refused && !trip.discarded);
 	let ending = $derived(trip !== null && (trip.end !== null || trip.discarded));
 	let elapsed = $derived.by(() => {
 		const minutes = Math.floor(activeTrip.elapsedMs / 60_000);
@@ -67,7 +68,7 @@
 					{elapsed} · {gps} GPS
 				{/if}
 			</p>
-			{#if trip.refused && !trip.discarded}
+			{#if refused}
 				<p class="text-xs text-destructive" data-testid="active-trip-refused">
 					Not synced. {trip.refused}
 				</p>
@@ -79,7 +80,12 @@
 			{/if}
 		</div>
 		{#if !ending}
-			{#if activeTrip.canCheckIn}
+			{#if refused}
+				<Button size="lg" class="shrink-0" onclick={() => void activeTrip.retry()}>
+					<RotateCw class="mr-2 h-4 w-4" aria-hidden="true" />
+					Try again
+				</Button>
+			{:else if activeTrip.canCheckIn}
 				<Button
 					size="lg"
 					class="shrink-0"
@@ -122,7 +128,7 @@
 					customAnchor={menuTrigger}
 					onCloseAutoFocus={focusTrigger}
 				>
-					{#if activeTrip.canCheckIn}
+					{#if activeTrip.canCheckIn || refused}
 						<Button variant="ghost" class="h-10 w-full justify-start" onclick={openEnd}>
 							<Flag class="mr-2 h-4 w-4" aria-hidden="true" />
 							End trip
@@ -145,7 +151,7 @@
 					</p>
 				</Popover.Content>
 			</Popover.Root>
-		{:else if trip.refused && !trip.discarded}
+		{:else if refused}
 			<Button size="lg" class="shrink-0" onclick={() => void activeTrip.retry()}>
 				<RotateCw class="mr-2 h-4 w-4" aria-hidden="true" />
 				Try again

@@ -72,6 +72,11 @@ export function startRequestOf(trip: LocalTrip): StartTripRequest {
 	};
 }
 
+export function withEndPoint(points: CheckinPoint[], end: CheckinPoint): CheckinPoint[] {
+	const last = [...points].reverse().find(p => p.kind === 'end');
+	return last && last.latE6 === end.latE6 && last.lngE6 === end.lngE6 ? points : [...points, end];
+}
+
 export function gpsDistanceOf(trip: Pick<LocalTrip, 'points'>): number {
 	const ordered = [...trip.points].sort((a, b) => a.recordedAt.localeCompare(b.recordedAt));
 	return pathLengthM(ordered);
@@ -145,7 +150,8 @@ async function send(
 
 async function draftIdOf(trip: LocalTrip, api: TripQueueApi): Promise<string | null> {
 	try {
-		return (await api.start(startRequestOf(trip))).id;
+		const { startLocation: _label, startPoint: _point, ...bare } = trip;
+		return (await api.start(startRequestOf(bare))).id;
 	} catch (error) {
 		if (classifySyncFailure(error) === 'terminal') return null;
 		throw error;

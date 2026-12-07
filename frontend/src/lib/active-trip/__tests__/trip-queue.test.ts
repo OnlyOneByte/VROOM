@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CheckinPoint, TripDraft } from '#lib/services/active-trip-api.ts';
+import type { CheckinPoint, StartTripRequest, TripDraft } from '#lib/services/active-trip-api.ts';
 import type { Trip } from '#lib/types/index.ts';
 import { ApiError, NetworkError } from '#lib/utils/error-handling.ts';
 import {
@@ -8,6 +8,7 @@ import {
 	type LocalTrip,
 	type TripQueueApi,
 	type TripQueueStore,
+	withEndPoint,
 	withoutLocations
 } from '../trip-queue.ts';
 
@@ -76,6 +77,20 @@ function recordingApi(failures: Partial<Record<keyof TripQueueApi, unknown[]>> =
 }
 
 const offline = () => new NetworkError(new TypeError('Failed to fetch'));
+
+describe('withEndPoint', () => {
+	const end = (n: number, latE6: number): CheckinPoint => ({ ...point(n), kind: 'end', latE6 });
+
+	it('adds the end point once, even when the same end is saved again', () => {
+		const once = withEndPoint([point(1)], end(2, 5));
+		expect(once).toHaveLength(2);
+		expect(withEndPoint(once, end(3, 5))).toBe(once);
+	});
+
+	it('adds a new end point when the car has moved since', () => {
+		expect(withEndPoint([point(1), end(2, 5)], end(3, 9))).toHaveLength(3);
+	});
+});
 
 describe('withoutLocations', () => {
 	const located = localTrip({
@@ -210,11 +225,29 @@ describe('flushTrip', () => {
 		expect(recorder.calls).toEqual(['start:client-1', 'start:client-1', 'checkins:draft-1:1']);
 	});
 
-	it('discards the server copy of a start whose reply never arrived', async () => {
-		const store = memoryStore(localTrip({ startTried: true, discarded: true }));
+	it('discards the server copy of a start whose reply never arrived, asking without the location', async () => {
+		const store = memoryStore(
+			localTrip({
+				startTried: true,
+				discarded: true,
+				startLocation: 'Home',
+				startPoint: { latE6: 1, lngE6: 2 }
+			})
+		);
 		const recorder = recordingApi();
-		expect((await flushTrip(store, recorder.api)).kind).toBe('discarded');
+		const sent: StartTripRequest[] = [];
+		const api: TripQueueApi = {
+			...recorder.api,
+			start: data => {
+				sent.push(data);
+				return recorder.api.start(data);
+			}
+		};
+		expect((await flushTrip(store, api)).kind).toBe('discarded');
 		expect(recorder.calls).toEqual(['start:client-1', 'discard:draft-1']);
+		expect(sent[0]).not.toHaveProperty('startLatE6');
+		expect(sent[0]).not.toHaveProperty('startLngE6');
+		expect(sent[0]).not.toHaveProperty('startLocation');
 		expect(store.current).toBeNull();
 	});
 

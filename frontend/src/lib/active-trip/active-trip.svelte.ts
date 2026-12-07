@@ -25,6 +25,7 @@ import {
 	adoptDraft,
 	flushTrip,
 	gpsDistanceOf,
+	withEndPoint,
 	type FlushOutcome,
 	type LocalTrip,
 	type TripQueueStore,
@@ -161,14 +162,22 @@ function createActiveTrip() {
 		return flushing;
 	}
 
-	async function reconcile() {
+	function reconcile() {
 		const queue = store;
-		if (!queue) return;
+		if (!queue) return Promise.resolve();
+		return withQueueLock(() => reconcileWith(queue));
+	}
+
+	async function reconcileWith(queue: TripQueueStore) {
 		const drafts = (await activeTripApi.list()).filter(draft => draft.canEnd);
 		const local = await queue.read();
 		if (local?.serverId && !local.end && !local.discarded) {
 			if (!drafts.some(draft => draft.id === local.serverId)) {
-				await write(stored => (stored?.clientId === local.clientId ? null : undefined));
+				await apply(queue, stored =>
+					stored?.clientId === local.clientId && stored.serverId === local.serverId
+						? null
+						: undefined
+				);
 			}
 			return;
 		}
@@ -180,7 +189,15 @@ function createActiveTrip() {
 			name: getVehicleDisplayName(vehicle) ?? 'Vehicle',
 			distanceUnit: vehicle ? distanceUnitOf(vehicle) : settingsStore.unitPreferences.distanceUnit
 		});
-		await write(stored => stored ?? adopted);
+		await apply(queue, stored => stored ?? adopted);
+	}
+
+	async function apply(
+		queue: TripQueueStore,
+		change: (stored: LocalTrip | null) => LocalTrip | null | undefined
+	) {
+		const next = await queue.update(change);
+		if (queue === store) setTrip(next);
 	}
 
 	async function takeFix(): Promise<LocationFix | null> {
@@ -217,6 +234,10 @@ function createActiveTrip() {
 			keepAwake = false;
 			appStore.showError("This browser can't keep the screen on.");
 		}
+	}
+
+	function onOnline() {
+		if (store) void flush();
 	}
 
 	function onVisible() {
@@ -277,16 +298,37 @@ function createActiveTrip() {
 
 		async init(account: string) {
 			if (owner === account || !hasTripQueueDb()) return;
+			this.reset();
 			owner = account;
-			store = tripQueueStore(account);
-			setTrip(await store.read());
+			const queue = tripQueueStore(account);
+			store = queue;
+			const stored = await queue.read();
+			if (queue !== store) return;
+			setTrip(stored);
 			if (typeof window !== 'undefined' && !listening) {
 				listening = true;
-				window.addEventListener('online', () => void flush());
+				window.addEventListener('online', onOnline);
 				document.addEventListener('visibilitychange', onVisible);
 			}
 			await flush();
 			if (navigator.onLine !== false) await reconcile().catch(() => undefined);
+		},
+
+		reset() {
+			store = null;
+			owner = null;
+			clearTimeout(retryTimer);
+			setTrip(null);
+			waiting = false;
+			startVehicles = null;
+			endOpen = false;
+			discardOpen = false;
+			endProblem = null;
+			if (listening) {
+				listening = false;
+				window.removeEventListener('online', onOnline);
+				document.removeEventListener('visibilitychange', onVisible);
+			}
 		},
 
 		openStart(vehicles: Vehicle[]) {
@@ -367,7 +409,7 @@ function createActiveTrip() {
 		proposedEndOdometer(extraPoint?: LocationFix | null): number {
 			if (!trip) return 0;
 			const points = extraPoint
-				? [...trip.points, pointOf(extraPoint, 'end', new Date().toISOString())]
+				? withEndPoint(trip.points, pointOf(extraPoint, 'end', new Date().toISOString()))
 				: trip.points;
 			return (
 				trip.startOdometer + Math.round(metresIn(gpsDistanceOf({ points }), trip.distanceUnit))
@@ -382,7 +424,9 @@ function createActiveTrip() {
 			endProblem = null;
 			await write(stored => {
 				if (stored?.clientId !== clientId) return undefined;
-				const points = point ? [...stored.points, pointOf(point, 'end', endedAt)] : stored.points;
+				const points = point
+					? withEndPoint(stored.points, pointOf(point, 'end', endedAt))
+					: stored.points;
 				const end: EndTripRequest = {
 					endOdometer: input.endOdometer,
 					tripDate: dateOnlyToISO(toDateInputValue(new Date(endedAt))),
