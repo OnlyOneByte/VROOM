@@ -14,7 +14,11 @@ const { api, box, watch, granted, wakeLock } = vi.hoisted(() => ({
 		end: vi.fn(),
 		discard: vi.fn()
 	},
-	box: { current: null as LocalTrip | null },
+	box: {
+		current: null as LocalTrip | null,
+		other: null as LocalTrip | null,
+		gate: null as Promise<void> | null
+	},
 	watch: {
 		onFix: null as ((fix: LocationFix) => void) | null,
 		onError: null as ((reason: LocationFixError) => void) | null,
@@ -41,14 +45,18 @@ vi.mock('#lib/location/position.ts', async importOriginal => ({
 }));
 vi.mock('../trip-queue-db.ts', () => ({
 	hasTripQueueDb: () => true,
-	tripQueueStore: (): TripQueueStore => ({
-		read: async () => box.current,
-		update: async change => {
-			const next = change(box.current);
-			if (next !== undefined) box.current = next;
-			return box.current;
-		}
-	})
+	tripQueueStore: (account: string): TripQueueStore => {
+		const key = account === 'u2' ? 'other' : 'current';
+		return {
+			read: async () => box[key],
+			update: async change => {
+				if (box.gate) await box.gate;
+				const next = change(box[key]);
+				if (next !== undefined) box[key] = next;
+				return box[key];
+			}
+		};
+	}
 }));
 vi.mock('#lib/stores/app.svelte.ts', () => ({
 	appStore: { addNotification: vi.fn(), showError: vi.fn(), showSuccess: vi.fn() }
@@ -150,6 +158,8 @@ beforeEach(() => {
 	auth.user = { id: 'u1' };
 	settingsFixture.current = { locationEnabled: true, locationPrecision: 'exact' };
 	box.current = running();
+	box.other = null;
+	box.gate = null;
 	granted.mockResolvedValue(true);
 	api.list.mockResolvedValue([{ id: 'd1', clientId: 'c1', canEnd: true }]);
 	api.checkIn.mockImplementation(
@@ -344,5 +354,98 @@ describe('automatic check-ins', () => {
 		await settle();
 		expect(wakeLock).toHaveBeenCalledWith('screen');
 		expect(activeTrip.keepAwake).toBe(true);
+	});
+
+	test('start once location is turned on after the trip screen loaded', async () => {
+		settingsFixture.current = {};
+		await started();
+		expect(watch.live).toBe(0);
+		settingsFixture.current = { locationEnabled: true, locationPrecision: 'exact' };
+		flushSync();
+		await settle();
+		flushSync();
+		expect(watch.live).toBe(1);
+	});
+
+	test('a hidden gap with no trip running does not make the next first fix a resume', async () => {
+		box.current = null;
+		const activeTrip = await started();
+		setVisible('hidden');
+		vi.setSystemTime(at(3));
+		setVisible('visible');
+		api.start.mockResolvedValue({ id: 'd2' });
+		vi.setSystemTime(at(10));
+		await activeTrip.start({
+			vehicle: { id: 'car-1', name: 'Civic' } as never,
+			startOdometer: 1000,
+			purpose: 'business',
+			startPoint: near(0),
+			startExact: near(0)
+		});
+		await settle();
+		flushSync();
+		expect(watch.live).toBe(1);
+		await sendFix(near(20), 10.1);
+		expect(kinds()).toEqual(['start']);
+	});
+
+	test('a write still in flight at an account switch leaves the next account alone', async () => {
+		const activeTrip = await started();
+		await sendFix(near(3_000), 1);
+		await sendFix(near(6_000), 2);
+		let open = () => {};
+		box.gate = new Promise<void>(resolve => (open = resolve));
+		vi.setSystemTime(at(5));
+		watch.onFix?.(near(0));
+		await settle();
+		auth.user = { id: 'u2' };
+		flushSync();
+		box.gate = null;
+		box.other = { ...running(), clientId: 'c2' };
+		await activeTrip.init('u2');
+		await settle();
+		open();
+		await settle();
+		await settle();
+		flushSync();
+		expect(activeTrip.trip?.clientId).toBe('c2');
+		expect(activeTrip.gpsDistanceM).toBe(0);
+	});
+
+	test('stop when the account becomes a demo account mid-trip', async () => {
+		await started();
+		expect(watch.live).toBe(1);
+		auth.user = { id: 'u1', demo: true } as typeof auth.user;
+		flushSync();
+		expect(watch.live).toBe(0);
+	});
+
+	test('clear the stopped notice when location is turned off', async () => {
+		const activeTrip = await started();
+		watch.onError?.('blocked');
+		flushSync();
+		expect(activeTrip.autoCheckin).toBe('blocked');
+		settingsFixture.current = { locationEnabled: false };
+		flushSync();
+		expect(activeTrip.autoCheckin).toBe('off');
+	});
+
+	test('a manual check-in during an automatic one keeps both and counts the route once', async () => {
+		const activeTrip = await started();
+		await sendFix(near(3_000), 1);
+		let open = () => {};
+		box.gate = new Promise<void>(resolve => (open = resolve));
+		vi.setSystemTime(at(5));
+		watch.onFix?.(near(6_000));
+		await settle();
+		const manual = activeTrip.checkIn();
+		await settle();
+		box.gate = null;
+		open();
+		await manual;
+		await settle();
+		expect(kinds()).toEqual(['start', 'auto', 'manual']);
+		const route = pathLengthM([BASE, at6(3_000), at6(6_000), BASE]);
+		expect(activeTrip.gpsDistanceM).toBe(route);
 	});
 });

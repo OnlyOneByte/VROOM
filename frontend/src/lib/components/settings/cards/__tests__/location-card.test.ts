@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import type { DistanceUnit, LocationPrecision, LocationSettingsUpdate } from '#lib/types/index.ts';
+import type {
+	CheckinSettings,
+	DistanceUnit,
+	LocationPrecision,
+	LocationSettingsUpdate
+} from '#lib/types/index.ts';
 import { DEFAULT_CHECKIN_SETTINGS } from '#lib/active-trip/auto-checkin.ts';
 import LocationCard from '../LocationCard.svelte';
 
@@ -13,6 +18,7 @@ function mount(
 		precision?: LocationPrecision;
 		autoTag?: boolean;
 		distanceUnit?: DistanceUnit;
+		cadence?: CheckinSettings;
 		readonly?: boolean;
 		onSave?: Save;
 	} = {}
@@ -24,7 +30,7 @@ function mount(
 			enabled: props.enabled ?? false,
 			precision: props.precision ?? 'exact',
 			autoTag: props.autoTag ?? false,
-			cadence: DEFAULT_CHECKIN_SETTINGS,
+			cadence: props.cadence ?? DEFAULT_CHECKIN_SETTINGS,
 			distanceUnit: props.distanceUnit ?? 'kilometers',
 			readonly: props.readonly,
 			onSave,
@@ -100,6 +106,20 @@ describe('LocationCard', () => {
 		expect(onSave).toHaveBeenLastCalledWith({
 			checkinSettings: { intervalMin: 5, distanceM: 1000, wakeLock: true }
 		});
+	});
+
+	test('a cadence saved outside the presets still shows as chosen', () => {
+		mount({ enabled: true, cadence: { intervalMin: 7, distanceM: 1500, wakeLock: false } });
+		const every = screen.getByRole('radiogroup', { name: 'Check in every' });
+		expect(within(every).getByRole('radio', { name: '7 min' })).toHaveAttribute(
+			'aria-checked',
+			'true'
+		);
+		const after = screen.getByRole('radiogroup', { name: 'Or check in after' });
+		expect(within(after).getByRole('radio', { name: '1.5 km' })).toHaveAttribute(
+			'aria-checked',
+			'true'
+		);
 	});
 
 	test('a failed save puts the switch back', async () => {

@@ -51,22 +51,8 @@
 		{ value: 'city', label: 'City' }
 	];
 
-	const INTERVALS = [2, 5, 10, 15].map(minutes => ({
-		value: String(minutes),
-		label: `${minutes} min`
-	}));
-
-	let distances = $derived(
-		[500, 1000, 2000, 5000].map(metres => ({
-			value: String(metres),
-			label:
-				distanceUnit === 'miles'
-					? `${formatNumberUpTo(metresIn(metres, 'miles'), 1)} mi`
-					: metres < 1000
-						? `${metres} m`
-						: `${metres / 1000} km`
-		}))
-	);
+	const withSaved = (presets: number[], saved: number) =>
+		[...new Set([...presets, saved])].sort((a, b) => a - b);
 
 	let pending = $state<LocationSettingsUpdate | null>(null);
 	let confirmOpen = $state(false);
@@ -77,6 +63,25 @@
 	let shownAutoTag = $derived(pending?.locationAutoTag ?? autoTag);
 	let shownCadence = $derived(pending?.checkinSettings ?? cadence);
 	let locked = $derived(readonly || pending !== null);
+
+	let intervals = $derived(
+		withSaved([2, 5, 10, 15], shownCadence.intervalMin).map(minutes => ({
+			value: String(minutes),
+			label: `${minutes} min`
+		}))
+	);
+
+	let distances = $derived(
+		withSaved([500, 1000, 2000, 5000], shownCadence.distanceM).map(metres => ({
+			value: String(metres),
+			label:
+				distanceUnit === 'miles'
+					? `${formatNumberUpTo(metresIn(metres, 'miles'), 1)} mi`
+					: metres < 1000
+						? `${metres} m`
+						: `${formatNumberUpTo(metres / 1000, 1)} km`
+		}))
+	);
 
 	async function save(updates: LocationSettingsUpdate) {
 		if (locked) return;
@@ -221,7 +226,7 @@
 					<p class="text-sm">Every</p>
 					<Segmented
 						value={String(shownCadence.intervalMin)}
-						options={INTERVALS}
+						options={intervals}
 						label="Check in every"
 						readonly={locked}
 						describedby="checkin-cadence-help"
