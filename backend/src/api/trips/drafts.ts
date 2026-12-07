@@ -1,6 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, desc, eq, or, sql } from 'drizzle-orm';
-import { repos } from '../../app-context';
+import { and, desc, eq, ne, or, sql } from 'drizzle-orm';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { aliasedColumns, decodeAliased, insertSelect, rawAll } from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
@@ -51,10 +50,11 @@ export async function startDraft(db: AsyncHandle, start: DraftStart): Promise<Tr
   const id = start.clientId
     ? replayedDraftId(start.ownerId, start.actorId, start.clientId)
     : createId();
+  const takenElsewhere = sql`exists (select 1 from ${trips} where ${and(eq(trips.id, id), ne(trips.userId, start.ownerId))})`;
   const insert = insertSelect(
     tripDrafts,
-    { ...values, id },
-    sql`where not exists (select 1 from ${trips} where ${eq(trips.id, id)})`
+    { ...values, id: sql`case when ${takenElsewhere} then ${createId()} else ${id} end` },
+    sql`where not exists (select 1 from ${trips} where ${ownTrip(id, start.ownerId)})`
   );
   const [row] = await rawAll<Record<string, unknown>>(
     db,
@@ -68,10 +68,19 @@ export async function startDraft(db: AsyncHandle, start: DraftStart): Promise<Tr
     running.clientId === start.clientId &&
     authoredBy(running, start.actorId);
   if (retried) return running;
-  if (start.clientId && !running && (await repos().trips.findById(id))) {
+  if (start.clientId && !running && (await ownTripExists(db, id, start.ownerId))) {
     throw new ConflictError(TRIP_ENDED_MESSAGE);
   }
   throw new ConflictError(TRIP_RUNNING_MESSAGE);
+}
+
+function ownTrip(id: string, ownerId: string) {
+  return and(eq(trips.id, id), eq(trips.userId, ownerId));
+}
+
+async function ownTripExists(db: AsyncHandle, id: string, ownerId: string): Promise<boolean> {
+  const rows = await db.select({ id: trips.id }).from(trips).where(ownTrip(id, ownerId));
+  return rows.length > 0;
 }
 
 function replayedDraftId(ownerId: string, actorId: string, clientId: string): string {

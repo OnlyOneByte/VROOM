@@ -365,6 +365,13 @@
       "when": 1796621782172,
       "tag": "0051_trip_checkins",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "6",
+      "when": 1796628973984,
+      "tag": "0052_trip_drafts_driver_scope",
+      "breakpoints": true
     }
   ]
 }

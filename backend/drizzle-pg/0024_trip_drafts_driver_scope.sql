@@ -1,0 +1,1 @@
+DROP INDEX "trip_drafts_user_client_idx";

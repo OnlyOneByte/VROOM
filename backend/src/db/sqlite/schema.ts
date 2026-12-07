@@ -566,9 +566,6 @@ export const tripDrafts = sqliteTable(
   },
   (table) => ({
     vehicleIdx: uniqueIndex('trip_drafts_vehicle_idx').on(table.vehicleId),
-    userClientIdx: uniqueIndex('trip_drafts_user_client_idx')
-      .on(table.userId, table.clientId)
-      .where(sql`${table.clientId} IS NOT NULL`),
   })
 );
 
