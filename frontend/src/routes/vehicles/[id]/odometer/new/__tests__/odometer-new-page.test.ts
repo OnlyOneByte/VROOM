@@ -51,7 +51,12 @@ vi.mock('#lib/services/odometer-api.ts', async importOriginal => ({
 const { places } = vi.hoisted(() => ({
 	places: vi.fn<(point: { latE6: number; lngE6: number }) => Promise<unknown[]>>(async () => [])
 }));
-vi.mock('#lib/services/location-api.ts', () => ({ locationApi: { places } }));
+vi.mock('#lib/services/location-api.ts', () => ({
+	locationApi: {
+		places,
+		reverse: async () => ({ candidates: [], attribution: null, configured: false })
+	}
+}));
 
 import Page from '../+page.svelte';
 import { settingsStore } from '#lib/stores/settings.svelte.ts';

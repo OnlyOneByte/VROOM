@@ -57,7 +57,9 @@ vi.mock('#lib/services/expense-api.ts', () => ({
 }));
 
 const places = vi.fn(() => Promise.resolve([] as unknown[]));
-vi.mock('#lib/services/location-api.ts', () => ({ locationApi: { places } }));
+const NO_FINDER = { candidates: [], attribution: null, configured: false };
+const reverse = vi.fn((_point: object, _options: object) => Promise.resolve(NO_FINDER));
+vi.mock('#lib/services/location-api.ts', () => ({ locationApi: { places, reverse } }));
 
 const ExpenseForm = (await import('../ExpenseForm.svelte')).default;
 
@@ -92,6 +94,7 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	getExpense.mockResolvedValue(EXISTING);
 	places.mockResolvedValue([]);
+	reverse.mockResolvedValue(NO_FINDER);
 	window.localStorage.clear();
 	authStore.setUser(USER);
 	vi.stubGlobal('navigator', { ...navigator, geolocation: { getCurrentPosition } });
@@ -118,7 +121,7 @@ describe('expense form location chip', () => {
 		await renderCreate();
 		await fireEvent.click(await screen.findByRole('button', { name: 'Add location' }));
 		await screen.findByText('Pinned location');
-		expect(screen.getByTestId('expense-location-provider-hint')).toBeInTheDocument();
+		expect(await screen.findByTestId('expense-location-provider-hint')).toBeInTheDocument();
 		await fireEvent.click(screen.getByRole('button', { name: /save expense/i }));
 		await vi.waitFor(() => expect(loadOfflineExpenses()).toHaveLength(1));
 		expect(loadOfflineExpenses()[0]).toMatchObject({
@@ -138,6 +141,16 @@ describe('expense form location chip', () => {
 		await fireEvent.click(screen.getByRole('button', { name: /save expense/i }));
 		await vi.waitFor(() => expect(loadOfflineExpenses()).toHaveLength(1));
 		expect(loadOfflineExpenses()[0]).toMatchObject({ location: 'Corner Fuel', latE6: 47_606_200 });
+	});
+
+	test('a fuel expense asks the place finder for fuel stations first', async () => {
+		withSettings({ locationEnabled: true, locationPrecision: 'exact' });
+		render(ExpenseForm, {
+			props: { preselectedVehicleId: 'v1', preselectedCategory: 'fuel', preselectedAmount: '42.50' }
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: 'Add location' }));
+		await vi.waitFor(() => expect(reverse).toHaveBeenCalled());
+		expect(reverse.mock.calls.at(-1)?.[1]).toMatchObject({ prefer: 'fuel' });
 	});
 
 	test('auto-tag pins a new expense on open', async () => {

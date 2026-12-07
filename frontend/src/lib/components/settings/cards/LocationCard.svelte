@@ -82,6 +82,10 @@
 					Remove a point from an entry you own or added, or delete them all below. Turning this off
 					stops new points but keeps the ones you have.
 				</li>
+				<li>
+					Points you added to a vehicle someone no longer shares with you stay with that vehicle's
+					owner. You can't see or delete them any more; ask the owner to remove them.
+				</li>
 			</ul>
 		</HowItWorks>
 
@@ -179,7 +183,7 @@
 <ConfirmDialog
 	bind:open={confirmOpen}
 	title="Delete all location data?"
-	description="Every map point on your expenses, odometer readings and trips is removed. This can't be undone."
+	description="Every map point on your expenses, odometer readings and trips is removed. Points you added to vehicles you no longer have access to stay with each vehicle's owner. This can't be undone."
 	confirmLabel="Delete points"
 	onConfirm={() => onDeleteAll({ labels: deleteLabels })}
 >

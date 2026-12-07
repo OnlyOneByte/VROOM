@@ -134,7 +134,7 @@ export interface UserSettings {
 	lastSyncDate?: string;
 	storageConfig?: StorageConfig;
 	backupConfig?: BackupConfig;
-	providerDefaults?: Partial<Record<'ai.llm' | 'ai.vision', string | null>>;
+	providerDefaults?: Partial<Record<'ai.llm' | 'ai.vision' | 'geo', string | null>>;
 	communityStatsOptIn?: boolean;
 	communityStatsConsentedAt?: string | null;
 	communityRegion?: string | null;

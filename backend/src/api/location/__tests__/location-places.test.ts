@@ -148,6 +148,33 @@ describe('POST /api/v1/location/places', () => {
     expect(row?.lat).not.toBeNull();
   });
 
+  for (const status of ['pending', 'declined']) {
+    test(`a ${status} share gives no suggestions and clears nothing`, async () => {
+      await turnOn(ctx.authed);
+      await turnOn(m.editor.request);
+      await tagExpense(m.editor.request, 'Editor place', near(20));
+      await ctx.sql.run('UPDATE vehicle_shares SET status = ? WHERE shared_with_id = ?', [
+        status,
+        m.editor.id,
+      ]);
+
+      expect(await placesFor(m.editor.request)).toEqual([]);
+      const cleared = await ok<{ expenses: number }>(
+        m.editor.request('DELETE', '/api/v1/location', { labels: false })
+      );
+      expect(cleared.expenses).toBe(0);
+    });
+  }
+
+  test('a spelling with no created time loses the tie on every database', async () => {
+    await turnOn(ctx.authed);
+    await tagExpense(ctx.authed, 'Corner Fuel', near(10));
+    await tagExpense(ctx.authed, 'corner fuel', near(20));
+    await ctx.sql.run('UPDATE expenses SET created_at = NULL WHERE location = ?', ['Corner Fuel']);
+
+    expect(await placesFor(ctx.authed)).toEqual([{ label: 'corner fuel', distanceM: 10, uses: 2 }]);
+  });
+
   test('finds places on the other side of the 180th meridian', async () => {
     await turnOn(ctx.authed);
     await tagExpense(ctx.authed, 'East side', { latE6: -17_000_000, lngE6: -179_999_700 });

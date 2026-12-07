@@ -8,16 +8,21 @@ type Success = (position: { coords: { latitude: number; longitude: number; accur
 type Failure = (error: { code: number; PERMISSION_DENIED: 1; TIMEOUT: 3 }) => void;
 
 const getCurrentPosition = vi.fn<(ok: Success, fail: Failure, options: object) => void>();
-const { places } = vi.hoisted(() => ({
-	places: vi.fn<(point: { latE6: number; lngE6: number }) => Promise<unknown[]>>()
+const { places, reverse } = vi.hoisted(() => ({
+	places: vi.fn<(point: { latE6: number; lngE6: number }) => Promise<unknown[]>>(),
+	reverse: vi.fn<(point: object, options: object) => Promise<unknown>>()
 }));
 
-vi.mock('#lib/services/location-api.ts', () => ({ locationApi: { places } }));
+vi.mock('#lib/services/location-api.ts', () => ({ locationApi: { places, reverse } }));
+
+const NO_FINDER = { candidates: [], attribution: null, configured: false };
 
 beforeEach(() => {
 	getCurrentPosition.mockReset();
 	places.mockReset();
 	places.mockResolvedValue([]);
+	reverse.mockReset();
+	reverse.mockResolvedValue(NO_FINDER);
 	vi.stubGlobal('navigator', { ...navigator, geolocation: { getCurrentPosition } });
 });
 
@@ -113,16 +118,61 @@ describe('LocationChip', () => {
 		expect(onChange).not.toHaveBeenCalled();
 	});
 
-	test('a pinned point shows its coordinates, accuracy, the place-finder hint and remove', async () => {
+	test('a pinned point shows its coordinates, accuracy and remove', async () => {
 		const { onChange } = mount({ value: { latE6: 45123456, lngE6: -100654321, accuracyM: 8 } });
 		expect(screen.getByText('Pinned location')).toBeInTheDocument();
 		expect(screen.getByTestId('test-point')).toHaveTextContent('45.1235° N, 100.6543° W');
 		expect(screen.getByText(/±26 ft/)).toBeInTheDocument();
-		expect(screen.getByTestId('test-provider-hint')).toHaveTextContent(
-			'Add a place finder in Settings › Providers for names'
-		);
+		expect(screen.queryByTestId('test-provider-hint')).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: 'Remove location' }));
 		expect(onChange).toHaveBeenCalledWith(null);
+	});
+
+	test('without a place finder, points to Settings › Location', async () => {
+		mount({ value: { latE6: 1, lngE6: 2, accuracyM: null }, withPlaces: true });
+		expect(await screen.findByTestId('test-provider-hint')).toHaveTextContent(
+			'Add a place finder in Settings › Location to see names nearby'
+		);
+	});
+
+	test('a place finder suggests nearby names with its attribution, fuel first when asked', async () => {
+		reverse.mockResolvedValue({
+			candidates: [
+				{ label: 'Pike Fuel', kind: 'fuel_station', address: 'Pike St', distanceM: 40 },
+				{ label: 'Corner Fuel', kind: 'place', address: 'Main St', distanceM: 5 },
+				{ label: 'Plug Point', kind: 'charger', address: 'Pine St', distanceM: 60 }
+			],
+			attribution: 'Data © OpenStreetMap contributors',
+			configured: true
+		});
+		places.mockResolvedValue([{ label: 'Corner Fuel', distanceM: 20, uses: 3 }]);
+		const point = { latE6: 45123456, lngE6: -100654321, accuracyM: 8 };
+		render(LocationChip, {
+			props: {
+				id: 'test',
+				value: point,
+				precision: 'exact',
+				demo: false,
+				prefer: 'fuel',
+				onChange: vi.fn(),
+				onLabel: vi.fn()
+			}
+		});
+		const group = await screen.findByRole('group', { name: 'Places nearby' });
+		await waitFor(() => expect(group).not.toHaveTextContent('Corner Fuel'));
+		expect(group).toHaveTextContent('Pike Fuel 131 ft Plug Point 197 ft');
+		expect(reverse).toHaveBeenCalledWith(point, { lang: navigator.language, prefer: 'fuel' });
+		expect(screen.getByTestId('test-attribution')).toHaveTextContent(
+			'Data © OpenStreetMap contributors'
+		);
+		expect(screen.queryByTestId('test-provider-hint')).toBeNull();
+	});
+
+	test('the demo never asks the place finder', async () => {
+		mount({ value: { latE6: 1, lngE6: 2, accuracyM: null }, demo: true, withPlaces: true });
+		await Promise.resolve();
+		expect(reverse).not.toHaveBeenCalled();
+		expect(places).not.toHaveBeenCalled();
 	});
 
 	test('suggests your own nearby places for the pinned point and picks one', async () => {
@@ -142,13 +192,10 @@ describe('LocationChip', () => {
 		expect(onLabel).toHaveBeenCalledWith('Car Wash');
 	});
 
-	test('asks for nothing without a label handler, and keeps the hint when nothing is near', async () => {
-		const point = { latE6: 1, lngE6: 2, accuracyM: null };
-		mount({ value: point });
+	test('asks for nothing without a label handler', async () => {
+		mount({ value: { latE6: 1, lngE6: 2, accuracyM: null } });
+		await Promise.resolve();
 		expect(places).not.toHaveBeenCalled();
-		cleanup();
-		mount({ value: point, withPlaces: true });
-		await waitFor(() => expect(places).toHaveBeenCalledOnce());
-		expect(screen.getByTestId('test-provider-hint')).toBeInTheDocument();
+		expect(reverse).not.toHaveBeenCalled();
 	});
 });

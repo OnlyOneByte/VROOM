@@ -1,8 +1,13 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { Check, LoaderCircle, MapPin, RefreshCw, X } from '@lucide/svelte';
+	import { Check, Fuel, LoaderCircle, MapPin, PlugZap, RefreshCw, X } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
-	import { locationApi, type PlaceSuggestion } from '#lib/services/location-api.ts';
+	import {
+		locationApi,
+		type NearbyPlace,
+		type PlaceSuggestion,
+		type ReverseResult
+	} from '#lib/services/location-api.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import type { LocationPrecision } from '#lib/types/index.ts';
 	import {
@@ -26,6 +31,7 @@
 		demo: boolean;
 		auto?: boolean;
 		label?: string | null;
+		prefer?: 'fuel';
 		onChange: (_value: LocationFix | null) => void;
 		onLabel?: (_label: string) => void;
 	}
@@ -40,6 +46,7 @@
 		demo,
 		auto = false,
 		label = null,
+		prefer,
 		onChange,
 		onLabel
 	}: Props = $props();
@@ -47,18 +54,36 @@
 	let locating = $state(false);
 	let problem = $state<string | null>(null);
 	let places = $state<PlaceSuggestion[]>([]);
+	let finder = $state<ReverseResult | null>(null);
 
 	const distanceUnit = $derived(settingsStore.unitPreferences.distanceUnit);
 	const chosen = $derived(label?.trim().toLocaleLowerCase() ?? '');
+	const nearby = $derived.by(() => {
+		const seen = new Set(places.map(place => place.label.toLocaleLowerCase()));
+		return (finder?.candidates ?? []).filter(c => {
+			const key = c.label.toLocaleLowerCase();
+			if (seen.has(key)) return false;
+			seen.add(key);
+			return true;
+		});
+	});
 
 	$effect(() => {
 		const point = value;
+		const ranking = prefer;
 		places = [];
+		finder = null;
 		if (!point || !onLabel || demo) return;
 		let current = true;
 		locationApi.places(point).then(
 			found => {
 				if (current) places = found;
+			},
+			() => undefined
+		);
+		locationApi.reverse(point, { lang: navigator.language, prefer: ranking }).then(
+			found => {
+				if (current) finder = found;
 			},
 			() => undefined
 		);
@@ -89,6 +114,29 @@
 		if (auto && value === null) void locate();
 	});
 </script>
+
+{#snippet choice(name: string, distanceM: number, kind: NearbyPlace['kind'] | null)}
+	{@const picked = name.toLocaleLowerCase() === chosen}
+	<Button
+		type="button"
+		variant="outline"
+		class="h-10 max-w-full rounded-full px-3"
+		aria-pressed={picked}
+		onclick={() => onLabel?.(name)}
+	>
+		{#if picked}
+			<Check class="h-4 w-4" aria-hidden="true" />
+		{:else if kind === 'fuel_station'}
+			<Fuel class="h-4 w-4" aria-hidden="true" />
+		{:else if kind === 'charger'}
+			<PlugZap class="h-4 w-4" aria-hidden="true" />
+		{/if}
+		<span class="min-w-0 truncate">{name}</span>
+		<span class="text-muted-foreground tabular-nums">
+			{formatShortDistance(distanceM, distanceUnit)}</span
+		>
+	</Button>
+{/snippet}
 
 <div class="space-y-1" data-testid="{id}-chip">
 	{#if value}
@@ -137,27 +185,26 @@
 		{#if places.length > 0 && onLabel}
 			<div role="group" aria-label="Your places nearby" class="flex flex-wrap gap-2" data-testid="{id}-places">
 				{#each places as place (place.label)}
-					{@const picked = place.label.toLocaleLowerCase() === chosen}
-					<Button
-						type="button"
-						variant="outline"
-						class="h-10 max-w-full rounded-full px-3"
-						aria-pressed={picked}
-						onclick={() => onLabel?.(place.label)}
-					>
-						{#if picked}
-							<Check class="h-4 w-4" aria-hidden="true" />
-						{/if}
-						<span class="min-w-0 truncate">{place.label}</span>
-						<span class="text-muted-foreground tabular-nums">
-							{formatShortDistance(place.distanceM, distanceUnit)}</span
-						>
-					</Button>
+					{@render choice(place.label, place.distanceM, null)}
 				{/each}
 			</div>
-		{:else}
+		{/if}
+		{#if nearby.length > 0 && onLabel}
+			<div class="space-y-1" data-testid="{id}-nearby">
+				<div role="group" aria-label="Places nearby" class="flex flex-wrap gap-2">
+					{#each nearby as place (place.label)}
+						{@render choice(place.label, place.distanceM, place.kind)}
+					{/each}
+				</div>
+				{#if finder?.attribution}
+					<p class="text-sm text-muted-foreground" data-testid="{id}-attribution">
+						{finder.attribution}
+					</p>
+				{/if}
+			</div>
+		{:else if onLabel && places.length === 0 && finder?.configured === false}
 			<p class="text-sm text-muted-foreground" data-testid="{id}-provider-hint">
-				Add a place finder in Settings › Providers for names
+				Add a place finder in Settings › Location to see names nearby
 			</p>
 		{/if}
 	{:else}
