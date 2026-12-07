@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "d636aafb-b1e1-4c8f-b34a-5983284416ef",
+  "id": "9d4862cf-7ed3-4953-8673-cce6541a3ae0",
   "prevId": "7cc0cdb8-6199-49ea-8ac1-478da7627fd7",
   "tables": {
     "account_events": {
@@ -3987,6 +3987,14 @@
           "autoincrement": false,
           "default": 90
         },
+        "checkin_settings": {
+          "name": "checkin_settings",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'{\"intervalMin\":5,\"distanceM\":1000,\"wakeLock\":false}'"
+        },
         "created_at": {
           "name": "created_at",
           "type": "integer",
@@ -4480,21 +4488,6 @@
         },
         "excess_mileage_fee": {
           "name": "excess_mileage_fee",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "interest_method": {
-          "name": "interest_method",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'monthly'"
-        },
-        "first_payment_date": {
-          "name": "first_payment_date",
           "type": "integer",
           "primaryKey": false,
           "notNull": false,

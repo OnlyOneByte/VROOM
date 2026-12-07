@@ -3,12 +3,11 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
   applyMigration,
   applyMigrationsUpTo,
-  getColumnNames,
   loadMigrations,
   seedCoreData,
 } from './migration-helpers';
 
-describe('Migration 0053: loan interest method', () => {
+describe('Migration 0053: auto check-in settings', () => {
   let db: Database;
   const migrations = loadMigrations();
 
@@ -17,27 +16,23 @@ describe('Migration 0053: loan interest method', () => {
     db.run('PRAGMA foreign_keys = ON');
     applyMigrationsUpTo(db, migrations, 52);
     seedCoreData(db);
-    db.run(
-      "INSERT INTO vehicle_financing (id, vehicle_id, provider, original_amount, term_months, start_date, payment_amount) VALUES ('f1', 'v1', 'Bank', 2000000, 60, 1700000000, 38000)"
-    );
-    applyMigration(db, migrations[53]);
+    db.run("INSERT INTO user_preferences (user_id) VALUES ('u1')");
   });
 
   afterEach(() => {
     db.close();
   });
 
-  test('adds the interest method and first payment date columns', () => {
-    const columns = getColumnNames(db, 'vehicle_financing');
-    expect(columns).toContain('interest_method');
-    expect(columns).toContain('first_payment_date');
-  });
+  test('existing accounts get the default cadence with the screen allowed to sleep', () => {
+    applyMigration(db, migrations[53]);
 
-  test('existing loans keep the monthly method and no first payment date', () => {
-    expect(
-      db
-        .query('SELECT interest_method, first_payment_date FROM vehicle_financing WHERE id = ?')
-        .get('f1')
-    ).toEqual({ interest_method: 'monthly', first_payment_date: null });
+    const [row] = db.query('SELECT checkin_settings FROM user_preferences').all() as {
+      checkin_settings: string;
+    }[];
+    expect(JSON.parse(row?.checkin_settings ?? 'null')).toEqual({
+      intervalMin: 5,
+      distanceM: 1000,
+      wakeLock: false,
+    });
   });
 });

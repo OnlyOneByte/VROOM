@@ -15,7 +15,14 @@ import {
   DEFAULT_STORAGE_CONFIG,
   DEFAULT_UNIT_PREFERENCES,
 } from '../../types';
-import { CHARGER_TYPES, CHECKIN_KINDS, LOCATION_PRECISIONS, type SplitConfig } from '../types';
+import {
+  CHARGER_TYPES,
+  CHECKIN_KINDS,
+  type CheckinSettings,
+  DEFAULT_CHECKIN_SETTINGS,
+  LOCATION_PRECISIONS,
+  type SplitConfig,
+} from '../types';
 
 export const users = sqliteTable(
   'users',
@@ -395,6 +402,10 @@ export const userPreferences = sqliteTable('user_preferences', {
     .default('exact'),
   locationAutoTag: integer('location_auto_tag', { mode: 'boolean' }).notNull().default(false),
   locationRetentionDays: integer('location_retention_days').default(90),
+  checkinSettings: text('checkin_settings', { mode: 'json' })
+    .$type<CheckinSettings>()
+    .notNull()
+    .default(DEFAULT_CHECKIN_SETTINGS),
   createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
 });

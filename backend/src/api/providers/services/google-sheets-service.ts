@@ -187,6 +187,7 @@ export const SHEET_HEADERS = {
     'locationPrecision',
     'locationAutoTag',
     'locationRetentionDays',
+    'checkinSettings',
     'createdAt',
     'updatedAt',
   ],

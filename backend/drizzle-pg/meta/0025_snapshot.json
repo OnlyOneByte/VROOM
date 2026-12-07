@@ -1,5 +1,5 @@
 {
-  "id": "a5701e3d-e8cd-4cfa-a740-2cf9285a3c54",
+  "id": "617108e6-a5e5-49a5-b581-fb3353dc2443",
   "prevId": "a1f6d1e2-5d7c-48d4-a4f8-73697294da73",
   "version": "7",
   "dialect": "postgresql",
@@ -4471,6 +4471,13 @@
           "notNull": false,
           "default": 90
         },
+        "checkin_settings": {
+          "name": "checkin_settings",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{\"intervalMin\":5,\"distanceM\":1000,\"wakeLock\":false}'::jsonb"
+        },
         "created_at": {
           "name": "created_at",
           "type": "bigint",
@@ -4985,19 +4992,6 @@
         },
         "excess_mileage_fee": {
           "name": "excess_mileage_fee",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "interest_method": {
-          "name": "interest_method",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'monthly'"
-        },
-        "first_payment_date": {
-          "name": "first_payment_date",
           "type": "bigint",
           "primaryKey": false,
           "notNull": false
