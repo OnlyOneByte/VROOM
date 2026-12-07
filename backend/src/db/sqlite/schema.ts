@@ -526,12 +526,48 @@ export const trips = sqliteTable(
     endLatE6: integer('end_lat_e6'),
     endLngE6: integer('end_lng_e6'),
     locPrecision: text('loc_precision', { enum: LOCATION_PRECISIONS }),
+    gpsDistanceM: integer('gps_distance_m'),
+    startedAt: integer('started_at', { mode: 'timestamp' }),
+    endedAt: integer('ended_at', { mode: 'timestamp' }),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
   (table) => ({
     vehicleDateIdx: index('trips_vehicle_date_idx').on(table.vehicleId, table.tripDate),
     userDateIdx: index('trips_user_date_idx').on(table.userId, table.tripDate),
+  })
+);
+
+export const tripDrafts = sqliteTable(
+  'trip_drafts',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    vehicleId: text('vehicle_id')
+      .notNull()
+      .references(() => vehicles.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    createdBy: text('created_by'),
+    startOdometer: integer('start_odometer').notNull(),
+    purpose: text('purpose').notNull(),
+    driverId: text('driver_id').references(() => vehicleDrivers.id, { onDelete: 'set null' }),
+    note: text('note'),
+    startLocation: text('start_location'),
+    startLatE6: integer('start_lat_e6'),
+    startLngE6: integer('start_lng_e6'),
+    locPrecision: text('loc_precision', { enum: LOCATION_PRECISIONS }),
+    startedAt: integer('started_at', { mode: 'timestamp' }).notNull(),
+    clientId: text('client_id'),
+    createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
+  },
+  (table) => ({
+    vehicleIdx: uniqueIndex('trip_drafts_vehicle_idx').on(table.vehicleId),
+    userClientIdx: uniqueIndex('trip_drafts_user_client_idx')
+      .on(table.userId, table.clientId)
+      .where(sql`${table.clientId} IS NOT NULL`),
   })
 );
 
@@ -1019,6 +1055,7 @@ export type NewOdometerEntry = typeof odometerEntries.$inferInsert;
 
 export type Trip = typeof trips.$inferSelect;
 export type NewTrip = typeof trips.$inferInsert;
+export type TripDraft = typeof tripDrafts.$inferSelect;
 
 export type Photo = typeof photos.$inferSelect;
 export type NewPhoto = typeof photos.$inferInsert;

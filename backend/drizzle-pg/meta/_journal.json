@@ -155,6 +155,13 @@
       "when": 1796576518222,
       "tag": "0021_location_tags",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796615424716,
+      "tag": "0022_trip_drafts",
+      "breakpoints": true
     }
   ]
 }

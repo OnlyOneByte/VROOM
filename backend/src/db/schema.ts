@@ -46,6 +46,7 @@ export type {
   SplitMethod,
   SyncState,
   Trip,
+  TripDraft,
   User,
   UserPreferences,
   UserProvider,
@@ -74,6 +75,7 @@ export const accountEvents = active(sqlite.accountEvents, pg.accountEvents);
 export const auditEvents = active(sqlite.auditEvents, pg.auditEvents);
 export const odometerEntries = active(sqlite.odometerEntries, pg.odometerEntries);
 export const trips = active(sqlite.trips, pg.trips);
+export const tripDrafts = active(sqlite.tripDrafts, pg.tripDrafts);
 export const photos = active(sqlite.photos, pg.photos);
 export const photoRefs = active(sqlite.photoRefs, pg.photoRefs);
 export const reminders = active(sqlite.reminders, pg.reminders);

@@ -243,4 +243,4 @@ routes.delete(
   }
 );
 
-export { routes };
+export { present as presentTrips, routes };
