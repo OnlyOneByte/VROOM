@@ -38,9 +38,10 @@
 		vehicles: Vehicle[];
 		onSaved: () => void;
 		trip?: Trip | null;
+		listedAt?: number;
 	}
 
-	let { open = $bindable(), vehicles, onSaved, trip = null }: Props = $props();
+	let { open = $bindable(), vehicles, onSaved, trip = null, listedAt = Infinity }: Props = $props();
 
 	let isEdit = $derived(!!trip);
 
@@ -154,7 +155,10 @@
 
 		isSubmitting = true;
 		try {
-			const cleared = clearedSinceFormOpened(authStore.user?.id, openedAt);
+			const cleared = clearedSinceFormOpened(
+				authStore.user?.id,
+				trip ? Math.min(openedAt, listedAt) : openedAt
+			);
 			const place = (label: string) => (!cleared?.labels && label.trim()) || null;
 			const payload = {
 				startOdometer: startValue,

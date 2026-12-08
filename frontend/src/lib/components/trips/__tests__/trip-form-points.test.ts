@@ -60,8 +60,10 @@ const TRIP: Trip = {
 	updatedAt: '2026-01-10T12:00:00.000Z'
 };
 
-function mount(trip: Trip | null = null) {
-	render(TripForm, { props: { open: true, vehicles: [CAMRY], trip, onSaved: vi.fn() } });
+function mount(trip: Trip | null = null, listedAt?: number) {
+	render(TripForm, {
+		props: { open: true, vehicles: [CAMRY], trip, onSaved: vi.fn(), listedAt }
+	});
 }
 
 async function submit() {
@@ -170,6 +172,21 @@ describe('TripForm location points', () => {
 		await submit();
 		await waitFor(() => expect(update).toHaveBeenCalledOnce());
 		expect(update.mock.calls[0]?.[1]).toMatchObject({ startLatE6: null, endLatE6: 11_000_000 });
+	});
+
+	test('an edit of a trip listed before a delete sends none of its old location, even opened later', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		const listedAt = new Date('2026-03-01T10:00:00Z').getTime();
+		vi.setSystemTime(listedAt + 1000);
+		markLocationsCleared('u1', true);
+		vi.setSystemTime(listedAt + 5 * 60_000);
+		mount({ ...TRIP, startLocation: 'Home', endLocation: 'Depot' }, listedAt);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Remove start location' }));
+		await submit();
+		await waitFor(() => expect(update).toHaveBeenCalledOnce());
+		const sent = update.mock.calls[0]?.[1];
+		expect(sent).not.toHaveProperty('endLatE6');
+		expect(sent).toMatchObject({ startLocation: null, endLocation: null });
 	});
 
 	test('a delete without place names keeps them on an edit', async () => {
