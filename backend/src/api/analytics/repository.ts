@@ -13,58 +13,29 @@ import { type ExpenseCategory, isElectricFuelType } from '../../db/types';
 import { DatabaseError, ValidationError } from '../../errors';
 import { DEFAULT_UNIT_PREFERENCES, parseUnitPreferences, type UnitPreferences } from '../../types';
 import {
-  buildChargingByChargerType,
-  buildCostPerDistanceChart,
   buildExpenseByCategory,
-  buildFillupCostByVehicle,
-  buildFillupIntervals,
   buildFuelEfficiencyAndCost,
-  buildGasPriceHistory,
-  buildMaintenanceTimeline,
-  buildMonthlyCostHeatmap,
   buildMonthlyExpenseTrends,
-  buildTotalsByVehicle,
   buildVehicleExpenseBreakdown,
   buildVehicleMaintenanceCosts,
-  buildVehicleRadar,
   type Calendar,
-  type CategoryAmounts,
-  type ChargerTypeTotals,
   calendarParts,
-  computeAverageCosts,
   computeEfficiencyPoint,
   computeMileageScore,
-  computeMonthlySpend,
-  computeMpgAndCostPerMile,
   computeRegularityScore,
-  DAY_NAMES,
-  efficiencyRange,
   type FuelEfficiencyPoint,
   type FuelExpenseRow,
   type FuelRow,
   type GeneralExpenseRow,
-  isChargeSession,
-  isFillup,
-  type MonthlyPrice,
-  normalizeDate,
-  type RadarUnitConverters,
-  SEASON_MAP,
   sameEnergyPairs,
   sortByVehicleThenDate,
   toMonthKey,
   UTC_CALENDAR,
-  weekdayOf,
   zonedCalendar,
 } from '../../utils/analytics-charts';
 import { maxOf, minOf } from '../../utils/calculations';
 import { logger } from '../../utils/logger';
-import {
-  canonicalScale,
-  convertDistance,
-  convertEfficiency,
-  convertVolume,
-  type UnitScale,
-} from '../../utils/unit-conversions';
+import { canonicalScale } from '../../utils/unit-conversions';
 import {
   hiddenFinancialsScope,
   ownedVehiclesScope,
@@ -74,12 +45,36 @@ import {
 } from '../../utils/vehicle-access';
 import { termInForceAt } from '../insurance/in-force';
 import { FinancingAnalytics, type FinancingData, type InsuranceData } from './financing';
-import { type AnalyticsPreload, monthsBetween, toDate, type VehicleFilter } from './shared';
+import {
+  addInterval,
+  buildFuelAdvancedFromData,
+  buildFuelStatsFromData,
+  computeAverageEfficiency,
+  type EfficiencyTotals,
+  efficiencyIntervals,
+  emptyTotals,
+  type FleetUnitConverter,
+  type FuelAdvancedData,
+  type FuelStatsData,
+  costPerDistance as fleetCostPerDistance,
+  fleetUnitConverter,
+  fuelAggregatesOf,
+  pooledEfficiency,
+  vehicleUnitsFor,
+} from './fuel';
+import {
+  type AnalyticsPreload,
+  type DateRange,
+  monthsBetween,
+  toDate,
+  type VehicleFilter,
+} from './shared';
 import { vehicleName } from './vehicle-scope';
 
 export type { FuelEfficiencyPoint } from '../../utils/analytics-charts';
 export type { FinancingData, InsuranceData } from './financing';
-export type { AnalyticsPreload, VehicleFilter } from './shared';
+export type { FuelAdvancedData, FuelStatsData } from './fuel';
+export type { AnalyticsPreload, DateRange, VehicleFilter } from './shared';
 export { monthsBetween, toDate } from './shared';
 
 export type TcoBucket =
@@ -171,29 +166,6 @@ function asFuelRow(r: WindowRow): FuelExpenseRow {
   };
 }
 
-function fuelAggregatesOf(rows: readonly FuelExpenseRow[]): FuelAggregates {
-  const gasVolume = new Map<string, number>();
-  const agg: FuelAggregates = {
-    count: 0,
-    volumeByVehicle: new Map(),
-    chargeCount: 0,
-    chargeEnergy: 0,
-  };
-  for (const r of rows) {
-    const positive = r.volume != null && r.volume > 0;
-    if (isElectricFuelType(r.fuelType)) {
-      if (positive) agg.chargeCount++;
-      agg.chargeEnergy += r.volume ?? 0;
-      continue;
-    }
-    if (positive) agg.count++;
-    gasVolume.set(r.vehicleId, (gasVolume.get(r.vehicleId) ?? 0) + (r.volume ?? 0));
-  }
-  for (const [vehicleId, total] of gasVolume)
-    if (total > 0) agg.volumeByVehicle.set(vehicleId, total);
-  return agg;
-}
-
 function toVehicleFilter(vehicles: string | VehicleFilter): VehicleFilter {
   return typeof vehicles === 'string' ? [vehicles] : vehicles;
 }
@@ -234,32 +206,6 @@ export function calendarYearRange(
   return { start: calendar.yearStart(year), end: calendar.yearStart(year + 1) };
 }
 
-interface FleetUnitConverter extends RadarUnitConverters {
-  volume: (value: number, vehicleId: string) => number;
-  scale: (vehicleId: string) => UnitScale;
-  calendar: Calendar;
-}
-
-const identity = (value: number) => value;
-
-type VehicleFuelTotals = ReturnType<typeof buildTotalsByVehicle>[number];
-
-interface EfficiencyTotals {
-  distance: number;
-  energy: number;
-}
-
-const emptyTotals = (): EfficiencyTotals => ({ distance: 0, energy: 0 });
-
-function addInterval(totals: EfficiencyTotals, interval: EfficiencyTotals): void {
-  totals.distance += interval.distance;
-  totals.energy += interval.energy;
-}
-
-function pooledEfficiency(totals: EfficiencyTotals | undefined): number | null {
-  return totals && totals.energy > 0 ? totals.distance / totals.energy : null;
-}
-
 export interface QuickStatsData {
   vehicleCount: number;
   ytdSpending: number;
@@ -267,134 +213,6 @@ export interface QuickStatsData {
   costPerDistance: number | null;
   fleetHealthScore: number;
   units: { distanceUnit: string; volumeUnit: string; chargeUnit: string };
-}
-
-interface PeriodCounts {
-  currentYear: number;
-  previousYear: number;
-  currentMonth: number;
-  previousMonth: number;
-}
-
-interface FuelAggregates {
-  count: number;
-  volumeByVehicle: Map<string, number>;
-  chargeCount: number;
-  chargeEnergy: number;
-}
-
-export interface FuelStatsData {
-  fillups: {
-    currentYear: number;
-    previousYear: number;
-    currentMonth: number;
-    previousMonth: number;
-  };
-  volume: {
-    currentYear: number;
-    previousYear: number;
-    currentMonth: number;
-    previousMonth: number;
-  };
-  fuelConsumption: {
-    avgEfficiency: number | null;
-    bestEfficiency: number | null;
-    worstEfficiency: number | null;
-  };
-  fillupDetails: {
-    avgVolume: number | null;
-    minVolume: number | null;
-    maxVolume: number | null;
-  };
-  averageCost: {
-    perFillup: number | null;
-    bestCostPerDistance: number | null;
-    worstCostPerDistance: number | null;
-    avgCostPerDay: number | null;
-    costPerDistance: number | null;
-  };
-  monthlySpend: { months: number; fuel: number | null; charging: number | null } | null;
-  previous: {
-    costPerDistance: number | null;
-    monthlySpend: { months: number; fuel: number | null; charging: number | null } | null;
-    avgEfficiency: number | null;
-    chargeAvgEfficiency: number | null;
-  };
-  distance: {
-    totalDistance: number;
-    avgPerDay: number | null;
-    avgPerMonth: number | null;
-  };
-  monthlyConsumption: Array<{ month: string; efficiency: number | null; volume: number }>;
-  gasPriceHistory: MonthlyPrice[];
-  fillupsByVehicle: VehicleFuelTotals[];
-  chargingByVehicle: VehicleFuelTotals[];
-  fillupCostByVehicle: Array<{
-    month: string;
-    vehicleId: string;
-    vehicleName: string;
-    avgCost: number;
-  }>;
-  odometerProgression: Array<{
-    month: string;
-    vehicleId: string;
-    vehicleName: string;
-    mileage: number;
-  }>;
-  charging: {
-    sessions: PeriodCounts;
-    energy: PeriodCounts;
-    efficiency: {
-      avgEfficiency: number | null;
-      bestEfficiency: number | null;
-      worstEfficiency: number | null;
-    };
-    sessionDetails: {
-      avgEnergy: number | null;
-      minEnergy: number | null;
-      maxEnergy: number | null;
-    };
-    averageCost: { perSession: number | null; perEnergyUnit: number | null };
-    priceHistory: MonthlyPrice[];
-    byChargerType: ChargerTypeTotals[];
-  };
-  costPerDistance: Array<{
-    month: string;
-    vehicleId: string;
-    vehicleName: string;
-    costPerDistance: number;
-  }>;
-}
-
-export interface FuelAdvancedData {
-  maintenanceTimeline: Array<{
-    vehicleId: string;
-    vehicleName: string;
-    service: string;
-    lastServiceDate: string;
-    nextDueDate: string;
-    daysRemaining: number;
-    status: 'good' | 'warning' | 'overdue';
-  }>;
-  seasonalEfficiency: Array<{ season: string; avgEfficiency: number; fillupCount: number }>;
-  vehicleRadar: Array<{
-    vehicleId: string;
-    vehicleName: string;
-    fuelEfficiency: number | null;
-    fuelEfficiencyValue: number | null;
-    maintenanceCost: number;
-    reliability: number;
-    annualCost: number;
-    mileage: number;
-  }>;
-  dayOfWeekPatterns: Array<{
-    day: string;
-    fillupCount: number;
-    avgCost: number;
-    avgVolume: number;
-  }>;
-  monthlyCostHeatmap: Array<{ month: string } & CategoryAmounts>;
-  fillupIntervals: Array<{ intervalLabel: string; count: number }>;
 }
 
 export interface CrossVehicleData {
@@ -465,13 +283,6 @@ export interface VehicleExpensesData {
   fuelEfficiencyAndCost: Array<{ month: string; efficiency: number | null; cost: number }>;
   expenseBreakdown: Array<{ category: string; amount: number }>;
 }
-
-interface DateRange {
-  start: number;
-  end: number;
-}
-
-export type { DateRange };
 
 export interface AnalyticsSummaryData {
   quickStats: QuickStatsData;
@@ -693,245 +504,13 @@ export class AnalyticsRepository {
     };
   }
 
-  private allVehiclesMatchUnits(
-    vehicleUnitsMap: Map<string, UnitPreferences>,
-    target: UnitPreferences
-  ): boolean {
-    for (const units of vehicleUnitsMap.values()) {
-      if (
-        units.distanceUnit !== target.distanceUnit ||
-        units.volumeUnit !== target.volumeUnit ||
-        units.chargeUnit !== target.chargeUnit
-      ) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  private vehicleUnitsFor(
-    vehicleUnitsMap: Map<string, UnitPreferences>,
-    vehicleId: string
-  ): UnitPreferences {
-    return vehicleUnitsMap.get(vehicleId) ?? { ...DEFAULT_UNIT_PREFERENCES };
-  }
-
-  private fleetUnitConverter(
-    vehicleUnitsMap: Map<string, UnitPreferences>,
-    userUnits: UnitPreferences,
-    calendar: Calendar = UTC_CALENDAR
-  ): FleetUnitConverter {
-    const scale = (vehicleId: string) =>
-      canonicalScale(this.vehicleUnitsFor(vehicleUnitsMap, vehicleId));
-    if (this.allVehiclesMatchUnits(vehicleUnitsMap, userUnits)) {
-      return { efficiency: identity, distance: identity, volume: identity, scale, calendar };
-    }
-    return {
-      scale,
-      calendar,
-      efficiency: (value, vehicleId) => {
-        const v = this.vehicleUnitsFor(vehicleUnitsMap, vehicleId);
-        return convertEfficiency(
-          value,
-          v.distanceUnit,
-          v.volumeUnit,
-          userUnits.distanceUnit,
-          userUnits.volumeUnit
-        );
-      },
-      distance: (value, vehicleId) => {
-        const v = this.vehicleUnitsFor(vehicleUnitsMap, vehicleId);
-        return convertDistance(value, v.distanceUnit, userUnits.distanceUnit);
-      },
-      volume: (value, vehicleId) => {
-        const v = this.vehicleUnitsFor(vehicleUnitsMap, vehicleId);
-        return convertVolume(value, v.volumeUnit, userUnits.volumeUnit);
-      },
-    };
-  }
-
-  private rowVolume(row: FuelExpenseRow, convert: FleetUnitConverter): number {
-    return isFillup(row) ? convert.volume(row.volume as number, row.vehicleId) : 0;
-  }
-
-  private *efficiencyIntervals(
-    fuelRows: FuelExpenseRow[],
-    convert: FleetUnitConverter,
-    electric = false
-  ): Generator<EfficiencyTotals & { vehicleId: string; date: string }> {
-    for (const [current, previous] of sameEnergyPairs(fuelRows)) {
-      if (isChargeSession(current) !== electric) continue;
-      const vehicleId = current.vehicleId;
-      const point = computeEfficiencyPoint(current, previous, convert.scale(vehicleId));
-      if (!point) continue;
-      const volume = current.volume as number;
-      yield {
-        vehicleId,
-        date: point.date,
-        distance: convert.distance(
-          (current.mileage as number) - (previous.mileage as number),
-          vehicleId
-        ),
-        energy: electric ? volume : convert.volume(volume, vehicleId),
-      };
-    }
-  }
-
-  private computeAverageEfficiency(
-    fuelRows: FuelExpenseRow[],
-    convert: FleetUnitConverter,
-    electric = false
-  ): number | null {
-    const totals = emptyTotals();
-    for (const interval of this.efficiencyIntervals(fuelRows, convert, electric)) {
-      addInterval(totals, interval);
-    }
-    return pooledEfficiency(totals);
-  }
-
-  private costPerDistance(
-    rows: Array<{ vehicleId: string; mileage: number | null; expenseAmount: number }>,
-    convert: FleetUnitConverter,
-    distanceRows: Array<{ vehicleId: string; mileage: number | null }> = rows
-  ): number | null {
-    const distances = this.distanceByVehicle(distanceRows, convert);
-    let distance = 0;
-    for (const d of distances.values()) distance += d;
-    if (distance <= 0) return null;
-    const spend = rows.reduce(
-      (sum, r) => (distances.has(r.vehicleId) && r.expenseAmount > 0 ? sum + r.expenseAmount : sum),
-      0
-    );
-    return spend / distance;
-  }
-
-  private distanceByVehicle(
-    rows: Array<{ vehicleId: string; mileage: number | null }>,
-    convert: FleetUnitConverter
-  ): Map<string, number> {
-    const vehicleMileages = new Map<string, number[]>();
-    for (const row of rows) {
-      if (row.mileage == null) continue;
-      const arr = vehicleMileages.get(row.vehicleId) ?? [];
-      arr.push(row.mileage);
-      vehicleMileages.set(row.vehicleId, arr);
-    }
-    const distances = new Map<string, number>();
-    for (const [vId, mileages] of vehicleMileages) {
-      if (mileages.length < 2) continue;
-      const distance = maxOf(mileages) - minOf(mileages);
-      if (distance > 0) distances.set(vId, convert.distance(distance, vId));
-    }
-    return distances;
-  }
-
-  private computeTotalDistance(
-    rows: Array<{ vehicleId: string; mileage: number | null }>,
-    convert: FleetUnitConverter
-  ): number {
-    let total = 0;
-    for (const d of this.distanceByVehicle(rows, convert).values()) total += d;
-    return total;
-  }
-
-  private buildMonthlyConsumption(
-    rows: FuelExpenseRow[],
-    convert: FleetUnitConverter
-  ): Array<{ month: string; efficiency: number | null; volume: number }> {
-    const map = new Map<string, { efficiency: EfficiencyTotals; volume: number }>();
-
-    for (const row of rows) {
-      const d = normalizeDate(row.date);
-      if (!d) continue;
-      const key = toMonthKey(d, convert.calendar);
-      const entry = map.get(key) ?? { efficiency: emptyTotals(), volume: 0 };
-      entry.volume += this.rowVolume(row, convert);
-      map.set(key, entry);
-    }
-
-    for (const interval of this.efficiencyIntervals(rows, convert)) {
-      const entry = map.get(toMonthKey(new Date(interval.date), convert.calendar));
-      if (entry) addInterval(entry.efficiency, interval);
-    }
-
-    return Array.from(map.entries())
-      .sort(([a], [b]) => a.localeCompare(b))
-      .slice(-12)
-      .map(([month, data]) => ({
-        month,
-        efficiency: pooledEfficiency(data.efficiency),
-        volume: data.volume,
-      }));
-  }
-
-  private buildSeasonalEfficiency(
-    fuelRows: FuelExpenseRow[],
-    convert: FleetUnitConverter
-  ): Array<{ season: string; avgEfficiency: number; fillupCount: number }> {
-    const seasonData = new Map<string, { efficiency: EfficiencyTotals; fillupCount: number }>();
-
-    for (const row of fuelRows) {
-      const d = normalizeDate(row.date);
-      if (!d) continue;
-      if (!isFillup(row)) continue;
-      const season = SEASON_MAP[calendarParts(d, convert.calendar).month] ?? 'Winter';
-      const entry = seasonData.get(season) ?? { efficiency: emptyTotals(), fillupCount: 0 };
-      entry.fillupCount++;
-      seasonData.set(season, entry);
-    }
-
-    for (const interval of this.efficiencyIntervals(fuelRows, convert)) {
-      const month = calendarParts(new Date(interval.date), convert.calendar).month;
-      const entry = seasonData.get(SEASON_MAP[month] ?? 'Winter');
-      if (entry) addInterval(entry.efficiency, interval);
-    }
-
-    return ['Winter', 'Spring', 'Summer', 'Fall'].map((season) => {
-      const data = seasonData.get(season);
-      return {
-        season,
-        avgEfficiency: pooledEfficiency(data?.efficiency) ?? 0,
-        fillupCount: data?.fillupCount ?? 0,
-      };
-    });
-  }
-
-  private buildDayOfWeekPatterns(
-    fuelRows: FuelExpenseRow[],
-    convert: FleetUnitConverter
-  ): Array<{ day: string; fillupCount: number; avgCost: number; avgVolume: number }> {
-    const dayData = new Map<string, { count: number; totalCost: number; totalVolume: number }>();
-
-    for (const row of fuelRows) {
-      const d = normalizeDate(row.date);
-      if (!d) continue;
-      if (!isFillup(row)) continue;
-      const dayName = DAY_NAMES[weekdayOf(d, convert.calendar)] ?? 'Sunday';
-      const entry = dayData.get(dayName) ?? { count: 0, totalCost: 0, totalVolume: 0 };
-      entry.count++;
-      entry.totalCost += row.expenseAmount;
-      entry.totalVolume += this.rowVolume(row, convert);
-      dayData.set(dayName, entry);
-    }
-
-    return [...DAY_NAMES].map((day) => {
-      const data = dayData.get(day);
-      return {
-        day,
-        fillupCount: data?.count ?? 0,
-        avgCost: data && data.count > 0 ? data.totalCost / data.count : 0,
-        avgVolume: data && data.count > 0 ? data.totalVolume / data.count : 0,
-      };
-    });
-  }
-
   private buildFuelEfficiencyComparison(
     fuelRows: FuelExpenseRow[],
     vehicleNameMap: Map<string, string>,
     convert: FleetUnitConverter
   ): CrossVehicleData['fuelEfficiencyComparison'] {
     const monthVehicleEff = new Map<string, Map<string, EfficiencyTotals>>();
-    for (const interval of this.efficiencyIntervals(fuelRows, convert)) {
+    for (const interval of efficiencyIntervals(fuelRows, convert)) {
       const month = toMonthKey(new Date(interval.date), convert.calendar);
       if (!monthVehicleEff.has(month)) monthVehicleEff.set(month, new Map());
       const vehicleMap = monthVehicleEff.get(month) as Map<string, EfficiencyTotals>;
@@ -1070,35 +649,6 @@ export class AnalyticsRepository {
       .orderBy(asc(expenses.date), asc(expenses.mileage), asc(expenses.id));
   }
 
-  private buildOdometerProgression(
-    fuelRows: FuelExpenseRow[],
-    vehicleNameMap: Map<string, string>,
-    calendar: Calendar
-  ): Array<{ month: string; vehicleId: string; vehicleName: string; mileage: number }> {
-    const map = new Map<string, { mileage: number }>();
-    for (const row of fuelRows) {
-      if (row.mileage == null || !row.date) continue;
-      const d = toDate(row.date);
-      const key = `${toMonthKey(d, calendar)}|${row.vehicleId}`;
-      const existing = map.get(key);
-      if (!existing || row.mileage > existing.mileage) {
-        map.set(key, { mileage: row.mileage });
-      }
-    }
-    return Array.from(map.entries())
-      .map(([key, data]) => {
-        const [month, vId] = key.split('|') as [string, string];
-        return {
-          month,
-          vehicleId: vId,
-          vehicleName: vehicleNameMap.get(vId) ?? 'Unknown',
-          mileage: data.mileage,
-        };
-      })
-      .sort((a, b) => a.month.localeCompare(b.month))
-      .slice(-120);
-  }
-
   private categorizeTCOExpenses(
     rows: Array<{
       category: string;
@@ -1177,7 +727,7 @@ export class AnalyticsRepository {
       for (const [current, previous] of sameEnergyPairs(rows)) {
         const electricVehicle = current.vehicleType === 'electric';
         if (isElectricFuelType(current.fuelType) !== electricVehicle) continue;
-        const scale = canonicalScale(this.vehicleUnitsFor(vehicleUnitsMap, current.vehicleId));
+        const scale = canonicalScale(vehicleUnitsFor(vehicleUnitsMap, current.vehicleId));
         const point = computeEfficiencyPoint(current as FuelRow, previous as FuelRow, scale);
         if (point) points.push(point);
       }
@@ -1216,9 +766,9 @@ export class AnalyticsRepository {
       ]);
 
       const ytdSpending = yearToDateSpending(allExpenses, range, ytdStart);
-      const convert = this.fleetUnitConverter(vehicleUnitsMap, userUnits, zonedCalendar(timeZone));
-      const avgEfficiency = this.computeAverageEfficiency(fuelRows, convert);
-      const costPerDistance = this.costPerDistance(allExpenses, convert);
+      const convert = fleetUnitConverter(vehicleUnitsMap, userUnits, zonedCalendar(timeZone));
+      const avgEfficiency = computeAverageEfficiency(fuelRows, convert);
+      const costPerDistance = fleetCostPerDistance(allExpenses, convert);
 
       const fleetHealthScore =
         vehicleCount > 0 ? await this.computeFleetHealthScore(vehicleRows, userId, timeZone) : 0;
@@ -1367,14 +917,14 @@ export class AnalyticsRepository {
 
       const fuelRowsByVehicle = sortByVehicleThenDate(fuelRows);
 
-      return this.buildFuelStatsFromData(
+      return buildFuelStatsFromData(
         fuelRows,
         fuelRowsByVehicle,
         vehicleNameMap,
         range,
         prevYearAgg,
         prevFuelRows,
-        this.fleetUnitConverter(vehicleUnitsMap, userUnits, zonedCalendar(timeZone))
+        fleetUnitConverter(vehicleUnitsMap, userUnits, zonedCalendar(timeZone))
       );
     } catch (error) {
       if (error instanceof ValidationError) throw error;
@@ -1386,189 +936,6 @@ export class AnalyticsRepository {
       });
       throw new DatabaseError('Failed to compute fuel stats', error);
     }
-  }
-
-  private buildFuelStatsFromData(
-    fuelRows: FuelExpenseRow[],
-    fuelRowsByVehicle: FuelExpenseRow[],
-    vehicleNameMap: Map<string, string>,
-    range: DateRange,
-    prevYearAgg: FuelAggregates,
-    prevFuelRows: FuelExpenseRow[],
-    convert: FleetUnitConverter
-  ): FuelStatsData {
-    const now = new Date();
-    const { month: currentMonth, year: currentYear } = calendarParts(now, convert.calendar);
-    const rangeStartDate = new Date(range.start * 1000);
-    const rangeEndDate = new Date(range.end * 1000);
-
-    const currentYearFillups = fuelRows.filter(isFillup).length;
-    const previousYearFillups = prevYearAgg.count;
-    const prevMonth = currentMonth === 0 ? 11 : currentMonth - 1;
-    const prevMonthYear = currentMonth === 0 ? currentYear - 1 : currentYear;
-    const inCurrentMonth = (r: FuelExpenseRow) => {
-      const d = toDate(r.date ?? 0);
-      const p = calendarParts(d, convert.calendar);
-      return p.month === currentMonth && p.year === currentYear;
-    };
-    const inPrevMonth = (r: FuelExpenseRow) => {
-      const d = toDate(r.date ?? 0);
-      const p = calendarParts(d, convert.calendar);
-      return p.month === prevMonth && p.year === prevMonthYear;
-    };
-    const currentMonthFillups = fuelRows.filter((r) => isFillup(r) && inCurrentMonth(r)).length;
-    const prevMonthFillups = fuelRows.filter((r) => isFillup(r) && inPrevMonth(r)).length;
-
-    const sumGallons = (rows: FuelExpenseRow[]) =>
-      rows.reduce((s, r) => s + this.rowVolume(r, convert), 0);
-    const currentYearGallons = sumGallons(fuelRows);
-    const previousYearGallons = [...prevYearAgg.volumeByVehicle.entries()].reduce(
-      (s, [vId, vol]) => s + convert.volume(vol, vId),
-      0
-    );
-    const currentMonthGallons = sumGallons(fuelRows.filter(inCurrentMonth));
-    const prevMonthGallons = sumGallons(fuelRows.filter(inPrevMonth));
-
-    const { mpgValues, costPerMileValues } = computeMpgAndCostPerMile(fuelRowsByVehicle, convert);
-    const fuelConsumption = {
-      ...efficiencyRange(mpgValues),
-      avgEfficiency: this.computeAverageEfficiency(fuelRowsByVehicle, convert),
-    };
-
-    const volumes = fuelRows.filter(isFillup).map((r) => this.rowVolume(r, convert));
-    const fillupDetails = {
-      avgVolume: volumes.length > 0 ? volumes.reduce((a, b) => a + b, 0) / volumes.length : null,
-      minVolume: volumes.length > 0 ? minOf(volumes) : null,
-      maxVolume: volumes.length > 0 ? maxOf(volumes) : null,
-    };
-
-    const averageCost = {
-      ...computeAverageCosts(fuelRows, costPerMileValues, rangeStartDate, rangeEndDate, now),
-      costPerDistance: this.costPerDistance(fuelRows, convert),
-    };
-
-    const totalDistance = this.computeTotalDistance(fuelRows, convert);
-    const daysSoFar = Math.max(
-      1,
-      Math.ceil(
-        (Math.min(now.getTime(), rangeEndDate.getTime()) - rangeStartDate.getTime()) / 86400000
-      )
-    );
-    const distance = {
-      totalDistance,
-      avgPerDay: totalDistance > 0 ? totalDistance / daysSoFar : null,
-      avgPerMonth:
-        totalDistance > 0 ? totalDistance / Math.max(1, Math.ceil(daysSoFar / 30)) : null,
-    };
-
-    return {
-      fillups: {
-        currentYear: currentYearFillups,
-        previousYear: previousYearFillups,
-        currentMonth: currentMonthFillups,
-        previousMonth: prevMonthFillups,
-      },
-      volume: {
-        currentYear: currentYearGallons,
-        previousYear: previousYearGallons,
-        currentMonth: currentMonthGallons,
-        previousMonth: prevMonthGallons,
-      },
-      fuelConsumption,
-      fillupDetails,
-      averageCost,
-      monthlySpend: computeMonthlySpend(
-        fuelRows,
-        new Date(Math.min(now.getTime(), rangeEndDate.getTime()))
-      ),
-      previous: this.previousWindowStats(prevFuelRows, rangeStartDate, convert),
-      distance,
-      monthlyConsumption: this.buildMonthlyConsumption(fuelRowsByVehicle, convert),
-      gasPriceHistory: buildGasPriceHistory(fuelRows, isFillup, convert.volume, convert.calendar),
-      fillupsByVehicle: buildTotalsByVehicle(fuelRows, vehicleNameMap, isFillup, convert.volume),
-      chargingByVehicle: buildTotalsByVehicle(fuelRows, vehicleNameMap, isChargeSession),
-      fillupCostByVehicle: buildFillupCostByVehicle(fuelRows, vehicleNameMap, convert.calendar),
-      odometerProgression: this.buildOdometerProgression(
-        fuelRows,
-        vehicleNameMap,
-        convert.calendar
-      ),
-      costPerDistance: buildCostPerDistanceChart(fuelRowsByVehicle, vehicleNameMap, convert),
-      charging: this.buildChargingStats(fuelRows, fuelRowsByVehicle, prevYearAgg, convert, {
-        inCurrentMonth,
-        inPrevMonth,
-      }),
-    };
-  }
-
-  private previousWindowStats(
-    prevFuelRows: FuelExpenseRow[],
-    prevEnd: Date,
-    convert: FleetUnitConverter
-  ): FuelStatsData['previous'] {
-    const byVehicle = sortByVehicleThenDate(prevFuelRows);
-    return {
-      costPerDistance: this.costPerDistance(prevFuelRows, convert),
-      monthlySpend: computeMonthlySpend(prevFuelRows, prevEnd),
-      avgEfficiency: this.computeAverageEfficiency(byVehicle, convert),
-      chargeAvgEfficiency: this.computeAverageEfficiency(byVehicle, convert, true),
-    };
-  }
-
-  private buildChargingStats(
-    fuelRows: FuelExpenseRow[],
-    fuelRowsByVehicle: FuelExpenseRow[],
-    prevYearAgg: FuelAggregates,
-    convert: FleetUnitConverter,
-    months: {
-      inCurrentMonth: (r: FuelExpenseRow) => boolean;
-      inPrevMonth: (r: FuelExpenseRow) => boolean;
-    }
-  ): FuelStatsData['charging'] {
-    const sessions = fuelRows.filter(isChargeSession);
-    const energyOf = (rows: FuelExpenseRow[]) => rows.reduce((s, r) => s + (r.volume ?? 0), 0);
-    const totalEnergy = energyOf(sessions);
-    const totalCost = sessions.reduce((s, r) => s + r.expenseAmount, 0);
-
-    const efficiencyValues = Array.from(
-      this.efficiencyIntervals(fuelRowsByVehicle, convert, true),
-      (interval) => interval.distance / interval.energy
-    );
-
-    return {
-      sessions: {
-        currentYear: sessions.length,
-        previousYear: prevYearAgg.chargeCount,
-        currentMonth: sessions.filter(months.inCurrentMonth).length,
-        previousMonth: sessions.filter(months.inPrevMonth).length,
-      },
-      energy: {
-        currentYear: totalEnergy,
-        previousYear: prevYearAgg.chargeEnergy,
-        currentMonth: energyOf(sessions.filter(months.inCurrentMonth)),
-        previousMonth: energyOf(sessions.filter(months.inPrevMonth)),
-      },
-      efficiency: {
-        ...efficiencyRange(efficiencyValues),
-        avgEfficiency: this.computeAverageEfficiency(fuelRowsByVehicle, convert, true),
-      },
-      sessionDetails: {
-        avgEnergy: sessions.length > 0 ? totalEnergy / sessions.length : null,
-        minEnergy: sessions.length > 0 ? minOf(sessions.map((r) => r.volume as number)) : null,
-        maxEnergy: sessions.length > 0 ? maxOf(sessions.map((r) => r.volume as number)) : null,
-      },
-      averageCost: {
-        perSession: sessions.length > 0 ? totalCost / sessions.length : null,
-        perEnergyUnit: totalEnergy > 0 ? totalCost / totalEnergy : null,
-      },
-      priceHistory: buildGasPriceHistory(
-        fuelRows,
-        isChargeSession,
-        (value) => value,
-        convert.calendar
-      ),
-      byChargerType: buildChargingByChargerType(sessions),
-    };
   }
 
   async getFuelAdvanced(
@@ -1590,12 +957,12 @@ export class AnalyticsRepository {
         ]
       );
 
-      return this.buildFuelAdvancedFromData(
+      return buildFuelAdvancedFromData(
         fuelRows,
         sortByVehicleThenDate(fuelRows),
         allExpenses,
         vehicleNameMap,
-        this.fleetUnitConverter(vehicleUnitsMap, userUnits, zonedCalendar(timeZone))
+        fleetUnitConverter(vehicleUnitsMap, userUnits, zonedCalendar(timeZone))
       );
     } catch (error) {
       if (error instanceof ValidationError) throw error;
@@ -1607,24 +974,6 @@ export class AnalyticsRepository {
       });
       throw new DatabaseError('Failed to compute fuel advanced analytics', error);
     }
-  }
-
-  private buildFuelAdvancedFromData(
-    fuelRows: FuelExpenseRow[],
-    fuelRowsByVehicle: FuelExpenseRow[],
-    allExpenses: GeneralExpenseRow[],
-    vehicleNameMap: Map<string, string>,
-    convert: FleetUnitConverter
-  ): FuelAdvancedData {
-    const maintenanceRows = allExpenses.filter((e) => e.category === 'maintenance');
-    return {
-      maintenanceTimeline: buildMaintenanceTimeline(maintenanceRows, new Date(), vehicleNameMap),
-      seasonalEfficiency: this.buildSeasonalEfficiency(fuelRowsByVehicle, convert),
-      vehicleRadar: buildVehicleRadar(allExpenses, fuelRowsByVehicle, vehicleNameMap, convert),
-      dayOfWeekPatterns: this.buildDayOfWeekPatterns(fuelRows, convert),
-      monthlyCostHeatmap: buildMonthlyCostHeatmap(allExpenses, convert.calendar),
-      fillupIntervals: buildFillupIntervals(fuelRows),
-    };
   }
 
   async getCrossVehicle(
@@ -1644,7 +993,7 @@ export class AnalyticsRepository {
       ]);
       const { allExpenses, fuelRows } = window;
 
-      const convert = this.fleetUnitConverter(vehicleUnitsMap, userUnits, zonedCalendar(timeZone));
+      const convert = fleetUnitConverter(vehicleUnitsMap, userUnits, zonedCalendar(timeZone));
 
       const vehicleCosts = new Map<
         string,
@@ -1869,7 +1218,7 @@ export class AnalyticsRepository {
         this.getAllVehicleUnits(userId),
       ]);
       const fuelRows = allExpenses.filter((e) => e.category === 'fuel');
-      const scale = canonicalScale(this.vehicleUnitsFor(vehicleUnitsMap, vehicleId));
+      const scale = canonicalScale(vehicleUnitsFor(vehicleUnitsMap, vehicleId));
       return {
         maintenanceCosts: buildVehicleMaintenanceCosts(allExpenses, calendar),
         fuelEfficiencyAndCost: buildFuelEfficiencyAndCost(fuelRows, scale, calendar),
@@ -1935,8 +1284,8 @@ export class AnalyticsRepository {
 
       const fuelRowsByVehicle = sortByVehicleThenDate(fuelRows);
 
-      const convert = this.fleetUnitConverter(vehicleUnitsMap, userUnits, zonedCalendar(timeZone));
-      const avgEfficiency = this.computeAverageEfficiency(fuelRows, convert);
+      const convert = fleetUnitConverter(vehicleUnitsMap, userUnits, zonedCalendar(timeZone));
+      const avgEfficiency = computeAverageEfficiency(fuelRows, convert);
       const ytdSpending = yearToDateSpending(allExpenses, range, ytdStart);
       const fleetHealthScore =
         vehicleRows.length > 0
@@ -1947,12 +1296,12 @@ export class AnalyticsRepository {
         vehicleCount: vehicleRows.length,
         ytdSpending,
         avgEfficiency,
-        costPerDistance: this.costPerDistance(allExpenses, convert),
+        costPerDistance: fleetCostPerDistance(allExpenses, convert),
         fleetHealthScore,
         units: { ...userUnits },
       };
 
-      const fuelStats = this.buildFuelStatsFromData(
+      const fuelStats = buildFuelStatsFromData(
         fuelRows,
         fuelRowsByVehicle,
         vehicleNameMap,
@@ -1961,7 +1310,7 @@ export class AnalyticsRepository {
         prevFuelRows,
         convert
       );
-      const fuelAdvanced = this.buildFuelAdvancedFromData(
+      const fuelAdvanced = buildFuelAdvancedFromData(
         fuelRows,
         fuelRowsByVehicle,
         allExpenses,
