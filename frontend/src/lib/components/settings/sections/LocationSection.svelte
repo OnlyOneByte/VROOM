@@ -12,7 +12,7 @@
 	import SettingsPageHeader from '#lib/components/settings/SettingsPageHeader.svelte';
 	import SettingsLoaded from '#lib/components/settings/SettingsLoaded.svelte';
 	import LocationCard from '#lib/components/settings/cards/LocationCard.svelte';
-	import ModelProvidersCard from '#lib/components/settings/cards/ModelProvidersCard.svelte';
+	import FormProvidersCard from '#lib/components/settings/cards/FormProvidersCard.svelte';
 	import { createSettingsSaver } from '#lib/components/settings/settings-saver.svelte.ts';
 	import type { LocationSettingsUpdate } from '#lib/types/index.ts';
 
@@ -114,7 +114,7 @@
 				onDeleteAll={deleteAll}
 			/>
 			{#if authStore.user?.demo !== true}
-				<ModelProvidersCard domain="geo" />
+				<FormProvidersCard domain="geo" />
 			{/if}
 		</div>
 	{/snippet}

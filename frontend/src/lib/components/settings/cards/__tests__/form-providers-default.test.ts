@@ -28,7 +28,7 @@ vi.mock('#lib/stores/app.svelte.ts', () => ({
 	appStore: { showError: vi.fn(), showSuccess: (message: string) => showSuccess(message) }
 }));
 
-const ModelProvidersCard = (await import('../ModelProvidersCard.svelte')).default;
+const FormProvidersCard = (await import('../FormProvidersCard.svelte')).default;
 const { settingsStore } = await import('#lib/stores/settings.svelte.ts');
 
 function provider(id: string, displayName: string, createdAt: string, status = 'active') {
@@ -47,7 +47,7 @@ const OLDER = provider('llm-old', 'Work Claude', '2026-01-01T00:00:00.000Z');
 const NEWER = provider('llm-new', 'Home Claude', '2026-02-01T00:00:00.000Z');
 
 async function mount(domain: 'llm' | 'vlm' = 'llm') {
-	render(ModelProvidersCard, { props: { domain } });
+	render(FormProvidersCard, { props: { domain } });
 	await screen.findByTestId(`${domain}-add-provider`);
 }
 

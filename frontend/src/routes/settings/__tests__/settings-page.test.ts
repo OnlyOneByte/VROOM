@@ -70,7 +70,7 @@ vi.mock('#lib/components/settings/cards/CalendarFeedCard.svelte', async () => ({
 	default: (await import('./MovedCardStub.svelte')).default
 }));
 vi.mock('#lib/components/settings/cards/StorageProvidersCard.svelte', stub);
-vi.mock('#lib/components/settings/cards/ModelProvidersCard.svelte', stub);
+vi.mock('#lib/components/settings/cards/FormProvidersCard.svelte', stub);
 vi.mock('#lib/components/settings/storage-provider/backup/BackupDialog.svelte', stub);
 vi.mock('#lib/components/settings/storage-provider/backup/RestoreDialog.svelte', stub);
 

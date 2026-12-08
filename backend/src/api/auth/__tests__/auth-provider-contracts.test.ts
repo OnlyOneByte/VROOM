@@ -1,11 +1,8 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { CONFIG } from '../../../config';
 import { startFakeOidcIssuer } from '../../../test-helpers/fake-oidc-issuer';
-import {
-  type AuthContractSubject,
-  describeAuthContract,
-} from '../../../test-helpers/provider-contracts/auth';
-import { githubApp } from '../providers/github';
+import { describeAuthContract } from '../../../test-helpers/provider-contracts/auth';
+import { AUTH_SUBJECTS } from '../../../test-helpers/provider-contracts/auth-subjects';
 import { discoverOidc } from '../providers/oidc';
 import { AUTH_PROVIDERS, type NamedOidc, namedOidcProviders } from '../providers/registry';
 
@@ -45,36 +42,8 @@ afterAll(async () => {
 
 const json = (body: unknown) => Response.json(body);
 
-const SUBJECTS: Record<keyof typeof AUTH_PROVIDERS, Omit<AuthContractSubject, 'provider'>> = {
-  google: {
-    redirects: {
-      login: CONFIG.auth.googleLoginRedirectUri,
-      link: CONFIG.auth.googleLinkRedirectUri,
-    },
-    unverifiedResponses: () => [
-      json({ sub: 'g-1', email: 'someone@example.com', name: 'Someone', email_verified: false }),
-    ],
-  },
-  oidc: {
-    redirects: {
-      login: 'http://localhost:3001/api/v1/auth/callback/oidc',
-      link: 'http://localhost:3001/api/v1/auth/callback/link/oidc',
-    },
-    unverifiedResponses: () => [
-      json({ sub: 'oidc-1', email: 'someone@example.com', email_verified: false }),
-    ],
-  },
-  github: {
-    redirects: { login: githubApp.redirectUri, link: githubApp.linkRedirectUri },
-    unverifiedResponses: () => [
-      json({ id: 1, login: 'someone', name: null, email: null, avatar_url: '' }),
-      json([{ email: 'someone@example.com', primary: true, verified: false, visibility: null }]),
-    ],
-  },
-};
-
 for (const [id, descriptor] of Object.entries(AUTH_PROVIDERS)) {
-  const subject = SUBJECTS[id as keyof typeof AUTH_PROVIDERS];
+  const subject = AUTH_SUBJECTS[id as keyof typeof AUTH_PROVIDERS];
   describeAuthContract(id, { provider: descriptor.create(), ...subject });
 }
 
@@ -91,6 +60,6 @@ describeAuthContract('keycloak (a named OIDC provider)', {
 
 describe('auth contract coverage', () => {
   test('every auth provider runs the auth contract', () => {
-    expect(Object.keys(SUBJECTS).sort()).toEqual(Object.keys(AUTH_PROVIDERS).sort());
+    expect(Object.keys(AUTH_SUBJECTS).sort()).toEqual(Object.keys(AUTH_PROVIDERS).sort());
   });
 });

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/svelte';
 
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
-vi.mock('#lib/components/settings/cards/ModelProvidersCard.svelte', async () => ({
+vi.mock('#lib/components/settings/cards/FormProvidersCard.svelte', async () => ({
 	default: (await import('./SettingsChildStub.svelte')).default
 }));
 

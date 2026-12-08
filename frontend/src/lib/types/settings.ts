@@ -1,3 +1,5 @@
+import type { FormCapability } from '#lib/stores/provider-catalog.svelte.ts';
+
 export type VolumeUnit = 'gallons_us' | 'gallons_uk' | 'liters';
 export type ChargeUnit = 'kwh';
 export type DistanceUnit = 'miles' | 'kilometers';
@@ -134,7 +136,7 @@ export interface UserSettings {
 	lastSyncDate?: string;
 	storageConfig?: StorageConfig;
 	backupConfig?: BackupConfig;
-	providerDefaults?: Partial<Record<'ai.llm' | 'ai.vision' | 'geo', string | null>>;
+	providerDefaults?: Partial<Record<FormCapability, string | null>>;
 	communityStatsOptIn?: boolean;
 	communityStatsConsentedAt?: string | null;
 	communityRegion?: string | null;

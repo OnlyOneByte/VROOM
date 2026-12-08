@@ -15,7 +15,7 @@ vi.mock('#lib/services/provider-api.ts', () => ({
 	}
 }));
 
-const ModelProvidersCard = (await import('../ModelProvidersCard.svelte')).default;
+const FormProvidersCard = (await import('../FormProvidersCard.svelte')).default;
 
 const WORK_CLAUDE: UserProviderInfo = {
 	id: 'llm-1',
@@ -33,9 +33,9 @@ beforeEach(() => {
 	deleteProvider.mockClear();
 });
 
-describe('ModelProvidersCard delete', () => {
+describe('FormProvidersCard delete', () => {
 	test('asks before deleting and names what is lost', async () => {
-		render(ModelProvidersCard, { props: { domain: 'llm' } });
+		render(FormProvidersCard, { props: { domain: 'llm' } });
 
 		await fireEvent.click(await screen.findByRole('button', { name: 'Delete Work Claude' }));
 
@@ -54,7 +54,7 @@ describe('ModelProvidersCard delete', () => {
 		getProviders.mockResolvedValue([
 			{ ...WORK_CLAUDE, id: 'llm-2', providerType: 'ollama', displayName: 'Home Ollama' }
 		]);
-		render(ModelProvidersCard, { props: { domain: 'llm' } });
+		render(FormProvidersCard, { props: { domain: 'llm' } });
 
 		await fireEvent.click(await screen.findByRole('button', { name: 'Delete Home Ollama' }));
 
@@ -65,7 +65,7 @@ describe('ModelProvidersCard delete', () => {
 
 	test('a failed delete keeps the dialog open so the user can retry', async () => {
 		deleteProvider.mockRejectedValueOnce(new Error('boom'));
-		render(ModelProvidersCard, { props: { domain: 'llm' } });
+		render(FormProvidersCard, { props: { domain: 'llm' } });
 
 		await fireEvent.click(await screen.findByRole('button', { name: 'Delete Work Claude' }));
 		await fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
@@ -77,7 +77,7 @@ describe('ModelProvidersCard delete', () => {
 	});
 
 	test('Cancel keeps the provider', async () => {
-		render(ModelProvidersCard, { props: { domain: 'llm' } });
+		render(FormProvidersCard, { props: { domain: 'llm' } });
 
 		await fireEvent.click(await screen.findByRole('button', { name: 'Delete Work Claude' }));
 		await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
