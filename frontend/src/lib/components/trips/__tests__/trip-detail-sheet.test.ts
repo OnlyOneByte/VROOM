@@ -32,8 +32,8 @@ const TRIP: Trip = {
 	endLatE6: 47_620_000,
 	endLngE6: -122_350_000,
 	gpsDistanceM: 64_374,
-	startedAt: '2026-11-10T09:00:00.000Z',
-	endedAt: '2026-11-10T10:30:00.000Z',
+	startedAt: new Date(2026, 10, 10, 9).toISOString(),
+	endedAt: new Date(2026, 10, 10, 10, 30).toISOString(),
 	createdAt: '2026-11-10T10:30:00.000Z',
 	updatedAt: '2026-11-10T10:30:00.000Z'
 };
@@ -129,6 +129,21 @@ describe('trip detail', () => {
 		await screen.findByTestId('trip-expenses');
 		const params = expenses.mock.calls[0]?.[1] as { startDate: string; endDate: string };
 		expect(params.endDate > params.startDate).toBe(true);
+		expect(screen.getByText('Expenses on the days of this trip')).toBeInTheDocument();
+		expect(screen.queryByText('Expenses on the day of this trip')).toBeNull();
+	});
+
+	test('an overnight trip with no expenses says so for those days', async () => {
+		expenses.mockResolvedValue(page([]));
+		show({ trip: { ...TRIP, endedAt: '2026-11-12T10:30:00.000Z' } });
+		expect(await screen.findByText('No expenses on this car on those days.')).toBeInTheDocument();
+	});
+
+	test('a one-day trip with no expenses says that day', async () => {
+		expenses.mockResolvedValue(page([]));
+		show();
+		expect(await screen.findByText('No expenses on this car that day.')).toBeInTheDocument();
+		expect(screen.getByText('Expenses on the day of this trip')).toBeInTheDocument();
 	});
 
 	test('a trip logged by hand looks up expenses on its day', async () => {
