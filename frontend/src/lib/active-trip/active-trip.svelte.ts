@@ -111,6 +111,7 @@ function createActiveTrip() {
 	let resumePending = false;
 	let probed = false;
 	let adding: Promise<unknown> = Promise.resolve();
+	let clears = 0;
 	const exact = new SvelteMap<string, GeoPoint>();
 	let trail = $state<GeoPoint[]>([]);
 	let detourM = $state(0);
@@ -320,13 +321,14 @@ function createActiveTrip() {
 	interface PointTarget {
 		queue: TripQueueStore;
 		clientId: string;
+		clears: number;
 	}
 
 	const targetNow = (): PointTarget | null =>
-		store && trip ? { queue: store, clientId: trip.clientId } : null;
+		store && trip ? { queue: store, clientId: trip.clientId, clears } : null;
 
 	const stillTarget = (target: PointTarget) =>
-		target.queue === store && trip?.clientId === target.clientId;
+		target.queue === store && trip?.clientId === target.clientId && target.clears === clears;
 
 	function addPoint(
 		target: PointTarget | null,
@@ -712,6 +714,7 @@ function createActiveTrip() {
 		async clearLocations(account: string, labels: boolean): Promise<boolean> {
 			if (!hasTripQueueDb()) return true;
 			try {
+				clears++;
 				await flushing?.catch(() => undefined);
 				const queue = store && owner === account ? store : tripQueueStore(account);
 				const next = await withQueueLock(() =>
