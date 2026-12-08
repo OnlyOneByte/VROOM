@@ -42,9 +42,20 @@ describe('routeSketch', () => {
 		]);
 	});
 
-	test('a resume at the spot where recording stopped dashes the next leg', () => {
+	test('a resume at the spot where recording stopped leaves the next, live leg solid', () => {
 		const sketch = routeSketch([at(0, 0), at(0, 10), at(0, 10, 'resume'), at(0, 20)], 100, 100, 0);
-		expect(sketch?.segments.map(s => s.dashed)).toEqual([false, true]);
+		expect(sketch?.segments).toEqual([{ d: 'M0 50 L50 50 L100 50', dashed: false }]);
+	});
+
+	test('a route across the 180° meridian is drawn as the short way round', () => {
+		const across = routeSketch(
+			[at(0, 179_999_000), at(0, -179_999_000), at(1000, -179_998_000)],
+			100,
+			100,
+			0
+		);
+		const shifted = routeSketch([at(0, -1000), at(0, 1000), at(1000, 2000)], 100, 100, 0);
+		expect(across).toEqual(shifted);
 	});
 
 	test('drops repeated points so a parked car is one dot', () => {

@@ -15,6 +15,8 @@ export interface RouteSketch {
 	end: { x: number; y: number };
 }
 
+const FULL_TURN_E6 = 360_000_000;
+
 const round = (value: number) => Math.round(value * 10) / 10;
 
 export function routeSketch(
@@ -24,20 +26,19 @@ export function routeSketch(
 	pad = 12
 ): RouteSketch | null {
 	const path: SketchPoint[] = [];
-	let resumed = false;
 	for (const point of points) {
 		const previous = path.at(-1);
-		resumed ||= point.kind === 'resume';
 		if (previous && previous.latE6 === point.latE6 && previous.lngE6 === point.lngE6) continue;
-		path.push(previous && resumed ? { ...point, kind: 'resume' } : point);
-		resumed = false;
+		path.push(point);
 	}
 	const [first] = path;
 	const last = path.at(-1);
 	if (!first || !last || path.length < 2) return null;
 	const midLat = path.reduce((sum, p) => sum + p.latE6, 0) / path.length / 1_000_000;
 	const squeeze = Math.cos((midLat * Math.PI) / 180);
-	const xs = path.map(p => p.lngE6 * squeeze);
+	const unwrap = (lngE6: number) =>
+		lngE6 + FULL_TURN_E6 * Math.round((first.lngE6 - lngE6) / FULL_TURN_E6);
+	const xs = path.map(p => unwrap(p.lngE6) * squeeze);
 	const ys = path.map(p => p.latE6);
 	const minX = Math.min(...xs);
 	const minY = Math.min(...ys);
