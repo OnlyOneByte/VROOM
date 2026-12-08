@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { RefreshCw, WifiOff } from '@lucide/svelte';
+	import { WifiOff } from '@lucide/svelte';
 	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
@@ -38,10 +38,7 @@
 			Showing what this device saved {savedWhen}. It updates once you're connected again.
 		</p>
 		{#if onlineStatus.current}
-			<Button variant="outline" size="sm" class="mt-2 h-10" onclick={onRetry}>
-				<RefreshCw class="h-4 w-4" />
-				Try again
-			</Button>
+			<Button variant="outline" size="sm" class="mt-2 h-10" onclick={onRetry}>Try again</Button>
 		{/if}
 	</AlertDescription>
 </Alert>

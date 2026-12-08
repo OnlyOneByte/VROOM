@@ -84,6 +84,16 @@ export function loadRead(owner: string, url: string): Promise<CachedRead | undef
 	});
 }
 
+const canStore = (url: string) => typeof indexedDB !== 'undefined' && isCachedRead(url);
+
+export async function keepRead(owner: string, url: string, body: unknown): Promise<void> {
+	if (canStore(url)) await saveRead(owner, url, body);
+}
+
+export async function savedRead(owner: string, url: string): Promise<CachedRead | undefined> {
+	return canStore(url) ? loadRead(owner, url) : undefined;
+}
+
 export function clearReadCache(owner: string): Promise<void> {
 	return inStore<void>('readwrite', store => {
 		store.delete(IDBKeyRange.bound([owner], [owner, []]));

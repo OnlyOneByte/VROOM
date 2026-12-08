@@ -1,7 +1,26 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { E2E_USER, VEHICLE_CAMRY, addSessionCookie, mockApi } from './support/mock-api';
 
 const PREVIEW = process.env['E2E_TARGET'] === 'preview';
+
+function savedReads(page: Page): Promise<string[]> {
+	return page.evaluate(
+		() =>
+			new Promise<string[]>(resolve => {
+				const open = indexedDB.open('vroom_read_cache', 1);
+				open.onerror = () => resolve([]);
+				open.onsuccess = () => {
+					const db = open.result;
+					if (!db.objectStoreNames.contains('reads')) return resolve([]);
+					const keys = db.transaction('reads').objectStore('reads').getAllKeys();
+					keys.onsuccess = () => {
+						db.close();
+						resolve(keys.result.map(key => String((key as string[])[1])));
+					};
+				};
+			})
+	);
+}
 
 test.describe('Offline expense entry', () => {
 	test.beforeEach(async ({ page, context }) => {
@@ -153,6 +172,9 @@ test.describe('Opening the app offline', () => {
 		await page.goto('/expenses');
 		await expect(page.getByRole('heading', { name: 'Expenses', exact: true })).toBeVisible();
 		await expect(page.getByTestId('cached-data-notice')).toHaveCount(0);
+		await expect
+			.poll(async () => (await savedReads(page)).filter(url => /^\/(expenses|vehicles)\?/.test(url)))
+			.toEqual(expect.arrayContaining([expect.stringContaining('sortBy='), expect.stringContaining('archived=')]));
 
 		await context.route('**/api/v1/**', route => route.abort('internetdisconnected'));
 		await context.setOffline(true);

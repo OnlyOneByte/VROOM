@@ -93,14 +93,30 @@ describe('reads saved for offline use', () => {
 		await expect(app.apiClient.get('/vehicles')).rejects.toThrow();
 	});
 
-	test('a session that is not confirmed yet saves nothing', async () => {
+	test('a read made before the session is confirmed is saved once it is', async () => {
 		const app = await openApp();
 		app.setReadCacheOwner('user-a', false);
 		mockFetch.mockResolvedValueOnce(jsonResponse({ data: ['fresh'] }));
 		await app.apiClient.get('/vehicles');
 		await new Promise(resolve => setTimeout(resolve, 20));
+		expect(await app.cache.loadRead('user-a', '/vehicles')).toBeUndefined();
+
+		app.setReadCacheOwner('user-a');
+
+		expect(await savedBody('user-a', '/vehicles')).toEqual({ data: ['fresh'] });
+	});
+
+	test('a read made before the session turned out to be someone else is never saved', async () => {
+		const app = await openApp();
+		app.setReadCacheOwner('user-a', false);
+		mockFetch.mockResolvedValueOnce(jsonResponse({ data: ['theirs'] }));
+		await app.apiClient.get('/vehicles');
+
+		app.setReadCacheOwner('user-b');
+		await new Promise(resolve => setTimeout(resolve, 20));
 
 		expect(await app.cache.loadRead('user-a', '/vehicles')).toBeUndefined();
+		expect(await app.cache.loadRead('user-b', '/vehicles')).toBeUndefined();
 	});
 
 	test('reads outside the list are never saved', async () => {
