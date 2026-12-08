@@ -61,6 +61,7 @@ vi.mock('#lib/services/location-api.ts', () => ({
 import Page from '../+page.svelte';
 import { settingsStore } from '#lib/stores/settings.svelte.ts';
 import { authStore } from '#lib/stores/auth.svelte.ts';
+import { markLocationsCleared } from '#lib/location/location-cleared.ts';
 import { loadServerMessages } from '#lib/utils/error-handling.ts';
 
 await loadServerMessages();
@@ -575,7 +576,9 @@ describe('new odometer reading navigation', () => {
 describe('new odometer reading location', () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
 		authStore.clearUser();
+		localStorage.clear();
 	});
 
 	test('with location tags off there is no chip and no point is sent', async () => {
@@ -662,5 +665,41 @@ describe('new odometer reading location', () => {
 		expect(create.mock.calls[0]?.[1]).not.toHaveProperty('location');
 		expect(create.mock.calls[0]?.[1]).toMatchObject({ latE6: 47_606_200 });
 		vi.unstubAllGlobals();
+	});
+
+	test.each([
+		{ labels: true, place: undefined },
+		{ labels: false, place: 'Home' }
+	])('a pin picked before a delete (labels: $labels) is not sent', async ({ labels, place }) => {
+		vi.spyOn(settingsStore, 'settings', 'get').mockReturnValue({
+			locationEnabled: true,
+			locationPrecision: 'exact'
+		} as never);
+		vi.stubGlobal('navigator', {
+			...navigator,
+			geolocation: {
+				getCurrentPosition: (ok: (p: object) => void) =>
+					ok({ coords: { latitude: 47.6062, longitude: -122.3321, accuracy: 9 } })
+			}
+		});
+		authStore.setUser({
+			id: 'u1',
+			email: 'a@example.com',
+			displayName: 'A',
+			createdAt: '2026-01-01T00:00:00.000Z',
+			updatedAt: '2026-01-01T00:00:00.000Z'
+		});
+		places.mockResolvedValue([{ label: 'Home', distanceM: 10, uses: 4 }]);
+		mount();
+		await fireEvent.click(
+			await screen.findByRole('button', { name: 'Add location' }, { timeout: 5000 })
+		);
+		await fireEvent.click(await screen.findByRole('button', { name: /Home/ }));
+		markLocationsCleared('u1', labels);
+		await fireEvent.input(odometerInput(), { target: { value: '51000' } });
+		await save();
+		const sent = create.mock.calls[0]?.[1];
+		expect(sent).not.toHaveProperty('latE6');
+		expect(sent?.location).toBe(place);
 	});
 });

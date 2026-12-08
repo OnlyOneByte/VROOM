@@ -134,6 +134,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.useRealTimers();
 	cleanup();
 	notify.mockRestore();
 });
@@ -427,6 +428,27 @@ describe('trips page list', () => {
 		(formProps['onSaved'] as () => void)();
 		await settle();
 		expect(list).toHaveBeenCalledTimes(2);
+	});
+
+	test('the form is told when the trips it edits were fetched', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		const fetchedAt = new Date('2026-03-01T10:00:00Z').getTime();
+		vi.setSystemTime(fetchedAt);
+		list.mockImplementation(async () => {
+			vi.setSystemTime(Date.now() + 5000);
+			return tripPage([trip({ id: 't9' })]);
+		});
+		render(Page);
+		await settle();
+		vi.setSystemTime(fetchedAt + 60_000);
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit trip' }));
+		await waitFor(() => expect(formProps['open']).toBe(true));
+		expect(formProps['listedAt']).toBe(fetchedAt);
+
+		vi.setSystemTime(fetchedAt + 120_000);
+		(formProps['onSaved'] as () => void)();
+		await settle();
+		expect(formProps['listedAt']).toBe(fetchedAt + 120_000);
 	});
 });
 
