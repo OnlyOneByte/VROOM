@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import type { LocationFix, LocationFixError } from '#lib/location/position.ts';
-import type { CheckinPoint } from '#lib/services/active-trip-api.ts';
+import type { CheckinPoint, EndTripRequest } from '#lib/services/active-trip-api.ts';
 import { pathLengthM } from '../geo.ts';
 import type { LocalTrip, TripQueueStore } from '../trip-queue.ts';
 import { auth } from './auth-fixture.svelte.ts';
@@ -343,7 +343,7 @@ describe('deleting location data in another tab', () => {
 			endPoint: near(100),
 			endExact: near(100)
 		});
-		const sent = api.end.mock.calls[0]?.[2] as Record<string, unknown>;
+		const sent = api.end.mock.calls[0]?.[2] as EndTripRequest;
 		expect(sent.endOdometer).toBe(1010);
 		for (const key of ['endLatE6', 'endLngE6', 'endLocation', 'gpsDistanceM']) {
 			expect(sent).not.toHaveProperty(key);
