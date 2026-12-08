@@ -1,4 +1,8 @@
+import { and, asc, eq, isNotNull } from 'drizzle-orm';
+import type { AsyncAppDatabase } from '../../db/async-sqlite';
+import { expenses, vehicles } from '../../db/schema';
 import { isElectricFuelType } from '../../db/types';
+import { DatabaseError, ValidationError } from '../../errors';
 import { DEFAULT_UNIT_PREFERENCES, type UnitPreferences } from '../../types';
 import {
   buildChargingByChargerType,
@@ -20,7 +24,9 @@ import {
   computeMpgAndCostPerMile,
   DAY_NAMES,
   efficiencyRange,
+  type FuelEfficiencyPoint,
   type FuelExpenseRow,
+  type FuelRow,
   type GeneralExpenseRow,
   isChargeSession,
   isFillup,
@@ -33,8 +39,10 @@ import {
   toMonthKey,
   UTC_CALENDAR,
   weekdayOf,
+  zonedCalendar,
 } from '../../utils/analytics-charts';
 import { maxOf, minOf } from '../../utils/calculations';
+import { logger } from '../../utils/logger';
 import {
   canonicalScale,
   convertDistance,
@@ -42,7 +50,8 @@ import {
   convertVolume,
   type UnitScale,
 } from '../../utils/unit-conversions';
-import { type DateRange, toDate } from './shared';
+import type { ReadableVehicle } from '../../utils/vehicle-access';
+import { type AnalyticsPreload, type DateRange, toDate, type VehicleFilter } from './shared';
 
 export function fuelAggregatesOf(rows: readonly FuelExpenseRow[]): FuelAggregates {
   const gasVolume = new Map<string, number>();
@@ -669,4 +678,174 @@ export function buildFuelAdvancedFromData(
     monthlyCostHeatmap: buildMonthlyCostHeatmap(allExpenses, convert.calendar),
     fillupIntervals: buildFillupIntervals(fuelRows),
   };
+}
+
+export function toVehicleFilter(vehicles: string | VehicleFilter): VehicleFilter {
+  return typeof vehicles === 'string' ? [vehicles] : vehicles;
+}
+
+export interface FuelLookups {
+  namesOf(
+    userId: string,
+    filter: VehicleFilter,
+    readable: readonly ReadableVehicle[] | undefined,
+    preload?: AnalyticsPreload
+  ): Promise<Map<string, string>>;
+  nameMap(userId: string, filter: VehicleFilter): Promise<Map<string, string>>;
+  fuelExpenses(userId: string, range: DateRange, filter: VehicleFilter): Promise<FuelExpenseRow[]>;
+  allExpenses(
+    userId: string,
+    range: DateRange,
+    filter: VehicleFilter,
+    hideFinancials: boolean
+  ): Promise<GeneralExpenseRow[]>;
+  userUnits(userId: string): Promise<UnitPreferences>;
+  userUnitsOf(userId: string, preload?: AnalyticsPreload): Promise<UnitPreferences>;
+  allVehicleUnits(userId: string): Promise<Map<string, UnitPreferences>>;
+  vehicleUnitsOf(
+    userId: string,
+    readable: readonly ReadableVehicle[] | undefined,
+    preload?: AnalyticsPreload
+  ): Promise<Map<string, UnitPreferences>>;
+}
+
+export class FuelAnalytics {
+  constructor(
+    private readonly db: AsyncAppDatabase,
+    private readonly lookups: FuelLookups
+  ) {}
+
+  async getFuelEfficiencyTrend(userId: string, vehicleId?: string): Promise<FuelEfficiencyPoint[]> {
+    try {
+      const conditions = [
+        eq(expenses.userId, userId),
+        eq(expenses.category, 'fuel'),
+        isNotNull(expenses.mileage),
+        isNotNull(expenses.volume),
+      ];
+      if (vehicleId) conditions.push(eq(expenses.vehicleId, vehicleId));
+      const rows = await this.db
+        .select({
+          vehicleId: expenses.vehicleId,
+          date: expenses.date,
+          mileage: expenses.mileage,
+          volume: expenses.volume,
+          fuelType: expenses.fuelType,
+          missedFillup: expenses.missedFillup,
+          vehicleType: vehicles.vehicleType,
+        })
+        .from(expenses)
+        .innerJoin(vehicles, eq(expenses.vehicleId, vehicles.id))
+        .where(and(...conditions))
+        .orderBy(
+          asc(expenses.vehicleId),
+          asc(expenses.date),
+          asc(expenses.mileage),
+          asc(expenses.id)
+        );
+      if (rows.length < 2) return [];
+      const vehicleUnitsMap = await this.lookups.allVehicleUnits(userId);
+      const points: FuelEfficiencyPoint[] = [];
+      for (const [current, previous] of sameEnergyPairs(rows)) {
+        const electricVehicle = current.vehicleType === 'electric';
+        if (isElectricFuelType(current.fuelType) !== electricVehicle) continue;
+        const scale = canonicalScale(vehicleUnitsFor(vehicleUnitsMap, current.vehicleId));
+        const point = computeEfficiencyPoint(current as FuelRow, previous as FuelRow, scale);
+        if (point) points.push(point);
+      }
+      return points;
+    } catch (error) {
+      logger.error('Failed to compute fuel efficiency trend', {
+        userId,
+        vehicleId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw new DatabaseError('Failed to compute fuel efficiency trend', error);
+    }
+  }
+
+  async getFuelStats(
+    userId: string,
+    range: DateRange,
+    vehicles?: string | VehicleFilter,
+    timeZone?: string,
+    preload?: AnalyticsPreload
+  ): Promise<FuelStatsData> {
+    const filter = toVehicleFilter(vehicles);
+    try {
+      const prevRange: DateRange = {
+        start: range.start - (range.end - range.start),
+        end: range.start,
+      };
+      const [vehicleNameMap, bothRanges, userUnits, vehicleUnitsMap] = await Promise.all([
+        this.lookups.namesOf(userId, filter, undefined, preload),
+        this.lookups.fuelExpenses(userId, { start: prevRange.start, end: range.end }, filter),
+        this.lookups.userUnitsOf(userId, preload),
+        this.lookups.vehicleUnitsOf(userId, undefined, preload),
+      ]);
+      const startsAt = range.start * 1000;
+      const fuelRows = bothRanges.filter((r) => toDate(r.date as Date).getTime() >= startsAt);
+      const prevFuelRows = bothRanges.filter((r) => toDate(r.date as Date).getTime() < startsAt);
+      const prevYearAgg = fuelAggregatesOf(prevFuelRows);
+
+      const fuelRowsByVehicle = sortByVehicleThenDate(fuelRows);
+
+      return buildFuelStatsFromData(
+        fuelRows,
+        fuelRowsByVehicle,
+        vehicleNameMap,
+        range,
+        prevYearAgg,
+        prevFuelRows,
+        fleetUnitConverter(vehicleUnitsMap, userUnits, zonedCalendar(timeZone))
+      );
+    } catch (error) {
+      if (error instanceof ValidationError) throw error;
+      logger.error('Failed to compute fuel stats', {
+        userId,
+        range,
+        vehicles,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw new DatabaseError('Failed to compute fuel stats', error);
+    }
+  }
+
+  async getFuelAdvanced(
+    userId: string,
+    range: DateRange,
+    vehicles?: string | VehicleFilter,
+    timeZone?: string,
+    hideFinancials = false
+  ): Promise<FuelAdvancedData> {
+    const filter = toVehicleFilter(vehicles);
+    try {
+      const [vehicleNameMap, fuelRows, allExpenses, userUnits, vehicleUnitsMap] = await Promise.all(
+        [
+          this.lookups.nameMap(userId, filter),
+          this.lookups.fuelExpenses(userId, range, filter),
+          this.lookups.allExpenses(userId, range, filter, hideFinancials),
+          this.lookups.userUnits(userId),
+          this.lookups.allVehicleUnits(userId),
+        ]
+      );
+
+      return buildFuelAdvancedFromData(
+        fuelRows,
+        sortByVehicleThenDate(fuelRows),
+        allExpenses,
+        vehicleNameMap,
+        fleetUnitConverter(vehicleUnitsMap, userUnits, zonedCalendar(timeZone))
+      );
+    } catch (error) {
+      if (error instanceof ValidationError) throw error;
+      logger.error('Failed to compute fuel advanced analytics', {
+        userId,
+        range,
+        vehicles,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw new DatabaseError('Failed to compute fuel advanced analytics', error);
+    }
+  }
 }

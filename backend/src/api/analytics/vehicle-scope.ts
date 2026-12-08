@@ -1,12 +1,35 @@
-import { type SQL, sql } from 'drizzle-orm';
+import { eq, inArray, type SQL, sql } from 'drizzle-orm';
 import { sqlFalse } from '../../db/dialect';
+import { expenses, type vehicles } from '../../db/schema';
 import {
   FINANCIAL_CATEGORIES,
   FINANCIAL_SOURCE_TYPES,
   type ReadableVehicle,
+  readableExpensesScope,
 } from '../../utils/vehicle-access';
+import type { VehicleFilter } from './shared';
 
 type Alias = 'e' | 'x' | 't';
+
+export function vehicleFilterCondition(
+  column: typeof expenses.vehicleId | typeof vehicles.id,
+  filter: VehicleFilter
+): SQL | undefined {
+  if (!filter) return undefined;
+  return filter.length > 0 ? inArray(column, [...filter]) : sqlFalse();
+}
+
+export function ownerScope(
+  userId: string,
+  filter: VehicleFilter,
+  readable: readonly ReadableVehicle[] | undefined
+): SQL[] {
+  if (readable) return [readableExpensesScope(readable)];
+  const vehicleCondition = vehicleFilterCondition(expenses.vehicleId, filter);
+  return vehicleCondition
+    ? [eq(expenses.userId, userId), vehicleCondition]
+    : [eq(expenses.userId, userId)];
+}
 
 export function vehicleName(v: {
   year: number;
