@@ -10,16 +10,16 @@ vi.mock('#lib/services/provider-api.ts', () => ({
 	}
 }));
 
-vi.mock('../ModelProviderDialog.svelte', () => {
+vi.mock('../FormProviderDialog.svelte', () => {
 	throw new Error('chunk failed to load');
 });
 
-const ModelProvidersCard = (await import('../ModelProvidersCard.svelte')).default;
+const FormProvidersCard = (await import('../FormProvidersCard.svelte')).default;
 
-describe('ModelProvidersCard provider form', () => {
+describe('FormProvidersCard provider form', () => {
 	test('a form that fails to load says so instead of doing nothing', async () => {
 		appStore.clearNotifications();
-		render(ModelProvidersCard, { props: { domain: 'llm' } });
+		render(FormProvidersCard, { props: { domain: 'llm' } });
 
 		await fireEvent.click(await screen.findByTestId('llm-add-provider'));
 

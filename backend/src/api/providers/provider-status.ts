@@ -14,6 +14,7 @@ import {
   ProviderConfigError,
 } from './domains/storage/storage-provider';
 import { VISION_PROVIDERS } from './domains/vlm/registry';
+import type { ProviderDomain } from './kinds';
 
 export type HealthCode =
   | 'auth'
@@ -108,19 +109,32 @@ export const HEALTH_CHECK_IMAGE = {
   mimeType: 'image/png',
 };
 
-async function runCheck(row: UserProvider): Promise<HealthResult> {
-  if (row.domain === 'storage') {
-    const healthy = await (
-      await getStorageProviderRegistry().createProviderInstance(row)
-    ).healthCheck();
-    return healthy ? { ok: true, message: 'Connected' } : healthFailure('unreachable');
-  }
-  if (row.domain === 'geo') {
-    const { provider } = await getGeoProvider(row);
-    await provider.reverse({ ...HEALTH_CHECK_POINT, lang: 'en', limit: 1 });
-    return { ok: true, message: 'Connected' };
-  }
-  return row.domain === 'vlm' ? checkVision(row) : checkAssistant(row);
+const HEALTH_CHECKS: Record<ProviderDomain, (row: UserProvider) => Promise<HealthResult>> = {
+  storage: checkStorage,
+  auth: async () => healthFailure('config'),
+  llm: checkAssistant,
+  vlm: checkVision,
+  geo: checkGeo,
+};
+
+function runCheck(row: UserProvider): Promise<HealthResult> {
+  const check = Object.hasOwn(HEALTH_CHECKS, row.domain)
+    ? HEALTH_CHECKS[row.domain as ProviderDomain]
+    : undefined;
+  return check ? check(row) : Promise.resolve(healthFailure('config'));
+}
+
+async function checkStorage(row: UserProvider): Promise<HealthResult> {
+  const healthy = await (
+    await getStorageProviderRegistry().createProviderInstance(row)
+  ).healthCheck();
+  return healthy ? { ok: true, message: 'Connected' } : healthFailure('unreachable');
+}
+
+async function checkGeo(row: UserProvider): Promise<HealthResult> {
+  const { provider } = await getGeoProvider(row);
+  await provider.reverse({ ...HEALTH_CHECK_POINT, lang: 'en', limit: 1 });
+  return { ok: true, message: 'Connected' };
 }
 
 const connectedIf = (answered: boolean): HealthResult =>

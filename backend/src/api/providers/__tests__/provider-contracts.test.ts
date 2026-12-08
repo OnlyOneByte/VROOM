@@ -10,6 +10,7 @@ import {
 } from '../../../test-helpers/fake-google-photos-client';
 import { startFakeWebDav } from '../../../test-helpers/fake-webdav-server';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
+import { AUTH_SUBJECTS } from '../../../test-helpers/provider-contracts/auth-subjects';
 import { describeDescriptorContract } from '../../../test-helpers/provider-contracts/descriptor';
 import {
   describeGeoContract,
@@ -31,7 +32,7 @@ import { IMPORT_FORMATS, IMPORT_PROVIDERS } from '../../expenses/import-mapping-
 import { backupStrategyRegistry } from '../../sync/backup-strategy-registry';
 import '../../sync/init';
 import { ALLOW_PRIVATE } from '../../../utils/outbound-url';
-import type { AnyProviderDescriptor } from '../descriptor';
+import type { Capability } from '../descriptor';
 import { GEO_PROVIDERS } from '../domains/geo/registry';
 import type { LlmProvider } from '../domains/llm/llm-provider';
 import { getLlmProvider, LLM_PROVIDERS } from '../domains/llm/registry';
@@ -49,6 +50,8 @@ import { WebDavProvider } from '../domains/storage/webdav-provider';
 import { stopLocalOcr } from '../domains/vlm/local-ocr';
 import { BUILTIN_VISION_PROVIDERS, VISION_PROVIDERS } from '../domains/vlm/registry';
 import type { VlmProvider } from '../domains/vlm/vlm-provider';
+import { PROVIDER_KINDS } from '../kinds';
+import { PROVIDER_REGISTRIES } from '../registries';
 import { GoogleDriveService } from '../services/google-drive-service';
 import { GooglePhotosService } from '../services/google-photos-service';
 
@@ -259,11 +262,14 @@ for (const [id, subject] of Object.entries(LLM_SUBJECTS)) {
 for (const [id, subject] of Object.entries(VISION_SUBJECTS)) {
   describeModelContract(`ai.vision/${id}`, subject);
 }
-describeOcrContract(
-  'ai.vision/local-ocr',
-  BUILTIN_VISION_PROVIDERS['local-ocr'].create,
-  stopLocalOcr
-);
+const OCR_SUBJECTS: Record<keyof typeof BUILTIN_VISION_PROVIDERS, () => Promise<void>> = {
+  'local-ocr': stopLocalOcr,
+};
+
+for (const [id, stop] of Object.entries(OCR_SUBJECTS)) {
+  const builtin = BUILTIN_VISION_PROVIDERS[id as keyof typeof BUILTIN_VISION_PROVIDERS];
+  describeOcrContract(`ai.vision/${id}`, builtin.create, stop);
+}
 
 const GEO_SUBJECTS: Record<keyof typeof GEO_PROVIDERS, GeoContractSubject> = {
   nominatim: {
@@ -303,17 +309,8 @@ for (const [id, subject] of Object.entries(GEO_SUBJECTS)) {
   describeGeoContract(`geo/${id}`, subject);
 }
 
-const REGISTRIES: Record<string, Record<string, AnyProviderDescriptor>> = {
-  auth: AUTH_PROVIDERS,
-  import: IMPORT_PROVIDERS,
-  storage: STORAGE_PROVIDERS,
-  'ai.llm': LLM_PROVIDERS,
-  'ai.vision': { ...VISION_PROVIDERS, ...BUILTIN_VISION_PROVIDERS },
-  geo: GEO_PROVIDERS,
-};
-
-for (const [capability, table] of Object.entries(REGISTRIES)) {
-  for (const [id, descriptor] of Object.entries(table)) {
+for (const [capability, { descriptors }] of Object.entries(PROVIDER_REGISTRIES)) {
+  for (const [id, descriptor] of Object.entries(descriptors)) {
     describeDescriptorContract(`${capability}/${id}`, descriptor);
   }
 }
@@ -399,6 +396,27 @@ for (const format of IMPORT_FORMATS) {
 }
 
 describe('provider contract coverage', () => {
+  const CAPABILITY_SUBJECTS: Record<Capability, string[]> = {
+    storage: [...Object.keys(IN_PROCESS_STORAGE), 's3'],
+    auth: Object.keys(AUTH_SUBJECTS),
+    'ai.llm': Object.keys(LLM_SUBJECTS),
+    'ai.vision': [...Object.keys(VISION_SUBJECTS), ...Object.keys(OCR_SUBJECTS)],
+    import: Object.keys(IMPORT_SUBJECTS),
+    geo: Object.keys(GEO_SUBJECTS),
+  };
+
+  const vendorIds = (capability: Capability) =>
+    Object.keys(
+      capability === 'auth' ? AUTH_PROVIDERS : PROVIDER_REGISTRIES[capability].descriptors
+    ).sort();
+
+  test.each(Object.keys(PROVIDER_KINDS) as Capability[])(
+    'every %s vendor has a capability contract subject',
+    (capability) => {
+      expect(CAPABILITY_SUBJECTS[capability].sort()).toEqual(vendorIds(capability));
+    }
+  );
+
   test('every storage, assistant, receipt-reading and import provider runs its capability contract', () => {
     expect([...Object.keys(IN_PROCESS_STORAGE), 's3'].sort()).toEqual(
       Object.keys(STORAGE_PROVIDERS).sort()
