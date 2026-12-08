@@ -32,19 +32,10 @@ function lastKnownUser(): User | null {
 
 const PENDING_SIGN_OUT_KEY = 'vroom_pending_sign_out';
 
-function setPendingSignOut(pending: boolean): void {
-	if (!browser) return;
+function pendingSignOut(next?: boolean): boolean {
 	try {
-		if (pending) localStorage.setItem(PENDING_SIGN_OUT_KEY, '1');
-		else localStorage.removeItem(PENDING_SIGN_OUT_KEY);
-	} catch (error) {
-		if (import.meta.env.DEV) console.warn('Failed to remember the pending sign-out:', error);
-	}
-}
-
-function hasPendingSignOut(): boolean {
-	if (!browser) return false;
-	try {
+		if (next) localStorage.setItem(PENDING_SIGN_OUT_KEY, '1');
+		else if (next === false) localStorage.removeItem(PENDING_SIGN_OUT_KEY);
 		return localStorage.getItem(PENDING_SIGN_OUT_KEY) !== null;
 	} catch {
 		return false;
@@ -56,12 +47,12 @@ function isSignedOutResponse(error: unknown): boolean {
 }
 
 async function endServerSession(pushEndpoint: string | null): Promise<void> {
-	setPendingSignOut(true);
+	pendingSignOut(true);
 	try {
 		await apiClient.post('/auth/logout', pushEndpoint ? { pushEndpoint } : undefined);
-		setPendingSignOut(false);
+		pendingSignOut(false);
 	} catch (error) {
-		if (isSignedOutResponse(error)) setPendingSignOut(false);
+		if (isSignedOutResponse(error)) pendingSignOut(false);
 	}
 }
 
@@ -156,7 +147,7 @@ function createAuthStore() {
 		},
 
 		async initialize({ fromCache = false }: { fromCache?: boolean } = {}) {
-			if (hasPendingSignOut()) {
+			if (pendingSignOut()) {
 				await endServerSession(null);
 				signOut();
 				return;
@@ -209,7 +200,7 @@ function createAuthStore() {
 
 		loginWith(providerId: string) {
 			if (browser) {
-				setPendingSignOut(false);
+				pendingSignOut(false);
 				window.location.href = `${getApiBaseUrl()}/auth/login/${providerId}`;
 			}
 		},

@@ -3,14 +3,10 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { formatBytes } from '#lib/utils/formatters.ts';
 	import { keepDeviceData, readDeviceStorage, type DeviceStorage } from '#lib/utils/device-storage.ts';
-	import {
-		countUnsyncedItems,
-		queuedPhotoTotals,
-		type QueuedPhotoTotals
-	} from '#lib/utils/offline-storage.ts';
+	import { queuedPhotoTotals, type QueuedPhotoTotals } from '#lib/utils/offline-storage.ts';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
-	import { removeDeviceData } from '#lib/utils/device-data.ts';
+	import { countUnsyncedItems, removeDeviceData } from '#lib/utils/device-data.ts';
 
 	let storage = $state<DeviceStorage | null>(null);
 	let confirmOpen = $state(false);

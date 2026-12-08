@@ -18,8 +18,8 @@ async function signIn(owner: string) {
 	const storage = await import('../offline-storage');
 	storage.setOfflineQueueOwner(owner);
 	await storage.offlineQueueReady();
-	const { removeDeviceData, PAGE_CACHE } = await import('../device-data');
-	return { storage, removeDeviceData, PAGE_CACHE };
+	const data = await import('../device-data');
+	return { storage, data, removeDeviceData: data.removeDeviceData, PAGE_CACHE: data.PAGE_CACHE };
 }
 
 const deleteCache = vi.fn(async (_name: string) => true);
@@ -38,7 +38,7 @@ afterEach(() => {
 
 describe("removing this device's data", () => {
 	it('removes the saved pages, reads, vehicles, Back drafts, unsynced items and their photos', async () => {
-		const { storage, removeDeviceData, PAGE_CACHE } = await signIn('user-a');
+		const { storage, data, removeDeviceData, PAGE_CACHE } = await signIn('user-a');
 		await storage.addOfflineExpense(input, [photo(100)]);
 		localStorage.setItem('vroom_offline_vehicles:user-a', '[]');
 		sessionStorage.setItem(storage.BACK_DRAFTS_KEY, '{}');
@@ -50,18 +50,18 @@ describe("removing this device's data", () => {
 		expect(localStorage.getItem('vroom_offline_vehicles:user-a')).toBeNull();
 		expect(sessionStorage.getItem(storage.BACK_DRAFTS_KEY)).toBeNull();
 		expect(storage.loadOfflineExpenses()).toEqual([]);
-		expect(storage.countUnsyncedItems()).toBe(0);
+		expect(data.countUnsyncedItems()).toBe(0);
 		expect((await storage.queuedPhotoTotals()).count).toBe(0);
 	});
 
 	it('keeps the unsynced items and their photos when asked to, but not the Back drafts', async () => {
-		const { storage, removeDeviceData } = await signIn('user-a');
+		const { storage, data, removeDeviceData } = await signIn('user-a');
 		await storage.addOfflineExpense(input, [photo(100)]);
 		sessionStorage.setItem(storage.BACK_DRAFTS_KEY, '{}');
 
 		await removeDeviceData('user-a', { keepUnsynced: true });
 
-		expect(storage.countUnsyncedItems()).toBe(1);
+		expect(data.countUnsyncedItems()).toBe(1);
 		expect((await storage.queuedPhotoTotals()).count).toBe(1);
 		expect(sessionStorage.getItem(storage.BACK_DRAFTS_KEY)).toBeNull();
 	});
@@ -75,17 +75,17 @@ describe("removing this device's data", () => {
 		await removeDeviceData('user-a', { keepUnsynced: false });
 
 		const again = await signIn('user-b');
-		expect(again.storage.countUnsyncedItems()).toBe(1);
+		expect(again.data.countUnsyncedItems()).toBe(1);
 	});
 
 	it('still finishes when the browser has no page cache to clear', async () => {
 		vi.stubGlobal('caches', undefined);
-		const { storage, removeDeviceData } = await signIn('user-a');
+		const { storage, data, removeDeviceData } = await signIn('user-a');
 		await storage.addOfflineExpense(input, []);
 
 		await removeDeviceData('user-a', { keepUnsynced: false });
 
-		expect(storage.countUnsyncedItems()).toBe(0);
+		expect(data.countUnsyncedItems()).toBe(0);
 	});
 
 	it('clears the same page cache the service worker fills', async () => {

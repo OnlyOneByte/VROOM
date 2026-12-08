@@ -1,7 +1,7 @@
 import { mount, unmount } from 'svelte';
 import { authStore } from '#lib/stores/auth.svelte.ts';
 import { onlineStatus } from '#lib/stores/offline.svelte.ts';
-import { countUnsyncedItems } from '#lib/utils/offline-storage.ts';
+import { countUnsyncedItems } from '#lib/utils/device-data.ts';
 
 export type UnsyncedChoice = 'none' | 'keep' | 'remove' | 'cancel';
 export type UnsyncedPurpose = 'sign-out' | 'remove';

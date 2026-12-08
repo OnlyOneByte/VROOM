@@ -18,10 +18,10 @@ vi.mock('#lib/utils/device-storage.ts', () => ({
 	keepDeviceData: () => device.keep()
 }));
 vi.mock('#lib/utils/offline-storage.ts', () => ({
-	queuedPhotoTotals: () => device.photos(),
-	countUnsyncedItems: () => device.unsynced()
+	queuedPhotoTotals: () => device.photos()
 }));
 vi.mock('#lib/utils/device-data.ts', () => ({
+	countUnsyncedItems: () => device.unsynced(),
 	removeDeviceData: (owner: string, options: { keepUnsynced: boolean }) =>
 		device.remove(owner, options)
 }));

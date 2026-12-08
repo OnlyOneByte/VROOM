@@ -682,14 +682,10 @@ export async function removeOfflineExpense(id: string): Promise<void> {
 	}
 }
 
-export function countUnsyncedItems(): number {
-	return loadOfflineExpenses().filter(expense => !expense.synced).length + loadOfflineChanges().length;
-}
-
-export async function clearOfflineQueue(owner: string): Promise<boolean> {
-	if (!browser) return false;
+export async function takeOfflineQueue(owner: string): Promise<string[]> {
+	if (!browser) return [];
 	let removed: OutboxEntry[] = [];
-	const saved = await changeQueue(entries => {
+	await changeQueue(entries => {
 		removed = entries;
 		return entries.length > 0 ? [] : null;
 	}, owner);
@@ -698,9 +694,7 @@ export async function clearOfflineQueue(owner: string): Promise<boolean> {
 	} catch (error) {
 		if (import.meta.env.DEV) console.error('Failed to clear the offline queue:', error);
 	}
-	const photos = removed.flatMap(entry => createClientId(entry) ?? []);
-	await Promise.allSettled(photos.map(deletePendingPhotos));
-	return saved;
+	return removed.flatMap(entry => createClientId(entry) ?? []);
 }
 
 function createClientId(entry: OutboxEntry | undefined): string | undefined {

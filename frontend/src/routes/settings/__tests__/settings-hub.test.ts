@@ -221,14 +221,15 @@ describe('Settings hub', () => {
 		await settle();
 		const busy = screen.getByRole('button', { name: /Signing out/ });
 		expect(busy).toBeDisabled();
+		await vi.waitFor(() => expect(logout).toHaveBeenCalledOnce());
 		await fireEvent.click(busy);
 		expect(logout).toHaveBeenCalledOnce();
 		finish();
-		await settle();
 
-		await fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
-		await settle();
-		expect(showError).toHaveBeenCalledWith(expect.stringContaining("Couldn't sign out"));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+		await vi.waitFor(() =>
+			expect(showError).toHaveBeenCalledWith(expect.stringContaining("Couldn't sign out"))
+		);
 		logout.mockRestore();
 	});
 
