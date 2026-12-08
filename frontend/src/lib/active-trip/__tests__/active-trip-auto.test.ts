@@ -288,6 +288,97 @@ describe('deleting location data', () => {
 	});
 });
 
+describe('deleting location data in another tab', () => {
+	const civic = { id: 'car-1', name: 'Civic' } as never;
+	const otherTabClears = (labels: boolean) =>
+		localStorage.setItem('vroom-location-cleared:u1', JSON.stringify({ at: Date.now(), labels }));
+
+	beforeEach(() => localStorage.clear());
+	afterEach(() => localStorage.clear());
+
+	async function startFromSheet(clearWhileOpen: boolean) {
+		box.current = null;
+		const activeTrip = await started();
+		if (!clearWhileOpen) otherTabClears(false);
+		vi.setSystemTime(at(1));
+		activeTrip.openStart([civic]);
+		vi.setSystemTime(at(2));
+		if (clearWhileOpen) otherTabClears(false);
+		vi.setSystemTime(at(3));
+		api.start.mockResolvedValue({ id: 'd2' });
+		await activeTrip.start({
+			vehicle: civic,
+			startOdometer: 1000,
+			purpose: 'business',
+			startLocation: 'Home',
+			startPoint: near(0),
+			startExact: near(0)
+		});
+		return activeTrip;
+	}
+
+	test('a trip started from a sheet opened before the delete is saved without its location', async () => {
+		await startFromSheet(true);
+		expect(box.current?.points).toEqual([]);
+		expect(box.current?.startPoint).toBeUndefined();
+		expect(box.current?.startLocation).toBe('Home');
+	});
+
+	test('a start sheet opened after the delete keeps its location', async () => {
+		await startFromSheet(false);
+		expect(kinds()).toEqual(['start']);
+		expect(box.current?.startPoint).toEqual(BASE);
+	});
+
+	test('a trip ended from a sheet opened before the delete is sent without its location', async () => {
+		const activeTrip = await started();
+		activeTrip.endOpen = true;
+		vi.setSystemTime(at(1));
+		otherTabClears(true);
+		vi.setSystemTime(at(2));
+		api.end.mockResolvedValue({ id: 'd1' });
+		await activeTrip.end({
+			endOdometer: 1010,
+			endLocation: 'Office',
+			endPoint: near(100),
+			endExact: near(100)
+		});
+		const sent = api.end.mock.calls[0]?.[2] as Record<string, unknown>;
+		expect(sent.endOdometer).toBe(1010);
+		for (const key of ['endLatE6', 'endLngE6', 'endLocation', 'gpsDistanceM']) {
+			expect(sent).not.toHaveProperty(key);
+		}
+		const points = api.checkIn.mock.calls.flatMap(call => call[2] as CheckinPoint[]);
+		expect(points.map(p => p.kind)).not.toContain('end');
+	});
+
+	test('a delete in this tab leaves the mark other tabs check', async () => {
+		const activeTrip = await started();
+		vi.setSystemTime(at(4));
+		await activeTrip.clearLocations('u1', true);
+		expect(JSON.parse(localStorage.getItem('vroom-location-cleared:u1') ?? 'null')).toEqual({
+			at: at(4),
+			labels: true
+		});
+	});
+
+	test('a check-in still being saved when another tab deletes is dropped', async () => {
+		await started();
+		let open = () => {};
+		box.gate = new Promise<void>(resolve => (open = resolve));
+		vi.setSystemTime(at(5));
+		watch.onFix?.(near(9_300));
+		await settle();
+		vi.setSystemTime(at(6));
+		otherTabClears(false);
+		box.gate = null;
+		open();
+		await settle();
+		await settle();
+		expect(kinds()).toEqual(['start']);
+	});
+});
+
 describe('automatic check-ins', () => {
 	test('keep a point every 5 minutes or 1 km, only when the fix is accurate', async () => {
 		const activeTrip = await started();
