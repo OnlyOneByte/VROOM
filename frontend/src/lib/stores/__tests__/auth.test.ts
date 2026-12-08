@@ -183,13 +183,14 @@ describe('Auth Store', () => {
 	});
 
 	describe('loginWith', () => {
-		it('redirects to provider OAuth endpoint', () => {
-			authStore.loginWith('google');
+		it('redirects to provider OAuth endpoint', async () => {
+			await authStore.loginWith('google');
 			expect(mockLocation.href).toBe('/api/v1/auth/login/google');
+			expect(mockFetch).not.toHaveBeenCalled();
 		});
 
-		it('redirects to GitHub OAuth endpoint', () => {
-			authStore.loginWith('github');
+		it('redirects to GitHub OAuth endpoint', async () => {
+			await authStore.loginWith('github');
 			expect(mockLocation.href).toBe('/api/v1/auth/login/github');
 		});
 	});
@@ -289,12 +290,31 @@ describe('Auth Store', () => {
 			expect(localStorage.getItem(PENDING_SIGN_OUT)).toBeNull();
 		});
 
-		it('signing in again forgets a sign-out still waiting for the server', () => {
+		it('signing in again first ends the old session, then goes to the provider', async () => {
 			localStorage.setItem(PENDING_SIGN_OUT, '1');
+			mockFetch.mockResolvedValueOnce(mockApiResponse(null));
 
-			authStore.loginWith('google');
+			await authStore.loginWith('google');
 
+			expect(String(mockFetch.mock.calls[0]?.[0])).toContain('/auth/logout');
 			expect(localStorage.getItem(PENDING_SIGN_OUT)).toBeNull();
+			expect(mockLocation.href).toBe('/api/v1/auth/login/google');
+		});
+
+		it('a new session started after the old one is ended is not signed out on start', async () => {
+			localStorage.setItem(PENDING_SIGN_OUT, '1');
+			mockFetch.mockResolvedValueOnce(mockApiResponse(null));
+			await authStore.finishPendingSignOut();
+
+			mockFetch.mockClear();
+			mockFetch.mockResolvedValueOnce(
+				mockApiResponse({ user: mockUser, session: { expiresAt: '2099-01-01T00:00:00Z' } })
+			);
+			await authStore.initialize();
+
+			expect(authStore.isAuthenticated).toBe(true);
+			const urls = mockFetch.mock.calls.map(([url]) => String(url));
+			expect(urls.filter(url => url.includes('/auth/logout'))).toEqual([]);
 		});
 
 		it("turns this device's push off first and names its endpoint in the logout request", async () => {

@@ -6,7 +6,9 @@
 	import { queuedPhotoTotals, type QueuedPhotoTotals } from '#lib/utils/offline-storage.ts';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
-	import { countUnsyncedItems, removeDeviceData } from '#lib/utils/device-data.ts';
+	import { removeDeviceData } from '#lib/utils/device-data.ts';
+	import { appStore } from '#lib/stores/app.svelte.ts';
+	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 
 	let storage = $state<DeviceStorage | null>(null);
 	let confirmOpen = $state(false);
@@ -28,17 +30,17 @@
 
 	async function startRemove() {
 		removed = false;
-		if (countUnsyncedItems() === 0) {
-			confirmOpen = true;
-			return;
-		}
 		removing = true;
-		const { chooseForUnsynced } = await import('#lib/utils/sign-out.ts');
-		const choice = await chooseForUnsynced('remove').finally(() => {
+		try {
+			const { chooseForUnsynced } = await import('#lib/utils/sign-out.ts');
+			const choice = await chooseForUnsynced('remove');
+			if (choice === 'none') confirmOpen = true;
+			else if (choice !== 'cancel') await removeNow(choice === 'keep');
+		} catch (error) {
+			appStore.showError(`Couldn't remove this device's data. ${userFacingErrorMessage(error)}`);
+		} finally {
 			removing = false;
-		});
-		if (choice === 'none') confirmOpen = true;
-		else if (choice !== 'cancel') await removeNow(choice === 'keep');
+		}
 	}
 	let photos = $state<QueuedPhotoTotals>({ count: 0, bytes: 0 });
 	let asking = $state(false);

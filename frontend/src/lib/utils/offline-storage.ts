@@ -685,10 +685,11 @@ export async function removeOfflineExpense(id: string): Promise<void> {
 export async function takeOfflineQueue(owner: string): Promise<string[]> {
 	if (!browser) return [];
 	let removed: OutboxEntry[] = [];
-	await changeQueue(entries => {
+	const saved = await changeQueue(entries => {
 		removed = entries;
 		return entries.length > 0 ? [] : null;
 	}, owner);
+	if (!saved && removed.length > 0) return [];
 	try {
 		localStorage.removeItem(queueStorageKey(owner));
 	} catch (error) {

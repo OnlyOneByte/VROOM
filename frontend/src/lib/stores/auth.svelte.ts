@@ -56,6 +56,12 @@ async function endServerSession(pushEndpoint: string | null): Promise<void> {
 	}
 }
 
+async function finishPendingSignOut(): Promise<void> {
+	if (!pendingSignOut()) return;
+	await endServerSession(null);
+	pendingSignOut(false);
+}
+
 function createAuthStore() {
 	let user = $state<User | null>(null);
 	let isAuthenticated = $state(false);
@@ -198,11 +204,12 @@ function createAuthStore() {
 			return result.user;
 		},
 
-		loginWith(providerId: string) {
-			if (browser) {
-				pendingSignOut(false);
-				window.location.href = `${getApiBaseUrl()}/auth/login/${providerId}`;
-			}
+		finishPendingSignOut,
+
+		async loginWith(providerId: string): Promise<void> {
+			if (!browser) return;
+			await finishPendingSignOut();
+			window.location.href = `${getApiBaseUrl()}/auth/login/${providerId}`;
 		},
 
 		async refreshToken() {

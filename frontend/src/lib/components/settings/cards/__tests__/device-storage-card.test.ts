@@ -7,7 +7,6 @@ const { device } = vi.hoisted(() => ({
 		read: vi.fn<() => Promise<DeviceStorage>>(),
 		keep: vi.fn<() => Promise<boolean>>(),
 		photos: vi.fn<() => Promise<{ count: number; bytes: number }>>(),
-		unsynced: vi.fn(() => 0),
 		remove: vi.fn(async (_owner: string, _options: { keepUnsynced: boolean }) => {}),
 		choose: vi.fn(async (_purpose: string) => 'none')
 	}
@@ -21,7 +20,6 @@ vi.mock('#lib/utils/offline-storage.ts', () => ({
 	queuedPhotoTotals: () => device.photos()
 }));
 vi.mock('#lib/utils/device-data.ts', () => ({
-	countUnsyncedItems: () => device.unsynced(),
 	removeDeviceData: (owner: string, options: { keepUnsynced: boolean }) =>
 		device.remove(owner, options)
 }));
@@ -31,6 +29,8 @@ vi.mock('#lib/utils/sign-out.ts', () => ({
 vi.mock('#lib/stores/auth.svelte.ts', () => ({
 	authStore: { user: { id: 'u1' } }
 }));
+const showError = vi.hoisted(() => vi.fn());
+vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore: { showError } }));
 
 const DeviceStorageCard = (await import('../DeviceStorageCard.svelte')).default;
 const REMOVE = { name: "Remove this device's data" };
@@ -46,7 +46,6 @@ beforeEach(() => {
 	device.read.mockResolvedValue(reading());
 	device.keep.mockResolvedValue(true);
 	device.photos.mockResolvedValue({ count: 0, bytes: 0 });
-	device.unsynced.mockReturnValue(0);
 	device.choose.mockResolvedValue('none');
 });
 
@@ -141,7 +140,6 @@ describe("Remove this device's data", () => {
 		['keep', true],
 		['remove', false]
 	])('with unsynced items, the %s answer decides whether they stay', async (answer, keep) => {
-		device.unsynced.mockReturnValue(2);
 		device.choose.mockResolvedValue(answer);
 		render(DeviceStorageCard);
 
@@ -152,7 +150,6 @@ describe("Remove this device's data", () => {
 	});
 
 	test('with unsynced items, Cancel removes nothing', async () => {
-		device.unsynced.mockReturnValue(2);
 		device.choose.mockResolvedValue('cancel');
 		render(DeviceStorageCard);
 
@@ -162,4 +159,17 @@ describe("Remove this device's data", () => {
 		expect(device.remove).not.toHaveBeenCalled();
 		expect(screen.getByRole('button', REMOVE)).toBeEnabled();
 	});
+});
+
+test("says so when it can't check for unsynced items, and the button works again", async () => {
+	device.choose.mockRejectedValue(new Error('Failed to fetch dynamically imported module'));
+	render(DeviceStorageCard);
+
+	await fireEvent.click(await screen.findByRole('button', REMOVE));
+
+	await vi.waitFor(() =>
+		expect(showError).toHaveBeenCalledWith(expect.stringMatching(/^Couldn't remove this device's data\./))
+	);
+	expect(device.remove).not.toHaveBeenCalled();
+	expect(screen.getByRole('button', REMOVE)).toBeEnabled();
 });

@@ -2,6 +2,7 @@ import { mount, unmount } from 'svelte';
 import { authStore } from '#lib/stores/auth.svelte.ts';
 import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 import { countUnsyncedItems } from '#lib/utils/device-data.ts';
+import { offlineQueueReady } from '#lib/utils/offline-storage.ts';
 
 export type UnsyncedChoice = 'none' | 'keep' | 'remove' | 'cancel';
 export type UnsyncedPurpose = 'sign-out' | 'remove';
@@ -20,6 +21,7 @@ async function askAboutUnsynced(count: number, purpose: UnsyncedPurpose): Promis
 	const { default: UnsyncedItemsDialog } = await import(
 		'#lib/components/sync/UnsyncedItemsDialog.svelte'
 	);
+	const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 	return new Promise(resolve => {
 		const dialog = mount(UnsyncedItemsDialog, {
 			target: document.body,
@@ -27,7 +29,9 @@ async function askAboutUnsynced(count: number, purpose: UnsyncedPurpose): Promis
 				count,
 				purpose,
 				onAnswer: (choice: UnsyncedChoice) => {
-					void unmount(dialog, { outro: true });
+					void unmount(dialog, { outro: true }).then(() => {
+						if (opener?.isConnected) opener.focus();
+					});
 					resolve(choice);
 				}
 			}
@@ -36,6 +40,7 @@ async function askAboutUnsynced(count: number, purpose: UnsyncedPurpose): Promis
 }
 
 export async function chooseForUnsynced(purpose: UnsyncedPurpose): Promise<UnsyncedChoice> {
+	await offlineQueueReady();
 	if (countUnsyncedItems() === 0) return 'none';
 	await syncFirst();
 	const left = countUnsyncedItems();

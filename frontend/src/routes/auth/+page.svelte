@@ -136,7 +136,7 @@
 
 	function handleLogin(providerId: string) {
 		signingInProvider = providerId;
-		authStore.loginWith(providerId);
+		void authStore.loginWith(providerId);
 	}
 </script>
 
