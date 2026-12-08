@@ -68,26 +68,26 @@
 	{/if}
 	{#if vehicle}
 		<LoadErrorScope bind:count={failedCards}>
-		<DriversCard
-			{vehicleId}
-			distanceUnit={(vehicle.unitPreferences ?? settingsStore.unitPreferences).distanceUnit}
-			{from}
-			{to}
-			description={rangeText}
-			hiddenMessage="You can't see driver figures for this car. Ask its owner for access."
-		/>
-		{#await balancesCard.promise then { default: BalancesCard }}
-			<BalancesCard {vehicleId} {from} {to} description={rangeText} />
-		{:catch}
-			<LoadErrorCard
-				compact
-				wholeTab
-				title="Couldn't load balances"
-				message={balancesCard.message}
-				onRetry={balancesCard.retry}
-				onRecovered={focusTitleIn}
+			<DriversCard
+				{vehicleId}
+				distanceUnit={(vehicle.unitPreferences ?? settingsStore.unitPreferences).distanceUnit}
+				{from}
+				{to}
+				description={rangeText}
+				hiddenMessage="You can't see driver figures for this car. Ask its owner for access."
 			/>
-		{/await}
+			{#await balancesCard.promise then { default: BalancesCard }}
+				<BalancesCard {vehicleId} {from} {to} description={rangeText} />
+			{:catch}
+				<LoadErrorCard
+					compact
+					wholeTab
+					title="Couldn't load balances"
+					message={balancesCard.message}
+					onRetry={balancesCard.retry}
+					onRecovered={focusTitleIn}
+				/>
+			{/await}
 		</LoadErrorScope>
 	{/if}
 </div>
