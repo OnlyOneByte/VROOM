@@ -138,8 +138,11 @@
 	if (untrack(() => !expenseId && !queuedExpenseId)) {
 		keepDraftOnBack({
 			id: 'expense-form',
-			capture: () => $state.snapshot(form.formData),
-			restore: saved => (draft = saved),
+			capture: () => ({ ...$state.snapshot(form.formData), openedAt: form.openedAt }),
+			restore: ({ openedAt, ...saved }: ExpenseFormData & { openedAt?: number }) => {
+				draft = saved;
+				form.openedAt = openedAt ?? 0;
+			},
 			saving: () => form.isSubmitting
 		});
 	}

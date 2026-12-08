@@ -1,5 +1,6 @@
 import type { DistanceUnit, LocationPrecision } from '#lib/types/settings.ts';
 import { formatNumber } from '#lib/utils/formatters.ts';
+import { REUSE_FIX_MS } from './fix-age.ts';
 
 export interface LocationFix {
 	latE6: number;
@@ -27,7 +28,7 @@ export const FIX_MESSAGES: Record<LocationFixError, string> = {
 export const DEMO_FIX: LocationFix = { latE6: 45_000_000, lngE6: -100_000_000, accuracyM: 25 };
 
 const FIX_TIMEOUT_MS = 15_000;
-export const REUSE_FIX_MS = 60_000;
+export { REUSE_FIX_MS };
 
 export const toE6 = (degrees: number): number => Math.round(degrees * 1_000_000);
 

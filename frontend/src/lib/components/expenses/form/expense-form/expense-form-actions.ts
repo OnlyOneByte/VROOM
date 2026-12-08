@@ -2,6 +2,7 @@ import { expenseApi } from '#lib/services/expense-api.ts';
 import { isOdometerOrderError } from '#lib/services/odometer-api.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { authStore } from '#lib/stores/auth.svelte.ts';
+import { clearedSinceFormOpened } from '#lib/location/location-cleared.ts';
 import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 import {
 	addOfflineExpense,
@@ -91,7 +92,8 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 	const expenseData = buildExpenseData(state.formData, {
 		currency: state.currencyUnit,
 		sourceType: state.sourceType,
-		sourceId: state.sourceId
+		sourceId: state.sourceId,
+		cleared: clearedSinceFormOpened(authStore.user?.id, state.openedAt)
 	});
 	const createPayload = { ...expenseData, paidByDriverId: state.paidByDriverId };
 	const isSplitCreate = state.isSplit && state.selectedVehicleIds.length >= 2;
@@ -138,7 +140,13 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 				appStore.addNotification({ type: 'info', message: OFFLINE_EDIT_QUEUED });
 			} else if (before) {
 				const paidBy = payerChanged ? { paidByDriverId: state.paidByDriverId } : {};
-				scheduleEdit(before, { ...before, ...expenseData, ...paidBy }, payload, savedToast(state));
+				scheduleEdit(
+					before,
+					{ ...before, ...expenseData, ...paidBy },
+					payload,
+					savedToast(state),
+					state.openedAt
+				);
 			} else {
 				await expenseApi.updateExpense(expenseId!, payload);
 				appStore.addNotification({ type: 'success', message: 'Expense updated successfully' });

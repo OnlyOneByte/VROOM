@@ -60,6 +60,9 @@ vi.mock('#lib/services/expense-api.ts', () => ({
 import Page from '../+page.svelte';
 import { loadServerMessages } from '#lib/utils/error-handling.ts';
 import { onlineStatus } from '#lib/stores/offline.svelte.ts';
+import { settingsStore } from '#lib/stores/settings.svelte.ts';
+import { authStore } from '#lib/stores/auth.svelte.ts';
+import { markLocationsCleared } from '#lib/location/location-cleared.ts';
 
 await loadServerMessages();
 
@@ -672,5 +675,38 @@ describe('odometer edit page in the demo', () => {
 		} finally {
 			signOut();
 		}
+	});
+});
+
+describe('edit odometer reading location', () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+		authStore.clearUser();
+		localStorage.clear();
+	});
+
+	test('a point change made before a delete is not sent', async () => {
+		vi.spyOn(settingsStore, 'settings', 'get').mockReturnValue({
+			locationEnabled: true,
+			locationPrecision: 'exact'
+		} as never);
+		authStore.setUser({
+			id: 'u1',
+			email: 'a@example.com',
+			displayName: 'A',
+			createdAt: '2026-01-01T00:00:00.000Z',
+			updatedAt: '2026-01-01T00:00:00.000Z'
+		});
+		getEntry.mockResolvedValue(
+			entry({ canEditLocation: true, latE6: 47_606_200, lngE6: -122_332_100 })
+		);
+		mount();
+		await fireEvent.click(
+			await screen.findByRole('button', { name: 'Remove location' }, { timeout: 5000 })
+		);
+		markLocationsCleared('u1', false);
+		await save();
+		expect(update).toHaveBeenCalledOnce();
+		expect(update.mock.calls[0]?.[1]).not.toHaveProperty('latE6');
 	});
 });
