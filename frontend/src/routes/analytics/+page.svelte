@@ -279,6 +279,17 @@
 	/>
 {/snippet}
 
+{#snippet tab(value: string, label: string)}
+	<Tabs.Trigger
+		{value}
+		class="shrink-0"
+		disabled={outage && value !== activeTab}
+		aria-describedby={outage ? 'analytics-error' : undefined}
+	>
+		{label}
+	</Tabs.Trigger>
+{/snippet}
+
 {#snippet pageSkeleton()}
 	<div class="space-y-4 md:space-y-6" aria-busy="true" data-testid="analytics-loading">
 		<Skeleton class="h-10 w-full rounded-full sm:w-[640px]" />
@@ -300,7 +311,12 @@
 	{#if isLoading && !error && !summary}
 		{@render pageSkeleton()}
 	{:else if error}
-		<LoadErrorCard title="Couldn't load analytics" message={error} onRetry={retryAll} />
+		<LoadErrorCard
+			title="Couldn't load analytics"
+			message={error}
+			onRetry={retryAll}
+			alertId="analytics-error"
+		/>
 	{:else if noVehicles && !vehiclesLoaded}
 		<Skeleton class="h-10 w-full rounded-full" />
 	{:else if noVehicles && vehiclesError}
@@ -331,13 +347,13 @@
 	{#if showTabs}
 		<Tabs.Root bind:value={activeTab} onValueChange={setTab} class="space-y-4 md:space-y-6">
 			<Tabs.List class="flex w-full max-w-full justify-start overflow-x-auto sm:w-fit">
-				<Tabs.Trigger value="explore" class="shrink-0">Explore</Tabs.Trigger>
-				<Tabs.Trigger value="fuel-stats" class="shrink-0">Fuel & charging</Tabs.Trigger>
-				<Tabs.Trigger value="cross-vehicle" class="shrink-0">Cross-vehicle</Tabs.Trigger>
-				<Tabs.Trigger value="per-vehicle" class="shrink-0">Per-vehicle</Tabs.Trigger>
-				<Tabs.Trigger value="year-end" class="shrink-0">Year in review</Tabs.Trigger>
+				{@render tab('explore', 'Explore')}
+				{@render tab('fuel-stats', 'Fuel & charging')}
+				{@render tab('cross-vehicle', 'Cross-vehicle')}
+				{@render tab('per-vehicle', 'Per-vehicle')}
+				{@render tab('year-end', 'Year in review')}
 				{#if sharedCars.length > 0}
-					<Tabs.Trigger value="drivers" class="shrink-0">Drivers</Tabs.Trigger>
+					{@render tab('drivers', 'Drivers')}
 				{/if}
 			</Tabs.List>
 
