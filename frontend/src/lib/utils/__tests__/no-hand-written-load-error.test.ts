@@ -23,6 +23,7 @@ const NOT_LOAD_ERRORS = [
 	'lib/components/expenses/expenses-table/PendingSyncNote.svelte#2',
 	'lib/components/expenses/expenses-table/PendingSyncNote.svelte#3',
 	'lib/components/expenses/form/ReceiptScanButton.svelte#1',
+	'lib/components/sync/CachedDataNotice.svelte#1',
 	'lib/components/sync/OfflineIndicator.svelte#1',
 	'lib/components/sync/OfflineIndicator.svelte#2',
 	'routes/+error.svelte#1',

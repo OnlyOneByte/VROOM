@@ -3,6 +3,7 @@ import type { AsyncHandle } from '../../db/async-sqlite';
 import { userPreferences, userProviders } from '../../db/schema';
 import type { LocationPrecision } from '../../db/types';
 import { AppError } from '../../errors';
+import { logger } from '../../utils/logger';
 import type { GeoCandidate } from '../providers/domains/geo/geo-provider';
 import { getGeoProvider } from '../providers/domains/geo/registry';
 import { coarsenE6 } from './point';
@@ -74,8 +75,10 @@ export async function reverseGeocode(
   if (!enabled) return { candidates: [], attribution: null, configured: true };
   let geocoder: Awaited<ReturnType<typeof getGeoProvider>>;
   let candidates: GeoCandidate[];
+  let settingUp = true;
   try {
     geocoder = await getGeoProvider(provider);
+    settingUp = false;
     candidates = await geocoder.provider.reverse({
       latE6: sentCoordinate(request.latE6, precision),
       lngE6: sentCoordinate(request.lngE6, precision),
@@ -84,6 +87,12 @@ export async function reverseGeocode(
     });
   } catch (error) {
     if (error instanceof AppError) throw error;
+    if (settingUp) {
+      logger.warn('Place finder setup failed', {
+        providerType: provider.providerType,
+        errorClass: error instanceof Error ? error.constructor.name : typeof error,
+      });
+    }
     throw new AppError("Couldn't reach the place finder. Try again later.", 502, true);
   }
   return {

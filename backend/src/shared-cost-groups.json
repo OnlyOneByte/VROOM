@@ -1,0 +1,8 @@
+{
+  "fuel": { "dashboard": "energy", "tco": "fuelCost" },
+  "maintenance": { "dashboard": "upkeep", "tco": "maintenanceCost" },
+  "financial": { "dashboard": "ownership", "tco": "otherCosts" },
+  "regulatory": { "dashboard": "ownership", "tco": "otherCosts" },
+  "enhancement": { "dashboard": "upkeep", "tco": "otherCosts" },
+  "misc": { "dashboard": "upkeep", "tco": "otherCosts" }
+}

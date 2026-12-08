@@ -14,7 +14,7 @@
 		"/assistant": 126,
 		"/auth": 121,
 		"/dashboard": 152,
-		"/dev/gallery": 327,
+		"/dev/gallery": 328,
 		"/expenses": 188,
 		"/expenses/new": 204,
 		"/expenses/[id]/edit": 204,
@@ -35,7 +35,7 @@
 		"/settings/connections": 122,
 		"/settings/data": 132,
 		"/settings/display": 163,
-		"/settings/location": 167,
+		"/settings/location": 159,
 		"/settings/providers/new": 163,
 		"/settings/providers/[id]/edit": 164,
 		"/settings/server": 119,
@@ -49,7 +49,7 @@
 		"/vehicles/[id]/edit": 184,
 		"/vehicles/[id]/odometer/new": 146,
 		"/vehicles/[id]/odometer/[entryId]/edit": 163,
-		"/analytics (line view)": 289
+		"/analytics (line view)": 290
 	},
 	"firstView": {
 		"/analytics": [

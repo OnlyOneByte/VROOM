@@ -12,13 +12,22 @@
 	import SettingsPageHeader from '#lib/components/settings/SettingsPageHeader.svelte';
 	import SettingsLoaded from '#lib/components/settings/SettingsLoaded.svelte';
 	import LocationCard from '#lib/components/settings/cards/LocationCard.svelte';
-	import FormProvidersCard from '#lib/components/settings/cards/FormProvidersCard.svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { createSettingsSaver } from '#lib/components/settings/settings-saver.svelte.ts';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
+	import { focusTitleIn } from '#lib/utils/focus-recovered.ts';
 	import type { LocationSettingsUpdate } from '#lib/types/index.ts';
 
 	const saver = createSettingsSaver(() => undefined);
+	const providersCard = lazyChunk(
+		() => import('#lib/components/settings/cards/FormProvidersCard.svelte'),
+		"Couldn't load the place finder"
+	);
 
 	onMount(() => trackPendingSave(() => saver.busy));
+	onMount(() => {
+		if (authStore.user?.demo !== true) void providersCard.promise.catch(() => {});
+	});
 
 	async function saveLocation(updates: LocationSettingsUpdate) {
 		try {
@@ -114,7 +123,17 @@
 				onDeleteAll={deleteAll}
 			/>
 			{#if authStore.user?.demo !== true}
-				<FormProvidersCard domain="geo" />
+				{#await providersCard.promise then { default: FormProvidersCard }}
+					<FormProvidersCard domain="geo" />
+				{:catch}
+					<LoadErrorCard
+						compact
+						title="Couldn't load the place finder"
+						message={providersCard.message}
+						onRetry={providersCard.retry}
+						onRecovered={focusTitleIn}
+					/>
+				{/await}
 			{/if}
 		</div>
 	{/snippet}

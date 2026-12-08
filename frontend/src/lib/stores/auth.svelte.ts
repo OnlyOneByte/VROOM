@@ -1,5 +1,5 @@
 import type { User } from '../types/index.js';
-import { apiClient, getApiBaseUrl } from '#lib/services/api-client.ts';
+import { apiClient, getApiBaseUrl, setReadCacheOwner } from '#lib/services/api-client.ts';
 import { ApiError, extractErrorMessage } from '#lib/utils/error-handling.ts';
 import { clearOfflineCaches, setOfflineQueueOwner } from '#lib/utils/offline-storage.ts';
 import { forgetRecentlySynced } from '#lib/utils/sync/recently-synced.svelte.ts';
@@ -30,6 +30,12 @@ function lastKnownUser(): User | null {
 	}
 }
 
+function forgetSavedReads(owner: string): Promise<void> {
+	return import('#lib/utils/read-cache.ts')
+		.then(cache => cache.clearReadCache(owner))
+		.catch(() => undefined);
+}
+
 function isSignedOutResponse(error: unknown): boolean {
 	return error instanceof ApiError && error.statusCode === 401;
 }
@@ -52,6 +58,7 @@ function createAuthStore() {
 		sessionUnverified = false;
 		rememberUser(nextUser);
 		setOfflineQueueOwner(nextUser.id);
+		setReadCacheOwner(nextUser.id);
 	}
 
 	function signOut(): void {
@@ -63,6 +70,7 @@ function createAuthStore() {
 		sessionUnverified = false;
 		rememberUser(null);
 		setOfflineQueueOwner(null);
+		setReadCacheOwner(null);
 		forgetRecentlySynced();
 		forgetSeenExpenses();
 	}
@@ -125,6 +133,7 @@ function createAuthStore() {
 		async initialize({ fromCache = false }: { fromCache?: boolean } = {}) {
 			if (!user) {
 				user = fromCache ? lastKnownUser() : null;
+				setReadCacheOwner(user?.id ?? null, false);
 				isAuthenticated = user !== null;
 				isLoading = user === null;
 			}
@@ -154,6 +163,7 @@ function createAuthStore() {
 				error = null;
 				sessionUnverified = true;
 				setOfflineQueueOwner(cached.id);
+				setReadCacheOwner(cached.id, false);
 			}
 		},
 
@@ -204,6 +214,7 @@ function createAuthStore() {
 			const signedOutUserId = user?.id ?? null;
 			signOut();
 			clearOfflineCaches(signedOutUserId);
+			if (signedOutUserId) await forgetSavedReads(signedOutUserId);
 
 			appStore.reset();
 		} catch (err) {
