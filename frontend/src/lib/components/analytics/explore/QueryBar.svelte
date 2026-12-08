@@ -199,8 +199,8 @@
 		{@render radios('Costs', query.inc, COSTS, v => update({ inc: v as ExploreQuery['inc'] }))}
 		<p class="text-xs text-muted-foreground">
 			{query.inc === 'all'
-				? 'All costs, including insurance, loan or lease payments, registration and tax.'
-				: 'Running costs: everything except insurance, loan or lease payments, registration and tax.'}
+				? 'All costs, including Financial and Regulatory ones.'
+				: 'Running costs: everything except Financial (insurance, loan, lease) and Regulatory (registration, tickets, inspections).'}
 		</p>
 	{/if}
 {/snippet}
