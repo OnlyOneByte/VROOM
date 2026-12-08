@@ -2,6 +2,8 @@
 	import { snapshot } from '$app/navigation';
 	import DriversCard from '#lib/components/drivers/DriversCard.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
+	import LoadErrorScope from '#lib/components/common/LoadErrorScope.svelte';
+	import { loadErrorScope } from '#lib/components/common/load-error-scope.ts';
 	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import { focusTitleIn } from '#lib/utils/focus-recovered.ts';
 	import * as Select from '#lib/components/ui/select/index.ts';
@@ -36,6 +38,14 @@
 	let vehicle = $derived(vehicles.find(v => v.id === vehicleId));
 	let from = $derived(new Date(dateRange.startDate * 1000));
 	let to = $derived(new Date(dateRange.endDate * 1000));
+
+	const page = loadErrorScope();
+	let failedCards = $state(0);
+	$effect(() => {
+		if (failedCards < 2) return;
+		page?.add();
+		return () => page?.remove();
+	});
 </script>
 
 <div class="space-y-4">
@@ -57,24 +67,27 @@
 		</div>
 	{/if}
 	{#if vehicle}
-		<DriversCard
-			{vehicleId}
-			distanceUnit={(vehicle.unitPreferences ?? settingsStore.unitPreferences).distanceUnit}
-			{from}
-			{to}
-			description={rangeText}
-			hiddenMessage="You can't see driver figures for this car. Ask its owner for access."
-		/>
-		{#await balancesCard.promise then { default: BalancesCard }}
-			<BalancesCard {vehicleId} {from} {to} description={rangeText} />
-		{:catch}
-			<LoadErrorCard
-				compact
-				title="Couldn't load balances"
-				message={balancesCard.message}
-				onRetry={balancesCard.retry}
-				onRecovered={focusTitleIn}
+		<LoadErrorScope bind:count={failedCards}>
+			<DriversCard
+				{vehicleId}
+				distanceUnit={(vehicle.unitPreferences ?? settingsStore.unitPreferences).distanceUnit}
+				{from}
+				{to}
+				description={rangeText}
+				hiddenMessage="You can't see driver figures for this car. Ask its owner for access."
 			/>
-		{/await}
+			{#await balancesCard.promise then { default: BalancesCard }}
+				<BalancesCard {vehicleId} {from} {to} description={rangeText} />
+			{:catch}
+				<LoadErrorCard
+					compact
+					wholeTab
+					title="Couldn't load balances"
+					message={balancesCard.message}
+					onRetry={balancesCard.retry}
+					onRecovered={focusTitleIn}
+				/>
+			{/await}
+		</LoadErrorScope>
 	{/if}
 </div>
