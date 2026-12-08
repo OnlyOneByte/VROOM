@@ -419,19 +419,21 @@ describe('deleting location data in another tab', () => {
 
 	test('a delete in another tab resets the route this tab is still drawing', async () => {
 		const activeTrip = await started();
-		await sendFix(near(3_000), 1);
-		await sendFix(near(6_000), 2);
+		await sendFix(near(9_300), 5);
+		await sendFix(near(12_000), 6);
+		expect(kinds()).toEqual(['start', 'auto']);
 		expect(activeTrip.gpsDistanceM).toBeGreaterThan(0);
-		vi.setSystemTime(at(3));
-		box.current = { ...running(), points: [], sentPoints: 0 };
+		vi.setSystemTime(at(7));
 		otherTabClears(false);
 		const onStorage = vi
 			.mocked(window.addEventListener)
 			.mock.calls.findLast(([type]) => type === 'storage')?.[1] as (event: StorageEvent) => void;
 		onStorage(new StorageEvent('storage', { key: 'vroom-location-cleared:u1' }));
 		await settle();
+		expect(activeTrip.trip?.points).toEqual([]);
 		expect(activeTrip.gpsDistanceM).toBe(0);
-		vi.setSystemTime(at(5));
+		box.current = { ...running(), points: [], sentPoints: 0 };
+		vi.setSystemTime(at(9));
 		activeTrip.endOpen = true;
 		api.end.mockResolvedValue({ id: 'd1' });
 		await activeTrip.end({ endOdometer: 1010, endPoint: near(0), endExact: near(0) });

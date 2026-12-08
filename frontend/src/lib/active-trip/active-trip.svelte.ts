@@ -87,8 +87,8 @@ function markCleared(account: string, labels: boolean) {
 	}
 }
 
-const sheetFixesFrom = (openedAt: number | null) =>
-	openedAt === null ? null : openedAt - REUSE_FIX_MS;
+const sheetFixesFrom = (openedAt: number | null, reuseMs = REUSE_FIX_MS) =>
+	openedAt === null ? null : openedAt - reuseMs;
 
 function clearedAfter(account: string | null, since: number | null): { labels: boolean } | null {
 	if (account === null || since === null) return null;
@@ -517,15 +517,14 @@ function createActiveTrip() {
 	}
 
 	function onStorage(event: StorageEvent) {
-		const queue = store;
-		if (!queue || owner === null || event.key !== clearedKey(owner)) return;
+		if (!store || owner === null || event.key !== clearedKey(owner)) return;
+		const cleared = clearedAfter(owner, 0);
+		if (!cleared) return;
 		clears++;
 		exact.clear();
 		trail = [];
 		detourM = 0;
-		void queue.read().then(next => {
-			if (queue === store) setTrip(next);
-		});
+		setTrip(trip && withoutLocations(trip, cleared.labels));
 	}
 
 	function onVisible() {
@@ -742,7 +741,7 @@ function createActiveTrip() {
 					...(point && { endLatE6: point.latE6, endLngE6: point.lngE6 }),
 					...(input.note && { note: input.note })
 				};
-				const cleared = clearedAfter(owner, sheetFixesFrom(endOpenedAt));
+				const cleared = clearedAfter(owner, sheetFixesFrom(endOpenedAt, FRESH_FIX_MAX_AGE_MS));
 				const next = { ...stored, points, end };
 				return cleared ? withoutLocations(next, cleared.labels) : next;
 			});
@@ -788,6 +787,7 @@ function createActiveTrip() {
 				const next = await withQueueLock(() =>
 					queue.update(stored => stored && withoutLocations(stored, labels))
 				);
+				markCleared(account, labels);
 				if (queue === store) setTrip(next);
 				return true;
 			} catch {
