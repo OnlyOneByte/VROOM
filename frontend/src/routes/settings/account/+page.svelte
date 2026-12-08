@@ -2,6 +2,7 @@
 	import { formatDateWith } from '#lib/utils/formatters.ts';
 	import { onMount } from 'svelte';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
+	import { keepDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import SettingsPageHeader from '#lib/components/settings/SettingsPageHeader.svelte';
 	import { page } from '$app/state';
@@ -89,11 +90,26 @@
 	let isEditingName = $state(false);
 	let nameDraft = $state('');
 	let isSavingName = $state(false);
+	let nameBase = '';
 
 	onMount(() => trackPendingSave(() => isSavingName));
 
+	keepDraftOnBack<{ base: string; typed: string } | ''>({
+		id: 'account-display-name',
+		capture: () =>
+			isEditingName && nameDraft !== nameBase ? { base: nameBase, typed: nameDraft } : '',
+		restore: draft => {
+			if (!draft || draft.base !== (authStore.user?.displayName ?? '')) return;
+			nameBase = draft.base;
+			nameDraft = draft.typed;
+			isEditingName = true;
+		},
+		saving: () => isSavingName
+	});
+
 	function startEditName() {
-		nameDraft = user?.displayName ?? '';
+		nameBase = user?.displayName ?? '';
+		nameDraft = nameBase;
 		isEditingName = true;
 	}
 
