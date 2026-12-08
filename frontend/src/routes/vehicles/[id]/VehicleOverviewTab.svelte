@@ -59,7 +59,7 @@
 		vehicle,
 		vehicleDisplayName,
 		isOwner,
-		showingCachedVehicle,
+		savedOnly,
 		canWrite,
 		canLogMileage,
 		distanceUnit,
@@ -100,7 +100,7 @@
 		vehicle: Vehicle;
 		vehicleDisplayName: string;
 		isOwner: boolean;
-		showingCachedVehicle: boolean;
+		savedOnly: boolean;
 		canWrite: boolean;
 		canLogMileage: boolean;
 		distanceUnit: DistanceUnit;
@@ -356,7 +356,7 @@
 	{/if}
 
 	{#if showOverviewBody}
-		{#if !showingCachedVehicle}
+		{#if !savedOnly}
 			{#await loadCompareCard() then { default: CommunityCompareCard }}
 				<CommunityCompareCard {vehicle} {isOwner} {onVehicleUpdated} />
 			{:catch}

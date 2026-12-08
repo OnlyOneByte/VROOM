@@ -1,13 +1,15 @@
 import { test, expect, type Page } from '@playwright/test';
 import { E2E_USER, VEHICLE_CAMRY, addSessionCookie, mockApi } from './support/mock-api';
+import { mockAnalytics } from './support/mock-analytics';
 
 const PREVIEW = process.env['E2E_TARGET'] === 'preview';
+const ANALYTICS_CHART = 'Running cost per month by category';
 
 function savedReads(page: Page): Promise<string[]> {
 	return page.evaluate(
 		() =>
 			new Promise<string[]>(resolve => {
-				const open = indexedDB.open('vroom_read_cache', 1);
+				const open = indexedDB.open('vroom_read_cache');
 				open.onupgradeneeded = () => open.transaction?.abort();
 				open.onerror = () => resolve([]);
 				open.onsuccess = () => {
@@ -175,8 +177,15 @@ test.describe('Opening the app offline', () => {
 		await expect(page.getByRole('heading', { name: 'Expenses', exact: true })).toBeVisible();
 		await expect(page.getByTestId('cached-data-notice')).toHaveCount(0);
 		await expect
-			.poll(async () => (await savedReads(page)).filter(url => /^\/(expenses|vehicles)\?/.test(url)))
-			.toEqual(expect.arrayContaining([expect.stringContaining('sortBy='), expect.stringContaining('archived=')]));
+			.poll(async () =>
+				(await savedReads(page)).filter(url => /^\/(expenses|vehicles)\?/.test(url))
+			)
+			.toEqual(
+				expect.arrayContaining([
+					expect.stringContaining('sortBy='),
+					expect.stringContaining('archived=')
+				])
+			);
 
 		await context.route('**/api/v1/**', route => route.abort('internetdisconnected'));
 		await context.setOffline(true);
@@ -227,6 +236,46 @@ test.describe('Opening the app offline', () => {
 			await expect(coldStart.getByText(`Couldn't load ${heading.toLowerCase()}`)).toHaveCount(0);
 		}
 		await expect(coldStart.getByText('State Farm').first()).toBeVisible();
+	});
+
+	test('analytics and a vehicle page show what this device saved when reopened offline', async ({
+		page,
+		context
+	}) => {
+		const vehiclePath = `/vehicles/${VEHICLE_CAMRY.id}`;
+		const vehicleHeading = { level: 1, name: new RegExp(VEHICLE_CAMRY.nickname) } as const;
+		await page.goto('/dashboard');
+		await page.evaluate(() => navigator.serviceWorker.ready);
+		await page.reload();
+		await mockAnalytics(page);
+
+		await page.goto('/analytics');
+		await expect(page.getByRole('heading', { level: 1, name: 'Analytics' })).toBeVisible();
+		await expect(page.getByRole('heading', { name: ANALYTICS_CHART })).toBeVisible();
+		await expect
+			.poll(async () => (await savedReads(page)).map(url => url.split('?', 1)[0]))
+			.toContain('/analytics/query');
+
+		await page.goto(vehiclePath);
+		await expect(page.getByRole('heading', vehicleHeading)).toBeVisible();
+		await expect
+			.poll(async () => (await savedReads(page)).map(url => url.split('?', 1)[0]))
+			.toContain(vehiclePath);
+
+		await context.route('**/api/v1/**', route => route.abort('internetdisconnected'));
+		await context.setOffline(true);
+
+		const coldStart = await context.newPage();
+		await coldStart.goto('/analytics');
+		await expect(coldStart.getByTestId('cached-data-notice')).toContainText("You're offline");
+		await expect(coldStart.getByRole('heading', { name: ANALYTICS_CHART })).toBeVisible();
+
+		await coldStart.goto(vehiclePath);
+		await expect(coldStart.getByRole('heading', vehicleHeading)).toBeVisible();
+		await expect(coldStart.getByTestId('cached-data-notice')).toContainText("You're offline");
+		await expect(coldStart.getByTestId('vehicle-offline-notice')).toHaveCount(0);
+		await expect(coldStart.getByRole('link', { name: /Edit/ })).toHaveCount(0);
+		await expect(coldStart.getByText("Couldn't load this vehicle")).toHaveCount(0);
 	});
 
 	test('Add expense lists the vehicles offline even if it was never opened online', async ({
