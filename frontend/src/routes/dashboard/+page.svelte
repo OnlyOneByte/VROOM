@@ -54,6 +54,7 @@
 	} from '#lib/utils/chart-formatters.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
+	import { warmVehiclePages } from '#lib/utils/warm-vehicle-pages.ts';
 	import { expenseApi } from '#lib/services/expense-api.ts';
 	import { reminderApi } from '#lib/services/reminder-api.ts';
 	import { insuranceApi } from '#lib/services/insurance-api.ts';
@@ -333,6 +334,7 @@
 			const shared = loadedVehicles.filter(v => v.sharedAccess);
 			const sharedRows = shared.length > 0 ? await sharedSummaries(selected, shared) : [];
 			vehicles = loadedVehicles;
+			warmVehiclePages(loadedVehicles);
 			ownExpenseCount = loadedExpenseCount;
 			if (isCurrentPeriod()) {
 				periodData = {
