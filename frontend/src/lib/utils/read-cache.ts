@@ -8,6 +8,11 @@ export const MAX_CACHED_READS_TOTAL_CHARS = 20 * 1024 * 1024;
 
 const CACHED_READ_PATHS: readonly RegExp[] = [
 	/^\/vehicles$/,
+	/^\/vehicles\/[A-Za-z0-9_-]+(\/stats)?$/,
+	/^\/insurance\/vehicles\/[A-Za-z0-9_-]+\/policies$/,
+	/^\/financing\/vehicles\/[A-Za-z0-9_-]+\/financing$/,
+	/^\/financing\/[A-Za-z0-9_-]+\/payments$/,
+	/^\/odometer\/[A-Za-z0-9_-]+(\/history)?$/,
 	/^\/expenses$/,
 	/^\/expenses\/(count|summary|monthly-totals)$/,
 	/^\/reminders$/,
