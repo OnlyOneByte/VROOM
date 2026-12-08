@@ -6,7 +6,10 @@ const { device } = vi.hoisted(() => ({
 	device: {
 		read: vi.fn<() => Promise<DeviceStorage>>(),
 		keep: vi.fn<() => Promise<boolean>>(),
-		photos: vi.fn<() => Promise<{ count: number; bytes: number }>>()
+		photos: vi.fn<() => Promise<{ count: number; bytes: number }>>(),
+		unsynced: vi.fn(() => 0),
+		remove: vi.fn(async (_owner: string, _options: { keepUnsynced: boolean }) => {}),
+		choose: vi.fn(async (_purpose: string) => 'none')
 	}
 }));
 
@@ -15,10 +18,22 @@ vi.mock('#lib/utils/device-storage.ts', () => ({
 	keepDeviceData: () => device.keep()
 }));
 vi.mock('#lib/utils/offline-storage.ts', () => ({
-	queuedPhotoTotals: () => device.photos()
+	queuedPhotoTotals: () => device.photos(),
+	countUnsyncedItems: () => device.unsynced()
+}));
+vi.mock('#lib/utils/device-data.ts', () => ({
+	removeDeviceData: (owner: string, options: { keepUnsynced: boolean }) =>
+		device.remove(owner, options)
+}));
+vi.mock('#lib/utils/sign-out.ts', () => ({
+	chooseForUnsynced: (purpose: string) => device.choose(purpose)
+}));
+vi.mock('#lib/stores/auth.svelte.ts', () => ({
+	authStore: { user: { id: 'u1' } }
 }));
 
 const DeviceStorageCard = (await import('../DeviceStorageCard.svelte')).default;
+const REMOVE = { name: "Remove this device's data" };
 
 const MB = 1024 * 1024;
 const KEEP_IT = /^Keep it: ask the browser not to clear VROOM's data on this device$/;
@@ -31,6 +46,8 @@ beforeEach(() => {
 	device.read.mockResolvedValue(reading());
 	device.keep.mockResolvedValue(true);
 	device.photos.mockResolvedValue({ count: 0, bytes: 0 });
+	device.unsynced.mockReturnValue(0);
+	device.choose.mockResolvedValue('none');
 });
 
 afterEach(() => {
@@ -90,6 +107,59 @@ describe('DeviceStorageCard', () => {
 		expect(await screen.findByTestId('device-storage-usage')).toHaveTextContent(
 			"This browser doesn't report how much space VROOM uses."
 		);
-		expect(screen.queryByRole('button')).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: KEEP_IT })).not.toBeInTheDocument();
+	});
+});
+
+describe("Remove this device's data", () => {
+	test('with nothing unsynced, asks once, then removes everything and says so', async () => {
+		render(DeviceStorageCard);
+
+		await fireEvent.click(await screen.findByRole('button', REMOVE));
+		const confirm = await screen.findByRole('alertdialog');
+		expect(confirm).toHaveTextContent('Your account and everything in it stay as they are.');
+		expect(device.remove).not.toHaveBeenCalled();
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+
+		await vi.waitFor(() =>
+			expect(device.remove).toHaveBeenCalledWith('u1', { keepUnsynced: false })
+		);
+		expect(await screen.findByRole('status')).toHaveTextContent("Removed this device's data.");
+	});
+
+	test('Cancel removes nothing', async () => {
+		render(DeviceStorageCard);
+
+		await fireEvent.click(await screen.findByRole('button', REMOVE));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+
+		await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		expect(device.remove).not.toHaveBeenCalled();
+	});
+
+	test.each([
+		['keep', true],
+		['remove', false]
+	])('with unsynced items, the %s answer decides whether they stay', async (answer, keep) => {
+		device.unsynced.mockReturnValue(2);
+		device.choose.mockResolvedValue(answer);
+		render(DeviceStorageCard);
+
+		await fireEvent.click(await screen.findByRole('button', REMOVE));
+
+		await vi.waitFor(() => expect(device.remove).toHaveBeenCalledWith('u1', { keepUnsynced: keep }));
+		expect(device.choose).toHaveBeenCalledWith('remove');
+	});
+
+	test('with unsynced items, Cancel removes nothing', async () => {
+		device.unsynced.mockReturnValue(2);
+		device.choose.mockResolvedValue('cancel');
+		render(DeviceStorageCard);
+
+		await fireEvent.click(await screen.findByRole('button', REMOVE));
+
+		await vi.waitFor(() => expect(device.choose).toHaveBeenCalled());
+		expect(device.remove).not.toHaveBeenCalled();
+		expect(screen.getByRole('button', REMOVE)).toBeEnabled();
 	});
 });

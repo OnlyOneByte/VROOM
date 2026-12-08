@@ -682,6 +682,27 @@ export async function removeOfflineExpense(id: string): Promise<void> {
 	}
 }
 
+export function countUnsyncedItems(): number {
+	return loadOfflineExpenses().filter(expense => !expense.synced).length + loadOfflineChanges().length;
+}
+
+export async function clearOfflineQueue(owner: string): Promise<boolean> {
+	if (!browser) return false;
+	let removed: OutboxEntry[] = [];
+	const saved = await changeQueue(entries => {
+		removed = entries;
+		return entries.length > 0 ? [] : null;
+	}, owner);
+	try {
+		localStorage.removeItem(queueStorageKey(owner));
+	} catch (error) {
+		if (import.meta.env.DEV) console.error('Failed to clear the offline queue:', error);
+	}
+	const photos = removed.flatMap(entry => createClientId(entry) ?? []);
+	await Promise.allSettled(photos.map(deletePendingPhotos));
+	return saved;
+}
+
 function createClientId(entry: OutboxEntry | undefined): string | undefined {
 	return entry && !isQueuedChange(entry) ? entry.clientId : undefined;
 }

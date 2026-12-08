@@ -50,6 +50,7 @@ const { appStore } = await import('#lib/stores/app.svelte.ts');
 
 afterEach(() => {
 	logoutFails = false;
+	localStorage.clear();
 	vi.restoreAllMocks();
 });
 
@@ -71,7 +72,7 @@ describe('a waiting account whose waiting page fails to load', () => {
 		expect(screen.queryByRole('link', { name: 'Skip to content' })).toBeNull();
 	});
 
-	it('a failed Sign out says so and stays on the page, with the button usable again', async () => {
+	it('a Sign out the server cannot take still signs out here and goes to the sign-in page', async () => {
 		logoutFails = true;
 		const assign = stubLocation();
 		const showError = vi.spyOn(appStore, 'showError');
@@ -79,11 +80,8 @@ describe('a waiting account whose waiting page fails to load', () => {
 
 		await fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
 
-		await waitFor(() =>
-			expect(showError).toHaveBeenCalledWith(expect.stringMatching(/^Couldn’t sign out\./))
-		);
-		expect(assign).not.toHaveBeenCalled();
-		expect(screen.getByRole('button', { name: 'Sign out' })).toBeEnabled();
+		await waitFor(() => expect(assign).toHaveBeenCalledWith('/auth'));
+		expect(showError).not.toHaveBeenCalled();
 	});
 
 	it('a Sign out that works goes to the sign-in page', async () => {

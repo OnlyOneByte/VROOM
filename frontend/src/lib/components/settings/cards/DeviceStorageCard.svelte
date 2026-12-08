@@ -3,9 +3,47 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { formatBytes } from '#lib/utils/formatters.ts';
 	import { keepDeviceData, readDeviceStorage, type DeviceStorage } from '#lib/utils/device-storage.ts';
-	import { queuedPhotoTotals, type QueuedPhotoTotals } from '#lib/utils/offline-storage.ts';
+	import {
+		countUnsyncedItems,
+		queuedPhotoTotals,
+		type QueuedPhotoTotals
+	} from '#lib/utils/offline-storage.ts';
+	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
+	import { authStore } from '#lib/stores/auth.svelte.ts';
+	import { removeDeviceData } from '#lib/utils/device-data.ts';
 
 	let storage = $state<DeviceStorage | null>(null);
+	let confirmOpen = $state(false);
+	let removing = $state(false);
+	let removed = $state(false);
+
+	async function removeNow(keepUnsynced: boolean) {
+		const owner = authStore.user?.id;
+		if (!owner) return;
+		removing = true;
+		try {
+			await removeDeviceData(owner, { keepUnsynced });
+			removed = true;
+			await refresh();
+		} finally {
+			removing = false;
+		}
+	}
+
+	async function startRemove() {
+		removed = false;
+		if (countUnsyncedItems() === 0) {
+			confirmOpen = true;
+			return;
+		}
+		removing = true;
+		const { chooseForUnsynced } = await import('#lib/utils/sign-out.ts');
+		const choice = await chooseForUnsynced('remove').finally(() => {
+			removing = false;
+		});
+		if (choice === 'none') confirmOpen = true;
+		else if (choice !== 'cancel') await removeNow(choice === 'keep');
+	}
 	let photos = $state<QueuedPhotoTotals>({ count: 0, bytes: 0 });
 	let asking = $state(false);
 	let declined = $state(false);
@@ -82,4 +120,32 @@
 			</Button>
 		{/if}
 	</div>
+	<div class="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+		{#if removed}
+			<p class="min-w-0 text-sm text-muted-foreground" role="status">
+				Removed this device's data.
+			</p>
+		{:else}
+			<p class="min-w-0 text-sm text-muted-foreground">
+				Removes the pages and data saved here for offline use, and unsaved drafts.
+			</p>
+		{/if}
+		<Button
+			variant="outline"
+			class="h-10 shrink-0"
+			onclick={startRemove}
+			disabled={removing}
+			data-testid="remove-device-data"
+		>
+			Remove this device's data
+		</Button>
+	</div>
 </div>
+
+<ConfirmDialog
+	bind:open={confirmOpen}
+	title="Remove this device's data?"
+	description="This removes the pages and data VROOM saved on this device for offline use, and any unsaved drafts. Your account and everything in it stay as they are."
+	confirmLabel="Remove"
+	onConfirm={() => removeNow(false)}
+/>
