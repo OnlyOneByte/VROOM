@@ -8,7 +8,8 @@
 	const appCards = Promise.all([
 		import('#lib/components/settings/cards/CalendarFeedCard.svelte'),
 		import('#lib/components/settings/cards/PushNotificationsCard.svelte'),
-		import('#lib/components/settings/cards/PwaInstallCard.svelte')
+		import('#lib/components/settings/cards/PwaInstallCard.svelte'),
+		import('#lib/components/settings/cards/DeviceStorageCard.svelte')
 	]);
 	appCards.catch(() => undefined);
 </script>
@@ -34,13 +35,16 @@
 			</CardTitle>
 		</CardHeader>
 		<CardContent class="divide-y [&>*:first-child]:pt-0">
-			{#await appCards then [{ default: CalendarFeedCard }, { default: PushNotificationsCard }, { default: PWAInstallCard }]}
+			{#await appCards then [{ default: CalendarFeedCard }, { default: PushNotificationsCard }, { default: PWAInstallCard }, { default: DeviceStorageCard }]}
 				<CalendarFeedCard />
 				<div id="notifications" tabindex="-1" class="scroll-mt-24 outline-none">
 					<PushNotificationsCard />
 				</div>
 				<div id="install" tabindex="-1" class="scroll-mt-24 outline-none">
 					<PWAInstallCard />
+				</div>
+				<div id="device-storage" tabindex="-1" class="scroll-mt-24 outline-none">
+					<DeviceStorageCard />
 				</div>
 			{:catch}
 				<p class="py-3 text-sm text-destructive" role="alert" data-testid="app-cards-load-error">

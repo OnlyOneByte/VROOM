@@ -21,7 +21,7 @@ describe('costBucket', () => {
 		expect(COST_BUCKETS).toContain(costBucket(category));
 	});
 
-	test('ownership is the financial and registration and tax categories', () => {
+	test('ownership is the financial and regulatory categories', () => {
 		expect(EXPENSE_CATEGORIES.filter(category => costBucket(category) === 'ownership')).toEqual([
 			'financial',
 			'regulatory'

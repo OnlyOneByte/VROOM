@@ -99,6 +99,34 @@ describe('analytics query for a car shared with the viewer', () => {
     }
   });
 
+  test('a viewer without financial access still sees regulatory costs, which count as ownership', async () => {
+    await expense(SHARED, 'regulatory', 3000);
+
+    const result = await query(viewer.request, ALL_BY_CATEGORY);
+    expect(result.totals.value).toBe(80 + 30);
+    expect(result.series.map((s) => s.key).sort()).toEqual(['maintenance', 'regulatory']);
+    expect((await items(viewer.request, 'include=all')).total).toBe(80 + 30);
+
+    const res = await viewer.request(
+      'GET',
+      `/api/v1/expenses/summary?period=all&vehicleId=${SHARED}`
+    );
+    expect(res.status).toBe(200);
+    const summary = (
+      await json<
+        DataEnvelope<{
+          categoryBreakdown: Array<{ category: string; amount: number }>;
+          costBuckets: { ownershipTotal: number; runningTotal: number };
+        }>
+      >(res)
+    ).data;
+    expect(summary.categoryBreakdown.map((row) => row.category).sort()).toEqual([
+      'maintenance',
+      'regulatory',
+    ]);
+    expect(summary.costBuckets).toMatchObject({ ownershipTotal: 30, runningTotal: 80 });
+  });
+
   test('access to only one kind of financial record still hides them all', async () => {
     await overrideOn(ctx, SHARED, viewer, 'vehicle.financing.read', 'allow');
 

@@ -9,6 +9,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
+	import { keepEditDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import {
 		validateOdometerForm,
 		type OdometerFormErrors
@@ -48,7 +49,7 @@
 	);
 	let point = $state<LocationFix | null>(null);
 	let pointEdited = $state(false);
-	const openedAt = Date.now();
+	let openedAt = Date.now();
 	let editsLocation = $state(false);
 	let vehicleId = $derived(data.vehicleId);
 	let entryId = $derived(data.entryId);
@@ -93,6 +94,27 @@
 		return odometer === '' || odometer === null ? undefined : Number(odometer);
 	}
 
+	let entryVersion: string | null = null;
+	const entryLoaded = keepEditDraftOnBack({
+		id: 'odometer-edit-form',
+		version: () => entryVersion,
+		capture: () => ({
+			odometer,
+			date,
+			note,
+			driverId,
+			point: $state.snapshot(point),
+			pointEdited,
+			openedAt
+		}),
+		compare: ({ openedAt: _openedAt, ...fields }) => ({
+			...fields,
+			odometer: String(fields.odometer)
+		}),
+		apply: draft => ({ odometer, date, note, driverId, point, pointEdited, openedAt } = draft),
+		saving: () => isSubmitting
+	});
+
 	onMount(loadEntry);
 
 	$effect(() => {
@@ -127,6 +149,8 @@
 					? { latE6: entry.latE6, lngE6: entry.lngE6, accuracyM: null }
 					: null;
 			pointEdited = false;
+			entryVersion = `${entry.id}@${entry.updatedAt}`;
+			entryLoaded();
 
 			const newest = latestResponse.data[0];
 			if (newest && newest.id !== entryId) {

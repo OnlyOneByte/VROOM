@@ -9,7 +9,7 @@
 	import { resolve } from '$app/paths';
 	import { routes } from '#lib/routes.ts';
 	import { gotoDynamic, gotoWithQuery, preloadDynamic } from '#lib/utils/navigation.ts';
-	import { draftJson, keepDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
+	import { keepDraftOnBack, keepEditDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import type { ExpenseFormData } from './expense-form/expense-form-data';
 	import type { LocationFix } from '#lib/location/position.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
@@ -147,68 +147,38 @@
 		});
 	}
 
-	type EditDraft = {
-		id: string;
-		updatedAt: string;
-		base: string;
-		form: ExpenseFormData;
-		paidBy: string | null;
-		openedAt: number;
-	};
-	let editDraft: EditDraft | null = null;
-	let loadedJson = '';
-	const editedJson = () => {
-		const data = $state.snapshot(form.formData);
-		return draftJson([{ ...data, amount: Number(data.amount) }, form.paidByDriverId ?? null]);
-	};
-	const draftsEdits = () =>
-		!!form.originalExpense && !form.isGroupEditMode && !form.isInsuranceManaged && !!loadedJson;
-	if (untrack(() => !!expenseId)) {
-		keepDraftOnBack<EditDraft | ''>({
-			id: 'expense-edit-form',
-			capture: () => {
-				const loaded = form.originalExpense;
-				if (!loaded || !draftsEdits() || editedJson() === loadedJson) return '';
-				return {
-					id: loaded.id,
-					updatedAt: loaded.updatedAt,
-					base: loadedJson,
+	const expenseLoaded = untrack(() => !!expenseId)
+		? keepEditDraftOnBack({
+				id: 'expense-edit-form',
+				version: () => {
+					const loaded = form.originalExpense;
+					if (!loaded || form.isGroupEditMode || form.isInsuranceManaged) return null;
+					return `${loaded.id}@${loaded.updatedAt}`;
+				},
+				capture: () => ({
 					form: $state.snapshot(form.formData),
 					paidBy: form.paidByDriverId ?? null,
 					openedAt: form.openedAt
-				};
-			},
-			restore: saved => (editDraft = saved || null),
-			saving: () => form.isSubmitting
-		});
-	}
+				}),
+				compare: ({ form: data, paidBy }) => [{ ...data, amount: Number(data.amount) }, paidBy],
+				apply: saved => {
+					if (saved.form.vehicleId !== form.formData.vehicleId) {
+						form.sourceType = null;
+						form.sourceId = null;
+					}
+					Object.assign(form.formData, saved.form);
+					const typed: unknown = saved.form.amount;
+					if (typeof typed === 'number')
+						form.formData.amount = padAmountInput(typed, form.amountCurrency);
+					form.paidByDriverId = saved.paidBy;
+					form.openedAt = saved.openedAt;
+				},
+				saving: () => form.isSubmitting
+			})
+		: () => {};
 
 	function applyEditDraft() {
-		const loaded = form.originalExpense;
-		if (!loaded) return;
-		loadedJson = editedJson();
-		const saved = editDraft;
-		editDraft = null;
-		if (!saved) return;
-		const unchanged =
-			saved.id === loaded.id && saved.updatedAt === loaded.updatedAt && saved.base === loadedJson;
-		if (draftsEdits() && unchanged) {
-			if (saved.form.vehicleId !== form.formData.vehicleId) {
-				form.sourceType = null;
-				form.sourceId = null;
-			}
-			Object.assign(form.formData, saved.form);
-			const typed: unknown = saved.form.amount;
-			if (typeof typed === 'number')
-				form.formData.amount = padAmountInput(typed, form.amountCurrency);
-			form.paidByDriverId = saved.paidBy;
-			form.openedAt = saved.openedAt;
-			return;
-		}
-		appStore.addNotification({
-			type: 'info',
-			message: 'This entry changed since you left it, so your unsaved edits were not kept.'
-		});
+		if (form.originalExpense) expenseLoaded();
 	}
 
 	let vehiclesLoaded = $state(false);
