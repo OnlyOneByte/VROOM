@@ -13,7 +13,7 @@
 	import { driverApi } from '#lib/services/driver-api.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import type { DriverBalances } from '#lib/types/index.ts';
-	import { driverColor } from '#lib/utils/driver-helpers.ts';
+	import { driverColor, type CardPhase } from '#lib/utils/driver-helpers.ts';
 	import { triggerBlobDownload } from '#lib/utils/download.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { formatCurrency } from '#lib/utils/formatters.ts';
@@ -24,14 +24,20 @@
 		from: Date;
 		to: Date;
 		description?: string;
+		phase?: CardPhase;
 	}
 
-	let { vehicleId, from, to, description = 'Last 30 days' }: Props = $props();
+	let {
+		vehicleId,
+		from,
+		to,
+		description = 'Last 30 days',
+		phase = $bindable('loading')
+	}: Props = $props();
 
 	let fromTime = $derived(from.getTime());
 	let toTime = $derived(to.getTime());
 	let data = $state<DriverBalances | null>(null);
-	let phase = $state<'loading' | 'ready' | 'hidden' | 'error'>('loading');
 	let loadError = $state('');
 	let latest = 0;
 
@@ -107,7 +113,6 @@
 			{:else if phase === 'error'}
 				<LoadErrorCard
 					compact
-					wholeTab
 					title="Couldn't load the balances"
 					message={loadError}
 					onRetry={() => load(vehicleId, fromTime, toTime)}
