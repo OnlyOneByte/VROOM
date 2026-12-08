@@ -3,7 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	clearReadCache,
 	isCachedRead,
+	keepRead,
 	loadRead,
+	MAX_CACHED_READ_CHARS,
 	MAX_CACHED_READS,
 	saveRead
 } from '../read-cache';
@@ -22,10 +24,18 @@ describe('isCachedRead', () => {
 		'/expenses/monthly-totals',
 		'/reminders',
 		'/reminders/recurring-cost',
+		'/reminders/notifications',
 		'/insurance',
+		'/trips?limit=100',
+		'/trips/summary',
 		'/shares/received',
 		'/shares/notifications',
 		'/analytics/query?metric=cost',
+		'/analytics/query/items?bucket=2026-01',
+		'/analytics/summary?startDate=2026-01-01',
+		'/analytics/fuel-efficiency?vehicleId=v1',
+		'/analytics/vehicle-tco?vehicleId=v1',
+		'/analytics/insights',
 		'/settings'
 	])('keeps %s', url => {
 		expect(isCachedRead(url)).toBe(true);
@@ -36,6 +46,12 @@ describe('isCachedRead', () => {
 		'/expenses/abc123',
 		'/expenses/export',
 		'/vehicles/v1/photos',
+		'/trips/t1/checkins',
+		'/insurance/p1/claims',
+		'/reminders/r1/expenses',
+		'/auth/sessions',
+		'/auth/events',
+		'/analytics/export',
 		'/sync/backups/providers',
 		'/providers',
 		'/admin/users'
@@ -88,5 +104,16 @@ describe('saved reads', () => {
 		expect((await loadRead('user-a', `/expenses?offset=${MAX_CACHED_READS}`))?.body).toBe(
 			MAX_CACHED_READS
 		);
+	});
+
+	it('skips a body too large to keep, and keeps one at the limit', async () => {
+		const overhead = JSON.stringify('').length;
+		const atLimit = 'x'.repeat(MAX_CACHED_READ_CHARS - overhead);
+
+		await keepRead('user-a', '/trips', `${atLimit}x`);
+		expect(await loadRead('user-a', '/trips')).toBeUndefined();
+
+		await keepRead('user-a', '/trips', atLimit);
+		expect((await loadRead('user-a', '/trips'))?.body).toBe(atLimit);
 	});
 });

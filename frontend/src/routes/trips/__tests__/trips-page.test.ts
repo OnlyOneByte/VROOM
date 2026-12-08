@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import type { PaginatedResponse, Trip, TripSummary, Vehicle } from '#lib/types/index.ts';
 import type { TripListFilters } from '#lib/services/trip-api.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
+import { cachedReads } from '#lib/stores/offline.svelte.ts';
 import {
 	ApiError,
 	SERVER_FAILURE_MESSAGE,
@@ -140,6 +141,27 @@ afterEach(() => {
 });
 
 describe('trips page load states', () => {
+	test('saved trips show under the saved-data notice, and a retry clears it', async () => {
+		list.mockImplementation(async () => {
+			if (cachedReads.shown) cachedReads.note(Date.UTC(2026, 0, 2, 9, 30));
+			return tripPage([trip()]);
+		});
+		render(Page);
+		await settle();
+
+		const notice = screen.getByTestId('cached-data-notice');
+		expect(notice).toHaveTextContent('Showing what this device saved');
+		expect(screen.getByTestId('trip-card-t1')).toBeInTheDocument();
+		expect(screen.queryByText("Couldn't load trips")).toBeNull();
+
+		list.mockResolvedValue(tripPage([trip()]));
+		await fireEvent.click(within(notice).getByRole('button', { name: 'Try again' }));
+		await settle();
+
+		expect(list).toHaveBeenCalledTimes(2);
+		expect(screen.queryByTestId('cached-data-notice')).toBeNull();
+	});
+
 	test('shows skeletons while loading', async () => {
 		list.mockReturnValue(new Promise(() => {}));
 		const { container } = render(Page);

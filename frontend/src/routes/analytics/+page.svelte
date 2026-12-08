@@ -5,7 +5,9 @@
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { COMMON_MESSAGES } from '#lib/constants/messages.ts';
-	import { onMount, tick, untrack } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
+	import { cachedReads } from '#lib/stores/offline.svelte.ts';
+	import CachedDataNotice from '#lib/components/sync/CachedDataNotice.svelte';
 	import { replaceQuery, replaceUrl } from '#lib/utils/url-state.ts';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
@@ -219,7 +221,11 @@
 	let tabErrors = $state(0);
 	let outage = $derived(!!error && tabErrors > 0);
 	let retries = $state(0);
+	let cachedSince = $derived(summary && !error ? cachedReads.since : null);
+	cachedReads.reset();
+	onDestroy(cachedReads.show());
 	async function retryAll() {
+		cachedReads.reset();
 		await loadSummary();
 		if (!error) retries += 1;
 	}
@@ -307,6 +313,10 @@
 
 <div class="space-y-4 md:space-y-6">
 	<PageHeader title="Analytics" variant="display" />
+
+	{#if cachedSince !== null}
+		<CachedDataNotice savedAt={cachedSince} onRetry={retryAll} />
+	{/if}
 
 	{#if isLoading && !error && !summary}
 		{@render pageSkeleton()}
