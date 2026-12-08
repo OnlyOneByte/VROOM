@@ -7,7 +7,7 @@ function savedReads(page: Page): Promise<string[]> {
 	return page.evaluate(
 		() =>
 			new Promise<string[]>(resolve => {
-				const open = indexedDB.open('vroom_read_cache', 1);
+				const open = indexedDB.open('vroom_read_cache');
 				open.onupgradeneeded = () => open.transaction?.abort();
 				open.onerror = () => resolve([]);
 				open.onsuccess = () => {

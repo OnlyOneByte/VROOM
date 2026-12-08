@@ -1,8 +1,10 @@
 const DB_NAME = 'vroom_read_cache';
+const DB_VERSION = 2;
 const STORE = 'reads';
-const SAVED_AT_INDEX = 'savedAt';
+const SIZES = 'sizes';
 export const MAX_CACHED_READS = 500;
 export const MAX_CACHED_READ_CHARS = 512 * 1024;
+export const MAX_CACHED_READS_TOTAL_CHARS = 20 * 1024 * 1024;
 
 const CACHED_READ_PATHS: readonly RegExp[] = [
 	/^\/vehicles$/,
@@ -19,11 +21,11 @@ const CACHED_READ_PATHS: readonly RegExp[] = [
 	/^\/settings$/
 ];
 
-function fitsInCache(body: unknown): boolean {
+function jsonLength(body: unknown): number | null {
 	try {
-		return (JSON.stringify(body)?.length ?? 0) <= MAX_CACHED_READ_CHARS;
+		return JSON.stringify(body)?.length ?? 0;
 	} catch {
-		return false;
+		return null;
 	}
 }
 
@@ -39,27 +41,44 @@ export function isCachedRead(url: string): boolean {
 
 function openDb(): Promise<IDBDatabase> {
 	return new Promise((resolve, reject) => {
-		const request = indexedDB.open(DB_NAME, 1);
+		const request = indexedDB.open(DB_NAME, DB_VERSION);
 		request.onupgradeneeded = () => {
-			request.result.createObjectStore(STORE).createIndex(SAVED_AT_INDEX, SAVED_AT_INDEX);
+			const db = request.result;
+			for (const name of [STORE, SIZES]) {
+				if (db.objectStoreNames.contains(name)) db.deleteObjectStore(name);
+				db.createObjectStore(name);
+			}
 		};
 		request.onsuccess = () => resolve(request.result);
 		request.onerror = () => reject(request.error);
 	});
 }
 
+interface Stores {
+	reads: IDBObjectStore;
+	sizes: IDBObjectStore;
+}
+
+interface SavedSize {
+	savedAt: number;
+	size: number;
+}
+
 async function inStore<T>(
 	mode: 'readonly' | 'readwrite',
-	work: (store: IDBObjectStore, done: (value: T) => void) => void,
+	work: (stores: Stores, done: (value: T) => void) => void,
 	stillWanted: () => boolean = () => true
 ): Promise<T | undefined> {
 	const db = await openDb();
 	try {
 		if (!stillWanted()) return undefined;
 		return await new Promise<T>((resolve, reject) => {
-			const transaction = db.transaction(STORE, mode);
+			const transaction = db.transaction([STORE, SIZES], mode);
 			let result: T;
-			work(transaction.objectStore(STORE), value => (result = value));
+			work(
+				{ reads: transaction.objectStore(STORE), sizes: transaction.objectStore(SIZES) },
+				value => (result = value)
+			);
 			transaction.oncomplete = () => resolve(result);
 			transaction.onerror = () => reject(transaction.error);
 			transaction.onabort = () => reject(transaction.error);
@@ -69,15 +88,22 @@ async function inStore<T>(
 	}
 }
 
-function dropOldest(store: IDBObjectStore, excess: number): void {
-	let left = excess;
-	const cursor = store.index(SAVED_AT_INDEX).openKeyCursor();
-	cursor.onsuccess = () => {
-		const position = cursor.result;
-		if (!position || left <= 0) return;
-		store.delete(position.primaryKey);
-		left--;
-		position.continue();
+function keepWithinLimits({ reads, sizes }: Stores): void {
+	const all = sizes.getAll();
+	const keys = sizes.getAllKeys();
+	keys.onsuccess = () => {
+		const entries = (all.result as SavedSize[])
+			.map((saved, i) => ({ ...saved, key: keys.result[i]! }))
+			.sort((a, b) => a.savedAt - b.savedAt);
+		let count = entries.length;
+		let total = entries.reduce((sum, entry) => sum + entry.size, 0);
+		for (const entry of entries) {
+			if (count <= MAX_CACHED_READS && total <= MAX_CACHED_READS_TOTAL_CHARS) break;
+			reads.delete(entry.key);
+			sizes.delete(entry.key);
+			count--;
+			total -= entry.size;
+		}
 	};
 }
 
@@ -85,24 +111,31 @@ export async function saveRead(
 	owner: string,
 	url: string,
 	body: unknown,
-	stillWanted?: () => boolean
+	stillWanted?: () => boolean,
+	size = jsonLength(body) ?? 0
 ): Promise<void> {
 	await inStore<void>(
 		'readwrite',
-		store => {
-			store.put({ savedAt: Date.now(), body }, [owner, url]);
-			const count = store.count();
-			count.onsuccess = () => {
-				if (count.result > MAX_CACHED_READS) dropOldest(store, count.result - MAX_CACHED_READS);
-			};
+		stores => {
+			const savedAt = Date.now();
+			stores.reads.put({ savedAt, body }, [owner, url]);
+			stores.sizes.put({ savedAt, size } satisfies SavedSize, [owner, url]);
+			keepWithinLimits(stores);
 		},
 		stillWanted
 	);
 }
 
+function forgetRead(owner: string, url: string): Promise<void | undefined> {
+	return inStore<void>('readwrite', ({ reads, sizes }) => {
+		reads.delete([owner, url]);
+		sizes.delete([owner, url]);
+	});
+}
+
 export function loadRead(owner: string, url: string): Promise<CachedRead | undefined> {
-	return inStore<CachedRead | undefined>('readonly', (store, done) => {
-		const read = store.get([owner, url]);
+	return inStore<CachedRead | undefined>('readonly', ({ reads }, done) => {
+		const read = reads.get([owner, url]);
 		read.onsuccess = () => done(read.result as CachedRead | undefined);
 	});
 }
@@ -115,7 +148,13 @@ export async function keepRead(
 	body: unknown,
 	stillWanted?: () => boolean
 ): Promise<void> {
-	if (canStore(url) && fitsInCache(body)) await saveRead(owner, url, body, stillWanted);
+	if (!canStore(url)) return;
+	const size = jsonLength(body);
+	if (size !== null && size <= MAX_CACHED_READ_CHARS) {
+		await saveRead(owner, url, body, stillWanted, size);
+	} else {
+		await forgetRead(owner, url);
+	}
 }
 
 export async function savedRead(owner: string, url: string): Promise<CachedRead | undefined> {
@@ -123,7 +162,9 @@ export async function savedRead(owner: string, url: string): Promise<CachedRead 
 }
 
 export async function clearReadCache(owner: string): Promise<void> {
-	await inStore<void>('readwrite', store => {
-		store.delete(IDBKeyRange.bound([owner], [owner, []]));
+	await inStore<void>('readwrite', ({ reads, sizes }) => {
+		const range = IDBKeyRange.bound([owner], [owner, []]);
+		reads.delete(range);
+		sizes.delete(range);
 	});
 }

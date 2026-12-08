@@ -7,6 +7,7 @@ import {
 	loadRead,
 	MAX_CACHED_READ_CHARS,
 	MAX_CACHED_READS,
+	MAX_CACHED_READS_TOTAL_CHARS,
 	saveRead
 } from '../read-cache';
 
@@ -115,5 +116,51 @@ describe('saved reads', () => {
 
 		await keepRead('user-a', '/trips', atLimit);
 		expect((await loadRead('user-a', '/trips'))?.body).toBe(atLimit);
+	});
+
+	it('forgets the older copy when a newer response is too large to keep', async () => {
+		await keepRead('user-a', '/trips', ['old']);
+		await keepRead('user-b', '/trips', ['other account']);
+
+		await keepRead('user-a', '/trips', 'x'.repeat(MAX_CACHED_READ_CHARS));
+
+		expect(await loadRead('user-a', '/trips')).toBeUndefined();
+		expect((await loadRead('user-b', '/trips'))?.body).toEqual(['other account']);
+	});
+
+	it('drops the oldest reads once their total size passes the limit', async () => {
+		const body = 'x'.repeat(MAX_CACHED_READ_CHARS - 2);
+		const fit = Math.floor(MAX_CACHED_READS_TOTAL_CHARS / MAX_CACHED_READ_CHARS);
+		let now = 1_000;
+		vi.spyOn(Date, 'now').mockImplementation(() => now++);
+		try {
+			for (let i = 0; i <= fit; i++) await keepRead('user-a', `/trips?offset=${i}`, body);
+		} finally {
+			vi.restoreAllMocks();
+		}
+
+		expect(await loadRead('user-a', '/trips?offset=0')).toBeUndefined();
+		expect((await loadRead('user-a', '/trips?offset=1'))?.body).toBe(body);
+		expect((await loadRead('user-a', `/trips?offset=${fit}`))?.body).toBe(body);
+	});
+
+	it('starts clean when upgrading from the first version of the cache', async () => {
+		await new Promise<void>((resolve, reject) => {
+			const open = indexedDB.open('vroom_read_cache', 1);
+			open.onupgradeneeded = () => {
+				const store = open.result.createObjectStore('reads');
+				store.createIndex('savedAt', 'savedAt');
+				store.put({ savedAt: 1, body: ['old'] }, ['user-a', '/vehicles']);
+			};
+			open.onsuccess = () => {
+				open.result.close();
+				resolve();
+			};
+			open.onerror = () => reject(open.error);
+		});
+
+		expect(await loadRead('user-a', '/vehicles')).toBeUndefined();
+		await saveRead('user-a', '/vehicles', ['new']);
+		expect((await loadRead('user-a', '/vehicles'))?.body).toEqual(['new']);
 	});
 });
