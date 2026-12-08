@@ -7,6 +7,7 @@ import {
 	loadRead,
 	MAX_CACHED_READ_CHARS,
 	MAX_CACHED_READS,
+	MAX_CACHED_READS_TOTAL_CHARS,
 	saveRead
 } from '../read-cache';
 
@@ -25,6 +26,13 @@ describe('isCachedRead', () => {
 		'/reminders',
 		'/reminders/recurring-cost',
 		'/reminders/notifications',
+		'/vehicles/v1?timeZone=UTC',
+		'/vehicles/v1/stats?period=1y',
+		'/insurance/vehicles/v1/policies',
+		'/financing/vehicles/v1/financing',
+		'/financing/f1/payments',
+		'/odometer/v1?limit=20&offset=0',
+		'/odometer/v1/history?limit=20',
 		'/insurance',
 		'/trips?limit=100',
 		'/trips/summary',
@@ -47,6 +55,11 @@ describe('isCachedRead', () => {
 		'/expenses/export',
 		'/vehicles/v1/photos',
 		'/trips/t1/checkins',
+		'/vehicles/v1/drivers',
+		'/vehicles/v1/people',
+		'/vehicles/../admin',
+		'/odometer/entry/e1',
+		'/financing/f1/payment-amount',
 		'/insurance/p1/claims',
 		'/reminders/r1/expenses',
 		'/auth/sessions',
@@ -115,5 +128,51 @@ describe('saved reads', () => {
 
 		await keepRead('user-a', '/trips', atLimit);
 		expect((await loadRead('user-a', '/trips'))?.body).toBe(atLimit);
+	});
+
+	it('forgets the older copy when a newer response is too large to keep', async () => {
+		await keepRead('user-a', '/trips', ['old']);
+		await keepRead('user-b', '/trips', ['other account']);
+
+		await keepRead('user-a', '/trips', 'x'.repeat(MAX_CACHED_READ_CHARS));
+
+		expect(await loadRead('user-a', '/trips')).toBeUndefined();
+		expect((await loadRead('user-b', '/trips'))?.body).toEqual(['other account']);
+	});
+
+	it('drops the oldest reads once their total size passes the limit', async () => {
+		const body = 'x'.repeat(MAX_CACHED_READ_CHARS - 2);
+		const fit = Math.floor(MAX_CACHED_READS_TOTAL_CHARS / MAX_CACHED_READ_CHARS);
+		let now = 1_000;
+		vi.spyOn(Date, 'now').mockImplementation(() => now++);
+		try {
+			for (let i = 0; i <= fit; i++) await keepRead('user-a', `/trips?offset=${i}`, body);
+		} finally {
+			vi.restoreAllMocks();
+		}
+
+		expect(await loadRead('user-a', '/trips?offset=0')).toBeUndefined();
+		expect((await loadRead('user-a', '/trips?offset=1'))?.body).toBe(body);
+		expect((await loadRead('user-a', `/trips?offset=${fit}`))?.body).toBe(body);
+	});
+
+	it('starts clean when upgrading from the first version of the cache', async () => {
+		await new Promise<void>((resolve, reject) => {
+			const open = indexedDB.open('vroom_read_cache', 1);
+			open.onupgradeneeded = () => {
+				const store = open.result.createObjectStore('reads');
+				store.createIndex('savedAt', 'savedAt');
+				store.put({ savedAt: 1, body: ['old'] }, ['user-a', '/vehicles']);
+			};
+			open.onsuccess = () => {
+				open.result.close();
+				resolve();
+			};
+			open.onerror = () => reject(open.error);
+		});
+
+		expect(await loadRead('user-a', '/vehicles')).toBeUndefined();
+		await saveRead('user-a', '/vehicles', ['new']);
+		expect((await loadRead('user-a', '/vehicles'))?.body).toEqual(['new']);
 	});
 });
