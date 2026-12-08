@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { ApiError } from '#lib/utils/error-handling.ts';
 import {
+	QUEUED_PHOTOS_FULL_MESSAGE,
 	UNQUEUED_AFTER_SESSION_END_MESSAGE,
 	UNQUEUED_SAVE_MESSAGE
 } from '../expense-submit-outcome';
@@ -45,9 +46,17 @@ const { loadOfflineExpenses, removeOfflineExpense, syncState } = vi.hoisted(() =
 	syncState: { current: 'idle' }
 }));
 const queueExpenseEdit = vi.hoisted(() => vi.fn(async () => true));
+const hasRoomForQueuedPhotos = vi.hoisted(() => vi.fn(async (_photos: File[]) => true));
+const shrinkPhotos = vi.hoisted(() =>
+	vi.fn(async (files: File[]) => files.map(file => new File(['x'], `small-${file.name}`)))
+);
+const keepDeviceDataOnce = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock('#lib/utils/shrink-photo.ts', () => ({ shrinkPhotos }));
+vi.mock('#lib/utils/device-storage.ts', () => ({ keepDeviceDataOnce }));
 vi.mock('#lib/utils/offline-storage.ts', () => ({
 	queueExpenseEdit,
 	addOfflineExpense,
+	hasRoomForQueuedPhotos,
 	loadOfflineExpenses,
 	removeOfflineExpense,
 	currentOfflineQueueOwner: () => 'alice'
@@ -608,8 +617,35 @@ describe('submitExpense — offline and failure queuing', () => {
 		expect(gotoDynamic).toHaveBeenCalledWith('/expenses');
 	});
 
-	test('offline saves queue the pending photos with the expense', async () => {
+	test('offline saves queue the pending photos, made smaller, and ask to keep the data', async () => {
 		online.current = false;
+		const photo = new File(['jpeg'], 'receipt.jpg', { type: 'image/jpeg' });
+		const state = createState();
+		state.pendingFiles = [photo];
+		await submitExpense(state);
+		expect(shrinkPhotos).toHaveBeenCalledWith([photo]);
+		const [, queued] = addOfflineExpense.mock.calls[0] as unknown as [unknown, File[]];
+		expect(queued.map(file => file.name)).toEqual(['small-receipt.jpg']);
+		await vi.waitFor(() => expect(keepDeviceDataOnce).toHaveBeenCalledTimes(1));
+	});
+
+	test('an offline save with no room left for photos keeps the user on the form', async () => {
+		online.current = false;
+		hasRoomForQueuedPhotos.mockResolvedValueOnce(false);
+		const state = createState();
+		state.pendingFiles = [new File(['jpeg'], 'receipt.jpg', { type: 'image/jpeg' })];
+		await submitExpense(state);
+		expect(addOfflineExpense).not.toHaveBeenCalled();
+		expect(state.submitError).toBe(QUEUED_PHOTOS_FULL_MESSAGE);
+		expect(addNotification).toHaveBeenCalledWith(
+			expect.objectContaining({ type: 'error', message: QUEUED_PHOTOS_FULL_MESSAGE })
+		);
+		expect(gotoDynamic).not.toHaveBeenCalled();
+	});
+
+	test('an offline save still queues the original photos when shrinking fails', async () => {
+		online.current = false;
+		shrinkPhotos.mockRejectedValueOnce(new Error('shrinker unavailable'));
 		const photo = new File(['jpeg'], 'receipt.jpg', { type: 'image/jpeg' });
 		const state = createState();
 		state.pendingFiles = [photo];
@@ -620,6 +656,37 @@ describe('submitExpense — offline and failure queuing', () => {
 			expect.any(String),
 			'alice'
 		);
+		notified('info', 'Expense saved offline. Will sync when online.');
+	});
+
+	test('a failed online save with no room left for photos keeps the user on the form', async () => {
+		addOfflineExpense.mockReturnValueOnce(false);
+		expenseApiMock.createExpense.mockRejectedValue(new ApiError('Unavailable', 503));
+		hasRoomForQueuedPhotos.mockResolvedValueOnce(false);
+		const state = createState();
+		state.pendingFiles = [new File(['jpeg'], 'receipt.jpg', { type: 'image/jpeg' })];
+		await submitExpense(state);
+		expect(addOfflineExpense).toHaveBeenCalledTimes(1);
+		expect(state.submitError).toBe(QUEUED_PHOTOS_FULL_MESSAGE);
+		expect(addNotification).toHaveBeenCalledWith(
+			expect.objectContaining({ type: 'error', message: QUEUED_PHOTOS_FULL_MESSAGE })
+		);
+		expect(gotoDynamic).not.toHaveBeenCalled();
+	});
+
+	test('online saves upload photos at full size', async () => {
+		const photo = new File(['jpeg'], 'receipt.jpg', { type: 'image/jpeg' });
+		const state = createState();
+		state.pendingFiles = [photo];
+		await submitExpense(state);
+		expect(shrinkPhotos).not.toHaveBeenCalled();
+		expect(addOfflineExpense).toHaveBeenCalledWith(
+			expect.anything(),
+			[photo],
+			expect.any(String),
+			'alice'
+		);
+		expect(keepDeviceDataOnce).not.toHaveBeenCalled();
 	});
 
 	test('offline save that cannot be stored keeps the user on the form', async () => {

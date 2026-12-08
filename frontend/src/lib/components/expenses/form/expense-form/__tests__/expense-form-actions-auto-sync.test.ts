@@ -15,6 +15,7 @@ vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore: { addNotification: vi.fn
 vi.mock('#lib/utils/navigation.ts', () => ({ gotoDynamic: vi.fn(() => Promise.resolve()) }));
 vi.mock('#lib/utils/offline-storage.ts', () => ({
 	addOfflineExpense,
+	hasRoomForQueuedPhotos: async () => true,
 	currentOfflineQueueOwner: () => null
 }));
 vi.mock('#lib/stores/offline.svelte.ts', () => ({ onlineStatus: { current: true } }));

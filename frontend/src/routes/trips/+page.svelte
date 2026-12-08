@@ -2,8 +2,10 @@
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { canOnVehicle } from '#lib/utils/vehicle-rules.ts';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
+	import { cachedReads } from '#lib/stores/offline.svelte.ts';
+	import CachedDataNotice from '#lib/components/sync/CachedDataNotice.svelte';
 	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { loadBackTo } from '#lib/utils/scroll-restore.ts';
@@ -48,6 +50,9 @@
 	let totalCount = $state(0);
 	let loadedBefore = 0;
 	snapshot({ capture: () => trips.length, restore: count => (loadedBefore = count) });
+
+	let cachedSince = $derived(isLoading || loadError ? null : cachedReads.since);
+	onDestroy(cachedReads.show());
 
 	let distLabel = $derived(getDistanceUnitLabel(settingsStore.unitPreferences.distanceUnit, true));
 	let loggable = $derived(vehicles.filter(v => canOnVehicle(v, 'vehicle.trip.write')));
@@ -174,6 +179,7 @@
 		generation++;
 		isLoading = true;
 		loadError = null;
+		cachedReads.reset();
 		const startedAt = Date.now();
 		try {
 			const [tripPage, vehicleList, tripSummary] = await Promise.all([
@@ -362,6 +368,10 @@
 			{/if}
 		{/snippet}
 	</PageHeader>
+
+	{#if cachedSince !== null}
+		<CachedDataNotice savedAt={cachedSince} onRetry={load} />
+	{/if}
 
 	{#if isLoading}
 		<div class="space-y-3" aria-hidden="true">
