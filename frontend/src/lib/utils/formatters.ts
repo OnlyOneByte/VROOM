@@ -77,7 +77,8 @@ export function fromMinor(minor: number, currency?: string): number {
 export function formatBytes(bytes: number): string {
 	if (bytes < 1024) return `${formatNumber(bytes, 0)} B`;
 	if (bytes < 1024 * 1024) return `${formatNumber(bytes / 1024, 1)} KB`;
-	return `${formatNumber(bytes / (1024 * 1024), 1)} MB`;
+	if (bytes < 1024 * 1024 * 1024) return `${formatNumber(bytes / (1024 * 1024), 1)} MB`;
+	return `${formatNumber(bytes / (1024 * 1024 * 1024), 1)} GB`;
 }
 
 export function formatDateWith(date: Date, options: Intl.DateTimeFormatOptions): string {
