@@ -678,14 +678,17 @@ function projectedPayments(
 	let balance = toMinor(Math.max(0, remainingBalance(financing)));
 	const start = new Date(financing.startDate);
 	if (financing.financingType !== 'loan' || payment <= 0 || isNaN(start.getTime())) return null;
-	const rate = (financing.apr ?? 0) / 100;
 	const daily = financing.interestMethod === 'daily_simple';
+	if (!daily && financing.paymentFrequency !== 'monthly') return null;
+	const rate = (financing.apr ?? 0) / 100;
 	const firstDue = calculateNextPaymentDate(
 		financing,
 		nextPayment.lastPaymentDate,
 		nextPayment.assumeLastDuePaid
 	);
-	const firstIndex = lastDueIndex(financing, start, firstDue);
+	const now = new Date();
+	let firstIndex = lastDueIndex(financing, start, firstDue);
+	while (scheduledDueDate(financing, start, firstIndex + 1) < now) firstIndex++;
 	let previous = dayNumber(civilDay(nextPayment.lastPaymentDate ?? financing.startDate));
 	const rows: LoanTimelineRow[] = [];
 	for (let k = 0; balance > 0; k++) {

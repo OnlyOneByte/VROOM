@@ -129,6 +129,8 @@
 	const PROJECTED_GAP = 2;
 	const PROJECTED_LABEL_Y = -4;
 	const PROJECTED_LABEL_GAP = 6;
+	const PAID_LABEL_ROOM = 48;
+	const PROJECTED_LABEL_ROOM = 80;
 	const Y_TICK_LABEL = {
 		x: -4,
 		dy: 3.5,
@@ -445,7 +447,7 @@
 				>
 					{#snippet aboveMarks({ context: chart })}
 						{#if frameStep >= 1}
-							{#if projectedRow}
+							{#if projectedRow && vertical}
 								{@const at = (chart.xScale(projectedRow[x]) ?? 0) - PROJECTED_GAP}
 								<line
 									x1={at}
@@ -456,20 +458,26 @@
 									stroke-dasharray="4 4"
 									data-projected-start
 								/>
-								<Text
-									x={at - PROJECTED_LABEL_GAP}
-									y={PROJECTED_LABEL_Y}
-									value="← Paid"
-									textAnchor="end"
-									class="fill-muted-foreground text-xs"
-								/>
-								<Text
-									x={at + PROJECTED_LABEL_GAP}
-									y={PROJECTED_LABEL_Y}
-									value="Projected →"
-									textAnchor="start"
-									class="fill-muted-foreground text-xs"
-								/>
+								{#if at >= PAID_LABEL_ROOM}
+									<Text
+										x={at - PROJECTED_LABEL_GAP}
+										y={PROJECTED_LABEL_Y}
+										value="← Paid"
+										textAnchor="end"
+										class="fill-muted-foreground text-xs"
+										data-projected-label
+									/>
+								{/if}
+								{#if chart.width - at >= PROJECTED_LABEL_ROOM}
+									<Text
+										x={at + PROJECTED_LABEL_GAP}
+										y={PROJECTED_LABEL_Y}
+										value="Projected →"
+										textAnchor="start"
+										class="fill-muted-foreground text-xs"
+										data-projected-label
+									/>
+								{/if}
 							{/if}
 							{#if partialRow && singleSeries && valueKey}
 								<Bar

@@ -32,7 +32,7 @@
 		new Intl.DateTimeFormat(currentLocale(), { month: 'short', day: 'numeric', year: 'numeric' })
 	);
 	let monthFormat = $derived(
-		new Intl.DateTimeFormat(currentLocale(), { month: 'short', year: '2-digit' })
+		new Intl.DateTimeFormat(currentLocale(), { month: 'short', year: 'numeric' })
 	);
 
 	function describe(row: LoanTimelineRow): string {

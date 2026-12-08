@@ -98,7 +98,7 @@ describe('FinancingCharts', () => {
 			'Apr 1, 2026 (projected)'
 		]);
 		expect(rows[1]).toMatchObject({ principal: 1_000, interest: 30 });
-		expect(captured.props!.props.xAxis.format('2')).toBe('Feb 26');
+		expect(captured.props!.props.xAxis.format('2')).toBe('Feb 2026');
 	});
 
 	test('marks where the projection starts with a label and a note, not colour alone', () => {

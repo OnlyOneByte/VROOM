@@ -97,6 +97,31 @@ describe('loanTimeline', () => {
 		expect(timeline).toMatchObject({ totalInterest: null, totalPaid: null, payoffDate: null });
 	});
 
+	test('a monthly interest loan paid weekly gets no projection', () => {
+		const timeline = loanTimeline(
+			makeLoan({ ...LOAN, interestMethod: 'monthly', paymentFrequency: 'weekly' }),
+			PAYMENTS,
+			LAST_PAID
+		);
+
+		expect(timeline.rows.every(r => !r.projected)).toBe(true);
+		expect(timeline).toMatchObject({ totalInterest: null, totalPaid: null, payoffDate: null });
+	});
+
+	test('when the last logged payment is months old, the projection starts at the latest due date', () => {
+		vi.setSystemTime(at(5, 20));
+		const timeline = loanTimeline(
+			makeLoan({ ...LOAN, interestMethod: 'daily_simple' }),
+			PAYMENTS,
+			LAST_PAID
+		);
+
+		const projected = timeline.rows.filter(r => r.projected);
+		expect(projected[0]?.date).toEqual(at(5, 1));
+		expect(projected[0]?.interest).toBe(106);
+		expect(timeline.payoffDate!.getTime()).toBeGreaterThan(at(5, 20).getTime());
+	});
+
 	test('a paid-off loan adds no projection and pays off on its last payment', () => {
 		const timeline = loanTimeline(makeLoan({ ...LOAN, computedBalance: 0 }), PAYMENTS, LAST_PAID);
 
