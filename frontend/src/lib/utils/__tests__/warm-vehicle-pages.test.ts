@@ -3,6 +3,7 @@ import type { Vehicle } from '#lib/types/index.ts';
 import { warmVehiclePages } from '../warm-vehicle-pages';
 
 const vehicle = (id: string, extra: Partial<Vehicle> = {}) => ({ id, ...extra }) as Vehicle;
+const shared: Partial<Vehicle> = { sharedAccess: { level: 'viewer', sharedBy: 'u2' } };
 
 function stubController(controller: { postMessage: ReturnType<typeof vi.fn> } | null) {
 	vi.stubGlobal('navigator', { serviceWorker: { controller } });
@@ -19,7 +20,7 @@ describe('warmVehiclePages', () => {
 
 		warmVehiclePages([
 			vehicle('v1'),
-			vehicle('v2', { sharedAccess: { role: 'viewer' } as Vehicle['sharedAccess'] }),
+			vehicle('v2', shared),
 			vehicle('v3', { archivedAt: '2026-01-01T00:00:00.000Z' }),
 			vehicle('v4')
 		]);
@@ -31,9 +32,7 @@ describe('warmVehiclePages', () => {
 		const postMessage = vi.fn();
 		stubController({ postMessage });
 
-		warmVehiclePages([
-			vehicle('v2', { sharedAccess: { role: 'viewer' } as Vehicle['sharedAccess'] })
-		]);
+		warmVehiclePages([vehicle('v2', shared)]);
 
 		expect(postMessage).not.toHaveBeenCalled();
 	});
