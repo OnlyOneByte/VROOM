@@ -107,6 +107,7 @@
 			{:else if phase === 'error'}
 				<LoadErrorCard
 					compact
+					wholeTab
 					title="Couldn't load the balances"
 					message={loadError}
 					onRetry={() => load(vehicleId, fromTime, toTime)}

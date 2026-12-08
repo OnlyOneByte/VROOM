@@ -12,6 +12,7 @@
 		compact?: boolean;
 		wholeTab?: boolean;
 		onRecovered?: (_recovered: Element[]) => void;
+		alertId?: string;
 		'data-testid'?: string;
 	}
 
@@ -22,6 +23,7 @@
 		compact = false,
 		wholeTab = false,
 		onRecovered,
+		alertId,
 		'data-testid': testId
 	}: Props = $props();
 
@@ -85,7 +87,7 @@
 	data-slot="load-error-card"
 	data-testid={testId}
 >
-	<div role="alert">
+	<div role="alert" id={alertId}>
 		{#key failures}
 			<div class="flex items-center text-destructive {compact ? 'mb-2 gap-2' : 'mb-4 gap-3'}">
 				<CircleAlert class="h-5 w-5" />
