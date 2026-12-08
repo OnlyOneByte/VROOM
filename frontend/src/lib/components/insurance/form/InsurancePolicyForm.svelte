@@ -10,7 +10,7 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { onMount, untrack } from 'svelte';
-	import { keepDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
+	import { keepDraftOnBack, keepEditDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
@@ -171,6 +171,16 @@
 		});
 	}
 
+	const policyLoaded = untrack(() => !!policyId)
+		? keepEditDraftOnBack({
+				id: 'policy-edit-form',
+				version: () => (policy ? `${policy.id}@${policy.updatedAt}` : null),
+				capture: () => ({ company, selectedVehicleIds: [...selectedVehicleIds], notes, isActive }),
+				apply: draft => ({ company, selectedVehicleIds, notes, isActive } = draft),
+				saving: () => isSubmitting
+			})
+		: () => {};
+
 	onMount(loadData);
 
 	async function loadData() {
@@ -180,6 +190,7 @@
 			vehicles = await vehicleApi.getVehicles();
 			if (isEditMode && policyId) {
 				await loadPolicy();
+				policyLoaded();
 			} else if (restoredDraft) {
 				const known = new Set(vehicles.map(v => v.id));
 				selectedVehicleIds = selectedVehicleIds.filter(id => known.has(id));
