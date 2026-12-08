@@ -82,7 +82,6 @@
 	import { saveQueuedExpense } from './expense-form/requeue-expense';
 	import { buildDuplicateQuery } from './expense-form/expense-navigation';
 	import VehicleSelectField from './expense-form/VehicleSelectField.svelte';
-	import SplitVehiclePicker from './expense-form/SplitVehiclePicker.svelte';
 	import MileageField from './expense-form/MileageField.svelte';
 	import ExpenseFormHeader from './expense-form/ExpenseFormHeader.svelte';
 	import ExpenseSaveRow from './expense-form/ExpenseSaveRow.svelte';
@@ -283,6 +282,10 @@
 		"Couldn't load the fuel type"
 	);
 	void fuelTypeFields.promise;
+	const splitPicker = lazyChunk(
+		() => import('./expense-form/SplitVehiclePicker.svelte'),
+		"Couldn't load the vehicle picker"
+	);
 	const locationChip = lazyChunk(
 		() => import('#lib/location/LocationChip.svelte'),
 		"Couldn't load the location picker"
@@ -968,13 +971,22 @@
 					{/if}
 
 					{#if form.isSplit}
-						<SplitVehiclePicker
-							vehicles={form.vehicles}
-							selectedVehicleIds={form.selectedVehicleIds}
-							showRemove={!form.isEditMode}
-							onToggle={form.handleSplitVehicleToggle}
-							onRemoveSplit={() => form.handleSplitToggle(false)}
-						/>
+						{#await splitPicker.promise then { default: SplitVehiclePicker }}
+							<SplitVehiclePicker
+								vehicles={form.vehicles}
+								selectedVehicleIds={form.selectedVehicleIds}
+								showRemove={!form.isEditMode}
+								onToggle={form.handleSplitVehicleToggle}
+								onRemoveSplit={() => form.handleSplitToggle(false)}
+							/>
+						{:catch}
+							<LoadErrorCard
+								compact
+								title="Couldn't load the vehicle picker"
+								message={splitPicker.message}
+								onRetry={splitPicker.retry}
+							/>
+						{/await}
 					{/if}
 
 					{#if editGrid}

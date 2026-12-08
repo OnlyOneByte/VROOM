@@ -382,7 +382,7 @@ describe('trips page list', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Load more trips' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Delete trip' }));
 		await settle();
-		const dialog = screen.getByRole('alertdialog');
+		const dialog = await screen.findByRole('alertdialog');
 		await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete trip' }));
 		await settle();
 		release(tripPage([trip({ id: 't2' })], 2));
@@ -481,7 +481,7 @@ describe('trips page delete', () => {
 		await settle();
 		await fireEvent.click(screen.getByRole('button', { name: 'Delete trip' }));
 		await settle();
-		return screen.getByRole('alertdialog');
+		return screen.findByRole('alertdialog');
 	}
 
 	test('confirming keeps the linked odometer reading by default and reloads', async () => {
