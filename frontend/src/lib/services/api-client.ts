@@ -7,7 +7,8 @@ import {
 	NetworkError
 } from '#lib/utils/error-handling.ts';
 import { hasPendingSave } from '#lib/utils/pending-saves.ts';
-import { cachedReads } from '#lib/stores/offline.svelte.ts';import { buildQueryString } from './api-utils';
+import { cachedReads } from '#lib/stores/offline.svelte.ts';
+import { buildQueryString } from './api-utils';
 
 const API_PREFIX = '/api/v1';
 
@@ -210,7 +211,9 @@ async function read(url: string, options: ApiOptions): Promise<ReadResult> {
 	const json: unknown = await response.json();
 	if (cacheable) {
 		void confirmedAs(owner.id)
-			.then(confirmed => confirmed && readCache().then(cache => cache.keepRead(owner.id, url, json)))
+			.then(async confirmed => {
+				if (confirmed) await (await readCache()).keepRead(owner.id, url, json);
+			})
 			.catch(() => undefined);
 	}
 	return { json };

@@ -37,7 +37,7 @@ function openDb(): Promise<IDBDatabase> {
 }
 
 async function inStore<T>(
-	mode: IDBTransactionMode,
+	mode: 'readonly' | 'readwrite',
 	work: (store: IDBObjectStore, done: (value: T) => void) => void
 ): Promise<T> {
 	const db = await openDb();
