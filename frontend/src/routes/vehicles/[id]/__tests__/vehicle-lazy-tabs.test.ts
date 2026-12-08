@@ -6,7 +6,9 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import type { Vehicle } from '#lib/types/index.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SRC = readFileSync(join(HERE, '..', '+page.svelte'), 'utf8');
+const SRC = ['+page.svelte', 'VehicleExpensesTab.svelte']
+	.map(file => readFileSync(join(HERE, '..', file), 'utf8'))
+	.join('\n');
 
 const LAZY_MODULES = [
 	'#lib/components/vehicles/VehicleSpendCharts.svelte',
