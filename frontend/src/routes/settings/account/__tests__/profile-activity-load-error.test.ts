@@ -15,7 +15,8 @@ vi.mock('$app/state', () => ({ page: { url: new URL('https://app.example/profile
 vi.mock('#lib/services/auth-api.ts', () => ({ authApi }));
 vi.mock('#lib/services/api-client.ts', () => ({
 	apiClient: { get: vi.fn() },
-	getApiBaseUrl: () => 'https://api.example/api/v1'
+	getApiBaseUrl: () => 'https://api.example/api/v1',
+	setReadCacheOwner: vi.fn()
 }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('#lib/components/profile/account-activity-card.svelte', async importOriginal => {

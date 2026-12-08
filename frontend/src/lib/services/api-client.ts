@@ -7,6 +7,7 @@ import {
 	NetworkError
 } from '#lib/utils/error-handling.ts';
 import { hasPendingSave } from '#lib/utils/pending-saves.ts';
+import { cachedReads } from '#lib/stores/offline.svelte.ts';
 import { buildQueryString } from './api-utils';
 
 const API_PREFIX = '/api/v1';
@@ -171,22 +172,72 @@ async function fetchOrThrow(url: string, options: ApiOptions, retry = true): Pro
 	return response;
 }
 
-async function request<T>(url: string, options: ApiOptions = {}): Promise<T> {
-	const response = await fetchOrThrow(url, options);
+let readCacheOwner: { id: string; verified: boolean } | null = null;
+let awaitingConfirmation: ((confirmedId: string | null) => void)[] = [];
 
-	const contentType = response.headers.get('content-type');
-	if (!contentType?.includes('application/json')) {
-		return response as unknown as T;
+export function setReadCacheOwner(id: string | null, verified = true): void {
+	readCacheOwner = id ? { id, verified } : null;
+	if (id && !verified) return;
+	for (const settle of awaitingConfirmation) settle(id);
+	awaitingConfirmation = [];
+}
+
+const MAX_AWAITING_CONFIRMATION = 50;
+
+function confirmedAs(id: string): Promise<boolean> {
+	if (readCacheOwner?.verified) return Promise.resolve(readCacheOwner.id === id);
+	if (awaitingConfirmation.length >= MAX_AWAITING_CONFIRMATION) return Promise.resolve(false);
+	return new Promise(resolve => awaitingConfirmation.push(confirmed => resolve(confirmed === id)));
+}
+
+const stillOwnedBy = (id: string) => readCacheOwner?.verified === true && readCacheOwner.id === id;
+
+const readCache = () => import('#lib/utils/read-cache.ts');
+
+type ReadResult = { json: unknown } | { response: Response };
+
+async function read(url: string, options: ApiOptions): Promise<ReadResult> {
+	const owner = readCacheOwner;
+	const cacheable = browser && !!owner && options.method === 'GET' && !url.startsWith('http');
+	let response: Response;
+	try {
+		response = await fetchOrThrow(url, options);
+	} catch (error) {
+		const saved =
+			cacheable && cachedReads.shown && error instanceof NetworkError
+				? await readCache()
+						.then(cache => cache.savedRead(owner.id, url))
+						.catch(() => undefined)
+				: undefined;
+		if (!saved || readCacheOwner?.id !== owner?.id) throw error;
+		cachedReads.note(saved.savedAt);
+		return { json: saved.body };
 	}
+	const contentType = response.headers.get('content-type');
+	if (!contentType?.includes('application/json')) return { response };
+	const json: unknown = await response.json();
+	if (cacheable) {
+		void confirmedAs(owner.id)
+			.then(async confirmed => {
+				if (!confirmed) return;
+				const cache = await readCache();
+				await cache.keepRead(owner.id, url, json, () => stillOwnedBy(owner.id));
+			})
+			.catch(() => undefined);
+	}
+	return { json };
+}
 
-	const result = await response.json();
-
-	return result.data !== undefined ? result.data : result;
+async function request<T>(url: string, options: ApiOptions = {}): Promise<T> {
+	const result = await read(url, options);
+	if ('response' in result) return result.response as unknown as T;
+	const body = result.json as { data?: T } & T;
+	return body.data !== undefined ? body.data : body;
 }
 
 async function requestFull<T>(url: string, options: ApiOptions = {}): Promise<T> {
-	const response = await fetchOrThrow(url, options);
-	return response.json();
+	const result = await read(url, options);
+	return ('response' in result ? await result.response.json() : result.json) as T;
 }
 
 export function withPagination(url: string, params?: { limit?: number; offset?: number }): string {
