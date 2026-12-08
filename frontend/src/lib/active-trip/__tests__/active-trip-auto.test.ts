@@ -4,6 +4,7 @@ import type { LocationFix, LocationFixError } from '#lib/location/position.ts';
 import type { CheckinPoint, EndTripRequest } from '#lib/services/active-trip-api.ts';
 import { pathLengthM } from '../geo.ts';
 import type { LocalTrip, TripQueueStore } from '../trip-queue.ts';
+import { ApiError } from '#lib/utils/error-handling.ts';
 import { auth } from './auth-fixture.svelte.ts';
 
 const { api, box, watch, granted, wakeLock } = vi.hoisted(() => ({
@@ -296,15 +297,15 @@ describe('deleting location data in another tab', () => {
 	beforeEach(() => localStorage.clear());
 	afterEach(() => localStorage.clear());
 
-	async function startFromSheet(clearWhileOpen: boolean) {
+	async function startFromSheet(clearWhileOpen: boolean, labels = false) {
 		box.current = null;
 		const activeTrip = await started();
-		if (!clearWhileOpen) otherTabClears(false);
-		vi.setSystemTime(at(1));
-		activeTrip.openStart([civic]);
+		if (!clearWhileOpen) otherTabClears(labels);
 		vi.setSystemTime(at(2));
-		if (clearWhileOpen) otherTabClears(false);
+		activeTrip.openStart([civic]);
 		vi.setSystemTime(at(3));
+		if (clearWhileOpen) otherTabClears(labels);
+		vi.setSystemTime(at(4));
 		api.start.mockResolvedValue({ id: 'd2' });
 		await activeTrip.start({
 			vehicle: civic,
@@ -322,6 +323,12 @@ describe('deleting location data in another tab', () => {
 		expect(box.current?.points).toEqual([]);
 		expect(box.current?.startPoint).toBeUndefined();
 		expect(box.current?.startLocation).toBe('Home');
+	});
+
+	test('a delete that includes place names also drops the start place name', async () => {
+		await startFromSheet(true, true);
+		expect(box.current?.startPoint).toBeUndefined();
+		expect(box.current?.startLocation).toBeUndefined();
 	});
 
 	test('a start sheet opened after the delete keeps its location', async () => {
@@ -358,7 +365,8 @@ describe('deleting location data in another tab', () => {
 		await activeTrip.clearLocations('u1', true);
 		expect(JSON.parse(localStorage.getItem('vroom-location-cleared:u1') ?? 'null')).toEqual({
 			at: at(4),
-			labels: true
+			labels: true,
+			tab: expect.any(String)
 		});
 	});
 
@@ -376,6 +384,58 @@ describe('deleting location data in another tab', () => {
 		await settle();
 		await settle();
 		expect(kinds()).toEqual(['start']);
+	});
+
+	test('a check-in started before another tab deletes is dropped when its location arrives', async () => {
+		const activeTrip = await started();
+		let answer = (_fix: LocationFix) => {};
+		vi.mocked(currentFix).mockReturnValueOnce(new Promise(resolve => (answer = resolve)));
+		vi.setSystemTime(at(1));
+		const manual = activeTrip.checkIn();
+		await settle();
+		vi.setSystemTime(at(2));
+		otherTabClears(false);
+		vi.setSystemTime(at(3));
+		answer(near(6_000));
+		await manual;
+		await settle();
+		expect(kinds()).toEqual(['start']);
+	});
+
+	test('an end sheet reopened after a refused end counts as opened then', async () => {
+		box.current = { ...running(), end: { endOdometer: 900, tripDate: 'x', endedAt: 'x' } };
+		api.end.mockRejectedValueOnce(new ApiError('Odometer is below an earlier reading', 400));
+		const activeTrip = await started();
+		expect(activeTrip.endOpen).toBe(true);
+		vi.setSystemTime(at(1));
+		otherTabClears(false);
+		vi.setSystemTime(at(2));
+		api.end.mockResolvedValue({ id: 'd1' });
+		await activeTrip.end({ endOdometer: 1010, endPoint: near(100), endExact: near(100) });
+		const sent = api.end.mock.calls.at(-1)?.[2] as EndTripRequest;
+		expect(sent.endOdometer).toBe(1010);
+		expect(sent).not.toHaveProperty('endLatE6');
+	});
+
+	test('a delete in another tab resets the route this tab is still drawing', async () => {
+		const activeTrip = await started();
+		await sendFix(near(3_000), 1);
+		await sendFix(near(6_000), 2);
+		expect(activeTrip.gpsDistanceM).toBeGreaterThan(0);
+		vi.setSystemTime(at(3));
+		box.current = { ...running(), points: [], sentPoints: 0 };
+		otherTabClears(false);
+		const onStorage = vi
+			.mocked(window.addEventListener)
+			.mock.calls.findLast(([type]) => type === 'storage')?.[1] as (event: StorageEvent) => void;
+		onStorage(new StorageEvent('storage', { key: 'vroom-location-cleared:u1' }));
+		await settle();
+		expect(activeTrip.gpsDistanceM).toBe(0);
+		vi.setSystemTime(at(5));
+		activeTrip.endOpen = true;
+		api.end.mockResolvedValue({ id: 'd1' });
+		await activeTrip.end({ endOdometer: 1010, endPoint: near(0), endExact: near(0) });
+		expect(api.end.mock.calls.at(-1)?.[2]).toMatchObject({ gpsDistanceM: 0 });
 	});
 });
 

@@ -18,6 +18,7 @@ import {
 	FIX_MESSAGES,
 	LocationFixFailed,
 	locationGranted,
+	REUSE_FIX_MS,
 	watchFixes,
 	type LocationFix,
 	type LocationFixError
@@ -73,20 +74,27 @@ function withQueueLock<T>(run: () => Promise<T>): Promise<T> {
 }
 
 const clearedKey = (account: string) => `vroom-location-cleared:${account}`;
+const TAB_ID = crypto.randomUUID();
 
 function markCleared(account: string, labels: boolean) {
 	try {
-		localStorage.setItem(clearedKey(account), JSON.stringify({ at: Date.now(), labels }));
+		localStorage.setItem(
+			clearedKey(account),
+			JSON.stringify({ at: Date.now(), labels, tab: TAB_ID })
+		);
 	} catch {
 		return;
 	}
 }
 
+const sheetFixesFrom = (openedAt: number | null) =>
+	openedAt === null ? null : openedAt - REUSE_FIX_MS;
+
 function clearedAfter(account: string | null, since: number | null): { labels: boolean } | null {
 	if (account === null || since === null) return null;
 	try {
 		const mark = JSON.parse(localStorage.getItem(clearedKey(account)) ?? 'null');
-		return typeof mark?.at === 'number' && mark.at >= since
+		return typeof mark?.at === 'number' && mark.at >= since && mark.tab !== TAB_ID
 			? { labels: mark.labels === true }
 			: null;
 	} catch {
@@ -203,6 +211,7 @@ function createActiveTrip() {
 		}
 		if (outcome.kept) {
 			endProblem = message;
+			endOpenedAt ??= Date.now();
 			endOpen = true;
 			return;
 		}
@@ -346,10 +355,18 @@ function createActiveTrip() {
 		queue: TripQueueStore;
 		clientId: string;
 		clears: number;
+		fixesFrom: number;
 	}
 
 	const targetNow = (): PointTarget | null =>
-		store && trip ? { queue: store, clientId: trip.clientId, clears } : null;
+		store && trip
+			? {
+					queue: store,
+					clientId: trip.clientId,
+					clears,
+					fixesFrom: Date.now() - FRESH_FIX_MAX_AGE_MS
+				}
+			: null;
 
 	const stillTarget = (target: PointTarget) =>
 		target.queue === store && trip?.clientId === target.clientId && target.clears === clears;
@@ -380,7 +397,7 @@ function createActiveTrip() {
 			current?.clientId === clientId &&
 			!current.end &&
 			!current.discarded &&
-			!clearedAfter(owner, at)
+			!clearedAfter(owner, target.fixesFrom)
 				? { ...current, points: [...current.points, point] }
 				: undefined
 		);
@@ -447,11 +464,13 @@ function createActiveTrip() {
 		waiting = false;
 		startVehicles = null;
 		endOpen = false;
+		endOpenedAt = null;
 		discardOpen = false;
 		endProblem = null;
 		if (listening) {
 			listening = false;
 			window.removeEventListener('online', onOnline);
+			window.removeEventListener('storage', onStorage);
 			document.removeEventListener('visibilitychange', onVisible);
 		}
 	}
@@ -495,6 +514,18 @@ function createActiveTrip() {
 
 	function onOnline() {
 		if (store) void flush();
+	}
+
+	function onStorage(event: StorageEvent) {
+		const queue = store;
+		if (!queue || owner === null || event.key !== clearedKey(owner)) return;
+		clears++;
+		exact.clear();
+		trail = [];
+		detourM = 0;
+		void queue.read().then(next => {
+			if (queue === store) setTrip(next);
+		});
 	}
 
 	function onVisible() {
@@ -599,6 +630,7 @@ function createActiveTrip() {
 			if (typeof window !== 'undefined' && !listening) {
 				listening = true;
 				window.addEventListener('online', onOnline);
+				window.addEventListener('storage', onStorage);
 				document.addEventListener('visibilitychange', onVisible);
 			}
 			await flush();
@@ -644,7 +676,7 @@ function createActiveTrip() {
 			};
 			const stored = await write(existing => {
 				if (existing) return existing;
-				const cleared = clearedAfter(owner, startOpenedAt);
+				const cleared = clearedAfter(owner, sheetFixesFrom(startOpenedAt));
 				return cleared ? withoutLocations(fresh, cleared.labels) : fresh;
 			});
 			if (stored?.clientId !== fresh.clientId) {
@@ -710,7 +742,7 @@ function createActiveTrip() {
 					...(point && { endLatE6: point.latE6, endLngE6: point.lngE6 }),
 					...(input.note && { note: input.note })
 				};
-				const cleared = clearedAfter(owner, endOpenedAt);
+				const cleared = clearedAfter(owner, sheetFixesFrom(endOpenedAt));
 				const next = { ...stored, points, end };
 				return cleared ? withoutLocations(next, cleared.labels) : next;
 			});
