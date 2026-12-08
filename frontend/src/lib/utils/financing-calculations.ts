@@ -645,6 +645,114 @@ export function payoffToday(
 	return fromMinor(toMinor(balance) + accrued);
 }
 
+export interface LoanTimelineRow {
+	date: Date;
+	principal: number;
+	interest: number;
+	payment: number;
+	balance: number;
+	projected: boolean;
+	extra: boolean;
+}
+
+export interface LoanTimeline {
+	rows: LoanTimelineRow[];
+	interestToDate: number;
+	totalInterest: number | null;
+	totalPaid: number | null;
+	payoffDate: Date | null;
+}
+
+const MAX_PROJECTED_PAYMENTS = 1200;
+const MONTHS_PER_YEAR = 12;
+
+function sumMinor(rows: LoanTimelineRow[], key: 'interest' | 'payment'): number {
+	return rows.reduce((sum, row) => sum + toMinor(row[key]), 0);
+}
+
+function projectedPayments(
+	financing: VehicleFinancing,
+	nextPayment: NextPaymentBasis
+): LoanTimelineRow[] | null {
+	const payment = toMinor(financing.paymentAmount);
+	let balance = toMinor(Math.max(0, remainingBalance(financing)));
+	const start = new Date(financing.startDate);
+	if (financing.financingType !== 'loan' || payment <= 0 || isNaN(start.getTime())) return null;
+	const daily = financing.interestMethod === 'daily_simple';
+	if (!daily && financing.paymentFrequency !== 'monthly') return null;
+	const rate = (financing.apr ?? 0) / 100;
+	const firstDue = calculateNextPaymentDate(
+		financing,
+		nextPayment.lastPaymentDate,
+		nextPayment.assumeLastDuePaid
+	);
+	const now = new Date();
+	const nextIndex = lastDueIndex(financing, start, firstDue);
+	let firstIndex = nextIndex;
+	while (scheduledDueDate(financing, start, firstIndex + 1) < now) firstIndex++;
+	let previous = dayNumber(civilDay(nextPayment.lastPaymentDate ?? financing.startDate));
+	let unpaidInterest = 0;
+	const rows: LoanTimelineRow[] = [];
+	for (let k = 0; balance > 0; k++) {
+		if (k >= MAX_PROJECTED_PAYMENTS) return null;
+		const date = scheduledDueDate(financing, start, firstIndex + k);
+		const day = dayNumber(civilDay(date));
+		const months = k === 0 ? firstIndex - nextIndex + 1 : 1;
+		const interest = Math.round(
+			daily
+				? (balance * rate * Math.max(0, day - previous)) / DAYS_PER_YEAR
+				: (balance * rate * months) / MONTHS_PER_YEAR
+		);
+		const neverPaysOff = k > 0 && interest >= payment;
+		if (neverPaysOff) return null;
+		previous = Math.max(previous, day);
+		unpaidInterest += interest;
+		const due = Math.min(payment, balance + unpaidInterest);
+		const interestPaid = Math.min(due, unpaidInterest);
+		unpaidInterest -= interestPaid;
+		balance -= due - interestPaid;
+		rows.push({
+			date,
+			principal: fromMinor(due - interestPaid),
+			interest: fromMinor(interestPaid),
+			payment: fromMinor(due),
+			balance: fromMinor(balance),
+			projected: true,
+			extra: false
+		});
+	}
+	return rows;
+}
+
+export function loanTimeline(
+	financing: VehicleFinancing,
+	payments: readonly DerivedPaymentEntry[],
+	nextPayment: NextPaymentBasis = {}
+): LoanTimeline {
+	const actual = payments.map(entry => ({
+		date: new Date(entry.expense.date),
+		principal: entry.principalAmount,
+		interest: entry.interestAmount,
+		payment: entry.expense.amount,
+		balance: entry.remainingBalance,
+		projected: false,
+		extra: entry.paymentType === 'extra'
+	}));
+	const interestToDate = fromMinor(sumMinor(actual, 'interest'));
+	const projected = projectedPayments(financing, nextPayment);
+	if (projected === null) {
+		return { rows: actual, interestToDate, totalInterest: null, totalPaid: null, payoffDate: null };
+	}
+	const rows = [...actual, ...projected];
+	return {
+		rows,
+		interestToDate,
+		totalInterest: fromMinor(sumMinor(rows, 'interest')),
+		totalPaid: fromMinor(sumMinor(rows, 'payment')),
+		payoffDate: rows.at(-1)?.date ?? null
+	};
+}
+
 export function annuityPayment(principal: number, apr: number, termMonths: number): number {
 	const monthlyRate = apr / 100 / 12;
 	if (monthlyRate === 0) return principal / termMonths;

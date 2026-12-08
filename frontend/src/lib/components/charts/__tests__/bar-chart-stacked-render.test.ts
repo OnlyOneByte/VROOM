@@ -117,9 +117,28 @@ describe('a stacked column chart, drawn for real', () => {
 		);
 	});
 
+	test('projected columns are lighter, split from the paid ones by a labelled divider and a note', async () => {
+		const container = await drawn({ projectedFrom: 1 });
+		const projected = [...container.querySelectorAll<SVGElement>('[data-projected]')];
+		expect(projected).toHaveLength(3);
+		const paid = container.querySelector<SVGElement>('.lc-bar:not([data-projected])');
+		for (const seg of projected) {
+			expect(Number(seg.getAttribute('opacity'))).toBeLessThan(
+				Number(paid?.getAttribute('opacity'))
+			);
+		}
+		expect(container.querySelectorAll('[data-projected-start]')).toHaveLength(1);
+		const text = container.textContent?.replace(/\s+/g, ' ');
+		expect(text).toContain('Paid');
+		expect(text).toContain('Projected');
+		expect(text).toContain('Bars after the dashed line are projected, so they are lighter.');
+	});
+
 	test('with no column in progress no segment is washed and there is no note', async () => {
 		const container = await drawn();
 		expect(container.querySelectorAll('[data-partial-period]')).toHaveLength(0);
+		expect(container.querySelectorAll('[data-projected], [data-projected-start]')).toHaveLength(0);
 		expect(container.textContent).not.toContain('still in progress');
+		expect(container.textContent).not.toContain('projected');
 	});
 });
