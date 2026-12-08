@@ -1,7 +1,10 @@
 import { type SQL, sql } from 'drizzle-orm';
 import { sqlFalse } from '../../db/dialect';
-import { FINANCIAL_SOURCE_TYPES, type ReadableVehicle } from '../../utils/vehicle-access';
-import { OWNERSHIP_CATEGORIES } from '../expenses/repository';
+import {
+  FINANCIAL_CATEGORIES,
+  FINANCIAL_SOURCE_TYPES,
+  type ReadableVehicle,
+} from '../../utils/vehicle-access';
 
 type Alias = 'e' | 'x' | 't';
 
@@ -24,7 +27,7 @@ function list(values: readonly string[]): SQL {
 function hiddenFinancials(alias: Alias): SQL {
   const source = sql.raw(`${alias}.source_type`);
   const category = sql.raw(`${alias}.category`);
-  return sql`(${source} IS NULL OR ${source} NOT IN (${list(FINANCIAL_SOURCE_TYPES)})) AND ${category} NOT IN (${list(OWNERSHIP_CATEGORIES)})`;
+  return sql`(${source} IS NULL OR ${source} NOT IN (${list(FINANCIAL_SOURCE_TYPES)})) AND ${category} NOT IN (${list(FINANCIAL_CATEGORIES)})`;
 }
 
 export function readableRowsOf(

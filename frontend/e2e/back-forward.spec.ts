@@ -1,12 +1,29 @@
 import { type Page, expect, test } from '@playwright/test';
 import {
 	BACKEND_EXPENSES,
+	E2E_USER,
 	VEHICLE_CAMRY,
 	VEHICLE_CIVIC,
 	addSessionCookie,
 	mockApi
 } from './support/mock-api';
 import { mockAnalytics } from './support/mock-analytics';
+
+const splitLeg = (id: string, vehicleId: string, expenseAmount: number) => ({
+	id,
+	vehicleId,
+	userId: E2E_USER.id,
+	category: 'maintenance',
+	expenseAmount,
+	date: '2024-03-12T12:00:00.000Z',
+	description: 'Shared detailing',
+	tags: [],
+	groupId: 'group-detailing',
+	groupTotal: 250,
+	splitMethod: 'absolute',
+	createdAt: '2024-03-12T12:00:00.000Z',
+	updatedAt: '2024-03-12T12:00:00.000Z'
+});
 
 async function followInAppLink(page: Page, href: string) {
 	await page.evaluate(target => {
@@ -215,6 +232,48 @@ test.describe('Back and Forward', () => {
 			'aria-label',
 			chosen ?? ''
 		);
+	});
+
+	test('Expenses: an open split group is still open after leaving and coming back', async ({
+		page
+	}) => {
+		await mockApi(page, {
+			expenses: [
+				...BACKEND_EXPENSES,
+				splitLeg('split-camry', VEHICLE_CAMRY.id, 150),
+				splitLeg('split-civic', VEHICLE_CIVIC.id, 100)
+			]
+		});
+		await page.goto('/vehicles');
+		await followInAppLink(page, '/expenses');
+		const group = page.getByRole('button', { name: /Shared detailing/ });
+		await group.click();
+		await expect(group).toHaveAttribute('aria-expanded', 'true');
+
+		await followInAppLink(page, '/vehicles');
+		await expect(page.getByRole('heading', { level: 1, name: 'Garage' })).toBeVisible();
+		await page.goBack();
+
+		await expect(page.getByRole('button', { name: /Shared detailing/ })).toHaveAttribute(
+			'aria-expanded',
+			'true'
+		);
+	});
+
+	test('Settings › Account keeps a display name being typed after leaving and coming back', async ({
+		page
+	}) => {
+		await mockApi(page);
+		await page.goto('/vehicles');
+		await followInAppLink(page, '/settings/account');
+		await page.getByRole('button', { name: 'Edit display name' }).click();
+		await page.getByRole('textbox', { name: 'Display name' }).fill('Ada King');
+
+		await followInAppLink(page, '/vehicles');
+		await expect(page.getByRole('heading', { level: 1, name: 'Garage' })).toBeVisible();
+		await page.goBack();
+
+		await expect(page.getByRole('textbox', { name: 'Display name' })).toHaveValue('Ada King');
 	});
 
 	test('the car page: Back leaves the page instead of stepping through tabs, Forward reopens the tab', async ({
