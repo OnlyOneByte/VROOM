@@ -5,6 +5,7 @@ import { BACK_DRAFTS_KEY } from '#lib/utils/offline-storage.ts';
 import type { Expense, Vehicle } from '#lib/types/index.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { authStore } from '#lib/stores/auth.svelte.ts';
+import { offlineChangeQueue } from '#lib/stores/offline.svelte.ts';
 import { dateOnlyToISO } from '#lib/utils/formatters.ts';
 
 type Snapshot = { id: string; capture: () => string | null; restore: (key: string | null) => void };
@@ -115,6 +116,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	offlineChangeQueue.current = [];
 	authStore.clearUser();
 	vi.restoreAllMocks();
 });
@@ -174,6 +176,30 @@ describe('Expense edit on Back', () => {
 		expect(amount().value).toBe('95.00');
 	});
 
+	test('edits are dropped when an offline edit to the entry is waiting to sync', async () => {
+		await openEdit(EXISTING);
+		await fireEvent.input(amount(), { target: { value: '85.00' } });
+		const key = editSnapshot().capture();
+		offlineChangeQueue.current = [
+			{
+				kind: 'update',
+				id: 'change-1',
+				serverId: EXISTING.id,
+				vehicleId: EXISTING.vehicleId,
+				baseUpdatedAt: EXISTING.updatedAt,
+				changes: { amount: 95 },
+				timestamp: 1
+			}
+		];
+		await comeBack(key, EXISTING);
+		await vi.waitFor(() =>
+			expect(appStore.notifications.map(n => n.message)).toContain(
+				'This entry changed since you left it, so your unsaved edits were not kept.'
+			)
+		);
+		expect(amount().value).toBe('95.00');
+	});
+
 	test('a restored change of car drops the loan payment link', async () => {
 		const payment = {
 			...EXISTING,
@@ -188,7 +214,7 @@ describe('Expense edit on Back', () => {
 		const all = JSON.parse(sessionStorage.getItem(BACK_DRAFTS_KEY) ?? '{}');
 		const [owner, json] = all[key];
 		const kept = JSON.parse(json);
-		kept.form.vehicleId = 'v2';
+		kept.value.form.vehicleId = 'v2';
 		all[key] = [owner, JSON.stringify(kept)];
 		sessionStorage.setItem(BACK_DRAFTS_KEY, JSON.stringify(all));
 

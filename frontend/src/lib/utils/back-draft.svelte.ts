@@ -1,5 +1,6 @@
 import { untrack } from 'svelte';
 import { afterNavigate, beforeNavigate, snapshot } from '$app/navigation';
+import { appStore } from '#lib/stores/app.svelte.ts';
 import { authStore } from '#lib/stores/auth.svelte.ts';
 import { BACK_DRAFTS_KEY } from '#lib/utils/offline-storage.ts';
 
@@ -83,4 +84,56 @@ export function keepDraftOnBack<T>(options: {
 			}
 		}
 	});
+}
+
+export const EDIT_DRAFT_DROPPED =
+	'This entry changed since you left it, so your unsaved edits were not kept.';
+
+type EditDraft<T> = { version: string; base: string; value: T };
+
+export function keepEditDraftOnBack<T>({
+	id,
+	version,
+	capture,
+	compare = value => value,
+	apply,
+	saving
+}: {
+	id: string;
+	version: () => string | null;
+	capture: () => T;
+	compare?: (value: T) => unknown;
+	apply: (value: T) => void;
+	saving: () => boolean;
+}): () => void {
+	let pending: EditDraft<T> | null = null;
+	let loaded: string | null = null;
+	let base = '';
+	const fingerprint = () => draftJson(compare(capture()));
+	const settle = () => {
+		const saved = pending;
+		if (!saved || loaded === null) return;
+		pending = null;
+		if (loaded && saved.version === loaded && saved.base === base) apply(saved.value);
+		else appStore.addNotification({ type: 'info', message: EDIT_DRAFT_DROPPED });
+	};
+	keepDraftOnBack<EditDraft<T> | ''>({
+		id,
+		capture: () => {
+			const now = version();
+			return now && now === loaded && fingerprint() !== base
+				? { version: now, base, value: capture() }
+				: '';
+		},
+		restore: saved => {
+			pending = saved || null;
+			settle();
+		},
+		saving
+	});
+	return () => {
+		loaded = version() ?? '';
+		base = loaded && fingerprint();
+		settle();
+	};
 }
