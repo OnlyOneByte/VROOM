@@ -9,17 +9,12 @@ import {
   userPreferences,
   vehicles,
 } from '../../db/schema';
-import { type ExpenseCategory, isElectricFuelType } from '../../db/types';
+import { isElectricFuelType } from '../../db/types';
 import { DatabaseError, ValidationError } from '../../errors';
 import { DEFAULT_UNIT_PREFERENCES, parseUnitPreferences, type UnitPreferences } from '../../types';
 import {
   buildExpenseByCategory,
-  buildFuelEfficiencyAndCost,
   buildMonthlyExpenseTrends,
-  buildVehicleExpenseBreakdown,
-  buildVehicleMaintenanceCosts,
-  type Calendar,
-  calendarParts,
   computeEfficiencyPoint,
   computeMileageScore,
   computeRegularityScore,
@@ -30,10 +25,8 @@ import {
   sameEnergyPairs,
   sortByVehicleThenDate,
   toMonthKey,
-  UTC_CALENDAR,
   zonedCalendar,
 } from '../../utils/analytics-charts';
-import { maxOf, minOf } from '../../utils/calculations';
 import { logger } from '../../utils/logger';
 import { canonicalScale } from '../../utils/unit-conversions';
 import {
@@ -62,13 +55,13 @@ import {
   pooledEfficiency,
   vehicleUnitsFor,
 } from './fuel';
+import { type AnalyticsPreload, type DateRange, toDate, type VehicleFilter } from './shared';
 import {
-  type AnalyticsPreload,
-  type DateRange,
-  monthsBetween,
-  toDate,
-  type VehicleFilter,
-} from './shared';
+  VehicleAnalytics,
+  type VehicleExpensesData,
+  type VehicleHealthData,
+  type VehicleTCOData,
+} from './vehicle';
 import { vehicleName } from './vehicle-scope';
 
 export type { FuelEfficiencyPoint } from '../../utils/analytics-charts';
@@ -76,40 +69,8 @@ export type { FinancingData, InsuranceData } from './financing';
 export type { FuelAdvancedData, FuelStatsData } from './fuel';
 export type { AnalyticsPreload, DateRange, VehicleFilter } from './shared';
 export { monthsBetween, toDate } from './shared';
-
-export type TcoBucket =
-  | 'financingInterest'
-  | 'insuranceCost'
-  | 'fuelCost'
-  | 'maintenanceCost'
-  | 'otherCosts';
-
-const TCO_BUCKET_BY_CATEGORY: Record<ExpenseCategory, TcoBucket> = {
-  fuel: 'fuelCost',
-  maintenance: 'maintenanceCost',
-  financial: 'otherCosts',
-  regulatory: 'otherCosts',
-  enhancement: 'otherCosts',
-  misc: 'otherCosts',
-};
-
-const TCO_BUCKET_BY_FINANCIAL_SOURCE: Partial<Record<string, TcoBucket>> = {
-  financing: 'financingInterest',
-  insurance_term: 'insuranceCost',
-};
-
-export function tcoBucket(category: string, sourceType: string | null): TcoBucket {
-  if (
-    category === 'financial' &&
-    sourceType &&
-    Object.hasOwn(TCO_BUCKET_BY_FINANCIAL_SOURCE, sourceType)
-  ) {
-    return TCO_BUCKET_BY_FINANCIAL_SOURCE[sourceType] ?? 'otherCosts';
-  }
-  return Object.hasOwn(TCO_BUCKET_BY_CATEGORY, category)
-    ? TCO_BUCKET_BY_CATEGORY[category as ExpenseCategory]
-    : 'otherCosts';
-}
+export type { TcoBucket, VehicleExpensesData, VehicleTCOData } from './vehicle';
+export { calendarYearRange, monthsOwnedInYear, tcoBucket } from './vehicle';
 
 function vehicleFilterCondition(
   column: typeof expenses.vehicleId | typeof vehicles.id,
@@ -170,20 +131,6 @@ function toVehicleFilter(vehicles: string | VehicleFilter): VehicleFilter {
   return typeof vehicles === 'string' ? [vehicles] : vehicles;
 }
 
-export function monthsOwnedInYear(
-  ownershipStart: Date,
-  now: Date,
-  year: number,
-  calendar: Calendar = UTC_CALENDAR
-): number {
-  const start = calendarParts(ownershipStart, calendar);
-  const end = calendarParts(now, calendar);
-  const yearStartMonth = start.year < year ? 0 : start.month;
-  const yearEndMonth = end.year > year ? 11 : end.month;
-  if (start.year > year || end.year < year) return 0;
-  return Math.max(0, yearEndMonth - yearStartMonth + 1);
-}
-
 function yearToDateSpending(
   rows: Array<{ date: Date | number | null; expenseAmount: number }>,
   range: DateRange,
@@ -197,13 +144,6 @@ function yearToDateSpending(
     if (row.date != null && toDate(row.date).getTime() >= yearStart) total += row.expenseAmount;
   }
   return total;
-}
-
-export function calendarYearRange(
-  year: number,
-  calendar: Calendar = UTC_CALENDAR
-): { start: Date; end: Date } {
-  return { start: calendar.yearStart(year), end: calendar.yearStart(year + 1) };
 }
 
 export interface QuickStatsData {
@@ -231,59 +171,6 @@ export interface CrossVehicleData {
   units: { distanceUnit: string; volumeUnit: string; chargeUnit: string };
 }
 
-interface VehicleHealthData {
-  vehicleId: string;
-  vehicleName: string;
-  overallScore: number;
-  maintenanceRegularity: number;
-  mileageIntervalAdherence: number;
-  insuranceCoverage: number;
-}
-
-export interface VehicleTCOData {
-  vehicleId: string;
-  vehicleName: string;
-  purchasePrice: number | null;
-  salePrice: number | null;
-  financingInterest: number;
-  insuranceCost: number;
-  fuelCost: number;
-  maintenanceCost: number;
-  otherCosts: number;
-  totalCost: number;
-  ownershipMonths: number;
-  totalDistance: number;
-  costPerDistance: number | null;
-  costPerMonth: number;
-}
-
-interface OwnershipRow {
-  purchasePrice: number | null;
-  purchaseDate: Date | null;
-  salePrice: number | null;
-  soldAt: Date | null;
-  archivedAt: Date | null;
-}
-
-function tcoOwnership(row: OwnershipRow | undefined, hideFinancials: boolean) {
-  const shown = (value: number | null | undefined) => (hideFinancials ? null : (value ?? null));
-  const soldAt = row?.archivedAt ? row.soldAt : null;
-  const endedAt = soldAt ?? row?.archivedAt;
-  const ownershipEnd = endedAt ? toDate(endedAt) : new Date();
-  return {
-    purchasePrice: shown(row?.purchasePrice),
-    salePrice: soldAt ? shown(row?.salePrice) : null,
-    ownershipStart: row?.purchaseDate ? toDate(row.purchaseDate) : ownershipEnd,
-    ownershipEnd,
-  };
-}
-
-export interface VehicleExpensesData {
-  maintenanceCosts: Array<{ month: string; cost: number }>;
-  fuelEfficiencyAndCost: Array<{ month: string; efficiency: number | null; cost: number }>;
-  expenseBreakdown: Array<{ category: string; amount: number }>;
-}
-
 export interface AnalyticsSummaryData {
   quickStats: QuickStatsData;
   fuelStats: FuelStatsData;
@@ -299,12 +186,22 @@ export class AnalyticsRepository {
 
   private financing: FinancingAnalytics;
 
+  private vehicle: VehicleAnalytics;
+
   constructor(db: AsyncAppDatabase) {
     this.db = db;
     this.financing = new FinancingAnalytics(db, {
       namesOf: (userId, filter, readable, preload) =>
         this.vehicleNamesOf(userId, filter, readable, preload),
       nameMap: (userId) => this.queryVehicleNameMap(userId),
+    });
+    this.vehicle = new VehicleAnalytics(db, {
+      nameMap: (userId, filter) => this.queryVehicleNameMap(userId, filter),
+      coveredVehicleIds: (vehicleIds, userId, timeZone) =>
+        this.queryCoveredVehicleIds(vehicleIds, userId, timeZone),
+      allExpenses: (userId, range, filter, hideFinancials) =>
+        this.queryAllExpenses(userId, range, filter, hideFinancials),
+      allVehicleUnits: (userId) => this.getAllVehicleUnits(userId),
     });
   }
 
@@ -647,50 +544,6 @@ export class AnalyticsRepository {
       .from(expenses)
       .where(and(...conditions))
       .orderBy(asc(expenses.date), asc(expenses.mileage), asc(expenses.id));
-  }
-
-  private categorizeTCOExpenses(
-    rows: Array<{
-      category: string;
-      expenseAmount: number;
-      sourceType: string | null;
-    }>
-  ): Record<TcoBucket, number> {
-    const totals: Record<TcoBucket, number> = {
-      financingInterest: 0,
-      insuranceCost: 0,
-      fuelCost: 0,
-      maintenanceCost: 0,
-      otherCosts: 0,
-    };
-    for (const row of rows) totals[tcoBucket(row.category, row.sourceType)] += row.expenseAmount;
-    return totals;
-  }
-
-  private computeTCOTotal(
-    costs: {
-      financingInterest: number;
-      insuranceCost: number;
-      fuelCost: number;
-      maintenanceCost: number;
-      otherCosts: number;
-    },
-    purchasePrice: number | null,
-    year?: number,
-    salePrice: number | null = null
-  ): { totalCost: number; countedFinancingInterest: number } {
-    const purchaseInTotal = year ? 0 : (purchasePrice ?? 0);
-    const resaleInTotal = purchaseInTotal > 0 ? (salePrice ?? 0) : 0;
-    const countedFinancingInterest = purchaseInTotal > 0 ? 0 : costs.financingInterest;
-    const totalCost =
-      purchaseInTotal -
-      resaleInTotal +
-      countedFinancingInterest +
-      costs.insuranceCost +
-      costs.fuelCost +
-      costs.maintenanceCost +
-      costs.otherCosts;
-    return { totalCost, countedFinancingInterest };
   }
 
   async getFuelEfficiencyTrend(userId: string, vehicleId?: string): Promise<FuelEfficiencyPoint[]> {
@@ -1077,43 +930,7 @@ export class AnalyticsRepository {
     vehicleId: string,
     timeZone?: string
   ): Promise<VehicleHealthData> {
-    try {
-      const [vehicleNameMap, maintenanceRows] = await Promise.all([
-        this.queryVehicleNameMap(userId, [vehicleId]),
-        this.db
-          .select({ date: expenses.date, mileage: expenses.mileage })
-          .from(expenses)
-          .where(and(eq(expenses.vehicleId, vehicleId), eq(expenses.category, 'maintenance')))
-          .orderBy(asc(expenses.date), asc(expenses.mileage), asc(expenses.id)),
-      ]);
-
-      const vehicleName = vehicleNameMap.get(vehicleId) ?? 'Unknown';
-
-      const coveredVehicleIds = await this.queryCoveredVehicleIds([vehicleId], userId, timeZone);
-      const insuranceCoverage = coveredVehicleIds.has(vehicleId) ? 100 : 0;
-
-      const maintenanceRegularity = computeRegularityScore(maintenanceRows);
-      const mileageIntervalAdherence = computeMileageScore(maintenanceRows);
-      const overallScore = Math.round(
-        maintenanceRegularity * 0.4 + mileageIntervalAdherence * 0.35 + insuranceCoverage * 0.25
-      );
-
-      return {
-        vehicleId,
-        vehicleName,
-        overallScore,
-        maintenanceRegularity,
-        mileageIntervalAdherence,
-        insuranceCoverage,
-      };
-    } catch (error) {
-      logger.error('Failed to compute vehicle health', {
-        userId,
-        vehicleId,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      throw new DatabaseError('Failed to compute vehicle health', error);
-    }
+    return this.vehicle.getVehicleHealth(userId, vehicleId, timeZone);
   }
 
   async getVehicleTCO(
@@ -1123,85 +940,7 @@ export class AnalyticsRepository {
     timeZone?: string,
     hideFinancials = false
   ): Promise<VehicleTCOData> {
-    const calendar = zonedCalendar(timeZone);
-    try {
-      const [vehicleNameMap, vehicleRows] = await Promise.all([
-        this.queryVehicleNameMap(userId, [vehicleId]),
-        this.db
-          .select({
-            purchasePrice: vehicles.purchasePrice,
-            purchaseDate: vehicles.purchaseDate,
-            salePrice: vehicles.salePrice,
-            soldAt: vehicles.soldAt,
-            archivedAt: vehicles.archivedAt,
-          })
-          .from(vehicles)
-          .where(and(eq(vehicles.id, vehicleId), ownedVehiclesScope(userId)))
-          .limit(1),
-      ]);
-      const vehicleName = vehicleNameMap.get(vehicleId) ?? 'Unknown';
-      const { purchasePrice, salePrice, ownershipStart, ownershipEnd } = tcoOwnership(
-        vehicleRows[0],
-        hideFinancials
-      );
-
-      const conditions = [eq(expenses.vehicleId, vehicleId), ownedVehiclesScope(userId)];
-      if (hideFinancials) conditions.push(hiddenFinancialsScope());
-      if (year) {
-        const { start: yearStart, end: yearEnd } = calendarYearRange(year, calendar);
-        conditions.push(gte(expenses.date, yearStart));
-        conditions.push(lt(expenses.date, yearEnd));
-      }
-      const detailedExpenses = await this.db
-        .select({
-          category: expenses.category,
-          expenseAmount: expenses.expenseAmount,
-          sourceType: expenses.sourceType,
-          mileage: expenses.mileage,
-        })
-        .from(expenses)
-        .innerJoin(vehicles, eq(expenses.vehicleId, vehicles.id))
-        .where(and(...conditions))
-        .orderBy(asc(expenses.date), asc(expenses.mileage), asc(expenses.id));
-
-      const costs = this.categorizeTCOExpenses(detailedExpenses);
-      const { totalCost, countedFinancingInterest } = this.computeTCOTotal(
-        costs,
-        purchasePrice,
-        year,
-        salePrice
-      );
-
-      const ownershipMonths = year
-        ? Math.max(1, monthsOwnedInYear(ownershipStart, ownershipEnd, year, calendar))
-        : Math.max(1, monthsBetween(ownershipStart, ownershipEnd, calendar));
-      const mileages = detailedExpenses
-        .filter((r) => r.mileage != null)
-        .map((r) => r.mileage as number);
-      const totalDistance = mileages.length >= 2 ? maxOf(mileages) - minOf(mileages) : 0;
-
-      return {
-        vehicleId,
-        vehicleName,
-        purchasePrice,
-        salePrice,
-        ...costs,
-        financingInterest: countedFinancingInterest,
-        totalCost,
-        ownershipMonths,
-        totalDistance,
-        costPerDistance: totalDistance > 0 ? totalCost / totalDistance : null,
-        costPerMonth: totalCost / ownershipMonths,
-      };
-    } catch (error) {
-      logger.error('Failed to compute vehicle TCO', {
-        userId,
-        vehicleId,
-        year,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      throw new DatabaseError('Failed to compute vehicle TCO', error);
-    }
+    return this.vehicle.getVehicleTCO(userId, vehicleId, year, timeZone, hideFinancials);
   }
 
   async getVehicleExpenses(
@@ -1211,28 +950,7 @@ export class AnalyticsRepository {
     timeZone?: string,
     hideFinancials = false
   ): Promise<VehicleExpensesData> {
-    const calendar = zonedCalendar(timeZone);
-    try {
-      const [allExpenses, vehicleUnitsMap] = await Promise.all([
-        this.queryAllExpenses(userId, range, [vehicleId], hideFinancials),
-        this.getAllVehicleUnits(userId),
-      ]);
-      const fuelRows = allExpenses.filter((e) => e.category === 'fuel');
-      const scale = canonicalScale(vehicleUnitsFor(vehicleUnitsMap, vehicleId));
-      return {
-        maintenanceCosts: buildVehicleMaintenanceCosts(allExpenses, calendar),
-        fuelEfficiencyAndCost: buildFuelEfficiencyAndCost(fuelRows, scale, calendar),
-        expenseBreakdown: buildVehicleExpenseBreakdown(allExpenses),
-      };
-    } catch (error) {
-      logger.error('Failed to compute vehicle expenses', {
-        userId,
-        vehicleId,
-        range,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      throw new DatabaseError('Failed to compute vehicle expenses', error);
-    }
+    return this.vehicle.getVehicleExpenses(userId, vehicleId, range, timeZone, hideFinancials);
   }
 
   private async summaryVehicles(
