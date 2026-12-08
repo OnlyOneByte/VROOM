@@ -91,10 +91,11 @@ describe('service worker install', () => {
 		expect(clientsClaim).toHaveBeenCalledTimes(1);
 	});
 
-	test('registers fetch, activate, push and notificationclick listeners and no sync listener', () => {
+	test('registers fetch, activate, message, push and notificationclick listeners and no sync listener', () => {
 		expect([...worker.listeners.keys()].sort()).toEqual([
 			'activate',
 			'fetch',
+			'message',
 			'notificationclick',
 			'push'
 		]);
@@ -422,7 +423,9 @@ describe('navigation (network first)', () => {
 		expect([...pageCache.cache.pages.keys()].sort()).toEqual([
 			`${ORIGIN}/dashboard`,
 			`${ORIGIN}/expenses`,
-			`${ORIGIN}/expenses/new`
+			`${ORIGIN}/expenses/new`,
+			`${ORIGIN}/reminders`,
+			`${ORIGIN}/trips`
 		]);
 		expect(pageCache.storage.delete.mock.invocationCallOrder[0]).toBeLessThan(
 			pageCache.cache.put.mock.invocationCallOrder[0]!
@@ -446,5 +449,54 @@ describe('navigation (network first)', () => {
 		await activate();
 
 		expect(pageCache.cache.pages.size).toBe(0);
+	});
+
+	async function warmVehicles(ids: unknown, origin = ORIGIN, type: unknown = 'warm-vehicles') {
+		let waited: Promise<unknown> | undefined;
+		worker.listeners.get('message')!({
+			origin,
+			data: { type, ids },
+			waitUntil: (promise: Promise<unknown>) => {
+				waited = promise;
+			}
+		});
+		await waited;
+	}
+
+	test('warms the vehicle pages the app names, skipping ones already cached', async () => {
+		pageCache.cache.pages.set(`${ORIGIN}/vehicles/v1`, new Response('<p>kept</p>'));
+		fetchMock.mockImplementation(async () => new Response('<p>shell</p>', { status: 200 }));
+
+		await warmVehicles(['v1', 'v2', 'v2']);
+
+		expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([`${ORIGIN}/vehicles/v2`]);
+		expect(await pageCache.cache.pages.get(`${ORIGIN}/vehicles/v1`)?.text()).toBe('<p>kept</p>');
+		expect(pageCache.cache.pages.has(`${ORIGIN}/vehicles/v2`)).toBe(true);
+	});
+
+	test('warms at most 10 vehicle pages and ignores ids that are not plain ids', async () => {
+		fetchMock.mockImplementation(async () => new Response('<p>shell</p>', { status: 200 }));
+		const ids = [
+			'../admin',
+			'a/b',
+			'',
+			7,
+			'x'.repeat(65),
+			...Array.from({ length: 12 }, (_, i) => `v${i}`)
+		];
+
+		await warmVehicles(ids);
+
+		const warmed = fetchMock.mock.calls.map(([url]) => String(url));
+		expect(warmed).toEqual(Array.from({ length: 10 }, (_, i) => `${ORIGIN}/vehicles/v${i}`));
+	});
+
+	test('ignores messages from another origin, of another type, or without a list', async () => {
+		await warmVehicles(['v1'], 'https://elsewhere.test');
+		await warmVehicles(['v1'], ORIGIN, 'something-else');
+		worker.listeners.get('message')!({ origin: ORIGIN, data: null, waitUntil: vi.fn() });
+		await warmVehicles('v1');
+
+		expect(fetchMock).not.toHaveBeenCalled();
 	});
 });

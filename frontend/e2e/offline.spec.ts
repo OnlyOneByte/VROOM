@@ -141,7 +141,7 @@ test.describe('Opening the app offline', () => {
 		await page.reload();
 		await expect(page.getByRole('heading', { name: 'Reminders', exact: true })).toBeVisible();
 
-		await page.goto('/trips');
+		await page.goto('/insurance');
 		await expect(page.getByRole('heading', { name: "You're offline" })).toBeVisible();
 		await expect(page.getByRole('link', { name: 'Go to Dashboard' })).toHaveAttribute(
 			'href',
@@ -149,19 +149,57 @@ test.describe('Opening the app offline', () => {
 		);
 	});
 
-	test('the dashboard opens offline without ever being visited', async ({ page, context }) => {
-		await page.goto('/reminders');
+	test('the dashboard, trips and reminders open offline without ever being visited', async ({
+		page,
+		context
+	}) => {
+		await page.goto('/insurance');
 		await page.evaluate(() => navigator.serviceWorker.ready);
+		for (const path of ['/dashboard', '/trips', '/reminders']) {
+			await expect
+				.poll(() =>
+					page.evaluate(async p => !!(await caches.match(`${location.origin}${p}`)), path)
+				)
+				.toBe(true);
+		}
+
+		await context.route('**/api/v1/**', route => route.abort('internetdisconnected'));
+		await context.setOffline(true);
+
+		const coldStart = await context.newPage();
+		for (const [path, heading] of [
+			['/dashboard', 'Dashboard'],
+			['/trips', 'Trips'],
+			['/reminders', 'Reminders']
+		] as const) {
+			await coldStart.goto(path);
+			await expect(coldStart.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+			await expect(coldStart.getByRole('heading', { name: "You're offline" })).toHaveCount(0);
+		}
+	});
+
+	test('a car page opens offline after the dashboard listed it, without ever being visited', async ({
+		page,
+		context
+	}) => {
+		const vehiclePath = `/vehicles/${VEHICLE_CAMRY.id}`;
+		await page.goto('/dashboard');
+		await page.evaluate(() => navigator.serviceWorker.ready);
+		await page.reload();
+		await expect(page.getByText(`${VEHICLE_CAMRY.year} Toyota Camry`).first()).toBeVisible();
 		await expect
-			.poll(() => page.evaluate(async () => !!(await caches.match(`${location.origin}/dashboard`))))
+			.poll(() =>
+				page.evaluate(async p => !!(await caches.match(`${location.origin}${p}`)), vehiclePath)
+			)
 			.toBe(true);
 
 		await context.route('**/api/v1/**', route => route.abort('internetdisconnected'));
 		await context.setOffline(true);
 
 		const coldStart = await context.newPage();
-		await coldStart.goto('/dashboard');
-		await expect(coldStart.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+		await coldStart.goto(vehiclePath);
+		const name = new RegExp(VEHICLE_CAMRY.nickname);
+		await expect(coldStart.getByRole('heading', { level: 1, name })).toBeVisible();
 		await expect(coldStart.getByRole('heading', { name: "You're offline" })).toHaveCount(0);
 	});
 
