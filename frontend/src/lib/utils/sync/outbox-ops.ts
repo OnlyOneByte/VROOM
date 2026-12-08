@@ -36,13 +36,22 @@ function attentionOf(entry: OutboxEntry): OpAttention | undefined {
 	};
 }
 
-export function toOutboxOp(entry: OfflineExpense): ExpenseCreateOp;
-export function toOutboxOp(entry: OfflineExpenseChange): ExpenseUpdateOp | ExpenseDeleteOp;
-export function toOutboxOp(entry: OutboxEntry): OutboxOp;
-export function toOutboxOp(entry: OutboxEntry): OutboxOp {
+type OpForEntry<E extends OutboxEntry> = E extends OfflineExpenseChange
+	? ExpenseUpdateOp | ExpenseDeleteOp
+	: ExpenseCreateOp;
+
+export function toOutboxOp<E extends OutboxEntry>(entry: E): OpForEntry<E> {
+	return opFor(entry) as OpForEntry<E>;
+}
+
+function isChange(entry: OutboxEntry): entry is OfflineExpenseChange {
+	return entry.kind === 'update' || entry.kind === 'delete';
+}
+
+function opFor(entry: OutboxEntry): OutboxOp {
 	const attention = attentionOf(entry);
 	const flags = attention ? { attention } : {};
-	if (entry.kind !== 'update' && entry.kind !== 'delete') {
+	if (!isChange(entry)) {
 		return {
 			kind: 'expense.create',
 			clientId: entry.clientId ?? entry.id,
