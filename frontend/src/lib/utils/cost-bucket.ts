@@ -13,7 +13,7 @@ const BUCKET_BY_CATEGORY: Record<ExpenseCategory, CostBucket> = {
 	fuel: 'energy',
 	maintenance: 'upkeep',
 	financial: 'ownership',
-	regulatory: 'upkeep',
+	regulatory: 'ownership',
 	enhancement: 'upkeep',
 	misc: 'upkeep'
 };
