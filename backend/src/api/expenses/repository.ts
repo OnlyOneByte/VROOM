@@ -54,7 +54,7 @@ import { logger } from '../../utils/logger';
 import { clampPagination, type PaginatedResult } from '../../utils/pagination';
 import { BaseRepository } from '../../utils/repository';
 import { zonedDayWindow, zonedMidnight } from '../../utils/time-zone';
-import { FINANCIAL_CATEGORIES, hiddenFinancialsScope } from '../../utils/vehicle-access';
+import { hiddenFinancialsScope } from '../../utils/vehicle-access';
 import type { WithStoredLocation } from '../location/point';
 import { expenseSplitService } from './split-service';
 import { latestOf, nextUpdatedAt, nextUpdatedAtFor } from './updated-at';
@@ -350,7 +350,7 @@ export interface ExpenseSummary {
   costBuckets: CostBuckets;
 }
 
-export const OWNERSHIP_CATEGORIES = FINANCIAL_CATEGORIES;
+export const OWNERSHIP_CATEGORIES = ['financial', 'regulatory'] as const;
 
 export interface CostBucketTotals {
   ownershipTotal: number;

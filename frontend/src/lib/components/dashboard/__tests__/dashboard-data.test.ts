@@ -25,14 +25,8 @@ function summary(overrides: Partial<ExpenseSummary>): ExpenseSummary {
 }
 
 describe('dashboard data', () => {
-	test('running categories are every category but financial', () => {
-		expect(RUNNING_CATEGORIES).toEqual([
-			'fuel',
-			'maintenance',
-			'regulatory',
-			'enhancement',
-			'misc'
-		]);
+	test('running categories leave out the ownership categories', () => {
+		expect(RUNNING_CATEGORIES).toEqual(['fuel', 'maintenance', 'enhancement', 'misc']);
 	});
 
 	test('owned and shared summaries add up, per vehicle and for the period before', () => {

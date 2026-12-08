@@ -16,7 +16,7 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { groupByArea } from '#lib/utils/permission-areas.ts';
-	import type { SharedAccess, ShareLevel } from '#lib/types/index.ts';
+	import { SHARE_LEVELS, type SharedAccess, type ShareLevel } from '#lib/types/index.ts';
 
 	interface Props {
 		vehicleId: string;
@@ -93,9 +93,8 @@
 		untrack(() => void load());
 	});
 
-	const SHARE_ROLES = ['viewer', 'editor', 'co_owner'];
 	let roleColumns = $derived(
-		SHARE_ROLES.flatMap(
+		SHARE_LEVELS.flatMap(
 			key => capabilities?.roles.find(r => r.key === key && r.scope === 'vehicle') ?? []
 		)
 	);

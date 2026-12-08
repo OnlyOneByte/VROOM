@@ -249,14 +249,29 @@ describe('POST /api/v1/location/reverse', () => {
       expect(seen.at(-1)?.searchParams.get(KEYED_GEO_QUERY_PARAM)).toBe('a-new-key');
     });
 
-    test('a stored key that cannot be read is a 502 with the usual message', async () => {
+    test('a stored key that cannot be read is a 502 with the usual message, logged by type and class only', async () => {
       await settings({ locationEnabled: true });
       const id = await idOf(await addKeyed({ apiKey: KEY }));
       await ctx.sql.run("UPDATE user_providers SET credentials = 'garbage' WHERE id = ?", [id]);
-      const res = await ctx.authed('POST', '/api/v1/location/reverse', HERE);
-      expect(res.status).toBe(502);
-      expect(await res.text()).toContain("Couldn't reach the place finder");
-      expect(seen).toHaveLength(0);
+      const warn = spyOn(logger, 'warn');
+      try {
+        const res = await ctx.authed('POST', '/api/v1/location/reverse', HERE);
+        expect(res.status).toBe(502);
+        expect(await res.text()).toContain("Couldn't reach the place finder");
+        expect(seen).toHaveLength(0);
+        const setup = warn.mock.calls.filter(
+          ([message]) => message === 'Place finder setup failed'
+        );
+        expect(setup).toHaveLength(1);
+        const context = setup[0]?.[1] as Record<string, unknown>;
+        expect(Object.keys(context).sort()).toEqual(['errorClass', 'providerType']);
+        expect(context.providerType).toBe('keyed-fake');
+        expect(typeof context.errorClass).toBe('string');
+        expect(JSON.stringify(warn.mock.calls)).not.toContain(KEY);
+        expect(JSON.stringify(warn.mock.calls)).not.toContain('garbage');
+      } finally {
+        warn.mockRestore();
+      }
     });
 
     test('keyless place finders still send no key', async () => {
@@ -265,6 +280,38 @@ describe('POST /api/v1/location/reverse', () => {
       await reverse();
       expect(seen[0]?.searchParams.has(KEYED_GEO_QUERY_PARAM)).toBe(false);
     });
+  });
+
+  test('a setup error meant for the user keeps its status and message, unlogged as a setup failure', async () => {
+    await settings({ locationEnabled: true });
+    const { id } = await addPhoton(base());
+    await ctx.sql.run("UPDATE user_providers SET provider_type = 'retired' WHERE id = ?", [id]);
+    const warn = spyOn(logger, 'warn');
+    try {
+      const res = await ctx.authed('POST', '/api/v1/location/reverse', HERE);
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain('Unsupported geocoder type');
+      expect(seen).toHaveLength(0);
+      expect(warn.mock.calls.some(([message]) => message === 'Place finder setup failed')).toBe(
+        false
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test('a failed lookup is not logged as a setup failure', async () => {
+    await settings({ locationEnabled: true });
+    await addPhoton(base('/fail'));
+    const warn = spyOn(logger, 'warn');
+    try {
+      expect((await ctx.authed('POST', '/api/v1/location/reverse', HERE)).status).toBe(502);
+      expect(warn.mock.calls.some(([message]) => message === 'Place finder setup failed')).toBe(
+        false
+      );
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   test('rejects unknown fields and bad language tags', async () => {
