@@ -276,6 +276,24 @@ test.describe('Back and Forward', () => {
 		await expect(page.getByRole('textbox', { name: 'Display name' })).toHaveValue('Ada King');
 	});
 
+	test('editing an expense keeps unsaved changes after leaving and coming back', async ({
+		page
+	}) => {
+		await mockApi(page);
+		await page.goto('/vehicles');
+		await followInAppLink(page, '/expenses/expense-maint/edit?returnTo=/expenses');
+		const amount = page.getByLabel('Amount *');
+		await expect(amount).not.toHaveValue('');
+		await amount.fill('120.00');
+
+		await followInAppLink(page, '/vehicles');
+		await expect(page.getByRole('heading', { level: 1, name: 'Garage' })).toBeVisible();
+		await page.goBack();
+
+		await expect(page.getByTestId('expense-edit-header')).toBeVisible();
+		await expect(page.getByLabel('Amount *')).toHaveValue('120.00');
+	});
+
 	test('the car page: Back leaves the page instead of stepping through tabs, Forward reopens the tab', async ({
 		page
 	}) => {
