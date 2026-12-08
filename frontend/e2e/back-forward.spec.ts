@@ -217,6 +217,22 @@ test.describe('Back and Forward', () => {
 		);
 	});
 
+	test('Settings › Account keeps a display name being typed after leaving and coming back', async ({
+		page
+	}) => {
+		await mockApi(page);
+		await page.goto('/vehicles');
+		await followInAppLink(page, '/settings/account');
+		await page.getByRole('button', { name: 'Edit display name' }).click();
+		await page.getByRole('textbox', { name: 'Display name' }).fill('Ada King');
+
+		await followInAppLink(page, '/vehicles');
+		await expect(page.getByRole('heading', { level: 1, name: 'Garage' })).toBeVisible();
+		await page.goBack();
+
+		await expect(page.getByRole('textbox', { name: 'Display name' })).toHaveValue('Ada King');
+	});
+
 	test('the car page: Back leaves the page instead of stepping through tabs, Forward reopens the tab', async ({
 		page
 	}) => {
