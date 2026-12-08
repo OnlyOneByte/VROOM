@@ -2,6 +2,7 @@ import type { Context } from 'hono';
 import { appContext, repos } from '../../app-context';
 import { ForbiddenError, ValidationError } from '../../errors';
 import { carAtCheck, loadResolver, requestResolver } from '../../permissions/grants';
+import { withoutHiddenLocation } from '../location/visibility';
 import { findDriver, ownDriverId } from './repository';
 
 type DriverField = 'driverId' | 'paidByDriverId';
@@ -116,7 +117,8 @@ export function memberView<T extends object>(
   value: T,
   fields?: readonly DriverField[]
 ): T {
-  return withoutOwnerIds(c, hideDriverFields(c, vehicleId, value, fields));
+  const located = withoutHiddenLocation(c, vehicleId, value);
+  return withoutOwnerIds(c, hideDriverFields(c, vehicleId, located, fields));
 }
 
 export function withoutSplitTotals<T extends object>(c: Context, ownerId: string, value: T): T {

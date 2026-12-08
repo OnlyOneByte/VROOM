@@ -14,6 +14,7 @@ import {
   reminders,
   reminderVehicles,
   syncState,
+  tripCheckins,
   trips,
   userPreferences,
   vehicleDrivers,
@@ -464,6 +465,19 @@ export const CONFIG = {
     releasePeriodMs: 30 * 24 * 60 * 60 * 1000,
     maxJitterMs: 60 * 60 * 1000,
     slowRunWarnMs: 30_000,
+    collector: {
+      urlMaxLength: 300,
+      requestTimeoutMs: 20_000,
+      registerTimeoutMs: 10 * 60 * 1000,
+      maxResponseBytes: 4 * 1_048_576,
+      uploadIntervalMs: 7 * 24 * 60 * 60 * 1000,
+      uploadJitterMs: 24 * 60 * 60 * 1000,
+      retryAfterMs: 6 * 60 * 60 * 1000,
+      maxBackoffMs: 3 * 24 * 60 * 60 * 1000,
+      statsIntervalMs: 24 * 60 * 60 * 1000,
+      checkIntervalMs: 60 * 60 * 1000,
+      firstCheckDelayMs: 5 * 60 * 1000,
+    },
   },
   shareePhotoCapBytes: env.SHAREE_PHOTO_CAP_MB * 1_048_576,
   sharing: {
@@ -507,6 +521,7 @@ export const CONFIG = {
     importPreview: { windowMs: 15 * 60 * 1000, limit: 300, message: 'Too many import previews' },
     photoUpload: { windowMs: 15 * 60 * 1000, limit: 120, message: 'Too many photo uploads' },
     providerTest: { windowMs: 15 * 60 * 1000, limit: 30, message: 'Too many provider tests' },
+    placeLookup: { windowMs: 15 * 60 * 1000, limit: 120, message: 'Too many place lookups' },
     receiptScansAtOnce: 2,
     heavyJobsAtOnce: 2,
   },
@@ -515,7 +530,7 @@ export const CONFIG = {
     maxUncompressedSize: 200 * 1024 * 1024,
     // Measured from the real compressed size: the ZIP directory's declared size is attacker-controlled.
     maxCompressionRatio: 1000,
-    currentVersion: '3.2.0',
+    currentVersion: '3.3.0',
     maxPhotoBytes: env.BACKUP_MAX_PHOTO_MB * 1024 * 1024,
     maxUploadSize: 50 * 1024 * 1024 + env.BACKUP_MAX_PHOTO_MB * 1024 * 1024,
     supportedModes: ['preview', 'replace', 'merge'] as const,
@@ -613,6 +628,7 @@ export const TABLE_SCHEMA_MAP: Record<string, Table> = {
   reminderVehicles: reminderVehicles,
   reminderNotifications: reminderNotifications,
   trips: trips,
+  tripCheckins: tripCheckins,
   vehicleShares: vehicleShares,
   vehicleDrivers: vehicleDrivers,
 };
@@ -634,6 +650,7 @@ export const TABLE_FILENAME_MAP: Record<string, string> = {
   reminderVehicles: 'reminder_vehicles.csv',
   reminderNotifications: 'reminder_notifications.csv',
   trips: 'trips.csv',
+  tripCheckins: 'trip_checkins.csv',
   vehicleShares: 'vehicle_shares.csv',
   vehicleDrivers: 'vehicle_drivers.csv',
 };
@@ -655,6 +672,7 @@ export const OPTIONAL_BACKUP_FILES = new Set([
   'reminder_vehicles.csv',
   'reminder_notifications.csv',
   'trips.csv',
+  'trip_checkins.csv',
   'vehicle_shares.csv',
   'vehicle_drivers.csv',
 ]);

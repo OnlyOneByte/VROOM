@@ -31,6 +31,7 @@ import {
   validateProviderSecrets,
   withoutServerState,
 } from './descriptor';
+import { GEO_PROVIDERS } from './domains/geo/registry';
 import { LLM_PROVIDERS } from './domains/llm/registry';
 import {
   STORAGE_PROVIDERS,
@@ -124,9 +125,15 @@ const PROVIDERS_BY_DOMAIN: Record<string, Record<string, AnyProviderDescriptor>>
   storage: STORAGE_PROVIDERS,
   llm: LLM_PROVIDERS,
   vlm: VISION_PROVIDERS,
+  geo: GEO_PROVIDERS,
 };
-const DOMAIN_LABELS: Record<string, string> = { storage: 'Storage', llm: 'LLM', vlm: 'VLM' };
-const PROVIDER_DOMAINS = ['storage', 'auth', 'llm', 'vlm'] as const;
+const DOMAIN_LABELS: Record<string, string> = {
+  storage: 'Storage',
+  llm: 'LLM',
+  vlm: 'VLM',
+  geo: 'Geocoder',
+};
+const PROVIDER_DOMAINS = ['storage', 'auth', 'llm', 'vlm', 'geo'] as const;
 
 function providerDescriptor(
   domain: string,
@@ -181,6 +188,7 @@ routes.get('/catalog', authorize(ownAccount), (c) =>
       ...toCatalogEntries(LLM_PROVIDERS),
       ...toCatalogEntries(VISION_PROVIDERS),
       ...toCatalogEntries(BUILTIN_VISION_PROVIDERS),
+      ...toCatalogEntries(GEO_PROVIDERS),
       ...toCatalogEntries(SIGN_IN_PROVIDERS),
       ...toCatalogEntries(IMPORT_PROVIDERS),
     ],
@@ -248,6 +256,7 @@ const TARGET_FIELD_LABELS: Record<string, [field: string, label: string]> = {
   storage: ['endpoint', 'S3 endpoint'],
   llm: ['baseUrl', 'LLM base URL'],
   vlm: ['baseUrl', 'VLM base URL'],
+  geo: ['baseUrl', 'Geocoder base URL'],
 };
 
 async function assertOwnerMayReach(

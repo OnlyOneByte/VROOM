@@ -22,6 +22,7 @@ import {
 import { padAmountInput, toDateInputValue } from '#lib/utils/formatters.ts';
 import { HISTORY_LIMIT } from '../expense-form-validation';
 import { parsePreselectedTags } from './expense-navigation';
+import { pointFrom } from './expense-form-data';
 import { splitStateFromGroup } from './split-config';
 import { readQuickAddMemory } from './quick-add-memory';
 import type { ExpenseFormState } from './expense-form-state.svelte';
@@ -94,6 +95,9 @@ export async function loadQueuedExpense(state: ExpenseFormState, id: string): Pr
 	state.formData.chargerType = queued.chargerType ?? '';
 	state.formData.description = queued.description ?? '';
 	state.formData.location = queued.location ?? '';
+	state.formData.point = pointFrom(queued);
+	state.formData.pointPrecision = queued.locPrecision ?? null;
+	state.formData.pointEdited = state.formData.point !== null;
 	state.formData.missedFillup = queued.missedFillup ?? false;
 	state.sourceType = queued.sourceType ?? null;
 	state.sourceId = queued.sourceId ?? null;
@@ -226,6 +230,9 @@ export async function loadExpense(state: ExpenseFormState): Promise<void> {
 		state.formData.chargerType = expense.chargerType ?? '';
 		state.formData.description = expense.description || '';
 		state.formData.location = expense.location || '';
+		state.formData.point = pointFrom(expense);
+		state.formData.pointPrecision = expense.locPrecision ?? null;
+		state.formData.pointEdited = false;
 		state.formData.missedFillup = expense.missedFillup ?? false;
 		state.paidByDriverId = expense.paidByDriverId ?? null;
 	} catch (error) {

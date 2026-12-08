@@ -1,0 +1,144 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import type { Trip, UserSettings, Vehicle } from '#lib/types/index.ts';
+import type { CreateTripRequest, UpdateTripRequest } from '#lib/services/trip-api.ts';
+
+const { create, update, store } = vi.hoisted(() => ({
+	create: vi.fn<(data: CreateTripRequest) => Promise<unknown>>(async () => ({})),
+	update: vi.fn<(id: string, data: UpdateTripRequest) => Promise<unknown>>(async () => ({})),
+	store: {
+		settings: null as Partial<UserSettings> | null,
+		unitPreferences: { distanceUnit: 'miles', volumeUnit: 'gallons_us', chargeUnit: 'kwh' }
+	}
+}));
+
+vi.mock('#lib/services/trip-api.ts', () => ({
+	tripApi: {
+		create: (data: CreateTripRequest) => create(data),
+		update: (id: string, data: UpdateTripRequest) => update(id, data)
+	}
+}));
+vi.mock('#lib/services/driver-api.ts', () => ({ driverApi: { list: async () => null } }));
+vi.mock('#lib/services/location-api.ts', () => ({
+	locationApi: {
+		places: async () => [],
+		reverse: async () => ({ candidates: [], attribution: null, configured: false })
+	}
+}));
+vi.mock('#lib/stores/settings.svelte.ts', () => ({ settingsStore: store }));
+
+const { authStore } = await import('#lib/stores/auth.svelte.ts');
+const TripForm = (await import('../TripForm.svelte')).default;
+
+const CAMRY = {
+	id: 'v1',
+	make: 'Toyota',
+	model: 'Camry',
+	year: 2020,
+	vehicleType: 'gas',
+	trackFuel: true,
+	trackCharging: false,
+	createdAt: '2026-01-01T00:00:00.000Z',
+	updatedAt: '2026-01-01T00:00:00.000Z'
+} as Vehicle;
+
+const TRIP: Trip = {
+	id: 't1',
+	vehicleId: 'v1',
+	userId: 'u1',
+	canEditLocation: true,
+	startOdometer: 1000,
+	endOdometer: 1042,
+	purpose: 'commute',
+	tripDate: '2026-01-10T12:00:00.000Z',
+	startLatE6: 10_000_000,
+	startLngE6: 20_000_000,
+	endLatE6: 11_000_000,
+	endLngE6: 21_000_000,
+	createdAt: '2026-01-10T12:00:00.000Z',
+	updatedAt: '2026-01-10T12:00:00.000Z'
+};
+
+function mount(trip: Trip | null = null) {
+	render(TripForm, { props: { open: true, vehicles: [CAMRY], trip, onSaved: vi.fn() } });
+}
+
+async function submit() {
+	const form = document.getElementById('trip-start')?.closest('form') as HTMLFormElement;
+	await fireEvent.submit(form);
+}
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	store.settings = { locationEnabled: true, locationPrecision: 'exact', locationAutoTag: false };
+	authStore.setUser({
+		id: 'u1',
+		email: 'ada@example.com',
+		displayName: 'Ada',
+		demo: true,
+		createdAt: '2026-01-01T00:00:00.000Z',
+		updatedAt: '2026-01-01T00:00:00.000Z'
+	});
+});
+
+afterEach(() => {
+	cleanup();
+	authStore.clearUser();
+});
+
+describe('TripForm location points', () => {
+	test('hidden while location tags are off', async () => {
+		store.settings = { locationEnabled: false };
+		mount();
+		await new Promise(resolve => setTimeout(resolve, 50));
+		expect(screen.queryByTestId('trip-points')).toBeNull();
+	});
+
+	test('a new trip sends the pinned end with an empty start, all four keys together', async () => {
+		mount();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Add end location' }));
+		await screen.findByText('End pinned');
+		await fireEvent.input(document.getElementById('trip-start')!, { target: { value: '100' } });
+		await fireEvent.input(document.getElementById('trip-end')!, { target: { value: '120' } });
+		await submit();
+		await waitFor(() => expect(create).toHaveBeenCalledOnce());
+		expect(create.mock.calls[0]?.[0]).toMatchObject({
+			startLatE6: null,
+			startLngE6: null,
+			endLatE6: 45_000_000,
+			endLngE6: -100_000_000
+		});
+	});
+
+	test('editing other fields leaves the points out of the update', async () => {
+		mount(TRIP);
+		await screen.findByText('Start pinned');
+		await submit();
+		await waitFor(() => expect(update).toHaveBeenCalledOnce());
+		expect(update.mock.calls[0]?.[1]).not.toHaveProperty('startLatE6');
+	});
+
+	test('removing one end on edit still sends all four keys', async () => {
+		mount(TRIP);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Remove start location' }));
+		await submit();
+		await waitFor(() => expect(update).toHaveBeenCalledOnce());
+		expect(update.mock.calls[0]?.[1]).toMatchObject({
+			startLatE6: null,
+			startLngE6: null,
+			endLatE6: 11_000_000,
+			endLngE6: 21_000_000
+		});
+	});
+
+	test('the points follow the server’s canEditLocation, not the trip’s owner', async () => {
+		const { userId: _userId, ...shared } = TRIP;
+		mount(shared);
+		await screen.findByText('Start pinned');
+
+		cleanup();
+		mount({ ...TRIP, canEditLocation: false });
+		await new Promise(resolve => setTimeout(resolve, 50));
+		expect(screen.queryByTestId('trip-points')).toBeNull();
+	});
+});

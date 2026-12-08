@@ -22,7 +22,11 @@
 	import { isOdometerOrderError, odometerApi } from '#lib/services/odometer-api.ts';
 	import { dateOnlyToISO, formatNumber, toDateInputValue } from '#lib/utils/formatters.ts';
 	import FormLayout from '#lib/components/common/form-layout.svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
+	import { settingsStore } from '#lib/stores/settings.svelte.ts';
+	import { authStore } from '#lib/stores/auth.svelte.ts';
+	import type { LocationFix } from '#lib/location/position.ts';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -30,6 +34,12 @@
 		() => import('#lib/components/drivers/DriverChip.svelte'),
 		"Couldn't load the driver picker"
 	);
+	const locationChip = lazyChunk(
+		() => import('#lib/location/LocationChip.svelte'),
+		"Couldn't load the location picker"
+	);
+	let point = $state<LocationFix | null>(null);
+	let place = $state('');
 	let vehicleId = $derived(data.vehicleId);
 	let returnTo = $derived(
 		page.url.searchParams.get('returnTo') || `/vehicles/${vehicleId}?tab=odometer`
@@ -101,7 +111,9 @@
 				odometer: Number(odometer),
 				recordedAt: dateOnlyToISO(date),
 				note: note || undefined,
-				...(driverId !== undefined && { driverId })
+				...(driverId !== undefined && { driverId }),
+				...(point && { latE6: point.latE6, lngE6: point.lngE6 }),
+				...(place && { location: place })
 			});
 
 			if (pendingFiles.length > 0) {
@@ -210,6 +222,31 @@
 		{#await driverChip.promise then { default: DriverChip }}
 			<DriverChip id="odometer-driver" {vehicleId} bind:value={driverId} />
 		{:catch}{/await}
+
+		{#if settingsStore.settings?.locationEnabled}
+			{#await locationChip.promise then { default: LocationChip }}
+				<LocationChip
+					id="odometer-location"
+					value={point}
+					precision={settingsStore.settings.locationPrecision ?? 'exact'}
+					demo={authStore.user?.demo === true}
+					auto={settingsStore.settings.locationAutoTag === true}
+					label={place}
+					onChange={next => {
+						point = next;
+						place = '';
+					}}
+					onLabel={picked => (place = picked)}
+				/>
+			{:catch}
+				<LoadErrorCard
+					compact
+					title="Couldn't load the location picker"
+					message={locationChip.message}
+					onRetry={locationChip.retry}
+				/>
+			{/await}
+		{/if}
 
 		<div class="space-y-2">
 			<Label for="note">

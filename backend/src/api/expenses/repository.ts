@@ -55,6 +55,7 @@ import { clampPagination, type PaginatedResult } from '../../utils/pagination';
 import { BaseRepository } from '../../utils/repository';
 import { zonedDayWindow, zonedMidnight } from '../../utils/time-zone';
 import { FINANCIAL_CATEGORIES, hiddenFinancialsScope } from '../../utils/vehicle-access';
+import type { WithStoredLocation } from '../location/point';
 import { expenseSplitService } from './split-service';
 import { latestOf, nextUpdatedAt, nextUpdatedAtFor } from './updated-at';
 import {
@@ -620,7 +621,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   }
 
   async createIdempotent(
-    data: NewExpense,
+    data: WithStoredLocation<NewExpense>,
     odometer: OdometerCheck | null = null
   ): Promise<Expense> {
     const create = async () => {
@@ -639,7 +640,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   }
 
   async createIfCurrency(
-    data: NewExpense,
+    data: WithStoredLocation<NewExpense>,
     currency: string,
     fallbackCurrency: string
   ): Promise<Expense | null> {
@@ -660,7 +661,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
 
   async updateIfUnchanged(
     id: string,
-    data: Partial<NewExpense>,
+    data: Partial<WithStoredLocation<NewExpense>>,
     seen: { updatedAt: Date | null; currency: string; fallbackCurrency: string }
   ): Promise<Expense | null> {
     const ownerCurrency = sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${expenses.userId}), ${seen.fallbackCurrency})`;
@@ -681,7 +682,7 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
 
   async update(
     id: string,
-    data: Partial<NewExpense>,
+    data: Partial<WithStoredLocation<NewExpense>>,
     odometer: OdometerCheck | null = null,
     expectedUpdatedAt?: Date
   ): Promise<Expense> {

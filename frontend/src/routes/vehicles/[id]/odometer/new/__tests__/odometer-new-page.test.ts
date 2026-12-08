@@ -48,7 +48,19 @@ vi.mock('#lib/services/odometer-api.ts', async importOriginal => ({
 	}
 }));
 
+const { places } = vi.hoisted(() => ({
+	places: vi.fn<(point: { latE6: number; lngE6: number }) => Promise<unknown[]>>(async () => [])
+}));
+vi.mock('#lib/services/location-api.ts', () => ({
+	locationApi: {
+		places,
+		reverse: async () => ({ candidates: [], attribution: null, configured: false })
+	}
+}));
+
 import Page from '../+page.svelte';
+import { settingsStore } from '#lib/stores/settings.svelte.ts';
+import { authStore } from '#lib/stores/auth.svelte.ts';
 import { loadServerMessages } from '#lib/utils/error-handling.ts';
 
 await loadServerMessages();
@@ -557,5 +569,98 @@ describe('new odometer reading navigation', () => {
 		await save();
 
 		expect(hasPendingSave()).toBe(true);
+	});
+});
+
+describe('new odometer reading location', () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+		authStore.clearUser();
+	});
+
+	test('with location tags off there is no chip and no point is sent', async () => {
+		mount();
+		await settle();
+		await fireEvent.input(odometerInput(), { target: { value: '51000' } });
+		await save();
+
+		expect(screen.queryByRole('button', { name: 'Add location' })).toBeNull();
+		expect(create.mock.calls[0]?.[1]).not.toHaveProperty('latE6');
+	});
+
+	test('a pinned point is sent with the reading', async () => {
+		vi.spyOn(settingsStore, 'settings', 'get').mockReturnValue({
+			locationEnabled: true,
+			locationPrecision: 'exact'
+		} as never);
+		authStore.setUser({
+			id: 'demo',
+			email: 'demo@example.com',
+			displayName: 'Demo',
+			demo: true,
+			createdAt: '2026-01-01T00:00:00.000Z',
+			updatedAt: '2026-01-01T00:00:00.000Z'
+		});
+		mount();
+		await fireEvent.click(
+			await screen.findByRole('button', { name: 'Add location' }, { timeout: 5000 })
+		);
+		await screen.findByText('Pinned location');
+		await fireEvent.input(odometerInput(), { target: { value: '51000' } });
+		await save();
+
+		expect(create.mock.calls[0]?.[1]).toMatchObject({ latE6: 45_000_000, lngE6: -100_000_000 });
+		expect(places).not.toHaveBeenCalled();
+	});
+
+	test('a picked nearby place is sent, and removing the pin drops it', async () => {
+		vi.spyOn(settingsStore, 'settings', 'get').mockReturnValue({
+			locationEnabled: true,
+			locationPrecision: 'exact'
+		} as never);
+		vi.stubGlobal('navigator', {
+			...navigator,
+			geolocation: {
+				getCurrentPosition: (ok: (p: object) => void) =>
+					ok({ coords: { latitude: 47.6062, longitude: -122.3321, accuracy: 9 } })
+			}
+		});
+		places.mockResolvedValue([{ label: 'Home', distanceM: 10, uses: 4 }]);
+		mount();
+		await fireEvent.click(
+			await screen.findByRole('button', { name: 'Add location' }, { timeout: 5000 })
+		);
+		await fireEvent.click(await screen.findByRole('button', { name: /Home/ }));
+		await fireEvent.input(odometerInput(), { target: { value: '51000' } });
+		await save();
+		expect(create.mock.calls[0]?.[1]).toMatchObject({ location: 'Home', latE6: 47_606_200 });
+
+		cleanup();
+		create.mockClear();
+		mount();
+		await fireEvent.click(
+			await screen.findByRole('button', { name: 'Add location' }, { timeout: 5000 })
+		);
+		await fireEvent.click(await screen.findByRole('button', { name: /Home/ }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove location' }));
+		await fireEvent.input(odometerInput(), { target: { value: '51000' } });
+		await save();
+		expect(create.mock.calls[0]?.[1]).not.toHaveProperty('location');
+		expect(create.mock.calls[0]?.[1]).not.toHaveProperty('latE6');
+
+		cleanup();
+		create.mockClear();
+		mount();
+		await fireEvent.click(
+			await screen.findByRole('button', { name: 'Add location' }, { timeout: 5000 })
+		);
+		await fireEvent.click(await screen.findByRole('button', { name: /Home/ }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+		await screen.findByText('Pinned location');
+		await fireEvent.input(odometerInput(), { target: { value: '51000' } });
+		await save();
+		expect(create.mock.calls[0]?.[1]).not.toHaveProperty('location');
+		expect(create.mock.calls[0]?.[1]).toMatchObject({ latE6: 47_606_200 });
+		vi.unstubAllGlobals();
 	});
 });

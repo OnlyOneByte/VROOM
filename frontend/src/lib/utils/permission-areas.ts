@@ -4,6 +4,7 @@ const AREAS: Record<string, string> = {
 	expense: 'Expenses',
 	odometer: 'Odometer',
 	trip: 'Trips',
+	location: 'Locations',
 	reminder: 'Reminders',
 	photo: 'Photos',
 	driver: 'Drivers',

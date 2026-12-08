@@ -52,7 +52,15 @@ export type EnvState = 'set' | 'not_set' | 'on' | 'off';
 
 export interface ServerFeatures {
 	communityStats: { mode: 'off' | 'local'; locked: boolean };
+	communityCollector: { enabled: boolean; url: string | null };
 	demoGarage: { enabled: boolean; locked: boolean };
+}
+
+export interface FeaturesChange {
+	communityStats?: 'off' | 'local';
+	communityCollector?: boolean;
+	communityCollectorUrl?: string | null;
+	demoGarage?: boolean;
 }
 
 export interface PrivateNetworkList {
@@ -77,10 +85,7 @@ export const adminApi = {
 		return apiClient.get<ServerSettingsView>('/admin/server-settings');
 	},
 
-	changeFeatures(change: {
-		communityStats?: 'off' | 'local';
-		demoGarage?: boolean;
-	}): Promise<ServerSettingsView> {
+	changeFeatures(change: FeaturesChange): Promise<ServerSettingsView> {
 		return apiClient.put<ServerSettingsView>('/admin/server-settings', change);
 	},
 

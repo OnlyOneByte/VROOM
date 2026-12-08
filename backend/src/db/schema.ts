@@ -13,6 +13,7 @@ export type {
   BackfilledEntry,
   CalendarFeed,
   CalendarFeedOptions,
+  CommunityCollectorState,
   CommunityStat,
   Expense,
   InsuranceClaim,
@@ -46,6 +47,8 @@ export type {
   SplitMethod,
   SyncState,
   Trip,
+  TripCheckin,
+  TripDraft,
   User,
   UserPreferences,
   UserProvider,
@@ -74,6 +77,8 @@ export const accountEvents = active(sqlite.accountEvents, pg.accountEvents);
 export const auditEvents = active(sqlite.auditEvents, pg.auditEvents);
 export const odometerEntries = active(sqlite.odometerEntries, pg.odometerEntries);
 export const trips = active(sqlite.trips, pg.trips);
+export const tripDrafts = active(sqlite.tripDrafts, pg.tripDrafts);
+export const tripCheckins = active(sqlite.tripCheckins, pg.tripCheckins);
 export const photos = active(sqlite.photos, pg.photos);
 export const photoRefs = active(sqlite.photoRefs, pg.photoRefs);
 export const reminders = active(sqlite.reminders, pg.reminders);
@@ -94,6 +99,7 @@ export const communityReleaseMembers = active(
   sqlite.communityReleaseMembers,
   pg.communityReleaseMembers
 );
+export const communityCollector = active(sqlite.communityCollector, pg.communityCollector);
 export const moneyUnitMigrations = active(sqlite.moneyUnitMigrations, pg.moneyUnitMigrations);
 export const serverSettings = active(sqlite.serverSettings, pg.serverSettings);
 export const serverInvites = active(sqlite.serverInvites, pg.serverInvites);

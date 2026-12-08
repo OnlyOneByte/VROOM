@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { focusFirstButton } from '#lib/utils/focus.ts';
 	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
-	import { Bot, Sparkles, Plus, LoaderCircle, Pencil, Trash2 } from '@lucide/svelte';
+	import { Bot, MapPinned, Sparkles, Plus, LoaderCircle, Pencil, Trash2 } from '@lucide/svelte';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import HowItWorks from '#lib/components/common/how-it-works.svelte';
@@ -17,7 +17,7 @@
 		CardTitle
 	} from '#lib/components/ui/card/index.ts';
 	import { providerApi } from '#lib/services/provider-api.ts';
-	import { settingsApi } from '#lib/services/settings-api.ts';
+	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import ProviderHealth from '#lib/components/settings/ProviderHealth.svelte';
 	import ProviderStatusBadge from '#lib/components/settings/ProviderStatusBadge.svelte';
 	import { appStore } from '#lib/stores/app.svelte.ts';
@@ -26,7 +26,7 @@
 	import { providerCatalog } from '#lib/stores/provider-catalog.svelte.ts';
 	import type { UserProviderInfo } from '#lib/types/index.ts';
 
-	type ModelDomain = 'vlm' | 'llm';
+	type ModelDomain = 'vlm' | 'llm' | 'geo';
 
 	let { domain }: { domain: ModelDomain } = $props();
 
@@ -66,6 +66,25 @@
 			loadError: "Couldn't load your assistant providers",
 			capability: 'ai.llm',
 			anchor: 'assistant-providers'
+		},
+		geo: {
+			icon: MapPinned,
+			title: 'Place finder',
+			description:
+				'A place finder suggests names for the points you pin, like the fuel station you stopped at. Whenever an entry you are adding or editing has a pinned point, it gets that point rounded to about 11 m (or coarser, at your precision) and your language. Nothing else is sent, and nothing at all while location tags are off. Nominatim and Photon use OpenStreetMap data; run your own server to keep lookups private.',
+			noun: 'place finder',
+			addLabel: 'Add place finder',
+			summary: 'Suggest names for places you pin.',
+			dialogNote:
+				'Only a rounded map point and your language are sent, and only while an entry you are adding or editing has a pinned location.',
+			namePlaceholder: 'My place finder',
+			feature: 'Place names',
+			useFor: 'place names',
+			useForTitle: 'place names',
+			emptyHint: 'Add one to see names for places you pin.',
+			loadError: "Couldn't load your place finders",
+			capability: 'geo',
+			anchor: 'place-finder'
 		}
 	} as const;
 
@@ -118,7 +137,7 @@
 		savingDefaultId = p.id;
 		const row = trigger.closest<HTMLElement>('[data-choice-row]');
 		try {
-			await settingsApi.updateSettings({ providerDefaults: { [copy.capability]: p.id } });
+			await settingsStore.update({ providerDefaults: { [copy.capability]: p.id } });
 			savedDefaultId = p.id;
 			defaultsUnknown = false;
 			const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -141,7 +160,7 @@
 			const [list, , settings] = await Promise.all([
 				providerApi.getProviders(domain),
 				providerCatalog.ensureLoaded(),
-				settingsApi.getSettings().catch(() => null)
+				settingsStore.ensureLoaded().catch(() => null)
 			]);
 			providers = list;
 			defaultsUnknown = settings === null;
@@ -186,6 +205,14 @@
 			throw error;
 		}
 		await loadData();
+	}
+
+	function hostOf(url: string): string {
+		try {
+			return new URL(url).host;
+		} catch {
+			return url;
+		}
 	}
 
 	function labelFor(typeId: string): string {
@@ -261,7 +288,9 @@
 						<Icon class="h-8 w-8 text-muted-foreground" aria-hidden="true" />
 					</div>{/snippet}
 				{#snippet title()}No {copy.noun} yet{/snippet}
-				{#snippet description()}Add one with your own key to use {copy.useFor}.{/snippet}
+				{#snippet description()}{'emptyHint' in copy
+						? copy.emptyHint
+						: `Add one with your own key to use ${copy.useFor}.`}{/snippet}
 			</EmptyState>
 		{:else}
 			<div class="divide-y">
@@ -321,6 +350,9 @@
 										{labelFor(provider.providerType)}
 										{#if typeof provider.config['model'] === 'string'}
 											· {provider.config['model']}
+										{/if}
+										{#if domain === 'geo' && typeof provider.config['baseUrl'] === 'string'}
+											<span class="block truncate">{hostOf(provider.config['baseUrl'])}</span>
 										{/if}
 									</p>
 								</div>

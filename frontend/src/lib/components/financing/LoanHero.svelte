@@ -3,7 +3,11 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import type { DerivedPaymentEntry, VehicleFinancing } from '#lib/types/index.ts';
 	import { currentLocale, formatCurrency } from '#lib/utils/formatters.ts';
-	import { remainingBalance } from '#lib/utils/financing-calculations.ts';
+	import {
+		payoffToday,
+		remainingBalance,
+		type LoanTimeline
+	} from '#lib/utils/financing-calculations.ts';
 
 	interface Props {
 		financing: VehicleFinancing;
@@ -11,6 +15,7 @@
 		paymentsLoaded: boolean;
 		paymentsLoading?: boolean;
 		payoffDate: Date;
+		timeline?: LoanTimeline | null;
 	}
 
 	let {
@@ -18,7 +23,8 @@
 		payments,
 		paymentsLoaded,
 		paymentsLoading = false,
-		payoffDate
+		payoffDate,
+		timeline = null
 	}: Props = $props();
 
 	const PERIOD: Record<VehicleFinancing['paymentFrequency'], string> = {
@@ -32,25 +38,29 @@
 	let principalPaid = $derived(payments.reduce((sum, p) => sum + (p.principalAmount || 0), 0));
 	let interestPaid = $derived(payments.reduce((sum, p) => sum + (p.interestAmount || 0), 0));
 	let made = $derived(payments.length);
-	const MAX_MONTHS = 1200;
 
-	function monthlyInterestLeft(principal: number, apr: number, payment: number): number | null {
-		const rate = apr / 1200;
-		let left = principal;
-		let total = 0;
-		for (let month = 0; left > 0.005 && month < MAX_MONTHS; month++) {
-			const interest = left * rate;
-			if (payment <= interest) return null;
-			total += interest;
-			left -= Math.min(payment - interest, left);
-		}
-		return left > 0.005 ? null : total;
-	}
-
-	let interestLeft = $derived(
-		paymentsLoaded && financing.paymentFrequency === 'monthly' && (financing.apr ?? 0) > 0
-			? monthlyInterestLeft(balance, financing.apr ?? 0, financing.paymentAmount)
+	let projection = $derived(
+		paymentsLoaded &&
+			timeline?.totalInterest != null &&
+			timeline.totalPaid != null &&
+			timeline.payoffDate &&
+			(financing.apr ?? 0) > 0 &&
+			(financing.interestMethod === 'daily_simple' || financing.paymentFrequency === 'monthly')
+			? {
+					totalInterest: timeline.totalInterest,
+					totalPaid: timeline.totalPaid,
+					payoffDate: timeline.payoffDate
+				}
 			: null
+	);
+	let interestLeft = $derived(
+		projection && timeline ? Math.max(0, projection.totalInterest - timeline.interestToDate) : null
+	);
+	let payoffNow = $derived(
+		paymentsLoaded ? payoffToday(financing, payments.at(-1)?.expense.date) : null
+	);
+	let fullDate = $derived(
+		new Intl.DateTimeFormat(currentLocale(), { month: 'short', day: 'numeric', year: 'numeric' })
 	);
 	let payoff = $derived(
 		new Intl.DateTimeFormat(currentLocale(), { month: 'short', year: 'numeric' }).format(payoffDate)
@@ -90,6 +100,41 @@
 						</strong> of interest still to go{/if}.
 				{/if}
 			</p>
+			{#if payoffNow !== null}
+				<p class="text-sm text-muted-foreground" data-testid="loan-payoff-today">
+					Payoff today <strong class="text-base font-semibold text-foreground tabular-nums">
+						{formatCurrency(payoffNow)}
+					</strong>, including daily interest since your last payment
+				</p>
+			{/if}
+			{#if projection && balance > 0}
+				<div data-testid="loan-projection">
+					<dl class="flex flex-wrap gap-x-8 gap-y-2">
+						<div>
+							<dt class="text-sm text-muted-foreground">Total interest</dt>
+							<dd class="text-lg font-semibold tabular-nums">
+								{formatCurrency(projection.totalInterest, undefined, 0)}
+							</dd>
+						</div>
+						<div>
+							<dt class="text-sm text-muted-foreground">Total paid</dt>
+							<dd class="text-lg font-semibold tabular-nums">
+								{formatCurrency(projection.totalPaid, undefined, 0)}
+							</dd>
+						</div>
+						<div>
+							<dt class="text-sm text-muted-foreground">Paid off</dt>
+							<dd class="text-lg font-semibold tabular-nums">
+								{fullDate.format(projection.payoffDate)}
+							</dd>
+						</div>
+					</dl>
+					<p class="mt-1 text-sm text-muted-foreground">
+						Projected: your payments so far, then {formatCurrency(financing.paymentAmount)}
+						{PERIOD[financing.paymentFrequency]} from today
+					</p>
+				</div>
+			{/if}
 		{:else}
 			<div class="space-y-2" aria-hidden="true">
 				<Skeleton class="h-5 w-full max-w-md" />

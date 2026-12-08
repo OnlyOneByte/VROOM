@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { signInAsDemo } from '../../../test-utils/demo-user';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { PaginatedResponse, Trip, TripSummary, Vehicle } from '#lib/types/index.ts';
 import type { TripListFilters } from '#lib/services/trip-api.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
@@ -19,6 +19,13 @@ vi.mock('#lib/components/trips/TripForm.svelte', () => ({
 	}
 }));
 
+let detailProps: Record<string, unknown> = {};
+vi.mock('#lib/components/trips/TripDetailSheet.svelte', () => ({
+	default: (_anchor: unknown, props: Record<string, unknown>) => {
+		detailProps = props;
+	}
+}));
+
 const list = vi.fn<(filters?: TripListFilters) => Promise<PaginatedResponse<Trip>>>();
 const getSummary = vi.fn<() => Promise<TripSummary>>();
 const deleteTrip = vi.fn<(id: string, keepOdometer?: boolean) => Promise<void>>();
@@ -30,6 +37,12 @@ vi.mock('#lib/services/trip-api.ts', () => ({
 		getSummary: () => getSummary(),
 		delete: (id: string, keepOdometer?: boolean) => deleteTrip(id, keepOdometer)
 	}
+}));
+
+const openStart = vi.fn<(vehicles: Vehicle[]) => void>();
+vi.mock('#lib/active-trip/events.ts', () => ({
+	TRIP_SAVED_EVENT: 'vroom:trip-saved',
+	loadActiveTrip: async () => ({ activeTrip: { openStart } })
 }));
 
 vi.mock('#lib/services/vehicle-api.ts', () => ({
@@ -112,6 +125,7 @@ let notify: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
 	vi.clearAllMocks();
 	formProps = {};
+	detailProps = {};
 	list.mockResolvedValue(tripPage([]));
 	getSummary.mockResolvedValue(SUMMARY);
 	getVehicles.mockResolvedValue([CAMRY, CIVIC]);
@@ -166,9 +180,10 @@ describe('trips page load states', () => {
 		await settle();
 
 		expect(screen.getByText('No trips yet')).toBeInTheDocument();
+		expect(formProps).toEqual({});
 		await fireEvent.click(screen.getByRole('button', { name: 'Log trip' }));
 
-		expect(formProps['open']).toBe(true);
+		await waitFor(() => expect(formProps['open']).toBe(true));
 		expect(formProps['trip']).toBeNull();
 	});
 
@@ -361,6 +376,43 @@ describe('trips page list', () => {
 		expect(screen.queryByTestId('trip-list-truncation')).toBeNull();
 	});
 
+	test('Start trip opens the start sheet with the cars you can log on', async () => {
+		list.mockResolvedValue(tripPage([trip()]));
+		render(Page);
+		await settle();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Start trip' }));
+		await waitFor(() => expect(openStart).toHaveBeenCalledOnce());
+		expect(openStart.mock.calls[0]?.[0].map(v => v.id)).toEqual(['v1', 'v2']);
+	});
+
+	test('a saved trip in progress reloads the list', async () => {
+		list.mockResolvedValue(tripPage([trip()]));
+		render(Page);
+		await settle();
+		list.mockClear();
+
+		const registered = vi
+			.mocked(window.addEventListener)
+			.mock.calls.filter(([name]) => name === 'vroom:trip-saved');
+		expect(registered).toHaveLength(1);
+		(registered[0]?.[1] as () => void)();
+		await settle();
+		expect(list).toHaveBeenCalledOnce();
+	});
+
+	test('the demo garage offers no Start trip', async () => {
+		const signOut = signInAsDemo();
+		try {
+			list.mockResolvedValue(tripPage([trip()]));
+			render(Page);
+			await settle();
+			expect(screen.queryByRole('button', { name: 'Start trip' })).toBeNull();
+		} finally {
+			signOut();
+		}
+	});
+
 	test('Edit opens the form with that trip and saving reloads the list', async () => {
 		const target = trip({ id: 't9' });
 		list.mockResolvedValue(tripPage([target]));
@@ -369,7 +421,7 @@ describe('trips page list', () => {
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit trip' }));
 
-		expect(formProps['open']).toBe(true);
+		await waitFor(() => expect(formProps['open']).toBe(true));
 		expect(formProps['trip']).toEqual(target);
 
 		(formProps['onSaved'] as () => void)();
@@ -498,7 +550,34 @@ describe('trips on cars shared with you', () => {
 		expect(cardText('t9')).toContain('Family van');
 		expect(card.queryByRole('button', { name: 'Edit trip' })).toBeNull();
 		expect(card.queryByRole('button', { name: 'Delete trip' })).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Log trip' }));
+		await waitFor(() => expect(formProps['open']).toBe(true));
 		expect((formProps['vehicles'] as Vehicle[]).map(v => v.id)).toEqual(['v1']);
+	});
+
+	test('the route name opens the trip detail, with expenses only where you can read them', async () => {
+		getVehicles.mockResolvedValue([CAMRY, SHARED_VIEW]);
+		list.mockResolvedValue(
+			tripPage([
+				trip({ id: 't1', startLocation: 'Home', endLocation: 'Office' }),
+				trip({ id: 't9', vehicleId: 'v9', startLocation: 'School' })
+			])
+		);
+		render(Page);
+		await settle();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Home → Office' }));
+		await waitFor(() => expect(detailProps['open']).toBe(true));
+		expect(detailProps).toMatchObject({
+			vehicleName: 'Daily',
+			seesExpenses: true,
+			distanceUnit: 'miles'
+		});
+		expect((detailProps['trip'] as Trip).id).toBe('t1');
+
+		await fireEvent.click(screen.getByRole('button', { name: 'School → —' }));
+		await waitFor(() => expect((detailProps['trip'] as Trip).id).toBe('t9'));
+		expect(detailProps).toMatchObject({ vehicleName: 'Family van', seesExpenses: false });
 	});
 
 	test('with only view access there is nothing to log a trip on', async () => {

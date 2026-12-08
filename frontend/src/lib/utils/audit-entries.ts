@@ -62,6 +62,13 @@ function featuresSentence(event: AuditEvent): string {
 	}
 	const demo = detail(event, 'demoGarage');
 	if (typeof demo === 'boolean') parts.push(`demo garage turned ${demo ? 'on' : 'off'}`);
+	const collector = detail(event, 'communityCollector');
+	if (typeof collector === 'boolean') {
+		parts.push(`sharing with a community collector turned ${collector ? 'on' : 'off'}`);
+	}
+	if (detail(event, 'communityCollectorUrlChanged') === true) {
+		parts.push('community collector address changed');
+	}
 	return parts.length > 0 ? capitalized(parts.join(', ')) : 'Server features changed';
 }
 

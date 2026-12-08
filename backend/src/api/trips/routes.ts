@@ -1,6 +1,6 @@
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
-import { repos } from '../../app-context';
+import { appContext, repos } from '../../app-context';
 import type { Trip } from '../../db/schema';
 import { NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
@@ -22,9 +22,18 @@ import { convertDistance } from '../../utils/unit-conversions';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { readableVehiclesAtCheck, vehicleAccess } from '../../utils/vehicle-access';
 import { attributedDriver, hideDriverFields } from '../drivers/attribution';
+import {
+  authoredCoordinates,
+  splitCoordinates,
+  storedCoordinates,
+  TRIP_POINT_KEYS,
+} from '../location/point';
+import { seesLocation, withoutHiddenLocation } from '../location/visibility';
+import { savedCheckins } from './checkins';
 import { createTrip, deleteTrip, updateTrip } from './service';
 import {
   createTripSchema,
+  draftVehicleQuerySchema,
   TRIP_PURPOSES,
   tripTimeZoneSchema,
   updateTripSchema,
@@ -65,6 +74,8 @@ const fromBodyVehicle: ResourceOf = deferrable(
 
 const fromQueryVehicle = queryVehicleOrOwnAccount('vehicleId', 'mine');
 
+const fromRequiredQueryVehicle = queryVehicleOrOwnAccount('vehicleId');
+
 const fromTrip: ResourceOf = async (c) => {
   const trip = await repos().trips.findById(c.req.param('id') ?? '');
   if (!trip) throw new NotFoundError('Trip');
@@ -86,7 +97,11 @@ async function present(c: Context, rows: Trip[]) {
   return rows.map((trip) => {
     const actions = vehicleEntryActions(c, 'trip', trip);
     if (trip.userId === userId) return { ...trip, ...actions };
-    const { userId: _userId, createdBy: _createdBy, ...shared } = trip;
+    const {
+      userId: _userId,
+      createdBy: _createdBy,
+      ...shared
+    } = withoutHiddenLocation(c, trip.vehicleId, trip);
     return { ...shared, ...actions };
   });
 }
@@ -163,23 +178,19 @@ routes.get(
 
     const ownerId = await ownerOf(c, vehicleId);
     const readable = vehicleId ? null : await tripReadableVehicles(c);
-    const trips = readable
-      ? await repos().trips.findReadable(readable)
-      : await repos().trips.findByVehicle(vehicleId ?? '', ownerId);
-
-    const prefs = await repos().preferences.getOrCreate(user.id);
+    const [totals, prefs] = await Promise.all([
+      readable
+        ? repos().trips.totalsReadable(readable)
+        : repos().trips.totalsByVehicle(vehicleId ?? '', ownerId),
+      repos().preferences.getOrCreate(user.id),
+    ]);
     const userUnit = (parseUnitPreferences(prefs.unitPreferences) ?? DEFAULT_UNIT_PREFERENCES)
       .distanceUnit;
-    const vehicleUnits = await repos().trips.findVehicleDistanceUnits(
-      ownerId,
-      readable ? readable.map((v) => v.vehicleId) : undefined
-    );
 
     const summary = buildTripSummary(
-      trips,
+      totals,
       rate ?? prefs.businessMileageRate ?? 0,
-      (distance, tripVehicleId) =>
-        convertDistance(distance, vehicleUnits.get(tripVehicleId) ?? userUnit, userUnit)
+      (distance, total) => convertDistance(distance, total.distanceUnit, userUnit)
     );
     return c.json({ success: true, data: summary });
   }
@@ -195,7 +206,11 @@ routes.put(
     const { timeZone, ...data } = c.req.valid('json');
 
     const existing = await tripOf(id);
-    const { driverId: requested, ...changes } = data;
+    const { driverId: requested, ...edits } = data;
+    const { coordinates, rest } = splitCoordinates(edits, TRIP_POINT_KEYS);
+    const actorId = c.get('user').id;
+    const authored = authoredCoordinates(existing, actorId, coordinates);
+    const changes = { ...rest, ...storedCoordinates(actorId, authored) };
     const driverId = await attributedDriver(c, existing.vehicleId, requested, existing.driverId);
 
     const updated = await updateTrip(
@@ -208,6 +223,24 @@ routes.put(
       success: true,
       data: (await present(c, [hideDriverFields(c, updated.vehicleId, updated)]))[0],
       message: 'Trip updated',
+    });
+  }
+);
+
+routes.get(
+  '/:id/checkins',
+  zValidator('param', commonSchemas.idParam),
+  zValidator('query', draftVehicleQuerySchema),
+  authorize(fromRequiredQueryVehicle),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const { vehicleId } = c.req.valid('query');
+    const route = await savedCheckins(appContext().asyncDb, id, vehicleId);
+    if (!route) throw new NotFoundError('Trip');
+    const shown = seesLocation(c, vehicleId, route);
+    return c.json({
+      success: true,
+      data: { points: shown ? route.points : [], hidden: !shown },
     });
   }
 );
@@ -228,4 +261,4 @@ routes.delete(
   }
 );
 
-export { routes };
+export { present as presentTrips, routes };

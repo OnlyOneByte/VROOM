@@ -32,11 +32,14 @@ import {
 import { communityStatsMode } from '../admin/server-features';
 import { LOCAL_OCR_PROVIDER_ID, localOcrEnabled } from '../providers/domains/vlm/registry';
 import { CAPABILITY_DOMAIN } from '../providers/resolve';
+import { RETENTION_CHOICES } from '../trips/retention';
 import { updatePreferencesWithCurrency } from './repository';
 import {
   type BackupConfigUpdate,
   backupConfigSchema,
+  checkinSettingsSchema,
   communityRegionSchema,
+  mergeCheckinSettings,
   providerDefaultsSchema,
   type StorageConfigUpdate,
   storageConfigSchema,
@@ -170,6 +173,14 @@ function consentUpdate(
   return { communityStatsOptIn: optIn, communityStatsConsentedAt: optIn ? new Date() : null };
 }
 
+function locationConsentUpdate(
+  existing: Pick<UserPreferences, 'locationEnabled'>,
+  enabled: boolean | undefined
+): Pick<NewUserPreferences, 'locationEnabled' | 'locationConsentedAt'> {
+  if (enabled === undefined || enabled === existing.locationEnabled) return {};
+  return { locationEnabled: enabled, locationConsentedAt: enabled ? new Date() : null };
+}
+
 function withServerSettings<T extends object>(prefs: T) {
   return {
     ...prefs,
@@ -209,8 +220,11 @@ const updateSettingsSchema = baseSettingsSchema
     backupConfig: true,
     providerDefaults: true,
     communityStatsConsentedAt: true,
+    locationConsentedAt: true,
+    checkinSettings: true,
   })
   .extend({
+    checkinSettings: checkinSettingsSchema.optional(),
     unitPreferences: partialUnitPreferencesSchema.optional(),
     storageConfig: storageConfigSchema.optional(),
     backupConfig: backupConfigSchema.optional(),
@@ -219,6 +233,9 @@ const updateSettingsSchema = baseSettingsSchema
     businessMileageRate: z.number().min(0).max(MAX_BUSINESS_MILEAGE_RATE).optional(),
     communityStatsOptIn: z.boolean().optional(),
     communityRegion: communityRegionSchema.nullable().optional(),
+    locationRetentionDays: z
+      .union([...RETENTION_CHOICES.map((days) => z.literal(days)), z.null()] as const)
+      .optional(),
   })
   .partial();
 
@@ -262,6 +279,8 @@ routes.put('/', authorize(ownAccount), async (c) => {
     backupConfig,
     providerDefaults,
     communityStatsOptIn,
+    locationEnabled,
+    checkinSettings,
     ...restUpdates
   } = updates;
   const mergedUnitPreferences = mergeUnitPreferences(
@@ -291,7 +310,11 @@ routes.put('/', authorize(ownAccount), async (c) => {
     ),
     ...(mergedUnitPreferences && { unitPreferences: mergedUnitPreferences }),
     ...(mergedStorageConfig && { storageConfig: mergedStorageConfig }),
+    ...(checkinSettings && {
+      checkinSettings: mergeCheckinSettings(existingSettings.checkinSettings, checkinSettings),
+    }),
     ...consentUpdate(existingSettings, communityStatsOptIn),
+    ...locationConsentUpdate(existingSettings, locationEnabled),
   };
   const { currencyUnit } = preferenceUpdates;
   let updatedSettings = currencyUnit

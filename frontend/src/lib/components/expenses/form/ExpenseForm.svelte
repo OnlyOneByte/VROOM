@@ -11,6 +11,7 @@
 	import { gotoDynamic, gotoWithQuery, preloadDynamic } from '#lib/utils/navigation.ts';
 	import { keepDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import type { ExpenseFormData } from './expense-form/expense-form-data';
+	import type { LocationFix } from '#lib/location/position.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
@@ -244,6 +245,31 @@
 		"Couldn't load the fuel type"
 	);
 	void fuelTypeFields.promise;
+	const locationChip = lazyChunk(
+		() => import('#lib/location/LocationChip.svelte'),
+		"Couldn't load the location picker"
+	);
+	const locationPrecision = $derived(settingsStore.settings?.locationPrecision ?? 'exact');
+	const showsLocation = $derived(
+		settingsStore.settings?.locationEnabled === true &&
+			!form.isLoading &&
+			!form.isSplit &&
+			!form.isGroupEditMode &&
+			!form.isInsuranceManaged &&
+			(!form.isEditMode || form.originalExpense?.canEditLocation === true)
+	);
+	const autoLocates = $derived(
+		settingsStore.settings?.locationAutoTag === true &&
+			!form.isEditMode &&
+			!form.queuedExpense &&
+			!form.formData.pointEdited
+	);
+
+	function setPoint(point: LocationFix | null) {
+		form.formData.point = point;
+		form.formData.pointPrecision = point ? locationPrecision : null;
+		form.formData.pointEdited = true;
+	}
 	const photoPreview = lazyChunk(
 		() => import('./PendingPhotoPreview.svelte'),
 		"Couldn't load photos and receipts"
@@ -1087,6 +1113,34 @@
 							{@render mileageField()}
 						{/if}
 					</fieldset>
+
+					{#if showsLocation}
+						{#await locationChip.promise then { default: LocationChip }}
+							<LocationChip
+								id="expense-location"
+								value={form.formData.point}
+								precision={locationPrecision}
+								demo={authStore.user?.demo === true}
+								auto={autoLocates}
+								label={form.formData.location}
+								prefer={form.showFuelFields ? 'fuel' : undefined}
+								onChange={setPoint}
+								onLabel={picked => (form.formData.location = picked)}
+							/>
+						{:catch}
+							<LoadErrorCard
+								compact
+								data-testid="location-chip-load-error"
+								title="Couldn't load the location picker"
+								message={locationChip.message}
+								onRetry={locationChip.retry}
+							/>
+						{/await}
+					{:else if form.isSplit && form.formData.point}
+						<p class="text-sm text-muted-foreground" data-testid="split-drops-location">
+							Split expenses don't keep a location, so your pin won't be saved.
+						</p>
+					{/if}
 
 					{#if editGrid}
 						{@render detailsBody()}

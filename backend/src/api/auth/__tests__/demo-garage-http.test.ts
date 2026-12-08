@@ -265,6 +265,23 @@ describe('demo garage, on', () => {
     expect((await send(cookie, 'GET', `/api/v1/vehicles/${car.id}`)).status).toBe(200);
   });
 
+  test('the demo garage holds no location, and the demo user cannot turn it on', async () => {
+    const cookie = await demoCookie();
+    const located = await ctx.sql.get<{ n: number }>(
+      `SELECT (SELECT COUNT(*) FROM expenses WHERE lat_e6 IS NOT NULL)
+        + (SELECT COUNT(*) FROM odometer_entries WHERE lat_e6 IS NOT NULL)
+        + (SELECT COUNT(*) FROM trips WHERE start_lat_e6 IS NOT NULL OR end_lat_e6 IS NOT NULL) AS n`
+    );
+    expect(Number(located?.n)).toBe(0);
+    const res = await send(cookie, 'PUT', '/api/v1/settings', { locationEnabled: true });
+    expect(res.status).toBe(403);
+    const prefs = await ctx.sql.get<{ on: unknown }>(
+      'SELECT location_enabled AS "on" FROM user_preferences WHERE user_id = ?',
+      [DEMO_USER_ID]
+    );
+    expect(Boolean(prefs?.on)).toBe(false);
+  });
+
   test('provider, backup, sign-in and assistant reads are closed too', async () => {
     const cookie = await demoCookie();
     for (const path of [

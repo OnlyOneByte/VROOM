@@ -31,6 +31,9 @@
 	import FormLayout from '#lib/components/common/form-layout.svelte';
 	import ExpensePhotoSection from '#lib/components/expenses/form/ExpensePhotoSection.svelte';
 	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
+	import { settingsStore } from '#lib/stores/settings.svelte.ts';
+	import type { LocationFix } from '#lib/location/position.ts';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -38,6 +41,13 @@
 		() => import('#lib/components/drivers/DriverChip.svelte'),
 		"Couldn't load the driver picker"
 	);
+	const locationChip = lazyChunk(
+		() => import('#lib/location/LocationChip.svelte'),
+		"Couldn't load the location picker"
+	);
+	let point = $state<LocationFix | null>(null);
+	let pointEdited = $state(false);
+	let editsLocation = $state(false);
 	let vehicleId = $derived(data.vehicleId);
 	let entryId = $derived(data.entryId);
 	let returnTo = $derived(
@@ -109,6 +119,12 @@
 			date = toDateInputValue(entry.recordedAt);
 			note = entry.note ?? '';
 			entryDriverId = driverId = entry.driverId ?? null;
+			editsLocation = entry.canEditLocation === true;
+			point =
+				typeof entry.latE6 === 'number' && typeof entry.lngE6 === 'number'
+					? { latE6: entry.latE6, lngE6: entry.lngE6, accuracyM: null }
+					: null;
+			pointEdited = false;
 
 			const newest = latestResponse.data[0];
 			if (newest && newest.id !== entryId) {
@@ -141,7 +157,8 @@
 				odometer: Number(odometer),
 				recordedAt: dateOnlyToISO(date),
 				note: note || undefined,
-				...(driverId !== entryDriverId && { driverId })
+				...(driverId !== entryDriverId && { driverId }),
+				...(pointEdited && { latE6: point?.latE6 ?? null, lngE6: point?.lngE6 ?? null })
 			});
 			await gotoDynamic(returnTo);
 		} catch (e) {
@@ -271,6 +288,28 @@
 						entry={{ vehicleId, driverId: entryDriverId ?? null }}
 					/>
 				{:catch}{/await}
+			{/if}
+
+			{#if settingsStore.settings?.locationEnabled && editsLocation}
+				{#await locationChip.promise then { default: LocationChip }}
+					<LocationChip
+						id="odometer-location"
+						value={point}
+						precision={settingsStore.settings.locationPrecision ?? 'exact'}
+						demo={authStore.user?.demo === true}
+						onChange={next => {
+							point = next;
+							pointEdited = true;
+						}}
+					/>
+				{:catch}
+					<LoadErrorCard
+						compact
+						title="Couldn't load the location picker"
+						message={locationChip.message}
+						onRetry={locationChip.retry}
+					/>
+				{/await}
 			{/if}
 
 			<div class="space-y-2">

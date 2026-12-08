@@ -12,6 +12,10 @@ import { startFakeWebDav } from '../../../test-helpers/fake-webdav-server';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { describeDescriptorContract } from '../../../test-helpers/provider-contracts/descriptor';
 import {
+  describeGeoContract,
+  type GeoContractSubject,
+} from '../../../test-helpers/provider-contracts/geo';
+import {
   describeImportContract,
   type ImportContractSubject,
 } from '../../../test-helpers/provider-contracts/import';
@@ -28,6 +32,7 @@ import { backupStrategyRegistry } from '../../sync/backup-strategy-registry';
 import '../../sync/init';
 import { ALLOW_PRIVATE } from '../../../utils/outbound-url';
 import type { AnyProviderDescriptor } from '../descriptor';
+import { GEO_PROVIDERS } from '../domains/geo/registry';
 import type { LlmProvider } from '../domains/llm/llm-provider';
 import { getLlmProvider, LLM_PROVIDERS } from '../domains/llm/registry';
 import type { ModelCapability, ModelProviderDescriptor } from '../domains/model/model-registry';
@@ -260,12 +265,51 @@ describeOcrContract(
   stopLocalOcr
 );
 
+const GEO_SUBJECTS: Record<keyof typeof GEO_PROVIDERS, GeoContractSubject> = {
+  nominatim: {
+    create: GEO_PROVIDERS.nominatim.create,
+    features: GEO_PROVIDERS.nominatim.features,
+    path: '/reverse',
+    coordinates: { lat: 'lat', lng: 'lon' },
+    credential: null,
+    okResponse: {
+      lat: '47.6063',
+      lon: '-122.3321',
+      category: 'amenity',
+      type: 'fuel',
+      name: 'Pike Fuel',
+      display_name: 'Pike Fuel, 12, Pike Street, Seattle, United States',
+    },
+  },
+  photon: {
+    create: GEO_PROVIDERS.photon.create,
+    features: GEO_PROVIDERS.photon.features,
+    path: '/reverse',
+    coordinates: { lat: 'lat', lng: 'lon' },
+    credential: null,
+    okResponse: {
+      type: 'FeatureCollection',
+      features: [
+        {
+          geometry: { type: 'Point', coordinates: [-122.3321, 47.6063] },
+          properties: { name: 'Plug Point', osm_key: 'amenity', osm_value: 'charging_station' },
+        },
+      ],
+    },
+  },
+};
+
+for (const [id, subject] of Object.entries(GEO_SUBJECTS)) {
+  describeGeoContract(`geo/${id}`, subject);
+}
+
 const REGISTRIES: Record<string, Record<string, AnyProviderDescriptor>> = {
   auth: AUTH_PROVIDERS,
   import: IMPORT_PROVIDERS,
   storage: STORAGE_PROVIDERS,
   'ai.llm': LLM_PROVIDERS,
   'ai.vision': { ...VISION_PROVIDERS, ...BUILTIN_VISION_PROVIDERS },
+  geo: GEO_PROVIDERS,
 };
 
 for (const [capability, table] of Object.entries(REGISTRIES)) {
@@ -361,6 +405,7 @@ describe('provider contract coverage', () => {
     );
     expect(Object.keys(LLM_SUBJECTS).sort()).toEqual(Object.keys(LLM_PROVIDERS).sort());
     expect(Object.keys(VISION_SUBJECTS).sort()).toEqual(Object.keys(VISION_PROVIDERS).sort());
+    expect(Object.keys(GEO_SUBJECTS).sort()).toEqual(Object.keys(GEO_PROVIDERS).sort());
     expect(Object.keys(IMPORT_PROVIDERS)).toEqual(IMPORT_FORMATS.map((format) => format.id));
     expect(Object.keys(IMPORT_SUBJECTS).sort()).toEqual(
       IMPORT_FORMATS.map((format) => format.id).sort()

@@ -240,7 +240,11 @@ describe('backup and restore carry the defaults', () => {
     ]);
     const result = await restoreService.restoreFromBackup(ctx.user.id, zip, 'replace');
     expect(result.success, JSON.stringify(result)).toBe(true);
-    expect(await storedDefaults()).toEqual({ 'ai.llm': null, 'ai.vision': 'builtin:local-ocr' });
+    expect(await storedDefaults()).toEqual({
+      'ai.llm': null,
+      'ai.vision': 'builtin:local-ocr',
+      geo: null,
+    });
   });
 
   test('a restored default naming a provider the user does not own is dropped', async () => {
@@ -263,7 +267,7 @@ describe('backup and restore carry the defaults', () => {
     const vlm = await createModel('vlm', 'Scan', 'sk-2');
     await setDefaults({ 'ai.llm': llm });
     await ctx.sql.run('UPDATE user_preferences SET provider_defaults = ? WHERE user_id = ?', [
-      JSON.stringify({ 'ai.llm': vlm, 'ai.vision': llm }),
+      JSON.stringify({ 'ai.llm': vlm, 'ai.vision': llm, geo: llm }),
       ctx.user.id,
     ]);
     const { backupService } = await import('../../sync/backup');
@@ -274,6 +278,6 @@ describe('backup and restore carry the defaults', () => {
     ]);
     const result = await restoreService.restoreFromBackup(ctx.user.id, zip, 'replace');
     expect(result.success, JSON.stringify(result)).toBe(true);
-    expect(await storedDefaults()).toEqual({ 'ai.llm': null, 'ai.vision': null });
+    expect(await storedDefaults()).toEqual({ 'ai.llm': null, 'ai.vision': null, geo: null });
   });
 });

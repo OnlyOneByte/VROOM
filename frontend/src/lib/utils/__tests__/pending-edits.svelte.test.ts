@@ -783,6 +783,48 @@ describe('an edit that moves an expense out of the view', () => {
 	});
 });
 
+describe('an Undo of a location change', () => {
+	beforeEach(() => vi.resetAllMocks());
+	afterEach(() => resetPendingEdits());
+	const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+	const pinned = { ...saved, latE6: 47_606_200, lngE6: -122_332_100 };
+	const withPoint = (latE6: number | null, lngE6: number | null) =>
+		({ vehicleId: 'v1', category: 'fuel', amount: 55, latE6, lngE6 }) as never;
+
+	test('removing a pin then Undo puts the old point back on the server', async () => {
+		vi.mocked(expenseApi.updateExpense).mockResolvedValue(pinned);
+		scheduleEdit(pinned, { ...pinned, latE6: null, lngE6: null }, withPoint(null, null));
+		await flush();
+		undoEdit('e1');
+		await flush();
+		expect(vi.mocked(expenseApi.updateExpense).mock.calls.at(-1)?.[1]).toMatchObject({
+			latE6: 47_606_200,
+			lngE6: -122_332_100
+		});
+	});
+
+	test('pinning a new point then Undo clears it again', async () => {
+		vi.mocked(expenseApi.updateExpense).mockResolvedValue(saved);
+		scheduleEdit(saved, { ...saved, latE6: 1, lngE6: 2 }, withPoint(1, 2));
+		await flush();
+		undoEdit('e1');
+		await flush();
+		expect(vi.mocked(expenseApi.updateExpense).mock.calls.at(-1)?.[1]).toMatchObject({
+			latE6: null,
+			lngE6: null
+		});
+	});
+
+	test('an Undo of an edit that never touched the pin sends no point', async () => {
+		vi.mocked(expenseApi.updateExpense).mockResolvedValue(pinned);
+		scheduleEdit(pinned, { ...pinned, amount: 99 }, payload);
+		await flush();
+		undoEdit('e1');
+		await flush();
+		expect(vi.mocked(expenseApi.updateExpense).mock.calls.at(-1)?.[1]).not.toHaveProperty('latE6');
+	});
+});
+
 describe('an Undo of an edit that moved an expense out of the view', () => {
 	beforeEach(() => {
 		vi.resetAllMocks();

@@ -15,6 +15,7 @@ src/api/admin/__tests__/admin-private-network.test.ts
 src/api/admin/__tests__/admin-server-settings.test.ts
 src/api/admin/__tests__/admin-users.test.ts
 src/api/analytics/__tests__/analytics-assistant-authorize.test.ts
+src/api/analytics/__tests__/analytics-insights-parity.test.ts
 src/api/analytics/__tests__/analytics-insights.test.ts
 src/api/analytics/__tests__/analytics-query.test.ts
 src/api/analytics/__tests__/analytics-reads-parity.test.ts
@@ -76,6 +77,7 @@ src/api/auth/__tests__/unlink-last-account-race.test.ts
 src/api/calendar/__tests__/calendar-feed-http.test.ts
 src/api/calendar/__tests__/feed-archived-cars.test.ts
 src/api/calendar/__tests__/feed-recurrence.test.ts
+src/api/community/__tests__/collector-job.test.ts
 src/api/community/__tests__/community-config.test.ts
 src/api/community/__tests__/compare-http.test.ts
 src/api/drivers/__tests__/backfill.test.ts
@@ -135,6 +137,7 @@ src/api/expenses/__tests__/update-clear-description.test.ts
 src/api/expenses/__tests__/update-preserves-tags.test.ts
 src/api/expenses/__tests__/update-unlink-financing.test.ts
 src/api/financing/__tests__/financing-balance.property.test.ts
+src/api/financing/__tests__/financing-daily-interest.test.ts
 src/api/financing/__tests__/financing-deactivate-hook.test.ts
 src/api/financing/__tests__/financing-get-contract.test.ts
 src/api/financing/__tests__/financing-payment-schedule.test.ts
@@ -158,6 +161,10 @@ src/api/insurance/__tests__/term-expense-recreate-failure.test.ts
 src/api/insurance/__tests__/term-premium-split.test.ts
 src/api/insurance/__tests__/term-update-photo-race.test.ts
 src/api/insurance/__tests__/terms-http.test.ts
+src/api/location/__tests__/location-edit-flag.test.ts
+src/api/location/__tests__/location-places.test.ts
+src/api/location/__tests__/location-reverse.test.ts
+src/api/location/__tests__/location-tags.test.ts
 src/api/odometer/__tests__/create-from-trip.test.ts
 src/api/odometer/__tests__/current-odometer-dialect.test.ts
 src/api/odometer/__tests__/find-by-vehicle-paginated.test.ts
@@ -266,6 +273,7 @@ src/api/roles/__tests__/roles-http.test.ts
 src/api/settings/__tests__/account-routes-authorize.test.ts
 src/api/settings/__tests__/backup-config-merge.test.ts
 src/api/settings/__tests__/business-mileage-rate.test.ts
+src/api/settings/__tests__/checkin-settings.test.ts
 src/api/settings/__tests__/community-stats-consent.test.ts
 src/api/settings/__tests__/currency-rescale.test.ts
 src/api/settings/__tests__/currency-unit.test.ts
@@ -294,6 +302,7 @@ src/api/signup/__tests__/first-admin-sign-in.test.ts
 src/api/signup/__tests__/first-run-setup.test.ts
 src/api/signup/__tests__/signup-http.test.ts
 src/api/sync/__tests__/async-tx-atomicity.test.ts
+src/api/sync/__tests__/backup-checkins-fixture.test.ts
 src/api/sync/__tests__/backup-chosen-providers.test.ts
 src/api/sync/__tests__/backup-createbackup-keys.test.ts
 src/api/sync/__tests__/backup-format-fixture.test.ts
@@ -373,10 +382,13 @@ src/api/trips/__tests__/entry-actions-parity.test.ts
 src/api/trips/__tests__/repository.test.ts
 src/api/trips/__tests__/service.test.ts
 src/api/trips/__tests__/trip-authorize.test.ts
+src/api/trips/__tests__/trip-checkins-http.test.ts
 src/api/trips/__tests__/trip-delete-transaction.test.ts
+src/api/trips/__tests__/trip-drafts-http.test.ts
 src/api/trips/__tests__/trip-error-envelope.test.ts
 src/api/trips/__tests__/trip-odometer-photo-cleanup.test.ts
 src/api/trips/__tests__/trip-photo-cleanup-retry.test.ts
+src/api/trips/__tests__/trip-retention.test.ts
 src/api/trips/__tests__/trips-http.test.ts
 src/api/trips/__tests__/trips-list-order.test.ts
 src/api/trips/__tests__/trips-overlap.test.ts

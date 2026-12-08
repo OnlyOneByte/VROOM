@@ -20,6 +20,10 @@
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
+	import { authStore } from '#lib/stores/auth.svelte.ts';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
+	import type { LocationFix } from '#lib/location/position.ts';
 	import { TRIP_PURPOSES, type Trip, type TripPurpose, type Vehicle } from '#lib/types/index.ts';
 	import {
 		parseOdometer,
@@ -52,6 +56,34 @@
 		trip ? { vehicleId: trip.vehicleId, driverId: trip.driverId ?? null } : undefined
 	);
 
+	const locationChip = lazyChunk(
+		() => import('#lib/location/LocationChip.svelte'),
+		"Couldn't load the location picker"
+	);
+	let startPoint = $state<LocationFix | null>(null);
+	let endPoint = $state<LocationFix | null>(null);
+	let pointsEdited = $state(false);
+	let showsPoints = $derived(
+		settingsStore.settings?.locationEnabled === true &&
+			(!trip || trip.canEditLocation === true)
+	);
+
+	function pointOf(lat: number | null | undefined, lng: number | null | undefined) {
+		return typeof lat === 'number' && typeof lng === 'number'
+			? { latE6: lat, lngE6: lng, accuracyM: null }
+			: null;
+	}
+
+	function pointPayload() {
+		if (!pointsEdited || (!trip && !startPoint && !endPoint)) return {};
+		return {
+			startLatE6: startPoint?.latE6 ?? null,
+			startLngE6: startPoint?.lngE6 ?? null,
+			endLatE6: endPoint?.latE6 ?? null,
+			endLngE6: endPoint?.lngE6 ?? null
+		};
+	}
+
 	let isSubmitting = $state(false);
 
 	onMount(() => trackPendingSave(() => isSubmitting));
@@ -80,6 +112,8 @@
 			startLocation = trip.startLocation ?? '';
 			endLocation = trip.endLocation ?? '';
 			note = trip.note ?? '';
+			startPoint = pointOf(trip.startLatE6, trip.startLngE6);
+			endPoint = pointOf(trip.endLatE6, trip.endLngE6);
 		} else {
 			vehicleId = vehicles.length === 1 && vehicles[0] ? vehicles[0].id : '';
 			startOdometer = '';
@@ -89,7 +123,10 @@
 			startLocation = '';
 			endLocation = '';
 			note = '';
+			startPoint = null;
+			endPoint = null;
 		}
+		pointsEdited = false;
 	});
 
 	function currentForm(): TripFormData {
@@ -127,7 +164,8 @@
 					startLocation: startLocation.trim() || null,
 					endLocation: endLocation.trim() || null,
 					note: note.trim() || null,
-					...(changedDriver && { driverId })
+					...(changedDriver && { driverId }),
+					...pointPayload()
 				});
 				appStore.addNotification({ type: 'success', message: 'Trip updated' });
 			} else {
@@ -137,7 +175,8 @@
 					startLocation: startLocation.trim() || undefined,
 					endLocation: endLocation.trim() || undefined,
 					note: note.trim() || undefined,
-					...(driverId !== undefined && { driverId })
+					...(driverId !== undefined && { driverId }),
+					...pointPayload()
 				});
 				appStore.addNotification({ type: 'success', message: 'Trip logged' });
 			}
@@ -299,6 +338,53 @@
 					{#if errors.endLocation}<FormFieldError>{errors.endLocation}</FormFieldError>{/if}
 				</div>
 			</div>
+
+			{#if showsPoints && settingsStore.settings}
+				{@const precision = settingsStore.settings.locationPrecision ?? 'exact'}
+				{@const demo = authStore.user?.demo === true}
+				{#await locationChip.promise then { default: LocationChip }}
+					<div class="grid gap-2 sm:grid-cols-2" data-testid="trip-points">
+						<LocationChip
+							id="trip-start-point"
+							addLabel="Add start location"
+							pinnedLabel="Start pinned"
+							removeLabel="Remove start location"
+							value={startPoint}
+							{precision}
+							{demo}
+							label={startLocation}
+							onChange={next => {
+								startPoint = next;
+								pointsEdited = true;
+							}}
+							onLabel={picked => (startLocation = picked)}
+						/>
+						<LocationChip
+							id="trip-end-point"
+							addLabel="Add end location"
+							pinnedLabel="End pinned"
+							removeLabel="Remove end location"
+							value={endPoint}
+							{precision}
+							{demo}
+							auto={!trip && settingsStore.settings.locationAutoTag === true}
+							label={endLocation}
+							onChange={next => {
+								endPoint = next;
+								pointsEdited = true;
+							}}
+							onLabel={picked => (endLocation = picked)}
+						/>
+					</div>
+				{:catch}
+					<LoadErrorCard
+						compact
+						title="Couldn't load the location picker"
+						message={locationChip.message}
+						onRetry={locationChip.retry}
+					/>
+				{/await}
+			{/if}
 
 			<div class="space-y-2">
 				<Label for="trip-note">Notes (optional)</Label>

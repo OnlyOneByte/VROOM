@@ -17,6 +17,7 @@ const OPTIONAL_FIELDS = [
   'residualValue',
   'mileageLimit',
   'excessMileageFee',
+  'firstPaymentDate',
 ] as const;
 
 const ROUTE_MANAGED = new Set(['endDate', 'isActive', 'createdAt', 'updatedAt']);
@@ -73,6 +74,8 @@ describe('create-or-replace coalesce-list completeness', () => {
       residualValue: 18000,
       mileageLimit: 12000,
       excessMileageFee: 0.25,
+      interestMethod: 'daily_simple',
+      firstPaymentDate: '2024-02-01',
     });
     for (const field of OPTIONAL_FIELDS) {
       expect(first[field], `precondition: ${field} set on the first financing`).not.toBeNull();
@@ -88,6 +91,7 @@ describe('create-or-replace coalesce-list completeness', () => {
     });
 
     expect(replacement.id).toBe(first.id);
+    expect(replacement.interestMethod).toBe('monthly');
     for (const field of OPTIONAL_FIELDS) {
       expect(replacement[field], `${field} must be reset on replace`).toBeNull();
     }

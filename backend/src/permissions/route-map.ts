@@ -156,6 +156,9 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
 
   'GET /api/v1/settings': 'account.settings.read',
   'PUT /api/v1/settings': 'account.settings.write',
+  'DELETE /api/v1/location': 'account.settings.write',
+  'POST /api/v1/location/places': 'account.settings.write',
+  'POST /api/v1/location/reverse': 'account.settings.write',
 
   'POST /api/v1/sync': 'account.backup.run',
   'POST /api/v1/sync/sheets/:providerId/resume': 'account.backup.run',
@@ -203,8 +206,14 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'GET /api/v1/trips': 'vehicle.trip.read',
   'POST /api/v1/trips': 'vehicle.trip.write',
   'GET /api/v1/trips/summary': 'vehicle.trip.read',
+  'GET /api/v1/trips/:id/checkins': 'vehicle.trip.read',
   'PUT /api/v1/trips/:id': 'vehicle.trip.write',
   'DELETE /api/v1/trips/:id': 'vehicle.trip.delete',
+  'GET /api/v1/trips/active': 'vehicle.trip.read',
+  'POST /api/v1/trips/active/:id/checkins': 'vehicle.trip.write',
+  'POST /api/v1/trips/active/:id/end': 'vehicle.trip.write',
+  'POST /api/v1/trips/active': 'vehicle.trip.write',
+  'DELETE /api/v1/trips/active/:id': 'vehicle.trip.write',
 
   'POST /api/v1/shares': 'vehicle.share.manage',
   'GET /api/v1/shares/vehicle/:id': 'vehicle.share.manage',

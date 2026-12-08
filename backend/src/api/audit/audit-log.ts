@@ -19,7 +19,12 @@ const AUDIT_DETAIL_KEYS = {
   'override.cleared': ['permission'],
   'admin.first_assigned': ['via'],
   'server.setup_completed': ['mode'],
-  'server.features_changed': ['communityStats', 'demoGarage'],
+  'server.features_changed': [
+    'communityStats',
+    'demoGarage',
+    'communityCollector',
+    'communityCollectorUrlChanged',
+  ],
   'server.private_network_changed': ['entryCount', 'followsEnvironment'],
   'admin.recovered': ['enabled', 'approved', 'promoted', 'clearedDenials'],
 } as const;

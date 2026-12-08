@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { buildPermissionRegistry } from '../build-registry';
 import { PERMISSION_REGISTRY } from '../registry';
-import { ROLE_TEMPLATES, validateRoleTemplates } from '../roles';
+import { GRANTED_PER_PERSON_ONLY, ROLE_TEMPLATES, validateRoleTemplates } from '../roles';
 import { definePermissions } from '../vocabulary';
 
 const registry = buildPermissionRegistry(
@@ -117,11 +117,20 @@ describe('built-in role templates', () => {
     expect(role('viewer').permissions).not.toContain('vehicle.insurance.read');
   });
 
-  test('co-owners hold every grantable vehicle permission', () => {
+  test('co-owners hold every grantable vehicle permission but the per-person ones', () => {
     const grantable = PERMISSION_REGISTRY.list
       .filter((d) => d.scope === 'vehicle' && d.grantable)
-      .map((d) => d.id);
+      .map((d) => d.id)
+      .filter((id) => !GRANTED_PER_PERSON_ONLY.includes(id));
     expect([...role('co_owner').permissions].sort()).toEqual(grantable.sort());
+  });
+
+  test('no share level carries a per-person permission', () => {
+    const shareLevels = ROLE_TEMPLATES.filter((template) => template.scope === 'vehicle');
+    for (const template of shareLevels) {
+      for (const id of GRANTED_PER_PERSON_ONLY) expect(template.permissions).not.toContain(id);
+    }
+    expect(GRANTED_PER_PERSON_ONLY).toEqual(['vehicle.location.read']);
   });
 
   test('editors delete only their own entries', () => {

@@ -92,7 +92,7 @@ export interface RestoreResult {
 	merge?: { imported: Record<string, number>; kept: Record<string, number> };
 	imported?: Record<string, number>;
 	kept?: Record<string, number>;
-	skipped?: { photos: number };
+	skipped?: { photos?: number; trips?: number };
 	grants?: {
 		reapplied: number;
 		dropped: Array<{
@@ -134,16 +134,36 @@ export interface UserSettings {
 	lastSyncDate?: string;
 	storageConfig?: StorageConfig;
 	backupConfig?: BackupConfig;
-	providerDefaults?: Partial<Record<'ai.llm' | 'ai.vision', string | null>>;
+	providerDefaults?: Partial<Record<'ai.llm' | 'ai.vision' | 'geo', string | null>>;
 	communityStatsOptIn?: boolean;
 	communityStatsConsentedAt?: string | null;
 	communityRegion?: string | null;
 	communityStatsMode?: CommunityStatsMode;
 	communityStatsMinGroup?: number;
 	backupPhotosAvailable?: boolean;
+	locationEnabled?: boolean;
+	locationConsentedAt?: string | null;
+	locationPrecision?: LocationPrecision;
+	locationAutoTag?: boolean;
+	checkinSettings?: CheckinSettings;
 	createdAt: string;
 	updatedAt: string;
 }
+
+export type LocationPrecision = 'exact' | 'approx' | 'city';
+
+export interface CheckinSettings {
+	intervalMin: number;
+	distanceM: number;
+	wakeLock: boolean;
+}
+
+export type LocationSettingsUpdate = Partial<
+	Pick<
+		UserSettings,
+		'locationEnabled' | 'locationPrecision' | 'locationAutoTag' | 'checkinSettings'
+	>
+>;
 
 export type CommunityStatsMode = 'off' | 'local';
 

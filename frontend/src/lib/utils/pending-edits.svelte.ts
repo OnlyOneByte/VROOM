@@ -249,7 +249,11 @@ function restorePayload({ before, payload }: PendingEdit): EditPayload {
 		...(payload.sourceType === null &&
 			before.sourceType === 'financing' &&
 			before.sourceId && { sourceType: before.sourceType, sourceId: before.sourceId }),
-		...('paidByDriverId' in payload && { paidByDriverId: before.paidByDriverId ?? null })
+		...('paidByDriverId' in payload && { paidByDriverId: before.paidByDriverId ?? null }),
+		...(('latE6' in payload || 'lngE6' in payload) && {
+			latE6: before.latE6 ?? null,
+			lngE6: before.lngE6 ?? null
+		})
 	};
 }
 

@@ -1,6 +1,6 @@
 import type { Hono } from 'hono';
 import { sessionHandleOf, storedSessionId } from '../api/auth/session-id';
-import { sweepSessionOf } from './sweep-records';
+import { sweepSessionOf, sweepTripCarOf } from './sweep-records';
 
 export interface SweepCall {
   path?: string;
@@ -10,6 +10,7 @@ export interface SweepCall {
 }
 
 const DATE = '2024-06-01T00:00:00.000Z';
+const POINT = { latE6: 47_606_200, lngE6: -122_332_100 };
 export const SWEEP_UPLOAD_ID = '00000000-0000-4000-8000-000000000000';
 export const SWEEP_JOB_ID = '00000000-0000-4000-8000-000000000001';
 const FROM = 1_704_067_200;
@@ -72,7 +73,7 @@ export function writeRouteCalls(vehicleId: string, memberId: string): Record<str
     },
     'PATCH /api/v1/financing/:financingId/payment-amount': { body: { paymentAmount: 100 } },
     'POST /api/v1/expenses': {
-      body: { vehicleId, category: 'maintenance', expenseAmount: 40, date: DATE },
+      body: { vehicleId, category: 'maintenance', expenseAmount: 40, date: DATE, ...POINT },
     },
     'POST /api/v1/expenses/import': { body: { csv: 'date,amount\n2024-06-01,40\n' } },
     'POST /api/v1/expenses/import/detect': { body: { sample: 'Date,Odometer,Fill Amount,Price' } },
@@ -98,7 +99,7 @@ export function writeRouteCalls(vehicleId: string, memberId: string): Record<str
     'POST /api/v1/insurance/:id/claims': {
       body: { claimDate: DATE, claimType: 'collision', payoutAmount: 100 },
     },
-    'POST /api/v1/odometer/:vehicleId': { body: { odometer: 1000, recordedAt: DATE } },
+    'POST /api/v1/odometer/:vehicleId': { body: { odometer: 1000, recordedAt: DATE, ...POINT } },
     'POST /api/v1/photos/:entityType/:entityId': {
       path: `/api/v1/photos/vehicle/${vehicleId}`,
       form: upload('photo', 'car.jpg', 'image/jpeg'),
@@ -156,8 +157,44 @@ export function writeRouteCalls(vehicleId: string, memberId: string): Record<str
         endOdometer: 1100,
         purpose: 'business',
         tripDate: DATE,
+        startLatE6: POINT.latE6,
+        startLngE6: POINT.lngE6,
       },
     },
+    'POST /api/v1/trips/active/:id/checkins': {
+      path: `/api/v1/trips/active/${sweepTripCarOf(vehicleId)}/checkins`,
+      body: {
+        vehicleId: sweepTripCarOf(vehicleId),
+        points: [
+          { recordedAt: '2024-06-02T00:00:00.000Z', ...POINT, accuracyM: 12, kind: 'manual' },
+          { recordedAt: '2024-06-02T00:10:00.000Z', ...POINT, kind: 'auto', clientId: 'sweep-c' },
+        ],
+      },
+    },
+    'POST /api/v1/trips/active/:id/end': {
+      path: `/api/v1/trips/active/${sweepTripCarOf(vehicleId)}/end`,
+      body: {
+        vehicleId: sweepTripCarOf(vehicleId),
+        endOdometer: 2050,
+        tripDate: DATE,
+        gpsDistanceM: 48_000,
+        endLatE6: POINT.latE6,
+        endLngE6: POINT.lngE6,
+      },
+    },
+    'POST /api/v1/trips/active': {
+      body: {
+        vehicleId: sweepTripCarOf(vehicleId),
+        startOdometer: 2050,
+        purpose: 'business',
+        startLatE6: POINT.latE6,
+        startLngE6: POINT.lngE6,
+        clientId: 'sweep-start',
+      },
+    },
+    'DELETE /api/v1/location': { body: { labels: false } },
+    'POST /api/v1/location/places': { body: { latE6: 47_606_200, lngE6: -122_332_100 } },
+    'POST /api/v1/location/reverse': { body: { latE6: 47_606_200, lngE6: -122_332_100 } },
     'POST /api/v1/shares': { body: { vehicleId, email: 'sweep@x.test', level: 'viewer' } },
     'PUT /api/v1/shares/:id': { body: { level: 'viewer' } },
     'PUT /api/v1/shares/:id/financials': { body: { show: false } },

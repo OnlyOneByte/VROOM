@@ -59,6 +59,7 @@
 		FinancingPaymentConfig,
 		VehicleFormErrors,
 		FinancingFormErrors,
+		InterestMethod,
 		DistanceUnit,
 		VolumeUnit,
 		ChargeUnit
@@ -70,6 +71,7 @@
 	import {
 		annuityPayment,
 		calculatePayoffDateFromStart,
+		loanPayment,
 		resolveCurrentOdometer
 	} from '#lib/utils/financing-calculations.ts';
 	import FormLayout from '#lib/components/common/form-layout.svelte';
@@ -235,7 +237,10 @@
 		dayOfMonth: 1,
 		residualValue: undefined as number | undefined,
 		mileageLimit: undefined as number | undefined,
-		excessMileageFee: undefined as number | undefined
+		excessMileageFee: undefined as number | undefined,
+		interestMethod: 'daily_simple' as InterestMethod,
+		firstPaymentDate: undefined as string | undefined,
+		lenderPayment: undefined as number | undefined
 	});
 
 	let errors = $state<VehicleFormErrors & FinancingFormErrors>({});
@@ -365,7 +370,12 @@
 				dayOfMonth: vehicle.financing.paymentDayOfMonth || 1,
 				residualValue: vehicle.financing.residualValue,
 				mileageLimit: vehicle.financing.mileageLimit,
-				excessMileageFee: vehicle.financing.excessMileageFee
+				excessMileageFee: vehicle.financing.excessMileageFee,
+				interestMethod: vehicle.financing.interestMethod ?? 'monthly',
+				firstPaymentDate: vehicle.financing.firstPaymentDate
+					? toDateInputValue(vehicle.financing.firstPaymentDate)
+					: undefined,
+				lenderPayment: undefined
 			};
 		}
 	}
@@ -400,7 +410,18 @@
 
 		const principal = financingForm.originalAmount;
 		const numPayments = financingForm.termMonths;
-		const monthlyPayment = annuityPayment(principal, financingForm.apr, numPayments);
+		const { apr, interestMethod, startDate, firstPaymentDate } = financingForm;
+		const monthlyPayment =
+			interestMethod === 'daily_simple'
+				? loanPayment({
+						principal,
+						apr,
+						termMonths: numPayments,
+						interestMethod,
+						startDate,
+						firstPaymentDate
+					})
+				: annuityPayment(principal, apr, numPayments);
 
 		const totalPayments = monthlyPayment * numPayments;
 		const totalInterest = totalPayments - principal;
@@ -423,6 +444,8 @@
 		const type = financingForm.financingType;
 
 		void financingForm.startDate;
+		void financingForm.interestMethod;
+		void financingForm.firstPaymentDate;
 
 		if (ownership === 'finance' && type === 'loan' && amount > 0 && apr >= 0 && term > 0) {
 			calculateAmortization();
@@ -438,9 +461,18 @@
 			saved.financingType !== financingForm.financingType ||
 			saved.originalAmount !== Number(financingForm.originalAmount) ||
 			(saved.apr ?? 0) !== Number(financingForm.apr) ||
-			saved.termMonths !== Number(financingForm.termMonths)
+			saved.termMonths !== Number(financingForm.termMonths) ||
+			(saved.interestMethod ?? 'monthly') !== financingForm.interestMethod ||
+			(financingForm.interestMethod === 'daily_simple' &&
+				(toDateInputValue(saved.startDate) !== financingForm.startDate ||
+					(saved.firstPaymentDate ? toDateInputValue(saved.firstPaymentDate) : undefined) !==
+						financingForm.firstPaymentDate))
 		);
 	});
+
+	let lenderPaymentSet = $derived(
+		financingForm.financingType === 'loan' && Number(financingForm.lenderPayment) > 0
+	);
 
 	let activeFinancingToEnd = $derived(
 		isEditMode && ownershipType === 'own' && vehicle?.financing?.isActive ? vehicle.financing : null
@@ -465,9 +497,11 @@
 	});
 
 	let paymentToSave = $derived(
-		financingForm.financingType === 'loan' && amortizationPreview && loanTermsChanged
-			? amortizationPreview.monthlyPayment
-			: Number(financingForm.paymentAmount)
+		lenderPaymentSet
+			? Number(financingForm.lenderPayment)
+			: financingForm.financingType === 'loan' && amortizationPreview && loanTermsChanged
+				? amortizationPreview.monthlyPayment
+				: Number(financingForm.paymentAmount)
 	);
 
 	$effect(() => {
@@ -597,6 +631,10 @@
 
 				if (financingForm.financingType === 'loan') {
 					financingData.apr = Number(financingForm.apr);
+					if (financingForm.interestMethod === 'daily_simple' && financingForm.firstPaymentDate) {
+						financingData.interestMethod = 'daily_simple';
+						financingData.firstPaymentDate = dateOnlyToISO(financingForm.firstPaymentDate);
+					}
 				}
 
 				if (financingForm.financingType === 'lease') {

@@ -2,7 +2,13 @@ import { offlineChangeQueue, offlineExpenseQueue } from '#lib/stores/offline.sve
 import { toBackendExpense } from '#lib/services/api-transformer.ts';
 import { browser } from '$app/env';
 import { fromMinor, toMinor } from '#lib/utils/formatters.ts';
-import type { ChargerType, Expense, ExpenseCategory, Vehicle } from '#lib/types/index.ts';
+import type {
+	ChargerType,
+	Expense,
+	ExpenseCategory,
+	LocationPrecision,
+	Vehicle
+} from '#lib/types/index.ts';
 import { hasOutboxDb, updateOutbox } from '#lib/utils/offline-outbox-db.ts';
 
 const OFFLINE_STORAGE_KEY = 'vroom_offline_expenses';
@@ -32,6 +38,9 @@ export interface OfflineExpense {
 	missedFillup?: boolean;
 	description?: string;
 	location?: string;
+	latE6?: number;
+	lngE6?: number;
+	locPrecision?: LocationPrecision;
 	sourceType?: string;
 	sourceId?: string;
 	timestamp: number;
@@ -59,6 +68,8 @@ export interface ExpenseChanges {
 	missedFillup?: boolean;
 	description?: string | null;
 	location?: string | null;
+	latE6?: number | null;
+	lngE6?: number | null;
 }
 
 export interface OfflineExpenseChange {
@@ -102,8 +113,22 @@ const CHANGE_FIELDS = [
 	'chargerType',
 	'missedFillup',
 	'description',
-	'location'
+	'location',
+	'latE6',
+	'lngE6'
 ] as const satisfies readonly (keyof ExpenseChanges & keyof OfflineExpense)[];
+
+function withWholePoint(
+	changes: Record<string, unknown>,
+	source: Partial<Record<'latE6' | 'lngE6', number | null | undefined>>
+): void {
+	if (!('latE6' in changes) && !('lngE6' in changes)) return;
+	const lat = source.latE6 ?? null;
+	const lng = source.lngE6 ?? null;
+	const cleared = lat === null || lng === null;
+	changes['latE6'] = cleared ? null : lat;
+	changes['lngE6'] = cleared ? null : lng;
+}
 
 export function applyExpenseChanges<T extends object>(base: T, changes: ExpenseChanges): T {
 	const next = { ...base } as Record<string, unknown>;
@@ -123,6 +148,7 @@ function editedFields(sent: OfflineExpense, now: OfflineExpense): ExpenseChanges
 			storeField(changes, field, now[field]);
 		}
 	}
+	withWholePoint(changes, now);
 	return Object.keys(changes).length > 0 ? (changes as ExpenseChanges) : null;
 }
 
@@ -133,7 +159,9 @@ const CLEARABLE_FIELDS: ReadonlySet<string> = new Set([
 	'fuelType',
 	'chargerType',
 	'description',
-	'location'
+	'location',
+	'latE6',
+	'lngE6'
 ]);
 
 function storeField(stored: Record<string, unknown>, field: string, value: unknown): void {
@@ -147,6 +175,7 @@ function storableChanges(changes: ExpenseChanges): ExpenseChanges {
 	for (const field of CHANGE_FIELDS) {
 		if (field in changes) storeField(stored, field, changes[field]);
 	}
+	withWholePoint(stored, changes);
 	if (typeof stored['amount'] === 'number') {
 		stored['amount'] = roundToMinorUnit(stored['amount'], changes.currency);
 	}
@@ -174,6 +203,8 @@ export function offlineExpenseToBackend(
 				: expense.missedFillup,
 			description: expense.description,
 			location: expense.location,
+			...(expense.latE6 !== undefined &&
+				expense.lngE6 !== undefined && { latE6: expense.latE6, lngE6: expense.lngE6 }),
 			sourceType: expense.sourceType,
 			sourceId: expense.sourceId
 		},
@@ -938,6 +969,30 @@ export function markExpenseAsSynced(
 	sent?: SentCreate
 ): Promise<boolean> {
 	return updateEntry(id, entry => settleSentCreate(entry, serverId, sent));
+}
+
+const POINT_FIELDS = ['latE6', 'lngE6', 'locPrecision'] as const;
+
+function withoutFields<T extends object>(value: T, fields: readonly string[]): T {
+	const copy = { ...value } as Record<string, unknown>;
+	for (const field of fields) delete copy[field];
+	return copy as T;
+}
+
+export function clearQueuedLocations(labels: boolean): Promise<boolean> {
+	const fields: readonly string[] = labels ? [...POINT_FIELDS, 'location'] : POINT_FIELDS;
+	const touches = (value: object) => fields.some(field => field in value);
+	return changeQueue(entries => {
+		if (!entries.some(entry => touches(isQueuedChange(entry) ? (entry.changes ?? {}) : entry))) {
+			return null;
+		}
+		return entries.flatMap((entry): OutboxEntry[] => {
+			if (!isQueuedChange(entry)) return [withoutFields(entry, fields)];
+			if (!entry.changes || !touches(entry.changes)) return [entry];
+			const changes = withoutFields(entry.changes, fields);
+			return Object.keys(changes).length === 0 ? [] : [{ ...entry, changes }];
+		});
+	});
 }
 
 export function clearSyncedExpenses(): Promise<boolean> {

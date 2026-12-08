@@ -9,6 +9,7 @@ const PHOTO_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
 const photoStoreOf = (id: string) => `${id}-photos`;
 const sweepPhotoIds = (id: string) => [id, `${id}-2`];
 export const sweepSessionOf = (id: string) => `${id}-session`;
+export const sweepTripCarOf = (id: string) => `${id}-trip`;
 
 export async function storeSweepPhotos(ctx: TestApp, id: string): Promise<void> {
   const { getStorageProviderRegistry } = await import('../api/providers/domains/storage/registry');
@@ -119,6 +120,20 @@ export async function seedSweepRecords(ctx: TestApp, id: string, inviterId: stri
     "INSERT INTO trips (id, vehicle_id, user_id, start_odometer, end_odometer, purpose, trip_date, created_by) VALUES (?, ?, ?, 1000, 1100, 'business', ?, ?)",
     [id, id, owner, JUNE_2024, owner]
   );
+  await run(
+    "INSERT INTO vehicles (id, user_id, make, model, year) VALUES (?, ?, 'Mazda', '3', 2021)",
+    [sweepTripCarOf(id), owner]
+  );
+  await run(
+    'INSERT INTO user_preferences (user_id, location_enabled) VALUES (?, true) ON CONFLICT (user_id) DO UPDATE SET location_enabled = true',
+    [owner]
+  );
+  for (const car of [id, sweepTripCarOf(id)]) {
+    await run(
+      "INSERT INTO trip_drafts (id, vehicle_id, user_id, start_odometer, purpose, started_at) VALUES (?, ?, ?, 2000, 'business', ?)",
+      [car, car, owner, JUNE_2024]
+    );
+  }
   await run(
     "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, level, status, invited_email) VALUES (?, ?, ?, 'viewer', 'pending', 'sweep-invite@x.test')",
     [id, id, owner]

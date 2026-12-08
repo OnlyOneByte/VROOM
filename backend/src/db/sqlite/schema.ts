@@ -15,7 +15,14 @@ import {
   DEFAULT_STORAGE_CONFIG,
   DEFAULT_UNIT_PREFERENCES,
 } from '../../types';
-import { CHARGER_TYPES, type SplitConfig } from '../types';
+import {
+  CHARGER_TYPES,
+  CHECKIN_KINDS,
+  type CheckinSettings,
+  DEFAULT_CHECKIN_SETTINGS,
+  LOCATION_PRECISIONS,
+  type SplitConfig,
+} from '../types';
 
 export const users = sqliteTable(
   'users',
@@ -152,6 +159,8 @@ export const vehicleFinancing = sqliteTable(
     residualValue: integer('residual_value'),
     mileageLimit: integer('mileage_limit'),
     excessMileageFee: integer('excess_mileage_fee'),
+    interestMethod: text('interest_method').notNull().default('monthly'),
+    firstPaymentDate: integer('first_payment_date', { mode: 'timestamp' }),
     isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
     endDate: integer('end_date', { mode: 'timestamp' }),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
@@ -299,6 +308,9 @@ export const expenses = sqliteTable(
     sourceType: text('source_type'),
     sourceId: text('source_id'),
     clientId: text('client_id'),
+    latE6: integer('lat_e6'),
+    lngE6: integer('lng_e6'),
+    locPrecision: text('loc_precision', { enum: LOCATION_PRECISIONS }),
   },
   (table) => ({
     vehicleDateIdx: index('expenses_vehicle_date_idx').on(table.vehicleId, table.date),
@@ -383,6 +395,17 @@ export const userPreferences = sqliteTable('user_preferences', {
     .default(false),
   communityStatsConsentedAt: integer('community_stats_consented_at', { mode: 'timestamp' }),
   communityRegion: text('community_region'),
+  locationEnabled: integer('location_enabled', { mode: 'boolean' }).notNull().default(false),
+  locationConsentedAt: integer('location_consented_at', { mode: 'timestamp' }),
+  locationPrecision: text('location_precision', { enum: LOCATION_PRECISIONS })
+    .notNull()
+    .default('exact'),
+  locationAutoTag: integer('location_auto_tag', { mode: 'boolean' }).notNull().default(false),
+  locationRetentionDays: integer('location_retention_days').default(90),
+  checkinSettings: text('checkin_settings', { mode: 'json' })
+    .$type<CheckinSettings>()
+    .notNull()
+    .default(DEFAULT_CHECKIN_SETTINGS),
   createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
 });
@@ -478,6 +501,10 @@ export const odometerEntries = sqliteTable(
     sourceTripId: text('source_trip_id'),
     driverId: text('driver_id').references(() => vehicleDrivers.id, { onDelete: 'set null' }),
     createdBy: text('created_by'),
+    location: text('location'),
+    latE6: integer('lat_e6'),
+    lngE6: integer('lng_e6'),
+    locPrecision: text('loc_precision', { enum: LOCATION_PRECISIONS }),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
@@ -508,12 +535,84 @@ export const trips = sqliteTable(
     note: text('note'),
     driverId: text('driver_id').references(() => vehicleDrivers.id, { onDelete: 'set null' }),
     createdBy: text('created_by'),
+    startLatE6: integer('start_lat_e6'),
+    startLngE6: integer('start_lng_e6'),
+    endLatE6: integer('end_lat_e6'),
+    endLngE6: integer('end_lng_e6'),
+    locPrecision: text('loc_precision', { enum: LOCATION_PRECISIONS }),
+    gpsDistanceM: integer('gps_distance_m'),
+    startedAt: integer('started_at', { mode: 'timestamp' }),
+    endedAt: integer('ended_at', { mode: 'timestamp' }),
+    clientId: text('client_id'),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
   (table) => ({
     vehicleDateIdx: index('trips_vehicle_date_idx').on(table.vehicleId, table.tripDate),
     userDateIdx: index('trips_user_date_idx').on(table.userId, table.tripDate),
+  })
+);
+
+export const tripDrafts = sqliteTable(
+  'trip_drafts',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    vehicleId: text('vehicle_id')
+      .notNull()
+      .references(() => vehicles.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    createdBy: text('created_by'),
+    startOdometer: integer('start_odometer').notNull(),
+    purpose: text('purpose').notNull(),
+    driverId: text('driver_id').references(() => vehicleDrivers.id, { onDelete: 'set null' }),
+    note: text('note'),
+    startLocation: text('start_location'),
+    startLatE6: integer('start_lat_e6'),
+    startLngE6: integer('start_lng_e6'),
+    locPrecision: text('loc_precision', { enum: LOCATION_PRECISIONS }),
+    startedAt: integer('started_at', { mode: 'timestamp' }).notNull(),
+    clientId: text('client_id'),
+    createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
+  },
+  (table) => ({
+    vehicleIdx: uniqueIndex('trip_drafts_vehicle_idx').on(table.vehicleId),
+  })
+);
+
+export const tripCheckins = sqliteTable(
+  'trip_checkins',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    vehicleId: text('vehicle_id')
+      .notNull()
+      .references(() => vehicles.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    createdBy: text('created_by'),
+    tripId: text('trip_id').notNull(),
+    recordedAt: integer('recorded_at', { mode: 'timestamp' }).notNull(),
+    latE6: integer('lat_e6').notNull(),
+    lngE6: integer('lng_e6').notNull(),
+    accuracyM: integer('accuracy_m'),
+    locPrecision: text('loc_precision', { enum: LOCATION_PRECISIONS }).notNull(),
+    kind: text('kind', { enum: CHECKIN_KINDS }).notNull(),
+    label: text('label'),
+    note: text('note'),
+    clientId: text('client_id'),
+    createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
+  },
+  (table) => ({
+    tripTimeIdx: index('trip_checkins_trip_time_idx').on(table.tripId, table.recordedAt),
+    tripClientIdx: uniqueIndex('trip_checkins_trip_client_idx')
+      .on(table.tripId, table.clientId)
+      .where(sql`${table.clientId} IS NOT NULL`),
   })
 );
 
@@ -928,6 +1027,25 @@ export const communityReleaseMembers = sqliteTable(
   })
 );
 
+export const communityCollector = sqliteTable('community_collector', {
+  id: integer('id').primaryKey(),
+  url: text('url').notNull(),
+  privateKey: text('private_key').notNull(),
+  keyId: text('key_id').notNull(),
+  lastCreated: integer('last_created').notNull().default(0),
+  registeredAt: integer('registered_at', { mode: 'timestamp' }),
+  nextUploadAt: integer('next_upload_at', { mode: 'timestamp' }),
+  lastUploadAt: integer('last_upload_at', { mode: 'timestamp' }),
+  lastUploadStatus: text('last_upload_status'),
+  statsEtag: text('stats_etag'),
+  statsBody: text('stats_body'),
+  statsFetchedAt: integer('stats_fetched_at', { mode: 'timestamp' }),
+  addedBy: text('added_by').references(() => users.id, { onDelete: 'set null' }),
+  registerFailures: integer('register_failures').notNull().default(0),
+  queuedAt: integer('queued_at', { mode: 'timestamp' }),
+  lastAttemptAt: integer('last_attempt_at', { mode: 'timestamp' }),
+});
+
 export const moneyUnitMigrations = sqliteTable('money_unit_migrations', {
   name: text('name').primaryKey(),
 });
@@ -943,6 +1061,11 @@ export const serverSettings = sqliteTable('server_settings', {
   communityStatsMode: text('community_stats_mode'),
   demoGarage: integer('demo_garage', { mode: 'boolean' }),
   privateNetworkAllowlist: text('private_network_allowlist'),
+  communityCollectorEnabled: integer('community_collector_enabled', { mode: 'boolean' }),
+  communityCollectorUrl: text('community_collector_url'),
+  communityCollectorUrlBy: text('community_collector_url_by').references(() => users.id, {
+    onDelete: 'set null',
+  }),
 });
 
 export const serverInvites = sqliteTable(
@@ -1001,6 +1124,8 @@ export type NewOdometerEntry = typeof odometerEntries.$inferInsert;
 
 export type Trip = typeof trips.$inferSelect;
 export type NewTrip = typeof trips.$inferInsert;
+export type TripDraft = typeof tripDrafts.$inferSelect;
+export type TripCheckin = typeof tripCheckins.$inferSelect;
 
 export type Photo = typeof photos.$inferSelect;
 export type NewPhoto = typeof photos.$inferInsert;
@@ -1027,6 +1152,7 @@ export type NewPushSubscription = typeof pushSubscriptions.$inferInsert;
 
 export type CommunityStat = typeof communityStats.$inferSelect;
 export type NewCommunityStat = typeof communityStats.$inferInsert;
+export type CommunityCollectorState = typeof communityCollector.$inferSelect;
 
 export type CalendarFeed = typeof calendarFeeds.$inferSelect;
 

@@ -22,6 +22,7 @@ export const routes = {
 	settingsData: '/settings/data',
 	settingsConnections: '/settings/connections',
 	settingsCommunity: '/settings/community',
+	settingsLocation: '/settings/location',
 	settingsAccount: '/settings/account',
 	trips: '/trips',
 	privacyPolicy: '/privacypolicy',

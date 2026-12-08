@@ -6,6 +6,7 @@ import { DRIVER_PERMISSIONS } from '../api/drivers/capabilities';
 import { EXPENSE_PERMISSIONS } from '../api/expenses/capabilities';
 import { FINANCING_PERMISSIONS } from '../api/financing/capabilities';
 import { INSURANCE_PERMISSIONS } from '../api/insurance/capabilities';
+import { LOCATION_PERMISSIONS } from '../api/location/capabilities';
 import { ODOMETER_PERMISSIONS } from '../api/odometer/capabilities';
 import { PHOTO_PERMISSIONS } from '../api/photos/capabilities';
 import { PROVIDER_PERMISSIONS } from '../api/providers/capabilities';
@@ -26,6 +27,7 @@ const DECLARED_PERMISSIONS = [
   ...EXPENSE_PERMISSIONS,
   ...ODOMETER_PERMISSIONS,
   ...TRIP_PERMISSIONS,
+  ...LOCATION_PERMISSIONS,
   ...DRIVER_PERMISSIONS,
   ...REMINDER_PERMISSIONS,
   ...PHOTO_PERMISSIONS,

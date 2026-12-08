@@ -18,6 +18,7 @@ import { routes as communityRoutes } from './api/community/routes';
 import { routes as expenseRoutes } from './api/expenses/routes';
 import { routes as financingRoutes } from './api/financing/routes';
 import { routes as insuranceRoutes } from './api/insurance/routes';
+import { routes as locationRoutes } from './api/location/routes';
 import { routes as odometerRoutes } from './api/odometer/routes';
 import { routes as photoReceiptDraftRoutes } from './api/photos/receipt-drafts-route';
 import { routes as photoRoutes } from './api/photos/routes';
@@ -37,6 +38,7 @@ import {
   restorePartBodyLimit,
 } from './api/sync/restore-body-limit';
 import { routes as syncRoutes } from './api/sync/routes';
+import { tripDraftRoutes } from './api/trips/draft-routes';
 import { routes as tripRoutes } from './api/trips/routes';
 import { routes as vehicleRoutes } from './api/vehicles/routes';
 import { CONFIG } from './config';
@@ -181,7 +183,9 @@ app.route('/api/v1/sync', syncRoutes);
 app.route('/api/v1/analytics', analyticsRoutes);
 app.route('/api/v1/community', communityRoutes);
 app.route('/api/v1/reminders', reminderRoutes);
+app.route('/api/v1/trips/active', tripDraftRoutes);
 app.route('/api/v1/trips', tripRoutes);
+app.route('/api/v1/location', locationRoutes);
 app.route('/api/v1/shares', shareRoutes);
 app.route('/api/v1/roles', roleRoutes);
 app.route('/api/v1/role-assignments', assignmentRoutes);

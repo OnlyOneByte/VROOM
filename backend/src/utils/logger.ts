@@ -24,9 +24,22 @@ interface SerializedError {
 }
 
 // message and stack are non-enumerable, so JSON.stringify would otherwise render an Error as {}.
+function queryOnlyMessage(error: Error): string {
+  const { query } = error as { query?: unknown };
+  return typeof query === 'string' && 'params' in error ? `Failed query: ${query}` : error.message;
+}
+
+function stackWithMessage(error: Error, message: string): string | undefined {
+  if (!error.stack || message === error.message) return error.stack;
+  const frames = error.stack.indexOf('\n    at ');
+  return frames < 0 ? undefined : `${error.name}: ${message}${error.stack.slice(frames)}`;
+}
+
 function serializeError(error: Error, depth: number): SerializedError {
-  const serialized: SerializedError = { name: error.name, message: error.message };
-  if (error.stack) serialized.stack = error.stack;
+  const message = queryOnlyMessage(error);
+  const serialized: SerializedError = { name: error.name, message };
+  const stack = stackWithMessage(error, message);
+  if (stack) serialized.stack = stack;
   if (error.cause !== undefined) serialized.cause = serializeCause(error.cause, depth);
   return serialized;
 }
@@ -37,10 +50,28 @@ function serializeCause(cause: unknown, depth: number): unknown {
   return serializeError(cause, depth + 1);
 }
 
-function serializeLogValue(_key: string, value: unknown): unknown {
+const LOCATION_KEYS = new Set([
+  'lat',
+  'lng',
+  'latE6',
+  'lngE6',
+  'startLatE6',
+  'startLngE6',
+  'endLatE6',
+  'endLngE6',
+]);
+
+function serializeLogValue(key: string, value: unknown): unknown {
+  if (LOCATION_KEYS.has(key) && value != null) return '[redacted]';
   if (value instanceof Error) return serializeError(value, 0);
   if (typeof value === 'bigint') return String(value);
   return value;
+}
+
+const BOUND_QUERY_VALUES = /params: [\s\S]*?(?=\\n {4}at |\n {4}at |(?<!\\)"|$)/g;
+
+function withoutBoundValues(line: string): string {
+  return line.replace(BOUND_QUERY_VALUES, 'params: [redacted]');
 }
 
 function stringifyContext(context: LogContext): string {
@@ -75,7 +106,7 @@ class Logger {
   private formatMessage(level: string, message: string, context?: LogContext): string {
     const timestamp = new Date().toISOString();
     const contextStr = context ? ` ${stringifyContext(context)}` : '';
-    return `[${timestamp}] [${level.toUpperCase()}] ${message}${contextStr}`;
+    return withoutBoundValues(`[${timestamp}] [${level.toUpperCase()}] ${message}${contextStr}`);
   }
 
   error(message: string, context?: LogContext): void {

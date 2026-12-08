@@ -562,7 +562,7 @@ function snapshotQuery(userId: string, vehicleIds: readonly string[]): SQL {
   return sql`${snapshotUnion(userId, vehicleIds)} order by 1, 2, 3, 4`;
 }
 
-function carsOfUser(userId: UserRef): SQL {
+export function carsOfUser(userId: UserRef): SQL {
   return sql`(select ${vehicles.id} from ${vehicles} where ${eq(vehicles.userId, userId)} union select ${vehicleShares.vehicleId} from ${vehicleShares} where ${and(eq(vehicleShares.sharedWithId, userId), eq(vehicleShares.status, 'accepted'))})`;
 }
 
