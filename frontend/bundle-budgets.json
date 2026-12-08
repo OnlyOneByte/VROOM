@@ -46,7 +46,7 @@
 		"/vehicles": 133,
 		"/vehicles/new": 184,
 		"/vehicles/[id]": 165,
-		"/vehicles/[id]/edit": 184,
+		"/vehicles/[id]/edit": 185,
 		"/vehicles/[id]/odometer/new": 146,
 		"/vehicles/[id]/odometer/[entryId]/edit": 163,
 		"/analytics (line view)": 290
