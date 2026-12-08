@@ -5,7 +5,9 @@ import { isElectricFuelType } from '../../db/types';
 import { attributeDistance, type Period } from './distance';
 import { listDrivers } from './repository';
 
-const RUNNING_CATEGORIES = new Set(['fuel', 'maintenance', 'misc']);
+export const DRIVER_RUNNING_CATEGORIES = ['fuel', 'maintenance', 'misc'] as const;
+
+const RUNNING_CATEGORIES = new Set<string>(DRIVER_RUNNING_CATEGORIES);
 
 export interface StatsOptions {
   period: Period;

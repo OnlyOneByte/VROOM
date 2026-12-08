@@ -26,4 +26,11 @@ describe('the shared cost-group table', () => {
   test('driver cost splitting counts the same categories as ownership', () => {
     expect<string[]>([...GROUP_CATEGORIES.ownership]).toEqual(ownershipInTable());
   });
+
+  test('driver running costs are the rest of the table except upgrades, which stay with the payer', () => {
+    const rest = EXPENSE_CATEGORIES.filter((category) => !ownershipInTable().includes(category));
+    expect<string[]>([...GROUP_CATEGORIES.running]).toEqual(
+      rest.filter((category) => category !== 'enhancement')
+    );
+  });
 });

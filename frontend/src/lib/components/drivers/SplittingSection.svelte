@@ -39,7 +39,7 @@
 		{
 			key: 'ownership',
 			label: 'Ownership costs',
-			hint: 'Loan, insurance, registration and tax.',
+			hint: 'Financial and Regulatory: loan, insurance, registration, tickets, inspections.',
 			options: [
 				['payer', 'Not split'],
 				['fixed', 'Fixed percentages']
