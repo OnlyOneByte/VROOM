@@ -36,9 +36,13 @@ The catalog, the Settings › Location card, the create and edit form, the base-
 "Test connection" and the default-provider choice all come from the descriptor. No frontend change
 is needed.
 
-A keyed service (Google Places, Mapbox, HERE, OpenCage) also needs a `secrets` entry on its
-descriptor and the key in `GeoProviderSettings.apiKey`; put the key where the vendor reads it and
-add it to the contract subject's `credential`.
+A keyed service (Google Places, Mapbox, HERE, OpenCage) sets `apiKey: true` on its
+`geoDescriptor({...})` call, or `apiKey: 'optional'` when the key is optional. The form then asks
+for an API key and asks again when the base URL changes. The key is stored encrypted and never
+returned. `getGeoProvider` reads it and passes it to the adapter as `settings.apiKey`. In the
+adapter, put the key only where the vendor reads it, never log the URL, and set the contract
+subject's `credential` to match (`{ query: '<param>' }` or `{ header, value }`). The kit's keyed
+branches already run against a test-only vendor in `test-helpers/fake-keyed-geocoder.ts`.
 
 ## Tests
 

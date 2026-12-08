@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { UserProvider } from '../../../../db/schema';
 import { ValidationError } from '../../../../errors';
+import { decrypt, secretContextOf } from '../../../../utils/encryption';
 import {
   ALLOW_PRIVATE,
   assertSafeOutboundUrl,
@@ -36,17 +37,18 @@ const geoConfigSchema = z
     }
   });
 
-interface GeoVendorSpec {
+export interface GeoVendorSpec {
   label: string;
   shortLabel: string;
   description: string;
   baseUrl: string;
   help: string;
   features: GeoFeatures;
+  apiKey?: true | 'optional';
   adapter: new (settings: GeoProviderSettings, minIntervalMs: number) => GeoProvider;
 }
 
-function geoDescriptor(spec: GeoVendorSpec): GeoProviderDescriptor {
+export function geoDescriptor(spec: GeoVendorSpec): GeoProviderDescriptor {
   return {
     capability: 'geo',
     label: spec.label,
@@ -67,7 +69,16 @@ function geoDescriptor(spec: GeoVendorSpec): GeoProviderDescriptor {
         },
       ],
     },
-    secrets: [],
+    secrets: spec.apiKey
+      ? [
+          {
+            key: 'apiKey',
+            label: 'API key',
+            required: spec.apiKey === true,
+            reenterWhenChanged: ['baseUrl'],
+          },
+        ]
+      : [],
     connect: 'form',
     features: spec.features,
     create: (settings) => {
@@ -119,8 +130,19 @@ export async function getGeoProvider(
   } catch (error) {
     throw await explainRefusal(error);
   }
+  const apiKey = descriptor.secrets.length > 0 ? storedApiKey(row) : undefined;
   return {
-    provider: descriptor.create({ baseUrl, outbound }),
+    provider: descriptor.create({ baseUrl, outbound, ...(apiKey && { apiKey }) }),
     attribution: descriptor.features.attribution,
   };
+}
+
+function storedApiKey(row: UserProvider): string | undefined {
+  const credentials = JSON.parse(decrypt(row.credentials, secretContextOf(row))) as Record<
+    string,
+    unknown
+  >;
+  return typeof credentials.apiKey === 'string' && credentials.apiKey !== ''
+    ? credentials.apiKey
+    : undefined;
 }

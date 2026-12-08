@@ -17,12 +17,7 @@ import {
   privateEndpointPolicyFor,
 } from '../../../../utils/outbound-url';
 import { joinStoragePath, storagePathSchema } from '../../../../utils/paths';
-import {
-  alwaysAvailable,
-  type ProviderDescriptor,
-  toCatalogEntries,
-  validateProviderConfig,
-} from '../../descriptor';
+import { alwaysAvailable, type ProviderDescriptor, validateProviderConfig } from '../../descriptor';
 import { FakeStorageProvider } from './fake-provider';
 import { GoogleDriveProvider } from './google-drive-provider';
 import { GooglePhotosProvider } from './google-photos-provider';
@@ -379,10 +374,6 @@ export const STORAGE_PROVIDER_TYPES = Object.keys(STORAGE_PROVIDERS) as [
   StorageProviderType,
   ...StorageProviderType[],
 ];
-
-export function storageCatalog() {
-  return toCatalogEntries<'storage', StorageFeatures>(STORAGE_PROVIDERS);
-}
 
 export function storageProviderDescriptor(
   providerType: string

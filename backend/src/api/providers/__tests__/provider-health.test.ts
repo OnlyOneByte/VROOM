@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import type { Photo, PhotoRef } from '../../../db/schema';
+import type { Photo, PhotoRef, UserProvider } from '../../../db/schema';
 import { SyncError, SyncErrorCode } from '../../../errors';
 import {
   createTestApp,
@@ -13,7 +13,12 @@ import { FakeStorageProvider } from '../domains/storage/fake-provider';
 import { getStorageProviderRegistry } from '../domains/storage/registry';
 import { credentialFailureOf, ProviderConfigError } from '../domains/storage/storage-provider';
 import { VISION_PROVIDERS } from '../domains/vlm/registry';
-import { FAILURES_BEFORE_ERROR, HEALTH_CHECK_IMAGE, type HealthResult } from '../provider-status';
+import {
+  checkProviderHealth,
+  FAILURES_BEFORE_ERROR,
+  HEALTH_CHECK_IMAGE,
+  type HealthResult,
+} from '../provider-status';
 import { processBatch, type SyncWorkerDeps } from '../sync-worker';
 
 let ctx: TestApp;
@@ -393,6 +398,25 @@ describe('POST /providers/:id/test works for every capability', () => {
     );
     expect((await ctx.authed('POST', '/api/v1/providers/a-login/test')).status).toBe(400);
   });
+
+  test.each(['auth', 'weather'])(
+    'a %s row has no health check and reads as config without calling out',
+    async (domain) => {
+      const calls: string[] = [];
+      globalThis.fetch = (async (url: string) => {
+        calls.push(String(url));
+        return new Response('{}');
+      }) as unknown as typeof fetch;
+      const row = { id: 'x', userId: ctx.user.id, domain, providerType: 'openai-compatible' };
+      const result = await checkProviderHealth({
+        ...row,
+        credentials: '',
+        config: {},
+      } as UserProvider);
+      expect(result).toMatchObject({ ok: false, code: 'config' });
+      expect(calls).toEqual([]);
+    }
+  );
 });
 
 describe('reconnecting clears a provider that needs it', () => {
