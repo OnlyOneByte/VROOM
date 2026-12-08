@@ -23,12 +23,15 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { oldestFirst } from '#lib/utils/provider-order.ts';
-	import { providerCatalog } from '#lib/stores/provider-catalog.svelte.ts';
+	import {
+		providerCatalog,
+		type FORM_KIND_DOMAINS,
+		type FormCapability,
+		type FormDomain
+	} from '#lib/stores/provider-catalog.svelte.ts';
 	import type { UserProviderInfo } from '#lib/types/index.ts';
 
-	type ModelDomain = 'vlm' | 'llm' | 'geo';
-
-	let { domain }: { domain: ModelDomain } = $props();
+	let { domain }: { domain: FormDomain } = $props();
 
 	const COPY = {
 		vlm: {
@@ -86,7 +89,12 @@
 			capability: 'geo',
 			anchor: 'place-finder'
 		}
-	} as const;
+	} as const satisfies {
+		[C in FormCapability as (typeof FORM_KIND_DOMAINS)[C]]: { capability: C } & Record<
+			string,
+			unknown
+		>;
+	};
 
 	let copy = $derived(COPY[domain]);
 	let providerTypes = $derived(
@@ -107,7 +115,7 @@
 	let content = $state<HTMLElement | null>(null);
 
 	const providerDialog = lazyChunk(
-		() => import('./ModelProviderDialog.svelte'),
+		() => import('./FormProviderDialog.svelte'),
 		"Couldn't open the provider form"
 	);
 	const confirmDialog = lazyChunk(
@@ -396,8 +404,8 @@
 </Card>
 
 {#if dialogRequest}
-	{#await providerDialog.promise then { default: ModelProviderDialog }}
-		<ModelProviderDialog
+	{#await providerDialog.promise then { default: FormProviderDialog }}
+		<FormProviderDialog
 			request={dialogRequest}
 			{domain}
 			noun={copy.noun}
