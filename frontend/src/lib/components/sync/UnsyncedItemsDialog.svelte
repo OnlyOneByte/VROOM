@@ -9,7 +9,7 @@
 		AlertDialogHeader,
 		AlertDialogTitle
 	} from '#lib/components/ui/alert-dialog/index.ts';
-	import { buttonVariants } from '#lib/components/ui/button/index.ts';
+	import { Button, buttonVariants } from '#lib/components/ui/button/index.ts';
 	import type { UnsyncedChoice, UnsyncedPurpose } from '#lib/utils/sign-out.ts';
 
 	interface Props {
@@ -54,12 +54,7 @@
 		</AlertDialogHeader>
 		<AlertDialogFooter>
 			<AlertDialogCancel onclick={() => answer('cancel')}>Cancel</AlertDialogCancel>
-			<AlertDialogAction
-				class={buttonVariants({ variant: 'outline' })}
-				onclick={() => answer('keep')}
-			>
-				Keep unsynced items
-			</AlertDialogAction>
+			<Button variant="outline" onclick={() => answer('keep')}>Keep unsynced items</Button>
 			<AlertDialogAction
 				class={buttonVariants({ variant: 'destructive' })}
 				onclick={() => answer('remove')}
