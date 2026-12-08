@@ -913,6 +913,7 @@
 				/>
 			{:else}
 				<ExpensesTable
+					openRowId="expenses-open-row"
 					expenses={displayExpenses}
 					{vehicles}
 					showVehicleColumn={true}
