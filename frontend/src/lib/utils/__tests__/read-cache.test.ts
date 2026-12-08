@@ -1,0 +1,92 @@
+import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+	clearReadCache,
+	isCachedRead,
+	loadRead,
+	MAX_CACHED_READS,
+	saveRead
+} from '../read-cache';
+
+beforeEach(() => {
+	vi.stubGlobal('indexedDB', new IDBFactory());
+	vi.stubGlobal('IDBKeyRange', IDBKeyRange);
+});
+
+describe('isCachedRead', () => {
+	it.each([
+		'/vehicles?include=shared&timeZone=UTC',
+		'/expenses?limit=20&offset=0',
+		'/expenses/count',
+		'/expenses/summary?period=30d',
+		'/expenses/monthly-totals',
+		'/reminders',
+		'/reminders/recurring-cost',
+		'/insurance',
+		'/shares/received',
+		'/shares/notifications',
+		'/analytics/query?metric=cost',
+		'/settings'
+	])('keeps %s', url => {
+		expect(isCachedRead(url)).toBe(true);
+	});
+
+	it.each([
+		'/auth/me',
+		'/expenses/abc123',
+		'/expenses/export',
+		'/vehicles/v1/photos',
+		'/sync/backups/providers',
+		'/providers',
+		'/admin/users'
+	])('never keeps %s', url => {
+		expect(isCachedRead(url)).toBe(false);
+	});
+});
+
+describe('saved reads', () => {
+	it('returns the body saved for that account and URL', async () => {
+		await saveRead('user-a', '/expenses/count', { expenseCount: 3 });
+
+		const saved = await loadRead('user-a', '/expenses/count');
+
+		expect(saved?.body).toEqual({ expenseCount: 3 });
+		expect(saved?.savedAt).toBeTypeOf('number');
+	});
+
+	it('keeps each account apart', async () => {
+		await saveRead('user-a', '/vehicles', ['a']);
+
+		expect(await loadRead('user-b', '/vehicles')).toBeUndefined();
+	});
+
+	it('clears one account without touching another', async () => {
+		await saveRead('user-a', '/vehicles', ['a']);
+		await saveRead('user-a', '/settings', { a: 1 });
+		await saveRead('user-b', '/vehicles', ['b']);
+
+		await clearReadCache('user-a');
+
+		expect(await loadRead('user-a', '/vehicles')).toBeUndefined();
+		expect(await loadRead('user-a', '/settings')).toBeUndefined();
+		expect((await loadRead('user-b', '/vehicles'))?.body).toEqual(['b']);
+	});
+
+	it('drops the oldest reads past the cap', async () => {
+		let now = 1_000;
+		vi.spyOn(Date, 'now').mockImplementation(() => now++);
+		try {
+			for (let i = 0; i <= MAX_CACHED_READS; i++) {
+				await saveRead('user-a', `/expenses?offset=${i}`, i);
+			}
+		} finally {
+			vi.restoreAllMocks();
+		}
+
+		expect(await loadRead('user-a', '/expenses?offset=0')).toBeUndefined();
+		expect((await loadRead('user-a', '/expenses?offset=1'))?.body).toBe(1);
+		expect((await loadRead('user-a', `/expenses?offset=${MAX_CACHED_READS}`))?.body).toBe(
+			MAX_CACHED_READS
+		);
+	});
+});

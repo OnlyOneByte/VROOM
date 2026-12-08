@@ -2,7 +2,7 @@
 	import { usePendingRows } from '#lib/utils/sync/pending-rows.svelte.ts';
 	import { pendingSyncNote } from '#lib/utils/sync/pending-rows.ts';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { goto } from '$app/navigation';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
@@ -73,6 +73,8 @@
 	} from '#lib/types/index.ts';
 	import type { TimePeriod } from '#lib/constants/time-periods.ts';
 	import { page } from '$app/state';
+	import { cachedReads } from '#lib/stores/offline.svelte.ts';
+	import CachedDataNotice from '#lib/components/sync/CachedDataNotice.svelte';
 	import { replaceQuery } from '#lib/utils/url-state.ts';
 
 	const TREND_TITLE = 'Running cost by month';
@@ -114,6 +116,8 @@
 	let ownedVehicles = $derived(vehicles.filter(v => !v.sharedAccess));
 	let sharedVehicles = $derived(vehicles.filter(v => v.sharedAccess));
 	let hasLoaded = $state(false);
+	let cachedSince = $derived(hasLoaded && !isLoading && !loadError ? cachedReads.since : null);
+	onDestroy(cachedReads.show());
 	const isNarrow = new IsMobile(1024);
 	let showActions = $derived(hasLoaded && !loadError);
 	let canLogFillup = $derived(showActions && ownedVehicles.length > 0);
@@ -290,6 +294,7 @@
 		isLoading = true;
 		isUpdatingPeriod = false;
 		loadError = null;
+		cachedReads.reset();
 		const isCurrentPeriod = nextPeriodRequest();
 		const selected = period;
 		try {
@@ -590,6 +595,10 @@
 	<div class="mb-2!" data-testid="dashboard-header">
 		<PageHeader variant="display" title="Dashboard" />
 	</div>
+
+	{#if cachedSince !== null}
+		<CachedDataNotice savedAt={cachedSince} onRetry={loadDashboardData} />
+	{/if}
 
 	{#if loadError && !isLoading}
 		<LoadErrorCard
