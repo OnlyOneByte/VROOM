@@ -1,6 +1,8 @@
 <script lang="ts">
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
+	import { cachedReads } from '#lib/stores/offline.svelte.ts';
+	import CachedDataNotice from '#lib/components/sync/CachedDataNotice.svelte';
 	import { goto } from '$app/navigation';
 	import { Bell, BellRing, RefreshCw, Car, Plus, Check } from '@lucide/svelte';
 	import { reminderApi } from '#lib/services/reminder-api.ts';
@@ -35,6 +37,9 @@
 	let reminders = $state<ReminderWithVehicles[]>([]);
 	let vehicles = $state<Vehicle[]>([]);
 	let notifications = $state<ReminderNotification[]>([]);
+
+	let cachedSince = $derived(isLoading || loadError ? null : cachedReads.since);
+	onDestroy(cachedReads.show());
 
 	let reminderNames = $derived(new Map(reminders.map(r => [r.reminder.id, r.reminder.name])));
 	let unreadNotifications = $derived(notifications.filter(n => !n.isRead));
@@ -85,6 +90,7 @@
 	async function load() {
 		isLoading = true;
 		loadError = null;
+		cachedReads.reset();
 		try {
 			await fetchAll();
 		} catch (error) {
@@ -301,6 +307,10 @@
 			</Card.Content>
 		</Card.Root>
 	{/snippet}
+
+	{#if cachedSince !== null}
+		<CachedDataNotice savedAt={cachedSince} onRetry={load} />
+	{/if}
 
 	{#if !isLoading && !loadError && notifications.length > 0 && notificationsFirst}
 		{@render notificationsCard()}
