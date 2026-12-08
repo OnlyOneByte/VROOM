@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import type { LocationFix, LocationFixError } from '#lib/location/position.ts';
-import type { CheckinPoint } from '#lib/services/active-trip-api.ts';
+import type { CheckinPoint, EndTripRequest } from '#lib/services/active-trip-api.ts';
 import { pathLengthM } from '../geo.ts';
 import type { LocalTrip, TripQueueStore } from '../trip-queue.ts';
+import { ApiError } from '#lib/utils/error-handling.ts';
 import { auth } from './auth-fixture.svelte.ts';
 
 const { api, box, watch, granted, wakeLock } = vi.hoisted(() => ({
@@ -285,6 +286,158 @@ describe('deleting location data', () => {
 		await settle();
 		expect(box.current?.points).toEqual([]);
 		expect(activeTrip.gpsDistanceM).toBe(0);
+	});
+});
+
+describe('deleting location data in another tab', () => {
+	const civic = { id: 'car-1', name: 'Civic' } as never;
+	const otherTabClears = (labels: boolean) =>
+		localStorage.setItem('vroom-location-cleared:u1', JSON.stringify({ at: Date.now(), labels }));
+
+	beforeEach(() => localStorage.clear());
+	afterEach(() => localStorage.clear());
+
+	async function startFromSheet(clearWhileOpen: boolean, labels = false) {
+		box.current = null;
+		const activeTrip = await started();
+		if (!clearWhileOpen) otherTabClears(labels);
+		vi.setSystemTime(at(2));
+		activeTrip.openStart([civic]);
+		vi.setSystemTime(at(3));
+		if (clearWhileOpen) otherTabClears(labels);
+		vi.setSystemTime(at(4));
+		api.start.mockResolvedValue({ id: 'd2' });
+		await activeTrip.start({
+			vehicle: civic,
+			startOdometer: 1000,
+			purpose: 'business',
+			startLocation: 'Home',
+			startPoint: near(0),
+			startExact: near(0)
+		});
+		return activeTrip;
+	}
+
+	test('a trip started from a sheet opened before the delete is saved without its location', async () => {
+		await startFromSheet(true);
+		expect(box.current?.points).toEqual([]);
+		expect(box.current?.startPoint).toBeUndefined();
+		expect(box.current?.startLocation).toBe('Home');
+	});
+
+	test('a delete that includes place names also drops the start place name', async () => {
+		await startFromSheet(true, true);
+		expect(box.current?.startPoint).toBeUndefined();
+		expect(box.current?.startLocation).toBeUndefined();
+	});
+
+	test('a start sheet opened after the delete keeps its location', async () => {
+		await startFromSheet(false);
+		expect(kinds()).toEqual(['start']);
+		expect(box.current?.startPoint).toEqual(BASE);
+	});
+
+	test('a trip ended from a sheet opened before the delete is sent without its location', async () => {
+		const activeTrip = await started();
+		activeTrip.endOpen = true;
+		vi.setSystemTime(at(1));
+		otherTabClears(true);
+		vi.setSystemTime(at(2));
+		api.end.mockResolvedValue({ id: 'd1' });
+		await activeTrip.end({
+			endOdometer: 1010,
+			endLocation: 'Office',
+			endPoint: near(100),
+			endExact: near(100)
+		});
+		const sent = api.end.mock.calls[0]?.[2] as EndTripRequest;
+		expect(sent.endOdometer).toBe(1010);
+		for (const key of ['endLatE6', 'endLngE6', 'endLocation', 'gpsDistanceM']) {
+			expect(sent).not.toHaveProperty(key);
+		}
+		const points = api.checkIn.mock.calls.flatMap(call => call[2] as CheckinPoint[]);
+		expect(points.map(p => p.kind)).not.toContain('end');
+	});
+
+	test('a delete in this tab leaves the mark other tabs check', async () => {
+		const activeTrip = await started();
+		vi.setSystemTime(at(4));
+		await activeTrip.clearLocations('u1', true);
+		expect(JSON.parse(localStorage.getItem('vroom-location-cleared:u1') ?? 'null')).toEqual({
+			at: at(4),
+			labels: true,
+			tab: expect.any(String)
+		});
+	});
+
+	test('a check-in still being saved when another tab deletes is dropped', async () => {
+		await started();
+		let open = () => {};
+		box.gate = new Promise<void>(resolve => (open = resolve));
+		vi.setSystemTime(at(5));
+		watch.onFix?.(near(9_300));
+		await settle();
+		vi.setSystemTime(at(6));
+		otherTabClears(false);
+		box.gate = null;
+		open();
+		await settle();
+		await settle();
+		expect(kinds()).toEqual(['start']);
+	});
+
+	test('a check-in started before another tab deletes is dropped when its location arrives', async () => {
+		const activeTrip = await started();
+		let answer = (_fix: LocationFix) => {};
+		vi.mocked(currentFix).mockReturnValueOnce(new Promise(resolve => (answer = resolve)));
+		vi.setSystemTime(at(1));
+		const manual = activeTrip.checkIn();
+		await settle();
+		vi.setSystemTime(at(2));
+		otherTabClears(false);
+		vi.setSystemTime(at(3));
+		answer(near(6_000));
+		await manual;
+		await settle();
+		expect(kinds()).toEqual(['start']);
+	});
+
+	test('an end sheet reopened after a refused end counts as opened then', async () => {
+		box.current = { ...running(), end: { endOdometer: 900, tripDate: 'x', endedAt: 'x' } };
+		api.end.mockRejectedValueOnce(new ApiError('Odometer is below an earlier reading', 400));
+		const activeTrip = await started();
+		expect(activeTrip.endOpen).toBe(true);
+		vi.setSystemTime(at(1));
+		otherTabClears(false);
+		vi.setSystemTime(at(2));
+		api.end.mockResolvedValue({ id: 'd1' });
+		await activeTrip.end({ endOdometer: 1010, endPoint: near(100), endExact: near(100) });
+		const sent = api.end.mock.calls.at(-1)?.[2] as EndTripRequest;
+		expect(sent.endOdometer).toBe(1010);
+		expect(sent).not.toHaveProperty('endLatE6');
+	});
+
+	test('a delete in another tab resets the route this tab is still drawing', async () => {
+		const activeTrip = await started();
+		await sendFix(near(9_300), 5);
+		await sendFix(near(12_000), 6);
+		expect(kinds()).toEqual(['start', 'auto']);
+		expect(activeTrip.gpsDistanceM).toBeGreaterThan(0);
+		vi.setSystemTime(at(7));
+		otherTabClears(false);
+		const onStorage = vi
+			.mocked(window.addEventListener)
+			.mock.calls.findLast(([type]) => type === 'storage')?.[1] as (event: StorageEvent) => void;
+		onStorage(new StorageEvent('storage', { key: 'vroom-location-cleared:u1' }));
+		await settle();
+		expect(activeTrip.trip?.points).toEqual([]);
+		expect(activeTrip.gpsDistanceM).toBe(0);
+		box.current = { ...running(), points: [], sentPoints: 0 };
+		vi.setSystemTime(at(9));
+		activeTrip.endOpen = true;
+		api.end.mockResolvedValue({ id: 'd1' });
+		await activeTrip.end({ endOdometer: 1010, endPoint: near(0), endExact: near(0) });
+		expect(api.end.mock.calls.at(-1)?.[2]).toMatchObject({ gpsDistanceM: 0 });
 	});
 });
 

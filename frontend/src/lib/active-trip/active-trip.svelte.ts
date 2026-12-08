@@ -18,6 +18,7 @@ import {
 	FIX_MESSAGES,
 	LocationFixFailed,
 	locationGranted,
+	REUSE_FIX_MS,
 	watchFixes,
 	type LocationFix,
 	type LocationFixError
@@ -72,6 +73,35 @@ function withQueueLock<T>(run: () => Promise<T>): Promise<T> {
 	return locks ? locks.request(LOCK_NAME, run) : run();
 }
 
+const clearedKey = (account: string) => `vroom-location-cleared:${account}`;
+const TAB_ID = crypto.randomUUID();
+
+function markCleared(account: string, labels: boolean) {
+	try {
+		localStorage.setItem(
+			clearedKey(account),
+			JSON.stringify({ at: Date.now(), labels, tab: TAB_ID })
+		);
+	} catch {
+		return;
+	}
+}
+
+const sheetFixesFrom = (openedAt: number | null, reuseMs = REUSE_FIX_MS) =>
+	openedAt === null ? null : openedAt - reuseMs;
+
+function clearedAfter(account: string | null, since: number | null): { labels: boolean } | null {
+	if (account === null || since === null) return null;
+	try {
+		const mark = JSON.parse(localStorage.getItem(clearedKey(account)) ?? 'null');
+		return typeof mark?.at === 'number' && mark.at >= since && mark.tab !== TAB_ID
+			? { labels: mark.labels === true }
+			: null;
+	} catch {
+		return null;
+	}
+}
+
 export type AutoCheckinState = 'off' | 'live' | 'blocked';
 
 const distanceUnitOf = (vehicle: Vehicle) =>
@@ -89,6 +119,8 @@ function createActiveTrip() {
 	let endProblem = $state<string | null>(null);
 	let keepAwake = $state(false);
 	let startOpenedBy: string | null = null;
+	let startOpenedAt: number | null = null;
+	let endOpenedAt: number | null = null;
 	let store: TripQueueStore | null = null;
 
 	const alreadyRunning = () =>
@@ -179,6 +211,7 @@ function createActiveTrip() {
 		}
 		if (outcome.kept) {
 			endProblem = message;
+			endOpenedAt ??= Date.now();
 			endOpen = true;
 			return;
 		}
@@ -322,10 +355,18 @@ function createActiveTrip() {
 		queue: TripQueueStore;
 		clientId: string;
 		clears: number;
+		fixesFrom: number;
 	}
 
 	const targetNow = (): PointTarget | null =>
-		store && trip ? { queue: store, clientId: trip.clientId, clears } : null;
+		store && trip
+			? {
+					queue: store,
+					clientId: trip.clientId,
+					clears,
+					fixesFrom: Date.now() - FRESH_FIX_MAX_AGE_MS
+				}
+			: null;
 
 	const stillTarget = (target: PointTarget) =>
 		target.queue === store && trip?.clientId === target.clientId && target.clears === clears;
@@ -353,7 +394,10 @@ function createActiveTrip() {
 		const detour = detourTo(fix);
 		const point = pointOf(coarsenFix(fix, precision()), kind, new Date(at).toISOString());
 		const stored = await queue.update(current =>
-			current?.clientId === clientId && !current.end && !current.discarded
+			current?.clientId === clientId &&
+			!current.end &&
+			!current.discarded &&
+			!clearedAfter(owner, target.fixesFrom)
 				? { ...current, points: [...current.points, point] }
 				: undefined
 		);
@@ -420,11 +464,13 @@ function createActiveTrip() {
 		waiting = false;
 		startVehicles = null;
 		endOpen = false;
+		endOpenedAt = null;
 		discardOpen = false;
 		endProblem = null;
 		if (listening) {
 			listening = false;
 			window.removeEventListener('online', onOnline);
+			window.removeEventListener('storage', onStorage);
 			document.removeEventListener('visibilitychange', onVisible);
 		}
 	}
@@ -468,6 +514,17 @@ function createActiveTrip() {
 
 	function onOnline() {
 		if (store) void flush();
+	}
+
+	function onStorage(event: StorageEvent) {
+		if (!store || owner === null || event.key !== clearedKey(owner)) return;
+		const cleared = clearedAfter(owner, 0);
+		if (!cleared) return;
+		clears++;
+		exact.clear();
+		trail = [];
+		detourM = 0;
+		setTrip(trip && withoutLocations(trip, cleared.labels));
 	}
 
 	function onVisible() {
@@ -533,6 +590,7 @@ function createActiveTrip() {
 			return endOpen;
 		},
 		set endOpen(open: boolean) {
+			if (open && !endOpen) endOpenedAt = Date.now();
 			endOpen = open;
 			if (!open) endProblem = null;
 		},
@@ -571,6 +629,7 @@ function createActiveTrip() {
 			if (typeof window !== 'undefined' && !listening) {
 				listening = true;
 				window.addEventListener('online', onOnline);
+				window.addEventListener('storage', onStorage);
 				document.addEventListener('visibilitychange', onVisible);
 			}
 			await flush();
@@ -586,6 +645,7 @@ function createActiveTrip() {
 			}
 			startVehicles = vehicles;
 			startOpenedBy = authStore.user?.id ?? null;
+			startOpenedAt = Date.now();
 		},
 
 		closeStart() {
@@ -613,7 +673,11 @@ function createActiveTrip() {
 				end: null,
 				discarded: false
 			};
-			const stored = await write(existing => existing ?? fresh);
+			const stored = await write(existing => {
+				if (existing) return existing;
+				const cleared = clearedAfter(owner, sheetFixesFrom(startOpenedAt));
+				return cleared ? withoutLocations(fresh, cleared.labels) : fresh;
+			});
 			if (stored?.clientId !== fresh.clientId) {
 				throw new Error('A trip is already in progress on this device.');
 			}
@@ -677,7 +741,9 @@ function createActiveTrip() {
 					...(point && { endLatE6: point.latE6, endLngE6: point.lngE6 }),
 					...(input.note && { note: input.note })
 				};
-				return { ...stored, points, end };
+				const cleared = clearedAfter(owner, sheetFixesFrom(endOpenedAt, FRESH_FIX_MAX_AGE_MS));
+				const next = { ...stored, points, end };
+				return cleared ? withoutLocations(next, cleared.labels) : next;
 			});
 			if (last) remember(last.clientId, input.endExact);
 			endOpen = false;
@@ -715,11 +781,13 @@ function createActiveTrip() {
 			if (!hasTripQueueDb()) return true;
 			try {
 				clears++;
+				markCleared(account, labels);
 				await flushing?.catch(() => undefined);
 				const queue = store && owner === account ? store : tripQueueStore(account);
 				const next = await withQueueLock(() =>
 					queue.update(stored => stored && withoutLocations(stored, labels))
 				);
+				markCleared(account, labels);
 				if (queue === store) setTrip(next);
 				return true;
 			} catch {

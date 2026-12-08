@@ -116,6 +116,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 beforeEach(() => {
 	vi.clearAllMocks();
 	stores.clear();
+	localStorage.clear();
 	Object.assign(settings, { locationEnabled: false, locationPrecision: 'exact' });
 	api.list.mockResolvedValue([draft()]);
 	api.checkIn.mockImplementation(
