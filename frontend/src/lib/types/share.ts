@@ -1,4 +1,5 @@
-export type ShareLevel = 'viewer' | 'editor' | 'co_owner';
+export const SHARE_LEVELS = ['viewer', 'editor', 'co_owner'] as const;
+export type ShareLevel = (typeof SHARE_LEVELS)[number];
 type ShareStatus = 'pending' | 'accepted' | 'declined' | 'revoked';
 
 export interface VehicleShare {

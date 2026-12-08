@@ -13,6 +13,7 @@
 	import { AREA_ORDER, areaOf, groupByArea } from '#lib/utils/permission-areas.ts';
 	import { tick } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
+	import { SHARE_LEVELS } from '#lib/types/index.ts';
 	import {
 		permissionApi,
 		type PermissionDescriptor,
@@ -36,7 +37,7 @@
 		{ value: 'allow', label: 'Allow' },
 		{ value: 'deny', label: 'Block' }
 	] as const;
-	const SHARE_ROLE_KEYS = new Set(['editor', 'viewer', 'co_owner']);
+	const SHARE_ROLE_KEYS = new Set<string>(SHARE_LEVELS);
 
 	let loading = $state(false);
 	let loadError = $state<string | null>(null);
