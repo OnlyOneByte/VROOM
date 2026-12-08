@@ -14,6 +14,7 @@
 	import { combinePeriodSpend, PERIOD_PHRASES } from '#lib/components/dashboard/dashboard-data.ts';
 	import { loadPeriodSpend, type PeriodData } from '#lib/components/dashboard/period-spend.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
+	import { warmVehiclePages } from '#lib/utils/warm-vehicle-pages.ts';
 	import { shareApi } from '#lib/services/share-api.ts';
 	import { pendingInvitations } from '#lib/utils/share-helpers.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
@@ -112,6 +113,7 @@
 				fetchInvitations()
 			]);
 			vehicles = list;
+			warmVehiclePages(list);
 			periodData = data;
 			void loadOdometers(live);
 		} catch (error) {
