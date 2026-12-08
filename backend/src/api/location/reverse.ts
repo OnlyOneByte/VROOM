@@ -72,9 +72,10 @@ export async function reverseGeocode(
   const { enabled, precision, provider } = await loadGeocoder(db, userId);
   if (!provider) return { candidates: [], attribution: null, configured: false };
   if (!enabled) return { candidates: [], attribution: null, configured: true };
-  const geocoder = await getGeoProvider(provider);
+  let geocoder: Awaited<ReturnType<typeof getGeoProvider>>;
   let candidates: GeoCandidate[];
   try {
+    geocoder = await getGeoProvider(provider);
     candidates = await geocoder.provider.reverse({
       latE6: sentCoordinate(request.latE6, precision),
       lngE6: sentCoordinate(request.lngE6, precision),
