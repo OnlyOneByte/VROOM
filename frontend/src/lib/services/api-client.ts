@@ -7,6 +7,7 @@ import {
 	NetworkError
 } from '#lib/utils/error-handling.ts';
 import { hasPendingSave } from '#lib/utils/pending-saves.ts';
+import { cachedReads } from '#lib/stores/offline.svelte.ts';
 import { buildQueryString } from './api-utils';
 
 const API_PREFIX = '/api/v1';
@@ -171,22 +172,76 @@ async function fetchOrThrow(url: string, options: ApiOptions, retry = true): Pro
 	return response;
 }
 
-async function request<T>(url: string, options: ApiOptions = {}): Promise<T> {
-	const response = await fetchOrThrow(url, options);
+interface ReadCacheOwner {
+	id: string;
+	verified: boolean;
+}
 
-	const contentType = response.headers.get('content-type');
-	if (!contentType?.includes('application/json')) {
-		return response as unknown as T;
+let readCacheOwner: ReadCacheOwner | null = null;
+
+export function setReadCacheOwner(id: string | null, verified = true): void {
+	readCacheOwner = id ? { id, verified } : null;
+}
+
+const readCache = () => import('#lib/utils/read-cache.ts');
+
+function isCacheableGet(url: string, options: ApiOptions): boolean {
+	return (
+		browser &&
+		typeof indexedDB !== 'undefined' &&
+		options.method === 'GET' &&
+		!url.startsWith('http')
+	);
+}
+
+function rememberRead(url: string, options: ApiOptions, owner: ReadCacheOwner | null, body: unknown) {
+	const stillSignedIn = owner?.verified && readCacheOwner?.id === owner.id;
+	if (!owner || !stillSignedIn || !isCacheableGet(url, options)) return;
+	void readCache()
+		.then(cache => (cache.isCachedRead(url) ? cache.saveRead(owner.id, url, body) : undefined))
+		.catch(() => undefined);
+}
+
+async function cachedRead(url: string, options: ApiOptions, error: unknown) {
+	const owner = readCacheOwner;
+	if (!owner || !(error instanceof NetworkError) || !isCacheableGet(url, options)) return null;
+	const cached = await readCache()
+		.then(cache => (cache.isCachedRead(url) ? cache.loadRead(owner.id, url) : undefined))
+		.catch(() => undefined);
+	if (!cached || readCacheOwner?.id !== owner.id) return null;
+	cachedReads.note(cached.savedAt);
+	return cached.body;
+}
+
+type ReadResult = { json: unknown } | { response: Response };
+
+async function read(url: string, options: ApiOptions): Promise<ReadResult> {
+	const owner = readCacheOwner;
+	let response: Response;
+	try {
+		response = await fetchOrThrow(url, options);
+	} catch (error) {
+		const cached = await cachedRead(url, options, error);
+		if (cached === null) throw error;
+		return { json: cached };
 	}
+	const contentType = response.headers.get('content-type');
+	if (!contentType?.includes('application/json')) return { response };
+	const json: unknown = await response.json();
+	rememberRead(url, options, owner, json);
+	return { json };
+}
 
-	const result = await response.json();
-
-	return result.data !== undefined ? result.data : result;
+async function request<T>(url: string, options: ApiOptions = {}): Promise<T> {
+	const result = await read(url, options);
+	if ('response' in result) return result.response as unknown as T;
+	const body = result.json as { data?: T } & T;
+	return body.data !== undefined ? body.data : body;
 }
 
 async function requestFull<T>(url: string, options: ApiOptions = {}): Promise<T> {
-	const response = await fetchOrThrow(url, options);
-	return response.json();
+	const result = await read(url, options);
+	return ('response' in result ? await result.response.json() : result.json) as T;
 }
 
 export function withPagination(url: string, params?: { limit?: number; offset?: number }): string {

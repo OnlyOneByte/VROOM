@@ -21,6 +21,20 @@ if (browser) {
 	});
 }
 
+let _cachedReadsSince = $state<number | null>(null);
+
+export const cachedReads = {
+	get since() {
+		return _cachedReadsSince;
+	},
+	note(savedAt: number) {
+		_cachedReadsSince = Math.min(_cachedReadsSince ?? savedAt, savedAt);
+	},
+	reset() {
+		_cachedReadsSince = null;
+	}
+};
+
 let _offlineExpenses = $state<OfflineExpense[]>([]);
 
 export const offlineExpenseQueue = {

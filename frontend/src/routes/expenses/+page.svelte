@@ -16,7 +16,8 @@
 		SlidersHorizontal,
 		WifiOff
 	} from '@lucide/svelte';
-	import { offlineExpenseQueue, onlineStatus } from '#lib/stores/offline.svelte.ts';
+	import { cachedReads, offlineExpenseQueue, onlineStatus } from '#lib/stores/offline.svelte.ts';
+	import CachedDataNotice from '#lib/components/sync/CachedDataNotice.svelte';
 	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.ts';
 	import { loadCachedVehicles, removeOfflineExpense } from '#lib/utils/offline-storage.ts';
 	import {
@@ -228,6 +229,7 @@
 	});
 
 	let offlineLoad = $state(false);
+	let cachedSince = $derived(isLoading || offlineLoad || loadError ? null : cachedReads.since);
 	let expensesList = $state<HTMLElement | null>(null);
 	let filtersActive = $derived(
 		Boolean(
@@ -341,6 +343,7 @@
 	async function loadInitial() {
 		isLoading = loadError === null;
 		offlineLoad = false;
+		cachedReads.reset();
 		try {
 			const vehiclesRequest = vehicleApi.getVehicles({ includeArchived: true });
 			if (selectedVehicleId) {
@@ -835,6 +838,10 @@
 				</Popover.Root>
 			</div>
 		</div>
+
+		{#if cachedSince !== null}
+			<CachedDataNotice savedAt={cachedSince} onRetry={loadInitial} />
+		{/if}
 
 		<div class="flex flex-col gap-3">
 			<div class="flex gap-3 sm:max-w-2xl">

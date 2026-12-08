@@ -35,9 +35,9 @@ test.describe('Offline expense entry', () => {
 		await expect(page.getByText('Expense saved offline. Will sync when online.')).toBeVisible();
 
 		await expect(page).toHaveURL(/\/expenses$/);
-		await expect(page.getByText("You're offline")).toBeVisible();
-		await expect(page.getByText(/Pending sync \(1\)/)).toBeVisible();
-		await expect(page.getByText('$12.34')).toBeVisible();
+		await expect(page.getByTestId('cached-data-notice')).toContainText("You're offline");
+		await expect(page.getByText('Unsynced').first()).toBeVisible();
+		await expect(page.getByText('$12.34').first()).toBeVisible();
 		await expect(page.getByText("Couldn't load expenses")).toHaveCount(0);
 
 		await page
@@ -140,6 +140,32 @@ test.describe('Opening the app offline', () => {
 		await coldStart.goto('/dashboard');
 		await expect(coldStart.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
 		await expect(coldStart.getByRole('heading', { name: "You're offline" })).toHaveCount(0);
+	});
+
+	test('the dashboard and expenses show what this device saved when reopened offline', async ({
+		page,
+		context
+	}) => {
+		await page.goto('/dashboard');
+		await page.evaluate(() => navigator.serviceWorker.ready);
+		await page.reload();
+		await expect(page.getByText(`${VEHICLE_CAMRY.year} Toyota Camry`).first()).toBeVisible();
+		await page.goto('/expenses');
+		await expect(page.getByRole('heading', { name: 'Expenses', exact: true })).toBeVisible();
+		await expect(page.getByTestId('cached-data-notice')).toHaveCount(0);
+
+		await context.route('**/api/v1/**', route => route.abort('internetdisconnected'));
+		await context.setOffline(true);
+
+		const coldStart = await context.newPage();
+		await coldStart.goto('/dashboard');
+		await expect(coldStart.getByTestId('cached-data-notice')).toContainText("You're offline");
+		await expect(coldStart.getByText(`${VEHICLE_CAMRY.year} Toyota Camry`).first()).toBeVisible();
+		await expect(coldStart.getByText("Couldn't load the dashboard")).toHaveCount(0);
+
+		await coldStart.goto('/expenses');
+		await expect(coldStart.getByTestId('cached-data-notice')).toBeVisible();
+		await expect(coldStart.getByText("Couldn't load expenses")).toHaveCount(0);
 	});
 
 	test('Add expense lists the vehicles offline even if it was never opened online', async ({
