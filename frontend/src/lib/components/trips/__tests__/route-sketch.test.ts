@@ -62,4 +62,14 @@ describe('routeSketch', () => {
 		const sketch = routeSketch([at(0, 0), at(0, 0), at(0, 10)], 100, 100, 0);
 		expect(sketch?.segments).toEqual([{ d: 'M0 50 L100 50', dashed: false }]);
 	});
+
+	test('treats +180° and -180° as the same spot', () => {
+		const sketch = routeSketch(
+			[at(0, 179_999_000), at(0, 180_000_000), at(0, -180_000_000, 'resume'), at(0, -179_999_000)],
+			100,
+			100,
+			0
+		);
+		expect(sketch?.segments).toEqual([{ d: 'M0 50 L50 50 L100 50', dashed: false }]);
+	});
 });
