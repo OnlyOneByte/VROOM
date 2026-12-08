@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { addVehicleFirstTo } from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import * as Select from '#lib/components/ui/select/index.ts';
@@ -105,7 +105,12 @@
 		if (open === lastOpen) return;
 		lastOpen = open;
 		if (!open) return;
-		openedAt = Date.now();
+		openedAt = trip
+			? Math.min(
+					Date.now(),
+					untrack(() => listedAt)
+				)
+			: Date.now();
 		errors = {};
 		if (trip) {
 			vehicleId = trip.vehicleId;
@@ -155,10 +160,7 @@
 
 		isSubmitting = true;
 		try {
-			const cleared = clearedSinceFormOpened(
-				authStore.user?.id,
-				trip ? Math.min(openedAt, listedAt) : openedAt
-			);
+			const cleared = clearedSinceFormOpened(authStore.user?.id, openedAt);
 			const place = (label: string) => (!cleared?.labels && label.trim()) || null;
 			const payload = {
 				startOdometer: startValue,

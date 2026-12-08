@@ -189,6 +189,28 @@ describe('TripForm location points', () => {
 		expect(sent).toMatchObject({ startLocation: null, endLocation: null });
 	});
 
+	test('a list reload while the edit is open does not move its cut-off', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		const listedAt = new Date('2026-03-01T10:00:00Z').getTime();
+		vi.setSystemTime(listedAt + 1000);
+		markLocationsCleared('u1', true);
+		vi.setSystemTime(listedAt + 5 * 60_000);
+		const { rerender } = render(TripForm, {
+			props: {
+				open: true,
+				vehicles: [CAMRY],
+				trip: { ...TRIP, startLocation: 'Home', endLocation: 'Depot' },
+				onSaved: vi.fn(),
+				listedAt
+			}
+		});
+		await screen.findByRole('button', { name: 'Remove start location' });
+		await rerender({ listedAt: listedAt + 5 * 60_000 });
+		await submit();
+		await waitFor(() => expect(update).toHaveBeenCalledOnce());
+		expect(update.mock.calls[0]?.[1]).toMatchObject({ startLocation: null, endLocation: null });
+	});
+
 	test('a delete without place names keeps them on an edit', async () => {
 		mount({ ...TRIP, startLocation: 'Home' });
 		await screen.findByRole('button', { name: 'Remove start location' });
