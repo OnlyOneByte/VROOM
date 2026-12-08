@@ -50,23 +50,35 @@ function largePhoto(page: Page): Promise<string> {
 	});
 }
 
-function queuedPhotos(page: Page): Promise<{ type: string; size: number }[]> {
-	return page.evaluate(
-		() =>
-			new Promise(resolve => {
-				const open = indexedDB.open('vroom_offline_photos', 1);
-				open.onsuccess = () => {
-					const db = open.result;
-					const all = db.transaction('photos').objectStore('photos').getAll();
-					all.onsuccess = () => {
-						db.close();
-						resolve(
-							(all.result as File[][]).flat().map(file => ({ type: file.type, size: file.size }))
-						);
-					};
+type StoredPhoto = { name: string; type: string; size: number; width: number; height: number };
+
+function queuedPhotos(page: Page): Promise<StoredPhoto[]> {
+	return page.evaluate(async () => {
+		const files = await new Promise<File[]>(resolve => {
+			const open = indexedDB.open('vroom_offline_photos', 1);
+			open.onerror = () => resolve([]);
+			open.onsuccess = () => {
+				const db = open.result;
+				const all = db.transaction('photos').objectStore('photos').getAll();
+				all.onerror = () => {
+					db.close();
+					resolve([]);
 				};
+				all.onsuccess = () => {
+					db.close();
+					resolve((all.result as File[][]).flat());
+				};
+			};
+		});
+		return Promise.all(
+			files.map(async file => {
+				const bitmap = await createImageBitmap(file);
+				const { width, height } = bitmap;
+				bitmap.close();
+				return { name: file.name, type: file.type, size: file.size, width, height };
 			})
-	);
+		);
+	});
 }
 
 test.describe('Photos added while offline', () => {
@@ -96,7 +108,7 @@ test.describe('Photos added while offline', () => {
 		await page.getByRole('button', { name: 'Add', exact: true }).click();
 		const dialog = page.getByRole('dialog');
 		await dialog.locator('input[type="file"]').setInputFiles({
-			name: 'receipt.jpg',
+			name: 'receipt.jpeg',
 			mimeType: 'image/jpeg',
 			buffer: original
 		});
@@ -105,9 +117,14 @@ test.describe('Photos added while offline', () => {
 		await page.getByRole('button', { name: 'Save expense' }).click();
 		await expect(page.getByText('Expense saved offline. Will sync when online.')).toBeVisible();
 
-		const [stored] = await queuedPhotos(page);
-		expect(stored?.type).toBe('image/jpeg');
-		expect(stored?.size).toBeGreaterThan(0);
-		expect(stored?.size).toBeLessThan(original.length);
+		const stored = await queuedPhotos(page);
+		expect(stored).toHaveLength(1);
+		const [photo] = stored;
+		expect(photo?.name).toBe('receipt.jpg');
+		expect(photo?.type).toBe('image/jpeg');
+		expect(photo?.size).toBeGreaterThan(0);
+		expect(photo?.size).toBeLessThan(original.length);
+		expect(photo?.width).toBe(2048);
+		expect(photo?.height).toBe(1536);
 	});
 });

@@ -64,10 +64,9 @@ async function photosToQueue(state: ExpenseFormState, shrink: boolean): Promise<
 	const files = [...state.pendingFiles];
 	const queued =
 		shrink && files.length > 0
-			? await import('#lib/utils/shrink-photo.ts').then(
-					module => module.shrinkPhotos(files),
-					() => files
-				)
+			? await import('#lib/utils/shrink-photo.ts')
+					.then(module => module.shrinkPhotos(files))
+					.catch(() => files)
 			: files;
 	if (await hasRoomForQueuedPhotos(queued)) return queued;
 	state.submitError = QUEUED_PHOTOS_FULL_MESSAGE;

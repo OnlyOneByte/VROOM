@@ -643,6 +643,37 @@ describe('submitExpense — offline and failure queuing', () => {
 		expect(gotoDynamic).not.toHaveBeenCalled();
 	});
 
+	test('an offline save still queues the original photos when shrinking fails', async () => {
+		online.current = false;
+		shrinkPhotos.mockRejectedValueOnce(new Error('shrinker unavailable'));
+		const photo = new File(['jpeg'], 'receipt.jpg', { type: 'image/jpeg' });
+		const state = createState();
+		state.pendingFiles = [photo];
+		await submitExpense(state);
+		expect(addOfflineExpense).toHaveBeenCalledWith(
+			expect.anything(),
+			[photo],
+			expect.any(String),
+			'alice'
+		);
+		notified('info', 'Expense saved offline. Will sync when online.');
+	});
+
+	test('a failed online save with no room left for photos keeps the user on the form', async () => {
+		addOfflineExpense.mockReturnValueOnce(false);
+		expenseApiMock.createExpense.mockRejectedValue(new ApiError('Unavailable', 503));
+		hasRoomForQueuedPhotos.mockResolvedValueOnce(false);
+		const state = createState();
+		state.pendingFiles = [new File(['jpeg'], 'receipt.jpg', { type: 'image/jpeg' })];
+		await submitExpense(state);
+		expect(addOfflineExpense).toHaveBeenCalledTimes(1);
+		expect(state.submitError).toBe(QUEUED_PHOTOS_FULL_MESSAGE);
+		expect(addNotification).toHaveBeenCalledWith(
+			expect.objectContaining({ type: 'error', message: QUEUED_PHOTOS_FULL_MESSAGE })
+		);
+		expect(gotoDynamic).not.toHaveBeenCalled();
+	});
+
 	test('online saves upload photos at full size', async () => {
 		const photo = new File(['jpeg'], 'receipt.jpg', { type: 'image/jpeg' });
 		const state = createState();

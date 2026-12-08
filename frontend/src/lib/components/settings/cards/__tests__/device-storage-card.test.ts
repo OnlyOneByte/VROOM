@@ -21,6 +21,7 @@ vi.mock('#lib/utils/offline-storage.ts', () => ({
 const DeviceStorageCard = (await import('../DeviceStorageCard.svelte')).default;
 
 const MB = 1024 * 1024;
+const KEEP_IT = /^Keep it: ask the browser not to clear VROOM's data on this device$/;
 
 function reading(overrides: Partial<DeviceStorage> = {}): DeviceStorage {
 	return { usage: 12 * MB, quota: 2048 * MB, persisted: false, canAskToKeep: true, ...overrides };
@@ -47,23 +48,26 @@ describe('DeviceStorageCard', () => {
 		expect(screen.queryByTestId('device-storage-photos')).not.toBeInTheDocument();
 	});
 
-	test('Keep it asks the browser and then shows the data is kept', async () => {
+	test('Keep it asks the browser, then shows the data is kept and moves focus to that text', async () => {
 		render(DeviceStorageCard);
-		const button = await screen.findByRole('button', { name: 'Keep it' });
+		const button = await screen.findByRole('button', { name: KEEP_IT });
+		expect(button).toHaveTextContent('Keep it');
 		device.read.mockResolvedValue(reading({ persisted: true }));
 
 		await fireEvent.click(button);
 
 		expect(device.keep).toHaveBeenCalledTimes(1);
-		expect(await screen.findByText(/Kept even when the device runs low on space/)).toBeVisible();
-		expect(screen.queryByRole('button', { name: 'Keep it' })).not.toBeInTheDocument();
+		const usage = await screen.findByText(/The browser keeps it even when the device runs low/);
+		expect(usage).toBeVisible();
+		await vi.waitFor(() => expect(usage).toHaveFocus());
+		expect(screen.queryByRole('button', { name: KEEP_IT })).not.toBeInTheDocument();
 	});
 
 	test('says so when the browser refuses', async () => {
 		device.keep.mockResolvedValue(false);
 		render(DeviceStorageCard);
 
-		await fireEvent.click(await screen.findByRole('button', { name: 'Keep it' }));
+		await fireEvent.click(await screen.findByRole('button', { name: KEEP_IT }));
 
 		expect(await screen.findByRole('status')).toHaveTextContent("The browser didn't allow it.");
 	});

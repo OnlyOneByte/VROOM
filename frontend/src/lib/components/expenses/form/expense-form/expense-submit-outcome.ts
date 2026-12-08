@@ -6,8 +6,8 @@ export const UNQUEUED_SAVE_MESSAGE =
 	'Your entry is still on this form: try again, or copy the values before leaving the page.';
 
 export const QUEUED_PHOTOS_FULL_MESSAGE =
-	'This device is already holding as many offline photos as it can until they upload. ' +
-	"Remove this expense's photos to save it now, or save it once you're connected.";
+	'This device is already holding as many photos as it can until they upload. ' +
+	"Remove this expense's photos to save it now, or try again once the waiting photos have uploaded.";
 
 export const UNQUEUED_AFTER_SESSION_END_MESSAGE =
 	"Your session ended and this device couldn't store the expense, because storage is full or " +
