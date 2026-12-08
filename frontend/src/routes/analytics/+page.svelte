@@ -279,6 +279,17 @@
 	/>
 {/snippet}
 
+{#snippet tab(value: string, label: string)}
+	<Tabs.Trigger
+		{value}
+		class="shrink-0"
+		disabled={outage && value !== activeTab}
+		aria-describedby={outage ? 'analytics-error' : undefined}
+	>
+		{label}
+	</Tabs.Trigger>
+{/snippet}
+
 {#snippet pageSkeleton()}
 	<div class="space-y-4 md:space-y-6" aria-busy="true" data-testid="analytics-loading">
 		<Skeleton class="h-10 w-full rounded-full sm:w-[640px]" />
@@ -336,16 +347,6 @@
 	{#if showTabs}
 		<Tabs.Root bind:value={activeTab} onValueChange={setTab} class="space-y-4 md:space-y-6">
 			<Tabs.List class="flex w-full max-w-full justify-start overflow-x-auto sm:w-fit">
-				{#snippet tab(value: string, label: string)}
-					<Tabs.Trigger
-						{value}
-						class="shrink-0"
-						disabled={outage && value !== activeTab}
-						aria-describedby={outage ? 'analytics-error' : undefined}
-					>
-						{label}
-					</Tabs.Trigger>
-				{/snippet}
 				{@render tab('explore', 'Explore')}
 				{@render tab('fuel-stats', 'Fuel & charging')}
 				{@render tab('cross-vehicle', 'Cross-vehicle')}
