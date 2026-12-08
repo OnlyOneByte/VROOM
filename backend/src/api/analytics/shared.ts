@@ -3,6 +3,11 @@ import { type Calendar, calendarParts, UTC_CALENDAR } from '../../utils/analytic
 
 export type VehicleFilter = readonly string[] | undefined;
 
+export interface DateRange {
+  start: number;
+  end: number;
+}
+
 export interface AnalyticsPreload {
   preferences?: UserPreferences | null;
   vehicles?: ReadonlyMap<string, Vehicle>;
