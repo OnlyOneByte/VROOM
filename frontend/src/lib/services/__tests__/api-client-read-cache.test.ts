@@ -164,6 +164,8 @@ describe('reads saved for offline use', () => {
 		app.setReadCacheOwner('user-a', false);
 		mockFetch.mockResolvedValueOnce(jsonResponse({ data: ['fresh'] }));
 		await app.apiClient.get('/vehicles');
+		await new Promise(resolve => setTimeout(resolve, 50));
+		await app.cache.saveRead('user-z', '/settings', { data: 'barrier' });
 		expect(await app.cache.loadRead('user-a', '/vehicles')).toBeUndefined();
 
 		app.setReadCacheOwner('user-a');
