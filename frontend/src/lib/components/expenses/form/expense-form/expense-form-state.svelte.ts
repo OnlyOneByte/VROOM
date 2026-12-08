@@ -29,6 +29,7 @@ export interface ExpenseFormContext {
 
 export class ExpenseFormState {
 	readonly ctx: ExpenseFormContext;
+	openedAt = Date.now();
 
 	formData = $state<ExpenseFormData>(createEmptyFormData());
 	isLoading = $state(false);

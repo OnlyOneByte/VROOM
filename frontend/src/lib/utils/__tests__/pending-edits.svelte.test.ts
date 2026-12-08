@@ -10,6 +10,8 @@ vi.mock('#lib/services/expense-api.ts', () => ({
 import { expenseApi } from '#lib/services/expense-api.ts';
 import { ApiError, REQUEST_TIMEOUT_MESSAGE } from '#lib/utils/error-handling.ts';
 import { UNDO_WINDOW_MS } from '#lib/utils/pending-deletes.svelte.ts';
+import { authStore } from '#lib/stores/auth.svelte.ts';
+import { markLocationsCleared } from '#lib/location/location-cleared.ts';
 import {
 	applyMyChanges,
 	reloadLatest,
@@ -785,7 +787,11 @@ describe('an edit that moves an expense out of the view', () => {
 
 describe('an Undo of a location change', () => {
 	beforeEach(() => vi.resetAllMocks());
-	afterEach(() => resetPendingEdits());
+	afterEach(() => {
+		resetPendingEdits();
+		authStore.clearUser();
+		localStorage.clear();
+	});
 	const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 	const pinned = { ...saved, latE6: 47_606_200, lngE6: -122_332_100 };
 	const withPoint = (latE6: number | null, lngE6: number | null) =>
@@ -813,6 +819,34 @@ describe('an Undo of a location change', () => {
 			latE6: null,
 			lngE6: null
 		});
+	});
+
+	test('an Undo after a location delete puts back neither the old point nor its place name', async () => {
+		authStore.setUser({ id: 'u1' } as never);
+		const named = { ...pinned, location: 'Arco Station' };
+		vi.mocked(expenseApi.updateExpense).mockResolvedValue(named);
+		scheduleEdit(named, { ...named, latE6: null, lngE6: null }, withPoint(null, null));
+		await flush();
+		markLocationsCleared('u1', true);
+		undoEdit('e1');
+		await flush();
+		const sent = vi.mocked(expenseApi.updateExpense).mock.calls.at(-1)?.[1];
+		expect(sent).not.toHaveProperty('latE6');
+		expect(sent?.location).toBeUndefined();
+	});
+
+	test('an Undo after a delete that kept place names still puts the place name back', async () => {
+		authStore.setUser({ id: 'u1' } as never);
+		const named = { ...pinned, location: 'Arco Station' };
+		vi.mocked(expenseApi.updateExpense).mockResolvedValue(named);
+		scheduleEdit(named, { ...named, latE6: null, lngE6: null }, withPoint(null, null));
+		await flush();
+		markLocationsCleared('u1', false);
+		undoEdit('e1');
+		await flush();
+		const sent = vi.mocked(expenseApi.updateExpense).mock.calls.at(-1)?.[1];
+		expect(sent).not.toHaveProperty('latE6');
+		expect(sent?.location).toBe('Arco Station');
 	});
 
 	test('an Undo of an edit that never touched the pin sends no point', async () => {

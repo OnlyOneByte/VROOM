@@ -28,6 +28,7 @@ vi.mock('#lib/services/location-api.ts', () => ({
 vi.mock('#lib/stores/settings.svelte.ts', () => ({ settingsStore: store }));
 
 const { authStore } = await import('#lib/stores/auth.svelte.ts');
+const { markLocationsCleared } = await import('#lib/location/location-cleared.ts');
 const TripForm = (await import('../TripForm.svelte')).default;
 
 const CAMRY = {
@@ -59,8 +60,10 @@ const TRIP: Trip = {
 	updatedAt: '2026-01-10T12:00:00.000Z'
 };
 
-function mount(trip: Trip | null = null) {
-	render(TripForm, { props: { open: true, vehicles: [CAMRY], trip, onSaved: vi.fn() } });
+function mount(trip: Trip | null = null, listedAt?: number) {
+	render(TripForm, {
+		props: { open: true, vehicles: [CAMRY], trip, onSaved: vi.fn(), listedAt }
+	});
 }
 
 async function submit() {
@@ -82,8 +85,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.useRealTimers();
 	cleanup();
 	authStore.clearUser();
+	localStorage.clear();
 });
 
 describe('TripForm location points', () => {
@@ -129,6 +134,90 @@ describe('TripForm location points', () => {
 			endLatE6: 11_000_000,
 			endLngE6: 21_000_000
 		});
+	});
+
+	test('a new trip pinned before a delete is logged without its points or place names', async () => {
+		mount();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Add end location' }));
+		await screen.findByText('End pinned');
+		await fireEvent.input(document.getElementById('trip-start')!, { target: { value: '100' } });
+		await fireEvent.input(document.getElementById('trip-end')!, { target: { value: '120' } });
+		await fireEvent.input(document.getElementById('trip-end-loc')!, { target: { value: 'Depot' } });
+		markLocationsCleared('u1', true);
+		await submit();
+		await waitFor(() => expect(create).toHaveBeenCalledOnce());
+		const sent = create.mock.calls[0]?.[0];
+		expect(sent).not.toHaveProperty('endLatE6');
+		expect(sent?.endLocation).toBeUndefined();
+	});
+
+	test('an edit opened before a delete sends no points and clears the place names', async () => {
+		mount({ ...TRIP, startLocation: 'Home', endLocation: 'Depot' });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Remove start location' }));
+		markLocationsCleared('u1', true);
+		await submit();
+		await waitFor(() => expect(update).toHaveBeenCalledOnce());
+		const sent = update.mock.calls[0]?.[1];
+		expect(sent).not.toHaveProperty('endLatE6');
+		expect(sent).toMatchObject({ startLocation: null, endLocation: null });
+	});
+
+	test('a form opened well after a delete keeps what is picked in it', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date('2026-03-01T10:00:00Z'));
+		markLocationsCleared('u1', true);
+		vi.setSystemTime(new Date('2026-03-01T10:05:00Z'));
+		mount(TRIP);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Remove start location' }));
+		await submit();
+		await waitFor(() => expect(update).toHaveBeenCalledOnce());
+		expect(update.mock.calls[0]?.[1]).toMatchObject({ startLatE6: null, endLatE6: 11_000_000 });
+	});
+
+	test('an edit of a trip listed before a delete sends none of its old location, even opened later', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		const listedAt = new Date('2026-03-01T10:00:00Z').getTime();
+		vi.setSystemTime(listedAt + 1000);
+		markLocationsCleared('u1', true);
+		vi.setSystemTime(listedAt + 5 * 60_000);
+		mount({ ...TRIP, startLocation: 'Home', endLocation: 'Depot' }, listedAt);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Remove start location' }));
+		await submit();
+		await waitFor(() => expect(update).toHaveBeenCalledOnce());
+		const sent = update.mock.calls[0]?.[1];
+		expect(sent).not.toHaveProperty('endLatE6');
+		expect(sent).toMatchObject({ startLocation: null, endLocation: null });
+	});
+
+	test('a list reload while the edit is open does not move its cut-off', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		const listedAt = new Date('2026-03-01T10:00:00Z').getTime();
+		vi.setSystemTime(listedAt + 1000);
+		markLocationsCleared('u1', true);
+		vi.setSystemTime(listedAt + 5 * 60_000);
+		const { rerender } = render(TripForm, {
+			props: {
+				open: true,
+				vehicles: [CAMRY],
+				trip: { ...TRIP, startLocation: 'Home', endLocation: 'Depot' },
+				onSaved: vi.fn(),
+				listedAt
+			}
+		});
+		await screen.findByRole('button', { name: 'Remove start location' });
+		await rerender({ listedAt: listedAt + 5 * 60_000 });
+		await submit();
+		await waitFor(() => expect(update).toHaveBeenCalledOnce());
+		expect(update.mock.calls[0]?.[1]).toMatchObject({ startLocation: null, endLocation: null });
+	});
+
+	test('a delete without place names keeps them on an edit', async () => {
+		mount({ ...TRIP, startLocation: 'Home' });
+		await screen.findByRole('button', { name: 'Remove start location' });
+		markLocationsCleared('u1', false);
+		await submit();
+		await waitFor(() => expect(update).toHaveBeenCalledOnce());
+		expect(update.mock.calls[0]?.[1]).toMatchObject({ startLocation: 'Home' });
 	});
 
 	test('the points follow the server’s canEditLocation, not the trip’s owner', async () => {
