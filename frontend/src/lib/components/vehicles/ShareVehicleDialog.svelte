@@ -12,7 +12,7 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { shareLevelLabel } from '#lib/utils/share-helpers.ts';
-	import type { ShareLevel } from '#lib/types/index.ts';
+	import { SHARE_LEVELS, type ShareLevel } from '#lib/types/index.ts';
 
 	interface Props {
 		open: boolean;
@@ -32,19 +32,18 @@
 		onManage
 	}: Props = $props();
 
-	const LEVELS: { value: ShareLevel; title: string; description: string }[] = [
-		{ value: 'viewer', title: 'Viewer', description: 'Sees the car, its costs, trips and photos.' },
-		{
-			value: 'editor',
+	const LEVEL_COPY: Record<ShareLevel, { title: string; description: string }> = {
+		viewer: { title: 'Viewer', description: 'Sees the car, its costs, trips and photos.' },
+		editor: {
 			title: 'Editor',
 			description: 'Also adds and edits entries, logs trips and adds photos.'
 		},
-		{
-			value: 'co_owner',
+		co_owner: {
 			title: 'Co-owner',
 			description: 'Everything you can do, except deleting or transferring the car.'
 		}
-	];
+	};
+	const LEVELS = SHARE_LEVELS.map(value => ({ value, ...LEVEL_COPY[value] }));
 	let offeredLevels = $derived(LEVELS.filter(l => canAddCoOwner || l.value !== 'co_owner'));
 
 	let email = $state('');

@@ -180,7 +180,7 @@ describe('GET /analytics/query matches the existing summary aggregations', () =>
     expect(efficiency.unit).toBe('miles/gallons_us');
   });
 
-  test('running costs are every category except financial, as on the Dashboard', async () => {
+  test('running costs leave out the ownership categories, as on the Dashboard', async () => {
     await seedFleet();
     const running = await repo.query(
       OWNER.id,
@@ -191,7 +191,6 @@ describe('GET /analytics/query matches the existing summary aggregations', () =>
       'fuel',
       'maintenance',
       'misc',
-      'regulatory',
     ]);
     const picked = await repo.query(
       OWNER.id,
