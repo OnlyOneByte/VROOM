@@ -1,19 +1,31 @@
 const DB_NAME = 'vroom_read_cache';
 const STORE = 'reads';
 const SAVED_AT_INDEX = 'savedAt';
-export const MAX_CACHED_READS = 300;
+export const MAX_CACHED_READS = 500;
+export const MAX_CACHED_READ_CHARS = 512 * 1024;
 
 const CACHED_READ_PATHS: readonly RegExp[] = [
 	/^\/vehicles$/,
 	/^\/expenses$/,
 	/^\/expenses\/(count|summary|monthly-totals)$/,
 	/^\/reminders$/,
-	/^\/reminders\/recurring-cost$/,
+	/^\/reminders\/(recurring-cost|notifications)$/,
 	/^\/insurance$/,
+	/^\/trips$/,
+	/^\/trips\/summary$/,
 	/^\/shares\/(received|notifications)$/,
-	/^\/analytics\/query$/,
+	/^\/analytics\/query(\/items)?$/,
+	/^\/analytics\/(summary|quick-stats|fuel-efficiency|fuel-stats|fuel-advanced|cross-vehicle|financing|insurance|vehicle-health|vehicle-tco|vehicle-expenses|insights)$/,
 	/^\/settings$/
 ];
+
+function fitsInCache(body: unknown): boolean {
+	try {
+		return (JSON.stringify(body)?.length ?? 0) <= MAX_CACHED_READ_CHARS;
+	} catch {
+		return false;
+	}
+}
 
 export interface CachedRead {
 	savedAt: number;
@@ -103,7 +115,7 @@ export async function keepRead(
 	body: unknown,
 	stillWanted?: () => boolean
 ): Promise<void> {
-	if (canStore(url)) await saveRead(owner, url, body, stillWanted);
+	if (canStore(url) && fitsInCache(body)) await saveRead(owner, url, body, stillWanted);
 }
 
 export async function savedRead(owner: string, url: string): Promise<CachedRead | undefined> {
