@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { ApiError } from '#lib/utils/error-handling.ts';
+import { BACK_DRAFTS_KEY } from '#lib/utils/offline-storage.ts';
 import type { Expense, Vehicle } from '#lib/types/index.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { authStore } from '#lib/stores/auth.svelte.ts';
@@ -158,6 +159,42 @@ describe('Expense edit on Back', () => {
 			)
 		);
 		expect(amount().value).toBe('90.00');
+	});
+
+	test('edits are dropped when the entry loads differently with the same updatedAt', async () => {
+		await openEdit(EXISTING);
+		await fireEvent.input(amount(), { target: { value: '85.00' } });
+		const key = editSnapshot().capture();
+		await comeBack(key, { ...EXISTING, amount: 95 });
+		await vi.waitFor(() =>
+			expect(appStore.notifications.map(n => n.message)).toContain(
+				'This entry changed since you left it, so your unsaved edits were not kept.'
+			)
+		);
+		expect(amount().value).toBe('95.00');
+	});
+
+	test('a restored change of car drops the loan payment link', async () => {
+		const payment = {
+			...EXISTING,
+			category: 'financial' as const,
+			sourceType: 'financing' as const,
+			sourceId: 'loan-1'
+		};
+		await openEdit(payment);
+		expect(screen.getByText('Financing payment')).toBeTruthy();
+		await fireEvent.input(amount(), { target: { value: '85.00' } });
+		const key = editSnapshot().capture() ?? '';
+		const all = JSON.parse(sessionStorage.getItem(BACK_DRAFTS_KEY) ?? '{}');
+		const [owner, json] = all[key];
+		const kept = JSON.parse(json);
+		kept.form.vehicleId = 'v2';
+		all[key] = [owner, JSON.stringify(kept)];
+		sessionStorage.setItem(BACK_DRAFTS_KEY, JSON.stringify(all));
+
+		await comeBack(key, payment);
+		await vi.waitFor(() => expect(amount().value).toBe('85.00'));
+		expect(screen.queryByText('Financing payment')).toBeNull();
 	});
 
 	test('edits survive a failed reload and come back after Retry', async () => {

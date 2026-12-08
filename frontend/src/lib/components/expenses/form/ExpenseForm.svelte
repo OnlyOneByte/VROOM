@@ -150,6 +150,7 @@
 	type EditDraft = {
 		id: string;
 		updatedAt: string;
+		base: string;
 		form: ExpenseFormData;
 		paidBy: string | null;
 		openedAt: number;
@@ -171,6 +172,7 @@
 				return {
 					id: loaded.id,
 					updatedAt: loaded.updatedAt,
+					base: loadedJson,
 					form: $state.snapshot(form.formData),
 					paidBy: form.paidByDriverId ?? null,
 					openedAt: form.openedAt
@@ -188,7 +190,13 @@
 		const saved = editDraft;
 		editDraft = null;
 		if (!saved) return;
-		if (draftsEdits() && saved.id === loaded.id && saved.updatedAt === loaded.updatedAt) {
+		const unchanged =
+			saved.id === loaded.id && saved.updatedAt === loaded.updatedAt && saved.base === loadedJson;
+		if (draftsEdits() && unchanged) {
+			if (saved.form.vehicleId !== form.formData.vehicleId) {
+				form.sourceType = null;
+				form.sourceId = null;
+			}
 			Object.assign(form.formData, saved.form);
 			const typed: unknown = saved.form.amount;
 			if (typeof typed === 'number')
