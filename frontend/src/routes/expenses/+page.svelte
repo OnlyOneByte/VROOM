@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import { MediaQuery, SvelteMap } from 'svelte/reactivity';
 	import { resolve } from '$app/paths';
 	import { afterNavigate, goto } from '$app/navigation';
@@ -230,6 +230,7 @@
 
 	let offlineLoad = $state(false);
 	let cachedSince = $derived(isLoading || offlineLoad || loadError ? null : cachedReads.since);
+	onDestroy(cachedReads.show());
 	let expensesList = $state<HTMLElement | null>(null);
 	let filtersActive = $derived(
 		Boolean(

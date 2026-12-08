@@ -8,6 +8,7 @@ function savedReads(page: Page): Promise<string[]> {
 		() =>
 			new Promise<string[]>(resolve => {
 				const open = indexedDB.open('vroom_read_cache', 1);
+				open.onupgradeneeded = () => open.transaction?.abort();
 				open.onerror = () => resolve([]);
 				open.onsuccess = () => {
 					const db = open.result;
@@ -55,8 +56,9 @@ test.describe('Offline expense entry', () => {
 
 		await expect(page).toHaveURL(/\/expenses$/);
 		await expect(page.getByTestId('cached-data-notice')).toContainText("You're offline");
-		await expect(page.getByText('Unsynced').first()).toBeVisible();
-		await expect(page.getByText('$12.34').first()).toBeVisible();
+		const queued = page.getByTestId('expense-row').filter({ hasText: '$12.34' });
+		await expect(queued).toHaveCount(1);
+		await expect(queued).toContainText('Unsynced');
 		await expect(page.getByText("Couldn't load expenses")).toHaveCount(0);
 
 		await page

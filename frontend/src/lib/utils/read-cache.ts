@@ -38,10 +38,12 @@ function openDb(): Promise<IDBDatabase> {
 
 async function inStore<T>(
 	mode: 'readonly' | 'readwrite',
-	work: (store: IDBObjectStore, done: (value: T) => void) => void
-): Promise<T> {
+	work: (store: IDBObjectStore, done: (value: T) => void) => void,
+	stillWanted: () => boolean = () => true
+): Promise<T | undefined> {
 	const db = await openDb();
 	try {
+		if (!stillWanted()) return undefined;
 		return await new Promise<T>((resolve, reject) => {
 			const transaction = db.transaction(STORE, mode);
 			let result: T;
@@ -67,14 +69,23 @@ function dropOldest(store: IDBObjectStore, excess: number): void {
 	};
 }
 
-export function saveRead(owner: string, url: string, body: unknown): Promise<void> {
-	return inStore<void>('readwrite', store => {
-		store.put({ savedAt: Date.now(), body }, [owner, url]);
-		const count = store.count();
-		count.onsuccess = () => {
-			if (count.result > MAX_CACHED_READS) dropOldest(store, count.result - MAX_CACHED_READS);
-		};
-	});
+export async function saveRead(
+	owner: string,
+	url: string,
+	body: unknown,
+	stillWanted?: () => boolean
+): Promise<void> {
+	await inStore<void>(
+		'readwrite',
+		store => {
+			store.put({ savedAt: Date.now(), body }, [owner, url]);
+			const count = store.count();
+			count.onsuccess = () => {
+				if (count.result > MAX_CACHED_READS) dropOldest(store, count.result - MAX_CACHED_READS);
+			};
+		},
+		stillWanted
+	);
 }
 
 export function loadRead(owner: string, url: string): Promise<CachedRead | undefined> {
@@ -86,16 +97,21 @@ export function loadRead(owner: string, url: string): Promise<CachedRead | undef
 
 const canStore = (url: string) => typeof indexedDB !== 'undefined' && isCachedRead(url);
 
-export async function keepRead(owner: string, url: string, body: unknown): Promise<void> {
-	if (canStore(url)) await saveRead(owner, url, body);
+export async function keepRead(
+	owner: string,
+	url: string,
+	body: unknown,
+	stillWanted?: () => boolean
+): Promise<void> {
+	if (canStore(url)) await saveRead(owner, url, body, stillWanted);
 }
 
 export async function savedRead(owner: string, url: string): Promise<CachedRead | undefined> {
 	return canStore(url) ? loadRead(owner, url) : undefined;
 }
 
-export function clearReadCache(owner: string): Promise<void> {
-	return inStore<void>('readwrite', store => {
+export async function clearReadCache(owner: string): Promise<void> {
+	await inStore<void>('readwrite', store => {
 		store.delete(IDBKeyRange.bound([owner], [owner, []]));
 	});
 }

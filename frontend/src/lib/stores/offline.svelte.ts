@@ -22,10 +22,23 @@ if (browser) {
 }
 
 let _cachedReadsSince = $state<number | null>(null);
+let _cachedReadViewers = 0;
 
 export const cachedReads = {
 	get since() {
 		return _cachedReadsSince;
+	},
+	get shown() {
+		return _cachedReadViewers > 0;
+	},
+	show(): () => void {
+		_cachedReadViewers += 1;
+		let released = false;
+		return () => {
+			if (released) return;
+			released = true;
+			_cachedReadViewers -= 1;
+		};
 	},
 	note(savedAt: number) {
 		_cachedReadsSince = Math.min(_cachedReadsSince ?? savedAt, savedAt);

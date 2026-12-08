@@ -182,10 +182,15 @@ export function setReadCacheOwner(id: string | null, verified = true): void {
 	awaitingConfirmation = [];
 }
 
+const MAX_AWAITING_CONFIRMATION = 50;
+
 function confirmedAs(id: string): Promise<boolean> {
 	if (readCacheOwner?.verified) return Promise.resolve(readCacheOwner.id === id);
+	if (awaitingConfirmation.length >= MAX_AWAITING_CONFIRMATION) return Promise.resolve(false);
 	return new Promise(resolve => awaitingConfirmation.push(confirmed => resolve(confirmed === id)));
 }
+
+const stillOwnedBy = (id: string) => readCacheOwner?.verified === true && readCacheOwner.id === id;
 
 const readCache = () => import('#lib/utils/read-cache.ts');
 
@@ -199,8 +204,10 @@ async function read(url: string, options: ApiOptions): Promise<ReadResult> {
 		response = await fetchOrThrow(url, options);
 	} catch (error) {
 		const saved =
-			cacheable && error instanceof NetworkError
-				? await readCache().then(cache => cache.savedRead(owner.id, url), () => undefined)
+			cacheable && cachedReads.shown && error instanceof NetworkError
+				? await readCache()
+						.then(cache => cache.savedRead(owner.id, url))
+						.catch(() => undefined)
 				: undefined;
 		if (!saved || readCacheOwner?.id !== owner?.id) throw error;
 		cachedReads.note(saved.savedAt);
@@ -212,7 +219,9 @@ async function read(url: string, options: ApiOptions): Promise<ReadResult> {
 	if (cacheable) {
 		void confirmedAs(owner.id)
 			.then(async confirmed => {
-				if (confirmed) await (await readCache()).keepRead(owner.id, url, json);
+				if (!confirmed) return;
+				const cache = await readCache();
+				await cache.keepRead(owner.id, url, json, () => stillOwnedBy(owner.id));
 			})
 			.catch(() => undefined);
 	}
