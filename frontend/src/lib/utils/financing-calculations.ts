@@ -687,27 +687,36 @@ function projectedPayments(
 		nextPayment.assumeLastDuePaid
 	);
 	const now = new Date();
-	let firstIndex = lastDueIndex(financing, start, firstDue);
+	const nextIndex = lastDueIndex(financing, start, firstDue);
+	let firstIndex = nextIndex;
 	while (scheduledDueDate(financing, start, firstIndex + 1) < now) firstIndex++;
 	let previous = dayNumber(civilDay(nextPayment.lastPaymentDate ?? financing.startDate));
+	// Interest a payment doesn't cover stays owed (simple interest, never added to the balance).
+	let owed = 0;
 	const rows: LoanTimelineRow[] = [];
 	for (let k = 0; balance > 0; k++) {
 		if (k >= MAX_PROJECTED_PAYMENTS) return null;
 		const date = scheduledDueDate(financing, start, firstIndex + k);
 		const day = dayNumber(civilDay(date));
+		const months = k === 0 ? firstIndex - nextIndex + 1 : 1;
 		const interest = Math.round(
 			daily
 				? (balance * rate * Math.max(0, day - previous)) / DAYS_PER_YEAR
-				: (balance * rate) / MONTHS_PER_YEAR
+				: (balance * rate * months) / MONTHS_PER_YEAR
 		);
+		// The first payment can carry several missed periods; after that, one period's
+		// interest must be less than the payment or the loan never pays off.
+		if (k > 0 && interest >= payment) return null;
 		previous = Math.max(previous, day);
-		const due = Math.min(payment, balance + interest);
-		if (due <= interest) return null;
-		balance -= due - interest;
+		owed += interest;
+		const due = Math.min(payment, balance + owed);
+		const interestPaid = Math.min(due, owed);
+		owed -= interestPaid;
+		balance -= due - interestPaid;
 		rows.push({
 			date,
-			principal: fromMinor(due - interest),
-			interest: fromMinor(interest),
+			principal: fromMinor(due - interestPaid),
+			interest: fromMinor(interestPaid),
 			payment: fromMinor(due),
 			balance: fromMinor(balance),
 			projected: true,

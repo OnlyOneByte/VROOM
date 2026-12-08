@@ -576,7 +576,7 @@
 				{partialName ?? tooltipLabelFormat(partialRow[categoryKey])} is still in progress, so its bar
 				is lighter and shows the total so far.
 			</p>
-		{/if}{#if projectedRow}
+		{/if}{#if projectedRow && vertical}
 			<p class="mt-3 text-xs text-muted-foreground" data-projected-note>
 				Bars after the dashed line are projected, so they are lighter.
 			</p>

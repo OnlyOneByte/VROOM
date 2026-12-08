@@ -122,6 +122,41 @@ describe('loanTimeline', () => {
 		expect(timeline.payoffDate!.getTime()).toBeGreaterThan(at(5, 20).getTime());
 	});
 
+	test('when months of daily interest exceed one payment, the rest carries to the next payment', () => {
+		vi.setSystemTime(at(7, 20));
+		const timeline = loanTimeline(
+			makeLoan({
+				...LOAN,
+				interestMethod: 'daily_simple',
+				computedBalance: 20_000,
+				apr: 7.3,
+				paymentAmount: 450
+			}),
+			PAYMENTS,
+			LAST_PAID
+		);
+
+		const projected = timeline.rows.filter(r => r.projected);
+		expect(projected.slice(0, 2).map(r => [r.date, r.interest, r.principal, r.balance])).toEqual([
+			[at(7, 1), 450, 0, 20_000],
+			[at(8, 1), 342, 108, 19_892]
+		]);
+		expect(timeline.totalInterest).not.toBeNull();
+		expect(timeline.payoffDate!.getTime()).toBeGreaterThan(at(7, 20).getTime());
+	});
+
+	test('a stale monthly interest loan charges a month of interest for each missed due date', () => {
+		vi.setSystemTime(at(5, 20));
+		const timeline = loanTimeline(
+			makeLoan({ ...LOAN, interestMethod: 'monthly' }),
+			PAYMENTS,
+			LAST_PAID
+		);
+
+		const first = timeline.rows.find(r => r.projected);
+		expect(first).toMatchObject({ date: at(5, 1), interest: 121.67, principal: 278.33 });
+	});
+
 	test('a paid-off loan adds no projection and pays off on its last payment', () => {
 		const timeline = loanTimeline(makeLoan({ ...LOAN, computedBalance: 0 }), PAYMENTS, LAST_PAID);
 
