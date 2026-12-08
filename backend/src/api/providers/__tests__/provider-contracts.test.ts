@@ -8,6 +8,7 @@ import {
   FakePhotosStore,
   makeFakePhotosClient,
 } from '../../../test-helpers/fake-google-photos-client';
+import { KEYED_FAKE_GEO, KEYED_GEO_QUERY_PARAM } from '../../../test-helpers/fake-keyed-geocoder';
 import { startFakeWebDav } from '../../../test-helpers/fake-webdav-server';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { describeDescriptorContract } from '../../../test-helpers/provider-contracts/descriptor';
@@ -302,6 +303,18 @@ const GEO_SUBJECTS: Record<keyof typeof GEO_PROVIDERS, GeoContractSubject> = {
 for (const [id, subject] of Object.entries(GEO_SUBJECTS)) {
   describeGeoContract(`geo/${id}`, subject);
 }
+
+describeGeoContract('geo/keyed-fake (test-only vendor)', {
+  create: KEYED_FAKE_GEO.create,
+  features: KEYED_FAKE_GEO.features,
+  path: '/reverse',
+  coordinates: { lat: 'lat', lng: 'lon' },
+  credential: { query: KEYED_GEO_QUERY_PARAM },
+  okResponse: {
+    features: [{ geometry: { coordinates: [-122.3321, 47.6063] }, properties: { name: 'Depot' } }],
+  },
+});
+describeDescriptorContract('geo/keyed-fake (test-only vendor)', KEYED_FAKE_GEO);
 
 const REGISTRIES: Record<string, Record<string, AnyProviderDescriptor>> = {
   auth: AUTH_PROVIDERS,

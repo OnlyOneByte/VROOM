@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { KEYED_FAKE_GEO, KEYED_GEO_QUERY_PARAM } from '../../../test-helpers/fake-keyed-geocoder';
 import {
   createTestApp,
   type DataEnvelope,
@@ -7,6 +8,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { logger } from '../../../utils/logger';
+import { GEO_PROVIDERS, type GeoProviderDescriptor } from '../../providers/domains/geo/registry';
 
 const HERE = { latE6: 47_606_249, lngE6: -122_332_151 };
 
@@ -164,6 +166,58 @@ describe('POST /api/v1/location/reverse', () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  describe('a place finder that needs an API key', () => {
+    const KEY = 'geo-reverse-test-key';
+    const table = GEO_PROVIDERS as Record<string, GeoProviderDescriptor>;
+    beforeEach(() => {
+      table['keyed-fake'] = KEYED_FAKE_GEO;
+    });
+    afterEach(() => {
+      delete table['keyed-fake'];
+    });
+
+    const addKeyed = (credentials: object) =>
+      ctx.authed('POST', '/api/v1/providers', {
+        domain: 'geo',
+        providerType: 'keyed-fake',
+        displayName: 'Keyed',
+        credentials,
+        config: { baseUrl: base() },
+      });
+
+    test('cannot be added without its key', async () => {
+      expect((await addKeyed({})).status).toBe(400);
+    });
+
+    test('sends the stored key to the vendor, and never returns or logs it', async () => {
+      await settings({ locationEnabled: true });
+      const warn = spyOn(logger, 'warn');
+      const info = spyOn(logger, 'info');
+      try {
+        const created = await addKeyed({ apiKey: KEY });
+        expect(created.status).toBe(201);
+        const replies = [
+          await created.text(),
+          await (await ctx.authed('GET', '/api/v1/providers')).text(),
+          JSON.stringify(await reverse()),
+        ];
+        expect(seen[0]?.searchParams.get(KEYED_GEO_QUERY_PARAM)).toBe(KEY);
+        for (const reply of replies) expect(reply).not.toContain(KEY);
+        expect(JSON.stringify([warn.mock.calls, info.mock.calls])).not.toContain(KEY);
+      } finally {
+        warn.mockRestore();
+        info.mockRestore();
+      }
+    });
+
+    test('keyless place finders still send no key', async () => {
+      await settings({ locationEnabled: true });
+      await addPhoton(base());
+      await reverse();
+      expect(seen[0]?.searchParams.has(KEYED_GEO_QUERY_PARAM)).toBe(false);
+    });
   });
 
   test('rejects unknown fields and bad language tags', async () => {
