@@ -7,7 +7,6 @@
 	import { COMMON_MESSAGES } from '#lib/constants/messages.ts';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { cachedReads } from '#lib/stores/offline.svelte.ts';
-	import CachedDataNotice from '#lib/components/sync/CachedDataNotice.svelte';
 	import { replaceQuery, replaceUrl } from '#lib/utils/url-state.ts';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
@@ -315,7 +314,9 @@
 	<PageHeader title="Analytics" variant="display" />
 
 	{#if cachedSince !== null}
-		<CachedDataNotice savedAt={cachedSince} onRetry={retryAll} />
+		{#await import('#lib/components/sync/CachedDataNotice.svelte') then { default: CachedDataNotice }}
+			<CachedDataNotice savedAt={cachedSince} onRetry={retryAll} />
+		{:catch}{/await}
 	{/if}
 
 	{#if isLoading && !error && !summary}
