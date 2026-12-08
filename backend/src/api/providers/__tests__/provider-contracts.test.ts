@@ -10,6 +10,7 @@ import {
 } from '../../../test-helpers/fake-google-photos-client';
 import { startFakeWebDav } from '../../../test-helpers/fake-webdav-server';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
+import { AUTH_SUBJECTS } from '../../../test-helpers/provider-contracts/auth-subjects';
 import { describeDescriptorContract } from '../../../test-helpers/provider-contracts/descriptor';
 import {
   describeGeoContract,
@@ -261,11 +262,14 @@ for (const [id, subject] of Object.entries(LLM_SUBJECTS)) {
 for (const [id, subject] of Object.entries(VISION_SUBJECTS)) {
   describeModelContract(`ai.vision/${id}`, subject);
 }
-describeOcrContract(
-  'ai.vision/local-ocr',
-  BUILTIN_VISION_PROVIDERS['local-ocr'].create,
-  stopLocalOcr
-);
+const OCR_SUBJECTS: Record<keyof typeof BUILTIN_VISION_PROVIDERS, () => Promise<void>> = {
+  'local-ocr': stopLocalOcr,
+};
+
+for (const [id, stop] of Object.entries(OCR_SUBJECTS)) {
+  const builtin = BUILTIN_VISION_PROVIDERS[id as keyof typeof BUILTIN_VISION_PROVIDERS];
+  describeOcrContract(`ai.vision/${id}`, builtin.create, stop);
+}
 
 const GEO_SUBJECTS: Record<keyof typeof GEO_PROVIDERS, GeoContractSubject> = {
   nominatim: {
@@ -394,19 +398,22 @@ for (const format of IMPORT_FORMATS) {
 describe('provider contract coverage', () => {
   const CAPABILITY_SUBJECTS: Record<Capability, string[]> = {
     storage: [...Object.keys(IN_PROCESS_STORAGE), 's3'],
-    auth: Object.keys(AUTH_PROVIDERS),
+    auth: Object.keys(AUTH_SUBJECTS),
     'ai.llm': Object.keys(LLM_SUBJECTS),
-    'ai.vision': [...Object.keys(VISION_SUBJECTS), ...Object.keys(BUILTIN_VISION_PROVIDERS)],
+    'ai.vision': [...Object.keys(VISION_SUBJECTS), ...Object.keys(OCR_SUBJECTS)],
     import: Object.keys(IMPORT_SUBJECTS),
     geo: Object.keys(GEO_SUBJECTS),
   };
 
+  const vendorIds = (capability: Capability) =>
+    Object.keys(
+      capability === 'auth' ? AUTH_PROVIDERS : PROVIDER_REGISTRIES[capability].descriptors
+    ).sort();
+
   test.each(Object.keys(PROVIDER_KINDS) as Capability[])(
-    'every %s provider in the registry has a capability contract subject',
+    'every %s vendor has a capability contract subject',
     (capability) => {
-      expect(CAPABILITY_SUBJECTS[capability].sort()).toEqual(
-        Object.keys(PROVIDER_REGISTRIES[capability].descriptors).sort()
-      );
+      expect(CAPABILITY_SUBJECTS[capability].sort()).toEqual(vendorIds(capability));
     }
   );
 
