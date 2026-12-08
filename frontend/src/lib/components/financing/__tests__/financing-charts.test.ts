@@ -1,18 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/svelte';
 import type { VehicleFinancing } from '#lib/types/index.ts';
-import {
-	calculateAmortizationSchedule,
-	type AmortizationEntry
-} from '#lib/utils/financing-calculations.ts';
+import type { LoanTimelineRow } from '#lib/utils/financing-calculations.ts';
 import { makeLease, makeLoan } from './financing-fixtures';
 
 interface ChartRow {
-	paymentNumber: number;
+	key: string;
+	label: string;
 	principal: number;
 	interest: number;
-	isPaid: boolean;
-	remainingBalance: number;
 }
 
 interface CapturedChartProps {
@@ -21,7 +17,7 @@ interface CapturedChartProps {
 	y?: string[];
 	seriesLayout?: string;
 	series: Array<{ key: string }>;
-	props: { xAxis: { ticks: number; format: (v: number) => string } };
+	props: { xAxis: { ticks: string[]; format: (v: string) => string } };
 }
 
 const gate = vi.hoisted(() => ({ visible: true }));
@@ -46,20 +42,35 @@ vi.mock('layerchart', () => ({
 
 import FinancingCharts from '../FinancingCharts.svelte';
 
-function mount(financing: VehicleFinancing, amortizationSchedule?: AmortizationEntry[]) {
-	return render(FinancingCharts, { props: { financing, amortizationSchedule } });
+function row(
+	month: number,
+	day: number,
+	projected: boolean,
+	extra = false,
+	principal = 400,
+	interest = 100
+): LoanTimelineRow {
+	return {
+		date: new Date(2026, month, day, 12),
+		principal,
+		interest,
+		payment: principal + interest,
+		balance: 10_000,
+		projected,
+		extra
+	};
 }
 
-function longSchedule(length: number): AmortizationEntry[] {
-	return Array.from({ length }, (_, i) => ({
-		paymentNumber: i + 1,
-		paymentDate: new Date(2020, i, 1),
-		paymentAmount: 500,
-		principalAmount: 400 + i,
-		interestAmount: 100 - i / 10,
-		remainingBalance: 100_000 - i * 400,
-		isPaid: i < 10
-	}));
+const TIMELINE = [
+	row(0, 1, false),
+	row(0, 20, false, true, 1_000, 30),
+	row(1, 3, false),
+	row(2, 1, true),
+	row(3, 1, true)
+];
+
+function mount(financing: VehicleFinancing, timeline?: LoanTimelineRow[]) {
+	return render(FinancingCharts, { props: { financing, timeline } });
 }
 
 beforeEach(() => {
@@ -72,64 +83,66 @@ afterEach(() => {
 });
 
 describe('FinancingCharts', () => {
-	test('charts the principal and interest of every scheduled payment for a loan with APR', () => {
-		const financing = makeLoan({
-			originalAmount: 2_000,
-			apr: 12,
-			paymentAmount: 500,
-			termMonths: 12
-		});
-		const schedule = calculateAmortizationSchedule(financing, 2);
-		mount(financing, schedule);
+	test('charts each logged payment on its own date, then the projected payments', () => {
+		mount(makeLoan(), TIMELINE);
 		expect(screen.getByText('Payment schedule')).toBeTruthy();
-		expect(screen.getByText(/with 5 payments/)).toBeTruthy();
-		expect(captured.props?.x).toBe('paymentNumber');
+		expect(screen.getByText(/of 3 logged payments on their real dates/)).toBeTruthy();
 		expect(captured.props?.seriesLayout).toBe('stack');
 		expect(captured.props?.series.map(s => s.key)).toEqual(['principal', 'interest']);
-		expect(captured.props?.y).toBeUndefined();
 		const rows = captured.props!.data;
-		expect(rows.map(r => r.paymentNumber)).toEqual([1, 2, 3, 4, 5]);
-		expect(rows[0]).toMatchObject({ principal: 480, interest: 20, isPaid: true });
-		expect(rows[2]?.isPaid).toBe(false);
-		expect(rows[4]?.remainingBalance).toBe(0);
-		expect(captured.props!.props.xAxis.ticks).toBe(5);
-		expect(captured.props!.props.xAxis.format(3)).toBe('#3');
+		expect(rows.map(r => r.label)).toEqual([
+			'Jan 1, 2026 (paid)',
+			'Jan 20, 2026 (paid, extra payment)',
+			'Feb 3, 2026 (paid)',
+			'Mar 1, 2026 (projected)',
+			'Apr 1, 2026 (projected)'
+		]);
+		expect(rows[1]).toMatchObject({ principal: 1_000, interest: 30 });
+		expect(captured.props!.props.xAxis.format('2')).toBe('Feb 2026');
 	});
 
-	test('samples long schedules down to about 100 bars and always keeps the final payment', () => {
-		mount(makeLoan(), longSchedule(201));
-		const rows = captured.props!.data;
-		expect(rows).toHaveLength(68);
-		expect(rows[0]?.paymentNumber).toBe(1);
-		expect(rows[1]?.paymentNumber).toBe(4);
-		expect(rows.at(-2)?.paymentNumber).toBe(199);
-		expect(rows.at(-1)?.paymentNumber).toBe(201);
-		expect(captured.props!.props.xAxis.ticks).toBe(8);
-		expect(screen.getByText(/with 201 payments/)).toBeTruthy();
+	test('marks where the projection starts with a label and a note, not colour alone', () => {
+		mount(makeLoan(), TIMELINE);
+		expect(
+			screen.getByText('Bars after the dashed line are projected, so they are lighter.')
+		).toBeTruthy();
 	});
 
-	test('does not duplicate the final payment when sampling already lands on it', () => {
-		mount(makeLoan(), longSchedule(250));
-		const numbers = captured.props!.data.map(r => r.paymentNumber);
-		expect(numbers).toHaveLength(84);
-		expect(numbers.at(-1)).toBe(250);
-		expect(numbers.filter(n => n === 250)).toHaveLength(1);
+	test('a loan with no payments logged yet is all projection, with no paid divider', () => {
+		mount(makeLoan(), [row(2, 1, true), row(3, 1, true)]);
+		expect(captured.props!.data.map(r => r.label)).toEqual([
+			'Mar 1, 2026 (projected)',
+			'Apr 1, 2026 (projected)'
+		]);
+		expect(screen.queryByText(/after the dashed line/)).toBeNull();
+	});
+
+	test('samples a long projection to about 100 bars, keeping every logged payment and the last one', () => {
+		const projected = Array.from({ length: 250 }, (_, i) => row(3 + i, 1, true));
+		mount(makeLoan(), [row(0, 1, false), row(1, 1, false), ...projected]);
+		const rows = captured.props!.data;
+		expect(rows).toHaveLength(2 + 84);
+		expect(rows[0]?.label).toMatch(/\(paid\)$/);
+		expect(rows[1]?.label).toMatch(/\(paid\)$/);
+		expect(rows.at(-1)?.label).toBe(
+			`${new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(projected.at(-1)!.date)} (projected)`
+		);
 	});
 
 	test('keeps the card but defers the chart until it scrolls into view', () => {
 		gate.visible = false;
-		mount(makeLoan(), longSchedule(12));
+		mount(makeLoan(), TIMELINE);
 		expect(screen.getByText('Payment schedule')).toBeTruthy();
 		expect(captured.props).toBeNull();
 	});
 
-	test.each<[string, VehicleFinancing, AmortizationEntry[] | undefined]>([
-		['a zero-APR loan', makeLoan({ apr: 0 }), longSchedule(12)],
-		['a lease', makeLease(), longSchedule(12)],
-		['an empty schedule', makeLoan(), []],
-		['no schedule', makeLoan(), undefined]
-	])('renders nothing for %s', (_label, financing, schedule) => {
-		mount(financing, schedule);
+	test.each<[string, VehicleFinancing, LoanTimelineRow[] | undefined]>([
+		['a zero-APR loan', makeLoan({ apr: 0 }), TIMELINE],
+		['a lease', makeLease(), TIMELINE],
+		['an empty timeline', makeLoan(), []],
+		['no timeline', makeLoan(), undefined]
+	])('renders nothing for %s', (_label, financing, timeline) => {
+		mount(financing, timeline);
 		expect(screen.queryByText('Payment schedule')).toBeNull();
 		expect(captured.props).toBeNull();
 	});

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/svelte';
 import LoanHero from '../LoanHero.svelte';
 import { makeEntry, makeLoan } from './financing-fixtures.ts';
+import { loanTimeline } from '#lib/utils/financing-calculations.ts';
 
 const PAYOFF = new Date(2029, 10, 15);
 
@@ -16,7 +17,8 @@ function mount(overrides: Partial<Parameters<typeof makeLoan>[0]> = {}, loaded =
 		financing,
 		payments: loaded ? payments : [],
 		paymentsLoaded: loaded,
-		payoffDate: PAYOFF
+		payoffDate: PAYOFF,
+		timeline: loaded ? loanTimeline(financing, payments) : null
 	});
 }
 
@@ -140,6 +142,48 @@ describe('LoanHero', () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	test('shows the projected total interest, total paid and payoff date from the timeline', () => {
+		render(LoanHero, {
+			financing: makeLoan(),
+			payments: [makeEntry({ paymentNumber: 1 })],
+			paymentsLoaded: true,
+			payoffDate: PAYOFF,
+			timeline: {
+				rows: [],
+				interestToDate: 100,
+				totalInterest: 2_345.6,
+				totalPaid: 22_345.6,
+				payoffDate: new Date(2029, 10, 1)
+			}
+		});
+
+		expect(screen.getByTestId('loan-projection')).toHaveTextContent(
+			/Total interest\s*\$2,346\s*Total paid\s*\$22,346\s*Paid off\s*Nov 1, 2029/
+		);
+		expect(screen.getByTestId('loan-sentence')).toHaveTextContent(
+			'with $2,246 of interest still to go.'
+		);
+	});
+
+	test('leaves the projection out when the payment never covers the interest', () => {
+		render(LoanHero, {
+			financing: makeLoan(),
+			payments: [],
+			paymentsLoaded: true,
+			payoffDate: PAYOFF,
+			timeline: {
+				rows: [],
+				interestToDate: 0,
+				totalInterest: null,
+				totalPaid: null,
+				payoffDate: null
+			}
+		});
+
+		expect(screen.queryByTestId('loan-projection')).toBeNull();
+		expect(screen.getByTestId('loan-sentence')).not.toHaveTextContent('interest still to go');
 	});
 
 	test('a monthly interest loan has no payoff today line', () => {
