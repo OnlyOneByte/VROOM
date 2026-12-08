@@ -2,6 +2,8 @@
 	import { snapshot } from '$app/navigation';
 	import DriversCard from '#lib/components/drivers/DriversCard.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
+	import { loadErrorScope } from '#lib/components/common/load-error-scope.ts';
+	import type { CardPhase } from '#lib/utils/driver-helpers.ts';
 	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import { focusTitleIn } from '#lib/utils/focus-recovered.ts';
 	import * as Select from '#lib/components/ui/select/index.ts';
@@ -36,6 +38,27 @@
 	let vehicle = $derived(vehicles.find(v => v.id === vehicleId));
 	let from = $derived(new Date(dateRange.startDate * 1000));
 	let to = $derived(new Date(dateRange.endDate * 1000));
+
+	let driversPhase = $state<CardPhase>('loading');
+	let balancesPhase = $state<CardPhase>('loading');
+	let balancesChunkFailed = $state(false);
+	$effect(() => {
+		let current = true;
+		balancesCard.promise.then(
+			() => current && (balancesChunkFailed = false),
+			() => current && (balancesChunkFailed = true)
+		);
+		return () => (current = false);
+	});
+	let phases = $derived([driversPhase, balancesChunkFailed ? 'error' : balancesPhase]);
+	let tabFailed = $derived(phases.includes('error') && !phases.includes('ready'));
+
+	const page = loadErrorScope();
+	$effect(() => {
+		if (!tabFailed) return;
+		page?.add();
+		return () => page?.remove();
+	});
 </script>
 
 <div class="space-y-4">
@@ -58,6 +81,7 @@
 	{/if}
 	{#if vehicle}
 		<DriversCard
+			bind:phase={driversPhase}
 			{vehicleId}
 			distanceUnit={(vehicle.unitPreferences ?? settingsStore.unitPreferences).distanceUnit}
 			{from}
@@ -66,7 +90,7 @@
 			hiddenMessage="You can't see driver figures for this car. Ask its owner for access."
 		/>
 		{#await balancesCard.promise then { default: BalancesCard }}
-			<BalancesCard {vehicleId} {from} {to} description={rangeText} />
+			<BalancesCard bind:phase={balancesPhase} {vehicleId} {from} {to} description={rangeText} />
 		{:catch}
 			<LoadErrorCard
 				compact

@@ -27,6 +27,7 @@
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import type { LocationFix } from '#lib/location/position.ts';
+	import { clearedSinceFormOpened } from '#lib/location/location-cleared.ts';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -40,6 +41,7 @@
 	);
 	let point = $state<LocationFix | null>(null);
 	let place = $state('');
+	const openedAt = Date.now();
 	let vehicleId = $derived(data.vehicleId);
 	let returnTo = $derived(
 		page.url.searchParams.get('returnTo') || `/vehicles/${vehicleId}?tab=odometer`
@@ -107,13 +109,14 @@
 
 		isSubmitting = true;
 		try {
+			const cleared = clearedSinceFormOpened(authStore.user?.id, openedAt);
 			const entry = await odometerApi.create(vehicleId, {
 				odometer: Number(odometer),
 				recordedAt: dateOnlyToISO(date),
 				note: note || undefined,
 				...(driverId !== undefined && { driverId }),
-				...(point && { latE6: point.latE6, lngE6: point.lngE6 }),
-				...(place && { location: place })
+				...(point && !cleared && { latE6: point.latE6, lngE6: point.lngE6 }),
+				...(place && !cleared?.labels && { location: place })
 			});
 
 			if (pendingFiles.length > 0) {

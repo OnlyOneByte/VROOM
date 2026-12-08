@@ -7,6 +7,7 @@ import { appStore } from '#lib/stores/app.svelte.ts';
 import { settingsStore } from '#lib/stores/settings.svelte.ts';
 import type { UserSettings } from '#lib/types/settings.ts';
 import { dateOnlyToISO } from '#lib/utils/formatters.ts';
+import { loanPayment } from '#lib/utils/financing-calculations.ts';
 import {
 	ApiError,
 	SERVER_FAILURE_MESSAGE,
@@ -735,12 +736,20 @@ async function submitUpdate(): Promise<void> {
 }
 
 async function pickStartDate(dateValue: string): Promise<void> {
-	const field = document.querySelector('label[for="startDate"]')?.parentElement;
+	await pickDate('startDate', dateValue);
+}
+
+async function chooseMonthlyInterest(): Promise<void> {
+	await fireEvent.click(screen.getByRole('radio', { name: 'Monthly' }));
+}
+
+async function pickDate(id: string, dateValue: string): Promise<void> {
+	const field = document.querySelector(`label[for="${id}"]`)?.parentElement;
 	const trigger = field?.querySelector('button');
-	if (!trigger) throw new Error('no start date trigger');
+	if (!trigger) throw new Error(`no ${id} trigger`);
 	await fireEvent.click(trigger);
 	const day = await vi.waitFor(() => {
-		const el = document.querySelector(`[data-bits-day][data-value="${dateValue}"]`);
+		const el = [...document.querySelectorAll(`[data-bits-day][data-value="${dateValue}"]`)].at(-1);
 		if (!(el instanceof HTMLElement)) throw new Error(`no day ${dateValue}`);
 		return el;
 	});
@@ -757,6 +766,7 @@ describe('VehicleForm financing on create', () => {
 		await type('provider', 'Chase');
 		await type('originalAmount', '30000');
 		await type('apr', '6');
+		await chooseMonthlyInterest();
 		await pickStartDate('2026-06-01');
 
 		await fireEvent.click(screen.getByRole('button', { name: /save vehicle/i }));
@@ -786,12 +796,42 @@ describe('VehicleForm financing on create', () => {
 		await type('provider', 'Honda Financial');
 		await type('originalAmount', '30000');
 		await type('apr', '0');
+		await chooseMonthlyInterest();
 		await pickStartDate('2026-06-01');
 
 		await fireEvent.click(screen.getByRole('button', { name: /save vehicle/i }));
 
 		await vi.waitFor(() => expect(createFinancing).toHaveBeenCalledTimes(1));
 		expect(createdFinancing()).toMatchObject({ apr: 0, paymentAmount: 500 });
+	});
+
+	test('a new loan uses daily interest by default and saves its first payment date', async () => {
+		createVehicle.mockResolvedValue({ ...EXISTING, id: 'new-1' });
+		createFinancing.mockResolvedValue({ ...LOAN, vehicleId: 'new-1' });
+		await renderCreate();
+		await fillRequired();
+		await fireEvent.click(screen.getByRole('switch', { name: 'This car has a loan or lease' }));
+		await type('provider', 'Chase');
+		await type('originalAmount', '30000');
+		await type('apr', '6');
+		await pickStartDate('2026-06-01');
+		await pickDate('firstPaymentDate', '2026-06-30');
+
+		await fireEvent.click(screen.getByRole('button', { name: /save vehicle/i }));
+
+		await vi.waitFor(() => expect(createFinancing).toHaveBeenCalledTimes(1));
+		expect(createdFinancing()).toMatchObject({
+			interestMethod: 'daily_simple',
+			firstPaymentDate: dateOnlyToISO('2026-06-30'),
+			paymentAmount: loanPayment({
+				principal: 30_000,
+				apr: 6,
+				termMonths: 60,
+				interestMethod: 'daily_simple',
+				startDate: '2026-06-01',
+				firstPaymentDate: '2026-06-30'
+			})
+		});
 	});
 
 	test('a loan with the APR cleared is not saved', async () => {
@@ -801,6 +841,7 @@ describe('VehicleForm financing on create', () => {
 		await type('provider', 'Chase');
 		await type('originalAmount', '30000');
 		await type('apr', '');
+		await chooseMonthlyInterest();
 		await pickStartDate('2026-06-01');
 
 		await fireEvent.click(screen.getByRole('button', { name: /save vehicle/i }));
@@ -832,6 +873,7 @@ describe('VehicleForm financing on create', () => {
 		await type('provider', 'Chase');
 		await type('originalAmount', '30000');
 		await type('apr', '6');
+		await chooseMonthlyInterest();
 		await pickStartDate('2026-06-01');
 
 		await fireEvent.click(screen.getByRole('button', { name: /save vehicle/i }));

@@ -16,6 +16,7 @@ const EXCLUDED_BY_DESIGN = [
   'community_refreshes',
   'community_noise_keys',
   'community_release_members',
+  'community_collector',
   'calendar_feeds',
   'roles',
   'role_permissions',

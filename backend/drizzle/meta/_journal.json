@@ -372,6 +372,34 @@
       "when": 1796633980124,
       "tag": "0052_trip_client_ids",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "6",
+      "when": 1796663343853,
+      "tag": "0053_checkin_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "6",
+      "when": 1796671707035,
+      "tag": "0054_loan_interest_method",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "6",
+      "when": 1796686839912,
+      "tag": "0055_community_collector",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "6",
+      "when": 1796686845368,
+      "tag": "0056_community_collector_owner",
+      "breakpoints": true
     }
   ]
 }

@@ -48,6 +48,27 @@ describe('analytics when everything fails to load', () => {
 		expect(screen.getByRole('tablist')).toBeInTheDocument();
 	});
 
+	test('marks the other tabs unavailable while the page error is up, and frees them after Retry', async () => {
+		render(Page);
+		await screen.findByText("Couldn't load analytics");
+		await waitFor(() => expect(screen.getByTestId('analytics-tab-area')).not.toBeVisible());
+
+		const fuel = screen.getByRole('tab', { name: 'Fuel & charging' });
+		expect(fuel).toBeDisabled();
+		expect(fuel).toHaveAccessibleDescription(/Couldn't load analytics/);
+		const explore = screen.getByRole('tab', { name: 'Explore' });
+		expect(explore).toBeEnabled();
+		expect(explore).toHaveAttribute('aria-selected', 'true');
+
+		summaryCall.mockImplementation(() => Promise.resolve(SUMMARY));
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+		await waitFor(() => expect(screen.getByRole('tab', { name: 'Fuel & charging' })).toBeEnabled());
+		expect(screen.getByRole('tab', { name: 'Fuel & charging' })).not.toHaveAttribute(
+			'aria-describedby'
+		);
+	});
+
 	test("Retry reloads the summary and the open tab, and the tab's own error shows again if only it fails", async () => {
 		render(Page);
 		await screen.findByText("Couldn't load analytics");

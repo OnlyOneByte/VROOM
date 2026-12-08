@@ -1,4 +1,10 @@
-import type { PaginatedResponse, Trip, TripPurpose, TripSummary } from '#lib/types/index.ts';
+import type {
+	PaginatedResponse,
+	Trip,
+	TripPurpose,
+	TripRoute,
+	TripSummary
+} from '#lib/types/index.ts';
 import { apiClient } from './api-client';
 import { buildQueryString } from './api-utils';
 import { userTimeZone } from './analytics-api';
@@ -51,6 +57,10 @@ export const tripApi = {
 			rate: params?.rate
 		});
 		return apiClient.get<TripSummary>(`/trips/summary${qs}`);
+	},
+
+	async route(id: string, vehicleId: string): Promise<TripRoute> {
+		return apiClient.get<TripRoute>(`/trips/${id}/checkins${buildQueryString({ vehicleId })}`);
 	},
 
 	async create(data: CreateTripRequest): Promise<Trip> {

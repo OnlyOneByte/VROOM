@@ -1,16 +1,17 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 
-const { clearQueuedLocations, clearLocations, deleteAll, showError, showSuccess } = vi.hoisted(
-	() => ({
+const { clearQueuedLocations, clearLocations, deleteAll, showError, showSuccess, mark } =
+	vi.hoisted(() => ({
 		clearQueuedLocations: vi.fn<(labels: boolean) => Promise<boolean>>(),
 		clearLocations: vi.fn<(account: string, labels: boolean) => Promise<boolean>>(),
 		deleteAll: vi.fn<(options: { labels: boolean }) => Promise<unknown>>(),
 		showError: vi.fn<(message: string) => void>(),
-		showSuccess: vi.fn<(message: string) => void>()
-	})
-);
+		showSuccess: vi.fn<(message: string) => void>(),
+		mark: vi.fn<(account: string, labels: boolean) => void>()
+	}));
 
+vi.mock('#lib/location/location-cleared.ts', () => ({ markLocationsCleared: mark }));
 vi.mock('#lib/utils/offline-storage.ts', () => ({ clearQueuedLocations }));
 vi.mock('#lib/services/location-api.ts', () => ({ locationApi: { deleteAll } }));
 vi.mock('#lib/active-trip/events.ts', () => ({
@@ -23,7 +24,12 @@ vi.mock('#lib/services/provider-api.ts', () => ({
 }));
 vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	settingsStore: {
-		settings: { locationEnabled: true, locationPrecision: 'exact', locationAutoTag: false },
+		settings: {
+			locationEnabled: true,
+			locationPrecision: 'exact',
+			locationAutoTag: false,
+			unitPreferences: { distanceUnit: 'kilometers' }
+		},
 		error: null,
 		load: vi.fn(() => Promise.resolve()),
 		ensureLoaded: vi.fn(() => Promise.resolve({ providerDefaults: {} })),
@@ -37,6 +43,7 @@ beforeEach(() => {
 	clearQueuedLocations.mockReset();
 	clearLocations.mockReset();
 	clearLocations.mockResolvedValue(true);
+	mark.mockReset();
 	deleteAll.mockReset();
 	showError.mockReset();
 	showSuccess.mockReset();
@@ -97,6 +104,20 @@ describe('LocationSection delete all', () => {
 		expect(clearLocations.mock.invocationCallOrder[0]).toBeLessThan(
 			deleteAll.mock.invocationCallOrder[0] ?? 0
 		);
+	});
+
+	test('tells open forms about the delete when it starts and again once the account is cleared', async () => {
+		clearQueuedLocations.mockResolvedValue(true);
+		deleteAll.mockResolvedValue({ expenses: 1, odometer: 0, trips: 0 });
+		await deleteEverything();
+		await waitFor(() => expect(showSuccess).toHaveBeenCalled());
+		expect(mark.mock.calls).toEqual([
+			['user-1', true],
+			['user-1', true]
+		]);
+		const [first, second] = mark.mock.invocationCallOrder;
+		expect(first).toBeLessThan(clearQueuedLocations.mock.invocationCallOrder[0] ?? 0);
+		expect(second).toBeGreaterThan(deleteAll.mock.invocationCallOrder[0] ?? Infinity);
 	});
 
 	test('warns when the trip in progress could not be cleared', async () => {

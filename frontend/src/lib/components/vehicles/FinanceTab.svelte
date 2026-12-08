@@ -19,11 +19,10 @@
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { expenseApi } from '#lib/services/expense-api.ts';
 	import {
-		calculateAmortizationSchedule,
 		calculatePayoffDate,
+		loanTimeline,
 		paymentEntriesFromSchedule,
-		resolveCurrentOdometer,
-		showsPaymentSchedule
+		resolveCurrentOdometer
 	} from '#lib/utils/financing-calculations.ts';
 	import type { Expense, Vehicle, VehicleStats, DerivedPaymentEntry } from '#lib/types/index.ts';
 	import { canOnVehicle } from '#lib/utils/vehicle-rules.ts';
@@ -75,30 +74,27 @@
 		};
 	});
 
+	let timeline = $derived.by(() => {
+		const financing = vehicle?.financing;
+		if (!financing?.isActive || financing.financingType !== 'loan') return null;
+		return loanTimeline(financing, payments, nextPayment);
+	});
+
 	let estimatedPayoffDate = $derived.by(() => {
 		try {
 			const financing = vehicle?.financing;
 			if (!financing || !financing.isActive) return new Date();
-			return calculatePayoffDate(financing, nextPayment);
+			return timeline?.payoffDate ?? calculatePayoffDate(financing, nextPayment);
 		} catch (error) {
 			if (import.meta.env.DEV) console.error('Error calculating payoff date:', error);
 			return new Date();
 		}
 	});
 
-	let amortizationSchedule = $derived.by(() => {
-		try {
-			const financing = vehicle?.financing;
-			if (!financing || !financing.isActive) return [];
-			return calculateAmortizationSchedule(financing, payments.length);
-		} catch (error) {
-			if (import.meta.env.DEV) console.error('Error calculating amortization schedule:', error);
-			return [];
-		}
-	});
-
 	let hasNextPayment = $derived((vehicle?.financing?.paymentAmount ?? 0) > 0);
-	let hasSchedule = $derived(showsPaymentSchedule(vehicle?.financing, amortizationSchedule));
+	let hasSchedule = $derived(
+		(vehicle?.financing?.apr ?? 0) > 0 && (timeline?.rows.length ?? 0) > 0
+	);
 
 	onMount(() => {
 		if (vehicle?.financing?.isActive && !hasAttemptedPaymentLoad) {
@@ -160,6 +156,7 @@
 				{paymentsLoaded}
 				paymentsLoading={isLoadingPayments || !hasAttemptedPaymentLoad}
 				payoffDate={estimatedPayoffDate}
+				{timeline}
 			/>
 		{/if}
 
@@ -179,7 +176,7 @@
 						onChangePayment={() => (showPaymentPlanner = true)}
 					/>
 				{/if}
-				<FinancingCharts financing={vehicle.financing} {amortizationSchedule} />
+				<FinancingCharts financing={vehicle.financing} timeline={timeline?.rows} />
 			</div>
 		{/if}
 
@@ -190,7 +187,6 @@
 				{totalPrincipalPaid}
 				{estimatedPayoffDate}
 				paymentsCount={payments.length}
-				{amortizationSchedule}
 				mileageUsed={Math.max(
 					0,
 					(resolveCurrentOdometer(

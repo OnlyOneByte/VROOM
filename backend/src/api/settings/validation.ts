@@ -1,6 +1,8 @@
 import { z } from 'zod';
+import { CHECKIN_LIMITS, type CheckinSettings, DEFAULT_CHECKIN_SETTINGS } from '../../db/types';
 import SHARED_REGIONS from '../../shared-regions.json';
 import { storagePathSchema } from '../../utils/paths';
+import { DEFAULT_PROVIDER_CAPABILITIES, type DefaultProviderCapability } from '../providers/kinds';
 
 const photoCategoryEnum = z.enum([
   'vehicle_photos',
@@ -46,11 +48,11 @@ export const backupConfigSchema = z.object({
 });
 
 export const providerDefaultsSchema = z
-  .object({
-    'ai.llm': z.string().max(64).nullable(),
-    'ai.vision': z.string().max(64).nullable(),
-    geo: z.string().max(64).nullable(),
-  })
+  .object(
+    Object.fromEntries(
+      DEFAULT_PROVIDER_CAPABILITIES.map((capability) => [capability, z.string().max(64).nullable()])
+    ) as Record<DefaultProviderCapability, z.ZodNullable<z.ZodString>>
+  )
   .partial()
   .strict();
 
@@ -64,6 +66,26 @@ export function isKnownRegion(code: string): boolean {
 }
 
 export const communityRegionSchema = z.string().refine(isKnownRegion, 'Unknown region code');
+
+export const checkinSettingsSchema = z
+  .object({
+    intervalMin: z
+      .number()
+      .int()
+      .min(CHECKIN_LIMITS.intervalMin.min)
+      .max(CHECKIN_LIMITS.intervalMin.max),
+    distanceM: z.number().int().min(CHECKIN_LIMITS.distanceM.min).max(CHECKIN_LIMITS.distanceM.max),
+    wakeLock: z.boolean(),
+  })
+  .partial()
+  .strict();
+
+export function mergeCheckinSettings(
+  existing: Partial<CheckinSettings> | null | undefined,
+  incoming: z.infer<typeof checkinSettingsSchema>
+): CheckinSettings {
+  return { ...DEFAULT_CHECKIN_SETTINGS, ...existing, ...incoming };
+}
 
 export type StorageConfigUpdate = z.infer<typeof storageConfigSchema>;
 export type BackupConfigUpdate = z.infer<typeof backupConfigSchema>;

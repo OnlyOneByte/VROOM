@@ -1,0 +1,1 @@
+ALTER TABLE `user_preferences` ADD `checkin_settings` text DEFAULT '{"intervalMin":5,"distanceM":1000,"wakeLock":false}' NOT NULL;

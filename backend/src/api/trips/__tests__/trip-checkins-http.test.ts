@@ -10,6 +10,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { type Members, seedCar, seedMembers } from '../../../test-helpers/members';
+import { coarsenE6 } from '../../location/point';
 import { activityTracker } from '../../sync/activity-tracker';
 
 const CAR = 'checkin-car';
@@ -108,6 +109,19 @@ describe('check-ins on a trip in progress', () => {
     ]);
   });
 
+  test('a full batch is saved in one request, rounded like the rest of the app', async () => {
+    await locationOn(ctx.authed, { locationPrecision: 'city' });
+    const draft = await ok<Draft>(start(ctx.authed), 201);
+    const lats = Array.from({ length: 200 }, (_, i) => -33_850_000 - i * 25_000);
+    const points = lats.map((latE6, i) =>
+      point(i + 1, { clientId: `b${i}`, latE6, lngE6: 50_000 })
+    );
+    expect(await saved(checkIn(ctx.authed, draft.id, points))).toBe(200);
+    const rows = await stored();
+    expect(rows.map((row) => Number(row.lat_e6))).toEqual(lats.map((v) => coarsenE6(v, 'city')));
+    expect(rows.every((row) => row.loc_precision === 'city')).toBe(true);
+  });
+
   test('a client id is checked within its own trip', async () => {
     await locationOn(ctx.authed);
     const first = await ok<Draft>(start(ctx.authed), 201);
@@ -196,6 +210,86 @@ describe('check-ins follow their trip', () => {
     );
     expect(deleted.checkins).toBe(2);
     expect(await stored()).toEqual([]);
+  });
+});
+
+interface Route {
+  points: Record<string, unknown>[];
+  hidden: boolean;
+}
+
+const routeOf = (by: RequestFn, id: string, vehicleId = CAR) =>
+  by('GET', `/api/v1/trips/${id}/checkins?vehicleId=${vehicleId}`);
+
+async function savedTrip(by: RequestFn): Promise<string> {
+  await locationOn(by);
+  const draft = await ok<Draft>(start(by), 201);
+  await saved(checkIn(by, draft.id, [point(10, { label: 'Toll', note: 'paid' }), point(5)]));
+  return (await ok<SavedTrip>(end(by, draft.id), 201)).id;
+}
+
+describe('the route of a saved trip', () => {
+  test('lists its check-ins in time order without account fields', async () => {
+    const id = await savedTrip(ctx.authed);
+    const route = await ok<Route>(routeOf(ctx.authed, id));
+    expect(route.hidden).toBe(false);
+    expect(route.points.map((p) => [p.kind, p.label])).toEqual([
+      ['auto', null],
+      ['auto', 'Toll'],
+    ]);
+    expect(Object.keys(route.points[0] ?? {}).sort()).toEqual(
+      [
+        'accuracyM',
+        'id',
+        'kind',
+        'label',
+        'latE6',
+        'lngE6',
+        'locPrecision',
+        'note',
+        'recordedAt',
+      ].sort()
+    );
+  });
+
+  test('is hidden from members until the owner lets them see locations', async () => {
+    const id = await savedTrip(ctx.authed);
+    for (const member of [m.editor, m.viewer]) {
+      expect(await ok<Route>(routeOf(member.request, id))).toEqual({ points: [], hidden: true });
+    }
+    const grant = await ctx.authed('PUT', '/api/v1/overrides', {
+      userId: m.viewer.id,
+      scope: 'vehicle',
+      scopeId: CAR,
+      permission: 'vehicle.location.read',
+      effect: 'allow',
+    });
+    expect(grant.status, await grant.clone().text()).toBe(200);
+    expect((await ok<Route>(routeOf(m.viewer.request, id))).points).toHaveLength(2);
+    expect((await ok<Route>(routeOf(m.editor.request, id))).hidden).toBe(true);
+  });
+
+  test('a member sees the route of a trip they drove', async () => {
+    const id = await savedTrip(m.editor.request);
+    expect((await ok<Route>(routeOf(m.editor.request, id))).points).toHaveLength(2);
+    expect((await ok<Route>(routeOf(ctx.authed, id))).points).toHaveLength(2);
+    expect((await ok<Route>(routeOf(m.viewer.request, id))).hidden).toBe(true);
+  });
+
+  test('is refused to anyone else, and only answers for the trip’s own car', async () => {
+    const id = await savedTrip(ctx.authed);
+    expect(await status(routeOf(m.stranger.request, id))).toBe(404);
+    await seedCar(ctx, 'second-car');
+    expect(await status(routeOf(ctx.authed, id, 'second-car'))).toBe(404);
+    expect(await status(routeOf(ctx.authed, 'no-such-trip'))).toBe(404);
+    await seedCar(ctx, 'stranger-car', m.stranger.id);
+    expect(await status(routeOf(ctx.authed, id, 'stranger-car'))).toBe(404);
+  });
+
+  test('a trip with no check-ins has an empty route', async () => {
+    const draft = await ok<Draft>(start(ctx.authed), 201);
+    const trip = await ok<SavedTrip>(end(ctx.authed, draft.id), 201);
+    expect(await ok<Route>(routeOf(ctx.authed, trip.id))).toEqual({ points: [], hidden: false });
   });
 });
 

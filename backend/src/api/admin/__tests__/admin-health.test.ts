@@ -66,6 +66,7 @@ describe('server health', () => {
       'session_cleanup',
       'photo_sync',
       'community_stats',
+      'community_collector',
     ]);
     expect(data.jobs[0]).toMatchObject({ running: true, lastOk: true });
     expect(data.jobs[0]?.lastRunAt).not.toBeNull();

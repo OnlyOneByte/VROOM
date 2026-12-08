@@ -37,7 +37,9 @@ import { updatePreferencesWithCurrency } from './repository';
 import {
   type BackupConfigUpdate,
   backupConfigSchema,
+  checkinSettingsSchema,
   communityRegionSchema,
+  mergeCheckinSettings,
   providerDefaultsSchema,
   type StorageConfigUpdate,
   storageConfigSchema,
@@ -219,8 +221,10 @@ const updateSettingsSchema = baseSettingsSchema
     providerDefaults: true,
     communityStatsConsentedAt: true,
     locationConsentedAt: true,
+    checkinSettings: true,
   })
   .extend({
+    checkinSettings: checkinSettingsSchema.optional(),
     unitPreferences: partialUnitPreferencesSchema.optional(),
     storageConfig: storageConfigSchema.optional(),
     backupConfig: backupConfigSchema.optional(),
@@ -276,6 +280,7 @@ routes.put('/', authorize(ownAccount), async (c) => {
     providerDefaults,
     communityStatsOptIn,
     locationEnabled,
+    checkinSettings,
     ...restUpdates
   } = updates;
   const mergedUnitPreferences = mergeUnitPreferences(
@@ -305,6 +310,9 @@ routes.put('/', authorize(ownAccount), async (c) => {
     ),
     ...(mergedUnitPreferences && { unitPreferences: mergedUnitPreferences }),
     ...(mergedStorageConfig && { storageConfig: mergedStorageConfig }),
+    ...(checkinSettings && {
+      checkinSettings: mergeCheckinSettings(existingSettings.checkinSettings, checkinSettings),
+    }),
     ...consentUpdate(existingSettings, communityStatsOptIn),
     ...locationConsentUpdate(existingSettings, locationEnabled),
   };

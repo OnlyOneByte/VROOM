@@ -23,6 +23,27 @@ function filled(over: Partial<ExpenseFormData> = {}): ExpenseFormData {
 	};
 }
 
+describe('buildExpenseData after a location delete', () => {
+	const pinned = filled({
+		point: { latE6: 1, lngE6: 2, accuracyM: 5 },
+		pointPrecision: 'exact',
+		pointEdited: true
+	});
+
+	test('drops the point but keeps the place name when place names were kept', () => {
+		const data = buildExpenseData(pinned, { ...CTX, cleared: { labels: false } });
+		expect(data).not.toHaveProperty('latE6');
+		expect(data).not.toHaveProperty('locPrecision');
+		expect(data.location).toBe('Main St');
+	});
+
+	test('drops the place name too when the delete included place names', () => {
+		const data = buildExpenseData(pinned, { ...CTX, cleared: { labels: true } });
+		expect(data).not.toHaveProperty('latE6');
+		expect(data.location).toBeUndefined();
+	});
+});
+
 describe('buildExpenseData', () => {
 	test('parses numeric text fields and carries the entry through', () => {
 		expect(buildExpenseData(filled(), CTX)).toEqual({

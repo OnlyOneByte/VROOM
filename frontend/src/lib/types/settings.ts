@@ -1,3 +1,5 @@
+import type { FormCapability } from '#lib/stores/provider-catalog.svelte.ts';
+
 export type VolumeUnit = 'gallons_us' | 'gallons_uk' | 'liters';
 export type ChargeUnit = 'kwh';
 export type DistanceUnit = 'miles' | 'kilometers';
@@ -134,7 +136,7 @@ export interface UserSettings {
 	lastSyncDate?: string;
 	storageConfig?: StorageConfig;
 	backupConfig?: BackupConfig;
-	providerDefaults?: Partial<Record<'ai.llm' | 'ai.vision' | 'geo', string | null>>;
+	providerDefaults?: Partial<Record<FormCapability, string | null>>;
 	communityStatsOptIn?: boolean;
 	communityStatsConsentedAt?: string | null;
 	communityRegion?: string | null;
@@ -145,14 +147,24 @@ export interface UserSettings {
 	locationConsentedAt?: string | null;
 	locationPrecision?: LocationPrecision;
 	locationAutoTag?: boolean;
+	checkinSettings?: CheckinSettings;
 	createdAt: string;
 	updatedAt: string;
 }
 
 export type LocationPrecision = 'exact' | 'approx' | 'city';
 
+export interface CheckinSettings {
+	intervalMin: number;
+	distanceM: number;
+	wakeLock: boolean;
+}
+
 export type LocationSettingsUpdate = Partial<
-	Pick<UserSettings, 'locationEnabled' | 'locationPrecision' | 'locationAutoTag'>
+	Pick<
+		UserSettings,
+		'locationEnabled' | 'locationPrecision' | 'locationAutoTag' | 'checkinSettings'
+	>
 >;
 
 export type CommunityStatsMode = 'off' | 'local';

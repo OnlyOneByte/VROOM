@@ -11,13 +11,27 @@ import {
 } from '#lib/utils/error-handling.ts';
 import type { PendingRowState } from '#lib/utils/sync/pending-rows.ts';
 import { UNDO_WINDOW_MS } from '#lib/utils/pending-deletes.svelte.ts';
+import { authStore } from '#lib/stores/auth.svelte.ts';
+import { clearedSinceFormOpened } from '#lib/location/location-cleared.ts';
 
 type EditPayload = Parameters<typeof expenseApi.updateExpense>[1];
+
+function withoutClearedLocation(payload: EditPayload, openedAt: number): EditPayload {
+	const cleared = clearedSinceFormOpened(authStore.user?.id, openedAt);
+	if (!cleared) return payload;
+	const next = { ...payload };
+	delete next.latE6;
+	delete next.lngE6;
+	delete next.locPrecision;
+	if (cleared.labels) delete next.location;
+	return next;
+}
 
 interface PendingEdit {
 	before: Expense;
 	after: Expense;
 	payload: EditPayload;
+	openedAt: number;
 	status: 'saving' | 'saved' | 'failed' | 'conflict';
 	error?: string;
 	seq: number;
@@ -201,9 +215,9 @@ async function put(id: string, seq: number, payload: EditPayload): Promise<void>
 function send(id: string): void {
 	const entry = edits.get(id);
 	if (!entry) return;
-	const { seq, payload } = entry;
+	const { seq, payload, openedAt } = entry;
 	const previous = inFlight.get(id) ?? Promise.resolve();
-	const next = previous.then(() => put(id, seq, payload));
+	const next = previous.then(() => put(id, seq, withoutClearedLocation(payload, openedAt)));
 	inFlight.set(id, next);
 	void next.finally(() => {
 		if (inFlight.get(id) === next) inFlight.delete(id);
@@ -216,10 +230,11 @@ export function scheduleEdit(
 	payload: EditPayload,
 	toast: { message: string; description?: string | undefined } = {
 		message: 'Expense updated successfully'
-	}
+	},
+	openedAt = Date.now()
 ): void {
 	noteVersion(before.id, before.updatedAt);
-	edits.set(before.id, { before, after, payload, status: 'saving', seq: ++nextSeq });
+	edits.set(before.id, { before, after, payload, openedAt, status: 'saving', seq: ++nextSeq });
 	appStore.addNotification({
 		type: 'success',
 		...toast,
@@ -265,6 +280,7 @@ export function undoEdit(id: string): void {
 		before: entry.before,
 		after: entry.before,
 		payload: restorePayload(entry),
+		openedAt: entry.openedAt,
 		status: 'saving',
 		seq: ++nextSeq,
 		undo: true,

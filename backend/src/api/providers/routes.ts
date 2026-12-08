@@ -21,26 +21,19 @@ import {
 } from '../../utils/outbound-url';
 import { consumePending, getPendingEmail } from '../../utils/pending-credentials';
 import { commonSchemas, zValidator } from '../../utils/validation';
-import { SIGN_IN_PROVIDERS } from '../auth/providers/registry';
-import { IMPORT_PROVIDERS } from '../expenses/import-mapping-presets';
 import {
   type AnyProviderDescriptor,
   assertSecretsReentered,
-  toCatalogEntries,
   validateProviderConfig,
   validateProviderSecrets,
   withoutServerState,
 } from './descriptor';
-import { GEO_PROVIDERS } from './domains/geo/registry';
-import { LLM_PROVIDERS } from './domains/llm/registry';
 import {
-  STORAGE_PROVIDERS,
   type StorageProviderDescriptor,
-  storageCatalog,
   storageProviderDescriptor,
 } from './domains/storage/registry';
 import { CATEGORY_TO_ENTITY_TYPES, ENTITY_TO_CATEGORY } from './domains/storage/storage-provider';
-import { BUILTIN_VISION_PROVIDERS, VISION_PROVIDERS } from './domains/vlm/registry';
+import { kindOfDomain, PROVIDER_DOMAINS } from './kinds';
 import {
   checkProviderHealth,
   type HealthResult,
@@ -48,6 +41,7 @@ import {
   healthFailure,
   recordProviderHealth,
 } from './provider-status';
+import { providerCatalog, userRowDescriptors } from './registries';
 
 function isPhotoCategory(value: string): value is PhotoCategory {
   return (PHOTO_CATEGORIES as readonly string[]).includes(value);
@@ -121,32 +115,18 @@ routes.get('/pending/:nonce', authorize(ownAccount), async (c) => {
   return c.json({ success: true, data: { email } });
 });
 
-const PROVIDERS_BY_DOMAIN: Record<string, Record<string, AnyProviderDescriptor>> = {
-  storage: STORAGE_PROVIDERS,
-  llm: LLM_PROVIDERS,
-  vlm: VISION_PROVIDERS,
-  geo: GEO_PROVIDERS,
-};
-const DOMAIN_LABELS: Record<string, string> = {
-  storage: 'Storage',
-  llm: 'LLM',
-  vlm: 'VLM',
-  geo: 'Geocoder',
-};
-const PROVIDER_DOMAINS = ['storage', 'auth', 'llm', 'vlm', 'geo'] as const;
-
 function providerDescriptor(
   domain: string,
   providerType: string
 ): AnyProviderDescriptor | undefined {
-  const table = Object.hasOwn(PROVIDERS_BY_DOMAIN, domain)
-    ? PROVIDERS_BY_DOMAIN[domain]
-    : undefined;
+  const table = userRowDescriptors(domain);
   return table && Object.hasOwn(table, providerType) ? table[providerType] : undefined;
 }
 
+const domainLabel = (domain: string) => kindOfDomain(domain)?.label ?? domain;
+
 function creatableProviderTypes(domain: string): string[] {
-  return Object.entries(PROVIDERS_BY_DOMAIN[domain] ?? {})
+  return Object.entries(userRowDescriptors(domain) ?? {})
     .filter(([, descriptor]) => descriptor.availability() !== 'hidden')
     .map(([id]) => id);
 }
@@ -183,15 +163,7 @@ function defaultCategorySettings(
 routes.get('/catalog', authorize(ownAccount), (c) =>
   c.json({
     success: true,
-    data: [
-      ...storageCatalog(),
-      ...toCatalogEntries(LLM_PROVIDERS),
-      ...toCatalogEntries(VISION_PROVIDERS),
-      ...toCatalogEntries(BUILTIN_VISION_PROVIDERS),
-      ...toCatalogEntries(GEO_PROVIDERS),
-      ...toCatalogEntries(SIGN_IN_PROVIDERS),
-      ...toCatalogEntries(IMPORT_PROVIDERS),
-    ],
+    data: providerCatalog(),
   })
 );
 
@@ -245,26 +217,20 @@ function resolveProviderCredentials(
       resolvedConfig: { ...(config ?? {}), accountEmail: pending.email },
     };
   }
-  validateProviderSecrets(descriptor, DOMAIN_LABELS[domain] ?? domain, credentials);
+  validateProviderSecrets(descriptor, domainLabel(domain), credentials);
   return {
     encryptedCredentials: encrypt(JSON.stringify(credentials), { rowId, userId, domain }),
     resolvedConfig: config,
   };
 }
 
-const TARGET_FIELD_LABELS: Record<string, [field: string, label: string]> = {
-  storage: ['endpoint', 'S3 endpoint'],
-  llm: ['baseUrl', 'LLM base URL'],
-  vlm: ['baseUrl', 'VLM base URL'],
-  geo: ['baseUrl', 'Geocoder base URL'],
-};
-
 async function assertOwnerMayReach(
   ownerId: string,
   domain: string,
   config: Record<string, unknown> | null | undefined
 ): Promise<void> {
-  const entry = TARGET_FIELD_LABELS[domain];
+  const kind = kindOfDomain(domain);
+  const entry = kind && 'target' in kind ? kind.target : undefined;
   const target = entry ? config?.[entry[0]] : undefined;
   if (entry && typeof target === 'string') {
     const policy = await privateEndpointPolicyFor(ownerId);
@@ -425,11 +391,7 @@ routes.put(
     }
     if (body.credentials !== undefined) {
       if (descriptor) {
-        validateProviderSecrets(
-          descriptor,
-          DOMAIN_LABELS[existing.domain] ?? existing.domain,
-          body.credentials
-        );
+        validateProviderSecrets(descriptor, domainLabel(existing.domain), body.credentials);
       }
       updates.credentials = encrypt(JSON.stringify(body.credentials), {
         rowId: existing.id,

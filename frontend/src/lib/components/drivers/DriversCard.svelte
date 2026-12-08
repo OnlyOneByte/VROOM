@@ -10,7 +10,7 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { driverApi } from '#lib/services/driver-api.ts';
 	import type { DistanceUnit, DriverStats } from '#lib/types/index.ts';
-	import { driverColor } from '#lib/utils/driver-helpers.ts';
+	import { driverColor, type CardPhase } from '#lib/utils/driver-helpers.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { formatCurrency, formatNumber } from '#lib/utils/formatters.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
@@ -22,6 +22,7 @@
 		to: Date;
 		description?: string;
 		hiddenMessage?: string;
+		phase?: CardPhase;
 	}
 
 	let {
@@ -30,14 +31,14 @@
 		from,
 		to,
 		description = 'Last 30 days',
-		hiddenMessage
+		hiddenMessage,
+		phase = $bindable('loading')
 	}: Props = $props();
 
 	let fromTime = $derived(from.getTime());
 	let toTime = $derived(to.getTime());
 
 	let stats = $state<DriverStats | null>(null);
-	let phase = $state<'loading' | 'ready' | 'hidden' | 'error'>('loading');
 	let loadError = $state('');
 	let unit = $derived(getDistanceUnitLabel(distanceUnit, true));
 	let shown = $derived((stats?.drivers ?? []).filter(d => d.distance.total > 0));

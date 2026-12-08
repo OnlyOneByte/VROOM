@@ -15,6 +15,7 @@ import {
   useStoredPrivateAllowlist,
 } from '../../utils/outbound-url';
 import { type AuditEntry, auditRow, recordAudit } from '../audit/audit-log';
+import { checkCollectorTarget } from '../community/collector-payload';
 
 const SETTINGS_ROW = 1;
 
@@ -22,18 +23,32 @@ export type CommunityStatsMode = 'off' | 'local';
 
 export interface ServerFeatures {
   communityStats: { mode: CommunityStatsMode; locked: boolean };
+  communityCollector: { enabled: boolean; url: string | null };
   demoGarage: { enabled: boolean; locked: boolean };
 }
 
 export type ServerFeatureChange = {
   communityStats?: CommunityStatsMode;
+  communityCollector?: boolean;
+  communityCollectorUrl?: string | null;
   demoGarage?: boolean;
 };
 
-let stored: { communityStatsMode: CommunityStatsMode | null; demoGarage: boolean | null } = {
+interface StoredFeatures {
+  communityStatsMode: CommunityStatsMode | null;
+  communityCollectorEnabled: boolean;
+  communityCollectorUrl: string | null;
+  demoGarage: boolean | null;
+}
+
+const NOTHING_STORED: StoredFeatures = {
   communityStatsMode: null,
+  communityCollectorEnabled: false,
+  communityCollectorUrl: null,
   demoGarage: null,
 };
+
+let stored: StoredFeatures = { ...NOTHING_STORED };
 
 function asMode(value: string | null | undefined): CommunityStatsMode | null {
   return value === 'off' || value === 'local' ? value : null;
@@ -45,12 +60,16 @@ export async function loadServerFeatures(db: AsyncHandle): Promise<void> {
       communityStatsMode: serverSettings.communityStatsMode,
       demoGarage: serverSettings.demoGarage,
       privateNetworkAllowlist: serverSettings.privateNetworkAllowlist,
+      communityCollectorEnabled: serverSettings.communityCollectorEnabled,
+      communityCollectorUrl: serverSettings.communityCollectorUrl,
     })
     .from(serverSettings)
     .where(eq(serverSettings.id, SETTINGS_ROW))
     .then(firstRow);
   stored = {
     communityStatsMode: asMode(row?.communityStatsMode),
+    communityCollectorEnabled: row?.communityCollectorEnabled === true,
+    communityCollectorUrl: row?.communityCollectorUrl ?? null,
     demoGarage: row?.demoGarage ?? null,
   };
   const allowlist = row?.privateNetworkAllowlist;
@@ -58,7 +77,7 @@ export async function loadServerFeatures(db: AsyncHandle): Promise<void> {
 }
 
 export function forgetServerFeaturesForTests(): void {
-  stored = { communityStatsMode: null, demoGarage: null };
+  stored = { ...NOTHING_STORED };
   useStoredPrivateAllowlist(null);
 }
 
@@ -176,26 +195,83 @@ export function demoGarageEnabled(): boolean {
   return stored.demoGarage ?? CONFIG.demo.enabled;
 }
 
+export function communityCollectorTarget(): string | null {
+  if (communityStatsMode() !== 'local' || !stored.communityCollectorEnabled) return null;
+  return stored.communityCollectorUrl;
+}
+
 export function serverFeatures(): ServerFeatures {
   return {
     communityStats: { mode: communityStatsMode(), locked: CONFIG.communityStats.modeLocked },
+    communityCollector: {
+      enabled: stored.communityCollectorEnabled,
+      url: stored.communityCollectorUrl,
+    },
     demoGarage: { enabled: demoGarageEnabled(), locked: CONFIG.demo.locked },
   };
 }
 
-export async function saveServerFeatures(
-  db: AsyncHandle,
+async function normalizedCollectorChange(
   change: ServerFeatureChange,
   actorId: string
 ): Promise<ServerFeatureChange> {
-  if (change.communityStats !== undefined && CONFIG.communityStats.modeLocked) {
+  if (change.communityCollectorUrl === undefined || change.communityCollectorUrl === null) {
+    return change;
+  }
+  return {
+    ...change,
+    communityCollectorUrl: await checkCollectorTarget(change.communityCollectorUrl, actorId),
+  };
+}
+
+function assertCollectorReady(change: ServerFeatureChange): void {
+  const enabled = change.communityCollector ?? stored.communityCollectorEnabled;
+  if (!enabled) return;
+  const url =
+    change.communityCollectorUrl === undefined
+      ? stored.communityCollectorUrl
+      : change.communityCollectorUrl;
+  if (!url) throw new ValidationError('Add the community collector address first');
+  if (
+    change.communityCollector === true &&
+    (change.communityStats ?? communityStatsMode()) !== 'local'
+  ) {
+    throw new ValidationError('Turn on community stats before sharing them with a collector');
+  }
+}
+
+function collectorChanges(change: ServerFeatureChange): ServerFeatureChange {
+  const applied: ServerFeatureChange = {};
+  if (
+    change.communityCollector !== undefined &&
+    change.communityCollector !== stored.communityCollectorEnabled
+  ) {
+    applied.communityCollector = change.communityCollector;
+  }
+  if (
+    change.communityCollectorUrl !== undefined &&
+    change.communityCollectorUrl !== stored.communityCollectorUrl
+  ) {
+    applied.communityCollectorUrl = change.communityCollectorUrl;
+  }
+  return applied;
+}
+
+export async function saveServerFeatures(
+  db: AsyncHandle,
+  requested: ServerFeatureChange,
+  actorId: string
+): Promise<ServerFeatureChange> {
+  if (requested.communityStats !== undefined && CONFIG.communityStats.modeLocked) {
     throw new ConflictError('Community stats are set by COMMUNITY_STATS on the server');
   }
-  if (change.demoGarage !== undefined && CONFIG.demo.locked) {
+  if (requested.demoGarage !== undefined && CONFIG.demo.locked) {
     throw new ConflictError('The demo garage is set by DEMO_MODE on the server');
   }
+  const change = await normalizedCollectorChange(requested, actorId);
   return oneAtATime(async () => {
-    const applied: ServerFeatureChange = {};
+    assertCollectorReady(change);
+    const applied: ServerFeatureChange = collectorChanges(change);
     if (change.communityStats !== undefined && change.communityStats !== communityStatsMode()) {
       applied.communityStats = change.communityStats;
     }
@@ -203,28 +279,44 @@ export async function saveServerFeatures(
       applied.demoGarage = change.demoGarage;
     }
     if (Object.keys(applied).length === 0) return applied;
-    await writeSettingsWithAudit(
-      db,
-      {
-        ...(applied.communityStats !== undefined && {
-          communityStatsMode: applied.communityStats,
-        }),
-        ...(applied.demoGarage !== undefined && { demoGarage: applied.demoGarage }),
+    await writeSettingsWithAudit(db, settingsColumns(applied, actorId), {
+      action: 'server.features_changed',
+      actorUserId: actorId,
+      targetType: 'server',
+      targetId: null,
+      details: {
+        communityStats: applied.communityStats,
+        demoGarage: applied.demoGarage,
+        communityCollector: applied.communityCollector,
+        communityCollectorUrlChanged: applied.communityCollectorUrl !== undefined || undefined,
       },
-      {
-        action: 'server.features_changed',
-        actorUserId: actorId,
-        targetType: 'server',
-        targetId: null,
-        details: applied,
-      }
-    );
+    });
     rememberServerFeatures(applied);
     return applied;
   });
 }
 
+function settingsColumns(applied: ServerFeatureChange, actorId: string): SettingsChange {
+  return {
+    ...(applied.communityStats !== undefined && { communityStatsMode: applied.communityStats }),
+    ...(applied.demoGarage !== undefined && { demoGarage: applied.demoGarage }),
+    ...(applied.communityCollector !== undefined && {
+      communityCollectorEnabled: applied.communityCollector,
+    }),
+    ...(applied.communityCollectorUrl !== undefined && {
+      communityCollectorUrl: applied.communityCollectorUrl,
+      communityCollectorUrlBy: applied.communityCollectorUrl === null ? null : actorId,
+    }),
+  };
+}
+
 function rememberServerFeatures(applied: ServerFeatureChange): void {
   if (applied.communityStats !== undefined) stored.communityStatsMode = applied.communityStats;
   if (applied.demoGarage !== undefined) stored.demoGarage = applied.demoGarage;
+  if (applied.communityCollector !== undefined) {
+    stored.communityCollectorEnabled = applied.communityCollector;
+  }
+  if (applied.communityCollectorUrl !== undefined) {
+    stored.communityCollectorUrl = applied.communityCollectorUrl;
+  }
 }

@@ -8,7 +8,11 @@ export const JOB_LABELS: Record<string, { name: string; what: string }> = {
 	reminders: { name: 'Reminders', what: 'Sends due reminders and adds recurring expenses' },
 	session_cleanup: { name: 'Session cleanup', what: 'Removes expired sign-ins and old activity' },
 	photo_sync: { name: 'Photo sync', what: 'Copies photos to connected storage' },
-	community_stats: { name: 'Community stats', what: 'Refreshes the anonymous cost comparisons' }
+	community_stats: { name: 'Community stats', what: 'Refreshes the anonymous cost comparisons' },
+	community_collector: {
+		name: 'Community collector',
+		what: 'Shares the published comparisons and fetches the figures from other servers'
+	}
 };
 
 const DOMAIN_LABELS: Record<string, string> = {

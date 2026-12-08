@@ -55,8 +55,16 @@ export interface GeoCatalogEntry extends CatalogEntryBase {
 	features: { attribution: string; minIntervalMs: number };
 }
 
-export type FormCapability = ModelCapability | 'geo';
 export type FormCatalogEntry = ModelCatalogEntry | GeoCatalogEntry;
+export type FormCapability = FormCatalogEntry['capability'];
+
+export const FORM_KIND_DOMAINS = {
+	'ai.vision': 'vlm',
+	'ai.llm': 'llm',
+	geo: 'geo'
+} as const satisfies Record<FormCapability, string>;
+
+export type FormDomain = (typeof FORM_KIND_DOMAINS)[FormCapability];
 
 export interface AuthCatalogEntry extends CatalogEntryBase {
 	capability: 'auth';

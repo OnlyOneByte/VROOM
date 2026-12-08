@@ -34,6 +34,7 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import type { LocationFix } from '#lib/location/position.ts';
+	import { clearedSinceFormOpened } from '#lib/location/location-cleared.ts';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -47,6 +48,7 @@
 	);
 	let point = $state<LocationFix | null>(null);
 	let pointEdited = $state(false);
+	const openedAt = Date.now();
 	let editsLocation = $state(false);
 	let vehicleId = $derived(data.vehicleId);
 	let entryId = $derived(data.entryId);
@@ -158,7 +160,11 @@
 				recordedAt: dateOnlyToISO(date),
 				note: note || undefined,
 				...(driverId !== entryDriverId && { driverId }),
-				...(pointEdited && { latE6: point?.latE6 ?? null, lngE6: point?.lngE6 ?? null })
+				...(pointEdited &&
+					!clearedSinceFormOpened(authStore.user?.id, openedAt) && {
+						latE6: point?.latE6 ?? null,
+						lngE6: point?.lngE6 ?? null
+					})
 			});
 			await gotoDynamic(returnTo);
 		} catch (e) {

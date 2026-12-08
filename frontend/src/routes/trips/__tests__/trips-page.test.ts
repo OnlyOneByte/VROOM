@@ -19,6 +19,13 @@ vi.mock('#lib/components/trips/TripForm.svelte', () => ({
 	}
 }));
 
+let detailProps: Record<string, unknown> = {};
+vi.mock('#lib/components/trips/TripDetailSheet.svelte', () => ({
+	default: (_anchor: unknown, props: Record<string, unknown>) => {
+		detailProps = props;
+	}
+}));
+
 const list = vi.fn<(filters?: TripListFilters) => Promise<PaginatedResponse<Trip>>>();
 const getSummary = vi.fn<() => Promise<TripSummary>>();
 const deleteTrip = vi.fn<(id: string, keepOdometer?: boolean) => Promise<void>>();
@@ -118,6 +125,7 @@ let notify: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
 	vi.clearAllMocks();
 	formProps = {};
+	detailProps = {};
 	list.mockResolvedValue(tripPage([]));
 	getSummary.mockResolvedValue(SUMMARY);
 	getVehicles.mockResolvedValue([CAMRY, CIVIC]);
@@ -126,6 +134,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.useRealTimers();
 	cleanup();
 	notify.mockRestore();
 });
@@ -420,6 +429,27 @@ describe('trips page list', () => {
 		await settle();
 		expect(list).toHaveBeenCalledTimes(2);
 	});
+
+	test('the form is told when the trips it edits were fetched', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		const fetchedAt = new Date('2026-03-01T10:00:00Z').getTime();
+		vi.setSystemTime(fetchedAt);
+		list.mockImplementation(async () => {
+			vi.setSystemTime(Date.now() + 5000);
+			return tripPage([trip({ id: 't9' })]);
+		});
+		render(Page);
+		await settle();
+		vi.setSystemTime(fetchedAt + 60_000);
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit trip' }));
+		await waitFor(() => expect(formProps['open']).toBe(true));
+		expect(formProps['listedAt']).toBe(fetchedAt);
+
+		vi.setSystemTime(fetchedAt + 120_000);
+		(formProps['onSaved'] as () => void)();
+		await settle();
+		expect(formProps['listedAt']).toBe(fetchedAt + 120_000);
+	});
 });
 
 describe('trips page delete', () => {
@@ -545,6 +575,31 @@ describe('trips on cars shared with you', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Log trip' }));
 		await waitFor(() => expect(formProps['open']).toBe(true));
 		expect((formProps['vehicles'] as Vehicle[]).map(v => v.id)).toEqual(['v1']);
+	});
+
+	test('the route name opens the trip detail, with expenses only where you can read them', async () => {
+		getVehicles.mockResolvedValue([CAMRY, SHARED_VIEW]);
+		list.mockResolvedValue(
+			tripPage([
+				trip({ id: 't1', startLocation: 'Home', endLocation: 'Office' }),
+				trip({ id: 't9', vehicleId: 'v9', startLocation: 'School' })
+			])
+		);
+		render(Page);
+		await settle();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Home → Office' }));
+		await waitFor(() => expect(detailProps['open']).toBe(true));
+		expect(detailProps).toMatchObject({
+			vehicleName: 'Daily',
+			seesExpenses: true,
+			distanceUnit: 'miles'
+		});
+		expect((detailProps['trip'] as Trip).id).toBe('t1');
+
+		await fireEvent.click(screen.getByRole('button', { name: 'School → —' }));
+		await waitFor(() => expect((detailProps['trip'] as Trip).id).toBe('t9'));
+		expect(detailProps).toMatchObject({ vehicleName: 'Family van', seesExpenses: false });
 	});
 
 	test('with only view access there is nothing to log a trip on', async () => {

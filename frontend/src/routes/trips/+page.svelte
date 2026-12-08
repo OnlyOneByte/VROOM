@@ -3,6 +3,7 @@
 	import { canOnVehicle } from '#lib/utils/vehicle-rules.ts';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { onMount } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { loadBackTo } from '#lib/utils/scroll-restore.ts';
@@ -41,6 +42,7 @@
 	let isLoading = $state(true);
 	let loadError = $state<string | null>(null);
 	let trips = $state<Trip[]>([]);
+	let listedAt = $state(0);
 	let vehicles = $state<Vehicle[]>([]);
 	let summary = $state<TripSummary | null>(null);
 	let totalCount = $state(0);
@@ -101,6 +103,26 @@
 		});
 	}
 
+	const tripDetail = lazyChunk(
+		() => import('#lib/components/trips/TripDetailSheet.svelte'),
+		"Couldn't open the trip"
+	);
+	const wide = new MediaQuery('min-width: 40rem');
+	let detailTrip = $state<Trip | null>(null);
+	let detailOpen = $state(false);
+
+	function openDetail(trip: Trip) {
+		tripDetail.open(() => {
+			detailTrip = trip;
+			detailOpen = true;
+		});
+	}
+
+	const seesExpenses = (vehicleId: string): boolean => {
+		const vehicle = vehicles.find(v => v.id === vehicleId);
+		return vehicle ? canOnVehicle(vehicle, 'vehicle.expense.read') : false;
+	};
+
 	const openCreate = () => openForm(null);
 	const openEdit = (trip: Trip) => openForm(trip);
 
@@ -152,6 +174,7 @@
 		generation++;
 		isLoading = true;
 		loadError = null;
+		const startedAt = Date.now();
 		try {
 			const [tripPage, vehicleList, tripSummary] = await Promise.all([
 				tripApi.list({ limit: 100 }),
@@ -159,6 +182,7 @@
 				tripApi.getSummary()
 			]);
 			trips = tripPage.data;
+			listedAt = startedAt;
 			totalCount = tripPage.pagination.totalCount;
 			vehicles = vehicleList;
 			summary = tripSummary;
@@ -268,7 +292,13 @@
 {#snippet tripRow(trip: Trip)}
 	<li class="flex items-center gap-3 py-3 sm:gap-4" data-testid="trip-card-{trip.id}">
 		<div class="min-w-0 flex-1 space-y-1">
-			<p class="line-clamp-2 font-semibold break-words">{route(trip)}</p>
+			<button
+				type="button"
+				class="-my-1 flex min-h-10 w-full items-center rounded-sm text-left font-semibold underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				onclick={() => openDetail(trip)}
+			>
+				<span class="line-clamp-2 break-words">{route(trip)}</span>
+			</button>
 			<p class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
 				<Badge variant={trip.purpose === 'business' ? 'info' : 'secondary'}>
 					{capitalize(trip.purpose)}
@@ -408,7 +438,29 @@
 
 	{#if formLoaded}
 		{#await tripForm.promise then { default: TripForm }}
-			<TripForm bind:open={formOpen} vehicles={loggable} trip={editingTrip} onSaved={load} />
+			<TripForm
+				bind:open={formOpen}
+				vehicles={loggable}
+				trip={editingTrip}
+				{listedAt}
+				onSaved={load}
+			/>
+		{:catch}{/await}
+	{/if}
+
+	{#if detailTrip}
+		{#await tripDetail.promise then { default: TripDetailSheet }}
+			<TripDetailSheet
+				bind:open={detailOpen}
+				trip={detailTrip}
+				vehicleName={vehicleNames.get(detailTrip.vehicleId) ?? 'Vehicle'}
+				distanceUnit={(
+					vehicles.find(v => v.id === detailTrip?.vehicleId)?.unitPreferences ??
+					settingsStore.unitPreferences
+				).distanceUnit}
+				seesExpenses={seesExpenses(detailTrip.vehicleId)}
+				side={wide.current ? 'right' : 'bottom'}
+			/>
 		{:catch}{/await}
 	{/if}
 
