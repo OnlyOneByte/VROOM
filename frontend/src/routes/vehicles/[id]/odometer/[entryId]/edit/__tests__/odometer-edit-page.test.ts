@@ -9,7 +9,12 @@ import { ApiError, NetworkError, UNEXPECTED_FAILURE_MESSAGE } from '#lib/utils/e
 type UpdateOdometerRequest = Parameters<typeof odometerApi.update>[1];
 
 const goto = vi.fn((_url: string) => Promise.resolve());
-vi.mock('$app/navigation', () => ({ goto: (url: string) => goto(url) }));
+vi.mock('$app/navigation', () => ({
+	goto: (url: string) => goto(url),
+	beforeNavigate: () => {},
+	afterNavigate: () => {},
+	snapshot: () => {}
+}));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('#lib/components/common/date-picker.svelte', async () => ({
 	default: (await import('../../../__tests__/DatePickerStub.svelte')).default

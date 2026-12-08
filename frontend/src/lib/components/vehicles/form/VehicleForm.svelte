@@ -2,7 +2,7 @@
 	import { focusFirstProblem } from '#lib/utils/focus.ts';
 	import { onMount, untrack } from 'svelte';
 	import { goto, refreshAll } from '$app/navigation';
-	import { keepDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
+	import { keepDraftOnBack, keepEditDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import { resolve } from '$app/paths';
 	import { routes, paramRoutes } from '#lib/routes.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
@@ -245,34 +245,48 @@
 
 	let errors = $state<VehicleFormErrors & FinancingFormErrors>({});
 
+	const vehicleDraft = () => ({
+		vehicle: $state.snapshot(vehicleForm),
+		financing: $state.snapshot(financingForm),
+		ownershipType,
+		trackFuel,
+		trackCharging,
+		units: unitsTouched ? { distanceUnit, volumeUnit, chargeUnit } : null,
+		catalogModelId
+	});
+	function applyVehicleDraft(draft: ReturnType<typeof vehicleDraft>) {
+		vehicleForm = draft.vehicle;
+		catalogModelId = draft.catalogModelId;
+		catalogAnchor = { make: draft.vehicle.make, model: draft.vehicle.model };
+		financingForm = draft.financing;
+		ownershipType = draft.ownershipType;
+		trackFuel = draft.trackFuel;
+		trackCharging = draft.trackCharging;
+		if (draft.units) {
+			unitsTouched = true;
+			({ distanceUnit, volumeUnit, chargeUnit } = draft.units);
+		}
+	}
 	if (untrack(() => !vehicleId)) {
 		keepDraftOnBack({
 			id: 'vehicle-form',
-			capture: () => ({
-				vehicle: $state.snapshot(vehicleForm),
-				financing: $state.snapshot(financingForm),
-				ownershipType,
-				trackFuel,
-				trackCharging,
-				units: unitsTouched ? { distanceUnit, volumeUnit, chargeUnit } : null,
-				catalogModelId
-			}),
+			capture: vehicleDraft,
 			saving: () => isSubmitting,
-			restore: draft => {
-				vehicleForm = draft.vehicle;
-				catalogModelId = draft.catalogModelId;
-				catalogAnchor = { make: draft.vehicle.make, model: draft.vehicle.model };
-				financingForm = draft.financing;
-				ownershipType = draft.ownershipType;
-				trackFuel = draft.trackFuel;
-				trackCharging = draft.trackCharging;
-				if (draft.units) {
-					unitsTouched = true;
-					({ distanceUnit, volumeUnit, chargeUnit } = draft.units);
-				}
-			}
+			restore: applyVehicleDraft
 		});
 	}
+	const vehicleLoaded = untrack(() => !!vehicleId)
+		? keepEditDraftOnBack({
+				id: 'vehicle-edit-form',
+				version: () =>
+					vehicle
+						? `${vehicle.id}@${vehicle.updatedAt}@${vehicle.financing?.updatedAt ?? ''}`
+						: null,
+				capture: vehicleDraft,
+				apply: applyVehicleDraft,
+				saving: () => isSubmitting
+			})
+		: () => {};
 
 	let amortizationPreview = $state<{
 		monthlyPayment: number;
@@ -309,6 +323,7 @@
 			}
 
 			populateForm();
+			vehicleLoaded();
 		} catch (error) {
 			if (error instanceof ApiError && error.statusCode === 404) {
 				appStore.addNotification({ type: 'error', message: 'That vehicle no longer exists.' });

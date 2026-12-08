@@ -7,6 +7,8 @@ import VehicleForm from '../VehicleForm.svelte';
 
 vi.mock('$app/navigation', () => ({
 	snapshot: vi.fn(),
+	beforeNavigate: vi.fn(),
+	afterNavigate: vi.fn(),
 	goto: vi.fn(() => Promise.resolve()),
 	refreshAll: vi.fn(() => Promise.resolve())
 }));

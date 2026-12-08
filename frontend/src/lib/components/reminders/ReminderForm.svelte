@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
 	import { ArrowLeft, LoaderCircle } from '@lucide/svelte';
-	import { keepDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
+	import { keepDraftOnBack, keepEditDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { Textarea } from '#lib/components/ui/textarea/index.ts';
@@ -45,6 +45,33 @@
 
 	onMount(() => trackPendingSave(() => form.isSubmitting));
 
+	const capture = () => $state.snapshot(form.values);
+	function apply(draft: ReturnType<typeof capture>) {
+		const known = new Set(vehicles.map(v => v.id));
+		form.values = {
+			...draft,
+			selectedVehicleIds: draft.selectedVehicleIds.filter(id => known.has(id)),
+			splitAllocations: draft.splitAllocations.filter(split => known.has(split.vehicleId))
+		};
+	}
+	if (untrack(() => !reminder)) {
+		keepDraftOnBack({
+			id: 'reminder-form',
+			capture,
+			saving: () => form.isSubmitting,
+			restore: apply
+		});
+	}
+	const reminderLoaded = untrack(() => !!reminder)
+		? keepEditDraftOnBack({
+				id: 'reminder-edit-form',
+				version: () => (reminder ? `${reminder.reminder.id}@${reminder.reminder.updatedAt}` : null),
+				capture,
+				apply,
+				saving: () => form.isSubmitting
+			})
+		: () => {};
+
 	let lastKey = $state<string | null>(null);
 	$effect(() => {
 		const key = reminder?.reminder.id ?? 'new';
@@ -55,23 +82,8 @@
 			vehicles,
 			reminder ? {} : draftPresetFromQuery(new URLSearchParams(presetQuery), vehicles)
 		);
+		untrack(reminderLoaded);
 	});
-
-	if (untrack(() => !reminder)) {
-		keepDraftOnBack({
-			id: 'reminder-form',
-			capture: () => $state.snapshot(form.values),
-			saving: () => form.isSubmitting,
-			restore: draft => {
-				const known = new Set(vehicles.map(v => v.id));
-				form.values = {
-					...draft,
-					selectedVehicleIds: draft.selectedVehicleIds.filter(id => known.has(id)),
-					splitAllocations: draft.splitAllocations.filter(split => known.has(split.vehicleId))
-				};
-			}
-		});
-	}
 
 	function leave() {
 		void gotoDynamic(returnTo);
