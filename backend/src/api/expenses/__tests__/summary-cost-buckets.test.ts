@@ -77,7 +77,7 @@ describe('GET /expenses/summary cost buckets', () => {
 
     const result = await buckets('?period=30d');
 
-    expect(result).toMatchObject({ ownershipTotal: 300, runningTotal: 305.5 });
+    expect(result).toMatchObject({ ownershipTotal: 380, runningTotal: 225.5 });
     expect(result.previous).toEqual({ ownershipTotal: 750, runningTotal: 40 });
     const byVehicle = Object.fromEntries(result.byVehicle.map((row) => [row.vehicleId, row]));
     expect(byVehicle[camry]).toEqual({
@@ -88,8 +88,8 @@ describe('GET /expenses/summary cost buckets', () => {
     });
     expect(byVehicle[civic]).toEqual({
       vehicleId: civic,
-      ownershipTotal: 0,
-      runningTotal: 110,
+      ownershipTotal: 80,
+      runningTotal: 30,
       previous: { ownershipTotal: 350, runningTotal: 0 },
     });
   });
@@ -99,7 +99,7 @@ describe('GET /expenses/summary cost buckets', () => {
 
     const result = await buckets(`?period=30d&vehicleId=${civic}`);
 
-    expect(result).toMatchObject({ ownershipTotal: 0, runningTotal: 110 });
+    expect(result).toMatchObject({ ownershipTotal: 80, runningTotal: 30 });
     expect(result.previous).toEqual({ ownershipTotal: 350, runningTotal: 0 });
     expect(result.byVehicle.map((row) => row.vehicleId)).toEqual([civic]);
   });
@@ -109,7 +109,7 @@ describe('GET /expenses/summary cost buckets', () => {
 
     const result = await buckets('?period=all');
 
-    expect(result).toMatchObject({ ownershipTotal: 1050, runningTotal: 1344.5, previous: null });
+    expect(result).toMatchObject({ ownershipTotal: 1130, runningTotal: 1264.5, previous: null });
     expect(result.byVehicle.every((row) => row.previous === null)).toBe(true);
   });
 

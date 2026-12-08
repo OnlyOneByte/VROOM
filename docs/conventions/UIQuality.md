@@ -166,7 +166,9 @@ theme family onto one of the four accents. The token table and the role of each 
   chart and badge.
 - **Cost buckets have fixed tokens:** ownership `chart-3`, fuel and charging `chart-1`, upkeep
   `chart-2`, from `COST_BUCKET_COLOR_TOKENS` and `costBucket()` (`utils/cost-bucket`), so a split
-  bar, a vehicle split and Analytics agree. Ownership is every `financial` expense.
+  bar, a vehicle split and Analytics agree. Ownership is every `financial` and `regulatory`
+  expense; `backend/src/shared-cost-groups.json` is the one table every grouping is tested
+  against.
 - **Row icons are neutral** (`bg-muted text-foreground`); a row's category is a word in its meta
   line, not a tint.
 - **A theme is a palette, not a layout.** Theme work changes tokens only. A component never
