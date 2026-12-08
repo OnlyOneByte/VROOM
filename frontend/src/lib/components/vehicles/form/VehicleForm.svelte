@@ -2,7 +2,7 @@
 	import { focusFirstProblem } from '#lib/utils/focus.ts';
 	import { onMount, untrack } from 'svelte';
 	import { goto, refreshAll } from '$app/navigation';
-	import { keepDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
+	import { keepDraftOnBack, keepEditDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import { resolve } from '$app/paths';
 	import { routes, paramRoutes } from '#lib/routes.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
@@ -245,32 +245,44 @@
 
 	let errors = $state<VehicleFormErrors & FinancingFormErrors>({});
 
-	if (untrack(() => !vehicleId)) {
+	const vehicleDraft = () => ({
+		vehicle: $state.snapshot(vehicleForm),
+		financing: $state.snapshot(financingForm),
+		ownershipType,
+		trackFuel,
+		trackCharging,
+		units: unitsTouched ? { distanceUnit, volumeUnit, chargeUnit } : null,
+		catalogModelId
+	});
+	function applyVehicleDraft(draft: ReturnType<typeof vehicleDraft>) {
+		vehicleForm = draft.vehicle;
+		catalogModelId = draft.catalogModelId;
+		catalogAnchor = { make: draft.vehicle.make, model: draft.vehicle.model };
+		financingForm = draft.financing;
+		ownershipType = draft.ownershipType;
+		trackFuel = draft.trackFuel;
+		trackCharging = draft.trackCharging;
+		if (draft.units) {
+			unitsTouched = true;
+			({ distanceUnit, volumeUnit, chargeUnit } = draft.units);
+		}
+	}
+	const saving = () => isSubmitting;
+	let vehicleLoaded = () => {};
+	if (untrack(() => vehicleId)) {
+		vehicleLoaded = keepEditDraftOnBack({
+			id: 'vehicle-edit-form',
+			version: () => vehicle && `${vehicle.updatedAt}@${vehicle.financing?.updatedAt}`,
+			capture: vehicleDraft,
+			apply: applyVehicleDraft,
+			saving
+		});
+	} else {
 		keepDraftOnBack({
 			id: 'vehicle-form',
-			capture: () => ({
-				vehicle: $state.snapshot(vehicleForm),
-				financing: $state.snapshot(financingForm),
-				ownershipType,
-				trackFuel,
-				trackCharging,
-				units: unitsTouched ? { distanceUnit, volumeUnit, chargeUnit } : null,
-				catalogModelId
-			}),
-			saving: () => isSubmitting,
-			restore: draft => {
-				vehicleForm = draft.vehicle;
-				catalogModelId = draft.catalogModelId;
-				catalogAnchor = { make: draft.vehicle.make, model: draft.vehicle.model };
-				financingForm = draft.financing;
-				ownershipType = draft.ownershipType;
-				trackFuel = draft.trackFuel;
-				trackCharging = draft.trackCharging;
-				if (draft.units) {
-					unitsTouched = true;
-					({ distanceUnit, volumeUnit, chargeUnit } = draft.units);
-				}
-			}
+			capture: vehicleDraft,
+			saving,
+			restore: applyVehicleDraft
 		});
 	}
 
@@ -309,6 +321,7 @@
 			}
 
 			populateForm();
+			vehicleLoaded();
 		} catch (error) {
 			if (error instanceof ApiError && error.statusCode === 404) {
 				appStore.addNotification({ type: 'error', message: 'That vehicle no longer exists.' });
@@ -343,20 +356,13 @@
 		trackCharging = vehicle.trackCharging;
 
 		if (vehicle.unitPreferences) {
-			distanceUnit = vehicle.unitPreferences.distanceUnit;
-			volumeUnit = vehicle.unitPreferences.volumeUnit;
-			chargeUnit = vehicle.unitPreferences.chargeUnit;
+			({ distanceUnit, volumeUnit, chargeUnit } = vehicle.unitPreferences);
 			unitsTouched = true;
 		}
 
 		if (vehicle.financing?.isActive) {
-			if (vehicle.financing.financingType === 'loan') {
-				ownershipType = 'finance';
-			} else if (vehicle.financing.financingType === 'lease') {
-				ownershipType = 'lease';
-			} else {
-				ownershipType = 'own';
-			}
+			const type = vehicle.financing.financingType;
+			ownershipType = type === 'loan' ? 'finance' : type;
 
 			financingForm = {
 				financingType: vehicle.financing.financingType,
@@ -505,13 +511,7 @@
 	);
 
 	$effect(() => {
-		if (ownershipType === 'finance') {
-			financingForm.financingType = 'loan';
-		} else if (ownershipType === 'lease') {
-			financingForm.financingType = 'lease';
-		} else {
-			financingForm.financingType = 'own';
-		}
+		financingForm.financingType = ownershipType === 'finance' ? 'loan' : ownershipType;
 	});
 
 	$effect(() => {
