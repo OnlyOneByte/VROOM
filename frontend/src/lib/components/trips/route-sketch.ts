@@ -25,20 +25,22 @@ export function routeSketch(
 	height: number,
 	pad = 12
 ): RouteSketch | null {
+	const anchor = points[0]?.lngE6 ?? 0;
+	const unwrap = (lngE6: number) =>
+		lngE6 + FULL_TURN_E6 * Math.round((anchor - lngE6) / FULL_TURN_E6);
 	const path: SketchPoint[] = [];
 	for (const point of points) {
 		const previous = path.at(-1);
-		if (previous && previous.latE6 === point.latE6 && previous.lngE6 === point.lngE6) continue;
-		path.push(point);
+		const lngE6 = unwrap(point.lngE6);
+		if (previous && previous.latE6 === point.latE6 && previous.lngE6 === lngE6) continue;
+		path.push({ ...point, lngE6 });
 	}
 	const [first] = path;
 	const last = path.at(-1);
 	if (!first || !last || path.length < 2) return null;
 	const midLat = path.reduce((sum, p) => sum + p.latE6, 0) / path.length / 1_000_000;
 	const squeeze = Math.cos((midLat * Math.PI) / 180);
-	const unwrap = (lngE6: number) =>
-		lngE6 + FULL_TURN_E6 * Math.round((first.lngE6 - lngE6) / FULL_TURN_E6);
-	const xs = path.map(p => unwrap(p.lngE6) * squeeze);
+	const xs = path.map(p => p.lngE6 * squeeze);
 	const ys = path.map(p => p.latE6);
 	const minX = Math.min(...xs);
 	const minY = Math.min(...ys);
