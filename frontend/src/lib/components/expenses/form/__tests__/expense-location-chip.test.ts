@@ -4,6 +4,8 @@ import { authStore } from '#lib/stores/auth.svelte.ts';
 import { settingsStore } from '#lib/stores/settings.svelte.ts';
 import { loadOfflineExpenses } from '#lib/utils/offline-storage.ts';
 import type { UserSettings } from '#lib/types/index.ts';
+import { markLocationsCleared } from '#lib/location/location-cleared.ts';
+import { snapshot } from '$app/navigation';
 
 vi.mock('$app/navigation', () => ({
 	snapshot: vi.fn(),
@@ -101,6 +103,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.useRealTimers();
 	cleanup();
 	authStore.clearUser();
 	vi.restoreAllMocks();
@@ -137,7 +140,10 @@ describe('expense form location chip', () => {
 		await renderCreate();
 		await fireEvent.click(await screen.findByRole('button', { name: 'Add location' }));
 		await fireEvent.click(await screen.findByRole('button', { name: /Corner Fuel/ }));
-		expect(screen.getByRole('button', { name: /Corner Fuel/ })).toHaveAttribute('aria-pressed', 'true');
+		expect(screen.getByRole('button', { name: /Corner Fuel/ })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
 		await fireEvent.click(screen.getByRole('button', { name: /save expense/i }));
 		await vi.waitFor(() => expect(loadOfflineExpenses()).toHaveLength(1));
 		expect(loadOfflineExpenses()[0]).toMatchObject({ location: 'Corner Fuel', latE6: 47_606_200 });
@@ -158,7 +164,9 @@ describe('expense form location chip', () => {
 		await renderCreate();
 		await screen.findByText('Pinned location');
 		expect(getCurrentPosition).toHaveBeenCalledOnce();
-		expect(screen.getByTestId('expense-location-point')).toHaveTextContent('47.6100° N, 122.3300° W');
+		expect(screen.getByTestId('expense-location-point')).toHaveTextContent(
+			'47.6100° N, 122.3300° W'
+		);
 	});
 
 	test('editing without touching the chip leaves the point alone; removing it clears both', async () => {
@@ -200,6 +208,83 @@ describe('expense form location chip', () => {
 		await screen.findByRole('button', { name: 'Save changes' });
 		await new Promise(resolve => setTimeout(resolve, 50));
 		expect(screen.queryByTestId('expense-location-chip')).toBeNull();
+	});
+
+	test('a point and place name picked before a delete are saved without them', async () => {
+		withSettings({ locationEnabled: true, locationPrecision: 'exact' });
+		places.mockResolvedValue([{ label: 'Corner Fuel', distanceM: 12, uses: 2 }]);
+		await renderCreate();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Add location' }));
+		await fireEvent.click(await screen.findByRole('button', { name: /Corner Fuel/ }));
+		markLocationsCleared('user-1', true);
+		await fireEvent.click(screen.getByRole('button', { name: /save expense/i }));
+		await vi.waitFor(() => expect(loadOfflineExpenses()).toHaveLength(1));
+		const saved = loadOfflineExpenses()[0];
+		expect(saved).not.toHaveProperty('latE6');
+		expect(saved?.location).toBeUndefined();
+	});
+
+	test('a delete without place names keeps the place name but not the point', async () => {
+		withSettings({ locationEnabled: true, locationPrecision: 'exact' });
+		places.mockResolvedValue([{ label: 'Corner Fuel', distanceM: 12, uses: 2 }]);
+		await renderCreate();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Add location' }));
+		await fireEvent.click(await screen.findByRole('button', { name: /Corner Fuel/ }));
+		markLocationsCleared('user-1', false);
+		await fireEvent.click(screen.getByRole('button', { name: /save expense/i }));
+		await vi.waitFor(() => expect(loadOfflineExpenses()).toHaveLength(1));
+		expect(loadOfflineExpenses()[0]).toMatchObject({ location: 'Corner Fuel' });
+		expect(loadOfflineExpenses()[0]).not.toHaveProperty('latE6');
+	});
+
+	test('an edit opened before a delete does not send a point picked in it', async () => {
+		withSettings({ locationEnabled: true });
+		getExpense.mockResolvedValue({ ...EXISTING, id: 'x3' });
+		render(ExpenseForm, { props: { expenseId: 'x3', returnTo: '/expenses' } });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Remove location' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Add location' }));
+		await screen.findByText('Pinned location');
+		markLocationsCleared('user-1', false);
+		await fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+		await vi.waitFor(() => expect(updateExpense).toHaveBeenCalledOnce());
+		expect((updateExpense.mock.calls[0] as unknown[])[1]).not.toHaveProperty('latE6');
+	});
+
+	test('an edit opened before a delete with place names does not send its place name back', async () => {
+		withSettings({ locationEnabled: true });
+		getExpense.mockResolvedValue({
+			...EXISTING,
+			id: 'x2',
+			location: 'Corner Fuel'
+		} as typeof EXISTING);
+		render(ExpenseForm, { props: { expenseId: 'x2', returnTo: '/expenses' } });
+		await screen.findByTestId('expense-location-chip');
+		markLocationsCleared('user-1', true);
+		await fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+		await vi.waitFor(() => expect(updateExpense).toHaveBeenCalledOnce());
+		const sent = (updateExpense.mock.calls[0] as unknown[])[1] as { location?: string };
+		expect(sent.location).toBeUndefined();
+	});
+
+	test('a draft restored after a delete is saved without the point it held', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date('2026-03-01T10:00:00Z'));
+		withSettings({ locationEnabled: true, locationPrecision: 'exact' });
+		await renderCreate();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Add location' }));
+		await screen.findByText('Pinned location');
+		const drafts = vi.mocked(snapshot).mock.calls.at(-1)?.[0];
+		const key = drafts?.capture();
+		cleanup();
+		vi.setSystemTime(new Date('2026-03-01T10:00:01Z'));
+		markLocationsCleared('user-1', false);
+		vi.setSystemTime(new Date('2026-03-01T10:05:00Z'));
+		render(ExpenseForm, { props: { preselectedVehicleId: 'v1', preselectedCategory: 'misc' } });
+		vi.mocked(snapshot).mock.calls.at(-1)?.[0].restore(key);
+		await vi.waitFor(() => expect(screen.getByDisplayValue('42.50')).toBeTruthy());
+		await fireEvent.click(screen.getByRole('button', { name: /save expense/i }));
+		await vi.waitFor(() => expect(loadOfflineExpenses()).toHaveLength(1));
+		expect(loadOfflineExpenses()[0]).not.toHaveProperty('latE6');
 	});
 
 	test('switching a pinned expense to a split says the pin won’t be saved', async () => {

@@ -42,6 +42,7 @@
 	let isLoading = $state(true);
 	let loadError = $state<string | null>(null);
 	let trips = $state<Trip[]>([]);
+	let listedAt = $state(0);
 	let vehicles = $state<Vehicle[]>([]);
 	let summary = $state<TripSummary | null>(null);
 	let totalCount = $state(0);
@@ -173,6 +174,7 @@
 		generation++;
 		isLoading = true;
 		loadError = null;
+		const startedAt = Date.now();
 		try {
 			const [tripPage, vehicleList, tripSummary] = await Promise.all([
 				tripApi.list({ limit: 100 }),
@@ -180,6 +182,7 @@
 				tripApi.getSummary()
 			]);
 			trips = tripPage.data;
+			listedAt = startedAt;
 			totalCount = tripPage.pagination.totalCount;
 			vehicles = vehicleList;
 			summary = tripSummary;
@@ -435,7 +438,13 @@
 
 	{#if formLoaded}
 		{#await tripForm.promise then { default: TripForm }}
-			<TripForm bind:open={formOpen} vehicles={loggable} trip={editingTrip} onSaved={load} />
+			<TripForm
+				bind:open={formOpen}
+				vehicles={loggable}
+				trip={editingTrip}
+				{listedAt}
+				onSaved={load}
+			/>
 		{:catch}{/await}
 	{/if}
 
