@@ -15,6 +15,7 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { createSettingsSaver } from '#lib/components/settings/settings-saver.svelte.ts';
 	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
+	import { focusTitleIn } from '#lib/utils/focus-recovered.ts';
 	import type { LocationSettingsUpdate } from '#lib/types/index.ts';
 
 	const saver = createSettingsSaver(() => undefined);
@@ -130,6 +131,7 @@
 						title="Couldn't load the place finder"
 						message={providersCard.message}
 						onRetry={providersCard.retry}
+						onRecovered={focusTitleIn}
 					/>
 				{/await}
 			{/if}

@@ -2,4 +2,7 @@
 	let { domain }: { domain: string } = $props();
 </script>
 
-<p data-testid="place-finder-stub">{domain}</p>
+<section>
+	<h2>Place finder stub</h2>
+	<p data-testid="place-finder-stub">{domain}</p>
+</section>
