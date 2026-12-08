@@ -590,6 +590,7 @@ export async function addOfflineExpense(
 		version: OFFLINE_STORAGE_VERSION
 	};
 
+	if (!(await hasRoomForQueuedPhotos(photos))) return false;
 	if (!(await savePendingPhotos(clientId, photos))) return false;
 
 	const queued = await changeQueue(expenses => [...expenses, offlineExpense], owner);
@@ -877,6 +878,31 @@ export async function savePendingPhotos(clientId: string, photos: File[]): Promi
 		if (import.meta.env.DEV) console.error('Failed to save offline photos:', error);
 		return false;
 	}
+}
+
+export const MAX_QUEUED_PHOTOS = 30;
+export const MAX_QUEUED_PHOTO_BYTES = 150 * 1024 * 1024;
+
+export interface QueuedPhotoTotals {
+	count: number;
+	bytes: number;
+}
+
+export async function queuedPhotoTotals(): Promise<QueuedPhotoTotals> {
+	if (!hasPhotoStore()) return { count: 0, bytes: 0 };
+	const entries = await runPhotoStore<unknown[]>('readonly', store => store.getAll());
+	const photos = entries.flatMap(entry => (Array.isArray(entry) ? (entry as File[]) : []));
+	return { count: photos.length, bytes: photos.reduce((sum, photo) => sum + photo.size, 0) };
+}
+
+export async function hasRoomForQueuedPhotos(photos: File[]): Promise<boolean> {
+	if (photos.length === 0) return true;
+	const queued = await queuedPhotoTotals().catch(() => ({ count: 0, bytes: 0 }));
+	const adding = photos.reduce((sum, photo) => sum + photo.size, 0);
+	return (
+		queued.count + photos.length <= MAX_QUEUED_PHOTOS &&
+		queued.bytes + adding <= MAX_QUEUED_PHOTO_BYTES
+	);
 }
 
 export async function loadPendingPhotos(clientId: string): Promise<File[]> {
