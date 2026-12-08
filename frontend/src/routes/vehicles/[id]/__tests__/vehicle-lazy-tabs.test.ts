@@ -6,7 +6,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import type { Vehicle } from '#lib/types/index.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SRC = ['+page.svelte', 'VehicleExpensesTab.svelte']
+const SRC = ['+page.svelte', 'VehicleExpensesTab.svelte', 'VehicleOverviewTab.svelte']
 	.map(file => readFileSync(join(HERE, '..', file), 'utf8'))
 	.join('\n');
 
