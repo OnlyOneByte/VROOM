@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { CHECKIN_LIMITS, type CheckinSettings, DEFAULT_CHECKIN_SETTINGS } from '../../db/types';
 import SHARED_REGIONS from '../../shared-regions.json';
 import { storagePathSchema } from '../../utils/paths';
+import { DEFAULT_PROVIDER_CAPABILITIES, type DefaultProviderCapability } from '../providers/kinds';
 
 const photoCategoryEnum = z.enum([
   'vehicle_photos',
@@ -47,11 +48,11 @@ export const backupConfigSchema = z.object({
 });
 
 export const providerDefaultsSchema = z
-  .object({
-    'ai.llm': z.string().max(64).nullable(),
-    'ai.vision': z.string().max(64).nullable(),
-    geo: z.string().max(64).nullable(),
-  })
+  .object(
+    Object.fromEntries(
+      DEFAULT_PROVIDER_CAPABILITIES.map((capability) => [capability, z.string().max(64).nullable()])
+    ) as Record<DefaultProviderCapability, z.ZodNullable<z.ZodString>>
+  )
   .partial()
   .strict();
 

@@ -75,7 +75,7 @@ export function describeGeoContract(name: string, subject: GeoContractSubject): 
       status = 200;
     });
 
-    const instance = (apiKey: string | undefined = API_KEY) =>
+    const instance = (apiKey: string | null = API_KEY) =>
       subject.create({
         outbound: ALLOW_PRIVATE,
         baseUrl: `http://geo-${++host}.test:${server.port}`,
@@ -117,7 +117,7 @@ export function describeGeoContract(name: string, subject: GeoContractSubject): 
     });
 
     test('without a key, it sends no credential', async () => {
-      await reverse(instance(undefined));
+      await reverse(instance(null));
       expect(seen).toHaveLength(1);
       expect(seen[0]?.headers.has('authorization')).toBe(false);
       const { credential } = subject;

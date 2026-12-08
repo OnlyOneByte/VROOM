@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { addVehicleFirstTo } from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import * as Select from '#lib/components/ui/select/index.ts';
@@ -24,6 +24,7 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import type { LocationFix } from '#lib/location/position.ts';
+	import { clearedSinceFormOpened, type LocationsCleared } from '#lib/location/location-cleared.ts';
 	import { TRIP_PURPOSES, type Trip, type TripPurpose, type Vehicle } from '#lib/types/index.ts';
 	import {
 		parseOdometer,
@@ -37,9 +38,10 @@
 		vehicles: Vehicle[];
 		onSaved: () => void;
 		trip?: Trip | null;
+		listedAt?: number;
 	}
 
-	let { open = $bindable(), vehicles, onSaved, trip = null }: Props = $props();
+	let { open = $bindable(), vehicles, onSaved, trip = null, listedAt = Infinity }: Props = $props();
 
 	let isEdit = $derived(!!trip);
 
@@ -64,8 +66,7 @@
 	let endPoint = $state<LocationFix | null>(null);
 	let pointsEdited = $state(false);
 	let showsPoints = $derived(
-		settingsStore.settings?.locationEnabled === true &&
-			(!trip || trip.canEditLocation === true)
+		settingsStore.settings?.locationEnabled === true && (!trip || trip.canEditLocation === true)
 	);
 
 	function pointOf(lat: number | null | undefined, lng: number | null | undefined) {
@@ -74,8 +75,10 @@
 			: null;
 	}
 
-	function pointPayload() {
-		if (!pointsEdited || (!trip && !startPoint && !endPoint)) return {};
+	let openedAt = 0;
+
+	function pointPayload(cleared: LocationsCleared | null) {
+		if (cleared || !pointsEdited || (!trip && !startPoint && !endPoint)) return {};
 		return {
 			startLatE6: startPoint?.latE6 ?? null,
 			startLngE6: startPoint?.lngE6 ?? null,
@@ -102,6 +105,12 @@
 		if (open === lastOpen) return;
 		lastOpen = open;
 		if (!open) return;
+		openedAt = trip
+			? Math.min(
+					Date.now(),
+					untrack(() => listedAt)
+				)
+			: Date.now();
 		errors = {};
 		if (trip) {
 			vehicleId = trip.vehicleId;
@@ -151,6 +160,8 @@
 
 		isSubmitting = true;
 		try {
+			const cleared = clearedSinceFormOpened(authStore.user?.id, openedAt);
+			const place = (label: string) => (!cleared?.labels && label.trim()) || null;
 			const payload = {
 				startOdometer: startValue,
 				endOdometer: endValue,
@@ -161,22 +172,22 @@
 				const changedDriver = driverId !== (trip.driverId ?? null);
 				await tripApi.update(trip.id, {
 					...payload,
-					startLocation: startLocation.trim() || null,
-					endLocation: endLocation.trim() || null,
+					startLocation: place(startLocation),
+					endLocation: place(endLocation),
 					note: note.trim() || null,
 					...(changedDriver && { driverId }),
-					...pointPayload()
+					...pointPayload(cleared)
 				});
 				appStore.addNotification({ type: 'success', message: 'Trip updated' });
 			} else {
 				await tripApi.create({
 					vehicleId,
 					...payload,
-					startLocation: startLocation.trim() || undefined,
-					endLocation: endLocation.trim() || undefined,
+					startLocation: place(startLocation) ?? undefined,
+					endLocation: place(endLocation) ?? undefined,
 					note: note.trim() || undefined,
 					...(driverId !== undefined && { driverId }),
-					...pointPayload()
+					...pointPayload(cleared)
 				});
 				appStore.addNotification({ type: 'success', message: 'Trip logged' });
 			}

@@ -370,6 +370,23 @@ describe('deleting location data in another tab', () => {
 		});
 	});
 
+	test('a delete in this tab writes the mark again once the stored trip is cleared', async () => {
+		const activeTrip = await started();
+		const mark = () => JSON.parse(localStorage.getItem('vroom-location-cleared:u1') ?? 'null');
+		let open = () => {};
+		box.gate = new Promise<void>(resolve => (open = resolve));
+		vi.setSystemTime(at(4));
+		const clearing = activeTrip.clearLocations('u1', false);
+		await settle();
+		expect(mark()?.at).toBe(at(4));
+		vi.setSystemTime(at(5));
+		box.gate = null;
+		open();
+		expect(await clearing).toBe(true);
+		expect(box.current?.points).toEqual([]);
+		expect(mark()?.at).toBe(at(5));
+	});
+
 	test('a check-in still being saved when another tab deletes is dropped', async () => {
 		await started();
 		let open = () => {};

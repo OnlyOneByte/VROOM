@@ -1,6 +1,6 @@
 <script lang="ts">
 	import SettingsPageHeader from '#lib/components/settings/SettingsPageHeader.svelte';
-	import ModelProvidersCard from '#lib/components/settings/cards/ModelProvidersCard.svelte';
+	import FormProvidersCard from '#lib/components/settings/cards/FormProvidersCard.svelte';
 	import { routes } from '#lib/routes.ts';
 </script>
 
@@ -20,7 +20,7 @@
 	/>
 
 	<div class="grid grid-cols-1 gap-y-6">
-		<ModelProvidersCard domain="vlm" />
-		<ModelProvidersCard domain="llm" />
+		<FormProvidersCard domain="vlm" />
+		<FormProvidersCard domain="llm" />
 	</div>
 </div>

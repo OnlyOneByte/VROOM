@@ -7,11 +7,12 @@
 	import { locationApi } from '#lib/services/location-api.ts';
 	import { clearQueuedLocations } from '#lib/utils/offline-storage.ts';
 	import { loadActiveTrip } from '#lib/active-trip/events.ts';
+	import { markLocationsCleared } from '#lib/location/location-cleared.ts';
 	import { cadenceOf } from '#lib/active-trip/auto-checkin.ts';
 	import SettingsPageHeader from '#lib/components/settings/SettingsPageHeader.svelte';
 	import SettingsLoaded from '#lib/components/settings/SettingsLoaded.svelte';
 	import LocationCard from '#lib/components/settings/cards/LocationCard.svelte';
-	import ModelProvidersCard from '#lib/components/settings/cards/ModelProvidersCard.svelte';
+	import FormProvidersCard from '#lib/components/settings/cards/FormProvidersCard.svelte';
 	import { createSettingsSaver } from '#lib/components/settings/settings-saver.svelte.ts';
 	import type { LocationSettingsUpdate } from '#lib/types/index.ts';
 
@@ -54,6 +55,8 @@
 	}
 
 	async function deleteAll(options: { labels: boolean }) {
+		const account = authStore.user?.id;
+		if (account) markLocationsCleared(account, options.labels);
 		const [outboxCleared, tripCleared] = await Promise.all([
 			clearQueuedLocations(options.labels),
 			clearTripQueue(options.labels)
@@ -61,6 +64,7 @@
 		const queueCleared = outboxCleared && tripCleared;
 		try {
 			const deleted = await locationApi.deleteAll(options);
+			if (account) markLocationsCleared(account, options.labels);
 			const total = deleted.expenses + deleted.odometer + deleted.trips;
 			if (!queueCleared) {
 				appStore.showError(
@@ -110,7 +114,7 @@
 				onDeleteAll={deleteAll}
 			/>
 			{#if authStore.user?.demo !== true}
-				<ModelProvidersCard domain="geo" />
+				<FormProvidersCard domain="geo" />
 			{/if}
 		</div>
 	{/snippet}

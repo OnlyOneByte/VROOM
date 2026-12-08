@@ -19,12 +19,12 @@
 		fieldsReady,
 		initialFieldValues
 	} from '../ProviderFields.svelte';
-	import type { FormCatalogEntry } from '#lib/stores/provider-catalog.svelte.ts';
+	import type { FormCatalogEntry, FormDomain } from '#lib/stores/provider-catalog.svelte.ts';
 	import type { UserProviderInfo } from '#lib/types/index.ts';
 
 	interface Props {
 		request: { provider: UserProviderInfo | null };
-		domain: 'vlm' | 'llm' | 'geo';
+		domain: FormDomain;
 		noun: string;
 		note: string;
 		namePlaceholder: string;
