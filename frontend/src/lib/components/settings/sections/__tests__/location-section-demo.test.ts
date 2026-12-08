@@ -3,7 +3,7 @@ import { cleanup, render, screen } from '@testing-library/svelte';
 
 const { loads } = vi.hoisted(() => ({ loads: vi.fn() }));
 
-vi.mock('#lib/components/settings/cards/ModelProvidersCard.svelte', async () => {
+vi.mock('#lib/components/settings/cards/FormProvidersCard.svelte', async () => {
 	loads();
 	return import('./PlaceFinderStub.svelte');
 });

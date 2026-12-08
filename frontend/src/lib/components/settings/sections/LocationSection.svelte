@@ -20,7 +20,7 @@
 
 	const saver = createSettingsSaver(() => undefined);
 	const providersCard = lazyChunk(
-		() => import('#lib/components/settings/cards/ModelProvidersCard.svelte'),
+		() => import('#lib/components/settings/cards/FormProvidersCard.svelte'),
 		"Couldn't load the place finder"
 	);
 
@@ -123,8 +123,8 @@
 				onDeleteAll={deleteAll}
 			/>
 			{#if authStore.user?.demo !== true}
-				{#await providersCard.promise then { default: ModelProvidersCard }}
-					<ModelProvidersCard domain="geo" />
+				{#await providersCard.promise then { default: FormProvidersCard }}
+					<FormProvidersCard domain="geo" />
 				{:catch}
 					<LoadErrorCard
 						compact

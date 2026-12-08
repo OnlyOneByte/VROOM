@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 
 const { chunk } = vi.hoisted(() => ({ chunk: { fail: true } }));
 
-vi.mock('#lib/components/settings/cards/ModelProvidersCard.svelte', async () => {
+vi.mock('#lib/components/settings/cards/FormProvidersCard.svelte', async () => {
 	if (chunk.fail) throw new Error('chunk failed');
 	return import('./PlaceFinderStub.svelte');
 });

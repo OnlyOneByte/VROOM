@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { KEYED_FAKE_GEO, KEYED_GEO_QUERY_PARAM } from '../../../test-helpers/fake-keyed-geocoder';
 import {
   createTestApp,
   type DataEnvelope,
@@ -7,6 +8,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { logger } from '../../../utils/logger';
+import { GEO_PROVIDERS, type GeoProviderDescriptor } from '../../providers/domains/geo/registry';
 
 const HERE = { latE6: 47_606_249, lngE6: -122_332_151 };
 
@@ -164,6 +166,105 @@ describe('POST /api/v1/location/reverse', () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  describe('a place finder that needs an API key', () => {
+    const KEY = 'geo-reverse-test-key';
+    const table = GEO_PROVIDERS as Record<string, GeoProviderDescriptor>;
+    beforeEach(() => {
+      table['keyed-fake'] = KEYED_FAKE_GEO;
+    });
+    afterEach(() => {
+      delete table['keyed-fake'];
+    });
+
+    const addKeyed = (credentials: object, baseUrl = base()) =>
+      ctx.authed('POST', '/api/v1/providers', {
+        domain: 'geo',
+        providerType: 'keyed-fake',
+        displayName: 'Keyed',
+        credentials,
+        config: { baseUrl },
+      });
+
+    const idOf = async (res: Response) => {
+      const text = await res.clone().text();
+      expect(res.status, text).toBe(201);
+      return (JSON.parse(text) as DataEnvelope<{ id: string }>).data.id;
+    };
+
+    test('cannot be added without its key', async () => {
+      expect((await addKeyed({})).status).toBe(400);
+    });
+
+    test('sends the stored key to the vendor, and never returns or logs it', async () => {
+      await settings({ locationEnabled: true });
+      const levels = ['error', 'warn', 'info', 'debug'] as const;
+      const spies = levels.map((level) => spyOn(logger, level));
+      try {
+        const created = await addKeyed({ apiKey: KEY });
+        const id = await idOf(created);
+        const replies = [
+          await created.text(),
+          JSON.stringify(await reverse()),
+          await (await ctx.authed('POST', `/api/v1/providers/${id}/test`)).text(),
+        ];
+        expect(seen[0]?.searchParams.get(KEYED_GEO_QUERY_PARAM)).toBe(KEY);
+        const failing = await addKeyed({ apiKey: KEY }, base('/fail'));
+        const failingId = await idOf(failing);
+        replies.push(
+          await failing.text(),
+          await (await ctx.authed('GET', '/api/v1/providers')).text()
+        );
+        await settings({ providerDefaults: { geo: failingId } });
+        const failed = await ctx.authed('POST', '/api/v1/location/reverse', HERE);
+        expect(failed.status).toBe(502);
+        replies.push(await failed.text());
+        for (const reply of replies) expect(reply).not.toContain(KEY);
+        expect(JSON.stringify(spies.map((spy) => spy.mock.calls))).not.toContain(KEY);
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+      }
+    });
+
+    test('a base URL change without the key again is refused, and keeps the old key', async () => {
+      await settings({ locationEnabled: true });
+      const id = await idOf(await addKeyed({ apiKey: KEY }));
+      const moved = await ctx.authed('PUT', `/api/v1/providers/${id}`, {
+        config: { baseUrl: base('/elsewhere') },
+      });
+      expect(moved.status).toBe(400);
+      expect(await moved.text()).not.toContain(KEY);
+      await reverse();
+      expect(seen.at(-1)?.pathname).toBe('/reverse');
+      expect(seen.at(-1)?.searchParams.get(KEYED_GEO_QUERY_PARAM)).toBe(KEY);
+
+      const reentered = await ctx.authed('PUT', `/api/v1/providers/${id}`, {
+        config: { baseUrl: base('/elsewhere') },
+        credentials: { apiKey: 'a-new-key' },
+      });
+      expect(reentered.status, await reentered.clone().text()).toBe(200);
+      await reverse();
+      expect(seen.at(-1)?.pathname).toBe('/elsewhere/reverse');
+      expect(seen.at(-1)?.searchParams.get(KEYED_GEO_QUERY_PARAM)).toBe('a-new-key');
+    });
+
+    test('a stored key that cannot be read is a 502 with the usual message', async () => {
+      await settings({ locationEnabled: true });
+      const id = await idOf(await addKeyed({ apiKey: KEY }));
+      await ctx.sql.run("UPDATE user_providers SET credentials = 'garbage' WHERE id = ?", [id]);
+      const res = await ctx.authed('POST', '/api/v1/location/reverse', HERE);
+      expect(res.status).toBe(502);
+      expect(await res.text()).toContain("Couldn't reach the place finder");
+      expect(seen).toHaveLength(0);
+    });
+
+    test('keyless place finders still send no key', async () => {
+      await settings({ locationEnabled: true });
+      await addPhoton(base());
+      await reverse();
+      expect(seen[0]?.searchParams.has(KEYED_GEO_QUERY_PARAM)).toBe(false);
+    });
   });
 
   test('rejects unknown fields and bad language tags', async () => {
