@@ -1602,6 +1602,7 @@
 										</div>
 									{:else}
 										<ExpensesTable
+											openRowId="car-expenses-open-row"
 											expenses={tabExpenses}
 											vehicles={vehicle ? [vehicle] : []}
 											pendingStates={pending.states}

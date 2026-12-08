@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import type { PendingRowState } from '#lib/utils/sync/pending-rows.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
@@ -53,6 +55,7 @@
 		monthTotals?: ReadonlyMap<string, number>;
 		pendingStates?: ReadonlyMap<string, PendingRowState> | undefined;
 		monthHeadingLevel?: 2 | 3 | 4;
+		openRowId?: string;
 	}
 
 	let {
@@ -77,7 +80,8 @@
 		activeSortDir,
 		monthTotals,
 		pendingStates: queuedStates,
-		monthHeadingLevel = 2
+		monthHeadingLevel = 2,
+		openRowId
 	}: Props = $props();
 
 	let expenses = $derived(
@@ -120,6 +124,14 @@
 	let tableRows = $derived(buildDisplayRows(sortedExpenses, vehicleMap, { sortBy, sortOrder }));
 
 	let selectedRowId = $state<string | null>(null);
+	const openRowKey = untrack(() => openRowId);
+	if (openRowKey) {
+		snapshot<string | null>({
+			id: openRowKey,
+			capture: () => selectedRowId,
+			restore: open => (selectedRowId = open)
+		});
+	}
 
 	function requestGroupDelete(row: GroupRow) {
 		if (isInsuranceLinked(row.tags)) {
