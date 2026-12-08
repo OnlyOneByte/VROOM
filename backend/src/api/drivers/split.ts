@@ -6,10 +6,10 @@ import { expenses, vehicles } from '../../db/schema';
 import { hiddenFinancialsScope } from '../../utils/vehicle-access';
 import type { Period } from './distance';
 import { listDrivers } from './repository';
-import { driverStats } from './stats';
+import { DRIVER_RUNNING_CATEGORIES, driverStats } from './stats';
 
 export const GROUP_CATEGORIES = {
-  running: ['fuel', 'maintenance', 'misc'],
+  running: DRIVER_RUNNING_CATEGORIES,
   ownership: ['financial', 'regulatory'],
 } as const;
 
