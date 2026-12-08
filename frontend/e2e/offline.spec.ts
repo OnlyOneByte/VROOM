@@ -192,6 +192,43 @@ test.describe('Opening the app offline', () => {
 		await expect(coldStart.getByText("Couldn't load expenses")).toHaveCount(0);
 	});
 
+	test('reminders, trips and insurance show what this device saved when reopened offline', async ({
+		page,
+		context
+	}) => {
+		await page.goto('/dashboard');
+		await page.evaluate(() => navigator.serviceWorker.ready);
+		await page.reload();
+		for (const [path, heading, reads] of [
+			['/reminders', 'Reminders', ['/reminders', '/reminders/notifications']],
+			['/trips', 'Trips', ['/trips', '/trips/summary']],
+			['/insurance', 'Insurance', ['/insurance']]
+		] as const) {
+			await page.goto(path);
+			await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+			await expect
+				.poll(async () => (await savedReads(page)).map(url => url.split('?', 1)[0]))
+				.toEqual(expect.arrayContaining([...reads]));
+		}
+		await expect(page.getByText('State Farm').first()).toBeVisible();
+
+		await context.route('**/api/v1/**', route => route.abort('internetdisconnected'));
+		await context.setOffline(true);
+
+		const coldStart = await context.newPage();
+		for (const [path, heading] of [
+			['/reminders', 'Reminders'],
+			['/trips', 'Trips'],
+			['/insurance', 'Insurance']
+		] as const) {
+			await coldStart.goto(path);
+			await expect(coldStart.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+			await expect(coldStart.getByTestId('cached-data-notice')).toContainText("You're offline");
+			await expect(coldStart.getByText(`Couldn't load ${heading.toLowerCase()}`)).toHaveCount(0);
+		}
+		await expect(coldStart.getByText('State Farm').first()).toBeVisible();
+	});
+
 	test('Add expense lists the vehicles offline even if it was never opened online', async ({
 		page,
 		context
