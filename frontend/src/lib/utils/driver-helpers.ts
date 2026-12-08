@@ -1,5 +1,7 @@
 import type { Driver, Vehicle } from '#lib/types/index.ts';
 
+export type CardPhase = 'loading' | 'ready' | 'hidden' | 'error';
+
 export function showsDriverChip(
 	vehicle: Pick<Vehicle, 'carShare' | 'carShareEnabled'> | undefined
 ): boolean | undefined {

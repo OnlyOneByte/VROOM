@@ -14,6 +14,7 @@ import Harness from './DriversScopeHarness.svelte';
 const vehicles = [{ id: 'a', make: 'Honda', model: 'Civic', year: 2021 } as Vehicle];
 const failed = () => Promise.reject(new ApiError('boom', 500));
 const found = { timeout: 5000 };
+const SETTLED = { scope: 'everyone', drivers: [], transfers: [], unassigned: 0, unpaid: 0 };
 
 afterEach(() => {
 	cleanup();
@@ -32,26 +33,43 @@ describe('DriversTab inside a page error scope', () => {
 		await waitFor(() => expect(screen.getByTestId('whole-tab-errors')).toHaveTextContent('1'));
 	});
 
-	test('does not count when only one of its cards fails', async () => {
+	test('does not count when the other card loads', async () => {
+		api.stats.mockImplementation(failed);
+		api.balances.mockResolvedValue(SETTLED);
+		render(Harness, { props: { vehicles } });
+
+		expect(await screen.findByText("Couldn't load the driver figures", {}, found)).toBeVisible();
+		expect(await screen.findByText('No shared costs in this period yet.', {}, found)).toBeVisible();
+		expect(screen.getByTestId('whole-tab-errors')).toHaveTextContent('0');
+	});
+
+	test('counts straight away while the other card is still loading', async () => {
 		api.stats.mockImplementation(failed);
 		api.balances.mockImplementation(() => new Promise(() => {}));
 		render(Harness, { props: { vehicles } });
 
-		expect(await screen.findByText("Couldn't load the driver figures", {}, found)).toBeVisible();
 		expect(await screen.findByLabelText('Loading balances', {}, found)).toBeInTheDocument();
-		expect(screen.getByTestId('whole-tab-errors')).toHaveTextContent('0');
+		await waitFor(() => expect(screen.getByTestId('whole-tab-errors')).toHaveTextContent('1'));
+	});
+
+	test('counts when the driver figures are hidden and the balances fail', async () => {
+		api.stats.mockResolvedValue(null);
+		api.balances.mockImplementation(failed);
+		render(Harness, { props: { vehicles } });
+
+		expect(await screen.findByText("Couldn't load the balances", {}, found)).toBeVisible();
+		expect(screen.getByText(/can't see driver figures for this car/)).toBeVisible();
+		await waitFor(() => expect(screen.getByTestId('whole-tab-errors')).toHaveTextContent('1'));
 	});
 
 	test('stops counting once a retry brings one card back', async () => {
 		api.stats.mockImplementation(failed);
 		api.balances.mockImplementation(failed);
 		render(Harness, { props: { vehicles } });
-		await waitFor(
-			() => expect(screen.getByTestId('whole-tab-errors')).toHaveTextContent('1'),
-			found
-		);
+		await screen.findByText("Couldn't load the balances", {}, found);
+		expect(screen.getByTestId('whole-tab-errors')).toHaveTextContent('1');
 
-		api.balances.mockResolvedValue(null);
+		api.balances.mockResolvedValue(SETTLED);
 		screen.getAllByRole('button', { name: 'Retry' })[1]!.click();
 
 		await waitFor(() => expect(screen.getByTestId('whole-tab-errors')).toHaveTextContent('0'));
