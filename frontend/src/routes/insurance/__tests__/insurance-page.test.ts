@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
+import { cachedReads } from '#lib/stores/offline.svelte.ts';
 import type { InsurancePolicy, Vehicle } from '#lib/types/index.ts';
 import {
 	ApiError,
@@ -136,6 +137,36 @@ describe('insurance page loading and errors', () => {
 		getAllPolicies.mockRejectedValueOnce('nope');
 		await mount();
 		expect(screen.getByText(UNEXPECTED_FAILURE_MESSAGE)).toBeInTheDocument();
+	});
+});
+
+describe('insurance page with saved data', () => {
+	test('shows the saved-data notice when a read comes from this device, and a retry clears it', async () => {
+		const savedAt = Date.UTC(2026, 0, 2, 9, 30);
+		getAllPolicies.mockImplementation(async () => {
+			if (cachedReads.shown) cachedReads.note(savedAt);
+			return [policy()];
+		});
+		await mount();
+
+		const notice = screen.getByTestId('cached-data-notice');
+		expect(notice).toHaveTextContent('Showing what this device saved');
+		expect(policyList.latest?.policies).toHaveLength(1);
+		expect(screen.queryByText("Couldn't load insurance")).toBeNull();
+
+		getAllPolicies.mockResolvedValue([policy()]);
+		await fireEvent.click(within(notice).getByRole('button', { name: 'Try again' }));
+		await settle();
+
+		expect(getAllPolicies).toHaveBeenCalledTimes(2);
+		expect(screen.queryByTestId('cached-data-notice')).toBeNull();
+	});
+
+	test('a page left behind stops asking for saved reads', async () => {
+		const view = await mount();
+		expect(cachedReads.shown).toBe(true);
+		view.unmount();
+		expect(cachedReads.shown).toBe(false);
 	});
 });
 

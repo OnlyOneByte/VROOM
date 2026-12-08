@@ -2,8 +2,10 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { routes, paramRoutes } from '#lib/routes.ts';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { Shield, Plus } from '@lucide/svelte';
+	import { cachedReads } from '#lib/stores/offline.svelte.ts';
+	import CachedDataNotice from '#lib/components/sync/CachedDataNotice.svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import PageHeader from '#lib/components/common/page-header.svelte';
@@ -22,6 +24,9 @@
 	let vehicles = $state<Vehicle[]>([]);
 	let isLoading = $state(true);
 	let error = $state<string | null>(null);
+
+	let cachedSince = $derived(isLoading || error ? null : cachedReads.since);
+	onDestroy(cachedReads.show());
 
 	let inForceCount = $derived(policies.filter(p => isPolicyInForce(p)).length);
 	let headerDescription = $derived(
@@ -44,6 +49,7 @@
 	async function loadData() {
 		isLoading = true;
 		error = null;
+		cachedReads.reset();
 		try {
 			const [policiesData, vehiclesData] = await Promise.all([
 				insuranceApi.getAllPolicies(),
@@ -84,6 +90,10 @@
 			{/if}
 		{/snippet}
 	</PageHeader>
+
+	{#if cachedSince !== null}
+		<CachedDataNotice savedAt={cachedSince} onRetry={loadData} />
+	{/if}
 
 	{#if isLoading}
 		<div class="space-y-3" aria-hidden="true">
