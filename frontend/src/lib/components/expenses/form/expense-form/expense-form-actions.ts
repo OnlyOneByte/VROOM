@@ -7,6 +7,7 @@ import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 import {
 	addOfflineExpense,
 	currentOfflineQueueOwner,
+	hasRoomForQueuedPhotos,
 	queueExpenseEdit
 } from '#lib/utils/offline-storage.ts';
 import { syncedExpenseRef } from '#lib/utils/sync/queued-changes.ts';
@@ -25,6 +26,7 @@ import { announceAdded, savedToast, withoutDuplicateOffer } from './saved-toast'
 import {
 	canQueueFailedSave,
 	offlineQueuedMessage,
+	QUEUED_PHOTOS_FULL_MESSAGE,
 	submitFailureMessage,
 	UNQUEUED_AFTER_SESSION_END_MESSAGE,
 	UNQUEUED_SAVE_MESSAGE
@@ -56,6 +58,27 @@ function reportUnqueuedSave(state: ExpenseFormState, sessionEnded = false): void
 		urgent: true,
 		duration: 15000
 	});
+}
+
+async function photosToQueue(state: ExpenseFormState, shrink: boolean): Promise<File[] | null> {
+	const files = [...state.pendingFiles];
+	const queued =
+		shrink && files.length > 0
+			? await import('#lib/utils/shrink-photo.ts').then(
+					module => module.shrinkPhotos(files),
+					() => files
+				)
+			: files;
+	if (await hasRoomForQueuedPhotos(queued)) return queued;
+	state.submitError = QUEUED_PHOTOS_FULL_MESSAGE;
+	appStore.addNotification({ type: 'error', message: QUEUED_PHOTOS_FULL_MESSAGE, duration: 15000 });
+	return null;
+}
+
+function keepQueuedDataOnDevice(): void {
+	void import('#lib/utils/device-storage.ts')
+		.then(module => module.keepDeviceDataOnce())
+		.catch(() => undefined);
 }
 
 async function uploadPendingPhotos(state: ExpenseFormState, entityId: string): Promise<void> {
@@ -210,9 +233,11 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 				created
 			});
 		} else {
+			const photos = await photosToQueue(state, true);
+			if (!photos) return;
 			const queued = await addOfflineExpense(
 				toOfflineExpense(expenseData),
-				[...state.pendingFiles],
+				photos,
 				clientId,
 				queueOwner
 			);
@@ -222,6 +247,7 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 				return;
 			}
 
+			keepQueuedDataOnDevice();
 			rememberEntry();
 			appStore.addNotification({
 				type: 'info',
@@ -236,9 +262,11 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 		const failureKind = classifySyncFailure(error);
 
 		if (canQueueFailedSave({ isEditMode: state.isEditMode, isSplitCreate, failureKind })) {
+			const photos = await photosToQueue(state, false);
+			if (!photos) return;
 			const queued = await addOfflineExpense(
 				toOfflineExpense(expenseData),
-				[...state.pendingFiles],
+				photos,
 				clientId,
 				queueOwner
 			);
@@ -248,6 +276,7 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 				return;
 			}
 
+			keepQueuedDataOnDevice();
 			rememberEntry();
 			appStore.addNotification({
 				type: 'warning',
