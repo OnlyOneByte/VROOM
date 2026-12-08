@@ -267,26 +267,24 @@
 			({ distanceUnit, volumeUnit, chargeUnit } = draft.units);
 		}
 	}
-	if (untrack(() => !vehicleId)) {
+	const saving = () => isSubmitting;
+	let vehicleLoaded = () => {};
+	if (untrack(() => vehicleId)) {
+		vehicleLoaded = keepEditDraftOnBack({
+			id: 'vehicle-edit-form',
+			version: () => vehicle && `${vehicle.updatedAt}@${vehicle.financing?.updatedAt}`,
+			capture: vehicleDraft,
+			apply: applyVehicleDraft,
+			saving
+		});
+	} else {
 		keepDraftOnBack({
 			id: 'vehicle-form',
 			capture: vehicleDraft,
-			saving: () => isSubmitting,
+			saving,
 			restore: applyVehicleDraft
 		});
 	}
-	const vehicleLoaded = untrack(() => !!vehicleId)
-		? keepEditDraftOnBack({
-				id: 'vehicle-edit-form',
-				version: () =>
-					vehicle
-						? `${vehicle.id}@${vehicle.updatedAt}@${vehicle.financing?.updatedAt ?? ''}`
-						: null,
-				capture: vehicleDraft,
-				apply: applyVehicleDraft,
-				saving: () => isSubmitting
-			})
-		: () => {};
 
 	let amortizationPreview = $state<{
 		monthlyPayment: number;
@@ -358,20 +356,13 @@
 		trackCharging = vehicle.trackCharging;
 
 		if (vehicle.unitPreferences) {
-			distanceUnit = vehicle.unitPreferences.distanceUnit;
-			volumeUnit = vehicle.unitPreferences.volumeUnit;
-			chargeUnit = vehicle.unitPreferences.chargeUnit;
+			({ distanceUnit, volumeUnit, chargeUnit } = vehicle.unitPreferences);
 			unitsTouched = true;
 		}
 
 		if (vehicle.financing?.isActive) {
-			if (vehicle.financing.financingType === 'loan') {
-				ownershipType = 'finance';
-			} else if (vehicle.financing.financingType === 'lease') {
-				ownershipType = 'lease';
-			} else {
-				ownershipType = 'own';
-			}
+			const type = vehicle.financing.financingType;
+			ownershipType = type === 'loan' ? 'finance' : type;
 
 			financingForm = {
 				financingType: vehicle.financing.financingType,
@@ -520,13 +511,7 @@
 	);
 
 	$effect(() => {
-		if (ownershipType === 'finance') {
-			financingForm.financingType = 'loan';
-		} else if (ownershipType === 'lease') {
-			financingForm.financingType = 'lease';
-		} else {
-			financingForm.financingType = 'own';
-		}
+		financingForm.financingType = ownershipType === 'finance' ? 'loan' : ownershipType;
 	});
 
 	$effect(() => {

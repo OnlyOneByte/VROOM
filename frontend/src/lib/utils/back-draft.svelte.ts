@@ -91,7 +91,14 @@ export const EDIT_DRAFT_DROPPED =
 
 type EditDraft<T> = { version: string; base: string; value: T };
 
-export function keepEditDraftOnBack<T>(options: {
+export function keepEditDraftOnBack<T>({
+	id,
+	version,
+	capture,
+	compare = value => value,
+	apply,
+	saving
+}: {
 	id: string;
 	version: () => string | null;
 	capture: () => T;
@@ -100,38 +107,33 @@ export function keepEditDraftOnBack<T>(options: {
 	saving: () => boolean;
 }): () => void {
 	let pending: EditDraft<T> | null = null;
-	let loadedVersion: string | null = null;
+	let loaded: string | null = null;
 	let base = '';
-	const fingerprint = () => {
-		const value = options.capture();
-		return draftJson(options.compare ? options.compare(value) : value);
-	};
+	const fingerprint = () => draftJson(compare(capture()));
 	const settle = () => {
 		const saved = pending;
-		if (!saved || loadedVersion === null) return;
+		if (!saved || loaded === null) return;
 		pending = null;
-		if (!loadedVersion || saved.version !== loadedVersion || saved.base !== base) {
-			appStore.addNotification({ type: 'info', message: EDIT_DRAFT_DROPPED });
-			return;
-		}
-		options.apply(saved.value);
+		if (loaded && saved.version === loaded && saved.base === base) apply(saved.value);
+		else appStore.addNotification({ type: 'info', message: EDIT_DRAFT_DROPPED });
 	};
 	keepDraftOnBack<EditDraft<T> | ''>({
-		id: options.id,
+		id,
 		capture: () => {
-			const version = options.version();
-			if (!version || version !== loadedVersion || fingerprint() === base) return '';
-			return { version, base, value: options.capture() };
+			const now = version();
+			return now && now === loaded && fingerprint() !== base
+				? { version: now, base, value: capture() }
+				: '';
 		},
 		restore: saved => {
 			pending = saved || null;
 			settle();
 		},
-		saving: options.saving
+		saving
 	});
 	return () => {
-		loadedVersion = options.version() ?? '';
-		base = loadedVersion ? fingerprint() : '';
+		loaded = version() ?? '';
+		base = loaded && fingerprint();
 		settle();
 	};
 }
