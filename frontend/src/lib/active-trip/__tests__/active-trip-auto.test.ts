@@ -252,6 +252,42 @@ describe('start sheet', () => {
 	});
 });
 
+describe('deleting location data', () => {
+	test('drops a check-in whose location arrives after the delete started', async () => {
+		const activeTrip = await started();
+		let answer = (_fix: LocationFix) => {};
+		vi.mocked(currentFix).mockReturnValueOnce(new Promise(resolve => (answer = resolve)));
+		const manual = activeTrip.checkIn();
+		await settle();
+		expect(await activeTrip.clearLocations('u1', false)).toBe(true);
+		answer(near(6_000));
+		await manual;
+		await settle();
+		expect(box.current?.points).toEqual([]);
+		expect(activeTrip.trip?.points).toEqual([]);
+	});
+
+	test('clears a check-in still queued behind a save when the delete started', async () => {
+		const activeTrip = await started();
+		let open = () => {};
+		box.gate = new Promise<void>(resolve => (open = resolve));
+		vi.setSystemTime(at(5));
+		watch.onFix?.(near(3_000));
+		await settle();
+		const manual = activeTrip.checkIn();
+		await settle();
+		await settle();
+		const clearing = activeTrip.clearLocations('u1', false);
+		box.gate = null;
+		open();
+		await manual;
+		expect(await clearing).toBe(true);
+		await settle();
+		expect(box.current?.points).toEqual([]);
+		expect(activeTrip.gpsDistanceM).toBe(0);
+	});
+});
+
 describe('automatic check-ins', () => {
 	test('keep a point every 5 minutes or 1 km, only when the fix is accurate', async () => {
 		const activeTrip = await started();
