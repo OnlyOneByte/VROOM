@@ -8,9 +8,11 @@ import {
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
+import { LLM_PROVIDERS } from '../domains/llm/registry';
 import { FakeStorageProvider } from '../domains/storage/fake-provider';
 import { getStorageProviderRegistry } from '../domains/storage/registry';
 import { credentialFailureOf, ProviderConfigError } from '../domains/storage/storage-provider';
+import { VISION_PROVIDERS } from '../domains/vlm/registry';
 import { FAILURES_BEFORE_ERROR, type HealthResult } from '../provider-status';
 import { processBatch, type SyncWorkerDeps } from '../sync-worker';
 
@@ -204,6 +206,36 @@ describe('POST /providers/:id/test works for every capability', () => {
       expect(await statusOf(id)).toMatchObject({ status: 'needs_reauth', last_error_code: 'auth' });
     }
   );
+
+  test('vlm: a vendor offered only for receipt scanning is checked with a receipt read', async () => {
+    const visionOnly = VISION_PROVIDERS as Record<string, unknown>;
+    visionOnly['vision-only'] = VISION_PROVIDERS['openai-compatible'];
+    const bodies: string[] = [];
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      bodies.push(String(init?.body ?? ''));
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{}' } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as unknown as typeof fetch;
+    try {
+      expect(Object.hasOwn(LLM_PROVIDERS, 'vision-only')).toBe(false);
+      const res = await ctx.authed('POST', '/api/v1/providers', {
+        domain: 'vlm',
+        providerType: 'vision-only',
+        displayName: 'Vision only',
+        credentials: { apiKey: 'sk-test' },
+        config: { model: 'gpt-4o-mini', baseUrl: 'https://api.openai.com/v1' },
+      });
+      expect(res.status, await res.clone().text()).toBe(201);
+      const { id } = (await json<DataEnvelope<{ id: string }>>(res)).data;
+
+      expect((await testProvider(id)).data).toEqual({ ok: true, message: 'Connected' });
+      expect(bodies.at(-1)).toContain('image_url');
+    } finally {
+      delete visionOnly['vision-only'];
+    }
+  });
 
   test('storage: a busy provider is reported busy on Test, and stays active', async () => {
     const fake = new FakeStorageProvider();
