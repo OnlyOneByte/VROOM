@@ -47,6 +47,7 @@ import { fromBackendExpense } from '#lib/services/api-transformer.ts';
 import type { BackendExpenseResponse } from '#lib/types/index.ts';
 import { browser } from '$app/env';
 import { announceSaveFailure, clearSaveFailure, PHOTO_UPLOAD_FAILED } from './announce-failure';
+import { handleOp, toOutboxOp, type OutboxHandlers } from './outbox-ops';
 import { rememberSynced } from './recently-synced.svelte';
 import { fetchLastSyncTime } from './sync-loader';
 
@@ -332,10 +333,14 @@ class SyncManager {
 		}
 	}
 
+	private readonly createHandlers: OutboxHandlers<'expense.create', SingleSyncResult> = {
+		'expense.create': op => this.syncSingleExpense(op.payload)
+	};
+
 	private async sendCreate(expense: OfflineExpense): Promise<SingleSyncResult> {
 		this.sending.add(expense.id);
 		try {
-			return await this.syncSingleExpense(expense);
+			return await handleOp(this.createHandlers, toOutboxOp(expense));
 		} finally {
 			this.sending.delete(expense.id);
 		}
