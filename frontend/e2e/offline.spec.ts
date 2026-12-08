@@ -274,6 +274,7 @@ test.describe('Opening the app offline', () => {
 		await expect(coldStart.getByRole('heading', vehicleHeading)).toBeVisible();
 		await expect(coldStart.getByTestId('cached-data-notice')).toContainText("You're offline");
 		await expect(coldStart.getByTestId('vehicle-offline-notice')).toHaveCount(0);
+		await expect(coldStart.getByRole('link', { name: /Edit/ })).toHaveCount(0);
 		await expect(coldStart.getByText("Couldn't load this vehicle")).toHaveCount(0);
 	});
 

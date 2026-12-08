@@ -107,6 +107,8 @@ describe('vehicle page with saved data', () => {
 		expect(screen.getByRole('heading', { level: 1, name: /Daily Driver/ })).toBeInTheDocument();
 		expect(screen.queryByTestId('vehicle-offline-notice')).not.toBeInTheDocument();
 		expect(screen.queryByText("Couldn't load this vehicle")).not.toBeInTheDocument();
+		expect(screen.queryByRole('link', { name: /Edit/ })).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Share' })).not.toBeInTheDocument();
 		expect(getPhotos).not.toHaveBeenCalled();
 		expect(appStore.notifications.filter(n => n.type === 'error')).toEqual([]);
 	});
@@ -123,6 +125,7 @@ describe('vehicle page with saved data', () => {
 		await waitFor(() => expect(screen.queryByTestId('cached-data-notice')).not.toBeInTheDocument());
 		expect(getVehicle).toHaveBeenCalledTimes(2);
 		expect(getPhotos).toHaveBeenCalledTimes(1);
+		expect(screen.getByRole('link', { name: /Edit/ })).toBeInTheDocument();
 	});
 
 	test('a live load shows no notice and loads photos', async () => {
@@ -131,6 +134,7 @@ describe('vehicle page with saved data', () => {
 
 		expect(screen.getByRole('heading', { level: 1, name: /Daily Driver/ })).toBeInTheDocument();
 		expect(screen.queryByTestId('cached-data-notice')).not.toBeInTheDocument();
+		expect(screen.getByRole('link', { name: /Edit/ })).toBeInTheDocument();
 		expect(getPhotos).toHaveBeenCalledTimes(1);
 	});
 });

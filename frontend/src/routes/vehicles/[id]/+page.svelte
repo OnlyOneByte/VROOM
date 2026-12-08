@@ -82,7 +82,6 @@
 	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import { cachedReads, onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import { loadCachedVehicles } from '#lib/utils/offline-storage.ts';
-	import CachedDataNotice from '#lib/components/sync/CachedDataNotice.svelte';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import type { PageData } from './$types';
 	import VehicleExpensesTab, {
@@ -430,6 +429,7 @@
 	let cachedSince = $derived(
 		isLoading || !vehicle || showingCachedVehicle ? null : cachedReads.since
 	);
+	let savedOnly = $derived(showingCachedVehicle || cachedReads.since !== null);
 	onDestroy(cachedReads.show());
 
 	async function loadPage() {
@@ -442,7 +442,7 @@
 		void loadVehicleStats();
 		void loadOverviewLists();
 		await vehicleRequest;
-		if (vehicle && isOwner && !showingCachedVehicle && cachedReads.since === null) {
+		if (vehicle && isOwner && !savedOnly) {
 			void loadPhotos();
 		}
 		isLoading = false;
@@ -496,7 +496,7 @@
 
 	async function notifyUnlessPageFailed(error: unknown, context: string) {
 		await vehicleSettled;
-		if (vehicle && !showingCachedVehicle && cachedReads.since === null) {
+		if (vehicle && !savedOnly) {
 			handleErrorWithNotification(error, context);
 		} else logLoadFailure(error, context);
 	}
@@ -819,7 +819,7 @@
 				/>
 			</div>
 			<div class="flex shrink-0 items-center gap-2">
-				{#if (canEditVehicle || offersShare || canAddReminder || offersArchive) && !showingCachedVehicle}
+				{#if (canEditVehicle || offersShare || canAddReminder || offersArchive) && !savedOnly}
 					{#if canEditVehicle}
 						<Button
 							variant="outline"
@@ -953,7 +953,7 @@
 				{/if}
 			</div>
 		</div>
-		{#if managesSharing && !showingCachedVehicle && hasOpenedShare}
+		{#if managesSharing && !savedOnly && hasOpenedShare}
 			{#await shareDialog.promise then { default: ShareVehicleDialog }}
 				<ShareVehicleDialog
 					bind:open={shareOpen}
@@ -1012,7 +1012,9 @@
 		{/if}
 
 		{#if cachedSince !== null}
-			<CachedDataNotice savedAt={cachedSince} onRetry={loadPage} />
+			{#await import('#lib/components/sync/CachedDataNotice.svelte') then { default: CachedDataNotice }}
+				<CachedDataNotice savedAt={cachedSince} onRetry={loadPage} />
+			{:catch}{/await}
 		{/if}
 
 		{#if showingCachedVehicle}
@@ -1154,7 +1156,7 @@
 						{/if}
 
 						{#if showOverviewBody}
-							{#if !showingCachedVehicle}
+							{#if !savedOnly}
 								{#await loadCompareCard() then { default: CommunityCompareCard }}
 									<CommunityCompareCard
 										{vehicle}
