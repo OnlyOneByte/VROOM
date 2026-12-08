@@ -11,6 +11,7 @@ const BACKEND = [
 	BACKEND_QUERY,
 	BACKEND_ANNOTATIONS,
 	read('../../../../../backend/src/api/analytics/repository.ts'),
+	read('../../../../../backend/src/api/analytics/summary.ts'),
 	read('../../../../../backend/src/api/analytics/routes.ts')
 ].join('\n');
 const FRONTEND_TYPES = read('../../types/analytics.ts');

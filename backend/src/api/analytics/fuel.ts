@@ -680,7 +680,7 @@ export function buildFuelAdvancedFromData(
   };
 }
 
-export function toVehicleFilter(vehicles: string | VehicleFilter): VehicleFilter {
+function toVehicleFilter(vehicles: string | VehicleFilter): VehicleFilter {
   return typeof vehicles === 'string' ? [vehicles] : vehicles;
 }
 
