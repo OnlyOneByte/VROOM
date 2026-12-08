@@ -96,12 +96,13 @@
 		"Couldn't open the confirmation"
 	);
 	let dialogsMounted = $state(false);
-	let dialogsWanted = $derived(
-		dialogsMounted || showDeleteConfirm || showPayoffConfirm || showUnitChangeConfirm
-	);
-	$effect(() => {
-		if (dialogsWanted) dialogsMounted = true;
-	});
+
+	function openConfirm(show: () => void) {
+		dialogs.open(() => {
+			dialogsMounted = true;
+			show();
+		});
+	}
 	let vehicle = $state<Vehicle | null>(null);
 	let todayReading = $state<number | null>(null);
 	let loadError = $state<string | null>(null);
@@ -534,7 +535,7 @@
 		}
 		if (activeFinancingToEnd) {
 			financingBeingEnded = activeFinancingToEnd;
-			showPayoffConfirm = true;
+			openConfirm(() => (showPayoffConfirm = true));
 			return;
 		}
 		await saveVehicle();
@@ -677,7 +678,7 @@
 			}
 		} catch (error) {
 			if (!confirmUnitChange && needsUnitChangeConfirmation(error)) {
-				showUnitChangeConfirm = true;
+				openConfirm(() => (showUnitChangeConfirm = true));
 				return;
 			}
 			if (import.meta.env.DEV) console.error('Error submitting vehicle:', error);
@@ -691,7 +692,7 @@
 	}
 
 	function confirmDelete() {
-		showDeleteConfirm = true;
+		openConfirm(() => (showDeleteConfirm = true));
 	}
 
 	async function handleDelete() {
@@ -1147,7 +1148,7 @@
 			</FormActionBar>
 		</div>
 
-		{#if dialogsWanted}
+		{#if dialogsMounted}
 			{#await dialogs.promise then { default: VehicleFormDialogs }}
 				<VehicleFormDialogs
 					{vehicle}

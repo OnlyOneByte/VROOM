@@ -982,6 +982,7 @@
 						{:catch}
 							<LoadErrorCard
 								compact
+								data-testid="split-picker-load-error"
 								title="Couldn't load the vehicle picker"
 								message={splitPicker.message}
 								onRetry={splitPicker.retry}
