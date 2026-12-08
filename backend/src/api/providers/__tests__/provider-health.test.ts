@@ -13,7 +13,7 @@ import { FakeStorageProvider } from '../domains/storage/fake-provider';
 import { getStorageProviderRegistry } from '../domains/storage/registry';
 import { credentialFailureOf, ProviderConfigError } from '../domains/storage/storage-provider';
 import { VISION_PROVIDERS } from '../domains/vlm/registry';
-import { FAILURES_BEFORE_ERROR, type HealthResult } from '../provider-status';
+import { FAILURES_BEFORE_ERROR, HEALTH_CHECK_IMAGE, type HealthResult } from '../provider-status';
 import { processBatch, type SyncWorkerDeps } from '../sync-worker';
 
 let ctx: TestApp;
@@ -235,6 +235,15 @@ describe('POST /providers/:id/test works for every capability', () => {
     } finally {
       delete visionOnly['vision-only'];
     }
+  });
+
+  test('vlm: the sample image is large enough for every shipped vision model', () => {
+    const { data, mimeType } = HEALTH_CHECK_IMAGE;
+    expect(mimeType).toBe('image/png');
+    expect(data.subarray(1, 4).toString('latin1')).toBe('PNG');
+    expect(data.readUInt32BE(16)).toBeGreaterThanOrEqual(28);
+    expect(data.readUInt32BE(20)).toBeGreaterThanOrEqual(28);
+    expect(data.length).toBeLessThan(1024);
   });
 
   test('storage: a busy provider is reported busy on Test, and stays active', async () => {
