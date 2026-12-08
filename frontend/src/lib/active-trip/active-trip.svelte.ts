@@ -23,6 +23,11 @@ import {
 	type LocationFix,
 	type LocationFixError
 } from '#lib/location/position.ts';
+import {
+	clearedKey,
+	locationsClearedSince,
+	markLocationsCleared
+} from '#lib/location/location-cleared.ts';
 import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import {
@@ -73,34 +78,8 @@ function withQueueLock<T>(run: () => Promise<T>): Promise<T> {
 	return locks ? locks.request(LOCK_NAME, run) : run();
 }
 
-const clearedKey = (account: string) => `vroom-location-cleared:${account}`;
-const TAB_ID = crypto.randomUUID();
-
-function markCleared(account: string, labels: boolean) {
-	try {
-		localStorage.setItem(
-			clearedKey(account),
-			JSON.stringify({ at: Date.now(), labels, tab: TAB_ID })
-		);
-	} catch {
-		return;
-	}
-}
-
 const sheetFixesFrom = (openedAt: number | null, reuseMs = REUSE_FIX_MS) =>
 	openedAt === null ? null : openedAt - reuseMs;
-
-function clearedAfter(account: string | null, since: number | null): { labels: boolean } | null {
-	if (account === null || since === null) return null;
-	try {
-		const mark = JSON.parse(localStorage.getItem(clearedKey(account)) ?? 'null');
-		return typeof mark?.at === 'number' && mark.at >= since && mark.tab !== TAB_ID
-			? { labels: mark.labels === true }
-			: null;
-	} catch {
-		return null;
-	}
-}
 
 export type AutoCheckinState = 'off' | 'live' | 'blocked';
 
@@ -397,7 +376,7 @@ function createActiveTrip() {
 			current?.clientId === clientId &&
 			!current.end &&
 			!current.discarded &&
-			!clearedAfter(owner, target.fixesFrom)
+			!locationsClearedSince(owner, target.fixesFrom)
 				? { ...current, points: [...current.points, point] }
 				: undefined
 		);
@@ -518,7 +497,7 @@ function createActiveTrip() {
 
 	function onStorage(event: StorageEvent) {
 		if (!store || owner === null || event.key !== clearedKey(owner)) return;
-		const cleared = clearedAfter(owner, 0);
+		const cleared = locationsClearedSince(owner, 0);
 		if (!cleared) return;
 		clears++;
 		exact.clear();
@@ -675,7 +654,7 @@ function createActiveTrip() {
 			};
 			const stored = await write(existing => {
 				if (existing) return existing;
-				const cleared = clearedAfter(owner, sheetFixesFrom(startOpenedAt));
+				const cleared = locationsClearedSince(owner, sheetFixesFrom(startOpenedAt));
 				return cleared ? withoutLocations(fresh, cleared.labels) : fresh;
 			});
 			if (stored?.clientId !== fresh.clientId) {
@@ -741,7 +720,10 @@ function createActiveTrip() {
 					...(point && { endLatE6: point.latE6, endLngE6: point.lngE6 }),
 					...(input.note && { note: input.note })
 				};
-				const cleared = clearedAfter(owner, sheetFixesFrom(endOpenedAt, FRESH_FIX_MAX_AGE_MS));
+				const cleared = locationsClearedSince(
+					owner,
+					sheetFixesFrom(endOpenedAt, FRESH_FIX_MAX_AGE_MS)
+				);
 				const next = { ...stored, points, end };
 				return cleared ? withoutLocations(next, cleared.labels) : next;
 			});
@@ -781,13 +763,13 @@ function createActiveTrip() {
 			if (!hasTripQueueDb()) return true;
 			try {
 				clears++;
-				markCleared(account, labels);
+				markLocationsCleared(account, labels);
 				await flushing?.catch(() => undefined);
 				const queue = store && owner === account ? store : tripQueueStore(account);
 				const next = await withQueueLock(() =>
 					queue.update(stored => stored && withoutLocations(stored, labels))
 				);
-				markCleared(account, labels);
+				markLocationsCleared(account, labels);
 				if (queue === store) setTrip(next);
 				return true;
 			} catch {
