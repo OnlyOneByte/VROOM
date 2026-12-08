@@ -17,7 +17,6 @@
 		LoaderCircle,
 		WifiOff,
 		Ellipsis,
-		ChevronRight,
 		Pencil,
 		Bell,
 		ArrowLeft,
@@ -28,34 +27,19 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.ts';
-	import * as Card from '#lib/components/ui/card/index.ts';
 	import VehicleHeader from '#lib/components/vehicles/VehicleHeader.svelte';
 	import VehicleInfoCard from '#lib/components/vehicles/VehicleInfoCard.svelte';
 	import CostPerMileHero from '#lib/components/vehicles/CostPerMileHero.svelte';
-	import { distanceDriven } from '#lib/utils/cost-per-distance.ts';
 	import { resolveCurrentOdometer } from '#lib/utils/current-odometer.ts';
-	import { lastTwelveMonths } from '#lib/utils/fuel-economy.ts';
-	import {
-		Collapsible,
-		CollapsibleContent,
-		CollapsibleTrigger
-	} from '#lib/components/ui/collapsible/index.ts';
-	import FuelEfficiencyStatsCard from '#lib/components/vehicles/FuelEfficiencyStatsCard.svelte';
 	import type { AttentionItem } from '#lib/components/dashboard/dashboard-data.ts';
 	import { formatCurrency, formatDate } from '#lib/utils/formatters.ts';
-	import { pendingSyncNote } from '#lib/utils/sync/pending-rows.ts';
-	import { stillInView } from '#lib/utils/pending-edits.svelte.ts';
 	import { usePendingRows } from '#lib/utils/sync/pending-rows.svelte.ts';
 	import { recentlySynced } from '#lib/utils/sync/recently-synced.svelte.ts';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
-	import {
-		getDistanceUnitLabel,
-		getFuelEfficiencyLabel,
-		getElectricEfficiencyLabel
-	} from '#lib/utils/units.ts';
+	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
-	import { COMMON_MESSAGES, VEHICLE_MESSAGES } from '#lib/constants/messages.ts';
+	import { VEHICLE_MESSAGES } from '#lib/constants/messages.ts';
 	import { type TimePeriod } from '#lib/constants/time-periods.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { expenseApi } from '#lib/services/expense-api.ts';
@@ -77,15 +61,18 @@
 	} from '#lib/types/index.ts';
 	import { latest } from '#lib/utils/latest-request.ts';
 	import { focusInView, focusMainHeading } from '#lib/utils/focus.ts';
-	import { focusTitleIn } from '#lib/utils/focus-recovered.ts';
 	import { loadWhenIdle } from '#lib/utils/idle.ts';
 	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import { cachedReads, onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import { loadCachedVehicles } from '#lib/utils/offline-storage.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import type { PageData } from './$types';
+	import VehicleOverviewTab, {
+		loadOverviewModules,
+		type OverviewModules
+	} from './VehicleOverviewTab.svelte';
+	import { useVehiclePhotos } from './vehicle-photos.svelte.ts';
 	import VehicleExpensesTab, {
-		CHARTS_LOAD_ERROR,
 		expensesTabQuery,
 		loadExpensesTab,
 		loadSpendCharts,
@@ -143,7 +130,7 @@
 
 	let vehicleReminders = $state<ReminderWithVehicles[]>([]);
 	let attention = $state<AttentionItem[]>([]);
-	let overviewCards = $state<Awaited<ReturnType<typeof loadOverviewModules>> | null>(null);
+	let overviewCards = $state<OverviewModules | null>(null);
 	let recentList = $state<Expense[]>([]);
 	let recentTotal = $state(0);
 	let recentFailed = $state(false);
@@ -151,8 +138,7 @@
 	let attentionSettled = $state(false);
 	let overviewCardsFailed = $state(false);
 
-	let vehiclePhotos = $state<Photo[]>([]);
-	let isLoadingPhotos = $state(false);
+	const photos = useVehiclePhotos(() => vehicleId);
 	let showUploadDialog = $state(false);
 
 	let shareOpen = $state(false);
@@ -188,19 +174,6 @@
 			archiveOpen = true;
 		});
 	}
-
-	const driversCard = lazyChunk(
-		() => import('#lib/components/drivers/DriversCard.svelte'),
-		"Couldn't load drivers"
-	);
-	const balancesCard = lazyChunk(
-		() => import('#lib/components/drivers/BalancesCard.svelte'),
-		"Couldn't load balances"
-	);
-	const carSharingCard = lazyChunk(
-		() => import('#lib/components/drivers/CarSharingCard.svelte'),
-		"Couldn't load car sharing"
-	);
 
 	function openUpload() {
 		uploadDialog.open(() => {
@@ -260,8 +233,6 @@
 				actionsMenuLoading = null;
 			});
 	}
-	let detailsOpen = $state(false);
-	let hasOpenedDetails = $state(false);
 	let hasOpenedUpload = $state(false);
 
 	const fuelChartLoading = import('#lib/components/charts/FuelEfficiencyTrendChart.svelte');
@@ -270,32 +241,7 @@
 	const loadInsuranceTab = () => import('#lib/components/insurance/InsuranceTab.svelte');
 	const loadTripsTab = () => import('#lib/components/vehicles/VehicleTripsTab.svelte');
 	const loadPeopleTab = () => import('#lib/components/vehicles/PeopleTab.svelte');
-	const loadCompareCard = () => import('#lib/components/vehicles/CommunityCompareCard.svelte');
-	const loadPhotoCarousel = () => import('#lib/components/vehicles/VehiclePhotoCarousel.svelte');
 	const loadActionsMenu = () => import('#lib/components/vehicles/VehicleActionsMenu.svelte');
-	const loadOverviewModules = () =>
-		Promise.all([
-			import('#lib/components/dashboard/NeedsAttentionCard.svelte'),
-			import('#lib/components/dashboard/RecentActivityCard.svelte'),
-			import('#lib/components/dashboard/dashboard-data.ts'),
-			import('#lib/services/reminder-api.ts'),
-			import('#lib/services/insurance-api.ts')
-		]);
-
-	const onThisCar = (row: Expense) => row.vehicleId === vehicleId;
-
-	let fuelEfficiencyData = $derived.by(() => {
-		return fuelEfficiencyPoints.map(point => ({
-			date: new Date(point.date),
-			efficiency: point.efficiency,
-			mileage: point.mileage
-		}));
-	});
-
-	let recentFuelEfficiency = $derived(lastTwelveMonths(fuelEfficiencyData));
-
-	const lastMonth = { from: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000), to: new Date() };
-
 	let distanceUnit = $derived(
 		vehicle?.unitPreferences?.distanceUnit ?? settingsStore.unitPreferences.distanceUnit
 	);
@@ -308,29 +254,12 @@
 				)
 			: null
 	);
-	let distanceSoFar = $derived(
-		vehicleStatsData ? distanceDriven(currentOdometer, vehicle?.initialMileage) : null
-	);
-
 	let hasExpenseData = $derived((summary?.expenseCount ?? 0) > 0);
-	let showOverviewBody = $derived(
-		!(summaryLoadError && !isLoadingStats) && !(summary !== null && !hasExpenseData)
-	);
-
 	let vehicleDisplayName = $derived(vehicle ? getVehicleDisplayName(vehicle) : '');
 
 	let fuelChartTitle = $derived(
 		vehicle?.vehicleType === 'electric' ? 'Electric efficiency' : 'Fuel efficiency'
 	);
-	let fuelChartDescription = $derived.by(() => {
-		const units = vehicle?.unitPreferences ?? settingsStore.unitPreferences;
-		return `Measured in ${
-			vehicle?.vehicleType === 'electric'
-				? getElectricEfficiencyLabel(units.distanceUnit, units.chargeUnit)
-				: getFuelEfficiencyLabel(units.distanceUnit, units.volumeUnit)
-		}`;
-	});
-
 	let isOwner = $derived(!vehicle?.sharedAccess);
 	let managesSharing = $derived(canOnVehicle(vehicle, 'vehicle.share.manage'));
 	let offersShare = $derived(managesSharing && activeTab !== 'people');
@@ -359,23 +288,6 @@
 		`${resolve(routes.expenseNew)}?vehicleId=${vehicleId}${activeTab === 'loan' ? `&category=financial${vehicle?.financing?.isActive ? `&financingId=${vehicle.financing.id}` : ''}` : ''}&returnTo=${returnToValue(returnHere)}`
 	);
 
-	let nextUp = $derived(
-		attention.map(item => {
-			const reminder = vehicleReminders.find(r => `reminder-${r.reminder.id}` === item.id);
-			if (!canWrite || reminder?.reminder.type !== 'notification') return item;
-			const params = new URLSearchParams({
-				vehicleId,
-				category: reminder.reminder.expenseCategory ?? 'maintenance',
-				description: reminder.reminder.name,
-				returnTo: resolve(paramRoutes.vehicle, { id: vehicleId })
-			});
-			return {
-				...item,
-				action: { label: 'Log it', href: `${resolve(routes.expenseNew)}?${params}` }
-			};
-		})
-	);
-
 	let expensesTab = $state<ReturnType<typeof VehicleExpensesTab>>();
 	const pending = usePendingRows({
 		match: expense => expense.vehicleId === vehicleId,
@@ -395,37 +307,6 @@
 		)
 	);
 
-	let firstExpense = $derived(
-		summary !== null &&
-			!hasExpenseData &&
-			(pending.rows.length > 0 || (!recentSettled && syncedRows.length > 0))
-	);
-	let recentExpenses = $derived(
-		[
-			...pending.rows,
-			...(recentSettled ? recentList.filter(row => stillInView(row, onThisCar)) : syncedRows)
-		]
-			.slice(0, 3)
-			.map(expense => {
-				const sync = pending.states.get(expense.id);
-				return {
-					id: expense.id,
-					amount: expense.amount,
-					category: expense.category,
-					date: new Date(expense.date),
-					description: expense.description,
-					location: expense.location,
-					...(sync && { syncNote: pendingSyncNote(sync) })
-				};
-			})
-	);
-
-	let coverPhotoUrl = $derived.by(() => {
-		const cover = vehiclePhotos.find(p => p.isCover);
-		if (!cover) return null;
-		return vehicleApi.getPhotoThumbnailUrl(vehicleId, cover.id);
-	});
-
 	let cachedSince = $derived(
 		isLoading || !vehicle || showingCachedVehicle ? null : cachedReads.since
 	);
@@ -443,7 +324,7 @@
 		void loadOverviewLists();
 		await vehicleRequest;
 		if (vehicle && isOwner && !savedOnly) {
-			void loadPhotos();
+			void photos.load();
 		}
 		isLoading = false;
 	}
@@ -599,7 +480,7 @@
 					recentSettled = true;
 				}
 			);
-		let modules: Awaited<ReturnType<typeof loadOverviewModules>>;
+		let modules: OverviewModules;
 		try {
 			modules = await loadOverviewModules();
 		} catch (error) {
@@ -672,63 +553,7 @@
 	function onExpenseDeleted() {
 		return Promise.all([loadSummary(), loadFuelEfficiency(), loadOverviewLists()]);
 	}
-
-	async function loadPhotos() {
-		isLoadingPhotos = true;
-		try {
-			const photosResult = await vehicleApi.getPhotos(vehicleId);
-			vehiclePhotos = photosResult.data;
-		} catch (error) {
-			handleErrorWithNotification(error, "Couldn't load photos");
-		} finally {
-			isLoadingPhotos = false;
-		}
-	}
-
-	function handlePhotoUploadComplete(photo: Photo) {
-		vehiclePhotos = [...vehiclePhotos, photo];
-	}
-
-	async function handleDeletePhoto(photoId: string) {
-		try {
-			await vehicleApi.deletePhoto(vehicleId, photoId);
-			vehiclePhotos = vehiclePhotos.filter(p => p.id !== photoId);
-		} catch (error) {
-			handleErrorWithNotification(error, "Couldn't delete the photo");
-		}
-	}
-
-	async function handleSetCover(photoId: string) {
-		try {
-			const updated = await vehicleApi.setCoverPhoto(vehicleId, photoId);
-			vehiclePhotos = vehiclePhotos.map(p => ({
-				...p,
-				isCover: p.id === updated.id
-			}));
-		} catch (error) {
-			handleErrorWithNotification(error, "Couldn't set the cover photo");
-		}
-	}
 </script>
-
-{#snippet fuelChartPlaceholder(error: string | null)}
-	<Card.Root>
-		<Card.Header>
-			<Card.Title level={3} class="wrap-anywhere">{fuelChartTitle}</Card.Title>
-			<Card.Description>{fuelChartDescription}</Card.Description>
-		</Card.Header>
-		<Card.Content>
-			{#if error}
-				<div class="flex h-[280px] flex-col items-center justify-center gap-1 text-center">
-					<h4 class="font-medium">Couldn't load the chart</h4>
-					<p class="text-sm text-muted-foreground">{error}</p>
-				</div>
-			{:else}
-				<Skeleton class="w-full" style="height: 280px" />
-			{/if}
-		</Card.Content>
-	</Card.Root>
-{/snippet}
 
 {#snippet tabLoading()}
 	<div class="flex justify-center p-8">
@@ -812,7 +637,7 @@
 				<VehicleHeader
 					{vehicle}
 					displayName={vehicleDisplayName}
-					{coverPhotoUrl}
+					coverPhotoUrl={photos.coverPhotoUrl}
 					odometer={vehicleStatsData ? currentOdometer : null}
 					odometerLoading={isLoadingVehicleStats && vehicleStatsData === null}
 					{distanceUnit}
@@ -1042,220 +867,50 @@
 				</TabsList>
 
 				<TabsContent value="overview" class="space-y-6">
-					{#if summaryLoadError && !isLoadingStats}
-						<LoadErrorCard
-							title="Couldn't load the expense summary"
-							message={summaryLoadError}
-							onRetry={loadSummary}
-						/>
-					{:else if firstExpense && !overviewCardsFailed}
-						{#if overviewCards}
-							{@const [, { default: RecentActivityCard }] = overviewCards}
-							<RecentActivityCard
-								title="Recent expenses"
-								expenses={recentExpenses}
-								onSeeAll={seeAllExpenses}
-							/>
-						{:else}
-							<div class="space-y-1 py-4" data-testid="first-expense-loading">
-								<Skeleton class="h-4 w-32" />
-								<Skeleton class="h-3 w-48" />
-							</div>
-						{/if}
-					{:else if summary && !hasExpenseData}
-						<EmptyState>
-							{#snippet icon()}
-								<FileText class="h-12 w-12 text-muted-foreground mb-4" />
-							{/snippet}
-							{#snippet title()}
-								{COMMON_MESSAGES.NO_EXPENSES}
-							{/snippet}
-							{#snippet description()}
-								Start tracking expenses for this vehicle to see insights and trends
-							{/snippet}
-							{#snippet action()}
-								{#if canWrite}
-									<Button href={addExpenseHref}>
-										<Plus class="h-4 w-4 mr-2" />
-										Add expense
-									</Button>
-								{/if}
-							{/snippet}
-						</EmptyState>
-					{:else}
-						<CostPerMileHero
-							{summary}
-							distance={distanceSoFar}
-							distanceLoading={isLoadingVehicleStats && vehicleStatsData === null && !statsError}
-							distanceError={vehicleStatsData === null ? statsError : null}
-							onRetryDistance={loadVehicleStats}
-							{distanceUnit}
-							name={vehicleDisplayName}
-							logMileageHref={canLogMileage
-								? resolve(paramRoutes.vehicleOdometerNew, { id: vehicleId })
-								: undefined}
-						/>
-					{/if}
-
-					{#if showOverviewBody}
-						<FuelEfficiencyStatsCard
-							{vehicleId}
-							{vehicleStatsData}
-							{isLoadingStats}
-							{yearStats}
-							trendLoading={isLoadingFuelEfficiency}
-							unitPreferences={vehicle?.unitPreferences}
-							vehicleType={vehicle?.vehicleType}
-							trend={fuelEfficiencyData}
-						>
-							{#snippet chart(average: number | null)}
-								{#await fuelChartLoading}
-									{@render fuelChartPlaceholder(null)}
-								{:then { default: FuelEfficiencyTrendChart }}
-									<FuelEfficiencyTrendChart
-										data={recentFuelEfficiency}
-										fuelType={vehicle?.vehicleType || 'gas'}
-										unitPreferences={vehicle?.unitPreferences}
-										isLoading={isLoadingFuelEfficiency}
-										level={3}
-										referenceLines={average === null
-											? []
-											: [{ value: average, label: '12-month average' }]}
-									/>
-								{:catch}
-									{@render fuelChartPlaceholder(CHARTS_LOAD_ERROR)}
-								{/await}
-							{/snippet}
-						</FuelEfficiencyStatsCard>
-					{/if}
-
-					{#if belowFold}
-						{#if overviewCards}
-							{@const [{ default: NeedsAttentionCard }, { default: RecentActivityCard }] =
-								overviewCards}
-							{#if attentionSettled}
-								<NeedsAttentionCard title="Next up" items={nextUp} />
-							{/if}
-							{#if showOverviewBody && recentExpenses.length > 0}
-								<RecentActivityCard
-									title="Recent expenses"
-									expenses={recentExpenses}
-									totalCount={recentSettled ? recentTotal + pending.saving.length : undefined}
-									onSeeAll={seeAllExpenses}
-								/>
-							{/if}
-						{/if}
-						{#if overviewCardsFailed}
-							<p class="text-sm text-muted-foreground" data-testid="overview-cards-load-error">
-								Couldn't load Next up and recent expenses. Reload the page to try again.
-							</p>
-						{:else if showOverviewBody && recentFailed}
-							<p class="text-sm text-muted-foreground" data-testid="recent-expenses-load-error">
-								Couldn't load recent expenses. They're on the Expenses tab.
-							</p>
-						{/if}
-
-						{#if showOverviewBody}
-							{#if !savedOnly}
-								{#await loadCompareCard() then { default: CommunityCompareCard }}
-									<CommunityCompareCard
-										{vehicle}
-										{isOwner}
-										onVehicleUpdated={updated => {
-											if (vehicle) vehicle = { ...vehicle, catalogModelId: updated.catalogModelId };
-										}}
-									/>
-								{:catch}
-									<p
-										class="text-sm text-muted-foreground"
-										data-testid="community-compare-load-error"
-									>
-										Couldn't load community comparisons. Reload the page to try again.
-									</p>
-								{/await}
-							{/if}
-						{/if}
-
-						{#if vehicle.carShare?.enabled}
-							{#await driversCard.promise then { default: DriversCard }}
-								<DriversCard {vehicleId} {distanceUnit} from={lastMonth.from} to={lastMonth.to} />
-							{:catch}
-								<LoadErrorCard
-									compact
-									title="Couldn't load drivers"
-									message={driversCard.message}
-									onRetry={driversCard.retry}
-									onRecovered={focusTitleIn}
-								/>
-							{/await}
-							{#await balancesCard.promise then { default: BalancesCard }}
-								<BalancesCard {vehicleId} from={lastMonth.from} to={lastMonth.to} />
-							{:catch}
-								<LoadErrorCard
-									compact
-									title="Couldn't load balances"
-									message={balancesCard.message}
-									onRetry={balancesCard.retry}
-									onRecovered={focusTitleIn}
-								/>
-							{/await}
-						{/if}
-
-						{#if vehicle.carShare?.manage}
-							{@const enabled = vehicle.carShare.enabled}
-							{#await carSharingCard.promise then { default: CarSharingCard }}
-								<CarSharingCard {vehicleId} {enabled} />
-							{:catch}
-								<LoadErrorCard
-									compact
-									title="Couldn't load car sharing"
-									message={carSharingCard.message}
-									onRetry={carSharingCard.retry}
-									onRecovered={focusTitleIn}
-								/>
-							{/await}
-						{/if}
-
-						<Collapsible
-							bind:open={detailsOpen}
-							onOpenChange={open => {
-								if (open) hasOpenedDetails = true;
-							}}
-							class="rounded-xl border bg-card"
-						>
-							<CollapsibleTrigger
-								class="flex min-h-12 w-full items-center gap-2 rounded-xl px-4 text-left text-sm font-semibold outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:px-6"
-							>
-								<ChevronRight
-									class="h-4 w-4 shrink-0 transition-transform {detailsOpen ? 'rotate-90' : ''}"
-									aria-hidden="true"
-								/>
-								Details and photos
-							</CollapsibleTrigger>
-							<CollapsibleContent class="space-y-6 border-t p-4 sm:p-6">
-								{#if hasOpenedDetails}
-									<VehicleInfoCard {vehicle} {isOwner} />
-									{#await loadPhotoCarousel()}
-										<Skeleton class="h-48 w-full rounded-xl" />
-									{:then { default: VehiclePhotoCarousel }}
-										<VehiclePhotoCarousel
-											{vehicleId}
-											photos={vehiclePhotos}
-											{isOwner}
-											isLoading={isLoadingPhotos}
-											onUpload={openUpload}
-											onDelete={handleDeletePhoto}
-											onSetCover={handleSetCover}
-										/>
-									{:catch}
-										<p class="text-sm text-muted-foreground" role="alert">
-											Photos couldn't be loaded. Check your connection and reload.
-										</p>
-									{/await}
-								{/if}
-							</CollapsibleContent>
-						</Collapsible>
-					{/if}
+					<VehicleOverviewTab
+						{vehicleId}
+						{vehicle}
+						{vehicleDisplayName}
+						{isOwner}
+						{savedOnly}
+						{canWrite}
+						{canLogMileage}
+						{distanceUnit}
+						{addExpenseHref}
+						{belowFold}
+						{summary}
+						{summaryLoadError}
+						{isLoadingStats}
+						{hasExpenseData}
+						{vehicleStatsData}
+						{isLoadingVehicleStats}
+						{statsError}
+						{currentOdometer}
+						{yearStats}
+						{fuelEfficiencyPoints}
+						{isLoadingFuelEfficiency}
+						{fuelChartTitle}
+						{fuelChartLoading}
+						{overviewCards}
+						{overviewCardsFailed}
+						{attention}
+						{vehicleReminders}
+						{recentList}
+						{recentTotal}
+						{recentFailed}
+						{recentSettled}
+						{attentionSettled}
+						{pending}
+						{syncedRows}
+						{photos}
+						onRetrySummary={loadSummary}
+						onRetryDistance={loadVehicleStats}
+						onSeeAll={seeAllExpenses}
+						onUpload={openUpload}
+						onVehicleUpdated={updated => {
+							if (vehicle) vehicle = { ...vehicle, catalogModelId: updated.catalogModelId };
+						}}
+					/>
 				</TabsContent>
 
 				<TabsContent value="expenses" class="space-y-6">
@@ -1371,7 +1026,7 @@
 					description="Upload or capture photos of your vehicle (JPEG, PNG, WebP up to 10MB)"
 					category="vehicle_photos"
 					onUpload={file => vehicleApi.uploadPhoto(vehicleId, file)}
-					onUploadComplete={result => handlePhotoUploadComplete(result as Photo)}
+					onUploadComplete={result => photos.add(result as Photo)}
 					onClose={() => (showUploadDialog = false)}
 				/>
 			{:catch}{/await}
