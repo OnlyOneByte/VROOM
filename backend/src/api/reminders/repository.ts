@@ -1,10 +1,36 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, desc, eq, inArray, isNotNull, isNull, lte, ne, or, type SQL, sql } from 'drizzle-orm';
+import {
+  and,
+  desc,
+  eq,
+  getTableColumns,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  ne,
+  or,
+  type SQL,
+  sql,
+} from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
-import { aliasedColumns, decodeAliased, insertSelect, rawAll, typedParam } from '../../db/dialect';
+import {
+  aliasedColumns,
+  decodeAliased,
+  insertSelect,
+  insertSelectFields,
+  rawAll,
+  rawJsonValue,
+  typedParam,
+} from '../../db/dialect';
 import { ACTIVE_DIALECT } from '../../db/dialect/active';
-import type { NewReminder, Reminder, ReminderNotification } from '../../db/schema';
+import type {
+  NewReminder,
+  NewReminderNotification,
+  Reminder,
+  ReminderNotification,
+} from '../../db/schema';
 import {
   reminderNotifications,
   reminders,
@@ -47,6 +73,21 @@ export const mileageTracking = (userId: string) =>
 
 export const hasMileageTracking = (userId: string) =>
   sql`exists (select 1 from ${reminders} where ${mileageTracking(userId)})`;
+
+const linkedVehicleIds = sql<unknown>`(select ${
+  ACTIVE_DIALECT === 'pg'
+    ? sql`coalesce(json_agg(${reminderVehicles.vehicleId}), '[]')`
+    : sql`json_group_array(${reminderVehicles.vehicleId})`
+} from ${reminderVehicles} where ${eq(reminderVehicles.reminderId, reminders.id)})`;
+
+const withVehicles = { reminder: reminders, vehicleIds: linkedVehicleIds };
+
+function linked(rows: Array<{ reminder: Reminder; vehicleIds: unknown }>): ReminderWithVehicles[] {
+  return rows.map(({ reminder, vehicleIds }) => ({
+    reminder,
+    vehicleIds: rawJsonValue<string[]>(vehicleIds) ?? [],
+  }));
+}
 
 export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
   constructor(db: AsyncAppDatabase) {
@@ -178,21 +219,27 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     return rows.map((row) => row.reminder);
   }
 
-  async findOverdue(userId: string, now: Date): Promise<ReminderWithVehicles[]> {
+  async findTriggerable(
+    userId: string,
+    now: Date
+  ): Promise<{ overdue: ReminderWithVehicles[]; mileage: ReminderWithVehicles[] }> {
+    const overdue = and(
+      eq(reminders.userId, userId),
+      eq(reminders.isActive, true),
+      lte(reminders.nextDueDate, now),
+      notPausedByArchive
+    ) as SQL;
+    const mileage = mileageTracking(userId) as SQL;
+    const flag = (condition: SQL) => sql<number>`case when ${condition} then 1 else 0 end`;
     try {
-      const reminderList = await this.db
-        .select()
+      const rows = await this.db
+        .select({ ...withVehicles, overdue: flag(overdue), mileage: flag(mileage) })
         .from(reminders)
-        .where(
-          and(
-            eq(reminders.userId, userId),
-            eq(reminders.isActive, true),
-            lte(reminders.nextDueDate, now),
-            notPausedByArchive
-          )
-        );
-
-      return this.attachVehicleIds(reminderList);
+        .where(or(overdue, mileage));
+      return {
+        overdue: linked(rows.filter((row) => Number(row.overdue) === 1)),
+        mileage: linked(rows.filter((row) => Number(row.mileage) === 1)),
+      };
     } catch (error) {
       logger.error('Failed to find overdue reminders', {
         userId,
@@ -227,9 +274,9 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
 
   async findMileageTracking(userId: string): Promise<ReminderWithVehicles[]> {
     try {
-      const reminderList = await this.db.select().from(reminders).where(mileageTracking(userId));
-
-      return this.attachVehicleIds(reminderList);
+      return linked(
+        await this.db.select(withVehicles).from(reminders).where(mileageTracking(userId))
+      );
     } catch (error) {
       logger.error('Failed to find mileage-tracking reminders', {
         userId,
@@ -368,6 +415,61 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
       )
       .returning();
     return claimed ?? null;
+  }
+
+  async claimAndNotify(
+    claim: { id: string; due: Date; nextDueDate: Date; active: boolean; now: Date },
+    owner: NewReminderNotification[],
+    members: NewReminderNotification[]
+  ): Promise<{ created: ReminderNotification[]; memberIds: string[] } | null> {
+    const claimed = sql.identifier('claimed');
+    const update = this.db
+      .update(reminders)
+      .set({
+        nextDueDate: claim.nextDueDate,
+        lastTriggeredAt: claim.now,
+        updatedAt: new Date(),
+        ...(claim.active ? {} : { isActive: false }),
+      })
+      .where(
+        and(
+          eq(reminders.id, claim.id),
+          eq(reminders.nextDueDate, claim.due),
+          eq(reminders.isActive, true)
+        )
+      )
+      .returning({ id: reminders.id })
+      .getSQL();
+    const columns = sql.join(
+      Object.values(getTableColumns(reminderNotifications)).map((c) => sql.identifier(c.name)),
+      sql`, `
+    );
+    const rowsOf = (list: NewReminderNotification[]) =>
+      sql.join(
+        list.map(
+          (row) =>
+            sql`select ${sql.join(Object.values(insertSelectFields(reminderNotifications, row)), sql`, `)} from ${claimed}`
+        ),
+        sql` union all `
+      );
+    const insert = (list: NewReminderNotification[], returning: SQL) =>
+      sql`insert into ${reminderNotifications} (${columns}) ${rowsOf(list)} on conflict do nothing returning ${returning}`;
+    const own = sql`, own as (${insert(owner, aliasedColumns(reminderNotifications, 'n'))})`;
+    const shared =
+      members.length > 0
+        ? sql`, shared as (${insert(members, sql`${reminderNotifications.userId}`)})`
+        : sql``;
+    const memberIds =
+      members.length > 0 ? sql`(select coalesce(json_agg(user_id), '[]') from shared)` : sql`'[]'`;
+    const rows = await rawAll<Record<string, unknown>>(
+      this.db,
+      sql`with ${claimed} as (${update})${own}${shared} select case when exists (select 1 from ${claimed}) then 1 else 0 end as claimed_row, ${memberIds} as member_ids, own.* from (select 1 as one) base left join own on true`
+    );
+    if (Number(rows[0]?.claimed_row) !== 1) return null;
+    const created = rows
+      .filter((row) => row.n0 != null)
+      .map((row) => decodeAliased<ReminderNotification>(reminderNotifications, row, 'n'));
+    return { created, memberIds: rawJsonValue<string[]>(rows[0]?.member_ids) ?? [] };
   }
 
   async deactivate(id: string, userId: string): Promise<void> {
