@@ -352,4 +352,20 @@ describe('rate limits on those routes', () => {
     expect((await trigger({ cookie: garbage(), ip })).status).toBe(401);
     expect((await send('GET', '/api/v1/settings', { cookie, ip })).status).toBe(200);
   });
+
+  test('the reminder trigger logs nothing about its query before the session is known', async () => {
+    const warn = spyOn(logger, 'warn');
+    const zoneWarnings = () =>
+      warn.mock.calls.filter(([message]) => String(message).includes('time zone')).length;
+    try {
+      const path = '/api/v1/reminders/trigger?timeZone=Not%2FAZone';
+      expect((await send('POST', path, { cookie: garbage() })).status).toBe(401);
+      expect(zoneWarnings()).toBe(0);
+      const { cookie } = await requestAs(ctx, ctx.user.id);
+      expect((await send('POST', path, { cookie })).status).toBe(200);
+      expect(zoneWarnings()).toBe(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });

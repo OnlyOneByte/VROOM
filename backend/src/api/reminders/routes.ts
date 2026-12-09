@@ -201,16 +201,13 @@ async function visibleVehicleIds(c: Context, vehicleIds: readonly string[]): Pro
   );
 }
 
-const timeZoneQuerySchema = z.object({
-  timeZone: z
-    .string()
-    .optional()
-    .transform((zone) => {
-      if (zone === undefined || isValidTimeZone(zone)) return zone;
-      logger.warn('Unknown reminder time zone; using server time', { timeZone: zone.slice(0, 64) });
-      return undefined;
-    }),
-});
+const timeZoneQuerySchema = z.object({ timeZone: z.string().optional() });
+
+function knownTimeZone(zone: string | undefined): string | undefined {
+  if (zone === undefined || isValidTimeZone(zone)) return zone;
+  logger.warn('Unknown reminder time zone; using server time', { timeZone: zone.slice(0, 64) });
+  return undefined;
+}
 
 const DAY_MS = 86_400_000;
 const NOON_MS = 12 * 3_600_000;
@@ -309,7 +306,7 @@ routes.post(
   triggerRateLimiter,
   async (c) => {
     const user = c.get('user');
-    const { timeZone } = c.req.valid('query');
+    const timeZone = knownTimeZone(c.req.valid('query').timeZone);
     if (timeZone) await repos().reminders.rememberTimeZone(user.id, timeZone);
     const result = await reminderTriggerService.processOverdueReminders(user.id, timeZone);
     const scaleOf = await repos().preferences.moneyScales(
@@ -346,7 +343,7 @@ routes.post(
   authorize(fromReminder),
   async (c) => {
     const { id } = c.req.valid('param');
-    const { timeZone } = c.req.valid('query');
+    const timeZone = knownTimeZone(c.req.valid('query').timeZone);
 
     const existing = await repos().reminders.findByIdWithVehicles(id);
     if (!existing) throw new NotFoundError('Reminder');
