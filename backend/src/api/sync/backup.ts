@@ -1293,6 +1293,7 @@ class BackupService {
     const isTruthyFlag = (value: unknown): boolean =>
       value === true || value === 1 || value === '1' || value === 'true';
     dupCheck(backup.expenses, ['clientId'], 'expense clientId');
+    dupCheck(backup.odometer, ['clientId'], 'odometer clientId');
     dupCheck(backup.vehicles, ['licensePlate'], 'vehicle licensePlate');
     dupCheck(backup.photoRefs, ['photoId', 'providerId'], 'photoRef photo+provider');
     dupCheck(

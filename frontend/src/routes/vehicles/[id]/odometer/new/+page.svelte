@@ -28,6 +28,11 @@
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import type { LocationFix } from '#lib/location/position.ts';
 	import { clearedSinceFormOpened } from '#lib/location/location-cleared.ts';
+	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
+	import { appStore } from '#lib/stores/app.svelte.ts';
+	import { classifySyncFailure } from '#lib/utils/sync/classify-failure.ts';
+	import { withSyncManager } from '#lib/utils/sync/sync-loader.ts';
+	import type { QueuedReading } from '#lib/utils/sync/odometer-outbox.ts';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -63,6 +68,13 @@
 	});
 
 	onMount(() => trackPendingSave(() => isSubmitting));
+	const clientId = crypto.randomUUID();
+	const loadOutbox = () => import('#lib/utils/sync/odometer-outbox.ts');
+	let outbox: ReturnType<typeof loadOutbox> | undefined;
+	onMount(() => {
+		outbox = loadOutbox();
+		outbox.catch(() => (outbox = undefined));
+	});
 	let latest = $state<{ odometer: number; date: string } | null>(null);
 	let fieldErrors = $state<OdometerFormErrors>({});
 	let submitError = $state<string | null>(null);
@@ -108,17 +120,27 @@
 		}
 
 		isSubmitting = true;
+		const cleared = clearedSinceFormOpened(authStore.user?.id, openedAt);
+		const reading = {
+			clientId,
+			odometer: Number(odometer),
+			recordedAt: dateOnlyToISO(date),
+			note: note || undefined,
+			...(driverId !== undefined && { driverId }),
+			...(point && !cleared && { latE6: point.latE6, lngE6: point.lngE6 }),
+			...(place && !cleared?.labels && { location: place })
+		};
 		try {
-			const cleared = clearedSinceFormOpened(authStore.user?.id, openedAt);
-			const entry = await odometerApi.create(vehicleId, {
-				odometer: Number(odometer),
-				recordedAt: dateOnlyToISO(date),
-				note: note || undefined,
-				...(driverId !== undefined && { driverId }),
-				...(point && !cleared && { latE6: point.latE6, lngE6: point.lngE6 }),
-				...(place && !cleared?.labels && { location: place })
-			});
+			if (await save(reading)) await gotoDynamic(returnTo);
+		} finally {
+			isSubmitting = false;
+		}
+	}
 
+	async function save(reading: Omit<QueuedReading, 'vehicleId'>): Promise<boolean> {
+		if (!onlineStatus.current) return saveOnDevice(reading, true);
+		try {
+			const entry = await odometerApi.create(vehicleId, reading);
 			if (pendingFiles.length > 0) {
 				let failCount = 0;
 				for (const file of pendingFiles) {
@@ -133,15 +155,41 @@
 				}
 				pendingFiles = [];
 			}
-
-			await gotoDynamic(returnTo);
+			return true;
 		} catch (e) {
+			if (classifySyncFailure(e) === 'transient') return saveOnDevice(reading, false);
 			if (isOdometerOrderError(e)) fieldErrors = { odometer: userFacingErrorMessage(e) };
 			else submitError = `Couldn't save the reading. ${userFacingErrorMessage(e)}`;
 			await focusFirstProblem(formElement);
-		} finally {
-			isSubmitting = false;
+			return false;
 		}
+	}
+
+	async function saveOnDevice(
+		reading: Omit<QueuedReading, 'vehicleId'>,
+		shrink: boolean
+	): Promise<boolean> {
+		const owner = authStore.user?.id;
+		const queued =
+			!!owner &&
+			(await (outbox ?? loadOutbox())
+				.then(module =>
+					module.queueReading(owner, { ...reading, vehicleId }, pendingFiles, { shrink })
+				)
+				.catch(() => false));
+		if (queued !== true) {
+			submitError =
+				queued || "Couldn't save the reading on this device. Try again when you're online.";
+			await focusFirstProblem(formElement);
+			return false;
+		}
+		pendingFiles = [];
+		appStore.addNotification({
+			type: 'info',
+			message: "Reading saved on this device. It syncs when you're back online."
+		});
+		void withSyncManager(manager => manager.requestAutoSync());
+		return true;
 	}
 </script>
 

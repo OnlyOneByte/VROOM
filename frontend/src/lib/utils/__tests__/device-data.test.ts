@@ -120,9 +120,8 @@ async function saveTrip(owner: string, saved: Record<string, unknown>) {
 describe('the small things kept for this account', () => {
 	it("forgets quick-add memory, location cleared marks, the recurring check and a provider form's state", async () => {
 		const { removeDeviceData } = await signIn('user-a');
-		const { quickAddMemoryKey } = await import(
-			'#lib/components/expenses/form/expense-form/quick-add-memory.ts'
-		);
+		const { quickAddMemoryKey } =
+			await import('#lib/components/expenses/form/expense-form/quick-add-memory.ts');
 		const { clearedKey } = await import('#lib/location/location-cleared.ts');
 		const { recurringTriggerKey } = await import('#lib/utils/reminder-helpers.ts');
 		const kept = [quickAddMemoryKey('user-a'), clearedKey('user-a'), recurringTriggerKey('user-a')];
@@ -139,9 +138,8 @@ describe('the small things kept for this account', () => {
 
 	it('forgets which cars had the community comparison dismissed, and keeps other settings', async () => {
 		const { removeDeviceData } = await signIn('user-a');
-		const { COMMUNITY_DISMISS_PREFIX } = await import(
-			'#lib/components/vehicles/community-dismiss.ts'
-		);
+		const { COMMUNITY_DISMISS_PREFIX } =
+			await import('#lib/components/vehicles/community-dismiss.ts');
 		localStorage.setItem(`${COMMUNITY_DISMISS_PREFIX}vehicle-1`, '1');
 		localStorage.setItem(`${COMMUNITY_DISMISS_PREFIX}vehicle-2`, '1');
 		localStorage.setItem('vroom-theme', 'dark');
@@ -179,5 +177,37 @@ describe('a trip in progress', () => {
 
 		await removeDeviceData('user-a', { keepUnsynced: false });
 		expect(await store.read()).toBeNull();
+	});
+});
+
+const reading = {
+	clientId: 'reading-1',
+	vehicleId: 'vehicle-1',
+	odometer: 45210,
+	recordedAt: '2026-11-10T12:00:00.000Z'
+};
+
+describe('an odometer reading saved on this device', () => {
+	it('counts as unsynced for its own account only', async () => {
+		const { data } = await signIn('user-a');
+		const outbox = await import('#lib/utils/sync/odometer-outbox.ts');
+		await outbox.queueReading('user-a', reading, [], { shrink: false });
+
+		expect(await data.countUnsyncedItems('user-a')).toBe(1);
+		expect(await data.countUnsyncedItems('user-b')).toBe(0);
+	});
+
+	it('is removed with its photos alongside the unsynced items, and kept when they are kept', async () => {
+		const { storage, data, removeDeviceData } = await signIn('user-a');
+		const outbox = await import('#lib/utils/sync/odometer-outbox.ts');
+		await outbox.queueReading('user-a', reading, [photo(100)], { shrink: false });
+
+		await removeDeviceData('user-a', { keepUnsynced: true });
+		expect(await data.countUnsyncedItems('user-a')).toBe(1);
+		expect((await storage.queuedPhotoTotals()).count).toBe(1);
+
+		await removeDeviceData('user-a', { keepUnsynced: false });
+		expect(await data.countUnsyncedItems('user-a')).toBe(0);
+		expect((await storage.queuedPhotoTotals()).count).toBe(0);
 	});
 });

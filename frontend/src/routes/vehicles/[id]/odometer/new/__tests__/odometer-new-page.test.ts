@@ -58,7 +58,20 @@ vi.mock('#lib/services/location-api.ts', () => ({
 	}
 }));
 
+const queueReading = vi.hoisted(() =>
+	vi.fn(async (..._args: unknown[]): Promise<boolean | string> => true)
+);
+vi.mock('#lib/utils/sync/odometer-outbox.ts', () => ({ queueReading }));
+const requestAutoSync = vi.hoisted(() => vi.fn());
+vi.mock('#lib/utils/sync/sync-loader.ts', () => ({
+	withSyncManager: async (run: (manager: { requestAutoSync: () => void }) => unknown) => {
+		await run({ requestAutoSync });
+	}
+}));
+
 import Page from '../+page.svelte';
+import { onlineStatus } from '#lib/stores/offline.svelte.ts';
+import { appStore } from '#lib/stores/app.svelte.ts';
 import { settingsStore } from '#lib/stores/settings.svelte.ts';
 import { authStore } from '#lib/stores/auth.svelte.ts';
 import { markLocationsCleared } from '#lib/location/location-cleared.ts';
@@ -434,6 +447,7 @@ describe('new odometer reading submit', () => {
 		await save();
 
 		expect(create).toHaveBeenCalledWith('v1', {
+			clientId: expect.any(String),
 			odometer: 45210,
 			recordedAt: new Date(2026, 10, 10, 12, 0, 0).toISOString(),
 			note: 'Oil change visit'
@@ -463,7 +477,7 @@ describe('new odometer reading submit', () => {
 	});
 
 	test('a failed save shows the server message and stays on the page', async () => {
-		create.mockRejectedValue(new Error('Reading must not decrease'));
+		create.mockRejectedValue(new ApiError('Reading must not decrease', 400));
 		mount();
 		await settle();
 
@@ -515,8 +529,8 @@ describe('new odometer reading submit', () => {
 		).toHaveAttribute('role', 'alert');
 	});
 
-	test('a non-Error failure shows the generic save message', async () => {
-		create.mockRejectedValue('boom');
+	test('a refusal without a message shows the generic save message', async () => {
+		create.mockRejectedValue(new ApiError('', 403));
 		mount();
 		await settle();
 
@@ -537,6 +551,136 @@ describe('new odometer reading submit', () => {
 		await save();
 
 		expect(screen.getByRole('button', { name: 'Save reading' })).toBeDisabled();
+	});
+});
+
+describe('new odometer reading saved on the device', () => {
+	const SAVED_NOTICE = "Reading saved on this device. It syncs when you're back online.";
+
+	beforeEach(() => {
+		authStore.setUser({
+			id: 'u1',
+			email: 'u1@example.com',
+			displayName: 'U1',
+			createdAt: '2026-01-01T00:00:00.000Z',
+			updatedAt: '2026-01-01T00:00:00.000Z'
+		});
+		vi.spyOn(appStore, 'addNotification');
+	});
+
+	afterEach(() => {
+		onlineStatus.current = true;
+		authStore.clearUser();
+		vi.restoreAllMocks();
+	});
+
+	async function enterReading(): Promise<void> {
+		mount();
+		await settle();
+		await fireEvent.input(odometerInput(), { target: { value: '45210' } });
+		await fireEvent.input(dateInput(), { target: { value: '2026-11-10' } });
+		await save();
+	}
+
+	test('offline, the reading and its photos are queued, announced, and the page returns', async () => {
+		onlineStatus.current = false;
+		const photo = new File(['x'], 'dash.jpg', { type: 'image/jpeg' });
+		mount();
+		await settle();
+		(pendingPhotoProps.current?.['onAdd'] as (file: File) => void)(photo);
+		await fireEvent.input(odometerInput(), { target: { value: '45210' } });
+		await fireEvent.input(dateInput(), { target: { value: '2026-11-10' } });
+		await save();
+
+		expect(create).not.toHaveBeenCalled();
+		expect(queueReading).toHaveBeenCalledWith(
+			'u1',
+			{
+				clientId: expect.any(String),
+				vehicleId: 'v1',
+				odometer: 45210,
+				recordedAt: new Date(2026, 10, 10, 12, 0, 0).toISOString()
+			},
+			[photo],
+			{ shrink: true }
+		);
+		expect(appStore.addNotification).toHaveBeenCalledWith({ type: 'info', message: SAVED_NOTICE });
+		expect(requestAutoSync).toHaveBeenCalled();
+		expect(goto).toHaveBeenCalledWith('/vehicles/v1?tab=odometer');
+	});
+
+	test('a send that fails for a network reason is queued with the same client id', async () => {
+		create.mockRejectedValue(new TypeError('Failed to fetch'));
+		await enterReading();
+
+		const sentId = create.mock.calls[0]?.[1].clientId;
+		expect(sentId).toEqual(expect.any(String));
+		expect(queueReading.mock.calls[0]?.[1]).toMatchObject({ clientId: sentId, vehicleId: 'v1' });
+		expect(queueReading.mock.calls[0]?.[3]).toEqual({ shrink: false });
+		expect(goto).toHaveBeenCalledWith('/vehicles/v1?tab=odometer');
+	});
+
+	test('pressing Save again after a failed device save sends the same client id', async () => {
+		create.mockRejectedValue(new TypeError('Failed to fetch'));
+		queueReading.mockResolvedValueOnce(false);
+		await enterReading();
+		create.mockResolvedValue(entry({ id: 'new' }));
+
+		await save();
+
+		expect(create).toHaveBeenCalledTimes(2);
+		expect(create.mock.calls[1]?.[1].clientId).toBe(create.mock.calls[0]?.[1].clientId);
+		expect(goto).toHaveBeenCalledWith('/vehicles/v1?tab=odometer');
+	});
+
+	test('when the device is full of waiting photos, the page says so and keeps the photos', async () => {
+		onlineStatus.current = false;
+		queueReading.mockResolvedValueOnce(
+			'This device is already holding as many photos as it can until they upload.'
+		);
+		await enterReading();
+
+		expect(
+			screen.getByText(/^This device is already holding as many photos as it can/)
+		).toHaveAttribute('role', 'alert');
+		expect(pendingPhotoProps.current?.['files']).toBeDefined();
+		expect(goto).not.toHaveBeenCalled();
+	});
+
+	test('a failed navigation after saving on the device does not queue the reading twice', async () => {
+		onlineStatus.current = false;
+		goto.mockRejectedValueOnce(new Error('navigation aborted'));
+		mount();
+		await settle();
+		await fireEvent.input(odometerInput(), { target: { value: '45210' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Save reading' }));
+		await settle().catch(() => undefined);
+
+		expect(queueReading).toHaveBeenCalledTimes(1);
+		expect(appStore.addNotification).toHaveBeenCalledTimes(1);
+		expect(screen.getByRole('button', { name: 'Save reading' })).toBeEnabled();
+	});
+
+	test('a server refusal is not queued', async () => {
+		create.mockRejectedValue(new ApiError('Date cannot be in the future', 400));
+		await enterReading();
+
+		expect(queueReading).not.toHaveBeenCalled();
+		expect(goto).not.toHaveBeenCalled();
+	});
+
+	test('when the device cannot store it, the page says so and stays', async () => {
+		onlineStatus.current = false;
+		queueReading.mockResolvedValueOnce(false);
+		await enterReading();
+
+		const error = screen.getByText(
+			"Couldn't save the reading on this device. Try again when you're online."
+		);
+		expect(error).toHaveAttribute('role', 'alert');
+		expect(appStore.addNotification).not.toHaveBeenCalled();
+		expect(goto).not.toHaveBeenCalled();
+		expect(screen.getByRole('button', { name: 'Save reading' })).toBeEnabled();
 	});
 });
 

@@ -138,6 +138,7 @@ export const SHEET_HEADERS = {
     'latE6',
     'lngE6',
     'locPrecision',
+    'clientId',
     'createdAt',
     'updatedAt',
   ],

@@ -96,6 +96,28 @@ describe('restore merge', () => {
     ).toBe(0);
   });
 
+  test('a backup odometer reading whose client id is already used here is kept out', async () => {
+    const car = await createCar('ODO-1');
+    const reading = (odometer: number) => ({
+      odometer,
+      recordedAt: '2024-03-01T00:00:00.000Z',
+      clientId: 'phone-1',
+    });
+    const old = await post<{ id: string }>(`/api/v1/odometer/${car.id}`, reading(30_000));
+    const zip = await exportZip();
+    await ctx.sql.run('DELETE FROM odometer_entries WHERE id = ?', [old.id]);
+    const current = await post<{ id: string }>(`/api/v1/odometer/${car.id}`, reading(30_500));
+
+    const result = await restore(zip, 'merge');
+
+    expect(result.success).toBe(true);
+    const rows = await ctx.sql.all<{ id: string; client_id: string | null }>(
+      'SELECT id, client_id FROM odometer_entries WHERE vehicle_id = ?',
+      [car.id]
+    );
+    expect(rows).toEqual([{ id: current.id, client_id: 'phone-1' }]);
+  });
+
   test('preview reports what a merge would add and keep, and writes nothing', async () => {
     const car = await createCar('PRE-1');
     await createExpense(car.id, 40);
