@@ -540,7 +540,7 @@ routes.get(
 routes.get(
   '/fuel-advanced',
   zValidator('query', dateRangeVehicleQuerySchema),
-  authorize(fromVehicleQuery),
+  authorize(fromVehicleQueryOrMine),
   async (c) => {
     const user = c.get('user');
     const { startDate, endDate, vehicleId, vehicleIds, timeZone } = c.req.valid('query');
@@ -553,11 +553,12 @@ routes.get(
       { start: startDate, end: endDate },
       vehicleId ?? vehicleIds,
       timeZone,
-      access ? !seesFinancials(access) : false
+      access ? !seesFinancials(access) : false,
+      ownerPreload(c, scopeId)
     );
     return c.json({
       success: true,
-      data: fuelAdvancedToApi(data, await repos().preferences.moneyScale(scopeId)),
+      data: fuelAdvancedToApi(data, await moneyScaleAtCheck(c, scopeId, vehicleId)),
     });
   }
 );

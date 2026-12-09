@@ -39,7 +39,7 @@ import {
 } from '../../utils/vehicle-access';
 import { memberView, withoutOwnerIds, withoutSplitTotals } from '../drivers/attribution';
 import { expenseSplitService } from '../expenses/split-service';
-import { currencyAtCheck } from '../settings/money-scale';
+import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
 import { withMileageDue } from './mileage-due';
 import { recurringCostSummary } from './reminder-cost';
 import type { ReminderWithVehicles } from './repository';
@@ -519,7 +519,7 @@ routes.get('/', authorize(fromQueryVehicle), async (c) => {
             };
           })
         ).then((rows) => rows.filter((row) => row.seen).map(({ seen: _seen, ...row }) => row));
-  const scale = await repos().preferences.moneyScale(listUserId);
+  const scale = await moneyScaleAtCheck(c, listUserId, vehicleId);
   const fullVehicleIds = new Map(reminders.map((row) => [row.reminder.id, row.vehicleIds]));
   const withDue = await withMileageDue(visible, fullVehicleIds, user.id);
   return c.json({

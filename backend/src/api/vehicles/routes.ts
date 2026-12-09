@@ -70,7 +70,7 @@ import { withComputedBalance } from '../financing/repository';
 import { deleteStoredPhotoObjects, deleteWithPhotos } from '../photos/photo-service';
 import { reminderTriggerService } from '../reminders/trigger-service';
 import { vehiclePeople } from '../roles/routes';
-import { currencyAtCheck } from '../settings/money-scale';
+import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
 import { DEFAULT_CURRENCY } from '../settings/repository';
 import { photoRoutes } from './photo-routes';
 
@@ -785,7 +785,8 @@ routes.get(
     const { id } = c.req.valid('param');
     const { period } = c.req.valid('query');
 
-    const vehicle = (await repos().vehicles.findByIds([id]))[0] ?? null;
+    const vehicle =
+      carAtCheck(c, id)?.vehicle ?? (await repos().vehicles.findByIds([id]))[0] ?? null;
     if (!vehicle) {
       throw new NotFoundError('Vehicle');
     }
@@ -814,7 +815,7 @@ routes.get(
     );
 
     const currentOdometer = await repos().odometer.getCurrentOdometer(id, ownerId);
-    const { major, majorOrNull } = toMajor(await repos().preferences.moneyScale(ownerId));
+    const { major, majorOrNull } = toMajor(await moneyScaleAtCheck(c, ownerId, id));
 
     return c.json({
       success: true,
