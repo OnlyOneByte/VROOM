@@ -3,7 +3,11 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 const retryEntry = vi.hoisted(() => vi.fn());
-vi.mock('#lib/utils/sync/sync-manager.ts', () => ({ syncManager: { retryEntry } }));
+vi.mock('#lib/utils/sync/sync-loader.ts', () => ({
+	withSyncManager: async (run: (manager: { retryEntry: typeof retryEntry }) => unknown) => {
+		await run({ retryEntry });
+	}
+}));
 const removeOfflineExpense = vi.hoisted(() => vi.fn());
 vi.mock('#lib/utils/offline-storage.ts', () => ({ removeOfflineExpense }));
 

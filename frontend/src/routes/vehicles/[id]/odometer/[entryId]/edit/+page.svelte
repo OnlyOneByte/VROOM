@@ -21,14 +21,8 @@
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { FormFieldError } from '#lib/components/ui/form-field/index.ts';
 	import { Textarea } from '#lib/components/ui/textarea/index.ts';
-	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import { isOdometerOrderError, odometerApi } from '#lib/services/odometer-api.ts';
-	import {
-		dateOnlyToISO,
-		formatDate,
-		formatNumber,
-		toDateInputValue
-	} from '#lib/utils/formatters.ts';
+	import { dateOnlyToISO, formatNumber, toDateInputValue } from '#lib/utils/formatters.ts';
 	import FormLayout from '#lib/components/common/form-layout.svelte';
 	import ExpensePhotoSection from '#lib/components/expenses/form/ExpensePhotoSection.svelte';
 	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
@@ -73,6 +67,11 @@
 	let offlineLoad = $state(false);
 	let fieldErrors = $state<OdometerFormErrors>({});
 	let submitError = $state<string | null>(null);
+	const deleteDialog = lazyChunk(
+		() => import('#lib/components/vehicles/OdometerDeleteDialog.svelte'),
+		"Couldn't open the delete confirmation"
+	);
+	let deleteLoaded = $state(false);
 	let deleteDialogOpen = $state(false);
 	let deletable = $state(true);
 	let deleteError = $state<string | null>(null);
@@ -376,7 +375,11 @@
 						type="button"
 						variant="outline"
 						size="lg"
-						onclick={() => (deleteDialogOpen = true)}
+						onclick={() =>
+							deleteDialog.open(() => {
+								deleteLoaded = true;
+								deleteDialogOpen = true;
+							})}
 						class="rounded-full text-destructive"
 					>
 						<Trash2 class="size-4" />
@@ -405,30 +408,14 @@
 	{/if}
 </FormLayout>
 
-<Dialog.Root bind:open={deleteDialogOpen}>
-	<Dialog.Content class="sm:max-w-sm">
-		<Dialog.Header>
-			<Dialog.Title>Delete reading</Dialog.Title>
-			<Dialog.Description>
-				{#if saved}
-					Delete the {formatNumber(saved.odometer, 0)} reading from {formatDate(saved.recordedAt)}?
-				{:else}
-					Delete this odometer reading?
-				{/if}
-				This can't be undone.
-			</Dialog.Description>
-		</Dialog.Header>
-		{#if deleteError}
-			<p class="text-sm text-destructive">{deleteError}</p>
-		{/if}
-		<Dialog.Footer>
-			<Button variant="outline" onclick={() => (deleteDialogOpen = false)}>Cancel</Button>
-			<Button variant="destructive" disabled={isDeleting} onclick={handleDelete}>
-				{#if isDeleting}
-					<LoaderCircle class="mr-2 h-4 w-4 animate-spin" />
-				{/if}
-				Delete
-			</Button>
-		</Dialog.Footer>
-	</Dialog.Content>
-</Dialog.Root>
+{#if deleteLoaded}
+	{#await deleteDialog.promise then { default: OdometerDeleteDialog }}
+		<OdometerDeleteDialog
+			bind:open={deleteDialogOpen}
+			{saved}
+			error={deleteError}
+			deleting={isDeleting}
+			onDelete={handleDelete}
+		/>
+	{:catch}{/await}
+{/if}

@@ -26,9 +26,10 @@ interface CreateOdometerRequest {
 	latE6?: number | null;
 	lngE6?: number | null;
 	location?: string | null;
+	clientId?: string;
 }
 
-type UpdateOdometerRequest = Partial<CreateOdometerRequest>;
+type UpdateOdometerRequest = Partial<Omit<CreateOdometerRequest, 'clientId'>>;
 
 export const odometerApi = {
 	async getEntries(

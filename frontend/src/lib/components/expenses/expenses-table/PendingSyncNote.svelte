@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Button } from '#lib/components/ui/button/index.ts';
-	import { syncManager } from '#lib/utils/sync/sync-manager.ts';
+	import { withSyncManager } from '#lib/utils/sync/sync-loader.ts';
 	import {
 		clearSaveFailure,
 		photoFailureCause,
@@ -46,7 +46,8 @@
 				aria-label="Retry deleting {label}"
 				onclick={event => {
 					event.stopPropagation();
-					if (pending.changeId) syncManager.retryEntry(pending.changeId);
+					const { changeId } = pending;
+					if (changeId) withSyncManager(m => m.retryEntry(changeId));
 					else retryDelete(deleteKey);
 				}}
 			>
@@ -124,7 +125,8 @@
 				aria-label="Retry saving changes to {label}"
 				onclick={event => {
 					event.stopPropagation();
-					if (pending.changeId) syncManager.retryEntry(pending.changeId);
+					const { changeId } = pending;
+					if (changeId) withSyncManager(m => m.retryEntry(changeId));
 					else retryEdit(entryId);
 				}}
 			>
@@ -155,7 +157,7 @@
 			aria-label={pending.reachedServer
 				? `Retry uploading the receipt for ${label}`
 				: `Retry saving ${label}`}
-			onclick={() => syncManager.retryEntry(entryId)}
+			onclick={() => withSyncManager(m => m.retryEntry(entryId))}
 		>
 			Retry
 		</Button>
