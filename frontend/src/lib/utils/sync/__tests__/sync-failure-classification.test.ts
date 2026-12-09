@@ -161,6 +161,39 @@ describe('SyncManager.syncAll — HTTP failure classification', () => {
 		}
 	});
 
+	it.each([
+		[403, "You don't have permission to do that"],
+		[404, 'Vehicle not found']
+	])('a %i on a car it can no longer log on parks the row and says what to do', async (status, message) => {
+		const { CAR_NOT_AVAILABLE } = await import('../sync-manager');
+		saveOfflineExpenses([pending('lost-car')]);
+		postFailsWith(status, message);
+
+		vi.useFakeTimers();
+		try {
+			const result = await syncManager.syncAll();
+			expect(result.needsAttention).toBe(1);
+			expect(loadOfflineExpenses()[0]?.attentionReason).toBe(CAR_NOT_AVAILABLE);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('keeps the server reason for any other refusal', async () => {
+		saveOfflineExpenses([pending('refused')]);
+		postFailsWith(403, 'You can only record yourself as the driver');
+
+		vi.useFakeTimers();
+		try {
+			await syncManager.syncAll();
+			expect(loadOfflineExpenses()[0]?.attentionReason).toBe(
+				'You can only record yourself as the driver'
+			);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('keeps a 500-failed row pending WITH a retry (a server fault can still resolve)', async () => {
 		saveOfflineExpenses([pending('flaky')]);
 		postFailsWith(500, 'Server Error');

@@ -81,6 +81,15 @@ const AUTO_SYNC_RETRY_BASE_MS = 30_000;
 const AUTO_SYNC_RETRY_MAX_MS = 15 * 60_000;
 const MAX_PARALLEL_VEHICLES = 4;
 const SIGN_IN_TO_SYNC = 'Sign in to sync this entry';
+const NO_PERMISSION = "You don't have permission to do that";
+export const CAR_NOT_AVAILABLE =
+	"You can't add expenses to this car any more. Move this entry to another car, or remove it.";
+
+function lostTheCar(error: unknown): boolean {
+	if (!(error instanceof ApiError)) return false;
+	if (error.statusCode === 403) return error.message === NO_PERMISSION;
+	return error.statusCode === 404 && error.message === 'Vehicle not found';
+}
 
 function groupByVehicle(expenses: OfflineExpense[]): OfflineExpense[][] {
 	const groups = new Map<string, OfflineExpense[]>();
@@ -366,11 +375,12 @@ class SyncManager {
 			const delivered = await this.deliverQueuedPhotos(expense, serverId);
 			return serverUpdatedAt ? { ...delivered, serverUpdatedAt } : delivered;
 		} catch (error) {
+			const lost = lostTheCar(error) ? CAR_NOT_AVAILABLE : null;
 			return {
 				success: false,
 				failureKind: classifySyncFailure(error),
-				error: extractErrorMessage(error, 'Unknown error'),
-				userMessage: userFacingErrorMessage(error)
+				error: lost ?? extractErrorMessage(error, 'Unknown error'),
+				userMessage: lost ?? userFacingErrorMessage(error)
 			};
 		}
 	}

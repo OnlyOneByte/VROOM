@@ -18,10 +18,12 @@ const currentOfflineQueueOwner = vi.fn(() => 'u1');
 const updateCachedVehicle = vi.fn();
 const removeCachedVehicle = vi.fn();
 const addCachedVehicle = vi.fn();
+const loadCachedVehicles = vi.fn((): unknown[] => []);
 vi.mock('#lib/utils/offline-storage.ts', () => ({
 	addCachedVehicle,
 	cacheVehicles,
 	currentOfflineQueueOwner,
+	loadCachedVehicles,
 	updateCachedVehicle,
 	removeCachedVehicle
 }));
@@ -37,7 +39,12 @@ beforeEach(() => {
 	updateCachedVehicle.mockClear();
 	removeCachedVehicle.mockClear();
 	addCachedVehicle.mockClear();
+	loadCachedVehicles.mockReset();
+	loadCachedVehicles.mockReturnValue([]);
 });
+
+const driverRules = [['vehicle.expense.read,vehicle.expense.write', 'vehicle']] as const;
+const viewerRules = [['vehicle.expense.read', 'vehicle']] as const;
 
 describe('vehicleApi.getFinancing', () => {
 	test('returns null when the backend reports no financing (data: null)', async () => {
@@ -86,15 +93,23 @@ describe('vehicleApi request shapes', () => {
 		expect(get).toHaveBeenCalledWith(`/vehicles/v1?timeZone=${ZONE}`);
 	});
 
-	test('getVehicle refreshes the offline copy of an owned vehicle, never a shared one', async () => {
+	test('getVehicle refreshes the offline copy of an owned car and a shared car it may log on', async () => {
 		get.mockResolvedValueOnce({ id: 'v1', nickname: 'Daily' });
 		await vehicleApi.getVehicle('v1');
 		expect(updateCachedVehicle).toHaveBeenCalledWith({ id: 'v1', nickname: 'Daily' }, 'u1');
 
-		updateCachedVehicle.mockClear();
-		get.mockResolvedValueOnce({ id: 'v2', sharedAccess: { level: 'viewer' } });
+		const driving = { id: 'v2', sharedAccess: { level: 'driver' }, rules: driverRules };
+		get.mockResolvedValueOnce(driving);
+		await vehicleApi.getVehicle('v2');
+		expect(updateCachedVehicle).toHaveBeenLastCalledWith(driving, 'u1');
+		expect(removeCachedVehicle).not.toHaveBeenCalled();
+	});
+
+	test('getVehicle drops the offline copy of a shared car it may no longer log on', async () => {
+		get.mockResolvedValueOnce({ id: 'v2', sharedAccess: { level: 'viewer' }, rules: viewerRules });
 		await vehicleApi.getVehicle('v2');
 		expect(updateCachedVehicle).not.toHaveBeenCalled();
+		expect(removeCachedVehicle).toHaveBeenCalledWith('v2', 'u1');
 	});
 
 	test('getVehicles only asks for shared vehicles when requested', async () => {
@@ -156,12 +171,29 @@ describe('vehicleApi request shapes', () => {
 });
 
 describe('vehicleApi keeps the offline vehicle cache current', () => {
-	test('a fetched list caches the owned vehicles, wherever the list was loaded', async () => {
+	test('a fetched list caches the owned cars and the shared cars it may log on', async () => {
 		const owned = { id: 'v1' };
-		const shared = { id: 'v2', sharedAccess: { level: 'viewer', sharedBy: 'Sam' } };
-		get.mockResolvedValueOnce([owned, shared]);
-		await expect(vehicleApi.getVehicles({ includeShared: true })).resolves.toEqual([owned, shared]);
-		expect(cacheVehicles).toHaveBeenCalledWith([owned], 'u1');
+		const viewing = { id: 'v2', sharedAccess: { level: 'viewer' }, rules: viewerRules };
+		const driving = { id: 'v3', sharedAccess: { level: 'driver' }, rules: driverRules };
+		const archived = { id: 'v4', archivedAt: '2026-01-01T00:00:00Z' };
+		get.mockResolvedValueOnce([owned, viewing, driving, archived]);
+		await vehicleApi.getVehicles({ includeShared: true, includeArchived: true });
+		expect(cacheVehicles).toHaveBeenCalledWith([owned, driving], 'u1');
+	});
+
+	test('a list without shared cars keeps the shared cars already saved', async () => {
+		const driving = { id: 'v3', sharedAccess: { level: 'driver' }, rules: driverRules };
+		loadCachedVehicles.mockReturnValue([{ id: 'v-old' }, driving]);
+		get.mockResolvedValueOnce([{ id: 'v1' }]);
+		await vehicleApi.getVehicles();
+		expect(cacheVehicles).toHaveBeenCalledWith([{ id: 'v1' }, driving], 'u1');
+	});
+
+	test('a list with shared cars replaces the saved shared cars', async () => {
+		loadCachedVehicles.mockReturnValue([{ id: 'v3', sharedAccess: { level: 'driver' } }]);
+		get.mockResolvedValueOnce([{ id: 'v1' }]);
+		await vehicleApi.getVehicles({ includeShared: true });
+		expect(cacheVehicles).toHaveBeenCalledWith([{ id: 'v1' }], 'u1');
 	});
 
 	test('the cache write is tagged with the account that asked, not the one signed in at reply', async () => {

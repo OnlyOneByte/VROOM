@@ -353,16 +353,16 @@ describe('Auth Store', () => {
 			});
 
 			it.each([
-				[503, '1'],
-				[401, null]
-			])('after a %i answer, the waiting sign-out is %s', async (status, flag) => {
+				[503, '1', false],
+				[401, null, true]
+			])('after a %i answer, the waiting sign-out is %s', async (status, flag, finished) => {
 				localStorage.setItem(PENDING_SIGN_OUT, '1');
 				mockFetch.mockImplementation(async () => mockApiError(status, 'No'));
 
 				comeBackOnline();
 
-				await vi.waitFor(() => expect(logoutCalls()).toHaveLength(1));
-				await new Promise(resolve => setTimeout(resolve, 0));
+				expect(await authStore.finishPendingSignOut()).toBe(finished);
+				expect(logoutCalls()).toHaveLength(1);
 				expect(localStorage.getItem(PENDING_SIGN_OUT)).toBe(flag);
 			});
 
@@ -374,8 +374,8 @@ describe('Auth Store', () => {
 
 				comeBackOnline();
 
-				await vi.waitFor(() => expect(logoutCalls()).toHaveLength(1));
-				await new Promise(resolve => setTimeout(resolve, 0));
+				expect(await authStore.finishPendingSignOut()).toBe(false);
+				expect(logoutCalls()).toHaveLength(1);
 				expect(localStorage.getItem(PENDING_SIGN_OUT)).toBe('1');
 			});
 

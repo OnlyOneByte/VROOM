@@ -28,6 +28,10 @@ export function canOnVehicle(
 	);
 }
 
+export function logsExpensesOn(vehicle: NonNullable<RuledVehicle>): boolean {
+	return !vehicle.sharedAccess || canOnVehicle(vehicle, 'vehicle.expense.write');
+}
+
 export function seesFinancials(vehicle: RuledVehicle): boolean {
 	return FINANCIAL_READS.every(permission => canOnVehicle(vehicle, permission));
 }
