@@ -140,6 +140,16 @@ describe('loadVehicles', () => {
 			await loadVehicles(state);
 			expect(state.hasSplitVehicles).toBe(false);
 		});
+
+		test('editing a split keeps it splittable with a shared car listed; one expense stays single', async () => {
+			vehicleApiMock.getVehicles.mockResolvedValue([makeVehicle('v1'), makeVehicle('v2'), driving]);
+			const state = createState('e1');
+			await loadVehicles(state);
+			expect(state.hasSplitVehicles).toBe(false);
+
+			state.isGroupEditMode = true;
+			expect(state.hasSplitVehicles).toBe(true);
+		});
 	});
 });
 
