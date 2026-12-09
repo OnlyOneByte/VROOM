@@ -30,14 +30,36 @@ function lastKnownUser(): User | null {
 	}
 }
 
-function forgetSavedReads(owner: string): Promise<void> {
-	return import('#lib/utils/read-cache.ts')
-		.then(cache => cache.clearReadCache(owner))
-		.catch(() => undefined);
+const PENDING_SIGN_OUT_KEY = 'vroom_pending_sign_out';
+
+function pendingSignOut(next?: boolean): boolean {
+	try {
+		if (next) localStorage.setItem(PENDING_SIGN_OUT_KEY, '1');
+		else if (next === false) localStorage.removeItem(PENDING_SIGN_OUT_KEY);
+		return localStorage.getItem(PENDING_SIGN_OUT_KEY) !== null;
+	} catch {
+		return false;
+	}
 }
 
 function isSignedOutResponse(error: unknown): boolean {
 	return error instanceof ApiError && error.statusCode === 401;
+}
+
+async function endServerSession(pushEndpoint: string | null): Promise<void> {
+	pendingSignOut(true);
+	try {
+		await apiClient.post('/auth/logout', pushEndpoint ? { pushEndpoint } : undefined);
+		pendingSignOut(false);
+	} catch (error) {
+		if (isSignedOutResponse(error)) pendingSignOut(false);
+	}
+}
+
+async function finishPendingSignOut(): Promise<void> {
+	if (!pendingSignOut()) return;
+	await endServerSession(null);
+	pendingSignOut(false);
 }
 
 function createAuthStore() {
@@ -131,6 +153,11 @@ function createAuthStore() {
 		},
 
 		async initialize({ fromCache = false }: { fromCache?: boolean } = {}) {
+			if (pendingSignOut()) {
+				await endServerSession(null);
+				signOut();
+				return;
+			}
 			if (!user) {
 				user = fromCache ? lastKnownUser() : null;
 				setReadCacheOwner(user?.id ?? null, false);
@@ -177,10 +204,12 @@ function createAuthStore() {
 			return result.user;
 		},
 
-		loginWith(providerId: string) {
-			if (browser) {
-				window.location.href = `${getApiBaseUrl()}/auth/login/${providerId}`;
-			}
+		finishPendingSignOut,
+
+		async loginWith(providerId: string): Promise<void> {
+			if (!browser) return;
+			await finishPendingSignOut();
+			window.location.href = `${getApiBaseUrl()}/auth/login/${providerId}`;
 		},
 
 		async refreshToken() {
@@ -196,31 +225,28 @@ function createAuthStore() {
 			}
 		},
 
-		logout(): Promise<void> {
-			pendingLogout ??= runLogout().finally(() => {
+		logout({ keepUnsynced = false }: { keepUnsynced?: boolean } = {}): Promise<void> {
+			pendingLogout ??= runLogout(keepUnsynced).finally(() => {
 				pendingLogout = null;
 			});
 			return pendingLogout;
 		}
 	};
 
-	async function runLogout(): Promise<void> {
-		try {
-			const pushEndpoint = await import('#lib/utils/push.ts').then(
-				m => m.releasePushForSignOut(),
-				() => null
-			);
-			await apiClient.post('/auth/logout', pushEndpoint ? { pushEndpoint } : undefined);
-			const signedOutUserId = user?.id ?? null;
-			signOut();
-			clearOfflineCaches(signedOutUserId);
-			if (signedOutUserId) await forgetSavedReads(signedOutUserId);
-
-			appStore.reset();
-		} catch (err) {
-			error = extractErrorMessage(err, 'Logout failed');
-			throw err;
+	async function runLogout(keepUnsynced: boolean): Promise<void> {
+		const pushEndpoint = await import('#lib/utils/push.ts').then(
+			m => m.releasePushForSignOut(),
+			() => null
+		);
+		const signedOutUserId = user?.id ?? null;
+		if (signedOutUserId) {
+			await import('#lib/utils/device-data.ts')
+				.then(m => m.removeDeviceData(signedOutUserId, { keepUnsynced }))
+				.catch(() => clearOfflineCaches(signedOutUserId));
 		}
+		signOut();
+		appStore.reset();
+		await endServerSession(pushEndpoint);
 	}
 }
 

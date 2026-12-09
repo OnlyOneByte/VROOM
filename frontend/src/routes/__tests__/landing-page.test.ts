@@ -10,7 +10,8 @@ const { authApi, authStore, showError } = vi.hoisted(() => ({
 	authStore: {
 		isLoading: false,
 		isAuthenticated: false,
-		initialize: vi.fn(() => Promise.resolve())
+		initialize: vi.fn(() => Promise.resolve()),
+		finishPendingSignOut: vi.fn(() => Promise.resolve())
 	},
 	showError: vi.fn<(message: string) => void>()
 }));
@@ -92,6 +93,23 @@ describe('landing page', () => {
 		expect(authApi.startDemo).toHaveBeenCalledTimes(1);
 		expect(button).toHaveAttribute('aria-disabled', 'true');
 		expect(showError).not.toHaveBeenCalled();
+	});
+
+	test('ends a sign-out still waiting for the server before the demo session starts', async () => {
+		authApi.isDemoAvailable.mockResolvedValue(true);
+		const order: string[] = [];
+		authStore.finishPendingSignOut.mockImplementation(async () => {
+			order.push('finish');
+		});
+		authApi.startDemo.mockImplementation(async () => {
+			order.push('start');
+		});
+		render(Page);
+
+		await fireEvent.click(await demoButton());
+
+		await waitFor(() => expect(authStore.initialize).toHaveBeenCalledTimes(1));
+		expect(order).toEqual(['finish', 'start']);
 	});
 
 	test('says so when the demo session cannot start, and keeps focus on the button', async () => {

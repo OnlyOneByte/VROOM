@@ -124,7 +124,8 @@
 		if (signingOut) return;
 		signingOut = true;
 		try {
-			await authStore.logout();
+			const { signOutOfDevice } = await import('#lib/utils/sign-out.ts');
+			await signOutOfDevice();
 		} catch (error) {
 			appStore.showError(`Couldn't sign out. ${userFacingErrorMessage(error)}`);
 		} finally {

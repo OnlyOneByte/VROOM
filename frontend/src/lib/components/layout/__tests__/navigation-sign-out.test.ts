@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/svelte';
 import { authStore } from '#lib/stores/auth.svelte.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
+import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 import type { User } from '#lib/types/index.ts';
 import { onWideScreen } from './wide-screen.ts';
 
@@ -49,6 +50,7 @@ beforeEach(() => {
 afterEach(() => {
 	global.fetch = originalFetch;
 	authStore.clearUser();
+	localStorage.removeItem('vroom_pending_sign_out');
 });
 
 async function signOutButton(): Promise<HTMLElement> {
@@ -66,16 +68,14 @@ describe.each([
 ])('Sign out %s', (_where, isWide) => {
 	if (isWide) onWideScreen();
 
-	it('offline, says it could not sign out and keeps the user signed in', async () => {
+	it('offline, signs out on this device with no error', async () => {
 		global.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
 		render(Navigation);
 
 		await fireEvent.click(await signOutButton());
 
-		await vi.waitFor(() =>
-			expect(messages()).toContain("Couldn't sign out. Check your connection and try again.")
-		);
-		expect(authStore.isAuthenticated).toBe(true);
+		await vi.waitFor(() => expect(authStore.isAuthenticated).toBe(false));
+		expect(appStore.notifications.filter(n => n.type === 'error')).toHaveLength(0);
 	});
 
 	it('signs out with no error when the request succeeds', async () => {
@@ -132,7 +132,7 @@ describe.each([
 		}
 	});
 
-	it('offline, says it could not leave the demo and stays in the demo', async () => {
+	it('offline, still leaves the demo on this device and goes back to the start page', async () => {
 		authStore.setUser({ ...user, id: 'demo-garage', demo: true }, 'token');
 		global.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
 		const assign = vi.fn();
@@ -142,15 +142,77 @@ describe.each([
 			await fireEvent.click(screen.getByRole('button', { name: 'More' }));
 			await fireEvent.click(await screen.findByRole('button', { name: 'Leave the demo' }));
 
-			await vi.waitFor(() =>
-				expect(messages()).toContain(
-					'Couldn’t leave the demo. Check your connection and try again.'
-				)
-			);
-			expect(authStore.isAuthenticated).toBe(true);
-			expect(assign).not.toHaveBeenCalled();
+			await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/'));
+			expect(authStore.isAuthenticated).toBe(false);
+			expect(messages()).toEqual([]);
 		} finally {
 			vi.unstubAllGlobals();
 		}
+	});
+});
+
+describe('Sign out with items that have not synced, while offline', () => {
+	const queueKey = `vroom_offline_expenses:${user.id}`;
+	const queued = {
+		id: 'q1',
+		clientId: 'c-q1',
+		vehicleId: 'v1',
+		tags: [],
+		category: 'misc',
+		amount: 5,
+		date: '2024-01-01',
+		timestamp: 1,
+		synced: false,
+		version: '3.0'
+	};
+
+	beforeEach(() => {
+		localStorage.setItem(queueKey, JSON.stringify([queued]));
+		onlineStatus.current = false;
+		authStore.clearUser();
+		authStore.setUser(user, 'token');
+		global.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+	});
+
+	afterEach(() => {
+		onlineStatus.current = true;
+		localStorage.clear();
+	});
+
+	async function dialog(): Promise<HTMLElement> {
+		render(Navigation);
+		await fireEvent.click(await signOutButton());
+		return screen.findByRole('alertdialog');
+	}
+
+	it('asks first, and Keep unsynced items signs out but keeps them on this device', async () => {
+		const asked = await dialog();
+		expect(asked).toHaveTextContent("1 item on this device hasn't reached your account yet.");
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Keep unsynced items' }));
+
+		await vi.waitFor(() => expect(authStore.isAuthenticated).toBe(false));
+		expect(JSON.parse(localStorage.getItem(queueKey) ?? '[]')).toHaveLength(1);
+	});
+
+	it('Remove and sign out removes them too', async () => {
+		await dialog();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove and sign out' }));
+
+		await vi.waitFor(() => expect(authStore.isAuthenticated).toBe(false));
+		expect(localStorage.getItem(queueKey)).toBeNull();
+	});
+
+	it('Cancel keeps the user signed in and removes nothing', async () => {
+		await dialog();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+		await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		expect(authStore.isAuthenticated).toBe(true);
+		expect(JSON.parse(localStorage.getItem(queueKey) ?? '[]')).toHaveLength(1);
+		const urls = vi.mocked(global.fetch).mock.calls.map(([url]) => String(url));
+		expect(urls.filter(url => url.includes('/auth/logout'))).toEqual([]);
 	});
 });

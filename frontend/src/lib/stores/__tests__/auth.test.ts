@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { authStore } from '../auth.svelte';
 import { recentlySynced, rememberSynced } from '#lib/utils/sync/recently-synced.svelte.ts';
 import { rememberSeenExpenses, seenExpense } from '#lib/utils/sync/queued-changes.ts';
+import { BACK_DRAFTS_KEY } from '#lib/utils/offline-storage.ts';
 import type { Expense, User } from '../../types/index.js';
 
 const releasePushForSignOut = vi.hoisted(() => vi.fn(() => Promise.resolve<string | null>(null)));
@@ -44,8 +45,25 @@ function mockApiError(status: number, message = 'Error') {
 	};
 }
 
+const PENDING_SIGN_OUT = 'vroom_pending_sign_out';
+
+const queuedRow = {
+	id: 'q1',
+	clientId: 'c-q1',
+	vehicleId: 'v1',
+	tags: [],
+	category: 'misc',
+	amount: 5,
+	date: '2024-01-01',
+	timestamp: 1,
+	synced: false,
+	version: '3.0'
+};
+
 describe('Auth Store', () => {
 	beforeEach(() => {
+		localStorage.removeItem(PENDING_SIGN_OUT);
+		sessionStorage.clear();
 		vi.clearAllMocks();
 		mockLocation.href = '';
 		authStore.clearUser();
@@ -165,13 +183,14 @@ describe('Auth Store', () => {
 	});
 
 	describe('loginWith', () => {
-		it('redirects to provider OAuth endpoint', () => {
-			authStore.loginWith('google');
+		it('redirects to provider OAuth endpoint', async () => {
+			await authStore.loginWith('google');
 			expect(mockLocation.href).toBe('/api/v1/auth/login/google');
+			expect(mockFetch).not.toHaveBeenCalled();
 		});
 
-		it('redirects to GitHub OAuth endpoint', () => {
-			authStore.loginWith('github');
+		it('redirects to GitHub OAuth endpoint', async () => {
+			await authStore.loginWith('github');
 			expect(mockLocation.href).toBe('/api/v1/auth/login/github');
 		});
 	});
@@ -231,13 +250,71 @@ describe('Auth Store', () => {
 			expect(authStore.isAuthenticated).toBe(false);
 		});
 
-		it('after a failed sign-out, the next one sends a fresh request', async () => {
+		it('offline, signs out on this device and ends the server session on the next start', async () => {
 			authStore.setUser(mockUser, 'test-token');
 			mockFetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
-			await expect(authStore.logout()).rejects.toThrow();
-			mockFetch.mockResolvedValueOnce(mockApiResponse(null));
+
 			await authStore.logout();
+
 			expect(authStore.isAuthenticated).toBe(false);
+			expect(authStore.error).toBe(null);
+			expect(localStorage.getItem(PENDING_SIGN_OUT)).toBe('1');
+
+			mockFetch.mockClear();
+			mockFetch.mockResolvedValueOnce(mockApiResponse(null));
+			await authStore.initialize({ fromCache: true });
+
+			const urls = mockFetch.mock.calls.map(([url]) => String(url));
+			expect(urls).toHaveLength(1);
+			expect(urls[0]).toContain('/auth/logout');
+			expect(authStore.isAuthenticated).toBe(false);
+			expect(localStorage.getItem(PENDING_SIGN_OUT)).toBeNull();
+		});
+
+		it('stays signed out on a start that is still offline, and tries again next time', async () => {
+			localStorage.setItem(PENDING_SIGN_OUT, '1');
+			mockFetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+			await authStore.initialize({ fromCache: true });
+
+			expect(authStore.isAuthenticated).toBe(false);
+			expect(localStorage.getItem(PENDING_SIGN_OUT)).toBe('1');
+		});
+
+		it('a server that already ended the session counts as signed out', async () => {
+			localStorage.setItem(PENDING_SIGN_OUT, '1');
+			mockFetch.mockResolvedValueOnce(mockApiError(401, 'Not signed in'));
+
+			await authStore.initialize();
+
+			expect(localStorage.getItem(PENDING_SIGN_OUT)).toBeNull();
+		});
+
+		it('signing in again first ends the old session, then goes to the provider', async () => {
+			localStorage.setItem(PENDING_SIGN_OUT, '1');
+			mockFetch.mockResolvedValueOnce(mockApiResponse(null));
+
+			await authStore.loginWith('google');
+
+			expect(String(mockFetch.mock.calls[0]?.[0])).toContain('/auth/logout');
+			expect(localStorage.getItem(PENDING_SIGN_OUT)).toBeNull();
+			expect(mockLocation.href).toBe('/api/v1/auth/login/google');
+		});
+
+		it('a new session started after the old one is ended is not signed out on start', async () => {
+			localStorage.setItem(PENDING_SIGN_OUT, '1');
+			mockFetch.mockResolvedValueOnce(mockApiResponse(null));
+			await authStore.finishPendingSignOut();
+
+			mockFetch.mockClear();
+			mockFetch.mockResolvedValueOnce(
+				mockApiResponse({ user: mockUser, session: { expiresAt: '2099-01-01T00:00:00Z' } })
+			);
+			await authStore.initialize();
+
+			expect(authStore.isAuthenticated).toBe(true);
+			const urls = mockFetch.mock.calls.map(([url]) => String(url));
+			expect(urls.filter(url => url.includes('/auth/logout'))).toEqual([]);
 		});
 
 		it("turns this device's push off first and names its endpoint in the logout request", async () => {
@@ -276,39 +353,56 @@ describe('Auth Store', () => {
 			expect(recentlySynced()).toEqual([]);
 		});
 
-		it("clears the user's cached vehicles and history but keeps their unsynced queue", async () => {
-			authStore.setUser(mockUser, 'test-token');
+		it("clears the user's cached vehicles, history and unsynced queue, and no one else's", async () => {
 			localStorage.setItem('vroom_offline_vehicles:1', '[]');
 			localStorage.setItem('vroom_offline_vehicle_history:v1:1', '[]');
 			localStorage.setItem('vroom_offline_vehicles:2', '[]');
-			localStorage.setItem('vroom_offline_expenses:1', '[]');
+			localStorage.setItem('vroom_offline_expenses:1', JSON.stringify([queuedRow]));
+			localStorage.setItem('vroom_offline_expenses:2', JSON.stringify([queuedRow]));
+			authStore.setUser(mockUser, 'test-token');
 			mockFetch.mockResolvedValueOnce(mockApiResponse(null));
 
 			await authStore.logout();
 
 			expect(localStorage.getItem('vroom_offline_vehicles:1')).toBeNull();
 			expect(localStorage.getItem('vroom_offline_vehicle_history:v1:1')).toBeNull();
+			expect(localStorage.getItem('vroom_offline_expenses:1')).toBeNull();
 			expect(localStorage.getItem('vroom_offline_vehicles:2')).toBe('[]');
-			expect(localStorage.getItem('vroom_offline_expenses:1')).toBe('[]');
+			expect(localStorage.getItem('vroom_offline_expenses:2')).not.toBeNull();
 		});
 
-		it('keeps the caches when the logout request fails', async () => {
-			authStore.setUser(mockUser, 'test-token');
+		it('keeps only the unsynced queue when asked to', async () => {
 			localStorage.setItem('vroom_offline_vehicles:1', '[]');
-			mockFetch.mockResolvedValueOnce(mockApiError(500, 'Logout failed'));
+			localStorage.setItem('vroom_offline_expenses:1', JSON.stringify([queuedRow]));
+			authStore.setUser(mockUser, 'test-token');
+			mockFetch.mockResolvedValueOnce(mockApiResponse(null));
 
-			await expect(authStore.logout()).rejects.toThrow();
+			await authStore.logout({ keepUnsynced: true });
 
-			expect(localStorage.getItem('vroom_offline_vehicles:1')).toBe('[]');
+			expect(localStorage.getItem('vroom_offline_vehicles:1')).toBeNull();
+			expect(JSON.parse(localStorage.getItem('vroom_offline_expenses:1') ?? '[]')).toHaveLength(1);
 		});
 
-		it('sets the error, stays signed in and rethrows when the logout request fails', async () => {
+		it('leaves no Back draft behind, even when kept items stay', async () => {
+			sessionStorage.setItem(BACK_DRAFTS_KEY, JSON.stringify({ k1: ['1', '{"amount":"5"}'] }));
+			authStore.setUser(mockUser, 'test-token');
+			mockFetch.mockResolvedValueOnce(mockApiResponse(null));
+
+			await authStore.logout({ keepUnsynced: true });
+
+			expect(sessionStorage.getItem(BACK_DRAFTS_KEY)).toBeNull();
+		});
+
+		it("clears this device's data even when the server can't be reached", async () => {
+			localStorage.setItem('vroom_offline_vehicles:1', '[]');
 			authStore.setUser(mockUser, 'test-token');
 			mockFetch.mockResolvedValueOnce(mockApiError(500, 'Logout failed'));
 
-			await expect(authStore.logout()).rejects.toThrow();
-			expect(authStore.error, 'a failed logout must surface its error').toBeTruthy();
-			expect(authStore.isAuthenticated).toBe(true);
+			await authStore.logout();
+
+			expect(localStorage.getItem('vroom_offline_vehicles:1')).toBeNull();
+			expect(authStore.isAuthenticated).toBe(false);
+			expect(localStorage.getItem(PENDING_SIGN_OUT)).toBe('1');
 		});
 	});
 

@@ -145,7 +145,8 @@
 		moreOpen = false;
 		const leavingDemo = demo;
 		try {
-			await authStore.logout();
+			const { signOutOfDevice } = await import('#lib/utils/sign-out.ts');
+			if (!(await signOutOfDevice())) return;
 			if (leavingDemo) location.assign(resolve(routes.home));
 		} catch (error) {
 			handleErrorWithNotification(

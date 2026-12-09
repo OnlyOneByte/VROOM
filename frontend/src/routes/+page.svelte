@@ -47,6 +47,7 @@
 		if (startingDemo) return;
 		startingDemo = true;
 		try {
+			await authStore.finishPendingSignOut();
 			await authApi.startDemo();
 			await authStore.initialize();
 			if (authStore.isAuthenticated) return;
