@@ -62,12 +62,6 @@ const queueReading = vi.hoisted(() =>
 	vi.fn(async (..._args: unknown[]): Promise<boolean | string> => true)
 );
 vi.mock('#lib/utils/sync/odometer-outbox.ts', () => ({ queueReading }));
-const requestAutoSync = vi.hoisted(() => vi.fn());
-vi.mock('#lib/utils/sync/sync-loader.ts', () => ({
-	withSyncManager: async (run: (manager: { requestAutoSync: () => void }) => unknown) => {
-		await run({ requestAutoSync });
-	}
-}));
 
 import Page from '../+page.svelte';
 import { onlineStatus } from '#lib/stores/offline.svelte.ts';
@@ -555,8 +549,6 @@ describe('new odometer reading submit', () => {
 });
 
 describe('new odometer reading saved on the device', () => {
-	const SAVED_NOTICE = "Reading saved on this device. It syncs when you're back online.";
-
 	beforeEach(() => {
 		authStore.setUser({
 			id: 'u1',
@@ -582,7 +574,7 @@ describe('new odometer reading saved on the device', () => {
 		await save();
 	}
 
-	test('offline, the reading and its photos are queued, announced, and the page returns', async () => {
+	test('offline, the reading and its photos are queued and the page returns', async () => {
 		onlineStatus.current = false;
 		const photo = new File(['x'], 'dash.jpg', { type: 'image/jpeg' });
 		mount();
@@ -604,8 +596,6 @@ describe('new odometer reading saved on the device', () => {
 			[photo],
 			{ shrink: true }
 		);
-		expect(appStore.addNotification).toHaveBeenCalledWith({ type: 'info', message: SAVED_NOTICE });
-		expect(requestAutoSync).toHaveBeenCalled();
 		expect(goto).toHaveBeenCalledWith('/vehicles/v1?tab=odometer');
 	});
 
@@ -657,8 +647,24 @@ describe('new odometer reading saved on the device', () => {
 		await settle().catch(() => undefined);
 
 		expect(queueReading).toHaveBeenCalledTimes(1);
-		expect(appStore.addNotification).toHaveBeenCalledTimes(1);
 		expect(screen.getByRole('button', { name: 'Save reading' })).toBeEnabled();
+	});
+
+	test('after a failed navigation, the page says it is saved and Save only goes back', async () => {
+		onlineStatus.current = false;
+		const aborted = new Error('navigation aborted');
+		goto.mockRejectedValueOnce(aborted).mockRejectedValueOnce(aborted);
+		await enterReading();
+
+		expect(screen.getByText("It's saved. Use Back to return to the car.")).toHaveAttribute(
+			'role',
+			'alert'
+		);
+		await save();
+
+		expect(queueReading).toHaveBeenCalledTimes(1);
+		expect(goto).toHaveBeenCalledTimes(3);
+		expect(screen.queryByText(/It's saved/)).toBeNull();
 	});
 
 	test('a server refusal is not queued', async () => {

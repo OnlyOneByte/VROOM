@@ -177,6 +177,7 @@ src/api/odometer/__tests__/odometer-trip-writes-parity.test.ts
 src/api/odometer/__tests__/recorded-at-today.test.ts
 src/api/odometer/__tests__/repository.property.test.ts
 src/api/odometer/__tests__/shared-odometer.test.ts
+src/api/odometer/__tests__/stale-write.test.ts
 src/api/odometer/__tests__/update-route.test.ts
 src/api/photos/__tests__/delete-files-after-rows.test.ts
 src/api/photos/__tests__/editor-upload-ownership.test.ts

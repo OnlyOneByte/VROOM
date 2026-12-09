@@ -29,9 +29,7 @@
 	import type { LocationFix } from '#lib/location/position.ts';
 	import { clearedSinceFormOpened } from '#lib/location/location-cleared.ts';
 	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
-	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { classifySyncFailure } from '#lib/utils/sync/classify-failure.ts';
-	import { withSyncManager } from '#lib/utils/sync/sync-loader.ts';
 	import type { QueuedReading } from '#lib/utils/sync/odometer-outbox.ts';
 	import type { PageData } from './$types';
 
@@ -112,8 +110,14 @@
 		return Object.keys(fieldErrors).length === 0;
 	}
 
+	let done = false;
+
+	const leave = () =>
+		gotoDynamic(returnTo).catch(() => (submitError = "It's saved. Use Back to return to the car."));
+
 	async function handleSubmit() {
 		submitError = null;
+		if (done) return leave();
 		if (!validate()) {
 			await focusFirstProblem(formElement);
 			return;
@@ -131,10 +135,11 @@
 			...(place && !cleared?.labels && { location: place })
 		};
 		try {
-			if (await save(reading)) await gotoDynamic(returnTo);
+			done = await save(reading);
 		} finally {
 			isSubmitting = false;
 		}
+		if (done) await leave();
 	}
 
 	async function save(reading: Omit<QueuedReading, 'vehicleId'>): Promise<boolean> {
@@ -184,11 +189,6 @@
 			return false;
 		}
 		pendingFiles = [];
-		appStore.addNotification({
-			type: 'info',
-			message: "Reading saved on this device. It syncs when you're back online."
-		});
-		void withSyncManager(manager => manager.requestAutoSync());
 		return true;
 	}
 </script>

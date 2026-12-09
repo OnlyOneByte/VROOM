@@ -29,7 +29,9 @@ interface CreateOdometerRequest {
 	clientId?: string;
 }
 
-type UpdateOdometerRequest = Partial<Omit<CreateOdometerRequest, 'clientId'>>;
+type UpdateOdometerRequest = Partial<Omit<CreateOdometerRequest, 'clientId'>> & {
+	expectedUpdatedAt?: string;
+};
 
 export const odometerApi = {
 	async getEntries(
@@ -57,8 +59,11 @@ export const odometerApi = {
 		});
 	},
 
-	async delete(entryId: string): Promise<void> {
-		await apiClient.delete(`/odometer/${entryId}`);
+	async delete(entryId: string, expectedUpdatedAt?: string): Promise<void> {
+		const query = expectedUpdatedAt
+			? `?expectedUpdatedAt=${encodeURIComponent(expectedUpdatedAt)}`
+			: '';
+		await apiClient.delete(`/odometer/${entryId}${query}`);
 	},
 
 	uploadPhoto(entryId: string, file: File): Promise<Photo> {
