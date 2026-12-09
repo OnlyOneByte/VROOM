@@ -20,7 +20,11 @@ export function absoluteApiUrl(path: string): string {
 	return new URL(`${getApiBaseUrl()}${path}`, window.location.origin).href;
 }
 
-const SELF_REPORTED_401_PATHS = [`${API_PREFIX}/auth/me`, `${API_PREFIX}/auth/refresh`];
+const SELF_REPORTED_401_PATHS = [
+	`${API_PREFIX}/auth/me`,
+	`${API_PREFIX}/auth/refresh`,
+	`${API_PREFIX}/auth/logout`
+];
 const SESSION_EXPIRY_WINDOW_MS = 1000;
 const SESSION_EXPIRED_MESSAGE = 'Your session has expired. Please sign in again.';
 export const UNSAVED_ON_EXPIRY_MESSAGE =

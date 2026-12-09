@@ -46,21 +46,25 @@ function isSignedOutResponse(error: unknown): boolean {
 	return error instanceof ApiError && error.statusCode === 401;
 }
 
-async function endServerSession(pushEndpoint: string | null): Promise<void> {
+async function endServerSession(pushEndpoint: string | null): Promise<boolean> {
 	pendingSignOut(true);
 	try {
 		await apiClient.post('/auth/logout', pushEndpoint ? { pushEndpoint } : undefined);
-		pendingSignOut(false);
 	} catch (error) {
-		if (isSignedOutResponse(error)) pendingSignOut(false);
+		if (!isSignedOutResponse(error)) return false;
 	}
+	pendingSignOut(false);
+	return true;
 }
 
-async function finishPendingSignOut(): Promise<void> {
-	if (!pendingSignOut()) return;
-	await endServerSession(null);
-	pendingSignOut(false);
+async function finishPendingSignOut(): Promise<boolean> {
+	return !pendingSignOut() || endServerSession(null);
 }
+
+if (browser) window.addEventListener('online', () => void finishPendingSignOut());
+
+export const SIGN_OUT_UNFINISHED_MESSAGE =
+	"Couldn't finish signing out of your last session. Try again in a moment.";
 
 function createAuthStore() {
 	let user = $state<User | null>(null);
@@ -208,7 +212,7 @@ function createAuthStore() {
 
 		async loginWith(providerId: string): Promise<void> {
 			if (!browser) return;
-			await finishPendingSignOut();
+			if (!(await finishPendingSignOut())) throw new Error(SIGN_OUT_UNFINISHED_MESSAGE);
 			window.location.href = `${getApiBaseUrl()}/auth/login/${providerId}`;
 		},
 

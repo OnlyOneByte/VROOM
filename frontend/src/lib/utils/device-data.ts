@@ -5,16 +5,47 @@ import {
 	loadOfflineExpenses,
 	takeOfflineQueue
 } from '#lib/utils/offline-storage.ts';
+import { quickAddMemoryKey } from '#lib/components/expenses/form/expense-form/quick-add-memory.ts';
+import { PROVIDER_FORM_STATE_KEY } from '#lib/components/settings/storage-provider/provider-form-state.ts';
+import { clearedKey } from '#lib/location/location-cleared.ts';
+import { recurringTriggerKey } from '#lib/utils/reminder-helpers.ts';
+import { hasTripQueueDb, tripQueueStore } from '#lib/active-trip/trip-queue-db.ts';
+import { nextStep } from '#lib/active-trip/trip-queue.ts';
 
 export const PAGE_CACHE = 'vroom-pages';
 
-export function countUnsyncedItems(): number {
-	return loadOfflineExpenses().filter(expense => !expense.synced).length + loadOfflineChanges().length;
+async function hasUnsentTrip(owner: string): Promise<boolean> {
+	if (!hasTripQueueDb()) return false;
+	const trip = await tripQueueStore(owner)
+		.read()
+		.catch(() => null);
+	const step = trip ? nextStep(trip) : null;
+	return step === 'start' || step === 'checkins' || step === 'end';
+}
+
+export async function countUnsyncedItems(owner: string | null): Promise<number> {
+	const queued =
+		loadOfflineExpenses().filter(expense => !expense.synced).length + loadOfflineChanges().length;
+	return queued + (owner && (await hasUnsentTrip(owner)) ? 1 : 0);
 }
 
 export async function clearOfflineQueue(owner: string): Promise<void> {
 	const photos = await takeOfflineQueue(owner);
-	await Promise.allSettled(photos.map(deletePendingPhotos));
+	await Promise.allSettled([
+		...photos.map(deletePendingPhotos),
+		hasTripQueueDb() ? tripQueueStore(owner).update(() => null) : undefined
+	]);
+}
+
+function forgetSmallStores(owner: string): void {
+	try {
+		for (const key of [quickAddMemoryKey(owner), clearedKey(owner), recurringTriggerKey(owner)]) {
+			localStorage.removeItem(key);
+		}
+		sessionStorage.removeItem(PROVIDER_FORM_STATE_KEY);
+	} catch (error) {
+		if (import.meta.env.DEV) console.warn("Failed to clear this device's saved settings:", error);
+	}
 }
 
 export async function removeDeviceData(
@@ -22,6 +53,7 @@ export async function removeDeviceData(
 	{ keepUnsynced }: { keepUnsynced: boolean }
 ): Promise<void> {
 	clearOfflineCaches(owner);
+	forgetSmallStores(owner);
 	await Promise.allSettled([
 		import('#lib/utils/read-cache.ts').then(cache => cache.clearReadCache(owner)),
 		globalThis.caches?.delete(PAGE_CACHE),

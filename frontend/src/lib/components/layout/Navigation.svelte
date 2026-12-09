@@ -22,7 +22,8 @@
 		ChevronDown,
 		ChevronRight,
 		Plus,
-		LogOut
+		LogOut,
+		LoaderCircle
 	} from '@lucide/svelte';
 	import OfflineIndicator from '../sync/OfflineIndicator.svelte';
 	import { syncState, onlineStatus, offlineExpenseQueue } from '#lib/stores/offline.svelte.ts';
@@ -141,18 +142,25 @@
 
 	const demo = $derived(authStore.user?.demo === true);
 
+	let signingOut = $state(false);
+
 	async function handleLogout() {
-		moreOpen = false;
+		if (signingOut) return;
+		signingOut = true;
 		const leavingDemo = demo;
+		const closeMenu = () => (moreOpen = false);
 		try {
 			const { signOutOfDevice } = await import('#lib/utils/sign-out.ts');
-			if (!(await signOutOfDevice())) return;
-			if (leavingDemo) location.assign(resolve(routes.home));
+			const signedOut = await signOutOfDevice({ beforeAsk: closeMenu, beforeSignOut: closeMenu });
+			if (signedOut && leavingDemo) location.assign(resolve(routes.home));
 		} catch (error) {
 			handleErrorWithNotification(
 				error,
 				leavingDemo ? 'Couldn’t leave the demo' : "Couldn't sign out"
 			);
+		} finally {
+			closeMenu();
+			signingOut = false;
 		}
 	}
 
@@ -266,9 +274,14 @@
 {/snippet}
 
 {#snippet signOut(className: string)}
-	<button type="button" class={className} onclick={handleLogout}>
-		<LogOut class="h-5 w-5 text-muted-foreground" aria-hidden="true" />
-		{demo ? 'Leave the demo' : 'Sign out'}
+	<button type="button" class={className} onclick={handleLogout} disabled={signingOut}>
+		{#if signingOut}
+			<LoaderCircle class="h-5 w-5 text-muted-foreground motion-safe:animate-spin" aria-hidden="true" />
+			{demo ? 'Leaving the demo…' : 'Signing out…'}
+		{:else}
+			<LogOut class="h-5 w-5 text-muted-foreground" aria-hidden="true" />
+			{demo ? 'Leave the demo' : 'Sign out'}
+		{/if}
 	</button>
 {/snippet}
 

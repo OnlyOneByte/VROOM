@@ -215,4 +215,27 @@ describe('Sign out with items that have not synced, while offline', () => {
 		const urls = vi.mocked(global.fetch).mock.calls.map(([url]) => String(url));
 		expect(urls.filter(url => url.includes('/auth/logout'))).toEqual([]);
 	});
+
+	it('online, shows Signing out while it syncs first, then asks', async () => {
+		onlineStatus.current = true;
+		const { syncManager } = await import('#lib/utils/sync/sync-manager.ts');
+		let finishSync = () => {};
+		vi.mocked(syncManager.syncAll).mockReturnValueOnce(
+			new Promise<void>(resolve => (finishSync = resolve)) as never
+		);
+		render(Navigation);
+
+		await fireEvent.click(await signOutButton());
+
+		expect(await screen.findByRole('button', { name: 'Signing out…' })).toBeDisabled();
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+		finishSync();
+
+		expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+		await vi.waitFor(() =>
+			expect(screen.queryByRole('button', { name: 'Signing out…' })).toBeNull()
+		);
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+	});
 });

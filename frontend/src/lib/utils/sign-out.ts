@@ -39,17 +39,31 @@ async function askAboutUnsynced(count: number, purpose: UnsyncedPurpose): Promis
 	});
 }
 
-export async function chooseForUnsynced(purpose: UnsyncedPurpose): Promise<UnsyncedChoice> {
-	await offlineQueueReady();
-	if (countUnsyncedItems() === 0) return 'none';
-	await syncFirst();
-	const left = countUnsyncedItems();
-	return left === 0 ? 'none' : askAboutUnsynced(left, purpose);
+interface ChooseOptions {
+	beforeAsk?: () => void;
 }
 
-export async function signOutOfDevice(): Promise<boolean> {
-	const choice = await chooseForUnsynced('sign-out');
+export async function chooseForUnsynced(
+	purpose: UnsyncedPurpose,
+	{ beforeAsk }: ChooseOptions = {}
+): Promise<UnsyncedChoice> {
+	await offlineQueueReady();
+	const owner = authStore.user?.id ?? null;
+	if ((await countUnsyncedItems(owner)) === 0) return 'none';
+	await syncFirst();
+	const left = await countUnsyncedItems(owner);
+	if (left === 0) return 'none';
+	beforeAsk?.();
+	return askAboutUnsynced(left, purpose);
+}
+
+export async function signOutOfDevice({
+	beforeSignOut,
+	...options
+}: ChooseOptions & { beforeSignOut?: () => void } = {}): Promise<boolean> {
+	const choice = await chooseForUnsynced('sign-out', options);
 	if (choice === 'cancel') return false;
+	beforeSignOut?.();
 	await authStore.logout({ keepUnsynced: choice === 'keep' });
 	return true;
 }

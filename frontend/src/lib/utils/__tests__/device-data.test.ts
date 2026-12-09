@@ -50,7 +50,7 @@ describe("removing this device's data", () => {
 		expect(localStorage.getItem('vroom_offline_vehicles:user-a')).toBeNull();
 		expect(sessionStorage.getItem(storage.BACK_DRAFTS_KEY)).toBeNull();
 		expect(storage.loadOfflineExpenses()).toEqual([]);
-		expect(data.countUnsyncedItems()).toBe(0);
+		expect(await data.countUnsyncedItems('user-a')).toBe(0);
 		expect((await storage.queuedPhotoTotals()).count).toBe(0);
 	});
 
@@ -61,7 +61,7 @@ describe("removing this device's data", () => {
 
 		await removeDeviceData('user-a', { keepUnsynced: true });
 
-		expect(data.countUnsyncedItems()).toBe(1);
+		expect(await data.countUnsyncedItems('user-a')).toBe(1);
 		expect((await storage.queuedPhotoTotals()).count).toBe(1);
 		expect(sessionStorage.getItem(storage.BACK_DRAFTS_KEY)).toBeNull();
 	});
@@ -75,7 +75,7 @@ describe("removing this device's data", () => {
 		await removeDeviceData('user-a', { keepUnsynced: false });
 
 		const again = await signIn('user-b');
-		expect(again.data.countUnsyncedItems()).toBe(1);
+		expect(await again.data.countUnsyncedItems('user-b')).toBe(1);
 	});
 
 	it('still finishes when the browser has no page cache to clear', async () => {
@@ -85,7 +85,7 @@ describe("removing this device's data", () => {
 
 		await removeDeviceData('user-a', { keepUnsynced: false });
 
-		expect(data.countUnsyncedItems()).toBe(0);
+		expect(await data.countUnsyncedItems('user-a')).toBe(0);
 	});
 
 	it('clears the same page cache the service worker fills', async () => {
@@ -93,5 +93,84 @@ describe("removing this device's data", () => {
 		const worker = readFileSync('src/service-worker/index.ts', 'utf8');
 
 		expect(worker).toContain(`const PAGE_CACHE = '${PAGE_CACHE}';`);
+	});
+});
+
+const trip = {
+	clientId: 'trip-1',
+	serverId: 'server-trip-1',
+	vehicleId: 'vehicle-1',
+	vehicleName: 'Camry',
+	distanceUnit: 'miles',
+	startOdometer: 100,
+	purpose: 'personal',
+	startedAt: '2026-01-05T12:00:00.000Z',
+	points: [],
+	sentPoints: 0,
+	end: null,
+	discarded: false
+} as const;
+
+async function saveTrip(owner: string, saved: Record<string, unknown>) {
+	const { tripQueueStore } = await import('#lib/active-trip/trip-queue-db.ts');
+	await tripQueueStore(owner).update(() => ({ ...trip, ...saved }) as never);
+	return tripQueueStore(owner);
+}
+
+describe('the small things kept for this account', () => {
+	it("forgets quick-add memory, location cleared marks, the recurring check and a provider form's state", async () => {
+		const { removeDeviceData } = await signIn('user-a');
+		const { quickAddMemoryKey } = await import(
+			'#lib/components/expenses/form/expense-form/quick-add-memory.ts'
+		);
+		const { clearedKey } = await import('#lib/location/location-cleared.ts');
+		const { recurringTriggerKey } = await import('#lib/utils/reminder-helpers.ts');
+		const kept = [quickAddMemoryKey('user-a'), clearedKey('user-a'), recurringTriggerKey('user-a')];
+		for (const key of kept) localStorage.setItem(key, '1');
+		localStorage.setItem(quickAddMemoryKey('user-b'), '1');
+		sessionStorage.setItem('provider-form-state', '{}');
+
+		await removeDeviceData('user-a', { keepUnsynced: true });
+
+		for (const key of kept) expect(localStorage.getItem(key)).toBeNull();
+		expect(localStorage.getItem(quickAddMemoryKey('user-b'))).toBe('1');
+		expect(sessionStorage.getItem('provider-form-state')).toBeNull();
+	});
+
+	it('uses the same provider form key the sign-in-with-Google flow saves', () => {
+		const flow = readFileSync(
+			'src/lib/components/settings/storage-provider/use-google-oauth.svelte.ts',
+			'utf8'
+		);
+
+		expect(flow).toContain('sessionStorage.setItem(\n\t\tPROVIDER_FORM_STATE_KEY');
+	});
+});
+
+describe('a trip in progress', () => {
+	it('counts as unsynced while it still has something to send', async () => {
+		const { data } = await signIn('user-a');
+		await saveTrip('user-a', { points: [{ clientId: 'p1' }], sentPoints: 0 });
+
+		expect(await data.countUnsyncedItems('user-a')).toBe(1);
+		expect(await data.countUnsyncedItems('user-b')).toBe(0);
+	});
+
+	it('does not count once everything in it has been sent', async () => {
+		const { data } = await signIn('user-a');
+		await saveTrip('user-a', {});
+
+		expect(await data.countUnsyncedItems('user-a')).toBe(0);
+	});
+
+	it('is removed with the unsynced items, and kept when they are kept', async () => {
+		const { removeDeviceData } = await signIn('user-a');
+		const store = await saveTrip('user-a', { serverId: null });
+
+		await removeDeviceData('user-a', { keepUnsynced: true });
+		expect(await store.read()).not.toBeNull();
+
+		await removeDeviceData('user-a', { keepUnsynced: false });
+		expect(await store.read()).toBeNull();
 	});
 });

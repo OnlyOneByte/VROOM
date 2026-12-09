@@ -259,4 +259,19 @@ describe('sign-in page', () => {
 		expect(alert.textContent?.trim()).not.toBe('');
 		expect(alert.textContent).not.toContain("'");
 	});
+
+	test('when the last sign-out cannot be finished yet, it says so and the buttons work again', async () => {
+		const { authStore, SIGN_OUT_UNFINISHED_MESSAGE } = await import('#lib/stores/auth.svelte.ts');
+		const loginWith = vi
+			.spyOn(authStore, 'loginWith')
+			.mockRejectedValueOnce(new Error(SIGN_OUT_UNFINISHED_MESSAGE));
+		authApi.getProviders.mockResolvedValue([{ id: 'google', displayName: 'Google' }]);
+		render(AuthPage);
+
+		await fireEvent.click(await screen.findByRole('button', { name: 'Continue with Google' }));
+
+		expect(await screen.findByRole('alert')).toHaveTextContent(SIGN_OUT_UNFINISHED_MESSAGE);
+		expect(screen.getByRole('button', { name: 'Continue with Google' })).toBeEnabled();
+		loginWith.mockRestore();
+	});
 });

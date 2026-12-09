@@ -6,7 +6,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { authStore } from '#lib/stores/auth.svelte.ts';
+	import { authStore, SIGN_OUT_UNFINISHED_MESSAGE } from '#lib/stores/auth.svelte.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { authApi, type PublicSignupInfo } from '#lib/services/auth-api.ts';
 	import { routes } from '#lib/routes.ts';
@@ -134,9 +134,17 @@
 		loadSignupInfo();
 	});
 
-	function handleLogin(providerId: string) {
+	let signInError = $state<string | null>(null);
+
+	async function handleLogin(providerId: string) {
 		signingInProvider = providerId;
-		void authStore.loginWith(providerId);
+		signInError = null;
+		try {
+			await authStore.loginWith(providerId);
+		} catch {
+			signingInProvider = null;
+			signInError = SIGN_OUT_UNFINISHED_MESSAGE;
+		}
 	}
 </script>
 
@@ -210,6 +218,9 @@
 						{/if}
 					</Button>
 				{/each}
+			{/if}
+			{#if signInError}
+				<p class="text-sm text-destructive" role="alert">{signInError}</p>
 			{/if}
 		</div>
 

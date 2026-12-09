@@ -11,7 +11,7 @@ const { authApi, authStore, showError } = vi.hoisted(() => ({
 		isLoading: false,
 		isAuthenticated: false,
 		initialize: vi.fn(() => Promise.resolve()),
-		finishPendingSignOut: vi.fn(() => Promise.resolve())
+		finishPendingSignOut: vi.fn(() => Promise.resolve(true))
 	},
 	showError: vi.fn<(message: string) => void>()
 }));
@@ -19,7 +19,11 @@ const { authApi, authStore, showError } = vi.hoisted(() => ({
 vi.mock('$app/navigation', () => ({ goto: vi.fn(() => Promise.resolve()) }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('#lib/services/auth-api.ts', () => ({ authApi }));
-vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore }));
+const SIGN_OUT_UNFINISHED_MESSAGE = 'Sign-out unfinished';
+vi.mock('#lib/stores/auth.svelte.ts', () => ({
+	authStore,
+	SIGN_OUT_UNFINISHED_MESSAGE: 'Sign-out unfinished'
+}));
 vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore: { showError } }));
 
 const Page = (await import('../+page.svelte')).default;
@@ -29,6 +33,7 @@ beforeEach(() => {
 	authApi.isDemoAvailable.mockResolvedValue(false);
 	authApi.startDemo.mockResolvedValue({ session: { expiresAt: '2026-12-01T00:00:00Z' } });
 	authStore.isAuthenticated = false;
+	authStore.finishPendingSignOut.mockResolvedValue(true);
 	authStore.initialize.mockImplementation(async () => {
 		authStore.isAuthenticated = true;
 	});
@@ -100,6 +105,7 @@ describe('landing page', () => {
 		const order: string[] = [];
 		authStore.finishPendingSignOut.mockImplementation(async () => {
 			order.push('finish');
+			return true;
 		});
 		authApi.startDemo.mockImplementation(async () => {
 			order.push('start');
@@ -110,6 +116,19 @@ describe('landing page', () => {
 
 		await waitFor(() => expect(authStore.initialize).toHaveBeenCalledTimes(1));
 		expect(order).toEqual(['finish', 'start']);
+	});
+
+	test('does not start the demo while the last sign-out could not be finished', async () => {
+		authApi.isDemoAvailable.mockResolvedValue(true);
+		authStore.finishPendingSignOut.mockResolvedValue(false);
+		render(Page);
+		const button = await demoButton();
+
+		await fireEvent.click(button);
+
+		await waitFor(() => expect(showError).toHaveBeenCalledWith(SIGN_OUT_UNFINISHED_MESSAGE));
+		expect(authApi.startDemo).not.toHaveBeenCalled();
+		expect(button).toHaveAttribute('aria-disabled', 'false');
 	});
 
 	test('says so when the demo session cannot start, and keeps focus on the button', async () => {

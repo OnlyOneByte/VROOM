@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { authStore } from '../auth.svelte';
+import { authStore, SIGN_OUT_UNFINISHED_MESSAGE } from '../auth.svelte';
 import { recentlySynced, rememberSynced } from '#lib/utils/sync/recently-synced.svelte.ts';
 import { rememberSeenExpenses, seenExpense } from '#lib/utils/sync/queued-changes.ts';
 import { BACK_DRAFTS_KEY } from '#lib/utils/offline-storage.ts';
@@ -10,6 +10,12 @@ vi.mock('#lib/utils/push.ts', () => ({ releasePushForSignOut }));
 
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
+
+const onlineHandlers = vi
+	.mocked(window.addEventListener)
+	.mock.calls.filter(([type]) => type === 'online')
+	.map(([, handler]) => handler as () => void);
+const comeBackOnline = () => onlineHandlers.forEach(handler => handler());
 
 const mockLocation = {
 	href: ''
@@ -299,6 +305,59 @@ describe('Auth Store', () => {
 			expect(String(mockFetch.mock.calls[0]?.[0])).toContain('/auth/logout');
 			expect(localStorage.getItem(PENDING_SIGN_OUT)).toBeNull();
 			expect(mockLocation.href).toBe('/api/v1/auth/login/google');
+		});
+
+		it('does not go to the provider while the old session cannot be ended, and keeps trying', async () => {
+			localStorage.setItem(PENDING_SIGN_OUT, '1');
+			mockFetch.mockResolvedValueOnce(mockApiError(503, 'Unavailable'));
+
+			await expect(authStore.loginWith('google')).rejects.toThrow(SIGN_OUT_UNFINISHED_MESSAGE);
+
+			expect(mockLocation.href).toBe('');
+			expect(localStorage.getItem(PENDING_SIGN_OUT)).toBe('1');
+		});
+
+		it('a start that gets a server error keeps the sign-out waiting for next time', async () => {
+			localStorage.setItem(PENDING_SIGN_OUT, '1');
+			mockFetch.mockResolvedValueOnce(mockApiError(500, 'Server error'));
+
+			await authStore.initialize();
+
+			expect(authStore.isAuthenticated).toBe(false);
+			expect(localStorage.getItem(PENDING_SIGN_OUT)).toBe('1');
+		});
+
+		describe('when the device comes back online', () => {
+			const logoutCalls = () =>
+				mockFetch.mock.calls.filter(([url]) => String(url).includes('/auth/logout'));
+
+			beforeEach(() => {
+				mockFetch.mockImplementation(async (url: unknown) =>
+					String(url).includes('/auth/logout')
+						? mockApiResponse(null)
+						: mockApiError(404, 'Not found')
+				);
+			});
+
+			afterEach(() => {
+				mockFetch.mockReset();
+			});
+
+			it('sends a waiting sign-out', async () => {
+				localStorage.setItem(PENDING_SIGN_OUT, '1');
+
+				comeBackOnline();
+
+				await vi.waitFor(() => expect(logoutCalls()).toHaveLength(1));
+				await vi.waitFor(() => expect(localStorage.getItem(PENDING_SIGN_OUT)).toBeNull());
+			});
+
+			it('sends nothing when no sign-out is waiting', async () => {
+				comeBackOnline();
+				await new Promise(resolve => setTimeout(resolve, 0));
+
+				expect(logoutCalls()).toEqual([]);
+			});
 		});
 
 		it('a new session started after the old one is ended is not signed out on start', async () => {
