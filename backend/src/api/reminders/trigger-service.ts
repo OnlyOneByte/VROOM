@@ -608,6 +608,8 @@ function bookableInOneStatement(reminder: Reminder, vehicleIds: string[], dues: 
   );
 }
 
+export const oneStatementBooking = { applies: bookableInOneStatement };
+
 async function bookNotificationsInOneStatement(
   reminder: Reminder,
   vehicleIds: string[],
@@ -856,11 +858,17 @@ class ReminderTriggerService {
     const maxCatchUp = CONFIG.validation.reminder.maxCatchUpOccurrences;
     const { dues, nextDue } = duePeriods(reminder, reminder.nextDueDate, now, timeZone, maxCatchUp);
 
-    const after = bookableInOneStatement(reminder, vehicleIds, dues)
+    const after = oneStatementBooking.applies(reminder, vehicleIds, dues)
       ? plannedAfterBooking(reminder, dues, nextDue, now, timeZone, maxCatchUp)
       : null;
     if (after) {
-      const notified = await bookNotificationsInOneStatement(reminder, vehicleIds, dues, now, after);
+      const notified = await bookNotificationsInOneStatement(
+        reminder,
+        vehicleIds,
+        dues,
+        now,
+        after
+      );
       if (!notified) {
         pushConcurrentTriggerSkip(result, reminder.id);
         return;

@@ -219,7 +219,6 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     return rows.map((row) => row.reminder);
   }
 
-
   async findTriggerable(
     userId: string,
     now: Date
@@ -275,7 +274,9 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
 
   async findMileageTracking(userId: string): Promise<ReminderWithVehicles[]> {
     try {
-      return linked(await this.db.select(withVehicles).from(reminders).where(mileageTracking(userId)));
+      return linked(
+        await this.db.select(withVehicles).from(reminders).where(mileageTracking(userId))
+      );
     } catch (error) {
       logger.error('Failed to find mileage-tracking reminders', {
         userId,
@@ -459,9 +460,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
         ? sql`, shared as (${insert(members, sql`${reminderNotifications.userId}`)})`
         : sql``;
     const memberIds =
-      members.length > 0
-        ? sql`(select coalesce(json_agg(user_id), '[]') from shared)`
-        : sql`'[]'`;
+      members.length > 0 ? sql`(select coalesce(json_agg(user_id), '[]') from shared)` : sql`'[]'`;
     const rows = await rawAll<Record<string, unknown>>(
       this.db,
       sql`with ${claimed} as (${update})${own}${shared} select case when exists (select 1 from ${claimed}) then 1 else 0 end as claimed_row, ${memberIds} as member_ids, own.* from (select 1 as one) base left join own on true`

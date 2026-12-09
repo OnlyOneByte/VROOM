@@ -267,6 +267,7 @@ src/api/reminders/__tests__/trigger-fastforward-enddate.test.ts
 src/api/reminders/__tests__/trigger-idempotency-cas.test.ts
 src/api/reminders/__tests__/trigger-mileage.test.ts
 src/api/reminders/__tests__/trigger-nonprogress-frequency.test.ts
+src/api/reminders/__tests__/trigger-one-statement-parity.test.ts
 src/api/reminders/__tests__/trigger-push-hook.test.ts
 src/api/roles/__tests__/member-list-statements.test.ts
 src/api/roles/__tests__/roles-http.test.ts
