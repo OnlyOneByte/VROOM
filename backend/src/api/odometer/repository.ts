@@ -18,12 +18,13 @@ import { insertSelect, insertSelectFields, rawAll, sqlFalse } from '../../db/dia
 import { firstRow } from '../../db/first-row';
 import type { NewOdometerEntry, OdometerEntry, Vehicle } from '../../db/schema';
 import { odometerEntries, vehicles } from '../../db/schema';
-import { DatabaseError, NotFoundError } from '../../errors';
+import { DatabaseError, NotFoundError, OdometerChangedError } from '../../errors';
 import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
 import { zonedDayWindow } from '../../utils/time-zone';
 import { hiddenFinancialsScope } from '../../utils/vehicle-access';
 import { belowInitialMileage, clearlyInOrder } from '../expenses/repository';
+import { nextUpdatedAt } from '../expenses/updated-at';
 import type { OdometerCheck } from '../expenses/validation';
 import type { WithStoredLocation } from '../location/point';
 
@@ -134,18 +135,40 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
   async updateChecked(
     id: string,
     data: Partial<WithStoredLocation<NewOdometerEntry>>,
-    check: (tx: AsyncHandle) => Promise<void>
+    check: (tx: AsyncHandle) => Promise<void>,
+    version: { seen: Date | null; expected?: Date | undefined } = { seen: null }
   ): Promise<OdometerEntry> {
     return this.db.transaction(async (tx) => {
       await check(tx);
       const [updated] = await tx
         .update(odometerEntries)
-        .set({ ...data, updatedAt: new Date() })
-        .where(eq(odometerEntries.id, id))
+        .set({ ...data, updatedAt: nextUpdatedAt([version.seen]) })
+        .where(and(eq(odometerEntries.id, id), this.unchangedSince(version.expected)))
         .returning();
-      if (!updated) throw new NotFoundError('Odometer entry');
-      return updated;
+      if (!updated) await this.throwChangedOrGone(id, tx);
+      return updated as OdometerEntry;
     });
+  }
+
+  async deleteIfUnchanged(id: string, expected?: Date): Promise<void> {
+    const deleted = await this.db
+      .delete(odometerEntries)
+      .where(and(eq(odometerEntries.id, id), this.unchangedSince(expected)))
+      .returning({ id: odometerEntries.id });
+    if (deleted.length === 0) await this.throwChangedOrGone(id);
+  }
+
+  private unchangedSince(expected: Date | undefined): SQL | undefined {
+    return expected ? eq(odometerEntries.updatedAt, expected) : undefined;
+  }
+
+  private async throwChangedOrGone(id: string, db: AsyncHandle = this.db): Promise<never> {
+    const [now] = await db
+      .select({ updatedAt: odometerEntries.updatedAt })
+      .from(odometerEntries)
+      .where(eq(odometerEntries.id, id));
+    if (!now) throw new NotFoundError('Odometer entry');
+    throw new OdometerChangedError(now.updatedAt);
   }
 
   async findIdsByVehicleId(vehicleId: string): Promise<string[]> {

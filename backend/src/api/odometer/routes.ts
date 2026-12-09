@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { repos } from '../../app-context';
 import type { AsyncHandle } from '../../db/async-sqlite';
 import type { OdometerEntry } from '../../db/schema';
-import { ConflictError, NotFoundError } from '../../errors';
+import { ConflictError, NotFoundError, OdometerChangedError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import {
   authorize,
@@ -28,7 +28,7 @@ import {
 import { seesFinancials, vehicleAccess } from '../../utils/vehicle-access';
 import { attributedDriver, memberView } from '../drivers/attribution';
 import { assertOdometerInOrder } from '../expenses/repository';
-import type { OdometerCheck } from '../expenses/validation';
+import { expectedUpdatedAtSchema, type OdometerCheck } from '../expenses/validation';
 import {
   authoredCoordinates,
   latE6Schema,
@@ -75,7 +75,16 @@ const createBodySchema = bodyFields
   .extend({ clientId: z.string().min(1).max(64).optional() })
   .refine(pointRefine, POINT_MSG);
 
-const updateSchema = bodyFields.partial().refine(pointRefine, POINT_MSG);
+const updateSchema = bodyFields
+  .partial()
+  .extend({ expectedUpdatedAt: expectedUpdatedAtSchema })
+  .refine(pointRefine, POINT_MSG);
+
+function assertUnchanged(existing: OdometerEntry, expected: Date | undefined): void {
+  if (expected && expected.getTime() !== existing.updatedAt?.getTime()) {
+    throw new OdometerChangedError(existing.updatedAt);
+  }
+}
 
 function entryView(c: Context, entry: OdometerEntry) {
   return withActions(
@@ -245,7 +254,8 @@ routes.put(
     const existing = await repos().odometer.findById(id);
     if (!existing) throw new NotFoundError('Odometer entry');
 
-    const { timeZone, driverId: requested, ...edits } = data;
+    const { timeZone, driverId: requested, expectedUpdatedAt, ...edits } = data;
+    assertUnchanged(existing, expectedUpdatedAt);
     const { coordinates, rest: fields } = splitCoordinates(edits, POINT_KEYS);
     const actorId = c.get('user').id;
     const authored = authoredCoordinates(existing, actorId, coordinates);
@@ -262,7 +272,8 @@ routes.put(
       changes,
       inOrder(
         moved ? await readingCheck(existing.vehicleId, odometer, recordedAt, timeZone, id) : null
-      )
+      ),
+      { seen: existing.updatedAt, expected: expectedUpdatedAt }
     );
 
     await reminderTriggerService.recheckMileageReminders(
@@ -282,17 +293,20 @@ routes.put(
 routes.delete(
   '/:id',
   zValidator('param', commonSchemas.idParam),
+  zValidator('query', z.object({ expectedUpdatedAt: expectedUpdatedAtSchema })),
   authorize(fromEntry),
   async (c) => {
     const { id } = c.req.valid('param');
+    const { expectedUpdatedAt } = c.req.valid('query');
 
     const existing = await repos().odometer.findById(id);
     if (!existing) throw new NotFoundError('Odometer entry');
+    assertUnchanged(existing, expectedUpdatedAt);
 
     await deleteWithPhotos(
       existing.userId,
       async () => [{ entityType: 'odometer_entry', entityIds: [id] }],
-      () => repos().odometer.delete(id)
+      () => repos().odometer.deleteIfUnchanged(id, expectedUpdatedAt)
     );
 
     return c.json({ success: true, message: 'Odometer reading deleted' });
