@@ -1,5 +1,6 @@
 import { expenseApi } from '#lib/services/expense-api.ts';
 import { vehicleApi } from '#lib/services/vehicle-api.ts';
+import { logsExpensesOn } from '#lib/utils/vehicle-rules.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { gotoDynamic } from '#lib/utils/navigation.ts';
 import { offlineExpenseQueue, onlineStatus } from '#lib/stores/offline.svelte.ts';
@@ -58,10 +59,10 @@ function useVehicles(state: ExpenseFormState, vehicles: Vehicle[]): void {
 
 export async function loadVehicles(state: ExpenseFormState): Promise<void> {
 	try {
-		const vehicles = await vehicleApi.getVehicles();
-		useVehicles(state, vehicles);
+		const vehicles = await vehicleApi.getVehicles({ includeShared: true });
+		useVehicles(state, vehicles.filter(logsExpensesOn));
 	} catch (error) {
-		const cached = loadCachedVehicles();
+		const cached = loadCachedVehicles().filter(logsExpensesOn);
 		if (!onlineStatus.current && cached.length > 0) {
 			useVehicles(state, cached);
 			return;

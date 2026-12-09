@@ -973,7 +973,7 @@
 					{#if form.isSplit}
 						{#await splitPicker.promise then { default: SplitVehiclePicker }}
 							<SplitVehiclePicker
-								vehicles={form.vehicles}
+								vehicles={form.ownedVehicles}
 								selectedVehicleIds={form.selectedVehicleIds}
 								showRemove={!form.isEditMode}
 								onToggle={form.handleSplitVehicleToggle}

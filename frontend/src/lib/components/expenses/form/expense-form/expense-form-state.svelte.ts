@@ -128,8 +128,11 @@ export class ExpenseFormState {
 	);
 	showVolumeField = $derived(this.showFuelFields && !isElectricFuelType(this.formData.fuelType));
 	showChargeField = $derived(this.showFuelFields && isElectricFuelType(this.formData.fuelType));
+	ownedVehicles = $derived(this.vehicles.filter(v => !v.sharedAccess));
 	hasSplitVehicles = $derived(
-		(!this.isEditMode || this.isGroupEditMode) && this.vehicles.length >= 2
+		(!this.isEditMode || this.isGroupEditMode) &&
+			this.ownedVehicles.length >= 2 &&
+			!this.vehicles.find(v => v.id === this.formData.vehicleId)?.sharedAccess
 	);
 	canSplit = $derived(this.hasSplitVehicles && !this.showFuelFields && !this.queuedExpense);
 	showFuelSplitHint = $derived(this.hasSplitVehicles && this.showFuelFields && !this.isSplit);

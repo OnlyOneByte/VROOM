@@ -17,6 +17,7 @@ import {
 	addCachedVehicle,
 	cacheVehicles,
 	currentOfflineQueueOwner,
+	loadCachedVehicles,
 	removeCachedVehicle,
 	updateCachedVehicle
 } from '#lib/utils/offline-storage.ts';
@@ -29,7 +30,7 @@ export const vehicleApi = {
 		const vehicle = await apiClient.get<Vehicle>(
 			`/vehicles/${vehicleId}${buildQueryString({ timeZone: userTimeZone() })}`
 		);
-		if (!vehicle.sharedAccess) updateCachedVehicle(vehicle, requestedFor);
+		updateCachedVehicle(vehicle, requestedFor);
 		return vehicle;
 	},
 
@@ -44,10 +45,8 @@ export const vehicleApi = {
 		});
 		const requestedFor = currentOfflineQueueOwner();
 		const vehicles = await apiClient.get<Vehicle[]>(`/vehicles${qs}`);
-		cacheVehicles(
-			vehicles.filter(v => !v.sharedAccess && !v.archivedAt),
-			requestedFor
-		);
+		const shared = opts?.includeShared ? [] : loadCachedVehicles().filter(v => v.sharedAccess);
+		cacheVehicles([...vehicles.filter(v => !v.archivedAt), ...shared], requestedFor);
 		return vehicles;
 	},
 

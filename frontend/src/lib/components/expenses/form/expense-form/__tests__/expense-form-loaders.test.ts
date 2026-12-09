@@ -87,6 +87,60 @@ describe('loadVehicles', () => {
 		await expect(loadVehicles(state)).resolves.toBeUndefined();
 		expect(state.vehicles).toEqual([]);
 	});
+
+	describe('shared cars', () => {
+		const shared = (id: string, permissions: string) =>
+			makeVehicle(id, {
+				sharedAccess: { level: 'driver', sharedBy: 'Sam' },
+				rules: [[permissions, 'vehicle']]
+			} as never);
+		const driving = shared('v-drive', 'vehicle.expense.read,vehicle.expense.write');
+		const viewing = shared('v-view', 'vehicle.expense.read');
+
+		test('lists the shared cars this person may log on, after their own', async () => {
+			vehicleApiMock.getVehicles.mockResolvedValue([makeVehicle('v1'), driving, viewing]);
+			const state = createState();
+			await loadVehicles(state);
+			expect(vehicleApiMock.getVehicles).toHaveBeenCalledWith({ includeShared: true });
+			expect(state.vehicles.map(v => v.id)).toEqual(['v1', 'v-drive']);
+			expect(state.formData.vehicleId).toBe('v1');
+		});
+
+		test('splits only across their own cars, and not from a shared car', async () => {
+			vehicleApiMock.getVehicles.mockResolvedValue([makeVehicle('v1'), makeVehicle('v2'), driving]);
+			const state = createState();
+			await loadVehicles(state);
+			expect(state.ownedVehicles.map(v => v.id)).toEqual(['v1', 'v2']);
+			expect(state.hasSplitVehicles).toBe(true);
+
+			state.formData.vehicleId = 'v-drive';
+			expect(state.hasSplitVehicles).toBe(false);
+		});
+
+		test('offline, lists the saved shared cars this person may log on', async () => {
+			const storage = await import('#lib/utils/offline-storage.ts');
+			storage.setOfflineQueueOwner('u-shared');
+			storage.cacheVehicles([makeVehicle('v1'), driving, viewing], 'u-shared');
+			vehicleApiMock.getVehicles.mockRejectedValue(new NetworkError('offline'));
+			onlineStatus.current = false;
+			try {
+				const state = createState();
+				await loadVehicles(state);
+				expect(state.vehicles.map(v => v.id)).toEqual(['v1', 'v-drive']);
+				expect(state.vehiclesError).toBeNull();
+			} finally {
+				onlineStatus.current = true;
+				storage.setOfflineQueueOwner(null);
+			}
+		});
+
+		test('offers no split with one own car and a shared one', async () => {
+			vehicleApiMock.getVehicles.mockResolvedValue([makeVehicle('v1'), driving]);
+			const state = createState();
+			await loadVehicles(state);
+			expect(state.hasSplitVehicles).toBe(false);
+		});
+	});
 });
 
 describe('applyPreselections', () => {
