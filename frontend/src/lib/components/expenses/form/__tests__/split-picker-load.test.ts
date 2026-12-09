@@ -122,7 +122,7 @@ test('editing a split offers only your own cars, even with a shared car you may 
 		...makeVehicle('v3', 'Prius'),
 		sharedAccess: { level: 'driver', sharedBy: 'Sam' },
 		rules: [['vehicle.expense.read,vehicle.expense.write', 'vehicle']]
-	} as Vehicle);
+	} as unknown as Vehicle);
 	try {
 		render(ExpenseForm, { props: { expenseId: 'e1', returnTo: '/expenses' } });
 
