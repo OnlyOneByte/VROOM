@@ -21,8 +21,7 @@
 		Ellipsis,
 		ChevronDown,
 		ChevronRight,
-		Plus,
-		LogOut
+		Plus
 	} from '@lucide/svelte';
 	import OfflineIndicator from '../sync/OfflineIndicator.svelte';
 	import { syncState, onlineStatus, offlineExpenseQueue } from '#lib/stores/offline.svelte.ts';
@@ -141,20 +140,7 @@
 
 	const demo = $derived(authStore.user?.demo === true);
 
-	async function handleLogout() {
-		moreOpen = false;
-		const leavingDemo = demo;
-		try {
-			const { signOutOfDevice } = await import('#lib/utils/sign-out.ts');
-			if (!(await signOutOfDevice())) return;
-			if (leavingDemo) location.assign(resolve(routes.home));
-		} catch (error) {
-			handleErrorWithNotification(
-				error,
-				leavingDemo ? 'Couldn’t leave the demo' : "Couldn't sign out"
-			);
-		}
-	}
+	const closeMenu = () => (moreOpen = false);
 
 	let pendingCount = $derived(countPendingSync(offlineExpenseQueue.current));
 
@@ -265,13 +251,6 @@
 	</a>
 {/snippet}
 
-{#snippet signOut(className: string)}
-	<button type="button" class={className} onclick={handleLogout}>
-		<LogOut class="h-5 w-5 text-muted-foreground" aria-hidden="true" />
-		{demo ? 'Leave the demo' : 'Sign out'}
-	</button>
-{/snippet}
-
 {#if wide.current}
 	<header class="grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-10 py-4">
 		{@render wordmark()}
@@ -316,7 +295,7 @@
 					<ChevronDown class="h-4 w-4" aria-hidden="true" />
 				</button>
 				{#if overlays}
-					{#await overlays then { NavPopover }}
+					{#await overlays then { NavPopover, SignOutButton }}
 						<NavPopover bind:open={moreOpen} trigger={moreTrigger} title="More" class={panelClass}>
 							<ul class="space-y-0.5">
 								{#each more as item (item.href)}
@@ -341,9 +320,11 @@
 								{/each}
 							</ul>
 							<div class="mt-1 border-t border-border pt-1">
-								{@render signOut(
-									'flex w-full items-center gap-3 rounded-[var(--r-md)] px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-sunk hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-								)}
+								<SignOutButton
+									class="flex w-full items-center gap-3 rounded-[var(--r-md)] px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-sunk hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+									{demo}
+									onclose={closeMenu}
+								/>
 							</div>
 						</NavPopover>
 					{:catch}{/await}
@@ -444,7 +425,7 @@
 	{/if}
 
 	{#if overlays}
-		{#await overlays then { NavSheet }}
+		{#await overlays then { NavSheet, SignOutButton }}
 			<NavSheet bind:open={moreOpen}>
 				<ul class="overflow-y-auto">
 					{#each sheetItems as item (item.href)}
@@ -463,9 +444,11 @@
 						</li>
 					{/each}
 					<li>
-						{@render signOut(
-							'flex min-h-12 w-full items-center gap-3 rounded-md px-1 text-base font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-						)}
+						<SignOutButton
+							class="flex min-h-12 w-full items-center gap-3 rounded-md px-1 text-base font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+							{demo}
+							onclose={closeMenu}
+						/>
 					</li>
 				</ul>
 			</NavSheet>

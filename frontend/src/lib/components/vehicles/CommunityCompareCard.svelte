@@ -15,6 +15,7 @@
 		type CompareResult
 	} from '#lib/services/community-api.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
+	import { COMMUNITY_DISMISS_PREFIX } from './community-dismiss.ts';
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { formatCurrency, formatNumber, fromMinor } from '#lib/utils/formatters.ts';
 	import {
@@ -60,7 +61,7 @@
 	let confirming = $state(false);
 	let dismissed = $state(false);
 
-	let dismissKey = $derived(`vroom.community.model-dismissed.${vehicle.id}`);
+	let dismissKey = $derived(`${COMMUNITY_DISMISS_PREFIX}${vehicle.id}`);
 	let serverOff = $derived(settingsStore.settings?.communityStatsMode === 'off');
 	let minGroup = $derived(settingsStore.settings?.communityStatsMinGroup ?? 30);
 	let metrics = $derived(result?.metrics ?? []);

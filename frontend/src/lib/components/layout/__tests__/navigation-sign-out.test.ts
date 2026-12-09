@@ -215,4 +215,55 @@ describe('Sign out with items that have not synced, while offline', () => {
 		const urls = vi.mocked(global.fetch).mock.calls.map(([url]) => String(url));
 		expect(urls.filter(url => url.includes('/auth/logout'))).toEqual([]);
 	});
+
+	it('online, shows Signing out while it syncs first, then asks', async () => {
+		onlineStatus.current = true;
+		const { syncManager } = await import('#lib/utils/sync/sync-manager.ts');
+		let finishSync = () => {};
+		vi.mocked(syncManager.syncAll).mockReturnValueOnce(
+			new Promise<void>(resolve => (finishSync = resolve)) as never
+		);
+		render(Navigation);
+
+		const button = await signOutButton();
+		button.focus();
+		await fireEvent.click(button);
+
+		const busy = await screen.findByRole('button', { name: 'Signing out…' });
+		expect(busy).toHaveAttribute('aria-disabled', 'true');
+		expect(busy).toHaveFocus();
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+		finishSync();
+
+		expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+		await vi.waitFor(() =>
+			expect(screen.queryByRole('button', { name: 'Signing out…' })).toBeNull()
+		);
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+	});
+
+	it('stays busy when the menu is closed and opened again, and signs out only once', async () => {
+		onlineStatus.current = true;
+		const { syncManager } = await import('#lib/utils/sync/sync-manager.ts');
+		let finishSync = () => {};
+		vi.mocked(syncManager.syncAll).mockReturnValueOnce(
+			new Promise<void>(resolve => (finishSync = resolve)) as never
+		);
+		render(Navigation);
+
+		await fireEvent.click(await signOutButton());
+		await screen.findByRole('button', { name: 'Signing out…' });
+		const more = screen.getByRole('button', { name: 'More' });
+		await fireEvent.click(more);
+		await fireEvent.click(more);
+		const again = await screen.findByRole('button', { name: 'Signing out…' });
+		await fireEvent.click(again);
+		finishSync();
+
+		expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+		expect(syncManager.syncAll).toHaveBeenCalledTimes(1);
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+	});
 });

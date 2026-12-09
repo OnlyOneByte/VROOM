@@ -46,21 +46,26 @@ function isSignedOutResponse(error: unknown): boolean {
 	return error instanceof ApiError && error.statusCode === 401;
 }
 
-async function endServerSession(pushEndpoint: string | null): Promise<void> {
+async function endServerSession(pushEndpoint: string | null): Promise<boolean> {
 	pendingSignOut(true);
 	try {
 		await apiClient.post('/auth/logout', pushEndpoint ? { pushEndpoint } : undefined);
-		pendingSignOut(false);
 	} catch (error) {
-		if (isSignedOutResponse(error)) pendingSignOut(false);
+		if (!isSignedOutResponse(error)) return false;
 	}
+	pendingSignOut(false);
+	return true;
 }
 
-async function finishPendingSignOut(): Promise<void> {
-	if (!pendingSignOut()) return;
-	await endServerSession(null);
-	pendingSignOut(false);
+let finishing: Promise<boolean> | null = null;
+
+function finishPendingSignOut(): Promise<boolean> {
+	if (!pendingSignOut()) return Promise.resolve(true);
+	finishing ??= endServerSession(null).finally(() => (finishing = null));
+	return finishing;
 }
+
+if (browser) window.addEventListener('online', () => void finishPendingSignOut());
 
 function createAuthStore() {
 	let user = $state<User | null>(null);
@@ -206,10 +211,10 @@ function createAuthStore() {
 
 		finishPendingSignOut,
 
-		async loginWith(providerId: string): Promise<void> {
-			if (!browser) return;
-			await finishPendingSignOut();
+		async loginWith(providerId: string): Promise<boolean> {
+			if (!browser || !(await finishPendingSignOut())) return false;
 			window.location.href = `${getApiBaseUrl()}/auth/login/${providerId}`;
+			return true;
 		},
 
 		async refreshToken() {

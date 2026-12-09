@@ -11,9 +11,12 @@ export interface QuickAddMemory {
 
 const EMPTY: QuickAddMemory = { vehicleId: null, categoryByVehicle: {} };
 
-function storageKey(): string {
-	const owner = currentOfflineQueueOwner();
+export function quickAddMemoryKey(owner: string | null): string {
 	return owner ? `${STORAGE_KEY}:${owner}` : STORAGE_KEY;
+}
+
+function storageKey(): string {
+	return quickAddMemoryKey(currentOfflineQueueOwner());
 }
 
 function isCategory(value: unknown): value is string {

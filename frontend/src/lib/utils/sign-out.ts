@@ -9,11 +9,14 @@ export type UnsyncedPurpose = 'sign-out' | 'remove';
 
 async function syncFirst(): Promise<void> {
 	if (!onlineStatus.current) return;
-	try {
-		const { syncManager } = await import('#lib/utils/sync/sync-manager.ts');
-		await syncManager.syncAll();
-	} catch (error) {
-		if (import.meta.env.DEV) console.warn('Sync before removing data failed:', error);
+	const results = await Promise.allSettled([
+		import('#lib/utils/sync/sync-manager.ts').then(m => m.syncManager.syncAll()),
+		import('#lib/active-trip/active-trip.svelte.ts').then(m => m.activeTrip.flush())
+	]);
+	for (const result of results) {
+		if (result.status === 'rejected' && import.meta.env.DEV) {
+			console.warn('Sync before removing data failed:', result.reason);
+		}
 	}
 }
 
@@ -39,17 +42,31 @@ async function askAboutUnsynced(count: number, purpose: UnsyncedPurpose): Promis
 	});
 }
 
-export async function chooseForUnsynced(purpose: UnsyncedPurpose): Promise<UnsyncedChoice> {
-	await offlineQueueReady();
-	if (countUnsyncedItems() === 0) return 'none';
-	await syncFirst();
-	const left = countUnsyncedItems();
-	return left === 0 ? 'none' : askAboutUnsynced(left, purpose);
+interface ChooseOptions {
+	beforeAsk?: () => void;
 }
 
-export async function signOutOfDevice(): Promise<boolean> {
-	const choice = await chooseForUnsynced('sign-out');
+export async function chooseForUnsynced(
+	purpose: UnsyncedPurpose,
+	{ beforeAsk }: ChooseOptions = {}
+): Promise<UnsyncedChoice> {
+	await offlineQueueReady();
+	const owner = authStore.user?.id ?? null;
+	if ((await countUnsyncedItems(owner)) === 0) return 'none';
+	await syncFirst();
+	const left = await countUnsyncedItems(owner);
+	if (left === 0) return 'none';
+	beforeAsk?.();
+	return askAboutUnsynced(left, purpose);
+}
+
+export async function signOutOfDevice({
+	beforeSignOut,
+	...options
+}: ChooseOptions & { beforeSignOut?: () => void } = {}): Promise<boolean> {
+	const choice = await chooseForUnsynced('sign-out', options);
 	if (choice === 'cancel') return false;
+	beforeSignOut?.();
 	await authStore.logout({ keepUnsynced: choice === 'keep' });
 	return true;
 }
