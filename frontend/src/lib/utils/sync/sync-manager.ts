@@ -207,7 +207,9 @@ class SyncManager {
 			const pendingExpenses = options.skipConflicted ? retryableExpenses() : getPendingExpenses();
 			const result = await this.syncExpenses(pendingExpenses);
 			await this.syncChanges(result, options.skipConflicted ?? false);
-			if (queuedReadings > 0) await (await import('./odometer-outbox')).sendReadings();
+			if (queuedReadings > 0 && !(await (await import('./odometer-outbox')).sendReadings())) {
+				result.failed++;
+			}
 			result.success = result.failed === 0 && result.conflicts.length === 0;
 
 			await clearSyncedExpenses();

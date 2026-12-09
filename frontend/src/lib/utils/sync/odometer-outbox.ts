@@ -5,6 +5,7 @@ import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 import {
 	currentOfflineQueueOwner,
 	deletePendingPhotos,
+	hasRoomForQueuedPhotos,
 	loadPendingPhotos,
 	savePendingPhotos
 } from '#lib/utils/offline-storage.ts';
@@ -38,19 +39,36 @@ export function loadQueuedReadings(owner: string): Promise<QueuedReading[]> {
 	return readings(owner, () => null).catch(() => []);
 }
 
+const PHOTOS_FULL =
+	'This device is already holding as many photos as it can until they upload. ' +
+	"Remove this reading's photos to save it now, or try again once the waiting photos have uploaded.";
+
 export async function queueReading(
 	owner: string,
 	reading: QueuedReading,
-	photos: File[]
-): Promise<boolean> {
+	files: File[],
+	{ shrink }: { shrink: boolean }
+): Promise<boolean | string> {
+	const photos =
+		shrink && files.length > 0
+			? await import('#lib/utils/shrink-photo.ts')
+					.then(module => module.shrinkPhotos(files))
+					.catch(() => files)
+			: files;
 	try {
-		if (photos.length > 0 && !(await savePendingPhotos(reading.clientId, photos))) return false;
+		if (!(await hasRoomForQueuedPhotos(photos))) return PHOTOS_FULL;
+		if (!(await savePendingPhotos(reading.clientId, photos))) return false;
+	} catch {
+		return false;
+	}
+	try {
 		await readings(owner, rows => [
 			...rows.filter(row => row.clientId !== reading.clientId),
 			{ ...reading, ...(photos.length > 0 && { photos: photos.length }) }
 		]);
 		return true;
 	} catch {
+		await deletePendingPhotos(reading.clientId).catch(() => undefined);
 		return false;
 	}
 }
@@ -76,21 +94,25 @@ async function uploadPhotos(clientId: string, entryId: string): Promise<void> {
 	}
 }
 
-export async function sendReadings(): Promise<void> {
+export async function sendReadings(): Promise<boolean> {
 	const owner = currentOfflineQueueOwner();
-	if (!owner) return;
+	if (!owner) return true;
 	for (const reading of await loadQueuedReadings(owner)) {
 		const { vehicleId, photos, ...data } = reading;
 		try {
 			const entry = await odometerApi.create(vehicleId, data);
 			if (photos) await uploadPhotos(reading.clientId, entry.id);
 		} catch (error) {
-			if (classifySyncFailure(error) !== 'terminal') break;
+			if (classifySyncFailure(error) !== 'terminal') return false;
 			appStore.addNotification({
 				type: 'error',
-				message: `Your odometer reading of ${formatNumber(reading.odometer, 0)} from ${formatDate(reading.recordedAt)} wasn't saved. ${userFacingErrorMessage(error)}`
+				urgent: true,
+				message: `Your odometer reading of ${formatNumber(reading.odometer, 0)} from ${formatDate(reading.recordedAt)} wasn't saved`,
+				description: userFacingErrorMessage(error),
+				duration: Number.POSITIVE_INFINITY
 			});
 		}
 		await forget(owner, reading.clientId);
 	}
+	return true;
 }

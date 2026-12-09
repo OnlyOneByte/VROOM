@@ -68,6 +68,7 @@
 	});
 
 	onMount(() => trackPendingSave(() => isSubmitting));
+	const clientId = crypto.randomUUID();
 	const loadOutbox = () => import('#lib/utils/sync/odometer-outbox.ts');
 	let outbox: ReturnType<typeof loadOutbox> | undefined;
 	onMount(() => {
@@ -121,7 +122,7 @@
 		isSubmitting = true;
 		const cleared = clearedSinceFormOpened(authStore.user?.id, openedAt);
 		const reading = {
-			clientId: crypto.randomUUID(),
+			clientId,
 			odometer: Number(odometer),
 			recordedAt: dateOnlyToISO(date),
 			note: note || undefined,
@@ -130,12 +131,16 @@
 			...(place && !cleared?.labels && { location: place })
 		};
 		try {
-			if (!onlineStatus.current) {
-				await saveOnDevice(reading);
-				return;
-			}
-			const entry = await odometerApi.create(vehicleId, reading);
+			if (await save(reading)) await gotoDynamic(returnTo);
+		} finally {
+			isSubmitting = false;
+		}
+	}
 
+	async function save(reading: Omit<QueuedReading, 'vehicleId'>): Promise<boolean> {
+		if (!onlineStatus.current) return saveOnDevice(reading, true);
+		try {
+			const entry = await odometerApi.create(vehicleId, reading);
 			if (pendingFiles.length > 0) {
 				let failCount = 0;
 				for (const file of pendingFiles) {
@@ -150,32 +155,33 @@
 				}
 				pendingFiles = [];
 			}
-
-			await gotoDynamic(returnTo);
+			return true;
 		} catch (e) {
-			if (classifySyncFailure(e) === 'transient') {
-				await saveOnDevice(reading);
-				return;
-			}
+			if (classifySyncFailure(e) === 'transient') return saveOnDevice(reading, false);
 			if (isOdometerOrderError(e)) fieldErrors = { odometer: userFacingErrorMessage(e) };
 			else submitError = `Couldn't save the reading. ${userFacingErrorMessage(e)}`;
 			await focusFirstProblem(formElement);
-		} finally {
-			isSubmitting = false;
+			return false;
 		}
 	}
 
-	async function saveOnDevice(reading: Omit<QueuedReading, 'vehicleId'>) {
+	async function saveOnDevice(
+		reading: Omit<QueuedReading, 'vehicleId'>,
+		shrink: boolean
+	): Promise<boolean> {
 		const owner = authStore.user?.id;
 		const queued =
 			!!owner &&
 			(await (outbox ?? loadOutbox())
-				.then(module => module.queueReading(owner, { ...reading, vehicleId }, pendingFiles))
+				.then(module =>
+					module.queueReading(owner, { ...reading, vehicleId }, pendingFiles, { shrink })
+				)
 				.catch(() => false));
-		if (!queued) {
-			submitError = "Couldn't save the reading on this device. Try again when you're online.";
+		if (queued !== true) {
+			submitError =
+				queued || "Couldn't save the reading on this device. Try again when you're online.";
 			await focusFirstProblem(formElement);
-			return;
+			return false;
 		}
 		pendingFiles = [];
 		appStore.addNotification({
@@ -183,7 +189,7 @@
 			message: "Reading saved on this device. It syncs when you're back online."
 		});
 		void withSyncManager(manager => manager.requestAutoSync());
-		await gotoDynamic(returnTo);
+		return true;
 	}
 </script>
 

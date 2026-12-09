@@ -58,7 +58,9 @@ vi.mock('#lib/services/location-api.ts', () => ({
 	}
 }));
 
-const queueReading = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => true));
+const queueReading = vi.hoisted(() =>
+	vi.fn(async (..._args: unknown[]): Promise<boolean | string> => true)
+);
 vi.mock('#lib/utils/sync/odometer-outbox.ts', () => ({ queueReading }));
 const requestAutoSync = vi.hoisted(() => vi.fn());
 vi.mock('#lib/utils/sync/sync-loader.ts', () => ({
@@ -599,7 +601,8 @@ describe('new odometer reading saved on the device', () => {
 				odometer: 45210,
 				recordedAt: new Date(2026, 10, 10, 12, 0, 0).toISOString()
 			},
-			[photo]
+			[photo],
+			{ shrink: true }
 		);
 		expect(appStore.addNotification).toHaveBeenCalledWith({ type: 'info', message: SAVED_NOTICE });
 		expect(requestAutoSync).toHaveBeenCalled();
@@ -613,7 +616,49 @@ describe('new odometer reading saved on the device', () => {
 		const sentId = create.mock.calls[0]?.[1].clientId;
 		expect(sentId).toEqual(expect.any(String));
 		expect(queueReading.mock.calls[0]?.[1]).toMatchObject({ clientId: sentId, vehicleId: 'v1' });
+		expect(queueReading.mock.calls[0]?.[3]).toEqual({ shrink: false });
 		expect(goto).toHaveBeenCalledWith('/vehicles/v1?tab=odometer');
+	});
+
+	test('pressing Save again after a failed device save sends the same client id', async () => {
+		create.mockRejectedValue(new TypeError('Failed to fetch'));
+		queueReading.mockResolvedValueOnce(false);
+		await enterReading();
+		create.mockResolvedValue(entry({ id: 'new' }));
+
+		await save();
+
+		expect(create).toHaveBeenCalledTimes(2);
+		expect(create.mock.calls[1]?.[1].clientId).toBe(create.mock.calls[0]?.[1].clientId);
+		expect(goto).toHaveBeenCalledWith('/vehicles/v1?tab=odometer');
+	});
+
+	test('when the device is full of waiting photos, the page says so and keeps the photos', async () => {
+		onlineStatus.current = false;
+		queueReading.mockResolvedValueOnce(
+			'This device is already holding as many photos as it can until they upload.'
+		);
+		await enterReading();
+
+		expect(
+			screen.getByText(/^This device is already holding as many photos as it can/)
+		).toHaveAttribute('role', 'alert');
+		expect(pendingPhotoProps.current?.['files']).toBeDefined();
+		expect(goto).not.toHaveBeenCalled();
+	});
+
+	test('a failed navigation after saving on the device does not queue the reading twice', async () => {
+		onlineStatus.current = false;
+		goto.mockRejectedValueOnce(new Error('navigation aborted'));
+		mount();
+		await settle();
+		await fireEvent.input(odometerInput(), { target: { value: '45210' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Save reading' }));
+		await settle().catch(() => undefined);
+
+		expect(queueReading).toHaveBeenCalledTimes(1);
+		expect(appStore.addNotification).toHaveBeenCalledTimes(1);
+		expect(screen.getByRole('button', { name: 'Save reading' })).toBeEnabled();
 	});
 
 	test('a server refusal is not queued', async () => {

@@ -191,7 +191,7 @@ describe('an odometer reading saved on this device', () => {
 	it('counts as unsynced for its own account only', async () => {
 		const { data } = await signIn('user-a');
 		const outbox = await import('#lib/utils/sync/odometer-outbox.ts');
-		await outbox.queueReading('user-a', reading, []);
+		await outbox.queueReading('user-a', reading, [], { shrink: false });
 
 		expect(await data.countUnsyncedItems('user-a')).toBe(1);
 		expect(await data.countUnsyncedItems('user-b')).toBe(0);
@@ -200,7 +200,7 @@ describe('an odometer reading saved on this device', () => {
 	it('is removed with its photos alongside the unsynced items, and kept when they are kept', async () => {
 		const { storage, data, removeDeviceData } = await signIn('user-a');
 		const outbox = await import('#lib/utils/sync/odometer-outbox.ts');
-		await outbox.queueReading('user-a', reading, [photo(100)]);
+		await outbox.queueReading('user-a', reading, [photo(100)], { shrink: false });
 
 		await removeDeviceData('user-a', { keepUnsynced: true });
 		expect(await data.countUnsyncedItems('user-a')).toBe(1);

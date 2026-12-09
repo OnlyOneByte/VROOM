@@ -111,10 +111,11 @@ describe('restore merge', () => {
     const result = await restore(zip, 'merge');
 
     expect(result.success).toBe(true);
-    const rows = await ctx.sql.all<{ id: string }>(
-      "SELECT id FROM odometer_entries WHERE client_id = 'phone-1'"
+    const rows = await ctx.sql.all<{ id: string; client_id: string | null }>(
+      'SELECT id, client_id FROM odometer_entries WHERE vehicle_id = ?',
+      [car.id]
     );
-    expect(rows).toEqual([{ id: current.id }]);
+    expect(rows).toEqual([{ id: current.id, client_id: 'phone-1' }]);
   });
 
   test('preview reports what a merge would add and keep, and writes nothing', async () => {
