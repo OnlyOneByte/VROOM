@@ -691,7 +691,6 @@ export interface FuelLookups {
     readable: readonly ReadableVehicle[] | undefined,
     preload?: AnalyticsPreload
   ): Promise<Map<string, string>>;
-  nameMap(userId: string, filter: VehicleFilter): Promise<Map<string, string>>;
   fuelExpenses(userId: string, range: DateRange, filter: VehicleFilter): Promise<FuelExpenseRow[]>;
   allExpenses(
     userId: string,
@@ -699,7 +698,6 @@ export interface FuelLookups {
     filter: VehicleFilter,
     hideFinancials: boolean
   ): Promise<GeneralExpenseRow[]>;
-  userUnits(userId: string): Promise<UnitPreferences>;
   userUnitsOf(userId: string, preload?: AnalyticsPreload): Promise<UnitPreferences>;
   allVehicleUnits(userId: string): Promise<Map<string, UnitPreferences>>;
   vehicleUnitsOf(
@@ -816,17 +814,18 @@ export class FuelAnalytics {
     range: DateRange,
     vehicles?: string | VehicleFilter,
     timeZone?: string,
-    hideFinancials = false
+    hideFinancials = false,
+    preload?: AnalyticsPreload
   ): Promise<FuelAdvancedData> {
     const filter = toVehicleFilter(vehicles);
     try {
       const [vehicleNameMap, fuelRows, allExpenses, userUnits, vehicleUnitsMap] = await Promise.all(
         [
-          this.lookups.nameMap(userId, filter),
+          this.lookups.namesOf(userId, filter, undefined, preload),
           this.lookups.fuelExpenses(userId, range, filter),
           this.lookups.allExpenses(userId, range, filter, hideFinancials),
-          this.lookups.userUnits(userId),
-          this.lookups.allVehicleUnits(userId),
+          this.lookups.userUnitsOf(userId, preload),
+          this.lookups.vehicleUnitsOf(userId, undefined, preload),
         ]
       );
 

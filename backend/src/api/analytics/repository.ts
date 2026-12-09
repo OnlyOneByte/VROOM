@@ -1,5 +1,6 @@
 import { and, asc, eq, gte, inArray, lt, or } from 'drizzle-orm';
 import type { AsyncAppDatabase } from '../../db/async-sqlite';
+import { insertionOrder } from '../../db/dialect';
 import {
   expenses,
   insurancePolicies,
@@ -89,7 +90,6 @@ export class AnalyticsRepository {
     this.fuel = new FuelAnalytics(db, {
       ...units,
       namesOf,
-      nameMap: (userId, filter) => this.queryVehicleNameMap(userId, filter),
       fuelExpenses: (userId, range, filter) => this.queryFuelExpenses(userId, range, filter),
       allExpenses: (userId, range, filter, hideFinancials) =>
         this.queryAllExpenses(userId, range, filter, hideFinancials),
@@ -279,7 +279,8 @@ export class AnalyticsRepository {
         nickname: vehicles.nickname,
       })
       .from(vehicles)
-      .where(ownedVehiclesScope(userId));
+      .where(ownedVehiclesScope(userId))
+      .orderBy(insertionOrder(vehicles, vehicles.id));
     const map = new Map<string, string>();
     for (const r of rows) {
       map.set(r.id, vehicleName(r));
@@ -414,9 +415,10 @@ export class AnalyticsRepository {
     range: DateRange,
     vehicles?: string | VehicleFilter,
     timeZone?: string,
-    hideFinancials = false
+    hideFinancials = false,
+    preload?: AnalyticsPreload
   ): Promise<FuelAdvancedData> {
-    return this.fuel.getFuelAdvanced(userId, range, vehicles, timeZone, hideFinancials);
+    return this.fuel.getFuelAdvanced(userId, range, vehicles, timeZone, hideFinancials, preload);
   }
 
   async getCrossVehicle(

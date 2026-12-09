@@ -26,6 +26,7 @@ let editor: Invitee;
 let hidden: Invitee;
 let coOwner: Invitee;
 let pending: Invitee;
+const RANGE = 'startDate=1704067200&endDate=1735689600';
 
 async function addFinancing(vehicleId: string): Promise<string> {
   const res = await ctx.authed('POST', `/api/v1/financing/vehicles/${vehicleId}/financing`, {
@@ -75,6 +76,29 @@ beforeEach(async () => {
     });
     expect(trip.status).toBe(201);
   }
+  for (const [day, mileage] of [
+    ['2024-07-01', 5200],
+    ['2024-08-01', 5500],
+  ] as const) {
+    const fill = await ctx.authed('POST', '/api/v1/expenses', {
+      vehicleId: plainCar,
+      category: 'fuel',
+      expenseAmount: 45,
+      date: `${day}T12:00:00.000Z`,
+      mileage,
+      volume: 10,
+      fuelType: 'regular',
+    });
+    expect(fill.status).toBe(201);
+  }
+  const reminder = await ctx.authed('POST', '/api/v1/reminders', {
+    name: 'Registration',
+    type: 'notification',
+    frequency: 'monthly',
+    startDate: '2024-06-01T00:00:00.000Z',
+    vehicleIds: [plainCar, financedCar],
+  });
+  expect(reminder.status).toBe(201);
   await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'JPY' });
   viewer = await createInvitee(ctx, 'reads-viewer');
   editor = await createInvitee(ctx, 'reads-editor');
@@ -146,6 +170,14 @@ describe('vehicle page and list reads', () => {
       `/api/v1/trips?vehicleId=${financedCar}&offset=500`,
       '/api/v1/trips/summary',
       '/api/v1/settings',
+      `/api/v1/vehicles/${plainCar}/stats`,
+      `/api/v1/vehicles/${financedCar}/stats?period=all`,
+      '/api/v1/reminders',
+      `/api/v1/reminders?vehicleId=${plainCar}`,
+      `/api/v1/reminders?vehicleId=${financedCar}`,
+      `/api/v1/analytics/fuel-advanced?${RANGE}`,
+      `/api/v1/analytics/fuel-advanced?${RANGE}&vehicleId=${plainCar}`,
+      `/api/v1/analytics/fuel-advanced?${RANGE}&vehicleId=${financedCar}`,
     ];
     for (const [who, request] of callers) {
       for (const path of paths) {
@@ -165,6 +197,10 @@ describe('vehicle page and list reads', () => {
       '/api/v1/expenses/summary',
       '/api/v1/trips',
       '/api/v1/settings',
+      `/api/v1/vehicles/${financedCar}/stats`,
+      `/api/v1/reminders?vehicleId=${financedCar}`,
+      `/api/v1/analytics/fuel-advanced?${RANGE}`,
+      `/api/v1/analytics/fuel-advanced?${RANGE}&vehicleId=${plainCar}`,
     ];
     for (const [who, request] of [
       ['owner', ctx.authed],
