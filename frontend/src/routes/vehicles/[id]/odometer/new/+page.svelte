@@ -68,6 +68,12 @@
 	});
 
 	onMount(() => trackPendingSave(() => isSubmitting));
+	const loadOutbox = () => import('#lib/utils/sync/odometer-outbox.ts');
+	let outbox: ReturnType<typeof loadOutbox> | undefined;
+	onMount(() => {
+		outbox = loadOutbox();
+		outbox.catch(() => (outbox = undefined));
+	});
 	let latest = $state<{ odometer: number; date: string } | null>(null);
 	let fieldErrors = $state<OdometerFormErrors>({});
 	let submitError = $state<string | null>(null);
@@ -163,8 +169,8 @@
 		const owner = authStore.user?.id;
 		const queued =
 			!!owner &&
-			(await import('#lib/utils/sync/odometer-outbox.ts')
-				.then(outbox => outbox.queueReading(owner, { ...reading, vehicleId }, pendingFiles))
+			(await (outbox ?? loadOutbox())
+				.then(module => module.queueReading(owner, { ...reading, vehicleId }, pendingFiles))
 				.catch(() => false));
 		if (!queued) {
 			submitError = "Couldn't save the reading on this device. Try again when you're online.";
