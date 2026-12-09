@@ -10,7 +10,7 @@ import {
   vehicles,
 } from '../../db/schema';
 import { ELECTRIC_FUEL_TYPES } from '../../db/types';
-import { DatabaseError } from '../../errors';
+import { DatabaseError, ValidationError } from '../../errors';
 import { DEFAULT_UNIT_PREFERENCES, parseUnitPreferences, type UnitPreferences } from '../../types';
 import { logger } from '../../utils/logger';
 import { formatDateIn, formatMoneyIn, formatNumberIn, minorUnitScale } from '../../utils/money';
@@ -20,6 +20,7 @@ import {
   type AnalyticsQuery,
   type AnalyticsQueryRepository,
   type AnalyticsQueryResult,
+  type Bucket,
   buildBuckets,
   type QueryEnergy,
   type QueryItem,
@@ -161,7 +162,7 @@ interface StationRow {
 }
 
 interface FactRow {
-  kind: 'first' | 'repair' | 'trip' | 'station';
+  kind: 'first' | 'repair' | 'trip' | 'station' | 'largest';
   vehicle_id: string;
   date: number | null;
   tags: string | null;
@@ -179,6 +180,14 @@ interface Facts {
   repairs: FactRow[];
   trips: FactRow[];
   stations: StationRow[];
+  largest: Map<string, LargestRow | undefined> | null;
+}
+
+interface LargestRow {
+  description: string | null;
+  category: string;
+  vehicle_id: string;
+  amount: number;
 }
 
 interface Station {
@@ -282,7 +291,7 @@ export class AnalyticsInsightsRepository {
       const [month, ...rest] = results;
       const perDistance = rest.pop();
       const found = [
-        month ? await this.recordMonth(ctx, month) : null,
+        month ? await this.recordMonth(ctx, month, facts.largest) : null,
         this.repairFree(ctx, facts.repairs),
         this.winterPenalty(ctx, winter, plans.slice(1, -1), rest),
         perDistance ? this.costPerTrip(ctx, facts.trips, perDistance) : null,
@@ -387,6 +396,7 @@ export class AnalyticsInsightsRepository {
       ),
       { expenses: true }
     );
+    const months = this.monthsOf(ctx);
     const rows = await rawAll<FactRow>(
       this.db,
       sql`
@@ -419,11 +429,29 @@ export class AnalyticsInsightsRepository {
           sql`, `
         )}))
         AND e.vehicle_id IN (${ids})
+      ${months ? this.largestBranch(ctx, ids, months) : sql``}
     `
     );
     const of = (kind: FactRow['kind']) => rows.filter((row) => row.kind === kind);
     const byDate = (a: FactRow, b: FactRow) => Number(a.date) - Number(b.date);
+    const top = new Map(of('largest').map((row) => [Number(row.date), row]));
     return {
+      largest: months
+        ? new Map(
+            months.map((b) => {
+              const row = top.get(b.start);
+              return [
+                b.key,
+                row && {
+                  description: row.description,
+                  category: row.purpose as string,
+                  vehicle_id: row.vehicle_id,
+                  amount: row.amount as number,
+                },
+              ];
+            })
+          )
+        : null,
       earliest: new Map(of('first').map((row) => [row.vehicle_id, Number(row.date)])),
       repairs: of('repair').sort(byDate),
       trips: of('trip'),
@@ -439,22 +467,47 @@ export class AnalyticsInsightsRepository {
     };
   }
 
-  private async recordMonth(ctx: Context, result: AnalyticsQueryResult): Promise<Insight | null> {
-    const values = result.series[0]?.values ?? [];
-    const months = values.flatMap((v, i) => (v ? [{ i, v }] : []));
-    if (months.length < MIN_MONTHS) return null;
-    const best = months.reduce((a, b) => (b.v > a.v ? b : a));
-    const key = result.buckets[best.i] ?? '';
-    const bucket = buildBuckets(result.range, 'month', ctx.query.timeZone).find(
-      (b) => b.key === key
+  private monthsOf(ctx: Context): Bucket[] | null {
+    try {
+      const months = buildBuckets(
+        { start: ctx.query.start, end: ctx.query.end },
+        'month',
+        ctx.query.timeZone
+      );
+      return months.length > 0 ? months : null;
+    } catch (error) {
+      if (error instanceof ValidationError) return null;
+      throw error;
+    }
+  }
+
+  private largestBranch(ctx: Context, ids: SQL, months: Bucket[]): SQL {
+    const at = (value: number) => sql`CAST(${value} AS ${sql.raw(expenses.date.getSQLType())})`;
+    const bounds = sql.join(
+      months.map((b) => sql`(${at(b.start)}, ${at(b.end)})`),
+      sql`, `
     );
-    if (!bucket) return null;
-    const [largest] = await rawAll<{
-      description: string | null;
-      category: string;
-      vehicle_id: string;
-      amount: number;
-    }>(
+    return sql`
+      UNION ALL
+      SELECT 'largest', x.vehicle_id, x.bucket, NULL, x.description, NULL, x.category,
+        NULL, NULL, NULL, x.amount
+      FROM (
+        SELECT e.vehicle_id, e.description, e.category, e.expense_amount AS amount,
+          m.column1 AS bucket,
+          ROW_NUMBER() OVER (PARTITION BY m.column1 ORDER BY e.expense_amount DESC) AS rn
+        FROM expenses e JOIN (VALUES ${bounds}) AS m
+          ON e.date >= m.column1 AND e.date < m.column2
+        WHERE e.user_id = ${ctx.userId} AND e.vehicle_id IN (${ids})
+          AND e.category IN (${sql.join(
+            RUNNING_CATEGORIES.map((c) => sql`${c}`),
+            sql`, `
+          )})
+      ) x
+      WHERE x.rn = 1`;
+  }
+
+  private async largestIn(ctx: Context, bucket: Bucket): Promise<LargestRow | undefined> {
+    const [largest] = await rawAll<LargestRow>(
       this.db,
       sql`
       SELECT e.description, e.category, e.vehicle_id, e.expense_amount AS amount FROM expenses e
@@ -468,6 +521,24 @@ export class AnalyticsInsightsRepository {
       ORDER BY e.expense_amount DESC LIMIT 1
     `
     );
+    return largest;
+  }
+
+  private async recordMonth(
+    ctx: Context,
+    result: AnalyticsQueryResult,
+    folded: Facts['largest']
+  ): Promise<Insight | null> {
+    const values = result.series[0]?.values ?? [];
+    const months = values.flatMap((v, i) => (v ? [{ i, v }] : []));
+    if (months.length < MIN_MONTHS) return null;
+    const best = months.reduce((a, b) => (b.v > a.v ? b : a));
+    const key = result.buckets[best.i] ?? '';
+    const bucket = buildBuckets(result.range, 'month', ctx.query.timeZone).find(
+      (b) => b.key === key
+    );
+    if (!bucket) return null;
+    const largest = folded?.has(key) ? folded.get(key) : await this.largestIn(ctx, bucket);
     const car = ctx.cars.find((c) => c.id === largest?.vehicle_id);
     const what = largest
       ? ` The largest expense was ${largest.description ? `“${largest.description}”` : largest.category}${car && ctx.cars.length > 1 ? ` on the ${car.name}` : ''} (${ctx.money(largest.amount)}).`
