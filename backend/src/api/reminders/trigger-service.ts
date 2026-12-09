@@ -14,7 +14,7 @@ import { isValidTimeZone, zonedDayWindow, zonedParts, zoneOffsetMs } from '../..
 import { DISTANCE_UNIT_SHORT_LABELS } from '../../utils/unit-conversions';
 import { expenseSplitService } from '../expenses/split-service';
 import { type PushDelivery, type PushPayload, queuePushes } from '../push/push-service';
-import { memberRecipients } from './recipients';
+import { memberRecipients, type RecipientsOf, recipientsFromRows } from './recipients';
 import type { ReminderWithVehicles } from './repository';
 
 export interface TriggerResult {
@@ -615,10 +615,11 @@ async function bookNotificationsInOneStatement(
   vehicleIds: string[],
   dues: Date[],
   now: Date,
-  after: AfterBooking
+  after: AfterBooking,
+  recipientsOf: RecipientsOf
 ): Promise<NotifiedPeriods | null> {
   const [firstDue] = dues as [Date];
-  const recipients = await memberRecipients(appContext().asyncDb, reminder, vehicleIds);
+  const recipients = recipientsOf(reminder, vehicleIds);
   const row = (userId: string, dueDate: Date) => ({
     id: createId(),
     reminderId: reminder.id,
@@ -696,13 +697,24 @@ class ReminderTriggerService {
     const outbox: PushDelivery[] = [];
 
     try {
-      const { overdue, mileage } = await repos().reminders.findTriggerable(
+      const { overdue, mileage, memberRows } = await repos().reminders.findTriggerable(
         userId,
         endOfDayIn(now, timeZone)
       );
+      const recipientsOf = await recipientsFromRows(memberRows, [
+        ...new Set(overdue.flatMap(({ vehicleIds }) => vehicleIds)),
+      ]);
       for (const { reminder, vehicleIds } of overdue) {
         try {
-          await this.processReminder(reminder, vehicleIds, now, result, timeZone, outbox);
+          await this.processReminder(
+            reminder,
+            vehicleIds,
+            now,
+            result,
+            timeZone,
+            outbox,
+            recipientsOf
+          );
         } catch (error) {
           pushReminderSkipError(result, reminder.id, error);
         }
@@ -844,7 +856,8 @@ class ReminderTriggerService {
     now: Date,
     result: TriggerResult,
     timeZone: string | undefined,
-    outbox: PushDelivery[]
+    outbox: PushDelivery[],
+    recipientsOf: RecipientsOf
   ): Promise<void> {
     if (vehicleIds.length === 0) {
       result.skipped.push({ reminderId: reminder.id, reason: 'no_vehicles' });
@@ -867,7 +880,8 @@ class ReminderTriggerService {
         vehicleIds,
         dues,
         now,
-        after
+        after,
+        recipientsOf
       );
       if (!notified) {
         pushConcurrentTriggerSkip(result, reminder.id);

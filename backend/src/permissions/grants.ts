@@ -730,7 +730,7 @@ export type MemberRow = {
 
 export function memberAccessQuery(
   members: readonly string[] | SQL,
-  vehicleIds: readonly string[]
+  vehicleIds: readonly string[] | SQL
 ): SQL {
   const none = NO_TEXT;
   const flag = (condition: SQL) => sql`case when ${condition} then '1' else '0' end`;
@@ -739,20 +739,24 @@ export function memberAccessQuery(
       ? inArray(column as never, [...members])
       : sql`${column} in ${members as SQL}`;
   const userIds = { in: inUsers };
+  const inCars = (column: SQLWrapper): SQL =>
+    Array.isArray(vehicleIds)
+      ? inArray(column as never, [...vehicleIds])
+      : sql`${column} in ${vehicleIds as SQL}`;
   const parts: SQL[] = [
     sql`select 'actor' as k, ${users.id} as a, ${flag(sql`${users.disabledAt} is not null`)} as b, ${flag(sql`exists (select 1 from ${roleAssignments} where ${demoRoleJoin()})`)} as c, ${none} as d, ${none} as e from ${users} where ${userIds.in(users.id)}`,
     sql`select 'srole', ${roleAssignments.userId}, ${roles.id}, ${roles.key}, ${builtInFlag}, ${none} from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${and(userIds.in(roleAssignments.userId), isNull(roleAssignments.scopeId), eq(roles.scope, 'server'))}`,
     sql`select 'sover', ${permissionOverrides.userId}, ${permissionOverrides.permission}, ${permissionOverrides.effect}, ${none}, ${none} from ${permissionOverrides} where ${and(userIds.in(permissionOverrides.userId), eq(permissionOverrides.scope, 'server'), isNull(permissionOverrides.scopeId))}`,
     sql`select 'perm', ${rolePermissions.roleId}, ${rolePermissions.permission}, ${none}, ${none}, ${none} from ${rolePermissions} where ${rolePermissions.roleId} in (select ${roleAssignments.roleId} from ${roleAssignments} where ${userIds.in(roleAssignments.userId)})`,
   ];
-  if (vehicleIds.length > 0) {
+  if (!Array.isArray(vehicleIds) || vehicleIds.length > 0) {
     parts.push(
-      sql`select 'veh', ${vehicles.id}, ${vehicles.userId}, ${flag(sql`${vehicles.archivedAt} is not null`)}, ${none}, ${none} from ${vehicles} where ${inArray(vehicles.id, [...vehicleIds])}`,
-      sql`select 'share', ${vehicleShares.vehicleId}, ${vehicleShares.sharedWithId}, ${none}, ${none}, ${none} from ${vehicleShares} where ${and(inArray(vehicleShares.vehicleId, [...vehicleIds]), userIds.in(vehicleShares.sharedWithId), eq(vehicleShares.status, 'accepted'))}`,
-      sql`select 'vrole', ${roleAssignments.userId}, ${roleAssignments.scopeId}, ${roles.id}, ${roles.key}, cast(row_number() over (order by ${roleAssignments.roleId}) as text) from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${and(userIds.in(roleAssignments.userId), inArray(roleAssignments.scopeId, [...vehicleIds]), eq(roles.scope, 'vehicle'))}`,
-      sql`select 'rflag', ${roles.id}, ${builtInFlag}, ${none}, ${none}, ${none} from ${roles} where ${roles.id} in (select ${roleAssignments.roleId} from ${roleAssignments} where ${and(userIds.in(roleAssignments.userId), inArray(roleAssignments.scopeId, [...vehicleIds]))})`,
-      sql`select 'vover', ${permissionOverrides.userId}, ${permissionOverrides.scopeId}, ${permissionOverrides.permission}, ${permissionOverrides.effect}, ${none} from ${permissionOverrides} where ${and(userIds.in(permissionOverrides.userId), eq(permissionOverrides.scope, 'vehicle'), inArray(permissionOverrides.scopeId, [...vehicleIds]))}`,
-      sql`select 'demo', ${roleAssignments.userId}, ${none}, ${none}, ${none}, ${none} from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${and(sql`${roleAssignments.userId} in (select ${vehicles.userId} from ${vehicles} where ${inArray(vehicles.id, [...vehicleIds])})`, isNull(roleAssignments.scopeId), eq(roles.builtIn, true), eq(roles.key, DEMO_ROLE_KEY))}`
+      sql`select 'veh', ${vehicles.id}, ${vehicles.userId}, ${flag(sql`${vehicles.archivedAt} is not null`)}, ${none}, ${none} from ${vehicles} where ${inCars(vehicles.id)}`,
+      sql`select 'share', ${vehicleShares.vehicleId}, ${vehicleShares.sharedWithId}, ${none}, ${none}, ${none} from ${vehicleShares} where ${and(inCars(vehicleShares.vehicleId), userIds.in(vehicleShares.sharedWithId), eq(vehicleShares.status, 'accepted'))}`,
+      sql`select 'vrole', ${roleAssignments.userId}, ${roleAssignments.scopeId}, ${roles.id}, ${roles.key}, cast(row_number() over (order by ${roleAssignments.roleId}) as text) from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${and(userIds.in(roleAssignments.userId), inCars(roleAssignments.scopeId), eq(roles.scope, 'vehicle'))}`,
+      sql`select 'rflag', ${roles.id}, ${builtInFlag}, ${none}, ${none}, ${none} from ${roles} where ${roles.id} in (select ${roleAssignments.roleId} from ${roleAssignments} where ${and(userIds.in(roleAssignments.userId), inCars(roleAssignments.scopeId))})`,
+      sql`select 'vover', ${permissionOverrides.userId}, ${permissionOverrides.scopeId}, ${permissionOverrides.permission}, ${permissionOverrides.effect}, ${none} from ${permissionOverrides} where ${and(userIds.in(permissionOverrides.userId), eq(permissionOverrides.scope, 'vehicle'), inCars(permissionOverrides.scopeId))}`,
+      sql`select 'demo', ${roleAssignments.userId}, ${none}, ${none}, ${none}, ${none} from ${roleAssignments} inner join ${roles} on ${eq(roles.id, roleAssignments.roleId)} where ${and(sql`${roleAssignments.userId} in (select ${vehicles.userId} from ${vehicles} where ${inCars(vehicles.id)})`, isNull(roleAssignments.scopeId), eq(roles.builtIn, true), eq(roles.key, DEMO_ROLE_KEY))}`
     );
   }
   return sql.join(parts, sql` union all `);
