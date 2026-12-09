@@ -371,7 +371,7 @@
 					expenses = listed.rows;
 					totalCount = listed.totalCount;
 					expenseCount = listed.totalCount;
-					vehicles = loadCachedVehicles();
+					vehicles = loadCachedVehicles().filter(v => !v.sharedAccess);
 				}
 			}
 		} finally {

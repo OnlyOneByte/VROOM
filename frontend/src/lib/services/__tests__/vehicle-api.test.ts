@@ -181,6 +181,15 @@ describe('vehicleApi keeps the offline vehicle cache current', () => {
 		expect(cacheVehicles).toHaveBeenCalledWith([{ id: 'v1' }, driving], 'u1');
 	});
 
+	test('the expenses page list, own cars with archived ones, keeps the saved shared cars', async () => {
+		const driving = { id: 'v3', sharedAccess: { level: 'driver' }, rules: driverRules };
+		const archived = { id: 'v2', archivedAt: '2026-01-01T00:00:00Z' };
+		loadCachedVehicles.mockReturnValue([{ id: 'v1' }, driving]);
+		get.mockResolvedValueOnce([{ id: 'v1' }, archived]);
+		await vehicleApi.getVehicles({ includeArchived: true });
+		expect(cacheVehicles).toHaveBeenCalledWith([{ id: 'v1' }, driving], 'u1');
+	});
+
 	test('a list with shared cars replaces the saved shared cars', async () => {
 		loadCachedVehicles.mockReturnValue([{ id: 'v3', sharedAccess: { level: 'driver' } }]);
 		get.mockResolvedValueOnce([{ id: 'v1' }]);
