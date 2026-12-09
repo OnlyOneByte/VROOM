@@ -8,8 +8,9 @@ const create = vi.hoisted(() => vi.fn());
 const uploadPhoto = vi.hoisted(() => vi.fn());
 const update = vi.hoisted(() => vi.fn());
 const remove = vi.hoisted(() => vi.fn());
+const getEntry = vi.hoisted(() => vi.fn());
 vi.mock('#lib/services/odometer-api.ts', () => ({
-	odometerApi: { create, uploadPhoto, update, delete: remove }
+	odometerApi: { create, uploadPhoto, update, delete: remove, getEntry }
 }));
 
 const reading = (clientId: string, odometer = 45210) => ({
@@ -48,6 +49,7 @@ beforeEach(() => {
 	uploadPhoto.mockResolvedValue({});
 	update.mockResolvedValue({});
 	remove.mockResolvedValue(undefined);
+	getEntry.mockRejectedValue(new TypeError('Failed to fetch'));
 });
 
 afterEach(() => {
@@ -310,6 +312,62 @@ describe('odometer edits and deletes saved on this device', () => {
 		expect(await outbox.loadQueuedChanges('user-a')).toEqual([
 			expect.objectContaining({ kind: 'update', odometer: 46000, note: 'Again', driverId: 'd1' })
 		]);
+	});
+
+	it('an edit saved while an earlier edit is sending is kept and sent against the new version', async () => {
+		const { outbox } = await signIn('user-a');
+		await outbox.queueReadingChange('user-a', change('update', 45500));
+		update.mockImplementationOnce(async () => {
+			await outbox.queueReadingChange('user-a', change('update', 45600));
+			return { updatedAt: '2026-11-11T08:00:00.000Z' };
+		});
+
+		await outbox.sendReadings();
+
+		expect(await outbox.loadQueuedChanges('user-a')).toEqual([
+			expect.objectContaining({ odometer: 45600, expectedUpdatedAt: '2026-11-11T08:00:00.000Z' })
+		]);
+		await outbox.sendReadings();
+		expect(update).toHaveBeenLastCalledWith(
+			'e1',
+			expect.objectContaining({ odometer: 45600, expectedUpdatedAt: '2026-11-11T08:00:00.000Z' })
+		);
+		expect(await outbox.loadQueuedChanges('user-a')).toEqual([]);
+	});
+
+	it('an edit of a reading waiting to be deleted is refused, and the delete stays', async () => {
+		const { outbox } = await signIn('user-a');
+		await outbox.queueReadingChange('user-a', change('delete'));
+
+		expect(await outbox.queueReadingChange('user-a', change('update', 46000))).toBe(
+			"This reading will be deleted when you're back online, so it can't be changed now."
+		);
+
+		expect(await outbox.loadQueuedChanges('user-a')).toEqual([
+			expect.objectContaining({ kind: 'delete', odometer: 45210 })
+		]);
+	});
+
+	it('an edit the server already has, from a send whose reply was lost, is dropped with no notice', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReadingChange('user-a', { ...change('update', 45500), note: 'Fixed' });
+		update.mockRejectedValueOnce(
+			new ApiError('This reading was changed elsewhere.', 409, undefined, 'ODOMETER_CHANGED')
+		);
+		getEntry.mockResolvedValueOnce({
+			id: 'e1',
+			odometer: 45500,
+			recordedAt: '2026-11-10T12:00:00.000Z',
+			note: 'Fixed',
+			updatedAt: '2026-11-11T08:00:00.000Z'
+		});
+		notify.mockClear();
+
+		expect(await outbox.sendReadings()).toBe(true);
+
+		expect(getEntry).toHaveBeenCalledWith('e1');
+		expect(notify).not.toHaveBeenCalled();
+		expect(await outbox.loadQueuedChanges('user-a')).toEqual([]);
 	});
 
 	it('a delete replaces a queued edit of the same reading', async () => {
