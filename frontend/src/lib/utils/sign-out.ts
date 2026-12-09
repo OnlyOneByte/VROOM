@@ -9,11 +9,14 @@ export type UnsyncedPurpose = 'sign-out' | 'remove';
 
 async function syncFirst(): Promise<void> {
 	if (!onlineStatus.current) return;
-	try {
-		const { syncManager } = await import('#lib/utils/sync/sync-manager.ts');
-		await syncManager.syncAll();
-	} catch (error) {
-		if (import.meta.env.DEV) console.warn('Sync before removing data failed:', error);
+	const results = await Promise.allSettled([
+		import('#lib/utils/sync/sync-manager.ts').then(m => m.syncManager.syncAll()),
+		import('#lib/active-trip/active-trip.svelte.ts').then(m => m.activeTrip.flush())
+	]);
+	for (const result of results) {
+		if (result.status === 'rejected' && import.meta.env.DEV) {
+			console.warn('Sync before removing data failed:', result.reason);
+		}
 	}
 }
 

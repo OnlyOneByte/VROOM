@@ -57,8 +57,12 @@ async function endServerSession(pushEndpoint: string | null): Promise<boolean> {
 	return true;
 }
 
-async function finishPendingSignOut(): Promise<boolean> {
-	return !pendingSignOut() || endServerSession(null);
+let finishing: Promise<boolean> | null = null;
+
+function finishPendingSignOut(): Promise<boolean> {
+	if (!pendingSignOut()) return Promise.resolve(true);
+	finishing ??= endServerSession(null).finally(() => (finishing = null));
+	return finishing;
 }
 
 if (browser) window.addEventListener('online', () => void finishPendingSignOut());

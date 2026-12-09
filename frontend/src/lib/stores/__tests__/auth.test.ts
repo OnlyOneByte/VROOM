@@ -352,6 +352,43 @@ describe('Auth Store', () => {
 				await vi.waitFor(() => expect(localStorage.getItem(PENDING_SIGN_OUT)).toBeNull());
 			});
 
+			it.each([
+				[503, '1'],
+				[401, null]
+			])('after a %i answer, the waiting sign-out is %s', async (status, flag) => {
+				localStorage.setItem(PENDING_SIGN_OUT, '1');
+				mockFetch.mockImplementation(async () => mockApiError(status, 'No'));
+
+				comeBackOnline();
+
+				await vi.waitFor(() => expect(logoutCalls()).toHaveLength(1));
+				await new Promise(resolve => setTimeout(resolve, 0));
+				expect(localStorage.getItem(PENDING_SIGN_OUT)).toBe(flag);
+			});
+
+			it('keeps the waiting sign-out when the network is still down', async () => {
+				localStorage.setItem(PENDING_SIGN_OUT, '1');
+				mockFetch.mockImplementation(async () => {
+					throw new TypeError('Failed to fetch');
+				});
+
+				comeBackOnline();
+
+				await vi.waitFor(() => expect(logoutCalls()).toHaveLength(1));
+				await new Promise(resolve => setTimeout(resolve, 0));
+				expect(localStorage.getItem(PENDING_SIGN_OUT)).toBe('1');
+			});
+
+			it('shares one request when sign-in starts while the retry is still out', async () => {
+				localStorage.setItem(PENDING_SIGN_OUT, '1');
+
+				comeBackOnline();
+				const signedIn = await authStore.loginWith('google');
+
+				expect(signedIn).toBe(true);
+				expect(logoutCalls()).toHaveLength(1);
+			});
+
 			it('sends nothing when no sign-out is waiting', async () => {
 				comeBackOnline();
 				await new Promise(resolve => setTimeout(resolve, 0));

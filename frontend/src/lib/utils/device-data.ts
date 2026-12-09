@@ -8,6 +8,7 @@ import {
 import { quickAddMemoryKey } from '#lib/components/expenses/form/expense-form/quick-add-memory.ts';
 import { PROVIDER_FORM_STATE_KEY } from '#lib/components/settings/storage-provider/provider-form-state.ts';
 import { clearedKey } from '#lib/location/location-cleared.ts';
+import { COMMUNITY_DISMISS_PREFIX } from '#lib/components/vehicles/community-dismiss.ts';
 import { recurringTriggerKey } from '#lib/utils/reminder-helpers.ts';
 import { hasTripQueueDb, tripQueueStore } from '#lib/active-trip/trip-queue-db.ts';
 import { nextStep } from '#lib/active-trip/trip-queue.ts';
@@ -39,7 +40,15 @@ export async function clearOfflineQueue(owner: string): Promise<void> {
 
 function forgetSmallStores(owner: string): void {
 	try {
-		for (const key of [quickAddMemoryKey(owner), clearedKey(owner), recurringTriggerKey(owner)]) {
+		const community = Array.from({ length: localStorage.length }, (_, i) =>
+			localStorage.key(i)
+		).filter((key): key is string => key?.startsWith(COMMUNITY_DISMISS_PREFIX) === true);
+		for (const key of [
+			quickAddMemoryKey(owner),
+			clearedKey(owner),
+			recurringTriggerKey(owner),
+			...community
+		]) {
 			localStorage.removeItem(key);
 		}
 		sessionStorage.removeItem(PROVIDER_FORM_STATE_KEY);

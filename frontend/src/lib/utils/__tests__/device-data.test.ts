@@ -137,13 +137,20 @@ describe('the small things kept for this account', () => {
 		expect(sessionStorage.getItem('provider-form-state')).toBeNull();
 	});
 
-	it('uses the same provider form key the sign-in-with-Google flow saves', () => {
-		const flow = readFileSync(
-			'src/lib/components/settings/storage-provider/use-google-oauth.svelte.ts',
-			'utf8'
+	it('forgets which cars had the community comparison dismissed, and keeps other settings', async () => {
+		const { removeDeviceData } = await signIn('user-a');
+		const { COMMUNITY_DISMISS_PREFIX } = await import(
+			'#lib/components/vehicles/community-dismiss.ts'
 		);
+		localStorage.setItem(`${COMMUNITY_DISMISS_PREFIX}vehicle-1`, '1');
+		localStorage.setItem(`${COMMUNITY_DISMISS_PREFIX}vehicle-2`, '1');
+		localStorage.setItem('vroom-theme', 'dark');
 
-		expect(flow).toContain('sessionStorage.setItem(\n\t\tPROVIDER_FORM_STATE_KEY');
+		await removeDeviceData('user-a', { keepUnsynced: true });
+
+		expect(localStorage.getItem(`${COMMUNITY_DISMISS_PREFIX}vehicle-1`)).toBeNull();
+		expect(localStorage.getItem(`${COMMUNITY_DISMISS_PREFIX}vehicle-2`)).toBeNull();
+		expect(localStorage.getItem('vroom-theme')).toBe('dark');
 	});
 });
 

@@ -36,7 +36,12 @@
 	}
 </script>
 
-<button type="button" class={className} onclick={signOut} disabled={busy}>
+<button
+	type="button"
+	class="{className} aria-disabled:cursor-progress aria-disabled:text-muted-foreground"
+	onclick={signOut}
+	aria-disabled={busy}
+>
 	{#if busy}
 		<LoaderCircle class="h-5 w-5 text-muted-foreground motion-safe:animate-spin" aria-hidden="true" />
 		{demo ? 'Leaving the demo…' : 'Signing out…'}

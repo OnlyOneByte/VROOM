@@ -15,12 +15,25 @@ const queue = vi.hoisted(() => {
 
 vi.mock('#lib/utils/offline-storage.ts', () => ({ offlineQueueReady: () => queue.ready }));
 vi.mock('#lib/utils/device-data.ts', () => ({ countUnsyncedItems: () => queue.count }));
-vi.mock('#lib/stores/offline.svelte.ts', () => ({ onlineStatus: { current: false } }));
+const online = vi.hoisted(() => ({ current: false }));
+const sending = vi.hoisted(() => ({
+	syncAll: vi.fn(async () => {}),
+	flush: vi.fn(async () => ({ kind: 'idle' }))
+}));
+vi.mock('#lib/stores/offline.svelte.ts', () => ({ onlineStatus: online }));
 vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: { logout: vi.fn() } }));
+vi.mock('#lib/utils/sync/sync-manager.ts', () => ({
+	syncManager: { syncAll: sending.syncAll }
+}));
+vi.mock('#lib/active-trip/active-trip.svelte.ts', () => ({
+	activeTrip: { flush: sending.flush }
+}));
 
 const { chooseForUnsynced } = await import('../sign-out');
 
 afterEach(() => {
+	online.current = false;
+	vi.clearAllMocks();
 	queue.count = 0;
 	queue.ready = Promise.resolve();
 	document.body.innerHTML = '';
@@ -59,6 +72,30 @@ describe('choosing what happens to unsynced items', () => {
 		await fireEvent.click(screen.getByRole('button', { name }));
 
 		expect(await choice).toBe(answer);
+	});
+
+	it('online, sends the trip in progress along with the queue before asking', async () => {
+		online.current = true;
+		queue.count = 1;
+		sending.flush.mockImplementationOnce(async () => {
+			queue.count = 0;
+			return { kind: 'idle' };
+		});
+
+		expect(await chooseForUnsynced('sign-out')).toBe('none');
+		expect(sending.syncAll).toHaveBeenCalledTimes(1);
+		expect(sending.flush).toHaveBeenCalledTimes(1);
+	});
+
+	it('online, still asks when sending fails', async () => {
+		online.current = true;
+		queue.count = 1;
+		sending.flush.mockRejectedValueOnce(new Error('offline'));
+
+		const choice = chooseForUnsynced('sign-out');
+
+		await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+		expect(await choice).toBe('cancel');
 	});
 });
 
