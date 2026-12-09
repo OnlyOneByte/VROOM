@@ -505,12 +505,16 @@ export const odometerEntries = sqliteTable(
     latE6: integer('lat_e6'),
     lngE6: integer('lng_e6'),
     locPrecision: text('loc_precision', { enum: LOCATION_PRECISIONS }),
+    clientId: text('client_id'),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
   (table) => ({
     vehicleDateIdx: index('odometer_vehicle_date_idx').on(table.vehicleId, table.recordedAt),
     userDateIdx: index('odometer_user_date_idx').on(table.userId, table.recordedAt),
+    userClientIdx: uniqueIndex('odometer_user_client_idx')
+      .on(table.userId, table.clientId)
+      .where(sql`${table.clientId} IS NOT NULL`),
   })
 );
 
