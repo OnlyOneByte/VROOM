@@ -337,4 +337,35 @@ describe('rate limits on those routes', () => {
     expect((await readCar({ ip })).status).toBe(429);
     expect((await readCar({ ip: '198.51.100.78' })).status).toBe(401);
   });
+
+  test('the reminder trigger checks the session first and keeps its own per-user limit', async () => {
+    const trigger = (opts: { cookie?: string; ip?: string } = {}) =>
+      send('POST', '/api/v1/reminders/trigger', opts);
+    expect(DEFERRED_SESSION_ROUTES.has('POST /api/v1/reminders/trigger')).toBe(true);
+    const ip = '198.51.100.90';
+    const { cookie } = await requestAs(ctx, ctx.user.id);
+    for (let i = 0; i < CONFIG.rateLimit.trigger.limit; i++) {
+      expect((await trigger({ cookie, ip })).status).toBe(200);
+    }
+    expect((await trigger({ cookie, ip })).status).toBe(429);
+    expect((await trigger({ ip })).status).toBe(401);
+    expect((await trigger({ cookie: garbage(), ip })).status).toBe(401);
+    expect((await send('GET', '/api/v1/settings', { cookie, ip })).status).toBe(200);
+  });
+
+  test('the reminder trigger logs nothing about its query before the session is known', async () => {
+    const warn = spyOn(logger, 'warn');
+    const zoneWarnings = () =>
+      warn.mock.calls.filter(([message]) => String(message).includes('time zone')).length;
+    try {
+      const path = '/api/v1/reminders/trigger?timeZone=Not%2FAZone';
+      expect((await send('POST', path, { cookie: garbage() })).status).toBe(401);
+      expect(zoneWarnings()).toBe(0);
+      const { cookie } = await requestAs(ctx, ctx.user.id);
+      expect((await send('POST', path, { cookie })).status).toBe(200);
+      expect(zoneWarnings()).toBe(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });
