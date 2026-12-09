@@ -142,8 +142,7 @@ async function save(): Promise<void> {
 
 async function openDeleteDialog(): Promise<HTMLElement> {
 	await fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
-	await settle();
-	return screen.getByRole('dialog');
+	return screen.findByRole('dialog');
 }
 
 beforeEach(() => {

@@ -31,9 +31,11 @@ import {
 	getParkedChanges,
 	getPendingChanges,
 	loadOfflineChanges,
+	currentOfflineQueueOwner,
 	type OfflineExpense,
 	type OfflineExpenseChange
 } from '../offline-storage';
+import { updateOutbox } from '#lib/utils/offline-outbox-db.ts';
 import {
 	ApiError,
 	extractErrorMessage,
@@ -168,7 +170,15 @@ function sendableChanges(skipConflicted = true): OfflineExpenseChange[] {
 }
 
 function hasRetryableWork(): boolean {
-	return retryableExpenses().length > 0 || sendableChanges().length > 0;
+	return retryableExpenses().length > 0 || sendableChanges().length > 0 || queuedReadings > 0;
+}
+
+let queuedReadings = 0;
+
+export const readingsKey = (owner: string) => `odometer:${owner}`;
+
+export function noteQueuedReadings(count: number): void {
+	queuedReadings = count;
 }
 
 class SyncManager {
@@ -197,6 +207,7 @@ class SyncManager {
 			const pendingExpenses = options.skipConflicted ? retryableExpenses() : getPendingExpenses();
 			const result = await this.syncExpenses(pendingExpenses);
 			await this.syncChanges(result, options.skipConflicted ?? false);
+			if (queuedReadings > 0) await (await import('./odometer-outbox')).sendReadings();
 			result.success = result.failed === 0 && result.conflicts.length === 0;
 
 			await clearSyncedExpenses();
@@ -543,11 +554,25 @@ class SyncManager {
 		if (!browser) return;
 
 		const startIfPending = () => {
-			const pending = getPendingExpenses().length > 0 || sendableChanges(false).length > 0;
+			const pending =
+				getPendingExpenses().length > 0 || sendableChanges(false).length > 0 || queuedReadings > 0;
 			if (onlineStatus.current && pending) this.restartAutoSync();
 		};
-		startIfPending();
-		onOfflineQueueLoaded(startIfPending);
+		const checkPending = () => {
+			const owner = currentOfflineQueueOwner();
+			startIfPending();
+			if (owner) {
+				void updateOutbox(readingsKey(owner), () => null).then(
+					rows => {
+						queuedReadings = rows.length;
+						startIfPending();
+					},
+					() => undefined
+				);
+			}
+		};
+		checkPending();
+		onOfflineQueueLoaded(checkPending);
 
 		window.addEventListener('online', () => {
 			fetchLastSyncTime();

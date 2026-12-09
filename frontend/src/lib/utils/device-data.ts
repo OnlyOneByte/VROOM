@@ -12,6 +12,9 @@ import { COMMUNITY_DISMISS_PREFIX } from '#lib/components/vehicles/community-dis
 import { recurringTriggerKey } from '#lib/utils/reminder-helpers.ts';
 import { hasTripQueueDb, tripQueueStore } from '#lib/active-trip/trip-queue-db.ts';
 import { nextStep } from '#lib/active-trip/trip-queue.ts';
+import { hasOutboxDb } from '#lib/utils/offline-outbox-db.ts';
+
+const readingsOutbox = () => import('#lib/utils/sync/odometer-outbox.ts');
 
 export const PAGE_CACHE = 'vroom-pages';
 
@@ -27,14 +30,19 @@ async function hasUnsentTrip(owner: string): Promise<boolean> {
 export async function countUnsyncedItems(owner: string | null): Promise<number> {
 	const queued =
 		loadOfflineExpenses().filter(expense => !expense.synced).length + loadOfflineChanges().length;
-	return queued + (owner && (await hasUnsentTrip(owner)) ? 1 : 0);
+	if (!owner) return queued;
+	const readings = hasOutboxDb()
+		? (await (await readingsOutbox()).loadQueuedReadings(owner)).length
+		: 0;
+	return queued + readings + ((await hasUnsentTrip(owner)) ? 1 : 0);
 }
 
 export async function clearOfflineQueue(owner: string): Promise<void> {
 	const photos = await takeOfflineQueue(owner);
 	await Promise.allSettled([
 		...photos.map(deletePendingPhotos),
-		hasTripQueueDb() ? tripQueueStore(owner).update(() => null) : undefined
+		hasTripQueueDb() ? tripQueueStore(owner).update(() => null) : undefined,
+		hasOutboxDb() ? readingsOutbox().then(outbox => outbox.clearQueuedReadings(owner)) : undefined
 	]);
 }
 
