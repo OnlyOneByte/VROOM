@@ -117,6 +117,23 @@ describe('loadVehicles', () => {
 			expect(state.hasSplitVehicles).toBe(false);
 		});
 
+		test('offline, lists the saved shared cars this person may log on', async () => {
+			const storage = await import('#lib/utils/offline-storage.ts');
+			storage.setOfflineQueueOwner('u-shared');
+			storage.cacheVehicles([makeVehicle('v1'), driving, viewing], 'u-shared');
+			vehicleApiMock.getVehicles.mockRejectedValue(new NetworkError('offline'));
+			onlineStatus.current = false;
+			try {
+				const state = createState();
+				await loadVehicles(state);
+				expect(state.vehicles.map(v => v.id)).toEqual(['v1', 'v-drive']);
+				expect(state.vehiclesError).toBeNull();
+			} finally {
+				onlineStatus.current = true;
+				storage.setOfflineQueueOwner(null);
+			}
+		});
+
 		test('offers no split with one own car and a shared one', async () => {
 			vehicleApiMock.getVehicles.mockResolvedValue([makeVehicle('v1'), driving]);
 			const state = createState();

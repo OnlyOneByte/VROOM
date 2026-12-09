@@ -62,7 +62,7 @@ export async function loadVehicles(state: ExpenseFormState): Promise<void> {
 		const vehicles = await vehicleApi.getVehicles({ includeShared: true });
 		useVehicles(state, vehicles.filter(logsExpensesOn));
 	} catch (error) {
-		const cached = loadCachedVehicles();
+		const cached = loadCachedVehicles().filter(logsExpensesOn);
 		if (!onlineStatus.current && cached.length > 0) {
 			useVehicles(state, cached);
 			return;

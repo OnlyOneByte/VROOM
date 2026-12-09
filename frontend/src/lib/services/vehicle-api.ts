@@ -21,7 +21,6 @@ import {
 	removeCachedVehicle,
 	updateCachedVehicle
 } from '#lib/utils/offline-storage.ts';
-import { logsExpensesOn } from '#lib/utils/vehicle-rules.ts';
 
 const vehiclePhotos = (vehicleId: string) => photoCollection(`/vehicles/${vehicleId}/photos`);
 
@@ -31,11 +30,7 @@ export const vehicleApi = {
 		const vehicle = await apiClient.get<Vehicle>(
 			`/vehicles/${vehicleId}${buildQueryString({ timeZone: userTimeZone() })}`
 		);
-		if (logsExpensesOn(vehicle)) {
-			updateCachedVehicle(vehicle, requestedFor);
-		} else {
-			removeCachedVehicle(vehicle.id, requestedFor);
-		}
+		updateCachedVehicle(vehicle, requestedFor);
 		return vehicle;
 	},
 
@@ -50,9 +45,8 @@ export const vehicleApi = {
 		});
 		const requestedFor = currentOfflineQueueOwner();
 		const vehicles = await apiClient.get<Vehicle[]>(`/vehicles${qs}`);
-		const listed = vehicles.filter(v => !v.archivedAt && logsExpensesOn(v));
 		const shared = opts?.includeShared ? [] : loadCachedVehicles().filter(v => v.sharedAccess);
-		cacheVehicles([...listed, ...shared], requestedFor);
+		cacheVehicles([...vehicles.filter(v => !v.archivedAt), ...shared], requestedFor);
 		return vehicles;
 	},
 
