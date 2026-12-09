@@ -75,6 +75,7 @@ interface SyncResult {
 	conflicts: SyncConflict[];
 	errors: string[];
 	signedOut?: boolean;
+	readingsUnsent?: boolean;
 }
 
 const AMOUNT_EPSILON = 0.005;
@@ -208,9 +209,10 @@ class SyncManager {
 			const result = await this.syncExpenses(pendingExpenses);
 			await this.syncChanges(result, options.skipConflicted ?? false);
 			if (queuedReadings > 0 && !(await (await import('./odometer-outbox')).sendReadings())) {
-				result.failed++;
+				result.readingsUnsent = true;
 			}
-			result.success = result.failed === 0 && result.conflicts.length === 0;
+			result.success =
+				result.failed === 0 && !result.readingsUnsent && result.conflicts.length === 0;
 
 			await clearSyncedExpenses();
 

@@ -6,7 +6,11 @@ const ls = window.localStorage as LocalStorageMock;
 
 const create = vi.hoisted(() => vi.fn());
 const uploadPhoto = vi.hoisted(() => vi.fn());
-vi.mock('#lib/services/odometer-api.ts', () => ({ odometerApi: { create, uploadPhoto } }));
+const update = vi.hoisted(() => vi.fn());
+const remove = vi.hoisted(() => vi.fn());
+vi.mock('#lib/services/odometer-api.ts', () => ({
+	odometerApi: { create, uploadPhoto, update, delete: remove }
+}));
 
 const reading = (clientId: string, odometer = 45210) => ({
 	clientId,
@@ -42,6 +46,8 @@ beforeEach(() => {
 		vehicleId
 	}));
 	uploadPhoto.mockResolvedValue({});
+	update.mockResolvedValue({});
+	remove.mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -64,6 +70,19 @@ describe('sending odometer readings saved on this device', () => {
 			['vehicle-1', expect.objectContaining({ clientId: 'r2', odometer: 200 })]
 		]);
 		expect(await outbox.loadQueuedReadings('user-a')).toEqual([]);
+	});
+
+	it('a queued reading is announced and asks for a sync', async () => {
+		const { outbox, notify, syncManager } = await signIn('user-a');
+		const requestAutoSync = vi.spyOn(syncManager, 'requestAutoSync');
+
+		await outbox.queueReading('user-a', reading('r1'), [], { shrink: false });
+
+		expect(notify).toHaveBeenCalledWith({
+			type: 'info',
+			message: "Reading saved on this device. It syncs when you're back online."
+		});
+		expect(requestAutoSync).toHaveBeenCalledTimes(1);
 	});
 
 	it('saving the same client id again replaces the queued reading', async () => {
@@ -132,6 +151,7 @@ describe('sending odometer readings saved on this device', () => {
 		await outbox.queueReading('user-a', reading('r2', 200), [], { shrink: false });
 		create.mockRejectedValueOnce(new TypeError('Failed to fetch'));
 
+		notify.mockClear();
 		expect(await outbox.sendReadings()).toBe(false);
 
 		expect(create).toHaveBeenCalledTimes(1);
@@ -145,6 +165,7 @@ describe('sending odometer readings saved on this device', () => {
 		await outbox.queueReading('user-a', reading('r2', 45300), [], { shrink: false });
 		create.mockRejectedValueOnce(new ApiError('Vehicle not found', 404));
 
+		notify.mockClear();
 		await outbox.sendReadings();
 
 		expect(create).toHaveBeenCalledTimes(2);
@@ -169,7 +190,7 @@ describe('sending odometer readings saved on this device', () => {
 
 		await outbox.sendReadings();
 
-		expect(appStore.notifications.map(n => n.message)).toEqual([
+		expect(appStore.notifications.filter(n => n.type === 'error').map(n => n.message)).toEqual([
 			expect.stringMatching(/wasn't saved$/)
 		]);
 	});
@@ -181,6 +202,7 @@ describe('sending odometer readings saved on this device', () => {
 			new ApiError('Session expired', 401, undefined, 'AuthenticationError')
 		);
 
+		notify.mockClear();
 		expect(await outbox.sendReadings()).toBe(false);
 
 		expect(await outbox.loadQueuedReadings('user-a')).toEqual([reading('r1')]);
@@ -239,6 +261,140 @@ describe('sending odometer readings saved on this device', () => {
 	});
 });
 
+describe('odometer edits and deletes saved on this device', () => {
+	const change = (kind: 'update' | 'delete', odometer = 45210) => ({
+		kind,
+		entryId: 'e1',
+		vehicleId: 'vehicle-1',
+		expectedUpdatedAt: '2026-11-10T12:00:00.000Z',
+		odometer,
+		recordedAt: '2026-11-10T12:00:00.000Z'
+	});
+
+	it('sends an edit with the version it was made against, in queue order', async () => {
+		const { outbox } = await signIn('user-a');
+		await outbox.queueReadingChange('user-a', { ...change('update', 45500), note: 'Fixed' });
+		await outbox.queueReading('user-a', reading('r1'), [], { shrink: false });
+
+		expect(await outbox.sendReadings()).toBe(true);
+
+		expect(update).toHaveBeenCalledWith('e1', {
+			odometer: 45500,
+			recordedAt: '2026-11-10T12:00:00.000Z',
+			note: 'Fixed',
+			expectedUpdatedAt: '2026-11-10T12:00:00.000Z'
+		});
+		expect(create).toHaveBeenCalledTimes(1);
+		expect(await outbox.loadQueuedChanges('user-a')).toEqual([]);
+	});
+
+	it('a queued edit or delete is announced and asks for a sync', async () => {
+		const { outbox, notify, syncManager } = await signIn('user-a');
+		const requestAutoSync = vi.spyOn(syncManager, 'requestAutoSync');
+
+		await outbox.queueReadingChange('user-a', change('update'));
+		await outbox.queueReadingChange('user-a', change('delete'));
+
+		expect(notify.mock.calls.map(([notice]) => notice)).toEqual([
+			{ type: 'info', message: "Change saved on this device. It syncs when you're back online." },
+			{ type: 'info', message: "Reading will be deleted when you're back online." }
+		]);
+		expect(requestAutoSync).toHaveBeenCalledTimes(2);
+	});
+
+	it('a second edit of the same reading replaces the first and keeps its other fields', async () => {
+		const { outbox } = await signIn('user-a');
+		await outbox.queueReadingChange('user-a', { ...change('update'), driverId: 'd1' });
+		await outbox.queueReadingChange('user-a', { ...change('update', 46000), note: 'Again' });
+
+		expect(await outbox.loadQueuedChanges('user-a')).toEqual([
+			expect.objectContaining({ kind: 'update', odometer: 46000, note: 'Again', driverId: 'd1' })
+		]);
+	});
+
+	it('a delete replaces a queued edit of the same reading', async () => {
+		const { outbox } = await signIn('user-a');
+		await outbox.queueReadingChange('user-a', change('update', 46000));
+		await outbox.queueReadingChange('user-a', change('delete'));
+
+		await outbox.sendReadings();
+
+		expect(update).not.toHaveBeenCalled();
+		expect(remove).toHaveBeenCalledWith('e1', '2026-11-10T12:00:00.000Z');
+	});
+
+	it('a reading already deleted elsewhere counts as deleted, with no notice', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReadingChange('user-a', change('delete'));
+		remove.mockRejectedValueOnce(new ApiError('Odometer entry not found', 404));
+
+		notify.mockClear();
+		expect(await outbox.sendReadings()).toBe(true);
+
+		expect(notify).not.toHaveBeenCalled();
+		expect(await outbox.loadQueuedChanges('user-a')).toEqual([]);
+	});
+
+	it('an edit to a reading changed on another device is dropped with a notice naming it', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReadingChange('user-a', change('update', 45500));
+		update.mockRejectedValueOnce(
+			new ApiError('This reading was changed elsewhere.', 409, undefined, 'ODOMETER_CHANGED')
+		);
+
+		notify.mockClear();
+		await outbox.sendReadings();
+
+		expect(notify).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: 'error',
+				urgent: true,
+				message: expect.stringMatching(
+					/^Your change to the odometer reading of 45,500 from .+ wasn't saved$/
+				),
+				description: 'It was changed on another device. Open it to check it, then try again.',
+				duration: Number.POSITIVE_INFINITY
+			})
+		);
+		expect(await outbox.loadQueuedChanges('user-a')).toEqual([]);
+	});
+
+	it('a refused delete is dropped with a notice naming the reading', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReadingChange('user-a', change('delete'));
+		remove.mockRejectedValueOnce(new ApiError("You don't have permission to do that", 403));
+
+		notify.mockClear();
+		await outbox.sendReadings();
+
+		expect(notify.mock.calls[0]?.[0]).toMatchObject({
+			message: expect.stringMatching(/^The odometer reading of 45,210 from .+ wasn't deleted$/)
+		});
+		expect(await outbox.loadQueuedChanges('user-a')).toEqual([]);
+	});
+
+	it('a network failure keeps the change for the next run', async () => {
+		const { outbox, notify } = await signIn('user-a');
+		await outbox.queueReadingChange('user-a', change('update'));
+		update.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+		notify.mockClear();
+		expect(await outbox.sendReadings()).toBe(false);
+
+		expect(await outbox.loadQueuedChanges('user-a')).toHaveLength(1);
+		expect(notify).not.toHaveBeenCalled();
+	});
+
+	it('removing the queue clears queued changes too', async () => {
+		const { outbox } = await signIn('user-a');
+		await outbox.queueReadingChange('user-a', change('update'));
+
+		await outbox.clearQueuedReadings('user-a');
+
+		expect(await outbox.loadQueuedChanges('user-a')).toEqual([]);
+	});
+});
+
 describe('the sync run and queued odometer readings', () => {
 	it('a sync run sends the readings queued on this device', async () => {
 		const { outbox, onlineStatus, syncManager } = await signIn('user-a');
@@ -261,7 +417,7 @@ describe('the sync run and queued odometer readings', () => {
 
 		const result = await syncManager.syncAll();
 
-		expect(result.success).toBe(false);
+		expect(result).toMatchObject({ success: false, failed: 0, readingsUnsent: true });
 		expect(lastSyncTime.current).toBeNull();
 		expect(await outbox.loadQueuedReadings('user-a')).toHaveLength(1);
 	});

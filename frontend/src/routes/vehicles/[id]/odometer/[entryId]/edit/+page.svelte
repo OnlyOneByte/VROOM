@@ -6,8 +6,11 @@
 	import { page } from '$app/state';
 	import PageHeader from '#lib/components/common/page-header.svelte';
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
-	import { onMount, untrack } from 'svelte';
-	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
+	import { onDestroy, onMount, untrack } from 'svelte';
+	import { cachedReads, onlineStatus } from '#lib/stores/offline.svelte.ts';
+	import { odometerHistoryApi } from '#lib/services/odometer-history-api.ts';
+	import { classifySyncFailure } from '#lib/utils/sync/classify-failure.ts';
+	import type { QueuedReadingChange } from '#lib/utils/sync/odometer-outbox.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { keepEditDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import {
@@ -77,6 +80,17 @@
 	let deleteError = $state<string | null>(null);
 	let latest = $state<{ odometer: number; date: string } | null>(null);
 	let formElement = $state<HTMLFormElement | null>(null);
+	let fromDevice = $state(false);
+	let expectedUpdatedAt: string | undefined;
+	let done = false;
+
+	onDestroy(cachedReads.show());
+	const loadOutbox = () => import('#lib/utils/sync/odometer-outbox.ts');
+	let outbox: ReturnType<typeof loadOutbox> | undefined;
+	onMount(() => {
+		outbox = loadOutbox();
+		outbox.catch(() => (outbox = undefined));
+	});
 
 	let showLatest = $derived.by(() => {
 		if (latest === null || fieldErrors.odometer) return false;
@@ -148,6 +162,8 @@
 					? { latE6: entry.latE6, lngE6: entry.lngE6, accuracyM: null }
 					: null;
 			pointEdited = false;
+			fromDevice = false;
+			expectedUpdatedAt = entry.updatedAt;
 			entryVersion = `${entry.id}@${entry.updatedAt}`;
 			entryLoaded();
 
@@ -158,11 +174,60 @@
 		} catch (e) {
 			if (onlineStatus.current)
 				loadError = `Couldn't load the reading. ${userFacingErrorMessage(e)}`;
-			else offlineLoad = true;
+			else if (!(await loadSavedCopy())) offlineLoad = true;
 		} finally {
 			isLoadingEntry = false;
 		}
 	}
+
+	async function loadSavedCopy(): Promise<boolean> {
+		const rows = await odometerHistoryApi
+			.getHistory(vehicleId, { limit: 100, offset: 0 })
+			.then(response => response.data)
+			.catch(() => []);
+		const row = rows.find(r => r.source === 'manual' && r.sourceId === entryId);
+		if (!row?.updatedAt) return false;
+		saved = { odometer: row.odometer, recordedAt: row.recordedAt };
+		odometer = String(row.odometer);
+		date = toDateInputValue(row.recordedAt);
+		note = row.note ?? '';
+		entryDriverId = driverId = undefined;
+		editsLocation = false;
+		fromDevice = true;
+		expectedUpdatedAt = row.updatedAt;
+		entryVersion = `${entryId}@${row.updatedAt}`;
+		entryLoaded();
+		return true;
+	}
+
+	const leave = () =>
+		gotoDynamic(returnTo).catch(() => (submitError = "It's saved. Use Back to return to the car."));
+
+	async function saveOnDevice(
+		kind: QueuedReadingChange['kind'],
+		changes: Partial<QueuedReadingChange> = {}
+	): Promise<boolean> {
+		const owner = authStore.user?.id;
+		const base = saved;
+		return (
+			!!owner &&
+			!!base &&
+			(await (outbox ?? loadOutbox())
+				.then(module =>
+					module.queueReadingChange(owner, {
+						kind,
+						entryId,
+						vehicleId,
+						expectedUpdatedAt,
+						...base,
+						...changes
+					})
+				)
+				.catch(() => false))
+		);
+	}
+
+	const DEVICE_FULL = "Couldn't save this on the device. Try again when you're online.";
 
 	function validate(): boolean {
 		fieldErrors = validateOdometerForm({ odometer: enteredOdometer(), date, note });
@@ -171,46 +236,79 @@
 
 	async function handleSubmit() {
 		submitError = null;
+		if (done) return leave();
 		if (!validate()) {
 			await focusFirstProblem(formElement);
 			return;
 		}
 
 		isSubmitting = true;
+		const changes = {
+			odometer: Number(odometer),
+			recordedAt: dateOnlyToISO(date),
+			note: note || undefined,
+			...(driverId !== entryDriverId && { driverId }),
+			...(pointEdited &&
+				!clearedSinceFormOpened(authStore.user?.id, openedAt) && {
+					latE6: point?.latE6 ?? null,
+					lngE6: point?.lngE6 ?? null
+				})
+		};
 		try {
-			await odometerApi.update(entryId, {
-				odometer: Number(odometer),
-				recordedAt: dateOnlyToISO(date),
-				note: note || undefined,
-				...(driverId !== entryDriverId && { driverId }),
-				...(pointEdited &&
-					!clearedSinceFormOpened(authStore.user?.id, openedAt) && {
-						latE6: point?.latE6 ?? null,
-						lngE6: point?.lngE6 ?? null
-					})
-			});
-			await gotoDynamic(returnTo);
+			done = await saveChanges(changes);
+		} finally {
+			isSubmitting = false;
+		}
+		if (done) await leave();
+	}
+
+	async function saveChanges(changes: Partial<QueuedReadingChange>): Promise<boolean> {
+		if (!onlineStatus.current) return refuseUnlessQueued(await saveOnDevice('update', changes));
+		try {
+			await odometerApi.update(entryId, { ...changes, expectedUpdatedAt });
+			return true;
 		} catch (e) {
+			if (classifySyncFailure(e) === 'transient') {
+				return refuseUnlessQueued(await saveOnDevice('update', changes));
+			}
 			if (isOdometerOrderError(e)) fieldErrors = { odometer: userFacingErrorMessage(e) };
 			else submitError = `Couldn't update the reading. ${userFacingErrorMessage(e)}`;
 			await focusFirstProblem(formElement);
-		} finally {
-			isSubmitting = false;
+			return false;
+		}
+	}
+
+	async function refuseUnlessQueued(queued: boolean): Promise<boolean> {
+		if (queued) return true;
+		submitError = DEVICE_FULL;
+		await focusFirstProblem(formElement);
+		return false;
+	}
+
+	async function deleteReading(): Promise<boolean> {
+		if (!onlineStatus.current) return saveOnDevice('delete');
+		try {
+			await odometerApi.delete(entryId);
+			return true;
+		} catch (e) {
+			if (classifySyncFailure(e) === 'transient') return saveOnDevice('delete');
+			deleteError = `Couldn't delete the reading. ${userFacingErrorMessage(e)}`;
+			return false;
 		}
 	}
 
 	async function handleDelete() {
 		isDeleting = true;
 		deleteError = null;
-		try {
-			await odometerApi.delete(entryId);
-			deleteDialogOpen = false;
-			await gotoDynamic(returnTo);
-		} catch (e) {
-			deleteError = `Couldn't delete the reading. ${userFacingErrorMessage(e)}`;
-		} finally {
-			isDeleting = false;
+		const deleted = await deleteReading();
+		isDeleting = false;
+		if (!deleted) {
+			deleteError ??= DEVICE_FULL;
+			return;
 		}
+		done = true;
+		deleteDialogOpen = false;
+		await leave();
 	}
 </script>
 
@@ -245,7 +343,7 @@
 			<WifiOff class="h-4 w-4" />
 			<AlertTitle>You're offline</AlertTitle>
 			<AlertDescription>
-				Editing a reading needs a connection. This form loads when you reconnect.
+				This reading isn't saved on this device. It loads when you reconnect.
 			</AlertDescription>
 		</Alert>
 	{:else if loadError}
@@ -253,6 +351,15 @@
 			{loadError}
 		</div>
 	{:else}
+		{#if fromDevice}
+			<Alert variant="warning" role="status" class="mb-6" data-testid="odometer-edit-saved-copy">
+				<WifiOff class="h-4 w-4" />
+				<AlertTitle>You're offline</AlertTitle>
+				<AlertDescription>
+					This is the copy saved on this device. Changes sync when you're back online.
+				</AlertDescription>
+			</Alert>
+		{/if}
 		<form
 			bind:this={formElement}
 			class="space-y-6"
@@ -361,7 +468,9 @@
 				<p class="text-xs text-muted-foreground">{note.length}/500</p>
 			</div>
 
-			<ExpensePhotoSection entityType="odometer_entry" entityId={entryId} />
+			{#if !fromDevice}
+				<ExpensePhotoSection entityType="odometer_entry" entityId={entryId} />
+			{/if}
 
 			{#if submitError}
 				<FormFieldError id="submit-error" tabindex={-1} class="rounded-md bg-destructive/10 p-3">

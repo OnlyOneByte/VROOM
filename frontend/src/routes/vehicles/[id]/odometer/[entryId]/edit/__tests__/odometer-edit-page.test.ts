@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { signInAsDemo } from '../../../../../../../test-utils/demo-user';
 import { hasPendingSave } from '#lib/utils/pending-saves.ts';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
-import type { OdometerEntry, PaginatedResponse, Photo } from '#lib/types/index.ts';
+import type {
+	OdometerEntry,
+	OdometerHistoryEntry,
+	PaginatedResponse,
+	Photo
+} from '#lib/types/index.ts';
 import type { odometerApi } from '#lib/services/odometer-api.ts';
 import { ApiError, NetworkError, UNEXPECTED_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
 
@@ -34,7 +39,7 @@ const getEntries =
 		) => Promise<PaginatedResponse<OdometerEntry>>
 	>();
 const update = vi.fn<(entryId: string, data: UpdateOdometerRequest) => Promise<OdometerEntry>>();
-const deleteEntry = vi.fn<(entryId: string) => Promise<void>>();
+const deleteEntry = vi.fn<(entryId: string, expectedUpdatedAt?: string) => Promise<void>>();
 
 vi.mock('#lib/services/odometer-api.ts', async importOriginal => ({
 	...(await importOriginal<typeof import('#lib/services/odometer-api.ts')>()),
@@ -46,6 +51,23 @@ vi.mock('#lib/services/odometer-api.ts', async importOriginal => ({
 		delete: (entryId: string) => deleteEntry(entryId)
 	}
 }));
+
+const getHistory =
+	vi.fn<
+		(
+			vehicleId: string,
+			params: { limit: number; offset: number }
+		) => Promise<PaginatedResponse<OdometerHistoryEntry>>
+	>();
+vi.mock('#lib/services/odometer-history-api.ts', () => ({
+	odometerHistoryApi: {
+		getHistory: (vehicleId: string, params: { limit: number; offset: number }) =>
+			getHistory(vehicleId, params)
+	}
+}));
+
+const queueReadingChange = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => true));
+vi.mock('#lib/utils/sync/odometer-outbox.ts', () => ({ queueReadingChange }));
 
 const photoMocks = vi.hoisted(() => ({
 	getPhotos: vi.fn<(entityType: string, entityId: string) => Promise<PaginatedResponse<Photo>>>(),
@@ -68,6 +90,7 @@ import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 import { settingsStore } from '#lib/stores/settings.svelte.ts';
 import { authStore } from '#lib/stores/auth.svelte.ts';
 import { markLocationsCleared } from '#lib/location/location-cleared.ts';
+import { appStore } from '#lib/stores/app.svelte.ts';
 
 await loadServerMessages();
 
@@ -152,6 +175,7 @@ beforeEach(() => {
 	getEntries.mockResolvedValue(latest([entry()]));
 	update.mockResolvedValue(entry());
 	deleteEntry.mockResolvedValue();
+	getHistory.mockRejectedValue(new NetworkError(new Error('Failed to fetch')));
 	photoMocks.getPhotos.mockResolvedValue(photoPage([]));
 	photoMocks.deletePhoto.mockResolvedValue();
 });
@@ -244,14 +268,14 @@ describe('edit odometer reading offline', () => {
 		onlineStatus.current = true;
 	});
 
-	test('says editing needs a connection instead of showing a load error', async () => {
+	test('a reading not saved on this device says so instead of showing a load error', async () => {
 		onlineStatus.current = false;
 		getEntry.mockRejectedValue(new NetworkError(new Error('Failed to fetch')));
 		mount();
 		await settle();
 
 		expect(screen.getByTestId('odometer-edit-offline-notice')).toHaveTextContent(
-			'Editing a reading needs a connection.'
+			"This reading isn't saved on this device."
 		);
 		expect(screen.queryByText(/Couldn't load the reading/)).toBeNull();
 		expect(screen.queryByLabelText('Odometer reading')).toBeNull();
@@ -269,6 +293,163 @@ describe('edit odometer reading offline', () => {
 		expect(odometerInput().value).toBe('45000');
 		expect(screen.queryByTestId('odometer-edit-offline-notice')).toBeNull();
 		expect(getEntry).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe('edit odometer reading saved on this device', () => {
+	const SAVED = '2026-03-15T12:00:00.000Z';
+	const historyRow: OdometerHistoryEntry = {
+		odometer: 45000,
+		recordedAt: new Date(2026, 2, 15, 12).toISOString(),
+		source: 'manual',
+		sourceId: 'o1',
+		note: 'Oil change visit',
+		updatedAt: '2026-03-20T08:00:00.000Z'
+	};
+
+	beforeEach(() => {
+		authStore.setUser({
+			id: 'u1',
+			email: 'u1@example.com',
+			displayName: 'U1',
+			createdAt: '2026-01-01T00:00:00.000Z',
+			updatedAt: '2026-01-01T00:00:00.000Z'
+		});
+		vi.spyOn(appStore, 'addNotification');
+		getHistory.mockResolvedValue({
+			data: [historyRow],
+			pagination: { totalCount: 1, limit: 100, offset: 0, hasMore: false }
+		});
+	});
+
+	afterEach(() => {
+		onlineStatus.current = true;
+		authStore.clearUser();
+		vi.restoreAllMocks();
+	});
+
+	async function openOffline(): Promise<void> {
+		onlineStatus.current = false;
+		getEntry.mockRejectedValue(new NetworkError(new Error('Failed to fetch')));
+		mount();
+		await settle();
+	}
+
+	async function confirmDelete(): Promise<void> {
+		const dialog = await openDeleteDialog();
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+		await settle();
+	}
+
+	test('offline, the form opens from the copy saved with the car', async () => {
+		await openOffline();
+
+		expect(getHistory).toHaveBeenCalledWith('v1', { limit: 100, offset: 0 });
+		expect(odometerInput().value).toBe('45000');
+		expect(noteInput().value).toBe('Oil change visit');
+		expect(screen.getByTestId('odometer-edit-saved-copy')).toHaveTextContent(
+			"Changes sync when you're back online."
+		);
+		expect(screen.queryByText('No photos or receipts yet.')).toBeNull();
+		expect(photoMocks.getPhotos).not.toHaveBeenCalled();
+	});
+
+	test('offline, a save is queued against the saved version and the page returns', async () => {
+		await openOffline();
+		await fireEvent.input(odometerInput(), { target: { value: '45500' } });
+		await save();
+
+		expect(update).not.toHaveBeenCalled();
+		expect(queueReadingChange).toHaveBeenCalledWith('u1', {
+			kind: 'update',
+			entryId: 'o1',
+			vehicleId: 'v1',
+			expectedUpdatedAt: historyRow.updatedAt,
+			odometer: 45500,
+			recordedAt: new Date(2026, 2, 15, 12).toISOString(),
+			note: 'Oil change visit'
+		});
+		expect(goto).toHaveBeenCalledWith('/vehicles/v1?tab=odometer');
+	});
+
+	test('offline, a delete is queued with the reading it removes', async () => {
+		await openOffline();
+		await confirmDelete();
+
+		expect(deleteEntry).not.toHaveBeenCalled();
+		expect(queueReadingChange).toHaveBeenCalledWith('u1', {
+			kind: 'delete',
+			entryId: 'o1',
+			vehicleId: 'v1',
+			expectedUpdatedAt: historyRow.updatedAt,
+			odometer: 45000,
+			recordedAt: historyRow.recordedAt
+		});
+		expect(goto).toHaveBeenCalledWith('/vehicles/v1?tab=odometer');
+	});
+
+	test('a save that fails for a network reason is queued against the loaded version', async () => {
+		update.mockRejectedValue(new TypeError('Failed to fetch'));
+		mount();
+		await settle();
+		await save();
+
+		expect(queueReadingChange).toHaveBeenCalledWith(
+			'u1',
+			expect.objectContaining({ kind: 'update', expectedUpdatedAt: SAVED, odometer: 45000 })
+		);
+		expect(goto).toHaveBeenCalledWith('/vehicles/v1?tab=odometer');
+	});
+
+	test('a delete that fails for a network reason is queued', async () => {
+		deleteEntry.mockRejectedValue(new TypeError('Failed to fetch'));
+		mount();
+		await settle();
+		await confirmDelete();
+
+		expect(queueReadingChange).toHaveBeenCalledWith(
+			'u1',
+			expect.objectContaining({ kind: 'delete', expectedUpdatedAt: SAVED })
+		);
+		expect(goto).toHaveBeenCalledWith('/vehicles/v1?tab=odometer');
+	});
+
+	test('when the device cannot store the change, the page says so and stays', async () => {
+		queueReadingChange.mockResolvedValueOnce(false);
+		await openOffline();
+		await save();
+
+		expect(
+			screen.getByText("Couldn't save this on the device. Try again when you're online.")
+		).toHaveAttribute('role', 'alert');
+		expect(appStore.addNotification).not.toHaveBeenCalled();
+		expect(goto).not.toHaveBeenCalled();
+	});
+
+	test('when the device cannot store a delete, the dialog says so', async () => {
+		queueReadingChange.mockResolvedValueOnce(false);
+		await openOffline();
+		await confirmDelete();
+
+		expect(
+			within(screen.getByRole('dialog')).getByText(
+				"Couldn't save this on the device. Try again when you're online."
+			)
+		).toBeInTheDocument();
+		expect(goto).not.toHaveBeenCalled();
+	});
+
+	test('after a failed navigation, Save only goes back and queues nothing more', async () => {
+		const aborted = new Error('navigation aborted');
+		goto.mockRejectedValueOnce(aborted).mockRejectedValueOnce(aborted);
+		await openOffline();
+		await save();
+
+		expect(screen.getByText("It's saved. Use Back to return to the car.")).toBeVisible();
+		await save();
+
+		expect(queueReadingChange).toHaveBeenCalledTimes(1);
+		expect(goto).toHaveBeenCalledTimes(3);
 	});
 });
 
@@ -445,7 +626,8 @@ describe('edit odometer reading save', () => {
 		expect(update).toHaveBeenCalledWith('o1', {
 			odometer: 45500,
 			recordedAt: new Date(2026, 2, 16, 12, 0, 0).toISOString(),
-			note: undefined
+			note: undefined,
+			expectedUpdatedAt: '2026-03-15T12:00:00.000Z'
 		});
 		expect(goto).toHaveBeenCalledWith('/vehicles/v1?tab=odometer');
 	});
@@ -461,7 +643,7 @@ describe('edit odometer reading save', () => {
 	});
 
 	test('a failed save shows the server message and stays on the page', async () => {
-		update.mockRejectedValue(new Error('Reading conflicts with a later trip'));
+		update.mockRejectedValue(new ApiError('Reading conflicts with a later trip', 400));
 		mount();
 		await settle();
 
@@ -510,16 +692,15 @@ describe('edit odometer reading save', () => {
 		expect(document.activeElement).toBe(dateInput());
 	});
 
-	test('a non-Error save failure shows the generic message', async () => {
-		update.mockRejectedValue('boom');
+	test('a server refusal without a message shows the generic message', async () => {
+		update.mockRejectedValue(new ApiError('', 400));
 		mount();
 		await settle();
 
 		await save();
 
-		expect(
-			screen.getByText(`Couldn't update the reading. ${UNEXPECTED_FAILURE_MESSAGE}`)
-		).toBeInTheDocument();
+		expect(screen.getByText(/^Couldn't update the reading\./)).toBeInTheDocument();
+		expect(queueReadingChange).not.toHaveBeenCalled();
 	});
 
 	test('Save reading is disabled while saving', async () => {
@@ -574,7 +755,7 @@ describe('edit odometer reading delete', () => {
 	});
 
 	test('a failed delete shows the error inside the dialog', async () => {
-		deleteEntry.mockRejectedValue(new Error('Linked to a trip'));
+		deleteEntry.mockRejectedValue(new ApiError('Linked to a trip', 409));
 		mount();
 		await settle();
 
@@ -588,8 +769,8 @@ describe('edit odometer reading delete', () => {
 		expect(goto).not.toHaveBeenCalled();
 	});
 
-	test('a non-Error delete failure shows the generic message', async () => {
-		deleteEntry.mockRejectedValue('boom');
+	test('a delete refusal without a message shows the generic message', async () => {
+		deleteEntry.mockRejectedValue(new ApiError('', 403));
 		mount();
 		await settle();
 
@@ -597,9 +778,8 @@ describe('edit odometer reading delete', () => {
 		await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
 		await settle();
 
-		expect(
-			screen.getByText(`Couldn't delete the reading. ${UNEXPECTED_FAILURE_MESSAGE}`)
-		).toBeInTheDocument();
+		expect(screen.getByText(/^Couldn't delete the reading\./)).toBeInTheDocument();
+		expect(queueReadingChange).not.toHaveBeenCalled();
 	});
 
 	test('the confirm button is disabled while deleting', async () => {
