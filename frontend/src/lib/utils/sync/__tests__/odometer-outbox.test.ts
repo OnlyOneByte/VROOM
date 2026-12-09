@@ -49,7 +49,12 @@ beforeEach(() => {
 	uploadPhoto.mockResolvedValue({});
 	update.mockResolvedValue({});
 	remove.mockResolvedValue(undefined);
-	getEntry.mockRejectedValue(new TypeError('Failed to fetch'));
+	getEntry.mockResolvedValue({
+		id: 'e1',
+		odometer: 47000,
+		recordedAt: '2026-11-12T12:00:00.000Z',
+		updatedAt: '2026-11-12T12:00:00.000Z'
+	});
 });
 
 afterEach(() => {
@@ -379,6 +384,36 @@ describe('odometer edits and deletes saved on this device', () => {
 
 		expect(update).not.toHaveBeenCalled();
 		expect(remove).toHaveBeenCalledWith('e1', '2026-11-10T12:00:00.000Z');
+	});
+
+	it('a delete saved while an edit is sending is kept and sent against the new version', async () => {
+		const { outbox } = await signIn('user-a');
+		await outbox.queueReadingChange('user-a', change('update', 45500));
+		update.mockImplementationOnce(async () => {
+			await outbox.queueReadingChange('user-a', change('delete'));
+			return { updatedAt: '2026-11-11T08:00:00.000Z' };
+		});
+
+		await outbox.sendReadings();
+		await outbox.sendReadings();
+
+		expect(remove).toHaveBeenCalledWith('e1', '2026-11-11T08:00:00.000Z');
+		expect(await outbox.loadQueuedChanges('user-a')).toEqual([]);
+	});
+
+	it('when the check after a conflict fails for a network reason, the change is kept with no notice', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReadingChange('user-a', change('update', 45500));
+		update.mockRejectedValueOnce(
+			new ApiError('This reading was changed elsewhere.', 409, undefined, 'ODOMETER_CHANGED')
+		);
+		getEntry.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+		notify.mockClear();
+
+		expect(await outbox.sendReadings()).toBe(false);
+
+		expect(notify).not.toHaveBeenCalled();
+		expect(await outbox.loadQueuedChanges('user-a')).toHaveLength(1);
 	});
 
 	it('a reading already deleted elsewhere counts as deleted, with no notice', async () => {

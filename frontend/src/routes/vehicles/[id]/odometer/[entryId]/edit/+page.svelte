@@ -201,8 +201,8 @@
 		fromDevice = true;
 		expectedUpdatedAt = row.updatedAt;
 		entryVersion = `${entryId}@${row.updatedAt}`;
-		entryLoaded();
 		deviceCopy = formValues();
+		entryLoaded();
 		return true;
 	}
 

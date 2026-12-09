@@ -14,11 +14,13 @@ import { ApiError, NetworkError, UNEXPECTED_FAILURE_MESSAGE } from '#lib/utils/e
 type UpdateOdometerRequest = Parameters<typeof odometerApi.update>[1];
 
 const goto = vi.fn((_url: string) => Promise.resolve());
+type DraftSnapshot = { capture: () => string | null; restore: (key: string | null) => void };
+const snapshots: DraftSnapshot[] = [];
 vi.mock('$app/navigation', () => ({
 	goto: (url: string) => goto(url),
 	beforeNavigate: () => {},
 	afterNavigate: () => {},
-	snapshot: () => {}
+	snapshot: (registered: DraftSnapshot) => snapshots.push(registered)
 }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('#lib/components/common/date-picker.svelte', async () => ({
@@ -490,6 +492,7 @@ describe('edit odometer reading saved on this device', () => {
 	test('a changed copy from the device is kept on reconnect and saved against its version', async () => {
 		await openOffline();
 		await fireEvent.input(odometerInput(), { target: { value: '45500' } });
+		getEntry.mockResolvedValue(entry({ odometer: 45100 }));
 
 		onlineStatus.current = true;
 		await settle();
@@ -500,6 +503,26 @@ describe('edit odometer reading saved on this device', () => {
 			'o1',
 			expect.objectContaining({ odometer: 45500, expectedUpdatedAt: historyRow.updatedAt })
 		);
+	});
+
+	test('edits restored on Back over a copy from the device are kept on reconnect', async () => {
+		await openOffline();
+		await fireEvent.input(odometerInput(), { target: { value: '45500' } });
+		const key = snapshots.at(-1)?.capture() ?? null;
+		expect(key).not.toBeNull();
+		cleanup();
+
+		snapshots.length = 0;
+		mount();
+		snapshots.at(-1)?.restore(key);
+		await settle();
+		expect(odometerInput().value).toBe('45500');
+		getEntry.mockResolvedValue(entry({ odometer: 45100 }));
+
+		onlineStatus.current = true;
+		await settle();
+
+		expect(odometerInput().value).toBe('45500');
 	});
 });
 

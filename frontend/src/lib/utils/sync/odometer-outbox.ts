@@ -167,7 +167,10 @@ export async function sendReadings(): Promise<boolean> {
 			version = await send(row);
 		} catch (error) {
 			if (classifySyncFailure(error) !== 'terminal') return false;
-			const applied = await appliedAnyway(row, error);
+			const applied = await appliedAnyway(row, error).catch((lookup: unknown) =>
+				classifySyncFailure(lookup) === 'terminal' ? false : null
+			);
+			if (applied === null) return false;
 			if (applied === false) announceRefusal(row, error);
 			else version = applied;
 		}
@@ -189,7 +192,7 @@ async function appliedAnyway(row: QueuedRow, error: unknown): Promise<string | u
 	if (!isChange(row)) return false;
 	if (row.kind === 'delete') return isGone(error) ? undefined : false;
 	if (!(error instanceof ApiError && error.code === 'ODOMETER_CHANGED')) return false;
-	const entry = await odometerApi.getEntry(row.entryId).catch(() => null);
+	const entry = await odometerApi.getEntry(row.entryId);
 	const fields = ['odometer', 'note', 'driverId', 'latE6', 'lngE6'] as const;
 	const same =
 		!!entry &&
