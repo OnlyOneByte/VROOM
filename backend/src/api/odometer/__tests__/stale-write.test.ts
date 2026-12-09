@@ -109,6 +109,20 @@ describe('PUT /odometer/:id with expectedUpdatedAt', () => {
   });
 });
 
+describe('odometer history rows', () => {
+  test("a reading's row carries the version an edit can send back", async () => {
+    const row = await createEntry();
+    const history = await ctx.authed('GET', `/api/v1/odometer/${vehicleId}/history`);
+    const rows = (await json<DataEnvelope<{ sourceId: string; updatedAt?: string }[]>>(history))
+      .data;
+    const listed = rows.find((entry) => entry.sourceId === row.id);
+    expect(listed?.updatedAt).toBe(row.updatedAt);
+
+    const res = await put(row.id, { note: 'From the list', expectedUpdatedAt: listed?.updatedAt });
+    expect(res.status).toBe(200);
+  });
+});
+
 describe('DELETE /odometer/:id with expectedUpdatedAt', () => {
   test('a stale value is refused with 409 and the reading stays', async () => {
     const row = await createEntry();

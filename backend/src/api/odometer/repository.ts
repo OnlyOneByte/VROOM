@@ -34,6 +34,7 @@ interface OdometerHistoryEntry {
   source: 'expense' | 'manual';
   sourceId: string;
   note: string | null;
+  updatedAt?: Date;
 }
 
 interface OdometerHistoryResult {
@@ -411,13 +412,14 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
         source: string;
         source_id: string;
         note: string | null;
+        updated_at: number | null;
       }>(
         this.db,
         sql`
-        SELECT mileage AS odometer, date AS recorded_at, 'expense' AS source, id AS source_id, NULL AS note
+        SELECT mileage AS odometer, date AS recorded_at, 'expense' AS source, id AS source_id, NULL AS note, NULL AS updated_at
         FROM expenses WHERE ${this.vehicleScope(vehicleId, userId)} AND mileage IS NOT NULL ${visibleExpenses}
         UNION ALL
-        SELECT odometer, recorded_at, 'manual' AS source, id AS source_id, note
+        SELECT odometer, recorded_at, 'manual' AS source, id AS source_id, note, updated_at
         FROM odometer_entries WHERE ${this.vehicleScope(vehicleId, userId)}
         ORDER BY recorded_at DESC
         LIMIT ${limit} OFFSET ${offset}
@@ -442,6 +444,9 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
         source: row.source as 'expense' | 'manual',
         sourceId: row.source_id,
         note: row.note,
+        ...(row.updated_at != null && {
+          updatedAt: new Date(Number(row.updated_at) * 1000),
+        }),
       }));
 
       return { data, totalCount };
