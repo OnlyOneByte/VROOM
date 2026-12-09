@@ -304,9 +304,9 @@ const triggerRateLimiter = rateLimiter({
 // Static segments must be registered before /:id.
 routes.post(
   '/trigger',
-  triggerRateLimiter,
   zValidator('query', timeZoneQuerySchema),
   authorize(ownAccount),
+  triggerRateLimiter,
   async (c) => {
     const user = c.get('user');
     const { timeZone } = c.req.valid('query');
