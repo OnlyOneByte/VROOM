@@ -8,7 +8,7 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
-	import { ArrowLeft, Car, Trash2, LoaderCircle, Fuel, Zap, Leaf } from '@lucide/svelte';
+	import { ArrowLeft, Trash2, LoaderCircle, Fuel, Zap, Leaf } from '@lucide/svelte';
 	import Button from '#lib/components/ui/button/button.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import DatePicker from '#lib/components/common/date-picker.svelte';
@@ -20,18 +20,7 @@
 	import * as Collapsible from '#lib/components/ui/collapsible/index.ts';
 	import { FormFieldDescription, FormFieldError } from '#lib/components/ui/form-field/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
-	import { Card, CardContent } from '#lib/components/ui/card/index.ts';
-	import { getVehicleDisplayName, getVehicleMetaName } from '#lib/utils/vehicle-helpers.ts';
-	import {
-		AlertDialog,
-		AlertDialogAction,
-		AlertDialogCancel,
-		AlertDialogContent,
-		AlertDialogDescription,
-		AlertDialogFooter,
-		AlertDialogHeader,
-		AlertDialogTitle
-	} from '#lib/components/ui/alert-dialog/index.ts';
+	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import FinancingFormSection from './FinancingFormSection.svelte';
 	import CatalogCombobox from './CatalogCombobox.svelte';
 	import {
@@ -79,7 +68,7 @@
 	import DemoSaveNote, { DEMO_SAVE_NOTE_ID } from '#lib/components/common/demo-save-note.svelte';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import PageHeader from '#lib/components/common/page-header.svelte';
-	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 
 	interface Props {
@@ -102,6 +91,18 @@
 	let showPayoffConfirm = $state(false);
 	let financingBeingEnded = $state<VehicleFinancing | null>(null);
 	let showUnitChangeConfirm = $state(false);
+	const dialogs = lazyChunk(
+		() => import('./VehicleFormDialogs.svelte'),
+		"Couldn't open the confirmation"
+	);
+	let dialogsMounted = $state(false);
+
+	function openConfirm(show: () => void) {
+		dialogs.open(() => {
+			dialogsMounted = true;
+			show();
+		});
+	}
 	let vehicle = $state<Vehicle | null>(null);
 	let todayReading = $state<number | null>(null);
 	let loadError = $state<string | null>(null);
@@ -534,7 +535,7 @@
 		}
 		if (activeFinancingToEnd) {
 			financingBeingEnded = activeFinancingToEnd;
-			showPayoffConfirm = true;
+			openConfirm(() => (showPayoffConfirm = true));
 			return;
 		}
 		await saveVehicle();
@@ -677,7 +678,7 @@
 			}
 		} catch (error) {
 			if (!confirmUnitChange && needsUnitChangeConfirmation(error)) {
-				showUnitChangeConfirm = true;
+				openConfirm(() => (showUnitChangeConfirm = true));
 				return;
 			}
 			if (import.meta.env.DEV) console.error('Error submitting vehicle:', error);
@@ -691,7 +692,7 @@
 	}
 
 	function confirmDelete() {
-		showDeleteConfirm = true;
+		openConfirm(() => (showDeleteConfirm = true));
 	}
 
 	async function handleDelete() {
@@ -1147,73 +1148,21 @@
 			</FormActionBar>
 		</div>
 
-		<AlertDialog bind:open={showDeleteConfirm}>
-			<AlertDialogContent>
-				<AlertDialogHeader>
-					<AlertDialogTitle>Delete vehicle</AlertDialogTitle>
-					<AlertDialogDescription>
-						Are you sure you want to delete this vehicle? This permanently deletes the vehicle and
-						everything attached to it — all expenses, fuel and charging history, odometer readings,
-						financing details, and uploaded photos. This action cannot be undone.
-					</AlertDialogDescription>
-				</AlertDialogHeader>
-
-				{#if vehicle}
-					{@const metaName = getVehicleMetaName(vehicle)}
-					<Card class="bg-muted/50">
-						<CardContent class="p-4">
-							<div class="flex items-center gap-3">
-								<div class="p-2 rounded-lg bg-destructive/10 text-destructive">
-									<Car class="h-4 w-4" />
-								</div>
-								<div>
-									<p class="font-medium">
-										{getVehicleDisplayName(vehicle)}
-									</p>
-									{#if metaName}
-										<p class="text-sm text-muted-foreground">{metaName}</p>
-									{/if}
-								</div>
-							</div>
-						</CardContent>
-					</Card>
-				{/if}
-
-				<AlertDialogFooter>
-					<AlertDialogCancel disabled={isDeleting}>Cancel</AlertDialogCancel>
-					<AlertDialogAction
-						onclick={handleDelete}
-						disabled={isDeleting}
-						class="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-					>
-						{#if isDeleting}
-							<LoaderCircle class="h-4 w-4 animate-spin mr-2" />
-							Deleting...
-						{:else}
-							<Trash2 class="h-4 w-4 mr-2" />
-							Delete vehicle
-						{/if}
-					</AlertDialogAction>
-				</AlertDialogFooter>
-			</AlertDialogContent>
-		</AlertDialog>
-
-		<ConfirmDialog
-			bind:open={showPayoffConfirm}
-			title={payoffConfirmCopy.title}
-			description={payoffConfirmCopy.description}
-			confirmLabel={payoffConfirmCopy.confirmLabel}
-			destructive={false}
-			onConfirm={payOffAndSave}
-		/>
-
-		<ConfirmDialog
-			bind:open={showUnitChangeConfirm}
-			title="Change units for this vehicle?"
-			description={unitChangeDescription}
-			confirmLabel="Change units"
-			destructive={false}
-			onConfirm={() => saveVehicle(true)}
-		/>
+		{#if dialogsMounted}
+			{#await dialogs.promise then { default: VehicleFormDialogs }}
+				<VehicleFormDialogs
+					{vehicle}
+					{isDeleting}
+					bind:showDeleteConfirm
+					bind:showPayoffConfirm
+					bind:showUnitChangeConfirm
+					{payoffConfirmCopy}
+					{unitChangeDescription}
+					onDelete={handleDelete}
+					onPayOff={payOffAndSave}
+					onChangeUnits={() => saveVehicle(true)}
+				/>
+			{:catch}{/await}
+		{/if}
 	{/if}
 </FormLayout>

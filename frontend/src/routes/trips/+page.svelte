@@ -32,9 +32,7 @@
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import * as Card from '#lib/components/ui/card/index.ts';
-	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
-	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
 	import HeroFigure from '#lib/components/common/hero-figure.svelte';
 	import NoVehiclesEmptyState from '#lib/components/common/NoVehiclesEmptyState.svelte';
@@ -131,14 +129,22 @@
 	const openCreate = () => openForm(null);
 	const openEdit = (trip: Trip) => openForm(trip);
 
+	const deleteDialog = lazyChunk(
+		() => import('#lib/components/trips/TripDeleteDialog.svelte'),
+		"Couldn't open the delete confirmation"
+	);
+	let deleteLoaded = $state(false);
 	let deleteTarget = $state<Trip | null>(null);
 	let deleteOpen = $state(false);
 	let keepOdometer = $state(true);
 
 	function openDelete(trip: Trip) {
-		deleteTarget = trip;
-		keepOdometer = true;
-		deleteOpen = true;
+		deleteDialog.open(() => {
+			deleteLoaded = true;
+			deleteTarget = trip;
+			keepOdometer = true;
+			deleteOpen = true;
+		});
 	}
 
 	async function confirmDelete() {
@@ -474,22 +480,9 @@
 		{:catch}{/await}
 	{/if}
 
-	<ConfirmDialog
-		bind:open={deleteOpen}
-		title="Delete this trip?"
-		description="This removes the trip from your mileage log. This cannot be undone."
-		confirmLabel="Delete trip"
-		onConfirm={confirmDelete}
-	>
-		<label class="flex items-start gap-3 rounded-md border border-border-strong p-3 text-sm">
-			<Checkbox bind:checked={keepOdometer} aria-label="Keep the linked odometer reading" />
-			<span>
-				<span class="font-medium">Keep the linked odometer reading</span>
-				<span class="block text-muted-foreground">
-					This trip added a reading to the vehicle's odometer history. Leave this checked to keep
-					it, or uncheck to remove that reading too.
-				</span>
-			</span>
-		</label>
-	</ConfirmDialog>
+	{#if deleteLoaded}
+		{#await deleteDialog.promise then { default: TripDeleteDialog }}
+			<TripDeleteDialog bind:open={deleteOpen} bind:keepOdometer onConfirm={confirmDelete} />
+		{:catch}{/await}
+	{/if}
 </div>
