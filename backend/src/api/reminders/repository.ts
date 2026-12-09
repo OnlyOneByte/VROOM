@@ -36,6 +36,18 @@ const onlyArchivedCars = sql`(${linkedCar(true)} and not ${linkedCar(false)})`;
 
 export const notPausedByArchive = sql`not ${onlyArchivedCars}`;
 
+export const mileageTracking = (userId: string) =>
+  and(
+    eq(reminders.userId, userId),
+    eq(reminders.isActive, true),
+    ne(reminders.triggerMode, 'time'),
+    isNotNull(reminders.nextDueOdometer),
+    notPausedByArchive
+  );
+
+export const hasMileageTracking = (userId: string) =>
+  sql`exists (select 1 from ${reminders} where ${mileageTracking(userId)})`;
+
 export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
   constructor(db: AsyncAppDatabase) {
     super(db, reminders);
@@ -215,18 +227,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
 
   async findMileageTracking(userId: string): Promise<ReminderWithVehicles[]> {
     try {
-      const reminderList = await this.db
-        .select()
-        .from(reminders)
-        .where(
-          and(
-            eq(reminders.userId, userId),
-            eq(reminders.isActive, true),
-            ne(reminders.triggerMode, 'time'),
-            isNotNull(reminders.nextDueOdometer),
-            notPausedByArchive
-          )
-        );
+      const reminderList = await this.db.select().from(reminders).where(mileageTracking(userId));
 
       return this.attachVehicleIds(reminderList);
     } catch (error) {

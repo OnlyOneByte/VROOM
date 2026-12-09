@@ -27,6 +27,7 @@ import {
 } from '../location/point';
 import { readingCheck } from '../odometer/repository';
 import { deletePhotosForEntities } from '../photos/photo-service';
+import { hasMileageTracking } from '../reminders/repository';
 import { reminderTriggerService } from '../reminders/trigger-service';
 import { overlapping } from './repository';
 import type { createTripSchema, updateTripSchema } from './validation';
@@ -81,13 +82,16 @@ async function afterOdometerChange(
   trip: { tripId: string; vehicleId: string },
   removedEntryIds: string[],
   action: 'create' | 'edit' | 'delete',
-  timeZone: string | undefined
+  timeZone: string | undefined,
+  recheck = true
 ): Promise<void> {
   try {
     if (removedEntryIds.length > 0) {
       await deleteEntryPhotosWithRetry(removedEntryIds, userId, trip);
     }
-    await reminderTriggerService.recheckMileageReminders(userId, trip.vehicleId, timeZone);
+    if (recheck) {
+      await reminderTriggerService.recheckMileageReminders(userId, trip.vehicleId, timeZone);
+    }
   } catch (error) {
     logger.error(`Trip ${action}: mileage reminder recheck failed after the change was committed`, {
       ...trip,
@@ -122,16 +126,17 @@ export async function createTrip(
     undefined,
     ownCar
   );
+  const fast = await oneStatementTrip.create(db, userId, data, createdBy, check, draft);
   const trip =
-    (await oneStatementTrip.create(db, userId, data, createdBy, check, draft)) ??
-    (await createTripInTransaction(db, userId, data, createdBy, check, draft));
+    fast?.trip ?? (await createTripInTransaction(db, userId, data, createdBy, check, draft));
 
   await afterOdometerChange(
     userId,
     { tripId: trip.id, vehicleId: trip.vehicleId },
     [],
     'create',
-    data.timeZone
+    data.timeZone,
+    fast?.recheck ?? true
   );
   return trip;
 }
@@ -143,7 +148,7 @@ async function createTripInOneStatement(
   createdBy: string | null,
   check: OdometerCheck,
   draft?: EndedDraft
-): Promise<Trip | null> {
+): Promise<{ trip: Trip; recheck: boolean } | null> {
   if (ACTIVE_DIALECT !== 'pg' || belowInitialMileage(check)) return null;
   const tripId = draft?.id ?? createId();
   const span = {
@@ -183,10 +188,12 @@ async function createTripInOneStatement(
     : sql``;
   const rows = await rawAll<Record<string, unknown>>(
     db,
-    sql`with ${created} as (${insertTrip} returning ${aliasedColumns(trips, 't')}), linked_entry as (${entry.link} returning 1), new_entry as (${entry.insert} returning 1)${ended} select * from ${created}`
+    sql`with ${created} as (${insertTrip} returning ${aliasedColumns(trips, 't')}), linked_entry as (${entry.link} returning 1), new_entry as (${entry.insert} returning 1)${ended} select *, ${hasMileageTracking(userId)} as ${sql.identifier('recheck')} from ${created}`
   );
   const row = rows[0];
-  return row ? decodeAliased<Trip>(trips, row, 't') : null;
+  if (!row) return null;
+  const { recheck, ...columns } = row;
+  return { trip: decodeAliased<Trip>(trips, columns, 't'), recheck: Boolean(recheck) };
 }
 
 export const oneStatementTrip = { create: createTripInOneStatement };
