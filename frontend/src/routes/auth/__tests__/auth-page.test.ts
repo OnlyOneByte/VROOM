@@ -261,10 +261,9 @@ describe('sign-in page', () => {
 	});
 
 	test('when the last sign-out cannot be finished yet, it says so and the buttons work again', async () => {
-		const { authStore, SIGN_OUT_UNFINISHED_MESSAGE } = await import('#lib/stores/auth.svelte.ts');
-		const loginWith = vi
-			.spyOn(authStore, 'loginWith')
-			.mockRejectedValueOnce(new Error(SIGN_OUT_UNFINISHED_MESSAGE));
+		const { authStore } = await import('#lib/stores/auth.svelte.ts');
+		const { SIGN_OUT_UNFINISHED_MESSAGE } = await import('#lib/utils/sign-out-message.ts');
+		const loginWith = vi.spyOn(authStore, 'loginWith').mockResolvedValueOnce(false);
 		authApi.getProviders.mockResolvedValue([{ id: 'google', displayName: 'Google' }]);
 		render(AuthPage);
 

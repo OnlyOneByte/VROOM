@@ -6,7 +6,8 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { authStore, SIGN_OUT_UNFINISHED_MESSAGE } from '#lib/stores/auth.svelte.ts';
+	import { authStore } from '#lib/stores/auth.svelte.ts';
+	import { SIGN_OUT_UNFINISHED_MESSAGE } from '#lib/utils/sign-out-message.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { authApi, type PublicSignupInfo } from '#lib/services/auth-api.ts';
 	import { routes } from '#lib/routes.ts';
@@ -139,12 +140,9 @@
 	async function handleLogin(providerId: string) {
 		signingInProvider = providerId;
 		signInError = null;
-		try {
-			await authStore.loginWith(providerId);
-		} catch {
-			signingInProvider = null;
-			signInError = SIGN_OUT_UNFINISHED_MESSAGE;
-		}
+		if (await authStore.loginWith(providerId)) return;
+		signingInProvider = null;
+		signInError = SIGN_OUT_UNFINISHED_MESSAGE;
 	}
 </script>
 

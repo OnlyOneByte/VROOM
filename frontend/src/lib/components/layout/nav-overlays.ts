@@ -3,6 +3,7 @@ import { hasAdminAccess } from '#lib/utils/admin-access.ts';
 
 export { default as NavPopover } from './NavPopover.svelte';
 export { default as NavSheet } from './NavSheet.svelte';
+export { default as SignOutButton } from './SignOutButton.svelte';
 
 export async function adminAccess(): Promise<boolean> {
 	try {

@@ -63,9 +63,6 @@ async function finishPendingSignOut(): Promise<boolean> {
 
 if (browser) window.addEventListener('online', () => void finishPendingSignOut());
 
-export const SIGN_OUT_UNFINISHED_MESSAGE =
-	"Couldn't finish signing out of your last session. Try again in a moment.";
-
 function createAuthStore() {
 	let user = $state<User | null>(null);
 	let isAuthenticated = $state(false);
@@ -210,10 +207,10 @@ function createAuthStore() {
 
 		finishPendingSignOut,
 
-		async loginWith(providerId: string): Promise<void> {
-			if (!browser) return;
-			if (!(await finishPendingSignOut())) throw new Error(SIGN_OUT_UNFINISHED_MESSAGE);
+		async loginWith(providerId: string): Promise<boolean> {
+			if (!browser || !(await finishPendingSignOut())) return false;
 			window.location.href = `${getApiBaseUrl()}/auth/login/${providerId}`;
+			return true;
 		},
 
 		async refreshToken() {

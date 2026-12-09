@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { authStore, SIGN_OUT_UNFINISHED_MESSAGE } from '../auth.svelte';
+import { authStore } from '../auth.svelte';
 import { recentlySynced, rememberSynced } from '#lib/utils/sync/recently-synced.svelte.ts';
 import { rememberSeenExpenses, seenExpense } from '#lib/utils/sync/queued-changes.ts';
 import { BACK_DRAFTS_KEY } from '#lib/utils/offline-storage.ts';
@@ -300,7 +300,7 @@ describe('Auth Store', () => {
 			localStorage.setItem(PENDING_SIGN_OUT, '1');
 			mockFetch.mockResolvedValueOnce(mockApiResponse(null));
 
-			await authStore.loginWith('google');
+			expect(await authStore.loginWith('google')).toBe(true);
 
 			expect(String(mockFetch.mock.calls[0]?.[0])).toContain('/auth/logout');
 			expect(localStorage.getItem(PENDING_SIGN_OUT)).toBeNull();
@@ -311,7 +311,7 @@ describe('Auth Store', () => {
 			localStorage.setItem(PENDING_SIGN_OUT, '1');
 			mockFetch.mockResolvedValueOnce(mockApiError(503, 'Unavailable'));
 
-			await expect(authStore.loginWith('google')).rejects.toThrow(SIGN_OUT_UNFINISHED_MESSAGE);
+			expect(await authStore.loginWith('google')).toBe(false);
 
 			expect(mockLocation.href).toBe('');
 			expect(localStorage.getItem(PENDING_SIGN_OUT)).toBe('1');

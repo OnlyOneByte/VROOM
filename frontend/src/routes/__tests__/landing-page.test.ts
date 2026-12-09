@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { ApiError } from '#lib/utils/error-handling.ts';
+import { SIGN_OUT_UNFINISHED_MESSAGE } from '#lib/utils/sign-out-message.ts';
 
 const { authApi, authStore, showError } = vi.hoisted(() => ({
 	authApi: {
@@ -19,11 +20,7 @@ const { authApi, authStore, showError } = vi.hoisted(() => ({
 vi.mock('$app/navigation', () => ({ goto: vi.fn(() => Promise.resolve()) }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('#lib/services/auth-api.ts', () => ({ authApi }));
-const SIGN_OUT_UNFINISHED_MESSAGE = 'Sign-out unfinished';
-vi.mock('#lib/stores/auth.svelte.ts', () => ({
-	authStore,
-	SIGN_OUT_UNFINISHED_MESSAGE: 'Sign-out unfinished'
-}));
+vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore }));
 vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore: { showError } }));
 
 const Page = (await import('../+page.svelte')).default;
