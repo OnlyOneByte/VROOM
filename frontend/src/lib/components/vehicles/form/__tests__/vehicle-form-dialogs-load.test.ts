@@ -1,7 +1,8 @@
 import { beforeEach, expect, test, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/svelte';
-import type { Vehicle } from '#lib/types/index.ts';
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
+import type { Vehicle, VehicleFinancing } from '#lib/types/index.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
+import { ApiError } from '#lib/utils/error-handling.ts';
 
 const { dialogsChunk } = vi.hoisted(() => ({ dialogsChunk: { fails: true, loads: 0 } }));
 
@@ -27,13 +28,31 @@ const EXISTING: Vehicle = {
 	updatedAt: '2024-03-15T12:00:00.000Z'
 };
 
+const ACTIVE_LOAN = {
+	id: 'fin-1',
+	vehicleId: EXISTING.id,
+	financingType: 'loan',
+	provider: 'Credit Union',
+	originalAmount: 20000,
+	apr: 4.5,
+	termMonths: 60,
+	startDate: '2024-01-15T12:00:00.000Z',
+	paymentAmount: 373,
+	paymentFrequency: 'monthly',
+	paymentDayOfMonth: 15,
+	isActive: true
+} as VehicleFinancing;
+
 vi.mock('#lib/services/vehicle-api.ts', () => ({
 	vehicleApi: {
 		getVehicle: vi.fn(() => Promise.resolve(EXISTING)),
-		getFinancing: vi.fn(() => Promise.resolve(null)),
+		getFinancing: vi.fn(() => Promise.resolve(ACTIVE_LOAN)),
 		createVehicle: vi.fn(),
-		updateVehicle: vi.fn(),
+		updateVehicle: vi.fn(() =>
+			Promise.reject(new ApiError('Units changed', 409, { requiresUnitChangeConfirmation: true }))
+		),
 		deleteVehicle: vi.fn(),
+		createFinancing: vi.fn(),
 		payOffFinancing: vi.fn()
 	}
 }));
@@ -50,22 +69,53 @@ beforeEach(() => {
 	appStore.clearNotifications();
 });
 
-test('a confirmation that fails to load says so, and the next press opens it', async () => {
-	render(VehicleForm, { props: { vehicleId: EXISTING.id } });
-	const deleteButton = await screen.findByRole('button', { name: 'Delete' });
+const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+const toggleFinancing = () =>
+	fireEvent.click(screen.getByRole('switch', { name: 'This car has a loan or lease' }));
 
-	await fireEvent.click(deleteButton);
+async function expectLoadFailureReported(): Promise<void> {
 	await vi.waitFor(() =>
 		expect(appStore.notifications.map(n => n.message).join(' ')).toContain(
 			"Couldn't open the confirmation"
 		)
 	);
 	expect(screen.queryByRole('alertdialog')).toBeNull();
+	appStore.clearNotifications();
+}
+
+async function expectDialogThenCancel(title: string): Promise<void> {
+	const dialog = await screen.findByRole('alertdialog');
+	expect(dialog).toHaveTextContent(title);
+	await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+	await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+}
+
+test('each confirmation says so when it fails to load, and opens once the next load works', async () => {
+	render(VehicleForm, { props: { vehicleId: EXISTING.id } });
+	await screen.findByRole('button', { name: 'Delete' });
+
+	await press('Delete');
+	await expectLoadFailureReported();
+
+	await toggleFinancing();
+	await press(/save changes/i);
+	await expectLoadFailureReported();
+
+	await toggleFinancing();
+	await press(/save changes/i);
+	await expectLoadFailureReported();
+	expect(dialogsChunk.loads).toBe(3);
 
 	dialogsChunk.fails = false;
-	await fireEvent.click(deleteButton);
+	await press(/save changes/i);
+	await expectDialogThenCancel('Change units for this vehicle?');
+	expect(dialogsChunk.loads).toBe(4);
 
-	const dialog = await screen.findByRole('alertdialog');
-	expect(dialog).toHaveTextContent('Delete vehicle');
-	expect(dialogsChunk.loads).toBe(2);
+	await press('Delete');
+	await expectDialogThenCancel('Delete vehicle');
+
+	await toggleFinancing();
+	await press(/save changes/i);
+	await expectDialogThenCancel('Mark the loan as paid off?');
+	expect(dialogsChunk.loads).toBe(4);
 });

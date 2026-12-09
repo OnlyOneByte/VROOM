@@ -90,17 +90,20 @@ beforeEach(() => {
 
 test('a split picker that fails to load shows a retry card, and Retry brings the picker back', async () => {
 	pickerChunk.fails = true;
+	pickerChunk.loads = 0;
 	render(ExpenseForm, { props: { expenseId: 'e1', returnTo: '/expenses' } });
 
 	const card = await screen.findByTestId('split-picker-load-error');
 	expect(card).toHaveTextContent("Couldn't load the vehicle picker");
 	expect(card).toHaveTextContent('Check your connection and try again.');
+	expect(pickerChunk.loads).toBe(1);
 
 	pickerChunk.fails = false;
 	await fireEvent.click(within(card).getByRole('button', { name: 'Retry' }));
 
 	await vi.waitFor(() => expect(screen.getAllByRole('checkbox')).toHaveLength(2));
 	expect(screen.queryByTestId('split-picker-load-error')).toBeNull();
+	expect(pickerChunk.loads).toBe(2);
 });
 
 test('editing a split shows the vehicle picker with both of its vehicles ticked', async () => {
