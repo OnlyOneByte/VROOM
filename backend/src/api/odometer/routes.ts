@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { repos } from '../../app-context';
 import type { AsyncHandle } from '../../db/async-sqlite';
 import type { OdometerEntry } from '../../db/schema';
-import { NotFoundError } from '../../errors';
+import { ConflictError, NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import {
   authorize,
@@ -71,7 +71,9 @@ const pointRefine = (data: { latE6?: number | null; lngE6?: number | null }) =>
   pairIsComplete({ lat: data.latE6, lng: data.lngE6 });
 const POINT_MSG = { message: PAIR_MESSAGE, path: ['latE6'] };
 
-const createBodySchema = bodyFields.refine(pointRefine, POINT_MSG);
+const createBodySchema = bodyFields
+  .extend({ clientId: z.string().min(1).max(64).optional() })
+  .refine(pointRefine, POINT_MSG);
 
 const updateSchema = bodyFields.partial().refine(pointRefine, POINT_MSG);
 
@@ -80,6 +82,13 @@ function entryView(c: Context, entry: OdometerEntry) {
     memberView(c, entry.vehicleId, entry),
     vehicleEntryActions(c, 'odometer', entry)
   );
+}
+
+function replayFor(entry: OdometerEntry, vehicleId: string): OdometerEntry {
+  if (entry.vehicleId !== vehicleId) {
+    throw new ConflictError('This request was already used for a different reading');
+  }
+  return entry;
 }
 
 function inOrder(check: OdometerCheck | null) {
@@ -189,6 +198,7 @@ routes.post(
       ...storedCoordinates(user.id, { latE6: data.latE6, lngE6: data.lngE6 }),
       driverId,
       createdBy: ownerId === user.id ? null : user.id,
+      clientId: data.clientId ?? null,
     };
     const check = await readingCheck(
       vehicleId,
@@ -198,9 +208,17 @@ routes.post(
       undefined,
       carAtCheck(c, vehicleId)?.vehicle
     );
-    const entry =
+    const create = async () =>
       (await repos().odometer.createIfClearlyInOrder(newEntry, check)) ??
       (await repos().odometer.createChecked(newEntry, inOrder(check)));
+    const entry = replayFor(
+      await create().catch(async (error: unknown) => {
+        const replay = data.clientId && (await repos().odometer.findReplay(data.clientId, ownerId));
+        if (!replay) throw error;
+        return replay;
+      }),
+      vehicleId
+    );
 
     await reminderTriggerService.recheckMileageReminders(ownerId, vehicleId, data.timeZone);
 

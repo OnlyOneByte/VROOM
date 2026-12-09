@@ -91,10 +91,25 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
   ): Promise<OdometerEntry> {
     return this.db.transaction(async (tx) => {
       await check(tx);
-      const [created] = await tx.insert(odometerEntries).values(data).returning();
-      if (!created) throw new Error('Odometer insert returned no row');
-      return created;
+      const [created] = await tx
+        .insert(odometerEntries)
+        .values(data)
+        .onConflictDoNothing()
+        .returning();
+      if (created) return created;
+      const existing = data.clientId && (await this.findReplay(data.clientId, data.userId));
+      if (!existing) throw new Error('Odometer insert returned no row');
+      return existing;
     });
+  }
+
+  async findReplay(clientId: string, userId: string): Promise<OdometerEntry | null> {
+    const [existing] = await this.db
+      .select()
+      .from(odometerEntries)
+      .where(and(eq(odometerEntries.clientId, clientId), eq(odometerEntries.userId, userId)))
+      .limit(1);
+    return existing ?? null;
   }
 
   async createIfClearlyInOrder(
@@ -111,6 +126,7 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
             .from(vehicles)
             .where(and(eq(vehicles.id, data.vehicleId), clearlyInOrder(check))) as never
       )
+      .onConflictDoNothing()
       .returning();
     return created ?? null;
   }

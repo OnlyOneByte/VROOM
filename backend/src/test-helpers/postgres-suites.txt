@@ -166,6 +166,7 @@ src/api/location/__tests__/location-places.test.ts
 src/api/location/__tests__/location-reverse.test.ts
 src/api/location/__tests__/location-tags.test.ts
 src/api/odometer/__tests__/create-from-trip.test.ts
+src/api/odometer/__tests__/create-replay.test.ts
 src/api/odometer/__tests__/current-odometer-dialect.test.ts
 src/api/odometer/__tests__/find-by-vehicle-paginated.test.ts
 src/api/odometer/__tests__/get-current-odometer.test.ts

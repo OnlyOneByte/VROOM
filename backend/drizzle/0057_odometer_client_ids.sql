@@ -1,0 +1,2 @@
+ALTER TABLE `odometer_entries` ADD `client_id` text;--> statement-breakpoint
+CREATE UNIQUE INDEX `odometer_user_client_idx` ON `odometer_entries` (`user_id`,`client_id`) WHERE "odometer_entries"."client_id" IS NOT NULL;
