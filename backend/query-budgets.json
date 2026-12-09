@@ -49,7 +49,7 @@
     "POST /api/v1/location/places": { "sqlite": 2, "postgres": 2, "detached": 2 },
     "POST /api/v1/location/reverse": { "sqlite": 2, "postgres": 2, "detached": 2 },
     "POST /api/v1/reminders": { "sqlite": 9, "postgres": 3, "detached": 4 },
-    "POST /api/v1/reminders/trigger": { "sqlite": 23, "postgres": 23, "detached": 4 },
+    "POST /api/v1/reminders/trigger": { "sqlite": 10, "postgres": 5, "detached": 4 },
     "POST /api/v1/insurance/:id/claims": { "sqlite": 4, "postgres": 4, "detached": 4 },
     "POST /api/v1/financing/vehicles/:vehicleId/financing": { "sqlite": 4, "postgres": 4, "detached": 4 },
     "POST /api/v1/shares": { "sqlite": 4, "postgres": 4, "detached": 4 },

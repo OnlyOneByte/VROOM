@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite';
-import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { applyMigrationsUpTo, loadMigrations } from '../../../db/__tests__/migration-helpers';
 import { openAsyncDatabase } from '../../../db/async-sqlite';
@@ -144,6 +144,25 @@ describe('record month', () => {
       split: 'category',
       sel: '2025-06',
     });
+  });
+
+  test('breaks a tie for the largest expense by id, folded or not', async () => {
+    await seedMonths();
+    const tied = await expense(CAMRY.id, 'maintenance', '2025-06-04T12:00:00Z', 30_000, {
+      description: 'Rotors',
+    });
+    await testDb.sql.run("UPDATE expenses SET id = 'a-tied' WHERE id = ?", [tied]);
+    const folded = find(await insights(), 'recordMonth')?.sentence;
+    const unfolded = spyOn(
+      AnalyticsInsightsRepository.prototype as unknown as { monthsOf: () => null },
+      'monthsOf'
+    ).mockReturnValue(null);
+    try {
+      expect(find(await insights(), 'recordMonth')?.sentence).toBe(folded);
+    } finally {
+      unfolded.mockRestore();
+    }
+    expect(folded).toContain('“Rotors”');
   });
 
   test('leaves out an archived car unless it is picked', async () => {

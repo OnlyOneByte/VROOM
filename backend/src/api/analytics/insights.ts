@@ -494,7 +494,7 @@ export class AnalyticsInsightsRepository {
       FROM (
         SELECT e.vehicle_id, e.description, e.category, e.expense_amount AS amount,
           m.column1 AS bucket,
-          ROW_NUMBER() OVER (PARTITION BY m.column1 ORDER BY e.expense_amount DESC) AS rn
+          ROW_NUMBER() OVER (PARTITION BY m.column1 ORDER BY e.expense_amount DESC, e.id) AS rn
         FROM expenses e JOIN (VALUES ${bounds}) AS m
           ON e.date >= m.column1 AND e.date < m.column2
         WHERE e.user_id = ${ctx.userId} AND e.vehicle_id IN (${ids})
@@ -518,7 +518,7 @@ export class AnalyticsInsightsRepository {
         RUNNING_CATEGORIES.map((c) => sql`${c}`),
         sql`, `
       )}) AND e.date >= ${bucket.start} AND e.date < ${bucket.end}
-      ORDER BY e.expense_amount DESC LIMIT 1
+      ORDER BY e.expense_amount DESC, e.id LIMIT 1
     `
     );
     return largest;
