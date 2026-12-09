@@ -106,9 +106,9 @@ describe('a currency change landing between a write reading the scale and saving
       });
       expect(created.status).toBe(201);
       const reminders = repos().reminders;
-      const findOverdue = reminders.findOverdue.bind(reminders);
-      const spy = spyOn(reminders, 'findOverdue').mockImplementation(async (userId, now) => {
-        const stale = await findOverdue(userId, now);
+      const findTriggerable = reminders.findTriggerable.bind(reminders);
+      const spy = spyOn(reminders, 'findTriggerable').mockImplementation(async (userId, now) => {
+        const stale = await findTriggerable(userId, now);
         const res = await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'JPY' });
         expect(res.status).toBe(200);
         return stale;

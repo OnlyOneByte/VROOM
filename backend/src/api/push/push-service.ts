@@ -128,6 +128,25 @@ async function sendToSubscription(
   }
 }
 
+function sendAll(
+  sender: PushSender,
+  subscriptions: readonly PushSubscription[],
+  payload: PushPayload,
+  summary: NotifySummary
+): Promise<unknown> {
+  return Promise.all(
+    subscriptions.map((sub) =>
+      sendToSubscription(sender, sub, payload, summary).catch((err) => {
+        summary.failed += 1;
+        logger.warn('Push notify: a single subscription failed', {
+          userId: sub.userId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      })
+    )
+  );
+}
+
 export async function notifyUser(userId: string, payload: PushPayload): Promise<NotifySummary> {
   const summary: NotifySummary = { sent: 0, pruned: 0, failed: 0 };
   const sender = activeSender;
@@ -135,17 +154,7 @@ export async function notifyUser(userId: string, payload: PushPayload): Promise<
     if (sender === webPushSender && !CONFIG.push.enabled) return summary;
 
     const subscriptions = await repos().pushSubscriptions.findByUser(userId);
-    await Promise.all(
-      subscriptions.map((sub) =>
-        sendToSubscription(sender, sub, payload, summary).catch((err) => {
-          summary.failed += 1;
-          logger.warn('Push notify: a single subscription failed', {
-            userId,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        })
-      )
-    );
+    await sendAll(sender, subscriptions, payload, summary);
   } catch (err) {
     // Log the error message only: payloads and keys must never reach logs.
     logger.warn('Push notifyUser failed (best-effort, swallowed)', {
@@ -160,6 +169,44 @@ const inFlight = new Set<Promise<NotifySummary>>();
 
 export function queuePush(userId: string, payload: PushPayload): void {
   const delivery = notifyUser(userId, payload);
+  inFlight.add(delivery);
+  void delivery.finally(() => inFlight.delete(delivery));
+}
+
+export interface PushDelivery {
+  userId: string;
+  payload: PushPayload;
+}
+
+async function notifyUsers(deliveries: readonly PushDelivery[]): Promise<NotifySummary> {
+  const summary: NotifySummary = { sent: 0, pruned: 0, failed: 0 };
+  const sender = activeSender;
+  try {
+    if (sender === webPushSender && !CONFIG.push.enabled) return summary;
+    const userIds = [...new Set(deliveries.map((d) => d.userId))];
+    const subscriptions = await repos().pushSubscriptions.findByUsers(userIds);
+    await Promise.all(
+      deliveries.map(({ userId, payload }) =>
+        sendAll(
+          sender,
+          subscriptions.filter((sub) => sub.userId === userId),
+          payload,
+          summary
+        )
+      )
+    );
+  } catch (err) {
+    logger.warn('Push notifyUser failed (best-effort, swallowed)', {
+      userIds: deliveries.map((d) => d.userId),
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+  return summary;
+}
+
+export function queuePushes(deliveries: readonly PushDelivery[]): void {
+  if (deliveries.length === 0) return;
+  const delivery = notifyUsers(deliveries);
   inFlight.add(delivery);
   void delivery.finally(() => inFlight.delete(delivery));
 }
