@@ -116,3 +116,20 @@ test('editing a split shows the vehicle picker with both of its vehicles ticked'
 	expect(screen.getByText('Vehicles *')).toBeInTheDocument();
 	expect(screen.queryByTestId('split-picker-load-error')).toBeNull();
 });
+
+test('editing a split offers only your own cars, even with a shared car you may log on', async () => {
+	vehicles.push({
+		...makeVehicle('v3', 'Prius'),
+		sharedAccess: { level: 'driver', sharedBy: 'Sam' },
+		rules: [['vehicle.expense.read,vehicle.expense.write', 'vehicle']]
+	} as Vehicle);
+	try {
+		render(ExpenseForm, { props: { expenseId: 'e1', returnTo: '/expenses' } });
+
+		await vi.waitFor(() => expect(screen.getAllByRole('checkbox')).toHaveLength(2));
+		const names = screen.getAllByRole('checkbox').map(box => box.textContent);
+		expect(names.join(' ')).not.toContain('Prius');
+	} finally {
+		vehicles.pop();
+	}
+});

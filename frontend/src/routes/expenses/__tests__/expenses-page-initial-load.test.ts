@@ -199,6 +199,27 @@ describe('/expenses initial load', () => {
 		expect(appStore.notifications.filter(n => n.type === 'error')).toHaveLength(0);
 	});
 
+	test('offline, the saved list uses your own cars, as it does online, not shared ones', async () => {
+		const storage = await import('#lib/utils/offline-storage.ts');
+		const viewing = { ...VEHICLE, id: 'v-view', sharedAccess: { level: 'viewer', sharedBy: 'Sam' } };
+		const online = render(Page);
+		await waitFor(() => expect(rowsGivenToTable()).toHaveLength(1));
+		online.unmount();
+
+		storage.setOfflineQueueOwner('u1');
+		storage.cacheVehicles([VEHICLE, viewing as Vehicle], 'u1');
+		onlineStatus.current = false;
+		getVehicles.mockRejectedValue(new TypeError('Failed to fetch'));
+		try {
+			render(Page);
+			await screen.findByText("You're offline");
+			await waitFor(() => expect(rowsGivenToTable()).toHaveLength(1));
+			expect((tableProps['vehicles'] as Vehicle[]).map(v => v.id)).toEqual(['v1']);
+		} finally {
+			storage.setOfflineQueueOwner(null);
+		}
+	});
+
 	test('coming back online reloads the list', async () => {
 		onlineStatus.current = false;
 		getVehicles.mockRejectedValueOnce(new TypeError('Failed to fetch'));
