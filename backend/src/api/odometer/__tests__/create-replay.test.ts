@@ -62,6 +62,18 @@ describe('odometer POST with a client id', () => {
     expect(await rows(vehicleId)).toBe(2);
   });
 
+  test('two identical sends at the same time save one reading and both get it back', async () => {
+    const vehicleId = await seedVehicle(ctx);
+    const [a, b] = await Promise.all([
+      post(vehicleId, reading(30_000, 'phone-1')),
+      post(vehicleId, reading(30_000, 'phone-1')),
+    ]);
+
+    expect([a.status, b.status]).toEqual([201, 201]);
+    expect(b.body.data.id).toBe(a.body.data.id);
+    expect(await rows(vehicleId)).toBe(1);
+  });
+
   test('a client id already used on another car is refused', async () => {
     const vehicleId = await seedVehicle(ctx);
     const otherId = await seedVehicle(ctx, { make: 'Honda' });
