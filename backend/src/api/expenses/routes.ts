@@ -803,8 +803,10 @@ routes.get(
 
     const scope = await resolveExpenseReadScope(vehicleId, user.id, c);
     const isSharedExport = scope.userId !== user.id;
-    const prefs = await repos().preferences.getByUserId(scope.userId);
-    const currency = prefs?.currencyUnit || 'USD';
+    const currency =
+      currencyAtCheck(c, scope.userId, vehicleId) ||
+      (await repos().preferences.getByUserId(scope.userId))?.currencyUnit ||
+      'USD';
     const scale = minorUnitScale(currency);
     const [rows, vehicles, sharedVehicles] = await Promise.all([
       repos().expenses.findAll({

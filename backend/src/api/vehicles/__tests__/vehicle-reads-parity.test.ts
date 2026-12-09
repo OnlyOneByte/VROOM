@@ -17,6 +17,7 @@ import {
 } from '../../../test-helpers/http-client';
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { AnalyticsInsightsRepository } from '../../analytics/insights';
 
 let ctx: TestApp;
 let financedCar: string;
@@ -217,6 +218,68 @@ describe('vehicle page and list reads', () => {
         }
       }
     }
+  });
+
+  test('export, insights and an archived car answer exactly as the per-part reads do', async () => {
+    const archivedCar = await seedVehicle(ctx, { nickname: 'archived' });
+    for (const [vehicleId, day, amount, mileage] of [
+      [plainCar, '2024-09-01', 60, 5800],
+      [archivedCar, '2024-09-15', 80, 1000],
+    ] as const) {
+      const fill = await ctx.authed('POST', '/api/v1/expenses', {
+        vehicleId,
+        category: 'fuel',
+        expenseAmount: amount,
+        date: `${day}T12:00:00.000Z`,
+        mileage,
+        volume: 12,
+        fuelType: 'regular',
+        description: `fill ${day}`,
+      });
+      expect(fill.status).toBe(201);
+    }
+    const archive = await ctx.authed('PUT', `/api/v1/vehicles/${archivedCar}/archive`, {});
+    expect(archive.status).toBe(200);
+    const window = 'start=1704067200&end=1735689600';
+    const paths = [
+      '/api/v1/expenses/export',
+      `/api/v1/expenses/export?vehicleId=${plainCar}`,
+      `/api/v1/expenses/export?vehicleId=${financedCar}`,
+      `/api/v1/expenses/export?vehicleId=${archivedCar}`,
+      `/api/v1/analytics/insights?${window}`,
+      `/api/v1/analytics/insights?${window}&timeZone=America/New_York`,
+      `/api/v1/analytics/insights?${window}&vehicleIds=${plainCar},${financedCar}`,
+      `/api/v1/analytics/insights?${window}&vehicleIds=${archivedCar}`,
+      `/api/v1/analytics/fuel-advanced?${RANGE}`,
+      `/api/v1/analytics/fuel-advanced?${RANGE}&vehicleId=${archivedCar}`,
+    ];
+    const read = async (request: RequestFn, path: string) => {
+      const res = await request('GET', path);
+      return { status: res.status, body: await res.text() };
+    };
+    const unfolded = () =>
+      spyOn(
+        AnalyticsInsightsRepository.prototype as unknown as { monthsOf: () => null },
+        'monthsOf'
+      ).mockReturnValue(null);
+    for (const [who, request] of [
+      ['owner', ctx.authed],
+      ['editor', editor.request],
+      ['co-owner', coOwner.request],
+    ] as [string, RequestFn][]) {
+      for (const path of paths) {
+        const fast = await read(request, path);
+        const spy = unfolded();
+        try {
+          const slow = await slowPath(() => read(request, path));
+          expect({ who, path, ...fast }).toEqual({ who, path, ...slow });
+        } finally {
+          spy.mockRestore();
+        }
+      }
+    }
+    const insights = await read(ctx.authed, `/api/v1/analytics/insights?${window}`);
+    expect(insights.body).toContain('The largest expense was “fill 2024-09-01”');
   });
 
   test('cars created in the same second keep their insertion order', async () => {
