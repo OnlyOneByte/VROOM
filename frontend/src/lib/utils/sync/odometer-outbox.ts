@@ -167,11 +167,14 @@ export async function sendReadings(): Promise<boolean> {
 			version = await send(row);
 		} catch (error) {
 			if (classifySyncFailure(error) !== 'terminal') return false;
-			const applied = await appliedAnyway(row, error).catch((lookup: unknown) =>
-				classifySyncFailure(lookup) === 'terminal' ? false : null
-			);
+			let refusal = error;
+			const applied = await appliedAnyway(row, error).catch((lookup: unknown) => {
+				if (classifySyncFailure(lookup) !== 'terminal') return null;
+				refusal = lookup;
+				return false as const;
+			});
 			if (applied === null) return false;
-			if (applied === false) announceRefusal(row, error);
+			if (applied === false) announceRefusal(row, refusal);
 			else version = applied;
 		}
 		await forget(owner, row.clientId);
@@ -242,7 +245,9 @@ function announceRefusal(row: QueuedRow, error: unknown): void {
 				: `Your change to the ${reading} wasn't saved`,
 		description: changedElsewhere
 			? 'It was changed on another device. Open it to check it, then try again.'
-			: userFacingErrorMessage(error),
+			: isChange(row) && isGone(error)
+				? 'It was deleted elsewhere.'
+				: userFacingErrorMessage(error),
 		duration: Number.POSITIVE_INFINITY
 	});
 }
