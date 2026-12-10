@@ -44,7 +44,10 @@
 			<li>Driver names, notes, and any places you type into a trip or expense</li>
 			<li>Photos of vehicles, receipts, or documents</li>
 		</ul>
-		<p>The Service does not use your device's location.</p>
+		<p>
+			The Service uses your device's location only if you turn it on in Settings. It is then saved
+			with the entry you are adding.
+		</p>
 	</section>
 
 	<section class="space-y-3 border-t pt-5">
@@ -74,7 +77,9 @@
 		<p>
 			The server keeps logs of requests (such as the page asked for and whether it worked) and of
 			errors. Sign-in codes, tokens, and secret links are removed from these logs. To limit abuse,
-			the server briefly counts requests per IP address in memory; IP addresses are not saved.
+			the server briefly counts requests per IP address in memory. Full IP addresses are not saved;
+			your sessions and account events keep a shortened IP range and the device name your browser
+			reports, shown in your list of sessions.
 		</p>
 	</section>
 
@@ -164,10 +169,11 @@
 			faster loading, and entries you make while offline until they can be sent.
 		</p>
 		<p>
-			So you can use the app offline, your browser also saves a copy of your data and the app's pages
-			on this device (in IndexedDB and the browser cache). Signing out always removes this copy. If
-			some entries have not been sent yet, you choose whether to keep them on the device or remove
-			them too. You can also remove it at any time with "Remove this device's data" in Settings.
+			So you can use the app offline, your browser also saves a copy of your data and the app's
+			pages on this device (in IndexedDB and the browser cache). Signing out always removes this
+			copy. If some entries have not been sent yet, you are usually asked whether to keep them on
+			the device or remove them too. You can also remove it at any time with "Remove this device's
+			data" in Settings.
 		</p>
 	</section>
 
@@ -204,10 +210,11 @@
 			and places are never used.
 		</p>
 		<p>
-			Nothing leaves the server. The setting is off by default, and restoring a backup never turns
-			it on. New averages are published about every 30 days, so after you opt in it can take up to
-			that long before you see any. If you turn it off, you are left out from the next daily
-			refresh.
+			Nothing leaves the server unless the operator turns on a community stats collector, which
+			receives only the combined averages and a rough count of people who opted in. The setting is
+			off by default, and restoring a backup never turns it on. New averages are published about
+			every 30 days, so after you opt in it can take up to that long before you see any. If you turn
+			it off, you are left out from the next daily refresh.
 		</p>
 	</section>
 
@@ -226,6 +233,14 @@
 			<li>S3-compatible or WebDAV storage you choose — for backup and photo storage (optional)</li>
 			<li>The AI provider you choose — for receipt reading and the assistant (optional)</li>
 			<li>Your browser maker's push service — for notifications (optional)</li>
+			<li>
+				The place-name lookup you choose, such as OpenStreetMap — it receives a location to name
+				(optional)
+			</li>
+			<li>
+				A community stats collector the operator turns on — it receives only combined averages
+				(optional)
+			</li>
 		</ul>
 		<p>
 			No other third-party services are used. There is no analytics, advertising, or tracking
