@@ -8,7 +8,7 @@
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { cachedReads, onlineStatus } from '#lib/stores/offline.svelte.ts';
-	import { odometerHistoryApi } from '#lib/services/odometer-history-api.ts';
+	import { CHART_READING_LIMIT, odometerHistoryApi } from '#lib/services/odometer-history-api.ts';
 	import { classifySyncFailure } from '#lib/utils/sync/classify-failure.ts';
 	import type { QueuedReadingChange } from '#lib/utils/sync/odometer-outbox.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
@@ -130,8 +130,12 @@
 
 	onMount(loadEntry);
 
+	let deviceCopy = '';
+	const formValues = () => JSON.stringify([String(odometer), date, note]);
+
 	$effect(() => {
-		if (offlineLoad && onlineStatus.current) untrack(loadEntry);
+		const stale = offlineLoad || (fromDevice && formValues() === deviceCopy);
+		if (stale && onlineStatus.current) untrack(loadEntry);
 	});
 
 	async function loadEntry() {
@@ -172,6 +176,7 @@
 				latest = { odometer: newest.odometer, date: toDateInputValue(newest.recordedAt) };
 			}
 		} catch (e) {
+			if (fromDevice) return;
 			if (onlineStatus.current)
 				loadError = `Couldn't load the reading. ${userFacingErrorMessage(e)}`;
 			else if (!(await loadSavedCopy())) offlineLoad = true;
@@ -182,7 +187,7 @@
 
 	async function loadSavedCopy(): Promise<boolean> {
 		const rows = await odometerHistoryApi
-			.getHistory(vehicleId, { limit: 100, offset: 0 })
+			.getHistory(vehicleId, { limit: CHART_READING_LIMIT, offset: 0 })
 			.then(response => response.data)
 			.catch(() => []);
 		const row = rows.find(r => r.source === 'manual' && r.sourceId === entryId);
@@ -196,17 +201,18 @@
 		fromDevice = true;
 		expectedUpdatedAt = row.updatedAt;
 		entryVersion = `${entryId}@${row.updatedAt}`;
+		deviceCopy = formValues();
 		entryLoaded();
 		return true;
 	}
 
-	const leave = () =>
-		gotoDynamic(returnTo).catch(() => (submitError = "It's saved. Use Back to return to the car."));
+	const leave = (message = "It's saved. Use Back to return to the car.") =>
+		gotoDynamic(returnTo).catch(() => (submitError = message));
 
 	async function saveOnDevice(
 		kind: QueuedReadingChange['kind'],
 		changes: Partial<QueuedReadingChange> = {}
-	): Promise<boolean> {
+	): Promise<boolean | string> {
 		const owner = authStore.user?.id;
 		const base = saved;
 		return (
@@ -278,20 +284,22 @@
 		}
 	}
 
-	async function refuseUnlessQueued(queued: boolean): Promise<boolean> {
-		if (queued) return true;
-		submitError = DEVICE_FULL;
+	async function refuseUnlessQueued(queued: boolean | string): Promise<boolean> {
+		if (queued === true) return true;
+		submitError = queued || DEVICE_FULL;
 		await focusFirstProblem(formElement);
 		return false;
 	}
 
+	const deleteOnDevice = async () => (await saveOnDevice('delete')) === true;
+
 	async function deleteReading(): Promise<boolean> {
-		if (!onlineStatus.current) return saveOnDevice('delete');
+		if (!onlineStatus.current) return deleteOnDevice();
 		try {
-			await odometerApi.delete(entryId);
+			await odometerApi.delete(entryId, expectedUpdatedAt);
 			return true;
 		} catch (e) {
-			if (classifySyncFailure(e) === 'transient') return saveOnDevice('delete');
+			if (classifySyncFailure(e) === 'transient') return deleteOnDevice();
 			deleteError = `Couldn't delete the reading. ${userFacingErrorMessage(e)}`;
 			return false;
 		}
@@ -308,7 +316,7 @@
 		}
 		done = true;
 		deleteDialogOpen = false;
-		await leave();
+		await leave('Use Back to return to the car.');
 	}
 </script>
 
@@ -351,7 +359,7 @@
 			{loadError}
 		</div>
 	{:else}
-		{#if fromDevice}
+		{#if fromDevice && !onlineStatus.current}
 			<Alert variant="warning" role="status" class="mb-6" data-testid="odometer-edit-saved-copy">
 				<WifiOff class="h-4 w-4" />
 				<AlertTitle>You're offline</AlertTitle>

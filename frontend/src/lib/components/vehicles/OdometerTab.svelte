@@ -40,7 +40,7 @@
 	import { formatDayLabel, unitTooltip } from '#lib/utils/chart-formatters.ts';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
-	import { odometerHistoryApi } from '#lib/services/odometer-history-api.ts';
+	import { CHART_READING_LIMIT, odometerHistoryApi } from '#lib/services/odometer-history-api.ts';
 	import { formatDate, formatNumber } from '#lib/utils/formatters.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
@@ -51,7 +51,6 @@
 	} from '#lib/types/index.ts';
 
 	const PAGE_SIZE = 20;
-	const CHART_READING_LIMIT = 100;
 	const MIN_CHART_POINTS = 2;
 
 	let {

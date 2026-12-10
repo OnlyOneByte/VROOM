@@ -65,24 +65,30 @@ export async function loadQueuedChanges(owner: string): Promise<QueuedReadingCha
 	return (await loadRows(owner)).filter(isChange);
 }
 
+const DELETE_QUEUED =
+	"This reading will be deleted when you're back online, so it can't be changed now.";
+
 export async function queueReadingChange(
 	owner: string,
 	change: Omit<QueuedReadingChange, 'clientId'>
-): Promise<boolean> {
+): Promise<boolean | string> {
+	let deleting = false;
 	try {
 		await readings(owner, rows => {
 			const same = (row: QueuedRow): row is QueuedReadingChange =>
 				isChange(row) && row.entryId === change.entryId;
-			const earlier =
-				change.kind === 'update' ? rows.filter(same).find(row => row.kind === 'update') : undefined;
+			const earlier = rows.filter(same)[0];
+			deleting = change.kind === 'update' && earlier?.kind === 'delete';
+			if (deleting) return null;
 			return [
 				...rows.filter(row => !same(row)),
-				{ ...earlier, ...change, clientId: `${change.kind}:${change.entryId}` }
+				{ ...(change.kind === 'update' && earlier), ...change, clientId: crypto.randomUUID() }
 			];
 		});
 	} catch {
 		return false;
 	}
+	if (deleting) return DELETE_QUEUED;
 	announceQueued(
 		change.kind === 'delete'
 			? "Reading will be deleted when you're back online."
@@ -156,18 +162,48 @@ export async function sendReadings(): Promise<boolean> {
 	const owner = currentOfflineQueueOwner();
 	if (!owner) return true;
 	for (const row of await loadRows(owner)) {
+		let version: string | undefined;
 		try {
-			await send(row);
+			version = await send(row);
 		} catch (error) {
 			if (classifySyncFailure(error) !== 'terminal') return false;
-			if (!(isChange(row) && row.kind === 'delete' && isGone(error))) announceRefusal(row, error);
+			const applied = await appliedAnyway(row, error).catch((lookup: unknown) =>
+				classifySyncFailure(lookup) === 'terminal' ? false : null
+			);
+			if (applied === null) return false;
+			if (applied === false) announceRefusal(row, error);
+			else version = applied;
 		}
 		await forget(owner, row.clientId);
+		if (version && isChange(row)) await moveToVersion(owner, row.entryId, version);
 	}
 	return true;
 }
 
-async function send(row: QueuedRow): Promise<void> {
+async function moveToVersion(owner: string, entryId: string, version: string): Promise<void> {
+	await readings(owner, rows =>
+		rows.map(row =>
+			isChange(row) && row.entryId === entryId ? { ...row, expectedUpdatedAt: version } : row
+		)
+	);
+}
+
+async function appliedAnyway(row: QueuedRow, error: unknown): Promise<string | undefined | false> {
+	if (!isChange(row)) return false;
+	if (row.kind === 'delete') return isGone(error) ? undefined : false;
+	if (!(error instanceof ApiError && error.code === 'ODOMETER_CHANGED')) return false;
+	const entry = await odometerApi.getEntry(row.entryId);
+	const fields = ['odometer', 'note', 'driverId', 'latE6', 'lngE6'] as const;
+	const same =
+		!!entry &&
+		new Date(entry.recordedAt).getTime() === new Date(row.recordedAt).getTime() &&
+		fields.every(
+			field => row[field] === undefined || (row[field] ?? null) === (entry[field] ?? null)
+		);
+	return same ? entry.updatedAt : false;
+}
+
+async function send(row: QueuedRow): Promise<string | undefined> {
 	if (!isChange(row)) {
 		const { vehicleId, photos, ...data } = row;
 		const entry = await odometerApi.create(vehicleId, data);
@@ -182,8 +218,11 @@ async function send(row: QueuedRow): Promise<void> {
 		expectedUpdatedAt,
 		...data
 	} = row;
-	if (kind === 'delete') await odometerApi.delete(entryId, expectedUpdatedAt);
-	else await odometerApi.update(entryId, { ...data, expectedUpdatedAt });
+	if (kind === 'delete') {
+		await odometerApi.delete(entryId, expectedUpdatedAt);
+		return;
+	}
+	return (await odometerApi.update(entryId, { ...data, expectedUpdatedAt })).updatedAt;
 }
 
 function isGone(error: unknown): boolean {
