@@ -93,13 +93,19 @@
 
 	const clientId = crypto.randomUUID();
 	const DEVICE_FULL = "Couldn't save this on the device. Try again when you're online.";
+	const loadOutbox = () => import('#lib/utils/sync/reminder-outbox.ts');
+	let outbox: ReturnType<typeof loadOutbox> | undefined;
+	onMount(() => {
+		outbox = loadOutbox();
+		outbox.catch(() => (outbox = undefined));
+	});
 
 	async function saveOnDevice(payload: ReminderPayload): Promise<boolean> {
 		const owner = authStore.user?.id;
 		const name = payload.name ?? reminder?.reminder.name ?? '';
 		const queued =
 			!!owner &&
-			(await import('#lib/utils/sync/reminder-outbox.ts')
+			(await (outbox ?? loadOutbox())
 				.then(outbox =>
 					outbox.queueReminder(
 						owner,

@@ -152,12 +152,18 @@
 
 	const DEVICE_FULL = "Couldn't save this on the device. Try again when you're online.";
 	type DeviceChange = { kind: 'delete' } | { kind: 'update'; payload: ReminderChanges };
+	const loadOutbox = () => import('#lib/utils/sync/reminder-outbox.ts');
+	let outbox: ReturnType<typeof loadOutbox> | undefined;
+	onMount(() => {
+		outbox = loadOutbox();
+		outbox.catch(() => (outbox = undefined));
+	});
 
 	async function queueOnDevice(item: ReminderWithVehicles, change: DeviceChange) {
 		const owner = authStore.user?.id;
 		const queued =
 			!!owner &&
-			(await import('#lib/utils/sync/reminder-outbox.ts')
+			(await (outbox ?? loadOutbox())
 				.then(outbox =>
 					outbox.queueReminder(owner, {
 						...change,
