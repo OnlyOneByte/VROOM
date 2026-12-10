@@ -1,7 +1,7 @@
 import { odometerApi } from '#lib/services/odometer-api.ts';
 import { updateOutbox } from '#lib/utils/offline-outbox-db.ts';
-import { noteQueuedReadings, readingsKey } from './sync-manager';
-import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+import { noteQueuedReadings, readingsKey, syncManager } from './sync-manager';
+import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 import {
 	currentOfflineQueueOwner,
 	deletePendingPhotos,
@@ -26,17 +26,80 @@ export interface QueuedReading {
 	photos?: number;
 }
 
+export interface QueuedReadingChange {
+	kind: 'update' | 'delete';
+	clientId: string;
+	entryId: string;
+	vehicleId: string;
+	expectedUpdatedAt?: string;
+	odometer: number;
+	recordedAt: string;
+	note?: string;
+	driverId?: string | null;
+	latE6?: number | null;
+	lngE6?: number | null;
+}
+
+type QueuedRow = QueuedReading | QueuedReadingChange;
+
+const isChange = (row: QueuedRow): row is QueuedReadingChange => 'kind' in row;
+
 async function readings(
 	owner: string,
-	change: (stored: QueuedReading[]) => QueuedReading[] | null
-): Promise<QueuedReading[]> {
-	const rows = await updateOutbox<QueuedReading>(readingsKey(owner), change);
+	change: (stored: QueuedRow[]) => QueuedRow[] | null
+): Promise<QueuedRow[]> {
+	const rows = await updateOutbox<QueuedRow>(readingsKey(owner), change);
 	noteQueuedReadings(rows.length);
 	return rows;
 }
 
-export function loadQueuedReadings(owner: string): Promise<QueuedReading[]> {
+function loadRows(owner: string): Promise<QueuedRow[]> {
 	return readings(owner, () => null).catch(() => []);
+}
+
+export async function loadQueuedReadings(owner: string): Promise<QueuedReading[]> {
+	return (await loadRows(owner)).filter((row): row is QueuedReading => !isChange(row));
+}
+
+export async function loadQueuedChanges(owner: string): Promise<QueuedReadingChange[]> {
+	return (await loadRows(owner)).filter(isChange);
+}
+
+const DELETE_QUEUED =
+	"This reading will be deleted when you're back online, so it can't be changed now.";
+
+export async function queueReadingChange(
+	owner: string,
+	change: Omit<QueuedReadingChange, 'clientId'>
+): Promise<boolean | string> {
+	let deleting = false;
+	try {
+		await readings(owner, rows => {
+			const same = (row: QueuedRow): row is QueuedReadingChange =>
+				isChange(row) && row.entryId === change.entryId;
+			const earlier = rows.filter(same)[0];
+			deleting = change.kind === 'update' && earlier?.kind === 'delete';
+			if (deleting) return null;
+			return [
+				...rows.filter(row => !same(row)),
+				{ ...(change.kind === 'update' && earlier), ...change, clientId: crypto.randomUUID() }
+			];
+		});
+	} catch {
+		return false;
+	}
+	if (deleting) return DELETE_QUEUED;
+	announceQueued(
+		change.kind === 'delete'
+			? "Reading will be deleted when you're back online."
+			: "Change saved on this device. It syncs when you're back online."
+	);
+	return true;
+}
+
+function announceQueued(message: string): void {
+	appStore.addNotification({ type: 'info', message });
+	syncManager.requestAutoSync();
 }
 
 const PHOTOS_FULL =
@@ -66,11 +129,12 @@ export async function queueReading(
 			...rows.filter(row => row.clientId !== reading.clientId),
 			{ ...reading, ...(photos.length > 0 && { photos: photos.length }) }
 		]);
-		return true;
 	} catch {
 		await deletePendingPhotos(reading.clientId).catch(() => undefined);
 		return false;
 	}
+	announceQueued("Reading saved on this device. It syncs when you're back online.");
+	return true;
 }
 
 async function forget(owner: string, clientId: string): Promise<void> {
@@ -97,22 +161,88 @@ async function uploadPhotos(clientId: string, entryId: string): Promise<void> {
 export async function sendReadings(): Promise<boolean> {
 	const owner = currentOfflineQueueOwner();
 	if (!owner) return true;
-	for (const reading of await loadQueuedReadings(owner)) {
-		const { vehicleId, photos, ...data } = reading;
+	for (const row of await loadRows(owner)) {
+		let version: string | undefined;
 		try {
-			const entry = await odometerApi.create(vehicleId, data);
-			if (photos) await uploadPhotos(reading.clientId, entry.id);
+			version = await send(row);
 		} catch (error) {
 			if (classifySyncFailure(error) !== 'terminal') return false;
-			appStore.addNotification({
-				type: 'error',
-				urgent: true,
-				message: `Your odometer reading of ${formatNumber(reading.odometer, 0)} from ${formatDate(reading.recordedAt)} wasn't saved`,
-				description: userFacingErrorMessage(error),
-				duration: Number.POSITIVE_INFINITY
-			});
+			const applied = await appliedAnyway(row, error).catch((lookup: unknown) =>
+				classifySyncFailure(lookup) === 'terminal' ? false : null
+			);
+			if (applied === null) return false;
+			if (applied === false) announceRefusal(row, error);
+			else version = applied;
 		}
-		await forget(owner, reading.clientId);
+		await forget(owner, row.clientId);
+		if (version && isChange(row)) await moveToVersion(owner, row.entryId, version);
 	}
 	return true;
+}
+
+async function moveToVersion(owner: string, entryId: string, version: string): Promise<void> {
+	await readings(owner, rows =>
+		rows.map(row =>
+			isChange(row) && row.entryId === entryId ? { ...row, expectedUpdatedAt: version } : row
+		)
+	);
+}
+
+async function appliedAnyway(row: QueuedRow, error: unknown): Promise<string | undefined | false> {
+	if (!isChange(row)) return false;
+	if (row.kind === 'delete') return isGone(error) ? undefined : false;
+	if (!(error instanceof ApiError && error.code === 'ODOMETER_CHANGED')) return false;
+	const entry = await odometerApi.getEntry(row.entryId);
+	const fields = ['odometer', 'note', 'driverId', 'latE6', 'lngE6'] as const;
+	const same =
+		!!entry &&
+		new Date(entry.recordedAt).getTime() === new Date(row.recordedAt).getTime() &&
+		fields.every(
+			field => row[field] === undefined || (row[field] ?? null) === (entry[field] ?? null)
+		);
+	return same ? entry.updatedAt : false;
+}
+
+async function send(row: QueuedRow): Promise<string | undefined> {
+	if (!isChange(row)) {
+		const { vehicleId, photos, ...data } = row;
+		const entry = await odometerApi.create(vehicleId, data);
+		if (photos) await uploadPhotos(row.clientId, entry.id);
+		return;
+	}
+	const {
+		kind,
+		clientId: _clientId,
+		entryId,
+		vehicleId: _vehicleId,
+		expectedUpdatedAt,
+		...data
+	} = row;
+	if (kind === 'delete') {
+		await odometerApi.delete(entryId, expectedUpdatedAt);
+		return;
+	}
+	return (await odometerApi.update(entryId, { ...data, expectedUpdatedAt })).updatedAt;
+}
+
+function isGone(error: unknown): boolean {
+	return error instanceof ApiError && error.statusCode === 404;
+}
+
+function announceRefusal(row: QueuedRow, error: unknown): void {
+	const reading = `odometer reading of ${formatNumber(row.odometer, 0)} from ${formatDate(row.recordedAt)}`;
+	const changedElsewhere = error instanceof ApiError && error.code === 'ODOMETER_CHANGED';
+	appStore.addNotification({
+		type: 'error',
+		urgent: true,
+		message: !isChange(row)
+			? `Your ${reading} wasn't saved`
+			: row.kind === 'delete'
+				? `The ${reading} wasn't deleted`
+				: `Your change to the ${reading} wasn't saved`,
+		description: changedElsewhere
+			? 'It was changed on another device. Open it to check it, then try again.'
+			: userFacingErrorMessage(error),
+		duration: Number.POSITIVE_INFINITY
+	});
 }

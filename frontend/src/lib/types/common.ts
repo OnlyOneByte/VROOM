@@ -88,4 +88,5 @@ export interface OdometerHistoryEntry {
 	source: 'expense' | 'manual';
 	sourceId: string;
 	note: string | null;
+	updatedAt?: string;
 }

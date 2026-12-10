@@ -28,6 +28,7 @@ const getChartHistory =
 const CHART_LIMIT = 100;
 
 vi.mock('#lib/services/odometer-history-api.ts', () => ({
+	CHART_READING_LIMIT: 100,
 	odometerHistoryApi: {
 		getHistory: (vehicleId: string, params: { limit: number; offset: number }) =>
 			params.limit === CHART_LIMIT && params.offset === 0
