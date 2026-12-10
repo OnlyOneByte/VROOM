@@ -86,7 +86,7 @@ export async function queueReminder(
 					: fresh;
 			return [
 				...rows.filter(row => !same(row)),
-				{ ...merged, expectedUpdatedAt: merged.expectedUpdatedAt ?? earlierVersion(earlier) }
+				{ ...merged, expectedUpdatedAt: earlierVersion(earlier) ?? merged.expectedUpdatedAt }
 			];
 		});
 	} catch {
@@ -122,6 +122,7 @@ export async function sendReminders(): Promise<boolean> {
 	const owner = currentOfflineQueueOwner();
 	if (!owner) return true;
 	for (const row of await loadQueuedReminders(owner)) {
+		if (currentOfflineQueueOwner() !== owner) return false;
 		let version: string | undefined;
 		try {
 			version = await send(row);

@@ -162,6 +162,7 @@ export async function sendReadings(): Promise<boolean> {
 	const owner = currentOfflineQueueOwner();
 	if (!owner) return true;
 	for (const row of await loadRows(owner)) {
+		if (currentOfflineQueueOwner() !== owner) return false;
 		let version: string | undefined;
 		try {
 			version = await send(row);

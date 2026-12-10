@@ -137,6 +137,23 @@ describe('queueing reminder changes on this device', () => {
 		});
 	});
 
+	it('a later edit made on a newer copy still goes against the version the first edit saw', async () => {
+		const { outbox } = await signIn('user-a');
+		await outbox.queueReminder('user-a', edit('Oil', 'v1'));
+		await outbox.queueReminder('user-a', {
+			kind: 'update',
+			reminderId: 'rem-1',
+			name: 'Oil',
+			expectedUpdatedAt: 'v3',
+			payload: { isActive: false }
+		});
+		await outbox.queueReminder('user-a', deletion('v4'));
+
+		expect(await outbox.loadQueuedReminders('user-a')).toEqual([
+			expect.objectContaining({ kind: 'delete', expectedUpdatedAt: 'v1' })
+		]);
+	});
+
 	it('a delete replaces a queued edit, and an edit after a queued delete is refused', async () => {
 		const { outbox } = await signIn('user-a');
 		await outbox.queueReminder('user-a', edit('Oil'));
@@ -168,6 +185,48 @@ describe('sending reminder changes saved on this device', () => {
 		await outbox.queueReminder('user-a', deletion('v2'));
 		await outbox.sendReminders();
 		expect(remove).toHaveBeenCalledWith('rem-1', 'v2');
+	});
+
+	it('stops sending when someone else signs in part way through', async () => {
+		const { outbox } = await signIn('user-a');
+		const storage = await import('../../offline-storage');
+		await outbox.queueReminder('user-a', edit('Oil'));
+		await outbox.queueReminder('user-a', {
+			kind: 'create',
+			clientId: 'c1',
+			name: 'Tyres',
+			payload: payload('Tyres')
+		});
+		update.mockImplementationOnce(async () => {
+			storage.setOfflineQueueOwner('user-b');
+			return serverCopy('Oil', 'v2');
+		});
+
+		expect(await outbox.sendReminders()).toBe(false);
+
+		expect(create).not.toHaveBeenCalled();
+		expect(await outbox.loadQueuedReminders('user-a')).toEqual([
+			expect.objectContaining({ kind: 'create', clientId: 'c1' })
+		]);
+	});
+
+	it('a new reminder the server refuses is dropped with a notice naming it', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReminder('user-a', {
+			kind: 'create',
+			clientId: 'c1',
+			name: 'Oil',
+			payload: payload('Oil')
+		});
+		create.mockRejectedValueOnce(new ApiError('Name is required', 400));
+
+		notify.mockClear();
+		expect(await outbox.sendReminders()).toBe(true);
+
+		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
+		expect(notify).toHaveBeenCalledWith(
+			expect.objectContaining({ type: 'error', message: expect.stringContaining('"Oil"') })
+		);
 	});
 
 	it('a network failure keeps everything for the next try, with no notice', async () => {

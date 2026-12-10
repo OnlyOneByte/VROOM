@@ -79,6 +79,23 @@ describe('sending odometer readings saved on this device', () => {
 		expect(await outbox.loadQueuedReadings('user-a')).toEqual([]);
 	});
 
+	it('stops sending when someone else signs in part way through', async () => {
+		const { outbox, storage } = await signIn('user-a');
+		await outbox.queueReading('user-a', reading('r1', 100), [], { shrink: false });
+		await outbox.queueReading('user-a', reading('r2', 200), [], { shrink: false });
+		create.mockImplementationOnce(async (vehicleId: string) => {
+			storage.setOfflineQueueOwner('user-b');
+			return { id: 'entry-r1', vehicleId };
+		});
+
+		expect(await outbox.sendReadings()).toBe(false);
+
+		expect(create).toHaveBeenCalledTimes(1);
+		expect(await outbox.loadQueuedReadings('user-a')).toEqual([
+			expect.objectContaining({ clientId: 'r2' })
+		]);
+	});
+
 	it('a queued reading is announced and asks for a sync', async () => {
 		const { outbox, notify, syncManager } = await signIn('user-a');
 		const requestAutoSync = vi.spyOn(syncManager, 'requestAutoSync');
