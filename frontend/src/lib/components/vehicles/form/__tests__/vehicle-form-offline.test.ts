@@ -4,16 +4,25 @@ import type { Vehicle } from '#lib/types/index.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { NetworkError } from '#lib/utils/error-handling.ts';
 
-const { getVehicle, getFinancing, updateVehicle, queueVehicleEdit, loadQueued, online, goto } =
-	vi.hoisted(() => ({
-		loadQueued: vi.fn(),
-		getVehicle: vi.fn(),
-		getFinancing: vi.fn(),
-		updateVehicle: vi.fn(),
-		queueVehicleEdit: vi.fn(),
-		online: { current: true },
-		goto: vi.fn(() => Promise.resolve())
-	}));
+const {
+	getVehicle,
+	getFinancing,
+	updateVehicle,
+	queueVehicleEdit,
+	loadQueued,
+	forgetQueued,
+	online,
+	goto
+} = vi.hoisted(() => ({
+	loadQueued: vi.fn(),
+	forgetQueued: vi.fn(),
+	getVehicle: vi.fn(),
+	getFinancing: vi.fn(),
+	updateVehicle: vi.fn(),
+	queueVehicleEdit: vi.fn(),
+	online: { current: true },
+	goto: vi.fn(() => Promise.resolve())
+}));
 vi.mock('$app/navigation', () => ({
 	snapshot: vi.fn(),
 	goto,
@@ -33,7 +42,8 @@ vi.mock('#lib/services/vehicle-api.ts', () => ({
 }));
 vi.mock('#lib/utils/sync/vehicle-outbox.ts', () => ({
 	queueVehicleEdit,
-	loadQueuedVehicleEdits: loadQueued
+	loadQueuedVehicleEdits: loadQueued,
+	forgetQueuedVehicleEdit: forgetQueued
 }));
 vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: { user: { id: 'user-a' } } }));
 vi.mock('#lib/stores/offline.svelte.ts', async importOriginal => ({
@@ -203,5 +213,42 @@ describe('VehicleForm edits without a connection', () => {
 		await waitFor(() => expect(messages()).toContain(NEEDS_CONNECTION));
 		expect(queueVehicleEdit).not.toHaveBeenCalled();
 		expect(goto).not.toHaveBeenCalled();
+	});
+
+	const queuedPlate = (expectedUpdatedAt: string) => [
+		{
+			clientId: 'c1',
+			vehicleId: 'veh-1',
+			name: 'Honda Civic',
+			expectedUpdatedAt,
+			payload: { licensePlate: 'OLD-1' }
+		}
+	];
+
+	test('online, an edit saved against an older version is not shown or sent again', async () => {
+		getVehicle.mockResolvedValue({
+			...EXISTING,
+			licensePlate: 'OTHER',
+			updatedAt: '2024-04-01T00:00:00.000Z'
+		});
+		updateVehicle.mockResolvedValue(EXISTING);
+		loadQueued.mockResolvedValue(queuedPlate(EXISTING.updatedAt!));
+		await openAndRename('Daily');
+		expect(screen.getByLabelText(/plate/i)).toHaveProperty('value', 'OTHER');
+		await save();
+
+		await waitFor(() => expect(updateVehicle).toHaveBeenCalledTimes(1));
+		expect(updateVehicle.mock.calls[0]?.[1]).toMatchObject({ licensePlate: 'OTHER' });
+		expect(forgetQueued).not.toHaveBeenCalled();
+	});
+
+	test('online, saving a form that showed the device edit removes that edit', async () => {
+		updateVehicle.mockResolvedValue(EXISTING);
+		loadQueued.mockResolvedValue(queuedPlate(EXISTING.updatedAt!));
+		await openAndRename('Daily');
+		await save();
+
+		await waitFor(() => expect(forgetQueued).toHaveBeenCalledWith('user-a', 'c1'));
+		expect(updateVehicle.mock.calls[0]?.[1]).toMatchObject({ licensePlate: 'OLD-1' });
 	});
 });

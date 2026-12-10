@@ -113,8 +113,22 @@
 		const rows = await (outbox ?? loadOutbox())
 			.then(module => module.loadQueuedVehicleEdits(owner))
 			.catch(() => []);
-		const queued = rows.find(row => row.vehicleId === loaded.id);
-		return queued ? ({ ...loaded, ...queued.payload } as Vehicle) : loaded;
+		const queued = rows.find(
+			row => row.vehicleId === loaded.id && row.expectedUpdatedAt === loaded.updatedAt
+		);
+		if (!queued) return loaded;
+		shownEdit = { owner, clientId: queued.clientId };
+		return { ...loaded, ...queued.payload } as Vehicle;
+	}
+
+	let shownEdit: { owner: string; clientId: string } | undefined;
+	function forgetShownEdit(): void {
+		const edit = shownEdit;
+		if (!edit) return;
+		shownEdit = undefined;
+		void (outbox ?? loadOutbox())
+			.then(module => module.forgetQueuedVehicleEdit(edit.owner, edit.clientId))
+			.catch(() => undefined);
 	}
 	let isDeleting = $state(false);
 	let showDeleteConfirm = $state(false);
@@ -708,6 +722,7 @@
 			}
 
 			if (isEditMode) {
+				forgetShownEdit();
 				appStore.updateVehicle(vehicleId!, savedVehicle);
 				appStore.addNotification({
 					type: 'success',

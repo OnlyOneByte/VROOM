@@ -70,6 +70,8 @@ async function forget(owner: string, clientId: string): Promise<void> {
 	await edits(owner, rows => rows.filter(row => row.clientId !== clientId));
 }
 
+export const forgetQueuedVehicleEdit = forget;
+
 async function moveToVersion(owner: string, vehicleId: string, version: string): Promise<void> {
 	await edits(owner, rows =>
 		rows.map(row => (row.vehicleId === vehicleId ? { ...row, expectedUpdatedAt: version } : row))
