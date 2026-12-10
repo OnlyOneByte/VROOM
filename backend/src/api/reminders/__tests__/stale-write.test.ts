@@ -131,6 +131,14 @@ describe('PUT /reminders/:id with expectedUpdatedAt', () => {
     const res = await put(row.id, { name: 'X', expectedUpdatedAt: 'yesterday' });
     expect(res.status).toBe(400);
   });
+
+  test('an unknown id is 404', async () => {
+    const res = await put('does-not-exist', {
+      name: 'X',
+      expectedUpdatedAt: new Date().toISOString(),
+    });
+    expect(res.status).toBe(404);
+  });
 });
 
 describe('DELETE /reminders/:id with expectedUpdatedAt', () => {

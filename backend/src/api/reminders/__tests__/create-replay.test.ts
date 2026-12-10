@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import {
   createTestApp,
   type DataEnvelope,
@@ -8,6 +8,7 @@ import {
 } from '../../../test-helpers/http-client';
 import { createInvitee } from '../../../test-helpers/invitee';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { logger } from '../../../utils/logger';
 
 const financial = {
   type: 'expense',
@@ -121,6 +122,58 @@ describe('reminder POST with a client id', () => {
     expect(again.status).toBe(404);
     expect(JSON.stringify(await json(again))).not.toContain('120');
     expect(await count()).toBe(1);
+  });
+
+  test('a resend the caller may no longer see is 404, even with other cars', async () => {
+    const vehicleId = await seedVehicle(ctx);
+    const otherId = await seedVehicle(ctx, { make: 'Honda' });
+    const member = await createInvitee(ctx, 'replay-member');
+    await member.acceptShare(vehicleId, 'editor');
+    await member.acceptShare(otherId, 'editor');
+    const first = await member.request(
+      'POST',
+      '/api/v1/reminders',
+      reminder([vehicleId], 'phone-1')
+    );
+    const id = (await json<DataEnvelope<{ reminder: { id: string } }>>(first)).data.reminder.id;
+    expect((await ctx.authed('PUT', `/api/v1/reminders/${id}`, financial)).status).toBe(200);
+
+    const again = await member.request('POST', '/api/v1/reminders', reminder([otherId], 'phone-1'));
+    expect(again.status).toBe(404);
+  });
+
+  test("a member's resend returns the same reminder as the first send", async () => {
+    const vehicleId = await seedVehicle(ctx);
+    const member = await createInvitee(ctx, 'replay-member');
+    await member.acceptShare(vehicleId, 'editor');
+    const body = {
+      ...reminder([vehicleId], 'phone-1'),
+      ...financial,
+      expenseCategory: 'maintenance',
+      expenseAmount: 42.5,
+    };
+    const send = async () =>
+      json<DataEnvelope<{ reminder: Record<string, unknown>; vehicleIds: string[] }>>(
+        await member.request('POST', '/api/v1/reminders', body)
+      );
+    const first = await send();
+    const again = await send();
+
+    expect(again.data).toEqual(first.data);
+    expect(again.data.reminder.userId).toBeUndefined();
+    expect(again.data.reminder.expenseAmount).toBe(42.5);
+  });
+
+  test('a resend is not logged as an error', async () => {
+    const vehicleId = await seedVehicle(ctx);
+    await post(reminder([vehicleId], 'phone-1'));
+    const errors = spyOn(logger, 'error');
+    try {
+      expect((await post(reminder([vehicleId], 'phone-1'))).status).toBe(201);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   test('reminders without a client id are each saved', async () => {

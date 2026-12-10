@@ -75,7 +75,7 @@ function assertSameRequest(
     replay.vehicleIds.length === new Set(vehicleIds).size &&
     vehicleIds.every((id) => replay.vehicleIds.includes(id));
   if (replay.reminder.createdBy !== createdBy || !sameCars) {
-    throw new ConflictError('This request was already used for a different reminder');
+    throw new ConflictError('This reminder was already saved');
   }
 }
 
@@ -491,6 +491,7 @@ routes.post(
       (await repos().preferences.writeAtScale(ownerId, scale, () =>
         repos().reminders.createWithVehicles(row, vehicleIds)
       ));
+    let renderScale = scale;
     const result = await create().catch(async (error: unknown) => {
       const replay =
         clientId &&
@@ -498,15 +499,16 @@ routes.post(
           .reminders.findReplay(clientId, ownerId)
           .catch(() => null));
       if (!replay) throw error;
-      assertSameRequest(replay, row.createdBy, vehicleIds);
       await assertMayWriteReminder(c, replay);
+      assertSameRequest(replay, row.createdBy, vehicleIds);
+      renderScale = await repos().preferences.moneyScale(ownerId);
       return replay;
     });
 
     return c.json(
       {
         success: true,
-        data: memberReminder(c, reminderWithVehiclesToApi(result, scale)),
+        data: memberReminder(c, reminderWithVehiclesToApi(result, renderScale)),
       },
       201
     );
@@ -700,9 +702,9 @@ routes.delete(
     assertReminderUnchanged(existing.reminder, expectedUpdatedAt);
 
     // clearSource must run before the delete: a dangling sourceId fails backup validation on restore.
-    await repos().expenses.clearSource('reminder', id, ownerId);
-
-    await repos().reminders.deleteOwned(id, ownerId, expectedUpdatedAt);
+    await repos().reminders.deleteOwned(id, ownerId, expectedUpdatedAt, (tx) =>
+      repos().expenses.clearSource('reminder', id, ownerId, tx)
+    );
     return c.json({ success: true, message: 'Reminder deleted successfully' });
   }
 );

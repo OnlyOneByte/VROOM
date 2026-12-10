@@ -104,6 +104,26 @@ describe('reminder delete cascade', () => {
     expect(await materializedExpenseIds(reminderId)).toHaveLength(0);
   });
 
+  test('a delete that loses a race with an edit leaves the expenses linked', async () => {
+    const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
+    const reminderId = await createOverdueExpenseReminder(vehicleId);
+    expect((await ctx.authed('POST', '/api/v1/reminders/trigger')).status).toBe(200);
+    const ids = await materializedExpenseIds(reminderId);
+    expect(ids.length).toBeGreaterThanOrEqual(1);
+    const row = (await ctx.sql.get('SELECT user_id FROM reminders WHERE id = ?', [reminderId])) as {
+      user_id: string;
+    };
+    const edited = await ctx.authed('PUT', `/api/v1/reminders/${reminderId}`, { name: 'Renamed' });
+    expect(edited.status).toBe(200);
+
+    const deletion = repos().reminders.deleteOwned(reminderId, row.user_id, new Date(0), (tx) =>
+      repos().expenses.clearSource('reminder', reminderId, row.user_id, tx)
+    );
+    await expect(deletion).rejects.toMatchObject({ code: 'REMINDER_CHANGED' });
+
+    expect(await materializedExpenseIds(reminderId)).toEqual(ids);
+  });
+
   test('a failure clearing the source link fails the delete and keeps the reminder', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
     const reminderId = await createOverdueExpenseReminder(vehicleId);

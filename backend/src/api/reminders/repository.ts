@@ -38,7 +38,12 @@ import {
   users,
   vehicles,
 } from '../../db/schema';
-import { DatabaseError, NotFoundError, ReminderChangedError } from '../../errors';
+import {
+  DatabaseError,
+  isUniqueConstraintError,
+  NotFoundError,
+  ReminderChangedError,
+} from '../../errors';
 import type { MemberRow } from '../../permissions/grants';
 import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
@@ -90,6 +95,13 @@ function linked(rows: Array<{ reminder: Reminder; vehicleIds: unknown }>): Remin
     reminder,
     vehicleIds: rawJsonValue<string[]>(vehicleIds) ?? [],
   }));
+}
+
+function logCreateFailure(error: unknown): void {
+  if (isUniqueConstraintError(error)) return;
+  logger.error('Failed to create reminder with vehicles', {
+    error: error instanceof Error ? error.message : String(error),
+  });
 }
 
 export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
@@ -363,9 +375,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
       const row = rows[0];
       return row ? { reminder: decodeAliased<Reminder>(reminders, row, 'r'), vehicleIds } : null;
     } catch (error) {
-      logger.error('Failed to create reminder with vehicles', {
-        error: error instanceof Error ? error.message : String(error),
-      });
+      logCreateFailure(error);
       throw new DatabaseError('Failed to create reminder with vehicles', error);
     }
   }
@@ -380,9 +390,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
       });
     } catch (error) {
       if (error instanceof NotFoundError) throw error;
-      logger.error('Failed to create reminder with vehicles', {
-        error: error instanceof Error ? error.message : String(error),
-      });
+      logCreateFailure(error);
       throw new DatabaseError('Failed to create reminder with vehicles', error);
     }
   }
@@ -520,14 +528,24 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
       .where(and(eq(reminders.id, id), eq(reminders.userId, userId)));
   }
 
-  async deleteOwned(id: string, userId: string, expected?: Date): Promise<void> {
-    const result = await this.db
-      .delete(reminders)
-      .where(and(eq(reminders.id, id), eq(reminders.userId, userId), this.unchangedSince(expected)))
-      .returning({ id: reminders.id });
-    if (result.length > 0) return;
-    if (!expected) throw new NotFoundError('Reminder');
-    await this.throwChangedOrGone(id, userId);
+  async deleteOwned(
+    id: string,
+    userId: string,
+    expected?: Date,
+    beforeDelete?: (tx: AsyncHandle) => Promise<unknown>
+  ): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      await beforeDelete?.(tx);
+      const result = await tx
+        .delete(reminders)
+        .where(
+          and(eq(reminders.id, id), eq(reminders.userId, userId), this.unchangedSince(expected))
+        )
+        .returning({ id: reminders.id });
+      if (result.length > 0) return;
+      if (!expected) throw new NotFoundError('Reminder');
+      await this.throwChangedOrGone(id, userId, tx);
+    });
   }
 
   private unchangedSince(expected: Date | undefined): SQL | undefined {

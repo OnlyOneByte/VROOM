@@ -573,15 +573,15 @@ routes.put(
     if (!existingVehicle) {
       throw new NotFoundError('Vehicle');
     }
-    if (expectedUpdatedAt && expectedUpdatedAt.getTime() !== existingVehicle.updatedAt?.getTime()) {
-      throw new VehicleChangedError(existingVehicle.updatedAt);
-    }
     const access = await vehicleAccess(c, id);
     if (
       !seesFinancials(access) &&
       (updateData.purchasePrice !== undefined || updateData.vin !== undefined)
     ) {
       throw new ForbiddenError('Only people who can see loan details can change the price or VIN');
+    }
+    if (expectedUpdatedAt && expectedUpdatedAt.getTime() !== existingVehicle.updatedAt?.getTime()) {
+      throw new VehicleChangedError(existingVehicle.updatedAt);
     }
 
     if (updateData.licensePlate && updateData.licensePlate !== existingVehicle.licensePlate) {
