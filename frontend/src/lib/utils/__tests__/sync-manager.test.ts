@@ -15,6 +15,7 @@ vi.mock('../offline-storage', async () => {
 		INCOMPLETE_FUEL_REASON: actual.INCOMPLETE_FUEL_REASON,
 		loadOfflineExpenses,
 		refreshOfflineQueue: async () => undefined,
+		currentOfflineQueueOwner: () => null,
 		onOfflineQueueLoaded: () => () => undefined,
 		saveOfflineExpenses: vi.fn(),
 		markExpenseAsSynced: vi.fn(),
