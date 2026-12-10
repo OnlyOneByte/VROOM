@@ -1,0 +1,139 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import type { ReminderWithVehicles } from '#lib/types/index.ts';
+import { NetworkError } from '#lib/utils/error-handling.ts';
+import { makeVehicle } from '../reminder-form/__tests__/reminder-form-fixtures.ts';
+
+const { create, update, queueReminder, online, goto } = vi.hoisted(() => ({
+	create: vi.fn(),
+	update: vi.fn(),
+	queueReminder: vi.fn(),
+	online: { current: true },
+	goto: vi.fn()
+}));
+vi.mock('#lib/services/reminder-api.ts', () => ({ reminderApi: { create, update } }));
+vi.mock('#lib/utils/sync/reminder-outbox.ts', () => ({ queueReminder }));
+vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: { user: { id: 'user-a' } } }));
+vi.mock('#lib/utils/navigation.ts', () => ({ gotoDynamic: goto }));
+vi.mock('#lib/stores/offline.svelte.ts', async importOriginal => ({
+	...(await importOriginal<typeof import('#lib/stores/offline.svelte.ts')>()),
+	onlineStatus: online
+}));
+
+const ReminderForm = (await import('../ReminderForm.svelte')).default;
+
+const existing = {
+	reminder: {
+		id: 'r1',
+		name: 'Oil change',
+		description: null,
+		type: 'notification',
+		triggerMode: 'time',
+		frequency: 'monthly',
+		intervalValue: null,
+		intervalUnit: null,
+		intervalMileage: null,
+		lastServiceOdometer: null,
+		startDate: '2026-11-01T12:00:00.000Z',
+		endDate: null,
+		expenseCategory: null,
+		expenseAmount: null,
+		expenseTags: null,
+		expenseSplitConfig: null,
+		isActive: true,
+		updatedAt: 'v1'
+	},
+	vehicleIds: ['v1']
+} as unknown as ReminderWithVehicles;
+
+function renderForm(reminder: ReminderWithVehicles | null = null) {
+	render(ReminderForm, { props: { reminder, vehicles: [makeVehicle('v1')], returnTo: '/reminders' } });
+}
+
+async function submitNew() {
+	renderForm();
+	await fireEvent.input(screen.getByLabelText('Name *'), { target: { value: 'Registration' } });
+	await fireEvent.click(await screen.findByRole('button', { name: 'Create reminder' }));
+}
+
+beforeEach(() => {
+	online.current = true;
+	create.mockResolvedValue({});
+	update.mockResolvedValue(existing);
+	queueReminder.mockResolvedValue(true);
+	goto.mockResolvedValue(undefined);
+});
+
+afterEach(() => {
+	cleanup();
+	vi.clearAllMocks();
+});
+
+describe('ReminderForm while offline', () => {
+	test('online, a new reminder is sent with a client id', async () => {
+		await submitNew();
+		await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+		expect(create.mock.calls[0]?.[0]).toMatchObject({
+			name: 'Registration',
+			clientId: expect.any(String)
+		});
+		expect(queueReminder).not.toHaveBeenCalled();
+	});
+
+	test('offline, a new reminder is saved on this device and the form closes', async () => {
+		online.current = false;
+		await submitNew();
+
+		await waitFor(() => expect(goto).toHaveBeenCalledWith('/reminders'));
+		expect(create).not.toHaveBeenCalled();
+		expect(queueReminder).toHaveBeenCalledWith(
+			'user-a',
+			expect.objectContaining({
+				kind: 'create',
+				name: 'Registration',
+				clientId: expect.any(String),
+				payload: expect.objectContaining({ name: 'Registration' })
+			})
+		);
+	});
+
+	test('a create that fails on the network is queued under the same client id', async () => {
+		create.mockRejectedValueOnce(new NetworkError(new TypeError('Failed to fetch')));
+		await submitNew();
+
+		await waitFor(() => expect(queueReminder).toHaveBeenCalledTimes(1));
+		const sentId = (create.mock.calls[0]?.[0] as { clientId: string }).clientId;
+		expect(queueReminder.mock.calls[0]?.[1]).toMatchObject({ kind: 'create', clientId: sentId });
+	});
+
+	test('an edit sends its version online, and is queued with it offline', async () => {
+		renderForm(existing);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Save changes' }));
+		await waitFor(() =>
+			expect(update).toHaveBeenCalledWith(
+				'r1',
+				expect.objectContaining({ name: 'Oil change', expectedUpdatedAt: 'v1' })
+			)
+		);
+		cleanup();
+
+		online.current = false;
+		renderForm(existing);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Save changes' }));
+		await waitFor(() =>
+			expect(queueReminder).toHaveBeenCalledWith(
+				'user-a',
+				expect.objectContaining({ kind: 'update', reminderId: 'r1', expectedUpdatedAt: 'v1' })
+			)
+		);
+	});
+
+	test('a save the device cannot hold says why and keeps the form open', async () => {
+		online.current = false;
+		queueReminder.mockResolvedValueOnce(false);
+		await submitNew();
+
+		await waitFor(() => expect(queueReminder).toHaveBeenCalled());
+		expect(goto).not.toHaveBeenCalled();
+	});
+});

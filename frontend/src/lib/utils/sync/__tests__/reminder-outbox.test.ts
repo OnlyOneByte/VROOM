@@ -1,0 +1,294 @@
+import { IDBFactory } from 'fake-indexeddb';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ReminderWithVehicles } from '#lib/types/index.ts';
+
+type LocalStorageMock = Storage & { __reset: () => void };
+const ls = window.localStorage as LocalStorageMock;
+
+const create = vi.hoisted(() => vi.fn());
+const update = vi.hoisted(() => vi.fn());
+const remove = vi.hoisted(() => vi.fn());
+const list = vi.hoisted(() => vi.fn());
+vi.mock('#lib/services/reminder-api.ts', () => ({
+	reminderApi: { create, update, delete: remove, list }
+}));
+
+const payload = (name: string) => ({
+	name,
+	description: null,
+	type: 'notification' as const,
+	triggerMode: 'time' as const,
+	intervalMileage: null,
+	frequency: 'monthly' as const,
+	intervalValue: null,
+	intervalUnit: null,
+	startDate: '2026-11-01',
+	endDate: null,
+	vehicleIds: ['vehicle-1'],
+	expenseCategory: null,
+	expenseAmount: null,
+	expenseTags: null,
+	expenseSplitConfig: null
+});
+
+function serverCopy(name: string, updatedAt: string): ReminderWithVehicles {
+	return {
+		reminder: {
+			id: 'rem-1',
+			userId: 'user-a',
+			...payload(name),
+			startDate: '2026-11-01T12:00:00.000Z',
+			isActive: true,
+			nextDueDate: '2026-12-01T12:00:00.000Z',
+			createdAt: '2026-11-01T12:00:00.000Z',
+			updatedAt
+		},
+		vehicleIds: ['vehicle-1']
+	} as unknown as ReminderWithVehicles;
+}
+
+const edit = (name: string, expectedUpdatedAt = 'v1') => ({
+	kind: 'update' as const,
+	reminderId: 'rem-1',
+	name,
+	expectedUpdatedAt,
+	payload: payload(name)
+});
+
+const deletion = (expectedUpdatedAt = 'v1') => ({
+	kind: 'delete' as const,
+	reminderId: 'rem-1',
+	name: 'Oil',
+	expectedUpdatedAt
+});
+
+async function signIn(owner: string) {
+	vi.resetModules();
+	const storage = await import('../../offline-storage');
+	storage.setOfflineQueueOwner(owner);
+	await storage.offlineQueueReady();
+	const outbox = await import('../reminder-outbox');
+	const { appStore } = await import('#lib/stores/app.svelte.ts');
+	const notify = vi.spyOn(appStore, 'addNotification');
+	const { onlineStatus } = await import('#lib/stores/offline.svelte.ts');
+	const { syncManager } = await import('../sync-manager');
+	const { ApiError } = await import('#lib/utils/error-handling.ts');
+	return { outbox, notify, onlineStatus, syncManager, ApiError };
+}
+
+const changed = (ApiError: typeof import('#lib/utils/error-handling.ts').ApiError) =>
+	new ApiError('This reminder was changed elsewhere.', 409, undefined, 'REMINDER_CHANGED');
+
+beforeEach(() => {
+	ls.__reset();
+	vi.stubGlobal('indexedDB', new IDBFactory());
+	create.mockResolvedValue({});
+	update.mockImplementation(async () => serverCopy('Oil', 'v2'));
+	remove.mockResolvedValue(undefined);
+	list.mockResolvedValue([]);
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+	vi.clearAllMocks();
+});
+
+describe('queueing reminder changes on this device', () => {
+	it('a new reminder is stored with its client id, announced, and asks for a sync', async () => {
+		const { outbox, notify, syncManager } = await signIn('user-a');
+		const requestAutoSync = vi.spyOn(syncManager, 'requestAutoSync');
+
+		expect(
+			await outbox.queueReminder('user-a', {
+				kind: 'create',
+				clientId: 'c1',
+				name: 'Oil',
+				payload: payload('Oil')
+			})
+		).toBe(true);
+
+		expect(await outbox.loadQueuedReminders('user-a')).toEqual([
+			{ kind: 'create', clientId: 'c1', name: 'Oil', payload: payload('Oil') }
+		]);
+		expect(notify).toHaveBeenCalledWith({
+			type: 'info',
+			message: "Reminder saved on this device. It syncs when you're back online."
+		});
+		expect(requestAutoSync).toHaveBeenCalledTimes(1);
+	});
+
+	it('a second edit of the same reminder is merged into the first', async () => {
+		const { outbox } = await signIn('user-a');
+		await outbox.queueReminder('user-a', edit('Oil'));
+		await outbox.queueReminder('user-a', {
+			kind: 'update',
+			reminderId: 'rem-1',
+			name: 'Oil',
+			payload: { isActive: false }
+		});
+
+		const rows = await outbox.loadQueuedReminders('user-a');
+		expect(rows).toHaveLength(1);
+		expect(rows[0]).toMatchObject({
+			kind: 'update',
+			expectedUpdatedAt: 'v1',
+			payload: { ...payload('Oil'), isActive: false }
+		});
+	});
+
+	it('a delete replaces a queued edit, and an edit after a queued delete is refused', async () => {
+		const { outbox } = await signIn('user-a');
+		await outbox.queueReminder('user-a', edit('Oil'));
+		await outbox.queueReminder('user-a', deletion());
+
+		expect(await outbox.queueReminder('user-a', edit('Tyres'))).toBe(outbox.DELETE_QUEUED);
+		const rows = await outbox.loadQueuedReminders('user-a');
+		expect(rows).toEqual([expect.objectContaining({ kind: 'delete', expectedUpdatedAt: 'v1' })]);
+	});
+});
+
+describe('sending reminder changes saved on this device', () => {
+	it('sends creates with their client id, edits and deletes with their version, then forgets them', async () => {
+		const { outbox } = await signIn('user-a');
+		await outbox.queueReminder('user-a', {
+			kind: 'create',
+			clientId: 'c1',
+			name: 'Oil',
+			payload: payload('Oil')
+		});
+		await outbox.queueReminder('user-a', edit('Oil'));
+
+		expect(await outbox.sendReminders()).toBe(true);
+
+		expect(create).toHaveBeenCalledWith({ ...payload('Oil'), clientId: 'c1' });
+		expect(update).toHaveBeenCalledWith('rem-1', { ...payload('Oil'), expectedUpdatedAt: 'v1' });
+		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
+
+		await outbox.queueReminder('user-a', deletion('v2'));
+		await outbox.sendReminders();
+		expect(remove).toHaveBeenCalledWith('rem-1', 'v2');
+	});
+
+	it('a network failure keeps everything for the next try, with no notice', async () => {
+		const { outbox, notify } = await signIn('user-a');
+		await outbox.queueReminder('user-a', edit('Oil'));
+		update.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+		notify.mockClear();
+		expect(await outbox.sendReminders()).toBe(false);
+
+		expect(await outbox.loadQueuedReminders('user-a')).toHaveLength(1);
+		expect(notify).not.toHaveBeenCalled();
+	});
+
+	it('an edit refused as changed elsewhere is dropped with a notice naming the reminder', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReminder('user-a', edit('Oil'));
+		update.mockRejectedValueOnce(changed(ApiError));
+		list.mockResolvedValueOnce([serverCopy('Brakes', 'v3')]);
+
+		notify.mockClear();
+		await outbox.sendReminders();
+
+		expect(list).toHaveBeenCalledWith(undefined, { fresh: true });
+		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
+		expect(notify).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: 'error',
+				message: 'Your change to the reminder "Oil" wasn\'t saved',
+				description: 'It was changed on another device. Open it to check it, then try again.'
+			})
+		);
+	});
+
+	it('an edit that already landed before its response was lost is not reported', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReminder('user-a', edit('Oil'));
+		await outbox.queueReminder('user-a', {
+			kind: 'delete',
+			reminderId: 'rem-2',
+			name: 'Tyres',
+			expectedUpdatedAt: 'w1'
+		});
+		update.mockRejectedValueOnce(changed(ApiError));
+		list.mockResolvedValueOnce([serverCopy('Oil', 'v2')]);
+
+		notify.mockClear();
+		await outbox.sendReminders();
+
+		expect(notify).not.toHaveBeenCalled();
+		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
+	});
+
+	it('a change queued while an edit is sending goes against the version the edit made', async () => {
+		const { outbox } = await signIn('user-a');
+		await outbox.queueReminder('user-a', edit('Oil'));
+		update.mockImplementationOnce(async () => {
+			await outbox.queueReminder('user-a', deletion('v1'));
+			return serverCopy('Oil', 'v2');
+		});
+
+		await outbox.sendReminders();
+		expect(await outbox.loadQueuedReminders('user-a')).toEqual([
+			expect.objectContaining({ kind: 'delete', expectedUpdatedAt: 'v2' })
+		]);
+		await outbox.sendReminders();
+
+		expect(remove).toHaveBeenCalledWith('rem-1', 'v2');
+	});
+
+	it('a change to a reminder deleted elsewhere says so, and a delete of one is silent', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReminder('user-a', edit('Oil'));
+		update.mockRejectedValueOnce(new ApiError('Reminder not found', 404));
+
+		notify.mockClear();
+		await outbox.sendReminders();
+		expect(notify).toHaveBeenCalledWith(
+			expect.objectContaining({ description: 'It was deleted elsewhere.' })
+		);
+
+		await outbox.queueReminder('user-a', deletion());
+		remove.mockRejectedValueOnce(new ApiError('Reminder not found', 404));
+		notify.mockClear();
+		await outbox.sendReminders();
+		expect(notify).not.toHaveBeenCalled();
+		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
+	});
+
+	it('a lookup that fails on the network keeps the edit for retry', async () => {
+		const { outbox, ApiError } = await signIn('user-a');
+		await outbox.queueReminder('user-a', edit('Oil'));
+		update.mockRejectedValueOnce(changed(ApiError));
+		list.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+		expect(await outbox.sendReminders()).toBe(false);
+		expect(await outbox.loadQueuedReminders('user-a')).toHaveLength(1);
+	});
+});
+
+describe('the sync run and queued reminders', () => {
+	it('a run that leaves a reminder change unsent is not a success', async () => {
+		const { outbox, onlineStatus, syncManager } = await signIn('user-a');
+		onlineStatus.current = true;
+		await outbox.queueReminder('user-a', edit('Oil'));
+		update.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+		const result = await syncManager.syncAll();
+
+		expect(result).toMatchObject({ success: false, remindersUnsent: true });
+		expect(await outbox.loadQueuedReminders('user-a')).toHaveLength(1);
+	});
+
+	it('a sync run sends the queued reminder changes', async () => {
+		const { outbox, onlineStatus, syncManager } = await signIn('user-a');
+		onlineStatus.current = true;
+		await outbox.queueReminder('user-a', deletion());
+
+		await syncManager.syncAll();
+
+		expect(remove).toHaveBeenCalledWith('rem-1', 'v1');
+		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
+	});
+});

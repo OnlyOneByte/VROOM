@@ -36,18 +36,26 @@ function buildReminderQuery(filters?: ReminderListFilters): string {
 }
 
 export const reminderApi = {
-	async create(data: Partial<Reminder> & { vehicleIds: string[] }): Promise<ReminderWithVehicles> {
+	async create(
+		data: Partial<Reminder> & { vehicleIds: string[]; clientId?: string }
+	): Promise<ReminderWithVehicles> {
 		return apiClient.post<ReminderWithVehicles>('/reminders', data);
 	},
 
-	async list(filters?: ReminderListFilters): Promise<ReminderWithVehicles[]> {
+	async list(
+		filters?: ReminderListFilters,
+		options?: { fresh?: boolean }
+	): Promise<ReminderWithVehicles[]> {
 		const qs = buildReminderQuery(filters);
-		return apiClient.get<ReminderWithVehicles[]>(`/reminders${qs}`);
+		const url = `/reminders${qs}`;
+		return options
+			? apiClient.get<ReminderWithVehicles[]>(url, options)
+			: apiClient.get<ReminderWithVehicles[]>(url);
 	},
 
 	async update(
 		id: string,
-		data: Partial<Reminder> & { vehicleIds?: string[] }
+		data: Partial<Reminder> & { vehicleIds?: string[]; expectedUpdatedAt?: string }
 	): Promise<ReminderWithVehicles> {
 		return apiClient.put<ReminderWithVehicles>(`/reminders/${id}`, {
 			timeZone: safeTimeZone(),
@@ -55,8 +63,11 @@ export const reminderApi = {
 		});
 	},
 
-	async delete(id: string): Promise<void> {
-		await apiClient.delete(`/reminders/${id}`);
+	async delete(id: string, expectedUpdatedAt?: string): Promise<void> {
+		const query = expectedUpdatedAt
+			? `?expectedUpdatedAt=${encodeURIComponent(expectedUpdatedAt)}`
+			: '';
+		await apiClient.delete(`/reminders/${id}${query}`);
 	},
 
 	async trigger(): Promise<TriggerResult> {

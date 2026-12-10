@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
+	import { cachedReads } from '#lib/stores/offline.svelte.ts';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import FormLayout from '#lib/components/common/form-layout.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
@@ -20,6 +21,8 @@
 	let vehicles = $state<Vehicle[] | null>(null);
 	let reminder = $state<ReminderWithVehicles | null>(null);
 	let loadError = $state<string | null>(null);
+
+	onDestroy(cachedReads.show());
 
 	async function load() {
 		loadError = null;
