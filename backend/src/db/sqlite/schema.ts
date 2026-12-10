@@ -709,6 +709,7 @@ export const reminders = sqliteTable(
     isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
     lastTriggeredAt: integer('last_triggered_at', { mode: 'timestamp' }),
     createdBy: text('created_by'),
+    clientId: text('client_id'),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
@@ -718,6 +719,9 @@ export const reminders = sqliteTable(
       table.isActive,
       table.nextDueDate
     ),
+    userClientIdx: uniqueIndex('reminders_user_client_idx')
+      .on(table.userId, table.clientId)
+      .where(sql`${table.clientId} IS NOT NULL`),
   })
 );
 

@@ -237,6 +237,7 @@ src/api/push/__tests__/push-subscription-repository.test.ts
 src/api/push/__tests__/subscribe-routes.test.ts
 src/api/push/__tests__/vapid-public-key-route.test.ts
 src/api/reminders/__tests__/create-mileage-reminder.test.ts
+src/api/reminders/__tests__/create-replay.test.ts
 src/api/reminders/__tests__/delete-reminder-cascade.test.ts
 src/api/reminders/__tests__/delete-vehicle-absolute-split.test.ts
 src/api/reminders/__tests__/mark-serviced.test.ts

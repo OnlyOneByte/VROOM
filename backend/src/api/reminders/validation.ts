@@ -246,15 +246,17 @@ function refineSplitConfig(data: ReminderRefineInput, ctx: z.RefinementCtx) {
 
 export const createReminderSchema = z.preprocess(
   withZonedPlainDates,
-  reminderBaseSchema.superRefine((data, ctx) => {
-    refineCustomFrequency(data, ctx);
-    refineIntervalBound(data, ctx);
-    refineExpenseType(data, ctx);
-    refineDateRange(data, ctx);
-    refineSplitConfig(data, ctx);
-    refineFuelSplit(data, ctx);
-    refineMileageTrigger(data, ctx);
-  })
+  reminderBaseSchema
+    .extend({ clientId: z.string().min(1).max(64).optional() })
+    .superRefine((data, ctx) => {
+      refineCustomFrequency(data, ctx);
+      refineIntervalBound(data, ctx);
+      refineExpenseType(data, ctx);
+      refineDateRange(data, ctx);
+      refineSplitConfig(data, ctx);
+      refineFuelSplit(data, ctx);
+      refineMileageTrigger(data, ctx);
+    })
 );
 
 // Zod v4 throws on .partial() after refinements, so partialize the base object first.
