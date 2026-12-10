@@ -219,6 +219,7 @@ export const SHEET_HEADERS = {
     'lastTriggeredAt',
     'createdBy',
     'timeZone',
+    'clientId',
     'createdAt',
     'updatedAt',
   ],

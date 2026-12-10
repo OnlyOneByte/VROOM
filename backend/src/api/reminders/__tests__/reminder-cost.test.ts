@@ -28,6 +28,7 @@ function reminder(overrides: Partial<Reminder> = {}): Reminder {
     isActive: true,
     lastTriggeredAt: null,
     createdBy: null,
+    clientId: null,
     timeZone: null,
     createdAt: new Date('2024-01-01T00:00:00Z'),
     updatedAt: new Date('2024-01-01T00:00:00Z'),

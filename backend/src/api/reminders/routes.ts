@@ -4,7 +4,7 @@ import { repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import type { NewReminder, Reminder } from '../../db/schema';
 import type { SplitConfig } from '../../db/types';
-import { NotFoundError, ReminderChangedError, ValidationError } from '../../errors';
+import { ConflictError, NotFoundError, ReminderChangedError, ValidationError } from '../../errors';
 import { changeTracker, rateLimiter, requireAuth } from '../../middleware';
 import {
   authorize,
@@ -64,6 +64,20 @@ function assertReminderUnchanged(existing: Reminder, expected: Date | undefined)
   if (expected && expected.getTime() !== existing.updatedAt?.getTime()) {
     throw new ReminderChangedError(existing.updatedAt);
   }
+}
+
+function replayFor(
+  replay: ReminderWithVehicles,
+  createdBy: string | null,
+  vehicleIds: string[]
+): ReminderWithVehicles {
+  const sameCars =
+    replay.vehicleIds.length === new Set(vehicleIds).size &&
+    vehicleIds.every((id) => replay.vehicleIds.includes(id));
+  if (replay.reminder.createdBy !== createdBy || !sameCars) {
+    throw new ConflictError('This request was already used for a different reminder');
+  }
+  return replay;
 }
 
 async function resolveMileageFields(
@@ -447,7 +461,7 @@ routes.post(
     const user = c.get('user');
     const data = c.req.valid('json');
 
-    const { vehicleIds, timeZone, ...reminderData } = data;
+    const { vehicleIds, timeZone, clientId, ...reminderData } = data;
     const { ownerId } = await requireReminderVehiclesWrite(c, vehicleIds);
     await assertMayWriteReminder(c, {
       reminder: { userId: ownerId, expenseCategory: reminderData.expenseCategory },
@@ -462,11 +476,12 @@ routes.post(
       ...reminderFromApi(reminderData, scale),
       userId: ownerId,
       createdBy: ownerId === user.id ? null : user.id,
+      clientId: clientId ?? null,
       timeZone: timeZone ?? 'UTC',
       nextDueDate: reminderData.triggerMode === 'mileage' ? null : reminderData.startDate,
       ...mileage,
     };
-    const result =
+    const create = async () =>
       (currency &&
         (await repos().reminders.createWithVehiclesIfCurrency(
           row,
@@ -477,6 +492,11 @@ routes.post(
       (await repos().preferences.writeAtScale(ownerId, scale, () =>
         repos().reminders.createWithVehicles(row, vehicleIds)
       ));
+    const result = await create().catch(async (error: unknown) => {
+      const replay = clientId && (await repos().reminders.findReplay(clientId, ownerId));
+      if (!replay) throw error;
+      return replayFor(replay, row.createdBy, vehicleIds);
+    });
 
     return c.json(
       {
