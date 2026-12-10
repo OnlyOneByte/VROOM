@@ -66,18 +66,17 @@ function assertReminderUnchanged(existing: Reminder, expected: Date | undefined)
   }
 }
 
-function replayFor(
+function assertSameRequest(
   replay: ReminderWithVehicles,
   createdBy: string | null,
   vehicleIds: string[]
-): ReminderWithVehicles {
+): void {
   const sameCars =
     replay.vehicleIds.length === new Set(vehicleIds).size &&
     vehicleIds.every((id) => replay.vehicleIds.includes(id));
   if (replay.reminder.createdBy !== createdBy || !sameCars) {
     throw new ConflictError('This request was already used for a different reminder');
   }
-  return replay;
 }
 
 async function resolveMileageFields(
@@ -493,9 +492,15 @@ routes.post(
         repos().reminders.createWithVehicles(row, vehicleIds)
       ));
     const result = await create().catch(async (error: unknown) => {
-      const replay = clientId && (await repos().reminders.findReplay(clientId, ownerId));
+      const replay =
+        clientId &&
+        (await repos()
+          .reminders.findReplay(clientId, ownerId)
+          .catch(() => null));
       if (!replay) throw error;
-      return replayFor(replay, row.createdBy, vehicleIds);
+      assertSameRequest(replay, row.createdBy, vehicleIds);
+      await assertMayWriteReminder(c, replay);
+      return replay;
     });
 
     return c.json(

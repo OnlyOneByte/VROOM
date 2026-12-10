@@ -6,7 +6,15 @@ import {
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
+import { createInvitee } from '../../../test-helpers/invitee';
 import { seedVehicle } from '../../../test-helpers/seed';
+
+const financial = {
+  type: 'expense',
+  actionMode: 'automatic',
+  expenseCategory: 'financial',
+  expenseAmount: 120,
+};
 
 let ctx: TestApp;
 
@@ -69,6 +77,49 @@ describe('reminder POST with a client id', () => {
 
     const reused = await post(reminder([otherId], 'phone-1'));
     expect(reused.status).toBe(409);
+    expect(await count()).toBe(1);
+  });
+
+  test('a client id already used by someone else on the same car is refused', async () => {
+    const vehicleId = await seedVehicle(ctx);
+    const member = await createInvitee(ctx, 'replay-member');
+    await member.acceptShare(vehicleId, 'editor');
+    await post(reminder([vehicleId], 'phone-1'));
+
+    const reused = await member.request(
+      'POST',
+      '/api/v1/reminders',
+      reminder([vehicleId], 'phone-1')
+    );
+    expect(reused.status).toBe(409);
+    expect(await count()).toBe(1);
+  });
+
+  test('a resend is checked against the saved reminder, not the resent body', async () => {
+    const vehicleId = await seedVehicle(ctx);
+    const member = await createInvitee(ctx, 'replay-member');
+    await member.acceptShare(vehicleId, 'editor');
+    const first = await member.request(
+      'POST',
+      '/api/v1/reminders',
+      reminder([vehicleId], 'phone-1')
+    );
+    const id = (await json<DataEnvelope<{ reminder: { id: string } }>>(first)).data.reminder.id;
+    const restricted = await member.request('POST', '/api/v1/reminders', {
+      ...reminder([vehicleId]),
+      ...financial,
+    });
+    expect(restricted.status).toBe(404);
+    const edited = await ctx.authed('PUT', `/api/v1/reminders/${id}`, financial);
+    expect(edited.status).toBe(200);
+
+    const again = await member.request(
+      'POST',
+      '/api/v1/reminders',
+      reminder([vehicleId], 'phone-1')
+    );
+    expect(again.status).toBe(404);
+    expect(JSON.stringify(await json(again))).not.toContain('120');
     expect(await count()).toBe(1);
   });
 
