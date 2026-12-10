@@ -45,6 +45,7 @@ import { CONFIG } from './config';
 import { checkDatabaseHealth } from './db/connection';
 import { createErrorResponse, NotFoundError } from './errors';
 import { activityTracker, bodyLimit, errorHandler, optionalAuth } from './middleware';
+import { QUEUED_FOR_HEADER } from './middleware/auth';
 import { globalRateLimiter, signedOutAbuseLimiter } from './middleware/rate-limit';
 import { isDeferrableCheck } from './permissions/authorize';
 import {
@@ -132,7 +133,13 @@ app.use(
     origin: CONFIG.cors.origins,
     credentials: true,
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', INSTALLED_APP_HEADER],
+    allowHeaders: [
+      'Content-Type',
+      'Authorization',
+      'Idempotency-Key',
+      INSTALLED_APP_HEADER,
+      QUEUED_FOR_HEADER,
+    ],
   })
 );
 

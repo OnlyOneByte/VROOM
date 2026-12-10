@@ -5,7 +5,7 @@ import { type AuthUser, sessionWithGrants, withPrefetchedSession } from '../api/
 import { clearSessionCookie, validateAndRefreshSession } from '../api/auth/utils';
 import { appContext } from '../app-context';
 import type { Expense, UserPreferences } from '../db/schema';
-import { AccountPendingError, AuthenticationError } from '../errors';
+import { AccountPendingError, AuthenticationError, QueuedForOtherAccountError } from '../errors';
 import { isExpenseCars, primeRequestResolver, type SnapshotCars } from '../permissions/grants';
 import type { Actor } from '../permissions/resolve';
 import { assertDemoMayUse, defersSession, markSessionGate } from '../permissions/route-guard';
@@ -17,6 +17,13 @@ declare module 'hono' {
     user: AuthUser;
     session: { id: string; expiresAt: Date };
   }
+}
+
+export const QUEUED_FOR_HEADER = 'X-Queued-For';
+
+function assertQueuedFor(c: Context, userId: string): void {
+  const queuedFor = c.req.header(QUEUED_FOR_HEADER);
+  if (queuedFor !== undefined && queuedFor !== userId) throw new QueuedForOtherAccountError();
 }
 
 const deferredSessions = new WeakMap<Context, string>();
@@ -74,6 +81,7 @@ export const requireAuth: MiddlewareHandler = markSessionGate(async (c: Context,
   c.set('session', result.session);
   c.set('user', result.user);
   if (result.actor) c.set('actor', result.actor);
+  assertQueuedFor(c, result.user.id);
   assertDemoMayUse(c);
   if (result.user.pendingApprovalAt && !PENDING_ALLOWED.has(`${c.req.method} ${c.req.path}`)) {
     throw new AccountPendingError();
@@ -104,6 +112,7 @@ export async function resolveDeferredSession(
   c.set('session', result.session);
   c.set('user', result.user);
   if (result.actor) c.set('actor', result.actor);
+  assertQueuedFor(c, result.user.id);
   assertDemoMayUse(c);
   const limited = await globalRateLimiter(c, async () => {});
   if (limited) return limited;

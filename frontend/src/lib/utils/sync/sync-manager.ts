@@ -42,7 +42,7 @@ import {
 	userFacingErrorMessage
 } from '#lib/utils/error-handling.ts';
 import { classifySyncFailure, type SyncFailureKind } from './classify-failure';
-import { apiClient } from '#lib/services/api-client.ts';
+import { apiClient, queueHeaders } from '#lib/services/api-client.ts';
 import { expenseApi } from '#lib/services/expense-api.ts';
 import { userTimeZone } from '#lib/services/analytics-api.ts';
 import { fromBackendExpense } from '#lib/services/api-transformer.ts';
@@ -182,6 +182,20 @@ export function noteQueuedReadings(count: number): void {
 	queuedReadings = count;
 }
 
+const QUEUED_FOR = 'X-Queued-For';
+let queuedSends = 0;
+
+async function asQueueOwner<T>(send: () => Promise<T>): Promise<T> {
+	const owner = currentOfflineQueueOwner();
+	queuedSends++;
+	if (owner) queueHeaders[QUEUED_FOR] = owner;
+	try {
+		return await send();
+	} finally {
+		if (--queuedSends === 0) delete queueHeaders[QUEUED_FOR];
+	}
+}
+
 class SyncManager {
 	private retryCount = new Map<string, number>();
 	private photoUploads = new Map<string, Promise<void>>();
@@ -206,11 +220,14 @@ class SyncManager {
 		try {
 			await refreshOfflineQueue();
 			const pendingExpenses = options.skipConflicted ? retryableExpenses() : getPendingExpenses();
-			const result = await this.syncExpenses(pendingExpenses);
-			await this.syncChanges(result, options.skipConflicted ?? false);
-			if (queuedReadings > 0 && !(await (await import('./odometer-outbox')).sendReadings())) {
-				result.readingsUnsent = true;
-			}
+			const result = await asQueueOwner(async () => {
+				const sent = await this.syncExpenses(pendingExpenses);
+				await this.syncChanges(sent, options.skipConflicted ?? false);
+				if (queuedReadings > 0 && !(await (await import('./odometer-outbox')).sendReadings())) {
+					sent.readingsUnsent = true;
+				}
+				return sent;
+			});
 			result.success =
 				result.failed === 0 && !result.readingsUnsent && result.conflicts.length === 0;
 
@@ -464,7 +481,7 @@ class SyncManager {
 		if (!getPendingExpenses().some(e => e.id === expense.id)) return;
 
 		try {
-			const result = await this.sendCreate(expense);
+			const result = await asQueueOwner(() => this.sendCreate(expense));
 			if (result.success) {
 				await markExpenseAsSynced(expense.id, result.serverId, {
 					expense,
