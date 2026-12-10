@@ -98,17 +98,24 @@
 			outbox.catch(() => (outbox = undefined));
 		});
 	}
-	const NEEDS_CONNECTION = 'Changes to financing or units need a connection. Try again when online.';
+	const NEEDS_CONNECTION =
+		'Changes to financing or units need a connection. Try again when online.';
 	const DEVICE_FULL = "Couldn't save this on the device. Try again when you're online.";
 	let savedFinancing = '';
 	const financingNow = () => JSON.stringify([ownershipType, $state.snapshot(financingForm)]);
-	const needsConnection = () =>
-		financingNow() !== savedFinancing ||
-		(['distanceUnit', 'volumeUnit', 'chargeUnit'] as const).some(
-			key =>
-				!!vehicle?.unitPreferences &&
-				vehicle.unitPreferences[key] !== { distanceUnit, volumeUnit, chargeUnit }[key]
-		);
+	let savedUnits = '';
+	const unitsNow = () => JSON.stringify([distanceUnit, volumeUnit, chargeUnit]);
+	const needsConnection = () => financingNow() !== savedFinancing || unitsNow() !== savedUnits;
+
+	async function withQueuedEdit(loaded: Vehicle): Promise<Vehicle> {
+		const owner = authStore.user?.id;
+		if (!owner) return loaded;
+		const rows = await (outbox ?? loadOutbox())
+			.then(module => module.loadQueuedVehicleEdits(owner))
+			.catch(() => []);
+		const queued = rows.find(row => row.vehicleId === loaded.id);
+		return queued ? ({ ...loaded, ...queued.payload } as Vehicle) : loaded;
+	}
 	let isDeleting = $state(false);
 	let showDeleteConfirm = $state(false);
 	let showPayoffConfirm = $state(false);
@@ -336,7 +343,7 @@
 		isLoading = true;
 		loadError = null;
 		try {
-			vehicle = await vehicleApi.getVehicle(vehicleId!);
+			vehicle = await withQueuedEdit(await vehicleApi.getVehicle(vehicleId!));
 			void loadTodayReading(vehicleId!, vehicle.initialMileage ?? null);
 
 			const financingData = await vehicleApi.getFinancing(vehicleId!);
@@ -409,6 +416,7 @@
 			};
 		}
 		savedFinancing = financingNow();
+		savedUnits = unitsNow();
 	}
 
 	function validateVehicleForm(): boolean {

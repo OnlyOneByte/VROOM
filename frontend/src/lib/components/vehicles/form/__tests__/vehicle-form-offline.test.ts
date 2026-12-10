@@ -4,16 +4,16 @@ import type { Vehicle } from '#lib/types/index.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { NetworkError } from '#lib/utils/error-handling.ts';
 
-const { getVehicle, getFinancing, updateVehicle, queueVehicleEdit, online, goto } = vi.hoisted(
-	() => ({
+const { getVehicle, getFinancing, updateVehicle, queueVehicleEdit, loadQueued, online, goto } =
+	vi.hoisted(() => ({
+		loadQueued: vi.fn(),
 		getVehicle: vi.fn(),
 		getFinancing: vi.fn(),
 		updateVehicle: vi.fn(),
 		queueVehicleEdit: vi.fn(),
 		online: { current: true },
 		goto: vi.fn(() => Promise.resolve())
-	})
-);
+	}));
 vi.mock('$app/navigation', () => ({
 	snapshot: vi.fn(),
 	goto,
@@ -31,7 +31,10 @@ vi.mock('#lib/services/vehicle-api.ts', () => ({
 		payOffFinancing: vi.fn()
 	}
 }));
-vi.mock('#lib/utils/sync/vehicle-outbox.ts', () => ({ queueVehicleEdit }));
+vi.mock('#lib/utils/sync/vehicle-outbox.ts', () => ({
+	queueVehicleEdit,
+	loadQueuedVehicleEdits: loadQueued
+}));
 vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: { user: { id: 'user-a' } } }));
 vi.mock('#lib/stores/offline.svelte.ts', async importOriginal => ({
 	...(await importOriginal<typeof import('#lib/stores/offline.svelte.ts')>()),
@@ -62,6 +65,16 @@ async function openAndRename(nickname: string): Promise<void> {
 	await fireEvent.input(screen.getByLabelText(/nickname/i), { target: { value: nickname } });
 }
 
+async function choose(id: string, name: string): Promise<void> {
+	const trigger = document.getElementById(id);
+	if (!trigger) throw new Error(`no select #${id}`);
+	await fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
+	await fireEvent.pointerUp(trigger, { button: 0, pointerType: 'mouse' });
+	const option = await screen.findByRole('option', { name });
+	await fireEvent.pointerUp(option, { button: 0, pointerType: 'mouse' });
+	await fireEvent.click(option);
+}
+
 const save = () => fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
 const messages = () => appStore.notifications.map(n => n.message);
 
@@ -71,6 +84,7 @@ beforeEach(() => {
 	getVehicle.mockResolvedValue(EXISTING);
 	getFinancing.mockResolvedValue(null);
 	queueVehicleEdit.mockResolvedValue(true);
+	loadQueued.mockResolvedValue([]);
 	appStore.clearNotifications();
 	appStore.setVehicles([EXISTING]);
 });
@@ -138,8 +152,56 @@ describe('VehicleForm edits without a connection', () => {
 		await save();
 
 		await waitFor(() =>
-			expect(messages()).toContain("Couldn't save this on the device. Try again when you're online.")
+			expect(messages()).toContain(
+				"Couldn't save this on the device. Try again when you're online."
+			)
 		);
+		expect(goto).not.toHaveBeenCalled();
+	});
+
+	test('a form reopened offline starts from the edit already saved on the device', async () => {
+		loadQueued.mockResolvedValue([
+			{
+				clientId: 'c1',
+				vehicleId: 'veh-1',
+				name: 'Honda Civic',
+				expectedUpdatedAt: EXISTING.updatedAt,
+				payload: { licensePlate: 'NEW-1' }
+			}
+		]);
+		await openAndRename('Daily');
+		expect(screen.getByLabelText(/plate/i)).toHaveProperty('value', 'NEW-1');
+		online.current = false;
+		await save();
+
+		await waitFor(() => expect(queueVehicleEdit).toHaveBeenCalledTimes(1));
+		expect(queueVehicleEdit.mock.calls[0]?.[1].payload).toMatchObject({
+			licensePlate: 'NEW-1',
+			nickname: 'Daily'
+		});
+	});
+
+	test('offline, a unit change is refused even for a car with no saved units', async () => {
+		getVehicle.mockResolvedValue({ ...EXISTING, unitPreferences: undefined });
+		await openAndRename('Daily');
+		await fireEvent.click(screen.getByRole('button', { name: 'Change units' }));
+		await choose('distanceUnit', 'Kilometers');
+		online.current = false;
+		await save();
+
+		await waitFor(() => expect(messages()).toContain(NEEDS_CONNECTION));
+		expect(queueVehicleEdit).not.toHaveBeenCalled();
+	});
+
+	test('a unit change that loses the connection part way is not saved on the device', async () => {
+		updateVehicle.mockRejectedValueOnce(new NetworkError(new TypeError('Failed to fetch')));
+		await openAndRename('Daily');
+		await fireEvent.click(screen.getByRole('button', { name: 'Change units' }));
+		await choose('distanceUnit', 'Kilometers');
+		await save();
+
+		await waitFor(() => expect(messages()).toContain(NEEDS_CONNECTION));
+		expect(queueVehicleEdit).not.toHaveBeenCalled();
 		expect(goto).not.toHaveBeenCalled();
 	});
 });

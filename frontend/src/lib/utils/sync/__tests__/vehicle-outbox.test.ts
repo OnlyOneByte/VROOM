@@ -141,6 +141,42 @@ describe('sending vehicle edits saved on this device', () => {
 		expect(await outbox.loadQueuedVehicleEdits('user-a')).toEqual([]);
 	});
 
+	it('a landed edit is recognised when dates are written differently and empty fields are missing', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueVehicleEdit('user-a', {
+			...edit('Daily'),
+			payload: { nickname: 'Daily', vin: null, purchaseDate: '2024-05-01T12:00:00Z' }
+		});
+		updateVehicle.mockRejectedValueOnce(changed(ApiError));
+		getVehicle.mockResolvedValueOnce({
+			...serverCopy('Daily', 'v2'),
+			purchaseDate: '2024-05-01T12:00:00.000Z'
+		});
+
+		notify.mockClear();
+		await outbox.sendVehicleEdits();
+
+		expect(notify).not.toHaveBeenCalled();
+	});
+
+	it('an edit whose date did not land is reported', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueVehicleEdit('user-a', {
+			...edit('Daily'),
+			payload: { nickname: 'Daily', purchaseDate: '2024-05-01T12:00:00Z' }
+		});
+		updateVehicle.mockRejectedValueOnce(changed(ApiError));
+		getVehicle.mockResolvedValueOnce({
+			...serverCopy('Daily', 'v2'),
+			purchaseDate: '2024-06-01T12:00:00.000Z'
+		});
+
+		notify.mockClear();
+		await outbox.sendVehicleEdits();
+
+		expect(notify).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }));
+	});
+
 	it('an edit to a car deleted elsewhere says so', async () => {
 		const { outbox, notify, ApiError } = await signIn('user-a');
 		await outbox.queueVehicleEdit('user-a', edit('Daily'));
