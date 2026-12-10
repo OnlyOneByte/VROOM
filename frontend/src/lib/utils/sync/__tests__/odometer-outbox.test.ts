@@ -92,6 +92,7 @@ describe('sending odometer readings saved on this device', () => {
 
 		expect(create).toHaveBeenCalledTimes(1);
 		expect(await outbox.loadQueuedReadings('user-a')).toEqual([
+			expect.objectContaining({ clientId: 'r1' }),
 			expect.objectContaining({ clientId: 'r2' })
 		]);
 	});

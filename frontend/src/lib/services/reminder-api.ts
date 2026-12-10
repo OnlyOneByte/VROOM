@@ -46,11 +46,10 @@ export const reminderApi = {
 		filters?: ReminderListFilters,
 		options?: { fresh?: boolean }
 	): Promise<ReminderWithVehicles[]> {
-		const qs = buildReminderQuery(filters);
-		const url = `/reminders${qs}`;
-		return options
-			? apiClient.get<ReminderWithVehicles[]>(url, options)
-			: apiClient.get<ReminderWithVehicles[]>(url);
+		return apiClient.get<ReminderWithVehicles[]>(
+			`/reminders${buildReminderQuery(filters)}`,
+			options
+		);
 	},
 
 	async update(
@@ -64,10 +63,7 @@ export const reminderApi = {
 	},
 
 	async delete(id: string, expectedUpdatedAt?: string): Promise<void> {
-		const query = expectedUpdatedAt
-			? `?expectedUpdatedAt=${encodeURIComponent(expectedUpdatedAt)}`
-			: '';
-		await apiClient.delete(`/reminders/${id}${query}`);
+		await apiClient.delete(`/reminders/${id}${buildQueryString({ expectedUpdatedAt })}`);
 	},
 
 	async trigger(): Promise<TriggerResult> {

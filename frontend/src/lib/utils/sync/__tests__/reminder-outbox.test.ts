@@ -206,8 +206,26 @@ describe('sending reminder changes saved on this device', () => {
 
 		expect(create).not.toHaveBeenCalled();
 		expect(await outbox.loadQueuedReminders('user-a')).toEqual([
+			expect.objectContaining({ kind: 'update' }),
 			expect.objectContaining({ kind: 'create', clientId: 'c1' })
 		]);
+	});
+
+	it('a refusal that arrives after someone else signed in is kept, not looked up', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		const storage = await import('../../offline-storage');
+		await outbox.queueReminder('user-a', edit('Oil'));
+		update.mockImplementationOnce(async () => {
+			storage.setOfflineQueueOwner('user-b');
+			throw changed(ApiError);
+		});
+
+		notify.mockClear();
+		expect(await outbox.sendReminders()).toBe(false);
+
+		expect(list).not.toHaveBeenCalled();
+		expect(notify).not.toHaveBeenCalled();
+		expect(await outbox.loadQueuedReminders('user-a')).toHaveLength(1);
 	});
 
 	it('a new reminder the server refuses is dropped with a notice naming it', async () => {

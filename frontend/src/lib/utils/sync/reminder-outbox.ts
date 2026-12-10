@@ -121,23 +121,25 @@ const GONE = 'gone';
 export async function sendReminders(): Promise<boolean> {
 	const owner = currentOfflineQueueOwner();
 	if (!owner) return true;
+	const switched = () => currentOfflineQueueOwner() !== owner;
 	for (const row of await loadQueuedReminders(owner)) {
-		if (currentOfflineQueueOwner() !== owner) return false;
+		if (switched()) return false;
 		let version: string | undefined;
 		try {
 			version = await send(row);
 		} catch (error) {
-			if (classifySyncFailure(error) !== 'terminal') return false;
+			if (switched() || classifySyncFailure(error) !== 'terminal') return false;
 			let refusal = error;
 			const applied = await appliedAnyway(row, error).catch((lookup: unknown) => {
 				if (classifySyncFailure(lookup) !== 'terminal') return null;
 				refusal = lookup;
 				return false as const;
 			});
-			if (applied === null) return false;
+			if (applied === null || switched()) return false;
 			if (applied === false || applied === GONE) announceRefusal(row, refusal, applied === GONE);
 			else version = applied;
 		}
+		if (switched()) return false;
 		await forget(owner, row.clientId);
 		if (version && row.kind === 'update') await moveToVersion(owner, row.reminderId, version);
 	}
