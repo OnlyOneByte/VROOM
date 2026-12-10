@@ -205,6 +205,16 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     return { reminder, vehicleIds };
   }
 
+  async findReplay(clientId: string, userId: string): Promise<ReminderWithVehicles | null> {
+    const [reminder] = await this.db
+      .select()
+      .from(reminders)
+      .where(and(eq(reminders.clientId, clientId), eq(reminders.userId, userId)))
+      .limit(1);
+    if (!reminder) return null;
+    return { reminder, vehicleIds: await this.getVehicleIds(this.db, reminder.id) };
+  }
+
   async findDueOnlyOn(vehicleId: string, dueBy: Date): Promise<Reminder[]> {
     const otherLiveCar = sql`exists (select 1 from ${reminderVehicles} inner join ${vehicles} on ${eq(vehicles.id, reminderVehicles.vehicleId)} where ${and(eq(reminderVehicles.reminderId, reminders.id), ne(vehicles.id, vehicleId), isNull(vehicles.archivedAt))})`;
     const rows = await this.db
