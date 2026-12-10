@@ -96,7 +96,7 @@ describe('VehicleForm edits without a connection', () => {
 	});
 
 	test('a save that loses the connection part way is saved on the device', async () => {
-		updateVehicle.mockRejectedValueOnce(new NetworkError());
+		updateVehicle.mockRejectedValueOnce(new NetworkError(new TypeError('Failed to fetch')));
 		await openAndRename('Daily');
 		await save();
 
