@@ -139,6 +139,14 @@ describe('reminderApi — CRUD + trigger + mark-serviced wiring', () => {
 		expect(mockDelete).toHaveBeenCalledWith('/reminders/r1');
 	});
 
+	it('delete sends the version it was loaded with, encoded', async () => {
+		mockDelete.mockResolvedValueOnce(undefined);
+		await reminderApi.delete('r1', '2026-12-10T10:00:00.000Z');
+		expect(mockDelete).toHaveBeenCalledWith(
+			'/reminders/r1?expectedUpdatedAt=2026-12-10T10%3A00%3A00.000Z'
+		);
+	});
+
 	it('trigger POSTs /reminders/trigger', async () => {
 		mockPost.mockResolvedValueOnce({ createdExpenses: [], notifications: [], skipped: [] });
 		await reminderApi.trigger();
@@ -183,31 +191,31 @@ describe('reminderApi.list — buildReminderQuery filter construction', () => {
 	it('no filters → bare /reminders (no query string)', async () => {
 		mockGet.mockResolvedValueOnce([]);
 		await reminderApi.list();
-		expect(mockGet).toHaveBeenCalledWith('/reminders');
+		expect(mockGet).toHaveBeenCalledWith('/reminders', undefined);
 	});
 
 	it('empty filters object → still bare (no keys set)', async () => {
 		mockGet.mockResolvedValueOnce([]);
 		await reminderApi.list({});
-		expect(mockGet).toHaveBeenCalledWith('/reminders');
+		expect(mockGet).toHaveBeenCalledWith('/reminders', undefined);
 	});
 
 	it('vehicleId + type are appended as query params', async () => {
 		mockGet.mockResolvedValueOnce([]);
 		await reminderApi.list({ vehicleId: 'v1', type: 'expense' });
-		expect(mockGet).toHaveBeenCalledWith('/reminders?vehicleId=v1&type=expense');
+		expect(mockGet).toHaveBeenCalledWith('/reminders?vehicleId=v1&type=expense', undefined);
 	});
 
 	it('isActive=false MUST survive (the !== undefined edge, not a truthiness check)', async () => {
 		mockGet.mockResolvedValueOnce([]);
 		await reminderApi.list({ isActive: false });
-		expect(mockGet).toHaveBeenCalledWith('/reminders?isActive=false');
+		expect(mockGet).toHaveBeenCalledWith('/reminders?isActive=false', undefined);
 	});
 
 	it('isActive=true is serialized as the string "true"', async () => {
 		mockGet.mockResolvedValueOnce([]);
 		await reminderApi.list({ isActive: true });
-		expect(mockGet).toHaveBeenCalledWith('/reminders?isActive=true');
+		expect(mockGet).toHaveBeenCalledWith('/reminders?isActive=true', undefined);
 	});
 });
 

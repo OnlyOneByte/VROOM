@@ -16,7 +16,9 @@
 	import { focusFirstProblem } from '#lib/utils/focus.ts';
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
 	import type { ReminderWithVehicles, Vehicle } from '#lib/types/index.ts';
-	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { NetworkError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
+	import type { ReminderPayload } from './reminder-form/reminder-form-payload';
 	import { ReminderFormState } from './reminder-form/reminder-form-state.svelte';
 	import { draftPresetFromQuery } from './reminder-form/reminder-form-model';
 	import {
@@ -89,6 +91,65 @@
 		void gotoDynamic(returnTo);
 	}
 
+	const clientId = crypto.randomUUID();
+	const DEVICE_FULL = "Couldn't save this on the device. Try again when you're online.";
+	const loadOutbox = () => import('#lib/utils/sync/reminder-outbox.ts');
+	let outbox: ReturnType<typeof loadOutbox> | undefined;
+	onMount(() => {
+		outbox = loadOutbox();
+		outbox.catch(() => (outbox = undefined));
+	});
+
+	async function saveOnDevice(payload: ReminderPayload): Promise<boolean> {
+		const owner = authStore.user?.id;
+		const name = payload.name ?? reminder?.reminder.name ?? '';
+		const queued =
+			!!owner &&
+			(await (outbox ?? loadOutbox())
+				.then(outbox =>
+					outbox.queueReminder(
+						owner,
+						reminder
+							? {
+									kind: 'update',
+									reminderId: reminder.reminder.id,
+									name,
+									expectedUpdatedAt: reminder.reminder.updatedAt,
+									payload
+								}
+							: { kind: 'create', clientId, name, payload }
+					)
+				)
+				.catch(() => false));
+		if (queued === true) return true;
+		appStore.addNotification({ type: 'error', message: queued || DEVICE_FULL });
+		return false;
+	}
+
+	async function saveOnline(payload: ReminderPayload): Promise<void> {
+		if (reminder) {
+			await reminderApi.update(reminder.reminder.id, {
+				...payload,
+				expectedUpdatedAt: reminder.reminder.updatedAt
+			});
+			appStore.addNotification({ type: 'success', message: 'Reminder updated' });
+		} else {
+			await reminderApi.create({ ...payload, clientId });
+			appStore.addNotification({ type: 'success', message: 'Reminder created' });
+		}
+	}
+
+	async function save(payload: ReminderPayload): Promise<boolean> {
+		if (!onlineStatus.current) return saveOnDevice(payload);
+		try {
+			await saveOnline(payload);
+			return true;
+		} catch (error) {
+			if (error instanceof NetworkError) return saveOnDevice(payload);
+			throw error;
+		}
+	}
+
 	async function handleSubmit() {
 		if (demo) return;
 		if (!form.validate()) {
@@ -98,15 +159,7 @@
 		form.isSubmitting = true;
 		let saved = false;
 		try {
-			const payload = form.toPayload();
-			if (reminder) {
-				await reminderApi.update(reminder.reminder.id, payload);
-				appStore.addNotification({ type: 'success', message: 'Reminder updated' });
-			} else {
-				await reminderApi.create(payload);
-				appStore.addNotification({ type: 'success', message: 'Reminder created' });
-			}
-			saved = true;
+			saved = await save(form.toPayload());
 		} catch (error) {
 			if (import.meta.env.DEV) console.error('Failed to save reminder:', error);
 			const fieldErrors = serverFieldErrors(error);
