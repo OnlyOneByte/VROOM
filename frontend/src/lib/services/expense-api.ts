@@ -11,7 +11,7 @@ import type {
 } from '#lib/types/index.ts';
 import type { DetectedImportFormat, ImportFormatList } from '#lib/types/import-mapping.ts';
 import { fromBackendExpense, toBackendExpense, type ExpenseInput } from './api-transformer';
-import { apiClient } from './api-client';
+import { apiClient, type ApiOptions } from './api-client';
 import { buildQueryString } from './api-utils';
 import { entityPhotos } from './photo-api';
 import { userTimeZone } from './analytics-api';
@@ -243,8 +243,13 @@ export const expenseApi = {
 		return entityPhotos(entityType, entityId).list(params);
 	},
 
-	uploadPhoto(entityType: PhotoSectionEntityType, entityId: string, file: File): Promise<Photo> {
-		return entityPhotos(entityType, entityId).upload(file);
+	uploadPhoto(
+		entityType: PhotoSectionEntityType,
+		entityId: string,
+		file: File,
+		options?: ApiOptions
+	): Promise<Photo> {
+		return entityPhotos(entityType, entityId).upload(file, options);
 	},
 
 	deletePhoto(

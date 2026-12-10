@@ -124,6 +124,19 @@ export class ReminderChangedError extends AppError {
   }
 }
 
+export class QueuedForOtherAccountError extends AppError {
+  constructor() {
+    super(
+      'These changes were saved for a different account. Sign in to that account to send them.',
+      412
+    );
+  }
+
+  override get code(): string {
+    return 'QUEUED_FOR_OTHER_ACCOUNT';
+  }
+}
+
 export class VehicleChangedError extends AppError {
   constructor(currentUpdatedAt: Date | null) {
     super(

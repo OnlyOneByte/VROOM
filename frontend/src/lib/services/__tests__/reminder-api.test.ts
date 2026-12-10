@@ -119,31 +119,34 @@ describe('reminderApi — CRUD + trigger + mark-serviced wiring', () => {
 		vi.clearAllMocks();
 	});
 
+	const as = { headers: { 'X-Queued-For': 'user-a' } };
+
 	it('create POSTs /reminders with the body', async () => {
 		mockPost.mockResolvedValueOnce({ reminder: { id: 'r1' }, vehicleIds: ['v1'] });
 		const body = { title: 'Oil change', vehicleIds: ['v1'] };
-		await reminderApi.create(body);
-		expect(mockPost).toHaveBeenCalledWith('/reminders', body);
+		await reminderApi.create(body, as);
+		expect(mockPost).toHaveBeenCalledWith('/reminders', body, as);
 	});
 
 	it('update PUTs the id path with the body and the user time zone', async () => {
 		mockPut.mockResolvedValueOnce({ reminder: { id: 'r1' }, vehicleIds: ['v2'] });
 		const body = { title: 'New', vehicleIds: ['v2'] };
-		await reminderApi.update('r1', body);
-		expect(mockPut).toHaveBeenCalledWith('/reminders/r1', { ...body, timeZone: ZONE });
+		await reminderApi.update('r1', body, as);
+		expect(mockPut).toHaveBeenCalledWith('/reminders/r1', { ...body, timeZone: ZONE }, as);
 	});
 
 	it('delete DELETEs the id path', async () => {
 		mockDelete.mockResolvedValueOnce(undefined);
-		await reminderApi.delete('r1');
-		expect(mockDelete).toHaveBeenCalledWith('/reminders/r1');
+		await reminderApi.delete('r1', undefined, as);
+		expect(mockDelete).toHaveBeenCalledWith('/reminders/r1', as);
 	});
 
 	it('delete sends the version it was loaded with, encoded', async () => {
 		mockDelete.mockResolvedValueOnce(undefined);
 		await reminderApi.delete('r1', '2026-12-10T10:00:00.000Z');
 		expect(mockDelete).toHaveBeenCalledWith(
-			'/reminders/r1?expectedUpdatedAt=2026-12-10T10%3A00%3A00.000Z'
+			'/reminders/r1?expectedUpdatedAt=2026-12-10T10%3A00%3A00.000Z',
+			undefined
 		);
 	});
 

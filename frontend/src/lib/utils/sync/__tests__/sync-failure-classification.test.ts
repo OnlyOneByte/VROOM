@@ -99,6 +99,7 @@ describe('classifySyncFailure', () => {
 		expect(
 			classifySyncFailure(new ApiError('provider token rejected', 401, undefined, 'AUTH_INVALID'))
 		).toBe('terminal');
+		expect(classifySyncFailure(new ApiError('saved for another account', 412))).toBe('auth');
 
 		expect(classifySyncFailure(new ApiError('timeout', 408))).toBe('transient');
 		expect(classifySyncFailure(new ApiError('slow down', 429))).toBe('transient');
@@ -249,6 +250,26 @@ describe('SyncManager.syncAll — HTTP failure classification', () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it('a row saved for a different account is kept for that account, not parked or retried', async () => {
+		saveOfflineExpenses([pending('other-account')]);
+		postFailsWith(412, 'These changes were saved for a different account.');
+
+		vi.useFakeTimers();
+		const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+		try {
+			const result = await syncManager.syncAll();
+
+			expect(result.needsAttention).toBe(0);
+			const [row] = loadOfflineExpenses();
+			expect(row?.synced).toBe(false);
+			expect(row?.needsAttention).toBeUndefined();
+			expect(retryWasScheduled(setTimeoutSpy)).toBe(false);
+		} finally {
+			setTimeoutSpy.mockRestore();
+			vi.useRealTimers();
+		}
+	});
 });
 
 describe('SyncManager.syncAll — delivery', () => {
@@ -280,6 +301,78 @@ describe('SyncManager.syncAll — delivery', () => {
 		expect(postBodies().map(b => b['clientId'])).toEqual(['cid-a', 'cid-b']);
 		expect(loadOfflineExpenses()).toHaveLength(0);
 		expect(syncState.current).toBe('success');
+	});
+
+	it('queued rows are sent for the account that saved them, and other requests are not marked', async () => {
+		const storage = await import('../../offline-storage');
+		storage.setOfflineQueueOwner('user-a');
+		saveOfflineExpenses([pending('mine')]);
+		mockFetch.mockImplementation(() => Promise.resolve(apiOk([])));
+
+		await syncManager.syncAll();
+		const { apiClient } = await import('#lib/services/api-client.ts');
+		await apiClient.get('/vehicles');
+
+		const headersOf = (method: string) =>
+			mockFetch.mock.calls
+				.map(([, init]) => init as { method?: string; headers: Record<string, string> })
+				.filter(init => (init.method ?? 'GET') === method)
+				.map(init => init.headers['X-Queued-For']);
+		expect(headersOf('POST')).toEqual(['user-a']);
+		expect(headersOf('GET').at(-1)).toBeUndefined();
+	});
+
+	it('a request made while queued rows are sending is not marked as queued', async () => {
+		const storage = await import('../../offline-storage');
+		storage.setOfflineQueueOwner('user-a');
+		saveOfflineExpenses([pending('slow')]);
+		let release = () => {};
+		const held = new Promise<void>(done => (release = done));
+		mockFetch.mockImplementation((_url: string, init?: { method?: string }) =>
+			(init?.method ?? 'GET') === 'POST' ? held.then(() => apiOk()) : Promise.resolve(apiOk([]))
+		);
+
+		const sync = syncManager.syncAll();
+		await vi.waitFor(() =>
+			expect(mockFetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(true)
+		);
+		const { apiClient } = await import('#lib/services/api-client.ts');
+		await apiClient.get('/vehicles');
+		release();
+		await sync;
+
+		const [, init] = mockFetch.mock.calls.find(([url]) => String(url).endsWith('/vehicles'))!;
+		expect((init as { headers: Record<string, string> }).headers['X-Queued-For']).toBeUndefined();
+	});
+
+	it('a conflict is resolved for the account that saved the row, even after another signs in', async () => {
+		const storage = await import('../../offline-storage');
+		storage.setOfflineQueueOwner('user-a');
+		saveOfflineExpenses([pending('both')]);
+		mockFetch.mockImplementation(() =>
+			Promise.resolve(
+				apiOk({
+					id: 'server-1',
+					clientId: 'cid-both',
+					vehicleId: 'v1',
+					tags: ['misc'],
+					category: 'misc',
+					expenseAmount: 99,
+					date: '2024-06-01',
+					createdAt: '2024-06-01T00:00:00.000Z',
+					updatedAt: '2024-06-02T00:00:00.000Z'
+				})
+			)
+		);
+
+		const { conflicts } = await syncManager.syncAll();
+		expect(conflicts).toHaveLength(1);
+		storage.setOfflineQueueOwner('user-b');
+		mockFetch.mockClear();
+		await syncManager.resolveConflict(conflicts[0]!, 'keep_local');
+
+		const [, init] = mockFetch.mock.calls.find(([, call]) => call?.method === 'PUT')!;
+		expect((init as { headers: Record<string, string> }).headers['X-Queued-For']).toBe('user-a');
 	});
 
 	it('on a mid-batch transient failure keeps only the failed row and still attempts the rest', async () => {

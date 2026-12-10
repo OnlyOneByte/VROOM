@@ -1,4 +1,4 @@
-import { apiClient } from '#lib/services/api-client.ts';
+import { apiClient, type ApiOptions } from '#lib/services/api-client.ts';
 import { expenseApi } from '#lib/services/expense-api.ts';
 import { userTimeZone } from '#lib/services/analytics-api.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
@@ -26,6 +26,7 @@ import {
 	type OutboxHandlers
 } from './outbox-ops';
 import { classifySyncFailure } from './classify-failure';
+import { queuedFor } from './queued-for';
 import { rememberDeliveredChange } from './queued-changes';
 import type { SyncConflict } from './sync-state.svelte';
 
@@ -40,6 +41,7 @@ export interface ChangeTally {
 interface ChangeRun {
 	pending: OfflineExpenseChange[];
 	sending: ReadonlySet<string>;
+	owner: string | null;
 	signInMessage: string;
 	retry: (id: string) => void;
 }
@@ -94,7 +96,7 @@ function changesToBackend(changes: ExpenseChanges): Record<string, unknown> {
 
 type ChangeOp = ExpenseUpdateOp | ExpenseDeleteOp;
 
-const changeHandlers: OutboxHandlers<ChangeOp['kind'], string | undefined> = {
+const changeHandlers = (as: ApiOptions): OutboxHandlers<ChangeOp['kind'], string | undefined> => ({
 	'expense.update': async op => {
 		const saved = await apiClient.put<{ updatedAt?: string } | undefined>(
 			`/expenses/${op.payload.serverId}`,
@@ -102,7 +104,8 @@ const changeHandlers: OutboxHandlers<ChangeOp['kind'], string | undefined> = {
 				...changesToBackend(op.payload.changes ?? {}),
 				timeZone: userTimeZone(),
 				...(op.expectedRevision && { expectedUpdatedAt: op.expectedRevision })
-			}
+			},
+			as
 		);
 		return saved?.updatedAt;
 	},
@@ -110,10 +113,10 @@ const changeHandlers: OutboxHandlers<ChangeOp['kind'], string | undefined> = {
 		const query = op.expectedRevision
 			? `?expectedUpdatedAt=${encodeURIComponent(op.expectedRevision)}`
 			: '';
-		await apiClient.delete(`/expenses/${op.payload.serverId}${query}`);
+		await apiClient.delete(`/expenses/${op.payload.serverId}${query}`, as);
 		return undefined;
 	}
-};
+});
 
 function changeConflict(change: OfflineExpenseChange, server: Expense): SyncConflict {
 	const base: OfflineExpense = {
@@ -177,7 +180,7 @@ async function deliverChange(op: ChangeOp, run: ChangeRun): Promise<DeliveredCha
 	const serverId = change.serverId;
 	if (!serverId) return { status: 'dropped' };
 	try {
-		const updatedAt = await handleOp(changeHandlers, op);
+		const updatedAt = await handleOp(changeHandlers(queuedFor(run.owner)), op);
 		rememberDeliveredChange(change, updatedAt);
 		await settleSentChange(change, updatedAt);
 		clearSaveFailure(change.id);

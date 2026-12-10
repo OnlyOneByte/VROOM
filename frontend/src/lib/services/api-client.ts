@@ -75,7 +75,7 @@ async function endSession(): Promise<void> {
 	}
 }
 
-interface ApiOptions {
+export interface ApiOptions {
 	method?: string;
 	headers?: Record<string, string>;
 	body?: unknown;

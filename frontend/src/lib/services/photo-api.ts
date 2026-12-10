@@ -1,5 +1,5 @@
 import type { PaginatedResponse, Photo } from '#lib/types/index.ts';
-import { apiClient, getApiBaseUrl, withPagination } from './api-client';
+import { apiClient, getApiBaseUrl, withPagination, type ApiOptions } from './api-client';
 
 export function photoCollection(collectionPath: string) {
 	return {
@@ -7,10 +7,10 @@ export function photoCollection(collectionPath: string) {
 			return apiClient.getPaginated<Photo>(withPagination(collectionPath, params));
 		},
 
-		upload(file: File): Promise<Photo> {
+		upload(file: File, options?: ApiOptions): Promise<Photo> {
 			const formData = new FormData();
 			formData.append('photo', file);
-			return apiClient.post<Photo>(collectionPath, formData);
+			return apiClient.post<Photo>(collectionPath, formData, options);
 		},
 
 		async remove(photoId: string): Promise<void> {

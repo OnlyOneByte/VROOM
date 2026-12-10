@@ -4,6 +4,7 @@ export interface SyncConflict {
 	id: string;
 	localExpense: OfflineExpense;
 	change?: OfflineExpenseChange;
+	owner?: string | null;
 	serverExpense: {
 		id: string;
 		updatedAt?: string;
