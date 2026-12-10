@@ -1,7 +1,7 @@
 import type { OdometerEntry, PaginatedResponse, Photo } from '#lib/types/index.ts';
 import { ApiError } from '#lib/utils/error-handling.ts';
 import { userTimeZone } from './analytics-api';
-import { apiClient, withPagination } from './api-client';
+import { apiClient, withPagination, type ApiOptions } from './api-client';
 import { entityPhotos } from './photo-api';
 
 const ODOMETER_ORDER_CODES: ReadonlySet<unknown> = new Set([
@@ -45,28 +45,38 @@ export const odometerApi = {
 		return apiClient.get<OdometerEntry>(`/odometer/entry/${entryId}`);
 	},
 
-	async create(vehicleId: string, data: CreateOdometerRequest): Promise<OdometerEntry> {
-		return apiClient.post<OdometerEntry>(`/odometer/${vehicleId}`, {
-			...data,
-			timeZone: userTimeZone()
-		});
+	async create(
+		vehicleId: string,
+		data: CreateOdometerRequest,
+		options?: ApiOptions
+	): Promise<OdometerEntry> {
+		return apiClient.post<OdometerEntry>(
+			`/odometer/${vehicleId}`,
+			{ ...data, timeZone: userTimeZone() },
+			options
+		);
 	},
 
-	async update(entryId: string, data: UpdateOdometerRequest): Promise<OdometerEntry> {
-		return apiClient.put<OdometerEntry>(`/odometer/${entryId}`, {
-			...data,
-			timeZone: userTimeZone()
-		});
+	async update(
+		entryId: string,
+		data: UpdateOdometerRequest,
+		options?: ApiOptions
+	): Promise<OdometerEntry> {
+		return apiClient.put<OdometerEntry>(
+			`/odometer/${entryId}`,
+			{ ...data, timeZone: userTimeZone() },
+			options
+		);
 	},
 
-	async delete(entryId: string, expectedUpdatedAt?: string): Promise<void> {
+	async delete(entryId: string, expectedUpdatedAt?: string, options?: ApiOptions): Promise<void> {
 		const query = expectedUpdatedAt
 			? `?expectedUpdatedAt=${encodeURIComponent(expectedUpdatedAt)}`
 			: '';
-		await apiClient.delete(`/odometer/${entryId}${query}`);
+		await apiClient.delete(`/odometer/${entryId}${query}`, options);
 	},
 
-	uploadPhoto(entryId: string, file: File): Promise<Photo> {
-		return entityPhotos('odometer_entry', entryId).upload(file);
+	uploadPhoto(entryId: string, file: File, options?: ApiOptions): Promise<Photo> {
+		return entityPhotos('odometer_entry', entryId).upload(file, options);
 	}
 };

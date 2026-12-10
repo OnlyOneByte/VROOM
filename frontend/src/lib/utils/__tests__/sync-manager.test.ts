@@ -292,7 +292,7 @@ describe('Sync Manager', () => {
 			const result = await syncManager.syncAll();
 
 			expect(result.synced).toBe(1);
-			expect(expenseApi.uploadPhoto).toHaveBeenCalledWith('expense', 'server-p', photo);
+			expect(expenseApi.uploadPhoto).toHaveBeenCalledWith('expense', 'server-p', photo, {});
 			expect(savePendingPhotos).toHaveBeenCalledWith('cid-p', []);
 		});
 
@@ -447,7 +447,7 @@ describe('Sync Manager', () => {
 			const result = await syncManager.resolveConflict(modifiedConflict(), 'keep_server');
 
 			expect(result).toBe(true);
-			expect(expenseApi.uploadPhoto).toHaveBeenCalledWith('expense', 'server-1', photo);
+			expect(expenseApi.uploadPhoto).toHaveBeenCalledWith('expense', 'server-1', photo, {});
 			expect(markExpenseAsSynced).toHaveBeenCalledTimes(1);
 			expect(markExpenseAsSynced).toHaveBeenCalledWith('c-1');
 		});
@@ -459,7 +459,7 @@ describe('Sync Manager', () => {
 
 			await syncManager.resolveConflict(modifiedConflict(), 'keep_local');
 
-			expect(expenseApi.uploadPhoto).toHaveBeenCalledWith('expense', 'server-1', photo);
+			expect(expenseApi.uploadPhoto).toHaveBeenCalledWith('expense', 'server-1', photo, {});
 		});
 
 		it('keep_local PUTs the local copy onto the server record named in the conflict', async () => {

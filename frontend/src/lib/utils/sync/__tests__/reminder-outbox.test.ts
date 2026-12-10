@@ -79,6 +79,8 @@ async function signIn(owner: string) {
 const changed = (ApiError: typeof import('#lib/utils/error-handling.ts').ApiError) =>
 	new ApiError('This reminder was changed elsewhere.', 409, undefined, 'REMINDER_CHANGED');
 
+const AS = { headers: { 'X-Queued-For': 'user-a' } };
+
 beforeEach(() => {
 	ls.__reset();
 	vi.stubGlobal('indexedDB', new IDBFactory());
@@ -178,13 +180,17 @@ describe('sending reminder changes saved on this device', () => {
 
 		expect(await outbox.sendReminders()).toBe(true);
 
-		expect(create).toHaveBeenCalledWith({ ...payload('Oil'), clientId: 'c1' });
-		expect(update).toHaveBeenCalledWith('rem-1', { ...payload('Oil'), expectedUpdatedAt: 'v1' });
+		expect(create).toHaveBeenCalledWith({ ...payload('Oil'), clientId: 'c1' }, AS);
+		expect(update).toHaveBeenCalledWith(
+			'rem-1',
+			{ ...payload('Oil'), expectedUpdatedAt: 'v1' },
+			AS
+		);
 		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
 
 		await outbox.queueReminder('user-a', deletion('v2'));
 		await outbox.sendReminders();
-		expect(remove).toHaveBeenCalledWith('rem-1', 'v2');
+		expect(remove).toHaveBeenCalledWith('rem-1', 'v2', AS);
 	});
 
 	it('stops sending when someone else signs in part way through', async () => {
@@ -325,7 +331,7 @@ describe('sending reminder changes saved on this device', () => {
 		]);
 		await outbox.sendReminders();
 
-		expect(remove).toHaveBeenCalledWith('rem-1', 'v2');
+		expect(remove).toHaveBeenCalledWith('rem-1', 'v2', AS);
 	});
 
 	it('a change to a reminder deleted elsewhere says so, and a delete of one is silent', async () => {
@@ -378,7 +384,7 @@ describe('the sync run and queued reminders', () => {
 
 		await syncManager.syncAll();
 
-		expect(remove).toHaveBeenCalledWith('rem-1', 'v1');
+		expect(remove).toHaveBeenCalledWith('rem-1', 'v1', AS);
 		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
 	});
 });

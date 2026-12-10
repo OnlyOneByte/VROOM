@@ -36,33 +36,38 @@ describe('odometerApi', () => {
 		expect(get).toHaveBeenCalledWith('/odometer/entry/o1');
 	});
 
+	const as = { headers: { 'X-Queued-For': 'user-a' } };
+
 	test('create POSTs the reading to the vehicle path with the user time zone', async () => {
 		const body = { odometer: 12_000, recordedAt: '2025-03-01T00:00:00.000Z', note: 'service' };
 		post.mockResolvedValueOnce({ id: 'o2' });
-		await odometerApi.create('v1', body);
-		expect(post).toHaveBeenCalledWith('/odometer/v1', {
-			...body,
-			timeZone: 'Pacific/Auckland'
-		});
+		await odometerApi.create('v1', body, as);
+		expect(post).toHaveBeenCalledWith(
+			'/odometer/v1',
+			{ ...body, timeZone: 'Pacific/Auckland' },
+			as
+		);
 	});
 
 	test('update PUTs with the user time zone and delete DELETEs the entry path', async () => {
 		put.mockResolvedValueOnce({ id: 'o2' });
 		del.mockResolvedValueOnce({ deleted: true });
-		await odometerApi.update('o2', { odometer: 12_500 });
-		await expect(odometerApi.delete('o2')).resolves.toBeUndefined();
-		expect(put).toHaveBeenCalledWith('/odometer/o2', {
-			odometer: 12_500,
-			timeZone: 'Pacific/Auckland'
-		});
-		expect(del).toHaveBeenCalledWith('/odometer/o2');
+		await odometerApi.update('o2', { odometer: 12_500 }, as);
+		await expect(odometerApi.delete('o2', undefined, as)).resolves.toBeUndefined();
+		expect(put).toHaveBeenCalledWith(
+			'/odometer/o2',
+			{ odometer: 12_500, timeZone: 'Pacific/Auckland' },
+			as
+		);
+		expect(del).toHaveBeenCalledWith('/odometer/o2', as);
 	});
 
 	test('uploadPhoto posts multipart data to the odometer entry collection', async () => {
 		post.mockResolvedValueOnce({ id: 'p1' });
-		await odometerApi.uploadPhoto('o2', new File(['x'], 'dash.jpg'));
-		const [url, body] = post.mock.calls[0] ?? [];
+		await odometerApi.uploadPhoto('o2', new File(['x'], 'dash.jpg'), as);
+		const [url, body, options] = post.mock.calls[0] ?? [];
 		expect(url).toBe('/photos/odometer_entry/o2');
+		expect(options).toBe(as);
 		expect((body as FormData).get('photo')).toBeInstanceOf(File);
 	});
 

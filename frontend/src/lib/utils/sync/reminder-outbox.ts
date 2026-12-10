@@ -8,6 +8,7 @@ import { buildReminderPayload } from '#lib/components/reminders/reminder-form/re
 import { draftFromReminder } from '#lib/components/reminders/reminder-form/reminder-form-model.ts';
 import type { ReminderWithVehicles } from '#lib/types/index.ts';
 import { classifySyncFailure } from './classify-failure';
+import { queuedFor } from './queued-for';
 import { noteQueuedReminders, remindersKey, syncManager } from './sync-manager';
 
 export type ReminderChanges = Partial<ReminderPayload> & { isActive?: boolean };
@@ -126,7 +127,7 @@ export async function sendReminders(): Promise<boolean> {
 		if (switched()) return false;
 		let version: string | undefined;
 		try {
-			version = await send(row);
+			version = await send(row, owner);
 		} catch (error) {
 			if (switched() || classifySyncFailure(error) !== 'terminal') return false;
 			let refusal = error;
@@ -146,19 +147,21 @@ export async function sendReminders(): Promise<boolean> {
 	return true;
 }
 
-async function send(row: QueuedReminder): Promise<string | undefined> {
+async function send(row: QueuedReminder, owner: string): Promise<string | undefined> {
+	const as = queuedFor(owner);
 	if (row.kind === 'create') {
-		await reminderApi.create({ ...row.payload, clientId: row.clientId });
+		await reminderApi.create({ ...row.payload, clientId: row.clientId }, as);
 		return;
 	}
 	if (row.kind === 'delete') {
-		await reminderApi.delete(row.reminderId, row.expectedUpdatedAt);
+		await reminderApi.delete(row.reminderId, row.expectedUpdatedAt, as);
 		return;
 	}
-	const saved = await reminderApi.update(row.reminderId, {
-		...row.payload,
-		expectedUpdatedAt: row.expectedUpdatedAt
-	});
+	const saved = await reminderApi.update(
+		row.reminderId,
+		{ ...row.payload, expectedUpdatedAt: row.expectedUpdatedAt },
+		as
+	);
 	return saved.reminder.updatedAt;
 }
 

@@ -10,6 +10,7 @@ import {
 	savePendingPhotos
 } from '#lib/utils/offline-storage.ts';
 import { classifySyncFailure } from './classify-failure';
+import { queuedFor } from './queued-for';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { formatDate, formatNumber } from '#lib/utils/formatters.ts';
 
@@ -148,10 +149,10 @@ export async function clearQueuedReadings(owner: string): Promise<void> {
 	await Promise.allSettled(rows.map(row => deletePendingPhotos(row.clientId)));
 }
 
-async function uploadPhotos(clientId: string, entryId: string): Promise<void> {
+async function uploadPhotos(clientId: string, entryId: string, owner: string): Promise<void> {
 	const photos = await loadPendingPhotos(clientId);
 	for (const [index, file] of photos.entries()) {
-		await odometerApi.uploadPhoto(entryId, file).catch((error: unknown) => {
+		await odometerApi.uploadPhoto(entryId, file, queuedFor(owner)).catch((error: unknown) => {
 			if (classifySyncFailure(error) !== 'terminal') throw error;
 		});
 		await savePendingPhotos(clientId, photos.slice(index + 1));
@@ -166,7 +167,7 @@ export async function sendReadings(): Promise<boolean> {
 		if (switched()) return false;
 		let version: string | undefined;
 		try {
-			version = await send(row);
+			version = await send(row, owner);
 		} catch (error) {
 			if (switched() || classifySyncFailure(error) !== 'terminal') return false;
 			let refusal = error;
@@ -209,11 +210,12 @@ async function appliedAnyway(row: QueuedRow, error: unknown): Promise<string | u
 	return same ? entry.updatedAt : false;
 }
 
-async function send(row: QueuedRow): Promise<string | undefined> {
+async function send(row: QueuedRow, owner: string): Promise<string | undefined> {
+	const as = queuedFor(owner);
 	if (!isChange(row)) {
 		const { vehicleId, photos, ...data } = row;
-		const entry = await odometerApi.create(vehicleId, data);
-		if (photos) await uploadPhotos(row.clientId, entry.id);
+		const entry = await odometerApi.create(vehicleId, data, as);
+		if (photos) await uploadPhotos(row.clientId, entry.id, owner);
 		return;
 	}
 	const {
@@ -225,10 +227,10 @@ async function send(row: QueuedRow): Promise<string | undefined> {
 		...data
 	} = row;
 	if (kind === 'delete') {
-		await odometerApi.delete(entryId, expectedUpdatedAt);
+		await odometerApi.delete(entryId, expectedUpdatedAt, as);
 		return;
 	}
-	return (await odometerApi.update(entryId, { ...data, expectedUpdatedAt })).updatedAt;
+	return (await odometerApi.update(entryId, { ...data, expectedUpdatedAt }, as)).updatedAt;
 }
 
 function isGone(error: unknown): boolean {

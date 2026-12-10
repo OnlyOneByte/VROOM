@@ -75,7 +75,7 @@ async function endSession(): Promise<void> {
 	}
 }
 
-interface ApiOptions {
+export interface ApiOptions {
 	method?: string;
 	headers?: Record<string, string>;
 	body?: unknown;
@@ -91,8 +91,6 @@ function toFetchBody(body: unknown): globalThis.BodyInit | undefined {
 }
 
 export const NETWORK_RETRY_DELAY_MS = 300;
-
-export const queueHeaders: Record<string, string> = {};
 
 function canRetry(method: string | undefined): boolean {
 	const online = typeof navigator === 'undefined' || navigator.onLine !== false;
@@ -120,7 +118,7 @@ export function pause(ms: number, signal: AbortSignal | undefined): Promise<void
 async function fetchOrThrow(url: string, options: ApiOptions, retry = true): Promise<Response> {
 	const { body, headers: customHeaders, method, signal, keepalive } = options;
 	const fullUrl = url.startsWith('http') ? url : `${getApiBaseUrl()}${url}`;
-	const headers: Record<string, string> = { ...queueHeaders, ...customHeaders };
+	const headers: Record<string, string> = { ...(customHeaders || {}) };
 
 	if (body instanceof Blob) {
 		headers['Content-Type'] = 'application/octet-stream';
