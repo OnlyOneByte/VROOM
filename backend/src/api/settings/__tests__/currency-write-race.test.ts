@@ -27,38 +27,60 @@ async function storedAmounts(): Promise<number[]> {
   ).map((row) => row.a);
 }
 
-function changeCurrencyAfterTheFirstScaleRead(code: string) {
-  const preferences = repos().preferences;
-  const read = preferences.moneyScale.bind(preferences);
-  let changed = false;
-  return spyOn(preferences, 'moneyScale').mockImplementation(async (userId: string) => {
-    const scale = await read(userId);
-    if (!changed) {
-      changed = true;
-      const res = await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: code });
-      expect(res.status).toBe(200);
-    }
-    return scale;
-  });
-}
-
 const RACE_TIMEOUT_MS = 10_000;
 
 describe('a currency change landing between a write reading the scale and saving', () => {
   test(
-    'the expense write is refused instead of saving at the old scale',
+    'the expense is stored at the scale of the currency it was written in',
     async () => {
-      const spy = changeCurrencyAfterTheFirstScaleRead('JPY');
+      const preferences = repos().preferences;
+      const read = preferences.moneyScale.bind(preferences);
+      const sent: { change?: Promise<Response> } = {};
+      const spy = spyOn(preferences, 'moneyScale').mockImplementation(async (userId: string) => {
+        const scale = await read(userId);
+        sent.change ??= ctx.outsideTransaction(() =>
+          ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'JPY' })
+        );
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return scale;
+      });
       try {
-        const raced = await ctx.authed('POST', '/api/v1/expenses', expenseBody());
-        expect(raced.status).toBe(409);
-        expect(await storedAmounts()).toEqual([]);
+        const raced = await ctx.authed('POST', '/api/v1/expenses', {
+          ...expenseBody(),
+          mileage: 1000,
+        });
+        expect(raced.status).toBe(201);
+        expect((await sent.change)?.status).toBe(200);
       } finally {
         spy.mockRestore();
       }
+      expect(await storedAmounts()).toEqual([30]);
+    },
+    RACE_TIMEOUT_MS
+  );
 
-      const retried = await ctx.authed('POST', '/api/v1/expenses', expenseBody());
-      expect(retried.status).toBe(201);
+  test(
+    'a change after the permission check makes the one-statement save fall back',
+    async () => {
+      const expenses = repos().expenses;
+      const insert = expenses.createIfCurrency.bind(expenses);
+      const sent: { change?: Response; direct?: unknown } = {};
+      const direct = spyOn(expenses, 'createIfCurrency').mockImplementation(async (...args) => {
+        sent.change = await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'JPY' });
+        sent.direct = await insert(...args);
+        return sent.direct as Awaited<ReturnType<typeof insert>>;
+      });
+      const fallback = spyOn(repos().preferences, 'writeAtCurrentScale');
+      try {
+        const raced = await ctx.authed('POST', '/api/v1/expenses', expenseBody());
+        expect(raced.status).toBe(201);
+        expect(sent.change?.status).toBe(200);
+        expect(sent.direct).toBeNull();
+        expect(fallback).toHaveBeenCalledTimes(1);
+      } finally {
+        direct.mockRestore();
+        fallback.mockRestore();
+      }
       expect(await storedAmounts()).toEqual([30]);
     },
     RACE_TIMEOUT_MS
@@ -84,9 +106,9 @@ describe('a currency change landing between a write reading the scale and saving
       });
       expect(created.status).toBe(201);
       const reminders = repos().reminders;
-      const findOverdue = reminders.findOverdue.bind(reminders);
-      const spy = spyOn(reminders, 'findOverdue').mockImplementation(async (userId, now) => {
-        const stale = await findOverdue(userId, now);
+      const findTriggerable = reminders.findTriggerable.bind(reminders);
+      const spy = spyOn(reminders, 'findTriggerable').mockImplementation(async (userId, now) => {
+        const stale = await findTriggerable(userId, now);
         const res = await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'JPY' });
         expect(res.status).toBe(200);
         return stale;

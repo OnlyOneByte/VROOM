@@ -1,4 +1,5 @@
 import type {
+	ArchiveVehicleRequest,
 	PaginatedResponse,
 	PaymentScheduleEntry,
 	Photo,
@@ -13,8 +14,10 @@ import { buildQueryString } from './api-utils';
 import { userTimeZone } from './analytics-api';
 import { photoCollection } from './photo-api';
 import {
+	addCachedVehicle,
 	cacheVehicles,
 	currentOfflineQueueOwner,
+	loadCachedVehicles,
 	removeCachedVehicle,
 	updateCachedVehicle
 } from '#lib/utils/offline-storage.ts';
@@ -27,26 +30,45 @@ export const vehicleApi = {
 		const vehicle = await apiClient.get<Vehicle>(
 			`/vehicles/${vehicleId}${buildQueryString({ timeZone: userTimeZone() })}`
 		);
-		if (!vehicle.sharedAccess) updateCachedVehicle(vehicle, requestedFor);
+		updateCachedVehicle(vehicle, requestedFor);
 		return vehicle;
 	},
 
-	async getVehicles(opts?: { includeShared?: boolean }): Promise<Vehicle[]> {
+	async getVehicles(opts?: {
+		includeShared?: boolean;
+		includeArchived?: boolean;
+	}): Promise<Vehicle[]> {
 		const qs = buildQueryString({
 			include: opts?.includeShared ? 'shared' : undefined,
+			archived: opts?.includeArchived ? 'include' : undefined,
 			timeZone: userTimeZone()
 		});
 		const requestedFor = currentOfflineQueueOwner();
 		const vehicles = await apiClient.get<Vehicle[]>(`/vehicles${qs}`);
-		cacheVehicles(
-			vehicles.filter(v => !v.sharedAccess),
-			requestedFor
-		);
+		const shared = opts?.includeShared ? [] : loadCachedVehicles().filter(v => v.sharedAccess);
+		cacheVehicles([...vehicles.filter(v => !v.archivedAt), ...shared], requestedFor);
 		return vehicles;
 	},
 
+	async archiveVehicle(vehicleId: string, data: ArchiveVehicleRequest): Promise<Vehicle> {
+		const requestedFor = currentOfflineQueueOwner();
+		const vehicle = await apiClient.put<Vehicle>(`/vehicles/${vehicleId}/archive`, data);
+		removeCachedVehicle(vehicleId, requestedFor);
+		return vehicle;
+	},
+
+	async unarchiveVehicle(vehicleId: string): Promise<Vehicle> {
+		const requestedFor = currentOfflineQueueOwner();
+		const vehicle = await apiClient.delete<Vehicle>(`/vehicles/${vehicleId}/archive`);
+		addCachedVehicle(vehicle, requestedFor);
+		return vehicle;
+	},
+
 	async createVehicle(data: Partial<Vehicle>): Promise<Vehicle> {
-		return apiClient.post<Vehicle>('/vehicles', data);
+		const requestedFor = currentOfflineQueueOwner();
+		const vehicle = await apiClient.post<Vehicle>('/vehicles', data);
+		addCachedVehicle(vehicle, requestedFor);
+		return vehicle;
 	},
 
 	async updateVehicle(vehicleId: string, data: UpdateVehicleRequest): Promise<Vehicle> {
@@ -101,10 +123,6 @@ export const vehicleApi = {
 		params?: { limit?: number; offset?: number }
 	): Promise<PaginatedResponse<Photo>> {
 		return vehiclePhotos(vehicleId).list(params);
-	},
-
-	async getAllVehiclePhotos(): Promise<Record<string, Photo[]>> {
-		return apiClient.get<Record<string, Photo[]>>('/photos?entityType=vehicle');
 	},
 
 	uploadPhoto(vehicleId: string, file: File): Promise<Photo> {

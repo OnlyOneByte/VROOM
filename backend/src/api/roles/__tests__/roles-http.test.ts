@@ -6,6 +6,7 @@ import {
   assignServerRole,
   builtInRoleId,
   grantShareRole,
+  resolverFor,
   syncBuiltInRoles,
 } from '../../../permissions/grants';
 import {
@@ -18,13 +19,15 @@ import {
 } from '../../../test-helpers/http-client';
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { DEMO_USER_ID } from '../../auth/demo-account';
 
 interface Person {
   userId: string;
   owner: boolean;
+  you: boolean;
   roles: { key: string | null }[];
   overrides: { permission: string; effect: string }[];
-  permissions: { permission: string; via: string }[];
+  permissions: { permission: string; via: string; roleIds?: string[] }[];
 }
 
 let ctx: TestApp;
@@ -130,10 +133,25 @@ describe('GET /api/v1/vehicles/:id/people', () => {
     const list = (await json<DataEnvelope<Record<string, unknown>[]>>(res)).data;
     expect(list.length).toBeGreaterThan(1);
     for (const person of list) {
-      expect(Object.keys(person).sort()).toEqual(['displayName', 'owner', 'roles']);
+      expect(Object.keys(person).sort()).toEqual(['displayName', 'owner', 'roles', 'you']);
     }
+    expect(list.filter((person) => person.you === true)).toHaveLength(1);
     const detailed = await people(coOwner.request);
     expect(detailed.find((p) => p.userId === editor.id)?.permissions.length).toBeGreaterThan(0);
+  });
+
+  test("marks the caller's own row, and only that row, as you", async () => {
+    const asViewer = await people(viewer.request);
+    const viewerRows = asViewer.filter((p) => p.you);
+    expect(viewerRows).toHaveLength(1);
+    expect(viewerRows[0]?.owner).toBe(false);
+    expect(viewerRows[0]?.roles.map((r) => (r as { name?: string }).name)).toEqual(['Viewer']);
+    const asOwnerList = await people(asOwner);
+    expect(asOwnerList.filter((p) => p.you).map((p) => p.userId)).toEqual([ctx.user.id]);
+    const asEditor = await people(editor.request);
+    expect(
+      asEditor.filter((p) => p.you).map((p) => p.roles.map((r) => (r as { name?: string }).name))
+    ).toEqual([['Editor']]);
   });
 
   test('lists the owner first, then members in share order with ties broken by share id', async () => {
@@ -159,6 +177,14 @@ describe('GET /api/v1/vehicles/:id/people', () => {
     expect((await people(asOwner)).map((p) => p.userId)).toEqual(expected);
     const coOwnerRow = (await people(asOwner)).find((p) => p.userId === coOwner.id);
     expect(coOwnerRow?.roles.map((r) => r.key)).toEqual(['co_owner', 'viewer']);
+  });
+
+  test('a permission held through two roles lists their role ids in id order', async () => {
+    const row = (await people(asOwner)).find((p) => p.userId === coOwner.id);
+    const shared = row?.permissions.filter((p) => (p.roleIds?.length ?? 0) > 1) ?? [];
+    expect(shared.length).toBeGreaterThan(0);
+    const both = [CO_OWNER, builtInRoleId('viewer')].sort();
+    for (const permission of shared) expect(permission.roleIds).toEqual(both);
   });
 
   test('a stranger gets 404 and a disabled member 401', async () => {
@@ -388,6 +414,19 @@ describe('vehicle roles: the owner’s own library', () => {
     expect((await create(disabled.request, {})).status).toBe(401);
   });
 
+  test('a role name is taken once per library, whatever its case', async () => {
+    const first = (await json<DataEnvelope<{ id: string }>>(await create(asOwner, {}))).data;
+    expect((await create(asOwner, { name: 'driver' })).status).toBe(409);
+    expect((await create(asOwner, { name: 'EDITOR' })).status).toBe(409);
+    expect((await create(stranger.request, {})).status).toBe(201);
+    const second = (
+      await json<DataEnvelope<{ id: string }>>(await create(asOwner, { name: 'Helper' }))
+    ).data;
+    const rename = (id: string, name: string) => asOwner('PATCH', `/api/v1/roles/${id}`, { name });
+    expect((await rename(second.id, 'Driver')).status).toBe(409);
+    expect((await rename(first.id, 'DRIVER')).status).toBe(200);
+  });
+
   test('the boot sync survives a custom role holding a built-in key', async () => {
     const role = (await json<DataEnvelope<{ id: string }>>(await create(asOwner, {}))).data;
     await ctx.sql.run('DELETE FROM roles WHERE id = ?', [CO_OWNER]);
@@ -423,6 +462,10 @@ describe('server roles', () => {
       copyFrom: builtInRoleId('demo'),
     });
     expect(demoCopy.status).toBe(400);
+    const again = await admin('POST', '/api/v1/roles', { scope: 'server', name: ' support ' });
+    expect(again.status).toBe(409);
+    const builtInName = await admin('POST', '/api/v1/roles', { scope: 'server', name: 'Admin' });
+    expect(builtInName.status).toBe(409);
   });
 
   test('the server role list counts who holds each role on the server', async () => {
@@ -440,6 +483,89 @@ describe('server roles', () => {
     const after = await holders();
     expect(after[builtInRoleId('admin')]).toBe((before[builtInRoleId('admin')] ?? 0) + 1);
     expect(after[builtInRoleId('demo')]).toBe(0);
+  });
+
+  test('the Demo role can be neither given out nor removed', async () => {
+    await ctx.sql.run(
+      "INSERT INTO users (id, email, display_name) VALUES ('demo-holder', 'dh@x.test', 'D')"
+    );
+    await assignServerRole(appContext().asyncDb, 'demo-holder', 'demo');
+    const held = { userId: 'demo-holder', roleId: builtInRoleId('demo') };
+    const remove = await admin('DELETE', `/api/v1/role-assignments?${new URLSearchParams(held)}`);
+    expect(remove.status).toBe(400);
+    const give = await admin('POST', '/api/v1/role-assignments', { ...held, userId: viewer.id });
+    expect(give.status).toBe(400);
+    const left = await ctx.sql.all<{ n: number }>(
+      'SELECT COUNT(*) AS n FROM role_assignments WHERE user_id = ? AND role_id = ?',
+      ['demo-holder', builtInRoleId('demo')]
+    );
+    expect(Number(left[0]?.n)).toBe(1);
+  });
+
+  describe('the demo garage account', () => {
+    beforeEach(async () => {
+      await ctx.sql.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
+        DEMO_USER_ID,
+        'demo@x.test',
+        'Demo Garage',
+      ]);
+      await assignServerRole(appContext().asyncDb, DEMO_USER_ID, 'demo');
+    });
+
+    test('cannot be given roles or overrides, or have them cleared', async () => {
+      const role = { userId: DEMO_USER_ID, roleId: builtInRoleId('admin') };
+      expect((await admin('POST', '/api/v1/role-assignments', role)).status).toBe(400);
+      const removal = `/api/v1/role-assignments?${new URLSearchParams(role)}`;
+      expect((await admin('DELETE', removal)).status).toBe(400);
+      const grant = { userId: DEMO_USER_ID, scope: 'server', permission: 'server.users.read' };
+      expect((await admin('PUT', '/api/v1/overrides', { ...grant, effect: 'allow' })).status).toBe(
+        400
+      );
+      const clear = `/api/v1/overrides?${new URLSearchParams(grant)}`;
+      expect((await admin('DELETE', clear)).status).toBe(400);
+      const held = await ctx.sql.all<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM role_assignments WHERE user_id = ?',
+        [DEMO_USER_ID]
+      );
+      expect(Number(held[0]?.n)).toBe(1);
+    });
+
+    test('keeps only what its Demo role allows on the server', async () => {
+      await assignServerRole(appContext().asyncDb, DEMO_USER_ID, 'admin');
+      await ctx.sql.run(
+        "INSERT INTO permission_overrides (id, user_id, scope, scope_id, permission, effect) VALUES ('po-demo', ?, 'server', NULL, 'server.users.read', 'allow')",
+        [DEMO_USER_ID]
+      );
+      const server = { kind: 'server' as const };
+      const resolver = await resolverFor(DEMO_USER_ID, [server]);
+      expect(resolver.can('server.roles.manage', server).allow).toBe(false);
+      expect(resolver.can('server.users.read', server).allow).toBe(false);
+    });
+
+    test('gets nothing from a share on someone else’s car', async () => {
+      await ctx.sql.run(
+        "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, invited_email) VALUES ('share-demo', ?, ?, ?, 'co_owner', 'accepted', 'demo@x.test')",
+        [vehicleId, ctx.user.id, DEMO_USER_ID]
+      );
+      await grantShareRole(appContext().asyncDb, {
+        vehicleId,
+        sharedWithId: DEMO_USER_ID,
+        level: 'co_owner',
+        grantedBy: ctx.user.id,
+      });
+      const car = { kind: 'vehicle' as const, vehicleId };
+      const resolver = await resolverFor(DEMO_USER_ID, [car]);
+      expect(resolver.can('vehicle.read', car).allow).toBe(false);
+      expect(resolver.can('vehicle.share.manage', car).allow).toBe(false);
+      const owner = await resolverFor(ctx.user.id, [car]);
+      expect(owner.can('vehicle.share.manage', car).allow).toBe(true);
+    });
+
+    test('never counts as a remaining role manager', async () => {
+      await assignServerRole(appContext().asyncDb, DEMO_USER_ID, 'admin');
+      const own = `userId=${editor.id}&roleId=${builtInRoleId('admin')}`;
+      expect((await admin('DELETE', `/api/v1/role-assignments?${own}`)).status).toBe(409);
+    });
   });
 
   test('the last holder of server.roles.manage cannot lose it', async () => {
@@ -465,6 +591,34 @@ describe('server roles', () => {
     expect((await admin('DELETE', `/api/v1/role-assignments?${own}`)).status).toBe(409);
     expect((await admin('DELETE', '/api/v1/admin/pending-accounts/waiting-1')).status).toBe(200);
     expect((await admin('GET', '/api/v1/roles?scope=server')).status).toBe(200);
+  });
+
+  test('a role that held a permission now kept for later can still be edited and assigned', async () => {
+    const created = await admin('POST', '/api/v1/roles', {
+      scope: 'server',
+      name: 'Support',
+      permissions: ['server.users.read'],
+    });
+    const roleId = (await json<DataEnvelope<{ id: string }>>(created)).data.id;
+    await ctx.sql.run('INSERT INTO role_permissions (role_id, permission) VALUES (?, ?)', [
+      roleId,
+      'server.users.delete',
+    ]);
+
+    await syncBuiltInRoles(appContext().asyncDb);
+
+    const assign = await admin('POST', '/api/v1/role-assignments', { userId: viewer.id, roleId });
+    expect(assign.status).toBe(201);
+    const copy = await admin('POST', '/api/v1/roles', {
+      scope: 'server',
+      name: 'Support copy',
+      copyFrom: roleId,
+    });
+    expect(copy.status).toBe(201);
+    const rows = await ctx.sql.all('SELECT permission FROM role_permissions WHERE role_id = ?', [
+      roleId,
+    ]);
+    expect(rows).not.toContainEqual({ permission: 'server.users.delete' });
   });
 
   test('members cannot assign server roles', async () => {

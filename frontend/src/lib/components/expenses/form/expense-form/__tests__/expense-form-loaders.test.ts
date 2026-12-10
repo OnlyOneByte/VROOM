@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Expense } from '#lib/types/index.ts';
 import { makeExpense, makeSplitGroup, makeVehicle } from './expense-form-fixtures';
 import {
@@ -35,8 +35,11 @@ const {
 	loadLastFuelExpense,
 	loadVehicle,
 	loadVehicleContext,
-	loadVehicles
+	loadVehicles,
+	OFFLINE_EXPENSE_MESSAGE
 } = await import('../expense-form-loaders');
+const { offlineChangeQueue, onlineStatus } = await import('#lib/stores/offline.svelte.ts');
+const { rememberSeenExpenses } = await import('#lib/utils/sync/queued-changes.ts');
 
 function createState(expenseId?: string) {
 	return new ExpenseFormState({ expenseId, returnTo: '/expenses' }, !!expenseId);
@@ -83,6 +86,70 @@ describe('loadVehicles', () => {
 		const state = createState();
 		await expect(loadVehicles(state)).resolves.toBeUndefined();
 		expect(state.vehicles).toEqual([]);
+	});
+
+	describe('shared cars', () => {
+		const shared = (id: string, permissions: string) =>
+			makeVehicle(id, {
+				sharedAccess: { level: 'driver', sharedBy: 'Sam' },
+				rules: [[permissions, 'vehicle']]
+			} as never);
+		const driving = shared('v-drive', 'vehicle.expense.read,vehicle.expense.write');
+		const viewing = shared('v-view', 'vehicle.expense.read');
+
+		test('lists the shared cars this person may log on, after their own', async () => {
+			vehicleApiMock.getVehicles.mockResolvedValue([makeVehicle('v1'), driving, viewing]);
+			const state = createState();
+			await loadVehicles(state);
+			expect(vehicleApiMock.getVehicles).toHaveBeenCalledWith({ includeShared: true });
+			expect(state.vehicles.map(v => v.id)).toEqual(['v1', 'v-drive']);
+			expect(state.formData.vehicleId).toBe('v1');
+		});
+
+		test('splits only across their own cars, and not from a shared car', async () => {
+			vehicleApiMock.getVehicles.mockResolvedValue([makeVehicle('v1'), makeVehicle('v2'), driving]);
+			const state = createState();
+			await loadVehicles(state);
+			expect(state.ownedVehicles.map(v => v.id)).toEqual(['v1', 'v2']);
+			expect(state.hasSplitVehicles).toBe(true);
+
+			state.formData.vehicleId = 'v-drive';
+			expect(state.hasSplitVehicles).toBe(false);
+		});
+
+		test('offline, lists the saved shared cars this person may log on', async () => {
+			const storage = await import('#lib/utils/offline-storage.ts');
+			storage.setOfflineQueueOwner('u-shared');
+			storage.cacheVehicles([makeVehicle('v1'), driving, viewing], 'u-shared');
+			vehicleApiMock.getVehicles.mockRejectedValue(new NetworkError('offline'));
+			onlineStatus.current = false;
+			try {
+				const state = createState();
+				await loadVehicles(state);
+				expect(state.vehicles.map(v => v.id)).toEqual(['v1', 'v-drive']);
+				expect(state.vehiclesError).toBeNull();
+			} finally {
+				onlineStatus.current = true;
+				storage.setOfflineQueueOwner(null);
+			}
+		});
+
+		test('offers no split with one own car and a shared one', async () => {
+			vehicleApiMock.getVehicles.mockResolvedValue([makeVehicle('v1'), driving]);
+			const state = createState();
+			await loadVehicles(state);
+			expect(state.hasSplitVehicles).toBe(false);
+		});
+
+		test('editing a split keeps it splittable with a shared car listed; one expense stays single', async () => {
+			vehicleApiMock.getVehicles.mockResolvedValue([makeVehicle('v1'), makeVehicle('v2'), driving]);
+			const state = createState('e1');
+			await loadVehicles(state);
+			expect(state.hasSplitVehicles).toBe(false);
+
+			state.isGroupEditMode = true;
+			expect(state.hasSplitVehicles).toBe(true);
+		});
 	});
 });
 
@@ -207,6 +274,62 @@ describe('loadExpense — single expense', () => {
 		await loadExpense(state);
 		expect(gotoDynamic).not.toHaveBeenCalled();
 		expect(state.expenseError).toBe(NETWORK_FAILURE_MESSAGE);
+	});
+});
+
+describe('loadExpense — offline', () => {
+	afterEach(() => {
+		onlineStatus.current = true;
+		offlineChangeQueue.current = [];
+	});
+
+	test('opens an expense seen in a list, with its queued edit applied', async () => {
+		const seen = makeExpense('e-seen', { vehicleId: 'v1', amount: 10 });
+		rememberSeenExpenses([seen]);
+		offlineChangeQueue.current = [
+			{
+				kind: 'update',
+				id: 'c1',
+				serverId: 'e-seen',
+				vehicleId: 'v1',
+				changes: { amount: 25 },
+				timestamp: 1
+			}
+		];
+		onlineStatus.current = false;
+		expenseApiMock.getExpense.mockRejectedValue(new NetworkError(new TypeError('offline')));
+		const state = createState('e-seen');
+
+		await loadExpense(state);
+
+		expect(state.expenseError).toBeNull();
+		expect(state.originalExpense?.amount).toBe(25);
+		expect(state.formData.amount).toBe('25.00');
+	});
+
+	test('an expense opened online can be opened again offline', async () => {
+		expenseApiMock.getExpense.mockResolvedValueOnce(makeExpense('e-direct', { amount: 10 }));
+		await loadExpense(createState('e-direct'));
+		onlineStatus.current = false;
+		expenseApiMock.getExpense.mockRejectedValue(new NetworkError(new TypeError('offline')));
+		const state = createState('e-direct');
+
+		await loadExpense(state);
+
+		expect(state.expenseError).toBeNull();
+		expect(state.originalExpense?.id).toBe('e-direct');
+	});
+
+	test('an expense not on this device says it needs a connection', async () => {
+		onlineStatus.current = false;
+		expenseApiMock.getExpense.mockRejectedValue(new NetworkError(new TypeError('offline')));
+		const state = createState('e-unknown');
+
+		await loadExpense(state);
+
+		expect(state.isLoading).toBe(false);
+		expect(state.expenseNeedsConnection).toBe(true);
+		expect(state.expenseError).toBe(OFFLINE_EXPENSE_MESSAGE);
 	});
 });
 
@@ -347,12 +470,148 @@ describe('vehicle context loaders', () => {
 		});
 		const state = createState('e1');
 		state.formData.vehicleId = 'v1';
+		state.formData.date = '2026-12-01';
 		await loadLastFuelExpense(state);
 		expect(expenseApiMock.getExpensesByVehicle).toHaveBeenCalledWith('v1', {
 			limit: 10,
-			category: 'fuel'
+			category: 'fuel',
+			endDate: '2026-12-01'
 		});
 		expect(state.lastFuelExpense?.id).toBe('e0');
+	});
+
+	test("switching car drops the other car's previous fill-up straight away", async () => {
+		expenseApiMock.getExpensesByVehicle.mockResolvedValueOnce({
+			data: [makeExpense('camry', { date: '2026-11-01T12:00:00.000Z', mileage: 45000 })]
+		});
+		const state = createState();
+		state.formData.vehicleId = 'v1';
+		state.formData.date = '2026-11-15';
+		await loadLastFuelExpense(state);
+		expect(state.lastFuelExpense?.id).toBe('camry');
+		expenseApiMock.getExpensesByVehicle.mockReturnValueOnce(new Promise(() => {}));
+		state.formData.vehicleId = 'v2';
+		void loadLastFuelExpense(state);
+		expect(state.lastFuelExpense).toBeNull();
+	});
+
+	test('loadLastFuelExpense picks the fill-up up to a back-dated form date, not the newest', async () => {
+		expenseApiMock.getExpensesByVehicle.mockResolvedValue({
+			data: [
+				makeExpense('newest', { date: '2026-11-25T12:00:00.000Z', mileage: 45900 }),
+				makeExpense('before', { date: '2026-11-01T12:00:00.000Z', mileage: 45000 })
+			]
+		});
+		const state = createState();
+		state.formData.vehicleId = 'v1';
+		state.formData.date = '2026-11-15';
+		await loadLastFuelExpense(state);
+		expect(state.lastFuelExpense?.id).toBe('before');
+		expect(state.noEarlierFill).toBe(false);
+		expect(state.lastFuelDate).toBe('2026-11-15');
+	});
+
+	test('a new fill-up counts one already logged on the same day as the previous one', async () => {
+		expenseApiMock.getExpensesByVehicle.mockResolvedValue({
+			data: [
+				makeExpense('morning', { date: '2026-12-05T08:00:00', mileage: 130300 }),
+				makeExpense('yesterday', { date: '2026-12-04T12:00:00', mileage: 130000 })
+			]
+		});
+		const state = createState();
+		state.formData.vehicleId = 'v1';
+		state.formData.date = '2026-12-05';
+		await loadLastFuelExpense(state);
+		expect(expenseApiMock.getExpensesByVehicle).toHaveBeenCalledWith('v1', {
+			limit: 10,
+			category: 'fuel',
+			endDate: '2026-12-05'
+		});
+		expect(state.lastFuelExpense?.id).toBe('morning');
+	});
+
+	test('editing a same-day fill-up compares it with the others that day by odometer', async () => {
+		const day = '2026-12-05T12:00:00';
+		const morning = makeExpense('morning', { date: day, mileage: 130300 });
+		const evening = makeExpense('evening', { date: day, mileage: 130650 });
+		const yesterday = makeExpense('yesterday', { date: '2026-12-04T12:00:00', mileage: 130000 });
+		expenseApiMock.getExpensesByVehicle.mockResolvedValue({ data: [evening, morning, yesterday] });
+
+		const editingEvening = createState('evening');
+		editingEvening.originalExpense = evening;
+		editingEvening.formData.date = '2026-12-05';
+		await loadLastFuelExpense(editingEvening);
+		expect(editingEvening.lastFuelExpense?.id).toBe('morning');
+
+		const editingMorning = createState('morning');
+		editingMorning.originalExpense = morning;
+		editingMorning.formData.date = '2026-12-05';
+		await loadLastFuelExpense(editingMorning);
+		expect(editingMorning.lastFuelExpense?.id).toBe('yesterday');
+	});
+
+	test('loadLastFuelExpense breaks a same-day odometer tie by the later created entry', async () => {
+		const date = '2026-11-10T12:00:00.000Z';
+		expenseApiMock.getExpensesByVehicle.mockResolvedValue({
+			data: [
+				makeExpense('first', { date, mileage: 41000, createdAt: '2026-11-10T08:00:00.000Z' }),
+				makeExpense('second', { date, mileage: 41000, createdAt: '2026-11-10T18:00:00.000Z' })
+			]
+		});
+		const state = createState();
+		state.formData.date = '2026-11-20';
+		await loadLastFuelExpense(state);
+		expect(state.lastFuelExpense?.id).toBe('second');
+	});
+
+	test('changing the date of a fill-up reloads the previous one, once per new date', async () => {
+		expenseApiMock.getExpensesByVehicle.mockResolvedValue({ data: [] });
+		const state = createState();
+		state.formData.vehicleId = 'v1';
+		state.formData.category = 'fuel';
+		state.setDate('2026-11-15');
+		expect(expenseApiMock.getExpensesByVehicle).not.toHaveBeenCalled();
+		await loadLastFuelExpense(state);
+		state.setDate('2026-11-15');
+		state.setDate('2026-10-02');
+		expect(expenseApiMock.getExpensesByVehicle).toHaveBeenCalledTimes(2);
+		expect(expenseApiMock.getExpensesByVehicle).toHaveBeenLastCalledWith('v1', {
+			limit: 10,
+			category: 'fuel',
+			endDate: '2026-10-02'
+		});
+	});
+
+	test('a new date keeps the old figures but marks the previous fill-up as loading', async () => {
+		expenseApiMock.getExpensesByVehicle.mockResolvedValueOnce({
+			data: [makeExpense('old', { date: '2026-11-01T12:00:00.000Z', mileage: 45000 })]
+		});
+		const state = createState();
+		state.formData.vehicleId = 'v1';
+		state.formData.category = 'fuel';
+		state.formData.date = '2026-11-15';
+		await loadLastFuelExpense(state);
+		expect(state.lastFuelExpense?.id).toBe('old');
+		expect(state.previousFillLoading).toBe(false);
+		let finish: (value: { data: Expense[] }) => void = () => {};
+		expenseApiMock.getExpensesByVehicle.mockReturnValueOnce(new Promise(r => (finish = r)));
+		state.setDate('2026-10-02');
+		expect(state.previousFillLoading).toBe(true);
+		expect(state.lastFuelExpense?.id).toBe('old');
+		finish({ data: [] });
+		await vi.waitFor(() => expect(state.previousFillLoading).toBe(false));
+		expect(state.lastFuelExpense).toBeNull();
+		expect(state.noEarlierFill).toBe(true);
+	});
+
+	test('loadLastFuelExpense marks that no earlier fill-up exists, but not after a failure', async () => {
+		expenseApiMock.getExpensesByVehicle.mockResolvedValue({ data: [] });
+		const state = createState();
+		await loadLastFuelExpense(state);
+		expect(state.noEarlierFill).toBe(true);
+		expenseApiMock.getExpensesByVehicle.mockRejectedValue(new Error('x'));
+		await loadLastFuelExpense(state);
+		expect(state.noEarlierFill).toBe(false);
 	});
 
 	test('loadLastFuelExpense picks the highest odometer among same-day fill-ups, whatever the list order', async () => {
@@ -434,5 +693,19 @@ describe('vehicle context loaders', () => {
 		expect(state.vehicle?.id).toBe('v1');
 		expect(state.lastFuelExpense?.id).toBe('f1');
 		expect(state.allVehicleExpenses).toHaveLength(2);
+	});
+
+	test('a new expense for a deleted vehicle clears the vehicle and says so, with no Retry', async () => {
+		vehicleApiMock.getVehicle.mockRejectedValue(new ApiError('Vehicle not found.', 404));
+		expenseApiMock.getExpensesByVehicle.mockRejectedValue(new ApiError('Vehicle not found.', 404));
+		const state = createState();
+		state.formData.vehicleId = 'gone';
+		await loadVehicleContext(state);
+		expect(state.formData.vehicleId).toBe('');
+		expect(state.vehicleError).toBeNull();
+		expect(addNotification).toHaveBeenCalledWith({
+			type: 'error',
+			message: 'That vehicle no longer exists. Pick another one.'
+		});
 	});
 });

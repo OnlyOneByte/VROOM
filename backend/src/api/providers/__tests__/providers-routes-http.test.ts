@@ -305,7 +305,7 @@ describe('GET /api/v1/providers/:id/sync-status — owned read + tenant isolatio
   test('counts each category from the user’s photos and this provider’s refs', async () => {
     const created = await createProvider();
     await ctx.sql.run(
-      `INSERT INTO users (id, email, display_name) VALUES ('u-other-778', 'o778@test.com', 'Other')`
+      `INSERT INTO users (id, email, display_name) VALUES ('u-other-778', 'o778@test.invalid', 'Other')`
     );
     const photoRows: [string, string, string][] = [
       ['p1', ctx.user.id, 'vehicle'],
@@ -373,7 +373,7 @@ describe('GET /api/v1/providers/:id/sync-status — owned read + tenant isolatio
 describe('provider PUT/DELETE writes are tenant-scoped (foreign row survives)', () => {
   async function seedForeignProvider(id: string): Promise<void> {
     await ctx.sql.run(
-      `INSERT INTO users (id, email, display_name) VALUES ('u-foreign-63', 'f63@test.com', 'Foreign 63')`
+      `INSERT INTO users (id, email, display_name) VALUES ('u-foreign-63', 'f63@test.invalid', 'Foreign 63')`
     );
     await ctx.sql.run(
       `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status)

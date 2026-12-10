@@ -11,6 +11,7 @@ type SyncResultStub = {
 	needsAttention: number;
 	conflicts: unknown[];
 	errors: string[];
+	readingsUnsent?: boolean;
 };
 const syncAll = vi.fn<() => Promise<SyncResultStub>>();
 vi.mock('#lib/utils/sync/sync-manager.ts', () => {
@@ -121,6 +122,18 @@ describe('SyncStatusInline — Sync now tells the user what happened', () => {
 		await syncNow();
 
 		await waitFor(() => expect(messages()).toContain('success: 2 expenses synced'));
+	});
+
+	it('names odometer changes, not expenses, when only they are left unsent', async () => {
+		syncAll.mockResolvedValueOnce(result({ success: false, synced: 1, readingsUnsent: true }));
+		await syncNow();
+
+		await waitFor(() =>
+			expect(messages()).toEqual([
+				"error: Odometer changes couldn't sync. VROOM will retry.",
+				'success: 1 expense synced'
+			])
+		);
 	});
 
 	it('points at entries the server rejected', async () => {

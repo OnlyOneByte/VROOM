@@ -40,7 +40,10 @@ const setSwitch = (by: RequestFn, id: string, show: boolean) =>
   by('PUT', `/api/v1/shares/${id}/financials`, { show });
 
 async function granted(id: string) {
-  const res = await ctx.authed('GET', '/api/v1/shares/granted');
+  const share = (await ctx.sql.get('SELECT vehicle_id FROM vehicle_shares WHERE id = ?', [id])) as {
+    vehicle_id: string;
+  };
+  const res = await ctx.authed('GET', `/api/v1/shares/vehicle/${share.vehicle_id}`);
   type Row = { id: string; showsFinancials: boolean; financialsViaRole: boolean };
   const rows = (await json<DataEnvelope<Row[]>>(res)).data;
   return rows.find((row) => row.id === id);
@@ -106,7 +109,7 @@ describe('the "Show loan and insurance details" switch', () => {
     expect((await setSwitch(manager.request, share.id, true)).status).toBe(403);
     const asked = await manager.request('POST', '/api/v1/shares', {
       vehicleId,
-      email: 'someone-new@test.com',
+      email: 'someone-new@test.invalid',
       level: 'viewer',
       showFinancials: true,
     });
@@ -144,13 +147,7 @@ describe('the "Show loan and insurance details" switch', () => {
       [member.id, vehicleId]
     );
 
-    const row = await ctx.authed('GET', '/api/v1/shares/granted');
-    const rows = (
-      await json<
-        DataEnvelope<{ id: string; showsFinancials: boolean; financialsViaRole: boolean }[]>
-      >(row)
-    ).data;
-    expect(rows.find((r) => r.id === share.id)).toMatchObject({
+    expect(await granted(share.id)).toMatchObject({
       showsFinancials: true,
       financialsViaRole: true,
     });

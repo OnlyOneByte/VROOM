@@ -2,6 +2,7 @@ version: 2
 updates:
   - package-ecosystem: "npm"
     directory: "/frontend"
+    target-branch: "dev"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -17,6 +18,7 @@ updates:
 
   - package-ecosystem: "bun"
     directory: "/backend"
+    target-branch: "dev"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -31,14 +33,15 @@ updates:
       - "backend"
 
   # The base images (oven/bun, node). node floats within a major, so every build pulls the latest
-  # patch and this opens a PR for a new major. oven/bun is pinned to the CI version (#1972).
+  # patch and this opens a PR for a new major. oven/bun is pinned to the CI version.
   - package-ecosystem: "docker"
     directories:
       - "/backend"
       - "/frontend"
+    target-branch: "dev"
     ignore:
       # The image stays on the Bun that CI's setup-bun steps test (1.4.5). Patch and minor updates
-      # auto-merge, so a newer image would ship a Bun CI never ran (#1695). Bump the image and
+      # auto-merge, so a newer image would ship a Bun CI never ran. Bump the image and
       # every bun-version in .github/workflows together.
       - dependency-name: "oven/bun"
         versions: [">= 1.4.6"]
@@ -53,6 +56,7 @@ updates:
 
   - package-ecosystem: "github-actions"
     directory: "/"
+    target-branch: "dev"
     schedule:
       interval: "weekly"
       day: "monday"

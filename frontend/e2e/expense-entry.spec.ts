@@ -73,8 +73,8 @@ test.describe('Expense form', () => {
 		await expect(group.getByRole('radio')).toHaveCount(6);
 
 		await page.getByLabel('Amount *').fill('30');
-		await page.getByTestId('receipt-scan-button').focus();
-		await page.keyboard.press('Tab');
+		await page.getByTestId('expense-tools-row').getByRole('button').first().focus();
+		await page.keyboard.press('Shift+Tab');
 		await expect(group.getByRole('radio', { name: 'Fuel' })).toBeFocused();
 
 		await page.keyboard.press('ArrowRight');
@@ -298,7 +298,7 @@ test.describe('Expense list', () => {
 		await first.getByRole('button', { name: 'Delete', exact: true }).click();
 
 		const dialog = page.getByRole('alertdialog', { name: 'Delete expense?' });
-		await expect(dialog.getByText(/You can undo it for 5 seconds\./)).toBeVisible();
+		await expect(dialog.getByText(/You can undo it for 8 seconds\./)).toBeVisible();
 		const described = await dialog.getByText(/Costco fill-up|Oil change/).textContent();
 		await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
 
@@ -318,18 +318,43 @@ test.describe('Expense list', () => {
 		await page.getByRole('button', { name: 'Undo' }).click();
 		await expect(row).toHaveCount(1);
 
-		await page.waitForTimeout(6000);
+		await page.waitForTimeout(9000);
 		expect(deleted).toEqual([]);
 		await expect(row).toHaveCount(1);
 	});
 
-	test('without Undo the DELETE goes out once the 5 s are up', async ({ page }) => {
+	test('without Undo the DELETE goes out once the 8 s are up', async ({ page }) => {
 		const { deleted, row, path } = await deleteFirstExpense(page);
 
 		await expect(row).toHaveCount(0);
 		expect(deleted).toEqual([]);
-		await expect.poll(() => deleted, { timeout: 10_000 }).toEqual([path]);
+		await expect.poll(() => deleted, { timeout: 15_000 }).toEqual([path]);
 		await expect(row).toHaveCount(0);
+	});
+
+	test('a page hide inside the 8 s sends the DELETE at once, as a request that outlives the page', async ({
+		page
+	}) => {
+		const { deleted, row, path } = await deleteFirstExpense(page);
+		await expect(row).toHaveCount(0);
+		expect(deleted).toEqual([]);
+		await page.evaluate(() => {
+			const send = window.fetch.bind(window);
+			const flags: boolean[] = [];
+			Object.assign(window, { keepaliveFlags: flags });
+			window.fetch = (input, init) => {
+				if (init?.method === 'DELETE') flags.push(init.keepalive === true);
+				return send(input, init);
+			};
+		});
+
+		await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+
+		await expect.poll(() => deleted, { timeout: 3000 }).toEqual([path]);
+		const flags = await page.evaluate(
+			() => (window as unknown as { keepaliveFlags: boolean[] }).keepaliveFlags
+		);
+		expect(flags).toEqual([true]);
 	});
 
 	test('a failed DELETE brings the row back with its error and Retry', async ({ page }) => {

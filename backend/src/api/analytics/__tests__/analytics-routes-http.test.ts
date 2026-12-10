@@ -36,11 +36,26 @@ describe('analytics routes (real HTTP stack)', () => {
     expect(ok.status, await ok.text()).toBe(200);
     for (const path of [
       '/api/v1/analytics/insurance?timeZone=Mars%2FOlympus',
-      '/api/v1/analytics/year-end?timeZone=Mars%2FOlympus',
       '/api/v1/analytics/cross-vehicle?startDate=1&endDate=2&timeZone=Mars%2FOlympus',
     ]) {
       const bad = await ctx.authed('GET', path);
       expect(bad.status, path).toBe(400);
+    }
+  });
+
+  test('insights take an optional locale and refuse an unknown one', async () => {
+    const base = '/api/v1/analytics/insights?start=1735689600&end=1767225600&timeZone=UTC';
+    const longest = 'en-US-u-ca-gregory-nu-latn-hc-h23';
+    for (const query of ['', '&locale=de-DE', '&locale=pt-BR', `&locale=${longest}`]) {
+      const res = await ctx.authed('GET', `${base}${query}`);
+      expect(`${query} ${res.status}`).toBe(`${query} 200`);
+    }
+    const tooLong = 'en-US-u-ca-gregory-nu-latn-hc-h23-kn';
+    expect(Intl.getCanonicalLocales(tooLong)).toHaveLength(1);
+    expect(tooLong).toHaveLength(36);
+    for (const bad of ['not%20a%20locale', 'en_US', tooLong]) {
+      const res = await ctx.authed('GET', `${base}&locale=${bad}`);
+      expect(`${bad} ${res.status}`).toBe(`${bad} 400`);
     }
   });
 
@@ -102,11 +117,9 @@ describe('analytics routes (real HTTP stack)', () => {
     expect(res.status).toBe(400);
   });
 
-  test('a non-positive or non-integer year is a 400 on year-end and vehicle-tco', async () => {
+  test('a non-positive or non-integer year is a 400 on vehicle-tco', async () => {
     const vehicleId = await seedVehicle(ctx, { nickname: 'Daily Driver' });
     for (const year of ['abc', '-1', '0', '3.5']) {
-      const yearEnd = await ctx.authed('GET', `/api/v1/analytics/year-end?year=${year}`);
-      expect(yearEnd.status, `year-end year=${year}`).toBe(400);
       const tco = await ctx.authed(
         'GET',
         `/api/v1/analytics/vehicle-tco?vehicleId=${vehicleId}&year=${year}`
@@ -269,16 +282,6 @@ describe('analytics routes (real HTTP stack)', () => {
     expect(bad.status).toBe(400);
   });
 
-  test('year-end: 401 anon / 200 with NO year (defaults to current year, optional param) / 200 with a year', async () => {
-    expect((await ctx.anon('GET', '/api/v1/analytics/year-end')).status).toBe(401);
-    const noYear = await ctx.authed('GET', '/api/v1/analytics/year-end');
-    const noYearBody = await json<{ success: boolean; data: unknown }>(noYear);
-    expect(noYear.status, JSON.stringify(noYearBody)).toBe(200);
-    expect(noYearBody.success).toBe(true);
-    const withYear = await ctx.authed('GET', '/api/v1/analytics/year-end?year=2024');
-    expect(withYear.status).toBe(200);
-  });
-
   test('a 0%-APR active loan still appears in loanBreakdown with a principal series', async () => {
     const vehicleId = await seedVehicle(ctx, { nickname: 'Promo Lease' });
     await ctx.sql.run(
@@ -375,8 +378,6 @@ describe('analytics date range and year parameters', () => {
       [`year=${nextYear + 1}`, 400],
       ['year=1899', 400],
     ] as const) {
-      const yearEnd = await ctx.authed('GET', `/api/v1/analytics/year-end?${query}`);
-      expect(yearEnd.status, `year-end ${query}: ${await yearEnd.text()}`).toBe(expected);
       const tco = await ctx.authed(
         'GET',
         `/api/v1/analytics/vehicle-tco?${query}&vehicleId=${vehicleId}`

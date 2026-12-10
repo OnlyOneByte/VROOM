@@ -17,9 +17,13 @@ const cacheVehicles = vi.fn();
 const currentOfflineQueueOwner = vi.fn(() => 'u1');
 const updateCachedVehicle = vi.fn();
 const removeCachedVehicle = vi.fn();
+const addCachedVehicle = vi.fn();
+const loadCachedVehicles = vi.fn((): unknown[] => []);
 vi.mock('#lib/utils/offline-storage.ts', () => ({
+	addCachedVehicle,
 	cacheVehicles,
 	currentOfflineQueueOwner,
+	loadCachedVehicles,
 	updateCachedVehicle,
 	removeCachedVehicle
 }));
@@ -34,7 +38,13 @@ beforeEach(() => {
 	currentOfflineQueueOwner.mockReturnValue('u1');
 	updateCachedVehicle.mockClear();
 	removeCachedVehicle.mockClear();
+	addCachedVehicle.mockClear();
+	loadCachedVehicles.mockReset();
+	loadCachedVehicles.mockReturnValue([]);
 });
+
+const driverRules = [['vehicle.expense.read,vehicle.expense.write', 'vehicle']] as const;
+const viewerRules = [['vehicle.expense.read', 'vehicle']] as const;
 
 describe('vehicleApi.getFinancing', () => {
 	test('returns null when the backend reports no financing (data: null)', async () => {
@@ -83,15 +93,15 @@ describe('vehicleApi request shapes', () => {
 		expect(get).toHaveBeenCalledWith(`/vehicles/v1?timeZone=${ZONE}`);
 	});
 
-	test('getVehicle refreshes the offline copy of an owned vehicle, never a shared one', async () => {
+	test('getVehicle refreshes the offline copy of an owned car and of a shared one', async () => {
 		get.mockResolvedValueOnce({ id: 'v1', nickname: 'Daily' });
 		await vehicleApi.getVehicle('v1');
 		expect(updateCachedVehicle).toHaveBeenCalledWith({ id: 'v1', nickname: 'Daily' }, 'u1');
 
-		updateCachedVehicle.mockClear();
-		get.mockResolvedValueOnce({ id: 'v2', sharedAccess: { level: 'viewer' } });
+		const driving = { id: 'v2', sharedAccess: { level: 'driver' }, rules: driverRules };
+		get.mockResolvedValueOnce(driving);
 		await vehicleApi.getVehicle('v2');
-		expect(updateCachedVehicle).not.toHaveBeenCalled();
+		expect(updateCachedVehicle).toHaveBeenLastCalledWith(driving, 'u1');
 	});
 
 	test('getVehicles only asks for shared vehicles when requested', async () => {
@@ -138,12 +148,9 @@ describe('vehicleApi request shapes', () => {
 		});
 	});
 
-	test('getAllVehiclePhotos and setCoverPhoto hit their endpoints', async () => {
-		get.mockResolvedValueOnce({ v1: [] });
+	test('setCoverPhoto hits its endpoint', async () => {
 		put.mockResolvedValueOnce({ id: 'p1' });
-		await expect(vehicleApi.getAllVehiclePhotos()).resolves.toEqual({ v1: [] });
 		await vehicleApi.setCoverPhoto('v1', 'p1');
-		expect(get).toHaveBeenCalledWith('/photos?entityType=vehicle');
 		expect(put).toHaveBeenCalledWith('/vehicles/v1/photos/p1/cover');
 	});
 
@@ -156,12 +163,38 @@ describe('vehicleApi request shapes', () => {
 });
 
 describe('vehicleApi keeps the offline vehicle cache current', () => {
-	test('a fetched list caches the owned vehicles, wherever the list was loaded', async () => {
+	test('a fetched list caches the cars that are not archived, shared ones with their rules', async () => {
 		const owned = { id: 'v1' };
-		const shared = { id: 'v2', sharedAccess: { level: 'viewer', sharedBy: 'Sam' } };
-		get.mockResolvedValueOnce([owned, shared]);
-		await expect(vehicleApi.getVehicles({ includeShared: true })).resolves.toEqual([owned, shared]);
-		expect(cacheVehicles).toHaveBeenCalledWith([owned], 'u1');
+		const viewing = { id: 'v2', sharedAccess: { level: 'viewer' }, rules: viewerRules };
+		const driving = { id: 'v3', sharedAccess: { level: 'driver' }, rules: driverRules };
+		const archived = { id: 'v4', archivedAt: '2026-01-01T00:00:00Z' };
+		get.mockResolvedValueOnce([owned, viewing, driving, archived]);
+		await vehicleApi.getVehicles({ includeShared: true, includeArchived: true });
+		expect(cacheVehicles).toHaveBeenCalledWith([owned, viewing, driving], 'u1');
+	});
+
+	test('a list without shared cars keeps the shared cars already saved', async () => {
+		const driving = { id: 'v3', sharedAccess: { level: 'driver' }, rules: driverRules };
+		loadCachedVehicles.mockReturnValue([{ id: 'v-old' }, driving]);
+		get.mockResolvedValueOnce([{ id: 'v1' }]);
+		await vehicleApi.getVehicles();
+		expect(cacheVehicles).toHaveBeenCalledWith([{ id: 'v1' }, driving], 'u1');
+	});
+
+	test('the expenses page list, own cars with archived ones, keeps the saved shared cars', async () => {
+		const driving = { id: 'v3', sharedAccess: { level: 'driver' }, rules: driverRules };
+		const archived = { id: 'v2', archivedAt: '2026-01-01T00:00:00Z' };
+		loadCachedVehicles.mockReturnValue([{ id: 'v1' }, driving]);
+		get.mockResolvedValueOnce([{ id: 'v1' }, archived]);
+		await vehicleApi.getVehicles({ includeArchived: true });
+		expect(cacheVehicles).toHaveBeenCalledWith([{ id: 'v1' }, driving], 'u1');
+	});
+
+	test('a list with shared cars replaces the saved shared cars', async () => {
+		loadCachedVehicles.mockReturnValue([{ id: 'v3', sharedAccess: { level: 'driver' } }]);
+		get.mockResolvedValueOnce([{ id: 'v1' }]);
+		await vehicleApi.getVehicles({ includeShared: true });
+		expect(cacheVehicles).toHaveBeenCalledWith([{ id: 'v1' }], 'u1');
 	});
 
 	test('the cache write is tagged with the account that asked, not the one signed in at reply', async () => {
@@ -186,6 +219,22 @@ describe('vehicleApi keeps the offline vehicle cache current', () => {
 		put.mockResolvedValueOnce({ id: 'v1', nickname: 'Daily' });
 		await vehicleApi.updateVehicle('v1', { nickname: 'Daily' });
 		expect(updateCachedVehicle).toHaveBeenCalledWith({ id: 'v1', nickname: 'Daily' }, 'u1');
+	});
+
+	test('a created vehicle joins the cache, tagged with the account that asked', async () => {
+		let reply!: (value: unknown) => void;
+		post.mockReturnValueOnce(new Promise(resolve => (reply = resolve)));
+		const pending = vehicleApi.createVehicle({ make: 'Mazda' });
+		await Promise.resolve();
+		currentOfflineQueueOwner.mockReturnValue('u2');
+		reply({ id: 'v9', make: 'Mazda' });
+		await pending;
+		expect(addCachedVehicle).toHaveBeenCalledWith({ id: 'v9', make: 'Mazda' }, 'u1');
+
+		addCachedVehicle.mockClear();
+		post.mockRejectedValueOnce(new ApiError('Bad request', 400));
+		await expect(vehicleApi.createVehicle({})).rejects.toThrow();
+		expect(addCachedVehicle).not.toHaveBeenCalled();
 	});
 
 	test('a delete removes the vehicle from the cache only once the server agrees', async () => {

@@ -51,8 +51,22 @@ const loadRestoreProviders = vi.fn<() => Promise<RestoreProviderInfo[]>>();
 const listBackupsFromProvider = vi.fn<(providerId: string) => Promise<BackupFileInfo[]>>();
 const restoreFromProvider = vi.fn<(request: Record<string, unknown>) => Promise<RestoreResult>>();
 const uploadBackup = vi.fn<(file: File, mode: string) => Promise<RestoreResult>>();
+const store = vi.hoisted(() => ({
+	uploadProgress: null as { sentBytes: number; totalBytes: number } | null,
+	restorePhase: null as string | null,
+	discards: 0
+}));
 vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	settingsStore: {
+		get restorePhase() {
+			return store.restorePhase;
+		},
+		get uploadProgress() {
+			return store.uploadProgress;
+		},
+		discardUpload: () => {
+			store.discards++;
+		},
 		loadRestoreProviders: () => loadRestoreProviders(),
 		listBackupsFromProvider: (providerId: string) => listBackupsFromProvider(providerId),
 		restoreFromProvider: (request: Record<string, unknown>) => restoreFromProvider(request),
@@ -72,7 +86,7 @@ const onClose = vi.fn();
 function mount(
 	backupProviders = [{ id: 'prov-zip', displayName: 'Family Drive', providerType: 'google-drive' }]
 ) {
-	render(RestoreDialog, {
+	return render(RestoreDialog, {
 		props: {
 			open: true,
 			backupProviders,
@@ -93,8 +107,8 @@ const backupRows = () =>
 		.getAllByRole('button')
 		.filter(element => /2026/.test(element.textContent ?? ''));
 
-async function chooseFile(name = 'vroom-backup.zip') {
-	await fireEvent.click(await screen.findByText('Upload file'));
+async function chooseFile(name = 'vroom-backup.zip', fromChooser = true) {
+	if (fromChooser) await fireEvent.click(await screen.findByText('Upload file'));
 	const file = new File(['zip-bytes'], name, { type: 'application/zip' });
 	const input = within(dialog()).getByLabelText('Backup file') as HTMLInputElement;
 	input.files = [file] as unknown as FileList;
@@ -177,6 +191,54 @@ describe('restoring from an uploaded file', () => {
 
 		expect(title()).toBe('Restore data');
 	});
+
+	test('a finished restore announces what came back', async () => {
+		const { appStore } = await import('#lib/stores/app.svelte.ts');
+		const showSuccess = vi.spyOn(appStore, 'showSuccess');
+		onTestFinished(() => showSuccess.mockRestore());
+		uploadBackup.mockImplementation((_file, mode) =>
+			Promise.resolve(
+				mode === 'preview'
+					? PREVIEW
+					: ({ success: true, imported: { vehicles: 2, expenses: 14 } } as RestoreResult)
+			)
+		);
+		mount();
+		await chooseFile();
+		await waitFor(() => expect(title()).toBe('Preview import'));
+
+		await fireEvent.click(button('Merge'));
+
+		await waitFor(() =>
+			expect(showSuccess).toHaveBeenCalledWith('Successfully restored 16 records')
+		);
+	});
+});
+
+describe('restoring from a file with nothing else to restore from', () => {
+	test('Back from the preview returns to the file picker and focuses it', async () => {
+		mount([]);
+		await chooseFile('vroom-backup.zip', false);
+		await waitFor(() => expect(title()).toBe('Preview import'));
+
+		await fireEvent.click(button(/Back/));
+
+		await waitFor(() => expect(title()).toBe('Upload backup file'));
+		expect(within(dialog()).queryByRole('button', { name: /Back/ })).toBeNull();
+		await waitFor(() => expect(within(dialog()).getByLabelText('Backup file')).toHaveFocus());
+	});
+
+	test('closing and reopening starts at the file picker again', async () => {
+		const view = mount([]);
+		await chooseFile('vroom-backup.zip', false);
+		await waitFor(() => expect(title()).toBe('Preview import'));
+
+		await fireEvent.click(button('Cancel'));
+		await view.rerender({ open: true });
+
+		expect(await screen.findByLabelText('Backup file')).toBeInTheDocument();
+		expect(title()).toBe('Upload backup file');
+	});
 });
 
 describe('restoring a ZIP backup from storage', () => {
@@ -244,6 +306,104 @@ describe('restoring a ZIP backup from storage', () => {
 		]);
 	});
 
+	test('a large file shows how much of it has been uploaded', async () => {
+		const MB = 1024 * 1024;
+		store.uploadProgress = { sentBytes: 120 * MB, totalBytes: 480 * MB };
+		uploadBackup.mockImplementation(() => new Promise(() => {}));
+		try {
+			mount([]);
+			await chooseFile('vroom-backup-photos.zip', false);
+
+			expect(await within(dialog()).findByText('Uploading 120 of 480 MB…')).toBeInTheDocument();
+			const bar = within(dialog()).getByRole('progressbar', { name: 'Backup upload' });
+			expect(bar).toHaveAttribute('aria-valuenow', String(120 * MB));
+			expect(within(dialog()).queryByText('Generating preview...')).toBeNull();
+		} finally {
+			store.uploadProgress = null;
+		}
+	});
+
+	test('a file sent again from the preview step shows its upload progress there', async () => {
+		const MB = 1024 * 1024;
+		uploadBackup.mockImplementation((_file, mode) =>
+			mode === 'preview' ? Promise.resolve(PREVIEW) : new Promise(() => {})
+		);
+		try {
+			store.uploadProgress = { sentBytes: 50 * MB, totalBytes: 480 * MB };
+			mount([]);
+			await chooseFile('vroom-backup-photos.zip', false);
+			await waitFor(() => expect(title()).toBe('Preview import'));
+
+			await fireEvent.click(button('Merge'));
+
+			expect(await within(dialog()).findByText('Uploading 50 of 480 MB…')).toBeInTheDocument();
+			expect(within(dialog()).getByRole('progressbar', { name: 'Backup upload' })).toHaveAttribute(
+				'aria-valuetext',
+				'Uploading 50 of 480 MB…'
+			);
+		} finally {
+			store.uploadProgress = null;
+		}
+	});
+
+	test('pressing Escape while a file uploads lets go of the upload', async () => {
+		uploadBackup.mockImplementation(() => new Promise(() => {}));
+		mount([]);
+		await chooseFile('vroom-backup-photos.zip', false);
+		const before = store.discards;
+
+		await fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+
+		await waitFor(() => expect(store.discards).toBe(before + 1));
+		expect(onClose).toHaveBeenCalled();
+	});
+
+	test('while the restore runs on the server, the dialog says what it is doing', async () => {
+		uploadBackup.mockImplementation((_file, mode) =>
+			mode === 'preview' ? Promise.resolve(PREVIEW) : new Promise(() => {})
+		);
+		try {
+			store.restorePhase = 'restoring';
+			mount([]);
+			await chooseFile('vroom-backup.zip', false);
+			await waitFor(() => expect(title()).toBe('Preview import'));
+
+			await fireEvent.click(button('Merge'));
+
+			const status = await within(dialog()).findByRole('status');
+			expect(status).toHaveTextContent('Restoring your records…');
+		} finally {
+			store.restorePhase = null;
+		}
+	});
+
+	test('reading a large backup for its preview says so', async () => {
+		uploadBackup.mockImplementation(() => new Promise(() => {}));
+		try {
+			store.restorePhase = 'reading';
+			mount([]);
+			await chooseFile('vroom-backup.zip', false);
+
+			expect(await within(dialog()).findByText('Reading the backup…')).toBeInTheDocument();
+		} finally {
+			store.restorePhase = null;
+		}
+	});
+
+	test('closing the dialog, or going back from the preview, lets go of the upload', async () => {
+		uploadBackup.mockResolvedValue(PREVIEW);
+		mount([]);
+		await chooseFile('vroom-backup-photos.zip', false);
+		await waitFor(() => expect(title()).toBe('Preview import'));
+		const before = store.discards;
+
+		await fireEvent.click(button(/Back/));
+		expect(store.discards).toBe(before + 1);
+
+		await fireEvent.click(button('Cancel'));
+		expect(store.discards).toBe(before + 2);
+	});
+
 	test('while a backup is being previewed, the other backups and Back cannot be pressed', async () => {
 		restoreFromProvider.mockImplementation(() => new Promise(() => {}));
 		mount();
@@ -259,11 +419,12 @@ describe('restoring a ZIP backup from storage', () => {
 		expect(restoreFromProvider).toHaveBeenCalledOnce();
 	});
 
-	test('with no storage connected and Sheets off, restoring from storage is not offered', async () => {
+	test('with no storage connected and Sheets off, it skips the chooser and asks for the file', async () => {
 		mount([]);
 
-		expect(await screen.findByText('Upload file')).toBeInTheDocument();
+		expect(await screen.findByLabelText('Backup file')).toBeInTheDocument();
 		expect(within(dialog()).queryByText('Restore from storage')).toBeNull();
+		expect(within(dialog()).queryByRole('button', { name: 'Back' })).toBeNull();
 	});
 
 	test('storage with no backups says so instead of an empty list', async () => {

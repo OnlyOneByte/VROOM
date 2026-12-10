@@ -17,7 +17,7 @@
 	import BackupSection from './BackupSection.svelte';
 	import { useGoogleOAuth } from '../use-google-oauth.svelte';
 	import { photosOnlyOnProvider, providerApi } from '#lib/services/provider-api.ts';
-	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
@@ -26,6 +26,7 @@
 	import { routes } from '#lib/routes.ts';
 	import {
 		defaultFolderSettings,
+		newProviderDefaults,
 		providerIcon,
 		providerUi,
 		supportsSheetsBackup,
@@ -133,6 +134,7 @@
 	let sheetsSpreadsheetId = $state('');
 	let backupConfig = $state<BackupConfig>({ providers: {} });
 	let storageDefaults = $state<Partial<StorageConfig['defaults']>>({});
+	let defaultsKnown = $state(false);
 
 	let providerRootPrefix = $derived(
 		providerRootPath ? `${providerRootPath.replace(/\/+$/, '')}/` : ''
@@ -171,9 +173,11 @@
 
 	async function loadSettings() {
 		try {
+			if (!providerId) await settingsStore.load();
 			const settings = await settingsStore.ensureLoaded();
 			backupConfig = settings.backupConfig ?? { providers: {} };
 			storageDefaults = settings.storageConfig?.defaults ?? {};
+			defaultsKnown = true;
 			if (providerId) {
 				const providerSettings = backupConfig.providers[providerId];
 				if (providerSettings) {
@@ -186,7 +190,7 @@
 				}
 			}
 		} catch {
-			// Backup settings are optional.
+			// The backup fields keep their defaults, and a new provider doesn't set storage defaults.
 		}
 	}
 
@@ -230,8 +234,14 @@
 		return providerCatalog.storageEntry(providerType)?.features.defaultPhotoRootPath ?? 'photos';
 	}
 
+	let defaultName = $derived(
+		`My ${providerTypes.find(p => p.id === selectedType)?.label ?? 'storage'}`
+	);
+	let storedName = $derived(existingProvider?.displayName || defaultName);
+	let saveName = $derived(displayName.trim() || (isEditMode ? storedName : defaultName));
+
 	let canSave = $derived.by(() => {
-		if (!selectedType || !displayName.trim()) return false;
+		if (!selectedType) return false;
 		if (hasBackupErrors && anyBackupEnabled) return false;
 		if (selectedForm) return connection.ready;
 		if (usesFields && selectedEntry) {
@@ -249,7 +259,6 @@
 
 	let saveBlocker = $derived.by(() => {
 		if (canSave || !selectedType) return null;
-		if (!displayName.trim()) return 'Give this storage a name to save it.';
 		if (hasBackupErrors && anyBackupEnabled) return 'Fix the backup settings to save.';
 		if (selectedEntry?.connect === 'oauth') return 'Connect your Google account to save.';
 		return 'Finish the connection details to save.';
@@ -287,7 +296,7 @@
 					config: Record<string, unknown>;
 					credentials?: Record<string, unknown>;
 				} = {
-					displayName: displayName.trim(),
+					displayName: saveName,
 					config
 				};
 				const changed =
@@ -305,7 +314,7 @@
 				const created = await providerApi.createProvider({
 					domain: 'storage',
 					providerType: selectedType,
-					displayName: displayName.trim(),
+					displayName: saveName,
 					credentials,
 					config,
 					...(nonce ? { nonce } : {})
@@ -318,7 +327,11 @@
 			try {
 				await settingsStore.update({
 					storageConfig: {
-						defaults: storageDefaults as StorageConfig['defaults'],
+						defaults: (isEditMode
+							? storageDefaults
+							: defaultsKnown
+								? newProviderDefaults(storageDefaults, folderSettings)
+								: {}) as StorageConfig['defaults'],
 						providerCategories: {
 							[resultId]: folderSettings
 						}
@@ -356,7 +369,7 @@
 				}
 			}
 
-			const name = displayName.trim();
+			const name = saveName;
 			const verb = isEditMode ? 'updated' : 'added';
 			if (unsaved.length > 0) {
 				appStore.showWarning(
@@ -377,21 +390,35 @@
 		}
 	}
 
+	const confirmDialog = lazyChunk(
+		() => import('#lib/components/common/ConfirmDialog.svelte'),
+		"Couldn't open the delete confirmation"
+	);
+	let confirmLoaded = $state(false);
 	let deleteConfirmOpen = $state(false);
 	let photoLossMessage = $state('');
 	let photoLossConfirmOpen = $state(false);
+
+	const prefetchConfirm = () => void confirmDialog.promise;
+
+	function openConfirm(show: () => void) {
+		confirmDialog.open(() => {
+			confirmLoaded = true;
+			show();
+		});
+	}
 
 	async function handleDelete(force = false) {
 		if (!providerId) return;
 		isDeleting = true;
 		try {
 			await providerApi.deleteProvider(providerId, { force });
-			appStore.showSuccess(`${displayName.trim()} removed`);
+			appStore.showSuccess(`${storedName} removed`);
 			navigateBack();
 		} catch (error) {
 			if (photosOnlyOnProvider(error) !== null && error instanceof Error) {
 				photoLossMessage = error.message;
-				photoLossConfirmOpen = true;
+				openConfirm(() => (photoLossConfirmOpen = true));
 				return;
 			}
 			appStore.showError(`Couldn't remove the storage. ${userFacingErrorMessage(error)}`);
@@ -481,11 +508,7 @@
 		{#if selectedType && providerCatalog.loaded}
 			<div class="space-y-2">
 				<Label for="provider-name">Name</Label>
-				<Input
-					id="provider-name"
-					bind:value={displayName}
-					placeholder="My {providerTypes.find(p => p.id === selectedType)?.label ?? 'storage'}"
-				/>
+				<Input id="provider-name" bind:value={displayName} placeholder={defaultName} />
 			</div>
 
 			<Card variant="section" role="region" aria-labelledby="provider-connection-title">
@@ -611,7 +634,9 @@
 					<CardContent>
 						<Button
 							variant="outline"
-							onclick={() => (deleteConfirmOpen = true)}
+							onclick={() => openConfirm(() => (deleteConfirmOpen = true))}
+							onpointerenter={prefetchConfirm}
+							onfocus={prefetchConfirm}
 							disabled={isDeleting}
 						>
 							{#if isDeleting}
@@ -629,17 +654,21 @@
 	</div>
 </FormLayout>
 
-<ConfirmDialog
-	bind:open={deleteConfirmOpen}
-	title="Delete {displayName.trim() || 'storage'}?"
-	description="VROOM stops backing up here and removes this storage's settings. Your files stay in the storage itself."
-	onConfirm={() => handleDelete()}
-/>
+{#if confirmLoaded}
+	{#await confirmDialog.promise then { default: ConfirmDialog }}
+		<ConfirmDialog
+			bind:open={deleteConfirmOpen}
+			title="Delete {storedName}?"
+			description="VROOM stops backing up here and removes this storage's settings. Your files stay in the storage itself."
+			onConfirm={() => handleDelete()}
+		/>
 
-<ConfirmDialog
-	bind:open={photoLossConfirmOpen}
-	title="Delete {displayName.trim() || 'storage'}?"
-	description={photoLossMessage}
-	confirmLabel="Delete anyway"
-	onConfirm={() => handleDelete(true)}
-/>
+		<ConfirmDialog
+			bind:open={photoLossConfirmOpen}
+			title="Delete {storedName}?"
+			description={photoLossMessage}
+			confirmLabel="Delete anyway"
+			onConfirm={() => handleDelete(true)}
+		/>
+	{:catch}{/await}
+{/if}

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { ArrowRight, Copy, Download } from '@lucide/svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import {
 		Card,
@@ -12,8 +13,9 @@
 	import { driverApi } from '#lib/services/driver-api.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import type { DriverBalances } from '#lib/types/index.ts';
-	import { driverColor } from '#lib/utils/driver-helpers.ts';
+	import { driverColor, type CardPhase } from '#lib/utils/driver-helpers.ts';
 	import { triggerBlobDownload } from '#lib/utils/download.ts';
+	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { formatCurrency } from '#lib/utils/formatters.ts';
 	import { balancesCsv, balancesText } from './balances-export';
 
@@ -22,14 +24,21 @@
 		from: Date;
 		to: Date;
 		description?: string;
+		phase?: CardPhase;
 	}
 
-	let { vehicleId, from, to, description = 'Last 30 days' }: Props = $props();
+	let {
+		vehicleId,
+		from,
+		to,
+		description = 'Last 30 days',
+		phase = $bindable('loading')
+	}: Props = $props();
 
 	let fromTime = $derived(from.getTime());
 	let toTime = $derived(to.getTime());
 	let data = $state<DriverBalances | null>(null);
-	let phase = $state<'loading' | 'ready' | 'hidden' | 'error'>('loading');
+	let loadError = $state('');
 	let latest = 0;
 
 	async function load(car: string, start: number, end: number) {
@@ -40,8 +49,10 @@
 			if (request !== latest) return;
 			data = result;
 			phase = result ? 'ready' : 'hidden';
-		} catch {
-			if (request === latest) phase = 'error';
+		} catch (error) {
+			if (request !== latest) return;
+			loadError = userFacingErrorMessage(error);
+			phase = 'error';
 		}
 	}
 
@@ -100,12 +111,12 @@
 					<Skeleton class="h-6 w-40" />
 				</div>
 			{:else if phase === 'error'}
-				<div class="flex items-center justify-between gap-3 text-sm" role="alert">
-					<span>Couldn't load the balances.</span>
-					<Button size="lg" variant="outline" onclick={() => load(vehicleId, fromTime, toTime)}>
-						Retry
-					</Button>
-				</div>
+				<LoadErrorCard
+					compact
+					title="Couldn't load the balances"
+					message={loadError}
+					onRetry={() => load(vehicleId, fromTime, toTime)}
+				/>
 			{:else if data && data.drivers.length === 0}
 				<p class="text-sm text-muted-foreground">
 					{pending

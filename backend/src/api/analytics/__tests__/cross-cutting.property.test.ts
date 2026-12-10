@@ -123,8 +123,8 @@ describe('Vehicle ownership validation', () => {
       fc.asyncProperty(fc.integer({ min: 1, max: 4 }), async (expenseCount) => {
         await resetDb();
 
-        const user1 = { id: 'user-1', email: 'u1@test.com', displayName: 'User 1' };
-        const user2 = { id: 'user-2', email: 'u2@test.com', displayName: 'User 2' };
+        const user1 = { id: 'user-1', email: 'u1@test.invalid', displayName: 'User 1' };
+        const user2 = { id: 'user-2', email: 'u2@test.invalid', displayName: 'User 2' };
         await seedUser(testDb.sql, user1);
         await seedUser(testDb.sql, user2);
 
@@ -182,7 +182,7 @@ describe('Year scoping filters correctly', () => {
         async (targetYear, targetCount, otherCount) => {
           await resetDb();
 
-          const vehicle = await seedUserAndVehicle('user-1', 'test@test.com', 'Test');
+          const vehicle = await seedUserAndVehicle('user-1', 'test@test.invalid', 'Test');
 
           const targetExpenses = await seedSampledExpenses(
             vehicle.id,
@@ -235,8 +235,16 @@ describe('User data isolation', () => {
         async (user1VehicleCount, user2VehicleCount) => {
           await resetDb();
 
-          await seedUser(testDb.sql, { id: 'user-1', email: 'u1@test.com', displayName: 'User 1' });
-          await seedUser(testDb.sql, { id: 'user-2', email: 'u2@test.com', displayName: 'User 2' });
+          await seedUser(testDb.sql, {
+            id: 'user-1',
+            email: 'u1@test.invalid',
+            displayName: 'User 1',
+          });
+          await seedUser(testDb.sql, {
+            id: 'user-2',
+            email: 'u2@test.invalid',
+            displayName: 'User 2',
+          });
 
           const user1Vehicles = await seedVehiclesWithRandomExpenses('user-1', user1VehicleCount);
           const user2Vehicles = await seedVehiclesWithDistinctiveExpenses(
@@ -277,7 +285,7 @@ describe("Vehicle ID filtering returns only that vehicle's data", () => {
         async (v1ExpCount, v2ExpCount) => {
           await resetDb();
 
-          const user = { id: 'user-1', email: 'test@test.com', displayName: 'Test' };
+          const user = { id: 'user-1', email: 'test@test.invalid', displayName: 'Test' };
           await seedUser(testDb.sql, user);
 
           const vehicle1: TestVehicle = {

@@ -53,7 +53,11 @@ async function expire(id: string): Promise<void> {
 }
 
 async function granted(id: string): Promise<Share | undefined> {
-  const body = await json<DataEnvelope<Share[]>>(await ctx.authed('GET', '/api/v1/shares/granted'));
+  const row = (await ctx.sql.get('SELECT vehicle_id FROM vehicle_shares WHERE id = ?', [id])) as {
+    vehicle_id: string;
+  };
+  const res = await ctx.authed('GET', `/api/v1/shares/vehicle/${row.vehicle_id}`);
+  const body = await json<DataEnvelope<Share[]>>(res);
   return body.data.find((share) => share.id === id);
 }
 

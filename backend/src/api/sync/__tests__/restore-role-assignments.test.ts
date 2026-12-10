@@ -22,7 +22,7 @@ afterEach(() => ctx.close());
 async function seedMember(id: string, level: string, status: string): Promise<void> {
   await ctx.sql.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
     id,
-    `${id}@test.com`,
+    `${id}@test.invalid`,
     id,
   ]);
   await assignServerRole(appContext().asyncDb, id, 'member');

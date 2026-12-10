@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { buildPermissionRegistry, PermissionRegistryError } from '../build-registry';
 import { PERMISSION_REGISTRY } from '../registry';
+import { ROUTE_PERMISSIONS, rulePermissions } from '../route-map';
 import { definePermissions, parsePermissionId } from '../vocabulary';
 
 describe('definePermissions', () => {
@@ -15,8 +18,16 @@ describe('definePermissions', () => {
         grantable: true,
         implies: [],
         sensitive: false,
+        planned: false,
       },
     ]);
+  });
+
+  test('a planned permission is never grantable', () => {
+    const [planned] = definePermissions({
+      'vehicle.trip.transfer': { label: 'Hand over', scope: 'vehicle', planned: true },
+    });
+    expect(planned).toMatchObject({ planned: true, grantable: false });
   });
 });
 
@@ -96,15 +107,44 @@ describe('the app registry', () => {
       .map((d) => d.id)
       .sort();
 
-  test('only the owner-only permissions are not grantable', () => {
-    expect(ids((d) => !d.grantable)).toEqual(['vehicle.delete', 'vehicle.transfer']);
+  test('only the owner-only and planned permissions are not grantable', () => {
+    expect(ids((d) => !d.grantable && !d.planned)).toEqual(['vehicle.archive', 'vehicle.delete']);
   });
 
-  test('exactly the loan, insurance and all-driver reads are sensitive', () => {
+  test('exactly the permissions no route uses yet are planned', () => {
+    expect(ids((d) => d.planned)).toEqual([
+      'account.delete',
+      'server.ai.use',
+      'server.users.delete',
+      'vehicle.community.manage',
+      'vehicle.transfer',
+    ]);
+  });
+
+  test('every permission that is not planned guards something', () => {
+    const mapped = new Set<string>(Object.values(ROUTE_PERMISSIONS).flatMap(rulePermissions));
+    const src = join(import.meta.dir, '../..');
+    const declarations = /(^|\/)(server-)?capabilities\.ts$/;
+    const code = (readdirSync(src, { recursive: true }) as string[])
+      .filter((path) => path.endsWith('.ts') && !path.includes('__tests__'))
+      .filter((path) => !declarations.test(path))
+      .map((path) => readFileSync(join(src, path), 'utf8'))
+      .join('\n');
+    const implied = new Set<string>(
+      PERMISSION_REGISTRY.list.filter((d) => !d.planned).flatMap((d) => d.implies)
+    );
+    const used = (id: string) => mapped.has(id) || implied.has(id) || code.includes(`'${id}'`);
+    const ownDeleteOf = (id: string) => id.endsWith('.delete_own') && used(id.replace(/_own$/, ''));
+    const idle = ids((d) => !d.planned).filter((id) => !used(id) && !ownDeleteOf(id));
+    expect(idle, 'Use these in a route or a can() check, or mark them planned').toEqual([]);
+  });
+
+  test('exactly the loan, insurance, all-driver and location reads are sensitive', () => {
     expect(ids((d) => d.sensitive).sort()).toEqual([
       'vehicle.driver_stats.read',
       'vehicle.financing.read',
       'vehicle.insurance.read',
+      'vehicle.location.read',
     ]);
   });
 

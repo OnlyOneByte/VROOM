@@ -56,25 +56,33 @@ afterEach(() => {
 });
 
 describe('syncing with the outbox open in two tabs', () => {
-	it('never sends an entry another tab discarded', async () => {
-		const first = await openTab();
-		expect(await first.storage.addOfflineExpense(input)).toBe(true);
-		const second = await openTab();
-		const [queued] = second.storage.getPendingExpenses();
+	it(
+		'never sends an entry another tab discarded',
+		async () => {
+			const first = await openTab();
+			expect(await first.storage.addOfflineExpense(input)).toBe(true);
+			const second = await openTab();
+			const [queued] = second.storage.getPendingExpenses();
 
-		await first.storage.removeOfflineExpense(queued!.id);
-		await second.syncManager.syncAll();
+			await first.storage.removeOfflineExpense(queued!.id);
+			await second.syncManager.syncAll();
 
-		expect(deliveries()).toBe(0);
-	}, MODULE_LOAD_TIMEOUT_MS);
+			expect(deliveries()).toBe(0);
+		},
+		MODULE_LOAD_TIMEOUT_MS
+	);
 
-	it('sends an entry another tab added', async () => {
-		const first = await openTab();
-		const second = await openTab();
-		expect(await first.storage.addOfflineExpense(input)).toBe(true);
+	it(
+		'sends an entry another tab added',
+		async () => {
+			const first = await openTab();
+			const second = await openTab();
+			expect(await first.storage.addOfflineExpense(input)).toBe(true);
 
-		await second.syncManager.syncAll();
+			await second.syncManager.syncAll();
 
-		expect(deliveries()).toBe(1);
-	}, MODULE_LOAD_TIMEOUT_MS);
+			expect(deliveries()).toBe(1);
+		},
+		MODULE_LOAD_TIMEOUT_MS
+	);
 });

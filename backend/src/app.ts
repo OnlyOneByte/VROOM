@@ -5,11 +5,12 @@ import { csrf } from 'hono/csrf';
 import { logger as honoLogger } from 'hono/logger';
 import { prettyJSON } from 'hono/pretty-json';
 import { secureHeaders } from 'hono/secure-headers';
+import { adminHealthRoutes } from './api/admin/health';
+import { adminServerSettingsRoutes } from './api/admin/server-settings';
 import { adminUserRoutes } from './api/admin/users';
 import { routes as analyticsRoutes } from './api/analytics/routes';
 import { routes as assistantRoutes } from './api/assistant/routes';
 import { auditRoutes } from './api/audit/audit-routes';
-import { DEMO_USER_ID } from './api/auth/demo';
 import { routes as authRoutes } from './api/auth/routes';
 import { INSTALLED_APP_HEADER } from './api/auth/session-details';
 import { routes as calendarRoutes, redactFeedTokens } from './api/calendar/routes';
@@ -17,6 +18,7 @@ import { routes as communityRoutes } from './api/community/routes';
 import { routes as expenseRoutes } from './api/expenses/routes';
 import { routes as financingRoutes } from './api/financing/routes';
 import { routes as insuranceRoutes } from './api/insurance/routes';
+import { routes as locationRoutes } from './api/location/routes';
 import { routes as odometerRoutes } from './api/odometer/routes';
 import { routes as photoReceiptDraftRoutes } from './api/photos/receipt-drafts-route';
 import { routes as photoRoutes } from './api/photos/routes';
@@ -28,15 +30,28 @@ import { assignmentRoutes, overrideRoutes, roleRoutes } from './api/roles/routes
 import { routes as settingsRoutes } from './api/settings/routes';
 import { routes as shareRoutes } from './api/shares/routes';
 import { signupRoutes } from './api/signup/routes';
+import {
+  LARGEST_BACKUP_ANY_SERVER_MAKES,
+  RESTORE_MAX_BODY_SIZE,
+  RESTORE_PART_PATH,
+  restoreBodyLimit,
+  restorePartBodyLimit,
+} from './api/sync/restore-body-limit';
 import { routes as syncRoutes } from './api/sync/routes';
+import { tripDraftRoutes } from './api/trips/draft-routes';
 import { routes as tripRoutes } from './api/trips/routes';
 import { routes as vehicleRoutes } from './api/vehicles/routes';
 import { CONFIG } from './config';
 import { checkDatabaseHealth } from './db/connection';
 import { createErrorResponse, NotFoundError } from './errors';
-import { activityTracker, bodyLimit, errorHandler, optionalAuth, rateLimiter } from './middleware';
-import { routeGuard } from './permissions/route-guard';
-import { getClientRateKey } from './utils/client-ip';
+import { activityTracker, bodyLimit, errorHandler, optionalAuth } from './middleware';
+import { globalRateLimiter, signedOutAbuseLimiter } from './middleware/rate-limit';
+import { isDeferrableCheck } from './permissions/authorize';
+import {
+  defersSession,
+  registerDeferredSessionRoutes,
+  routeGuard,
+} from './permissions/route-guard';
 import { redactRequestLine } from './utils/log-redaction';
 import { logger } from './utils/logger';
 
@@ -47,25 +62,29 @@ app.onError(errorHandler);
 export const GLOBAL_MAX_BODY_SIZE = 10 * 1024 * 1024;
 
 // A route-level bodyLimit can only tighten the global cap, which runs first, so exemptions live here.
-const LARGER_BODY_LIMITS: Record<string, number> = {
-  '/api/v1/sync/restore/from-backup': CONFIG.backup.maxUploadSize,
-  '/api/sync/restore/from-backup': CONFIG.backup.maxUploadSize,
-};
+const largerBodyLimits = new Map([
+  ['/api/v1/sync/restore/from-backup', restoreBodyLimit],
+  ['/api/sync/restore/from-backup', restoreBodyLimit],
+]);
+
+export const MAX_REQUEST_BODY_SIZE = Math.max(
+  GLOBAL_MAX_BODY_SIZE,
+  RESTORE_MAX_BODY_SIZE,
+  LARGEST_BACKUP_ANY_SERVER_MAKES
+);
 
 const globalBodyLimit = bodyLimit({
   maxSize: GLOBAL_MAX_BODY_SIZE,
   message: 'Request body too large',
 });
-const largerBodyLimits = new Map(
-  Object.entries(LARGER_BODY_LIMITS).map(([path, maxSize]) => [
-    path,
-    bodyLimit({ maxSize, message: 'Request body too large' }),
-  ])
-);
 
 app.use('/api/*', compress());
 
-app.use('*', (c, next) => (largerBodyLimits.get(c.req.path) ?? globalBodyLimit)(c, next));
+const bodyLimitFor = (path: string) =>
+  largerBodyLimits.get(path) ??
+  (RESTORE_PART_PATH.test(path) ? restorePartBodyLimit : globalBodyLimit);
+
+app.use('*', (c, next) => bodyLimitFor(c.req.path)(c, next));
 
 app.use('/api/*', async (c, next) => {
   await next();
@@ -99,21 +118,13 @@ app.use(
   })
 );
 
-const globalRateLimiter = rateLimiter({
-  ...CONFIG.rateLimit.global,
-  keyGenerator: (c) => {
-    // Keys by trusted client IP: the raw X-Forwarded-For header is spoofable.
-    const user = c.get('user');
-    if (user?.id === DEMO_USER_ID) return `global:demo:${getClientRateKey(c)}`;
-    return `global:${user?.id || getClientRateKey(c)}`;
-  },
-});
-
 app.use('/api/*', optionalAuth);
 
 app.use('/api/*', routeGuard);
 
-app.use('*', globalRateLimiter);
+app.use('*', (c, next) =>
+  defersSession(c) ? signedOutAbuseLimiter(c, next) : globalRateLimiter(c, next)
+);
 
 app.use(
   '*',
@@ -172,7 +183,9 @@ app.route('/api/v1/sync', syncRoutes);
 app.route('/api/v1/analytics', analyticsRoutes);
 app.route('/api/v1/community', communityRoutes);
 app.route('/api/v1/reminders', reminderRoutes);
+app.route('/api/v1/trips/active', tripDraftRoutes);
 app.route('/api/v1/trips', tripRoutes);
+app.route('/api/v1/location', locationRoutes);
 app.route('/api/v1/shares', shareRoutes);
 app.route('/api/v1/roles', roleRoutes);
 app.route('/api/v1/role-assignments', assignmentRoutes);
@@ -182,6 +195,8 @@ app.route('/api/v1/calendar', calendarRoutes);
 app.route('/api/v1/admin', signupRoutes);
 app.route('/api/v1/admin', auditRoutes);
 app.route('/api/v1/admin', adminUserRoutes);
+app.route('/api/v1/admin', adminHealthRoutes);
+app.route('/api/v1/admin', adminServerSettingsRoutes);
 
 app.use('/api/*', async (c, next) => {
   const path = c.req.path;
@@ -220,5 +235,7 @@ app.notFound((c) =>
     404
   )
 );
+
+registerDeferredSessionRoutes(app.routes, isDeferrableCheck);
 
 export { app };

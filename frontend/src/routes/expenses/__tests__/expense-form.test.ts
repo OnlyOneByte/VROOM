@@ -13,7 +13,8 @@ vi.mock('$app/state', () => ({
 vi.mock('#lib/utils/offline-storage.ts', () => ({
 	addOfflineExpense: vi.fn(),
 	cacheVehicles: vi.fn(),
-	currentOfflineQueueOwner: vi.fn(() => null)
+	currentOfflineQueueOwner: vi.fn(() => null),
+	loadCachedVehicles: vi.fn(() => [])
 }));
 
 const mockFetch = vi.fn();

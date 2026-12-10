@@ -1,7 +1,9 @@
 import { appStore } from '#lib/stores/app.svelte.ts';
+import { authStore } from '#lib/stores/auth.svelte.ts';
+import { clearedSinceFormOpened } from '#lib/location/location-cleared.ts';
 import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 import { replaceParkedExpense, type ReplaceParkedResult } from '#lib/utils/offline-storage.ts';
-import { syncManager } from '#lib/utils/sync/sync-manager.ts';
+import { withSyncManager } from '#lib/utils/sync/sync-loader.ts';
 import { gotoDynamic } from '#lib/utils/navigation.ts';
 import { toOfflineExpense } from '../offline-expense';
 import { buildExpenseData } from './expense-payload';
@@ -38,7 +40,8 @@ export async function saveQueuedExpense(state: ExpenseFormState): Promise<void> 
 		const expenseData = buildExpenseData(state.formData, {
 			currency: state.currencyUnit,
 			sourceType: state.sourceType,
-			sourceId: state.sourceId
+			sourceId: state.sourceId,
+			cleared: clearedSinceFormOpened(authStore.user?.id, state.openedAt)
 		});
 		const result = await replaceParkedExpense(
 			queued.id,
@@ -57,9 +60,11 @@ export async function saveQueuedExpense(state: ExpenseFormState): Promise<void> 
 				: "Entry updated. It will sync when you're back online."
 		});
 		if (onlineStatus.current) {
-			void syncManager.syncAll({ skipConflicted: true }).catch(() => syncManager.requestAutoSync());
+			await withSyncManager(manager =>
+				manager.syncAll({ skipConflicted: true }).catch(() => manager.requestAutoSync())
+			);
 		} else {
-			syncManager.requestAutoSync();
+			await withSyncManager(manager => manager.requestAutoSync());
 		}
 		gotoDynamic(state.ctx.returnTo);
 	} finally {

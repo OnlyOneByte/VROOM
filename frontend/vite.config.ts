@@ -3,6 +3,7 @@ import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { withPwa } from '@vite-pwa/sveltekit';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vitest/config';
+import { defaultClientConditions } from 'vite';
 
 const apiProxy = {
 	'/api': {
@@ -121,7 +122,7 @@ export default defineConfig({
 	},
 	// Vitest's default conditions omit 'browser'; without it inlined svelte loads its server entry, where mount() throws.
 	resolve: {
-		conditions: ['browser'],
+		conditions: [...defaultClientConditions],
 		// shortcut: LayerChart calls d3-geo only when a chart has a map projection, which VROOM never sets, and takes one colour list from d3-scale-chromatic, so these stand-ins keep about 15 KB off the charts; drop an alias before using geo charts or another scheme.
 		alias: {
 			'd3-geo': new URL('./src/lib/vendor/d3-geo.ts', import.meta.url).pathname,

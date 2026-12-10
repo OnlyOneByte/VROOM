@@ -1,14 +1,13 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import type { PendingRowState } from '#lib/utils/sync/pending-rows.ts';
-	import { SvelteSet } from 'svelte/reactivity';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import type { Expense, Vehicle } from '#lib/types/index.ts';
 	import PaginationControls from '#lib/components/common/pagination-controls.svelte';
-	import { IsMobile } from '#lib/hooks/is-mobile.svelte.ts';
 	import ExpensesTableEmptyState from './expenses-table/ExpensesTableEmptyState.svelte';
 	import ExpensesCompactList from './expenses-table/ExpensesCompactList.svelte';
-	import ExpensesDesktopTable from './expenses-table/ExpensesDesktopTable.svelte';
 	import ExpenseDeleteDialog from './expenses-table/ExpenseDeleteDialog.svelte';
 	import {
 		INSURANCE_DELETE_BLOCKED,
@@ -20,6 +19,12 @@
 		scheduleDelete
 	} from '#lib/utils/pending-deletes.svelte.ts';
 	import { editFailureStates, shownExpense } from '#lib/utils/pending-edits.svelte.ts';
+	import {
+		isQueuedForDelete,
+		queuedChangeStates,
+		rememberSeenExpenses,
+		withQueuedEdit
+	} from '#lib/utils/sync/queued-changes.ts';
 	import {
 		buildDisplayRows,
 		visibleExpenses,
@@ -38,7 +43,6 @@
 		emptyDescription?: string;
 		emptyActionLabel?: string;
 		emptyActionHref?: string;
-		scrollHeight?: string;
 		onClearFilters?: () => void;
 		hasActiveFilters?: boolean;
 		totalCount?: number;
@@ -48,13 +52,10 @@
 		onPageChange?: (_offset: number) => void;
 		activeSortBy?: SortField;
 		activeSortDir?: 'asc' | 'desc';
-		onSortChange?: (_by: SortField, _dir: 'asc' | 'desc') => void;
-		activeCategory?: string;
-		onCategoryChange?: (_category: string) => void;
 		monthTotals?: ReadonlyMap<string, number>;
 		pendingStates?: ReadonlyMap<string, PendingRowState> | undefined;
-		ledger?: boolean;
 		monthHeadingLevel?: 2 | 3 | 4;
+		openRowId?: string;
 	}
 
 	let {
@@ -68,7 +69,6 @@
 		emptyDescription = 'Start tracking your vehicle expenses to see insights and analytics.',
 		emptyActionLabel = 'Add first expense',
 		emptyActionHref = '/expenses/new',
-		scrollHeight = '600px',
 		onClearFilters,
 		hasActiveFilters = false,
 		totalCount,
@@ -78,27 +78,32 @@
 		onPageChange,
 		activeSortBy,
 		activeSortDir,
-		onSortChange,
-		activeCategory,
-		onCategoryChange,
 		monthTotals,
 		pendingStates: queuedStates,
-		ledger = false,
-		monthHeadingLevel = 2
+		monthHeadingLevel = 2,
+		openRowId
 	}: Props = $props();
 
 	let expenses = $derived(
-		allExpenses.filter(expense => !isDeleteHidden(expense)).map(shownExpense)
+		allExpenses
+			.filter(expense => !isDeleteHidden(expense) && !isQueuedForDelete(expense))
+			.map(expense => withQueuedEdit(shownExpense(expense)))
 	);
 	let pendingStates = $derived(
 		new Map([
 			...(queuedStates ?? []),
 			...deleteFailureStates(expenses),
-			...editFailureStates(expenses)
+			...editFailureStates(expenses),
+			...queuedChangeStates(expenses)
 		])
 	);
+	$effect(() => rememberSeenExpenses(allExpenses));
 
-	let onDelete = $derived(canWrite && authStore.user?.demo !== true ? onDeleteProp : undefined);
+	let onDelete = $derived(authStore.user?.demo !== true ? onDeleteProp : undefined);
+	const canEdit = (entries: Expense[]) => entries.every(entry => entry.canEdit ?? canWrite);
+	const canDelete = (entries: Expense[]) =>
+		onDelete !== undefined &&
+		entries.every(entry => entry.canDelete ?? (!entry.groupId && canWrite));
 
 	let vehicleMap = $derived(new Map(vehicles.map(v => [v.id, v])));
 
@@ -106,40 +111,27 @@
 		totalCount !== undefined && totalCount > 0 && onPageChange !== undefined
 	);
 
-	const isMobile = new IsMobile();
-
-	let localSortBy = $state<SortField>('date');
-	let localSortOrder = $state<'asc' | 'desc'>('desc');
-	const controlled = $derived(onSortChange !== undefined);
-	const sortBy = $derived<SortField>(controlled ? (activeSortBy ?? 'date') : localSortBy);
-	const sortOrder = $derived<'asc' | 'desc'>(
-		controlled ? (activeSortDir ?? 'desc') : localSortOrder
-	);
-
-	let localCategoryFilter = $state<string>('');
-	const categoryControlled = $derived(onCategoryChange !== undefined);
-	const categoryFilter = $derived<string>(
-		categoryControlled ? (activeCategory ?? '') : localCategoryFilter
-	);
+	const sortBy = $derived<SortField>(activeSortBy ?? 'date');
+	const sortOrder = $derived<'asc' | 'desc'>(activeSortDir ?? 'desc');
 
 	let showDeleteModal = $state(false);
 	let expenseToDelete = $state<Expense | null>(null);
 
 	let sortedExpenses = $derived(
-		visibleExpenses(expenses, {
-			categoryFilter,
-			filterByCategory: !categoryControlled,
-			sortLocally: !controlled,
-			sortBy,
-			sortOrder
-		})
+		visibleExpenses(expenses, { sortLocally: activeSortBy === undefined, sortBy, sortOrder })
 	);
 
 	let tableRows = $derived(buildDisplayRows(sortedExpenses, vehicleMap, { sortBy, sortOrder }));
 
-	let expandedGroups = new SvelteSet<string>();
-
 	let selectedRowId = $state<string | null>(null);
+	const openRowKey = untrack(() => openRowId);
+	if (openRowKey) {
+		snapshot<string | null>({
+			id: openRowKey,
+			capture: () => selectedRowId,
+			restore: open => (selectedRowId = open)
+		});
+	}
 
 	function requestGroupDelete(row: GroupRow) {
 		if (isInsuranceLinked(row.tags)) {
@@ -154,33 +146,6 @@
 		selectedRowId = selectedRowId === id ? null : id;
 	}
 
-	function toggleGroup(groupId: string) {
-		if (expandedGroups.has(groupId)) {
-			expandedGroups.delete(groupId);
-		} else {
-			expandedGroups.add(groupId);
-		}
-	}
-
-	function handleSort(newSortBy: SortField) {
-		const nextDir: 'asc' | 'desc' =
-			sortBy === newSortBy ? (sortOrder === 'asc' ? 'desc' : 'asc') : 'desc';
-		if (controlled) {
-			onSortChange?.(newSortBy, nextDir);
-		} else {
-			localSortBy = newSortBy;
-			localSortOrder = nextDir;
-		}
-	}
-
-	function handleCategoryChange(value: string) {
-		if (categoryControlled) {
-			onCategoryChange?.(value);
-		} else {
-			localCategoryFilter = value;
-		}
-	}
-
 	function confirmDelete(expense: Expense) {
 		expenseToDelete = expense;
 		showDeleteModal = true;
@@ -189,7 +154,13 @@
 	function deleteExpense(): Promise<void> {
 		const expense = expenseToDelete;
 		const refresh = onDelete;
-		if (expense && refresh) scheduleDelete(expense, () => refresh(expense));
+		if (expense && refresh) {
+			scheduleDelete(
+				expense,
+				() => refresh(expense),
+				vehicleMap.get(expense.vehicleId)?.vehicleType
+			);
+		}
 		return Promise.resolve();
 	}
 </script>
@@ -203,42 +174,18 @@
 		{emptyActionHref}
 		{onClearFilters}
 	/>
-{:else if ledger || isMobile.current}
+{:else}
 	<ExpensesCompactList
-		{ledger}
 		{monthHeadingLevel}
 		rows={tableRows}
 		{vehicleMap}
 		{showVehicleColumn}
-		{canWrite}
-		canDelete={onDelete !== undefined}
+		{canEdit}
+		{canDelete}
 		{returnTo}
-		{categoryFilter}
 		{sortBy}
 		{selectedRowId}
 		onSelect={selectRow}
-		onSort={handleSort}
-		onCategoryChange={handleCategoryChange}
-		onDeleteExpense={confirmDelete}
-		onDeleteGroup={requestGroupDelete}
-		{monthTotals}
-		{pendingStates}
-	/>
-{:else}
-	<ExpensesDesktopTable
-		rows={tableRows}
-		{vehicleMap}
-		{showVehicleColumn}
-		{canWrite}
-		canDelete={onDelete !== undefined}
-		{returnTo}
-		{scrollHeight}
-		{categoryFilter}
-		{sortBy}
-		{expandedGroups}
-		onToggleGroup={toggleGroup}
-		onSort={handleSort}
-		onCategoryChange={handleCategoryChange}
 		onDeleteExpense={confirmDelete}
 		onDeleteGroup={requestGroupDelete}
 		{monthTotals}

@@ -1,7 +1,11 @@
 <script lang="ts">
 	import { Button } from '#lib/components/ui/button/index.ts';
-	import { syncManager } from '#lib/utils/sync/sync-manager.ts';
-	import { clearSaveFailure, queuedEditHref } from '#lib/utils/sync/announce-failure.ts';
+	import { withSyncManager } from '#lib/utils/sync/sync-loader.ts';
+	import {
+		clearSaveFailure,
+		photoFailureCause,
+		queuedEditHref
+	} from '#lib/utils/sync/announce-failure.ts';
 	import { removeOfflineExpense } from '#lib/utils/offline-storage.ts';
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import type { PendingRowState } from '#lib/utils/sync/pending-rows.ts';
@@ -20,6 +24,7 @@
 
 	let { pending, entryId, returnTo, label, deleteKey = entryId, canWrite = true }: Props = $props();
 	let confirmDiscard = $state(false);
+	let confirmKeep = $state(false);
 	let writable = $derived(canWrite && pending.editable !== false);
 </script>
 
@@ -41,13 +46,44 @@
 				aria-label="Retry deleting {label}"
 				onclick={event => {
 					event.stopPropagation();
-					retryDelete(deleteKey);
+					const { changeId } = pending;
+					if (changeId) withSyncManager(m => m.retryEntry(changeId));
+					else retryDelete(deleteKey);
 				}}
 			>
 				Retry
 			</Button>
+			{#if pending.changeId}
+				<Button
+					variant="ghost"
+					size="sm"
+					class="h-7"
+					aria-label="Keep expense {label} and drop the offline delete"
+					onclick={event => {
+						event.stopPropagation();
+						confirmKeep = true;
+					}}
+				>
+					Keep expense
+				</Button>
+			{/if}
 		{/if}
 	</div>
+	{#if pending.changeId}
+		<ConfirmDialog
+			bind:open={confirmKeep}
+			title="Keep this expense?"
+			description="{label} stays as it is. The delete you made offline is dropped from this device and won't be sent again."
+			confirmLabel="Keep expense"
+			destructive={false}
+			onConfirm={() => {
+				const changeId = pending.changeId;
+				if (!changeId) return;
+				removeOfflineExpense(changeId);
+				clearSaveFailure(changeId);
+			}}
+		/>
+	{/if}
 {:else if pending.kind === 'edit' && pending.conflict}
 	<div class="flex flex-wrap items-center gap-2 whitespace-normal" data-testid="edit-conflict-note">
 		<span class="text-xs text-destructive">{pending.error}</span>
@@ -89,7 +125,9 @@
 				aria-label="Retry saving changes to {label}"
 				onclick={event => {
 					event.stopPropagation();
-					retryEdit(entryId);
+					const { changeId } = pending;
+					if (changeId) withSyncManager(m => m.retryEntry(changeId));
+					else retryEdit(entryId);
 				}}
 			>
 				Retry
@@ -107,13 +145,19 @@
 	</div>
 {:else}
 	<div class="flex flex-wrap items-center gap-2 whitespace-normal" data-testid="pending-sync-error">
-		<span class="text-xs text-destructive">Not saved: {pending.error}</span>
+		<span class="text-xs text-destructive">
+			{pending.reachedServer
+				? `Saved, but the receipt didn't upload: ${photoFailureCause(pending.error ?? '')}`
+				: `Not saved: ${pending.error}`}
+		</span>
 		<Button
 			variant="outline"
 			size="sm"
 			class="h-7"
-			aria-label="Retry saving {label}"
-			onclick={() => syncManager.retryEntry(entryId)}
+			aria-label={pending.reachedServer
+				? `Retry uploading the receipt for ${label}`
+				: `Retry saving ${label}`}
+			onclick={() => withSyncManager(m => m.retryEntry(entryId))}
 		>
 			Retry
 		</Button>

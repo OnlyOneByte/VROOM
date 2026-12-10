@@ -19,6 +19,7 @@ const restoreFromProvider = vi.fn((_request: { mode: string }) => Promise.resolv
 const uploadBackup = vi.fn((_file: File, _mode: string) => Promise.resolve(preview));
 vi.mock('#lib/stores/settings.svelte.ts', () => ({
 	settingsStore: {
+		discardUpload: () => {},
 		loadRestoreProviders: () => Promise.resolve([sheetsProvider]),
 		restoreFromProvider: (request: { mode: string }) => restoreFromProvider(request),
 		uploadBackup: (file: File, mode: string) => uploadBackup(file, mode),

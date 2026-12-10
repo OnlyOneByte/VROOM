@@ -11,27 +11,9 @@ import { expenseApi, type ExpenseImportResult } from '#lib/services/expense-api.
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
 import { DETECT_SAMPLE_LENGTH, parseCsvHeaders } from '#lib/utils/import-mapping-helpers.ts';
+import { serverMessage } from '#lib/utils/server-messages.ts';
 import { detectionOutcome } from './import-detection';
 import { buildImportMapping, type ManualColumns } from './import-mapping';
-
-export interface ImportCopy {
-	previewFailed: (format: DetectedImportFormat | null) => string;
-	detectFailed: string | null;
-	done: (imported: number, format: DetectedImportFormat | null) => string;
-	failed: (format: DetectedImportFormat | null) => string;
-}
-
-const IMPORT_COPY: ImportCopy = {
-	previewFailed: () => "Couldn't read that CSV",
-	detectFailed: null,
-	done: imported => `Imported ${imported} expense${imported === 1 ? '' : 's'}`,
-	failed: () => "Couldn't import the expenses"
-};
-
-interface ImportFormOptions {
-	presetsOnly?: boolean;
-	copy?: Partial<ImportCopy>;
-}
 
 export class ImportExpensesForm {
 	csvText = $state('');
@@ -57,8 +39,6 @@ export class ImportExpensesForm {
 	unmappedCategories = $state<string[]>([]);
 
 	readonly #getVehicles: () => Vehicle[];
-	readonly #presetsOnly: boolean;
-	readonly #copy: ImportCopy;
 	#detectFlow = 0;
 	#previewFlow = 0;
 
@@ -79,13 +59,15 @@ export class ImportExpensesForm {
 	);
 	needsTargetVehicle = $derived(!!this.detectedPreset && !this.targetVehicle);
 	needsManualMapping = $derived(this.manualMapping && !this.mapping);
-	errorRows = $derived(this.preview?.rows.filter(r => r.status === 'error') ?? []);
+	errorRows = $derived(
+		(this.preview?.rows ?? [])
+			.filter(r => r.status === 'error')
+			.map(r => ({ ...r, message: serverMessage(r) ?? r.message }))
+	);
 	previewStatus = $derived(this.#previewStatus());
 
-	constructor(getVehicles: () => Vehicle[], options: ImportFormOptions = {}) {
+	constructor(getVehicles: () => Vehicle[]) {
 		this.#getVehicles = getVehicles;
-		this.#presetsOnly = options.presetsOnly ?? false;
-		this.#copy = { ...IMPORT_COPY, ...options.copy };
 	}
 
 	reset() {
@@ -152,7 +134,7 @@ export class ImportExpensesForm {
 		this.#previewFlow++;
 		this.detectedPreset = null;
 		this.unrecognized = false;
-		if (!this.#presetsOnly) this.targetVehicleId = '';
+		this.targetVehicleId = '';
 		this.manualMapping = false;
 		this.manualColumns = {};
 		this.categoryRemap = {};
@@ -171,13 +153,13 @@ export class ImportExpensesForm {
 			if (flow !== this.#detectFlow) return;
 			this.detectedPreset = preset;
 			this.unrecognized = !preset;
-			if (!preset && (this.#presetsOnly || headers.length === 0)) return;
+			if (!preset && headers.length === 0) return;
 			const outcome = detectionOutcome(
 				headers,
 				preset,
 				this.#getVehicles().map(v => v.id)
 			);
-			if (!this.#presetsOnly && outcome.targetVehicleId) {
+			if (outcome.targetVehicleId) {
 				this.targetVehicleId = outcome.targetVehicleId;
 			}
 			if (outcome.manualColumns) {
@@ -185,10 +167,9 @@ export class ImportExpensesForm {
 				this.manualColumns = outcome.manualColumns;
 				this.#seedManualUnitsFromTarget();
 			}
-		} catch (err) {
+		} catch {
 			if (flow !== this.#detectFlow) return;
 			this.detectedPreset = null;
-			if (this.#copy.detectFailed) handleErrorWithNotification(err, this.#copy.detectFailed);
 		} finally {
 			if (flow === this.#detectFlow) this.isDetecting = false;
 		}
@@ -197,10 +178,7 @@ export class ImportExpensesForm {
 	async #preview(flow: number) {
 		this.isPreviewing = false;
 		const cannotPreview =
-			!this.csvText.trim() ||
-			(this.#presetsOnly && !this.detectedPreset) ||
-			this.needsTargetVehicle ||
-			this.needsManualMapping;
+			!this.csvText.trim() || this.needsTargetVehicle || this.needsManualMapping;
 		if (cannotPreview) {
 			this.preview = null;
 			return;
@@ -221,7 +199,7 @@ export class ImportExpensesForm {
 		} catch (err) {
 			if (flow === this.#previewFlow) {
 				this.preview = null;
-				handleErrorWithNotification(err, this.#copy.previewFailed(this.detectedPreset));
+				handleErrorWithNotification(err, "Couldn't read that CSV");
 			}
 		} finally {
 			if (flow === this.#previewFlow) this.isPreviewing = false;
@@ -272,7 +250,6 @@ export class ImportExpensesForm {
 
 	async commit(onImported: () => void): Promise<boolean> {
 		if (this.isPreviewing || !this.preview || this.preview.readyCount === 0) return false;
-		const format = this.detectedPreset;
 		this.isImporting = true;
 		try {
 			const result = await expenseApi.importExpensesCsv(
@@ -280,11 +257,12 @@ export class ImportExpensesForm {
 				false,
 				this.mapping ?? undefined
 			);
-			appStore.showSuccess(this.#copy.done(result.imported, format));
+			const imported = result.imported;
+			appStore.showSuccess(`Imported ${imported} expense${imported === 1 ? '' : 's'}`);
 			onImported();
 			return true;
 		} catch (err) {
-			handleErrorWithNotification(err, this.#copy.failed(format));
+			handleErrorWithNotification(err, "Couldn't import the expenses");
 			return false;
 		} finally {
 			this.isImporting = false;

@@ -28,6 +28,13 @@ const showSuccess = vi.fn();
 const showError = vi.fn();
 vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore: { showSuccess, showError } }));
 
+const nav = vi.hoisted(() => ({
+	snapshot: null as null | { capture: () => boolean; restore: (open: boolean) => void }
+}));
+vi.mock('$app/navigation', () => ({
+	snapshot: (options: NonNullable<typeof nav.snapshot>) => (nav.snapshot = options)
+}));
+
 const CalendarFeedCard = (await import('../CalendarFeedCard.svelte')).default;
 
 const FEED: CalendarFeedInfo = {
@@ -37,6 +44,7 @@ const FEED: CalendarFeedInfo = {
 };
 const PATH = `/calendar/feed/${'a'.repeat(43)}.ics`;
 const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const LOCALE = navigator.language;
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -61,11 +69,39 @@ describe('CalendarFeedCard', () => {
 		await fireEvent.click(create);
 		const url = (await screen.findByLabelText('Your private calendar link')) as HTMLInputElement;
 		expect(url.value).toBe(new URL(`/api/v1${PATH}`, window.location.origin).href);
-		expect(createFeed).toHaveBeenCalledWith({ ...OPTIONS, timeZone: TIME_ZONE });
+		expect(createFeed).toHaveBeenCalledWith({ ...OPTIONS, timeZone: TIME_ZONE, locale: LOCALE });
 		const assign = vi.fn();
 		vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, assign } as Location);
 		await fireEvent.click(screen.getByRole('button', { name: 'Open in Apple Calendar' }));
 		expect(assign).toHaveBeenCalledWith(url.value.replace(/^https?:/, 'webcal:'));
+	});
+
+	test('what goes in the calendar sits behind a closed disclosure that sums up the choices', async () => {
+		getFeed.mockResolvedValue(null);
+		render(CalendarFeedCard);
+		const options = await screen.findByTestId('calendar-options');
+		expect(options.tagName).toBe('DETAILS');
+		expect(options).not.toHaveAttribute('open');
+		expect(options.querySelector('summary')).toHaveTextContent(
+			"What's in the calendar Reminders · Insurance renewals · Loan and lease payments"
+		);
+		expect(options).toContainElement(screen.getByTestId('calendar-amounts'));
+	});
+
+	test('the disclosure stays open through Back, like the other open sections', async () => {
+		getFeed.mockResolvedValue(null);
+		render(CalendarFeedCard);
+		const options = (await screen.findByTestId('calendar-options')) as HTMLDetailsElement;
+		expect(nav.snapshot?.capture()).toBe(false);
+
+		options.open = true;
+		await fireEvent(options, new Event('toggle'));
+		expect(nav.snapshot?.capture()).toBe(true);
+
+		cleanup();
+		render(CalendarFeedCard);
+		nav.snapshot?.restore(true);
+		await waitFor(() => expect(screen.getByTestId('calendar-options')).toHaveAttribute('open'));
 	});
 
 	test('an existing link shows its dates but never the link itself', async () => {
@@ -80,7 +116,11 @@ describe('CalendarFeedCard', () => {
 		render(CalendarFeedCard);
 		await fireEvent.click(await screen.findByTestId('calendar-amounts'));
 		await waitFor(() =>
-			expect(updateOptions).toHaveBeenCalledWith({ amounts: true, timeZone: TIME_ZONE })
+			expect(updateOptions).toHaveBeenCalledWith({
+				amounts: true,
+				timeZone: TIME_ZONE,
+				locale: LOCALE
+			})
 		);
 	});
 
@@ -136,7 +176,11 @@ describe('CalendarFeedCard', () => {
 		render(CalendarFeedCard);
 		await fireEvent.click(await screen.findByTestId('calendar-create'));
 		await screen.findByTestId('calendar-link');
-		expect(createFeed).toHaveBeenNthCalledWith(1, { ...OPTIONS, timeZone: TIME_ZONE });
+		expect(createFeed).toHaveBeenNthCalledWith(1, {
+			...OPTIONS,
+			timeZone: TIME_ZONE,
+			locale: LOCALE
+		});
 		expect(createFeed).toHaveBeenNthCalledWith(2, OPTIONS);
 	});
 
@@ -148,7 +192,11 @@ describe('CalendarFeedCard', () => {
 		const amounts = await screen.findByTestId('calendar-amounts');
 		await fireEvent.click(amounts);
 		await waitFor(() => expect(updateOptions).toHaveBeenNthCalledWith(2, { amounts: true }));
-		expect(updateOptions).toHaveBeenNthCalledWith(1, { amounts: true, timeZone: TIME_ZONE });
+		expect(updateOptions).toHaveBeenNthCalledWith(1, {
+			amounts: true,
+			timeZone: TIME_ZONE,
+			locale: LOCALE
+		});
 		expect(showError).not.toHaveBeenCalled();
 		expect(amounts).toHaveAttribute('aria-checked', 'true');
 	});

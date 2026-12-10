@@ -1,0 +1,60 @@
+[
+  {
+    "name": "a back-dated higher reading two days back is not the nearest earlier day",
+    "readings": [
+      { "day": "2025-03-01", "mileage": 9000 },
+      { "day": "2025-03-10", "mileage": 2000 }
+    ],
+    "day": "2025-03-15",
+    "mileage": 2500,
+    "expected": null
+  },
+  {
+    "name": "the nearest earlier day's highest reading is the floor",
+    "readings": [
+      { "day": "2025-03-01", "mileage": 1000 },
+      { "day": "2025-03-10", "mileage": 2000 },
+      { "day": "2025-03-10", "mileage": 2100 }
+    ],
+    "day": "2025-03-15",
+    "mileage": 2050,
+    "expected": { "side": "before", "value": 2100 }
+  },
+  {
+    "name": "a lower reading two days ahead is not the nearest later day",
+    "readings": [
+      { "day": "2025-03-20", "mileage": 3000 },
+      { "day": "2025-03-25", "mileage": 2800 }
+    ],
+    "day": "2025-03-15",
+    "mileage": 2900,
+    "expected": null
+  },
+  {
+    "name": "the nearest later day's lowest reading is the ceiling",
+    "readings": [
+      { "day": "2025-03-20", "mileage": 3000 },
+      { "day": "2025-03-20", "mileage": 3200 }
+    ],
+    "day": "2025-03-15",
+    "mileage": 3100,
+    "expected": { "side": "after", "value": 3000 }
+  },
+  {
+    "name": "readings on the same day are not neighbours",
+    "readings": [
+      { "day": "2025-03-01", "mileage": 1000 },
+      { "day": "2025-03-10", "mileage": 2000 }
+    ],
+    "day": "2025-03-10",
+    "mileage": 1500,
+    "expected": null
+  },
+  {
+    "name": "with no readings anything above zero passes",
+    "readings": [],
+    "day": "2025-03-10",
+    "mileage": 1,
+    "expected": null
+  }
+]

@@ -1,5 +1,5 @@
 <script module lang="ts">
-	import { parseMonthToDate } from '#lib/utils/chart-formatters.ts';
+	import { fittedYDomain, parseMonthToDate } from '#lib/utils/chart-formatters.ts';
 	import type { FuelStatsResponse } from '#lib/types/index.ts';
 
 	type PriceHistory = FuelStatsResponse['gasPriceHistory'];
@@ -196,6 +196,7 @@
 				y="efficiency"
 				series={efficiencySeries}
 				config={efficiencyConfig}
+				yDomain={fittedYDomain(consumptionData.map(d => d.efficiency))}
 				yAxisFormat={formatDecimalAxis}
 				tooltipFormat={efficiencyTooltip}
 				xAxisProps={monthlyXAxisProps(consumptionData.length, 6)}

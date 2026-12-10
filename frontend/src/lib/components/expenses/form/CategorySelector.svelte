@@ -1,6 +1,11 @@
 <script lang="ts">
 	import { RadioGroup as RadioGroupPrimitive } from 'bits-ui';
-	import { EXPENSE_CATEGORIES, EXPENSE_CATEGORY_INFO } from '#lib/constants/expense-categories.ts';
+	import {
+		EXPENSE_CATEGORIES,
+		EXPENSE_CATEGORY_INFO,
+		categoryShortLabel
+	} from '#lib/constants/expense-categories.ts';
+	import type { VehicleType } from '#lib/types/vehicle.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { RadioGroup } from '#lib/components/ui/radio-group/index.ts';
 	import * as Select from '#lib/components/ui/select/index.ts';
@@ -14,6 +19,7 @@
 		disabledValues?: readonly string[];
 		quick?: boolean;
 		select?: boolean;
+		vehicleType?: VehicleType | undefined;
 		onSelect: (_value: string) => void;
 	}
 
@@ -24,12 +30,19 @@
 		disabledValues = [],
 		quick = false,
 		select = false,
+		vehicleType,
 		onSelect
 	}: Props = $props();
 
 	let showError = $derived(touched && !!error);
 
-	const categories = EXPENSE_CATEGORIES.map(value => ({ value, ...EXPENSE_CATEGORY_INFO[value] }));
+	let categories = $derived(
+		EXPENSE_CATEGORIES.map(value => ({
+			value,
+			...EXPENSE_CATEGORY_INFO[value],
+			shortLabel: categoryShortLabel(value, vehicleType)
+		}))
+	);
 </script>
 
 {#if select}
@@ -71,16 +84,14 @@
 	</div>
 {:else}
 	<div class="space-y-2">
-		<Label id="category-label" class={quick ? 'sr-only' : ''}>Category *</Label>
+		<Label id="category-label">Category *</Label>
 		<RadioGroup
 			{value}
 			onValueChange={next => {
 				if (next && next !== value) onSelect(next);
 			}}
 			orientation="horizontal"
-			class="flex flex-wrap gap-2 rounded-lg outline-none {quick
-				? 'justify-center'
-				: ''} focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-offset-2 ring-offset-background"
+			class="flex flex-wrap gap-2 rounded-lg outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-offset-2 ring-offset-background"
 			tabindex={-1}
 			aria-labelledby="category-label"
 			aria-invalid={showError ? 'true' : undefined}
@@ -93,10 +104,12 @@
 					value={category.value}
 					disabled={disabledValues.includes(category.value)}
 					aria-describedby="category-{category.value}-description"
-					class="inline-flex h-10 items-center gap-1.5 rounded-full border px-3.5 text-sm font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 {quick
-						? 'sm:h-11'
-						: ''} {checked
-						? 'border-primary bg-primary text-primary-foreground'
+					class="inline-flex h-10 items-center gap-1.5 rounded-full border px-3.5 text-sm font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed {disabledValues.includes(
+						category.value
+					)
+						? 'opacity-50'
+						: ''} {quick ? 'sm:h-11' : ''} {checked
+						? 'border-accent-ink bg-accent-fill/15 text-foreground ring-1 ring-accent-ink'
 						: 'border-input bg-background text-foreground hover:bg-accent hover:text-accent-foreground'} {showError
 						? 'border-destructive'
 						: ''}"

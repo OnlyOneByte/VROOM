@@ -3,13 +3,16 @@
 	import { CircleAlert, LoaderCircle } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { focusFirstButton, focusLeftOn, focusMainHeading } from '#lib/utils/focus.ts';
+	import { loadErrorScope } from './load-error-scope.ts';
 
 	interface Props {
 		title: string;
 		message: string;
 		onRetry: () => unknown;
 		compact?: boolean;
-		onRecovered?: () => void;
+		wholeTab?: boolean;
+		onRecovered?: (_recovered: Element[]) => void;
+		alertId?: string;
 		'data-testid'?: string;
 	}
 
@@ -18,7 +21,9 @@
 		message,
 		onRetry,
 		compact = false,
+		wholeTab = false,
 		onRecovered,
+		alertId,
 		'data-testid': testId
 	}: Props = $props();
 
@@ -26,11 +31,35 @@
 	let isRetrying = $state(false);
 	let failures = $state(0);
 
+	const scope = loadErrorScope();
+	$effect(() => {
+		if (!wholeTab) return;
+		scope?.add();
+		return () => scope?.remove();
+	});
+
+	function recoveredBetween(preceding: Node[], following: Node[], container: Element | null) {
+		if (!container?.isConnected) return [];
+		const start = preceding.find(node => node.isConnected) ?? null;
+		if (!start && preceding.length > 0) return [];
+		const end = following.find(node => node.isConnected) ?? null;
+		const recovered: Element[] = [];
+		let node = start ? start.nextSibling : container.firstChild;
+		for (; node && node !== end; node = node.nextSibling) {
+			if (node instanceof Element) recovered.push(node);
+		}
+		return recovered;
+	}
+
 	async function retry() {
 		if (isRetrying) return;
 		const origin = document.activeElement;
 		const container = card?.parentElement ?? null;
 		const dialog = card?.closest<HTMLElement>('[role="dialog"]') ?? null;
+		const following: Node[] = [];
+		for (let node = card?.nextSibling; node; node = node.nextSibling) following.push(node);
+		const preceding: Node[] = [];
+		for (let node = card?.previousSibling; node; node = node.previousSibling) preceding.push(node);
 		isRetrying = true;
 		try {
 			await onRetry();
@@ -46,7 +75,7 @@
 		const scope = container?.isConnected ? container : (dialog ?? document.querySelector('main'));
 		const retryAgain = scope?.querySelector<HTMLElement>('[data-slot="load-error-card"] button');
 		if (retryAgain) retryAgain.focus();
-		else if (onRecovered) onRecovered();
+		else if (onRecovered) onRecovered(recoveredBetween(preceding, following, container));
 		else if (dialog) focusFirstButton(dialog);
 		else focusMainHeading();
 	}
@@ -58,7 +87,7 @@
 	data-slot="load-error-card"
 	data-testid={testId}
 >
-	<div role="alert">
+	<div role="alert" id={alertId}>
 		{#key failures}
 			<div class="flex items-center text-destructive {compact ? 'mb-2 gap-2' : 'mb-4 gap-3'}">
 				<CircleAlert class="h-5 w-5" />

@@ -1,4 +1,10 @@
-import type { PaginatedResponse, Trip, TripPurpose, TripSummary } from '#lib/types/index.ts';
+import type {
+	PaginatedResponse,
+	Trip,
+	TripPurpose,
+	TripRoute,
+	TripSummary
+} from '#lib/types/index.ts';
 import { apiClient } from './api-client';
 import { buildQueryString } from './api-utils';
 import { userTimeZone } from './analytics-api';
@@ -20,6 +26,10 @@ interface CreateTripRequest {
 	endLocation?: string;
 	note?: string;
 	driverId?: string | null;
+	startLatE6?: number | null;
+	startLngE6?: number | null;
+	endLatE6?: number | null;
+	endLngE6?: number | null;
 }
 
 type UpdateTripRequest = Partial<
@@ -47,6 +57,10 @@ export const tripApi = {
 			rate: params?.rate
 		});
 		return apiClient.get<TripSummary>(`/trips/summary${qs}`);
+	},
+
+	async route(id: string, vehicleId: string): Promise<TripRoute> {
+		return apiClient.get<TripRoute>(`/trips/${id}/checkins${buildQueryString({ vehicleId })}`);
 	},
 
 	async create(data: CreateTripRequest): Promise<Trip> {

@@ -174,7 +174,7 @@ describe('PUT /api/v1/expenses/:id — vehicle reassignment ownership', () => {
     );
 
     await ctx.sql.run(
-      `INSERT INTO users (id, email, display_name) VALUES ('u-foreign-61', 'f61@test.com', 'Foreign')`
+      `INSERT INTO users (id, email, display_name) VALUES ('u-foreign-61', 'f61@test.invalid', 'Foreign')`
     );
     await ctx.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('veh-foreign-61', 'u-foreign-61', 'Mazda', '3', 2020)`

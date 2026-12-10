@@ -38,7 +38,7 @@ beforeEach(async () => {
   testDb = await openTestDatabase();
   repo = new FinancingRepository(testDb.asyncDb);
   await testDb.sql.run(
-    `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'refi@test.com', 'Refi User')`
+    `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'refi@test.invalid', 'Refi User')`
   );
   await testDb.sql.run(
     `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('${VEHICLE_ID}', '${USER_ID}', 'Toyota', 'Camry', 2022)`

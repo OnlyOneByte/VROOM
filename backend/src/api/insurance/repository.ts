@@ -1,7 +1,8 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, count, desc, eq, gt, inArray, isNull, lt, ne, or } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNotNull, lt, ne } from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
+import { insertionOrder } from '../../db/dialect';
 import type { InsurancePolicy, InsuranceTerm } from '../../db/schema';
 import {
   insurancePolicies,
@@ -9,12 +10,13 @@ import {
   insuranceTermVehicleSelectionOrder,
   insuranceTermVehicles,
   nextInsuranceTermVehiclePosition,
+  vehicles,
 } from '../../db/schema';
 import { DatabaseError, NotFoundError, ValidationError } from '../../errors';
 import { termBillingMonths } from '../../utils/calculations';
 import { chunk } from '../../utils/chunk';
 import { logger } from '../../utils/logger';
-import { requireVehiclesAccess } from '../../utils/vehicle-access';
+import { ARCHIVED_CAR_MESSAGE, requireVehiclesOwner } from '../../utils/vehicle-access';
 
 interface CreateTermInput {
   startDate: Date;
@@ -32,8 +34,6 @@ interface CreateTermInput {
   paymentAmount?: number;
   vehicleCoverage: { vehicleIds: string[] };
 }
-
-export type MonthlyPricedTerm = InsuranceTerm & { userId: string };
 
 interface UpdateTermInput {
   startDate?: Date;
@@ -212,7 +212,7 @@ export class InsurancePolicyRepository {
 
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Policy creation requires sequential steps within a transaction
       return await this.db.transaction(async (tx) => {
-        await requireVehiclesAccess(allVehicleIds, userId, 'owner', tx);
+        await requireVehiclesOwner(allVehicleIds, userId, tx);
         const policyId = createId();
         const now = new Date();
         const isActive = data.isActive !== false;
@@ -290,17 +290,31 @@ export class InsurancePolicyRepository {
   }
 
   async findById(id: string): Promise<InsurancePolicyWithVehicles | null> {
-    const result = await this.db
-      .select()
+    const rows = await this.db
+      .select({
+        policy: insurancePolicies,
+        term: insuranceTerms,
+        link: { termId: insuranceTermVehicles.termId, vehicleId: insuranceTermVehicles.vehicleId },
+      })
       .from(insurancePolicies)
+      .leftJoin(insuranceTerms, eq(insuranceTerms.policyId, insurancePolicies.id))
+      .leftJoin(insuranceTermVehicles, eq(insuranceTermVehicles.termId, insuranceTerms.id))
       .where(eq(insurancePolicies.id, id))
-      .limit(1);
-
-    const policy = result[0];
+      .orderBy(
+        desc(insuranceTerms.endDate),
+        desc(insertionOrder(insuranceTerms, insuranceTerms.id)),
+        insuranceTermVehicleSelectionOrder
+      );
+    const policy = rows[0]?.policy;
     if (!policy) return null;
-
-    const coverage = await this.fetchTermsAndCoverage(this.db, policy.id);
-    return { ...policy, ...coverage };
+    const terms = new Map<string, InsuranceTerm>();
+    const termVehicleCoverage: TermCoverageRow[] = [];
+    for (const { term, link } of rows) {
+      if (term && !terms.has(term.id)) terms.set(term.id, term);
+      if (link) termVehicleCoverage.push(link);
+    }
+    const vehicleIds = [...new Set(termVehicleCoverage.map((tc) => tc.vehicleId))];
+    return { ...policy, terms: [...terms.values()], termVehicleCoverage, vehicleIds };
   }
 
   async findByUserId(userId: string): Promise<InsurancePolicyWithVehicles[]> {
@@ -410,7 +424,7 @@ export class InsurancePolicyRepository {
     try {
       const termId = createId();
       await this.db.transaction(async (tx) => {
-        await requireVehiclesAccess(term.vehicleCoverage.vehicleIds, userId, 'owner', tx);
+        await requireVehiclesOwner(term.vehicleCoverage.vehicleIds, userId, tx);
         const existing = await tx
           .select()
           .from(insurancePolicies)
@@ -486,7 +500,7 @@ export class InsurancePolicyRepository {
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Term update requires field-by-field mapping and junction management
       await this.db.transaction(async (tx) => {
         if (vehicleCoverage) {
-          await requireVehiclesAccess(vehicleCoverage.vehicleIds, userId, 'owner', tx);
+          await requireVehiclesOwner(vehicleCoverage.vehicleIds, userId, tx);
         }
         const existing = await tx
           .select()
@@ -508,6 +522,13 @@ export class InsurancePolicyRepository {
         if (!storedTerm) {
           throw new NotFoundError('Term');
         }
+        const archivedCovered = await tx
+          .select({ id: vehicles.id })
+          .from(insuranceTermVehicles)
+          .innerJoin(vehicles, eq(vehicles.id, insuranceTermVehicles.vehicleId))
+          .where(and(eq(insuranceTermVehicles.termId, termId), isNotNull(vehicles.archivedAt)))
+          .limit(1);
+        if (archivedCovered.length > 0) throw new ValidationError(ARCHIVED_CAR_MESSAGE);
 
         const nextStartDate = termFields.startDate ?? storedTerm.startDate;
         const nextEndDate = termFields.endDate ?? storedTerm.endDate;
@@ -640,19 +661,5 @@ export class InsurancePolicyRepository {
       });
       throw new DatabaseError('Failed to delete term from insurance policy');
     }
-  }
-
-  async findMonthlyPricedTerms(): Promise<MonthlyPricedTerm[]> {
-    const rows = await this.db
-      .select({ term: insuranceTerms, userId: insurancePolicies.userId })
-      .from(insuranceTerms)
-      .innerJoin(insurancePolicies, eq(insuranceTerms.policyId, insurancePolicies.id))
-      .where(
-        and(
-          gt(insuranceTerms.monthlyCost, 0),
-          or(isNull(insuranceTerms.totalCost), eq(insuranceTerms.totalCost, 0))
-        )
-      );
-    return rows.map((r) => ({ ...r.term, userId: r.userId }));
   }
 }

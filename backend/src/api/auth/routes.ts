@@ -31,6 +31,7 @@ import {
   hasShareInvite,
   markAdminAssigned,
   recordFirstAdmin,
+  setupPending,
   signupSettings,
 } from '../signup/store';
 import { accountEventRoutes, hasSignedInFrom, recordAccountEvent } from './account-events';
@@ -370,7 +371,9 @@ async function grantNewUserAccess(
   if (invite && decision.via === 'server_invite') await consumeInvite(tx, invite.id, user.id, now);
   if (decision.role === 'pending') return;
   try {
-    await attachPendingInvites(tx, user.id, user.email);
+    await appContext().asyncDb.transaction((inner) =>
+      attachPendingInvites(inner, user.id, user.email)
+    );
   } catch (error) {
     logger.warn('Could not attach pending invites on signup', { userId: user.id, error });
   }
@@ -717,6 +720,12 @@ routes.get('/callback/:authProvider', authRateLimiter, async (c) => {
   return c.redirect(`${CONFIG.frontend.url}/dashboard`);
 });
 
+async function needsServerSetup(userId: string): Promise<boolean> {
+  if (userId === DEMO_USER_ID || !(await setupPending(appContext().asyncDb))) return false;
+  const server = { kind: 'server' as const };
+  return (await resolverFor(userId, [server])).can('server.signup.manage', server).allow;
+}
+
 routes.get('/me', async (c) => {
   const sessionId = getCookie(c, appContext().lucia.sessionCookieName);
 
@@ -742,6 +751,7 @@ routes.get('/me', async (c) => {
       },
       demo: user.id === DEMO_USER_ID,
       pendingApproval: user.pendingApprovalAt !== null,
+      setupPending: await needsServerSetup(user.id),
     },
   });
 });
@@ -784,16 +794,16 @@ routes.get('/capabilities', requireAuth, async (c) => {
   return c.json({
     success: true,
     data: {
-      permissions: PERMISSION_REGISTRY.list.map(
-        ({ id, label, scope, grantable, implies, sensitive }) => ({
+      permissions: PERMISSION_REGISTRY.list
+        .filter((descriptor) => !descriptor.planned)
+        .map(({ id, label, scope, grantable, implies, sensitive }) => ({
           id,
           label,
           scope,
           grantable,
           implies,
           sensitive,
-        })
-      ),
+        })),
       roles: ROLE_TEMPLATES.map(({ key, name, scope, permissions }) => ({
         key,
         name,

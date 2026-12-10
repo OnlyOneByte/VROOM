@@ -4,6 +4,7 @@
 	import { onMount } from 'svelte';
 	import { Bell, Cloud, Fuel } from '@lucide/svelte';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
+	import { SIGN_OUT_UNFINISHED_MESSAGE } from '#lib/utils/sign-out-message.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { authApi } from '#lib/services/auth-api.ts';
 	import { routes } from '#lib/routes.ts';
@@ -47,6 +48,11 @@
 		if (startingDemo) return;
 		startingDemo = true;
 		try {
+			if (!(await authStore.finishPendingSignOut())) {
+				appStore.showError(SIGN_OUT_UNFINISHED_MESSAGE);
+				startingDemo = false;
+				return;
+			}
 			await authApi.startDemo();
 			await authStore.initialize();
 			if (authStore.isAuthenticated) return;

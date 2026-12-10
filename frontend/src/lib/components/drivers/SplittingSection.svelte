@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Input } from '#lib/components/ui/input/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
@@ -38,7 +39,7 @@
 		{
 			key: 'ownership',
 			label: 'Ownership costs',
-			hint: 'Loan, insurance, registration and tax.',
+			hint: 'Financial and Regulatory: loan, insurance, registration, tickets, inspections.',
 			options: [
 				['payer', 'Not split'],
 				['fixed', 'Fixed percentages']
@@ -50,13 +51,15 @@
 	let draft = $state<Record<Group, Record<string, string>>>({ running: {}, ownership: {} });
 	let editing = $state<Record<Group, boolean>>({ running: false, ownership: false });
 	let failed = $state(false);
+	let loadError = $state('');
 	let busy = $state(false);
 
 	async function load() {
 		failed = false;
 		try {
 			rules = await driverApi.rules(vehicleId);
-		} catch {
+		} catch (error) {
+			loadError = userFacingErrorMessage(error);
 			failed = true;
 		}
 	}
@@ -150,10 +153,7 @@
 		</p>
 	</div>
 	{#if failed}
-		<div class="flex items-center justify-between gap-3 text-sm" role="alert">
-			<span>Couldn't load the splitting.</span>
-			<Button size="lg" variant="outline" onclick={() => void load()}>Retry</Button>
-		</div>
+		<LoadErrorCard compact title="Couldn't load the splitting" message={loadError} onRetry={load} />
 	{:else if rules}
 		{#each GROUPS as group (group.key)}
 			{@const rule = rules[group.key]}

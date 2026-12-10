@@ -1,5 +1,9 @@
 import type { Component } from 'svelte';
-import { Cloud, Database, FlaskConical, HardDrive, Image } from '@lucide/svelte';
+import Cloud from '@lucide/svelte/icons/cloud';
+import Database from '@lucide/svelte/icons/database';
+import FlaskConical from '@lucide/svelte/icons/flask-conical';
+import HardDrive from '@lucide/svelte/icons/hard-drive';
+import Image from '@lucide/svelte/icons/image';
 import type { PhotoCategory, CategorySetting } from '#lib/types/index.ts';
 import type { GoogleOAuthReturn } from '#lib/components/settings/storage-provider/use-google-oauth.svelte.ts';
 import GoogleDriveForm from '#lib/components/settings/storage-provider/form/GoogleDriveForm.svelte';
@@ -97,4 +101,17 @@ export function defaultFolderSettings(
 			{ enabled: true, folderPath }
 		])
 	) as Record<PhotoCategory, CategorySetting>;
+}
+
+export function newProviderDefaults(
+	defaultsBefore: Partial<Record<PhotoCategory, string | null>>,
+	folderSettings: Partial<Record<PhotoCategory, CategorySetting>>
+): Partial<Record<PhotoCategory, null>> {
+	return Object.fromEntries(
+		Object.entries(folderSettings)
+			.filter(
+				([category, setting]) => !setting?.enabled && !defaultsBefore[category as PhotoCategory]
+			)
+			.map(([category]) => [category, null])
+	);
 }

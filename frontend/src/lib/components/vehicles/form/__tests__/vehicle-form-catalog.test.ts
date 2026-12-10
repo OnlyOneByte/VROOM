@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import type { UpdateVehicleRequest, Vehicle, VehicleFinancing } from '#lib/types/index.ts';
 
 vi.mock('$app/navigation', () => ({
+	snapshot: vi.fn(),
 	goto: vi.fn(() => Promise.resolve()),
 	refreshAll: vi.fn(() => Promise.resolve()),
 	beforeNavigate: vi.fn(),

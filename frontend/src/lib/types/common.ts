@@ -10,6 +10,7 @@ export interface Notification {
 	toastId?: string;
 	description?: string;
 	action?: { label: string; onClick: () => void };
+	secondaryAction?: { label: string; onClick: () => void };
 }
 
 export interface AppState {
@@ -71,6 +72,12 @@ export interface OdometerEntry {
 	recordedAt: string;
 	note?: string;
 	driverId?: string | null;
+	userId?: string;
+	latE6?: number | null;
+	lngE6?: number | null;
+	canEdit?: boolean;
+	canDelete?: boolean;
+	canEditLocation?: boolean;
 	createdAt: string;
 	updatedAt: string;
 }
@@ -81,4 +88,5 @@ export interface OdometerHistoryEntry {
 	source: 'expense' | 'manual';
 	sourceId: string;
 	note: string | null;
+	updatedAt?: string;
 }

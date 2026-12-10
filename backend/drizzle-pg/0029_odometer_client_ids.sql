@@ -1,0 +1,2 @@
+ALTER TABLE "odometer_entries" ADD COLUMN "client_id" text;--> statement-breakpoint
+CREATE UNIQUE INDEX "odometer_user_client_idx" ON "odometer_entries" USING btree ("user_id","client_id") WHERE "odometer_entries"."client_id" IS NOT NULL;

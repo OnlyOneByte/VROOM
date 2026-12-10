@@ -1,132 +1,15 @@
 import { readFile } from 'node:fs/promises';
 import { type Page, expect, test } from '@playwright/test';
-import { ANALYTICS_SUMMARY, addSessionCookie, mockApi } from './support/mock-api';
+import {
+	ANALYTICS_SUMMARY,
+	VEHICLE_CAMRY,
+	VEHICLE_CIVIC,
+	addSessionCookie,
+	fulfillVehicles,
+	mockApi
+} from './support/mock-api';
+import { AUGUST, MOCK_YEAR, mockAnalytics } from './support/mock-analytics';
 import { scanA11y } from './support/axe';
-
-const QUERY_SERIES: Record<string, Array<{ key: string; label: string }>> = {
-	category: [
-		{ key: 'fuel', label: 'Fuel' },
-		{ key: 'maintenance', label: 'Maintenance' }
-	],
-	vehicle: [
-		{ key: 'vehicle-camry', label: '2020 Toyota Camry' },
-		{ key: 'vehicle-civic', label: '2019 Honda Civic' }
-	],
-	none: [{ key: 'total', label: 'Total cost' }]
-};
-
-function queryPayload(params: URLSearchParams) {
-	const interval = params.get('interval') ?? 'month';
-	const groupBy = params.get('groupBy') ?? 'none';
-	const buckets = interval === 'none' ? ['total'] : ['2026-08', '2026-09', '2026-10', '2026-11'];
-	const series = (QUERY_SERIES[groupBy] ?? QUERY_SERIES['none'] ?? []).map((s, i) => ({
-		...s,
-		values: buckets.map((_, b) => 100 * (i + 1) + 10 * b)
-	}));
-	const total = series.flatMap(s => s.values).reduce((sum, v) => sum + v, 0);
-	const period = {
-		range: { start: Number(params.get('start') ?? 1), end: Number(params.get('end') ?? 2) },
-		buckets,
-		series,
-		totals: { value: total, perBucket: total / buckets.length, perDistance: 0.25, distance: 4000 }
-	};
-	return {
-		metric: params.get('metric') ?? 'cost',
-		unit: 'USD',
-		interval,
-		groupBy,
-		...period,
-		compare: { ...period, totals: { ...period.totals, perBucket: total / buckets.length / 2 } },
-		...(params.get('annotations') && {
-			annotations: [
-				{
-					t: Math.floor(new Date(2026, 7, 15, 12).getTime() / 1000),
-					kind: 'service',
-					vehicleId: 'vehicle-camry',
-					vehicleName: '2020 Toyota Camry',
-					label: 'Brake pads',
-					amount: 300
-				}
-			],
-			trips: {
-				count: buckets.map((_, b) => (b === 1 ? 2 : 0)),
-				distance: buckets.map((_, b) => (b === 1 ? 42 : 0))
-			}
-		})
-	};
-}
-
-const BUCKET_ITEMS = {
-	total: 230,
-	count: 4,
-	fuel: { total: 100, count: 2 },
-	items: [
-		{
-			id: 'e1',
-			date: 1754784000,
-			category: 'maintenance',
-			vehicleId: 'vehicle-camry',
-			vehicleName: '2020 Toyota Camry',
-			description: 'Brake pads',
-			amount: 110
-		}
-	],
-	others: { total: 20, count: 1 },
-	categories: ['fuel', 'maintenance', 'regulatory', 'enhancement', 'misc']
-};
-
-const INSIGHTS = [
-	{
-		id: 'repairFree',
-		title: 'Repair-free streak',
-		value: 150,
-		unit: 'days',
-		sentence: 'Civic: no repairs since Jul 4, 2025. Oil changes, rotations and washes don’t count.',
-		query: { metric: 'cost', per: 'month', split: 'category', range: 'all', cars: 'vehicle-civic' }
-	},
-	{
-		id: 'recordMonth',
-		title: 'Record month',
-		value: 230,
-		unit: 'money',
-		sentence: 'August 2026 had the highest running costs in this period.',
-		query: { metric: 'cost', per: 'month', split: 'category', sel: '2026-08' }
-	}
-];
-
-async function mockAnalytics(page: Page, requests: URLSearchParams[] = []) {
-	await mockApi(page);
-	await page.route(
-		url => url.pathname === '/api/v1/analytics/insights',
-		route =>
-			route.fulfill({
-				status: 200,
-				contentType: 'application/json',
-				body: JSON.stringify({ success: true, data: INSIGHTS })
-			})
-	);
-	await page.route(
-		url => url.pathname === '/api/v1/analytics/query/items',
-		route =>
-			route.fulfill({
-				status: 200,
-				contentType: 'application/json',
-				body: JSON.stringify({ success: true, data: BUCKET_ITEMS })
-			})
-	);
-	await page.route(
-		url => url.pathname === '/api/v1/analytics/query',
-		route => {
-			const params = new URL(route.request().url()).searchParams;
-			requests.push(params);
-			return route.fulfill({
-				status: 200,
-				contentType: 'application/json',
-				body: JSON.stringify({ success: true, data: queryPayload(params) })
-			});
-		}
-	);
-}
 
 async function openGroup(page: Page, title: string) {
 	const summary = page
@@ -159,7 +42,7 @@ test.describe('Analytics', () => {
 		await page.goto('/analytics');
 
 		await expect(page).toHaveTitle(/Analytics/);
-		await expect(page.getByRole('heading', { level: 1, name: 'Explore' })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 1, name: 'Analytics' })).toBeVisible();
 		await expect(page.getByText('Total Vehicles')).toHaveCount(0);
 
 		for (const tab of [
@@ -181,10 +64,85 @@ test.describe('Analytics', () => {
 		await page.goto('/analytics');
 		await expect(page.getByRole('tab', { name: 'Year in review', exact: true })).toBeAttached();
 		await expect(
-			page.getByRole('heading', { name: 'Total cost per month by category' })
+			page.getByRole('heading', { name: 'Running cost per month by category' })
 		).toBeAttached();
 
 		expect(await page.evaluate(() => window.scrollY)).toBe(0);
+	});
+
+	test('on a phone, the Year in review controls are one row of equal heights', async ({ page }) => {
+		await page.setViewportSize({ width: 375, height: 812 });
+		await mockAnalytics(page);
+		await page.goto('/analytics');
+		await page.getByRole('tab', { name: 'Year in review', exact: true }).click();
+
+		const controls = [
+			page.getByRole('button', { name: /^Cars/ }),
+			page.getByRole('button', { name: 'Share year' }),
+			page.getByRole('combobox', { name: /report year/ })
+		];
+		const boxes = [];
+		for (const control of controls) boxes.push(await control.boundingBox());
+		const heights = boxes.map(box => Math.round(box?.height ?? 0));
+		expect(new Set(heights)).toEqual(new Set([40]));
+		const bottoms = boxes.map(box => Math.round((box?.y ?? 0) + (box?.height ?? 0)));
+		expect(new Set(bottoms).size).toBe(1);
+	});
+
+	test('on a phone, Explore keeps its chart options to one row above the chart', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 375, height: 812 });
+		await mockAnalytics(page);
+		await page.goto('/analytics');
+		const chart = page.getByRole('heading', { name: 'Running cost per month by category' });
+		await expect(chart).toBeVisible();
+
+		const options = await page.getByRole('group', { name: 'Chart options' }).boundingBox();
+		expect(options?.height ?? 0).toBeLessThanOrEqual(48);
+		expect((await chart.boundingBox())?.y ?? 812).toBeLessThan(700);
+		await expect(page.getByRole('button', { name: 'Copy link' })).toBeVisible();
+
+		const snapOf = (locator: ReturnType<typeof page.locator>) =>
+			locator.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).scrollSnapAlign));
+		const pills = page.getByRole('group', { name: 'Chart options' }).getByRole('button', {
+			name: /^(Metric|By|Split by|Compare|Range|Cars)|Copy link/
+		});
+		expect(new Set(await snapOf(pills))).toEqual(new Set(['start']));
+
+		await page.getByRole('button', { name: /^Compare/ }).click();
+		expect(new Set(await snapOf(page.locator('#explore-menu-compare button')))).toEqual(
+			new Set(['none'])
+		);
+		const menu = await page.locator('#explore-menu-compare').boundingBox();
+		expect(menu?.x ?? 0).toBeGreaterThanOrEqual(16);
+		expect((menu?.x ?? 0) + (menu?.width ?? 0)).toBeLessThanOrEqual(359);
+		await page.getByRole('button', { name: 'The period before' }).click();
+		await expect(page).toHaveURL(/compare=prevPeriod/);
+	});
+
+	test('in forced colors, the Where it went bars keep their track and length', async ({ page }) => {
+		await page.emulateMedia({ forcedColors: 'active' });
+		await mockAnalytics(page);
+		await page.goto('/analytics');
+		await page.getByRole('tab', { name: 'Year in review', exact: true }).click();
+
+		const bars = page.getByRole('list', { name: /Where it went/ });
+		const track = bars.locator('[data-slot="bar-track"]').first();
+		const fill = bars.locator('[data-slot="bar-fill"]').first();
+		const css = (el: typeof track, prop: string) =>
+			el.evaluate((node, p) => getComputedStyle(node).getPropertyValue(p), prop);
+		const canvasText = await page.evaluate(() => {
+			const probe = document.createElement('div');
+			probe.style.cssText = 'forced-color-adjust:none;background-color:CanvasText';
+			document.body.append(probe);
+			const value = getComputedStyle(probe).backgroundColor;
+			probe.remove();
+			return value;
+		});
+		expect(await css(track, 'border-top-width')).toBe('1px');
+		expect(await css(fill, 'background-color')).toBe(canvasText);
+		expect((await fill.boundingBox())?.width ?? 0).toBeGreaterThan(0);
 	});
 
 	for (const [screen, viewport] of [
@@ -299,10 +257,13 @@ test.describe('Analytics', () => {
 			'href',
 			'/expenses/new'
 		);
-		await expect(page.getByRole('heading', { level: 1, name: 'Explore' })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 1, name: 'Analytics' })).toBeVisible();
 
 		await page.getByRole('tab', { name: 'Cross-vehicle' }).click();
-		await expect(page.getByRole('heading', { level: 1, name: 'Cross-vehicle' })).toBeVisible();
+		await expect(page.getByRole('tab', { name: 'Cross-vehicle' })).toHaveAttribute(
+			'aria-selected',
+			'true'
+		);
 		await expect(page.getByRole('heading', { name: 'Nothing to explore yet' })).toBeHidden();
 	});
 
@@ -345,7 +306,7 @@ test.describe('Analytics', () => {
 			'true'
 		);
 		await expect(
-			page.getByRole('heading', { name: 'Total cost per month by category' })
+			page.getByRole('heading', { name: 'Running cost per month by category' })
 		).toBeVisible();
 		await expect.poll(() => requests.at(-1)?.get('groupBy')).toBe('category');
 		expect(requests.at(-1)?.get('include')).toBe('running');
@@ -353,7 +314,7 @@ test.describe('Analytics', () => {
 		const { ids } = await scanA11y(page, testInfo, 'explore');
 		expect(ids).toEqual([]);
 
-		await page.getByRole('button', { name: 'Metric Total cost' }).click();
+		await page.getByRole('button', { name: 'Metric Running cost' }).click();
 		await page.getByRole('button', { name: 'Cost per mile' }).click();
 		await expect(page).toHaveURL(/metric=costPerDistance/);
 		await page.getByRole('button', { name: /^Split by/ }).click();
@@ -395,7 +356,7 @@ test.describe('Analytics', () => {
 		await expect(page.getByRole('button', { name: /Year to date/ })).toBeVisible();
 
 		await page.goBack();
-		await expect(page).not.toHaveURL(/hide=vehicle-camry/);
+		await expect(page).not.toHaveURL(/\/analytics/);
 	});
 
 	test('The numbers lists each month and downloads as CSV', async ({ page }) => {
@@ -409,7 +370,7 @@ test.describe('Analytics', () => {
 		await numbers.getByRole('button', { name: 'Download CSV' }).click();
 		const file = await download;
 		expect(file.suggestedFilename()).toMatch(
-			/^vroom-total-cost-by-month-\d{4}-\d{2}-to-\d{4}-\d{2}\.csv$/
+			/^vroom-running-cost-by-month-\d{4}-\d{2}-to-\d{4}-\d{2}\.csv$/
 		);
 		const csv = await readFile((await file.path()) as string, 'utf8');
 		expect(csv.startsWith('\uFEFFMonth,')).toBe(true);
@@ -417,11 +378,39 @@ test.describe('Analytics', () => {
 		expect(csv).toMatch(/\r\n\d{4}-\d{2},/);
 	});
 
+	test('on a small phone, a faded wide table still shows its focus ring when tabbed to', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 320, height: 700 });
+		await mockAnalytics(page);
+		await page.goto('/analytics');
+		const numbers = page.getByRole('region', { name: 'The numbers', exact: true });
+		await numbers.scrollIntoViewIfNeeded();
+		await numbers.getByRole('button', { name: 'Download CSV' }).focus();
+		await page.keyboard.press('Tab');
+		const scroller = page.getByRole('region', { name: 'The numbers table', exact: true });
+		await expect(scroller).toBeFocused();
+		const style = () =>
+			scroller.evaluate(node => ({
+				mask: getComputedStyle(node).maskImage,
+				outline: getComputedStyle(node).outlineStyle,
+				ring: getComputedStyle(node.parentElement as HTMLElement).boxShadow
+			}));
+		const normal = await style();
+		expect(normal.mask).toContain('linear-gradient');
+		expect(normal.ring).toContain('0px 0px 0px 3px');
+
+		await page.emulateMedia({ forcedColors: 'active' });
+		const forced = await style();
+		expect(forced.mask).toBe('none');
+		expect(forced.outline).not.toBe('none');
+	});
+
 	test('under a Cars filter, the panel drill offers all selected cars', async ({ page }) => {
 		await mockAnalytics(page);
 		await page.goto('/analytics?split=vehicle&cars=vehicle-camry,vehicle-civic');
 		await page.mouse.move(640, 600);
-		const panels = page.getByRole('region', { name: 'Total cost per month by car' });
+		const panels = page.getByRole('region', { name: 'Running cost per month by car' });
 		await panels
 			.getByRole('heading', { level: 3 })
 			.first()
@@ -437,12 +426,53 @@ test.describe('Analytics', () => {
 		).toBeVisible();
 	});
 
+	test('Include archived cars lists a sold car and asks for its figures', async ({ page }) => {
+		await mockAnalytics(page);
+		const archived = {
+			...VEHICLE_CIVIC,
+			archivedAt: '2026-10-01T12:00:00.000Z',
+			soldAt: '2026-10-01T12:00:00.000Z'
+		};
+		await page.route(
+			url => url.pathname === '/api/v1/vehicles',
+			route => fulfillVehicles(route, [VEHICLE_CAMRY, archived])
+		);
+		const asked: Array<string | null> = [];
+		await page.route(
+			url => url.pathname === '/api/v1/analytics/summary',
+			route => {
+				asked.push(new URL(route.request().url()).searchParams.get('vehicleIds'));
+				return route.fallback();
+			}
+		);
+
+		await page.goto('/analytics');
+		await page.getByRole('button', { name: /^Cars/ }).click();
+		const sheet = page.getByRole('dialog');
+		await expect(sheet.getByLabel(/Toyota Camry|Daily Driver/)).toBeVisible();
+		await expect(sheet.getByText('Honda Civic')).toHaveCount(0);
+
+		const include = sheet.getByRole('switch', { name: 'Include archived cars (1)' });
+		await include.click();
+		await expect(page).toHaveURL(/[?&]archived=1/);
+		await expect(include).toHaveAttribute('aria-checked', 'true');
+		await expect(sheet.getByText('Honda Civic')).toBeVisible();
+		await expect.poll(() => asked.at(-1)).toBe('vehicle-camry,vehicle-civic');
+		await page.keyboard.press('Escape');
+		await expect(page.getByRole('button', { name: /^Cars/ })).toContainText('All, with archived');
+
+		await page.getByRole('button', { name: /^Cars/ }).click();
+		await sheet.getByRole('switch', { name: 'Include archived cars (1)' }).click();
+		await expect(page).not.toHaveURL(/archived=1/);
+		await expect.poll(() => asked.at(-1)).toBeNull();
+	});
+
 	test('a comparison lists each bucket’s change in Table view', async ({ page }) => {
 		await mockAnalytics(page);
 		await page.goto('/analytics?split=none&compare=prevPeriod');
 		await page.mouse.move(640, 600);
 		const heading = page
-			.getByRole('heading', { name: 'Total cost per month, against the period before', level: 2 })
+			.getByRole('heading', { name: 'Running cost per month, against the period before', level: 2 })
 			.last();
 		await heading.scrollIntoViewIfNeeded();
 		await page.getByRole('button', { name: 'Table', exact: true }).first().click();
@@ -454,16 +484,16 @@ test.describe('Analytics', () => {
 	test('the hero and chips follow the view in the URL', async ({ page }) => {
 		await mockAnalytics(page);
 		const views: Array<[string, string, string, RegExp]> = [
-			['', 'Total cost per month by category', 'Metric Total cost', /^in running costs over/],
+			['', 'Running cost per month by category', 'Metric Running cost', /^in running costs over/],
 			[
 				'?split=fuelType&inc=all',
 				'Total cost per month by fuel type',
-				'Metric Total cost, all costs',
+				'Metric Total cost',
 				/^in all costs over/
 			],
 			[
 				'?split=none&compare=prevYear',
-				'Total cost per month, against the year before',
+				'Running cost per month, against the year before',
 				'Compare The year before',
 				/^in running costs over/
 			],
@@ -488,27 +518,29 @@ test.describe('Analytics', () => {
 		await page.mouse.move(640, 600);
 
 		await page
-			.getByRole('heading', { name: 'Total cost per month by category' })
+			.getByRole('heading', { name: 'Running cost per month by category' })
 			.scrollIntoViewIfNeeded();
 		const chart = page
-			.getByRole('img', { name: /Total cost per month by category/ })
+			.getByRole('img', { name: /Running cost per month by category/ })
 			.and(page.locator('[tabindex="0"]'));
 		await chart.focus();
 		await page.keyboard.press('ArrowRight');
 		await page.keyboard.press('Enter');
 
 		const panel = page.getByRole('dialog');
-		await expect(panel.getByRole('heading', { name: 'Aug ’26' })).toBeVisible();
-		await expect(page).toHaveURL(/sel=2026-08/);
+		await expect(panel.getByRole('heading', { name: AUGUST })).toBeVisible();
+		await expect(page).toHaveURL(new RegExp(`sel=${MOCK_YEAR}-08`));
 		const largest = panel.getByRole('list', { name: 'Largest expenses' });
 		await expect(largest.getByText('Brake pads')).toBeVisible();
 		await expect(largest.getByText('Fuel & charging')).toBeVisible();
 		await expect(panel.getByRole('list', { name: 'Split of this period' })).toBeVisible();
 		await expect(panel.getByRole('link', { name: /Open in Expenses/ })).toHaveAttribute(
 			'href',
-			/category=fuel%2Cmaintenance%2Cregulatory%2Cenhancement%2Cmisc&startDate=2026-08-01&endDate=2026-08-31/
+			new RegExp(
+				`category=fuel%2Cmaintenance%2Cregulatory%2Cenhancement%2Cmisc&startDate=${MOCK_YEAR}-08-01&endDate=${MOCK_YEAR}-08-31`
+			)
 		);
-		await expect(page.getByRole('navigation', { name: 'Drill path' })).toContainText('Aug ’26');
+		await expect(page.getByRole('navigation', { name: 'Drill path' })).toContainText(AUGUST);
 
 		await page.keyboard.press('Escape');
 		await expect(panel).toBeHidden();
@@ -522,7 +554,7 @@ test.describe('Analytics', () => {
 		await mockAnalytics(page);
 		await page.goto('/analytics?split=vehicle');
 		await page.mouse.move(640, 600);
-		const panels = page.getByRole('region', { name: 'Total cost per month by car' });
+		const panels = page.getByRole('region', { name: 'Running cost per month by car' });
 		await expect(panels.getByRole('heading', { level: 3 })).toHaveCount(2);
 		await expect(panels).toContainText(/One \$0 – \$[\d,]+ scale for every car/);
 
@@ -556,9 +588,9 @@ test.describe('Analytics', () => {
 
 	test('a tag bar takes its value from the expenses, counted once', async ({ page }) => {
 		await mockAnalytics(page);
-		await page.goto('/analytics?split=tag&sel=2026-08');
+		await page.goto(`/analytics?split=tag&sel=${MOCK_YEAR}-08`);
 		const panel = page.getByRole('dialog');
-		await expect(panel.getByRole('heading', { name: 'Aug ’26' })).toBeVisible();
+		await expect(panel.getByRole('heading', { name: AUGUST })).toBeVisible();
 		await expect(panel.getByText('$230.00', { exact: true })).toBeVisible();
 		await expect(panel.getByText(/below your average|above your average/)).toHaveCount(0);
 	});
@@ -583,7 +615,7 @@ test.describe('Analytics', () => {
 		await expect(page).toHaveURL(/range=all/);
 		await expect(page).toHaveURL(/cars=vehicle-civic/);
 		await expect(
-			page.getByRole('heading', { name: 'Total cost per month by category' })
+			page.getByRole('heading', { name: 'Running cost per month by category' })
 		).toBeVisible();
 	});
 
@@ -594,8 +626,8 @@ test.describe('Analytics', () => {
 		const insights = page.getByRole('region', { name: 'Things we noticed' });
 		await insights.scrollIntoViewIfNeeded();
 		await insights.getByRole('button', { name: 'Show in chart: Record month' }).click();
-		await expect(page).toHaveURL(/sel=2026-08/);
-		await expect(page.getByRole('dialog').getByRole('heading', { name: 'Aug ’26' })).toBeVisible();
+		await expect(page).toHaveURL(new RegExp(`sel=${MOCK_YEAR}-08`));
+		await expect(page.getByRole('dialog').getByRole('heading', { name: AUGUST })).toBeVisible();
 	});
 
 	test('each car on its own draws one panel per car on a shared scale', async ({ page }) => {
@@ -678,7 +710,7 @@ test.describe('Analytics', () => {
 		await page.mouse.move(640, 600);
 		await expect.poll(() => requests.at(-1)?.get('annotations')).toBe('services,trips');
 		await page
-			.getByRole('heading', { name: 'Total cost per month by category', level: 2 })
+			.getByRole('heading', { name: 'Running cost per month by category', level: 2 })
 			.last()
 			.scrollIntoViewIfNeeded();
 		const lane = page.getByRole('group', { name: /Services and trips: 1 marker/ });

@@ -12,8 +12,14 @@ api/<domain>/
 ```
 
 Domains with real logic add named services (`split-service.ts`, `trigger-service.ts`,
-`photo-service.ts`); `providers/` additionally nests `domains/<kind>/` registries. Every
-domain exports `routes` and is mounted in `app.ts` at `/api/v1/<domain>`.
+`photo-service.ts`); `providers/` additionally nests `domains/<kind>/` registries. Most
+domains export `routes` from `routes.ts` and are mounted in `app.ts` at `/api/v1/<domain>`.
+The exceptions: `admin/` has no `routes.ts` (one file per area, such as `users.ts` and
+`health.ts`), `audit/` uses `audit-routes.ts`, and both, with `signup/`, mount under
+`/api/v1/admin`; `drivers/routes.ts` is nested under `/api/v1/vehicles/:vehicleId/drivers` and
+`.../car-share`;
+`/api/v1/receipts` comes from `providers/vlm-routes.ts`; and `roles/routes.ts` also mounts
+`/api/v1/role-assignments` and `/api/v1/overrides`.
 
 ## Route File Pattern (`routes.ts`)
 
@@ -65,9 +71,10 @@ export class EntityRepository extends BaseRepository<Entity, NewEntity> {
 }
 ```
 
-Don't export an instance. Register the repository in `createAppContext` (`backend/src/app-context.ts`)
-and call it as `repos().entity.findByUserId(...)`; tests build `createAppContext(sqlite)` on their
-own connection. Code outside a repository that needs the database itself uses
+Don't export an instance. Register the repository in `contextOn` (`backend/src/app-context.ts`),
+which both `createAppContext` and `createPostgresAppContext` use, and call it as
+`repos().entity.findByUserId(...)`; tests build `createAppContext(sqlite)` on their own
+connection. Code outside a repository that needs the database itself uses
 `appContext().asyncDb`, inside a function, never at module scope. Only the context factory and the
 DB tooling call `getDb()`, which opens the database on first call; `db-access-ratchet.test.ts`
 fails on any other call and on any module-level repository instance: a top-level `const`/`let`
@@ -104,7 +111,8 @@ need; don't reshape a repository to qualify.
 - Throw typed errors from `errors.ts`: `ValidationError` (400), `NoProviderError` (400),
   `AuthenticationError` (401), `ForbiddenError` (403), `DemoReadOnlyError` (403),
   `AccountPendingError` (403), `NotFoundError` (404), `ConflictError` (409),
-  `ExpenseChangedError` (409), `PayloadTooLargeError` (413), `UnprocessableEntityError` (422),
+  `ExpenseChangedError` (409), `PayloadTooLargeError` (413), `OpenInvitesFullError` (429),
+  `UnprocessableEntityError` (422),
   `DatabaseError` (500) and `ScopeNotLoadedError` (500). `app.onError(errorHandler)`
   formats them all — don't try/catch in a route just to reshape an error.
 - Provider/sync failures throw `SyncError` with a `SyncErrorCode`; the global handler maps the
@@ -126,10 +134,19 @@ need; don't reshape a repository to qualify.
   that writes backed-up data and omits it is silently missing from the next backup.
 - `bodyLimit`, the global `rateLimiter`, `optionalAuth`, `activityTracker`, CORS, CSRF and
   secure-headers are applied once in `app.ts` — don't re-apply per domain.
-- Scoped limiters come from `CONFIG.rateLimit` (`auth`, `sync`, `backup`, `restore`, `trigger`)
-  and are applied in the owning `routes.ts`. A config entry nothing applies is a bug.
+- Scoped limiters come from `CONFIG.rateLimit` (`auth`, `calendar`, `sync`, `backup`, `restore`,
+  `trigger`, `receiptScan`, `receiptDrafts`, `assistant`, `expenseImport`, `importPreview`,
+  `photoUpload`, `providerTest`) and are applied by the domain that owns the route, usually in
+  its `routes.ts` (the photo and receipt ones live in `photos/helpers.ts`,
+  `photos/receipt-drafts-route.ts` and `providers/vlm-routes.ts`). A config entry nothing applies
+  is a bug.
 - `idempotency({ required })` replays a cached 2xx JSON body per `Idempotency-Key`
   (`sync/routes.ts`); a non-JSON 2xx is intentionally left uncached.
+- Both keep their state in a `LimitStore` (`middleware/limit-store.ts`): process memory by
+  default, Redis when `RATE_LIMIT_STORE_URL` is set (`middleware/redis-limit-store.ts`), behind
+  a fallback to memory when it stops answering. A new store implements the three methods and
+  passes `describeLimitStoreContract` (`test-helpers/provider-contracts/limit-store.ts`), run
+  from `middleware/__tests__/limit-store-contracts.test.ts`.
 
 ### Stale-write check (expenses)
 - `PUT /api/v1/expenses/:id` and `PUT /api/v1/expenses/split/:id` take an optional

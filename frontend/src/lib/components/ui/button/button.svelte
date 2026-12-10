@@ -8,23 +8,24 @@
 		variants: {
 			variant: {
 				default:
-					'bg-primary text-primary-foreground hover:bg-primary/90 aria-disabled:bg-primary/50',
+					'bg-primary text-primary-foreground hover:bg-primary/90 aria-disabled:bg-primary/50 forced-colors:border forced-colors:border-[ButtonText]',
 				accent:
-					'bg-accent-fill text-accent-fill-foreground hover:bg-accent-fill/90 aria-disabled:bg-accent-fill/50',
+					'bg-accent-fill text-accent-fill-foreground hover:bg-accent-fill/90 aria-disabled:bg-accent-fill/50 forced-colors:border forced-colors:border-[ButtonText]',
 				destructive:
-					'bg-destructive text-destructive-foreground hover:bg-destructive/90 focus-visible:ring-destructive/40 aria-disabled:focus-visible:ring-destructive/80 aria-disabled:bg-destructive/50',
+					'bg-destructive text-destructive-foreground hover:bg-destructive/90 focus-visible:ring-destructive/40 aria-disabled:focus-visible:ring-destructive/80 aria-disabled:bg-destructive/50 forced-colors:border forced-colors:border-[ButtonText]',
 				outline:
 					'border border-border-strong bg-transparent hover:bg-sunk aria-invalid:border-2 aria-disabled:border-border/50',
-				secondary: 'bg-sunk text-foreground hover:bg-sunk/70 aria-disabled:bg-sunk/50',
+				secondary:
+					'bg-sunk text-foreground hover:bg-sunk/70 aria-disabled:bg-sunk/50 forced-colors:border forced-colors:border-[ButtonText]',
 				ghost: 'hover:bg-sunk',
 				link: 'text-accent-ink underline-offset-4 hover:underline'
 			},
 			size: {
 				default: 'h-10 px-4 has-[>svg]:px-3.5',
-				sm: 'h-8 gap-1.5 px-3 text-[13px] has-[>svg]:px-2.5',
+				sm: 'h-8 pointer-coarse:min-h-10 gap-1.5 px-3 text-[13px] has-[>svg]:px-2.5',
 				lg: 'h-10 px-5 text-[15px] has-[>svg]:px-4',
 				icon: 'size-10',
-				'icon-sm': 'size-8',
+				'icon-sm': 'size-8 pointer-coarse:min-h-10 pointer-coarse:min-w-10',
 				'icon-lg': 'size-10'
 			}
 		},

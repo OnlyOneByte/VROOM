@@ -24,6 +24,7 @@ Fixes #
 - [ ] Docs updated if behavior changed
 - [ ] No stray `console.log`
 - [ ] No new comments in code (CLAUDE.md, "No comments in code")
+- [ ] Queries: a new or changed query follows the [query performance checklist](https://github.com/OnlyOneByte/VROOM/blob/main/docs/conventions/QueryPerformance.md) (round trips before/after, EXPLAIN for new query shapes, `backend/query-budgets.json` updated)
 
 ## UI changes
 

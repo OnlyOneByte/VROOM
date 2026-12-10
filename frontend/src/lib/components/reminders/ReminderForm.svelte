@@ -1,6 +1,7 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { ArrowLeft, LoaderCircle } from '@lucide/svelte';
+	import { keepDraftOnBack, keepEditDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { Textarea } from '#lib/components/ui/textarea/index.ts';
@@ -15,8 +16,11 @@
 	import { focusFirstProblem } from '#lib/utils/focus.ts';
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
 	import type { ReminderWithVehicles, Vehicle } from '#lib/types/index.ts';
-	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { NetworkError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
+	import type { ReminderPayload } from './reminder-form/reminder-form-payload';
 	import { ReminderFormState } from './reminder-form/reminder-form-state.svelte';
+	import { draftPresetFromQuery } from './reminder-form/reminder-form-model';
 	import {
 		SERVER_FIELD_ERRORS_TOAST,
 		serverFieldErrors
@@ -31,9 +35,10 @@
 		reminder?: ReminderWithVehicles | null;
 		vehicles: Vehicle[];
 		returnTo: string;
+		presetQuery?: string;
 	}
 
-	let { reminder = null, vehicles, returnTo }: Props = $props();
+	let { reminder = null, vehicles, returnTo, presetQuery = '' }: Props = $props();
 
 	const form = new ReminderFormState();
 	let formEl = $state<HTMLFormElement | null>(null);
@@ -42,16 +47,107 @@
 
 	onMount(() => trackPendingSave(() => form.isSubmitting));
 
+	const capture = () => $state.snapshot(form.values);
+	function apply(draft: ReturnType<typeof capture>) {
+		const known = new Set(vehicles.map(v => v.id));
+		form.values = {
+			...draft,
+			selectedVehicleIds: draft.selectedVehicleIds.filter(id => known.has(id)),
+			splitAllocations: draft.splitAllocations.filter(split => known.has(split.vehicleId))
+		};
+	}
+	if (untrack(() => !reminder)) {
+		keepDraftOnBack({
+			id: 'reminder-form',
+			capture,
+			saving: () => form.isSubmitting,
+			restore: apply
+		});
+	}
+	const reminderLoaded = untrack(() => !!reminder)
+		? keepEditDraftOnBack({
+				id: 'reminder-edit-form',
+				version: () => (reminder ? `${reminder.reminder.id}@${reminder.reminder.updatedAt}` : null),
+				capture,
+				apply,
+				saving: () => form.isSubmitting
+			})
+		: () => {};
+
 	let lastKey = $state<string | null>(null);
 	$effect(() => {
 		const key = reminder?.reminder.id ?? 'new';
 		if (key === lastKey) return;
 		lastKey = key;
-		form.load(reminder, vehicles);
+		form.load(
+			reminder,
+			vehicles,
+			reminder ? {} : draftPresetFromQuery(new URLSearchParams(presetQuery), vehicles)
+		);
+		untrack(reminderLoaded);
 	});
 
 	function leave() {
 		void gotoDynamic(returnTo);
+	}
+
+	const clientId = crypto.randomUUID();
+	const DEVICE_FULL = "Couldn't save this on the device. Try again when you're online.";
+	const loadOutbox = () => import('#lib/utils/sync/reminder-outbox.ts');
+	let outbox: ReturnType<typeof loadOutbox> | undefined;
+	onMount(() => {
+		outbox = loadOutbox();
+		outbox.catch(() => (outbox = undefined));
+	});
+
+	async function saveOnDevice(payload: ReminderPayload): Promise<boolean> {
+		const owner = authStore.user?.id;
+		const name = payload.name ?? reminder?.reminder.name ?? '';
+		const queued =
+			!!owner &&
+			(await (outbox ?? loadOutbox())
+				.then(outbox =>
+					outbox.queueReminder(
+						owner,
+						reminder
+							? {
+									kind: 'update',
+									reminderId: reminder.reminder.id,
+									name,
+									expectedUpdatedAt: reminder.reminder.updatedAt,
+									payload
+								}
+							: { kind: 'create', clientId, name, payload }
+					)
+				)
+				.catch(() => false));
+		if (queued === true) return true;
+		appStore.addNotification({ type: 'error', message: queued || DEVICE_FULL });
+		return false;
+	}
+
+	async function saveOnline(payload: ReminderPayload): Promise<void> {
+		if (reminder) {
+			await reminderApi.update(reminder.reminder.id, {
+				...payload,
+				expectedUpdatedAt: reminder.reminder.updatedAt
+			});
+			appStore.addNotification({ type: 'success', message: 'Reminder updated' });
+		} else {
+			await reminderApi.create({ ...payload, clientId });
+			appStore.addNotification({ type: 'success', message: 'Reminder created' });
+		}
+	}
+
+	async function save(payload: ReminderPayload): Promise<boolean> {
+		if (!onlineStatus.current) return saveOnDevice(payload);
+		try {
+			await saveOnline(payload);
+			return true;
+		} catch (error) {
+			if (error instanceof NetworkError) return saveOnDevice(payload);
+			throw error;
+		}
 	}
 
 	async function handleSubmit() {
@@ -63,15 +159,7 @@
 		form.isSubmitting = true;
 		let saved = false;
 		try {
-			const payload = form.toPayload();
-			if (reminder) {
-				await reminderApi.update(reminder.reminder.id, payload);
-				appStore.addNotification({ type: 'success', message: 'Reminder updated' });
-			} else {
-				await reminderApi.create(payload);
-				appStore.addNotification({ type: 'success', message: 'Reminder created' });
-			}
-			saved = true;
+			saved = await save(form.toPayload());
 		} catch (error) {
 			if (import.meta.env.DEV) console.error('Failed to save reminder:', error);
 			const fieldErrors = serverFieldErrors(error);
@@ -96,7 +184,6 @@
 <FormLayout>
 	<div class="mb-6">
 		<PageHeader
-			variant="display"
 			title={isEdit ? 'Edit reminder' : 'New reminder'}
 			description={isEdit
 				? 'Change what this reminder does and when it’s due.'

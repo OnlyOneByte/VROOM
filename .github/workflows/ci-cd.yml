@@ -2,9 +2,9 @@ name: VROOM CI/CD Pipeline
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
-    branches: [main]
+    branches: [main, dev]
   merge_group:
     types: [checks_requested]
   release:
@@ -56,6 +56,28 @@ jobs:
       - name: Validate code
         run: bun run type-check && bun run check
 
+      - name: Check migrations already on main are unchanged
+        # main is what production has applied. A PR that removes migrations (the release squash)
+        # must also build the same schema as its base, on SQLite and on Postgres.
+        if: contains(fromJSON('["pull_request", "push", "merge_group"]'), github.event_name)
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          case "$EVENT" in
+            pull_request) base="$PR_BASE" ;;
+            merge_group) base="$QUEUE_BASE" ;;
+            *) base="$PUSH_BEFORE" ;;
+          esac
+          git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+          shipped=origin/main
+          if [ "$base" = 0000000000000000000000000000000000000000 ]; then base=; fi
+          if [ -n "$base" ]; then git fetch --no-tags --depth=1 origin "$base"; fi
+          if [ "$GITHUB_REF" = refs/heads/main ] && [ "$EVENT" = push ]; then shipped="${base:-origin/main}"; fi
+          bun run db:check-migrations --shipped "$shipped" ${base:+--base "$base"}
+
       - name: Run unit tests
         run: bun run test
 
@@ -97,7 +119,7 @@ jobs:
 
   postgres-move-smoke:
     # Optional: boots the real backend on SQLite, then on a Postgres service container, and moves
-    # one seeded account across with its backup ZIP and a Replace All restore (#1635). The service
+    # one seeded account across with its backup ZIP and a Replace All restore. The service
     # is only reachable on the runner's loopback; its password is throwaway, made from the run id.
     name: Postgres boot and SQLite move (optional)
     runs-on: ubuntu-latest
@@ -265,9 +287,6 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          # Single source of truth, shared with local dev. `node-version: '22'` resolved to the
-          # latest 22.x, which silently satisfied the lockfile's `^22.22.2` floor while a
-          # developer on an older 22.x could not install at all.
           node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: frontend/package-lock.json
@@ -329,7 +348,7 @@ jobs:
       - name: Run preview-only E2E tests (service worker, manifest, offline reload)
         env:
           E2E_TARGET: preview
-        run: npx playwright test --project=chromium --grep "PWA surface|Opening the app offline|Security headers" --grep-invert @quarantine
+        run: npx playwright test --project=chromium --grep "PWA surface|Opening the app offline|With the service worker and no network at all|Security headers" --grep-invert @quarantine
 
       - name: List tests that passed only on retry
         if: ${{ !cancelled() }}
@@ -809,6 +828,15 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      - name: Publish and deploy only a release cut from main
+        if: github.event_name == 'release'
+        run: |
+          git fetch --no-tags --unshallow origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Release commit $GITHUB_SHA is not on main; images and deployments ship only from main."
+            exit 1
+          fi
+
       - name: Name the image
         env:
           IMAGE: ${{ env.REGISTRY }}/${{ github.repository }}/${{ matrix.image }}
@@ -965,28 +993,31 @@ jobs:
 
     steps:
       - name: Trigger deployment webhook
+        env:
+          DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
+          REPOSITORY: ${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+          ACTOR: ${{ github.actor }}
         run: |
-          if [ -n "${{ secrets.DEPLOY_WEBHOOK_URL }}" ]; then
-            curl -X POST "${{ secrets.DEPLOY_WEBHOOK_URL }}" \
-              -H "Content-Type: application/json" \
-              -d '{
-                "event": "deployment",
-                "repository": "${{ github.repository }}",
-                "branch": "${{ github.ref_name }}",
-                "commit": "${{ github.sha }}",
-                "actor": "${{ github.actor }}"
-              }'
+          if [ -n "$DEPLOY_WEBHOOK_URL" ]; then
+            jq -n --arg repository "$REPOSITORY" --arg branch "$REF_NAME" \
+              --arg commit "$COMMIT" --arg actor "$ACTOR" \
+              '{event: "deployment", repository: $repository, branch: $branch, commit: $commit, actor: $actor}' |
+              curl -X POST "$DEPLOY_WEBHOOK_URL" -H "Content-Type: application/json" --data-binary @-
           else
             echo "ℹ️  DEPLOY_WEBHOOK_URL not configured, skipping webhook"
           fi
 
       - name: Deployment notification
+        env:
+          DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
         run: |
           echo "✅ Docker images built and pushed successfully"
-          echo "Backend: ${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE_NAME }}:latest"
-          echo "Frontend: ${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE_NAME }}:latest"
+          echo "Backend: $REGISTRY/$BACKEND_IMAGE_NAME:latest"
+          echo "Frontend: $REGISTRY/$FRONTEND_IMAGE_NAME:latest"
           echo ""
-          if [ -n "${{ secrets.DEPLOY_WEBHOOK_URL }}" ]; then
+          if [ -n "$DEPLOY_WEBHOOK_URL" ]; then
             echo "🚀 Deployment webhook triggered"
           else
             echo "ℹ️  No deployment webhook configured (DEPLOY_WEBHOOK_URL secret not set)"

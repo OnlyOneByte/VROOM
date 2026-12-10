@@ -5,6 +5,7 @@ import {
 	fillLabel,
 	monthLabel,
 	monthSections,
+	odometerLabel,
 	rowKey,
 	rowTitle,
 	tagsBesideCategory,
@@ -33,8 +34,6 @@ const VEHICLES = new Map<string, Vehicle>([
 ]);
 
 const VIEW: VisibleExpenseOptions = {
-	categoryFilter: '',
-	filterByCategory: true,
 	sortLocally: true,
 	sortBy: 'date',
 	sortOrder: 'desc'
@@ -47,33 +46,8 @@ describe('visibleExpenses', () => {
 		expense({ id: 'c', category: 'fuel', amount: 20, date: '2024-02-01T00:00:00.000Z' })
 	];
 
-	test('narrows to the active category when the filter is applied locally', () => {
-		const ids = visibleExpenses(list, { ...VIEW, categoryFilter: 'fuel' }).map(e => e.id);
-
-		expect(ids).toEqual(['c', 'a']);
-	});
-
-	test('narrows to any of several categories', () => {
-		const ids = visibleExpenses(
-			[...list, expense({ id: 'd', category: 'financial', date: '2024-04-01T00:00:00.000Z' })],
-			{ ...VIEW, categoryFilter: 'fuel,maintenance' }
-		).map(e => e.id);
-
-		expect(ids).toEqual(['b', 'c', 'a']);
-	});
-
-	test('keeps every row when no category is selected', () => {
-		expect(visibleExpenses(list, VIEW)).toHaveLength(3);
-	});
-
-	test('leaves the category alone when the parent already applied it', () => {
-		const ids = visibleExpenses(list, {
-			...VIEW,
-			categoryFilter: 'fuel',
-			filterByCategory: false
-		}).map(e => e.id);
-
-		expect(ids).toEqual(['b', 'c', 'a']);
+	test('keeps every row, newest first by default', () => {
+		expect(visibleExpenses(list, VIEW).map(e => e.id)).toEqual(['b', 'c', 'a']);
 	});
 
 	test('sorts by the active field and direction when sorting locally', () => {
@@ -306,5 +280,23 @@ describe('fillLabel', () => {
 		expect(fillLabel(charge, litres)).toBe('51.6 kWh');
 		expect(fillLabel(expense({ id: 'd' }), gallons)).toBeNull();
 		expect(fillLabel(expense({ id: 'e', category: 'misc', volume: 3 }), gallons)).toBeNull();
+	});
+});
+
+describe('odometerLabel', () => {
+	const miles: UnitPreferences = {
+		distanceUnit: 'miles',
+		volumeUnit: 'gallons_us',
+		chargeUnit: 'kwh'
+	};
+
+	test('any entry with a reading shows it in the distance unit', () => {
+		expect(odometerLabel(expense({ id: 'a', mileage: 45300 }), miles)).toBe('45,300 mi');
+		const service = expense({ id: 'b', category: 'maintenance', mileage: 72000 });
+		expect(odometerLabel(service, { ...miles, distanceUnit: 'kilometers' })).toBe('72,000 km');
+	});
+
+	test('an entry without a reading shows nothing', () => {
+		expect(odometerLabel(expense({ id: 'c' }), miles)).toBeNull();
 	});
 });

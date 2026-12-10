@@ -5,19 +5,35 @@ import type { SplitConfig } from '../../db/types';
 import { NotFoundError, ValidationError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, ownAccount, vehicleParam } from '../../permissions/authorize';
-import { loadResolver, requestResolver, vehicleResources } from '../../permissions/grants';
+import {
+  carAtCheck,
+  loadResolver,
+  requestResolver,
+  vehicleResources,
+} from '../../permissions/grants';
 import {
   insuranceClaimFromApi,
   insuranceClaimToApi,
   insuranceTermFromApi,
   insuranceTermToApi,
+  minorUnitScale,
   splitConfigFromApi,
   splitConfigToApi,
 } from '../../utils/money';
 import { validateInsuranceOwnership, zValidator } from '../../utils/validation';
-import { requireVehicleAccess } from '../../utils/vehicle-access';
+import {
+  ARCHIVED_CAR_MESSAGE,
+  requireVehicleOwner,
+  vehicleAccess,
+} from '../../utils/vehicle-access';
 import { deleteWithPhotos } from '../photos/photo-service';
-import { fromPolicyOwner, fromPolicyReaders } from './access';
+import { currencyAtCheck } from '../settings/money-scale';
+import {
+  fromPolicyOwner,
+  fromPolicyOwnerWithBodyCar,
+  fromPolicyReaders,
+  policyAtCheck,
+} from './access';
 import { createClaimSchema, updateClaimSchema } from './claims-validation';
 import {
   assertTermPremiumWithinCap,
@@ -27,7 +43,13 @@ import {
   updateTermExpenses,
   vehicleIdsForTerm,
 } from './hooks';
-import { keptTermSplit, requestedTermSplit, storedTermSplit, type TermSplit } from './term-split';
+import {
+  keptTermSplit,
+  requestedTermSplit,
+  storedTermPremium,
+  storedTermSplit,
+  type TermSplit,
+} from './term-split';
 import {
   addTermSchema,
   createPolicySchema,
@@ -55,8 +77,12 @@ async function withPremiumSplits<T extends { terms: Array<{ id: string }> }>(
 ): Promise<T> {
   const terms = await Promise.all(
     policy.terms.map(async (term) => {
-      const split = await storedTermSplit(term.id, userId);
-      return { ...term, premiumSplit: split ? splitConfigToApi(split, scale) : null };
+      const { split, shares } = await storedTermPremium(term.id, userId);
+      return {
+        ...term,
+        premiumSplit: split ? splitConfigToApi(split, scale) : null,
+        premiumShares: shares.map((s) => ({ ...s, amount: s.amount / scale })),
+      };
     })
   );
   return { ...policy, terms };
@@ -78,33 +104,47 @@ function withoutSplit<T extends { splitConfig?: SplitConfig }>(
   return { term: rest, split: splitConfig && splitConfigFromApi(splitConfig, scale) };
 }
 
-function sharedPolicyView<
-  T extends {
-    terms: Array<{
-      id: string;
-      totalCost: number | null;
-      monthlyCost: number | null;
-      paymentAmount: number | null;
-    }>;
-    termVehicleCoverage: Array<{ termId: string; vehicleId: string }>;
-    vehicleIds: string[];
-  },
->(policy: T, vehicleId: string, seesCosts: boolean) {
+interface SharedPolicyInput {
+  id: string;
+  userId?: string;
+  company: string;
+  isActive: boolean;
+  createdAt: Date | null;
+  updatedAt: Date | null;
+  terms: Array<{ id: string; policyId: string; startDate: Date; endDate: Date }>;
+  termVehicleCoverage: Array<{ termId: string; vehicleId: string }>;
+  vehicleIds: string[];
+}
+
+function sharedPolicyView<T extends SharedPolicyInput>(
+  policy: T,
+  vehicleId: string,
+  seesDetails: boolean
+) {
   const coveredTermIds = new Set(
     policy.termVehicleCoverage.filter((c) => c.vehicleId === vehicleId).map((c) => c.termId)
   );
-  const { userId: _userId, ...shared } = policy as T & { userId?: string };
+  const terms = policy.terms.filter((t) => coveredTermIds.has(t.id));
+  const termVehicleCoverage = policy.termVehicleCoverage.filter((c) => c.vehicleId === vehicleId);
+  const vehicleIds = policy.vehicleIds.filter((v) => v === vehicleId);
+  if (seesDetails) {
+    const { userId: _userId, ...shared } = policy;
+    return { ...shared, terms, termVehicleCoverage, vehicleIds };
+  }
   return {
-    ...shared,
-    terms: policy.terms
-      .filter((t) => coveredTermIds.has(t.id))
-      .map((t) => {
-        if (seesCosts) return t;
-        const { totalCost: _total, monthlyCost: _monthly, paymentAmount: _payment, ...term } = t;
-        return term;
-      }),
-    termVehicleCoverage: policy.termVehicleCoverage.filter((c) => c.vehicleId === vehicleId),
-    vehicleIds: policy.vehicleIds.filter((v) => v === vehicleId),
+    id: policy.id,
+    company: policy.company,
+    isActive: policy.isActive,
+    createdAt: policy.createdAt,
+    updatedAt: policy.updatedAt,
+    terms: terms.map((t) => ({
+      id: t.id,
+      policyId: t.policyId,
+      startDate: t.startDate,
+      endDate: t.endDate,
+    })),
+    termVehicleCoverage,
+    vehicleIds,
   };
 }
 
@@ -147,14 +187,16 @@ const claimParamsSchema = z.object({
 
 async function validateClaimRefs(
   data: { vehicleId?: string | null; termId?: string | null },
-  policyId: string,
-  userId: string
+  policy: Awaited<ReturnType<typeof policyAtCheck>>,
+  userId: string,
+  c: Context
 ): Promise<void> {
-  if (data.vehicleId) {
-    await requireVehicleAccess(data.vehicleId, userId, 'owner');
+  const loaded = data.vehicleId ? carAtCheck(c, data.vehicleId)?.vehicle : undefined;
+  if (data.vehicleId && loaded?.userId !== userId) {
+    await requireVehicleOwner(data.vehicleId, userId);
   }
+  if (loaded?.archivedAt != null) throw new ValidationError(ARCHIVED_CAR_MESSAGE);
   if (!data.vehicleId && !data.termId) return;
-  const policy = await repos().insurancePolicies.findById(policyId);
   if (data.termId && !policy?.terms.some((t) => t.id === data.termId)) {
     throw new ValidationError('That term is not on this policy');
   }
@@ -196,8 +238,8 @@ routes.get(
   async (c) => {
     const user = c.get('user');
     const { vehicleId } = c.req.valid('param');
-    const access = await requireVehicleAccess(vehicleId, user.id, 'read');
-    const seesCosts = requestResolver(c).can('vehicle.insurance.read', {
+    const access = await vehicleAccess(c, vehicleId);
+    const seesDetails = requestResolver(c).can('vehicle.insurance.read', {
       kind: 'vehicle',
       vehicleId,
     }).allow;
@@ -205,7 +247,7 @@ routes.get(
     const scoped =
       access.role === 'owner'
         ? policies
-        : policies.map((p) => sharedPolicyView(p, vehicleId, seesCosts));
+        : policies.map((p) => sharedPolicyView(p, vehicleId, seesDetails));
     const scale = await repos().preferences.moneyScale(access.ownerId);
     const data =
       access.role === 'owner'
@@ -504,21 +546,27 @@ routes.post(
   '/:id/claims',
   zValidator('param', idParamSchema),
   zValidator('json', createClaimSchema),
-  authorize(fromPolicyOwner),
+  authorize(fromPolicyOwnerWithBodyCar),
   async (c) => {
     const user = c.get('user');
     const { id } = c.req.valid('param');
-    await validateInsuranceOwnership(id, user.id);
+    const policy = await policyAtCheck(c, id);
+    if (policy.userId !== user.id) throw new NotFoundError('Insurance policy');
     const data = c.req.valid('json');
-    await validateClaimRefs(data, id, user.id);
-    const scale = await ownScale(c);
-    const claim = await repos().preferences.writeAtScale(user.id, scale, () =>
-      repos().insuranceClaims.create(id, insuranceClaimFromApi(data, scale))
-    );
+    await validateClaimRefs(data, policy, user.id, c);
+    const currency = currencyAtCheck(c, user.id);
+    const scale = currency ? minorUnitScale(currency) : await ownScale(c);
+    const values = insuranceClaimFromApi(data, scale);
+    const claim =
+      (currency &&
+        (await repos().insuranceClaims.createIfCurrency(id, values, user.id, currency))) ||
+      (await repos().preferences.writeAtScale(user.id, scale, () =>
+        repos().insuranceClaims.create(id, values)
+      ));
     return c.json(
       {
         success: true,
-        data: insuranceClaimToApi(claim, await ownScale(c)),
+        data: insuranceClaimToApi(claim, scale),
         message: 'Claim filed successfully',
       },
       201
@@ -547,8 +595,9 @@ routes.put(
           vehicleId: updates.vehicleId !== undefined ? updates.vehicleId : existing.vehicleId,
           termId: updates.termId !== undefined ? updates.termId : existing.termId,
         },
-        id,
-        user.id
+        await policyAtCheck(c, id),
+        user.id,
+        c
       );
     }
     const scale = await ownScale(c);

@@ -8,7 +8,12 @@ import { ApiError, UNEXPECTED_FAILURE_MESSAGE } from '#lib/utils/error-handling.
 type CreateOdometerRequest = Parameters<typeof odometerApi.create>[1];
 
 const goto = vi.fn((_url: string) => Promise.resolve());
-vi.mock('$app/navigation', () => ({ goto: (url: string) => goto(url) }));
+vi.mock('$app/navigation', () => ({
+	goto: (url: string) => goto(url),
+	beforeNavigate: vi.fn(),
+	afterNavigate: vi.fn(),
+	snapshot: vi.fn()
+}));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('#lib/components/common/date-picker.svelte', async () => ({
 	default: (await import('../../__tests__/DatePickerStub.svelte')).default
@@ -43,7 +48,30 @@ vi.mock('#lib/services/odometer-api.ts', async importOriginal => ({
 	}
 }));
 
+const { places } = vi.hoisted(() => ({
+	places: vi.fn<(point: { latE6: number; lngE6: number }) => Promise<unknown[]>>(async () => [])
+}));
+vi.mock('#lib/services/location-api.ts', () => ({
+	locationApi: {
+		places,
+		reverse: async () => ({ candidates: [], attribution: null, configured: false })
+	}
+}));
+
+const queueReading = vi.hoisted(() =>
+	vi.fn(async (..._args: unknown[]): Promise<boolean | string> => true)
+);
+vi.mock('#lib/utils/sync/odometer-outbox.ts', () => ({ queueReading }));
+
 import Page from '../+page.svelte';
+import { onlineStatus } from '#lib/stores/offline.svelte.ts';
+import { appStore } from '#lib/stores/app.svelte.ts';
+import { settingsStore } from '#lib/stores/settings.svelte.ts';
+import { authStore } from '#lib/stores/auth.svelte.ts';
+import { markLocationsCleared } from '#lib/location/location-cleared.ts';
+import { loadServerMessages } from '#lib/utils/error-handling.ts';
+
+await loadServerMessages();
 
 const TODAY = new Date(2026, 10, 21, 9, 0, 0);
 const LATEST_NOTE = /^Your latest reading is [\d,]+\.$/;
@@ -413,6 +441,7 @@ describe('new odometer reading submit', () => {
 		await save();
 
 		expect(create).toHaveBeenCalledWith('v1', {
+			clientId: expect.any(String),
 			odometer: 45210,
 			recordedAt: new Date(2026, 10, 10, 12, 0, 0).toISOString(),
 			note: 'Oil change visit'
@@ -442,7 +471,7 @@ describe('new odometer reading submit', () => {
 	});
 
 	test('a failed save shows the server message and stays on the page', async () => {
-		create.mockRejectedValue(new Error('Reading must not decrease'));
+		create.mockRejectedValue(new ApiError('Reading must not decrease', 400));
 		mount();
 		await settle();
 
@@ -459,7 +488,10 @@ describe('new odometer reading submit', () => {
 	test('an out-of-order refusal is shown on the odometer field and focuses it', async () => {
 		getEntries.mockResolvedValue(latest([entry({ odometer: 50000 })]));
 		create.mockRejectedValue(
-			new ApiError('Mileage must be greater than 50,000 (from earlier entry)', 400)
+			new ApiError('Mileage must be greater than 50000 (from earlier entry)', 400, {
+				messageCode: 'MILEAGE_NOT_AFTER_EARLIER',
+				values: { before: 50_000 }
+			})
 		);
 		mount();
 		await settle();
@@ -491,8 +523,8 @@ describe('new odometer reading submit', () => {
 		).toHaveAttribute('role', 'alert');
 	});
 
-	test('a non-Error failure shows the generic save message', async () => {
-		create.mockRejectedValue('boom');
+	test('a refusal without a message shows the generic save message', async () => {
+		create.mockRejectedValue(new ApiError('', 403));
 		mount();
 		await settle();
 
@@ -513,6 +545,148 @@ describe('new odometer reading submit', () => {
 		await save();
 
 		expect(screen.getByRole('button', { name: 'Save reading' })).toBeDisabled();
+	});
+});
+
+describe('new odometer reading saved on the device', () => {
+	beforeEach(() => {
+		authStore.setUser({
+			id: 'u1',
+			email: 'u1@example.com',
+			displayName: 'U1',
+			createdAt: '2026-01-01T00:00:00.000Z',
+			updatedAt: '2026-01-01T00:00:00.000Z'
+		});
+		vi.spyOn(appStore, 'addNotification');
+	});
+
+	afterEach(() => {
+		onlineStatus.current = true;
+		authStore.clearUser();
+		vi.restoreAllMocks();
+	});
+
+	async function enterReading(): Promise<void> {
+		mount();
+		await settle();
+		await fireEvent.input(odometerInput(), { target: { value: '45210' } });
+		await fireEvent.input(dateInput(), { target: { value: '2026-11-10' } });
+		await save();
+	}
+
+	test('offline, the reading and its photos are queued and the page returns', async () => {
+		onlineStatus.current = false;
+		const photo = new File(['x'], 'dash.jpg', { type: 'image/jpeg' });
+		mount();
+		await settle();
+		(pendingPhotoProps.current?.['onAdd'] as (file: File) => void)(photo);
+		await fireEvent.input(odometerInput(), { target: { value: '45210' } });
+		await fireEvent.input(dateInput(), { target: { value: '2026-11-10' } });
+		await save();
+
+		expect(create).not.toHaveBeenCalled();
+		expect(queueReading).toHaveBeenCalledWith(
+			'u1',
+			{
+				clientId: expect.any(String),
+				vehicleId: 'v1',
+				odometer: 45210,
+				recordedAt: new Date(2026, 10, 10, 12, 0, 0).toISOString()
+			},
+			[photo],
+			{ shrink: true }
+		);
+		expect(goto).toHaveBeenCalledWith('/vehicles/v1?tab=odometer');
+	});
+
+	test('a send that fails for a network reason is queued with the same client id', async () => {
+		create.mockRejectedValue(new TypeError('Failed to fetch'));
+		await enterReading();
+
+		const sentId = create.mock.calls[0]?.[1].clientId;
+		expect(sentId).toEqual(expect.any(String));
+		expect(queueReading.mock.calls[0]?.[1]).toMatchObject({ clientId: sentId, vehicleId: 'v1' });
+		expect(queueReading.mock.calls[0]?.[3]).toEqual({ shrink: false });
+		expect(goto).toHaveBeenCalledWith('/vehicles/v1?tab=odometer');
+	});
+
+	test('pressing Save again after a failed device save sends the same client id', async () => {
+		create.mockRejectedValue(new TypeError('Failed to fetch'));
+		queueReading.mockResolvedValueOnce(false);
+		await enterReading();
+		create.mockResolvedValue(entry({ id: 'new' }));
+
+		await save();
+
+		expect(create).toHaveBeenCalledTimes(2);
+		expect(create.mock.calls[1]?.[1].clientId).toBe(create.mock.calls[0]?.[1].clientId);
+		expect(goto).toHaveBeenCalledWith('/vehicles/v1?tab=odometer');
+	});
+
+	test('when the device is full of waiting photos, the page says so and keeps the photos', async () => {
+		onlineStatus.current = false;
+		queueReading.mockResolvedValueOnce(
+			'This device is already holding as many photos as it can until they upload.'
+		);
+		await enterReading();
+
+		expect(
+			screen.getByText(/^This device is already holding as many photos as it can/)
+		).toHaveAttribute('role', 'alert');
+		expect(pendingPhotoProps.current?.['files']).toBeDefined();
+		expect(goto).not.toHaveBeenCalled();
+	});
+
+	test('a failed navigation after saving on the device does not queue the reading twice', async () => {
+		onlineStatus.current = false;
+		goto.mockRejectedValueOnce(new Error('navigation aborted'));
+		mount();
+		await settle();
+		await fireEvent.input(odometerInput(), { target: { value: '45210' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Save reading' }));
+		await settle().catch(() => undefined);
+
+		expect(queueReading).toHaveBeenCalledTimes(1);
+		expect(screen.getByRole('button', { name: 'Save reading' })).toBeEnabled();
+	});
+
+	test('after a failed navigation, the page says it is saved and Save only goes back', async () => {
+		onlineStatus.current = false;
+		const aborted = new Error('navigation aborted');
+		goto.mockRejectedValueOnce(aborted).mockRejectedValueOnce(aborted);
+		await enterReading();
+
+		expect(screen.getByText("It's saved. Use Back to return to the car.")).toHaveAttribute(
+			'role',
+			'alert'
+		);
+		await save();
+
+		expect(queueReading).toHaveBeenCalledTimes(1);
+		expect(goto).toHaveBeenCalledTimes(3);
+		expect(screen.queryByText(/It's saved/)).toBeNull();
+	});
+
+	test('a server refusal is not queued', async () => {
+		create.mockRejectedValue(new ApiError('Date cannot be in the future', 400));
+		await enterReading();
+
+		expect(queueReading).not.toHaveBeenCalled();
+		expect(goto).not.toHaveBeenCalled();
+	});
+
+	test('when the device cannot store it, the page says so and stays', async () => {
+		onlineStatus.current = false;
+		queueReading.mockResolvedValueOnce(false);
+		await enterReading();
+
+		const error = screen.getByText(
+			"Couldn't save the reading on this device. Try again when you're online."
+		);
+		expect(error).toHaveAttribute('role', 'alert');
+		expect(appStore.addNotification).not.toHaveBeenCalled();
+		expect(goto).not.toHaveBeenCalled();
+		expect(screen.getByRole('button', { name: 'Save reading' })).toBeEnabled();
 	});
 });
 
@@ -546,5 +720,136 @@ describe('new odometer reading navigation', () => {
 		await save();
 
 		expect(hasPendingSave()).toBe(true);
+	});
+});
+
+describe('new odometer reading location', () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
+		authStore.clearUser();
+		localStorage.clear();
+	});
+
+	test('with location tags off there is no chip and no point is sent', async () => {
+		mount();
+		await settle();
+		await fireEvent.input(odometerInput(), { target: { value: '51000' } });
+		await save();
+
+		expect(screen.queryByRole('button', { name: 'Add location' })).toBeNull();
+		expect(create.mock.calls[0]?.[1]).not.toHaveProperty('latE6');
+	});
+
+	test('a pinned point is sent with the reading', async () => {
+		vi.spyOn(settingsStore, 'settings', 'get').mockReturnValue({
+			locationEnabled: true,
+			locationPrecision: 'exact'
+		} as never);
+		authStore.setUser({
+			id: 'demo',
+			email: 'demo@example.com',
+			displayName: 'Demo',
+			demo: true,
+			createdAt: '2026-01-01T00:00:00.000Z',
+			updatedAt: '2026-01-01T00:00:00.000Z'
+		});
+		mount();
+		await fireEvent.click(
+			await screen.findByRole('button', { name: 'Add location' }, { timeout: 5000 })
+		);
+		await screen.findByText('Pinned location');
+		await fireEvent.input(odometerInput(), { target: { value: '51000' } });
+		await save();
+
+		expect(create.mock.calls[0]?.[1]).toMatchObject({ latE6: 45_000_000, lngE6: -100_000_000 });
+		expect(places).not.toHaveBeenCalled();
+	});
+
+	test('a picked nearby place is sent, and removing the pin drops it', async () => {
+		vi.spyOn(settingsStore, 'settings', 'get').mockReturnValue({
+			locationEnabled: true,
+			locationPrecision: 'exact'
+		} as never);
+		vi.stubGlobal('navigator', {
+			...navigator,
+			geolocation: {
+				getCurrentPosition: (ok: (p: object) => void) =>
+					ok({ coords: { latitude: 47.6062, longitude: -122.3321, accuracy: 9 } })
+			}
+		});
+		places.mockResolvedValue([{ label: 'Home', distanceM: 10, uses: 4 }]);
+		mount();
+		await fireEvent.click(
+			await screen.findByRole('button', { name: 'Add location' }, { timeout: 5000 })
+		);
+		await fireEvent.click(await screen.findByRole('button', { name: /Home/ }));
+		await fireEvent.input(odometerInput(), { target: { value: '51000' } });
+		await save();
+		expect(create.mock.calls[0]?.[1]).toMatchObject({ location: 'Home', latE6: 47_606_200 });
+
+		cleanup();
+		create.mockClear();
+		mount();
+		await fireEvent.click(
+			await screen.findByRole('button', { name: 'Add location' }, { timeout: 5000 })
+		);
+		await fireEvent.click(await screen.findByRole('button', { name: /Home/ }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove location' }));
+		await fireEvent.input(odometerInput(), { target: { value: '51000' } });
+		await save();
+		expect(create.mock.calls[0]?.[1]).not.toHaveProperty('location');
+		expect(create.mock.calls[0]?.[1]).not.toHaveProperty('latE6');
+
+		cleanup();
+		create.mockClear();
+		mount();
+		await fireEvent.click(
+			await screen.findByRole('button', { name: 'Add location' }, { timeout: 5000 })
+		);
+		await fireEvent.click(await screen.findByRole('button', { name: /Home/ }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+		await screen.findByText('Pinned location');
+		await fireEvent.input(odometerInput(), { target: { value: '51000' } });
+		await save();
+		expect(create.mock.calls[0]?.[1]).not.toHaveProperty('location');
+		expect(create.mock.calls[0]?.[1]).toMatchObject({ latE6: 47_606_200 });
+		vi.unstubAllGlobals();
+	});
+
+	test.each([
+		{ labels: true, place: undefined },
+		{ labels: false, place: 'Home' }
+	])('a pin picked before a delete (labels: $labels) is not sent', async ({ labels, place }) => {
+		vi.spyOn(settingsStore, 'settings', 'get').mockReturnValue({
+			locationEnabled: true,
+			locationPrecision: 'exact'
+		} as never);
+		vi.stubGlobal('navigator', {
+			...navigator,
+			geolocation: {
+				getCurrentPosition: (ok: (p: object) => void) =>
+					ok({ coords: { latitude: 47.6062, longitude: -122.3321, accuracy: 9 } })
+			}
+		});
+		authStore.setUser({
+			id: 'u1',
+			email: 'a@example.com',
+			displayName: 'A',
+			createdAt: '2026-01-01T00:00:00.000Z',
+			updatedAt: '2026-01-01T00:00:00.000Z'
+		});
+		places.mockResolvedValue([{ label: 'Home', distanceM: 10, uses: 4 }]);
+		mount();
+		await fireEvent.click(
+			await screen.findByRole('button', { name: 'Add location' }, { timeout: 5000 })
+		);
+		await fireEvent.click(await screen.findByRole('button', { name: /Home/ }));
+		markLocationsCleared('u1', labels);
+		await fireEvent.input(odometerInput(), { target: { value: '51000' } });
+		await save();
+		const sent = create.mock.calls[0]?.[1];
+		expect(sent).not.toHaveProperty('latE6');
+		expect(sent?.location).toBe(place);
 	});
 });

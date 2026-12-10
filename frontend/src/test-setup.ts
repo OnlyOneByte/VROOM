@@ -1,4 +1,4 @@
-import { vi } from 'vitest';
+import { beforeAll, vi } from 'vitest';
 import '@testing-library/jest-dom/vitest';
 
 const createLocalStorageMock = () => {
@@ -105,3 +105,9 @@ vi.mock('$app/env', () => ({
 }));
 
 (global as unknown as { browser: boolean }).browser = true;
+
+beforeAll(async () => {
+	const { selectPopup } = await import('#lib/components/ui/select/select-content.svelte');
+	const { popoverPopup } = await import('#lib/components/ui/popover/popover-content.svelte');
+	await Promise.all([selectPopup.load(), popoverPopup.load()]);
+}, 60_000);

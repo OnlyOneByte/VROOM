@@ -1,11 +1,14 @@
 import { describe, expect, test } from 'vitest';
 import {
+	carChipNames,
 	carsLabel,
 	filterDateRange,
 	isDefaultFilters,
 	parseAnalyticsFilters,
 	previousPeriodLabel,
 	rangeLabel,
+	vehicleOptionMeta,
+	withArchived,
 	writeAnalyticsFilters
 } from '../analytics-filters';
 
@@ -26,6 +29,20 @@ describe('analytics filters in the URL', () => {
 		const url = writeAnalyticsFilters(new URL('https://x.test/analytics?tab=1&cars=z'), filters);
 		expect(url.search).toBe('?tab=1&range=24m&cars=a%2Cb%2Cc');
 		expect(parseAnalyticsFilters(url.searchParams)).toEqual(filters);
+	});
+
+	test('including archived cars round-trips through the URL and is not the default', () => {
+		const filters = parseAnalyticsFilters(params('archived=1'));
+		expect(filters).toEqual({ range: '12m', cars: [], archived: true });
+		expect(isDefaultFilters(filters)).toBe(false);
+		const url = writeAnalyticsFilters(new URL('https://x.test/analytics'), filters);
+		expect(url.search).toBe('?archived=1');
+		expect(parseAnalyticsFilters(params('archived=yes'))).toEqual({ range: '12m', cars: [] });
+		expect(withArchived(filters, { range: '3m', cars: [] })).toEqual({
+			range: '3m',
+			cars: [],
+			archived: true
+		});
 	});
 
 	test('the default range is left out of the URL', () => {
@@ -100,5 +117,37 @@ describe('analytics filters in the URL', () => {
 		expect(previousPeriodLabel({ range: 'ytd', cars: [] })).toBe(
 			'vs the same length of time before'
 		);
+	});
+});
+
+describe('carChipNames', () => {
+	test('adds the second line only when two cars share a name', () => {
+		const names = carChipNames([
+			{ id: 'a', name: 'Daily', meta: '2020 Toyota Camry' },
+			{ id: 'b', name: 'Daily', meta: '2018 Honda Fit · Shared by Sam' },
+			{ id: 'c', name: 'Weekend', meta: '1999 Mazda MX-5' }
+		]);
+		expect(carsLabel(['b'], names)).toBe('Daily (2018 Honda Fit · Shared by Sam)');
+		expect(carsLabel(['a'], names)).toBe('Daily (2020 Toyota Camry)');
+		expect(carsLabel(['c'], names)).toBe('Weekend');
+	});
+});
+
+describe('vehicleOptionMeta', () => {
+	test('two cars both called "Daily" get different second lines', () => {
+		const mine = { year: 2020, make: 'Toyota', model: 'Camry', nickname: 'Daily' };
+		const shared = {
+			year: 2020,
+			make: 'Toyota',
+			model: 'Camry',
+			nickname: 'Daily',
+			sharedAccess: { sharedBy: 'Sam' }
+		};
+		expect(vehicleOptionMeta(mine)).toBe('2020 Toyota Camry');
+		expect(vehicleOptionMeta(shared)).toBe('2020 Toyota Camry · Shared by Sam');
+	});
+
+	test('a car named by its model, not shared, needs no second line', () => {
+		expect(vehicleOptionMeta({ year: 2019, make: 'Honda', model: 'Civic' })).toBeUndefined();
 	});
 });

@@ -68,7 +68,7 @@ Route strings live in `#lib/routes.ts` (`routes` for static, `paramRoutes` for p
 - Charts use the shadcn-svelte chart components (built on layerchart). Do not add recharts.
 - Use semantic color tokens (`text-foreground`, `bg-background`, `text-muted-foreground`, `border-input`) instead of hardcoded Tailwind colors (`text-gray-900`, `bg-white`).
 - Loading spinners are `LoaderCircle` from `@lucide/svelte` with `animate-spin`. No custom CSS spinners.
-- Import icons from `@lucide/svelte` (the Svelte 5 package), not `lucide-svelte`. App code uses barrel imports — `import { Car, Fuel } from '@lucide/svelte'`; the `ui/` components' `@lucide/svelte/icons/*` deep imports are upstream code and fine as-is. Don't mix emoji strings with Lucide icons in the same UI.
+- Import icons from `@lucide/svelte` (the Svelte 5 package), not `lucide-svelte`. `.svelte` components use barrel imports — `import { Car, Fuel } from '@lucide/svelte'`. Plain `.ts` modules import each icon on its own (`import Car from '@lucide/svelte/icons/car'`), because the barrel makes everything that imports the module, such as the sync code, load every icon (`no-icon-barrel-in-modules.test.ts`). The `ui/` components' deep imports are upstream code and fine as-is. Don't mix emoji strings with Lucide icons in the same UI.
 - Do not modify shadcn-svelte registry components (`#lib/components/ui/`) to fix warnings or lint issues. They are upstream-managed; diverging creates maintenance burden on registry updates. Tolerate warnings there (`eslint.config.js` already scopes the Svelte rules off for that directory).
 - Form and form-like pages (vehicle, expense, insurance, odometer, settings, profile, providers) must wrap their content in `<FormLayout>` from `#lib/components/common/form-layout.svelte`, which applies the shared centered `max-w-2xl`. Never use inline `max-w-*` on a form page wrapper.
 
@@ -80,10 +80,10 @@ Route strings live in `#lib/routes.ts` (`routes` for static, `paramRoutes` for p
 |---|---|
 | `components/` | Svelte components by domain (vehicles, expenses, analytics, …), `ui/` for shadcn primitives, `common/` for app-level patterns |
 | `services/` | API layer: `api-client.ts` (base) plus one `<domain>-api.ts` per domain, and `api-transformer.ts` for backend↔frontend shapes |
-| `stores/` | Rune-based state modules (`app.svelte.ts`, `auth.svelte.ts`, `offline.svelte.ts`, `settings.svelte.ts`, `theme.svelte.ts`) — not `svelte/store` writables |
+| `stores/` | Rune-based state modules (`app.svelte.ts`, `auth.svelte.ts`, `offline.svelte.ts`, `provider-catalog.svelte.ts`, `settings.svelte.ts`, `theme.svelte.ts`) — not `svelte/store` writables |
 | `types/` | TypeScript type definitions (main barrel: `types/index.ts`) |
 | `utils/` | Shared utility functions (formatters, validation, filters, calculations) |
-| `constants/` | App constants: `limits.ts`, `messages.ts`, `providers.ts`, `time-periods.ts`, `ui.ts` |
+| `constants/` | App constants: `auth-providers.ts`, `currencies.ts`, `expense-categories.ts`, `limits.ts`, `messages.ts`, `providers.ts`, `regions.ts`, `time-periods.ts`, `ui.ts`, `vehicle-catalog.json` |
 | `hooks/` | Svelte 5 reactive hooks (e.g., `is-mobile.svelte.ts`) |
 | `theme/` | Theme registry and color-space helpers |
 
@@ -101,17 +101,17 @@ Routes live in `frontend/src/routes/` under SvelteKit file-based routing; `#lib/
 
 | Directory | Purpose |
 |---|---|
-| `api/` | Route handlers by domain: auth, signup, vehicles, drivers, expenses, financing, insurance, odometer, photos, providers, reminders, calendar, settings, shares, roles, sync, trips, analytics, assistant, community, push |
+| `api/` | Route handlers by domain: admin, audit, auth, signup, vehicles, drivers, expenses, financing, insurance, odometer, photos, providers, reminders, calendar, settings, shares, roles, sync, trips, analytics, assistant, community, push |
 | `db/` | Database connection, schema, migrations, seeding |
 | `middleware/` | Hono middleware: auth, rate-limit, error-handler, idempotency, body-limit, activity tracking |
 | `utils/` | Shared utilities: calculations, money, logger, validation, unit-conversions, vehicle-stats |
 
 ### Rules
 
-- Every domain under `api/` has a `routes.ts` with its Hono route definitions. Most also have a `repository.ts` (or a domain-named one such as `insurance/claims-repository.ts`) holding the data access — follow the split the domain you're touching already uses.
+- Most domains under `api/` have a `routes.ts` with their Hono route definitions (`admin/` and `audit/` don't; see [APIConventions.md](APIConventions.md#domain-structure)). Most also have a `repository.ts` (or a domain-named one such as `insurance/claims-repository.ts`) holding the data access — follow the split the domain you're touching already uses.
 - Every route maps to a permission, or is marked public with a reason. Declare a feature's permissions in a `capabilities.ts` next to its `routes.ts`; see `Permissions.md`.
 - Use Biome for linting and formatting (not ESLint/Prettier). `bun run all:fix` chains `lint:fix`, `format:fix`, and `check:fix`.
-- Schema changes go through generated migrations in `backend/drizzle/` and `backend/drizzle-pg/`: edit `db/sqlite/schema.ts`, then `bun run db:generate` and `bun run db:generate:pg`. Migrations apply automatically at startup via `runMigrations()`. Never use `db:push` for a schema change — see `DatabaseMigrations.md`.
+- Schema changes go through generated migrations in `backend/drizzle/` and `backend/drizzle-pg/`: edit `db/sqlite/schema.ts`, then `bun run db:generate` and `bun run db:generate:pg`. Migrations apply automatically at startup via `runMigrations()`. Never use `drizzle-kit push` for a schema change — see `DatabaseMigrations.md`.
 
 ## Money (integer minor units)
 
@@ -120,7 +120,7 @@ All monetary values are stored AND computed as **integer minor units of the owne
 - **Input edge (dollars → cents):** every money Zod validator wraps the amount in `moneyDollarsToCents` / `dollarsToCents` (`backend/src/utils/money.ts`). The non-Zod CSV import does the same. Never store a client dollar amount without converting.
 - **Display edge (cents → dollars):** convert at the API RESPONSE boundary — per-entity `*ToApi` helpers (`utils/money.ts`) + `api/analytics/api-transform.ts` for analytics. The frontend dollar contract is unchanged; do NOT convert inside repositories or analytics (they read/compute cents).
 - **NOT money** (stay `real`/number): `apr` (%), `volume` (gal/kWh), `businessMileageRate` ($/mile rate), mileage, percentages, normalized scores (e.g. analytics `vehicleRadar` fields). A cost-NAMED analytics field may be a normalized score — check its builder, not its name.
-- **Backup/restore:** backup `currentVersion` is `'3.2.0'` (`3.1.0` stored minor units of the backup's own `currencyUnit`; `3.2.0` adds optional photo files). Restore accepts older backups and same-major ones up to the current minor, and refuses newer ones (`backupVersionError`). Older backups go through the ordered `BACKUP_UPGRADE_STEPS` before coercion: the `2.0.0` step ×100s pre-cents dollar amounts, and the `3.1.0` step rescales cents (2.0.0 and 3.0.0 backups) to the currency's minor unit. The ZIP path and the Google **Sheets** mirror (which records its version in a `Metadata` tab) run the same steps; see `BackupRestore.md` for mirrors that predate the tab and for changing the format. `MONEY_CENTS_FIELDS` (the columns that step converts) is drift-guarded by `money-cents-fields-guard.test.ts`.
+- **Backup/restore:** backup `currentVersion` is `'3.3.0'` (`3.1.0` stored minor units of the backup's own `currencyUnit`; `3.2.0` adds optional photo files; `3.3.0` adds trip check-ins). Restore accepts older backups and same-major ones up to the current minor, and refuses newer ones (`backupVersionError`). Older backups go through the ordered `BACKUP_UPGRADE_STEPS` before coercion: the `2.0.0` step ×100s pre-cents dollar amounts, and the `3.1.0` step rescales cents (2.0.0 and 3.0.0 backups) to the currency's minor unit. The ZIP path and the Google **Sheets** mirror (which records its version in a `Metadata` tab) run the same steps; see `BackupRestore.md` for mirrors that predate the tab and for changing the format. `MONEY_CENTS_FIELDS` (the columns that step converts) is drift-guarded by `money-cents-fields-guard.test.ts`.
 - **Changing currency:** when `PUT /settings` changes `currencyUnit` to one with a different scale, `updatePreferencesWithCurrency` rescales every money column the user owns, plus absolute reminder splits, in the same transaction, with the backup step's `rescaleMoneyTables` (halves away from zero, split parts by largest remainder). Migration `0028_money_minor_units` did the same once for existing data.
 - Adding a new money column? Make it `integer`, add it to `MONEY_CENTS_FIELDS`, add its input transform + display conversion, and update the guard.
 - **Displayed amounts are pinned:** `backend/src/utils/__tests__/money-capture.test.ts` seeds the sample garage (once in USD, once in whole yen), reads every money-bearing GET route and compares it with `__fixtures__/money-capture.jsonl`. A change to how money is stored or converted must leave it passing. Only when a displayed amount is meant to change, rewrite the capture with `UPDATE_MONEY_CAPTURE=1 bun test src/utils/__tests__/money-capture.test.ts` and explain the diff in the PR.
@@ -134,9 +134,9 @@ All monetary values are stored AND computed as **integer minor units of the owne
 - Never access browser-only APIs (`window`, `document`, `PerformanceObserver`) at module top level or without a guard — including `window.location` inside event handlers, since SvelteKit may SSR the component. Guard with `browser` from `$app/env` or initialize lazily.
 - An array index access can yield `undefined` — guard (or narrow) before dereferencing. The frontend tsconfig sets `noUncheckedIndexedAccess` so the compiler says so there; `backend/tsconfig.json` does NOT, so on the backend `rows[0].id` type-checks and throws at runtime.
 - Memoization caches (`Map`-based) must have a max size to prevent memory leaks. Use LRU eviction or clear on navigation.
-- Stubbed or unimplemented API functions must not be called from UI — render a "coming soon" state (`common/coming-soon-card.svelte`) instead of catching a thrown error.
+- Stubbed or unimplemented API functions must not be called from UI — render a "coming soon" state instead of catching a thrown error.
 - Category color/label maps must use the real enum values: `fuel`, `maintenance`, `financial`, `regulatory`, `enhancement`, `misc`. No stale keys like `insurance`, `parking`, `tolls`.
-- Branch on the raw enum value (`category === 'fuel'`), never on a display label (`=== 'Fuel'`). `categoryLabels` (frontend) and `EXPENSE_CATEGORY_LABELS` (backend, also emitted as the `label` field by `GET /expenses/categories`) are display strings that can be reworded without touching the values, so a label comparison breaks silently.
+- Branch on the raw enum value (`category === 'fuel'`), never on a display label (`=== 'Fuel'`). `categoryLabels` (`utils/expense-helpers`, derived from `EXPENSE_CATEGORY_INFO`) holds display strings that can be reworded without touching the values, so a label comparison breaks silently.
 - Every `{#each}` block needs a key: `{#each items as item (item.id)}`. For index-only arrays (e.g., skeleton placeholders), use `{#each Array(3) as _, i (i)}`. Satisfies `svelte/require-each-key`.
 - Use `SvelteMap`, `SvelteSet`, and `SvelteDate` from `svelte/reactivity` instead of the native built-ins when the instance lives in a reactive context (`$state`, `$derived`) — natives don't trigger re-renders on mutation. Satisfies `svelte/prefer-svelte-reactivity`. Exception: a `Map`/`Set` created and consumed inside one `$derived.by()` expression isn't mutated reactively and doesn't need the Svelte variant.
 - Remove dead code and `console.log` debug statements, and don't shadow variable names in templates or loops.

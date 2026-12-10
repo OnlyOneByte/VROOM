@@ -1,8 +1,11 @@
 <script lang="ts">
 	import { usePendingRows } from '#lib/utils/sync/pending-rows.svelte.ts';
+	import { pendingSyncNote } from '#lib/utils/sync/pending-rows.ts';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { resolve } from '$app/paths';
+	import { goto } from '$app/navigation';
+	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { routes } from '#lib/routes.ts';
 	import { Plus, Check, ListChecks } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -39,14 +42,19 @@
 	import { latest } from '#lib/utils/latest-request.ts';
 	import { formatCurrency, formatDate, formatDateWith } from '#lib/utils/formatters.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
-	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
+	import { getVehicleDisplayName, getVehicleMetaName } from '#lib/utils/vehicle-helpers.ts';
 	import { vehicleKindNote } from '#lib/utils/vehicle-kind.ts';
 	import { IsMobile } from '#lib/hooks/is-mobile.svelte.ts';
 	import { costBucketColor } from '#lib/utils/cost-bucket.ts';
 	import { buildChartConfig } from '#lib/utils/chart-colors.ts';
-	import { formatCurrencyAxis, parseMonthToDate } from '#lib/utils/chart-formatters.ts';
+	import {
+		formatCurrencyAxis,
+		isInProgressPeriod,
+		parseMonthToDate
+	} from '#lib/utils/chart-formatters.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
+	import { warmVehiclePages } from '#lib/utils/warm-vehicle-pages.ts';
 	import { expenseApi } from '#lib/services/expense-api.ts';
 	import { reminderApi } from '#lib/services/reminder-api.ts';
 	import { insuranceApi } from '#lib/services/insurance-api.ts';
@@ -65,6 +73,10 @@
 		Vehicle
 	} from '#lib/types/index.ts';
 	import type { TimePeriod } from '#lib/constants/time-periods.ts';
+	import { page } from '$app/state';
+	import { cachedReads } from '#lib/stores/offline.svelte.ts';
+	import CachedDataNotice from '#lib/components/sync/CachedDataNotice.svelte';
+	import { replaceQuery } from '#lib/utils/url-state.ts';
 
 	const TREND_TITLE = 'Running cost by month';
 	const TREND_DESCRIPTION = 'Last 12 months';
@@ -76,7 +88,10 @@
 	let isLoading = $state(true);
 	let isUpdatingPeriod = $state(false);
 	let loadError = $state<string | null>(null);
-	let period = $state<TimePeriod>('30d');
+	const periodParam = page.url.searchParams.get('period') as TimePeriod | null;
+	let period = $state<TimePeriod>(
+		periodParam && Object.hasOwn(PERIOD_PHRASES, periodParam) ? periodParam : '30d'
+	);
 	let shownPeriod: TimePeriod = '30d';
 
 	let vehicles = $state<Vehicle[]>([]);
@@ -89,6 +104,12 @@
 	let invitationsError = $state<string | null>(null);
 	let waitingInvitations = $derived(pendingInvitations(invitations));
 	let sharingUpdates = $state<ShareNotification[]>([]);
+	let sharingUpdatesError = $state<string | null>(null);
+	let shownUpdates = $derived(
+		sharingUpdates.filter(
+			n => !(n.kind === 'invited' && waitingInvitations.some(i => i.vehicleId === n.vehicleId))
+		)
+	);
 	let recurringCost = $state<RecurringCostSummary>({ count: 0, monthlyTotal: 0 });
 	let runningByMonth = $state<AnalyticsQueryResponse | null>(null);
 	let trendFailed = $state(false);
@@ -96,6 +117,8 @@
 	let ownedVehicles = $derived(vehicles.filter(v => !v.sharedAccess));
 	let sharedVehicles = $derived(vehicles.filter(v => v.sharedAccess));
 	let hasLoaded = $state(false);
+	let cachedSince = $derived(hasLoaded && !isLoading && !loadError ? cachedReads.since : null);
+	onDestroy(cachedReads.show());
 	const isNarrow = new IsMobile(1024);
 	let showActions = $derived(hasLoaded && !loadError);
 	let canLogFillup = $derived(showActions && ownedVehicles.length > 0);
@@ -134,17 +157,16 @@
 			(periodData.perDistance?.series ?? []).map(series => [series.key, series.values[0] ?? null])
 		);
 		return vehicles.map(v => {
-			const model = `${v.year} ${v.make} ${v.model}`;
 			const notes = [
 				vehicleKindNote(v.vehicleKind),
-				v.nickname ? model : null,
+				getVehicleMetaName(v),
 				v.vehicleType === 'electric' ? 'Electric' : v.vehicleType === 'hybrid' ? 'Hybrid' : null,
 				v.financing?.isActive ? 'Financed' : null,
 				v.sharedAccess ? `Shared by ${v.sharedAccess.sharedBy}` : null
 			].filter(Boolean);
 			return {
 				id: v.id,
-				name: v.nickname || model,
+				name: getVehicleDisplayName(v),
 				detail: notes.join(' · '),
 				spend: spend.byVehicle.get(v.id) ?? 0,
 				runningPerDistance: perVehicle.get(v.id) ?? null
@@ -159,15 +181,12 @@
 		}))
 	);
 	let peakMonth = $derived(highestMonth(monthlyRunning));
-	let trendData = $derived(
-		monthlyRunning.map(m => ({
-			month: formatDateWith(m.date, { month: 'short' }),
-			amount: m.amount
-		}))
-	);
+	let trendData = $derived(monthlyRunning.map(m => ({ month: m.date, amount: m.amount })));
+	let trendPartial = $derived(monthlyRunning.find(m => isInProgressPeriod(m.date, 'month'))?.date);
 	let trendTicks = $derived(
 		trendData.map(m => m.month).filter((_, i) => (trendData.length - 1 - i) % 2 === 0)
 	);
+	const shortMonth = (v: Date) => formatDateWith(v, { month: 'short' });
 	const trendSeries = [{ key: 'amount', label: 'Running costs', color: costBucketColor('energy') }];
 	const trendConfig = buildChartConfig(trendSeries);
 	let trendInsight = $derived(
@@ -201,7 +220,7 @@
 				description: e.description,
 				location: e.location,
 				vehicleName: names.get(e.vehicleId) || 'Unknown vehicle',
-				...(sync && { syncNote: sync.status === 'failed' ? 'Not saved' : 'Unsynced' })
+				...(sync && { syncNote: pendingSyncNote(sync) })
 			};
 		});
 	});
@@ -220,6 +239,10 @@
 	});
 
 	onMount(loadDashboardData);
+
+	$effect(() => {
+		if (authStore.user?.setupPending) void goto(resolve(routes.setup), { replaceState: true });
+	});
 
 	const nextPeriodRequest = latest();
 
@@ -243,14 +266,36 @@
 		invitationsError = result.error;
 	}
 
+	async function fetchSharingUpdates(): Promise<{
+		list: ShareNotification[];
+		error: string | null;
+	}> {
+		try {
+			return { list: await shareApi.listNotifications(), error: null };
+		} catch (error) {
+			logLoadFailure(error, "Couldn't load your sharing updates");
+			return { list: [], error: userFacingErrorMessage(error) };
+		}
+	}
+
+	async function retrySharingUpdates() {
+		const result = await fetchSharingUpdates();
+		sharingUpdates = result.list;
+		sharingUpdatesError = result.error;
+	}
+
 	function dropInvitation(share: ReceivedShare) {
 		invitations = invitations.filter(s => s.id !== share.id);
+		sharingUpdates = sharingUpdates.filter(
+			n => !(n.kind === 'invited' && n.vehicleId === share.vehicleId)
+		);
 	}
 
 	async function loadDashboardData() {
 		isLoading = true;
 		isUpdatingPeriod = false;
 		loadError = null;
+		cachedReads.reset();
 		const isCurrentPeriod = nextPeriodRequest();
 		const selected = period;
 		try {
@@ -273,7 +318,7 @@
 				reminderApi.getRecurringCost().catch(() => ({ count: 0, monthlyTotal: 0 })),
 				insuranceApi.getAllPolicies().catch(() => [] as InsurancePolicy[]),
 				fetchInvitations(),
-				shareApi.listNotifications().catch(() => [] as ShareNotification[]),
+				fetchSharingUpdates(),
 				loadPeriodSpend(selected, []),
 				analyticsApi
 					.query({
@@ -289,6 +334,7 @@
 			const shared = loadedVehicles.filter(v => v.sharedAccess);
 			const sharedRows = shared.length > 0 ? await sharedSummaries(selected, shared) : [];
 			vehicles = loadedVehicles;
+			warmVehiclePages(loadedVehicles);
 			ownExpenseCount = loadedExpenseCount;
 			if (isCurrentPeriod()) {
 				periodData = {
@@ -303,7 +349,8 @@
 			policies = loadedPolicies;
 			invitations = loadedInvitations.list;
 			invitationsError = loadedInvitations.error;
-			sharingUpdates = loadedSharingUpdates;
+			sharingUpdates = loadedSharingUpdates.list;
+			sharingUpdatesError = loadedSharingUpdates.error;
 			runningByMonth = loadedRunningByMonth;
 			trendFailed = loadedRunningByMonth === null;
 			hasLoaded = true;
@@ -315,16 +362,23 @@
 		}
 	}
 
-	function handleLogFillup() {
-		const query: Record<string, string> = { category: 'fuel', returnTo: routes.dashboard };
+	function logExpense(category?: string) {
+		const query: Record<string, string> = { returnTo: routes.dashboard };
+		if (category) query['category'] = category;
 		if (ownedVehicles.length === 1) {
 			query['vehicleId'] = ownedVehicles[0]!.id;
 		}
 		gotoWithQuery(resolve(routes.expenseNew), query);
 	}
 
+	const handleLogFillup = () => logExpense('fuel');
+
+	const writePeriod = (shown: TimePeriod) =>
+		void replaceQuery({ period: shown === '30d' ? null : shown });
+
 	async function handlePeriodChange(next: TimePeriod) {
 		period = next;
+		writePeriod(next);
 		isUpdatingPeriod = true;
 		const isCurrent = nextPeriodRequest();
 		try {
@@ -336,6 +390,7 @@
 		} catch (error) {
 			if (!isCurrent()) return;
 			period = shownPeriod;
+			writePeriod(shownPeriod);
 			handleErrorWithNotification(error, "Couldn't load the expense summary");
 		} finally {
 			if (isCurrent()) isUpdatingPeriod = false;
@@ -343,7 +398,7 @@
 	}
 </script>
 
-{#snippet invitationsCard()}
+{#snippet sharedWithMe()}
 	<SharedWithMeCard
 		{invitations}
 		loadError={invitationsError}
@@ -351,7 +406,19 @@
 		onAccepted={loadDashboardData}
 		onDeclined={dropInvitation}
 	/>
-	<SharingUpdatesCard notifications={sharingUpdates} />
+{/snippet}
+
+{#snippet sharingUpdatesCard()}
+	<SharingUpdatesCard
+		notifications={shownUpdates}
+		loadError={sharingUpdatesError}
+		onRetry={retrySharingUpdates}
+	/>
+{/snippet}
+
+{#snippet invitationsCard()}
+	{@render sharedWithMe()}
+	{@render sharingUpdatesCard()}
 {/snippet}
 
 {#snippet heroSection()}
@@ -398,6 +465,10 @@
 	/>
 {/snippet}
 
+{#snippet vehiclesLoading()}
+	<VehicleRowsCard loading rows={[]} periodLabel={PERIOD_PHRASES[period].chip} {distanceLabel} />
+{/snippet}
+
 {#snippet chartSection()}
 	{#await chartModules}
 		<ChartCard title={TREND_TITLE} level={2} description={TREND_DESCRIPTION} isLoading>
@@ -413,8 +484,9 @@
 			y="amount"
 			series={trendSeries}
 			config={trendConfig}
+			partial={trendPartial}
 			yAxisFormat={formatCurrencyAxis}
-			xAxisProps={{ ticks: trendTicks, format: (v: string) => v }}
+			xAxisProps={{ ticks: trendTicks, format: shortMonth }}
 			error={trendFailed ? "Couldn't load the monthly running costs." : null}
 		>
 			{#snippet footer()}
@@ -441,7 +513,7 @@
 	{#if attention.length > 0}
 		<NeedsAttentionCard items={attention} showAll />
 	{/if}
-	{#if invitationsError || waitingInvitations.length > 0 || sharingUpdates.some(n => !n.isRead)}
+	{#if invitationsError || sharingUpdatesError || waitingInvitations.length > 0 || shownUpdates.some(n => !n.isRead)}
 		{@render invitationsCard()}
 	{/if}
 {/snippet}
@@ -484,6 +556,14 @@
 						{#if step.done}
 							<span class="text-sm text-muted-foreground line-through">{step.label}</span>
 							<span class="sr-only">(done)</span>
+						{:else if i === currentStep && i === 0}
+							<Button size="lg" aria-current="step" href={resolve(routes.vehicleNew)}>
+								{step.label}
+							</Button>
+						{:else if i === currentStep && i === 1}
+							<Button size="lg" aria-current="step" onclick={() => logExpense()}>
+								{step.label}
+							</Button>
 						{:else if i === currentStep}
 							<span class="text-sm font-medium text-foreground">{step.label}</span>
 						{:else}
@@ -492,12 +572,6 @@
 					</li>
 				{/each}
 			</ol>
-			{#if ownedVehicles.length === 0}
-				<Button size="lg" class="mt-6" href={resolve(routes.vehicleNew)}>
-					<Plus class="mr-2 h-4 w-4" />
-					Add vehicle
-				</Button>
-			{/if}
 			{#if hasPhotoStorage === false}
 				<p class="mt-6 max-w-sm text-sm text-muted-foreground" data-testid="photo-storage-hint">
 					Photos of receipts and your car need somewhere to live.
@@ -520,7 +594,13 @@
 </svelte:head>
 
 <div class="mx-auto max-w-6xl space-y-10">
-	<div class="sr-only"><PageHeader title="Dashboard" /></div>
+	<div class="mb-2!" data-testid="dashboard-header">
+		<PageHeader variant="display" title="Dashboard" />
+	</div>
+
+	{#if cachedSince !== null}
+		<CachedDataNotice savedAt={cachedSince} onRetry={loadDashboardData} />
+	{/if}
 
 	{#if loadError && !isLoading}
 		<LoadErrorCard
@@ -529,14 +609,13 @@
 			onRetry={loadDashboardData}
 		/>
 	{:else if noVehicles}
+		{@render sharedWithMe()}
 		{@render checklist()}
-
-		{@render invitationsCard()}
+		{@render sharingUpdatesCard()}
 	{:else if needsFirstExpense}
-		<div class="flex justify-end">{@render primaryAction()}</div>
+		{@render sharedWithMe()}
 		{@render checklist()}
-
-		{@render invitationsCard()}
+		{@render sharingUpdatesCard()}
 		<NeedsAttentionCard items={attention} showAll />
 		<VehicleRowsCard
 			rows={vehicleRows}
@@ -557,6 +636,8 @@
 					{@render recentSection()}
 					{@render chartSection()}
 					{@render recurringSection()}
+				{:else}
+					{@render vehiclesLoading()}
 				{/if}
 			</div>
 		{:else}
@@ -573,6 +654,8 @@
 						{@render recurringSection()}
 					</div>
 				</div>
+			{:else}
+				<div class="grid grid-cols-2 gap-x-12">{@render vehiclesLoading()}</div>
 			{/if}
 		{/if}
 	{/if}

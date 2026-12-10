@@ -15,6 +15,7 @@
 		type CompareResult
 	} from '#lib/services/community-api.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
+	import { COMMUNITY_DISMISS_PREFIX } from './community-dismiss.ts';
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { formatCurrency, formatNumber, fromMinor } from '#lib/utils/formatters.ts';
 	import {
@@ -60,7 +61,7 @@
 	let confirming = $state(false);
 	let dismissed = $state(false);
 
-	let dismissKey = $derived(`vroom.community.model-dismissed.${vehicle.id}`);
+	let dismissKey = $derived(`${COMMUNITY_DISMISS_PREFIX}${vehicle.id}`);
 	let serverOff = $derived(settingsStore.settings?.communityStatsMode === 'off');
 	let minGroup = $derived(settingsStore.settings?.communityStatsMinGroup ?? 30);
 	let metrics = $derived(result?.metrics ?? []);
@@ -70,6 +71,7 @@
 	let needsModel = $derived(metrics.some(m => m.status === 'needs_model'));
 	let anyOk = $derived(metrics.some(m => m.status === 'ok'));
 	let anyTooFew = $derived(metrics.some(m => m.status === 'too_few'));
+	let anyGlobal = $derived(metrics.some(m => m.global !== undefined && m.unit !== null));
 	let units = $derived<UnitPreferences>(
 		result?.units ?? vehicle.unitPreferences ?? settingsStore.unitPreferences
 	);
@@ -173,6 +175,10 @@
 		return `${amount(metric, value)}${suffix(metric)}`;
 	}
 
+	function serverCount(instances: number): string {
+		return `${formatNumber(instances, 0)} servers`;
+	}
+
 	function noDataHint(metric: CompareMetric): string {
 		if (!isOwner && (metric.metric === 'running_cost' || metric.metric === 'insurance')) {
 			return 'Only the owner can compare this.';
@@ -254,7 +260,10 @@
 						Community comparisons aren’t part of the demo.
 					</p>
 				{:else}
-					<Button href={`${resolve(routes.settings)}#community-comparisons`} variant="outline">
+					<Button
+						href={`${resolve(routes.settingsCommunity)}#community-comparisons`}
+						variant="outline"
+					>
 						Turn on community stats
 					</Button>
 				{/if}
@@ -337,6 +346,17 @@
 							{:else}
 								<p class="text-sm text-muted-foreground">{noDataHint(metric)}</p>
 							{/if}
+							{#if metric.global && metric.unit}
+								<p class="text-sm" data-testid="community-compare-{metric.metric}-global">
+									All servers
+									<span class="font-semibold tabular-nums">
+										{format(metric, metric.global.mean)}
+									</span>
+									<span class="text-muted-foreground">
+										· {serverCount(metric.global.instances)}, about {metric.global.n} owners
+									</span>
+								</p>
+							{/if}
 						</li>
 					{/if}
 				{/each}
@@ -351,6 +371,12 @@
 			{#if anyOk}
 				<p class="text-xs text-muted-foreground">
 					Updated about once a month. Anonymous averages from opted-in owners.
+				</p>
+			{/if}
+			{#if anyGlobal}
+				<p class="text-xs text-muted-foreground" data-testid="community-compare-global-note">
+					"All servers" figures come from the community collector this server shares with, updated
+					daily.
 				</p>
 			{/if}
 		{/if}

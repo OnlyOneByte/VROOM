@@ -1,7 +1,9 @@
 <script lang="ts">
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import { onMount, untrack } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { routes } from '#lib/routes.ts';
 	import { LoaderCircle, SearchX } from '@lucide/svelte';
@@ -14,7 +16,7 @@
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { AppBarChart } from '#lib/components/charts/index.ts';
 	import StatCardGrid from '#lib/components/charts/StatCardGrid.svelte';
-	import { buildCategoryPieData } from '#lib/utils/chart-colors.ts';
+	import { buildCategoryPieData, getCategoryChartColor } from '#lib/utils/chart-colors.ts';
 	import type {
 		AnalyticsQueryResponse,
 		Vehicle,
@@ -29,7 +31,8 @@
 	import HeroFigure from '#lib/components/common/hero-figure.svelte';
 	import type { AnalyticsDateRange } from './analytics-filters';
 	import ChartGroup from './fuel/ChartGroup.svelte';
-	import { bucketLabel } from './explore/explore-data';
+	import { bucketDate, bucketLabel } from './explore/explore-data';
+	import { isInProgressPeriod } from '#lib/utils/chart-formatters.ts';
 	import {
 		categoryRows,
 		perHero,
@@ -45,11 +48,13 @@
 		vehicleColors?: Record<string, string>;
 		hiddenFinancials?: ReadonlySet<string>;
 		rangeText?: string;
+		includeArchived?: boolean;
 	}
 
 	let {
 		dateRange = getDefaultDateRange(),
 		preferredVehicleId,
+		includeArchived = false,
 		filterLabel,
 		onClearFilters,
 		vehicleColors,
@@ -57,8 +62,15 @@
 		rangeText = 'Last 12 months'
 	}: Props = $props();
 
-	let vehicles = $state<Vehicle[]>([]);
+	let allVehicles = $state<Vehicle[]>([]);
+	let vehicles = $derived(includeArchived ? allVehicles : allVehicles.filter(v => !v.archivedAt));
 	let selectedVehicleId = $state<string>('');
+	let restoredId = $state('');
+	let restoreUsed = false;
+	snapshot({
+		capture: () => selectedVehicleId || restoredId,
+		restore: id => (restoredId = id)
+	});
 	let health = $state<VehicleHealthResponse | null>(null);
 	let tco = $state<VehicleTCOResponse | null>(null);
 	let expenses = $state<VehicleExpensesResponse | null>(null);
@@ -75,7 +87,7 @@
 	async function loadVehicles() {
 		try {
 			isLoadingVehicles = true;
-			vehicles = await vehicleApi.getVehicles({ includeShared: true });
+			allVehicles = await vehicleApi.getVehicles({ includeShared: true, includeArchived: true });
 			vehiclesLoadError = null;
 		} catch (e) {
 			vehiclesLoadError = userFacingErrorMessage(e);
@@ -147,9 +159,12 @@
 
 	$effect(() => {
 		if (isLoadingVehicles || vehicles.length === 0) return;
+		const restored = restoreUsed ? undefined : vehicles.find(v => v.id === restoredId)?.id;
+		if (restoredId) restoreUsed = true;
 		const preferred = vehicles.find(v => v.id === preferredVehicleId)?.id;
 		selectedVehicleId = untrack(
 			() =>
+				restored ??
 				preferred ??
 				(vehicles.some(v => v.id === selectedVehicleId) ? selectedVehicleId : vehicles[0]!.id)
 		);
@@ -165,7 +180,7 @@
 	let money = $derived(
 		inOtherCurrency(selectedVehicle) ? selectedVehicle?.ownerCurrency : undefined
 	);
-	const carName = (v: Vehicle) => v.nickname || `${v.year} ${v.make} ${v.model}`;
+	const carName = (v: Vehicle) => getVehicleDisplayName(v);
 
 	let units = $derived(selectedVehicle?.unitPreferences ?? settingsStore.unitPreferences);
 	let distLongLabel = $derived(getDistanceUnitLabel(units.distanceUnit));
@@ -194,6 +209,10 @@
 	let monthTicks = $derived.by(() => {
 		const step = Math.max(1, Math.ceil(monthRows.length / (isMobile.current ? 4 : 12)));
 		return monthRows.filter((_, i) => i % step === 0).map(r => r.label);
+	});
+	let partialMonth = $derived.by(() => {
+		const bucket = monthly?.buckets.find(b => isInProgressPeriod(bucketDate(b), 'month'));
+		return bucket && bucketLabel(bucket, 'month');
 	});
 	let monthAverage = $derived(monthly?.totals.perBucket ?? null);
 	const monthSeries = [{ key: 'value', label: 'Running costs', color: 'var(--chart-1)' }];
@@ -259,6 +278,7 @@
 	</div>
 {:else if vehiclesLoadError}
 	<LoadErrorCard
+		wholeTab
 		title="Couldn't load your vehicles"
 		message={vehiclesLoadError}
 		onRetry={loadVehicles}
@@ -287,6 +307,9 @@
 						style:background-color={vehicleColors?.[vehicle.id] ?? 'var(--chart-1)'}
 					></span>
 					{carName(vehicle)}
+					{#if vehicle.archivedAt}
+						<span class="font-normal {selected ? '' : 'text-muted-foreground'}">· archived</span>
+					{/if}
 				</button>
 			{/each}
 		</div>
@@ -297,6 +320,7 @@
 			</div>
 		{:else if error}
 			<LoadErrorCard
+				wholeTab
 				title="Couldn't load vehicle analytics"
 				message={error}
 				onRetry={() => selectedVehicleId && loadVehicleData(selectedVehicleId)}
@@ -341,10 +365,16 @@
 										class="grid grid-cols-[minmax(0,8rem)_minmax(4rem,1fr)_auto] items-center gap-3 text-sm"
 									>
 										<span class="break-words">{row.label}</span>
-										<span class="h-2.5 rounded-full bg-muted-foreground/15" aria-hidden="true">
+										<span
+											class="h-2.5 rounded-full bg-muted-foreground/15"
+											aria-hidden="true"
+											data-slot="bar-track"
+										>
 											<span
-												class="block h-full rounded-full bg-chart-1"
+												data-slot="bar-fill"
+												class="block h-full rounded-full"
 												style:width="{Math.max(2, row.share * 100)}%"
+												style:background-color={getCategoryChartColor(row.category)}
 											></span>
 										</span>
 										<span class="font-semibold tabular-nums">
@@ -385,6 +415,7 @@
 							yAxisFormat={v => formatCurrency(v, money, 0)}
 							tooltipFormat={v => formatCurrency(Number(v), money)}
 							tooltipLabelFormat={v => String(v)}
+							partial={partialMonth}
 						/>
 					{/if}
 					<div class="space-y-3">
@@ -492,6 +523,7 @@
 				orientation="horizontal"
 				series={breakdownSeries}
 				config={breakdownConfig}
+				colorKey="color"
 				height={Math.max(160, breakdownRows.length * 44)}
 				padding={{ top: 4, left: 112, bottom: 24, right: 16 }}
 				xAxisProps={{ format: (v: number) => formatCurrency(v, money, 0), ticks: 4 }}

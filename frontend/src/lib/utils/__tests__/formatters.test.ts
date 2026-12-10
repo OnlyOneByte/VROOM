@@ -350,10 +350,11 @@ describe('amountPlaceholder and formatBytes', () => {
 		expect(amountPlaceholder('HUF')).toBe('0');
 	});
 
-	test('file sizes read in B, KB or MB with one decimal', () => {
+	test('file sizes read in B, KB, MB or GB with one decimal', () => {
 		expect(formatBytes(512)).toBe('512 B');
 		expect(formatBytes(1536)).toBe('1.5 KB');
 		expect(formatBytes(5 * 1024 * 1024)).toBe('5.0 MB');
+		expect(formatBytes(2.5 * 1024 * 1024 * 1024)).toBe('2.5 GB');
 	});
 });
 

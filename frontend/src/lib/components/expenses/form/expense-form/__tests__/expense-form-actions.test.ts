@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { ApiError } from '#lib/utils/error-handling.ts';
 import {
+	QUEUED_PHOTOS_FULL_MESSAGE,
 	UNQUEUED_AFTER_SESSION_END_MESSAGE,
 	UNQUEUED_SAVE_MESSAGE
 } from '../expense-submit-outcome';
@@ -26,7 +27,15 @@ const { expenseApiMock, addNotification, gotoDynamic, addOfflineExpense, online,
 
 vi.mock('#lib/services/expense-api.ts', () => ({ expenseApi: expenseApiMock }));
 vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore: { addNotification } }));
-vi.mock('#lib/utils/navigation.ts', () => ({ gotoDynamic }));
+const gotoWithQuery = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock('#lib/utils/navigation.ts', () => ({ gotoDynamic, gotoWithQuery }));
+vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
+const { listReminders, vehicleStats } = vi.hoisted(() => ({
+	listReminders: vi.fn(async (): Promise<unknown[]> => []),
+	vehicleStats: vi.fn(async (): Promise<unknown> => ({}))
+}));
+vi.mock('#lib/services/reminder-api.ts', () => ({ reminderApi: { list: listReminders } }));
+vi.mock('#lib/services/vehicle-api.ts', () => ({ vehicleApi: { getVehicleStats: vehicleStats } }));
 const auth = vi.hoisted(() => ({ user: null as { demo?: boolean } | null }));
 vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: auth }));
 const scheduleDelete = vi.hoisted(() => vi.fn());
@@ -36,8 +45,18 @@ const { loadOfflineExpenses, removeOfflineExpense, syncState } = vi.hoisted(() =
 	removeOfflineExpense: vi.fn(),
 	syncState: { current: 'idle' }
 }));
+const queueExpenseEdit = vi.hoisted(() => vi.fn(async () => true));
+const hasRoomForQueuedPhotos = vi.hoisted(() => vi.fn(async (_photos: File[]) => true));
+const shrinkPhotos = vi.hoisted(() =>
+	vi.fn(async (files: File[]) => files.map(file => new File(['x'], `small-${file.name}`)))
+);
+const keepDeviceDataOnce = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock('#lib/utils/shrink-photo.ts', () => ({ shrinkPhotos }));
+vi.mock('#lib/utils/device-storage.ts', () => ({ keepDeviceDataOnce }));
 vi.mock('#lib/utils/offline-storage.ts', () => ({
+	queueExpenseEdit,
 	addOfflineExpense,
+	hasRoomForQueuedPhotos,
 	loadOfflineExpenses,
 	removeOfflineExpense,
 	currentOfflineQueueOwner: () => 'alice'
@@ -48,7 +67,13 @@ vi.mock('#lib/utils/sync/sync-manager.ts', () => ({
 }));
 
 const { ExpenseFormState } = await import('../expense-form-state.svelte');
-const { submitExpense, deleteExpense } = await import('../expense-form-actions');
+const {
+	submitExpense,
+	deleteExpense,
+	OFFLINE_EDIT_NEEDS_CONNECTION,
+	OFFLINE_EDIT_NOT_SAVED,
+	OFFLINE_EDIT_QUEUED
+} = await import('../expense-form-actions');
 
 function createState(expenseId?: string) {
 	const state = new ExpenseFormState({ expenseId, returnTo: '/expenses' }, false);
@@ -151,9 +176,145 @@ describe('submitExpense — online create goes through the queue', () => {
 		);
 		expect(expenseApiMock.createExpense).not.toHaveBeenCalled();
 		savedWithUndo('Saved $120.50');
-		expect(syncSoon).toHaveBeenCalledOnce();
+		await vi.waitFor(() => expect(syncSoon).toHaveBeenCalledOnce());
 		expect(gotoDynamic).toHaveBeenCalledWith('/expenses');
 		expect(state.submitError).toBeNull();
+	});
+
+	test('a logged service offers Remind me next time, which opens New reminder filled in', async () => {
+		const state = createState();
+		state.formData.description = 'Oil change';
+		state.formData.mileage = '46200';
+		await submitExpense(state);
+
+		const toast = addNotification.mock.calls
+			.map(([n]) => n as { secondaryAction?: { label: string; onClick: () => void } })
+			.find(n => n.secondaryAction);
+		expect(toast?.secondaryAction?.label).toBe('Remind me next time');
+		toast?.secondaryAction?.onClick();
+		expect(gotoWithQuery).toHaveBeenCalledWith('/reminders/new', {
+			vehicleId: 'v1',
+			name: 'Oil change',
+			everyMonths: '6',
+			start: '2025-09-10',
+			everyDistance: '5000',
+			lastOdometer: '46200'
+		});
+	});
+
+	function remindAction() {
+		return addNotification.mock.calls
+			.map(([n]) => n as { secondaryAction?: { label: string; onClick: () => void } })
+			.find(n => n.secondaryAction)?.secondaryAction;
+	}
+
+	test('no offer when the car already has a reminder with that name, whatever its case', async () => {
+		listReminders.mockResolvedValueOnce([
+			{ reminder: { name: ' oil   CHANGE ' }, vehicleIds: ['v1'] }
+		] as never);
+		const state = createState();
+		state.formData.description = 'Oil change';
+		await submitExpense(state);
+
+		expect(listReminders).toHaveBeenCalledWith({ vehicleId: 'v1', isActive: true });
+		savedWithUndo('Saved $120.50');
+		expect(remindAction()).toBeUndefined();
+	});
+
+	test('a lookup that never answers holds back neither the save nor, past the cap, the toast', async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		try {
+			listReminders.mockImplementationOnce(() => new Promise(() => {}));
+			const state = createState();
+			state.formData.description = 'Oil change';
+			const saving = submitExpense(state);
+
+			await vi.waitFor(() => expect(gotoDynamic).toHaveBeenCalledWith('/expenses'));
+			expect(syncSoon).toHaveBeenCalled();
+			expect(addOfflineExpense).toHaveBeenCalled();
+			expect(remindAction()).toBeUndefined();
+
+			await vi.advanceTimersByTimeAsync(1500);
+			await saving;
+			expect(remindAction()?.label).toBe('Remind me next time');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test('when the queue is unavailable, a direct save also leaves before the lookup answers', async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		try {
+			addOfflineExpense.mockReturnValue(false);
+			expenseApiMock.createExpense.mockResolvedValue(makeExpense('new', { vehicleId: 'v1' }));
+			listReminders.mockImplementationOnce(() => new Promise(() => {}));
+			const state = createState();
+			state.formData.description = 'Oil change';
+			const saving = submitExpense(state);
+
+			await vi.waitFor(() => expect(gotoDynamic).toHaveBeenCalledWith('/expenses'));
+			expect(expenseApiMock.createExpense).toHaveBeenCalled();
+			expect(remindAction()).toBeUndefined();
+
+			await vi.advanceTimersByTimeAsync(1500);
+			await saving;
+			expect(remindAction()?.label).toBe('Remind me next time');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test('a reminders lookup that fails still offers the reminder', async () => {
+		listReminders.mockRejectedValueOnce(new Error('offline'));
+		const state = createState();
+		state.formData.description = 'Oil change';
+		await submitExpense(state);
+
+		expect(remindAction()?.label).toBe('Remind me next time');
+	});
+
+	test('without a reading on the expense, the distance counts from the car’s latest odometer', async () => {
+		vehicleStats.mockResolvedValueOnce({
+			currentOdometer: 47100,
+			currentMileage: 47000
+		} as never);
+		const state = createState();
+		state.formData.description = 'Oil change';
+		await submitExpense(state);
+
+		remindAction()?.onClick();
+		await vi.waitFor(() => expect(gotoWithQuery).toHaveBeenCalled());
+		expect(vehicleStats).toHaveBeenCalledWith('v1', 'all');
+		expect(gotoWithQuery).toHaveBeenCalledWith(
+			'/reminders/new',
+			expect.objectContaining({ everyDistance: '5000', lastOdometer: '47100' })
+		);
+	});
+
+	test('without any known reading, the reminder falls back to time only', async () => {
+		vehicleStats.mockRejectedValueOnce(new Error('offline'));
+		const state = createState();
+		state.formData.description = 'Oil change';
+		await submitExpense(state);
+
+		remindAction()?.onClick();
+		await vi.waitFor(() => expect(gotoWithQuery).toHaveBeenCalled());
+		const [, params] = gotoWithQuery.mock.calls[0] as unknown as [string, Record<string, string>];
+		expect(params).toMatchObject({ everyMonths: '6' });
+		expect(params).not.toHaveProperty('everyDistance');
+	});
+
+	test('a fill-up gets no reminder offer', async () => {
+		const state = createState();
+		state.formData.category = 'fuel';
+		state.formData.volume = '10';
+		state.formData.mileage = '900';
+		await submitExpense(state);
+
+		savedWithUndo('Saved $120.50');
+		expect(
+			addNotification.mock.calls.some(([n]) => (n as { secondaryAction?: unknown }).secondaryAction)
+		).toBe(false);
 	});
 
 	test('the saved toast names the vehicle and, for a fill-up, the economy since the last one', async () => {
@@ -196,7 +357,7 @@ describe('submitExpense — online create goes through the queue', () => {
 			expect.objectContaining({ vehicleId: 'v1' }),
 			clientId
 		);
-		expect(scheduleDelete).toHaveBeenCalledWith(saved);
+		expect(scheduleDelete).toHaveBeenCalledWith(saved, undefined, undefined);
 	});
 });
 
@@ -230,7 +391,7 @@ describe('submitExpense — online create when the queue cannot be stored', () =
 		expenseApiMock.createExpense.mockResolvedValue(created);
 		await submitExpense(createState());
 		await pressUndo();
-		expect(scheduleDelete).toHaveBeenCalledWith(created);
+		expect(scheduleDelete).toHaveBeenCalledWith(created, undefined, undefined);
 	});
 
 	test('uploads pending photos against the created expense and clears them', async () => {
@@ -329,6 +490,61 @@ describe('submitExpense — edit modes', () => {
 	});
 });
 
+describe('submitExpense — editing offline', () => {
+	function offlineEdit() {
+		online.current = false;
+		const state = createState('e1');
+		state.originalExpense = {
+			...makeExpense('e1'),
+			vehicleId: 'v1',
+			category: 'maintenance',
+			amount: 99,
+			date: '2025-03-10T12:00:00.000Z',
+			description: 'Brakes',
+			updatedAt: '2025-03-10T12:00:00.000Z'
+		};
+		state.paidByDriverId = null;
+		return state;
+	}
+
+	afterEach(() => {
+		online.current = true;
+	});
+
+	test('queues only the changed fields against the version on screen and goes back', async () => {
+		const state = offlineEdit();
+		await submitExpense(state);
+
+		expect(expenseApiMock.updateExpense).not.toHaveBeenCalled();
+		expect(queueExpenseEdit).toHaveBeenCalledExactlyOnceWith(
+			{ serverId: 'e1', vehicleId: 'v1', updatedAt: '2025-03-10T12:00:00.000Z' },
+			expect.objectContaining({ amount: 120.5 })
+		);
+		const [, queued] = queueExpenseEdit.mock.calls[0] as unknown as [unknown, object];
+		expect(Object.keys(queued)).not.toContain('description');
+		notified('info', OFFLINE_EDIT_QUEUED);
+		expect(gotoDynamic).toHaveBeenCalledWith('/expenses');
+	});
+
+	test('an edit that cannot be stored keeps the user on the form', async () => {
+		queueExpenseEdit.mockResolvedValueOnce(false);
+		const state = offlineEdit();
+		await submitExpense(state);
+
+		expect(state.submitError).toBe(OFFLINE_EDIT_NOT_SAVED);
+		expect(gotoDynamic).not.toHaveBeenCalled();
+	});
+
+	test('changing who paid needs a connection', async () => {
+		const state = offlineEdit();
+		state.paidByDriverId = 'driver-2';
+		await submitExpense(state);
+
+		expect(queueExpenseEdit).not.toHaveBeenCalled();
+		expect(state.submitError).toBe(OFFLINE_EDIT_NEEDS_CONNECTION);
+	});
+});
+
 describe('submitExpense — split create', () => {
 	test('creates an even split, uploads photos to the first sibling and navigates', async () => {
 		expenseApiMock.createSplitExpense.mockResolvedValue(
@@ -401,8 +617,35 @@ describe('submitExpense — offline and failure queuing', () => {
 		expect(gotoDynamic).toHaveBeenCalledWith('/expenses');
 	});
 
-	test('offline saves queue the pending photos with the expense', async () => {
+	test('offline saves queue the pending photos, made smaller, and ask to keep the data', async () => {
 		online.current = false;
+		const photo = new File(['jpeg'], 'receipt.jpg', { type: 'image/jpeg' });
+		const state = createState();
+		state.pendingFiles = [photo];
+		await submitExpense(state);
+		expect(shrinkPhotos).toHaveBeenCalledWith([photo]);
+		const [, queued] = addOfflineExpense.mock.calls[0] as unknown as [unknown, File[]];
+		expect(queued.map(file => file.name)).toEqual(['small-receipt.jpg']);
+		await vi.waitFor(() => expect(keepDeviceDataOnce).toHaveBeenCalledTimes(1));
+	});
+
+	test('an offline save with no room left for photos keeps the user on the form', async () => {
+		online.current = false;
+		hasRoomForQueuedPhotos.mockResolvedValueOnce(false);
+		const state = createState();
+		state.pendingFiles = [new File(['jpeg'], 'receipt.jpg', { type: 'image/jpeg' })];
+		await submitExpense(state);
+		expect(addOfflineExpense).not.toHaveBeenCalled();
+		expect(state.submitError).toBe(QUEUED_PHOTOS_FULL_MESSAGE);
+		expect(addNotification).toHaveBeenCalledWith(
+			expect.objectContaining({ type: 'error', message: QUEUED_PHOTOS_FULL_MESSAGE })
+		);
+		expect(gotoDynamic).not.toHaveBeenCalled();
+	});
+
+	test('an offline save still queues the original photos when shrinking fails', async () => {
+		online.current = false;
+		shrinkPhotos.mockRejectedValueOnce(new Error('shrinker unavailable'));
 		const photo = new File(['jpeg'], 'receipt.jpg', { type: 'image/jpeg' });
 		const state = createState();
 		state.pendingFiles = [photo];
@@ -413,6 +656,37 @@ describe('submitExpense — offline and failure queuing', () => {
 			expect.any(String),
 			'alice'
 		);
+		notified('info', 'Expense saved offline. Will sync when online.');
+	});
+
+	test('a failed online save with no room left for photos keeps the user on the form', async () => {
+		addOfflineExpense.mockReturnValueOnce(false);
+		expenseApiMock.createExpense.mockRejectedValue(new ApiError('Unavailable', 503));
+		hasRoomForQueuedPhotos.mockResolvedValueOnce(false);
+		const state = createState();
+		state.pendingFiles = [new File(['jpeg'], 'receipt.jpg', { type: 'image/jpeg' })];
+		await submitExpense(state);
+		expect(addOfflineExpense).toHaveBeenCalledTimes(1);
+		expect(state.submitError).toBe(QUEUED_PHOTOS_FULL_MESSAGE);
+		expect(addNotification).toHaveBeenCalledWith(
+			expect.objectContaining({ type: 'error', message: QUEUED_PHOTOS_FULL_MESSAGE })
+		);
+		expect(gotoDynamic).not.toHaveBeenCalled();
+	});
+
+	test('online saves upload photos at full size', async () => {
+		const photo = new File(['jpeg'], 'receipt.jpg', { type: 'image/jpeg' });
+		const state = createState();
+		state.pendingFiles = [photo];
+		await submitExpense(state);
+		expect(shrinkPhotos).not.toHaveBeenCalled();
+		expect(addOfflineExpense).toHaveBeenCalledWith(
+			expect.anything(),
+			[photo],
+			expect.any(String),
+			'alice'
+		);
+		expect(keepDeviceDataOnce).not.toHaveBeenCalled();
 	});
 
 	test('offline save that cannot be stored keeps the user on the form', async () => {
@@ -511,7 +785,7 @@ describe('deleteExpense', () => {
 		state.originalExpense = loaded;
 		state.showDeleteConfirm = true;
 		await deleteExpense(state);
-		expect(scheduleDelete).toHaveBeenCalledWith(loaded);
+		expect(scheduleDelete).toHaveBeenCalledWith(loaded, undefined, undefined);
 		expect(expenseApiMock.deleteExpense).not.toHaveBeenCalled();
 		expect(gotoDynamic).toHaveBeenCalledWith('/expenses');
 		expect(state.showDeleteConfirm).toBe(false);
@@ -532,11 +806,23 @@ describe('deleteExpense', () => {
 		}
 	});
 
+	test('the delete names the expense after its own car, not the one picked in the form', async () => {
+		const state = createState('e1');
+		state.originalExpense = loaded;
+		state.vehicles = [
+			makeVehicle(loaded.vehicleId, { vehicleType: 'electric' }),
+			makeVehicle('other', { vehicleType: 'gas' })
+		];
+		state.formData.vehicleId = 'other';
+		await deleteExpense(state);
+		expect(scheduleDelete).toHaveBeenCalledWith(loaded, undefined, 'electric');
+	});
+
 	test('a split expense is scheduled as its whole group', async () => {
 		const state = createState('e1');
 		state.originalExpense = loaded;
 		state.groupId = 'g1';
 		await deleteExpense(state);
-		expect(scheduleDelete).toHaveBeenCalledWith({ ...loaded, groupId: 'g1' });
+		expect(scheduleDelete).toHaveBeenCalledWith({ ...loaded, groupId: 'g1' }, undefined, undefined);
 	});
 });

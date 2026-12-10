@@ -10,6 +10,7 @@
 	} from '#lib/types/index.ts';
 	import { getDistanceUnitLabel, getVolumeUnitLabel } from '#lib/utils/units.ts';
 	import TargetVehiclePicker from './TargetVehiclePicker.svelte';
+	import { addVehicleFirstTo } from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import type { ImportExpensesForm } from './import-expenses-form.svelte';
 
 	interface Props {
@@ -202,7 +203,7 @@
 				{vehicles}
 				selectedId={form.targetVehicleId}
 				triggerId="manual-target-vehicle"
-				emptyText="Add a vehicle first to import."
+				emptyText={addVehicleFirstTo('import')}
 				onSelect={id => form.changeTargetVehicle(id)}
 			/>
 		</div>

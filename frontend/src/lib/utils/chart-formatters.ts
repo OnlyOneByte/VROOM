@@ -221,6 +221,24 @@ export function parseMonthToDate(month: string): Date {
 	return new Date(Number(parts[0] ?? '0'), Number(parts[1] ?? '1') - 1, 1);
 }
 
+const PERIOD_MONTHS = { month: 1, quarter: 3, year: 12 } as const;
+
+export function isInProgressPeriod(
+	start: Date,
+	per: 'week' | keyof typeof PERIOD_MONTHS,
+	now = new Date()
+): boolean {
+	const end =
+		per === 'week'
+			? new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7)
+			: new Date(start.getFullYear(), start.getMonth() + PERIOD_MONTHS[per], 1);
+	return start <= now && now < end;
+}
+
+export function soFar(label: string, inProgress: boolean): string {
+	return inProgress ? `${label} (so far)` : label;
+}
+
 export function byVehicleMonth<T extends { month: string; vehicleId: string }>(
 	rows: readonly T[],
 	value: (row: T) => number
@@ -235,4 +253,16 @@ export function byVehicleMonth<T extends { month: string; vehicleId: string }>(
 		entry[row.vehicleId] = value(row);
 	}
 	return [...byMonth.values()].sort((a, b) => String(a['month']).localeCompare(String(b['month'])));
+}
+
+export function paddedYDomain(values: number[]): [number, number] {
+	const min = Math.min(...values);
+	const max = Math.max(...values);
+	const pad = max > min ? (max - min) * 0.1 : Math.max(max * 0.01, 1);
+	return [Math.max(0, min - pad), max + pad];
+}
+
+export function fittedYDomain(values: (number | null | undefined)[]): [number, number] | undefined {
+	const known = values.filter((v): v is number => v != null);
+	return known.length > 0 ? paddedYDomain(known) : undefined;
 }

@@ -1,5 +1,11 @@
 import { expect, test } from '@playwright/test';
-import { addSessionCookie, fulfillData, mockApi, VEHICLE_CAMRY } from './support/mock-api';
+import {
+	addSessionCookie,
+	fulfillData,
+	mockApi,
+	VEHICLE_CAMRY,
+	vehicleRules
+} from './support/mock-api';
 
 const CAPABILITIES = {
 	permissions: [
@@ -29,8 +35,8 @@ const CAPABILITIES = {
 };
 
 const PEOPLE = [
-	{ displayName: 'Alex Owner', owner: true, roles: [] },
-	{ displayName: 'Sam Rivera', owner: false, roles: [{ name: 'Viewer' }] }
+	{ displayName: 'Alex Owner', owner: true, you: false, roles: [] },
+	{ displayName: 'Sam Rivera', owner: false, you: true, roles: [{ name: 'Viewer' }] }
 ];
 
 test('the owner sees invitations with their expiry and what each role can do', async ({
@@ -73,7 +79,7 @@ test('a member sees who has access and can leave the car', async ({ page, contex
 	await addSessionCookie(context);
 	const shared = {
 		...VEHICLE_CAMRY,
-		managesSharing: false,
+		rules: vehicleRules('vehicle.expense.read'),
 		sharedAccess: { level: 'viewer', sharedBy: 'Alex Owner', shareId: 's-me' }
 	};
 	await mockApi(page, { vehicles: [shared] });
@@ -87,7 +93,8 @@ test('a member sees who has access and can leave the car', async ({ page, contex
 
 	await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=people`);
 	const people = page.getByRole('tabpanel', { name: 'People' });
-	await expect(people.getByText('Sam Rivera')).toBeVisible();
+	await expect(people.getByText('Sam Rivera (you)')).toBeVisible();
+	await expect(people.getByText('Alex Owner', { exact: true })).toBeVisible();
 	await expect(people.getByRole('button', { name: 'Share' })).toHaveCount(0);
 
 	await people.getByRole('button', { name: 'Leave this car' }).click();

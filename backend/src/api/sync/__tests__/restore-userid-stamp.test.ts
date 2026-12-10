@@ -70,7 +70,7 @@ describe('restore stamps the importer userId (cross-tenant write guard)', () => 
     const foreignId = 'victim-user-1';
     await db
       .insert(schema.users)
-      .values({ id: foreignId, email: 'victim@test.com', displayName: 'Victim' });
+      .values({ id: foreignId, email: 'victim@test.invalid', displayName: 'Victim' });
 
     const archive = new ZipArchive(zip);
     const vehiclesCsv = archive.getEntry('vehicles.csv')?.getData().toString('utf-8');
@@ -127,7 +127,7 @@ describe('restore stamps the importer userId (cross-tenant write guard)', () => 
     const foreignId = 'victim-user-2';
     await db
       .insert(schema.users)
-      .values({ id: foreignId, email: 'victim2@test.com', displayName: 'Victim2' });
+      .values({ id: foreignId, email: 'victim2@test.invalid', displayName: 'Victim2' });
 
     const archive = new ZipArchive(zip);
     const policiesCsv = archive.getEntry('insurance_policies.csv')?.getData().toString('utf-8');
@@ -175,7 +175,7 @@ describe('restore stamps the importer userId (cross-tenant write guard)', () => 
     const foreignId = 'victim-user-3';
     await db
       .insert(schema.users)
-      .values({ id: foreignId, email: 'victim3@test.com', displayName: 'Victim3' });
+      .values({ id: foreignId, email: 'victim3@test.invalid', displayName: 'Victim3' });
 
     const archive = new ZipArchive(zip);
     const photosCsv = archive.getEntry('photos.csv')?.getData().toString('utf-8');
@@ -623,7 +623,7 @@ describe('restore after the account record is recreated (same person, new user i
     const intruderId = 'intruder-user';
     await ctx.sql.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
       intruderId,
-      'intruder@test.com',
+      'intruder@test.invalid',
       'Intruder',
     ]);
 

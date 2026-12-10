@@ -50,7 +50,7 @@ test('an admin duplicates a built-in server role and turns one permission on', a
 	await page.route('**/api/v1/roles?scope=server', route => fulfillData(route, roles));
 	await page.route('**/api/v1/roles', route => {
 		writes.push(route.request().postDataJSON());
-		const copy: Role = { ...member, id: 'r-copy', key: null, name: 'Member copy', builtIn: false };
+		const copy: Role = { ...member, id: 'r-copy', key: null, name: 'Member 2', builtIn: false };
 		roles.push({ ...copy, holders: 0 });
 		return fulfillData(route, copy, 201);
 	});
@@ -61,12 +61,14 @@ test('an admin duplicates a built-in server role and turns one permission on', a
 		return fulfillData(route, { permissions: ['server.audit.read'] });
 	});
 
-	await page.goto('/settings/server');
+	await page.goto('/admin/roles');
 	const card = page.getByRole('region', { name: 'Roles' });
 	await card.getByRole('button', { name: /^Member/ }).click();
 	await page.getByRole('button', { name: 'Duplicate Member' }).click();
 
-	const editor = page.getByRole('dialog', { name: 'Member copy' });
+	const editor = page.getByRole('dialog', { name: 'Member 2' });
+	await expect(editor.getByLabel('Name')).toBeFocused();
+	await expect(editor.getByRole('button', { name: 'Rename' })).toHaveCount(0);
 	const audit = editor.getByRole('switch', { name: 'See the audit log' });
 	await audit.focus();
 	await page.keyboard.press('Space');
@@ -75,9 +77,9 @@ test('an admin duplicates a built-in server role and turns one permission on', a
 	await expect
 		.poll(() => writes)
 		.toEqual([
-			{ scope: 'server', name: 'Member copy', copyFrom: 'builtin_member' },
+			{ scope: 'server', name: 'Member 2', copyFrom: 'builtin_member' },
 			{ permissions: ['server.audit.read'] }
 		]);
 	await page.keyboard.press('Escape');
-	await expect(card.getByRole('button', { name: /^Member copy/ })).toContainText('0 people');
+	await expect(card.getByRole('button', { name: /^Member 2/ })).toContainText('0 people');
 });

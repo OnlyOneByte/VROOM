@@ -1,8 +1,10 @@
+import { finishedRestoreJobForTests } from '../api/sync/restore-jobs';
+import { openCompletedRestoreUploadForTests } from '../api/sync/restore-uploads';
 import { CONFIG } from '../config';
 import { isPublicRule, ROUTE_PERMISSIONS } from '../permissions/route-map';
 import type { TestApp } from './http-client';
 import { type Members, seedCar, seedMembers } from './members';
-import { type SweepCall, writeRouteCalls } from './route-bodies';
+import { SWEEP_JOB_ID, SWEEP_UPLOAD_ID, type SweepCall, writeRouteCalls } from './route-bodies';
 import { seedSweepRecords, storeSweepPhotos } from './sweep-records';
 
 export const VEHICLE_ID = 'sweep-car';
@@ -11,8 +13,11 @@ const METHOD_ORDER = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 
 const VEHICLE_DELETE = 'DELETE /api/v1/vehicles/:id';
 
+const ARCHIVE_PATH = '/api/v1/vehicles/:id/archive';
+
 const sweepRank = (key: string): [number, number, number] => {
   const [method = '', path = ''] = key.split(' ');
+  if (path === ARCHIVE_PATH) return [METHOD_ORDER.indexOf('DELETE'), 0.5, 0];
   const methodRank = METHOD_ORDER.indexOf(method);
   if (method !== 'DELETE') return [methodRank, 0, 0];
   return [methodRank, key === VEHICLE_DELETE ? 1 : 0, -path.split('/').length];
@@ -35,9 +40,12 @@ const configWas = {
   disableRateLimit: config.disableRateLimit,
   allowFakeStorageProvider: config.allowFakeStorageProvider,
 };
+const privateEndpoints = CONFIG.privateProviderEndpoints as { lockedBy: string | null };
+const lockedWas = privateEndpoints.lockedBy;
 export const sweepConfig = (on: boolean) => {
   config.disableRateLimit = on || configWas.disableRateLimit;
   config.allowFakeStorageProvider = on || configWas.allowFakeStorageProvider;
+  privateEndpoints.lockedBy = on ? null : lockedWas;
 };
 
 export function sweepRequests(
@@ -58,5 +66,7 @@ export async function seedSweepCar(ctx: TestApp): Promise<Members> {
   const members = await seedMembers(ctx, VEHICLE_ID, 'sweep');
   await seedSweepRecords(ctx, VEHICLE_ID, members.stranger.id);
   await storeSweepPhotos(ctx, VEHICLE_ID);
+  await openCompletedRestoreUploadForTests(ctx.user.id, SWEEP_UPLOAD_ID, new Uint8Array([0x50]));
+  finishedRestoreJobForTests(ctx.user.id, SWEEP_JOB_ID, { success: true });
   return members;
 }

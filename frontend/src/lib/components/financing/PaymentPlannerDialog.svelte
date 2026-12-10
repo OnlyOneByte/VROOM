@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import type { VehicleFinancing } from '#lib/types/index.ts';
@@ -89,9 +90,31 @@
 		updateDebounced(current);
 	});
 
+	let restoredInput: string | null = null;
+	let reopenedOnBack = false;
+	snapshot<string | null>({
+		capture: () => (open ? inputValue : null),
+		restore: typed => {
+			if (typed === null) return;
+			restoredInput = typed;
+			reopenedOnBack = true;
+			open = true;
+		}
+	});
+
+	function returnFocus(event: Event) {
+		if (!reopenedOnBack) return;
+		reopenedOnBack = false;
+		const trigger = document.querySelector<HTMLElement>('[data-payment-planner-trigger]');
+		if (!trigger) return;
+		event.preventDefault();
+		trigger.focus();
+	}
+
 	$effect(() => {
 		if (open) {
-			inputValue = toAmountInput(financing.paymentAmount);
+			inputValue = restoredInput ?? toAmountInput(financing.paymentAmount);
+			restoredInput = null;
 			savedAmount = financing.paymentAmount;
 			saveError = '';
 			debouncedInput = financing.paymentAmount;
@@ -106,7 +129,7 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="max-w-md">
+	<Dialog.Content class="max-w-md" onCloseAutoFocus={returnFocus}>
 		<Dialog.Header>
 			<Dialog.Title class="flex items-center gap-2">
 				<Calculator class="h-5 w-5 text-muted-foreground" />

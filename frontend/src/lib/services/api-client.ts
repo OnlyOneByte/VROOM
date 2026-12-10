@@ -1,7 +1,13 @@
 import { browser } from '$app/env';
 import { PUBLIC_API_URL } from '$app/env/public';
-import { ApiError, isSessionExpiryError, NetworkError } from '#lib/utils/error-handling.ts';
+import {
+	ApiError,
+	isSessionExpiryError,
+	loadServerMessages,
+	NetworkError
+} from '#lib/utils/error-handling.ts';
 import { hasPendingSave } from '#lib/utils/pending-saves.ts';
+import { cachedReads } from '#lib/stores/offline.svelte.ts';
 import { buildQueryString } from './api-utils';
 
 const API_PREFIX = '/api/v1';
@@ -14,7 +20,11 @@ export function absoluteApiUrl(path: string): string {
 	return new URL(`${getApiBaseUrl()}${path}`, window.location.origin).href;
 }
 
-const SELF_REPORTED_401_PATHS = [`${API_PREFIX}/auth/me`, `${API_PREFIX}/auth/refresh`];
+const SELF_REPORTED_401_PATHS = [
+	`${API_PREFIX}/auth/me`,
+	`${API_PREFIX}/auth/refresh`,
+	`${API_PREFIX}/auth/logout`
+];
 const SESSION_EXPIRY_WINDOW_MS = 1000;
 const SESSION_EXPIRED_MESSAGE = 'Your session has expired. Please sign in again.';
 export const UNSAVED_ON_EXPIRY_MESSAGE =
@@ -38,7 +48,7 @@ function handleSessionExpiry(url: string): Promise<void> {
 async function endSession(): Promise<void> {
 	const changesLost = hasPendingSave();
 	try {
-		// Dynamic import: the stores import this module, so a static import is circular.
+		// Dynamic import: auth.svelte.ts imports this module, so a static import of it is circular.
 		const [{ authStore }, { appStore }] = await Promise.all([
 			import('#lib/stores/auth.svelte.ts'),
 			import('#lib/stores/app.svelte.ts')
@@ -70,10 +80,12 @@ interface ApiOptions {
 	headers?: Record<string, string>;
 	body?: unknown;
 	signal?: AbortSignal;
+	keepalive?: boolean;
+	fresh?: boolean;
 }
 
 function toFetchBody(body: unknown): globalThis.BodyInit | undefined {
-	if (body instanceof FormData) return body;
+	if (body instanceof FormData || body instanceof Blob) return body;
 	if (body) return JSON.stringify(body);
 	return undefined;
 }
@@ -85,8 +97,12 @@ function canRetry(method: string | undefined): boolean {
 	return online && (method ?? 'GET').toUpperCase() === 'GET';
 }
 
-function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
+export function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
 	return new Promise((resolve, reject) => {
+		if (signal?.aborted) {
+			reject(signal.reason);
+			return;
+		}
 		const onAbort = () => {
 			clearTimeout(timer);
 			reject(signal?.reason);
@@ -100,16 +116,25 @@ function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
 }
 
 async function fetchOrThrow(url: string, options: ApiOptions, retry = true): Promise<Response> {
-	const { body, headers: customHeaders, method, signal } = options;
+	const { body, headers: customHeaders, method, signal, keepalive } = options;
 	const fullUrl = url.startsWith('http') ? url : `${getApiBaseUrl()}${url}`;
 	const headers: Record<string, string> = { ...(customHeaders || {}) };
 
-	if (body && !(body instanceof FormData)) {
+	if (body instanceof Blob) {
+		headers['Content-Type'] = 'application/octet-stream';
+	} else if (body && !(body instanceof FormData)) {
 		headers['Content-Type'] = 'application/json';
 	}
 
 	const send = () =>
-		fetch(fullUrl, { method, credentials: 'include', headers, signal, body: toFetchBody(body) });
+		fetch(fullUrl, {
+			method,
+			credentials: 'include',
+			headers,
+			signal,
+			body: toFetchBody(body),
+			...(keepalive && { keepalive })
+		});
 	let response: Response;
 	try {
 		response = await send();
@@ -143,28 +168,81 @@ async function fetchOrThrow(url: string, options: ApiOptions, retry = true): Pro
 		}
 		const error = new ApiError(message, response.status, details, code);
 		if (isSessionExpiryError(error)) await handleSessionExpiry(fullUrl);
+		if (JSON.stringify(details ?? {}).includes('"messageCode"')) {
+			await loadServerMessages().catch(() => undefined);
+		}
 		throw error;
 	}
 
 	return response;
 }
 
-async function request<T>(url: string, options: ApiOptions = {}): Promise<T> {
-	const response = await fetchOrThrow(url, options);
+let readCacheOwner: { id: string; verified: boolean } | null = null;
+let awaitingConfirmation: ((confirmedId: string | null) => void)[] = [];
 
-	const contentType = response.headers.get('content-type');
-	if (!contentType?.includes('application/json')) {
-		return response as unknown as T;
+export function setReadCacheOwner(id: string | null, verified = true): void {
+	readCacheOwner = id ? { id, verified } : null;
+	if (id && !verified) return;
+	for (const settle of awaitingConfirmation) settle(id);
+	awaitingConfirmation = [];
+}
+
+const MAX_AWAITING_CONFIRMATION = 50;
+
+function confirmedAs(id: string): Promise<boolean> {
+	if (readCacheOwner?.verified) return Promise.resolve(readCacheOwner.id === id);
+	if (awaitingConfirmation.length >= MAX_AWAITING_CONFIRMATION) return Promise.resolve(false);
+	return new Promise(resolve => awaitingConfirmation.push(confirmed => resolve(confirmed === id)));
+}
+
+const stillOwnedBy = (id: string) => readCacheOwner?.verified === true && readCacheOwner.id === id;
+
+const readCache = () => import('#lib/utils/read-cache.ts');
+
+type ReadResult = { json: unknown } | { response: Response };
+
+async function read(url: string, options: ApiOptions): Promise<ReadResult> {
+	const owner = readCacheOwner;
+	const cacheable = browser && !!owner && options.method === 'GET' && !url.startsWith('http');
+	let response: Response;
+	try {
+		response = await fetchOrThrow(url, options);
+	} catch (error) {
+		const saved =
+			cacheable && !options.fresh && cachedReads.shown && error instanceof NetworkError
+				? await readCache()
+						.then(cache => cache.savedRead(owner.id, url))
+						.catch(() => undefined)
+				: undefined;
+		if (!saved || readCacheOwner?.id !== owner?.id) throw error;
+		cachedReads.note(saved.savedAt);
+		return { json: saved.body };
 	}
+	const contentType = response.headers.get('content-type');
+	if (!contentType?.includes('application/json')) return { response };
+	const json: unknown = await response.json();
+	if (cacheable) {
+		void confirmedAs(owner.id)
+			.then(async confirmed => {
+				if (!confirmed) return;
+				const cache = await readCache();
+				await cache.keepRead(owner.id, url, json, () => stillOwnedBy(owner.id));
+			})
+			.catch(() => undefined);
+	}
+	return { json };
+}
 
-	const result = await response.json();
-
-	return result.data !== undefined ? result.data : result;
+async function request<T>(url: string, options: ApiOptions = {}): Promise<T> {
+	const result = await read(url, options);
+	if ('response' in result) return result.response as unknown as T;
+	const body = result.json as { data?: T } & T;
+	return body.data !== undefined ? body.data : body;
 }
 
 async function requestFull<T>(url: string, options: ApiOptions = {}): Promise<T> {
-	const response = await fetchOrThrow(url, options);
-	return response.json();
+	const result = await read(url, options);
+	return ('response' in result ? await result.response.json() : result.json) as T;
 }
 
 export function withPagination(url: string, params?: { limit?: number; offset?: number }): string {

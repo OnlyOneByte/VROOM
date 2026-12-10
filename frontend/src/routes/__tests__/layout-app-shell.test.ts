@@ -7,14 +7,20 @@ import type { User } from '#lib/types/index.ts';
 
 const location = vi.hoisted(() => ({ path: '/dashboard' }));
 const goto = vi.hoisted(() => vi.fn());
+const updated = vi.hoisted(() => ({ current: false, check: vi.fn() }));
 
 vi.mock('$app/state', () => ({
 	get page() {
 		return { url: new URL(`http://localhost${location.path}`) };
-	}
+	},
+	updated
 }));
 vi.mock('$app/navigation', () => ({ goto, afterNavigate: vi.fn(), beforeNavigate: vi.fn() }));
 vi.mock('virtual:pwa-info', () => ({ pwaInfo: undefined }));
+const maybeTriggerRecurringExpenses = vi.hoisted(() =>
+	vi.fn((_options: { userId: string }) => Promise.resolve())
+);
+vi.mock('#lib/utils/reminder-helpers.ts', () => ({ maybeTriggerRecurringExpenses }));
 vi.mock('#lib/utils/sync/sync-manager.ts', () => {
 	const store = <T>(value: T) => ({
 		get current() {
@@ -101,6 +107,7 @@ beforeEach(() => {
 	ls.clear();
 	offlineExpenseQueue.current = [];
 	location.path = '/dashboard';
+	updated.current = false;
 });
 
 describe('authStore.initialize from the remembered user', () => {
@@ -183,6 +190,21 @@ describe('the root layout paints the app shell without waiting on /auth/me', () 
 		await waitFor(() => expect(screen.getByText('Page content')).toBeInTheDocument());
 		expect(screen.getByRole('link', { name: 'Skip to content' })).toBeInTheDocument();
 		expect(screen.queryByText('Loading VROOM...')).toBeNull();
+	});
+
+	it('still runs the recurring-expense check once for the signed-in user, loaded after the shell', async () => {
+		const carol: User = { ...alice, id: 'carol', email: 'carol@example.com', displayName: 'Carol' };
+		localStorage.setItem('vroom_last_user', JSON.stringify(carol));
+		mockFetch.mockImplementation(() => Promise.resolve(meOk(carol)));
+		const forCarol = () =>
+			maybeTriggerRecurringExpenses.mock.calls.filter(([options]) => options.userId === 'carol');
+
+		render(Layout, { children: pageContent });
+
+		await waitFor(() => expect(forCarol()).toHaveLength(1));
+		expect(forCarol()[0]?.[0]).toEqual(
+			expect.objectContaining({ isAuthed: true, trigger: expect.any(Function) })
+		);
 	});
 
 	it('ends on /auth when the remembered session has expired', async () => {
@@ -332,6 +354,18 @@ describe('the root layout paints the app shell without waiting on /auth/me', () 
 	});
 });
 
+describe('the root layout shows the setup page on its own', () => {
+	it('renders /setup without the app navigation', async () => {
+		location.path = '/setup';
+		mockFetch.mockImplementation(async () => meOk(alice));
+		render(Layout, { children: pageContent });
+		await authStore.initialize();
+
+		expect(await screen.findByText('Page content')).toBeVisible();
+		expect(screen.queryByRole('navigation')).toBeNull();
+	});
+});
+
 describe('the root layout hands toasts to the toaster', () => {
 	it('a toast posted right after its old one is dismissed is shown, not dismissed with it', async () => {
 		deferredMe();
@@ -351,5 +385,28 @@ describe('the root layout hands toasts to the toaster', () => {
 		expect(dismissed.mock.invocationCallOrder[0]!).toBeLessThan(shown.mock.invocationCallOrder[0]!);
 		shown.mockRestore();
 		dismissed.mockRestore();
+	});
+
+	it('offers a reload, without reloading, when a new version is deployed', async () => {
+		deferredMe();
+		const shown = vi.spyOn(toast, 'info');
+		const reload = vi.spyOn(window.location, 'reload');
+		updated.current = true;
+
+		render(Layout, { children: pageContent });
+
+		await waitFor(() =>
+			expect(shown).toHaveBeenCalledWith(
+				'A new version of VROOM is ready.',
+				expect.objectContaining({
+					id: 'sync-code-reload',
+					duration: Number.POSITIVE_INFINITY,
+					action: expect.objectContaining({ label: 'Reload' })
+				})
+			)
+		);
+		expect(reload).not.toHaveBeenCalled();
+		shown.mockRestore();
+		reload.mockRestore();
 	});
 });

@@ -2,28 +2,42 @@ import { expenseApi } from '#lib/services/expense-api.ts';
 import { isOdometerOrderError } from '#lib/services/odometer-api.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { authStore } from '#lib/stores/auth.svelte.ts';
+import { clearedSinceFormOpened } from '#lib/location/location-cleared.ts';
 import { onlineStatus } from '#lib/stores/offline.svelte.ts';
-import { addOfflineExpense, currentOfflineQueueOwner } from '#lib/utils/offline-storage.ts';
+import {
+	addOfflineExpense,
+	currentOfflineQueueOwner,
+	hasRoomForQueuedPhotos,
+	queueExpenseEdit
+} from '#lib/utils/offline-storage.ts';
+import { syncedExpenseRef } from '#lib/utils/sync/queued-changes.ts';
 import { classifySyncFailure } from '#lib/utils/sync/classify-failure.ts';
-import { syncManager } from '#lib/utils/sync/sync-manager.ts';
+import { withSyncManager } from '#lib/utils/sync/sync-loader.ts';
 import { buildSplitConfig } from '#lib/utils/expense-helpers.ts';
 import { gotoDynamic } from '#lib/utils/navigation.ts';
 import { scheduleDelete } from '#lib/utils/pending-deletes.svelte.ts';
 import { scheduleEdit } from '#lib/utils/pending-edits.svelte.ts';
 import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 import type { ExpenseCategory } from '#lib/types/index.ts';
-import { toOfflineExpense } from '../offline-expense';
+import { offlineEditChanges, toOfflineExpense } from '../offline-expense';
 import { buildExpenseData } from './expense-payload';
 import { rememberQuickAdd } from './quick-add-memory';
-import { announceAdded, savedToast } from './saved-toast';
+import { announceAdded, savedToast, withoutDuplicateOffer } from './saved-toast';
 import {
 	canQueueFailedSave,
 	offlineQueuedMessage,
+	QUEUED_PHOTOS_FULL_MESSAGE,
 	submitFailureMessage,
 	UNQUEUED_AFTER_SESSION_END_MESSAGE,
 	UNQUEUED_SAVE_MESSAGE
 } from './expense-submit-outcome';
 import type { ExpenseFormState } from './expense-form-state.svelte';
+
+export const OFFLINE_EDIT_QUEUED = "Changes saved offline. They'll sync when you're back online.";
+export const OFFLINE_EDIT_NOT_SAVED =
+	"Your changes couldn't be saved on this device. Try again, or wait until you're online.";
+export const OFFLINE_EDIT_NEEDS_CONNECTION =
+	'Changing who paid or removing a financing link needs a connection. Try again when you’re online.';
 
 const saveClientIds = new WeakMap<ExpenseFormState, string>();
 
@@ -44,6 +58,26 @@ function reportUnqueuedSave(state: ExpenseFormState, sessionEnded = false): void
 		urgent: true,
 		duration: 15000
 	});
+}
+
+async function photosToQueue(state: ExpenseFormState, shrink: boolean): Promise<File[] | null> {
+	const files = [...state.pendingFiles];
+	const queued =
+		shrink && files.length > 0
+			? await import('#lib/utils/shrink-photo.ts')
+					.then(module => module.shrinkPhotos(files))
+					.catch(() => files)
+			: files;
+	if (await hasRoomForQueuedPhotos(queued)) return queued;
+	state.submitError = QUEUED_PHOTOS_FULL_MESSAGE;
+	appStore.addNotification({ type: 'error', message: QUEUED_PHOTOS_FULL_MESSAGE, duration: 15000 });
+	return null;
+}
+
+function keepQueuedDataOnDevice(): void {
+	void import('#lib/utils/device-storage.ts')
+		.then(module => module.keepDeviceDataOnce())
+		.catch(() => undefined);
 }
 
 async function uploadPendingPhotos(state: ExpenseFormState, entityId: string): Promise<void> {
@@ -80,7 +114,8 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 	const expenseData = buildExpenseData(state.formData, {
 		currency: state.currencyUnit,
 		sourceType: state.sourceType,
-		sourceId: state.sourceId
+		sourceId: state.sourceId,
+		cleared: clearedSinceFormOpened(authStore.user?.id, state.openedAt)
 	});
 	const createPayload = { ...expenseData, paidByDriverId: state.paidByDriverId };
 	const isSplitCreate = state.isSplit && state.selectedVehicleIds.length >= 2;
@@ -114,9 +149,26 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 				sourceId: state.clearsFinancingLink ? null : undefined
 			};
 			const before = state.originalExpense;
-			if (before) {
+			if (before && !onlineStatus.current) {
+				if (payerChanged || state.clearsFinancingLink) {
+					state.submitError = OFFLINE_EDIT_NEEDS_CONNECTION;
+					return;
+				}
+				const changes = offlineEditChanges(before, expenseData);
+				if (!(await queueExpenseEdit(syncedExpenseRef(before), changes))) {
+					state.submitError = OFFLINE_EDIT_NOT_SAVED;
+					return;
+				}
+				appStore.addNotification({ type: 'info', message: OFFLINE_EDIT_QUEUED });
+			} else if (before) {
 				const paidBy = payerChanged ? { paidByDriverId: state.paidByDriverId } : {};
-				scheduleEdit(before, { ...before, ...expenseData, ...paidBy }, payload, savedToast(state));
+				scheduleEdit(
+					before,
+					{ ...before, ...expenseData, ...paidBy },
+					payload,
+					savedToast(state),
+					state.openedAt
+				);
 			} else {
 				await expenseApi.updateExpense(expenseId!, payload);
 				appStore.addNotification({ type: 'success', message: 'Expense updated successfully' });
@@ -157,21 +209,34 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 			))
 		) {
 			rememberEntry();
-			announceAdded(savedToast(state), { clientId, payload: createPayload });
-			syncManager.syncSoon();
+			const toast = withoutDuplicateOffer(savedToast(state));
+			await withSyncManager(manager => manager.syncSoon());
 			gotoDynamic(returnTo);
+			announceAdded(await toast, {
+				clientId,
+				vehicleType: state.vehicle?.vehicleType,
+				payload: createPayload
+			});
 		} else if (onlineStatus.current) {
+			const toast = withoutDuplicateOffer(savedToast(state));
 			const created = await expenseApi.createExpense(createPayload, clientId);
 
 			await uploadPendingPhotos(state, created.id);
 			rememberEntry();
-
-			announceAdded(savedToast(state), { clientId, payload: createPayload, created });
 			gotoDynamic(returnTo);
+
+			announceAdded(await toast, {
+				clientId,
+				vehicleType: state.vehicle?.vehicleType,
+				payload: createPayload,
+				created
+			});
 		} else {
+			const photos = await photosToQueue(state, true);
+			if (!photos) return;
 			const queued = await addOfflineExpense(
 				toOfflineExpense(expenseData),
-				[...state.pendingFiles],
+				photos,
 				clientId,
 				queueOwner
 			);
@@ -181,6 +246,7 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 				return;
 			}
 
+			keepQueuedDataOnDevice();
 			rememberEntry();
 			appStore.addNotification({
 				type: 'info',
@@ -195,9 +261,11 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 		const failureKind = classifySyncFailure(error);
 
 		if (canQueueFailedSave({ isEditMode: state.isEditMode, isSplitCreate, failureKind })) {
+			const photos = await photosToQueue(state, false);
+			if (!photos) return;
 			const queued = await addOfflineExpense(
 				toOfflineExpense(expenseData),
-				[...state.pendingFiles],
+				photos,
 				clientId,
 				queueOwner
 			);
@@ -207,12 +275,13 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 				return;
 			}
 
+			keepQueuedDataOnDevice();
 			rememberEntry();
 			appStore.addNotification({
 				type: 'warning',
 				message: offlineQueuedMessage(failureKind)
 			});
-			syncManager.requestAutoSync();
+			await withSyncManager(manager => manager.requestAutoSync());
 
 			gotoDynamic(returnTo);
 		} else if (isOdometerOrderError(error)) {
@@ -228,7 +297,11 @@ export async function submitExpense(state: ExpenseFormState): Promise<void> {
 export function deleteExpense(state: ExpenseFormState): Promise<void> {
 	const expense = state.originalExpense;
 	if (state.ctx.expenseId && expense && !authStore.user?.demo) {
-		scheduleDelete(state.groupId ? { ...expense, groupId: state.groupId } : expense);
+		scheduleDelete(
+			state.groupId ? { ...expense, groupId: state.groupId } : expense,
+			undefined,
+			state.vehicles.find(v => v.id === expense.vehicleId)?.vehicleType
+		);
 		state.showDeleteConfirm = false;
 		gotoDynamic(state.ctx.returnTo);
 	}

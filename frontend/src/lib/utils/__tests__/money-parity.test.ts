@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
-import { evenSplitAmounts } from '#lib/components/expenses/split/SplitConfigEditor.svelte';
+import { evenSplitAmounts } from '#lib/utils/split-allocations.ts';
 
 interface Cases {
 	evenSplits: { currency: string; total: number; vehicles: number; expected: number[] }[];

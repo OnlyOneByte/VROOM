@@ -1,5 +1,8 @@
-import { and, count, eq, isNull } from 'drizzle-orm';
+import { createId } from '@paralleldrive/cuid2';
+import { and, count, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
+import { aliasedColumns, decodeAliased, nullColumns, rawAll, typedParam } from '../../db/dialect';
+import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import { firstRow } from '../../db/first-row';
 import {
   users,
@@ -134,17 +137,65 @@ export async function ensureMemberDriver(
   });
 }
 
+async function ensureMemberDrivers(
+  tx: AsyncHandle,
+  vehicleId: string,
+  userIds: readonly string[]
+): Promise<void> {
+  if (userIds.length === 0) return;
+  const drivers = await tx
+    .select({ id: vehicleDrivers.id, userId: vehicleDrivers.userId })
+    .from(vehicleDrivers)
+    .where(eq(vehicleDrivers.vehicleId, vehicleId));
+  const driverOf = new Map(drivers.flatMap((d) => (d.userId ? [[d.userId, d.id] as const] : [])));
+  const existing = userIds.flatMap((userId) => {
+    const id = driverOf.get(userId);
+    return id ? [id] : [];
+  });
+  if (existing.length) {
+    await tx
+      .update(vehicleDrivers)
+      .set({ archivedAt: null })
+      .where(inArray(vehicleDrivers.id, existing));
+  }
+  const missing = userIds.filter((userId) => !driverOf.has(userId));
+  if (missing.length === 0) return;
+  const names = new Map(
+    (
+      await tx
+        .select({ id: users.id, name: users.displayName })
+        .from(users)
+        .where(inArray(users.id, missing))
+    ).map((row) => [row.id, row.name])
+  );
+  await tx.insert(vehicleDrivers).values(
+    missing.map((userId, i) => ({
+      vehicleId,
+      userId,
+      name: names.get(userId) || 'Driver',
+      color: colorAfter(drivers.length + i),
+      createdBy: userId,
+    }))
+  );
+}
+
 export async function setCarShare(
   asyncDb: AsyncAppDatabase,
   vehicleId: string,
   enabled: boolean
 ): Promise<void> {
+  if (!enabled) {
+    await asyncDb
+      .update(vehicles)
+      .set({ carShareEnabled: false, updatedAt: new Date() })
+      .where(eq(vehicles.id, vehicleId));
+    return;
+  }
   await asyncDb.transaction(async (tx) => {
     await tx
       .update(vehicles)
       .set({ carShareEnabled: enabled, updatedAt: new Date() })
       .where(eq(vehicles.id, vehicleId));
-    if (!enabled) return;
     const owner = await tx
       .select({ userId: vehicles.userId })
       .from(vehicles)
@@ -154,10 +205,103 @@ export async function setCarShare(
       .select({ userId: vehicleShares.sharedWithId })
       .from(vehicleShares)
       .where(and(eq(vehicleShares.vehicleId, vehicleId), eq(vehicleShares.status, 'accepted')));
-    for (const userId of [owner?.userId, ...members.map((m) => m.userId)]) {
-      if (userId) await ensureMemberDriver(tx, vehicleId, userId);
-    }
+    const people = [
+      ...new Set(
+        [owner?.userId, ...members.map((m) => m.userId)].filter((id): id is string => !!id)
+      ),
+    ];
+    await ensureMemberDrivers(tx, vehicleId, people);
   });
+}
+
+interface CarShareRow {
+  k: 'driver' | 'owner' | 'member';
+  person: string | null;
+  dn: string | null;
+  [driverColumn: `d${number}`]: unknown;
+}
+
+function carShareRead(vehicleId: string): SQL {
+  const noText = sql`cast(null as text)`;
+  return sql`select 'driver' as k, ${noText} as person, ${users.displayName} as dn, ${aliasedColumns(vehicleDrivers, 'd')} from ${vehicleDrivers} left join ${users} on ${eq(users.id, vehicleDrivers.userId)} where ${eq(vehicleDrivers.vehicleId, vehicleId)}
+    union all select 'owner', ${vehicles.userId}, ${users.displayName}, ${nullColumns(vehicleDrivers)} from ${vehicles} left join ${users} on ${eq(users.id, vehicles.userId)} where ${eq(vehicles.id, vehicleId)}
+    union all select 'member', ${vehicleShares.sharedWithId}, ${users.displayName}, ${nullColumns(vehicleDrivers)} from ${vehicleShares} left join ${users} on ${eq(users.id, vehicleShares.sharedWithId)} where ${and(eq(vehicleShares.vehicleId, vehicleId), eq(vehicleShares.status, 'accepted'))}`;
+}
+
+function driverView(driver: VehicleDriver, displayName: string | null): DriverView {
+  return {
+    id: driver.id,
+    vehicleId: driver.vehicleId,
+    userId: driver.userId,
+    name: driver.userId && displayName ? displayName : driver.name,
+    color: driver.color,
+    archived: driver.archivedAt !== null,
+  };
+}
+
+export async function enableCarShareInTwoStatements(
+  db: AsyncAppDatabase,
+  vehicleId: string
+): Promise<DriverView[] | null> {
+  if (ACTIVE_DIALECT !== 'pg') return null;
+  const rows = await rawAll<CarShareRow>(db, carShareRead(vehicleId));
+  const drivers = rows
+    .filter((row) => row.k === 'driver')
+    .map((row) => ({
+      driver: decodeAliased<VehicleDriver>(vehicleDrivers, row as never, 'd'),
+      displayName: row.dn,
+    }));
+  const names = new Map(
+    rows.filter((row) => row.k !== 'driver').map((row) => [row.person, row.dn])
+  );
+  const people = [
+    ...new Set(
+      ['owner', 'member'].flatMap((k) =>
+        rows.flatMap((row) => (row.k === k && row.person ? [row.person] : []))
+      )
+    ),
+  ];
+  const driverOf = new Map(
+    drivers.flatMap(({ driver }) => (driver.userId ? [[driver.userId, driver] as const] : []))
+  );
+  const revived = people.flatMap((userId) => driverOf.get(userId)?.id ?? []);
+  const createdAt = new Date();
+  const added = people
+    .filter((userId) => !driverOf.has(userId))
+    .map((userId, i) => ({
+      id: createId(),
+      vehicleId,
+      userId,
+      name: names.get(userId) || 'Driver',
+      color: colorAfter(drivers.length + i),
+      archivedAt: null,
+      createdBy: userId,
+      createdAt,
+    }));
+  const revive = revived.length
+    ? sql`, revived as (update ${vehicleDrivers} set archived_at = null where ${inArray(vehicleDrivers.id, revived)} returning 1)`
+    : sql``;
+  const insert = added.length
+    ? sql`, added as (${db.insert(vehicleDrivers).values(added).onConflictDoNothing().getSQL()} returning 1)`
+    : sql``;
+  const inserted = added.length ? sql`(select count(*) from added)` : typedParam(0, 'bigint');
+  const [written] = await rawAll<{ inserted: number | string }>(
+    db,
+    sql`with car as (${db.update(vehicles).set({ carShareEnabled: true, updatedAt: createdAt }).where(eq(vehicles.id, vehicleId)).getSQL()} returning 1)${revive}${insert} select ${inserted} as inserted`
+  );
+  if (Number(written?.inserted ?? 0) !== added.length) return null;
+  const reviving = new Set(revived);
+  return [
+    ...drivers.map(({ driver, displayName }) =>
+      driverView(reviving.has(driver.id) ? { ...driver, archivedAt: null } : driver, displayName)
+    ),
+    ...added.map((driver) => driverView(driver, names.get(driver.userId) ?? null)),
+  ].sort((a, b) => createdAtOf(a) - createdAtOf(b));
+
+  function createdAtOf(view: DriverView): number {
+    const existing = drivers.find(({ driver }) => driver.id === view.id)?.driver.createdAt;
+    return (existing ?? createdAt).getTime();
+  }
 }
 
 export async function addGuestDriver(

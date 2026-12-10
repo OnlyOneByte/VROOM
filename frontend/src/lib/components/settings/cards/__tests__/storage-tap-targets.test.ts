@@ -33,7 +33,7 @@ vi.mock('#lib/services/settings-api.ts', () => ({
 		updateSettings: vi.fn()
 	}
 }));
-vi.mock('#lib/utils/sync/sync-manager.ts', () => ({
+vi.mock('#lib/utils/sync/sync-loader.ts', () => ({
 	fetchLastSyncTime: () => Promise.resolve(null)
 }));
 
@@ -50,9 +50,8 @@ describe('Storage Providers controls are 40px tap targets on phones', () => {
 
 		await screen.findByText(/No storage yet/);
 		expect(screen.getByRole('heading', { level: 2, name: 'Your storage' })).toBeInTheDocument();
-		expect(
-			screen.getByRole('heading', { level: 2, name: 'Back up now and restore' })
-		).toBeInTheDocument();
+		expect(screen.getByRole('heading', { level: 2, name: 'Backups' })).toBeInTheDocument();
+		expect(screen.getByRole('heading', { level: 2, name: 'Restore' })).toBeInTheDocument();
 		const addButtons = screen.getAllByRole('button', { name: /^Add / });
 		expect(addButtons).toHaveLength(1);
 		expect(addButtons[0]).toHaveAccessibleName('Add storage');

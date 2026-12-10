@@ -13,9 +13,35 @@ export interface Trip {
 	endLocation?: string | null;
 	note?: string | null;
 	driverId?: string | null;
-	access?: { edit: boolean; delete: boolean };
+	userId?: string;
+	startLatE6?: number | null;
+	startLngE6?: number | null;
+	endLatE6?: number | null;
+	endLngE6?: number | null;
+	gpsDistanceM?: number | null;
+	startedAt?: string | null;
+	endedAt?: string | null;
+	canEdit?: boolean;
+	canDelete?: boolean;
+	canEditLocation?: boolean;
 	createdAt: string;
 	updatedAt: string;
+}
+
+export interface TripCheckin {
+	id: string;
+	recordedAt: string;
+	latE6: number;
+	lngE6: number;
+	accuracyM: number | null;
+	kind: 'manual' | 'auto' | 'resume' | 'end';
+	label: string | null;
+	note: string | null;
+}
+
+export interface TripRoute {
+	points: TripCheckin[];
+	hidden: boolean;
 }
 
 export type DistanceByPurpose = Record<TripPurpose, number>;

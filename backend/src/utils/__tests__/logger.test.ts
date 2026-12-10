@@ -115,6 +115,54 @@ describe('logger context serialization', () => {
     expect(context.big).toBe('9007199254740993');
   });
 
+  test('coordinates are never written, at any depth', () => {
+    const line = captureLine('warn', () =>
+      logger.warn('Save failed', {
+        lat: 51.5,
+        body: { latE6: 51_500_000, lngE6: -120_000, note: 'kept' },
+        trip: [{ startLatE6: 1, endLngE6: 2 }],
+      })
+    );
+
+    expect(line).not.toMatch(/51\.5|51500000|-120000/);
+    const context = parseContext(line) as {
+      lat: unknown;
+      body: Record<string, unknown>;
+      trip: Record<string, unknown>[];
+    };
+    expect(context.lat).toBe('[redacted]');
+    expect(context.body).toEqual({ latE6: '[redacted]', lngE6: '[redacted]', note: 'kept' });
+    expect(context.trip[0]).toEqual({ startLatE6: '[redacted]', endLngE6: '[redacted]' });
+  });
+
+  test('values bound to a failed query are never written', () => {
+    const failed = new Error(
+      'Failed query: update expenses set lat_e6 = $1 where id = $2\nparams: 47606213,"a \\" b"'
+    );
+    const line = captureLine('error', () => logger.error('Request failed', { error: failed }));
+    expect(line).not.toMatch(/47606213|a \\" b/);
+    expect(line).toContain('params: [redacted]');
+    expect(line).toContain('update expenses set lat_e6');
+    expect(line).toContain('logger.test.ts');
+  });
+
+  test('a multi-line value bound before a point does not end the redaction', () => {
+    const query = 'update expenses set description = $1, lat_e6 = $2';
+    const values = ['Oil change\nat the dealer', 47_606_213];
+    const failed = Object.assign(new Error(`Failed query: ${query}\nparams: ${values}`), {
+      query,
+      params: values,
+    });
+    const raw = new Error(`Failed query: ${query}\nparams: ${values}`);
+    const line = captureLine('error', () => logger.error('Request failed', { error: failed }));
+    const plain = captureLine('error', () => logger.error(`Request failed: ${raw.message}`));
+    for (const written of [line, plain]) {
+      expect(written).not.toMatch(/47606213|dealer/);
+      expect(written).toContain('update expenses set description');
+    }
+    expect(line).toContain('logger.test.ts');
+  });
+
   test('a context-free call logs just the message', () => {
     const line = captureLine('info', () => logger.info('Sync worker started'));
     expect(line).toEndWith('Sync worker started');

@@ -1,10 +1,11 @@
 import { and, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { createInsertSchema } from 'drizzle-zod';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import { firstRow } from '../../db/first-row';
+import type { Vehicle, VehicleWithFinancing } from '../../db/schema';
 import {
   expenses,
   odometerEntries,
@@ -16,10 +17,29 @@ import {
 } from '../../db/schema';
 import { VEHICLE_KINDS, VEHICLE_TYPES } from '../../db/types';
 import type { ApiResponse } from '../../errors';
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../../errors';
+import {
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+  VehicleChangedError,
+} from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
-import { authorize, ownAccount, vehicleParam } from '../../permissions/authorize';
-import { loadResolver, requestResolver, vehicleResources } from '../../permissions/grants';
+import { preferencesAtCheck } from '../../middleware/auth';
+import {
+  authorize,
+  ownAccount,
+  ownAccountWithCars,
+  vehicleParam,
+} from '../../permissions/authorize';
+import {
+  carAtCheck,
+  type LoadedCar,
+  loadResolver,
+  readableCarsAtCheck,
+  requestResolver,
+  vehicleResources,
+} from '../../permissions/grants';
 import { DEFAULT_UNIT_PREFERENCES, parseUnitPreferences, type UnitPreferences } from '../../types';
 import { getPeriodStartDate, sortExpensesByDate } from '../../utils/calculations';
 import { chunk } from '../../utils/chunk';
@@ -46,20 +66,19 @@ import {
   WHOLE_DISTANCE_MESSAGE,
   zValidator,
 } from '../../utils/validation';
-import {
-  requireVehicleAccess,
-  resolveVehicleAccess,
-  seesFinancials,
-  sharedVehicleView,
-} from '../../utils/vehicle-access';
+import { seesFinancials, sharedVehicleView, vehicleAccess } from '../../utils/vehicle-access';
 import { catalogModelMatchesMake, isCatalogModel } from '../../utils/vehicle-catalog';
 import { calculateVehicleStats } from '../../utils/vehicle-stats';
 import { carShareAccess, withoutOwnerIds } from '../drivers/attribution';
 import { carShareRoutes, driverRoutes } from '../drivers/routes';
 import { nextUpdatedAtFor } from '../expenses/updated-at';
+import { expectedUpdatedAtSchema } from '../expenses/validation';
 import { withComputedBalance } from '../financing/repository';
-import { deleteWithPhotos } from '../photos/photo-service';
+import { deleteStoredPhotoObjects, deleteWithPhotos } from '../photos/photo-service';
+import { reminderTriggerService } from '../reminders/trigger-service';
 import { vehiclePeople } from '../roles/routes';
+import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
+import { DEFAULT_CURRENCY } from '../settings/repository';
 import { photoRoutes } from './photo-routes';
 
 const routes = new Hono();
@@ -67,9 +86,11 @@ const routes = new Hono();
 interface SharedAccess {
   level: string;
   sharedBy: string;
-  seesFinancials: boolean;
-  writesTrips: boolean;
   shareId?: string;
+}
+
+function vehicleRules(c: Context, vehicleId: string) {
+  return requestResolver(c).packedRulesFor({ kind: 'vehicle', vehicleId });
 }
 
 const VIN_PATTERN = new RegExp(
@@ -145,6 +166,35 @@ const baseVehicleSchema = createInsertSchema(vehiclesTable, {
   catalogModelId: z.string().refine(isCatalogModel, 'Unknown catalogue model').nullish(),
 });
 
+const ARCHIVE_FIELDS = {
+  archivedAt: true,
+  soldAt: true,
+  salePrice: true,
+  archiveNote: true,
+} as const;
+
+export const archiveVehicleSchema = z
+  .object({
+    soldAt: dateInput.nullish(),
+    salePrice: boundedDollarsToCents(
+      'Sale price',
+      CONFIG.validation.vehicle.maxPurchasePrice,
+      (n) => n.min(0, 'Sale price cannot be negative')
+    ).nullish(),
+    note: z
+      .string()
+      .trim()
+      .max(
+        CONFIG.validation.vehicle.archiveNoteMaxLength,
+        `Note must be ${CONFIG.validation.vehicle.archiveNoteMaxLength} characters or less`
+      )
+      .nullish(),
+  })
+  .refine((sale) => sale.salePrice == null || sale.soldAt != null, {
+    message: 'Add the sale date to record a sale price',
+    path: ['soldAt'],
+  });
+
 const createVehicleSchema = baseVehicleSchema
   .omit({
     id: true,
@@ -152,6 +202,7 @@ const createVehicleSchema = baseVehicleSchema
     createdAt: true,
     updatedAt: true,
     unitPreferences: true,
+    ...ARCHIVE_FIELDS,
   })
   .extend({
     unitPreferences: unitPreferencesSchema.optional(),
@@ -164,6 +215,7 @@ export const updateVehicleSchema = baseVehicleSchema
     createdAt: true,
     updatedAt: true,
     unitPreferences: true,
+    ...ARCHIVE_FIELDS,
   })
   .extend({
     unitPreferences: partialUnitPreferencesSchema.optional(),
@@ -174,6 +226,7 @@ export const updateVehicleSchema = baseVehicleSchema
     purchasePrice: baseVehicleSchema.shape.purchasePrice.nullish(),
     purchaseDate: baseVehicleSchema.shape.purchaseDate.nullish(),
     confirmUnitChange: z.boolean().optional(),
+    expectedUpdatedAt: expectedUpdatedAtSchema,
   })
   .partial();
 
@@ -281,82 +334,120 @@ const timeZoneSchema = z.string().max(64).refine(isValidTimeZone, 'Unknown time 
 
 const listVehiclesQuerySchema = z.object({
   include: z.enum(['shared']).optional(),
+  archived: z.enum(['include']).optional(),
   timeZone: timeZoneSchema,
 });
-routes.get('/', zValidator('query', listVehiclesQuerySchema), authorize(ownAccount), async (c) => {
-  const user = c.get('user');
-  const { include, timeZone } = c.req.valid('query');
+const byCreatedThenInserted = (a: LoadedCar, b: LoadedCar): number =>
+  (a.vehicle.createdAt?.getTime() ?? 0) - (b.vehicle.createdAt?.getTime() ?? 0) ||
+  (a.insertionOrder < b.insertionOrder ? -1 : a.insertionOrder > b.insertionOrder ? 1 : 0);
 
-  const userVehicles = await repos().vehicles.findByUserId(user.id);
-  const ownerOf = new Map(userVehicles.map((v) => [v.id, v.userId]));
+routes.get(
+  '/',
+  zValidator('query', listVehiclesQuerySchema),
+  authorize(ownAccountWithCars),
+  async (c) => {
+    const user = c.get('user');
+    const { include, archived, timeZone } = c.req.valid('query');
 
-  let sharedRows: Array<
-    (typeof userVehicles)[number] & {
-      sharedAccess: SharedAccess;
+    const listed = (v: Vehicle) => archived === 'include' || v.archivedAt == null;
+    const checked = readableCarsAtCheck(c)?.filter((car) => listed(car.vehicle));
+    const financed = checked
+      ? await repos().financing.findForVehiclesWithBalance(
+          checked.map((car) => car.vehicle.id),
+          timeZone
+        )
+      : null;
+    const withFinancing = (v: Vehicle): VehicleWithFinancing => ({
+      ...v,
+      financing: financed?.get(v.id)?.financing,
+    });
+    const checkedCars = (keep: (v: Vehicle) => boolean) =>
+      [...(checked ?? [])]
+        .sort(byCreatedThenInserted)
+        .map((car) => car.vehicle)
+        .filter(keep)
+        .map(withFinancing);
+    const userVehicles = checked
+      ? checkedCars((v) => v.userId === user.id)
+      : (await repos().vehicles.findByUserId(user.id)).filter(listed);
+    const ownerOf = new Map(userVehicles.map((v) => [v.id, v.userId]));
+
+    let sharedRows: Array<
+      (typeof userVehicles)[number] & {
+        sharedAccess: SharedAccess;
+      }
+    > = [];
+    if (include === 'shared') {
+      const grants = await repos().vehicleShares.findAcceptedAccessForUser(user.id);
+      if (grants.length > 0) {
+        const byVehicleId = new Map(grants.map((g) => [g.vehicleId, g]));
+        const resolver = await loadResolver(c, vehicleResources(byVehicleId.keys()));
+        const candidates = checked
+          ? checkedCars((v) => v.userId !== user.id && byVehicleId.has(v.id))
+          : (await repos().vehicles.findByIds([...byVehicleId.keys()])).filter(listed);
+        const sharedVehicles = candidates.filter(
+          (v) => resolver.can('vehicle.read', { kind: 'vehicle', vehicleId: v.id }).allow
+        );
+        for (const v of sharedVehicles) ownerOf.set(v.id, v.userId);
+        sharedRows = await Promise.all(
+          sharedVehicles.map(async (v) => {
+            const g = byVehicleId.get(v.id);
+            const access = await vehicleAccess(c, v.id);
+            const financial = seesFinancials(access);
+            return {
+              ...(financial ? v : sharedVehicleView(v)),
+              sharedAccess: {
+                level: g?.level ?? 'viewer',
+                sharedBy: g?.ownerName ?? 'Unknown',
+              },
+            };
+          })
+        );
+      }
     }
-  > = [];
-  if (include === 'shared') {
-    const grants = await repos().vehicleShares.findAcceptedAccessForUser(user.id);
-    if (grants.length > 0) {
-      const byVehicleId = new Map(grants.map((g) => [g.vehicleId, g]));
-      const resolver = await loadResolver(c, vehicleResources(byVehicleId.keys()));
-      const sharedVehicles = (await repos().vehicles.findByIds([...byVehicleId.keys()])).filter(
-        (v) => resolver.can('vehicle.read', { kind: 'vehicle', vehicleId: v.id }).allow
-      );
-      for (const v of sharedVehicles) ownerOf.set(v.id, v.userId);
-      sharedRows = await Promise.all(
-        sharedVehicles.map(async (v) => {
-          const g = byVehicleId.get(v.id);
-          const access = await resolveVehicleAccess(v.id, user.id);
-          const financial = access !== null && seesFinancials(access);
-          return {
-            ...(financial ? v : sharedVehicleView(v)),
-            sharedAccess: {
-              level: g?.level ?? 'viewer',
-              sharedBy: g?.ownerName ?? 'Unknown',
-              seesFinancials: financial,
-              writesTrips: resolver.can('vehicle.trip.write', { kind: 'vehicle', vehicleId: v.id })
-                .allow,
-            },
-          };
-        })
-      );
-    }
-  }
 
-  const allVehicles = [...userVehicles, ...sharedRows];
+    const allVehicles = [...userVehicles, ...sharedRows];
 
-  const financingIds = allVehicles
-    .map((v) => v.financing?.id)
-    .filter((id): id is string => id !== undefined);
-  const balances = await repos().financing.computeBalances(financingIds, timeZone);
+    const financingIds = allVehicles
+      .map((v) => v.financing?.id)
+      .filter((id): id is string => id !== undefined);
+    const balances = financed
+      ? new Map([...financed.values()].map(({ financing, balance }) => [financing.id, balance]))
+      : await repos().financing.computeBalances(financingIds, timeZone);
 
-  const enrichedVehicles = allVehicles.map((v) => {
-    if (v.financing) {
-      const computedBalance = balances.get(v.financing.id) ?? 0;
-      return { ...v, financing: withComputedBalance(v.financing, computedBalance) };
-    }
-    return v;
-  });
+    const enrichedVehicles = allVehicles.map((v) => {
+      if (v.financing) {
+        const computedBalance = balances.get(v.financing.id) ?? 0;
+        return { ...v, financing: withComputedBalance(v.financing, computedBalance) };
+      }
+      return v;
+    });
 
-  const currencyOf = await repos().preferences.currencies(ownerOf.values());
-  await loadResolver(c, vehicleResources(allVehicles.map((v) => v.id)));
-  const apiVehicles = enrichedVehicles.map((v) => {
-    const ownerCurrency = currencyOf(ownerOf.get(v.id) ?? '');
-    return {
-      ...vehicleRowToApi(v, minorUnitScale(ownerCurrency)),
-      ownerCurrency,
-      carShare: carShareAccess(c, v.id, v.carShareEnabled),
+    const checkedCurrency = new Map(
+      (checked ?? []).map((car) => [car.vehicle.userId, car.ownerCurrency ?? DEFAULT_CURRENCY])
+    );
+    const currencyOf = checked
+      ? (ownerId: string) => checkedCurrency.get(ownerId) ?? DEFAULT_CURRENCY
+      : await repos().preferences.currencies(ownerOf.values());
+    await loadResolver(c, vehicleResources(allVehicles.map((v) => v.id)));
+    const apiVehicles = enrichedVehicles.map((v) => {
+      const ownerCurrency = currencyOf(ownerOf.get(v.id) ?? '');
+      return {
+        ...vehicleRowToApi(v, minorUnitScale(ownerCurrency)),
+        ownerCurrency,
+        carShare: carShareAccess(c, v.id, v.carShareEnabled),
+        rules: vehicleRules(c, v.id),
+      };
+    });
+    const response: ApiResponse<typeof apiVehicles> = {
+      success: true,
+      data: apiVehicles,
+      message: `Found ${apiVehicles.length} vehicle${apiVehicles.length !== 1 ? 's' : ''}`,
     };
-  });
-  const response: ApiResponse<typeof apiVehicles> = {
-    success: true,
-    data: apiVehicles,
-    message: `Found ${apiVehicles.length} vehicle${apiVehicles.length !== 1 ? 's' : ''}`,
-  };
 
-  return c.json(response);
-});
+    return c.json(response);
+  }
+);
 
 routes.post('/', zValidator('json', createVehicleSchema), authorize(ownAccount), async (c) => {
   const user = c.get('user');
@@ -369,19 +460,17 @@ routes.post('/', zValidator('json', createVehicleSchema), authorize(ownAccount),
 
   let { unitPreferences } = vehicleData;
   if (!unitPreferences) {
-    const userSettings = await repos().preferences.getOrCreate(user.id);
+    const userSettings = preferencesAtCheck(c) ?? (await repos().preferences.getOrCreate(user.id));
     unitPreferences = userSettings.unitPreferences;
   }
 
-  const ownerCurrency = (await repos().preferences.currencies([user.id]))(user.id);
+  const seenCurrency = currencyAtCheck(c, user.id);
+  const ownerCurrency = seenCurrency ?? (await repos().preferences.currencies([user.id]))(user.id);
   const scale = minorUnitScale(ownerCurrency);
-  const createdVehicle = await repos().preferences.writeAtScale(user.id, scale, () =>
-    repos().vehicles.create({
-      ...vehicleFromApi(vehicleData, scale),
-      unitPreferences,
-      userId: user.id,
-    })
-  );
+  const row = { ...vehicleFromApi(vehicleData, scale), unitPreferences, userId: user.id };
+  const createdVehicle =
+    (seenCurrency && (await repos().vehicles.createIfCurrency(row, seenCurrency))) ||
+    (await repos().preferences.writeAtScale(user.id, scale, () => repos().vehicles.create(row)));
 
   const response: ApiResponse<typeof createdVehicle & { ownerCurrency: string }> = {
     success: true,
@@ -402,8 +491,14 @@ routes.get(
     const { id } = c.req.valid('param');
     const { timeZone } = c.req.valid('query');
 
-    const access = await requireVehicleAccess(id, user.id, 'read');
-    const vehicle = (await repos().vehicles.findByIds([id]))[0] ?? null;
+    const access = await vehicleAccess(c, id);
+    const car = carAtCheck(c, id);
+    const withBalance = car
+      ? await repos().financing.findForVehicleWithBalance(id, timeZone)
+      : undefined;
+    const vehicle = car
+      ? { ...car.vehicle, financing: withBalance?.financing }
+      : ((await repos().vehicles.findByIds([id]))[0] ?? null);
 
     if (!vehicle) {
       throw new NotFoundError('Vehicle');
@@ -416,11 +511,6 @@ routes.get(
       sharedAccess = {
         level: grant?.level ?? 'viewer',
         sharedBy: grant?.ownerName ?? 'Unknown',
-        seesFinancials: seesFinancials(access),
-        writesTrips: requestResolver(c).can('vehicle.trip.write', {
-          kind: 'vehicle',
-          vehicleId: id,
-        }).allow,
         shareId: grant?.shareId,
       };
     }
@@ -433,10 +523,9 @@ routes.get(
       sharedAccess?: SharedAccess;
     } = seesFinancials(access) ? vehicle : sharedVehicleView(vehicle);
     if (responseData.financing) {
-      const computedBalance = await repos().financing.computeBalance(
-        responseData.financing.id,
-        timeZone
-      );
+      const computedBalance =
+        withBalance?.balance ??
+        (await repos().financing.computeBalance(responseData.financing.id, timeZone));
       responseData = {
         ...responseData,
         financing: withComputedBalance(responseData.financing, computedBalance),
@@ -446,17 +535,16 @@ routes.get(
       responseData = { ...responseData, sharedAccess };
     }
     const carShare = carShareAccess(c, id, vehicle.carShareEnabled);
-    const managesSharing = requestResolver(c).can('vehicle.share.manage', {
-      kind: 'vehicle',
-      vehicleId: id,
-    }).allow;
+    const rules = vehicleRules(c, id);
 
-    const ownerCurrency = (await repos().preferences.currencies([vehicle.userId]))(vehicle.userId);
+    const ownerCurrency = car
+      ? (car.ownerCurrency ?? DEFAULT_CURRENCY)
+      : (await repos().preferences.currencies([vehicle.userId]))(vehicle.userId);
     const response: ApiResponse<
       typeof responseData & {
         carShare: typeof carShare;
         ownerCurrency: string;
-        managesSharing: boolean;
+        rules: typeof rules;
       }
     > = {
       success: true,
@@ -464,7 +552,7 @@ routes.get(
         ...withoutOwnerIds(c, vehicleRowToApi(responseData, minorUnitScale(ownerCurrency))),
         ownerCurrency,
         carShare,
-        managesSharing,
+        rules,
       },
     };
 
@@ -478,15 +566,17 @@ routes.put(
   zValidator('json', updateVehicleSchema),
   authorize(vehicleParam('id')),
   async (c) => {
-    const user = c.get('user');
     const { id } = c.req.valid('param');
-    const updateData = c.req.valid('json');
+    const { expectedUpdatedAt, ...updateData } = c.req.valid('json');
 
     const existingVehicle = (await repos().vehicles.findByIds([id]))[0] ?? null;
     if (!existingVehicle) {
       throw new NotFoundError('Vehicle');
     }
-    const access = await requireVehicleAccess(id, user.id, 'read');
+    if (expectedUpdatedAt && expectedUpdatedAt.getTime() !== existingVehicle.updatedAt?.getTime()) {
+      throw new VehicleChangedError(existingVehicle.updatedAt);
+    }
+    const access = await vehicleAccess(c, id);
     if (
       !seesFinancials(access) &&
       (updateData.purchasePrice !== undefined || updateData.vin !== undefined)
@@ -513,11 +603,15 @@ routes.put(
     const ownerCurrency = (await repos().preferences.currencies([ownerId]))(ownerId);
     const scale = minorUnitScale(ownerCurrency);
     const updatedVehicle = await repos().preferences.writeAtScale(ownerId, scale, () =>
-      repos().vehicles.update(id, {
-        ...vehicleFromApi(restUpdateData, scale),
-        ...(mergedUnitPreferences && { unitPreferences: mergedUnitPreferences }),
-        ...(renamedWithoutCatalogModel(existingVehicle, updateData) && { catalogModelId: null }),
-      })
+      repos().vehicles.updateChecked(
+        id,
+        {
+          ...vehicleFromApi(restUpdateData, scale),
+          ...(mergedUnitPreferences && { unitPreferences: mergedUnitPreferences }),
+          ...(renamedWithoutCatalogModel(existingVehicle, updateData) && { catalogModelId: null }),
+        },
+        { seen: existingVehicle.updatedAt, expected: expectedUpdatedAt }
+      )
     );
 
     return c.json({
@@ -578,6 +672,20 @@ routes.delete(
     const user = c.get('user');
     const { id } = c.req.valid('param');
 
+    const deleted = await repos().vehicles.deleteInOneStatement(id, user.id);
+    if (deleted) {
+      await deleteStoredPhotoObjects(deleted.refs, user.id);
+      try {
+        await repos().vehicles.cleanUpAfterDeleteInOneStatement(id, user.id, deleted);
+      } catch (error) {
+        logger.error('Post-delete vehicle cleanup failed (vehicle already deleted)', {
+          vehicleId: id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      return c.json({ success: true, message: 'Vehicle deleted successfully' });
+    }
+
     // Photos have no FK: the vehicle cascade would orphan them, so delete them before the row goes.
     const splitGroupIds = await splitGroupIdsForVehicle(id, user.id);
     await deleteWithPhotos(
@@ -629,6 +737,60 @@ const statsQuerySchema = z.object({
   period: z.enum(['7d', '30d', '90d', '1y', 'all']).optional().default('all'),
 });
 
+function archivedResponse(c: Context, vehicle: Vehicle | null, ownerCurrency: string) {
+  if (!vehicle) throw new NotFoundError('Vehicle');
+  return c.json({
+    success: true,
+    data: { ...vehicleRowToApi(vehicle, minorUnitScale(ownerCurrency)), ownerCurrency },
+  });
+}
+
+routes.put(
+  '/:id/archive',
+  zValidator('param', commonSchemas.idParam),
+  zValidator('json', archiveVehicleSchema),
+  authorize(vehicleParam('id')),
+  async (c) => {
+    const user = c.get('user');
+    const { id } = c.req.valid('param');
+    const { soldAt, salePrice, note } = c.req.valid('json');
+    const currency =
+      currencyAtCheck(c, user.id) ?? (await repos().preferences.currencies([user.id]))(user.id);
+    const sale = vehicleFromApi(
+      { soldAt: soldAt ?? null, salePrice: salePrice ?? null },
+      minorUnitScale(currency)
+    );
+    const archived = await repos().vehicles.archiveIfCurrency(
+      id,
+      user.id,
+      { ...sale, archiveNote: note || null },
+      currency
+    );
+    if (!archived && carAtCheck(c, id)) {
+      throw new ConflictError(
+        'The currency changed while this was being saved. Reload and try again'
+      );
+    }
+    return archivedResponse(c, archived, currency);
+  }
+);
+
+routes.delete(
+  '/:id/archive',
+  zValidator('param', commonSchemas.idParam),
+  authorize(vehicleParam('id')),
+  async (c) => {
+    const user = c.get('user');
+    const { id } = c.req.valid('param');
+    const restored = await repos().vehicles.unarchive(id, user.id);
+    if (!restored && carAtCheck(c, id)) throw new ConflictError('This car is not archived');
+    if (restored) await reminderTriggerService.skipMissedWhileArchived(id);
+    const currency =
+      currencyAtCheck(c, user.id) ?? (await repos().preferences.currencies([user.id]))(user.id);
+    return archivedResponse(c, restored, currency);
+  }
+);
+
 routes.get(
   '/:id/stats',
   zValidator('param', commonSchemas.idParam),
@@ -638,7 +800,8 @@ routes.get(
     const { id } = c.req.valid('param');
     const { period } = c.req.valid('query');
 
-    const vehicle = (await repos().vehicles.findByIds([id]))[0] ?? null;
+    const vehicle =
+      carAtCheck(c, id)?.vehicle ?? (await repos().vehicles.findByIds([id]))[0] ?? null;
     if (!vehicle) {
       throw new NotFoundError('Vehicle');
     }
@@ -667,7 +830,7 @@ routes.get(
     );
 
     const currentOdometer = await repos().odometer.getCurrentOdometer(id, ownerId);
-    const { major, majorOrNull } = toMajor(await repos().preferences.moneyScale(ownerId));
+    const { major, majorOrNull } = toMajor(await moneyScaleAtCheck(c, ownerId, id));
 
     return c.json({
       success: true,

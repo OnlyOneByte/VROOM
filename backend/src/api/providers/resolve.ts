@@ -3,18 +3,16 @@ import { appContext } from '../../app-context';
 import { firstRow } from '../../db/first-row';
 import { type UserProvider, userPreferences, userProviders } from '../../db/schema';
 import { NoProviderError } from '../../errors';
-import type { DefaultProviderCapability } from '../../types';
 import { builtinVisionRow, LOCAL_OCR_PROVIDER_ID, localOcrEnabled } from './domains/vlm/registry';
+import {
+  DEFAULT_PROVIDER_CAPABILITIES,
+  type DefaultProviderCapability,
+  PROVIDER_KINDS,
+} from './kinds';
 
-export const CAPABILITY_DOMAIN: Record<DefaultProviderCapability, string> = {
-  'ai.llm': 'llm',
-  'ai.vision': 'vlm',
-};
-
-const NO_PROVIDER_MESSAGE: Record<DefaultProviderCapability, string> = {
-  'ai.llm': 'No assistant (LLM) provider is configured. Add one in Settings to use the assistant.',
-  'ai.vision': 'No receipt-scanning provider is configured. Add one in Settings to scan receipts.',
-};
+export const CAPABILITY_DOMAIN = Object.fromEntries(
+  DEFAULT_PROVIDER_CAPABILITIES.map((capability) => [capability, PROVIDER_KINDS[capability].domain])
+) as Record<DefaultProviderCapability, string>;
 
 export async function resolveProvider(
   userId: string,
@@ -42,5 +40,5 @@ export async function resolveProvider(
   const chosen = rows.find((row) => row.id === defaultId) ?? rows[0];
   if (chosen) return chosen;
   if (builtin) return builtinVisionRow(userId);
-  throw new NoProviderError(capability, NO_PROVIDER_MESSAGE[capability]);
+  throw new NoProviderError(capability, PROVIDER_KINDS[capability].noProviderMessage);
 }

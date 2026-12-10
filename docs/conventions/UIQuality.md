@@ -79,13 +79,18 @@ Tailwind's 4px scale is the only spacing scale. Match the neighbours; don't inve
 
 ## Typography
 
-VROOM uses the system font stack (no web fonts), so it is fast offline. Hierarchy comes from
-size and weight, not from new families or colours.
+VROOM ships two self-hosted fonts, so it needs no font service and works offline. Hanken Grotesk
+(`--font-ui`) is the body face. Barlow Condensed (`--font-fig`, bold only) is for figures, page
+titles and the wordmark. Both files live in `frontend/static/fonts/` and are declared in
+`frontend/src/lib/theme/fonts.css`, with metric-matched fallbacks so text doesn't shift while
+they load. Don't add another family. Hierarchy comes from size and weight, not from new families
+or colours.
 
 | Role | Classes |
 |---|---|
 | Hero figure (one per screen, via `HeroFigure`) | `text-4xl font-bold tracking-tight tabular-nums`, `lg:text-5xl` |
-| Page title (`<h1>`, via `PageHeader`) | `text-3xl font-bold tracking-tight` |
+| Page title, top-level page (`PageHeader variant="display"`) | display face, `text-4xl font-bold leading-none uppercase`, `lg:text-5xl` |
+| Page title, form or sub-page (`PageHeader`, default) | `text-3xl font-bold tracking-tight` |
 | Page description | `text-muted-foreground` (base size) |
 | Card title | `Card.Title` as-is (base size, `font-semibold`) |
 | Section title outside a card | `text-lg font-semibold` |
@@ -96,17 +101,35 @@ size and weight, not from new families or colours.
 
 - One `<h1>` per page, rendered by `PageHeader`. Don't hand-roll one, and don't put an icon in
   it — icons belong on cards and nav, not the page title.
+- **Which title style.** A top-level page, one you reach from the nav (Dashboard, Expenses,
+  Garage, a car, Analytics, Reminders, Insurance, Trips, Assistant, Settings, Admin),
+  uses `variant="display"`: it carries the brand. A form or a sub-page (add or edit anything,
+  and every Settings section: Account, Look and units, Your data, Connections, AI helpers,
+  Backups and storage) uses the default, through `SettingsPageHeader`.
+  `page-title-style.test.ts` checks both lists.
+- **Settings is a hub.** `/settings` lists the sections with a one-line summary of each, and
+  every section is its own route under `/settings/<section>`. From `lg` the list stays on the
+  left beside the open section; below `lg` the hub is the list and a section has a back button.
+  The search above the list finds any setting by name or synonym
+  (`settings-search-index.ts`); a new setting gets an entry there and an `id` to land on.
+- **Title by noun.** The title names the page ("Garage", "Analytics"). Counts and the current tab
+  go in the description or the tabs, never in the `h1`.
+- **No label above the title.** `PageHeader` has no eyebrow. Put what an eyebrow would say
+  ("Last updated…", the car and date of an entry) in the description.
+- **One name per car.** Use `getVehicleDisplayName` (the nickname, or year, make and model) for
+  the name and `getVehicleMetaName` for the year/make/model line under a nicknamed car. Don't
+  build either by hand.
 - Headings go in order (`h1` → `h2` → `h3`); pick the level by structure, the size by the table.
 - Nothing smaller than `text-xs`, and nothing a user must act on at `text-xs`.
 - Numbers in columns use `tabular-nums` so they line up.
 
 ## Colour and theme tokens
 
-VROOM ships the C3 palette in light and dark with four accents. Their ids (used by the
+VROOM ships one palette in light and dark with four accents. Their ids (used by the
 `themePreference` setting) are `default` (labelled Amber), `vermilion`, `electric` and
-`racing-green`. An accent changes only `--accent`, `--accent-ink` and `--needle`. Ids from before
-C3 still resolve: `canonicalThemeId()` in `frontend/src/lib/theme/theme-ids.ts` maps the 11 old
-families onto the four accents. The token table and the role of each token live in
+`racing-green`. An accent changes only `--accent`, `--accent-ink` and `--needle`. Ids of the older
+themes still resolve: `canonicalThemeId()` in `frontend/src/lib/theme/theme-ids.ts` maps each old
+theme family onto one of the four accents. The token table and the role of each token live in
 `DesignSystem.md` → *Design tokens*.
 
 - **Only tokens.** `bg-*`/`text-*`/`border-*` from the token set. No hex, `rgb()`, `gray-*`,
@@ -143,7 +166,9 @@ families onto the four accents. The token table and the role of each token live 
   chart and badge.
 - **Cost buckets have fixed tokens:** ownership `chart-3`, fuel and charging `chart-1`, upkeep
   `chart-2`, from `COST_BUCKET_COLOR_TOKENS` and `costBucket()` (`utils/cost-bucket`), so a split
-  bar, a vehicle split and Analytics agree. Ownership is every `financial` expense.
+  bar, a vehicle split and Analytics agree. Ownership is every `financial` and `regulatory`
+  expense; `backend/src/shared-cost-groups.json` is the one table every grouping is tested
+  against.
 - **Row icons are neutral** (`bg-muted text-foreground`); a row's category is a word in its meta
   line, not a tint.
 - **A theme is a palette, not a layout.** Theme work changes tokens only. A component never
@@ -208,6 +233,8 @@ The inventory and import paths are in `DesignSystem.md`. The usage rules:
   never covers the last field: pad the form by the bar's height.
 - **One save model per page.** Settings that apply instantly need no Save button; when a page
   needs one, it shows only while something is unsaved and is never fixed from `lg` up.
+- **One control per setting.** When a value can be set in two places, one of them is read-only
+  and says where to change it. Within one sheet, every field saves the same way.
 
 ### Cards
 - A card is one topic: title, optional description, content, optional footer action.
@@ -232,6 +259,10 @@ The inventory and import paths are in `DesignSystem.md`. The usage rules:
 - Every chart can be read without seeing it: the wrappers give the plot a `role="img"` summary
   (range, highest, lowest), one tab stop where the arrow keys step through the buckets with the
   tooltip text read out, and a Chart/Table toggle whose table uses the tooltip's formatters.
+  A single-value gauge (`Dial`) needs only a label that gives its value and its range ("on a
+  0 to 80¢ scale"). `e2e/chart-a11y-inventory.spec.ts` guards this rule: it opens every chart
+  view and fails if a chart card or gauge misses any of it. A new chart view goes in its `VIEWS`
+  list.
 - Every chart card carries one plain-language insight sentence under the chart ("Highest:
   August, $812"). Cost charts default to running costs, with ownership as a toggle or a separate
   series.
@@ -240,12 +271,15 @@ The inventory and import paths are in `DesignSystem.md`. The usage rules:
 
 ### Dialogs, sheets and toasts
 - `Dialog` for short focused tasks; anything longer than one phone screen becomes a page.
+- A dialog does one job. It doesn't repeat a list the page behind it already shows; it links to it.
 - Destructive confirms use `common/ConfirmDialog.svelte`, which names what will be deleted and
   its cascade. Native `confirm()`/`alert()` are banned (`no-native-dialogs.test.ts`).
 - Dialogs trap focus, close on Escape, return focus to the trigger, and have a visible title.
 - A dialog never grows past the viewport: the base `DialogContent` caps its height at the dynamic
   viewport and scrolls inside. Its primary action stays reachable at 200% zoom and on a landscape
-  phone.
+  phone: when the body can scroll, pin the action row with
+  `sticky -bottom-6 -mx-6 -mb-6 bg-surface px-6 pt-3 pb-6`, as Share year, Back up now and
+  Payment planner do.
 - Toasts (`appStore.addNotification`) confirm an action or report a failure. They are never the
   only place important information appears, and an error toast says what to do next.
 
@@ -266,6 +300,8 @@ Every view that loads or mutates data handles all of these:
    Add vehicle as its action (`/trips` is the reference). Don't render zero-value stat tiles,
    filters or charts over no data. While an empty state shows its action, the page shows no second
    button for the same action under another label.
+   Inside a settings page, an empty section is one muted line, not a full `EmptyState` card.
+   Sections that can't have content in the current mode are hidden.
 3. **Error** — a visible, recoverable message, never a silent `catch {}` that leaves the user on
    a spinner. `handleErrorWithNotification` is the shared path: it toasts via
    `appStore.addNotification` and logs to console only under `import.meta.env.DEV`. Where the view
@@ -274,8 +310,9 @@ Every view that loads or mutates data handles all of these:
    also toast it; log it with `logLoadFailure`. Toasts are for the result of an action the user
    took and for background work with no place on screen.
    That inline error is `common/LoadErrorCard.svelte` (`compact` inside dialogs and cards): it owns
-   the alert role, the busy Retry and where focus goes after a retry. Don't hand-write a
-   `CircleAlert` + Retry block; `load-error-card-adoption.test.ts` guards this.
+   the alert role, the busy Retry and where focus goes after a retry. Don't hand-write an error
+   and a Retry or Try again button; `no-hand-written-load-error.test.ts` guards this, and lists
+   the load errors still to convert.
    A card that loads several sections shows one `LoadErrorCard` for all of them, whose Retry
    reloads only the sections that failed, so the card keeps one primary action (the policy card
    lifts `loadError` from its documents and claims sections).
@@ -337,13 +374,18 @@ verify by hand:
   a custom control shows the same ring. On a tinted surface where `ring-ring/50` falls below 3:1
   (a tag chip's remove button), use `focus-visible:ring-[3px] focus-visible:ring-foreground`, as
   busy buttons do. Focus moves into a dialog on open and back on close, and
-  after a failed submit it moves to the first invalid field (see *Forms*).
+  after a failed submit it moves to the first invalid field (see *Forms*). In forced colors the
+  ring (a box-shadow) disappears, so `app.css` draws every `:focus-visible` as a 2px `Highlight`
+  outline instead; don't override it.
 - **Colour is never the only signal** — see *Colour and theme tokens* for contrast.
 - **Semantics.** Lists are lists, tables are `Table`, headings are headings. Updates that matter
   use one live role, never two on the same element: sync status is `role="status"`, and form
   errors are `FormFieldError`, which is `role="alert"` with no `aria-live`. The alert announces
   an error once as it appears, including errors no field points to with `aria-describedby`.
 - **Zoom.** Layout survives 200% browser zoom without clipping.
+- **Forced colors.** State never depends on a background or shadow alone. Selected, checked and
+  on states also show a border, outline or glyph, and buttons, dialogs and sheets keep a visible
+  edge in `forced-colors: active`.
 
 ## Mobile-first (this is a PWA)
 

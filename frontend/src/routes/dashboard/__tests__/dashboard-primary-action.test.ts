@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/svelte';
 import type { Vehicle } from '#lib/types/index.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 
-vi.mock('$app/navigation', () => ({ goto: vi.fn(() => Promise.resolve()) }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn(() => Promise.resolve()), snapshot: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 
 vi.mock('#lib/components/charts/index.ts', () => ({ AppBarChart: () => {} }));
@@ -13,7 +13,6 @@ const getVehicles = vi.fn();
 vi.mock('#lib/services/vehicle-api.ts', () => ({
 	vehicleApi: {
 		getVehicles: (...args: unknown[]) => getVehicles(...args),
-		getAllVehiclePhotos: () => Promise.resolve({}),
 		getPhotoThumbnailUrl: () => ''
 	}
 }));
@@ -81,8 +80,9 @@ describe('dashboard primary action', () => {
 		render(Page);
 
 		await screen.findByRole('heading', { name: 'Add your first vehicle' });
-		expect(controls('Add vehicle')).toHaveLength(1);
-		expect(controls('Add vehicle')[0]).toHaveAttribute('href', '/vehicles/new');
+		expect(controls('Add a vehicle')).toHaveLength(1);
+		expect(controls('Add a vehicle')[0]).toHaveAttribute('href', '/vehicles/new');
+		expect(controls('Add vehicle')).toHaveLength(0);
 		expect(controls('Log fill-up')).toHaveLength(0);
 	});
 

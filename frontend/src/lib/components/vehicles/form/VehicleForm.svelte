@@ -2,22 +2,15 @@
 	import { focusFirstProblem } from '#lib/utils/focus.ts';
 	import { onMount, untrack } from 'svelte';
 	import { goto, refreshAll } from '$app/navigation';
+	import { keepDraftOnBack, keepEditDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import { resolve } from '$app/paths';
 	import { routes, paramRoutes } from '#lib/routes.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
-	import {
-		ArrowLeft,
-		Car,
-		Trash2,
-		LoaderCircle,
-		Fuel,
-		Zap,
-		Leaf,
-		CircleAlert
-	} from '@lucide/svelte';
+	import { ArrowLeft, Trash2, LoaderCircle, Fuel, Zap, Leaf } from '@lucide/svelte';
 	import Button from '#lib/components/ui/button/button.svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import DatePicker from '#lib/components/common/date-picker.svelte';
 	import Input from '#lib/components/ui/input/input.svelte';
 	import MoneyInput from '#lib/components/common/MoneyInput.svelte';
@@ -27,17 +20,7 @@
 	import * as Collapsible from '#lib/components/ui/collapsible/index.ts';
 	import { FormFieldDescription, FormFieldError } from '#lib/components/ui/form-field/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
-	import { Card, CardContent } from '#lib/components/ui/card/index.ts';
-	import {
-		AlertDialog,
-		AlertDialogAction,
-		AlertDialogCancel,
-		AlertDialogContent,
-		AlertDialogDescription,
-		AlertDialogFooter,
-		AlertDialogHeader,
-		AlertDialogTitle
-	} from '#lib/components/ui/alert-dialog/index.ts';
+	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import FinancingFormSection from './FinancingFormSection.svelte';
 	import CatalogCombobox from './CatalogCombobox.svelte';
 	import {
@@ -65,6 +48,7 @@
 		FinancingPaymentConfig,
 		VehicleFormErrors,
 		FinancingFormErrors,
+		InterestMethod,
 		DistanceUnit,
 		VolumeUnit,
 		ChargeUnit
@@ -76,6 +60,7 @@
 	import {
 		annuityPayment,
 		calculatePayoffDateFromStart,
+		loanPayment,
 		resolveCurrentOdometer
 	} from '#lib/utils/financing-calculations.ts';
 	import FormLayout from '#lib/components/common/form-layout.svelte';
@@ -83,7 +68,7 @@
 	import DemoSaveNote, { DEMO_SAVE_NOTE_ID } from '#lib/components/common/demo-save-note.svelte';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import PageHeader from '#lib/components/common/page-header.svelte';
-	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 
 	interface Props {
@@ -106,6 +91,18 @@
 	let showPayoffConfirm = $state(false);
 	let financingBeingEnded = $state<VehicleFinancing | null>(null);
 	let showUnitChangeConfirm = $state(false);
+	const dialogs = lazyChunk(
+		() => import('./VehicleFormDialogs.svelte'),
+		"Couldn't open the confirmation"
+	);
+	let dialogsMounted = $state(false);
+
+	function openConfirm(show: () => void) {
+		dialogs.open(() => {
+			dialogsMounted = true;
+			show();
+		});
+	}
 	let vehicle = $state<Vehicle | null>(null);
 	let todayReading = $state<number | null>(null);
 	let loadError = $state<string | null>(null);
@@ -209,7 +206,7 @@
 		!isEditMode
 			? 'You can change any of this later.'
 			: vehicleForm.make && vehicleForm.model
-				? vehicleForm.nickname || `${vehicleForm.year} ${vehicleForm.make} ${vehicleForm.model}`
+				? getVehicleDisplayName(vehicleForm)
 				: undefined
 	);
 
@@ -241,10 +238,54 @@
 		dayOfMonth: 1,
 		residualValue: undefined as number | undefined,
 		mileageLimit: undefined as number | undefined,
-		excessMileageFee: undefined as number | undefined
+		excessMileageFee: undefined as number | undefined,
+		interestMethod: 'daily_simple' as InterestMethod,
+		firstPaymentDate: undefined as string | undefined,
+		lenderPayment: undefined as number | undefined
 	});
 
 	let errors = $state<VehicleFormErrors & FinancingFormErrors>({});
+
+	const vehicleDraft = () => ({
+		vehicle: $state.snapshot(vehicleForm),
+		financing: $state.snapshot(financingForm),
+		ownershipType,
+		trackFuel,
+		trackCharging,
+		units: unitsTouched ? { distanceUnit, volumeUnit, chargeUnit } : null,
+		catalogModelId
+	});
+	function applyVehicleDraft(draft: ReturnType<typeof vehicleDraft>) {
+		vehicleForm = draft.vehicle;
+		catalogModelId = draft.catalogModelId;
+		catalogAnchor = { make: draft.vehicle.make, model: draft.vehicle.model };
+		financingForm = draft.financing;
+		ownershipType = draft.ownershipType;
+		trackFuel = draft.trackFuel;
+		trackCharging = draft.trackCharging;
+		if (draft.units) {
+			unitsTouched = true;
+			({ distanceUnit, volumeUnit, chargeUnit } = draft.units);
+		}
+	}
+	const saving = () => isSubmitting;
+	let vehicleLoaded = () => {};
+	if (untrack(() => vehicleId)) {
+		vehicleLoaded = keepEditDraftOnBack({
+			id: 'vehicle-edit-form',
+			version: () => vehicle && `${vehicle.updatedAt}@${vehicle.financing?.updatedAt}`,
+			capture: vehicleDraft,
+			apply: applyVehicleDraft,
+			saving
+		});
+	} else {
+		keepDraftOnBack({
+			id: 'vehicle-form',
+			capture: vehicleDraft,
+			saving,
+			restore: applyVehicleDraft
+		});
+	}
 
 	let amortizationPreview = $state<{
 		monthlyPayment: number;
@@ -281,6 +322,7 @@
 			}
 
 			populateForm();
+			vehicleLoaded();
 		} catch (error) {
 			if (error instanceof ApiError && error.statusCode === 404) {
 				appStore.addNotification({ type: 'error', message: 'That vehicle no longer exists.' });
@@ -315,20 +357,13 @@
 		trackCharging = vehicle.trackCharging;
 
 		if (vehicle.unitPreferences) {
-			distanceUnit = vehicle.unitPreferences.distanceUnit;
-			volumeUnit = vehicle.unitPreferences.volumeUnit;
-			chargeUnit = vehicle.unitPreferences.chargeUnit;
+			({ distanceUnit, volumeUnit, chargeUnit } = vehicle.unitPreferences);
 			unitsTouched = true;
 		}
 
 		if (vehicle.financing?.isActive) {
-			if (vehicle.financing.financingType === 'loan') {
-				ownershipType = 'finance';
-			} else if (vehicle.financing.financingType === 'lease') {
-				ownershipType = 'lease';
-			} else {
-				ownershipType = 'own';
-			}
+			const type = vehicle.financing.financingType;
+			ownershipType = type === 'loan' ? 'finance' : type;
 
 			financingForm = {
 				financingType: vehicle.financing.financingType,
@@ -342,7 +377,12 @@
 				dayOfMonth: vehicle.financing.paymentDayOfMonth || 1,
 				residualValue: vehicle.financing.residualValue,
 				mileageLimit: vehicle.financing.mileageLimit,
-				excessMileageFee: vehicle.financing.excessMileageFee
+				excessMileageFee: vehicle.financing.excessMileageFee,
+				interestMethod: vehicle.financing.interestMethod ?? 'monthly',
+				firstPaymentDate: vehicle.financing.firstPaymentDate
+					? toDateInputValue(vehicle.financing.firstPaymentDate)
+					: undefined,
+				lenderPayment: undefined
 			};
 		}
 	}
@@ -377,7 +417,18 @@
 
 		const principal = financingForm.originalAmount;
 		const numPayments = financingForm.termMonths;
-		const monthlyPayment = annuityPayment(principal, financingForm.apr, numPayments);
+		const { apr, interestMethod, startDate, firstPaymentDate } = financingForm;
+		const monthlyPayment =
+			interestMethod === 'daily_simple'
+				? loanPayment({
+						principal,
+						apr,
+						termMonths: numPayments,
+						interestMethod,
+						startDate,
+						firstPaymentDate
+					})
+				: annuityPayment(principal, apr, numPayments);
 
 		const totalPayments = monthlyPayment * numPayments;
 		const totalInterest = totalPayments - principal;
@@ -400,6 +451,8 @@
 		const type = financingForm.financingType;
 
 		void financingForm.startDate;
+		void financingForm.interestMethod;
+		void financingForm.firstPaymentDate;
 
 		if (ownership === 'finance' && type === 'loan' && amount > 0 && apr >= 0 && term > 0) {
 			calculateAmortization();
@@ -415,9 +468,18 @@
 			saved.financingType !== financingForm.financingType ||
 			saved.originalAmount !== Number(financingForm.originalAmount) ||
 			(saved.apr ?? 0) !== Number(financingForm.apr) ||
-			saved.termMonths !== Number(financingForm.termMonths)
+			saved.termMonths !== Number(financingForm.termMonths) ||
+			(saved.interestMethod ?? 'monthly') !== financingForm.interestMethod ||
+			(financingForm.interestMethod === 'daily_simple' &&
+				(toDateInputValue(saved.startDate) !== financingForm.startDate ||
+					(saved.firstPaymentDate ? toDateInputValue(saved.firstPaymentDate) : undefined) !==
+						financingForm.firstPaymentDate))
 		);
 	});
+
+	let lenderPaymentSet = $derived(
+		financingForm.financingType === 'loan' && Number(financingForm.lenderPayment) > 0
+	);
 
 	let activeFinancingToEnd = $derived(
 		isEditMode && ownershipType === 'own' && vehicle?.financing?.isActive ? vehicle.financing : null
@@ -442,19 +504,15 @@
 	});
 
 	let paymentToSave = $derived(
-		financingForm.financingType === 'loan' && amortizationPreview && loanTermsChanged
-			? amortizationPreview.monthlyPayment
-			: Number(financingForm.paymentAmount)
+		lenderPaymentSet
+			? Number(financingForm.lenderPayment)
+			: financingForm.financingType === 'loan' && amortizationPreview && loanTermsChanged
+				? amortizationPreview.monthlyPayment
+				: Number(financingForm.paymentAmount)
 	);
 
 	$effect(() => {
-		if (ownershipType === 'finance') {
-			financingForm.financingType = 'loan';
-		} else if (ownershipType === 'lease') {
-			financingForm.financingType = 'lease';
-		} else {
-			financingForm.financingType = 'own';
-		}
+		financingForm.financingType = ownershipType === 'finance' ? 'loan' : ownershipType;
 	});
 
 	$effect(() => {
@@ -477,7 +535,7 @@
 		}
 		if (activeFinancingToEnd) {
 			financingBeingEnded = activeFinancingToEnd;
-			showPayoffConfirm = true;
+			openConfirm(() => (showPayoffConfirm = true));
 			return;
 		}
 		await saveVehicle();
@@ -574,6 +632,10 @@
 
 				if (financingForm.financingType === 'loan') {
 					financingData.apr = Number(financingForm.apr);
+					if (financingForm.interestMethod === 'daily_simple' && financingForm.firstPaymentDate) {
+						financingData.interestMethod = 'daily_simple';
+						financingData.firstPaymentDate = dateOnlyToISO(financingForm.firstPaymentDate);
+					}
 				}
 
 				if (financingForm.financingType === 'lease') {
@@ -612,15 +674,11 @@
 					type: 'success',
 					message: 'Vehicle added successfully!'
 				});
-				const isFirstCar = await vehicleApi.getVehicles().then(
-					vehicles => vehicles.length === 1,
-					() => false
-				);
-				goto(resolve(isFirstCar ? routes.dashboard : routes.vehicles));
+				goto(resolve(paramRoutes.vehicle, { id: savedVehicle.id }));
 			}
 		} catch (error) {
 			if (!confirmUnitChange && needsUnitChangeConfirmation(error)) {
-				showUnitChangeConfirm = true;
+				openConfirm(() => (showUnitChangeConfirm = true));
 				return;
 			}
 			if (import.meta.env.DEV) console.error('Error submitting vehicle:', error);
@@ -634,7 +692,7 @@
 	}
 
 	function confirmDelete() {
-		showDeleteConfirm = true;
+		openConfirm(() => (showDeleteConfirm = true));
 	}
 
 	async function handleDelete() {
@@ -677,11 +735,7 @@
 </script>
 
 {#snippet header()}
-	<PageHeader
-		variant="display"
-		title={isEditMode ? 'Edit vehicle' : 'Add a vehicle'}
-		description={headerDescription}
-	>
+	<PageHeader title={isEditMode ? 'Edit vehicle' : 'Add a vehicle'} description={headerDescription}>
 		{#snippet back()}
 			<Button
 				variant="outline"
@@ -732,14 +786,7 @@
 	{:else if loadError}
 		<div class="space-y-8">
 			{@render header()}
-			<div class="rounded-lg border bg-card p-6">
-				<div class="mb-4 flex items-center gap-3 text-destructive">
-					<CircleAlert class="h-5 w-5" />
-					<p class="font-medium">Couldn't load this vehicle</p>
-				</div>
-				<p class="mb-4 text-sm text-muted-foreground">{loadError}</p>
-				<Button size="lg" onclick={loadVehicle}>Retry</Button>
-			</div>
+			<LoadErrorCard title="Couldn't load this vehicle" message={loadError} onRetry={loadVehicle} />
 		</div>
 	{:else}
 		<div class="space-y-8">
@@ -1101,74 +1148,21 @@
 			</FormActionBar>
 		</div>
 
-		<AlertDialog bind:open={showDeleteConfirm}>
-			<AlertDialogContent>
-				<AlertDialogHeader>
-					<AlertDialogTitle>Delete vehicle</AlertDialogTitle>
-					<AlertDialogDescription>
-						Are you sure you want to delete this vehicle? This permanently deletes the vehicle and
-						everything attached to it — all expenses, fuel and charging history, odometer readings,
-						financing details, and uploaded photos. This action cannot be undone.
-					</AlertDialogDescription>
-				</AlertDialogHeader>
-
-				{#if vehicle}
-					<Card class="bg-muted/50">
-						<CardContent class="p-4">
-							<div class="flex items-center gap-3">
-								<div class="p-2 rounded-lg bg-destructive/10 text-destructive">
-									<Car class="h-4 w-4" />
-								</div>
-								<div>
-									<p class="font-medium">
-										{vehicle.nickname || `${vehicle.year} ${vehicle.make} ${vehicle.model}`}
-									</p>
-									<p class="text-sm text-muted-foreground">
-										{vehicle.year}
-										{vehicle.make}
-										{vehicle.model}
-									</p>
-								</div>
-							</div>
-						</CardContent>
-					</Card>
-				{/if}
-
-				<AlertDialogFooter>
-					<AlertDialogCancel disabled={isDeleting}>Cancel</AlertDialogCancel>
-					<AlertDialogAction
-						onclick={handleDelete}
-						disabled={isDeleting}
-						class="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-					>
-						{#if isDeleting}
-							<LoaderCircle class="h-4 w-4 animate-spin mr-2" />
-							Deleting...
-						{:else}
-							<Trash2 class="h-4 w-4 mr-2" />
-							Delete vehicle
-						{/if}
-					</AlertDialogAction>
-				</AlertDialogFooter>
-			</AlertDialogContent>
-		</AlertDialog>
-
-		<ConfirmDialog
-			bind:open={showPayoffConfirm}
-			title={payoffConfirmCopy.title}
-			description={payoffConfirmCopy.description}
-			confirmLabel={payoffConfirmCopy.confirmLabel}
-			destructive={false}
-			onConfirm={payOffAndSave}
-		/>
-
-		<ConfirmDialog
-			bind:open={showUnitChangeConfirm}
-			title="Change units for this vehicle?"
-			description={unitChangeDescription}
-			confirmLabel="Change units"
-			destructive={false}
-			onConfirm={() => saveVehicle(true)}
-		/>
+		{#if dialogsMounted}
+			{#await dialogs.promise then { default: VehicleFormDialogs }}
+				<VehicleFormDialogs
+					{vehicle}
+					{isDeleting}
+					bind:showDeleteConfirm
+					bind:showPayoffConfirm
+					bind:showUnitChangeConfirm
+					{payoffConfirmCopy}
+					{unitChangeDescription}
+					onDelete={handleDelete}
+					onPayOff={payOffAndSave}
+					onChangeUnits={() => saveVehicle(true)}
+				/>
+			{:catch}{/await}
+		{/if}
 	{/if}
 </FormLayout>

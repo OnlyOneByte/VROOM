@@ -6,6 +6,7 @@ import { appStore } from '#lib/stores/app.svelte.ts';
 
 const goto = vi.fn(() => Promise.resolve());
 vi.mock('$app/navigation', () => ({
+	snapshot: vi.fn(),
 	goto,
 	beforeNavigate: vi.fn(),
 	afterNavigate: vi.fn(),
@@ -29,6 +30,7 @@ vi.mock('#lib/services/expense-api.ts', () => ({
 }));
 
 const ExpenseForm = (await import('../ExpenseForm.svelte')).default;
+await (await import('#lib/utils/error-handling.ts')).loadServerMessages();
 
 const localStorageMock = window.localStorage as unknown as {
 	clear: () => void;
@@ -57,6 +59,7 @@ async function fillWithMileageAndSave(mileage: string): Promise<HTMLInputElement
 		}
 	});
 	await vi.waitFor(() => expect(screen.getByDisplayValue('42.50')).toBeTruthy());
+	await fireEvent.click(screen.getByRole('button', { name: /More details/ }));
 	const input = screen.getByLabelText(/Odometer/) as HTMLInputElement;
 	await fireEvent.input(input, { target: { value: mileage } });
 	await fireEvent.click(screen.getByRole('button', { name: /save expense/i }));
@@ -122,11 +125,17 @@ describe('ExpenseForm — when the queue cannot be written, a direct create is c
 	});
 
 	test.each([
-		'Mileage must be greater than 41,010 (from earlier entry)',
-		'Mileage must be less than 50,000 (from later entry)',
-		'Mileage cannot be less than initial mileage'
-	])('an out-of-order refusal (%s) lands on the Mileage field', async message => {
-		createExpense.mockRejectedValue(new ApiError(message, 400));
+		[
+			'Mileage must be greater than 41,010 (from earlier entry)',
+			{ messageCode: 'MILEAGE_NOT_AFTER_EARLIER', values: { before: 41_010 } }
+		],
+		[
+			'Mileage must be less than 50,000 (from later entry)',
+			{ messageCode: 'MILEAGE_NOT_BEFORE_LATER', values: { after: 50_000 } }
+		],
+		['Mileage cannot be less than initial mileage', { messageCode: 'MILEAGE_BELOW_INITIAL' }]
+	])('an out-of-order refusal (%s) lands on the Mileage field', async (message, details) => {
+		createExpense.mockRejectedValue(new ApiError(message.replace(/,/g, ''), 400, details));
 
 		const input = await fillWithMileageAndSave('41005');
 

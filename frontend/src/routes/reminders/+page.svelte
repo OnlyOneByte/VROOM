@@ -1,6 +1,10 @@
 <script lang="ts">
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
+	import { cachedReads, onlineStatus } from '#lib/stores/offline.svelte.ts';
+	import { authStore } from '#lib/stores/auth.svelte.ts';
+	import type { ReminderChanges } from '#lib/utils/sync/reminder-outbox.ts';
+	import CachedDataNotice from '#lib/components/sync/CachedDataNotice.svelte';
 	import { goto } from '$app/navigation';
 	import { Bell, BellRing, RefreshCw, Car, Plus, Check } from '@lucide/svelte';
 	import { reminderApi } from '#lib/services/reminder-api.ts';
@@ -12,7 +16,7 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
-	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { NetworkError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import * as Card from '#lib/components/ui/card/index.ts';
@@ -35,6 +39,9 @@
 	let reminders = $state<ReminderWithVehicles[]>([]);
 	let vehicles = $state<Vehicle[]>([]);
 	let notifications = $state<ReminderNotification[]>([]);
+
+	let cachedSince = $derived(isLoading || loadError ? null : cachedReads.since);
+	onDestroy(cachedReads.show());
 
 	let reminderNames = $derived(new Map(reminders.map(r => [r.reminder.id, r.reminder.name])));
 	let unreadNotifications = $derived(notifications.filter(n => !n.isRead));
@@ -85,6 +92,7 @@
 	async function load() {
 		isLoading = true;
 		loadError = null;
+		cachedReads.reset();
 		try {
 			await fetchAll();
 		} catch (error) {
@@ -142,10 +150,58 @@
 		}
 	}
 
-	async function toggleActive(item: ReminderWithVehicles) {
+	const DEVICE_FULL = "Couldn't save this on the device. Try again when you're online.";
+	type DeviceChange = { kind: 'delete' } | { kind: 'update'; payload: ReminderChanges };
+	const loadOutbox = () => import('#lib/utils/sync/reminder-outbox.ts');
+	let outbox: ReturnType<typeof loadOutbox> | undefined;
+	onMount(() => {
+		outbox = loadOutbox();
+		outbox.catch(() => (outbox = undefined));
+	});
+
+	async function queueOnDevice(item: ReminderWithVehicles, change: DeviceChange) {
+		const owner = authStore.user?.id;
+		const queued =
+			!!owner &&
+			(await (outbox ?? loadOutbox())
+				.then(outbox =>
+					outbox.queueReminder(owner, {
+						...change,
+						reminderId: item.reminder.id,
+						name: item.reminder.name,
+						expectedUpdatedAt: item.reminder.updatedAt
+					})
+				)
+				.catch(() => false));
+		if (queued !== true) appStore.showError(queued || DEVICE_FULL);
+		return queued === true ? 'queued' : 'refused';
+	}
+
+	async function sendOrQueue(
+		item: ReminderWithVehicles,
+		change: DeviceChange,
+		send: () => Promise<unknown>
+	): Promise<'sent' | 'queued' | 'refused'> {
+		if (!onlineStatus.current) return queueOnDevice(item, change);
 		try {
-			await reminderApi.update(item.reminder.id, { isActive: !item.reminder.isActive });
-			await load();
+			await send();
+			return 'sent';
+		} catch (error) {
+			if (!(error instanceof NetworkError)) throw error;
+			return queueOnDevice(item, change);
+		}
+	}
+
+	async function toggleActive(item: ReminderWithVehicles) {
+		const isActive = !item.reminder.isActive;
+		try {
+			const outcome = await sendOrQueue(item, { kind: 'update', payload: { isActive } }, () =>
+				reminderApi.update(item.reminder.id, {
+					isActive,
+					expectedUpdatedAt: item.reminder.updatedAt
+				})
+			);
+			if (outcome === 'sent') await load();
 		} catch (error) {
 			if (import.meta.env.DEV) console.error('Failed to toggle reminder:', error);
 			appStore.showError(
@@ -180,16 +236,22 @@
 	}
 
 	async function performDeleteReminder() {
-		if (!deletingReminder) return;
+		const item = deletingReminder;
+		if (!item) return;
+		let outcome: Awaited<ReturnType<typeof sendOrQueue>>;
 		try {
-			await reminderApi.delete(deletingReminder.reminder.id);
-			appStore.addNotification({ type: 'success', message: 'Reminder deleted' });
-			await load();
+			outcome = await sendOrQueue(item, { kind: 'delete' }, () =>
+				reminderApi.delete(item.reminder.id, item.reminder.updatedAt)
+			);
 		} catch (error) {
 			if (import.meta.env.DEV) console.error('Failed to delete reminder:', error);
 			appStore.showError(`Couldn't delete the reminder. ${userFacingErrorMessage(error)}`);
 			throw error;
 		}
+		if (outcome === 'refused') throw new Error(DEVICE_FULL);
+		if (outcome === 'queued') return;
+		appStore.addNotification({ type: 'success', message: 'Reminder deleted' });
+		await load();
 	}
 
 	let headerDescription = $derived(
@@ -301,6 +363,10 @@
 			</Card.Content>
 		</Card.Root>
 	{/snippet}
+
+	{#if cachedSince !== null}
+		<CachedDataNotice savedAt={cachedSince} onRetry={load} />
+	{/if}
 
 	{#if !isLoading && !loadError && notifications.length > 0 && notificationsFirst}
 		{@render notificationsCard()}

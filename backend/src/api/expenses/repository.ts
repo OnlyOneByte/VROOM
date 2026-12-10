@@ -4,29 +4,43 @@ import {
   asc,
   desc,
   eq,
+  getTableColumns,
   gte,
   inArray,
   isNotNull,
+  isNull,
   lt,
   lte,
   max,
   min,
   ne,
   type SQL,
+  type SQLWrapper,
   sql,
 } from 'drizzle-orm';
-import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
+import { type AsyncAppDatabase, type AsyncHandle, inAsyncTransaction } from '../../db/async-sqlite';
 import {
+  aliasedColumns,
   countNum,
+  decodeAliased,
   formatYearMonth,
+  insertSelectFields,
   jsonArraySome,
+  rawAll,
   sqlFalse,
   sqlTrue,
   sumNum,
 } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
 import type { Expense, NewExpense, SplitMethod } from '../../db/schema';
-import { expenses, odometerEntries, photos, vehicles } from '../../db/schema';
+import {
+  expenses,
+  odometerEntries,
+  photos,
+  userPreferences,
+  users,
+  vehicles,
+} from '../../db/schema';
 import {
   ConflictError,
   DatabaseError,
@@ -35,12 +49,13 @@ import {
   ValidationError,
 } from '../../errors';
 import { zonedCalendar } from '../../utils/analytics-charts';
-import { getPeriodStartDate } from '../../utils/calculations';
+import { getPeriodStartDate, maxOf, minOf } from '../../utils/calculations';
 import { logger } from '../../utils/logger';
 import { clampPagination, type PaginatedResult } from '../../utils/pagination';
 import { BaseRepository } from '../../utils/repository';
 import { zonedDayWindow, zonedMidnight } from '../../utils/time-zone';
-import { FINANCIAL_CATEGORIES, hiddenFinancialsScope } from '../../utils/vehicle-access';
+import { hiddenFinancialsScope } from '../../utils/vehicle-access';
+import type { WithStoredLocation } from '../location/point';
 import { expenseSplitService } from './split-service';
 import { latestOf, nextUpdatedAt, nextUpdatedAtFor } from './updated-at';
 import {
@@ -88,112 +103,107 @@ function assertNotChanged(stored: Date | null, expected: Date | undefined): void
   }
 }
 
-interface Readings {
-  at(tx: AsyncHandle, bound: 'before' | 'after', edge: Date): Promise<Date | null>;
-  bound(tx: AsyncHandle, kind: 'max' | 'min', from: Date, to: Date): Promise<number | null>;
+const NEIGHBOUR_SPAN_SECONDS = 72 * 60 * 60;
+
+interface ReadingSource {
+  table: typeof expenses | typeof odometerEntries;
+  at: SQLWrapper;
+  value: SQLWrapper;
+  base: SQL | undefined;
 }
 
-function expenseReadings(vehicleId: string, excludeId?: string): Readings {
-  const where = (...bounds: SQL[]) =>
-    and(
-      eq(expenses.vehicleId, vehicleId),
-      isNotNull(expenses.mileage),
-      ...bounds,
-      excludeId ? ne(expenses.id, excludeId) : undefined
-    );
-  return {
-    at: async (tx, side, edge) => {
-      const row = await tx
-        .select({ date: expenses.date })
-        .from(expenses)
-        .where(where(side === 'before' ? lt(expenses.date, edge) : gte(expenses.date, edge)))
-        .orderBy(side === 'before' ? desc(expenses.date) : asc(expenses.date))
-        .limit(1)
-        .then(firstRow);
-      return row?.date ?? null;
+function readingSources(vehicleId: string, excludeId?: string): ReadingSource[] {
+  return [
+    {
+      table: expenses,
+      at: expenses.date,
+      value: expenses.mileage,
+      base: and(
+        eq(expenses.vehicleId, vehicleId),
+        isNotNull(expenses.mileage),
+        excludeId ? ne(expenses.id, excludeId) : undefined
+      ),
     },
-    bound: async (tx, kind, from, to) => {
-      const row = await tx
-        .select({ value: kind === 'max' ? max(expenses.mileage) : min(expenses.mileage) })
-        .from(expenses)
-        .where(where(gte(expenses.date, from), lt(expenses.date, to)))
-        .then(firstRow);
-      return row?.value ?? null;
+    {
+      table: odometerEntries,
+      at: odometerEntries.recordedAt,
+      value: odometerEntries.odometer,
+      base: and(
+        eq(odometerEntries.vehicleId, vehicleId),
+        excludeId ? ne(odometerEntries.id, excludeId) : undefined
+      ),
     },
-  };
+  ];
 }
 
-function manualReadings(vehicleId: string, excludeId?: string): Readings {
-  const where = (...bounds: SQL[]) =>
-    and(
-      eq(odometerEntries.vehicleId, vehicleId),
-      ...bounds,
-      excludeId ? ne(odometerEntries.id, excludeId) : undefined
-    );
-  const at = odometerEntries.recordedAt;
-  return {
-    at: async (tx, side, edge) => {
-      const row = await tx
-        .select({ date: at })
-        .from(odometerEntries)
-        .where(where(side === 'before' ? lt(at, edge) : gte(at, edge)))
-        .orderBy(side === 'before' ? desc(at) : asc(at))
-        .limit(1)
-        .then(firstRow);
-      return row?.date ?? null;
-    },
-    bound: async (tx, kind, from, to) => {
-      const row = await tx
-        .select({
-          value: kind === 'max' ? max(odometerEntries.odometer) : min(odometerEntries.odometer),
-        })
-        .from(odometerEntries)
-        .where(where(gte(at, from), lt(at, to)))
-        .then(firstRow);
-      return row?.value ?? null;
-    },
-  };
+function readingsNear(source: ReadingSource, side: 'before' | 'after', edge: Date): SQL {
+  const { table, at, value, base } = source;
+  const onSide = side === 'before' ? lt(at as never, edge) : gte(at as never, edge);
+  const nearest = sql`(select ${sql.raw(side === 'before' ? 'max' : 'min')}(${at}) from ${table} where ${and(base, onSide)})`;
+  const within =
+    side === 'before'
+      ? sql`${at} >= ${nearest} - ${sql.raw(String(NEIGHBOUR_SPAN_SECONDS))}`
+      : sql`${at} < ${nearest} + ${sql.raw(String(NEIGHBOUR_SPAN_SECONDS))}`;
+  return sql`select ${sql.raw(`'${side}'`)} as side, ${at} as at, ${value} as value from ${table} where ${and(base, onSide, within)}`;
 }
 
-function pick(values: (number | null)[], kind: 'max' | 'min'): number | null {
-  const present = values.filter((v): v is number => v != null);
-  if (present.length === 0) return null;
-  return kind === 'max' ? Math.max(...present) : Math.min(...present);
+type NearbyReading = { side: 'before' | 'after'; at: number; value: number };
+
+function nearbyReadingsQuery(
+  check: Pick<OdometerCheck, 'vehicleId' | 'date' | 'timeZone' | 'excludeId'>
+): SQL {
+  const day = zonedDayWindow(check.date, check.timeZone);
+  const parts = readingSources(check.vehicleId, check.excludeId).flatMap((source) => [
+    readingsNear(source, 'before', day.dayStart),
+    readingsNear(source, 'after', day.nextDay),
+  ]);
+  return sql.join(parts, sql` union all `);
 }
 
-async function inTurn<T, R>(items: T[], each: (item: T) => Promise<R>): Promise<R[]> {
-  const results: R[] = [];
-  for (const item of items) results.push(await each(item));
-  return results;
+export function clearlyInOrder(check: OdometerCheck): SQL {
+  return sql`not exists (select 1 from (${nearbyReadingsQuery(check)}) nearby where (nearby.side = 'before' and nearby.value >= ${check.mileage}) or (nearby.side = 'after' and nearby.value <= ${check.mileage}))`;
+}
+
+export function belowInitialMileage(check: OdometerCheck): boolean {
+  return Boolean(check.initialMileage && check.mileage < check.initialMileage);
+}
+
+async function nearbyReadings(tx: AsyncHandle, check: OdometerCheck): Promise<NearbyReading[]> {
+  const rows = await rawAll<{ side: 'before' | 'after'; at: unknown; value: unknown }>(
+    tx,
+    nearbyReadingsQuery(check)
+  );
+  return rows.map((row) => ({
+    side: row.side,
+    at: Number(row.at) * 1000,
+    value: Number(row.value),
+  }));
 }
 
 async function odometerNeighbours(
   tx: AsyncHandle,
-  { vehicleId, date, timeZone, excludeId }: OdometerCheck
+  check: OdometerCheck
 ): Promise<OdometerNeighbours> {
-  const sources = [expenseReadings(vehicleId, excludeId), manualReadings(vehicleId, excludeId)];
-  const day = zonedDayWindow(date, timeZone);
-  const nearest = async (side: 'before' | 'after') => {
-    const edge = side === 'before' ? day.dayStart : day.nextDay;
-    const times = (await inTurn(sources, (s) => s.at(tx, side, edge)))
-      .map((at) => at?.getTime())
-      .filter((t): t is number => t != null);
-    if (times.length === 0) return null;
-    const time = side === 'before' ? Math.max(...times) : Math.min(...times);
-    return zonedDayWindow(new Date(time), timeZone);
-  };
-  const earlierDay = await nearest('before');
-  const laterDay = await nearest('after');
+  const day = zonedDayWindow(check.date, check.timeZone);
+  const rows = await nearbyReadings(tx, check);
+  const earlier = rows.filter((row) => row.side === 'before');
+  const later = rows.filter((row) => row.side === 'after');
+  const earlierDay = earlier.length
+    ? zonedDayWindow(new Date(maxOf(earlier.map((row) => row.at))), check.timeZone)
+    : null;
+  const laterDay = later.length
+    ? zonedDayWindow(new Date(minOf(later.map((row) => row.at))), check.timeZone)
+    : null;
+  const inEarlierDay = earlier.filter(
+    (row) =>
+      earlierDay && row.at >= earlierDay.dayStart.getTime() && row.at < day.dayStart.getTime()
+  );
+  const inLaterDay = later.filter(
+    (row) => laterDay && row.at >= day.nextDay.getTime() && row.at < laterDay.nextDay.getTime()
+  );
   return {
-    before: earlierDay
-      ? pick(
-          await inTurn(sources, (s) => s.bound(tx, 'max', earlierDay.dayStart, day.dayStart)),
-          'max'
-        )
-      : null,
-    after: laterDay
-      ? pick(await inTurn(sources, (s) => s.bound(tx, 'min', day.nextDay, laterDay.nextDay)), 'min')
-      : null,
+    before: inEarlierDay.length ? maxOf(inEarlierDay.map((row) => row.value)) : null,
+    after: inLaterDay.length ? minOf(inLaterDay.map((row) => row.value)) : null,
   };
 }
 
@@ -204,7 +214,12 @@ export async function assertOdometerInOrder(
   if (!check) return;
   const neighbours = await odometerNeighbours(tx, check);
   const error = odometerOrderError(check.mileage, neighbours, check.initialMileage);
-  if (error) throw new ValidationError(error);
+  if (error) {
+    throw new ValidationError(error.message, {
+      messageCode: error.messageCode,
+      values: error.values,
+    });
+  }
 }
 
 function startOfDayIfDateOnly(d: Date, timeZone: string | undefined, isDay: boolean): Date {
@@ -335,7 +350,7 @@ export interface ExpenseSummary {
   costBuckets: CostBuckets;
 }
 
-export const OWNERSHIP_CATEGORIES = FINANCIAL_CATEGORIES;
+export const OWNERSHIP_CATEGORIES = ['financial', 'regulatory'] as const;
 
 export interface CostBucketTotals {
   ownershipTotal: number;
@@ -367,6 +382,115 @@ function sumBuckets(rows: CostBucketTotals[]): CostBucketTotals {
     }),
     { ownershipTotal: 0, runningTotal: 0 }
   );
+}
+
+interface SummaryWindow {
+  start: Date | null;
+  previousStart: Date | null;
+  recentStart: Date;
+}
+
+interface SummaryGroup {
+  vehicleId: string;
+  category: string;
+  month: Date | string;
+  periodAmount: number;
+  periodCount: number;
+  recentAmount: number;
+  bucketCount: number;
+  previousAmount: number;
+}
+
+function summaryWindow(period: NonNullable<ExpenseSummaryFilters['period']>, now: Date) {
+  const start = getPeriodStartDate(period, now);
+  return {
+    start,
+    previousStart: start ? new Date(start.getTime() - (now.getTime() - start.getTime())) : null,
+    recentStart: new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000),
+  };
+}
+
+type Tally = { amount: number; count: number };
+
+function addTo(map: Map<string, Tally>, key: string, amount: number, count: number): void {
+  const bucket = map.get(key) ?? { amount: 0, count: 0 };
+  bucket.amount += amount;
+  bucket.count += count;
+  map.set(key, bucket);
+}
+
+function summarize(
+  groups: readonly SummaryGroup[],
+  window: SummaryWindow,
+  timeZone: string | undefined
+): ExpenseSummary {
+  const calendar = zonedCalendar(timeZone);
+  const categories = new Map<string, Tally>();
+  const months = new Map<string, Tally>();
+  let totalAmount = 0;
+  let expenseCount = 0;
+  let recentAmount = 0;
+  for (const group of groups) {
+    recentAmount += Number(group.recentAmount) || 0;
+    const count = Number(group.periodCount) || 0;
+    if (count === 0) continue;
+    const amount = Number(group.periodAmount) || 0;
+    totalAmount += amount;
+    expenseCount += count;
+    addTo(categories, group.category, amount, count);
+    const month =
+      group.month instanceof Date ? calendar.day(group.month).slice(0, 7) : String(group.month);
+    addTo(months, month, amount, count);
+  }
+  const monthlyTrend = [...months.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([period, bucket]) => ({ period, ...bucket }));
+  return {
+    totalAmount,
+    expenseCount,
+    monthlyAverage: computeMonthlyAverage(totalAmount, monthlyTrend),
+    recentAmount,
+    categoryBreakdown: [...categories.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([category, bucket]) => ({ category, ...bucket })),
+    monthlyTrend,
+    costBuckets: costBucketsOf(groups, window.start !== null),
+  };
+}
+
+function costBucketsOf(groups: readonly SummaryGroup[], hasPrevious: boolean): CostBuckets {
+  const isOwnership = (category: string) =>
+    (OWNERSHIP_CATEGORIES as readonly string[]).includes(category);
+  const vehicles = new Map<string, { current: CostBucketTotals; previous: CostBucketTotals }>();
+  for (const group of groups) {
+    if ((Number(group.bucketCount) || 0) === 0) continue;
+    const entry = vehicles.get(group.vehicleId) ?? {
+      current: { ownershipTotal: 0, runningTotal: 0 },
+      previous: { ownershipTotal: 0, runningTotal: 0 },
+    };
+    const key = isOwnership(group.category) ? 'ownershipTotal' : 'runningTotal';
+    entry.current[key] += Number(group.periodAmount) || 0;
+    entry.previous[key] += Number(group.previousAmount) || 0;
+    vehicles.set(group.vehicleId, entry);
+  }
+  const byVehicle = [...vehicles.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([vehicleId, entry]) => ({
+      vehicleId,
+      ...entry.current,
+      previous: hasPrevious ? entry.previous : null,
+    }));
+  return {
+    ...sumBuckets(byVehicle),
+    previous: hasPrevious
+      ? sumBuckets(byVehicle.map((row) => row.previous ?? zeroBuckets()))
+      : null,
+    byVehicle,
+  };
+}
+
+function zeroBuckets(): CostBucketTotals {
+  return { ownershipTotal: 0, runningTotal: 0 };
 }
 
 function computeMonthlyAverage(
@@ -497,37 +621,68 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
   }
 
   async createIdempotent(
-    data: NewExpense,
+    data: WithStoredLocation<NewExpense>,
     odometer: OdometerCheck | null = null
   ): Promise<Expense> {
-    const { clientId, userId } = data;
-    try {
-      return await this.db.transaction(async (tx) => {
-        if (clientId) {
-          const existing = await tx
-            .select()
-            .from(expenses)
-            .where(and(eq(expenses.clientId, clientId), eq(expenses.userId, userId)))
-            .then(firstRow);
-          if (existing) return replayFor(existing, data.vehicleId);
-        }
-        await assertOdometerInOrder(tx, odometer);
-        const [created] = await tx.insert(expenses).values(data).returning();
-        if (!created) throw new Error('Expense insert returned no row');
-        return created;
-      });
-    } catch (error) {
-      if (!clientId || error instanceof ValidationError || error instanceof ConflictError)
-        throw error;
-      const raced = await this.findByClientId(clientId, userId);
-      if (raced) return replayFor(raced, data.vehicleId);
-      throw error;
-    }
+    const create = async () => {
+      await assertOdometerInOrder(this.db, odometer);
+      const [created] = await this.db
+        .insert(expenses)
+        .values(data)
+        .onConflictDoNothing()
+        .returning();
+      if (created) return created;
+      const existing = data.clientId && (await this.findByClientId(data.clientId, data.userId));
+      if (!existing) throw new Error('Expense insert returned no row');
+      return replayFor(existing, data.vehicleId);
+    };
+    return inAsyncTransaction() ? create() : this.db.transaction(create);
+  }
+
+  async createIfCurrency(
+    data: WithStoredLocation<NewExpense>,
+    currency: string,
+    fallbackCurrency: string
+  ): Promise<Expense | null> {
+    const ownerCurrency = sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${users.id}), ${fallbackCurrency})`;
+    const [created] = await this.db
+      .insert(expenses)
+      .select(
+        (qb) =>
+          qb
+            .select(insertSelectFields(expenses, data))
+            .from(users)
+            .where(and(eq(users.id, data.userId), sql`${ownerCurrency} = ${currency}`)) as never
+      )
+      .onConflictDoNothing()
+      .returning();
+    return created ?? null;
+  }
+
+  async updateIfUnchanged(
+    id: string,
+    data: Partial<WithStoredLocation<NewExpense>>,
+    seen: { updatedAt: Date | null; currency: string; fallbackCurrency: string }
+  ): Promise<Expense | null> {
+    const ownerCurrency = sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${expenses.userId}), ${seen.fallbackCurrency})`;
+    const [updated] = await this.db
+      .update(expenses)
+      .set({ ...data, updatedAt: nextUpdatedAt([seen.updatedAt]) })
+      .where(
+        and(
+          eq(expenses.id, id),
+          seen.updatedAt ? eq(expenses.updatedAt, seen.updatedAt) : isNull(expenses.updatedAt),
+          isNull(expenses.groupId),
+          sql`${ownerCurrency} = ${seen.currency}`
+        )
+      )
+      .returning();
+    return updated ?? null;
   }
 
   async update(
     id: string,
-    data: Partial<NewExpense>,
+    data: Partial<WithStoredLocation<NewExpense>>,
     odometer: OdometerCheck | null = null,
     expectedUpdatedAt?: Date
   ): Promise<Expense> {
@@ -639,25 +794,24 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
 
       const baseWhere = and(eq(expenses.userId, filters.userId ?? ''), ...conditions);
 
-      const [countResult] = await this.db
-        .select({ count: countNum() })
-        .from(expenses)
-        .where(baseWhere);
-
-      const totalCount = countResult?.count ?? 0;
-
       const sortColumn = EXPENSE_SORT_COLUMNS[filters.sortBy ?? 'date'];
       const dir = filters.sortDir === 'asc' ? asc : desc;
-      const data = await this.db
-        .select()
+      const rows = await this.db
+        .select({ expense: expenses, total: sql<number>`count(*) over ()` })
         .from(expenses)
         .where(baseWhere)
         .orderBy(dir(sortColumn), dir(expenses.id))
         .limit(limit)
         .offset(offset);
 
+      const counted = async () =>
+        (await this.db.select({ count: countNum() }).from(expenses).where(baseWhere))[0]?.count ??
+        0;
+      const first = rows[0];
+      const totalCount = first ? Number(first.total) : offset > 0 ? await counted() : 0;
+
       return {
-        data,
+        data: rows.map((row) => row.expense),
         totalCount,
       };
     } catch (error) {
@@ -710,28 +864,6 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
       .map(([month, bucket]) => ({ month, ...bucket }));
   }
 
-  private async zonedMonthlyTrend(
-    where: SQL | undefined,
-    timeZone: string
-  ): Promise<Array<{ period: string; amount: number; count: number }>> {
-    const rows = await this.db
-      .select({ date: expenses.date, amount: expenses.expenseAmount })
-      .from(expenses)
-      .where(where);
-    const calendar = zonedCalendar(timeZone);
-    const months = new Map<string, { amount: number; count: number }>();
-    for (const row of rows) {
-      const period = calendar.day(row.date).slice(0, 7);
-      const bucket = months.get(period) ?? { amount: 0, count: 0 };
-      bucket.amount += row.amount;
-      bucket.count += 1;
-      months.set(period, bucket);
-    }
-    return [...months.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([period, bucket]) => ({ period, ...bucket }));
-  }
-
   async countAll(filters: Pick<ExpenseSummaryFilters, 'userId' | 'vehicleId' | 'hideFinancials'>) {
     try {
       const [row] = await this.db
@@ -746,90 +878,10 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
 
   async getSummary(filters: ExpenseSummaryFilters): Promise<ExpenseSummary> {
     try {
-      const periodConditions: SQL[] = [eq(expenses.userId, filters.userId)];
-      const visibility = summaryVisibility(filters);
-      periodConditions.push(...visibility);
-
-      const period = filters.period ?? 'all';
-      if (period !== 'all') {
-        const startDate = getPeriodStartDate(period) ?? new Date(0);
-        periodConditions.push(gte(expenses.date, startDate));
-      }
-
-      const periodWhere = and(...periodConditions);
-
-      const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-      const recentConditions: SQL[] = [
-        eq(expenses.userId, filters.userId),
-        gte(expenses.date, thirtyDaysAgo),
-        ...visibility,
-      ];
-      const recentWhere = and(...recentConditions);
-
-      const [totals, categoryBreakdown, monthlyTrend, recentTotals, costBuckets] =
-        await Promise.all([
-          this.db
-            .select({
-              totalAmount: sumNum(expenses.expenseAmount),
-              expenseCount: countNum(),
-            })
-            .from(expenses)
-            .where(periodWhere),
-
-          this.db
-            .select({
-              category: expenses.category,
-              amount: sumNum(expenses.expenseAmount),
-              count: countNum(),
-            })
-            .from(expenses)
-            .where(periodWhere)
-            .groupBy(expenses.category),
-
-          filters.timeZone
-            ? this.zonedMonthlyTrend(periodWhere, filters.timeZone)
-            : this.db
-                .select({
-                  period: formatYearMonth(expenses.date).as('period'),
-                  amount: sumNum(expenses.expenseAmount),
-                  count: countNum(),
-                })
-                .from(expenses)
-                .where(periodWhere)
-                .groupBy(formatYearMonth(expenses.date))
-                .orderBy(formatYearMonth(expenses.date)),
-
-          this.db
-            .select({
-              amount: sumNum(expenses.expenseAmount),
-            })
-            .from(expenses)
-            .where(recentWhere),
-
-          this.costBuckets(filters, period),
-        ]);
-
-      const totalAmount = Number(totals[0]?.totalAmount) || 0;
-      const expenseCount = Number(totals[0]?.expenseCount) || 0;
-      const monthlyAverage = computeMonthlyAverage(totalAmount, monthlyTrend);
-
-      return {
-        totalAmount,
-        expenseCount,
-        monthlyAverage,
-        recentAmount: Number(recentTotals[0]?.amount) || 0,
-        categoryBreakdown: categoryBreakdown.map((row) => ({
-          category: row.category,
-          amount: Number(row.amount) || 0,
-          count: Number(row.count) || 0,
-        })),
-        monthlyTrend: monthlyTrend.map((row) => ({
-          period: row.period,
-          amount: Number(row.amount) || 0,
-          count: Number(row.count) || 0,
-        })),
-        costBuckets,
-      };
+      const now = new Date();
+      const window = summaryWindow(filters.period ?? 'all', now);
+      const groups = await this.summaryGroups(filters, window);
+      return summarize(groups, window, filters.timeZone);
     } catch (error) {
       logger.error('Failed to get expense summary', {
         filters,
@@ -839,54 +891,38 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
     }
   }
 
-  private async costBuckets(
+  private async summaryGroups(
     filters: ExpenseSummaryFilters,
-    period: NonNullable<ExpenseSummaryFilters['period']>
-  ): Promise<CostBuckets> {
-    const now = new Date();
-    const start = getPeriodStartDate(period, now);
-    const previousStart = start
-      ? new Date(start.getTime() - (now.getTime() - start.getTime()))
+    window: SummaryWindow
+  ): Promise<SummaryGroup[]> {
+    const { start, previousStart, recentStart } = window;
+    const earliest = previousStart
+      ? new Date(Math.min(previousStart.getTime(), recentStart.getTime()))
       : null;
     const conditions: SQL[] = [eq(expenses.userId, filters.userId), ...summaryVisibility(filters)];
-    if (previousStart) conditions.push(gte(expenses.date, previousStart));
-
-    const isOwnership = inArray(expenses.category, [...OWNERSHIP_CATEGORIES]);
-    const inCurrent = start ? gte(expenses.date, start) : sqlTrue();
-    const inPrevious = start ? lt(expenses.date, start) : sqlFalse();
-    const bucketSum = (when: SQL) =>
+    if (earliest) conditions.push(gte(expenses.date, earliest));
+    const inPeriod = start ? gte(expenses.date, start) : sqlTrue();
+    const inBuckets = previousStart ? gte(expenses.date, previousStart) : sqlTrue();
+    const inPrevious = start ? sql`${inBuckets} AND ${lt(expenses.date, start)}` : sqlFalse();
+    const amountWhen = (when: SQL) =>
       sumNum(sql`CASE WHEN ${when} THEN ${expenses.expenseAmount} ELSE 0 END`);
-
+    const countWhen = (when: SQL) => sumNum(sql`CASE WHEN ${when} THEN 1 ELSE 0 END`);
+    const month = filters.timeZone ? expenses.date : formatYearMonth(expenses.date);
     const rows = await this.db
       .select({
         vehicleId: expenses.vehicleId,
-        ownershipTotal: bucketSum(sql`${inCurrent} AND ${isOwnership}`),
-        runningTotal: bucketSum(sql`${inCurrent} AND NOT ${isOwnership}`),
-        previousOwnershipTotal: bucketSum(sql`${inPrevious} AND ${isOwnership}`),
-        previousRunningTotal: bucketSum(sql`${inPrevious} AND NOT ${isOwnership}`),
+        category: expenses.category,
+        month,
+        periodAmount: amountWhen(inPeriod),
+        periodCount: countWhen(inPeriod),
+        recentAmount: amountWhen(gte(expenses.date, window.recentStart)),
+        bucketCount: countWhen(inBuckets),
+        previousAmount: amountWhen(inPrevious),
       })
       .from(expenses)
       .where(and(...conditions))
-      .groupBy(expenses.vehicleId);
-
-    const byVehicle = rows.map((row) => ({
-      vehicleId: row.vehicleId,
-      ownershipTotal: Number(row.ownershipTotal) || 0,
-      runningTotal: Number(row.runningTotal) || 0,
-      previous: start
-        ? {
-            ownershipTotal: Number(row.previousOwnershipTotal) || 0,
-            runningTotal: Number(row.previousRunningTotal) || 0,
-          }
-        : null,
-    }));
-    return {
-      ...sumBuckets(byVehicle),
-      previous: start
-        ? sumBuckets(byVehicle.map((row) => row.previous ?? { ownershipTotal: 0, runningTotal: 0 }))
-        : null,
-      byVehicle,
-    };
+      .groupBy(expenses.vehicleId, expenses.category, month);
+    return rows.map((row) => ({ ...row, month: row.month as Date | string }));
   }
 
   // photo-service imports this module, so receipt file removal has to stay with the caller.
@@ -988,6 +1024,60 @@ export class ExpenseRepository extends BaseRepository<Expense, NewExpense> {
       if (error instanceof NotFoundError) throw error;
       logger.error('Failed to create split expense', {
         ownerId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw new DatabaseError('Failed to create split expense', error);
+    }
+  }
+
+  async createSplitExpenseIfCurrency(
+    data: Parameters<ExpenseRepository['createSplitExpense']>[0],
+    owner: Parameters<ExpenseRepository['createSplitExpense']>[1],
+    currency: string,
+    fallbackCurrency: string
+  ): Promise<Expense[] | null> {
+    const rows = expenseSplitService.siblingRows({
+      groupId: createId(),
+      userId: owner.ownerId,
+      createdBy: owner.createdBy,
+      splitMethod: data.splitConfig.method,
+      groupTotal: data.totalAmount,
+      allocations: expenseSplitService.computeAllocations(data.splitConfig, data.totalAmount),
+      category: data.category,
+      date: data.date,
+      tags: data.tags,
+      description: data.description,
+      sourceType: data.sourceType,
+      sourceId: data.sourceId,
+      payerFor: owner.payerFor,
+    });
+    if (rows.length === 0) return null;
+    const ownerCurrency = sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${users.id}), ${fallbackCurrency})`;
+    const guard = sql`from ${users} where ${and(eq(users.id, owner.ownerId), sql`${ownerCurrency} = ${currency}`)}`;
+    const columns = sql.join(
+      Object.values(getTableColumns(expenses)).map((column) => sql.identifier(column.name)),
+      sql`, `
+    );
+    const selects = rows.map(
+      (row) =>
+        sql`select ${sql.join(Object.values(insertSelectFields(expenses, row)), sql`, `)} ${guard}`
+    );
+    try {
+      const inserted = await rawAll<Record<string, unknown>>(
+        this.db,
+        sql`insert into ${expenses} (${columns}) ${sql.join(selects, sql` union all `)} returning ${aliasedColumns(expenses, 'e')}`
+      );
+      if (inserted.length === 0) return null;
+      const byId = new Map(
+        inserted.map((row) => {
+          const expense = decodeAliased<Expense>(expenses, row, 'e');
+          return [expense.id, expense] as const;
+        })
+      );
+      return rows.flatMap((row) => byId.get(row.id as string) ?? []);
+    } catch (error) {
+      logger.error('Failed to create split expense', {
+        ownerId: owner.ownerId,
         error: error instanceof Error ? error.message : String(error),
       });
       throw new DatabaseError('Failed to create split expense', error);

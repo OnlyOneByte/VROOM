@@ -8,38 +8,66 @@ import {
 } from '../../../test-helpers/http-client';
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { overrideOn, seedCar, shareCar } from '../../../test-helpers/members';
+import {
+  FINANCIAL_PERMISSIONS,
+  type PackedRules,
+  rulesAllow,
+} from '../../../test-helpers/vehicle-rules';
 
 let ctx: TestApp;
 let viewer: Invitee;
+let editor: Invitee;
 const CAR = 'slf-car';
 
 beforeEach(async () => {
   ctx = await createTestApp();
   await seedCar(ctx, CAR);
   viewer = await createInvitee(ctx, 'slf-viewer');
+  editor = await createInvitee(ctx, 'slf-editor');
   await shareCar(ctx, CAR, viewer, 'viewer');
+  await shareCar(ctx, CAR, editor, 'editor');
 }, SETUP_TIMEOUT_MS);
 afterEach(() => ctx.close());
 
-async function sharedAccess(): Promise<{ seesFinancials?: boolean } | undefined> {
-  const res = await viewer.request('GET', '/api/v1/vehicles?include=shared');
+type Row = { id: string; rules?: PackedRules; sharedAccess?: Record<string, unknown> };
+
+async function listed(member: Invitee): Promise<Row | undefined> {
+  const res = await member.request('GET', '/api/v1/vehicles?include=shared');
   expect(res.status).toBe(200);
-  const rows = (await json<DataEnvelope<Array<{ id: string; sharedAccess?: object }>>>(res)).data;
-  return rows.find((v) => v.id === CAR)?.sharedAccess;
+  return (await json<DataEnvelope<Row[]>>(res)).data.find((v) => v.id === CAR);
 }
 
-describe('the shared car list says whether each share shows financial figures', () => {
-  test('a share without financial access says so', async () => {
-    expect(await sharedAccess()).toMatchObject({ seesFinancials: false });
-  });
+async function single(member: Invitee): Promise<Row> {
+  const res = await member.request('GET', `/api/v1/vehicles/${CAR}`);
+  expect(res.status).toBe(200);
+  return (await json<DataEnvelope<Row>>(res)).data;
+}
 
-  test('a share with financial access says so too, matching the single-car view', async () => {
+describe("each car carries the caller's own rules", () => {
+  test('financial reads follow the per-person setting, in the list and the single view', async () => {
+    expect(rulesAllow((await listed(viewer))?.rules, ...FINANCIAL_PERMISSIONS)).toBe(false);
+
     await overrideOn(ctx, CAR, viewer, 'vehicle.financing.read', 'allow');
     await overrideOn(ctx, CAR, viewer, 'vehicle.insurance.read', 'allow');
-    expect(await sharedAccess()).toMatchObject({ seesFinancials: true });
+    expect(rulesAllow((await listed(viewer))?.rules, ...FINANCIAL_PERMISSIONS)).toBe(true);
+    expect(rulesAllow((await single(viewer)).rules, ...FINANCIAL_PERMISSIONS)).toBe(true);
+  });
 
-    const one = await viewer.request('GET', `/api/v1/vehicles/${CAR}`);
-    const single = (await json<DataEnvelope<{ sharedAccess?: object }>>(one)).data.sharedAccess;
-    expect(single).toMatchObject({ seesFinancials: true });
+  test('a Viewer allowed to add expenses may, and an Editor denied it may not', async () => {
+    await overrideOn(ctx, CAR, viewer, 'vehicle.expense.write', 'allow');
+    await overrideOn(ctx, CAR, editor, 'vehicle.expense.write', 'deny');
+
+    expect(rulesAllow((await single(viewer)).rules, 'vehicle.expense.write')).toBe(true);
+    expect(rulesAllow((await single(editor)).rules, 'vehicle.expense.write')).toBe(false);
+    expect(rulesAllow((await single(editor)).rules, 'vehicle.odometer.write')).toBe(true);
+  });
+
+  test('the owner may do everything, and the old one-off flags are gone', async () => {
+    const own = (await json<DataEnvelope<Row>>(await ctx.authed('GET', `/api/v1/vehicles/${CAR}`)))
+      .data;
+    expect(rulesAllow(own.rules, 'vehicle.expense.write', 'vehicle.share.manage')).toBe(true);
+    const shared = await single(viewer);
+    expect(Object.keys(shared.sharedAccess ?? {}).sort()).toEqual(['level', 'shareId', 'sharedBy']);
+    expect('managesSharing' in shared).toBe(false);
   });
 });

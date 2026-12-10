@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { signInAsDemo } from '../../../test-utils/demo-user';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { PaginatedResponse, Trip, TripSummary, Vehicle } from '#lib/types/index.ts';
 import type { TripListFilters } from '#lib/services/trip-api.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
+import { cachedReads } from '#lib/stores/offline.svelte.ts';
 import {
 	ApiError,
 	SERVER_FAILURE_MESSAGE,
@@ -19,6 +20,13 @@ vi.mock('#lib/components/trips/TripForm.svelte', () => ({
 	}
 }));
 
+let detailProps: Record<string, unknown> = {};
+vi.mock('#lib/components/trips/TripDetailSheet.svelte', () => ({
+	default: (_anchor: unknown, props: Record<string, unknown>) => {
+		detailProps = props;
+	}
+}));
+
 const list = vi.fn<(filters?: TripListFilters) => Promise<PaginatedResponse<Trip>>>();
 const getSummary = vi.fn<() => Promise<TripSummary>>();
 const deleteTrip = vi.fn<(id: string, keepOdometer?: boolean) => Promise<void>>();
@@ -30,6 +38,12 @@ vi.mock('#lib/services/trip-api.ts', () => ({
 		getSummary: () => getSummary(),
 		delete: (id: string, keepOdometer?: boolean) => deleteTrip(id, keepOdometer)
 	}
+}));
+
+const openStart = vi.fn<(vehicles: Vehicle[]) => void>();
+vi.mock('#lib/active-trip/events.ts', () => ({
+	TRIP_SAVED_EVENT: 'vroom:trip-saved',
+	loadActiveTrip: async () => ({ activeTrip: { openStart } })
 }));
 
 vi.mock('#lib/services/vehicle-api.ts', () => ({
@@ -82,7 +96,8 @@ function trip(overrides: Partial<Trip> = {}): Trip {
 		startLocation: null,
 		endLocation: null,
 		note: null,
-		access: { edit: true, delete: true },
+		canEdit: true,
+		canDelete: true,
 		createdAt: '2026-11-10T12:00:00.000Z',
 		updatedAt: '2026-11-10T12:00:00.000Z',
 		...overrides
@@ -111,6 +126,7 @@ let notify: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
 	vi.clearAllMocks();
 	formProps = {};
+	detailProps = {};
 	list.mockResolvedValue(tripPage([]));
 	getSummary.mockResolvedValue(SUMMARY);
 	getVehicles.mockResolvedValue([CAMRY, CIVIC]);
@@ -119,11 +135,33 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.useRealTimers();
 	cleanup();
 	notify.mockRestore();
 });
 
 describe('trips page load states', () => {
+	test('saved trips show under the saved-data notice, and a retry clears it', async () => {
+		list.mockImplementation(async () => {
+			if (cachedReads.shown) cachedReads.note(Date.UTC(2026, 0, 2, 9, 30));
+			return tripPage([trip()]);
+		});
+		render(Page);
+		await settle();
+
+		const notice = screen.getByTestId('cached-data-notice');
+		expect(notice).toHaveTextContent('Showing what this device saved');
+		expect(screen.getByTestId('trip-card-t1')).toBeInTheDocument();
+		expect(screen.queryByText("Couldn't load trips")).toBeNull();
+
+		list.mockResolvedValue(tripPage([trip()]));
+		await fireEvent.click(within(notice).getByRole('button', { name: 'Try again' }));
+		await settle();
+
+		expect(list).toHaveBeenCalledTimes(2);
+		expect(screen.queryByTestId('cached-data-notice')).toBeNull();
+	});
+
 	test('shows skeletons while loading', async () => {
 		list.mockReturnValue(new Promise(() => {}));
 		const { container } = render(Page);
@@ -165,9 +203,10 @@ describe('trips page load states', () => {
 		await settle();
 
 		expect(screen.getByText('No trips yet')).toBeInTheDocument();
+		expect(formProps).toEqual({});
 		await fireEvent.click(screen.getByRole('button', { name: 'Log trip' }));
 
-		expect(formProps['open']).toBe(true);
+		await waitFor(() => expect(formProps['open']).toBe(true));
 		expect(formProps['trip']).toBeNull();
 	});
 
@@ -226,7 +265,7 @@ describe('trips page list', () => {
 		expect(card.textContent).not.toContain('$');
 		expect(
 			within(card).getByRole('link', { name: 'Set a mileage rate to see what it’s worth' })
-		).toHaveAttribute('href', '/settings#business-mileage-rate');
+		).toHaveAttribute('href', '/settings/display#business-mileage-rate');
 	});
 
 	test('with a mileage rate there is no prompt to set one', async () => {
@@ -343,7 +382,7 @@ describe('trips page list', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Load more trips' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Delete trip' }));
 		await settle();
-		const dialog = screen.getByRole('alertdialog');
+		const dialog = await screen.findByRole('alertdialog');
 		await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete trip' }));
 		await settle();
 		release(tripPage([trip({ id: 't2' })], 2));
@@ -360,6 +399,43 @@ describe('trips page list', () => {
 		expect(screen.queryByTestId('trip-list-truncation')).toBeNull();
 	});
 
+	test('Start trip opens the start sheet with the cars you can log on', async () => {
+		list.mockResolvedValue(tripPage([trip()]));
+		render(Page);
+		await settle();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Start trip' }));
+		await waitFor(() => expect(openStart).toHaveBeenCalledOnce());
+		expect(openStart.mock.calls[0]?.[0].map(v => v.id)).toEqual(['v1', 'v2']);
+	});
+
+	test('a saved trip in progress reloads the list', async () => {
+		list.mockResolvedValue(tripPage([trip()]));
+		render(Page);
+		await settle();
+		list.mockClear();
+
+		const registered = vi
+			.mocked(window.addEventListener)
+			.mock.calls.filter(([name]) => name === 'vroom:trip-saved');
+		expect(registered).toHaveLength(1);
+		(registered[0]?.[1] as () => void)();
+		await settle();
+		expect(list).toHaveBeenCalledOnce();
+	});
+
+	test('the demo garage offers no Start trip', async () => {
+		const signOut = signInAsDemo();
+		try {
+			list.mockResolvedValue(tripPage([trip()]));
+			render(Page);
+			await settle();
+			expect(screen.queryByRole('button', { name: 'Start trip' })).toBeNull();
+		} finally {
+			signOut();
+		}
+	});
+
 	test('Edit opens the form with that trip and saving reloads the list', async () => {
 		const target = trip({ id: 't9' });
 		list.mockResolvedValue(tripPage([target]));
@@ -368,12 +444,33 @@ describe('trips page list', () => {
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit trip' }));
 
-		expect(formProps['open']).toBe(true);
+		await waitFor(() => expect(formProps['open']).toBe(true));
 		expect(formProps['trip']).toEqual(target);
 
 		(formProps['onSaved'] as () => void)();
 		await settle();
 		expect(list).toHaveBeenCalledTimes(2);
+	});
+
+	test('the form is told when the trips it edits were fetched', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		const fetchedAt = new Date('2026-03-01T10:00:00Z').getTime();
+		vi.setSystemTime(fetchedAt);
+		list.mockImplementation(async () => {
+			vi.setSystemTime(Date.now() + 5000);
+			return tripPage([trip({ id: 't9' })]);
+		});
+		render(Page);
+		await settle();
+		vi.setSystemTime(fetchedAt + 60_000);
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit trip' }));
+		await waitFor(() => expect(formProps['open']).toBe(true));
+		expect(formProps['listedAt']).toBe(fetchedAt);
+
+		vi.setSystemTime(fetchedAt + 120_000);
+		(formProps['onSaved'] as () => void)();
+		await settle();
+		expect(formProps['listedAt']).toBe(fetchedAt + 120_000);
 	});
 });
 
@@ -384,7 +481,7 @@ describe('trips page delete', () => {
 		await settle();
 		await fireEvent.click(screen.getByRole('button', { name: 'Delete trip' }));
 		await settle();
-		return screen.getByRole('alertdialog');
+		return screen.findByRole('alertdialog');
 	}
 
 	test('confirming keeps the linked odometer reading by default and reloads', async () => {
@@ -474,7 +571,8 @@ describe('trips on cars shared with you', () => {
 		...CAMRY,
 		id: 'v9',
 		nickname: 'Family van',
-		sharedAccess: { level: 'viewer', sharedBy: 'Sam', seesFinancials: false, writesTrips: false }
+		sharedAccess: { level: 'viewer', sharedBy: 'Sam' },
+		rules: [['vehicle.trip.read', 'all']]
 	} as Vehicle;
 
 	test('the page loads shared cars along with your own', async () => {
@@ -487,7 +585,7 @@ describe('trips on cars shared with you', () => {
 	test('a trip on a car you can only view has no Edit or Delete, and the form leaves that car out', async () => {
 		getVehicles.mockResolvedValue([CAMRY, SHARED_VIEW]);
 		list.mockResolvedValue(
-			tripPage([trip({ id: 't9', vehicleId: 'v9', access: { edit: false, delete: false } })])
+			tripPage([trip({ id: 't9', vehicleId: 'v9', canEdit: false, canDelete: false })])
 		);
 		render(Page);
 		await settle();
@@ -496,7 +594,34 @@ describe('trips on cars shared with you', () => {
 		expect(cardText('t9')).toContain('Family van');
 		expect(card.queryByRole('button', { name: 'Edit trip' })).toBeNull();
 		expect(card.queryByRole('button', { name: 'Delete trip' })).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Log trip' }));
+		await waitFor(() => expect(formProps['open']).toBe(true));
 		expect((formProps['vehicles'] as Vehicle[]).map(v => v.id)).toEqual(['v1']);
+	});
+
+	test('the route name opens the trip detail, with expenses only where you can read them', async () => {
+		getVehicles.mockResolvedValue([CAMRY, SHARED_VIEW]);
+		list.mockResolvedValue(
+			tripPage([
+				trip({ id: 't1', startLocation: 'Home', endLocation: 'Office' }),
+				trip({ id: 't9', vehicleId: 'v9', startLocation: 'School' })
+			])
+		);
+		render(Page);
+		await settle();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Home → Office' }));
+		await waitFor(() => expect(detailProps['open']).toBe(true));
+		expect(detailProps).toMatchObject({
+			vehicleName: 'Daily',
+			seesExpenses: true,
+			distanceUnit: 'miles'
+		});
+		expect((detailProps['trip'] as Trip).id).toBe('t1');
+
+		await fireEvent.click(screen.getByRole('button', { name: 'School → —' }));
+		await waitFor(() => expect((detailProps['trip'] as Trip).id).toBe('t9'));
+		expect(detailProps).toMatchObject({ vehicleName: 'Family van', seesExpenses: false });
 	});
 
 	test('with only view access there is nothing to log a trip on', async () => {
@@ -508,16 +633,19 @@ describe('trips on cars shared with you', () => {
 		expect(screen.queryByRole('button', { name: /Log trip/ })).toBeNull();
 	});
 
-	test('buttons follow what you may do with each trip, not your share level', async () => {
+	test("each trip's buttons follow the server's flags for that trip, not your share level", async () => {
 		const viewerWhoLogs = {
 			...SHARED_VIEW,
-			sharedAccess: { level: 'viewer', sharedBy: 'Sam', writesTrips: true }
+			rules: [
+				['vehicle.trip.read', 'all'],
+				['vehicle.trip.write', 'all']
+			]
 		} as Vehicle;
 		getVehicles.mockResolvedValue([viewerWhoLogs]);
 		list.mockResolvedValue(
 			tripPage([
-				trip({ id: 't9', vehicleId: 'v9', access: { edit: true, delete: false } }),
-				trip({ id: 't8', vehicleId: 'v9', access: { edit: true, delete: true } })
+				trip({ id: 't9', vehicleId: 'v9', canEdit: true, canDelete: false }),
+				trip({ id: 't8', vehicleId: 'v9', canEdit: true, canDelete: true })
 			])
 		);
 		render(Page);

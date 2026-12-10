@@ -17,6 +17,13 @@ vi.mock('$app/paths', () => ({
 	resolve: (path: string) => path
 }));
 
+const settingsStore = vi.hoisted(() => ({
+	load: vi.fn(async () => {}),
+	settings: null as null | { storageConfig: { defaults: Record<string, string | null> } }
+}));
+
+vi.mock('#lib/stores/settings.svelte.ts', () => ({ settingsStore }));
+
 import MediaCaptureDialog from '../MediaCaptureDialog.svelte';
 
 const DRIVE: UserProviderInfo = {
@@ -68,6 +75,7 @@ function installCamera(): void {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	settingsStore.settings = null;
 	getProviders.mockResolvedValue([DRIVE]);
 	installMediaDevices(undefined);
 });
@@ -88,6 +96,8 @@ function mount(
 		title: string;
 		description: string;
 		multiple: boolean;
+		category: 'expense_receipts';
+		deferred: boolean;
 	}> = {}
 ) {
 	const onUpload = overrides.onUpload ?? vi.fn(async (file: File) => ({ name: file.name }));
@@ -100,7 +110,9 @@ function mount(
 		onClose,
 		...(overrides.title ? { title: overrides.title } : {}),
 		...(overrides.description ? { description: overrides.description } : {}),
-		...(overrides.multiple !== undefined ? { multiple: overrides.multiple } : {})
+		...(overrides.multiple !== undefined ? { multiple: overrides.multiple } : {}),
+		...(overrides.category ? { category: overrides.category } : {}),
+		...(overrides.deferred ? { deferred: true } : {})
 	});
 	return { ...view, onUpload, onUploadComplete, onClose };
 }
@@ -144,6 +156,30 @@ describe('MediaCaptureDialog: storage provider check', () => {
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 		expect(onClose).toHaveBeenCalledOnce();
+	});
+
+	test('storage with no source for this photo category says so before a file is picked', async () => {
+		settingsStore.settings = { storageConfig: { defaults: { expense_receipts: null } } };
+		const { onClose } = mount({ category: 'expense_receipts' });
+
+		expect(await screen.findByText('Expense receipts have no storage yet')).toBeInTheDocument();
+		expect(settingsStore.load).toHaveBeenCalled();
+		expect(screen.queryByText('Drop files here or click to browse')).toBeNull();
+		expect(screen.getByRole('link', { name: 'Choose a photo source' })).toHaveAttribute(
+			'href',
+			'/settings/storage#default-photo-source'
+		);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		expect(onClose).toHaveBeenCalledOnce();
+	});
+
+	test('a category with a default photo source shows the upload tab', async () => {
+		settingsStore.settings = { storageConfig: { defaults: { expense_receipts: 'p1' } } };
+		mount({ category: 'expense_receipts' });
+
+		expect(await screen.findByText('Drop files here or click to browse')).toBeInTheDocument();
+		expect(screen.queryByText('Expense receipts have no storage yet')).toBeNull();
 	});
 
 	test('a failed provider lookup still lets the user upload', async () => {
@@ -253,6 +289,21 @@ describe('MediaCaptureDialog: camera', () => {
 		await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
 		expect(onUpload).toHaveBeenCalledWith(expect.objectContaining({ type: 'image/jpeg' }));
 		expect(onUploadComplete).toHaveBeenCalledOnce();
+	});
+
+	test('a dialog that only adds the photo for later says Adding while it hands it over', async () => {
+		installCamera();
+		mount({ deferred: true, onUpload: () => new Promise(() => {}) });
+		const tab = await screen.findByRole('tab', { name: 'Camera' });
+
+		await fireEvent.mouseDown(tab);
+		await fireEvent.click(tab);
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Take photo' })).toBeEnabled());
+		await fireEvent.click(screen.getByRole('button', { name: 'Take photo' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Use photo' }));
+
+		expect(await screen.findByRole('button', { name: 'Adding...' })).toBeDisabled();
+		expect(screen.queryByText(/Uploading/)).toBeNull();
 	});
 
 	test('a failed capture upload shows the error and keeps the dialog open', async () => {

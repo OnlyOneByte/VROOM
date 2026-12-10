@@ -4,6 +4,7 @@ import { browser } from '$app/env';
 import { apiClient, getApiBaseUrl } from '#lib/services/api-client.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+import { PROVIDER_FORM_STATE_KEY } from './provider-form-state.ts';
 
 export interface GoogleOAuthOptions {
 	isEditMode: boolean;
@@ -34,7 +35,7 @@ export function startGoogleConnect(opts: GoogleOAuthOptions): void {
 		? `/settings/providers/${opts.providerId}/edit`
 		: '/settings/providers/new';
 	sessionStorage.setItem(
-		'provider-form-state',
+		PROVIDER_FORM_STATE_KEY,
 		JSON.stringify({
 			selectedType: opts.selectedType ?? 'google-drive',
 			displayName: opts.displayName,
@@ -60,9 +61,9 @@ export function useGoogleOAuth(getOptions: () => GoogleOAuthOptions): GoogleOAut
 
 	function restoreFormState(): { selectedType?: string; displayName?: string } | null {
 		if (!browser) return null;
-		const saved = sessionStorage.getItem('provider-form-state');
+		const saved = sessionStorage.getItem(PROVIDER_FORM_STATE_KEY);
 		if (!saved) return null;
-		sessionStorage.removeItem('provider-form-state');
+		sessionStorage.removeItem(PROVIDER_FORM_STATE_KEY);
 		try {
 			return JSON.parse(saved) as { selectedType?: string; displayName?: string };
 		} catch {
@@ -88,9 +89,9 @@ export function useGoogleOAuth(getOptions: () => GoogleOAuthOptions): GoogleOAut
 
 			let restoredSelectedType: string | undefined;
 			let restoredDisplayName: string | undefined;
-			const saved = sessionStorage.getItem('provider-form-state');
+			const saved = sessionStorage.getItem(PROVIDER_FORM_STATE_KEY);
 			if (saved) {
-				sessionStorage.removeItem('provider-form-state');
+				sessionStorage.removeItem(PROVIDER_FORM_STATE_KEY);
 				try {
 					const parsed = JSON.parse(saved) as {
 						selectedType?: string;

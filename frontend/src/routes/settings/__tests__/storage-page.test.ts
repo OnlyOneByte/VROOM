@@ -25,7 +25,7 @@ vi.mock('#lib/stores/app.svelte.ts', () => ({
 vi.mock('#lib/services/provider-api.ts', () => ({
 	providerApi: { getProviders: (domain?: string) => getProviders(domain) }
 }));
-vi.mock('#lib/utils/sync/sync-manager.ts', () => ({
+vi.mock('#lib/utils/sync/sync-loader.ts', () => ({
 	fetchLastSyncTime: () => fetchLastSyncTime()
 }));
 vi.mock('svelte-sonner', () => ({
@@ -115,13 +115,14 @@ describe('Backups and storage page', () => {
 		await mount();
 		expect(settingsStoreFake.load).toHaveBeenCalledTimes(1);
 		expect(getProviders).toHaveBeenCalledWith('storage');
-		expect(screen.getByRole('link', { name: 'Back to Settings' })).toHaveAttribute(
+		expect(screen.getByRole('link', { name: 'Back to Your data' })).toHaveAttribute(
 			'href',
-			'/settings'
+			'/settings/data'
 		);
-		expect(
-			screen.getByRole('link', { name: 'Export all your data from Settings' })
-		).toHaveAttribute('href', '/settings#settings-data');
+		expect(screen.getByRole('link', { name: 'Export everything in Your data' })).toHaveAttribute(
+			'href',
+			'/settings/data#export'
+		);
 		expect(screen.queryByRole('button', { name: /Download|Export/ })).toBeNull();
 	});
 

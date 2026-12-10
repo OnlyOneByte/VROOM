@@ -11,6 +11,7 @@ import {
   photoRefs,
   photos,
   reminderNotifications,
+  reminders,
   trips,
   userPreferences,
   vehicleFinancing,
@@ -435,6 +436,20 @@ describe('validateBackupData: cross-row unique constraints', () => {
     );
     expect(result.valid).toBe(false);
     expect(result.errors.some((e) => e.includes('clientId'))).toBe(true);
+  });
+
+  test('two reminders sharing a non-null clientId are rejected', () => {
+    const mkReminder = (id: string) =>
+      ({
+        ...coerceRow(buildMinimalStringRow(reminders, { userId: 'u1' }), reminders),
+        id,
+        clientId: 'dup-cid',
+      }) as Record<string, unknown>;
+    const result = backupService.validateBackupData(
+      backupWith({ reminders: [mkReminder('r1'), mkReminder('r2')] } as Partial<ParsedBackupData>)
+    );
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => e.includes('reminder clientId'))).toBe(true);
   });
 
   test('two vehicles sharing a non-null licensePlate are rejected', () => {

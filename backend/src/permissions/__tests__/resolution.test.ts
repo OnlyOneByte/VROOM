@@ -20,6 +20,7 @@ export interface ResolutionCase {
   member?: boolean;
   disabled?: boolean;
   demoGarage?: boolean;
+  archived?: boolean;
   entry?: 'own' | 'other';
   roles?: HeldRole[];
   serverRoles?: HeldRole[];
@@ -47,6 +48,7 @@ function sourceOf(row: ResolutionCase): GrantSource {
       owner: row.owner ?? false,
       member: row.member ?? !row.owner,
       demoGarage: row.demoGarage ?? false,
+      archived: row.archived ?? false,
       grants,
     }),
   };
@@ -106,8 +108,9 @@ const GUARD_CASES: {
       ['vehicle', 'vehicle.transfer', ValidationError],
       ['vehicle', 'vehicle.secret.read', ValidationError],
       ['server', 'vehicle.read', ValidationError],
-      ['vehicle', 'account.delete', ValidationError],
-      ['server', 'account.delete', undefined],
+      ['vehicle', 'account.export.run', ValidationError],
+      ['server', 'account.export.run', undefined],
+      ['server', 'server.users.delete', ValidationError],
       ['server', 'server.roles.manage', undefined],
       ['vehicle', 'vehicle.expense.delete_own', undefined],
     ] as const

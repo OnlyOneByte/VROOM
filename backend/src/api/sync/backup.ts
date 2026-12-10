@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { parse } from 'csv-parse/sync';
 import { stringify } from 'csv-stringify/sync';
-import type { Column, Table } from 'drizzle-orm';
-import { and, eq, getTableColumns, getTableName, inArray } from 'drizzle-orm';
+import type { Column, SQL, SQLWrapper, Table } from 'drizzle-orm';
+import { and, eq, getTableColumns, getTableName, inArray, sql } from 'drizzle-orm';
 import { createInsertSchema } from 'drizzle-zod';
 import type { z } from 'zod';
 import { appContext, repos } from '../../app-context';
@@ -15,6 +15,8 @@ import {
   TABLE_SCHEMA_MAP,
 } from '../../config';
 import type { AsyncHandle } from '../../db/async-sqlite';
+import { rawAll } from '../../db/dialect';
+import { ACTIVE_DIALECT } from '../../db/dialect/active';
 import { firstRow } from '../../db/first-row';
 import type { UserProvider } from '../../db/schema';
 import {
@@ -31,6 +33,7 @@ import {
   reminders,
   reminderVehicles,
   syncState,
+  tripCheckins,
   trips,
   userPreferences,
   userProviders,
@@ -75,6 +78,7 @@ interface ValidationResult {
 
 export const MONEY_CENTS_FIELDS = new Set<string>([
   'purchasePrice',
+  'salePrice',
   'originalAmount',
   'paymentAmount',
   'residualValue',
@@ -443,6 +447,13 @@ export function backupFilePrefix(userId: string): string {
   return `vroom-backup-${account}-`;
 }
 
+function savedTripCheckins(userId: string): SQL {
+  return and(
+    eq(tripCheckins.userId, userId),
+    sql`exists (select 1 from ${trips} where ${trips.id} = ${tripCheckins.tripId} and ${trips.vehicleId} = ${tripCheckins.vehicleId} and ${eq(trips.userId, userId)})`
+  ) as SQL;
+}
+
 function isOwnBackup(name: string, userId: string): boolean {
   return name.startsWith(backupFilePrefix(userId)) && name.endsWith('.zip');
 }
@@ -464,6 +475,23 @@ async function providerReadError(error: unknown, missing: string): Promise<unkno
   if (!failure) return error;
   const { healthFailure } = await import('../providers/provider-status');
   return new AppError(healthFailure(failure).message, 502);
+}
+
+function jsonRows(value: unknown): Record<string, unknown>[] {
+  const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+  return Array.isArray(parsed) ? (parsed as Record<string, unknown>[]) : [];
+}
+
+function decodeJsonRows<T>(table: Table, value: unknown): T[] {
+  const columns = Object.entries(getTableColumns(table));
+  return jsonRows(value).map((raw) => {
+    const row: Record<string, unknown> = {};
+    for (const [key, column] of columns) {
+      const cell = raw[column.name];
+      row[key] = cell === null || cell === undefined ? null : column.mapFromDriverValue(cell);
+    }
+    return row as T;
+  });
 }
 
 class BackupService {
@@ -612,9 +640,162 @@ class BackupService {
   }
 
   createBackup(userId: string): Promise<BackupData> {
+    if (ACTIVE_DIALECT === 'pg') return this.readBackupInOneStatement(appContext().asyncDb, userId);
     return appContext().asyncDb.transaction((tx) => this.readBackup(tx, userId), {
       behavior: 'deferred',
     });
+  }
+
+  private async readBackupInOneStatement(db: AsyncHandle, userId: string): Promise<BackupData> {
+    const owned = (_table: Table, query: SQLWrapper, order?: SQL) =>
+      sql`(select coalesce(json_agg(t${order ? sql` order by ${order}` : sql``}), '[]') from (${query}) t)`;
+    const ownedCar = (column: Column) =>
+      sql`${column} in (select ${vehicles.id} from ${vehicles} where ${ownedVehiclesScope(userId)})`;
+    const policyIds = sql`select ${insurancePolicies.id} from ${insurancePolicies} where ${eq(insurancePolicies.userId, userId)}`;
+    const termIds = sql`select ${insuranceTerms.id} from ${insuranceTerms} where ${insuranceTerms.policyId} in (${policyIds})`;
+    const photoIds = sql`select ${photos.id} from ${photos} where ${eq(photos.userId, userId)}`;
+    const reminderIds = sql`select ${reminders.id} from ${reminders} where ${eq(reminders.userId, userId)}`;
+    const providerIds = sql`select ${photoRefs.providerId} from ${photoRefs} where ${photoRefs.photoId} in (${photoIds})`;
+    const parts: Record<string, SQL> = {
+      vehicles: owned(vehicles, db.select().from(vehicles).where(ownedVehiclesScope(userId))),
+      expenses: owned(expenses, db.select().from(expenses).where(eq(expenses.userId, userId))),
+      financing: owned(
+        vehicleFinancing,
+        db.select().from(vehicleFinancing).where(ownedCar(vehicleFinancing.vehicleId))
+      ),
+      insurance: owned(
+        insurancePolicies,
+        db.select().from(insurancePolicies).where(eq(insurancePolicies.userId, userId))
+      ),
+      odometer: owned(
+        odometerEntries,
+        db.select().from(odometerEntries).where(ownedCar(odometerEntries.vehicleId))
+      ),
+      trips: owned(trips, db.select().from(trips).where(eq(trips.userId, userId))),
+      tripCheckins: owned(
+        tripCheckins,
+        db.select().from(tripCheckins).where(savedTripCheckins(userId))
+      ),
+      vehicleDrivers: owned(
+        vehicleDrivers,
+        db.select().from(vehicleDrivers).where(ownedCar(vehicleDrivers.vehicleId))
+      ),
+      insuranceTerms: owned(
+        insuranceTerms,
+        db.select().from(insuranceTerms).where(sql`${insuranceTerms.policyId} in (${policyIds})`)
+      ),
+      insuranceTermVehicles: owned(
+        insuranceTermVehicles,
+        db
+          .select()
+          .from(insuranceTermVehicles)
+          .where(sql`${insuranceTermVehicles.termId} in (${termIds})`),
+        sql`t.position`
+      ),
+      insuranceClaims: owned(
+        insuranceClaims,
+        db.select().from(insuranceClaims).where(sql`${insuranceClaims.policyId} in (${policyIds})`)
+      ),
+      photos: owned(photos, db.select().from(photos).where(eq(photos.userId, userId))),
+      photoRefs: owned(
+        photoRefs,
+        db.select().from(photoRefs).where(sql`${photoRefs.photoId} in (${photoIds})`)
+      ),
+      providers: owned(
+        userProviders,
+        db
+          .select()
+          .from(userProviders)
+          .where(
+            and(eq(userProviders.userId, userId), sql`${userProviders.id} in (${providerIds})`)
+          )
+      ),
+      userPreferences: owned(
+        userPreferences,
+        db.select().from(userPreferences).where(eq(userPreferences.userId, userId))
+      ),
+      syncState: owned(syncState, db.select().from(syncState).where(eq(syncState.userId, userId))),
+      reminders: owned(reminders, db.select().from(reminders).where(eq(reminders.userId, userId))),
+      reminderVehicles: owned(
+        reminderVehicles,
+        db
+          .select()
+          .from(reminderVehicles)
+          .where(sql`${reminderVehicles.reminderId} in (${reminderIds})`)
+      ),
+      reminderNotifications: owned(
+        reminderNotifications,
+        db
+          .select()
+          .from(reminderNotifications)
+          .where(
+            and(
+              eq(reminderNotifications.userId, userId),
+              sql`${reminderNotifications.reminderId} in (${reminderIds})`
+            )
+          )
+      ),
+      vehicleShares: owned(
+        vehicleShares,
+        db
+          .select({
+            ...getTableColumns(vehicleShares),
+            inviteeEmail:
+              sql`(select ${users.email} from ${users} where ${users.id} = ${vehicleShares.sharedWithId})`.as(
+                'invitee_email'
+              ),
+          })
+          .from(vehicleShares)
+          .where(and(eq(vehicleShares.ownerId, userId), eq(vehicleShares.status, 'accepted')))
+      ),
+    };
+    const columns = Object.entries(parts).map(
+      ([name, part]) => sql`${part} as ${sql.identifier(name)}`
+    );
+    const [row] = await rawAll<Record<string, unknown>>(
+      db,
+      sql`select ${sql.join(columns, sql`, `)}`
+    );
+    const take = <T>(table: Table, name: string) => decodeJsonRows<T>(table, row?.[name]);
+    const shares = take<typeof vehicleShares.$inferSelect>(vehicleShares, 'vehicleShares');
+    const inviteeEmails = jsonRows(row?.vehicleShares).map(
+      (share) => (share.invitee_email as string | null) ?? null
+    );
+    const storageProviders: Record<string, string> = {};
+    for (const provider of take<UserProvider>(userProviders, 'providers')) {
+      const identity = storageProviderIdentity(provider);
+      if (identity) storageProviders[provider.id] = identity;
+    }
+    return {
+      metadata: {
+        version: CONFIG.backup.currentVersion,
+        timestamp: new Date().toISOString(),
+        userId,
+        storageProviders,
+      },
+      vehicles: take(vehicles, 'vehicles'),
+      expenses: take(expenses, 'expenses'),
+      financing: take(vehicleFinancing, 'financing'),
+      insurance: take(insurancePolicies, 'insurance'),
+      insuranceTerms: take(insuranceTerms, 'insuranceTerms'),
+      insuranceTermVehicles: take(insuranceTermVehicles, 'insuranceTermVehicles'),
+      insuranceClaims: take(insuranceClaims, 'insuranceClaims'),
+      odometer: take(odometerEntries, 'odometer'),
+      photos: take(photos, 'photos'),
+      photoRefs: take(photoRefs, 'photoRefs'),
+      userPreferences: take(userPreferences, 'userPreferences'),
+      syncState: take(syncState, 'syncState'),
+      reminders: take(reminders, 'reminders'),
+      reminderVehicles: take(reminderVehicles, 'reminderVehicles'),
+      reminderNotifications: take(reminderNotifications, 'reminderNotifications'),
+      trips: take(trips, 'trips'),
+      tripCheckins: take(tripCheckins, 'tripCheckins'),
+      vehicleShares: shares.map((share, i) => ({
+        ...share,
+        invitedEmail: share.invitedEmail ?? inviteeEmails[i] ?? null,
+      })),
+      vehicleDrivers: take(vehicleDrivers, 'vehicleDrivers'),
+    } as BackupData;
   }
 
   private async readBackup(db: AsyncHandle, userId: string): Promise<BackupData> {
@@ -625,6 +806,7 @@ class BackupService {
       userInsurance,
       userOdometer,
       userTrips,
+      userCheckins,
       userDrivers,
     ] = await Promise.all([
       db.select().from(vehicles).where(ownedVehiclesScope(userId)),
@@ -643,6 +825,7 @@ class BackupService {
         .where(ownedVehiclesScope(userId))
         .then((r) => r.map((x) => x.odometer_entries)),
       db.select().from(trips).where(eq(trips.userId, userId)),
+      db.select().from(tripCheckins).where(savedTripCheckins(userId)),
       db
         .select()
         .from(vehicleDrivers)
@@ -754,6 +937,7 @@ class BackupService {
       reminderVehicles: userReminderVehicles,
       reminderNotifications: userReminderNotifications,
       trips: userTrips,
+      tripCheckins: userCheckins,
       vehicleShares: userVehicleShares,
       vehicleDrivers: userDrivers,
     };
@@ -1053,6 +1237,7 @@ class BackupService {
     return [
       ...this.validateExpenseRefs(backup.expenses, vehicleIds, userIds),
       ...this.validateExpenseSourceRefs(backup.expenses, reminderIds),
+      ...this.validateLoanPaymentCars(backup.expenses, backup.financing),
       ...this.validateVehicleFkRefs(backup.financing, vehicleIds, 'Financing'),
       ...this.validateInsuranceRefs(backup.insurance),
       ...this.validateInsuranceTermRefs(backup.insuranceTerms ?? [], policyIds),
@@ -1064,6 +1249,7 @@ class BackupService {
       ...this.validateClaimRefs(backup.insuranceClaims ?? [], policyIds, termIds, vehicleIds),
       ...this.validateVehicleFkRefs(backup.odometer ?? [], vehicleIds, 'Odometer entry'),
       ...this.validateVehicleFkRefs(backup.trips ?? [], vehicleIds, 'Trip'),
+      ...this.validateCheckinRefs(backup.tripCheckins, backup.trips),
       ...this.validateShareRefs(backup.vehicleShares ?? [], vehicleIds, userIds),
       ...this.validateVehicleFkRefs(backup.vehicleDrivers ?? [], vehicleIds, 'Driver'),
       ...this.validateDriverRefs(backup),
@@ -1107,6 +1293,8 @@ class BackupService {
     const isTruthyFlag = (value: unknown): boolean =>
       value === true || value === 1 || value === '1' || value === 'true';
     dupCheck(backup.expenses, ['clientId'], 'expense clientId');
+    dupCheck(backup.odometer, ['clientId'], 'odometer clientId');
+    dupCheck(backup.reminders, ['clientId'], 'reminder clientId');
     dupCheck(backup.vehicles, ['licensePlate'], 'vehicle licensePlate');
     dupCheck(backup.photoRefs, ['photoId', 'providerId'], 'photoRef photo+provider');
     dupCheck(
@@ -1121,6 +1309,7 @@ class BackupService {
     );
     dupCheck(backup.vehicleShares, ['vehicleId', 'sharedWithId'], 'vehicleShare vehicle+invitee');
     dupCheck(backup.vehicleDrivers, ['vehicleId', 'userId'], 'driver vehicle+user');
+    dupCheck(backup.tripCheckins, ['tripId', 'clientId'], 'trip check-in trip+clientId');
     dupCheck(
       backup.vehicleShares,
       ['vehicleId', 'invitedEmail'],
@@ -1148,6 +1337,16 @@ class BackupService {
       }
     }
     return errors;
+  }
+
+  private validateCheckinRefs(
+    checkins: Record<string, unknown>[] = [],
+    tripRows: Record<string, unknown>[] = []
+  ): string[] {
+    const tripVehicle = new Map(tripRows.map((trip) => [String(trip.id), String(trip.vehicleId)]));
+    return checkins
+      .filter((row) => tripVehicle.get(String(row.tripId)) !== String(row.vehicleId))
+      .map((row) => `Trip check-in ${row.id} references a trip that isn't in the backup`);
   }
 
   private validateDriverRefs(backup: ParsedBackupData): string[] {
@@ -1346,6 +1545,39 @@ class BackupService {
       }
     }
     return errors;
+  }
+
+  private validateLoanPaymentCars(
+    expenseList: Record<string, unknown>[],
+    financingList: Record<string, unknown>[]
+  ): string[] {
+    const loanCar = new Map(financingList.map((f) => [String(f.id), String(f.vehicleId)]));
+    const loanPayments = expenseList.filter(
+      (expense) => expense.sourceType === 'financing' && expense.sourceId
+    );
+    const errors = loanPayments
+      .filter((expense) => {
+        const car = loanCar.get(String(expense.sourceId));
+        return car !== undefined && car !== String(expense.vehicleId);
+      })
+      .map((expense) => `Expense ${expense.id} links a loan on another vehicle`);
+    return [...errors, ...this.loanSplitsAcrossCars(expenseList, loanPayments)];
+  }
+
+  private loanSplitsAcrossCars(
+    expenseList: Record<string, unknown>[],
+    loanPayments: Record<string, unknown>[]
+  ): string[] {
+    const groupCars = new Map<string, Set<string>>();
+    for (const expense of expenseList) {
+      if (!expense.groupId) continue;
+      const groupId = String(expense.groupId);
+      groupCars.set(groupId, (groupCars.get(groupId) ?? new Set()).add(String(expense.vehicleId)));
+    }
+    const groups = new Set(loanPayments.map((expense) => String(expense.groupId ?? '')));
+    return [...groups]
+      .filter((groupId) => (groupCars.get(groupId)?.size ?? 0) > 1)
+      .map((groupId) => `Split ${groupId} is a loan payment split across vehicles`);
   }
 
   private validateReminderRefs(

@@ -71,6 +71,13 @@ describe('api client — global session expiry on 401', () => {
 		expect(goto).not.toHaveBeenCalled();
 	});
 
+	it('a late sign-out that finds the session already gone shows no expiry notice', async () => {
+		await expect(apiClient.post('/auth/logout')).rejects.toThrow();
+
+		expect(expiryWarningShown()).toBe(false);
+		expect(goto).not.toHaveBeenCalled();
+	});
+
 	it('reacts once when several requests all see the same expiry', async () => {
 		await expect(apiClient.get('/expenses')).rejects.toThrow();
 		await expect(apiClient.get('/vehicles')).rejects.toThrow();

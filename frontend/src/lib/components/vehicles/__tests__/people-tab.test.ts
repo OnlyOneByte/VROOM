@@ -11,10 +11,17 @@ vi.mock('#lib/services/share-api.ts', () => ({
 	}
 }));
 
-const people = [
-	{ displayName: 'Alex', owner: true, roles: [] },
-	{ displayName: 'Sam', owner: false, roles: [{ name: 'Editor' }] }
+type Person = {
+	displayName: string | null;
+	owner: boolean;
+	you: boolean;
+	roles: { name: string }[];
+};
+const people: Person[] = [
+	{ displayName: 'Alex', owner: true, you: false, roles: [] },
+	{ displayName: 'Sam', owner: false, you: false, roles: [{ name: 'Editor' }] }
 ];
+const peopleOnCar = vi.fn(() => Promise.resolve(people));
 const capabilities = {
 	permissions: [
 		{ id: 'vehicle.read', label: 'See the vehicle', scope: 'vehicle', grantable: true },
@@ -39,10 +46,13 @@ const capabilities = {
 };
 vi.mock('#lib/services/permission-api.ts', () => ({
 	permissionApi: {
-		people: () => Promise.resolve(people),
+		people: () => peopleOnCar(),
 		capabilities: () => Promise.resolve(capabilities)
 	}
 }));
+
+const auth = vi.hoisted(() => ({ user: null as { id: string } | null }));
+vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: auth }));
 
 const toastError = vi.fn<(message: string) => void>();
 vi.mock('#lib/stores/app.svelte.ts', () => ({
@@ -54,7 +64,11 @@ import PeopleTab from '../PeopleTab.svelte';
 
 const onShare = vi.fn();
 const onLeft = vi.fn();
-function mount(sharedAccess?: SharedAccess, managesSharing = !sharedAccess) {
+function mount(
+	sharedAccess?: SharedAccess,
+	managesSharing = !sharedAccess,
+	seesFinancials = false
+) {
 	return render(PeopleTab, {
 		props: {
 			vehicleId: 'v1',
@@ -63,7 +77,8 @@ function mount(sharedAccess?: SharedAccess, managesSharing = !sharedAccess) {
 			onShare,
 			onLeft,
 			shareOpen: false,
-			managesSharing
+			managesSharing,
+			seesFinancials
 		}
 	});
 }
@@ -82,6 +97,7 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.clearAllMocks();
+	auth.user = null;
 });
 
 describe('People tab', () => {
@@ -93,6 +109,51 @@ describe('People tab', () => {
 		expect(screen.getByText('Alex').parentElement).toHaveTextContent('Alex Owner');
 		expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
 		expect(listForVehicle).not.toHaveBeenCalled();
+	});
+
+	test("a member's own row is marked (you) from the server's you flag", async () => {
+		peopleOnCar.mockResolvedValueOnce([people[0]!, { ...people[1]!, you: true }]);
+		mount(member());
+
+		const sam = (await screen.findByText('Sam (you)')).closest('li');
+		expect(sam).toHaveTextContent('Sam (you) Editor');
+		expect(screen.getByText('Alex').closest('li')).not.toHaveTextContent('(you)');
+	});
+
+	test('a co-owner who manages access sees their own row marked (you)', async () => {
+		auth.user = { id: 'u-sam' };
+		listForVehicle.mockResolvedValue([
+			{
+				id: 's-sam',
+				vehicleId: 'v1',
+				ownerId: 'u-alex',
+				sharedWithId: 'u-sam',
+				sharedWithEmail: 'sam@example.com',
+				sharedWithName: 'Sam',
+				level: 'co_owner',
+				status: 'accepted',
+				createdAt: '2026-01-01T00:00:00.000Z',
+				updatedAt: '2026-01-01T00:00:00.000Z'
+			} as GrantedShare
+		]);
+		mount(member({ level: 'co_owner' }), true);
+
+		const sam = (await screen.findByText('Sam (you)')).closest('li');
+		expect(sam).toHaveTextContent('Co-owner');
+		expect(screen.getByText('Alex').closest('li')).not.toHaveTextContent('(you)');
+	});
+
+	test.each([
+		['a member', false],
+		['someone who manages access', true]
+	])('for %s, an owner with no name reads Someone with the icon avatar', async (_who, manages) => {
+		peopleOnCar.mockResolvedValueOnce([{ ...people[0]!, displayName: null }, people[1]!]);
+		mount(member(), manages);
+
+		const owner = (await screen.findByText(/^Someone/)).closest('li') as HTMLElement;
+		const avatar = owner.querySelector('[data-slot="initials-avatar"]');
+		expect(avatar?.textContent?.trim()).toBe('');
+		expect(avatar?.querySelector('svg')).not.toBeNull();
 	});
 
 	test('someone who manages access gets Share and the list of people and invitations', async () => {
@@ -134,20 +195,43 @@ describe('People tab', () => {
 			row('mgr', 'Lee', { managesAccess: true }),
 			row('ed', 'Sam', {})
 		]);
-		mount(member({ seesFinancials: true }), true);
+		mount(member(), true, true);
 
+		await fireEvent.click(await screen.findByRole('button', { name: 'More for Sam' }));
+		const menu = await screen.findByRole('dialog', { name: 'Actions for Sam' });
 		expect(
-			await screen.findByRole('button', { name: 'Revoke access for Sam' })
+			within(menu).getByRole('button', { name: 'Remove access… for Sam' })
+		).toBeInTheDocument();
+		expect(
+			within(menu).getByRole('button', { name: 'Show loan and insurance for Sam' })
 		).toBeInTheDocument();
 		for (const name of ['Kim', 'Lee']) {
-			expect(screen.queryByRole('button', { name: `Revoke access for ${name}` })).toBeNull();
-			expect(screen.queryByRole('button', { name: `Permissions for ${name}` })).toBeNull();
+			expect(screen.queryByRole('button', { name: `More for ${name}` })).toBeNull();
 			expect(
 				screen.queryByRole('combobox', { name: `Change access level for ${name}` })
 			).toBeNull();
 		}
-		expect(screen.queryByRole('switch', { name: /for Lee/ })).toBeNull();
-		expect(screen.getByRole('switch', { name: /for Sam/ })).toBeInTheDocument();
+		expect(screen.queryByText(/^Loan and insurance:/)).toBeNull();
+	});
+
+	test.each([
+		['viewer', "You're a Viewer. Viewers can see this car's entries, but not change them."],
+		['editor', "You're an Editor. Editors can add and edit entries, log trips and add photos."],
+		[
+			'co_owner',
+			"You're a Co-owner. Co-owners can do almost everything here, but can't add co-owners or delete the car."
+		]
+	] as const)('a %s member gets one line about what their level allows', async (level, line) => {
+		mount(member({ level }));
+
+		expect(await screen.findByTestId('own-access')).toHaveTextContent(line);
+	});
+
+	test('the owner sees no line about their own access', async () => {
+		mount();
+
+		expect(await screen.findByRole('button', { name: 'Share' })).toBeInTheDocument();
+		expect(screen.queryByTestId('own-access')).toBeNull();
 	});
 
 	test('leaving asks first, then declines the share', async () => {
@@ -184,5 +268,24 @@ describe('People tab', () => {
 				.map(c => c.textContent?.trim())
 		).toEqual(['No', 'Yes', 'Yes']);
 		expect(within(table).queryByText('Delete the vehicle')).toBeNull();
+	});
+
+	test('the role table groups rows by area, like the permissions sheet, each under its own heading', async () => {
+		mount(member());
+
+		await fireEvent.click(await screen.findByRole('button', { name: 'What each role can do' }));
+		const table = await screen.findByRole('table');
+		const groups = within(table)
+			.getAllByRole('rowgroup')
+			.slice(1)
+			.map(group =>
+				within(group)
+					.getAllByRole('row')
+					.map(row => [...row.children].map(cell => cell.textContent?.trim()).join('|'))
+			);
+		expect(groups).toEqual([
+			['Expenses', 'Add expenses|No|Yes|Yes'],
+			['Car', 'See the vehicle|Yes|Yes|Yes']
+		]);
 	});
 });

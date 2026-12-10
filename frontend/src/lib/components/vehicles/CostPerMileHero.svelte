@@ -7,7 +7,12 @@
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import type { ExpenseSummary } from '#lib/types/index.ts';
 	import type { DistanceUnit } from '#lib/types/settings.ts';
-	import { formatCurrency, formatNumber, formatNumberUpTo } from '#lib/utils/formatters.ts';
+	import {
+		formatCurrency,
+		formatNumber,
+		formatNumberUpTo,
+		getCurrencySymbol
+	} from '#lib/utils/formatters.ts';
 	import { costBucketColor } from '#lib/utils/cost-bucket.ts';
 	import { costPerDistance } from '#lib/utils/cost-per-distance.ts';
 
@@ -63,6 +68,8 @@
 		return step * magnitude;
 	}
 
+	let symbol = $derived(getCurrencySymbol(currency));
+
 	let dial = $derived.by(() => {
 		if (!perDistance) return null;
 		const all = owns ? perDistance.total : perDistance.running;
@@ -70,15 +77,17 @@
 		const factor = inCents ? 100 : 1;
 		const running = perDistance.running * factor;
 		const ownership = owns ? perDistance.ownership * factor : 0;
+		const max = dialMax(running + ownership, inCents ? 80 : 0.8);
+		const scale = `on a 0 to ${inCents ? `${formatNumberUpTo(max, 0)}¢` : rate(max)} scale`;
 		return {
 			running,
 			ownership,
 			value: rate(all),
-			max: dialMax(running + ownership, inCents ? 80 : 0.8),
-			caption: `ALL-IN ${inCents ? '¢' : currency} / ${km ? 'KM' : 'MI'}`,
+			max,
+			caption: `ALL-IN ${inCents ? '¢' : symbol}/${km ? 'KM' : 'MI'}`,
 			label: owns
-				? `True cost per ${unitName}, all in: ${rate(all)}; running ${rate(perDistance.running)}, ownership ${rate(perDistance.ownership)}`
-				: `True cost per ${unitName}: ${rate(all)}, all running`
+				? `True cost per ${unitName}, all in: ${rate(all)}; running ${rate(perDistance.running)}, ownership ${rate(perDistance.ownership)}; ${scale}`
+				: `True cost per ${unitName}: ${rate(all)}, all running; ${scale}`
 		};
 	});
 
@@ -131,22 +140,20 @@
 				data-testid="cost-sentence"
 			>
 				{#if owns}
-					{name} costs <strong>{rate(perDistance.total)}</strong> a {unitName}
-					{over}: <strong>{rate(perDistance.running)}</strong> to run it and
-					<strong>{rate(perDistance.ownership)}</strong> to own it.
+					{name} costs <strong>{rate(perDistance.running)}</strong> a {unitName} to run and
+					<strong>{rate(perDistance.ownership)}</strong> to own, {over}.
 				{:else}
-					{name} costs <strong>{rate(perDistance.running)}</strong> a {unitName} to run
-					{over}. No ownership costs logged yet.
+					{name} has only running costs {over} so far, and no ownership costs logged.
 				{/if}
 			</p>
-			<ul class="flex h-5 flex-wrap gap-x-5 text-sm text-muted-foreground">
+			<ul class="flex h-5 flex-wrap gap-x-5 text-sm text-muted-foreground" aria-label="Dial key">
 				<li class="flex items-center gap-1.5">
 					<span
 						class="h-2 w-2 shrink-0 rounded-full"
 						style:background-color={costBucketColor('upkeep')}
 						aria-hidden="true"
 					></span>
-					Running {rate(perDistance.running)}
+					Running
 				</li>
 				{#if owns}
 					<li class="flex items-center gap-1.5">
@@ -155,7 +162,7 @@
 							style:background-color={costBucketColor('ownership')}
 							aria-hidden="true"
 						></span>
-						Ownership {rate(perDistance.ownership)}
+						Ownership
 					</li>
 				{/if}
 			</ul>
@@ -188,7 +195,7 @@
 			class="grid grid-cols-2 gap-x-6 gap-y-4 [container-type:inline-size] sm:flex sm:flex-wrap [&>div:last-child]:col-span-2"
 		>
 			{#each FIGURE_LABELS as label, i (label)}
-				<div class="min-w-0">
+				<div class="min-w-0 max-sm:[container-type:inline-size] max-sm:[--drum-inset:2px]">
 					<dt class="mb-1.5 text-sm text-muted-foreground">{label}</dt>
 					<dd>
 						{#if loading}

@@ -14,7 +14,7 @@ let odometerCounter = 0;
 
 async function seedTestData(): Promise<void> {
   await testDb.sql.run(
-    `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'odo@test.com', 'Odo User')`
+    `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'odo@test.invalid', 'Odo User')`
   );
   await testDb.sql.run(
     `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('${VEHICLE_ID}', '${USER_ID}', 'Honda', 'Civic', 2023)`

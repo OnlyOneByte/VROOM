@@ -1,11 +1,50 @@
-import { and, desc, eq, inArray, isNotNull, isNull, lte, ne, or, type SQL } from 'drizzle-orm';
+import { createId } from '@paralleldrive/cuid2';
+import {
+  and,
+  desc,
+  eq,
+  getTableColumns,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  ne,
+  or,
+  type SQL,
+  sql,
+} from 'drizzle-orm';
 import { CONFIG } from '../../config';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
-import type { NewReminder, Reminder, ReminderNotification } from '../../db/schema';
-import { reminderNotifications, reminders, reminderVehicles, users } from '../../db/schema';
-import { DatabaseError, NotFoundError } from '../../errors';
+import {
+  aliasedColumns,
+  decodeAliased,
+  insertSelect,
+  insertSelectFields,
+  rawAll,
+  rawJsonValue,
+  typedParam,
+} from '../../db/dialect';
+import { ACTIVE_DIALECT } from '../../db/dialect/active';
+import type {
+  NewReminder,
+  NewReminderNotification,
+  Reminder,
+  ReminderNotification,
+} from '../../db/schema';
+import {
+  reminderNotifications,
+  reminders,
+  reminderVehicles,
+  users,
+  vehicles,
+} from '../../db/schema';
+import { DatabaseError, NotFoundError, ReminderChangedError } from '../../errors';
+import type { MemberRow } from '../../permissions/grants';
 import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
+import { nextUpdatedAt } from '../expenses/updated-at';
+import { ownerCurrencyIs } from '../settings/repository';
+import { recipientRowsQuery } from './recipients';
 import { absoluteTotalAfterPrune, pruneVehicleFromSplitConfig } from './split-config-helpers';
 
 export interface ReminderWithVehicles {
@@ -17,6 +56,40 @@ interface ReminderFilters {
   vehicleId?: string;
   type?: string;
   isActive?: boolean;
+}
+
+const linkedCar = (archived: boolean) =>
+  sql`exists (select 1 from ${reminderVehicles} inner join ${vehicles} on ${eq(vehicles.id, reminderVehicles.vehicleId)} where ${and(eq(reminderVehicles.reminderId, reminders.id), archived ? isNotNull(vehicles.archivedAt) : isNull(vehicles.archivedAt))})`;
+
+const onlyArchivedCars = sql`(${linkedCar(true)} and not ${linkedCar(false)})`;
+
+export const notPausedByArchive = sql`not ${onlyArchivedCars}`;
+
+export const mileageTracking = (userId: string) =>
+  and(
+    eq(reminders.userId, userId),
+    eq(reminders.isActive, true),
+    ne(reminders.triggerMode, 'time'),
+    isNotNull(reminders.nextDueOdometer),
+    notPausedByArchive
+  );
+
+export const hasMileageTracking = (userId: string) =>
+  sql`exists (select 1 from ${reminders} where ${mileageTracking(userId)})`;
+
+const linkedVehicleIds = sql<unknown>`(select ${
+  ACTIVE_DIALECT === 'pg'
+    ? sql`coalesce(json_agg(${reminderVehicles.vehicleId}), '[]')`
+    : sql`json_group_array(${reminderVehicles.vehicleId})`
+} from ${reminderVehicles} where ${eq(reminderVehicles.reminderId, reminders.id)})`;
+
+const withVehicles = { reminder: reminders, vehicleIds: linkedVehicleIds };
+
+function linked(rows: Array<{ reminder: Reminder; vehicleIds: unknown }>): ReminderWithVehicles[] {
+  return rows.map(({ reminder, vehicleIds }) => ({
+    reminder,
+    vehicleIds: rawJsonValue<string[]>(vehicleIds) ?? [],
+  }));
 }
 
 export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
@@ -132,20 +205,75 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     return { reminder, vehicleIds };
   }
 
-  async findOverdue(userId: string, now: Date): Promise<ReminderWithVehicles[]> {
-    try {
-      const reminderList = await this.db
-        .select()
-        .from(reminders)
-        .where(
-          and(
-            eq(reminders.userId, userId),
-            eq(reminders.isActive, true),
-            lte(reminders.nextDueDate, now)
-          )
-        );
+  async findReplay(clientId: string, userId: string): Promise<ReminderWithVehicles | null> {
+    const [reminder] = await this.db
+      .select()
+      .from(reminders)
+      .where(and(eq(reminders.clientId, clientId), eq(reminders.userId, userId)))
+      .limit(1);
+    if (!reminder) return null;
+    return { reminder, vehicleIds: await this.getVehicleIds(this.db, reminder.id) };
+  }
 
-      return this.attachVehicleIds(reminderList);
+  async findDueOnlyOn(vehicleId: string, dueBy: Date): Promise<Reminder[]> {
+    const otherLiveCar = sql`exists (select 1 from ${reminderVehicles} inner join ${vehicles} on ${eq(vehicles.id, reminderVehicles.vehicleId)} where ${and(eq(reminderVehicles.reminderId, reminders.id), ne(vehicles.id, vehicleId), isNull(vehicles.archivedAt))})`;
+    const rows = await this.db
+      .select({ reminder: reminders })
+      .from(reminders)
+      .innerJoin(reminderVehicles, eq(reminders.id, reminderVehicles.reminderId))
+      .where(
+        and(
+          eq(reminderVehicles.vehicleId, vehicleId),
+          eq(reminders.isActive, true),
+          lte(reminders.nextDueDate, dueBy),
+          sql`not ${otherLiveCar}`
+        )
+      );
+    return rows.map((row) => row.reminder);
+  }
+
+  async findTriggerable(
+    userId: string,
+    now: Date
+  ): Promise<{
+    overdue: ReminderWithVehicles[];
+    mileage: ReminderWithVehicles[];
+    memberRows: MemberRow[];
+  }> {
+    const overdue = and(
+      eq(reminders.userId, userId),
+      eq(reminders.isActive, true),
+      lte(reminders.nextDueDate, now),
+      notPausedByArchive
+    ) as SQL;
+    const mileage = mileageTracking(userId) as SQL;
+    const flag = (condition: SQL) => sql<number>`case when ${condition} then 1 else 0 end`;
+    const overdueCars = sql`(select ${reminderVehicles.vehicleId} from ${reminderVehicles} where ${reminderVehicles.reminderId} in (select ${reminders.id} from ${reminders} where ${overdue}))`;
+    const memberRows = recipientRowsQuery(userId, overdueCars);
+    const tuple = sql`m.k, m.a, m.b, m.c, m.d, m.e`;
+    const access = sql<unknown>`(select ${
+      ACTIVE_DIALECT === 'pg'
+        ? sql`coalesce(json_agg(json_build_array(${tuple})), '[]')`
+        : sql`json_group_array(json_array(${tuple}))`
+    } from (${memberRows}) m)`;
+    try {
+      const rows = await this.db
+        .select({ ...withVehicles, overdue: flag(overdue), mileage: flag(mileage), access })
+        .from(reminders)
+        .where(or(overdue, mileage));
+      const tuples = rawJsonValue<Array<Array<string | null>>>(rows[0]?.access) ?? [];
+      return {
+        overdue: linked(rows.filter((row) => Number(row.overdue) === 1)),
+        mileage: linked(rows.filter((row) => Number(row.mileage) === 1)),
+        memberRows: tuples.map(([k, a, b, c, d, e]) => ({
+          k: String(k),
+          a: a ?? null,
+          b: b ?? null,
+          c: c ?? null,
+          d: d ?? null,
+          e: e ?? null,
+        })),
+      };
     } catch (error) {
       logger.error('Failed to find overdue reminders', {
         userId,
@@ -164,7 +292,8 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
         and(
           eq(reminders.isActive, true),
           lte(reminders.nextDueDate, dueBy),
-          isNull(users.disabledAt)
+          isNull(users.disabledAt),
+          notPausedByArchive
         )
       )
       .orderBy(reminders.userId);
@@ -179,19 +308,9 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
 
   async findMileageTracking(userId: string): Promise<ReminderWithVehicles[]> {
     try {
-      const reminderList = await this.db
-        .select()
-        .from(reminders)
-        .where(
-          and(
-            eq(reminders.userId, userId),
-            eq(reminders.isActive, true),
-            ne(reminders.triggerMode, 'time'),
-            isNotNull(reminders.nextDueOdometer)
-          )
-        );
-
-      return this.attachVehicleIds(reminderList);
+      return linked(
+        await this.db.select(withVehicles).from(reminders).where(mileageTracking(userId))
+      );
     } catch (error) {
       logger.error('Failed to find mileage-tracking reminders', {
         userId,
@@ -218,6 +337,39 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     }
   }
 
+  async createWithVehiclesIfCurrency(
+    data: NewReminder,
+    vehicleIds: string[],
+    ownerId: string,
+    currency: string
+  ): Promise<ReminderWithVehicles | null> {
+    if (ACTIVE_DIALECT !== 'pg' || vehicleIds.length === 0) return null;
+    const reminderId = data.id ?? createId();
+    const insertReminder = insertSelect(
+      reminders,
+      { ...data, id: reminderId },
+      sql`from ${users} where ${and(eq(users.id, ownerId), ownerCurrencyIs(ownerId, currency))}`
+    );
+    const created = sql.identifier('created_reminder');
+    const cars = sql.join(
+      vehicleIds.map((id) => sql`(${typedParam(id, 'text')})`),
+      sql`, `
+    );
+    try {
+      const rows = await rawAll<Record<string, unknown>>(
+        this.db,
+        sql`with ${created} as (${insertReminder} returning ${aliasedColumns(reminders, 'r')}), links as (insert into ${reminderVehicles} (reminder_id, vehicle_id) select ${typedParam(reminderId, 'text')}, cars.vehicle_id from ${created} cross join (values ${cars}) as cars(vehicle_id) returning 1) select * from ${created}`
+      );
+      const row = rows[0];
+      return row ? { reminder: decodeAliased<Reminder>(reminders, row, 'r'), vehicleIds } : null;
+    } catch (error) {
+      logger.error('Failed to create reminder with vehicles', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw new DatabaseError('Failed to create reminder with vehicles', error);
+    }
+  }
+
   async createWithVehicles(data: NewReminder, vehicleIds: string[]): Promise<ReminderWithVehicles> {
     try {
       return await this.db.transaction(async (tx) => {
@@ -239,16 +391,23 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     id: string,
     userId: string,
     data: Partial<NewReminder>,
-    vehicleIds?: string[]
+    vehicleIds?: string[],
+    version: { seen: Date | null; expected?: Date | undefined } = { seen: null }
   ): Promise<ReminderWithVehicles> {
     try {
       return await this.db.transaction(async (tx) => {
         const [reminder] = await tx
           .update(reminders)
-          .set({ ...data, updatedAt: new Date() })
-          .where(and(eq(reminders.id, id), eq(reminders.userId, userId)))
+          .set({ ...data, updatedAt: nextUpdatedAt([version.seen]) })
+          .where(
+            and(
+              eq(reminders.id, id),
+              eq(reminders.userId, userId),
+              this.unchangedSince(version.expected)
+            )
+          )
           .returning();
-        if (!reminder) throw new NotFoundError('Reminder');
+        if (!reminder) return this.throwChangedOrGone(id, userId, tx);
 
         if (vehicleIds) {
           await tx.delete(reminderVehicles).where(eq(reminderVehicles.reminderId, id));
@@ -258,7 +417,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
         return { reminder, vehicleIds: vehicleIds ?? (await this.getVehicleIds(tx, id)) };
       });
     } catch (error) {
-      if (error instanceof NotFoundError) throw error;
+      if (error instanceof NotFoundError || error instanceof ReminderChangedError) throw error;
       logger.error('Failed to update reminder with vehicles', {
         id,
         error: error instanceof Error ? error.message : String(error),
@@ -299,6 +458,61 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     return claimed ?? null;
   }
 
+  async claimAndNotify(
+    claim: { id: string; due: Date; nextDueDate: Date; active: boolean; now: Date },
+    owner: NewReminderNotification[],
+    members: NewReminderNotification[]
+  ): Promise<{ created: ReminderNotification[]; memberIds: string[] } | null> {
+    const claimed = sql.identifier('claimed');
+    const update = this.db
+      .update(reminders)
+      .set({
+        nextDueDate: claim.nextDueDate,
+        lastTriggeredAt: claim.now,
+        updatedAt: new Date(),
+        ...(claim.active ? {} : { isActive: false }),
+      })
+      .where(
+        and(
+          eq(reminders.id, claim.id),
+          eq(reminders.nextDueDate, claim.due),
+          eq(reminders.isActive, true)
+        )
+      )
+      .returning({ id: reminders.id })
+      .getSQL();
+    const columns = sql.join(
+      Object.values(getTableColumns(reminderNotifications)).map((c) => sql.identifier(c.name)),
+      sql`, `
+    );
+    const rowsOf = (list: NewReminderNotification[]) =>
+      sql.join(
+        list.map(
+          (row) =>
+            sql`select ${sql.join(Object.values(insertSelectFields(reminderNotifications, row)), sql`, `)} from ${claimed}`
+        ),
+        sql` union all `
+      );
+    const insert = (list: NewReminderNotification[], returning: SQL) =>
+      sql`insert into ${reminderNotifications} (${columns}) ${rowsOf(list)} on conflict do nothing returning ${returning}`;
+    const own = sql`, own as (${insert(owner, aliasedColumns(reminderNotifications, 'n'))})`;
+    const shared =
+      members.length > 0
+        ? sql`, shared as (${insert(members, sql`${reminderNotifications.userId}`)})`
+        : sql``;
+    const memberIds =
+      members.length > 0 ? sql`(select coalesce(json_agg(user_id), '[]') from shared)` : sql`'[]'`;
+    const rows = await rawAll<Record<string, unknown>>(
+      this.db,
+      sql`with ${claimed} as (${update})${own}${shared} select case when exists (select 1 from ${claimed}) then 1 else 0 end as claimed_row, ${memberIds} as member_ids, own.* from (select 1 as one) base left join own on true`
+    );
+    if (Number(rows[0]?.claimed_row) !== 1) return null;
+    const created = rows
+      .filter((row) => row.n0 != null)
+      .map((row) => decodeAliased<ReminderNotification>(reminderNotifications, row, 'n'));
+    return { created, memberIds: rawJsonValue<string[]>(rows[0]?.member_ids) ?? [] };
+  }
+
   async deactivate(id: string, userId: string): Promise<void> {
     await this.db
       .update(reminders)
@@ -306,12 +520,31 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
       .where(and(eq(reminders.id, id), eq(reminders.userId, userId)));
   }
 
-  async deleteOwned(id: string, userId: string): Promise<void> {
+  async deleteOwned(id: string, userId: string, expected?: Date): Promise<void> {
     const result = await this.db
       .delete(reminders)
-      .where(and(eq(reminders.id, id), eq(reminders.userId, userId)))
+      .where(and(eq(reminders.id, id), eq(reminders.userId, userId), this.unchangedSince(expected)))
       .returning({ id: reminders.id });
-    if (result.length === 0) throw new NotFoundError('Reminder');
+    if (result.length > 0) return;
+    if (!expected) throw new NotFoundError('Reminder');
+    await this.throwChangedOrGone(id, userId);
+  }
+
+  private unchangedSince(expected: Date | undefined): SQL | undefined {
+    return expected ? eq(reminders.updatedAt, expected) : undefined;
+  }
+
+  private async throwChangedOrGone(
+    id: string,
+    userId: string,
+    db: AsyncHandle = this.db
+  ): Promise<never> {
+    const [now] = await db
+      .select({ updatedAt: reminders.updatedAt })
+      .from(reminders)
+      .where(and(eq(reminders.id, id), eq(reminders.userId, userId)));
+    if (!now) throw new NotFoundError('Reminder');
+    throw new ReminderChangedError(now.updatedAt);
   }
 
   async deactivateVehicleless(userId: string): Promise<number> {

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import * as Card from '#lib/components/ui/card/index.ts';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { paramRoutes, routes } from '#lib/routes.ts';
 	import { buildVehicleColorMap } from '#lib/utils/chart-colors.ts';
 	import { formatCurrency } from '#lib/utils/formatters.ts';
@@ -12,9 +13,16 @@
 		periodLabel: string;
 		distanceLabel: string;
 		explainNoPerDistance?: boolean;
+		loading?: boolean;
 	}
 
-	let { rows, periodLabel, distanceLabel, explainNoPerDistance = false }: Props = $props();
+	let {
+		rows,
+		periodLabel,
+		distanceLabel,
+		explainNoPerDistance = false,
+		loading = false
+	}: Props = $props();
 
 	let colors = $derived(buildVehicleColorMap(rows.map(row => row.id)));
 </script>
@@ -27,13 +35,28 @@
 		</div>
 		<a
 			href={resolve(routes.vehicles)}
-			class="-my-1 -mr-2 inline-flex min-h-7 min-w-7 items-center justify-center rounded-sm px-2 text-sm font-semibold text-accent-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+			class="-my-2 -mr-2 inline-flex min-h-10 min-w-10 items-center justify-center rounded-sm px-2 text-sm font-semibold text-accent-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 		>
 			All<span class="sr-only"> vehicles</span>
 		</a>
 	</Card.Header>
 	<Card.Content>
-		<ul class="divide-y divide-border" role="list">
+		<ul class="divide-y divide-border" role="list" aria-busy={loading || undefined}>
+			{#if loading}
+				{#each [0, 1, 2] as i (i)}
+					<li class="flex items-center gap-4 py-3" aria-hidden="true">
+						<Skeleton class="h-9 w-1.5 shrink-0 rounded-full" />
+						<div class="min-w-0 flex-1 space-y-1.5">
+							<Skeleton class="h-5 w-32" />
+							<Skeleton class="h-4 w-44" />
+						</div>
+						<div class="flex shrink-0 flex-col items-end gap-1.5">
+							<Skeleton class="h-5 w-16" />
+							<Skeleton class="h-4 w-24" />
+						</div>
+					</li>
+				{/each}
+			{/if}
 			{#each rows as row (row.id)}
 				<li class="relative flex items-center gap-4 py-3">
 					<span

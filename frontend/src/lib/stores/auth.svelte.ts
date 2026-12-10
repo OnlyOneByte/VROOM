@@ -1,10 +1,12 @@
 import type { User } from '../types/index.js';
-import { apiClient, getApiBaseUrl } from '#lib/services/api-client.ts';
+import { apiClient, getApiBaseUrl, setReadCacheOwner } from '#lib/services/api-client.ts';
 import { ApiError, extractErrorMessage } from '#lib/utils/error-handling.ts';
 import { clearOfflineCaches, setOfflineQueueOwner } from '#lib/utils/offline-storage.ts';
 import { forgetRecentlySynced } from '#lib/utils/sync/recently-synced.svelte.ts';
+import { forgetSeenExpenses } from '#lib/utils/sync/queued-changes.ts';
 import { isInstalledApp } from '#lib/utils/pwa.ts';
 import { browser } from '$app/env';
+import { appStore } from '#lib/stores/app.svelte.ts';
 
 const LAST_USER_KEY = 'vroom_last_user';
 
@@ -28,9 +30,42 @@ function lastKnownUser(): User | null {
 	}
 }
 
+const PENDING_SIGN_OUT_KEY = 'vroom_pending_sign_out';
+
+function pendingSignOut(next?: boolean): boolean {
+	try {
+		if (next) localStorage.setItem(PENDING_SIGN_OUT_KEY, '1');
+		else if (next === false) localStorage.removeItem(PENDING_SIGN_OUT_KEY);
+		return localStorage.getItem(PENDING_SIGN_OUT_KEY) !== null;
+	} catch {
+		return false;
+	}
+}
+
 function isSignedOutResponse(error: unknown): boolean {
 	return error instanceof ApiError && error.statusCode === 401;
 }
+
+async function endServerSession(pushEndpoint: string | null): Promise<boolean> {
+	pendingSignOut(true);
+	try {
+		await apiClient.post('/auth/logout', pushEndpoint ? { pushEndpoint } : undefined);
+	} catch (error) {
+		if (!isSignedOutResponse(error)) return false;
+	}
+	pendingSignOut(false);
+	return true;
+}
+
+let finishing: Promise<boolean> | null = null;
+
+function finishPendingSignOut(): Promise<boolean> {
+	if (!pendingSignOut()) return Promise.resolve(true);
+	finishing ??= endServerSession(null).finally(() => (finishing = null));
+	return finishing;
+}
+
+if (browser) window.addEventListener('online', () => void finishPendingSignOut());
 
 function createAuthStore() {
 	let user = $state<User | null>(null);
@@ -50,6 +85,7 @@ function createAuthStore() {
 		sessionUnverified = false;
 		rememberUser(nextUser);
 		setOfflineQueueOwner(nextUser.id);
+		setReadCacheOwner(nextUser.id);
 	}
 
 	function signOut(): void {
@@ -61,7 +97,9 @@ function createAuthStore() {
 		sessionUnverified = false;
 		rememberUser(null);
 		setOfflineQueueOwner(null);
+		setReadCacheOwner(null);
 		forgetRecentlySynced();
+		forgetSeenExpenses();
 	}
 
 	return {
@@ -120,8 +158,14 @@ function createAuthStore() {
 		},
 
 		async initialize({ fromCache = false }: { fromCache?: boolean } = {}) {
+			if (pendingSignOut()) {
+				await endServerSession(null);
+				signOut();
+				return;
+			}
 			if (!user) {
 				user = fromCache ? lastKnownUser() : null;
+				setReadCacheOwner(user?.id ?? null, false);
 				isAuthenticated = user !== null;
 				isLoading = user === null;
 			}
@@ -130,11 +174,13 @@ function createAuthStore() {
 					user: User;
 					session: { expiresAt: string };
 					pendingApproval?: boolean;
+					setupPending?: boolean;
 					demo?: boolean;
 				}>('/auth/me', isInstalledApp() ? { headers: { 'X-Vroom-App': 'installed' } } : {});
 				signIn({
 					...result.user,
 					...(result.pendingApproval ? { pendingApproval: true } : {}),
+					...(result.setupPending ? { setupPending: true } : {}),
 					...(result.demo ? { demo: true } : {})
 				});
 			} catch (err) {
@@ -149,6 +195,7 @@ function createAuthStore() {
 				error = null;
 				sessionUnverified = true;
 				setOfflineQueueOwner(cached.id);
+				setReadCacheOwner(cached.id, false);
 			}
 		},
 
@@ -162,10 +209,12 @@ function createAuthStore() {
 			return result.user;
 		},
 
-		loginWith(providerId: string) {
-			if (browser) {
-				window.location.href = `${getApiBaseUrl()}/auth/login/${providerId}`;
-			}
+		finishPendingSignOut,
+
+		async loginWith(providerId: string): Promise<boolean> {
+			if (!browser || !(await finishPendingSignOut())) return false;
+			window.location.href = `${getApiBaseUrl()}/auth/login/${providerId}`;
+			return true;
 		},
 
 		async refreshToken() {
@@ -181,32 +230,28 @@ function createAuthStore() {
 			}
 		},
 
-		logout(): Promise<void> {
-			pendingLogout ??= runLogout().finally(() => {
+		logout({ keepUnsynced = false }: { keepUnsynced?: boolean } = {}): Promise<void> {
+			pendingLogout ??= runLogout(keepUnsynced).finally(() => {
 				pendingLogout = null;
 			});
 			return pendingLogout;
 		}
 	};
 
-	async function runLogout(): Promise<void> {
-		try {
-			const pushEndpoint = await import('#lib/utils/push.ts').then(
-				m => m.releasePushForSignOut(),
-				() => null
-			);
-			await apiClient.post('/auth/logout', pushEndpoint ? { pushEndpoint } : undefined);
-			const signedOutUserId = user?.id ?? null;
-			signOut();
-			clearOfflineCaches(signedOutUserId);
-
-			// Import appStore dynamically to avoid circular dependency
-			const { appStore } = await import('./app.svelte');
-			appStore.reset();
-		} catch (err) {
-			error = extractErrorMessage(err, 'Logout failed');
-			throw err;
+	async function runLogout(keepUnsynced: boolean): Promise<void> {
+		const pushEndpoint = await import('#lib/utils/push.ts').then(
+			m => m.releasePushForSignOut(),
+			() => null
+		);
+		const signedOutUserId = user?.id ?? null;
+		if (signedOutUserId) {
+			await import('#lib/utils/device-data.ts')
+				.then(m => m.removeDeviceData(signedOutUserId, { keepUnsynced }))
+				.catch(() => clearOfflineCaches(signedOutUserId));
 		}
+		signOut();
+		appStore.reset();
+		await endServerSession(pushEndpoint);
 	}
 }
 

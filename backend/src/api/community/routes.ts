@@ -9,7 +9,8 @@ import { authorize } from '../../permissions/authorize';
 import { DistanceUnit, type UnitPreferences, VolumeUnit } from '../../types';
 import { convertDistance, convertEfficiency } from '../../utils/unit-conversions';
 import { zValidator } from '../../utils/validation';
-import { requireVehicleAccess } from '../../utils/vehicle-access';
+import { vehicleAccess } from '../../utils/vehicle-access';
+import { communityStatsMode } from '../admin/server-features';
 import {
   bandFor,
   COMMUNITY_WINDOW_MS,
@@ -20,6 +21,7 @@ import {
   publishedCount,
   vehicleSamples,
 } from './aggregator';
+import { globalStats } from './collector';
 
 export const GIVE_TO_GET = true;
 export const MAX_NOISE_SHARE = 0.25;
@@ -65,6 +67,12 @@ export interface CompareMetric {
     mean: number;
     computedAt: string;
   } | null;
+  global?: {
+    n: number;
+    mean: number;
+    instances: number;
+    generatedAt: string;
+  };
 }
 
 const DISPLAY_UNIT: Record<CommunityUnit, DisplayUnit> = {
@@ -119,9 +127,9 @@ routes.get(
   async (c) => {
     const user = c.get('user');
     const { vehicleId } = c.req.valid('query');
-    const { ownerId } = await requireVehicleAccess(vehicleId, user.id, 'read');
+    const { ownerId } = await vehicleAccess(c, vehicleId);
 
-    if (CONFIG.communityStats.mode === 'off') {
+    if (communityStatsMode() === 'off') {
       return c.json({
         success: true,
         data: { currency: null, metrics: emptyMetrics('feature_off') },
@@ -158,6 +166,20 @@ routes.get(
     const rowByKey = new Map(
       rows.filter((row) => row.nPublished >= smallestPublished).map((row) => [row.bucketKey, row])
     );
+    const shared = await globalStats();
+    const withGlobal = (result: CompareMetric, sample: (typeof samples)[number]): CompareMetric => {
+      const global = shared?.buckets.get(sample.bucketKey);
+      if (!shared || !global || global.unit !== sample.unit) return result;
+      return {
+        ...result,
+        global: {
+          n: global.n,
+          mean: toDisplayUnits(global.mean, sample.unit, vehicle.unitPreferences),
+          instances: global.instances,
+          generatedAt: shared.generatedAt,
+        },
+      };
+    };
 
     const metrics = METRICS.map((metric): CompareMetric => {
       if (ownerId !== user.id && OWNER_REGION_METRICS.has(metric)) {
@@ -173,17 +195,20 @@ routes.get(
       const unit = DISPLAY_UNIT[sample.unit];
       const yours = toDisplayUnits(sample.value, sample.unit, vehicle.unitPreferences);
       const row = rowByKey.get(sample.bucketKey);
-      if (!row) return { metric, status: 'too_few', unit, yours, bucket: null };
+      if (!row) return withGlobal({ metric, status: 'too_few', unit, yours, bucket: null }, sample);
       if (!usefulEnough(row, sample.metric, sample.unit)) {
-        return { metric, status: 'not_enough_data', unit, yours, bucket: null };
+        return withGlobal({ metric, status: 'not_enough_data', unit, yours, bucket: null }, sample);
       }
-      return {
-        metric,
-        status: 'ok',
-        unit,
-        yours,
-        bucket: bucketView(row, sample.unit, vehicle.unitPreferences),
-      };
+      return withGlobal(
+        {
+          metric,
+          status: 'ok',
+          unit,
+          yours,
+          bucket: bucketView(row, sample.unit, vehicle.unitPreferences),
+        },
+        sample
+      );
     });
 
     return c.json({

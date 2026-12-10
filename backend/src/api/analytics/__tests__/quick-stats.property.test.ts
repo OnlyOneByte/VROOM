@@ -48,7 +48,7 @@ describe('Expense sum computation', () => {
           testDb = await openAnalyticsTestDb();
           repo = new AnalyticsRepository(testDb.asyncDb);
 
-          const user = { id: 'user-1', email: 'test@test.com', displayName: 'Test' };
+          const user = { id: 'user-1', email: 'test@test.invalid', displayName: 'Test' };
           await seedUser(testDb.sql, user);
 
           const vehicles: TestVehicle[] = vehiclesArr as TestVehicle[];
@@ -106,10 +106,10 @@ describe('Vehicle count computation', () => {
         testDb = await openAnalyticsTestDb();
         repo = new AnalyticsRepository(testDb.asyncDb);
 
-        const user = { id: 'user-1', email: 'test@test.com', displayName: 'Test' };
+        const user = { id: 'user-1', email: 'test@test.invalid', displayName: 'Test' };
         await seedUser(testDb.sql, user);
 
-        const otherUser = { id: 'user-2', email: 'other@test.com', displayName: 'Other' };
+        const otherUser = { id: 'user-2', email: 'other@test.invalid', displayName: 'Other' };
         await seedUser(testDb.sql, otherUser);
 
         for (let i = 0; i < vehicleCount; i++) {
@@ -178,7 +178,7 @@ describe('Fleet health score is bounded weighted average', () => {
           testDb = await openAnalyticsTestDb();
           repo = new AnalyticsRepository(testDb.asyncDb);
 
-          const user = { id: 'user-1', email: 'test@test.com', displayName: 'Test' };
+          const user = { id: 'user-1', email: 'test@test.invalid', displayName: 'Test' };
           await seedUser(testDb.sql, user);
 
           await seedVehiclesWithExpenses(testDb, vehicleCount, withInsurance);
@@ -199,7 +199,7 @@ describe('Fleet health score is bounded weighted average', () => {
     testDb = await openAnalyticsTestDb();
     repo = new AnalyticsRepository(testDb.asyncDb);
 
-    const user = { id: 'user-1', email: 'test@test.com', displayName: 'Test' };
+    const user = { id: 'user-1', email: 'test@test.invalid', displayName: 'Test' };
     await seedUser(testDb.sql, user);
 
     const result = await repo.getQuickStats(user.id, yearToRange(2024));
@@ -211,7 +211,7 @@ describe('Fleet health score is bounded weighted average', () => {
     testDb = await openAnalyticsTestDb();
     repo = new AnalyticsRepository(testDb.asyncDb);
 
-    const user = { id: 'user-1', email: 'test@test.com', displayName: 'Test' };
+    const user = { id: 'user-1', email: 'test@test.invalid', displayName: 'Test' };
     await seedUser(testDb.sql, user);
     await seedVehicle(testDb.sql, {
       id: 'veh-empty',
@@ -241,7 +241,7 @@ describe('YTD spending counts only the year the range ends in', () => {
     testDb.close();
     testDb = await openAnalyticsTestDb();
     repo = new AnalyticsRepository(testDb.asyncDb);
-    await seedUser(testDb.sql, { id: 'user-1', email: 'test@test.com', displayName: 'Test' });
+    await seedUser(testDb.sql, { id: 'user-1', email: 'test@test.invalid', displayName: 'Test' });
     await seedVehicle(testDb.sql, {
       id: 'veh-1',
       userId: 'user-1',
@@ -281,7 +281,7 @@ describe('YTD spending counts only the year the range ends in', () => {
     testDb.close();
     testDb = await openAnalyticsTestDb();
     repo = new AnalyticsRepository(testDb.asyncDb);
-    await seedUser(testDb.sql, { id: 'user-1', email: 'test@test.com', displayName: 'Test' });
+    await seedUser(testDb.sql, { id: 'user-1', email: 'test@test.invalid', displayName: 'Test' });
     await seedVehicle(testDb.sql, {
       id: 'veh-1',
       userId: 'user-1',
@@ -332,7 +332,7 @@ describe('fleet health counts insurance only while a covering term is current', 
   const DAY_MS = 24 * 60 * 60 * 1000;
 
   async function seedCoveredVehicle(termStart: number, termEnd: number): Promise<void> {
-    await seedUser(testDb.sql, { id: 'user-1', email: 'test@test.com', displayName: 'Test' });
+    await seedUser(testDb.sql, { id: 'user-1', email: 'test@test.invalid', displayName: 'Test' });
     await seedVehicle(testDb.sql, {
       id: 'veh-1',
       userId: 'user-1',

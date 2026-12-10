@@ -17,7 +17,16 @@ import {
 	type OfflineExpenseChange
 } from '../offline-storage';
 import { clearSaveFailure, saveFailureToastId } from './announce-failure';
+import {
+	handleOp,
+	inSendOrder,
+	toOutboxOp,
+	type ExpenseDeleteOp,
+	type ExpenseUpdateOp,
+	type OutboxHandlers
+} from './outbox-ops';
 import { classifySyncFailure } from './classify-failure';
+import { rememberDeliveredChange } from './queued-changes';
 import type { SyncConflict } from './sync-state.svelte';
 
 export interface ChangeTally {
@@ -83,24 +92,28 @@ function changesToBackend(changes: ExpenseChanges): Record<string, unknown> {
 	};
 }
 
-async function sendChange(
-	change: OfflineExpenseChange,
-	serverId: string
-): Promise<string | undefined> {
-	if (change.kind === 'delete') {
-		const query = change.baseUpdatedAt
-			? `?expectedUpdatedAt=${encodeURIComponent(change.baseUpdatedAt)}`
+type ChangeOp = ExpenseUpdateOp | ExpenseDeleteOp;
+
+const changeHandlers: OutboxHandlers<ChangeOp['kind'], string | undefined> = {
+	'expense.update': async op => {
+		const saved = await apiClient.put<{ updatedAt?: string } | undefined>(
+			`/expenses/${op.payload.serverId}`,
+			{
+				...changesToBackend(op.payload.changes ?? {}),
+				timeZone: userTimeZone(),
+				...(op.expectedRevision && { expectedUpdatedAt: op.expectedRevision })
+			}
+		);
+		return saved?.updatedAt;
+	},
+	'expense.delete': async op => {
+		const query = op.expectedRevision
+			? `?expectedUpdatedAt=${encodeURIComponent(op.expectedRevision)}`
 			: '';
-		await apiClient.delete(`/expenses/${serverId}${query}`);
+		await apiClient.delete(`/expenses/${op.payload.serverId}${query}`);
 		return undefined;
 	}
-	const saved = await apiClient.put<{ updatedAt?: string } | undefined>(`/expenses/${serverId}`, {
-		...changesToBackend(change.changes ?? {}),
-		timeZone: userTimeZone(),
-		...(change.baseUpdatedAt && { expectedUpdatedAt: change.baseUpdatedAt })
-	});
-	return saved?.updatedAt;
-}
+};
 
 function changeConflict(change: OfflineExpenseChange, server: Expense): SyncConflict {
 	const base: OfflineExpense = {
@@ -134,6 +147,7 @@ async function dropChange(change: OfflineExpenseChange, error: unknown): Promise
 	const alreadyDeleted =
 		change.kind === 'delete' && error instanceof ApiError && error.statusCode === 404;
 	if (alreadyDeleted) {
+		rememberDeliveredChange(change, undefined);
 		appStore.addNotification({ type: 'info', message: DELETE_GONE_MESSAGE });
 	} else {
 		announceChangeFailure(change, CHANGE_GONE_MESSAGE);
@@ -158,14 +172,13 @@ async function conflictFor(
 	}
 }
 
-async function deliverChange(
-	change: OfflineExpenseChange,
-	run: ChangeRun
-): Promise<DeliveredChange> {
+async function deliverChange(op: ChangeOp, run: ChangeRun): Promise<DeliveredChange> {
+	const change = op.payload;
 	const serverId = change.serverId;
 	if (!serverId) return { status: 'dropped' };
 	try {
-		const updatedAt = await sendChange(change, serverId);
+		const updatedAt = await handleOp(changeHandlers, op);
+		rememberDeliveredChange(change, updatedAt);
 		await settleSentChange(change, updatedAt);
 		clearSaveFailure(change.id);
 		return { status: 'sent' };
@@ -205,12 +218,8 @@ function tally(result: ChangeTally, delivered: DeliveredChange, signInMessage: s
 
 export async function syncQueuedChanges(result: ChangeTally, run: ChangeRun): Promise<void> {
 	await dropUnsentDeletes(run.sending);
-	const ordered = [
-		...run.pending.filter(change => change.kind === 'update'),
-		...run.pending.filter(change => change.kind === 'delete')
-	];
-	for (const change of ordered) {
-		const delivered = await deliverChange(change, run);
+	for (const op of inSendOrder(run.pending.map(change => toOutboxOp(change)))) {
+		const delivered = await deliverChange(op, run);
 		tally(result, delivered, run.signInMessage);
 		if (delivered.status === 'auth') return;
 	}

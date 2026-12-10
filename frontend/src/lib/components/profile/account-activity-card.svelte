@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { Link, LogIn, LogOut, Shield, Unlink } from '@lucide/svelte';
+	import { Ellipsis, Link, LogIn, LogOut, Shield, ShieldAlert, Unlink } from '@lucide/svelte';
 	import {
 		Card,
 		CardContent,
@@ -22,7 +22,9 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { authApi, type AccountEvent } from '#lib/services/auth-api.ts';
-	import { capitalize, formatCompactRelativeTime, formatDateWith } from '#lib/utils/formatters.ts';
+	import { formatCompactRelativeTime, formatDateWith } from '#lib/utils/formatters.ts';
+	import { authProviderName } from '#lib/constants/auth-providers.ts';
+	import * as Popover from '#lib/components/ui/popover/index.ts';
 	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 
 	interface Props {
@@ -62,12 +64,13 @@
 		session_ended: LogOut,
 		other_sessions_ended: LogOut,
 		account_disabled: Shield,
-		account_enabled: Shield
+		account_enabled: Shield,
+		signed_out_by_admin: LogOut
 	};
 
 	function methodName(id: string | null) {
 		if (!id) return 'a sign-in method';
-		return providers.find(p => p.id === id)?.displayName ?? capitalize(id);
+		return authProviderName(id, providers);
 	}
 
 	function titleOf(event: AccountEvent) {
@@ -86,6 +89,8 @@
 				return 'An admin turned this account off';
 			case 'account_enabled':
 				return 'An admin turned this account back on';
+			case 'signed_out_by_admin':
+				return 'An admin signed this account out everywhere';
 			default:
 				return 'Account change';
 		}
@@ -97,6 +102,7 @@
 				if (event.count === null) return '';
 				return event.count === 1 ? '1 other device' : `${event.count} other devices`;
 			case 'account_disabled':
+			case 'signed_out_by_admin':
 				if (!event.count) return '';
 				return event.count === 1 ? 'Signed out 1 device' : `Signed out ${event.count} devices`;
 			case 'signed_in_new_browser':
@@ -119,9 +125,21 @@
 	const fullDateOf = (event: AccountEvent) =>
 		formatDateWith(dateOf(event), { dateStyle: 'medium', timeStyle: 'short' });
 
+	let menuFor = $state<string | null>(null);
+
 	function askWasntYou(event: AccountEvent) {
+		menuFor = null;
 		disowned = event;
 		disownOpen = true;
+	}
+
+	function backToRow(event: Event) {
+		const trigger = disowned
+			? list?.querySelector<HTMLElement>(`[data-event-menu="${CSS.escape(disowned.id)}"]`)
+			: null;
+		if (!trigger) return;
+		event.preventDefault();
+		trigger.focus();
 	}
 
 	async function act(run: () => Promise<unknown>, done: string, failed: string) {
@@ -156,7 +174,14 @@
 
 <Card variant="section">
 	<CardHeader>
-		<CardTitle level={2} class="text-base">Recent activity</CardTitle>
+		<CardTitle
+			level={2}
+			id="recent-activity-title"
+			tabindex={-1}
+			class="w-fit rounded-sm text-base outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+		>
+			Recent activity
+		</CardTitle>
 		<CardDescription>Security changes to your account in the last 90 days.</CardDescription>
 	</CardHeader>
 	<CardContent class="space-y-3">
@@ -186,7 +211,8 @@
 					{@const askable =
 						event.session?.current !== true &&
 						event.kind !== 'account_disabled' &&
-						event.kind !== 'account_enabled'}
+						event.kind !== 'account_enabled' &&
+						event.kind !== 'signed_out_by_admin'}
 					<li class="flex min-h-14 items-center gap-3 py-2">
 						<div class="grid size-9 shrink-0 place-items-center rounded-full bg-sunk">
 							<Icon class="size-5 text-muted-foreground" aria-hidden="true" />
@@ -203,15 +229,38 @@
 							{/if}
 						</div>
 						{#if askable}
-							<Button
-								variant="outline"
-								aria-label="Wasn't you? {titleOf(event)}, {formatCompactRelativeTime(
-									dateOf(event)
-								).toLowerCase()}"
-								onclick={() => askWasntYou(event)}
+							<Popover.Root
+								bind:open={
+									() => menuFor === event.id, (open: boolean) => (menuFor = open ? event.id : null)
+								}
 							>
-								Wasn't you?
-							</Button>
+								<Popover.Trigger>
+									{#snippet child({ props })}
+										<Button
+											{...props}
+											data-event-menu={event.id}
+											variant="ghost"
+											size="icon"
+											class="shrink-0"
+											aria-label="More for {titleOf(event)}, {formatCompactRelativeTime(
+												dateOf(event)
+											).toLowerCase()}"
+										>
+											<Ellipsis class="size-4" />
+										</Button>
+									{/snippet}
+								</Popover.Trigger>
+								<Popover.Content align="end" class="flex w-52 flex-col gap-1 p-1">
+									<Button
+										variant="ghost"
+										class="h-10 w-full justify-start"
+										onclick={() => askWasntYou(event)}
+									>
+										<ShieldAlert />
+										Wasn't you?
+									</Button>
+								</Popover.Content>
+							</Popover.Root>
 						{/if}
 					</li>
 				{/each}
@@ -221,7 +270,7 @@
 </Card>
 
 <AlertDialog bind:open={disownOpen}>
-	<AlertDialogContent>
+	<AlertDialogContent onCloseAutoFocus={backToRow}>
 		<AlertDialogHeader>
 			<AlertDialogTitle>Wasn't you?</AlertDialogTitle>
 			<AlertDialogDescription>

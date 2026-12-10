@@ -4,14 +4,17 @@ import { type UserProvider, userProviders } from '../../db/schema';
 import { isSyncError, SyncErrorCode, ValidationError } from '../../errors';
 import { decrypt, secretContextOf } from '../../utils/encryption';
 import { AdminOnlyTargetError, EndpointNotAllowedError } from '../../utils/outbound-url';
+import { getGeoProvider } from './domains/geo/registry';
 import { LLM_PROVIDERS } from './domains/llm/registry';
-import { resolveModelSettings } from './domains/model/model-registry';
+import { modelProviderDescriptor, resolveModelSettings } from './domains/model/model-registry';
 import { getStorageProviderRegistry } from './domains/storage/registry';
 import {
   credentialFailureOf,
   isProviderBusy,
   ProviderConfigError,
 } from './domains/storage/storage-provider';
+import { VISION_PROVIDERS } from './domains/vlm/registry';
+import type { ProviderDomain } from './kinds';
 
 export type HealthCode =
   | 'auth'
@@ -97,23 +100,62 @@ export function healthCodeOf(error: unknown): HealthCode {
   return 'unreachable';
 }
 
-async function runCheck(row: UserProvider): Promise<HealthResult> {
-  if (row.domain === 'storage') {
-    const healthy = await (
-      await getStorageProviderRegistry().createProviderInstance(row)
-    ).healthCheck();
-    return healthy ? { ok: true, message: 'Connected' } : healthFailure('unreachable');
-  }
-  const settings = await resolveModelSettings(row, row.domain === 'llm' ? 'LLM' : 'VLM');
-  const descriptor = Object.hasOwn(LLM_PROVIDERS, row.providerType)
-    ? LLM_PROVIDERS[row.providerType as keyof typeof LLM_PROVIDERS]
+const HEALTH_CHECK_POINT = { latE6: 51_477_900, lngE6: -1_500 };
+export const HEALTH_CHECK_IMAGE = {
+  data: Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAS0lEQVR42u3PMQ0AAAwDoPo33UrYvQQckD4XAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAYHLAMpT0sIcNbcEAAAAAElFTkSuQmCC',
+    'base64'
+  ),
+  mimeType: 'image/png',
+};
+
+const HEALTH_CHECKS: Record<ProviderDomain, (row: UserProvider) => Promise<HealthResult>> = {
+  storage: checkStorage,
+  auth: async () => healthFailure('config'),
+  llm: checkAssistant,
+  vlm: checkVision,
+  geo: checkGeo,
+};
+
+function runCheck(row: UserProvider): Promise<HealthResult> {
+  const check = Object.hasOwn(HEALTH_CHECKS, row.domain)
+    ? HEALTH_CHECKS[row.domain as ProviderDomain]
     : undefined;
+  return check ? check(row) : Promise.resolve(healthFailure('config'));
+}
+
+async function checkStorage(row: UserProvider): Promise<HealthResult> {
+  const healthy = await (
+    await getStorageProviderRegistry().createProviderInstance(row)
+  ).healthCheck();
+  return healthy ? { ok: true, message: 'Connected' } : healthFailure('unreachable');
+}
+
+async function checkGeo(row: UserProvider): Promise<HealthResult> {
+  const { provider } = await getGeoProvider(row);
+  await provider.reverse({ ...HEALTH_CHECK_POINT, lang: 'en', limit: 1 });
+  return { ok: true, message: 'Connected' };
+}
+
+const connectedIf = (answered: boolean): HealthResult =>
+  answered ? { ok: true, message: 'Connected' } : healthFailure('config');
+
+async function checkVision(row: UserProvider): Promise<HealthResult> {
+  const settings = await resolveModelSettings(row, 'VLM');
+  const descriptor = modelProviderDescriptor(VISION_PROVIDERS, row.providerType);
+  if (!descriptor) return healthFailure('config');
+  const raw = await descriptor.create(settings).extractReceipt(HEALTH_CHECK_IMAGE);
+  return connectedIf(typeof raw === 'string' ? raw.trim() !== '' : Object.keys(raw).length > 0);
+}
+
+async function checkAssistant(row: UserProvider): Promise<HealthResult> {
+  const settings = await resolveModelSettings(row, 'LLM');
+  const descriptor = modelProviderDescriptor(LLM_PROVIDERS, row.providerType);
   if (!descriptor) return healthFailure('config');
   const reply = await descriptor
     .create(settings)
     .chat({ messages: [{ role: 'user', content: 'Reply with OK.' }], tools: [] });
-  const answered = (reply.text ?? '').trim() !== '' || (reply.toolCalls?.length ?? 0) > 0;
-  return answered ? { ok: true, message: 'Connected' } : healthFailure('config');
+  return connectedIf((reply.text ?? '').trim() !== '' || (reply.toolCalls?.length ?? 0) > 0);
 }
 
 export async function checkProviderHealth(row: UserProvider): Promise<HealthResult> {

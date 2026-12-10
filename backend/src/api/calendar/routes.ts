@@ -10,6 +10,7 @@ import { NotFoundError } from '../../errors';
 import { rateLimiter, requireAuth } from '../../middleware';
 import { authorize, ownAccount } from '../../permissions/authorize';
 import { getClientRateKey } from '../../utils/client-ip';
+import { isValidLocale } from '../../utils/money';
 import { isValidTimeZone } from '../../utils/time-zone';
 import { zValidator } from '../../utils/validation';
 import { buildFeedEvents } from './feed-events';
@@ -41,6 +42,7 @@ const optionsSchema = z
     vehicleNames: z.boolean(),
     amounts: z.boolean(),
     timeZone: z.string().max(64).refine(isValidTimeZone, 'Unknown time zone'),
+    locale: z.string().max(35).refine(isValidLocale, 'Unknown locale'),
   })
   .partial()
   .strict();

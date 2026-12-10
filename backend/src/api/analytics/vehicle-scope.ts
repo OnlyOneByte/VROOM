@@ -1,9 +1,44 @@
-import { type SQL, sql } from 'drizzle-orm';
+import { eq, inArray, type SQL, sql } from 'drizzle-orm';
 import { sqlFalse } from '../../db/dialect';
-import { FINANCIAL_SOURCE_TYPES, type ReadableVehicle } from '../../utils/vehicle-access';
-import { OWNERSHIP_CATEGORIES } from '../expenses/repository';
+import { expenses, type vehicles } from '../../db/schema';
+import {
+  FINANCIAL_CATEGORIES,
+  FINANCIAL_SOURCE_TYPES,
+  type ReadableVehicle,
+  readableExpensesScope,
+} from '../../utils/vehicle-access';
+import type { VehicleFilter } from './shared';
 
 type Alias = 'e' | 'x' | 't';
+
+export function vehicleFilterCondition(
+  column: typeof expenses.vehicleId | typeof vehicles.id,
+  filter: VehicleFilter
+): SQL | undefined {
+  if (!filter) return undefined;
+  return filter.length > 0 ? inArray(column, [...filter]) : sqlFalse();
+}
+
+export function ownerScope(
+  userId: string,
+  filter: VehicleFilter,
+  readable: readonly ReadableVehicle[] | undefined
+): SQL[] {
+  if (readable) return [readableExpensesScope(readable)];
+  const vehicleCondition = vehicleFilterCondition(expenses.vehicleId, filter);
+  return vehicleCondition
+    ? [eq(expenses.userId, userId), vehicleCondition]
+    : [eq(expenses.userId, userId)];
+}
+
+export function vehicleName(v: {
+  year: number;
+  make: string;
+  model: string;
+  nickname: string | null;
+}): string {
+  return v.nickname || `${v.year} ${v.make} ${v.model}`;
+}
 
 function list(values: readonly string[]): SQL {
   return sql.join(
@@ -15,7 +50,7 @@ function list(values: readonly string[]): SQL {
 function hiddenFinancials(alias: Alias): SQL {
   const source = sql.raw(`${alias}.source_type`);
   const category = sql.raw(`${alias}.category`);
-  return sql`(${source} IS NULL OR ${source} NOT IN (${list(FINANCIAL_SOURCE_TYPES)})) AND ${category} NOT IN (${list(OWNERSHIP_CATEGORIES)})`;
+  return sql`(${source} IS NULL OR ${source} NOT IN (${list(FINANCIAL_SOURCE_TYPES)})) AND ${category} NOT IN (${list(FINANCIAL_CATEGORIES)})`;
 }
 
 export function readableRowsOf(
@@ -48,5 +83,6 @@ export function ownedScope(userId: string, vehicleIds: readonly string[]): Reada
     hideFinancials: false,
     seesTrips: true,
     seesDrivers: true,
+    archived: false,
   }));
 }

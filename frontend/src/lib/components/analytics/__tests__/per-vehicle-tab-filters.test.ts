@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import type { AnalyticsQueryParams } from '#lib/types/index.ts';
+import { getCategoryChartColor } from '#lib/utils/chart-colors.ts';
 
 const api = vi.hoisted(() => ({
 	getVehicleHealth: vi.fn(),
@@ -33,14 +34,19 @@ const getVehicles = vi.hoisted(() =>
 				year: 2021,
 				make: 'Ford',
 				model: 'F-150',
-				sharedAccess: { seesFinancials: false }
+				sharedAccess: {},
+				rules: []
 			},
 			{
 				id: 'open',
 				year: 2018,
 				make: 'Mazda',
 				model: 'CX-5',
-				sharedAccess: { seesFinancials: true }
+				sharedAccess: {},
+				rules: [
+					['vehicle.financing.read', 'all'],
+					['vehicle.insurance.read', 'all']
+				]
 			},
 			{
 				id: 'euro',
@@ -48,7 +54,11 @@ const getVehicles = vi.hoisted(() =>
 				make: 'VW',
 				model: 'Golf',
 				ownerCurrency: 'EUR',
-				sharedAccess: { seesFinancials: true }
+				sharedAccess: {},
+				rules: [
+					['vehicle.financing.read', 'all'],
+					['vehicle.insurance.read', 'all']
+				]
 			},
 			{
 				id: 'yen',
@@ -56,7 +66,11 @@ const getVehicles = vi.hoisted(() =>
 				make: 'Mazda',
 				model: 'Demio',
 				ownerCurrency: 'JPY',
-				sharedAccess: { seesFinancials: true }
+				sharedAccess: {},
+				rules: [
+					['vehicle.financing.read', 'all'],
+					['vehicle.insurance.read', 'all']
+				]
 			}
 		])
 	)
@@ -160,10 +174,33 @@ describe('PerVehicleTab', () => {
 		expect(axis.format('Jan ’26')).toBe('Jan ’26');
 	});
 
+	test('the monthly chart marks the month still in progress', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date(2026, 1, 10, 12));
+		try {
+			render(PerVehicleTab, { preferredVehicleId: 'rav4' });
+			await findHero('Daily Driver');
+			const months = chart('Spend by month, running only') as ChartProps & { partial?: string };
+			expect(months.partial).toBe('Feb ’26');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test('each category bar takes that category’s colour', async () => {
+		render(PerVehicleTab, { preferredVehicleId: 'rav4' });
+		await findHero('Daily Driver');
+		const list = screen.getByRole('list', { name: 'Where the money went, all time' });
+		const fills = [...list.querySelectorAll<HTMLElement>('[data-slot="bar-fill"]')];
+		expect(fills.map(f => f.style.backgroundColor)).toEqual(
+			['financial', 'fuel', 'maintenance'].map(getCategoryChartColor)
+		);
+	});
+
 	test('loads cars shared with you along with your own', async () => {
 		render(PerVehicleTab, { preferredVehicleId: 'rav4' });
 		expect(await screen.findByRole('button', { name: '2021 Ford F-150' })).toBeTruthy();
-		expect(getVehicles).toHaveBeenCalledWith({ includeShared: true });
+		expect(getVehicles).toHaveBeenCalledWith({ includeShared: true, includeArchived: true });
 	});
 
 	test('a car shared with you gets the full overview, without the financial figures it hides', async () => {

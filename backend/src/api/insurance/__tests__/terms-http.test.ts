@@ -115,7 +115,7 @@ describe('insurance term update clears optional fields', () => {
 describe('insurance term writes reject a foreign vehicleId', () => {
   async function seedForeignVehicle(id: string): Promise<void> {
     await ctx.sql.run(
-      `INSERT INTO users (id, email, display_name) VALUES ('u-foreign-84', 'f84@test.com', 'Foreign 84')`
+      `INSERT INTO users (id, email, display_name) VALUES ('u-foreign-84', 'f84@test.invalid', 'Foreign 84')`
     );
     await ctx.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES (?, 'u-foreign-84', 'Mazda', '3', 2020)`,
@@ -235,7 +235,7 @@ describe('a term cost update replaces its premium expense', () => {
 });
 
 describe("a monthly-priced term's premium is capped like an expense", () => {
-  const CAP_MESSAGE = "A term's premium can be at most 1,000,000";
+  const CAP_MESSAGE = "A term's premium can be at most 1000000";
   const yearTerm = (vehicleId: string, monthlyCost: number) => ({
     startDate: '2024-01-01T00:00:00.000Z',
     endDate: '2025-01-01T00:00:00.000Z',

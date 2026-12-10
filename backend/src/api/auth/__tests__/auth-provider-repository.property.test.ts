@@ -11,10 +11,10 @@ const USER_ID_2 = 'test-user-2';
 
 async function seedTestData(): Promise<void> {
   await testDb.sql.run(
-    `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'user1@test.com', 'User One')`
+    `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'user1@test.invalid', 'User One')`
   );
   await testDb.sql.run(
-    `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID_2}', 'user2@test.com', 'User Two')`
+    `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID_2}', 'user2@test.invalid', 'User Two')`
   );
 }
 
@@ -33,7 +33,7 @@ const providerTypeArb = fc.constantFrom('google', 'github');
 const providerAccountIdArb = fc.stringMatching(/^[a-z0-9]{5,20}$/);
 
 const emailArb = fc
-  .tuple(fc.stringMatching(/^[a-z0-9]{3,10}$/), fc.constantFrom('gmail.com', 'example.com'))
+  .tuple(fc.stringMatching(/^[a-z0-9]{3,10}$/), fc.constantFrom('gmail.invalid', 'example.com'))
   .map(([local, domain]) => `${local}@${domain}`);
 
 const displayNameArb = fc.stringMatching(/^[A-Za-z ]{3,20}$/);
@@ -87,14 +87,14 @@ describe('findByUserId', () => {
       userId: USER_ID,
       authProvider: 'google',
       providerAccountId: 'goog-aaa',
-      email: 'a@test.com',
+      email: 'a@test.invalid',
       displayName: 'A',
     });
     const row2 = await repo.create({
       userId: USER_ID,
       authProvider: 'github',
       providerAccountId: 'gh-bbb',
-      email: 'b@test.com',
+      email: 'b@test.invalid',
       displayName: 'B',
     });
     await testDb.sql.run('UPDATE user_providers SET created_at = created_at - 60 WHERE id = ?', [
@@ -116,14 +116,14 @@ describe('findByUserId', () => {
       userId: USER_ID,
       authProvider: 'google',
       providerAccountId: 'goog-111',
-      email: 'u1@test.com',
+      email: 'u1@test.invalid',
       displayName: 'U1',
     });
     await repo.create({
       userId: USER_ID_2,
       authProvider: 'google',
       providerAccountId: 'goog-222',
-      email: 'u2@test.com',
+      email: 'u2@test.invalid',
       displayName: 'U2',
     });
 
@@ -178,7 +178,7 @@ describe('delete', () => {
       userId: USER_ID,
       authProvider: 'google',
       providerAccountId: 'del-test',
-      email: 'del@test.com',
+      email: 'del@test.invalid',
       displayName: 'Del',
     });
 
@@ -192,7 +192,7 @@ describe('delete', () => {
       userId: USER_ID_2,
       authProvider: 'google',
       providerAccountId: 'other-user-row',
-      email: 'other@test.com',
+      email: 'other@test.invalid',
       displayName: 'Other',
     });
 
@@ -210,7 +210,7 @@ describe('countByUserId', () => {
       userId: USER_ID,
       authProvider: 'google',
       providerAccountId: 'cnt-1',
-      email: 'cnt1@test.com',
+      email: 'cnt1@test.invalid',
       displayName: 'Cnt1',
     });
     expect(await repo.countByUserId(USER_ID)).toBe(1);
@@ -219,7 +219,7 @@ describe('countByUserId', () => {
       userId: USER_ID,
       authProvider: 'github',
       providerAccountId: 'cnt-2',
-      email: 'cnt2@test.com',
+      email: 'cnt2@test.invalid',
       displayName: 'Cnt2',
     });
     expect(await repo.countByUserId(USER_ID)).toBe(2);
@@ -241,12 +241,12 @@ describe('updateProfile', () => {
       userId: USER_ID,
       authProvider: 'google',
       providerAccountId: 'upd-test',
-      email: 'old@test.com',
+      email: 'old@test.invalid',
       displayName: 'Old Name',
     });
 
     await repo.updateProfile(row.id, USER_ID, {
-      email: 'new@test.com',
+      email: 'new@test.invalid',
       displayName: 'New Name',
       avatarUrl: 'https://example.com/avatar',
     });
@@ -255,7 +255,7 @@ describe('updateProfile', () => {
     expect(updated).not.toBeNull();
     expect(updated?.displayName).toBe('New Name');
     const config = updated?.config as Record<string, unknown>;
-    expect(config.email).toBe('new@test.com');
+    expect(config.email).toBe('new@test.invalid');
     expect(config.avatarUrl).toBe('https://example.com/avatar');
   });
 
@@ -264,18 +264,20 @@ describe('updateProfile', () => {
       userId: USER_ID_2,
       authProvider: 'google',
       providerAccountId: 'other-user-profile',
-      email: 'victim@test.com',
+      email: 'victim@test.invalid',
       displayName: 'Victim',
     });
 
     await repo.updateProfile(row.id, USER_ID, {
-      email: 'attacker@test.com',
+      email: 'attacker@test.invalid',
       displayName: 'Hijacked',
     });
 
     const found = await repo.findByProviderIdentity('google', 'other-user-profile');
     expect(found?.displayName).toBe('Victim');
-    expect((found?.config as Record<string, unknown> | undefined)?.email).toBe('victim@test.com');
+    expect((found?.config as Record<string, unknown> | undefined)?.email).toBe(
+      'victim@test.invalid'
+    );
   });
 });
 
@@ -290,7 +292,7 @@ describe('Domain isolation', () => {
       userId: USER_ID,
       authProvider: 'google',
       providerAccountId: 'iso-auth',
-      email: 'iso@test.com',
+      email: 'iso@test.invalid',
       displayName: 'Iso',
     });
 
@@ -320,15 +322,15 @@ describe('Domain isolation', () => {
 
 describe('buildAuthProviderConfig', () => {
   test('builds the { email, avatarUrl } config shape', () => {
-    expect(buildAuthProviderConfig('a@test.com', 'https://x/avatar.png')).toEqual({
-      email: 'a@test.com',
+    expect(buildAuthProviderConfig('a@test.invalid', 'https://x/avatar.png')).toEqual({
+      email: 'a@test.invalid',
       avatarUrl: 'https://x/avatar.png',
     });
   });
 
   test('avatarUrl is optional (undefined when omitted)', () => {
-    expect(buildAuthProviderConfig('a@test.com')).toEqual({
-      email: 'a@test.com',
+    expect(buildAuthProviderConfig('a@test.invalid')).toEqual({
+      email: 'a@test.invalid',
       avatarUrl: undefined,
     });
   });

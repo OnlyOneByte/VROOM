@@ -13,6 +13,7 @@ import {
 } from '../../utils/validation';
 import { buildCalendarDate } from '../expenses/local-date';
 import {
+  expectedUpdatedAtSchema,
   FUEL_SPLIT_MESSAGE,
   percentagesSumTo100,
   splitConfigSchema,
@@ -245,29 +246,34 @@ function refineSplitConfig(data: ReminderRefineInput, ctx: z.RefinementCtx) {
 
 export const createReminderSchema = z.preprocess(
   withZonedPlainDates,
-  reminderBaseSchema.superRefine((data, ctx) => {
-    refineCustomFrequency(data, ctx);
-    refineIntervalBound(data, ctx);
-    refineExpenseType(data, ctx);
-    refineDateRange(data, ctx);
-    refineSplitConfig(data, ctx);
-    refineFuelSplit(data, ctx);
-    refineMileageTrigger(data, ctx);
-  })
+  reminderBaseSchema
+    .extend({ clientId: z.string().min(1).max(64).optional() })
+    .superRefine((data, ctx) => {
+      refineCustomFrequency(data, ctx);
+      refineIntervalBound(data, ctx);
+      refineExpenseType(data, ctx);
+      refineDateRange(data, ctx);
+      refineSplitConfig(data, ctx);
+      refineFuelSplit(data, ctx);
+      refineMileageTrigger(data, ctx);
+    })
 );
 
 // Zod v4 throws on .partial() after refinements, so partialize the base object first.
 export const updateReminderSchema = z.preprocess(
   withZonedPlainDates,
-  reminderBaseSchema.partial().superRefine((data, ctx) => {
-    refineCustomFrequency(data, ctx);
-    refineIntervalBound(data, ctx);
-    refineExpenseType(data, ctx);
-    refineDateRange(data, ctx);
-    refineSplitConfig(data, ctx);
-    refineFuelSplit(data, ctx);
-    refineMileageTrigger(data, ctx);
-  })
+  reminderBaseSchema
+    .partial()
+    .extend({ expectedUpdatedAt: expectedUpdatedAtSchema })
+    .superRefine((data, ctx) => {
+      refineCustomFrequency(data, ctx);
+      refineIntervalBound(data, ctx);
+      refineExpenseType(data, ctx);
+      refineDateRange(data, ctx);
+      refineSplitConfig(data, ctx);
+      refineFuelSplit(data, ctx);
+      refineMileageTrigger(data, ctx);
+    })
 );
 
 // Transform-free: merged data already holds cents, so re-running the dollar transform would double-convert.

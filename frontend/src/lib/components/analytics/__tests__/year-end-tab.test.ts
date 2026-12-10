@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { createRawSnippet } from 'svelte';
 import type { AnalyticsQueryCoverage, AnalyticsQueryParams } from '#lib/types/index.ts';
 
 const api = vi.hoisted(() => ({ query: vi.fn(), queryItems: vi.fn() }));
@@ -16,11 +17,28 @@ vi.mock('#lib/components/charts/index.ts', () => ({
 	}
 }));
 vi.mock('#lib/services/analytics-api.ts', () => ({ analyticsApi: api }));
+type Snapshot = { capture: () => number; restore: (year: number) => void };
+const saved = vi.hoisted(() => ({ snapshot: null as unknown as Snapshot }));
+vi.mock('$app/navigation', async original => ({
+	...(await original<typeof import('$app/navigation')>()),
+	snapshot: (options: Snapshot & { id?: string }) => {
+		if (!options.id) saved.snapshot = options;
+	}
+}));
 vi.mock('#lib/services/vehicle-api.ts', () => ({ vehicleApi: { getVehicles } }));
 const renderShareCard = vi.hoisted(() => vi.fn());
 vi.mock('../year-review/share-card', async original => ({
 	...(await original<typeof import('../year-review/share-card')>()),
 	renderShareCard
+}));
+
+const screenSize = vi.hoisted(() => ({ mobile: false }));
+vi.mock('#lib/hooks/is-mobile.svelte.ts', () => ({
+	IsMobile: class {
+		get current() {
+			return screenSize.mobile;
+		}
+	}
 }));
 
 import YearEndTab from '../YearEndTab.svelte';
@@ -114,6 +132,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.useRealTimers();
+	screenSize.mobile = false;
 });
 
 describe('YearEndTab', () => {
@@ -126,6 +145,45 @@ describe('YearEndTab', () => {
 		const months = chart(/All-in spend by month/)?.data as Array<{ value: number }>;
 		expect(months.reduce((sum, m) => sum + m.value, 0)).toBe(4555);
 		expect(text()).not.toMatch(/shared with you/);
+	});
+
+	test('Back brings back the picked year, but never one outside the list', async () => {
+		render(YearEndTab);
+		saved.snapshot.restore(2024);
+		expect(await screen.findByRole('list', { name: 'Where it went, 2024' })).toBeTruthy();
+		expect(saved.snapshot.capture()).toBe(2024);
+
+		saved.snapshot.restore(2019);
+		expect(saved.snapshot.capture()).toBe(2024);
+	});
+
+	test('the page filters, Share year and the year sit in one toolbar row', async () => {
+		const filters = createRawSnippet(() => ({
+			render: () => '<button type="button">Cars All cars</button>'
+		}));
+		render(YearEndTab, { props: { filters } });
+		const share = await screen.findByRole('button', { name: 'Share year' });
+		const row = screen.getByRole('button', { name: 'Cars All cars' }).parentElement;
+		expect(row?.contains(share)).toBe(true);
+		expect(row?.contains(screen.getByRole('combobox', { name: '2026, report year' }))).toBe(true);
+	});
+
+	test('on a phone, Share year is an icon button that keeps the name Share year', async () => {
+		screenSize.mobile = true;
+		render(YearEndTab);
+		const share = await screen.findByRole('button', { name: 'Share year' });
+		expect(share).toHaveTextContent('');
+		expect(screen.queryByRole('button', { name: /^Share 20/ })).toBeNull();
+	});
+
+	test('every category bar is one row of a shared grid, so the tracks end at the same place', async () => {
+		render(YearEndTab);
+		const bars = await screen.findByRole('list', { name: 'Where it went, 2026' });
+		expect(bars.className).toContain('grid-cols-[minmax(0,8rem)_minmax(4rem,1fr)_auto]');
+		for (const row of within(bars).getAllByRole('listitem')) {
+			expect(row.className).toContain('grid-cols-subgrid');
+			expect(row.className).toContain('col-span-3');
+		}
 	});
 
 	test('the summary counts, names the biggest month and compares with the same point last year', async () => {
@@ -148,7 +206,9 @@ describe('YearEndTab', () => {
 		render(YearEndTab);
 		const list = await screen.findByRole('list', { name: 'Highlights' });
 		expect(list.textContent).toMatch(/Cheapest car to run\s*Sparky · \$0\.09\/mi/);
-		expect(list.textContent).toMatch(/Most fill-ups and charges\s*Daily Driver · 36/);
+		expect(list.textContent).toMatch(
+			/Most fill-ups and charges\s*Daily Driver · 36\s+fill-ups and charges/
+		);
 		expect(list.textContent).toMatch(
 			/Biggest single expense \(excluding fill-ups and charges\)\s*Insurance · \$1,200\.00 · Feb 10/
 		);
@@ -243,6 +303,27 @@ describe('YearEndTab', () => {
 		expect(axis.format('Feb')).toBe('Feb');
 		const eff = chart(/by month$/)?.data as Array<{ efficiency: number }>;
 		expect(eff.map(d => d.efficiency)).toEqual([30, 32]);
+	});
+
+	test('the monthly chart marks the month still in progress, and only that month', async () => {
+		vi.setSystemTime(new Date(2026, 2, 15, 12));
+		render(YearEndTab);
+		await screen.findByText('2026 so far · 3 vehicles');
+		const months = chart(/All-in spend by month/) as ChartProps & {
+			partial?: string;
+			partialName?: string;
+		};
+		expect(months.partial).toBe('Mar');
+		expect(months.partialName).toBe('March');
+
+		vi.setSystemTime(new Date(2026, 10, 27, 12));
+		charts.length = 0;
+		document.body.innerHTML = '';
+		render(YearEndTab);
+		await screen.findByText('2026 so far · 3 vehicles');
+		expect(
+			(chart(/All-in spend by month/) as ChartProps & { partial?: string }).partial
+		).toBeUndefined();
 	});
 
 	test('a year with no spending says so, and still shows the currency note', async () => {

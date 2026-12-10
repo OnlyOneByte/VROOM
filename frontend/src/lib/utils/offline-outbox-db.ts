@@ -16,19 +16,19 @@ function openOutboxDb(): Promise<IDBDatabase> {
 	});
 }
 
-export async function updateOutbox(
+export async function updateOutbox<T = OutboxEntry>(
 	owner: string,
-	change: (stored: OutboxEntry[]) => OutboxEntry[] | null
-): Promise<OutboxEntry[]> {
+	change: (stored: T[]) => T[] | null
+): Promise<T[]> {
 	const db = await openOutboxDb();
 	try {
 		return await new Promise((resolve, reject) => {
 			const transaction = db.transaction(OUTBOX_STORE, 'readwrite');
 			const store = transaction.objectStore(OUTBOX_STORE);
-			let result: OutboxEntry[] = [];
+			let result: T[] = [];
 			const read = store.get(owner);
 			read.onsuccess = () => {
-				const stored = Array.isArray(read.result) ? (read.result as OutboxEntry[]) : [];
+				const stored = Array.isArray(read.result) ? (read.result as T[]) : [];
 				try {
 					const next = change(stored);
 					result = next ?? stored;
@@ -39,8 +39,7 @@ export async function updateOutbox(
 				}
 			};
 			transaction.oncomplete = () => resolve(result);
-			transaction.onerror = () => reject(transaction.error);
-			transaction.onabort = () => reject(transaction.error);
+			transaction.onerror = transaction.onabort = () => reject(transaction.error);
 		});
 	} finally {
 		db.close();

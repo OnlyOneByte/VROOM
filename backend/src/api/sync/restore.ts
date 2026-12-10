@@ -1,9 +1,20 @@
-import { and, count, eq, getTableColumns, inArray, max, ne, type Table } from 'drizzle-orm';
+import {
+  and,
+  count,
+  eq,
+  getTableColumns,
+  inArray,
+  isNotNull,
+  max,
+  ne,
+  type Table,
+} from 'drizzle-orm';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
 import { CONFIG, TABLE_SCHEMA_MAP } from '../../config';
 import type { AsyncHandle } from '../../db/async-sqlite';
+import { refreshPlannerStats } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
 import {
   expenses,
@@ -18,6 +29,8 @@ import {
   reminders,
   reminderVehicles,
   syncState,
+  tripCheckins,
+  tripDrafts,
   trips,
   userPreferences,
   userProviders,
@@ -27,7 +40,7 @@ import {
   vehicleShares,
   vehicles,
 } from '../../db/schema';
-import { isVehicleKind } from '../../db/types';
+import { DEFAULT_CHECKIN_SETTINGS, isVehicleKind } from '../../db/types';
 import {
   AppError,
   ConflictError,
@@ -49,12 +62,15 @@ import { logger } from '../../utils/logger';
 import { minorUnitScale } from '../../utils/money';
 import { ownedVehiclesScope } from '../../utils/vehicle-access';
 import { catalogModelMatchesMake } from '../../utils/vehicle-catalog';
+import { isReservedAccount } from '../auth/demo-account';
 import { DRIVER_COLORS } from '../drivers/repository';
+import { ENTRY_POINT_PAIRS, restoredLocation, TRIP_POINT_PAIRS } from '../location/point';
 import { LOCAL_OCR_PROVIDER_ID } from '../providers/domains/vlm/registry';
 import { CAPABILITY_DOMAIN } from '../providers/resolve';
 import { DEFAULT_CURRENCY } from '../settings/repository';
 import { isKnownRegion } from '../settings/validation';
 import { inviteExpiry, notExpired } from '../shares/repository';
+import { DEFAULT_RETENTION_DAYS } from '../trips/retention';
 import {
   backupService,
   coerceRow,
@@ -82,6 +98,7 @@ export interface ImportSummary {
   userPreferences: number;
   syncState: number;
   trips: number;
+  tripCheckins: number;
   vehicleShares: number;
   vehicleDrivers: number;
 }
@@ -97,7 +114,7 @@ export interface RestoreResponse {
   merge?: MergeCounts;
   imported?: ImportSummary;
   kept?: ImportSummary;
-  skipped?: { photos: number };
+  skipped?: { photos?: number; trips?: number };
   grants?: RegrantReport;
   photos?: PhotoRestoreStatus;
 }
@@ -156,9 +173,19 @@ const clampShareLevel = (level: unknown): string =>
 
 type RestoreMode = 'replace' | 'merge' | 'preview';
 
+export type RestorePhase = 'downloading' | 'reading' | 'restoring' | 'photos';
+
 type ProviderScopedPrefs = Pick<
   typeof userPreferences.$inferSelect,
-  'backupConfig' | 'storageConfig' | 'providerDefaults'
+  | 'backupConfig'
+  | 'storageConfig'
+  | 'providerDefaults'
+  | 'locationEnabled'
+  | 'locationConsentedAt'
+  | 'locationPrecision'
+  | 'locationAutoTag'
+  | 'locationRetentionDays'
+  | 'checkinSettings'
 >;
 
 function summarizeBackup(data: ParsedBackupData): ImportSummary {
@@ -179,6 +206,7 @@ function summarizeBackup(data: ParsedBackupData): ImportSummary {
     userPreferences: data.userPreferences?.length ?? 0,
     syncState: data.syncState?.length ?? 0,
     trips: data.trips?.length ?? 0,
+    tripCheckins: data.tripCheckins?.length ?? 0,
     vehicleShares: data.vehicleShares?.length ?? 0,
     vehicleDrivers: data.vehicleDrivers?.length ?? 0,
   };
@@ -214,11 +242,14 @@ function coverOnlyOnNew<T extends Record<string, unknown>>(
 
 function linksToOwnSource(
   row: Record<string, unknown>,
-  sources: Record<string, Set<string>>
+  sources: Record<string, Set<string>>,
+  financingCar: Map<string, string>
 ): boolean {
   if (row.sourceId == null || row.sourceId === '') return true;
   const type = String(row.sourceType);
-  return EXPENSE_SOURCES.has(type) && Boolean(sources[type]?.has(String(row.sourceId)));
+  const sourceId = String(row.sourceId);
+  if (type === 'financing') return financingCar.get(sourceId) === String(row.vehicleId);
+  return EXPENSE_SOURCES.has(type) && Boolean(sources[type]?.has(sourceId));
 }
 
 function coerceRows(rows: Record<string, unknown>[], table: Table): Record<string, unknown>[] {
@@ -234,8 +265,10 @@ class RestoreService {
     userId: string,
     file: Buffer,
     mode: RestoreMode,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    onPhase?: (phase: RestorePhase) => void
   ): Promise<RestoreResponse> {
+    onPhase?.('reading');
     const currency = await this.accountCurrency(userId);
     const { data: parsedBackup, skippedPhotos } = this.withoutOrphanPhotos(
       await this.parseOrReject(file, currency)
@@ -246,6 +279,7 @@ class RestoreService {
       throw new ValidationError('Backup validation failed', validation.errors);
     }
 
+    onPhase?.('restoring');
     const result = await this.applyRestore(
       userId,
       parsedBackup,
@@ -256,6 +290,7 @@ class RestoreService {
     );
     const files = parsedBackup.metadata.photoFiles;
     if (mode === 'preview' || !files?.length) return result;
+    onPhase?.('photos');
     const photos = await stagePhotoRestore(userId, file, files).catch((error: unknown) => {
       logger.warn('The restored photos could not be staged for upload', { error });
       return undefined;
@@ -283,7 +318,11 @@ class RestoreService {
     signal?: AbortSignal
   ): Promise<RestoreResponse> {
     const summary = summarizeBackup(data);
-    const skipped = skippedPhotos > 0 ? { skipped: { photos: skippedPhotos } } : {};
+    const skips = { photos: skippedPhotos, trips: 0 };
+    const skippedRows = () => {
+      const counts = Object.fromEntries(Object.entries(skips).filter(([, count]) => count > 0));
+      return Object.keys(counts).length > 0 ? { skipped: counts } : {};
+    };
 
     this.assertReplaceNotEmpty(summary, mode);
 
@@ -309,7 +348,15 @@ class RestoreService {
           await this.deleteUserData(tx, userId, { keepPreferences: !data.userPreferences?.length });
         }
         const merge = mode !== 'replace';
-        imported = await this.insertBackupData(tx, data, userId, consented, currentPrefs, merge);
+        imported = await this.insertBackupData(
+          tx,
+          data,
+          userId,
+          consented,
+          currentPrefs,
+          merge,
+          skips
+        );
         if (mode === 'preview') {
           throw new MergePreviewRollback(mergeCounts(summary, imported));
         }
@@ -318,11 +365,11 @@ class RestoreService {
       });
     } catch (error) {
       if (error instanceof MergePreviewRollback) {
-        return { success: true, preview: summary, merge: error.counts, ...skipped };
+        return { success: true, preview: summary, merge: error.counts, ...skippedRows() };
       }
       if (mode === 'preview' && !signal?.aborted) {
         logger.warn('Merge preview failed; returning the plain preview', { error });
-        return { success: true, preview: summary, ...skipped };
+        return { success: true, preview: summary, ...skippedRows() };
       }
       if (!isUniqueConstraintError(error)) throw error;
       logger.warn('Restore rolled back on a record conflict', { error });
@@ -331,10 +378,14 @@ class RestoreService {
       );
     }
 
+    await refreshPlannerStats(this.db).catch((error: unknown) => {
+      logger.warn('Could not refresh database statistics after the restore', { error });
+    });
+
     if (mode === 'merge') {
-      return { success: true, ...mergeCounts(summary, imported), ...skipped };
+      return { success: true, ...mergeCounts(summary, imported), ...skippedRows() };
     }
-    return { success: true, imported, ...skipped, ...(grants && { grants }) };
+    return { success: true, imported, ...skippedRows(), ...(grants && { grants }) };
   }
 
   private async accountCurrency(
@@ -443,6 +494,7 @@ class RestoreService {
         TABLE_SCHEMA_MAP.reminderNotifications
       ),
       trips: coerceRows(sheet.trips, TABLE_SCHEMA_MAP.trips),
+      tripCheckins: coerceRows(sheet.tripCheckins, TABLE_SCHEMA_MAP.tripCheckins),
       vehicleShares: coerceRows(sheet.vehicleShares, TABLE_SCHEMA_MAP.vehicleShares),
       vehicleDrivers: coerceRows(sheet.vehicleDrivers, TABLE_SCHEMA_MAP.vehicleDrivers),
     });
@@ -601,25 +653,71 @@ class RestoreService {
     return Number(row?.last ?? 0);
   }
 
-  private async mineAmong(
+  private async ownersAmong(
     tx: AsyncHandle,
     table: SQLiteTable,
     idColumn: SQLiteColumn,
     ownerColumn: SQLiteColumn,
     ids: string[],
     isMine: (owner: string) => boolean
-  ): Promise<Set<string>> {
-    const found = new Set<string>();
+  ): Promise<Map<string, string>> {
+    const found = new Map<string, string>();
     for (const batch of chunk([...new Set(ids)])) {
       const rows = await tx
         .select({ id: idColumn, owner: ownerColumn })
         .from(table)
         .where(inArray(idColumn, batch));
       for (const row of rows) {
-        if (isMine(String(row.owner))) found.add(String(row.id));
+        if (isMine(String(row.owner))) found.set(String(row.id), String(row.owner));
       }
     }
     return found;
+  }
+
+  private async withoutArchived(
+    tx: AsyncHandle,
+    cars: Set<string>,
+    newCars: Set<string>,
+    merge: boolean
+  ): Promise<Set<string>> {
+    if (!merge) return cars;
+    const existing = [...cars].filter((id) => !newCars.has(id));
+    for (const batch of chunk(existing)) {
+      const rows = await tx
+        .select({ id: vehicles.id })
+        .from(vehicles)
+        .where(and(inArray(vehicles.id, batch), isNotNull(vehicles.archivedAt)));
+      for (const row of rows) cars.delete(row.id);
+    }
+    return cars;
+  }
+
+  private async mineAmong(
+    ...args: Parameters<RestoreService['ownersAmong']>
+  ): Promise<Set<string>> {
+    return new Set((await this.ownersAmong(...args)).keys());
+  }
+
+  private async tripsInProgressAmong(
+    tx: AsyncHandle,
+    rows: Record<string, unknown>[] = [],
+    skips: { trips: number }
+  ): Promise<Set<string>> {
+    const ids = await this.mineAmong(
+      tx,
+      tripDrafts,
+      tripDrafts.id,
+      tripDrafts.userId,
+      rows.map((row) => String(row.id)),
+      () => true
+    );
+    skips.trips = ids.size;
+    if (ids.size > 0) {
+      logger.debug('Restore skipped trips that share an id with a trip in progress', {
+        count: ids.size,
+      });
+    }
+    return ids;
   }
 
   private async insertBackupData(
@@ -628,7 +726,8 @@ class RestoreService {
     userId: string,
     consentedShares: Set<string>,
     currentPrefs: ProviderScopedPrefs | undefined,
-    merge: boolean
+    merge: boolean,
+    skips: { trips: number } = { trips: 0 }
   ): Promise<ImportSummary> {
     type Row = Record<string, unknown>;
     const gate = <T extends Row>(rows: T[], keep: (row: T) => boolean): T[] =>
@@ -668,10 +767,11 @@ class RestoreService {
       vehicleKind: isVehicleKind(row.vehicleKind) ? row.vehicleKind : 'car',
     }));
     const addedVehicles = await insert(vehicles, vehicleRows);
-    const carOk = await mine(vehicles, vehicles.id, vehicles.userId, vehicleRows, isOwner);
+    const newCars = idsOf(addedVehicles);
+    const carOwned = await mine(vehicles, vehicles.id, vehicles.userId, vehicleRows, isOwner);
+    const carOk = await this.withoutArchived(tx, new Set(carOwned), newCars, merge);
     const onCar = (row: Row): boolean => carOk.has(String(row.vehicleId));
     const ownCar = (owner: string): boolean => carOk.has(owner);
-    const newCars = idsOf(addedVehicles);
 
     const driverRows = gate(data.vehicleDrivers ?? [], onCar).map((driver) => ({
       ...driver,
@@ -690,13 +790,16 @@ class RestoreService {
 
     const financingRows = gate(data.financing ?? [], onCar);
     const addedFinancing = await insert(vehicleFinancing, financingRows);
-    const financingOk = await mine(
-      vehicleFinancing,
-      vehicleFinancing.id,
-      vehicleFinancing.vehicleId,
-      financingRows,
-      ownCar
-    );
+    const financingCar = merge
+      ? await this.ownersAmong(
+          tx,
+          vehicleFinancing,
+          vehicleFinancing.id,
+          vehicleFinancing.vehicleId,
+          financingRows.map((row) => String(row.id)),
+          ownCar
+        )
+      : new Map(financingRows.map((row) => [String(row.id), String(row.vehicleId)]));
 
     const policyRows = this.stampUserId(data.insurance, userId);
     const addedPolicies = await insert(insurancePolicies, policyRows);
@@ -748,9 +851,10 @@ class RestoreService {
       reminderVehicleIds.set(id, [...(reminderVehicleIds.get(id) ?? []), String(link.vehicleId)]);
     }
     const reminderRows = this.keepMemberAuthors(
-      gate(this.stampUserId(data.reminders, userId), (row) =>
-        (reminderVehicleIds.get(String(row.id)) ?? []).every((id) => carOk.has(id))
-      ),
+      gate(this.stampUserId(data.reminders, userId), (row) => {
+        const ids = reminderVehicleIds.get(String(row.id)) ?? [];
+        return ids.every((id) => carOwned.has(id)) && (ids.length === 0 || ids.some(ownCar));
+      }),
       consentedShares,
       (row) => reminderVehicleIds.get(String(row.id)) ?? ['']
     );
@@ -775,28 +879,38 @@ class RestoreService {
 
     const sources: Record<string, Set<string>> = {
       reminder: reminderOk,
-      financing: financingOk,
       insurance_term: termOk,
     };
+    const precision = currentPrefs?.locationEnabled ? currentPrefs.locationPrecision : null;
+    const located = <T extends Record<string, unknown>>(
+      rows: T[],
+      pairs: readonly (readonly [string, string])[]
+    ) => rows.map((row) => restoredLocation(row, pairs, precision));
     const groupsTaken = await this.expenseGroupsTaken(tx, data.expenses ?? []);
     const expenseRows = this.keepMemberAuthors(
       gate(
         this.stampUserId(data.expenses, userId),
         (row) =>
-          onCar(row) && optional(driverOk, row.paidByDriverId) && linksToOwnSource(row, sources)
+          onCar(row) &&
+          optional(driverOk, row.paidByDriverId) &&
+          linksToOwnSource(row, sources, financingCar)
       ).filter((row) => !groupsTaken.has(String(row.groupId ?? ''))),
       consentedShares,
       (row) => [String(row.vehicleId)]
     );
-    const addedExpenses = await insert(expenses, expenseRows);
+    const addedExpenses = await insert(expenses, located(expenseRows, ENTRY_POINT_PAIRS));
     const expenseOk = await mine(expenses, expenses.id, expenses.userId, expenseRows, isOwner);
     const driven = (row: Row): boolean => onCar(row) && optional(driverOk, row.driverId);
+    const tripRows = gate(this.stampUserId(data.trips, userId), driven);
+    const draftIds = await this.tripsInProgressAmong(tx, tripRows, skips);
     const odometerRows = this.keepMemberAuthors(
-      gate(this.stampUserId(data.odometer, userId), driven),
+      gate(this.stampUserId(data.odometer, userId), driven).filter(
+        (row) => !draftIds.has(String(row.sourceTripId ?? ''))
+      ),
       consentedShares,
       (row) => [String(row.vehicleId)]
     );
-    const addedOdometer = await insert(odometerEntries, odometerRows);
+    const addedOdometer = await insert(odometerEntries, located(odometerRows, ENTRY_POINT_PAIRS));
     const odometerOk = await mine(
       odometerEntries,
       odometerEntries.id,
@@ -806,11 +920,28 @@ class RestoreService {
     );
     const addedTrips = await insert(
       trips,
-      this.keepMemberAuthors(
-        gate(this.stampUserId(data.trips, userId), driven),
-        consentedShares,
-        (row) => [String(row.vehicleId)]
+      located(
+        this.keepMemberAuthors(
+          tripRows.filter((row) => !draftIds.has(String(row.id))),
+          consentedShares,
+          (row) => [String(row.vehicleId)]
+        ),
+        TRIP_POINT_PAIRS
       )
+    );
+    const restoredTrips = idsOf(addedTrips);
+    const addedCheckins = await insert(
+      tripCheckins,
+      located(
+        this.keepMemberAuthors(
+          gate(this.stampUserId(data.tripCheckins, userId), onCar).filter((row) =>
+            restoredTrips.has(String(row.tripId))
+          ),
+          consentedShares,
+          (row) => [String(row.vehicleId)]
+        ),
+        ENTRY_POINT_PAIRS
+      ).filter((row) => row.latE6 != null)
     );
     const shareRows = gate(data.vehicleShares ?? [], onCar);
     const inviteeByEmail = await this.accountsByEmail(tx, shareRows.map(inviteEmailOf));
@@ -832,8 +963,11 @@ class RestoreService {
     const addedPreferences = await insert(
       userPreferences,
       this.stampUserId(data.userPreferences, userId).map((row) =>
-        this.withoutCommunityConsent(
-          this.keepOwnedProviderSettings(row, currentPrefs, ownedProviders)
+        this.withCurrentLocationSettings(
+          this.withoutCommunityConsent(
+            this.keepOwnedProviderSettings(row, currentPrefs, ownedProviders)
+          ),
+          currentPrefs
         )
       )
     );
@@ -876,6 +1010,7 @@ class RestoreService {
       userPreferences: addedPreferences.length,
       syncState: addedSyncState.length,
       trips: addedTrips.length,
+      tripCheckins: addedCheckins.length,
       vehicleShares: addedShares.length,
       vehicleDrivers: addedDrivers.length,
     };
@@ -942,6 +1077,21 @@ class RestoreService {
     return { addedPhotos, addedPhotoRefs };
   }
 
+  private withCurrentLocationSettings<T extends Record<string, unknown>>(
+    row: T,
+    current: ProviderScopedPrefs | undefined
+  ): T {
+    return {
+      ...row,
+      locationEnabled: current?.locationEnabled ?? false,
+      locationConsentedAt: current?.locationConsentedAt ?? null,
+      locationPrecision: current?.locationPrecision ?? 'exact',
+      locationAutoTag: current?.locationAutoTag ?? false,
+      locationRetentionDays: current ? current.locationRetentionDays : DEFAULT_RETENTION_DAYS,
+      checkinSettings: current?.checkinSettings ?? DEFAULT_CHECKIN_SETTINGS,
+    };
+  }
+
   private withoutCommunityConsent<T extends Record<string, unknown>>(row: T): T {
     const region = row.communityRegion;
     return {
@@ -961,6 +1111,12 @@ class RestoreService {
         backupConfig: userPreferences.backupConfig,
         storageConfig: userPreferences.storageConfig,
         providerDefaults: userPreferences.providerDefaults,
+        locationEnabled: userPreferences.locationEnabled,
+        locationConsentedAt: userPreferences.locationConsentedAt,
+        locationPrecision: userPreferences.locationPrecision,
+        locationAutoTag: userPreferences.locationAutoTag,
+        locationRetentionDays: userPreferences.locationRetentionDays,
+        checkinSettings: userPreferences.checkinSettings,
       })
       .from(userPreferences)
       .where(eq(userPreferences.userId, userId))
@@ -1069,6 +1225,7 @@ class RestoreService {
     };
     const email = inviteEmailOf(share);
     const inviteeId = email ? (inviteeByEmail.get(email) ?? null) : null;
+    if (isReservedAccount(email, inviteeId, share.sharedWithId)) return [];
     if (consented.has(shareConsentKey(String(share.vehicleId), String(share.sharedWithId)))) {
       const ownEmail = inviteeId !== null && inviteeId === share.sharedWithId;
       return [

@@ -1,21 +1,33 @@
-import { and, eq, inArray, type SQL, sql } from 'drizzle-orm';
+import { type AnyColumn, and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import { rawAll, rawJsonValue } from '../../db/dialect';
-import { userPreferences, vehicles } from '../../db/schema';
+import {
+  expenses,
+  trips,
+  type UserPreferences,
+  userPreferences,
+  type Vehicle,
+  vehicles,
+} from '../../db/schema';
 import { ELECTRIC_FUEL_TYPES } from '../../db/types';
-import { DatabaseError } from '../../errors';
+import { DatabaseError, ValidationError } from '../../errors';
 import { DEFAULT_UNIT_PREFERENCES, parseUnitPreferences, type UnitPreferences } from '../../types';
 import { logger } from '../../utils/logger';
-import { formatDateForMessage, formatMoneyForMessage, minorUnitScale } from '../../utils/money';
+import { formatDateIn, formatMoneyIn, formatNumberIn, minorUnitScale } from '../../utils/money';
 import { convertDistance, convertVolume } from '../../utils/unit-conversions';
 import { ownedVehiclesScope } from '../../utils/vehicle-access';
 import {
   type AnalyticsQuery,
   type AnalyticsQueryRepository,
+  type AnalyticsQueryResult,
+  type Bucket,
   buildBuckets,
   type QueryEnergy,
+  type QueryItem,
   RUNNING_CATEGORIES,
 } from './query-repository';
+import type { AnalyticsPreload } from './repository';
+import { ownedScope, readableRowsOf, vehicleName } from './vehicle-scope';
 
 export type InsightId =
   | 'recordMonth'
@@ -39,6 +51,7 @@ export interface InsightsQuery {
   end: number;
   vehicleIds?: string[];
   timeZone: string;
+  locale: string;
 }
 
 interface Car {
@@ -46,14 +59,18 @@ interface Car {
   name: string;
   type: string;
   units: UnitPreferences;
+  vehicle: Vehicle;
 }
 
 interface Context {
   userId: string;
   query: InsightsQuery;
+  preferences: UserPreferences | null;
   cars: Car[];
   userUnits: UnitPreferences;
   money: (minor: number) => string;
+  number: (value: number) => string;
+  percent: (value: number) => string;
   scale: number;
 }
 
@@ -144,6 +161,35 @@ interface StationRow {
   amount: number;
 }
 
+interface FactRow {
+  kind: 'first' | 'repair' | 'trip' | 'station' | 'largest';
+  vehicle_id: string;
+  date: number | null;
+  tags: string | null;
+  description: string | null;
+  distance: number | null;
+  purpose: string | null;
+  location: string | null;
+  grade: string | null;
+  volume: number | null;
+  amount: number | null;
+}
+
+interface Facts {
+  earliest: Map<string, number>;
+  repairs: FactRow[];
+  trips: FactRow[];
+  stations: StationRow[];
+  largest: Map<string, LargestRow | undefined> | null;
+}
+
+interface LargestRow {
+  description: string | null;
+  category: string;
+  vehicle_id: string;
+  amount: number;
+}
+
 interface Station {
   name: string;
   volume: number;
@@ -190,26 +236,22 @@ function round(value: number, digits = 0): number {
   return Math.round(value * f) / f;
 }
 
-function monthName(key: string): string {
+function monthName(key: string, locale: string): string {
   const [year, month] = key.split('-').map(Number);
-  return formatDateForMessage(new Date(Date.UTC(year ?? 1970, (month ?? 1) - 1, 1)), {
+  return formatDateIn(locale, new Date(Date.UTC(year ?? 1970, (month ?? 1) - 1, 1)), {
     month: 'long',
     year: 'numeric',
     timeZone: 'UTC',
   });
 }
 
-function dayName(seconds: number, timeZone: string): string {
-  return formatDateForMessage(new Date(seconds * 1000), {
+function dayName(seconds: number, timeZone: string, locale: string): string {
+  return formatDateIn(locale, new Date(seconds * 1000), {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
     timeZone,
   });
-}
-
-function carName(v: { year: number; make: string; model: string; nickname: string | null }) {
-  return v.nickname || `${v.year} ${v.make} ${v.model}`;
 }
 
 export class AnalyticsInsightsRepository {
@@ -222,17 +264,39 @@ export class AnalyticsInsightsRepository {
     this.db = db;
   }
 
-  async insights(userId: string, query: InsightsQuery): Promise<Insight[]> {
+  async insights(
+    userId: string,
+    query: InsightsQuery,
+    preload: AnalyticsPreload = {}
+  ): Promise<Insight[]> {
     try {
-      const ctx = await this.context(userId, query);
+      const ctx = await this.context(userId, query, preload);
       if (ctx.cars.length === 0) return [];
-      const found = await Promise.all([
-        this.recordMonth(ctx),
-        this.repairFree(ctx),
-        this.winterPenalty(ctx),
-        this.costPerTrip(ctx),
-        this.cheapestStation(ctx),
-      ]);
+      const facts = await this.facts(ctx);
+      const winter = winterMonths(ctx.query.timeZone);
+      const plans = [
+        this.base(ctx, { include: 'running' }),
+        ...(['electric', 'fuel'] as const).flatMap((energy) => this.winterPlan(ctx, energy)),
+        this.base(ctx, { metric: 'costPerDistance', interval: 'none', include: 'running' }),
+      ];
+      const items: QueryItem[] = plans.map((plan) => ({
+        query: plan,
+        readable: ownedScope(userId, plan.vehicleIds ?? []),
+      }));
+      const results = await this.queries.queryMany(userId, items, {
+        preferences: ctx.preferences,
+        vehicles: new Map(ctx.cars.map((car) => [car.id, car.vehicle])),
+        earliest: facts.earliest,
+      });
+      const [month, ...rest] = results;
+      const perDistance = rest.pop();
+      const found = [
+        month ? await this.recordMonth(ctx, month, facts.largest) : null,
+        this.repairFree(ctx, facts.repairs),
+        this.winterPenalty(ctx, winter, plans.slice(1, -1), rest),
+        perDistance ? this.costPerTrip(ctx, facts.trips, perDistance) : null,
+        this.cheapestStation(ctx, facts.stations),
+      ];
       return found.filter((i): i is Insight => i !== null);
     } catch (error) {
       logger.error('Failed to build analytics insights', {
@@ -243,40 +307,61 @@ export class AnalyticsInsightsRepository {
     }
   }
 
-  private async context(userId: string, query: InsightsQuery): Promise<Context> {
+  private async preferencesOf(userId: string, preload: AnalyticsPreload) {
+    if (preload.preferences !== undefined) return preload.preferences;
+    const rows = await this.db
+      .select()
+      .from(userPreferences)
+      .where(eq(userPreferences.userId, userId))
+      .limit(1);
+    return rows[0] ?? null;
+  }
+
+  private async carsOf(userId: string, query: InsightsQuery, preload: AnalyticsPreload) {
+    const picked = query.vehicleIds?.length ? new Set(query.vehicleIds) : null;
+    if (preload.vehicles) {
+      return [...preload.vehicles.values()].filter(
+        (v) => v.userId === userId && (picked ? picked.has(v.id) : v.archivedAt == null)
+      );
+    }
     const conditions: SQL[] = [ownedVehiclesScope(userId)];
-    if (query.vehicleIds?.length) conditions.push(inArray(vehicles.id, query.vehicleIds));
+    conditions.push(
+      query.vehicleIds?.length
+        ? inArray(vehicles.id, query.vehicleIds)
+        : isNull(vehicles.archivedAt)
+    );
+    return this.db
+      .select()
+      .from(vehicles)
+      .where(and(...conditions));
+  }
+
+  private async context(
+    userId: string,
+    query: InsightsQuery,
+    preload: AnalyticsPreload
+  ): Promise<Context> {
     const [prefs, rows] = await Promise.all([
-      this.db
-        .select({ units: userPreferences.unitPreferences, currency: userPreferences.currencyUnit })
-        .from(userPreferences)
-        .where(eq(userPreferences.userId, userId))
-        .limit(1),
-      this.db
-        .select({
-          id: vehicles.id,
-          year: vehicles.year,
-          make: vehicles.make,
-          model: vehicles.model,
-          nickname: vehicles.nickname,
-          type: vehicles.vehicleType,
-          units: vehicles.unitPreferences,
-        })
-        .from(vehicles)
-        .where(and(...conditions)),
+      this.preferencesOf(userId, preload),
+      this.carsOf(userId, query, preload),
     ]);
-    const currency = prefs[0]?.currency ?? 'USD';
+    const currency = prefs?.currencyUnit ?? 'USD';
     return {
       userId,
       query,
-      userUnits: parseUnitPreferences(prefs[0]?.units) ?? { ...DEFAULT_UNIT_PREFERENCES },
+      preferences: prefs,
+      userUnits: parseUnitPreferences(prefs?.unitPreferences) ?? { ...DEFAULT_UNIT_PREFERENCES },
       cars: rows.map((r) => ({
         id: r.id,
-        name: carName(r),
-        type: r.type,
-        units: parseUnitPreferences(r.units) ?? { ...DEFAULT_UNIT_PREFERENCES },
+        name: vehicleName(r),
+        type: r.vehicleType,
+        units: parseUnitPreferences(r.unitPreferences) ?? { ...DEFAULT_UNIT_PREFERENCES },
+        vehicle: r,
       })),
-      money: (minor) => formatMoneyForMessage(minor, currency),
+      money: (minor) => formatMoneyIn(query.locale, minor, currency),
+      number: (value) => formatNumberIn(query.locale, value),
+      percent: (value) =>
+        formatNumberIn(query.locale, value / 100, { style: 'percent', maximumFractionDigits: 0 }),
       scale: minorUnitScale(currency),
     };
   }
@@ -297,23 +382,132 @@ export class AnalyticsInsightsRepository {
     };
   }
 
-  private async recordMonth(ctx: Context): Promise<Insight | null> {
-    const result = await this.queries.query(ctx.userId, this.base(ctx, { include: 'running' }));
-    const values = result.series[0]?.values ?? [];
-    const months = values.flatMap((v, i) => (v ? [{ i, v }] : []));
-    if (months.length < MIN_MONTHS) return null;
-    const best = months.reduce((a, b) => (b.v > a.v ? b : a));
-    const key = result.buckets[best.i] ?? '';
-    const bucket = buildBuckets(result.range, 'month', ctx.query.timeZone).find(
-      (b) => b.key === key
+  private async facts(ctx: Context): Promise<Facts> {
+    const ids = sql.join(
+      ctx.cars.map((c) => sql`${c.id}`),
+      sql`, `
     );
-    if (!bucket) return null;
-    const [largest] = await rawAll<{
-      description: string | null;
-      category: string;
-      vehicle_id: string;
-      amount: number;
-    }>(
+    const none = (column: AnyColumn) => sql`CAST(NULL AS ${sql.raw(column.getSQLType())})`;
+    const scope = readableRowsOf(
+      'e',
+      ownedScope(
+        ctx.userId,
+        ctx.cars.map((c) => c.id)
+      ),
+      { expenses: true }
+    );
+    const months = this.monthsOf(ctx);
+    const rows = await rawAll<FactRow>(
+      this.db,
+      sql`
+      SELECT 'first' AS kind, e.vehicle_id, MIN(e.date) AS date, ${none(expenses.tags)} AS tags,
+        ${none(expenses.description)} AS description, ${none(trips.endOdometer)} AS distance,
+        ${none(trips.purpose)} AS purpose, ${none(expenses.location)} AS location,
+        ${none(expenses.fuelType)} AS grade, ${none(expenses.volume)} AS volume,
+        ${none(expenses.expenseAmount)} AS amount
+      FROM expenses e WHERE ${scope} GROUP BY e.vehicle_id
+      UNION ALL
+      SELECT 'repair', e.vehicle_id, e.date, e.tags, e.description, NULL, NULL, NULL, NULL, NULL, NULL
+      FROM expenses e
+      WHERE e.user_id = ${ctx.userId} AND e.category = 'maintenance' AND e.date < ${ctx.query.end}
+        AND e.vehicle_id IN (${ids})
+      UNION ALL
+      SELECT 'trip', t.vehicle_id, NULL, NULL, NULL, t.end_odometer - t.start_odometer, t.purpose,
+        NULL, NULL, NULL, NULL
+      FROM trips t
+      WHERE t.user_id = ${ctx.userId} AND t.trip_date >= ${ctx.query.start} AND t.trip_date < ${ctx.query.end}
+        AND t.end_odometer > t.start_odometer AND t.vehicle_id IN (${ids})
+      UNION ALL
+      SELECT 'station', e.vehicle_id, e.date, NULL, NULL, NULL, NULL,
+        TRIM(e.location), COALESCE(e.fuel_type, ''), e.volume, e.expense_amount
+      FROM expenses e
+      WHERE e.user_id = ${ctx.userId} AND e.category = 'fuel' AND e.volume > 0 AND e.expense_amount > 0
+        AND e.date >= ${ctx.query.start} AND e.date < ${ctx.query.end}
+        AND e.location IS NOT NULL AND TRIM(e.location) <> ''
+        AND (e.fuel_type IS NULL OR e.fuel_type NOT IN (${sql.join(
+          ELECTRIC_FUEL_TYPES.map((t) => sql`${t}`),
+          sql`, `
+        )}))
+        AND e.vehicle_id IN (${ids})
+      ${months ? this.largestBranch(ctx, ids, months) : sql``}
+    `
+    );
+    const of = (kind: FactRow['kind']) => rows.filter((row) => row.kind === kind);
+    const byDate = (a: FactRow, b: FactRow) => Number(a.date) - Number(b.date);
+    const top = new Map(of('largest').map((row) => [Number(row.date), row]));
+    return {
+      largest: months
+        ? new Map(
+            months.map((b) => {
+              const row = top.get(b.start);
+              return [
+                b.key,
+                row && {
+                  description: row.description,
+                  category: row.purpose as string,
+                  vehicle_id: row.vehicle_id,
+                  amount: row.amount as number,
+                },
+              ];
+            })
+          )
+        : null,
+      earliest: new Map(of('first').map((row) => [row.vehicle_id, Number(row.date)])),
+      repairs: of('repair').sort(byDate),
+      trips: of('trip'),
+      stations: of('station')
+        .sort((a, b) => byDate(b, a))
+        .map((row) => ({
+          vehicle_id: row.vehicle_id,
+          location: row.location as string,
+          grade: row.grade as string,
+          volume: row.volume as number,
+          amount: row.amount as number,
+        })),
+    };
+  }
+
+  private monthsOf(ctx: Context): Bucket[] | null {
+    try {
+      const months = buildBuckets(
+        { start: ctx.query.start, end: ctx.query.end },
+        'month',
+        ctx.query.timeZone
+      );
+      return months.length > 0 ? months : null;
+    } catch (error) {
+      if (error instanceof ValidationError) return null;
+      throw error;
+    }
+  }
+
+  private largestBranch(ctx: Context, ids: SQL, months: Bucket[]): SQL {
+    const at = (value: number) => sql`CAST(${value} AS ${sql.raw(expenses.date.getSQLType())})`;
+    const bounds = sql.join(
+      months.map((b) => sql`(${at(b.start)}, ${at(b.end)})`),
+      sql`, `
+    );
+    return sql`
+      UNION ALL
+      SELECT 'largest', x.vehicle_id, x.bucket, NULL, x.description, NULL, x.category,
+        NULL, NULL, NULL, x.amount
+      FROM (
+        SELECT e.vehicle_id, e.description, e.category, e.expense_amount AS amount,
+          m.column1 AS bucket,
+          ROW_NUMBER() OVER (PARTITION BY m.column1 ORDER BY e.expense_amount DESC, e.id) AS rn
+        FROM expenses e JOIN (VALUES ${bounds}) AS m
+          ON e.date >= m.column1 AND e.date < m.column2
+        WHERE e.user_id = ${ctx.userId} AND e.vehicle_id IN (${ids})
+          AND e.category IN (${sql.join(
+            RUNNING_CATEGORIES.map((c) => sql`${c}`),
+            sql`, `
+          )})
+      ) x
+      WHERE x.rn = 1`;
+  }
+
+  private async largestIn(ctx: Context, bucket: Bucket): Promise<LargestRow | undefined> {
+    const [largest] = await rawAll<LargestRow>(
       this.db,
       sql`
       SELECT e.description, e.category, e.vehicle_id, e.expense_amount AS amount FROM expenses e
@@ -324,9 +518,27 @@ export class AnalyticsInsightsRepository {
         RUNNING_CATEGORIES.map((c) => sql`${c}`),
         sql`, `
       )}) AND e.date >= ${bucket.start} AND e.date < ${bucket.end}
-      ORDER BY e.expense_amount DESC LIMIT 1
+      ORDER BY e.expense_amount DESC, e.id LIMIT 1
     `
     );
+    return largest;
+  }
+
+  private async recordMonth(
+    ctx: Context,
+    result: AnalyticsQueryResult,
+    folded: Facts['largest']
+  ): Promise<Insight | null> {
+    const values = result.series[0]?.values ?? [];
+    const months = values.flatMap((v, i) => (v ? [{ i, v }] : []));
+    if (months.length < MIN_MONTHS) return null;
+    const best = months.reduce((a, b) => (b.v > a.v ? b : a));
+    const key = result.buckets[best.i] ?? '';
+    const bucket = buildBuckets(result.range, 'month', ctx.query.timeZone).find(
+      (b) => b.key === key
+    );
+    if (!bucket) return null;
+    const largest = folded?.has(key) ? folded.get(key) : await this.largestIn(ctx, bucket);
     const car = ctx.cars.find((c) => c.id === largest?.vehicle_id);
     const what = largest
       ? ` The largest expense was ${largest.description ? `“${largest.description}”` : largest.category}${car && ctx.cars.length > 1 ? ` on the ${car.name}` : ''} (${ctx.money(largest.amount)}).`
@@ -336,34 +548,17 @@ export class AnalyticsInsightsRepository {
       title: 'Record month',
       value: best.v / ctx.scale,
       unit: 'money',
-      sentence: `${monthName(key)} had the highest running costs in this period.${what}`,
+      sentence: `${monthName(key, ctx.query.locale)} had the highest running costs in this period.${what}`,
       query: { metric: 'cost', per: 'month', split: 'category', sel: key },
     };
   }
 
-  private async repairFree(ctx: Context): Promise<Insight | null> {
-    const rows = await rawAll<{
-      vehicle_id: string;
-      date: number;
-      tags: string | null;
-      description: string | null;
-    }>(
-      this.db,
-      sql`
-      SELECT e.vehicle_id, e.date, e.tags, e.description FROM expenses e
-      WHERE e.user_id = ${ctx.userId} AND e.category = 'maintenance' AND e.date < ${ctx.query.end}
-        AND e.vehicle_id IN (${sql.join(
-          ctx.cars.map((c) => sql`${c.id}`),
-          sql`, `
-        )})
-      ORDER BY e.date
-    `
-    );
+  private repairFree(ctx: Context, rows: FactRow[]): Insight | null {
     const repairs = new Map<string, number[]>();
     for (const row of rows) {
       const tags = rawJsonValue<string[]>(row.tags);
       if (isRoutineMaintenance(tags, row.description)) continue;
-      repairs.set(row.vehicle_id, [...(repairs.get(row.vehicle_id) ?? []), row.date]);
+      repairs.set(row.vehicle_id, [...(repairs.get(row.vehicle_id) ?? []), row.date as number]);
     }
     const now = Math.floor(Date.now() / 1000);
     if (ctx.query.end < now - 2 * DAY) return null;
@@ -377,48 +572,61 @@ export class AnalyticsInsightsRepository {
     if (!pick) return null;
     const record =
       pick.best > pick.days
-        ? ` Its longest stretch was ${pick.best} days.`
+        ? ` Its longest stretch was ${ctx.number(pick.best)} days.`
         : ' That is its longest stretch yet.';
     return {
       id: 'repairFree',
       title: 'Repair-free streak',
       value: pick.days,
       unit: 'days',
-      sentence: `${pick.car.name}: no repairs since ${dayName(pick.since, ctx.query.timeZone)}. Oil changes, rotations and washes don't count.${record}`,
+      sentence: `${pick.car.name}: no repairs since ${dayName(pick.since, ctx.query.timeZone, ctx.query.locale)}. Oil changes, rotations and washes don't count.${record}`,
       query: { metric: 'cost', per: 'month', split: 'category', range: 'all', cars: pick.car.id },
     };
   }
 
-  private async winterPicks(ctx: Context, energy: QueryEnergy, winter: number[]) {
+  private winterPlan(ctx: Context, energy: QueryEnergy): AnalyticsQuery[] {
     const cars = ctx.cars.filter((c) =>
       energy === 'electric' ? c.type === 'electric' || c.type === 'hybrid' : c.type === 'hybrid'
     );
     if (cars.length === 0) return [];
-    const result = await this.queries.query(
-      ctx.userId,
+    return [
       this.base(ctx, {
         metric: 'efficiency',
         groupBy: 'vehicle',
         energy,
         start: undefined,
         vehicleIds: cars.map((c) => c.id),
-      })
-    );
+      }),
+    ];
+  }
+
+  private winterPicks(
+    ctx: Context,
+    plan: AnalyticsQuery,
+    result: AnalyticsQueryResult,
+    winter: number[]
+  ) {
     return result.series.flatMap((series) => {
-      const car = cars.find((c) => c.id === series.key);
+      const car = plan.vehicleIds?.includes(series.key)
+        ? ctx.cars.find((c) => c.id === series.key)
+        : undefined;
       const penalty = winterPenaltyPercent(result.buckets, series.values, winter);
       return car && penalty !== null && penalty >= MIN_WINTER_PENALTY
-        ? [{ car, penalty, energy }]
+        ? [{ car, penalty, energy: plan.energy }]
         : [];
     });
   }
 
-  private async winterPenalty(ctx: Context): Promise<Insight | null> {
-    const winter = winterMonths(ctx.query.timeZone);
-    const picks = [
-      ...(await this.winterPicks(ctx, 'electric', winter)),
-      ...(await this.winterPicks(ctx, 'fuel', winter)),
-    ];
+  private winterPenalty(
+    ctx: Context,
+    winter: number[],
+    plans: AnalyticsQuery[],
+    results: AnalyticsQueryResult[]
+  ): Insight | null {
+    const picks = plans.flatMap((plan, i) => {
+      const result = results[i];
+      return result ? this.winterPicks(ctx, plan, result, winter) : [];
+    });
     const pick = picks.reduce<(typeof picks)[number] | null>(
       (a, b) => (!a || b.penalty > a.penalty ? b : a),
       null
@@ -429,7 +637,7 @@ export class AnalyticsInsightsRepository {
       pick.energy === 'electric' ? 'kWh' : (VOLUME_WORD[ctx.userUnits.volumeUnit] ?? 'gallon');
     const months = winter
       .map((m) =>
-        formatDateForMessage(new Date(Date.UTC(2000, m - 1, 1)), {
+        formatDateIn(ctx.query.locale, new Date(Date.UTC(2000, m - 1, 1)), {
           month: 'short',
           timeZone: 'UTC',
         })
@@ -440,7 +648,7 @@ export class AnalyticsInsightsRepository {
       title: 'Winter penalty',
       value: pick.penalty,
       unit: 'percent',
-      sentence: `${pick.car.name} uses ${pick.penalty}% more ${amount === 'kWh' ? 'kWh' : `${amount}s`} per ${distance} in ${months} than in the rest of the year.`,
+      sentence: `${pick.car.name} uses ${ctx.percent(pick.penalty)} more ${amount === 'kWh' ? 'kWh' : `${amount}s`} per ${distance} in ${months} than in the rest of the year.`,
       query: {
         metric: pick.energy === 'electric' ? 'evEfficiency' : 'mpg',
         per: 'month',
@@ -451,29 +659,19 @@ export class AnalyticsInsightsRepository {
     };
   }
 
-  private async costPerTrip(ctx: Context): Promise<Insight | null> {
-    const trips = await rawAll<{ vehicle_id: string; distance: number; purpose: string }>(
-      this.db,
-      sql`
-      SELECT t.vehicle_id, t.end_odometer - t.start_odometer AS distance, t.purpose FROM trips t
-      WHERE t.user_id = ${ctx.userId} AND t.trip_date >= ${ctx.query.start} AND t.trip_date < ${ctx.query.end}
-        AND t.end_odometer > t.start_odometer AND t.vehicle_id IN (${sql.join(
-          ctx.cars.map((c) => sql`${c.id}`),
-          sql`, `
-        )})
-    `
-    );
+  private costPerTrip(
+    ctx: Context,
+    trips: FactRow[],
+    result: AnalyticsQueryResult
+  ): Insight | null {
     if (trips.length < MIN_TRIPS) return null;
-    const result = await this.queries.query(
-      ctx.userId,
-      this.base(ctx, { metric: 'costPerDistance', interval: 'none', include: 'running' })
-    );
     const perDistance = result.totals.value;
     if (!perDistance) return null;
     const user = ctx.userUnits.distanceUnit;
     const distances = trips.map((t) => {
       const from = ctx.cars.find((c) => c.id === t.vehicle_id)?.units.distanceUnit ?? user;
-      return { d: convertDistance(t.distance, from, user), business: t.purpose === 'business' };
+      const d = convertDistance(t.distance as number, from, user);
+      return { d, business: t.purpose === 'business' };
     });
     const total = distances.reduce((a, t) => a + t.d, 0);
     const average = total / distances.length;
@@ -486,31 +684,12 @@ export class AnalyticsInsightsRepository {
       title: 'Cost per trip',
       value: round(cost) / ctx.scale,
       unit: 'money',
-      sentence: `Your average trip is ${round(average)} ${short}, at ${ctx.money(perDistance)} per ${DISTANCE_WORD[user] ?? 'mile'} in running costs.${share > 0 ? ` ${share}% of trip distance was for business.` : ''}`,
+      sentence: `Your average trip is ${ctx.number(round(average))} ${short}, at ${ctx.money(perDistance)} per ${DISTANCE_WORD[user] ?? 'mile'} in running costs.${share > 0 ? ` ${ctx.percent(share)} of trip distance was for business.` : ''}`,
       query: { metric: 'costPerDistance', per: 'month', split: 'vehicle' },
     };
   }
 
-  private async cheapestStation(ctx: Context): Promise<Insight | null> {
-    const rows = await rawAll<StationRow>(
-      this.db,
-      sql`
-      SELECT e.vehicle_id, TRIM(e.location) AS location, COALESCE(e.fuel_type, '') AS grade, e.volume,
-        e.expense_amount AS amount FROM expenses e
-      WHERE e.user_id = ${ctx.userId} AND e.category = 'fuel' AND e.volume > 0 AND e.expense_amount > 0
-        AND e.date >= ${ctx.query.start} AND e.date < ${ctx.query.end}
-        AND e.location IS NOT NULL AND TRIM(e.location) <> ''
-        AND (e.fuel_type IS NULL OR e.fuel_type NOT IN (${sql.join(
-          ELECTRIC_FUEL_TYPES.map((t) => sql`${t}`),
-          sql`, `
-        )}))
-        AND e.vehicle_id IN (${sql.join(
-          ctx.cars.map((c) => sql`${c.id}`),
-          sql`, `
-        )})
-      ORDER BY e.date DESC
-    `
-    );
+  private cheapestStation(ctx: Context, rows: StationRow[]): Insight | null {
     const user = ctx.userUnits.volumeUnit;
     const fills = rows.map((row) => {
       const from = ctx.cars.find((c) => c.id === row.vehicle_id)?.units.volumeUnit ?? user;
@@ -525,7 +704,7 @@ export class AnalyticsInsightsRepository {
       title: 'Cheapest station',
       value: round(price) / ctx.scale,
       unit: 'moneyPerVolume',
-      sentence: `${station.name} averaged ${ctx.money(price)} per ${unit}${grade ? ` of ${grade}` : ''} over ${station.n} fill-ups, ${ctx.money(otherPrice - price)} less than your other stations.`,
+      sentence: `${station.name} averaged ${ctx.money(price)} per ${unit}${grade ? ` of ${grade}` : ''} over ${ctx.number(station.n)} fill-ups, ${ctx.money(otherPrice - price)} less than your other stations.`,
       query: { metric: 'cost', per: 'month', split: 'fuelType' },
     };
   }

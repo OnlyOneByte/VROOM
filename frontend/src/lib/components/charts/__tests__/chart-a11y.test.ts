@@ -77,6 +77,22 @@ describe('buildChartA11y', () => {
 		);
 	});
 
+	test('a caller name for the rows is what gets counted', () => {
+		const a11y = build(
+			[
+				{ month: 'Jan 2026', amount: 3 },
+				{ month: 'Feb 2026', amount: 7 }
+			],
+			{ categoryKey: 'month', categoryLabel: 'Month' }
+		);
+		expect(a11y.summary).toMatch(/^Spending: 2 months\./);
+		const one = build([{ month: 'Q1', amount: 1 }], {
+			categoryKey: 'month',
+			categoryLabel: 'Quarter'
+		});
+		expect(one.summary).toMatch(/^Spending: 1 quarter\./);
+	});
+
 	test('the category column is Month for monthly labels, Date for daily ones, or the caller name', () => {
 		const data = [{ date: new Date(2026, 0, 1), amount: 1 }];
 		expect(build(data).categoryLabel).toBe('Month');

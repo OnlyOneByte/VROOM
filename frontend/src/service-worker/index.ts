@@ -94,7 +94,9 @@ sw.addEventListener('fetch', (event: FetchEvent) => {
 	event.respondWith(networkFirstNavigation(key, network));
 });
 
-const WARM_PAGES = ['/dashboard', '/expenses', '/expenses/new'];
+const WARM_PAGES = ['/dashboard', '/expenses', '/expenses/new', '/trips', '/reminders'];
+const VEHICLE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const MAX_WARM_VEHICLES = 10;
 
 async function warmPage(path: string): Promise<void> {
 	const url = new URL(path, sw.location.href).href;
@@ -104,6 +106,23 @@ async function warmPage(path: string): Promise<void> {
 	});
 	if (response.ok && !response.redirected) await rememberPage(url, response);
 }
+
+async function warmIfMissing(path: string): Promise<void> {
+	if (!(await cachedPage(new URL(path, sw.location.href).href))) await warmPage(path);
+}
+
+function vehicleIdsToWarm(ids: unknown): string[] {
+	if (!Array.isArray(ids)) return [];
+	const valid = ids.filter((id): id is string => typeof id === 'string' && VEHICLE_ID.test(id));
+	return [...new Set(valid)].slice(0, MAX_WARM_VEHICLES);
+}
+
+sw.addEventListener('message', (event: ExtendableMessageEvent) => {
+	const data = event.data as { type?: unknown; ids?: unknown } | null;
+	if (event.origin !== sw.location.origin || data?.type !== 'warm-vehicles') return;
+	const paths = vehicleIdsToWarm(data.ids).map(id => `/vehicles/${id}`);
+	event.waitUntil(Promise.allSettled(paths.map(warmIfMissing)));
+});
 
 sw.addEventListener('activate', (event: ExtendableEvent) => {
 	event.waitUntil(
@@ -119,6 +138,17 @@ interface PushPayload {
 	body?: string;
 	tag?: string;
 	url?: string;
+	dueOdometer?: number;
+	distanceLabel?: string;
+}
+
+function pushBody(payload: PushPayload): string {
+	const { dueOdometer, distanceLabel } = payload;
+	if (typeof dueOdometer !== 'number' || typeof distanceLabel !== 'string') {
+		return payload.body ?? '';
+	}
+	const reading = new Intl.NumberFormat(sw.navigator?.language).format(dueOdometer);
+	return `Due at ${reading} ${distanceLabel}`;
 }
 
 const DEFAULT_TITLE = 'VROOM reminder';
@@ -138,7 +168,7 @@ sw.addEventListener('push', (event: PushEvent) => {
 	const url = payload.url ?? DEFAULT_URL;
 	event.waitUntil(
 		sw.registration.showNotification(title, {
-			body: payload.body ?? '',
+			body: pushBody(payload),
 			icon: '/pwa-192x192.png',
 			tag: payload.tag,
 			data: { url }

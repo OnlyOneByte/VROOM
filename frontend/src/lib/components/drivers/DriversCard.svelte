@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Button } from '#lib/components/ui/button/index.ts';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import {
 		Card,
 		CardContent,
@@ -10,7 +10,8 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { driverApi } from '#lib/services/driver-api.ts';
 	import type { DistanceUnit, DriverStats } from '#lib/types/index.ts';
-	import { driverColor } from '#lib/utils/driver-helpers.ts';
+	import { driverColor, type CardPhase } from '#lib/utils/driver-helpers.ts';
+	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { formatCurrency, formatNumber } from '#lib/utils/formatters.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
 
@@ -21,6 +22,7 @@
 		to: Date;
 		description?: string;
 		hiddenMessage?: string;
+		phase?: CardPhase;
 	}
 
 	let {
@@ -29,14 +31,15 @@
 		from,
 		to,
 		description = 'Last 30 days',
-		hiddenMessage
+		hiddenMessage,
+		phase = $bindable('loading')
 	}: Props = $props();
 
 	let fromTime = $derived(from.getTime());
 	let toTime = $derived(to.getTime());
 
 	let stats = $state<DriverStats | null>(null);
-	let phase = $state<'loading' | 'ready' | 'hidden' | 'error'>('loading');
+	let loadError = $state('');
 	let unit = $derived(getDistanceUnitLabel(distanceUnit, true));
 	let shown = $derived((stats?.drivers ?? []).filter(d => d.distance.total > 0));
 	let total = $derived(stats?.distance?.total ?? 0);
@@ -51,8 +54,10 @@
 			if (request !== latest) return;
 			stats = result;
 			phase = result ? 'ready' : 'hidden';
-		} catch {
-			if (request === latest) phase = 'error';
+		} catch (error) {
+			if (request !== latest) return;
+			loadError = userFacingErrorMessage(error);
+			phase = 'error';
 		}
 	}
 
@@ -90,12 +95,12 @@
 					<Skeleton class="h-6 w-40" />
 				</div>
 			{:else if phase === 'error'}
-				<div class="flex items-center justify-between gap-3 text-sm" role="alert">
-					<span>Couldn't load the driver figures.</span>
-					<Button size="lg" variant="outline" onclick={() => load(vehicleId, fromTime, toTime)}>
-						Retry
-					</Button>
-				</div>
+				<LoadErrorCard
+					compact
+					title="Couldn't load the driver figures"
+					message={loadError}
+					onRetry={() => load(vehicleId, fromTime, toTime)}
+				/>
 			{:else if stats && shown.length === 0}
 				<p class="text-sm text-muted-foreground">No distance logged in this period yet.</p>
 			{:else if stats}
@@ -107,6 +112,7 @@
 					>
 						{#each shown as driver (driver.driverId)}
 							<span
+								data-slot="bar-segment"
 								class="h-full"
 								style:width="{(driver.distance.total / total) * 100}%"
 								style:background-color={driverColor(driver)}
@@ -114,6 +120,8 @@
 						{/each}
 						{#if stats.distance && stats.distance.unattributed > 0}
 							<span
+								data-slot="bar-segment"
+								data-remainder
 								class="h-full bg-muted-foreground/40"
 								style:width="{(stats.distance.unattributed / total) * 100}%"
 							></span>

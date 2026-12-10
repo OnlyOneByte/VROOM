@@ -4,6 +4,7 @@ import { authStore } from '#lib/stores/auth.svelte.ts';
 import { loadOfflineExpenses } from '#lib/utils/offline-storage.ts';
 
 vi.mock('$app/navigation', () => ({
+	snapshot: vi.fn(),
 	goto: vi.fn(() => Promise.resolve()),
 	beforeNavigate: vi.fn(),
 	afterNavigate: vi.fn(),
@@ -29,6 +30,8 @@ vi.mock('#lib/services/expense-api.ts', () => ({
 		getExpense: vi.fn(() =>
 			Promise.resolve({
 				id: 'x1',
+				canEdit: false,
+				canDelete: true,
 				vehicleId: 'v1',
 				userId: 'user-1',
 				tags: [],

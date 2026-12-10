@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { Expense, UserSettings, Vehicle } from '#lib/types/index.ts';
 
 const nav = vi.hoisted(() => ({
@@ -90,6 +90,24 @@ const VEHICLE = {
 	updatedAt: '2024-01-01T00:00:00.000Z'
 } as unknown as Vehicle;
 
+const EXPENSE_ROW = {
+	id: 'e1',
+	vehicleId: 'v1',
+	category: 'maintenance',
+	amount: 40,
+	date: '2026-01-10T12:00:00.000Z',
+	tags: [],
+	createdAt: '2026-01-10T12:00:00.000Z',
+	updatedAt: '2026-01-10T12:00:00.000Z'
+};
+
+function listOf(totalCount: number) {
+	getAllExpenses.mockImplementation(async ({ offset }: { offset: number }) => ({
+		data: [EXPENSE_ROW],
+		pagination: { totalCount, limit: 20, offset, hasMore: offset + 20 < totalCount }
+	}));
+}
+
 function openAt(query: string) {
 	nav.page.url = new URL(`http://localhost/expenses${query}`);
 	history.replaceState(null, '', `/expenses${query}`);
@@ -100,6 +118,15 @@ function navigateTo(query: string) {
 	const url = new URL(`http://localhost/expenses${query}`);
 	history.pushState(null, '', `/expenses${query}`);
 	for (const callback of nav.afterNavigate) callback({ type: 'link', shallow: false, to: { url } });
+}
+
+async function pickPill(name: string) {
+	let sheet = screen.queryByRole('dialog', { name: 'Filters' });
+	if (!sheet) {
+		await fireEvent.click(await screen.findByRole('button', { name: /^Filters/ }));
+		sheet = await screen.findByRole('dialog', { name: 'Filters' });
+	}
+	await fireEvent.click(within(sheet).getByRole('button', { name }));
 }
 
 function lastListParams(): Record<string, unknown> {
@@ -134,7 +161,6 @@ describe('/expenses filters in the URL', () => {
 			endDate: '2026-01-31',
 			offset: 0
 		});
-		expect(tableProps['activeCategory']).toBe('maintenance');
 		expect(tableProps['hasActiveFilters']).toBe(true);
 		const summary = await screen.findByTestId('active-filter-summary');
 		expect(summary).toHaveTextContent(
@@ -149,7 +175,6 @@ describe('/expenses filters in the URL', () => {
 
 		await waitFor(() => expect(getAllExpenses).toHaveBeenCalledTimes(1));
 		expect(lastListParams()).toMatchObject({ category: 'fuel,maintenance' });
-		await waitFor(() => expect(tableProps['activeCategory']).toBe('fuel,maintenance'));
 		expect(await screen.findByTestId('active-filter-summary')).toHaveTextContent(
 			'Filtered by Fuel & charging, Maintenance · Oct 1, 2026 – Oct 31, 2026'
 		);
@@ -168,14 +193,85 @@ describe('/expenses filters in the URL', () => {
 
 	test('changing a filter replaces the URL instead of adding a history entry', async () => {
 		openAt('?category=fuel');
-		await waitFor(() => expect(tableProps['onCategoryChange']).toBeTypeOf('function'));
+		await waitFor(() => expect(getAllExpenses).toHaveBeenCalledTimes(1));
 
-		(tableProps['onCategoryChange'] as (category: string) => void)('maintenance');
+		await pickPill('Fuel');
+		await pickPill('Maintenance');
 
 		await waitFor(() =>
 			expect(nav.replaceState).toHaveBeenLastCalledWith('/expenses?category=maintenance', {})
 		);
 		expect(lastListParams()).toMatchObject({ category: 'maintenance' });
+	});
+
+	test('opens at the sort and page the URL names', async () => {
+		getAllExpenses.mockResolvedValue({
+			data: [EXPENSE_ROW],
+			pagination: { totalCount: 41, limit: 20, offset: 40, hasMore: false }
+		});
+		openAt('?sort=amount-asc&page=3');
+
+		await waitFor(() => expect(getAllExpenses).toHaveBeenCalledTimes(1));
+		expect(lastListParams()).toMatchObject({ sortBy: 'amount', sortDir: 'asc', offset: 40 });
+		expect(nav.replaceState).not.toHaveBeenCalled();
+	});
+
+	test('a page past the end, say after deleting its last row, opens the last page instead', async () => {
+		getAllExpenses.mockImplementation(async ({ offset }: { offset: number }) => ({
+			data: offset === 20 ? [EXPENSE_ROW] : [],
+			pagination: { totalCount: 21, limit: 20, offset, hasMore: false }
+		}));
+		openAt('?page=4');
+
+		await waitFor(() => expect(lastListParams()).toMatchObject({ offset: 20 }));
+		await waitFor(() => expect(nav.replaceState).toHaveBeenLastCalledWith('/expenses?page=2', {}));
+		expect(getAllExpenses.mock.calls.map(([params]) => params.offset)).toEqual([60, 20]);
+	});
+
+	test('coming back to a later page of a search keeps that page', async () => {
+		getAllExpenses.mockImplementation(async ({ offset }: { offset: number }) => ({
+			data: [EXPENSE_ROW],
+			pagination: { totalCount: 45, limit: 20, offset, hasMore: true }
+		}));
+		openAt('?q=oil');
+		await waitFor(() => expect(tableProps['onPageChange']).toBeTypeOf('function'));
+		(tableProps['onPageChange'] as (offset: number) => void)(20);
+		await waitFor(() => expect(lastListParams()).toMatchObject({ offset: 20 }));
+		navigateTo('');
+		await waitFor(() => expect(lastListParams()).toMatchObject({ offset: 0 }));
+		await new Promise(resolve => setTimeout(resolve, 400));
+		getAllExpenses.mockClear();
+
+		navigateTo('?q=oil&page=2');
+
+		await waitFor(() => expect(lastListParams()).toMatchObject({ search: 'oil', offset: 20 }));
+		await new Promise(resolve => setTimeout(resolve, 700));
+		expect(getAllExpenses.mock.calls.map(([params]) => params.offset)).toEqual([20]);
+	});
+
+	test('changing the sort or the page replaces the URL, so Back leaves the page', async () => {
+		listOf(45);
+		openAt('');
+		await waitFor(() => expect(tableProps['onPageChange']).toBeTypeOf('function'));
+
+		await pickPill('Highest');
+		await waitFor(() =>
+			expect(nav.replaceState).toHaveBeenLastCalledWith('/expenses?sort=amount-desc', {})
+		);
+
+		(tableProps['onPageChange'] as (offset: number) => void)(20);
+		await waitFor(() =>
+			expect(nav.replaceState).toHaveBeenLastCalledWith('/expenses?sort=amount-desc&page=2', {})
+		);
+	});
+
+	test('an edit returns to the same filters, sort and page', async () => {
+		listOf(45);
+		openAt('?category=fuel&sort=date-asc&page=2');
+
+		await waitFor(() =>
+			expect(tableProps['returnTo']).toBe('/expenses?category=fuel&sort=date-asc&page=2')
+		);
 	});
 
 	test('the search term is written as q and Clear removes every filter from the URL', async () => {
@@ -205,12 +301,11 @@ describe('/expenses filters in the URL', () => {
 
 	test('switching a filter away and back writes the URL both times', async () => {
 		openAt('?category=fuel');
-		await waitFor(() => expect(tableProps['onCategoryChange']).toBeTypeOf('function'));
-		const setCategory = tableProps['onCategoryChange'] as (category: string) => void;
+		await waitFor(() => expect(getAllExpenses).toHaveBeenCalledTimes(1));
 
-		setCategory('maintenance');
-		await waitFor(() => expect(location.search).toBe('?category=maintenance'));
-		setCategory('fuel');
+		await pickPill('Fuel');
+		await waitFor(() => expect(location.search).toBe(''));
+		await pickPill('Fuel');
 
 		await waitFor(() => expect(location.search).toBe('?category=fuel'));
 	});
@@ -268,10 +363,10 @@ describe('/expenses filters in the URL', () => {
 		});
 		await waitFor(() => expect(tableProps['monthTotals']).toEqual(new Map([['2026-01', 12.5]])));
 
-		(tableProps['onCategoryChange'] as (category: string) => void)('maintenance');
+		await pickPill('Maintenance');
 
 		await waitFor(() => expect(getMonthlyTotals).toHaveBeenCalledTimes(2));
-		expect(getMonthlyTotals.mock.lastCall?.[0]).toMatchObject({ category: 'maintenance' });
+		expect(getMonthlyTotals.mock.lastCall?.[0]).toMatchObject({ category: 'fuel,maintenance' });
 	});
 });
 
@@ -317,7 +412,11 @@ describe('/expenses after an Undo of a move off the filtered car', () => {
 				data: newer,
 				pagination: { totalCount: 21, limit: 20, offset: 0, hasMore: true }
 			});
-			(tableProps['onSortChange'] as (by: string, dir: string) => void)('date', 'desc');
+			await pickPill('Oldest');
+			await pickPill('Newest');
+			await waitFor(() =>
+				expect(lastListParams()).toMatchObject({ sortBy: 'date', sortDir: 'desc' })
+			);
 			await waitFor(() => expect(listedIds()).toEqual(newer.map(expense => expense.id)));
 		} finally {
 			resetPendingEdits();
@@ -357,7 +456,7 @@ describe('/expenses month totals with an edit in flight', () => {
 			await waitFor(() => expect(january()).toBe(45));
 
 			getAllExpenses.mockResolvedValue(listed(saved));
-			(tableProps['onSortChange'] as (by: string, dir: string) => void)('amount', 'desc');
+			await pickPill('Highest');
 			await waitFor(() => expect(getAllExpenses).toHaveBeenCalledTimes(2));
 			await new Promise(resolve => setTimeout(resolve, 0));
 
@@ -381,8 +480,9 @@ describe('/expenses month totals with an edit in flight', () => {
 
 			getAllExpenses.mockRejectedValueOnce(new Error('Network down'));
 			getMonthlyTotals.mockResolvedValue([{ month: '2026-01', amount: 45, count: 2 }]);
-			(tableProps['onCategoryChange'] as (category: string) => void)('');
-			await waitFor(() => expect(getMonthlyTotals).toHaveBeenCalledTimes(2));
+			await pickPill('Fuel');
+			await pickPill('Fuel');
+			await waitFor(() => expect(getMonthlyTotals).toHaveBeenCalledTimes(3));
 			await new Promise(resolve => setTimeout(resolve, 0));
 
 			expect(january()).toBe(45);
@@ -528,7 +628,9 @@ describe('/expenses totals while a split expense waits to be deleted', () => {
 			);
 			vi.runOnlyPendingTimers();
 			vi.useRealTimers();
-			await waitFor(() => expect(deleteSplitExpense).toHaveBeenCalledWith('g1'));
+			await waitFor(() =>
+				expect(deleteSplitExpense).toHaveBeenCalledWith('g1', { keepalive: true })
+			);
 			await waitFor(() => expect(january()).toBe(5));
 
 			getAllExpenses.mockResolvedValue({
@@ -536,8 +638,9 @@ describe('/expenses totals while a split expense waits to be deleted', () => {
 				pagination: { totalCount: 19, limit: 20, offset: 0, hasMore: false }
 			});
 			getMonthlyTotals.mockResolvedValue([{ month: '2026-01', amount: 5, count: 1 }]);
-			(tableProps['onCategoryChange'] as (category: string) => void)('');
-			await waitFor(() => expect(getMonthlyTotals).toHaveBeenCalledTimes(2));
+			await pickPill('Fuel');
+			await pickPill('Fuel');
+			await waitFor(() => expect(getMonthlyTotals).toHaveBeenCalledTimes(3));
 			await new Promise(resolve => setTimeout(resolve, 0));
 
 			expect(january()).toBe(5);

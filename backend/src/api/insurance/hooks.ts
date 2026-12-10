@@ -2,10 +2,10 @@ import { appContext, repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import { AppError, ConflictError, ValidationError } from '../../errors';
 import { termBillingMonths } from '../../utils/calculations';
+import { codedMessage } from '../../utils/coded-messages';
 import { logger } from '../../utils/logger';
-import { formatNumberForMessage } from '../../utils/money';
 import { deleteStoredPhotoObjects, storedPhotoObjects } from '../photos/photo-service';
-import type { MonthlyPricedTerm, TermCoverageRow } from './repository';
+import type { TermCoverageRow } from './repository';
 import { type TermSplit, termSplitKey } from './term-split';
 
 export function vehicleIdsForTerm(
@@ -25,65 +25,6 @@ interface TermExpenseParams {
   carrier?: string;
   userId: string;
   splitConfig?: TermSplit;
-}
-
-function calendarMonthsTouched(startDate: Date, endDate: Date): number {
-  return Math.max(
-    0,
-    (endDate.getFullYear() - startDate.getFullYear()) * 12 +
-      (endDate.getMonth() - startDate.getMonth()) +
-      1
-  );
-}
-
-async function recalculateTermPremium(term: MonthlyPricedTerm): Promise<boolean> {
-  const monthlyCost = term.monthlyCost ?? 0;
-  const overcounted = monthlyCost * calendarMonthsTouched(term.startDate, term.endDate);
-  const corrected = monthlyCost * termBillingMonths(term.startDate, term.endDate);
-  if (overcounted === corrected) return false;
-
-  const linked = await repos().expenses.findBySource('insurance_term', term.id, term.userId);
-  const groupIds = new Set(linked.map((expense) => expense.groupId));
-  const first = linked[0];
-  if (!first?.groupId || groupIds.size !== 1 || first.splitMethod !== 'even') return false;
-  const rowsTotal = linked.reduce((sum, expense) => sum + expense.expenseAmount, 0);
-  if (first.groupTotal !== overcounted || rowsTotal !== overcounted) return false;
-
-  const policy = await repos().insurancePolicies.findById(term.policyId);
-  const vehicleIds = vehicleIdsForTerm(policy?.termVehicleCoverage ?? [], term.id);
-  const linkedVehicleIds = linked.map((expense) => expense.vehicleId).sort();
-  if ([...vehicleIds].sort().join(',') !== linkedVehicleIds.join(',')) return false;
-
-  await repos().expenses.updateSplitExpense(
-    first.groupId,
-    {
-      splitConfig: { method: 'even', vehicleIds },
-      totalAmount: corrected,
-    },
-    term.userId
-  );
-  return true;
-}
-
-export async function recalculateOvercountedMonthlyPremiums(): Promise<number> {
-  const terms = await repos().insurancePolicies.findMonthlyPricedTerms();
-  let recalculated = 0;
-
-  for (const term of terms) {
-    try {
-      if (await recalculateTermPremium(term)) recalculated++;
-    } catch (error) {
-      logger.error('Failed to recalculate monthly insurance premium', {
-        termId: term.id,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-
-  if (recalculated > 0) {
-    logger.info('Recalculated over-counted monthly insurance premiums', { recalculated });
-  }
-  return recalculated;
 }
 
 export function effectiveTermCost(params: {
@@ -106,10 +47,10 @@ export function assertTermPremiumWithinCap(
   scale: number
 ): void {
   if (effectiveTermCost(params) > MAX_TERM_PREMIUM * scale) {
-    throw new ValidationError(
-      `A term's premium can be at most ${formatNumberForMessage(MAX_TERM_PREMIUM)}. ` +
-        'Lower the monthly cost or shorten the term.'
-    );
+    const { message, messageCode, values } = codedMessage('TERM_PREMIUM_TOO_HIGH', {
+      max: MAX_TERM_PREMIUM,
+    });
+    throw new ValidationError(message, { messageCode, values });
   }
 }
 

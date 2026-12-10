@@ -1,76 +1,46 @@
 <script lang="ts">
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
+	import { canOnVehicle, seesFinancials } from '#lib/utils/vehicle-rules.ts';
 	import { goto } from '$app/navigation';
+	import { replaceQuery, returnToValue } from '#lib/utils/url-state.ts';
+	import { page } from '$app/state';
+	import { parseExpenseUrlFilters } from '../../expenses/expense-url-filters.ts';
 	import { resolve } from '$app/paths';
 	import { routes, paramRoutes } from '#lib/routes.ts';
-	import {
-		formatCurrencyAxis,
-		formatCurrencyTooltip,
-		parseMonthToDate
-	} from '#lib/utils/chart-formatters.ts';
-	import { onMount, tick, untrack } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import {
 		Plus,
 		FileText,
-		Download,
 		CircleAlert,
 		Users,
 		LoaderCircle,
 		WifiOff,
 		Ellipsis,
-		ChevronRight,
-		Pencil
+		Pencil,
+		Bell,
+		ArrowLeft,
+		Archive
 	} from '@lucide/svelte';
+	import PageHeader from '#lib/components/common/page-header.svelte';
 	import { Tabs, TabsContent, TabsList, TabsTrigger } from '#lib/components/ui/tabs/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.ts';
-	import ChartCard from '#lib/components/charts/ChartCard.svelte';
 	import VehicleHeader from '#lib/components/vehicles/VehicleHeader.svelte';
 	import VehicleInfoCard from '#lib/components/vehicles/VehicleInfoCard.svelte';
 	import CostPerMileHero from '#lib/components/vehicles/CostPerMileHero.svelte';
-	import { distanceDriven } from '#lib/utils/cost-per-distance.ts';
-	import { lastTwelveMonths } from '#lib/utils/fuel-economy.ts';
-	import {
-		Collapsible,
-		CollapsibleContent,
-		CollapsibleTrigger
-	} from '#lib/components/ui/collapsible/index.ts';
-	import { resolveCurrentOdometer } from '#lib/utils/financing-calculations.ts';
-	import FuelEfficiencyStatsCard from '#lib/components/vehicles/FuelEfficiencyStatsCard.svelte';
+	import { resolveCurrentOdometer } from '#lib/utils/current-odometer.ts';
 	import type { AttentionItem } from '#lib/components/dashboard/dashboard-data.ts';
-	import { formatDate, formatNumber } from '#lib/utils/formatters.ts';
-	import ChartGroup from '#lib/components/analytics/fuel/ChartGroup.svelte';
-	import {
-		fitsFirstPage,
-		matchesFilters,
-		withPendingByMonth,
-		withRowsInBreakdowns,
-		withoutRowsInBreakdowns,
-		type ListedPage
-	} from '#lib/utils/sync/pending-rows.ts';
-	import { movedBackRows, stillInView, summaryEdits } from '#lib/utils/pending-edits.svelte.ts';
+	import { formatCurrency, formatDate } from '#lib/utils/formatters.ts';
 	import { usePendingRows } from '#lib/utils/sync/pending-rows.svelte.ts';
 	import { recentlySynced } from '#lib/utils/sync/recently-synced.svelte.ts';
-	import { isDeleteHidden } from '#lib/utils/pending-deletes.svelte.ts';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
-	import { categoryLabels } from '#lib/utils/expense-helpers.ts';
-	import {
-		getDistanceUnitLabel,
-		getFuelEfficiencyLabel,
-		getElectricEfficiencyLabel
-	} from '#lib/utils/units.ts';
+	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
-	import {
-		buildChartConfig,
-		CHART_COLORS,
-		getCategoryChartColor
-	} from '#lib/utils/chart-colors.ts';
-	import { hasActiveFilters as checkActiveFilters } from '#lib/utils/expense-filters.ts';
-	import { COMMON_MESSAGES, VEHICLE_MESSAGES } from '#lib/constants/messages.ts';
+	import { appStore } from '#lib/stores/app.svelte.ts';
+	import { VEHICLE_MESSAGES } from '#lib/constants/messages.ts';
 	import { type TimePeriod } from '#lib/constants/time-periods.ts';
-	import { SCROLL_HEIGHTS } from '#lib/constants/ui.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { expenseApi } from '#lib/services/expense-api.ts';
 	import { analyticsApi } from '#lib/services/analytics-api.ts';
@@ -83,20 +53,31 @@
 	import type {
 		Vehicle,
 		Expense,
-		ExpenseFilters,
 		VehicleStats,
 		Photo,
 		ExpenseSummary,
 		FuelEfficiencyPoint,
-		ExpenseCategory,
 		ReminderWithVehicles
 	} from '#lib/types/index.ts';
 	import { latest } from '#lib/utils/latest-request.ts';
+	import { focusInView, focusMainHeading } from '#lib/utils/focus.ts';
 	import { loadWhenIdle } from '#lib/utils/idle.ts';
-	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
+	import { cachedReads, onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import { loadCachedVehicles } from '#lib/utils/offline-storage.ts';
-	import { useExpenseListReload } from '../../expenses/expense-list-reload.svelte';
+	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import type { PageData } from './$types';
+	import VehicleOverviewTab, {
+		loadOverviewModules,
+		type OverviewModules
+	} from './VehicleOverviewTab.svelte';
+	import { useVehiclePhotos } from './vehicle-photos.svelte.ts';
+	import VehicleExpensesTab, {
+		expensesTabQuery,
+		loadExpensesTab,
+		loadSpendCharts,
+		openedListFilters
+	} from './VehicleExpensesTab.svelte';
 
 	let { data }: { data: PageData } = $props();
 	let vehicleId = $derived(data.vehicleId);
@@ -109,8 +90,32 @@
 	let vehicle = $state<Vehicle | null>(null);
 	let showingCachedVehicle = $state(false);
 	const TABS = ['overview', 'expenses', 'loan', 'odometer', 'insurance', 'trips', 'people'];
-	let activeTab = $state(
-		untrack(() => (data.tab && TABS.includes(data.tab) ? data.tab : 'overview'))
+	const tabFrom = (tab: string | null | undefined) =>
+		tab && TABS.includes(tab) ? tab : 'overview';
+	let activeTab = $state(untrack(() => tabFrom(data.tab)));
+	let tabInUrl = untrack(() => data.tab);
+	$effect.pre(() => {
+		const tab = data.tab;
+		if (tab === tabInUrl) return;
+		tabInUrl = tab;
+		untrack(() => (activeTab = tabFrom(tab)));
+	});
+	let tabWritten = untrack(() => activeTab);
+	$effect(() => {
+		const tab = activeTab;
+		if (tab === tabWritten) return;
+		tabWritten = tab;
+		void replaceQuery({ tab: tab === 'overview' ? null : tab });
+	});
+	let carHref = $derived(resolve(paramRoutes.vehicle, { id: vehicleId }));
+	const openedList = parseExpenseUrlFilters(untrack(() => page.url.searchParams));
+	let expensesListQuery = $state(expensesTabQuery(openedListFilters(openedList)));
+	let returnHere = $derived(
+		activeTab === 'overview'
+			? carHref
+			: activeTab === 'expenses'
+				? `${carHref}${expensesListQuery}`
+				: `${carHref}?tab=${activeTab}`
 	);
 	let visitedTabs = $state<Record<string, boolean>>({ overview: true });
 	let vehicleStatsData = $state<VehicleStats | null>(null);
@@ -118,11 +123,6 @@
 
 	let summary = $state<ExpenseSummary | null>(null);
 	let summaryRequestedAt = $state<number | undefined>();
-	let listRequestedAt = $state<number | undefined>();
-	let listOrder = $state<Pick<ListedPage, 'sortBy' | 'sortDir'>>({
-		sortBy: 'date',
-		sortDir: 'desc'
-	});
 	let fuelEfficiencyPoints = $state<FuelEfficiencyPoint[]>([]);
 	let isLoadingFuelEfficiency = $state(true);
 	let yearStats = $state<VehicleStats | null>(null);
@@ -130,7 +130,7 @@
 
 	let vehicleReminders = $state<ReminderWithVehicles[]>([]);
 	let attention = $state<AttentionItem[]>([]);
-	let overviewCards = $state<Awaited<ReturnType<typeof loadOverviewModules>> | null>(null);
+	let overviewCards = $state<OverviewModules | null>(null);
 	let recentList = $state<Expense[]>([]);
 	let recentTotal = $state(0);
 	let recentFailed = $state(false);
@@ -138,28 +138,78 @@
 	let attentionSettled = $state(false);
 	let overviewCardsFailed = $state(false);
 
-	let expenses = $state<Expense[]>([]);
-	let currentOffset = $state(0);
-	let pageSize = $state(20);
-	let totalCount = $state(0);
-	let isLoadingPage = $state(false);
-	let expensesFetched = $state(false);
-	let expensesLoaded = $state(false);
-	let hasLoadedExpensesTab = $state(false);
-	let expensesLoadError = $state<string | null>(null);
-	let expenseSortBy = $state<'date' | 'amount'>('date');
-	let expenseSortDir = $state<'asc' | 'desc'>('desc');
-
-	let vehiclePhotos = $state<Photo[]>([]);
-	let isLoadingPhotos = $state(false);
+	const photos = useVehiclePhotos(() => vehicleId);
 	let showUploadDialog = $state(false);
 
 	let shareOpen = $state(false);
 	let hasOpenedShare = $state(false);
 
+	const shareDialog = lazyChunk(
+		() => import('#lib/components/vehicles/ShareVehicleDialog.svelte'),
+		"Couldn't open sharing"
+	);
+	const archiveDialog = lazyChunk(
+		() => import('#lib/components/vehicles/ArchiveVehicleDialog.svelte'),
+		"Couldn't open archiving"
+	);
+	const uploadDialog = lazyChunk(
+		() => import('#lib/components/common/MediaCaptureDialog.svelte'),
+		"Couldn't open photo upload"
+	);
+
 	function openShare() {
-		hasOpenedShare = true;
-		shareOpen = true;
+		shareDialog.open(() => {
+			hasOpenedShare = true;
+			shareOpen = true;
+		});
+	}
+
+	let archiveOpen = $state(false);
+	let hasOpenedArchive = $state(false);
+	let isUnarchiving = $state(false);
+
+	function openArchive() {
+		archiveDialog.open(() => {
+			hasOpenedArchive = true;
+			archiveOpen = true;
+		});
+	}
+
+	function openUpload() {
+		uploadDialog.open(() => {
+			hasOpenedUpload = true;
+			showUploadDialog = true;
+		});
+	}
+
+	const ARCHIVED_NOTICE_ID = 'vehicle-archived-notice';
+
+	async function afterArchived() {
+		await loadVehicle();
+		await tick();
+		focusInView(document.getElementById(ARCHIVED_NOTICE_ID));
+	}
+
+	async function unarchive() {
+		if (isUnarchiving) return;
+		isUnarchiving = true;
+		try {
+			await vehicleApi.unarchiveVehicle(vehicleId);
+			await loadVehicle();
+			await tick();
+			focusMainHeading();
+			appStore.addNotification({
+				type: 'success',
+				message: `${vehicleDisplayName} is back in your garage.`
+			});
+		} catch (error) {
+			appStore.addNotification({
+				type: 'error',
+				message: `Couldn't unarchive ${vehicleDisplayName}. ${userFacingErrorMessage(error)}`
+			});
+		} finally {
+			isUnarchiving = false;
+		}
 	}
 	let moreMenuOpen = $state(false);
 	let hasOpenedMoreMenu = $state(false);
@@ -183,106 +233,15 @@
 				actionsMenuLoading = null;
 			});
 	}
-	let detailsOpen = $state(false);
-	let hasOpenedDetails = $state(false);
 	let hasOpenedUpload = $state(false);
 
-	const CATEGORY_CHART_TITLE = 'Spending by category';
-	const CATEGORY_SERIES = [{ key: 'value', label: 'Spent', color: CHART_COLORS[0] as string }];
-	const CATEGORY_CONFIG = buildChartConfig(CATEGORY_SERIES);
-	const CATEGORY_CHART_DESCRIPTION = 'All time, largest first';
-	const CATEGORY_PADDING = { top: 4, left: 120, bottom: 24, right: 16 };
-	const CHARTS_LOAD_ERROR = "Charts couldn't be loaded. Check your connection and reload.";
 	const fuelChartLoading = import('#lib/components/charts/FuelEfficiencyTrendChart.svelte');
-	const loadSpendCharts = () =>
-		Promise.all([
-			import('#lib/components/charts/ExpenseTrendChart.svelte'),
-			import('#lib/components/charts/index.ts')
-		]);
-	const loadExpensesTab = () =>
-		Promise.all([
-			import('#lib/components/expenses/ExpenseSearchFilters.svelte'),
-			import('#lib/components/expenses/ExpensesTable.svelte')
-		]);
 	const loadOdometerTab = () => import('#lib/components/vehicles/OdometerTab.svelte');
 	const loadFinanceTab = () => import('#lib/components/vehicles/FinanceTab.svelte');
 	const loadInsuranceTab = () => import('#lib/components/insurance/InsuranceTab.svelte');
 	const loadTripsTab = () => import('#lib/components/vehicles/VehicleTripsTab.svelte');
 	const loadPeopleTab = () => import('#lib/components/vehicles/PeopleTab.svelte');
-	const loadCompareCard = () => import('#lib/components/vehicles/CommunityCompareCard.svelte');
-	const loadPhotoCarousel = () => import('#lib/components/vehicles/VehiclePhotoCarousel.svelte');
-	const loadUploadDialog = () => import('#lib/components/common/MediaCaptureDialog.svelte');
-	const loadShareDialog = () => import('#lib/components/vehicles/ShareVehicleDialog.svelte');
 	const loadActionsMenu = () => import('#lib/components/vehicles/VehicleActionsMenu.svelte');
-	const loadOverviewModules = () =>
-		Promise.all([
-			import('#lib/components/dashboard/NeedsAttentionCard.svelte'),
-			import('#lib/components/dashboard/RecentActivityCard.svelte'),
-			import('#lib/components/dashboard/dashboard-data.ts'),
-			import('#lib/services/reminder-api.ts'),
-			import('#lib/services/insurance-api.ts')
-		]);
-
-	let searchTerm = $state('');
-	let filters = $state<ExpenseFilters>({});
-	let expenseCategoryFilter = $state<string>('');
-
-	const onThisCar = (row: Expense) => row.vehicleId === vehicleId;
-	const backOnThisCar = (row: Expense) => !isDeleteHidden(row) && onThisCar(row);
-	let listedIds = $derived(new Set(expenses.map(expense => expense.id)));
-	let movedBackListed = $derived(
-		movedBackRows(
-			listedIds,
-			row => backOnThisCar(row) && fitsFirstPage(row, { rows: expenses, totalCount, ...listOrder }),
-			listRequestedAt
-		)
-	);
-
-	let chartSummary = $derived.by(() => {
-		const edited = summaryEdits(summaryRequestedAt, expenses);
-		const removed = [...expenses.filter(isDeleteHidden), ...edited.before.filter(backOnThisCar)];
-		return withRowsInBreakdowns(withoutRowsInBreakdowns(summary, removed), [
-			...edited.after.filter(backOnThisCar),
-			...pending.saving
-		]);
-	});
-
-	let expenseTrendData = $derived.by(() => {
-		if (!chartSummary?.monthlyTrend.length) return [];
-		return chartSummary.monthlyTrend.map(item => ({
-			date: parseMonthToDate(item.period),
-			amount: item.amount,
-			count: item.count
-		}));
-	});
-
-	let fuelEfficiencyData = $derived.by(() => {
-		return fuelEfficiencyPoints.map(point => ({
-			date: new Date(point.date),
-			efficiency: point.efficiency,
-			mileage: point.mileage
-		}));
-	});
-
-	let recentFuelEfficiency = $derived(lastTwelveMonths(fuelEfficiencyData));
-
-	let categoryChartData = $derived.by(() => {
-		if (!chartSummary?.categoryBreakdown.length) return [];
-		const total = chartSummary.categoryBreakdown.reduce((sum, item) => sum + item.amount, 0);
-		if (total === 0) return [];
-		return chartSummary.categoryBreakdown
-			.map(item => ({
-				key: item.category,
-				label: categoryLabels[item.category as ExpenseCategory] || item.category,
-				value: item.amount,
-				percentage: (item.amount / total) * 100,
-				color: getCategoryChartColor(item.category)
-			}))
-			.sort((a, b) => b.value - a.value);
-	});
-
-	const lastMonth = { from: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000), to: new Date() };
-
 	let distanceUnit = $derived(
 		vehicle?.unitPreferences?.distanceUnit ?? settingsStore.unitPreferences.distanceUnit
 	);
@@ -295,177 +254,68 @@
 				)
 			: null
 	);
-	let distanceSoFar = $derived(
-		vehicleStatsData ? distanceDriven(currentOdometer, vehicle?.initialMileage) : null
-	);
-
 	let hasExpenseData = $derived((summary?.expenseCount ?? 0) > 0);
-	let showOverviewBody = $derived(
-		!(summaryLoadError && !isLoadingStats) && !(summary !== null && !hasExpenseData)
-	);
+	let vehicleDisplayName = $derived(vehicle ? getVehicleDisplayName(vehicle) : '');
 
-	let hasActiveFilters = $derived(
-		checkActiveFilters(searchTerm, filters) || !!expenseCategoryFilter
-	);
-
-	let vehicleDisplayName = $derived(
-		vehicle ? vehicle.nickname || `${vehicle.year} ${vehicle.make} ${vehicle.model}` : ''
-	);
-
-	const trendDescription = 'All time';
 	let fuelChartTitle = $derived(
 		vehicle?.vehicleType === 'electric' ? 'Electric efficiency' : 'Fuel efficiency'
 	);
-	let fuelChartDescription = $derived.by(() => {
-		const units = vehicle?.unitPreferences ?? settingsStore.unitPreferences;
-		return `Measured in ${
-			vehicle?.vehicleType === 'electric'
-				? getElectricEfficiencyLabel(units.distanceUnit, units.chargeUnit)
-				: getFuelEfficiencyLabel(units.distanceUnit, units.volumeUnit)
-		}`;
-	});
-
 	let isOwner = $derived(!vehicle?.sharedAccess);
-	let managesSharing = $derived(!!vehicle?.managesSharing);
-	let canWrite = $derived(!vehicle?.sharedAccess || vehicle.sharedAccess.level !== 'viewer');
+	let managesSharing = $derived(canOnVehicle(vehicle, 'vehicle.share.manage'));
+	let offersShare = $derived(managesSharing && activeTab !== 'people');
+	let canWrite = $derived(canOnVehicle(vehicle, 'vehicle.expense.write'));
+	let canLogMileage = $derived(canOnVehicle(vehicle, 'vehicle.odometer.write'));
+	let canEditVehicle = $derived(canOnVehicle(vehicle, 'vehicle.write'));
+	let canAddReminder = $derived(canOnVehicle(vehicle, 'vehicle.reminder.write'));
+	let isArchived = $derived(Boolean(vehicle?.archivedAt));
+	let canArchive = $derived(canOnVehicle(vehicle, 'vehicle.archive'));
+	let offersArchive = $derived(canArchive && !isArchived);
+	let archivedSummary = $derived.by(() => {
+		if (!vehicle?.archivedAt) return '';
+		const price =
+			vehicle.salePrice != null
+				? ` for ${formatCurrency(vehicle.salePrice, vehicle.ownerCurrency)}`
+				: '';
+		const sale = vehicle.soldAt ? `Sold on ${formatDate(vehicle.soldAt)}${price}. ` : '';
+		const next = canArchive ? ' Unarchive it to log expenses or make changes.' : '';
+		return `${sale}Its history stays here, read-only.${next}`;
+	});
+	let newReminderHref = $derived(
+		`${resolve(routes.reminderNew)}?${new URLSearchParams({ vehicleId })}`
+	);
 	let showAddExpenseAction = $derived(canWrite && activeTab !== 'odometer');
 	let addExpenseHref = $derived(
-		`${resolve(routes.expenseNew)}?vehicleId=${vehicleId}&returnTo=${resolve(paramRoutes.vehicle, { id: vehicleId })}`
+		`${resolve(routes.expenseNew)}?vehicleId=${vehicleId}${activeTab === 'loan' ? `&category=financial${vehicle?.financing?.isActive ? `&financingId=${vehicle.financing.id}` : ''}` : ''}&returnTo=${returnToValue(returnHere)}`
 	);
 
-	let nextUp = $derived(
-		attention.map(item => {
-			const reminder = vehicleReminders.find(r => `reminder-${r.reminder.id}` === item.id);
-			if (!canWrite || reminder?.reminder.type !== 'notification') return item;
-			const params = new URLSearchParams({
-				vehicleId,
-				category: reminder.reminder.expenseCategory ?? 'maintenance',
-				description: reminder.reminder.name,
-				returnTo: resolve(paramRoutes.vehicle, { id: vehicleId })
-			});
-			return {
-				...item,
-				action: { label: 'Log it', href: `${resolve(routes.expenseNew)}?${params}` }
-			};
-		})
-	);
-
+	let expensesTab = $state<ReturnType<typeof VehicleExpensesTab>>();
 	const pending = usePendingRows({
 		match: expense => expense.vehicleId === vehicleId,
-		refresh: () =>
-			Promise.all([
-				hasLoadedExpensesTab
-					? fetchExpensesPage(currentOffset, { keepMonthTotals: true })
-					: undefined,
-				loadSummary(),
-				loadOverviewLists()
-			]),
+		refresh: () => Promise.all([expensesTab?.refresh(), loadSummary(), loadOverviewLists()]),
 		listedIds: () => listedExpenseIds,
 		summaryRequestedAt: () => summaryRequestedAt
 	});
 	let listedExpenseIds = $derived.by(() => {
 		const inRecent = new Set(recentList.map(expense => expense.id));
-		if (!hasLoadedExpensesTab) return inRecent;
-		return new Set(expenses.map(expense => expense.id).filter(id => inRecent.has(id)));
+		const inTab = expensesTab?.listedExpenseIds();
+		if (!inTab) return inRecent;
+		return new Set([...inTab].filter(id => inRecent.has(id)));
 	});
 	let syncedRows = $derived(
 		recentlySynced().filter(
 			row => row.vehicleId === vehicleId && !pending.rows.some(p => p.id === row.id)
 		)
 	);
-	let tabFilters = $derived({
-		categories: expenseCategoryFilter.split(',').filter(Boolean),
-		startDate: filters.startDate,
-		endDate: filters.endDate,
-		tags: filters.tags ?? []
-	});
-	let pendingTabRows = $derived(
-		(expensesFetched ? pending.rows : [...pending.rows, ...syncedRows]).filter(row =>
-			matchesFilters(row, { ...tabFilters, search: searchTerm })
-		)
-	);
-	let tabListed = $derived(
-		expenses.filter(expense =>
-			stillInView(expense, row => onThisCar(row) && matchesFilters(row, tabFilters))
-		)
-	);
-	let tabExpenses = $derived(
-		currentOffset === 0
-			? [
-					...pendingTabRows,
-					...movedBackListed.filter(row =>
-						matchesFilters(row, { ...tabFilters, search: searchTerm })
-					),
-					...tabListed
-				]
-			: tabListed
-	);
-	let tabWaiting = $derived(!expensesLoaded && tabExpenses.length === 0);
-	let tabCountLabel = $derived.by(() => {
-		const count =
-			totalCount +
-			pendingTabRows.filter(row => pending.states.get(row.id)?.status !== 'failed').length -
-			expenses.filter(isDeleteHidden).length;
-		return `${formatNumber(count, 0)} ${count === 1 ? 'expense' : 'expenses'}`;
-	});
-	const inTab = (row: Expense) => backOnThisCar(row) && matchesFilters(row, tabFilters);
-	const matchesSearch = (row: Expense) => matchesFilters(row, { search: searchTerm });
-	const searchUnknown = (was: Expense, now: Expense) => {
-		if (!searchTerm.trim()) return false;
-		if (inTab(was)) return !listedIds.has(was.id) && !matchesSearch(was);
-		return inTab(now) && !matchesSearch(now);
-	};
-	let shownMonthTotals = $derived.by(() => {
-		const edits = summaryEdits(monthTotalsRequestedAt, expenses);
-		const kept = edits.before.flatMap((was, i) => {
-			const now = edits.after[i];
-			return now && !searchUnknown(was, now) ? [{ was, now }] : [];
-		});
-		const saving = pending.saving.filter(row =>
-			matchesFilters(row, { ...tabFilters, search: searchTerm })
-		);
-		const removed = [
-			...expenses.filter(isDeleteHidden),
-			...kept.map(({ was }) => was).filter(inTab)
-		];
-		const added = kept.map(({ now }) => now).filter(inTab);
-		const withSaving = withPendingByMonth(monthTotals, saving);
-		return withPendingByMonth(withPendingByMonth(withSaving, removed, -1), added);
-	});
 
-	let firstExpense = $derived(
-		summary !== null &&
-			!hasExpenseData &&
-			(pending.rows.length > 0 || (!recentSettled && syncedRows.length > 0))
+	let cachedSince = $derived(
+		isLoading || !vehicle || showingCachedVehicle ? null : cachedReads.since
 	);
-	let recentExpenses = $derived(
-		[
-			...pending.rows,
-			...(recentSettled ? recentList.filter(row => stillInView(row, onThisCar)) : syncedRows)
-		]
-			.slice(0, 3)
-			.map(expense => {
-				const sync = pending.states.get(expense.id);
-				return {
-					id: expense.id,
-					amount: expense.amount,
-					category: expense.category,
-					date: new Date(expense.date),
-					description: expense.description,
-					location: expense.location,
-					...(sync && { syncNote: sync.status === 'failed' ? 'Not saved' : 'Unsynced' })
-				};
-			})
-	);
-
-	let coverPhotoUrl = $derived.by(() => {
-		const cover = vehiclePhotos.find(p => p.isCover);
-		if (!cover) return null;
-		return vehicleApi.getPhotoThumbnailUrl(vehicleId, cover.id);
-	});
+	let savedOnly = $derived(showingCachedVehicle || cachedReads.since !== null);
+	onDestroy(cachedReads.show());
 
 	async function loadPage() {
 		isLoading = true;
+		cachedReads.reset();
 		const vehicleRequest = loadVehicle();
 		summarySettled = loadSummary();
 		vehicleSettled = vehicleRequest;
@@ -473,7 +323,9 @@
 		void loadVehicleStats();
 		void loadOverviewLists();
 		await vehicleRequest;
-		if (vehicle && isOwner && !showingCachedVehicle) void loadPhotos();
+		if (vehicle && isOwner && !savedOnly) {
+			void photos.load();
+		}
 		isLoading = false;
 	}
 
@@ -487,6 +339,13 @@
 
 	$effect(() => {
 		visitedTabs[activeTab] = true;
+	});
+
+	$effect(() => {
+		appStore.setAddExpenseQuery(
+			showAddExpenseAction ? addExpenseHref.slice(addExpenseHref.indexOf('?')) : ''
+		);
+		return () => appStore.setAddExpenseQuery('');
 	});
 
 	let belowFold = $state(false);
@@ -506,32 +365,10 @@
 			loadOdometerTab,
 			loadFinanceTab,
 			loadInsuranceTab,
-			...(isOwner ? [loadUploadDialog, loadShareDialog] : []),
-			...(isOwner && !moreMenuHidden.current ? [loadActionsMenu] : [])
+			...(isOwner ? [() => uploadDialog.promise] : []),
+			...(managesSharing ? [() => shareDialog.promise] : []),
+			...((canEditVehicle || managesSharing) && !moreMenuHidden.current ? [loadActionsMenu] : [])
 		]);
-	});
-
-	$effect(() => {
-		if (activeTab === 'expenses' && !hasLoadedExpensesTab && !isLoading) {
-			hasLoadedExpensesTab = true;
-			void fetchExpensesPage(0);
-		}
-	});
-
-	function filterKey(): string {
-		return JSON.stringify([
-			expenseCategoryFilter,
-			filters.startDate ?? '',
-			filters.endDate ?? '',
-			filters.tags ?? []
-		]);
-	}
-
-	const expenseListReload = useExpenseListReload({
-		ready: () => hasLoadedExpensesTab,
-		search: () => searchTerm,
-		filterKey,
-		reload: () => fetchExpensesPage(0)
 	});
 
 	let vehicleSettled: Promise<void> = Promise.resolve();
@@ -540,8 +377,9 @@
 
 	async function notifyUnlessPageFailed(error: unknown, context: string) {
 		await vehicleSettled;
-		if (vehicle && !showingCachedVehicle) handleErrorWithNotification(error, context);
-		else logLoadFailure(error, context);
+		if (vehicle && !savedOnly) {
+			handleErrorWithNotification(error, context);
+		} else logLoadFailure(error, context);
 	}
 
 	async function loadVehicle() {
@@ -642,7 +480,7 @@
 					recentSettled = true;
 				}
 			);
-		let modules: Awaited<ReturnType<typeof loadOverviewModules>>;
+		let modules: OverviewModules;
 		try {
 			modules = await loadOverviewModules();
 		} catch (error) {
@@ -686,80 +524,10 @@
 		document.getElementById('vehicle-tab-expenses')?.focus();
 	}
 
-	function buildExpenseListParams(offset: number) {
-		return {
-			limit: pageSize,
-			offset,
-			...(expenseCategoryFilter && { category: expenseCategoryFilter }),
-			...(filters.startDate && { startDate: filters.startDate }),
-			...(filters.endDate && { endDate: filters.endDate }),
-			...(filters.tags?.length && { tags: filters.tags }),
-			...(searchTerm.trim() && { search: searchTerm.trim() }),
-			sortBy: expenseSortBy,
-			sortDir: expenseSortDir
-		};
-	}
-
-	const nextMonthTotalsRequest = latest();
-	let monthTotals = $state<ReadonlyMap<string, number>>(new Map());
-	let monthTotalsRequestedAt = $state<number | undefined>();
-
-	async function loadMonthTotals(keepShown = false) {
-		const isCurrent = nextMonthTotalsRequest();
-		const requestedAt = Date.now();
-		if (!keepShown) monthTotals = new Map();
-		const {
-			limit: _limit,
-			offset: _offset,
-			sortBy: _by,
-			sortDir: _dir,
-			...filtered
-		} = buildExpenseListParams(0);
-		try {
-			const months = await expenseApi.getMonthlyTotals({ vehicleId, ...filtered });
-			if (isCurrent()) {
-				monthTotals = new Map(months.map(m => [m.month, m.amount]));
-				monthTotalsRequestedAt = requestedAt;
-			}
-		} catch (error) {
-			if (!isCurrent()) return;
-			monthTotals = new Map();
-			logLoadFailure(error, "Couldn't load the month totals");
-		}
-	}
-
-	async function fetchExpensesPage(offset: number, { keepMonthTotals = false } = {}) {
-		isLoadingPage = true;
-		expensesLoadError = null;
-		const requestedAt = Date.now();
-		const params = buildExpenseListParams(offset);
-		if (offset === 0) void loadMonthTotals(keepMonthTotals);
-		try {
-			const result = await expenseApi.getExpensesByVehicle(vehicleId, params);
-			expenses = result.data;
-			listRequestedAt = requestedAt;
-			listOrder = { sortBy: params.sortBy, sortDir: params.sortDir };
-			totalCount = result.pagination.totalCount;
-			currentOffset = offset;
-			expensesLoaded = true;
-		} catch (error) {
-			logLoadFailure(error, "Couldn't load expenses");
-			expensesLoadError = userFacingErrorMessage(error);
-		} finally {
-			isLoadingPage = false;
-			expensesFetched = true;
-		}
-	}
-
-	function handleExpenseSortChange(by: 'date' | 'amount', dir: 'asc' | 'desc') {
-		expenseSortBy = by;
-		expenseSortDir = dir;
-		fetchExpensesPage(0);
-	}
-
-	function handleExpenseCategoryChange(category: string) {
-		expenseCategoryFilter = category;
-		expenseListReload.reloadNow();
+	async function manageAccess() {
+		activeTab = 'people';
+		await tick();
+		document.getElementById('vehicle-tab-people')?.focus();
 	}
 
 	async function loadVehicleStats() {
@@ -782,124 +550,10 @@
 		}
 	}
 
-	async function handleDeleteExpense(_deletedExpense: Expense) {
-		const remaining = Math.max(0, totalCount - 1);
-		const offset =
-			currentOffset >= remaining ? Math.max(0, currentOffset - pageSize) : currentOffset;
-		await Promise.all([
-			fetchExpensesPage(offset, { keepMonthTotals: true }),
-			offset === 0 ? undefined : loadMonthTotals(true),
-			loadSummary(),
-			loadFuelEfficiency(),
-			loadOverviewLists()
-		]);
-	}
-
-	function handlePageChange(offset: number) {
-		fetchExpensesPage(offset);
-	}
-
-	function clearFilters() {
-		searchTerm = '';
-		filters = {};
-		expenseCategoryFilter = '';
-		expenseListReload.reloadNow();
-	}
-
-	let isExporting = $state(false);
-	async function handleExportCsv() {
-		isExporting = true;
-		try {
-			await expenseApi.downloadExpensesCsv({
-				vehicleId,
-				category: expenseCategoryFilter || undefined,
-				startDate: filters.startDate,
-				endDate: filters.endDate,
-				search: searchTerm.trim() || undefined,
-				tags: filters.tags?.length ? filters.tags : undefined
-			});
-		} catch (err) {
-			handleErrorWithNotification(err, "Couldn't export expenses");
-		} finally {
-			isExporting = false;
-		}
-	}
-
-	async function loadPhotos() {
-		isLoadingPhotos = true;
-		try {
-			const photosResult = await vehicleApi.getPhotos(vehicleId);
-			vehiclePhotos = photosResult.data;
-		} catch (error) {
-			handleErrorWithNotification(error, "Couldn't load photos");
-		} finally {
-			isLoadingPhotos = false;
-		}
-	}
-
-	function handlePhotoUploadComplete(photo: Photo) {
-		vehiclePhotos = [...vehiclePhotos, photo];
-	}
-
-	async function handleDeletePhoto(photoId: string) {
-		try {
-			await vehicleApi.deletePhoto(vehicleId, photoId);
-			vehiclePhotos = vehiclePhotos.filter(p => p.id !== photoId);
-		} catch (error) {
-			handleErrorWithNotification(error, "Couldn't delete the photo");
-		}
-	}
-
-	async function handleSetCover(photoId: string) {
-		try {
-			const updated = await vehicleApi.setCoverPhoto(vehicleId, photoId);
-			vehiclePhotos = vehiclePhotos.map(p => ({
-				...p,
-				isCover: p.id === updated.id
-			}));
-		} catch (error) {
-			handleErrorWithNotification(error, "Couldn't set the cover photo");
-		}
+	function onExpenseDeleted() {
+		return Promise.all([loadSummary(), loadFuelEfficiency(), loadOverviewLists()]);
 	}
 </script>
-
-{#snippet fuelChartPlaceholder(error: string | null)}
-	<ChartCard
-		title={fuelChartTitle}
-		description={fuelChartDescription}
-		level={3}
-		height={280}
-		isLoading={!error}
-		{error}
-	>
-		{null}
-	</ChartCard>
-{/snippet}
-
-{#snippet spendChartPlaceholders(error: string | null)}
-	<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-		<ChartCard
-			title="Expense trends"
-			description={trendDescription}
-			height={300}
-			isLoading={!error}
-			{error}
-		>
-			{null}
-		</ChartCard>
-		{#if categoryChartData.length > 0 || summary === null}
-			<ChartCard
-				title={CATEGORY_CHART_TITLE}
-				description={CATEGORY_CHART_DESCRIPTION}
-				height={300}
-				isLoading={!error}
-				{error}
-			>
-				{null}
-			</ChartCard>
-		{/if}
-	</div>
-{/snippet}
 
 {#snippet tabLoading()}
 	<div class="flex justify-center p-8">
@@ -918,7 +572,7 @@
 {/snippet}
 
 <svelte:head>
-	<title>{vehicleDisplayName} - VROOM Car Tracker</title>
+	<title>{vehicleDisplayName || 'Vehicle'} - VROOM Car Tracker</title>
 	<meta name="description" content="Vehicle details and expense tracking" />
 </svelte:head>
 
@@ -956,7 +610,26 @@
 		</div>
 	</div>
 {:else if vehicleLoadError}
-	<LoadErrorCard title="Couldn't load this vehicle" message={vehicleLoadError} onRetry={loadPage} />
+	<div class="space-y-6">
+		<PageHeader variant="display" title="Vehicle">
+			{#snippet back()}
+				<Button
+					variant="outline"
+					size="icon-lg"
+					class="shrink-0"
+					aria-label="Back to garage"
+					href={resolve(routes.vehicles)}
+				>
+					<ArrowLeft class="h-4 w-4" />
+				</Button>
+			{/snippet}
+		</PageHeader>
+		<LoadErrorCard
+			title="Couldn't load this vehicle"
+			message={vehicleLoadError}
+			onRetry={loadPage}
+		/>
+	</div>
 {:else if vehicle}
 	<div class="space-y-6">
 		<div class="flex items-start justify-between gap-4 sm:flex-wrap">
@@ -964,24 +637,39 @@
 				<VehicleHeader
 					{vehicle}
 					displayName={vehicleDisplayName}
-					{coverPhotoUrl}
+					coverPhotoUrl={photos.coverPhotoUrl}
 					odometer={vehicleStatsData ? currentOdometer : null}
 					odometerLoading={isLoadingVehicleStats && vehicleStatsData === null}
 					{distanceUnit}
 				/>
 			</div>
 			<div class="flex shrink-0 items-center gap-2">
-				{#if isOwner && !showingCachedVehicle}
-					<Button
-						variant="outline"
-						size="sm"
-						href={resolve(paramRoutes.vehicleEdit, { id: vehicleId })}
-						class="hidden h-10 shrink-0 lg:inline-flex"
-					>
-						<Pencil class="mr-2 h-4 w-4" aria-hidden="true" />
-						Edit
-					</Button>
-					{#if managesSharing}
+				{#if (canEditVehicle || offersShare || canAddReminder || offersArchive) && !savedOnly}
+					{#if canEditVehicle}
+						<Button
+							variant="outline"
+							size="sm"
+							href={resolve(paramRoutes.vehicleEdit, { id: vehicleId })}
+							class="hidden h-10 shrink-0 lg:inline-flex"
+						>
+							<Pencil class="mr-2 h-4 w-4" aria-hidden="true" />
+							Edit
+						</Button>
+					{/if}
+					{#if canAddReminder}
+						<Button
+							variant="outline"
+							size="sm"
+							href={newReminderHref}
+							aria-label="New reminder"
+							title="New reminder"
+							class="hidden h-10 shrink-0 lg:inline-flex lg:max-xl:w-10 lg:max-xl:px-0"
+						>
+							<Bell class="h-4 w-4 xl:mr-2" aria-hidden="true" />
+							<span class="hidden xl:inline">New reminder</span>
+						</Button>
+					{/if}
+					{#if offersShare}
 						<Button
 							variant="outline"
 							size="sm"
@@ -990,6 +678,19 @@
 						>
 							<Users class="h-4 w-4 mr-2" aria-hidden="true" />
 							Share
+						</Button>
+					{/if}
+					{#if offersArchive}
+						<Button
+							variant="outline"
+							size="sm"
+							onclick={openArchive}
+							aria-label="Archive"
+							title="Sold it? Archive it"
+							class="hidden h-10 shrink-0 lg:inline-flex lg:max-xl:w-10 lg:max-xl:px-0"
+						>
+							<Archive class="h-4 w-4 xl:mr-2" aria-hidden="true" />
+							<span class="hidden xl:inline">Archive</span>
 						</Button>
 					{/if}
 					<div class="lg:hidden">
@@ -1013,15 +714,27 @@
 									trigger={moreMenuTrigger}
 									id={MORE_MENU_ID}
 								>
-									<Button
-										variant="ghost"
-										class="h-10 w-full justify-start"
-										href={resolve(paramRoutes.vehicleEdit, { id: vehicleId })}
-									>
-										<Pencil class="mr-2 h-4 w-4" aria-hidden="true" />
-										Edit
-									</Button>
-									{#if managesSharing}
+									{#if canEditVehicle}
+										<Button
+											variant="ghost"
+											class="h-10 w-full justify-start"
+											href={resolve(paramRoutes.vehicleEdit, { id: vehicleId })}
+										>
+											<Pencil class="mr-2 h-4 w-4" aria-hidden="true" />
+											Edit
+										</Button>
+									{/if}
+									{#if canAddReminder}
+										<Button
+											variant="ghost"
+											class="h-10 w-full justify-start"
+											href={newReminderHref}
+										>
+											<Bell class="mr-2 h-4 w-4" aria-hidden="true" />
+											New reminder
+										</Button>
+									{/if}
+									{#if offersShare}
 										<Button
 											variant="ghost"
 											class="h-10 w-full justify-start"
@@ -1034,15 +747,28 @@
 											Share
 										</Button>
 									{/if}
+									{#if offersArchive}
+										<Button
+											variant="ghost"
+											class="h-10 w-full justify-start"
+											onclick={() => {
+												moreMenuOpen = false;
+												openArchive();
+											}}
+										>
+											<Archive class="mr-2 h-4 w-4" aria-hidden="true" />
+											Archive
+										</Button>
+									{/if}
 								</VehicleActionsMenu>
-							{/await}
+							{:catch}{/await}
 						{/if}
 					</div>
 				{/if}
 				{#if showAddExpenseAction}
 					<Button
 						size="lg"
-						class="max-sm:w-10 max-sm:has-[>svg]:px-0"
+						class="max-sm:w-10 max-sm:has-[>svg]:px-0 lg:hidden"
 						href={addExpenseHref}
 						aria-label="Add expense"
 					>
@@ -1052,16 +778,68 @@
 				{/if}
 			</div>
 		</div>
-		{#if managesSharing && !showingCachedVehicle && hasOpenedShare}
-			{#await loadShareDialog() then { default: ShareVehicleDialog }}
+		{#if managesSharing && !savedOnly && hasOpenedShare}
+			{#await shareDialog.promise then { default: ShareVehicleDialog }}
 				<ShareVehicleDialog
 					bind:open={shareOpen}
 					{vehicleId}
 					vehicleName={vehicleDisplayName}
-					canShareFinancials={isOwner || !!vehicle?.sharedAccess?.seesFinancials}
+					canShareFinancials={isOwner || seesFinancials(vehicle)}
 					canAddCoOwner={isOwner}
+					onManage={activeTab === 'people' ? undefined : manageAccess}
 				/>
-			{/await}
+			{:catch}{/await}
+		{/if}
+
+		{#if hasOpenedArchive && canArchive}
+			{#await archiveDialog.promise then { default: ArchiveVehicleDialog }}
+				<ArchiveVehicleDialog
+					bind:open={archiveOpen}
+					{vehicleId}
+					vehicleName={vehicleDisplayName}
+					currency={vehicle.ownerCurrency}
+					onArchived={() => void afterArchived()}
+				/>
+			{:catch}{/await}
+		{/if}
+
+		{#if vehicle.archivedAt}
+			<Alert
+				role="note"
+				id={ARCHIVED_NOTICE_ID}
+				tabindex={-1}
+				class="outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				data-testid="vehicle-archived-notice"
+			>
+				<Archive class="h-4 w-4" />
+				<AlertTitle>Archived on {formatDate(vehicle.archivedAt)}</AlertTitle>
+				<AlertDescription class="space-y-3">
+					<p>{archivedSummary}</p>
+					{#if vehicle.archiveNote}
+						<p class="whitespace-pre-line">{vehicle.archiveNote}</p>
+					{/if}
+					{#if canArchive}
+						<Button
+							variant="outline"
+							size="sm"
+							class="h-10"
+							onclick={unarchive}
+							disabled={isUnarchiving}
+						>
+							{#if isUnarchiving}
+								<LoaderCircle class="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
+							{/if}
+							Unarchive
+						</Button>
+					{/if}
+				</AlertDescription>
+			</Alert>
+		{/if}
+
+		{#if cachedSince !== null}
+			{#await import('#lib/components/sync/CachedDataNotice.svelte') then { default: CachedDataNotice }}
+				<CachedDataNotice savedAt={cachedSince} onRetry={loadPage} />
+			{:catch}{/await}
 		{/if}
 
 		{#if showingCachedVehicle}
@@ -1076,7 +854,7 @@
 			<VehicleInfoCard {vehicle} isOwner={false} />
 		{:else}
 			<Tabs bind:value={activeTab} class="space-y-6">
-				<TabsList class="flex w-full max-w-full justify-start overflow-x-auto sm:w-fit">
+				<TabsList sticky class="flex w-full max-w-full justify-start overflow-x-auto sm:w-fit">
 					<TabsTrigger value="overview" class="shrink-0">Overview</TabsTrigger>
 					<TabsTrigger value="expenses" id="vehicle-tab-expenses" class="shrink-0">
 						Expenses
@@ -1085,341 +863,78 @@
 					<TabsTrigger value="odometer" class="shrink-0">Odometer</TabsTrigger>
 					<TabsTrigger value="insurance" class="shrink-0">Insurance</TabsTrigger>
 					<TabsTrigger value="trips" class="shrink-0">Trips</TabsTrigger>
-					<TabsTrigger value="people" class="shrink-0">People</TabsTrigger>
+					<TabsTrigger value="people" id="vehicle-tab-people" class="shrink-0">People</TabsTrigger>
 				</TabsList>
 
 				<TabsContent value="overview" class="space-y-6">
-					{#if summaryLoadError && !isLoadingStats}
-						<LoadErrorCard
-							title="Couldn't load the expense summary"
-							message={summaryLoadError}
-							onRetry={loadSummary}
-						/>
-					{:else if firstExpense && !overviewCardsFailed}
-						{#if overviewCards}
-							{@const [, { default: RecentActivityCard }] = overviewCards}
-							<RecentActivityCard
-								title="Recent expenses"
-								expenses={recentExpenses}
-								onSeeAll={seeAllExpenses}
-							/>
-						{:else}
-							<div class="space-y-1 py-4" data-testid="first-expense-loading">
-								<Skeleton class="h-4 w-32" />
-								<Skeleton class="h-3 w-48" />
-							</div>
-						{/if}
-					{:else if summary && !hasExpenseData}
-						<EmptyState>
-							{#snippet icon()}
-								<FileText class="h-12 w-12 text-muted-foreground mb-4" />
-							{/snippet}
-							{#snippet title()}
-								{COMMON_MESSAGES.NO_EXPENSES}
-							{/snippet}
-							{#snippet description()}
-								Start tracking expenses for this vehicle to see insights and trends
-							{/snippet}
-							{#snippet action()}
-								{#if canWrite}
-									<Button href={addExpenseHref}>
-										<Plus class="h-4 w-4 mr-2" />
-										Add expense
-									</Button>
-								{/if}
-							{/snippet}
-						</EmptyState>
-					{:else}
-						<CostPerMileHero
-							{summary}
-							distance={distanceSoFar}
-							distanceLoading={isLoadingVehicleStats && vehicleStatsData === null && !statsError}
-							distanceError={vehicleStatsData === null ? statsError : null}
-							onRetryDistance={loadVehicleStats}
-							{distanceUnit}
-							name={vehicleDisplayName}
-							logMileageHref={canWrite
-								? resolve(paramRoutes.vehicleOdometerNew, { id: vehicleId })
-								: undefined}
-						/>
-					{/if}
-
-					{#if showOverviewBody}
-						<FuelEfficiencyStatsCard
-							{vehicleId}
-							{vehicleStatsData}
-							{isLoadingStats}
-							{yearStats}
-							trendLoading={isLoadingFuelEfficiency}
-							unitPreferences={vehicle?.unitPreferences}
-							vehicleType={vehicle?.vehicleType}
-							trend={fuelEfficiencyData}
-						>
-							{#snippet chart(average: number | null)}
-								{#await fuelChartLoading}
-									{@render fuelChartPlaceholder(null)}
-								{:then { default: FuelEfficiencyTrendChart }}
-									<FuelEfficiencyTrendChart
-										data={recentFuelEfficiency}
-										fuelType={vehicle?.vehicleType || 'gas'}
-										unitPreferences={vehicle?.unitPreferences}
-										isLoading={isLoadingFuelEfficiency}
-										level={3}
-										referenceLines={average === null
-											? []
-											: [{ value: average, label: '12-month average' }]}
-									/>
-								{:catch}
-									{@render fuelChartPlaceholder(CHARTS_LOAD_ERROR)}
-								{/await}
-							{/snippet}
-						</FuelEfficiencyStatsCard>
-					{/if}
-
-					{#if belowFold}
-						{#if overviewCards}
-							{@const [{ default: NeedsAttentionCard }, { default: RecentActivityCard }] =
-								overviewCards}
-							{#if attentionSettled}
-								<NeedsAttentionCard title="Next up" items={nextUp} />
-							{/if}
-							{#if showOverviewBody && recentExpenses.length > 0}
-								<RecentActivityCard
-									title="Recent expenses"
-									expenses={recentExpenses}
-									totalCount={recentSettled ? recentTotal + pending.saving.length : undefined}
-									onSeeAll={seeAllExpenses}
-								/>
-							{/if}
-						{/if}
-						{#if overviewCardsFailed}
-							<p class="text-sm text-muted-foreground" data-testid="overview-cards-load-error">
-								Couldn't load Next up and recent expenses. Reload the page to try again.
-							</p>
-						{:else if showOverviewBody && recentFailed}
-							<p class="text-sm text-muted-foreground" data-testid="recent-expenses-load-error">
-								Couldn't load recent expenses. They're on the Expenses tab.
-							</p>
-						{/if}
-
-						{#if showOverviewBody}
-							{#if !showingCachedVehicle}
-								{#await loadCompareCard() then { default: CommunityCompareCard }}
-									<CommunityCompareCard
-										{vehicle}
-										{isOwner}
-										onVehicleUpdated={updated => {
-											if (vehicle) vehicle = { ...vehicle, catalogModelId: updated.catalogModelId };
-										}}
-									/>
-								{:catch}
-									<p
-										class="text-sm text-muted-foreground"
-										data-testid="community-compare-load-error"
-									>
-										Couldn't load community comparisons. Reload the page to try again.
-									</p>
-								{/await}
-							{/if}
-						{/if}
-
-						{#if vehicle.carShare?.enabled}
-							{#await import('#lib/components/drivers/DriversCard.svelte') then { default: DriversCard }}
-								<DriversCard {vehicleId} {distanceUnit} from={lastMonth.from} to={lastMonth.to} />
-							{/await}
-							{#await import('#lib/components/drivers/BalancesCard.svelte') then { default: BalancesCard }}
-								<BalancesCard {vehicleId} from={lastMonth.from} to={lastMonth.to} />
-							{/await}
-						{/if}
-
-						{#if vehicle.carShare?.manage}
-							{@const enabled = vehicle.carShare.enabled}
-							{#await import('#lib/components/drivers/CarSharingCard.svelte') then { default: CarSharingCard }}
-								<CarSharingCard {vehicleId} {enabled} />
-							{/await}
-						{/if}
-
-						<Collapsible
-							bind:open={detailsOpen}
-							onOpenChange={open => {
-								if (open) hasOpenedDetails = true;
-							}}
-							class="rounded-xl border bg-card"
-						>
-							<CollapsibleTrigger
-								class="flex min-h-12 w-full items-center gap-2 rounded-xl px-4 text-left text-sm font-semibold outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:px-6"
-							>
-								<ChevronRight
-									class="h-4 w-4 shrink-0 transition-transform {detailsOpen ? 'rotate-90' : ''}"
-									aria-hidden="true"
-								/>
-								Details and photos
-							</CollapsibleTrigger>
-							<CollapsibleContent class="space-y-6 border-t p-4 sm:p-6">
-								{#if hasOpenedDetails}
-									<VehicleInfoCard {vehicle} {isOwner} />
-									{#await loadPhotoCarousel()}
-										<Skeleton class="h-48 w-full rounded-xl" />
-									{:then { default: VehiclePhotoCarousel }}
-										<VehiclePhotoCarousel
-											{vehicleId}
-											photos={vehiclePhotos}
-											{isOwner}
-											isLoading={isLoadingPhotos}
-											onUpload={() => {
-												hasOpenedUpload = true;
-												showUploadDialog = true;
-											}}
-											onDelete={handleDeletePhoto}
-											onSetCover={handleSetCover}
-										/>
-									{:catch}
-										<p class="text-sm text-muted-foreground" role="alert">
-											Photos couldn't be loaded. Check your connection and reload.
-										</p>
-									{/await}
-								{/if}
-							</CollapsibleContent>
-						</Collapsible>
-					{/if}
+					<VehicleOverviewTab
+						{vehicleId}
+						{vehicle}
+						{vehicleDisplayName}
+						{isOwner}
+						{savedOnly}
+						{canWrite}
+						{canLogMileage}
+						{distanceUnit}
+						{addExpenseHref}
+						{belowFold}
+						{summary}
+						{summaryLoadError}
+						{isLoadingStats}
+						{hasExpenseData}
+						{vehicleStatsData}
+						{isLoadingVehicleStats}
+						{statsError}
+						{currentOdometer}
+						{yearStats}
+						{fuelEfficiencyPoints}
+						{isLoadingFuelEfficiency}
+						{fuelChartTitle}
+						{fuelChartLoading}
+						{overviewCards}
+						{overviewCardsFailed}
+						{attention}
+						{vehicleReminders}
+						{recentList}
+						{recentTotal}
+						{recentFailed}
+						{recentSettled}
+						{attentionSettled}
+						{pending}
+						{syncedRows}
+						{photos}
+						onRetrySummary={loadSummary}
+						onRetryDistance={loadVehicleStats}
+						onSeeAll={seeAllExpenses}
+						onUpload={openUpload}
+						onVehicleUpdated={updated => {
+							if (vehicle) vehicle = { ...vehicle, catalogModelId: updated.catalogModelId };
+						}}
+					/>
 				</TabsContent>
 
 				<TabsContent value="expenses" class="space-y-6">
 					{#if visitedTabs['expenses']}
-						{#await loadExpensesTab()}
-							{@render tabLoading()}
-						{:then [{ default: ExpenseSearchFilters }, { default: ExpensesTable }]}
-							<ExpenseSearchFilters
-								{searchTerm}
-								bind:filters
-								{expenses}
-								category={expenseCategoryFilter}
-								sort={`${expenseSortBy}-${expenseSortDir}`}
-								onSearchChange={v => (searchTerm = v)}
-								onCategoryChange={handleExpenseCategoryChange}
-								onSortChange={s => {
-									const [by, dir] = s.split('-') as ['date' | 'amount', 'asc' | 'desc'];
-									handleExpenseSortChange(by, dir);
-								}}
-								onClearFilters={clearFilters}
-							/>
-
-							<section aria-labelledby="vehicle-expenses-heading" class="space-y-3">
-								<div class="flex items-center justify-between gap-3">
-									<h2 class="text-base font-semibold" id="vehicle-expenses-heading">
-										{tabWaiting ? 'Expenses' : tabCountLabel}
-									</h2>
-									{#if totalCount > 0 && isOwner}
-										<Button
-											variant="outline"
-											size="sm"
-											onclick={handleExportCsv}
-											disabled={isExporting}
-										>
-											<Download class="mr-2 h-4 w-4" />
-											{isExporting ? 'Exporting…' : 'Export CSV'}
-										</Button>
-									{/if}
-								</div>
-								<div>
-									{#if expensesLoadError && !isLoadingPage}
-										<LoadErrorCard
-											compact
-											title="Couldn't load expenses"
-											message={expensesLoadError}
-											onRetry={() => fetchExpensesPage(currentOffset)}
-										/>
-									{:else if tabWaiting}
-										<div
-											class="divide-y"
-											role="status"
-											aria-label="Loading expenses"
-											data-testid="expenses-tab-loading"
-										>
-											{#each Array(3) as _, i (i)}
-												<div class="flex items-center justify-between gap-3 py-4">
-													<div class="space-y-1">
-														<Skeleton class="h-4 w-32" />
-														<Skeleton class="h-3 w-48" />
-													</div>
-													<Skeleton class="h-5 w-16" />
-												</div>
-											{/each}
-										</div>
-									{:else}
-										<ExpensesTable
-											expenses={tabExpenses}
-											vehicles={vehicle ? [vehicle] : []}
-											pendingStates={pending.states}
-											showVehicleColumn={false}
-											{canWrite}
-											returnTo={resolve(paramRoutes.vehicle, { id: vehicleId })}
-											onDelete={handleDeleteExpense}
-											emptyTitle={COMMON_MESSAGES.NO_EXPENSES}
-											emptyDescription="Start tracking expenses for this vehicle"
-											emptyActionLabel="Add expense"
-											emptyActionHref={addExpenseHref}
-											scrollHeight={SCROLL_HEIGHTS.TABLE_DEFAULT}
-											onClearFilters={clearFilters}
-											{hasActiveFilters}
-											{totalCount}
-											{currentOffset}
-											{pageSize}
-											{isLoadingPage}
-											onPageChange={handlePageChange}
-											activeSortBy={expenseSortBy}
-											activeSortDir={expenseSortDir}
-											onSortChange={handleExpenseSortChange}
-											activeCategory={expenseCategoryFilter}
-											onCategoryChange={handleExpenseCategoryChange}
-											monthTotals={shownMonthTotals}
-											monthHeadingLevel={4}
-											ledger
-										/>
-									{/if}
-								</div>
-							</section>
-						{:catch}
-							{@render tabLoadError()}
-						{/await}
-						{#if hasExpenseData}
-							<ChartGroup
-								title="More detail"
-								description="Spending by month and by category"
-								level={3}
-							>
-								{#await loadSpendCharts()}
-									{@render spendChartPlaceholders(null)}
-								{:then [{ default: ExpenseTrendChart }, { AppBarChart }]}
-									<div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
-										<ExpenseTrendChart
-											data={expenseTrendData}
-											description={trendDescription}
-											isLoading={isLoadingStats}
-										/>
-										{#if categoryChartData.length > 0 || summary === null}
-											<AppBarChart
-												title={CATEGORY_CHART_TITLE}
-												description={CATEGORY_CHART_DESCRIPTION}
-												data={categoryChartData}
-												x="value"
-												y="label"
-												orientation="horizontal"
-												padding={CATEGORY_PADDING}
-												series={CATEGORY_SERIES}
-												config={CATEGORY_CONFIG}
-												yAxisFormat={v => String(v)}
-												xAxisProps={{ format: formatCurrencyAxis }}
-												tooltipFormat={formatCurrencyTooltip}
-												isLoading={isLoadingStats}
-											/>
-										{/if}
-									</div>
-								{:catch}
-									{@render spendChartPlaceholders(CHARTS_LOAD_ERROR)}
-								{/await}
-							</ChartGroup>
-						{/if}
+						<VehicleExpensesTab
+							bind:this={expensesTab}
+							bind:listQuery={expensesListQuery}
+							{vehicleId}
+							{vehicle}
+							opened={openedList}
+							{isOwner}
+							{canWrite}
+							{pending}
+							{syncedRows}
+							{summary}
+							{summaryRequestedAt}
+							{isLoadingStats}
+							{hasExpenseData}
+							returnTo={returnHere}
+							{addExpenseHref}
+							onDeleted={onExpenseDeleted}
+							loading={tabLoading}
+							loadError={tabLoadError}
+						/>
 					{/if}
 				</TabsContent>
 
@@ -1428,7 +943,11 @@
 						{#await loadOdometerTab()}
 							{@render tabLoading()}
 						{:then { default: OdometerTab }}
-							<OdometerTab {vehicleId} {canWrite} unitPreferences={vehicle?.unitPreferences} />
+							<OdometerTab
+								{vehicleId}
+								canWrite={canLogMileage}
+								unitPreferences={vehicle?.unitPreferences}
+							/>
 						{:catch}
 							{@render tabLoadError()}
 						{/await}
@@ -1469,6 +988,7 @@
 								vehicleName={vehicleDisplayName}
 								sharedAccess={vehicle.sharedAccess}
 								{managesSharing}
+								seesFinancials={seesFinancials(vehicle)}
 								onShare={openShare}
 								{shareOpen}
 								onLeft={() => goto(resolve(routes.vehicles))}
@@ -1484,7 +1004,12 @@
 						{#await loadFinanceTab()}
 							{@render tabLoading()}
 						{:then { default: FinanceTab }}
-							<FinanceTab {vehicle} {vehicleId} {isOwner} {vehicleStatsData} />
+							<FinanceTab
+								{vehicle}
+								{vehicleId}
+								isOwner={canOnVehicle(vehicle, 'vehicle.financing.write')}
+								{vehicleStatsData}
+							/>
 						{:catch}
 							{@render tabLoadError()}
 						{/await}
@@ -1494,16 +1019,17 @@
 		{/if}
 
 		{#if hasOpenedUpload}
-			{#await loadUploadDialog() then { default: MediaCaptureDialog }}
+			{#await uploadDialog.promise then { default: MediaCaptureDialog }}
 				<MediaCaptureDialog
 					bind:open={showUploadDialog}
 					title="Upload vehicle photos"
 					description="Upload or capture photos of your vehicle (JPEG, PNG, WebP up to 10MB)"
+					category="vehicle_photos"
 					onUpload={file => vehicleApi.uploadPhoto(vehicleId, file)}
-					onUploadComplete={result => handlePhotoUploadComplete(result as Photo)}
+					onUploadComplete={result => photos.add(result as Photo)}
 					onClose={() => (showUploadDialog = false)}
 				/>
-			{/await}
+			{:catch}{/await}
 		{/if}
 	</div>
 {:else}

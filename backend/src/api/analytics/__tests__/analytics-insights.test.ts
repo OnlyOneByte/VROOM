@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite';
-import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { applyMigrationsUpTo, loadMigrations } from '../../../db/__tests__/migration-helpers';
 import { openAsyncDatabase } from '../../../db/async-sqlite';
@@ -23,7 +23,7 @@ import {
 } from './analytics-test-db';
 
 const seconds = (iso: string) => Math.floor(new Date(iso).getTime() / 1000);
-const OWNER = { id: 'owner', email: 'owner@test.com', displayName: 'Owner' };
+const OWNER = { id: 'owner', email: 'owner@test.invalid', displayName: 'Owner' };
 const CAMRY = { id: 'camry', userId: OWNER.id, make: 'Toyota', model: 'Camry', year: 2020 };
 const LEAF = { id: 'leaf', userId: OWNER.id, make: 'Nissan', model: 'Leaf', year: 2022 };
 const RANGE = { start: seconds('2025-01-01T00:00:00Z'), end: seconds('2026-01-01T00:00:00Z') };
@@ -31,8 +31,10 @@ const RANGE = { start: seconds('2025-01-01T00:00:00Z'), end: seconds('2026-01-01
 let testDb: AnalyticsTestDb;
 let repo: AnalyticsInsightsRepository;
 
-function insights(overrides: Partial<{ start: number; end: number; timeZone: string }> = {}) {
-  return repo.insights(OWNER.id, { ...RANGE, timeZone: 'UTC', ...overrides });
+function insights(
+  overrides: Partial<{ start: number; end: number; timeZone: string; locale: string }> = {}
+) {
+  return repo.insights(OWNER.id, { ...RANGE, timeZone: 'UTC', locale: 'en-US', ...overrides });
 }
 
 function find(list: Insight[], id: Insight['id']) {
@@ -144,6 +146,41 @@ describe('record month', () => {
     });
   });
 
+  test('breaks a tie for the largest expense by id, folded or not', async () => {
+    await seedMonths();
+    const tied = await expense(CAMRY.id, 'maintenance', '2025-06-04T12:00:00Z', 30_000, {
+      description: 'Rotors',
+    });
+    await testDb.sql.run("UPDATE expenses SET id = 'a-tied' WHERE id = ?", [tied]);
+    const folded = find(await insights(), 'recordMonth')?.sentence;
+    const unfolded = spyOn(
+      AnalyticsInsightsRepository.prototype as unknown as { monthsOf: () => null },
+      'monthsOf'
+    ).mockReturnValue(null);
+    try {
+      expect(find(await insights(), 'recordMonth')?.sentence).toBe(folded);
+    } finally {
+      unfolded.mockRestore();
+    }
+    expect(folded).toContain('“Rotors”');
+  });
+
+  test('leaves out an archived car unless it is picked', async () => {
+    await seedMonths();
+    await testDb.sql.run('UPDATE vehicles SET archived_at = ? WHERE id = ?', [
+      seconds('2025-07-01T00:00:00Z'),
+      LEAF.id,
+    ]);
+    expect(find(await insights(), 'recordMonth')?.value).toBe(300);
+    const picked = await repo.insights(OWNER.id, {
+      ...RANGE,
+      vehicleIds: [CAMRY.id, LEAF.id],
+      timeZone: 'UTC',
+      locale: 'en-US',
+    });
+    expect(find(picked, 'recordMonth')?.value).toBe(350);
+  });
+
   test('counts running costs, as the chart does by default', async () => {
     await seedMonths();
     await expense(CAMRY.id, 'financial', '2025-03-01T12:00:00Z', 120_000, {
@@ -164,6 +201,14 @@ describe('record month', () => {
     await seedMonths();
     await setPrefs({ distanceUnit: 'kilometers', volumeUnit: 'liters' }, 'EUR');
     expect(find(await insights(), 'recordMonth')?.sentence).toContain('€300.00');
+  });
+
+  test('writes months and money in the user locale', async () => {
+    await seedMonths();
+    await setPrefs({ distanceUnit: 'kilometers', volumeUnit: 'liters' }, 'EUR');
+    const sentence = find(await insights({ locale: 'de-DE' }), 'recordMonth')?.sentence;
+    expect(sentence).toStartWith('Juni 2025 had the highest running costs');
+    expect(sentence?.replace(/\s/g, ' ')).toContain('(300,00 €)');
   });
 });
 
@@ -332,6 +377,25 @@ describe('cost per trip', () => {
     await setUnits('user', MILES, 'EUR');
     expect(find(await insights(), 'costPerTrip')?.sentence).toContain('€0.08 per mile');
   });
+
+  test('writes the average and the business share in the user locale', async () => {
+    await seedTrips(3);
+    const sentence = find(await insights({ locale: 'de-DE' }), 'costPerTrip')?.sentence;
+    expect(sentence?.replace(/\s/g, ' ')).toBe(
+      'Your average trip is 20 mi, at 0,08 $ per mile in running costs. 50 % of trip distance was for business.'
+    );
+  });
+
+  test('groups a long average trip in the user locale', async () => {
+    await seedTrips(0);
+    for (const [i, distance] of [1200, 1300, 1400].entries()) {
+      await trip(CAMRY.id, `2025-0${4 + i}-10T12:00:00Z`, 10_100 + i * 100, distance, 'personal');
+    }
+    const sentence = find(await insights({ locale: 'de-DE' }), 'costPerTrip')?.sentence;
+    expect(sentence).toStartWith('Your average trip is 1.300 mi');
+    const english = find(await insights(), 'costPerTrip')?.sentence;
+    expect(english).toStartWith('Your average trip is 1,300 mi');
+  });
 });
 
 describe('cheapest station', () => {
@@ -395,15 +459,16 @@ describe('cheapest station', () => {
 
 describe('insights scope', () => {
   test("another user's cars give nothing", async () => {
-    await seedUser(testDb.sql, { id: 'stranger', email: 's@test.com', displayName: 'S' });
+    await seedUser(testDb.sql, { id: 'stranger', email: 's@test.invalid', displayName: 'S' });
     await expense(CAMRY.id, 'maintenance', '2025-02-10T12:00:00Z', 10_000);
     await expense(CAMRY.id, 'maintenance', '2025-03-10T12:00:00Z', 20_000);
     await expense(CAMRY.id, 'maintenance', '2025-06-03T12:00:00Z', 30_000);
-    const list = await repo.insights('stranger', { ...RANGE, timeZone: 'UTC' });
+    const list = await repo.insights('stranger', { ...RANGE, timeZone: 'UTC', locale: 'en-US' });
     expect(list).toEqual([]);
     const forced = await repo.insights('stranger', {
       ...RANGE,
       timeZone: 'UTC',
+      locale: 'en-US',
       vehicleIds: [CAMRY.id],
     });
     expect(forced).toEqual([]);
@@ -431,7 +496,7 @@ function perfRow(v: number, i: number): Array<string | number | null> {
 }
 
 function seedPerfFleet(sqlite: Database): void {
-  sqlite.run("INSERT INTO users (id, email, display_name) VALUES ('perf', 'p@test.com', 'P')");
+  sqlite.run("INSERT INTO users (id, email, display_name) VALUES ('perf', 'p@test.invalid', 'P')");
   const insert = sqlite.prepare(
     "INSERT INTO expenses (id, vehicle_id, user_id, category, expense_amount, date, mileage, volume, fuel_type, location, missed_fillup) VALUES (?, ?, 'perf', ?, ?, ?, ?, ?, ?, ?, FALSE)"
   );
@@ -458,7 +523,7 @@ describe.skipIf(ON_POSTGRES)('insights performance guard', () => {
       new AnalyticsQueryRepository(openAsyncDatabase(db.$client).db)
     );
     const end = PERF_START + PERF_SPAN;
-    const query = { start: end - 365 * 86_400, end, timeZone: 'UTC' };
+    const query = { start: end - 365 * 86_400, end, timeZone: 'UTC', locale: 'en-US' };
     await perf.insights('perf', query);
     const began = performance.now();
     const list = await perf.insights('perf', query);

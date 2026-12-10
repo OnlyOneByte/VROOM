@@ -13,10 +13,17 @@ export const VEHICLE_PERMISSIONS = definePermissions({
     grantable: false,
     implies: ['vehicle.read'],
   },
+  'vehicle.archive': {
+    label: 'Archive the vehicle',
+    scope: 'vehicle',
+    grantable: false,
+    implies: ['vehicle.read'],
+  },
   'vehicle.transfer': {
     label: 'Transfer ownership',
     scope: 'vehicle',
     grantable: false,
+    planned: true,
     implies: ['vehicle.read'],
   },
   'account.vehicle.write': { label: 'Add vehicles', scope: 'account' },

@@ -4,6 +4,7 @@ import {
   createTestApp,
   type DataEnvelope,
   json,
+  ON_POSTGRES,
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
@@ -130,7 +131,11 @@ const paths: DeletePath[] = [
       return { url: `/api/v1/vehicles/${vehicleId}`, photos: 2 };
     },
     failRows: () =>
-      spyOn(repos().vehicles, 'delete').mockRejectedValue(new Error('forced row failure')),
+      ON_POSTGRES
+        ? spyOn(repos().vehicles, 'deleteInOneStatement').mockRejectedValue(
+            new Error('forced row failure')
+          )
+        : spyOn(repos().vehicles, 'delete').mockRejectedValue(new Error('forced row failure')),
   },
   {
     name: 'an insurance policy',

@@ -44,13 +44,14 @@
 		}).formatToParts(value);
 		const out: Cell[] = [];
 		for (const part of parts) {
-			if (part.type === 'group' || part.type === 'literal') continue;
+			if (part.type === 'literal') continue;
 			if (part.type === 'integer' || part.type === 'fraction') {
 				const kind = part.type === 'integer' ? 'digit' : 'cent';
 				for (const char of part.value) out.push({ key: '', char, kind, width: DIGIT_EM });
 			} else {
 				const text = part.value.trim();
 				if (text) out.push(sepCell(text));
+				else if (part.type === 'group') out.push(sepCell(' '));
 			}
 		}
 		return out.map((cell, i) => ({ ...cell, key: `${out.length - i}` }));
@@ -105,7 +106,10 @@
 		gap: 0.08em;
 		padding: 0.15em;
 		font-family: var(--font-fig, 'Barlow Condensed', var(--font-sans, ui-sans-serif), sans-serif);
-		font-size: min(var(--drum-size), calc((100cqi - 2.5rem) / var(--drum-width)));
+		font-size: min(
+			var(--drum-size),
+			calc((100cqi - var(--drum-inset, 2.5rem)) / var(--drum-width))
+		);
 		font-weight: 700;
 		font-variant-numeric: tabular-nums;
 		line-height: 1;

@@ -9,7 +9,6 @@ import type {
 	VehicleHealthResponse,
 	VehicleTCOResponse,
 	VehicleExpensesResponse,
-	YearEndResponse,
 	AnalyticsSummaryResponse,
 	AnalyticsInsight,
 	AnalyticsQueryParams,
@@ -21,6 +20,7 @@ import { ApiError } from '#lib/utils/error-handling.ts';
 import { apiClient } from './api-client';
 import { NetworkError } from '#lib/utils/error-handling.ts';
 import { buildQueryString } from './api-utils';
+import { currentLocale } from '#lib/utils/formatters.ts';
 
 interface FuelEfficiencyParams {
 	vehicleId?: string;
@@ -137,12 +137,6 @@ export const analyticsApi = {
 		);
 	},
 
-	async getYearEnd(params?: { year?: number }): Promise<YearEndResponse> {
-		return apiClient.get<YearEndResponse>(
-			`/analytics/year-end${buildQueryString({ year: params?.year, timeZone: userTimeZone() })}`
-		);
-	},
-
 	async query(
 		params: AnalyticsQueryParams,
 		options?: { signal?: AbortSignal }
@@ -175,7 +169,7 @@ export const analyticsApi = {
 	): Promise<AnalyticsInsight[]> {
 		const { vehicleIds, ...rest } = params;
 		return apiClient.get<AnalyticsInsight[]>(
-			`/analytics/insights${buildQueryString({ ...rest, vehicleIds: vehicleIds?.join(','), timeZone: userTimeZone() })}`,
+			`/analytics/insights${buildQueryString({ ...rest, vehicleIds: vehicleIds?.join(','), timeZone: userTimeZone(), locale: currentLocale() })}`,
 			options
 		);
 	},

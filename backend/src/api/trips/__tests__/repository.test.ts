@@ -29,10 +29,10 @@ describe('TripRepository', () => {
   beforeEach(async () => {
     testDb = await openTestDatabase();
     await testDb.sql.run(
-      `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 't@x.com', 'Trip User')`
+      `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 't@x.invalid', 'Trip User')`
     );
     await testDb.sql.run(
-      `INSERT INTO users (id, email, display_name) VALUES ('${OTHER_USER}', 'o@x.com', 'Other User')`
+      `INSERT INTO users (id, email, display_name) VALUES ('${OTHER_USER}', 'o@x.invalid', 'Other User')`
     );
     await testDb.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('${VEHICLE_ID}', '${USER_ID}', 'Toyota', 'Camry', 2022)`
@@ -89,11 +89,12 @@ describe('TripRepository', () => {
     expect(await repo.findByUserId(OTHER_USER)).toHaveLength(0);
   });
 
-  test('findByVehicle is scoped to the user as well as the vehicle', async () => {
+  test('totalsByVehicle is scoped to the user as well as the vehicle', async () => {
     await repo.create(tripData({ vehicleId: VEHICLE_ID }));
     await repo.create(tripData({ vehicleId: OTHER_VEHICLE }));
-    expect(await repo.findByVehicle(VEHICLE_ID, USER_ID)).toHaveLength(1);
-    expect(await repo.findByVehicle(VEHICLE_ID, OTHER_USER)).toHaveLength(0);
+    const [total] = await repo.totalsByVehicle(VEHICLE_ID, USER_ID);
+    expect(total).toMatchObject({ vehicleId: VEHICLE_ID, trips: 1 });
+    expect(await repo.totalsByVehicle(VEHICLE_ID, OTHER_USER)).toEqual([]);
   });
 
   test('findByUserIdPaginated honors limit/offset with an unbounded total', async () => {

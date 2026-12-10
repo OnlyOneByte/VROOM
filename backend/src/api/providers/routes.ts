@@ -1,5 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
-import { and, eq, inArray, notExists, sql } from 'drizzle-orm';
+import { and, eq, inArray, ne, notExists, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { appContext, repos } from '../../app-context';
@@ -21,25 +21,19 @@ import {
 } from '../../utils/outbound-url';
 import { consumePending, getPendingEmail } from '../../utils/pending-credentials';
 import { commonSchemas, zValidator } from '../../utils/validation';
-import { SIGN_IN_PROVIDERS } from '../auth/providers/registry';
-import { IMPORT_PROVIDERS } from '../expenses/import-mapping-presets';
 import {
   type AnyProviderDescriptor,
   assertSecretsReentered,
-  toCatalogEntries,
   validateProviderConfig,
   validateProviderSecrets,
   withoutServerState,
 } from './descriptor';
-import { LLM_PROVIDERS } from './domains/llm/registry';
 import {
-  STORAGE_PROVIDERS,
   type StorageProviderDescriptor,
-  storageCatalog,
   storageProviderDescriptor,
 } from './domains/storage/registry';
 import { CATEGORY_TO_ENTITY_TYPES, ENTITY_TO_CATEGORY } from './domains/storage/storage-provider';
-import { BUILTIN_VISION_PROVIDERS, VISION_PROVIDERS } from './domains/vlm/registry';
+import { kindOfDomain, PROVIDER_DOMAINS } from './kinds';
 import {
   checkProviderHealth,
   type HealthResult,
@@ -47,6 +41,7 @@ import {
   healthFailure,
   recordProviderHealth,
 } from './provider-status';
+import { providerCatalog, userRowDescriptors } from './registries';
 
 function isPhotoCategory(value: string): value is PhotoCategory {
   return (PHOTO_CATEGORIES as readonly string[]).includes(value);
@@ -120,26 +115,18 @@ routes.get('/pending/:nonce', authorize(ownAccount), async (c) => {
   return c.json({ success: true, data: { email } });
 });
 
-const PROVIDERS_BY_DOMAIN: Record<string, Record<string, AnyProviderDescriptor>> = {
-  storage: STORAGE_PROVIDERS,
-  llm: LLM_PROVIDERS,
-  vlm: VISION_PROVIDERS,
-};
-const DOMAIN_LABELS: Record<string, string> = { storage: 'Storage', llm: 'LLM', vlm: 'VLM' };
-const PROVIDER_DOMAINS = ['storage', 'auth', 'llm', 'vlm'] as const;
-
 function providerDescriptor(
   domain: string,
   providerType: string
 ): AnyProviderDescriptor | undefined {
-  const table = Object.hasOwn(PROVIDERS_BY_DOMAIN, domain)
-    ? PROVIDERS_BY_DOMAIN[domain]
-    : undefined;
+  const table = userRowDescriptors(domain);
   return table && Object.hasOwn(table, providerType) ? table[providerType] : undefined;
 }
 
+const domainLabel = (domain: string) => kindOfDomain(domain)?.label ?? domain;
+
 function creatableProviderTypes(domain: string): string[] {
-  return Object.entries(PROVIDERS_BY_DOMAIN[domain] ?? {})
+  return Object.entries(userRowDescriptors(domain) ?? {})
     .filter(([, descriptor]) => descriptor.availability() !== 'hidden')
     .map(([id]) => id);
 }
@@ -176,14 +163,7 @@ function defaultCategorySettings(
 routes.get('/catalog', authorize(ownAccount), (c) =>
   c.json({
     success: true,
-    data: [
-      ...storageCatalog(),
-      ...toCatalogEntries(LLM_PROVIDERS),
-      ...toCatalogEntries(VISION_PROVIDERS),
-      ...toCatalogEntries(BUILTIN_VISION_PROVIDERS),
-      ...toCatalogEntries(SIGN_IN_PROVIDERS),
-      ...toCatalogEntries(IMPORT_PROVIDERS),
-    ],
+    data: providerCatalog(),
   })
 );
 
@@ -237,25 +217,20 @@ function resolveProviderCredentials(
       resolvedConfig: { ...(config ?? {}), accountEmail: pending.email },
     };
   }
-  validateProviderSecrets(descriptor, DOMAIN_LABELS[domain] ?? domain, credentials);
+  validateProviderSecrets(descriptor, domainLabel(domain), credentials);
   return {
     encryptedCredentials: encrypt(JSON.stringify(credentials), { rowId, userId, domain }),
     resolvedConfig: config,
   };
 }
 
-const TARGET_FIELD_LABELS: Record<string, [field: string, label: string]> = {
-  storage: ['endpoint', 'S3 endpoint'],
-  llm: ['baseUrl', 'LLM base URL'],
-  vlm: ['baseUrl', 'VLM base URL'],
-};
-
 async function assertOwnerMayReach(
   ownerId: string,
   domain: string,
   config: Record<string, unknown> | null | undefined
 ): Promise<void> {
-  const entry = TARGET_FIELD_LABELS[domain];
+  const kind = kindOfDomain(domain);
+  const entry = kind && 'target' in kind ? kind.target : undefined;
   const target = entry ? config?.[entry[0]] : undefined;
   if (entry && typeof target === 'string') {
     const policy = await privateEndpointPolicyFor(ownerId);
@@ -356,6 +331,10 @@ routes.post('/', zValidator('json', createProviderSchema), authorize(ownAccount)
     const descriptor = storageProviderDescriptor(body.providerType);
     if (descriptor) {
       storageConfig.providerCategories[created.id] = defaultCategorySettings(descriptor);
+      storageConfig.defaults = { ...storageConfig.defaults };
+      for (const cat of PHOTO_CATEGORIES) {
+        storageConfig.defaults[cat] ??= created.id;
+      }
     }
 
     await repos().preferences.update(user.id, { storageConfig });
@@ -412,11 +391,7 @@ routes.put(
     }
     if (body.credentials !== undefined) {
       if (descriptor) {
-        validateProviderSecrets(
-          descriptor,
-          DOMAIN_LABELS[existing.domain] ?? existing.domain,
-          body.credentials
-        );
+        validateProviderSecrets(descriptor, domainLabel(existing.domain), body.credentials);
       }
       updates.credentials = encrypt(JSON.stringify(body.credentials), {
         rowId: existing.id,
@@ -457,13 +432,30 @@ async function cleanupStorageConfig(userId: string, providerId: string): Promise
   delete storageConfig.providerCategories[providerId];
 
   storageConfig.defaults = { ...storageConfig.defaults };
-  for (const cat of PHOTO_CATEGORIES) {
-    if (storageConfig.defaults[cat] === providerId) {
-      storageConfig.defaults[cat] = null;
-    }
+  const replaced = PHOTO_CATEGORIES.filter((cat) => storageConfig.defaults[cat] === providerId);
+  const usable = replaced.length > 0 ? await usableStorageIds(userId) : new Set<string>();
+  for (const cat of replaced) {
+    const next = Object.entries(storageConfig.providerCategories).find(
+      ([id, categories]) => usable.has(id) && categories[cat]?.enabled
+    );
+    storageConfig.defaults[cat] = next?.[0] ?? null;
   }
 
   await repos().preferences.update(userId, { storageConfig });
+}
+
+async function usableStorageIds(userId: string): Promise<Set<string>> {
+  const rows = await appContext()
+    .asyncDb.select({ id: userProviders.id })
+    .from(userProviders)
+    .where(
+      and(
+        eq(userProviders.userId, userId),
+        eq(userProviders.domain, 'storage'),
+        ne(userProviders.status, 'disabled')
+      )
+    );
+  return new Set(rows.map((row) => row.id));
 }
 
 // JSON merge patch, not read-modify-write, so concurrent writes to sibling providers are not clobbered.

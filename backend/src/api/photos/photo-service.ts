@@ -233,23 +233,6 @@ export async function listPhotosForEntity(
   );
 }
 
-export async function listPhotosByEntityType(
-  entityType: string,
-  userId: string
-): Promise<Record<string, Photo[]>> {
-  const all = await repos().photos.findByUser(userId, entityType);
-  const grouped: Record<string, Photo[]> = {};
-  for (const photo of all) {
-    const bucket = grouped[photo.entityId];
-    if (bucket) {
-      bucket.push(photo);
-    } else {
-      grouped[photo.entityId] = [photo];
-    }
-  }
-  return grouped;
-}
-
 async function requireEntityPhoto(
   entityType: string,
   entityId: string,

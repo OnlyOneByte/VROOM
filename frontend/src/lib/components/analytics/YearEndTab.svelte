@@ -3,7 +3,8 @@
 	import EmptyState from '#lib/components/common/empty-state.svelte';
 	import HeroFigure from '#lib/components/common/hero-figure.svelte';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
-	import { untrack } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import { CalendarX, Fuel, LoaderCircle, Receipt, Share2, Star } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import ShareYearDialog from './year-review/ShareYearDialog.svelte';
@@ -25,7 +26,12 @@
 		formatNumber,
 		formatNumberUpTo
 	} from '#lib/utils/formatters.ts';
-	import { formatDecimalAxis, unitTooltip } from '#lib/utils/chart-formatters.ts';
+	import {
+		formatDecimalAxis,
+		isInProgressPeriod,
+		fittedYDomain,
+		unitTooltip
+	} from '#lib/utils/chart-formatters.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { getFuelEfficiencyLabel, getDistanceUnitLabel } from '#lib/utils/units.ts';
 	import { IsMobile } from '#lib/hooks/is-mobile.svelte.ts';
@@ -48,14 +54,21 @@
 	interface Props {
 		vehicleIds?: string[];
 		ownVehicleIds?: string[];
+		filters?: Snippet;
 	}
 
-	let { vehicleIds, ownVehicleIds = [] }: Props = $props();
+	let { vehicleIds, ownVehicleIds = [], filters }: Props = $props();
 
 	const currentYear = new Date().getFullYear();
 	const years = Array.from({ length: 5 }, (_, i) => currentYear - i);
 
 	let selectedYear = $state(currentYear);
+	snapshot({
+		capture: () => selectedYear,
+		restore: year => {
+			if (years.includes(year)) selectedYear = year;
+		}
+	});
 	let largest = $state<AnalyticsBucketItems | null>(null);
 	let results = $state<Record<YearQuery, AnalyticsQueryResponse> | null>(null);
 	let isLoading = $state(true);
@@ -152,6 +165,9 @@
 	let monthTicks = $derived(
 		monthRows.filter((_, i) => i % (isMobile.current ? 3 : 1) === 0).map(r => r.label)
 	);
+	let partialMonth = $derived(
+		monthly?.buckets.find(bucket => isInProgressPeriod(bucketDate(bucket), 'month'))
+	);
 	let monthAverage = $derived(monthly?.totals.perBucket ?? null);
 	const monthSeries = [{ key: 'value', label: 'Spent', color: 'var(--chart-1)' }];
 	const monthConfig: Chart.ChartConfig = { value: { label: 'Spent', color: 'var(--chart-1)' } };
@@ -222,23 +238,34 @@
 </script>
 
 <div class="space-y-6 md:space-y-8">
-	<div class="flex flex-wrap items-center justify-end gap-2">
-		{#if results && total > 0 && !isLoading && !error}
-			<Button variant="outline" onclick={() => (shareOpen = true)}>
-				<Share2 aria-hidden="true" />
-				Share year
-			</Button>
-		{/if}
-		<Select.Root type="single" value={String(selectedYear)} onValueChange={handleYearChange}>
-			<Select.Trigger aria-label="{selectedYear}, report year" class="w-fit gap-2 font-medium">
-				{selectedYear}
-			</Select.Trigger>
-			<Select.Content>
-				{#each years as year (year)}
-					<Select.Item value={String(year)} label={String(year)}>{year}</Select.Item>
-				{/each}
-			</Select.Content>
-		</Select.Root>
+	<div class="flex flex-wrap items-center gap-2">
+		{@render filters?.()}
+		<div class="ms-auto flex items-center gap-2">
+			{#if results && total > 0 && !isLoading && !error}
+				<Button
+					variant="outline"
+					size={isMobile.current ? 'icon' : 'default'}
+					aria-label={isMobile.current ? 'Share year' : undefined}
+					onclick={() => (shareOpen = true)}
+				>
+					<Share2 aria-hidden="true" />
+					{#if !isMobile.current}Share year{/if}
+				</Button>
+			{/if}
+			<Select.Root type="single" value={String(selectedYear)} onValueChange={handleYearChange}>
+				<Select.Trigger
+					aria-label="{selectedYear}, report year"
+					class="w-fit gap-2 font-medium data-[size=default]:h-10"
+				>
+					{selectedYear}
+				</Select.Trigger>
+				<Select.Content>
+					{#each years as year (year)}
+						<Select.Item value={String(year)} label={String(year)}>{year}</Select.Item>
+					{/each}
+				</Select.Content>
+			</Select.Root>
+		</div>
 	</div>
 
 	{#if isLoading && !error}
@@ -247,6 +274,7 @@
 		</div>
 	{:else if error}
 		<LoadErrorCard
+			wholeTab
 			title="Couldn't load year-end summary"
 			message={error}
 			onRetry={() => loadData(selectedYear, vehicleIds)}
@@ -296,20 +324,26 @@
 						<h2 class="text-lg font-semibold" id="year-category-title">
 							Where it went, {selectedYear}
 						</h2>
-						<ul class="space-y-2" aria-labelledby="year-category-title">
+						<ul
+							class="grid grid-cols-[minmax(0,8rem)_minmax(4rem,1fr)_auto] gap-x-3 gap-y-2 text-sm"
+							aria-labelledby="year-category-title"
+						>
 							{#each categories as row (row.key)}
-								<li
-									class="grid grid-cols-[minmax(0,8rem)_minmax(4rem,1fr)_auto] items-center gap-3 text-sm"
-								>
+								<li class="col-span-3 grid grid-cols-subgrid items-center">
 									<span class="break-words">{row.label}</span>
-									<span class="h-2.5 rounded-full bg-muted-foreground/15" aria-hidden="true">
+									<span
+										class="h-2.5 rounded-full bg-muted-foreground/15"
+										aria-hidden="true"
+										data-slot="bar-track"
+									>
 										<span
+											data-slot="bar-fill"
 											class="block h-full rounded-full"
 											style:width="{Math.max(2, row.share * 100)}%"
 											style:background-color={row.color}
 										></span>
 									</span>
-									<span class="font-semibold tabular-nums">
+									<span class="text-right font-semibold tabular-nums">
 										{formatCurrency(row.value, undefined, 0)}
 									</span>
 								</li>
@@ -338,6 +372,8 @@
 						yAxisFormat={v => formatCurrency(v, undefined, 0)}
 						tooltipFormat={v => formatCurrency(Number(v))}
 						tooltipLabelFormat={v => String(v)}
+						partial={partialMonth && monthName(partialMonth)}
+						partialName={partialMonth && monthName(partialMonth, 'long')}
 					/>
 				{/if}
 				<div class="space-y-3">
@@ -361,6 +397,7 @@
 									<p class="font-medium">Most fill-ups and charges</p>
 									<p class="text-sm text-muted-foreground">
 										{fillLeader.label} · {formatNumber(fillLeader.value, 0)}
+										{fillLeader.value === 1 ? 'fill-up or charge' : 'fill-ups and charges'}
 									</p>
 								</div>
 								<Fuel class="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -401,6 +438,7 @@
 						y="efficiency"
 						series={effTrendSeries}
 						config={effTrendConfig}
+						yDomain={fittedYDomain(effTrendData.map(d => d.efficiency))}
 						yAxisFormat={formatDecimalAxis}
 						tooltipFormat={unitTooltip(efficiencyLabel)}
 					/>

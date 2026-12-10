@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { render, screen } from '@testing-library/svelte';
 import VehicleHeader from '../VehicleHeader.svelte';
 import type { Vehicle } from '#lib/types/index.ts';
-import { vehicleKindIcon, vehicleKindNote } from '#lib/utils/vehicle-kind.ts';
+import { vehicleKindNote } from '#lib/utils/vehicle-kind.ts';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
@@ -31,16 +31,24 @@ describe('vehicle kind in the header', () => {
 	});
 });
 
-describe('vehicleKindNote and vehicleKindIcon', () => {
+describe('vehicleKindNote', () => {
 	test('only non-car kinds get a note', () => {
 		expect(vehicleKindNote(undefined)).toBeNull();
 		expect(vehicleKindNote('car')).toBeNull();
 		expect(vehicleKindNote('rv')).toBe('RV');
 		expect(vehicleKindNote('other')).toBe('Other');
 	});
+});
 
-	test('each kind has an icon, falling back to the car', () => {
-		expect(vehicleKindIcon('truck')).not.toBe(vehicleKindIcon('car'));
-		expect(vehicleKindIcon(undefined)).toBe(vehicleKindIcon('car'));
+describe('the title row', () => {
+	test('without a cover photo, nothing sits beside the title but the back button', () => {
+		const { container } = render(VehicleHeader, { vehicle: base, displayName: 'Red' });
+		expect(container.querySelector('svg.lucide-car, svg.lucide-motorbike')).toBeNull();
+		expect(container.querySelector('img')).toBeNull();
+	});
+
+	test('a cover photo still shows beside the title', () => {
+		render(VehicleHeader, { vehicle: base, displayName: 'Red', coverPhotoUrl: '/p.jpg' });
+		expect(screen.getByRole('img', { name: '2021 Ducati Monster' })).toHaveAttribute('src', '/p.jpg');
 	});
 });

@@ -71,7 +71,7 @@
 							</p>
 							{#if expense.syncNote}
 								<p
-									class="text-xs font-medium {expense.syncNote === 'Not saved'
+									class="text-xs font-medium {expense.syncNote !== 'Unsynced'
 										? 'text-destructive'
 										: 'text-muted-foreground'}"
 								>

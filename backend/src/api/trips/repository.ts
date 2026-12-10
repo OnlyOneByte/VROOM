@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gt, gte, inArray, lt, ne, or, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, gte, lt, ne, or, type SQL, sql } from 'drizzle-orm';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
 import { sqlFalse } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
@@ -6,7 +6,7 @@ import type { NewTrip, Trip } from '../../db/schema';
 import { trips, vehicles } from '../../db/schema';
 import { DEFAULT_UNIT_PREFERENCES, type DistanceUnit, parseUnitPreferences } from '../../types';
 import { BaseRepository } from '../../utils/repository';
-import { ownedVehiclesScope, type ReadableVehicle } from '../../utils/vehicle-access';
+import type { ReadableVehicle } from '../../utils/vehicle-access';
 import { localDayWindow } from '../odometer/repository';
 
 export function tripDistance(trip: Pick<Trip, 'startOdometer' | 'endOdometer'>): number {
@@ -18,6 +18,33 @@ function readableTripsScope(readable: readonly ReadableVehicle[]): SQL {
   return or(
     ...readable.map((v) => and(eq(trips.vehicleId, v.vehicleId), eq(trips.userId, v.ownerId)))
   ) as SQL;
+}
+
+export interface TripSpan {
+  vehicleId: string;
+  userId: string;
+  start: number;
+  end: number;
+  excludeTripId?: string;
+}
+
+export function overlapping(span: TripSpan): SQL | undefined {
+  return and(
+    eq(trips.vehicleId, span.vehicleId),
+    eq(trips.userId, span.userId),
+    lt(trips.startOdometer, trips.endOdometer),
+    lt(trips.startOdometer, span.end),
+    gt(trips.endOdometer, span.start),
+    span.excludeTripId ? ne(trips.id, span.excludeTripId) : undefined
+  );
+}
+
+export interface TripTotal {
+  vehicleId: string;
+  purpose: string;
+  trips: number;
+  distance: number;
+  distanceUnit: DistanceUnit;
 }
 
 interface TripFilters {
@@ -44,23 +71,11 @@ export class TripRepository extends BaseRepository<Trip, NewTrip> {
     return row ?? null;
   }
 
-  async findOverlapping(
-    span: { vehicleId: string; userId: string; start: number; end: number; excludeTripId?: string },
-    db: AsyncHandle = this.db
-  ): Promise<Trip | null> {
+  async findOverlapping(span: TripSpan, db: AsyncHandle = this.db): Promise<Trip | null> {
     return db
       .select()
       .from(trips)
-      .where(
-        and(
-          eq(trips.vehicleId, span.vehicleId),
-          eq(trips.userId, span.userId),
-          lt(trips.startOdometer, trips.endOdometer),
-          lt(trips.startOdometer, span.end),
-          gt(trips.endOdometer, span.start),
-          span.excludeTripId ? ne(trips.id, span.excludeTripId) : undefined
-        )
-      )
+      .where(overlapping(span))
       .limit(1)
       .then((rows) => rows[0] ?? null);
   }
@@ -107,12 +122,35 @@ export class TripRepository extends BaseRepository<Trip, NewTrip> {
       .orderBy(desc(trips.tripDate), desc(trips.createdAt), desc(trips.id));
   }
 
-  async findReadable(readable: readonly ReadableVehicle[]): Promise<Trip[]> {
-    return this.db
-      .select()
+  totalsReadable(readable: readonly ReadableVehicle[]): Promise<TripTotal[]> {
+    return this.totals(readableTripsScope(readable));
+  }
+
+  totalsByVehicle(vehicleId: string, userId: string): Promise<TripTotal[]> {
+    return this.totals(and(eq(trips.vehicleId, vehicleId), eq(trips.userId, userId)) as SQL);
+  }
+
+  private async totals(scope: SQL): Promise<TripTotal[]> {
+    const rows = await this.db
+      .select({
+        vehicleId: trips.vehicleId,
+        purpose: trips.purpose,
+        unitPreferences: vehicles.unitPreferences,
+        trips: count(),
+        distance: sql<number>`coalesce(sum(case when ${trips.endOdometer} > ${trips.startOdometer} then ${trips.endOdometer} - ${trips.startOdometer} else 0 end), 0)`,
+      })
       .from(trips)
-      .where(readableTripsScope(readable))
-      .orderBy(desc(trips.tripDate), desc(trips.createdAt), desc(trips.id));
+      .innerJoin(vehicles, eq(vehicles.id, trips.vehicleId))
+      .where(scope)
+      .groupBy(trips.vehicleId, trips.purpose, vehicles.id);
+    return rows.map((row) => ({
+      vehicleId: row.vehicleId,
+      purpose: row.purpose,
+      trips: Number(row.trips),
+      distance: Number(row.distance),
+      distanceUnit: (parseUnitPreferences(row.unitPreferences) ?? DEFAULT_UNIT_PREFERENCES)
+        .distanceUnit,
+    }));
   }
 
   async findReadablePaginated(
@@ -125,45 +163,26 @@ export class TripRepository extends BaseRepository<Trip, NewTrip> {
       readableTripsScope(readable),
       purpose ? eq(trips.purpose, purpose) : undefined
     );
-    const data = await this.db
-      .select()
+    return this.pageWithTotal(where, limit, offset);
+  }
+
+  private async pageWithTotal(
+    where: SQL | undefined,
+    limit: number,
+    offset: number
+  ): Promise<{ data: Trip[]; totalCount: number }> {
+    const rows = await this.db
+      .select({ trip: trips, total: sql<number>`count(*) over ()` })
       .from(trips)
       .where(where)
       .orderBy(desc(trips.tripDate), desc(trips.createdAt), desc(trips.id))
       .limit(limit)
       .offset(offset);
+    const first = rows[0];
+    if (first) return { data: rows.map((row) => row.trip), totalCount: Number(first.total) };
+    if (offset === 0) return { data: [], totalCount: 0 };
     const [result] = await this.db.select({ count: count() }).from(trips).where(where);
-    return { data, totalCount: result?.count ?? 0 };
-  }
-
-  async findVehicleDistanceUnits(
-    userId: string,
-    vehicleIds?: readonly string[]
-  ): Promise<Map<string, DistanceUnit>> {
-    const rows = await this.db
-      .select({ id: vehicles.id, unitPreferences: vehicles.unitPreferences })
-      .from(vehicles)
-      .where(
-        vehicleIds
-          ? vehicleIds.length
-            ? inArray(vehicles.id, [...vehicleIds])
-            : sqlFalse()
-          : ownedVehiclesScope(userId)
-      );
-    return new Map(
-      rows.map((row) => [
-        row.id,
-        (parseUnitPreferences(row.unitPreferences) ?? DEFAULT_UNIT_PREFERENCES).distanceUnit,
-      ])
-    );
-  }
-
-  async findByVehicle(vehicleId: string, userId: string): Promise<Trip[]> {
-    return this.db
-      .select()
-      .from(trips)
-      .where(and(eq(trips.vehicleId, vehicleId), eq(trips.userId, userId)))
-      .orderBy(desc(trips.tripDate), desc(trips.createdAt), desc(trips.id));
+    return { data: [], totalCount: result?.count ?? 0 };
   }
 
   async findByUserIdPaginated(
@@ -175,17 +194,6 @@ export class TripRepository extends BaseRepository<Trip, NewTrip> {
     const conditions = [eq(trips.userId, userId)];
     if (filters?.vehicleId) conditions.push(eq(trips.vehicleId, filters.vehicleId));
     if (filters?.purpose) conditions.push(eq(trips.purpose, filters.purpose));
-    const where = and(...conditions);
-
-    const data = await this.db
-      .select()
-      .from(trips)
-      .where(where)
-      .orderBy(desc(trips.tripDate), desc(trips.createdAt), desc(trips.id))
-      .limit(limit)
-      .offset(offset);
-
-    const [result] = await this.db.select({ count: count() }).from(trips).where(where);
-    return { data, totalCount: result?.count ?? 0 };
+    return this.pageWithTotal(and(...conditions), limit, offset);
   }
 }

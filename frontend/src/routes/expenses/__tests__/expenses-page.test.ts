@@ -1,11 +1,13 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
-import { warmDatePickerCalendar } from '../../../test-utils/date-picker';
+import { warmCalendars } from '../../../test-utils/date-picker';
 import { UNEXPECTED_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { Expense, UserSettings, Vehicle } from '#lib/types/index.ts';
 import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
-import { offlineExpenseQueue } from '#lib/stores/offline.svelte.ts';
+import { offlineChangeQueue, offlineExpenseQueue } from '#lib/stores/offline.svelte.ts';
+import { pendingAmountsByMonth } from '#lib/utils/sync/pending-rows.ts';
+import { resetPendingEdits, scheduleEdit } from '#lib/utils/pending-edits.svelte.ts';
 
 vi.mock('$app/navigation', () => ({
 	goto: vi.fn(() => Promise.resolve()),
@@ -40,16 +42,20 @@ vi.mock('#lib/components/expenses/OfflineExpenseCards.svelte', () => ({
 	}
 }));
 
-const { getAllExpenses, getExpenseCount, downloadExpensesCsv, getVehicles } = vi.hoisted(() => ({
-	getAllExpenses: vi.fn(),
-	getExpenseCount: vi.fn<() => Promise<number>>(),
-	downloadExpensesCsv: vi.fn<(params: Record<string, unknown>) => Promise<void>>(),
-	getVehicles: vi.fn<() => Promise<Vehicle[]>>()
-}));
+const { getAllExpenses, getExpenseCount, downloadExpensesCsv, getVehicles, getMonthlyTotals } =
+	vi.hoisted(() => ({
+		getMonthlyTotals: vi.fn<() => Promise<{ month: string; amount: number }[]>>(),
+		getAllExpenses: vi.fn(),
+		getExpenseCount: vi.fn<() => Promise<number>>(),
+		downloadExpensesCsv: vi.fn<(params: Record<string, unknown>) => Promise<void>>(),
+		getVehicles: vi.fn<() => Promise<Vehicle[]>>()
+	}));
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: {
 		getAllExpenses: (...args: unknown[]) => getAllExpenses(...args),
 		getExpenseCount: () => getExpenseCount(),
+		getMonthlyTotals: () => getMonthlyTotals(),
+		updateExpense: () => new Promise(() => undefined),
 		downloadExpensesCsv: (params: Record<string, unknown>) => downloadExpensesCsv(params)
 	}
 }));
@@ -159,11 +165,22 @@ async function addTagFilter(tag: string) {
 	await fireEvent.keyDown(input, { key: 'Enter' });
 }
 
+async function chooseCategory(name: string) {
+	const sheet = await filtersSheet();
+	await fireEvent.click(within(sheet).getByRole('button', { name }));
+}
+
+async function closeFilters() {
+	const sheet = await filtersSheet();
+	await fireEvent.click(within(sheet).getByRole('button', { name: 'Close' }));
+	await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Filters' })).toBeNull());
+}
+
 function callTable<T extends unknown[]>(name: string, ...args: T): unknown {
 	return (captured.table[name] as (...a: T) => unknown)(...args);
 }
 
-beforeAll(warmDatePickerCalendar);
+beforeAll(warmCalendars);
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -177,10 +194,12 @@ beforeEach(() => {
 	getAllExpenses.mockResolvedValue(pageOf(ROWS));
 	getExpenseCount.mockResolvedValue(1);
 	downloadExpensesCsv.mockResolvedValue();
+	getMonthlyTotals.mockResolvedValue([]);
 });
 
 afterEach(() => {
 	offlineExpenseQueue.current = [];
+	offlineChangeQueue.current = [];
 });
 
 const SEARCH_DEBOUNCE_WAIT = { timeout: 4000 };
@@ -329,13 +348,14 @@ describe('/expenses first screen', () => {
 });
 
 describe('/expenses loading states', () => {
-	test('shows skeletons and no header until the first load finishes', async () => {
+	test('keeps the title and shows row-shaped skeletons until the first load finishes', async () => {
 		getAllExpenses.mockReturnValue(new Promise(() => {}));
-		const { container } = render(Page);
+		render(Page);
 
 		await waitFor(() => expect(getAllExpenses).toHaveBeenCalled());
-		expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
-		expect(screen.queryByRole('heading', { name: 'Expenses' })).toBeNull();
+		expect(screen.getByRole('heading', { level: 1, name: 'Expenses' })).toBeTruthy();
+		expect(screen.getByTestId('expenses-loading-rows').children).toHaveLength(5);
+		expect(document.querySelector('p div')).toBeNull();
 	});
 
 	test('a failed first load shows the reason, and Retry loads the page', async () => {
@@ -376,6 +396,7 @@ describe('/expenses loading states', () => {
 
 		await mountLoaded();
 
+		await waitFor(() => expect(captured.offlineCards['syncedExpenses']).toEqual([done]));
 		expect(captured.offlineCards['pendingExpenses']).toEqual([]);
 		const rows = captured.table['expenses'] as Array<{ id: string }>;
 		expect(rows.map(row => row.id).slice(0, 2)).toEqual(['p', 'n']);
@@ -481,25 +502,22 @@ describe('/expenses filters', () => {
 		expect(screen.getByRole('button', { name: 'Remove tag roadtrip' })).toBeTruthy();
 	});
 
-	test('the table category filter reloads only the list, from the first page', async () => {
+	test('a category pill reloads only the list, from the first page', async () => {
 		await mountLoaded();
-		callTable('onCategoryChange', 'maintenance');
+		await chooseCategory('Maintenance');
 
 		await waitFor(() =>
 			expect(lastListParams()).toMatchObject({ category: 'maintenance', offset: 0 })
 		);
-		await waitFor(() => expect(captured.table['activeCategory']).toBe('maintenance'));
 		expect(captured.table['hasActiveFilters']).toBe(true);
 	});
 
-	test('the table sort reloads the list with the new order', async () => {
+	test('a Sort pill hands the table the order the page now owns', async () => {
 		await mountLoaded();
+		const sheet = await filtersSheet();
 
-		callTable('onSortChange', 'amount', 'asc');
+		await fireEvent.click(within(sheet).getByRole('button', { name: 'Lowest' }));
 
-		await waitFor(() =>
-			expect(lastListParams()).toMatchObject({ sortBy: 'amount', sortDir: 'asc' })
-		);
 		await waitFor(() => expect(captured.table['activeSortBy']).toBe('amount'));
 		expect(captured.table['activeSortDir']).toBe('asc');
 	});
@@ -636,7 +654,7 @@ describe('/expenses filters', () => {
 	test('clearing filters resets every filter and reloads once', async () => {
 		await mountLoaded();
 		await chooseVehicle('Daily Driver');
-		callTable('onCategoryChange', 'fuel');
+		await chooseCategory('Fuel');
 		await addTagFilter('commute');
 		await waitFor(() =>
 			expect(lastListParams()).toMatchObject({
@@ -736,7 +754,8 @@ describe('/expenses import and export', () => {
 
 	test('exporting with a category and search passes them along', async () => {
 		await mountLoaded();
-		callTable('onCategoryChange', 'fuel');
+		await chooseCategory('Fuel');
+		await closeFilters();
 		await fireEvent.input(screen.getByRole('textbox', { name: 'Search expenses and vehicles' }), {
 			target: { value: ' shell ' }
 		});
@@ -814,5 +833,50 @@ describe('/expenses import and export', () => {
 
 		await waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('false'));
 		expect(downloadExpensesCsv).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('/expenses with changes queued offline', () => {
+	const MAY = [...pendingAmountsByMonth(ROWS).keys()][0]!;
+	const queued = (kind: 'update' | 'delete') => ({
+		kind,
+		id: `change-${kind}`,
+		serverId: 'e1',
+		vehicleId: 'v1',
+		baseUpdatedAt: ROWS[0]!.updatedAt,
+		...(kind === 'update' && { changes: { amount: 60 } }),
+		timestamp: 1
+	});
+
+	test('the month total and count follow a queued edit and a queued delete', async () => {
+		getMonthlyTotals.mockResolvedValue([{ month: MAY, amount: 45.5 }]);
+		offlineChangeQueue.current = [queued('update')];
+		await mountLoaded();
+
+		await waitFor(() =>
+			expect((captured.table['monthTotals'] as Map<string, number>).get(MAY)).toBeCloseTo(60)
+		);
+
+		offlineChangeQueue.current = [queued('delete')];
+		await waitFor(() =>
+			expect((captured.table['monthTotals'] as Map<string, number>).get(MAY)).toBeCloseTo(0)
+		);
+		expect(screen.getByText(/^0 expenses/)).toBeInTheDocument();
+	});
+
+	test('an expense with an online edit in flight and a queued edit is counted once', async () => {
+		getMonthlyTotals.mockResolvedValue([{ month: MAY, amount: 45.5 }]);
+		const before = ROWS[0]!;
+		scheduleEdit(before, { ...before, amount: 100 }, { ...before, amount: 100 });
+		offlineChangeQueue.current = [queued('update')];
+		try {
+			await mountLoaded();
+
+			await waitFor(() =>
+				expect((captured.table['monthTotals'] as Map<string, number>).get(MAY)).toBeCloseTo(60)
+			);
+		} finally {
+			resetPendingEdits();
+		}
 	});
 });

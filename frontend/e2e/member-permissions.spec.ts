@@ -1,10 +1,11 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
 	addSessionCookie,
 	E2E_USER,
 	fulfillData,
 	mockApi,
-	VEHICLE_CAMRY
+	VEHICLE_CAMRY,
+	vehicleRules
 } from './support/mock-api';
 
 const SAM = 'u-sam';
@@ -14,6 +15,7 @@ function samPerson(denied: boolean) {
 		userId: SAM,
 		displayName: 'Sam Rivera',
 		owner: false,
+		you: false,
 		roles: [{ id: 'builtin_editor', key: 'editor', name: 'Editor', builtIn: true }],
 		overrides: denied ? [{ permission: 'vehicle.trip.write', effect: 'deny' }] : [],
 		permissions: denied
@@ -84,10 +86,17 @@ async function mockSharing(page: Page) {
 	};
 }
 
+async function openSamPermissions(page: Page) {
+	await page.getByRole('button', { name: 'More for Sam Rivera' }).click();
+	await page
+		.getByRole('dialog', { name: 'Actions for Sam Rivera' })
+		.getByRole('button', { name: 'Permissions… for Sam Rivera' })
+		.click();
+}
+
 async function openSamTrips(page: Page) {
-	await page.goto(`/vehicles/${VEHICLE_CAMRY.id}`);
-	await page.getByRole('button', { name: 'Share', exact: true }).click();
-	await page.getByRole('button', { name: 'Permissions for Sam Rivera' }).click();
+	await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=people`);
+	await openSamPermissions(page);
 	await page
 		.getByRole('dialog', { name: 'Sam Rivera' })
 		.getByText('Trips', { exact: true })
@@ -96,19 +105,19 @@ async function openSamTrips(page: Page) {
 }
 
 test.describe("a car owner's per-person settings", () => {
-	test('deny a sharee one permission from the Share dialog', async ({ page, context }) => {
+	test('deny a sharee one permission from the People tab', async ({ page, context }) => {
 		await addSessionCookie(context);
 		await mockApi(page);
 		const { overrideWrites: writes } = await mockSharing(page);
 		const trips = await openSamTrips(page);
-		await expect(trips.getByRole('radio', { name: 'Default' })).toBeChecked();
+		await expect(trips.getByRole('radio', { name: 'Role default' })).toBeChecked();
 
-		await trips.getByRole('radio', { name: 'Deny' }).focus();
+		await trips.getByRole('radio', { name: 'Block' }).focus();
 		await page.keyboard.press('Space');
 
-		await expect(page.getByText('Denied just for Sam Rivera')).toBeVisible();
-		await expect(trips.getByRole('radio', { name: 'Deny' })).toBeChecked();
-		await expect(trips.getByRole('radio', { name: 'Deny' })).toBeFocused();
+		await expect(page.getByText('Blocked for Sam Rivera')).toBeVisible();
+		await expect(trips.getByRole('radio', { name: 'Block' })).toBeChecked();
+		await expect(trips.getByRole('radio', { name: 'Block' })).toBeFocused();
 		expect(writes).toEqual([
 			{
 				userId: SAM,
@@ -122,8 +131,8 @@ test.describe("a car owner's per-person settings", () => {
 		await page.keyboard.press('ArrowRight');
 
 		await expect(page.getByText('On from Editor')).toBeVisible();
-		await expect(trips.getByRole('radio', { name: 'Default' })).toBeChecked();
-		await expect(trips.getByRole('radio', { name: 'Default' })).toBeFocused();
+		await expect(trips.getByRole('radio', { name: 'Role default' })).toBeChecked();
+		await expect(trips.getByRole('radio', { name: 'Role default' })).toBeFocused();
 		expect(writes.at(-1)).toEqual({ method: 'DELETE' });
 	});
 
@@ -137,14 +146,14 @@ test.describe("a car owner's per-person settings", () => {
 		const trips = await openSamTrips(page);
 		const release = sharing.hold();
 
-		await trips.getByRole('radio', { name: 'Deny' }).click();
+		await trips.getByRole('radio', { name: 'Block' }).click();
 		await page.getByRole('combobox', { name: 'Add a role for Sam Rivera' }).click();
 		await page.getByRole('option', { name: 'Helper' }).click();
 		await expect(page.getByText('Wait for the last change to save')).toBeVisible();
 		expect(sharing.roleWrites).toEqual([]);
 
 		release();
-		await expect(page.getByText('Denied just for Sam Rivera')).toBeVisible();
+		await expect(page.getByText('Blocked for Sam Rivera')).toBeVisible();
 		await page.getByRole('combobox', { name: 'Add a role for Sam Rivera' }).click();
 		await page.getByRole('option', { name: 'Helper' }).click();
 		await expect
@@ -200,14 +209,20 @@ test.describe("a car owner's per-person settings", () => {
 		});
 		await page.route(`**/api/v1/vehicles/${VEHICLE_CAMRY.id}/people`, route =>
 			fulfillData(route, [
-				{ ...samPerson(false), userId: E2E_USER.id, displayName: 'Me', owner: true, roles: [] },
+				{
+					...samPerson(false),
+					userId: E2E_USER.id,
+					displayName: 'Me',
+					owner: true,
+					you: true,
+					roles: []
+				},
 				samPerson(false)
 			])
 		);
 
-		await page.goto(`/vehicles/${VEHICLE_CAMRY.id}`);
-		await page.getByRole('button', { name: 'Share', exact: true }).click();
-		await page.getByRole('button', { name: 'Permissions for Sam Rivera' }).click();
+		await page.goto(`/vehicles/${VEHICLE_CAMRY.id}?tab=people`);
+		await openSamPermissions(page);
 		await page.getByRole('button', { name: 'Make or change your roles' }).click();
 		await page.getByRole('button', { name: 'New role' }).click();
 
@@ -233,7 +248,8 @@ test.describe("a car owner's per-person settings", () => {
 		const shared = (writesTrips: boolean) => ({
 			...VEHICLE_CAMRY,
 			userId: 'someone-else',
-			sharedAccess: { level: 'editor', sharedBy: 'Alex', seesFinancials: false, writesTrips }
+			sharedAccess: { level: 'editor', sharedBy: 'Alex' },
+			rules: vehicleRules('vehicle.trip.read', ...(writesTrips ? ['vehicle.trip.write'] : []))
 		});
 
 		await mockApi(page, { vehicles: [shared(true)] });
@@ -246,4 +262,76 @@ test.describe("a car owner's per-person settings", () => {
 		await expect(page.getByRole('heading', { level: 1, name: 'Trips' })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Log trip' })).toHaveCount(0);
 	});
+
+	for (const [os, app] of [
+		['light', 'light'],
+		['light', 'dark'],
+		['dark', 'dark']
+	] as const) {
+		test(`in forced colors (${os} system, ${app} app), state and edges stay visible`, async ({
+			page,
+			context
+		}) => {
+			const css = (target: Locator, prop: string) =>
+				target.evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop);
+			const system = (colour: string) =>
+				page.evaluate(c => {
+					const probe = document.createElement('div');
+					probe.style.cssText = `forced-color-adjust:none;background-color:${c}`;
+					document.body.append(probe);
+					const value = getComputedStyle(probe).backgroundColor;
+					probe.remove();
+					return value;
+				}, colour);
+			await page.emulateMedia({ forcedColors: 'active', colorScheme: os });
+			await context.addInitScript(
+				mode => localStorage.setItem('vroom-theme-preference', mode),
+				app
+			);
+			await addSessionCookie(context);
+			await mockApi(page);
+			await mockSharing(page);
+
+			await page.goto(`/vehicles/${VEHICLE_CAMRY.id}`);
+			await page.getByRole('button', { name: 'Share', exact: true }).click();
+			const share = page.getByRole('dialog').first();
+			expect(await css(share, 'border-top-width')).toBe('1px');
+			const send = share.getByRole('button', { name: 'Send invitation' });
+			expect(await css(send, 'border-top-width')).toBe('1px');
+
+			const financials = share.getByRole('switch', { name: 'Show loan and insurance details' });
+			const thumb = financials.locator('[data-slot="switch-thumb"]');
+			expect(await css(financials, 'background-color')).toBe(await system('Canvas'));
+			expect(await css(thumb, 'background-color')).toBe(await system('CanvasText'));
+			await financials.click();
+			await expect(financials).toBeChecked();
+			const highlight = await system('Highlight');
+			await expect.poll(() => css(financials, 'background-color')).toBe(highlight);
+			const highlightText = await system('HighlightText');
+			await expect.poll(() => css(thumb, 'background-color')).toBe(highlightText);
+
+			await page.keyboard.press('Shift+Tab');
+			await page.keyboard.press('Tab');
+			await expect(financials).toBeFocused();
+			expect(await css(financials, 'outline-style')).toBe('solid');
+			await expect.poll(() => css(financials, 'outline-color')).toBe(highlight);
+			await page.keyboard.press('Tab');
+			await expect(send).toBeFocused();
+			expect(await css(send, 'outline-style')).toBe('solid');
+			expect(await css(send, 'outline-width')).toBe('2px');
+
+			const trips = await openSamTrips(page);
+			const sheet = page.getByRole('dialog', { name: 'Sam Rivera' });
+			expect(await css(sheet, 'border-top-width')).toBe('1px');
+			const radio = (name: string) => trips.getByRole('radio', { name });
+			expect(await css(radio('Role default'), 'outline-style')).toBe('solid');
+			expect(await css(radio('Block'), 'outline-style')).toBe('none');
+
+			await radio('Role default').focus();
+			await page.keyboard.press('Shift+Tab');
+			await page.keyboard.press('Tab');
+			await expect(radio('Role default')).toBeFocused();
+			await expect.poll(() => css(radio('Role default'), 'outline-style')).toBe('double');
+		});
+	}
 });

@@ -1,6 +1,11 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { applyMigration, countRows, loadMigrations } from './migration-helpers';
+import {
+  applyMigration,
+  applyMigrationsUpTo,
+  countRows,
+  loadMigrations,
+} from './migration-helpers';
 
 const migrations = loadMigrations();
 
@@ -8,7 +13,7 @@ function seeded(): Database {
   const db = new Database(':memory:');
   db.run('PRAGMA foreign_keys = ON');
   applyMigration(db, migrations[0]);
-  db.run("INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@test.com', 'User A')");
+  db.run("INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@test.invalid', 'User A')");
   db.run(
     "INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('v1', 'u1', 'Toyota', 'Camry', 2022)"
   );
@@ -35,7 +40,7 @@ describe('offline-sync idempotency: expenses_user_client_idx', () => {
   });
 
   test('the same client_id from a DIFFERENT user is accepted (tenant-scoped)', () => {
-    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'b@test.com', 'User B')");
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'b@test.invalid', 'User B')");
     insertExpense('e1', 'u1', 'client-abc');
     insertExpense('e2', 'u2', 'client-abc');
     expect(countRows(db, 'expenses')).toBe(2);
@@ -220,7 +225,7 @@ describe('vehicle sharing: vehicle_shares_active_idx', () => {
   let db: Database;
   beforeEach(() => {
     db = seeded();
-    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'b@test.com', 'User B')");
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'b@test.invalid', 'User B')");
   });
   afterEach(() => db.close());
 
@@ -257,6 +262,36 @@ describe('vehicle sharing: vehicle_shares_active_idx', () => {
   });
 });
 
+describe('sharing notifications', () => {
+  let db: Database;
+  beforeEach(() => {
+    db = new Database(':memory:');
+    db.run('PRAGMA foreign_keys = ON');
+    applyMigrationsUpTo(db, migrations, migrations.length - 1);
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@test.invalid', 'User A')");
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'b@test.invalid', 'User B')");
+    db.run(
+      "INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('v1', 'u1', 'Toyota', 'Camry', 2022)"
+    );
+    db.run(
+      "INSERT INTO share_notifications (id, user_id, vehicle_id, kind, vehicle_name, person_id, created_at) VALUES ('n1', 'u1', 'v1', 'accepted', 'Camry', 'u2', 1)"
+    );
+  });
+  afterEach(() => db.close());
+
+  test('deleting the other person clears person_id and keeps the notification', () => {
+    db.run("DELETE FROM users WHERE id = 'u2'");
+    expect(db.query('SELECT id, person_id AS p FROM share_notifications').all()).toEqual([
+      { id: 'n1', p: null },
+    ]);
+  });
+
+  test('deleting the vehicle removes the notification', () => {
+    db.run("DELETE FROM vehicles WHERE id = 'v1'");
+    expect(countRows(db, 'share_notifications')).toBe(0);
+  });
+});
+
 describe('vehicle sharing: vehicle_shares_pending_invite_idx', () => {
   let db: Database;
   beforeEach(() => {
@@ -268,7 +303,7 @@ describe('vehicle sharing: vehicle_shares_pending_invite_idx', () => {
   function invite(id: string, status = 'pending', sharedWith: string | null = null): void {
     db.run(
       'INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, invited_email) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [id, 'v1', 'u1', sharedWith, 'viewer', status, 'later@test.com']
+      [id, 'v1', 'u1', sharedWith, 'viewer', status, 'later@test.invalid']
     );
   }
 
@@ -284,7 +319,9 @@ describe('vehicle sharing: vehicle_shares_pending_invite_idx', () => {
   });
 
   test('attached shares are left to vehicle_shares_active_idx', () => {
-    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'later@test.com', 'Later')");
+    db.run(
+      "INSERT INTO users (id, email, display_name) VALUES ('u2', 'later@test.invalid', 'Later')"
+    );
     invite('s1', 'accepted', 'u2');
     invite('s2');
     expect(countRows(db, 'vehicle_shares')).toBe(2);
@@ -295,7 +332,7 @@ describe('expense provenance: created_by', () => {
   let db: Database;
   beforeEach(() => {
     db = seeded();
-    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'b@test.com', 'User B')");
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'b@test.invalid', 'User B')");
   });
   afterEach(() => db.close());
 
@@ -387,7 +424,7 @@ describe('push subscriptions', () => {
   });
 
   test('the unique key is tenant-scoped — two users may carry the same endpoint', () => {
-    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'b@test.com', 'User B')");
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'b@test.invalid', 'User B')");
     subscribe('s1', 'u1', 'https://push.example/1');
     subscribe('s2', 'u2', 'https://push.example/1');
     expect(countRows(db, 'push_subscriptions')).toBe(2);
@@ -412,18 +449,20 @@ describe('accounts: users_email_lower_idx', () => {
     db = new Database(':memory:');
     db.run('PRAGMA foreign_keys = ON');
     for (const migration of migrations) applyMigration(db, migration);
-    db.run("INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@test.com', 'User A')");
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@test.invalid', 'User A')");
   });
   afterEach(() => db.close());
 
   test('a second account whose email differs only by case is rejected', () => {
     expect(() =>
-      db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'A@Test.com', 'User B')")
+      db.run(
+        "INSERT INTO users (id, email, display_name) VALUES ('u2', 'A@Test.invalid', 'User B')"
+      )
     ).toThrow(/UNIQUE constraint failed/);
   });
 
   test('a different email is accepted', () => {
-    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'b@test.com', 'User B')");
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'b@test.invalid', 'User B')");
     expect(countRows(db, 'users')).toBe(2);
   });
 });
@@ -455,7 +494,7 @@ describe('roles and overrides', () => {
   beforeEach(() => {
     db = seeded();
     for (const migration of migrations.slice(1)) applyMigration(db, migration);
-    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'b@test.com', 'User B')");
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'b@test.invalid', 'User B')");
     db.run(
       "INSERT INTO role_assignments (id, user_id, role_id, scope_id, granted_by) VALUES ('ra1', 'u2', 'builtin_editor', 'v1', 'u1')"
     );
@@ -481,7 +520,7 @@ describe('roles and overrides', () => {
   });
 
   test('deleting the person who granted them keeps the grant', () => {
-    db.run("INSERT INTO users (id, email, display_name) VALUES ('u3', 'c@test.com', 'User C')");
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u3', 'c@test.invalid', 'User C')");
     db.run("UPDATE role_assignments SET granted_by = 'u3' WHERE id = 'ra1'");
     db.run("DELETE FROM users WHERE id = 'u3'");
     expect(db.query("SELECT granted_by FROM role_assignments WHERE id = 'ra1'").get()).toEqual({
@@ -513,7 +552,7 @@ describe('sign-up settings and server invites', () => {
   beforeEach(() => {
     db = seeded();
     for (const migration of migrations.slice(1)) applyMigration(db, migration);
-    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'b@test.com', 'User B')");
+    db.run("INSERT INTO users (id, email, display_name) VALUES ('u2', 'b@test.invalid', 'User B')");
     db.run('DELETE FROM server_settings');
   });
   afterEach(() => db.close());
@@ -527,7 +566,7 @@ describe('sign-up settings and server invites', () => {
 
   test('deleting the people on an invite or a settings change keeps the row', () => {
     db.run(
-      "INSERT INTO server_invites (id, email, created_by, expires_at, used_by) VALUES ('i1', 'x@test.com', 'u1', 1, 'u2')"
+      "INSERT INTO server_invites (id, email, created_by, expires_at, used_by) VALUES ('i1', 'x@test.invalid', 'u1', 1, 'u2')"
     );
     db.run("INSERT INTO server_settings (id, updated_by) VALUES (1, 'u1')");
     db.run("DELETE FROM users WHERE id IN ('u1', 'u2')");

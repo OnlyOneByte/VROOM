@@ -1,4 +1,4 @@
-<script module lang="ts">
+<script lang="ts">
 	import {
 		amountStep,
 		formatCurrency,
@@ -6,45 +6,14 @@
 		fromMinor,
 		toMinor
 	} from '#lib/utils/formatters.ts';
-
-	interface Allocation {
-		vehicleId: string;
-		amount?: number;
-		percentage?: number;
-	}
-
-	export function splitPercentageBasisPoints(allocations: Allocation[]): number {
-		return Math.round(allocations.reduce((sum, a) => sum + (a.percentage ?? 0), 0) * 100);
-	}
-
-	export function splitPercentagesTotal100(allocations: Allocation[]): boolean {
-		return splitPercentageBasisPoints(allocations) === 10_000;
-	}
-
-	export function splitAmountsMatchTotal(
-		allocations: Allocation[],
-		totalAmount: number,
-		currency?: string
-	): boolean {
-		const sum = allocations.reduce((s, a) => s + (a.amount ?? 0), 0);
-		return toMinor(sum, currency) === toMinor(totalAmount, currency);
-	}
-
-	export function evenSplitAmounts(
-		totalAmount: number,
-		count: number,
-		currency?: string
-	): number[] {
-		const total = toMinor(totalAmount, currency);
-		const base = Math.floor(total / count);
-		const remainder = total - base * count;
-		return Array.from({ length: count }, (_, i) =>
-			fromMinor(base + (i < remainder ? 1 : 0), currency)
-		);
-	}
-</script>
-
-<script lang="ts">
+	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
+	import {
+		evenSplitAmounts,
+		splitAmountsMatchTotal,
+		splitPercentageBasisPoints,
+		splitPercentagesTotal100,
+		type SplitAllocationDraft as Allocation
+	} from '#lib/utils/split-allocations.ts';
 	import { Input } from '#lib/components/ui/input/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import type { Vehicle } from '#lib/types/index.ts';
@@ -70,9 +39,11 @@
 	}: Props = $props();
 
 	const currency = $derived(vehicles[0]?.ownerCurrency);
+	const uid = $props.id();
+	const remainingId = `${uid}-remaining`;
 
 	function vehicleLabel(v: Vehicle): string {
-		return v.nickname || `${v.year} ${v.make} ${v.model}`;
+		return getVehicleDisplayName(v);
 	}
 
 	let evenAmounts = $derived.by(() => {
@@ -81,13 +52,14 @@
 	});
 
 	let absoluteSum = $derived(allocations.reduce((sum, a) => sum + (a.amount ?? 0), 0));
+	let remaining = $derived(
+		fromMinor(toMinor(totalAmount, currency) - toMinor(absoluteSum, currency), currency)
+	);
 	let percentageSumBasisPoints = $derived(splitPercentageBasisPoints(allocations));
 	let percentageSumLabel = $derived(`${formatNumber(percentageSumBasisPoints / 100, 2)}%`);
 
-	let absoluteError = $derived(
+	let absoluteMismatch = $derived(
 		splitMethod === 'absolute' && !splitAmountsMatchTotal(allocations, totalAmount, currency)
-			? `Sum (${formatCurrency(absoluteSum, currency)}) must equal total (${formatCurrency(totalAmount, currency)})`
-			: undefined
 	);
 
 	let percentageError = $derived(
@@ -118,7 +90,7 @@
 					type="button"
 					variant={splitMethod === m.value ? 'default' : 'ghost'}
 					size="sm"
-					class="h-10 flex-1 rounded-md text-xs {splitMethod === m.value
+					class="h-10 flex-1 rounded-md text-sm {splitMethod === m.value
 						? ''
 						: 'text-muted-foreground'}"
 					onclick={() => onMethodChange(m.value)}
@@ -146,6 +118,7 @@
 					<div class="w-24">
 						<Input
 							type="number"
+							inputmode="decimal"
 							step={amountStep(currency)}
 							min="0"
 							value={alloc?.amount?.toString() ?? ''}
@@ -153,8 +126,10 @@
 								const target = e.currentTarget as HTMLInputElement;
 								updateAllocation(vehicle.id, 'amount', parseFloat(target.value) || 0);
 							}}
-							class="text-sm {absoluteError ? 'border-destructive' : ''}"
+							class="text-sm"
 							aria-label="Amount for {vehicleLabel(vehicle)}"
+							aria-invalid={absoluteMismatch || undefined}
+							aria-describedby={absoluteMismatch ? remainingId : undefined}
 						/>
 					</div>
 				{:else if splitMethod === 'percentage'}
@@ -162,6 +137,7 @@
 					<div class="flex w-24 items-center gap-1">
 						<Input
 							type="number"
+							inputmode="decimal"
 							step={0.01}
 							min="0"
 							max="100"
@@ -185,7 +161,7 @@
 		{#if splitMethod === 'even'}
 			<span class="font-medium text-foreground">{formatCurrency(totalAmount, currency)}</span>
 		{:else if splitMethod === 'absolute'}
-			<span class="font-medium {absoluteError ? 'text-destructive' : 'text-foreground'}">
+			<span class="font-medium text-foreground">
 				{formatCurrency(absoluteSum, currency)} / {formatCurrency(totalAmount, currency)}
 			</span>
 		{:else}
@@ -195,8 +171,21 @@
 		{/if}
 	</div>
 
-	{#if absoluteError}
-		<p class="text-xs text-destructive">{absoluteError}</p>
+	{#if splitMethod === 'absolute'}
+		<div
+			id={remainingId}
+			class="flex items-center justify-between text-sm"
+			data-testid="split-remaining"
+		>
+			<span class={absoluteMismatch ? 'text-destructive' : 'text-muted-foreground'}>
+				{remaining < 0 ? 'Over by' : 'Remaining'}
+			</span>
+			<span
+				class="font-medium tabular-nums {absoluteMismatch ? 'text-destructive' : 'text-foreground'}"
+			>
+				{formatCurrency(Math.abs(remaining), currency)}
+			</span>
+		</div>
 	{/if}
 	{#if percentageError}
 		<p class="text-xs text-destructive">{percentageError}</p>

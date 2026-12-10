@@ -126,7 +126,7 @@ const ROUTES: RouteCase[] = [
     request: (fx) => [
       'POST',
       '/shares',
-      { vehicleId: fx.vehicleId, email: 'new-person@test.com', level: 'viewer' },
+      { vehicleId: fx.vehicleId, email: 'new-person@test.invalid', level: 'viewer' },
     ],
   },
   {

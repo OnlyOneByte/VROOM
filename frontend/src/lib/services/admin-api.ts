@@ -1,0 +1,125 @@
+import { apiClient } from './api-client';
+import { buildQueryString } from './api-utils';
+
+export type AccountStatus = 'active' | 'disabled' | 'waiting';
+
+export interface ServerAccount {
+	id: string;
+	email: string;
+	displayName: string | null;
+	roles: string[];
+	admin: boolean;
+	status: AccountStatus;
+	createdAt: string | null;
+	lastSeenAt: string | null;
+	vehicleCount: number;
+	expenseCount: number;
+	sharedVehicleCount: number;
+	sessionCount: number;
+	signInMethods: string[];
+}
+
+export interface AuditEvent {
+	id: string;
+	occurredAt: number;
+	actorUserId: string | null;
+	actorKind: 'user' | 'system' | 'recovery';
+	actorName: string | null;
+	action: string;
+	targetType: string | null;
+	targetId: string | null;
+	targetName: string | null;
+	details: Record<string, unknown> | null;
+}
+
+export interface AuditQuery {
+	action?: string;
+	actor?: string;
+	until?: number;
+	before?: string;
+}
+
+export interface ServerHealth {
+	version: string;
+	uptimeSeconds: number;
+	database: 'sqlite' | 'postgres';
+	signIn: { id: string; displayName: string }[];
+	providers: { domain: string; type: string; label: string; status: string; n: number }[];
+	jobs: { name: string; running: boolean; lastRunAt: string | null; lastOk: boolean | null }[];
+}
+
+export type EnvState = 'set' | 'not_set' | 'on' | 'off';
+
+export interface ServerFeatures {
+	communityStats: { mode: 'off' | 'local'; locked: boolean };
+	communityCollector: { enabled: boolean; url: string | null };
+	demoGarage: { enabled: boolean; locked: boolean };
+}
+
+export interface FeaturesChange {
+	communityStats?: 'off' | 'local';
+	communityCollector?: boolean;
+	communityCollectorUrl?: string | null;
+	demoGarage?: boolean;
+}
+
+export interface PrivateNetworkList {
+	locked: boolean;
+	lockedBy?: string | null;
+	narrowed: boolean;
+	entries?: string[];
+}
+
+export interface ServerSettingsView {
+	environment: { name: string; state: EnvState }[];
+	features: ServerFeatures;
+	privateNetwork: PrivateNetworkList;
+}
+
+export const adminApi = {
+	health(): Promise<ServerHealth> {
+		return apiClient.get<ServerHealth>('/admin/health');
+	},
+
+	serverSettings(): Promise<ServerSettingsView> {
+		return apiClient.get<ServerSettingsView>('/admin/server-settings');
+	},
+
+	changeFeatures(change: FeaturesChange): Promise<ServerSettingsView> {
+		return apiClient.put<ServerSettingsView>('/admin/server-settings', change);
+	},
+
+	changePrivateNetwork(entries: string[] | null): Promise<ServerSettingsView> {
+		return apiClient.put<ServerSettingsView>('/admin/server-settings/private-network', {
+			entries
+		});
+	},
+
+	listAccounts(): Promise<ServerAccount[]> {
+		return apiClient.get<ServerAccount[]>('/admin/users');
+	},
+
+	listAudit(query: AuditQuery): Promise<{ events: AuditEvent[]; next: string | null }> {
+		return apiClient.get(`/admin/audit${buildQueryString({ ...query })}`);
+	},
+
+	disable(id: string): Promise<void> {
+		return apiClient.post<void>(`/admin/users/${id}/disable`);
+	},
+
+	enable(id: string): Promise<void> {
+		return apiClient.post<void>(`/admin/users/${id}/enable`);
+	},
+
+	async endSessions(id: string): Promise<number> {
+		return (await apiClient.post<{ ended: number }>(`/admin/users/${id}/sessions/end`)).ended;
+	},
+
+	async addServerRole(userId: string, roleId: string): Promise<void> {
+		await apiClient.post('/role-assignments', { userId, roleId });
+	},
+
+	async removeServerRole(userId: string, roleId: string): Promise<void> {
+		await apiClient.delete(`/role-assignments${buildQueryString({ userId, roleId })}`);
+	}
+};

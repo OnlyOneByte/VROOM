@@ -18,7 +18,7 @@ function runScript(script: string, args: string[] = []) {
 }
 
 describe('maintenance scripts on Postgres', () => {
-  test.each([[[]], [['--force']]])(
+  test.each([[[]], [['--restart']], [['--force']]])(
     'the WAL checkpoint script %p says it is SQLite-only and exits cleanly',
     (args) => {
       const { code, output } = runScript('src/db/checkpoint.ts', args);

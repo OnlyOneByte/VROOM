@@ -21,7 +21,7 @@
 		{href}
 		class={cn(
 			base,
-			'rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+			'inline-flex min-h-10 items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
 			className
 		)}
 		aria-label={label}

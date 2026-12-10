@@ -1,18 +1,17 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
-	import { ArrowLeft, LoaderCircle } from '@lucide/svelte';
+	import { LoaderCircle } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
-	import PageHeader from '#lib/components/common/page-header.svelte';
+	import SettingsPageHeader from '#lib/components/settings/SettingsPageHeader.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
-	import { Button } from '#lib/components/ui/button/index.ts';
 	import StorageProvidersCard from '#lib/components/settings/cards/StorageProvidersCard.svelte';
 	import PhotoRestoreProgress from '#lib/components/settings/storage-provider/backup/PhotoRestoreProgress.svelte';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { providerApi } from '#lib/services/provider-api.ts';
-	import { fetchLastSyncTime } from '#lib/utils/sync/sync-manager.ts';
+	import { fetchLastSyncTime } from '#lib/utils/sync/sync-loader.ts';
 	import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { routes } from '#lib/routes.ts';
 	import { supportsZipBackup } from '#lib/constants/providers.ts';
@@ -236,16 +235,6 @@
 
 	function handleRestoreComplete(result: RestoreResult) {
 		if (result.photos) photoRestore = result.photos;
-		const sum = (counts: Record<string, number>) =>
-			Object.values(counts).reduce((total, count) => total + count, 0);
-		if (result.imported && result.kept) {
-			const added = sum(result.imported);
-			appStore.showSuccess(
-				`Added ${added === 1 ? '1 record' : `${added} records`} from the backup. ${sum(result.kept)} already here or skipped.`
-			);
-		} else if (result.imported) {
-			appStore.showSuccess(`Successfully restored ${sum(result.imported)} records`);
-		}
 		settingsStore.load();
 		isInitialized = false;
 	}
@@ -256,25 +245,12 @@
 	<meta name="description" content="Connect your own storage for photos and backups" />
 </svelte:head>
 
-<div class="mx-auto w-full max-w-2xl lg:max-w-5xl">
-	<div class="mb-6">
-		<PageHeader
-			title="Backups and storage"
-			description="Your data lives in VROOM's database. Backups go to storage you own."
-		>
-			{#snippet back()}
-				<Button
-					variant="ghost"
-					size="icon-lg"
-					class="shrink-0"
-					aria-label="Back to Settings"
-					href={resolve(routes.settings)}
-				>
-					<ArrowLeft class="size-5" aria-hidden="true" />
-				</Button>
-			{/snippet}
-		</PageHeader>
-	</div>
+<div>
+	<SettingsPageHeader
+		title="Backups and storage"
+		description="Your data lives in VROOM's database. Backups go to storage you own."
+		parent={{ route: routes.settingsData, label: 'Your data' }}
+	/>
 
 	{#if authStore.user && !authStore.user.demo}
 		<PhotoRestoreProgress started={photoRestore} />
@@ -300,10 +276,10 @@
 		<p class="mt-6 text-sm text-muted-foreground">
 			Want a copy on your own computer?
 			<a
-				href="{resolve(routes.settings)}#settings-data"
-				class="font-semibold text-accent-ink underline-offset-4 hover:underline"
+				href="{resolve(routes.settingsData)}#export"
+				class="font-semibold text-foreground underline underline-offset-4"
 			>
-				Export all your data from Settings
+				Export everything in Your data
 			</a>
 		</p>
 	{/if}
@@ -317,7 +293,7 @@
 					onSync={handleBackupExecute}
 				/>
 			{/if}
-		{/await}
+		{:catch}{/await}
 	{/if}
 
 	{#if restoreDialog}
@@ -331,6 +307,6 @@
 					onClose={() => {}}
 				/>
 			{/if}
-		{/await}
+		{:catch}{/await}
 	{/if}
 </div>

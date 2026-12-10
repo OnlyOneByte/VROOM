@@ -22,7 +22,7 @@ export async function createInvitee(
 
   const n = ++inviteeCounter;
   const id = `${idPrefix}-${n}`;
-  const email = `${idPrefix}-${n}@test.com`;
+  const email = `${idPrefix}-${n}@test.invalid`;
   await db.insert(schema.users).values({ id, email, displayName: displayName ?? `Invitee ${n}` });
   await assignServerRole(db, id, 'member');
   const { cookie, request } = await requestAs(ctx, id);

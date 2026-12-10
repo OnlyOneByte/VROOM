@@ -8,6 +8,7 @@
 		TableRow
 	} from '#lib/components/ui/table/index.ts';
 	import { formatCurrency } from '#lib/utils/formatters.ts';
+	import { EDGE_FADE_CLASS, EDGE_FADE_RING, edgeFade } from '#lib/utils/edge-fade.ts';
 	import type { CarValue, CategoryMatrix, CrossHero } from './cross-overview';
 
 	interface Props {
@@ -41,8 +42,13 @@
 					class="grid grid-cols-[minmax(0,10rem)_minmax(4rem,1fr)_auto] items-center gap-3 text-sm"
 				>
 					<span class="break-words">{row.label}</span>
-					<span class="h-2.5 rounded-full bg-muted-foreground/15" aria-hidden="true">
+					<span
+						class="h-2.5 rounded-full bg-muted-foreground/15"
+						aria-hidden="true"
+						data-slot="bar-track"
+					>
 						<span
+							data-slot="bar-fill"
 							class="block h-full rounded-full"
 							style:width="{Math.max(2, row.share * 100)}%"
 							style:background-color={vehicleColors?.[row.vehicleId] ?? 'var(--chart-1)'}
@@ -87,46 +93,49 @@
 
 	{#if matrix.rows.length > 0}
 		<div class="space-y-2">
-			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-			<div
-				class="relative w-full overflow-x-auto rounded-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-				role="region"
-				aria-label="Where the money went, all time"
-				tabindex="0"
-			>
-				<table class="w-full caption-bottom text-sm {flush}">
-					<TableCaption
-						class="mt-0 mb-2 caption-top text-left text-base font-semibold text-foreground"
-					>
-						Where the money went, all time
-					</TableCaption>
-					<TableHeader>
-						<TableRow>
-							<TableHead scope="col">Category</TableHead>
-							{#each matrix.cars as car (car.vehicleId)}
-								<TableHead scope="col" class="text-right">{car.label}</TableHead>
-							{/each}
-						</TableRow>
-					</TableHeader>
-					<TableBody>
-						{#each matrix.rows as row (row.category)}
+			<div class="rounded-sm {EDGE_FADE_RING}">
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+				<div
+					class="relative w-full scroll-px-6 overflow-x-auto rounded-sm outline-none {EDGE_FADE_CLASS}"
+					use:edgeFade
+					role="region"
+					aria-label="Where the money went, all time"
+					tabindex="0"
+				>
+					<table class="w-full caption-bottom text-sm {flush}">
+						<TableCaption
+							class="mt-0 mb-2 caption-top text-left text-base font-semibold text-foreground"
+						>
+							Where the money went, all time
+						</TableCaption>
+						<TableHeader>
 							<TableRow>
-								<TableHead scope="row" class="font-normal">{row.label}</TableHead>
-								{#each row.amounts as amount, i (matrix.cars[i]?.vehicleId)}
-									<TableCell class="text-right tabular-nums">
-										{#if amount == null}
-											<span aria-hidden="true">—</span><span class="sr-only">
-												Not shared with you
-											</span>
-										{:else}
-											{whole(amount)}
-										{/if}
-									</TableCell>
+								<TableHead scope="col">Category</TableHead>
+								{#each matrix.cars as car (car.vehicleId)}
+									<TableHead scope="col" class="text-right">{car.label}</TableHead>
 								{/each}
 							</TableRow>
-						{/each}
-					</TableBody>
-				</table>
+						</TableHeader>
+						<TableBody>
+							{#each matrix.rows as row (row.category)}
+								<TableRow>
+									<TableHead scope="row" class="font-normal">{row.label}</TableHead>
+									{#each row.amounts as amount, i (matrix.cars[i]?.vehicleId)}
+										<TableCell class="text-right tabular-nums">
+											{#if amount == null}
+												<span aria-hidden="true">—</span><span class="sr-only">
+													Not shared with you
+												</span>
+											{:else}
+												{whole(amount)}
+											{/if}
+										</TableCell>
+									{/each}
+								</TableRow>
+							{/each}
+						</TableBody>
+					</table>
+				</div>
 			</div>
 			{#if matrix.more > 0}
 				<p class="text-sm text-muted-foreground">

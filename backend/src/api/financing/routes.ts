@@ -7,12 +7,13 @@ import { vehicleFinancing } from '../../db/schema';
 import { ForbiddenError, NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, type ResourceOf, vehicleParam } from '../../permissions/authorize';
-import { requestResolver } from '../../permissions/grants';
+import { carAtCheck, requestResolver } from '../../permissions/grants';
+import { schemaMessage } from '../../utils/coded-messages';
 import {
   boundedDollarsToCents,
   financingFromApi,
   financingWithBalanceToApi,
-  formatNumberForMessage,
+  minorUnitScale,
   parsedToMinor,
 } from '../../utils/money';
 import { isValidTimeZone } from '../../utils/time-zone';
@@ -23,8 +24,9 @@ import {
   WHOLE_DISTANCE_MESSAGE,
   zValidator,
 } from '../../utils/validation';
+import { currencyAtCheck } from '../settings/money-scale';
 import { deactivateFinancing } from './hooks';
-import { withComputedBalance } from './repository';
+import { INTEREST_METHODS, withComputedBalance } from './repository';
 
 const routes = new Hono();
 
@@ -32,7 +34,9 @@ const FINANCING_TYPES = ['loan', 'lease', 'own'] as const;
 const PAYMENT_FREQUENCIES = ['monthly', 'bi-weekly', 'weekly', 'custom'] as const;
 
 const fin = CONFIG.validation.financing;
-const MILEAGE_LIMIT_TOO_HIGH_MESSAGE = `Mileage limit must be ${formatNumberForMessage(MAX_ODOMETER_READING)} or less`;
+const MILEAGE_LIMIT_TOO_HIGH_MESSAGE = schemaMessage('MILEAGE_LIMIT_TOO_HIGH', {
+  max: MAX_ODOMETER_READING,
+});
 
 const paymentAmountSchema = boundedDollarsToCents(
   'Payment amount',
@@ -95,6 +99,8 @@ const baseFinancingSchema = createInsertSchema(vehicleFinancing, {
   excessMileageFee: boundedDollarsToCents('Excess mileage fee', fin.maxExcessMileageFee, (n) =>
     n.min(0)
   ).optional(),
+  interestMethod: z.enum(INTEREST_METHODS).optional(),
+  firstPaymentDate: dateInput.optional(),
 });
 
 const createFinancingSchema = baseFinancingSchema.omit({
@@ -102,6 +108,8 @@ const createFinancingSchema = baseFinancingSchema.omit({
   createdAt: true,
   updatedAt: true,
 });
+
+const vehicleFinancingBodySchema = createFinancingSchema.omit({ vehicleId: true });
 
 const timeZoneQuerySchema = z.object({
   timeZone: z.string().max(64).refine(isValidTimeZone, 'Unknown time zone').optional(),
@@ -127,6 +135,23 @@ async function financingOwner(financingId: string): Promise<string> {
 
 routes.use('*', requireAuth);
 routes.use('*', changeTracker);
+
+function replacementFields(financingData: z.infer<typeof vehicleFinancingBodySchema>) {
+  // update() skips undefined keys, so every reset field must be set to null explicitly.
+  return {
+    ...financingData,
+    apr: financingData.apr ?? null,
+    paymentDayOfMonth: financingData.paymentDayOfMonth ?? null,
+    paymentDayOfWeek: financingData.paymentDayOfWeek ?? null,
+    residualValue: financingData.residualValue ?? null,
+    mileageLimit: financingData.mileageLimit ?? null,
+    excessMileageFee: financingData.excessMileageFee ?? null,
+    interestMethod: financingData.interestMethod ?? 'monthly',
+    firstPaymentDate: financingData.firstPaymentDate ?? null,
+    isActive: true,
+    endDate: null,
+  };
+}
 
 async function enrichWithBalance(
   financing: NonNullable<Awaited<ReturnType<AppContext['repos']['financing']['findByVehicleId']>>>,
@@ -168,46 +193,52 @@ routes.get(
 routes.post(
   '/vehicles/:vehicleId/financing',
   zValidator('param', commonSchemas.vehicleIdParam),
-  zValidator('json', createFinancingSchema.omit({ vehicleId: true })),
+  zValidator('json', vehicleFinancingBodySchema),
   authorize(vehicleParam('vehicleId')),
   async (c) => {
     const { vehicleId } = c.req.valid('param');
-    const vehicle = await repos().vehicles.findById(vehicleId);
+    const vehicle =
+      carAtCheck(c, vehicleId)?.vehicle ?? (await repos().vehicles.findById(vehicleId));
     if (!vehicle) throw new NotFoundError('Vehicle');
-    const scale = await repos().preferences.moneyScale(vehicle.userId);
+    const ownerId = vehicle.userId;
+    const currency = currencyAtCheck(c, ownerId, vehicleId);
+    const scale = currency
+      ? minorUnitScale(currency)
+      : await repos().preferences.moneyScale(ownerId);
     const financingData = financingFromApi(c.req.valid('json'), scale);
 
     const existingFinancing = await repos().financing.findByVehicleId(vehicleId);
 
     if (existingFinancing) {
-      // update() skips undefined keys, so every reset field must be set to null explicitly.
-      const updatedFinancing = await repos().preferences.writeAtScale(vehicle.userId, scale, () =>
-        repos().financing.update(existingFinancing.id, {
-          ...financingData,
-          apr: financingData.apr ?? null,
-          paymentDayOfMonth: financingData.paymentDayOfMonth ?? null,
-          paymentDayOfWeek: financingData.paymentDayOfWeek ?? null,
-          residualValue: financingData.residualValue ?? null,
-          mileageLimit: financingData.mileageLimit ?? null,
-          excessMileageFee: financingData.excessMileageFee ?? null,
-          isActive: true,
-          endDate: null,
-        })
-      );
+      const reset = replacementFields(financingData);
+      const updatedFinancing =
+        (currency &&
+          (await repos().financing.updateIfCurrency(
+            existingFinancing.id,
+            reset,
+            ownerId,
+            currency
+          ))) ||
+        (await repos().preferences.writeAtScale(ownerId, scale, () =>
+          repos().financing.update(existingFinancing.id, reset)
+        ));
       return c.json({
         success: true,
-        data: await financingRowToApi(updatedFinancing),
+        data: financingWithBalanceToApi(updatedFinancing, scale),
         message: 'Financing updated successfully',
       });
     }
 
-    const createdFinancing = await repos().preferences.writeAtScale(vehicle.userId, scale, () =>
-      repos().financing.create({ ...financingData, vehicleId })
-    );
+    const values = { ...financingData, vehicleId };
+    const createdFinancing =
+      (currency && (await repos().financing.createIfCurrency(values, ownerId, currency))) ||
+      (await repos().preferences.writeAtScale(ownerId, scale, () =>
+        repos().financing.create(values)
+      ));
     return c.json(
       {
         success: true,
-        data: await financingRowToApi(createdFinancing),
+        data: financingWithBalanceToApi(createdFinancing, scale),
         message: 'Financing created successfully',
       },
       201
@@ -300,7 +331,10 @@ routes.delete(
 
     await deactivateFinancing(financingId, await financingOwner(financingId));
 
-    return c.json({ success: true, message: 'Financing marked as completed successfully' });
+    return c.json({
+      success: true,
+      message: 'Financing marked as completed successfully',
+    });
   }
 );
 

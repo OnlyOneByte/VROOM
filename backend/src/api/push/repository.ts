@@ -79,6 +79,22 @@ export class PushSubscriptionRepository extends BaseRepository<
     }
   }
 
+  async findByUsers(userIds: readonly string[]): Promise<PushSubscription[]> {
+    if (userIds.length === 0) return [];
+    try {
+      return await this.db
+        .select()
+        .from(pushSubscriptions)
+        .where(inArray(pushSubscriptions.userId, [...userIds]));
+    } catch (error) {
+      logger.error('Failed to find push subscriptions', {
+        userIds,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw new DatabaseError('Failed to find push subscriptions', error);
+    }
+  }
+
   async deleteByEndpoint(userId: string, endpoint: string): Promise<boolean> {
     const result = await this.db
       .delete(pushSubscriptions)

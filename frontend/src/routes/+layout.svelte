@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, type Component } from 'svelte';
-	import { page } from '$app/state';
+	import { page, updated } from '$app/state';
+	import { afterNavigate, beforeNavigate } from '$app/navigation';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { handleRouteProtection, isPublicRoute } from '#lib/utils/auth.js';
@@ -12,6 +13,7 @@
 	import PWAInstallPrompt from '#lib/components/layout/PWAInstallPrompt.svelte';
 	import { NOTIFICATION_LIMITS } from '#lib/constants/limits.ts';
 	import { syncConflicts } from '#lib/utils/sync/sync-state.svelte.ts';
+	import { promptNewVersion } from '#lib/utils/sync/sync-loader.ts';
 	import { pwaInfo } from 'virtual:pwa-info';
 	import '../app.css';
 	// Theme overrides must load after app.css, or non-default themes flash the default palette.
@@ -20,9 +22,6 @@
 
 	import { LoaderCircle } from '@lucide/svelte';
 
-	import { reminderApi } from '#lib/services/reminder-api.ts';
-	import { userTimeZone } from '#lib/services/analytics-api.ts';
-	import { maybeTriggerRecurringExpenses } from '#lib/utils/reminder-helpers.ts';
 	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import { themeStore } from '#lib/stores/theme.svelte.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
@@ -30,9 +29,33 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { resolve } from '$app/paths';
-	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { logLoadFailure, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 
 	let { children } = $props();
+
+	let backTarget: { x: number; y: number } | null = null;
+	let stopScrollChase: (() => void) | undefined;
+	let navigations = 0;
+	beforeNavigate(navigation => {
+		navigations++;
+		stopScrollChase?.();
+		backTarget = navigation.type === 'popstate' ? (navigation.to?.scroll ?? null) : null;
+	});
+	afterNavigate(navigation => {
+		const current = ++navigations;
+		stopScrollChase?.();
+		const target = backTarget;
+		backTarget = null;
+		if (navigation.type !== 'popstate' || !target || target.y <= window.scrollY + 1) return;
+		const startY = window.scrollY;
+		void import('#lib/utils/scroll-restore.ts').then(
+			({ chaseScroll }) => {
+				if (current !== navigations || window.scrollY > startY + 1) return;
+				stopScrollChase = chaseScroll(target);
+			},
+			() => {}
+		);
+	});
 
 	let signingOutWaiting = $state(false);
 
@@ -64,6 +87,15 @@
 		const userId = authState.user?.id;
 		if (!userId || recurringTriggeredFor === userId) return;
 		recurringTriggeredFor = userId;
+		const modules = await Promise.all([
+			import('#lib/utils/reminder-helpers.ts'),
+			import('#lib/services/reminder-api.ts')
+		]).catch(error => {
+			logLoadFailure(error, "Couldn't load the recurring-expense check");
+			return null;
+		});
+		if (!modules) return;
+		const [{ maybeTriggerRecurringExpenses }, { reminderApi }] = modules;
 		await maybeTriggerRecurringExpenses({
 			isAuthed: authState.isAuthenticated,
 			isOnline: onlineStatus.current,
@@ -77,12 +109,21 @@
 	const shownNotifications = new Set<string>();
 
 	let SyncConflictResolver = $state<Component | null>(null);
+	let ActiveTripHost =
+		$state<(typeof import('#lib/active-trip/ActiveTripHost.svelte'))['default']>();
+	let tripBannerShown = $state(false);
 	let Toaster = $state<(typeof import('#lib/components/ui/sonner/index.ts'))['Toaster']>();
 
 	let webManifestLink = $derived(pwaInfo ? pwaInfo.webManifest.linkTag : '');
 
 	onMount(() => {
-		const timeZoneTimer = setTimeout(userTimeZone);
+		const timeZoneTimer = setTimeout(() => {
+			import('#lib/utils/scroll-restore.ts').catch(() => {});
+			import('#lib/services/analytics-api.ts').then(
+				module => module.userTimeZone(),
+				() => {}
+			);
+		});
 		return () => clearTimeout(timeZoneTimer);
 	});
 
@@ -105,6 +146,9 @@
 				await import('virtual:pwa-register');
 			pwaRegister.registerSW({
 				immediate: true,
+				onNeedReload() {
+					void updated.check();
+				},
 				onRegistered(r: ServiceWorkerRegistration | undefined) {
 					if (import.meta.env.DEV) console.log('SW Registered:', r);
 				},
@@ -129,6 +173,7 @@
 		mainEl?.focus();
 	}
 	let isAuthPage = $derived(currentPath.startsWith('/auth'));
+	let isSetupPage = $derived(currentPath === routes.setup);
 	let isHomePage = $derived(currentPath === '/');
 	let mayBeSignedIn = $state(true);
 	let showSplash = $derived(
@@ -141,6 +186,23 @@
 			loadUserSettings();
 			maybeTriggerRecurring();
 		}
+	});
+
+	$effect(() => {
+		if (updated.current) promptNewVersion();
+	});
+
+	$effect(() => {
+		if (ActiveTripHost || !showNavigation || !authState.user || authState.user.demo) return;
+		const timer = setTimeout(() => {
+			import('#lib/active-trip/host.ts')
+				.then(module => module.loadHost())
+				.then(
+					module => (ActiveTripHost = module.default),
+					error => logLoadFailure(error, "Couldn't load the trip in progress")
+				);
+		});
+		return () => clearTimeout(timer);
 	});
 
 	$effect(() => {
@@ -181,7 +243,8 @@
 					action: undefined
 				}),
 				...(notification.description && { description: notification.description }),
-				...(notification.action && { action: notification.action })
+				...(notification.action && { action: notification.action }),
+				...(notification.secondaryAction && { cancel: notification.secondaryAction })
 			};
 
 			const toastFn = {
@@ -245,7 +308,7 @@
 			</div>
 		{/await}
 	</main>
-{:else if isAuthPage || isHomePage}
+{:else if isAuthPage || isHomePage || isSetupPage}
 	<main class="min-h-screen bg-background">
 		{@render children?.()}
 	</main>
@@ -262,7 +325,7 @@
 		{#if authStore.user?.demo}
 			{#await import('#lib/components/layout/DemoBanner.svelte') then { default: DemoBanner }}
 				<DemoBanner />
-			{/await}
+			{:catch}{/await}
 		{/if}
 
 		<main
@@ -272,10 +335,20 @@
 			class={cn(
 				'outline-none',
 				!isFormRoute(currentPath) &&
-					'pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-0 short:pb-0'
+					'pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-0 short:pb-0',
+				tripBannerShown && 'max-lg:pb-[calc(12rem+env(safe-area-inset-bottom))] short:pb-0'
 			)}
 		>
 			<div class="px-4 sm:px-6 lg:px-10 py-6">
+				{#if ActiveTripHost && authState.user && !authState.user.demo}
+					<div class="mx-auto max-w-5xl">
+						<ActiveTripHost
+							owner={authState.user.id}
+							formRoute={isFormRoute(currentPath)}
+							onShown={shown => (tripBannerShown = shown)}
+						/>
+					</div>
+				{/if}
 				{@render children?.()}
 			</div>
 		</main>

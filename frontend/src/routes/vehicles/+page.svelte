@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { Plus } from '@lucide/svelte';
+	import { ChevronRight, Plus } from '@lucide/svelte';
 	import { routes, paramRoutes } from '#lib/routes.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
@@ -13,18 +14,26 @@
 	import { combinePeriodSpend, PERIOD_PHRASES } from '#lib/components/dashboard/dashboard-data.ts';
 	import { loadPeriodSpend, type PeriodData } from '#lib/components/dashboard/period-spend.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
+	import { warmVehiclePages } from '#lib/utils/warm-vehicle-pages.ts';
 	import { shareApi } from '#lib/services/share-api.ts';
 	import { pendingInvitations } from '#lib/utils/share-helpers.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { buildVehicleColorMap } from '#lib/utils/chart-colors.ts';
-	import { formatCurrency, formatNumber } from '#lib/utils/formatters.ts';
+	import { formatCurrency, formatDate, formatNumber } from '#lib/utils/formatters.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
-	import { resolveCurrentOdometer } from '#lib/utils/financing-calculations.ts';
+	import { resolveCurrentOdometer } from '#lib/utils/current-odometer.ts';
+	import { getVehicleDisplayName, getVehicleMetaName } from '#lib/utils/vehicle-helpers.ts';
 	import { latest } from '#lib/utils/latest-request.ts';
 	import type { ReceivedShare, Vehicle } from '#lib/types/index.ts';
 
 	let vehicles = $state<Vehicle[]>([]);
+	let archivedOpen = $state(false);
+	snapshot({
+		id: 'garage-archived',
+		capture: () => archivedOpen,
+		restore: wasOpen => (archivedOpen = wasOpen)
+	});
 	let periodData = $state<PeriodData>({ summaries: [], perDistance: null });
 	let odometers = $state(new Map<string, number>());
 	let invitations = $state<ReceivedShare[]>([]);
@@ -32,8 +41,10 @@
 	let isLoading = $state(true);
 	let loadError = $state<string | null>(null);
 
-	let owned = $derived(vehicles.filter(v => !v.sharedAccess));
-	let shared = $derived(vehicles.filter(v => v.sharedAccess));
+	let owned = $derived(vehicles.filter(v => !v.sharedAccess && !v.archivedAt));
+	let shared = $derived(vehicles.filter(v => v.sharedAccess && !v.archivedAt));
+	let archived = $derived(vehicles.filter(v => v.archivedAt));
+	let hasOwnArchived = $derived(archived.some(v => !v.sharedAccess));
 	let spend = $derived(combinePeriodSpend(periodData.summaries));
 	let perDistance = $derived(
 		new Map(
@@ -44,8 +55,11 @@
 	let distanceLabel = $derived(
 		getDistanceUnitLabel(settingsStore.unitPreferences.distanceUnit, true)
 	);
-	let title = $derived(
-		isLoading || loadError ? 'Garage' : `${owned.length} vehicle${owned.length === 1 ? '' : 's'}`
+	let perUnitWord = $derived(
+		settingsStore.unitPreferences.distanceUnit === 'kilometers' ? 'km' : 'mile'
+	);
+	let countLine = $derived(
+		isLoading || loadError ? '' : `${owned.length} vehicle${owned.length === 1 ? '' : 's'} · `
 	);
 
 	async function fetchInvitations() {
@@ -89,17 +103,19 @@
 		isLoading = true;
 		loadError = null;
 		try {
-			const list = await vehicleApi.getVehicles({ includeShared: true });
+			const list = await vehicleApi.getVehicles({ includeShared: true, includeArchived: true });
+			const live = list.filter(v => !v.archivedAt);
 			const [data] = await Promise.all([
 				loadPeriodSpend(
 					'30d',
-					list.filter(v => v.sharedAccess)
+					live.filter(v => v.sharedAccess)
 				),
 				fetchInvitations()
 			]);
 			vehicles = list;
+			warmVehiclePages(list);
 			periodData = data;
-			void loadOdometers(list);
+			void loadOdometers(live);
 		} catch (error) {
 			loadError = userFacingErrorMessage(error);
 		} finally {
@@ -119,10 +135,23 @@
 	function meta(v: Vehicle): string {
 		const odometer = odometers.get(v.id);
 		return [
-			v.nickname ? `${v.year} ${v.make} ${v.model}` : null,
+			getVehicleMetaName(v),
 			v.vehicleType === 'electric' ? 'electric' : null,
 			v.licensePlate || null,
 			odometer !== undefined ? `${formatNumber(odometer, 0)} ${odometerUnit(v)}` : null,
+			v.sharedAccess ? `Shared by ${v.sharedAccess.sharedBy}` : null
+		]
+			.filter(Boolean)
+			.join(' · ');
+	}
+
+	function archivedMeta(v: Vehicle): string {
+		const when = v.soldAt
+			? `Sold ${formatDate(v.soldAt)}`
+			: `Archived ${formatDate(v.archivedAt ?? '')}`;
+		return [
+			getVehicleMetaName(v),
+			when,
 			v.sharedAccess ? `Shared by ${v.sharedAccess.sharedBy}` : null
 		]
 			.filter(Boolean)
@@ -150,9 +179,9 @@
 		<div class="min-w-0 flex-1">
 			<a
 				href={resolve(paramRoutes.vehicle, { id: v.id })}
-				class="block rounded-sm font-(family-name:--font-fig) text-[30px] leading-none font-bold uppercase break-words outline-none after:absolute after:inset-0 after:content-[''] focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				class="block rounded-sm text-lg font-semibold break-words outline-none after:absolute after:inset-0 after:content-[''] focus-visible:ring-[3px] focus-visible:ring-ring/50"
 			>
-				{v.nickname || `${v.year} ${v.make} ${v.model}`}
+				{getVehicleDisplayName(v)}
 			</a>
 			<p class="mt-1 text-sm text-muted-foreground">{meta(v)}</p>
 		</div>
@@ -175,8 +204,9 @@
 
 <div class="mx-auto max-w-5xl space-y-6">
 	<PageHeader
-		{title}
-		description="Running costs over the last 30 days. Open a car for its all-in cost per mile."
+		variant="display"
+		title="Garage"
+		description="{countLine}Running costs over the last 30 days. Open a car for its all-in cost per {perUnitWord}."
 	>
 		{#snippet actions()}
 			{#if !isLoading && !loadError && owned.length > 0}
@@ -201,7 +231,9 @@
 	{:else}
 		{#if owned.length === 0}
 			<NoVehiclesEmptyState
-				description="Add your first vehicle to see what it costs to run, a mile at a time."
+				description={hasOwnArchived
+					? 'Every vehicle you own is archived. Add the one you drive now to see what it costs to run.'
+					: 'Add your first vehicle to see what it costs to run, a mile at a time.'}
 			/>
 		{:else}
 			<ul class="divide-y divide-border border-b border-border" aria-label="Your vehicles">
@@ -234,5 +266,32 @@
 				<p class="text-sm text-muted-foreground">No one has shared a vehicle with you yet.</p>
 			{/if}
 		</section>
+
+		{#if archived.length > 0}
+			<details class="group" data-testid="garage-archived" bind:open={archivedOpen}>
+				<summary
+					class="flex h-10 cursor-pointer list-none items-center gap-2 rounded-md font-semibold outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"
+				>
+					<ChevronRight
+						class="h-4 w-4 motion-safe:transition-transform motion-safe:duration-200 group-open:rotate-90"
+						aria-hidden="true"
+					/>
+					<h2>Archived ({archived.length})</h2>
+				</summary>
+				<ul class="divide-y divide-border" aria-label="Archived vehicles">
+					{#each archived as v (v.id)}
+						<li class="relative py-3" data-testid="garage-archived-row">
+							<a
+								href={resolve(paramRoutes.vehicle, { id: v.id })}
+								class="block rounded-sm text-sm font-medium break-words outline-none after:absolute after:inset-0 after:content-[''] focus-visible:ring-[3px] focus-visible:ring-ring/50"
+							>
+								{getVehicleDisplayName(v)}
+							</a>
+							<p class="mt-1 text-xs text-muted-foreground">{archivedMeta(v)}</p>
+						</li>
+					{/each}
+				</ul>
+			</details>
+		{/if}
 	{/if}
 </div>

@@ -8,8 +8,9 @@ import { latest } from '#lib/utils/latest-request.ts';
 import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
 import { hasMileageEntry, validateExpenseField } from '../expense-form-validation';
 import { calculateMileageEfficiency } from './mileage-efficiency';
+import { loadLastFuelExpense, previousFillDay } from './expense-form-loaders';
 import { createEmptyFormData, type ExpenseFormData } from './expense-form-data';
-import { readQuickAddMemory } from './quick-add-memory';
+import { lastLoggedCategory, readQuickAddMemory } from './quick-add-memory';
 import {
 	disableSplit,
 	enableSplit,
@@ -28,6 +29,7 @@ export interface ExpenseFormContext {
 
 export class ExpenseFormState {
 	readonly ctx: ExpenseFormContext;
+	openedAt = Date.now();
 
 	formData = $state<ExpenseFormData>(createEmptyFormData());
 	isLoading = $state(false);
@@ -37,15 +39,21 @@ export class ExpenseFormState {
 	vehicles = $state<Vehicle[]>([]);
 	vehiclesError = $state<string | null>(null);
 	expenseError = $state<string | null>(null);
+	expenseNeedsConnection = $state(false);
 	vehicleError = $state<string | null>(null);
 	historyCheckDeferred = $state(false);
 	errors = $state<ExpenseFormErrors>({});
 	submitError = $state<string | null>(null);
 	touched = $state<Record<string, boolean>>({});
 	originalExpense = $state<Expense | null>(null);
+	groupLegs = $state<Expense[]>([]);
 	paidByDriverId = $state<string | null | undefined>(undefined);
 	vehicle = $state<Vehicle | null>(null);
 	lastFuelExpense = $state<Expense | null>(null);
+	lastFuelDate = $state<string | null>(null);
+	noEarlierFill = $state(false);
+	previousFillLoading = $state(false);
+	lastFuelVehicleId: string | null = null;
 	allVehicleExpenses = $state<Expense[]>([]);
 	showMpgCalculation = $state(false);
 	calculatedMpg = $state<number | null>(null);
@@ -120,8 +128,11 @@ export class ExpenseFormState {
 	);
 	showVolumeField = $derived(this.showFuelFields && !isElectricFuelType(this.formData.fuelType));
 	showChargeField = $derived(this.showFuelFields && isElectricFuelType(this.formData.fuelType));
+	ownedVehicles = $derived(this.vehicles.filter(v => !v.sharedAccess));
 	hasSplitVehicles = $derived(
-		(!this.isEditMode || this.isGroupEditMode) && this.vehicles.length >= 2
+		(!this.isEditMode || this.isGroupEditMode) &&
+			this.ownedVehicles.length >= 2 &&
+			!this.vehicles.find(v => v.id === this.formData.vehicleId)?.sharedAccess
 	);
 	canSplit = $derived(this.hasSplitVehicles && !this.showFuelFields && !this.queuedExpense);
 	showFuelSplitHint = $derived(this.hasSplitVehicles && this.showFuelFields && !this.isSplit);
@@ -206,7 +217,9 @@ export class ExpenseFormState {
 	applyRememberedCategory = () => {
 		if (this.isEditMode || this.queuedExpense || this.isSplit) return;
 		if (this.formData.category && !this.categoryFromMemory) return;
-		const remembered = readQuickAddMemory().categoryByVehicle[this.formData.vehicleId];
+		const remembered =
+			readQuickAddMemory().categoryByVehicle[this.formData.vehicleId] ??
+			lastLoggedCategory(this.formData.vehicleId);
 		if (!remembered || remembered === this.formData.category) return;
 		this.applyCategory(remembered);
 		this.categoryFromMemory = true;
@@ -214,13 +227,40 @@ export class ExpenseFormState {
 
 	private applyCategory(categoryValue: string) {
 		this.formData.category = categoryValue;
+		this.refreshPreviousFill();
 
 		if (categoryValue === 'fuel' && this.isSplit && !this.isGroupEditMode) {
 			this.handleSplitToggle(false);
 		}
 	}
 
+	refreshMileageError = ({ clearOnly = false } = {}) => {
+		if (!this.touched['mileage'] && !this.errors['mileage']) return;
+		const error = validateExpenseField('mileage', this.validationContext());
+		if (clearOnly && error) return;
+		if (error === (this.errors['mileage'] ?? null)) return;
+		const { mileage: _stale, ...rest } = this.errors;
+		this.errors = error ? { ...rest, mileage: error } : rest;
+	};
+
+	setDate = (value: string | undefined) => {
+		this.formData.date = value ?? '';
+		this.handleBlur('date');
+		this.refreshPreviousFill();
+	};
+
+	private refreshPreviousFill() {
+		if (!this.showFuelFields || !this.formData.vehicleId) return;
+		if (this.lastFuelDate === null || this.lastFuelDate === previousFillDay(this)) return;
+		void loadLastFuelExpense(this);
+	}
+
 	handleMileageChange = () => {
+		this.refreshMileageError({ clearOnly: true });
+		this.updateEfficiency();
+	};
+
+	updateEfficiency = () => {
 		const result = calculateMileageEfficiency({
 			category: this.formData.category,
 			mileage: this.formData.mileage,
@@ -231,7 +271,10 @@ export class ExpenseFormState {
 			distanceUnit: this.effectiveDistanceUnit,
 			volumeUnit: this.effectiveVolumeUnit
 		});
-		if (!result) return;
+		if (!result) {
+			if (!this.lastFuelExpense?.mileage) this.showMpgCalculation = false;
+			return;
+		}
 		this.calculatedMpg = result.calculatedMpg;
 		this.calculatedEfficiency = result.calculatedEfficiency;
 		this.showMpgCalculation = result.showMpgCalculation;

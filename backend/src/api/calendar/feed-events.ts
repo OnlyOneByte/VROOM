@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, isNotNull } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { appContext } from '../../app-context';
 import { firstRow } from '../../db/first-row';
 import {
@@ -13,8 +13,9 @@ import {
   vehicleFinancing,
   vehicles,
 } from '../../db/schema';
-import { currencyFormatOptions, minorUnitScale } from '../../utils/money';
+import { formatMoneyIn, localeOrDefault } from '../../utils/money';
 import { calendarDayIn, isValidTimeZone } from '../../utils/time-zone';
+import { notPausedByArchive } from '../reminders/repository';
 import {
   advanceReminderDueDate,
   computeNextDueDate,
@@ -34,6 +35,7 @@ interface FeedContext {
   timeZone: string;
   stepsLeft: { count: number };
   vehicleNames: Map<string, string>;
+  archived: Set<string>;
   money: (cents: number) => string;
   day: (date: Date) => string;
   today: Date;
@@ -83,7 +85,8 @@ async function reminderEvents(ctx: FeedContext): Promise<CalendarEvent[]> {
       and(
         eq(reminders.userId, ctx.userId),
         eq(reminders.isActive, true),
-        isNotNull(reminders.nextDueDate)
+        isNotNull(reminders.nextDueDate),
+        notPausedByArchive
       )
     )
     .orderBy(reminders.id);
@@ -179,8 +182,10 @@ async function insuranceEvents(ctx: FeedContext): Promise<CalendarEvent[]> {
       .where(inArray(insuranceTermVehicles.termId, termIds));
     for (const l of links) covered.set(l.termId, [...(covered.get(l.termId) ?? []), l.vehicleId]);
   }
+  const onlyArchived = (ids: string[]) => ids.length > 0 && ids.every((id) => ctx.archived.has(id));
   return rows
     .filter((r) => ctx.day(r.term.endDate) < isoDay(ctx.horizon))
+    .filter((r) => !onlyArchived(covered.get(r.term.id) ?? []))
     .map(({ term, company }) => {
       const date = ctx.day(term.endDate);
       return {
@@ -244,7 +249,13 @@ async function loanEvents(ctx: FeedContext): Promise<CalendarEvent[]> {
     .asyncDb.select({ loan: vehicleFinancing })
     .from(vehicleFinancing)
     .innerJoin(vehicles, eq(vehicleFinancing.vehicleId, vehicles.id))
-    .where(and(eq(vehicles.userId, ctx.userId), eq(vehicleFinancing.isActive, true)));
+    .where(
+      and(
+        eq(vehicles.userId, ctx.userId),
+        eq(vehicleFinancing.isActive, true),
+        isNull(vehicles.archivedAt)
+      )
+    );
   return rows.flatMap(({ loan }) =>
     paymentDates(
       {
@@ -280,6 +291,7 @@ export async function buildFeedEvents(
       nickname: vehicles.nickname,
       make: vehicles.make,
       model: vehicles.model,
+      archivedAt: vehicles.archivedAt,
     })
     .from(vehicles)
     .where(eq(vehicles.userId, userId));
@@ -289,7 +301,7 @@ export async function buildFeedEvents(
     .where(eq(userPreferences.userId, userId))
     .then(firstRow);
   const currency = prefs?.currency ?? 'USD';
-  const formatter = new Intl.NumberFormat('en-US', currencyFormatOptions(currency));
+  const locale = localeOrDefault(options.locale);
   const timeZone = options.timeZone && isValidTimeZone(options.timeZone) ? options.timeZone : null;
   const day = (date: Date) => (timeZone ? calendarDayIn(date, timeZone) : isoDay(date));
   const today = new Date(`${day(now)}T00:00:00Z`);
@@ -299,7 +311,8 @@ export async function buildFeedEvents(
     timeZone: timeZone ?? 'UTC',
     stepsLeft: { count: MAX_SCHEDULE_STEPS_PER_FEED },
     vehicleNames: new Map(owned.map((v) => [v.id, v.nickname || `${v.make} ${v.model}`])),
-    money: (minor) => formatter.format(minor / minorUnitScale(currency)),
+    archived: new Set(owned.filter((v) => v.archivedAt != null).map((v) => v.id)),
+    money: (minor) => formatMoneyIn(locale, minor, currency),
     day,
     today,
     horizon: new Date(today.getTime() + HORIZON_DAYS * DAY_MS),

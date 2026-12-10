@@ -6,10 +6,10 @@ import { CONFIG } from '../../config';
 import type { AsyncHandle, AsyncTransaction } from '../../db/async-sqlite';
 import { firstRow } from '../../db/first-row';
 import {
+  type NewVehicleShare,
   permissionOverrides,
   roleAssignments,
   rolePermissions,
-  users,
   type VehicleShare,
   vehicleShares,
   vehicles,
@@ -25,13 +25,21 @@ import {
 } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { rateLimiter } from '../../middleware/rate-limit';
-import { authorize, ownAccount, type ResourceOf, vehicleParam } from '../../permissions/authorize';
 import {
+  authorize,
+  deferrable,
+  ownAccount,
+  type ResourceOf,
+  vehicleParam,
+} from '../../permissions/authorize';
+import {
+  carAtCheck,
   changeShareRole,
   endVehicleMembership,
   FINANCIAL_READS,
   grantShareRole,
   loadResolver,
+  memberAccessFor,
   refuseOverManager,
   refuseUnheld,
   requestResolver,
@@ -39,11 +47,12 @@ import {
   SHARE_LEVELS,
   setShownFinancials,
   shareRoleId,
-  vehicleRolesGrant,
 } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
 import { ROLE_TEMPLATES } from '../../permissions/roles';
 import { commonSchemas, zValidator } from '../../utils/validation';
+import { ARCHIVED_CAR_MESSAGE } from '../../utils/vehicle-access';
+import { isReservedAccount } from '../auth/demo-account';
 import { carShareEnabled, ensureMemberDriver } from '../drivers/repository';
 import {
   listShareNotifications,
@@ -51,15 +60,16 @@ import {
   type PendingPush,
   recordShareEvent,
   sendPushes,
+  settleInvitationNotices,
 } from './notifications';
 import {
   ACTIVE_SHARE_STATUSES,
-  findInviteeId,
   type GrantedShare,
   inviteExpiry,
   isActiveShareStatus,
   isExpiredInvite,
   type ReceivedShare,
+  type SharesWithUsage,
   toOwnerView,
 } from './repository';
 
@@ -77,8 +87,7 @@ const inviteLimiter = rateLimiter({
   keyGenerator: (c) => `share-invites:${c.get('user').id}`,
 });
 
-async function refuseOverOpenInvites(vehicleId: string): Promise<void> {
-  const open = await repos().vehicleShares.countOpenInvites(vehicleId);
+function refuseOverOpenInvites(open: number): void {
   if (open >= CONFIG.sharing.openInvitesPerVehicle) {
     throw new OpenInvitesFullError(
       `This vehicle already has ${open} open invitations. Cancel one, or wait until one is answered or expires.`
@@ -125,29 +134,45 @@ function transitionShare(
   });
 }
 
+async function recordInvite(
+  tx: AsyncTransaction,
+  share: VehicleShare,
+  pushes: PendingPush[]
+): Promise<void> {
+  if (!share.sharedWithId) return;
+  pushes.push(
+    await recordShareEvent(tx, {
+      userId: share.sharedWithId,
+      vehicleId: share.vehicleId,
+      kind: 'invited',
+      personId: share.ownerId,
+      level: share.level,
+    })
+  );
+}
+
 function renewInvite(
   id: string,
   change: { level?: string; financialsShownBy?: string | null },
+  pushes: PendingPush[],
   check?: Transition['check']
 ): Promise<VehicleShare> {
   return transitionShare(
     id,
     ['pending'],
     { ...change, expiresAt: inviteExpiry() },
-    { check, afterwards: async () => {} }
+    { check, afterwards: (tx, _before, after) => recordInvite(tx, after, pushes) }
   );
 }
 
-async function notifyInvitee(share: VehicleShare): Promise<void> {
-  if (!share.sharedWithId) return;
-  const push = await recordShareEvent(appContext().asyncDb, {
-    userId: share.sharedWithId,
-    vehicleId: share.vehicleId,
-    kind: 'invited',
-    personId: share.ownerId,
-    level: share.level,
+function createInvite(values: NewVehicleShare, pushes: PendingPush[]): Promise<VehicleShare> {
+  if (!values.sharedWithId) return repos().vehicleShares.create(values);
+  return appContext().asyncDb.transaction(async (tx) => {
+    const [row] = await tx.insert(vehicleShares).values(values).returning();
+    if (!row) throw new Error('Invitation insert returned no row');
+    await recordInvite(tx, row, pushes);
+    return row;
   });
-  sendPushes([push]);
 }
 
 const inviteSchema = z.object({
@@ -159,10 +184,13 @@ const inviteSchema = z.object({
 
 const levelSchema = z.object({ level: z.enum(LEVELS) });
 
-const fromInviteVehicle: ResourceOf = (c) => ({
-  kind: 'vehicle',
-  vehicleId: (c.req.valid('json' as never) as { vehicleId: string }).vehicleId,
-});
+const fromInviteVehicle: ResourceOf = deferrable(
+  (c) => ({
+    kind: 'vehicle',
+    vehicleId: (c.req.valid('json' as never) as { vehicleId: string }).vehicleId,
+  }),
+  (c) => [(c.req.valid('json' as never) as { vehicleId: string }).vehicleId]
+);
 
 const fromShare: ResourceOf = async (c) => {
   const share = await repos().vehicleShares.findById(c.req.param('id') ?? '');
@@ -211,7 +239,11 @@ async function stillShowsFinancials(
 
 function refuseUnheldLevel(c: Context, vehicleId: string, level: string): void {
   const granted = ROLE_TEMPLATES.find((template) => template.key === level)?.permissions ?? [];
-  refuseUnheld(granted, holdsOn(c, vehicleId));
+  const holds = holdsOn(c, vehicleId);
+  if (c.get('resolver')?.archivedOf(vehicleId) && !granted.every(holds)) {
+    throw new ValidationError(ARCHIVED_CAR_MESSAGE);
+  }
+  refuseUnheld(granted, holds);
 }
 
 async function refuseOverSharee(
@@ -279,27 +311,27 @@ async function refuseOverSharee(
 
 routes.post(
   '/',
-  inviteLimiter,
   zValidator('json', inviteSchema),
   authorize(fromInviteVehicle),
+  inviteLimiter,
   async (c) => {
     const user = c.get('user');
     const { vehicleId, level } = c.req.valid('json');
     const email = c.req.valid('json').email.trim().toLowerCase();
 
-    const vehicle = await repos().vehicles.findById(vehicleId);
+    const vehicle =
+      carAtCheck(c, vehicleId)?.vehicle ?? (await repos().vehicles.findById(vehicleId));
     if (!vehicle) throw new NotFoundError('Vehicle');
-    const owner = await appContext()
-      .asyncDb.select({ email: users.email })
-      .from(users)
-      .where(eq(users.id, vehicle.userId))
-      .then(firstRow);
+    const invite = await repos().vehicleShares.inviteContext(vehicleId, vehicle.userId, email);
 
     if (email === user.email.toLowerCase()) {
       throw new ValidationError('You cannot share a vehicle with yourself');
     }
-    if (email === owner?.email.toLowerCase()) {
+    if (email === invite.ownerEmail?.toLowerCase()) {
       throw new ValidationError('The owner already has access to this vehicle');
+    }
+    if (isReservedAccount(email, invite.inviteeId)) {
+      throw new ValidationError('This account cannot be invited');
     }
     refuseUnheldLevel(c, vehicleId, level);
     refuseCoOwnerUnlessOwner(c, vehicle.userId, [level]);
@@ -307,32 +339,35 @@ routes.post(
       c.req.valid('json').showFinancials && level !== 'co_owner' ? user.id : null;
     if (financialsShownBy) refuseUnheld([...FINANCIAL_READS], holdsOn(c, vehicleId));
 
-    const inviteeId = await findInviteeId(appContext().asyncDb, email);
+    const { inviteeId, existing } = invite;
 
     const alreadyShared = new ConflictError('This vehicle is already shared with that email');
-    const existing = await repos().vehicleShares.findActiveInvite(vehicleId, email, inviteeId);
     if (existing && !isExpiredInvite(existing)) throw alreadyShared;
-    await refuseOverOpenInvites(vehicleId);
+    refuseOverOpenInvites(invite.openInvites);
 
+    const pushes: PendingPush[] = [];
     const created = await (existing
-      ? renewInvite(existing.id, { level, financialsShownBy }, async (_, before) => {
+      ? renewInvite(existing.id, { level, financialsShownBy }, pushes, async (_, before) => {
           if (!isExpiredInvite(before)) throw alreadyShared;
         })
-      : repos().vehicleShares.create({
-          vehicleId,
-          ownerId: vehicle.userId,
-          sharedWithId: inviteeId,
-          level,
-          status: 'pending',
-          invitedEmail: email,
-          financialsShownBy,
-          expiresAt: inviteExpiry(),
-        })
+      : createInvite(
+          {
+            vehicleId,
+            ownerId: vehicle.userId,
+            sharedWithId: inviteeId,
+            level,
+            status: 'pending',
+            invitedEmail: email,
+            financialsShownBy,
+            expiresAt: inviteExpiry(),
+          },
+          pushes
+        )
     ).catch((error: unknown) => {
       if (isUniqueConstraintError(error)) throw alreadyShared;
       throw error;
     });
-    await notifyInvitee(created);
+    sendPushes(pushes);
 
     const response: ApiResponse<GrantedShare> = {
       success: true,
@@ -353,43 +388,37 @@ function withoutShareOwner<T extends { ownerId: string }>(c: Context, share: T):
   return rest as T;
 }
 
-async function withFinancials(share: GrantedShare): Promise<GrantedShare> {
-  if (share.status !== 'accepted' || !share.sharedWithId) return share;
-  const vehicle: Resource = { kind: 'vehicle', vehicleId: share.vehicleId };
-  const member = await resolverFor(share.sharedWithId, [vehicle]);
-  const showsFinancials = FINANCIAL_READS.every((p) => member.can(p, vehicle).allow);
-  const financialsViaRole =
-    showsFinancials &&
-    (await vehicleRolesGrant(
-      appContext().asyncDb,
-      { userId: share.sharedWithId, vehicleId: share.vehicleId },
-      FINANCIAL_READS
-    ));
-  const managesAccess = member.can('vehicle.share.manage', vehicle).allow;
-  return { ...share, showsFinancials, financialsViaRole, managesAccess };
+async function withFinancialsAll(shares: GrantedShare[]): Promise<GrantedShare[]> {
+  const accepted = shares.filter((s) => s.status === 'accepted' && s.sharedWithId);
+  const access = await memberAccessFor(
+    accepted.flatMap((s) => (s.sharedWithId ? [s.sharedWithId] : [])),
+    accepted.map((s) => s.vehicleId)
+  );
+  return shares.map((share) => {
+    const member = share.sharedWithId ? access.resolvers.get(share.sharedWithId) : undefined;
+    if (share.status !== 'accepted' || !share.sharedWithId || !member) return share;
+    const vehicle: Resource = { kind: 'vehicle', vehicleId: share.vehicleId };
+    const showsFinancials = FINANCIAL_READS.every((p) => member.can(p, vehicle).allow);
+    const financialsViaRole =
+      showsFinancials && access.rolesGrant(share.sharedWithId, share.vehicleId, FINANCIAL_READS);
+    const managesAccess = member.can('vehicle.share.manage', vehicle).allow;
+    return { ...share, showsFinancials, financialsViaRole, managesAccess };
+  });
 }
 
-async function withUsage(ownerId: string, shares: GrantedShare[]): Promise<GrantedShare[]> {
-  const members = shares.flatMap((s) => (s.sharedWithId ? [s.sharedWithId] : []));
-  const used = await repos().photos.bytesAddedBy(ownerId, [...new Set(members)]);
-  const withAccess = await Promise.all(shares.map(withFinancials));
-  return withAccess.map((s) => ({
+async function withFinancials(share: GrantedShare): Promise<GrantedShare> {
+  const [shown] = await withFinancialsAll([share]);
+  return shown ?? share;
+}
+
+async function withUsage(rows: SharesWithUsage): Promise<GrantedShare[]> {
+  const withAccess = await withFinancialsAll(rows.map((row) => row.share));
+  return withAccess.map((s, i) => ({
     ...s,
-    photoBytes: s.sharedWithId ? (used.get(s.sharedWithId) ?? 0) : 0,
+    photoBytes: s.sharedWithId ? (rows[i]?.photoBytes ?? 0) : 0,
     photoCapBytes: CONFIG.shareePhotoCapBytes,
   }));
 }
-
-routes.get('/granted', authorize(ownAccount), async (c) => {
-  const user = c.get('user');
-  const shares = await repos().vehicleShares.findByOwner(user.id);
-  const response: ApiResponse<GrantedShare[]> = {
-    success: true,
-    data: await withUsage(user.id, shares),
-    message: `Found ${shares.length} share${shares.length !== 1 ? 's' : ''}`,
-  };
-  return c.json(response);
-});
 
 routes.get(
   '/vehicle/:id',
@@ -397,15 +426,19 @@ routes.get(
   authorize(vehicleParam('id')),
   async (c) => {
     const { id } = c.req.valid('param');
-    const ownerId = await vehicleOwnerId(appContext().asyncDb, id);
+    const ownerId =
+      carAtCheck(c, id)?.vehicle.userId ?? (await vehicleOwnerId(appContext().asyncDb, id));
     if (!ownerId) throw new NotFoundError('Vehicle');
+    if (c.get('user').id === ownerId) {
+      const rows = (await repos().vehicleShares.findByVehicleWithUsage(id, ownerId)).filter((row) =>
+        isActiveShareStatus(row.share.status)
+      );
+      return c.json({ success: true, data: await withUsage(rows) });
+    }
     const shares = (await repos().vehicleShares.findByVehicle(id)).filter((s) =>
       isActiveShareStatus(s.status)
     );
-    if (c.get('user').id === ownerId) {
-      return c.json({ success: true, data: await withUsage(ownerId, shares) });
-    }
-    const listed = await Promise.all(shares.map(withFinancials));
+    const listed = await withFinancialsAll(shares);
     return c.json({
       success: true,
       data: listed.map(({ invitedEmail: _invited, ...s }) => withoutShareOwner(c, s)),
@@ -628,9 +661,12 @@ routes.post(
     refuseCoOwnerUnlessOwner(c, await vehicleOwnerId(appContext().asyncDb, share.vehicleId), [
       share.level,
     ]);
-    if (isExpiredInvite(share)) await refuseOverOpenInvites(share.vehicleId);
-    const renewed = await renewInvite(id, {});
-    await notifyInvitee(renewed);
+    if (isExpiredInvite(share)) {
+      refuseOverOpenInvites(await repos().vehicleShares.countOpenInvites(share.vehicleId));
+    }
+    const pushes: PendingPush[] = [];
+    const renewed = await renewInvite(id, {}, pushes);
+    sendPushes(pushes);
     return c.json({
       success: true,
       data: withoutShareOwner(c, toOwnerView(renewed)),
@@ -720,6 +756,7 @@ routes.post(
           if (await carShareEnabled(tx, row.vehicleId)) {
             await ensureMemberDriver(tx, row.vehicleId, user.id);
           }
+          await settleInvitationNotices(tx, user.id, row.vehicleId);
           pushes.push(
             await recordShareEvent(tx, {
               userId: (await vehicleOwnerId(tx, row.vehicleId)) ?? row.ownerId,
@@ -765,6 +802,7 @@ routes.post(
         afterwards: async (tx, before) => {
           if (before.status === 'accepted')
             await endVehicleMembership(tx, before.vehicleId, user.id);
+          await settleInvitationNotices(tx, user.id, before.vehicleId);
         },
       }
     );

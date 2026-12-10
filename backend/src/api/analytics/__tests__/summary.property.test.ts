@@ -33,7 +33,7 @@ describe('Summary data equivalence', () => {
           try {
             const repo = new AnalyticsRepository(testDb.asyncDb);
 
-            const user = { id: 'user-1', email: 'test@test.com', displayName: 'Test' };
+            const user = { id: 'user-1', email: 'test@test.invalid', displayName: 'Test' };
             await seedUser(testDb.sql, user);
 
             const vehicles: TestVehicle[] = vehiclesArr as TestVehicle[];

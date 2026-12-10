@@ -109,6 +109,12 @@
 			if (result.failed > 0) {
 				appStore.showError(`${plural(result.failed, 'expense')} couldn't sync. VROOM will retry.`);
 			}
+			if (result.readingsUnsent) {
+				appStore.showError("Odometer changes couldn't sync. VROOM will retry.");
+			}
+			if (result.remindersUnsent) {
+				appStore.showError("Reminder changes couldn't sync. VROOM will retry.");
+			}
 			if (result.needsAttention > 0) {
 				appStore.showWarning(
 					`${plural(result.needsAttention, 'expense')} need${result.needsAttention === 1 ? 's' : ''} attention — open expenses to fix ${result.needsAttention === 1 ? 'it' : 'them'}`

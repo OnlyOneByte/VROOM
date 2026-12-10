@@ -8,7 +8,7 @@ import type { Vehicle } from '#lib/types/index.ts';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = readFileSync(join(HERE, '..', '+page.svelte'), 'utf8');
 
-vi.mock('$app/navigation', () => ({ goto: vi.fn(() => Promise.resolve()) }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn(() => Promise.resolve()), snapshot: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 
 let barRendered = false;
@@ -28,7 +28,6 @@ vi.mock('#lib/components/dashboard/SharedWithMeCard.svelte', () => ({ default: (
 vi.mock('#lib/services/vehicle-api.ts', () => ({
 	vehicleApi: {
 		getVehicles: () => vehiclesResponse,
-		getAllVehiclePhotos: () => Promise.resolve({}),
 		getPhotoThumbnailUrl: () => ''
 	}
 }));

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { LoaderCircle } from '@lucide/svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import {
@@ -19,6 +20,7 @@
 	import { driverColor } from '#lib/utils/driver-helpers.ts';
 	import SplittingSection from './SplittingSection.svelte';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 	import {
 		currentOfflineQueueOwner,
 		loadCachedVehicles,
@@ -36,9 +38,11 @@
 	let drivers = $state<Driver[]>([]);
 	let busy = $state(false);
 	let listState = $state<'loading' | 'ready' | 'error'>('loading');
+	let loadError = $state('');
 	let guestName = $state('');
 	let renaming = $state<{ id: string; name: string } | null>(null);
 	let backfillOpen = $state(false);
+	const backfill = lazyChunk(() => import('./BackfillDialog.svelte'), "Couldn't open past entries");
 
 	let active = $derived(drivers.filter(d => !d.archived));
 	let archivedGuests = $derived(drivers.filter(d => d.archived && d.guest));
@@ -53,7 +57,8 @@
 		try {
 			drivers = (await driverApi.list(vehicleId)) ?? [];
 			listState = 'ready';
-		} catch {
+		} catch (error) {
+			loadError = userFacingErrorMessage(error);
 			listState = 'error';
 		}
 	}
@@ -143,10 +148,12 @@
 					<Skeleton class="h-6 w-32" />
 				</div>
 			{:else if listState === 'error'}
-				<div class="flex items-center justify-between gap-3 text-sm" role="alert">
-					<span>Couldn't load the drivers.</span>
-					<Button size="lg" variant="outline" onclick={() => void reload()}>Retry</Button>
-				</div>
+				<LoadErrorCard
+					compact
+					title="Couldn't load the drivers"
+					message={loadError}
+					onRetry={reload}
+				/>
 			{/if}
 			<ul class="space-y-1" aria-label="Drivers">
 				{#each active as driver (driver.id)}
@@ -255,7 +262,11 @@
 						Nothing before car sharing has a driver yet. Fill it in, and undo it if needed.
 					</p>
 				</div>
-				<Button variant="outline" size="lg" onclick={() => (backfillOpen = true)}>
+				<Button
+					variant="outline"
+					size="lg"
+					onclick={() => backfill.open(() => (backfillOpen = true))}
+				>
 					Fill in drivers
 				</Button>
 			</div>
@@ -264,7 +275,7 @@
 </Card>
 
 {#if backfillOpen}
-	{#await import('./BackfillDialog.svelte') then { default: BackfillDialog }}
+	{#await backfill.promise then { default: BackfillDialog }}
 		<BackfillDialog bind:open={backfillOpen} {vehicleId} drivers={active} />
-	{/await}
+	{:catch}{/await}
 {/if}

@@ -1,15 +1,19 @@
-import { describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import type { AnalyticsQueryResponse } from '#lib/types/index.ts';
 
 const mocks = vi.hoisted(() => ({
 	barRequested: vi.fn(),
 	lineRequested: vi.fn(),
+	barFails: true,
+	releaseCount: () => {},
 	url: new URL('https://vroom.test/analytics')
 }));
 
 vi.mock('#lib/services/expense-api.ts', () => ({
-	expenseApi: { getExpenseCount: () => Promise.resolve(1) }
+	expenseApi: {
+		getExpenseCount: () => new Promise(resolve => (mocks.releaseCount = () => resolve(1)))
+	}
 }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
@@ -23,8 +27,8 @@ vi.mock('$app/state', () => ({
 vi.mock('#lib/components/analytics/fuel/FuelStatsTab.svelte', () => ({ default: () => {} }));
 vi.mock('#lib/components/analytics/explore/explore-bar-chart.ts', () => {
 	mocks.barRequested();
-	if (mocks.barRequested.mock.calls.length <= 2) throw new Error('chunk failed to load');
-	return { AppBarChart: () => {} };
+	if (mocks.barFails) throw new Error('chunk failed to load');
+	return { PlainBarChart: () => {} };
 });
 vi.mock('#lib/components/analytics/explore/explore-line-chart.ts', () => {
 	mocks.lineRequested();
@@ -69,15 +73,34 @@ vi.mock('#lib/services/analytics-api.ts', () => ({
 
 import Page from '../+page.svelte';
 
+await import('#lib/components/analytics/explore/ExploreTab.svelte');
+
+beforeEach(() => {
+	mocks.barFails = true;
+	mocks.barRequested.mockClear();
+	mocks.lineRequested.mockClear();
+});
+
+async function prefetchFailed() {
+	await waitFor(() => expect(mocks.barRequested).toHaveBeenCalledTimes(1));
+	await new Promise(r => setTimeout(r, 0));
+}
+
 describe("Explore's chart code", () => {
-	test('a bar view loads only the bar chart; a failed prefetch is silent, a failed load offers Retry', async () => {
+	test('after a failed prefetch, the chart loads once more, shows one error card, and Retry loads it once', async () => {
 		render(Page);
+		await prefetchFailed();
+		mocks.releaseCount();
 
 		expect(await screen.findByText("Couldn't load this chart")).toBeInTheDocument();
+		expect(screen.getAllByText("Couldn't load this chart")).toHaveLength(1);
+		expect(mocks.barRequested).toHaveBeenCalledTimes(2);
+		mocks.barFails = false;
 		await fireEvent.click(screen.getByRole('button', { name: /Retry/ }));
 
 		await waitFor(() => expect(screen.queryByText("Couldn't load this chart")).toBeNull());
 		await waitFor(() => expect(screen.queryByLabelText('Loading the chart')).toBeNull());
 		expect(mocks.barRequested).toHaveBeenCalledTimes(3);
+		expect(mocks.lineRequested).not.toHaveBeenCalled();
 	});
 });

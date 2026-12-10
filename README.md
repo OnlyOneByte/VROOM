@@ -22,7 +22,7 @@ VROOM (Vehicle Record & Organization Of Maintenance) is a self-hostable app for 
 
 Screenshots show the demo garage (`DEMO_MODE`) in light and dark mode; GitHub shows the one that matches your theme. [docs/screenshots/README.md](docs/screenshots/README.md) explains how to retake them.
 
-> ⚠️ **Under active development.** Features, APIs, and database schemas may change between releases. Back up your data regularly to Google Drive, S3-compatible storage or WebDAV. The example compose file pins a release tag (`0.1.0`) rather than `latest`; see [image tags](docs/deployment.md#pre-built-images-recommended).
+> ⚠️ **Under active development.** Features, APIs, and database schemas may change between releases. Back up your data regularly to Google Drive, S3-compatible storage or WebDAV. The example compose file pins a release tag (`0.2.0`) rather than `latest`; see [image tags](docs/deployment.md#pre-built-images-recommended).
 
 > 🤖 **AI-native development.** Much of the code is written with AI assistance. Architecture decisions and feature direction come from a human developer, and project policy is that every change is reviewed by someone other than its author, a human or an independent review agent, before it merges.
 
@@ -90,6 +90,11 @@ docker compose up -d
 # Frontend: http://localhost:3000
 # Backend:  http://localhost:3001
 ```
+
+The example stack passes only the variables in its backend `environment:` block, which covers
+Google sign-in. To use GitHub or OIDC sign-in, `DEMO_MODE` or any other optional setting, add it
+to that block as well as to `.env` (see the
+[Deployment Guide](docs/deployment.md#environment-variables)).
 
 If your host user is not uid 1000, `chown` the `DATA_PATH` directory as above. Do not rely on
 a `user: "${UID:-1000}:${GID:-1000}"` override in `docker-compose.yml`: Compose reads `UID` and

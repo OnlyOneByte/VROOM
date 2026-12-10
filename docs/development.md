@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - [Bun](https://bun.sh/) 1.4.5 — backend runtime, the version CI and `backend/Dockerfile` use.
-  Bun 1.3.5 can crash the built-in receipt text reader (#1695)
+  Bun 1.3.5 can crash the built-in receipt text reader
 - Node.js — frontend. Use the version in `.nvmrc` (`nvm use` reads it); `npm ci` fails with
   `EBADENGINE` on any Node outside `^22.23.3 || ^24.15.0 || >=26.0.0`, the `engines` range in
   `frontend/package.json`
@@ -27,8 +27,9 @@ npm ci
 npm run dev             # http://localhost:5173, proxies /api to :3001
 ```
 
-Use `db:init` rather than `db:push`. Init applies the committed migrations in
-`backend/drizzle/`, matching what the server does on startup; `drizzle-kit push` diffs the
+Use `db:init`, never `drizzle-kit push`. Init applies the committed migrations in
+`backend/drizzle/` (`backend/drizzle-pg/` when `DATABASE_URL` points at Postgres), matching
+what the server does on startup; push diffs the
 schema onto the database directly and will offer to drop columns.
 
 Install the frontend with `npm ci`, not `npm install`. Re-resolving the lockfile changes
@@ -44,13 +45,13 @@ the app:
 - **GitHub:** create an OAuth app at https://github.com/settings/developers with the callback
   URL `http://localhost:3001/api/v1/auth/callback`, then fill in `GITHUB_CLIENT_ID` and
   `GITHUB_CLIENT_SECRET`. GitHub accepts any redirect under that URL, so it covers both sign-in
-  (`.../callback/github`) and linking a second account on Profile (`.../callback/link/github`).
+  (`.../callback/github`) and linking a second account in Settings → Account (`.../callback/link/github`).
 - **Google:** create an OAuth client in the Google Cloud Console with the redirect URI
   `http://localhost:3001/api/v1/auth/callback/google`, then fill in `GOOGLE_CLIENT_ID` and
   `GOOGLE_CLIENT_SECRET`. To use Google Drive storage too, add
   `http://localhost:3001/api/v1/auth/callback/provider/google` as a second redirect URI, and
   add `http://localhost:3001/api/v1/auth/callback/link/google` to link a second Google account
-  on Profile.
+  in Settings → Account.
 
 A provider shows on the sign-in page once both its client ID and secret are set, so blank the
 Google placeholder values if you use GitHub only. The first sign-in creates your account.
@@ -59,8 +60,17 @@ will do; see [Required in production](deployment.md#required-in-production).
 
 `--seed` (or `bun run db:seed`) adds a sample user, `demo@example.com`, with vehicles and
 expenses. Its Google ID is made up, so nobody can sign in as it. To look at its data, run
-`bun run db:studio` in `backend/` (Drizzle Studio on the database in `DATABASE_URL`), or open
+`bun run db:studio` in `backend/` (Drizzle Studio on the SQLite database in `DATABASE_URL`; it doesn't open
+Postgres), or open
 `backend/data/vroom.db` in any SQLite client.
+
+`bun run db:checkpoint:truncate` in `backend/` runs one SQLite WAL checkpoint by hand, and
+`db:checkpoint:restart` runs the lighter `RESTART` mode. You rarely need either: the server
+checkpoints on its own unless `WAL_CHECKPOINTS=off` (see
+[Environment variables](deployment.md#environment-variables)). They run from a checkout only;
+the Docker image doesn't include them, and on Postgres they do nothing. The old names,
+`db:checkpoint` (`TRUNCATE`) and `db:checkpoint:force` (`RESTART`), still work but are
+deprecated.
 
 ## Validation
 
@@ -108,9 +118,11 @@ measures another first view of a route (`/analytics (line view)`) and can have i
 script fails when a route or view is over its budget in `frontend/bundle-budgets.json` (routes not
 listed there get `default`). Counting the whole first load means moving code between the shared
 bundle and a route can't hide growth; a separate `shared` budget caps what every page pays. CI runs
-it in Frontend Tests. Each route's budget is its size when last set plus 3%, rounded up. When a
-change has to go over, raise that route's budget in the same PR and say in the PR description why
-the extra weight is worth it; when a route shrinks for good, lower its budget.
+it in Frontend Tests. Each JS budget, `shared` included, is its size when last set plus about 2 KB,
+rounded up; `fonts` and `default` are caps, not sizes. When a change has to go over, raise that
+route's budget in the same PR and say in the PR description why the extra weight is worth it; when
+a route shrinks for good, lower its budget to its new size plus about 2 KB in the same PR, so the
+room it freed stays guarded.
 
 E2E tests are separate, and need neither a backend nor a database. Playwright starts the
 frontend dev server itself and mocks every `/api/v1` call in the browser. One-time setup is
@@ -143,7 +155,9 @@ Seed a fresh database each time: on a database that was seeded before, `db:seed`
 web-vitals seed both stop with a uniqueness error. `VITALS_RUNS` sets
 the number of loads per route and `VITALS_CHROMIUM` a different Chromium binary. A load whose API
 requests fail is an error, not a measurement. The job fails when a route is over its budget in
-`frontend/web-vitals-budgets.json` (LCP ≤ 1.5 s, TBT ≤ 500 ms, CLS ≤ 0.01 for every route). When a
+`frontend/web-vitals-budgets.json` (LCP ≤ 1.5 s, TBT ≤ 500 ms, CLS ≤ 0.01 for every route), or
+when the last loading placeholder on the first screen leaves later than the LCP budget or is still
+there when the load ends ("SKELETONS"; placeholders below the fold don't count). When a
 change has to go over, raise that route's budget in the same PR and say in the PR description why.
 The CI runner is faster than a mid-range phone, so local runs on a slower machine read higher.
 
@@ -153,9 +167,12 @@ The CI runner is faster than a mid-range phone, so local runs on a slower machin
 quality, Svelte 5 runes patterns, API and repository patterns, migrations, testing (including
 external APIs, and [what to do about a flaky test](conventions/Flaky-Tests.md)), the design system, UI quality, PWA behavior, backup/restore,
 [how a feature declares its permissions](conventions/Permissions.md),
+[the query performance checklist](conventions/QueryPerformance.md),
 [adding a storage provider](conventions/AddingAStorageProvider.md),
-[adding an AI provider](conventions/AddingAnAIProvider.md), and
-[adding a sign-in provider](conventions/AddingASignInProvider.md). Read the ones
+[adding an AI provider](conventions/AddingAnAIProvider.md),
+[adding a geocoding provider](conventions/AddingAGeocodingProvider.md),
+[adding a sign-in provider](conventions/AddingASignInProvider.md), and
+[adding an import format](conventions/AddingAnImportFormat.md). Read the ones
 relevant to what you're touching before writing code; they are the authority on style, and they
 are more specific than this guide.
 

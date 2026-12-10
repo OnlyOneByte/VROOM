@@ -1,6 +1,6 @@
 import { browser } from '$app/env';
 import { EXPENSE_CATEGORIES } from '#lib/constants/expense-categories.ts';
-import { currentOfflineQueueOwner } from '#lib/utils/offline-storage.ts';
+import { currentOfflineQueueOwner, loadCachedVehicleHistory } from '#lib/utils/offline-storage.ts';
 
 const STORAGE_KEY = 'vroom.expense.quick-add';
 
@@ -11,9 +11,12 @@ export interface QuickAddMemory {
 
 const EMPTY: QuickAddMemory = { vehicleId: null, categoryByVehicle: {} };
 
-function storageKey(): string {
-	const owner = currentOfflineQueueOwner();
+export function quickAddMemoryKey(owner: string | null): string {
 	return owner ? `${STORAGE_KEY}:${owner}` : STORAGE_KEY;
+}
+
+function storageKey(): string {
+	return quickAddMemoryKey(currentOfflineQueueOwner());
 }
 
 function isCategory(value: unknown): value is string {
@@ -37,6 +40,18 @@ export function readQuickAddMemory(): QuickAddMemory {
 	} catch {
 		return EMPTY;
 	}
+}
+
+export function lastLoggedCategory(vehicleId: string): string | undefined {
+	const endOfToday = new Date();
+	endOfToday.setHours(23, 59, 59, 999);
+	const now = endOfToday.toISOString();
+	let latest: { date: string; category: string } | undefined;
+	for (const entry of loadCachedVehicleHistory(vehicleId) ?? []) {
+		if (entry.sourceType || entry.tags?.includes('insurance') || entry.date > now) continue;
+		if (!latest || entry.date > latest.date) latest = entry;
+	}
+	return isCategory(latest?.category) ? latest.category : undefined;
 }
 
 export function rememberQuickAdd(vehicleId: string, category: string): void {

@@ -4,6 +4,7 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import { resolve } from '$app/paths';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
+	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { routes, isFormRoute } from '#lib/routes.ts';
 	import {
 		House,
@@ -16,20 +17,16 @@
 		Bot,
 		Settings,
 		User,
+		UserCog,
 		Ellipsis,
 		ChevronDown,
 		ChevronRight,
-		Plus,
-		LogOut
+		Plus
 	} from '@lucide/svelte';
 	import OfflineIndicator from '../sync/OfflineIndicator.svelte';
 	import { syncState, onlineStatus, offlineExpenseQueue } from '#lib/stores/offline.svelte.ts';
-	import {
-		syncConflicts,
-		syncManager,
-		fetchLastSyncTime,
-		providerNeedsAttention
-	} from '#lib/utils/sync/sync-manager.ts';
+	import { providerNeedsAttention, syncConflicts } from '#lib/utils/sync/sync-state.svelte.ts';
+	import { fetchLastSyncTime, startAutoSync } from '#lib/utils/sync/sync-loader.ts';
 	import { getSyncStatusInfo } from '#lib/utils/sync/sync-status.ts';
 	import { countPendingSync } from '#lib/utils/sync/pending-expenses.ts';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
@@ -37,6 +34,7 @@
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { cn } from '#lib/utils.ts';
 	import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
+	import { initialsOf } from '#lib/utils/initials.ts';
 
 	const wide = new MediaQuery('min-width: 64rem');
 	let moreOpen = $state(false);
@@ -46,6 +44,15 @@
 
 	let overlays = $state<Promise<typeof import('./nav-overlays.ts')>>();
 
+	let showAdmin = $state(false);
+	let adminChecked = false;
+
+	function checkAdmin(module: typeof import('./nav-overlays.ts')) {
+		if (adminChecked || authStore.user?.demo) return;
+		adminChecked = true;
+		void module.adminAccess().then(allowed => (showAdmin = allowed));
+	}
+
 	function loadOverlays() {
 		overlays ??= import('./nav-overlays.ts').catch(error => {
 			overlays = undefined;
@@ -54,6 +61,7 @@
 			syncOpen = false;
 			throw error;
 		});
+		overlays.then(checkAdmin, () => {});
 		return overlays;
 	}
 
@@ -87,15 +95,15 @@
 	}
 
 	onMount(() => {
-		syncManager.setupAutoSync();
-
+		const stopAutoSync = startAutoSync();
 		const interval = setInterval(() => {
-			if (onlineStatus.current) {
-				fetchLastSyncTime();
-			}
+			if (onlineStatus.current) fetchLastSyncTime();
 		}, 30000);
 
-		return () => clearInterval(interval);
+		return () => {
+			stopAutoSync();
+			clearInterval(interval);
+		};
 	});
 
 	let currentPath = $derived(page.url.pathname);
@@ -107,15 +115,17 @@
 	const reminders = { name: 'Reminders', href: routes.reminders, icon: Bell } as const;
 	const primary = [home, log, garage, explore, reminders] as const;
 
-	const more = [
+	const baseMore = [
 		{ name: 'Insurance', href: routes.insurance, icon: Shield },
 		{ name: 'Trips', href: routes.trips, icon: MapPin },
 		{ name: 'Assistant', href: routes.assistant, icon: Bot },
 		{ name: 'Settings', href: routes.settings, icon: Settings },
-		{ name: 'Profile', href: routes.profile, icon: User }
+		{ name: 'Account', href: routes.settingsAccount, icon: User }
 	] as const;
+	const adminItem = { name: 'Admin', href: routes.admin, icon: UserCog } as const;
 
-	const sheetItems = [explore, reminders, ...more];
+	let more = $derived(showAdmin ? [...baseMore, adminItem] : baseMore);
+	let sheetItems = $derived([explore, reminders, ...more]);
 
 	function isActive(href: string): boolean {
 		if (href === routes.dashboard) {
@@ -130,19 +140,7 @@
 
 	const demo = $derived(authStore.user?.demo === true);
 
-	async function handleLogout() {
-		moreOpen = false;
-		const leavingDemo = demo;
-		try {
-			await authStore.logout();
-			if (leavingDemo) location.assign(resolve(routes.home));
-		} catch (error) {
-			handleErrorWithNotification(
-				error,
-				leavingDemo ? 'Couldn’t leave the demo' : "Couldn't sign out"
-			);
-		}
-	}
+	const closeMenu = () => (moreOpen = false);
 
 	let pendingCount = $derived(countPendingSync(offlineExpenseQueue.current));
 
@@ -168,14 +166,7 @@
 		}).text
 	);
 
-	let initials = $derived(
-		(authStore.user?.displayName ?? authStore.user?.email ?? '')
-			.split(/\s+/)
-			.filter(Boolean)
-			.slice(0, 2)
-			.map(part => part[0]?.toUpperCase())
-			.join('')
-	);
+	let initials = $derived(initialsOf(authStore.user?.displayName ?? authStore.user?.email));
 
 	const panelClass =
 		'absolute right-0 top-full z-50 mt-2 w-72 rounded-[var(--r-lg)] border border-border bg-popover p-2 text-popover-foreground shadow-[var(--shadow-pop)] outline-none';
@@ -195,7 +186,7 @@
 		<button
 			bind:this={syncTrigger}
 			type="button"
-			class="inline-flex min-h-10 items-center gap-1.5 rounded-full px-2 text-[13px] font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			class="inline-flex min-h-10 min-w-10 items-center justify-center gap-1.5 rounded-full px-2 text-[13px] font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			aria-label="Sync status: {syncStatusInfo.text}"
 			aria-haspopup="dialog"
 			aria-expanded={syncOpen}
@@ -240,31 +231,24 @@
 						/>
 					{/await}
 				</NavPopover>
-			{/await}
+			{:catch}{/await}
 		{/if}
 	</div>
 {/snippet}
 
 {#snippet avatar()}
 	<a
-		href={resolve(routes.profile)}
+		href={resolve(routes.settingsAccount)}
 		class="grid size-10 place-items-center rounded-full bg-surface text-[13px] font-semibold text-foreground ring-1 ring-inset ring-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-		title="Profile"
+		title="Account"
 	>
 		{#if initials}
-			{initials}<span class="sr-only"> Profile</span>
+			{initials}<span class="sr-only"> Account</span>
 		{:else}
 			<User class="h-4 w-4" aria-hidden="true" />
-			<span class="sr-only">Profile</span>
+			<span class="sr-only">Account</span>
 		{/if}
 	</a>
-{/snippet}
-
-{#snippet signOut(className: string)}
-	<button type="button" class={className} onclick={handleLogout}>
-		<LogOut class="h-5 w-5 text-muted-foreground" aria-hidden="true" />
-		{demo ? 'Leave the demo' : 'Sign out'}
-	</button>
 {/snippet}
 
 {#if wide.current}
@@ -311,7 +295,7 @@
 					<ChevronDown class="h-4 w-4" aria-hidden="true" />
 				</button>
 				{#if overlays}
-					{#await overlays then { NavPopover }}
+					{#await overlays then { NavPopover, SignOutButton }}
 						<NavPopover bind:open={moreOpen} trigger={moreTrigger} title="More" class={panelClass}>
 							<ul class="space-y-0.5">
 								{#each more as item (item.href)}
@@ -336,12 +320,14 @@
 								{/each}
 							</ul>
 							<div class="mt-1 border-t border-border pt-1">
-								{@render signOut(
-									'flex w-full items-center gap-3 rounded-[var(--r-md)] px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-sunk hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-								)}
+								<SignOutButton
+									class="flex w-full items-center gap-3 rounded-[var(--r-md)] px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-sunk hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+									{demo}
+									onclose={closeMenu}
+								/>
 							</div>
 						</NavPopover>
-					{/await}
+					{:catch}{/await}
 				{/if}
 			</div>
 		</nav>
@@ -349,8 +335,9 @@
 		<div class="flex items-center justify-self-end gap-2.5">
 			<OfflineIndicator floating={false} />
 			{@render syncStatus()}
+			<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved path plus the open car page's query -->
 			<a
-				href={resolve(routes.expenseNew)}
+				href={`${resolve(routes.expenseNew)}${appStore.addExpenseQuery}`}
 				class="inline-flex min-h-10 items-center gap-2 whitespace-nowrap rounded-full bg-accent-fill py-0 pl-1.5 pr-4 text-sm font-semibold text-accent-fill-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
 			>
 				<span
@@ -361,6 +348,7 @@
 				</span>
 				Add expense
 			</a>
+			<!-- eslint-enable svelte/no-navigation-without-resolve -->
 			{@render avatar()}
 		</div>
 	</header>
@@ -401,8 +389,9 @@
 			{/snippet}
 			{@render tab(home)}
 			{@render tab(log)}
+			<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved path plus the open car page's query -->
 			<a
-				href={resolve(routes.expenseNew)}
+				href={`${resolve(routes.expenseNew)}${appStore.addExpenseQuery}`}
 				class="group flex min-h-12 flex-col items-center justify-end gap-0.5 rounded-md font-(family-name:--font-fig) text-xs font-bold uppercase tracking-[0.12em] focus-visible:outline-none"
 				aria-label="Add expense"
 			>
@@ -414,6 +403,7 @@
 				</span>
 				<span aria-hidden="true">Add</span>
 			</a>
+			<!-- eslint-enable svelte/no-navigation-without-resolve -->
 			{@render tab(garage)}
 			<button
 				type="button"
@@ -435,7 +425,7 @@
 	{/if}
 
 	{#if overlays}
-		{#await overlays then { NavSheet }}
+		{#await overlays then { NavSheet, SignOutButton }}
 			<NavSheet bind:open={moreOpen}>
 				<ul class="overflow-y-auto">
 					{#each sheetItems as item (item.href)}
@@ -454,12 +444,14 @@
 						</li>
 					{/each}
 					<li>
-						{@render signOut(
-							'flex min-h-12 w-full items-center gap-3 rounded-md px-1 text-base font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-						)}
+						<SignOutButton
+							class="flex min-h-12 w-full items-center gap-3 rounded-md px-1 text-base font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+							{demo}
+							onclose={closeMenu}
+						/>
 					</li>
 				</ul>
 			</NavSheet>
-		{/await}
+		{:catch}{/await}
 	{/if}
 {/if}

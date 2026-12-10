@@ -1,15 +1,19 @@
-import type { Context } from 'hono';
+import type { Context, MiddlewareHandler } from 'hono';
 import { repos } from '../../app-context';
 import { CONFIG } from '../../config';
-import { NotFoundError, ValidationError } from '../../errors';
+import type { Expense } from '../../db/schema';
+import { ForbiddenError, NotFoundError, ValidationError } from '../../errors';
 import { rateLimiter } from '../../middleware';
 import type { ResourceOf } from '../../permissions/authorize';
+import { loadResolver } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
 import {
+  accessFrom,
   assertMaySeeExpense,
   requireVehicleAccess,
   seesFinancials,
 } from '../../utils/vehicle-access';
+import { rowActions, splitActions } from '../expenses/entry-actions';
 import { policyDocumentResources } from '../insurance/access';
 
 export const photoUploadLimiter = rateLimiter({
@@ -24,7 +28,7 @@ export async function validateEntityOwnership(
 ): Promise<string> {
   switch (entityType) {
     case 'vehicle':
-      return (await requireVehicleAccess(entityId, userId, 'read')).ownerId;
+      return (await requireVehicleAccess(entityId, userId)).ownerId;
     case 'insurance_policy': {
       const policy = await repos().insurancePolicies.findById(entityId);
       if (!policy) throw new NotFoundError('Insurance policy');
@@ -38,14 +42,14 @@ export async function validateEntityOwnership(
     case 'expense': {
       const expense = await repos().expenses.findById(entityId);
       if (!expense) throw new NotFoundError('Expense');
-      const access = await requireVehicleAccess(expense.vehicleId, userId, 'read');
+      const access = await requireVehicleAccess(expense.vehicleId, userId);
       assertMaySeeExpense(seesFinancials(access), expense);
       return access.ownerId;
     }
     case 'odometer_entry': {
       const entry = await repos().odometer.findById(entityId);
       if (!entry) throw new NotFoundError('Odometer entry');
-      return (await requireVehicleAccess(entry.vehicleId, userId, 'read')).ownerId;
+      return (await requireVehicleAccess(entry.vehicleId, userId)).ownerId;
     }
     default:
       throw new ValidationError(`Unknown entity type: ${entityType}`);
@@ -65,6 +69,16 @@ async function insuranceDocumentResources(
     : { kind: 'account', userId: claim.ownerId };
 }
 
+async function visibleExpense(c: Context, expenseId: string): Promise<Expense> {
+  const expense = await repos().expenses.findById(expenseId);
+  if (!expense) throw new NotFoundError('Expense');
+  const resolver = await loadResolver(c, [{ kind: 'vehicle', vehicleId: expense.vehicleId }]);
+  const access = accessFrom(resolver, expense.vehicleId, c.get('user').id);
+  if (!access) throw new NotFoundError('Expense');
+  assertMaySeeExpense(seesFinancials(access), expense);
+  return expense;
+}
+
 export async function photoEntityResource(
   c: Context,
   entityType: string,
@@ -77,8 +91,7 @@ export async function photoEntityResource(
     case 'insurance_claim':
       return insuranceDocumentResources(c, entityType, entityId);
     case 'expense': {
-      const expense = await repos().expenses.findById(entityId);
-      if (!expense) throw new NotFoundError('Expense');
+      const expense = await visibleExpense(c, entityId);
       return { kind: 'vehicle', vehicleId: expense.vehicleId };
     }
     case 'odometer_entry': {
@@ -93,6 +106,25 @@ export async function photoEntityResource(
 
 export const fromPhotoEntity: ResourceOf = (c) =>
   photoEntityResource(c, c.req.param('entityType') ?? '', c.req.param('entityId') ?? '');
+
+async function mayEditExpense(c: Context, expense: Expense): Promise<boolean> {
+  if (!expense.groupId) return rowActions(c, expense)?.canEdit === true;
+  const group = await repos().expenses.getSplitGroupAccessInfo(expense.groupId, c.get('user').id);
+  if (!group) throw new NotFoundError('Expense');
+  await loadResolver(
+    c,
+    group.vehicleIds.map((vehicleId) => ({ kind: 'vehicle' as const, vehicleId }))
+  );
+  return splitActions(c, group)(expense).canEdit;
+}
+
+export const requireEntryEdit: MiddlewareHandler = async (c, next) => {
+  if (c.req.param('entityType') === 'expense') {
+    const expense = await visibleExpense(c, c.req.param('entityId') ?? '');
+    if (!(await mayEditExpense(c, expense))) throw new ForbiddenError();
+  }
+  await next();
+};
 
 export function withPhotoAuthor(resourceOf: ResourceOf): ResourceOf {
   return async (c) => {

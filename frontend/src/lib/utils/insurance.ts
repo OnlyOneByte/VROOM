@@ -1,5 +1,6 @@
 import type { ClaimStatus, InsurancePolicy, InsuranceTerm } from '#lib/types/index.ts';
 import { dateOnlyToISO, fromMinor, toMinor } from '#lib/utils/formatters.ts';
+import { evenSplitAmounts } from '#lib/utils/split-allocations.ts';
 
 export const CLAIM_STATUS_LABELS: Record<ClaimStatus, string> = {
 	filed: 'Filed',
@@ -78,6 +79,28 @@ export function termFigures(term: InsuranceTerm): { total: number | null; monthl
 	};
 }
 
+export function termPremiumShares(
+	term: InsuranceTerm,
+	vehicleIds: string[]
+): { custom: boolean; shares: { vehicleId: string; amount: number }[] } | undefined {
+	const total = termFigures(term).total;
+	if (term.premiumSplit === undefined || vehicleIds.length < 2 || !total) return undefined;
+	const custom = term.premiumSplit != null && term.premiumSplit.method !== 'even';
+	const stored = new Map(term.premiumShares?.map(s => [s.vehicleId, s.amount]));
+	if (vehicleIds.every(id => stored.has(id))) {
+		return {
+			custom,
+			shares: vehicleIds.map(id => ({ vehicleId: id, amount: stored.get(id) ?? 0 }))
+		};
+	}
+	if (custom) return undefined;
+	const even = evenSplitAmounts(total, vehicleIds.length);
+	return {
+		custom: false,
+		shares: vehicleIds.map((id, i) => ({ vehicleId: id, amount: even[i] ?? 0 }))
+	};
+}
+
 export function sortTermsByEndDateDesc(terms: InsuranceTerm[]): InsuranceTerm[] {
 	return [...terms].sort((a, b) => new Date(b.endDate).getTime() - new Date(a.endDate).getTime());
 }
@@ -124,6 +147,22 @@ export function getLatestTerm(terms: InsuranceTerm[]): InsuranceTerm | undefined
 	return latest;
 }
 
+const hasTermStarted = (term: InsuranceTerm, now: Date) =>
+	getDaysRemaining(term.startDate, now) <= 0;
+
+function termInForce(terms: InsuranceTerm[], now: Date): InsuranceTerm | undefined {
+	return sortTermsByEndDateDesc(
+		terms.filter(t => hasTermStarted(t, now) && !hasTermEnded(t, now))
+	)[0];
+}
+
+export function getCurrentTerm(
+	terms: InsuranceTerm[],
+	now: Date = new Date()
+): InsuranceTerm | undefined {
+	return splitTermsByToday(terms, now).shown;
+}
+
 export function splitTermsByToday(
 	terms: InsuranceTerm[],
 	now: Date = new Date()
@@ -133,9 +172,9 @@ export function splitTermsByToday(
 	upcoming: InsuranceTerm | undefined;
 	others: InsuranceTerm[];
 } {
-	const started = (t: InsuranceTerm) => getDaysRemaining(t.startDate, now) <= 0;
+	const started = (t: InsuranceTerm) => hasTermStarted(t, now);
 	const byStart = (a: InsuranceTerm, b: InsuranceTerm) => a.startDate.localeCompare(b.startDate);
-	const inForce = sortTermsByEndDateDesc(terms.filter(t => started(t) && !hasTermEnded(t, now)))[0];
+	const inForce = termInForce(terms, now);
 	const future = terms.filter(t => !started(t)).sort(byStart);
 	const shown = inForce ?? future[0] ?? getLatestTerm(terms);
 	return {

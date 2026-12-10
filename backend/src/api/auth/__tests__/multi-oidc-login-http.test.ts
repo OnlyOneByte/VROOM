@@ -294,11 +294,25 @@ describe('OIDC_PROVIDERS', () => {
   test.each([
     ['two ids whose settings would share a name', 'acme,acme-link'],
     ['an id that is not lowercase letters, digits and dashes', 'Key_Cloak'],
-    ['a built-in provider id', 'github'],
     ['a callback path segment', 'link'],
     ['the same id twice', 'authentik,authentik'],
   ])('refuses %s', async (_label, value) => {
     const { oidcProviderIdsSchema } = await import('../../../config');
     expect(oidcProviderIdsSchema.safeParse(value).success).toBe(false);
+  });
+
+  test('refuses every built-in sign-in id, read from the registry', async () => {
+    const { oidcProviderSettings } = await import('../../../config');
+    const { AUTH_PROVIDERS, namedOidcProviders } = await import('../providers/registry');
+    const builtIn = Object.keys(AUTH_PROVIDERS);
+    expect(builtIn).toEqual(expect.arrayContaining(['google', 'github', 'oidc']));
+    for (const id of builtIn) {
+      expect(() => namedOidcProviders(oidcProviderSettings([id])), id).toThrow(
+        /OIDC_PROVIDERS can't use a built-in sign-in id/
+      );
+    }
+    expect(Object.keys(namedOidcProviders(oidcProviderSettings(['authentik'])))).toEqual([
+      'authentik',
+    ]);
   });
 });

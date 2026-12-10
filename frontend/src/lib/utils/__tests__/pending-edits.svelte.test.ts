@@ -9,6 +9,9 @@ vi.mock('#lib/services/expense-api.ts', () => ({
 
 import { expenseApi } from '#lib/services/expense-api.ts';
 import { ApiError, REQUEST_TIMEOUT_MESSAGE } from '#lib/utils/error-handling.ts';
+import { UNDO_WINDOW_MS } from '#lib/utils/pending-deletes.svelte.ts';
+import { authStore } from '#lib/stores/auth.svelte.ts';
+import { markLocationsCleared } from '#lib/location/location-cleared.ts';
 import {
 	applyMyChanges,
 	reloadLatest,
@@ -178,7 +181,7 @@ describe('editing an expense updates the row while the PUT runs', () => {
 			.mockResolvedValueOnce(saved);
 		scheduleEdit(saved, changed, payload, { message: 'Saved $55.00 for Sparky' });
 		const toast = notices()[0] ?? {};
-		expect(toast).toMatchObject({ message: 'Saved $55.00 for Sparky', duration: 5000 });
+		expect(toast).toMatchObject({ message: 'Saved $55.00 for Sparky', duration: UNDO_WINDOW_MS });
 		await vi.waitFor(() => expect(expenseApi.updateExpense).toHaveBeenCalledTimes(1));
 
 		(toast['action'] as { label: string; onClick: () => void }).onClick();
@@ -384,7 +387,7 @@ describe('editing an expense updates the row while the PUT runs', () => {
 			type: 'success',
 			message: 'Expense updated successfully',
 			toastId: 'expense-edit-e1',
-			duration: 5000,
+			duration: UNDO_WINDOW_MS,
 			action: { label: 'Undo' }
 		});
 	});
@@ -779,6 +782,80 @@ describe('an edit that moves an expense out of the view', () => {
 
 	test('a row with no pending edit is never taken out, whatever the view', () => {
 		expect(stillInView(saved, () => false)).toBe(true);
+	});
+});
+
+describe('an Undo of a location change', () => {
+	beforeEach(() => vi.resetAllMocks());
+	afterEach(() => {
+		resetPendingEdits();
+		authStore.clearUser();
+		localStorage.clear();
+	});
+	const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+	const pinned = { ...saved, latE6: 47_606_200, lngE6: -122_332_100 };
+	const withPoint = (latE6: number | null, lngE6: number | null) =>
+		({ vehicleId: 'v1', category: 'fuel', amount: 55, latE6, lngE6 }) as never;
+
+	test('removing a pin then Undo puts the old point back on the server', async () => {
+		vi.mocked(expenseApi.updateExpense).mockResolvedValue(pinned);
+		scheduleEdit(pinned, { ...pinned, latE6: null, lngE6: null }, withPoint(null, null));
+		await flush();
+		undoEdit('e1');
+		await flush();
+		expect(vi.mocked(expenseApi.updateExpense).mock.calls.at(-1)?.[1]).toMatchObject({
+			latE6: 47_606_200,
+			lngE6: -122_332_100
+		});
+	});
+
+	test('pinning a new point then Undo clears it again', async () => {
+		vi.mocked(expenseApi.updateExpense).mockResolvedValue(saved);
+		scheduleEdit(saved, { ...saved, latE6: 1, lngE6: 2 }, withPoint(1, 2));
+		await flush();
+		undoEdit('e1');
+		await flush();
+		expect(vi.mocked(expenseApi.updateExpense).mock.calls.at(-1)?.[1]).toMatchObject({
+			latE6: null,
+			lngE6: null
+		});
+	});
+
+	test('an Undo after a location delete puts back neither the old point nor its place name', async () => {
+		authStore.setUser({ id: 'u1' } as never);
+		const named = { ...pinned, location: 'Arco Station' };
+		vi.mocked(expenseApi.updateExpense).mockResolvedValue(named);
+		scheduleEdit(named, { ...named, latE6: null, lngE6: null }, withPoint(null, null));
+		await flush();
+		markLocationsCleared('u1', true);
+		undoEdit('e1');
+		await flush();
+		const sent = vi.mocked(expenseApi.updateExpense).mock.calls.at(-1)?.[1];
+		expect(sent).not.toHaveProperty('latE6');
+		expect(sent?.location).toBeUndefined();
+	});
+
+	test('an Undo after a delete that kept place names still puts the place name back', async () => {
+		authStore.setUser({ id: 'u1' } as never);
+		const named = { ...pinned, location: 'Arco Station' };
+		vi.mocked(expenseApi.updateExpense).mockResolvedValue(named);
+		scheduleEdit(named, { ...named, latE6: null, lngE6: null }, withPoint(null, null));
+		await flush();
+		markLocationsCleared('u1', false);
+		undoEdit('e1');
+		await flush();
+		const sent = vi.mocked(expenseApi.updateExpense).mock.calls.at(-1)?.[1];
+		expect(sent).not.toHaveProperty('latE6');
+		expect(sent?.location).toBe('Arco Station');
+	});
+
+	test('an Undo of an edit that never touched the pin sends no point', async () => {
+		vi.mocked(expenseApi.updateExpense).mockResolvedValue(pinned);
+		scheduleEdit(pinned, { ...pinned, amount: 99 }, payload);
+		await flush();
+		undoEdit('e1');
+		await flush();
+		expect(vi.mocked(expenseApi.updateExpense).mock.calls.at(-1)?.[1]).not.toHaveProperty('latE6');
 	});
 });
 

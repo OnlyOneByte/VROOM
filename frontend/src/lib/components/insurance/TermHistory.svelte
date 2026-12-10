@@ -4,6 +4,7 @@
 	import { paramRoutes } from '#lib/routes.ts';
 	import InsuranceTermCard from './PolicyTermCard.svelte';
 	import { sortTermsByEndDateDesc } from '#lib/utils/insurance.ts';
+	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import type { InsuranceTerm, Vehicle, TermCoverageRow } from '#lib/types/index.ts';
 
 	interface Props {
@@ -40,7 +41,7 @@
 			.filter(tc => tc.termId === termId)
 			.map(tv => {
 				const v = vehicles.find(vh => vh.id === tv.vehicleId);
-				return v ? v.nickname || `${v.year} ${v.make} ${v.model}` : tv.vehicleId;
+				return v ? getVehicleDisplayName(v) : tv.vehicleId;
 			});
 	}
 </script>

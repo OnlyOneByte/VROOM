@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { DEMO_USER_EMAIL, DEMO_USER_ID } from '../../auth/demo-account';
 
 let ctx: TestApp;
 
@@ -50,8 +51,8 @@ async function seedShare(
 describe('backup → restore round-trip preserves vehicle_shares', () => {
   test('an ACCEPTED grant survives export + restore with its fields intact', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Toyota', model: 'Camry', year: 2022 });
-    const invitee = await seedUser('invitee-rt', 'invitee-rt@test.com');
-    await seedShare('share-1', vehicleId, invitee, 'accepted', 'editor', 'Invitee-RT@test.com');
+    const invitee = await seedUser('invitee-rt', 'invitee-rt@test.invalid');
+    await seedShare('share-1', vehicleId, invitee, 'accepted', 'editor', 'Invitee-RT@test.invalid');
     expect(await shareRows()).toHaveLength(1);
 
     const { backupService } = await import('../backup');
@@ -71,15 +72,15 @@ describe('backup → restore round-trip preserves vehicle_shares', () => {
     expect(rows[0].shared_with_id).toBe(invitee);
     expect(rows[0].level).toBe('editor');
     expect(rows[0].status).toBe('accepted');
-    expect(rows[0].invited_email).toBe('invitee-rt@test.com');
+    expect(rows[0].invited_email).toBe('invitee-rt@test.invalid');
   });
 
   test('only accepted grants are exported; pending, declined and revoked grants are not re-created', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
-    const a = await seedUser('inv-acc', 'acc@test.com');
-    const p = await seedUser('inv-pend', 'pend@test.com');
-    const d = await seedUser('inv-dec', 'dec@test.com');
-    const r = await seedUser('inv-rev', 'rev@test.com');
+    const a = await seedUser('inv-acc', 'acc@test.invalid');
+    const p = await seedUser('inv-pend', 'pend@test.invalid');
+    const d = await seedUser('inv-dec', 'dec@test.invalid');
+    const r = await seedUser('inv-rev', 'rev@test.invalid');
     await seedShare('s-acc', vehicleId, a, 'accepted');
     await seedShare('s-pend', vehicleId, p, 'pending');
     await seedShare('s-dec', vehicleId, d, 'declined');
@@ -100,7 +101,7 @@ describe('backup → restore round-trip preserves vehicle_shares', () => {
 
   test('blast-radius: the INVITEE export does NOT include the owner share', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Mazda', model: 'CX-5', year: 2023 });
-    const invitee = await seedUser('inv-blast', 'blast@test.com');
+    const invitee = await seedUser('inv-blast', 'blast@test.invalid');
     await seedShare('s-blast', vehicleId, invitee, 'accepted');
 
     const { backupService } = await import('../backup');
@@ -114,8 +115,8 @@ describe('backup → restore round-trip preserves vehicle_shares', () => {
 
   test('cross-instance: a grant whose invitee user is ABSENT comes back as an invite by email, not FK-aborted', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Subaru', model: 'Outback', year: 2020 });
-    const present = await seedUser('inv-present', 'present@test.com');
-    const absent = await seedUser('inv-absent', 'absent@test.com');
+    const present = await seedUser('inv-present', 'present@test.invalid');
+    const absent = await seedUser('inv-absent', 'absent@test.invalid');
     await seedShare('s-present', vehicleId, present, 'accepted');
     await seedShare('s-absent', vehicleId, absent, 'accepted');
 
@@ -132,5 +133,27 @@ describe('backup → restore round-trip preserves vehicle_shares', () => {
       ['s-absent', 'pending', null],
       ['s-present', 'accepted', present],
     ]);
+  });
+
+  test.each([
+    ['while it has no account', false],
+    ['while it has an account', true],
+  ])('a share to a reserved account address is not restored %s', async (_, exists) => {
+    const vehicleId = await seedVehicle(ctx, { make: 'Kia', model: 'Niro', year: 2022 });
+    const kept = await seedUser('inv-kept', 'kept@test.invalid');
+    const other = await seedUser('inv-reserved', DEMO_USER_EMAIL.toUpperCase());
+    await seedShare('s-kept', vehicleId, kept, 'accepted');
+    await seedShare('s-reserved', vehicleId, other, 'accepted');
+
+    const { backupService } = await import('../backup');
+    const { restoreService } = await import('../restore');
+    const zip = await backupService.exportAsZip(ctx.user.id);
+
+    await ctx.sql.run('DELETE FROM users WHERE id = ?', [other]);
+    if (exists) await seedUser(DEMO_USER_ID, DEMO_USER_EMAIL);
+
+    const result = await restoreService.restoreFromBackup(ctx.user.id, zip, 'replace');
+    expect(result.success, JSON.stringify(result)).toBe(true);
+    expect((await shareRows()).map((r) => r.id)).toEqual(['s-kept']);
   });
 });

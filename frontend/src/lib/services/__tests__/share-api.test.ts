@@ -36,20 +36,17 @@ beforeEach(() => {
 describe('shareApi owner-side calls', () => {
 	it('invite POSTs the {vehicleId,email,level} body to /shares', async () => {
 		mockPost.mockResolvedValue(share);
-		const res = await shareApi.invite({ vehicleId: 'v1', email: 'b@test.com', level: 'viewer' });
+		const res = await shareApi.invite({
+			vehicleId: 'v1',
+			email: 'b@test.invalid',
+			level: 'viewer'
+		});
 		expect(mockPost).toHaveBeenCalledWith('/shares', {
 			vehicleId: 'v1',
-			email: 'b@test.com',
+			email: 'b@test.invalid',
 			level: 'viewer'
 		});
 		expect(res).toEqual(share);
-	});
-
-	it('listGranted GETs /shares/granted', async () => {
-		mockGet.mockResolvedValue([share]);
-		const res = await shareApi.listGranted();
-		expect(mockGet).toHaveBeenCalledWith('/shares/granted');
-		expect(res).toEqual([share]);
 	});
 
 	it('changeLevel PUTs the level to /shares/:id', async () => {

@@ -8,7 +8,8 @@ repo:
 - `frontend/` — SvelteKit + Svelte 5 runes, Tailwind v4, shadcn-svelte, layerchart. Dev port 5173.
 
 Coding conventions live in `docs/conventions/*.md`. Read `Overview.md`, `SveltePatterns.md`,
-`CodeQualityRules.md`, `DatabaseMigrations.md`, and `Testing.md` before writing code;
+`CodeQualityRules.md`, `DatabaseMigrations.md`, and `Testing.md` before writing code
+(`QueryPerformance.md` too when you add or change a query);
 `DesignSystem.md` + `UIQuality.md` before writing UI.
 
 ## Commands
@@ -31,15 +32,16 @@ First-time backend setup: copy `.env.example` to `.env`, then `bun run db:init` 
 provider configured in `.env`, and nobody can sign in as the seeded `demo@example.com` user.
 `DEMO_MODE=1` adds a separate read-only demo garage that opens without signing in. See
 `docs/development.md` § Signing in.
-Use `db:init`, not `db:push`: init applies the committed `drizzle/` migrations (`drizzle-pg/`
-on Postgres), while
-`drizzle-kit push` diffs the schema straight onto the DB and will offer to drop columns.
+Use `db:init`, never `drizzle-kit push`: init applies the committed `drizzle/` migrations
+(`drizzle-pg/` on Postgres), while push diffs the schema straight onto the DB and will offer to
+drop columns.
 
 ## Architecture in one pass
 
 Backend request path: `middleware → routes → repository → Drizzle → SQLite or Postgres`. One
 folder per domain under `src/api/<domain>/` (`routes.ts`, plus a `*repository.ts` for whatever
-data access it has), mounted at `/api/v1/<domain>` in `src/app.ts`. Every repository takes the
+data access it has), usually mounted at `/api/v1/<domain>` in `src/app.ts` (exceptions in
+[`APIConventions.md`](docs/conventions/APIConventions.md#domain-structure)). Every repository takes the
 async Drizzle session in its constructor and is never exported as an instance: register it in
 `contextOn` (`src/app-context.ts`, shared by `createAppContext` and `createPostgresAppContext`)
 and call it through `repos()` — no DI;
@@ -65,7 +67,9 @@ A green build is the floor, not "done".
    `src/api/sync/__tests__/backup-table-coverage.test.ts` (account identity, sessions,
    encrypted provider credentials, per-device push subscriptions, and the server-wide
    community stats aggregate and its refresh time, which are rebuilt daily and would import
-   a foreign population if restored on another server, and the roles, role assignments and
+   a foreign population if restored on another server, the community collector key and its
+   cached stats file, which identify this server to the collector and would let a restored copy
+   on another server speak for it, and the roles, role assignments and
    overrides, since a restore must never grant access: restored shares re-create theirs, the
    sharing notifications, which describe other people's shares on this server, and
    the driver fill-in batches, which only serve undo while entries keep their drivers, and the
@@ -93,10 +97,13 @@ A green build is the floor, not "done".
 
 ## Hard rules
 
-- Never commit or push to `main`, and never force-push a shared branch. Work on a branch and
-  open a PR that links its issue (`Fixes #N`). An agent may merge its own PR once every check
-  `main` requires passes and a reviewer other than the author has approved the latest commit
-  with no unresolved blocking findings; a UI change carries before/after screenshots or a GIF
-  in the PR.
+- Never commit or push to `dev` or `main`, and never force-push a shared branch. Branch from
+  `dev` and open a PR against `dev` that links its issue (`Fixes #N`). `main` is release-only:
+  it moves by a release PR from `dev` or a hotfix (see `CONTRIBUTING.md`). An agent may merge
+  its own PR once every required check passes and a reviewer other than the author has
+  approved the latest commit with no unresolved blocking findings; a UI change carries
+  before/after screenshots or a GIF in the PR.
+- Never edit, renumber or delete a migration that is on `main`: production has applied it.
+  CI's migration guard fails on any change.
 - Never read or commit credential files. `.env` stays local.
 - Prefer editing an existing file over adding one; delete dead code rather than parking it.

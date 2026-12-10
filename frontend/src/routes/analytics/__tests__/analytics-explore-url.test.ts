@@ -14,6 +14,11 @@ vi.mock('$app/state', () => ({ page }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('$app/navigation', () => ({ goto: mocks.goto }));
 vi.mock('#lib/components/analytics/explore/explore-bar-chart.ts', async () => ({
+	PlainBarChart: (
+		await import('#lib/components/analytics/explore/__tests__/stubs/BarChartStub.svelte')
+	).default
+}));
+vi.mock('#lib/components/analytics/explore/explore-ranking-chart.ts', async () => ({
 	AppBarChart: (
 		await import('#lib/components/analytics/explore/__tests__/stubs/BarChartStub.svelte')
 	).default

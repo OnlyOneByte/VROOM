@@ -29,7 +29,7 @@ describe('who may create an account', () => {
   test('the first account is admin in every mode, whatever its domain', () => {
     for (const mode of ['open', 'approval', 'invite', 'closed'] as const) {
       expect(
-        decideSignup({ ...base, mode, firstAdmin: true, allowedDomains: ['other.org'] })
+        decideSignup({ ...base, mode, firstAdmin: true, allowedDomains: ['other.invalid'] })
       ).toEqual({ allow: true, role: 'admin', via: 'first_admin' });
     }
   });
@@ -41,22 +41,34 @@ describe('who may create an account', () => {
       allow: false,
       reason: 'domain_not_allowed',
     });
-    expect(decideSignup({ ...base, ...domains, email: 'a@evil.com' })).toEqual({
+    expect(decideSignup({ ...base, ...domains, email: 'a@evil.invalid' })).toEqual({
       allow: false,
       reason: 'domain_not_allowed',
     });
     expect(
-      decideSignup({ ...base, ...domains, mode: 'invite', email: 'a@evil.com', shareInvite: true })
+      decideSignup({
+        ...base,
+        ...domains,
+        mode: 'invite',
+        email: 'a@evil.invalid',
+        shareInvite: true,
+      })
     ).toEqual({ allow: false, reason: 'domain_not_allowed' });
     expect(
-      decideSignup({ ...base, ...domains, mode: 'invite', email: 'a@evil.com', serverInvite: true })
+      decideSignup({
+        ...base,
+        ...domains,
+        mode: 'invite',
+        email: 'a@evil.invalid',
+        serverInvite: true,
+      })
     ).toMatchObject({ allow: true, via: 'server_invite' });
   });
 
   test('domain lists are trimmed, lower-cased, de-duplicated and accept a leading @', () => {
-    expect(parseDomains(' Example.com, @example.com ,,other.org ')).toEqual([
+    expect(parseDomains(' Example.com, @example.com ,,other.invalid ')).toEqual([
       'example.com',
-      'other.org',
+      'other.invalid',
     ]);
   });
 });

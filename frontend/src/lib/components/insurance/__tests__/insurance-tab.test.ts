@@ -10,7 +10,7 @@ import {
 import { dateOnlyToISO } from '#lib/utils/formatters.ts';
 
 const goto = vi.fn<(url: string) => Promise<void>>(() => Promise.resolve());
-vi.mock('$app/navigation', () => ({ goto: (url: string) => goto(url) }));
+vi.mock('$app/navigation', () => ({ snapshot: vi.fn(), goto: (url: string) => goto(url) }));
 vi.mock('$app/paths', async () => ({
 	resolve: (await import('./insurance-fixtures.ts')).resolveRoute
 }));

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { snapshot } from '$app/navigation';
 	import * as Card from '#lib/components/ui/card/index.ts';
 	import * as Collapsible from '#lib/components/ui/collapsible/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -8,12 +9,14 @@
 	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import { Check, ChevronDown, LogOut, UserPlus } from '@lucide/svelte';
 	import ShareList from './ShareList.svelte';
+	import InitialsAvatar from '#lib/components/common/InitialsAvatar.svelte';
 	import { toast } from 'svelte-sonner';
 	import { permissionApi } from '#lib/services/permission-api.ts';
 	import { shareApi } from '#lib/services/share-api.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
-	import type { SharedAccess } from '#lib/types/index.ts';
+	import { groupByArea } from '#lib/utils/permission-areas.ts';
+	import { SHARE_LEVELS, type SharedAccess, type ShareLevel } from '#lib/types/index.ts';
 
 	interface Props {
 		vehicleId: string;
@@ -23,6 +26,7 @@
 		onLeft: () => void;
 		shareOpen?: boolean;
 		managesSharing?: boolean;
+		seesFinancials?: boolean;
 	}
 
 	let {
@@ -32,7 +36,8 @@
 		onShare,
 		onLeft,
 		shareOpen = false,
-		managesSharing = false
+		managesSharing = false,
+		seesFinancials = false
 	}: Props = $props();
 
 	let list = $state<ShareList | null>(null);
@@ -48,7 +53,18 @@
 	let isOwner = $derived(!sharedAccess);
 	let manages = $derived(managesSharing);
 
-	type Person = { displayName: string | null; owner: boolean; roles: { name: string }[] };
+	type Person = {
+		displayName: string | null;
+		owner: boolean;
+		you: boolean;
+		roles: { name: string }[];
+	};
+	const OWN_ACCESS: Record<ShareLevel, string> = {
+		viewer: "You're a Viewer. Viewers can see this car's entries, but not change them.",
+		editor: "You're an Editor. Editors can add and edit entries, log trips and add photos.",
+		co_owner:
+			"You're a Co-owner. Co-owners can do almost everything here, but can't add co-owners or delete the car."
+	};
 	type Capabilities = Awaited<ReturnType<typeof permissionApi.capabilities>>;
 	let people = $state<Person[]>([]);
 	let capabilities = $state<Capabilities | null>(null);
@@ -77,19 +93,19 @@
 		untrack(() => void load());
 	});
 
-	const SHARE_ROLES = ['viewer', 'editor', 'co_owner'];
 	let roleColumns = $derived(
-		SHARE_ROLES.flatMap(
+		SHARE_LEVELS.flatMap(
 			key => capabilities?.roles.find(r => r.key === key && r.scope === 'vehicle') ?? []
 		)
 	);
-	let roleRows = $derived(
-		(capabilities?.permissions ?? []).filter(p => p.scope === 'vehicle' && p.grantable)
+	let roleGroups = $derived(
+		groupByArea((capabilities?.permissions ?? []).filter(p => p.scope === 'vehicle' && p.grantable))
 	);
 	let owner = $derived(people.find(p => p.owner));
 	const nameOf = (person: Person) => person.displayName?.trim() || 'Someone';
 
 	let tableOpen = $state(false);
+	snapshot({ capture: () => tableOpen, restore: open => (tableOpen = open) });
 	let leaveOpen = $state(false);
 	async function leave() {
 		if (!sharedAccess?.shareId) return;
@@ -113,6 +129,11 @@
 					? 'Everyone who can see this car, and invitations not yet answered.'
 					: 'Everyone who can see this car.'}
 			</Card.Description>
+			{#if sharedAccess}
+				<p class="text-sm text-foreground" data-testid="own-access">
+					{OWN_ACCESS[sharedAccess.level]}
+				</p>
+			{/if}
 		</div>
 		{#if manages}
 			<Button onclick={onShare}>
@@ -131,34 +152,33 @@
 				message={loadError}
 				onRetry={load}
 			/>
+		{:else if manages}
+			<ShareList
+				bind:this={list}
+				{vehicleId}
+				{vehicleName}
+				canShareFinancials={isOwner || seesFinancials}
+				canAddCoOwner={isOwner}
+				owner={owner ? { name: owner.displayName?.trim() || null, you: isOwner } : undefined}
+				emptyHint="Share this car to give someone else access."
+			/>
 		{:else}
-			{#if owner}
-				<div class="flex items-center justify-between gap-3 rounded-md border px-3 py-2.5">
-					<p class="truncate text-sm font-medium">{nameOf(owner)}{isOwner ? ' (you)' : ''}</p>
-					<span class="text-sm text-muted-foreground">Owner</span>
-				</div>
-			{/if}
-			{#if manages}
-				<ShareList
-					bind:this={list}
-					{vehicleId}
-					{vehicleName}
-					canShareFinancials={isOwner || !!sharedAccess?.seesFinancials}
-					canAddCoOwner={isOwner}
-					emptyHint="Share this car to give someone else access."
-				/>
-			{:else}
+			<section aria-labelledby="people-members" class="space-y-2">
+				<h3 id="people-members" class="text-sm font-medium">Members</h3>
 				<ul class="divide-y rounded-md border">
-					{#each people.filter(p => !p.owner) as person, i (i)}
-						<li class="flex items-center justify-between gap-3 px-3 py-2.5">
-							<p class="truncate text-sm font-medium">{nameOf(person)}</p>
+					{#each [...people].sort((a, b) => Number(b.owner) - Number(a.owner)) as person, i (i)}
+						<li class="flex items-center gap-3 px-3 py-2.5">
+							<InitialsAvatar name={person.displayName} />
+							<p class="min-w-0 flex-1 truncate text-sm font-medium">
+								{nameOf(person)}{person.you ? ' (you)' : ''}
+							</p>
 							<span class="text-sm text-muted-foreground">
-								{person.roles.map(r => r.name).join(', ') || 'Member'}
+								{person.owner ? 'Owner' : person.roles.map(r => r.name).join(', ') || 'Member'}
 							</span>
 						</li>
 					{/each}
 				</ul>
-			{/if}
+			</section>
 		{/if}
 		{#if sharedAccess?.shareId}
 			<Button variant="outline" onclick={() => (leaveOpen = true)}>
@@ -169,7 +189,7 @@
 	</Card.Content>
 </Card.Root>
 
-{#if roleRows.length > 0 && roleColumns.length > 0}
+{#if roleGroups.length > 0 && roleColumns.length > 0}
 	<Card.Root>
 		<Card.Content>
 			<Collapsible.Root bind:open={tableOpen}>
@@ -184,7 +204,7 @@
 				</Collapsible.Trigger>
 				<Collapsible.Content class="pt-3">
 					<div class="overflow-x-auto">
-						<table class="w-full table-fixed text-sm">
+						<table class="w-full max-w-prose table-fixed text-sm">
 							<thead>
 								<tr class="border-b text-left">
 									<th scope="col" class="py-2 pr-2 font-medium">Can</th>
@@ -195,23 +215,34 @@
 									{/each}
 								</tr>
 							</thead>
-							<tbody>
-								{#each roleRows as row (row.id)}
-									<tr class="border-b last:border-0">
-										<th scope="row" class="py-2 pr-2 text-left font-normal">{row.label}</th>
-										{#each roleColumns as role (role.key)}
-											<td class="px-1 py-2 text-center">
-												{#if role.permissions.includes(row.id)}
-													<Check class="mx-auto h-4 w-4 text-primary" aria-hidden="true" />
-													<span class="sr-only">Yes</span>
-												{:else}
-													<span class="sr-only">No</span>
-												{/if}
-											</td>
-										{/each}
+							{#each roleGroups as group (group.area)}
+								<tbody>
+									<tr>
+										<th
+											scope="rowgroup"
+											colspan={roleColumns.length + 1}
+											class="pt-4 pb-1 text-left text-xs font-semibold tracking-wide text-muted-foreground uppercase"
+										>
+											{group.area}
+										</th>
 									</tr>
-								{/each}
-							</tbody>
+									{#each group.rows as row (row.id)}
+										<tr class="border-b last:border-0">
+											<th scope="row" class="py-2 pr-2 text-left font-normal">{row.label}</th>
+											{#each roleColumns as role (role.key)}
+												<td class="px-1 py-2 text-center">
+													{#if role.permissions.includes(row.id)}
+														<Check class="mx-auto h-4 w-4 text-primary" aria-hidden="true" />
+														<span class="sr-only">Yes</span>
+													{:else}
+														<span class="sr-only">No</span>
+													{/if}
+												</td>
+											{/each}
+										</tr>
+									{/each}
+								</tbody>
+							{/each}
 						</table>
 					</div>
 				</Collapsible.Content>

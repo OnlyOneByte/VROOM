@@ -6,6 +6,7 @@ import fc from 'fast-check';
 import type { InsuranceTerm, InsurancePolicy } from '#lib/types/index.ts';
 import {
 	effectiveTermCost,
+	getCurrentTerm,
 	getDaysRemaining,
 	getLatestTerm,
 	groupPoliciesByActive,
@@ -13,7 +14,8 @@ import {
 	prefillFromPreviousTerm,
 	sortTermsByEndDateDesc,
 	splitTermsByToday,
-	termBillingMonths
+	termBillingMonths,
+	termPremiumShares
 } from '#lib/utils/insurance.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -346,5 +348,70 @@ describe('splitTermsByToday', () => {
 		expect(split.shown?.id).toBe('now');
 		expect(split.upcoming?.id).toBe('next');
 		expect(ids(split.others)).toEqual(['after', 'next', 'past']);
+	});
+});
+
+describe('getCurrentTerm', () => {
+	const now = new Date('2026-06-01T12:00:00.000Z');
+	const term = (id: string, startDate: string, endDate: string) =>
+		({ id, startDate, endDate }) as InsuranceTerm;
+	const past = term('past', '2025-01-01T12:00:00.000Z', '2026-01-01T12:00:00.000Z');
+	const inForce = term('now', '2026-01-01T12:00:00.000Z', '2026-12-01T12:00:00.000Z');
+	const renewal = term('next', '2026-12-01T12:00:00.000Z', '2027-06-01T12:00:00.000Z');
+
+	test('picks the term in force today over a later renewal', () => {
+		expect(getCurrentTerm([past, renewal, inForce], now)?.id).toBe('now');
+	});
+
+	test('with none in force, picks the term the term list highlights', () => {
+		const later = term('later', '2027-06-01T12:00:00.000Z', '2027-12-01T12:00:00.000Z');
+		const terms = [past, later, renewal];
+		expect(getCurrentTerm(terms, now)?.id).toBe('next');
+		expect(getCurrentTerm(terms, now)).toBe(splitTermsByToday(terms, now).shown);
+		expect(getCurrentTerm([past], now)?.id).toBe('past');
+		expect(getCurrentTerm([], now)).toBeUndefined();
+	});
+});
+
+describe('termPremiumShares', () => {
+	const base: InsuranceTerm = {
+		id: 't',
+		policyId: 'p',
+		startDate: '2026-01-01T12:00:00.000Z',
+		endDate: '2027-01-01T12:00:00.000Z',
+		totalCost: 1000,
+		createdAt: '2026-01-01T00:00:00.000Z',
+		updatedAt: '2026-01-01T00:00:00.000Z'
+	};
+	const amounts = (term: InsuranceTerm) =>
+		termPremiumShares(term, ['a', 'b'])?.shares.map(s => s.amount);
+
+	test('an even split shares the premium to the cent', () => {
+		expect(amounts({ ...base, totalCost: 100.01, premiumSplit: null })).toEqual([50.01, 50]);
+		expect(termPremiumShares({ ...base, premiumSplit: null }, ['a', 'b'])?.custom).toBe(false);
+	});
+
+	test('a custom split shows exactly what each vehicle was charged', () => {
+		const pct = {
+			method: 'percentage' as const,
+			allocations: [
+				{ vehicleId: 'a', percentage: 50 },
+				{ vehicleId: 'b', percentage: 50 }
+			]
+		};
+		const premiumShares = [
+			{ vehicleId: 'b', amount: 500.01 },
+			{ vehicleId: 'a', amount: 500 }
+		];
+		const term = { ...base, totalCost: 1000.01, premiumSplit: pct, premiumShares };
+		expect(amounts(term)).toEqual([500, 500.01]);
+		expect(termPremiumShares(term, ['a', 'b'])?.custom).toBe(true);
+		expect(amounts({ ...base, premiumSplit: pct })).toBeUndefined();
+	});
+
+	test('nothing to show for one vehicle, no premium, or a viewer without split data', () => {
+		expect(termPremiumShares({ ...base, premiumSplit: null }, ['a'])).toBeUndefined();
+		expect(amounts({ ...base, totalCost: null, premiumSplit: null })).toBeUndefined();
+		expect(amounts(base)).toBeUndefined();
 	});
 });

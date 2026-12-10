@@ -28,6 +28,7 @@ const getChartHistory =
 const CHART_LIMIT = 100;
 
 vi.mock('#lib/services/odometer-history-api.ts', () => ({
+	CHART_READING_LIMIT: 100,
 	odometerHistoryApi: {
 		getHistory: (vehicleId: string, params: { limit: number; offset: number }) =>
 			params.limit === CHART_LIMIT && params.offset === 0
@@ -36,7 +37,8 @@ vi.mock('#lib/services/odometer-history-api.ts', () => ({
 	}
 }));
 
-import OdometerTab, { mileageXAxisProps, mileageYDomain } from '../OdometerTab.svelte';
+import OdometerTab, { mileageXAxisProps } from '../OdometerTab.svelte';
+import { paddedYDomain } from '#lib/utils/chart-formatters.ts';
 
 const KM: UnitPreferences = { distanceUnit: 'kilometers', volumeUnit: 'liters', chargeUnit: 'kwh' };
 
@@ -298,15 +300,15 @@ describe('OdometerTab expense mileage', () => {
 
 describe('mileage chart axes', () => {
 	test('the y domain pads the reading range by 10% each side', () => {
-		const [low, high] = mileageYDomain([45000, 45300]);
+		const [low, high] = paddedYDomain([45000, 45300]);
 		expect(low).toBeCloseTo(44970);
 		expect(high).toBeCloseTo(45330);
 	});
 
 	test('equal readings still get a visible range, and it never goes below 0', () => {
-		expect(mileageYDomain([45000, 45000])).toEqual([44550, 45450]);
-		expect(mileageYDomain([0, 0])).toEqual([0, 1]);
-		expect(mileageYDomain([10, 1000])[0]).toBe(0);
+		expect(paddedYDomain([45000, 45000])).toEqual([44550, 45450]);
+		expect(paddedYDomain([0, 0])).toEqual([0, 1]);
+		expect(paddedYDomain([10, 1000])[0]).toBe(0);
 	});
 
 	function tickLabels(dates: Date[], rangeStart = 0): string[] {

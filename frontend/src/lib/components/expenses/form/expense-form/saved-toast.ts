@@ -1,3 +1,4 @@
+import { resolve } from '$app/paths';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { syncState } from '#lib/stores/offline.svelte.ts';
 import { expenseApi } from '#lib/services/expense-api.ts';
@@ -11,20 +12,89 @@ import {
 import { formatCurrency, formatNumberUpTo } from '#lib/utils/formatters.ts';
 import { getElectricEfficiencyLabel, getFuelEfficiencyLabel } from '#lib/utils/units.ts';
 import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
-import type { Expense } from '#lib/types/index.ts';
+import { gotoWithQuery } from '#lib/utils/navigation.ts';
+import {
+	reminderSuggestionParams,
+	suggestReminder,
+	type LoggedService
+} from '#lib/utils/reminder-suggestion.ts';
+import { resolveCurrentOdometer } from '#lib/utils/current-odometer.ts';
+import { reminderApi } from '#lib/services/reminder-api.ts';
+import { vehicleApi } from '#lib/services/vehicle-api.ts';
+import { routes } from '#lib/routes.ts';
+import type { DistanceUnit, Expense, ExpenseCategory, VehicleType } from '#lib/types/index.ts';
+import { hasMileageEntry } from '../expense-form-validation';
 import type { ExpenseFormState } from './expense-form-state.svelte';
 
 type CreatePayload = Parameters<typeof expenseApi.createExpense>[0];
 
 export interface AddedExpense {
 	clientId: string;
+	vehicleType?: VehicleType | undefined;
 	payload: CreatePayload;
 	created?: Expense;
+}
+
+interface ReminderOffer {
+	service: LoggedService;
+	distanceUnit: DistanceUnit;
+	name: string;
 }
 
 export interface SavedToast {
 	message: string;
 	description?: string | undefined;
+	remind?: ReminderOffer | undefined;
+}
+
+export const REMIND_NEXT_TIME = 'Remind me next time';
+export const DUPLICATE_CHECK_MS = 1500;
+
+const normalName = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
+
+async function carHasReminder(vehicleId: string, name: string): Promise<boolean> {
+	try {
+		const reminders = await reminderApi.list({ vehicleId, isActive: true });
+		return reminders.some(
+			r => r.vehicleIds.includes(vehicleId) && normalName(r.reminder.name) === normalName(name)
+		);
+	} catch {
+		return false;
+	}
+}
+
+async function within<T>(lookup: Promise<T>, fallback: T): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timedOut = new Promise<T>(done => {
+		timer = setTimeout(() => done(fallback), DUPLICATE_CHECK_MS);
+	});
+	const result = await Promise.race([lookup, timedOut]);
+	clearTimeout(timer);
+	return result;
+}
+
+export async function withoutDuplicateOffer(toast: SavedToast): Promise<SavedToast> {
+	const offer = toast.remind;
+	if (!offer) return toast;
+	const taken = await within(carHasReminder(offer.service.vehicleId, offer.name), false);
+	return taken ? { ...toast, remind: undefined } : toast;
+}
+
+async function latestReading(vehicleId: string): Promise<number | undefined> {
+	try {
+		const stats = await vehicleApi.getVehicleStats(vehicleId, 'all');
+		return resolveCurrentOdometer(stats.currentOdometer, stats.currentMileage, null) ?? undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+export async function openReminderOffer(offer: ReminderOffer): Promise<void> {
+	const mileage =
+		offer.service.mileage ?? (await within(latestReading(offer.service.vehicleId), undefined));
+	const suggestion = suggestReminder({ ...offer.service, mileage }, offer.distanceUnit);
+	if (!suggestion) return;
+	await gotoWithQuery(resolve(routes.reminderNew), reminderSuggestionParams(suggestion));
 }
 
 const SYNC_POLL_MS = 100;
@@ -48,9 +118,21 @@ function efficiencyLine(state: ExpenseFormState): string | undefined {
 export function savedToast(state: ExpenseFormState): SavedToast {
 	const amount = formatCurrency(parseFloat(state.formData.amount), state.currencyUnit);
 	const vehicle = state.vehicles.find(v => v.id === state.formData.vehicleId);
+	const { category, description, tags, mileage, date } = state.formData;
+	const service: LoggedService = {
+		vehicleId: state.formData.vehicleId,
+		category: category as ExpenseCategory,
+		description,
+		tags,
+		mileage: hasMileageEntry(mileage) ? Number(mileage) : undefined,
+		date
+	};
+	const distanceUnit = state.effectiveDistanceUnit;
+	const suggestion = suggestReminder(service, distanceUnit);
 	return {
 		message: vehicle ? `Saved ${amount} for ${getVehicleDisplayName(vehicle)}` : `Saved ${amount}`,
-		description: efficiencyLine(state)
+		description: efficiencyLine(state),
+		remind: suggestion ? { service, distanceUnit, name: suggestion.name } : undefined
 	};
 }
 
@@ -62,8 +144,9 @@ async function syncSettled(): Promise<void> {
 
 export async function undoAdd(added: AddedExpense): Promise<void> {
 	try {
+		const remove = (expense: Expense) => scheduleDelete(expense, undefined, added.vehicleType);
 		if (added.created) {
-			scheduleDelete(added.created);
+			remove(added.created);
 			return;
 		}
 		await syncSettled();
@@ -76,10 +159,10 @@ export async function undoAdd(added: AddedExpense): Promise<void> {
 		const synced = syncedExpenseByClientId(added.clientId);
 		if (synced) {
 			forgetSyncedByClientId(added.clientId);
-			scheduleDelete(synced);
+			remove(synced);
 			return;
 		}
-		scheduleDelete(await expenseApi.createExpense(added.payload, added.clientId));
+		remove(await expenseApi.createExpense(added.payload, added.clientId));
 	} catch (error) {
 		appStore.addNotification({
 			type: 'error',
@@ -92,10 +175,14 @@ export async function undoAdd(added: AddedExpense): Promise<void> {
 }
 
 export function announceAdded(toast: SavedToast, added: AddedExpense): void {
+	const { remind, ...shown } = toast;
 	appStore.addNotification({
 		type: 'success',
-		...toast,
+		...shown,
 		duration: UNDO_WINDOW_MS,
-		action: { label: 'Undo', onClick: () => void undoAdd(added) }
+		action: { label: 'Undo', onClick: () => void undoAdd(added) },
+		...(remind !== undefined && {
+			secondaryAction: { label: REMIND_NEXT_TIME, onClick: () => void openReminderOffer(remind) }
+		})
 	});
 }

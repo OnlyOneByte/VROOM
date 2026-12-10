@@ -100,7 +100,7 @@ describe('GET /expenses/summary — vehicleId scoping', () => {
 
   test('a summary scoped to an UNOWNED vehicle is 404 (ownership-checked)', async () => {
     await ctx.sql.run(
-      `INSERT INTO users (id, email, display_name) VALUES ('u2sum', 'sum@x.com', 'Other')`
+      `INSERT INTO users (id, email, display_name) VALUES ('u2sum', 'sum@x.invalid', 'Other')`
     );
     await ctx.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('v2sum', 'u2sum', 'Honda', 'Civic', 2020)`

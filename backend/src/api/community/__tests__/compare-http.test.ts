@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { repos } from '../../../app-context';
+import { appContext, repos } from '../../../app-context';
 import { CONFIG } from '../../../config';
+import { assignServerRole } from '../../../permissions/grants';
 import {
   createTestApp,
   type DataEnvelope,
@@ -12,6 +13,8 @@ import {
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { seedVehicle } from '../../../test-helpers/seed';
 import { COMMUNITY_SCHEMA_VERSION } from '../aggregator';
+import { reconcileCollector, syncWithCollector, useCollectorTransportForTests } from '../collector';
+import { FakeCollector } from './fake-collector';
 
 const DAY = 86_400_000;
 const MPG_PER_KM_PER_L = 3.785411784 / 1.609344;
@@ -24,6 +27,7 @@ interface CompareMetric {
   unit: string | null;
   yours: number | null;
   bucket: Record<string, number | string> | null;
+  global?: { n: number; mean: number; instances: number; generatedAt: string };
 }
 
 interface CompareBody {
@@ -361,5 +365,74 @@ describe('GET /api/v1/community/compare', () => {
   test('a missing vehicleId is rejected', async () => {
     const res = await ctx.authed('GET', '/api/v1/community/compare');
     expect(res.status).toBe(400);
+  });
+});
+
+describe('GET /api/v1/community/compare with a community collector', () => {
+  let collector: FakeCollector;
+  const generatedAt = new Date(Date.now() - 3_600_000).toISOString();
+
+  beforeEach(async () => {
+    await assignServerRole(appContext().asyncDb, ctx.user.id, 'admin');
+    collector = new FakeCollector();
+    collector.statsBody = JSON.stringify({
+      v: 1,
+      schemaVersion: COMMUNITY_SCHEMA_VERSION,
+      generatedAt,
+      instances: 6,
+      buckets: [{ k: CIVIC_KEY, u: 'km_per_l', m: 14, n: 340, i: 6 }],
+    });
+    useCollectorTransportForTests(collector.transport);
+  });
+  afterEach(() => useCollectorTransportForTests(null));
+
+  async function shareWithCollector() {
+    const res = await ctx.authed('PUT', '/api/v1/admin/server-settings', {
+      communityCollectorUrl: 'https://stats.example.org',
+      communityCollector: true,
+    });
+    expect(res.status).toBe(200);
+    await syncWithCollector();
+  }
+
+  test('an opted-in owner also sees the global value in the vehicle units', async () => {
+    const vehicleId = await seedCivic();
+    await insertBucket(CIVIC_KEY, 'efficiency', 'km_per_l', 40, 12);
+    await optIn();
+    await shareWithCollector();
+
+    const efficiency = metric((await compare(vehicleId)).body, 'efficiency');
+    expect(efficiency?.status).toBe('ok');
+    expect(efficiency?.global).toEqual({
+      n: 340,
+      mean: expect.closeTo(14 * MPG_PER_KM_PER_L, 6),
+      instances: 6,
+      generatedAt,
+    });
+    expect(metric((await compare(vehicleId)).body, 'running_cost')?.global).toBeUndefined();
+  });
+
+  test('the global value shows even when this server has too few owners for the bucket', async () => {
+    const vehicleId = await seedCivic();
+    await optIn();
+    await markRefreshed();
+    await shareWithCollector();
+
+    const efficiency = metric((await compare(vehicleId)).body, 'efficiency');
+    expect(efficiency?.status).toBe('too_few');
+    expect(efficiency?.global?.instances).toBe(6);
+  });
+
+  test('nobody who has not opted in sees it, and it goes when sharing stops', async () => {
+    const vehicleId = await seedCivic();
+    await insertBucket(CIVIC_KEY, 'efficiency', 'km_per_l', 40, 12);
+    await shareWithCollector();
+    expect(metric((await compare(vehicleId)).body, 'efficiency')?.global).toBeUndefined();
+
+    await optIn();
+    expect(metric((await compare(vehicleId)).body, 'efficiency')?.global).toBeDefined();
+    await ctx.authed('PUT', '/api/v1/admin/server-settings', { communityCollector: false });
+    await reconcileCollector();
+    expect(metric((await compare(vehicleId)).body, 'efficiency')?.global).toBeUndefined();
   });
 });

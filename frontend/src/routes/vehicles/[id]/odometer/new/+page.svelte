@@ -5,6 +5,7 @@
 	import { page } from '$app/state';
 	import PageHeader from '#lib/components/common/page-header.svelte';
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
+	import { keepDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import { onMount } from 'svelte';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import {
@@ -21,9 +22,29 @@
 	import { isOdometerOrderError, odometerApi } from '#lib/services/odometer-api.ts';
 	import { dateOnlyToISO, formatNumber, toDateInputValue } from '#lib/utils/formatters.ts';
 	import FormLayout from '#lib/components/common/form-layout.svelte';
+	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
+	import { settingsStore } from '#lib/stores/settings.svelte.ts';
+	import { authStore } from '#lib/stores/auth.svelte.ts';
+	import type { LocationFix } from '#lib/location/position.ts';
+	import { clearedSinceFormOpened } from '#lib/location/location-cleared.ts';
+	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
+	import { classifySyncFailure } from '#lib/utils/sync/classify-failure.ts';
+	import type { QueuedReading } from '#lib/utils/sync/odometer-outbox.ts';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
+	const driverChip = lazyChunk(
+		() => import('#lib/components/drivers/DriverChip.svelte'),
+		"Couldn't load the driver picker"
+	);
+	const locationChip = lazyChunk(
+		() => import('#lib/location/LocationChip.svelte'),
+		"Couldn't load the location picker"
+	);
+	let point = $state<LocationFix | null>(null);
+	let place = $state('');
+	const openedAt = Date.now();
 	let vehicleId = $derived(data.vehicleId);
 	let returnTo = $derived(
 		page.url.searchParams.get('returnTo') || `/vehicles/${vehicleId}?tab=odometer`
@@ -37,7 +58,21 @@
 
 	let isSubmitting = $state(false);
 
+	keepDraftOnBack({
+		id: 'odometer-form',
+		capture: () => ({ odometer, date, note }),
+		restore: draft => ({ odometer, date, note } = draft),
+		saving: () => isSubmitting
+	});
+
 	onMount(() => trackPendingSave(() => isSubmitting));
+	const clientId = crypto.randomUUID();
+	const loadOutbox = () => import('#lib/utils/sync/odometer-outbox.ts');
+	let outbox: ReturnType<typeof loadOutbox> | undefined;
+	onMount(() => {
+		outbox = loadOutbox();
+		outbox.catch(() => (outbox = undefined));
+	});
 	let latest = $state<{ odometer: number; date: string } | null>(null);
 	let fieldErrors = $state<OdometerFormErrors>({});
 	let submitError = $state<string | null>(null);
@@ -66,7 +101,7 @@
 				latest = { odometer: first.odometer, date: toDateInputValue(first.recordedAt) };
 			}
 		} catch {
-			// The soft warning is optional; ignore failures.
+			// Without the latest reading, the "Your latest reading is" hint stays hidden.
 		}
 	});
 
@@ -75,22 +110,42 @@
 		return Object.keys(fieldErrors).length === 0;
 	}
 
+	let done = false;
+
+	const leave = () =>
+		gotoDynamic(returnTo).catch(() => (submitError = "It's saved. Use Back to return to the car."));
+
 	async function handleSubmit() {
 		submitError = null;
+		if (done) return leave();
 		if (!validate()) {
 			await focusFirstProblem(formElement);
 			return;
 		}
 
 		isSubmitting = true;
+		const cleared = clearedSinceFormOpened(authStore.user?.id, openedAt);
+		const reading = {
+			clientId,
+			odometer: Number(odometer),
+			recordedAt: dateOnlyToISO(date),
+			note: note || undefined,
+			...(driverId !== undefined && { driverId }),
+			...(point && !cleared && { latE6: point.latE6, lngE6: point.lngE6 }),
+			...(place && !cleared?.labels && { location: place })
+		};
 		try {
-			const entry = await odometerApi.create(vehicleId, {
-				odometer: Number(odometer),
-				recordedAt: dateOnlyToISO(date),
-				note: note || undefined,
-				...(driverId !== undefined && { driverId })
-			});
+			done = await save(reading);
+		} finally {
+			isSubmitting = false;
+		}
+		if (done) await leave();
+	}
 
+	async function save(reading: Omit<QueuedReading, 'vehicleId'>): Promise<boolean> {
+		if (!onlineStatus.current) return saveOnDevice(reading, true);
+		try {
+			const entry = await odometerApi.create(vehicleId, reading);
 			if (pendingFiles.length > 0) {
 				let failCount = 0;
 				for (const file of pendingFiles) {
@@ -105,15 +160,36 @@
 				}
 				pendingFiles = [];
 			}
-
-			await gotoDynamic(returnTo);
+			return true;
 		} catch (e) {
+			if (classifySyncFailure(e) === 'transient') return saveOnDevice(reading, false);
 			if (isOdometerOrderError(e)) fieldErrors = { odometer: userFacingErrorMessage(e) };
 			else submitError = `Couldn't save the reading. ${userFacingErrorMessage(e)}`;
 			await focusFirstProblem(formElement);
-		} finally {
-			isSubmitting = false;
+			return false;
 		}
+	}
+
+	async function saveOnDevice(
+		reading: Omit<QueuedReading, 'vehicleId'>,
+		shrink: boolean
+	): Promise<boolean> {
+		const owner = authStore.user?.id;
+		const queued =
+			!!owner &&
+			(await (outbox ?? loadOutbox())
+				.then(module =>
+					module.queueReading(owner, { ...reading, vehicleId }, pendingFiles, { shrink })
+				)
+				.catch(() => false));
+		if (queued !== true) {
+			submitError =
+				queued || "Couldn't save the reading on this device. Try again when you're online.";
+			await focusFirstProblem(formElement);
+			return false;
+		}
+		pendingFiles = [];
+		return true;
 	}
 </script>
 
@@ -124,7 +200,7 @@
 
 <FormLayout>
 	<div class="mb-6">
-		<PageHeader variant="display" title="Add odometer reading">
+		<PageHeader title="Add odometer reading">
 			{#snippet back()}
 				<Button
 					variant="outline"
@@ -194,9 +270,34 @@
 			{/if}
 		</div>
 
-		{#await import('#lib/components/drivers/DriverChip.svelte') then { default: DriverChip }}
+		{#await driverChip.promise then { default: DriverChip }}
 			<DriverChip id="odometer-driver" {vehicleId} bind:value={driverId} />
-		{/await}
+		{:catch}{/await}
+
+		{#if settingsStore.settings?.locationEnabled}
+			{#await locationChip.promise then { default: LocationChip }}
+				<LocationChip
+					id="odometer-location"
+					value={point}
+					precision={settingsStore.settings.locationPrecision ?? 'exact'}
+					demo={authStore.user?.demo === true}
+					auto={settingsStore.settings.locationAutoTag === true}
+					label={place}
+					onChange={next => {
+						point = next;
+						place = '';
+					}}
+					onLabel={picked => (place = picked)}
+				/>
+			{:catch}
+				<LoadErrorCard
+					compact
+					title="Couldn't load the location picker"
+					message={locationChip.message}
+					onRetry={locationChip.retry}
+				/>
+			{/await}
+		{/if}
 
 		<div class="space-y-2">
 			<Label for="note">
@@ -220,6 +321,7 @@
 
 		<PendingPhotoPreview
 			entityNoun="reading"
+			category="odometer_readings"
 			files={pendingFiles}
 			onAdd={file => (pendingFiles = [...pendingFiles, file])}
 			onRemove={i => (pendingFiles = pendingFiles.filter((_, idx) => idx !== i))}

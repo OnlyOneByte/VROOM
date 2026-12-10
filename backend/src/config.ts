@@ -14,6 +14,7 @@ import {
   reminders,
   reminderVehicles,
   syncState,
+  tripCheckins,
   trips,
   userPreferences,
   vehicleDrivers,
@@ -27,7 +28,7 @@ import type { Environment } from './types';
 const COMMUNITY_STATS_MIN_GROUP_FLOOR = 20;
 const COMMUNITY_STATS_MIN_GROUP_DEFAULT = 30;
 
-const RESERVED_SIGN_IN_IDS = ['google', 'github', 'oidc', 'demo', 'link', 'provider'];
+const AUTH_ROUTE_WORDS = ['demo', 'link', 'provider'];
 
 const OIDC_SETTINGS = [
   'ISSUER',
@@ -73,8 +74,8 @@ export const oidcProviderIdsSchema = z
             /^[a-z][a-z0-9-]{0,30}$/,
             'OIDC_PROVIDERS ids are lowercase letters, digits and dashes, starting with a letter'
           )
-          .refine((id) => !RESERVED_SIGN_IN_IDS.includes(id), {
-            message: `OIDC_PROVIDERS can't use ${RESERVED_SIGN_IN_IDS.join(', ')}`,
+          .refine((id) => !AUTH_ROUTE_WORDS.includes(id), {
+            message: `OIDC_PROVIDERS can't use ${AUTH_ROUTE_WORDS.join(', ')}`,
           })
       )
       .refine((ids) => new Set(ids).size === ids.length, {
@@ -104,8 +105,10 @@ export function parseSchedulerInterval(raw: string | undefined): number {
   return wholeNumberSetting('REMINDER_SCHEDULER_INTERVAL_MINUTES', raw, 60, [0, 60]);
 }
 
+export const BACKUP_MAX_PHOTO_MB_CEILING = 3072;
+
 export function parseBackupPhotoBudgetMb(raw: string | undefined): number {
-  return wholeNumberSetting('BACKUP_MAX_PHOTO_MB', raw, 1024, [0, 3072]);
+  return wholeNumberSetting('BACKUP_MAX_PHOTO_MB', raw, 1024, [0, BACKUP_MAX_PHOTO_MB_CEILING]);
 }
 
 export function parseSchedulerStartHour(raw: string | undefined): number {
@@ -122,6 +125,27 @@ export function parseShareInvitesPerHour(raw: string | undefined): number {
 
 export function parseShareOpenInvitesPerVehicle(raw: string | undefined): number {
   return wholeNumberSetting('SHARE_OPEN_INVITES_PER_VEHICLE', raw, 10, [1, 10_000]);
+}
+
+const OFF_VALUES = new Set(['', '0', 'false', 'no', 'off']);
+
+export function parseBlockPrivateEndpoints(raw: string | undefined): boolean {
+  return !OFF_VALUES.has((raw ?? '').trim().toLowerCase());
+}
+
+const LIMIT_STORE_SCHEMES = new Set(['redis:', 'rediss:', 'valkey:', 'valkeys:']);
+
+export function isLimitStoreUrl(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return LIMIT_STORE_SCHEMES.has(url.protocol) && url.hostname !== '';
+  } catch {
+    return false;
+  }
+}
+
+export function isLimitStorePrefix(raw: string): boolean {
+  return /^[A-Za-z0-9:._-]{1,64}$/.test(raw);
 }
 
 const envSchema = z.object({
@@ -179,10 +203,7 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((val) => val === '1' || val === 'true'),
-  BLOCK_PRIVATE_PROVIDER_ENDPOINTS: z
-    .string()
-    .optional()
-    .transform((val) => val === '1' || val === 'true'),
+  BLOCK_PRIVATE_PROVIDER_ENDPOINTS: z.string().optional().transform(parseBlockPrivateEndpoints),
   PRIVATE_PROVIDER_ENDPOINTS: z.string().optional(),
   ADMIN_EMAILS: z
     .string()
@@ -197,6 +218,22 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((val) => val === '1' || val === 'true'),
+  RATE_LIMIT_STORE_URL: z
+    .string()
+    .optional()
+    .transform((val) => val?.trim() || undefined)
+    .refine((val) => val === undefined || isLimitStoreUrl(val), {
+      message:
+        'RATE_LIMIT_STORE_URL must be a redis://, rediss://, valkey:// or valkeys:// URL with a host; percent-encode special characters in the password',
+    }),
+  RATE_LIMIT_STORE_PREFIX: z
+    .string()
+    .optional()
+    .transform((val) => val?.trim() || 'vroom:')
+    .refine(isLimitStorePrefix, {
+      message:
+        'RATE_LIMIT_STORE_PREFIX must be 1-64 letters, digits, colons, dots, dashes or underscores',
+    }),
   DEMO_MODE: z
     .string()
     .optional()
@@ -332,6 +369,18 @@ const getDefaultCorsOrigins = (environment: Environment): string[] => {
   ];
 };
 
+function isPresent(value: string | undefined): boolean {
+  return value !== undefined && value.trim() !== '';
+}
+
+export function privateListLockedBy(
+  vars: Record<string, string | undefined>
+): 'BLOCK_PRIVATE_PROVIDER_ENDPOINTS' | 'PRIVATE_PROVIDER_ENDPOINTS' | null {
+  if (isPresent(vars.BLOCK_PRIVATE_PROVIDER_ENDPOINTS)) return 'BLOCK_PRIVATE_PROVIDER_ENDPOINTS';
+  if (isPresent(vars.PRIVATE_PROVIDER_ENDPOINTS)) return 'PRIVATE_PROVIDER_ENDPOINTS';
+  return null;
+}
+
 export const CONFIG = {
   env: env.NODE_ENV as Environment,
   version: packageJson.version,
@@ -340,10 +389,15 @@ export const CONFIG = {
   privateProviderEndpoints: {
     block: env.BLOCK_PRIVATE_PROVIDER_ENDPOINTS,
     allow: env.PRIVATE_PROVIDER_ENDPOINTS ?? '',
+    lockedBy: privateListLockedBy(process.env),
   },
   adminEmails: env.ADMIN_EMAILS,
   disableRateLimit: env.DISABLE_RATE_LIMIT && (env.NODE_ENV as Environment) !== 'production',
-  demo: { enabled: env.DEMO_MODE, sessionDuration: 60 * 60 * 1000 },
+  demo: {
+    enabled: env.DEMO_MODE,
+    locked: isPresent(process.env.DEMO_MODE),
+    sessionDuration: 60 * 60 * 1000,
+  },
   server: { port: env.PORT, host: env.HOST },
   encryption: {
     providerKey: env.PROVIDER_ENCRYPTION_KEY,
@@ -405,12 +459,25 @@ export const CONFIG = {
   localOcr: { enabled: env.LOCAL_OCR === 'on' },
   communityStats: {
     mode: env.COMMUNITY_STATS,
-    enabled: env.COMMUNITY_STATS !== 'off' && env.NODE_ENV !== 'test',
+    modeLocked: isPresent(process.env.COMMUNITY_STATS),
     minGroup: env.COMMUNITY_STATS_MIN_GROUP,
     refreshIntervalMs: 24 * 60 * 60 * 1000,
     releasePeriodMs: 30 * 24 * 60 * 60 * 1000,
     maxJitterMs: 60 * 60 * 1000,
     slowRunWarnMs: 30_000,
+    collector: {
+      urlMaxLength: 300,
+      requestTimeoutMs: 20_000,
+      registerTimeoutMs: 10 * 60 * 1000,
+      maxResponseBytes: 4 * 1_048_576,
+      uploadIntervalMs: 7 * 24 * 60 * 60 * 1000,
+      uploadJitterMs: 24 * 60 * 60 * 1000,
+      retryAfterMs: 6 * 60 * 60 * 1000,
+      maxBackoffMs: 3 * 24 * 60 * 60 * 1000,
+      statsIntervalMs: 24 * 60 * 60 * 1000,
+      checkIntervalMs: 60 * 60 * 1000,
+      firstCheckDelayMs: 5 * 60 * 1000,
+    },
   },
   shareePhotoCapBytes: env.SHAREE_PHOTO_CAP_MB * 1_048_576,
   sharing: {
@@ -430,6 +497,9 @@ export const CONFIG = {
   },
   rateLimit: {
     cleanupInterval: 60_000,
+    storeUrl: env.RATE_LIMIT_STORE_URL,
+    storePrefix: env.RATE_LIMIT_STORE_PREFIX,
+    storeTimeoutMs: 500,
     trustedProxyIps: env.TRUSTED_PROXY_IPS,
     trustedClientIpHeader: env.TRUSTED_CLIENT_IP_HEADER,
     maxTrackedKeys: 100_000,
@@ -451,6 +521,7 @@ export const CONFIG = {
     importPreview: { windowMs: 15 * 60 * 1000, limit: 300, message: 'Too many import previews' },
     photoUpload: { windowMs: 15 * 60 * 1000, limit: 120, message: 'Too many photo uploads' },
     providerTest: { windowMs: 15 * 60 * 1000, limit: 30, message: 'Too many provider tests' },
+    placeLookup: { windowMs: 15 * 60 * 1000, limit: 120, message: 'Too many place lookups' },
     receiptScansAtOnce: 2,
     heavyJobsAtOnce: 2,
   },
@@ -459,7 +530,7 @@ export const CONFIG = {
     maxUncompressedSize: 200 * 1024 * 1024,
     // Measured from the real compressed size: the ZIP directory's declared size is attacker-controlled.
     maxCompressionRatio: 1000,
-    currentVersion: '3.2.0',
+    currentVersion: '3.3.0',
     maxPhotoBytes: env.BACKUP_MAX_PHOTO_MB * 1024 * 1024,
     maxUploadSize: 50 * 1024 * 1024 + env.BACKUP_MAX_PHOTO_MB * 1024 * 1024,
     supportedModes: ['preview', 'replace', 'merge'] as const,
@@ -479,6 +550,7 @@ export const CONFIG = {
       vinMaxLength: SHARED_LIMITS.vehicle.vinMaxLength,
       maxOdometerReading: 10_000_000,
       maxPurchasePrice: 10_000_000,
+      archiveNoteMaxLength: 500,
     },
     expense: {
       descriptionMaxLength: 500,
@@ -556,6 +628,7 @@ export const TABLE_SCHEMA_MAP: Record<string, Table> = {
   reminderVehicles: reminderVehicles,
   reminderNotifications: reminderNotifications,
   trips: trips,
+  tripCheckins: tripCheckins,
   vehicleShares: vehicleShares,
   vehicleDrivers: vehicleDrivers,
 };
@@ -577,6 +650,7 @@ export const TABLE_FILENAME_MAP: Record<string, string> = {
   reminderVehicles: 'reminder_vehicles.csv',
   reminderNotifications: 'reminder_notifications.csv',
   trips: 'trips.csv',
+  tripCheckins: 'trip_checkins.csv',
   vehicleShares: 'vehicle_shares.csv',
   vehicleDrivers: 'vehicle_drivers.csv',
 };
@@ -598,6 +672,7 @@ export const OPTIONAL_BACKUP_FILES = new Set([
   'reminder_vehicles.csv',
   'reminder_notifications.csv',
   'trips.csv',
+  'trip_checkins.csv',
   'vehicle_shares.csv',
   'vehicle_drivers.csv',
 ]);

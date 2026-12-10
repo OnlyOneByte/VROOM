@@ -12,6 +12,9 @@ vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/state', () => ({ page: { url: new URL('https://vroom.test/analytics') } }));
 vi.mock('../explore-bar-chart.ts', async () => ({
+	PlainBarChart: (await import('./stubs/BarChartStub.svelte')).default
+}));
+vi.mock('../explore-ranking-chart.ts', async () => ({
 	AppBarChart: (await import('./stubs/BarChartStub.svelte')).default
 }));
 vi.mock('../explore-line-chart.ts', async () => ({
@@ -64,6 +67,7 @@ function response(request: Request, values = [100, 50]): AnalyticsQueryResponse 
 		groupBy: request.groupBy,
 		range: { start: request.start, end: request.end },
 		buckets: whole ? ['total'] : ['2025-01', '2025-02'],
+		bucketShares: whole ? [1] : [1, 1],
 		series: (SERIES[request.groupBy] ?? SERIES['none']!).map((s, i) => ({
 			...s,
 			values: whole ? [values[0]! + i] : values.map(v => v + i)
@@ -482,6 +486,7 @@ describe('Explore: comparisons, legend and per-car averages', () => {
 				compare: {
 					range: RANGE,
 					buckets: ['2024-12', '2025-01'],
+					bucketShares: [1, 1],
 					series: [{ key: 'total', label: 'Total', values: [80, 40] }],
 					totals: { value: 120, perBucket: 60, perDistance: 0.4, distance: 300 }
 				}

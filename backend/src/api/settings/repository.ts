@@ -1,6 +1,6 @@
-import { and, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, inArray, type SQL, sql, type Table } from 'drizzle-orm';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
-import { jsonAddMissingEntries, jsonMergePatch } from '../../db/dialect';
+import { insertSelectFields, jsonAddMissingEntries, jsonMergePatch } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
 import type { NewUserPreferences, SyncState, UserPreferences } from '../../db/schema';
 import {
@@ -12,6 +12,7 @@ import {
   syncState,
   userPreferences,
   userProviders,
+  users,
   vehicleFinancing,
   vehicles,
 } from '../../db/schema';
@@ -22,6 +23,30 @@ import { nextUpdatedAt } from '../expenses/updated-at';
 import { type BackupTables, MONEY_CENTS_FIELDS, rescaleMoneyTables } from '../sync/backup';
 
 export const DEFAULT_CURRENCY = 'USD';
+
+export function ownerCurrencyIs(ownerId: string, currency: string): SQL {
+  return sql`coalesce((select ${userPreferences.currencyUnit} from ${userPreferences} where ${userPreferences.userId} = ${ownerId}), ${DEFAULT_CURRENCY}) = ${currency}`;
+}
+
+export async function insertIfCurrency<R>(
+  db: AsyncHandle,
+  table: Table,
+  data: Record<string, unknown>,
+  ownerId: string,
+  currency: string
+): Promise<R | null> {
+  const rows = (await db
+    .insert(table as never)
+    .select(
+      (qb) =>
+        qb
+          .select(insertSelectFields(table, data))
+          .from(users)
+          .where(and(eq(users.id, ownerId), ownerCurrencyIs(ownerId, currency))) as never
+    )
+    .returning()) as R[];
+  return rows[0] ?? null;
+}
 
 const JSON_FIELD_COLUMNS = {
   storageConfig: 'storage_config',
@@ -58,6 +83,16 @@ export class PreferencesRepository {
         );
       }
       return write();
+    });
+  }
+
+  writeAtCurrentScale<T>(
+    userId: string,
+    write: (scale: number) => Promise<T>
+  ): Promise<{ result: T; scale: number }> {
+    return this.db.transaction(async () => {
+      const scale = await this.moneyScale(userId);
+      return { result: await write(scale), scale };
     });
   }
 
@@ -302,12 +337,12 @@ export class SyncStateRepository {
   }
 
   async markDataChanged(userId: string): Promise<void> {
+    const now = new Date();
     try {
-      await this.getOrCreate(userId);
       await this.db
-        .update(syncState)
-        .set({ lastDataChangeDate: new Date() })
-        .where(eq(syncState.userId, userId));
+        .insert(syncState)
+        .values({ userId, lastSyncDate: null, lastDataChangeDate: now, lastBackupDate: null })
+        .onConflictDoUpdate({ target: syncState.userId, set: { lastDataChangeDate: now } });
     } catch (error) {
       if (error instanceof DatabaseError) throw error;
       throw new DatabaseError('Failed to mark data changed', error);

@@ -23,6 +23,27 @@ function filled(over: Partial<ExpenseFormData> = {}): ExpenseFormData {
 	};
 }
 
+describe('buildExpenseData after a location delete', () => {
+	const pinned = filled({
+		point: { latE6: 1, lngE6: 2, accuracyM: 5 },
+		pointPrecision: 'exact',
+		pointEdited: true
+	});
+
+	test('drops the point but keeps the place name when place names were kept', () => {
+		const data = buildExpenseData(pinned, { ...CTX, cleared: { labels: false } });
+		expect(data).not.toHaveProperty('latE6');
+		expect(data).not.toHaveProperty('locPrecision');
+		expect(data.location).toBe('Main St');
+	});
+
+	test('drops the place name too when the delete included place names', () => {
+		const data = buildExpenseData(pinned, { ...CTX, cleared: { labels: true } });
+		expect(data).not.toHaveProperty('latE6');
+		expect(data.location).toBeUndefined();
+	});
+});
+
 describe('buildExpenseData', () => {
 	test('parses numeric text fields and carries the entry through', () => {
 		expect(buildExpenseData(filled(), CTX)).toEqual({
@@ -56,6 +77,17 @@ describe('buildExpenseData', () => {
 		expect(data.fuelType).toBeUndefined();
 		expect(data.description).toBeUndefined();
 		expect(data.location).toBeUndefined();
+	});
+
+	test('sends a point only once the chip has set or removed one', () => {
+		const point = { latE6: 1_000_000, lngE6: 2_000_000, accuracyM: 5 };
+		expect(buildExpenseData(filled({ point }), CTX)).not.toHaveProperty('latE6');
+		expect(
+			buildExpenseData(filled({ point, pointPrecision: 'city', pointEdited: true }), CTX)
+		).toMatchObject({ latE6: 1_000_000, lngE6: 2_000_000, locPrecision: 'city' });
+		const removed = buildExpenseData(filled({ point: null, pointEdited: true }), CTX);
+		expect(removed).toMatchObject({ latE6: null, lngE6: null });
+		expect(removed).not.toHaveProperty('locPrecision');
 	});
 
 	test('the source link is attached when the entry came from a financing payment', () => {

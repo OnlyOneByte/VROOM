@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/svelte';
 
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
-vi.mock('#lib/components/settings/cards/ModelProvidersCard.svelte', async () => ({
+vi.mock('#lib/components/settings/cards/FormProvidersCard.svelte', async () => ({
 	default: (await import('./SettingsChildStub.svelte')).default
 }));
 
@@ -26,11 +26,11 @@ describe('AI helpers page', () => {
 		).toBeTruthy();
 	});
 
-	test('leads back to Settings', () => {
+	test('on a phone, leads back to Connections, where AI helpers lives', () => {
 		render(AiPage);
-		expect(screen.getByRole('link', { name: 'Back to Settings' })).toHaveAttribute(
+		expect(screen.getByRole('link', { name: 'Back to Connections' })).toHaveAttribute(
 			'href',
-			'/settings'
+			'/settings/connections'
 		);
 	});
 });

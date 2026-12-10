@@ -17,7 +17,7 @@ const VEHICLE_IDS = ['v-1', 'v-2', 'v-3', 'v-4', 'v-5'];
 
 async function seedTestData(): Promise<void> {
   await testDb.sql.run(
-    `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'user1@test.com', 'User One')`
+    `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'user1@test.invalid', 'User One')`
   );
   for (const vid of VEHICLE_IDS) {
     await testDb.sql.run(
@@ -279,7 +279,7 @@ describe('split delete/update is userId-scoped at the destructive write (cross-t
 
   async function injectForeignSibling(groupId: string, id: string): Promise<void> {
     await testDb.sql.run(
-      `INSERT INTO users (id, email, display_name) VALUES ('${USER_2}', 'user2@test.com', 'User Two')`
+      `INSERT INTO users (id, email, display_name) VALUES ('${USER_2}', 'user2@test.invalid', 'User Two')`
     );
     await testDb.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('v-other', '${USER_2}', 'Honda', 'Civic', 2021)`
@@ -456,7 +456,7 @@ describe('split edit updates legs in place (per-leg data survives)', () => {
 
   beforeEach(async () => {
     await testDb.sql.run(
-      `INSERT INTO users (id, email, display_name) VALUES ('${EDITOR_ID}', 'editor@test.com', 'Editor')`
+      `INSERT INTO users (id, email, display_name) VALUES ('${EDITOR_ID}', 'editor@test.invalid', 'Editor')`
     );
   });
 

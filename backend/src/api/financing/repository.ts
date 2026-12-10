@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, type SQL } from 'drizzle-orm';
 import type { AsyncAppDatabase } from '../../db/async-sqlite';
 import type { NewVehicleFinancing, VehicleFinancing } from '../../db/schema';
 import { expenses, vehicleFinancing } from '../../db/schema';
@@ -6,6 +6,7 @@ import { DatabaseError } from '../../errors';
 import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
 import { calendarDayIn } from '../../utils/time-zone';
+import { insertIfCurrency, ownerCurrencyIs } from '../settings/repository';
 
 export const PAYOFF_BALANCE_THRESHOLD = 100;
 
@@ -53,11 +54,14 @@ export function elapsedMonths(startDate: Date, date: Date, timeZone?: string): n
   return whole + Math.round((end - anchor) / MS_PER_DAY) / Math.round((next - anchor) / MS_PER_DAY);
 }
 
+export const INTEREST_METHODS = ['monthly', 'daily_simple'] as const;
+
 interface AmortizationTerms {
   originalAmount: number;
   apr: number | null;
   startDate: Date;
   financingType: string;
+  interestMethod?: string;
 }
 
 export interface DatedPayment {
@@ -78,6 +82,7 @@ export function amortizedSchedule<P extends DatedPayment>(
   payments: P[],
   timeZone?: string
 ): ScheduledPayment<P>[] {
+  if (usesDailySimpleInterest(terms)) return dailySimpleSchedule(terms, payments, timeZone);
   const monthlyRate =
     terms.financingType === 'loan' && terms.apr && terms.apr > 0 ? terms.apr / 100 / 12 : 0;
   const ordered = [...payments].sort((a, b) => a.date.getTime() - b.date.getTime());
@@ -102,6 +107,40 @@ export function amortizedSchedule<P extends DatedPayment>(
   });
 }
 
+const DAYS_PER_YEAR = 365;
+
+function usesDailySimpleInterest(terms: AmortizationTerms): boolean {
+  return terms.interestMethod === 'daily_simple' && terms.financingType === 'loan';
+}
+
+function dailySimpleSchedule<P extends DatedPayment>(
+  terms: AmortizationTerms,
+  payments: P[],
+  timeZone?: string
+): ScheduledPayment<P>[] {
+  const dailyRate = terms.apr && terms.apr > 0 ? terms.apr / 100 / DAYS_PER_YEAR : 0;
+  const ordered = [...payments].sort((a, b) => a.date.getTime() - b.date.getTime());
+  let principal = terms.originalAmount;
+  let unpaidInterest = 0;
+  let lastDay = dayStart(terms.startDate, timeZone);
+  return ordered.map((payment, index) => {
+    const day = Math.max(lastDay, dayStart(payment.date, timeZone));
+    const days = Math.round((day - lastDay) / MS_PER_DAY);
+    lastDay = day;
+    const interestDue = unpaidInterest + Math.round(principal * dailyRate * days);
+    const interestPaid = Math.min(payment.amount, interestDue);
+    unpaidInterest = interestDue - interestPaid;
+    principal = Math.max(0, principal - (payment.amount - interestPaid));
+    return {
+      payment,
+      paymentNumber: index + 1,
+      principalAmount: payment.amount - interestPaid,
+      interestAmount: interestPaid,
+      remainingBalance: principal + unpaidInterest,
+    };
+  });
+}
+
 export function amortizedBalance(
   terms: AmortizationTerms,
   payments: DatedPayment[],
@@ -115,6 +154,28 @@ export function amortizedBalance(
 export class FinancingRepository extends BaseRepository<VehicleFinancing, NewVehicleFinancing> {
   constructor(db: AsyncAppDatabase) {
     super(db, vehicleFinancing);
+  }
+
+  createIfCurrency(
+    data: NewVehicleFinancing,
+    ownerId: string,
+    currency: string
+  ): Promise<VehicleFinancing | null> {
+    return insertIfCurrency<VehicleFinancing>(this.db, vehicleFinancing, data, ownerId, currency);
+  }
+
+  async updateIfCurrency(
+    id: string,
+    data: Partial<NewVehicleFinancing>,
+    ownerId: string,
+    currency: string
+  ): Promise<VehicleFinancing | null> {
+    const [row] = await this.db
+      .update(vehicleFinancing)
+      .set({ ...data, updatedAt: new Date() })
+      .where(and(eq(vehicleFinancing.id, id), ownerCurrencyIs(ownerId, currency)))
+      .returning();
+    return row ?? null;
   }
 
   async findByVehicleId(vehicleId: string): Promise<VehicleFinancing | null> {
@@ -135,7 +196,9 @@ export class FinancingRepository extends BaseRepository<VehicleFinancing, NewVeh
     financingId: string,
     timeZone?: string
   ): Promise<ScheduledPayment<DatedPayment & { id: string }>[]> {
-    const { records, paymentsByFinancing } = await this.loadAmortization([financingId]);
+    const { records, paymentsByFinancing } = await this.loadAmortization(
+      eq(vehicleFinancing.id, financingId)
+    );
     const record = records[0];
     if (!record) return [];
     return amortizedSchedule(record, paymentsByFinancing.get(record.id) ?? [], timeZone);
@@ -147,7 +210,9 @@ export class FinancingRepository extends BaseRepository<VehicleFinancing, NewVeh
       return balances;
     }
     try {
-      const { records, paymentsByFinancing } = await this.loadAmortization(financingIds);
+      const { records, paymentsByFinancing } = await this.loadAmortization(
+        inArray(vehicleFinancing.id, financingIds)
+      );
       for (const record of records) {
         balances.set(
           record.id,
@@ -164,36 +229,61 @@ export class FinancingRepository extends BaseRepository<VehicleFinancing, NewVeh
     }
   }
 
-  private async loadAmortization(financingIds: string[]) {
-    const records = await this.db
+  async findForVehicleWithBalance(
+    vehicleId: string,
+    timeZone?: string
+  ): Promise<{ financing: VehicleFinancing; balance: number } | null> {
+    const { records, paymentsByFinancing } = await this.loadAmortization(
+      eq(vehicleFinancing.vehicleId, vehicleId)
+    );
+    const financing = records[0];
+    if (!financing) return null;
+    const payments = paymentsByFinancing.get(financing.id) ?? [];
+    return { financing, balance: amortizedBalance(financing, payments, timeZone) };
+  }
+
+  async findForVehiclesWithBalance(
+    vehicleIds: string[],
+    timeZone?: string
+  ): Promise<Map<string, { financing: VehicleFinancing; balance: number }>> {
+    const found = new Map<string, { financing: VehicleFinancing; balance: number }>();
+    if (vehicleIds.length === 0) return found;
+    const { records, paymentsByFinancing } = await this.loadAmortization(
+      inArray(vehicleFinancing.vehicleId, vehicleIds)
+    );
+    for (const financing of records) {
+      if (found.has(financing.vehicleId)) continue;
+      const payments = paymentsByFinancing.get(financing.id) ?? [];
+      found.set(financing.vehicleId, {
+        financing,
+        balance: amortizedBalance(financing, payments, timeZone),
+      });
+    }
+    return found;
+  }
+
+  private async loadAmortization(where: SQL | undefined) {
+    const rows = await this.db
       .select({
-        id: vehicleFinancing.id,
-        originalAmount: vehicleFinancing.originalAmount,
-        apr: vehicleFinancing.apr,
-        startDate: vehicleFinancing.startDate,
-        financingType: vehicleFinancing.financingType,
+        financing: vehicleFinancing,
+        payment: { id: expenses.id, date: expenses.date, amount: expenses.expenseAmount },
       })
       .from(vehicleFinancing)
-      .where(inArray(vehicleFinancing.id, financingIds));
+      .leftJoin(
+        expenses,
+        and(eq(expenses.sourceType, 'financing'), eq(expenses.sourceId, vehicleFinancing.id))
+      )
+      .where(where)
+      .orderBy(asc(vehicleFinancing.id), asc(expenses.date), asc(expenses.id));
 
-    const paymentRows = await this.db
-      .select({
-        id: expenses.id,
-        sourceId: expenses.sourceId,
-        date: expenses.date,
-        amount: expenses.expenseAmount,
-      })
-      .from(expenses)
-      .where(and(eq(expenses.sourceType, 'financing'), inArray(expenses.sourceId, financingIds)))
-      .orderBy(asc(expenses.date), asc(expenses.id));
-
+    const records: VehicleFinancing[] = [];
     const paymentsByFinancing = new Map<string, (DatedPayment & { id: string })[]>();
-    for (const row of paymentRows) {
-      if (row.sourceId) {
-        const list = paymentsByFinancing.get(row.sourceId) ?? [];
-        list.push({ id: row.id, date: row.date, amount: row.amount });
-        paymentsByFinancing.set(row.sourceId, list);
+    for (const { financing, payment } of rows) {
+      if (!paymentsByFinancing.has(financing.id)) {
+        records.push(financing);
+        paymentsByFinancing.set(financing.id, []);
       }
+      if (payment) paymentsByFinancing.get(financing.id)?.push(payment);
     }
     return { records, paymentsByFinancing };
   }

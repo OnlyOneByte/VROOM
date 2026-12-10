@@ -27,6 +27,18 @@ describe('Button variant merging', () => {
 		expect(classes).not.toContain('h-8');
 		expect(classes).not.toContain('px-3');
 	});
+
+	test.each(['sm', 'icon-sm'] as const)(
+		'%s grows to the 40px tap target on touch screens without capping a taller caller',
+		size => {
+			const classes = buttonVariants({ size, class: 'h-12' }).split(/\s+/);
+
+			expect(classes).toContain('h-12');
+			expect(classes).toContain('pointer-coarse:min-h-10');
+			if (size === 'icon-sm') expect(classes).toContain('pointer-coarse:min-w-10');
+			expect(classes.filter(cls => /^pointer-coarse:(h|size)-/.test(cls))).toEqual([]);
+		}
+	);
 });
 
 describe('Button invalid border', () => {

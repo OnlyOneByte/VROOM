@@ -23,6 +23,7 @@ import {
 	loadCachedVehicles,
 	loadCachedVehicleHistory,
 	updateCachedVehicle,
+	addCachedVehicle,
 	removeCachedVehicle,
 	findParkedExpense,
 	replaceParkedExpense,
@@ -704,10 +705,16 @@ describe('offlineExpenseToBackend — shared offline→backend mapping', () => {
 			fuelType: 'Diesel',
 			missedFillup: true,
 			description: 'Costco top-up',
+			latE6: 47_606_210,
+			lngE6: -122_332_070,
+			locPrecision: 'exact',
 			timestamp: 1700000000000,
 			synced: false
 		};
 		const out = offlineExpenseToBackend(full);
+		expect(out.latE6).toBe(47_606_210);
+		expect(out.lngE6).toBe(-122_332_070);
+		expect(out).not.toHaveProperty('locPrecision');
 		expect(out.vehicleId).toBe('vehicle-9');
 		expect(out.tags).toEqual(['fuel', 'road-trip']);
 		expect(out.category).toBe('fuel');
@@ -1045,6 +1052,12 @@ describe('offlineExpenseToBackend for an edit replay', () => {
 		expect(out.missedFillup).toBe(false);
 	});
 
+	it('never clears a map point it was not given, so turning location off keeps old points', () => {
+		const out = offlineExpenseToBackend(sparse, { clearEmptyFields: true });
+		expect(out).not.toHaveProperty('latE6');
+		expect(out).not.toHaveProperty('lngE6');
+	});
+
 	it('keeps an explicit missedFillup on an edit replay', () => {
 		const out = offlineExpenseToBackend(
 			{ ...sparse, missedFillup: true },
@@ -1227,6 +1240,17 @@ describe('queue owner scoping', () => {
 		cacheVehicles([vehicle('v1', 'Mine')], 'user-9');
 
 		updateCachedVehicle(vehicle('shared', 'Theirs'), 'user-9');
+
+		expect(loadCachedVehicles().map(v => v.id)).toEqual(['v1']);
+	});
+
+	it('a created vehicle is added once, even to an empty cache, and only for the account that asked', () => {
+		useStore({});
+		setOfflineQueueOwner('user-7');
+
+		addCachedVehicle(vehicle('v1', 'First'), 'user-7');
+		addCachedVehicle(vehicle('v1', 'First'), 'user-7');
+		addCachedVehicle(vehicle('v2', 'Theirs'), 'someone-else');
 
 		expect(loadCachedVehicles().map(v => v.id)).toEqual(['v1']);
 	});

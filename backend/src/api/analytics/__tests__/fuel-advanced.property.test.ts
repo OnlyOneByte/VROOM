@@ -32,7 +32,7 @@ async function resetDb(): Promise<void> {
 }
 
 async function seedDefaultUserAndVehicle(): Promise<TestVehicle> {
-  const user = { id: 'user-1', email: 'test@test.com', displayName: 'Test' };
+  const user = { id: 'user-1', email: 'test@test.invalid', displayName: 'Test' };
   await seedUser(testDb.sql, user);
   const vehicle: TestVehicle = {
     id: 'vehicle-user-1-0',
@@ -46,7 +46,7 @@ async function seedDefaultUserAndVehicle(): Promise<TestVehicle> {
 }
 
 async function seedMultipleVehicles(count: number): Promise<TestVehicle[]> {
-  const user = { id: 'user-1', email: 'test@test.com', displayName: 'Test' };
+  const user = { id: 'user-1', email: 'test@test.invalid', displayName: 'Test' };
   await seedUser(testDb.sql, user);
   const result: TestVehicle[] = [];
   for (let v = 0; v < count; v++) {

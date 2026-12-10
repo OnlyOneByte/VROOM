@@ -1,9 +1,20 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { scanA11y } from './support/axe';
-import { addSessionCookie, fulfillData, mockApi } from './support/mock-api';
+import {
+	addSessionCookie,
+	E2E_USER,
+	fulfillData,
+	mockApi,
+	mockServerAdmin
+} from './support/mock-api';
 import { THEME_REGISTRY, DEFAULT_THEME_ID } from '../src/lib/theme/theme-registry';
 
 const PREVIEW = process.env['E2E_TARGET'] === 'preview';
+const SERVED_SERVICE_WORKERS = [
+	'.svelte-kit/output/client/service-worker.js',
+	'build/client/service-worker.js'
+];
 const needsRealBundle = () =>
 	test.skip(!PREVIEW, 'needs the production bundle; run with E2E_TARGET=preview');
 
@@ -88,6 +99,62 @@ test.describe('PWA surface', () => {
 		expect(cachedAssets!.filter(path => path.startsWith('/screenshots/'))).toEqual([]);
 	});
 
+	test('offers one reload, without reloading by itself, when a new version is deployed', async ({
+		page
+	}) => {
+		needsRealBundle();
+		await page.goto('/');
+		await page.evaluate(() => navigator.serviceWorker.ready);
+		await page.evaluate(() => Object.assign(window, { e2eBeforeDeploy: true }));
+		const deployed = (route: import('@playwright/test').Route) =>
+			route.fulfill({ json: { version: 'next-deploy' } });
+		await page.route('**/_app/version.json', deployed);
+
+		await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+		const prompt = page.getByText('A new version of VROOM is ready.');
+		await expect(prompt).toBeVisible();
+		await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+		await expect(prompt).toHaveCount(1);
+		expect(await page.evaluate(() => 'e2eBeforeDeploy' in window)).toBe(true);
+
+		await page.unroute('**/_app/version.json', deployed);
+		await page.getByRole('button', { name: 'Reload' }).click();
+		await page.waitForFunction(() => !('e2eBeforeDeploy' in window));
+		await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible();
+		await expect(prompt).toBeHidden();
+	});
+
+	test('a new service worker taking over asks before reloading the tab', async ({ page }) => {
+		needsRealBundle();
+		test.skip(
+			test.info().project.name !== 'chromium',
+			'edits the served service worker, so only one project may run it at a time'
+		);
+		await page.goto('/');
+		await page.evaluate(() => navigator.serviceWorker.ready);
+		await page.evaluate(() => Object.assign(window, { e2eBeforeDeploy: true }));
+		await page.route('**/_app/version.json', route =>
+			route.fulfill({ json: { version: 'next-deploy' } })
+		);
+		const served = SERVED_SERVICE_WORKERS.filter(file => existsSync(file));
+		const originals = served.map(file => readFileSync(file, 'utf8'));
+		try {
+			served.forEach((file, i) => writeFileSync(file, `${originals[i]}\nself.e2eNext = 1;`));
+			const next = await page.request.get('/service-worker.js');
+			expect(await next.text()).toContain('self.e2eNext = 1;');
+
+			await page.evaluate(async () => {
+				const registration = await navigator.serviceWorker.getRegistration();
+				await registration?.update();
+			});
+
+			await expect(page.getByText('A new version of VROOM is ready.')).toBeVisible();
+			expect(await page.evaluate(() => 'e2eBeforeDeploy' in window)).toBe(true);
+		} finally {
+			served.forEach((file, i) => writeFileSync(file, originals[i]!));
+		}
+	});
+
 	test('declares the install meta tags exactly once', async ({ page }) => {
 		await page.goto('/');
 
@@ -167,9 +234,19 @@ test.describe('Choosing the assistant provider', () => {
 	});
 
 	const layouts = [
-		{ name: 'phone', width: 375, height: 667 },
-		{ name: 'phone landscape', width: 812, height: 375 },
-		{ name: 'desktop', width: 1280, height: 560 }
+		{ name: 'phone', width: 375, height: 667, providers: 2 },
+		{ name: 'phone landscape', width: 812, height: 375, providers: 2 },
+		{ name: 'desktop', width: 1280, height: 560, providers: 2 },
+		{ name: 'phone landscape, four providers', width: 812, height: 375, providers: 4 },
+		{ name: 'desktop, six providers', width: 1280, height: 560, providers: 6 }
+	];
+	const providers = [
+		assistant('llm-old', 'Work Claude', '2026-01-01T00:00:00.000Z'),
+		assistant('llm-new', 'Home Claude', '2026-02-01T00:00:00.000Z'),
+		assistant('llm-road', 'Road Claude', '2026-03-01T00:00:00.000Z'),
+		assistant('llm-spare', 'Spare Claude', '2026-04-01T00:00:00.000Z'),
+		assistant('llm-trip', 'Trip Claude', '2026-05-01T00:00:00.000Z'),
+		assistant('llm-shop', 'Shop Claude', '2026-06-01T00:00:00.000Z')
 	];
 	for (const layout of layouts)
 		for (const reducedMotion of ['no-preference', 'reduce'] as const) {
@@ -186,10 +263,7 @@ test.describe('Choosing the assistant provider', () => {
 						fulfillData(
 							route,
 							new URL(route.request().url()).searchParams.get('domain') === 'llm'
-								? [
-										assistant('llm-old', 'Work Claude', '2026-01-01T00:00:00.000Z'),
-										assistant('llm-new', 'Home Claude', '2026-02-01T00:00:00.000Z')
-									]
+								? providers.slice(0, layout.providers)
 								: []
 						)
 				);
@@ -201,15 +275,22 @@ test.describe('Choosing the assistant provider', () => {
 				await page.goto('/settings/ai');
 
 				const row = page.getByTestId('llm-provider-row').filter({ hasText: 'Home Claude' });
-				const lowest = await row.evaluate(el => {
+				const start = await row.evaluate(el => {
 					const bar = document.querySelector('nav[aria-label="Main"]')?.getBoundingClientRect();
-					const bottom = bar && bar.top > 0 ? bar.top : window.innerHeight;
+					const bottom = bar && bar.top > window.innerHeight / 2 ? bar.top : window.innerHeight;
 					window.scrollBy(0, el.getBoundingClientRect().bottom - bottom);
 					const atBottom = Math.abs(bottom - el.getBoundingClientRect().bottom) < 2;
 					const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
-					return atBottom || window.scrollY >= maxScroll - 1;
+					return { atBottom, atMaxScroll: window.scrollY >= maxScroll - 1 };
 				});
-				expect(lowest, 'the row starts as low on the screen as the page allows').toBe(true);
+				if (layout.providers > 2) {
+					expect(start.atBottom, 'the row starts at the bottom of the screen').toBe(true);
+				} else {
+					expect(
+						start.atBottom || start.atMaxScroll,
+						'the row starts as low on the screen as the page allows'
+					).toBe(true);
+				}
 				await row.getByRole('button', { name: 'Use for the assistant' }).click();
 				const toast = page.locator('[data-sonner-toast]').filter({
 					hasText: 'The assistant now uses Home Claude.'
@@ -256,6 +337,18 @@ interface A11yRoute {
 	ready: (page: Page) => Locator;
 	open?: (page: Page) => Promise<void>;
 	mock?: (page: Page) => Promise<void>;
+}
+
+async function mockSetupPending(page: Page) {
+	await page.route(
+		url => url.pathname === '/api/v1/auth/me',
+		route =>
+			fulfillData(route, {
+				user: E2E_USER,
+				session: { id: 'e2e-session', expiresAt: '2099-01-01T00:00:00.000Z' },
+				setupPending: true
+			})
+	);
 }
 
 async function mockOneStorageProvider(page: Page) {
@@ -329,7 +422,7 @@ const A11Y_ROUTES: Record<string, A11yRoute> = {
 			await expect(expiredPolicy(page)).toBeVisible();
 		}
 	},
-	'/analytics': { debt: [], ready: pageHeading('Explore') },
+	'/analytics': { debt: [], ready: pageHeading('Analytics') },
 	'/insurance': { debt: [], ready: expiredPolicy },
 	'/insurance/new': { debt: [], ready: page => page.getByLabel('Insurance company *') },
 	'/reminders': { debt: [], ready: pageHeading('Reminders') },
@@ -340,17 +433,55 @@ const A11Y_ROUTES: Record<string, A11yRoute> = {
 		mock: mockOneStorageProvider,
 		ready: page => page.getByText('Family Drive').first()
 	},
-	'/settings/server': { debt: [], ready: page => page.getByText('kim@example.com') },
+	'/admin/settings': {
+		debt: [],
+		mock: mockServerAdmin,
+		ready: page => page.getByText('Encryption key for provider secrets')
+	},
+	'/admin/users': {
+		debt: [],
+		mock: mockServerAdmin,
+		ready: page => page.getByText('morgan@example.com')
+	},
+	'/admin/roles': {
+		debt: [],
+		mock: mockServerAdmin,
+		ready: page => page.getByRole('button', { name: /^Member/ })
+	},
+	'/admin/audit': {
+		debt: [],
+		mock: mockServerAdmin,
+		ready: page => page.getByText('Morgan Lee turned off')
+	},
+	'/admin/health': {
+		debt: [],
+		mock: mockServerAdmin,
+		ready: page => page.getByText('Photo sync')
+	},
 	'/settings/storage': {
 		debt: [],
 		mock: mockOneStorageProvider,
 		ready: page => page.locator('[data-slot="provider-tile"]').filter({ hasText: 'Family Drive' })
 	},
 	'/settings/ai': { debt: [], ready: pageHeading('AI helpers') },
-	'/settings/providers/new': { debt: [], ready: pageHeading('Add storage') },
-	'/profile': {
+	'/setup': {
 		debt: [],
-		ready: page => page.getByRole('button', { name: /^Wasn't you\?/ }).first()
+		mock: mockSetupPending,
+		ready: page => page.getByRole('radio', { name: /Invite only/ })
+	},
+	'/settings/providers/new': { debt: [], ready: pageHeading('Add storage') },
+	'/settings/account': {
+		debt: [],
+		ready: page => page.getByRole('button', { name: /^More for / }).first()
+	},
+	'/settings/display': { debt: [], ready: pageHeading('Look and units') },
+	'/settings/data': { debt: [], ready: pageHeading('Your data') },
+	'/settings/connections': { debt: [], ready: pageHeading('Connections') },
+	'/settings/community': { debt: [], ready: pageHeading('Community comparisons') },
+	'/settings/location': { debt: [], ready: pageHeading('Location') },
+	'/settings?q=backup': {
+		debt: [],
+		ready: page => page.getByRole('option', { name: /Backups and storage/ })
 	},
 	'/no-such-page': { debt: [], ready: pageHeading('Wrong turn') }
 };
@@ -395,7 +526,7 @@ test.describe('Accessibility (axe)', () => {
 
 			await expectNoNewViolations(page, testInfo, attachmentLabel(route), debt);
 
-			await expect(page).toHaveURL(route);
+			await expect(page).toHaveURL(url => url.pathname === new URL(route, url).pathname);
 		});
 	}
 });
@@ -462,10 +593,13 @@ const REDESIGNED_ROUTES = [
 	'/reminders',
 	'/reminders/new',
 	'/settings',
+	'/settings/display',
+	'/settings/data',
+	'/settings/connections',
 	'/settings/storage',
 	'/settings/ai',
 	'/settings/providers/new',
-	'/profile'
+	'/settings/account'
 ];
 
 const PALETTES = (['light', 'dark'] as const).flatMap(mode =>

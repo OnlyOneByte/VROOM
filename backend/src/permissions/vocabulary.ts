@@ -13,7 +13,7 @@ export const CORE_ACTIONS = [
   'use',
 ] as const;
 
-export const NAMED_ACTIONS = ['transfer', 'restore', 'record'] as const;
+export const NAMED_ACTIONS = ['transfer', 'restore', 'record', 'archive'] as const;
 
 export const PERMISSION_ACTIONS = [...CORE_ACTIONS, ...NAMED_ACTIONS] as const;
 
@@ -25,6 +25,7 @@ export interface PermissionInput {
   grantable?: boolean;
   implies?: readonly string[];
   sensitive?: boolean;
+  planned?: boolean;
 }
 
 export interface PermissionDescriptor<Id extends string = string> {
@@ -34,6 +35,7 @@ export interface PermissionDescriptor<Id extends string = string> {
   grantable: boolean;
   implies: readonly string[];
   sensitive: boolean;
+  planned: boolean;
 }
 
 export function definePermissions<const T extends Record<string, PermissionInput>>(
@@ -43,9 +45,10 @@ export function definePermissions<const T extends Record<string, PermissionInput
     id: id as keyof T & string,
     label: input.label,
     scope: input.scope,
-    grantable: input.grantable ?? true,
+    grantable: !input.planned && (input.grantable ?? true),
     implies: input.implies ?? [],
     sensitive: input.sensitive ?? false,
+    planned: input.planned ?? false,
   }));
 }
 

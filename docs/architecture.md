@@ -23,8 +23,9 @@ names and file names are the index, and they change more often than prose does.
 `src/api/<domain>/` holding `routes.ts` (HTTP + Zod validation) and, for whatever data access
 the domain has, one or more `*repository.ts` — usually `repository.ts`, sometimes split
 (`insurance/claims-repository.ts`, `photos/photo-ref-repository.ts`) and sometimes owning no
-table at all (`analytics/repository.ts` only aggregates). Domains mount at
-`/api/v1/<domain>` in `src/app.ts`.
+table at all (`analytics/repository.ts` only aggregates). Most domains mount at
+`/api/v1/<domain>` in `src/app.ts`; [API conventions](conventions/APIConventions.md#domain-structure)
+lists the exceptions.
 
 Every repository takes the async Drizzle session in its constructor, and none is exported as an
 instance. `contextOn` (`src/app-context.ts`), which `createAppContext` and `createPostgresAppContext`
@@ -41,7 +42,7 @@ backend drivable in-process from tests via `app.request()`.
 ### Middleware order
 
 Composed in `src/app.ts`, in this order, after the error handler (`app.onError`): compression
-(`/api/*`) → body limit (10MB; 50MB plus `BACKUP_MAX_PHOTO_MB` for the backup restore upload) → a default
+(`/api/*`) → body limit (10MB; 50MB plus `BACKUP_MAX_PHOTO_MB` plus 1MB for the backup restore upload; checked on `Content-Length`, or counted as the body is read when there is none) → a default
 `Cache-Control: private, no-store` on `/api/*` responses that set none (and
 `Referrer-Policy: no-referrer` on the calendar feed) → secure headers (CSP, HSTS,
 `X-Frame-Options`) → optional auth (`/api/*`) → route guard (`/api/*`) → rate limiter → CORS →
@@ -69,6 +70,7 @@ takes settings only, and an OAuth provider takes two production files;
 `AuthenticationError` (401), `ForbiddenError` (403), `DemoReadOnlyError` (403),
 `AccountPendingError` (403), `NotFoundError` (404), `ConflictError` (409),
 `ExpenseChangedError` (409), `PayloadTooLargeError` (413), `UnprocessableEntityError` (422),
+`OpenInvitesFullError` (429, too many open share invites for one vehicle),
 `DatabaseError` (500), and `ScopeNotLoadedError` (500). Sync and provider failures use a separate `SyncError` carrying a
 `SyncErrorCode` (`AUTH_INVALID`, `NETWORK_ERROR`, `QUOTA_EXCEEDED`, `PERMISSION_DENIED`,
 `CONFLICT_DETECTED`, `SYNC_IN_PROGRESS`), so callers can tell a revoked token from a
@@ -78,11 +80,13 @@ transient network blip and avoid retrying what will never succeed.
 
 SQLite via `bun:sqlite` + Drizzle by default. When `DATABASE_URL` is a `postgres://` or
 `postgresql://` URL, the server runs on Postgres instead, through Bun.sql
-(`src/db/connection.ts`, `src/db/async-postgres.ts`). Tables are defined once, in `src/db/sqlite/schema.ts`; `src/db/pg/schema.ts` builds their Postgres twins from it, and `src/db/schema.ts` exports the active dialect's tables under the same names (#1682). Migrations live in
+(`src/db/connection.ts`, `src/db/async-postgres.ts`). Tables are defined once, in `src/db/sqlite/schema.ts`; `src/db/pg/schema.ts` builds their Postgres twins from it, and `src/db/schema.ts` exports the active dialect's tables under the same names. Migrations live in
 `backend/drizzle/` (SQLite) and `backend/drizzle-pg/` (Postgres) and run on startup via
 `drizzle-orm/bun-sqlite/migrator` or `drizzle-orm/bun-sql/migrator`; `bun run db:init`
 applies them locally. Do not use `drizzle-kit push` against a real database — it diffs the
 schema directly and will offer to drop columns.
+
+Every statement is a round trip, and on a networked Postgres that means a network RTT. Before you add or change a query, read the [query performance checklist](conventions/QueryPerformance.md). `backend/query-budgets.json` caps the round trips of key routes on both databases, and `backend/src/__tests__/query-budgets.test.ts` enforces those caps in CI.
 
 Migrations start from a single `0000_baseline`. A database created before that baseline cannot
 migrate in place; the deployment guide covers how to move one forward.
@@ -93,7 +97,7 @@ checkpoints the WAL periodically, plus forced checkpoints on startup and shutdow
 `vroom.db` taken while the backend runs must include its `-wal` and `-shm` files, or it can miss
 recent writes.
 
-**Async transactions (#1378): one connection, one transaction at a time.** The `bun:sqlite`
+**Async transactions: one connection, one transaction at a time.** The `bun:sqlite`
 driver needs a synchronous transaction callback: an awaited statement inside it commits on its
 own. Postgres and MySQL drivers are async only. The chosen path, shipped in
 `src/db/async-sqlite.ts` as the session every SQLite query runs on, keeps the single `bun:sqlite` connection and drives it through
@@ -105,10 +109,12 @@ Drizzle's async `sqlite-proxy` session:
   nothing can join it or read its uncommitted rows. Code inside the transaction is recognised
   through `AsyncLocalStorage` and never waits.
 - Transactions from different requests queue: SQLite has a single writer anyway. A
-  `transaction()` (or `db.transaction()`) started inside an open one joins it through a
-  savepoint. Nested transactions that run at once take turns, and the parent's own queries wait
-  while one is open, so a failed savepoint only undoes its own writes. `db.batch` runs as a
-  transaction, or as a savepoint inside one, so a failed batch leaves none of its rows.
+  `transaction()` (or `db.transaction()`, or `tx.transaction()` on the handle a callback
+  receives) started inside an open one joins it through a savepoint. Nested transactions that
+  run at once take turns, and the parent's own queries wait while one is open, so a failed
+  savepoint only undoes its own writes. If undoing them fails, the whole transaction fails, on
+  SQLite and Postgres alike. `db.batch` runs as a transaction, or as a savepoint inside one, so a
+  failed batch leaves none of its rows.
 - A query that still carries a transaction's context after it ended throws
   `TransactionEndedError` instead of committing on its own. Examples are an un-awaited write, or
   a `Promise.all` branch that outlives a failed sibling, or a nested transaction still queued
@@ -120,6 +126,13 @@ Drizzle's async `sqlite-proxy` session:
 - SQLite rolls a transaction back by itself on some errors, such as disk full, I/O errors and
   `OR ROLLBACK`. The caller then gets that original error. If the callback catches it and carries
   on, every later statement throws `TransactionRolledBackError` instead of committing on its own.
+- A statement that fails inside a transaction fails the whole transaction, on SQLite and
+  Postgres alike. If the callback catches the error and carries on, the next statement and the
+  commit throw `TransactionRolledBackError`. To catch a statement's failure and keep going, run
+  it in a nested transaction: its savepoint undoes only that work, and the outer transaction goes
+  on. A nested transaction whose callback swallows its own failed statement rolls back and
+  rejects with `TransactionRolledBackError`. Postgres sends no per-statement savepoints, so a
+  transaction of N statements makes N + 2 round trips.
 - Keep awaits inside a transaction to database work. A slow `fetch` there makes every other
   query wait. Two waits deadlock:
   - awaiting a promise that another request started (such as a shared in-flight cache), when
@@ -151,11 +164,11 @@ Two alternatives were rejected:
   same single-writer result. Reconsider it only if serialising transactions becomes a
   bottleneck.
 
-On Postgres (#1635) the same `transaction(async (tx) => …)` signature runs through
+On Postgres the same `transaction(async (tx) => …)` signature runs through
 `src/db/async-postgres.ts` on one reserved Bun.sql connection, so call sites are the same on
 both databases.
 
-**One database handle (#1378).** All app code queries through the async session,
+**One database handle.** All app code queries through the async session,
 `appContext().asyncDb`, directly or through a repository, and every transaction runs on it.
 Only `src/db/` holds the synchronous `bun:sqlite` handle: `getDb()` opens the connection,
 migrations and the boot-time email fold run on it before the async session is used, and
@@ -169,9 +182,11 @@ session. Key rotation reads each batch and decrypts it before its write transact
 writes with a compare-and-set on the old ciphertext. A demo or sample garage is seeded in one
 transaction, so a failed seed leaves none of it. Insurance writes check vehicle ownership inside
 the transaction that writes, and a currency change rescales the owner's money and saves the new
-currency in one transaction. A money write re-checks the owner's money scale inside the
-transaction that saves it (`preferences.writeAtScale`), and refuses with a 409 if a currency
-change committed after the request converted its amounts.
+currency in one transaction. Creating an expense or a split reads the owner's money scale once,
+inside the transaction that saves it (`preferences.writeAtCurrentScale`), and converts the
+amounts there, so a currency change lands wholly before or wholly after it and there is nothing
+to refuse. Other money writes convert before the transaction, re-check the scale inside it
+(`preferences.writeAtScale`), and refuse with a 409 if a currency change committed in between.
 
 A read that gates a write runs inside the async transaction that does the write. An async
 transaction opens with `BEGIN IMMEDIATE` and the session queues every other writer behind it,
@@ -291,7 +306,7 @@ un-awaited one could slip into the moment the callback settles.
 
 A query runs in the scope that is current when it runs. When Bun has dropped that context,
 it falls back to the scope it was built in. Bun drops the `AsyncLocalStorage` context when an
-async callback returns an un-awaited query after an earlier `await` (#1786). So each scope
+async callback returns an un-awaited query after an earlier `await`. So each scope
 hands its builders, and the raw `run`/`all`/`get`/`values`, a session whose client re-enters
 that scope when the context is gone.
 
@@ -339,8 +354,11 @@ asker's own cars.
 
 Adding an OpenAI-compatible AI provider takes one entry in each of the two model registries; [Adding an AI provider](conventions/AddingAnAIProvider.md) walks through it.
 
-Each domain defines a provider interface and a registry; adding a vendor means adding one
-file, not touching call sites. Backups go through the `BackupStrategy` interface and registry
+Place names for pinned points come from the `geo` provider kind (Nominatim and Photon built in). `POST /api/v1/location/reverse` sends the place finder a point rounded to 4 decimals, or coarser at the account's precision, and nothing while location tags are off. [Adding a geocoding provider](conventions/AddingAGeocodingProvider.md) walks through a new one.
+
+Each domain defines a provider interface and a registry; adding a vendor means adding the
+provider and its registry entry, not touching call sites. Backups go through the
+`BackupStrategy` interface and registry
 in `src/api/sync/`, implemented under `src/api/providers/backup-strategies/`: a generic ZIP
 strategy for any storage provider (S3-compatible, WebDAV, fake), and a Google Drive strategy that adds
 the Sheets mirror. `src/api/sync/init.ts` registers each storage type's strategy from its
@@ -362,8 +380,15 @@ form. A provider without an entry uses `DEFAULT_PROVIDER_ICON` and the form buil
 descriptor. A test checks that every OAuth provider has a custom form entry and that every
 entry is a backend storage id.
 Adding a storage provider takes two production files; [Adding a storage provider](conventions/AddingAStorageProvider.md) walks through the WebDAV example.
+Adding an import format takes one production file for a CSV preset and two for any other layout;
+[Adding an import format](conventions/AddingAnImportFormat.md) covers both.
+Those counts are for the usual case of each kind. Three cases take more by design:
+- an OAuth-connected storage provider also needs its custom form in `PROVIDER_UI`;
+- an AI service with a new wire format needs an adapter per capability;
+- a CSV preset that needs a new mapping option also changes `import-mapping.ts`.
+
 Every provider also passes the contract kit for its capability
-(`backend/src/test-helpers/provider-contracts/`: storage, model, auth and descriptor), run by
+(`backend/src/test-helpers/provider-contracts/`: storage, model, auth, import and descriptor), run by
 `provider-contracts.test.ts` and `auth-provider-contracts.test.ts`; both fail when a registry
 entry has no contract subject.
 
@@ -385,7 +410,7 @@ Before a bucket is stored, the job enforces the privacy rules:
 - running cost is fuel plus maintenance in the window over the distance between the lowest and highest readings in the window. Fill-ups at or below the lowest reading are left out, because they paid for distance driven before it;
 - the count and the sum are noised separately, and everything published is computed from those two noisy numbers. No quantiles are published.
 
-#### The release, and what it guarantees (#1591)
+#### The release, and what it guarantees
 
 For one bucket with owner values `v₁ … vₙ` in `[lo, hi]`, each rounded to the unit's publish step, each release computes:
 
@@ -454,7 +479,7 @@ original row instead of creating a duplicate.
 | Repositories per app context, no DI    | Less indirection to trace; constructor-injected DB handle is all testing needs                      |
 | Side-effect-free `app.ts`              | Lets the real app run in-process against an in-memory DB, so route tests exercise real middleware   |
 | Polymorphic `source_type`/`source_id`  | New expense-generating features add no columns and no query paths                                   |
-| Provider registries per capability     | A new storage or model vendor is one file; call sites stay untouched                                |
+| Provider registries per capability     | A new storage or model vendor is a provider plus a registry entry; call sites stay untouched        |
 | Svelte 5 runes                         | Finer-grained reactivity and less ceremony than stores-everywhere                                   |
 | shadcn-svelte                          | Accessible primitives you own in-tree, no component-library lock-in                                 |
 | layerchart over raw D3                 | Svelte-native, so charts are components rather than imperative DOM code                             |

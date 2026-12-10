@@ -41,6 +41,10 @@ describe('TagInput: adding tags', () => {
 		expect(input.value).toBe('');
 	});
 
+	test('the phone keyboard offers Enter, which adds the tag, not Go or Search', () => {
+		expect(renderTagInput()).toHaveAttribute('enterkeyhint', 'enter');
+	});
+
 	test('Enter on a blank box adds nothing', async () => {
 		const input = renderTagInput();
 
@@ -317,5 +321,18 @@ describe('TagInput: chip focus', () => {
 		]) {
 			expect(remove).toHaveClass(cls);
 		}
+	});
+});
+
+describe('TagInput: hint', () => {
+	test('keyboard wording shows only for a fine pointer, touch wording only for a coarse one', () => {
+		renderTagInput();
+		const hint = screen.getByTestId('tag-hint');
+		expect(hint).toHaveTextContent('Maximum 10 tags.');
+		expect(screen.getByText(/arrow keys/)).toHaveClass('pointer-coarse:hidden');
+		expect(screen.getByText('Type a tag and tap return, or tap a suggestion.')).toHaveClass(
+			'hidden',
+			'pointer-coarse:inline'
+		);
 	});
 });

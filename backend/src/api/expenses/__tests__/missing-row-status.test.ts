@@ -23,7 +23,7 @@ const ABSENT_ID = 'no-such-expense-id';
 
 async function seedForeignExpense(): Promise<string> {
   await ctx.sql.run(
-    `INSERT INTO users (id, email, display_name) VALUES ('u-foreign-status', 'fstatus@test.com', 'Foreign')`
+    `INSERT INTO users (id, email, display_name) VALUES ('u-foreign-status', 'fstatus@test.invalid', 'Foreign')`
   );
   await ctx.sql.run(
     `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('veh-foreign-status', 'u-foreign-status', 'Mazda', '3', 2020)`

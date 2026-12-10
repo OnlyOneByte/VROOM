@@ -9,7 +9,6 @@ vi.mock('#lib/components/charts/index.ts', () => ({ AppBarChart: () => {} }));
 vi.mock('#lib/components/dashboard/SharedWithMeCard.svelte', () => ({ default: () => {} }));
 
 const getVehicles = vi.fn();
-const getAllVehiclePhotos = vi.fn();
 const getVehicleStats = vi.fn();
 const getExpenseSummary = vi.fn();
 const getExpenseCount = vi.fn(() => Promise.resolve(0));
@@ -20,7 +19,6 @@ const getRecurringCost = vi.fn();
 vi.mock('#lib/services/vehicle-api.ts', () => ({
 	vehicleApi: {
 		getVehicles: (...args: unknown[]) => getVehicles(...args),
-		getAllVehiclePhotos: (...args: unknown[]) => getAllVehiclePhotos(...args),
 		getPhotoThumbnailUrl: () => ''
 	}
 }));
@@ -64,7 +62,6 @@ const VEHICLE: Vehicle = {
 beforeEach(() => {
 	vi.clearAllMocks();
 	getVehicles.mockImplementation(() => Promise.resolve([VEHICLE]));
-	getAllVehiclePhotos.mockImplementation(() => Promise.resolve({}));
 	getVehicleStats.mockImplementation(() => Promise.resolve([]));
 	getAllExpenses.mockImplementation(() =>
 		Promise.resolve({ data: [], pagination: { totalCount: 0, limit: 5, offset: 0 } })
@@ -112,7 +109,6 @@ describe('dashboard initial load', () => {
 			expect(spy.mock.calls.length, `${name} requested exactly once`).toBe(1);
 		}
 		expect(getExpenseSummary.mock.calls.map(call => call[0])).toEqual([{ period: '30d' }]);
-		expect(getAllVehiclePhotos).not.toHaveBeenCalled();
 		expect(getVehicleStats).not.toHaveBeenCalled();
 	});
 

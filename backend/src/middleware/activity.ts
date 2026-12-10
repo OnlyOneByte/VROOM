@@ -2,8 +2,25 @@ import type { Context, MiddlewareHandler, Next } from 'hono';
 import { activityTracker as userActivityTracker } from '../api/sync/activity-tracker';
 import { filterEnabledProviders, loadProviderTypes } from '../api/sync/backup-orchestrator';
 import { repos } from '../app-context';
+import { markSafeBeforeSession } from '../permissions/route-guard';
 import type { BackupConfig } from '../types';
 import { logger } from '../utils/logger';
+
+const inFlight = new Set<Promise<void>>();
+
+export async function activityChecksSettled(): Promise<void> {
+  await Promise.all(inFlight);
+}
+
+async function armInactivityBackup(userId: string): Promise<void> {
+  const settings = await repos().preferences.getOrCreate(userId);
+  const backupConfig = settings.backupConfig as BackupConfig | null;
+  if (!settings.syncOnInactivity || !backupConfig?.providers) return;
+  const providerTypes = await loadProviderTypes(userId);
+  if (filterEnabledProviders(backupConfig, providerTypes).length > 0) {
+    userActivityTracker.recordActivity(userId, settings.syncInactivityMinutes);
+  }
+}
 
 export const activityTracker: MiddlewareHandler = async (c, next) => {
   await next();
@@ -11,26 +28,24 @@ export const activityTracker: MiddlewareHandler = async (c, next) => {
   const user = c.get('user');
   if (!user) return;
 
-  try {
-    const path = c.req.path;
-    const method = c.req.method;
-    const shouldTrack =
-      (path.startsWith('/api/') && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) ||
-      path.startsWith('/auth/');
+  const path = c.req.path;
+  const shouldTrack =
+    (path.startsWith('/api/') && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.req.method)) ||
+    path.startsWith('/auth/');
+  if (!shouldTrack) return;
 
-    if (!shouldTrack) return;
-
-    const settings = await repos().preferences.getOrCreate(user.id);
-    const backupConfig = settings.backupConfig as BackupConfig | null;
-    if (!settings.syncOnInactivity || !backupConfig?.providers) return;
-    const providerTypes = await loadProviderTypes(user.id);
-    if (filterEnabledProviders(backupConfig, providerTypes).length > 0) {
-      userActivityTracker.recordActivity(user.id, settings.syncInactivityMinutes);
-    }
-  } catch (error) {
+  const check = armInactivityBackup(user.id).catch((error: unknown) => {
     logger.error('Activity tracking failed', { userId: user.id, error });
-  }
+  });
+  inFlight.add(check);
+  void check.finally(() => inFlight.delete(check));
 };
+
+const unchangedRequests = new WeakSet<Context>();
+
+export function markNothingChanged(c: Context): void {
+  unchangedRequests.add(c);
+}
 
 export async function changeTracker(c: Context, next: Next) {
   if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.req.method)) {
@@ -39,7 +54,7 @@ export async function changeTracker(c: Context, next: Next) {
 
   await next();
 
-  if (c.res.status >= 200 && c.res.status < 300) {
+  if (c.res.status >= 200 && c.res.status < 300 && !unchangedRequests.has(c)) {
     const user = c.get('user');
     if (user?.id) {
       userActivityTracker.markDataChanged(user.id).catch((error) => {
@@ -48,3 +63,5 @@ export async function changeTracker(c: Context, next: Next) {
     }
   }
 }
+
+markSafeBeforeSession(changeTracker);

@@ -8,6 +8,7 @@ import {
 } from '../../../test-helpers/http-client';
 import { createInvitee } from '../../../test-helpers/invitee';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { type PackedRules, rulesAllow } from '../../../test-helpers/vehicle-rules';
 
 let ctx: TestApp;
 let vehicleId: string;
@@ -51,7 +52,7 @@ describe("a vehicle's list of people with access", () => {
     });
     const invited = await ctx.authed('POST', '/api/v1/shares', {
       vehicleId,
-      email: 'list-pending@test.com',
+      email: 'list-pending@test.invalid',
       level: 'viewer',
     });
     expect(invited.status).toBe(201);
@@ -65,7 +66,7 @@ describe("a vehicle's list of people with access", () => {
     ]);
     expect(asManager.map((s) => s.id)).toEqual(asOwner.map((s) => s.id));
     const pending = asManager.find((s) => s.status === 'pending');
-    expect(pending).toMatchObject({ sharedWithEmail: 'list-pending@test.com' });
+    expect(pending).toMatchObject({ sharedWithEmail: 'list-pending@test.invalid' });
     expect(pending?.expiresAt).toBeTruthy();
     expect(asManager.every((s) => s.ownerId === undefined)).toBe(true);
     expect(asOwner.find((s) => s.status === 'accepted')).toMatchObject({
@@ -96,16 +97,16 @@ describe("a vehicle's list of people with access", () => {
     const member = await createInvitee(ctx, 'list-self');
     await member.acceptShare(vehicleId, 'viewer');
     const own = { id: await shareOf(member.id) };
-    type Car = { managesSharing: boolean; sharedAccess?: { shareId: string } };
+    type Car = { rules: PackedRules; sharedAccess?: { shareId: string } };
     const car = async (request: TestApp['authed']) =>
       (await json<DataEnvelope<Car>>(await request('GET', `/api/v1/vehicles/${vehicleId}`))).data;
+    const manages = (view: Car) => rulesAllow(view.rules, 'vehicle.share.manage');
 
-    expect(await car(ctx.authed)).toMatchObject({ managesSharing: true });
-    expect(await car(member.request)).toMatchObject({
-      managesSharing: false,
-      sharedAccess: { shareId: own.id },
-    });
+    expect(manages(await car(ctx.authed))).toBe(true);
+    const asMember = await car(member.request);
+    expect(manages(asMember)).toBe(false);
+    expect(asMember.sharedAccess).toMatchObject({ shareId: own.id });
     await ctx.authed('PUT', `/api/v1/shares/${own.id}`, { level: 'co_owner' });
-    expect((await car(member.request)).managesSharing).toBe(true);
+    expect(manages(await car(member.request))).toBe(true);
   });
 });

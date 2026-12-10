@@ -152,6 +152,7 @@ export interface BackupData {
   reminderVehicles?: import('./db/schema').ReminderVehicle[];
   reminderNotifications?: import('./db/schema').ReminderNotification[];
   trips?: import('./db/schema').Trip[];
+  tripCheckins?: import('./db/schema').TripCheckin[];
   vehicleShares?: import('./db/schema').VehicleShare[];
   vehicleDrivers?: import('./db/schema').VehicleDriver[];
 }
@@ -174,6 +175,7 @@ export interface ParsedBackupData {
   reminderVehicles?: Record<string, unknown>[];
   reminderNotifications?: Record<string, unknown>[];
   trips?: Record<string, unknown>[];
+  tripCheckins?: Record<string, unknown>[];
   vehicleShares?: Record<string, unknown>[];
   vehicleDrivers?: Record<string, unknown>[];
 }
@@ -198,9 +200,11 @@ export const DEFAULT_BACKUP_CONFIG: BackupConfig = {
   providers: {},
 };
 
-export const DEFAULT_PROVIDER_CAPABILITIES = ['ai.llm', 'ai.vision'] as const;
-export type DefaultProviderCapability = (typeof DEFAULT_PROVIDER_CAPABILITIES)[number];
-export type ProviderDefaults = Partial<Record<DefaultProviderCapability, string | null>>;
+export {
+  DEFAULT_PROVIDER_CAPABILITIES,
+  type DefaultProviderCapability,
+  type ProviderDefaults,
+} from './api/providers/kinds';
 
 export interface BackupFileInfo {
   providerId: string;

@@ -7,6 +7,7 @@ import {
   type TestApp,
 } from '../../../test-helpers/http-client';
 import { seedVehicle } from '../../../test-helpers/seed';
+import { DEMO_USER_EMAIL, DEMO_USER_ID } from '../../auth/demo-account';
 
 let ctx: TestApp;
 
@@ -104,7 +105,7 @@ describe('POST /api/v1/shares answers the same way for every email', () => {
     await invite(vehicleId, 'nobody-here@example.com');
     await invite(vehicleId, 'known@example.com');
 
-    const res = await ctx.authed('GET', '/api/v1/shares/granted');
+    const res = await ctx.authed('GET', `/api/v1/shares/vehicle/${vehicleId}`);
     const granted = (await json<{ data: Record<string, unknown>[] }>(res)).data;
 
     const rows = granted.map((s) => [
@@ -143,7 +144,8 @@ describe('a pending invite attaches when that email signs up', () => {
   test('the new account receives the invite and the owner sees no change', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
     const { body } = await invite(vehicleId, 'later@example.com');
-    const grantedBefore = await (await ctx.authed('GET', '/api/v1/shares/granted')).text();
+    const ownerList = `/api/v1/shares/vehicle/${vehicleId}`;
+    const grantedBefore = await (await ctx.authed('GET', ownerList)).text();
 
     const { resolveNewUser } = await import('../../auth/routes');
     const result = await resolveNewUser('google', {
@@ -154,7 +156,7 @@ describe('a pending invite attaches when that email signs up', () => {
     if (!('userId' in result)) throw new Error('expected a new user');
 
     expect((await shareRow(body.data.id)).shared_with_id).toBe(result.userId);
-    expect(await (await ctx.authed('GET', '/api/v1/shares/granted')).text()).toBe(grantedBefore);
+    expect(await (await ctx.authed('GET', ownerList)).text()).toBe(grantedBefore);
   });
 });
 
@@ -242,5 +244,22 @@ describe('an invite only reaches the account with exactly its email', () => {
       id: userId,
     });
     expect((await shareRow(body.data.id)).shared_with_id).toBeNull();
+  });
+});
+
+describe('reserved accounts', () => {
+  const shareCount = async () =>
+    Number(((await ctx.sql.get('SELECT COUNT(*) AS n FROM vehicle_shares')) as { n: number }).n);
+
+  test.each([
+    ['while it has no account', false],
+    ['while it has an account', true],
+  ])('the demo garage address cannot be invited %s', async (_, exists) => {
+    if (exists) await seedUser(DEMO_USER_ID, DEMO_USER_EMAIL);
+    const vehicleId = await seedVehicle(ctx, { make: 'Honda', model: 'Civic', year: 2021 });
+    const before = await shareCount();
+    const { status } = await invite(vehicleId, DEMO_USER_EMAIL.toUpperCase());
+    expect(status).toBe(400);
+    expect(await shareCount()).toBe(before);
   });
 });

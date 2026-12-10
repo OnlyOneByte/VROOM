@@ -1,9 +1,16 @@
 <script lang="ts">
 	import { authStore } from '#lib/stores/auth.svelte.ts';
+	import { canOnVehicle } from '#lib/utils/vehicle-rules.ts';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
+	import { cachedReads } from '#lib/stores/offline.svelte.ts';
+	import CachedDataNotice from '#lib/components/sync/CachedDataNotice.svelte';
+	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { MapPin, Pencil, Plus, Trash2 } from '@lucide/svelte';
+	import { loadBackTo } from '#lib/utils/scroll-restore.ts';
+	import { MapPin, Navigation, Pencil, Plus, Trash2 } from '@lucide/svelte';
+	import { loadActiveTrip, TRIP_SAVED_EVENT } from '#lib/active-trip/events.ts';
 	import { routes } from '#lib/routes.ts';
 	import { tripApi } from '#lib/services/trip-api.ts';
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
@@ -25,24 +32,28 @@
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import * as Card from '#lib/components/ui/card/index.ts';
-	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
-	import ConfirmDialog from '#lib/components/common/ConfirmDialog.svelte';
 	import EmptyState from '#lib/components/common/empty-state.svelte';
 	import HeroFigure from '#lib/components/common/hero-figure.svelte';
 	import NoVehiclesEmptyState from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import PageHeader from '#lib/components/common/page-header.svelte';
-	import TripForm from '#lib/components/trips/TripForm.svelte';
+	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
 
 	let isLoading = $state(true);
 	let loadError = $state<string | null>(null);
 	let trips = $state<Trip[]>([]);
+	let listedAt = $state(0);
 	let vehicles = $state<Vehicle[]>([]);
 	let summary = $state<TripSummary | null>(null);
 	let totalCount = $state(0);
+	let loadedBefore = 0;
+	snapshot({ capture: () => trips.length, restore: count => (loadedBefore = count) });
+
+	let cachedSince = $derived(isLoading || loadError ? null : cachedReads.since);
+	onDestroy(cachedReads.show());
 
 	let distLabel = $derived(getDistanceUnitLabel(settingsStore.unitPreferences.distanceUnit, true));
-	let loggable = $derived(vehicles.filter(v => !v.sharedAccess || v.sharedAccess.writesTrips));
+	let loggable = $derived(vehicles.filter(v => canOnVehicle(v, 'vehicle.trip.write')));
 	let vehicleNames = $derived(new Map(vehicles.map(v => [v.id, getVehicleDisplayName(v)])));
 	let vehicleDistLabels = $derived(
 		new Map(
@@ -65,25 +76,75 @@
 
 	let formOpen = $state(false);
 	let editingTrip = $state<Trip | null>(null);
+	let canStartTrip = $derived(loggable.length > 0 && authStore.user?.demo !== true);
+	let opening = $state(false);
 
-	function openCreate() {
-		editingTrip = null;
-		formOpen = true;
+	async function openStartTrip() {
+		if (opening) return;
+		opening = true;
+		try {
+			const { activeTrip } = await loadActiveTrip();
+			activeTrip.openStart(loggable);
+		} catch (error) {
+			appStore.showError(`Couldn't start a trip. ${userFacingErrorMessage(error)}`);
+		} finally {
+			opening = false;
+		}
 	}
 
-	function openEdit(trip: Trip) {
-		editingTrip = trip;
-		formOpen = true;
+	const tripForm = lazyChunk(
+		() => import('#lib/components/trips/TripForm.svelte'),
+		"Couldn't open the trip form"
+	);
+	let formLoaded = $state(false);
+
+	function openForm(trip: Trip | null) {
+		tripForm.open(() => {
+			editingTrip = trip;
+			formLoaded = true;
+			formOpen = true;
+		});
 	}
 
+	const tripDetail = lazyChunk(
+		() => import('#lib/components/trips/TripDetailSheet.svelte'),
+		"Couldn't open the trip"
+	);
+	const wide = new MediaQuery('min-width: 40rem');
+	let detailTrip = $state<Trip | null>(null);
+	let detailOpen = $state(false);
+
+	function openDetail(trip: Trip) {
+		tripDetail.open(() => {
+			detailTrip = trip;
+			detailOpen = true;
+		});
+	}
+
+	const seesExpenses = (vehicleId: string): boolean => {
+		const vehicle = vehicles.find(v => v.id === vehicleId);
+		return vehicle ? canOnVehicle(vehicle, 'vehicle.expense.read') : false;
+	};
+
+	const openCreate = () => openForm(null);
+	const openEdit = (trip: Trip) => openForm(trip);
+
+	const deleteDialog = lazyChunk(
+		() => import('#lib/components/trips/TripDeleteDialog.svelte'),
+		"Couldn't open the delete confirmation"
+	);
+	let deleteLoaded = $state(false);
 	let deleteTarget = $state<Trip | null>(null);
 	let deleteOpen = $state(false);
 	let keepOdometer = $state(true);
 
 	function openDelete(trip: Trip) {
-		deleteTarget = trip;
-		keepOdometer = true;
-		deleteOpen = true;
+		deleteDialog.open(() => {
+			deleteLoaded = true;
+			deleteTarget = trip;
+			keepOdometer = true;
+			deleteOpen = true;
+		});
 	}
 
 	async function confirmDelete() {
@@ -124,6 +185,8 @@
 		generation++;
 		isLoading = true;
 		loadError = null;
+		cachedReads.reset();
+		const startedAt = Date.now();
 		try {
 			const [tripPage, vehicleList, tripSummary] = await Promise.all([
 				tripApi.list({ limit: 100 }),
@@ -131,6 +194,7 @@
 				tripApi.getSummary()
 			]);
 			trips = tripPage.data;
+			listedAt = startedAt;
 			totalCount = tripPage.pagination.totalCount;
 			vehicles = vehicleList;
 			summary = tripSummary;
@@ -143,7 +207,24 @@
 		}
 	}
 
-	onMount(load);
+	onMount(() => {
+		const reload = () => void load();
+		window.addEventListener(TRIP_SAVED_EVENT, reload);
+		return () => window.removeEventListener(TRIP_SAVED_EVENT, reload);
+	});
+
+	onMount(async () => {
+		await load();
+		const list = {
+			get loaded() {
+				return trips.length;
+			},
+			get total() {
+				return totalCount;
+			}
+		};
+		await loadBackTo(loadedBefore, list, loadMore);
+	});
 </script>
 
 <svelte:head>
@@ -173,7 +254,7 @@
 				>
 					{#snippet meta()}
 						<a
-							href="{resolve(routes.settings)}#business-mileage-rate"
+							href="{resolve(routes.settingsDisplay)}#business-mileage-rate"
 							class="inline-flex min-h-10 items-center rounded-sm font-medium text-accent-ink underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:min-h-0"
 						>
 							Set a mileage rate to see what it’s worth
@@ -207,10 +288,29 @@
 	</Card.Root>
 {/snippet}
 
+{#snippet startTripButton()}
+	<Button
+		size="lg"
+		variant="outline"
+		aria-disabled={opening}
+		onpointerenter={() => void loadActiveTrip().catch(() => {})}
+		onclick={openStartTrip}
+	>
+		<Navigation class="mr-2 h-4 w-4" aria-hidden="true" />
+		Start trip
+	</Button>
+{/snippet}
+
 {#snippet tripRow(trip: Trip)}
 	<li class="flex items-center gap-3 py-3 sm:gap-4" data-testid="trip-card-{trip.id}">
 		<div class="min-w-0 flex-1 space-y-1">
-			<p class="line-clamp-2 font-semibold break-words">{route(trip)}</p>
+			<button
+				type="button"
+				class="-my-1 flex min-h-10 w-full items-center rounded-sm text-left font-semibold underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				onclick={() => openDetail(trip)}
+			>
+				<span class="line-clamp-2 break-words">{route(trip)}</span>
+			</button>
 			<p class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
 				<Badge variant={trip.purpose === 'business' ? 'info' : 'secondary'}>
 					{capitalize(trip.purpose)}
@@ -234,12 +334,12 @@
 			</p>
 		</div>
 		<div class="flex shrink-0 items-center gap-2">
-			{#if trip.access?.edit}
+			{#if trip.canEdit === true}
 				<Button variant="ghost" size="icon" aria-label="Edit trip" onclick={() => openEdit(trip)}>
 					<Pencil class="h-4 w-4" />
 				</Button>
 			{/if}
-			{#if authStore.user?.demo !== true && trip.access?.delete}
+			{#if authStore.user?.demo !== true && trip.canDelete === true}
 				<Button
 					variant="ghost"
 					size="icon"
@@ -255,9 +355,16 @@
 {/snippet}
 
 <div class="mx-auto max-w-5xl space-y-6">
-	<PageHeader title="Trips" description="Track mileage and trips across your vehicles">
+	<PageHeader
+		variant="display"
+		title="Trips"
+		description="Track mileage and trips across your vehicles"
+	>
 		{#snippet actions()}
 			{#if !isLoading && !loadError && trips.length > 0 && loggable.length > 0}
+				{#if canStartTrip}
+					{@render startTripButton()}
+				{/if}
 				<Button size="lg" onclick={openCreate}>
 					<Plus class="mr-2 h-4 w-4" />
 					Log trip
@@ -267,6 +374,10 @@
 			{/if}
 		{/snippet}
 	</PageHeader>
+
+	{#if cachedSince !== null}
+		<CachedDataNotice savedAt={cachedSince} onRetry={load} />
+	{/if}
 
 	{#if isLoading}
 		<div class="space-y-3" aria-hidden="true">
@@ -295,10 +406,15 @@
 			{/snippet}
 			{#snippet action()}
 				{#if loggable.length > 0}
-					<Button size="lg" onclick={openCreate}>
-						<Plus class="mr-2 h-4 w-4" />
-						Log trip
-					</Button>
+					<div class="flex flex-wrap justify-center gap-2">
+						{#if canStartTrip}
+							{@render startTripButton()}
+						{/if}
+						<Button size="lg" onclick={openCreate}>
+							<Plus class="mr-2 h-4 w-4" />
+							Log trip
+						</Button>
+					</div>
 				{/if}
 			{/snippet}
 		</EmptyState>
@@ -336,24 +452,37 @@
 		</Card.Root>
 	{/if}
 
-	<TripForm bind:open={formOpen} vehicles={loggable} trip={editingTrip} onSaved={load} />
+	{#if formLoaded}
+		{#await tripForm.promise then { default: TripForm }}
+			<TripForm
+				bind:open={formOpen}
+				vehicles={loggable}
+				trip={editingTrip}
+				{listedAt}
+				onSaved={load}
+			/>
+		{:catch}{/await}
+	{/if}
 
-	<ConfirmDialog
-		bind:open={deleteOpen}
-		title="Delete this trip?"
-		description="This removes the trip from your mileage log. This cannot be undone."
-		confirmLabel="Delete trip"
-		onConfirm={confirmDelete}
-	>
-		<label class="flex items-start gap-3 rounded-md border border-border-strong p-3 text-sm">
-			<Checkbox bind:checked={keepOdometer} aria-label="Keep the linked odometer reading" />
-			<span>
-				<span class="font-medium">Keep the linked odometer reading</span>
-				<span class="block text-muted-foreground">
-					This trip added a reading to the vehicle's odometer history. Leave this checked to keep
-					it, or uncheck to remove that reading too.
-				</span>
-			</span>
-		</label>
-	</ConfirmDialog>
+	{#if detailTrip}
+		{#await tripDetail.promise then { default: TripDetailSheet }}
+			<TripDetailSheet
+				bind:open={detailOpen}
+				trip={detailTrip}
+				vehicleName={vehicleNames.get(detailTrip.vehicleId) ?? 'Vehicle'}
+				distanceUnit={(
+					vehicles.find(v => v.id === detailTrip?.vehicleId)?.unitPreferences ??
+					settingsStore.unitPreferences
+				).distanceUnit}
+				seesExpenses={seesExpenses(detailTrip.vehicleId)}
+				side={wide.current ? 'right' : 'bottom'}
+			/>
+		{:catch}{/await}
+	{/if}
+
+	{#if deleteLoaded}
+		{#await deleteDialog.promise then { default: TripDeleteDialog }}
+			<TripDeleteDialog bind:open={deleteOpen} bind:keepOdometer onConfirm={confirmDelete} />
+		{:catch}{/await}
+	{/if}
 </div>

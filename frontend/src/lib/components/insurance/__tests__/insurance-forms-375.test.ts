@@ -5,7 +5,12 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import type { InsurancePolicy, Vehicle } from '#lib/types/index.ts';
 import { VEHICLES, makePolicy, settle } from './insurance-fixtures.ts';
 
-vi.mock('$app/navigation', () => ({ goto: () => Promise.resolve() }));
+vi.mock('$app/navigation', () => ({
+	goto: () => Promise.resolve(),
+	beforeNavigate: vi.fn(),
+	afterNavigate: vi.fn(),
+	snapshot: vi.fn()
+}));
 vi.mock('$app/paths', async () => ({
 	resolve: (await import('./insurance-fixtures.ts')).resolveRoute
 }));

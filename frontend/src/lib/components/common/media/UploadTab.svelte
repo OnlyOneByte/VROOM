@@ -11,6 +11,7 @@
 		uploadIndex: number;
 		uploadTotal: number;
 		uploadErrors: string[];
+		deferred?: boolean;
 		// eslint-disable-next-line no-unused-vars
 		onFilesReady: (files: File[]) => void;
 		onClose: () => void;
@@ -24,6 +25,7 @@
 		uploadIndex,
 		uploadTotal,
 		uploadErrors,
+		deferred = false,
 		onFilesReady,
 		onClose
 	}: Props = $props();
@@ -180,7 +182,7 @@
 	</div>
 {/if}
 
-{#if uploading}
+{#if uploading && !deferred}
 	<div class="flex flex-col items-center gap-3 py-4">
 		<LoaderCircle class="h-8 w-8 animate-spin text-primary" />
 		<p class="text-sm font-medium text-foreground">
@@ -205,10 +207,16 @@
 	<Button onclick={handleUploadClick} disabled={selectedFiles.length === 0 || uploading}>
 		{#if uploading}
 			<LoaderCircle class="mr-2 h-4 w-4 animate-spin" />
-			Uploading...
+			{deferred ? 'Adding...' : 'Uploading...'}
 		{:else}
-			<Upload class="mr-2 h-4 w-4" />
-			Upload {selectedFiles.length > 0 ? `(${selectedFiles.length})` : ''}
+			{#if deferred}
+				<ImagePlus class="mr-2 h-4 w-4" />
+				Add
+			{:else}
+				<Upload class="mr-2 h-4 w-4" />
+				Upload
+			{/if}
+			{selectedFiles.length > 0 ? `(${selectedFiles.length})` : ''}
 		{/if}
 	</Button>
 </div>

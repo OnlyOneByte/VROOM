@@ -116,12 +116,15 @@ describe('Explore query in the URL', () => {
 	});
 
 	test('the query reads as a sentence', () => {
-		expect(describeQuery(DEFAULT_EXPLORE)).toBe('Total cost per month by category');
+		expect(describeQuery(DEFAULT_EXPLORE)).toBe('Running cost per month by category');
 		expect(describeQuery(applyPreset({ per: 'none', split: 'vehicle' }))).toBe(
-			'Total cost over the whole range by car'
+			'Running cost over the whole range by car'
 		);
 		expect(describeQuery(applyPreset({ split: 'none', compare: 'prevYear' }))).toBe(
-			'Total cost per month, against the year before'
+			'Running cost per month, against the year before'
+		);
+		expect(describeQuery({ ...DEFAULT_EXPLORE, inc: 'all' })).toBe(
+			'Total cost per month by category'
 		);
 	});
 });
@@ -156,6 +159,7 @@ describe('Explore chart data', () => {
 		groupBy: 'category',
 		range: { start: 0, end: 1 },
 		buckets: ['2025-01', '2025-02'],
+		bucketShares: [1, 1],
 		series: [
 			{ key: 'fuel', label: 'Fuel', values: [100, 50] },
 			{ key: 'misc', label: 'Misc', values: [20, 30] }
@@ -164,6 +168,7 @@ describe('Explore chart data', () => {
 		compare: {
 			range: { start: 0, end: 1 },
 			buckets: ['2024-11', '2024-12'],
+			bucketShares: [1, 1],
 			series: [{ key: 'fuel', label: 'Fuel', values: [40, 40] }],
 			totals: { value: 80, perBucket: 40, perDistance: null, distance: 0 }
 		}
@@ -174,6 +179,17 @@ describe('Explore chart data', () => {
 		expect(series.map(s => s.key)).toEqual(['s0', 's1']);
 		expect(series[0]?.label).toBe('Fuel & charging');
 		expect(series[0]?.color).toMatch(/^var\(--/);
+	});
+
+	test('an unsplit series is named after the metric the view shows', () => {
+		const unsplit = {
+			...response,
+			groupBy: 'none',
+			series: [{ key: 'total', label: 'Total cost', values: [120, 80] }]
+		} as AnalyticsQueryResponse;
+		expect(seriesFor(unsplit, {}, 'Running cost')[0]?.label).toBe('Running cost');
+		expect(seriesFor(unsplit)[0]?.label).toBe('Total cost');
+		expect(seriesFor(response, {}, 'Running cost')[0]?.label).toBe('Fuel & charging');
 	});
 
 	test('a vehicle missing from the colour map falls back to the vehicle palette', () => {
@@ -200,6 +216,7 @@ describe('Explore chart data', () => {
 		const gappy = {
 			...response,
 			buckets: ['2025-01', '2025-02', '2025-03'],
+			bucketShares: [1, 1, 1],
 			series: [
 				{ key: 'fuel', label: 'Fuel', values: [100, 0, 50] },
 				{ key: 'misc', label: 'Misc', values: [20, null, 0] }
@@ -207,6 +224,7 @@ describe('Explore chart data', () => {
 			compare: {
 				...response.compare,
 				buckets: ['2024-01', '2024-02', '2024-03'],
+				bucketShares: [1, 1, 1],
 				series: [{ key: 'fuel', label: 'Fuel', values: [0, 0, 60] }]
 			}
 		} as AnalyticsQueryResponse;
@@ -218,6 +236,30 @@ describe('Explore chart data', () => {
 			previousPerBucket: 60
 		});
 		expect(kpis(DEFAULT_EXPLORE, gappy, new Set(['misc'])).perBucket).toBe(20);
+	});
+
+	test('with a series hidden, a bucket in progress counts by the share the server sent, never below one bucket', () => {
+		const partial = {
+			...response,
+			buckets: ['2025-01', '2025-02', '2025-03'],
+			bucketShares: [1, 1, 0.1],
+			series: [
+				{ key: 'fuel', label: 'Fuel', values: [100, 100, 10] },
+				{ key: 'misc', label: 'Misc', values: [5, 5, 1] }
+			],
+			compare: null
+		} as AnalyticsQueryResponse;
+		expect(kpis(DEFAULT_EXPLORE, partial, new Set(['fuel'])).perBucket).toBeCloseTo(210 / 2.1, 6);
+		const fresh = {
+			...partial,
+			buckets: ['2025-03'],
+			bucketShares: [0.06],
+			series: [
+				{ key: 'fuel', label: 'Fuel', values: [300] },
+				{ key: 'misc', label: 'Misc', values: [0] }
+			]
+		} as AnalyticsQueryResponse;
+		expect(kpis(DEFAULT_EXPLORE, fresh, new Set(['fuel'])).perBucket).toBe(300);
 	});
 
 	test('percent change needs a non-zero previous value', () => {
@@ -408,7 +450,9 @@ describe('each car on its own', () => {
 	test('switching to each car clears hidden cars, and the whole range reads plainly', () => {
 		const query = parseExplore(new URLSearchParams('split=vehicle&hide=camry&compare=cars'));
 		expect(query.hide).toEqual([]);
-		expect(describeQuery({ ...query, per: 'none' })).toBe('Total cost over the whole range by car');
+		expect(describeQuery({ ...query, per: 'none' })).toBe(
+			'Running cost over the whole range by car'
+		);
 	});
 });
 

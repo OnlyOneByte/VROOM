@@ -19,6 +19,7 @@ const TODAY_MODE: Record<string, ShareLevelMode> = {
   'vehicle.read': 'read',
   'vehicle.write': 'owner',
   'vehicle.delete': 'owner',
+  'vehicle.archive': 'owner',
   'vehicle.transfer': 'owner',
   'vehicle.expense.read': 'read',
   'vehicle.expense.write': 'write',
@@ -44,6 +45,7 @@ const TODAY_MODE: Record<string, ShareLevelMode> = {
   'vehicle.financing.write': 'owner',
   'vehicle.insurance.read': 'read',
   'vehicle.insurance.write': 'owner',
+  'vehicle.location.read': 'owner',
   'vehicle.share.read': 'owner',
   'vehicle.share.manage': 'owner',
   'vehicle.community.read': 'read',
@@ -172,7 +174,7 @@ describe('the resolver differs from the old share-level rule only where intended
       vehicleId,
     });
     expect(decision).toEqual({ allow: false, reason: 'not_found' });
-    await expect(requireVehicleAccess(vehicleId, people.stranger, 'read')).rejects.toThrow(
+    await expect(requireVehicleAccess(vehicleId, people.stranger)).rejects.toThrow(
       'Vehicle not found'
     );
   });

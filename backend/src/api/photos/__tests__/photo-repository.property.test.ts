@@ -13,7 +13,7 @@ beforeEach(async () => {
   repo = new PhotoRepository(testDb.asyncDb);
   await testDb.sql.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
     USER,
-    'prop@test.com',
+    'prop@test.invalid',
     'Prop',
   ]);
 });

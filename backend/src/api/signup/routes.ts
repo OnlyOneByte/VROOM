@@ -8,7 +8,7 @@ import { firstRow } from '../../db/first-row';
 import { type serverInvites, users } from '../../db/schema';
 import { NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
-import { authorize, type ResourceOf } from '../../permissions/authorize';
+import { authorize, serverResource } from '../../permissions/authorize';
 import { assignServerRole, keepingARoleManager } from '../../permissions/grants';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { recordAudit } from '../audit/audit-log';
@@ -16,6 +16,7 @@ import { DEMO_USER_ID } from '../auth/demo-account';
 import { attachPendingInvites } from '../shares/repository';
 import { SIGNUP_MODES } from './policy';
 import {
+  completeSetup,
   createInvite,
   inviteStatus,
   listInvites,
@@ -25,7 +26,7 @@ import {
   updateSignupSettings,
 } from './store';
 
-const SERVER: ResourceOf = () => ({ kind: 'server' });
+const SERVER = serverResource;
 
 const settingsSchema = z
   .object({
@@ -94,6 +95,19 @@ signupRoutes.put('/signup', authorize(SERVER), zValidator('json', settingsSchema
   });
   return c.json({ success: true, data: settings });
 });
+
+signupRoutes.post(
+  '/setup',
+  authorize(SERVER),
+  zValidator('json', z.object({ mode: z.enum(SIGNUP_MODES) }).strict()),
+  async (c) => {
+    const { mode } = c.req.valid('json');
+    const settings = await appContext().asyncDb.transaction((tx) =>
+      completeSetup(tx, mode, c.get('user').id)
+    );
+    return c.json({ success: true, data: settings });
+  }
+);
 
 signupRoutes.get('/invites', authorize(SERVER), async (c) => {
   const now = new Date();

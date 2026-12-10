@@ -10,14 +10,17 @@
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import type { AnalyticsQueryResponse } from '#lib/types/index.ts';
 	import { buildChartConfig } from '#lib/utils/chart-colors.ts';
-	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import {
+		handleErrorWithNotification,
+		logLoadFailure,
+		userFacingErrorMessage
+	} from '#lib/utils/error-handling.ts';
 	import { formatCurrency } from '#lib/utils/formatters.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
 	import type { AnalyticsDateRange } from '../analytics-filters';
 	import InsightCards from './InsightCards.svelte';
 	import NumbersTable from './NumbersTable.svelte';
 	import QueryBar from './QueryBar.svelte';
-	import DrillPanel from './DrillPanel.svelte';
 	import SharedCurrencyNote from '../SharedCurrencyNote.svelte';
 	import {
 		DEFAULT_EXPLORE,
@@ -53,6 +56,7 @@
 		valueFormatter,
 		weeksNeedYear
 	} from './explore-data';
+	import { isInProgressPeriod, soFar } from '#lib/utils/chart-formatters.ts';
 
 	interface Props {
 		query: ExploreQuery;
@@ -139,12 +143,12 @@
 		}
 	}
 
-	let barChart = $state<(typeof import('./explore-bar-chart.ts'))['AppBarChart']>();
+	let barChart = $state<typeof import('./explore-bar-chart.ts')>();
 	let lineChart = $state<(typeof import('./explore-line-chart.ts'))['AppLineChart']>();
 	let chartsError = $state<{ kind: 'bar' | 'line'; message: string } | null>(null);
 
 	async function importChart(kind: 'bar' | 'line'): Promise<void> {
-		if (kind === 'bar') barChart = (await import('./explore-bar-chart.ts')).AppBarChart;
+		if (kind === 'bar') barChart = await import('./explore-bar-chart.ts');
 		else lineChart = (await import('./explore-line-chart.ts')).AppLineChart;
 		if (chartsError?.kind === kind) chartsError = null;
 	}
@@ -153,7 +157,40 @@
 		try {
 			await importChart(kind);
 		} catch (e) {
+			logLoadFailure(e, `load the ${kind} chart`);
 			chartsError = { kind, message: userFacingErrorMessage(e) };
+		}
+	}
+
+	let rankingChart = $state<(typeof import('./explore-ranking-chart.ts'))['AppBarChart']>();
+	let rankingError = $state<string | null>(null);
+
+	async function importRanking(): Promise<void> {
+		rankingChart = (await import('./explore-ranking-chart.ts')).AppBarChart;
+		rankingError = null;
+	}
+
+	async function loadRanking(): Promise<void> {
+		try {
+			await importRanking();
+		} catch (e) {
+			logLoadFailure(e, 'load the ranking chart');
+			rankingError = userFacingErrorMessage(e);
+		}
+	}
+
+	let drillPanel = $state<(typeof import('./DrillPanel.svelte'))['default']>();
+
+	async function importDrillPanel(): Promise<void> {
+		drillPanel = (await import('./DrillPanel.svelte')).default;
+	}
+
+	async function loadDrillPanel(): Promise<void> {
+		try {
+			await importDrillPanel();
+		} catch (e) {
+			handleErrorWithNotification(e, "Couldn't open the details");
+			closeSelection();
 		}
 	}
 
@@ -176,7 +213,11 @@
 	let form = $derived(chartForm(shown));
 	let hidden = $derived(new Set(query.hide));
 
-	let allSeries = $derived(response ? seriesFor(response, vehicleColors) : []);
+	let allSeries = $derived(
+		response
+			? seriesFor(response, vehicleColors, metricLabel(shown.metric, distanceWord, shown.inc))
+			: []
+	);
 	let visibleSeries = $derived(allSeries.filter(s => !hidden.has(s.sourceKey)));
 	let visibleKeys = $derived(new Set(visibleSeries.map(s => s.sourceKey)));
 	let hiddenSeriesKeys = $derived(allSeries.filter(s => hidden.has(s.sourceKey)).map(s => s.key));
@@ -186,6 +227,7 @@
 	let intervalLabel = $derived(
 		EXPLORE_INTERVALS.find(i => i.value === shown.per)?.label.toLowerCase() ?? 'bucket'
 	);
+	let intervalTitle = $derived(intervalLabel.replace(/^./, c => c.toUpperCase()));
 	let kind = $derived(chartKind(shown));
 	let chartLoaded = $derived(kind === 'line' ? !!lineChart : !!barChart);
 
@@ -196,12 +238,26 @@
 	});
 
 	$effect(() => {
-		if (!chartLoaded) return;
-		const timer = setTimeout(() => {
+		if (form === 'ranking' && !rankingChart && !rankingError) untrack(() => loadRanking());
+	});
+
+	$effect(() => {
+		const node = root;
+		if (!node || !chartLoaded) return;
+		const preload = () => {
+			stop();
 			importChart('bar').catch(() => {});
 			importChart('line').catch(() => {});
-		}, 2000);
-		return () => clearTimeout(timer);
+			importRanking().catch(() => {});
+			importDrillPanel().catch(() => {});
+		};
+		const stop = () => {
+			node.removeEventListener('pointerdown', preload);
+			node.removeEventListener('focusin', preload);
+		};
+		node.addEventListener('pointerdown', preload);
+		node.addEventListener('focusin', preload);
+		return stop;
 	});
 	let compareLabel = $derived(
 		shown.compare === 'prevYear' ? 'the year before' : 'the period before'
@@ -236,6 +292,11 @@
 		return bucketLabel(key, shown.per, withYear);
 	}
 	let labels = $derived(response ? response.buckets.map(labelOf) : []);
+	let partialIndex = $derived.by(() => {
+		const per = shown.per;
+		if (!response || per === 'none') return -1;
+		return response.buckets.findIndex(key => isInProgressPeriod(bucketDate(key), per));
+	});
 	const isMobile = new IsMobile();
 	let maxTicks = $derived(isMobile.current ? 4 : 6);
 	let tickStep = $derived(Math.max(1, Math.ceil(labels.length / maxTicks)));
@@ -370,7 +431,10 @@
 		if (!response || !['bars', 'stacked', 'grouped', 'line', 'panels'].includes(form)) return null;
 		const gaps = emptyBuckets(visibleSeries, labels.length, isAdditive(shown));
 		return numbersTable(
-			response.buckets.map((key, i) => ({ key, label: labels[i] ?? key })),
+			response.buckets.map((key, i) => ({
+				key,
+				label: soFar(labels[i] ?? key, i === partialIndex)
+			})),
 			visibleSeries.map(s => ({
 				label: s.label,
 				values: s.values.map((v, i) => (gaps[i] ? null : v))
@@ -379,7 +443,9 @@
 		);
 	});
 	let numbersFile = $derived.by(() => {
-		const metric = metricLabel(shown.metric, distanceWord).toLowerCase().replaceAll(' ', '-');
+		const metric = metricLabel(shown.metric, distanceWord, shown.inc)
+			.toLowerCase()
+			.replaceAll(' ', '-');
 		const range = response
 			? `${response.buckets[0] ?? ''}-to-${response.buckets.at(-1) ?? ''}`
 			: `to-${plainDay(dateRange.endDate - 1)}`;
@@ -587,6 +653,12 @@
 		onQueryChange({ ...query, sel: undefined, seg: undefined });
 	}
 
+	let drillOpen = $derived(!!query.sel && selectedIndex >= 0);
+
+	$effect(() => {
+		if (drillOpen && !drillPanel) untrack(() => loadDrillPanel());
+	});
+
 	function toggleSeries(seriesKey: string) {
 		const key = allSeries.find(s => s.key === seriesKey)?.sourceKey;
 		if (!key) return;
@@ -624,6 +696,7 @@
 
 	{#if error && !response}
 		<LoadErrorCard
+			wholeTab
 			title="Couldn't load this chart"
 			message={error}
 			onRetry={() => load(request, requestKey, query)}
@@ -663,7 +736,7 @@
 			{/snippet}
 		</EmptyState>
 	{:else}
-		{@const AppBarChart = barChart!}
+		{@const { PlainBarChart } = barChart ?? ({} as NonNullable<typeof barChart>)}
 		{@const AppLineChart = lineChart!}
 		{#if error}
 			<LoadErrorCard
@@ -709,25 +782,39 @@
 			</nav>
 
 			{#if form === 'ranking'}
-				<AppBarChart
-					level={2}
-					title={chartTitle}
-					data={rankingRows}
-					x="value"
-					y="label"
-					orientation="horizontal"
-					onSelect={selectRanking}
-					series={rankingSeries}
-					config={buildChartConfig(rankingSeries)}
-					height={Math.max(160, rankingRows.length * 44)}
-					padding={{ top: 4, left: rankingGutter, bottom: 24, right: 16 }}
-					xAxisProps={{ format: format.axis, ticks: 4 }}
-					yAxisFormat={v => fitLabel(String(v))}
-					tooltipFormat={format.full}
-					tooltipLabelFormat={v => String(v)}
-				>
-					{#snippet icon()}<ChartColumn class="h-5 w-5 text-primary" />{/snippet}
-				</AppBarChart>
+				{#if rankingError}
+					<LoadErrorCard
+						title="Couldn't load this chart"
+						message={rankingError}
+						onRetry={loadRanking}
+					/>
+				{:else if !rankingChart}
+					<div aria-busy="true" aria-label="Loading the chart">
+						<Skeleton class="h-[300px] w-full" />
+					</div>
+				{:else}
+					{@const AppBarChart = rankingChart}
+					<AppBarChart
+						level={2}
+						title={chartTitle}
+						stateKey="explore:ranking"
+						data={rankingRows}
+						x="value"
+						y="label"
+						orientation="horizontal"
+						onSelect={selectRanking}
+						series={rankingSeries}
+						config={buildChartConfig(rankingSeries)}
+						height={Math.max(160, rankingRows.length * 44)}
+						padding={{ top: 4, left: rankingGutter, bottom: 24, right: 16 }}
+						xAxisProps={{ format: format.axis, ticks: 4 }}
+						yAxisFormat={v => fitLabel(String(v))}
+						tooltipFormat={format.full}
+						tooltipLabelFormat={v => String(v)}
+					>
+						{#snippet icon()}<ChartColumn class="h-5 w-5 text-primary" />{/snippet}
+					</AppBarChart>
+				{/if}
 			{:else if form === 'compare'}
 				{#if !hasPrevious}
 					<p class="text-sm text-muted-foreground">
@@ -737,6 +824,7 @@
 				<AppLineChart
 					level={2}
 					title={chartTitle}
+					stateKey="explore:compare"
 					data={compareRows}
 					x="date"
 					y={compareSeries.map(c => c.key)}
@@ -775,14 +863,16 @@
 					>
 						{#each panels.panels as panel (panel.series.key)}
 							{#if isAdditive(shown)}
-								<AppBarChart
+								<PlainBarChart
 									class="min-w-0"
 									level={3}
 									title={panel.series.label}
+									stateKey="explore:panel:{panel.series.sourceKey}"
 									description={panelTotalText(panel.series)}
 									onSelect={row => selectBarPanel(row, panel.series.sourceKey)}
 									data={barRows}
 									x="label"
+									categoryLabel={intervalTitle}
 									series={[panel.series]}
 									config={buildChartConfig([panel.series])}
 									height={200}
@@ -801,6 +891,7 @@
 									class="min-w-0"
 									level={3}
 									title={panel.series.label}
+									stateKey="explore:panel:{panel.series.sourceKey}"
 									description={panel.mean != null
 										? `Average ${format.full(panel.mean)}${panelPer}`
 										: carTotalsError
@@ -832,6 +923,7 @@
 				<AppLineChart
 					level={2}
 					title={chartTitle}
+					stateKey="explore:line"
 					data={lineRows}
 					annotations={lineAnnotations}
 					x="date"
@@ -847,11 +939,13 @@
 					tooltipLabelFormat={v => (v instanceof Date ? labelOf(keyFor(v)) : '')}
 				/>
 			{:else}
-				<AppBarChart
+				<PlainBarChart
 					level={2}
 					title={chartTitle}
+					stateKey="explore:bar"
 					data={barRows}
 					x="label"
+					categoryLabel={intervalTitle}
 					onSelect={selectBar}
 					annotations={barAnnotations}
 					series={allSeries}
@@ -859,6 +953,10 @@
 					onToggleSeries={toggleSeries}
 					config={buildChartConfig(allSeries)}
 					seriesLayout={form === 'stacked' ? 'stack' : form === 'grouped' ? 'group' : undefined}
+					partial={labels[partialIndex]}
+					partialName={shown.per === 'week' && partialIndex >= 0
+						? `The week of ${labels[partialIndex]}`
+						: undefined}
 					fitTicks
 					xAxisProps={{ ticks: bandTicks }}
 					yAxisFormat={format.axis}
@@ -866,39 +964,42 @@
 					tooltipLabelFormat={v => String(v)}
 				>
 					{#snippet icon()}<ChartColumn class="h-5 w-5 text-primary" />{/snippet}
-				</AppBarChart>
+				</PlainBarChart>
 			{/if}
 			{#if numbers}
 				<NumbersTable
 					table={numbers}
-					firstColumn={intervalLabel.replace(/^./, c => c.toUpperCase())}
+					firstColumn={intervalTitle}
 					format={shown.metric === 'cost' ? format.axis : format.full}
 					filename={numbersFile}
 				/>
 			{/if}
 		</div>
 	{/if}
-	<DrillPanel
-		open={!!query.sel && selectedIndex >= 0}
-		title={selectionTitle}
-		value={selectionValue != null ? format.full(selectionValue) : undefined}
-		comparison={selectionComparison}
-		params={selectionParams}
-		expenses={selectionExpenses}
-		costLabel={selectionCostLabel}
-		valueFromItems={selectionValueFromItems}
-		expensesNote={selectionExpensesNote}
-		car={selectionCar}
-		parts={selectionParts}
-		{onOnlyCar}
-		allCars={selectedSeries && form === 'panels' && query.sel && query.sel !== 'total'
-			? {
-					label: `${vehicleIds?.length ? 'All selected cars' : 'All cars'} in ${labelOf(query.sel)}`,
-					run: () => onQueryChange({ ...query, seg: undefined })
-				}
-			: null}
-		onClose={closeSelection}
-	/>
+	{#if drillPanel}
+		{@const DrillPanel = drillPanel}
+		<DrillPanel
+			open={drillOpen}
+			title={selectionTitle}
+			value={selectionValue != null ? format.full(selectionValue) : undefined}
+			comparison={selectionComparison}
+			params={selectionParams}
+			expenses={selectionExpenses}
+			costLabel={selectionCostLabel}
+			valueFromItems={selectionValueFromItems}
+			expensesNote={selectionExpensesNote}
+			car={selectionCar}
+			parts={selectionParts}
+			{onOnlyCar}
+			allCars={selectedSeries && form === 'panels' && query.sel && query.sel !== 'total'
+				? {
+						label: `${vehicleIds?.length ? 'All selected cars' : 'All cars'} in ${labelOf(query.sel)}`,
+						run: () => onQueryChange({ ...query, seg: undefined })
+					}
+				: null}
+			onClose={closeSelection}
+		/>
+	{/if}
 
 	<InsightCards {dateRange} {vehicleIds} onApply={applyInsight} />
 </div>

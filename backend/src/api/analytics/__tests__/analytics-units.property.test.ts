@@ -101,7 +101,7 @@ async function setupMixedUnitScenario(
   vehicleBUnits: UnitPreferences
 ): Promise<{ userId: string; vehicleA: TestVehicle; vehicleB: TestVehicle }> {
   const userId = 'user-1';
-  await seedUser(db, { id: userId, email: 'test@test.com', displayName: 'Test' });
+  await seedUser(db, { id: userId, email: 'test@test.invalid', displayName: 'Test' });
   await seedUserSettings(db, userId, userUnits);
 
   const vehicleA = makeTestVehicle('vehicle-A', userId, 'Toyota', 'Camry');

@@ -15,7 +15,7 @@ import {
 let testDb: AnalyticsTestDb;
 let repo: AnalyticsRepository;
 
-const USER = { id: 'user-nz', email: 'nz@test.com', displayName: 'NZ' };
+const USER = { id: 'user-nz', email: 'nz@test.invalid', displayName: 'NZ' };
 const VEHICLE = { id: 'veh-nz', userId: USER.id, make: 'Toyota', model: 'Aqua', year: 2021 };
 const AUCKLAND = 'Pacific/Auckland';
 const JAN_1_NOON_AUCKLAND = new Date('2024-12-31T23:00:00.000Z');
@@ -86,13 +86,6 @@ describe('analytics bucket a UTC+13 user by their own calendar when timeZone is 
 
     const utc = await repo.getCrossVehicle(USER.id, WINDOW);
     expect(utc.monthlyExpenseTrends.map((m) => m.month)).toEqual(['2024-12']);
-  });
-
-  test('the year-end report for 2025 includes the Jan 1 fill-up', async () => {
-    const local = await repo.getYearEnd(USER.id, 2025, AUCKLAND);
-    expect(local.totalSpent).toBe(6000);
-    const utc = await repo.getYearEnd(USER.id, 2025);
-    expect(utc.totalSpent).toBe(0);
   });
 
   test('an insurance term starting on local Jan 1 charts from January', async () => {

@@ -70,7 +70,7 @@ async function insertExpense(
 
 async function seedOtherAccountGroup() {
   await ctx.sql.run(
-    "INSERT INTO users (id, email, display_name) VALUES ('them', 't@test.com', 'T')"
+    "INSERT INTO users (id, email, display_name) VALUES ('them', 't@test.invalid', 'T')"
   );
   await ctx.sql.run(
     "INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('their-car', 'them', 'Kia', 'Rio', 2020)"
@@ -116,7 +116,7 @@ describe('restore merge with records that depend on other records', () => {
     await insertExpense('my-expense', car.id, ctx.user.id, 'my-driver');
     const zip = await retag(await exportZip(), 'my-driver', 'their-driver');
     await ctx.sql.run(
-      "INSERT INTO users (id, email, display_name) VALUES ('them', 't@test.com', 'T')"
+      "INSERT INTO users (id, email, display_name) VALUES ('them', 't@test.invalid', 'T')"
     );
     await ctx.sql.run(
       "INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('their-car', 'them', 'Kia', 'Rio', 2020)"

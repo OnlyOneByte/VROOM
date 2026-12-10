@@ -409,29 +409,17 @@ describe('ImportExpensesForm: manual mapping settings', () => {
 	});
 });
 
-describe('ImportExpensesForm: presets-only mode and stale results', () => {
+describe('ImportExpensesForm: stale results', () => {
 	const deferred = <T>() => {
 		let resolve!: (value: T) => void;
 		const promise = new Promise<T>(r => (resolve = r));
 		return { promise, resolve };
 	};
 
-	test('an unrecognised file is flagged, never guessed or previewed, and keeps the chosen vehicle', async () => {
-		const form = new ImportExpensesForm(() => [CAMRY, RAV4], { presetsOnly: true });
-		form.targetVehicleId = 'v2';
-
-		await form.loadFile(new File([FOREIGN_CSV], 'other.csv'));
-
-		expect(form.unrecognized).toBe(true);
-		expect(form.manualMapping).toBe(false);
-		expect(mocks.importExpensesCsv).not.toHaveBeenCalled();
-		expect(form.targetVehicleId).toBe('v2');
-	});
-
 	test('picking a vehicle while detection runs neither cancels it nor leaves a spinner', async () => {
 		const detection = deferred<DetectedImportFormat | null>();
 		mocks.detectImportSource.mockReturnValue(detection.promise);
-		const form = new ImportExpensesForm(() => [CAMRY, RAV4], { presetsOnly: true });
+		const form = new ImportExpensesForm(() => [CAMRY, RAV4]);
 
 		const loading = form.loadFile(new File([FUEL_CSV], 'fuel.csv'));
 		await flush();
@@ -480,26 +468,17 @@ describe('ImportExpensesForm: presets-only mode and stale results', () => {
 		expect(form.isPreviewing).toBe(false);
 	});
 
-	test('the caller’s copy is used for success and failure', async () => {
+	test('a failed import says the expenses could not be imported', async () => {
 		mocks.detectImportSource.mockResolvedValue(FUELLY);
-		const form = new ImportExpensesForm(() => [CAMRY], {
-			copy: {
-				done: (n, format) => `Moved ${n} from ${format?.label}`,
-				failed: format => `No luck with ${format?.label}`
-			}
-		});
+		const form = new ImportExpensesForm(() => [CAMRY]);
 		await form.loadFile(new File([FUEL_CSV], 'fuel.csv'));
-		mocks.importExpensesCsv.mockResolvedValueOnce(previewResult({ dryRun: false, imported: 2 }));
-		await form.commit(vi.fn());
-		expect(mocks.addNotification).toHaveBeenCalledWith({
-			type: 'success',
-			message: 'Moved 2 from Fuelly'
-		});
-
 		mocks.importExpensesCsv.mockRejectedValueOnce(new Error('boom'));
 		await form.commit(vi.fn());
 		expect(mocks.addNotification).toHaveBeenCalledWith(
-			expect.objectContaining({ message: expect.stringContaining('No luck with Fuelly') })
+			expect.objectContaining({
+				type: 'error',
+				message: expect.stringMatching(/^Couldn't import the expenses\. /)
+			})
 		);
 	});
 });
@@ -619,5 +598,44 @@ describe('ImportExpensesForm: a new file replaces the old preview at once', () =
 
 		expect(await form.commit(vi.fn())).toBe(false);
 		expect(mocks.importExpensesCsv).not.toHaveBeenCalled();
+	});
+});
+
+describe('ImportExpensesForm: row errors', () => {
+	test('a coded row error is shown in the user’s locale; other rows keep the server text', async () => {
+		vi.spyOn(navigator, 'language', 'get').mockReturnValue('de-DE');
+		mocks.detectImportSource.mockResolvedValue(FUELLY);
+		mocks.importExpensesCsv.mockResolvedValue(
+			previewResult({
+				rows: [
+					{
+						row: 2,
+						status: 'error',
+						message: 'Odometer must be 10000000 or less',
+						messageCode: 'ODOMETER_TOO_HIGH',
+						values: { max: 10_000_000 }
+					},
+					{
+						row: 3,
+						status: 'error',
+						message: 'Amount "12.50" must be a whole number in this currency',
+						messageCode: 'AMOUNT_TOO_PRECISE',
+						values: { amount: '12.50', decimals: 0 }
+					},
+					{ row: 4, status: 'error', message: 'Unknown category "tolls"' },
+					{ row: 5, status: 'ready' }
+				]
+			})
+		);
+		const form = new ImportExpensesForm(() => [CAMRY]);
+
+		await form.loadFile(new File([FUEL_CSV], 'fuel.csv'));
+
+		expect(form.errorRows.map(r => r.message)).toEqual([
+			'Odometer must be 10.000.000 or less',
+			'Amount "12.50" must be a whole number in this currency',
+			'Unknown category "tolls"'
+		]);
+		vi.restoreAllMocks();
 	});
 });

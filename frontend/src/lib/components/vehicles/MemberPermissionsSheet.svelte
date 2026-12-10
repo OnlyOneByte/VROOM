@@ -1,18 +1,19 @@
 <script lang="ts">
 	import * as Sheet from '#lib/components/ui/sheet/index.ts';
 	import * as Select from '#lib/components/ui/select/index.ts';
-	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
 	import Segmented from '#lib/components/common/Segmented.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
-	import { ArrowLeft, ChevronDown, X } from '@lucide/svelte';
+	import { ArrowLeft, ChevronDown, LoaderCircle, X } from '@lucide/svelte';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { explainer } from '#lib/utils/permission-explain.ts';
+	import { AREA_ORDER, areaOf, groupByArea } from '#lib/utils/permission-areas.ts';
 	import { tick } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
+	import { SHARE_LEVELS } from '#lib/types/index.ts';
 	import {
 		permissionApi,
 		type PermissionDescriptor,
@@ -32,25 +33,11 @@
 
 	type Choice = 'deny' | 'default' | 'allow';
 	const CHOICES = [
-		{ value: 'deny', label: 'Deny' },
-		{ value: 'default', label: 'Default' },
-		{ value: 'allow', label: 'Allow' }
+		{ value: 'default', label: 'Role default' },
+		{ value: 'allow', label: 'Allow' },
+		{ value: 'deny', label: 'Block' }
 	] as const;
-	const SHARE_ROLE_KEYS = new Set(['editor', 'viewer', 'co_owner']);
-	const AREAS: Record<string, string> = {
-		financing: 'Loan',
-		insurance: 'Insurance',
-		expense: 'Expenses',
-		odometer: 'Odometer',
-		trip: 'Trips',
-		reminder: 'Reminders',
-		photo: 'Photos',
-		driver: 'Drivers',
-		driver_stats: 'Drivers',
-		share: 'People',
-		community: 'Community',
-		assistant: 'Assistant'
-	};
+	const SHARE_ROLE_KEYS = new Set<string>(SHARE_LEVELS);
 
 	let loading = $state(false);
 	let loadError = $state<string | null>(null);
@@ -62,20 +49,25 @@
 	let roles = $state<VehicleRole[]>([]);
 	let rolesHeading = $state<HTMLElement | null>(null);
 	let view = $state<'person' | 'library'>('person');
+	let reloadingRoles = $state(false);
+	let rolesRequest = 0;
 	let ownsCar = $state(false);
 	let libraryHeading = $state<HTMLElement | null>(null);
 	let libraryButton = $state<HTMLElement | null>(null);
-	const AREA_ORDER = [...new Set([...Object.values(AREAS), 'Car'])];
 	const wide = new MediaQuery('min-width: 40rem');
 
 	let explain = $derived(explainer(descriptors));
-	const areaOf = (d: PermissionDescriptor) => AREAS[d.id.split('.')[1] ?? ''] ?? 'Car';
-	let groups = $derived.by(() => {
-		const rows = descriptors.filter(d => d.scope === 'vehicle' && d.grantable);
-		return AREA_ORDER.map(area => ({ area, rows: rows.filter(d => areaOf(d) === area) }))
-			.filter(group => group.rows.length > 0)
-			.map(group => ({ ...group, sensitive: group.rows.some(r => r.sensitive) }));
-	});
+	let level = $derived(person?.roles.find(r => r.key && SHARE_ROLE_KEYS.has(r.key))?.name);
+	let article = $derived(/^[AEIOU]/.test(level ?? '') ? 'an' : 'a');
+	let extraRoles = $derived(
+		person?.roles.filter(r => !(r.key && SHARE_ROLE_KEYS.has(r.key))).map(r => r.name) ?? []
+	);
+	let groups = $derived(
+		groupByArea(descriptors.filter(d => d.scope === 'vehicle' && d.grantable)).map(group => ({
+			...group,
+			sensitive: group.rows.some(r => r.sensitive)
+		}))
+	);
 	let addable = $derived(
 		roles.filter(
 			r => !(r.key && SHARE_ROLE_KEYS.has(r.key)) && !person?.roles.some(h => h.id === r.id)
@@ -154,16 +146,24 @@
 
 	async function showLibrary(next: 'person' | 'library') {
 		view = next;
-		if (next === 'person') {
-			try {
-				roles = await permissionApi.vehicleRoles();
-				person = (await findPerson()) ?? person;
-			} catch (error) {
-				appStore.showError(`Couldn't reload the roles. ${userFacingErrorMessage(error)}`);
-			}
-		}
 		await tick();
 		(next === 'library' ? libraryHeading : libraryButton)?.focus();
+		if (next !== 'person') return;
+		const request = ++rolesRequest;
+		reloadingRoles = true;
+		try {
+			const nextRoles = await permissionApi.vehicleRoles();
+			const nextPerson = await findPerson();
+			if (request !== rolesRequest) return;
+			roles = nextRoles;
+			person = nextPerson ?? person;
+		} catch (error) {
+			if (request === rolesRequest) {
+				appStore.showError(`Couldn't reload the roles. ${userFacingErrorMessage(error)}`);
+			}
+		} finally {
+			if (request === rolesRequest) reloadingRoles = false;
+		}
 	}
 
 	function choose(permission: string, choice: Choice) {
@@ -178,12 +178,23 @@
 <Sheet.Root bind:open>
 	<Sheet.Content
 		side={wide.current ? 'right' : 'bottom'}
-		class={wide.current ? 'overflow-y-auto sm:max-w-md' : 'max-h-[90vh] overflow-y-auto'}
+		class={wide.current ? 'overflow-y-auto sm:max-w-xl' : 'max-h-[90vh] overflow-y-auto'}
 	>
 		<Sheet.Header>
 			<Sheet.Title>{name}</Sheet.Title>
 			<Sheet.Description>
-				On {vehicleName}. Roles add up; a setting just for {name} wins over every role.
+				{#if level && extraRoles.length > 0}
+					{name} is {article} <strong>{level}</strong> on {vehicleName}, with the
+					{new Intl.ListFormat('en', { type: 'conjunction' }).format(extraRoles)}
+					{extraRoles.length > 1 ? 'roles' : 'role'} too. Change a single permission below to give
+					{name} more or less than their roles do.
+				{:else if level}
+					{name} is {article} <strong>{level}</strong> on {vehicleName}. Change a single permission
+					below to give {name} more or less than {level}s get.
+				{:else}
+					On {vehicleName}. Change a single permission below to give {name} more or less than their roles
+					do.
+				{/if}
 			</Sheet.Description>
 		</Sheet.Header>
 
@@ -242,7 +253,7 @@
 					</h3>
 					<div class="flex flex-wrap items-center gap-2">
 						{#each person.roles as role (role.id)}
-							<Badge variant="outline" class="h-10 gap-1 px-3 text-sm">
+							<span class="inline-flex h-10 items-center gap-1 rounded-md bg-muted px-3 text-sm">
 								{role.name}
 								{#if !(role.key && SHARE_ROLE_KEYS.has(role.key))}
 									<button
@@ -255,9 +266,18 @@
 										<X class="h-4 w-4" />
 									</button>
 								{/if}
-							</Badge>
+							</span>
 						{/each}
-						{#if addable.length > 0}
+						<span class="sr-only" role="status">{reloadingRoles ? 'Loading roles' : ''}</span>
+						{#if reloadingRoles}
+							<span
+								class="inline-flex h-10 items-center gap-2 px-3 text-sm text-muted-foreground"
+								aria-hidden="true"
+							>
+								<LoaderCircle class="h-4 w-4 animate-spin" />
+								Loading roles…
+							</span>
+						{:else if addable.length > 0}
 							<Select.Root type="single" bind:value={roleChoice} onValueChange={pickRole}>
 								<Select.Trigger class="w-[140px]" aria-label="Add a role for {name}">
 									Add role
@@ -271,7 +291,7 @@
 						{/if}
 					</div>
 					<p class="mt-2 text-xs text-muted-foreground">
-						Change Viewer, Editor or Co-owner from the access level in the Share dialog.
+						Change Viewer, Editor or Co-owner with the access level on the People tab.
 					</p>
 					{#if ownsCar}
 						<Button
@@ -296,7 +316,7 @@
 								>
 									<span>{group.area}</span>
 									<span class="flex items-center gap-2 text-xs text-muted-foreground">
-										{#if changed > 0}{changed} set just for {name}{/if}
+										{#if changed > 0}{changed} changed{/if}
 										<ChevronDown class="h-4 w-4 transition-transform group-open:rotate-180" />
 									</span>
 								</summary>
@@ -308,20 +328,22 @@
 										>
 											<div class="min-w-0 flex-1">
 												<p class="text-sm font-medium">{row.label}</p>
-												<p class="text-xs text-muted-foreground">{state.detail}</p>
+												<p
+													id="result-{row.id}"
+													class="text-xs text-muted-foreground"
+													aria-live="polite"
+												>
+													{state.detail}
+												</p>
 											</div>
-											<div class="flex items-center justify-between gap-2">
-												<Segmented
-													value={choiceOf(row.id)}
-													options={CHOICES}
-													label="{row.label} for {name}"
-													readonly={saving}
-													onValueChange={choice => choose(row.id, choice)}
-												/>
-												<Badge variant={state.on ? 'ok' : 'outline'} class="w-12 justify-center">
-													{state.on ? 'On' : 'Off'}
-												</Badge>
-											</div>
+											<Segmented
+												value={choiceOf(row.id)}
+												options={CHOICES}
+												label="{row.label} for {name}"
+												describedby="result-{row.id}"
+												readonly={saving}
+												onValueChange={choice => choose(row.id, choice)}
+											/>
 										</li>
 									{/each}
 								</ul>
@@ -329,8 +351,7 @@
 						{/each}
 					</div>
 					<p class="mt-3 text-xs text-muted-foreground">
-						Order: Deny always wins, then Allow, then whatever {name}'s roles give. Only you can
-						transfer or delete the car.
+						Only the owner can transfer or delete the car.
 					</p>
 				</section>
 			{/if}

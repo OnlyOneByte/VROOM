@@ -323,7 +323,12 @@
 		<LoaderCircle class="h-8 w-8 animate-spin text-muted-foreground" />
 	</div>
 {:else if error}
-	<LoadErrorCard title="Couldn't load fuel statistics" message={error} onRetry={loadData} />
+	<LoadErrorCard
+		wholeTab
+		title="Couldn't load fuel statistics"
+		message={error}
+		onRetry={loadData}
+	/>
 {:else if filteredEmpty}
 	<EmptyState level={3}>
 		{#snippet icon()}

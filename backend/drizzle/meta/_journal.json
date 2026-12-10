@@ -309,6 +309,111 @@
       "when": 1796035518131,
       "tag": "0043_share_notifications",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "6",
+      "when": 1796058596549,
+      "tag": "0044_monthly_premium_recount",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "6",
+      "when": 1796082746878,
+      "tag": "0045_share_notification_person",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "6",
+      "when": 1796082772025,
+      "tag": "0046_share_notification_drop_name",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1796102200958,
+      "tag": "0047_server_setup_done",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1796271760763,
+      "tag": "0048_v0_2_0",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "6",
+      "when": 1796576503124,
+      "tag": "0049_location_tags",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "6",
+      "when": 1796615416227,
+      "tag": "0050_trip_drafts",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "6",
+      "when": 1796621782172,
+      "tag": "0051_trip_checkins",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "6",
+      "when": 1796633980124,
+      "tag": "0052_trip_client_ids",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "6",
+      "when": 1796663343853,
+      "tag": "0053_checkin_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "6",
+      "when": 1796671707035,
+      "tag": "0054_loan_interest_method",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "6",
+      "when": 1796686839912,
+      "tag": "0055_community_collector",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "6",
+      "when": 1796686845368,
+      "tag": "0056_community_collector_owner",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "6",
+      "when": 1796799677411,
+      "tag": "0057_odometer_client_ids",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "6",
+      "when": 1796907297247,
+      "tag": "0058_reminder_client_ids",
+      "breakpoints": true
     }
   ]
 }

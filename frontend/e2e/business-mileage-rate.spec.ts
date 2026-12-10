@@ -98,7 +98,7 @@ test.describe('Business mileage rate', () => {
 		await expect(summary.getByText('Business distance')).toBeVisible();
 		await summary.getByRole('link', { name: 'Set a mileage rate to see what it’s worth' }).click();
 
-		await expect(page).toHaveURL(/\/settings#business-mileage-rate$/);
+		await expect(page).toHaveURL(/\/settings\/display#business-mileage-rate$/);
 		await expect(rateField(page)).toBeFocused();
 		await rateField(page).fill('0.67');
 		await rateField(page).press('Enter');
@@ -115,7 +115,7 @@ test.describe('Business mileage rate', () => {
 		page
 	}) => {
 		await mockRateFlow(page, { demo: true });
-		await page.goto('/settings');
+		await page.goto('/settings/display');
 
 		await rateField(page).fill('0.5');
 		await rateField(page).press('Tab');

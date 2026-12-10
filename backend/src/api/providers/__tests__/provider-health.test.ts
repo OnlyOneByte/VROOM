@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import type { Photo, PhotoRef } from '../../../db/schema';
+import type { Photo, PhotoRef, UserProvider } from '../../../db/schema';
 import { SyncError, SyncErrorCode } from '../../../errors';
 import {
   createTestApp,
@@ -8,10 +8,17 @@ import {
   SETUP_TIMEOUT_MS,
   type TestApp,
 } from '../../../test-helpers/http-client';
+import { LLM_PROVIDERS } from '../domains/llm/registry';
 import { FakeStorageProvider } from '../domains/storage/fake-provider';
 import { getStorageProviderRegistry } from '../domains/storage/registry';
 import { credentialFailureOf, ProviderConfigError } from '../domains/storage/storage-provider';
-import { FAILURES_BEFORE_ERROR, type HealthResult } from '../provider-status';
+import { VISION_PROVIDERS } from '../domains/vlm/registry';
+import {
+  checkProviderHealth,
+  FAILURES_BEFORE_ERROR,
+  HEALTH_CHECK_IMAGE,
+  type HealthResult,
+} from '../provider-status';
 import { processBatch, type SyncWorkerDeps } from '../sync-worker';
 
 let ctx: TestApp;
@@ -205,6 +212,45 @@ describe('POST /providers/:id/test works for every capability', () => {
     }
   );
 
+  test('vlm: a vendor offered only for receipt scanning is checked with a receipt read', async () => {
+    const visionOnly = VISION_PROVIDERS as Record<string, unknown>;
+    visionOnly['vision-only'] = VISION_PROVIDERS['openai-compatible'];
+    const bodies: string[] = [];
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      bodies.push(String(init?.body ?? ''));
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{}' } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as unknown as typeof fetch;
+    try {
+      expect(Object.hasOwn(LLM_PROVIDERS, 'vision-only')).toBe(false);
+      const res = await ctx.authed('POST', '/api/v1/providers', {
+        domain: 'vlm',
+        providerType: 'vision-only',
+        displayName: 'Vision only',
+        credentials: { apiKey: 'sk-test' },
+        config: { model: 'gpt-4o-mini', baseUrl: 'https://api.openai.com/v1' },
+      });
+      expect(res.status, await res.clone().text()).toBe(201);
+      const { id } = (await json<DataEnvelope<{ id: string }>>(res)).data;
+
+      expect((await testProvider(id)).data).toEqual({ ok: true, message: 'Connected' });
+      expect(bodies.at(-1)).toContain('image_url');
+    } finally {
+      delete visionOnly['vision-only'];
+    }
+  });
+
+  test('vlm: the sample image is large enough for every shipped vision model', () => {
+    const { data, mimeType } = HEALTH_CHECK_IMAGE;
+    expect(mimeType).toBe('image/png');
+    expect(data.subarray(1, 4).toString('latin1')).toBe('PNG');
+    expect(data.readUInt32BE(16)).toBeGreaterThanOrEqual(28);
+    expect(data.readUInt32BE(20)).toBeGreaterThanOrEqual(28);
+    expect(data.length).toBeLessThan(1024);
+  });
+
   test('storage: a busy provider is reported busy on Test, and stays active', async () => {
     const fake = new FakeStorageProvider();
     spyOn(fake, 'healthCheck').mockRejectedValue(
@@ -352,6 +398,25 @@ describe('POST /providers/:id/test works for every capability', () => {
     );
     expect((await ctx.authed('POST', '/api/v1/providers/a-login/test')).status).toBe(400);
   });
+
+  test.each(['auth', 'weather'])(
+    'a %s row has no health check and reads as config without calling out',
+    async (domain) => {
+      const calls: string[] = [];
+      globalThis.fetch = (async (url: string) => {
+        calls.push(String(url));
+        return new Response('{}');
+      }) as unknown as typeof fetch;
+      const row = { id: 'x', userId: ctx.user.id, domain, providerType: 'openai-compatible' };
+      const result = await checkProviderHealth({
+        ...row,
+        credentials: '',
+        config: {},
+      } as UserProvider);
+      expect(result).toMatchObject({ ok: false, code: 'config' });
+      expect(calls).toEqual([]);
+    }
+  );
 });
 
 describe('reconnecting clears a provider that needs it', () => {

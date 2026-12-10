@@ -69,42 +69,31 @@ export function validateRoleTemplates<Id extends string>(
   return templates;
 }
 
-const EDITOR_PERMISSIONS: readonly PermissionId[] = [
-  'vehicle.read',
-  'vehicle.expense.read',
-  'vehicle.expense.write',
-  'vehicle.expense.delete_own',
-  'vehicle.odometer.read',
-  'vehicle.odometer.write',
-  'vehicle.odometer.delete_own',
-  'vehicle.trip.read',
-  'vehicle.trip.write',
-  'vehicle.trip.delete_own',
-  'vehicle.reminder.read',
-  'vehicle.reminder.write',
-  'vehicle.reminder.delete_own',
-  'vehicle.photo.read',
-  'vehicle.photo.write',
-  'vehicle.photo.delete_own',
-  'vehicle.share.read',
-  'vehicle.community.read',
-  'vehicle.driver.record',
-  'vehicle.driver_stats.read_own',
-];
+export const GRANTED_PER_PERSON_ONLY: readonly PermissionId[] = ['vehicle.location.read'];
 
 const VIEWER_HIDDEN: readonly PermissionId[] = [
+  ...GRANTED_PER_PERSON_ONLY,
   'vehicle.financing.read',
   'vehicle.insurance.read',
   'vehicle.driver_stats.read',
+];
+
+const EDITOR_ACTIONS: readonly string[] = ['read', 'write', 'delete_own', 'record', 'read_own'];
+
+const EDITOR_HIDDEN: readonly PermissionId[] = [
+  ...VIEWER_HIDDEN,
+  'vehicle.write',
+  'vehicle.financing.write',
+  'vehicle.insurance.write',
 ];
 
 function buildRoleTemplates(
   registry: PermissionRegistry<PermissionId>
 ): RoleTemplate<PermissionId>[] {
   const select = (keep: (descriptor: PermissionDescriptor<PermissionId>) => boolean) =>
-    registry.list.filter(keep).map((descriptor) => descriptor.id);
-  const isRead = (descriptor: PermissionDescriptor) =>
-    parsePermissionId(descriptor.id)?.action === 'read';
+    registry.list.filter((d) => !d.planned && keep(d)).map((descriptor) => descriptor.id);
+  const actionOf = (descriptor: PermissionDescriptor) => parsePermissionId(descriptor.id)?.action;
+  const isRead = (descriptor: PermissionDescriptor) => actionOf(descriptor) === 'read';
 
   const member = select((d) => d.scope === 'account');
   return [
@@ -128,9 +117,22 @@ function buildRoleTemplates(
       key: 'co_owner',
       name: 'Co-owner',
       scope: 'vehicle',
-      permissions: select((d) => d.scope === 'vehicle' && d.grantable),
+      permissions: select(
+        (d) => d.scope === 'vehicle' && d.grantable && !GRANTED_PER_PERSON_ONLY.includes(d.id)
+      ),
     },
-    { key: 'editor', name: 'Editor', scope: 'vehicle', permissions: EDITOR_PERMISSIONS },
+    {
+      key: 'editor',
+      name: 'Editor',
+      scope: 'vehicle',
+      permissions: select(
+        (d) =>
+          d.scope === 'vehicle' &&
+          d.grantable &&
+          EDITOR_ACTIONS.includes(actionOf(d) ?? '') &&
+          !EDITOR_HIDDEN.includes(d.id)
+      ),
+    },
     {
       key: 'viewer',
       name: 'Viewer',

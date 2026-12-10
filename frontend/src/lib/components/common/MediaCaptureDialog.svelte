@@ -8,9 +8,18 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { routes } from '#lib/routes.ts';
 	import { providerApi } from '#lib/services/provider-api.ts';
+	import { settingsStore } from '#lib/stores/settings.svelte.ts';
+	import type { PhotoCategory } from '#lib/types/index.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import UploadTab from './media/UploadTab.svelte';
 	import CameraTab from './media/CameraTab.svelte';
+
+	const CATEGORY_NOUN: Record<PhotoCategory, string> = {
+		vehicle_photos: 'Vehicle photos',
+		expense_receipts: 'Expense receipts',
+		insurance_docs: 'Insurance documents',
+		odometer_readings: 'Odometer photos'
+	};
 
 	const DEFAULT_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 	const DEFAULT_MAX_SIZE = 10_485_760;
@@ -22,6 +31,8 @@
 		acceptedTypes?: string[];
 		maxFileSize?: number;
 		multiple?: boolean;
+		category?: PhotoCategory;
+		deferred?: boolean;
 		onUpload: (_file: File) => Promise<unknown>;
 		onUploadComplete?: (_result: unknown) => void;
 		onClose: () => void;
@@ -34,6 +45,8 @@
 		acceptedTypes = DEFAULT_IMAGE_TYPES,
 		maxFileSize = DEFAULT_MAX_SIZE,
 		multiple = true,
+		category,
+		deferred = false,
 		onUpload,
 		onUploadComplete,
 		onClose
@@ -46,16 +59,32 @@
 	let uploadErrors = $state<string[]>([]);
 
 	let allDone = $derived(!uploading && uploadIndex > 0 && uploadIndex >= uploadTotal);
+	let doneMessage = $derived.by(() => {
+		const done = uploadTotal - uploadErrors.length;
+		const partial = uploadErrors.length > 0 ? ` (${done} of ${uploadTotal} succeeded)` : '';
+		if (!deferred) return `Upload complete${partial}`;
+		return `Added${partial}. ${done === 1 ? 'It uploads' : 'They upload'} when you save.`;
+	});
 
 	let hasCameraSupport = $derived(browser && !!navigator.mediaDevices?.getUserMedia);
 
 	let hasStorageProvider = $state<boolean | null>(null);
+	let missingPhotoSource = $state(false);
 
 	async function checkStorageProvider() {
 		hasStorageProvider = null;
+		missingPhotoSource = false;
 		try {
-			const providers = await providerApi.getProviders('storage');
+			const [providers] = await Promise.all([
+				providerApi.getProviders('storage'),
+				category && settingsStore.load()
+			]);
 			hasStorageProvider = providers.length > 0;
+			missingPhotoSource =
+				!!category &&
+				hasStorageProvider &&
+				!!settingsStore.settings &&
+				!settingsStore.settings.storageConfig?.defaults?.[category];
 		} catch {
 			hasStorageProvider = true;
 		}
@@ -135,9 +164,7 @@
 		{#if allDone}
 			<div class="py-4 text-center">
 				<p class="text-sm font-medium text-foreground">
-					Upload complete{uploadErrors.length > 0
-						? ` (${uploadTotal - uploadErrors.length} of ${uploadTotal} succeeded)`
-						: ''}
+					{doneMessage}
 				</p>
 			</div>
 
@@ -174,6 +201,29 @@
 					</Button>
 				</Dialog.Footer>
 			</div>
+		{:else if missingPhotoSource && category}
+			<div class="space-y-4 py-2">
+				<div class="flex items-start gap-3 rounded-lg border border-border bg-muted/50 p-4">
+					<HardDrive class="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
+					<div class="min-w-0">
+						<p class="text-sm font-medium text-foreground">
+							{CATEGORY_NOUN[category]} have no storage yet
+						</p>
+						<p class="mt-1 text-sm text-muted-foreground">
+							Pick which storage holds them under Default photo source, then add files here.
+						</p>
+					</div>
+				</div>
+				<Dialog.Footer>
+					<Button variant="outline" onclick={handleClose}>Cancel</Button>
+					<Button
+						href="{resolve(routes.settingsStorage)}#default-photo-source"
+						onclick={handleClose}
+					>
+						Choose a photo source
+					</Button>
+				</Dialog.Footer>
+			</div>
 		{:else}
 			<Tabs.Root bind:value={activeTab}>
 				<Tabs.List class="grid w-full grid-cols-2">
@@ -197,6 +247,7 @@
 						{uploadIndex}
 						{uploadTotal}
 						{uploadErrors}
+						{deferred}
 						onFilesReady={handleFilesReady}
 						onClose={handleClose}
 					/>
@@ -207,6 +258,7 @@
 						<CameraTab
 							bind:this={cameraTabRef}
 							{uploadErrors}
+							{deferred}
 							onUploadCapture={handleUploadCapture}
 							onClose={handleClose}
 						/>

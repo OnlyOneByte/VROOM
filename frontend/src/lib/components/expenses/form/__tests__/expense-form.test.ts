@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
+import { warmCalendars } from '../../../../../test-utils/date-picker';
 import { tick } from 'svelte';
 import type { Expense, SplitExpenseGroup, Vehicle } from '#lib/types/index.ts';
 import type { ReceiptDraft } from '#lib/services/vlm-api.ts';
@@ -15,6 +16,7 @@ import { dateOnlyToISO, toDateInputValue } from '#lib/utils/formatters.ts';
 
 const goto = vi.fn(() => Promise.resolve());
 vi.mock('$app/navigation', () => ({
+	snapshot: vi.fn(),
 	goto,
 	beforeNavigate: vi.fn(),
 	afterNavigate: vi.fn(),
@@ -59,12 +61,14 @@ const updateExpense = vi.fn();
 const deleteExpense = vi.fn();
 const getExpensesByVehicle = vi.fn(() => Promise.resolve({ data: [] as Expense[] }));
 const getSplitExpense = vi.fn<(groupId: string) => Promise<SplitExpenseGroup>>();
+const updateSplitExpense = vi.fn();
 const getPhotos = vi.fn(() => Promise.resolve({ data: [] }));
 vi.mock('#lib/services/expense-api.ts', () => ({
 	expenseApi: {
 		createExpense,
 		getExpense,
 		getSplitExpense,
+		updateSplitExpense,
 		updateExpense,
 		deleteExpense,
 		getExpensesByVehicle,
@@ -84,7 +88,8 @@ vi.mock('#lib/utils/sync/sync-manager.ts', () => ({
 }));
 
 const ExpenseForm = (await import('../ExpenseForm.svelte')).default;
-const { loadOfflineExpenses } = await import('#lib/utils/offline-storage.ts');
+const { loadOfflineExpenses, cacheVehicleHistory, setOfflineQueueOwner } =
+	await import('#lib/utils/offline-storage.ts');
 const { isDeleteHidden, resetPendingDeletes } =
 	await import('#lib/utils/pending-deletes.svelte.ts');
 const { resetPendingEdits, scheduleEdit } = await import('#lib/utils/pending-edits.svelte.ts');
@@ -93,6 +98,8 @@ const { FUEL_NEEDS_VEHICLE_MESSAGE } = await import('../expense-form/expense-for
 
 const EXISTING: Expense = {
 	id: 'exp-1',
+	canEdit: true,
+	canDelete: true,
 	vehicleId: 'v1',
 	userId: 'u1',
 	tags: ['oil'],
@@ -116,6 +123,11 @@ function field(id: string): HTMLInputElement | HTMLTextAreaElement {
 
 async function type(id: string, value: string): Promise<void> {
 	await fireEvent.input(field(id), { target: { value } });
+}
+
+async function openDetails(): Promise<void> {
+	const toggle = screen.getByRole('button', { name: /More details/ });
+	if (toggle.getAttribute('aria-expanded') !== 'true') await fireEvent.click(toggle);
 }
 
 function errorText(id: string): string | null {
@@ -159,6 +171,9 @@ async function renderEdit(expense: Expense = EXISTING, returnTo = '/expenses'): 
 function save(): Promise<boolean> {
 	return fireEvent.click(screen.getByRole('button', { name: /save (expense|changes)/i }));
 }
+
+beforeAll(warmCalendars);
+beforeAll(() => import('../expense-form/ExpenseNotesFields.svelte'));
 
 beforeEach(() => {
 	vi.useFakeTimers({ toFake: ['Date'] });
@@ -342,6 +357,7 @@ describe('ExpenseForm create mode', () => {
 	test('a fuel expense keeps its heading levels in order', async () => {
 		await renderCreate();
 		await fireEvent.click(categoryButton('Fuel'));
+		await openDetails();
 
 		const levels = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6'), h =>
 			Number(h.tagName[1])
@@ -358,11 +374,13 @@ describe('ExpenseForm create mode', () => {
 		await fireEvent.click(categoryButton('Regulatory'));
 
 		expect(document.getElementById('volume')).toBeNull();
+		await openDetails();
 		expect(field('mileage').value).toBe('12000');
 	});
 
 	test('a mileage of 0 on a non-fuel expense is refused, not dropped', async () => {
 		await renderCreate({ preselectedCategory: 'misc', preselectedAmount: '12' });
+		await openDetails();
 		await type('mileage', '0');
 
 		await save();
@@ -371,8 +389,31 @@ describe('ExpenseForm create mode', () => {
 		expect(createExpense).not.toHaveBeenCalled();
 	});
 
+	test('picking an earlier date in the calendar clears an odometer error it no longer applies to', async () => {
+		getExpensesByVehicle.mockResolvedValue({
+			data: [{ ...EXISTING, id: 'prev', date: dateOnlyToISO('2026-06-10'), mileage: 50000 }]
+		});
+		await renderCreate({ preselectedCategory: 'misc', preselectedAmount: '12' });
+		await vi.waitFor(() => expect(getExpensesByVehicle).toHaveBeenCalledWith('v1', { limit: 100 }));
+		await openDetails();
+		await type('mileage', '40000');
+		await fireEvent.blur(field('mileage'));
+		await vi.waitFor(() => expect(errorText('mileage')).toMatch(/greater than 50,000/));
+
+		await fireEvent.click(document.getElementById('date') as Element);
+		const day = await vi.waitFor(() => {
+			const el = document.querySelector('[data-bits-day][data-value="2026-06-05"]');
+			if (!(el instanceof HTMLElement)) throw new Error('no day 2026-06-05');
+			return el;
+		});
+		await fireEvent.click(day);
+
+		await vi.waitFor(() => expect(errorText('mileage')).toBeNull());
+	});
+
 	test('the mileage field keeps what the user types instead of rewriting it', async () => {
 		await renderCreate({ preselectedCategory: 'misc' });
+		await openDetails();
 		const input = field('mileage');
 		const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
 		const writes: string[] = [];
@@ -393,6 +434,7 @@ describe('ExpenseForm create mode', () => {
 
 	test('a split across vehicles asks for no mileage, since a split saves none', async () => {
 		await renderCreate({ preselectedCategory: 'maintenance' });
+		await openDetails();
 		expect(document.getElementById('mileage')).not.toBeNull();
 
 		await fireEvent.click(screen.getByLabelText('Split cost across vehicles'));
@@ -425,6 +467,7 @@ describe('ExpenseForm create mode', () => {
 		await renderCreate({ returnTo: '/vehicles/v1' });
 		await fireEvent.click(categoryButton('Maintenance'));
 		await type('amount', '120.50');
+		await openDetails();
 		await type('description', 'Brake pads');
 		await type('location', 'Main St Garage');
 		await type('mileage', '30500');
@@ -445,7 +488,7 @@ describe('ExpenseForm create mode', () => {
 			synced: false
 		});
 		expect(createExpense).not.toHaveBeenCalled();
-		expect(syncSoon).toHaveBeenCalledOnce();
+		await vi.waitFor(() => expect(syncSoon).toHaveBeenCalledOnce());
 		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/vehicles/v1'));
 		expect(notificationMessages()).toContainEqual(expect.stringMatching(/^Saved \$120\.50 for /));
 	});
@@ -474,7 +517,11 @@ describe('ExpenseForm create mode', () => {
 
 		expect(getVehicle).toHaveBeenCalledTimes(1);
 		expect(getVehicle).toHaveBeenCalledWith(loaded);
-		expect(getExpensesByVehicle).toHaveBeenCalledWith(loaded, { limit: 10, category: 'fuel' });
+		expect(getExpensesByVehicle).toHaveBeenCalledWith(loaded, {
+			limit: 10,
+			category: 'fuel',
+			endDate: expect.any(String)
+		});
 		expect(getExpensesByVehicle).toHaveBeenCalledWith(loaded, { limit: 100 });
 	});
 
@@ -512,20 +559,44 @@ describe('ExpenseForm quick add', () => {
 		expect(categoryButton('Misc').getAttribute('aria-checked')).toBe('true');
 	});
 
-	test('on a phone the vehicle and Split share their own row; the rest wraps with the normal gap', async () => {
+	test('quick add groups the vehicle and date, a labelled category row, then Split and Scan as tools', async () => {
 		await renderCreate();
 
-		const row = await screen.findByTestId('quick-vehicle-row');
-		expect(row).toHaveClass('basis-full', 'gap-2', 'sm:contents');
-		expect(row.parentElement).toHaveClass('flex-wrap', 'gap-2');
-		expect(row.parentElement?.className).not.toMatch(/gap-y-0/);
-		expect(row.querySelector('#vehicle')).not.toBeNull();
-		expect(within(row).getByRole('button', { name: 'Split cost across vehicles' })).toBeTruthy();
-		expect(row.querySelector('#date')).toBeNull();
+		const context = await screen.findByTestId('expense-context-row');
+		expect(context.querySelector('#vehicle')).not.toBeNull();
+		expect(context.querySelector('#date')).not.toBeNull();
+		expect(context.className).not.toMatch(/justify-center/);
+		expect(
+			within(context).queryByRole('button', { name: 'Split cost across vehicles' })
+		).toBeNull();
+
+		expect(screen.getByRole('radiogroup', { name: 'Category *' })).toBeVisible();
+		expect(screen.getByText('Category *')).not.toHaveClass('sr-only');
+
+		const tools = screen.getByTestId('expense-tools-row');
+		const split = within(tools).getByRole('button', { name: 'Split cost across vehicles' });
+		expect(split).toHaveClass('hover:bg-sunk', 'h-10');
+		expect(split).not.toHaveClass('border');
+		expect(split.textContent?.trim()).toBe('Split');
+		expect(within(tools).getByTestId('receipt-scan-button')).toBeTruthy();
 
 		await fireEvent.click(categoryButton('Fuel'));
-		expect(screen.queryByTestId('quick-vehicle-row')).toBeNull();
-		expect(document.getElementById('vehicle')).not.toBeNull();
+		expect(
+			within(screen.getByTestId('expense-tools-row')).queryByRole('button', {
+				name: 'Split cost across vehicles'
+			})
+		).toBeNull();
+	});
+
+	test('only Save expense is filled: the vehicle chip and the chosen category are not', async () => {
+		await renderCreate();
+		await fireEvent.click(categoryButton('Misc'));
+
+		const vehicle = document.getElementById('vehicle') as HTMLElement;
+		expect(vehicle.className).not.toMatch(/(^|\s)bg-primary(\s|$)/);
+		const misc = categoryButton('Misc');
+		expect(misc.className).not.toMatch(/(^|\s)bg-primary(\s|$)/);
+		expect(misc.className).toMatch(/bg-accent-fill\/15/);
 	});
 
 	test('a category in the URL wins over the remembered one', async () => {
@@ -535,6 +606,93 @@ describe('ExpenseForm quick add', () => {
 
 		expect(categoryButton('Fuel').getAttribute('aria-checked')).toBe('true');
 		expect(categoryButton('Misc').getAttribute('aria-checked')).toBe('false');
+	});
+
+	describe('the category from the vehicle\u2019s history on this device', () => {
+		const entry = (id: string, category: string, day: string, extra = {}) =>
+			({ ...EXISTING, id, category, date: dateOnlyToISO(day), ...extra }) as Expense;
+
+		beforeEach(() => setOfflineQueueOwner('u1'));
+		afterEach(() => setOfflineQueueOwner(null));
+
+		test('with nothing remembered, the latest logged entry picks the category', async () => {
+			cacheVehicleHistory(
+				'v1',
+				[entry('old', 'fuel', '2026-05-01'), entry('new', 'maintenance', '2026-06-01')],
+				'u1'
+			);
+
+			await renderCreate();
+
+			expect(categoryButton('Maintenance').getAttribute('aria-checked')).toBe('true');
+			expect(categoryButton('Fuel').getAttribute('aria-checked')).toBe('false');
+		});
+
+		test('an insurance premium, a loan payment or a future entry does not pick it', async () => {
+			cacheVehicleHistory(
+				'v1',
+				[
+					entry('real', 'maintenance', '2026-05-01'),
+					entry('premium', 'financial', '2026-06-01', { tags: ['insurance'] }),
+					entry('loan', 'financial', '2026-06-02', { sourceType: 'financing' }),
+					entry('later', 'regulatory', '2099-01-01')
+				],
+				'u1'
+			);
+
+			await renderCreate();
+
+			expect(categoryButton('Maintenance').getAttribute('aria-checked')).toBe('true');
+		});
+
+		test('an entry logged earlier today counts, even in the morning', async () => {
+			vi.useFakeTimers({ toFake: ['Date'] });
+			vi.setSystemTime(new Date(2026, 5, 15, 8, 0));
+			try {
+				cacheVehicleHistory(
+					'v1',
+					[entry('older', 'fuel', '2026-06-01'), entry('today', 'maintenance', '2026-06-15')],
+					'u1'
+				);
+
+				await renderCreate();
+
+				expect(categoryButton('Maintenance').getAttribute('aria-checked')).toBe('true');
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		test('a category remembered on this device wins over the latest entry', async () => {
+			await saveMisc();
+			cacheVehicleHistory('v1', [entry('new', 'maintenance', '2026-06-01')], 'u1');
+
+			await renderCreate();
+
+			expect(categoryButton('Misc').getAttribute('aria-checked')).toBe('true');
+			expect(categoryButton('Maintenance').getAttribute('aria-checked')).toBe('false');
+		});
+
+		test('a category in the URL wins over the latest entry', async () => {
+			cacheVehicleHistory('v1', [entry('new', 'maintenance', '2026-06-01')], 'u1');
+
+			await renderCreate({ preselectedCategory: 'financial' });
+
+			expect(categoryButton('Financial').getAttribute('aria-checked')).toBe('true');
+		});
+
+		test('history that arrives from the server after the form shows never changes the category', async () => {
+			getExpensesByVehicle.mockResolvedValue({ data: [entry('new', 'maintenance', '2026-06-01')] });
+
+			await renderCreate();
+			await vi.waitFor(() =>
+				expect(getExpensesByVehicle).toHaveBeenCalledWith('v1', { limit: 100 })
+			);
+
+			for (const name of ['Fuel', 'Maintenance', 'Misc']) {
+				expect(categoryButton(name).getAttribute('aria-checked')).toBe('false');
+			}
+		});
 	});
 
 	test('switching vehicle swaps a remembered category for that vehicle\u2019s own', async () => {
@@ -606,52 +764,84 @@ describe('ExpenseForm quick add', () => {
 		await vi.waitFor(() => expect(document.activeElement).toBe(field('mileage')));
 	});
 
-	test('editing shows every saved value with no More details toggle', async () => {
+	test('editing opens More details like Add: open when it holds saved values, closed when not', async () => {
 		await renderEdit();
 
-		expect(screen.queryByRole('button', { name: /More details/ })).toBeNull();
+		expect(screen.getByRole('button', { name: /More details/ })).toHaveAttribute(
+			'aria-expanded',
+			'true'
+		);
 		expect(field('description').value).toBe('Oil change');
+		cleanup();
+
+		const bare = { ...EXISTING, description: '', location: '', tags: [], mileage: undefined };
+		await renderEdit(bare);
+		expect(screen.getByRole('button', { name: /More details/ })).toHaveAttribute(
+			'aria-expanded',
+			'false'
+		);
+		cleanup();
+
+		await renderEdit({ ...bare, category: 'fuel', fuelType: 'Premium', mileage: 31000 });
+		expect(screen.getByRole('button', { name: /More details/ })).toHaveAttribute(
+			'aria-expanded',
+			'true'
+		);
+	});
+
+	test('More details lists the receipt only where the photos sit inside it', async () => {
+		await renderCreate({ preselectedCategory: 'misc' });
+		expect(screen.getByRole('button', { name: /More details/ })).toHaveTextContent(/tags, receipt/);
+		cleanup();
+
+		await renderEdit();
+		const toggle = screen.getByRole('button', { name: /More details/ });
+		expect(toggle).toHaveTextContent(/note, tags$/);
+		expect(toggle).not.toHaveTextContent(/receipt/);
 	});
 });
 
 describe('ExpenseForm edit mode', () => {
-	test('titles the page with the expense, links back to Expenses and shows no quick-add figure', async () => {
+	test("uses Add's centred header, titled Edit expense, with the same big amount", async () => {
 		await renderEdit();
 
-		expect(screen.getByRole('heading', { level: 1, name: 'Oil change' })).toBeTruthy();
-		expect(screen.getByRole('button', { name: 'Back to Expenses' })).toBeTruthy();
+		const header = screen.getByTestId('expense-edit-header');
+		expect(header.className).toMatch(/text-center/);
+		expect(screen.getByRole('heading', { level: 1, name: 'Edit expense' })).toBeTruthy();
 		expect(screen.queryByRole('heading', { name: 'New expense' })).toBeNull();
-		expect(field('amount')).not.toHaveClass('text-7xl');
+		expect(screen.queryByRole('button', { name: /^Back/ })).toBeNull();
+		expect(field('amount').className).toMatch(/text-7xl/);
 	});
 
-	test('the vehicle and date sit above the title, outside its name', async () => {
+	test('the vehicle and date sit under the title, and Duplicate and Delete under them', async () => {
 		await renderEdit();
 
-		const title = screen.getByRole('heading', { level: 1, name: 'Oil change' });
-		const kicker = await screen.findByText(/2020 Toyota Camry/, { selector: 'p' });
-		expect(kicker.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-		expect(title.contains(kicker)).toBe(false);
+		const title = screen.getByRole('heading', { level: 1, name: 'Edit expense' });
+		const subtitle = await screen.findByText(/2020 Toyota Camry/, { selector: 'p' });
+		const remove = screen.getByRole('button', { name: 'Delete' });
+		expect(title.compareDocumentPosition(subtitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(
+			subtitle.compareDocumentPosition(remove) & Node.DOCUMENT_POSITION_FOLLOWING
+		).toBeTruthy();
+		expect(screen.getByTestId('expense-edit-header').contains(remove)).toBe(true);
 	});
 
-	test('the back link names where it goes, and the title falls back to the category', async () => {
+	test('Cancel goes back to where the edit was opened from', async () => {
 		await renderEdit({ ...EXISTING, description: '' }, '/vehicles/v1');
 
-		expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy();
-		expect(screen.getByRole('heading', { level: 1, name: 'Maintenance' })).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
+		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/vehicles/v1'));
 	});
 
-	test('lays out the fields in labelled pairs with category and vehicle as selects', async () => {
+	test('lays out the fields like Add: category chips, not the old two-column grid', async () => {
 		await renderEdit();
 
-		const grid = screen.getByTestId('expense-edit-grid');
-		expect(grid).toHaveClass('sm:grid-cols-2');
-		expect(within(grid).getByLabelText('Amount *')).toBe(field('amount'));
-		expect(within(grid).getByText('Date *')).toBeTruthy();
-		expect(within(grid).getByRole('combobox', { name: /Category/ })).toHaveTextContent(
-			'Maintenance'
+		expect(screen.queryByTestId('expense-edit-grid')).toBeNull();
+		expect(screen.getByRole('radio', { name: 'Maintenance' })).toHaveAttribute(
+			'aria-checked',
+			'true'
 		);
-		expect(within(grid).getByRole('combobox', { name: /Vehicle/ })).toBeTruthy();
-		expect(screen.queryByRole('radiogroup', { name: 'Category *' })).toBeNull();
+		expect(screen.queryByRole('combobox', { name: /Category/ })).toBeNull();
 	});
 
 	test('prefills the form from the loaded expense and offers delete and duplicate', async () => {
@@ -659,7 +849,10 @@ describe('ExpenseForm edit mode', () => {
 
 		expect(getExpense).toHaveBeenCalledWith('exp-1');
 		await vi.waitFor(() => expect(screen.getByText(/2020 Toyota Camry/, { selector: 'p' })));
-		expect(screen.getByRole('combobox', { name: /Category/ })).toHaveTextContent('Maintenance');
+		expect(screen.getByRole('radio', { name: 'Maintenance' })).toHaveAttribute(
+			'aria-checked',
+			'true'
+		);
 		expect(field('amount').value).toBe('79.99');
 		expect(field('mileage').value).toBe('31000');
 		expect(field('description').value).toBe('Oil change');
@@ -842,6 +1035,139 @@ describe('ExpenseForm edit mode', () => {
 		expect(deleteExpense).not.toHaveBeenCalled();
 		resetPendingDeletes();
 	});
+
+	async function shownActions(): Promise<{ deletes: boolean }> {
+		await screen.findByRole('button', { name: /save (expense|changes)/i });
+		return { deletes: screen.queryByRole('button', { name: /^delete$/i }) !== null };
+	}
+
+	test('without canEdit from the server the expense opens read-only: fields off, no Save, a note and Back', async () => {
+		await renderEdit({ ...EXISTING, canEdit: false });
+
+		expect(await screen.findByTestId('read-only-note')).toHaveTextContent(
+			'You can see this expense, but not edit it.'
+		);
+		expect(screen.queryByRole('button', { name: /save (expense|changes)/i })).toBeNull();
+		expect(screen.queryByRole('button', { name: /duplicate/i })).toBeNull();
+		expect(field('amount')).toBeDisabled();
+		expect(field('amount').closest('fieldset')).toHaveAccessibleDescription(
+			'You can see this expense, but not edit it.'
+		);
+		expect(await screen.findByRole('button', { name: /upload/i })).toBeEnabled();
+		await vi.waitFor(() => expect(field('description')).toBeDisabled());
+		const removeTag = screen.getByRole('button', { name: 'Remove oil tag' });
+		expect(removeTag).toBeDisabled();
+		expect(removeTag).toHaveClass('disabled:hidden');
+		expect(field('amount').closest('fieldset')?.className).toContain(
+			'[&_[data-slot=tag-box]:has(input:disabled)]:opacity-100'
+		);
+		expect(field('amount').closest('fieldset')?.className).toContain(
+			'[&_button[aria-haspopup]:disabled]:opacity-100'
+		);
+		const chip = screen.getByRole('radio', { name: /^Maintenance/ });
+		for (let el: Element | null = chip; el; el = el.parentElement) {
+			expect(el.getAttribute('class') ?? '').not.toMatch(/opacity-50/);
+		}
+		await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/expenses'));
+		expect(updateExpense).not.toHaveBeenCalled();
+	});
+
+	function splitLegs(canEdit: boolean): Expense[] {
+		const leg = (id: string, vehicleId: string): Expense => ({
+			...EXISTING,
+			id,
+			vehicleId,
+			canEdit,
+			groupId: 'g1',
+			groupTotal: 100,
+			splitMethod: 'even'
+		});
+		const legs = [leg('e1', 'v1'), leg('e2', 'v2')];
+		getSplitExpense.mockResolvedValue({
+			groupId: 'g1',
+			groupTotal: 100,
+			splitMethod: 'even',
+			siblings: legs
+		});
+		return legs;
+	}
+
+	test("a split opens read-only when the server's canEdit for the group is false", async () => {
+		await renderEdit(splitLegs(false)[0]!);
+
+		expect(await screen.findByTestId('read-only-note')).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: /save (expense|changes)/i })).toBeNull();
+		expect(screen.queryByTestId('split-edit-note')).toBeNull();
+	});
+
+	test('an editable split explains what can change, and a save error sits after the photos', async () => {
+		updateSplitExpense.mockRejectedValue(new ApiError('The split could not be updated', 400));
+		await renderEdit(splitLegs(true)[0]!);
+
+		expect(await screen.findByTestId('split-edit-note')).toBeInTheDocument();
+		const upload = await screen.findByRole('button', { name: /upload/i });
+		await save();
+		const error = await screen.findByTestId('submit-error');
+		const saveButton = screen.getByRole('button', { name: /save changes/i });
+		expect(upload.compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(
+			error.compareDocumentPosition(saveButton) & Node.DOCUMENT_POSITION_FOLLOWING
+		).toBeTruthy();
+	});
+
+	test('with canEdit the form saves as before', async () => {
+		await renderEdit({ ...EXISTING, canEdit: true });
+
+		expect(await screen.findByRole('button', { name: /save changes/i })).toBeEnabled();
+		expect(screen.queryByTestId('read-only-note')).toBeNull();
+		expect(field('amount')).not.toBeDisabled();
+	});
+
+	test("Delete follows the server's canDelete for the expense", async () => {
+		await renderEdit({ ...EXISTING, canDelete: false });
+		expect(await shownActions()).toEqual({ deletes: false });
+
+		cleanup();
+		await renderEdit({ ...EXISTING, canDelete: true });
+		expect(await screen.findByRole('button', { name: /^delete$/i })).toBeTruthy();
+	});
+
+	test('an expense without a canDelete from the server offers no Delete', async () => {
+		const { canDelete: _unused, ...unflagged } = EXISTING;
+		await renderEdit(unflagged);
+		expect(await shownActions()).toEqual({ deletes: false });
+	});
+
+	test("a split's Delete follows the canDelete the server sent for the group", async () => {
+		const leg = (id: string, vehicleId: string, canDelete: boolean): Expense => ({
+			...EXISTING,
+			id,
+			vehicleId,
+			canDelete,
+			groupId: 'g1',
+			groupTotal: 100,
+			splitMethod: 'even'
+		});
+		const showSplit = async (canDelete: boolean) => {
+			const legs = [leg('e1', 'v1', canDelete), leg('e2', 'v2', canDelete)];
+			getSplitExpense.mockResolvedValue({
+				groupId: 'g1',
+				groupTotal: 100,
+				splitMethod: 'even',
+				siblings: legs
+			});
+			await renderEdit(legs[0]!);
+		};
+
+		await showSplit(true);
+		expect(await screen.findByRole('button', { name: /^delete$/i })).toBeTruthy();
+		cleanup();
+		await showSplit(false);
+		await vi.waitFor(() => expect(getSplitExpense).toHaveBeenCalledTimes(2));
+		expect(await shownActions()).toEqual({ deletes: false });
+		expect(getVehicle).not.toHaveBeenCalledWith('v2');
+	});
 });
 
 async function scanReceipt(draft: ReceiptDraft): Promise<File> {
@@ -925,6 +1251,25 @@ describe('ExpenseForm receipt scanning', () => {
 		await scanReceipt({ odometer: 30210 });
 
 		await vi.waitFor(() => expect(field('mileage').value).toBe('30210'));
+	});
+
+	test.each([
+		['an earlier date', { date: '2026-06-05' }],
+		['a higher odometer reading', { odometer: 60000 }]
+	])('a scanned receipt with %s clears an odometer error it fixes', async (_, draft) => {
+		getExpensesByVehicle.mockResolvedValue({
+			data: [{ ...EXISTING, id: 'prev', date: dateOnlyToISO('2026-06-10'), mileage: 50000 }]
+		});
+		await renderCreate({ preselectedCategory: 'misc', preselectedAmount: '12' });
+		await vi.waitFor(() => expect(getExpensesByVehicle).toHaveBeenCalledWith('v1', { limit: 100 }));
+		await openDetails();
+		await type('mileage', '40000');
+		await fireEvent.blur(field('mileage'));
+		await vi.waitFor(() => expect(errorText('mileage')).toMatch(/greater than 50,000/));
+
+		await scanReceipt(draft);
+
+		await vi.waitFor(() => expect(errorText('mileage')).toBeNull());
 	});
 
 	test('a scanned non-fuel receipt keeps its odometer reading as the mileage', async () => {
@@ -1182,5 +1527,24 @@ describe('ExpenseForm financing and insurance links', () => {
 
 		await fireEvent.click(screen.getByRole('button', { name: /Back to Expenses/ }));
 		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/vehicles/v1'));
+	});
+
+	test("an insurance-managed split offers no Force delete when the server says it can't be deleted", async () => {
+		const legs = [insuranceLeg('ins-1', 'v1', 300), insuranceLeg('ins-2', 'v2', 300)].map(leg => ({
+			...leg,
+			canDelete: false
+		}));
+		getExpense.mockResolvedValue(legs[0]!);
+		getSplitExpense.mockResolvedValue({
+			groupId: 'g-ins',
+			groupTotal: 600,
+			splitMethod: 'even',
+			siblings: legs
+		});
+		render(ExpenseForm, { props: { expenseId: 'ins-1', returnTo: '/vehicles/v1' } });
+
+		await screen.findByRole('heading', { name: 'Insurance expense' });
+		expect(screen.getByRole('button', { name: /Back to Expenses/ })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: /Force delete/ })).toBeNull();
 	});
 });

@@ -1,4 +1,5 @@
 import type { ExpenseCategory } from '#lib/constants/expense-categories.ts';
+import type { LocationPrecision } from './settings.js';
 
 export type { ExpenseCategory };
 
@@ -45,6 +46,9 @@ export interface Expense {
 	vehicleId: string;
 	userId: string;
 	tags: string[];
+	canEdit?: boolean;
+	canDelete?: boolean;
+	canEditLocation?: boolean;
 	category: ExpenseCategory;
 	amount: number;
 	currency?: string;
@@ -56,6 +60,9 @@ export interface Expense {
 	chargerType?: ChargerType | null;
 	description?: string;
 	location?: string;
+	latE6?: number | null;
+	lngE6?: number | null;
+	locPrecision?: LocationPrecision | null;
 	missedFillup?: boolean;
 	sourceType?: string;
 	sourceId?: string;
@@ -99,6 +106,9 @@ export interface BackendExpenseResponse {
 	vehicleId: string;
 	userId: string;
 	tags: string[];
+	canEdit?: boolean;
+	canDelete?: boolean;
+	canEditLocation?: boolean;
 	category: string;
 	expenseAmount: number;
 	date: string;
@@ -108,6 +118,9 @@ export interface BackendExpenseResponse {
 	chargerType?: ChargerType | null;
 	description?: string | null;
 	location?: string | null;
+	latE6?: number | null;
+	lngE6?: number | null;
+	locPrecision?: LocationPrecision | null;
 	missedFillup?: boolean;
 	paidByDriverId?: string | null;
 	sourceType?: string | null;

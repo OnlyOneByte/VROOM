@@ -7,11 +7,16 @@ import { CONFIG } from '../config';
 import type { InsurancePolicy } from '../db/schema';
 import { isElectricFuelType } from '../db/types';
 import { createErrorResponse, NotFoundError, ValidationError } from '../errors';
-import { formatNumberForMessage } from './money';
+import { markSafeBeforeSession } from '../permissions/route-guard';
+import { schemaMessage, withMessageCodes } from './coded-messages';
 
 export const MAX_ODOMETER_READING = CONFIG.validation.vehicle.maxOdometerReading;
-export const ODOMETER_TOO_HIGH_MESSAGE = `Odometer must be ${formatNumberForMessage(MAX_ODOMETER_READING)} or less`;
-export const VOLUME_TOO_HIGH_MESSAGE = `Volume must be ${formatNumberForMessage(CONFIG.validation.expense.maxVolume)} or less`;
+export const ODOMETER_TOO_HIGH_MESSAGE = schemaMessage('ODOMETER_TOO_HIGH', {
+  max: MAX_ODOMETER_READING,
+});
+export const VOLUME_TOO_HIGH_MESSAGE = schemaMessage('VOLUME_TOO_HIGH', {
+  max: CONFIG.validation.expense.maxVolume,
+});
 
 function describeIssue(issue: ZodError['issues'][number]): string {
   const path = issue.path.join('.');
@@ -22,20 +27,22 @@ export function zValidator<Target extends keyof ValidationTargets, Schema extend
   target: Target,
   schema: Schema
 ) {
-  return honoZValidator(target, schema, (result, c) => {
-    if (result.success) return;
-    const { issues } = result.error;
-    return c.json(
-      createErrorResponse(
-        'ValidationError',
-        issues.length === 1
-          ? `Invalid ${target}: ${describeIssue(issues[0])}`
-          : `Invalid ${target}: ${issues.map(describeIssue).join('; ')}`,
-        { target, issues }
-      ),
-      400
-    );
-  });
+  return markSafeBeforeSession(
+    honoZValidator(target, schema, (result, c) => {
+      if (result.success) return;
+      const { issues } = result.error;
+      return c.json(
+        createErrorResponse(
+          'ValidationError',
+          issues.length === 1
+            ? `Invalid ${target}: ${describeIssue(issues[0])}`
+            : `Invalid ${target}: ${issues.map(describeIssue).join('; ')}`,
+          { target, issues: withMessageCodes(issues) }
+        ),
+        400
+      );
+    })
+  );
 }
 
 const clampedPaginationFields = {

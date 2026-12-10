@@ -24,7 +24,7 @@ describe('OdometerRepository.findByVehicleIdPaginated', () => {
   beforeEach(async () => {
     testDb = await openTestDatabase();
     await testDb.sql.run(
-      `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'page@test.com', 'Page User')`
+      `INSERT INTO users (id, email, display_name) VALUES ('${USER_ID}', 'page@test.invalid', 'Page User')`
     );
     await testDb.sql.run(
       `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('${VEHICLE_ID}', '${USER_ID}', 'Honda', 'Civic', 2023)`
@@ -54,7 +54,7 @@ describe('OdometerRepository.findByVehicleIdPaginated', () => {
   test('is userId-scoped — another user’s same-vehicleId rows never leak into data or count', async () => {
     const OTHER_USER = 'u-page-other';
     await testDb.sql.run(
-      `INSERT INTO users (id, email, display_name) VALUES ('${OTHER_USER}', 'po@test.com', 'Other')`
+      `INSERT INTO users (id, email, display_name) VALUES ('${OTHER_USER}', 'po@test.invalid', 'Other')`
     );
     await insertEntry(11000, VEHICLE_ID, USER_ID);
     await insertEntry(99999, VEHICLE_ID, OTHER_USER);

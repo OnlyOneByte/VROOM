@@ -1,9 +1,11 @@
 <script lang="ts">
 	import { authStore } from '#lib/stores/auth.svelte.ts';
-	import { goto } from '$app/navigation';
+	import { goto, snapshot } from '$app/navigation';
+	import { untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { paramRoutes } from '#lib/routes.ts';
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
+	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import {
 		ChevronDown,
 		ChevronUp,
@@ -22,7 +24,7 @@
 	import DocumentViewer from './DocumentViewer.svelte';
 	import ClaimsSection from './ClaimsSection.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
-	import { getLatestTerm, isPolicyInForce } from '#lib/utils/insurance.ts';
+	import { getLatestTerm, isPolicyInForce, termPremiumShares } from '#lib/utils/insurance.ts';
 	import { insuranceApi } from '#lib/services/insurance-api.ts';
 	import { handleErrorWithNotification } from '#lib/utils/error-handling.ts';
 	import type { InsurancePolicy, Vehicle } from '#lib/types/index.ts';
@@ -51,6 +53,11 @@
 	let childLevel: 4 | 5 = $derived(level === 3 ? 4 : 5);
 
 	let expanded = $state(false);
+	snapshot({
+		id: untrack(() => `policy-card:${policy.id}`),
+		capture: () => expanded,
+		restore: wasExpanded => (expanded = wasExpanded)
+	});
 	let documentCount = $state<number | null>(null);
 	let claimCount = $state<number | null>(null);
 	let uploadOpen = $state(false);
@@ -89,13 +96,28 @@
 	}
 	let latestTerm = $derived(getLatestTerm(policy.terms));
 	let pastTerms = $derived(policy.terms.filter(t => t.id !== latestTerm?.id));
-	let latestTermVehicleNames = $derived.by(() => {
-		const covered = (policy.termVehicleCoverage ?? []).filter(tc => tc.termId === latestTerm?.id);
-		if (covered.length === 0 || vehicles.length === 0) return vehicleNames;
-		return covered.map(tc => {
-			const v = vehicles.find(vh => vh.id === tc.vehicleId);
-			return v ? v.nickname || `${v.year} ${v.make} ${v.model}` : tc.vehicleId;
-		});
+	let latestCoveredIds = $derived(
+		(policy.termVehicleCoverage ?? [])
+			.filter(tc => tc.termId === latestTerm?.id)
+			.map(tc => tc.vehicleId)
+	);
+	function vehicleName(id: string): string {
+		const v = vehicles.find(vh => vh.id === id);
+		return v ? getVehicleDisplayName(v) : id;
+	}
+	let latestTermVehicleNames = $derived(
+		latestCoveredIds.length === 0 || vehicles.length === 0
+			? vehicleNames
+			: latestCoveredIds.map(vehicleName)
+	);
+	let latestPremiumShares = $derived.by(() => {
+		if (!latestTerm || vehicles.length === 0) return undefined;
+		const result = termPremiumShares(latestTerm, latestCoveredIds);
+		if (!result) return undefined;
+		return {
+			custom: result.custom,
+			rows: result.shares.map(s => ({ name: vehicleName(s.vehicleId), amount: s.amount }))
+		};
 	});
 
 	function handleEditTerm(term: import('#lib/types/index.ts').InsuranceTerm) {
@@ -165,6 +187,7 @@
 					term={latestTerm}
 					isCurrent={true}
 					vehicleNames={latestTermVehicleNames}
+					premiumShares={latestPremiumShares}
 					onEdit={readOnly ? undefined : handleEditTerm}
 					onDelete={readOnly || authStore.user?.demo === true ? undefined : handleDeleteTerm}
 				/>

@@ -35,7 +35,13 @@ const SERVER: Resource = { kind: 'server' };
 
 const ownerSource: AsyncGrantSource = {
   serverGrants: async () => NO_GRANTS,
-  vehicleFacts: async () => ({ owner: true, member: false, demoGarage: false, grants: NO_GRANTS }),
+  vehiclesFacts: async (_userId, vehicleIds) =>
+    new Map(
+      vehicleIds.map((id) => [
+        id,
+        { owner: true, member: false, demoGarage: false, grants: NO_GRANTS },
+      ])
+    ),
 };
 
 describe('a resolver that loads before it checks', () => {
@@ -88,6 +94,7 @@ const WRITE_PRECONDITIONS: Preconditions = {
   'POST /api/v1/assistant/chat': 'No assistant (LLM) provider is configured',
   'POST /api/v1/sync/restore/from-provider': 'Provider not found or inactive',
   'POST /api/v1/sync/restore/from-backup': 'not a readable VROOM backup ZIP',
+  'POST /api/v1/sync/restore/uploads/:uploadId/restore': 'not a readable VROOM backup ZIP',
 };
 
 const READ_PRECONDITIONS: Preconditions = {

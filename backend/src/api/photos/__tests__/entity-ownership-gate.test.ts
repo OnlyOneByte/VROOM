@@ -14,7 +14,7 @@ const OTHER_USER = 'other-owner';
 beforeEach(async () => {
   ctx = await createTestApp();
   await ctx.sql.run(
-    `INSERT INTO users (id, email, display_name) VALUES ('${OTHER_USER}', 'other@test.com', 'Other Owner')`
+    `INSERT INTO users (id, email, display_name) VALUES ('${OTHER_USER}', 'other@test.invalid', 'Other Owner')`
   );
 }, SETUP_TIMEOUT_MS);
 afterEach(() => ctx.close());

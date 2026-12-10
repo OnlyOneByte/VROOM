@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { OfflineExpense } from '#lib/utils/offline-storage.ts';
 import { dateOnlyToISO } from '#lib/utils/formatters.ts';
 import { makeVehicle } from './expense-form-fixtures';
@@ -31,9 +31,12 @@ vi.mock('#lib/utils/offline-storage.ts', () => ({
 	cacheVehicleHistory: vi.fn(),
 	cacheVehicles: vi.fn(),
 	loadCachedVehicleHistory: vi.fn(() => null),
-	loadCachedVehicles: vi.fn(() => [])
+	loadCachedVehicles: vi.fn(() => []),
+	setOfflineQueueOwner: vi.fn()
 }));
 
+const { authStore } = await import('#lib/stores/auth.svelte.ts');
+const { markLocationsCleared } = await import('#lib/location/location-cleared.ts');
 const { ExpenseFormState } = await import('../expense-form-state.svelte');
 const { loadQueuedExpense, loadQueuedPhotos } = await import('../expense-form-loaders');
 const {
@@ -70,6 +73,11 @@ beforeEach(() => {
 	online.current = true;
 	storage.findParkedExpense.mockReturnValue(parked);
 	storage.replaceParkedExpense.mockResolvedValue('saved');
+});
+
+afterEach(() => {
+	authStore.clearUser();
+	localStorage.clear();
 });
 
 describe('loadQueuedExpense', () => {
@@ -139,13 +147,33 @@ describe('saveQueuedExpense', () => {
 			expect.objectContaining({ vehicleId: 'v1', category: 'fuel', amount: 45.1, volume: 12.5 }),
 			[]
 		);
-		expect(syncAll).toHaveBeenCalledWith({ skipConflicted: true });
+		await vi.waitFor(() => expect(syncAll).toHaveBeenCalledWith({ skipConflicted: true }));
 		expect(addNotification).toHaveBeenCalledWith({
 			type: 'success',
 			message: 'Entry updated. Syncing it now.'
 		});
 		expect(gotoDynamic).toHaveBeenCalledWith('/expenses');
 		expect(state.isSubmitting).toBe(false);
+	});
+
+	test('an entry opened before a location delete is queued again without its point or place name', async () => {
+		storage.findParkedExpense.mockReturnValue({
+			...parked,
+			location: 'Main St',
+			latE6: 1,
+			lngE6: 2,
+			locPrecision: 'exact'
+		});
+		authStore.setUser({ id: 'u1' } as never);
+		const state = await loadedState();
+		state.formData.amount = '45.10';
+		markLocationsCleared('u1', true);
+
+		await saveQueuedExpense(state);
+
+		const queued = (storage.replaceParkedExpense.mock.calls[0] as unknown[])[1];
+		expect(queued).not.toHaveProperty('latE6');
+		expect(queued).not.toHaveProperty('location');
 	});
 
 	test('when its photos could not be read, saving leaves the stored photos as they are', async () => {
@@ -203,7 +231,7 @@ describe('saveQueuedExpense', () => {
 			message: "Entry updated. It will sync when you're back online."
 		});
 		expect(syncAll).not.toHaveBeenCalled();
-		expect(requestAutoSync).toHaveBeenCalled();
+		await vi.waitFor(() => expect(requestAutoSync).toHaveBeenCalled());
 	});
 
 	test('a sync already running hands the entry to the auto-sync instead', async () => {

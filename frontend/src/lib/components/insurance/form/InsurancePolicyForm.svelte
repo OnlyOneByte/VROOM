@@ -9,7 +9,8 @@
 	import NoVehiclesEmptyState from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
+	import { keepDraftOnBack, keepEditDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
@@ -43,9 +44,17 @@
 	import { vehicleApi } from '#lib/services/vehicle-api.ts';
 	import { getVehicleDisplayName } from '#lib/utils/vehicle-helpers.ts';
 	import { amountStep, dateOnlyToISO, getCurrencySymbol } from '#lib/utils/formatters.ts';
-	import { enteredAmount } from '#lib/utils/insurance.ts';
+	import { effectiveTermCost, enteredAmount, getCurrentTerm } from '#lib/utils/insurance.ts';
+	import { resolve } from '$app/paths';
+	import { paramRoutes } from '#lib/routes.ts';
 	import type { InsurancePolicy, Vehicle, CreateTermRequest } from '#lib/types/index.ts';
 	import FormLayout from '#lib/components/common/form-layout.svelte';
+	import {
+		buildSplitConfig,
+		resetSplitAllocations,
+		splitProblem,
+		type SplitAllocationDraft
+	} from '#lib/utils/split-allocations.ts';
 
 	const currencySymbol = $derived(getCurrencySymbol());
 
@@ -87,6 +96,14 @@
 	let premiumFrequency = $state('');
 	let monthlyCost = $state('');
 	let paymentAmount = $state('');
+	let splitMethod = $state<'even' | 'absolute' | 'percentage'>('even');
+	let splitAllocations = $state<SplitAllocationDraft[]>([]);
+
+	let splitVehicles = $derived(
+		selectedVehicleIds.flatMap(id => vehicles.find(v => v.id === id) ?? [])
+	);
+	let premiumTotal = $derived(effectiveTermCost({ totalCost, monthlyCost, startDate, endDate }));
+	let showSplitEditor = $derived(premiumTotal > 0 && selectedVehicleIds.length >= 2);
 
 	interface FormErrors {
 		company?: string;
@@ -96,12 +113,73 @@
 		deductibleAmount?: string;
 		coverageLimit?: string;
 		totalCost?: string;
+		split?: string;
 	}
 	let errors = $state<FormErrors>({});
 	let formEl = $state<HTMLFormElement | null>(null);
 
 	let loadError = $state<string | null>(null);
 	let pageTitle = $derived(isEditMode ? 'Edit policy' : 'New insurance policy');
+
+	let restoredDraft = false;
+	const draftFields = () => ({
+		company,
+		selectedVehicleIds: [...selectedVehicleIds],
+		notes,
+		isActive,
+		startDate,
+		endDate,
+		policyNumber,
+		coverageDescription,
+		deductibleAmount,
+		coverageLimit,
+		agentName,
+		agentPhone,
+		agentEmail,
+		totalCost,
+		premiumFrequency,
+		monthlyCost,
+		paymentAmount
+	});
+	if (untrack(() => !policyId)) {
+		keepDraftOnBack({
+			id: 'policy-form',
+			capture: draftFields,
+			saving: () => isSubmitting,
+			restore: draft => {
+				restoredDraft = true;
+				({
+					company,
+					selectedVehicleIds,
+					notes,
+					isActive,
+					startDate,
+					endDate,
+					policyNumber,
+					coverageDescription,
+					deductibleAmount,
+					coverageLimit,
+					agentName,
+					agentPhone,
+					agentEmail,
+					totalCost,
+					premiumFrequency,
+					monthlyCost,
+					paymentAmount
+				} = draft);
+			}
+		});
+	}
+
+	const policyLoaded = untrack(() => !!policyId)
+		? keepEditDraftOnBack({
+				id: 'policy-edit-form',
+				version: () => (policy ? `${policy.id}@${policy.updatedAt}` : null),
+				capture: () => ({ company, selectedVehicleIds: [...selectedVehicleIds], notes, isActive }),
+				apply: draft => ({ company, selectedVehicleIds, notes, isActive } = draft),
+				saving: () => isSubmitting
+			})
+		: () => {};
 
 	onMount(loadData);
 
@@ -112,6 +190,10 @@
 			vehicles = await vehicleApi.getVehicles();
 			if (isEditMode && policyId) {
 				await loadPolicy();
+				policyLoaded();
+			} else if (restoredDraft) {
+				const known = new Set(vehicles.map(v => v.id));
+				selectedVehicleIds = selectedVehicleIds.filter(id => known.has(id));
 			} else if (preselectedVehicleId) {
 				selectedVehicleIds = [preselectedVehicleId];
 			}
@@ -142,6 +224,14 @@
 		} else {
 			selectedVehicleIds = [...selectedVehicleIds, id];
 		}
+		splitAllocations = resetSplitAllocations(splitMethod, selectedVehicleIds);
+		errors.split = undefined;
+	}
+
+	function setSplitMethod(method: typeof splitMethod) {
+		errors.split = undefined;
+		splitMethod = method;
+		splitAllocations = resetSplitAllocations(method, selectedVehicleIds);
 	}
 
 	function validate(): boolean {
@@ -171,6 +261,10 @@
 			if (cost !== undefined && cost < 0) {
 				newErrors.totalCost = 'Must be non-negative';
 			}
+			const split = showSplitEditor
+				? splitProblem(splitMethod, splitAllocations, premiumTotal, splitVehicles[0]?.ownerCurrency)
+				: undefined;
+			if (split) newErrors.split = split;
 		}
 
 		errors = newErrors;
@@ -224,7 +318,12 @@
 							...termData,
 							vehicleCoverage: {
 								vehicleIds: selectedVehicleIds
-							}
+							},
+							...(showSplitEditor && splitMethod !== 'even'
+								? {
+										splitConfig: buildSplitConfig(splitMethod, selectedVehicleIds, splitAllocations)
+									}
+								: {})
 						} as CreateTermRequest
 					],
 					notes: notes.trim() || undefined,
@@ -265,11 +364,18 @@
 	function handleBack() {
 		gotoDynamic(returnTo);
 	}
+
+	let currentTerm = $derived(policy ? getCurrentTerm(policy.terms) : undefined);
+
+	function editCurrentTerm() {
+		if (!policy || !currentTerm) return;
+		const edit = resolve(paramRoutes.insuranceTermEdit, { id: policy.id, termId: currentTerm.id });
+		gotoDynamic(`${edit}?returnTo=${encodeURIComponent(returnTo)}`);
+	}
 </script>
 
 {#snippet header()}
 	<PageHeader
-		variant="display"
 		title={pageTitle}
 		description={isLoading || loadError
 			? undefined
@@ -375,6 +481,28 @@
 						</div>
 					</CardContent>
 				</Card>
+
+				{#if isEditMode && currentTerm}
+					<Card variant="section">
+						<CardHeader>
+							<CardTitle level={2}>Premium and vehicles</CardTitle>
+							<CardDescription>
+								The premium, covered vehicles and each vehicle's share are set on each term.
+							</CardDescription>
+						</CardHeader>
+						<CardContent class="space-y-4">
+							<Button
+								type="button"
+								variant="outline"
+								size="lg"
+								class="rounded-full"
+								onclick={editCurrentTerm}
+							>
+								Edit current term
+							</Button>
+						</CardContent>
+					</Card>
+				{/if}
 
 				{#if !isEditMode}
 					<Card variant="section">
@@ -578,6 +706,37 @@
 										</Select.Root>
 									</div>
 								</div>
+
+								{#if showSplitEditor}
+									{#await import('./PremiumSplitField.svelte')}
+										<Skeleton class="h-56 w-full" />
+									{:then { default: PremiumSplitField }}
+										<PremiumSplitField
+											vehicles={splitVehicles}
+											{premiumTotal}
+											fromMonthlyCost={(enteredAmount(totalCost) ?? 0) <= 0}
+											{splitMethod}
+											allocations={splitAllocations}
+											error={errors.split}
+											onMethodChange={setSplitMethod}
+											onAllocationsChange={allocations => {
+												splitAllocations = allocations;
+												errors.split = undefined;
+											}}
+										/>
+									{:catch}
+										<LoadErrorCard
+											compact
+											title="Couldn't load the premium split"
+											message="Check your connection, then reload the page."
+											onRetry={() => location.reload()}
+										/>
+									{/await}
+								{:else if selectedVehicleIds.length >= 2}
+									<p class="text-xs text-muted-foreground">
+										Enter a total or monthly cost to split the premium between the covered vehicles.
+									</p>
+								{/if}
 							</div>
 						</CardContent>
 					</Card>

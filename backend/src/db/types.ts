@@ -36,6 +36,29 @@ export const ELECTRIC_FUEL_TYPES = [
 export const CHARGER_TYPES = ['home', 'workplace', 'public_l2', 'dc_fast'] as const;
 export type ChargerType = (typeof CHARGER_TYPES)[number];
 
+export const LOCATION_PRECISIONS = ['exact', 'approx', 'city'] as const;
+export type LocationPrecision = (typeof LOCATION_PRECISIONS)[number];
+
+export const CHECKIN_KINDS = ['manual', 'auto', 'resume', 'end'] as const;
+export type CheckinKind = (typeof CHECKIN_KINDS)[number];
+
+export interface CheckinSettings {
+  intervalMin: number;
+  distanceM: number;
+  wakeLock: boolean;
+}
+
+export const DEFAULT_CHECKIN_SETTINGS: CheckinSettings = {
+  intervalMin: 5,
+  distanceM: 1000,
+  wakeLock: false,
+};
+
+export const CHECKIN_LIMITS = {
+  intervalMin: { min: 1, max: 60 },
+  distanceM: { min: 100, max: 10_000 },
+} as const;
+
 export function isElectricFuelType(fuelType: string | null): boolean {
   return (
     fuelType !== null &&

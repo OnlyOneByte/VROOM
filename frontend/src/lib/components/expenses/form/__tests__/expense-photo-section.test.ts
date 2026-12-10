@@ -127,6 +127,19 @@ describe('ExpensePhotoSection: loading', () => {
 			})
 		);
 	});
+
+	test('offline, a failed load stays quiet instead of adding an error toast', async () => {
+		const { onlineStatus } = await import('#lib/stores/offline.svelte.ts');
+		onlineStatus.current = false;
+		mocks.getPhotos.mockRejectedValue(new Error('offline'));
+		try {
+			mount();
+			expect(await screen.findByText('No photos or receipts yet.')).toBeInTheDocument();
+			expect(mocks.addNotification).not.toHaveBeenCalled();
+		} finally {
+			onlineStatus.current = true;
+		}
+	});
 });
 
 describe('ExpensePhotoSection: uploading', () => {

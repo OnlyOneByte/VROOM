@@ -1,7 +1,29 @@
 import { appStore } from '#lib/stores/app.svelte.ts';
 
+type ServerMessageFormatter = (coded: unknown) => string | null;
+
+let loading: Promise<ServerMessageFormatter> | undefined;
+
+export function loadServerMessages(): Promise<ServerMessageFormatter> {
+	return (loading ??= import('./server-messages').then(
+		m => (serverMessage = m.serverMessage),
+		(error: unknown) => {
+			loading = undefined;
+			throw error;
+		}
+	));
+}
+
+let serverMessage: ServerMessageFormatter = coded => {
+	if (typeof (coded as { messageCode?: unknown } | null)?.messageCode === 'string') {
+		loadServerMessages().catch(() => undefined);
+	}
+	return null;
+};
+
 export function extractErrorMessage(error: unknown, fallback: string): string {
-	return error instanceof Error ? error.message : fallback;
+	if (!(error instanceof Error)) return fallback;
+	return serverMessage((error as { details?: unknown }).details) ?? error.message;
 }
 
 interface AppError {
@@ -76,10 +98,14 @@ function isNetworkError(error: unknown): boolean {
 	return error instanceof NetworkError;
 }
 
+const TOO_LARGE_MESSAGE = "That's too large to upload. Try a smaller file.";
+
 const ERROR_CODE_MESSAGES: Record<string, string> = {
 	AuthenticationError: 'Your session has ended. Sign in again to continue.',
 	RATE_LIMIT_EXCEEDED: 'That was a lot of requests at once. Wait a moment, then try again.',
-	PAYLOAD_TOO_LARGE: "That's too large to upload. Try a smaller file.",
+	PAYLOAD_TOO_LARGE: TOO_LARGE_MESSAGE,
+	BACKUP_TOO_LARGE:
+		"That backup is bigger than this server can restore. Restore a backup made without photos, or ask the server's admin to raise BACKUP_MAX_PHOTO_MB.",
 	BACKUP_IN_PROGRESS: 'A backup is already running. Try again once it finishes.',
 	BACKUP_FAILED:
 		"The backup didn't reach any of your storage. Check it in Settings → Backups and storage, then try again.",
@@ -92,6 +118,7 @@ const ERROR_CODE_MESSAGES: Record<string, string> = {
 
 const STATUS_MESSAGES: Record<number, string> = {
 	401: 'Your session has ended. Sign in again to continue.',
+	413: TOO_LARGE_MESSAGE,
 	429: 'That was a lot of requests at once. Wait a moment, then try again.'
 };
 
@@ -176,7 +203,7 @@ function listFields(fields: string[]): string {
 function validationSentence(issues: SchemaIssue[]): string | null {
 	if (issues.length === 0) return null;
 	const written = issues.find(issue => !SCHEMA_DEFAULT_MESSAGE.test(issue.message));
-	if (written) return asSentence(written.message);
+	if (written) return asSentence(serverMessage(written) ?? written.message);
 	const fields = [...new Set(issues.map(issue => fieldName(issue.path)).filter(f => f !== null))];
 	if (fields.length === 0) return INVALID_DETAILS_MESSAGE;
 	return `Check the ${listFields(fields)}, then try again.`;
@@ -202,6 +229,8 @@ export function userFacingErrorMessage(error: unknown): string {
 		if (status >= 500) return SERVER_FAILURE_MESSAGE;
 		const byStatus = STATUS_MESSAGES[status];
 		if (byStatus) return byStatus;
+		const coded = serverMessage(error.details);
+		if (coded) return asSentence(coded);
 		const validation = validationSentence(schemaIssues(error.details));
 		if (validation) return validation;
 		const reason = firstStatedReason(error.details);

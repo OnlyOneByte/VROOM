@@ -50,6 +50,8 @@ export interface FinancingFormErrors {
 	residualValue?: string;
 	mileageLimit?: string;
 	excessMileageFee?: string;
+	firstPaymentDate?: string;
+	lenderPayment?: string;
 	[key: string]: string | undefined;
 }
 

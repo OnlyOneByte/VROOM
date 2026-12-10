@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/svelte';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { ExpenseSummary, ReceivedShare, Vehicle, VehicleStats } from '#lib/types/index.ts';
 import type { AnalyticsQueryResponse } from '#lib/types/analytics.ts';
 import { ApiError } from '#lib/utils/error-handling.ts';
+import { dateOnlyToISO } from '#lib/utils/formatters.ts';
 
 vi.mock('$app/paths', () => ({
 	resolve: (path: string, params?: { id: string }) => path.replace('[id]', params?.id ?? '')
@@ -96,12 +97,11 @@ beforeEach(() => {
 });
 
 describe('the Garage', () => {
-	test('titles itself with the count and lists each owned car with its 30-day figures', async () => {
+	test('is titled Garage, puts the count in the description, and lists each owned car', async () => {
 		render(Page);
 
-		expect(
-			await screen.findByRole('heading', { level: 1, name: '2 vehicles' })
-		).toBeInTheDocument();
+		expect(await screen.findByText(/^2 vehicles · Running costs/)).toBeInTheDocument();
+		expect(screen.getByRole('heading', { level: 1, name: 'Garage' })).toBeInTheDocument();
 		const rows = within(screen.getByRole('list', { name: 'Your vehicles' })).getAllByRole(
 			'listitem'
 		);
@@ -128,6 +128,25 @@ describe('the Garage', () => {
 		);
 	});
 
+	test('the intro names the distance unit from Settings', async () => {
+		const { settingsStore } = await import('#lib/stores/settings.svelte.ts');
+		const units = vi.spyOn(settingsStore, 'unitPreferences', 'get').mockReturnValue({
+			distanceUnit: 'kilometers',
+			volumeUnit: 'liters',
+			chargeUnit: 'kwh'
+		});
+		try {
+			render(Page);
+			expect(
+				await screen.findByText(
+					'Running costs over the last 30 days. Open a car for its all-in cost per km.'
+				)
+			).toBeInTheDocument();
+		} finally {
+			units.mockRestore();
+		}
+	});
+
 	test('a car with no cost per mile gets one note under the list saying why, for 30 days', async () => {
 		render(Page);
 		expect(await screen.findByTestId('no-per-distance-note')).toHaveTextContent(
@@ -143,14 +162,14 @@ describe('the Garage', () => {
 			]
 		} as unknown as AnalyticsQueryResponse);
 		render(Page);
-		await screen.findByRole('heading', { level: 1, name: '2 vehicles' });
+		await screen.findByText(/^2 vehicles · /);
 		expect(screen.queryByTestId('no-per-distance-note')).toBeNull();
 	});
 
 	test('no note when the cost per mile could not load, since the "—" then means something else', async () => {
 		query.mockRejectedValue(new ApiError('boom', 500));
 		render(Page);
-		await screen.findByRole('heading', { level: 1, name: '2 vehicles' });
+		await screen.findByText(/^2 vehicles · /);
 		expect(screen.queryByTestId('no-per-distance-note')).toBeNull();
 	});
 
@@ -179,6 +198,7 @@ describe('the Garage', () => {
 			await screen.findByText('No one has shared a vehicle with you yet.')
 		).toBeInTheDocument();
 
+		cleanup();
 		getVehicles.mockResolvedValue([CAMRY, LENT]);
 		render(Page);
 		const sharedList = await screen.findByRole('list', { name: 'Vehicles shared with you' });
@@ -241,11 +261,37 @@ describe('the Garage', () => {
 		getVehicles.mockResolvedValue([]);
 		render(Page);
 
-		expect(
-			await screen.findByRole('heading', { level: 1, name: '0 vehicles' })
-		).toBeInTheDocument();
+		expect(await screen.findByText(/^0 vehicles · /)).toBeInTheDocument();
 		expect(screen.getByRole('heading', { name: 'Add a vehicle first' })).toBeInTheDocument();
 		expect(screen.queryByRole('list', { name: 'Your vehicles' })).toBeNull();
+	});
+
+	test('archived cars leave the list for a collapsed Archived section at the bottom', async () => {
+		const SOLD = {
+			...base,
+			id: 'v4',
+			make: 'Ford',
+			model: 'Focus',
+			year: 2012,
+			archivedAt: dateOnlyToISO('2026-09-02'),
+			soldAt: dateOnlyToISO('2026-09-01')
+		} as Vehicle;
+		getVehicles.mockResolvedValue([CAMRY, SOLD]);
+		render(Page);
+
+		expect(await screen.findByText(/^1 vehicle · /)).toBeInTheDocument();
+		const owned = screen.getByRole('list', { name: 'Your vehicles' });
+		expect(within(owned).getAllByRole('listitem')).toHaveLength(1);
+		const section = screen.getByTestId('garage-archived');
+		expect(section).not.toHaveAttribute('open');
+		expect(within(section).getByText('Archived (1)')).toBeInTheDocument();
+		const archived = within(section).getByRole('list', { name: 'Archived vehicles' });
+		expect(within(archived).getByRole('link', { name: '2012 Ford Focus' })).toHaveAttribute(
+			'href',
+			'/vehicles/v4'
+		);
+		expect(within(archived).getByText(/Sold Sep 1, 2026/)).toBeInTheDocument();
+		expect(getVehicleStats).not.toHaveBeenCalledWith('v4');
 	});
 
 	test('a failed load offers Retry, which loads again', async () => {
@@ -255,8 +301,6 @@ describe('the Garage', () => {
 		const retry = await screen.findByRole('button', { name: /Retry/ });
 		expect(screen.getByRole('heading', { level: 1, name: 'Garage' })).toBeInTheDocument();
 		retry.click();
-		expect(
-			await screen.findByRole('heading', { level: 1, name: '2 vehicles' })
-		).toBeInTheDocument();
+		expect(await screen.findByText(/^2 vehicles · /)).toBeInTheDocument();
 	});
 });

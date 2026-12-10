@@ -18,7 +18,7 @@ interface ShareEvent {
   level?: string;
 }
 
-export interface ShareNotificationView extends ShareNotification {
+export interface ShareNotificationView extends Omit<ShareNotification, 'personId'> {
   title: string;
   body: string;
   url: string | null;
@@ -29,9 +29,10 @@ function levelName(level: string | null): string {
 }
 
 function describe(
-  n: Pick<ShareNotification, 'kind' | 'vehicleId' | 'vehicleName' | 'personName' | 'level'>
+  n: Pick<ShareNotification, 'kind' | 'vehicleId' | 'vehicleName' | 'level'>,
+  personName: string | null
 ) {
-  const person = n.personName ?? 'Someone';
+  const person = personName ?? 'Someone';
   switch (n.kind) {
     case 'invited':
       return {
@@ -60,8 +61,11 @@ function describe(
   }
 }
 
-export function toNotificationView(n: ShareNotification): ShareNotificationView {
-  return { ...n, ...describe(n) };
+function toNotificationView(
+  { personId: _personId, ...n }: ShareNotification,
+  personName: string | null
+): ShareNotificationView {
+  return { ...n, ...describe(n, personName) };
 }
 
 export type PendingPush = { userId: string; payload: PushPayload };
@@ -73,18 +77,13 @@ export async function recordShareEvent(tx: AsyncHandle, event: ShareEvent): Prom
       year: vehicles.year,
       make: vehicles.make,
       model: vehicles.model,
+      personName: users.displayName,
     })
     .from(vehicles)
+    .leftJoin(users, eq(users.id, event.personId ?? ''))
     .where(eq(vehicles.id, event.vehicleId))
     .then(firstRow);
   if (!vehicle) throw new NotFoundError('Vehicle');
-  const person = event.personId
-    ? await tx
-        .select({ name: users.displayName })
-        .from(users)
-        .where(eq(users.id, event.personId))
-        .then(firstRow)
-    : undefined;
   const [row] = await tx
     .insert(shareNotifications)
     .values({
@@ -92,12 +91,12 @@ export async function recordShareEvent(tx: AsyncHandle, event: ShareEvent): Prom
       vehicleId: event.vehicleId,
       kind: event.kind,
       vehicleName: vehicle.nickname ?? `${vehicle.year} ${vehicle.make} ${vehicle.model}`,
-      personName: person?.name ?? null,
+      personId: event.personId ?? null,
       level: event.level ?? null,
     })
     .returning();
   if (!row) throw new Error('Notification insert returned no row');
-  const { title, body, url } = describe(row);
+  const { title, body, url } = describe(row, vehicle.personName ?? null);
   return {
     userId: row.userId,
     payload: { title, body, tag: `share-${row.id}`, ...(url ? { url } : {}) },
@@ -113,12 +112,13 @@ export async function listShareNotifications(
   userId: string
 ): Promise<ShareNotificationView[]> {
   const rows = await db
-    .select()
+    .select({ notification: shareNotifications, personName: users.displayName })
     .from(shareNotifications)
+    .leftJoin(users, eq(users.id, shareNotifications.personId))
     .where(eq(shareNotifications.userId, userId))
     .orderBy(desc(shareNotifications.createdAt), desc(shareNotifications.id))
     .limit(SHARE_NOTIFICATIONS_LIMIT);
-  return rows.map(toNotificationView);
+  return rows.map((row) => toNotificationView(row.notification, row.personName));
 }
 
 export async function markShareNotificationsRead(
@@ -133,4 +133,21 @@ export async function markShareNotificationsRead(
     .where(id ? and(mine, eq(shareNotifications.id, id)) : mine)
     .returning({ id: shareNotifications.id });
   if (id && updated.length === 0) throw new NotFoundError('Notification');
+}
+
+export async function settleInvitationNotices(
+  db: AsyncHandle,
+  userId: string,
+  vehicleId: string
+): Promise<void> {
+  await db
+    .update(shareNotifications)
+    .set({ isRead: true })
+    .where(
+      and(
+        eq(shareNotifications.userId, userId),
+        eq(shareNotifications.vehicleId, vehicleId),
+        eq(shareNotifications.kind, 'invited')
+      )
+    );
 }

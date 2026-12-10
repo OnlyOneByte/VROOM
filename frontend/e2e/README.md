@@ -41,8 +41,8 @@ The jobs are in `.github/workflows/ci-cd.yml`:
   security headers:
 
   ```bash
-  E2E_TARGET=preview npx playwright test --project=chromium \
-    --grep "PWA surface|Opening the app offline|Security headers" --grep-invert @quarantine
+  E2E_TARGET=preview npx playwright test --project=chromium --grep-invert @quarantine \
+    --grep "PWA surface|Opening the app offline|With the service worker and no network at all|Security headers"
   ```
 
 - **`frontend-e2e-quarantine`** (`Quarantined E2E`) runs only the tests tagged `@quarantine`, when
@@ -76,14 +76,15 @@ list, which covers `src/` only, so `frontend/tsconfig.e2e.json` extends the app'
 
 The dev server is the default: no build step, it recompiles from source so a reused server
 can never serve a stale bundle, and it needs neither the backend nor a database. Its one gap
-is the PWA surface. `vite dev` serves no service worker and no web app manifest, so the four
-tests that need them skip with that reason on the dev target and run on the preview target:
-`serves a valid web app manifest`, `registers a service worker`, `the service worker precaches
-the static assets for offline use`, and `a visited page reloads offline, and an unvisited one
-shows the offline page`. Run the preview target when you change `vite.config.ts`, the service
+is the PWA surface. `vite dev` serves no service worker and no web app manifest, so the tests
+that need them skip with that reason on the dev target and run on the preview target: six in
+`pwa.spec.ts` (the manifest and its install screenshots, service worker registration,
+precaching, and the two new-version prompts), the three in `offline.spec.ts`'s _Opening the
+app offline_, and the two in `offline-changes.spec.ts`'s _With the service worker and no network
+at all_. A new preview-only `describe` must be added to that `--grep` too, or CI never runs it. Run the preview target when you change `vite.config.ts`, the service
 worker, or the manifest.
 
-Turning on `devOptions` would make those four pass against a dev service worker, which is a
+Turning on `devOptions` would make those pass against a dev service worker, which is a
 different artifact from the one that ships. That would be green without testing what matters,
 which is why the preview target exists.
 
@@ -135,30 +136,45 @@ So **do not run the typecheck or unit suites alongside `npm run test:e2e`.** If 
 
 ## Specs
 
-| File                             | Covers                                                                                                                                                                                      |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `auth.spec.ts`                   | landing sign-in affordance, provider list, provider-fetch failure, OAuth handoff, route protection, signed-in bounce, profile, sign-out                                                     |
-| `vehicle-management.spec.ts`     | empty fleet, fleet cards + per-vehicle links, financed badge, create form + validation + POST                                                                                               |
-| `expense-entry.spec.ts`          | form fields, category set, validation, fuel-only fields, odometer monotonicity, create POST, offline queue + drain, list, search, category filter, delete, per-layout fields, mobile layout |
-| `analytics.spec.ts`              | summary load, quick stats, fuel tab, tab switching, zero-data state, error + retry                                                                                                          |
-| `pwa.spec.ts`                    | install meta tags, offline badge, responsive overflow, mobile nav, the route and theme axe ratchets, and three preview-only tests (manifest, service worker, precache)                      |
-| `expenses-a11y.spec.ts`          | the expense list's axe-clean states: split group collapsed and expanded, row actions revealed by tap, insurance-blocked delete, keyboard reach into a split row's actions                   |
-| `offline.spec.ts`                | an expense saved offline shows on the list and the form reopens with the cached vehicles; preview-only: a visited page reloads offline, and an unvisited one shows the offline page         |
-| `backup-now-choose.spec.ts`      | Back up now: provider switches start from the saved settings, photo-only storage left out, only the chosen ids sent; keeping the saved choice sends no list                                 |
-| `business-mileage-rate.spec.ts`  | Trips links to the business mileage rate, setting it shows the business mileage value, and the demo garage does not save it                                                                 |
-| `dashboard.spec.ts`              | the 375px layout (hero in the first 300px, no layout shift, no sideways scroll), the Needs attention card, the 12-month chart's highest month                                               |
-| `instant-row.spec.ts`            | a new expense shows on the list while the list fetch is held, and the time after Save is logged                                                                                             |
-| `long-nickname.spec.ts`          | a long one-word vehicle nickname never makes a page scroll sideways, at 320, 375, 640 and 1280                                                                                              |
-| `navigation-menus.spec.ts`       | the More menu and the sync status panel open and close on a wide screen; the phone bottom bar's More sheet and Escape                                                                       |
-| `optimistic-create.spec.ts`      | a new expense is on the list, marked Unsynced, before a slow save returns; a refused save keeps its row and reason across a reload                                                          |
-| `optimistic-edit.spec.ts`        | an edit shows before the PUT answers; a failed or timed-out PUT restores the saved amount with Retry and Edit; a refusal for lack of access offers neither                                  |
-| `restore-dialog.spec.ts`         | the restore dialog closes on an outside press before a restore starts, and stays open until a running restore finishes                                                                      |
-| `security-headers.spec.ts`       | the Content-Security-Policy and the other security headers, and no CSP violation signed out or signed in (preview-only)                                                                     |
-| `skip-link.spec.ts`              | the first Tab shows "Skip to content", and Enter moves the next Tab past the nav                                                                                                            |
-| `sync-conflict-phone.spec.ts`    | at 375×667 after a failed save, the conflict choices are at least 40px tall and on screen, and so is the title                                                                              |
-| `vehicle-actions-menu.spec.ts`   | the vehicle page's actions menu: opening, closing, Escape returning focus, and Share opening the share dialog                                                                               |
-| `vehicle-instant-row.spec.ts`    | a new expense shows in the vehicle's Recent card and Expenses tab while their fetches are held, and replaces "no expenses yet"                                                              |
-| `vehicle-photo-carousel.spec.ts` | the vehicle page's photo carousel: a placeholder while its code loads, and a message when the chunk fails to load                                                                           |
+| File                             | Covers                                                                                                                                                                                                                                                                                                                 |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth.spec.ts`                   | landing sign-in affordance, provider list, provider-fetch failure, OAuth handoff, route protection, signed-in bounce, profile, sign-out                                                                                                                                                                                |
+| `vehicle-management.spec.ts`     | empty fleet, fleet cards + per-vehicle links, financed badge, create form + validation + POST; archiving a sold car (dialog, PUT, banner, read-only actions, Garage's Archived list, unarchive); a same-car `?tab=` link and a link to another car without a reload; the nav's Add expense prefilled with the open car |
+| `expense-entry.spec.ts`          | form fields, category set, validation, fuel-only fields, odometer monotonicity, create POST, offline queue + drain, list, search, category filter, delete, per-layout fields, mobile layout                                                                                                                            |
+| `analytics.spec.ts`              | summary load, quick stats, fuel tab, tab switching, zero-data state, error + retry, the Cars filter's Include archived cars switch                                                                                                                                                                                     |
+| `admin-users.spec.ts`            | Admin opens the first tab the account may use; Users filters and sign-out everywhere; Audit log filter; Health's server, jobs and providers; Server settings switches and the private-network list; the old /settings/server address                                                                                   |
+| `pwa.spec.ts`                    | install meta tags, offline badge, responsive overflow, mobile nav, the assistant-provider confirmation toast staying in view, the route, theme and every-accent axe ratchets, and six preview-only tests (manifest, install screenshots, service worker, precache, new-version prompts)                                |
+| `expenses-a11y.spec.ts`          | the expense list's axe-clean states: split group collapsed and expanded, row actions revealed by tap, insurance-blocked delete, keyboard reach into a split row's actions                                                                                                                                              |
+| `offline-changes.spec.ts`        | editing and deleting a synced expense offline: Unsynced rows, Undo, Retry, drop, conflicts with a newer server copy, a reload in between, an expense not on this device, and (with the service worker, preview-only) no network at all                                                                                 |
+| `offline.spec.ts`                | an expense saved offline shows on the list and the form reopens with the cached vehicles; an entry the server rejected can be edited and synced; preview-only: a visited page reloads offline, an unvisited one shows the offline page, and the dashboard and Add expense open offline unvisited                       |
+| `backup-now-choose.spec.ts`      | Back up now: provider switches start from the saved settings, photo-only storage left out, only the chosen ids sent; keeping the saved choice sends no list                                                                                                                                                            |
+| `chart-a11y-inventory.spec.ts`   | every chart on the dashboard, each analytics tab and Explore chart shape, and each vehicle tab has a text alternative, arrow-key access to its points and a table; each view attaches its chart inventory as JSON                                                                                                      |
+| `business-mileage-rate.spec.ts`  | Trips links to the business mileage rate, setting it shows the business mileage value, and the demo garage does not save it                                                                                                                                                                                            |
+| `dashboard.spec.ts`              | the 375px layout (hero in the first 300px, no layout shift, no sideways scroll), the Needs attention card, the 12-month chart's highest month                                                                                                                                                                          |
+| `first-storage-receipt.spec.ts`  | a new account's photo dialog asks for storage, the first storage it adds becomes the photo source, and a receipt then uploads with the expense                                                                                                                                                                         |
+| `instant-row.spec.ts`            | a new expense shows on the list while the list fetch is held, and the time after Save is logged                                                                                                                                                                                                                        |
+| `member-permissions.spec.ts`     | a car owner's per-person settings on the People tab: deny one permission, a role change refused while another saves, a role made from the sheet, the sharee losing trip logging, and forced colors                                                                                                                     |
+| `long-nickname.spec.ts`          | a long one-word vehicle nickname never makes a page scroll sideways, at 320, 375, 640 and 1280                                                                                                                                                                                                                         |
+| `navigation-menus.spec.ts`       | the More menu and the sync status panel open and close on a wide screen; the phone bottom bar's More sheet and Escape                                                                                                                                                                                                  |
+| `optimistic-create.spec.ts`      | a new expense is on the list, marked Unsynced, before a slow save returns; a refused save keeps its row and reason across a reload                                                                                                                                                                                     |
+| `optimistic-edit.spec.ts`        | an edit shows before the PUT answers; a failed or timed-out PUT restores the saved amount with Retry and Edit; a refusal for lack of access offers neither                                                                                                                                                             |
+| `people-tab.spec.ts`             | the owner sees invitations with their expiry and what each role can do; a member sees who has access and can leave the car                                                                                                                                                                                             |
+| `restore-dialog.spec.ts`         | the restore dialog closes on an outside press before a restore starts, and stays open until a running restore finishes                                                                                                                                                                                                 |
+| `security-headers.spec.ts`       | the Content-Security-Policy and the other security headers, and no CSP violation signed out or signed in (preview-only)                                                                                                                                                                                                |
+| `server-roles.spec.ts`           | an admin duplicates a built-in server role and turns one permission on                                                                                                                                                                                                                                                 |
+| `share-financials.spec.ts`       | the owner shows loan and insurance details to one person and invites; a co-owner invited by keyboard, and access from a role shown as such                                                                                                                                                                             |
+| `skip-link.spec.ts`              | the first Tab shows "Skip to content", and Enter moves the next Tab past the nav                                                                                                                                                                                                                                       |
+| `sync-conflict-phone.spec.ts`    | at 375×667 after a failed save, the conflict choices are at least 40px tall and on screen, and so is the title                                                                                                                                                                                                         |
+| `vehicle-actions-menu.spec.ts`   | the vehicle page's actions menu: opening, closing, Escape returning focus, and Share opening the share dialog                                                                                                                                                                                                          |
+| `vehicle-instant-row.spec.ts`    | a new expense shows in the vehicle's Recent card and Expenses tab while their fetches are held, and replaces "no expenses yet"                                                                                                                                                                                         |
+| `vehicle-photo-carousel.spec.ts` | the vehicle page's photo carousel: a placeholder while its code loads, and a message when the chunk fails to load                                                                                                                                                                                                      |
+| `back-drafts.spec.ts`            | a half-filled new expense survives leaving and Back, Cancel discards the draft, and an opened chart group stays open on a phone                                                                                                                                                                                        |
+| `back-forward.spec.ts`           | Back and Forward keep the tab, filters, page, picked car and Dashboard period on Analytics, Expenses, the car page and the Dashboard                                                                                                                                                                                   |
+| `date-picker.spec.ts`            | jumping to a past month and typing a date, the range picker keeping its size across months, both axe clean                                                                                                                                                                                                             |
+| `remind-next-time.spec.ts`       | a logged oil change offers a filled-in reminder, no offer when one exists, the car page's New reminder, and the toast's 40px actions                                                                                                                                                                                   |
+| `scroll-restore.spec.ts`         | Back to a list that loaded late or after Load more returns to the same rows and place; a fresh visit opens at the top                                                                                                                                                                                                  |
+| `settings-hub.spec.ts`           | the Settings hub's section pages, search landing on a setting, and Back restoring the search                                                                                                                                                                                                                           |
+| `tap-targets.spec.ts`            | no control under 40×40px on the main routes and an empty car's Trips tab                                                                                                                                                                                                                                               |
 
 ### Known gaps
 
@@ -183,8 +199,11 @@ before the scan, so axe samples the settled colour rather than a mid-`transition
 Three layers, each covering what the others cannot reach:
 
 - **`pwa.spec.ts`, `A11Y_ROUTES`.** `/`, `/auth`, `/privacypolicy`, `/termsofservice`, `/dashboard`, `/expenses`, `/expenses/new`,
-  `/vehicles/new`, a vehicle's detail page, `/analytics`, `/insurance`, `/reminders`, `/trips`,
-  `/settings`, `/settings/server`, `/settings/storage`, `/settings/ai`, `/settings/providers/new`, `/profile` and the not-found page, as they first render. Each entry carries its debt list, whether it is a signed-out surface, and a
+  `/vehicles`, `/vehicles/new`, a vehicle's detail page, `/analytics`, `/insurance`, `/insurance/new`,
+  `/reminders`, `/reminders/new`, `/trips`, `/settings`, `/settings?q=backup`, `/admin/users`, `/admin/roles`,
+  `/admin/settings`, `/admin/audit`, `/admin/health`, `/settings/storage`, `/settings/ai`, `/settings/account`,
+  `/settings/display`, `/settings/data`, `/settings/connections`, `/settings/community`, `/setup`,
+  `/settings/providers/new` and the not-found page, as they first render. Each entry carries its debt list, whether it is a signed-out surface, and a
   locator that proves its own content rendered.
 - **`pwa.spec.ts`, the theme sweep.** `/dashboard` in dark mode under each non-default registry
   theme. A theme swaps the custom properties the whole app paints from, so a low-contrast palette

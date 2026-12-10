@@ -411,6 +411,33 @@ describe('POST /import/detect and a detected format through /import', () => {
     const [row] = await listExpenses();
     expect(row.category).toBe('fuel');
   });
+
+  test('the Fuelio preview names the photos it leaves out, and a plain mapping has none', async () => {
+    await seedVehicle(ctx, { make: 'Volkswagen', model: 'Golf', year: 2018, nickname: 'Golf' });
+    const withPictures = [
+      FUELIO_EXPORT,
+      '"## Pictures"',
+      '"Filename","Note","Type","target_id"',
+      '"a.jpg",,"1","1"',
+    ].join('\n');
+    const res = await ctx.authed('POST', '/api/v1/expenses/import', {
+      csv: withPictures,
+      dryRun: true,
+      mapping: { source: 'fuelio', columns: {}, dateFormat: 'iso', targetVehicle: 'Golf' },
+    });
+    const body = await json<{ data: { notices: string[]; readyCount: number } }>(res);
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body.data.readyCount).toBe(1);
+    expect(body.data.notices).toHaveLength(1);
+    expect(body.data.notices[0]).toMatch(/^This file lists 1 photo\./);
+
+    const plain = await ctx.authed('POST', '/api/v1/expenses/import', {
+      csv: FLAT_TRACKER_CSV,
+      dryRun: true,
+      mapping: FLAT_TRACKER_MAPPING,
+    });
+    expect((await json<{ data: { notices: string[] } }>(plain)).data.notices).toEqual([]);
+  });
 });
 
 describe('POST /import — the target vehicle picked by id', () => {

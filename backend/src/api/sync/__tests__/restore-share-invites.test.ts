@@ -37,7 +37,7 @@ async function shareById(id: string): Promise<ShareRowDb | undefined> {
 async function seedUser(id: string): Promise<string> {
   await ctx.sql.run('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)', [
     id,
-    `${id}@test.com`,
+    `${id}@test.invalid`,
     id,
   ]);
   return id;
@@ -47,7 +47,7 @@ async function seedShare(id: string, vehicleId: string, sharedWithId: string, st
   await ctx.sql.run(
     `INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, invited_email, created_at, updated_at)
      VALUES (?, ?, ?, ?, 'viewer', ?, ?, 0, 0)`,
-    [id, vehicleId, ctx.user.id, sharedWithId, status, `${sharedWithId}@test.com`]
+    [id, vehicleId, ctx.user.id, sharedWithId, status, `${sharedWithId}@test.invalid`]
   );
 }
 
@@ -97,7 +97,7 @@ describe('restored share invites', () => {
     await seedShare('share-accepted', vehicleId, sharee, 'accepted');
     const zip = await withShareRows(await backup(), [
       shareRow('share-pending', vehicleId, {
-        invitedEmail: 'later@test.com',
+        invitedEmail: 'later@test.invalid',
         expiresAt: new Date(0).toISOString(),
       }),
     ]);
@@ -115,7 +115,7 @@ describe('restored share invites', () => {
     const zip = await withShareRows(await backup(), [
       shareRow('own-email', vehicleId, { invitedEmail: ctx.user.email.toUpperCase() }),
       shareRow('not-email', vehicleId, { invitedEmail: 'not an email' }),
-      shareRow('good', vehicleId, { invitedEmail: 'friend@test.com' }),
+      shareRow('good', vehicleId, { invitedEmail: 'friend@test.invalid' }),
     ]);
 
     await restore(zip);
@@ -128,9 +128,9 @@ describe('restored share invites', () => {
     const sharee = await seedUser('same-1');
     await seedShare('share-accepted', vehicleId, sharee, 'accepted');
     const zip = await withShareRows(await backup(), [
-      shareRow('again-by-email', vehicleId, { invitedEmail: `${sharee}@test.com` }),
-      shareRow('invite-a', vehicleId, { invitedEmail: 'twice@test.com' }),
-      shareRow('invite-b', vehicleId, { invitedEmail: 'Twice@Test.com' }),
+      shareRow('again-by-email', vehicleId, { invitedEmail: `${sharee}@test.invalid` }),
+      shareRow('invite-a', vehicleId, { invitedEmail: 'twice@test.invalid' }),
+      shareRow('invite-b', vehicleId, { invitedEmail: 'Twice@Test.invalid' }),
     ]);
 
     await restore(zip);
@@ -147,16 +147,16 @@ describe('restored share invites', () => {
     const sharee = await seedUser('merge-1');
     await seedShare('share-accepted', vehicleId, sharee, 'accepted');
     const zip = await withShareRows(await backup(), [
-      shareRow('again-by-email', vehicleId, { invitedEmail: `${sharee}@test.com` }),
-      shareRow('new-invite', vehicleId, { invitedEmail: 'merged@test.com' }),
+      shareRow('again-by-email', vehicleId, { invitedEmail: `${sharee}@test.invalid` }),
+      shareRow('new-invite', vehicleId, { invitedEmail: 'merged@test.invalid' }),
     ]);
 
     await restore(zip, 'merge');
 
     const rows = await shareRows();
     expect(rows.map((row) => [row.id, row.status, row.invited_email])).toEqual([
-      ['new-invite', 'pending', 'merged@test.com'],
-      ['share-accepted', 'accepted', `${sharee}@test.com`],
+      ['new-invite', 'pending', 'merged@test.invalid'],
+      ['share-accepted', 'accepted', `${sharee}@test.invalid`],
     ]);
   });
 
@@ -166,7 +166,7 @@ describe('restored share invites', () => {
     const other = await seedUser('other-1');
     await seedShare('share-accepted', vehicleId, sharee, 'accepted');
     await ctx.sql.run('UPDATE vehicle_shares SET invited_email = ? WHERE id = ?', [
-      `${other}@test.com`,
+      `${other}@test.invalid`,
       'share-accepted',
     ]);
 
@@ -186,10 +186,10 @@ describe('restored share invites', () => {
     const sharee = await seedUser('capped-1');
     await seedShare('share-accepted', vehicleId, sharee, 'accepted');
     const zip = await withShareRows(await backup(), [
-      shareRow('invite-1', vehicleId, { invitedEmail: 'one@test.com' }),
-      shareRow('invite-2', vehicleId, { invitedEmail: 'two@test.com' }),
-      shareRow('invite-3', vehicleId, { invitedEmail: 'three@test.com' }),
-      shareRow('other-1', other, { invitedEmail: 'three@test.com' }),
+      shareRow('invite-1', vehicleId, { invitedEmail: 'one@test.invalid' }),
+      shareRow('invite-2', vehicleId, { invitedEmail: 'two@test.invalid' }),
+      shareRow('invite-3', vehicleId, { invitedEmail: 'three@test.invalid' }),
+      shareRow('other-1', other, { invitedEmail: 'three@test.invalid' }),
     ]);
 
     await restore(zip);
@@ -207,12 +207,12 @@ describe('restored share invites', () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Kia', model: 'Niro', year: 2022 });
     await ctx.sql.run(
       `INSERT INTO vehicle_shares (id, vehicle_id, owner_id, level, status, invited_email, expires_at)
-       VALUES ('live-invite', ?, ?, 'viewer', 'pending', 'live@test.com', ?)`,
+       VALUES ('live-invite', ?, ?, 'viewer', 'pending', 'live@test.invalid', ?)`,
       [vehicleId, ctx.user.id, Math.floor(Date.now() / 1000) + WEEK_SECONDS]
     );
     const zip = await withShareRows(await backup(), [
-      shareRow('invite-1', vehicleId, { invitedEmail: 'one@test.com' }),
-      shareRow('invite-2', vehicleId, { invitedEmail: 'two@test.com' }),
+      shareRow('invite-1', vehicleId, { invitedEmail: 'one@test.invalid' }),
+      shareRow('invite-2', vehicleId, { invitedEmail: 'two@test.invalid' }),
     ]);
 
     await restore(zip, 'merge');

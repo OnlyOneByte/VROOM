@@ -6,11 +6,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import type { Vehicle } from '#lib/types/index.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SRC = readFileSync(join(HERE, '..', '+page.svelte'), 'utf8');
+const SRC = ['+page.svelte', 'VehicleExpensesTab.svelte', 'VehicleOverviewTab.svelte']
+	.map(file => readFileSync(join(HERE, '..', file), 'utf8'))
+	.join('\n');
 
 const LAZY_MODULES = [
-	'#lib/components/charts/index.ts',
-	'#lib/components/charts/ExpenseTrendChart.svelte',
+	'#lib/components/vehicles/VehicleSpendCharts.svelte',
 	'#lib/components/charts/FuelEfficiencyTrendChart.svelte',
 	'#lib/components/expenses/ExpensesTable.svelte',
 	'#lib/components/expenses/ExpenseSearchFilters.svelte',
@@ -113,14 +114,22 @@ vi.mock('#lib/services/analytics-api.ts', () => ({
 import Page from '../+page.svelte';
 await import('#lib/components/expenses/ExpenseSearchFilters.svelte');
 
+const staticImport = (module: string) =>
+	new RegExp(`^\\s*import\\s[^;]*from\\s+'${module.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'`, 'm');
+
 describe('vehicle page — tab, chart and dialog code loads on demand', () => {
 	test.each(LAZY_MODULES)('%s is not imported statically', module => {
-		const staticImport = new RegExp(
-			`^\\s*import\\s[^;]*from\\s+'${module.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'`,
-			'm'
-		);
-		expect(SRC).not.toMatch(staticImport);
+		expect(SRC).not.toMatch(staticImport(module));
 		expect(SRC).toContain(`import('${module}')`);
+	});
+
+	test.each([
+		'#lib/components/charts/ChartCard.svelte',
+		'#lib/components/charts/index.ts',
+		'#lib/utils/chart-formatters.ts',
+		'#lib/utils/financing-calculations.ts'
+	])('chart and loan code (%s) stays out of the first load', module => {
+		expect(SRC).not.toMatch(staticImport(module));
 	});
 
 	test('tab code waits for the page data, and each tab mounts only when first opened', async () => {

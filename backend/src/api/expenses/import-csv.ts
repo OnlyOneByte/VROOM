@@ -8,10 +8,15 @@ import {
   EXPENSE_CATEGORIES,
   isElectricFuelType,
 } from '../../db/types';
-import { ValidationError } from '../../errors';
+import {
+  codedMessage,
+  codeForText,
+  type MessageCode,
+  type MessageValues,
+} from '../../utils/coded-messages';
 import { csvDelimiter } from '../../utils/csv-delimiter';
 import { denormalizeCsvCell } from '../../utils/csv-safety';
-import { dollarsToCents, hasAtMostTwoDecimals, parsedToMinor } from '../../utils/money';
+import { dollarsToCents, hasAtMostTwoDecimals } from '../../utils/money';
 import { isValidTimeZone } from '../../utils/time-zone';
 import {
   DATE_OUT_OF_RANGE_MESSAGE,
@@ -21,6 +26,7 @@ import {
   ODOMETER_TOO_HIGH_MESSAGE,
   VOLUME_TOO_HIGH_MESSAGE,
 } from '../../utils/validation';
+import { ARCHIVED_CAR_MESSAGE } from '../../utils/vehicle-access';
 import { buildCalendarDate, buildImportDate } from './local-date';
 import { clearFuelFieldsIfNotFuel, MILEAGE_NOT_POSITIVE_MESSAGE } from './validation';
 
@@ -30,6 +36,7 @@ export interface ImportVehicle {
   model: string;
   year: number;
   nickname?: string | null;
+  archivedAt?: Date | null;
 }
 
 export interface ImportableExpense {
@@ -55,6 +62,8 @@ export interface ImportRowResult {
   status: ImportRowStatus;
   expense?: ImportableExpense;
   message?: string;
+  messageCode?: MessageCode;
+  values?: MessageValues;
   raw?: { vehicle: string; category: string; amount: string; date: string };
 }
 
@@ -81,16 +90,31 @@ function toNumber(raw: string, decimalComma: boolean): number {
   return Number(decimalComma && /^\d+,\d+$/.test(raw) ? raw.replace(',', '.') : raw);
 }
 
-function parseAmount(raw: string, decimalComma = false): { value: number } | { error: string } {
+interface RowError {
+  error: string;
+  messageCode?: MessageCode;
+  values?: MessageValues;
+}
+
+function rowError(messageCode: MessageCode, values: MessageValues): RowError {
+  const coded = codedMessage(messageCode, values);
+  return { error: coded.message, messageCode, values };
+}
+
+function parseAmount(
+  raw: string,
+  decimalComma: boolean,
+  scale: number
+): { value: number } | RowError {
   const amount = toNumber(raw, decimalComma);
   if (!raw || !Number.isFinite(amount) || amount <= 0) {
     return { error: `Invalid amount "${raw}"` };
   }
-  if (amount > EXP.maxAmount) return { error: `Amount exceeds the ${EXP.maxAmount} maximum` };
-  if (!hasAtMostTwoDecimals(amount)) {
-    return {
-      error: `Amount "${raw}" can have at most 2 decimal places. VROOM stores amounts to the cent`,
-    };
+  if (amount > EXP.maxAmount) {
+    return rowError('AMOUNT_TOO_HIGH', { field: 'Amount', max: EXP.maxAmount });
+  }
+  if (!hasAtMostTwoDecimals(amount) || (dollarsToCents(amount) * scale) % 100 !== 0) {
+    return rowError('AMOUNT_TOO_PRECISE', { amount: raw, decimals: Math.log10(scale) });
   }
   return { value: dollarsToCents(amount) };
 }
@@ -231,9 +255,10 @@ function parseFuelCells(
 function parseRow(
   record: Record<string, string>,
   vehicleByName: Map<string, string | null>,
+  scale: number,
   timeZone?: string,
   decimalComma = false
-): { expense: ImportableExpense } | { error: string } {
+): { expense: ImportableExpense } | RowError {
   const get = makeCellGetter(record);
 
   const vehicleResult = resolveImportVehicleId(get('vehicle'), vehicleByName);
@@ -242,7 +267,7 @@ function parseRow(
 
   const categoryResult = parseCategory(get('category'));
   if ('error' in categoryResult) return categoryResult;
-  const amountResult = parseAmount(get('amount'), decimalComma);
+  const amountResult = parseAmount(get('amount'), decimalComma, scale);
   if ('error' in amountResult) return amountResult;
   const dateResult = parseDate(get('date'), timeZone);
   if ('error' in dateResult) return dateResult;
@@ -320,17 +345,13 @@ export const importCsvSchema = z.object({
   timeZone: z.string().max(64).refine(isValidTimeZone, 'Unknown time zone').optional(),
 });
 
-function fitsCurrency(
-  parsed: { expense: ImportableExpense },
-  scale: number
-): { expense: ImportableExpense } | { error: string } {
-  try {
-    parsedToMinor(parsed.expense.expenseAmount, scale);
-    return parsed;
-  } catch (err) {
-    if (err instanceof ValidationError) return { error: err.message };
-    throw err;
-  }
+function refuseArchived(
+  parsed: { expense: ImportableExpense } | RowError,
+  archived: ReadonlySet<string>
+): { expense: ImportableExpense } | RowError {
+  return 'expense' in parsed && archived.has(parsed.expense.vehicleId)
+    ? { error: ARCHIVED_CAR_MESSAGE }
+    : parsed;
 }
 
 export function buildImportPlan(
@@ -378,6 +399,7 @@ export function buildImportPlan(
     register(`${v.year} ${v.make} ${v.model}`, v.id);
   }
   for (const v of vehicles) vehicleByName.set(vehicleNameKey(v.id), v.id);
+  const archived = new Set(vehicles.filter((v) => v.archivedAt != null).map((v) => v.id));
 
   const occurrences = new Map<string, number>();
 
@@ -389,13 +411,15 @@ export function buildImportPlan(
       date: denormalizeCsvCell((record.date ?? '').trim()),
     };
     const preError = rowErrors.get(i);
-    const parsed = preError
+    const result: { expense: ImportableExpense } | RowError = preError
       ? { error: preError }
-      : parseRow(record, vehicleByName, timeZone, decimalComma);
-    const result = 'error' in parsed ? parsed : fitsCurrency(parsed, scale);
+      : refuseArchived(parseRow(record, vehicleByName, scale, timeZone, decimalComma), archived);
     const rowNum = i + 2;
     if ('error' in result) {
-      return { row: rowNum, status: 'error' as const, message: result.error, raw };
+      const coded = result.messageCode
+        ? { messageCode: result.messageCode, values: result.values ?? {} }
+        : codeForText(result.error);
+      return { row: rowNum, status: 'error' as const, message: result.error, ...coded, raw };
     }
     const baseKey = deriveImportClientId(result.expense, 0);
     const occurrence = occurrences.get(baseKey) ?? 0;
@@ -434,6 +458,7 @@ export function summarizeImportPlan(plan: ImportPlan, accountCurrency: string) {
       row: r.row,
       status: r.status,
       ...(r.message ? { message: r.message } : {}),
+      ...(r.messageCode ? { messageCode: r.messageCode, values: r.values } : {}),
       ...(r.raw ? { raw: r.raw } : {}),
     })),
   };

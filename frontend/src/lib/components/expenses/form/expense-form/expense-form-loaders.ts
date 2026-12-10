@@ -1,5 +1,6 @@
 import { expenseApi } from '#lib/services/expense-api.ts';
 import { vehicleApi } from '#lib/services/vehicle-api.ts';
+import { logsExpensesOn } from '#lib/utils/vehicle-rules.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
 import { gotoDynamic } from '#lib/utils/navigation.ts';
 import { offlineExpenseQueue, onlineStatus } from '#lib/stores/offline.svelte.ts';
@@ -20,11 +21,19 @@ import {
 	userFacingErrorMessage
 } from '#lib/utils/error-handling.ts';
 import { padAmountInput, toDateInputValue } from '#lib/utils/formatters.ts';
+import { HISTORY_LIMIT } from '../expense-form-validation';
 import { parsePreselectedTags } from './expense-navigation';
+import { pointFrom } from './expense-form-data';
 import { splitStateFromGroup } from './split-config';
 import { readQuickAddMemory } from './quick-add-memory';
 import type { ExpenseFormState } from './expense-form-state.svelte';
 import { shownExpense } from '#lib/utils/pending-edits.svelte.ts';
+import {
+	isQueuedForDelete,
+	rememberSeenExpenses,
+	seenExpense,
+	withQueuedEdit
+} from '#lib/utils/sync/queued-changes.ts';
 
 interface PreselectedValues {
 	vehicleId: string | null;
@@ -50,10 +59,10 @@ function useVehicles(state: ExpenseFormState, vehicles: Vehicle[]): void {
 
 export async function loadVehicles(state: ExpenseFormState): Promise<void> {
 	try {
-		const vehicles = await vehicleApi.getVehicles();
-		useVehicles(state, vehicles);
+		const vehicles = await vehicleApi.getVehicles({ includeShared: true });
+		useVehicles(state, vehicles.filter(logsExpensesOn));
 	} catch (error) {
-		const cached = loadCachedVehicles();
+		const cached = loadCachedVehicles().filter(logsExpensesOn);
 		if (!onlineStatus.current && cached.length > 0) {
 			useVehicles(state, cached);
 			return;
@@ -87,6 +96,9 @@ export async function loadQueuedExpense(state: ExpenseFormState, id: string): Pr
 	state.formData.chargerType = queued.chargerType ?? '';
 	state.formData.description = queued.description ?? '';
 	state.formData.location = queued.location ?? '';
+	state.formData.point = pointFrom(queued);
+	state.formData.pointPrecision = queued.locPrecision ?? null;
+	state.formData.pointEdited = state.formData.point !== null;
 	state.formData.missedFillup = queued.missedFillup ?? false;
 	state.sourceType = queued.sourceType ?? null;
 	state.sourceId = queued.sourceId ?? null;
@@ -116,12 +128,18 @@ function leaveGoneRecord(state: ExpenseFormState, label: string): void {
 	gotoDynamic(state.ctx.returnTo);
 }
 
+export const OFFLINE_EXPENSE_MESSAGE =
+	"This expense isn't saved on this device. Connect to the internet, then try again.";
+
 function reportExpenseLoadFailure(state: ExpenseFormState, error: unknown, label: string): void {
 	if (error instanceof ApiError && error.statusCode === 404) {
 		leaveGoneRecord(state, label);
 		return;
 	}
-	state.expenseError = userFacingErrorMessage(error);
+	state.expenseNeedsConnection = !onlineStatus.current;
+	state.expenseError = state.expenseNeedsConnection
+		? OFFLINE_EXPENSE_MESSAGE
+		: userFacingErrorMessage(error);
 	logLoadFailure(error, `Couldn't load this ${label}`);
 }
 
@@ -130,8 +148,18 @@ export async function loadExpense(state: ExpenseFormState): Promise<void> {
 	state.isLoading = true;
 	state.expenseError = null;
 	try {
-		const loaded = await expenseApi.getExpense(expenseId!);
-		const expense = loaded && shownExpense(loaded);
+		const loaded = await expenseApi.getExpense(expenseId!).then(
+			fetched => {
+				rememberSeenExpenses([fetched]);
+				return fetched;
+			},
+			(error: unknown) => {
+				const seen = onlineStatus.current ? undefined : seenExpense(expenseId!);
+				if (!seen) throw error;
+				return seen;
+			}
+		);
+		const expense = loaded && !isQueuedForDelete(loaded) && withQueuedEdit(shownExpense(loaded));
 		if (!expense) {
 			leaveGoneRecord(state, 'expense');
 			return;
@@ -152,6 +180,7 @@ export async function loadExpense(state: ExpenseFormState): Promise<void> {
 					leaveGoneRecord(state, 'split expense');
 					return;
 				}
+				state.groupLegs = splitGroup.siblings;
 
 				const isInsurance = first.tags?.includes('insurance') ?? false;
 				if (isInsurance) {
@@ -202,6 +231,9 @@ export async function loadExpense(state: ExpenseFormState): Promise<void> {
 		state.formData.chargerType = expense.chargerType ?? '';
 		state.formData.description = expense.description || '';
 		state.formData.location = expense.location || '';
+		state.formData.point = pointFrom(expense);
+		state.formData.pointPrecision = expense.locPrecision ?? null;
+		state.formData.pointEdited = false;
 		state.formData.missedFillup = expense.missedFillup ?? false;
 		state.paidByDriverId = expense.paidByDriverId ?? null;
 	} catch (error) {
@@ -215,7 +247,10 @@ export async function loadVehicle(state: ExpenseFormState): Promise<Error | null
 	const isCurrent = state.nextVehicleRequest();
 	try {
 		const vehicle = await vehicleApi.getVehicle(state.formData.vehicleId);
-		if (isCurrent()) state.vehicle = vehicle;
+		if (isCurrent()) {
+			state.vehicle = vehicle;
+			state.refreshMileageError();
+		}
 		return null;
 	} catch (error) {
 		if (!isCurrent()) return null;
@@ -223,35 +258,69 @@ export async function loadVehicle(state: ExpenseFormState): Promise<Error | null
 			? undefined
 			: loadCachedVehicles().find(vehicle => vehicle.id === state.formData.vehicleId);
 		state.vehicle = cached ?? null;
+		state.refreshMileageError();
 		return cached ? null : toError(error);
 	}
 }
 
 const LAST_FILLUP_WINDOW = 10;
 
-function latestFillup(newestFirst: Expense[]): Expense | null {
-	const newest = newestFirst[0];
-	if (!newest) return null;
-	return newestFirst
-		.filter(fillup => fillup.date === newest.date)
-		.reduce((best, fillup) =>
-			(fillup.mileage ?? -Infinity) > (best.mileage ?? -Infinity) ? fillup : best
-		);
+function laterFillup(a: Expense, b: Expense): Expense {
+	const byOdometer = (b.mileage ?? -Infinity) - (a.mileage ?? -Infinity);
+	if (byOdometer !== 0) return byOdometer > 0 ? b : a;
+	return b.createdAt > a.createdAt ? b : a;
+}
+
+function comesBefore(fillup: Expense, day: string, editing: Expense | null): boolean {
+	const fillupDay = toDateInputValue(fillup.date);
+	if (fillupDay !== day) return fillupDay < day;
+	if (!editing) return true;
+	return fillup.id !== editing.id && laterFillup(fillup, editing) === editing;
+}
+
+function previousFillup(fillups: Expense[], before: string, editing: Expense | null): Expense | null {
+	const earlier = fillups.filter(fillup => comesBefore(fillup, before, editing));
+	const day = earlier.reduce((d, fillup) => {
+		const fillupDay = toDateInputValue(fillup.date);
+		return fillupDay > d ? fillupDay : d;
+	}, '');
+	const sameDay = earlier.filter(fillup => toDateInputValue(fillup.date) === day);
+	return sameDay.length ? sameDay.reduce(laterFillup) : null;
+}
+
+export function previousFillDay(state: ExpenseFormState): string {
+	return state.formData.date || toDateInputValue(new Date());
 }
 
 export async function loadLastFuelExpense(state: ExpenseFormState): Promise<void> {
 	const isCurrent = state.nextLastFuelRequest();
+	const before = previousFillDay(state);
+	state.previousFillLoading = state.lastFuelDate !== null;
+	if (state.lastFuelVehicleId !== state.formData.vehicleId) {
+		state.lastFuelExpense = null;
+		state.noEarlierFill = false;
+		state.updateEfficiency();
+	}
+	state.lastFuelVehicleId = state.formData.vehicleId;
+	state.lastFuelDate = before;
 	try {
 		const result = await expenseApi.getExpensesByVehicle(state.formData.vehicleId, {
 			limit: LAST_FILLUP_WINDOW,
-			category: 'fuel'
+			category: 'fuel',
+			endDate: before
 		});
 		if (!isCurrent()) return;
 		const fuelExpenses = result.data.filter(e => e.id !== state.ctx.expenseId);
-		state.lastFuelExpense = latestFillup(fuelExpenses);
+		const editing = state.ctx.expenseId ? state.originalExpense : null;
+		state.lastFuelExpense = previousFillup(fuelExpenses, before, editing);
+		state.noEarlierFill = state.lastFuelExpense === null;
 	} catch {
-		if (isCurrent()) state.lastFuelExpense = null;
+		if (!isCurrent()) return;
+		state.lastFuelExpense = null;
+		state.noEarlierFill = false;
 	}
+	state.previousFillLoading = false;
+	state.updateEfficiency();
 }
 
 export async function loadAllVehicleExpenses(state: ExpenseFormState): Promise<Error | null> {
@@ -260,19 +329,24 @@ export async function loadAllVehicleExpenses(state: ExpenseFormState): Promise<E
 	try {
 		const vehicleId = state.formData.vehicleId;
 		const requestedFor = currentOfflineQueueOwner();
-		const result = await expenseApi.getExpensesByVehicle(vehicleId, { limit: 100 });
+		const result = await expenseApi.getExpensesByVehicle(vehicleId, { limit: HISTORY_LIMIT });
 		cacheVehicleHistory(vehicleId, result.data, requestedFor);
-		if (isCurrent()) state.allVehicleExpenses = result.data;
+		if (isCurrent()) {
+			state.allVehicleExpenses = result.data;
+			state.refreshMileageError();
+		}
 		return null;
 	} catch (error) {
 		if (!isCurrent()) return null;
 		if (onlineStatus.current) {
 			state.allVehicleExpenses = [];
+			state.refreshMileageError();
 			return toError(error);
 		}
 		const cached = loadCachedVehicleHistory(state.formData.vehicleId);
 		state.allVehicleExpenses = [...(cached ?? []), ...queuedExpensesFor(state)];
 		state.historyCheckDeferred = !cached;
+		state.refreshMileageError();
 		return null;
 	}
 }
@@ -283,6 +357,10 @@ function queuedExpensesFor(state: ExpenseFormState): Expense[] {
 		.map(queued => ({ ...queued, tags: queued.tags ?? [] }) as unknown as Expense);
 }
 
+function isGone(error: Error | null): boolean {
+	return error instanceof ApiError && error.statusCode === 404;
+}
+
 export async function loadVehicleContext(state: ExpenseFormState): Promise<void> {
 	const isCurrent = state.nextContextRequest();
 	const [vehicleFailure, , historyFailure] = await Promise.all([
@@ -291,6 +369,15 @@ export async function loadVehicleContext(state: ExpenseFormState): Promise<void>
 		loadAllVehicleExpenses(state)
 	]);
 	if (!isCurrent()) return;
+	if (isGone(vehicleFailure) && !state.isEditMode && !state.queuedExpense) {
+		state.formData.vehicleId = '';
+		state.vehicleError = null;
+		appStore.addNotification({
+			type: 'error',
+			message: 'That vehicle no longer exists. Pick another one.'
+		});
+		return;
+	}
 	const failure = vehicleFailure ?? historyFailure;
 	state.vehicleError = failure ? userFacingErrorMessage(failure) : null;
 	if (failure) logLoadFailure(failure, "Couldn't load this vehicle's details");

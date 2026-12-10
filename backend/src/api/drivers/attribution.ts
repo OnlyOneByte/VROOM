@@ -1,7 +1,8 @@
 import type { Context } from 'hono';
 import { appContext, repos } from '../../app-context';
 import { ForbiddenError, ValidationError } from '../../errors';
-import { loadResolver, requestResolver } from '../../permissions/grants';
+import { carAtCheck, loadResolver, requestResolver } from '../../permissions/grants';
+import { withoutHiddenLocation } from '../location/visibility';
 import { findDriver, ownDriverId } from './repository';
 
 type DriverField = 'driverId' | 'paidByDriverId';
@@ -70,15 +71,29 @@ export async function attributedDriver(
   requested: string | null | undefined,
   current?: string | null
 ): Promise<string | null | undefined> {
+  const vehicle = carAtCheck(c, vehicleId)?.vehicle ?? (await repos().vehicles.findById(vehicleId));
+  return attributedDriverFor(c, vehicleId, vehicle, requested, current);
+}
+
+export async function attributedDriverFor(
+  c: Context,
+  vehicleId: string,
+  vehicle: { carShareEnabled: boolean } | null,
+  requested: string | null | undefined,
+  current?: string | null
+): Promise<string | null | undefined> {
   const db = appContext().asyncDb;
   const userId = c.get('user').id;
   const creating = current === undefined;
-  const vehicle = await repos().vehicles.findById(vehicleId);
   if (!vehicle?.carShareEnabled) {
     if (requested) throw new ValidationError('Car sharing is off for this vehicle');
     return creating ? null : undefined;
   }
-  if (requested === undefined) return creating ? ownDriverId(db, vehicleId, userId) : undefined;
+  if (requested === undefined) {
+    if (!creating) return undefined;
+    const car = carAtCheck(c, vehicleId);
+    return car ? car.ownDriverId : ownDriverId(db, vehicleId, userId);
+  }
   if (requested !== null) await assertActiveDriver(vehicleId, requested);
   await assertMayAttribute(c, vehicleId, requested, current);
   return requested;
@@ -102,7 +117,12 @@ export function memberView<T extends object>(
   value: T,
   fields?: readonly DriverField[]
 ): T {
-  return withoutOwnerIds(c, hideDriverFields(c, vehicleId, value, fields));
+  const located = withoutHiddenLocation(c, vehicleId, value);
+  return withoutOwnerIds(c, hideDriverFields(c, vehicleId, located, fields));
+}
+
+export function withoutSplitTotals<T extends object>(c: Context, ownerId: string, value: T): T {
+  return ownerId === c.get('user').id ? value : { ...value, groupTotal: null, splitMethod: null };
 }
 
 export function withoutOwnerIds<T extends object>(c: Context, value: T): T {

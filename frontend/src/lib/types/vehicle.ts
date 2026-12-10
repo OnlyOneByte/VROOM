@@ -1,3 +1,4 @@
+import type { VehicleRule } from '#lib/utils/vehicle-rules.ts';
 import type { SharedAccess } from './share.js';
 import type { UnitPreferences } from './settings.js';
 
@@ -24,13 +25,17 @@ export interface Vehicle {
 	initialMileage?: number;
 	purchasePrice?: number;
 	purchaseDate?: string;
+	archivedAt?: string | null;
+	soldAt?: string | null;
+	salePrice?: number | null;
+	archiveNote?: string | null;
 	financing?: VehicleFinancing;
 	unitPreferences?: UnitPreferences;
 	sharedAccess?: SharedAccess;
 	ownerCurrency?: string;
 	carShareEnabled?: boolean;
 	carShare?: { enabled: boolean; manage: boolean; record: boolean };
-	managesSharing?: boolean;
+	rules?: VehicleRule[];
 	createdAt: string;
 	updatedAt: string;
 }
@@ -50,9 +55,17 @@ export interface UpdateVehicleRequest {
 	initialMileage?: number | null;
 	purchasePrice?: number | null;
 	purchaseDate?: string | null;
-	unitPreferences?: UnitPreferences;
+	unitPreferences?: Partial<UnitPreferences>;
 	confirmUnitChange?: boolean;
 }
+
+export interface ArchiveVehicleRequest {
+	soldAt?: string | null;
+	salePrice?: number | null;
+	note?: string | null;
+}
+
+export type InterestMethod = 'monthly' | 'daily_simple';
 
 export interface VehicleFinancing {
 	id: string;
@@ -70,6 +83,8 @@ export interface VehicleFinancing {
 	residualValue?: number;
 	mileageLimit?: number;
 	excessMileageFee?: number;
+	interestMethod?: InterestMethod;
+	firstPaymentDate?: string | null;
 	isActive: boolean;
 	endDate?: string;
 	computedBalance?: number;

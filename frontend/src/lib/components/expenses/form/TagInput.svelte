@@ -87,6 +87,7 @@
 <div class="space-y-2" onfocusout={handleFocusOut}>
 	<Label for="tags">Tags (optional)</Label>
 	<div
+		data-slot="tag-box"
 		class="min-h-11.5 rounded-[var(--r-md)] bg-surface px-3.5 py-1.5 text-base transition-[color,box-shadow,border-color] focus-within:ring-[3px] has-[input:disabled]:cursor-not-allowed has-[input:disabled]:opacity-50 md:text-sm {touched &&
 		error
 			? 'border-2 border-destructive focus-within:ring-destructive/20 dark:focus-within:ring-destructive/40'
@@ -101,7 +102,7 @@
 					<button
 						type="button"
 						onclick={() => removeTag(tag)}
-						class="relative hover:text-primary after:absolute after:-inset-3.5 after:content-[''] rounded-full outline-none focus-visible:ring-[3px] focus-visible:ring-foreground"
+						class="relative hover:text-primary after:absolute after:-inset-3.5 after:content-[''] disabled:hidden rounded-full outline-none focus-visible:ring-[3px] focus-visible:ring-foreground"
 						aria-label="Remove {tag} tag"
 					>
 						<svg class="h-3 w-3" fill="currentColor" viewBox="0 0 20 20">
@@ -117,6 +118,7 @@
 			<input
 				id="tags"
 				type="text"
+				enterkeyhint="enter"
 				bind:value={tagInput}
 				oninput={() => {
 					showSuggestions = true;
@@ -161,8 +163,14 @@
 		</div>
 	{/if}
 
-	<p class="text-xs text-muted-foreground">
-		Press Enter to add a tag, or pick a suggestion with the arrow keys or a click. Maximum 10 tags.
+	<p class="text-xs text-muted-foreground" data-testid="tag-hint">
+		<span class="pointer-coarse:hidden">
+			Press Enter to add a tag, or pick a suggestion with the arrow keys or a click.
+		</span>
+		<span class="hidden pointer-coarse:inline">
+			Type a tag and tap return, or tap a suggestion.
+		</span>
+		Maximum 10 tags.
 	</p>
 
 	{#if touched && error}

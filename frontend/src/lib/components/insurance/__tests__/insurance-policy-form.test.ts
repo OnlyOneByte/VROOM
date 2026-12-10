@@ -8,7 +8,7 @@ import type {
 	Vehicle
 } from '#lib/types/index.ts';
 import { dateOnlyToISO } from '#lib/utils/formatters.ts';
-import { VEHICLES, makePolicy, settle } from './insurance-fixtures.ts';
+import { VEHICLES, makePolicy, makeTerm, settle } from './insurance-fixtures.ts';
 import {
 	ApiError,
 	SERVER_FAILURE_MESSAGE,
@@ -16,7 +16,12 @@ import {
 } from '#lib/utils/error-handling.ts';
 
 const goto = vi.fn<(url: string) => Promise<void>>(() => Promise.resolve());
-vi.mock('$app/navigation', () => ({ goto: (url: string) => goto(url) }));
+vi.mock('$app/navigation', () => ({
+	goto: (url: string) => goto(url),
+	beforeNavigate: vi.fn(),
+	afterNavigate: vi.fn(),
+	snapshot: vi.fn()
+}));
 vi.mock('$app/paths', async () => ({
 	resolve: (await import('./insurance-fixtures.ts')).resolveRoute
 }));
@@ -277,6 +282,36 @@ describe('InsurancePolicyForm create mode', () => {
 		});
 	});
 
+	test('the initial term saves a Fixed $ premium per vehicle and refuses one that misses the total', async () => {
+		await mount();
+		await fillRequiredCreateFields();
+		await fireEvent.click(screen.getByRole('checkbox', { name: '2019 Honda Civic' }));
+		await type('total-cost', '1000');
+		await settle();
+		await vi.waitFor(() => screen.getByRole('button', { name: 'Fixed $' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Fixed $' }));
+		await fireEvent.input(screen.getByRole('spinbutton', { name: 'Amount for Daily' }), {
+			target: { value: '640' }
+		});
+		expect(screen.getByTestId('split-remaining')).toHaveTextContent('Remaining $360.00');
+
+		await clickCreate();
+		expect(screen.getByText('Split amounts must total the premium')).toBeInTheDocument();
+		expect(createPolicy).not.toHaveBeenCalled();
+
+		await fireEvent.input(screen.getByRole('spinbutton', { name: 'Amount for 2019 Honda Civic' }), {
+			target: { value: '360' }
+		});
+		await clickCreate();
+		expect(createPolicy.mock.calls[0]?.[0].terms[0]?.splitConfig).toStrictEqual({
+			method: 'absolute',
+			allocations: [
+				{ vehicleId: 'v1', amount: 640 },
+				{ vehicleId: 'v2', amount: 360 }
+			]
+		});
+	});
+
 	test('unchecking a selected vehicle removes it from coverage', async () => {
 		await mount({ preselectedVehicleId: 'v1' });
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'Daily' }));
@@ -387,6 +422,25 @@ describe('InsurancePolicyForm edit mode', () => {
 		);
 		expect(screen.queryByText('Initial term')).toBeNull();
 		expect(document.getElementById('start-date')).toBeNull();
+	});
+
+	test('Edit current term opens the term in force today, not a future renewal', async () => {
+		const day = 86_400_000;
+		const iso = (offset: number) => new Date(Date.now() + offset * day).toISOString();
+		getPolicy.mockResolvedValue({
+			...existing,
+			terms: [
+				makeTerm({ id: 'now', startDate: iso(-100), endDate: iso(80) }),
+				makeTerm({ id: 'renewal', startDate: iso(80), endDate: iso(260) })
+			]
+		});
+		await mount({ policyId: 'p9' });
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit current term' }));
+
+		expect(gotoDynamic).toHaveBeenCalledWith(
+			expect.stringMatching(/^\/insurance\/p9\/terms\/now\/edit\?returnTo=/)
+		);
 	});
 
 	test('still shows the form when the account has no vehicles left', async () => {

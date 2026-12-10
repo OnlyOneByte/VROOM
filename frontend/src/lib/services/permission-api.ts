@@ -28,6 +28,7 @@ export interface VehiclePerson {
 	userId: string;
 	displayName: string | null;
 	owner: boolean;
+	you: boolean;
 	roles: { id: string; key: string | null; name: string; builtIn: boolean }[];
 	overrides: { permission: string; effect: OverrideEffect }[];
 	permissions: { permission: string; via: 'owner' | 'override' | 'role'; roleIds: string[] }[];

@@ -12,6 +12,7 @@ interface TabProps {
 	uploadIndex: number;
 	uploadTotal: number;
 	uploadErrors: string[];
+	deferred: boolean;
 }
 
 function mount(overrides: Partial<TabProps> = {}) {
@@ -246,6 +247,14 @@ describe('UploadTab: progress and errors', () => {
 		expect(screen.queryByText('Drop files here or click to browse')).toBeNull();
 		expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
 		expect(screen.getByRole('button', { name: /Uploading\.\.\.$/ })).toBeDisabled();
+	});
+
+	test('a dialog that only adds files for later never says it is uploading', () => {
+		mount({ uploading: true, uploadIndex: 0, uploadTotal: 2, deferred: true });
+
+		expect(screen.getByRole('button', { name: /Adding\.\.\.$/ })).toBeDisabled();
+		expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+		expect(screen.queryByText(/Uploading/)).toBeNull();
 	});
 
 	test('lists upload errors reported by the dialog', () => {

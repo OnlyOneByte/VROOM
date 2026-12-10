@@ -31,9 +31,11 @@ import {
 	getParkedChanges,
 	getPendingChanges,
 	loadOfflineChanges,
+	currentOfflineQueueOwner,
 	type OfflineExpense,
 	type OfflineExpenseChange
 } from '../offline-storage';
+import { updateOutbox } from '#lib/utils/offline-outbox-db.ts';
 import {
 	ApiError,
 	extractErrorMessage,
@@ -46,8 +48,10 @@ import { userTimeZone } from '#lib/services/analytics-api.ts';
 import { fromBackendExpense } from '#lib/services/api-transformer.ts';
 import type { BackendExpenseResponse } from '#lib/types/index.ts';
 import { browser } from '$app/env';
-import { announceSaveFailure, clearSaveFailure } from './announce-failure';
+import { announceSaveFailure, clearSaveFailure, PHOTO_UPLOAD_FAILED } from './announce-failure';
+import { handleOp, toOutboxOp, type OutboxHandlers } from './outbox-ops';
 import { rememberSynced } from './recently-synced.svelte';
+import { fetchLastSyncTime } from './sync-loader';
 
 export type { SyncConflict, SyncConfig };
 export {
@@ -59,7 +63,8 @@ export {
 	lastDataChangeTime,
 	backupEnabled,
 	sheetsSyncEnabled,
-	providerNeedsAttention
+	providerNeedsAttention,
+	fetchLastSyncTime
 };
 
 interface SyncResult {
@@ -70,47 +75,8 @@ interface SyncResult {
 	conflicts: SyncConflict[];
 	errors: string[];
 	signedOut?: boolean;
-}
-
-export async function fetchLastSyncTime(): Promise<void> {
-	try {
-		const result = await apiClient.get<{
-			lastSyncDate?: string;
-			lastBackupDate?: string;
-			lastDataChangeDate?: string;
-			sheetsSyncEnabled?: boolean;
-			providerNeedsAttention?: boolean;
-			backupEnabled?: boolean;
-		}>('/sync/status');
-
-		if (result) {
-			const syncDate = result.lastSyncDate ? new Date(result.lastSyncDate) : null;
-			const backupDate = result.lastBackupDate ? new Date(result.lastBackupDate) : null;
-			const changeDate = result.lastDataChangeDate ? new Date(result.lastDataChangeDate) : null;
-
-			lastSheetsSync.current = syncDate;
-			lastBackupTime.current = backupDate;
-			lastDataChangeTime.current = changeDate;
-			sheetsSyncEnabled.current = result.sheetsSyncEnabled || false;
-			providerNeedsAttention.current = result.providerNeedsAttention === true;
-			backupEnabled.current = result.backupEnabled || false;
-
-			let mostRecentSync: Date | null = null;
-			if (syncDate && backupDate) {
-				mostRecentSync = syncDate > backupDate ? syncDate : backupDate;
-			} else if (syncDate) {
-				mostRecentSync = syncDate;
-			} else if (backupDate) {
-				mostRecentSync = backupDate;
-			}
-
-			if (mostRecentSync) {
-				lastSyncTime.current = mostRecentSync;
-			}
-		}
-	} catch (error) {
-		if (import.meta.env.DEV) console.error('Failed to fetch last sync time:', error);
-	}
+	readingsUnsent?: boolean;
+	remindersUnsent?: boolean;
 }
 
 const AMOUNT_EPSILON = 0.005;
@@ -119,6 +85,15 @@ const AUTO_SYNC_RETRY_BASE_MS = 30_000;
 const AUTO_SYNC_RETRY_MAX_MS = 15 * 60_000;
 const MAX_PARALLEL_VEHICLES = 4;
 const SIGN_IN_TO_SYNC = 'Sign in to sync this entry';
+const NO_PERMISSION = "You don't have permission to do that";
+export const CAR_NOT_AVAILABLE =
+	"You can't add expenses to this car any more. Move this entry to another car, or remove it.";
+
+function lostTheCar(error: unknown): boolean {
+	if (!(error instanceof ApiError)) return false;
+	if (error.statusCode === 403) return error.message === NO_PERMISSION;
+	return error.statusCode === 404 && error.message === 'Vehicle not found';
+}
 
 function groupByVehicle(expenses: OfflineExpense[]): OfflineExpense[][] {
 	const groups = new Map<string, OfflineExpense[]>();
@@ -197,7 +172,22 @@ function sendableChanges(skipConflicted = true): OfflineExpenseChange[] {
 }
 
 function hasRetryableWork(): boolean {
-	return retryableExpenses().length > 0 || sendableChanges().length > 0;
+	return retryableExpenses().length > 0 || sendableChanges().length > 0 || queuedRows() > 0;
+}
+
+let queuedReadings = 0;
+let queuedReminders = 0;
+const queuedRows = () => queuedReadings + queuedReminders;
+
+export const readingsKey = (owner: string) => `odometer:${owner}`;
+export const remindersKey = (owner: string) => `reminders:${owner}`;
+
+export function noteQueuedReadings(count: number): void {
+	queuedReadings = count;
+}
+
+export function noteQueuedReminders(count: number): void {
+	queuedReminders = count;
 }
 
 class SyncManager {
@@ -226,7 +216,17 @@ class SyncManager {
 			const pendingExpenses = options.skipConflicted ? retryableExpenses() : getPendingExpenses();
 			const result = await this.syncExpenses(pendingExpenses);
 			await this.syncChanges(result, options.skipConflicted ?? false);
-			result.success = result.failed === 0 && result.conflicts.length === 0;
+			if (queuedReadings > 0 && !(await (await import('./odometer-outbox')).sendReadings())) {
+				result.readingsUnsent = true;
+			}
+			if (queuedReminders > 0 && !(await (await import('./reminder-outbox')).sendReminders())) {
+				result.remindersUnsent = true;
+			}
+			result.success =
+				result.failed === 0 &&
+				!result.readingsUnsent &&
+				!result.remindersUnsent &&
+				result.conflicts.length === 0;
 
 			await clearSyncedExpenses();
 
@@ -371,10 +371,14 @@ class SyncManager {
 		}
 	}
 
+	private readonly createHandlers: OutboxHandlers<'expense.create', SingleSyncResult> = {
+		'expense.create': op => this.syncSingleExpense(op.payload)
+	};
+
 	private async sendCreate(expense: OfflineExpense): Promise<SingleSyncResult> {
 		this.sending.add(expense.id);
 		try {
-			return await this.syncSingleExpense(expense);
+			return await handleOp(this.createHandlers, toOutboxOp(expense));
 		} finally {
 			this.sending.delete(expense.id);
 		}
@@ -400,11 +404,12 @@ class SyncManager {
 			const delivered = await this.deliverQueuedPhotos(expense, serverId);
 			return serverUpdatedAt ? { ...delivered, serverUpdatedAt } : delivered;
 		} catch (error) {
+			const lost = lostTheCar(error) ? CAR_NOT_AVAILABLE : null;
 			return {
 				success: false,
 				failureKind: classifySyncFailure(error),
-				error: extractErrorMessage(error, 'Unknown error'),
-				userMessage: userFacingErrorMessage(error)
+				error: lost ?? extractErrorMessage(error, 'Unknown error'),
+				userMessage: lost ?? userFacingErrorMessage(error)
 			};
 		}
 	}
@@ -421,7 +426,7 @@ class SyncManager {
 			return {
 				success: false,
 				failureKind: 'terminal',
-				error: `A photo couldn't be uploaded: ${extractErrorMessage(error, 'Unknown error')}`,
+				error: `${PHOTO_UPLOAD_FAILED}: ${extractErrorMessage(error, 'Unknown error')}`,
 				serverId
 			};
 		}
@@ -550,7 +555,11 @@ class SyncManager {
 	): Promise<boolean> {
 		const { resolveChangeConflict } = await import('./sync-changes');
 		const resolved = await resolveChangeConflict(conflict, change, resolution);
-		if (resolved && resolution === 'keep_local') setTimeout(() => this.syncSoon(), 0);
+		if (resolved) {
+			setTimeout(() => {
+				if (hasRetryableWork()) this.syncSoon();
+			}, 0);
+		}
 		return resolved;
 	}
 
@@ -563,11 +572,28 @@ class SyncManager {
 		if (!browser) return;
 
 		const startIfPending = () => {
-			const pending = getPendingExpenses().length > 0 || sendableChanges(false).length > 0;
+			const pending =
+				getPendingExpenses().length > 0 || sendableChanges(false).length > 0 || queuedRows() > 0;
 			if (onlineStatus.current && pending) this.restartAutoSync();
 		};
-		startIfPending();
-		onOfflineQueueLoaded(startIfPending);
+		const count = (key: string, note: (rows: number) => void) =>
+			void updateOutbox(key, () => null).then(
+				rows => {
+					note(rows.length);
+					startIfPending();
+				},
+				() => undefined
+			);
+		const checkPending = () => {
+			const owner = currentOfflineQueueOwner();
+			startIfPending();
+			if (owner) {
+				count(readingsKey(owner), noteQueuedReadings);
+				count(remindersKey(owner), noteQueuedReminders);
+			}
+		};
+		checkPending();
+		onOfflineQueueLoaded(checkPending);
 
 		window.addEventListener('online', () => {
 			fetchLastSyncTime();

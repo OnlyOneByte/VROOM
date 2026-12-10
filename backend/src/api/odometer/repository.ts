@@ -1,16 +1,32 @@
-import { and, count, desc, eq, gte, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
+import {
+  and,
+  count,
+  desc,
+  eq,
+  gte,
+  isNotNull,
+  isNull,
+  lt,
+  ne,
+  or,
+  type SQL,
+  sql,
+} from 'drizzle-orm';
 import { repos } from '../../app-context';
 import type { AsyncAppDatabase, AsyncHandle } from '../../db/async-sqlite';
-import { rawAll, sqlFalse } from '../../db/dialect';
+import { insertSelect, insertSelectFields, rawAll, sqlFalse } from '../../db/dialect';
 import { firstRow } from '../../db/first-row';
-import type { NewOdometerEntry, OdometerEntry } from '../../db/schema';
-import { odometerEntries } from '../../db/schema';
-import { DatabaseError, NotFoundError } from '../../errors';
+import type { NewOdometerEntry, OdometerEntry, Vehicle } from '../../db/schema';
+import { odometerEntries, vehicles } from '../../db/schema';
+import { DatabaseError, NotFoundError, OdometerChangedError } from '../../errors';
 import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
 import { zonedDayWindow } from '../../utils/time-zone';
 import { hiddenFinancialsScope } from '../../utils/vehicle-access';
+import { belowInitialMileage, clearlyInOrder } from '../expenses/repository';
+import { nextUpdatedAt } from '../expenses/updated-at';
 import type { OdometerCheck } from '../expenses/validation';
+import type { WithStoredLocation } from '../location/point';
 
 interface OdometerHistoryEntry {
   odometer: number;
@@ -18,6 +34,7 @@ interface OdometerHistoryEntry {
   source: 'expense' | 'manual';
   sourceId: string;
   note: string | null;
+  updatedAt?: Date;
 }
 
 interface OdometerHistoryResult {
@@ -51,9 +68,10 @@ export async function readingCheck(
   odometer: number,
   recordedAt: Date,
   timeZone: string | undefined,
-  excludeId?: string
+  excludeId?: string,
+  known?: Pick<Vehicle, 'initialMileage'>
 ): Promise<OdometerCheck> {
-  const vehicle = await repos().vehicles.findById(vehicleId);
+  const vehicle = known ?? (await repos().vehicles.findById(vehicleId));
   return {
     vehicleId,
     mileage: odometer,
@@ -70,32 +88,88 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
   }
 
   async createChecked(
-    data: NewOdometerEntry,
+    data: WithStoredLocation<NewOdometerEntry>,
     check: (tx: AsyncHandle) => Promise<void>
   ): Promise<OdometerEntry> {
     return this.db.transaction(async (tx) => {
       await check(tx);
-      const [created] = await tx.insert(odometerEntries).values(data).returning();
-      if (!created) throw new Error('Odometer insert returned no row');
-      return created;
+      const [created] = await tx
+        .insert(odometerEntries)
+        .values(data)
+        .onConflictDoNothing()
+        .returning();
+      if (created) return created;
+      const existing = data.clientId && (await this.findReplay(data.clientId, data.userId));
+      if (!existing) throw new Error('Odometer insert returned no row');
+      return existing;
     });
+  }
+
+  async findReplay(clientId: string, userId: string): Promise<OdometerEntry | null> {
+    const [existing] = await this.db
+      .select()
+      .from(odometerEntries)
+      .where(and(eq(odometerEntries.clientId, clientId), eq(odometerEntries.userId, userId)))
+      .limit(1);
+    return existing ?? null;
+  }
+
+  async createIfClearlyInOrder(
+    data: WithStoredLocation<NewOdometerEntry>,
+    check: OdometerCheck
+  ): Promise<OdometerEntry | null> {
+    if (belowInitialMileage(check)) return null;
+    const [created] = await this.db
+      .insert(odometerEntries)
+      .select(
+        (qb) =>
+          qb
+            .select(insertSelectFields(odometerEntries, data))
+            .from(vehicles)
+            .where(and(eq(vehicles.id, data.vehicleId), clearlyInOrder(check))) as never
+      )
+      .onConflictDoNothing()
+      .returning();
+    return created ?? null;
   }
 
   async updateChecked(
     id: string,
-    data: Partial<NewOdometerEntry>,
-    check: (tx: AsyncHandle) => Promise<void>
+    data: Partial<WithStoredLocation<NewOdometerEntry>>,
+    check: (tx: AsyncHandle) => Promise<void>,
+    version: { seen: Date | null; expected?: Date | undefined } = { seen: null }
   ): Promise<OdometerEntry> {
     return this.db.transaction(async (tx) => {
       await check(tx);
       const [updated] = await tx
         .update(odometerEntries)
-        .set({ ...data, updatedAt: new Date() })
-        .where(eq(odometerEntries.id, id))
+        .set({ ...data, updatedAt: nextUpdatedAt([version.seen]) })
+        .where(and(eq(odometerEntries.id, id), this.unchangedSince(version.expected)))
         .returning();
-      if (!updated) throw new NotFoundError('Odometer entry');
-      return updated;
+      if (!updated) await this.throwChangedOrGone(id, tx);
+      return updated as OdometerEntry;
     });
+  }
+
+  async deleteIfUnchanged(id: string, expected?: Date): Promise<void> {
+    const deleted = await this.db
+      .delete(odometerEntries)
+      .where(and(eq(odometerEntries.id, id), this.unchangedSince(expected)))
+      .returning({ id: odometerEntries.id });
+    if (deleted.length === 0) await this.throwChangedOrGone(id);
+  }
+
+  private unchangedSince(expected: Date | undefined): SQL | undefined {
+    return expected ? eq(odometerEntries.updatedAt, expected) : undefined;
+  }
+
+  private async throwChangedOrGone(id: string, db: AsyncHandle = this.db): Promise<never> {
+    const [now] = await db
+      .select({ updatedAt: odometerEntries.updatedAt })
+      .from(odometerEntries)
+      .where(eq(odometerEntries.id, id));
+    if (!now) throw new NotFoundError('Odometer entry');
+    throw new OdometerChangedError(now.updatedAt);
   }
 
   async findIdsByVehicleId(vehicleId: string): Promise<string[]> {
@@ -150,6 +224,40 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
       })
       .returning();
     return created ?? null;
+  }
+
+  tripEntryStatements(
+    entry: LinkedTripEntryKey & {
+      createdBy: string | null;
+      driverId: string | null;
+      note?: string;
+    },
+    created: SQL
+  ): { link: SQL; insert: SQL } {
+    const sameReading = this.sameReadingWhere(entry);
+    const values = {
+      vehicleId: entry.vehicleId,
+      userId: entry.userId,
+      createdBy: entry.createdBy,
+      driverId: entry.driverId,
+      odometer: entry.odometer,
+      recordedAt: entry.recordedAt,
+      note: entry.note ?? OdometerRepository.TRIP_PROVENANCE_NOTE,
+      sourceTripId: entry.tripId,
+    };
+    return {
+      link: sql`update ${odometerEntries} set ${sql.identifier(odometerEntries.sourceTripId.name)} = ${entry.tripId} where ${and(
+        sameReading,
+        isNotNull(odometerEntries.sourceTripId),
+        sql`NOT EXISTS (SELECT 1 FROM trips WHERE trips.id = ${odometerEntries.sourceTripId})`,
+        sql`exists (select 1 from ${created})`
+      )}`,
+      insert: insertSelect(
+        odometerEntries,
+        values,
+        sql`from ${created} where not exists (select 1 from ${odometerEntries} where ${sameReading})`
+      ),
+    };
   }
 
   static readonly TRIP_PROVENANCE_NOTE = 'From trip';
@@ -304,13 +412,14 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
         source: string;
         source_id: string;
         note: string | null;
+        updated_at: number | null;
       }>(
         this.db,
         sql`
-        SELECT mileage AS odometer, date AS recorded_at, 'expense' AS source, id AS source_id, NULL AS note
+        SELECT mileage AS odometer, date AS recorded_at, 'expense' AS source, id AS source_id, NULL AS note, NULL AS updated_at
         FROM expenses WHERE ${this.vehicleScope(vehicleId, userId)} AND mileage IS NOT NULL ${visibleExpenses}
         UNION ALL
-        SELECT odometer, recorded_at, 'manual' AS source, id AS source_id, note
+        SELECT odometer, recorded_at, 'manual' AS source, id AS source_id, note, updated_at
         FROM odometer_entries WHERE ${this.vehicleScope(vehicleId, userId)}
         ORDER BY recorded_at DESC
         LIMIT ${limit} OFFSET ${offset}
@@ -335,6 +444,9 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
         source: row.source as 'expense' | 'manual',
         sourceId: row.source_id,
         note: row.note,
+        ...(row.updated_at != null && {
+          updatedAt: new Date(Number(row.updated_at) * 1000),
+        }),
       }));
 
       return { data, totalCount };

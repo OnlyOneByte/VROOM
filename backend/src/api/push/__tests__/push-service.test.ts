@@ -35,7 +35,7 @@ beforeEach(async () => {
   userB = `push-svc-b-${++bCounter}`;
   await db
     .insert(schema.users)
-    .values({ id: userB, email: `svcb-${bCounter}@t.com`, displayName: 'B' });
+    .values({ id: userB, email: `svcb-${bCounter}@t.invalid`, displayName: 'B' });
 }, SETUP_TIMEOUT_MS);
 
 const pushLimits = CONFIG.validation.push as { sendTimeoutMs: number; maxConcurrentSends: number };

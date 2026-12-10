@@ -169,7 +169,7 @@ describe('Back up now refuses providers it cannot use', () => {
     calls = [];
     await registerRecorder();
     await ctx.sql.run(
-      "INSERT INTO users (id, email, display_name) VALUES ('someone-else', 'else@test.com', 'Else')"
+      "INSERT INTO users (id, email, display_name) VALUES ('someone-else', 'else@test.invalid', 'Else')"
     );
     await ctx.sql.run(
       `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, config, status)

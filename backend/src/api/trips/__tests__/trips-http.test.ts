@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { sql } from 'drizzle-orm';
 import { repos } from '../../../app-context';
+import { odometerEntries } from '../../../db/schema';
 import {
   createTestApp,
   type DataEnvelope,
@@ -29,7 +31,7 @@ const VALID = (vehicleId: string, over: Record<string, unknown> = {}) => ({
 
 async function seedForeignTrip(): Promise<{ tripId: string; vehicleId: string }> {
   await ctx.sql.run(
-    `INSERT INTO users (id, email, display_name) VALUES ('u2', 'other@x.com', 'Other')`
+    `INSERT INTO users (id, email, display_name) VALUES ('u2', 'other@x.invalid', 'Other')`
   );
   await ctx.sql.run(
     `INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('v2', 'u2', 'Honda', 'Civic', 2021)`
@@ -92,7 +94,18 @@ describe('POST /api/v1/trips (create)', () => {
       VALID(vehicleId, { startOdometer: 9_999_990, endOdometer: 10_000_001 })
     );
     expect(tooHigh.status).toBe(400);
-    expect(await tooHigh.text()).toContain('Odometer must be 10,000,000 or less');
+    const tooHighBody = await json<{
+      error: {
+        details: { issues: Array<{ message: string; messageCode?: string; values?: unknown }> };
+      };
+    }>(tooHigh);
+    expect(tooHighBody.error.details.issues).toContainEqual(
+      expect.objectContaining({
+        message: 'Odometer must be 10000000 or less',
+        messageCode: 'ODOMETER_TOO_HIGH',
+        values: { max: 10_000_000 },
+      })
+    );
 
     const atCap = await ctx.authed(
       'POST',
@@ -109,7 +122,7 @@ describe('POST /api/v1/trips (create)', () => {
 
     const res = await ctx.authed('PUT', `/api/v1/trips/${data.id}`, { endOdometer: 10_000_001 });
     expect(res.status).toBe(400);
-    expect(await res.text()).toContain('Odometer must be 10,000,000 or less');
+    expect(await res.text()).toContain('Odometer must be 10000000 or less');
   });
 
   test('rejects a null, boolean or zero tripDate instead of saving 1970', async () => {
@@ -269,10 +282,16 @@ describe('POST /api/v1/trips (create)', () => {
 
   test('a failing odometer write rolls the trip back, so a retry cannot duplicate it', async () => {
     const vehicleId = await seedVehicle(ctx, { make: 'Toyota', model: 'Camry', year: 2022 });
-    const original = repos().odometer.createFromTrip;
-    repos().odometer.createFromTrip = () => {
+    const odometer = repos().odometer;
+    const original = odometer.createFromTrip;
+    const originalStatements = odometer.tripEntryStatements;
+    odometer.createFromTrip = () => {
       throw new Error('simulated DB hiccup in createFromTrip');
     };
+    odometer.tripEntryStatements = (entry, created) => ({
+      ...originalStatements.call(odometer, entry, created),
+      insert: sql`insert into ${odometerEntries} (id) select cast(1 / 0 as text) from ${created}`,
+    });
     try {
       const res = await ctx.authed(
         'POST',
@@ -289,7 +308,8 @@ describe('POST /api/v1/trips (create)', () => {
       ).n;
       expect(n).toBe(0);
     } finally {
-      repos().odometer.createFromTrip = original;
+      odometer.createFromTrip = original;
+      odometer.tripEntryStatements = originalStatements;
     }
   });
 });
@@ -324,7 +344,12 @@ describe('a trip’s end reading must fit the odometer timeline', () => {
       timeZone: 'UTC',
     });
     expect(res.status).toBe(400);
-    expect(await res.text()).toContain('Mileage must be greater than 41,000 (from earlier entry)');
+    expect(await json(res)).toMatchObject({
+      error: {
+        message: 'Mileage must be greater than 41000 (from earlier entry)',
+        details: { messageCode: 'MILEAGE_NOT_AFTER_EARLIER', values: { before: 41_000 } },
+      },
+    });
     expect(await tripCount(vehicleId)).toBe(0);
     expect(await odoCount(ctx, vehicleId)).toBe(1);
   });
@@ -342,7 +367,7 @@ describe('a trip’s end reading must fit the odometer timeline', () => {
       timeZone: 'UTC',
     });
     expect(res.status).toBe(400);
-    expect(await res.text()).toContain('Mileage must be less than 41,000 (from later entry)');
+    expect(await res.text()).toContain('Mileage must be less than 41000 (from later entry)');
     expect(await tripCount(vehicleId)).toBe(0);
   });
 
@@ -366,7 +391,7 @@ describe('a trip’s end reading must fit the odometer timeline', () => {
       timeZone: 'UTC',
     });
     expect(put.status).toBe(400);
-    expect(await put.text()).toContain('Mileage must be less than 41,000 (from later entry)');
+    expect(await put.text()).toContain('Mileage must be less than 41000 (from later entry)');
 
     const trip = (await ctx.sql.get('SELECT end_odometer AS end, note FROM trips WHERE id = ?', [
       data.id,
@@ -397,7 +422,7 @@ describe('a trip’s end reading must fit the odometer timeline', () => {
       timeZone: 'UTC',
     });
     expect(put.status).toBe(400);
-    expect(await put.text()).toContain('Mileage must be greater than 5,000 (from earlier entry)');
+    expect(await put.text()).toContain('Mileage must be greater than 5000 (from earlier entry)');
 
     const stored = (await ctx.sql.get('SELECT trip_date AS at FROM trips WHERE id = ?', [
       evening,

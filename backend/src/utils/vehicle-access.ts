@@ -1,15 +1,22 @@
-import { and, eq, isNull, notInArray, or, type SQL, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, notInArray, or, type SQL, sql } from 'drizzle-orm';
+import type { Context } from 'hono';
 import { appContext } from '../app-context';
 import type { AsyncHandle } from '../db/async-sqlite';
 import { sqlFalse } from '../db/dialect';
-import { firstRow } from '../db/first-row';
-import { expenses, vehicleShares, vehicles } from '../db/schema';
-import { NotFoundError } from '../errors';
-import { FINANCIAL_READS, resolverFor, vehicleResources } from '../permissions/grants';
-import type { Resource } from '../permissions/resolve';
+import { expenses, users, vehicleShares, vehicles } from '../db/schema';
+import { NotFoundError, ValidationError } from '../errors';
+import {
+  FINANCIAL_READS,
+  loadingResolverFor,
+  loadResolver,
+  memberCarsAtCheck,
+  vehicleResources,
+} from '../permissions/grants';
+import type { LoadingResolver, Resource } from '../permissions/resolve';
+
+export const ARCHIVED_CAR_MESSAGE = 'This car is archived. Unarchive it to make changes';
 
 export type VehicleRole = 'owner' | 'member';
-export type VehicleAccessMode = 'read' | 'owner';
 
 export interface VehicleAccess {
   role: VehicleRole;
@@ -31,66 +38,82 @@ export function financialAccessOf(
   return { read: holdsAll(FINANCIAL_READS), write: holdsAll(FINANCIAL_WRITES) };
 }
 
-const ROLES_FOR_MODE: Record<VehicleAccessMode, readonly VehicleRole[]> = {
-  read: ['owner', 'member'],
-  owner: ['owner'],
-};
-
 // Authorize against vehicles.userId; vehicle_shares.ownerId is only a list key.
+export function accessFrom(
+  resolver: LoadingResolver,
+  vehicleId: string,
+  userId: string
+): VehicleAccess | null {
+  const ownerId = resolver.ownerOf(vehicleId);
+  if (!ownerId || !resolver.can('vehicle.read', { kind: 'vehicle', vehicleId }).allow) return null;
+  if (ownerId === userId)
+    return { role: 'owner', ownerId, financials: { read: true, write: true } };
+  return { role: 'member', ownerId, financials: financialAccessOf(resolver, vehicleId) };
+}
+
 export async function resolveVehicleAccess(
   vehicleId: string,
   userId: string,
   db: AsyncHandle = appContext().asyncDb
 ): Promise<VehicleAccess | null> {
-  const row = await db
-    .select({ ownerId: vehicles.userId })
-    .from(vehicles)
-    .where(eq(vehicles.id, vehicleId))
-    .then(firstRow);
-  if (!row) return null;
-  const vehicle = { kind: 'vehicle' as const, vehicleId };
-  const resolver = await resolverFor(userId, [vehicle], db);
-  if (!resolver.can('vehicle.read', vehicle).allow) return null;
-  if (row.ownerId === userId) {
-    return { role: 'owner', ownerId: row.ownerId, financials: { read: true, write: true } };
-  }
-  return {
-    role: 'member',
-    ownerId: row.ownerId,
-    financials: financialAccessOf(resolver, vehicleId),
-  };
-}
-
-export function allowsMode(
-  access: VehicleAccess | null,
-  mode: VehicleAccessMode
-): access is VehicleAccess {
-  return access !== null && ROLES_FOR_MODE[mode].includes(access.role);
+  const resolver = await loadingResolverFor(userId, db);
+  await resolver.load([{ kind: 'vehicle', vehicleId }]);
+  return accessFrom(resolver, vehicleId, userId);
 }
 
 export async function requireVehicleAccess(
   vehicleId: string,
   userId: string,
-  mode: VehicleAccessMode,
   db: AsyncHandle = appContext().asyncDb
 ): Promise<VehicleAccess> {
   const access = await resolveVehicleAccess(vehicleId, userId, db);
   // 404, not 403, so a non-member cannot learn that the vehicle exists.
-  if (!allowsMode(access, mode)) throw new NotFoundError('Vehicle');
+  if (!access) throw new NotFoundError('Vehicle');
   return access;
 }
 
-export async function requireVehiclesAccess(
+export async function vehicleAccess(c: Context, vehicleId: string): Promise<VehicleAccess> {
+  const resolver = await loadResolver(c, [{ kind: 'vehicle', vehicleId }]);
+  const access = accessFrom(resolver, vehicleId, c.get('user').id);
+  if (!access) throw new NotFoundError('Vehicle');
+  return access;
+}
+
+export async function vehiclesAccess(
+  c: Context,
+  vehicleIds: readonly string[]
+): Promise<Set<string>> {
+  const unique = [...new Set(vehicleIds)];
+  await loadResolver(c, vehicleResources(unique));
+  const ownerIds = new Set<string>();
+  for (const vehicleId of unique) ownerIds.add((await vehicleAccess(c, vehicleId)).ownerId);
+  return ownerIds;
+}
+
+export async function requireVehiclesOwner(
   vehicleIds: readonly string[],
   userId: string,
-  mode: VehicleAccessMode,
   db: AsyncHandle = appContext().asyncDb
-): Promise<Set<string>> {
-  const ownerIds = new Set<string>();
-  for (const vehicleId of new Set(vehicleIds)) {
-    ownerIds.add((await requireVehicleAccess(vehicleId, userId, mode, db)).ownerId);
-  }
-  return ownerIds;
+): Promise<void> {
+  const unique = [...new Set(vehicleIds)];
+  if (unique.length === 0) return;
+  const rows = await db
+    .select({ id: vehicles.id, archivedAt: vehicles.archivedAt })
+    .from(vehicles)
+    .innerJoin(users, eq(users.id, vehicles.userId))
+    .where(
+      and(inArray(vehicles.id, unique), eq(vehicles.userId, userId), isNull(users.disabledAt))
+    );
+  if (rows.length !== unique.length) throw new NotFoundError('Vehicle');
+  if (rows.some((row) => row.archivedAt != null)) throw new ValidationError(ARCHIVED_CAR_MESSAGE);
+}
+
+export function requireVehicleOwner(
+  vehicleId: string,
+  userId: string,
+  db: AsyncHandle = appContext().asyncDb
+): Promise<void> {
+  return requireVehiclesOwner([vehicleId], userId, db);
 }
 
 export function ownedVehiclesScope(userId: string): SQL {
@@ -103,6 +126,7 @@ export interface ReadableVehicle {
   hideFinancials: boolean;
   seesTrips: boolean;
   seesDrivers: boolean;
+  archived: boolean;
 }
 
 async function memberVehicleIds(userId: string, db: AsyncHandle): Promise<string[]> {
@@ -121,26 +145,59 @@ export async function readableVehicles(
   vehicleIds?: readonly string[],
   db: AsyncHandle = appContext().asyncDb
 ): Promise<ReadableVehicle[]> {
-  const candidates = vehicleIds?.length ? vehicleIds : await memberVehicleIds(userId, db);
-  const members: Array<{ vehicleId: string; access: VehicleAccess }> = [];
-  for (const vehicleId of new Set(candidates)) {
-    const access = await resolveVehicleAccess(vehicleId, userId, db);
-    if (allowsMode(access, 'read')) members.push({ vehicleId, access });
-  }
-  const shared = members.filter((m) => m.access.role !== 'owner').map((m) => m.vehicleId);
-  const resolver = shared.length ? await resolverFor(userId, vehicleResources(shared), db) : null;
+  const candidates = [
+    ...new Set(vehicleIds?.length ? vehicleIds : await memberVehicleIds(userId, db)),
+  ];
+  if (candidates.length === 0) return [];
+  const resolver = await loadingResolverFor(userId, db);
+  await resolver.load(vehicleResources(candidates));
+  return readableFrom(resolver, candidates, userId);
+}
+
+export async function readableVehiclesAtCheck(c: Context): Promise<ReadableVehicle[]> {
+  const userId = c.get('user').id;
+  const loaded = memberCarsAtCheck(c);
+  if (!loaded) return readableVehicles(userId);
+  const resolver = await loadResolver(c, vehicleResources(loaded));
+  return readableFrom(resolver, loaded, userId);
+}
+
+export async function readableVehiclesFor(
+  c: Context,
+  vehicleIds?: readonly string[],
+  includeArchived = false
+): Promise<ReadableVehicle[]> {
+  const userId = c.get('user').id;
+  const explicit = Boolean(vehicleIds?.length);
+  const candidates = explicit ? [...new Set(vehicleIds)] : memberCarsAtCheck(c);
+  const listed = (readable: ReadableVehicle[]) =>
+    explicit || includeArchived ? readable : readable.filter((v) => !v.archived);
+  if (!candidates) return listed(await readableVehicles(userId));
+  if (candidates.length === 0) return [];
+  const resolver = await loadResolver(c, vehicleResources(candidates));
+  return listed(readableFrom(resolver, candidates, userId));
+}
+
+function readableFrom(
+  resolver: LoadingResolver,
+  candidates: readonly string[],
+  userId: string
+): ReadableVehicle[] {
   const readable: ReadableVehicle[] = [];
-  for (const { vehicleId, access } of members) {
+  for (const vehicleId of candidates) {
+    const access = accessFrom(resolver, vehicleId, userId);
+    if (!access) continue;
     const vehicle = { kind: 'vehicle' as const, vehicleId };
-    const can = (permission: string) =>
-      access.role === 'owner' || resolver?.can(permission, vehicle).allow === true;
+    const owner = access.role === 'owner';
+    const can = (permission: string) => owner || resolver.can(permission, vehicle).allow;
     if (!can('vehicle.expense.read')) continue;
     readable.push({
       vehicleId,
       ownerId: access.ownerId,
-      hideFinancials: !seesFinancials(access),
+      hideFinancials: !access.financials.read,
       seesTrips: can('vehicle.trip.read'),
       seesDrivers: can('vehicle.driver.record') || can('vehicle.driver_stats.read'),
+      archived: resolver.archivedOf(vehicleId),
     });
   }
   return readable;
@@ -158,10 +215,13 @@ export function writesFinancials(access: VehicleAccess): boolean {
 
 export async function resolveExpenseReadScope(
   vehicleId: string | undefined,
-  userId: string
+  userId: string,
+  c?: Context
 ): Promise<{ userId: string; hideFinancials: boolean }> {
   if (!vehicleId) return { userId, hideFinancials: false };
-  const access = await requireVehicleAccess(vehicleId, userId, 'read');
+  const access = c
+    ? await vehicleAccess(c, vehicleId)
+    : await requireVehicleAccess(vehicleId, userId);
   return { userId: access.ownerId, hideFinancials: !seesFinancials(access) };
 }
 
@@ -219,7 +279,27 @@ export function assertMayTouchFinancialExpense(
   }
 }
 
+export async function exceptOwnArchived(c: Context, all: Resource[]): Promise<Resource[]> {
+  const resolver = await loadResolver(c, all);
+  const actorId = c.get('user').id;
+  const rest = all.filter(
+    (r) =>
+      !(
+        r.kind === 'vehicle' &&
+        resolver.archivedOf(r.vehicleId) &&
+        resolver.ownerOf(r.vehicleId) === actorId
+      )
+  );
+  return rest.length > 0 ? rest : [{ kind: 'account', userId: actorId }];
+}
+
 export function sharedVehicleView<T extends Record<string, unknown>>(vehicle: T): T {
   const { financing: _financing, userId: _userId, ...rest } = vehicle;
-  return { ...rest, purchasePrice: null, vin: null } as unknown as T;
+  return {
+    ...rest,
+    purchasePrice: null,
+    salePrice: null,
+    archiveNote: null,
+    vin: null,
+  } as unknown as T;
 }

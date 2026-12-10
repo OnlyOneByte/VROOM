@@ -6,7 +6,7 @@ import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, vehicleParam } from '../../permissions/authorize';
 import { requestResolver } from '../../permissions/grants';
 import { zValidator } from '../../utils/validation';
-import { requireVehicleAccess, seesFinancials } from '../../utils/vehicle-access';
+import { seesFinancials, vehicleAccess } from '../../utils/vehicle-access';
 import {
   applyBackfill,
   type BackfillRequest,
@@ -19,6 +19,7 @@ import {
   addGuestDriver,
   DRIVER_COLORS,
   type DriverView,
+  enableCarShareInTwoStatements,
   findDriver,
   listDrivers,
   ownDriverId,
@@ -175,7 +176,7 @@ driverRoutes.get(
       throw new ForbiddenError("You don't have permission to see this vehicle's costs");
     }
     const userId = c.get('user').id;
-    const access = await requireVehicleAccess(vehicleId, userId, 'read');
+    const access = await vehicleAccess(c, vehicleId);
     const to = query.to ? Date.parse(query.to) : Date.now();
     const from = query.from ? Date.parse(query.from) : to - 30 * DAY;
     const result = await computeBalances(asyncDb, vehicleId, {
@@ -235,8 +236,8 @@ async function backfillRequest(
   return { ...body, from: Date.parse(body.from), to: Date.parse(body.to) };
 }
 
-async function hidesFinancials(vehicleId: string, userId: string): Promise<boolean> {
-  return !seesFinancials(await requireVehicleAccess(vehicleId, userId, 'read'));
+async function hidesFinancials(c: Context, vehicleId: string): Promise<boolean> {
+  return !seesFinancials(await vehicleAccess(c, vehicleId));
 }
 
 driverRoutes.get(
@@ -259,7 +260,7 @@ driverRoutes.post(
     const { vehicleId } = c.req.valid('param');
     await requireCarShare(vehicleId);
     const { asyncDb } = appContext();
-    const hide = await hidesFinancials(vehicleId, c.get('user').id);
+    const hide = await hidesFinancials(c, vehicleId);
     const request = await backfillRequest(vehicleId, c.req.valid('json'));
     const planned = await planBackfill(asyncDb, vehicleId, request, hide);
     return c.json({ success: true, data: await summarize(asyncDb, vehicleId, planned) });
@@ -277,7 +278,7 @@ driverRoutes.post(
     const { asyncDb } = appContext();
     const body = c.req.valid('json');
     const userId = c.get('user').id;
-    const hide = await hidesFinancials(vehicleId, userId);
+    const hide = await hidesFinancials(c, vehicleId);
     const request = await backfillRequest(vehicleId, body);
     const planned = await planBackfill(asyncDb, vehicleId, request, hide);
     const { batchId, entries } = await applyBackfill(
@@ -300,7 +301,7 @@ driverRoutes.post(
   async (c) => {
     const { vehicleId, batchId } = c.req.valid('param');
     await requireCarShare(vehicleId);
-    const hide = await hidesFinancials(vehicleId, c.get('user').id);
+    const hide = await hidesFinancials(c, vehicleId);
     const reverted = await undoBackfill(appContext().asyncDb, vehicleId, batchId, hide);
     return c.json({ success: true, data: { reverted } });
   }
@@ -346,6 +347,13 @@ carShareRoutes.put(
     const { vehicleId } = c.req.valid('param');
     const { enabled } = c.req.valid('json');
     const { asyncDb } = appContext();
+    const enabledDrivers = enabled ? await enableCarShareInTwoStatements(asyncDb, vehicleId) : null;
+    if (enabledDrivers) {
+      return c.json({
+        success: true,
+        data: { enabled, drivers: enabledDrivers.map((d) => forCaller(c, d)) },
+      });
+    }
     await setCarShare(asyncDb, vehicleId, enabled);
     return c.json({
       success: true,

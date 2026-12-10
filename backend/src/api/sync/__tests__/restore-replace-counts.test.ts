@@ -60,7 +60,7 @@ describe('replace restore', () => {
     const { backupService } = await import('../backup');
     const zip = await backupService.exportAsZip(ctx.user.id);
     await ctx.sql.run(
-      "INSERT INTO users (id, email, display_name) VALUES ('them', 't@test.com', 'T')"
+      "INSERT INTO users (id, email, display_name) VALUES ('them', 't@test.invalid', 'T')"
     );
     await ctx.sql.run(
       "INSERT INTO vehicles (id, user_id, make, model, year) VALUES ('their-car', 'them', 'Kia', 'Rio', 2020)"

@@ -50,6 +50,22 @@ export interface ModelCatalogEntry extends CatalogEntryBase {
 	features: Record<string, never>;
 }
 
+export interface GeoCatalogEntry extends CatalogEntryBase {
+	capability: 'geo';
+	features: { attribution: string; minIntervalMs: number };
+}
+
+export type FormCatalogEntry = ModelCatalogEntry | GeoCatalogEntry;
+export type FormCapability = FormCatalogEntry['capability'];
+
+export const FORM_KIND_DOMAINS = {
+	'ai.vision': 'vlm',
+	'ai.llm': 'llm',
+	geo: 'geo'
+} as const satisfies Record<FormCapability, string>;
+
+export type FormDomain = (typeof FORM_KIND_DOMAINS)[FormCapability];
+
 export interface AuthCatalogEntry extends CatalogEntryBase {
 	capability: 'auth';
 	features: { pkce: boolean; verifiedEmail: boolean };
@@ -61,7 +77,11 @@ export interface ImportCatalogEntry extends CatalogEntryBase {
 }
 
 export type CatalogEntry =
-	StorageCatalogEntry | ModelCatalogEntry | AuthCatalogEntry | ImportCatalogEntry;
+	| StorageCatalogEntry
+	| ModelCatalogEntry
+	| GeoCatalogEntry
+	| AuthCatalogEntry
+	| ImportCatalogEntry;
 
 function createProviderCatalogStore() {
 	let entries = $state<CatalogEntry[] | null>(null);
@@ -91,8 +111,8 @@ function createProviderCatalogStore() {
 		get storage() {
 			return storageEntries();
 		},
-		models(capability: ModelCapability): ModelCatalogEntry[] {
-			return (entries ?? []).filter((e): e is ModelCatalogEntry => e.capability === capability);
+		models(capability: FormCapability): FormCatalogEntry[] {
+			return (entries ?? []).filter((e): e is FormCatalogEntry => e.capability === capability);
 		},
 		get error() {
 			return error;

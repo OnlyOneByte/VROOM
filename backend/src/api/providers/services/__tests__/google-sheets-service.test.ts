@@ -110,7 +110,7 @@ describe('GoogleSheetsService.createOrUpdateVroomSpreadsheet', () => {
     const schema = await import('../../../../db/schema');
     await db
       .insert(schema.users)
-      .values({ id: 'other-user', email: 'other@x.com', displayName: 'Other' });
+      .values({ id: 'other-user', email: 'other@x.invalid', displayName: 'Other' });
     await db
       .insert(schema.vehicles)
       .values({ userId: 'other-user', make: 'Tesla', model: 'S', year: 2023 });
@@ -129,7 +129,7 @@ describe('GoogleSheetsService.createOrUpdateVroomSpreadsheet', () => {
     const schema = await import('../../../../db/schema');
     await db
       .insert(schema.users)
-      .values({ id: 'sharing-owner', email: 'owner@x.com', displayName: 'Owner' });
+      .values({ id: 'sharing-owner', email: 'owner@x.invalid', displayName: 'Owner' });
     const [shared] = await db
       .insert(schema.vehicles)
       .values({ userId: 'sharing-owner', make: 'Rivian', model: 'R1T', year: 2024 })

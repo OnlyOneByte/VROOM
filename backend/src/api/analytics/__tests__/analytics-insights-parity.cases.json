@@ -1,0 +1,858 @@
+{
+  "sqlite": {
+    "year": {
+      "status": 200,
+      "body": {
+        "success": true,
+        "data": [
+          {
+            "id": "recordMonth",
+            "title": "Record month",
+            "value": 633.78,
+            "unit": "money",
+            "sentence": "January 2030 had the highest running costs in this period. The largest expense was “Water pump” on the Daily ($520.00).",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "sel": "2030-01"
+            }
+          },
+          {
+            "id": "repairFree",
+            "title": "Repair-free streak",
+            "value": 155,
+            "unit": "days",
+            "sentence": "Daily: no repairs since Jan 10, 2030. Oil changes, rotations and washes don't count. Its longest stretch was 170 days.",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "range": "all",
+              "cars": "ins-gas"
+            }
+          },
+          {
+            "id": "winterPenalty",
+            "title": "Winter penalty",
+            "value": 33,
+            "unit": "percent",
+            "sentence": "2020 Make ins-ev uses 33% more kWh per mile in Dec, Jan, Feb than in the rest of the year.",
+            "query": {
+              "metric": "evEfficiency",
+              "per": "month",
+              "split": "vehicle",
+              "range": "all",
+              "cars": "ins-ev"
+            }
+          },
+          {
+            "id": "costPerTrip",
+            "title": "Cost per trip",
+            "value": 5.38,
+            "unit": "money",
+            "sentence": "Your average trip is 37 mi, at $0.15 per mile in running costs. 21% of trip distance was for business.",
+            "query": {
+              "metric": "costPerDistance",
+              "per": "month",
+              "split": "vehicle"
+            }
+          },
+          {
+            "id": "cheapestStation",
+            "title": "Cheapest station",
+            "value": 3.32,
+            "unit": "moneyPerVolume",
+            "sentence": "Costco averaged $3.32 per gallon of Regular over 6 fill-ups, $0.27 less than your other stations.",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "fuelType"
+            }
+          }
+        ]
+      }
+    },
+    "all time": {
+      "status": 200,
+      "body": {
+        "success": true,
+        "data": [
+          {
+            "id": "recordMonth",
+            "title": "Record month",
+            "value": 633.78,
+            "unit": "money",
+            "sentence": "January 2030 had the highest running costs in this period. The largest expense was “Water pump” on the Daily ($520.00).",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "sel": "2030-01"
+            }
+          },
+          {
+            "id": "repairFree",
+            "title": "Repair-free streak",
+            "value": 155,
+            "unit": "days",
+            "sentence": "Daily: no repairs since Jan 10, 2030. Oil changes, rotations and washes don't count. Its longest stretch was 170 days.",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "range": "all",
+              "cars": "ins-gas"
+            }
+          },
+          {
+            "id": "winterPenalty",
+            "title": "Winter penalty",
+            "value": 33,
+            "unit": "percent",
+            "sentence": "2020 Make ins-ev uses 33% more kWh per mile in Dec, Jan, Feb than in the rest of the year.",
+            "query": {
+              "metric": "evEfficiency",
+              "per": "month",
+              "split": "vehicle",
+              "range": "all",
+              "cars": "ins-ev"
+            }
+          },
+          {
+            "id": "costPerTrip",
+            "title": "Cost per trip",
+            "value": 3.47,
+            "unit": "money",
+            "sentence": "Your average trip is 37 mi, at $0.09 per mile in running costs. 21% of trip distance was for business.",
+            "query": {
+              "metric": "costPerDistance",
+              "per": "month",
+              "split": "vehicle"
+            }
+          },
+          {
+            "id": "cheapestStation",
+            "title": "Cheapest station",
+            "value": 3.32,
+            "unit": "moneyPerVolume",
+            "sentence": "Costco averaged $3.32 per gallon of Regular over 8 fill-ups, $0.26 less than your other stations.",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "fuelType"
+            }
+          }
+        ]
+      }
+    },
+    "picked": {
+      "status": 200,
+      "body": {
+        "success": true,
+        "data": [
+          {
+            "id": "recordMonth",
+            "title": "Record month",
+            "value": 2235,
+            "unit": "money",
+            "sentence": "January 2030 had the highest running costs in this period. The largest expense was “Water pump” on the 2020 Make ins-old ($1,560.00).",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "sel": "2030-01"
+            }
+          },
+          {
+            "id": "repairFree",
+            "title": "Repair-free streak",
+            "value": 155,
+            "unit": "days",
+            "sentence": "Daily: no repairs since Jan 10, 2030. Oil changes, rotations and washes don't count. Its longest stretch was 170 days.",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "range": "all",
+              "cars": "ins-gas"
+            }
+          },
+          {
+            "id": "costPerTrip",
+            "title": "Cost per trip",
+            "value": 82.46,
+            "unit": "money",
+            "sentence": "Your average trip is 209 mi, at $0.39 per mile in running costs. 2% of trip distance was for business.",
+            "query": {
+              "metric": "costPerDistance",
+              "per": "month",
+              "split": "vehicle"
+            }
+          },
+          {
+            "id": "cheapestStation",
+            "title": "Cheapest station",
+            "value": 3.32,
+            "unit": "moneyPerVolume",
+            "sentence": "Costco averaged $3.32 per gallon of Regular over 6 fill-ups, $0.23 less than your other stations.",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "fuelType"
+            }
+          }
+        ]
+      }
+    },
+    "electric only": {
+      "status": 200,
+      "body": {
+        "success": true,
+        "data": [
+          {
+            "id": "recordMonth",
+            "title": "Record month",
+            "value": 19.68,
+            "unit": "money",
+            "sentence": "December 2027 had the highest running costs in this period. The largest expense was fuel ($9.84).",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "sel": "2027-12"
+            }
+          },
+          {
+            "id": "winterPenalty",
+            "title": "Winter penalty",
+            "value": 33,
+            "unit": "percent",
+            "sentence": "2020 Make ins-ev uses 33% more kWh per mile in Dec, Jan, Feb than in the rest of the year.",
+            "query": {
+              "metric": "evEfficiency",
+              "per": "month",
+              "split": "vehicle",
+              "range": "all",
+              "cars": "ins-ev"
+            }
+          },
+          {
+            "id": "costPerTrip",
+            "title": "Cost per trip",
+            "value": 5.1,
+            "unit": "money",
+            "sentence": "Your average trip is 37 mi, at $0.14 per mile in running costs. 33% of trip distance was for business.",
+            "query": {
+              "metric": "costPerDistance",
+              "per": "month",
+              "split": "vehicle"
+            }
+          }
+        ]
+      }
+    },
+    "south": {
+      "status": 200,
+      "body": {
+        "success": true,
+        "data": [
+          {
+            "id": "recordMonth",
+            "title": "Record month",
+            "value": 633.78,
+            "unit": "money",
+            "sentence": "January 2030 had the highest running costs in this period. The largest expense was “Water pump” on the Daily ($520.00).",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "sel": "2030-01"
+            }
+          },
+          {
+            "id": "repairFree",
+            "title": "Repair-free streak",
+            "value": 155,
+            "unit": "days",
+            "sentence": "Daily: no repairs since Jan 11, 2030. Oil changes, rotations and washes don't count. Its longest stretch was 170 days.",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "range": "all",
+              "cars": "ins-gas"
+            }
+          },
+          {
+            "id": "costPerTrip",
+            "title": "Cost per trip",
+            "value": 3.47,
+            "unit": "money",
+            "sentence": "Your average trip is 37 mi, at $0.09 per mile in running costs. 21% of trip distance was for business.",
+            "query": {
+              "metric": "costPerDistance",
+              "per": "month",
+              "split": "vehicle"
+            }
+          },
+          {
+            "id": "cheapestStation",
+            "title": "Cheapest station",
+            "value": 3.32,
+            "unit": "moneyPerVolume",
+            "sentence": "Costco averaged $3.32 per gallon of Regular over 8 fill-ups, $0.26 less than your other stations.",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "fuelType"
+            }
+          }
+        ]
+      }
+    },
+    "german": {
+      "status": 200,
+      "body": {
+        "success": true,
+        "data": [
+          {
+            "id": "recordMonth",
+            "title": "Record month",
+            "value": 633.78,
+            "unit": "money",
+            "sentence": "Januar 2030 had the highest running costs in this period. The largest expense was “Water pump” on the Daily (520,00 $).",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "sel": "2030-01"
+            }
+          },
+          {
+            "id": "repairFree",
+            "title": "Repair-free streak",
+            "value": 155,
+            "unit": "days",
+            "sentence": "Daily: no repairs since 10. Jan. 2030. Oil changes, rotations and washes don't count. Its longest stretch was 170 days.",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "range": "all",
+              "cars": "ins-gas"
+            }
+          },
+          {
+            "id": "winterPenalty",
+            "title": "Winter penalty",
+            "value": 33,
+            "unit": "percent",
+            "sentence": "2020 Make ins-ev uses 33 % more kWh per mile in Dez, Jan, Feb than in the rest of the year.",
+            "query": {
+              "metric": "evEfficiency",
+              "per": "month",
+              "split": "vehicle",
+              "range": "all",
+              "cars": "ins-ev"
+            }
+          },
+          {
+            "id": "costPerTrip",
+            "title": "Cost per trip",
+            "value": 5.38,
+            "unit": "money",
+            "sentence": "Your average trip is 37 mi, at 0,15 $ per mile in running costs. 21 % of trip distance was for business.",
+            "query": {
+              "metric": "costPerDistance",
+              "per": "month",
+              "split": "vehicle"
+            }
+          },
+          {
+            "id": "cheapestStation",
+            "title": "Cheapest station",
+            "value": 3.32,
+            "unit": "moneyPerVolume",
+            "sentence": "Costco averaged 3,32 $ per gallon of Regular over 6 fill-ups, 0,27 $ less than your other stations.",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "fuelType"
+            }
+          }
+        ]
+      }
+    },
+    "past": {
+      "status": 200,
+      "body": {
+        "success": true,
+        "data": [
+          {
+            "id": "recordMonth",
+            "title": "Record month",
+            "value": 318.25,
+            "unit": "money",
+            "sentence": "March 2029 had the highest running costs in this period. The largest expense was maintenance on the Daily ($210.00).",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "sel": "2029-03"
+            }
+          },
+          {
+            "id": "winterPenalty",
+            "title": "Winter penalty",
+            "value": 33,
+            "unit": "percent",
+            "sentence": "2020 Make ins-ev uses 33% more kWh per mile in Dec, Jan, Feb than in the rest of the year.",
+            "query": {
+              "metric": "evEfficiency",
+              "per": "month",
+              "split": "vehicle",
+              "range": "all",
+              "cars": "ins-ev"
+            }
+          }
+        ]
+      }
+    },
+    "empty": {
+      "status": 200,
+      "body": {
+        "success": true,
+        "data": []
+      }
+    }
+  },
+  "postgres": {
+    "year": {
+      "status": 200,
+      "body": {
+        "success": true,
+        "data": [
+          {
+            "id": "recordMonth",
+            "title": "Record month",
+            "value": 633.78,
+            "unit": "money",
+            "sentence": "January 2030 had the highest running costs in this period. The largest expense was “Water pump” on the Daily ($520.00).",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "sel": "2030-01"
+            }
+          },
+          {
+            "id": "repairFree",
+            "title": "Repair-free streak",
+            "value": 155,
+            "unit": "days",
+            "sentence": "Daily: no repairs since Jan 10, 2030. Oil changes, rotations and washes don't count. Its longest stretch was 170 days.",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "range": "all",
+              "cars": "ins-gas"
+            }
+          },
+          {
+            "id": "winterPenalty",
+            "title": "Winter penalty",
+            "value": 33,
+            "unit": "percent",
+            "sentence": "2020 Make ins-ev uses 33% more kWh per mile in Dec, Jan, Feb than in the rest of the year.",
+            "query": {
+              "metric": "evEfficiency",
+              "per": "month",
+              "split": "vehicle",
+              "range": "all",
+              "cars": "ins-ev"
+            }
+          },
+          {
+            "id": "costPerTrip",
+            "title": "Cost per trip",
+            "value": 5.38,
+            "unit": "money",
+            "sentence": "Your average trip is 37 mi, at $0.15 per mile in running costs. 21% of trip distance was for business.",
+            "query": {
+              "metric": "costPerDistance",
+              "per": "month",
+              "split": "vehicle"
+            }
+          },
+          {
+            "id": "cheapestStation",
+            "title": "Cheapest station",
+            "value": 3.32,
+            "unit": "moneyPerVolume",
+            "sentence": "Costco averaged $3.32 per gallon of Regular over 6 fill-ups, $0.27 less than your other stations.",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "fuelType"
+            }
+          }
+        ]
+      }
+    },
+    "all time": {
+      "status": 200,
+      "body": {
+        "success": true,
+        "data": [
+          {
+            "id": "recordMonth",
+            "title": "Record month",
+            "value": 633.78,
+            "unit": "money",
+            "sentence": "January 2030 had the highest running costs in this period. The largest expense was “Water pump” on the Daily ($520.00).",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "sel": "2030-01"
+            }
+          },
+          {
+            "id": "repairFree",
+            "title": "Repair-free streak",
+            "value": 155,
+            "unit": "days",
+            "sentence": "Daily: no repairs since Jan 10, 2030. Oil changes, rotations and washes don't count. Its longest stretch was 170 days.",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "range": "all",
+              "cars": "ins-gas"
+            }
+          },
+          {
+            "id": "winterPenalty",
+            "title": "Winter penalty",
+            "value": 33,
+            "unit": "percent",
+            "sentence": "2020 Make ins-ev uses 33% more kWh per mile in Dec, Jan, Feb than in the rest of the year.",
+            "query": {
+              "metric": "evEfficiency",
+              "per": "month",
+              "split": "vehicle",
+              "range": "all",
+              "cars": "ins-ev"
+            }
+          },
+          {
+            "id": "costPerTrip",
+            "title": "Cost per trip",
+            "value": 3.47,
+            "unit": "money",
+            "sentence": "Your average trip is 37 mi, at $0.09 per mile in running costs. 21% of trip distance was for business.",
+            "query": {
+              "metric": "costPerDistance",
+              "per": "month",
+              "split": "vehicle"
+            }
+          },
+          {
+            "id": "cheapestStation",
+            "title": "Cheapest station",
+            "value": 3.32,
+            "unit": "moneyPerVolume",
+            "sentence": "Costco averaged $3.32 per gallon of Regular over 8 fill-ups, $0.26 less than your other stations.",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "fuelType"
+            }
+          }
+        ]
+      }
+    },
+    "picked": {
+      "status": 200,
+      "body": {
+        "success": true,
+        "data": [
+          {
+            "id": "recordMonth",
+            "title": "Record month",
+            "value": 2235,
+            "unit": "money",
+            "sentence": "January 2030 had the highest running costs in this period. The largest expense was “Water pump” on the 2020 Make ins-old ($1,560.00).",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "sel": "2030-01"
+            }
+          },
+          {
+            "id": "repairFree",
+            "title": "Repair-free streak",
+            "value": 155,
+            "unit": "days",
+            "sentence": "Daily: no repairs since Jan 10, 2030. Oil changes, rotations and washes don't count. Its longest stretch was 170 days.",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "range": "all",
+              "cars": "ins-gas"
+            }
+          },
+          {
+            "id": "costPerTrip",
+            "title": "Cost per trip",
+            "value": 82.46,
+            "unit": "money",
+            "sentence": "Your average trip is 209 mi, at $0.39 per mile in running costs. 2% of trip distance was for business.",
+            "query": {
+              "metric": "costPerDistance",
+              "per": "month",
+              "split": "vehicle"
+            }
+          },
+          {
+            "id": "cheapestStation",
+            "title": "Cheapest station",
+            "value": 3.32,
+            "unit": "moneyPerVolume",
+            "sentence": "Costco averaged $3.32 per gallon of Regular over 6 fill-ups, $0.23 less than your other stations.",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "fuelType"
+            }
+          }
+        ]
+      }
+    },
+    "electric only": {
+      "status": 200,
+      "body": {
+        "success": true,
+        "data": [
+          {
+            "id": "recordMonth",
+            "title": "Record month",
+            "value": 19.68,
+            "unit": "money",
+            "sentence": "December 2027 had the highest running costs in this period. The largest expense was fuel ($9.84).",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "sel": "2027-12"
+            }
+          },
+          {
+            "id": "winterPenalty",
+            "title": "Winter penalty",
+            "value": 33,
+            "unit": "percent",
+            "sentence": "2020 Make ins-ev uses 33% more kWh per mile in Dec, Jan, Feb than in the rest of the year.",
+            "query": {
+              "metric": "evEfficiency",
+              "per": "month",
+              "split": "vehicle",
+              "range": "all",
+              "cars": "ins-ev"
+            }
+          },
+          {
+            "id": "costPerTrip",
+            "title": "Cost per trip",
+            "value": 5.1,
+            "unit": "money",
+            "sentence": "Your average trip is 37 mi, at $0.14 per mile in running costs. 33% of trip distance was for business.",
+            "query": {
+              "metric": "costPerDistance",
+              "per": "month",
+              "split": "vehicle"
+            }
+          }
+        ]
+      }
+    },
+    "south": {
+      "status": 200,
+      "body": {
+        "success": true,
+        "data": [
+          {
+            "id": "recordMonth",
+            "title": "Record month",
+            "value": 633.78,
+            "unit": "money",
+            "sentence": "January 2030 had the highest running costs in this period. The largest expense was “Water pump” on the Daily ($520.00).",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "sel": "2030-01"
+            }
+          },
+          {
+            "id": "repairFree",
+            "title": "Repair-free streak",
+            "value": 155,
+            "unit": "days",
+            "sentence": "Daily: no repairs since Jan 11, 2030. Oil changes, rotations and washes don't count. Its longest stretch was 170 days.",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "range": "all",
+              "cars": "ins-gas"
+            }
+          },
+          {
+            "id": "costPerTrip",
+            "title": "Cost per trip",
+            "value": 3.47,
+            "unit": "money",
+            "sentence": "Your average trip is 37 mi, at $0.09 per mile in running costs. 21% of trip distance was for business.",
+            "query": {
+              "metric": "costPerDistance",
+              "per": "month",
+              "split": "vehicle"
+            }
+          },
+          {
+            "id": "cheapestStation",
+            "title": "Cheapest station",
+            "value": 3.32,
+            "unit": "moneyPerVolume",
+            "sentence": "Costco averaged $3.32 per gallon of Regular over 8 fill-ups, $0.26 less than your other stations.",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "fuelType"
+            }
+          }
+        ]
+      }
+    },
+    "german": {
+      "status": 200,
+      "body": {
+        "success": true,
+        "data": [
+          {
+            "id": "recordMonth",
+            "title": "Record month",
+            "value": 633.78,
+            "unit": "money",
+            "sentence": "Januar 2030 had the highest running costs in this period. The largest expense was “Water pump” on the Daily (520,00 $).",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "sel": "2030-01"
+            }
+          },
+          {
+            "id": "repairFree",
+            "title": "Repair-free streak",
+            "value": 155,
+            "unit": "days",
+            "sentence": "Daily: no repairs since 10. Jan. 2030. Oil changes, rotations and washes don't count. Its longest stretch was 170 days.",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "range": "all",
+              "cars": "ins-gas"
+            }
+          },
+          {
+            "id": "winterPenalty",
+            "title": "Winter penalty",
+            "value": 33,
+            "unit": "percent",
+            "sentence": "2020 Make ins-ev uses 33 % more kWh per mile in Dez, Jan, Feb than in the rest of the year.",
+            "query": {
+              "metric": "evEfficiency",
+              "per": "month",
+              "split": "vehicle",
+              "range": "all",
+              "cars": "ins-ev"
+            }
+          },
+          {
+            "id": "costPerTrip",
+            "title": "Cost per trip",
+            "value": 5.38,
+            "unit": "money",
+            "sentence": "Your average trip is 37 mi, at 0,15 $ per mile in running costs. 21 % of trip distance was for business.",
+            "query": {
+              "metric": "costPerDistance",
+              "per": "month",
+              "split": "vehicle"
+            }
+          },
+          {
+            "id": "cheapestStation",
+            "title": "Cheapest station",
+            "value": 3.32,
+            "unit": "moneyPerVolume",
+            "sentence": "Costco averaged 3,32 $ per gallon of Regular over 6 fill-ups, 0,27 $ less than your other stations.",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "fuelType"
+            }
+          }
+        ]
+      }
+    },
+    "past": {
+      "status": 200,
+      "body": {
+        "success": true,
+        "data": [
+          {
+            "id": "recordMonth",
+            "title": "Record month",
+            "value": 318.25,
+            "unit": "money",
+            "sentence": "March 2029 had the highest running costs in this period. The largest expense was maintenance on the Daily ($210.00).",
+            "query": {
+              "metric": "cost",
+              "per": "month",
+              "split": "category",
+              "sel": "2029-03"
+            }
+          },
+          {
+            "id": "winterPenalty",
+            "title": "Winter penalty",
+            "value": 33,
+            "unit": "percent",
+            "sentence": "2020 Make ins-ev uses 33% more kWh per mile in Dec, Jan, Feb than in the rest of the year.",
+            "query": {
+              "metric": "evEfficiency",
+              "per": "month",
+              "split": "vehicle",
+              "range": "all",
+              "cars": "ins-ev"
+            }
+          }
+        ]
+      }
+    },
+    "empty": {
+      "status": 200,
+      "body": {
+        "success": true,
+        "data": []
+      }
+    }
+  }
+}
