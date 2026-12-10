@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { repos } from '../../../app-context';
 import {
   createTestApp,
   type DataEnvelope,
@@ -162,6 +163,31 @@ describe('reminder POST with a client id', () => {
     expect(again.data).toEqual(first.data);
     expect(again.data.reminder.userId).toBeUndefined();
     expect(again.data.reminder.expenseAmount).toBe(42.5);
+  });
+
+  test('a resend is shown at the currency in use when it is answered', async () => {
+    const vehicleId = await seedVehicle(ctx);
+    const body = { ...reminder([vehicleId], 'phone-1'), ...financial, expenseAmount: 1200 };
+    const first = await post(body);
+    const findReplay = repos().reminders.findReplay.bind(repos().reminders);
+    const switchCurrency = spyOn(repos().reminders, 'findReplay').mockImplementation(
+      async (...args) => {
+        await ctx.authed('PUT', '/api/v1/settings', { currencyUnit: 'JPY' });
+        return findReplay(...args);
+      }
+    );
+    try {
+      const again = await ctx.authed('POST', '/api/v1/reminders', body);
+      const shown = await json<DataEnvelope<{ reminder: { expenseAmount: number } }>>(again);
+      const list = await ctx.authed('GET', '/api/v1/reminders');
+      const [stored] = (await json<DataEnvelope<{ reminder: { expenseAmount: number } }[]>>(list))
+        .data;
+      expect(again.status).toBe(201);
+      expect(first.body.data.reminder.id).toBeTruthy();
+      expect(shown.data.reminder.expenseAmount).toBe(stored?.reminder.expenseAmount as number);
+    } finally {
+      switchCurrency.mockRestore();
+    }
   });
 
   test('a resend is not logged as an error', async () => {
