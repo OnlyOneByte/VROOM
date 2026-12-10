@@ -78,6 +78,7 @@ interface SyncResult {
 	signedOut?: boolean;
 	readingsUnsent?: boolean;
 	remindersUnsent?: boolean;
+	vehiclesUnsent?: boolean;
 }
 
 const AMOUNT_EPSILON = 0.005;
@@ -186,10 +187,12 @@ function hasRetryableWork(): boolean {
 
 let queuedReadings = 0;
 let queuedReminders = 0;
-const queuedRows = () => queuedReadings + queuedReminders;
+let queuedVehicleEdits = 0;
+const queuedRows = () => queuedReadings + queuedReminders + queuedVehicleEdits;
 
 export const readingsKey = (owner: string) => `odometer:${owner}`;
 export const remindersKey = (owner: string) => `reminders:${owner}`;
+export const vehiclesKey = (owner: string) => `vehicles:${owner}`;
 
 export function noteQueuedReadings(count: number): void {
 	queuedReadings = count;
@@ -197,6 +200,10 @@ export function noteQueuedReadings(count: number): void {
 
 export function noteQueuedReminders(count: number): void {
 	queuedReminders = count;
+}
+
+export function noteQueuedVehicleEdits(count: number): void {
+	queuedVehicleEdits = count;
 }
 
 class SyncManager {
@@ -232,10 +239,14 @@ class SyncManager {
 			if (queuedReminders > 0 && !(await (await import('./reminder-outbox')).sendReminders())) {
 				result.remindersUnsent = true;
 			}
+			if (queuedVehicleEdits > 0 && !(await (await import('./vehicle-outbox')).sendVehicleEdits())) {
+				result.vehiclesUnsent = true;
+			}
 			result.success =
 				result.failed === 0 &&
 				!result.readingsUnsent &&
 				!result.remindersUnsent &&
+				!result.vehiclesUnsent &&
 				result.conflicts.length === 0;
 
 			await clearSyncedExpenses();
@@ -631,6 +642,7 @@ class SyncManager {
 			if (owner) {
 				count(readingsKey(owner), noteQueuedReadings);
 				count(remindersKey(owner), noteQueuedReminders);
+				count(vehiclesKey(owner), noteQueuedVehicleEdits);
 			}
 		};
 		checkPending();

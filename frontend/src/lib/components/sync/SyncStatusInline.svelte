@@ -115,6 +115,9 @@
 			if (result.remindersUnsent) {
 				appStore.showError("Reminder changes couldn't sync. VROOM will retry.");
 			}
+			if (result.vehiclesUnsent) {
+				appStore.showError("Vehicle changes couldn't sync. VROOM will retry.");
+			}
 			if (result.needsAttention > 0) {
 				appStore.showWarning(
 					`${plural(result.needsAttention, 'expense')} need${result.needsAttention === 1 ? 's' : ''} attention — open expenses to fix ${result.needsAttention === 1 ? 'it' : 'them'}`
