@@ -7,7 +7,7 @@
 	<meta name="description" content="VROOM privacy policy — how we handle your data." />
 </svelte:head>
 
-<LegalPage title="Privacy Policy" updated="November 2026">
+<LegalPage title="Privacy Policy" updated="December 2026">
 	<section class="space-y-3 border-t pt-5">
 		<h2 class="text-base font-semibold">Overview</h2>
 		<p>
@@ -162,6 +162,12 @@
 		<p>
 			Your browser also keeps some data on your device, such as your theme, your account details for
 			faster loading, and entries you make while offline until they can be sent.
+		</p>
+		<p>
+			So you can use the app offline, your browser also saves a copy of your data and the app's pages
+			on this device (in IndexedDB and the browser cache). Signing out always removes this copy. If
+			some entries have not been sent yet, you choose whether to keep them on the device or remove
+			them too. You can also remove it at any time with "Remove this device's data" in Settings.
 		</p>
 	</section>
 
