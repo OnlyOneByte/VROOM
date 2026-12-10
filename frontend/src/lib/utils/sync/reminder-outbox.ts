@@ -69,8 +69,12 @@ export async function queueReminder(
 	let deleting = false;
 	try {
 		await reminders(owner, rows => {
-			const fresh = { ...change, clientId: change.clientId ?? crypto.randomUUID() } as QueuedReminder;
-			if (fresh.kind === 'create') return [...rows.filter(row => row.clientId !== fresh.clientId), fresh];
+			const fresh = {
+				...change,
+				clientId: change.clientId ?? crypto.randomUUID()
+			} as QueuedReminder;
+			if (fresh.kind === 'create')
+				return [...rows.filter(row => row.clientId !== fresh.clientId), fresh];
 			const same = (row: QueuedReminder) =>
 				row.kind !== 'create' && row.reminderId === fresh.reminderId;
 			const earlier = rows.find(same);
@@ -156,7 +160,8 @@ async function send(row: QueuedReminder): Promise<string | undefined> {
 }
 
 const isGone = (error: unknown) => error instanceof ApiError && error.statusCode === 404;
-const isChanged = (error: unknown) => error instanceof ApiError && error.code === 'REMINDER_CHANGED';
+const isChanged = (error: unknown) =>
+	error instanceof ApiError && error.code === 'REMINDER_CHANGED';
 
 async function appliedAnyway(
 	row: QueuedReminder,

@@ -47,9 +47,7 @@ export async function clearOfflineQueue(owner: string): Promise<void> {
 		...photos.map(deletePendingPhotos),
 		hasTripQueueDb() ? tripQueueStore(owner).update(() => null) : undefined,
 		hasOutboxDb() ? readingsOutbox().then(outbox => outbox.clearQueuedReadings(owner)) : undefined,
-		hasOutboxDb()
-			? remindersOutbox().then(outbox => outbox.clearQueuedReminders(owner))
-			: undefined
+		hasOutboxDb() ? remindersOutbox().then(outbox => outbox.clearQueuedReminders(owner)) : undefined
 	]);
 }
 

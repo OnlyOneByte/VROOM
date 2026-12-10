@@ -47,7 +47,9 @@ const existing = {
 } as unknown as ReminderWithVehicles;
 
 function renderForm(reminder: ReminderWithVehicles | null = null) {
-	render(ReminderForm, { props: { reminder, vehicles: [makeVehicle('v1')], returnTo: '/reminders' } });
+	render(ReminderForm, {
+		props: { reminder, vehicles: [makeVehicle('v1')], returnTo: '/reminders' }
+	});
 }
 
 async function submitNew() {
