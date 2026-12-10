@@ -416,6 +416,39 @@ describe('odometer edits and deletes saved on this device', () => {
 		expect(await outbox.loadQueuedChanges('user-a')).toHaveLength(1);
 	});
 
+	it('an edit whose reading was deleted after a conflict is dropped with a notice saying so', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReadingChange('user-a', change('update', 45500));
+		update.mockRejectedValueOnce(
+			new ApiError('This reading was changed elsewhere.', 409, undefined, 'ODOMETER_CHANGED')
+		);
+		getEntry.mockRejectedValueOnce(new ApiError('Odometer entry not found', 404));
+		notify.mockClear();
+
+		expect(await outbox.sendReadings()).toBe(true);
+
+		expect(notify).toHaveBeenCalledWith(
+			expect.objectContaining({
+				message: expect.stringMatching(/^Your change to the odometer reading of 45,500 from /),
+				description: 'It was deleted elsewhere.'
+			})
+		);
+		expect(await outbox.loadQueuedChanges('user-a')).toEqual([]);
+	});
+
+	it('an edit of a reading deleted elsewhere is dropped with a notice saying so', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReadingChange('user-a', change('update', 45500));
+		update.mockRejectedValueOnce(new ApiError('Odometer entry not found', 404));
+		notify.mockClear();
+
+		await outbox.sendReadings();
+
+		expect(notify).toHaveBeenCalledWith(
+			expect.objectContaining({ description: 'It was deleted elsewhere.' })
+		);
+	});
+
 	it('a reading already deleted elsewhere counts as deleted, with no notice', async () => {
 		const { outbox, notify, ApiError } = await signIn('user-a');
 		await outbox.queueReadingChange('user-a', change('delete'));
