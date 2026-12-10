@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import type { Vehicle } from '#lib/types/index.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
-import { NetworkError } from '#lib/utils/error-handling.ts';
+import { ApiError, NetworkError } from '#lib/utils/error-handling.ts';
 
 const {
 	getVehicle,
@@ -250,5 +250,16 @@ describe('VehicleForm edits without a connection', () => {
 
 		await waitFor(() => expect(forgetQueued).toHaveBeenCalledWith('user-a', 'c1'));
 		expect(updateVehicle.mock.calls[0]?.[1]).toMatchObject({ licensePlate: 'OLD-1' });
+	});
+
+	test('online, a save that fails keeps the device edit it showed', async () => {
+		updateVehicle.mockRejectedValue(new ApiError('Server error', 500));
+		loadQueued.mockResolvedValue(queuedPlate(EXISTING.updatedAt!));
+		await openAndRename('Daily');
+		await save();
+
+		await waitFor(() => expect(updateVehicle).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(messages().some(m => m.startsWith("Couldn't update"))).toBe(true));
+		expect(forgetQueued).not.toHaveBeenCalled();
 	});
 });
