@@ -76,6 +76,7 @@ interface SyncResult {
 	errors: string[];
 	signedOut?: boolean;
 	readingsUnsent?: boolean;
+	remindersUnsent?: boolean;
 }
 
 const AMOUNT_EPSILON = 0.005;
@@ -171,15 +172,22 @@ function sendableChanges(skipConflicted = true): OfflineExpenseChange[] {
 }
 
 function hasRetryableWork(): boolean {
-	return retryableExpenses().length > 0 || sendableChanges().length > 0 || queuedReadings > 0;
+	return retryableExpenses().length > 0 || sendableChanges().length > 0 || queuedRows() > 0;
 }
 
 let queuedReadings = 0;
+let queuedReminders = 0;
+const queuedRows = () => queuedReadings + queuedReminders;
 
 export const readingsKey = (owner: string) => `odometer:${owner}`;
+export const remindersKey = (owner: string) => `reminders:${owner}`;
 
 export function noteQueuedReadings(count: number): void {
 	queuedReadings = count;
+}
+
+export function noteQueuedReminders(count: number): void {
+	queuedReminders = count;
 }
 
 class SyncManager {
@@ -211,8 +219,14 @@ class SyncManager {
 			if (queuedReadings > 0 && !(await (await import('./odometer-outbox')).sendReadings())) {
 				result.readingsUnsent = true;
 			}
+			if (queuedReminders > 0 && !(await (await import('./reminder-outbox')).sendReminders())) {
+				result.remindersUnsent = true;
+			}
 			result.success =
-				result.failed === 0 && !result.readingsUnsent && result.conflicts.length === 0;
+				result.failed === 0 &&
+				!result.readingsUnsent &&
+				!result.remindersUnsent &&
+				result.conflicts.length === 0;
 
 			await clearSyncedExpenses();
 
@@ -559,20 +573,23 @@ class SyncManager {
 
 		const startIfPending = () => {
 			const pending =
-				getPendingExpenses().length > 0 || sendableChanges(false).length > 0 || queuedReadings > 0;
+				getPendingExpenses().length > 0 || sendableChanges(false).length > 0 || queuedRows() > 0;
 			if (onlineStatus.current && pending) this.restartAutoSync();
 		};
+		const count = (key: string, note: (rows: number) => void) =>
+			void updateOutbox(key, () => null).then(
+				rows => {
+					note(rows.length);
+					startIfPending();
+				},
+				() => undefined
+			);
 		const checkPending = () => {
 			const owner = currentOfflineQueueOwner();
 			startIfPending();
 			if (owner) {
-				void updateOutbox(readingsKey(owner), () => null).then(
-					rows => {
-						queuedReadings = rows.length;
-						startIfPending();
-					},
-					() => undefined
-				);
+				count(readingsKey(owner), noteQueuedReadings);
+				count(remindersKey(owner), noteQueuedReminders);
 			}
 		};
 		checkPending();

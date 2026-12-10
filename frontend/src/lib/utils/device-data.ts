@@ -15,6 +15,7 @@ import { nextStep } from '#lib/active-trip/trip-queue.ts';
 import { hasOutboxDb } from '#lib/utils/offline-outbox-db.ts';
 
 const readingsOutbox = () => import('#lib/utils/sync/odometer-outbox.ts');
+const remindersOutbox = () => import('#lib/utils/sync/reminder-outbox.ts');
 
 export const PAGE_CACHE = 'vroom-pages';
 
@@ -34,7 +35,10 @@ export async function countUnsyncedItems(owner: string | null): Promise<number> 
 	const readings = hasOutboxDb()
 		? (await (await readingsOutbox()).loadQueuedReadings(owner)).length
 		: 0;
-	return queued + readings + ((await hasUnsentTrip(owner)) ? 1 : 0);
+	const reminders = hasOutboxDb()
+		? (await (await remindersOutbox()).loadQueuedReminders(owner)).length
+		: 0;
+	return queued + readings + reminders + ((await hasUnsentTrip(owner)) ? 1 : 0);
 }
 
 export async function clearOfflineQueue(owner: string): Promise<void> {
@@ -42,7 +46,8 @@ export async function clearOfflineQueue(owner: string): Promise<void> {
 	await Promise.allSettled([
 		...photos.map(deletePendingPhotos),
 		hasTripQueueDb() ? tripQueueStore(owner).update(() => null) : undefined,
-		hasOutboxDb() ? readingsOutbox().then(outbox => outbox.clearQueuedReadings(owner)) : undefined
+		hasOutboxDb() ? readingsOutbox().then(outbox => outbox.clearQueuedReadings(owner)) : undefined,
+		hasOutboxDb() ? remindersOutbox().then(outbox => outbox.clearQueuedReminders(owner)) : undefined
 	]);
 }
 

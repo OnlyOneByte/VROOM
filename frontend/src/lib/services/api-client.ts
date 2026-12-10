@@ -81,6 +81,7 @@ interface ApiOptions {
 	body?: unknown;
 	signal?: AbortSignal;
 	keepalive?: boolean;
+	fresh?: boolean;
 }
 
 function toFetchBody(body: unknown): globalThis.BodyInit | undefined {
@@ -208,7 +209,7 @@ async function read(url: string, options: ApiOptions): Promise<ReadResult> {
 		response = await fetchOrThrow(url, options);
 	} catch (error) {
 		const saved =
-			cacheable && cachedReads.shown && error instanceof NetworkError
+			cacheable && !options.fresh && cachedReads.shown && error instanceof NetworkError
 				? await readCache()
 						.then(cache => cache.savedRead(owner.id, url))
 						.catch(() => undefined)
