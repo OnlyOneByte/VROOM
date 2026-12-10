@@ -261,6 +261,7 @@ src/api/reminders/__tests__/service-on-due-day.test.ts
 src/api/reminders/__tests__/shared-reminder-detail.test.ts
 src/api/reminders/__tests__/shared-reminder-read.test.ts
 src/api/reminders/__tests__/shared-reminder-write.test.ts
+src/api/reminders/__tests__/stale-write.test.ts
 src/api/reminders/__tests__/trigger-bad-interval-unit.test.ts
 src/api/reminders/__tests__/trigger-concurrent.test.ts
 src/api/reminders/__tests__/trigger-due-today.test.ts
@@ -401,6 +402,7 @@ src/api/vehicles/__tests__/catalog-model-id-http.test.ts
 src/api/vehicles/__tests__/delete-vehicle-split-group.test.ts
 src/api/vehicles/__tests__/shared-fleet-list.test.ts
 src/api/vehicles/__tests__/shared-list-financial-flag.test.ts
+src/api/vehicles/__tests__/stale-write.test.ts
 src/api/vehicles/__tests__/unit-change-confirm.test.ts
 src/api/vehicles/__tests__/vehicle-archive-http.test.ts
 src/api/vehicles/__tests__/vehicle-delete-cascade.test.ts
