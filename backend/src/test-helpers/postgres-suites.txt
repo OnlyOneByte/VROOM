@@ -271,6 +271,7 @@ src/api/reminders/__tests__/trigger-mileage.test.ts
 src/api/reminders/__tests__/trigger-nonprogress-frequency.test.ts
 src/api/reminders/__tests__/trigger-one-statement-parity.test.ts
 src/api/reminders/__tests__/trigger-push-hook.test.ts
+src/api/reminders/__tests__/trigger-recipients-preread.test.ts
 src/api/roles/__tests__/member-list-statements.test.ts
 src/api/roles/__tests__/roles-http.test.ts
 src/api/settings/__tests__/account-routes-authorize.test.ts

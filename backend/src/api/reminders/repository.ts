@@ -39,9 +39,11 @@ import {
   vehicles,
 } from '../../db/schema';
 import { DatabaseError, NotFoundError } from '../../errors';
+import type { MemberRow } from '../../permissions/grants';
 import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
 import { ownerCurrencyIs } from '../settings/repository';
+import { recipientRowsQuery } from './recipients';
 import { absoluteTotalAfterPrune, pruneVehicleFromSplitConfig } from './split-config-helpers';
 
 export interface ReminderWithVehicles {
@@ -222,7 +224,11 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
   async findTriggerable(
     userId: string,
     now: Date
-  ): Promise<{ overdue: ReminderWithVehicles[]; mileage: ReminderWithVehicles[] }> {
+  ): Promise<{
+    overdue: ReminderWithVehicles[];
+    mileage: ReminderWithVehicles[];
+    memberRows: MemberRow[];
+  }> {
     const overdue = and(
       eq(reminders.userId, userId),
       eq(reminders.isActive, true),
@@ -231,14 +237,31 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     ) as SQL;
     const mileage = mileageTracking(userId) as SQL;
     const flag = (condition: SQL) => sql<number>`case when ${condition} then 1 else 0 end`;
+    const overdueCars = sql`(select ${reminderVehicles.vehicleId} from ${reminderVehicles} where ${reminderVehicles.reminderId} in (select ${reminders.id} from ${reminders} where ${overdue}))`;
+    const memberRows = recipientRowsQuery(userId, overdueCars);
+    const tuple = sql`m.k, m.a, m.b, m.c, m.d, m.e`;
+    const access = sql<unknown>`(select ${
+      ACTIVE_DIALECT === 'pg'
+        ? sql`coalesce(json_agg(json_build_array(${tuple})), '[]')`
+        : sql`json_group_array(json_array(${tuple}))`
+    } from (${memberRows}) m)`;
     try {
       const rows = await this.db
-        .select({ ...withVehicles, overdue: flag(overdue), mileage: flag(mileage) })
+        .select({ ...withVehicles, overdue: flag(overdue), mileage: flag(mileage), access })
         .from(reminders)
         .where(or(overdue, mileage));
+      const tuples = rawJsonValue<Array<Array<string | null>>>(rows[0]?.access) ?? [];
       return {
         overdue: linked(rows.filter((row) => Number(row.overdue) === 1)),
         mileage: linked(rows.filter((row) => Number(row.mileage) === 1)),
+        memberRows: tuples.map(([k, a, b, c, d, e]) => ({
+          k: String(k),
+          a: a ?? null,
+          b: b ?? null,
+          c: c ?? null,
+          d: d ?? null,
+          e: e ?? null,
+        })),
       };
     } catch (error) {
       logger.error('Failed to find overdue reminders', {
