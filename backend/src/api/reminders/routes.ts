@@ -4,7 +4,7 @@ import { repos } from '../../app-context';
 import { CONFIG } from '../../config';
 import type { NewReminder, Reminder } from '../../db/schema';
 import type { SplitConfig } from '../../db/types';
-import { NotFoundError, ValidationError } from '../../errors';
+import { NotFoundError, ReminderChangedError, ValidationError } from '../../errors';
 import { changeTracker, rateLimiter, requireAuth } from '../../middleware';
 import {
   authorize,
@@ -39,6 +39,7 @@ import {
 } from '../../utils/vehicle-access';
 import { memberView, withoutOwnerIds, withoutSplitTotals } from '../drivers/attribution';
 import { expenseSplitService } from '../expenses/split-service';
+import { expectedUpdatedAtSchema } from '../expenses/validation';
 import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
 import { withMileageDue } from './mileage-due';
 import { recurringCostSummary } from './reminder-cost';
@@ -58,6 +59,12 @@ import {
 } from './validation';
 
 const routes = new Hono();
+
+function assertReminderUnchanged(existing: Reminder, expected: Date | undefined): void {
+  if (expected && expected.getTime() !== existing.updatedAt?.getTime()) {
+    throw new ReminderChangedError(existing.updatedAt);
+  }
+}
 
 async function resolveMileageFields(
   data: {
@@ -573,9 +580,11 @@ routes.put(
     if (!existing) throw new NotFoundError('Reminder');
     const { ownerId } = await requireExistingReminderWrite(c, existing);
     await assertMayWriteReminder(c, existing);
+    const { expectedUpdatedAt, ...edits } = c.req.valid('json');
+    assertReminderUnchanged(existing.reminder, expectedUpdatedAt);
     const scale = await repos().preferences.moneyScale(ownerId);
     const partialUpdate = reminderFromApi(
-      keepStoredDatesOnSameDay(c.req.valid('json'), existing.reminder),
+      keepStoredDatesOnSameDay(edits, existing.reminder),
       scale
     );
 
@@ -634,7 +643,10 @@ routes.put(
     );
 
     const result = await repos().preferences.writeAtScale(ownerId, scale, () =>
-      repos().reminders.updateWithVehicles(id, ownerId, updateFields, mergedVehicleIds)
+      repos().reminders.updateWithVehicles(id, ownerId, updateFields, mergedVehicleIds, {
+        seen: existing.reminder.updatedAt,
+        expected: expectedUpdatedAt,
+      })
     );
 
     return c.json({
@@ -650,19 +662,22 @@ routes.put(
 routes.delete(
   '/:id',
   zValidator('param', commonSchemas.idParam),
+  zValidator('query', z.object({ expectedUpdatedAt: expectedUpdatedAtSchema })),
   authorize(fromReminderDeletable),
   async (c) => {
     const { id } = c.req.valid('param');
+    const { expectedUpdatedAt } = c.req.valid('query');
 
     const existing = await repos().reminders.findByIdWithVehicles(id);
     if (!existing) throw new NotFoundError('Reminder');
     const { ownerId } = await requireExistingReminderWrite(c, existing);
     await assertMayWriteReminder(c, existing);
+    assertReminderUnchanged(existing.reminder, expectedUpdatedAt);
 
     // clearSource must run before the delete: a dangling sourceId fails backup validation on restore.
     await repos().expenses.clearSource('reminder', id, ownerId);
 
-    await repos().reminders.deleteOwned(id, ownerId);
+    await repos().reminders.deleteOwned(id, ownerId, expectedUpdatedAt);
     return c.json({ success: true, message: 'Reminder deleted successfully' });
   }
 );

@@ -14,7 +14,7 @@ import {
   vehicles,
 } from '../../db/schema';
 import type { SplitConfig } from '../../db/types';
-import { DatabaseError, NotFoundError } from '../../errors';
+import { DatabaseError, NotFoundError, VehicleChangedError } from '../../errors';
 import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
 import { ownedVehiclesScope } from '../../utils/vehicle-access';
@@ -164,6 +164,30 @@ export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
       )
       .returning();
     return rows[0] ?? null;
+  }
+
+  async updateChecked(
+    id: string,
+    data: Partial<NewVehicle>,
+    version: { seen: Date | null; expected?: Date | undefined }
+  ): Promise<Vehicle> {
+    const [updated] = await this.db
+      .update(vehicles)
+      .set({ ...data, updatedAt: nextUpdatedAt([version.seen]) })
+      .where(
+        and(
+          eq(vehicles.id, id),
+          version.expected ? eq(vehicles.updatedAt, version.expected) : undefined
+        )
+      )
+      .returning();
+    if (updated) return updated;
+    const [now] = await this.db
+      .select({ updatedAt: vehicles.updatedAt })
+      .from(vehicles)
+      .where(eq(vehicles.id, id));
+    if (!now) throw new NotFoundError('Vehicle');
+    throw new VehicleChangedError(now.updatedAt);
   }
 
   async unarchive(vehicleId: string, ownerId: string): Promise<Vehicle | null> {

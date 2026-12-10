@@ -107,6 +107,40 @@ export class OdometerChangedError extends AppError {
   }
 }
 
+export class ReminderChangedError extends AppError {
+  constructor(currentUpdatedAt: Date | null) {
+    super(
+      'This reminder was changed elsewhere. Reload it, then make your change again.',
+      409,
+      true,
+      {
+        updatedAt: currentUpdatedAt?.toISOString() ?? null,
+      }
+    );
+  }
+
+  override get code(): string {
+    return 'REMINDER_CHANGED';
+  }
+}
+
+export class VehicleChangedError extends AppError {
+  constructor(currentUpdatedAt: Date | null) {
+    super(
+      'This vehicle was changed elsewhere. Reload it, then make your change again.',
+      409,
+      true,
+      {
+        updatedAt: currentUpdatedAt?.toISOString() ?? null,
+      }
+    );
+  }
+
+  override get code(): string {
+    return 'VEHICLE_CHANGED';
+  }
+}
+
 export class PayloadTooLargeError extends AppError {
   constructor(message: string) {
     super(message, 413, true);

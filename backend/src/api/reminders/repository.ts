@@ -38,10 +38,11 @@ import {
   users,
   vehicles,
 } from '../../db/schema';
-import { DatabaseError, NotFoundError } from '../../errors';
+import { DatabaseError, NotFoundError, ReminderChangedError } from '../../errors';
 import type { MemberRow } from '../../permissions/grants';
 import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
+import { nextUpdatedAt } from '../expenses/updated-at';
 import { ownerCurrencyIs } from '../settings/repository';
 import { recipientRowsQuery } from './recipients';
 import { absoluteTotalAfterPrune, pruneVehicleFromSplitConfig } from './split-config-helpers';
@@ -380,16 +381,23 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
     id: string,
     userId: string,
     data: Partial<NewReminder>,
-    vehicleIds?: string[]
+    vehicleIds?: string[],
+    version: { seen: Date | null; expected?: Date | undefined } = { seen: null }
   ): Promise<ReminderWithVehicles> {
     try {
       return await this.db.transaction(async (tx) => {
         const [reminder] = await tx
           .update(reminders)
-          .set({ ...data, updatedAt: new Date() })
-          .where(and(eq(reminders.id, id), eq(reminders.userId, userId)))
+          .set({ ...data, updatedAt: nextUpdatedAt([version.seen]) })
+          .where(
+            and(
+              eq(reminders.id, id),
+              eq(reminders.userId, userId),
+              this.unchangedSince(version.expected)
+            )
+          )
           .returning();
-        if (!reminder) throw new NotFoundError('Reminder');
+        if (!reminder) return this.throwChangedOrGone(id, userId, tx);
 
         if (vehicleIds) {
           await tx.delete(reminderVehicles).where(eq(reminderVehicles.reminderId, id));
@@ -399,7 +407,7 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
         return { reminder, vehicleIds: vehicleIds ?? (await this.getVehicleIds(tx, id)) };
       });
     } catch (error) {
-      if (error instanceof NotFoundError) throw error;
+      if (error instanceof NotFoundError || error instanceof ReminderChangedError) throw error;
       logger.error('Failed to update reminder with vehicles', {
         id,
         error: error instanceof Error ? error.message : String(error),
@@ -502,12 +510,31 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
       .where(and(eq(reminders.id, id), eq(reminders.userId, userId)));
   }
 
-  async deleteOwned(id: string, userId: string): Promise<void> {
+  async deleteOwned(id: string, userId: string, expected?: Date): Promise<void> {
     const result = await this.db
       .delete(reminders)
-      .where(and(eq(reminders.id, id), eq(reminders.userId, userId)))
+      .where(and(eq(reminders.id, id), eq(reminders.userId, userId), this.unchangedSince(expected)))
       .returning({ id: reminders.id });
-    if (result.length === 0) throw new NotFoundError('Reminder');
+    if (result.length > 0) return;
+    if (!expected) throw new NotFoundError('Reminder');
+    await this.throwChangedOrGone(id, userId);
+  }
+
+  private unchangedSince(expected: Date | undefined): SQL | undefined {
+    return expected ? eq(reminders.updatedAt, expected) : undefined;
+  }
+
+  private async throwChangedOrGone(
+    id: string,
+    userId: string,
+    db: AsyncHandle = this.db
+  ): Promise<never> {
+    const [now] = await db
+      .select({ updatedAt: reminders.updatedAt })
+      .from(reminders)
+      .where(and(eq(reminders.id, id), eq(reminders.userId, userId)));
+    if (!now) throw new NotFoundError('Reminder');
+    throw new ReminderChangedError(now.updatedAt);
   }
 
   async deactivateVehicleless(userId: string): Promise<number> {

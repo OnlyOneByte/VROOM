@@ -17,7 +17,13 @@ import {
 } from '../../db/schema';
 import { VEHICLE_KINDS, VEHICLE_TYPES } from '../../db/types';
 import type { ApiResponse } from '../../errors';
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../../errors';
+import {
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+  VehicleChangedError,
+} from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { preferencesAtCheck } from '../../middleware/auth';
 import {
@@ -66,6 +72,7 @@ import { calculateVehicleStats } from '../../utils/vehicle-stats';
 import { carShareAccess, withoutOwnerIds } from '../drivers/attribution';
 import { carShareRoutes, driverRoutes } from '../drivers/routes';
 import { nextUpdatedAtFor } from '../expenses/updated-at';
+import { expectedUpdatedAtSchema } from '../expenses/validation';
 import { withComputedBalance } from '../financing/repository';
 import { deleteStoredPhotoObjects, deleteWithPhotos } from '../photos/photo-service';
 import { reminderTriggerService } from '../reminders/trigger-service';
@@ -219,6 +226,7 @@ export const updateVehicleSchema = baseVehicleSchema
     purchasePrice: baseVehicleSchema.shape.purchasePrice.nullish(),
     purchaseDate: baseVehicleSchema.shape.purchaseDate.nullish(),
     confirmUnitChange: z.boolean().optional(),
+    expectedUpdatedAt: expectedUpdatedAtSchema,
   })
   .partial();
 
@@ -559,11 +567,14 @@ routes.put(
   authorize(vehicleParam('id')),
   async (c) => {
     const { id } = c.req.valid('param');
-    const updateData = c.req.valid('json');
+    const { expectedUpdatedAt, ...updateData } = c.req.valid('json');
 
     const existingVehicle = (await repos().vehicles.findByIds([id]))[0] ?? null;
     if (!existingVehicle) {
       throw new NotFoundError('Vehicle');
+    }
+    if (expectedUpdatedAt && expectedUpdatedAt.getTime() !== existingVehicle.updatedAt?.getTime()) {
+      throw new VehicleChangedError(existingVehicle.updatedAt);
     }
     const access = await vehicleAccess(c, id);
     if (
@@ -592,11 +603,15 @@ routes.put(
     const ownerCurrency = (await repos().preferences.currencies([ownerId]))(ownerId);
     const scale = minorUnitScale(ownerCurrency);
     const updatedVehicle = await repos().preferences.writeAtScale(ownerId, scale, () =>
-      repos().vehicles.update(id, {
-        ...vehicleFromApi(restUpdateData, scale),
-        ...(mergedUnitPreferences && { unitPreferences: mergedUnitPreferences }),
-        ...(renamedWithoutCatalogModel(existingVehicle, updateData) && { catalogModelId: null }),
-      })
+      repos().vehicles.updateChecked(
+        id,
+        {
+          ...vehicleFromApi(restUpdateData, scale),
+          ...(mergedUnitPreferences && { unitPreferences: mergedUnitPreferences }),
+          ...(renamedWithoutCatalogModel(existingVehicle, updateData) && { catalogModelId: null }),
+        },
+        { seen: existingVehicle.updatedAt, expected: expectedUpdatedAt }
+      )
     );
 
     return c.json({
