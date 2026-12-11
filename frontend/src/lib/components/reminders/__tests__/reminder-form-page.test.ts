@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { ApiError } from '#lib/utils/error-handling.ts';
+import { cachedReads } from '#lib/stores/offline.svelte.ts';
 import {
 	makeReminderWithVehicles,
 	makeVehicle
@@ -40,6 +41,27 @@ describe('ReminderFormPage', () => {
 		});
 		expect(await screen.findByRole('heading', { level: 1, name: 'Edit reminder' })).toBeTruthy();
 		expect(screen.getByLabelText('Name *')).toHaveValue(reminder.reminder.name);
+	});
+
+	test('offline, the edit form opens from what this device saved', async () => {
+		const reminder = makeReminderWithVehicles();
+		const reads: boolean[] = [];
+		list.mockImplementation(async () => {
+			reads.push(cachedReads.shown);
+			return [reminder];
+		});
+		getVehicles.mockImplementation(async () => {
+			reads.push(cachedReads.shown);
+			return [makeVehicle('v1')];
+		});
+		render(ReminderFormPage, {
+			props: { reminderId: reminder.reminder.id, returnTo: '/reminders' }
+		});
+		expect(await screen.findByRole('heading', { level: 1, name: 'Edit reminder' })).toBeTruthy();
+		expect(reads).toEqual([true, true]);
+
+		cleanup();
+		expect(cachedReads.shown).toBe(false);
 	});
 
 	test('an id that is not in the list says the reminder no longer exists', async () => {

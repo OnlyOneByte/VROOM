@@ -257,6 +257,20 @@ describe('sending reminder changes saved on this device', () => {
 		);
 	});
 
+	it("sends only the signed-in account's changes and leaves another account's alone", async () => {
+		const { outbox } = await signIn('user-a');
+		await outbox.queueReminder('user-b', { ...edit('Tyres'), reminderId: 'rem-b' });
+		await outbox.queueReminder('user-a', edit('Oil'));
+
+		await outbox.sendReminders();
+
+		expect(update).toHaveBeenCalledTimes(1);
+		expect(update).toHaveBeenCalledWith('rem-1', expect.anything(), AS);
+		expect(await outbox.loadQueuedReminders('user-b')).toEqual([
+			expect.objectContaining({ reminderId: 'rem-b' })
+		]);
+	});
+
 	it('a network failure keeps everything for the next try, with no notice', async () => {
 		const { outbox, notify } = await signIn('user-a');
 		await outbox.queueReminder('user-a', edit('Oil'));

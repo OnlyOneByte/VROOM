@@ -12,6 +12,8 @@ type SyncResultStub = {
 	conflicts: unknown[];
 	errors: string[];
 	readingsUnsent?: boolean;
+	remindersUnsent?: boolean;
+	vehiclesUnsent?: boolean;
 };
 const syncAll = vi.fn<() => Promise<SyncResultStub>>();
 vi.mock('#lib/utils/sync/sync-manager.ts', () => {
@@ -132,6 +134,20 @@ describe('SyncStatusInline — Sync now tells the user what happened', () => {
 			expect(messages()).toEqual([
 				"error: Odometer changes couldn't sync. VROOM will retry.",
 				'success: 1 expense synced'
+			])
+		);
+	});
+
+	it('names reminder and vehicle changes that are left unsent', async () => {
+		syncAll.mockResolvedValueOnce(
+			result({ success: false, remindersUnsent: true, vehiclesUnsent: true })
+		);
+		await syncNow();
+
+		await waitFor(() =>
+			expect(messages()).toEqual([
+				"error: Reminder changes couldn't sync. VROOM will retry.",
+				"error: Vehicle changes couldn't sync. VROOM will retry."
 			])
 		);
 	});
