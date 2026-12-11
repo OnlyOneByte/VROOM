@@ -7,6 +7,8 @@ import type { ReminderPayload } from '#lib/utils/reminder-form-payload.ts';
 import { buildReminderPayload } from '#lib/utils/reminder-form-payload.ts';
 import { draftFromReminder } from '#lib/utils/reminder-form-model.ts';
 import type { ReminderWithVehicles } from '#lib/types/index.ts';
+import { gotoWithQuery } from '#lib/utils/navigation.ts';
+import { resolve } from '$app/paths';
 import { classifySyncFailure } from './classify-failure';
 import { queuedFor } from './queued-for';
 
@@ -147,14 +149,14 @@ async function forget(owner: string, clientId: string): Promise<void> {
 async function dropRefused(
 	owner: string,
 	refused: QueuedReminder,
-	withSiblings: boolean
+	drops: (row: QueuedReminder) => boolean
 ): Promise<QueuedReminder> {
 	const sibling = (row: QueuedReminder) =>
-		withSiblings &&
 		refused.kind !== 'create' &&
 		row.kind !== 'create' &&
 		row.reminderId === refused.reminderId &&
-		row.expectedUpdatedAt === refused.expectedUpdatedAt;
+		row.expectedUpdatedAt === refused.expectedUpdatedAt &&
+		drops(row);
 	let latest = refused;
 	await reminders(owner, rows => {
 		latest = rows.filter(sibling).at(-1) ?? refused;
@@ -206,9 +208,9 @@ async function sendEach(
 		const outcome = await deliver(row, owner, switched);
 		if (outcome.kind === 'stop') return switched();
 		if (outcome.kind === 'refused') {
-			const dropped = await dropRefused(owner, row, unavailable(outcome));
+			const dropped = await dropRefused(owner, row, sibling => dropsWith(outcome, row, sibling));
 			if (!(outcome.gone && dropped.kind === 'delete')) {
-				announceRefusal(dropped, outcome.error, outcome.gone);
+				announceRefusal(dropped, outcome.error, outcome.gone, owner);
 			}
 			continue;
 		}
@@ -264,19 +266,33 @@ const GONE_DESCRIPTION = "It was deleted, or you can't open it any more.";
 const statusOf = (error: unknown) => (error instanceof ApiError ? error.statusCode : undefined);
 const isChanged = (error: unknown) =>
 	error instanceof ApiError && error.code === 'REMINDER_CHANGED';
-const unavailable = ({ error, gone }: { error: unknown; gone: boolean }) =>
-	gone || isChanged(error) || statusOf(error) === 403;
+function dropsWith(
+	{ error, gone }: { error: unknown; gone: boolean },
+	refused: QueuedReminder,
+	row: QueuedReminder
+): boolean {
+	if (gone || isChanged(error)) return true;
+	if (statusOf(error) !== 403) return false;
+	return !(
+		refused.kind === 'update' &&
+		row.kind === 'update' &&
+		refused.payload.vehicleIds !== undefined &&
+		row.payload.vehicleIds !== undefined &&
+		!sameIds(row.payload.vehicleIds, refused.payload.vehicleIds ?? [])
+	);
+}
 
 async function settle(row: QueuedReminder, error: unknown): Promise<Outcome> {
 	const refused = { kind: 'refused', error, gone: false } as const;
 	if (row.kind === 'create') return refused;
-	if (statusOf(error) === 404)
-		return row.kind === 'delete' ? { kind: 'sent' } : { ...refused, gone: true };
-	if (!isChanged(error)) return refused;
+	const notFound = statusOf(error) === 404;
+	if (notFound && row.kind === 'delete') return { kind: 'sent' };
+	if (!notFound && !isChanged(error)) return refused;
 	const current = (await reminderApi.list(undefined, { fresh: true })).find(
 		item => item.reminder.id === row.reminderId
 	);
 	if (!current) return row.kind === 'delete' ? { kind: 'sent' } : { ...refused, gone: true };
+	if (notFound) return refused;
 	const now = comparable(current);
 	if (row.kind === 'update' && landed(row, now)) return { kind: 'sent', saved: current };
 	const keys = Object.keys(row.kind === 'update' ? row.payload : editable(current));
@@ -310,7 +326,12 @@ function sameIds(a: string[], b: string[]): boolean {
 	return a.length === b.length && a.every(id => b.includes(id));
 }
 
-function announceRefusal(row: QueuedReminder, error: unknown, gone: boolean): void {
+function announceRefusal(
+	row: QueuedReminder,
+	error: unknown,
+	gone: boolean,
+	owner: string
+): void {
 	const changedElsewhere = isChanged(error);
 	appStore.addNotification({
 		type: 'error',
@@ -326,6 +347,44 @@ function announceRefusal(row: QueuedReminder, error: unknown, gone: boolean): vo
 			: changedElsewhere
 				? 'It was changed on another device. Open it to check it, then try again.'
 				: userFacingErrorMessage(error),
-		duration: Number.POSITIVE_INFINITY
+		duration: Number.POSITIVE_INFINITY,
+		...(row.kind === 'create' && {
+			action: {
+				label: 'Start again',
+				onClick: () => {
+					if (currentOfflineQueueOwner() === owner)
+						void gotoWithQuery(resolve('/reminders/new'), presetFor(row.payload));
+				}
+			}
+		})
 	});
+}
+
+function presetFor(payload: ReminderPayload): Record<string, string> {
+	const { name, vehicleIds, frequency, intervalValue, intervalUnit, startDate, triggerMode } =
+		payload;
+	const months =
+		triggerMode === 'mileage'
+			? null
+			: frequency === 'yearly'
+				? 12
+				: frequency === 'monthly'
+					? 1
+					: frequency === 'custom' && intervalUnit === 'month'
+						? intervalValue
+						: null;
+	const distance = triggerMode === 'time' ? null : payload.intervalMileage;
+	const odometer = payload.lastServiceOdometer;
+	return Object.fromEntries(
+		Object.entries({
+			name,
+			vehicleId: vehicleIds.length === 1 ? vehicleIds[0] : null,
+			everyMonths: months,
+			everyDistance: odometer != null ? distance : null,
+			lastOdometer: distance != null ? odometer : null,
+			start: startDate?.slice(0, 10)
+		})
+			.filter(([, value]) => value != null && value !== '')
+			.map(([key, value]) => [key, String(value)])
+	);
 }

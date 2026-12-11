@@ -588,6 +588,9 @@
 	onvehiclessynced={() => {
 		if (!vehicleLoadError) fetchVehicle().catch(() => undefined);
 	}}
+	onreminderssynced={() => {
+		if (overviewCards) void loadOverviewLists();
+	}}
 />
 
 <svelte:head>
@@ -927,7 +930,8 @@
 						onSeeAll={seeAllExpenses}
 						onUpload={openUpload}
 						onVehicleUpdated={updated => {
-							if (vehicle) vehicle = { ...vehicle, catalogModelId: updated.catalogModelId };
+							vehicleShown = ++vehicleFetches;
+							if (vehicle) vehicle = { ...vehicle, ...updated };
 						}}
 					/>
 				</TabsContent>

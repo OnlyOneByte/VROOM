@@ -288,3 +288,87 @@ describe('VehicleForm edits without a connection', () => {
 		expect(goto).not.toHaveBeenCalled();
 	});
 });
+
+describe('VehicleForm after a sync', () => {
+	const listening = new EventTarget();
+	const heard = (type: string) => listening.dispatchEvent(new Event(type));
+	const stubs = { add: window.addEventListener, remove: window.removeEventListener };
+	const synced = { ...EXISTING, nickname: 'Weekend', updatedAt: '2024-03-16T12:00:00.000Z' };
+
+	beforeEach(() => {
+		window.addEventListener = listening.addEventListener.bind(listening);
+		window.removeEventListener = listening.removeEventListener.bind(listening);
+	});
+
+	afterEach(() => {
+		cleanup();
+		window.addEventListener = stubs.add;
+		window.removeEventListener = stubs.remove;
+	});
+
+	test('a form with no changes shows what the sync sent', async () => {
+		render(VehicleForm, { props: { vehicleId: EXISTING.id } });
+		await screen.findByRole('button', { name: /save changes/i });
+
+		getVehicle.mockResolvedValue(synced);
+		heard('vehiclessynced');
+
+		await waitFor(() => expect(screen.getByLabelText(/nickname/i)).toHaveValue('Weekend'));
+	});
+
+	test('a form being changed keeps what was typed', async () => {
+		await openAndRename('Daily');
+
+		getVehicle.mockResolvedValue(synced);
+		heard('vehiclessynced');
+		await new Promise(r => setTimeout(r, 0));
+
+		expect(getVehicle).toHaveBeenCalledTimes(1);
+		expect(screen.getByLabelText(/nickname/i)).toHaveValue('Daily');
+	});
+
+	test('a refresh whose financing fails to load leaves the form as it was', async () => {
+		render(VehicleForm, { props: { vehicleId: EXISTING.id } });
+		await screen.findByRole('button', { name: /save changes/i });
+
+		getVehicle.mockResolvedValue(synced);
+		getFinancing.mockRejectedValueOnce(new Error('down'));
+		heard('vehiclessynced');
+		await waitFor(() => expect(getFinancing).toHaveBeenCalledTimes(2));
+		await new Promise(r => setTimeout(r, 0));
+
+		expect(screen.getByLabelText(/nickname/i)).toHaveValue('');
+	});
+
+	test('of two refreshes, the later one is what the form shows', async () => {
+		render(VehicleForm, { props: { vehicleId: EXISTING.id } });
+		await screen.findByRole('button', { name: /save changes/i });
+
+		let answerOld = (_: Vehicle) => {};
+		getVehicle.mockImplementationOnce(() => new Promise(done => (answerOld = done)));
+		heard('vehiclessynced');
+		getVehicle.mockResolvedValue(synced);
+		heard('vehiclessynced');
+		await waitFor(() => expect(screen.getByLabelText(/nickname/i)).toHaveValue('Weekend'));
+		answerOld({ ...EXISTING, nickname: 'Old' });
+		await waitFor(() => expect(getFinancing).toHaveBeenCalledTimes(3));
+		await new Promise(r => setTimeout(r, 0));
+
+		expect(screen.getByLabelText(/nickname/i)).toHaveValue('Weekend');
+	});
+
+	test('a change typed while the sync answer loads is kept', async () => {
+		render(VehicleForm, { props: { vehicleId: EXISTING.id } });
+		await screen.findByRole('button', { name: /save changes/i });
+
+		let answer = (_: Vehicle) => {};
+		getVehicle.mockImplementationOnce(() => new Promise(done => (answer = done)));
+		heard('vehiclessynced');
+		await fireEvent.input(screen.getByLabelText(/nickname/i), { target: { value: 'Daily' } });
+		answer(synced);
+		await waitFor(() => expect(getFinancing).toHaveBeenCalledTimes(2));
+		await new Promise(r => setTimeout(r, 0));
+
+		expect(screen.getByLabelText(/nickname/i)).toHaveValue('Daily');
+	});
+});
