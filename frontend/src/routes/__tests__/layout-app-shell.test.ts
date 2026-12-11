@@ -387,6 +387,39 @@ describe('the root layout hands toasts to the toaster', () => {
 		dismissed.mockRestore();
 	});
 
+	it('signing out takes down every toast on screen', async () => {
+		deferredMe();
+		const dismissed = vi.spyOn(toast, 'dismiss');
+		authStore.setUser(alice);
+		render(Layout, { children: pageContent });
+		await waitFor(() => expect(appStore.toastDismissals).toEqual([]));
+		dismissed.mockClear();
+
+		authStore.clearUser();
+
+		await waitFor(() => expect(dismissed).toHaveBeenCalledWith(undefined));
+		dismissed.mockRestore();
+	});
+
+	it('a notice posted as the session ends is shown after the old ones are taken down', async () => {
+		deferredMe();
+		const shown = vi.spyOn(toast, 'warning');
+		const dismissed = vi.spyOn(toast, 'dismiss');
+		authStore.setUser(alice);
+		render(Layout, { children: pageContent });
+		await waitFor(() => expect(appStore.toastDismissals).toEqual([]));
+		dismissed.mockClear();
+
+		authStore.clearUser();
+		appStore.addNotification({ type: 'warning', message: 'Your session has ended.' });
+
+		await waitFor(() => expect(shown).toHaveBeenCalledTimes(1));
+		expect(dismissed).toHaveBeenCalledWith(undefined);
+		expect(dismissed.mock.invocationCallOrder[0]!).toBeLessThan(shown.mock.invocationCallOrder[0]!);
+		shown.mockRestore();
+		dismissed.mockRestore();
+	});
+
 	it('offers a reload, without reloading, when a new version is deployed', async () => {
 		deferredMe();
 		const shown = vi.spyOn(toast, 'info');

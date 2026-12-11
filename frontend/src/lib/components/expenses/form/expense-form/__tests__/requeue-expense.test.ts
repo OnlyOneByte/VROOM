@@ -19,7 +19,9 @@ const { addNotification, gotoDynamic, requestAutoSync, syncAll, online, storage 
 	})
 );
 
-vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore: { addNotification } }));
+vi.mock('#lib/stores/app.svelte.ts', () => ({
+	appStore: { addNotification, reset: vi.fn() }
+}));
 vi.mock('#lib/utils/navigation.ts', () => ({ gotoDynamic }));
 vi.mock('#lib/stores/offline.svelte.ts', () => ({
 	onlineStatus: online,
