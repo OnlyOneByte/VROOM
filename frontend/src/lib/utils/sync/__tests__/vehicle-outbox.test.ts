@@ -334,12 +334,15 @@ describe('sending vehicle edits saved on this device', () => {
 		expect(await outbox.loadQueuedVehicleEdits('user-a')).toEqual([]);
 	});
 
-	it('a fix queued while an edit is refused for a bad value is still sent', async () => {
+	it.each([
+		['a bad value', 400],
+		['a value another car already has', 409]
+	])('a fix queued while an edit is refused for %s is still sent', async (_, status) => {
 		const { outbox, notify, ApiError } = await signIn('user-a');
 		await outbox.queueVehicleEdit('user-a', edit('Daily'));
 		updateVehicle.mockImplementationOnce(async () => {
 			await outbox.queueVehicleEdit('user-a', edit('Weekend'));
-			throw new ApiError('Nickname is too long', 400);
+			throw new ApiError('That value is not allowed', status);
 		});
 
 		notify.mockClear();
@@ -370,7 +373,15 @@ describe('sending vehicle edits saved on this device', () => {
 		await outbox.sendVehicleEdits();
 
 		expect(updateVehicle).toHaveBeenCalledTimes(1);
-		expect(notify.mock.calls.filter(([n]) => n.type === 'error')).toHaveLength(1);
+		expect(notify.mock.calls.filter(([n]) => n.type === 'error')).toEqual([
+			[
+				expect.objectContaining({
+					message: "Your changes to Honda Fit weren't saved",
+					description:
+						status === 404 ? "It was deleted, or you can't open it any more." : 'Not available.'
+				})
+			]
+		]);
 		expect(await outbox.loadQueuedVehicleEdits('user-a')).toEqual([]);
 	});
 

@@ -518,7 +518,47 @@ describe('sending reminder changes saved on this device', () => {
 		await outbox.sendReminders();
 
 		expect(update).toHaveBeenCalledTimes(1);
-		expect(notify.mock.calls.filter(([n]) => n.type === 'error')).toHaveLength(1);
+		expect(notify.mock.calls.filter(([n]) => n.type === 'error')).toEqual([
+			[
+				expect.objectContaining({
+					message: 'Your change to the reminder "Oil" wasn\'t saved',
+					description:
+						status === 404 ? "It was deleted, or you can't open it any more." : 'Not available.'
+				})
+			]
+		]);
+		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
+	});
+
+	it('a delete queued behind an edit of a reminder that is gone counts as done, with no notice', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReminder('user-a', edit('Oil'));
+		update.mockImplementationOnce(async () => {
+			await outbox.queueReminder('user-a', deletion());
+			throw new ApiError('Reminder not found', 404);
+		});
+
+		notify.mockClear();
+		await outbox.sendReminders();
+
+		expect(notify.mock.calls.filter(([n]) => n.type === 'error')).toEqual([]);
+		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
+	});
+
+	it('a value refused again after a change that does not fix it gets its own notice', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReminder('user-a', edit(''));
+		update.mockImplementationOnce(async () => {
+			await outbox.queueReminder('user-a', { ...edit(''), payload: { isActive: false } });
+			throw new ApiError('Name is required', 400);
+		});
+		update.mockRejectedValueOnce(new ApiError('Name is required', 400));
+
+		notify.mockClear();
+		await outbox.sendReminders();
+
+		expect(update).toHaveBeenCalledTimes(2);
+		expect(notify.mock.calls.filter(([n]) => n.type === 'error')).toHaveLength(2);
 		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
 	});
 

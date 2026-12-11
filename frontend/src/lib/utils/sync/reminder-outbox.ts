@@ -206,8 +206,10 @@ async function sendEach(
 		const outcome = await deliver(row, owner, switched);
 		if (outcome.kind === 'stop') return switched();
 		if (outcome.kind === 'refused') {
-			const dropped = await dropRefused(owner, row, !isBadValue(outcome.error));
-			announceRefusal(dropped, outcome.error, outcome.gone);
+			const dropped = await dropRefused(owner, row, unavailable(outcome));
+			if (!(outcome.gone && dropped.kind === 'delete')) {
+				announceRefusal(dropped, outcome.error, outcome.gone);
+			}
 			continue;
 		}
 		onSent();
@@ -262,7 +264,8 @@ const GONE_DESCRIPTION = "It was deleted, or you can't open it any more.";
 const statusOf = (error: unknown) => (error instanceof ApiError ? error.statusCode : undefined);
 const isChanged = (error: unknown) =>
 	error instanceof ApiError && error.code === 'REMINDER_CHANGED';
-const isBadValue = (error: unknown) => statusOf(error) === 400 || statusOf(error) === 422;
+const unavailable = ({ error, gone }: { error: unknown; gone: boolean }) =>
+	gone || isChanged(error) || statusOf(error) === 403;
 
 async function settle(row: QueuedReminder, error: unknown): Promise<Outcome> {
 	const refused = { kind: 'refused', error, gone: false } as const;
