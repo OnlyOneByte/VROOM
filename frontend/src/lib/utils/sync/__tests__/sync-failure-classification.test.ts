@@ -360,6 +360,27 @@ describe('SyncManager.syncAll — delivery', () => {
 		expect(syncState.current).toBe('idle');
 	});
 
+	it("a sign-in during the expense sends does not send the new account's changes", async () => {
+		const storage = await import('../../offline-storage');
+		storage.setOfflineQueueOwner('user-b');
+		await storage.offlineQueueReady();
+		await storage.queueExpenseDelete({ serverId: 'exp-b', vehicleId: 'v1', updatedAt: 'v1' });
+		storage.setOfflineQueueOwner('user-a');
+		await storage.offlineQueueReady();
+		saveOfflineExpenses([pending('fails')]);
+		mockFetch.mockImplementation(async (_url: string, init?: { method?: string }) => {
+			if ((init?.method ?? 'GET') === 'GET') return apiOk([]);
+			storage.setOfflineQueueOwner('user-b');
+			await storage.offlineQueueReady();
+			throw new TypeError('Failed to fetch');
+		});
+
+		await syncManager.syncAll();
+
+		expect(mockFetch.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+		expect(storage.loadOfflineChanges()).toHaveLength(1);
+	});
+
 	it('a request made while queued rows are sending is not marked as queued', async () => {
 		const storage = await import('../../offline-storage');
 		storage.setOfflineQueueOwner('user-a');
