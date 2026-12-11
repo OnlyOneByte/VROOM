@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { focusFirstProblem } from '#lib/utils/focus.ts';
-	import { onMount, untrack } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import { goto, refreshAll } from '$app/navigation';
 	import { keepDraftOnBack, keepEditDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import { resolve } from '$app/paths';
@@ -69,7 +69,9 @@
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import PageHeader from '#lib/components/common/page-header.svelte';
 	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
-	import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { ApiError, NetworkError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { cachedReads, onlineStatus } from '#lib/stores/offline.svelte.ts';
+	import type { VehicleChanges } from '#lib/utils/sync/vehicle-outbox.ts';
 
 	interface Props {
 		vehicleId?: string;
@@ -86,6 +88,48 @@
 	let isPayingOff = $state(false);
 
 	onMount(() => trackPendingSave(() => isSubmitting || isPayingOff));
+
+	const loadOutbox = () => import('#lib/utils/sync/vehicle-outbox.ts');
+	let outbox: ReturnType<typeof loadOutbox> | undefined;
+	if (untrack(() => vehicleId)) {
+		onDestroy(cachedReads.show());
+		onMount(() => {
+			outbox = loadOutbox();
+			outbox.catch(() => (outbox = undefined));
+		});
+	}
+	const NEEDS_CONNECTION =
+		'Changes to financing or units need a connection. Try again when online.';
+	const DEVICE_FULL = "Couldn't save this on the device. Try again when you're online.";
+	let savedFinancing = '';
+	const financingNow = () => JSON.stringify([ownershipType, $state.snapshot(financingForm)]);
+	let savedUnits = '';
+	const unitsNow = () => JSON.stringify([distanceUnit, volumeUnit, chargeUnit]);
+	const needsConnection = () => financingNow() !== savedFinancing || unitsNow() !== savedUnits;
+
+	async function withQueuedEdit(loaded: Vehicle): Promise<Vehicle> {
+		const owner = authStore.user?.id;
+		if (!owner) return loaded;
+		const rows = await (outbox ?? loadOutbox())
+			.then(module => module.loadQueuedVehicleEdits(owner))
+			.catch(() => []);
+		const queued = rows.find(
+			row => row.vehicleId === loaded.id && row.expectedUpdatedAt === loaded.updatedAt
+		);
+		if (!queued) return loaded;
+		shownEdit = { owner, clientId: queued.clientId };
+		return { ...loaded, ...queued.payload } as Vehicle;
+	}
+
+	let shownEdit: { owner: string; clientId: string } | undefined;
+	function forgetShownEdit(): void {
+		const edit = shownEdit;
+		if (!edit) return;
+		shownEdit = undefined;
+		void (outbox ?? loadOutbox())
+			.then(module => module.forgetQueuedVehicleEdit(edit.owner, edit.clientId))
+			.catch(() => undefined);
+	}
 	let isDeleting = $state(false);
 	let showDeleteConfirm = $state(false);
 	let showPayoffConfirm = $state(false);
@@ -313,7 +357,7 @@
 		isLoading = true;
 		loadError = null;
 		try {
-			vehicle = await vehicleApi.getVehicle(vehicleId!);
+			vehicle = await withQueuedEdit(await vehicleApi.getVehicle(vehicleId!));
 			void loadTodayReading(vehicleId!, vehicle.initialMileage ?? null);
 
 			const financingData = await vehicleApi.getFinancing(vehicleId!);
@@ -385,6 +429,8 @@
 				lenderPayment: undefined
 			};
 		}
+		savedFinancing = financingNow();
+		savedUnits = unitsNow();
 	}
 
 	function validateVehicleForm(): boolean {
@@ -533,6 +579,10 @@
 			await focusFirstProblem(formEl);
 			return;
 		}
+		if (isEditMode && !onlineStatus.current && needsConnection()) {
+			appStore.addNotification({ type: 'error', message: NEEDS_CONNECTION });
+			return;
+		}
 		if (activeFinancingToEnd) {
 			financingBeingEnded = activeFinancingToEnd;
 			openConfirm(() => (showPayoffConfirm = true));
@@ -591,17 +641,28 @@
 
 			let savedVehicle: Vehicle;
 			if (isEditMode) {
+				const { unitPreferences, ...fields } = base;
 				// JSON drops undefined; send null to clear an emptied optional.
-				savedVehicle = await vehicleApi.updateVehicle(vehicleId!, {
-					...base,
+				const changes: VehicleChanges = {
+					...fields,
 					licensePlate: plate ?? null,
 					nickname: nick ?? null,
 					vin: vinVal ?? null,
 					initialMileage: mileage ?? null,
 					purchasePrice: price ?? null,
-					purchaseDate: pDate ?? null,
-					...(confirmUnitChange ? { confirmUnitChange: true } : {})
-				});
+					purchaseDate: pDate ?? null
+				};
+				if (!onlineStatus.current) return await saveOnDevice(changes);
+				try {
+					savedVehicle = await vehicleApi.updateVehicle(vehicleId!, {
+						...changes,
+						unitPreferences,
+						...(confirmUnitChange ? { confirmUnitChange: true } : {})
+					});
+				} catch (error) {
+					if (error instanceof NetworkError) return await saveOnDevice(changes);
+					throw error;
+				}
 			} else {
 				savedVehicle = await vehicleApi.createVehicle({
 					...base,
@@ -661,6 +722,7 @@
 			}
 
 			if (isEditMode) {
+				forgetShownEdit();
 				appStore.updateVehicle(vehicleId!, savedVehicle);
 				appStore.addNotification({
 					type: 'success',
@@ -689,6 +751,32 @@
 		} finally {
 			isSubmitting = false;
 		}
+	}
+
+	async function saveOnDevice(payload: VehicleChanges): Promise<void> {
+		const owner = authStore.user?.id;
+		if (needsConnection()) {
+			appStore.addNotification({ type: 'error', message: NEEDS_CONNECTION });
+			return;
+		}
+		const queued =
+			!!owner &&
+			!!vehicle &&
+			(await (outbox ?? loadOutbox())
+				.then(outbox =>
+					outbox.queueVehicleEdit(owner, {
+						vehicleId: vehicleId!,
+						name: getVehicleDisplayName(vehicleForm),
+						expectedUpdatedAt: vehicle?.updatedAt,
+						payload
+					})
+				)
+				.catch(() => false));
+		if (!queued) {
+			appStore.addNotification({ type: 'error', message: DEVICE_FULL });
+			return;
+		}
+		goto(resolve(paramRoutes.vehicle, { id: vehicleId! }));
 	}
 
 	function confirmDelete() {

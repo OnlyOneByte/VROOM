@@ -9,7 +9,7 @@ import type {
 	VehicleStats
 } from '#lib/types/index.ts';
 import type { TimePeriod } from '#lib/constants/time-periods.ts';
-import { apiClient } from './api-client';
+import { apiClient, type ApiOptions } from './api-client';
 import { buildQueryString } from './api-utils';
 import { userTimeZone } from './analytics-api';
 import { photoCollection } from './photo-api';
@@ -25,10 +25,11 @@ import {
 const vehiclePhotos = (vehicleId: string) => photoCollection(`/vehicles/${vehicleId}/photos`);
 
 export const vehicleApi = {
-	async getVehicle(vehicleId: string): Promise<Vehicle> {
+	async getVehicle(vehicleId: string, options?: ApiOptions): Promise<Vehicle> {
 		const requestedFor = currentOfflineQueueOwner();
 		const vehicle = await apiClient.get<Vehicle>(
-			`/vehicles/${vehicleId}${buildQueryString({ timeZone: userTimeZone() })}`
+			`/vehicles/${vehicleId}${buildQueryString({ timeZone: userTimeZone() })}`,
+			options
 		);
 		updateCachedVehicle(vehicle, requestedFor);
 		return vehicle;
@@ -71,9 +72,13 @@ export const vehicleApi = {
 		return vehicle;
 	},
 
-	async updateVehicle(vehicleId: string, data: UpdateVehicleRequest): Promise<Vehicle> {
+	async updateVehicle(
+		vehicleId: string,
+		data: UpdateVehicleRequest,
+		options?: ApiOptions
+	): Promise<Vehicle> {
 		const requestedFor = currentOfflineQueueOwner();
-		const vehicle = await apiClient.put<Vehicle>(`/vehicles/${vehicleId}`, data);
+		const vehicle = await apiClient.put<Vehicle>(`/vehicles/${vehicleId}`, data, options);
 		updateCachedVehicle(vehicle, requestedFor);
 		return vehicle;
 	},
