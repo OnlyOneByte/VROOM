@@ -357,6 +357,24 @@ describe('VehicleForm after a sync', () => {
 		expect(screen.getByLabelText(/nickname/i)).toHaveValue('Weekend');
 	});
 
+	test('a refresh still loading when the form moves to another vehicle is not shown', async () => {
+		const other = { ...EXISTING, id: 'veh-2', nickname: 'Other' };
+		const { rerender } = render(VehicleForm, { props: { vehicleId: EXISTING.id } });
+		await screen.findByRole('button', { name: /save changes/i });
+
+		let answerOld = (_: Vehicle) => {};
+		getVehicle.mockImplementationOnce(() => new Promise(done => (answerOld = done)));
+		heard('vehiclessynced');
+		getVehicle.mockResolvedValue(other);
+		await rerender({ vehicleId: 'veh-2' });
+		await waitFor(() => expect(screen.getByLabelText(/nickname/i)).toHaveValue('Other'));
+		answerOld(synced);
+		await waitFor(() => expect(getFinancing).toHaveBeenCalledTimes(3));
+		await new Promise(r => setTimeout(r, 0));
+
+		expect(screen.getByLabelText(/nickname/i)).toHaveValue('Other');
+	});
+
 	test('a change typed while the sync answer loads is kept', async () => {
 		render(VehicleForm, { props: { vehicleId: EXISTING.id } });
 		await screen.findByRole('button', { name: /save changes/i });

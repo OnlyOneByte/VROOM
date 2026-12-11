@@ -363,12 +363,12 @@
 	async function refreshUntouched() {
 		if (!vehicle || !untouched()) return;
 		const run = ++refreshes;
+		const id = vehicleId!;
 		const loaded = await vehicleApi
-			.getVehicle(vehicleId!)
+			.getVehicle(id)
 			.then(withQueuedEdit)
 			.catch(() => null);
-		const financing =
-			loaded && (await vehicleApi.getFinancing(vehicleId!).catch(() => undefined));
+		const financing = loaded && (await vehicleApi.getFinancing(id).catch(() => undefined));
 		if (!loaded || financing === undefined || run !== refreshes || !untouched()) return;
 		vehicle = financing ? { ...loaded, financing } : loaded;
 		populateForm();
@@ -376,6 +376,7 @@
 	}
 
 	async function loadVehicle() {
+		refreshes++;
 		isLoading = true;
 		loadError = null;
 		try {
