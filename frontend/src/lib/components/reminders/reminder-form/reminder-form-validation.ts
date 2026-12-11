@@ -8,7 +8,7 @@ import {
 	hasTimeTrigger,
 	shouldShowSplitEditor,
 	type ReminderDraft
-} from './reminder-form-model';
+} from '#lib/utils/reminder-form-model.ts';
 
 export function validateReminderDraft(
 	draft: ReminderDraft,

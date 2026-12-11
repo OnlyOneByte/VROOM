@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { draftPresetFromQuery } from '../reminder-form-model';
+import { draftPresetFromQuery } from '#lib/utils/reminder-form-model.ts';
 import { makeVehicle } from './reminder-form-fixtures';
 
 const vehicles = [makeVehicle('v1'), makeVehicle('v2')];
