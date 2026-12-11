@@ -70,6 +70,21 @@ describe('pending changes are cancelled when the account changes', () => {
 		expect(isDeleteHidden(expense())).toBe(false);
 	});
 
+	test('a session check that finds another account cancels the waiting delete', async () => {
+		const me = { user: person('b'), session: { expiresAt: '2099-01-01' } };
+		vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+			new Response(JSON.stringify({ success: true, data: me }), {
+				status: 200,
+				headers: { 'content-type': 'application/json' }
+			})
+		);
+		scheduleDelete(expense());
+		await authStore.recheckSession();
+		await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS + 100);
+		expect(authStore.user?.id).toBe('b');
+		expect(expenseApi.deleteExpense).not.toHaveBeenCalled();
+	});
+
 	test('a delete waiting at sign-out is not sent', async () => {
 		scheduleDelete(expense());
 		authStore.clearUser();
