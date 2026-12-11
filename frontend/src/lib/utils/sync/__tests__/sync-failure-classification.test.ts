@@ -165,20 +165,23 @@ describe('SyncManager.syncAll — HTTP failure classification', () => {
 	it.each([
 		[403, "You don't have permission to do that"],
 		[404, 'Vehicle not found']
-	])('a %i on a car it can no longer log on parks the row and says what to do', async (status, message) => {
-		const { CAR_NOT_AVAILABLE } = await import('../sync-manager');
-		saveOfflineExpenses([pending('lost-car')]);
-		postFailsWith(status, message);
+	])(
+		'a %i on a car it can no longer log on parks the row and says what to do',
+		async (status, message) => {
+			const { CAR_NOT_AVAILABLE } = await import('../sync-manager');
+			saveOfflineExpenses([pending('lost-car')]);
+			postFailsWith(status, message);
 
-		vi.useFakeTimers();
-		try {
-			const result = await syncManager.syncAll();
-			expect(result.needsAttention).toBe(1);
-			expect(loadOfflineExpenses()[0]?.attentionReason).toBe(CAR_NOT_AVAILABLE);
-		} finally {
-			vi.useRealTimers();
+			vi.useFakeTimers();
+			try {
+				const result = await syncManager.syncAll();
+				expect(result.needsAttention).toBe(1);
+				expect(loadOfflineExpenses()[0]?.attentionReason).toBe(CAR_NOT_AVAILABLE);
+			} finally {
+				vi.useRealTimers();
+			}
 		}
-	});
+	);
 
 	it('keeps the server reason for any other refusal', async () => {
 		saveOfflineExpenses([pending('refused')]);
@@ -264,11 +267,23 @@ describe('SyncManager.syncAll — HTTP failure classification', () => {
 			const [row] = loadOfflineExpenses();
 			expect(row?.synced).toBe(false);
 			expect(row?.needsAttention).toBeUndefined();
+			expect(row?.lastError).toBe(
+				'Saved while another account was signed in. Sign in to that account to sync it.'
+			);
 			expect(retryWasScheduled(setTimeoutSpy)).toBe(false);
 		} finally {
 			setTimeoutSpy.mockRestore();
 			vi.useRealTimers();
 		}
+	});
+
+	it('a row whose session ended asks for a sign-in, not another account', async () => {
+		saveOfflineExpenses([pending('expired')]);
+		postFailsWith(401, 'Session expired');
+
+		await syncManager.syncAll();
+
+		expect(loadOfflineExpenses()[0]?.lastError).toBe('Sign in to sync this entry');
 	});
 });
 
@@ -320,6 +335,29 @@ describe('SyncManager.syncAll — delivery', () => {
 				.map(init => init.headers['X-Queued-For']);
 		expect(headersOf('POST')).toEqual(['user-a']);
 		expect(headersOf('GET').at(-1)).toBeUndefined();
+	});
+
+	it('a run cut short by another sign-in reports nothing about the earlier account', async () => {
+		const storage = await import('../../offline-storage');
+		storage.setOfflineQueueOwner('user-a');
+		saveOfflineExpenses([pending('fails')]);
+		mockFetch.mockImplementation((_url: string, init?: { method?: string }) => {
+			if ((init?.method ?? 'GET') === 'GET') return Promise.resolve(apiOk([]));
+			storage.setOfflineQueueOwner('user-b');
+			return Promise.reject(new TypeError('Failed to fetch'));
+		});
+
+		const result = await syncManager.syncAll();
+
+		expect(result).toEqual({
+			success: false,
+			synced: 0,
+			failed: 0,
+			needsAttention: 0,
+			conflicts: [],
+			errors: []
+		});
+		expect(syncState.current).toBe('idle');
 	});
 
 	it('a request made while queued rows are sending is not marked as queued', async () => {

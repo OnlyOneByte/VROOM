@@ -87,6 +87,10 @@ const AUTO_SYNC_RETRY_BASE_MS = 30_000;
 const AUTO_SYNC_RETRY_MAX_MS = 15 * 60_000;
 const MAX_PARALLEL_VEHICLES = 4;
 const SIGN_IN_TO_SYNC = 'Sign in to sync this entry';
+const OTHER_ACCOUNT =
+	'Saved while another account was signed in. Sign in to that account to sync it.';
+const signInMessage = (error: unknown) =>
+	error instanceof ApiError && error.statusCode === 412 ? OTHER_ACCOUNT : SIGN_IN_TO_SYNC;
 const NO_PERMISSION = "You don't have permission to do that";
 export const CAR_NOT_AVAILABLE =
 	"You can't add expenses to this car any more. Move this entry to another car, or remove it.";
@@ -206,6 +210,15 @@ export function noteQueuedVehicleEdits(count: number): void {
 	queuedVehicleEdits = count;
 }
 
+const emptyResult = (): SyncResult => ({
+	success: true,
+	synced: 0,
+	failed: 0,
+	needsAttention: 0,
+	conflicts: [],
+	errors: []
+});
+
 class SyncManager {
 	private retryCount = new Map<string, number>();
 	private photoUploads = new Map<string, Promise<void>>();
@@ -239,7 +252,10 @@ class SyncManager {
 			if (queuedReminders > 0 && !(await (await import('./reminder-outbox')).sendReminders())) {
 				result.remindersUnsent = true;
 			}
-			if (queuedVehicleEdits > 0 && !(await (await import('./vehicle-outbox')).sendVehicleEdits())) {
+			if (
+				queuedVehicleEdits > 0 &&
+				!(await (await import('./vehicle-outbox')).sendVehicleEdits())
+			) {
 				result.vehiclesUnsent = true;
 			}
 			result.success =
@@ -252,9 +268,10 @@ class SyncManager {
 			await clearSyncedExpenses();
 
 			if (currentOfflineQueueOwner() !== owner) {
-				result.success = false;
 				syncState.current = 'idle';
-			} else if (result.success && result.conflicts.length === 0) {
+				return { ...emptyResult(), success: false };
+			}
+			if (result.success && result.conflicts.length === 0) {
 				lastSyncTime.current = new Date();
 				syncState.current = 'success';
 			} else if (result.conflicts.length > 0) {
@@ -300,11 +317,12 @@ class SyncManager {
 	): Promise<void> {
 		if (result.signedOut || loadOfflineChanges().length === 0) return;
 		const { syncQueuedChanges } = await import('./sync-changes');
+		if (currentOfflineQueueOwner() !== owner) return;
 		await syncQueuedChanges(result, {
 			pending: sendableChanges(skipConflicted),
 			sending: this.sending,
 			owner,
-			signInMessage: SIGN_IN_TO_SYNC,
+			signInMessage,
 			retry: id => this.retryEntry(id)
 		});
 	}
@@ -313,14 +331,7 @@ class SyncManager {
 		expenses: OfflineExpense[],
 		owner: string | null
 	): Promise<SyncResult> {
-		const result: SyncResult = {
-			success: true,
-			synced: 0,
-			failed: 0,
-			needsAttention: 0,
-			conflicts: [],
-			errors: []
-		};
+		const result = emptyResult();
 
 		const groups = groupByVehicle(expenses);
 		let signedOut = false;
@@ -376,7 +387,7 @@ class SyncManager {
 			} else if (syncResult.failureKind === 'auth') {
 				result.failed++;
 				result.errors.push(syncResult.error || SIGN_IN_TO_SYNC);
-				await this.recordFailure(expense.id, SIGN_IN_TO_SYNC);
+				await this.recordFailure(expense.id, syncResult.userMessage || SIGN_IN_TO_SYNC);
 			} else {
 				result.failed++;
 				result.errors.push(syncResult.error || 'Unknown error');
@@ -443,11 +454,13 @@ class SyncManager {
 			return serverUpdatedAt ? { ...delivered, serverUpdatedAt } : delivered;
 		} catch (error) {
 			const lost = lostTheCar(error) ? CAR_NOT_AVAILABLE : null;
+			const failureKind = classifySyncFailure(error);
 			return {
 				success: false,
-				failureKind: classifySyncFailure(error),
+				failureKind,
 				error: lost ?? extractErrorMessage(error, 'Unknown error'),
-				userMessage: lost ?? userFacingErrorMessage(error)
+				userMessage:
+					lost ?? (failureKind === 'auth' ? signInMessage(error) : userFacingErrorMessage(error))
 			};
 		}
 	}

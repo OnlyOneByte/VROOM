@@ -571,6 +571,16 @@
 	</div>
 {/snippet}
 
+<svelte:window
+	onvehiclessynced={() => {
+		if (vehicle)
+			vehicleApi.getVehicle(vehicleId).then(
+				v => (vehicle = v),
+				() => undefined
+			);
+	}}
+/>
+
 <svelte:head>
 	<title>{vehicleDisplayName || 'Vehicle'} - VROOM Car Tracker</title>
 	<meta name="description" content="Vehicle details and expense tracking" />

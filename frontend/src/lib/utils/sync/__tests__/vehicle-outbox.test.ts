@@ -11,6 +11,11 @@ vi.mock('#lib/services/vehicle-api.ts', () => ({ vehicleApi: { updateVehicle, ge
 
 const AS = { headers: { 'X-Queued-For': 'user-a' } };
 
+function told(type: string) {
+	const dispatch = vi.spyOn(window, 'dispatchEvent');
+	return () => dispatch.mock.calls.filter(([event]) => event.type === type).length;
+}
+
 function serverCopy(nickname: string, updatedAt: string): Vehicle {
 	return {
 		id: 'car-1',
@@ -327,6 +332,44 @@ describe('sending vehicle edits saved on this device', () => {
 		expect(updateVehicle).toHaveBeenCalledTimes(1);
 		expect(notify.mock.calls.filter(([n]) => n.type === 'error')).toHaveLength(1);
 		expect(await outbox.loadQueuedVehicleEdits('user-a')).toEqual([]);
+	});
+
+	it('an edit queued while another is refused for a bad value is still sent', async () => {
+		const { outbox, ApiError } = await signIn('user-a');
+		await outbox.queueVehicleEdit('user-a', edit('Daily'));
+		updateVehicle.mockImplementationOnce(async () => {
+			await outbox.queueVehicleEdit('user-a', edit('Weekend'));
+			throw new ApiError('Nickname is too long', 400);
+		});
+
+		await outbox.sendVehicleEdits();
+
+		expect(updateVehicle).toHaveBeenCalledTimes(2);
+		expect(await outbox.loadQueuedVehicleEdits('user-a')).toEqual([]);
+	});
+
+	it('an open page hears about a run that sent edits, and not about one that sent none', async () => {
+		const { outbox } = await signIn('user-a');
+		const heard = told('vehiclessynced');
+		await outbox.sendVehicleEdits();
+		expect(heard()).toBe(0);
+
+		await outbox.queueVehicleEdit('user-a', edit('Daily'));
+		await outbox.sendVehicleEdits();
+		expect(heard()).toBe(1);
+	});
+
+	it('a page is not told about a run cut short by another sign-in', async () => {
+		const { outbox, storage } = await signIn('user-a');
+		await outbox.queueVehicleEdit('user-a', edit('Daily'));
+		updateVehicle.mockImplementationOnce(async () => {
+			storage.setOfflineQueueOwner('user-b');
+			return serverCopy('Daily', 'v2');
+		});
+		const heard = told('vehiclessynced');
+		await outbox.sendVehicleEdits();
+		expect(updateVehicle).toHaveBeenCalledTimes(1);
+		expect(heard()).toBe(0);
 	});
 
 	it('an edit is not queued once the session has ended', async () => {

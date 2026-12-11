@@ -39,6 +39,12 @@ async function settle() {
 	for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0));
 }
 
+function heard(type: string) {
+	const listen = vi.mocked(window.addEventListener).mock.calls;
+	const handler = listen.filter(([name]) => name === type).at(-1)?.[1] as (event: Event) => void;
+	handler(new Event(type));
+}
+
 beforeEach(() => {
 	vi.clearAllMocks();
 	list.mockResolvedValue([REMINDER]);
@@ -69,6 +75,29 @@ describe('/reminders with saved data', () => {
 
 		expect(list).toHaveBeenCalledTimes(2);
 		expect(screen.queryByTestId('cached-data-notice')).toBeNull();
+	});
+
+	test('an open list shows the changes a sync just sent', async () => {
+		render(Page);
+		await settle();
+
+		list.mockResolvedValue([{ ...REMINDER, reminder: { ...REMINDER.reminder, name: 'Tyres' } }]);
+		heard('reminderssynced');
+		await settle();
+
+		expect(screen.getByText('Tyres')).toBeInTheDocument();
+		expect(screen.queryByText('Oil change')).toBeNull();
+	});
+
+	test('a list that failed to load waits for Try again after a sync', async () => {
+		list.mockRejectedValue(new Error('down'));
+		render(Page);
+		await settle();
+
+		heard('reminderssynced');
+		await settle();
+
+		expect(list).toHaveBeenCalledTimes(1);
 	});
 
 	test('a live load shows no notice', async () => {

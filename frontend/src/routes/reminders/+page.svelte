@@ -272,6 +272,12 @@
 	onMount(load);
 </script>
 
+<svelte:window
+	onreminderssynced={() => {
+		if (!isLoading && !loadError) fetchAll().catch(() => undefined);
+	}}
+/>
+
 <svelte:head>
 	<title>Reminders - VROOM Car Tracker</title>
 	<meta name="description" content="Recurring expenses and maintenance reminders" />

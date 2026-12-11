@@ -78,6 +78,12 @@ function servedFromDevice() {
 	});
 }
 
+function heard(type: string) {
+	const listen = vi.mocked(window.addEventListener).mock.calls;
+	const handler = listen.filter(([name]) => name === type).at(-1)?.[1] as (event: Event) => void;
+	handler(new Event(type));
+}
+
 beforeEach(() => {
 	vi.clearAllMocks();
 	appStore.clearNotifications();
@@ -126,6 +132,29 @@ describe('vehicle page with saved data', () => {
 		expect(getVehicle).toHaveBeenCalledTimes(2);
 		expect(getPhotos).toHaveBeenCalledTimes(1);
 		expect(screen.getByRole('link', { name: /Edit/ })).toBeInTheDocument();
+	});
+
+	test('an open vehicle shows the edits a sync just sent', async () => {
+		const screen = renderPage();
+		await settle();
+
+		getVehicle.mockResolvedValue({ ...VEHICLE, nickname: 'Weekend Car' });
+		heard('vehiclessynced');
+		await settle();
+
+		expect(screen.getByRole('heading', { level: 1, name: /Weekend Car/ })).toBeInTheDocument();
+	});
+
+	test('a vehicle that failed to load waits for Try again after a sync', async () => {
+		getVehicle.mockRejectedValue(new Error('down'));
+		renderPage();
+		await settle();
+		const calls = getVehicle.mock.calls.length;
+
+		heard('vehiclessynced');
+		await settle();
+
+		expect(getVehicle).toHaveBeenCalledTimes(calls);
 	});
 
 	test('a live load shows no notice and loads photos', async () => {
