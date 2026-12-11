@@ -8,7 +8,7 @@ const initialState: AppState = {
 
 function createAppStore() {
 	let state = $state<AppState>({ ...initialState });
-	let toastDismissals = $state<string[]>([]);
+	let toastDismissals = $state<(string | undefined)[]>([]);
 	let addExpenseQuery = $state('');
 	let errorsMutedUntil = 0;
 
@@ -35,7 +35,7 @@ function createAppStore() {
 			return toastDismissals;
 		},
 
-		dismissToast(toastId: string) {
+		dismissToast(toastId?: string) {
 			toastDismissals = [...toastDismissals, toastId];
 		},
 
@@ -92,7 +92,7 @@ function createAppStore() {
 		},
 
 		showSuccess(message: string, duration?: number) {
-			this.addNotification({ type: 'success', message, duration: duration ?? 5000 });
+			this.addNotification({ type: 'success', message, duration });
 		},
 
 		showError(message: string, duration?: number) {
@@ -104,7 +104,7 @@ function createAppStore() {
 		},
 
 		showInfo(message: string, duration?: number) {
-			this.addNotification({ type: 'info', message, duration: duration ?? 5000 });
+			this.addNotification({ type: 'info', message, duration });
 		},
 
 		reset() {

@@ -387,6 +387,19 @@ describe('the root layout hands toasts to the toaster', () => {
 		dismissed.mockRestore();
 	});
 
+	it('signing out takes down every toast on screen', async () => {
+		deferredMe();
+		const dismissed = vi.spyOn(toast, 'dismiss');
+		render(Layout, { children: pageContent });
+		await waitFor(() => expect(appStore.toastDismissals).toEqual([]));
+		dismissed.mockClear();
+
+		authStore.clearUser();
+
+		await waitFor(() => expect(dismissed).toHaveBeenCalledWith(undefined));
+		dismissed.mockRestore();
+	});
+
 	it('offers a reload, without reloading, when a new version is deployed', async () => {
 		deferredMe();
 		const shown = vi.spyOn(toast, 'info');

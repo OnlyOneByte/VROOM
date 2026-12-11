@@ -78,6 +78,7 @@ function createAuthStore() {
 	let recheckingSession = $state(false);
 
 	function signIn(nextUser: User): void {
+		if (user && user.id !== nextUser.id) signOut();
 		user = nextUser;
 		isAuthenticated = true;
 		isLoading = false;
@@ -89,6 +90,7 @@ function createAuthStore() {
 	}
 
 	function signOut(): void {
+		appStore.dismissToast();
 		user = null;
 		isAuthenticated = false;
 		isLoading = false;
