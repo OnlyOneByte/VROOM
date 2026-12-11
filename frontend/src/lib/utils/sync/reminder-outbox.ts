@@ -7,7 +7,7 @@ import type { ReminderPayload } from '#lib/utils/reminder-form-payload.ts';
 import { buildReminderPayload } from '#lib/utils/reminder-form-payload.ts';
 import { draftFromReminder } from '#lib/utils/reminder-form-model.ts';
 import type { ReminderWithVehicles } from '#lib/types/index.ts';
-import { goto } from '$app/navigation';
+import { gotoWithQuery } from '#lib/utils/navigation.ts';
 import { resolve } from '$app/paths';
 import { classifySyncFailure } from './classify-failure';
 import { queuedFor } from './queued-for';
@@ -345,8 +345,7 @@ function announceRefusal(row: QueuedReminder, error: unknown, gone: boolean): vo
 		...(row.kind === 'create' && {
 			action: {
 				label: 'Start again',
-				onClick: () =>
-					void goto(`${resolve('/reminders/new')}?${new URLSearchParams(presetFor(row.payload))}`)
+				onClick: () => void gotoWithQuery(resolve('/reminders/new'), presetFor(row.payload))
 			}
 		})
 	});

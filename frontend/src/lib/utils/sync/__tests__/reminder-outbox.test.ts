@@ -279,9 +279,10 @@ describe('sending reminder changes saved on this device', () => {
 		notify.mockClear();
 
 		await outbox.sendReminders();
-		notify.mock.calls[0]?.[0].action.onClick();
+		const action = notify.mock.calls[0]?.[0].action;
+		action?.onClick();
 
-		expect(notify.mock.calls[0]?.[0].action.label).toBe('Start again');
+		expect(action?.label).toBe('Start again');
 		expect(goto).toHaveBeenCalledWith(
 			'/reminders/new?name=Oil&vehicleId=vehicle-1&everyMonths=6&everyDistance=5000&lastOdometer=12000&start=2026-11-01'
 		);
