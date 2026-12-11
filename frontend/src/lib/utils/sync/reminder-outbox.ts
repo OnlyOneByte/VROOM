@@ -210,7 +210,7 @@ async function sendEach(
 		if (outcome.kind === 'refused') {
 			const dropped = await dropRefused(owner, row, sibling => dropsWith(outcome, row, sibling));
 			if (!(outcome.gone && dropped.kind === 'delete')) {
-				announceRefusal(dropped, outcome.error, outcome.gone);
+				announceRefusal(dropped, outcome.error, outcome.gone, owner);
 			}
 			continue;
 		}
@@ -276,6 +276,7 @@ function dropsWith(
 	return !(
 		refused.kind === 'update' &&
 		row.kind === 'update' &&
+		refused.payload.vehicleIds !== undefined &&
 		row.payload.vehicleIds !== undefined &&
 		!sameIds(row.payload.vehicleIds, refused.payload.vehicleIds ?? [])
 	);
@@ -325,7 +326,12 @@ function sameIds(a: string[], b: string[]): boolean {
 	return a.length === b.length && a.every(id => b.includes(id));
 }
 
-function announceRefusal(row: QueuedReminder, error: unknown, gone: boolean): void {
+function announceRefusal(
+	row: QueuedReminder,
+	error: unknown,
+	gone: boolean,
+	owner: string
+): void {
 	const changedElsewhere = isChanged(error);
 	appStore.addNotification({
 		type: 'error',
@@ -345,30 +351,37 @@ function announceRefusal(row: QueuedReminder, error: unknown, gone: boolean): vo
 		...(row.kind === 'create' && {
 			action: {
 				label: 'Start again',
-				onClick: () => void gotoWithQuery(resolve('/reminders/new'), presetFor(row.payload))
+				onClick: () => {
+					if (currentOfflineQueueOwner() === owner)
+						void gotoWithQuery(resolve('/reminders/new'), presetFor(row.payload));
+				}
 			}
 		})
 	});
 }
 
 function presetFor(payload: ReminderPayload): Record<string, string> {
-	const { name, vehicleIds, frequency, intervalValue, intervalUnit, startDate } = payload;
+	const { name, vehicleIds, frequency, intervalValue, intervalUnit, startDate, triggerMode } =
+		payload;
 	const months =
-		frequency === 'yearly'
-			? 12
-			: frequency === 'monthly'
-				? 1
-				: frequency === 'custom' && intervalUnit === 'month'
-					? intervalValue
-					: null;
+		triggerMode === 'mileage'
+			? null
+			: frequency === 'yearly'
+				? 12
+				: frequency === 'monthly'
+					? 1
+					: frequency === 'custom' && intervalUnit === 'month'
+						? intervalValue
+						: null;
+	const distance = triggerMode === 'time' ? null : payload.intervalMileage;
 	const odometer = payload.lastServiceOdometer;
 	return Object.fromEntries(
 		Object.entries({
 			name,
 			vehicleId: vehicleIds.length === 1 ? vehicleIds[0] : null,
 			everyMonths: months,
-			everyDistance: odometer != null ? payload.intervalMileage : null,
-			lastOdometer: payload.intervalMileage != null ? odometer : null,
+			everyDistance: odometer != null ? distance : null,
+			lastOdometer: distance != null ? odometer : null,
 			start: startDate?.slice(0, 10)
 		})
 			.filter(([, value]) => value != null && value !== '')

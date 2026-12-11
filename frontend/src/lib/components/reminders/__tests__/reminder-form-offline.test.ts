@@ -50,6 +50,17 @@ const existing = {
 	vehicleIds: ['v1']
 } as unknown as ReminderWithVehicles;
 
+describe('ReminderForm opened from a refused reminder', () => {
+	test('a new form already open fills in from the refused reminder', async () => {
+		const props = { reminder: null, vehicles: [makeVehicle('v1')], returnTo: '/reminders' };
+		const { rerender } = render(ReminderForm, { props });
+
+		await rerender({ ...props, presetQuery: '?name=Oil' });
+
+		expect(screen.getByLabelText('Name *')).toHaveValue('Oil');
+	});
+});
+
 function renderForm(reminder: ReminderWithVehicles | null = null) {
 	render(ReminderForm, {
 		props: { reminder, vehicles: [makeVehicle('v1')], returnTo: '/reminders' }

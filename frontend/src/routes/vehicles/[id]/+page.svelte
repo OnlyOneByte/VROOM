@@ -589,7 +589,7 @@
 		if (!vehicleLoadError) fetchVehicle().catch(() => undefined);
 	}}
 	onreminderssynced={() => {
-		if (attentionSettled) void loadOverviewLists();
+		if (overviewCards) void loadOverviewLists();
 	}}
 />
 
@@ -931,7 +931,7 @@
 						onUpload={openUpload}
 						onVehicleUpdated={updated => {
 							vehicleShown = ++vehicleFetches;
-							if (vehicle) vehicle = { ...vehicle, catalogModelId: updated.catalogModelId };
+							if (vehicle) vehicle = { ...vehicle, ...updated };
 						}}
 					/>
 				</TabsContent>

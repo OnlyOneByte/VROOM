@@ -76,7 +76,7 @@
 
 	let lastKey = $state<string | null>(null);
 	$effect(() => {
-		const key = reminder?.reminder.id ?? 'new';
+		const key = reminder?.reminder.id ?? presetQuery;
 		if (key === lastKey) return;
 		lastKey = key;
 		form.load(

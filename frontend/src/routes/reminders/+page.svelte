@@ -151,16 +151,17 @@
 		if (unread.length === 0) return;
 		for (const n of unread) readHere[n.id] = true;
 		notifications = notifications.map(n => ({ ...n, isRead: true }));
-		try {
-			await Promise.all(unread.map(n => reminderApi.markNotificationRead(n.id)));
-		} catch (error) {
-			for (const n of unread) readHere[n.id] = false;
-			if (import.meta.env.DEV) console.error('Failed to mark all read:', error);
-			appStore.showError(
-				`Couldn't mark the notifications as read. ${userFacingErrorMessage(error)}`
-			);
-			await load();
-		}
+		const results = await Promise.allSettled(
+			unread.map(n => reminderApi.markNotificationRead(n.id))
+		);
+		const failed = results.findLast(result => result.status === 'rejected');
+		if (!failed) return;
+		unread.forEach((n, i) => (readHere[n.id] = results[i]?.status === 'fulfilled'));
+		if (import.meta.env.DEV) console.error('Failed to mark all read:', failed.reason);
+		appStore.showError(
+			`Couldn't mark the notifications as read. ${userFacingErrorMessage(failed.reason)}`
+		);
+		await load();
 	}
 
 	const DEVICE_FULL = "Couldn't save this on the device. Try again when you're online.";

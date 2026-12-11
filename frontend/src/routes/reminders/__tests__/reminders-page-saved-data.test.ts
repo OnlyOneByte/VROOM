@@ -195,6 +195,21 @@ describe('/reminders with saved data', () => {
 		expect(screen.queryByRole('button', { name: 'Mark all read' })).toBeNull();
 	});
 
+	test('mark all read that fails for one notification keeps the others read', async () => {
+		getNotifications.mockResolvedValue([NOTICE, { ...NOTICE, id: 'n2' }]);
+		render(Page);
+		await settle();
+
+		markNotificationRead.mockImplementation(async id => {
+			if (id === 'n2') throw new Error('down');
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
+		await settle();
+
+		expect(screen.getByTestId('notification-n2')).toHaveTextContent('(unread)');
+		expect(screen.getByTestId('notification-n1')).not.toHaveTextContent('(unread)');
+	});
+
 	test('a live load shows no notice', async () => {
 		render(Page);
 		await settle();

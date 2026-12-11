@@ -327,6 +327,36 @@ describe('VehicleForm after a sync', () => {
 		expect(screen.getByLabelText(/nickname/i)).toHaveValue('Daily');
 	});
 
+	test('a refresh whose financing fails to load leaves the form as it was', async () => {
+		render(VehicleForm, { props: { vehicleId: EXISTING.id } });
+		await screen.findByRole('button', { name: /save changes/i });
+
+		getVehicle.mockResolvedValue(synced);
+		getFinancing.mockRejectedValueOnce(new Error('down'));
+		heard('vehiclessynced');
+		await waitFor(() => expect(getFinancing).toHaveBeenCalledTimes(2));
+		await new Promise(r => setTimeout(r, 0));
+
+		expect(screen.getByLabelText(/nickname/i)).toHaveValue('');
+	});
+
+	test('of two refreshes, the later one is what the form shows', async () => {
+		render(VehicleForm, { props: { vehicleId: EXISTING.id } });
+		await screen.findByRole('button', { name: /save changes/i });
+
+		let answerOld = (_: Vehicle) => {};
+		getVehicle.mockImplementationOnce(() => new Promise(done => (answerOld = done)));
+		heard('vehiclessynced');
+		getVehicle.mockResolvedValue(synced);
+		heard('vehiclessynced');
+		await waitFor(() => expect(screen.getByLabelText(/nickname/i)).toHaveValue('Weekend'));
+		answerOld({ ...EXISTING, nickname: 'Old' });
+		await waitFor(() => expect(getFinancing).toHaveBeenCalledTimes(3));
+		await new Promise(r => setTimeout(r, 0));
+
+		expect(screen.getByLabelText(/nickname/i)).toHaveValue('Weekend');
+	});
+
 	test('a change typed while the sync answer loads is kept', async () => {
 		render(VehicleForm, { props: { vehicleId: EXISTING.id } });
 		await screen.findByRole('button', { name: /save changes/i });

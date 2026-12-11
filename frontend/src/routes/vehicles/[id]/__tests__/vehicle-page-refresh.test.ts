@@ -122,6 +122,20 @@ describe('vehicle page refreshes', () => {
 		expect(remindersFor).toHaveBeenLastCalledWith({ vehicleId: 'v1' });
 	});
 
+	test('a sync during the first reminders load loads them again', async () => {
+		let answerOld = (_: unknown[]) => {};
+		remindersFor.mockImplementationOnce(() => new Promise(done => (answerOld = done)));
+		render(Page, { props: { data: { vehicleId: 'v1' } } });
+		await settle();
+
+		heard('reminderssynced');
+		await settle();
+		answerOld([]);
+		await settle();
+
+		expect(remindersFor).toHaveBeenCalledTimes(2);
+	});
+
 	test('a vehicle answer older than a model picked here does not undo the pick', async () => {
 		render(Page, { props: { data: { vehicleId: 'v1' } } });
 		await settle();
@@ -130,10 +144,15 @@ describe('vehicle page refreshes', () => {
 		getVehicle.mockImplementationOnce(() => new Promise(done => (answerOld = done)));
 		heard('vehiclessynced');
 		await settle();
-		overview.props?.onVehicleUpdated({ ...VEHICLE, catalogModelId: 'model-2' } as Vehicle);
+		overview.props?.onVehicleUpdated({
+			...VEHICLE,
+			nickname: 'Weekend Car',
+			catalogModelId: 'model-2'
+		} as Vehicle);
 		answerOld(VEHICLE);
 		await settle();
 
 		expect(overview.props?.vehicle?.catalogModelId).toBe('model-2');
+		expect(overview.props?.vehicle?.nickname).toBe('Weekend Car');
 	});
 });

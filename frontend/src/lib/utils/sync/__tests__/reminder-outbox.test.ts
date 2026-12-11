@@ -288,6 +288,53 @@ describe('sending reminder changes saved on this device', () => {
 		);
 	});
 
+	it.each([
+		[
+			'distance-only',
+			{ triggerMode: 'mileage' as const, intervalMileage: 5000, lastServiceOdometer: 12000 },
+			'/reminders/new?name=Oil&vehicleId=vehicle-1&everyDistance=5000&lastOdometer=12000&start=2026-11-01'
+		],
+		[
+			'time-only',
+			{ triggerMode: 'time' as const, intervalMileage: 5000, lastServiceOdometer: 12000 },
+			'/reminders/new?name=Oil&vehicleId=vehicle-1&everyMonths=1&start=2026-11-01'
+		]
+	])('starting a refused %s reminder again keeps only its schedule', async (_, schedule, url) => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReminder('user-a', {
+			kind: 'create',
+			clientId: 'c1',
+			name: 'Oil',
+			payload: { ...payload('Oil'), ...schedule }
+		});
+		create.mockRejectedValueOnce(new ApiError('Name is required', 400));
+		notify.mockClear();
+
+		await outbox.sendReminders();
+		notify.mock.calls[0]?.[0].action?.onClick();
+
+		expect(goto).toHaveBeenCalledWith(url);
+	});
+
+	it('start again does nothing once another account is signed in', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReminder('user-a', {
+			kind: 'create',
+			clientId: 'c1',
+			name: 'Oil',
+			payload: payload('Oil')
+		});
+		create.mockRejectedValueOnce(new ApiError('Name is required', 400));
+		notify.mockClear();
+		await outbox.sendReminders();
+
+		const storage = await import('../../offline-storage');
+		storage.setOfflineQueueOwner('user-b');
+		notify.mock.calls[0]?.[0].action?.onClick();
+
+		expect(goto).not.toHaveBeenCalled();
+	});
+
 	it('only a refused new reminder offers to start again', async () => {
 		const { outbox, notify, ApiError } = await signIn('user-a');
 		await outbox.queueReminder('user-a', edit('Oil'));
@@ -635,6 +682,25 @@ describe('sending reminder changes saved on this device', () => {
 			expect.objectContaining({ vehicleIds: ['vehicle-2'] }),
 			AS
 		);
+		expect(notify.mock.calls.filter(([n]) => n.type === 'error')).toHaveLength(1);
+		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
+	});
+
+	it('a change of cars queued behind an edit refused for another reason is dropped with it', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReminder('user-a', { ...edit('Oil'), payload: { name: 'Oil' } });
+		update.mockImplementationOnce(async () => {
+			await outbox.queueReminder('user-a', {
+				...edit('Oil'),
+				payload: { vehicleIds: ['vehicle-2'] }
+			});
+			throw new ApiError('Not available', 403);
+		});
+
+		notify.mockClear();
+		await outbox.sendReminders();
+
+		expect(update).toHaveBeenCalledTimes(1);
 		expect(notify.mock.calls.filter(([n]) => n.type === 'error')).toHaveLength(1);
 		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
 	});
