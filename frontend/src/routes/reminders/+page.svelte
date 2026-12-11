@@ -77,12 +77,18 @@
 	let upcomingReminders = $derived(reminders.filter(r => r.reminder.isActive && !isDue(r)));
 	let inactiveReminders = $derived(reminders.filter(r => !r.reminder.isActive));
 
+	let fetches = 0;
+	let shown = 0;
+
 	async function fetchAll() {
+		const run = ++fetches;
 		const [reminderList, vehicleList, notificationList] = await Promise.all([
 			reminderApi.list(),
 			vehicleApi.getVehicles(),
 			reminderApi.getNotifications()
 		]);
+		if (run < shown) return;
+		shown = run;
 		reminders = reminderList;
 		vehicles = vehicleList;
 		notifications = notificationList;
@@ -93,11 +99,12 @@
 		isLoading = true;
 		loadError = null;
 		cachedReads.reset();
+		const before = fetches;
 		try {
 			await fetchAll();
 		} catch (error) {
 			if (import.meta.env.DEV) console.error('Failed to load reminders:', error);
-			loadError = userFacingErrorMessage(error);
+			if (shown <= before) loadError = userFacingErrorMessage(error);
 		} finally {
 			isLoading = false;
 		}
@@ -274,7 +281,7 @@
 
 <svelte:window
 	onreminderssynced={() => {
-		if (!isLoading && !loadError) fetchAll().catch(() => undefined);
+		if (!loadError) fetchAll().catch(() => undefined);
 	}}
 />
 

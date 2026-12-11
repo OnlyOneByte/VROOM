@@ -98,10 +98,10 @@ export const forgetQueuedVehicleEdit = forget;
 async function dropRefused(
 	owner: string,
 	refused: QueuedVehicleEdit,
-	conflict: boolean
+	withSiblings: boolean
 ): Promise<QueuedVehicleEdit> {
 	const sibling = (row: QueuedVehicleEdit) =>
-		conflict &&
+		withSiblings &&
 		row.vehicleId === refused.vehicleId &&
 		row.expectedUpdatedAt === refused.expectedUpdatedAt;
 	let latest = refused;
@@ -158,7 +158,7 @@ async function sendEach(
 		const outcome = await deliver(row, owner, switched);
 		if (outcome.kind === 'stop') return switched();
 		if (outcome.kind === 'refused') {
-			const dropped = await dropRefused(owner, row, isChanged(outcome.error));
+			const dropped = await dropRefused(owner, row, !isBadValue(outcome.error));
 			announceRefusal(dropped, outcome.error, outcome.gone);
 			continue;
 		}
@@ -200,6 +200,8 @@ async function deliver(
 
 const isGone = (error: unknown) => error instanceof ApiError && error.statusCode === 404;
 const isChanged = (error: unknown) => error instanceof ApiError && error.code === 'VEHICLE_CHANGED';
+const isBadValue = (error: unknown) =>
+	error instanceof ApiError && (error.statusCode === 400 || error.statusCode === 422);
 
 async function settle(row: QueuedVehicleEdit, error: unknown): Promise<Outcome> {
 	const refused = { kind: 'refused', error, gone: false } as const;

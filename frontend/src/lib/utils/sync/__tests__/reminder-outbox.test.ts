@@ -482,33 +482,42 @@ describe('sending reminder changes saved on this device', () => {
 		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
 	});
 
-	it('a change queued while an edit is refused for another reason is still sent', async () => {
-		const { outbox, ApiError } = await signIn('user-a');
-		await outbox.queueReminder('user-a', edit('Oil'));
+	it('a fix queued while an edit is refused for a bad value is still sent', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReminder('user-a', edit(''));
 		update.mockImplementationOnce(async () => {
-			await outbox.queueReminder('user-a', { ...edit('Oil'), payload: { isActive: false } });
+			await outbox.queueReminder('user-a', { ...edit('Oil'), payload: { name: 'Oil' } });
 			throw new ApiError('Name is required', 400);
 		});
-
-		await outbox.sendReminders();
-
-		expect(update).toHaveBeenCalledTimes(2);
-		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
-	});
-
-	it('a delete queued behind an edit of a reminder that is gone counts as done', async () => {
-		const { outbox, notify, ApiError } = await signIn('user-a');
-		await outbox.queueReminder('user-a', edit('Oil'));
-		update.mockImplementationOnce(async () => {
-			await outbox.queueReminder('user-a', deletion());
-			throw new ApiError('Reminder not found', 404);
-		});
-		remove.mockRejectedValueOnce(new ApiError('Reminder not found', 404));
 
 		notify.mockClear();
 		await outbox.sendReminders();
 
-		expect(remove).toHaveBeenCalledTimes(1);
+		expect(update).toHaveBeenCalledTimes(2);
+		expect(update).toHaveBeenLastCalledWith(
+			'rem-1',
+			expect.objectContaining({ name: 'Oil', expectedUpdatedAt: 'v1' }),
+			AS
+		);
+		expect(notify.mock.calls.filter(([n]) => n.type === 'error')).toHaveLength(1);
+		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
+	});
+
+	it.each([
+		['is gone', 404],
+		['can no longer be opened', 403]
+	])('changes queued behind an edit of a reminder that %s get one notice', async (_, status) => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReminder('user-a', edit('Oil'));
+		update.mockImplementationOnce(async () => {
+			await outbox.queueReminder('user-a', { ...edit('Oil'), payload: { isActive: false } });
+			throw new ApiError('Not available', status);
+		});
+
+		notify.mockClear();
+		await outbox.sendReminders();
+
+		expect(update).toHaveBeenCalledTimes(1);
 		expect(notify.mock.calls.filter(([n]) => n.type === 'error')).toHaveLength(1);
 		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
 	});

@@ -334,17 +334,43 @@ describe('sending vehicle edits saved on this device', () => {
 		expect(await outbox.loadQueuedVehicleEdits('user-a')).toEqual([]);
 	});
 
-	it('an edit queued while another is refused for a bad value is still sent', async () => {
-		const { outbox, ApiError } = await signIn('user-a');
+	it('a fix queued while an edit is refused for a bad value is still sent', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
 		await outbox.queueVehicleEdit('user-a', edit('Daily'));
 		updateVehicle.mockImplementationOnce(async () => {
 			await outbox.queueVehicleEdit('user-a', edit('Weekend'));
 			throw new ApiError('Nickname is too long', 400);
 		});
 
+		notify.mockClear();
 		await outbox.sendVehicleEdits();
 
 		expect(updateVehicle).toHaveBeenCalledTimes(2);
+		expect(updateVehicle).toHaveBeenLastCalledWith(
+			'car-1',
+			expect.objectContaining({ nickname: 'Weekend' }),
+			AS
+		);
+		expect(notify.mock.calls.filter(([n]) => n.type === 'error')).toHaveLength(1);
+		expect(await outbox.loadQueuedVehicleEdits('user-a')).toEqual([]);
+	});
+
+	it.each([
+		['is gone', 404],
+		['can no longer be opened', 403]
+	])('edits queued behind one for a car that %s get one notice', async (_, status) => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueVehicleEdit('user-a', edit('Daily'));
+		updateVehicle.mockImplementationOnce(async () => {
+			await outbox.queueVehicleEdit('user-a', edit('Weekend'));
+			throw new ApiError('Not available', status);
+		});
+
+		notify.mockClear();
+		await outbox.sendVehicleEdits();
+
+		expect(updateVehicle).toHaveBeenCalledTimes(1);
+		expect(notify.mock.calls.filter(([n]) => n.type === 'error')).toHaveLength(1);
 		expect(await outbox.loadQueuedVehicleEdits('user-a')).toEqual([]);
 	});
 

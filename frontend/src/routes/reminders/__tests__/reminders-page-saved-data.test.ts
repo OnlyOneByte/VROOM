@@ -39,20 +39,22 @@ async function settle() {
 	for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0));
 }
 
-function heard(type: string) {
-	const listen = vi.mocked(window.addEventListener).mock.calls;
-	const handler = listen.filter(([name]) => name === type).at(-1)?.[1] as (event: Event) => void;
-	handler(new Event(type));
-}
+const listening = new EventTarget();
+const heard = (type: string) => listening.dispatchEvent(new Event(type));
+const stubs = { add: window.addEventListener, remove: window.removeEventListener };
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	window.addEventListener = listening.addEventListener.bind(listening);
+	window.removeEventListener = listening.removeEventListener.bind(listening);
 	list.mockResolvedValue([REMINDER]);
 	getVehicles.mockResolvedValue([VEHICLE]);
 });
 
 afterEach(() => {
 	cleanup();
+	window.addEventListener = stubs.add;
+	window.removeEventListener = stubs.remove;
 });
 
 describe('/reminders with saved data', () => {
@@ -87,6 +89,37 @@ describe('/reminders with saved data', () => {
 
 		expect(screen.getByText('Tyres')).toBeInTheDocument();
 		expect(screen.queryByText('Oil change')).toBeNull();
+	});
+
+	test('a sync during the first load shows what it sent, not the older answer', async () => {
+		let answerOld = (_: unknown[]) => {};
+		list.mockImplementationOnce(() => new Promise(done => (answerOld = done)));
+		render(Page);
+		await settle();
+
+		list.mockResolvedValue([{ ...REMINDER, reminder: { ...REMINDER.reminder, name: 'Tyres' } }]);
+		heard('reminderssynced');
+		await settle();
+		answerOld([REMINDER]);
+		await settle();
+
+		expect(screen.getByText('Tyres')).toBeInTheDocument();
+		expect(screen.queryByText('Oil change')).toBeNull();
+	});
+
+	test('a first load that fails after a sync refreshed the list shows the list', async () => {
+		let failOld = (_: Error) => {};
+		list.mockImplementationOnce(() => new Promise((_, fail) => (failOld = fail)));
+		render(Page);
+		await settle();
+
+		heard('reminderssynced');
+		await settle();
+		failOld(new Error('down'));
+		await settle();
+
+		expect(screen.getByText('Oil change')).toBeInTheDocument();
+		expect(screen.queryByText("Couldn't load reminders")).toBeNull();
 	});
 
 	test('a list that failed to load waits for Try again after a sync', async () => {

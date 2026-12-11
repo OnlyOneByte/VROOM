@@ -360,7 +360,7 @@ describe('SyncManager.syncAll — delivery', () => {
 		expect(syncState.current).toBe('idle');
 	});
 
-	it("a sign-in during the expense sends does not send the new account's changes", async () => {
+	it("a sign-in during the expense sends does not send the new account's expense changes in the old run", async () => {
 		const storage = await import('../../offline-storage');
 		storage.setOfflineQueueOwner('user-b');
 		await storage.offlineQueueReady();
