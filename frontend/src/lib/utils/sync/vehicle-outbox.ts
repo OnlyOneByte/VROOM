@@ -95,9 +95,15 @@ async function forget(owner: string, clientId: string): Promise<void> {
 
 export const forgetQueuedVehicleEdit = forget;
 
-async function dropRefused(owner: string, refused: QueuedVehicleEdit): Promise<QueuedVehicleEdit> {
+async function dropRefused(
+	owner: string,
+	refused: QueuedVehicleEdit,
+	withSiblings: boolean
+): Promise<QueuedVehicleEdit> {
 	const sibling = (row: QueuedVehicleEdit) =>
-		row.vehicleId === refused.vehicleId && row.expectedUpdatedAt === refused.expectedUpdatedAt;
+		withSiblings &&
+		row.vehicleId === refused.vehicleId &&
+		row.expectedUpdatedAt === refused.expectedUpdatedAt;
 	let latest = refused;
 	await edits(owner, rows => {
 		latest = rows.filter(sibling).at(-1) ?? refused;
@@ -130,6 +136,19 @@ export async function sendVehicleEdits(): Promise<boolean> {
 	const owner = currentOfflineQueueOwner();
 	if (!owner) return true;
 	const switched = () => currentOfflineQueueOwner() !== owner;
+	let sent = false;
+	try {
+		return await sendEach(owner, switched, () => (sent = true));
+	} finally {
+		if (sent && !switched()) window.dispatchEvent(new Event('vehiclessynced'));
+	}
+}
+
+async function sendEach(
+	owner: string,
+	switched: () => boolean,
+	onSent: () => void
+): Promise<boolean> {
 	const tried = new Set<string>();
 	for (;;) {
 		if (switched()) return true;
@@ -139,9 +158,11 @@ export async function sendVehicleEdits(): Promise<boolean> {
 		const outcome = await deliver(row, owner, switched);
 		if (outcome.kind === 'stop') return switched();
 		if (outcome.kind === 'refused') {
-			announceRefusal(await dropRefused(owner, row), outcome.error, outcome.gone);
+			const dropped = await dropRefused(owner, row, unavailable(outcome));
+			announceRefusal(dropped, outcome.error, outcome.gone);
 			continue;
 		}
+		onSent();
 		if (!switched()) appStore.updateVehicle(outcome.saved.id, outcome.saved);
 		await forget(owner, row.clientId);
 		await moveToVersion(owner, outcome.saved);
@@ -179,6 +200,8 @@ async function deliver(
 
 const isGone = (error: unknown) => error instanceof ApiError && error.statusCode === 404;
 const isChanged = (error: unknown) => error instanceof ApiError && error.code === 'VEHICLE_CHANGED';
+const unavailable = ({ error, gone }: { error: unknown; gone: boolean }) =>
+	gone || isChanged(error) || (error instanceof ApiError && error.statusCode === 403);
 
 async function settle(row: QueuedVehicleEdit, error: unknown): Promise<Outcome> {
 	const refused = { kind: 'refused', error, gone: false } as const;

@@ -6,9 +6,9 @@
 	import DatePicker from '#lib/components/common/date-picker.svelte';
 	import { capitalize } from '#lib/utils/formatters.ts';
 	import { reminderToday } from '#lib/utils/reminder-helpers.ts';
-	import { MAX_CATCH_UP_EXPENSES } from './reminder-form-model';
+	import { MAX_CATCH_UP_EXPENSES } from '#lib/utils/reminder-form-model.ts';
 	import type { ReminderFormState } from './reminder-form-state.svelte';
-	import { FREQUENCIES, INTERVAL_UNITS } from './reminder-form-model';
+	import { FREQUENCIES, INTERVAL_UNITS } from '#lib/utils/reminder-form-model.ts';
 
 	interface Props {
 		form: ReminderFormState;

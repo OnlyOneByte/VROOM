@@ -18,9 +18,9 @@
 	import type { ReminderWithVehicles, Vehicle } from '#lib/types/index.ts';
 	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
-	import type { ReminderPayload } from './reminder-form/reminder-form-payload';
+	import type { ReminderPayload } from '#lib/utils/reminder-form-payload.ts';
 	import { ReminderFormState } from './reminder-form/reminder-form-state.svelte';
-	import { draftPresetFromQuery } from './reminder-form/reminder-form-model';
+	import { draftPresetFromQuery } from '#lib/utils/reminder-form-model.ts';
 	import {
 		SERVER_FIELD_ERRORS_TOAST,
 		serverFieldErrors

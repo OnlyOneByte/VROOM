@@ -130,6 +130,26 @@ describe('/reminders changes while offline', () => {
 		expect(showError).not.toHaveBeenCalled();
 	});
 
+	test('offline, a pause is saved on this device without trying the network', async () => {
+		online.current = false;
+		render(Page);
+		await openActions();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
+
+		await waitFor(() =>
+			expect(queueReminder).toHaveBeenCalledWith('user-a', {
+				kind: 'update',
+				reminderId: 'r1',
+				name: 'Oil change',
+				expectedUpdatedAt: 'v1',
+				payload: { isActive: false },
+				seen: expect.objectContaining({ vehicleIds: expect.any(Array) })
+			})
+		);
+		expect(api.update).not.toHaveBeenCalled();
+		expect(showError).not.toHaveBeenCalled();
+	});
+
 	test('a delete the device cannot hold keeps the dialog open and says why', async () => {
 		online.current = false;
 		queueReminder.mockResolvedValueOnce(false);

@@ -6,7 +6,7 @@ import {
 	hasTimeTrigger,
 	mileageUnitLabel,
 	shouldShowSplitEditor
-} from '../reminder-form-model';
+} from '#lib/utils/reminder-form-model.ts';
 import { makeReminderWithVehicles, makeVehicle, validDraft } from './reminder-form-fixtures';
 
 describe('emptyReminderDraft', () => {

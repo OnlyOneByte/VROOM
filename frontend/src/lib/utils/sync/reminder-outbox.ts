@@ -3,9 +3,9 @@ import { updateOutbox } from '#lib/utils/offline-outbox-db.ts';
 import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 import { currentOfflineQueueOwner } from '#lib/utils/offline-storage.ts';
 import { appStore } from '#lib/stores/app.svelte.ts';
-import type { ReminderPayload } from '#lib/components/reminders/reminder-form/reminder-form-payload.ts';
-import { buildReminderPayload } from '#lib/components/reminders/reminder-form/reminder-form-payload.ts';
-import { draftFromReminder } from '#lib/components/reminders/reminder-form/reminder-form-model.ts';
+import type { ReminderPayload } from '#lib/utils/reminder-form-payload.ts';
+import { buildReminderPayload } from '#lib/utils/reminder-form-payload.ts';
+import { draftFromReminder } from '#lib/utils/reminder-form-model.ts';
 import type { ReminderWithVehicles } from '#lib/types/index.ts';
 import { classifySyncFailure } from './classify-failure';
 import { queuedFor } from './queued-for';
@@ -144,8 +144,13 @@ async function forget(owner: string, clientId: string): Promise<void> {
 	await reminders(owner, rows => rows.filter(row => row.clientId !== clientId));
 }
 
-async function dropRefused(owner: string, refused: QueuedReminder): Promise<QueuedReminder> {
+async function dropRefused(
+	owner: string,
+	refused: QueuedReminder,
+	withSiblings: boolean
+): Promise<QueuedReminder> {
 	const sibling = (row: QueuedReminder) =>
+		withSiblings &&
 		refused.kind !== 'create' &&
 		row.kind !== 'create' &&
 		row.reminderId === refused.reminderId &&
@@ -179,6 +184,19 @@ export async function sendReminders(): Promise<boolean> {
 	const owner = currentOfflineQueueOwner();
 	if (!owner) return true;
 	const switched = () => currentOfflineQueueOwner() !== owner;
+	let sent = false;
+	try {
+		return await sendEach(owner, switched, () => (sent = true));
+	} finally {
+		if (sent && !switched()) window.dispatchEvent(new Event('reminderssynced'));
+	}
+}
+
+async function sendEach(
+	owner: string,
+	switched: () => boolean,
+	onSent: () => void
+): Promise<boolean> {
 	const tried = new Set<string>();
 	for (;;) {
 		if (switched()) return true;
@@ -188,9 +206,13 @@ export async function sendReminders(): Promise<boolean> {
 		const outcome = await deliver(row, owner, switched);
 		if (outcome.kind === 'stop') return switched();
 		if (outcome.kind === 'refused') {
-			announceRefusal(await dropRefused(owner, row), outcome.error, outcome.gone);
+			const dropped = await dropRefused(owner, row, unavailable(outcome));
+			if (!(outcome.gone && dropped.kind === 'delete')) {
+				announceRefusal(dropped, outcome.error, outcome.gone);
+			}
 			continue;
 		}
+		onSent();
 		await forget(owner, row.clientId);
 		if (outcome.kind === 'sent' && outcome.saved) await moveToVersion(owner, outcome.saved);
 	}
@@ -242,6 +264,8 @@ const GONE_DESCRIPTION = "It was deleted, or you can't open it any more.";
 const statusOf = (error: unknown) => (error instanceof ApiError ? error.statusCode : undefined);
 const isChanged = (error: unknown) =>
 	error instanceof ApiError && error.code === 'REMINDER_CHANGED';
+const unavailable = ({ error, gone }: { error: unknown; gone: boolean }) =>
+	gone || isChanged(error) || statusOf(error) === 403;
 
 async function settle(row: QueuedReminder, error: unknown): Promise<Outcome> {
 	const refused = { kind: 'refused', error, gone: false } as const;

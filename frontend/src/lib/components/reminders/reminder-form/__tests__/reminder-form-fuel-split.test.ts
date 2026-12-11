@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { ApiError } from '#lib/utils/error-handling.ts';
-import { FUEL_SPLIT_ERROR, isFuelAllowed } from '../reminder-form-model';
+import { FUEL_SPLIT_ERROR, isFuelAllowed } from '#lib/utils/reminder-form-model.ts';
 import { serverFieldErrors, validateReminderDraft } from '../reminder-form-validation';
 import { validDraft } from './reminder-form-fixtures';
 

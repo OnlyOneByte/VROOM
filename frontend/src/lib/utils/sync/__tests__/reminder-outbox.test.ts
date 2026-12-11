@@ -81,6 +81,11 @@ const changed = (ApiError: typeof import('#lib/utils/error-handling.ts').ApiErro
 
 const AS = { headers: { 'X-Queued-For': 'user-a' } };
 
+function told(type: string) {
+	const dispatch = vi.spyOn(window, 'dispatchEvent');
+	return () => dispatch.mock.calls.filter(([event]) => event.type === type).length;
+}
+
 beforeEach(() => {
 	ls.__reset();
 	vi.stubGlobal('indexedDB', new IDBFactory());
@@ -250,6 +255,20 @@ describe('sending reminder changes saved on this device', () => {
 		expect(notify).toHaveBeenCalledWith(
 			expect.objectContaining({ type: 'error', message: expect.stringContaining('"Oil"') })
 		);
+	});
+
+	it("sends only the signed-in account's changes and leaves another account's alone", async () => {
+		const { outbox } = await signIn('user-a');
+		await outbox.queueReminder('user-b', { ...edit('Tyres'), reminderId: 'rem-b' });
+		await outbox.queueReminder('user-a', edit('Oil'));
+
+		await outbox.sendReminders();
+
+		expect(update).toHaveBeenCalledTimes(1);
+		expect(update).toHaveBeenCalledWith('rem-1', expect.anything(), AS);
+		expect(await outbox.loadQueuedReminders('user-b')).toEqual([
+			expect.objectContaining({ reminderId: 'rem-b' })
+		]);
 	});
 
 	it('a network failure keeps everything for the next try, with no notice', async () => {
@@ -461,6 +480,112 @@ describe('sending reminder changes saved on this device', () => {
 			expect.objectContaining({ type: 'error', message: 'Your reminder "Oil" wasn\'t saved' })
 		);
 		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
+	});
+
+	it('a fix queued while an edit is refused for a bad value is still sent', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReminder('user-a', edit(''));
+		update.mockImplementationOnce(async () => {
+			await outbox.queueReminder('user-a', { ...edit('Oil'), payload: { name: 'Oil' } });
+			throw new ApiError('Name is required', 400);
+		});
+
+		notify.mockClear();
+		await outbox.sendReminders();
+
+		expect(update).toHaveBeenCalledTimes(2);
+		expect(update).toHaveBeenLastCalledWith(
+			'rem-1',
+			expect.objectContaining({ name: 'Oil', expectedUpdatedAt: 'v1' }),
+			AS
+		);
+		expect(notify.mock.calls.filter(([n]) => n.type === 'error')).toHaveLength(1);
+		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
+	});
+
+	it.each([
+		['is gone', 404],
+		['can no longer be opened', 403]
+	])('changes queued behind an edit of a reminder that %s get one notice', async (_, status) => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReminder('user-a', edit('Oil'));
+		update.mockImplementationOnce(async () => {
+			await outbox.queueReminder('user-a', { ...edit('Oil'), payload: { isActive: false } });
+			throw new ApiError('Not available', status);
+		});
+
+		notify.mockClear();
+		await outbox.sendReminders();
+
+		expect(update).toHaveBeenCalledTimes(1);
+		expect(notify.mock.calls.filter(([n]) => n.type === 'error')).toEqual([
+			[
+				expect.objectContaining({
+					message: 'Your change to the reminder "Oil" wasn\'t saved',
+					description:
+						status === 404 ? "It was deleted, or you can't open it any more." : 'Not available.'
+				})
+			]
+		]);
+		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
+	});
+
+	it('a delete queued behind an edit of a reminder that is gone counts as done, with no notice', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReminder('user-a', edit('Oil'));
+		update.mockImplementationOnce(async () => {
+			await outbox.queueReminder('user-a', deletion());
+			throw new ApiError('Reminder not found', 404);
+		});
+
+		notify.mockClear();
+		await outbox.sendReminders();
+
+		expect(notify.mock.calls.filter(([n]) => n.type === 'error')).toEqual([]);
+		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
+	});
+
+	it('a value refused again after a change that does not fix it gets its own notice', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReminder('user-a', edit(''));
+		update.mockImplementationOnce(async () => {
+			await outbox.queueReminder('user-a', { ...edit(''), payload: { isActive: false } });
+			throw new ApiError('Name is required', 400);
+		});
+		update.mockRejectedValueOnce(new ApiError('Name is required', 400));
+
+		notify.mockClear();
+		await outbox.sendReminders();
+
+		expect(update).toHaveBeenCalledTimes(2);
+		expect(notify.mock.calls.filter(([n]) => n.type === 'error')).toHaveLength(2);
+		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
+	});
+
+	it('an open page hears about a run that sent changes, and not about one that sent none', async () => {
+		const { outbox } = await signIn('user-a');
+		const heard = told('reminderssynced');
+		await outbox.sendReminders();
+		expect(heard()).toBe(0);
+
+		await outbox.queueReminder('user-a', edit('Oil'));
+		await outbox.queueReminder('user-a', { ...deletion(), reminderId: 'rem-2' });
+		await outbox.sendReminders();
+		expect(heard()).toBe(1);
+	});
+
+	it('a page is not told about a run cut short by another sign-in', async () => {
+		const { outbox } = await signIn('user-a');
+		const storage = await import('../../offline-storage');
+		await outbox.queueReminder('user-a', edit('Oil'));
+		update.mockImplementationOnce(async () => {
+			storage.setOfflineQueueOwner('user-b');
+			return serverCopy('Oil', 'v2');
+		});
+		const heard = told('reminderssynced');
+		await outbox.sendReminders();
+		expect(update).toHaveBeenCalledTimes(1);
+		expect(heard()).toBe(0);
 	});
 
 	it('a delete queued behind a refused edit is named in the one notice', async () => {

@@ -42,7 +42,7 @@ interface ChangeRun {
 	pending: OfflineExpenseChange[];
 	sending: ReadonlySet<string>;
 	owner: string | null;
-	signInMessage: string;
+	signInMessage: (error: unknown) => string;
 	retry: (id: string) => void;
 }
 
@@ -51,8 +51,8 @@ const CHANGE_GONE_MESSAGE =
 const DELETE_GONE_MESSAGE = 'An expense you deleted offline was already gone.';
 
 type DeliveredChange =
-	| { status: 'sent' | 'dropped' | 'auth' }
-	| { status: 'failed' | 'parked'; message: string }
+	| { status: 'sent' | 'dropped' }
+	| { status: 'failed' | 'parked' | 'auth'; message: string }
 	| { status: 'conflict'; conflict: SyncConflict };
 
 function announceChangeFailure(
@@ -193,8 +193,9 @@ async function deliverChange(op: ChangeOp, run: ChangeRun): Promise<DeliveredCha
 		if (isChangedElsewhere(error)) return conflictFor(change, serverId);
 		const kind = classifySyncFailure(error);
 		if (kind === 'auth') {
-			await noteSyncError(change.id, run.signInMessage);
-			return { status: 'auth' };
+			const message = run.signInMessage(error);
+			await noteSyncError(change.id, message);
+			return { status: 'auth', message };
 		}
 		const message = userFacingErrorMessage(error);
 		if (kind === 'terminal') {
@@ -208,22 +209,19 @@ async function deliverChange(op: ChangeOp, run: ChangeRun): Promise<DeliveredCha
 	}
 }
 
-function tally(result: ChangeTally, delivered: DeliveredChange, signInMessage: string): void {
+function tally(result: ChangeTally, delivered: DeliveredChange): void {
 	if (delivered.status === 'sent' || delivered.status === 'dropped') result.synced++;
 	else if (delivered.status === 'conflict') result.conflicts.push(delivered.conflict);
 	else if (delivered.status === 'parked') result.needsAttention++;
 	else result.failed++;
-	if (delivered.status === 'auth') result.errors.push(signInMessage);
-	else if (delivered.status === 'failed' || delivered.status === 'parked') {
-		result.errors.push(delivered.message);
-	}
+	if ('message' in delivered) result.errors.push(delivered.message);
 }
 
 export async function syncQueuedChanges(result: ChangeTally, run: ChangeRun): Promise<void> {
 	await dropUnsentDeletes(run.sending);
 	for (const op of inSendOrder(run.pending.map(change => toOutboxOp(change)))) {
 		const delivered = await deliverChange(op, run);
-		tally(result, delivered, run.signInMessage);
+		tally(result, delivered);
 		if (delivered.status === 'auth') return;
 	}
 }

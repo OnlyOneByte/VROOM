@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import type { Vehicle } from '#lib/types/index.ts';
 
 vi.mock('$app/navigation', () => ({ goto: () => Promise.resolve() }));
@@ -78,8 +78,14 @@ function servedFromDevice() {
 	});
 }
 
+const listening = new EventTarget();
+const heard = (type: string) => listening.dispatchEvent(new Event(type));
+const stubs = { add: window.addEventListener, remove: window.removeEventListener };
+
 beforeEach(() => {
 	vi.clearAllMocks();
+	window.addEventListener = listening.addEventListener.bind(listening);
+	window.removeEventListener = listening.removeEventListener.bind(listening);
 	appStore.clearNotifications();
 	getVehicle.mockResolvedValue(VEHICLE);
 	getVehicleStats.mockResolvedValue(null);
@@ -87,6 +93,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	cleanup();
+	window.addEventListener = stubs.add;
+	window.removeEventListener = stubs.remove;
 	cachedReads.reset();
 });
 
@@ -126,6 +135,59 @@ describe('vehicle page with saved data', () => {
 		expect(getVehicle).toHaveBeenCalledTimes(2);
 		expect(getPhotos).toHaveBeenCalledTimes(1);
 		expect(screen.getByRole('link', { name: /Edit/ })).toBeInTheDocument();
+	});
+
+	test('an open vehicle shows the edits a sync just sent', async () => {
+		const screen = renderPage();
+		await settle();
+
+		getVehicle.mockResolvedValue({ ...VEHICLE, nickname: 'Weekend Car' });
+		heard('vehiclessynced');
+		await settle();
+
+		expect(screen.getByRole('heading', { level: 1, name: /Weekend Car/ })).toBeInTheDocument();
+	});
+
+	test('a sync during the first load shows what it sent, not the older answer', async () => {
+		let answerOld = (_: Vehicle) => {};
+		getVehicle.mockImplementationOnce(() => new Promise(done => (answerOld = done)));
+		const screen = renderPage();
+		await settle();
+
+		getVehicle.mockResolvedValue({ ...VEHICLE, nickname: 'Weekend Car' });
+		heard('vehiclessynced');
+		await settle();
+		answerOld(VEHICLE);
+		await settle();
+
+		expect(screen.getByRole('heading', { level: 1, name: /Weekend Car/ })).toBeInTheDocument();
+	});
+
+	test('a first load that fails after a sync refreshed the vehicle shows the vehicle', async () => {
+		let failOld = (_: Error) => {};
+		getVehicle.mockImplementationOnce(() => new Promise((_, fail) => (failOld = fail)));
+		const screen = renderPage();
+		await settle();
+
+		heard('vehiclessynced');
+		await settle();
+		failOld(new Error('down'));
+		await settle();
+
+		expect(screen.getByRole('heading', { level: 1, name: /Daily Driver/ })).toBeInTheDocument();
+		expect(screen.queryByText("Couldn't load this vehicle")).not.toBeInTheDocument();
+	});
+
+	test('a vehicle that failed to load waits for Try again after a sync', async () => {
+		getVehicle.mockRejectedValue(new Error('down'));
+		renderPage();
+		await settle();
+		const calls = getVehicle.mock.calls.length;
+
+		heard('vehiclessynced');
+		await settle();
+
+		expect(getVehicle).toHaveBeenCalledTimes(calls);
 	});
 
 	test('a live load shows no notice and loads photos', async () => {

@@ -1,7 +1,7 @@
 import type { Vehicle } from '#lib/types/index.ts';
 import type { Reminder, ReminderWithVehicles } from '#lib/types/reminder.ts';
-import type { ReminderDraft } from '../reminder-form-model';
-import { emptyReminderDraft } from '../reminder-form-model';
+import type { ReminderDraft } from '#lib/utils/reminder-form-model.ts';
+import { emptyReminderDraft } from '#lib/utils/reminder-form-model.ts';
 
 export function makeVehicle(id: string, overrides: Partial<Vehicle> = {}): Vehicle {
 	return {

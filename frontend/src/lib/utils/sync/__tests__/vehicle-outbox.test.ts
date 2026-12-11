@@ -11,6 +11,11 @@ vi.mock('#lib/services/vehicle-api.ts', () => ({ vehicleApi: { updateVehicle, ge
 
 const AS = { headers: { 'X-Queued-For': 'user-a' } };
 
+function told(type: string) {
+	const dispatch = vi.spyOn(window, 'dispatchEvent');
+	return () => dispatch.mock.calls.filter(([event]) => event.type === type).length;
+}
+
 function serverCopy(nickname: string, updatedAt: string): Vehicle {
 	return {
 		id: 'car-1',
@@ -327,6 +332,81 @@ describe('sending vehicle edits saved on this device', () => {
 		expect(updateVehicle).toHaveBeenCalledTimes(1);
 		expect(notify.mock.calls.filter(([n]) => n.type === 'error')).toHaveLength(1);
 		expect(await outbox.loadQueuedVehicleEdits('user-a')).toEqual([]);
+	});
+
+	it.each([
+		['a bad value', 400],
+		['a value another car already has', 409]
+	])('a fix queued while an edit is refused for %s is still sent', async (_, status) => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueVehicleEdit('user-a', edit('Daily'));
+		updateVehicle.mockImplementationOnce(async () => {
+			await outbox.queueVehicleEdit('user-a', edit('Weekend'));
+			throw new ApiError('That value is not allowed', status);
+		});
+
+		notify.mockClear();
+		await outbox.sendVehicleEdits();
+
+		expect(updateVehicle).toHaveBeenCalledTimes(2);
+		expect(updateVehicle).toHaveBeenLastCalledWith(
+			'car-1',
+			expect.objectContaining({ nickname: 'Weekend' }),
+			AS
+		);
+		expect(notify.mock.calls.filter(([n]) => n.type === 'error')).toHaveLength(1);
+		expect(await outbox.loadQueuedVehicleEdits('user-a')).toEqual([]);
+	});
+
+	it.each([
+		['is gone', 404],
+		['can no longer be opened', 403]
+	])('edits queued behind one for a car that %s get one notice', async (_, status) => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueVehicleEdit('user-a', edit('Daily'));
+		updateVehicle.mockImplementationOnce(async () => {
+			await outbox.queueVehicleEdit('user-a', edit('Weekend'));
+			throw new ApiError('Not available', status);
+		});
+
+		notify.mockClear();
+		await outbox.sendVehicleEdits();
+
+		expect(updateVehicle).toHaveBeenCalledTimes(1);
+		expect(notify.mock.calls.filter(([n]) => n.type === 'error')).toEqual([
+			[
+				expect.objectContaining({
+					message: "Your changes to Honda Fit weren't saved",
+					description:
+						status === 404 ? "It was deleted, or you can't open it any more." : 'Not available.'
+				})
+			]
+		]);
+		expect(await outbox.loadQueuedVehicleEdits('user-a')).toEqual([]);
+	});
+
+	it('an open page hears about a run that sent edits, and not about one that sent none', async () => {
+		const { outbox } = await signIn('user-a');
+		const heard = told('vehiclessynced');
+		await outbox.sendVehicleEdits();
+		expect(heard()).toBe(0);
+
+		await outbox.queueVehicleEdit('user-a', edit('Daily'));
+		await outbox.sendVehicleEdits();
+		expect(heard()).toBe(1);
+	});
+
+	it('a page is not told about a run cut short by another sign-in', async () => {
+		const { outbox, storage } = await signIn('user-a');
+		await outbox.queueVehicleEdit('user-a', edit('Daily'));
+		updateVehicle.mockImplementationOnce(async () => {
+			storage.setOfflineQueueOwner('user-b');
+			return serverCopy('Daily', 'v2');
+		});
+		const heard = told('vehiclessynced');
+		await outbox.sendVehicleEdits();
+		expect(updateVehicle).toHaveBeenCalledTimes(1);
+		expect(heard()).toBe(0);
 	});
 
 	it('an edit is not queued once the session has ended', async () => {
