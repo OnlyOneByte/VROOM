@@ -75,15 +75,20 @@
 		: () => {};
 
 	let lastKey = $state<string | null>(null);
+	let loaded = '';
+	const typed = () => untrack(() => JSON.stringify(capture()) !== loaded);
 	$effect(() => {
 		const key = reminder?.reminder.id ?? presetQuery;
 		if (key === lastKey) return;
+		const keep = !reminder && lastKey !== null && typed();
 		lastKey = key;
+		if (keep) return;
 		form.load(
 			reminder,
 			vehicles,
 			reminder ? {} : draftPresetFromQuery(new URLSearchParams(presetQuery), vehicles)
 		);
+		loaded = untrack(() => JSON.stringify(capture()));
 		untrack(reminderLoaded);
 	});
 

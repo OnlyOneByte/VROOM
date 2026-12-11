@@ -298,6 +298,26 @@ describe('sending reminder changes saved on this device', () => {
 			'time-only',
 			{ triggerMode: 'time' as const, intervalMileage: 5000, lastServiceOdometer: 12000 },
 			'/reminders/new?name=Oil&vehicleId=vehicle-1&everyMonths=1&start=2026-11-01'
+		],
+		[
+			'yearly-and-distance',
+			{
+				triggerMode: 'both' as const,
+				frequency: 'yearly' as const,
+				intervalMileage: 5000,
+				lastServiceOdometer: 12000
+			},
+			'/reminders/new?name=Oil&vehicleId=vehicle-1&everyMonths=12&everyDistance=5000&lastOdometer=12000&start=2026-11-01'
+		],
+		[
+			'two-car',
+			{ vehicleIds: ['vehicle-1', 'vehicle-2'] },
+			'/reminders/new?name=Oil&everyMonths=1&start=2026-11-01'
+		],
+		[
+			'distance-only, no last odometer,',
+			{ triggerMode: 'mileage' as const, intervalMileage: 5000, lastServiceOdometer: null },
+			'/reminders/new?name=Oil&vehicleId=vehicle-1&start=2026-11-01'
 		]
 	])('starting a refused %s reminder again keeps only its schedule', async (_, schedule, url) => {
 		const { outbox, notify, ApiError } = await signIn('user-a');
