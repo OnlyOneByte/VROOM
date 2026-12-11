@@ -61,6 +61,18 @@ const latest = new SvelteMap<string, Expense>();
 const ownStamps = new SvelteMap<string, readonly string[]>();
 const timedOut = new SvelteMap<string, EditPayload>();
 let nextSeq = 0;
+let owner: string | undefined;
+let epoch = 0;
+
+function account(): number {
+	const id = authStore.user?.id;
+	if (id !== owner) {
+		resetPendingEdits();
+		owner = id;
+		epoch++;
+	}
+	return epoch;
+}
 
 function noteVersion(id: string, updatedAt: string | undefined): void {
 	const known = versions.get(id);
@@ -177,8 +189,10 @@ async function put(id: string, seq: number, payload: EditPayload): Promise<void>
 			expectedUpdatedAt,
 			signal: controller.signal
 		});
+		account();
 		landed(id, seq, saved);
 	} catch (error) {
+		account();
 		if (error instanceof RequestTimeoutError) timedOut.set(id, payload);
 		const conflict = changedElsewhere(error);
 		if (conflict) {
@@ -213,11 +227,14 @@ async function put(id: string, seq: number, payload: EditPayload): Promise<void>
 }
 
 function send(id: string): void {
+	const at = account();
 	const entry = edits.get(id);
 	if (!entry) return;
 	const { seq, payload, openedAt } = entry;
 	const previous = inFlight.get(id) ?? Promise.resolve();
-	const next = previous.then(() => put(id, seq, withoutClearedLocation(payload, openedAt)));
+	const next = previous.then(() =>
+		account() === at ? put(id, seq, withoutClearedLocation(payload, openedAt)) : undefined
+	);
 	inFlight.set(id, next);
 	void next.finally(() => {
 		if (inFlight.get(id) === next) inFlight.delete(id);
@@ -233,6 +250,7 @@ export function scheduleEdit(
 	},
 	openedAt = Date.now()
 ): void {
+	account();
 	noteVersion(before.id, before.updatedAt);
 	edits.set(before.id, { before, after, payload, openedAt, status: 'saving', seq: ++nextSeq });
 	appStore.addNotification({

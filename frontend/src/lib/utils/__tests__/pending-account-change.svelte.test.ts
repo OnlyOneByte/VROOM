@@ -1,0 +1,139 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { Expense, User } from '#lib/types/index.ts';
+
+const appStore = vi.hoisted(() => ({
+	addNotification: vi.fn(),
+	dismissToast: vi.fn(),
+	reset: vi.fn()
+}));
+vi.mock('#lib/stores/app.svelte.ts', () => ({ appStore }));
+vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
+vi.mock('#lib/services/expense-api.ts', () => ({
+	expenseApi: {
+		deleteExpense: vi.fn(),
+		deleteSplitExpense: vi.fn(),
+		updateExpense: vi.fn(),
+		getExpense: vi.fn()
+	}
+}));
+
+import { expenseApi } from '#lib/services/expense-api.ts';
+import { authStore } from '#lib/stores/auth.svelte.ts';
+import { ApiError } from '#lib/utils/error-handling.ts';
+import {
+	UNDO_WINDOW_MS,
+	isDeleteHidden,
+	resetPendingDeletes,
+	scheduleDelete
+} from '../pending-deletes.svelte.ts';
+import {
+	resetPendingEdits,
+	retryEdit,
+	scheduleEdit,
+	shownExpense,
+	undoEdit
+} from '../pending-edits.svelte.ts';
+
+const person = (id: string) => ({ id, email: `${id}@example.com`, displayName: id }) as User;
+const expense = (over: Partial<Expense> = {}) =>
+	({
+		id: 'e1',
+		vehicleId: 'v1',
+		tags: [],
+		category: 'fuel',
+		amount: 40,
+		date: '2026-11-20T12:00:00.000Z',
+		updatedAt: '2026-11-20T12:00:00.000Z',
+		...over
+	}) as Expense;
+const messages = () =>
+	appStore.addNotification.mock.calls.map(([n]) => (n as { message: string }).message);
+
+beforeEach(() => {
+	vi.useFakeTimers();
+	vi.resetAllMocks();
+	authStore.setUser(person('a'));
+});
+afterEach(() => {
+	resetPendingDeletes();
+	resetPendingEdits();
+	authStore.clearUser();
+	vi.useRealTimers();
+});
+
+describe('pending changes are cancelled when the account changes', () => {
+	test('a delete still waiting for Undo is not sent', async () => {
+		scheduleDelete(expense());
+		authStore.setUser(person('b'));
+		await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS + 100);
+		expect(expenseApi.deleteExpense).not.toHaveBeenCalled();
+		expect(isDeleteHidden(expense())).toBe(false);
+	});
+
+	test('a delete waiting at sign-out is not sent', async () => {
+		scheduleDelete(expense());
+		authStore.clearUser();
+		await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS + 100);
+		expect(expenseApi.deleteExpense).not.toHaveBeenCalled();
+	});
+
+	test('a delete that fails after the switch shows no error', async () => {
+		let fail!: (error: unknown) => void;
+		vi.mocked(expenseApi.deleteExpense).mockReturnValue(new Promise((_, reject) => (fail = reject)));
+		scheduleDelete(expense());
+		await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS + 100);
+		authStore.setUser(person('b'));
+		fail(new ApiError('down', 500));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(messages().some(m => m.startsWith('Couldn’t delete'))).toBe(false);
+	});
+
+	test('a delete the new account schedules is still sent', async () => {
+		vi.mocked(expenseApi.deleteExpense).mockResolvedValue(undefined);
+		scheduleDelete(expense());
+		authStore.setUser(person('b'));
+		scheduleDelete(expense({ id: 'e2' }));
+		await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS + 100);
+		expect(expenseApi.deleteExpense).toHaveBeenCalledTimes(1);
+		expect(vi.mocked(expenseApi.deleteExpense).mock.calls[0]?.[0]).toBe('e2');
+	});
+
+	test('the same account signing in again keeps its waiting delete', async () => {
+		vi.mocked(expenseApi.deleteExpense).mockResolvedValue(undefined);
+		scheduleDelete(expense());
+		authStore.setUser(person('a'));
+		await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS + 100);
+		expect(expenseApi.deleteExpense).toHaveBeenCalledTimes(1);
+	});
+
+	test('an Undo queued behind an edit is not sent after the switch', async () => {
+		let land!: (saved: Expense) => void;
+		vi.mocked(expenseApi.updateExpense).mockReturnValueOnce(new Promise(resolve => (land = resolve)));
+		const before = expense();
+		scheduleEdit(before, { ...before, amount: 50 }, { amount: 50 });
+		undoEdit(before.id);
+		await vi.advanceTimersByTimeAsync(0);
+		authStore.setUser(person('b'));
+		land({ ...before, amount: 50, updatedAt: '2026-11-21T12:00:00.000Z' });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(expenseApi.updateExpense).toHaveBeenCalledTimes(1);
+		expect(shownExpense(before).amount).toBe(40);
+	});
+
+	test('an edit that fails after the switch shows no error and cannot be retried', async () => {
+		let fail!: (error: unknown) => void;
+		vi.mocked(expenseApi.updateExpense).mockReturnValueOnce(
+			new Promise((_, reject) => (fail = reject))
+		);
+		const before = expense();
+		scheduleEdit(before, { ...before, amount: 50 }, { amount: 50 });
+		await vi.advanceTimersByTimeAsync(0);
+		authStore.setUser(person('b'));
+		fail(new ApiError('down', 500));
+		await vi.advanceTimersByTimeAsync(0);
+		retryEdit(before.id);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(messages()).not.toContain("Your changes to the expense weren't saved");
+		expect(expenseApi.updateExpense).toHaveBeenCalledTimes(1);
+	});
+});
