@@ -16,7 +16,7 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
-	import { NetworkError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { mayQueue, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import * as Card from '#lib/components/ui/card/index.ts';
@@ -160,19 +160,17 @@
 	});
 
 	async function queueOnDevice(item: ReminderWithVehicles, change: DeviceChange) {
-		const owner = authStore.user?.id;
-		const queued =
-			!!owner &&
-			(await (outbox ?? loadOutbox())
-				.then(outbox =>
-					outbox.queueReminder(owner, {
-						...change,
-						reminderId: item.reminder.id,
-						name: item.reminder.name,
-						expectedUpdatedAt: item.reminder.updatedAt
-					})
-				)
-				.catch(() => false));
+		const queued = await (outbox ?? loadOutbox())
+			.then(outbox =>
+				outbox.queueReminder(authStore.user?.id, {
+					...change,
+					reminderId: item.reminder.id,
+					name: item.reminder.name,
+					expectedUpdatedAt: item.reminder.updatedAt,
+					seen: item
+				})
+			)
+			.catch(() => false);
 		if (queued !== true) appStore.showError(queued || DEVICE_FULL);
 		return queued === true ? 'queued' : 'refused';
 	}
@@ -187,7 +185,7 @@
 			await send();
 			return 'sent';
 		} catch (error) {
-			if (!(error instanceof NetworkError)) throw error;
+			if (!mayQueue(error)) throw error;
 			return queueOnDevice(item, change);
 		}
 	}

@@ -102,7 +102,8 @@ describe('/reminders changes while offline', () => {
 				kind: 'delete',
 				reminderId: 'r1',
 				name: 'Oil change',
-				expectedUpdatedAt: 'v1'
+				expectedUpdatedAt: 'v1',
+				seen: expect.objectContaining({ vehicleIds: expect.any(Array) })
 			})
 		);
 		expect(api.delete).not.toHaveBeenCalled();

@@ -16,7 +16,7 @@
 	import { focusFirstProblem } from '#lib/utils/focus.ts';
 	import { gotoDynamic } from '#lib/utils/navigation.ts';
 	import type { ReminderWithVehicles, Vehicle } from '#lib/types/index.ts';
-	import { NetworkError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { mayQueue, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import type { ReminderPayload } from './reminder-form/reminder-form-payload';
 	import { ReminderFormState } from './reminder-form/reminder-form-state.svelte';
@@ -101,26 +101,24 @@
 	});
 
 	async function saveOnDevice(payload: ReminderPayload): Promise<boolean> {
-		const owner = authStore.user?.id;
 		const name = payload.name ?? reminder?.reminder.name ?? '';
-		const queued =
-			!!owner &&
-			(await (outbox ?? loadOutbox())
-				.then(outbox =>
-					outbox.queueReminder(
-						owner,
-						reminder
-							? {
-									kind: 'update',
-									reminderId: reminder.reminder.id,
-									name,
-									expectedUpdatedAt: reminder.reminder.updatedAt,
-									payload
-								}
-							: { kind: 'create', clientId, name, payload }
-					)
+		const queued = await (outbox ?? loadOutbox())
+			.then(outbox =>
+				outbox.queueReminder(
+					authStore.user?.id,
+					reminder
+						? {
+								kind: 'update',
+								reminderId: reminder.reminder.id,
+								name,
+								expectedUpdatedAt: reminder.reminder.updatedAt,
+								seen: reminder,
+								payload
+							}
+						: { kind: 'create', clientId, name, payload }
 				)
-				.catch(() => false));
+			)
+			.catch(() => false);
 		if (queued === true) return true;
 		appStore.addNotification({ type: 'error', message: queued || DEVICE_FULL });
 		return false;
@@ -145,7 +143,7 @@
 			await saveOnline(payload);
 			return true;
 		} catch (error) {
-			if (error instanceof NetworkError) return saveOnDevice(payload);
+			if (mayQueue(error)) return saveOnDevice(payload);
 			throw error;
 		}
 	}

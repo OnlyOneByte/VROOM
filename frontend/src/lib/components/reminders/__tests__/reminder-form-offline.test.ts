@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import type { ReminderWithVehicles } from '#lib/types/index.ts';
-import { NetworkError } from '#lib/utils/error-handling.ts';
+import { ApiError, NetworkError } from '#lib/utils/error-handling.ts';
+import { appStore } from '#lib/stores/app.svelte.ts';
 import { makeVehicle } from '../reminder-form/__tests__/reminder-form-fixtures.ts';
 
 const { create, update, queueReminder, online, goto } = vi.hoisted(() => ({
@@ -125,7 +126,12 @@ describe('ReminderForm while offline', () => {
 		await waitFor(() =>
 			expect(queueReminder).toHaveBeenCalledWith(
 				'user-a',
-				expect.objectContaining({ kind: 'update', reminderId: 'r1', expectedUpdatedAt: 'v1' })
+				expect.objectContaining({
+					kind: 'update',
+					reminderId: 'r1',
+					expectedUpdatedAt: 'v1',
+					seen: existing
+				})
 			)
 		);
 	});
@@ -136,6 +142,33 @@ describe('ReminderForm while offline', () => {
 		await submitNew();
 
 		await waitFor(() => expect(queueReminder).toHaveBeenCalled());
+		expect(goto).not.toHaveBeenCalled();
+	});
+
+	test('a create the server is too busy to take is queued, but a server fault is not', async () => {
+		create.mockRejectedValueOnce(new ApiError('Bad gateway', 502));
+		await submitNew();
+		await waitFor(() => expect(queueReminder).toHaveBeenCalledTimes(1));
+		cleanup();
+
+		create.mockRejectedValueOnce(new ApiError('Server error', 500));
+		await submitNew();
+		await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+		expect(queueReminder).toHaveBeenCalledTimes(1);
+	});
+
+	test('a save on the device after the session ended says to sign in again', async () => {
+		const notify = vi.spyOn(appStore, 'addNotification');
+		online.current = false;
+		queueReminder.mockResolvedValueOnce('Your session has ended. Sign in again to save this.');
+		await submitNew();
+
+		await waitFor(() =>
+			expect(notify).toHaveBeenCalledWith({
+				type: 'error',
+				message: 'Your session has ended. Sign in again to save this.'
+			})
+		);
 		expect(goto).not.toHaveBeenCalled();
 	});
 });

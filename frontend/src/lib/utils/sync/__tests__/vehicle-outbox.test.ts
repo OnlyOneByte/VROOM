@@ -186,7 +186,7 @@ describe('sending vehicle edits saved on this device', () => {
 		await outbox.sendVehicleEdits();
 
 		expect(notify).toHaveBeenCalledWith(
-			expect.objectContaining({ description: 'It was deleted elsewhere.' })
+			expect.objectContaining({ description: "It was deleted, or you can't open it any more." })
 		);
 		expect(await outbox.loadQueuedVehicleEdits('user-a')).toEqual([]);
 	});
@@ -209,7 +209,7 @@ describe('sending vehicle edits saved on this device', () => {
 		expect(notify).not.toHaveBeenCalled();
 	});
 
-	it('an edit queued while another is sending goes against the version that send made', async () => {
+	it('an edit queued while another is sending is sent in the same run, against the version that send made', async () => {
 		const { outbox } = await signIn('user-a');
 		await outbox.queueVehicleEdit('user-a', edit('Daily'));
 		updateVehicle.mockImplementationOnce(async () => {
@@ -217,15 +217,21 @@ describe('sending vehicle edits saved on this device', () => {
 			return serverCopy('Daily', 'v2');
 		});
 
-		await outbox.sendVehicleEdits();
+		expect(await outbox.sendVehicleEdits()).toBe(true);
 
-		expect(await outbox.loadQueuedVehicleEdits('user-a')).toEqual([
-			expect.objectContaining({ expectedUpdatedAt: 'v2', payload: { nickname: 'Weekend' } })
-		]);
+		expect(updateVehicle).toHaveBeenCalledTimes(2);
+		expect(updateVehicle).toHaveBeenLastCalledWith(
+			'car-1',
+			{ nickname: 'Weekend', expectedUpdatedAt: 'v2' },
+			AS
+		);
+		expect(await outbox.loadQueuedVehicleEdits('user-a')).toEqual([]);
 	});
 
 	it('stops sending when someone else signs in part way through', async () => {
 		const { outbox, storage } = await signIn('user-a');
+		const { appStore } = await import('#lib/stores/app.svelte.ts');
+		const shown = vi.spyOn(appStore, 'updateVehicle');
 		await outbox.queueVehicleEdit('user-a', edit('Daily'));
 		await outbox.queueVehicleEdit('user-a', { ...edit('Second'), vehicleId: 'car-2' });
 		updateVehicle.mockImplementationOnce(async () => {
@@ -233,10 +239,101 @@ describe('sending vehicle edits saved on this device', () => {
 			return serverCopy('Daily', 'v2');
 		});
 
-		expect(await outbox.sendVehicleEdits()).toBe(false);
+		expect(await outbox.sendVehicleEdits()).toBe(true);
 
 		expect(updateVehicle).toHaveBeenCalledTimes(1);
-		expect(await outbox.loadQueuedVehicleEdits('user-a')).toHaveLength(2);
+		expect(await outbox.loadQueuedVehicleEdits('user-a')).toEqual([
+			expect.objectContaining({ vehicleId: 'car-2' })
+		]);
+		expect(shown).not.toHaveBeenCalled();
+	});
+
+	it('an edit refused only because the server touched other fields is resent against the new version', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueVehicleEdit('user-a', { ...edit('Daily'), seen: serverCopy('Old', 'v1') });
+		updateVehicle.mockRejectedValueOnce(changed(ApiError));
+		getVehicle.mockResolvedValueOnce({ ...serverCopy('Old', 'v3'), year: 2021 });
+
+		notify.mockClear();
+		expect(await outbox.sendVehicleEdits()).toBe(true);
+
+		expect(updateVehicle).toHaveBeenLastCalledWith(
+			'car-1',
+			{ nickname: 'Daily', expectedUpdatedAt: 'v3' },
+			AS
+		);
+		expect(notify).not.toHaveBeenCalled();
+		expect(await outbox.loadQueuedVehicleEdits('user-a')).toEqual([]);
+	});
+
+	it('an edit whose field was changed on another device is refused, not resent', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueVehicleEdit('user-a', { ...edit('Daily'), seen: serverCopy('Old', 'v1') });
+		updateVehicle.mockRejectedValueOnce(changed(ApiError));
+
+		notify.mockClear();
+		await outbox.sendVehicleEdits();
+
+		expect(updateVehicle).toHaveBeenCalledTimes(1);
+		expect(notify).toHaveBeenCalledWith(
+			expect.objectContaining({
+				description: 'It was changed on another device. Open it to check it, then try again.'
+			})
+		);
+	});
+
+	it('a resend that is refused again is reported once and not tried a third time', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueVehicleEdit('user-a', { ...edit('Daily'), seen: serverCopy('Old', 'v1') });
+		updateVehicle.mockRejectedValue(changed(ApiError));
+		getVehicle.mockResolvedValue(serverCopy('Old', 'v3'));
+
+		notify.mockClear();
+		await outbox.sendVehicleEdits();
+
+		expect(updateVehicle).toHaveBeenCalledTimes(2);
+		expect(notify).toHaveBeenCalledTimes(1);
+		expect(await outbox.loadQueuedVehicleEdits('user-a')).toEqual([]);
+	});
+
+	it('a landed edit is recognised from the fields the user changed, not ones the server rewrote', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueVehicleEdit('user-a', {
+			...edit('Daily'),
+			seen: { ...serverCopy('Old', 'v1'), licensePlate: 'abc 1' } as Vehicle,
+			payload: { nickname: 'Daily', licensePlate: 'abc 1' }
+		});
+		updateVehicle.mockRejectedValueOnce(changed(ApiError));
+		getVehicle.mockResolvedValueOnce({ ...serverCopy('Daily', 'v2'), licensePlate: 'ABC1' });
+
+		notify.mockClear();
+		expect(await outbox.sendVehicleEdits()).toBe(true);
+
+		expect(updateVehicle).toHaveBeenCalledTimes(1);
+		expect(notify).not.toHaveBeenCalled();
+	});
+
+	it('an edit queued while a refused one is sending gets a single notice', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueVehicleEdit('user-a', edit('Daily'));
+		updateVehicle.mockImplementationOnce(async () => {
+			await outbox.queueVehicleEdit('user-a', edit('Weekend'));
+			throw changed(ApiError);
+		});
+
+		notify.mockClear();
+		await outbox.sendVehicleEdits();
+
+		expect(updateVehicle).toHaveBeenCalledTimes(1);
+		expect(notify.mock.calls.filter(([n]) => n.type === 'error')).toHaveLength(1);
+		expect(await outbox.loadQueuedVehicleEdits('user-a')).toEqual([]);
+	});
+
+	it('an edit is not queued once the session has ended', async () => {
+		const { outbox } = await signIn('user-a');
+
+		expect(await outbox.queueVehicleEdit(undefined, edit('Daily'))).toBe(outbox.SIGNED_OUT);
+		expect(await outbox.loadQueuedVehicleEdits('user-a')).toEqual([]);
 	});
 });
 

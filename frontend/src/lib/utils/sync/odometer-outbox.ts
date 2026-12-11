@@ -163,28 +163,31 @@ export async function sendReadings(): Promise<boolean> {
 	const owner = currentOfflineQueueOwner();
 	if (!owner) return true;
 	const switched = () => currentOfflineQueueOwner() !== owner;
-	for (const row of await loadRows(owner)) {
-		if (switched()) return false;
+	const tried = new Set<string>();
+	for (;;) {
+		if (switched()) return true;
+		const row = (await loadRows(owner)).find(item => !tried.has(item.clientId));
+		if (!row) return true;
+		tried.add(row.clientId);
 		let version: string | undefined;
 		try {
 			version = await send(row, owner);
 		} catch (error) {
-			if (switched() || classifySyncFailure(error) !== 'terminal') return false;
+			if (switched() || classifySyncFailure(error) !== 'terminal') return switched();
 			let refusal = error;
 			const applied = await appliedAnyway(row, error).catch((lookup: unknown) => {
 				if (classifySyncFailure(lookup) !== 'terminal') return null;
 				refusal = lookup;
 				return false as const;
 			});
-			if (applied === null || switched()) return false;
+			if (applied === null || switched()) return switched();
 			if (applied === false) announceRefusal(row, refusal);
 			else version = applied;
 		}
-		if (switched()) return false;
+		if (switched()) return true;
 		await forget(owner, row.clientId);
 		if (version && isChange(row)) await moveToVersion(owner, row.entryId, version);
 	}
-	return true;
 }
 
 async function moveToVersion(owner: string, entryId: string, version: string): Promise<void> {
@@ -251,7 +254,7 @@ function announceRefusal(row: QueuedRow, error: unknown): void {
 		description: changedElsewhere
 			? 'It was changed on another device. Open it to check it, then try again.'
 			: isChange(row) && isGone(error)
-				? 'It was deleted elsewhere.'
+				? "It was deleted, or you can't open it any more."
 				: userFacingErrorMessage(error),
 		duration: Number.POSITIVE_INFINITY
 	});
