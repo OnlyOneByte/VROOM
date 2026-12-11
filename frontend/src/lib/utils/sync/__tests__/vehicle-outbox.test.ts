@@ -338,6 +338,27 @@ describe('sending vehicle edits saved on this device', () => {
 });
 
 describe('the sync run and queued vehicle edits', () => {
+	it("a send cut short by another sign-in leaves the new account's edits to be sent", async () => {
+		const { outbox, onlineStatus, syncManager, storage } = await signIn('user-a');
+		onlineStatus.current = true;
+		await outbox.queueVehicleEdit('user-b', { ...edit('Theirs'), vehicleId: 'car-2' });
+		await outbox.queueVehicleEdit('user-a', edit('Daily'));
+		updateVehicle.mockImplementationOnce(async () => {
+			storage.setOfflineQueueOwner('user-b');
+			await outbox.loadQueuedVehicleEdits('user-b');
+			return serverCopy('Daily', 'v2');
+		});
+
+		expect(await outbox.sendVehicleEdits()).toBe(true);
+		await syncManager.syncAll();
+
+		expect(updateVehicle).toHaveBeenLastCalledWith(
+			'car-2',
+			{ nickname: 'Theirs', expectedUpdatedAt: 'v1' },
+			{ headers: { 'X-Queued-For': 'user-b' } }
+		);
+	});
+
 	it('a sync run sends the queued edits, and one left unsent is not a success', async () => {
 		const { outbox, onlineStatus, syncManager } = await signIn('user-a');
 		onlineStatus.current = true;

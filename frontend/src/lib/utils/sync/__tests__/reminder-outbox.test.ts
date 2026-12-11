@@ -444,7 +444,7 @@ describe('sending reminder changes saved on this device', () => {
 		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
 	});
 
-	it('a new reminder whose replay is refused as a duplicate counts as saved', async () => {
+	it('a new reminder refused with a conflict was not saved, and says so', async () => {
 		const { outbox, notify, ApiError } = await signIn('user-a');
 		await outbox.queueReminder('user-a', {
 			kind: 'create',
@@ -452,13 +452,68 @@ describe('sending reminder changes saved on this device', () => {
 			name: 'Oil',
 			payload: payload('Oil')
 		});
-		create.mockRejectedValueOnce(new ApiError('Already saved', 409));
+		create.mockRejectedValueOnce(new ApiError('This reminder was already saved', 409));
 
 		notify.mockClear();
 		expect(await outbox.sendReminders()).toBe(true);
 
-		expect(notify).not.toHaveBeenCalled();
+		expect(notify).toHaveBeenCalledWith(
+			expect.objectContaining({ type: 'error', message: 'Your reminder "Oil" wasn\'t saved' })
+		);
 		expect(await outbox.loadQueuedReminders('user-a')).toEqual([]);
+	});
+
+	it('a delete queued behind a refused edit is named in the one notice', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReminder('user-a', edit('Oil'));
+		update.mockImplementationOnce(async () => {
+			await outbox.queueReminder('user-a', deletion());
+			throw changed(ApiError);
+		});
+		list.mockResolvedValueOnce([serverCopy('Brakes', 'v3')]);
+
+		notify.mockClear();
+		await outbox.sendReminders();
+
+		const errors = notify.mock.calls.filter(([n]) => n.type === 'error');
+		expect(errors).toEqual([
+			[expect.objectContaining({ message: 'The reminder "Oil" wasn\'t deleted' })]
+		]);
+	});
+
+	it('an edit merged into an older row with no saved copy is not resent over a newer version', async () => {
+		const { outbox, ApiError } = await signIn('user-a');
+		const { updateOutbox } = await import('#lib/utils/offline-outbox-db.ts');
+		await updateOutbox('reminders:user-a', () => [{ ...edit('Oil'), clientId: 'old' }]);
+		await outbox.queueReminder('user-a', {
+			...edit('Oil', 'v3'),
+			seen: serverCopy('Oil', 'v3'),
+			payload: { isActive: false }
+		});
+		update.mockRejectedValueOnce(changed(ApiError));
+		list.mockResolvedValueOnce([serverCopy('Oil', 'v3')]);
+
+		await outbox.sendReminders();
+
+		expect(update).toHaveBeenCalledTimes(1);
+	});
+
+	it("a send cut short by another sign-in leaves the new account's changes to be sent", async () => {
+		const { outbox, onlineStatus, syncManager } = await signIn('user-a');
+		const storage = await import('../../offline-storage');
+		onlineStatus.current = true;
+		await outbox.queueReminder('user-b', deletion());
+		await outbox.queueReminder('user-a', edit('Oil'));
+		update.mockImplementationOnce(async () => {
+			storage.setOfflineQueueOwner('user-b');
+			await outbox.loadQueuedReminders('user-b');
+			return serverCopy('Oil', 'v2');
+		});
+
+		expect(await outbox.sendReminders()).toBe(true);
+		await syncManager.syncAll();
+
+		expect(remove).toHaveBeenCalledWith('rem-1', 'v1', { headers: { 'X-Queued-For': 'user-b' } });
 	});
 
 	it('a change is not queued once the session has ended', async () => {
@@ -470,6 +525,27 @@ describe('sending reminder changes saved on this device', () => {
 });
 
 describe('the sync run and queued reminders', () => {
+	it('a run stopped by another sign-in is neither a success nor a failure', async () => {
+		const { outbox, onlineStatus, syncManager } = await signIn('user-a');
+		const storage = await import('../../offline-storage');
+		const state = await import('../sync-state.svelte');
+		const { syncState } = await import('#lib/stores/offline.svelte.ts');
+		onlineStatus.current = true;
+		await outbox.queueReminder('user-a', edit('Oil'));
+		update.mockImplementationOnce(async () => {
+			storage.setOfflineQueueOwner('user-b');
+			return serverCopy('Oil', 'v2');
+		});
+		const before = state.lastSyncTime.current;
+
+		const result = await syncManager.syncAll();
+
+		expect(result).toMatchObject({ success: false });
+		expect(result.remindersUnsent).toBeUndefined();
+		expect(syncState.current).toBe('idle');
+		expect(state.lastSyncTime.current).toBe(before);
+	});
+
 	it('a run that leaves a reminder change unsent is not a success', async () => {
 		const { outbox, onlineStatus, syncManager } = await signIn('user-a');
 		onlineStatus.current = true;

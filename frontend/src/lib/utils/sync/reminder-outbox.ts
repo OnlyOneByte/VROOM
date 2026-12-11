@@ -66,7 +66,7 @@ async function reminders(
 	change: (stored: QueuedReminder[]) => QueuedReminder[] | null
 ): Promise<QueuedReminder[]> {
 	const rows = await updateOutbox<QueuedReminder>(remindersKey(owner), change);
-	noteQueuedReminders(rows.length);
+	if (owner === currentOfflineQueueOwner()) noteQueuedReminders(rows.length);
 	return rows;
 }
 
@@ -119,7 +119,7 @@ export async function queueReminder(
 				{
 					...merged,
 					expectedUpdatedAt: earlierVersion(earlier) ?? merged.expectedUpdatedAt,
-					base: earlierBase(earlier) ?? merged.base
+					base: earlier ? earlierBase(earlier) : merged.base
 				}
 			];
 		});
@@ -144,19 +144,18 @@ async function forget(owner: string, clientId: string): Promise<void> {
 	await reminders(owner, rows => rows.filter(row => row.clientId !== clientId));
 }
 
-async function dropRefused(owner: string, refused: QueuedReminder): Promise<void> {
-	await reminders(owner, rows =>
-		rows.filter(
-			row =>
-				row.clientId !== refused.clientId &&
-				!(
-					refused.kind !== 'create' &&
-					row.kind !== 'create' &&
-					row.reminderId === refused.reminderId &&
-					row.expectedUpdatedAt === refused.expectedUpdatedAt
-				)
-		)
-	);
+async function dropRefused(owner: string, refused: QueuedReminder): Promise<QueuedReminder> {
+	const sibling = (row: QueuedReminder) =>
+		refused.kind !== 'create' &&
+		row.kind !== 'create' &&
+		row.reminderId === refused.reminderId &&
+		row.expectedUpdatedAt === refused.expectedUpdatedAt;
+	let latest = refused;
+	await reminders(owner, rows => {
+		latest = rows.filter(sibling).at(-1) ?? refused;
+		return rows.filter(row => row.clientId !== refused.clientId && !sibling(row));
+	});
+	return latest;
 }
 
 async function moveToVersion(owner: string, sent: ReminderWithVehicles): Promise<void> {
@@ -189,8 +188,7 @@ export async function sendReminders(): Promise<boolean> {
 		const outcome = await deliver(row, owner, switched);
 		if (outcome.kind === 'stop') return switched();
 		if (outcome.kind === 'refused') {
-			announceRefusal(row, outcome.error, outcome.gone);
-			await dropRefused(owner, row);
+			announceRefusal(await dropRefused(owner, row), outcome.error, outcome.gone);
 			continue;
 		}
 		await forget(owner, row.clientId);
@@ -247,7 +245,7 @@ const isChanged = (error: unknown) =>
 
 async function settle(row: QueuedReminder, error: unknown): Promise<Outcome> {
 	const refused = { kind: 'refused', error, gone: false } as const;
-	if (row.kind === 'create') return statusOf(error) === 409 ? { kind: 'sent' } : refused;
+	if (row.kind === 'create') return refused;
 	if (statusOf(error) === 404)
 		return row.kind === 'delete' ? { kind: 'sent' } : { ...refused, gone: true };
 	if (!isChanged(error)) return refused;

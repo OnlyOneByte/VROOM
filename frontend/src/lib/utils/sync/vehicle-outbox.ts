@@ -33,7 +33,7 @@ async function edits(
 	change: (stored: QueuedVehicleEdit[]) => QueuedVehicleEdit[] | null
 ): Promise<QueuedVehicleEdit[]> {
 	const rows = await updateOutbox<QueuedVehicleEdit>(vehiclesKey(owner), change);
-	noteQueuedVehicleEdits(rows.length);
+	if (owner === currentOfflineQueueOwner()) noteQueuedVehicleEdits(rows.length);
 	return rows;
 }
 
@@ -95,16 +95,15 @@ async function forget(owner: string, clientId: string): Promise<void> {
 
 export const forgetQueuedVehicleEdit = forget;
 
-async function dropRefused(owner: string, refused: QueuedVehicleEdit): Promise<void> {
-	await edits(owner, rows =>
-		rows.filter(
-			row =>
-				row.clientId !== refused.clientId &&
-				!(
-					row.vehicleId === refused.vehicleId && row.expectedUpdatedAt === refused.expectedUpdatedAt
-				)
-		)
-	);
+async function dropRefused(owner: string, refused: QueuedVehicleEdit): Promise<QueuedVehicleEdit> {
+	const sibling = (row: QueuedVehicleEdit) =>
+		row.vehicleId === refused.vehicleId && row.expectedUpdatedAt === refused.expectedUpdatedAt;
+	let latest = refused;
+	await edits(owner, rows => {
+		latest = rows.filter(sibling).at(-1) ?? refused;
+		return rows.filter(row => row.clientId !== refused.clientId && !sibling(row));
+	});
+	return latest;
 }
 
 async function moveToVersion(owner: string, sent: Vehicle): Promise<void> {
@@ -140,8 +139,7 @@ export async function sendVehicleEdits(): Promise<boolean> {
 		const outcome = await deliver(row, owner, switched);
 		if (outcome.kind === 'stop') return switched();
 		if (outcome.kind === 'refused') {
-			announceRefusal(row, outcome.error, outcome.gone);
-			await dropRefused(owner, row);
+			announceRefusal(await dropRefused(owner, row), outcome.error, outcome.gone);
 			continue;
 		}
 		if (!switched()) appStore.updateVehicle(outcome.saved.id, outcome.saved);
