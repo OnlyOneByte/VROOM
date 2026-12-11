@@ -90,7 +90,7 @@ function createAuthStore() {
 	}
 
 	function signOut(): void {
-		appStore.dismissToast();
+		if (user) appStore.reset();
 		user = null;
 		isAuthenticated = false;
 		isLoading = false;
@@ -252,7 +252,6 @@ function createAuthStore() {
 				.catch(() => clearOfflineCaches(signedOutUserId));
 		}
 		signOut();
-		appStore.reset();
 		await endServerSession(pushEndpoint);
 	}
 }

@@ -35,7 +35,7 @@ function createAppStore() {
 			return toastDismissals;
 		},
 
-		dismissToast(toastId?: string) {
+		dismissToast(toastId: string) {
 			toastDismissals = [...toastDismissals, toastId];
 		},
 
@@ -110,6 +110,7 @@ function createAppStore() {
 		reset() {
 			state = { ...initialState };
 			errorsMutedUntil = 0;
+			toastDismissals = [undefined];
 		}
 	};
 }
