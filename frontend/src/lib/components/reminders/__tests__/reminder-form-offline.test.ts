@@ -13,7 +13,10 @@ const { create, update, queueReminder, online, goto } = vi.hoisted(() => ({
 	goto: vi.fn()
 }));
 vi.mock('#lib/services/reminder-api.ts', () => ({ reminderApi: { create, update } }));
-vi.mock('#lib/utils/sync/reminder-outbox.ts', () => ({ queueReminder }));
+vi.mock('#lib/utils/sync/reminder-outbox.ts', async () => ({
+	queueReminder,
+	...(await import('#lib/utils/sync/may-queue.ts'))
+}));
 vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: { user: { id: 'user-a' } } }));
 vi.mock('#lib/utils/navigation.ts', () => ({ gotoDynamic: goto }));
 vi.mock('#lib/stores/offline.svelte.ts', async importOriginal => ({

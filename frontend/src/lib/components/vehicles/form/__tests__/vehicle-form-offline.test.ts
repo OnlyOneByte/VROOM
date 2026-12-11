@@ -40,7 +40,8 @@ vi.mock('#lib/services/vehicle-api.ts', () => ({
 		payOffFinancing: vi.fn()
 	}
 }));
-vi.mock('#lib/utils/sync/vehicle-outbox.ts', () => ({
+vi.mock('#lib/utils/sync/vehicle-outbox.ts', async () => ({
+	...(await import('#lib/utils/sync/may-queue.ts')),
 	queueVehicleEdit,
 	loadQueuedVehicleEdits: loadQueued,
 	forgetQueuedVehicleEdit: forgetQueued

@@ -9,6 +9,8 @@ import { draftFromReminder } from '#lib/components/reminders/reminder-form/remin
 import type { ReminderWithVehicles } from '#lib/types/index.ts';
 import { classifySyncFailure } from './classify-failure';
 import { queuedFor } from './queued-for';
+
+export { mayQueue } from './may-queue';
 import { noteQueuedReminders, remindersKey, syncManager } from './sync-manager';
 
 export type ReminderChanges = Partial<ReminderPayload> & { isActive?: boolean };

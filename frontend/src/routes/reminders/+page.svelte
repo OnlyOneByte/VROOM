@@ -16,7 +16,7 @@
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { getDistanceUnitLabel } from '#lib/utils/units.ts';
-	import { mayQueue, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import * as Card from '#lib/components/ui/card/index.ts';
@@ -158,6 +158,8 @@
 		outbox = loadOutbox();
 		outbox.catch(() => (outbox = undefined));
 	});
+	const mayQueue = (error: unknown) =>
+		(outbox ?? loadOutbox()).then(outbox => outbox.mayQueue(error)).catch(() => false);
 
 	async function queueOnDevice(item: ReminderWithVehicles, change: DeviceChange) {
 		const queued = await (outbox ?? loadOutbox())
@@ -185,7 +187,7 @@
 			await send();
 			return 'sent';
 		} catch (error) {
-			if (!mayQueue(error)) throw error;
+			if (!(await mayQueue(error))) throw error;
 			return queueOnDevice(item, change);
 		}
 	}

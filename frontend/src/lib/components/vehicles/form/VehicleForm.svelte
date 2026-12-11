@@ -69,7 +69,7 @@
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import PageHeader from '#lib/components/common/page-header.svelte';
 	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
-	import { ApiError, mayQueue, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { cachedReads, onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import type { VehicleChanges } from '#lib/utils/sync/vehicle-outbox.ts';
 
@@ -98,6 +98,8 @@
 			outbox.catch(() => (outbox = undefined));
 		});
 	}
+	const mayQueue = (error: unknown) =>
+		(outbox ?? loadOutbox()).then(outbox => outbox.mayQueue(error)).catch(() => false);
 	const NEEDS_CONNECTION =
 		'Changes to financing or units need a connection. Try again when online.';
 	const DEVICE_FULL = "Couldn't save this on the device. Try again when you're online.";
@@ -660,7 +662,7 @@
 						...(confirmUnitChange ? { confirmUnitChange: true } : {})
 					});
 				} catch (error) {
-					if (mayQueue(error)) return await saveOnDevice(changes);
+					if (await mayQueue(error)) return await saveOnDevice(changes);
 					throw error;
 				}
 			} else {

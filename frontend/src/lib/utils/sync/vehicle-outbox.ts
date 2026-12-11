@@ -6,6 +6,8 @@ import { appStore } from '#lib/stores/app.svelte.ts';
 import type { UpdateVehicleRequest, Vehicle } from '#lib/types/index.ts';
 import { classifySyncFailure } from './classify-failure';
 import { queuedFor } from './queued-for';
+
+export { mayQueue } from './may-queue';
 import { noteQueuedVehicleEdits, syncManager, vehiclesKey } from './sync-manager';
 
 export type VehicleChanges = Omit<
