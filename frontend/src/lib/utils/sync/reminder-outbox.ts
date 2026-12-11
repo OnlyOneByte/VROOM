@@ -147,14 +147,14 @@ async function forget(owner: string, clientId: string): Promise<void> {
 async function dropRefused(
 	owner: string,
 	refused: QueuedReminder,
-	withSiblings: boolean
+	drops: (row: QueuedReminder) => boolean
 ): Promise<QueuedReminder> {
 	const sibling = (row: QueuedReminder) =>
-		withSiblings &&
 		refused.kind !== 'create' &&
 		row.kind !== 'create' &&
 		row.reminderId === refused.reminderId &&
-		row.expectedUpdatedAt === refused.expectedUpdatedAt;
+		row.expectedUpdatedAt === refused.expectedUpdatedAt &&
+		drops(row);
 	let latest = refused;
 	await reminders(owner, rows => {
 		latest = rows.filter(sibling).at(-1) ?? refused;
@@ -206,7 +206,7 @@ async function sendEach(
 		const outcome = await deliver(row, owner, switched);
 		if (outcome.kind === 'stop') return switched();
 		if (outcome.kind === 'refused') {
-			const dropped = await dropRefused(owner, row, unavailable(outcome));
+			const dropped = await dropRefused(owner, row, sibling => dropsWith(outcome, row, sibling));
 			if (!(outcome.gone && dropped.kind === 'delete')) {
 				announceRefusal(dropped, outcome.error, outcome.gone);
 			}
@@ -264,19 +264,32 @@ const GONE_DESCRIPTION = "It was deleted, or you can't open it any more.";
 const statusOf = (error: unknown) => (error instanceof ApiError ? error.statusCode : undefined);
 const isChanged = (error: unknown) =>
 	error instanceof ApiError && error.code === 'REMINDER_CHANGED';
-const unavailable = ({ error, gone }: { error: unknown; gone: boolean }) =>
-	gone || isChanged(error) || statusOf(error) === 403;
+function dropsWith(
+	{ error, gone }: { error: unknown; gone: boolean },
+	refused: QueuedReminder,
+	row: QueuedReminder
+): boolean {
+	if (gone || isChanged(error)) return true;
+	if (statusOf(error) !== 403) return false;
+	return !(
+		refused.kind === 'update' &&
+		row.kind === 'update' &&
+		row.payload.vehicleIds !== undefined &&
+		!sameIds(row.payload.vehicleIds, refused.payload.vehicleIds ?? [])
+	);
+}
 
 async function settle(row: QueuedReminder, error: unknown): Promise<Outcome> {
 	const refused = { kind: 'refused', error, gone: false } as const;
 	if (row.kind === 'create') return refused;
-	if (statusOf(error) === 404)
-		return row.kind === 'delete' ? { kind: 'sent' } : { ...refused, gone: true };
-	if (!isChanged(error)) return refused;
+	const notFound = statusOf(error) === 404;
+	if (notFound && row.kind === 'delete') return { kind: 'sent' };
+	if (!notFound && !isChanged(error)) return refused;
 	const current = (await reminderApi.list(undefined, { fresh: true })).find(
 		item => item.reminder.id === row.reminderId
 	);
 	if (!current) return row.kind === 'delete' ? { kind: 'sent' } : { ...refused, gone: true };
+	if (notFound) return refused;
 	const now = comparable(current);
 	if (row.kind === 'update' && landed(row, now)) return { kind: 'sent', saved: current };
 	const keys = Object.keys(row.kind === 'update' ? row.payload : editable(current));

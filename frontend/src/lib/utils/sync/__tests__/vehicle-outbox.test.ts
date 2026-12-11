@@ -336,7 +336,8 @@ describe('sending vehicle edits saved on this device', () => {
 
 	it.each([
 		['a bad value', 400],
-		['a value another car already has', 409]
+		['a value another car already has', 409],
+		['a value the server cannot take', 422]
 	])('a fix queued while an edit is refused for %s is still sent', async (_, status) => {
 		const { outbox, notify, ApiError } = await signIn('user-a');
 		await outbox.queueVehicleEdit('user-a', edit('Daily'));
@@ -365,7 +366,7 @@ describe('sending vehicle edits saved on this device', () => {
 		const { outbox, notify, ApiError } = await signIn('user-a');
 		await outbox.queueVehicleEdit('user-a', edit('Daily'));
 		updateVehicle.mockImplementationOnce(async () => {
-			await outbox.queueVehicleEdit('user-a', edit('Weekend'));
+			await outbox.queueVehicleEdit('user-a', { ...edit('Weekend'), name: 'Weekend Fit' });
 			throw new ApiError('Not available', status);
 		});
 
@@ -376,7 +377,7 @@ describe('sending vehicle edits saved on this device', () => {
 		expect(notify.mock.calls.filter(([n]) => n.type === 'error')).toEqual([
 			[
 				expect.objectContaining({
-					message: "Your changes to Honda Fit weren't saved",
+					message: "Your changes to Weekend Fit weren't saved",
 					description:
 						status === 404 ? "It was deleted, or you can't open it any more." : 'Not available.'
 				})
