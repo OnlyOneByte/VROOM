@@ -69,7 +69,7 @@
 	import { authStore } from '#lib/stores/auth.svelte.ts';
 	import PageHeader from '#lib/components/common/page-header.svelte';
 	import { lazyChunk } from '#lib/utils/lazy-chunk.svelte.ts';
-	import { ApiError, NetworkError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
+	import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { cachedReads, onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import type { VehicleChanges } from '#lib/utils/sync/vehicle-outbox.ts';
 
@@ -98,6 +98,8 @@
 			outbox.catch(() => (outbox = undefined));
 		});
 	}
+	const mayQueue = (error: unknown) =>
+		(outbox ?? loadOutbox()).then(outbox => outbox.mayQueue(error)).catch(() => false);
 	const NEEDS_CONNECTION =
 		'Changes to financing or units need a connection. Try again when online.';
 	const DEVICE_FULL = "Couldn't save this on the device. Try again when you're online.";
@@ -660,7 +662,7 @@
 						...(confirmUnitChange ? { confirmUnitChange: true } : {})
 					});
 				} catch (error) {
-					if (error instanceof NetworkError) return await saveOnDevice(changes);
+					if (await mayQueue(error)) return await saveOnDevice(changes);
 					throw error;
 				}
 			} else {
@@ -754,26 +756,26 @@
 	}
 
 	async function saveOnDevice(payload: VehicleChanges): Promise<void> {
-		const owner = authStore.user?.id;
 		if (needsConnection()) {
 			appStore.addNotification({ type: 'error', message: NEEDS_CONNECTION });
 			return;
 		}
+		const seen = vehicle;
 		const queued =
-			!!owner &&
-			!!vehicle &&
+			!!seen &&
 			(await (outbox ?? loadOutbox())
 				.then(outbox =>
-					outbox.queueVehicleEdit(owner, {
+					outbox.queueVehicleEdit(authStore.user?.id, {
 						vehicleId: vehicleId!,
 						name: getVehicleDisplayName(vehicleForm),
-						expectedUpdatedAt: vehicle?.updatedAt,
+						expectedUpdatedAt: seen.updatedAt,
+						seen,
 						payload
 					})
 				)
 				.catch(() => false));
-		if (!queued) {
-			appStore.addNotification({ type: 'error', message: DEVICE_FULL });
+		if (queued !== true) {
+			appStore.addNotification({ type: 'error', message: queued || DEVICE_FULL });
 			return;
 		}
 		goto(resolve(paramRoutes.vehicle, { id: vehicleId! }));

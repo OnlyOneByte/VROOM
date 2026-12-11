@@ -40,7 +40,8 @@ vi.mock('#lib/services/vehicle-api.ts', () => ({
 		payOffFinancing: vi.fn()
 	}
 }));
-vi.mock('#lib/utils/sync/vehicle-outbox.ts', () => ({
+vi.mock('#lib/utils/sync/vehicle-outbox.ts', async () => ({
+	...(await import('#lib/utils/sync/may-queue.ts')),
 	queueVehicleEdit,
 	loadQueuedVehicleEdits: loadQueued,
 	forgetQueuedVehicleEdit: forgetQueued
@@ -113,6 +114,7 @@ describe('VehicleForm edits without a connection', () => {
 			vehicleId: 'veh-1',
 			name: 'Daily',
 			expectedUpdatedAt: EXISTING.updatedAt,
+			seen: expect.objectContaining({ id: 'veh-1', updatedAt: EXISTING.updatedAt }),
 			payload: expect.objectContaining({ nickname: 'Daily', make: 'Honda' })
 		});
 		const payload = queueVehicleEdit.mock.calls[0]?.[1].payload;
@@ -253,13 +255,36 @@ describe('VehicleForm edits without a connection', () => {
 	});
 
 	test('online, a save that fails keeps the device edit it showed', async () => {
-		updateVehicle.mockRejectedValue(new ApiError('Server error', 500));
+		updateVehicle.mockRejectedValueOnce(new ApiError('Server error', 500));
 		loadQueued.mockResolvedValue(queuedPlate(EXISTING.updatedAt!));
 		await openAndRename('Daily');
+		expect(screen.getByLabelText(/plate/i)).toHaveProperty('value', 'OLD-1');
 		await save();
 
 		await waitFor(() => expect(updateVehicle).toHaveBeenCalledTimes(1));
 		await waitFor(() => expect(messages().some(m => m.startsWith("Couldn't update"))).toBe(true));
 		expect(forgetQueued).not.toHaveBeenCalled();
+		expect(queueVehicleEdit).not.toHaveBeenCalled();
+	});
+
+	test('online, a save the server is too busy to take is saved on the device', async () => {
+		updateVehicle.mockRejectedValueOnce(new ApiError('Service unavailable', 503));
+		await openAndRename('Daily');
+		await save();
+
+		await waitFor(() => expect(queueVehicleEdit).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(goto).toHaveBeenCalledWith('/vehicles/veh-1'));
+	});
+
+	test('a save on the device after the session ended says to sign in again', async () => {
+		queueVehicleEdit.mockResolvedValueOnce('Your session has ended. Sign in again to save this.');
+		await openAndRename('Daily');
+		online.current = false;
+		await save();
+
+		await waitFor(() =>
+			expect(messages()).toContain('Your session has ended. Sign in again to save this.')
+		);
+		expect(goto).not.toHaveBeenCalled();
 	});
 });

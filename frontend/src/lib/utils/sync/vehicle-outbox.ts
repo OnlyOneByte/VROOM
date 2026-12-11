@@ -6,6 +6,8 @@ import { appStore } from '#lib/stores/app.svelte.ts';
 import type { UpdateVehicleRequest, Vehicle } from '#lib/types/index.ts';
 import { classifySyncFailure } from './classify-failure';
 import { queuedFor } from './queued-for';
+
+export { mayQueue } from './may-queue';
 import { noteQueuedVehicleEdits, syncManager, vehiclesKey } from './sync-manager';
 
 export type VehicleChanges = Omit<
@@ -13,20 +15,25 @@ export type VehicleChanges = Omit<
 	'unitPreferences' | 'confirmUnitChange' | 'expectedUpdatedAt'
 >;
 
+type Base = Record<string, unknown>;
+
 export interface QueuedVehicleEdit {
 	clientId: string;
 	vehicleId: string;
 	name: string;
 	expectedUpdatedAt?: string;
+	base?: Base;
 	payload: VehicleChanges;
 }
+
+export const SIGNED_OUT = 'Your session has ended. Sign in again to save this.';
 
 async function edits(
 	owner: string,
 	change: (stored: QueuedVehicleEdit[]) => QueuedVehicleEdit[] | null
 ): Promise<QueuedVehicleEdit[]> {
 	const rows = await updateOutbox<QueuedVehicleEdit>(vehiclesKey(owner), change);
-	noteQueuedVehicleEdits(rows.length);
+	if (owner === currentOfflineQueueOwner()) noteQueuedVehicleEdits(rows.length);
 	return rows;
 }
 
@@ -38,20 +45,36 @@ export async function clearQueuedVehicleEdits(owner: string): Promise<void> {
 	await edits(owner, () => []).catch(() => undefined);
 }
 
+function pick(vehicle: Vehicle, keys: string[]): Base {
+	const stored: Base = { ...vehicle };
+	return Object.fromEntries(keys.map(key => [key, stored[key] ?? null]));
+}
+
+function sameValue(key: string, a: unknown, b: unknown): boolean {
+	if (key === 'purchaseDate' && a && b) {
+		return new Date(a as string).getTime() === new Date(b as string).getTime();
+	}
+	return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
 export async function queueVehicleEdit(
-	owner: string,
-	change: Omit<QueuedVehicleEdit, 'clientId'>
-): Promise<boolean> {
+	owner: string | undefined,
+	change: Omit<QueuedVehicleEdit, 'clientId' | 'base'> & { seen?: Vehicle }
+): Promise<boolean | string> {
+	if (!owner) return SIGNED_OUT;
+	const { seen, ...rest } = change;
 	try {
 		await edits(owner, rows => {
-			const earlier = rows.find(row => row.vehicleId === change.vehicleId);
+			const earlier = rows.find(row => row.vehicleId === rest.vehicleId);
+			const base = seen ? pick(seen, Object.keys(rest.payload)) : undefined;
 			return [
 				...rows.filter(row => row !== earlier),
 				{
-					...change,
+					...rest,
 					clientId: crypto.randomUUID(),
-					expectedUpdatedAt: earlier ? earlier.expectedUpdatedAt : change.expectedUpdatedAt,
-					payload: { ...earlier?.payload, ...change.payload }
+					expectedUpdatedAt: earlier ? earlier.expectedUpdatedAt : rest.expectedUpdatedAt,
+					base: earlier ? earlier.base && { ...base, ...earlier.base } : base,
+					payload: { ...earlier?.payload, ...rest.payload }
 				}
 			];
 		});
@@ -72,74 +95,118 @@ async function forget(owner: string, clientId: string): Promise<void> {
 
 export const forgetQueuedVehicleEdit = forget;
 
-async function moveToVersion(owner: string, vehicleId: string, version: string): Promise<void> {
+async function dropRefused(owner: string, refused: QueuedVehicleEdit): Promise<QueuedVehicleEdit> {
+	const sibling = (row: QueuedVehicleEdit) =>
+		row.vehicleId === refused.vehicleId && row.expectedUpdatedAt === refused.expectedUpdatedAt;
+	let latest = refused;
+	await edits(owner, rows => {
+		latest = rows.filter(sibling).at(-1) ?? refused;
+		return rows.filter(row => row.clientId !== refused.clientId && !sibling(row));
+	});
+	return latest;
+}
+
+async function moveToVersion(owner: string, sent: Vehicle): Promise<void> {
 	await edits(owner, rows =>
-		rows.map(row => (row.vehicleId === vehicleId ? { ...row, expectedUpdatedAt: version } : row))
+		rows.map(row =>
+			row.vehicleId === sent.id
+				? {
+						...row,
+						expectedUpdatedAt: sent.updatedAt,
+						base: pick(sent, Object.keys(row.payload))
+					}
+				: row
+		)
 	);
 }
 
-const GONE = 'gone';
+type Outcome =
+	| { kind: 'sent'; saved: Vehicle }
+	| { kind: 'refused'; error: unknown; gone: boolean }
+	| { kind: 'retry'; row: QueuedVehicleEdit }
+	| { kind: 'stop' };
 
 export async function sendVehicleEdits(): Promise<boolean> {
 	const owner = currentOfflineQueueOwner();
 	if (!owner) return true;
 	const switched = () => currentOfflineQueueOwner() !== owner;
-	for (const row of await loadQueuedVehicleEdits(owner)) {
-		if (switched()) return false;
-		let version: string | undefined;
+	const tried = new Set<string>();
+	for (;;) {
+		if (switched()) return true;
+		const row = (await loadQueuedVehicleEdits(owner)).find(item => !tried.has(item.clientId));
+		if (!row) return true;
+		tried.add(row.clientId);
+		const outcome = await deliver(row, owner, switched);
+		if (outcome.kind === 'stop') return switched();
+		if (outcome.kind === 'refused') {
+			announceRefusal(await dropRefused(owner, row), outcome.error, outcome.gone);
+			continue;
+		}
+		if (!switched()) appStore.updateVehicle(outcome.saved.id, outcome.saved);
+		await forget(owner, row.clientId);
+		await moveToVersion(owner, outcome.saved);
+	}
+}
+
+async function deliver(
+	queued: QueuedVehicleEdit,
+	owner: string,
+	switched: () => boolean
+): Promise<Exclude<Outcome, { kind: 'retry' }>> {
+	let row = queued;
+	for (let attempt = 0; ; attempt++) {
 		try {
 			const saved = await vehicleApi.updateVehicle(
 				row.vehicleId,
 				{ ...row.payload, expectedUpdatedAt: row.expectedUpdatedAt },
 				queuedFor(owner)
 			);
-			appStore.updateVehicle(saved.id, saved);
-			version = saved.updatedAt;
+			return { kind: 'sent', saved };
 		} catch (error) {
-			if (switched() || classifySyncFailure(error) !== 'terminal') return false;
-			let refusal = error;
-			const applied = await appliedAnyway(row, error).catch((lookup: unknown) => {
-				if (classifySyncFailure(lookup) !== 'terminal') return null;
-				refusal = lookup;
-				return false as const;
-			});
-			if (applied === null || switched()) return false;
-			if (applied === false || applied === GONE) announceRefusal(row, refusal, applied === GONE);
-			else version = applied;
+			if (switched() || classifySyncFailure(error) !== 'terminal') return { kind: 'stop' };
+			const settled = await settle(row, error).catch((lookup: unknown) =>
+				classifySyncFailure(lookup) === 'terminal'
+					? ({ kind: 'refused', error: lookup, gone: false } as const)
+					: ({ kind: 'stop' } as const)
+			);
+			if (switched()) return { kind: 'stop' };
+			if (settled.kind !== 'retry') return settled;
+			if (attempt > 0) return { kind: 'refused', error, gone: false };
+			row = settled.row;
 		}
-		if (switched()) return false;
-		await forget(owner, row.clientId);
-		if (version) await moveToVersion(owner, row.vehicleId, version);
 	}
-	return true;
 }
 
 const isGone = (error: unknown) => error instanceof ApiError && error.statusCode === 404;
 const isChanged = (error: unknown) => error instanceof ApiError && error.code === 'VEHICLE_CHANGED';
 
-async function appliedAnyway(
-	row: QueuedVehicleEdit,
-	error: unknown
-): Promise<string | false | typeof GONE> {
-	if (isGone(error)) return GONE;
-	if (!isChanged(error)) return false;
+async function settle(row: QueuedVehicleEdit, error: unknown): Promise<Outcome> {
+	const refused = { kind: 'refused', error, gone: false } as const;
+	if (isGone(error)) return { ...refused, gone: true };
+	if (!isChanged(error)) return refused;
 	const current = await vehicleApi.getVehicle(row.vehicleId, { fresh: true }).catch(lookup => {
 		if (isGone(lookup)) return null;
 		throw lookup;
 	});
-	if (!current) return GONE;
-	return matches(row.payload, current) ? (current.updatedAt ?? false) : false;
+	if (!current) return { ...refused, gone: true };
+	const now = pick(current, Object.keys(row.payload));
+	if (landed(row, now)) return { kind: 'sent', saved: current };
+	if (!untouched(row, now)) return refused;
+	return { kind: 'retry', row: { ...row, expectedUpdatedAt: current.updatedAt, base: now } };
 }
 
-function matches(changes: VehicleChanges, current: Vehicle): boolean {
-	const stored: Record<string, unknown> = { ...current };
-	return Object.entries(changes).every(([key, value]) => {
-		const server = stored[key] ?? null;
-		if (key === 'purchaseDate' && value && server) {
-			return new Date(value as string).getTime() === new Date(server as string).getTime();
-		}
-		return JSON.stringify(value ?? null) === JSON.stringify(server);
-	});
+function landed(row: QueuedVehicleEdit, now: Base): boolean {
+	return Object.entries(row.payload).every(
+		([key, value]) =>
+			(row.base && key in row.base && sameValue(key, value, row.base[key])) ||
+			sameValue(key, value, now[key])
+	);
+}
+
+function untouched(row: QueuedVehicleEdit, now: Base): boolean {
+	const { base } = row;
+	if (!base) return false;
+	return Object.keys(row.payload).every(key => key in base && sameValue(key, base[key], now[key]));
 }
 
 function announceRefusal(row: QueuedVehicleEdit, error: unknown, gone: boolean): void {
@@ -148,7 +215,7 @@ function announceRefusal(row: QueuedVehicleEdit, error: unknown, gone: boolean):
 		urgent: true,
 		message: `Your changes to ${row.name} weren't saved`,
 		description: gone
-			? 'It was deleted elsewhere.'
+			? "It was deleted, or you can't open it any more."
 			: isChanged(error)
 				? 'It was changed on another device. Open it to check it, then try again.'
 				: userFacingErrorMessage(error),

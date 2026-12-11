@@ -90,7 +90,7 @@ describe('sending odometer readings saved on this device', () => {
 			return { id: 'entry-r1', vehicleId };
 		});
 
-		expect(await outbox.sendReadings()).toBe(false);
+		expect(await outbox.sendReadings()).toBe(true);
 
 		expect(create).toHaveBeenCalledTimes(1);
 		expect(await outbox.loadQueuedReadings('user-a')).toEqual([
@@ -343,7 +343,7 @@ describe('odometer edits and deletes saved on this device', () => {
 		]);
 	});
 
-	it('an edit saved while an earlier edit is sending is kept and sent against the new version', async () => {
+	it('an edit saved while an earlier edit is sending is sent in the same run, against the new version', async () => {
 		const { outbox } = await signIn('user-a');
 		await outbox.queueReadingChange('user-a', change('update', 45500));
 		update.mockImplementationOnce(async () => {
@@ -351,12 +351,9 @@ describe('odometer edits and deletes saved on this device', () => {
 			return { updatedAt: '2026-11-11T08:00:00.000Z' };
 		});
 
-		await outbox.sendReadings();
+		expect(await outbox.sendReadings()).toBe(true);
 
-		expect(await outbox.loadQueuedChanges('user-a')).toEqual([
-			expect.objectContaining({ odometer: 45600, expectedUpdatedAt: '2026-11-11T08:00:00.000Z' })
-		]);
-		await outbox.sendReadings();
+		expect(update).toHaveBeenCalledTimes(2);
 		expect(update).toHaveBeenLastCalledWith(
 			'e1',
 			expect.objectContaining({ odometer: 45600, expectedUpdatedAt: '2026-11-11T08:00:00.000Z' }),
@@ -455,7 +452,7 @@ describe('odometer edits and deletes saved on this device', () => {
 		expect(notify).toHaveBeenCalledWith(
 			expect.objectContaining({
 				message: expect.stringMatching(/^Your change to the odometer reading of 45,500 from /),
-				description: 'It was deleted elsewhere.'
+				description: "It was deleted, or you can't open it any more."
 			})
 		);
 		expect(await outbox.loadQueuedChanges('user-a')).toEqual([]);
@@ -470,7 +467,7 @@ describe('odometer edits and deletes saved on this device', () => {
 		await outbox.sendReadings();
 
 		expect(notify).toHaveBeenCalledWith(
-			expect.objectContaining({ description: 'It was deleted elsewhere.' })
+			expect.objectContaining({ description: "It was deleted, or you can't open it any more." })
 		);
 	});
 

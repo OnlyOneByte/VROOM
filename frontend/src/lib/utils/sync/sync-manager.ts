@@ -251,7 +251,10 @@ class SyncManager {
 
 			await clearSyncedExpenses();
 
-			if (result.success && result.conflicts.length === 0) {
+			if (currentOfflineQueueOwner() !== owner) {
+				result.success = false;
+				syncState.current = 'idle';
+			} else if (result.success && result.conflicts.length === 0) {
 				lastSyncTime.current = new Date();
 				syncState.current = 'success';
 			} else if (result.conflicts.length > 0) {
