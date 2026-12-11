@@ -16,7 +16,7 @@ vi.mock('$app/paths', async () => ({
 }));
 vi.mock('#lib/utils/navigation.ts', () => ({ gotoDynamic: () => undefined }));
 vi.mock('#lib/stores/app.svelte.ts', () => ({
-	appStore: { showError: vi.fn(), showSuccess: vi.fn() }
+	appStore: { showError: vi.fn(), showSuccess: vi.fn(), dismissToast: vi.fn() }
 }));
 const getVehicles = vi.fn<() => Promise<Vehicle[]>>();
 vi.mock('#lib/services/vehicle-api.ts', () => ({

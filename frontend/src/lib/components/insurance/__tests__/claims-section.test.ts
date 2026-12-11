@@ -54,7 +54,11 @@ vi.mock('#lib/utils/error-handling.ts', async importOriginal => ({
 
 const showError = vi.fn((_message: string) => {});
 vi.mock('#lib/stores/app.svelte.ts', () => ({
-	appStore: { showError: (message: string) => showError(message), addNotification: vi.fn() }
+	appStore: {
+		showError: (message: string) => showError(message),
+		addNotification: vi.fn(),
+		dismissToast: vi.fn()
+	}
 }));
 vi.mock('#lib/services/provider-api.ts', () => ({
 	providerApi: { getProviders: vi.fn(() => Promise.resolve([])) }

@@ -23,7 +23,8 @@ vi.mock('#lib/stores/settings.svelte.ts', async () => ({
 vi.mock('#lib/stores/app.svelte.ts', () => ({
 	appStore: {
 		showError: (message: string) => showError(message),
-		showSuccess: (message: string) => showSuccess(message)
+		showSuccess: (message: string) => showSuccess(message),
+		dismissToast: vi.fn()
 	}
 }));
 vi.mock('#lib/services/provider-api.ts', () => ({

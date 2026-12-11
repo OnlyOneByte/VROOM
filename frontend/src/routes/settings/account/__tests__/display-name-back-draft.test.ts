@@ -31,7 +31,7 @@ vi.mock('#lib/services/api-client.ts', () => ({
 	setReadCacheOwner: vi.fn()
 }));
 vi.mock('#lib/stores/app.svelte.ts', () => ({
-	appStore: { showError: vi.fn(), showSuccess: vi.fn() }
+	appStore: { showError: vi.fn(), showSuccess: vi.fn(), dismissToast: vi.fn() }
 }));
 
 const { authStore } = await import('#lib/stores/auth.svelte.ts');
