@@ -7,6 +7,8 @@ import type { ReminderPayload } from '#lib/utils/reminder-form-payload.ts';
 import { buildReminderPayload } from '#lib/utils/reminder-form-payload.ts';
 import { draftFromReminder } from '#lib/utils/reminder-form-model.ts';
 import type { ReminderWithVehicles } from '#lib/types/index.ts';
+import { goto } from '$app/navigation';
+import { resolve } from '$app/paths';
 import { classifySyncFailure } from './classify-failure';
 import { queuedFor } from './queued-for';
 
@@ -339,6 +341,38 @@ function announceRefusal(row: QueuedReminder, error: unknown, gone: boolean): vo
 			: changedElsewhere
 				? 'It was changed on another device. Open it to check it, then try again.'
 				: userFacingErrorMessage(error),
-		duration: Number.POSITIVE_INFINITY
+		duration: Number.POSITIVE_INFINITY,
+		...(row.kind === 'create' && {
+			action: {
+				label: 'Start again',
+				onClick: () =>
+					void goto(`${resolve('/reminders/new')}?${new URLSearchParams(presetFor(row.payload))}`)
+			}
+		})
 	});
+}
+
+function presetFor(payload: ReminderPayload): Record<string, string> {
+	const { name, vehicleIds, frequency, intervalValue, intervalUnit, startDate } = payload;
+	const months =
+		frequency === 'yearly'
+			? 12
+			: frequency === 'monthly'
+				? 1
+				: frequency === 'custom' && intervalUnit === 'month'
+					? intervalValue
+					: null;
+	const odometer = payload.lastServiceOdometer;
+	return Object.fromEntries(
+		Object.entries({
+			name,
+			vehicleId: vehicleIds.length === 1 ? vehicleIds[0] : null,
+			everyMonths: months,
+			everyDistance: odometer != null ? payload.intervalMileage : null,
+			lastOdometer: payload.intervalMileage != null ? odometer : null,
+			start: startDate?.slice(0, 10)
+		})
+			.filter(([, value]) => value != null && value !== '')
+			.map(([key, value]) => [key, String(value)])
+	);
 }

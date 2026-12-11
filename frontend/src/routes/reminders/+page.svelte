@@ -91,9 +91,11 @@
 		shown = run;
 		reminders = reminderList;
 		vehicles = vehicleList;
-		notifications = notificationList;
-		notificationsFirst = notificationList.some(n => !n.isRead);
+		notifications = notificationList.map(n => (readHere.has(n.id) ? { ...n, isRead: true } : n));
+		notificationsFirst = notifications.some(n => !n.isRead);
 	}
+
+	const readHere = new Set<string>();
 
 	async function load() {
 		isLoading = true;
@@ -130,10 +132,12 @@
 	}
 
 	async function markNotificationRead(id: string) {
+		readHere.add(id);
 		notifications = notifications.map(n => (n.id === id ? { ...n, isRead: true } : n));
 		try {
 			await reminderApi.markNotificationRead(id);
 		} catch (error) {
+			readHere.delete(id);
 			if (import.meta.env.DEV) console.error('Failed to mark notification read:', error);
 			appStore.showError(
 				`Couldn't mark the notification as read. ${userFacingErrorMessage(error)}`
@@ -145,10 +149,12 @@
 	async function markAllNotificationsRead() {
 		const unread = notifications.filter(n => !n.isRead);
 		if (unread.length === 0) return;
+		for (const n of unread) readHere.add(n.id);
 		notifications = notifications.map(n => ({ ...n, isRead: true }));
 		try {
 			await Promise.all(unread.map(n => reminderApi.markNotificationRead(n.id)));
 		} catch (error) {
+			for (const n of unread) readHere.delete(n.id);
 			if (import.meta.env.DEV) console.error('Failed to mark all read:', error);
 			appStore.showError(
 				`Couldn't mark the notifications as read. ${userFacingErrorMessage(error)}`

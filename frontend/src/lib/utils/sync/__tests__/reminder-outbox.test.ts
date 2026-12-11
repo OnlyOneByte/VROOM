@@ -12,6 +12,8 @@ const list = vi.hoisted(() => vi.fn());
 vi.mock('#lib/services/reminder-api.ts', () => ({
 	reminderApi: { create, update, delete: remove, list }
 }));
+const goto = vi.hoisted(() => vi.fn());
+vi.mock('$app/navigation', () => ({ goto, preloadCode: vi.fn() }));
 
 const payload = (name: string) => ({
 	name,
@@ -255,6 +257,46 @@ describe('sending reminder changes saved on this device', () => {
 		expect(notify).toHaveBeenCalledWith(
 			expect.objectContaining({ type: 'error', message: expect.stringContaining('"Oil"') })
 		);
+	});
+
+	it('a refused new reminder offers a new form filled in from it', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReminder('user-a', {
+			kind: 'create',
+			clientId: 'c1',
+			name: 'Oil',
+			payload: {
+				...payload('Oil'),
+				frequency: 'custom',
+				intervalValue: 6,
+				intervalUnit: 'month',
+				triggerMode: 'both',
+				intervalMileage: 5000,
+				lastServiceOdometer: 12000
+			}
+		});
+		create.mockRejectedValueOnce(new ApiError('Name is required', 400));
+		notify.mockClear();
+
+		await outbox.sendReminders();
+		notify.mock.calls[0]?.[0].action.onClick();
+
+		expect(notify.mock.calls[0]?.[0].action.label).toBe('Start again');
+		expect(goto).toHaveBeenCalledWith(
+			'/reminders/new?name=Oil&vehicleId=vehicle-1&everyMonths=6&everyDistance=5000&lastOdometer=12000&start=2026-11-01'
+		);
+	});
+
+	it('only a refused new reminder offers to start again', async () => {
+		const { outbox, notify, ApiError } = await signIn('user-a');
+		await outbox.queueReminder('user-a', edit('Oil'));
+		update.mockRejectedValueOnce(new ApiError('Name is required', 400));
+		notify.mockClear();
+
+		await outbox.sendReminders();
+
+		expect(notify).toHaveBeenCalledTimes(1);
+		expect(notify.mock.calls[0]?.[0].action).toBeUndefined();
 	});
 
 	it("sends only the signed-in account's changes and leaves another account's alone", async () => {

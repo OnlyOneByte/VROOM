@@ -355,6 +355,22 @@
 		}
 	}
 
+	let loadedDraft = '';
+	const untouched = () => !isSubmitting && JSON.stringify(vehicleDraft()) === loadedDraft;
+
+	async function refreshUntouched() {
+		if (!vehicle || !untouched()) return;
+		const loaded = await vehicleApi
+			.getVehicle(vehicleId!)
+			.then(withQueuedEdit)
+			.catch(() => null);
+		const financing = loaded && (await vehicleApi.getFinancing(vehicleId!).catch(() => null));
+		if (!loaded || !untouched()) return;
+		vehicle = financing ? { ...loaded, financing } : loaded;
+		populateForm();
+		loadedDraft = JSON.stringify(vehicleDraft());
+	}
+
 	async function loadVehicle() {
 		isLoading = true;
 		loadError = null;
@@ -368,6 +384,7 @@
 			}
 
 			populateForm();
+			loadedDraft = JSON.stringify(vehicleDraft());
 			vehicleLoaded();
 		} catch (error) {
 			if (error instanceof ApiError && error.statusCode === 404) {
@@ -823,6 +840,8 @@
 		{ value: 'hybrid', label: 'Hybrid', icon: Leaf }
 	] as const;
 </script>
+
+<svelte:window onvehiclessynced={refreshUntouched} />
 
 {#snippet header()}
 	<PageHeader title={isEditMode ? 'Edit vehicle' : 'Add a vehicle'} description={headerDescription}>
